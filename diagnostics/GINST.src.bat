@@ -1,0 +1,50 @@
+@echo off
+rem ===========================================================================
+rem GINST.BAT -- phase A of an installer-based test run: upgrade this machine
+rem with the CURRENT ExWrapper installer (the latest build, staged on the
+rem payload disk as \ExWrapperSetup\), arm phase B to run once after the
+rem restart, and let the installer restart the machine (/silent /reboot).
+rem
+rem This is exactly how a user installs or updates ExWrapper, so the test
+rem exercises the real deployment: the modules, the augmented system DLLs, the
+rem tools in %ProgramFiles%\ExWrapper, the permanent Local Service / Network
+rem Service account host and the OS-version spoof resident all come from the
+rem installer -- nothing is copied into system32 by hand.
+rem
+rem Phase B (GOFFAES3.BAT on the Office data disk) is armed through
+rem HKLM\...\RunOnce, and the one restart logs on by itself (Winlogon
+rem AutoAdminLogon) as the account running this batch. The account and domain
+rem names come from %USERNAME% / %USERDOMAIN% -- never assumed, since the
+rem administrator account has a different name on localized Windows 2000.
+rem Every path is derived at run time.
+rem ===========================================================================
+echo GINST-START >COM1
+set SETUPEXE=
+for %%d in (C D E F G H) do if exist %%d:\ExWrapperSetup\ExWrapperSetup.exe set SETUPEXE=%%d:\ExWrapperSetup\ExWrapperSetup.exe
+set SRC=
+for %%d in (C D E F G H) do if exist %%d:\OFF\setup.exe set SRC=%%d:
+if "%SETUPEXE%"=="" echo GINST-NO-INSTALLER >COM1
+if "%SETUPEXE%"=="" goto end
+if "%SRC%"=="" echo GINST-NO-SOURCE >COM1
+if "%SRC%"=="" goto end
+echo GINST-INSTALLER=%SETUPEXE% >COM1
+
+rem --- arm phase B: one automatic logon, then RunOnce starts GOFFAES3.BAT ---
+set ARM=%TEMP%\GAES3ARM.REG
+echo REGEDIT4> "%ARM%"
+echo.>> "%ARM%"
+echo [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon]>> "%ARM%"
+echo "AutoAdminLogon"="1">> "%ARM%"
+echo "DefaultUserName"="%USERNAME%">> "%ARM%"
+echo "DefaultDomainName"="%USERDOMAIN%">> "%ARM%"
+echo "DefaultPassword"="">> "%ARM%"
+echo.>> "%ARM%"
+echo [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce]>> "%ARM%"
+echo "ExWrapperTestPhaseB"="%ComSpec:\=\\% /c start %SRC%\\GOFFAES3.BAT">> "%ARM%"
+regedit /s "%ARM%"
+echo GINST-PHASE-B-ARMED >COM1
+
+rem --- the installer itself: silent (transcript on COM1), then it restarts ---
+"%SETUPEXE%" /silent /reboot
+echo GINST-INSTALLER-RETURNED rc=%errorlevel% >COM1
+:end

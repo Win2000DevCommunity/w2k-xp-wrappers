@@ -17,9 +17,17 @@ CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
 LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib"
 LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib"
 
+echo "== import libraries (kernel32, advapi32) from the project's .def files =="
+for imp in kernel32 advapi32; do
+    llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
+done
+
 echo "== ExCompat.dll =="
+# exc_mofrender.c is the Windows 2000 MOF rendering used inside mofcomp (pure
+# computation; also built into the host unit test test/host/mofrender_hosttest.py).
 clang $CFLAGS ../modules/excompat/excompat.c -o excompat.obj
-lld-link $LDDLL /base:0x26000000 /dll excompat.obj kernel32.lib /out:ExCompat.dll
+clang $CFLAGS ../modules/excompat/exc_mofrender.c -o exc_mofrender.obj
+lld-link $LDDLL /base:0x26000000 /dll excompat.obj exc_mofrender.obj kernel32.lib /out:ExCompat.dll
 
 echo "== ExCompatCfg.exe =="
 clang $CFLAGS ../modules/excompat/excompatcfg.c -o excompatcfg.obj

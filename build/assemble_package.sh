@@ -44,8 +44,17 @@ echo "== the installer itself =="
 cp -f "$B/ExWrapperSetup.exe" "$DIST/ExWrapperSetup.exe"
 
 echo "== modules\\  (Ex* shim modules + new DLLs apps load by real name) =="
-# Every Ex*.dll is a shim module the augmented system DLLs forward into.
-cp -f "$B"/Ex*.dll "$DIST/modules/"
+# Every PRODUCTION Ex*.dll is a shim module the augmented system DLLs forward
+# into. Diagnostic variants built beside them for VM test runs carry a suffix
+# after a hyphen (ExRpcrt4-gpa.dll, ExRpcrt4-diag.dll, ExCompat-trace.dll, ...)
+# and are never shipped: they write to COM1, pause for a debugger, or hold the
+# serial port, none of which belongs on a user's machine.
+for module in "$B"/Ex*.dll; do
+    case "$(basename "$module")" in
+        *-*) echo "   (skipping diagnostic build $(basename "$module"))" ;;
+        *)   cp -f "$module" "$DIST/modules/" ;;
+    esac
+done
 # New DLLs that do not exist on Windows 2000 and are loaded by their real name.
 cp -f "$B/uxtheme.dll" "$DIST/modules/"      # XP visual-styles API
 cp -f "$B/Bcrypt.dll"  "$DIST/modules/"      # CNG BCrypt* primitives

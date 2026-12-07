@@ -1364,6 +1364,63 @@ static int EnumerateAndAct(const WCHAR *subFolder, const WCHAR *pattern,
 }
 
 /*===========================================================================
+  Section 10a -- upgrade over an earlier install: retire diagnostic modules.
+
+  Early ExWrapper packages also carried DIAGNOSTIC builds of some modules for
+  VM test runs (ExRpcrt4-diag.dll, ExRpcrt4-trace.dll, ExCompat-trace.dll, ...;
+  a diagnostic build is always named <Module>-<variant>.dll). Current packages
+  ship production modules only. When this package is installed over such an
+  earlier install, every diagnostic module the PREVIOUS install recorded and
+  this package no longer ships is deleted here, before Step 1 rewrites the
+  install record -- so the system, the record and a later uninstall agree, and
+  no stray diagnostic DLL stays behind.
+
+  It is driven entirely by the previous install record and the media (no list
+  of names in this code), and it is deliberately limited to diagnostic
+  variants: a production module missing from the media is never deleted,
+  because a damaged or partial copy of the setup media must not be able to
+  remove a module the augmented system DLLs depend on. A file that is still in
+  use is deleted at the next restart.
+===========================================================================*/
+static BOOL IsDiagnosticModuleName(const WCHAR *name)
+{
+    ULONG i;
+    for (i = 0; name[i] != 0; i++)
+        if (name[i] == L'-') return TRUE;
+    return FALSE;
+}
+
+static void RetireDiagnosticModulesFromEarlierInstall(void)
+{
+    static WCHAR modulesFolder[520], recordedName[520], shippedPath[520], installedPath[520];
+    int index, previousCount = (int)RegGetExWrapperDword(L"ModuleCount");
+
+    PathJoin(modulesFolder, g_mediaDir, L"modules");
+    if (previousCount <= 0 || !DirExists(modulesFolder)) return;
+
+    for (index = 0; index < previousCount; index++) {
+        WCHAR valueName[32];
+        ULONG p = 0;
+        WAppendAscii(valueName, &p, "Module");
+        WAppendUInt(valueName, &p, (unsigned)index);
+        if (!RegGetExWrapperSz(valueName, recordedName, 520) || recordedName[0] == 0) continue;
+        if (!IsDiagnosticModuleName(recordedName)) continue;    /* production: never */
+        PathJoin(shippedPath, modulesFolder, recordedName);
+        if (FileExists(shippedPath)) continue;                   /* Step 1 updates it */
+        PathJoin(installedPath, g_sysDir, recordedName);
+        if (!FileExists(installedPath)) continue;                /* already gone      */
+        if (!DeleteFileW(installedPath)) ScheduleDelete(installedPath);
+
+        p = 0;
+        WAppendAscii(g_line, &p, "   ");
+        WAppend(g_line, &p, recordedName);
+        WAppendAscii(g_line, &p, " ... ");
+        WAppend(g_line, &p, ExLangGet(EX_STR_OBSOLETE_REMOVED));
+        LogAppend(g_line);
+    }
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -1417,6 +1474,7 @@ static void DoInstall(void)
 
     /* ---- Step 1: ExWrapper API modules -> system32 ---- */
     LogStr(EX_STR_STEP_FILES);
+    RetireDiagnosticModulesFromEarlierInstall();   /* upgrade: before the record is rewritten */
     moduleCount = EnumerateAndAct(L"modules", L"*.dll", ACT_COPY_MODULE, rec, "Module");
     if (rec) RegSetDword(rec, L"ModuleCount", (DWORD)moduleCount);
     ProgressStep();

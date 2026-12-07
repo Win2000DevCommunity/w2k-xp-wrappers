@@ -73,6 +73,8 @@ typedef enum {
 
     EX_STR_NEED_ROLLUP1, /* prerequisite error: SP4 Update Rollup 1 (KB891861) required */
 
+    EX_STR_OBSOLETE_REMOVED, /* setup log: a file an earlier version installed was removed */
+
     EX_STR__COUNT
 } EX_STR_ID;
 
@@ -158,6 +160,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     /* EX_STR_NEED_ROLLUP1 -- prerequisite error. (Languages without their own
        translation below fall back to this English text, which is always safe.) */
     L"Windows 2000 Update Rollup 1 (KB891861) is required. ExWrapper's system DLLs are built on Update Rollup 1 and must not be installed without it. Please install Update Rollup 1, then run Setup again.",
+    [EX_STR_OBSOLETE_REMOVED] = L"removed (no longer part of ExWrapper)",
 };
 
 /* French. */
@@ -231,6 +234,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     L"&Arguments\u00a0:",   /* EX_STR_GUI_ARGS */
     /* EX_STR_NEED_ROLLUP1 */
     L"La mise \u00e0 jour cumulative 1 (KB891861) pour Windows 2000 est requise. Les DLL syst\u00e8me d'ExWrapper sont bas\u00e9es sur la mise \u00e0 jour cumulative 1 et ne peuvent pas \u00eatre install\u00e9es sans elle. Veuillez installer la mise \u00e0 jour cumulative 1, puis relancer le programme d'installation.",
+    [EX_STR_OBSOLETE_REMOVED] = L"supprim\u00e9 (ne fait plus partie d'ExWrapper)",
 };
 
 /* German. */
@@ -304,6 +308,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     L"&Argumente:",   /* EX_STR_GUI_ARGS */
     /* EX_STR_NEED_ROLLUP1 */
     L"Windows 2000 Update Rollup 1 (KB891861) ist erforderlich. Die System-DLLs von ExWrapper basieren auf Update Rollup 1 und dürfen nicht ohne dieses installiert werden. Bitte installieren Sie Update Rollup 1 und führen Sie das Setup erneut aus.",
+    [EX_STR_OBSOLETE_REMOVED] = L"entfernt (nicht mehr Teil von ExWrapper)",
 };
 
 /* Spanish. */
@@ -375,6 +380,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     L"reinicio pendiente",
     L"Confianza de Protección de archivos de Windows (catálogo)",   /* EX_STR_V_WFPTRUST */
     L"&Argumentos:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"quitado (ya no forma parte de ExWrapper)",
 };
 
 /* Italian. */
@@ -446,6 +452,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     L"riavvio necessario",
     L"Attendibilità Protezione file di Windows (catalogo)",   /* EX_STR_V_WFPTRUST */
     L"&Argomenti:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"rimosso (non fa più parte di ExWrapper)",
 };
 
 /* Portuguese. */
@@ -517,6 +524,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     L"reinício pendente",
     L"Confiança da Proteção de Arquivos do Windows (catálogo)",   /* EX_STR_V_WFPTRUST */
     L"&Argumentos:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"removido (não faz mais parte do ExWrapper)",
 };
 
 /* Dutch. */
@@ -588,6 +596,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     L"herstart vereist",
     L"Vertrouwen voor Windows-bestandsbeveiliging (catalogus)",   /* EX_STR_V_WFPTRUST */
     L"&Argumenten:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"verwijderd (maakt geen deel meer uit van ExWrapper)",
 };
 
 /* Russian. */
@@ -659,6 +668,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     L"требуется перезагрузка",
     L"Доверие защиты файлов Windows (каталог)",   /* EX_STR_V_WFPTRUST */
     L"&Аргументы:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"удалён (больше не входит в ExWrapper)",
 };
 
 /* Polish. */
@@ -730,6 +740,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     L"wymagany restart",
     L"Zaufanie ochrony plików Windows (katalog)",   /* EX_STR_V_WFPTRUST */
     L"&Argumenty:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"usunięto (nie jest już częścią ExWrapper)",
 };
 
 /* Turkish. */
@@ -801,6 +812,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     L"yeniden başlatma gerekli",
     L"Windows Dosya Koruması güveni (katalog)",   /* EX_STR_V_WFPTRUST */
     L"&Argümanlar:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"kaldırıldı (artık ExWrapper'ın parçası değil)",
 };
 
 /* Japanese. */
@@ -872,6 +884,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     L"再起動が必要",
     L"Windows ファイル保護の信頼 (カタログ)",   /* EX_STR_V_WFPTRUST */
     L"引数(&A):",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"削除しました (ExWrapper に含まれなくなりました)",
 };
 
 /* Korean. */
@@ -943,6 +956,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     L"다시 시작 필요",
     L"Windows 파일 보호 신뢰 (카탈로그)",   /* EX_STR_V_WFPTRUST */
     L"인수(&A):",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"제거됨 (더 이상 ExWrapper에 포함되지 않음)",
 };
 
 /* Chinese (Simplified). */
@@ -1014,6 +1028,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     L"需要重启",
     L"Windows 文件保护信任（编目）",   /* EX_STR_V_WFPTRUST */
     L"参数(&A):",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"已删除（不再属于 ExWrapper）",
 };
 
 /* Chinese (Traditional). */
@@ -1085,6 +1100,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     L"需要重新啟動",
     L"Windows 檔案保護信任（編目）",   /* EX_STR_V_WFPTRUST */
     L"引數(&A):",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"已移除（不再屬於 ExWrapper）",
 };
 
 /* Arabic. */
@@ -1156,6 +1172,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     L"إعادة التشغيل مطلوبة",
     L"ثقة حماية ملفات Windows (الفهرس)",   /* EX_STR_V_WFPTRUST */
     L"الوسائط:",   /* EX_STR_GUI_ARGS */
+    [EX_STR_OBSOLETE_REMOVED] = L"تمت الإزالة (لم يعد جزءًا من ExWrapper)",
 };
 
 /* Table of tables, indexed by EX_LANG. */

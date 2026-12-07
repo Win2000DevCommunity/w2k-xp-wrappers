@@ -317,6 +317,62 @@ code-page utilities — are already implemented in ExSetup.)
 Contract-unconfirmed (held back pending a confirmed ABI, not a foundation):
 pSetupStringTableEnum (callback signature), pSetupAppendStringToMultiSz.
 
+### B13. CryptoAPI provider type PROV_RSA_AES (24) -- EPHEMERAL HALF DONE (2026-12-07); containers deferred
+Windows XP SP3 / Server 2003 added the **"Microsoft Enhanced RSA and AES Cryptographic Provider"**,
+the only CryptoAPI provider with SHA-256/384/512, AES and RSA-OAEP. Windows 2000 has no provider
+of type 24, so `CryptAcquireContext(..., PROV_RSA_AES, CRYPT_VERIFYCONTEXT)` fails with
+`NTE_PROV_TYPE_NOT_DEF`. This was the **confirmed root cause of Office 2010 error 25004** (see the
+SPP section below).
+
+**Implemented** (`modules/exadvapi/exadvapi_aesprov.c` + `exadvapi_cryptoapi.c`, on the shared
+static crypto library `core/crypto` / `include/excrypto.h`): the ephemeral (verification-context)
+provider with XP SP3 semantics -- MD5/SHA-1/SHA-256/384/512 hashes (`HP_ALGID/HASHVAL/HASHSIZE`,
+settable `HP_HASHVAL`, `CryptDuplicateHash`); AES-128/192/256 session keys (`CryptGenKey`,
+`PLAINTEXTKEYBLOB` and `SIMPLEBLOB` import/export, CBC/ECB, PKCS#5, `KP_IV/MODE/PADDING/...`,
+multi-call and size-query `CryptEncrypt`/`CryptDecrypt`); RSA `PUBLICKEYBLOB`/`PRIVATEKEYBLOB`
+import/export (an imported private key becomes the context's `AT_KEYEXCHANGE`/`AT_SIGNATURE`
+key, as in rsaenh), PKCS#1 v1.5 `CryptSignHash`/`CryptVerifySignature` (with/without the hash
+OID), RSA encryption and session-key wrapping with PKCS#1 v1.5 or OAEP (`CRYPT_OAEP`);
+`CryptGetProvParam` (`PP_NAME`, `PP_ENUMALGS(_EX)`, ...), `CryptContextAddRef`, `CryptGetUserKey`.
+RSA private operations use the CRT and are re-checked with the public exponent before release.
+
+**Routing contract:** the native Windows 2000 CryptoAPI is always asked first; the provider only
+serves type-24 `CRYPT_VERIFYCONTEXT` requests that Windows 2000 answers with "type/provider not
+defined"; every native handle goes to the native function untouched (a registry of our own
+handles decides, without dereferencing foreign values).
+
+**Wiring:** today the entry points are connected **in memory to osppsvc.exe only** (its advapi32
+import slots are redirected at ExAdvapi's process attach; Ghidra inventory shows every osppsvc
+CryptoAPI call site lives in that image and no handle crosses into another module). Making the
+provider **system-wide** (every program on the machine, like XP) would mean forwarding the
+advapi32 CryptoAPI names to ExAdvapi in `tools/augment_advapi32.py` *and* switching ExAdvapi's
+native calls to ordinal-only aliases of the genuine routines (as `exadvapi_token.c` does), or they
+would recurse. Deferred deliberately: the whole system's crypto (logon, SChannel, EFS) would
+then route through the dispatcher, a larger blast radius than Office needs today.
+
+**Verification:** `test/host/excrypto_hosttest.py` (2563 checks vs Python `cryptography`),
+`test/host/aesprov_hosttest.py` (296 checks replaying osppsvc's exact call sequences, under
+ASan/UBSan, plus a 10-thread stress clean under ThreadSanitizer), and the on-target known-answer
+test `test/aesprovtest.c` (run on Windows 2000: 15/15).
+
+**Diagnostics (test runs only, never shipped):** `EXWRAPPER_DIAGNOSTIC_DEFINES="-DEXADVAPI_CRYPTO_TRACE"
+./build.sh` builds an ExAdvapi that writes the provider's events and *every* refused CryptoAPI
+request — the provider's own and the native CryptoAPI's, each with the entry point that raised it —
+to COM1 as `EXAES[pid] ...`. COM1 is opened per line and never held (serial ports admit one open
+handle; a held port silences every other writer). GOTCHA: any other in-process COM1 holder — e.g.
+the `-DEXRPC_GPA_TRACE` ExRpcrt4 — silences these lines, so never combine the two traces.
+
+**Deferred (each fails cleanly with the standard CryptoAPI error today):**
+- *Persistent key containers* (named containers, `CRYPT_NEWKEYSET`, `CRYPT_DELETEKEYSET`, machine
+  keysets) -- needs the DPAPI-protected per-user/machine key-file store
+  (`%APPDATA%\Microsoft\Crypto\RSA\<SID>`, `%ALLUSERSPROFILE%\...\MachineKeys`). Such requests get
+  the native `NTE_PROV_TYPE_NOT_DEF` unchanged.
+- *RSA key-pair generation* (`CryptGenKey(AT_KEYEXCHANGE/AT_SIGNATURE)`): needs prime generation
+  (Miller-Rabin over the bignum layer) -- `NTE_BAD_ALGID` today.
+- *Keyed hashes and derivation* (`CALG_HMAC`, `CALG_MAC`, `CryptDeriveKey`,
+  `CryptHashSessionKey`), and the legacy RC2/RC4/DES/3DES ciphers under type 24 (the native
+  `PROV_RSA_FULL` providers already offer those).
+
 ---
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
@@ -1022,6 +1078,57 @@ binary loading and running on W2K:
   process tree), so the XP-era setup and apps run while the real W2K keeps reporting 5.0
   to everything else. No system-wide version lie.
 
+### Office 2010 SPP: WMI provider registration (InstallOSppMof) 1603 — FIXED in ExCompat (2026-12-07)
+
+**Symptom.** With 25004 fixed, `ProPlusWW.msi` ran through `InstallExecute` and then rolled back in
+`InstallFinalize` with 1603. Windows Installer policy log (logging `voicewarmupx`):
+
+```
+CAQuietExec:  "C:\WINNT\system32\WBEM\mofcomp.exe" "C:\WINNT\system32\Wbem\OSPPWMI.MOF"
+CAQuietExec:  Microsoft (R) 32-bit MOF Compiler Version 1.50.1085.0007
+CAQuietExec:  Parsing MOF file: C:\WINNT\system32\Wbem\OSPPWMI.MOF
+CAQuietExec:   (1): error SYNTAX 0X0089: This is not a valid MOF file
+CAQuietExec:  Error 0x80070002: CAQuietExec Failed
+```
+
+**Underlying cause.** `OSPPWMI.MOF` (UTF-16LE) registers the SPP WMI provider with
+`instance of __Win32Provider { ...; HostingModel = "NetworkServiceHost"; }`. `HostingModel` is
+a property **Windows XP added** to the `__Win32Provider` system class for decoupled
+(out-of-process) provider hosting. Windows 2000's class has no such property and a W2K system class
+cannot be extended (adding it through the API: `WBEM_E_INVALID_OPERATION`; a class redefinition in a
+MOF silently no-ops), so the store of that instance fails (`WBEM_E_NOT_FOUND`) and mofcomp returns
+failure. Windows 2000 hosts every provider in-process inside the WMI service, so the correct W2K
+registration is the same MOF without the host selector (verified earlier: it compiles and stores
+cleanly).
+
+**Why the earlier ExCompat workaround did not work in a real install.** ExCompat (inside
+mofcomp.exe only) redirected the open of `OSPPWMI.MOF` to a hand-made `OSPPW2K.MOF` that had to be
+copied next to it beforehand. Nothing deployed that file — not the installer, not the runbook — so in
+a real install mofcomp opened a missing file and reported the misleading `error SYNTAX 0X0089 ...
+(1)`.
+
+**Fix (ExCompat, `modules/excompat/exc_mofrender.c` + the rendering section of `excompat.c`):** the
+Windows 2000 rendering is now made **on the fly**. Inside mofcomp.exe, the in-memory
+`ntdll!NtCreateFile` hook lets every open happen normally; for a read-only synchronous open of a
+`*.MOF` it reads the file through that handle and, only if the text assigns `HostingModel` inside an
+`instance of __Win32Provider` block, hands mofcomp a handle to a delete-on-close temporary file (in
+mofcomp's own `%TEMP%`) holding the identical text minus those assignments (line breaks kept, so line
+numbers in any message still match). Nothing is staged, no file on disk is modified, no path or name
+is hard-coded, both encodings are handled (UTF-16LE with BOM, as Office ships it, and 8-bit), and any
+other MOF — or anything the scanner is unsure about — passes through untouched (file position
+rewound). The scanner is a small lexer (comments, string/char literals with escapes, identifiers,
+braces, semicolons) that only removes `HostingModel = "<string>"... ;` statements at statement start
+inside a `__Win32Provider` instance body; class property declarations, other classes' instances,
+comments and string contents are never touched. Host suite `test/host/mofrender_hosttest.py`
+(ASan/UBSan): 2469 checks incl. fuzzing and — when `EXC_REAL_MOF` points to a copy of Office's
+`OSPPWMI.MOF` — exactly one assignment removed with every line kept.
+
+**Deferred:** WMI *autorecover*. `OSPPWMI.MOF` carries `#pragma autorecover`, so its original path is
+recorded for repository recovery; a rebuild of the WMI repository recompiles it inside the WMI
+service (winmgmt.exe), not in mofcomp, where the rendering is not applied — the OSPP provider
+registration would be lost after a repository rebuild (rare: only after repository corruption).
+Extending the rendering to winmgmt's recovery compile is the follow-up.
+
 ### Office 2010 SPP: service launch — Windows Installer 1920 (session: Office on W2K — DONE, RAM-dump confirmed)
 
 Symptom: late in the install, setup registers `osppsvc.exe` (Office Software Protection
@@ -1061,10 +1168,48 @@ launches it receives ExCompat via AppInit automatically; it is also pre-armed
 fresh dump shows `services.exe` with the **relaxed** gate, and the install proceeds past
 the 1920. The installer writes all three opt-ins in Step 4 (resident registration).
 
-### Office 2010 SPP: product-key validation 25004 — OPEN (NOT cache/pollution [clean-state proven]; OS-version ELIMINATED; reload-timing REFUTED; cause = W2K divergence in the SPP config load/parse [H2]; 2026-12-07)
+### Office 2010 SPP: product-key validation 25004 — ROOT CAUSE FOUND AND FIXED: Windows 2000 has no CryptoAPI `PROV_RSA_AES` provider (2026-12-07)
 
-> **CURRENT STATE (2026-12-07) — supersedes the dated notes below.** Three things are now
-> *proven*, one hypothesis is under active test:
+> **RESOLVED (2026-12-07) — supersedes every dated note below in this section.**
+>
+> **Root cause (confirmed live).** osppsvc.exe's XML-DSIG / XML-Enc license engine opens every
+> license check with `CryptAcquireContextW(&prov, NULL, NULL, PROV_RSA_AES /*24*/,
+> CRYPT_VERIFYCONTEXT)`. Type 24 — the "Microsoft Enhanced RSA and AES Cryptographic Provider",
+> the only CryptoAPI provider with SHA-256/384/512, AES and RSA-OAEP — arrived with XP SP3 /
+> Server 2003; Windows 2000 has none, so the call fails with `NTE_PROV_TYPE_NOT_DEF`. Every
+> license signature check therefore fails at its first step, the signed pkeyconfig is never
+> trusted, its encrypted payload is never decrypted, and the product-config collection
+> `[this+0x48]` stays empty → `0x80041023` → `0xC004F050` → 25004. GDB capture filtered to
+> osppsvc's CR3 (`vm/capture_cryptoapi.py`): two `PROV_RSA_FULL` acquires succeed, then
+> `FAIL CryptAcquireContextW -> NTE_PROV_TYPE_NOT_DEF caller=osppsvc.exe+0x2a94f4
+> provType=PROV_RSA_AES`, and the validator is reached with `[this+0x48]=0`. This explains every
+> earlier observation below (licenses stored but unusable; not version; not timing; invisible to
+> the GetProcAddress trace because `CryptAcquireContextW` is a static import). The earlier "crypto
+> excluded" conclusion only ever covered CNG/BCrypt (ExBcrypt), never CryptoAPI.
+>
+> **Fix — from foundations, nothing patched** (detail in **B13** above): a PROV_RSA_AES provider
+> for Windows 2000 in ExAdvapi (`modules/exadvapi/exadvapi_aesprov.c`) on the shared static crypto
+> library `core/crypto` (`excrypto.lib`: SHA-1/2, AES, Montgomery RSA with CRT + fault check,
+> PKCS#1 v1.5, OAEP), and 26 CryptoAPI entry points (`exadvapi_cryptoapi.c`) that route by handle —
+> native advapi32 always first, only an ephemeral type-24 request the native CryptoAPI rejects is
+> served by the new provider. They reach osppsvc.exe through an in-memory rewrite of its own
+> advapi32 import slots at ExAdvapi's process attach (image matched by file name only: every
+> language, any install folder); no other process is touched. Verified on the host against Python
+> `cryptography` (2563 + 296 checks, ASan/UBSan/TSan clean) and on Windows 2000 by
+> `test/aesprovtest.c` (15/15 known-answer checks).
+>
+> **Status — CONFIRMED on Windows 2000 (2026-12-07, installer-based run #3).** With the provider
+> deployed by the current `ExWrapperSetup.exe`, the Windows Installer policy log of
+> `ProPlusWW.msi` shows `CAInstallSppPlugin` and `CAInstallLicenses` complete — every license
+> installs, then `Installing PIDKEY` → `Starting ConsumeRight` → `InstallExecute. Return value 1`.
+> The product key is accepted: **25004 is fixed.** The provider's trace shows osppsvc acquiring the
+> type-24 context and verifying an RSA-2048/SHA-1 XML-DSIG signature successfully. The install then
+> stopped at the NEXT, unrelated blocker — the `InstallOSppMof` commit action (Windows Installer
+> 1603) — see the section "Office 2010 SPP: WMI provider registration (InstallOSppMof) 1603".
+
+
+> **[SUPERSEDED by the RESOLVED note above — kept as the diagnostic record.] STATE BEFORE THE ROOT
+> CAUSE WAS FOUND (2026-12-07).** Three things were *proven*, one hypothesis was under test:
 >
 > **(P1) It is NOT a cache / state-pollution problem.** A full clean-state reinstall — every
 > prior SPP + Office artifact wiped first (the whole `%ALLUSERSPROFILE%\Microsoft\

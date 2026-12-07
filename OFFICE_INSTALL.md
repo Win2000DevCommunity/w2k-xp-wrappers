@@ -28,7 +28,20 @@ in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Hotfix`.
 Installs the Rollup1-augmented system DLLs, all `Ex*.dll` modules, the tools
 (`ExSpoof`/`ExCompatCfg`/`ExSvcAcctd`/`ExSvcHost`) into `%ProgramFiles%\ExWrapper`, and
 Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6). The `/reboot`
-applies the KnownDLL swaps via the session manager.
+applies the KnownDLL swaps via the session manager. After the restart the Local Service /
+Network Service account host runs permanently, and the spoof tools (`ExSpoofGui` in the Start
+Menu, `ExSpoof`/`ExCompatCfg` beside it) are what launch Office setup (step 4).
+
+**Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
+CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
+`InstallOSppMof` 1603 (ExCompat) included; an older `ExWrapperSetup.exe` has neither. Installing
+over an earlier ExWrapper is supported and is the normal update path: modules are replaced live
+(rename-aside), the system DLLs are re-staged for the restart, the original-file backups from the
+first install are kept for the uninstaller, and diagnostic DLLs that early test packages installed
+(`ExRpcrt4-diag.dll`, `ExRpcrt4-trace.dll`, `ExCompat-trace.dll`) are removed ("removed (no longer
+part of ExWrapper)" in the transcript). The package ships production builds only.
+(`build/assemble_package.sh` lays it out from the build; the VM harness `vm/run-aesprov3.sh` +
+`GINST.BAT` tests exactly this upgrade → restart → install path.)
 
 ### 1a. Verify the shim install in `system32` (do this every time)
 
@@ -178,55 +191,73 @@ read it to track progress and diagnose failures.
 - Watcher window: it prints each `ObjectName` it normalizes.
 - `SuppressModal=yes` hides error dialogs — the **log** is the source of truth, not the screen.
 
-## 7. Known remaining wall — 25004 (SPP product-key)
+## 7. Error 25004 (SPP product-key) — root cause found and fixed
 
-Even with every step above correct, the install reaches the SPP licensing step and fails at
-**"Installing PIDKEY"** with `0xC004F050 SL_E_INVALID_PRODUCT_KEY` (25004). Reaching 25004
-cleanly means steps 0–6 are all correct; everything before licensing works. This is the deep,
-separate blocker tracked in `DEFERRED_LOWLEVEL.md` (§ Office 2010 SPP / 25004).
+Until 2026-12-07 every install that got this far failed at **"Installing PIDKEY"** with
+`0xC004F050 SL_E_INVALID_PRODUCT_KEY` (25004). **Root cause:** osppsvc's XML license engine opens
+every license check with `CryptAcquireContextW(…, PROV_RSA_AES (24), CRYPT_VERIFYCONTEXT)` — the
+*Microsoft Enhanced RSA and AES Cryptographic Provider* that arrived with XP SP3 / Server 2003.
+Windows 2000 has no type-24 provider, so no license signature could be verified, the signed
+pkeyconfig was never trusted or decrypted, and the product-config collection stayed empty →
+0xC004F050. (Confirmed live: `vm/capture_cryptoapi.py` shows the one failing call,
+`NTE_PROV_TYPE_NOT_DEF`, then the validator with an empty collection.)
 
-**What is proven about 25004 (2026-12-07):**
+**Fix (in the installer since 2026-12-07 — nothing to do by hand):** ExAdvapi carries a
+PROV_RSA_AES provider for Windows 2000 (SHA-2, AES, RSA PKCS#1 v1.5 + OAEP; native CryptoAPI is
+always asked first) and hands it to `osppsvc.exe` in memory when ExAdvapi loads there. Just
+install the **current** `ExWrapperSetup.exe` (step 1) — an older installer does not have it.
+Technical detail: `DEFERRED_LOWLEVEL.md` **B13** and the 25004 section.
 
-- **It is not a cache/pollution problem.** A full clean-state reinstall — the entire SPP store,
-  the Office install, and the SPP/Office registry keys wiped first (`vm/CLEANUP.BAT`, all paths
-  derived at run time) — reproduces 25004 identically. So "previous Office trials" (what the
-  error text blames) is **not** the cause; do not chase store cleanup as the fix.
-- **It is not an OS-version problem.** The proof-of-purchase validator runs *inside*
-  `OSPPSVC.EXE`, and ExCompat already stamps that process's PEB to **XP 5.1.2600** (proven by
-  both a frozen-RAM PEB read and a live TEB→PEB walk at the validator). It sees XP and still
-  fails. `/set osppsvc.exe xpsp3` is kept (correct, harmless) but is not the fix.
-- **Nothing is missing on disk.** In the setup log, `CAInstallSppPlugin` succeeds (the SPP
-  plugin manifest installs) and `CAInstallLicenses` installs the licenses — afterwards the SPP
-  store holds `tokens.dat` + `Cache\cache.dat`, i.e. the pkeyconfig is present — and only then
-  does it log `Failed to install proof of purchase. HResult: 0xc004f050`. So the plugin and
-  key-config are both installed *before* the proof-of-purchase, yet osppsvc's in-memory
-  product-config collection (`OSPPOBJS [this+0x48]`) is empty at that moment.
-- **The config loader cannot be read statically** — it is Microsoft **Warbird**-obfuscated
-  (decrypts to RWX scratch at run time). Diagnosis is by GDB + RAM dump, not static RE.
+**Quick self-check on a machine:** `aesprovtest.exe` (built by `build/build.sh`) must print
+`AESPROV: RESULT pass=15 fail=0`.
 
-**A reload/timing cause was tested and REFUTED (`vm/run-pass2.sh`).** The idea was that osppsvc
-caches an empty config database at service start (it is demand-started to service the license
-*installs themselves*) and never reloads before the same-session proof-of-purchase. The test
-booted a machine whose `tokens.dat` already held the plugin + pkeyconfig (from a prior attempt)
-and re-ran licensing, so a **freshly-started** osppsvc read the already-present configs — and the
-collection was **still empty**. So it is not a timing problem; a fresh osppsvc that reads the
-installed configs still fails.
+**Confirmed on Windows 2000 (2026-12-07):** the Installer log of `ProPlusWW.msi` now shows every
+license installed, then `Installing PIDKEY` → `Starting ConsumeRight` → `InstallExecute. Return
+value 1` — the product key is accepted.
 
-**Current lead (H2): the W2K config load/parse itself diverges.** osppsvc reads `tokens.dat`
-(configs present) yet builds an empty collection on W2K. Prime suspects: signature verification
-of the signed configs (SHA-256/RSA via the ExBcrypt CNG shim), the XrML/XML parse (cf. the same
-setup log's `XML document load failed ... HResult: 0x1`), or a diverging registry/file read at
-enumerate. The fix, once the diverging step is found, will be in the relevant `Ex*` shim —
-**from foundations, no binary patched**. Next diagnostic: a **startup** trace of osppsvc (the
-load runs at service start, before the validator) — registry (`vm/capture_regtrace.py`) + crypto
-(ExBcrypt `-DEXB_TRACE`).
+**Next blocker, found and fixed the same day — `InstallOSppMof` (Windows Installer 1603).** With
+25004 gone, the install reached `InstallFinalize`, where the commit action runs
+`mofcomp ...\Wbem\OSPPWMI.MOF` to register the SPP WMI provider. That MOF sets
+`HostingModel = "NetworkServiceHost"`, a `__Win32Provider` property only Windows XP has; Windows 2000's
+WMI cannot store it, mofcomp fails and the whole install rolls back. ExCompat now hands mofcomp — and
+only mofcomp — the Windows 2000 form of such a MOF on the fly (the same text without that one
+assignment; providers on W2K always load in-process). Nothing is staged or modified on disk; it ships
+in the current installer. (An older ExCompat redirected mofcomp to a hand-copied `OSPPW2K.MOF`; nothing
+deployed that file, so mofcomp reported `error SYNTAX 0X0089: This is not a valid MOF file` at line 1
+— if you ever see that, the machine has an old ExWrapper: reinstall the current one.)
 
-> **GOTCHA — run setup SILENTLY to diagnose 25004.** With `Display Level="basic"` the 25004
-> error is a **modal dialog**: `setup.exe` never returns, so `GOFFICE-SETUP-RETURNED` never
+> **GOTCHA — read the Windows Installer log, not just the setup log.** The Office chainer's log can
+> omit a package's Installer messages entirely (seen for `ProPlusWW` on W2K). Set the logging policy
+> before setup — `HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer` `"Logging"="voicewarmupx"`
+> (`vm/MSILOG.REG`) — and every package writes a full verbose `MSI*.LOG` to the installing user's
+> `%TEMP%`; search it for `Return value 3` and the custom action just before it.
+
+
+What the 25004 investigation proved along the way (kept because it rules things out quickly if
+SPP ever misbehaves again): it is **not** a cache/pollution problem (a full clean-state
+reinstall — `vm/CLEANUP.BAT`, run-time-derived paths — reproduced it); **not** the OS version
+(the validator runs inside `OSPPSVC.EXE`, whose PEB already says XP 5.1.2600); **not** a
+reload/timing problem (a fresh osppsvc with the configs already stored failed identically). The
+SPP config loader is Microsoft *Warbird*-obfuscated, so diagnosis is by GDB + RAM dumps, not
+static RE.
+
+> **GOTCHA — run setup SILENTLY when diagnosing.** With `Display Level="basic"` an install
+> error (e.g. the old 25004) is a **modal dialog**: `setup.exe` never returns, so `GOFFICE-SETUP-RETURNED` never
 > prints and the batch appears to hang. Use `Display Level="none"` (see `vm/GOFFDIAG.BAT`) and
 > setup returns exit code **25004**, letting post-steps (log copy, `regedit /e` dumps) run. Log
 > to the FAT data disk (`Path="E:\LOGS"`), not `C:` — the C: logs are NTFS and not readable
 > offline from the host.
+>
+> **GOTCHA — never power the machine down while that modal 25004 dialog is up → Error 1704
+> next time.** The Office chainer installs several MSI packages per pass (e.g. *Publisher MUI*)
+> and rolls them **all** back only *after* the 25004 dialog is dismissed. Powering down at the
+> dialog leaves those packages in a **suspended** MSI transaction, and the next setup stops
+> before licensing with *"Error 1704. An installation for Microsoft Office Publisher MUI
+> (English) 2010 is currently suspended. You must undo the changes…"*. With
+> `Display Level="none"` setup completes its own rollback before returning, so nothing is left
+> suspended — use it for every repeated test run. (If a machine is already in the 1704 state,
+> let setup undo the suspended install, or restore a clean image; `CLEANUP.BAT` alone does not
+> clear the suspended MSI transaction.)
 
 ---
 

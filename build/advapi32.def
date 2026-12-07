@@ -27,6 +27,31 @@ OpenProcessToken@12
 CryptAcquireContextW@20
 CryptGenRandom@12
 CryptReleaseContext@8
+; The rest of the Windows 2000 CryptoAPI surface, imported by ExAdvapi's
+; CryptoAPI dispatcher (exadvapi_cryptoapi.c) to reach the native providers.
+CryptAcquireContextA@20
+CryptContextAddRef@12
+CryptGetProvParam@20
+CryptCreateHash@20
+CryptHashData@16
+CryptGetHashParam@20
+CryptSetHashParam@16
+CryptDuplicateHash@16
+CryptDestroyHash@4
+CryptGenKey@16
+CryptImportKey@24
+CryptExportKey@24
+CryptDuplicateKey@16
+CryptGetKeyParam@20
+CryptSetKeyParam@16
+CryptGetUserKey@12
+CryptDestroyKey@4
+CryptEncrypt@28
+CryptDecrypt@24
+CryptSignHashA@24
+CryptSignHashW@24
+CryptVerifySignatureA@24
+CryptVerifySignatureW@24
 RegSaveKeyW@12
 AllocateAndInitializeSid@44
 FreeSid@4

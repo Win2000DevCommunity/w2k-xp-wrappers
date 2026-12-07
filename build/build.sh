@@ -29,6 +29,13 @@ TOOLS=../tools
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
         -fno-stack-protector -fno-builtin -fms-extensions -Wall -I$INC"
 
+# Optional diagnostic switches for a one-off test build, e.g.
+#     EXWRAPPER_DIAGNOSTIC_DEFINES="-DEXADVAPI_CRYPTO_TRACE" ./build.sh
+# compiles every module with that macro defined. Each module's trace macro
+# has its own name (EXADVAPI_CRYPTO_TRACE, EXB_TRACE, EXRPC_SERVER_TRACE, ...),
+# so naming one affects only that module. Never set for a release build.
+CFLAGS="$CFLAGS ${EXWRAPPER_DIAGNOSTIC_DEFINES:-}"
+
 LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib"
 LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib"
 
@@ -66,6 +73,21 @@ clang $CFLAGS ../core/exformat.c  -o exformat.obj
 lld-link $LDDLL /base:0x10000000 /dll excore.obj exformat.obj kernel32.lib \
          /def:../core/excore.def /implib:excore.lib /out:ExCore.dll
 
+echo "== excrypto.lib (shared cryptographic primitives, static library) =="
+# The SHA-1/SHA-2/MD5, AES, RSA (Montgomery + CRT) and PKCS#1 primitives that
+# several modules need (see include/excrypto.h). Linked statically: every
+# module below gets excrypto.lib on its link line, and the linker pulls in
+# only the objects a module actually references, so modules that use no
+# cryptography carry none of it and no module depends on another at run time.
+# Verified on the host by test/host/excrypto_hosttest.py.
+cryptoobjs=""
+for src in ../core/crypto/*.c; do
+    obj="excrypto-$(basename "$src" .c).obj"
+    clang $CFLAGS -Wframe-larger-than=3500 "$src" -o "$obj"
+    cryptoobjs="$cryptoobjs $obj"
+done
+llvm-lib /out:excrypto.lib $cryptoobjs
+
 PES="ExCore.dll"
 for entry in $MODULES; do
     dir=$(echo "$entry"  | cut -d: -f1)
@@ -80,7 +102,7 @@ for entry in $MODULES; do
         clang $CFLAGS "$src" -o "$obj"
         objs="$objs $obj"
     done
-    lld-link $LDDLL /base:$base /dll $objs excore.lib \
+    lld-link $LDDLL /base:$base /dll $objs excore.lib excrypto.lib \
              kernel32.lib ole32.lib advapi32.lib ws2_32.lib user32.lib gdi32.lib \
              /def:../modules/$dir/$dir.def /implib:$dir.lib /out:$name.dll
     PES="$PES $name.dll"
@@ -90,6 +112,14 @@ echo "== comptest.exe (comparative harness) =="
 clang $CFLAGS ../test/comptest.c -o comptest.obj
 lld-link $LDEXE comptest.obj kernel32.lib /out:comptest.exe
 PES="$PES comptest.exe"
+
+echo "== aesprovtest.exe (on-target known-answer test of the PROV_RSA_AES provider) =="
+# Run on Windows 2000 after deploying ExAdvapi.dll: checks the provider against
+# vectors generated with Python's cryptography (test/host/gen_aesprov_vectors.py)
+# and reports PASS/FAIL lines to the console and COM1.
+clang $CFLAGS -I../test ../test/aesprovtest.c -o aesprovtest.obj
+lld-link $LDEXE aesprovtest.obj kernel32.lib /out:aesprovtest.exe
+PES="$PES aesprovtest.exe"
 
 echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # A standalone service EXE (not a shim DLL): the SCM starts it as LocalSystem and

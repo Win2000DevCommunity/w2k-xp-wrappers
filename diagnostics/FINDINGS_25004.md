@@ -755,3 +755,95 @@ Authoritative setup-log facts (GOFFDIAG silent run, 2026-12-07):
   then "CAInstallLicenses: Error: Failed to install proof of purchase. HResult: 0xc004f050."
   -> Error 25004 -> Catalyst Return code: 25004. (SPPREG.TXT absent: the plugin is a license in
   tokens.dat, not a registry key -- the "Plugins key empty" lead was a red herring.)
+
+## 2026-12-07 (cont): ROOT CAUSE CONFIRMED LIVE — osppsvc needs CryptoAPI PROV_RSA_AES (type 24)
+Static analysis of OSPPSVC.EXE (Ghidra, `scratchpad/ghidra_osppsvc_crypto.log`) found the XML
+security engine that verifies every license: it maps the XML-DSIG `SignatureMethod` URI
+(`xmldsig#rsa-sha1`, `xmldsig-more#rsa-sha256`, `#rsa-sha512`) to CALG_SHA1 / CALG_SHA_256 /
+CALG_SHA_512 but first ALWAYS calls
+
+    CryptAcquireContextW(&prov, NULL, NULL, PROV_RSA_AES /*24*/, CRYPT_VERIFYCONTEXT)
+
+The "Microsoft Enhanced RSA and AES Cryptographic Provider" (type 24, rsaenh.dll) arrived with
+XP SP3 / Server 2003; Windows 2000's rsaenh has no type-24 entry. Live confirmation
+(`vm/capture_cryptoapi.py`, GDB filtered to osppsvc's CR3, silent install, 2026-12-07 16:15):
+
+    ok   CryptAcquireContextW -> TRUE  caller=osppsvc.exe+0x82c2e  provType=PROV_RSA_FULL  flags=0xf0000000
+    ok   CryptAcquireContextW -> TRUE  caller=osppobjs.text        provType=PROV_RSA_FULL  flags=0xf0000000
+    FAIL CryptAcquireContextW -> FALSE err=NTE_PROV_TYPE_NOT_DEF caller=osppsvc.exe+0x2a94f4
+                                       provType=PROV_RSA_AES(XPSP3+) provider=NULL container=NULL flags=0xf0000000
+    >>> PoP VALIDATOR reached: this=0xae778 [this+0x48]=0x0 count[this+0x58]=0x0
+
+So every license signature check fails at its first step, the signed pkeyconfig is never
+trusted, its encrypted pkeyConfigData payload is never decrypted, and the product-config
+collection stays empty -> 0x80041023 -> 0xC004F050 -> Error 25004. This also explains every
+earlier observation: nothing missing on disk (the licenses ARE stored), not version-related
+(the PEB said XP), not timing (a fresh osppsvc fails the same way), and invisible to the GPA
+trace (CryptAcquireContextW is a static import). The earlier "crypto excluded" conclusion only
+covered CNG/BCrypt (ExBcrypt), not CryptoAPI.
+
+The full CryptoAPI surface osppsvc uses (all call sites inside OSPPSVC.EXE itself; no handle is
+passed to another module; osppsvc does not import crypt32): SHA-1/256/512 hashes read via
+HP_HASHSIZE + HP_HASHVAL; PUBLICKEYBLOB (bType 6, CALG_RSA_KEYX, 'RSA1') import with flags 0x40;
+PRIVATEKEYBLOB ('RSA2') import -> AT_KEYEXCHANGE key; CryptSignHashA(hash, AT_KEYEXCHANGE)
+little-endian output; CryptVerifySignatureA little-endian signature; SIMPLEBLOB (AES key wrapped
+with RSA-OAEP: SHA-1/MGF1, empty label) unwrapped with the private key + CRYPT_OAEP;
+PLAINTEXTKEYBLOB; CryptGenKey(CALG_AES_128/192/256, CRYPT_EXPORTABLE); CryptExportKey(SIMPLEBLOB,
+CRYPT_OAEP); CryptEncrypt/CryptDecrypt AES-CBC, zero IV, PKCS#5, final=TRUE, size queries.
+XML-Enc decrypt = CryptDecrypt(IV || ciphertext), first 16 plaintext bytes discarded.
+
+## 2026-12-07 (cont): THE FIX — a PROV_RSA_AES provider for Windows 2000, from foundations
+No binary patched, no stub. Three layers:
+  1. `core/crypto/` -> `excrypto.lib` (static, shared by the Ex* modules, like Microsoft's
+     rsa32.lib): MD5, SHA-1/256/384/512, AES-128/192/256 (FIPS-197), bignum with Montgomery
+     (CIOS) multiplication, RSA public/private (CRT + Bellcore fault check, falls back to d),
+     PKCS#1 v1.5 (signature + encryption) and OAEP (SHA-1/MGF1). Host-verified against Python
+     `cryptography`: 2563 checks, 0 failures (`test/host/excrypto_hosttest.py`).
+  2. `modules/exadvapi/exadvapi_aesprov.c` — the provider: ephemeral CRYPT_VERIFYCONTEXT
+     contexts of type 24 with the semantics of XP SP3's rsaenh for everything above (hash
+     objects, key import/export in every blob format osppsvc uses, AES CBC/ECB with feedback
+     register, RSA sign/verify/encrypt/decrypt, GenRandom from SystemFunction036). Handle
+     registry with reference counting; thread-safe (TSan clean). Host replay of osppsvc's exact
+     call sequences: 296 checks, 0 failures (`test/host/aesprov_hosttest.py`, ASan/UBSan + TSan).
+  3. `modules/exadvapi/exadvapi_cryptoapi.c` — 26 CryptoAPI entry points that route by handle:
+     native advapi32 ALWAYS first; only a native "type not defined" for an ephemeral type-24
+     request is served by the new provider; native handles pass straight through. They reach
+     osppsvc.exe through an in-memory rewrite of its own advapi32 import slots at ExAdvapi's
+     DLL_PROCESS_ATTACH (matched by image file name only — every language, any install path);
+     no other process is affected and nothing on disk changes.
+On-target known-answer test (`test/aesprovtest.c`, W2K SP4 + Rollup 1): 15/15 PASS, RSA-2048
+private operation 47 ms under TCG.
+
+## 2026-12-07 (cont): CONFIRMED — 25004 fixed on Windows 2000; next blocker = InstallOSppMof
+Installer-based run #3 (`vm/run-aesprov3.sh`): fresh copy of the clean master; the CURRENT
+`ExWrapperSetup.exe` (rebuilt, production modules only, with the PROV_RSA_AES provider) upgrades the
+machine `/silent /reboot` (transcript on COM1; it also retired the three diagnostic DLLs an older
+package had installed); after the restart phase B (`GOFFAES3.BAT`, from RunOnce) verifies the
+installer's files byte-for-byte, overlays the trace build of ExAdvapi, runs the self-test (15/15) and
+the silent ProPlus install through the installed spoof tools, with Windows Installer policy logging
+(`voicewarmupx`). ProPlusWW's policy log (`MSI18CEA.LOG`, 60 MB):
+    CAInstallLicenses:  Installing license: sl.PKEYCONFIG.SIGNED ... (all licenses)
+    CAInstallLicenses:  Installing PIDKEY
+    CAInstallLicenses:  Starting ConsumeRight
+    Action ended 19:05:46: InstallExecute. Return value 1.
+=> the proof of purchase is accepted: 25004 FIXED. Provider trace from osppsvc (pid 0x2a4):
+   cryptoapi-redirects-installed 0xf; acquire-context (type 24, VERIFYCONTEXT); create-hash SHA-1;
+   import-key PUBLICKEYBLOB (RSA1, CALG_RSA_KEYX); rsa-public 2048; verify-signature SHA-1 -> 0.
+Then InstallFinalize's commit action InstallOSppMof failed:
+    CAQuietExec: "...\WBEM\mofcomp.exe" "...\Wbem\OSPPWMI.MOF"
+    CAQuietExec:  (1): error SYNTAX 0X0089: This is not a valid MOF file
+    CAQuietExec:  Error 0x80070002: CAQuietExec Failed      -> rollback -> 1603
+Cause: OSPPWMI.MOF sets __Win32Provider.HostingModel (an XP addition that W2K's WMI schema lacks and
+cannot gain); ExCompat's old workaround redirected mofcomp to a hand-staged OSPPW2K.MOF that nothing
+deploys -> mofcomp read a missing file -> the misleading SYNTAX error at line 1. (Run #1's 1603 at the
+same point of the same package is this failure too. In runs #1 and #3 alike the Office chainer log
+omits ProPlusWW's Installer messages while the MUI packages' are present -- cause not determined; both
+packages show identical external-UI settings in their policy logs, the install itself is unaffected,
+and the Installer policy log is the complete record. Noted for later.)
+Fix: ExCompat now renders the W2K form on the fly inside mofcomp (exc_mofrender.c: HostingModel
+assignments of __Win32Provider instances removed; delete-on-close temp file; nothing staged or
+modified on disk). Host suite: 2469 checks; against Office's own OSPPWMI.MOF exactly one assignment
+removed with all 268 lines kept. Validation on W2K: installer-based run #4.
+Also found and fixed on the way: the installer package itself was stale (its modules\ExRpcrt4.dll was
+the HANDLER_PAUSE debug build, plus -diag/-trace DLLs) and the clean master carried the GPA-trace
+ExRpcrt4 in system32 (holds COM1 inside osppsvc). The package now ships production builds only.

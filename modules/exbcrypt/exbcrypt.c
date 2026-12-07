@@ -9,10 +9,15 @@
 
   Office 2010's Software Protection Platform needs it: the licensing engine
   (osppcext.dll / osppobjs.dll) resolves a set of BCrypt* hashing routines by name
-  out of "Bcrypt.dll" and uses them to hash/validate the product key when a
-  "proof of purchase" is installed. Where that load fails and the CryptoAPI
-  fallback has no SHA-256 -- i.e. on Windows 2000 -- key validation fails with
-  SL_E_INVALID_PRODUCT_KEY (install error 25004) even though the key is valid.
+  out of "Bcrypt.dll" and uses them for the token store's SHA-256 integrity hashes
+  and for the product-key signature check when a "proof of purchase" is installed.
+
+  (Historical note for maintainers: this module was first written on the theory
+  that its absence caused install error 25004. The confirmed root cause of 25004
+  turned out to be a different missing piece -- the CryptoAPI provider type
+  PROV_RSA_AES that osppsvc.exe's XML license engine requires, now supplied by
+  ExAdvapi, see modules/exadvapi/exadvapi_aesprov.c. These CNG routines are still
+  required on the same licensing path.)
 
   This module supplies a real Bcrypt.dll for Windows 2000: the primitive hashing
   surface those binaries call, with the digests implemented from first principles

@@ -5,7 +5,7 @@ later session can continue without re-deriving anything. This file is the index;
 current as work proceeds. The deep per-mechanism detail lives in `../DEFERRED_LOWLEVEL.md`;
 the user-facing overview in `../README.md`.
 
-Last updated: 2026-12-04 (session in progress).
+Last updated: 2026-12-07 (session in progress).
 
 ---
 
@@ -32,7 +32,9 @@ Hard rules (from the user, non-negotiable):
 | Blocker | State |
 |---|---|
 | **Error 1920** — osppsvc (SPP service) won't start | **SOLVED + validated end-to-end.** |
-| **Error 25004** — product-key validation fails | **OPEN; NOT pollution + OS-version ELIMINATED (2026-12-07).** A full clean-state reinstall reproduces it (so not a stale/corrupt cache); the validator is confirmed running *inside* `OSPPSVC.EXE`, which is version-XP (frozen-RAM PEB 5.1.2600) → version doubly excluded. Setup log: `CAInstallSppPlugin` succeeds + `CAInstallLicenses` installs the licenses (`tokens.dat` present), then "Failed to install proof of purchase. HResult: 0xc004f050" → the collection `[this+0x48]` is empty despite the configs being on disk. The config loader is Microsoft **Warbird**-encrypted (static RE impossible by design). Reload-timing **REFUTED** (pass-2: a freshly-started osppsvc with the configs already in `tokens.dat` STILL builds an empty collection), so the divergence is in the W2K config **load/parse** itself (H2) — next: trace osppsvc's startup config read + signature verify (`vm/capture_regtrace.py`, ExBcrypt `-DEXB_TRACE`). Missing-export, COM, and version all excluded. |
+| **Error 25004** — product-key validation fails | **FIXED + CONFIRMED on W2K (2026-12-07).** Root cause: osppsvc's XML license engine needs CryptoAPI **PROV_RSA_AES (type 24)**, which W2K lacks (`NTE_PROV_TYPE_NOT_DEF`, captured live). Fix: a PROV_RSA_AES provider in ExAdvapi (`exadvapi_aesprov.c` on `core/crypto`), handed to osppsvc in memory. Installer-based run #3: `Installing PIDKEY` → `Starting ConsumeRight` → `InstallExecute. Return value 1`. |
+| **InstallOSppMof** — Windows Installer 1603 in `InstallFinalize` | **FIXED in ExCompat (2026-12-07); W2K validation = run #4.** W2K's mofcomp cannot store `OSPPWMI.MOF`'s `__Win32Provider.HostingModel` (an XP-only property). The old redirect needed a hand-staged `OSPPW2K.MOF` nothing deployed (→ `error SYNTAX 0X0089 ... (1)`). ExCompat now renders the W2K form on the fly inside mofcomp (`exc_mofrender.c`; host suite 2469 checks). |
+| **Installer package** | **Rebuilt 2026-12-07.** Production modules only (it used to ship the HANDLER_PAUSE ExRpcrt4 + diag/trace DLLs); upgrades remove those diagnostic DLLs; ExSpoof now built reproducibly (`build-gui.sh`). Tests go through the installer (`vm/run-aesprov3.sh`/`run-aesprov4.sh`). |
 
 ### Error 1920 — SOLVED
 Root cause: the W2K Service Control Manager launches services via
@@ -45,7 +47,15 @@ installer). osppsvc imports USER32 so it gets ExCompat via AppInit automatically
 the gate level (fresh RAM dump shows services.exe RELAXED) and end-to-end (the installer now
 reaches 25004, i.e. past 1920, every run).
 
-### Error 25004 — OPEN (NOT pollution; OS-version ELIMINATED; reload-timing REFUTED; W2K config load/parse divergence [H2] 2026-12-07)
+### Error 25004 — FIXED (2026-12-07): Windows 2000 has no CryptoAPI PROV_RSA_AES provider
+
+> **RESOLVED.** osppsvc's license engine calls `CryptAcquireContextW(..., PROV_RSA_AES, VERIFYCONTEXT)`;
+> W2K has no type-24 provider (captured live: `NTE_PROV_TYPE_NOT_DEF` at osppsvc.exe+0x2a94f4), so no
+> license signature verified and the product-config collection stayed empty. ExAdvapi now provides
+> PROV_RSA_AES (see README / DEFERRED_LOWLEVEL.md B13); confirmed in run #3 (`Installing PIDKEY` →
+> `Starting ConsumeRight` → `InstallExecute` returns 1). The notes below are the diagnostic history.
+
+#### History — the investigation before the root cause was found
 
 > **CURRENT STATE (2026-12-07) — supersedes the version-spoof notes below.**
 > - **Not a cache/pollution problem** — a full clean-state reinstall (entire SPP store +
@@ -162,138 +172,93 @@ on disk; the step that reads it into the in-memory config cache is what fails/sk
 
 ---
 
-## 3. CURRENT ACTION — the GPA (GetProcAddress) trace diagnostic
+## 3. CURRENT ACTION — validate the full install through the installer (run #4)
 
-OSPP is a Vista+ component. The already-fixed crypto bug was exactly *"OSPPOBJS resolves a
-Vista+ export (`CryptImportPublicKeyInfoEx2`) via GetProcAddress → gets 0 on W2K → fails
-silently."* The config load may fail the same way on a **different** missing export. To find
-it, a new diagnostic build logs every by-name resolution the SPP engine makes.
+25004 is fixed and confirmed; the next blocker (`InstallOSppMof` → 1603) is fixed in ExCompat. Run #4
+(`vm/run-aesprov4.sh`) validates the whole chain the way a user installs: fresh copy of
+`w2kinstall/w2kclean.img` → `E:\GINST.BAT` upgrades with the current `D:\ExWrapperSetup\
+ExWrapperSetup.exe /silent /reboot` → restart (auto-logon armed once) → RunOnce starts
+`E:\GOFFAES3.BAT`: byte-compare of the installed modules/tools against the media, CLEANUP, event
+logs cleared, diagnostic overlay of the trace ExAdvapi (`EXADVAES.DLL`) + self-test
+(`AESTEST.EXE`), Windows Installer logging policy, silent ProPlus install through
+`%ProgramFiles%\ExWrapper\ExCompatCfg.exe` + `ExSpoof.exe`, then logs to `E:\LOGS` (chainer log,
+`MSI\MSI*.LOG`, SPP registry/store, services, event logs).
 
-- **Build flag `-DEXRPC_GPA_TRACE`** (`modules/exrpcrt4/exrpcrt4.c`). Logs `GPA <name>=0x<addr>`
-  per resolution to COM1 (`0x00000000` = export absent on W2K). Independent of
-  `EXRPC_SERVER_TRACE` (whose per-RPC trace floods COM1 ~20k lines and throttles the install
-  ~10×). Cached COM1 handle; filtered to the osppsvc process.
-- **`build/ExRpcrt4-gpa.dll`** — traces OSPPOBJS + OSPPCEXT (the crypto-engine modules).
-- **`build/ExRpcrt4-gpa2.dll`** (comprehensive, currently deployed) — also traces **OSPPC.DLL**
-  and the **OSPPSVC.EXE image**, and logs the crypto request itself so an "empty" trace can't
-  be mistaken for a dead one. Use this one.
-
-**Interpreting the result:**
-- A `GPA <name>=0x00000000` on the config-load path → **that export is the missing dependency.**
-  Implement it for real (e.g. in ExBcrypt/ExKernel/etc. as appropriate) and redirect that one
-  GetProcAddress slot to it, exactly like the Bcrypt RSA importer does for crypto. No patching.
-- If the trace shows resolutions but **no miss**, the load uses statically-imported APIs or COM
-  (e.g. MSXML via `CoCreateInstance`) → escalate to **GDB** on osppsvc's store-read/parse at
-  runtime, and/or a **RAM dump** at the config load to inspect whether the configs are in
-  memory. (gdbstub is always on: `qemu -s` = tcp:1234; see `vm/pidkey_capture.py` for the
-  late-attach pattern — remember to clear HW breakpoints before detaching.)
-- Leading structural hypothesis if no export is missing: the SPP product-config /
-  plugin registration (`HKLM\SOFTWARE\Microsoft\OfficeSoftwareProtectionPlatform\Plugins`,
-  observed empty) is created too late / fails on W2K, so osppsvc has nothing to load; or
-  osppsvc caches an empty config set at first use and never reloads after pkeyconfig is
-  installed mid-run → force a fresh osppsvc to handle PIDKEY after pkeyconfig lands.
+If run #4 completes: repeat once with **no diagnostic overlay** (pure installer build) as the
+acceptance run, then check activation state (`ospp.vbs /dstatus` → KMS client in grace; no KMS host
+exists in the VM) and that Office applications start.
 
 ---
 
 ## 4. KEY FILES, TOOLS, LOCATIONS
 
-**Shim source / builds** (`/home/claude/w2k-shim/`)
-- `modules/exrpcrt4/exrpcrt4.c` — the OSPP RPC/crypto shim. Holds the crypto redirect
-  (`ExEnsureCryptRedirect`, `ExGetProcAddressHook`, `ExPatchGetProcSlot`) and the new
-  `EXRPC_GPA_TRACE` logging + extended coverage.
-- `build/build.sh` — full suite cross-build (clang i686-windows-msvc + lld-link, no CRT,
-  OS version 5.00, then `fix_w2k_bss.py` + `fix_forwarders.py`). ExRpcrt4 base 0x23000000.
-- Diagnostic ExRpcrt4 variants in `build/`: `ExRpcrt4-gpa.dll`, `ExRpcrt4-gpa2.dll` (GPA),
-  `ExRpcrt4-diag.dll` (HANDLER_PAUSE), `ExRpcrt4-trace.dll` (SERVER_TRACE),
-  `ExRpcrt4.dll` (production, no -D flags — RESTORE this for the final package).
-- `modules/exsetupgui/exwrapsetup.c` — the ExWrapper installer (holds the 1920 fix:
-  `ExCompatCfg /relax services.exe`).
+**Source** (`/home/claude/w2k-shim/`)
+- `core/crypto/` → `excrypto.lib` — shared static crypto (SHA-1/2, AES, Montgomery RSA, PKCS#1, OAEP).
+- `modules/exadvapi/exadvapi_aesprov.c` (provider), `exadvapi_cryptoapi.c` (26 entry points +
+  osppsvc import redirect), `exadvapi_crypto.h`. Trace build: `EXWRAPPER_DIAGNOSTIC_DEFINES=
+  "-DEXADVAPI_CRYPTO_TRACE" ./build.sh` (events + every refused request on COM1, `EXAES[pid]`).
+- `modules/excompat/excompat.c` + `exc_mofrender.c/.h` — version spoof resident + mofcomp rendering.
+- `modules/exsetupgui/exwrapsetup.c` — the installer (now also retires diagnostic DLLs on upgrade).
+- `build/build.sh` (modules), `build-excompat.sh`, `build-gui.sh` (ExSpoof + ExSpoofGui),
+  `build-setup.sh` (installer), `assemble_package.sh` (→ `dist/ExWrapperSetup`, production only).
+- Tests: `test/host/excrypto_hosttest.py` (2563), `aesprov_hosttest.py` (296, ASan/UBSan + TSan),
+  `mofrender_hosttest.py` (2469); on target `build/aesprovtest.exe` (15/15).
 
-**VM / run harness** (`/home/claude/vm/`)
-- `run-office-dump.sh` — boots the install VM: C=`w2kinstall/w2kclean.img` (NTFS, shims baked
-  in), D=`w2kinstall/payload.img` (FAT, ExWrapper installer + modules), E=`office_data.img`
-  (FAT, Office source + batches). `-m 1024 -smp 2`, gdbstub `-s`, QMP `mon-fresh.sock`,
-  COM1 → `w2krun-serial.log`.
-- `drive.py` — QMP driver: `shot NAME` (screenshot → /tmp/claude-0/w2kshots/), `click X Y`,
-  `type "STR"`, `key CHORD`. Desktop is 800×600.
-- `fatput.py` / `fatread.py` — read/write files in a FAT image. **office_data.img / payload.img
-  need `W2KIMG=<img> PART_OFF=1048576`.** (w2kclean.img C: is NTFS — not fatput-able.)
-- `fix_w2k_bss.py`, `fix_forwarders.py` (in `w2k-shim/tools/`) — post-link W2K fixups.
-- `pidkey_capture.py` — late-attach GDB capture at the PIDKEY handler (TCP gdbstub).
-
-**On-image batches** (all on E: = office_data.img, FAT, editable offline)
-- `GOFF4.BAT` — the Office install launcher (writes OIC.XML, relaxes loader gate for
-  setup/ose/osppsvc, registers MSXML6, launches `setup.exe /config`). **Modified this session**
-  to rename-then-copy the GPA ExRpcrt4 build (`EXRPCGPA.DLL`) into system32 before launch.
-- `RECON.BAT` — stages all shim chunks `EXWSTG\F0000..F0064.BIN` → `C:\EXWSET\` (does NOT
-  deploy to system32; ExWrapperSetup.exe does that).
-- `SPPUP.BAT` / `OFFPREP.BAT` — per-boot SPP bring-up (stop+delete osppsvc, start the
-  account-host watcher, SPPBASE, relax osppsvc gate, MKOSPPSV, start osppsvc).
-- `EXRPCGPA.DLL` — the currently-staged GPA ExRpcrt4 build (= `build/ExRpcrt4-gpa2.dll`).
-
-**RE tools** (`/home/claude/retools/`)
-- `./rea decompile <bin> <addr> --snapshot <snap> --format json` — Ghidra-backed decompiler.
-  Snapshots: `osppsvc.snap`, `osppobjs.snap` (created this session). OSPP binaries cached in
-  `/tmp/claude-0/ospp/` and `.../scratchpad/ospp/`. OSPPOBJS ImageBase 0x6f000000.
+**VM harness** (`/home/claude/vm/`)
+- `run-aesprov4.sh` (current) / `run-aesprov3.sh` — installer-based runs (see §3).
+- Payload disk `w2kinstall/payload.img` (D:): rebuilt from `dist/ExWrapperSetup` with
+  `mkfat32.py` + `fatdeploy_tree.py` (long names), disk signature preserved so it stays D:.
+- `ntfsread.py IMAGE ls|get|md5 PATH` — offline read of the NTFS C: of a powered-off image
+  (e.g. verify system32 / Program Files files, read logs). Uses `dissect.ntfs` (pip).
+- `fetch_logs.py OUTDIR [LOGS]` — copy E:\LOGS (recursively) + UTF-8 twins of every log.
+- `fatput.py` / `fatread.py` / `fatdel.py` / `fatls.py` (8.3 names) with
+  `W2KIMG=<img> PART_OFF=1048576` for office_data.img / payload.img.
+- On E:: `GINST.BAT`, `GOFFAES3.BAT`, `CLEANUP.BAT`, `MSILOG.REG`, `EVTDUMP.VBS`,
+  `EXADVAES.DLL` (trace ExAdvapi), `AESTEST.EXE`. Sources: `/tmp/claude-0/*.src.bat`.
 
 ---
 
-## 5. RUN PROCEDURE (re-run the install + capture a trace)
+## 5. RUN PROCEDURE
 
-1. Ensure VM is **off** (`pgrep -f w2kclean.img`); graceful stop via QMP `system_powerdown`
-   to flush the NTFS FS (a hard kill leaves it dirty → autochk next boot, which is fine but
-   slower).
-2. (If changing the shim) build the variant, then **with the VM off** stage it on E::
-   `cp build/ExRpcrt4-<v>.dll /tmp/.../EXRPCGPA.DLL` then
-   `W2KIMG=…/office_data.img PART_OFF=1048576 python3 fatput.py …/EXRPCGPA.DLL EXRPCGPA.DLL`.
-   Verify with fatread + cmp.
-3. Boot with a **long timeout** (the install is ~45–55 min on TCG):
-   `Bash run-office-dump.sh` with `run_in_background` and `timeout: 7200000` (2 h). The 30-min
-   default WILL kill it mid-install.
-4. Wait for the logon dialog (~2–3 min, autochk if dirty). Log in: `drive.py click 395 318`
-   (Administrator, empty password).
-5. **GOFF4.BAT does not auto-run this session** — launch it manually:
-   Start (`click 26 586`) → Run (`click 83 517`) → `type "E:\GOFF4.BAT"` → OK (`click 137 537`).
-   Confirm `GOFFICE-GPASWAP-rc=0` on the serial (the rename-then-copy swap worked).
-6. Let it run. Arm a `Monitor` on `w2krun-serial.log` for `=0x00000000` and the install end
-   (`25004`, `SETUP-RETURNED`); re-arm every 30 min until the config load.
-7. Analyze: `tr -d '\000' < w2krun-serial.log | grep 'GPA '` — look for `=0x00000000` lines.
+1. Build: `build/build.sh`, `build-excompat.sh`, `build-gui.sh`, `build-setup.sh`, then
+   `assemble_package.sh`. Rebuild `payload.img` from `dist/ExWrapperSetup` (VM off).
+2. Stage batches/diagnostics on E: with `fatput.py` (VM off); verify with `fatread.py` + `cmp`.
+3. `run-aesprov4.sh` in the background with a 2 h timeout; arm a Monitor on the serial log for
+   `GINST-|GAES3-|AESPROV: (RESULT|FAIL)|EXAES ... FAIL`.
+4. After `GAES3-DONE` + powerdown: `fetch_logs.py` E:\LOGS; in the ProPlusWW `MSI*.LOG` search
+   `Return value 3` and read the custom action just before it.
 
 ---
 
-## 6. COMPLETION CHECKLIST (do when the fix works — Office installs clean)
+## 6. COMPLETION CHECKLIST
 
-- [ ] Implement the real fix (missing-export redirect, or reload/registration path) in the
-      appropriate module, production-quality, all-locales, no patch/stub.
-- [ ] Restore **production** ExRpcrt4 (rebuild with no `-D` flags) and re-stage the package:
-      put the fix in the shipped binaries; re-run `RECON.BAT` chunking / `assemble_package.sh`.
-- [ ] Full clean validation run (production shims, no diagnostic) → Office installs + activates.
-- [ ] Snapshot a known-good image if disk allows.
-- [ ] Update `README.md`, `DEFERRED_LOWLEVEL.md`, and this folder with the final mechanism.
+- [x] 25004 root cause found and fixed (PROV_RSA_AES provider), confirmed on W2K.
+- [x] InstallOSppMof root cause found; fix implemented + host-tested (W2K validation: run #4).
+- [x] Installer package production-only, upgrade-clean; tests go through the installer.
+- [ ] Full install completes (run #4), then an acceptance run without diagnostic overlay.
+- [ ] Activation state + Office apps start.
+- [ ] Docs + repo (`Win2000DevCommunity/w2k-xp-wrappers`, branch `dev`) updated.
 
 ---
 
 ## 7. GOTCHAS (don't re-learn these the hard way)
 
-- **system32\ExRpcrt4.dll is locked at boot** (loaded early via AppInit/forwarders). A plain
-  `copy` over it fails ("being used by another process"). W2K **does allow renaming a loaded
-  DLL**, so: `ren ExRpcrt4.dll ExRpcrt4.gpabak` then `copy GPA build → ExRpcrt4.dll`; new loads
-  (osppsvc, demand-started later) map the new file. GOFF4.BAT now does this.
-- **Background QEMU needs `timeout: 7200000`.** The default 30 min killed a run mid-file-copy.
-- **FAT stale-cache:** never stage to a FAT image while the VM has it mounted — the guest
-  won't see the change. Stage with the VM off.
-- **w2kclean.img C: is NTFS**; no offline NTFS write tools here. Reach system32 only via the
-  running guest (boot-copy / rename-then-copy). The batches live on E: (FAT) and ARE editable
-  offline.
-- **Post-25004 rollback wipes the SPP state** (store dir + registry removed) — inspect during
-  the run (or via a longer handler pause), not after.
-- **GOFF4.BAT is launched manually** this session (Startup auto-run didn't fire).
-- **OSPP is obfuscated** — don't sink time into static RE of `FUN_6f08241f` et al.; use
-  runtime (GPA trace, GDB, RAM dump).
-- The real All Users profile here is `All Users.WINNT` — always resolve via
-  `%ALLUSERSPROFILE%` / `SHGetFolderPath`, never hardcode.
-- The SPP store is at `%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform\` (directly
-  under `...\Microsoft`, NOT under `Application Data`).
+- **Serial ports are exclusive.** Any process holding COM1 open (the GPA-trace ExRpcrt4, a test
+  program) silences every other writer in that process and stalls retrying writers. Trace code opens
+  COM1 per line; never combine the GPA-trace ExRpcrt4 with the ExAdvapi trace.
+- **Check what the master image really carries.** `w2kclean.img` had the GPA-trace ExRpcrt4 in
+  system32 and the old installer had a debug ExRpcrt4 — verify with `ntfsread.py md5` before trusting
+  a run, and deploy through the current installer.
+- **The chainer log can omit a package's Installer messages** (ProPlusWW): always set the Installer
+  logging policy (`MSILOG.REG`, `voicewarmupx`) and read `MSI*.LOG`.
+- **A full W2K event log drops new events** (512 KB, keep 7 days): clear before the run
+  (`EVTDUMP.VBS /clear`).
+- **cmd `%%~nxF` on long names misbehaves on W2K** — iterate a relative wildcard after `pushd`.
+- Background QEMU needs `timeout: 7200000`; stage FAT images only with the VM off; C: is NTFS
+  (read it offline with `ntfsread.py`; write it only from inside the guest).
+- The All Users profile is `All Users.WINNT` here — always `%ALLUSERSPROFILE%`. The SPP store is
+  `%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform\`.
+- OSPP is Warbird-obfuscated: use runtime evidence (traces, GDB, RAM dumps), not static RE.
 
 ---
 

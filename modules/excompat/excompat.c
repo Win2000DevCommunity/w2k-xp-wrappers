@@ -1550,55 +1550,102 @@ static void ExcInstallCreateProcessHook(void)
 }
 
 /*===========================================================================
-  OSPP WMI provider registration on Windows 2000 -- the mofcomp MOF redirect.
+  Windows XP provider registrations on Windows 2000 WMI -- the mofcomp
+  HostingModel rendering.
 
-  Office 2010 registers its Software Protection Platform WMI provider
-  (OSppProvider) by having setup's "InstallOSppMof" custom action run
-      mofcomp.exe <...>\OSPPWMI.MOF
-  That MOF declares the provider with
-      HostingModel = "NetworkServiceHost";
-  HostingModel is a property Windows XP ADDED to the __Win32Provider WMI system
-  class when it introduced out-of-process (decoupled) provider hosting. Windows
-  2000's __Win32Provider predates that feature and has no such property, and a
-  Windows 2000 WMI system class cannot be extended at run time: adding the
-  property through the API fails with WBEM_E_INVALID_OPERATION (0x80041016), and
-  a mofcomp class redefinition silently no-ops. So when mofcomp stores an
-  instance that sets HostingModel, the store fails with WBEM_E_NOT_FOUND
-  (0x80041002), mofcomp returns failure, the InstallOSppMof action fails, and the
-  whole Office install rolls back with error 1603.
+  Windows XP added the HostingModel property to the __Win32Provider WMI system
+  class when it introduced decoupled (out-of-process) provider hosting. A
+  provider registration that sets it, e.g.
+      instance of __Win32Provider as $P { ...; HostingModel = "NetworkServiceHost"; };
+  asks WMI to load that provider in a separate host process under the named
+  account. Windows 2000's __Win32Provider predates the feature and has no such
+  property, and a Windows 2000 WMI system class cannot be extended at run time
+  (adding the property through the API fails with WBEM_E_INVALID_OPERATION,
+  0x80041016; a mofcomp class redefinition silently no-ops). So mofcomp's store
+  of such an instance fails with WBEM_E_NOT_FOUND (0x80041002) and mofcomp
+  returns failure. Office 2010's "InstallOSppMof" commit custom action does
+  exactly that (mofcomp ...\Wbem\OSPPWMI.MOF, which registers the Software
+  Protection Platform provider OSppProvider), and its failure rolls the whole
+  Office install back with Windows Installer error 1603.
 
-  The property is only a host-identity selector for out-of-process hosting, which
-  Windows 2000 does not do: every Windows 2000 WMI provider loads in-process
-  under the WMI service (winmgmt). Dropping the single HostingModel line yields a
-  registration that compiles and stores cleanly and leaves the provider loading
-  exactly the way a native Windows 2000 provider would -- the correct behaviour
-  for this platform. (Confirmed on this image: a HostingModel-free rendering of
-  OSPPWMI.MOF compiles with mofcomp returning 0 and "Storing data ... Done!".)
+  Windows 2000 hosts every WMI provider in-process inside the WMI service, so on
+  this platform the correct registration is the same one without the host
+  selector: the provider then loads exactly the way every native Windows 2000
+  provider does. (Verified on Windows 2000: OSPPWMI.MOF without its HostingModel
+  assignment compiles with mofcomp returning 0 and "Storing data ... Done!".)
 
-  Rather than modify any file Office ships, ExCompat stages that HostingModel-free
-  rendering alongside it as C:\OSPPW2K.MOF and, ONLY inside the mofcomp process
-  that setup launches, redirects the open of "...\OSPPWMI.MOF" to it. The redirect
-  is an in-memory inline hook on ntdll!NtCreateFile -- the single kernel entry
-  that every file-open path bottoms out at (mofcomp delegates its file I/O to
-  wbemcomn.dll, which opens via kernel32!CreateFileA -> NtCreateFile, so an inline
-  hook on NtCreateFile is required; an import-table hook would not see it). No
-  file on disk is altered, and no process other than mofcomp is touched.
+  ExCompat therefore gives the MOF compiler -- and only it -- a Windows 2000
+  rendering of any MOF it reads that sets HostingModel on a __Win32Provider
+  instance. Inside mofcomp.exe an in-memory hook on ntdll!NtCreateFile (the
+  kernel entry every file open bottoms out at: mofcomp opens its input through
+  wbemcomn.dll -> kernel32!CreateFileA, so an import-table hook would not see
+  it) lets every open proceed normally; for a read-only, synchronous open of a
+  *.MOF file it then reads the file through the handle it got and, only when
+  the text assigns HostingModel inside an "instance of __Win32Provider" block,
+  hands mofcomp a handle to a delete-on-close temporary file holding the same
+  text with just those assignments removed. Every other open -- other files,
+  MOFs without the property, anything that could write -- is untouched (a MOF
+  that is read but left as is gets its file position rewound to the start).
+
+  Nothing on disk is modified (the temporary file disappears when mofcomp closes
+  it), nothing has to be staged in advance, and no path or file name is
+  hard-coded: the rendering is derived at run time from whichever MOF is being
+  compiled, in its own encoding (UTF-16LE with a byte-order mark, as Office
+  ships it, or 8-bit text), so it is right for every Office build and every
+  Windows 2000 language edition. Line breaks inside a removed assignment are
+  kept, so mofcomp's line numbers still match the original file.
+
+  (This replaces an earlier redirect to a pre-rendered OSPPW2K.MOF, which had to
+  be copied next to OSPPWMI.MOF by hand: nothing deployed it, so in a real
+  install mofcomp read a missing file and failed with "error SYNTAX 0X0089: This
+  is not a valid MOF file" at line 1.)
+
+  Not covered (see DEFERRED_LOWLEVEL.md): WMI "autorecover" -- a repository
+  rebuild recompiles the registered MOFs inside the WMI service itself rather
+  than in mofcomp.exe.
 ===========================================================================*/
 
-/* The MOF Office setup compiles, and the HostingModel-free rendering ExCompat
-   redirects it to. Both file names are matched/substituted by name only, and are
-   the same length (11 characters), so the redirect replaces just the final path
-   component in the caller's own object name -- keeping whatever drive, system
-   directory and locale the caller used (e.g. "\??\D:\WINDOWS\system32\Wbem\...").
-   OSPPW2K.MOF is staged alongside OSPPWMI.MOF, so no path is hard-coded here. */
-#define EXC_OSPP_MOF_NAMELEN 11                 /* wcslen("OSPPWMI.MOF") == 11 */
-static const WCHAR kExcOsppMofName[] =
-    { 'O','S','P','P','W','M','I','.','M','O','F', 0 };
-static const WCHAR kExcOsppW2kName[] =
-    { 'O','S','P','P','W','2','K','.','M','O','F', 0 };
-/* Upper bound on the object-name length this redirect will rewrite (NT paths for
-   the MOF are far shorter; a longer name is passed through untouched). */
-#define EXC_REDIR_MAX_CHARS 1024
+#include "exc_mofrender.h"   /* the MOF scanner/renderer (host-testable, no Win32) */
+
+/* File-system entry points and constants the rendering uses (kernel32 only).
+   Repeating a prototype the optional trace block also declares is harmless. */
+__declspec(dllimport) HANDLE WINAPI CreateFileW(LPCWSTR name, DWORD access, DWORD share, PVOID security,
+                                                DWORD disposition, DWORD flags, HANDLE templateFile);
+__declspec(dllimport) BOOL   WINAPI ReadFile(HANDLE file, PVOID buffer, DWORD bytes, DWORD *done, PVOID overlapped);
+__declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE file, LPCVOID buffer, DWORD bytes, DWORD *done, PVOID overlapped);
+__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) DWORD  WINAPI SetFilePointer(HANDLE file, LONG distance, LONG *distanceHigh, DWORD method);
+__declspec(dllimport) DWORD  WINAPI GetFileSize(HANDLE file, DWORD *sizeHigh);
+__declspec(dllimport) DWORD  WINAPI GetTempPathW(DWORD capacity, LPWSTR buffer);
+__declspec(dllimport) UINT   WINAPI GetTempFileNameW(LPCWSTR directory, LPCWSTR prefix, UINT unique, LPWSTR name);
+__declspec(dllimport) BOOL   WINAPI DeleteFileW(LPCWSTR name);
+__declspec(dllimport) HANDLE WINAPI GetProcessHeap(void);
+__declspec(dllimport) PVOID  WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
+__declspec(dllimport) BOOL   WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
+
+#define EXC_GENERIC_READ             0x80000000UL
+#define EXC_GENERIC_WRITE            0x40000000UL
+#define EXC_FILE_READ_DATA           0x00000001UL
+/* Any access that could change the file or its metadata: such opens are never
+   given a rendering. GENERIC_WRITE, GENERIC_ALL, FILE_WRITE_DATA,
+   FILE_APPEND_DATA, FILE_WRITE_EA, FILE_WRITE_ATTRIBUTES, DELETE, WRITE_DAC,
+   WRITE_OWNER. */
+#define EXC_ANY_WRITE_ACCESS         (0x40000000UL | 0x10000000UL | 0x00000002UL | 0x00000004UL | \
+                                      0x00000010UL | 0x00000100UL | 0x00010000UL | 0x00040000UL | \
+                                      0x00080000UL)
+#define EXC_FILE_OPEN                1           /* NtCreateFile disposition: open existing */
+#define EXC_FILE_SYNCHRONOUS_IO_MASK 0x00000030UL /* FILE_SYNCHRONOUS_IO_(NON)ALERT */
+#define EXC_FILE_SHARE_READ          0x00000001UL
+#define EXC_FILE_SHARE_DELETE        0x00000004UL
+#define EXC_CREATE_ALWAYS            2
+#define EXC_FILE_ATTRIBUTE_TEMPORARY 0x00000100UL
+#define EXC_FILE_FLAG_DELETE_ON_CLOSE 0x04000000UL
+#define EXC_FILE_BEGIN               0
+#define EXC_INVALID_FILE_SIZE        0xFFFFFFFFUL
+#define EXC_MOF_MAX_BYTES            (16UL * 1024UL * 1024UL) /* far above any real MOF */
+
+/* File-name suffix of the files the hook inspects. */
+static const WCHAR kExcMofSuffix[] = { '.','M','O','F', 0 };
 
 /* ntdll!NtCreateFile -- the eleven-argument native file-open system service. */
 typedef NTSTATUS (WINAPI *PFN_NtCreateFile)(
@@ -1606,7 +1653,7 @@ typedef NTSTATUS (WINAPI *PFN_NtCreateFile)(
     PVOID IoStatusBlock, PVOID AllocationSize, ULONG FileAttributes, ULONG ShareAccess,
     ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
 
-/* State for the redirect, armed once in the mofcomp process. The trampoline holds
+/* State for the hook, armed once in the mofcomp process. The trampoline holds
    the stolen prologue plus a jump back and is executed as code, so it lives for
    the life of the never-unloaded DLL. */
 static PFN_NtCreateFile g_realNtCreateFile;           /* -> trampoline            */
@@ -1628,9 +1675,7 @@ static BOOL ExcProcessIsMofcomp(const EXC_IMAGE_CONTEXT *ctx)
 
 /*
  * Whether a counted path (as passed to NtCreateFile) ends with the given
- * NUL-terminated wide file name, compared case-insensitively over ASCII. Used to
- * recognise the one file this module redirects without caring which directory the
- * caller named it in.
+ * NUL-terminated wide suffix, compared case-insensitively over ASCII.
  */
 static BOOL ExcUnicodeEndsWithI(const EXC_UNICODE_STRING *us, const WCHAR *suffix)
 {
@@ -1648,58 +1693,96 @@ static BOOL ExcUnicodeEndsWithI(const EXC_UNICODE_STRING *us, const WCHAR *suffi
 }
 
 /*
- * The NtCreateFile replacement. An open of OSPPWMI.MOF is reissued against the
- * HostingModel-free OSPPW2K.MOF staged beside it; every other open is an exact
- * pass-through. The substitute object attributes are a copy of the caller's with
- * only the final path component rewritten in place -- the caller's drive, system
- * directory and any RootDirectory handle are preserved, so the redirect carries
- * no hard-coded path and works whatever the drive letter, system folder
- * (WINNT/WINDOWS) or locale. All other open semantics the caller chose are kept.
+ * After a successful read-only open of a MOF file in mofcomp: if the file sets
+ * HostingModel on a __Win32Provider instance, replace *fileHandle with a handle
+ * to a delete-on-close temporary file holding the Windows 2000 rendering. On
+ * every other outcome -- nothing to change, or any step failing -- the caller
+ * keeps its own handle, rewound to the start, exactly as the open returned it.
+ */
+static void ExcSubstituteWindows2000Mof(HANDLE *fileHandle)
+{
+    static const WCHAR kTempPrefix[] = { 'e','x','m', 0 };
+    HANDLE heap = GetProcessHeap(), original = *fileHandle, rendered;
+    DWORD  sizeHigh = 0, size = GetFileSize(original, &sizeHigh), got = 0, written = 0;
+    BYTE  *content = NULL, *output = NULL;
+    EXC_MOF_SPAN spans[EXC_MOF_MAX_REMOVALS];
+    EXC_MOF_TEXT text;
+    ULONG  spanCount, outputBytes;
+    WCHAR  tempDirectory[MAX_PATH], tempFile[MAX_PATH];
+    DWORD  tempLength;
+
+    if (size == EXC_INVALID_FILE_SIZE || sizeHigh != 0 || size < 2 || size > EXC_MOF_MAX_BYTES) return;
+    content = (BYTE *)HeapAlloc(heap, 0, size);
+    output  = (BYTE *)HeapAlloc(heap, 0, size);
+    if (content == NULL || output == NULL) goto release;
+    if (!ReadFile(original, content, size, &got, NULL) || got != size) goto rewind;
+
+    ExcMofDescribe(&text, content, size);
+    spanCount  = ExcMofFindHostingModelAssignments(&text, spans);
+    if (spanCount == 0) goto rewind;                            /* nothing to change */
+    outputBytes = ExcMofRender(&text, spans, spanCount, output);
+
+    tempLength = GetTempPathW(MAX_PATH, tempDirectory);
+    if (tempLength == 0 || tempLength >= MAX_PATH - 14) goto rewind;
+    if (GetTempFileNameW(tempDirectory, kTempPrefix, 0, tempFile) == 0) goto rewind;
+    rendered = CreateFileW(tempFile, EXC_GENERIC_READ | EXC_GENERIC_WRITE,
+                           EXC_FILE_SHARE_READ | EXC_FILE_SHARE_DELETE, NULL, EXC_CREATE_ALWAYS,
+                           EXC_FILE_ATTRIBUTE_TEMPORARY | EXC_FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (rendered == INVALID_HANDLE_VALUE) { DeleteFileW(tempFile); goto rewind; }
+    if (!WriteFile(rendered, output, outputBytes, &written, NULL) || written != outputBytes ||
+        SetFilePointer(rendered, 0, NULL, EXC_FILE_BEGIN) != 0) {
+        CloseHandle(rendered);                                  /* deletes the file */
+        goto rewind;
+    }
+    CloseHandle(original);
+    *fileHandle = rendered;
+    EXC_TRACE("mofcomp: compiling the Windows 2000 rendering (HostingModel assignments removed)",
+              NULL, spanCount, 1);
+    goto release;
+
+rewind:
+    SetFilePointer(original, 0, NULL, EXC_FILE_BEGIN);
+release:
+    if (content != NULL) HeapFree(heap, 0, content);
+    if (output != NULL)  HeapFree(heap, 0, output);
+}
+
+/*
+ * The NtCreateFile replacement. Every open is performed exactly as requested;
+ * a successful read-only, synchronous open of a *.MOF file is then offered to
+ * ExcSubstituteWindows2000Mof. The status the caller sees is always the real
+ * open's status.
  */
 NTSTATUS WINAPI ExcNtCreateFile(
     HANDLE *FileHandle, ULONG DesiredAccess, EXC_OBJECT_ATTRIBUTES *ObjectAttributes,
     PVOID IoStatusBlock, PVOID AllocationSize, ULONG FileAttributes, ULONG ShareAccess,
     ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength)
 {
+    NTSTATUS status;
     if (g_realNtCreateFile == NULL)                 /* armed before use; defensive  */
         return (NTSTATUS)0xC0000002L;               /* STATUS_NOT_IMPLEMENTED        */
 
-    if (ObjectAttributes != NULL && ObjectAttributes->ObjectName != NULL &&
-        ExcUnicodeEndsWithI(ObjectAttributes->ObjectName, kExcOsppMofName)) {
-        EXC_UNICODE_STRING *orig  = ObjectAttributes->ObjectName;
-        ULONG               chars = orig->Length / sizeof(WCHAR);
-        if (chars >= EXC_OSPP_MOF_NAMELEN && chars < EXC_REDIR_MAX_CHARS) {
-            WCHAR                 nameBuf[EXC_REDIR_MAX_CHARS];
-            EXC_OBJECT_ATTRIBUTES redirected = *ObjectAttributes;
-            EXC_UNICODE_STRING    redirName;
-            ULONG i;
-            /* Copy the caller's path, then overwrite the trailing "OSPPWMI.MOF"
-               with "OSPPW2K.MOF" (identical length), leaving the directory. */
-            for (i = 0; i < chars; i++) nameBuf[i] = orig->Buffer[i];
-            for (i = 0; i < EXC_OSPP_MOF_NAMELEN; i++)
-                nameBuf[chars - EXC_OSPP_MOF_NAMELEN + i] = kExcOsppW2kName[i];
-            nameBuf[chars] = 0;
-            redirName.Buffer        = nameBuf;
-            redirName.Length        = (USHORT)(chars * sizeof(WCHAR));
-            redirName.MaximumLength = (USHORT)((chars + 1) * sizeof(WCHAR));
-            redirected.ObjectName   = &redirName;
-            return g_realNtCreateFile(FileHandle, DesiredAccess, &redirected, IoStatusBlock,
-                                      AllocationSize, FileAttributes, ShareAccess,
-                                      CreateDisposition, CreateOptions, EaBuffer, EaLength);
-        }
-    }
-    return g_realNtCreateFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
-                              AllocationSize, FileAttributes, ShareAccess,
-                              CreateDisposition, CreateOptions, EaBuffer, EaLength);
+    status = g_realNtCreateFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
+                                AllocationSize, FileAttributes, ShareAccess,
+                                CreateDisposition, CreateOptions, EaBuffer, EaLength);
+    if (status >= 0 && FileHandle != NULL &&
+        CreateDisposition == EXC_FILE_OPEN &&
+        (DesiredAccess & (EXC_GENERIC_READ | EXC_FILE_READ_DATA)) != 0 &&
+        (DesiredAccess & EXC_ANY_WRITE_ACCESS) == 0 &&
+        (CreateOptions & EXC_FILE_SYNCHRONOUS_IO_MASK) != 0 &&
+        ObjectAttributes != NULL &&
+        ExcUnicodeEndsWithI(ObjectAttributes->ObjectName, kExcMofSuffix))
+        ExcSubstituteWindows2000Mof(FileHandle);
+    return status;
 }
 
 /*
- * Install the NtCreateFile redirect in this (mofcomp) process. Builds a trampoline
- * from the real stub's prologue and redirects the stub to ExcNtCreateFile.
+ * Install the NtCreateFile hook in this (mofcomp) process. Builds a trampoline
+ * from the real stub's prologue and points the stub at ExcNtCreateFile.
  * Declines cleanly -- changing nothing -- unless the stub is exactly the verified
  * Windows 2000 shape, so an unexpected build is never mispatched.
  */
-static void ExcInstallMofRedirectHook(void)
+static void ExcInstallMofRenderingHook(void)
 {
     static const WCHAR kNtdll[] = { 'n','t','d','l','l','.','d','l','l', 0 };
     /* Verified Windows 2000 ntdll!NtCreateFile stub (int-2Eh system call, eleven
@@ -1804,13 +1887,14 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         /* Office 2010's OSPP provider registration MOF sets the Windows XP-only
            HostingModel property, which Windows 2000's immutable WMI schema
            rejects -- failing setup's InstallOSppMof action and rolling the whole
-           install back. When THIS process is the mofcomp that runs it, redirect
-           its read of OSPPWMI.MOF to a HostingModel-free rendering so the provider
-           registers in-process, as every Windows 2000 provider does. This is
-           independent of version spoofing: mofcomp is not spoofed. */
+           install back. When THIS process is mofcomp, give it the Windows 2000
+           rendering of any such MOF (the same text without the HostingModel
+           assignment), so the provider registers in-process, as every Windows
+           2000 provider does. Independent of version spoofing: mofcomp is not
+           spoofed. */
         if (ExcProcessIsMofcomp(&g_ctx)) {
-            EXC_TRACE("attach: mofcomp -> installing MOF redirect", NULL, 0, 0);
-            ExcInstallMofRedirectHook();
+            EXC_TRACE("attach: mofcomp -> installing the MOF rendering hook", NULL, 0, 0);
+            ExcInstallMofRenderingHook();
         }
     }
     /* Always succeed: ExCompat must never prevent a host process from loading. */

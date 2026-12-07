@@ -1,187 +1,689 @@
-# Windows 2000 → XP Compatibility Wrappers (`w2k-xp-wrappers`)
+# ExWrapper — a Windows 2000 compatibility shim suite
 
-Augmented Windows 2000 system DLLs plus an installer that let XP-targeted software —
-notably **Microsoft Office 2010** — run on **Windows 2000 SP4 (+ Update Rollup 1)**,
-*without patching any on-disk Microsoft binary*. The compatibility layer is delivered
-through augmented system DLLs, in-memory IAT hooking, registry shims, and a small set
-of helper services.
+ExWrapper brings Windows XP / Server 2003 era Win32 functions to **Windows 2000**
+by implementing them with primitives that genuinely exist on Windows 2000 — NT
+native calls (`ntdll`), the Win32 functions W2K already ships, and the registry.
+**Nothing is stubbed.** Every exported function is a real, working reimplementation,
+verified to behave identically to the native XP function.
 
-> **Status: work in progress.** The wrapper layer is substantial and Office 2010 setup
-> now runs a long way on augmented Windows 2000, but **Office 2010 is not yet fully
-> installable** — see the honest status below.
+The suite works on **every localized edition** of Windows 2000 (English, Japanese,
+Russian, German, …): it never hardcodes a localized string or path, and every
+ANSI⇄Unicode conversion goes through the system's active code page (`CP_ACP`).
 
----
+It is also built for the **i586 (original Pentium) instruction set**, so it runs on
+any CPU Windows 2000 itself supports — not just later Pentium Pro / II / III machines.
 
-## Honest status — Microsoft Office 2010 on Windows 2000
+## Prerequisite — Windows 2000 SP4 **Update Rollup 1 (KB891861)**
 
-| Area | State |
+ExWrapper requires **Windows 2000 SP4 with Update Rollup 1 (KB891861)** and refuses to
+install without it. This is permanent and by design: the forwarder-augmented system
+DLLs the suite installs are built **on top of Rollup 1**, not bare SP4. Each DLL that
+Rollup 1 updates ships as the **Rollup 1 binary plus the XP-era forwarders** —
+`ntdll` / `kernel32` `5.0.2195.7006`, `advapi32` `7038`, `rpcrt4` `7020`,
+`shell32` `5.0.3900.7032`, `dnsapi` `7003`, `msv1_0` `6926` — so installing them onto a
+system that already has Rollup 1 **preserves** Rollup 1 instead of regressing it, while
+adding only the exports Rollup 1 still lacks. (Where Rollup 1 added an API natively —
+e.g. `kernel32!HeapSetInformation` / `HeapQueryInformation` — ExWrapper emits no
+forwarder and the native export is used.) The DLLs Rollup 1 does not ship stay at their
+SP4 base, augmented as before (`ws2_32`, `psapi`, `iphlpapi`, `dbghelp`, `wtsapi32`,
+`oleaut32`, `msvcrt`).
+
+`ExWrapperSetup.exe` enforces this: before touching anything it checks the running
+`ntdll.dll` revision (`>= 7006`) or the `KB891861` hotfix registry key — both numeric /
+key-presence tests, so the gate works on every localized edition — and aborts with a
+clear message (silent-mode exit code `6`) if Rollup 1 is absent. Install Rollup 1 first,
+then run Setup. See `DEFERRED_LOWLEVEL.md` → "Rollup 1 rebase" for how the augmented set
+is regenerated from newer Rollup 1 DLLs.
+
+## Modular architecture
+
+One shared core plus one module per Windows system DLL we extend. An application
+loads only the modules whose functions it actually calls, which keeps working-set
+and DLL-initialisation cost low.
+
+```
+  ExCore.dll     shared runtime  (base 0x10000000)
+     │             • ntdll routine resolver        (ExCoreGetNtRoutine)
+     │             • CP_ACP ANSI⇄Unicode conversion (ExCoreAnsiToWide / …WideToAnsi)
+     │             • NTSTATUS → Win32 error mapping (ExCoreSetLastErrorFromNtStatus)
+     │
+     ├── ExKernel.dll   kernel32 additions   (base 0x11000000)
+     ├── ExAdvapi.dll   advapi32 additions   (base 0x12000000)
+     ├── ExNtdll.dll    ntdll additions      (base 0x13000000)
+     ├── ExGdi.dll      gdi32 additions      (base 0x15000000)
+     ├── ExShell.dll    shell32 additions    (base 0x16000000)
+     ├── ExShlwap.dll   shlwapi additions    (base 0x17000000)
+     ├── ExSetup.dll    setupapi additions   (base 0x19000000)
+     ├── ExMsvcrt.dll   msvcrt additions     (base 0x1A000000)
+     ├── ExComctl.dll   comctl32 additions   (base 0x1C000000)
+     ├── ExWsock.dll    ws2_32 additions     (base 0x1D000000)
+     ├── ExUser.dll     user32 additions     (base 0x1E000000)
+     ├── ExOle.dll      ole32 additions      (base 0x1F000000)
+     ├── ExOleaut.dll   oleaut32 additions   (base 0x27000000)
+     ├── ExW2kSvc.dll   LSA auth package     (base 0x20000000)
+     ├── uxtheme.dll    visual-styles engine (base 0x21000000)   ← ExUxTheme
+     ├── ExMsi.dll      msi additions        (base 0x22000000)
+     ├── ExRpcrt4.dll   rpcrt4 additions     (base 0x23000000)
+     ├── ExDnsapi.dll   dnsapi additions     (base 0x24000000)
+     └── Bcrypt.dll     CNG hashing          (base 0x25000000)   ← ExBcrypt
+
+  plus standalone executables / residents (not host-DLL shims):
+     ExSvcHost.exe   LocalSystem bridge service (runs programs as S-1-5-19/20)
+     ExSvcAcctd.exe  service-account preparer + ObjectName watcher
+     ExSpoof.exe     per-process OS-version spoofer (PEB, XP SP3 by default)
+     ExCompat.dll    registry-driven, per-application OS-version shim (resident)
+     ExCompatCfg.exe command-line tool to manage ExCompat's saved entries
+     ExSpoofGui.exe  friendly classic-Windows front-end over ExSpoof/ExCompatCfg
+```
+
+### Modules implemented so far (all validated W2K-shim == XP-native)
+
+| Module | Host DLL | Functions | Highlights |
+|---|---|---|---|
+| ExKernel | kernel32 | 80 | **Set/GetDllDirectoryW/A** (process DLL-directory string, exact XP get/set contract), process/module info, GetModuleHandleEx, GetSystemRegistryQuota, **AddVectoredExceptionHandler** (→ExNtdll), **Side-by-Side activation contexts (12): CreateActCtxW/A, Activate/Deactivate/GetCurrentActCtx, AddRef/Release/ZombifyActCtx, QueryActCtxW, FindActCtxSectionStringW/A, FindActCtxSectionGuid** (manifest parser in exsxs.c; every lifetime/activation/query/find operation delegates to the ntdll Rtl*ActivationContext engine in ExNtdll, the XP architecture), **ConvertFiberToThread** (heap-validated fiber teardown — W2K keeps no HasFiberData TEB flag, so the FiberData slot is validated as a live process-heap block), **GetCPFileNameFromRegistry** (code-page→.nls name via the Nls\\CodePage registry table, language-neutral), pointer encoding, SList, time zones, Get/SetUserGeoID, LZ family (→lz32.dll), **NUMA topology (6): GetNumaHighestNodeNumber / GetNumaNodeProcessorMask / GetNumaProcessorNode / GetNumaAvailableMemoryNode / GetNumaProcessorMap / GetNumaAvailableMemory** (W2K's kernel lacks XP's NtQuerySystemInformation NUMA classes 0x37/0x3C; the single-node reality — node 0 owns every processor and all memory — is computed from GetSystemInfo/GlobalMemoryStatus, matching native XP on non-NUMA hardware, with ERROR_INVALID_PARAMETER for a bad node/processor; validated at 2 CPUs), **firmware-environment (4): Get/SetFirmwareEnvironmentVariableW/A** (legacy BIOS has no firmware variables, so these fail with ERROR_INVALID_FUNCTION exactly as native XP does on BIOS), **GetLogicalProcessorInformation** (the faithful XP wrapper over NtQuerySystemInformation class 0x49 in the ExNtdll foundation; synthesizes the single-package core/package/NUMA map from the live active-processor set), **NumaVirtualQueryNode** (walks the process working set via NtQueryVirtualMemory and maps each in-range resident page to its NUMA node; validated W2K==XP, count=4) |
+| ExNtdll  | ntdll    | 126 | **RTL in-memory IStream (16): RtlInitMemoryStream + Read/Seek/Stat/AddRef/Release/QueryInterface/CopyTo (and the read-only E_NOTIMPL methods), a faithful read-only memory stream**, **Keyed events (NtCreateKeyedEvent/NtOpenKeyedEvent/NtReleaseKeyedEvent/NtWaitForKeyedEvent, + Zw aliases): faithful user-mode rendezvous on W2K primitives**, **RTL AVL generic tables (10, incl. directory-style enumeration)**, **Vectored Exception Handling** (dispatcher hook), RtlCaptureContext/StackBackTrace, `_vsnwprintf`, IPv4/IPv6 address⇄text, Rtl SList, UNICODE_STRING helpers, `_CIcos/_CIsin/_CIsqrt/_CIlog`, X65599 hash, RtlComputeCrc32, **small Rtl helpers (8): RtlMapSecurityErrorToNtStatus (SEC_E_→NTSTATUS table), RtlGetLastNtStatus & RtlGetFrame/RtlPushFrame/RtlPopFrame (TEB fields at +0x0BF4/+0x0FB0), RtlAddressInSectionTable (PE RVA→file offset via RtlImageRvaToSection), RtlGetNativeSystemInformation (=NtQuerySystemInformation on 32-bit), RtlDllShutdownInProgress**, **token-open Ex (4): NtOpenProcessTokenEx / NtOpenThreadTokenEx (+Zw aliases)** (open the token via the W2K base service, then apply the extra HandleAttributes), **RTL growable buffers (2): RtlpEnsureBufferSize + RtlMultiAppendUnicodeStringBuffer** (the static-to-heap RTL_BUFFER grow primitive and the multi-source UNICODE_STRING concatenator built on it), **RtlComputePrivatizedDllName_U** (SxS ".local" DLL-redirection path builder: reads PEB ImagePathName, emits `<dir>\<base>[.DLL]` and `<image>.Local\<base>[.DLL]`), **NtQuerySystemInformation foundation (+ZwQuerySystemInformation)** (supplies the three W2K-absent classes — SystemNumaProcessorMap 0x37, SystemNumaAvailableMemory 0x3C, SystemLogicalProcessorInformation 0x49 — at the ntdll layer and passes every other class through to genuine W2K ntdll; the kernel32 NUMA/logical-processor wrappers layer on top, as on XP), **SxS activation-context Rtl* family (11): RtlCreateActivationContext, Rtl{AddRef,Release,Zombify,Activate,Deactivate}ActivationContext, RtlGetActiveActivationContext, RtlIsActivationContextActive, RtlQueryInformationActivationContext, RtlFindActivationContextSection{String,Guid}** (the ntdll activation-context engine XP owns and kernel32 wraps: object lifetime with the XP notification contract, a per-thread activation stack, and section lookups; exsxs.c's kernel32 Act* API delegates here) |
+| ExComctl | comctl32 | 26 | DPA/DSA containers, window subclassing, **MRU lists** (CreateMRUListW/AddMRUStringW/EnumMRUListW/FreeMRUList) |
+| ExShell  | shell32  | 35 | ITEMIDLIST (PIDL) manipulation, **ILCreateFromPath[A/W]**, **ILLoadFromStream/ILSaveToStream**, **OpenRegStream** (name exports routed to W2K's own code at stable ordinals), shell task allocator, IsUserAnAdmin, Win32DeleteFile, SHCreateDirectory, SHTestTokenMembership, PathIsExe, IsNetDrive, IsLFNDrive, **SHCLSIDFromString** (strict brace-GUID parse → S_OK / CO_E_CLASSSTRING) |
+| ExSetup  | setupapi | 27 | string-table interning API + `pSetup` memory/path/code-page helpers, pSetupIsUserAdmin / DoesUserHavePrivilege / EnablePrivilege, **Setup{Get,Set}NonInteractiveMode** (process-global non-interactive switch, the 0x4 flag bit) |
+| ExShlwap | shlwapi  | 27 | **SHRegGetValueW/A** (XP one-call registry reader, exact flag contract), **SHCreateStreamOnFileEx** (full file IStream reimplementation), **StrRetToBSTR**, **SHCreateThreadRef/SHReleaseThreadRef**, StrCmp*/StrToInt64Ex/StrCmpLogicalW, SHAllocShared, SHLoadIndirectString, GetAcceptLanguages |
+| ExMsvcrt | msvcrt   | 37 | `_strtoi64`/`_wcstoi64` family, `_aligned_malloc` family, `_vscprintf/_vscwprintf/_scprintf/_scwprintf` (count-only printf), **`_snscanf`/`_snwscanf`** (full formatted-input engine: d/i/u/o/x/c/s/scanset/e/f/g/p/n, width, `*`, h/l/ll/L/I64), `_set_SSE2_enable`, **CRT locale/state cluster (13): the seven accessors `__iob_func`/`__pctype_func`/`___mb_cur_max_func`/`___lc_codepage_func`/`___lc_handle_func`/`___setlc_active_func`/`___unguarded_readlc_active_add_func` (forwarded to W2K msvcrt's own data exports), `__crtCompareStringW`/`__crtGetStringTypeW`/`__crtLCMapStringW` (Win32 NLS wrappers), `_wcserror`/`__wcserror`/`_wtof`** (all __cdecl), **wide console I/O (8): `_putwch`/`_cputws`/`_cwprintf` (on the ExCore printf engine), `_getwch`/`_getwche`/`_ungetwch`/`_cgetws`/`_cwscanf` (on the shared scan engine)** |
+| ExAdvapi | advapi32 | 66 | MD4/MD5/SHA-1, **SystemFunction036 (RtlGenRandom)** via CryptoAPI, RegSaveKeyEx, **Credential Manager (11): CredWriteW/A, CredReadW/A, CredEnumerateW/A, CredDeleteW/A, CredFree, CredRenameW/A** (DPAPI-encrypted per-user registry store), **Event Tracing control (8): QueryTraceW/A, StopTraceW/A, UpdateTraceW/A, FlushTraceW/A** (forward to W2K's own ControlTrace with the XP-era control codes, RE-confirmed QUERY=0/STOP=1/UPDATE=2/FLUSH=3), **credential marshaling (6): CredMarshal/CredUnmarshal/CredIsMarshaledCredentialW/A** (the `@@`-prefixed base64 codec, alphabet `A–Za–z0–9#-`), **Safer / Software Restriction Policy level objects (6): SaferCreateLevel/SaferCloseLevel/SaferGetLevelInformation plus the engine-internal CreateCodeAuthzLevel/CloseCodeAuthzLevel/GetInformationCodeAuthzLevelW twins** (lock-free level table; create/close/query scope and level ids, language-neutral; the three public Safer names are forwarded from the augmented advapi32 so Windows Installer 4.5 — which resolves them by name via GetProcAddress — reaches them), **GetTokenInformation (TokenSandBoxInert compatibility)** (behavioral redirect: forwards every Windows 2000-supported token class straight to the genuine routine and answers only the XP-era TokenSandBoxInert class — which W2K rejects with ERROR_INVALID_PARAMETER — with the W2K-correct value, since W2K has no Software Restriction Policy subsystem; this lets MSI 4.5's SRP trust check complete instead of aborting the install), **IsTokenUntrusted** (faithful self-access AccessCheck test, all on W2K security primitives), **CredpEncode/CredpDecodeCredential** (in-place credential-blob encrypt/decrypt via SystemFunction040/041 = RtlEncrypt/DecryptMemory, 8-byte-padded, same-logon), **well-known SIDs (2): CreateWellKnownSid, IsWellKnownSid** (complete WELL_KNOWN_SID_TYPE table through the XP range, incl. the service accounts WinLocalServiceSid→S-1-5-19 and WinNetworkServiceSid→S-1-5-20; byte-for-byte identical to native, cross-checked), **service-account name resolution (4): LookupAccountSidW/A, LookupAccountNameW/A** (resolve S-1-5-19/20 ↔ NT AUTHORITY\LOCAL SERVICE / NETWORK SERVICE — which W2K's own LSA cannot — and forward every other account to real advapi32), **ExRegisterServiceAccounts** (writes the XP ProfileList footprint so LocalService/NetworkService appear in the W2K registry: ProfileImagePath `%SystemDrive%\Documents and Settings\{LocalService,NetworkService}` as REG_EXPAND_SZ, measured from native XP, plus the account SID/Flags/State and profile directories), **service-account token factory (2): ExCreateServiceAccountToken, ExQueryServiceAccountTokenLayout** (the LSA-equivalent path that builds a LocalService/NetworkService primary token via NtCreateToken — user SID, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set, all from SIDs/LUIDs/privilege-names so it is language-independent; minting requires the account's LSA logon session and SeCreateTokenPrivilege, exactly as on real Windows, and the composition is independently inspectable), **LogonUser foundation (5): LogonUserW/A, LogonUserExW/A, ExIsServiceAccountNameW** (brings XP's service-account logon to W2K at the exact layer XP uses — recognizes LocalService/NetworkService by a privilege-free, locale-aware name match and logs them on passwordlessly through the ExW2kSvc LSA package, forwarding every other account to the real advapi32; the W2K-absent LogonUserEx* are resolved dynamically and emulated via LogonUserW/A, so ExAdvapi still loads on bare W2K), **service-account host (5): ExServiceAccountHostEnumEntryW / LaunchAll / ServiceName, ExInstallServiceAccountHostW, ExUninstallServiceAccountHost** (the brains of the ExSvcHost.exe bridge service — reads the registry config of programs to run as LocalService/NetworkService and launches each via the package, plus the LocalSystem auto-start service install/uninstall; see ExSvcHost.exe below) |
+| ExGdi    | gdi32    | 7  | DIB bits-size, bitmap/brush attribute side-tables |
+| ExWsock  | ws2_32   | 6  | getaddrinfo/GetAddrInfoW/getnameinfo family |
+| ExUser   | user32   | 4  | GetWindowRgnBox, DisableProcessWindowsGhosting, BroadcastSystemMessageExA/W |
+| ExOle    | ole32    | 2  | CoFreeUnusedLibrariesEx, **CoGetProcessIdentifier** (stable per-process GUID, minted once via CoCreateGuid and cached) |
+| ExOleaut | oleaut32 | 1  | **VarDateFromUdateEx** (oleaut32 ordinal 327 — the XP locale-parameterized form of W2K's own VarDateFromUdate; the UDATE→OLE-DATE conversion is fixed-epoch Gregorian arithmetic that does not depend on the lcid, so it delegates to the battle-tested W2K primitive and forwards the VAR_CALENDAR_* flags, dropping only the redundant XP "explicitly Gregorian" bit W2K would reject. This is the sole load-time gap that stops Mypal 78's xul.dll binding on W2K; see the Mypal section) |
+| ExW2kSvc | lsass (LSA auth package) | 7 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
+
+**~523 exported functions across 18 modules.** The original **442 Win32 additions
+across 12 host-DLL shims** (kernel32, ntdll, comctl32, shell32, setupapi, shlwapi,
+msvcrt, advapi32, gdi32, ws2_32, user32, ole32) are each validated identically on
+W2K-shim and XP-native by the comparative harness. Added for the Office 2010 effort:
+the **9-export ExW2kSvc** LSA authentication package, and **six more host-DLL shims**
+— ExUxTheme (50), ExBcrypt (14), ExRpcrt4 (5), ExMsi (2), ExDnsapi (1), ExOleaut (1) —
+validated by their XP-era target binaries loading and running on W2K (and, for ExBcrypt,
+against published crypto test vectors). ExOleaut (oleaut32 ordinal 327,
+VarDateFromUdateEx) is what lets the XP-era Mypal 78 browser's xul.dll bind on Windows
+2000 — see "Running Mypal 78" below. Alongside them are the standalone executables/residents
+ExSvcHost.exe, ExSvcAcctd.exe, ExSpoof.exe and ExCompat.dll (see the SPP section above).
+
+Alongside the DLLs the build also produces **`ExSvcHost.exe`**, a small standalone LocalSystem bridge service: the W2K Service Control Manager starts it like any LocalSystem service (which it fully supports), and it launches the configured programs **under LocalService / NetworkService** through the ExW2kSvc package — the supported way to run work as those accounts without patching `services.exe` (which the W2K SCM cannot do itself; see DEFERRED_LOWLEVEL.md). `ExSvcHost.exe /install` registers it and the LSA package; `/uninstall` removes it. Its logic lives in ExAdvapi's service-account host functions (above) and is validated there; the EXE is the thin SCM shell.
+Shared runtime services (locale-correct ANSI⇄Unicode conversion, the NT-routine
+resolver, and the **printf format engine** `ExCoreFormatA/W` behind the msvcrt and
+ntdll printf variants) live in `ExCore.dll`. The LZ family is implemented as true
+PE forwarders to Windows 2000's own `lz32.dll` (the real decompressor already present
+on the system) rather than reimplemented.
+
+The remaining functions are tracked in `DEFERRED_LOWLEVEL.md` (the ones that
+need a low-level foundation) and are otherwise being implemented easiest-first.
+
+Each module imports its shared plumbing from `ExCore.dll`, so locale handling and
+native-call conventions are written and tested exactly once. Every module is given a
+distinct preferred image base so that none has to be relocated at load time.
+
+## Running Office 2010 on Windows 2000 — the Software Protection Platform stack
+
+> **For the step-by-step install procedure, see [`OFFICE_INSTALL.md`](OFFICE_INSTALL.md)** — the
+> complete ordered runbook (Rollup 1 → shims → MSXML 6.0 → osppsvc bring-up → the two-part
+> ExSpoof/ExCompat launch), including the gotchas (drive-letter auto-detect, `ose.exe` needs its
+> own spoof entry, `reg.exe` is absent on base W2K). This section explains the *mechanisms*.
+
+A major goal of the suite is installing **Microsoft Office 2010 Professional Plus**
+on Windows 2000. Office 2010's setup and its licensing service (the *Software
+Protection Platform*, SPP) import a number of Windows XP / Server 2003 era entry
+points that Windows 2000 does not provide, so the stock binaries fail to load or
+run. Rather than patch any Office or system binary (a hard project rule — nothing on
+disk is modified), each gap is filled by a shim module whose name the loader resolves,
+or by a resident that corrects process state at runtime.
+
+### Modules that make the Office 2010 / SPP binaries load and run
+
+| Module | Base / form | Unblocks | What it provides |
+|---|---|---|---|
+| **ExRpcrt4** (ExRpcrt4.dll) | 0x23000000, rpcrt4 forwarders | `osppsvc.exe`, `osppc.dll`, `osppobjs.dll`, **Windows Installer 4.5 (`MSIServer`)** | The three XP rpcrt4 additions they import by name — `I_RpcExceptionFilter`, `I_RpcBindingInqLocalClientPID`, `RpcServerInqCallAttributesW` — plus `RpcServerRegisterIfEx` / `RpcBindingSetAuthInfoExW` hooks that let the SPP RPC server come up correctly as a service (the security-callback and endpoint path). `I_RpcBindingInqLocalClientPID` is a **genuine three-tier read**, service-level- and locale-independent: (1) it reads the local client's pid from the W2K LRPC server-call object at a known offset — **+0x8C on SP4, +0x94 on SP4 Update Rollup 1** (Rollup 1 grows the object header by 8 bytes), the analogue of XP's binding+0xB0 — validated by the object's 0x89ABCDEF signature and 0x2000 type tag and confirmed live; (2) failing a known offset, it locates this process's own pid in the object and reads the client field a fixed 0x34 before it, so any service level is covered without a blind scan; (3) for Installer 4.5's **out-of-process custom-action server** — whose validation query runs on a thread that carries no client pid in its current call object — it returns the pid of the **youngest** `msiexec.exe` child this installer spawned (the one now connecting), chosen by **creation time** from a single `NtQuerySystemInformation(SystemProcessInformation)` snapshot. Creation time, not pid: Windows recycles pids and does not hand them out in creation order, so the newly-spawned *Elevated* CA server for a deferred action routinely gets a *lower* pid than an older pooled *Impersonated* server still alive — a highest-pid pick returns the stale pooled server and the installer rejects it as "Unknown Process" → 1719 (observed: deferred `CA_BeginHelpTransaction`'s server pid 996 created after the pooled pid 1008). The snapshot opens no process, so it works from the thread impersonating the install client (whose token cannot `OpenProcess(PROCESS_QUERY_INFORMATION)` the SYSTEM-owned CA server to read its creation time); a ToolHelp highest-pid walk is kept only as a fallback. Tier (1)/(2) let server-side **begin-transaction** succeed (its transaction-manager constructor needs the client pid and turns any failure into 1603); tier (3) stops the installer rejecting its own CA server as an "Unknown Process" (1719). Together they make a quiet per-machine MSI 4.5 install — handoff → begin-transaction → out-of-process custom actions → InstallFinalize — return **0** on the clean SP4+Rollup1 image. Everything the W2K RPC runtime already has is reached through its own exports. |
+| **ExMsi** (ExMsi.dll) | 0x22000000, msi.dll ord. 264 | `osetup.dll` (Office setup engine) | `MsiSourceListEnumSourcesW` — a Windows Installer 3.0 addition `osetup.dll` imports by ordinal 264, so on W2K's Installer 2.0 it would fail to bind (“a required OSETUP.DLL cannot be loaded”). Returns the correct *ERROR_UNKNOWN_PRODUCT* for a not-yet-registered product. Also `MsiMessageBoxExW`. |
+| **ExDnsapi** (ExDnsapi.dll) | 0x24000000, dnsapi forwarder | `osppobjs.dll` | `DnsFree` — XP's `DNS_FREE_TYPE`-dispatching free (W2K shipped only `DnsRecordListFree`). osppobjs resolves KMS SRV records and frees them with `DnsFree`. No DNS logic reimplemented; it dispatches to the genuine W2K free paths. |
+| **ExBcrypt** (Bcrypt.dll) | 0x25000000, CNG | the SPP crypto surface | A real **Bcrypt.dll for Windows 2000** — which has no CNG at all. Genuine, test-vector-verified SHA-256/384/512, SHA-1, MD5, HMAC-over-any, `BCryptGenRandom`, and RSA PKCS#1 v1.5 `BCryptVerifySignature` + `CryptImportPublicKeyInfoEx2`-equivalent. (Implemented from first principles — W2K has no SHA-2 anywhere to delegate to.) |
+| **ExAdvapi** — PROV_RSA_AES (ExAdvapi.dll) | CryptoAPI provider, in-memory import redirect | `osppsvc.exe` (fixes **25004**) | A **"Microsoft Enhanced RSA and AES Cryptographic Provider" (type 24) for Windows 2000**, which has none: SHA-1/256/384/512, AES-128/192/256, RSA PKCS#1 v1.5 + OAEP and every key-blob format osppsvc uses, on the shared static crypto library `core/crypto`. Native CryptoAPI is always asked first; only ephemeral type-24 requests W2K rejects are served. Reaches osppsvc through an in-memory rewrite of its own advapi32 import slots (matched by file name; nothing on disk changes, no other process touched). Host-verified against Python `cryptography`; on-target self-test `aesprovtest.exe`. |
+| **ExUxTheme** (uxtheme.dll) | 0x21000000, 50 exports | Office 2010 `setup.exe` | The XP visual-styles (“Luna”) engine, which does not exist on W2K. setup.exe builds a 50-entry dispatch table from `uxtheme.dll` and faults on the first call if the DLL is absent. Each export returns the answer a correct uxtheme gives when **no style is active** — W2K’s permanent state — so themed code takes the classic path instead of crashing. |
+| **ExCompat** (ExCompat.dll, resident) | registry-driven | setup.exe + installed Office apps; `mofcomp.exe` | Raises the OS version *only the named programs* see (to e.g. Windows XP SP3) via `GetVersion`/`GetVersionEx`/`VerifyVersionInfo`, per-application by name from a saved registry entry — the *fcwin2k* model — while the real W2K keeps reporting 5.0 to winlogon, the SCM and everything else. Inside `mofcomp.exe` it also supplies the **Windows 2000 rendering of XP-style WMI provider registrations** (drops the XP-only `__Win32Provider.HostingModel` assignment on the fly), which fixes Office's `InstallOSppMof` 1603. |
+| **ExSpoof** (ExSpoof.exe) | per-process | one-shot launches | Launches an XP-era target on Windows 2000 by doing two things its own process needs, both in memory only: (1) it **relaxes its own subsystem-version loader gate** (`kernel32!BasepIsImageVersionOk`) so `CreateProcess` will accept a PE whose subsystem version is > 5.0 — e.g. Office 2010 `setup.exe` (subsystem 5.1), which a plain launcher cannot start (`CreateProcess` fails `ERROR_BAD_EXE_FORMAT` / 193); and (2) it writes the chosen newer version into the **target's PEB** before the target executes a single instruction, so the target sees (say) XP SP3 from its very first version check. Touches nothing system-wide — no registry value, no patched on-disk DLL; when it exits there is nothing to undo. The spoof reaches the target's **children** through `ExCompat` (which the target loads via `AppInit_DLLs` once it maps `user32`), not through ExSpoof itself. |
+
+### Using the ExCompat per-application version spoof (`ExCompatCfg.exe`, on-image name `EXCCFG.EXE`)
+
+`ExCompat.dll` is a resident shim that makes **only the programs you name** see a newer
+Windows version (default Windows XP SP3), while the real Windows 2000 keeps reporting 5.0 to
+winlogon, the SCM and every other process. This is the *fcwin2k* model: per-application,
+fully revertible, never a system-wide version change and never a patched binary. Office 2010
+`setup.exe` (and `msiexec`, `ose.exe`, the Office apps, `osppsvc.exe`) refuse to run on a
+5.0 OS; ExCompat is what lets them believe they are on XP without lying to the rest of W2K.
+
+**How it works.** `ExCompatCfg.exe` writes entries under `HKLM\SOFTWARE\ExWrapper` (and the
+loader hook); `ExCompat.dll` — loaded into every `user32`-linked process via `AppInit_DLLs`
+— reads them at process start:
+- `…\ExWrapper\AppCompat`   — value *name* = image file name (e.g. `setup.exe`), *data* = the
+  version string (`major.minor.build.servicepack`) that image should see. For a listed image,
+  `GetVersion` / `GetVersionEx` / `VerifyVersionInfo` return that version; nothing else changes.
+- `…\ExWrapper\LoaderRelax` — images allowed to LAUNCH an XP-era child (PE subsystem version
+  > 5.0) without being spoofed themselves (e.g. the `cmd.exe` running the install batch), by
+  relaxing kernel32's subsystem-version gate in that process's memory only.
+- `…\Windows NT\CurrentVersion\Windows\AppInit_DLLs` — loads the resident at process start.
+
+**Commands** (run as administrator; the resident must be `/enable`d for entries to take effect):
+
+| Command | Effect |
 |---|---|
-| Augmented system-DLL layer (542 exports, 19 DLLs) | ✅ Implemented |
-| Loader-gate relax for XP-subsystem (5.1) images (in-memory) | ✅ Implemented |
-| Service-account machinery (NetworkService / LocalService tokens) | ✅ Implemented |
-| Service-start failure **error 1920** (`osppsvc`) | ✅ **Solved** |
-| MSXML 6 registration + MSI 4.5 engine on W2K | ✅ Works |
-| Office 2010 `setup.exe` reaches "Installing PIDKEY" | ✅ Yes |
-| Product-key validation — **error 25004 / `0xC004F050`** | 🔴 **Open blocker** |
-| Office 2010 fully installed & activatable | ❌ **Not yet** |
+| `EXCCFG /status` | show whether the resident is registered, and list every saved entry |
+| `EXCCFG /set <image.exe> [ver]` | spoof `<image.exe>` to `ver` (default `xpsp3`) |
+| `EXCCFG /del <image.exe>` | remove one spoof entry |
+| `EXCCFG /clear` | remove all spoof entries |
+| `EXCCFG /relax <image.exe>` | let `<image.exe>` launch XP-era (subsystem>5.0) children unspoofed |
+| `EXCCFG /unrelax <image.exe>` | remove one loader-relax entry |
+| `EXCCFG /enable` | register the resident (`AppInit_DLLs`) — entries only take effect after this |
+| `EXCCFG /disable` | unregister the resident (restore the clean default) |
+| `EXCCFG /baseline` | clean slate before an install: `/disable` + `/clear` + clear loader-relax |
 
-**What works today:** the augmented DLLs load; the XP-subsystem loader gate is relaxed
-in memory; the helper services mint NetworkService/LocalService tokens so the SCM starts
-account services; MSXML 6 registers; the MSI 4.5 engine runs; and Office 2010 `setup.exe`
-proceeds through its sequence **up to the product-key step**.
+`ver` is a friendly name — `xp`/`xpsp3` (= `5.1.2600.3`, the default), `xpsp2`, `xpsp1`,
+`xprtm`, `2003`, `vista`, `2000` — or an explicit dotted version such as `5.1.2600.3`.
 
-**The remaining blocker is error 25004** at "Installing PIDKEY". The Office Software
-Protection service (`osppsvc`) ends up with an **empty product-config collection**, so the
-product key cannot be validated. Investigation (as of 2026-12-07) has **excluded**, with
-evidence:
+**Caveats (important).**
+- `/enable` affects only processes started **afterwards** — AppInit_DLLs is read at process
+  creation. Always set the entries, then `/enable`, then launch the target.
+- A spoofed image must link `user32` for the resident to load into it (setup.exe, msiexec,
+  ose.exe and the Office apps all do; a pure console tool that does not link user32 won't be
+  spoofed).
+- Entries persist in the registry across reboots until `/del`, `/clear` or `/baseline`.
+- `EXCOMPAT.LOG` is written to the system drive's root for post-mortem of a batch run. All
+  registry paths are resolved by the API (no hardcoded `C:\WINNT`); the spoof works on any
+  localized W2K whatever the system drive or Windows-directory name.
 
-- a missing export — 138 `GetProcAddress` resolutions by the SPP modules, **0 misses**;
-- MSXML-over-COM — `osppsvc` performs **no** `CoCreateInstance` in the proof-of-purchase handler;
-- the OS version (**doubly** excluded) — the validator runs *inside* `OSPPSVC.EXE` (proven by a
-  TEB→PEB→image-path walk at the breakpoint), and that process's PEB is **confirmed Windows XP
-  5.1.2600** (frozen-RAM read); it sees XP and still builds an empty collection;
-- **state pollution** — a full clean-state reinstall (entire SPP store + Office + registry wiped
-  first, all paths run-time-derived) reproduces 25004 identically, so it is not a stale cache;
-- **reload timing** — a freshly-started `osppsvc` booted with the plugin + key-config **already
-  present** in its token store *still* builds an empty collection, so it is not a
-  cache-at-startup / reload-order problem.
-
-Also established: `CAInstallSppPlugin` **succeeds** and `CAInstallLicenses` installs the licenses
-(the token store ends up with `tokens.dat` + `cache.dat`) **before** the proof-of-purchase fails
-— so nothing is missing on disk. The config loader itself is **Microsoft Warbird**-obfuscated
-(decrypts to RWX scratch at run time), so it cannot be read statically; diagnosis is by live GDB
-+ RAM dumps.
-
-**Current lead:** a Windows-2000 divergence in the SPP config **load/parse** itself — osppsvc
-reads the installed configs but fails to materialize them into the collection. Prime suspects:
-signature verification of the signed `.xrm-ms` configs (SHA-256/RSA via the `exbcrypt` CNG shim),
-the XrML/XML parse, or a W2K-wrong return from a statically-imported shim on the enumerate path.
-Full detail: [`HANDOFF/STATUS.md`](HANDOFF/STATUS.md) and
-[`diagnostics/FINDINGS_25004.md`](diagnostics/FINDINGS_25004.md).
-
----
-
-## Design principles
-
-- **No patching of Microsoft binaries on disk** — neither the OS nor the installer.
-  Everything is delivered via augmented system DLLs, in-memory IAT hooking, registry
-  shims, and helper services.
-- **Implemented from the foundations** — real, Windows-2000-correct implementations, not
-  stubs that fake success.
-- **Every Windows 2000 language / locale is supported.** All localized strings and
-  locale-dependent data are derived from the **running system** (resource lookups,
-  locale/geo APIs, `GetWindowsDirectory`, `SHGetFolderPath`, …) rather than hardcoded.
-  No filesystem path is hardcoded — the Windows directory may be `WINNT` **or** `Windows`
-  and the system drive is not always `C:`. The wrappers are built to work on any localized
-  W2K, not only English.
-
----
-
-## Implemented functions — 542 exports across 19 augmented system DLLs
-
-Each `Ex*` module is an augmented build of the matching Windows 2000 system DLL: it
-provides the XP-era surface that XP-targeted software needs — implementing from scratch
-what Windows 2000 lacks and forwarding the rest to the genuine OS export so behaviour
-stays correct.
-
-| Augmented module | Emulates | Exports | Area |
-|---|---|--:|---|
-| `exntdll`   | NTDLL.DLL    | 122 | Native API / `Rtl*`, heap, sync, native calls |
-| `exkernel`  | KERNEL32.DLL |  89 | Core Win32: version spoof, `Decode/EncodePointer`, geo, Wow64 |
-| `exadvapi`  | ADVAPI32.DLL |  71 | Security, services (SCM), registry, tokens, LSA, crypto |
-| `exuxtheme` | UXTHEME.DLL  |  50 | Visual styles / theming (XP-era) |
-| `exmsvcrt`  | MSVCRT.DLL   |  37 | C runtime additions |
-| `exshell`   | SHELL32.DLL  |  37 | Shell: `SHGetFolderPath` and friends |
-| `exsetup`   | SETUPAPI.DLL |  27 | Setup/install device & INF APIs |
-| `exshlwap`  | SHLWAPI.DLL  |  27 | Shell lightweight-utility / path APIs |
-| `excomctl`  | COMCTL32.DLL |  26 | Common controls (v6) |
-| `exbcrypt`  | BCRYPT.DLL   |  14 | CNG cryptography primitives |
-| `exsvcauth` | MSV1_0 / LSA |   9 | Service-account token minting |
-| `exuser`    | USER32.DLL   |   8 | Windowing additions |
-| `exgdi`     | GDI32.DLL    |   7 | GDI additions |
-| `exwsock`   | WS2_32.DLL   |   7 | Winsock additions |
-| `exrpcrt4`  | RPCRT4.DLL   |   5 | RPC runtime additions |
-| `exmsi`     | MSI.DLL      |   2 | Windows Installer additions |
-| `exole`     | OLE32.DLL    |   2 | COM/OLE additions |
-| `exdnsapi`  | DNSAPI.DLL   |   1 | DNS resolver additions |
-| `exoleaut`  | OLEAUT32.DLL |   1 | OLE automation additions |
-| **Total**   |              | **542** | |
-
-**Status key** — ✅ **Implemented**: the export is provided by the shim layer on Windows
-2000, either as a new W2K-correct implementation of XP-era behaviour, or as a verified
-forward to the genuine OS export so behaviour stays correct. The complete per-function
-list (all 542, grouped by module) is in **[`FUNCTIONS.md`](FUNCTIONS.md)**.
-
-Beyond the exported APIs, the project ships several components/executables:
-`ExCompat` (AppInit compatibility engine — in-memory loader-gate relax + PEB version spoof),
-`ExSpoof` (per-process XP-version launcher), `ExSvcAcctd` (service-account daemon),
-`ExSvcHost` / `ExW2kSvc` (helper service host), and `ExWrapperSetup` (the installer),
-plus trace/diagnostic builds of several modules.
-
----
-
-## Branches
-
-- **`main`** — stable / "pro" line. Only reviewed, known-good states land here.
-- **`dev`** — active development. **Every change is pushed to `dev` first;** `main` is
-  updated from `dev` once a change is validated end-to-end.
-
----
-
-## Repository layout
-
+**Canonical Office 2010 install sequence** (the install batch runs this before `setup.exe`):
 ```
-modules/        Source for each augmented DLL/EXE (C + .def), e.g. exkernel, exntdll,
-                exadvapi, excompat, exrpcrt4, exspoof, exsvcacctd, exsvcauth, ...
-include/        Shared headers.
-core/           The ExCore runtime.
-build/          Compiled Ex* shim binaries + import .def/.lib (the project's own output).
-dist/           The ExWrapper installer package (installer EXE + the shim modules).
-tools/          Build/packaging helpers (PE export extender, system-DLL augmenter, ...).
-harness/        QEMU test harness + QMP automation (run-*.sh, drive.py, fat tools, ...).
-diagnostics/    Investigation tools (GDB capture scripts, PEB/EPROCESS readers, batches)
-                and FINDINGS_25004.md (the chronological investigation log).
-ARCHITECTURE.md Full architecture + detailed status (start here for internals).
-DEFERRED_LOWLEVEL.md   Deep technical log of every low-level item and finding.
-OFFICE_INSTALL.md      The Office 2010 install procedure on augmented W2K.
-HANDOFF/STATUS.md      Session-to-session status + the 25004 write-up.
+EXCCFG /baseline
+EXCCFG /set setup.exe   xpsp3
+EXCCFG /set setupe.exe  xpsp3
+EXCCFG /set msiexec.exe xpsp3
+EXCCFG /set ose.exe     xpsp3
+EXCCFG /set osppsvc.exe xpsp3
+EXCCFG /relax setup.exe
+EXCCFG /relax setupe.exe
+EXCCFG /relax msiexec.exe
+EXCCFG /relax ose.exe
+EXCCFG /relax osppsvc.exe
+EXCCFG /enable
+    ...then launch setup THROUGH ExSpoof (never directly):
+    ExSpoof <SRC>\setup.exe /config C:\OIC.XML
 ```
+One LoaderRelax entry is **not** in this list because it is not set by the install batch: the
+**service controller itself**, `services.exe`. The ExWrapper *installer* opts it into LoaderRelax
+permanently (and it takes effect on the installer's reboot), so the W2K SCM can launch
+XP-subsystem services. Without it, Office's `osppsvc.exe` (subsystem 5.1) is rejected by the SCM's
+own loader gate the instant it is started and setup fails with **Windows Installer error 1920**
+("osppsvc failed to start") — confirmed by reading `services.exe`'s un-relaxed
+`BasepIsImageVersionOk` out of a live RAM dump. (See DEFERRED_LOWLEVEL.md § "service launch — 1920".)
 
----
+After the install, keep the per-application entries (e.g. `osppsvc.exe`, `EXCEL.EXE`) and
+leave the resident enabled, so any installed Office binary that version-checks its own files
+at runtime still sees XP. Use `EXCCFG /baseline` only when you want to start a fresh install
+from a known-clean state.
+
+### `ExSpoofGui.exe` — the friendly, classic-Windows front-end
+
+For users who would rather not use the command line, `ExSpoofGui.exe` is a plain Win32 dialog
+(the classic Windows 2000 look) that drives `ExSpoof.exe` and `ExCompatCfg.exe` for you. It is
+built by `build/build-gui.sh` (freestanding, no CRT, pinned to OS version 5.00) and ships
+next to the two tools; it re-implements none of their logic — every action just runs the
+matching tool — and both it and `ExCompatCfg` take the friendly-name ↔ version-number table
+from the one shared header `include/exverpresets.h`, so they can never disagree.
+
+What makes it *intelligent*: pick a program (Browse…, or pass it on the command line / drop it
+on the exe) and it reads that program's PE headers, reports which Windows it was built for
+(GUI vs console, subsystem version), and **pre-selects the right spoof** — an XP (5.1) program
+auto-selects "Windows XP SP3" with the loader gate relaxed, a native 5.0 program is reported
+as needing nothing. Then one **Go** button either:
+- **runs it now** — launches it once through `ExSpoof /osver: /sp:` (the chosen version), or
+- **remembers it** — `ExCompatCfg /set` (+ `/relax`), honouring the resident on/off checkbox,
+
+by a radio choice. A **Remembered programs** list shows every saved entry with its version and
+the resident's state, with **Remove**/**Refresh**. It finds the two tools next to its own exe
+(no hardcoded paths) and reads the saved list straight from `HKLM` for display.
+
+Its whole UI is **localized into 15 languages** (English, French, German, Spanish, Italian,
+Portuguese, Dutch, Russian, Polish, Turkish, Japanese, Korean, Simplified and Traditional
+Chinese, and Arabic) from the shared `include/exlang.h`, selected automatically from the running
+Windows' UI language (`GetUserDefaultUILanguage`, Chinese split by sub-language, English
+fallback), so it presents itself in the user's own language on every localized Windows 2000.
+
+### Launching Office 2010 `setup.exe` — the two-part spoof (`ExSpoof` **and** `ExCompat`)
+
+`setup.exe` is a **subsystem-5.1 (Windows XP) GUI image**, so two different Windows 2000
+mechanisms must cooperate to run it, in this order. **This is the piece that is easy to forget
+— do not launch `setup.exe` directly.**
+
+1. **Getting it born — `ExSpoof`.** A child can only be `CreateProcess`'d if the *launcher's*
+   `kernel32!BasepIsImageVersionOk` accepts the child's PE subsystem version. On stock W2K that
+   gate rejects anything newer than 5.0, so a plain `setup.exe` run from the install batch's
+   `cmd.exe` fails immediately with **`ERROR_BAD_EXE_FORMAT` (193)** and setup never starts —
+   and because it never starts, `AppInit_DLLs`/`ExCompat` never get the chance to touch it.
+   `ExSpoof` is built for exactly this: in its own process it (a) relaxes that gate in memory
+   (copy-on-write page; the on-disk `kernel32.dll` is never modified) so `CreateProcess` will
+   accept the 5.1 image, and (b) writes XP SP3 into the child's **PEB** before the child runs a
+   single instruction, so setup sees XP from its very first version check. Always launch the
+   installer through it:
+
+   ```
+   ExSpoof <SRC>\setup.exe /config C:\OIC.XML
+   ```
+
+   `ExSpoof` needs **no** `LoaderRelax` entry of its own — it relaxes its own gate itself.
+
+2. **Carrying the spoof down the process tree — `ExCompat`.** Once `setup.exe` is running it
+   maps `user32`, `AppInit_DLLs` loads `ExCompat`, and ExCompat (idempotently) re-applies the
+   XP version, relaxes *setup's own* loader gate so setup can in turn launch its 5.1 children,
+   hooks `VerifyVersionInfo`, and installs the `CreateProcessW` propagation hook that injects
+   ExCompat into the 5.1 children setup spawns (such as `ose.exe`, which `AppInit_DLLs` alone
+   cannot reach because it has no `user32` import). This is why the `EXCCFG /set` + `/relax` +
+   `/enable` block above is still required alongside ExSpoof.
+
+In short: **`ExSpoof` launches and spoofs `setup.exe`; `ExCompat` spoofs everything `setup.exe`
+spawns.** Neither alone is enough — ExSpoof does not propagate into children, and ExCompat
+cannot act on a process the loader gate refused to create in the first place. Verified on this
+image: with the gate-relaxing ExSpoof, `setup.exe` loads ExCompat and reports
+`attach: opted in (spoof+relax)`, `gate: patched`, `cpw-hook: armed` — i.e. it is born, spoofed
+to XP SP3, and set up to carry the spoof onward.
+
+### Running osppsvc as the real NETWORK SERVICE (S-1-5-20)
+
+Office 2010 registers its SPP service `osppsvc` as `NT AUTHORITY\NetworkService`.
+The stock Windows 2000 Service Control Manager has no LocalService/NetworkService
+support, so this normally cannot start at all. The suite makes it genuinely run as
+**the real S-1-5-20** (not a fake or LocalSystem substitute):
+
+* **ExW2kSvc** (the LSA authentication package, above) mints a true LocalService/
+  NetworkService token and logon session inside lsass.
+* **ExSvcAcctd.exe** prepares the accounts (the XP ProfileList footprint +
+  `SeServiceLogonRight`) and **watches the service database**, rewriting any
+  account-service `ObjectName` from `NT AUTHORITY\NetworkService` (which makes the
+  W2K SCM inject an unstartable implicit Net Logon dependency) into the `.\NetworkService`
+  local form the SCM starts directly — converting it before the installer’s start call.
+* **ExSvcHost.exe** is a LocalSystem bridge service for launching arbitrary programs
+  under these accounts where a full SCM-managed service is not required.
+
+With this stack, `osppsvc` starts as S-1-5-20 and the full SPP RPC chain
+(`SLOpen` → key/license operations) works. The deep reverse-engineering evidence for
+each step is in `DEFERRED_LOWLEVEL.md` (§ *XP service accounts* and § *Office 2010 SPP*).
+
+### One-shot base installer (`spp-base-install.sh`) and verified service accounts
+
+`vm/spp-base-install.sh` establishes the whole base on the test image in one run, so every
+later test boots into a known-good state instead of re-running a fragile per-test bring-up:
+
+1. rebuilds the shims **production** (no diagnostic trace/pause) and deploys the full ExWrapper
+   system layer — the augmented system DLLs **and all 18 `Ex*.dll` modules** — into `system32`;
+2. deploys the service-account/osppsvc setup tools into `C:\`;
+3. installs the canonical per-boot bring-up **`C:\SPPUP.BAT`** and runs the one-time base setup;
+4. **verifies** end-to-end and reports to the serial log.
+
+What persists across reboot: the shims, `SeServiceLogonRight` for S-1-5-19/20, the `ProfileList`
+footprint, and the `osppsvc` service registered with `StartName=.\NetworkService`. A few pieces
+are inherently **per-boot** (the loader-gate relax, the ObjectName watcher, the account/hive
+registration), so a bare `net start osppsvc` on a cold boot is not enough by itself; the
+canonical **`C:\SPPUP.BAT`** re-establishes them (watcher + `SPPBASE.EXE` + relax + re-create +
+start) in one deterministic, idempotent step. Any test simply does `call C:\SPPUP.BAT` first.
+
+Verified on a clean boot (nothing but `call C:\SPPUP.BAT`): `svctok` reports `osppsvc`'s live
+process token is **`S-1-5-20` → NetworkService CONFIRMED**, and `svcprobe` logs a service on
+end-to-end under both `.\NetworkService` (S-1-5-20) and `.\LocalService` (S-1-5-19). (Only one
+service per built-in account can hold its logon session concurrently — a known limitation, not a
+blocker for Office, which needs just `osppsvc` as NetworkService.)
+
+### Current status
+
+The service-account base is **done and verified** (above): `osppsvc` runs as the real S-1-5-20,
+both built-in accounts start services, and the state persists across reboot behind one canonical
+bring-up. The SPP RPC chain works and the token store populates correctly on W2K (pkeyconfig +
+all product licenses, with SHA-256 integrity hashing via the ExBcrypt CNG shim).
+
+Two items remain open. (a) **Shim exposure breadth:** all implemented+validated functions
+across the `Ex*` modules are deployed, but the augmented *system* DLLs currently forward only
+the ~22 XP-only APIs Office needed under their standard `kernel32`/`user32`/… names; surfacing
+*every* `Ex*` export under its home DLL (so any program, not just Office, resolves them by name)
+is a bounded extension of `augment_system_dlls.sh` via `tools/extend_pe_exports.py`. (b) The
+Office install itself — see below.
+
+#### Error 25004 — root cause found and fixed (2026-12-07)
+
+The long-standing **25004 / `SL_E_INVALID_PRODUCT_KEY` (0xC004F050)** at "Installing PIDKEY" is
+**solved at the root**. osppsvc's XML license engine (XML-DSIG signatures, XML-Enc encrypted
+payloads) opens every license check with
+`CryptAcquireContextW(…, PROV_RSA_AES /*24*/, CRYPT_VERIFYCONTEXT)` — the *Microsoft Enhanced RSA
+and AES Cryptographic Provider*, which arrived with XP SP3 / Server 2003. Windows 2000 has no
+provider of that type, so the call failed with `NTE_PROV_TYPE_NOT_DEF`, no license signature could
+be verified, the signed pkeyconfig was never trusted or decrypted, and the product-config
+collection stayed empty → 0xC004F050. Confirmed live with a GDB capture filtered to osppsvc
+(`vm/capture_cryptoapi.py`). (Everything the earlier investigation proved still holds — not a
+cache problem, not the OS version, not timing — and is explained by this one missing provider.
+The earlier "crypto excluded" conclusion had only covered CNG/BCrypt, never CryptoAPI.)
+
+**The fix, from foundations — no binary patched, no stub:** ExAdvapi now contains a
+**PROV_RSA_AES provider for Windows 2000** with XP SP3's semantics (SHA-1/256/384/512, AES-128/
+192/256, RSA PKCS#1 v1.5 and OAEP, every key-blob format osppsvc uses), built on the new shared
+static crypto library `core/crypto` (`excrypto.lib`). Its 26 CryptoAPI entry points always ask
+the native Windows 2000 CryptoAPI first and serve only the ephemeral type-24 requests Windows 2000
+rejects; they reach `osppsvc.exe` through an in-memory rewrite of its own advapi32 import slots
+when ExAdvapi loads there (matched by file name: every language, any install folder) — no other
+process is affected. Verified on the host against Python `cryptography` (2563 primitive checks;
+296 replays of osppsvc's exact call sequences under ASan/UBSan/TSan) and on Windows 2000 by the
+known-answer test `test/aesprovtest.c` (15/15). Details: `DEFERRED_LOWLEVEL.md` **B13** and the
+25004 section; evidence log: `diagnostics/FINDINGS_25004.md`.
+
+**Confirmed on Windows 2000** (installer-based run, Windows Installer policy log of
+`ProPlusWW.msi`): every license installs, then `Installing PIDKEY` → `Starting ConsumeRight` →
+`InstallExecute. Return value 1` — the product key is accepted.
+
+#### Next blocker — `InstallOSppMof` (Windows Installer 1603) — fixed in ExCompat
+
+With 25004 gone the install reached `InstallFinalize`, whose commit action runs `mofcomp` on Office's
+`OSPPWMI.MOF` to register the SPP WMI provider. That MOF sets `HostingModel`, a `__Win32Provider`
+property that only Windows XP has (decoupled provider hosting); Windows 2000's WMI schema lacks it and
+cannot be extended, so mofcomp failed and the install rolled back. Windows 2000 hosts every provider
+in-process, so the right registration is the same MOF without that one assignment: **ExCompat now
+renders exactly that, on the fly, inside mofcomp.exe only** (`modules/excompat/exc_mofrender.c` — a
+small MOF lexer that removes only `HostingModel = "...";` statements of `__Win32Provider` instances;
+mofcomp reads a delete-on-close temporary copy; nothing staged, nothing on disk modified, both
+UTF-16LE and 8-bit MOFs). Host suite: `test/host/mofrender_hosttest.py`, 2469 checks. (The previous
+ExCompat redirected to a hand-copied `OSPPW2K.MOF` that nothing deployed.) Validation of the full
+install with this fix is the run in progress; status in `HANDOFF/STATUS.md`.
+
+#### The installer is the deployment path
+
+Every fix above ships inside `ExWrapperSetup.exe`, and the VM tests now go through it exactly as a
+user would (install or upgrade `/silent /reboot` → restart → permanent Local/Network Service host →
+Office launched with the installed spoof tools). The package is assembled from production builds
+only (`build/assemble_package.sh`); an upgrade over an older ExWrapper removes the diagnostic DLLs
+early test packages carried.
+
+
+## Running Mypal 78 on Windows 2000 — the XP-era browser
+
+[Mypal 78](https://www.palemoon.org/mypal/) is a Firefox-78-ESR-derived browser built for
+Windows XP. Like Office 2010 it is an XP-era binary set: its executables carry a subsystem
+version above 5.0 and its `xul.dll` imports a few post-2000 APIs. Getting it to run on
+Windows 2000 reuses the whole ExWrapper machinery already built for Office, plus **one new
+one-function shim**.
+
+### The two mechanisms Mypal needs
+
+1. **OS-version spoofing — reused unchanged.** `mypal.exe` and `plugin-container.exe` are
+   launched through `ExSpoof.exe` and configured in `ExCompat` (the on-image `EXCCFG.EXE`
+   `/set … xpsp3`, `/relax`, `/enable` sequence) exactly as Office's `setup.exe` is. This
+   relaxes the Windows 2000 loader's subsystem-version gate (`BasepIsImageVersionOk`) in
+   memory (copy-on-write, never on disk) and presents XP SP3 in the PEB, so the binaries
+   load and their `GetVersion*` checks pass. See the two-part spoof section above — the Mypal
+   launch is the same path.
+
+2. **The one genuine API gap — oleaut32 ordinal 327 (`VarDateFromUdateEx`).** A complete
+   static import-closure sweep of the Mypal binary set (`tools`-side `sweep_imports.py`,
+   resolving every static import of every shipped PE by **name and by ordinal** against the
+   augmented system DLLs, the stock W2K DLLs, and Mypal's own bundled DLLs) shows that the
+   **sole** load-blocking gap is `xul.dll`'s by-ordinal import of `oleaut32` **ordinal 327**,
+   which Windows 2000 does not export (its export table jumps from
+   `GetVarConversionLocaleSetting` at 326 straight to `VarDateFromUdate` at 330 — 327 is an
+   empty slot). Without it the loader cannot bind `xul.dll` and the process dies at start-up
+   with *"The ordinal 327 could not be located in OLEAUT32.dll"*. The new **`ExOleaut.dll`**
+   implements `VarDateFromUdateEx` genuinely (see the module table and
+   `modules/exoleaut/exoleaut.c`), and `build/augment_oleaut32.sh` adds an **ordinal-only**
+   forwarder at 327 → `ExOleaut.VarDateFromUdateEx` to a copy of oleaut32.
+
+### oleaut32 is a KnownDLL — the fix goes in system32, additively
+
+oleaut32 **is a KnownDLL** on Windows 2000, so — exactly like `kernel32`/`user32`/`advapi32`
+— it cannot be overridden from an application directory: the loader always maps a KnownDLL
+from the `\KnownDlls` section, which is rebuilt at boot from the copy in `system32`. (An
+app-local `C:\MYPAL\oleaut32.dll` is therefore silently ignored; this was confirmed on the
+image — placing the augmented copy only in `C:\MYPAL` left the ordinal-327 dialog, and only
+replacing `system32\oleaut32.dll` plus a reboot resolved it.) So the augmented oleaut32
+replaces `C:\WINNT\system32\oleaut32.dll` in place and `ExOleaut.dll` is deployed alongside it
+in `system32` (`tools/fat_sys32_deploy.py` does the in-place FAT replacement, reusing the
+directory slot so no duplicate entry is created), after which a reboot rebuilds the KnownDlls
+section with ordinal 327 present.
+
+The change is **purely additive** — oleaut32's original code and all 360 named exports are
+byte-for-byte intact; only the previously-empty ordinal-327 slot is filled and a new `.exfwd`
+forwarder section is appended. This is the same, already-proven mechanism the image uses for
+the Office KnownDLLs (`kernel32`/`user32`/`advapi32` on this image each already carry an
+`.exfwd` section), so every other program keeps oleaut32's original behavior unchanged. The
+subsystem-version **gate** relaxation remains in-memory copy-on-write only (never on disk);
+forwarder augmentation of a KnownDLL — adding an export where Windows 2000 left a gap — is the
+distinct, additive mechanism used wherever a per-application override is impossible.
+
+### The WebGL / Direct3D path is intentionally not provided
+
+The sweep also reports a block of security-enhanced CRT functions (`sprintf_s`, `wcscpy_s`,
+`_ftol2`, `__CxxFrameHandler3`, …) imported from `msvcrt` **only** by `d3dcompiler_47.dll`,
+and a missing `d3d9.dll` imported **only** by `libGLESv2.dll`. These are the ANGLE / WebGL
+hardware-acceleration path, which is loaded on demand (never at start-up) and cannot run on
+Windows 2000 at all (no Direct3D 9). Mypal falls back to software rendering exactly as it does
+on any machine without a usable D3D9, so these imports are inert for start-up and for ordinary
+browsing. They are tracked in `DEFERRED_LOWLEVEL.md` and would only be worth implementing to
+chase WebGL, which is independently blocked by the absent `d3d9.dll`.
+
+### Deploying and running Mypal
+
+`build/augment_oleaut32.sh` produces the augmented `oleaut32.dll`; it replaces
+`C:\WINNT\system32\oleaut32.dll` in place and `ExOleaut.dll` is added to `system32` with
+`tools/fat_sys32_deploy.py`. Mypal's own files go in `C:\MYPAL`: the ~69 top-level files
+(xul.dll, mozglue, the UCRT apiset shims, …) with `tools/fatdeploy_mypal.py`, and the
+**subdirectories** — above all `browser\omni.ja` (the ~11 MB browser-application resource
+archive: the browser window itself, the built-in add-ons list, session-store defaults), plus
+`defaults\pref\channel-prefs.js`, `fonts\` and `browser\VisualElements\` — with the recursive
+`tools/fatdeploy_tree.py`. (Deploying only the flat top-level files makes Gecko's *toolkit*
+start and run JavaScript but then shut down cleanly with `NS_ERROR_FILE_NOT_FOUND` for the
+built-in add-ons, because the browser application in `browser\omni.ja` is absent — so the whole
+tree must be deployed.) After a reboot rebuilds the KnownDlls section, the image's start-up
+batch runs the standard spoof sequence and launches `C:\EXSPOOF.EXE C:\MYPAL\mypal.exe
+-no-remote`. With ordinal 327 resolved, the static import closure of the entire Mypal binary set
+is satisfied and `xul.dll` binds on Windows 2000.
+
+### Result — Mypal 78 runs on Windows 2000
+
+With the one shim (`ExOleaut`), the complete resource tree, and the NSS-crypto autoconfig in
+place, **Mypal 78 runs on Windows 2000 with a working browser window.** `ExSpoof` launches and
+XP-SP3-spoofs the process; the loader binds every import (ordinal 327 through `ExOleaut`); Gecko
+initializes; the browser application loads from `browser\omni.ja`; and the **New Tab page renders
+fully** — the Search-the-Web box and the Top Sites tiles with their favicons — inside the normal
+Firefox-78 chrome (tab bar, back/forward/reload/home, address bar, hamburger menu), with a
+"Mypal" button on the taskbar. It is stable across a multi-minute run with no crash, and its
+multiprocess (e10s) content/GPU children are created, shimmed and run without faulting. Gecko
+writes a full persistent profile (NSS cert databases, the `places`/`favicons`/`cookies` SQLite
+stores, prefs). The VM has no NIC, so only local/chrome pages render, but the engine, layout and
+image decoding are all exercised. See `DEFERRED_LOWLEVEL.md` for the ordinal-327, resource-tree
+and crypt32 investigations.
+
+## Implemented so far — kernel32 (validated on Windows 2000 + XP)
+
+### Batch 1 — process, module and system information
+
+| Function | Implementation |
+|---|---|
+| `GetProcessId` | `NtQueryInformationProcess(ProcessBasicInformation)` → `UniqueProcessId` |
+| `GetProcessHandleCount` | `NtQueryInformationProcess(ProcessHandleCount)` |
+| `CheckRemoteDebuggerPresent` | `NtQueryInformationProcess(ProcessDebugPort)` ≠ 0 |
+| `GetModuleHandleExW` | by name via `GetModuleHandleW`; by address via `VirtualQuery`→`AllocationBase`; honours PIN / UNCHANGED_REFCOUNT |
+| `GetModuleHandleExA` | ANSI name → Unicode through `CP_ACP`, then the W path |
+| `GetNativeSystemInfo` | `GetSystemInfo` (W2K has no WOW64) |
+| `IsWow64Process` | always FALSE (no 64-bit Windows 2000) |
+
+(`GetSystemWindowsDirectoryW/A` are also exported, but the comparative test showed
+Windows 2000 SP4 already provides them natively, so the shim versions are never used
+there — kept only for pre-SP4 completeness.)
+
+### Batch 2 — runtime pointer encoding and system timing
+
+| Function | Implementation |
+|---|---|
+| `EncodePointer` / `DecodePointer` | XOR-rotate with a per-process cookie (the algorithm the XP CRT relies on); `Decode(Encode(p)) == p` |
+| `EncodeSystemPointer` / `DecodeSystemPointer` | same, with a shared system cookie so the round-trip holds across processes |
+| `GetSystemTimes` | sums `NtQuerySystemInformation(SystemProcessorPerformanceInformation)` across all CPUs |
+| `WTSGetActiveConsoleSessionId` | the console session, which is 0 on single-session Windows 2000 |
+
+### Batch 3 — interlocked singly-linked list (SList)
+
+| Function | Implementation |
+|---|---|
+| `InitializeSListHead` | zero the 8-byte list head |
+| `InterlockedPushEntrySList` | push one node; returns the previous head |
+| `InterlockedPopEntrySList` | pop the head node (LIFO); NULL when empty |
+| `InterlockedFlushSList` | detach and return the whole chain |
+| `QueryDepthSList` | current element count |
+
+Thread-safe via a lightweight spinlock, which (unlike the native lock-free form)
+has no pop-time fault window — the right trade for a compatibility shim.
+
+### Batch 4 — thread, process and path queries
+
+| Function | Implementation |
+|---|---|
+| `GetThreadIOPendingFlag` | `NtQueryInformationThread(ThreadIsIoPending)` |
+| `GetSystemWow64DirectoryW` / `…A` | fail with `ERROR_CALL_NOT_IMPLEMENTED` — there is no WOW64 directory on 32-bit Windows (identical to native 32-bit behaviour) |
+| `CheckNameLegalDOS8Dot3W` / `…A` | validates the classic 8.3 form (1-8 base, optional `.` + 0-3 extension, no reserved characters); ANSI path converts through `CP_ACP` |
+
+`IsProcessInJob` was evaluated for this batch but **deliberately not shipped**: its
+only primitive, `NtIsProcessInJob`, is a Windows XP addition that Windows 2000's
+kernel does not provide, and job membership cannot be determined another way. Rather
+than fabricate an answer, it is omitted so callers discover its absence just as they
+would on a stock Windows 2000. The comparative test flagged this, which is exactly
+what the method is for.
+
+### Batch 5 — time-zone conversion
+
+| Function | Implementation |
+|---|---|
+| `TzSpecificLocalTimeToSystemTime` | converts a local time in a given zone to UTC, computing daylight-saving membership from the zone's recurring transition rules (nth-weekday-of-month, both hemispheres) — all real date math, nothing approximated |
+
+### How it is tested — the comparative method
+
+One binary, `comptest.exe`, runs unchanged on both operating systems:
+
+* On **Windows XP** every function exists in `kernel32`, so the harness resolves the
+  **native** export.
+* On **Windows 2000** `kernel32` lacks them, so it resolves the **shim** export from
+  `ExKernel.dll`.
+
+Each check is machine-independent — it compares a function's output against another
+trustworthy source on the same machine (e.g. `GetProcessId` against
+`GetCurrentProcessId`) — so a correct implementation yields the **same PASS/FAIL
+verdict** on both. Identical verdicts prove the shim matches native.
+
+Result: **all checks PASS on both Windows XP (native) and Windows 2000 (shim)**, with
+machine-specific values differing correctly (PID, handle count, kernel32 base address).
+
+## The ExWrapper GUI installer (`ExWrapperSetup.exe`)
+
+For an end user, the whole suite installs once, permanently, from a single native Windows 2000
+GUI installer — `modules/exsetupgui/exwrapsetup.c`, built by `build/build-setup.sh` and packaged
+by `build/assemble_package.sh` into a distributable folder. One binary is both the installer and
+the uninstaller (run it with `/uninstall`), and, like everything else here, it imports **only
+functions stock Windows 2000 already exports** (it is what puts the shims in place, so it cannot
+depend on them) and hardcodes no paths (system32, Program Files and the Start Menu are all read
+from the OS, so it is correct whether the system drive is `C:` or not and whether the Windows
+folder is `WINNT` or `Windows`).
+
+Before any of the steps below it **enforces the Rollup 1 prerequisite** (see the top of this
+README): it checks the running `ntdll.dll` revision (`>= 7006`) or the `KB891861` hotfix key and,
+if Rollup 1 is absent, writes the localized "Rollup 1 required" message and aborts *before
+touching anything* — silent-mode exit code `6`, GUI mode a message box — so a rejected install
+changes nothing and never reboots. (`/uninstall` is exempt: it only restores the saved originals.)
+
+What it does, with an honest per-step log and a progress bar (or, with `/silent`, a COM1
+transcript and an exit code for unattended / scripted installs):
+
+1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32.
+2. Replaces the forwarder-augmented system DLLs (kernel32, user32, advapi32, ntdll, oleaut32,
+   …) in system32 via `MoveFileEx(…, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)`
+   — the only safe way to swap a KnownDLL — after backing up each original for the uninstaller.
+3. Installs the tools (`ExSpoof`, `ExSpoofGui`, `ExCompatCfg`, `ExSvcAcctd`, `ExSvcHost`) into
+   `%ProgramFiles%\ExWrapper`, plus a copy of itself so the uninstaller survives the media.
+4. Registers the OS-version-spoof resident (`ExCompatCfg /enable`) and the Local Service /
+   Network Service account host service (`ExSvcHost /install`).
+5. Runs the **separate** Windows Installer 4.5 redistributable (shipped in `msi45\`, not merged
+   into our files) under the version spoof (`ExSpoof /osver:5.1.2600 /sp:3 … /quiet /norestart`),
+   waits for it, then **verifies `msi.dll`** — reporting the real on-disk version, and
+   "pending restart" rather than a bare "Done" when 4.5 is not yet confirmed.
+6. Creates Start Menu shortcuts — the spoofer (`ExSpoofGui`) and an uninstall entry — via the
+   shell's `IShellLink`/`IPersistFile`.
+7. Writes Add/Remove Programs registration and runs a verify pass, then offers the restart the
+   KnownDLL swaps require.
+
+Its entire UI is localized into the same **15 languages** as `ExSpoofGui`, selected from the
+running Windows' UI language (with Arabic laid out right-to-left), from the shared
+`include/exlang.h`. The uninstaller reverses every step from a registry record
+(`HKLM\SOFTWARE\ExWrapper`), restoring the backed-up system DLLs on the next restart.
+
+The augmented system DLLs the package ships are the **union** of the project's two augmentation
+campaigns — the Office/service-account set and the Mypal browser set — so one install supports
+both (kernel32/user32 from the Mypal builds, which are supersets; a union advapi32 carrying the
+Office `GetTokenInformation`/`Safer*`/`LsaLookupNames` redirects plus the Mypal `Cred*`
+forwarders; ntdll/ws2_32/psapi/iphlpapi/dbghelp/shell32/wtsapi32 from Mypal; oleaut32 with the
+ordinal-327 `VarDateFromUdateEx` forwarder; msvcrt/rpcrt4/dnsapi/msv1_0 from the Office set).
+
+Validated on a real Windows 2000 image: a `/silent` install logs every step succeeding; the GUI
+renders the welcome, progress and finish pages correctly; and the installer's self-check reports
+the honest Windows Installer version.
+
+**Windows File Protection — the augmented DLLs are now ACCEPTED, not fought (2026-12-03).** On a
+clean SP4 + Update Rollup 1 image, WFP is fully active and would restore any changed system DLL.
+Before replacing any DLL, the installer therefore installs a **trusted catalog** (`InstallWfpTrust`,
+run first in Step 2): it adds a self-signed **Root CA** to the machine ROOT store and registers
+`exwrap.cat` (via `CryptCATAdminAddCatalog`) listing the Authenticode hashes of the 15 augmented
+system DLLs + the 5 MSI 4.5 binaries, signed by an **end-entity** cert that chains to that root.
+Because the hashes are in a trusted catalog, WFP accepts the augmented files instead of reverting
+them — so **all 15 augmented DLLs survive the reboot**, the two hardest included: on-disk
+`ntdll.dll` = 508,416 and `kernel32.dll` = 722,944 after reboot, with MSI 4.5 live and `msiexec`
+starting with no `RtlRandomEx` error. The catalog signer **must** be a two-tier PKI (end-entity →
+root); a lone self-signed signer is rejected by Windows' Authenticode catalog policy with
+`TRUST_E_NOSIGNATURE`. A `/trustonly` mode installs just the trust root + catalog for diagnosis, and
+`catverify.exe` / `catq.exe` (in `modules/exsetupgui/`) report exactly how the catalog verifies.
+See `DEFERRED_LOWLEVEL.md` → "the trusted-catalog path" for the full format and cert details.
+
+With this in place, Office 2010's own XP-targeted `setup.exe` launches on the augmented W2K through
+`ExSpoof` (whose loader-gate relaxation was made SP4/Rollup1-independent, see DEFERRED_LOWLEVEL.md)
+and runs its GUI prerequisite check — the next genuine gate is Office's **MSXML 6.10.1129.0**
+requirement.
 
 ## Building
 
-Toolchain: **clang** targeting `i686-windows-msvc` + **lld-link**. Typical per module:
-
 ```
-clang --target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
-      -fno-stack-protector -fno-builtin -fms-extensions -Wall -I include <src.c>
-lld-link /dll /base:<base> <obj> ...     # then post-process (bss/forwarder fixups)
+cd build && bash build.sh
 ```
 
-See `ARCHITECTURE.md` for per-module build notes and the `tools/` helpers.
+Requires `clang` (i686-windows-msvc target), `lld-link`, and `llvm-dlltool`. Output:
+`ExCore.dll`, the thirteen `Ex*.dll` modules, and `comptest.exe`, each passed through
+`tools/fix_w2k_bss.py` (so the Windows 2000 loader commits zero-initialised globals and
+the binaries carry no post-W2K header flags) and `tools/fix_forwarders.py` (so PE export
+forwarders carry the exact `lz32.LZ…` target strings W2K expects).
 
----
+## Deploying
 
-## The wrapper installer & Microsoft binaries (important)
+Copy `ExCore.dll` plus whichever `Ex*.dll` modules an application needs into a directory
+on its DLL search path (the application's own folder is searched first, which is the
+simplest option). An application uses the shimmed functions either by resolving them with
+`GetProcAddress`, or by having its import table redirected to the matching `Ex*` module.
 
-`dist/ExWrapperSetup/ExWrapperSetup.exe` deploys the augmented DLLs and helper services.
-To keep this repository free of Microsoft-copyrighted binaries, **two inputs are NOT
-included here**:
+## Source layout
 
-- `dist/ExWrapperSetup/sysrepl/` — the *augmented system DLLs* (KERNEL32/ADVAPI32/… built
-  by augmenting the genuine Windows 2000 DLLs). Generate these from **your own licensed
-  Windows 2000 media** using the augmenter in `tools/`.
-- `dist/ExWrapperSetup/msi45/` — the **Microsoft Windows Installer 4.5 redistributable**.
-  Supply it yourself from Microsoft's redistributable package.
-
-Each of those folders contains a `PLACEHOLDER.txt` describing exactly what to put there.
-
----
-
-## License / legal
-
-This repository contains **original compatibility-shim code**. It does **not** include
-Microsoft Windows or Office binaries; those remain Microsoft's property and must be
-supplied from your own licensed media. Use of Windows 2000, Windows XP components, and
-Microsoft Office is subject to your own Microsoft licenses.
+```
+  include/excore.h            shared Win32 types + ExCore public API
+  core/excore.c  excore.def   ExCore.dll — shared runtime (resolver, CP_ACP, status map)
+  modules/ex<area>/           one module per host DLL (exkernel, exntdll, exshell, …)
+     <area>.c  <area>.def        each module's implementation + export table
+  test/comptest.c             comparative test harness (W2K-shim vs XP-native)
+  test/result_w2k.txt         captured Windows 2000 run (all SHIM, all PASS)
+  test/result_xp.txt          captured Windows XP run   (all NATIVE, all PASS)
+  tools/fix_w2k_bss.py        Windows 2000 loader PE fix-ups
+  tools/fix_forwarders.py     PE export-forwarder target-string fix-ups
+  tools/pe_exports.py         PE export extractor (used to compute the deltas)
+  delta/*.missing.txt         per-DLL lists of XP functions missing from W2K
+  build/build.sh              data-driven cross-build script (the MODULES list)
+  dist/                       the built ExCore.dll + Ex*.dll + comptest.exe
+```

@@ -313,14 +313,26 @@ __declspec(dllimport) BOOL WINAPI CryptReleaseContext(HCRYPTPROV hProv, DWORD fl
 __declspec(dllimport) LONG  WINAPI RegSaveKeyW(HKEY hKey, LPCWSTR file, PVOID securityAttrs);
 __declspec(dllimport) DWORD WINAPI GetLastError(void);
 
-static HCRYPTPROV g_randomProvider = 0;
+__declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange,
+                                                            LONG comparand);
 
+static HCRYPTPROV volatile g_randomProvider = 0;
+
+/* Acquire the shared provider once. Several threads may race here (the
+   PROV_RSA_AES provider draws its padding and session keys from this source
+   inside the multi-threaded osppsvc service): each acquires a context, one
+   publishes it atomically, and the losers release theirs, so exactly one
+   context is kept and none leaks. */
 static BOOL EnsureRandomProvider(void)
 {
+    HCRYPTPROV candidate = 0;
     if (g_randomProvider != 0)
         return TRUE;
-    return CryptAcquireContextW(&g_randomProvider, NULL, NULL,
-                                PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT);
+    if (!CryptAcquireContextW(&candidate, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
+        return FALSE;
+    if (InterlockedCompareExchange((LONG volatile *)&g_randomProvider, (LONG)candidate, 0) != 0)
+        CryptReleaseContext(candidate, 0);              /* another thread won the race */
+    return TRUE;
 }
 
 BOOLEAN WINAPI ExAdvapiSystemFunction036(PVOID buffer, ULONG length)
@@ -357,9 +369,17 @@ LONG WINAPI ExAdvapiRegSaveKeyExA(HKEY hKey, LPCSTR file, PVOID securityAttrs, D
 
 /*===========================================================================
   DllEntry.
+
+  At process attach, connect the PROV_RSA_AES CryptoAPI provider to the
+  programs that need it (exadvapi_cryptoapi.c). That routine returns at once
+  in every other process, and uses only loader-safe calls.
 ===========================================================================*/
+void ExAdvapiInstallCryptoApiRedirects(void);      /* exadvapi_cryptoapi.c */
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)instance; (void)reserved;
+    if (reason == 1 /* DLL_PROCESS_ATTACH */)
+        ExAdvapiInstallCryptoApiRedirects();
     return TRUE;
 }

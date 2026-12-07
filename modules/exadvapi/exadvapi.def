@@ -122,3 +122,40 @@ EXPORTS
     ExServiceAccountHostServiceName=ExServiceAccountHostServiceName
     ExInstallServiceAccountHostW=ExInstallServiceAccountHostW
     ExUninstallServiceAccountHost=ExUninstallServiceAccountHost
+    ; --- the "Microsoft Enhanced RSA and AES Cryptographic Provider" (CryptoAPI
+    ;     provider type PROV_RSA_AES = 24) that Windows XP SP3 added and Windows
+    ;     2000 lacks: SHA-256/384/512, AES-128/192/256 and RSA-OAEP over the
+    ;     ExCrypto primitives (exadvapi_aesprov.c). These are the CryptoAPI entry
+    ;     points that route each call to that provider or, for every native
+    ;     handle, to the genuine Windows 2000 CryptoAPI (exadvapi_cryptoapi.c).
+    ;     They are exported under ExAdvapi* names, NOT the advapi32 names: they
+    ;     are connected to the programs that need them (Office 2010's
+    ;     osppsvc.exe) by an in-memory import redirection at process attach, and
+    ;     the system advapi32 is not forwarded to them. The exports exist so the
+    ;     provider can be exercised directly (test/aesprovtest.c). ---
+    ExAdvapiCryptAcquireContextW=ExAdvapiCryptAcquireContextW
+    ExAdvapiCryptAcquireContextA=ExAdvapiCryptAcquireContextA
+    ExAdvapiCryptReleaseContext=ExAdvapiCryptReleaseContext
+    ExAdvapiCryptContextAddRef=ExAdvapiCryptContextAddRef
+    ExAdvapiCryptGenRandom=ExAdvapiCryptGenRandom
+    ExAdvapiCryptGetProvParam=ExAdvapiCryptGetProvParam
+    ExAdvapiCryptCreateHash=ExAdvapiCryptCreateHash
+    ExAdvapiCryptHashData=ExAdvapiCryptHashData
+    ExAdvapiCryptGetHashParam=ExAdvapiCryptGetHashParam
+    ExAdvapiCryptSetHashParam=ExAdvapiCryptSetHashParam
+    ExAdvapiCryptDuplicateHash=ExAdvapiCryptDuplicateHash
+    ExAdvapiCryptDestroyHash=ExAdvapiCryptDestroyHash
+    ExAdvapiCryptGenKey=ExAdvapiCryptGenKey
+    ExAdvapiCryptImportKey=ExAdvapiCryptImportKey
+    ExAdvapiCryptExportKey=ExAdvapiCryptExportKey
+    ExAdvapiCryptDuplicateKey=ExAdvapiCryptDuplicateKey
+    ExAdvapiCryptGetKeyParam=ExAdvapiCryptGetKeyParam
+    ExAdvapiCryptSetKeyParam=ExAdvapiCryptSetKeyParam
+    ExAdvapiCryptGetUserKey=ExAdvapiCryptGetUserKey
+    ExAdvapiCryptDestroyKey=ExAdvapiCryptDestroyKey
+    ExAdvapiCryptEncrypt=ExAdvapiCryptEncrypt
+    ExAdvapiCryptDecrypt=ExAdvapiCryptDecrypt
+    ExAdvapiCryptSignHashA=ExAdvapiCryptSignHashA
+    ExAdvapiCryptSignHashW=ExAdvapiCryptSignHashW
+    ExAdvapiCryptVerifySignatureA=ExAdvapiCryptVerifySignatureA
+    ExAdvapiCryptVerifySignatureW=ExAdvapiCryptVerifySignatureW
