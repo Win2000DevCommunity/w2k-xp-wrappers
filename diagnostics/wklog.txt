@@ -1,0 +1,101 @@
+live log @ 0xf41c320
+  IoWMIRegistrationControl     status=0x00000001 caller=0xbf2ee52f obj=0x88e77cf0(devobj/drvobj) action=1 
+  IoCreateDevice               status=0x00000000 caller=0xbf2db977 obj=0x88e71850 L"\Device\WUDFLpcDevice"
+  ObOpenObjectByPointer        status=0x00000000 caller=0xbf2dba20 obj=0x88e71850 
+  ZwSetSecurityObject          status=0x00000000 caller=0xbf2dba6e obj=0x00000004 
+  IoCreateSymbolicLink         status=0x00000000 caller=0xbf2dbbdf obj=0x00000000 L"\DosDevices\Global\WUDFLpcDevice"
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dbc5b obj=0x88e7190c 
+  ObOpenObjectByPointer        status=0x00000000 caller=0xbf2dc470 obj=0x88e71850 
+  ZwSetSecurityObject          status=0x00000000 caller=0xbf2dc4b4 obj=0x00000004 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e7190c 
+  ZwOpenProcessTokenEx         status=0x00000000 caller=0xbf2dcc32 access=0x20008 
+  ZwQueryInformationToken      status=0xc0000023 caller=0xbf2dcc80 tokenClass=1 
+  ZwQueryInformationToken      status=0x00000000 caller=0xbf2dcd46 tokenClass=1 
+  IoCreateDevice               status=0x00000000 caller=0xbf2db977 obj=0x88e62c30 L"\Device\ProcessManagement"
+  ObOpenObjectByPointer        status=0x00000000 caller=0xbf2dba20 obj=0x88e62c30 
+  ZwSetSecurityObject          status=0x00000000 caller=0xbf2dba6e obj=0x00000004 
+  IoCreateSymbolicLink         status=0x00000000 caller=0xbf2dbbdf obj=0x00000000 L"\DosDevices\Global\ProcessManage"
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dbc5b obj=0x88e62cec 
+  ObOpenObjectByPointer        status=0x00000000 caller=0xbf2df843 obj=0x88e62c30 
+  ZwSetSecurityObject          status=0x00000000 caller=0xbf2df88b obj=0x00000004 
+  IRP_MJ_CREATE-complete       status=0x00000000 caller=0xbf2dd319 foFlags=0x0 L"\ProcessManagement"
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dadd7 obj=0x88e7190c 
+  ObReferenceObjectByHandle    status=0x00000000 caller=0xbf2dc887 handle=0xc8 -> obj=0x88e86200 pid=0x370 mode=1 
+  IoWMIRegistrationControl     status=0x00000001 caller=0xbf2accd9 obj=0x00000000(NULL) action=1 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e7190c 
+  IRP_MJ_CREATE-complete       status=0x00000000 caller=0xbf2dd319 foFlags=0x20000 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e7190c 
+  ERROR-complete               status=0xc00000bb caller=0xbf2db65c mj=18 
+  IoGetDeviceObjectPointer     status=0x00000000 caller=0xbf2a8637 obj=0x88e71850 L"\Device\WUDFLpcDevice"
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e7190c 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e62cec 
+  KeWaitForMultipleObjects     status=0x00000000 caller=0xbf2dc8b2 pid=0x370 tid=0x37c waitret=0x00000000 entryState[A=0,cancel=0] 
+  KeReadStateEvent             status=0x00000000 caller=0xbf2dc8c9 event=0x88e86200 state=0 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dadd7 obj=0x88e7190c 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e7190c 
+  IRP_MJ_CREATE-complete       status=0x00000000 caller=0xbf2e00e9 foFlags=0x20000 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e62cec 
+  ERROR-complete               status=0xc00000bb caller=0xbf2db65c mj=18 
+  IoGetDeviceObjectPointer     status=0x00000000 caller=0xbf2e7139 obj=0x88e62c30 L"\Device\ProcessManagement"
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dad07 obj=0x88e62cec 
+  ZwOpenKey                    status=0x00000000 caller=0xbf293993 root=0x00000000 L"\Registry\Machine\SOFTWARE\Micro"
+  IoCreateDevice               status=0x00000000 caller=0xbf294717 obj=0x88e57340 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf294422 obj=0x88e573fc 
+  ZwOpenKey                    status=0xc0000034 caller=0xbf2941e4 root=0x800000cc L"WUDF"
+  IoDeleteDevice               status=0x00000000 caller=0xbf293f94 obj=0x88e57340 
+  IRP_MJ_DEVICE_CONTROL        status=0x00000000 caller=0xbf2dd6ea obj=0x80028410 
+  IoAcquireRemoveLockEx        status=0x00000000 caller=0xbf2dadd7 obj=0x88e7190c 
+  ObReferenceObjectByHandle    status=0x00000000 caller=0xbf2dc887 handle=0xc8 -> obj=0x88e86200 pid=0x370 mode=1 
+  KeWaitForMultipleObjects     status=0x00000000 caller=0xbf2dc8b2 pid=0x370 tid=0x37c waitret=0x00000000 entryState[A=1,cancel=0] 
+  KeReadStateEvent             status=0x00000000 caller=0xbf2dc8c9 event=0x88e86200 state=0 
+
+derived: wudfpf_base=0xbf292da0
+  IoWMIRegistrationControl                                        caller=0xbf2ee52f ?                status=0x00000001
+  IoCreateDevice               L"\Device\WUDFLpcDevice"           caller=0xbf2db977 ?                status=0x00000000
+  ObOpenObjectByPointer                                           caller=0xbf2dba20 ?                status=0x00000000
+  ZwSetSecurityObject                                             caller=0xbf2dba6e ?                status=0x00000000
+  IoCreateSymbolicLink         L"\DosDevices\Global\WUDFLpcDevice" caller=0xbf2dbbdf ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dbc5b ?                status=0x00000000
+  ObOpenObjectByPointer                                           caller=0xbf2dc470 ?                status=0x00000000
+  ZwSetSecurityObject                                             caller=0xbf2dc4b4 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  ZwOpenProcessTokenEx                                            caller=0xbf2dcc32 ?                status=0x00000000
+  ZwQueryInformationToken                                         caller=0xbf2dcc80 ?                status=0xc0000023
+  ZwQueryInformationToken                                         caller=0xbf2dcd46 ?                status=0x00000000
+  IoCreateDevice               L"\Device\ProcessManagement"       caller=0xbf2db977 ?                status=0x00000000
+  ObOpenObjectByPointer                                           caller=0xbf2dba20 ?                status=0x00000000
+  ZwSetSecurityObject                                             caller=0xbf2dba6e ?                status=0x00000000
+  IoCreateSymbolicLink         L"\DosDevices\Global\ProcessManage" caller=0xbf2dbbdf ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dbc5b ?                status=0x00000000
+  ObOpenObjectByPointer                                           caller=0xbf2df843 ?                status=0x00000000
+  ZwSetSecurityObject                                             caller=0xbf2df88b ?                status=0x00000000
+  IRP_MJ_CREATE-complete       L"\ProcessManagement"              caller=0xbf2dd319 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dadd7 ?                status=0x00000000
+  ObReferenceObjectByHandle    L""                          caller=0xbf2dc887 ?                status=0x00000000
+  IoWMIRegistrationControl                                        caller=0xbf2accd9 wudfpf+0x19f39   status=0x00000001
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  IRP_MJ_CREATE-complete                                          caller=0xbf2dd319 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  ERROR-complete                                                  caller=0xbf2db65c ?                status=0xc00000bb
+  IoGetDeviceObjectPointer     L"\Device\WUDFLpcDevice"           caller=0xbf2a8637 wudfpf+0x15897   status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  KeWaitForMultipleObjects     L""                          caller=0xbf2dc8b2 ?                status=0x00000000
+  KeReadStateEvent                                                caller=0xbf2dc8c9 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dadd7 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  IRP_MJ_CREATE-complete                                          caller=0xbf2e00e9 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  ERROR-complete                                                  caller=0xbf2db65c ?                status=0xc00000bb
+  IoGetDeviceObjectPointer     L"\Device\ProcessManagement"       caller=0xbf2e7139 ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dad07 ?                status=0x00000000
+  ZwOpenKey                    L"\Registry\Machine\SOFTWARE\Micro" caller=0xbf293993 wudfpf+0xbf3     status=0x00000000
+  IoCreateDevice                                                  caller=0xbf294717 wudfpf+0x1977    status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf294422 wudfpf+0x1682    status=0x00000000
+  ZwOpenKey                    L"WUDF"                            caller=0xbf2941e4 wudfpf+0x1444    status=0xc0000034
+  IoDeleteDevice                                                  caller=0xbf293f94 wudfpf+0x11f4    status=0x00000000
+  IRP_MJ_DEVICE_CONTROL                                           caller=0xbf2dd6ea ?                status=0x00000000
+  IoAcquireRemoveLockEx                                           caller=0xbf2dadd7 ?                status=0x00000000
+  ObReferenceObjectByHandle    L""                          caller=0xbf2dc887 ?                status=0x00000000
+  KeWaitForMultipleObjects     L""                          caller=0xbf2dc8b2 ?                status=0x00000000
+  KeReadStateEvent                                                caller=0xbf2dc8c9 ?                status=0x00000000

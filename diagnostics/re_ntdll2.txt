@@ -1,0 +1,106 @@
+########## RtlGetNativeSystemInformation ##########
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void NtQuerySystemInformation(void)
+
+{
+                    /* 0xd910  263  NtQuerySystemInformation
+                       0xd910  609  RtlGetNativeSystemInformation
+                       0xd910  1072  ZwQuerySystemInformation */
+  (*_DAT_7ffe0300)();
+  return;
+}
+
+
+
+########## RtlGetFrame ##########
+
+void * RtlGetFrame(void)
+
+{
+                    /* 0x20481  601  RtlGetFrame */
+  return ActiveFrame;
+}
+
+
+
+########## RtlPushFrame ##########
+
+void RtlPushFrame(void *param_1)
+
+{
+                    /* 0x19ae0  737  RtlPushFrame */
+  *(void **)((int)param_1 + 4) = ActiveFrame;
+  ActiveFrame = param_1;
+  return;
+}
+
+
+
+########## RtlPopFrame ##########
+
+void RtlPopFrame(int param_1)
+
+{
+                    /* 0x19ac0  733  RtlPopFrame */
+  ActiveFrame = *(void **)(param_1 + 4);
+  return;
+}
+
+
+
+########## RtlComputeImportTableHash ##########
+
+int RtlComputeImportTableHash(undefined4 param_1,undefined4 param_2,int param_3)
+
+{
+  bool bVar1;
+  uint *puVar2;
+  void *pvVar3;
+  void **ppvVar4;
+  uint *puVar5;
+  void **ppvVar6;
+  int iVar7;
+  int iVar8;
+  uint uVar9;
+  uint uVar10;
+  undefined **local_14;
+  undefined4 local_10;
+  int local_c;
+  uint local_8;
+  
+                    /* 0x5789f  442  RtlComputeImportTableHash */
+  local_c = -1;
+  local_14 = (undefined **)0x0;
+  local_10 = 0;
+  local_8 = 0;
+  if (param_3 == 1) {
+    iVar8 = NtCreateSection();
+    if ((local_c == -1) || (iVar8 < 0)) {
+      iVar8 = -0x3ffffff8;
+    }
+    else {
+      iVar8 = NtMapViewOfSection();
+      if ((local_8 == 0) || (iVar8 < 0)) {
+        iVar8 = -0x3fffffe7;
+      }
+      else {
+        puVar2 = (uint *)RtlImageDirectoryEntryToData(local_8,'\0',1,&local_10);
+        if (puVar2 == (uint *)0x0) {
+          iVar8 = -0x3fffff77;
+        }
+        else {
+          for (; (uVar10 = puVar2[3], uVar10 != 0 && (puVar2[4] != 0)); puVar2 = puVar2 + 5) {
+            uVar9 = local_8;
+            iVar8 = RtlImageNtHeader();
+            pvVar3 = (void *)RtlAddressInSectionTable(iVar8,uVar9,uVar10);
+            if (pvVar3 == (void *)0x0) {
+LAB_7c957a38:
+              iVar8 = -0x3fffff75;
+              goto LAB_7c957a4b;
+            }
+            ppvVar4 = RtlAllocateHeap(*(uint *)((int)ProcessEnvironmentBlock + 0x18),0,0xc);
+            if (ppvVar4 =
+
+NTDLL2DONE

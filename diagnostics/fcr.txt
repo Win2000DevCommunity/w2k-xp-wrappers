@@ -1,0 +1,4 @@
+===FC_RPCRT4=== 
+Comparing files C:\WINNT\SYSTEM32\RPCRT4.DLL and E:\EXWRAP\SYSREPL\RPCRT4.DLL
+FC: no differences encountered
+

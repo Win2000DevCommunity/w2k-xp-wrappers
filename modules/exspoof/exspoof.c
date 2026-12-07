@@ -1,0 +1,565 @@
+/*============================================================================
+ * exspoof.c -- ExSpoof.exe: an intelligent, per-process OS-version spoofer.
+ *
+ * PURPOSE
+ *   Some Windows XP-era installers (Office 2010's setup.exe among them) refuse
+ *   to run, or take a broken code path, when the reported OS is older than
+ *   Windows XP. ExSpoof launches one such program so that THE TARGET PROCESS
+ *   (and, through the companion hook, the child processes it spawns) sees a
+ *   chosen, newer Windows version -- Windows XP SP3 by default -- while every
+ *   other process on the machine keeps seeing the genuine Windows 2000.
+ *
+ *   Unlike a system-wide version lie (which forces winlogon, the service
+ *   controller and every driver host to believe they run on XP and promptly
+ *   destabilises the box), ExSpoof touches nothing outside the one process tree
+ *   it starts: no registry value, no patched system DLL, no global environment
+ *   variable. When ExSpoof exits, there is nothing to undo.
+ *
+ * MECHANISM
+ *   Windows reports its version from per-process fields in the Process
+ *   Environment Block (PEB). kernel32!GetVersion, GetVersionEx and
+ *   ntdll!RtlGetVersion all read these fields; disassembling kernel32 on
+ *   Windows 2000 SP4 confirms the exact layout this file hard-codes below
+ *   (GetVersion loads [PEB+0xA4..0xB0]; GetVersionExW additionally copies the
+ *   service-pack string whose pointer lives at [PEB+0x1E0]).
+ *
+ *   So ExSpoof:
+ *     1. starts the target with CreateProcessW(CREATE_SUSPENDED) -- it exists
+ *        but has not executed a single instruction yet;
+ *     2. locates the target's PEB with NtQueryInformationProcess;
+ *     3. overwrites the OS-version fields in that PEB (major, minor, build,
+ *        service pack and platform id) with the impersonated version, and
+ *        points the service-pack string at a freshly allocated, language-
+ *        neutral "Service Pack N" string inside the target;
+ *     4. resumes the target, waits for it, and returns its exit code.
+ *
+ *   Because the PEB is written before the first instruction runs, the target
+ *   sees the impersonated version from its C-runtime startup onward -- there is
+ *   no window in which it observes the real version.
+ *
+ * LANGUAGE INDEPENDENCE
+ *   The only text ExSpoof writes is the service-pack string, and Windows itself
+ *   stores that untranslated ("Service Pack 3") in szCSDVersion on every
+ *   localized build, so the result is correct on all Windows 2000 languages.
+ *   Everything else is numeric.
+ *
+ * USAGE
+ *     ExSpoof [options] <program> [program arguments...]
+ *   Options (each optional; sensible Windows XP SP3 defaults otherwise):
+ *     /osver:MAJOR.MINOR.BUILD   version to impersonate      (default 5.1.2600)
+ *     /sp:N                      service-pack major number   (default 3)
+ *     /platform:ID               platform id (2 == Win32/NT) (default 2)
+ *     /quiet                     suppress ExSpoof's own diagnostics
+ *   Everything from the first non-option token onward is the command line of
+ *   the program to launch, passed through untouched.
+ *
+ *   Example (drive the Office 2010 installer as Windows XP SP3):
+ *     ExSpoof E:\OFF\setup.exe /config C:\OIC.XML
+ *
+ * This program is a thin, self-contained launcher: it needs no import library
+ * beyond kernel32 and resolves ntdll!NtQueryInformationProcess at run time, so
+ * it loads and runs on a bare Windows 2000 install.
+ *============================================================================*/
+#include "excore.h"   /* base Win32 types + PROCESS_BASIC_INFORMATION only */
+
+/*--------------------------------------------------------------------------
+  Win32 and NT entry points this launcher uses, declared directly so the tool
+  depends on nothing but kernel32 (and ntdll, resolved at run time).
+--------------------------------------------------------------------------*/
+typedef struct _EXS_STARTUPINFOW {
+    DWORD   cb;
+    LPWSTR  lpReserved;
+    LPWSTR  lpDesktop;
+    LPWSTR  lpTitle;
+    DWORD   dwX, dwY, dwXSize, dwYSize;
+    DWORD   dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    WORD    wShowWindow, cbReserved2;
+    BYTE   *lpReserved2;
+    HANDLE  hStdInput, hStdOutput, hStdError;
+} EXS_STARTUPINFOW;
+
+typedef struct _EXS_PROCESS_INFORMATION {
+    HANDLE  hProcess;
+    HANDLE  hThread;
+    DWORD   dwProcessId;
+    DWORD   dwThreadId;
+} EXS_PROCESS_INFORMATION;
+
+#define EXS_CREATE_SUSPENDED   0x00000004u
+#define EXS_INFINITE           0xFFFFFFFFu
+#define EXS_MEM_COMMIT         0x00001000u
+#define EXS_MEM_RESERVE        0x00002000u
+#define EXS_PAGE_READWRITE     0x00000004u
+#define EXS_STD_ERROR_HANDLE   ((DWORD)-12)
+
+__declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
+__declspec(dllimport) BOOL    WINAPI CreateProcessW(const WCHAR *appName, WCHAR *commandLine,
+                                 void *procAttrs, void *threadAttrs, BOOL inheritHandles,
+                                 DWORD creationFlags, void *environment, const WCHAR *currentDir,
+                                 EXS_STARTUPINFOW *startupInfo, EXS_PROCESS_INFORMATION *procInfo);
+__declspec(dllimport) DWORD   WINAPI ResumeThread(HANDLE thread);
+__declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE handle, DWORD milliseconds);
+__declspec(dllimport) BOOL    WINAPI GetExitCodeProcess(HANDLE process, DWORD *exitCode);
+__declspec(dllimport) BOOL    WINAPI ReadProcessMemory(HANDLE process, const void *baseAddress,
+                                 void *buffer, SIZE_T size, SIZE_T *bytesRead);
+__declspec(dllimport) BOOL    WINAPI WriteProcessMemory(HANDLE process, void *baseAddress,
+                                 const void *buffer, SIZE_T size, SIZE_T *bytesWritten);
+__declspec(dllimport) PVOID   WINAPI VirtualAllocEx(HANDLE process, PVOID address, SIZE_T size,
+                                 DWORD allocationType, DWORD protect);
+__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(const WCHAR *moduleName);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, const char *procName);
+__declspec(dllimport) HANDLE  WINAPI GetStdHandle(DWORD which);
+__declspec(dllimport) HANDLE  WINAPI CreateFileA(const char *name, DWORD access, DWORD shareMode,
+                                 void *security, DWORD creation, DWORD flags, HANDLE templateFile);
+__declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE handle, const void *buffer, DWORD toWrite,
+                                 DWORD *written, void *overlapped);
+__declspec(dllimport) DWORD   WINAPI GetLastError(void);
+__declspec(dllimport) VOID    WINAPI ExitProcess(UINT exitCode);
+/* For relaxing this launcher's own subsystem-version loader gate (see
+   ExsRelaxImageVersionGate below) so it can CreateProcess an XP-era (5.1) image. */
+__declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID addr, SIZE_T size, DWORD newProtect, DWORD *oldProtect);
+__declspec(dllimport) BOOL    WINAPI FlushInstructionCache(HANDLE process, PVOID base, SIZE_T size);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
+
+#define EXS_GENERIC_WRITE      0x40000000u
+#define EXS_FILE_SHARE_READ    0x00000001u
+#define EXS_CREATE_ALWAYS      2u
+
+/*--------------------------------------------------------------------------
+  PEB OS-version field offsets on Windows 2000 (x86). Verified by disassembling
+  kernel32!GetVersion and kernel32!GetVersionExW on this image:
+
+      GetVersion:   mov eax,fs:[0x18]; mov ecx,[eax+0x30]  ; ecx = PEB
+                    [ecx+0xA4]=major [ecx+0xA8]=minor
+                    [ecx+0xAC]=build [ecx+0xB0]=platformId
+      GetVersionExW additionally: mov eax,[PEB+0x1E0]       ; service-pack
+                    string pointer, wcscpy'd into szCSDVersion.
+
+  These offsets are fixed across all Windows 2000 service packs (the PEB layout
+  did not change within the 5.0 line), so they are safe to hard-code for the
+  Windows 2000 target this tool runs on.
+--------------------------------------------------------------------------*/
+#define PEB_OFF_OSMAJORVERSION   0x0A4   /* ULONG  */
+#define PEB_OFF_OSMINORVERSION   0x0A8   /* ULONG  */
+#define PEB_OFF_OSBUILDNUMBER    0x0AC   /* USHORT */
+#define PEB_OFF_OSCSDVERSION     0x0AE   /* USHORT: (ServicePackMajor<<8)|Minor */
+#define PEB_OFF_OSPLATFORMID     0x0B0   /* ULONG  */
+#define PEB_OFF_CSDVERSION_PTR   0x1E0   /* PVOID -> wide "Service Pack N" string */
+
+/* The impersonated version. Initialised to the Windows XP SP3 defaults and
+   then optionally overridden from the command line. */
+typedef struct _EXS_SPOOF_VERSION {
+    ULONG   majorVersion;        /* e.g. 5                                  */
+    ULONG   minorVersion;        /* e.g. 1  (5.1 == Windows XP)             */
+    USHORT  buildNumber;         /* e.g. 2600                               */
+    USHORT  servicePackMajor;    /* e.g. 3                                  */
+    ULONG   platformId;          /* 2 == VER_PLATFORM_WIN32_NT              */
+} EXS_SPOOF_VERSION;
+
+/*==========================================================================
+  Tiny, CRT-free helpers (this launcher links no C runtime).
+==========================================================================*/
+
+/* Write a NUL-terminated ASCII diagnostic line to stderr and, so the output
+   survives even when ExSpoof is driven from a batch file whose console closes,
+   to the log file C:\ExSpoof.log. */
+static BOOL   g_quiet = FALSE;
+static HANDLE g_logHandle = NULL;
+static void ExsPrint(const char *text)
+{
+    DWORD length = 0, written = 0;
+    while (text[length] != '\0') length++;
+    if (g_logHandle != NULL)
+        WriteFile(g_logHandle, text, length, &written, NULL);
+    if (!g_quiet) {
+        HANDLE errorHandle = GetStdHandle(EXS_STD_ERROR_HANDLE);
+        if (errorHandle != NULL) WriteFile(errorHandle, text, length, &written, NULL);
+    }
+}
+
+/* Append an unsigned decimal number to the diagnostic stream. */
+static void ExsPrintUnsigned(ULONG value)
+{
+    char  digits[12];
+    int   index = (int)sizeof(digits);
+    digits[--index] = '\0';
+    do { digits[--index] = (char)('0' + (value % 10)); value /= 10; } while (value != 0);
+    ExsPrint(&digits[index]);
+}
+
+/*
+ * Parse an unsigned decimal number out of a wide string, advancing *cursor past
+ * the digits it consumes. Returns the value; leaves *cursor unmoved when the
+ * first character is not a digit.
+ */
+static ULONG ExsParseUnsigned(const WCHAR **cursor)
+{
+    const WCHAR *scan = *cursor;
+    ULONG value = 0;
+    while (*scan >= '0' && *scan <= '9') {
+        value = value * 10 + (ULONG)(*scan - '0');
+        scan++;
+    }
+    *cursor = scan;
+    return value;
+}
+
+/* Case-insensitive compare of a wide string against an ASCII literal prefix.
+   Returns the number of characters matched when the whole prefix matches, or 0
+   otherwise. Used to recognise "/osver:", "/sp:", etc. */
+static ULONG ExsMatchPrefix(const WCHAR *text, const char *prefix)
+{
+    ULONG index = 0;
+    while (prefix[index] != '\0') {
+        WCHAR a = text[index];
+        char  b = prefix[index];
+        if (a >= 'A' && a <= 'Z') a = (WCHAR)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != (WCHAR)b) return 0;
+        index++;
+    }
+    return index;
+}
+
+/*==========================================================================
+  Command-line handling.
+
+  GetCommandLineW gives the whole line, starting with ExSpoof's own quoted or
+  unquoted program name. We must (a) skip that first token exactly the way the
+  Windows loader does, (b) consume any leading "/option" tokens, and (c) return
+  a pointer to the remainder -- the target's command line -- which we pass to
+  CreateProcessW verbatim.
+==========================================================================*/
+
+/* Advance past one whitespace-delimited token, honouring double quotes the way
+   the CRT/loader argument splitter does (a quote toggles "inside quotes"; only
+   unquoted whitespace ends the token). Returns the position just after it. */
+static WCHAR *ExsSkipToken(WCHAR *cursor)
+{
+    BOOL insideQuotes = FALSE;
+    while (*cursor == ' ' || *cursor == '\t') cursor++;      /* leading spaces */
+    while (*cursor != 0) {
+        if (*cursor == '"') { insideQuotes = !insideQuotes; cursor++; continue; }
+        if (!insideQuotes && (*cursor == ' ' || *cursor == '\t')) break;
+        cursor++;
+    }
+    return cursor;
+}
+
+/* Skip run of spaces/tabs. */
+static WCHAR *ExsSkipSpaces(WCHAR *cursor)
+{
+    while (*cursor == ' ' || *cursor == '\t') cursor++;
+    return cursor;
+}
+
+/*
+ * Parse one "/option" token at *cursor into the version structure. Returns TRUE
+ * and advances *cursor past the token when it recognised an option; returns
+ * FALSE (leaving *cursor unmoved) when the token is not an ExSpoof option, which
+ * is the signal that the target command line begins here.
+ */
+static BOOL ExsParseOption(WCHAR **cursor, EXS_SPOOF_VERSION *version)
+{
+    WCHAR *token = ExsSkipSpaces(*cursor);
+    const WCHAR *scan;
+    ULONG matched;
+
+    if (*token != '/' && *token != '-') return FALSE;
+
+    if ((matched = ExsMatchPrefix(token + 1, "osver:")) != 0) {
+        scan = token + 1 + matched;
+        version->majorVersion = ExsParseUnsigned(&scan);
+        if (*scan == '.') { scan++; version->minorVersion = ExsParseUnsigned(&scan); }
+        if (*scan == '.') { scan++; version->buildNumber   = (USHORT)ExsParseUnsigned(&scan); }
+    } else if ((matched = ExsMatchPrefix(token + 1, "sp:")) != 0) {
+        scan = token + 1 + matched;
+        version->servicePackMajor = (USHORT)ExsParseUnsigned(&scan);
+    } else if ((matched = ExsMatchPrefix(token + 1, "platform:")) != 0) {
+        scan = token + 1 + matched;
+        version->platformId = ExsParseUnsigned(&scan);
+    } else if (ExsMatchPrefix(token + 1, "quiet") != 0) {
+        g_quiet = TRUE;
+        scan = token + 1 + 5;
+    } else {
+        return FALSE;                       /* unknown token -> target begins */
+    }
+    *cursor = ExsSkipToken(token);          /* consume the whole option token */
+    return TRUE;
+}
+
+/*==========================================================================
+  The core: write the impersonated version into a suspended target's PEB.
+==========================================================================*/
+
+/*
+ * ExsPatchProcessVersion
+ *   Rewrite the OS-version fields of the (suspended) process whose PEB is at
+ *   pebBaseAddress. Returns TRUE when every field was written.
+ *
+ *   The service-pack *string* is placed in a small block freshly allocated in
+ *   the target (rather than overwriting the existing string in place), so the
+ *   patch is safe whatever the original string's length -- nothing adjacent is
+ *   ever disturbed.
+ */
+static BOOL ExsPatchProcessVersion(HANDLE processHandle, PVOID pebBaseAddress,
+                                   const EXS_SPOOF_VERSION *version)
+{
+    BYTE   *peb = (BYTE *)pebBaseAddress;
+    ULONG   majorValue    = version->majorVersion;
+    ULONG   minorValue    = version->minorVersion;
+    USHORT  buildValue    = version->buildNumber;
+    ULONG   platformValue = version->platformId;
+    /* OSCSDVersion packs the service pack as (major<<8)|minor; we never spoof a
+       minor service pack, so the low byte stays zero. */
+    USHORT  csdPacked     = (USHORT)((version->servicePackMajor & 0xFF) << 8);
+    BOOL    allWritten    = TRUE;
+
+    /* The language-neutral service-pack string "Service Pack N" (wide), built
+       by hand so the tool pulls in no string library. A zero service pack is
+       expressed as an empty string, exactly as Windows does. */
+    WCHAR   servicePackText[16];
+    ULONG   servicePackChars = 0;
+    PVOID   remoteStringAddress;
+
+    if (version->servicePackMajor != 0) {
+        static const WCHAR prefix[] = { 'S','e','r','v','i','c','e',' ',
+                                        'P','a','c','k',' ', 0 };
+        ULONG i = 0;
+        while (prefix[i] != 0) { servicePackText[servicePackChars++] = prefix[i]; i++; }
+        servicePackText[servicePackChars++] =
+            (WCHAR)('0' + (version->servicePackMajor % 10));
+    }
+    servicePackText[servicePackChars] = 0;    /* terminate (possibly empty)    */
+
+    if (!WriteProcessMemory(processHandle, peb + PEB_OFF_OSMAJORVERSION,
+                            &majorValue, sizeof(majorValue), NULL))   allWritten = FALSE;
+    if (!WriteProcessMemory(processHandle, peb + PEB_OFF_OSMINORVERSION,
+                            &minorValue, sizeof(minorValue), NULL))   allWritten = FALSE;
+    if (!WriteProcessMemory(processHandle, peb + PEB_OFF_OSBUILDNUMBER,
+                            &buildValue, sizeof(buildValue), NULL))   allWritten = FALSE;
+    if (!WriteProcessMemory(processHandle, peb + PEB_OFF_OSCSDVERSION,
+                            &csdPacked, sizeof(csdPacked), NULL))     allWritten = FALSE;
+    if (!WriteProcessMemory(processHandle, peb + PEB_OFF_OSPLATFORMID,
+                            &platformValue, sizeof(platformValue), NULL)) allWritten = FALSE;
+
+    /* Allocate the service-pack string inside the target and repoint the PEB's
+       CSD pointer at it, so GetVersionEx copies our string into szCSDVersion. */
+    remoteStringAddress = VirtualAllocEx(processHandle, NULL,
+                                         (servicePackChars + 1) * sizeof(WCHAR),
+                                         EXS_MEM_COMMIT | EXS_MEM_RESERVE, EXS_PAGE_READWRITE);
+    if (remoteStringAddress != NULL) {
+        if (!WriteProcessMemory(processHandle, remoteStringAddress, servicePackText,
+                                (servicePackChars + 1) * sizeof(WCHAR), NULL))
+            allWritten = FALSE;
+        if (!WriteProcessMemory(processHandle, peb + PEB_OFF_CSDVERSION_PTR,
+                                &remoteStringAddress, sizeof(remoteStringAddress), NULL))
+            allWritten = FALSE;
+    }
+    /* A failure to place the CSD string is not fatal: the numeric version (which
+       is what installers gate on) is already in place, so we press on. */
+    return allWritten;
+}
+
+/*==========================================================================
+  Subsystem-version loader-gate relaxation (in memory, no file modified).
+
+  The Windows 2000 loader refuses to CreateProcess an image whose PE subsystem
+  version is newer than 5.0; Office 2010's setup.exe declares 5.1, so a plain
+  CreateProcessW of it fails in THIS launcher with ERROR_BAD_EXE_FORMAT (193).
+  The gate is kernel32's internal BasepIsImageVersionOk, which compares the
+  image's subsystem version against SharedUserData->NtMajorVersion/NtMinorVersion.
+
+  This neutralises the check -- making it accept any subsystem version -- in
+  ExSpoof's OWN process only, by overwriting the function's entry with
+  "mov eax,1 ; ret 8" on kernel32's copy-on-write code page. The on-disk
+  kernel32.dll and every other process stay untouched, and the relaxation lives
+  only for this short-lived launcher. Without it ExSpoof cannot perform its stated
+  job (launching the XP-era Office installer), so the gate relax is a required part
+  of the launcher, not an optional extra.
+
+  The signature, anchor and replacement are the SAME RE-verified Windows 2000 SP4
+  kernel32!BasepIsImageVersionOk bytes the resident uses in
+  modules/excompat/excompat.c (ExcRelaxImageVersionGate). The logic is duplicated
+  here rather than shared because ExSpoof is deliberately a freestanding,
+  kernel32-only launcher with no ExCore/ExCompat link; if a third consumer ever
+  needs it, factor these into a shared header.
+==========================================================================*/
+/* BasepIsImageVersionOk prologue: `mov ecx,[esp+4]; cmp ecx,3` (MajorSubsystem
+   vs 3). We deliberately stop BEFORE the conditional jump: Windows 2000 SP4's
+   kernel32 encodes it as a near jump (0f 82) while the Update Rollup 1 kernel32
+   uses a short jump (72). Matching only the version-independent prefix and then
+   confirming with the unique KUSER_SHARED_DATA OS-version anchor nearby makes the
+   locator correct on both service-pack levels. */
+static const BYTE kExsBivoSignature[] = { 0x8b,0x4c,0x24,0x04, 0x83,0xf9,0x03 };
+static const BYTE kExsBivoAnchor[]    = { 0xa1,0x6c,0x02,0xfe,0x7f };
+static const BYTE kExsBivoPatch[]     = { 0xb8,0x01,0x00,0x00,0x00, 0xc2,0x08,0x00 };
+
+/* Does memory at `at` equal the `length`-byte `pattern`? */
+static BOOL ExsBytesMatch(const BYTE *at, const BYTE *pattern, ULONG length)
+{
+    ULONG i;
+    for (i = 0; i < length; i++)
+        if (at[i] != pattern[i]) return FALSE;
+    return TRUE;
+}
+
+/*
+ * Locate BasepIsImageVersionOk in the loaded kernel32 by its prologue signature
+ * (confirmed by the nearby NtMajorVersion read) and overwrite its entry with
+ * "mov eax,1 ; ret 8" in a private copy-on-write page. Returns TRUE when the gate
+ * was patched; a layout we do not positively recognise is left untouched and the
+ * function returns FALSE (the caller reports it and still attempts the launch).
+ */
+static BOOL ExsRelaxImageVersionGate(void)
+{
+    static const WCHAR kKernel32[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+    HMODULE k32 = GetModuleHandleW(kKernel32);
+    BYTE   *base, *scan, *limit;
+    DWORD   sizeOfImage, oldProtect;
+    ULONG   i;
+
+    if (k32 == NULL) return FALSE;
+    base = (BYTE *)k32;
+
+    /* SizeOfImage from the in-memory PE optional header: base+e_lfanew -> PE
+       header; optional header at PE+0x18; SizeOfImage at its offset 0x38. */
+    sizeOfImage = *(DWORD *)(base + *(DWORD *)(base + 0x3C) + 0x18 + 0x38);
+    if (sizeOfImage == 0 || sizeOfImage > 0x04000000) return FALSE;   /* sanity bound  */
+    limit = base + sizeOfImage - sizeof(kExsBivoSignature);
+
+    for (scan = base; scan < limit; scan++) {
+        BYTE *a, *anchorLimit;
+        BOOL  anchored = FALSE;
+        if (!ExsBytesMatch(scan, kExsBivoSignature, sizeof(kExsBivoSignature)))
+            continue;
+        anchorLimit = scan + 0x30;
+        if (anchorLimit > limit) anchorLimit = limit;
+        for (a = scan; a + sizeof(kExsBivoAnchor) <= anchorLimit; a++)
+            if (ExsBytesMatch(a, kExsBivoAnchor, sizeof(kExsBivoAnchor))) { anchored = TRUE; break; }
+        if (!anchored) continue;
+
+        if (VirtualProtect(scan, sizeof(kExsBivoPatch), 0x40 /* PAGE_EXECUTE_READWRITE */, &oldProtect)) {
+            for (i = 0; i < sizeof(kExsBivoPatch); i++) scan[i] = kExsBivoPatch[i];
+            VirtualProtect(scan, sizeof(kExsBivoPatch), oldProtect, &oldProtect);
+            FlushInstructionCache(GetCurrentProcess(), scan, sizeof(kExsBivoPatch));
+            return TRUE;
+        }
+        return FALSE;
+    }
+    return FALSE;
+}
+
+/*==========================================================================
+  Program entry point.
+==========================================================================*/
+void start(void)
+{
+    /* Windows XP SP3 defaults; overridable from the command line. */
+    EXS_SPOOF_VERSION version = { 5u, 1u, 2600u, 3u, 2u };
+
+    WCHAR  *commandLine;
+    WCHAR  *cursor;
+    /* CreateProcessW may write into lpCommandLine (it NUL-terminates the program
+       path), so the target command line must live in writable memory of our own,
+       not in the read-only tail of GetCommandLineW's buffer. */
+    static WCHAR targetCommandLine[2048];
+    ULONG  targetLength;
+    EXS_STARTUPINFOW        startupInfo;
+    EXS_PROCESS_INFORMATION processInfo;
+    PROCESS_BASIC_INFORMATION basicInfo;
+    PFN_NtQueryInformationProcess queryProcess;
+    HMODULE ntdllModule;
+    NTSTATUS status;
+    DWORD   exitCode = 0;
+    ULONG   i;
+
+    g_logHandle = CreateFileA("C:\\ExSpoof.log", EXS_GENERIC_WRITE, EXS_FILE_SHARE_READ,
+                              NULL, EXS_CREATE_ALWAYS, 0, NULL);
+
+    /* 1) Split our own program name and any options off the command line; the
+          remainder is the target's command line, which we copy verbatim into a
+          private writable buffer for CreateProcessW. */
+    commandLine = GetCommandLineW();
+    cursor = ExsSkipToken(commandLine);         /* skip "ExSpoof.exe"           */
+    while (ExsParseOption(&cursor, &version)) { /* consume leading /options     */ }
+    cursor = ExsSkipSpaces(cursor);
+
+    targetLength = 0;
+    while (cursor[targetLength] != 0 && targetLength < 2047) {
+        targetCommandLine[targetLength] = cursor[targetLength];
+        targetLength++;
+    }
+    targetCommandLine[targetLength] = 0;
+
+    if (targetCommandLine[0] == 0) {
+        ExsPrint("ExSpoof: no program specified.\r\n"
+                 "Usage: ExSpoof [/osver:5.1.2600] [/sp:3] [/platform:2] [/quiet] "
+                 "<program> [args...]\r\n");
+        ExitProcess(2);
+    }
+
+    ExsPrint("ExSpoof: launching target as Windows ");
+    ExsPrintUnsigned(version.majorVersion); ExsPrint(".");
+    ExsPrintUnsigned(version.minorVersion); ExsPrint(" build ");
+    ExsPrintUnsigned(version.buildNumber);  ExsPrint(" SP ");
+    ExsPrintUnsigned(version.servicePackMajor); ExsPrint("\r\n");
+
+    /* 2) Resolve NtQueryInformationProcess (always present in ntdll). */
+    {
+        static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+        ntdllModule = GetModuleHandleW(ntdllName);
+    }
+    queryProcess = (PFN_NtQueryInformationProcess)
+                   (ntdllModule ? GetProcAddress(ntdllModule, "NtQueryInformationProcess") : NULL);
+    if (queryProcess == NULL) {
+        ExsPrint("ExSpoof: ntdll!NtQueryInformationProcess unavailable.\r\n");
+        ExitProcess(3);
+    }
+
+    /* 2b) Relax this launcher's subsystem-version gate so CreateProcessW can start
+          an XP-era (5.1-subsystem) image such as Office 2010's setup.exe; without
+          this the launch fails on Windows 2000 with ERROR_BAD_EXE_FORMAT. */
+    if (ExsRelaxImageVersionGate())
+        ExsPrint("ExSpoof: subsystem-version loader gate relaxed for this launcher.\r\n");
+    else
+        ExsPrint("ExSpoof: warning -- could not relax the loader gate; a 5.1 image may not start.\r\n");
+
+    /* 3) Start the target suspended -- created but not yet running. */
+    for (i = 0; i < sizeof(startupInfo); i++) ((BYTE *)&startupInfo)[i] = 0;
+    for (i = 0; i < sizeof(processInfo); i++) ((BYTE *)&processInfo)[i] = 0;
+    startupInfo.cb = sizeof(startupInfo);
+
+    if (!CreateProcessW(NULL, targetCommandLine, NULL, NULL, TRUE, EXS_CREATE_SUSPENDED,
+                        NULL, NULL, &startupInfo, &processInfo)) {
+        ExsPrint("ExSpoof: CreateProcess failed, error ");
+        ExsPrintUnsigned(GetLastError()); ExsPrint("\r\n");
+        ExitProcess(4);
+    }
+
+    /* 4) Locate the target's PEB and rewrite its version fields. */
+    for (i = 0; i < sizeof(basicInfo); i++) ((BYTE *)&basicInfo)[i] = 0;
+    status = queryProcess(processInfo.hProcess, ProcessBasicInformation,
+                          &basicInfo, sizeof(basicInfo), NULL);
+    if (status != 0 || basicInfo.PebBaseAddress == NULL) {
+        ExsPrint("ExSpoof: could not read the target's PEB address.\r\n");
+        /* Fall through and still run the target rather than leaving it stuck. */
+    } else if (ExsPatchProcessVersion(processInfo.hProcess, basicInfo.PebBaseAddress, &version)) {
+        ExsPrint("ExSpoof: version spoof applied to the target process.\r\n");
+    } else {
+        ExsPrint("ExSpoof: warning -- the version spoof was only partly applied.\r\n");
+    }
+
+    /* 5) Run the target, wait for it, and surface its exit code as ours. */
+    ResumeThread(processInfo.hThread);
+    WaitForSingleObject(processInfo.hProcess, EXS_INFINITE);
+    if (!GetExitCodeProcess(processInfo.hProcess, &exitCode)) exitCode = 0;
+
+    CloseHandle(processInfo.hThread);
+    CloseHandle(processInfo.hProcess);
+
+    ExsPrint("ExSpoof: target exited with code ");
+    ExsPrintUnsigned(exitCode); ExsPrint("\r\n");
+    ExitProcess(exitCode);
+}

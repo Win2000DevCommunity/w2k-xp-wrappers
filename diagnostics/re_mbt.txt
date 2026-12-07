@@ -1,0 +1,43 @@
+########## MessageBoxTimeoutW ##########
+
+void MessageBoxTimeoutW(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4,
+                       undefined2 param_5,undefined4 param_6)
+
+{
+  LONG LVar1;
+  int iVar2;
+  HWND__ *pHVar3;
+  HWND__ local_50 [4];
+  undefined4 local_40;
+  undefined4 local_3c;
+  undefined2 local_24;
+  undefined4 local_c;
+  
+  pHVar3 = local_50;
+                    /* 0x56383  483  MessageBoxTimeoutW */
+  for (iVar2 = 0x13; iVar2 != 0; iVar2 = iVar2 + -1) {
+    pHVar3->unused = 0;
+    pHVar3 = pHVar3 + 1;
+  }
+  local_50[1].unused = param_1;
+  local_50[3].unused = param_2;
+  local_40 = param_3;
+  local_3c = param_4;
+  local_24 = param_5;
+  local_50[0].unused = 0x28;
+  local_50[2].unused = 0;
+  local_c = param_6;
+  if (DAT_7e4714bc != 0) {
+    LVar1 = InterlockedCompareExchange(&DAT_7e471b24,(LONG)ClientId.UniqueThread,0);
+    if (LVar1 == 0) {
+      DAT_7e471b20 = 1;
+    }
+  }
+  FUN_7e43a147(local_50);
+  return;
+}
+
+
+
+NOTE: look for IDTIMEOUT(0x7d00=32000) vs default-button return
+MBTWDONE

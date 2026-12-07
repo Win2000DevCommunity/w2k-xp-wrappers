@@ -1,0 +1,24 @@
+;============================================================================
+; exbcrypt.def -- exports for Bcrypt.dll (the Windows 2000 CNG primitive-hash
+; shim). Only the surface Office 2010's SPP engine resolves by name out of
+; "Bcrypt.dll" is exported; names are undecorated to match the real bcrypt.dll
+; so GetProcAddress(hBcrypt,"BCrypt...") finds them.
+;============================================================================
+LIBRARY Bcrypt.dll
+EXPORTS
+    BCryptOpenAlgorithmProvider
+    BCryptCloseAlgorithmProvider
+    BCryptGetProperty
+    BCryptCreateHash
+    BCryptHashData
+    BCryptFinishHash
+    BCryptDestroyHash
+    BCryptDuplicateHash
+    BCryptHash
+    BCryptGenRandom
+    BCryptDestroyKey
+    BCryptFreeBuffer
+    BCryptVerifySignature
+    ; private helper: the CryptImportPublicKeyInfoEx2 drop-in that ExRpcrt4's
+    ; osppsvc GetProcAddress hook routes the engine's crypt32 lookup to.
+    ExRsaImportPublicKeyInfoEx2

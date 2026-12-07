@@ -1,0 +1,4 @@
+@echo off
+C:\VP.EXE
+C:\EXSPOOF.EXE C:\VP.EXE
+echo SPDONE > C:\SPDONE.TXT

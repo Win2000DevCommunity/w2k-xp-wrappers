@@ -1,0 +1,641 @@
+/*============================================================================
+ * exadvapi_svcacct.c -- register the XP service accounts in the Windows 2000
+ *                       registry so they appear (and have profiles) like on XP.
+ *
+ * Windows XP ships two built-in low-privilege service identities that Windows
+ * 2000 lacks: LocalService (S-1-5-19) and NetworkService (S-1-5-20). On XP they
+ * are visible in the registry under
+ *     HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\<SID>
+ * each with a ProfileImagePath pointing at a per-account profile directory. A
+ * fresh Windows 2000 install has only LocalSystem (S-1-5-18) there.
+ *
+ * ExRegisterServiceAccounts() reproduces XP's footprint on Windows 2000: it
+ * creates the two ProfileList keys (with the exact REG_EXPAND_SZ ProfileImage-
+ * Path strings measured from a live XP system -- see below), records each
+ * account's binary SID and the standard Flags/State values, and creates the
+ * profile directories. After it runs, the two accounts are present in the
+ * registry exactly as on XP.
+ *
+ * Idempotent: existing keys are opened and their values refreshed, so running
+ * it again (or on a system that already has the accounts) changes nothing.
+ *
+ * Measured ProfileImagePath values (native XP, REG_EXPAND_SZ):
+ *     S-1-5-19  %SystemDrive%\Documents and Settings\LocalService    (100 bytes)
+ *     S-1-5-20  %SystemDrive%\Documents and Settings\NetworkService   (104 bytes)
+ *============================================================================*/
+#include "excore.h"
+
+/*---------------------------------------------------------------------------
+  Registry + environment + directory primitives (all present on Windows 2000).
+---------------------------------------------------------------------------*/
+__declspec(dllimport) LONG  WINAPI RegCreateKeyExW(HANDLE hKey, const WCHAR *subKey, DWORD reserved,
+                                                   WCHAR *cls, DWORD options, DWORD samDesired,
+                                                   void *sa, HANDLE *result, DWORD *disposition);
+__declspec(dllimport) LONG  WINAPI RegSetValueExW(HANDLE hKey, const WCHAR *name, DWORD reserved,
+                                                  DWORD type, const BYTE *data, DWORD cbData);
+__declspec(dllimport) LONG  WINAPI RegCloseKey(HANDLE hKey);
+__declspec(dllimport) DWORD WINAPI ExpandEnvironmentStringsW(const WCHAR *src, WCHAR *dst, DWORD n);
+__declspec(dllimport) BOOL  WINAPI CreateDirectoryW(const WCHAR *path, void *sa);
+__declspec(dllimport) HANDLE  WINAPI GetModuleHandleW(const WCHAR *name);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HANDLE module, const char *name);
+__declspec(dllimport) LONG  WINAPI RegOpenKeyExW(HANDLE hKey, const WCHAR *subKey, DWORD options,
+                                                 DWORD samDesired, HANDLE *result);
+__declspec(dllimport) LONG  WINAPI RegEnumKeyExW(HANDLE hKey, DWORD index, WCHAR *name, DWORD *nameLen,
+                                                 DWORD *reserved, WCHAR *cls, DWORD *clsLen, void *lastWrite);
+__declspec(dllimport) LONG  WINAPI RegQueryValueExW(HANDLE hKey, const WCHAR *name, DWORD *reserved,
+                                                    DWORD *type, BYTE *data, DWORD *cbData);
+__declspec(dllimport) LONG  WINAPI RegNotifyChangeKeyValue(HANDLE hKey, BOOL watchSubtree, DWORD filter,
+                                                           HANDLE event, BOOL async);
+__declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
+__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE h);
+
+#define EX_HKEY_LOCAL_MACHINE  ((HANDLE)(ULONG_PTR)0x80000002u)
+#define EX_KEY_WRITE           0x20006u          /* STANDARD_RIGHTS_WRITE|SET_VALUE|CREATE_SUB_KEY */
+#define EX_REG_EXPAND_SZ       2u
+#define EX_REG_BINARY          3u
+#define EX_REG_DWORD           4u
+#define EX_ERROR_SUCCESS       0u
+
+/* One built-in service account to register. */
+typedef struct {
+    const char   *profileListSubKey;   /* ...\ProfileList\<SID>                 */
+    const char   *profileImagePath;    /* REG_EXPAND_SZ ProfileImagePath value  */
+    unsigned char sid[12];             /* the account's binary SID (S-1-5-x)    */
+} EX_SERVICE_ACCOUNT;
+
+static const EX_SERVICE_ACCOUNT g_serviceAccounts[2] = {
+    {
+        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-19",
+        "%SystemDrive%\\Documents and Settings\\LocalService",
+        { 1,1,0,0,0,0,0,5, 19,0,0,0 }                  /* S-1-5-19 LocalService   */
+    },
+    {
+        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-20",
+        "%SystemDrive%\\Documents and Settings\\NetworkService",
+        { 1,1,0,0,0,0,0,5, 20,0,0,0 }                  /* S-1-5-20 NetworkService */
+    }
+};
+
+/* Value names, as UTF-16 (avoiding wide string-literal portability questions). */
+static const WCHAR kProfileImagePath[] =
+    { 'P','r','o','f','i','l','e','I','m','a','g','e','P','a','t','h', 0 };
+static const WCHAR kSid[]   = { 'S','i','d', 0 };
+static const WCHAR kFlags[] = { 'F','l','a','g','s', 0 };
+static const WCHAR kState[] = { 'S','t','a','t','e', 0 };
+
+/* Widen an ASCII string into 'out' (UTF-16, NUL-terminated); returns char count. */
+static ULONG ExWidenAscii(const char *src, WCHAR *out, ULONG outChars)
+{
+    ULONG n = 0;
+    while (src[n] != '\0' && n + 1 < outChars) {
+        out[n] = (WCHAR)(unsigned char)src[n];
+        n++;
+    }
+    out[n] = 0;
+    return n;
+}
+
+/* Byte length (including the terminator) of a UTF-16 string. */
+static ULONG ExWideBytes(const WCHAR *w)
+{
+    ULONG n = 0;
+    while (w[n]) n++;
+    return (n + 1) * (ULONG)sizeof(WCHAR);
+}
+
+/* Create the profile directory for an account (best effort; its absence does
+   not stop the registry footprint from being created). The parent "Documents
+   and Settings" already exists on a Windows 2000 install. */
+static void ExCreateProfileDirectory(const char *profileImagePath)
+{
+    WCHAR raw[320], expanded[320];
+    ExWidenAscii(profileImagePath, raw, 320);
+    if (ExpandEnvironmentStringsW(raw, expanded, 320) != 0)
+        CreateDirectoryW(expanded, NULL);           /* ignore "already exists" */
+}
+
+/*---------------------------------------------------------------------------
+  Grant the service-logon right to the two accounts.
+
+  The Service Control Manager refuses to start a service under an account that
+  does not hold SeServiceLogonRight (it fails with ERROR_SERVICE_LOGON_FAILED),
+  so -- exactly as Windows XP does for its built-in service accounts -- we grant
+  that right to LocalService (S-1-5-19) and NetworkService (S-1-5-20). The three
+  LSA policy calls are resolved from the stock advapi32 at run time rather than
+  imported, so this module needs no extra import library and fails cleanly if
+  they are somehow unavailable. Granting a right an account already holds
+  succeeds, so this is idempotent. "SeServiceLogonRight" is an invariant constant
+  on every localized Windows, so the grant is language-neutral.
+---------------------------------------------------------------------------*/
+typedef PVOID EX_LSA_HANDLE;
+typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } EX_LSA_UNICODE_STRING;
+typedef struct { ULONG Length; PVOID RootDirectory, ObjectName; ULONG Attributes;
+                 PVOID SecurityDescriptor, SecurityQualityOfService; } EX_LSA_OBJECT_ATTRIBUTES;
+typedef struct { BYTE Revision, SubAuthorityCount; BYTE IdentifierAuthority[6]; DWORD SubAuthority[1]; } EX_NT_SID;
+
+typedef LONG (WINAPI *PFN_ExLsaOpenPolicy)(PVOID, EX_LSA_OBJECT_ATTRIBUTES *, ULONG, EX_LSA_HANDLE *);
+typedef LONG (WINAPI *PFN_ExLsaAddAccountRights)(EX_LSA_HANDLE, PVOID, EX_LSA_UNICODE_STRING *, ULONG);
+typedef LONG (WINAPI *PFN_ExLsaClose)(EX_LSA_HANDLE);
+
+#define EX_POLICY_CREATE_ACCOUNT  0x00000010UL
+#define EX_POLICY_LOOKUP_NAMES    0x00000800UL
+
+static const WCHAR kAdvapi32[] =
+    { 'a','d','v','a','p','i','3','2','.','d','l','l', 0 };
+
+static BOOL ExGrantServiceLogonRight(void)
+{
+    static const WCHAR kRight[] =
+        { 'S','e','S','e','r','v','i','c','e','L','o','g','o','n','R','i','g','h','t', 0 };
+    HANDLE advapi = GetModuleHandleW(kAdvapi32);
+    PFN_ExLsaOpenPolicy       openPolicy;
+    PFN_ExLsaAddAccountRights addRights;
+    PFN_ExLsaClose            closePolicy;
+    EX_LSA_OBJECT_ATTRIBUTES  oa;
+    EX_LSA_UNICODE_STRING     right;
+    EX_LSA_HANDLE             policy = NULL;
+    unsigned char            *z;
+    ULONG rid, rightBytes;
+    BOOL  allOk = TRUE;
+
+    if (advapi == NULL) return FALSE;
+    openPolicy  = (PFN_ExLsaOpenPolicy)      GetProcAddress(advapi, "LsaOpenPolicy");
+    addRights   = (PFN_ExLsaAddAccountRights)GetProcAddress(advapi, "LsaAddAccountRights");
+    closePolicy = (PFN_ExLsaClose)           GetProcAddress(advapi, "LsaClose");
+    if (openPolicy == NULL || addRights == NULL) return FALSE;
+
+    for (z = (unsigned char *)&oa; z < (unsigned char *)&oa + sizeof(oa); z++) *z = 0;
+    oa.Length = (ULONG)sizeof(oa);
+    if (openPolicy(NULL, &oa, EX_POLICY_CREATE_ACCOUNT | EX_POLICY_LOOKUP_NAMES, &policy) != 0 ||
+        policy == NULL)
+        return FALSE;
+
+    rightBytes          = ExWideBytes(kRight);                 /* includes the terminator */
+    right.Buffer        = (WCHAR *)kRight;
+    right.Length        = (USHORT)(rightBytes - sizeof(WCHAR));
+    right.MaximumLength = (USHORT)rightBytes;
+
+    for (rid = 19; rid <= 20; rid++) {
+        EX_NT_SID sid;
+        ULONG i;
+        sid.Revision = 1; sid.SubAuthorityCount = 1;
+        for (i = 0; i < 6; i++) sid.IdentifierAuthority[i] = 0;
+        sid.IdentifierAuthority[5] = 5;        /* SECURITY_NT_AUTHORITY */
+        sid.SubAuthority[0] = rid;
+        if (addRights(policy, &sid, &right, 1) != 0)   /* non-zero NTSTATUS = failure */
+            allOk = FALSE;
+    }
+
+    if (closePolicy != NULL) closePolicy(policy);
+    return allOk;
+}
+
+/*===========================================================================
+  Service-account user-hive mounting.
+
+  Windows XP mounts the LocalService (S-1-5-19) and NetworkService (S-1-5-20)
+  user hives under HKEY_USERS at boot; Windows 2000 does neither, and its
+  registry refuses to create any key directly under HKEY_USERS that is not a
+  mounted hive -- RegCreateKeyExW returns ERROR_INVALID_PARAMETER (proven on the
+  target). Office 2010's licensing init (osppcext!SLInitialize, run by setup's
+  CAInitSPPTokenStore custom action) stores NetworkService per-user policy at
+      HKEY_USERS\S-1-5-20\SOFTWARE\Microsoft\OfficeSoftwareProtectionPlatform\...
+  so without the hive that custom action fails and the whole install rolls back
+  (1603); osppsvc, running as NetworkService, likewise expects that hive as its
+  HKCU at run time.
+
+  ExMountServiceAccountHives reproduces XP's arrangement: for each account it
+  ensures a hive file exists in the account's profile directory and mounts it at
+  HKEY_USERS\<SID>. RegLoadKey needs SeRestorePrivilege and creating the hive
+  file needs SeBackupPrivilege; both are held by the Administrators token this
+  runs under but are disabled by default, so they are enabled first. Idempotent:
+  an account whose hive is already mounted is left untouched, and an existing
+  hive file is reused.
+===========================================================================*/
+#define EX_HKEY_USERS              ((HANDLE)(ULONG_PTR)0x80000003u)
+#define EX_TOKEN_ADJUST_PRIVILEGES 0x00000020u
+#define EX_TOKEN_QUERY             0x00000008u
+#define EX_SE_PRIVILEGE_ENABLED    0x00000002u
+#define EX_KEY_READ_MIN            0x00020019u     /* enough to test for existence */
+
+typedef struct { DWORD LowPart; LONG HighPart; }            EX_LUID;
+typedef struct { DWORD Count; EX_LUID Luid; DWORD Attrs; }  EX_TOKEN_PRIV1;
+
+typedef LONG (WINAPI *PFN_RegSaveKeyW)(HANDLE, const WCHAR *, void *);
+typedef LONG (WINAPI *PFN_RegLoadKeyW)(HANDLE, const WCHAR *, const WCHAR *);
+typedef BOOL (WINAPI *PFN_OpenProcessToken)(HANDLE, DWORD, HANDLE *);
+typedef BOOL (WINAPI *PFN_LookupPrivilegeValueW)(const WCHAR *, const WCHAR *, EX_LUID *);
+typedef BOOL (WINAPI *PFN_AdjustTokenPrivileges)(HANDLE, BOOL, EX_TOKEN_PRIV1 *, DWORD, void *, void *);
+typedef BOOL (WINAPI *PFN_CopyFileW)(const WCHAR *, const WCHAR *, BOOL);
+
+static const WCHAR kKernel32Dll[] =
+    { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+
+/* The profiles root and the Default User template folder are read from the
+   running system (HKLM\...\CurrentVersion\ProfileList) rather than hard-coded, so
+   a relocated profiles directory or a differently named/localized one is honored.
+   On a stock Windows 2000 these resolve to "%SystemDrive%\Documents and Settings"
+   and "Default User"; those are the fallbacks if a value is somehow absent. */
+static const WCHAR kProfileListKey[] =
+    { 'S','O','F','T','W','A','R','E','\\','M','i','c','r','o','s','o','f','t','\\',
+      'W','i','n','d','o','w','s',' ','N','T','\\','C','u','r','r','e','n','t',
+      'V','e','r','s','i','o','n','\\','P','r','o','f','i','l','e','L','i','s','t', 0 };
+static const WCHAR kProfilesDirectoryVal[] =
+    { 'P','r','o','f','i','l','e','s','D','i','r','e','c','t','o','r','y', 0 };
+static const WCHAR kDefaultUserProfileVal[] =
+    { 'D','e','f','a','u','l','t','U','s','e','r','P','r','o','f','i','l','e', 0 };
+static const WCHAR kProfilesDirFallback[] =
+    { '%','S','y','s','t','e','m','D','r','i','v','e','%','\\',
+      'D','o','c','u','m','e','n','t','s',' ','a','n','d',' ','S','e','t','t','i','n','g','s', 0 };
+static const WCHAR kDefaultUserFallback[] =
+    { 'D','e','f','a','u','l','t',' ','U','s','e','r', 0 };
+
+/* SID strings naming the HKEY_USERS mount points (index-aligned with
+   g_serviceAccounts: [0] = LocalService, [1] = NetworkService). */
+static const WCHAR kSidLocalService[]   = { 'S','-','1','-','5','-','1','9', 0 };
+static const WCHAR kSidNetworkService[] = { 'S','-','1','-','5','-','2','0', 0 };
+static const WCHAR kNtUserDatSuffix[]   = { '\\','N','T','U','S','E','R','.','D','A','T', 0 };
+static const WCHAR kPathSep[]           = { '\\', 0 };
+/* A throwaway key whose (empty) contents RegSaveKey serializes into a fresh,
+   valid hive file; lives under ExWrapper's own key so it disturbs nothing. */
+static const WCHAR kHiveTemplateKey[] =
+    { 'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
+      'H','i','v','e','T','e','m','p','l','a','t','e', 0 };
+static const WCHAR kSeBackupPriv[] =
+    { 'S','e','B','a','c','k','u','p','P','r','i','v','i','l','e','g','e', 0 };
+static const WCHAR kSeRestorePriv[] =
+    { 'S','e','R','e','s','t','o','r','e','P','r','i','v','i','l','e','g','e', 0 };
+
+/* Append a NUL-terminated wide string onto another (caller ensures capacity). */
+static void ExWideConcat(WCHAR *dst, const WCHAR *src)
+{
+    ULONG n = 0;
+    while (dst[n] != 0) n++;
+    while (*src != 0) dst[n++] = *src++;
+    dst[n] = 0;
+}
+
+/* Bounded wide copy (always NUL-terminates within cap). */
+static void ExWideCopy(WCHAR *dst, const WCHAR *src, ULONG cap)
+{
+    ULONG i = 0;
+    if (cap == 0) return;
+    while (src[i] != 0 && i + 1 < cap) { dst[i] = src[i]; i++; }
+    dst[i] = 0;
+}
+
+/* Read a string value from HKLM\...\CurrentVersion\ProfileList into out (not
+   environment-expanded). Returns FALSE if the key or value is absent. */
+static BOOL ExReadProfileListValue(const WCHAR *valueName, WCHAR *out, ULONG outChars)
+{
+    HANDLE key = NULL;
+    DWORD  type = 0, cb = outChars * sizeof(WCHAR);
+    LONG   rc;
+    if (RegOpenKeyExW(EX_HKEY_LOCAL_MACHINE, kProfileListKey, 0, EX_KEY_READ_MIN, &key)
+            != EX_ERROR_SUCCESS)
+        return FALSE;
+    rc = RegQueryValueExW(key, valueName, NULL, &type, (BYTE *)out, &cb);
+    RegCloseKey(key);
+    if (rc != EX_ERROR_SUCCESS) return FALSE;
+    out[(cb / sizeof(WCHAR)) < outChars ? (cb / sizeof(WCHAR)) : outChars - 1] = 0;
+    return TRUE;
+}
+
+/* The profiles root as an absolute path (ProfilesDirectory, env-expanded), from
+   the registry, with the stock Windows 2000 location as fallback. */
+static void ExGetProfilesDir(WCHAR *expanded, ULONG cap)
+{
+    WCHAR raw[320];
+    const WCHAR *src = kProfilesDirFallback;
+    if (ExReadProfileListValue(kProfilesDirectoryVal, raw, 320)) src = raw;
+    if (ExpandEnvironmentStringsW(src, expanded, cap) == 0)
+        ExWideCopy(expanded, src, cap);
+}
+
+/* The Default User template folder name (DefaultUserProfile), with fallback. */
+static void ExGetDefaultUserFolder(WCHAR *out, ULONG cap)
+{
+    if (!ExReadProfileListValue(kDefaultUserProfileVal, out, cap))
+        ExWideCopy(out, kDefaultUserFallback, cap);
+}
+
+/* Final path component of a profile image path, e.g. the "NetworkService" of
+   "%SystemDrive%\Documents and Settings\NetworkService" -- the account's own
+   folder name, which is invariant across locales. */
+static const char *ExProfileFolderLeaf(const char *profileImagePath)
+{
+    const char *leaf = profileImagePath, *p;
+    for (p = profileImagePath; *p; p++)
+        if (*p == '\\' || *p == '/') leaf = p + 1;
+    return leaf;
+}
+
+/* Enable one named privilege in this process's token (best effort). */
+static void ExEnablePrivilege(PFN_OpenProcessToken openTok, PFN_LookupPrivilegeValueW lookup,
+                              PFN_AdjustTokenPrivileges adjust, const WCHAR *name)
+{
+    HANDLE token = NULL;
+    EX_TOKEN_PRIV1 tp;
+    EX_LUID luid;
+    if (openTok == NULL || lookup == NULL || adjust == NULL) return;
+    if (!openTok(GetCurrentProcess(), EX_TOKEN_ADJUST_PRIVILEGES | EX_TOKEN_QUERY, &token))
+        return;
+    if (lookup(NULL, name, &luid)) {
+        tp.Count = 1; tp.Luid = luid; tp.Attrs = EX_SE_PRIVILEGE_ENABLED;
+        adjust(token, FALSE, &tp, 0, NULL, NULL);     /* ignore result: best effort */
+    }
+    CloseHandle(token);
+}
+
+/*
+ * Mount the two service accounts' user hives under HKEY_USERS, creating a hive
+ * file in each account's profile directory when one does not yet exist. Returns
+ * TRUE if, for every account, HKEY_USERS\<SID> is mounted on return (whether it
+ * was already mounted or mounted here).
+ */
+BOOL WINAPI ExMountServiceAccountHives(void)
+{
+    static const WCHAR *const sidStr[2] = { kSidLocalService, kSidNetworkService };
+    HANDLE advapi = GetModuleHandleW(kAdvapi32);
+    HANDLE kernel = GetModuleHandleW(kKernel32Dll);
+    PFN_RegSaveKeyW          regSaveKey;
+    PFN_RegLoadKeyW          regLoadKey;
+    PFN_OpenProcessToken     openTok;
+    PFN_LookupPrivilegeValueW lookup;
+    PFN_AdjustTokenPrivileges adjust;
+    PFN_CopyFileW            copyFile;
+    WCHAR profilesRoot[320], defUser[96], templatePath[352];
+    BOOL  allOk = TRUE;
+    ULONG i;
+
+    if (advapi == NULL) return FALSE;
+    regSaveKey = (PFN_RegSaveKeyW)          GetProcAddress(advapi, "RegSaveKeyW");
+    regLoadKey = (PFN_RegLoadKeyW)          GetProcAddress(advapi, "RegLoadKeyW");
+    openTok    = (PFN_OpenProcessToken)     GetProcAddress(advapi, "OpenProcessToken");
+    lookup     = (PFN_LookupPrivilegeValueW)GetProcAddress(advapi, "LookupPrivilegeValueW");
+    adjust     = (PFN_AdjustTokenPrivileges)GetProcAddress(advapi, "AdjustTokenPrivileges");
+    copyFile   = (PFN_CopyFileW)(kernel ? GetProcAddress(kernel, "CopyFileW") : NULL);
+    if (regLoadKey == NULL || regSaveKey == NULL) return FALSE;
+
+    ExEnablePrivilege(openTok, lookup, adjust, kSeBackupPriv);
+    ExEnablePrivilege(openTok, lookup, adjust, kSeRestorePriv);
+
+    /* Resolve the profiles root and Default User template folder from the running
+       system, and build the template hive path
+       <profilesRoot>\<DefaultUser>\NTUSER.DAT. */
+    ExGetProfilesDir(profilesRoot, 320);
+    ExGetDefaultUserFolder(defUser, 96);
+    ExWideCopy(templatePath, profilesRoot, 352);
+    ExWideConcat(templatePath, kPathSep);
+    ExWideConcat(templatePath, defUser);
+    ExWideConcat(templatePath, kNtUserDatSuffix);
+
+    for (i = 0; i < 2; i++) {
+        WCHAR  folderW[96], hivePath[352];
+        HANDLE existing = NULL, tmpKey = NULL;
+
+        /* Already mounted (a real logon, or a previous call)? Leave it. */
+        if (RegOpenKeyExW(EX_HKEY_USERS, sidStr[i], 0, EX_KEY_READ_MIN, &existing) == EX_ERROR_SUCCESS) {
+            RegCloseKey(existing);
+            continue;
+        }
+
+        /* The account's profile dir is <profilesRoot>\<folder> (the account
+           folder name -- "LocalService"/"NetworkService" -- is locale-invariant);
+           ensure it exists, then the hive is <that>\NTUSER.DAT. */
+        ExWidenAscii(ExProfileFolderLeaf(g_serviceAccounts[i].profileImagePath), folderW, 96);
+        ExWideCopy(hivePath, profilesRoot, 352);
+        ExWideConcat(hivePath, kPathSep);
+        ExWideConcat(hivePath, folderW);
+        CreateDirectoryW(hivePath, NULL);          /* ensure the profile dir exists */
+        ExWideConcat(hivePath, kNtUserDatSuffix);
+
+        /* Seed the hive from the Default User profile template, exactly as a real
+           new user profile is created, so it carries the standard per-user
+           structure Office licensing and its dependencies require -- an empty
+           hive is not sufficient (osppcext stalls on one). CopyFileW with
+           bFailIfExists=TRUE leaves any pre-existing hive (carrying real
+           licensing state) untouched. */
+        if (copyFile != NULL && templatePath[0] != 0)
+            copyFile(templatePath, hivePath, TRUE);
+
+        if (regLoadKey(EX_HKEY_USERS, sidStr[i], hivePath) != EX_ERROR_SUCCESS) {
+            /* No hive file could be seeded (template missing and none present):
+               fall back to a minimal, valid, empty hive so the mount still
+               succeeds, then retry. */
+            if (RegCreateKeyExW(EX_HKEY_LOCAL_MACHINE, kHiveTemplateKey, 0, NULL, 0,
+                                EX_KEY_WRITE, NULL, &tmpKey, NULL) == EX_ERROR_SUCCESS) {
+                regSaveKey(tmpKey, hivePath, NULL);
+                RegCloseKey(tmpKey);
+            }
+            if (regLoadKey(EX_HKEY_USERS, sidStr[i], hivePath) != EX_ERROR_SUCCESS)
+                allOk = FALSE;
+        }
+    }
+    return allOk;
+}
+
+/*===========================================================================
+  ExRegisterServiceAccounts -- make LocalService (S-1-5-19) and NetworkService
+  (S-1-5-20) present and usable exactly as on Windows XP: create their
+  ProfileList keys (and profile directories), grant them SeServiceLogonRight so
+  the Service Control Manager will start services under them, and mount their
+  per-user hives under HKEY_USERS so per-user writes (such as Office licensing's
+  NetworkService policy) succeed.
+
+  Returns TRUE if both accounts' ProfileList keys were written and the logon
+  right was granted; FALSE if any key could not be created (e.g. insufficient
+  privilege -- HKLM\SOFTWARE requires administrative rights) or the grant failed.
+===========================================================================*/
+BOOL WINAPI ExRegisterServiceAccounts(void)
+{
+    BOOL  allOk = TRUE;
+    ULONG i;
+
+    for (i = 0; i < 2; i++) {
+        const EX_SERVICE_ACCOUNT *acct = &g_serviceAccounts[i];
+        WCHAR   subKeyW[256], pathW[320];
+        HANDLE  hKey = NULL;
+        DWORD   disposition = 0, zero = 0;
+
+        ExWidenAscii(acct->profileListSubKey, subKeyW, 256);
+        ExWidenAscii(acct->profileImagePath, pathW, 320);
+
+        if (RegCreateKeyExW(EX_HKEY_LOCAL_MACHINE, subKeyW, 0, NULL, 0,
+                            EX_KEY_WRITE, NULL, &hKey, &disposition) != EX_ERROR_SUCCESS) {
+            allOk = FALSE;
+            continue;
+        }
+
+        /* ProfileImagePath is REG_EXPAND_SZ so %SystemDrive% expands at use. */
+        RegSetValueExW(hKey, kProfileImagePath, 0, EX_REG_EXPAND_SZ,
+                       (const BYTE *)pathW, ExWideBytes(pathW));
+        RegSetValueExW(hKey, kSid,   0, EX_REG_BINARY, acct->sid, (DWORD)sizeof(acct->sid));
+        RegSetValueExW(hKey, kFlags, 0, EX_REG_DWORD, (const BYTE *)&zero, 4);
+        RegSetValueExW(hKey, kState, 0, EX_REG_DWORD, (const BYTE *)&zero, 4);
+        RegCloseKey(hKey);
+
+        ExCreateProfileDirectory(acct->profileImagePath);
+    }
+
+    /* Grant the accounts the service-logon right so the SCM will start services
+       under them. Done after registration so the ProfileList footprint exists
+       first; its outcome is folded into the overall result. */
+    if (!ExGrantServiceLogonRight())
+        allOk = FALSE;
+
+    /* Mount the accounts' user hives under HKEY_USERS. Done last, so the profile
+       directories created above exist to hold the hive files. Without this,
+       per-user registry writes under HKEY_USERS\<SID> -- which Windows 2000
+       permits only for a mounted hive -- fail, and Office 2010's licensing init
+       (and thus the whole install) fails with them. */
+    if (!ExMountServiceAccountHives())
+        allOk = FALSE;
+
+    return allOk;
+}
+
+/*===========================================================================
+  ObjectName normalization -- convert account-service ObjectNames to ".\" form.
+===========================================================================*/
+
+/* Registry access rights, value type and notify filters used below. */
+#define EX_KEY_READ            0x20019u    /* STANDARD_READ|QUERY_VALUE|ENUM_SUB_KEYS|NOTIFY */
+#define EX_KEY_QUERY_SET       0x00003u    /* KEY_QUERY_VALUE | KEY_SET_VALUE                 */
+#define EX_REG_SZ              1u
+#define EX_REG_NOTIFY_NAME     0x00000001u /* REG_NOTIFY_CHANGE_NAME                           */
+#define EX_REG_NOTIFY_LAST_SET 0x00000004u /* REG_NOTIFY_CHANGE_LAST_SET                       */
+#define EX_ERROR_NO_MORE_ITEMS 259
+
+/* HKLM\SYSTEM\CurrentControlSet\Services -- the service database. */
+static const WCHAR kServicesKey[] = {
+    'S','Y','S','T','E','M','\\','C','u','r','r','e','n','t','C','o','n','t','r','o','l',
+    'S','e','t','\\','S','e','r','v','i','c','e','s', 0 };
+static const WCHAR kObjectNameVal[] = { 'O','b','j','e','c','t','N','a','m','e', 0 };
+
+/* The full account monikers Office (and others) register, and the ".\" local
+   forms we convert them to. These strings are invariant on every localized
+   Windows, so the conversion is language-neutral. */
+static const WCHAR kNtAuthNetwork[] = {
+    'N','T',' ','A','U','T','H','O','R','I','T','Y','\\',
+    'N','e','t','w','o','r','k','S','e','r','v','i','c','e', 0 };
+static const WCHAR kNtAuthLocal[] = {
+    'N','T',' ','A','U','T','H','O','R','I','T','Y','\\',
+    'L','o','c','a','l','S','e','r','v','i','c','e', 0 };
+static const WCHAR kDotNetwork[] = { '.','\\','N','e','t','w','o','r','k','S','e','r','v','i','c','e', 0 };
+static const WCHAR kDotLocal[]   = { '.','\\','L','o','c','a','l','S','e','r','v','i','c','e', 0 };
+
+/* ASCII-case-insensitive comparison of two UTF-16 strings. The operands here are
+   fixed ASCII monikers, so folding only the A-Z range is sufficient and correct. */
+static WCHAR ExToLowerAscii(WCHAR c) { return (c >= 'A' && c <= 'Z') ? (WCHAR)(c + ('a' - 'A')) : c; }
+
+static BOOL ExWideEqualCI(const WCHAR *a, const WCHAR *b)
+{
+    ULONG i = 0;
+    for (;;) {
+        WCHAR ca = ExToLowerAscii(a[i]), cb = ExToLowerAscii(b[i]);
+        if (ca != cb) return FALSE;
+        if (ca == 0)  return TRUE;
+        i++;
+    }
+}
+
+/*===========================================================================
+  ExRewriteAccountServicesToDotForm -- one pass over the service database that
+  rewrites any service whose ObjectName is the full "NT AUTHORITY\NetworkService"
+  / "NT AUTHORITY\LocalService" form into the ".\NetworkService" / ".\LocalService"
+  local form.
+
+  Why: the W2K SCM injects an implicit dependency on "Net Logon" for any service
+  whose ObjectName is not "LocalSystem" -- unless the ObjectName begins with
+  ".\", which it treats as a local machine account and leaves alone. Net Logon
+  cannot start on a non-domain machine, so a service registered as the full
+  "NT AUTHORITY\NetworkService" form (as Office's osppsvc is) fails to start with
+  ERROR_DEPENDENCY_FAIL. Rewriting to ".\NetworkService" -- the same
+  NetworkService identity, which the SCM maps to the local machine account --
+  makes the SCM skip the Net Logon injection, touching neither services.exe nor
+  the Net Logon service.
+
+  CreateService itself rejects a ".\" account (ERROR_INVALID_SERVICE_ACCOUNT), so
+  the value is written straight to the registry here, after the service exists;
+  the SCM re-reads ObjectName from the registry at StartService, so it takes
+  effect on the next start. Idempotent: services already local, or not account
+  services, are left untouched. Returns the number rewritten.
+===========================================================================*/
+ULONG WINAPI ExRewriteAccountServicesToDotForm(void)
+{
+    HANDLE hServices = NULL;
+    ULONG  index = 0, rewritten = 0;
+
+    if (RegOpenKeyExW(EX_HKEY_LOCAL_MACHINE, kServicesKey, 0, EX_KEY_READ, &hServices) != EX_ERROR_SUCCESS)
+        return 0;
+
+    for (;;) {
+        WCHAR  svcName[256];
+        DWORD  nameLen = 256;
+        HANDLE hSvc = NULL;
+        LONG   e = RegEnumKeyExW(hServices, index, svcName, &nameLen, NULL, NULL, NULL, NULL);
+        if (e != EX_ERROR_SUCCESS)           /* ERROR_NO_MORE_ITEMS or any error: stop */
+            break;
+        index++;
+
+        if (RegOpenKeyExW(hServices, svcName, 0, EX_KEY_QUERY_SET, &hSvc) != EX_ERROR_SUCCESS)
+            continue;                          /* no access / not a service key */
+
+        {
+            WCHAR obj[128];
+            DWORD cb = (DWORD)sizeof(obj) - (DWORD)sizeof(WCHAR);   /* reserve a terminator */
+            DWORD type = 0;
+            const WCHAR *dotForm = NULL;
+            if (RegQueryValueExW(hSvc, kObjectNameVal, NULL, &type, (BYTE *)obj, &cb) == EX_ERROR_SUCCESS &&
+                type == EX_REG_SZ && cb >= (DWORD)sizeof(WCHAR)) {
+                obj[cb / sizeof(WCHAR)] = 0;                        /* guarantee termination */
+                if      (ExWideEqualCI(obj, kNtAuthNetwork)) dotForm = kDotNetwork;
+                else if (ExWideEqualCI(obj, kNtAuthLocal))   dotForm = kDotLocal;
+                if (dotForm != NULL) {
+                    RegSetValueExW(hSvc, kObjectNameVal, 0, EX_REG_SZ,
+                                   (const BYTE *)dotForm, ExWideBytes(dotForm));
+                    rewritten++;
+                }
+            }
+        }
+        RegCloseKey(hSvc);
+    }
+
+    RegCloseKey(hServices);
+    return rewritten;
+}
+
+/*===========================================================================
+  ExWatchServiceAccountNames -- run the ObjectName normalization continuously.
+
+  A one-shot pass cannot catch a service installed later (Office registers
+  osppsvc during setup and starts it moments afterward). This does one pass up
+  front for services already present, then waits on changes to the service
+  database and re-normalizes on each one, so a NetworkService / LocalService
+  service is converted to the ".\" form before it is started. The wait is a
+  synchronous RegNotifyChangeKeyValue, so no event object or extra thread
+  primitive is needed; a host simply calls this on a dedicated thread. It
+  returns only if the service database can no longer be watched.
+===========================================================================*/
+VOID WINAPI ExWatchServiceAccountNames(void)
+{
+    HANDLE hServices = NULL;
+
+    ExRewriteAccountServicesToDotForm();          /* convert anything already present */
+
+    if (RegOpenKeyExW(EX_HKEY_LOCAL_MACHINE, kServicesKey, 0, EX_KEY_READ, &hServices) != EX_ERROR_SUCCESS)
+        return;
+
+    for (;;) {
+        /* Synchronous notify: blocks this thread until the service database
+           changes (any service added/removed, or any value set in the subtree),
+           then we re-normalize. */
+        if (RegNotifyChangeKeyValue(hServices, TRUE,
+                EX_REG_NOTIFY_NAME | EX_REG_NOTIFY_LAST_SET, NULL, FALSE) != EX_ERROR_SUCCESS)
+            break;
+        ExRewriteAccountServicesToDotForm();
+    }
+
+    RegCloseKey(hServices);
+}

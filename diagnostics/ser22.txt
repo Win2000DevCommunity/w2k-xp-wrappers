@@ -1,0 +1,65 @@
+[ALL] === manager bring-up === 
+svcmgr: name=[UMWdf] type=16 path=[C:\WINNT\system32\wdfmgr.exe]
+  (service created)
+  calling StartService...
+  RESULT: StartService err=1053
+    (1053 ERROR_SERVICE_REQUEST_TIMEOUT - did not signal RUNNING in time)
+  status: state=1 (4=RUNNING 1=STOPPED 2=START_PENDING)
+svcmgr: done
+[ALL] manager started; waiting ~35s for device_add ... 
+[ALL] === launching opendev (background; WdfDeviceOpenW trigger) === 
+[ALL] opendev launched; waiting 30s for open + I/O ... 
+[ALL] ---- OPENDEV.OUT ---- 
+=== opendev: trigger UMDF 1.0 host via WdfApi.WdfDeviceOpenW ===
+WdfApi.dll loaded: Open=0x007B2736 Close=0x007B2ADC Ioctl=0x007B2DB2
+interface[0] name=\\?\usb#vid_46f4&pid_0004#34617-0000:00:01.2-2.1#{f33fdc04-d1ac-4e8e-9a30-19bbd4b108ae}
+  WdfDeviceOpenW(name) -> RPC to WdfMgr -> launch uWDF.exe ...
+  WdfDeviceOpenW => hr=0x800706ba  hDevice=0x00000000
+  open did not return a handle; see hr above
+=== opendev: done (check WUDFDBG.LOG for CreateProcessW, MTPHOST.LOG for host) ===
+[ALL] ---- WUDFDBG.LOG ---- 
+uexc hook installed: KiUED=0x77fa15f8 hook=0x10007200 byte0=0x000000e9
+[C t00000320] ConvertStringSD rev=1 [aliases->SIDs] fixed='D:(A;OICI;GA;;;SY)(A;OICI;GRGW;;;S-1-5-19)(A;OICI;GRGW;;;S-1-5-20)(A;OICI;GA;;;BA)' -> OK
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegCloseKey
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegCloseKey
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegCloseKey
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegCloseKey
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegCloseKey
+[C t00000320] > RegCreateKeyExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegSetValueExW
+[C t00000320] > RegCloseKey
+[C t00000320] > RegCloseKey
+[C t00000320] > RegCloseKey
+[C t00000320] CreateWellKnownSid ENTER type=23 cb=272
+[C t00000320] CreateWellKnownSid(type=23) -> built S-1-5-19
+[C t00000320] LookupAccountSidW -> S-1-5-19 (service account)
+[C t00000320] > RpcStringBindingComposeW
+[C t00000320] > RpcBindingFromStringBindingW
+[C t00000320] RpcBindingSetAuthInfoExW princ=NT AUTHORITY\LOCAL SERVICE level=6 svc=0xffffffff -> NTLM/NULL-princ r=0
+[C t00000320] > RpcStringFreeW
+*** EXCEPTION code=0x000006ba eip=0x7c4ea4e1 esp-ret: 007b1d1c 0012f4e4 000006ba 00000001 00000000 7c4ea4e1 ebp-chain: 77d40474 007b2f20 007b2892 00401473 00000000
+*** EXCEPTION code=0x000006ba eip=0x7c4ea4e1 esp-ret: 77d36e48 00000001 000006ba 00000001 00000000 7c4ea4e1 ebp-chain: 77d40474 007b2f20 007b2892 00401473 00000000
+[C t00000320] > RpcBindingFree
+[ALL] ---- MTPHOST.LOG ---- 
+[ALL] === END === 

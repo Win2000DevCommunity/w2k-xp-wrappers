@@ -1,0 +1,8 @@
+FreeAddrInfoW
+GetAddrInfoW
+GetNameInfoW
+WSANSPIoctl
+WSCUpdateProvider
+freeaddrinfo
+getaddrinfo
+getnameinfo

@@ -1,0 +1,121 @@
+;============================================================================
+; exkernel.def -- export table for ExKernel.dll
+;
+; Each line publishes a kernel32 function under its exact, undecorated Win32
+; name and binds it to this module's internal implementation. Applications
+; resolve these with GetProcAddress, or have their import tables redirected
+; here, without any source changes.
+;============================================================================
+LIBRARY ExKernel.dll
+EXPORTS
+    GetProcessId=ExKernelGetProcessId
+    GetProcessHandleCount=ExKernelGetProcessHandleCount
+    CheckRemoteDebuggerPresent=ExKernelCheckRemoteDebuggerPresent
+    GetModuleHandleExW=ExKernelGetModuleHandleExW
+    GetModuleHandleExA=ExKernelGetModuleHandleExA
+    GetNativeSystemInfo=ExKernelGetNativeSystemInfo
+    IsWow64Process=ExKernelIsWow64Process
+    GetSystemWindowsDirectoryW=ExKernelGetSystemWindowsDirectoryW
+    GetSystemWindowsDirectoryA=ExKernelGetSystemWindowsDirectoryA
+    EncodePointer=ExKernelEncodePointer
+    DecodePointer=ExKernelDecodePointer
+    EncodeSystemPointer=ExKernelEncodeSystemPointer
+    DecodeSystemPointer=ExKernelDecodeSystemPointer
+    GetSystemTimes=ExKernelGetSystemTimes
+    GetSystemRegistryQuota=ExKernelGetSystemRegistryQuota
+    WTSGetActiveConsoleSessionId=ExKernelWTSGetActiveConsoleSessionId
+    InitializeSListHead=ExKernelInitializeSListHead
+    InterlockedPushEntrySList=ExKernelInterlockedPushEntrySList
+    InterlockedPopEntrySList=ExKernelInterlockedPopEntrySList
+    InterlockedFlushSList=ExKernelInterlockedFlushSList
+    QueryDepthSList=ExKernelQueryDepthSList
+    GetThreadIOPendingFlag=ExKernelGetThreadIOPendingFlag
+    GetSystemWow64DirectoryW=ExKernelGetSystemWow64DirectoryW
+    GetSystemWow64DirectoryA=ExKernelGetSystemWow64DirectoryA
+    CheckNameLegalDOS8Dot3W=ExKernelCheckNameLegalDOS8Dot3W
+    CheckNameLegalDOS8Dot3A=ExKernelCheckNameLegalDOS8Dot3A
+    TzSpecificLocalTimeToSystemTime=ExKernelTzSpecificLocalTimeToSystemTime
+    ; --- LZ (de)compression: Windows XP forwards these from kernel32, Windows
+    ; --- 2000 does not. The real implementation lives in W2K's lz32.dll, so we
+    ; --- forward to it rather than reimplement -- a genuine routing fix.
+    LZCopy=lz32.LZCopy
+    LZOpenFileA=lz32.LZOpenFileA
+    LZOpenFileW=lz32.LZOpenFileW
+    LZRead=lz32.LZRead
+    LZSeek=lz32.LZSeek
+    LZClose=lz32.LZClose
+    LZInit=lz32.LZInit
+    LZStart=lz32.LZStart
+    LZDone=lz32.LZDone
+    LZCloseFile=lz32.LZCloseFile
+    LZCreateFileW=lz32.LZCreateFileW
+    CopyLZFile=lz32.CopyLZFile
+    GetExpandedNameA=lz32.GetExpandedNameA
+    GetExpandedNameW=lz32.GetExpandedNameW
+    GetProcessDEPPolicy=ExKernelGetProcessDEPPolicy
+    GetSystemDEPPolicy=ExKernelGetSystemDEPPolicy
+    SetProcessDEPPolicy=ExKernelSetProcessDEPPolicy
+    DebugBreakProcess=ExKernelDebugBreakProcess
+    RestoreLastError=ExKernelRestoreLastError
+    GetUserGeoID=ExKernelGetUserGeoID
+    SetUserGeoID=ExKernelSetUserGeoID
+    AddVectoredExceptionHandler=ExNtdll.RtlAddVectoredExceptionHandler
+    RemoveVectoredExceptionHandler=ExNtdll.RtlRemoveVectoredExceptionHandler
+    CreateActCtxW=ExKernelCreateActCtxW
+    CreateActCtxA=ExKernelCreateActCtxA
+    AddRefActCtx=ExKernelAddRefActCtx
+    ReleaseActCtx=ExKernelReleaseActCtx
+    ActivateActCtx=ExKernelActivateActCtx
+    DeactivateActCtx=ExKernelDeactivateActCtx
+    GetCurrentActCtx=ExKernelGetCurrentActCtx
+    ZombifyActCtx=ExKernelZombifyActCtx
+    QueryActCtxW=ExKernelQueryActCtxW
+    FindActCtxSectionStringW=ExKernelFindActCtxSectionStringW
+    FindActCtxSectionStringA=ExKernelFindActCtxSectionStringA
+    FindActCtxSectionGuid=ExKernelFindActCtxSectionGuid
+    ; --- DLL directory (exkernel_dlldir.c) ---
+    SetDllDirectoryW=ExKernelSetDllDirectoryW
+    SetDllDirectoryA=ExKernelSetDllDirectoryA
+    GetDllDirectoryW=ExKernelGetDllDirectoryW
+    GetDllDirectoryA=ExKernelGetDllDirectoryA
+    ; --- misc kernel32 additions (exkernel_misc.c) ---
+    ConvertFiberToThread=ExKernelConvertFiberToThread
+    GetCPFileNameFromRegistry=ExKernelGetCPFileNameFromRegistry
+    ; --- NUMA topology (exkernel_numa.c): single-node reality computed from
+    ;     GetSystemInfo/GlobalMemoryStatus (W2K kernel lacks the NUMA info classes) ---
+    GetNumaHighestNodeNumber=ExKernelGetNumaHighestNodeNumber
+    GetNumaNodeProcessorMask=ExKernelGetNumaNodeProcessorMask
+    GetNumaProcessorNode=ExKernelGetNumaProcessorNode
+    GetNumaAvailableMemoryNode=ExKernelGetNumaAvailableMemoryNode
+    GetNumaProcessorMap=ExKernelGetNumaProcessorMap
+    GetNumaAvailableMemory=ExKernelGetNumaAvailableMemory
+    ; --- logical-processor map + NUMA virtual-address query (exkernel_logproc.c):
+    ;     GetLogicalProcessorInformation routes to the ExNtdll NtQuerySystem-
+    ;     Information foundation (class 0x49); NumaVirtualQueryNode walks the
+    ;     process working set via NtQueryVirtualMemory (a W2K-native service) ---
+    GetLogicalProcessorInformation=ExKernelGetLogicalProcessorInformation
+    NumaVirtualQueryNode=ExKernelNumaVirtualQueryNode
+    ; --- firmware-environment variables (exkernel_firmware.c): BIOS firmware has
+    ;     none, so these fail exactly as native XP does on a legacy-BIOS machine ---
+    GetFirmwareEnvironmentVariableW=ExKernelGetFirmwareEnvironmentVariableW
+    GetFirmwareEnvironmentVariableA=ExKernelGetFirmwareEnvironmentVariableA
+    SetFirmwareEnvironmentVariableW=ExKernelSetFirmwareEnvironmentVariableW
+    SetFirmwareEnvironmentVariableA=ExKernelSetFirmwareEnvironmentVariableA
+    ; --- heap feature control (exkernel_misc.c): HeapSetInformation accepts the
+    ;     XP heap-hardening/LFH classes that Windows 2000's heap lacks, validating
+    ;     parameters and reporting the already-satisfied postcondition ---
+    HeapSetInformation=ExKernelHeapSetInformation
+    ; --- opt-in OS version spoofing (exkernel_verlie.c), driven by the
+    ;     _COMPAT_VER_NNN environment knob (the NNN4NT5 tool's setting). These
+    ;     are reached only by installer binaries whose version-check import name
+    ;     is redirected to the matching kernel32 forwarder; the real kernel32
+    ;     keeps serving the rest of the system. Unset knob => faithful passthrough.
+    GetVersionExW=ExKernelGetVersionExW
+    GetVersionExA=ExKernelGetVersionExA
+    GetVersion=ExKernelGetVersion
+    VerifyVersionInfoW=ExKernelVerifyVersionInfoW
+    ; --- additions for Mypal 78 (Firefox-78 fork) on Windows 2000 ---
+    GetGeoInfoW=ExKernelGetGeoInfoW
+    HeapQueryInformation=ExKernelHeapQueryInformation
+    AttachConsole=ExKernelAttachConsole
+    GetProcessImageFileNameW=ExKernelGetProcessImageFileNameW

@@ -1,0 +1,32 @@
+;============================================================================
+; exshlwap.def -- export table for ExShlwap.dll (shlwapi.dll additions)
+;============================================================================
+LIBRARY ExShlwap.dll
+EXPORTS
+    StrCmpCW=ExShlwapStrCmpCW
+    StrCmpCA=ExShlwapStrCmpCA
+    StrCmpICW=ExShlwapStrCmpICW
+    StrCmpICA=ExShlwapStrCmpICA
+    StrChrNW=ExShlwapStrChrNW
+    StrChrNIW=ExShlwapStrChrNIW
+    StrStrNW=ExShlwapStrStrNW
+    StrStrNIW=ExShlwapStrStrNIW
+    StrCatChainW=ExShlwapStrCatChainW
+    IsCharSpaceW=ExShlwapIsCharSpaceW
+    IsCharSpaceA=ExShlwapIsCharSpaceA
+    StrToInt64ExW=ExShlwapStrToInt64ExW
+    StrToInt64ExA=ExShlwapStrToInt64ExA
+    StrCmpLogicalW=ExShlwapStrCmpLogicalW
+    SHAllocShared=ExShlwapSHAllocShared
+    SHLockShared=ExShlwapSHLockShared
+    SHUnlockShared=ExShlwapSHUnlockShared
+    SHFreeShared=ExShlwapSHFreeShared
+    SHLoadIndirectString=ExShlwapSHLoadIndirectString
+    GetAcceptLanguagesW=ExShlwapGetAcceptLanguagesW
+    GetAcceptLanguagesA=ExShlwapGetAcceptLanguagesA
+    SHRegGetValueW=ExShlwapRegGetValueW
+    SHRegGetValueA=ExShlwapRegGetValueA
+    SHCreateStreamOnFileEx=ExShlwapSHCreateStreamOnFileEx
+    StrRetToBSTR=ExShlwapStrRetToBSTR
+    SHCreateThreadRef=ExShlwapSHCreateThreadRef
+    SHReleaseThreadRef=ExShlwapSHReleaseThreadRef

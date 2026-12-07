@@ -1,0 +1,13 @@
+===FCEXC=== 
+Comparing files C:\WINNT\SYSTEM32\excompat.dll and E:\EXWRAP\MODULES\EXCOMPAT.DLL
+FC: no differences encountered
+
+===DIREXC=== 
+ Volume in drive C has no label.
+ Volume Serial Number is F0BA-E906
+
+ Directory of C:\WINNT\system32
+
+11/01/2024  09:01a               8,192 excompat.dll
+               1 File(s)          8,192 bytes
+               0 Dir(s)     899,825,664 bytes free

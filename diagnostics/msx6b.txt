@@ -1,0 +1,1087 @@
+===MSX6FINAL=== 
+ÿþ=== Verbose logging started: 12/3/2026  8:23:48  Build type: SHIP UNICODE 4.05.6001.00  Calling process: C:\WINNT\system32\msiexec.exe ===
+MSI (c) (9C:14) [08:23:48:968]: Resetting cached policy values
+MSI (c) (9C:14) [08:23:48:968]: Machine policy value 'Debug' is 7
+MSI (c) (9C:14) [08:23:48:968]: ******* RunEngine:
+           ******* Product: D:\MSXML6SD.MSI
+           ******* Action: 
+           ******* CommandLine:  
+MSI (c) (9C:14) [08:23:48:984]: Client-side and UI is none or basic: Running entire install on the server.
+MSI (c) (9C:14) [08:23:48:984]: Grabbed execution mutex.
+MSI (c) (9C:14) [08:23:52:812]: Cloaking enabled.
+MSI (c) (9C:14) [08:23:52:812]: Attempting to enable all disabled privileges before calling Install on Server
+MSI (c) (9C:14) [08:23:53:781]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (s) (A8:3C) [08:23:55:328]: Running installation inside multi-package transaction D:\MSXML6SD.MSI
+MSI (s) (A8:3C) [08:23:55:328]: Grabbed execution mutex.
+MSI (s) (A8:E8) [08:23:56:109]: Resetting cached policy values
+MSI (s) (A8:E8) [08:23:56:109]: Machine policy value 'Debug' is 7
+MSI (s) (A8:E8) [08:23:56:109]: ******* RunEngine:
+           ******* Product: D:\MSXML6SD.MSI
+           ******* Action: 
+           ******* CommandLine:   CURRENTDIRECTORY="C:\Documents and Settings\Administrator" CLIENTUILEVEL=3  CLIENTPROCESSID=668 
+MSI (s) (A8:E8) [08:23:56:171]: Machine policy value 'DisableUserInstalls' is 0
+MSI (s) (A8:E8) [08:23:56:265]: File will have security applied from OpCode.
+MSI (s) (A8:E8) [08:23:56:593]: SOFTWARE RESTRICTION POLICY: Verifying package --> 'D:\MSXML6SD.MSI' against software restriction policy
+MSI (s) (A8:E8) [08:23:56:593]: SOFTWARE RESTRICTION POLICY: D:\MSXML6SD.MSI has a digital signature
+MSI (s) (A8:E8) [08:23:56:593]: SOFTWARE RESTRICTION POLICY: D:\MSXML6SD.MSI is permitted to run because the user token authorizes execution (marked SANDBOX_INERT).
+MSI (s) (A8:E8) [08:23:56:593]: End dialog not enabled
+MSI (s) (A8:E8) [08:23:56:593]: Original package ==> D:\MSXML6SD.MSI
+MSI (s) (A8:E8) [08:23:56:593]: Package we're running from ==> C:\WINNT\Installer\20e9c.msi
+MSI (s) (A8:E8) [08:23:56:625]: APPCOMPAT: unable to initialize database.
+MSI (s) (A8:E8) [08:23:56:625]: MSCOREE not loaded loading copy from system32
+MSI (s) (A8:E8) [08:23:56:625]: Machine policy value 'TransformsSecure' is 0
+MSI (s) (A8:E8) [08:23:56:625]: User policy value 'TransformsAtSource' is 0
+MSI (s) (A8:E8) [08:23:56:640]: Machine policy value 'DisablePatch' is 0
+MSI (s) (A8:E8) [08:23:56:640]: Machine policy value 'AllowLockdownPatch' is 0
+MSI (s) (A8:E8) [08:23:56:640]: Machine policy value 'DisableLUAPatching' is 0
+MSI (s) (A8:E8) [08:23:56:640]: Machine policy value 'DisableFlyWeightPatching' is 0
+MSI (s) (A8:E8) [08:23:56:656]: APPCOMPAT: unable to initialize database.
+MSI (s) (A8:E8) [08:23:56:656]: Transforms are not secure.
+MSI (s) (A8:E8) [08:23:56:656]: PROPERTY CHANGE: Adding MsiLogFileLocation property. Its value is 'C:\msx6.log'.
+MSI (s) (A8:E8) [08:23:56:671]: Command Line: CURRENTDIRECTORY=C:\Documents and Settings\Administrator CLIENTUILEVEL=3 CLIENTPROCESSID=668 
+MSI (s) (A8:E8) [08:23:56:671]: PROPERTY CHANGE: Adding PackageCode property. Its value is '{C85CF064-9A6D-4E54-9994-B4E1BFA1102C}'.
+MSI (s) (A8:E8) [08:23:56:671]: Product Code passed to Engine.Initialize:           ''
+MSI (s) (A8:E8) [08:23:56:671]: Product Code from property table before transforms: '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'
+MSI (s) (A8:E8) [08:23:56:671]: Product Code from property table after transforms:  '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'
+MSI (s) (A8:E8) [08:23:56:671]: Product not registered: beginning first-time install
+MSI (s) (A8:E8) [08:23:56:671]: Product {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00} is not managed.
+MSI (s) (A8:E8) [08:23:56:671]: MSI_LUA: Credential prompt functionality not available on this operating system
+MSI (s) (A8:E8) [08:23:56:671]: PROPERTY CHANGE: Adding ProductState property. Its value is '-1'.
+MSI (s) (A8:E8) [08:23:56:671]: Entering CMsiConfigurationManager::SetLastUsedSource.
+MSI (s) (A8:E8) [08:23:56:671]: User policy value 'SearchOrder' is 'nmu'
+MSI (s) (A8:E8) [08:23:56:671]: Adding new sources is allowed.
+MSI (s) (A8:E8) [08:23:56:671]: PROPERTY CHANGE: Adding PackagecodeChanging property. Its value is '1'.
+MSI (s) (A8:E8) [08:23:56:687]: Package name extracted from package path: 'MSXML6SD.MSI'
+MSI (s) (A8:E8) [08:23:56:687]: Package to be registered: 'MSXML6SD.MSI'
+MSI (s) (A8:E8) [08:23:56:703]: Note: 1: 2262 2: AdminProperties 3: -2147287038 
+MSI (s) (A8:E8) [08:23:56:703]: Machine policy value 'DisableMsi' is 0
+MSI (s) (A8:E8) [08:23:56:703]: Machine policy value 'AlwaysInstallElevated' is 0
+MSI (s) (A8:E8) [08:23:56:703]: User policy value 'AlwaysInstallElevated' is 0
+MSI (s) (A8:E8) [08:23:56:703]: Product installation will be elevated because user is admin and product is being installed per-machine.
+MSI (s) (A8:E8) [08:23:56:703]: Running product '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}' with elevated privileges: Product is assigned.
+MSI (s) (A8:E8) [08:23:56:703]: PROPERTY CHANGE: Adding CURRENTDIRECTORY property. Its value is 'C:\Documents and Settings\Administrator'.
+MSI (s) (A8:E8) [08:23:56:703]: PROPERTY CHANGE: Adding CLIENTUILEVEL property. Its value is '3'.
+MSI (s) (A8:E8) [08:23:56:703]: PROPERTY CHANGE: Adding CLIENTPROCESSID property. Its value is '668'.
+MSI (s) (A8:E8) [08:23:56:703]: Machine policy value 'DisableAutomaticApplicationShutdown' is 0
+MSI (s) (A8:E8) [08:23:56:703]: DisableAutomaticApplicationShutdown system policy is ignored on this version of Windows.
+MSI (s) (A8:E8) [08:23:56:703]: TRANSFORMS property is now: 
+MSI (s) (A8:E8) [08:23:56:703]: PROPERTY CHANGE: Adding VersionDatabase property. Its value is '300'.
+MSI (s) (A8:E8) [08:23:56:718]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Application Data
+MSI (s) (A8:E8) [08:23:56:734]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Favorites
+MSI (s) (A8:E8) [08:23:56:734]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\NetHood
+MSI (s) (A8:E8) [08:23:56:750]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents
+MSI (s) (A8:E8) [08:23:56:750]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\PrintHood
+MSI (s) (A8:E8) [08:23:56:765]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Recent
+MSI (s) (A8:E8) [08:23:56:765]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\SendTo
+MSI (s) (A8:E8) [08:23:56:781]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Templates
+MSI (s) (A8:E8) [08:23:56:781]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Application Data
+MSI (s) (A8:E8) [08:23:56:796]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Local Settings\Application Data
+MSI (s) (A8:E8) [08:23:56:796]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents\My Pictures
+MSI (s) (A8:E8) [08:23:56:796]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Administrative Tools
+MSI (s) (A8:E8) [08:23:56:812]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Startup
+MSI (s) (A8:E8) [08:23:56:812]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs
+MSI (s) (A8:E8) [08:23:56:828]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu
+MSI (s) (A8:E8) [08:23:56:828]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Desktop
+MSI (s) (A8:E8) [08:23:56:828]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Administrative Tools
+MSI (s) (A8:E8) [08:23:56:843]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Startup
+MSI (s) (A8:E8) [08:23:56:843]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs
+MSI (s) (A8:E8) [08:23:56:859]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu
+MSI (s) (A8:E8) [08:23:56:859]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Desktop
+MSI (s) (A8:E8) [08:23:56:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Templates
+MSI (s) (A8:E8) [08:23:56:875]: SHELL32::SHGetFolderPath returned: C:\WINNT\Fonts
+MSI (s) (A8:E8) [08:23:56:890]: Note: 1: 2898 2: MS Sans Serif 3: MS Sans Serif 4: 0 5: 16 
+MSI (s) (A8:E8) [08:23:56:890]: MSCOREE not loaded loading copy from system32
+MSI (s) (A8:E8) [08:23:56:890]: PROPERTY CHANGE: Adding Privileged property. Its value is '1'.
+MSI (s) (A8:E8) [08:23:56:890]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (s) (A8:E8) [08:23:56:890]: PROPERTY CHANGE: Adding USERNAME property. Its value is 'Administrator'.
+MSI (s) (A8:E8) [08:23:56:890]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (s) (A8:E8) [08:23:56:890]: PROPERTY CHANGE: Adding COMPANYNAME property. Its value is 'ExWrapper'.
+MSI (s) (A8:E8) [08:23:56:890]: PROPERTY CHANGE: Adding DATABASE property. Its value is 'C:\WINNT\Installer\20e9c.msi'.
+MSI (s) (A8:E8) [08:23:56:890]: PROPERTY CHANGE: Adding OriginalDatabase property. Its value is 'D:\MSXML6SD.MSI'.
+MSI (s) (A8:E8) [08:23:56:890]: Machine policy value 'MsiDisableEmbeddedUI' is 0
+MSI (s) (A8:E8) [08:23:56:890]: EEUI - Disabling MsiEmbeddedUI for service because it's not a quiet/basic install
+MSI (s) (A8:E8) [08:23:56:906]: Note: 1: 2205 2:  3: PatchPackage 
+MSI (s) (A8:E8) [08:23:56:906]: Machine policy value 'DisableRollback' is 0
+MSI (s) (A8:E8) [08:23:56:906]: User policy value 'DisableRollback' is 0
+MSI (s) (A8:E8) [08:23:56:906]: PROPERTY CHANGE: Adding UILevel property. Its value is '2'.
+=== Logging started: 12/3/2026  8:23:56 ===
+MSI (s) (A8:E8) [08:23:56:921]: PROPERTY CHANGE: Adding ACTION property. Its value is 'INSTALL'.
+MSI (s) (A8:E8) [08:23:56:921]: Doing action: INSTALL
+Action start 8:23:56: INSTALL.
+MSI (s) (A8:E8) [08:23:56:937]: Running ExecuteSequence
+MSI (s) (A8:E8) [08:23:56:953]: Doing action: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2
+MSI (s) (A8:E8) [08:23:57:000]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' 
+MSI (s) (A8:E8) [08:23:57:046]: PROPERTY CHANGE: Adding ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\'.
+Action start 8:23:57: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2.
+MSI (s) (A8:E8) [08:23:57:062]: Skipping action: SkipInstallCA (condition is false)
+MSI (s) (A8:E8) [08:23:57:062]: Doing action: LaunchConditions
+Action ended 8:23:57: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2. Return value 1.
+Action start 8:23:57: LaunchConditions.
+MSI (s) (A8:E8) [08:23:57:062]: Doing action: FindRelatedProducts
+Action ended 8:23:57: LaunchConditions. Return value 1.
+Action start 8:23:57: FindRelatedProducts.
+MSI (s) (A8:E8) [08:23:57:078]: Skipping action: CA_SetRefCountUpgradeFlag (condition is false)
+MSI (s) (A8:E8) [08:23:57:078]: Skipping action: CA_SetRefCountNewerFoundFlag (condition is false)
+MSI (s) (A8:E8) [08:23:57:078]: Doing action: IsPendingRebootKey
+Action ended 8:23:57: FindRelatedProducts. Return value 1.
+MSI (s) (A8:E8) [08:23:57:093]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'IsPendingRebootKey' 
+MSI (s) (A8:CC) [08:23:57:140]: Invoking remote custom action. DLL: C:\WINNT\Installer\MSI1.tmp, Entrypoint: IsPendingReboot
+MSI (s) (A8:8C) [08:23:57:156]: Generating random cookie.
+MSI (s) (A8:8C) [08:23:57:171]: Created Custom Action Server with PID 732 (0x2DC).
+MSI (s) (A8:5C) [08:23:59:046]: Running as a service.
+MSI (s) (A8:80) [08:23:59:828]: Hello, I'm your 32bit Impersonated custom action server.
+Action start 8:23:57: IsPendingRebootKey.
+No PendingFileRenameOperations
+MSI (s) (A8:E8) [08:24:13:187]: Skipping action: CA_ErrorDifferentLang (condition is false)
+MSI (s) (A8:E8) [08:24:13:187]: Skipping action: SetWOW (condition is false)
+MSI (s) (A8:E8) [08:24:13:187]: Skipping action: SetWOWAppendCustomPath (condition is false)
+MSI (s) (A8:E8) [08:24:13:187]: Skipping action: SetWOWINSTALLSQLSHAREDDIR_CUSTOMPATH (condition is false)
+MSI (s) (A8:E8) [08:24:13:187]: Skipping action: SetWOWINSTALLSQLSHAREDDIR_CUSTOMPATH_ADD (condition is false)
+MSI (s) (A8:E8) [08:24:13:187]: Doing action: AppSearch
+Action ended 8:24:13: IsPendingRebootKey. Return value 1.
+MSI (s) (A8:E8) [08:24:13:203]: Note: 1: 2205 2:  3: AppSearch 
+MSI (s) (A8:E8) [08:24:13:203]: Note: 1: 2228 2:  3: AppSearch 4: SELECT `Property`, `Signature_` FROM `AppSearch` 
+Action start 8:24:13: AppSearch.
+MSI (s) (A8:E8) [08:24:13:203]: Skipping action: SkipInstallNewerCA (condition is false)
+MSI (s) (A8:E8) [08:24:13:203]: Skipping action: CA_ErrorPendingReboot (condition is false)
+MSI (s) (A8:E8) [08:24:13:203]: Doing action: CCPSearch
+Action ended 8:24:13: AppSearch. Return value 0.
+MSI (s) (A8:E8) [08:24:13:218]: Note: 1: 2205 2:  3: CCPSearch 
+MSI (s) (A8:E8) [08:24:13:218]: Note: 1: 2228 2:  3: CCPSearch 4: SELECT `Signature_` FROM `CCPSearch` 
+Action start 8:24:13: CCPSearch.
+MSI (s) (A8:E8) [08:24:13:218]: Doing action: RMCCPSearch
+Action ended 8:24:13: CCPSearch. Return value 0.
+MSI (s) (A8:E8) [08:24:13:218]: Note: 1: 2205 2:  3: CCPSearch 
+MSI (s) (A8:E8) [08:24:13:218]: Note: 1: 2228 2:  3: CCPSearch 4: SELECT `Signature_` FROM `CCPSearch` 
+Action start 8:24:13: RMCCPSearch.
+MSI (s) (A8:E8) [08:24:13:218]: Doing action: ValidateProductID
+Action ended 8:24:13: RMCCPSearch. Return value 0.
+Action start 8:24:13: ValidateProductID.
+MSI (s) (A8:E8) [08:24:13:250]: Doing action: CostInitialize
+Action ended 8:24:13: ValidateProductID. Return value 1.
+MSI (s) (A8:E8) [08:24:13:250]: Machine policy value 'MaxPatchCacheSize' is 10
+Action start 8:24:13: CostInitialize.
+MSI (s) (A8:E8) [08:24:13:328]: Note: 1: 1336 2: 112 3: E:\ 
+MSI (s) (A8:E8) [08:24:13:328]: PROPERTY CHANGE: Adding ROOTDRIVE property. Its value is 'D:\'.
+MSI (s) (A8:E8) [08:24:13:343]: PROPERTY CHANGE: Adding CostingComplete property. Its value is '0'.
+MSI (s) (A8:E8) [08:24:13:359]: Note: 1: 2205 2:  3: Patch 
+MSI (s) (A8:E8) [08:24:13:359]: Note: 1: 2205 2:  3: PatchPackage 
+MSI (s) (A8:E8) [08:24:13:359]: Note: 1: 2205 2:  3: MsiPatchHeaders 
+MSI (s) (A8:E8) [08:24:13:359]: Note: 1: 2205 2:  3: __MsiPatchFileList 
+MSI (s) (A8:E8) [08:24:13:359]: Note: 1: 2205 2:  3: PatchPackage 
+MSI (s) (A8:E8) [08:24:13:359]: Note: 1: 2228 2:  3: PatchPackage 4: SELECT `DiskId`, `PatchId`, `LastSequence` FROM `Media`, `PatchPackage` WHERE `Media`.`DiskId`=`PatchPackage`.`Media_` ORDER BY `DiskId`  
+MSI (s) (A8:E8) [08:24:13:359]: Note: 1: 2205 2:  3: Patch 
+MSI (s) (A8:E8) [08:24:13:375]: Doing action: FileCost
+Action ended 8:24:13: CostInitialize. Return value 1.
+MSI (s) (A8:E8) [08:24:13:375]: Note: 1: 2262 2: MsiAssembly 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:390]: Note: 1: 2205 2:  3: Registry 
+MSI (s) (A8:E8) [08:24:13:390]: Note: 1: 2205 2:  3: Registry 
+MSI (s) (A8:E8) [08:24:13:390]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:390]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:390]: Note: 1: 2262 2: TypeLib 3: -2147287038 
+Action start 8:24:13: FileCost.
+MSI (s) (A8:E8) [08:24:13:390]: Doing action: IsolateComponents
+Action ended 8:24:13: FileCost. Return value 1.
+Action start 8:24:13: IsolateComponents.
+MSI (s) (A8:E8) [08:24:13:406]: Doing action: CostFinalize
+Action ended 8:24:13: IsolateComponents. Return value 0.
+Action start 8:24:13: CostFinalize.
+MSI (s) (A8:E8) [08:24:13:421]: PROPERTY CHANGE: Adding OutOfDiskSpace property. Its value is '0'.
+MSI (s) (A8:E8) [08:24:13:421]: PROPERTY CHANGE: Adding OutOfNoRbDiskSpace property. Its value is '0'.
+MSI (s) (A8:E8) [08:24:13:421]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceAvailable property. Its value is '0'.
+MSI (s) (A8:E8) [08:24:13:421]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceRequired property. Its value is '0'.
+MSI (s) (A8:E8) [08:24:13:421]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceRemaining property. Its value is '0'.
+MSI (s) (A8:E8) [08:24:13:421]: Note: 1: 2205 2:  3: Patch 
+MSI (s) (A8:E8) [08:24:13:421]: Note: 1: 2262 2: Condition 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:421]: PROPERTY CHANGE: Adding TARGETDIR property. Its value is 'D:\'.
+MSI (s) (A8:E8) [08:24:13:437]: PROPERTY CHANGE: Adding MSXML property. Its value is 'C:\Program Files\MSXML 6.0\'.
+MSI (s) (A8:E8) [08:24:13:437]: PROPERTY CHANGE: Adding MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Program Files\MSXML 6.0\inc\'.
+MSI (s) (A8:E8) [08:24:13:437]: PROPERTY CHANGE: Adding MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Program Files\MSXML 6.0\lib\'.
+MSI (s) (A8:E8) [08:24:13:437]: PROPERTY CHANGE: Adding MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Program Files\MSXML 6.0\Docs\'.
+MSI (s) (A8:E8) [08:24:13:437]: PROPERTY CHANGE: Adding MSXMLDocMenu.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\MSXML 6.0\'.
+MSI (s) (A8:E8) [08:24:13:437]: Target path resolution complete. Dumping Directory table...
+MSI (s) (A8:E8) [08:24:13:437]: Note: target paths subject to change (via custom actions or browsing)
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: TARGETDIR	, Object: D:\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: DesktopFolder	, Object: C:\Documents and Settings\All Users.WINNT\Desktop\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: ProgramFilesFolder	, Object: C:\Program Files\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: MSXML	, Object: C:\Program Files\MSXML 6.0\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Program Files\MSXML 6.0\inc\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Program Files\MSXML 6.0\lib\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Program Files\MSXML 6.0\Docs\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+MSI (s) (A8:E8) [08:24:13:437]: Dir (target): Key: MSXMLDocMenu.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\MSXML 6.0\
+MSI (s) (A8:E8) [08:24:13:453]: Doing action: CA_SetARPINSTALLLOCATION
+Action ended 8:24:13: CostFinalize. Return value 1.
+MSI (s) (A8:E8) [08:24:13:468]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'CA_SetARPINSTALLLOCATION' 
+Action start 8:24:13: CA_SetARPINSTALLLOCATION.
+MSI (s) (A8:E8) [08:24:13:468]: Doing action: SetODBCFolders
+Action ended 8:24:13: CA_SetARPINSTALLLOCATION. Return value 1.
+MSI (s) (A8:E8) [08:24:13:484]: Note: 1: 2205 2:  3: ODBCDriver 
+MSI (s) (A8:E8) [08:24:13:484]: Note: 1: 2228 2:  3: ODBCDriver 4: SELECT `ComponentId`,`Description`,`Directory_`, `ActionRequest`, `Installed`, `Attributes` FROM `ODBCDriver`, `Component` WHERE `ODBCDriver`.`Component_` = `Component` AND (`ActionRequest` = 1 OR `ActionRequest` = 2) 
+MSI (s) (A8:E8) [08:24:13:484]: Note: 1: 2205 2:  3: ODBCTranslator 
+MSI (s) (A8:E8) [08:24:13:484]: Note: 1: 2228 2:  3: ODBCTranslator 4: SELECT `ComponentId`,`Description`,`Directory_`, `ActionRequest`, `Installed`, `Attributes` FROM `ODBCTranslator`, `Component` WHERE `ODBCTranslator`.`Component_` = `Component` AND (`ActionRequest` = 1 OR `ActionRequest` = 2) 
+Action start 8:24:13: SetODBCFolders.
+MSI (s) (A8:E8) [08:24:13:484]: Doing action: MigrateFeatureStates
+Action ended 8:24:13: SetODBCFolders. Return value 0.
+Action start 8:24:13: MigrateFeatureStates.
+MSI (s) (A8:E8) [08:24:13:484]: Doing action: InstallValidate
+Action ended 8:24:13: MigrateFeatureStates. Return value 0.
+MSI (s) (A8:E8) [08:24:13:500]: Feature: XMLSDK; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Component: XMLSDK_DOCS_xmlsdk6.chm.D84EC5FD_3B2B_4205_876F_5B337A6F88A2; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Component: XMLSDK_DOCS_xmlsdk6.chi.D84EC5FD_3B2B_4205_876F_5B337A6F88A2; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Component: XMLSDK_LIB_msxml6.lib.D84EC5FD_3B2B_4205_876F_5B337A6F88A2; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Component: XMLSDK_INC_msxml6.h.D84EC5FD_3B2B_4205_876F_5B337A6F88A2; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Component: XMLSDK_INC_msxml6did.h.D84EC5FD_3B2B_4205_876F_5B337A6F88A2; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Component: XMLSDK_INC_msxml6.idl.D84EC5FD_3B2B_4205_876F_5B337A6F88A2; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Component: __XMLSDK_DOCS_xmlsdk6.chm.D84EC5FD_3B2B_4205_876F_5B337A6F88A265; Installed: Null;   Request: Local;   Action: Local
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2205 2:  3: Registry 
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2205 2:  3: BindImage 
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2205 2:  3: ProgId 
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2262 2: PublishComponent 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2205 2:  3: SelfReg 
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2205 2:  3: Font 
+MSI (s) (A8:E8) [08:24:13:500]: Note: 1: 2262 2: Class 3: -2147287038 
+Action start 8:24:13: InstallValidate.
+MSI (s) (A8:E8) [08:24:13:515]: Note: 1: 2205 2:  3: _RemoveFilePath 
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 1402 2: HKEY_CLASSES_ROOT\.0 Parser SDK 3: 2 
+MSI (s) (A8:E8) [08:24:13:531]: PROPERTY CHANGE: Modifying CostingComplete property. Its current value is '0'. Its new value: '1'.
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 2205 2:  3: Registry 
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 2205 2:  3: BindImage 
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 2205 2:  3: ProgId 
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 2262 2: PublishComponent 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 2205 2:  3: SelfReg 
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:531]: Note: 1: 2205 2:  3: Font 
+MSI (s) (A8:E8) [08:24:13:546]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (A8:E8) [08:24:13:546]: Note: 1: 2727 2:  
+MSI (s) (A8:E8) [08:24:13:562]: Note: 1: 2727 2:  
+MSI (s) (A8:E8) [08:24:13:562]: Doing action: InstallInitialize
+Action ended 8:24:13: InstallValidate. Return value 1.
+MSI (s) (A8:E8) [08:24:13:578]: Machine policy value 'AlwaysInstallElevated' is 0
+MSI (s) (A8:E8) [08:24:13:578]: User policy value 'AlwaysInstallElevated' is 0
+MSI (s) (A8:E8) [08:24:13:578]: BeginTransaction: Locking Server
+MSI (s) (A8:E8) [08:24:13:593]: SRSetRestorePoint skipped for this transaction.
+MSI (s) (A8:E8) [08:24:13:593]: Server not locked: locking for product {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+Action start 8:24:13: InstallInitialize.
+MSI (s) (A8:E8) [08:24:13:781]: Doing action: AllocateRegistrySpace
+Action ended 8:24:13: InstallInitialize. Return value 1.
+Action start 8:24:13: AllocateRegistrySpace.
+MSI (s) (A8:E8) [08:24:13:796]: Doing action: ProcessComponents
+Action ended 8:24:13: AllocateRegistrySpace. Return value 1.
+MSI (s) (A8:E8) [08:24:13:812]: Note: 1: 2205 2:  3: MsiPatchCertificate 
+MSI (s) (A8:E8) [08:24:13:812]: LUA patching is disabled: missing MsiPatchCertificate table
+MSI (s) (A8:E8) [08:24:13:812]: Resolving source.
+MSI (s) (A8:E8) [08:24:13:812]: Resolving source to launched-from source.
+MSI (s) (A8:E8) [08:24:13:812]: Setting launched-from source as last-used.
+MSI (s) (A8:E8) [08:24:13:812]: PROPERTY CHANGE: Adding SourceDir property. Its value is 'D:\'.
+MSI (s) (A8:E8) [08:24:13:812]: PROPERTY CHANGE: Adding SOURCEDIR property. Its value is 'D:\'.
+MSI (s) (A8:E8) [08:24:13:812]: PROPERTY CHANGE: Adding SourcedirProduct property. Its value is '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'.
+MSI (s) (A8:E8) [08:24:13:812]: SOURCEDIR ==> D:\
+MSI (s) (A8:E8) [08:24:13:812]: SOURCEDIR product ==> {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+MSI (s) (A8:E8) [08:24:13:812]: Determining source type
+MSI (s) (A8:E8) [08:24:13:828]: Source type from package 'MSXML6SD.MSI': 2
+Action start 8:24:13: ProcessComponents.
+MSI (s) (A8:E8) [08:24:13:828]: Source path resolution complete. Dumping Directory table...
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: TARGETDIR	, Object: D:\	, LongSubPath: 	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: DesktopFolder	, Object: D:\	, LongSubPath: 	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: ProgramFilesFolder	, Object: D:\	, LongSubPath: 	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: MSXML	, Object: D:\	, LongSubPath: redist\	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: D:\	, LongSubPath: redist\inc\	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: D:\	, LongSubPath: redist\lib\	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: D:\	, LongSubPath: redist\Docs\	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:828]: Dir (source): Key: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: D:\	, LongSubPath: redist\	, ShortSubPath: 
+MSI (s) (A8:E8) [08:24:13:843]: Dir (source): Key: MSXMLDocMenu.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: D:\	, LongSubPath: redist\MSXML 6.0\	, ShortSubPath: redist\MSXML6\
+MSI (s) (A8:E8) [08:24:13:953]: Doing action: UnpublishComponents
+Action ended 8:24:13: ProcessComponents. Return value 1.
+MSI (s) (A8:E8) [08:24:13:953]: Note: 1: 2262 2: PublishComponent 3: -2147287038 
+Action start 8:24:13: UnpublishComponents.
+MSI (s) (A8:E8) [08:24:13:953]: Doing action: MsiUnpublishAssemblies
+Action ended 8:24:13: UnpublishComponents. Return value 1.
+Action start 8:24:13: MsiUnpublishAssemblies.
+MSI (s) (A8:E8) [08:24:13:984]: Doing action: UnpublishFeatures
+Action ended 8:24:13: MsiUnpublishAssemblies. Return value 1.
+Action start 8:24:13: UnpublishFeatures.
+MSI (s) (A8:E8) [08:24:13:984]: Doing action: StopServices
+Action ended 8:24:13: UnpublishFeatures. Return value 1.
+MSI (s) (A8:E8) [08:24:13:984]: Note: 1: 2262 2: ServiceControl 3: -2147287038 
+Action start 8:24:13: StopServices.
+MSI (s) (A8:E8) [08:24:14:000]: Doing action: DeleteServices
+Action ended 8:24:13: StopServices. Return value 1.
+MSI (s) (A8:E8) [08:24:14:000]: Note: 1: 2262 2: ServiceControl 3: -2147287038 
+Action start 8:24:14: DeleteServices.
+MSI (s) (A8:E8) [08:24:14:000]: Doing action: UnregisterComPlus
+Action ended 8:24:14: DeleteServices. Return value 1.
+MSI (s) (A8:E8) [08:24:14:000]: Note: 1: 2205 2:  3: Complus 
+MSI (s) (A8:E8) [08:24:14:000]: Note: 1: 2228 2:  3: Complus 4: SELECT `ComponentId`,  `FileName`, `Component`.`Directory_`, `ExpType`, `Component`.`Action`, `Component`.`Installed`  FROM `Complus`, `Component`, `File` WHERE `Complus`.`Component_` = `Component` AND `Component`.`KeyPath` = `File`.`File` AND `Action` = 0 
+Action start 8:24:14: UnregisterComPlus.
+MSI (s) (A8:E8) [08:24:14:015]: Doing action: SelfUnregModules
+Action ended 8:24:14: UnregisterComPlus. Return value 0.
+MSI (s) (A8:E8) [08:24:14:015]: Note: 1: 2205 2:  3: SelfReg 
+MSI (s) (A8:E8) [08:24:14:015]: Note: 1: 2228 2:  3: SelfReg 4: Select `File`.`FileName`,`Component`.`Directory_`,`Component`.`Installed`, `File`.`Component_`,`SelfReg`.`File_`  From `SelfReg`, `File`, `Component` Where `SelfReg`.`File_` = `File`.`File` And `File`.`Component_` = `Component`.`Component` And `Component`.`Action` = 0 
+Action start 8:24:14: SelfUnregModules.
+MSI (s) (A8:E8) [08:24:14:015]: Doing action: UnregisterTypeLibraries
+Action ended 8:24:14: SelfUnregModules. Return value 1.
+MSI (s) (A8:E8) [08:24:14:031]: Note: 1: 2262 2: TypeLib 3: -2147287038 
+Action start 8:24:14: UnregisterTypeLibraries.
+MSI (s) (A8:E8) [08:24:14:031]: Doing action: UnregisterFonts
+Action ended 8:24:14: UnregisterTypeLibraries. Return value 1.
+MSI (s) (A8:E8) [08:24:14:031]: Note: 1: 2205 2:  3: Font 
+MSI (s) (A8:E8) [08:24:14:031]: Note: 1: 2228 2:  3: Font 4: SELECT `FontTitle`, `FileName`, `Directory_`, `Installed`From `Font`, `FileAction` Where `Font`.`File_` = `FileAction`.`File` And `FileAction`.`Action` = 0 ORDER BY `FileAction`.`Directory_` 
+Action start 8:24:14: UnregisterFonts.
+MSI (s) (A8:E8) [08:24:14:046]: Doing action: RemoveRegistryValues
+Action ended 8:24:14: UnregisterFonts. Return value 1.
+MSI (s) (A8:E8) [08:24:14:046]: Note: 1: 2205 2:  3: Registry 
+MSI (s) (A8:E8) [08:24:14:046]: Note: 1: 2205 2:  3: RegAction 
+MSI (s) (A8:E8) [08:24:14:046]: Note: 1: 2228 2:  3: RegAction 4: SELECT `RegAction`.`BinaryType`,`Root`,`Key`,`Name`,`Value`, `Component_`, null, null, null, `Component`.`Attributes` FROM `RegAction`,`Component` WHERE `Component`=`Component_` AND (`RegAction`.`Action`=0 OR (`Root` = 0 AND (`RegAction`.`Action` = 11 OR `RegAction`.`Action` = 12))) ORDER BY `RegAction`.`BinaryType`, `Root`, `Key` 
+Action start 8:24:14: RemoveRegistryValues.
+MSI (s) (A8:E8) [08:24:14:046]: Doing action: UnregisterClassInfo
+Action ended 8:24:14: RemoveRegistryValues. Return value 1.
+MSI (s) (A8:E8) [08:24:14:062]: Note: 1: 2262 2: Class 3: -2147287038 
+Action start 8:24:14: UnregisterClassInfo.
+MSI (s) (A8:E8) [08:24:14:062]: Doing action: UnregisterExtensionInfo
+Action ended 8:24:14: UnregisterClassInfo. Return value 1.
+MSI (s) (A8:E8) [08:24:14:062]: Note: 1: 2262 2: Extension 3: -2147287038 
+Action start 8:24:14: UnregisterExtensionInfo.
+MSI (s) (A8:E8) [08:24:14:078]: Doing action: UnregisterProgIdInfo
+Action ended 8:24:14: UnregisterExtensionInfo. Return value 1.
+MSI (s) (A8:E8) [08:24:14:078]: Note: 1: 2205 2:  3: ProgId 
+MSI (s) (A8:E8) [08:24:14:078]: Note: 1: 2228 2:  3: ProgId 4: SELECT DISTINCT `BinaryType`, `ProgId`, `Class_`, `ProgId`.`Description`, `ProgId`.`Icon_`, `ProgId`.`IconIndex`, null, `Component`.`RuntimeFlags` , `Component`.`Component`, `Component`.`Attributes` FROM `ProgId`, `Class`, `Feature`, `Component` WHERE `ProgId`.`Class_` = `Class`.`CLSID` AND `Class`.`Feature_` = `Feature` AND `Class`.`Component_` = `Component` AND (`Feature`.`Action` = 0 OR (`Feature`.`Action` = 4 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2)) OR ((`Feature`.`Action` = NULL OR `Feature`.`Action` = 3) AND `Component`.`Action` = 0 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2))) 
+Action start 8:24:14: UnregisterProgIdInfo.
+MSI (s) (A8:E8) [08:24:14:078]: Doing action: UnregisterMIMEInfo
+Action ended 8:24:14: UnregisterProgIdInfo. Return value 0.
+MSI (s) (A8:E8) [08:24:14:078]: Note: 1: 2205 2:  3: MIME 
+MSI (s) (A8:E8) [08:24:14:078]: Note: 1: 2228 2:  3: MIME 4: SELECT `BinaryType`, `ContentType`, `Extension`.`Extension`, `MIME`.`CLSID`, `Component`.`RuntimeFlags`, `Component`.`Component`, `Component`.`Attributes` FROM `MIME`, `Extension`, `Feature`, `Component` WHERE `MIME`.`Extension_` = `Extension`.`Extension` AND `Feature_` = `Feature` AND `Extension`.`Component_` = `Component` AND (`Feature`.`Action` = 0 OR (`Feature`.`Action` = 4 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2)) OR ((`Feature`.`Action` = NULL OR `Feature`.`Action` = 3) AND `Component`.`Action` = 0 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2))) 
+Action start 8:24:14: UnregisterMIMEInfo.
+MSI (s) (A8:E8) [08:24:14:093]: Doing action: RemoveIniValues
+Action ended 8:24:14: UnregisterMIMEInfo. Return value 0.
+MSI (s) (A8:E8) [08:24:14:093]: Note: 1: 2205 2:  3: IniFile 
+MSI (s) (A8:E8) [08:24:14:093]: Note: 1: 2228 2:  3: IniFile 4: SELECT `FileName`,`IniFile`.`DirProperty`,`Section`,`IniFile`.`Key`,`IniFile`.`Value`,`IniFile`.`Action` FROM `IniFile`, `Component` WHERE `Component`=`Component_` AND `Component`.`Action`=0 ORDER BY `FileName`,`Section` 
+Action start 8:24:14: RemoveIniValues.
+MSI (s) (A8:E8) [08:24:14:093]: Doing action: RemoveShortcuts
+Action ended 8:24:14: RemoveIniValues. Return value 1.
+Action start 8:24:14: RemoveShortcuts.
+MSI (s) (A8:E8) [08:24:14:109]: Doing action: RemoveEnvironmentStrings
+Action ended 8:24:14: RemoveShortcuts. Return value 1.
+MSI (s) (A8:E8) [08:24:14:109]: Note: 1: 2205 2:  3: Environment 
+MSI (s) (A8:E8) [08:24:14:109]: Note: 1: 2228 2:  3: Environment 4: SELECT `Name`,`Value` FROM `Environment`,`Component` WHERE `Component_`=`Component` AND (`Component`.`Action` = 0) 
+Action start 8:24:14: RemoveEnvironmentStrings.
+MSI (s) (A8:E8) [08:24:14:109]: Doing action: RemoveDuplicateFiles
+Action ended 8:24:14: RemoveEnvironmentStrings. Return value 1.
+Action start 8:24:14: RemoveDuplicateFiles.
+MSI (s) (A8:E8) [08:24:14:125]: Doing action: RemoveFiles
+Action ended 8:24:14: RemoveDuplicateFiles. Return value 1.
+MSI (s) (A8:E8) [08:24:14:125]: Note: 1: 2205 2:  3: RemoveFile 
+MSI (s) (A8:E8) [08:24:14:125]: Note: 1: 2205 2:  3: RemoveFile 
+Action start 8:24:14: RemoveFiles.
+MSI (s) (A8:E8) [08:24:14:125]: Doing action: RemoveFolders
+Action ended 8:24:14: RemoveFiles. Return value 0.
+Action start 8:24:14: RemoveFolders.
+MSI (s) (A8:E8) [08:24:14:140]: Doing action: CreateFolders
+Action ended 8:24:14: RemoveFolders. Return value 0.
+Action start 8:24:14: CreateFolders.
+MSI (s) (A8:E8) [08:24:14:140]: Doing action: MoveFiles
+Action ended 8:24:14: CreateFolders. Return value 0.
+Action start 8:24:14: MoveFiles.
+MSI (s) (A8:E8) [08:24:14:156]: Doing action: InstallFiles
+Action ended 8:24:14: MoveFiles. Return value 1.
+Action start 8:24:14: InstallFiles.
+MSI (s) (A8:E8) [08:24:14:171]: Note: 1: 2205 2:  3: Patch 
+MSI (s) (A8:E8) [08:24:14:171]: Note: 1: 2228 2:  3: Patch 4: SELECT `Patch`.`File_`, `Patch`.`Header`, `Patch`.`Attributes`, `Patch`.`Sequence`, `Patch`.`StreamRef_` FROM `Patch` WHERE `Patch`.`File_` = ? AND `Patch`.`#_MsiActive`=? ORDER BY `Patch`.`Sequence` 
+MSI (s) (A8:E8) [08:24:14:171]: Note: 1: 2205 2:  3: MsiSFCBypass 
+MSI (s) (A8:E8) [08:24:14:171]: Note: 1: 2228 2:  3: MsiSFCBypass 4: SELECT `File_` FROM `MsiSFCBypass` WHERE `File_` = ? 
+MSI (s) (A8:E8) [08:24:14:171]: Note: 1: 2205 2:  3: MsiPatchHeaders 
+MSI (s) (A8:E8) [08:24:14:171]: Note: 1: 2228 2:  3: MsiPatchHeaders 4: SELECT `Header` FROM `MsiPatchHeaders` WHERE `StreamRef` = ? 
+MSI (s) (A8:E8) [08:24:14:187]: Note: 1: 2205 2:  3: PatchPackage 
+MSI (s) (A8:E8) [08:24:14:187]: Note: 1: 2205 2:  3: MsiPatchHeaders 
+MSI (s) (A8:E8) [08:24:14:187]: Note: 1: 2205 2:  3: PatchPackage 
+MSI (s) (A8:E8) [08:24:14:218]: Doing action: PatchFiles
+Action ended 8:24:14: InstallFiles. Return value 1.
+MSI (s) (A8:E8) [08:24:14:218]: Note: 1: 2205 2:  3: Patch 
+MSI (s) (A8:E8) [08:24:14:218]: Note: 1: 2228 2:  3: Patch 4: SELECT `File`,`FileName`,`FileSize`,`Directory_`,`PatchSize`,`File`.`Attributes`,`Patch`.`Attributes`,`Patch`.`Sequence`,`Component`.`Component`,`Component`.`ComponentId` FROM `File`,`Component`,`Patch` WHERE `Patch`.`#_MsiActive`=? AND `File`=`File_` AND `Component`=`Component_` ORDER BY `Patch`.`Sequence` 
+Action start 8:24:14: PatchFiles.
+MSI (s) (A8:E8) [08:24:14:218]: Doing action: DuplicateFiles
+Action ended 8:24:14: PatchFiles. Return value 0.
+Action start 8:24:14: DuplicateFiles.
+MSI (s) (A8:E8) [08:24:14:234]: Doing action: BindImage
+Action ended 8:24:14: DuplicateFiles. Return value 1.
+Action start 8:24:14: BindImage.
+MSI (s) (A8:E8) [08:24:14:234]: Doing action: CreateShortcuts
+Action ended 8:24:14: BindImage. Return value 1.
+MSI (s) (A8:E8) [08:24:14:250]: Note: 1: 2235 2:  3: DisplayResourceDLL 4: SELECT  `Name`, `FileName`, `Component`.`Directory_`, `Arguments`, `WkDir`, `Icon_`, `IconIndex`, `Hotkey`, `ShowCmd`, `Shortcut`.`Description`, `Shortcut`.`Directory_`, `Component`.`RuntimeFlags`, `Component`.`Action`, `Target`, `ComponentId`, `Feature`.`Action`, `Component`.`Installed`, `DisplayResourceDLL`, `DisplayResourceId`, `DescriptionResourceDLL`, `DescriptionResourceId` From `Shortcut`, `Feature`, `Component`, `File` WHERE `Target` = `Feature` AND `Shortcut`.`Component_` = `Component` AND `Component`.`KeyPath` = `File`.`File` AND ((`Feature`.`Action` = 1 OR `Feature`.`Action` = 2)  OR (`Feature`.`Action` = 4 AND `Feature`.`Installed` = 0) OR (`Feature`.`Action` = 3 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)) OR (`Feature`.`Action` = NULL AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4))) 
+MSI (s) (A8:E8) [08:24:14:250]: Note: 1: 2235 2:  3: DisplayResourceDLL 4: SELECT  `Name`, `Target`, null, `Arguments`, `WkDir`, `Icon_`, `IconIndex`, `Hotkey`, `ShowCmd`, `Shortcut`.`Description`, `Shortcut`.`Directory_`, `Component`.`RuntimeFlags`, null, null, null, null, null, `DisplayResourceDLL`, `DisplayResourceId`, `DescriptionResourceDLL`, `DescriptionResourceId` From `Shortcut`, `Component` WHERE `Shortcut`.`Component_` = `Component` AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) 
+Action start 8:24:14: CreateShortcuts.
+MSI (s) (A8:E8) [08:24:14:265]: Doing action: RegisterClassInfo
+Action ended 8:24:14: CreateShortcuts. Return value 1.
+MSI (s) (A8:E8) [08:24:14:265]: Note: 1: 2262 2: Class 3: -2147287038 
+Action start 8:24:14: RegisterClassInfo.
+MSI (s) (A8:E8) [08:24:14:265]: Doing action: RegisterExtensionInfo
+Action ended 8:24:14: RegisterClassInfo. Return value 1.
+MSI (s) (A8:E8) [08:24:14:281]: Note: 1: 2262 2: Extension 3: -2147287038 
+Action start 8:24:14: RegisterExtensionInfo.
+MSI (s) (A8:E8) [08:24:14:281]: Doing action: RegisterProgIdInfo
+Action ended 8:24:14: RegisterExtensionInfo. Return value 1.
+MSI (s) (A8:E8) [08:24:14:281]: Note: 1: 2205 2:  3: ProgId 
+MSI (s) (A8:E8) [08:24:14:281]: Note: 1: 2228 2:  3: ProgId 4: SELECT DISTINCT `BinaryType`, `ProgId`, `Class_`, `ProgId`.`Description`, `ProgId`.`Icon_`, `ProgId`.`IconIndex`, null, `Component`.`RuntimeFlags`, `Component`.`Component`, `Component`.`Attributes` FROM `ProgId`, `Class`, `Feature`, `Component` WHERE `ProgId`.`Class_` = `Class`.`CLSID` AND `Class`.`Feature_` = `Feature` AND `Class`.`Component_` = `Component` AND ((`Feature`.`Action` = 1 OR `Feature`.`Action` = 2)  OR (`Feature`.`Action` = 4 AND `Feature`.`Installed` = 0) OR (`Feature`.`Action` = 3 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)) OR (`Feature`.`Action` = NULL AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) AND ((`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)))) 
+Action start 8:24:14: RegisterProgIdInfo.
+MSI (s) (A8:E8) [08:24:14:296]: Doing action: RegisterMIMEInfo
+Action ended 8:24:14: RegisterProgIdInfo. Return value 0.
+MSI (s) (A8:E8) [08:24:14:296]: Note: 1: 2205 2:  3: MIME 
+MSI (s) (A8:E8) [08:24:14:296]: Note: 1: 2228 2:  3: MIME 4: SELECT `BinaryType`, `ContentType`, `Extension`.`Extension`, `MIME`.`CLSID`, `Component`.`RuntimeFlags`, `Component`.`Component`, `Component`.`Attributes` FROM `MIME`, `Extension`, `Feature`, `Component` WHERE `MIME`.`Extension_` = `Extension`.`Extension` AND `Feature_` = `Feature` AND `Extension`.`Component_` = `Component` AND ((`Feature`.`Action` = 1 OR `Feature`.`Action` = 2)  OR (`Feature`.`Action` = 4 AND `Feature`.`Installed` = 0) OR (`Feature`.`Action` = 3 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)) OR (`Feature`.`Action` = NULL AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) AND ((`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)))) 
+Action start 8:24:14: RegisterMIMEInfo.
+MSI (s) (A8:E8) [08:24:14:296]: Doing action: WriteRegistryValues
+Action ended 8:24:14: RegisterMIMEInfo. Return value 0.
+MSI (s) (A8:E8) [08:24:14:312]: Note: 1: 2205 2:  3: Registry 
+MSI (s) (A8:E8) [08:24:14:312]: Note: 1: 2205 2:  3: RegAction 
+MSI (s) (A8:E8) [08:24:14:312]: Note: 1: 2228 2:  3: RegAction 4: SELECT `RegAction`.`BinaryType`,`Root`,`Key`,`Name`,`Value`, `Component_`, `Registry`, `RegAction`.`Action`, `RegAction`.`Attributes`, `Component`.`Attributes` FROM `RegAction`, `Component` WHERE `RegAction`.`Component_` = `Component` AND ((`RegAction`.`Action`=1 OR `RegAction`.`Action`=2) OR (`Root` = 0 AND `RegAction`.`Action` = null AND `RegAction`.`ActionRequest` = 1)) ORDER BY `RegAction`.`BinaryType`, `Root`, `Key` 
+Action start 8:24:14: WriteRegistryValues.
+MSI (s) (A8:E8) [08:24:14:312]: Doing action: WriteIniValues
+Action ended 8:24:14: WriteRegistryValues. Return value 1.
+MSI (s) (A8:E8) [08:24:14:312]: Note: 1: 2205 2:  3: IniFile 
+MSI (s) (A8:E8) [08:24:14:312]: Note: 1: 2228 2:  3: IniFile 4: SELECT `FileName`,`IniFile`.`DirProperty`,`Section`,`IniFile`.`Key`,`IniFile`.`Value`,`IniFile`.`Action` FROM `IniFile`, `Component` WHERE `Component`=`Component_` AND (`Component`.`Action`=1 OR `Component`.`Action`=2) ORDER BY `FileName`,`Section` 
+Action start 8:24:14: WriteIniValues.
+MSI (s) (A8:E8) [08:24:14:312]: Doing action: WriteEnvironmentStrings
+Action ended 8:24:14: WriteIniValues. Return value 1.
+MSI (s) (A8:E8) [08:24:14:328]: Note: 1: 2205 2:  3: Environment 
+MSI (s) (A8:E8) [08:24:14:328]: Note: 1: 2228 2:  3: Environment 4: SELECT `Name`,`Value` FROM `Environment`,`Component` WHERE `Component_`=`Component` AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) 
+Action start 8:24:14: WriteEnvironmentStrings.
+MSI (s) (A8:E8) [08:24:14:328]: Doing action: RegisterFonts
+Action ended 8:24:14: WriteEnvironmentStrings. Return value 1.
+MSI (s) (A8:E8) [08:24:14:328]: Note: 1: 2205 2:  3: Font 
+MSI (s) (A8:E8) [08:24:14:328]: Note: 1: 2228 2:  3: Font 4: SELECT `FontTitle`, `FileName`, `Directory_`, `Action` From `Font`, `FileAction` Where `Font`.`File_` = `FileAction`.`File` And (`FileAction`.`Action` = 1 Or `FileAction`.`Action` = 2) ORDER BY `FileAction`.`Directory_` 
+Action start 8:24:14: RegisterFonts.
+MSI (s) (A8:E8) [08:24:14:328]: Doing action: RegisterTypeLibraries
+Action ended 8:24:14: RegisterFonts. Return value 1.
+MSI (s) (A8:E8) [08:24:14:343]: Note: 1: 2262 2: TypeLib 3: -2147287038 
+Action start 8:24:14: RegisterTypeLibraries.
+MSI (s) (A8:E8) [08:24:14:343]: Doing action: SelfRegModules
+Action ended 8:24:14: RegisterTypeLibraries. Return value 1.
+MSI (s) (A8:E8) [08:24:14:343]: Note: 1: 2205 2:  3: SelfReg 
+MSI (s) (A8:E8) [08:24:14:343]: Note: 1: 2228 2:  3: SelfReg 4: Select `FileAction`.`FileName`,`FileAction`.`Directory_`,`FileAction`.`Action`, `FileAction`.`Component_`,`SelfReg`.`File_` From `SelfReg`, `FileAction` Where `SelfReg`.`File_` = `FileAction`.`File`  And (`FileAction`.`Action` = 1 OR `FileAction`.`Action` = 2) 
+Action start 8:24:14: SelfRegModules.
+MSI (s) (A8:E8) [08:24:14:359]: Doing action: RegisterComPlus
+Action ended 8:24:14: SelfRegModules. Return value 1.
+MSI (s) (A8:E8) [08:24:14:359]: Note: 1: 2205 2:  3: Complus 
+MSI (s) (A8:E8) [08:24:14:359]: Note: 1: 2228 2:  3: Complus 4: SELECT `ComponentId`,  `FileName`, `Component`.`Directory_`, `ExpType`, `Component`.`Action`, `Component`.`Installed`  FROM `Complus`, `Component`, `File` WHERE `Complus`.`Component_` = `Component` AND `Component`.`KeyPath` = `File`.`File` AND (`Action` = 1 OR `Action` = 2) 
+Action start 8:24:14: RegisterComPlus.
+MSI (s) (A8:E8) [08:24:14:359]: Doing action: InstallServices
+Action ended 8:24:14: RegisterComPlus. Return value 0.
+MSI (s) (A8:E8) [08:24:14:359]: Detected older ServiceInstall table schema
+MSI (s) (A8:E8) [08:24:14:359]: Note: 1: 2205 2:  3: ServiceInstall 
+MSI (s) (A8:E8) [08:24:14:375]: Note: 1: 2228 2:  3: ServiceInstall 4: SELECT `Name`,`DisplayName`,`ServiceType`,`StartType`,`ErrorControl`,`LoadOrderGroup`,`Dependencies`,`StartName`,`Password`,`ComponentId`,`Directory_`,`FileName`,`Arguments` FROM `ServiceInstall`, `Component`, `File` WHERE `ServiceInstall`.`Component_` = `Component`.`Component` AND (`Component`.`KeyPath` = `File`.`File`) AND (`Action` = 1 OR `Action` = 2) 
+Action start 8:24:14: InstallServices.
+MSI (s) (A8:E8) [08:24:14:375]: Doing action: StartServices
+Action ended 8:24:14: InstallServices. Return value 1.
+MSI (s) (A8:E8) [08:24:14:375]: Note: 1: 2262 2: ServiceControl 3: -2147287038 
+Action start 8:24:14: StartServices.
+MSI (s) (A8:E8) [08:24:14:375]: Doing action: RegisterUser
+Action ended 8:24:14: StartServices. Return value 1.
+Action start 8:24:14: RegisterUser.
+MSI (s) (A8:E8) [08:24:14:390]: Doing action: RegisterProduct
+Action ended 8:24:14: RegisterUser. Return value 1.
+Action start 8:24:14: RegisterProduct.
+MSI (s) (A8:E8) [08:24:14:406]: PROPERTY CHANGE: Adding ProductToBeRegistered property. Its value is '1'.
+MSI (s) (A8:E8) [08:24:14:406]: Doing action: PublishComponents
+Action ended 8:24:14: RegisterProduct. Return value 1.
+MSI (s) (A8:E8) [08:24:14:421]: Note: 1: 2262 2: PublishComponent 3: -2147287038 
+Action start 8:24:14: PublishComponents.
+MSI (s) (A8:E8) [08:24:14:421]: Doing action: MsiPublishAssemblies
+Action ended 8:24:14: PublishComponents. Return value 1.
+Action start 8:24:14: MsiPublishAssemblies.
+MSI (s) (A8:E8) [08:24:14:421]: Doing action: PublishFeatures
+Action ended 8:24:14: MsiPublishAssemblies. Return value 1.
+Action start 8:24:14: PublishFeatures.
+MSI (s) (A8:E8) [08:24:14:437]: Doing action: PublishProduct
+Action ended 8:24:14: PublishFeatures. Return value 1.
+Action start 8:24:14: PublishProduct.
+MSI (s) (A8:E8) [08:24:14:468]: Doing action: InstallFinalize
+Action ended 8:24:14: PublishProduct. Return value 1.
+MSI (s) (A8:E8) [08:24:14:484]: Running Script: C:\WINNT\Installer\MSI2.tmp
+MSI (s) (A8:E8) [08:24:14:484]: PROPERTY CHANGE: Adding UpdateStarted property. Its value is '1'.
+MSI (s) (A8:E8) [08:24:14:484]: Machine policy value 'DisableRollback' is 0
+MSI (s) (A8:E8) [08:24:14:515]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (A8:E8) [08:24:14:531]: Executing op: Header(Signature=1397708873,Version=405,Timestamp=1568883463,LangId=1033,Platform=0,ScriptType=1,ScriptMajorVersion=21,ScriptMinorVersion=4,ScriptAttributes=1)
+Action start 8:24:14: InstallFinalize.
+MSI (s) (A8:E8) [08:24:14:531]: Executing op: ProductInfo(ProductKey={DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00},ProductName=MSXML 6.0 SDK,PackageName=MSXML6SD.MSI,Language=1033,Version=100667179,Assignment=1,ObsoleteArg=0,ProductIcon=ARPIco,,PackageCode={C85CF064-9A6D-4E54-9994-B4E1BFA1102C},,,InstanceType=0,LUASetting=0,RemoteURTInstalls=0,ProductDeploymentFlags=3)
+MSI (s) (A8:E8) [08:24:14:531]: Executing op: DialogInfo(Type=0,Argument=1033)
+MSI (s) (A8:E8) [08:24:14:531]: Executing op: DialogInfo(Type=1,Argument=MSXML 6.0 SDK)
+MSI (s) (A8:E8) [08:24:14:546]: Executing op: RollbackInfo(,RollbackAction=Rollback,RollbackDescription=Rolling back action:,RollbackTemplate=[1],CleanupAction=RollbackCleanup,CleanupDescription=Removing backup files,CleanupTemplate=File: [1])
+MSI (s) (A8:E8) [08:24:14:546]: Executing op: SetBaseline(Baseline=0,)
+MSI (s) (A8:E8) [08:24:14:546]: Executing op: SetBaseline(Baseline=1,)
+MSI (s) (A8:E8) [08:24:14:546]: Executing op: ActionStart(Name=ProcessComponents,Description=Updating component registration,)
+MSI (s) (A8:E8) [08:24:14:546]: Executing op: ProgressTotal(Total=6,Type=1,ByteEquivalent=24000)
+MSI (s) (A8:E8) [08:24:14:546]: Executing op: ComponentRegister(ComponentId={6465237D-C6F1-47D1-8F64-2ACFF4522FB4},KeyPath=C:\Program Files\MSXML 6.0\Docs\xmlsdk6.chm,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (A8:E8) [08:24:14:562]: Executing op: ComponentRegister(ComponentId={CCD24B12-9E82-4630-8A97-7C41DFB088CD},KeyPath=C:\Program Files\MSXML 6.0\Docs\xmlsdk6.chi,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (A8:E8) [08:24:14:562]: Executing op: ComponentRegister(ComponentId={71F8FEC4-439D-4F04-A175-5BB749D47A6D},KeyPath=C:\Program Files\MSXML 6.0\lib\msxml6.lib,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (A8:E8) [08:24:14:562]: Executing op: ComponentRegister(ComponentId={75433FD9-8412-4C39-B6E8-D4D94D69551A},KeyPath=C:\Program Files\MSXML 6.0\inc\msxml6.h,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (A8:E8) [08:24:14:578]: Executing op: ComponentRegister(ComponentId={9A17F443-F08E-44FC-B280-04359E941B9E},KeyPath=C:\Program Files\MSXML 6.0\inc\msxml6did.h,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (A8:E8) [08:24:14:593]: Executing op: ComponentRegister(ComponentId={91B96265-E809-4D7C-A8C8-A2A70CB55F61},KeyPath=C:\Program Files\MSXML 6.0\inc\msxml6.idl,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (A8:E8) [08:24:14:593]: Executing op: ActionStart(Name=InstallFiles,Description=Copying new files,Template=File: [1],  Directory: [9],  Size: [6])
+MSI (s) (A8:E8) [08:24:14:593]: Executing op: ProgressTotal(Total=5147451,Type=0,ByteEquivalent=1)
+MSI (s) (A8:E8) [08:24:14:593]: Executing op: SetTargetFolder(Folder=C:\Program Files\MSXML 6.0\Docs\)
+MSI (s) (A8:E8) [08:24:14:609]: Executing op: SetSourceFolder(Folder=1\redist\Docs\)
+MSI (s) (A8:E8) [08:24:14:609]: Executing op: ChangeMedia(,MediaPrompt=Please insert the disk: ,MediaCabinet=XML_SDK.cab,BytesPerTick=32768,CopierType=2,ModuleFileName=C:\WINNT\Installer\20e9c.msi,,,,,IsFirstPhysicalMedia=1)
+MSI (s) (A8:E8) [08:24:14:609]: Executing op: FileCopy(SourceName=xmlsdk6.chm,SourceCabKey=xmlsdk6.chm.D84EC5FD_3B2B_4205_876F_5B337A6F88A2,DestName=xmlsdk6.chm,Attributes=512,FileSize=3834423,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,HashOptions=0,HashPart1=1050274258,HashPart2=-1621636168,HashPart3=1163640635,HashPart4=770780449,,)
+MSI (s) (A8:E8) [08:24:14:625]: File: C:\Program Files\MSXML 6.0\Docs\xmlsdk6.chm;	To be installed;	Won't patch;	No existing file
+MSI (s) (A8:E8) [08:24:14:625]: Source for file 'xmlsdk6.chm.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' is compressed
+MSI (s) (A8:E8) [08:24:14:656]: SOFTWARE RESTRICTION POLICY: Verifying object --> 'C:\WINNT\Installer\20e9c.msi' against software restriction policy
+MSI (s) (A8:E8) [08:24:14:656]: SOFTWARE RESTRICTION POLICY: C:\WINNT\Installer\20e9c.msi has a digital signature
+MSI (s) (A8:E8) [08:24:14:656]: SOFTWARE RESTRICTION POLICY: C:\WINNT\Installer\20e9c.msi is permitted to run because the user token authorizes execution (marked SANDBOX_INERT).
+MSI (s) (A8:E8) [08:24:14:687]: Note: 1: 2318 2: C:\Program Files\MSXML 6.0\Docs\xmlsdk6.chm 
+MSI (s) (A8:E8) [08:24:14:734]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:14:765]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:14:796]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:14:859]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:14:921]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:14:984]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:031]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:062]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:109]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:156]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:203]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:250]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:281]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:328]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:375]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:421]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:468]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:500]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:546]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:593]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:656]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:703]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:750]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:781]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:828]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:875]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:921]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:15:953]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:015]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:093]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:140]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:187]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:234]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:281]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:328]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:359]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:406]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:484]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:578]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:640]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:671]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:718]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:765]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:812]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:859]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:890]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:937]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:16:984]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:031]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:078]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:109]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:171]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:218]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:265]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:343]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:390]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:421]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:468]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:515]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:562]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:609]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:656]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:687]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:734]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:781]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:828]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:890]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:921]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:17:968]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:015]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:062]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:093]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:140]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:187]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:234]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:265]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:312]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:359]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:406]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:453]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:515]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:562]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:609]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:656]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:703]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:750]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:796]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:843]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:890]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:921]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:18:968]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:015]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:062]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:109]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:140]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:187]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:250]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:296]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:359]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:406]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:453]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:500]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:546]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:593]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:640]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:734]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:781]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:828]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:875]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:921]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:19:953]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:000]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:062]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:109]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:156]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:203]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:250]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:296]: Executing op: FileCopy(SourceName=xmlsdk6.chi,SourceCabKey=xmlsdk6.chi.D84EC5FD_3B2B_4205_876F_5B337A6F88A2,DestName=xmlsdk6.chi,Attributes=512,FileSize=125712,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,HashOptions=0,HashPart1=-1199359634,HashPart2=-1822458959,HashPart3=-187815399,HashPart4=1371685193,,)
+MSI (s) (A8:E8) [08:24:20:296]: File: C:\Program Files\MSXML 6.0\Docs\xmlsdk6.chi;	To be installed;	Won't patch;	No existing file
+MSI (s) (A8:E8) [08:24:20:296]: Source for file 'xmlsdk6.chi.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' is compressed
+MSI (s) (A8:E8) [08:24:20:296]: Note: 1: 2318 2: C:\Program Files\MSXML 6.0\Docs\xmlsdk6.chi 
+MSI (s) (A8:E8) [08:24:20:359]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:390]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:437]: Executing op: SetTargetFolder(Folder=C:\Program Files\MSXML 6.0\lib\)
+MSI (s) (A8:E8) [08:24:20:437]: Executing op: SetSourceFolder(Folder=1\redist\lib\)
+MSI (s) (A8:E8) [08:24:20:437]: Executing op: FileCopy(SourceName=msxml6.lib,SourceCabKey=msxml6.lib.D84EC5FD_3B2B_4205_876F_5B337A6F88A2,DestName=msxml6.lib,Attributes=512,FileSize=48788,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,HashOptions=0,HashPart1=-362217815,HashPart2=-1671308171,HashPart3=2099258583,HashPart4=1519642694,,)
+MSI (s) (A8:E8) [08:24:20:437]: File: C:\Program Files\MSXML 6.0\lib\msxml6.lib;	To be installed;	Won't patch;	No existing file
+MSI (s) (A8:E8) [08:24:20:437]: Source for file 'msxml6.lib.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' is compressed
+MSI (s) (A8:E8) [08:24:20:453]: Note: 1: 2318 2: C:\Program Files\MSXML 6.0\lib\msxml6.lib 
+MSI (s) (A8:E8) [08:24:20:468]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:468]: Executing op: SetTargetFolder(Folder=C:\Program Files\MSXML 6.0\inc\)
+MSI (s) (A8:E8) [08:24:20:468]: Executing op: SetSourceFolder(Folder=1\redist\inc\)
+MSI (s) (A8:E8) [08:24:20:468]: Executing op: FileCopy(SourceName=msxml6.h,SourceCabKey=msxml6.h.D84EC5FD_3B2B_4205_876F_5B337A6F88A2,DestName=msxml6.h,Attributes=512,FileSize=964484,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,HashOptions=0,HashPart1=-2032720199,HashPart2=244143563,HashPart3=-2073311293,HashPart4=-1433235766,,)
+MSI (s) (A8:E8) [08:24:20:468]: File: C:\Program Files\MSXML 6.0\inc\msxml6.h;	To be installed;	Won't patch;	No existing file
+MSI (s) (A8:E8) [08:24:20:468]: Source for file 'msxml6.h.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' is compressed
+MSI (s) (A8:E8) [08:24:20:484]: Note: 1: 2318 2: C:\Program Files\MSXML 6.0\inc\msxml6.h 
+MSI (s) (A8:E8) [08:24:20:484]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:500]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:500]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:500]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:500]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:515]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:515]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:515]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:515]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:531]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:531]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:531]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:546]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:546]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:546]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:562]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:562]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:562]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:562]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:578]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:578]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:578]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:578]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:593]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:593]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:609]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:609]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:625]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:640]: Executing op: FileCopy(SourceName=msxml6~1.h|msxml6did.h,SourceCabKey=msxml6did.h.D84EC5FD_3B2B_4205_876F_5B337A6F88A2,DestName=msxml6did.h,Attributes=512,FileSize=42134,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,HashOptions=0,HashPart1=1079750626,HashPart2=-1982808003,HashPart3=-2079572590,HashPart4=-490500330,,)
+MSI (s) (A8:E8) [08:24:20:640]: File: C:\Program Files\MSXML 6.0\inc\msxml6did.h;	To be installed;	Won't patch;	No existing file
+MSI (s) (A8:E8) [08:24:20:640]: Source for file 'msxml6did.h.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' is compressed
+MSI (s) (A8:E8) [08:24:20:640]: Note: 1: 2318 2: C:\Program Files\MSXML 6.0\inc\msxml6did.h 
+MSI (s) (A8:E8) [08:24:20:656]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:671]: Executing op: FileCopy(SourceName=msxml6.idl,SourceCabKey=msxml6.idl.D84EC5FD_3B2B_4205_876F_5B337A6F88A2,DestName=msxml6.idl,Attributes=512,FileSize=131910,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,HashOptions=0,HashPart1=1007206580,HashPart2=-728790527,HashPart3=858716938,HashPart4=251947820,,)
+MSI (s) (A8:E8) [08:24:20:671]: File: C:\Program Files\MSXML 6.0\inc\msxml6.idl;	To be installed;	Won't patch;	No existing file
+MSI (s) (A8:E8) [08:24:20:671]: Source for file 'msxml6.idl.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' is compressed
+MSI (s) (A8:E8) [08:24:20:687]: Note: 1: 2318 2: C:\Program Files\MSXML 6.0\inc\msxml6.idl 
+MSI (s) (A8:E8) [08:24:20:703]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:703]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:718]: Note: 1: 2360 
+MSI (s) (A8:E8) [08:24:20:718]: Executing op: CacheSizeFlush(,)
+MSI (s) (A8:E8) [08:24:20:718]: Executing op: InstallProtectedFiles(AllowUI=0)
+MSI (s) (A8:E8) [08:24:20:734]: Executing op: ActionStart(Name=CreateShortcuts,Description=Creating shortcuts,Template=Shortcut: [1])
+MSI (s) (A8:E8) [08:24:20:750]: Executing op: SetTargetFolder(Folder=23\MSXML 6.0\)
+MSI (s) (A8:E8) [08:24:20:781]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs
+MSI (s) (A8:E8) [08:24:20:781]: Executing op: ShortcutCreate(Name=msxml6|Microsoft XML 6.0 Parser SDK,,,FileName=C:\Program Files\MSXML 6.0\Docs\xmlsdk6.chm,,,,,,ShowCmd=1,Description=Microsoft XML 6.0 Parser SDK,,,,)
+MSI (s) (A8:E8) [08:24:20:796]: Note: 1: 1402 2: HKEY_CLASSES_ROOT\.0 Parser SDK 3: 2 
+MSI (s) (A8:E8) [08:24:21:421]: Executing op: ActionStart(Name=RegisterUser,Description=Registering user,Template=[1])
+MSI (s) (A8:E8) [08:24:21:437]: Executing op: UserRegister(Owner=Administrator,Company=ExWrapper,ProductId=none)
+MSI (s) (A8:E8) [08:24:21:453]: Executing op: ActionStart(Name=RegisterProduct,Description=Registering product,Template=[1])
+MSI (s) (A8:E8) [08:24:21:453]: Executing op: ChangeMedia(,MediaPrompt=Please insert the disk: ,MediaCabinet=XML_SDK.cab,BytesPerTick=0,CopierType=2,ModuleFileName=C:\WINNT\Installer\20e9c.msi,,,,,IsFirstPhysicalMedia=1)
+MSI (s) (A8:E8) [08:24:21:453]: Executing op: DatabaseCopy(DatabasePath=C:\WINNT\Installer\20e9c.msi,ProductCode={DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00},CabinetStreams=XML_SDK.cab,,)
+MSI (s) (A8:E8) [08:24:21:578]: Executing op: ProductRegister(UpgradeCode={A2E4A883-A3AA-4FA7-86D2-44F500F818B0},VersionString=6.00.3883.8,HelpLink=http://msdn.microsoft.com/data,,,InstallSource=D:\,Publisher=Microsoft Corporation,,,,,,,,,,,,EstimatedSize=5024,)
+MSI (s) (A8:E8) [08:24:21:656]: Executing op: ProductCPDisplayInfoRegister()
+MSI (s) (A8:E8) [08:24:21:687]: Executing op: ActionStart(Name=PublishFeatures,Description=Publishing Product Features,Template=Feature: [1])
+MSI (s) (A8:E8) [08:24:21:703]: Executing op: FeaturePublish(Feature=XMLSDK,,Absent=2,Component=9!c=HOF%*?lPUYkSENvb{.RojkLSW=^%%'9e]z'kVV[^L]'`IAR!-xc)er3KOJQcMDjGR@w8w!oNRJO+h[aTY=Wb2=?OH&5kwCnZ7y$pV51tu@5?^s^UK0AG)
+MSI (s) (A8:E8) [08:24:21:734]: Executing op: ActionStart(Name=PublishProduct,Description=Publishing product information,)
+MSI (s) (A8:E8) [08:24:21:734]: Executing op: IconCreate(Icon=ARPIco,Data=BinaryData)
+MSI (s) (A8:E8) [08:24:21:750]: Executing op: CleanupConfigData()
+MSI (s) (A8:E8) [08:24:21:750]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\2C8E76FDC4D11E4439CDE7622E7DD400\Patches 3: 2 
+MSI (s) (A8:E8) [08:24:21:750]: Executing op: RegisterPatchOrder(Continue=0,SequenceType=1,Remove=0)
+MSI (s) (A8:E8) [08:24:21:750]: Note: 1: 1402 2: UNKNOWN\Products\2C8E76FDC4D11E4439CDE7622E7DD400\Patches 3: 2 
+MSI (s) (A8:E8) [08:24:21:765]: Executing op: ProductPublish(PackageKey={C85CF064-9A6D-4E54-9994-B4E1BFA1102C})
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:781]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400 3: 2 
+MSI (s) (A8:E8) [08:24:21:812]: Executing op: UpgradeCodePublish(UpgradeCode={A2E4A883-A3AA-4FA7-86D2-44F500F818B0})
+MSI (s) (A8:E8) [08:24:21:812]: Executing op: SourceListPublish(,,DiskPromptTemplate=[1],,NumberOfDisks=1)
+MSI (s) (A8:E8) [08:24:21:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\2C8E76FDC4D11E4439CDE7622E7DD400\SourceList 3: 2 
+MSI (s) (A8:E8) [08:24:21:828]: Executing op: ProductPublishClient(,,)
+MSI (s) (A8:E8) [08:24:21:843]: Executing op: SourceListRegisterLastUsed(SourceProduct={DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00},LastUsedSource=D:\)
+MSI (s) (A8:E8) [08:24:21:843]: Entering CMsiConfigurationManager::SetLastUsedSource.
+MSI (s) (A8:E8) [08:24:21:843]: Specifed source is already in a list.
+MSI (s) (A8:E8) [08:24:21:843]: User policy value 'SearchOrder' is 'nmu'
+MSI (s) (A8:E8) [08:24:21:843]: Machine policy value 'DisableBrowse' is 0
+MSI (s) (A8:E8) [08:24:21:843]: Machine policy value 'AllowLockdownBrowse' is 0
+MSI (s) (A8:E8) [08:24:21:843]: Adding new sources is allowed.
+MSI (s) (A8:E8) [08:24:21:843]: Set LastUsedSource to: D:\.
+MSI (s) (A8:E8) [08:24:21:843]: Set LastUsedType to: n.
+MSI (s) (A8:E8) [08:24:21:843]: Set LastUsedIndex to: 1.
+MSI (s) (A8:E8) [08:24:21:843]: Executing op: End(Checksum=0,ProgressTotalHDWord=0,ProgressTotalLDWord=5291451)
+MSI (s) (A8:E8) [08:24:21:984]: User policy value 'DisableRollback' is 0
+MSI (s) (A8:E8) [08:24:21:984]: Machine policy value 'DisableRollback' is 0
+MSI (s) (A8:E8) [08:24:22:078]: No System Restore sequence number for this installation.
+MSI (s) (A8:E8) [08:24:22:078]: Unlocking Server
+MSI (s) (A8:E8) [08:24:22:125]: PROPERTY CHANGE: Deleting UpdateStarted property. Its current value is '1'.
+MSI (s) (A8:E8) [08:24:22:125]: Doing action: RemoveExistingProducts
+Action ended 8:24:22: InstallFinalize. Return value 1.
+Action start 8:24:22: RemoveExistingProducts.
+Action ended 8:24:22: RemoveExistingProducts. Return value 1.
+Action ended 8:24:22: INSTALL. Return value 1.
+Property(S): ProductCode = {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+Property(S): Manufacturer = Microsoft Corporation
+Property(S): ProductVersion = 6.00.3883.8
+Property(S): ProductLanguage = 1033
+Property(S): UpgradeCode = {A2E4A883-A3AA-4FA7-86D2-44F500F818B0}
+Property(S): ARPPRODUCTICON = ARPIco
+Property(S): PIDTemplate = 53934<````=````=````=````=`````>@@@@@
+Property(S): PROMPTROLLBACKCOST = P
+Property(S): DiskPrompt = [1]
+Property(S): INSTALLLEVEL = 100
+Property(S): ALLUSERS = 1
+Property(S): InstallMode = Typical
+Property(S): ErrorIcon = ErrorIco
+Property(S): SuccessIcon = SuccessIco
+Property(S): WarningIcon = WarningIco
+Property(S): LicenseIcon = LicenseIco
+Property(S): SetupIcon = SetupIco
+Property(S): CompleteIcon = CompleteIco
+Property(S): CustomIcon = CustomIco
+Property(S): RepairIcon = RepairIco
+Property(S): RemoveIcon = RemoveIco
+Property(S): ModifyIcon = ModifyIco
+Property(S): NewIcon = NewIco
+Property(S): UpIcon = UpIco
+Property(S): DialogBanner = BannerBmp
+Property(S): WelcomeBmp = WelcomeBmp
+Property(S): ApplicationUsers = AllUsers
+Property(S): Details = 0
+Property(S): AgreeToLicense = No
+Property(S): _IsMaintenance = Reinstall
+Property(S): _IsMaintenance2 = Modify
+Property(S): ReinstallModeText = omus
+Property(S): Display_IsBitmapDlg = 1
+Property(S): Interrupted = 0
+Property(S): ProductID = none
+Property(S): ISENABLEDWUSFINISHDIALOG = 1
+Property(S): SQLServerText1 = 0
+Property(S): SQLServerVersionText1 = 0
+Property(S): SQLServerVersionText2 = 0
+Property(S): SQLServerVersionText3 = 0
+Property(S): CA_ERRORCOUNT = 0
+Property(S): CA_WARNINGCOUNT = 0
+Property(S): CA_SUCCESSCOUNT = 0
+Property(S): MINIMUMOS = true
+Property(S): UI_SHOWCOPYRIGHT = yes
+Property(S): ShowUserRegistrationDlg = 1
+Property(S): ErrorDialog = ErrorDlg
+Property(S): DefaultUIFont = Tahoma8
+Property(S): VersionNT = 501
+Property(S): ARPHELPLINK = http://msdn.microsoft.com/data
+Property(S): SecureCustomProperties = NEWFOUND999893F976BBB4A4DAD8F62CFA4D7C55;UPGRADE999893F976BBB4A4DAD8F62CFA4D7C55
+Property(S): MSXML = C:\Program Files\MSXML 6.0\
+Property(S): SourceDir = D:\
+Property(S): TARGETDIR = D:\
+Property(S): DesktopFolder = C:\Documents and Settings\All Users.WINNT\Desktop\
+Property(S): ProgramFilesFolder = C:\Program Files\
+Property(S): ButtonTextStyle = {\ButtonTextStyle}
+Property(S): DlgTextStyle = {\DlgTextStyle}
+Property(S): DlgTextStyleB = {\DlgTextStyleB}
+Property(S): DlgTitleStyle = {\DlgTitleStyle}
+Property(S): DlgTitleStyleB = {\DlgTitleStyleB}
+Property(S): FixedStyle = {\FixedStyle}
+Property(S): COMPANYNAME = ExWrapper
+Property(S): USERNAME = Administrator
+Property(S): DialogTitleSetup = Setup
+Property(S): DialogTitlePatch = Patch
+Property(S): DialogTitleUpgrade = Upgrade
+Property(S): Text_ArrowLeft = < 
+Property(S): Text_ArrowRight =  >
+Property(S): ButtonText_Next = Next
+Property(S): ButtonText_Next_Hot = &Next
+Property(S): ButtonText_Cancel = Cancel
+Property(S): ButtonText_Cancel_Hot = &Cancel
+Property(S): ButtonText_Back = Back
+Property(S): ButtonText_Back_Hot = &Back
+Property(S): ButtonText_Finish = Finish
+Property(S): ButtonText_Finish_Hot = &Finish
+Property(S): ButtonText_Update = Update >
+Property(S): ButtonText_Update_Hot = &Update >
+Property(S): ButtonText_Ok = OK
+Property(S): ButtonText_Ok_Hot = &OK
+Property(S): ButtonText_Yes = Yes
+Property(S): ButtonText_Yes_Hot = &Yes
+Property(S): ButtonText_No = No
+Property(S): ButtonText_No_Hot = &No
+Property(S): ButtonText_Abort = Abort
+Property(S): ButtonText_Abort_Hot = &Abort
+Property(S): ButtonText_Ignore = Ignore
+Property(S): ButtonText_Ignore_Hot = &Ignore
+Property(S): ButtonText_Retry = Retry
+Property(S): ButtonText_Retry_Hot = &Retry
+Property(S): ButtonText_Change = Change...
+Property(S): ButtonText_Change_Hot = &Change...
+Property(S): ButtonText_Help = Help
+Property(S): ButtonText_Help_Hot = &Help
+Property(S): ButtonText_Install = Install
+Property(S): ButtonText_Install_Hot = &Install
+Property(S): ButtonText_Exit = Exit
+Property(S): ButtonText_Exit_Hot = &Exit
+Property(S): ButtonText_Remove = Remove
+Property(S): ButtonText_Remove_Hot = &Remove
+Property(S): ButtonText_Space = Space
+Property(S): ButtonText_Space_Hot = &Space
+Property(S): ButtonText_Browse = Browse...
+Property(S): ButtonText_Browse_Hot = Bro&wse...
+Property(S): ButtonText_DiskCost = Disk Cost...
+Property(S): ButtonText_DiskCost_Hot = &Disk Cost...
+Property(S): LabelText_Status = Status
+Property(S): LabelText_SerialNumber = &Serial Number:
+Property(S): LabelText_UserName = &User Name
+Property(S): LabelText_PersonName = Name
+Property(S): LabelText_PersonOrganization = Company
+Property(S): LabelText_InstallTo = Install to
+Property(S): LabelText_Modify = &Modify
+Property(S): LabelText_Repair = Re&pair
+Property(S): LabelText_Remove = &Remove
+Property(S): LabelText_Complete = &Complete
+Property(S): LabelText_Custom = Cu&stom
+Property(S): LabelText_NetworkLocation = &Network location:
+Property(S): LabelText_LookIn = &Look in
+Property(S): LabelText_FolderName = &Folder name
+Property(S): LabelText_FeatureDescription = Feature description
+Property(S): LabelText_CopyFilesFrom = Copy Files from
+Property(S): LabelText_InstallFor = Install this application for
+Property(S): HeadText_AdminWelcome = Welcome to the Install Wizard for 
+Property(S): HeadText_InstallWelcome = Welcome to the Install Wizard for 
+Property(S): HeadText_WelcomePatch = Welcome to the Patch for 
+Property(S): HeadText_SetupWelcome = Welcome to the 
+Property(S): HeadText_SetupWelcome2 =  Setup
+Property(S): HeadText_ResumeInstall = Resuming the Install Wizard for 
+Property(S): HeadText_SetupInterrupted =  Setup Interrupted
+Property(S): HeadText_LicenseAgreement = License Agreement
+Property(S): HeadText_FeatureSelection = Feature Selection
+Property(S): HeadText_NetworkLocation = Network Location
+Property(S): HeadText_ProgramMaintenance = Program Maintenance
+Property(S): HeadText_DiskSpaceRequirements = Disk Space Requirements
+Property(S): HeadText_FilesInUse = Files in Use
+Property(S): HeadText_DatabaseFolder = Database Folder
+Property(S): HeadText_RegistrationInformation = Registration Information
+Property(S): HeadText_CompletingSetup = Completing the 
+Property(S): HeadText_CompletingSetup2 =  Setup
+Property(S): HeadText_InstallingProduct = Installing 
+Property(S): HeadText_UninstallProduct = Uninstalling 
+Property(S): HeadText_ChangeDestinationFolder = Change Current Destination Folder
+Property(S): HeadText_ReadyInstall = Ready to Install the Program
+Property(S): HeadText_ReadyRepair = Ready to Repair the Program
+Property(S): HeadText_ReadyModify = Ready to Modify the Program
+Property(S): HeadText_RemoveProgram = Remove the Program
+Property(S): HeadText_OutOfDiskSpace = Out of Disk Space
+Property(S): DescText_FilesInUse = Some files that need to be updated are currently in use.
+Property(S): DescText_RegistrationInformation = The following information will personalize your installation.
+Property(S): DescText_ServerImage = Setup will create a server image of 
+Property(S): DescText_ServerImage2 =  at a specified network location. To continue, click Next.
+Property(S): DescText_InstallModifyRemove = Setup helps you install, modify or remove 
+Property(S): DescText_InstallModifyRemove2 = . To continue, click Next.
+Property(S): DescText_PatchInstall = The Install Wizard will install the Patch for 
+Property(S): DescText_PatchInstall2 =  on your computer. To continue, click Update.
+Property(S): DescText_WizardComplete = The Install Wizard will complete the installation of 
+Property(S): DescText_WizardComplete2 =  on your computer. To continue, click Next.
+Property(S): DescText_CompleteSuspended = The Install Wizard will complete the suspended installation of 
+Property(S): DescText_CompleteSuspended2 =  on your computer. To continue, click Next.
+Property(S): DescText_SuccessfulInstallation = Setup has installed 
+Property(S): DescText_SuccessfulInstallation2 =  successfully. Click Finish to exit.
+Property(S): DescText_SuccessfulRemove = Setup has removed 
+Property(S): DescText_SuccessfulRemove2 =  successfully. Click Finish to exit.
+Property(S): DescText_SuccessfulRepair = Setup has repaired 
+Property(S): DescText_SuccessfulRepair2 =  successfully. Click Finish to exit.
+Property(S): DescText_SuccessfulModify = Setup has modified 
+Property(S): DescText_SuccessfulModify2 =  successfully. Click Finish to exit.
+Property(S): DescText_SetupInterrupted = Setup was interrupted before 
+Property(S): DescText_SetupInterrupted2 =  could be completely installed.
+Property(S): DescText_PreparingSetup =  Setup is preparing the Install Wizard which will guide you through the program setup process. Please wait.
+Property(S): DescText_FeatureSelection = Select the program features you want installed.
+Property(S): DescText_ProgramFeaturesInstall = The program features you selected are being installed.
+Property(S): DescText_ProgramFeaturesUninstall = The program features you selected are being uninstalled.
+Property(S): DescText_ReadLicense = Please read the following license agreement carefully.
+Property(S): DescText_SpecifyNetworkLocation = Specify a network location for the server image of the product.
+Property(S): DescText_BrowseDestination = Browse to the destination folder.
+Property(S): DescText_ModifyRepairRemove = Repair or remove the program.
+Property(S): DescText_ReadyInstallation = Setup is ready to begin installation.
+Property(S): DescText_ChosenRemove = You have chosen to remove the program from your system.
+Property(S): DescText_DiskSpaceRequirements = The disk space required for the installation of the selected features.
+Property(S): DescText_DiskExceedsAvailable = Disk space required for the installation exceeds available disk space.
+Property(S): Text_ReRunSetup = Your system has not been modified. To complete installation at another time, please run setup again.
+Property(S): Text_FinishExit = Click Finish to exit Setup.
+Property(S): Text_RestoreState = You can either keep any existing installed elements on your system to continue this installation at a later time or you can restore your system to its original state prior to the installation.
+Property(S): Text_RestoreClick = Click Restore or Continue Later to exit Setup.
+Property(S): Text_InstallWait = Please wait while the Install Wizard installs 
+Property(S): Text_InstallWait2 = . This may take several minutes.
+Property(S): Text_UninstallWaitText = Please wait while the Install Wizard uninstalls 
+Property(S): Text_UninstallWaitText2 = . This may take several minutes.
+Property(S): Text_UninstallWait = Please wait while the Install Wizard uninstalls 
+Property(S): Text_UninstallWait2 = . This may take several minutes.
+Property(S): Text_ProgressDone = Progress done
+Property(S): Text_Copyright = WARNING: This program is protected by copyright law and international treaties.
+Property(S): Text_BeginInstallation = Click Install to begin the installation.
+Property(S): Text_ReviewChange = If you want to review or change any of your installation settings, click Back. Click Cancel to exit Setup.
+Property(S): Text_AlterFeatureInstall = Click an icon in the following list to change how a feature is installed.
+Property(S): Text_ConfirmExit = The installation is not yet complete. Are you sure you want to exit?
+Property(S): Text_FeatureSelectionDescription = This feature requires 4 MB on your hard drive.
+Property(S): Text_EnterNetworkLocation = Enter the network location or click Change to browse to a location. Click Install to create a server image of 
+Property(S): Text_EnterNetworkLocation2 =  at the specified network location or click Cancel to exit Setup.
+Property(S): Text_SelectDifferentDrive = The highlighted volumes do not have enough disk space available for the currently selected features. You can remove files from the highlighted volumes, choose to install less features onto local drives, or select different destination drives.
+Property(S): Text_RepairInstallationErrors = Repair installation errors in the program. This option fixes missing or corrupt files, shortcuts, and registry entries.
+Property(S): Text_RemoveFromComputer = Remove 
+Property(S): Text_RemoveFromComputer2 =  from your computer.
+Property(S): Text_UsingFilesRetry = The following applications are using files that need to be updated by this setup. Close these applications and click Retry to continue.
+Property(S): Text_ClickRemove = Click Remove to remove 
+Property(S): Text_ClickRemove2 =  from your computer. After removal, this program will no longer be available for use.
+Property(S): Text_ReviewChangeBack = If you want to review or change any settings, click Back.
+Property(S): Text_AllUsers = &Anyone who uses this computer (all users)
+Property(S): Text_OnlyMe = Only for &me ([USERNAME])
+Property(S): Text_NotAcceptTerms = I &do not accept the terms in the license agreement
+Property(S): Text_AcceptTerms = I &accept the terms in the license agreement
+Property(S): Text_RegInfoNameAndOrg = Enter your name and the name of your organization in the fields below.
+Property(S): Text_RegInfoOrg = Enter the name of your organization in the field below.
+Property(S): Upgrade_Confirmation = A lower version of this product has been detected on your system. Would you like to upgrade your existing installation?
+Property(S): AdminMessage = Setup requires user to be in the administrator group in order to continue the installation process. Setup is aborting as the current user is not in the administrator group.
+Property(S): SupportedOSMessage = Installation of this product failed because it is not supported on this operating system. For information on supported configurations, see the product documentation.
+Property(S): ShortCutText = MSXML 6.0
+Property(S): DialogTitle = MSXML 6.0 SDK Setup
+Property(S): ProductName = MSXML 6.0 SDK
+Property(S): ShortName = MSXML 6.0 SDK
+Property(S): WrongPackage = This MSXML6.0 package is not supported on the current processor type.
+Property(S): DialogPatchTitle = MSXML 6.0 SDK Patch
+Property(S): ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+Property(S): MSXMLDocMenu.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\MSXML 6.0\
+Property(S): MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Program Files\MSXML 6.0\Docs\
+Property(S): MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Program Files\MSXML 6.0\lib\
+Property(S): MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Program Files\MSXML 6.0\inc\
+Property(S): MsiLogFileLocation = C:\msx6.log
+Property(S): PackageCode = {C85CF064-9A6D-4E54-9994-B4E1BFA1102C}
+Property(S): ProductState = -1
+Property(S): PackagecodeChanging = 1
+Property(S): CURRENTDIRECTORY = C:\Documents and Settings\Administrator
+Property(S): CLIENTUILEVEL = 3
+Property(S): CLIENTPROCESSID = 668
+Property(S): VersionDatabase = 300
+Property(S): VersionMsi = 4.05
+Property(S): WindowsBuild = 2600
+Property(S): ServicePackLevel = 3
+Property(S): ServicePackLevelMinor = 0
+Property(S): MsiNTProductType = 1
+Property(S): WindowsFolder = C:\WINNT\
+Property(S): WindowsVolume = C:\
+Property(S): SystemFolder = C:\WINNT\system32\
+Property(S): System16Folder = C:\WINNT\system\
+Property(S): TempFolder = C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\
+Property(S): CommonFilesFolder = C:\Program Files\Common Files\
+Property(S): AppDataFolder = C:\Documents and Settings\Administrator\Application Data\
+Property(S): FavoritesFolder = C:\Documents and Settings\Administrator\Favorites\
+Property(S): NetHoodFolder = C:\Documents and Settings\Administrator\NetHood\
+Property(S): PersonalFolder = C:\Documents and Settings\Administrator\My Documents\
+Property(S): PrintHoodFolder = C:\Documents and Settings\Administrator\PrintHood\
+Property(S): RecentFolder = C:\Documents and Settings\Administrator\Recent\
+Property(S): SendToFolder = C:\Documents and Settings\Administrator\SendTo\
+Property(S): TemplateFolder = C:\Documents and Settings\All Users.WINNT\Templates\
+Property(S): CommonAppDataFolder = C:\Documents and Settings\All Users.WINNT\Application Data\
+Property(S): LocalAppDataFolder = C:\Documents and Settings\Administrator\Local Settings\Application Data\
+Property(S): MyPicturesFolder = C:\Documents and Settings\Administrator\My Documents\My Pictures\
+Property(S): AdminToolsFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Administrative Tools\
+Property(S): StartupFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Startup\
+Property(S): ProgramMenuFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+Property(S): StartMenuFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\
+Property(S): FontsFolder = C:\WINNT\Fonts\
+Property(S): GPTSupport = 1
+Property(S): OLEAdvtSupport = 1
+Property(S): ShellAdvtSupport = 1
+Property(S): Intel = 6
+Property(S): PhysicalMemory = 2048
+Property(S): VirtualMemory = 3373
+Property(S): AdminUser = 1
+Property(S): LogonUser = Administrator
+Property(S): UserSID = S-1-5-21-343818398-1935655697-1606980848-500
+Property(S): UserLanguageID = 1033
+Property(S): ComputerName = W2KCLEAN
+Property(S): SystemLanguageID = 1033
+Property(S): ScreenX = 800
+Property(S): ScreenY = 600
+Property(S): CaptionHeight = 19
+Property(S): BorderTop = 1
+Property(S): BorderSide = 1
+Property(S): TextHeight = 16
+Property(S): TextInternalLeading = 3
+Property(S): ColorBits = 16
+Property(S): TTCSupport = 1
+Property(S): Time = 8:24:22
+Property(S): Date = 12/3/2026
+Property(S): RedirectedDllSupport = 1
+Property(S): Privileged = 1
+Property(S): DATABASE = C:\WINNT\Installer\20e9c.msi
+Property(S): OriginalDatabase = D:\MSXML6SD.MSI
+Property(S): UILevel = 2
+Property(S): ACTION = INSTALL
+Property(S): ROOTDRIVE = D:\
+Property(S): CostingComplete = 1
+Property(S): OutOfDiskSpace = 0
+Property(S): OutOfNoRbDiskSpace = 0
+Property(S): PrimaryVolumeSpaceAvailable = 0
+Property(S): PrimaryVolumeSpaceRequired = 0
+Property(S): PrimaryVolumeSpaceRemaining = 0
+Property(S): SOURCEDIR = D:\
+Property(S): SourcedirProduct = {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+Property(S): ProductToBeRegistered = 1
+MSI (s) (A8:E8) [08:24:22:765]: Note: 1: 1707 
+MSI (s) (A8:E8) [08:24:22:765]: <ô¥ô¥gß?Lô¥<ô¥xö¥$ô¥hß?ð þ?(ô¥¸gß?èo´®Pö¥WCå?èo¨®{Cå?èoLô¥
+MSI (s) (A8:E8) [08:24:22:781]: F67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+MSI (s) (A8:E8) [08:24:22:796]: Cleaning up uninstalled install packages, if any exist
+MSI (s) (A8:E8) [08:24:22:796]: MainEngineThread is returning 0
+MSI (s) (A8:3C) [08:24:22:796]: No System Restore sequence number for this installation.
+=== Logging stopped: 12/3/2026  8:24:22 ===
+MSI (s) (A8:3C) [08:24:22:828]: User policy value 'DisableRollback' is 0
+MSI (s) (A8:3C) [08:24:22:828]: Machine policy value 'DisableRollback' is 0
+MSI (s) (A8:3C) [08:24:22:828]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (s) (A8:3C) [08:24:22:828]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (A8:3C) [08:24:22:843]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (A8:3C) [08:24:22:843]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (s) (A8:3C) [08:24:22:843]: Restoring environment variables
+MSI (c) (9C:14) [08:24:22:875]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (c) (9C:14) [08:24:24:234]: MainEngineThread is returning 0
+=== Verbose logging stopped: 12/3/2026  8:24:24 ===
+

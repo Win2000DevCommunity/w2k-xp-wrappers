@@ -1,0 +1,211 @@
+########## ConvertFiberToThread ##########
+
+BOOL ConvertFiberToThread(void)
+
+{
+  void *pvVar1;
+  bool bVar2;
+  
+                    /* 0x2fec7  62  ConvertFiberToThread */
+  pvVar1 = FiberData;
+  if (IdealProcessorValue._2_1_ != '\0') {
+    IdealProcessorValue._2_1_ = 0;
+    bVar2 = FiberData != (void *)0x0;
+    FiberData = (void *)0x0;
+    if (bVar2) {
+      RtlFreeHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),0,pvVar1);
+    }
+    return 1;
+  }
+  FUN_7c809342(0x57);
+  return 0;
+}
+
+
+
+########## AddLocalAlternateComputerNameW ##########
+
+undefined4 AddLocalAlternateComputerNameW(wchar_t *param_1,int param_2)
+
+{
+  wchar_t *pwVar1;
+  int iVar2;
+  undefined4 extraout_EAX;
+  LPWSTR pWVar3;
+  BOOL BVar4;
+  dword dVar5;
+  wchar_t *ComputerName;
+  undefined4 uVar6;
+  LPWSTR ComputerName_00;
+  DWORD local_8;
+  
+                    /* 0x59266  7  AddLocalAlternateComputerNameW */
+  local_8 = 0;
+  pwVar1 = FUN_7c858439(param_1,0);
+  if (((param_1 != (wchar_t *)0x0) && (param_2 == 0)) && (iVar2 = FUN_7c857abf(pwVar1), iVar2 != 0))
+  {
+    ComputerName_00 =
+         (LPWSTR)FUN_7c857f02(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\DnsCache\\Parameters"
+                              ,L"AlternateComputerNames",param_1);
+    pWVar3 = (LPWSTR)RtlNtStatusToDosError(extraout_EAX);
+    if (((pWVar3 == ComputerName_00) &&
+        (BVar4 = DnsHostnameToComputerNameW(param_1,ComputerName_00,&local_8), BVar4 == 0)) &&
+       (dVar5 = FUN_7c830759(), dVar5 == 0xea)) {
+      local_8 = local_8 + 1;
+      ComputerName = (wchar_t *)
+                     RtlAllocateHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),
+                                     DAT_7c8856d4,local_8 * 2);
+      if (ComputerName != ComputerName_00) {
+        BVar4 = DnsHostnameToComputerNameW(param_1,ComputerName,&local_8);
+        if ((BVar4 == 0) || (iVar2 = FUN_7c85829d(ComputerName), iVar2 == 0)) {
+          FUN_7c830759();
+        }
+        RtlFreeHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),ComputerName_00,
+                
+
+########## EnumerateLocalComputerNamesW ##########
+
+dword EnumerateLocalComputerNamesW(int param_1,uint param_2,LPWSTR param_3,uint *param_4)
+
+{
+  uint *puVar1;
+  LPWSTR lpBuffer;
+  BOOL BVar2;
+  dword dVar3;
+  uint uVar4;
+  uint uVar5;
+  LPWSTR pWVar6;
+  LPWSTR pWVar7;
+  dword local_8;
+  
+                    /* 0x587ff  180  EnumerateLocalComputerNamesW */
+  puVar1 = param_4;
+  local_8 = 0;
+  if (((param_2 == 0) && (param_1 < 3)) && (-1 < param_1)) {
+    if (param_1 == 0) {
+      BVar2 = GetComputerNameExW(ComputerNamePhysicalDnsFullyQualified,param_3,param_4);
+      if (BVar2 == 0) {
+        local_8 = FUN_7c830759();
+      }
+    }
+    else {
+      if (param_1 == 1) {
+        if ((param_4 != (uint *)0x0) && ((param_3 != (LPWSTR)0x0 || (*param_4 == 0)))) {
+          dVar3 = FUN_7c8583e6((undefined4 *)param_3,param_4);
+          return dVar3;
+        }
+      }
+      else if (((param_1 == 2) && (param_4 != (uint *)0x0)) &&
+              ((param_3 != (LPWSTR)0x0 || (*param_4 == 0)))) {
+        param_2 = *param_4;
+        lpBuffer = (LPWSTR)RtlAllocateHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),
+                                           DAT_7c8856d4,*param_4 << 1);
+        if (lpBuffer != (LPWSTR)0x0) {
+          BVar2 = GetComputerNameExW(ComputerNamePhysicalDnsFullyQualified,lpBuffer,&param_2);
+          if ((BVar2 == 0) && (local_8 = FUN_7c830759(), local_8 != 0)) {
+            if (local_8 == 0xea) {
+              param_4 = (uint *)0x0;
+              local_8 = FUN_7c8583e6((undefined4 *)0x0,(uint *)&param_4);
+  
+
+########## SetLocalPrimaryComputerNameW ##########
+
+dword SetLocalPrimaryComputerNameW(wchar_t *param_1,dword param_2)
+
+{
+  bool bVar1;
+  undefined3 extraout_var;
+  BOOL BVar2;
+  wchar_t *pwVar3;
+  int iVar4;
+  undefined3 extraout_var_00;
+  DWORD local_14;
+  DWORD local_10;
+  wchar_t *local_c;
+  wchar_t *local_8;
+  
+                    /* 0x594f5  793  SetLocalPrimaryComputerNameW */
+  local_10 = 0;
+  local_14 = 0;
+  local_8 = FUN_7c858439(param_1,0);
+  local_c = FUN_7c858439(param_1,1);
+  if ((param_1 == (wchar_t *)0x0) || (param_2 != 0)) {
+    return 0x57;
+  }
+  bVar1 = FUN_7c858312(param_1);
+  if (CONCAT31(extraout_var,bVar1) == 0) {
+    if (local_8 != (wchar_t *)0x0) {
+      RtlFreeHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),0,local_8);
+    }
+    if (local_c == (wchar_t *)0x0) {
+      return 0x57;
+    }
+    RtlFreeHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),0,local_c);
+    return 0x57;
+  }
+  BVar2 = GetComputerNameExW(ComputerNamePhysicalNetBIOS,(LPWSTR)0x0,&local_10);
+  if (BVar2 == 0) {
+    param_2 = FUN_7c830759();
+    if (param_2 != 0xea) {
+LAB_7c859607:
+      if (param_2 != 0) goto LAB_7c8596cf;
+      goto LAB_7c859610;
+    }
+    pwVar3 = (wchar_t *)
+             RtlAllocateHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),DAT_7c8856d4,
+                             local_10 * 2);
+    if (pwVar3 != (wchar_t *)0x0) {
+      BVar2 = GetComputerNameExW(ComputerNamePhysicalNetBIOS,pwVar3,&local_10);
+      if ((BVar2 == 0) || (iVar4 = FUN_7c85829d(pwVar3), iVar4 == 0)) {
+        param_2 =
+
+########## RemoveLocalAlternateComputerNameW ##########
+
+dword RemoveLocalAlternateComputerNameW(LPCWSTR param_1,int param_2)
+
+{
+  bool bVar1;
+  int iVar2;
+  dword dVar3;
+  BOOL BVar4;
+  wchar_t *ComputerName;
+  undefined3 extraout_var;
+  DWORD local_8;
+  
+                    /* 0x593cb  697  RemoveLocalAlternateComputerNameW */
+  local_8 = 0;
+  if ((param_2 == 0) && (param_1 != (LPCWSTR)0x0)) {
+    iVar2 = FUN_7c858008(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\DnsCache\\Parameters"
+                         ,L"AlternateComputerNames",param_1);
+    dVar3 = RtlNtStatusToDosError(iVar2);
+    if (((dVar3 == 0) &&
+        (BVar4 = DnsHostnameToComputerNameW(param_1,(LPWSTR)0x0,&local_8), BVar4 == 0)) &&
+       (dVar3 = FUN_7c830759(), dVar3 == 0xea)) {
+      local_8 = local_8 + 1;
+      ComputerName = (wchar_t *)
+                     RtlAllocateHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),
+                                     DAT_7c8856d4,local_8 * 2);
+      if (ComputerName == (wchar_t *)0x0) {
+        dVar3 = 8;
+      }
+      else {
+        dVar3 = 0;
+        BVar4 = DnsHostnameToComputerNameW(param_1,ComputerName,&local_8);
+        if ((BVar4 == 0) ||
+           ((iVar2 = FUN_7c8590c5(ComputerName), iVar2 == 0 &&
+            (bVar1 = FUN_7c8583b5(ComputerName), CONCAT31(extraout_var,bVar1) == 0)))) {
+          dVar3 = FUN_7c830759();
+        }
+        RtlFreeHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),0,ComputerName);
+      }
+    }
+  }
+  else {
+    dVar3 = 0x57;
+  }
+  return dVar3;
+}
+
+
+
+KCLUSTERDONE

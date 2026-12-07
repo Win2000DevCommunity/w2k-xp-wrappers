@@ -1,0 +1,81 @@
+########## PathCleanupSpec ##########
+
+int PathCleanupSpec(LPCWSTR pszDir,LPWSTR pszSpec)
+
+{
+  WCHAR WVar1;
+  WCHAR *pWVar2;
+  int iVar3;
+  UINT UVar4;
+  int iVar5;
+  WCHAR *pWVar6;
+  WCHAR *pWVar7;
+  uint uVar8;
+  WCHAR *local_c;
+  uint local_8;
+  
+                    /* 0x70a6c  171  PathCleanupSpec */
+  iVar3 = IsLFNDriveW(pszDir);
+  uVar8 = 2 - (iVar3 != 0);
+  WVar1 = *pszSpec;
+  local_8 = 0;
+  local_c = (WCHAR *)0x0;
+  pWVar7 = pszSpec;
+  pWVar6 = pszSpec;
+  pWVar2 = local_c;
+  while (WVar1 != L'\0') {
+    UVar4 = PathGetCharTypeW(*pWVar7);
+    local_c = pWVar2;
+    if ((uVar8 & UVar4) == 0) {
+      if ((*pWVar7 == L' ') || (*pWVar7 == L'/')) {
+        *pWVar6 = L'-';
+        pWVar6 = pWVar6 + 1;
+        local_8 = local_8 | 1;
+      }
+      else {
+        local_8 = local_8 | 2;
+      }
+    }
+    else {
+      WVar1 = *pWVar7;
+      *pWVar6 = WVar1;
+      if (((uVar8 == 2) && (WVar1 == L'.')) && (local_c = pWVar6, pWVar2 != (WCHAR *)0x0)) {
+        local_8 = local_8 | 1;
+        *pWVar2 = L'-';
+      }
+      pWVar6 = pWVar6 + 1;
+    }
+    pWVar7 = pWVar7 + 1;
+    pWVar2 = local_c;
+    WVar1 = *pWVar7;
+  }
+  *pWVar6 = L'\0';
+  if (uVar8 == 2) {
+    iVar3 = 8;
+    WVar1 = *pszSpec;
+    pWVar7 = pszSpec;
+    pWVar6 = pszSpec;
+    while (WVar1 != L'\0') {
+      if (*pWVar7 == L'.') {
+        iVar3 = 4;
+      }
+      if (iVar3 < 1) {
+        local_8 = local_8 | 4;
+      }
+      else {
+        *pWVar6 = *pWVar7;
+        pWVar6 = pWVar6 + 1;
+        iVar3 = iVar3 + -1;
+      }
+      pWVar7 = pWVar7 + 1;
+      WVar1 = *pWVar7;
+    }
+    *pWVar6 = L'\0';
+    Ordinal_452(pszSpec);
+  }
+  else if (pszDir != (LPCWSTR)0x0
+
+########## PathGetShortPathW ##########
+
+
+########## PathQualify ##########

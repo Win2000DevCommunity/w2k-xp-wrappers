@@ -1,0 +1,17 @@
+== deploying to /home/claude/vm-xp/xp.img ==
+  EXADVAPI.DLL
+  EXCOMCTL.DLL
+  EXCORE.DLL
+  EXGDI.DLL
+  EXKERNEL.DLL
+  EXMSVCRT.DLL
+  EXNTDLL.DLL
+  EXOLE.DLL
+  EXSETUP.DLL
+  EXSHELL.DLL
+  EXSHLWAP.DLL
+  EXUSER.DLL
+  EXWSOCK.DLL
+  COMPTEST.EXE
+  MTPGO.BAT (runner)
+== done ==

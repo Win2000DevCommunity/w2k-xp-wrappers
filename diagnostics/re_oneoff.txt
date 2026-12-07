@@ -1,0 +1,65 @@
+###### kernel32 GetCPFileNameFromRegistry ######
+
+void GetCPFileNameFromRegistry(undefined4 param_1,short *param_2,int param_3)
+
+{
+  int iVar1;
+  undefined1 *local_2a0;
+  undefined1 local_29c [532];
+  short local_88 [64];
+  uint local_8;
+  
+                    /* 0x384f3  253  GetCPFileNameFromRegistry */
+  local_8 = DAT_7c8856cc;
+  iVar1 = NlsConvertIntegerToString(param_1,10,0,local_88,0x40);
+  if (-1 < iVar1) {
+    if (DAT_7c8857a4 == 0) {
+      RtlEnterCriticalSection(&DAT_7c885360);
+      if ((DAT_7c8857a4 == 0) &&
+         (iVar1 = FUN_7c81ba1e(&DAT_7c8857a4,
+                               L"\\Registry\\Machine\\System\\CurrentControlSet\\Control",
+                               L"\\Nls\\Codepage",0x20019), iVar1 != 0)) {
+        FUN_7c809342(0x3f1);
+        RtlLeaveCriticalSection(&DAT_7c885360);
+        FUN_7c8397d2();
+        return;
+      }
+      RtlLeaveCriticalSection(&DAT_7c885360);
+    }
+    local_2a0 = local_29c;
+    iVar1 = FUN_7c8150d7(DAT_7c8857a4,(uint)local_88,&local_2a0,(undefined4 *)0x214,(int *)0x0);
+    if ((((iVar1 == 0) && (*(short *)(local_2a0 + *(int *)(local_2a0 + 8)) != 0)) &&
+        (param_2 != (short *)0x0)) && (param_3 != 0)) {
+      FUN_7c81226e(param_2,(short *)(local_2a0 + *(int *)(local_2a0 +
+
+###### advapi32 WmiConvertTimestamp ######
+
+void WmiConvertTimestamp(uint *param_1,uint *param_2,int param_3)
+
+{
+                    /* 0x57896  641  WmiConvertTimestamp */
+  FUN_77e26411(param_1,param_2,*(int *)(param_3 + 0x10a8));
+  return;
+}
+
+
+
+###### advapi32 FreeInheritedFromArray ######
+
+DWORD FreeInheritedFromArray
+                (PINHERITED_FROMW pInheritArray,USHORT AceCnt,PFN_OBJECT_MGR_FUNCTS pfnArray)
+
+{
+  DWORD DVar1;
+  undefined2 in_stack_0000000a;
+  
+                    /* 0x5248a  226  FreeInheritedFromArray */
+  DVar1 = FUN_77de4bc1();
+  if (DVar1 == 0) {
+    DVar1 = (*DAT_77e46088)(pInheritArray,_AceCnt,0);
+  }
+  return DVar1;
+}
+
+
+ONEOFFDONE

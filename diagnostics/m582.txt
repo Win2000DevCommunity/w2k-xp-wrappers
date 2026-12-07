@@ -1,0 +1,2 @@
+811890 1028 findstr.exe: DLL_PROCESS_ATTACH
+===M582=== 

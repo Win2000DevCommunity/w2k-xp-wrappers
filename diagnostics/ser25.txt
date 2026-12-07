@@ -1,0 +1,400 @@
+[ALL] === manager bring-up === 
+svcmgr: name=[UMWdf] type=16 path=[C:\WINNT\system32\wdfmgr.exe]
+  (service created)
+  calling StartService...
+  RESULT: StartService returned OK
+  status: state=2 (4=RUNNING 1=STOPPED 2=START_PENDING)
+svcmgr: done
+[ALL] manager started; waiting ~35s for device_add ... 
+[ALL] === launching opendev (background; WdfDeviceOpenW trigger) === 
+[ALL] opendev launched; waiting 30s for open + I/O ... 
+[ALL] ---- OPENDEV.OUT ---- 
+=== opendev: trigger UMDF 1.0 host via WdfApi.WdfDeviceOpenW ===
+WdfApi.dll loaded: Open=0x007B2736 Close=0x007B2ADC Ioctl=0x007B2DB2
+interface[0] name=\\?\usb#vid_46f4&pid_0004#34617-0000:00:01.2-2.1#{f33fdc04-d1ac-4e8e-9a30-19bbd4b108ae}
+  WdfDeviceOpenW(name) -> RPC to WdfMgr -> launch uWDF.exe ...
+  WdfDeviceOpenW => hr=0x00000000  hDevice=0x00143A90
+  OPEN SUCCEEDED - host should be launching; sending an I/O...
+  WdfDeviceIoControl(0x80002000) => hr=0x00000000 outsize=0
+  WdfDeviceClose done
+=== opendev: done (check WUDFDBG.LOG for CreateProcessW, MTPHOST.LOG for host) ===
+[ALL] ---- WUDFDBG.LOG ---- 
+uexc hook installed: KiUED=0x77fa15f8 hook=0x10007520 byte0=0x000000e9
+[M t000002f8] ConvertStringSD rev=1 [aliases->SIDs] fixed='D:(A;OICI;GA;;;SY)(A;OICI;GRGW;;;S-1-5-19)(A;OICI;GRGW;;;S-1-5-20)(A;OICI;GA;;;BA)' -> OK
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegCloseKey
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegCloseKey
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegCloseKey
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegCloseKey
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegCloseKey
+[M t000002f8] > RegCreateKeyExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegSetValueExW
+[M t000002f8] > RegCloseKey
+[M t000002f8] > LocalFree
+[M t000002f8] > RegCloseKey
+[M t000002f8] > RegCloseKey
+[M t00000370] LoadLibraryW(advapi32.dll) = 0x7c2d0000
+[M t00000370] RegisterServiceCtrlHandlerExW: wrapping handler to observe device events
+[M t00000370] SetServiceStatus(state=2 win32err=0 svcerr=0 chkpt=1) caller=0x010079bf
+[M t00000370] CreateEventW(manual=0 init=0 name=(null)) = 0x00000094 caller=0x01002a18
+RegOpenKeyExW(SOFTWARE\Microsoft\Windows NT\CurrentVersion\WDF) = 0
+RegQueryValueExW(WdfHostProcessStartTimeoutMax) = 2 type=2373284
+RegQueryValueExW(WdfHostProcessExitTimeoutMax) = 2 type=2373288
+RegQueryValueExW(WdfNumDeviceStacksMax) = 2 type=2373292
+RegQueryValueExW(WdfNumDeviceInterfacesMax) = 2 type=2373296
+RegQueryValueExW(WdfHealthMonitorTimerPeriod) = 2 type=2373300
+RegQueryValueExW(WdfLogEnable) = 2 type=2373304
+RegQueryValueExW(WdfLogName) = 2 type=0
+RegQueryValueExW(WdfLogkd) = 2 type=2373308
+RegQueryValueExW(WdfLogLevel) = 2 type=2373312
+[M t00000370] > RegCloseKey
+[M t00000370] > RpcServerUseProtseqEpW
+[M t00000370] > RpcServerRegisterIfEx
+[M t00000370] > RpcServerListen
+[M t00000370] CreateEventW(manual=0 init=0 name=(null)) = 0x000000a4 caller=0x01002a18
+[M t00000370] CreateEventW(manual=0 init=0 name=(null)) = 0x000000a8 caller=0x01002a18
+[M t00000370] CreateEventW(manual=0 init=0 name=(null)) = 0x000000ac caller=0x01002a18
+[M t00000370] CreateEventW(manual=1 init=1 name=(null)) = 0x000000b0 caller=0x01006f3a
+[M t00000370] LoadLibraryW(user32.dll) = 0x77e10000
+[M t00000370] RegisterDeviceNotificationW devtype=5 flags=0x00000001 classGUID[0..3]=0x6ac27878 0x4155a6fa 0x8ff985ba 0x334f1d49
+[M t00000370] RegisterDeviceNotificationW -> 0x00078ed0
+[M t00000370] > CreateTimerQueue
+[M t00000370] CreateThread(start=0x0100566b param=0x00243630) = h 0x000000bc tid=0x00000118 caller=0x0100706a
+[M t00000370]   [SetServiceStatus: masked XP ctrl bits 0x00000085 -> 0x7F-only]
+[M t00000370] SetServiceStatus(state=4 win32err=0 svcerr=0 chkpt=0) caller=0x010079bf
+[M t000002f8] SvcHandler DEVICEEVENT evtype=0x00008000 dbt_devtype=5
+RegOpenKeyExW(WDFU) = 0
+RegQueryValueExW(DriverList) = 0 type=7
+RegQueryValueExW(DriverList) = 0 type=7
+RegQueryValueExW(StartMode) = 2 type=2373912
+RegQueryValueExW(UnloadMode) = 2 type=2373916
+RegQueryValueExW(DriverCredential) = 2 type=2373920
+RegQueryValueExW(Exclusive) = 2 type=457572
+RegQueryValueExW(Isolated) = 0 type=4
+RegQueryValueExW(DeviceInterfaces) = 0 type=7
+RegQueryValueExW(DeviceInterfaces) = 0 type=7
+RegQueryValueExW(WdfHostProcessGUID) = 0 type=1
+RegQueryValueExW(WdfHostProcessGUID) = 0 type=1
+[M t000002f8] > UuidFromStringW
+RegQueryValueExW(ImagePath) = 0 type=2
+RegQueryValueExW(ImagePath) = 0 type=2
+[M t000002f8] > ExpandEnvironmentStringsW
+[M t000002f8] > ExpandEnvironmentStringsW
+[M t000002f8] > GetSystemDirectoryW
+[M t000002f8] SearchPathW file=WpdMtpDr.dll -> len=31
+[M t000002f8] SearchPathW file=WpdMtpDr.dll -> len=30 [C:\WINNT\system32\WpdMtpDr.dll]
+[M t000002f8] > RegCloseKey
+[M t000002f8] > RegCloseKey
+[M t000002f8] > UuidFromStringW
+[M t000002f8] > UuidFromStringW
+[M t000002f8] > CloseHandle
+[M t000002f8]   [SetServiceStatus: masked XP ctrl bits 0x00000085 -> 0x7F-only]
+[M t000002f8] SetServiceStatus(state=4 win32err=0 svcerr=0 chkpt=0) caller=0x010079bf
+uexc hook installed: KiUED=0x77fa15f8 hook=0x10007520 byte0=0x000000e9
+[C t000002c0] ConvertStringSD rev=1 [aliases->SIDs] fixed='D:(A;OICI;GA;;;SY)(A;OICI;GRGW;;;S-1-5-19)(A;OICI;GRGW;;;S-1-5-20)(A;OICI;GA;;;BA)' -> OK
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegCloseKey
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegCloseKey
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegCloseKey
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegCloseKey
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegCloseKey
+[C t000002c0] > RegCreateKeyExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegSetValueExW
+[C t000002c0] > RegCloseKey
+[C t000002c0] > RegCloseKey
+[C t000002c0] > RegCloseKey
+[C t000002c0] CreateWellKnownSid ENTER type=23 cb=272
+[C t000002c0] CreateWellKnownSid(type=23) -> built S-1-5-19
+[C t000002c0] LookupAccountSidW -> S-1-5-19 (service account)
+[C t000002c0] > RpcStringBindingComposeW
+[C t000002c0] > RpcBindingFromStringBindingW
+[C t000002c0] RpcBindingSetAuthInfoExW princ=NT AUTHORITY\LOCAL SERVICE level=6 svc=0xffffffff -> NTLM/NULL-princ r=0
+[C t000002c0] > RpcStringFreeW
+[M t00000370] > RpcBindingToStringBindingW
+[M t00000370] > RpcStringBindingParseW
+[M t00000370] > RpcStringFreeW
+[M t00000370] > RpcStringFreeW
+[M t00000370] SrvCall2 iface=0x8471105f proc=0 ENTER
+[M t00000370] NDR: downgraded FC_RANGE(base=0x00000008) -> base type at format offset 1030
+[M t00000370] InqCallAttr #1 caller=0x01006836 ver=1 flags=0x00000004 struct[0x00000001 0x00000004 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 ] princ='Administrator' -> ERROR_MORE_DATA(0xEA) [sizing, bytelen=0x0000001c]
+[M t00000370] InqCallAttr #2 caller=0x010068aa ver=1 flags=0x00000004 struct[0x00000001 0x00000004 0x00000000 0x00000000 0x0000001c 0x00243c60 0x00000000 0x00000000 0x00000000 ] -> wrote client princ='Administrator' RPC_S_OK
+[M t00000370] > RpcImpersonateClient
+[M t00000370] > GetCurrentThread
+[M t00000370] > OpenThreadToken
+[M t00000370] > GetTokenInformation
+[M t00000370] > CloseHandle
+[M t00000370] > RpcRevertToSelf
+RegOpenKeyExW(SOFTWARE\Microsoft\Windows NT\CurrentVersion\WDF\Services) = 0
+RegOpenKeyExW({63432f85-815a-4a44-be78-cbdf484acd93}) = 0
+RegQueryValueExW(WdfHostProcessStartTimeout) = 0 type=4
+RegQueryValueExW(WdfHostProcessExitTimeout) = 0 type=4
+RegQueryValueExW(WdfHostProcessImagePath) = 0 type=2
+RegQueryValueExW(WdfHostProcessImagePath) = 0 type=2
+[M t00000370] > ExpandEnvironmentStringsW
+[M t00000370] > ExpandEnvironmentStringsW
+[M t00000370] > GetSystemDirectoryW
+[M t00000370] SearchPathW file=C:\WINNT\system32\uWDF.exe -> len=27
+[M t00000370] SearchPathW file=C:\WINNT\system32\uWDF.exe -> len=26 [C:\WINNT\system32\uWDF.exe]
+[M t00000370] > RegCloseKey
+[M t00000370] > RegCloseKey
+[M t00000370] > UuidCreate
+[M t00000370] > UuidToStringW
+[M t00000370] > UuidCreate
+[M t00000370] > UuidToStringW
+[M t00000370] CreateProcessW app=(null) cmd="C:\WINNT\system32\uWDF.exe" -iDeviceEndpoint:57537827-32fd-4ec7-ba6c-296ba6be41ef -iFrameworkEndpoint:881de88d-18f5-41be-bc10-acd42c3c805b -regPath:HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\WDF\Services\{63432f85-815a-4a44-be78-cbdf484acd93} -clientName:"Administrator" flags=0x00000010
+[M tuexc hook installed: KiUED=0x0000037077fa15f8]  hook=0x  CreateProcessW -> OK pid=10007520664 byte0=0x
+000000e9[M t
+00000370[H t] > 00000354RpcStringBindingComposeW] 
+proc0 Open FC_RANGE filter installed
+[M t[H t0000037000000354] ] > > RpcBindingFromStringBindingWCreateMutexW
+
+[M t[H t0000037000000354] ] ConvertStringSD rev=RpcBindingSetAuthInfoExW princ=1WORKGROUP\W2KWIFI$ [aliases->SIDs] fixed=' level=D:(A;OICI;GA;;;SY)(A;OICI;GRGW;;;S-1-5-19)(A;OICI;GRGW;;;S-1-5-20)(A;OICI;GA;;;BA)6' svc=0x -> OK
+ffffffff[H t -> UNAUTH (manager->host)
+00000354] [M t00000370> ] RegCreateKeyExW> 
+RpcStringFreeW[H t00000354
+] *** EXCEPTION code=0x> 000006baRegCreateKeyExW eip=0x
+7c4ea4e1 esp-ret:[H t00000354 01001408]  > RegSetValueExW0052f528
+ [H t000006ba 0000035400000001] >  00000000RegSetValueExW
+ [H t7c4ea4e100000354 ebp-chain:]  > 77d40474RegSetValueExW 
+01002765[H t 00000354010032f8]  > 01003c39RegCreateKeyExW
+ [H t01004e35 0000035401006658]  > 01006902RegSetValueExW
+ [H t77d36ce800000354
+] *** EXCEPTION code=0x> 000006baRegSetValueExW eip=0x
+7c4ea4e1[H t esp-ret:00000354 ] 77d36e48 > 00000001RegCloseKey 
+000006ba[H t 00000354] 00000001>  RegCreateKeyExW00000000
+ 7c4ea4e1[H t ebp-chain:00000354]  > 77d40474RegSetValueExW 
+01002765 [H t00000354010032f8]  > 01003c39RegSetValueExW 
+01004e35 [H t0100665800000354 ] 01006902>  RegCloseKey77d36ce8
+
+[H t[M t0000037000000354] ] > > SleepRegCreateKeyExW
+
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegCloseKey
+[H t00000354] > RegCreateKeyExW
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegCloseKey
+[H t00000354] > RegCreateKeyExW
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegCloseKey
+[H t00000354] > RegCreateKeyExW
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegSetValueExW
+[H t00000354] > RegCloseKey
+[H t00000354] > LocalFree
+[H t00000354] > RegCloseKey
+[H t00000354] > RegCloseKey
+[H t00000354] CreateEventW(manual=0 init=0 name=(null)) = 0x*** EXCEPTION code=0x0000008c000006ba caller=0x eip=0x010098fc7c4ea4e1
+ esp-ret:[H t 0000035401001408]  0052f528>  SetConsoleCtrlHandler000006ba
+ [H t0000000100000354 ] 00000000CreateEventW(manual= 07c4ea4e1 init= ebp-chain:0  name=77d40474(null) ) = 0x0100276500000088  caller=0x010032f80100ac22 
+01003c39[H t 0000035401004e35]  CreateThread(start=0x010066580100ab3e  param=0x0100690200243d50 ) = h 0x77d36ce800000090
+ tid=0x00000380*** EXCEPTION code=0x caller=0x000006ba0100ac62 eip=0x
+7c4ea4e1[H t esp-ret:00000354 ] 77d36e48WaitForSingleObject(h=0x00000088  ms=0x0000000100002710 ) = 000006ba0  caller=0x000000010100aca6 
+00000000[H t 7c4ea4e100000354]  ebp-chain:>  RpcServerUseProtseqEpW77d40474
+ [H t0100276500000354 ] 010032f8>  RpcServerRegisterIfEx
+01003c39[H t 0000035401004e35]  01006658>  RpcServerListen01006902
+ [H t0000035477d36ce8] 
+[M t> RpcServerUseProtseqEpW00000370] 
+> [H t00000380Sleep
+] SetEvent(0x00000088) caller=0x0100aaac
+[H t00000354] > RpcServerRegisterIfEx
+[H t00000354] CreateEventW(manual=0 init=0 name=(null)) = 0x000000b0 caller=0x0100747f
+[H t00000374] > RpcBindingToStringBindingW
+[H t00000374] > RpcStringBindingParseW
+[H t00000374] > RpcStringFreeW
+[H t00000374] > RpcStringFreeW
+[H t00000374] CreateWellKnownSid ENTER type=23 cb=272
+[H t00000374] CreateWellKnownSid(type=23) -> built S-1-5-19
+[H t00000374] LookupAccountSidW -> S-1-5-19 (service account)
+[H t00000374] InqCallAttr #1 caller=0x01009277 ver=1 flags=0x00000004 struct[0x00000001 0x00000004 0x00000000 0x00000000 0x00000036 0x00244068 0x00000000 0x00000000 0x00000000 ][H t00000374] LoadLibraryW(advapi32.dll) = 0x7c2d0000
+ [InqAuthClient r=0 princ='NT AUTHORITY\SYSTEM' report='NT AUTHORITY\LOCAL SERVICE'] -> wrote client princ='NT AUTHORITY\LOCAL SERVICE' RPC_S_OK
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=0 ENTER
+[H t00000374] NDR: downgraded FC_RANGE(base=0x00000008) -> base type at format offset 62
+[H t00000374] PROC0 Open args: 0x000787f8 0x00078c10 0x00530048 0x00000000 0x00000000 0x00000000 0x000789c4 count=0
+[H t00000374] PROC0 Open count=0 out-of-range -> reject, guard preserved
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=0 RETURN
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=0 ENTER
+[H t000002ec] PROC0 Open args: 0x000787f8 0x00078c10 0x00530048 0x00000000 0x0007983c 0x00000001 0x00079848 count=1
+[H t000002ec] LoadLibraryW(C:\WINNT\system32\WpdMtpDr.dll) = 0x00630000
+[H t000002ec] WdfDriverCreate IN drvobj=0x004ef884 cfg=0x004ef83c &out=0x004ef864
+[H t000002ec] > CreateMutexW
+[H t000002ec] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002ec] > ReleaseMutex
+[H t000002ec] WdfDriverCreate OUT hr=0x00000000 handle=0x00000001
+[H t000002ec] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002ec] > ReleaseMutex
+[H t000002ec] WDF-> WdfDeviceInitSetFileEventCallbacks
+[H t000002ec] WDF-> WdfFdoInitSetEventCallbacks
+[H t000002ec] WdfDeviceCreate IN pInit=0x004ef7a8 init=0x004ef7cc &out=0x004ef78c
+[H t000002ec] > CreateMutexW
+[H t000002ec] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002ec] > ReleaseMutex
+[H t000002ec] WdfDeviceCreate OUT hr=0x00000000 handle=0x00000002
+[H t000002ec] WDF-> WdfDeviceRegisterIoCallbacks
+[H t000002ec] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002ec] > ReleaseMutex
+[H t000002ec] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002ec] > ReleaseMutex
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=0 RETURN
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=2 ENTER
+[H t00000374] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t00000374] > ReleaseMutex
+[H t00000374] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t00000374] > ReleaseMutex
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=2 RETURN
+[M t00000370] > RpcAsyncInitializeHandle
+[M t00000370] > NdrAsyncClientCall
+[H t[M t0000037400000370] > ] WaitForSingleObject(h=0xNdrAsyncServerCall000000b0
+ ms=0xffffffff) = 0 caller=0x01007132
+[M t00000370] ResetEvent(0x000000b0) caller=0x0100713b
+[M t00000370] > CreateTimerQueueTimer
+[M t00000370] SrvCall2 iface=0x8471105f proc=0 RETURN
+[C t000002c0] CreateWellKnownSid ENTER type=23 cb=272
+[C t000002c0] CreateWellKnownSid(type=23) -> built S-1-5-19
+[C t000002c0] LookupAccountSidW -> S-1-5-19 (service account)
+[C t000002c0] > RpcStringBindingComposeW
+[C t000002c0] > RpcBindingFromStringBindingW
+[C t000002c0] RpcBindingSetAuthInfoExW princ=NT AUTHORITY\LOCAL SERVICE level=6 svc=0xffffffff -> NTLM/NULL-princ r=0
+[C t000002c0] > RpcStringFreeW
+[C t000002c0] NDR: downgraded FC_RANGE(base=0x00000008) -> base type at format offset 62
+[H t000002b0] > RpcBindingToStringBindingW
+[H t000002b0] > RpcStringBindingParseW
+[H t000002b0] > RpcStringFreeW
+[H t000002b0] > RpcStringFreeW
+[H t000002b0] InqCallAttr #2 caller=0x01006bb7 ver=1 flags=0x00000004 struct[0x00000001 0x00000004 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 ] [InqAuthClient r=0 princ='W2KWIFI\Administrator' report='Administrator'] princ='Administrator' -> ERROR_MORE_DATA(0xEA) [sizing, bytelen=0x0000001c]
+[H t000002b0] InqCallAttr #3 caller=0x01006cb2 ver=1 flags=0x00000004 struct[0x00000001 0x00000004 0x00000000 0x00000000 0x0000001c 0x00244708 0x00000000 0x00000000 0x00000000 ] [InqAuthClient r=0 princ='W2KWIFI\Administrator' report='Administrator'] -> wrote client princ='Administrator' RPC_S_OK
+[H t000002b0] SrvCall2 iface=0x649778ea proc=0 ENTER
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WDF-> WdfDeviceGetDeviceName
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] SrvCall2 iface=0x649778ea proc=0 RETURN
+[C t000002c0] > RpcBindingFree
+[C t000002c0] > RpcBindingFree
+[C t000002c0] > RpcAsyncInitializeHandle
+[C t000002c0] > NdrAsyncClientCall
+[H t000002b0] > NdrAsyncServerCall
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t000002b0] > ReleaseMutex
+[H t000002b0] > RpcAsyncCompleteCall
+[C t000002c0] > RpcAsyncCompleteCall
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[H t0000037c] SrvCall2 iface=0x649778ea proc=1 ENTER
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] > RpcAsyncCompleteCall
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] WaitForSingleObject(h=0x00000064 ms=0xffffffff) = 0 caller=0x010026fb
+[H t0000037c] > ReleaseMutex
+[H t0000037c] SrvCall2 iface=0x649778ea proc=1 RETURN
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t000002ec] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 ENTER
+[H t00000374] SrvCall2 iface=0x0c3b7b88 proc=6 RETURN
+[ALL] ---- MTPHOST.LOG ---- 
+[ALL] === END === 

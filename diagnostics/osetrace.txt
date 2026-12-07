@@ -1,0 +1,6 @@
+131796 668 SETUP.EXE: DLL_PROCESS_ATTACH
+131890 668 SETUP.EXE: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+131968 668 SETUP.EXE: attach: spoofed build number 0x00000a28
+132046 668 SETUP.EXE: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+132125 668 SETUP.EXE: cpw-hook: inject primitives ready
+132203 668 SETUP.EXE: cpw-hook: armed (CreateProcessW redirected)

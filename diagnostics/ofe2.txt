@@ -1,0 +1,10 @@
+===OFE2=== 
+20:Verify file signature in "D:\OFF\OSETUP.DLL"
+21:D:\OFF\OSETUP.DLL is trusted.
+22:Using setup controller dll at [D:\OFF\OSETUP.DLL].
+44:Loaded resource file [C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\Setup00000118\OSETUPUI.DLL] (CultureTag=en-US).
+45:Loaded Dll : D:\OFF\OSETUP.DLL.
+86:    AddOnId: ROSEBUD.EN-US
+114:Loading package metadata: D:\OFF\Rosebud.en-us\RosebudMUI.xml
+124:Cannot start standalone OSE. from D:\OFF\ProPlus.WW\ose.exe. Error code: 0x80070102
+133:Catalyst execution finished: 12/03/2026 09:08:52.  Return code: 30088.  Exception caught: UnexpectedError.

@@ -1,0 +1,11 @@
+;============================================================================
+; exmsi.def -- export table for ExMsi.dll (msi.dll additions for Windows 2000).
+;
+; The Windows Installer 3.0+ source-list function Office 2010's osetup.dll
+; imports from the system msi.dll by ordinal (264). A forwarder added to the
+; system msi.dll at that ordinal points at this implementation.
+;============================================================================
+LIBRARY ExMsi.dll
+EXPORTS
+    MsiSourceListEnumSourcesW=ExMsiSourceListEnumSourcesW
+    MsiMessageBoxExW=ExMsiMessageBoxExW

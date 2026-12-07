@@ -1,0 +1,116 @@
+#!/bin/bash
+#============================================================================
+# build.sh -- cross-build the whole ExWrapper suite for Windows 2000 (i386).
+#
+# Produces, in this build/ directory:
+#     ExCore.dll + excore.lib    the shared runtime and its import library
+#     one <Module>.dll per entry in the MODULES list below
+#     comptest.exe               the comparative test harness
+#
+# Toolchain: clang (i686-windows-msvc, freestanding, i586 ISA) + lld-link,
+# no CRT. Each binary is pinned to OS version 5.00 and then passed through
+# fix_w2k_bss.py so the Windows 2000 loader commits zero-initialised globals
+# and the file carries no post-W2K header flags.
+#
+# Every module is a directory under ../modules/<dir> holding <dir>.c and
+# <dir>.def. The MODULES list maps each to its published DLL name and a
+# distinct preferred image base (so nothing is relocated when several are
+# loaded into one process).
+#============================================================================
+set -e
+cd "$(dirname "$0")"
+
+INC=../include
+TOOLS=../tools
+
+# Freestanding, Pentium-baseline compile flags (see the note on -march=i586:
+# it keeps codegen within the original Pentium instruction set so the binaries
+# run on every Windows 2000-capable CPU).
+CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
+        -fno-stack-protector -fno-builtin -fms-extensions -Wall -I$INC"
+
+LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib"
+LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib"
+
+# dir : published DLL name : preferred image base
+MODULES="
+exkernel:ExKernel:0x11000000
+exadvapi:ExAdvapi:0x12000000
+exshlwap:ExShlwap:0x17000000
+excomctl:ExComctl:0x1C000000
+exmsvcrt:ExMsvcrt:0x1A000000
+exshell:ExShell:0x16000000
+exntdll:ExNtdll:0x13000000
+exgdi:ExGdi:0x15000000
+exwsock:ExWsock:0x1D000000
+exsetup:ExSetup:0x19000000
+exuser:ExUser:0x1E000000
+exole:ExOle:0x1F000000
+exoleaut:ExOleaut:0x27000000
+exsvcauth:ExW2kSvc:0x20000000
+exuxtheme:uxtheme:0x21000000
+exmsi:ExMsi:0x22000000
+exrpcrt4:ExRpcrt4:0x23000000
+exdnsapi:ExDnsapi:0x24000000
+exbcrypt:Bcrypt:0x25000000
+"
+
+echo "== import libraries =="
+for imp in kernel32 ole32 advapi32 ws2_32 user32 gdi32; do
+    llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
+done
+
+echo "== ExCore.dll (shared runtime) =="
+clang $CFLAGS ../core/excore.c    -o excore.obj
+clang $CFLAGS ../core/exformat.c  -o exformat.obj
+lld-link $LDDLL /base:0x10000000 /dll excore.obj exformat.obj kernel32.lib \
+         /def:../core/excore.def /implib:excore.lib /out:ExCore.dll
+
+PES="ExCore.dll"
+for entry in $MODULES; do
+    dir=$(echo "$entry"  | cut -d: -f1)
+    name=$(echo "$entry" | cut -d: -f2)
+    base=$(echo "$entry" | cut -d: -f3)
+    echo "== $name.dll (from modules/$dir) =="
+    # Compile every .c in the module directory (a large module may be split
+    # across several source files, e.g. exntdll.c + exsxs.c) and link them all.
+    objs=""
+    for src in ../modules/$dir/*.c; do
+        obj="$dir-$(basename "$src" .c).obj"
+        clang $CFLAGS "$src" -o "$obj"
+        objs="$objs $obj"
+    done
+    lld-link $LDDLL /base:$base /dll $objs excore.lib \
+             kernel32.lib ole32.lib advapi32.lib ws2_32.lib user32.lib gdi32.lib \
+             /def:../modules/$dir/$dir.def /implib:$dir.lib /out:$name.dll
+    PES="$PES $name.dll"
+done
+
+echo "== comptest.exe (comparative harness) =="
+clang $CFLAGS ../test/comptest.c -o comptest.obj
+lld-link $LDEXE comptest.obj kernel32.lib /out:comptest.exe
+PES="$PES comptest.exe"
+
+echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
+# A standalone service EXE (not a shim DLL): the SCM starts it as LocalSystem and
+# it launches the configured LocalService/NetworkService targets via ExAdvapi.
+clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
+lld-link $LDEXE exsvchost.obj kernel32.lib advapi32.lib /out:ExSvcHost.exe
+PES="$PES ExSvcHost.exe"
+
+echo "== ExSvcAcctd.exe (service-account prep + ObjectName '.\\' watcher) =="
+# A thin launcher that registers LocalService/NetworkService, grants the
+# service-logon right, and watches the service database to rewrite account
+# ObjectNames to the ".\" local form (all via ExAdvapi). Run it as Administrator
+# during setup of software that installs a NetworkService/LocalService service.
+clang $CFLAGS ../modules/exsvcacctd/exsvcacctd.c -o exsvcacctd.obj
+lld-link $LDEXE exsvcacctd.obj kernel32.lib /out:ExSvcAcctd.exe
+PES="$PES ExSvcAcctd.exe"
+
+echo "== apply Windows 2000 loader fix-ups =="
+python3 "$TOOLS/fix_w2k_bss.py" $PES
+python3 "$TOOLS/fix_forwarders.py" $PES
+
+echo
+echo "== build complete =="
+for pe in $PES; do printf "   %6s  %s\n" "$(stat -c%s $pe)" "$pe"; done

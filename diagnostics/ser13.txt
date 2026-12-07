@@ -1,0 +1,15 @@
+[ALL] === manager bring-up === 
+svcmgr: name=[UMWdf] type=16 path=[C:\WINNT\system32\wdfmgr.exe]
+  (service created)
+  calling StartService...
+  RESULT: StartService returned OK
+  status: state=2 (4=RUNNING 1=STOPPED 2=START_PENDING)
+svcmgr: done
+[ALL] manager started; waiting ~35s for device_add ... 
+[ALL] === running opendev (WdfDeviceOpenW trigger) === 
+=== opendev: trigger UMDF 1.0 host via WdfApi.WdfDeviceOpenW ===
+WdfApi.dll loaded: Open=0x007B2736 Close=0x007B2ADC Ioctl=0x007B2DB2
+interface[0] name=\\?\usb#vid_46f4&pid_0004#34617-0000:00:01.2-2.1#{f33fdc04-d1ac-4e8e-9a30-19bbd4b108ae}
+  WdfDeviceOpenW(name) -> RPC to WdfMgr -> launch uWDF.exe ...
+  WdfDeviceOpenW => hr=0x00000000  hDevice=0x00143A90
+  OPEN SUCCEEDED - host should be launching; sending an I/O...

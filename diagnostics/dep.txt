@@ -1,0 +1,14 @@
+===FC=== 
+Comparing files C:\WINNT\SYSTEM32\ExRpcrt4.dll and E:\EXWRAP\MODULES\EXRPCRT4.DLL
+FC: no differences encountered
+
+===STATUS=== 
+Resident : REGISTERED (AppInit_DLLs)
+Saved application compatibilities:
+  setup.exe  ->  5.1.2600.3
+  ose.exe  ->  5.1.2600.3
+  msiexec.exe  ->  5.1.2600.3
+Loader-relax (may launch XP-era children):
+  setup.exe
+  ose.exe
+  msiexec.exe

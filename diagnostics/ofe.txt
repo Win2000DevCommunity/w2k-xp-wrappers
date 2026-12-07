@@ -1,0 +1,5 @@
+===OFERR=== 
+26:Catalyst execution began: 12/03/2026 08:34:58.
+46:Catalyst version is : 14.0.4734.1000
+124:Cannot start standalone OSE. from D:\OFF\ProPlus.WW\ose.exe. Error code: 0x80070102
+133:Catalyst execution finished: 12/03/2026 08:37:00.  Return code: 30088.  Exception caught: UnexpectedError.

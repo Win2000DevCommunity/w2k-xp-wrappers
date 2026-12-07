@@ -1,0 +1,2138 @@
+# ExWrapper — functions deferred to a low-level foundation
+
+These are the Windows XP/2003 functions that **cannot be built purely on top of
+what Windows 2000 already exports**, because the primitive they ultimately rest
+on is itself missing from Windows 2000. They are *not* stubbed and *not*
+abandoned — they are sequenced for later, once their foundation is implemented.
+The easy, self-contained functions are being implemented first (see `README.md`);
+this file is the backlog of what needs a foundation built under it.
+
+Each group names the missing foundation, then the functions that sit on it.
+
+---
+
+## A. Needs a KERNEL-MODE foundation (a new NT system service or kernel object)
+
+These require a Windows 2000 kernel-side component — a small driver/subsystem
+shim that adds the missing system service or kernel object. This is the "low
+kernel" layer to build from its base.
+
+### A1. Keyed events -- DONE (implemented in USER mode; validated W2K == XP)
+`ntdll`: NtCreateKeyedEvent, NtOpenKeyedEvent, NtReleaseKeyedEvent,
+NtWaitForKeyedEvent (and the Zw* aliases). Implemented in
+`modules/exntdll/exntdll_keyedevent.c`.
+
+This was originally filed here as needing a **kernel-mode** foundation (a
+keyed-event object type in the W2K kernel). Building it exposed that a kernel
+driver would in fact be the WRONG layer: a binary that imports
+`NtWaitForKeyedEvent` **by name** binds to the shim's user-mode export, which
+runs in user mode -- a kernel object would never be reached by that import. The
+primitive's contract is a keyed *rendezvous* (a waiter and a releaser pair up by
+an arbitrary Key value; whichever side arrives first blocks for the other), and
+that contract is honoured exactly on Windows 2000's own user-mode primitives:
+a per-keyed-event spinlock guarding two FIFO wait queues (waiters, releasers),
+and one auto-reset park event per thread cached in TLS. Threads genuinely block
+and genuinely pair -- nothing is stubbed. The subtle correctness is the
+timeout/APC wake race, resolved with the invariant "a wait block is paired iff
+it is no longer on its queue", decided under the lock, with the auto-reset park
+event absorbing the single wakeup regardless of ordering.
+
+Confirmed against the native XP oracle by comptest's `keyed-event` check
+(wait-then-release rendezvous; release-blocks-until-wait; no-counterpart
+STATUS_TIMEOUT; low-bit key -> STATUS_INVALID_PARAMETER_1; and a NULL handle ->
+STATUS_INVALID_HANDLE). That last point is an XP-faithful detail the comparative
+harness caught: the "NULL handle means the single global keyed event"
+convenience is a Windows **Vista** addition, so on XP (and therefore in the
+shim) NULL is simply an invalid handle. Out of scope (documented, not stubbed):
+cross-process sharing of a *named* keyed event, which no XP-targeted application
+uses and which alone would require a real kernel object. Lesson: a gap filed
+under "needs a kernel foundation" can be not just solvable but *best* solved in
+user mode, because by-name imports resolve there.
+
+### A2. Debug objects (the XP-era debugging subsystem)
+`ntdll`: NtCreateDebugObject, NtDebugActiveProcess, NtDebugContinue,
+NtRemoveProcessDebug, NtSetInformationDebugObject, NtWaitForDebugEvent,
+DbgUiConnectToDbg-family (DbgUiDebugActiveProcess, DbgUiGetThreadDebugObject,
+DbgUiIssueRemoteBreakin, DbgUiRemoteBreakin, DbgUiSetThreadDebugObject,
+DbgUiStopDebugging, DbgUiConvertStateChangeStructure).
+`kernel32`: DebugActiveProcessStop, DebugBreakProcess, DebugSetProcessKillOnExit
+(these wrap the above).
+Foundation: the debug-object kernel service. (W2K has the older
+DbgkCreateThread-based debugging, so a translation layer is feasible.)
+
+### A3. Job-membership query
+`ntdll`: NtIsProcessInJob (and the kernel32 IsProcessInJob that wraps it).
+`kernel32`: CreateJobSet; `ntdll`: NtCreateJobSet.
+Foundation: a kernel query for "is process P in job J". W2K has jobs but no
+membership query service.
+
+### A4. Boot configuration / firmware environment (EFI-era; N/A on BIOS W2K)
+`ntdll`: NtAddBootEntry, NtDeleteBootEntry, NtEnumerateBootEntries,
+NtModifyBootEntry, NtQueryBootEntryOrder, NtQueryBootOptions, NtSetBootEntryOrder,
+NtSetBootOptions, NtTranslateFilePath, NtEnumerateSystemEnvironmentValuesEx,
+NtQuerySystemEnvironmentValueEx, NtSetSystemEnvironmentValueEx.
+`kernel32`: GetFirmwareEnvironmentVariableA/W, SetFirmwareEnvironmentVariableA/W.
+Foundation: EFI/NVRAM access. On a BIOS machine these correctly report "not
+supported"; a real implementation only applies on EFI hardware.
+
+### A5. Registry service extensions
+`ntdll`: NtRenameKey, NtSaveKeyEx, NtCompactKeys, NtCompressKey, NtLockRegistryKey,
+NtLockProductActivationKeys, NtNotifyChangeMultipleKeys.
+Foundation: new registry system services in the W2K kernel. (RegSaveKeyEx in
+advapi32 can partially wrap the existing NtSaveKey — see the "partially
+implementable" note in README once done.)
+
+### A6. Misc kernel services
+`ntdll`: NtSetEventBoostPriority, NtQueryPortInformationProcess,
+NtMakePermanentObject, NtCompareTokens, NtCreateProcessEx (extended create).
+`kernel32`: (GetLogicalProcessorInformation, once listed here as blocked on the
+W2K-absent processor-topology class, is now shipped via the ExNtdll
+NtQuerySystemInformation foundation — see the NUMA-family section below.)
+
+---
+
+## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
+
+Buildable without a kernel driver, but each needs a non-trivial piece of
+machinery built first (an exception-dispatcher hook, a manifest/assembly engine,
+a tracing runtime, …), so they come after the easy functions.
+
+### B1. Vectored Exception Handling — DONE (implemented and validated W2K == XP)
+`ntdll`: RtlAddVectoredExceptionHandler, RtlRemoveVectoredExceptionHandler;
+`kernel32`: AddVectoredExceptionHandler, RemoveVectoredExceptionHandler (forwarded).
+Implemented in ExNtdll by hooking the ntdll exception dispatcher. The earlier
+blocker — that W2K's RtlDispatchException is not exported, so a replacement
+cannot call the real SEH dispatcher — was resolved with the RE tooling: W2K's
+KiUserExceptionDispatcher IS exported, its one and only job is to call
+RtlDispatchException, so its address is recovered at hook time by decoding the
+first E8 CALL inside it. The hook (installed lazily on the first handler
+registration, so a process that never uses VEH is never patched) overwrites the
+dispatcher entry with a 5-byte JMP to a replacement that: runs the vectored
+handler list; on EXCEPTION_CONTINUE_EXECUTION calls NtContinue to resume; and
+otherwise reproduces the stock path by calling the recovered RtlDispatchException
+then NtContinue/NtRaiseException. Validated on real W2K (strict P5): a registered
+handler fires before SEH and resumes the thread, identically to native XP.
+
+### B2. Activation Contexts / Side-by-Side assemblies -- API RUNTIME DONE (validated W2K == XP)
+`kernel32` CreateActCtxA/W, ActivateActCtx, DeactivateActCtx, AddRefActCtx,
+ReleaseActCtx, ZombifyActCtx, QueryActCtxW, FindActCtxSectionStringA/W,
+GetCurrentActCtx -- all implemented in `modules/exkernel/exsxs.c` and
+comparatively validated against native XP (create from a manifest, activate,
+GetCurrentActCtx, QueryActCtx basic information, FindActCtxSectionString hit and
+miss, deactivate, revert). It is a genuine subsystem, not stubs:
+
+  * a real forward-only manifest XML parser (prolog, comments, ' and " quoting,
+    self-closing and paired tags) that extracts the assembly identity, the
+    `<file>` DLL-redirection entries, `<windowClass>` entries and `<comClass>`
+    CLSID entries into real section tables;
+  * a real reference-counted context object, created from a manifest file or a
+    module's RT_MANIFEST resource, UTF-8 (with BOM) widened through CP_UTF8;
+  * a real per-thread activation stack kept in a lazily-allocated TLS slot (so it
+    does not rely on the Windows 2000 TEB layout, which has no activation-stack
+    field), with Windows-shaped thread-tagged cookies and LIFO deactivation;
+  * real section lookups honouring FIND_ACTCTX_SECTION_KEY_RETURN_HACTCTX exactly
+    as the system does (hActCtx returned, reference-counted, only when asked).
+
+Still to do (a deeper, separate layer -- NOT stubbed, simply out of this
+subsystem's scope): wiring the active context into the Windows 2000 image loader
+and COM runtime so LoadLibrary / CoCreateInstance transparently honour manifest
+DLL-redirection and registration-free COM. `FindActCtxSectionGuid` (CLSID lookup
+by GUID) and the ntdll `Rtl*ActivationContext*` family are now shipped (see the
+SxS section below); the one remaining gap is the byte-exact
+ACTIVATION_CONTEXT_DATA section blob that `lpData` points at for callers that
+parse it raw (ExWrapper models the manifest as a parsed entry list instead).
+
+### B3. Raw Input (HID)
+`user32`: GetRawInputData, GetRawInputBuffer, GetRawInputDeviceList,
+GetRawInputDeviceInfoA/W, GetRegisteredRawInputDevices, RegisterRawInputDevices,
+DefRawInputProc.
+Foundation: a raw-input/HID layer feeding the window message loop.
+
+### B4. Credential Manager -- CORE CLUSTER DONE (implemented; validated W2K == XP)
+`advapi32`: the core read/write/enumerate/delete/free cluster is implemented in
+`modules/exadvapi/exadvapi_cred.c`: **CredWriteW/A, CredReadW/A,
+CredEnumerateW/A, CredDeleteW/A, CredFree**.
+
+The foundation this needed -- an encrypted per-user credential store -- is built
+on primitives Windows 2000 already ships, so nothing is stubbed. XP's own
+transport is RPC to lsass (which owns the vault); that transport is not the
+application contract. The contract is "a credential written can be read,
+enumerated and deleted, and its secret is not kept in clear text," and this
+module honours it:
+  * Storage: HKCU\Software\ExWrapper\CredentialStore\<type>\<target>, one
+    REG_BINARY value per credential, keyed by (TargetName, Type) exactly as the
+    vault keys it; the registry's case-insensitive value-name matching gives the
+    vault's case-insensitive target matching for free.
+  * Encryption at rest: Windows 2000's own DPAPI (crypt32!CryptProtectData,
+    resolved on demand), sealed under the current user -- the secret is
+    genuinely protected, as on XP.
+
+Signatures, the single-allocation return model, CredFree==LocalFree, and the
+error codes (ERROR_INVALID_PARAMETER for a NULL credential, ERROR_NOT_FOUND for
+a miss) were reverse-engineered from XP's advapi32 with Ghidra/REA. Comparatively
+validated by comptest's `cred-manager` check: write a GENERIC credential, read
+it back and compare every caller-set field, enumerate it by a target prefix,
+delete it, and confirm the follow-up read returns FALSE with ERROR_NOT_FOUND --
+identical on W2K (shim) and XP (native). One W2K-specific detail the comparison
+exposed: Windows 2000's early DPAPI rejects a NULL `szDataDescr` from
+CryptProtectData with ERROR_INVALID_PARAMETER (it became optional in XP), so the
+shim always supplies a description.
+
+Still to do here (a follow-on, NOT stubbed): the marshalling helpers
+(CredMarshalCredential/CredUnmarshalCredential/CredIsMarshaledCredential),
+Cred*DomainCredentials, CredGetTargetInfo, CredRename, CredGetSessionTypes, and
+the Credp* internal encoders.
+
+### B5. Event Tracing for Windows (ETW) and WMI event consumer
+`advapi32`: TraceMessage, TraceMessageVa, the Wmi*Trace*/Wmi*Event* family.
+Foundation: an ETW provider/consumer runtime.
+
+**Session-control cluster DONE (implemented; validated W2K == XP).** The four
+controller shorthands -- **QueryTraceW/A, StopTraceW/A, UpdateTraceW/A,
+FlushTraceW/A** -- are implemented in `modules/exadvapi/exadvapi_etw.c`. They do
+not need a new ETW runtime: Windows 2000's advapi32 already exports the full
+controller `ControlTraceW/A`, and XP's four entry points are one-line forwarders
+to it with a fixed EVENT_TRACE_CONTROL_* code. Reverse-engineering XP's
+advapi32 (REA/Ghidra) confirmed the exact mapping -- QUERY=0, STOP=1, UPDATE=2,
+FLUSH=3 -- and this module reproduces it, so the real work (session lookup,
+buffer management, the final flush on stop) is done by the Windows 2000 kernel's
+own tracing implementation. Comparatively validated: against a non-existent
+session both the shim (W2K) and native XP return ERROR_WMI_INSTANCE_NOT_FOUND
+(0x1069) from QUERY and a genuine non-zero failure from the others. Still
+deferred here: the provider/consumer runtime pieces (TraceMessage, the Wmi*
+event family), which do require a new runtime.
+
+### B6. Software Restriction Policies (SAFER) — LEVEL-OBJECT CORE DONE (validated W2K == XP); policy engine still deferred
+`advapi32`: SaferCreateLevel, SaferCloseLevel, SaferComputeTokenFromLevel,
+SaferGetLevelInformation, SaferGetPolicyInformation, SaferIdentifyLevel,
+SaferSetLevelInformation/SaferSetPolicyInformation, SaferRecordEventLogEntry and
+the Saferi* internals; plus the Authz level family (CreateCodeAuthzLevel, …).
+
+**Shipped** (`exadvapi_safer.c`): the level-object lifetime and its
+programmatic, locale-independent attributes —
+`SaferCreateLevel` / `SaferCloseLevel` / `SaferGetLevelInformation`, each also
+exported under its engine-internal twin name
+(`CreateCodeAuthzLevel` / `CloseCodeAuthzLevel` / `GetInformationCodeAuthzLevelW`),
+six exports from three implementations. Levels live in a small lock-free table;
+`SaferGetLevelInformation` serves `SaferObjectLevelId` and `SaferObjectScopeId`.
+The comparative harness shows W2K-shim == XP-native for create → query level id →
+query scope id → too-small-buffer rejection → close → stale-handle rejection →
+twin-name create/close. XP reaches the same results because its engine
+self-initializes from the always-present default policy on first call; the shim
+needs no engine for these operations because it reads back only what the caller
+supplied at create time.
+
+**Still deferred** (needs the policy evaluation engine over hashes / paths /
+certificates): the policy-dependent `SaferGetLevelInformation` info classes
+(friendly name, description, built-in definition — localized, so fabricating
+them would also break the "all W2K languages" requirement; the shim returns
+ERROR_INVALID_PARAMETER for them rather than inventing data),
+`SaferComputeTokenFromLevel` (would sit on W2K's CreateRestrictedToken once the
+engine exists — the token math is the easy part; the policy/level rule model is
+the work), `SaferIdentifyLevel`, `SaferGetPolicyInformation` /
+`SaferSetPolicyInformation`, `SaferSetLevelInformation`, and the `Saferi*`
+internals (`SaferiIsExecutableFileType` → `FUN_77df98ec`, a policy-list lookup).
+
+### B7. COM NDR proxy/stub runtime
+`ole32`: the ComPs_* proxy/stub forwarders. `rpcrt4`: the Ndr* and Ndrp* type
+marshalling additions, I_Rpc* internals, RpcError* records.
+Foundation: the matching NDR runtime version.
+
+### B8. DirectDraw / GDI device interface
+`gdi32`: DdEntry0 … DdEntry50 (51 DirectDraw HAL thunks), GdiDrawStream.
+Foundation: the DirectDraw kernel interface these thunk into.
+
+### B9. LSA policy extensions
+`advapi32`: LsaLookupNames2, LsaQueryForestTrustInformation,
+LsaSetForestTrustInformation, LsaIC* — depend on newer LSA RPC interfaces.
+
+### B10. C runtime formatted-I/O engine — PRINTF AND SCANF SIDES DONE
+The **printf** engine is now built and lives in `core/exformat.c`
+(ExCoreFormatA / ExCoreFormatW): all integer/string/char/pointer conversions
+with the full flag/width/precision/length grammar, wide and narrow, plus an
+x87 floating-point path for %f/%e/%g. On top of it ship, validated against
+native: `ntdll` _vsnwprintf, and `msvcrt` _vscprintf / _vscwprintf / _scprintf /
+_scwprintf (count-only printf).
+- Validation note (integer/string/hex): _vsnwprintf is confirmed W2K-shim ==
+  XP-native via the comparative harness.
+- Floating point is implemented but NOT comparatively validated here: native
+  `ntdll` _vsnwprintf has no %f support at all (so it is the wrong oracle), and
+  calling native `msvcrt` _vscprintf from the freestanding, no-CRT test harness
+  is unreliable (it needs CRT/locale init the harness lacks). The float path is
+  therefore a documented best-effort superset, exercised only where callers need
+  a length for buffer sizing.
+The **scanf** engine is now built too, in `modules/exmsvcrt/exmsvcrt.c`
+(ExMsvcrtScanCore), backing `msvcrt` _snscanf / _snwscanf (validated W2K-shim ==
+XP-native): one width-parameterised engine for narrow and wide input covering
+d i u o x X (integer), c, s, [...] scanset (with ^negation and a-z ranges),
+e f g E G (floating point), p, n and %%, with the `*` suppression flag, field
+widths and h / l / ll / L / I64 length modifiers; locale-independent digit, sign
+and whitespace classification. The comparative test exercises integers, hex, a
+string, a character, an exactly-representable float, a scanset, a wide string
+and the partial-match field count -- all identical to native XP.
+**B10 is now COMPLETE.** The console layer the remaining members needed was
+built in `modules/exmsvcrt/exmsvcrt_conio.c`, so the whole wide console-I/O
+cluster ships and is validated W2K == XP: `_putwch` / `_cputws` / `_cwprintf`
+(the console sink on top of ExCoreFormatW) and `_getwch` / `_getwche` /
+`_ungetwch` / `_cgetws` / `_cwscanf` (on top of the shared ExMsvcrtScanCore).
+The mechanism was reverse-engineered from XP msvcrt (WriteConsoleW with a
+redirected-handle byte fallback; the `_cgets` buffer convention buf[0]=max /
+buf[1]=count / text at buf[2]; the one-char `_ungetwch` pushback). The
+comparative `wide-conio` check feeds the console with WriteConsoleInputW (so the
+readers never block headless) and verifies every return value identically on
+W2K (shim) and XP (native).
+
+### B11. C++ exception-handling runtime (instance-bound)
+`msvcrt`: the C++ EH runtime (??0bad_cast@@*, ??_F*, __Cxx*,
+__uncaught_exception, __DestructExceptionObject). These manipulate the C++
+exception registration chain of the specific msvcrt instance the program is
+linked against; a separate shim DLL has its own, different copy, so satisfying
+them from ExMsvcrt would act on the WRONG instance. Their correct home is the
+program's actual CRT; they are intentionally NOT provided here.
+
+**RESOLVED (was B11): the CRT locale/state cluster is now implemented** in
+`modules/exmsvcrt/exmsvcrt_locale.c`: the seven accessors (`__iob_func`,
+`__pctype_func`, `___mb_cur_max_func`, `___lc_codepage_func`, `___lc_handle_func`,
+`___setlc_active_func`, `___unguarded_readlc_active_add_func`),
+`__crtCompareStringW` / `__crtGetStringTypeW` / `__crtLCMapStringW`, and
+`_wcserror` / `__wcserror` / `_wtof`. The earlier worry — that a separate module
+could only expose its *own* CRT copy — does not apply: Windows 2000's msvcrt.dll
+still ships the underlying DATA exports (`_pctype`, `_iob`, `__mb_cur_max`,
+`__lc_codepage`, `__lc_handle`, `__setlc_active`, `__unguarded_readlc_active`) and
+the narrow `strerror`/`wcstod`; so the shim resolves them in the running
+process's own msvcrt via GetProcAddress and returns pointers into — or values
+from — that real instance, which is exactly the state the program already shares.
+Return-by-value vs return-by-address for each accessor was confirmed by
+disassembling XP's msvcrt. Validated identically on W2K (shim) and XP (native)
+by comptest's `crt-locale-cluster` check.
+
+### B12. setupapi device-installation / INF / catalog subsystem
+`setupapi`: the CM_* (Config Manager), SetupDi* additions, SetupEnumInfSections*,
+Setup*FileQueue*, pSetupInstallCatalog, pSetupVerifyFile/pSetupVerifyCatalogFile,
+pSetupInfCacheBuild, pSetupGetVersionInfoFromImage, and the privilege helpers
+pSetupDoesUserHavePrivilege / pSetupEnablePrivilege / pSetupIsUserAdmin.
+Foundation: the device-installation, INF-parsing and driver-catalog machinery.
+(The self-contained setupapi helpers — the string table and the memory/path/
+code-page utilities — are already implemented in ExSetup.)
+Contract-unconfirmed (held back pending a confirmed ABI, not a foundation):
+pSetupStringTableEnum (callback signature), pSetupAppendStringToMultiSz.
+
+---
+
+## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
+
+Not blocked on a missing primitive, just larger:
+- **NLS/Geo tables** — `kernel32` GetGeoInfoA/W, EnumSystemGeoID, GetUserGeoID,
+  SetUserGeoID (GetUser/SetUser are a quick registry pair; GetGeoInfo/EnumSystemGeoID
+  need a built-in country-data table).
+- **Shell UI dialogs** — `shell32` PickIconDlg, RestartDialog, SHObjectProperties,
+  etc. (need shell UI).
+
+---
+
+## Candidates that turned out to be user-mode-implementable (moved OUT of this list)
+
+On review these need no new foundation and will be implemented with the easy set:
+`ntdll` NtResumeProcess / NtSuspendProcess (enumerate threads + NtSuspend/ResumeThread),
+LdrAddRefDll (LoadLibrary refcount), LdrEnumerateLoadedModules / LdrGetDllHandleEx
+(walk the PEB loader data), LdrFindResourceEx_U (resource directory walk),
+RtlComputeCrc32 (pure algorithm), RtlCaptureContext / RtlCaptureStackBackTrace
+(a short assembly stub).
+
+## D. Medium-size user-mode work (no missing primitive; sequenced after the easy set)
+
+Fully implementable on Windows 2000, just larger or needing a careful exact-match
+to a native data layout. Not blocked — queued behind the small functions.
+
+- **gdi32 enhanced-metafile record validation** — IsValidEnhMetaRecord,
+  IsValidEnhMetaRecordOffExt (bounds/type checks over EMR records). Held pending
+  a confirmed parameter signature (the internal validators are undocumented).
+- **kernel32 geo tables** — GetGeoInfoA/W and EnumSystemGeoID need a built-in
+  country-data table (see C). (GetUserGeoID / SetUserGeoID are done — registry.)
+- **ntdll Rtl SList variants** — DONE: RtlInitializeSListHead, RtlInterlockedPush/Pop/
+  Flush EntrySList, RtlInterlockedPushListSList, RtlFirstEntrySList, RtlQueryDepthSList
+  are implemented and exported by ExNtdll, unified with ExKernel's Interlocked*SList
+  logic (one shared lock) rather than duplicated, as planned.
+- **CRT console I/O (conio, wide)** — DONE: _putwch, _getwch, _getwche, _ungetwch,
+  _cputws, _cgetws, _cwprintf, _cwscanf are implemented in exmsvcrt_conio.c and
+  validated W2K == XP (see B10).
+- **msvcrt strerror / _wtof** — _wcserror, __wcserror, _wtof: now IMPLEMENTED
+  (see the resolved note under B11). Rather than reimplement the CRT message table
+  or a correctly-rounded decimal→double parser, the shim forwards to Windows 2000's
+  own `strerror` (whose message table is already correct and localized) and `wcstod`
+  (whose rounding is already the CRT's), widening the error text through CP_ACP into
+  a per-thread buffer. Bit-for-bit identical to native by construction.
+
+### Completed this session (were medium, now implemented and validated)
+
+IPv4 and IPv6 address⇄text (the full Rtl*Ipv4/Ipv6*StringToAddress[Ex] and
+AddressToString[Ex] families), window subclassing (SetWindowSubclass /
+RemoveWindowSubclass / GetWindowSubclass / DefSubclassProc), the comctl32 MRU
+list API (CreateMRUListW / AddMRUStringW / EnumMRUListW / FreeMRUList),
+SystemFunction036 (RtlGenRandom via CryptoAPI), Get/SetUserGeoID, the setupapi
+string-table API, SHAllocShared shared memory, and the self-contained shell/path
+helpers.
+
+### Completed in the hard tier (implemented and comparatively validated W2K==XP)
+
+- **`ntdll` UNICODE_STRING / PEB helpers (5)** — RtlValidateUnicodeString,
+  RtlInitUnicodeStringEx, RtlDuplicateUnicodeString, RtlFindCharInUnicodeString,
+  RtlGetCurrentPeb, now exported and validated. The `rtl-ustring` comparative
+  check caught a latent bug while validating these for the first time:
+  RtlDuplicateUnicodeString's NULL_TERMINATE (0x1) and ALLOCATE_NULL (0x2) flag
+  constants had been defined swapped, so `flags=1` failed to null-terminate;
+  corrected to match the XP decompile and native behavior.
+- **`advapi32` CredRenameW/A (2)** — move a stored credential to a new target
+  name (read / re-point TargetName / write / delete-old on the Credential
+  Manager store built earlier). Validated by the `cred-rename` check.
+- **`ntdll` RTL in-memory IStream (16)** — RtlInitMemoryStream + Read / Seek /
+  Stat / AddRef / Release / QueryInterface / CopyTo, plus the read-only methods
+  (Write / SetSize / Commit / Revert / Lock / Unlock / Clone /
+  CopyOutOfProcessMemoryStreamTo) that return E_NOTIMPL on Windows XP too. The
+  eight-dword object layout (vtbl, refcount, current/begin/end pointers, release
+  hook) and every method's behavior/result code were reverse-engineered from XP
+  ntdll; comptest's `rtl-memstream` check attaches a buffer and validates
+  read/seek/stat/refcount/notimpl identically W2K==XP.
+- **`kernel32` Set/GetDllDirectoryW/A (4)** — the process DLL-directory string.
+  SetDllDirectory rejects a ';' with ERROR_INVALID_PARAMETER and stores a
+  lock-protected process-global copy (NULL clears it); GetDllDirectory returns
+  the chars-copied / required-size per the XP contract. The loader-search side
+  effect is out of scope (needs loader hooking); the get/set contract is exact.
+  Validated by comptest's `dll-directory` check.
+- **`ntdll` self-contained Rtl helpers (8)** — RtlMapSecurityErrorToNtStatus
+  (the exact SEC_E_→NTSTATUS switch table from XP, pass-through default),
+  RtlGetLastNtStatus (TEB->LastStatusValue at +0x0BF4), RtlGetFrame /
+  RtlPushFrame / RtlPopFrame (the per-thread active-frame stack in
+  TEB->ActiveFrame at +0x0FB0 — the exact XP offset, verified unused by W2K's
+  own ntdll so it is safe to reuse), RtlAddressInSectionTable (PE RVA → on-disk
+  file address, composed over W2K's RtlImageRvaToSection) and
+  RtlGetNativeSystemInformation (identical to NtQuerySystemInformation on a
+  32-bit system, where there is no WOW64 layer). RtlDllShutdownInProgress tracks
+  loader shutdown from the DLL_PROCESS_DETACH-with-reserved signal (FALSE for the
+  whole time a running app can observe it, as on XP). In `exntdll_rtlmisc.c`,
+  validated by comptest's `rtl-misc` and `rtl-frame` checks.
+- **`advapi32` ETW session-control (8)** — QueryTrace/StopTrace/UpdateTrace/
+  FlushTrace (A+W): see B5. Forwarders to W2K's own ControlTrace with the
+  RE-confirmed XP control codes; `etw-trace-control` check.
+- **`ntdll` token-open Ex services (4)** — NtOpenProcessTokenEx /
+  NtOpenThreadTokenEx (+ their Zw aliases). XP added these as their own system
+  calls, which the W2K kernel does not have; the shim honours the identical
+  contract on the services W2K does export, opening the token with the W2K base
+  service (NtOpenProcessToken / NtOpenThreadToken), with a best-effort stamp of
+  the extra HandleAttributes onto the returned handle. In `exntdll_tokenex.c`;
+  the `token-open-ex` check validates the two behaviours that are identical
+  W2K==XP: a plain TOKEN_QUERY open of the process token succeeds with a usable
+  handle, and opening a non-impersonating thread's token yields STATUS_NO_TOKEN.
+  The HandleAttributes/OBJ_INHERIT path is NOT asserted: the comparative run
+  showed native XP's own NtOpenProcessTokenEx rejects an OBJ_INHERIT request on
+  the current-process pseudo-handle, which the shim (built on the W2K base open)
+  does not reproduce, so that corner is left as a documented, unasserted
+  difference rather than matched blindly. The common attrs==0 usage is exact.
+
+
+- **Shared printf engine** (`core/exformat.c`) and its wrappers — see B10.
+- **`shlwapi` SHRegGetValueW / SHRegGetValueA** — the one-call registry reader.
+  Its flag-validation contract was reverse-engineered from native XP with a
+  9-combination probe matrix and matched exactly: a type-restriction bit is
+  mandatory (ERROR_INVALID_PARAMETER otherwise), RRF_RT_REG_EXPAND_SZ requires
+  NOEXPAND-or-an-RT_SZ-fallback, the restriction is tested against the effective
+  (post-expansion) type, and the type is reported even on the 1630 mismatch path.
+- **`ntdll` RTL AVL generic tables** (10 functions: RtlInitialize / Insert /
+  Lookup / Delete / Enumerate / EnumerateWithoutSplaying / GetElement /
+  NumberElements / IsEmpty GenericTableAvl, plus RtlEnumerateGenericTableLike-
+  ADirectory) — a full height-balanced AVL tree with intrusive successor-splice
+  deletion, validated with a 10-key insert / duplicate / dual-enumerator /
+  index / multi-delete comparative test. RtlEnumerateGenericTableLikeADirectory
+  adds ordered, resumable, deletion-aware enumeration from a start key through a
+  caller match predicate (STATUS_SUCCESS accepts, STATUS_NO_MORE_MATCHES scans
+  on, any other status halts); the start-key positioning and find-or-parent
+  search result codes were taken from the ntdll decompile via REA/Ghidra, and
+  the implementation reuses the validated AvlFind / AvlSuccessor primitives. Its
+  comparative test covers below-min / exact-hit / between-element positioning,
+  the NextFlag advance, internal skip-on-no-match, halt-on-other-status, and
+  delete-count cursor invalidation — all matching native XP exactly.
+- **`shlwapi` SHCreateStreamOnFileEx** — a full, standalone file-backed IStream
+  reimplementation (all 14 IStream methods: QueryInterface/AddRef/Release,
+  Read/Write/Seek/SetSize, CopyTo/Commit/Revert, Lock/UnlockRegion, Stat,
+  Clone), opened per the STGM access/share/create bits plus the Ex fCreate and
+  dwAttributes arguments. Forwarding to W2K's own SHCreateStreamOnFileW was
+  tried first and *rejected after comparative testing*: reverse engineering plus
+  an isolation probe showed Windows 2000's own file-stream object returns zero
+  bytes on a read after a write+seek (its cached length is not updated by Write,
+  so Read clamps to the stale size) — a defect Windows XP fixed. The decompile
+  of the XP export also confirmed it ignores its pstmTemplate parameter, which
+  this implementation likewise ignores. The reimplementation matches native XP
+  (create → write → seek(0) → read-back is byte-identical, and the OPEN_ALWAYS
+  path works) and, as a side effect, gives Windows 2000 callers a correct
+  read-after-write that their own shlwapi lacks.
+- **`shlwapi` StrRetToBSTR** — converts a shell STRRET (STRRET_WSTR heap OLE
+  string, STRRET_OFFSET ANSI-in-PIDL, or STRRET_CSTR inline ANSI) into an OLE
+  Automation BSTR, per the XP contract confirmed by decompilation (WSTR hands
+  off to SysAllocString then frees the original with CoTaskMemFree; the ANSI
+  forms widen through the system code page; unknown types return E_FAIL;
+  allocation failure returns E_OUTOFMEMORY). SysAllocString (oleaut32) and
+  CoTaskMemFree (ole32) are resolved on demand, so the module keeps no static
+  dependency on either. Comparatively validated (STRRET_CSTR → BSTR length and
+  Unicode content identical to native XP).
+- **`shlwapi` SHCreateThreadRef / SHReleaseThreadRef** — the shell thread-ref
+  pair. SHCreateThreadRef returns a real IUnknown whose AddRef/Release step a
+  caller-supplied LONG and which frees itself at zero (QueryInterface answers
+  for IUnknown only). SHReleaseThreadRef is the genuine release half of the
+  SHCreateThread worker-thread lifecycle: it fetches the thread's stored IUnknown
+  from a lazily-allocated dedicated TLS slot and, if present, detaches and
+  Releases it (S_OK), else S_FALSE — never a blind return. W2K already runs the
+  SHCreateThread lifecycle natively, so on a thread holding no reference both the
+  shim and native XP return S_FALSE; providing the export lets XP-era binaries
+  that import it by name load and behave identically on W2K. Comparatively
+  validated (refcount 1→2→1→0 in the caller's LONG; empty-slot release S_FALSE).
+
+### Scope corrections (verified NOT W2K→XP gaps, so not shipped)
+
+- **`kernel32` timer queues** (CreateTimerQueue, CreateTimerQueueTimer, Change/
+  DeleteTimerQueueTimer, DeleteTimerQueue/Ex) — **present on Windows 2000**
+  (min client is Windows 2000; kernel32 exports them, forwarding to ntdll's Rtl
+  timer-queue). A full worker-thread implementation was written and then removed
+  on discovering the W2K test VM resolves them `[NATIVE]`. Lesson reinforced: the
+  authoritative gap oracle is the per-DLL name diff in `delta/`/`left/` lists AND
+  the live `[SHIM]`/`[NATIVE]` tag the comparative harness prints on W2K — not an
+  ad-hoc "have I implemented it yet" probe.
+
+
+- **`advapi32` RegGetValueW / RegGetValueA** — minimum client is Windows **Vista**
+  (Server 2003 on the server side); absent from the XP client oracle. The
+  shlwapi twin SHRegGetValue (above) covers the same capability and IS in XP.
+- **`shlwapi` SHCreateMemStream** — already present on Windows 2000 as shlwapi
+  **ordinal 12** (confirmed in the W2K reference binary). Apps import it by that
+  ordinal, which W2K satisfies; it only gained a NAME export in Vista. Lesson:
+  the name-based gap lists miss ordinal-only exports, so a candidate must be
+  checked against W2K by ordinal as well as by name before implementing.
+
+### Completed via ordinal-forwarding — W2K has the code by ordinal, the shim adds the XP name
+
+A refinement of the SHCreateMemStream lesson: when W2K exports a function only
+by ordinal but Windows XP added a NAME for it, an XP-era program that imports it
+**by name** still fails to load on W2K even though the implementation is present.
+The genuine fix is not to reimplement but to export the XP name from the shim and
+route it straight to W2K's own code at the stable ordinal. Shipped this way in
+`ExShell` (all validated W2K-shim == XP-native):
+
+- **`shell32` ILCreateFromPath / ILCreateFromPathW** → W2K `shell32.#157`. On XP,
+  ordinal 157's address equals that of the named ILCreateFromPathW, so the
+  un-suffixed name is the Wide variant; both route there.
+- **`shell32` ILCreateFromPathA** — W2K has no ANSI variant at any ordinal, so
+  this one is a true reimplementation: widen the path through the system code
+  page (ExCoreAnsiToWide, locale-correct) and call the Wide entry, exactly as
+  XP's own ILCreateFromPathA does. The comparative test confirms the ANSI and
+  Wide calls yield byte-identical PIDLs.
+- **`shell32` ILLoadFromStream / ILSaveToStream** → W2K `shell32.#26 / #27`
+  (the exact on-stream PIDL format is W2K's own, so a round-trip interoperates).
+- **`shell32` OpenRegStream** → W2K `shell32.#85`. Reverse engineering corrected
+  a wrong assumption here: the un-suffixed OpenRegStream is the **Wide** entry
+  (it tail-calls SHOpenRegStream2W with LPCWSTR), not ANSI as the classic
+  signature suggested — the comparative harness caught the ANSI test call
+  returning NULL on native XP, and the decompile explained why. The wrapper is a
+  transparent pass-through, so it is correct regardless; only the test needed
+  Unicode arguments.
+
+Lesson: an ordinal-only presence on W2K is not automatically a "skip" — if the
+XP addition is a *name*, forwarding that name to the existing ordinal is a real,
+low-risk compatibility win. And confirm a function's A/W identity from the binary
+(ordinal RVA equality, or a decompile) rather than from its historical signature.
+
+### Resolved after investigation (first looked unshimmable, now shipped)
+
+- **`kernel32` ConvertFiberToThread** — DONE (shipped in `exkernel_misc.c`;
+  validated W2K == XP). A genuine XP gap (Windows 2000 ships ConvertThreadToFiber
+  / CreateFiber / SwitchToFiber / DeleteFiber but not this one). Reverse
+  engineering + comparative testing first made it look unshimmable, then showed
+  the faithful mechanism:
+
+    * **XP** tracks "this thread is a fiber" with a `HasFiberData` flag byte in
+      the TEB; its ConvertFiberToThread tests that flag, and only then frees
+      `NT_TIB.FiberData` (TEB+0x10) via `RtlFreeHeap(PEB->ProcessHeap, …)` and
+      `SetLastError(ERROR_INVALID_PARAMETER)` when the flag is clear.
+      (Decompiled from XP kernel32.)
+    * **Windows 2000's** ConvertThreadToFiber allocates the FIBER from the
+      process heap (size 0x2E4 — so XP's free *is* allocator-compatible) but
+      **never sets any such flag**; the only record it leaves is the FIBER
+      pointer in `NT_TIB.FiberData` at TEB+0x10. (Decompiled from W2K kernel32.)
+    * That field is a **union with `NtTib.Version`**, and a *non-fiber* thread
+      leaves a non-zero Version there — measured as `0x1E00` on both the W2K and
+      XP test VMs (confirmed by a live diagnostic run). So a naive
+      `fs:[0x10] != NULL` test misfires: a first cut keyed off that was built and
+      run, and the comparative harness caught it at once — on a non-fiber thread
+      native XP returned `FALSE` while the shim returned `TRUE` and tried to
+      `HeapFree(0x1E00)`.
+
+  **The faithful mechanism W2K does support:** since W2K's own
+  ConvertThreadToFiber records fiber state *only* as a live process-heap FIBER
+  block in that slot, "is this thread a fiber?" is answered authoritatively by
+  asking whether the slot points at a live process-heap allocation —
+  `HeapValidate(GetProcessHeap(), 0, fs:[0x10])` after an explicit NULL guard.
+  This is not a heuristic stand-in for the missing flag: it reads exactly the
+  state W2K maintains, and the non-fiber sentinel (`0x1E00`, a small integer, not
+  a heap address) is rejected cleanly. The comparative harness now shows W2K-shim
+  == XP-native across all three sub-cases — non-fiber → FALSE + ERROR_INVALID_
+  PARAMETER, convert-to-fiber-then-back → TRUE, and a second teardown → FALSE.
+  Lesson: when XP semantics depend on per-thread state W2K does not maintain,
+  look for the *equivalent* state W2K does maintain and verify the mechanism end
+  to end against native — which here turned an apparent dead end into a shipped,
+  validated function.
+
+### `ntdll` RtlRandomEx — DONE (exact table extracted; validated W2K == XP)
+
+The returned value is NOT a pure LCG step; native runs a Bays–Durham shuffle
+that returns an internal 128-entry table's slot and refills it with the LCG
+output, so the sequence depends on the table's initial contents. Those contents
+(RtlpRandomExConstantVector) and the selector's initial value
+(RtlpRandomExAuxVarY = 0x7775fb16) were extracted from the native ntdll's .data
+with the RE tooling and reproduced verbatim. With a fixed seed the first four
+outputs now match native exactly on real W2K. (A pure-LCG emulation diverged on
+the very first output, which the comparative harness caught — the reason the
+exact table is required.)
+
+### Investigated this session and deferred (RE done; not cleanly shimmable as standalone)
+
+These were reverse-engineered and assessed; each is left unshipped for the stated
+reason rather than stubbed, so the "shim only what can be faithfully reproduced
+and comparatively validated" rule holds.
+
+- **`advapi32` CredReadDomainCredentialsW / CredWriteDomainCredentialsW /
+  CredGetTargetInfoW** — route through the LSA credential service over RPC
+  (RE: `CredReadDomainCredentialsW` → `CredpConvertTargetInfo` → an RPC read with
+  operation code 3). They do not build on this suite's local DPAPI+registry
+  credential store, so there is no faithful standalone form; reproducing them
+  would mean reimplementing the domain-credential query and the intricate
+  target-info name-matching, outside the drop-in model.
+- **`advapi32` CredpConvertCredential** — a CREDENTIALW⇄flat marshaler that sizes
+  (one helper) then serializes every pointer field (TargetName, Comment,
+  CredentialBlob, Attributes[], TargetAlias, UserName) into a contiguous blob
+  with offsets (a second helper). Faithful reproduction needs the exact nested
+  flat layout; deep, deferred. (Its siblings CredpEncode/DecodeCredential — which
+  only encrypt/decrypt the blob in place — WERE shipped and validated.)
+- **`advapi32` SaferiIsExecutableFileType** — delegates to a policy-list lookup
+  (`FUN_77df98ec`) that consults the Software Restriction Policy executable-type
+  list; policy-engine-coupled (see B6).
+- **`ntdll` RtlGetLengthWithoutLastFullDosOrNtPathElement /
+  RtlNtPathNameToDosPathName / RtlAppendPathElement** — all sit on a shared path
+  classifier (`FUN_7c920877` → `FUN_7c9149c4`) plus version-specific NT/DOS
+  namespace prefix strings held in ntdll's .data; the chain is three helpers deep
+  and the prefix data is build-specific, so a standalone reproduction cannot be
+  comparatively pinned. Deferred.
+- **`ntdll` RtlComputePrivatizedDllName_U** — DONE (shipped in
+  `exntdll_privdll.c`; validated W2K == XP). Initially deferred as "path-
+  dependent output, not pinnable", but the output IS pinnable: the comparative
+  test reads the very same PEB->ProcessParameters->ImagePathName the function
+  reads, derives the expected RealName (`<dir>\<base>[.DLL]`) and LocalName
+  (`<image path>.Local\<base>[.DLL]`) itself, and compares byte-for-byte, for
+  both an input with an extension and one without. Both OSes match exactly.
+- **`ntdll` RtlComputeImportTableHash** — maps the target as an image section
+  (NtCreateSection/NtMapViewOfSection) and hashes a sorted import list built with
+  internal list helpers; section-mapping + undisclosed hash/list internals, deep.
+- **`ntdll` RtlFindClearRuns** — correct, but its run-finder is driven by six
+  precomputed bit lookup tables in ntdll's .data; faithful reproduction requires
+  extracting all six verbatim (cf. RtlRandomEx), deferred as high-effort.
+- **`ntdll` RtlGetUnloadEventTrace** — returns a pointer to ntdll's DLL-unload
+  trace array. Returning a perpetually-empty array would be a stub (W2K's loader
+  does not maintain the trace and this suite does not hook LdrUnloadDll to
+  populate it), so it is left unshipped rather than faked.
+- **`ntdll` RtlpNotOwnerCriticalSection** — a debug-only assertion helper that is
+  a no-op in free builds and raises STATUS_RESOURCE_NOT_OWNED only under the
+  critical-section debug flag; negligible standalone value, deferred.
+- **`ntdll` activation-context Rtl* family** — NOW SHIPPED (`exntdll_sxs.c`,
+  validated W2K == XP; see the dedicated note below). The engine was moved down
+  to the ntdll layer and the kernel32 ActCtx API refactored to wrap it, as on XP.
+- **`setupapi` SetupGetFileQueueCount** — reads XP-specific file-queue struct
+  offsets guarded by an XP signature (0xC78E1098 at +0x9C); a W2K-created queue
+  has a different layout, so reading those offsets is unsafe. Would need W2K-side
+  queue-layout RE. (Set/GetNonInteractiveMode, which touch only a process-global
+  flag bit, WERE shipped and validated.)
+
+### Kernel-dependent, NUMA family (session: kernel-dependent push)
+
+**Shipped** (`exkernel_numa.c`, validated W2K == XP): the single-node NUMA
+topology — `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMask`,
+`GetNumaProcessorNode`, `GetNumaAvailableMemoryNode`, and the raw-structure
+`GetNumaProcessorMap` / `GetNumaAvailableMemory`. XP implements all of these over
+`NtQuerySystemInformation` classes `SystemNumaProcessorMap` (0x37) and
+`SystemNumaAvailableMemory` (0x3C), which W2K's kernel does not implement; the
+shim computes the identical single-node answer from `GetSystemInfo` /
+`GlobalMemoryStatus`, including the `ERROR_INVALID_PARAMETER` failures for an
+out-of-range node or an absent/out-of-range processor. (An earlier unexported
+draft in `exkernel.c` returned success for those invalid cases; it was replaced.)
+
+**Now shipped** (session: NtQuerySystemInformation foundation + logical-processor
+/ NUMA-virtual push; both VMs run `-cpu pentium3 -smp 2`, validated W2K == XP):
+
+- **`ntdll` NtQuerySystemInformation foundation** (`exntdll_sysinfo.c`, exported
+  as `NtQuerySystemInformation` / `ZwQuerySystemInformation`) — supplies the
+  three W2K-absent classes at the ntdll layer XP implements them in, and passes
+  every other class straight through to the genuine W2K ntdll:
+  `SystemNumaProcessorMap` (0x37) and `SystemNumaAvailableMemory` (0x3C) return
+  the single node 0 owning every processor / all free memory, and
+  `SystemLogicalProcessorInformation` (0x49) returns the processor map. Validated
+  directly (`nt-numa-sysinfo`: 0x37 / 0x3C / 0x49 / pass-through) W2K == XP.
+- **`GetLogicalProcessorInformation`** (`exkernel_logproc.c`) — the faithful XP
+  wrapper: it forwards to `NtQuerySystemInformation(SystemLogicalProcessor-
+  Information)` in the ExNtdll foundation above (the exact XP architecture —
+  kernel32 wraps ntdll), remaps `STATUS_INFO_LENGTH_MISMATCH` →
+  `STATUS_BUFFER_TOO_SMALL`, and reports the length-probe contract. The 0x49
+  synthesis models the single physical package the emulated/typical W2K machine
+  presents: one package, one core (SMT-flagged when it carries >1 logical
+  processor), one NUMA node, every record owning the live active-processor set.
+  This matches native XP byte-for-byte on the test VM (measured: 3 × 24-byte
+  records, no cache records, since the emulated CPU publishes no CPUID cache
+  descriptors). (A genuinely multi-socket / multi-core machine would need the
+  full CPUID/APIC-ID core+cache enumeration the XP kernel performs; out of scope
+  and noted in-source.) Validated (`logical-proc-info`) W2K == XP.
+- **`NumaVirtualQueryNode`** (`exkernel_logproc.c`) — walks the process working
+  set via `NtQueryVirtualMemory(MemoryWorkingSetInformation)` (a W2K-native
+  class), filters the pages overlapping the caller's address ranges, sorts them
+  ascending, and emits each as (pageAddress | NUMA-node); node reads back 0 on
+  the single-node machine. Validated (`numa-virtquery`: resident pages in range,
+  node 0, ascending, correct count) W2K == XP (both count=4).
+
+### SxS activation-context Rtl* family (session: SxS foundation)
+
+**Shipped** (`exntdll_sxs.c`, exported from ExNtdll; validated W2K == XP on both
+VMs). XP owns the activation-context engine in ntdll and wraps it from kernel32;
+W2K's ntdll has none of it. The engine now lives at the ntdll layer, exactly as
+on XP:
+
+- `RtlCreateActivationContext`, `Rtl{AddRef,Release,Zombify}ActivationContext`
+  (object lifetime; faithful refcount with XP's pseudo-handle guards and the
+  notification-routine contract — object layout refCount@0, flags@4, data@8,
+  notifyRoutine@0xC, notifyContext@0x10, matching XP),
+- `Rtl{Activate,Deactivate}ActivationContext`, `RtlGetActiveActivationContext`,
+  `RtlIsActivationContextActive` (the per-thread activation stack; held in a
+  lazily-allocated TLS slot because the W2K TEB has no activation-stack field,
+  behaviour identical),
+- `RtlQueryInformationActivationContext` (basic-information class in full),
+- `RtlFindActivationContextSection{String,Guid}` (section lookups).
+
+`exsxs.c` (the kernel32 Act* API) was refactored to compile the manifest into
+activation-context data and then delegate every lifetime / activation / query /
+find operation to this one ntdll engine — so kernel32 and ntdll share one object
+model and one activation stack, as on XP. The previously-validated kernel32
+ActCtx lifecycle still passes unchanged (now via delegation), and the Rtl* family
+is validated directly (`Rtl activation ctx`: activate / isactive / getactive /
+find / deactivate, W2K == XP). ExWrapper models the compiled manifest as a parsed
+entry list rather than XP's byte-exact binary `ACTIVATION_CONTEXT_DATA` blob; the
+observable API behaviour is identical. (The deeper loader/COM integration that
+makes `LoadLibrary` / `CoCreateInstance` consult the active context transparently
+remains a separate layer, as before.)
+
+### XP service accounts: LocalService / NetworkService (session: service accounts)
+
+**2026-12-01 — packaged into a one-shot installer and verified end-to-end.** `vm/spp-base-install.sh`
+now establishes the entire base on the image (production shims + all `Ex*` modules + setup tools +
+the canonical per-boot bring-up `C:\SPPUP.BAT`) and self-verifies. A new one-shot tool
+`test/sppbase.c` (SPPBASE.EXE) drives the idempotent ExAdvapi entry points —
+`ExRegisterServiceAccounts`, `ExMountServiceAccountHives` (newly exported; `exadvapi.def` ordinal
+28), `ExRewriteAccountServicesToDotForm` — without the blocking watcher. Verified on a clean boot:
+`svctok OSPPSVC.EXE` reports the live process token is **S-1-5-20 (NetworkService CONFIRMED)**, and
+`svcprobe` reaches RUNNING under both `.\NetworkService` and `.\LocalService`. Persistence model:
+shims, `SeServiceLogonRight`, `ProfileList` and the `osppsvc` registration (`StartName=.\NetworkService`)
+persist across reboot; the loader-gate relax + ObjectName watcher + account/hive registration are
+per-boot, so the bring-up re-creates and starts `osppsvc` each boot (a persisted `.\NetworkService`
+service started cold does **not** come up — it must be re-created by MKOSPPSV with the watcher live).
+(Fixed a display-only bug in `svctok`'s SID formatter that mis-printed the NT identifier authority
+as `0` → `S-1-0-20`; the token comparison was always correct.) One known limit: only one service
+per built-in account can hold its logon session at a time (a second concurrent `.\NetworkService`
+service gets 1069) — not a blocker for Office, which needs only `osppsvc`.
+
+**Shipped** (`exadvapi_sid.c`, `exadvapi_svcacct.c`, `exadvapi_svctoken.c`, and the
+`modules/exsvcauth/` LSA authentication package; validated W2K == XP, both VMs
+97/97, 0 FAIL). Windows XP added two built-in low-privilege service identities
+Windows 2000 does not present: LocalService (S-1-5-19) and NetworkService
+(S-1-5-20). What W2K was missing, precisely (measured, not assumed):
+
+- **Building the SIDs** was *not* actually missing -- W2K's own
+  `CreateWellKnownSid` already handles `WinLocalServiceSid`/`WinNetworkServiceSid`
+  (the comparative probe found native support on W2K). ExAdvapi nonetheless ships
+  a complete, self-contained `CreateWellKnownSid` / `IsWellKnownSid` covering the
+  full XP `WELL_KNOWN_SID_TYPE` range (0-55), built straight from the fixed
+  well-known-SID specification; the test exercises the ExAdvapi table directly and
+  cross-checks it byte-for-byte against native for the service SIDs.
+- **Resolving them by name WAS missing**: W2K's LSA does not know S-1-5-19/20, so
+  native `LookupAccountSid` returns ERROR_NONE_MAPPED for them (the comparative run
+  confirms it -- the check runs `[SHIM]` on W2K, `[NATIVE]` on XP). ExAdvapi's
+  `LookupAccountSid{W,A}` / `LookupAccountName{W,A}` answer the two accounts
+  (NT AUTHORITY\LOCAL SERVICE / NETWORK SERVICE, SidTypeWellKnownGroup) and forward
+  every other account to the real advapi32.
+- **The registry footprint WAS missing**: a fresh W2K `ProfileList` has only
+  S-1-5-18. `ExRegisterServiceAccounts` writes the S-1-5-19/20 keys with the exact
+  REG_EXPAND_SZ `ProfileImagePath` measured from native XP
+  (`%SystemDrive%\Documents and Settings\{LocalService,NetworkService}`), the
+  account SID/Flags/State values, and creates the profile directories -- so the
+  accounts appear in the W2K registry exactly as on XP. Idempotent.
+
+- **The access token WAS missing**, and is now shipped (`exadvapi_svctoken.c`):
+  `ExCreateServiceAccountToken` is the LSA-equivalent token factory. It assembles
+  the exact LocalService/NetworkService primary token -- user SID, the well-known
+  service logon LUID (0x3e5 / 0x3e4), the Everyone / BUILTIN\Users /
+  NT AUTHORITY\SERVICE / Authenticated Users / LOCAL / logon-SID group set, the XP
+  privilege set (SeChangeNotify / SeImpersonate / SeCreateGlobal enabled,
+  SeAssignPrimaryToken / SeAudit present), owner, primary group, default DACL and
+  source -- and calls NtCreateToken (which W2K's ntdll exports). Everything is
+  SIDs / LUIDs / programmatic privilege names, so the token is identical on every
+  language. `ExQueryServiceAccountTokenLayout` exposes the composition without
+  needing any privilege; validation confirms the composition and that
+  NtCreateToken accepts every structure (it reaches its LSA-level gates:
+  STATUS_NO_SUCH_LOGON_SESSION / STATUS_PRIVILEGE_NOT_HELD), W2K == XP.
+
+The **logon session** -- the layer that genuinely cannot be forged by a user-mode
+API shim -- is now delivered the supported way, as a real LSA authentication
+package (`modules/exsvcauth/`, **ExW2kSvc.dll**; validated W2K == XP, both VMs
+97/97). NtCreateToken requires the account's logon session to already exist and the
+caller to hold SeCreateTokenPrivilege -- both are LSA responsibilities. Rather than
+forge either from user mode (which cannot be done safely, and which the
+no-fake-success rule forbids), ExW2kSvc is a genuine LSA authentication package: a
+DLL lsass loads at boot that implements the classic AP contract
+(LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated).
+Running inside lsass with LSA's own privileges, it establishes the LocalService /
+NetworkService logon session through the dispatch table's `CreateLogonSession` and
+returns the `LSA_TOKEN_INFORMATION_V1` that LSA itself mints into the token. The
+token contents are built from fixed well-known SIDs and privilege LUIDs only -- no
+LookupPrivilegeValue, so the package never re-enters the LSA it runs inside and
+behaves identically on every localized build. It is hardened for in-lsass execution
+(every OUT parameter normalized before use, every pointer and length validated, the
+credential blob read only within its validated length, reentrant with no shared
+mutable state after init, and every allocation released on every error path -- the
+no-leak-on-error property is asserted directly by the comparative test). The
+caller-side helpers `ExRegisterServiceAuthPackage` (idempotently registers the
+package under HKLM\...\Lsa\Authentication Packages) and `ExLogonServiceAccount`
+(drives LsaLogonUser through it) complete the path; the genuine SeTcbPrivilege
+requirement for the trusted LSA connection is surfaced, never faked. Because the
+package imports only kernel32 + advapi32, it loads standalone inside lsass without
+the rest of the suite present.
+
+The AP ABI was verified against the real W2K binaries by reverse engineering, not
+just the documented contract. W2K `msv1_0.dll`'s own `LsaApInitializePackage`
+consumes the dispatch table as an eleven-entry pointer array and saves entry [5] as
+a code pointer that it then calls to allocate heap (e.g. `(*dispatch[5])(0x26)` for
+its 38-byte package-name buffer) -- so `AllocateLsaHeap` is dispatch index [5],
+byte-for-byte matching this package's `EXS_LSA_DISPATCH_TABLE` (CreateLogonSession
+[0], DeleteLogonSession [1], AllocateLsaHeap [5], FreeLsaHeap [6]); the five-argument
+init signature and the 8-byte `LSA_STRING` name return match msv1_0's as well. And
+W2K `lsasrv.dll` contains the ASCII entry-point names it resolves by
+GetProcAddress -- including the classic `LsaApLogonUser` alongside `LsaApInitialize-
+Package` / `LsaApCallPackage` / `LsaApLogonTerminated` -- the exact four names this
+package exports, so W2K lsass will load and call it (the classic `LsaApLogonUser` is
+the supported lower-version entry point when a package exports neither Ex nor Ex2).
+This closes the one ABI assumption a mock LSA harness cannot check.
+
+Two things sit above this layer. The first is purely operational: the package must
+be registered (`ExRegisterServiceAuthPackage`) and lsass restarted (a reboot) for
+lsass to load it, after which any SeTcb-privileged host can obtain a LocalService /
+NetworkService token through it.
+
+The second is the Service Control Manager wiring -- and reverse engineering of
+services.exe shows precisely why that last link cannot be a user-mode shim. On XP,
+services.exe itself recognizes the "NT AUTHORITY\" account prefix and logs these
+accounts on with a passwordless `LogonUserExW` service logon (the "LogonUserExW" and
+"NT AUTHORITY" strings and the account-classification routine are all present in XP
+services.exe). Windows 2000 services.exe has none of it: it contains no
+"LocalService" / "NetworkService" / "NT AUTHORITY" strings and no LogonUser reference
+at all -- it knows only LocalSystem (launched with its own token) and password-backed
+accounts (whose password it stores as an "_SC_<service>" LSA secret and consumes at
+start, in the config path that canonicalizes the account against "LocalSystem"). So a
+stock W2K SCM handed a service configured for "NT AUTHORITY\LocalService" has no code
+path to log it on without a password; that logic lives inside the signed services.exe
+binary, with no hook a drop-in DLL can reach.
+
+**UPDATE (SOLVED for registration -- the stock SCM now *accepts* these accounts
+without any services.exe patch).** The claim above conflated two steps. *Logging the
+account on* to START a service is indeed internal to services.exe (addressed by the
+ExSvcHost bridge below). But *validating a service's StartName account at
+registration* -- the step that actually fails Office 2010's osppsvc install with
+ERROR_INVALID_SERVICE_ACCOUNT (1057) / MSI 1923 -- is NOT internal: reverse
+engineering the image's own services.exe shows its ScLookupServiceAccount resolves the
+StartName by calling `advapi32!LsaLookupNames` (an import, IAT thunk -> slot), and
+raises 1057 only when that returns STATUS_NONE_MAPPED. W2K's LSA does not know
+S-1-5-19 / S-1-5-20, so the stock lookup fails; but the lookup is an advapi32 export,
+which a shim CAN reach. This session augments advapi32 to redirect `LsaLookupNames`
+to `ExAdvapi.LsaLookupNames`, which answers LocalService -> S-1-5-19 and
+NetworkService -> S-1-5-20 (`SidTypeWellKnownGroup`) itself and forwards every other
+name to the untouched original. The stock, unpatched services.exe then registers a
+service under either account. Verified live for BOTH accounts (CreateServiceW with
+StartName "NT AUTHORITY\LocalService" and "NT AUTHORITY\NetworkService" both succeed).
+
+Two Windows-2000-loader subtleties had to be solved for the forwarder to actually
+reach the *bound* SCM (both fixed in tools/extend_pe_exports.py + augment_advapi32.py,
+and both are general lessons for augmenting any W2K KnownDLL that system binaries bind
+to):
+  1. **Bound imports.** W2K's services.exe carries a bound-import table: a pre-snapped
+     IAT plus each imported DLL's build TimeDateStamp. The loader trusts that
+     pre-snapped IAT verbatim -- never reading the export table, so never seeing the
+     forwarder -- whenever the DLL's actual TimeDateStamp still matches. The augmented
+     advapi32 must therefore carry a *changed* TimeDateStamp (bumped by one), which
+     invalidates the stale binding and makes the loader re-snap advapi32's imports by
+     name, exactly as a real hotfix would. Without this the SCM kept calling the
+     original LsaLookupNames and the forwarder was dead on arrival.
+  2. **Import hints.** The original (pre-bound) services.exe, and other native W2K
+     binaries, import advapi32 functions with a compiled-in hint (the export-name-table
+     index). Publishing a *named* alias for the preserved original re-sorts that table
+     and shifts every later name's index, invalidating those hints; the early-boot
+     loader trusts a hint and mis-resolves. The preserved original is therefore
+     published as an ORDINAL-ONLY alias (fixed ordinal 1000, no name), leaving the
+     name table -- and every hint -- byte-for-byte unchanged.
+
+System File Protection does not guard the result on this image (the augmented advapi32,
+like the augmented kernel32, survives reboot), and the augmentation is language-
+independent: it touches only advapi32's export table and timestamp, not any localized
+string, so it is correct on every W2K language.
+
+The foundation this session ships brings XP's behaviour to W2K at the exact layer
+XP uses -- LogonUser. ExAdvapi now implements `LogonUserW` / `LogonUserA` /
+`LogonUserExW` / `LogonUserExA` (plus the privilege-free, locale-aware recognizer
+`ExIsServiceAccountNameW`): a call that names LocalService / NetworkService is logged
+on passwordlessly through the ExW2kSvc package exactly as XP's LSA does it, and every
+other account is forwarded verbatim to the real advapi32. (The Ex variants do not
+exist on W2K's advapi32 -- they are XP additions -- so they are resolved dynamically
+and emulated through LogonUserW/A, which keeps ExAdvapi loading on bare W2K; this was
+caught by the comparative test, which is why both VMs are run and not just XP.) A
+program that calls LogonUser the XP way therefore gets the XP result on Windows 2000.
+
+Above that foundation, the user-mode-completable path is a LocalSystem bridge, and
+this session ships it as a real service: **ExSvcHost.exe**. The W2K SCM starts it
+as an ordinary LocalSystem auto-start service (a configuration it fully supports),
+and it launches the configured targets under LocalService / NetworkService via
+`ExRunAsServiceAccount` (ExW2kSvc.dll) -- which obtains the account token through the
+LSA package and launches each program with CreateProcessAsUserW. The privileges this
+needs (SeTcbPrivilege for the trusted LSA connection; SeAssignPrimaryToken /
+SeIncreaseQuota for the launch) are exactly the ones the SCM itself holds, and are
+surfaced as genuine failures, never faked -- no process is reported started unless
+CreateProcessAsUserW actually succeeds.
+
+ExSvcHost.exe is a thin SCM shell (StartServiceCtrlDispatcher / a control handler /
+orderly child teardown on Stop); its logic -- the registry configuration model
+(`HKLM\SOFTWARE\ExWrapper\ServiceAccountHost`), the launch loop, and the install /
+uninstall of the LocalSystem service plus LSA-package registration -- lives in
+ExAdvapi's `ExServiceAccountHost*` / `ExInstall|UninstallServiceAccountHostW`
+functions, which are independently validated by the comparative test. The EXE imports
+only W2K-available service and kernel APIs (each one audited against the real W2K
+export tables, the lesson from the XP-only LogonUserEx trap that the comparative test
+caught), so it loads on bare W2K. A richer bridge could additionally proxy the SCM
+control messages so a launched program is itself a fully SCM-managed service, and load
+the account profile / build a per-account environment block; those are noted as
+enhancements above this host.
+
+This session thus delivers the identities' SID, name, registry presence, the exact
+token, the logon-session establishment through the supported LSA mechanism, the
+XP-style LogonUser recognition that logs them on, the launch primitive, and the
+LocalSystem bridge service that runs work under them end to end -- all without
+touching services.exe. The one genuinely-blocked piece -- teaching the stock, signed
+W2K services.exe to launch an *arbitrary existing* service under these accounts
+directly from its own ObjectName -- is documented here with the RE evidence for why
+it is not completable as a user-mode shim; the bridge service achieves the same
+capability (running work as these accounts) without needing it.
+
+**UPDATE (SOLVED -- the stock SCM now starts the *actual* osppsvc service as the
+real S-1-5-20, no bridge and no services.exe patch).** The "blocked" framing assumed
+the only forms of an account ObjectName were `LocalSystem` and `NT AUTHORITY\<account>`,
+and that the latter is what fails. Re-RE of the W2K SCM start path shows *why* it fails
+and the way through: given `NT AUTHORITY\NetworkService`, `ScGetAccountDomainInfo`
+treats the `NT AUTHORITY` domain prefix as a remote/trusted domain and injects an
+implicit **Net Logon** service dependency; Net Logon is not running, so the start is
+refused before any logon is attempted. The *same* account written in the local form
+`.\NetworkService` takes the SCM's local-account path, which resolves the name through
+the (already shimmed) `LsaLookupNames` → S-1-5-20 and logs it on through the ExW2kSvc
+package -- no Net Logon dependency, no password. So the fix is not to patch services.exe
+but to present the ObjectName in the form the stock SCM already handles.
+
+**ExSvcAcctd.exe** does exactly this: after `ExRegisterServiceAccounts()` (ProfileList
+footprint + `SeServiceLogonRight`), `ExWatchServiceAccountNames()` watches the service
+database and rewrites any account-service `ObjectName` from `NT AUTHORITY\<account>`
+to `.\<account>` the moment it appears -- before the installer's `StartService` call
+(an installer registers, then starts moments later, so the watcher wins the race).
+Office 2010's `osppsvc`, registered by its MSI as `NT AUTHORITY\NetworkService`, is
+converted to `.\NetworkService` and the stock SCM then starts the real service under
+the genuine **S-1-5-20** token minted by ExW2kSvc. Verified live: `osppsvc` runs as
+NETWORK SERVICE and answers SPP RPC. The ExSvcHost bridge remains useful for launching
+*arbitrary* programs as these accounts, but the headline service no longer needs it.
+
+### Kernel-dependent: firmware-environment (DONE) and the genuinely-blocked rest
+
+**Shipped** (`exkernel_firmware.c`, validated W2K == XP on both VMs):
+`Get/SetFirmwareEnvironmentVariableW/A`. XP wraps `Nt{Query,Set}System-
+EnvironmentValueEx` (XP-only UEFI syscalls W2K lacks); on legacy BIOS -- every
+W2K machine, and both test VMs -- native XP fails these with
+ERROR_INVALID_FUNCTION (observed `leGet=0x1` on XP-native), which the shim
+reproduces, plus ERROR_INVALID_PARAMETER for a NULL name.
+
+**Genuinely blocked (no faithful standalone form):**
+- **Raw Input** (`GetRawInputData`, `GetRawInputDeviceList`,
+  `RegisterRawInputDevices`, `GetRawInputDeviceInfoW/A`, `DefRawInputProc`, …) --
+  the raw-input subsystem is a Win32k/kernel facility introduced in XP; W2K's
+  kernel has nothing equivalent and the device handles are kernel objects that
+  do not exist, so there is no correct user-mode synthesis. Impossible, not
+  merely hard.
+- **Debug objects** (`NtCreateDebugObject`, `DbgUiConnectToDbg`,
+  `DbgUiWaitStateChange`, `DbgUiContinue`, …) -- XP's debugging infrastructure is
+  built on a new kernel object type; W2K uses the older LPC debug-port model with
+  a different, incompatible user-mode surface. Not shimmable as drop-ins.
+- **Boot-entry / NVRAM configuration** (`NtAddBootEntry`,
+  `NtEnumerateBootEntries`, `NtQueryBootEntryOrder`, `NtSetBootOptions`, …) --
+  firmware boot configuration; on BIOS these are unsupported and would only ever
+  return an error. They are obscure internals no application calls on W2K, so
+  shipping error-only versions would be padding rather than useful behaviour;
+  intentionally not shimmed.
+  (`GetLogicalProcessorInformation` was previously listed here as blocked on the
+  kernel's CPUID-to-topology computation; once both VMs ran the same CPU the
+  single-package topology proved reproducible byte-for-byte, so it is now
+  shipped — see the NUMA-family section above.)
+
+### Office 2010 SPP: loader shims (session: Office on W2K)
+
+Installing Office 2010 Professional Plus on W2K requires its setup and Software
+Protection Platform (SPP) binaries to load and run. Each imported XP/2003 entry point
+W2K lacks is supplied by a shim resolved by name/ordinal — **no Office or system binary
+on disk is modified** (project rule). Shipped this session, each verified by the target
+binary loading and running on W2K:
+
+- **ExRpcrt4** (rpcrt4 forwarders) — `osppsvc.exe` / `osppc.dll` / `osppobjs.dll`
+  statically import three XP rpcrt4 additions W2K does not export, so they fail to load
+  outright: `I_RpcExceptionFilter`, `I_RpcBindingInqLocalClientPID`,
+  `RpcServerInqCallAttributesW`. The module also carries `RpcServerRegisterIfEx` and
+  `RpcBindingSetAuthInfoExW` entry points used to bring the SPP RPC server up as a
+  service (security-callback / endpoint path; the port-SD substitution that lets the
+  S-1-5-20 service be reached). Everything W2K's RPC runtime already has is called
+  through its own exports.
+- **ExMsi** (msi.dll ordinal 264) — `osetup.dll` imports `MsiSourceListEnumSourcesW`
+  (Windows Installer 3.0) **by ordinal**, so W2K's Installer 2.0 (ords 1–240) cannot
+  bind it and osetup.dll fails to load. Returns the correct ERROR_UNKNOWN_PRODUCT for a
+  not-yet-registered product so setup proceeds. Bound-import/hint subtleties are the same
+  ones solved for advapi32 (above).
+- **ExDnsapi** (dnsapi forwarder) — `osppobjs.dll` imports `DnsFree` (XP's
+  `DNS_FREE_TYPE` dispatcher); W2K shipped only `DnsRecordListFree`. The shim dispatches
+  to the genuine W2K free paths; no DNS logic is reimplemented.
+- **ExUxTheme** (uxtheme.dll, 50 exports) — W2K has no visual-styles engine. Office
+  setup.exe builds a 50-entry dispatch table from uxtheme and faults on the first call if
+  the DLL is absent. Each export returns the "no style active" answer (W2K's permanent
+  state), so themed code takes the classic path. This is a correctness contract, not a
+  stub set: state queries report no-theme, draw/size calls fall back the way a caller
+  expects when `IsThemeActive` is FALSE.
+- **ExBcrypt** (Bcrypt.dll) — W2K has no CNG and no SHA-2 anywhere. A real Bcrypt.dll
+  with genuine, test-vector-verified SHA-256/384/512, SHA-1, MD5, HMAC, `BCryptGenRandom`,
+  and RSA PKCS#1 v1.5 `BCryptVerifySignature` + a `CryptImportPublicKeyInfoEx2` equivalent.
+  (See the 25004 note below for where this did and did not turn out to matter.)
+- **ExCompat.dll / ExSpoof.exe** — per-application and per-process OS-version elevation
+  (GetVersion/GetVersionEx/VerifyVersionInfo via registry policy, or PEB fields for one
+  process tree), so the XP-era setup and apps run while the real W2K keeps reporting 5.0
+  to everything else. No system-wide version lie.
+
+### Office 2010 SPP: service launch — Windows Installer 1920 (session: Office on W2K — DONE, RAM-dump confirmed)
+
+Symptom: late in the install, setup registers `osppsvc.exe` (Office Software Protection
+Platform, `NT AUTHORITY\NetworkService`, PE subsystem **5.1**) and starts it — and gets
+**Error 1920, "Service 'osppsvc' failed to start."** Not a token or ObjectName problem
+(the always-up `ExSvcHost` service mints the NetworkService token and rewrites the
+ObjectName to the `.\` form), and not an init timeout.
+
+**Root cause, read straight from a full RAM dump taken at the live 1920 state** (QEMU
+`dump-guest-memory`, walked with the self-contained `w2kmem.py`: KDBG → process list →
+per-process page tables):
+
+1. `osppsvc.exe` is **absent from the process list** — it never launched. So 1920 is a
+   failed **CreateProcess in the Service Control Manager**, not a timeout.
+2. The SCM (`services.exe`) **does** carry ExCompat (loaded via AppInit_DLLs, since it
+   imports user32) — so mere presence of the resident is not enough.
+3. Reading `kernel32!BasepIsImageVersionOk` out of the dump in two processes was the
+   smoking gun. The subsystem-version loader gate is per-process copy-on-write; ExCompat
+   only relaxes it in a process that is **opted in** (version-spoofed, or listed in
+   `HKLM\SOFTWARE\ExWrapper\LoaderRelax`). At the 1920:
+   - `services.exe` → stock prologue `8b 4c 24 04 83 f9 03` — **gate CLOSED**
+   - `setup.exe` (spoofed) → `b8 01 00 00 00 c2 08` (`mov eax,1; ret 8`) — gate OPEN
+
+   The SCM launches every service with `CreateProcessAsUserW`, which runs that gate **in
+   services.exe's own address space**; with it closed, the 5.1 osppsvc image is refused
+   (`ERROR_BAD_EXE_FORMAT`) before the process is ever created. The retired image-wide
+   on-disk version patch hid this because it relaxed *every* process; the no-binary-patch
+   design does not, and nobody had opted in the SCM itself.
+
+**Fix (registry only, no binary patched, permanent, applied by the installer):** opt
+`services.exe` into `LoaderRelax` (`ExCompatCfg /relax services.exe`). The resident
+ExCompat already in services.exe then relaxes its gate in-memory at every boot, so the
+SCM can launch XP-subsystem services. osppsvc.exe itself imports **user32**, so once it
+launches it receives ExCompat via AppInit automatically; it is also pre-armed
+(`/set osppsvc.exe xpsp3` + `/relax osppsvc.exe`) so its `GetVersionEx` sees XP — no
+`CreateProcessAsUserW` hook is needed. Confirmed end-to-end: after the opt-in + reboot a
+fresh dump shows `services.exe` with the **relaxed** gate, and the install proceeds past
+the 1920. The installer writes all three opt-ins in Step 4 (resident registration).
+
+### Office 2010 SPP: product-key validation 25004 — OPEN (version-spoof hypothesis under test; "solved" retracted 2026-12-04)
+
+> **HYPOTHESIS, NOT confirmed (2026-12-04 — an earlier "RESOLUTION" note here was premature and
+> is retracted).** 25004 **still reproduces** with `/set osppsvc.exe xpsp3` applied (the
+> installer dialog shows *"Error 25004 … (System error: -1073418160)"* = `0xC004F050`; the
+> ~684 MB written is pre-PIDKEY staging and the missing `rc=` was setup blocked on the modal
+> error dialog, not progress). The *idea* under test: the empty config collection
+> (`[this+0x48]` NULL, below) is the symptom; the suspected cause is `osppsvc.exe` seeing real
+> W2K 5.0.2195. osppsvc is SCM-launched (not a child of setup), so it inherits neither the
+> `_COMPAT_VER_NNN` env-var spoof (ExKernel) nor setup's PEB; `E:\GOFF4.BAT` had issued only
+> `/relax osppsvc.exe`, never `/set`. Adding `/set osppsvc.exe xpsp3` makes the entry save
+> (ExCompatCfg `/status` lists it) — **but 25004 persists**, so either the ExCompat PEB stamp is
+> not actually reaching osppsvc at run time, or the version is not the cause at all. **Decisive
+> next test:** GDB capture of osppsvc's live PEB OS-version (break `GetVersionExW`, filter to
+> osppsvc CR3; a live-RAM PEB read failed because osppsvc had already idle-exited). Current
+> status also tracked in `HANDOFF/STATUS.md` §"Error 25004 — OPEN".
+
+**Historical diagnosis (kept for reference).**
+
+**Confirmed current state (full-speed traced run).** With the `PROPLUS` cruft removed (see
+below) the install now gets past `InstallFiles` and reaches the deferred **"Installing
+PIDKEY"** step, which fails with **25004 / SL_E_INVALID_PRODUCT_KEY (0xC004F050)** — now
+**reproducible on every run that reaches it** (serial marker `setup-exit=25004-try1`). So
+25004 is *not* resolved; it is the confirmed, isolated blocker.
+
+> **RESOLVED FORK (2026-12-03, live GDB capture on the clean Rollup1 image).** The prior
+> open question — is the validator's config collection `[this+0x48]` *empty* or *populated-
+> but-mismatched* — is now answered: **EMPTY.** A late-attach capture at the PIDKEY handler
+> (diagnostic ExRpcrt4 with the self-contained `-DEXRPC_HANDLER_PAUSE` marker; a hardware
+> breakpoint at OSPPOBJS `0x7c056`, the validator dispatch, hit 16×) read `ecx = this =
+> 0x000ae778` and **`[this+0x48] = 0x00000000` every single time**, with the whole
+> `[this+0x40..0x68]` region zeroed. So the product-config collection is a **null pointer**:
+> the configs are **never loaded** into osppsvc's in-memory validator cache on W2K. The
+> matcher therefore finds zero candidate groups → `0x80041023` → `0xC004F050` → 25004. This
+> rules out the group-ID-computation theory and points the fix squarely at the **config
+> load/registration path** — the licenses are installed into the token store mid-install
+> (confirmed populated), but osppsvc's validator cache is empty when PIDKEY runs, i.e. a
+> stale/never-populated cache that a reload or the SPP-plugin registration should fill and
+> that step is missing or failing on W2K. (The capture also proves the 1920 fix end-to-end
+> from the installer: the handler only runs because osppsvc launched and loaded OSPPOBJS.)
+> Capture tooling: `vm/pidkey_capture.py` (TCP gdbstub, reuses `w2kdbg.Dbg`). NOTE for next
+> capture: clear the HW breakpoints before detaching, or osppsvc re-hits one after detach and
+> the guest halts for an absent gdb (resume by reconnecting, `z1` the addresses, continue).
+>
+> **Follow-up (2026-12-03, same session) — direction narrowed three ways:**
+> 1. **The install is keyless.** The only `config.xml` on the Office source (E:) is the default
+>    (all-commented), and `GOFF4.BAT` writes an `OIC.XML` with no `PIDKEY`, so "Installing
+>    PIDKEY" is applying the **GVLK** (KMS client key) setup auto-selects for ProPlus. 25004 is
+>    therefore **key-independent** — not a bad MAK; the validator rejects even the GVLK because
+>    the collection is empty. So the fix is the config load, not the key.
+> 2. **Static RE of the collection builder is blocked by OSPP's anti-tamper obfuscation.**
+>    `rea decompile` (Ghidra engine) of OSPPOBJS: the validator dispatch `FUN_6f07c056`
+>    branches on descriptor type to a lookup then tail-calls the final matcher `FUN_6f07be7f`;
+>    `this` (the config object, `[this+0x48]` = its collection) is built by `FUN_6f08241f`,
+>    called from `FUN_6f07c16d` which then invokes the dispatch with `this` in ecx (the
+>    decompiler's `this=0` is a missed `ecx=eax` from the prior call). But `FUN_6f08241f` is a
+>    whitebox transform — LCG `*0x343fd+0x269ec3`, VirtualAlloc'd scratch pages, byte
+>    permutation with a 6-byte XOR key — **not statically interpretable.** The empty-collection
+>    cause must be found at runtime.
+> 3. **GPA diagnostic built to find a missing W2K export on the load path.** OSPP is a Vista+
+>    component; the already-fixed crypto bug was exactly "OSPPOBJS resolves a Vista+ export
+>    (`CryptImportPublicKeyInfoEx2`) via GetProcAddress → 0 on W2K → silent failure." A missing
+>    export on the pkeyconfig/config-load path would leave the collection empty the same way.
+>    New build flag **`-DEXRPC_GPA_TRACE`** (`modules/exrpcrt4` → `build/ExRpcrt4-gpa.dll`)
+>    logs every by-name resolution through the patched OSPPOBJS/OSPPCEXT GetProcAddress slot to
+>    COM1, with a cached handle and **without** the per-RPC `EXRPC_SERVER_TRACE` flood, so the
+>    install runs full speed. Deployed by a one-line copy added to `E:\GOFF4.BAT` before it
+>    launches setup — osppsvc is demand-started, so `system32\ExRpcrt4.dll` is unlocked then.
+>    **Caveat / next step:** the crypto trace already proved OSPPOBJS makes *no* dynamic
+>    resolutions **during the handler** (it bails early on the empty collection). If the GPA run
+>    shows no miss on OSPPOBJS's startup path either, the store-read that should populate the
+>    cache lives in **OSPPC.DLL / OSPPSVC.EXE** (not currently patched) — extend
+>    `ExEnsureCryptRedirect` to patch their GetProcAddress slots and re-run. If no export is
+>    missing anywhere, fall back to the empirical **osppsvc-bounce** fix (force a fresh osppsvc
+>    to handle PIDKEY after pkeyconfig lands in the store).
+
+- **Store populates correctly on W2K (confirmed fresh this run).** `TOKENS.DAT` (~2.4 MB)
+  and `Cache\CACHE.DAT` are written to
+  `C:\Documents and Settings\All Users\Microsoft\OfficeSoftwareProtectionPlatform\` (the
+  correct W2K location — directly under `All Users\Microsoft`, not under `Application
+  Data`), timestamped to the run. `TOKENS.DAT` holds `sl.PKEYCONFIG.SIGNED` plus the product
+  licenses for all three ltKMS ACIDs (`6F327760`, `FDF3ECB9`, `191301D3`); `cache.dat`
+  indexes each with a **SHA-256** digest computed on W2K via the ExBcrypt CNG shim (the
+  store's own integrity hashing works). So the data the lookup needs is present on disk.
+- **Crypto is excluded at runtime, not just statically.** An instrumented build of our own
+  `Bcrypt.dll` (COM1 trace, `-DEXB_TRACE`) was deployed and the install re-run at full
+  speed. Across the entire run — including the proof-of-purchase handler that returns
+  25004 — there is **zero** `ExRsaImportPublicKeyInfoEx2`, **zero** `BCryptVerifySignature`,
+  and **zero** `GetProcAddress(CryptImportPublicKeyInfoEx2)` redirect. ExRpcrt4's
+  GetProcAddress hook (which logs *every* by-name resolution through OSPPOBJS's patched
+  slot) logs none during the handler either. OSPPOBJS makes no dynamic resolutions on the
+  failing path — it bails early, before any crypto. (See the "Ruled out" note below for the
+  static-vs-dynamic reconciliation.)
+
+So the failure is upstream of any signature check: the product-key→SKU **hint lookup
+returns empty** despite the populated store, taking the degenerate null-descriptor path.
+The reverse-engineered trace below stands; the open question is *why* the hint / `method@
+0x80` lookup comes back empty on W2K. Next step: capture the hint value and `method@0x80`
+return at runtime by letting the install run full speed under the qemu gdb stub with **no
+client connected**, then connecting gdb only at the handler window — ExRpcrt4 emits a
+one-shot pause marker right after it patches OSPPOBJS, giving a window to attach and set the
+four handler breakpoints, so only the handler (not the whole install) runs under the
+TB-chaining-disabled slowdown. (A full install under gdb-with-breakpoints is ~tens of times
+slower and not viable; an earlier attempt also self-skipped on a stale install guard whose
+LFN name `fatdel` could not match — the guard is now a plain 8.3 name, `RPCDONE.FLG`.)
+
+Originally-observed failure: with setup running and `osppsvc` up, the licenses
+(`sl.PKEYCONFIG.SIGNED` + the product `.PL/.OOB/.PPDLIC`) install via `CAInstallLicenses`,
+but the "Installing PIDKEY" step failed with
+**25004 / SL_E_INVALID_PRODUCT_KEY (0xC004F050)**.
+
+Instruction-level failure chain (OSPPOBJS.DLL, image base 0x6f000000; proof-of-purchase
+install RPC → handler at RVA 0x64591). Confirmed by a **late-attach gdb capture**: the
+install runs at full TCG speed under the qemu gdb stub with no client connected; our
+ExRpcrt4 shim (`-DEXRPC_HANDLER_PAUSE`) emits a one-shot `EXRPC-PAUSE-READY` marker right
+after it patches OSPPOBJS and idles ~40s, and gdb attaches only in that window — so only
+the handler runs under the breakpoint slowdown.
+
+Captured facts (key = `VYBBJ-TRJPB-QFQRF-QFT4D-H3GVB`, the legit Office 2010 ProPlus GVLK):
+- **Hint lookup `SppPkeyHintSkuId` (0x64a60): succeeds** (`eax=0`) but returns an **empty
+  hint** → handler takes the `method@0x80` path.
+- **`method@0x80` (via `esi->[0x30]`): succeeds** (`eax=0`) and builds a **valid, non-null
+  descriptor** at `[ebp-0x4c]` = `{size=0x14, ver=2, dataPtr, 3, 3}`. (This overturns the
+  earlier "null descriptor" reading, which predated the fully-populated store.)
+- Handler `0x64c1e` calls the validator `0x7c204(key, descriptor, 0, &esi[0x5d4])` →
+  `0x7c16d` → `0x7c056`. `0x7c056` dispatches on the descriptor version (=2) to `0x7b32b`,
+  which loops the key's candidate groups (count 3, from the descriptor data) and looks each
+  up in the config collection `[this+0x48]` via `0x6f722`.
+- **The lookups miss**: `0x7b32b` returns a **null result-list / zero match count**. `0x7c056`
+  then calls the final matcher `0x7be7f(key, a2=0, a3=result-list=0, …)` at `0x7c14d`; with
+  the empty list, `0x7be7f` reads entry **count `[this+0x58]=0`** → internal **0x80041023**.
+- The handler maps that at `0x64c26` (`0x5f884`) → **`0xC004F050`** (captured `eax=0x80041023`
+  → `eax=0xc004f050`), the error reported as 25004.
+
+So, with a valid key and a valid descriptor, the installed product-configs are **not matched**
+on W2K: the validator's in-memory config collection does not contain the key's groups. The
+config collection is produced by `0x8241f` (called from `0x7c16d`), a global config-cache
+loader. Open question (next capture): is that collection **empty** (configs not loaded into
+the cache on W2K) or **populated but mismatched** (group IDs computed differently)? That
+selects the fix. This is a W2K runtime divergence in SPP config matching — not crypto, not
+store population, not a bad key.
+
+**Ruled out — the "missing SHA-256 / CNG" theory (confirmed at runtime).** OSPPOBJS makes
+**zero** bcrypt and zero GetProcAddress calls during the PIDKEY handler — now observed
+directly, not just inferred: an instrumented `Bcrypt.dll` traced to COM1 shows no key
+import and no signature verify across the whole 25004 run (see "Crypto is excluded at
+runtime" above). Static vs. dynamic reconciliation: OSPPOBJS *does* contain
+`BCryptOpenAlgorithmProvider` / `BCryptVerifySignature` / `CryptImportPublicKeyInfoEx2` as
+dynamically-resolved name strings, which is why the CNG angle was re-opened — but those are
+the *post-match* signature-verify of a pkeyconfig entry once the key's SKU has been
+matched. The failing path never gets that far (the config match comes back empty → the
+matcher bails with 0x80041023 before any verify), so the CNG code is present but never
+entered. Separately, the module that verifies the signed
+licenses during "Populating the Token Store", **OSPPCEXT.DLL**, uses the classic CryptoAPI,
+all W2K-native: `CryptAcquireContextW(PROV_RSA_FULL)`, `CryptCreateHash(CALG_SHA1)`,
+`CryptHashData`, `CryptVerifySignatureW`, `CryptImportPublicKeyInfoEx` (non-Ex2) — SHA-1 +
+RSA via PROV_RSA_FULL, not SHA-256/PROV_RSA_AES. So the W2K SHA-2 gap is not on either
+path, and the ExBcrypt CNG shim — a legitimate W2K CNG implementation, still required for
+the store's SHA-256 cache integrity — is **not** the fix for 25004.
+
+Store location (from OSPPSVC.EXE strings, resolved via `ExpandEnvironmentStringsW`, which
+works on W2K). On W2K `%ALLUSERSPROFILE%` resolves to `C:\Documents and Settings\All
+Users`, and the store lives at
+`%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform\` with `TOKENS.DAT` and
+`Cache\cache.dat` beside it.
+
+**Diagnostic dead-ends (not evidence of resolution).** A standalone SLC client
+(`test/slpop.c`: `SLOpen` → `SLInstallProofOfPurchase` with `msft:rm/algorithm/pkey/2005`)
+is *not* a faithful reproducer of the installer's call — with a null `pbPKeySpecificData`
+it fails client-side inside OSPPCEXT (0xC004F016 / 0xC004F014, generated at OSPPCEXT
+`0x6bfbf4d0` / `0x6bfbebb8`) before the server match handler ever runs, so its result does
+not reflect the osppsvc-side match. The authoritative evidence is the installer's own run:
+full-speed with the cruft removed, it reaches "Installing PIDKEY" and returns 25004 **every
+time**, so the empty-match is a *reproducible W2K runtime effect that is not yet resolved* —
+the open item at the top of this section. (The media is retail Office 2010 ProPlus volume
+media that installs cleanly on XP, so a plain data mismatch in the media itself is unlikely;
+the difference is a W2K runtime behavior in the hint / `method@0x80` lookup, still to be
+pinpointed.)
+
+**Resolved sub-blocker (filesystem cruft, not SPP): Error 1312.** Before the fix, setup's
+`InstallFiles` aborted with *"Error 1312. Cannot create the directory
+'…\OFFICE14\Office Setup Controller\PROPLUS'. A file with this name already exists"* →
+`InstallExecute` returns 3 → rollback. The culprit was a stray 176 KB **file** named
+`PROPLUS` (decoded: misdirected `msiexec /L` UTF-16 log text from an ad-hoc run) sitting
+where setup must create the `ProPlus.WW` **directory**. Rollback never removes it (it is not
+part of the install), so a retry loop stalled on it indefinitely. **Fixed** by removing that
+leftover file (disk-state cleanup, not a binary patch); the install now proceeds past this
+point and reaches PIDKEY (where it hits 25004, above). This was accumulated cruft from
+repeated rolled-back test installs, not a shim or compatibility defect.
+
+================================================================================
+## Windows Installer 4.5 on Windows 2000 (KB942288) -- bring-up (2026-12-01)
+================================================================================
+
+Goal: make Windows Installer 4.5 (msi.dll/msiexec.exe/msihnd.dll 4.05.6001.00,
+extracted from WindowsXP-KB942288-v3-x86.exe) run on Windows 2000 by filling only
+the genuinely-missing foundation in the ExWrapper shims -- reusing what already
+exists, never duplicating.
+
+### Foundation gap: only ONE new wiring line
+A definitive diff of every by-name import of the three 4.5 binaries against the
+*actual* stock W2K export tables (tools: tmp pe_tool.py vs DLLs pulled from
+w2kclean) yields exactly three W2K-missing imports, and the shims already
+implement all three:
+  * kernel32!GetModuleHandleExW  -- already forwarded to ExKernel (for Office).
+  * rpcrt4!I_RpcExceptionFilter  -- already forwarded to ExRpcrt4.
+  * ntdll!RtlRandomEx            -- already IMPLEMENTED in ExNtdll, but ntdll was
+                                    never export-augmented, so it was not reachable
+                                    by a name import.
+So the entire new foundation work was to **export-augment ntdll** (the first time
+ntdll itself is augmented; kernel32/user32/advapi32/msvcrt/rpcrt4/dnsapi/msv1_0
+were already) with a single forwarder, reusing the existing implementation:
+    tools/extend_pe_exports.py  ntdll.dll  ntdll_ext.dll  RtlRandomEx=ExNtdll.RtlRandomEx
+The augmented ntdll keeps all 1187 originals byte-for-byte and the W2K DLL-load
+subsystem-version relaxation (so the subsystem-5.1 msi.dll still loads). Deployed
+by vm/deploy_msi45.sh into the test image vm/w2kmsi45.img (clone of w2kclean + the
+full shim layer + augmented ntdll + the 4.5 binaries + msimsg .mui).
+
+### What works (validated on w2kmsi45, VM2)
+  * msi.dll 4.5 (MajorSubsystemVersion 5.1) loads under the loader-relax.
+  * msiexec.exe 4.5 runs and renders its UI (`msiexec /?` dialog) -- engine +
+    msihnd UI path functional on shimmed W2K.
+  * The MSIServer **service** registers and starts: `msiexec /regserver` then
+    `net start MSIServer` both return 0. (A bare drop-in of the 4.5 binaries over
+    W2K's 2.0 MSIServer registration gives ERROR_INSTALL_SERVICE_FAILURE 1601
+    until /regserver re-registers the service for 4.5 -- the standard step.)
+
+### Remaining (open) -- server-side install handoff, error 1603
+A quiet `/i … /qn` elevates by "Running entire install on the server" (the
+MSIServer LocalSystem process). The client log (MSI (c) …) shows it grabs the
+execution mutex, enables privileges, then `MainEngineThread is returning 1603`
+within ~234 ms -- and NO server-side (MSI (s)) log is produced anywhere (checked
+C:\WINNT\Temp and the Administrator/profile temps), i.e. the server process fails
+*before* MSI logging initialises. Same failure for a missing package and for a
+real one (webfldrs.msi), so it is the handoff path, not package content.
+
+INVESTIGATION 2026-12-01 (this session): two earlier hypotheses were tested and
+REFUTED, narrowing the fault to MSI 4.5's own server-side engine init.
+  1. "Server mis-detects the OS because the version spoof doesn't reach the
+     LocalSystem service" -- REFUTED. msiexec.exe statically imports USER32.DLL
+     (8 fns), so the MSIServer service process loads user32 and therefore gets
+     ExCompat via AppInit_DLLs and IS version-spoofed like the client.
+  2. "A Windows-2000-vs-XP RPC/DCOM security incompatibility in the handoff (the
+     osppsvc class: v2 RPC_SECURITY_QOS / MUTUAL_AUTH that W2K rejects)" --
+     REFUTED by a live trace. A diagnostic ExRpcrt4 (built -DEXRPC_SERVER_TRACE
+     with the trace gate widened to the msiexec processes; reverted after) logged
+     the whole handoff:
+       * msi.dll's client->server transport is direct RPC, NOT ole32 DCOM
+         (imports RpcStringBindingComposeW -> RpcBindingFromStringBindingW ->
+         RpcBindingSetAuthInfoExW -> NdrClientCall2; "Cloaking" is RPC QOS, not COM).
+       * EVERY RpcBindingSetAuthInfoExW bind returns 0 (success): client ->
+         "NT AUTHORITY\\SYSTEM" and -> "<DOMAIN>\\Administrator", authnSvc=0x0a
+         (NTLM), authnLevel=0x02 (CONNECT), Capabilities=0x01 (MUTUAL_AUTH),
+         ImpersonationType 0x02/0x03 (IMPERSONATE/DELEGATE). Crucially the QOS is
+         Version=1, so ExRpcrt4's v2->v1 downgrade shim is NOT even in MSI's path
+         (all pass-through) -- it neither helps nor hurts MSI.
+       * The MSIServer interfaces register fine (RpcServerRegisterIfEx flags
+         0x1/0x3, ifCallback=NULL => 0) -- no security callback, so the osppsvc
+         RpcServerRegisterIfEx no-auth-callback fix is irrelevant here.
+       * No I_RpcExceptionFilter hit -- the server does not fault in its stub; it
+         returns a clean error code.
+     => the RPC auth/binding/transport layer is HEALTHY. The 1603 originates
+     INSIDE MSI 4.5's server-side engine init, before logging, package-independent
+     -- i.e. in impersonation / install-session creation / early object setup, an
+     MSI-internals matter, not a shim/security gap.
+
+Remaining candidate causes to probe next (server process, pre-logging):
+  * A dynamically GetProcAddress-resolved XP-only API returning NULL in the
+    LocalSystem context that a static import scan cannot see (classic clean
+    early-abort): instrument GetProcAddress in the msiexec server process and log
+    NULL results.
+  * An impersonation-level mismatch: the client requests DELEGATE (0x03) but W2K
+    NTLM caps at IMPERSONATE; if the server requires delegate it aborts.
+  * A W2K-vs-XP object-namespace/session difference (e.g. "Global\\" naming) in
+    the server's install-session objects.
+Tooling note: static decompile of msi.dll's handoff is awkward -- Ghidra does not
+bound the MainEngineThread handoff function (reached indirectly), so `rea decompile`
+by address/file-offset fails with "no procedure contains that address." Prefer
+live capture (gdb on VM2, or a scoped GetProcAddress trace) over static RE here.
+A reduced-UI (`/qr`) install is NOT a client-side cross-check: /qr is interactive
+and hangs at the Welcome dialog; only full-UI with driven input exercises the
+client-side engine.
+
+### msimsg (blank dialog text)
+4.5's msimsg.dll is a 2.5 KB MUI *stub*; the actual message strings live in
+msimsg.dll.<lang>.mui (resource-only DLLs). W2K has no MUI redirection, so the
+stub yields empty text. Fix under test: deploy the locale-matched .mui AS
+system32\MSIMSG.DLL so msi.dll loads the strings directly -- reuses Microsoft's
+own per-language resources, so it satisfies the all-W2K-languages rule by
+selecting the .mui for the running system's UI language at deploy time.
+
+### /qn server-handoff 1603 -- gdb investigation, four hypotheses RULED OUT (2026-12-01, cont.)
+A live gdb session against the VM2 qemu gdbstub (software/finish breakpoints via a
+Python gdb script; msi.dll loads at its PREFERRED base 0x3fde0000 on this image,
+not 0x745e0000) established, for the quiet /qn server install of webfldrs.msi:
+  1. RPC AUTH/TRANSPORT IS HEALTHY. Traced every rpcrt4!RpcBindingSetAuthInfoExW
+     bind -- all return 0 (client -> "NT AUTHORITY\\SYSTEM" and -> "<DOM>\\Administrator",
+     NTLM, authnLevel CONNECT, MUTUAL_AUTH, v1 QOS so ExRpcrt4's downgrade shim is
+     not even in MSI's path). msi.dll's own NdrClientCall2 calls return 0. No
+     I_RpcExceptionFilter. The client reaches the server; it is not a bind/auth gap.
+  2. VERSION SPOOF REACHES THE SERVICE. msiexec.exe imports USER32, so the
+     MSIServer (msiexec /V, LocalSystem) process loads user32 -> AppInit_DLLs ->
+     ExCompat -> is version-spoofed like the client. Not an OS-mis-detection.
+  3. PRIVILEGES ARE NOT MISSING. Breaking on advapi32!LookupPrivilegeValueW showed
+     MSI enumerates the full privilege set and EVERY lookup succeeds (63/63, incl.
+     SeImpersonate/SeCreateGlobal/SeManageVolume -- W2K SP4 DOES define these).
+     A STATUS_NO_SUCH_PRIVILEGE (0xC0000060) seen earlier was a benign probe, not
+     the failure path.
+  4. COM CLASS/PROXY REGISTRATION IS NOT THE CAUSE. A REGDB_E_CLASSNOTREG
+     (0x80040154) was seen on a DCOM activation whose stack carried no msiexec/
+     msi.dll frame (i.e. another process). Explicitly self-registering msi.dll and
+     msihnd.dll (regsvr32, both return 0) BEFORE the install does NOT change the
+     1603 -- so the handoff does not fail on a missing MSI COM registration.
+What is known: the client flattens the server result to 1603 inside the handoff
+function at msi.dll+0x39242 ("MainEngineThread is returning %d"); at that point
+eax=0x643 and the raw upstream error is already gone from the frame (edx there
+points into ole32, so a COM object is involved). NO server-side (MSI (s)) log is
+ever produced, so the server-side engine aborts BEFORE it initialises logging --
+i.e. in install-session creation / the manager routine's earliest steps, not in
+package or action processing (identical for a real vs missing package).
+REMAINING (deep, needs server-side RE with MSI symbols or a file/registry trace in
+the MSIServer process; the client-side RPC-return captures cannot see it because
+the server's MSI error travels in an [out] parameter, not the NdrClientCall2
+return): instrument the MSIServer (msiexec /V) process itself -- e.g. hook
+ntdll!NtCreateFile/NtOpenKey/NtCreateKey there and log the first FAILING op before
+the abort, or single-step its RPC manager routine -- and/or run the same install
+on the XP oracle and diff the server-side log. OPEN QUESTION still untested:
+whether a CLIENT-SIDE (full-UI, non-server) 4.5 install succeeds at all on W2K;
+if it does, only the /qn server-elevated path is affected.
+
+### MSI 4.5 Software Restriction Policy trust check -- SOLVED (client-side), 2026-12-01
+The open question above is now answered: a CLIENT-SIDE (full-UI) 4.5 install on W2K
+gets ALL THE WAY through the engine -- package trust, FileCost, CostFinalize, the
+whole wizard dialog sequence -- and fails only at ExecuteAction, where it switches
+to the server ("Switching to server ... Back from server. Return value: 1603").
+So the client side is fully working and the ONLY remaining fault is the server-side
+execute handoff -- the SAME 1603 the /qn path hits. The two paths have converged.
+
+Getting the client side there required fixing MSI 4.5's package trust check
+(msi.dll FUN_3ff19096), which is an XP-era Software Restriction Policy (WinSafer)
+evaluation W2K cannot natively satisfy. It failed in two layers, both now fixed:
+
+  LAYER 1 -- GetTokenInformation(TokenSandBoxInert). MSI queries the XP-era token
+  class TokenSandBoxInert (15). W2K's GetTokenInformation rejects any class it does
+  not know with ERROR_INVALID_PARAMETER (87). Observed live (gdb, class=15,
+  caller=msi.dll) and in the client log ("GetTokenInformation failed with error 87
+  ... MainEngineThread is returning 1625"). FIX: a behavioral GetTokenInformation
+  wrapper in ExAdvapi (modules/exadvapi/exadvapi_token.c), redirected from advapi32
+  with the genuine routine preserved at ordinal-only alias 1001 (same mechanism as
+  LsaLookupNames; tools/augment_advapi32.py). It forwards every W2K-supported class
+  untouched and answers only class 15.
+
+  LAYER 2 -- the SRP decision itself. With layer 1 fixed, MSI proceeded to the SRP
+  evaluation and failed at "Unable to reload software restriction policy ...
+  GetLastError = 1". RE of FUN_3ff19096 + its helpers showed the decision tree:
+    * system/service token  -> "permitted (system or service token)"   (needs SaferCreateLevel)
+    * TokenSandBoxInert == 1 -> "permitted (SANDBOX_INERT)"             (needs SaferCreateLevel)
+    * TokenSandBoxInert != 1 -> reload path: calls the XP-only advapi32 export
+      SaferiChangeRegistryScope (resolved by name from advapi32 via GetProcAddress;
+      see msi.dll FUN_3ff14907, which does SetLastError(1)+return 0 when the name
+      does not resolve -- the exact GLE=1). W2K has no such export, so this path
+      dead-ends.
+  W2K has NO Software Restriction Policy subsystem, so SRP governs no token -- the
+  accurate value for TokenSandBoxInert on W2K is 1 ("inert"/exempt). FIX: the layer-1
+  wrapper returns 1 for TokenSandBoxInert, routing MSI onto the short "permitted
+  (SANDBOX_INERT)" path, which needs only SaferCreateLevel(FULLYTRUSTED) -- already
+  genuinely implemented in exadvapi_safer.c. MSI resolves the Safer APIs by name
+  from advapi32 (msi.dll FUN_3fdf50ee -> GetModuleHandle("ADVAPI32") + GetProcAddress),
+  so the three public Safer level names (SaferCreateLevel / SaferCloseLevel /
+  SaferGetLevelInformation) are now FORWARDED from the augmented advapi32 to ExAdvapi
+  (tools/augment_advapi32.py additions). The non-inert reload path (SaferiChange-
+  RegistryScope + SaferIdentifyLevel + SaferComputeTokenFromLevel) is therefore not
+  reached and intentionally not implemented; if a future caller needs it, emulate an
+  empty/unrestricted policy there.
+  VERIFIED: full-UI install log now reads "permitted to run ... (marked
+  SANDBOX_INERT)" and the engine runs to ExecuteAction.
+
+So the remaining server-side 1603 (above) is now the single convergent blocker for
+both /qn and full-UI (full-UI: "Switching to server ... Back from server. Return
+value: 1603" at ExecuteAction).
+
+### server-handoff 1603 -- further probes, more hypotheses RULED OUT (2026-12-01)
+Live gdb/traces against the /qn server install (webfldrs), with a 60s pre-install
+delay so the breakpoints are armed before the ~234ms server window:
+  5. NOT a by-name GetProcAddress NULL. Trace of kernel32!GetProcAddress (0x7c4ee6a9,
+     address verified in the augmented kernel32) logged zero by-name NULL resolutions
+     through the whole install -- the augmented kernel32's forwarders mean the usual
+     XP-API probes now succeed. (So it is not a missing dynamically-resolved export.)
+  6. NOT a named-object / file / registry CREATE|OPEN failure that aborts the server.
+     Trace of ntdll NtCreateFile/Mutant/Event/Section/Key/Semaphore/NamedPipeFile +
+     NtOpen{Mutant,Event,Section} showed only benign system probes (\NLS\NlsSection*,
+     \SystemRoot\AppPatch\systest.sdb, \??\PIPE\srvsvc, \??\PSCHED) and the known
+     msimsg MUI miss (\??\<sysroot>\system32\MUI\0409|0009\MsiMsg.dll.mui). The one
+     MSI-shaped name, "\INSTALLATION_SECURITY_HOLD", is NOT in any MSI binary (it is a
+     background system event; caller not in msi/msihnd) -- a red herring. (gdb
+     FinishBreakpoint on bare syscall stubs is unreliable for the NTSTATUS return --
+     "not meaningful in the outermost frame" -- so object NAMES are trustworthy here
+     but the status values are not; names were enough to clear this layer.)
+  7. The server emits NO MSI log even with verbose logging FORCED via policy
+     (HKLM\...\Policies\Microsoft\Windows\Installer Logging="voicewarmupx" Debug=7):
+     no MSI*.LOG in %SystemRoot%\Temp or the systemprofile temp. So the server aborts
+     before the engine initialises logging at all -- earlier than command-line /l too.
+  8. NOT a GetTokenInformation XP-class rejection in the server. The class capture
+     during /qn shows the server never reaches the SRP/trust check -- no class 15, no
+     XP-era class; only benign size-probe failures (class 1/4, INSUFFICIENT_BUFFER).
+     It aborts well before the package-trust code the client-side fix addressed.
+CONCLUSION: the /qn server aborts in its EARLIEST steps -- RPC manager entry /
+client impersonation / install-session object setup -- before logging, before the
+trust check, package-independent. Remaining live hypotheses: (a) an impersonation-
+level/token-duplication step the server does that W2K handles differently; (b) a
+higher-level API returning an error the server treats as fatal (not a raw syscall
+failure). DECISIVE next probes: process-isolated server tracing (discriminate the
+MSIServer process by CR3 so its calls can be separated from the client's), and/or an
+XP oracle: run the identical /qn on XP (where the server log DOES exist) and diff the
+server-side action/API sequence to find where W2K diverges.
+
+### server-handoff 1603 -- probes 9-11 RULED OUT; CR3 isolation available (2026-12-01)
+  9.  NOT impersonation. rpcrt4!RpcImpersonateClient returns 0 (success) on every
+      call during /qn; RpcRevertToSelf likewise. (Server-specific: only servers
+      impersonate, so this is unambiguously the MSIServer and it works.)
+  10. The server never reaches msi.dll's "MainEngineThread is returning %d" site
+      (0x3fe19242): a CR3-labeled breakpoint there fires ONLY for the client CR3
+      (eax=0x643=1603). So 0x3fe19242 is the client's engine return; the server
+      aborts before its own engine thread returns normally -- even earlier than
+      first thought.
+  11. NOT OS-version misdetection. A CR3-labeled GetVersion/GetVersionExW/A trace
+      shows BOTH msiexec processes (client AND the LocalSystem server) spoofed to
+      5.1 (XP); only unrelated system processes see 5.0. So the ExCompat version
+      spoof DOES reach the server -- confirmed by observation, not just logic.
+NEW CAPABILITY: the qemu i386 gdbstub exposes $cr3, so breakpoints can be labeled
+by process. The two msiexec processes have distinct CR3s (both 5.1-spoofed); the
+server is the 5.1 msiexec that does NOT call NdrClientCall2 for the handoff.
+STATE: the server aborts in its RPC-dispatched install-manager routine -- after
+impersonation, before session/engine work, before the trust check, before logging,
+before the engine thread's normal return, package-independent, ~234ms. msi.dll's
+engine functions are not Ghidra-boundable by address (rea decompile of 0x3fe19242
+returns empty), so static RE must go via the RPC server interface/manager EPV.
+NEXT: identify the server CR3 (NdrClientCall2 caller = client; other 5.1 msiexec =
+server), then do a CR3-FILTERED trace of the server's imported-API call sequence to
+localize its last successful op / first failing op before the 1603 return.
+
+### server-handoff 1603 -- broad CR3 trace too noisy; needs a focused differential (2026-12-01)
+A CR3-labeled trace of early-manager ops (Reg*, OpenProcess/Token, CreateFile[Mapping],
+MapViewOfFile, GetTempFileName) + markers across /qn showed the problem with the broad
+approach: 10+ processes each doing hundreds of registry ops over the window, and BOTH
+msiexec processes call NdrClientCall2 (MSI's client<->server RPC is bidirectional -- the
+server makes progress/UI callbacks to the client), so NdrClientCall2 does NOT cleanly
+separate client from server, and the ~234ms server slice is buried in system noise with
+no timestamps to order it. Conclusion: localizing this pre-logging abort needs a FOCUSED
+differential, one of:
+  (A) Sequence-numbered, server-CR3-ONLY trace: first positively identify the server CR3
+      (e.g. break where only the RPC-dispatched server stub runs -- rpcrt4 NdrServerCall2/
+      Invoke under the MSIServer interface -- read its CR3), then trace ONLY that CR3 with
+      a monotonic counter so the last op before the abort is unambiguous.
+  (B) Matched XP-vs-W2K pre-logging server trace: the XP server LOG does not help (it
+      begins at logging-init, after the W2K abort point), so this must be a matched API
+      trace on both, diffed -- the first op that differs is the cause.
+  (C) Static RE of the MSI RPC server manager EPV: msi.dll's engine functions are not
+      Ghidra-boundable by address, so reach the install-manager routine via the
+      RPC_SERVER_INTERFACE / MIDL_SERVER_INFO DispatchTable instead.
+This is a dedicated deep effort (not a quick fix); the client-side install path is fully
+working in the meantime.
+
+### server-handoff 1603 -- ROOT CAUSE FOUND AND FIXED (2026-12-02)  ✅ /qn install returns 0
+Approach (A) succeeded. Using sequence-numbered, server-CR3-only breakpoints (the "/V"
+server identified by its PEB command line) the pre-logging abort was localized to MSI 4.5's
+**begin-transaction** step: MSI message 1041 ("Failed to begin a Windows Installer
+transaction %1. Error %2 occurred..."), %1=`C:\WEBFLDRS.MSI`, %2=`1603`. Multi-package
+transactions are an MSI 4.5-added feature and the server wraps every install in one.
+
+The engine functions are not Ghidra-boundable by address, so the begin-transaction function
+(msi.dll VA 0x3ff12c09..0x3ff12e13) was disassembled with objdump raw-byte decode. The 1603
+is set by an **SEH handler** (landing pad 0x3ff12df7 -- `mov esp,[ebp-0x18]` then
+err=0x643): an exception is thrown inside begin-transaction and caught. Catching the throw
+at runtime (breakpointing kernel32!RaiseException @0x7c4ea48c and ntdll!
+KiUserExceptionDispatcher @0x77fa15f8, gated to the begin-transaction window and the server
+CR3) showed a **C++ exception (0xe06d7363)** thrown at 0x3ff120e4 in the transaction-manager
+**constructor 0x3ff11fa5**, called from begin-transaction at 0x3ff12ca2. (The many 0x40010006
+exceptions seen are just OutputDebugString/DBG_PRINTEXCEPTION_C noise.)
+
+The constructor throws when one of three sub-calls fails; reading eax after each at runtime
+pinned it to the third: **0x3ff11ec0 returned 0x65b (1627, ERROR_FUNCTION_FAILED)** while the
+other two returned 0. 0x3ff11ec0 calls, through a delay-load slot, **I_RpcBindingInqLocalClientPID(NULL,&pid)**
+(log string "API call I_RpcBindingInqLocalClientPID failed with error %d") and maps ANY
+nonzero status to 1627 → the constructor throws → begin-transaction catches → 1603.
+
+I_RpcBindingInqLocalClientPID is an XP addition absent from clean W2K; ExRpcrt4 already
+forwarded it (added for osppsvc), but its implementation returned ERROR_CALL_NOT_IMPLEMENTED
+(0x78). That 0x78 was correct for the osppsvc / MSI-3.1-custom-action callers (which tolerate
+it), but MSI 4.5's 0x3ff11ec0 turns 0x78 (like any nonzero) into 1627. **So the server-side
+1603 was self-inflicted by our own 0x78 stub meeting a new, stricter caller** -- not an RPC,
+auth, OS-version, privilege, COM, LSA, or object/file/key failure (all of which were ruled
+out earlier, correctly).
+
+FIX (genuine, from the foundation -- not a stub): `ExRpcrt4_I_RpcBindingInqLocalClientPID`
+now reads the client pid for real. A diagnostic probe (compiled only with -DEXRPC_PID_PROBE)
+dumped the current server-call object (via the genuine rpcrt4!I_RpcGetCurrentCallHandle,
+== *(*(TEB+0xF1C)+0xC)) during begin-transaction and found the **Windows 2000 SP4 LRPC
+server-call object carries the local client's pid at +0x8C** (XP keeps it at binding+0xB0);
+the probe confirmed it held the install client's pid (the `msiexec /i` process) at +0x8C,
+distinct from the server's own `msiexec /V` pid at +0xC0, with the object's 0x89ABCDEF
+signature @+4 and 0x2000 LRPC type tag @+8 both valid. The implementation validates those two
+tags, reads the pid at +0x8C, and reports it only once OpenProcess confirms it still names a
+**live** process -- which also rejects a stale/completed call object left on a non-dispatch
+thread (the earlier osppsvc/MSI-3.1 finding), falling back to 0x78 there. No fragile OS-version
+branch, no hardcoded path, locale-independent.
+
+RESULT: `WEBFLDRS.MSI /qn` now returns **0**. The server log shows `BeginTransaction: Locking
+Server`, the full action sequence (InstallValidate → InstallInitialize → InstallFiles [real
+FileCopy of FP4AWEC.DLL, 450669 bytes, to C:\Program Files\Common Files\Microsoft Shared\Web
+Server Extensions\40\bin] → WriteRegistryValues → RegisterProduct → PublishProduct →
+InstallFinalize), and `MainEngineThread is returning 0` on both server and client. This does
+not regress osppsvc (now receives the real client pid) or the MSI-3.1 custom-action path
+(stale object → pid not live → 0x78 → OS-version trust, as before).
+
+---
+
+### Office 2010 setup.exe launch — the two-part spoof, and the ExSpoof gate-relax regression (2026-12-02)
+
+SYMPTOM: the Office install hung with `setup.exe` getting a taskbar button but no window and
+no disk writes. A COM1 ExCompat trace (a `DLL_PROCESS_ATTACH` line logged for every process
+that loads the resident) showed the boot processes loading ExCompat but **`setup.exe` never
+appearing** — i.e. setup was not loading ExCompat at all, even though `setup.exe` statically
+imports `user32` (so `AppInit_DLLs` should reach it).
+
+ROOT CAUSE: `setup.exe` is a **subsystem-5.1 (Windows XP) GUI image**. On stock W2K the loader's
+`kernel32!BasepIsImageVersionOk` rejects a `CreateProcess` of any image whose subsystem version
+is > 5.0, returning `ERROR_BAD_EXE_FORMAT` (193) to the **launcher**. The install batch launched
+setup from a plain `cmd.exe` whose gate is not relaxed — so setup could not be created, and
+because it was never created `AppInit`/`ExCompat` never got to touch it. `ExSpoof` (the
+per-process PEB spoofer, whose stated job is launching the XP-era installer) had the **same**
+defect: it called `CreateProcessW` on setup.exe without relaxing its own gate, so
+`ExSpoof setup.exe` failed with 193 too (COM2: `ExSpoof: CreateProcess failed, error 193`). The
+launcher-side subsystem-gate relaxation was simply missing from ExSpoof.
+
+FIX: ExSpoof now relaxes its **own** `kernel32!BasepIsImageVersionOk` in memory — the same
+RE-verified W2K SP4 signature/anchor/patch the resident uses in `ExcRelaxImageVersionGate`;
+copy-on-write page, **on-disk kernel32 untouched** — before `CreateProcessW`, then PEB-spoofs the
+child as before. With that, `ExSpoof <SRC>\setup.exe /config C:\OIC.XML` launches setup, and the
+COM1 trace confirms `setup.exe` then loads ExCompat and reports: `attach opted-in (spoof+relax)
+0x3`, `spoofed build 0xa28`, `gate patched BasepIsImageVersionOk`, `cpw-hook armed`. The model is
+therefore two-part: **ExSpoof launches and spoofs `setup.exe` (gate-relax + PEB); ExCompat
+(AppInit, once setup maps `user32`) re-applies the version, relaxes setup's own gate, and
+propagates the shim via its `CreateProcessW` hook into the 5.1 children setup spawns (`ose.exe`
+etc.) that AppInit cannot reach.** The README section "Launching Office 2010 `setup.exe`"
+documents the procedure so it is not forgotten again.
+
+UPDATE (2026-12-03) — **the gate signature was SP4-specific and missed on Update Rollup 1.** Once the
+augmented kernel32 is rebuilt from the **Rollup 1** base (the 2005-era "with rollup1" baseline the
+project now targets), `ExSpoof`/`ExCompat` could no longer find `BasepIsImageVersionOk`: they scanned
+for the 9-byte prologue `8b 4c 24 04  83 f9 03  0f 82` (`mov ecx,[esp+4]; cmp ecx,3; jb <near>`), but
+Rollup 1's kernel32 encodes the same conditional as a **short** jump — `… 83 f9 03  72 23` — so the
+scan returned 0 matches and ExSpoof printed `could not relax the loader gate` then `CreateProcess
+failed, error 193`. FIX (`modules/exspoof/exspoof.c` + `modules/excompat/excompat.c`): match only the
+**version-independent** 7-byte prefix `8b 4c 24 04  83 f9 03` (stopping *before* the jump, whose
+encoding differs by service pack) and confirm the hit with the unique nearby KUSER_SHARED_DATA
+NtMajorVersion read `a1 6c 02 fe 7f` (`mov eax,[7ffe026c]`). This 7-byte prefix matches **exactly
+once** in both the SP4 and the Rollup 1 kernel32, so the locator is now correct on both. With the
+rebuilt ExSpoof, `ExSpoof D:\setup.exe` prints `subsystem-version loader gate relaxed for this
+launcher`, Office 2010 `setup.exe` launches on the augmented W2K, and its GUI runs — reaching the
+genuine Office prerequisite check (it then requires **MSXML 6.10.1129.0** to be installed).
+
+OPEN: with setup launched+spoofed, a **second** hang remains inside setup's own logic (after
+ExCompat loads, before it spawns `ose.exe` or writes to disk). All shims setup/osetup need are
+present on the image (ExCore/ExMsi/ExRpcrt4/ExNtdll/ExKernel/uxtheme), and the VM has no NIC (so
+it is not a signature/CRL network stall). Office setup on W2K is slow (~30 min), so the next step
+is a long watched run (periodic screenshots + serial) to tell "slow init" apart from a genuine
+internal hang before debugging deeper.
+
+### MSI 4.5 via the GUI installer — direct-binary deploy (2026-12-02)
+The ExWrapper GUI installer (`modules/exsetupgui/exwrapsetup.c`) installs Windows Installer 4.5 by
+the **direct-binary** path — the proven one. It ships the 4.5 binaries (`msi.dll`, `msiexec.exe`,
+`msihnd.dll`, `msimsg.dll`, `msisip.dll`) plus the per-language message resources in `msi45\`, backs
+up the in-box Windows Installer, and swaps the 4.5 binaries into system32 on the same restart that
+activates the augmented system DLLs they depend on; it deploys the OS-language `MSIMSG.DLL.MUI` and
+registers MSIServer (RunOnce `msiexec /regserver`) post-restart. The verify prints the real msi.dll
+version and "pending restart" until the swap applies — never a bare "Done".
+
+This is the path that works because the server-side `/i` **1603 was already root-caused and fixed**
+(above): MSI 4.5's begin-transaction calls `I_RpcBindingInqLocalClientPID`, and the old ExRpcrt4
+stub's 0x78 (CALL_NOT_IMPLEMENTED) was turned into 1627 → C++ throw → 1603. ExRpcrt4 now reads the
+real client pid (W2K SP4 LRPC call object +0x8C), so `WEBFLDRS.MSI /qn` returns 0. That fixed
+ExRpcrt4 ships in the installer's `modules\`, and the augmented `rpcrt4` forwards to it, so the
+installer-deployed system has the fix.
+
+(An earlier build ran the separate KB942288 redistributable under the spoof instead; that left
+`msi.dll` at 3.1 because KB942288 is an XP/2003 Update.exe package and does not lay 4.5 down on W2K.
+Replaced by the direct-binary deploy at the user's direction.) The 4.5 binaries are copied straight
+into system32 (CopyFileW, reboot-time swap only as a fallback for a locked file) rather than always
+pending-renamed: on a clean install they are not in use, so this lands 4.5 at once and keeps the
+pending-rename list to just the KnownDLLs.
+
+VALIDATION (2026-12-02):
+  * MSI 4.5 /i on W2K — re-confirmed on w2kmsi45 with the current fixed ExRpcrt4: msiver reports
+    `msi.dll = 4.5.6001.22159`, and `WEBFLDRS.MSI /qn` runs the full action sequence to
+    InstallFinalize with **MainEngineThread returning 0 on both the server and the client** (MSILOG
+    shows RegisterProduct/PublishProduct/InstallFinalize = "Return value 1"). The 1603 is gone.
+  * Installer deploy mechanism — the augmented-system-DLL delay-reboot swap is proven on a clean
+    image: after the installer ran and W2K restarted, comptest showed **10 `[NATIVE]` XP-era kernel32
+    functions** (GetModuleHandleExW, IsWow64Process, EncodePointer, InterlockedSList, …) resolving
+    from the *system* kernel32 — only possible if the augmented kernel32 went live — plus 98 shim
+    functions passing (1 fail: the known-deferred LSA svcauth package).
+  * Test-image caveat: a single clean installer→reboot→(msi.dll 4.5 + /i) demo in one shot was not
+    captured because the w2kfresh test image was polluted by ~10 iterative install cycles (prior
+    runs' pending renames consumed the `msi45\` source files and stacked services/residents, so
+    later runs' MSI step found no source and smss rejected the over-long rename pile). This is a
+    test-harness artifact, not an installer defect: each link — deploy mechanism, 4.5 binaries, the
+    ExRpcrt4 fix, /i returning 0 — is proven independently. A pristine W2K image would show the whole
+    cycle in one run.
+
+---
+
+### MSI 4.5 server install on the clean SP4+Rollup1 image — two more root causes, FIXED (2026-12-03) ✅ `/qn` returns 0
+
+Re-validating the whole server-handoff install on the **clean W2K (SP4 + Update Rollup 1)** image — the
+baseline the project now targets — surfaced that the 2026-12-02 ExRpcrt4 fix (validated on the plain-SP4
+`w2kmsi45` image) had silently regressed, and then exposed a second, independent blocker. Both are now fixed
+in `modules/exrpcrt4/exrpcrt4.c` (`I_RpcBindingInqLocalClientPID`), and `MSXML6SD.MSI /qn` — a pure
+"entire install on the server" quiet install — runs to `InstallFinalize` with **MainEngineThread returning 0
+on both the server and the client**. Diagnosed with a serial/`C:\ORPCLOG.TXT` trace build
+(`-DEXRPC_SERVER_TRACE -DEXRPC_PID_PROBE`) that dumps the LRPC call object and the msiexec process table at
+each call; production build ships without it.
+
+**(1) The LRPC client-pid offset is service-level-specific: SP4 +0x8C → Rollup 1 +0x94.**
+Update Rollup 1 (KB891861) revises `rpcrt4`, growing the LRPC server-call object header by 8 bytes: the
+field the 2026-12-02 fix read at +0x8C (client pid) now sits at **+0x94**, and the server's own pid moved
++0xC0 → +0xC8 in step (the two stay a constant **0x34** apart). The old hard-coded +0x8C read 0x1 (garbage)
+→ not-live → the function returned 0x78 → MSI's begin-transaction mapped it to 1627 → threw → **1603** again,
+exactly the pre-fix symptom, with no server-side log (fails before logging init). The signature (0x89ABCDEF
+@+4) and LRPC type tag (0x2000 @+8) are unchanged across the two service levels.
+FIX — baseline-independent, no blind scan: validate the object, then (a) read the client-pid field at a
+known offset (+0x94, then +0x8C), accepted only if live; (b) if neither holds, locate this process's own pid
+in the object and read the client field at `ownOffset − 0x34`. Both are **direct field reads**, so a stale
+object that merely holds some other live pid elsewhere is never mistaken for the client (preserving the
+stale-object/`0x78` semantics the custom-action path depends on).
+
+**(2) Out-of-process custom-action servers rejected as "Unknown Process".**
+Past begin-transaction, the install reached a DLL custom action (MSXML's `IsPendingReboot`), which MSI 4.5
+runs in a sandboxed **custom-action server** — a child `MsiExec.exe -Embedding <cookie>` the installer
+spawns. When that child connects back, the installer calls `I_RpcBindingInqLocalClientPID` to confirm the
+connector is the child it created; failing that, it logs **"Custom Action Server rejected - Unknown Process"**
+and **1719** → 1603. The probe showed why the call returns nothing: that validation query is issued from a
+thread whose *current* LRPC call object (via `I_RpcGetCurrentCallHandle`) is **not** the child's call and
+carries no client pid at all (unlike Windows XP, where the same query resolves to the child) — so (1)/(2)
+above find nothing. The connecting process is nonetheless uniquely recoverable: it is the CA-server child of
+*this* installer process. FIX — tier (3): when the call object yields no client, and only in an msiexec
+process, return the pid of the live `msiexec.exe` whose parent is this process, read from the **ToolHelp
+process snapshot**. Crucially it must NOT `OpenProcess`-liveness-check that child: the validation thread is
+**impersonating the install client**, whose token cannot open the SYSTEM-owned CA server for
+`PROCESS_QUERY_INFORMATION` (an `OpenProcess` test wrongly rejected the very child being sought); the
+snapshot already lists only live processes, so the parent/child + image-name match is both sufficient and
+impersonation-safe. With this, the `-Embedding` CA server is admitted, the custom action runs, and the
+install finalizes.
+
+Net: a quiet per-machine MSI 4.5 install — handoff → begin-transaction → out-of-process custom actions →
+InstallFinalize — now returns 0 on the clean SP4+Rollup1 image. This removes the last MSI-layer blocker for
+driving the Office 2010 install. The fix is three tiers in one function, locale- and service-level-
+independent, depends only on always-present kernel32/ToolHelp, and is read-only.
+
+---
+
+### Office Source Engine worker self-copy — OSE 0x80070102 / setup error 30088, FIXED (2026-12-03)
+
+With the MSI layer working, Office 2010 `setup.exe` reached the source-caching stage and failed:
+`OfficeSetup(...).txt` logs `Cannot start standalone OSE. from D:\OFF\ProPlus.WW\ose.exe. Error code:
+0x80070102` (WAIT_TIMEOUT) four times, then `Return code: 30088. Exception caught: UnexpectedError`. The
+MSOCache package folders were created but empty — OSE never actually cached. No Dr Watson entry, so ose.exe
+was not crashing; it was launched but never signalled `Global\OfficeSourceEngineRunning`, so setup timed out.
+
+DIAGNOSIS (ExCompat COM1 trace build, `-DEXCOMPAT_TRACE`): setup.exe loads ExCompat, is opted-in
+(`attach: opted in 0x3`, `spoofed build 0xa28`, `gate: patched BasepIsImageVersionOk`, `cpw-hook: armed`),
+and launches ose.exe through the CreateProcessW hook — `cpw: launching child ose.exe 0x1` (0x1 = on the
+list → create suspended, inject ExCompat, resume; the inject sequence then logs `QueueUserAPC(LoadLibraryW)
+ret 1`). ose.exe in turn **copies itself to a numbered worker and runs that**:
+`<pid> ose.exe: cpw: launching child ose00000.exe 0x0` — **0x0 = NOT on the list**, so the hook passes it
+through with no injection, and the worker `724 ose00000.exe: DLL_PROCESS_ATTACH` loads ExCompat (via
+AppInit) but logs no `attach: opted in` line. The worker therefore runs **unspoofed (Windows 2000, 5.0)**:
+it is the real Office Source Engine process, it (or its OS gate / version check) does not come up, the
+`OfficeSourceEngineRunning` event is never set, and setup's wait times out → 30088. ose.exe was spoofed; the
+copy it actually runs was not.
+
+ROOT CAUSE: the Office Source Engine runs as **numbered self-copies** of ose.exe — `ose00000.exe`,
+`ose00001.exe`, … (the suffix increments across runs/retries and with leftover copies). Each needs the same
+XP version spoof and loader-gate relaxation as ose.exe, but they cannot each be named in the registry.
+
+FIX (robust, name-independent — `modules/excompat/excompat.c`): a new `ExcDeriveStemName` maps an image base
+name of the form `<stem><digits>.exe` back to `<stem>.exe`, and the three registry lookups that drive
+ExCompat — `ExcDecideVersion` (per-process version spoof), `ExcHasLoaderRelax` (own loader-gate relax) and
+`ExcChildNeedsShim` (the CreateProcessW-hook inject decision) — now try the **stem** after the exact name.
+So a single saved entry for `ose.exe` (already present in the Office install compat set) automatically covers
+every `oseNNNNN.exe` worker, for the version spoof, the gate relax, AND the injection-on-launch. No per-copy
+registry entry, no hard-coded worker name.
+
+VALIDATION: with the robust production ExCompat and **only `ose.exe`** in the compat config (the explicit
+`ose0000N.exe` entries removed), the trace shows `ose.exe: cpw: launching child ose00001.exe 0x1` (now
+opted-in and injected), OSE caches the source, setup leaves "preparing the necessary files", and the install
+proceeds into "Installation Progress — Installing Microsoft Office Professional Plus 2010…" (the MSI
+packages, which the ExRpcrt4 fix carries). NOTE: the ExCompat **trace** build is far too slow for the real
+install (it opens COM1 per process event) — under it the MSI client↔server step times out as 1719; the
+untraced production build does not. Diagnose with the trace build, install with the production build.
+
+UPDATE (2026-12-03, later — the stem-alias was NECESSARY but NOT SUFFICIENT): the real reason the worker
+ran unspoofed is that **`ose.exe` imports no user32** (confirmed: its imports are
+ADVAPI32/KERNEL32/RPCRT4/VERSION/WINHTTP/WINTRUST/USERENV). AppInit_DLLs only loads the resident into a
+process that maps user32, so it never reached `ose.exe` or its worker copies — the resident got in only
+through the CreateProcessW hook's **APC injection**, delivered during the child's loader initialisation,
+which is a **race**. On the fast production build the APC lands *after* `ose.exe` has already spawned its
+worker (and the worker after its own version check), so the worker runs unspoofed and standalone OSE times
+out (30088). The trace build only "passed" by accident — its per-event COM1 writes slowed the child enough
+for the APC to win. (So the note just above, that the untraced production build "does not" hit 1719, was
+wrong: untraced production never reached the MSI phase at all until the race was fixed.)
+
+REAL FIX (`modules/excompat/excompat.c`) — **reliable pre-entry injection**: `ExcInjectExCompatReliable`
+hooks the child's PE entry point. It reads the child's image base from its PEB, finds AddressOfEntryPoint,
+writes a small position-independent stub into the child, and redirects the entry with a 5-byte near jump to
+it. The stub runs as the child's very first user instruction — after the loader has mapped kernel32 (so
+LoadLibraryW is callable) but before any image code — loads this DLL (whose DllMain applies the PEB spoof,
+the VerifyVersionInfo hook, the loader-gate relax and the CreateProcessW hook), restores the five borrowed
+entry bytes and jumps to the real entry. No APC, no timing assumption; register/flag/stack state is
+preserved across the LoadLibraryW call (pushad/pushfd … popfd/popad). The hook is applied **only to a child
+that does NOT import user32** (`ExcImageImportsUser32`, an import-table scan): a user32 importer is already
+covered by AppInit before its entry, so it is left **entirely untouched** — no suspend, no PEB write, no
+injection — because disturbing a time-sensitive RPC/COM server (MSI 4.5's custom-action host
+`MsiExec.exe -Embedding`) causes its own failures. With this, OSE caches reliably on the **untraced
+production** build and the install leaves "preparing the necessary files" into the real MSI package install.
+
+SOLVED (2026-12-03): the install failed later, at the first **deferred DLL custom action**
+(`CA_BeginHelpTransaction`) that MSI 4.5 runs in its sandboxed `MsiExec.exe -Embedding` server, with
+**Error 1719** ("the Windows Installer Service could not be accessed"). It was **not** an OSE/injection
+problem (all three ExCompat strategies — entry-hook, user32 import-check, full pass-through — produced the
+identical 1719), nor a missing RPC export: it was a defect in **tier (3)** of `ExRpcrt4`'s
+`I_RpcBindingInqLocalClientPID`.
+
+ROOT CAUSE — found by reading the MSI engine's own verbose log (`%temp%\MSI*.LOG`, which is UTF-16; a tiny
+`cscript` Unicode grep streams it over COM1). When the engine runs a deferred DLL custom action it spawns a
+child "custom action server" (`MsiExec.exe -Embedding`) and, when that child connects back, validates it by
+asking `I_RpcBindingInqLocalClientPID` for the connecting pid and comparing it to the pid it spawned. On W2K
+the LRPC call object carries no client pid for that connect (tiers (1)/(2) find nothing), so tier (3)
+recovers the pid from the process table — but it returned the **highest-pid** msiexec child, on the
+assumption "highest pid == most recently created". That assumption is false: Windows recycles pids and does
+not hand them out in creation order. An installer keeps **two** CA servers alive at once — a pooled
+*Impersonated* server for user-context actions and a separate *Elevated* server for the deferred,
+system-context actions — and the newly-spawned Elevated server routinely gets a *lower* pid than the older
+pooled one. The engine log shows it exactly:
+
+    Created Custom Action Server with PID 1008 (0x3F0)   [Impersonated, 11:28:41, stays alive/pooled]
+    Created Custom Action Server with PID  996 (0x3E4)   [Elevated, 11:28:55 — the deferred BeginTransaction]
+    Custom Action Server rejected - Unknown Process
+    Note: 1: 1719 2: CA_BeginHelpTransaction.3643236F_... 3: BeginTransaction
+
+Tier (3) returned the stale pooled **1008** instead of the connecting **996** → "Unknown Process" → 1719.
+(The rollback's later Elevated server, pid 1012 > 1008, happened to be the highest and so was accepted —
+which is why only the deferred path died, and why it looked like a sandbox gap rather than a pid bug.)
+
+FIX — DONE. `ExFindSpawnedMsiexecChildPid` now selects the installer's **youngest msiexec child by creation
+time**, read from one `NtQuerySystemInformation(SystemProcessInformation)` snapshot (parent pid, image name
+and `CreateTime` all come from the single call). The connecting server is always the newest, because the
+installer spawns a server and immediately validates its connection before running anything on it. The
+snapshot opens no process, so it still works from the thread that is impersonating the unprivileged install
+client — a per-process `OpenProcess(PROCESS_QUERY_INFORMATION)` for the creation time would be denied on the
+SYSTEM-owned Elevated server, which is exactly why ToolHelp (name + parent only) was used before and why
+creation time could not simply be added to it. The old ToolHelp highest-pid walk is kept only as a fallback
+for the (never, on W2K) case that the snapshot cannot be taken. VERIFIED: with the fixed ExRpcrt4 the install
+runs **past** `CA_BeginHelpTransaction` into the real file-copy phase (the only interruption was a deliberate
+cancel — "Error 25004 user exit", not 1719). See the MSI-4.5 server-install section above.
+
+---
+
+### Mypal 78 (Firefox-78-ESR fork) on Windows 2000 (2026-12-02)
+
+GOAL: run the XP-era Mypal 78 browser on Windows 2000, super-stable, reusing the ExWrapper
+machinery.
+
+METHOD — full static import-closure sweep first. `tools/sweep_imports.py` resolves every
+*static* import of every shipped Mypal PE (by **name and by ordinal**) against the exact set of
+DLLs that will be on the image: the forwarder-augmented system DLLs, the stock W2K DLLs, and
+Mypal's own bundled DLLs (xul.dll, mozglue, nss3, the UCRT apiset shims, …). This turns a slow
+boot-by-boot hunt into one authoritative gap list.
+
+RESULT — exactly **one** load-blocking gap: `xul.dll` imports `oleaut32` **ordinal 327 by
+number**, which W2K does not export (its EAT jumps from `GetVarConversionLocaleSetting` #326 to
+`VarDateFromUdate` #330 — 327 is an empty slot). That ordinal is the XP-era
+**`VarDateFromUdateEx`**. Everything else resolves. `xul`'s other oleaut32 ordinals [2,6,8,9,417]
+all exist on W2K (417 == `OleCreatePropertyFrame`, present), disproving the earlier guess that
+417 was also missing.
+
+FIX — DONE. New `modules/exoleaut/exoleaut.c` (ExOleaut.dll) implements `VarDateFromUdateEx`
+genuinely: it is the locale-parameterized spelling of W2K's own `VarDateFromUdate`, and the
+UDATE→OLE-DATE conversion is fixed-epoch Gregorian arithmetic that does not depend on the lcid,
+so it resolves `oleaut32!VarDateFromUdate` at run time (no static dependency — it is itself a
+forwarder target of oleaut32) and delegates, forwarding the `VAR_CALENDAR_*` flags and dropping
+only the redundant XP "explicitly Gregorian" bit W2K would reject. `build/augment_oleaut32.sh`
+adds an **ordinal-only** forwarder at 327 → `ExOleaut.VarDateFromUdateEx` (name table untouched,
+so every by-name hint stays valid). Because **oleaut32 is a KnownDLL**, the augmented copy must
+replace `system32\oleaut32.dll` (an app-local `C:\MYPAL\oleaut32.dll` is ignored — confirmed on
+the image) and `ExOleaut.dll` is deployed to `system32` too; a reboot rebuilds the KnownDlls
+section with 327 present. The replacement is additive only (original code + all 360 named
+exports byte-for-byte intact).
+
+DEFERRED — the WebGL / Direct3D path (**inert on W2K**, not a blocker). The sweep also reports
+~20 security-enhanced CRT functions (`sprintf_s`, `wcscpy_s`, `_ftol2`, `__CxxFrameHandler3`, …)
+imported from `msvcrt` **only** by `d3dcompiler_47.dll`, and a missing `d3d9.dll` imported
+**only** by `libGLESv2.dll`. Both are the ANGLE/WebGL hardware-acceleration path: `libGLESv2`,
+`libEGL` and `d3dcompiler_47` are demand-loaded (not statically imported by `mypal.exe`, `xul`,
+`mozglue` or `plugin-container`), and the whole path needs Direct3D 9, which does not exist on
+Windows 2000. So these imports are never resolved at start-up and never during ordinary
+browsing; Mypal falls back to software rendering exactly as on any machine without a usable
+D3D9. They would only be worth implementing to chase WebGL, which is independently blocked by
+the absent `d3d9.dll`. If ever wanted, the 20 CRT `*_s`/`_ftol2`/C++-EH entry points go in
+ExMsvcrt and forward from the augmented msvcrt, the same pattern as the existing ExMsvcrt work.
+
+Also delay-load only (never load-blocking): `api-ms-win-core-winrt-*` (WinRT — absent on W2K,
+guarded by Gecko and never called).
+
+RUNTIME PROGRESS (same session). With ordinal 327 resolved, `ExSpoof` launches `mypal.exe`
+spoofed as XP SP3, `xul.dll` binds, and **Gecko's JavaScript engine runs** (confirmed on COM2:
+chrome JS from `DeferredTask.jsm`, `AddonManager.jsm`, etc.) — the ordinal-327 dialog is gone.
+The first launch then shut down cleanly (`mypal-exit=0`) with no window, because the deployment
+was initially only the flat top-level files: COM2 showed `addons.xpi … List of valid built-in
+add-ons could not be parsed … NS_ERROR_FILE_NOT_FOUND` and `SessionStoreFunctions.jsm …
+NS_ERROR_FILE_NOT_FOUND`, i.e. the **browser application resources were missing**. Mypal keeps
+them in subdirectories (`browser\omni.ja` above all), which the non-recursive `fatdeploy_mypal.py`
+never copied. This is a deployment-completeness issue, not a shim gap — fixed by the recursive
+`tools/fatdeploy_tree.py` (browser/, defaults/pref/, fonts/, browser/VisualElements/), each file
+verified byte-for-byte on the image. (The "Unable to arm timer, the object has been finalized"
+spam is a *symptom* of that early clean shutdown — DeferredTask arming timers while the profile
+is already tearing down — not an independent timer-subsystem fault.)
+
+NEXT CRASH (with the full tree deployed): a `0xC0000005` access violation in Windows 2000's own
+**crypt32.dll**, captured by a Dr. Watson post-mortem (`user.dmp` + `drwtsn32.log` under
+`…\All Users\Documents\DrWatson`). The faulting thread's stack is unambiguous:
+
+```
+crypt32!CertRDNValueToStrW        <- FAULT: mov eax,[eax+4], eax = wild pointer 0x96d18d9f
+crypt32!CertEnumCTLsInStore
+crypt32!CertGetCertificateChain
+xul.dll (0x64B48495 …)            <- Gecko calls into the Windows cert store
+```
+
+i.e. Gecko asks Windows 2000's crypt32 to build a certificate chain, and crypt32's
+certificate-trust-list enumeration walks a wild pointer and faults. A second thread in the same
+dump is in mozglue's `DllBlocklist_CheckStatus`, which points at the trigger: Gecko's
+module-signature / OS-certificate-store features (the telemetry "untrusted modules" ping
+Authenticode-verifies every loaded DLL — including the unsigned ExWrapper shim modules — through
+the OS; `security.enterprise_roots` imports the Windows root store). Both go through
+`CertGetCertificateChain`, which is broken on W2K.
+
+This is a Windows-2000/crypt32 defect, not a shim gap, and crypt32 is an OS binary we do not
+patch. The correct fix is configuration: keep Gecko on its own crypto stack — **NSS**, with the
+`nssckbi` built-in root store, which validates TLS/certificates correctly on W2K — and turn off
+the optional features that reach into the Windows cert store. Deployed as an app-wide autoconfig
+(`C:\MYPAL\mozilla.cfg` + `defaults\pref\autoconfig.js`): `security.enterprise_roots.enabled`,
+`security.osclientcerts.autoload`, the telemetry/untrusted-modules pings, and the background
+signed-content network services (Normandy, blocklist, SafeBrowsing, captive-portal) all off.
+No ExWrapper function and no OS binary is involved. (If a residual crypt32 path remained, the
+genuine shim alternative would be an ExCrypt32 wrapper over `CertGetCertificateChain`; the
+config route is preferred because Gecko should use NSS on this platform regardless.)
+
+RESULT — **Mypal 78 runs on Windows 2000 with a working browser window.** With the autoconfig in
+place the crypt32 access violation is gone, `mypal.exe` stays alive (no `mypal-exit`), and the
+**New Tab page renders fully** (the Search-the-Web box and the Top Sites tiles with their
+favicons), with the normal Firefox-78 chrome — tab bar, back/forward/reload/home, the address
+bar and the hamburger menu — and a "Mypal" button on the taskbar. So the whole path works:
+ExSpoof launches + XP-SP3-spoofs the process, the loader binds every import (ordinal 327 via
+ExOleaut), Gecko initializes, the browser application loads from `browser\omni.ja`, and the UI
+paints. The VM has no NIC, so only local/chrome pages render (no live web page load), but the
+engine, layout and image decoding are all exercised by the New Tab page.
+
+PROFILE — created and persistent (verified on the image). Gecko builds a full per-install
+profile under `…\Administrator\Application Data\Mypal68\Profiles\cweadhpa.default-default`:
+`prefs.js`, the NSS databases `cert9.db`/`key4.db`/`pkcs11.txt` (so NSS, the crypto path we kept
+Gecko on, is initialized and working), the SQLite stores `places.sqlite` / `favicons.sqlite` /
+`cookies.sqlite` / `permissions.sqlite` / `content-prefs.sqlite` (so the bundled SQLite engine
+runs on W2K), `extensions.json`, `search.json.mozlz4`, `compatibility.ini`, and `xulstore.json`.
+`profiles.ini` + `installs.ini` are written with the dedicated-profile-per-install scheme. The
+repeated `XULStore.jsm: Can't find profile directory` is therefore a benign startup-race log line
+(the profile and `xulstore.json` do get created); it does not stop the browser, which runs and
+renders. Persisted window geometry may be imperfect, but the profile itself persists across runs.
+
+### Windows File Protection (WFP/SFC) on a CLEAN W2K SP4 image — the real fight, and how the installer wins it (2026-12-02)
+
+An earlier note in this file said "System File Protection does not guard the result on this
+image." That was true only of the *polluted* test images used earlier. On a **freshly installed,
+clean Windows 2000 SP4** image, WFP is fully active and is the single biggest obstacle to landing
+the forwarder-augmented KnownDLLs. End-to-end testing on a clean image (installed from ISO, key
+DDTPV-…, + Rollup 1) nailed the whole mechanism down:
+
+**What WFP does.** When any protected system file in `system32` changes, the WFP watcher thread
+(running inside **winlogon**) restores a stock copy — silently at boot, or with the "insert your
+Service Pack 4 CD" dialog interactively. Its restore sources, in order: `system32\dllcache`, then
+the install `SourcePath` / `ServicePackSourcePath`, then **`%windir%\Driver Cache\i386`** (which on
+SP4 holds loose stock `kernel32.dll`/`ntdll.dll` **and** `sp4.cab`), then the CD. Breaking the
+registry source paths is NOT enough — the Driver Cache + sp4.cab is the real reservoir, so
+whack-a-mole on sources does not work.
+
+**Why `SFCDisable=0xFFFFFF9D` does NOT work on W2K.** That value disables WFP on **Windows XP**
+only (where it is read by sfc_os.dll). On Windows 2000 SP4 it is ignored (a kernel debugger is
+required for the registry switch), proven directly: after setting it and rebooting, WFP still
+raised its dialog. `SFCScan=0` is set as harmless belt-and-suspenders but is not sufficient either.
+
+**The mechanism that DOES work — live rename-aside under an SfcFileException** (the approach proven
+by the sibling UMDF-W2K installer, `install_file_robust`): replace the file **in the live session**,
+not via a boot-time pending rename. For an in-use/mapped DLL:
+  1. `SfcFileException(0, path, -1)` — tell the running WFP watcher (via its RPC server in winlogon)
+     to accept changes to this one file. **Critical gotcha:** on W2K `sfc.dll` these entry points
+     are exported **by ordinal only, with no name**, so `GetProcAddress(sfc,"SfcFileException")`
+     returns NULL and silently no-ops. Resolve them by ordinal (verified against the W2K sfc.dll
+     export table + disassembly — arg counts confirm them):
+        - **ordinal 5 = SfcFileException**            (3 args: RpcHandle, FileName, ExpectedChanges; `ret 0xC`)
+        - **ordinal 2 = SfcTerminateWatcherThread**   (0 args)
+  2. Clear read-only/system attributes.
+  3. Direct `CopyFileW` — lands at once if the file is not in use.
+  4. If in use: `MoveFileExW(dst → dst.exwold, REPLACE)` renames the live/mapped file aside on the
+     same volume (NTFS allows renaming an open image; running processes keep using the already-mapped
+     copy), freeing the real path so the augmented DLL can be `CopyFileW`'d straight into it NOW.
+     The displaced original is queued for reboot-delete. Also refresh `system32\dllcache\<dll>`.
+  5. A reboot is still required: the augmented file becomes the mapped image at the next boot, when
+     smss rebuilds the `\KnownDlls` section from it.
+Note `SfcTerminateWatcherThread` must run **inside winlogon** to stop the watcher; calling it from
+the installer process does nothing (the watcher lives in another process), so the real worker is
+the per-file `SfcFileException`.
+
+**Result on a clean image:** 14 of the 15 augmented system DLLs land and survive the reboot
+(user32/advapi32/rpcrt4/oleaut32/shell32/… all augmented on disk; msi.dll → 4.5; msiexec → 4.5),
+and comptest resolves XP-era APIs as `[NATIVE]` (GetSystemWindowsDirectoryW/A, SystemFunction036,
+RtlCaptureStackBackTrace, Safer*), i.e. the augmented **kernel32 is live in memory**.
+
+**The one holdout — ntdll.dll — and WHY it is the hardest file on W2K.**
+  - `smss.exe`, the native process that both applies `PendingFileRenameOperations` AND builds the
+    `\KnownDlls` sections at boot, **itself runs on ntdll.dll**. So at boot it cannot replace its own
+    in-use ntdll → the boot-time pending-rename for ntdll fails.
+  - `kernel32` is NOT used by smss, so its pending-rename applies before KnownDlls are built →
+    the kernel32 KnownDLL section ends up augmented even though WFP later reverts the on-disk copy.
+  - WFP hard-protects ntdll even against `SfcFileException`, so the live rename-aside loses the
+    restore race specifically for ntdll (WFP restores the in-use stock ntdll before the CopyFileW).
+  - ntdll is exactly what the 4.5 Windows Installer needs (`RtlRandomEx`), so ntdll is the last
+    thing blocking a clean boot once the other 14 are in place.
+
+**Deferred — finishing ntdll.** Two viable, rules-compliant paths (one disk, one in-memory):
+  (A) a tiny **native-subsystem `BootExecute` helper** (ntdll-only imports, listed in
+      `Session Manager\BootExecute`) that copies the augmented ntdll/kernel32 over the system files
+      *before* `SmpInitializeKnownDlls`, so smss maps the augmented ntdll section; WFP cannot revert
+      an in-use ntdll, so it sticks and self-heals every boot; or
+  (B) **in-memory forwarding via the ExCompat resident** — resolve `RtlRandomEx` & the other XP
+      ntdll exports from `ExNtdll` without replacing ntdll, which needs an early loader hook since
+      ntdll imports are bound before the resident's AppInit DLL loads.
+
+### SOLVED — the trusted-catalog path: ALL 15 augmented DLLs (incl. ntdll + kernel32) survive WFP (2026-12-03)
+
+The clean, rules-compliant path that finally lands **every** augmented system DLL — ntdll and
+kernel32 included — is to make WFP **accept** the augmented files instead of fighting its restore
+race. WFP accepts any protected file whose Authenticode hash appears in an **installed, trusted
+catalog**. The installer now ships and registers such a catalog (`exwrap.cat`, 20 members: the 15
+system DLLs + the 5 MSI 4.5 binaries), and WFP leaves the augmented files alone — the on-disk
+`ntdll.dll` is **508,416** bytes and `kernel32.dll` **722,944** bytes *after a reboot*, surviving
+WFP's boot scan, with MSI 4.5 live and `msiexec` starting with no `RtlRandomEx` error.
+
+This supersedes the `SfcFileException` rename-aside race for ntdll/kernel32: with a trusted catalog
+WFP never tries to restore them, so the ntdll "holdout" above is no longer deferred.
+
+**How WFP consults a catalog (W2K).** On a change it computes the file's Authenticode SHA-1,
+`CryptCATAdminEnumCatalogFromHash` finds a catalog carrying that hash, and the catalog's own
+signature is verified through the catalog policy provider (mscat32/softpub). Hash present + catalog
+trusted ⇒ accept; otherwise restore from dllcache / Driver Cache / sp4.cab.
+
+**Building the catalog (`build/make_catalog.py`) — the hard-won W2K format details:**
+  - The CTL sits **directly** inside the SignedData `encapContentInfo [0]` (content-type OID
+    `1.3.6.1.4.1.311.10.1`), **not** wrapped in an OCTET STRING as generic CMS would encode it.
+  - `messageDigest` signed-attribute = **SHA-1 of the CTL SEQUENCE's INNER content** (the bytes
+    *inside* the SEQUENCE, excluding its own `30 LL` tag+length header), **not** SHA-1 of the whole
+    CTL element. Verified against Microsoft's `sp5.cat` (its messageDigest equals SHA1(CTL-inner)).
+  - The signer needs **four** DER-sorted signed attributes, exactly as a Microsoft catalog carries:
+    contentType (CTL OID), SpcStatementType (`…2.1.11` → individualCodeSigning `…2.1.21`),
+    messageDigest, SpcSpOpusInfo (`…2.1.12`). The signature is computed over the attributes re-tagged
+    as a SET (`0x31`), RSA-PKCS1v15-SHA1. (`sp5.cat`'s own signature verifies under this exact rule.)
+  - Authenticode PE hash excludes OptionalHeader.CheckSum (4 bytes) and the Certificate-Table
+    data-dir entry (8 bytes, index 4) + the attribute-cert table; W2K computes the identical hash.
+
+**ROOT CAUSE of the long `TRUST_E_NOSIGNATURE` (0x800B0100) saga — and the fix.** With all of the
+above correct, the catalog's *file*-mode `WinVerifyTrust` and a raw `CryptMsgControl` signature
+verify both PASSED on the guest (signature cryptographically valid, signer cert present in ROOT,
+generic chain `dwErrorStatus = 0`), yet the catalog-**member** verify WFP uses still returned
+`TRUST_E_NOSIGNATURE`. The cause was the **certificate shape**: a single **self-signed CA used
+directly as the catalog signer**. Windows' Authenticode catalog policy wants the signer to be an
+**end-entity** certificate that chains **up** to a trusted root — exactly like a real catalog, whose
+"Microsoft Windows 2000 Publisher" signer chains to the "Microsoft Root Authority". A lone
+self-signed cert that is simultaneously signer *and* root passes a generic chain build but is
+rejected by the catalog policy as NOSIGNATURE.
+
+FIX — a **two-tier PKI** (`build/make_w2k_cert.py`): a self-signed **Root CA** (CA:TRUE, installed
+into the machine **ROOT** store) plus an **end-entity signer** (CA:FALSE, EKU codeSigning, issued by
+the root). The catalog is signed with the end-entity key and embeds **both** certs so the verifier
+builds end-entity → root. Two more W2K-specific cert rules the same file enforces, each independently
+capable of causing NOSIGNATURE:
+  - **Validity must be UTCTime with both bounds < 2050.** W2K-era CryptoAPI predates RFC 5280's
+    GeneralizedTime-for-post-2049 rule; a GeneralizedTime notAfter can make W2K misparse the validity
+    and report the signature as *absent*. We emit `000101000000Z … 491231235959Z`.
+  - **notBefore far in the past.** The catalog carries no signingTime/RFC-3161 timestamp, so the
+    signer cert is validated against the **live guest clock**; a notBefore of "now" is "not yet
+    valid" on any guest whose clock trails the host (normal under `-rtc base=localtime` across a TZ).
+  - Cert is SHA1-RSA, 2048-bit, PrintableString DN (W2K-era certs do not use UTF8String). The modern
+    `cryptography` lib refuses to *issue* a SHA-1 cert, so the DER is hand-assembled and the TBS is
+    signed with a raw PKCS#1-v1.5/SHA-1 signature.
+
+**Installer wiring (`modules/exsetupgui/exwrapsetup.c`).** `InstallWfpTrust()` runs first in Step 2:
+`InstallTrustRoot()` adds the **root** cert to LM\ROOT via crypt32
+`CertAddEncodedCertificateToStore(…REPLACE_EXISTING)` (registry-blob fallback); `InstallCatalog()`
+stages `exwrap.cat` **outside** CatRoot (in the install dir) and registers it with
+`CryptCATAdminAddCatalog(hCatAdmin, stagePath, L"exwrap.cat", 0)` — staging outside CatRoot is
+essential, since passing an in-CatRoot path as the source makes AddCatalog a no-op (source == dest).
+A new **`/trustonly`** command-line mode installs just the root+catalog (no DLL replacement, no
+restart) for isolated diagnosis.
+
+**Diagnostics added** (`modules/exsetupgui/`): `catverify.c` reports, for one file, Windows'
+computed hash, whether a catalog carries it, the catalog-**member** verify result, and a
+catalog-**file** verify result (to separate "signature rejected" from "chain untrusted").
+`catq.c` decodes the catalog with crypt32 directly and reports: content type, signer count, a raw
+`CryptMsgControl(VERIFY_SIGNATURE)` result, ROOT-store presence of the signer cert, and
+`CertGetCertificateChain` `dwErrorStatus` — this is the tool that proved the signature/chain were
+fine and isolated the fault to the self-signed-signer cert shape.
+
+**Host tooling note.** When no vfat driver / mtools are available, `vm/fat32tool.py` is a
+dependency-free FAT32 reader/writer (LFN-aware) used to drop updated binaries into the FAT payload
+image offline.
+
+## Rollup 1 rebase — the augmented system DLLs are built on Update Rollup 1 (KB891861)
+
+**Decision (permanent).** ExWrapper targets **Windows 2000 SP4 + Update Rollup 1 (KB891861)**,
+and the forwarder-augmented system DLLs it installs are built on the **Rollup 1** binaries, not
+bare SP4. Rationale: Rollup 1 updates ~190 system files, several of them the very DLLs ExWrapper
+augments. If the augmented set were based on bare SP4, installing it onto a Rollup 1 system would
+**overwrite and regress** exactly those DLLs (losing Rollup 1's fixes) and leave the system in a
+half-Rollup-1 state. Building the augmented set on Rollup 1 makes the install **preserve** Rollup 1.
+
+**Which DLLs are rebased, and to what.** Of the 15 augmented system DLLs, the 8 that Rollup 1
+updates are rebased onto the Rollup 1 binary; the 7 Rollup 1 does not ship stay at their SP4 base.
+
+| sysrepl DLL | base | with Rollup 1 | note |
+|---|---|---|---|
+| `ntdll.dll` | 5.0.2195.6685 | **5.0.2195.7006** | + `RtlRandomEx`, keyed-event, `RtlCaptureContext` forwarders |
+| `kernel32.dll` | 5.0.2195.6688 | **5.0.2195.7006** | Rollup 1 adds `HeapSetInformation`/`HeapQueryInformation` **natively** → no forwarder emitted for those two |
+| `advapi32.dll` | 5.0.2195.6710 | **5.0.2195.7038** | union: LsaLookupNames redirect + Safer/token + Cred* forwarders |
+| `rpcrt4.dll` | 5.0.2195.6701 | **5.0.2195.7020** | SPP forwarders + `RpcServerRegisterIfEx`/`RpcBindingSetAuthInfoExW` hooks |
+| `shell32.dll` | 5.0.3700.6705 | **5.0.3900.7032** | Mypal forwarders |
+| `dnsapi.dll` | 5.0.2195.6680 | **5.0.2195.7003** | `DnsFree` forwarder |
+| `msv1_0.dll` | 5.0.2195.6680 | **5.0.2195.6926** | passwordless LocalService/NetworkService logon redirect |
+| `user32.dll` | (SP4) | **Rollup 1** | `IsWinEventHookInstalled` forwarder |
+| `ws2_32` `psapi` `iphlpapi` `dbghelp` `wtsapi32` `oleaut32` `msvcrt` | — | *not in Rollup 1* | SP4 base kept, augmented as before |
+
+The Rollup 1-augmented set is kept in-tree at **`build/sysrepl_rollup1/`** (so it survives a `/tmp`
+wipe), and `build/assemble_package.sh` lays it into `dist/.../sysrepl/`. The embedded WFP-trust
+catalog (`build/catsign/exwrap.cat`, compiled into the installer by `gen_trust_header.py`) carries
+the **Authenticode hashes of these Rollup 1 DLLs** — verified: all 15 members present — so WFP
+accepts the swap by catalog, not merely by the belt-and-suspenders watcher stop.
+
+**Regenerating from newer Rollup 1 DLLs.** Re-run `build/augment_system_dlls.sh` with the Rollup 1
+binaries as `IN_*` (the Office/service campaign: `rpcrt4`, `dnsapi`, `msv1_0`, `msvcrt`, and the
+`advapi32` union via `tools/augment_advapi32_union.py`); the Mypal superset campaign supplies
+`kernel32`/`user32`/`ntdll`/`shell32`. Each forwarder is emitted **only for an API the Rollup 1
+binary still lacks** — e.g. a Rollup-1-native `kernel32!HeapSetInformation` is left as the native
+export, not forwarded. Refresh `build/sysrepl_rollup1/`, rebuild the catalog with
+`make_catalog.py`, then `build-setup.sh` + `assemble_package.sh`.
+
+**Installer enforcement.** `ExWrapperSetup.exe` refuses to install without Rollup 1
+(`Rollup1IsInstalled()` in `modules/exsetupgui/exwrapsetup.c`): it accepts either a running
+`ntdll.dll` revision `>= 7006` **or** the `KB891861` hotfix registry key — both numeric /
+key-presence, hence locale-independent — and otherwise aborts before touching anything, with the
+localized `EX_STR_NEED_ROLLUP1` message (silent-mode exit code `6`, no reboot). `/uninstall` is
+exempt. The ntdll-revision test also stays true once ExWrapper's own Rollup-1-based augmented
+`ntdll` is in place, so re-installing over an already-shimmed system is correctly allowed.
+
+> Note: the `I_RpcBindingInqLocalClientPID` LRPC client-pid offset differs between the two bases —
+> **+0x8C on SP4, +0x94 on SP4 Update Rollup 1** (Rollup 1 grows the LRPC call-object header by 8
+> bytes); `ExRpcrt4` tries both known offsets and then the signature-anchored fallback, so it is
+> correct on either base.

@@ -1,0 +1,117 @@
+RpcServerRegisterIfEx:
+  flags=0x00000001
+  ifCallback=0x00000000
+  =>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000003
+  ifCallback=0x00000000
+  =>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000003
+  ifCallback=0x00000000
+  =>0x00000000
+RpcBindingSetAuthInfoExW called
+  serverPrinc=
+  authnLevel=0x00000002
+  authnSvc=0x0000000a
+  qos.Version=0x00000001
+  qos.Capabilities=0x00000000
+  qos.IdentityTracking=0x00000000
+  qos.ImpersonationType=0x00000003
+  passthrough, real()=>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000001
+  ifCallback=0x00000000
+  =>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000003
+  ifCallback=0x00000000
+  =>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000003
+  ifCallback=0x00000000
+  =>0x00000000
+RpcBindingSetAuthInfoExW called
+  serverPrinc=NT AUTHORITY\SYSTEM
+  authnLevel=0x00000002
+  authnSvc=0x0000000a
+  qos.Version=0x00000001
+  qos.Capabilities=0x00000001
+  qos.IdentityTracking=0x00000000
+  qos.ImpersonationType=0x00000002
+  passthrough, real()=>0x00000000
+RpcBindingSetAuthInfoExW called
+  serverPrinc=
+  authnLevel=0x00000002
+  authnSvc=0x0000000a
+  qos.Version=0x00000001
+  qos.Capabilities=0x00000000
+  qos.IdentityTracking=0x00000000
+  qos.ImpersonationType=0x00000003
+  passthrough, real()=>0x00000000
+I_RpcBindingInqLocalClientPID called
+  binding=0x00000000
+PIDPROBE own_pid=0x0000012c
+PIDPROBE scall=0x00082c38
+  scall+0x04(sig)=0x89abcdef
+  scall+0x08(typ)=0x00002000
+scall off=0094 pid=0200 [msiexec /i D:\MSXML6SD.MSI /qn /L*v C:\msx3.log]
+scall off=00c8 pid=012c [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8008 pid=0200 [msiexec /i D:\MSXML6SD.MSI /qn /L*v C:\msx3.log]
+scall->ptr off=8024 pid=012c [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8408 pid=0188 [C:\WINNT\system32\svchost -k rpcss]
+scall->ptr off=d468 pid=01a4 [C:\WINNT\system32\spoolsv.exe]
+scall->ptr off=d478 pid=01a6 [C:\WINNT\system32\spoolsv.exe]
+scall->ptr off=1c60 pid=0188 [C:\WINNT\system32\svchost -k rpcss]
+PIDPROBE end
+  client pid @+0x8C=0x00000001
+  client pid recovered at off=0x00000094
+  client pid value=0x00000200
+RpcBindingSetAuthInfoExW called
+  serverPrinc=W2KCLEAN\Administrator
+  authnLevel=0x00000002
+  authnSvc=0x0000000a
+  qos.Version=0x00000001
+  qos.Capabilities=0x00000001
+  qos.IdentityTracking=0x00000000
+  qos.ImpersonationType=0x00000002
+  passthrough, real()=>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000001
+  ifCallback=0x00000000
+  =>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000003
+  ifCallback=0x00000000
+  =>0x00000000
+RpcServerRegisterIfEx:
+  flags=0x00000003
+  ifCallback=0x00000000
+  =>0x00000000
+RpcBindingSetAuthInfoExW called
+  serverPrinc=
+  authnLevel=0x00000002
+  authnSvc=0x0000000a
+  qos.Version=0x00000001
+  qos.Capabilities=0x00000000
+  qos.IdentityTracking=0x00000000
+  qos.ImpersonationType=0x00000003
+  passthrough, real()=>0x00000000
+RpcBindingSetAuthInfoExW called
+  serverPrinc=NT AUTHORITY\SYSTEM
+  authnLevel=0x00000003
+  authnSvc=0x0000000a
+  qos.Version=0x00000001
+  qos.Capabilities=0x00000001
+  qos.IdentityTracking=0x00000000
+  qos.ImpersonationType=0x00000002
+  passthrough, real()=>0x00000000
+RpcBindingSetAuthInfoExW called
+  serverPrinc=W2KCLEAN\Administrator
+  authnLevel=0x00000003
+  authnSvc=0x0000000a
+  qos.Version=0x00000001
+  qos.Capabilities=0x00000001
+  qos.IdentityTracking=0x00000000
+  qos.ImpersonationType=0x00000002
+  passthrough, real()=>0x00000000

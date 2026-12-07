@@ -1,0 +1,10 @@
+;============================================================================
+; exdnsapi.def -- export table for ExDnsapi.dll (dnsapi.dll additions for W2K).
+;
+; The XP-era unified DNS result freer DnsFree, absent from Windows 2000's
+; dnsapi.dll, which Office 2010's osppobjs.dll imports by name. A forwarder
+; added to the system dnsapi.dll for DnsFree points at this implementation.
+;============================================================================
+LIBRARY ExDnsapi.dll
+EXPORTS
+    DnsFree=ExDnsapiDnsFree

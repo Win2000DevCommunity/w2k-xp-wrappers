@@ -1,0 +1,4 @@
+LIBRARY probe
+EXPORTS
+    ??2@YAPAXI@Z=msvcrt.??2@YAPAXI@Z
+    _CxxThrowException=msvcrt._CxxThrowException

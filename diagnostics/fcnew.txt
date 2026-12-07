@@ -1,0 +1,4 @@
+===FCNEW=== 
+Comparing files C:\WINNT\SYSTEM32\ExRpcrt4.dll and E:\EXWRAP\MODULES\EXRPCRT4.DLL
+FC: no differences encountered
+

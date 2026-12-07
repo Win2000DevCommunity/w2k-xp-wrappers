@@ -1,0 +1,73 @@
+/*===========================================================================
+  exspoofgui.rc -- the classic Windows dialog for the ExSpoof GUI.
+
+  A plain, classic-look dialog (MS Sans Serif 8pt, the Windows 2000 system
+  dialog font), laid out compactly so the whole window fits on a 640x480
+  display. The freestanding build has no <windows.h>, so the handful of
+  window-style constants the template needs are defined here as their
+  documented numeric values.
+===========================================================================*/
+#include "resource.h"
+
+/* --- window and control style bits (from the Windows SDK) ----------------- */
+#define WS_POPUP            0x80000000L
+#define WS_VISIBLE          0x10000000L
+#define WS_CAPTION          0x00C00000L
+#define WS_SYSMENU          0x00080000L
+#define WS_MINIMIZEBOX      0x00020000L
+#define WS_GROUP            0x00020000L
+#define WS_TABSTOP          0x00010000L
+#define WS_VSCROLL          0x00200000L
+#define DS_MODALFRAME       0x00000080L
+#define DS_CENTER           0x00000800L
+#define ES_AUTOHSCROLL      0x00000080L
+#define CBS_DROPDOWNLIST    0x00000003L
+#define LBS_NOTIFY          0x00000001L
+#define LBS_USETABSTOPS     0x00000080L
+#define LBS_NOINTEGRALHEIGHT 0x00000100L
+
+IDD_MAIN DIALOGEX 0, 0, 322, 284
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "ExSpoof - Windows 2000 Application Compatibility"
+FONT 8, "MS Sans Serif", 400, 0, 1
+BEGIN
+    /* ---- Application ---- */
+    GROUPBOX        "Application", IDC_GRP_APP, 6, 3, 310, 52
+    LTEXT           "&Program:", IDC_LBL_PROGRAM, 12, 17, 34, 9
+    EDITTEXT        IDC_EDIT_PATH, 48, 15, 198, 13, ES_AUTOHSCROLL
+    PUSHBUTTON      "&Browse...", IDC_BTN_BROWSE, 252, 14, 58, 15
+    LTEXT           "&Arguments:", IDC_LBL_ARGS, 12, 36, 34, 9
+    EDITTEXT        IDC_EDIT_ARGS, 48, 34, 262, 13, ES_AUTOHSCROLL
+
+    /* ---- Analysis / recommendation ---- */
+    GROUPBOX        "What this program needs", IDC_GRP_ANALYSIS, 6, 58, 310, 44
+    LTEXT           "Pick a program above and I'll check what it needs to run on Windows 2000.",
+                    IDC_TXT_ANALYSIS, 12, 69, 298, 30
+
+    /* ---- Compatibility settings ---- */
+    GROUPBOX        "Compatibility", IDC_GRP_COMPAT, 6, 105, 310, 82
+    LTEXT           "Pretend to be:", IDC_LBL_PRETEND, 12, 119, 48, 9
+    COMBOBOX        IDC_CMB_VERSION, 62, 117, 166, 120,
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "&Relax the loader version gate (required for XP-era programs)",
+                    IDC_CHK_RELAX, 12, 136, 298, 10
+    LTEXT           "Apply by:", IDC_LBL_APPLYBY, 12, 152, 48, 9
+    AUTORADIOBUTTON "Running it &now (one time)", IDC_RAD_RUN, 62, 151, 112, 10,
+                    WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Re&membering it for next time", IDC_RAD_SAVE, 180, 151, 128, 10
+    AUTOCHECKBOX    "&Enable the resident so remembered programs are spoofed",
+                    IDC_CHK_ENABLE, 12, 168, 298, 10
+
+    /* ---- Primary actions ---- */
+    DEFPUSHBUTTON   "&Go", IDOK, 206, 190, 50, 15
+    PUSHBUTTON      "E&xit", IDCANCEL, 260, 190, 50, 15
+
+    /* ---- Remembered programs ---- */
+    GROUPBOX        "Remembered programs", IDC_GRP_SAVED, 6, 209, 310, 72
+    LTEXT           "Resident:", IDC_LBL_RESIDENT, 12, 221, 36, 9
+    LTEXT           "", IDC_TXT_RESIDENT, 50, 221, 196, 9
+    LISTBOX         IDC_LIST_SAVED, 12, 233, 228, 44,
+                    LBS_NOTIFY | LBS_USETABSTOPS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Re&move", IDC_BTN_REMOVE, 248, 233, 62, 15
+    PUSHBUTTON      "Re&fresh", IDC_BTN_REFRESH, 248, 251, 62, 15
+END

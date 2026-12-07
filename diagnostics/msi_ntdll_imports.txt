@@ -1,0 +1,11 @@
+Name
+NtQueryInformationProcess
+RtlUnwind
+NtUnmapViewOfSection
+RtlRandomEx
+NtQuerySystemInformation
+RtlRandom
+Name
+RtlNtStatusToDosError
+RtlUnwind
+NtQueryInformationProcess

@@ -1,0 +1,7 @@
+ClearBitmapAttributes
+ClearBrushAttributes
+GdiGetBitmapBitsSize
+GetBitmapAttributes
+GetBrushAttributes
+SetBitmapAttributes
+SetBrushAttributes

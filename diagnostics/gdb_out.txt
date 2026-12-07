@@ -1,0 +1,14 @@
+warning: No executable has been specified and target does not support
+determining executable automatically.  Try using the "file" command.
+0x8046566a in ?? ()
+CONNECTED
+ARMED
+#1 ctor ENTER
+#2 ctor ENTER
+   after 0x3fe054c6 (init/SID): eax=0x0 OK 
+   after 0x3ff0f375          : eax=0x0 OK 
+   after 0x3ff11ec0          : eax=0x65b  <<THROWS
+   *** THROW: error code = 0x65b (1627)  ***
+Cannot execute this command while the target is running.
+Use the "interrupt" command to stop the target
+and then try again.

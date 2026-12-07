@@ -1,0 +1,145 @@
+;============================================================================
+; exntdll.def -- export table for ExNtdll.dll (ntdll.dll additions, user-mode)
+;============================================================================
+LIBRARY ExNtdll.dll
+EXPORTS
+    RtlComputeCrc32=ExNtdllRtlComputeCrc32
+    RtlInitializeSListHead=ExNtdllRtlInitializeSListHead
+    RtlInterlockedPushEntrySList=ExNtdllRtlInterlockedPushEntrySList
+    RtlInterlockedPopEntrySList=ExNtdllRtlInterlockedPopEntrySList
+    RtlInterlockedFlushSList=ExNtdllRtlInterlockedFlushSList
+    RtlInterlockedPushListSList=ExNtdllRtlInterlockedPushListSList
+    RtlFirstEntrySList=ExNtdllRtlFirstEntrySList
+    RtlQueryDepthSList=ExNtdllRtlQueryDepthSList
+    RtlDowncaseUnicodeChar=ExNtdllRtlDowncaseUnicodeChar
+    RtlInitializeGenericTableAvl=ExNtdllRtlInitializeGenericTableAvl
+    RtlInsertElementGenericTableAvl=ExNtdllRtlInsertElementGenericTableAvl
+    RtlLookupElementGenericTableAvl=ExNtdllRtlLookupElementGenericTableAvl
+    RtlDeleteElementGenericTableAvl=ExNtdllRtlDeleteElementGenericTableAvl
+    RtlEnumerateGenericTableAvl=ExNtdllRtlEnumerateGenericTableAvl
+    RtlEnumerateGenericTableWithoutSplayingAvl=ExNtdllRtlEnumerateGenericTableWithoutSplayingAvl
+    RtlGetElementGenericTableAvl=ExNtdllRtlGetElementGenericTableAvl
+    RtlNumberGenericTableElementsAvl=ExNtdllRtlNumberGenericTableElementsAvl
+    RtlIsGenericTableEmptyAvl=ExNtdllRtlIsGenericTableEmptyAvl
+    RtlEnumerateGenericTableLikeADirectory=ExNtdllRtlEnumerateGenericTableLikeADirectory
+    RtlAddVectoredExceptionHandler=ExNtdllRtlAddVectoredExceptionHandler
+    RtlRemoveVectoredExceptionHandler=ExNtdllRtlRemoveVectoredExceptionHandler
+    RtlRandomEx=ExNtdllRtlRandomEx
+    _CIcos=ExNtdll_CIcos
+    _CIsin=ExNtdll_CIsin
+    _CIsqrt=ExNtdll_CIsqrt
+    _CIlog=ExNtdll_CIlog
+    RtlCaptureContext=ExNtdllRtlCaptureContext
+    RtlCaptureStackBackTrace=ExNtdllRtlCaptureStackBackTrace
+    _vsnwprintf=ExNtdll_vsnwprintf
+    NtSuspendProcess=ExNtdllNtSuspendProcess
+    NtResumeProcess=ExNtdllNtResumeProcess
+    ZwSuspendProcess=ExNtdllNtSuspendProcess
+    ZwResumeProcess=ExNtdllNtResumeProcess
+    ; --- keyed events (exntdll_keyedevent.c); Zw* alias the same impls, as in ntdll ---
+    NtCreateKeyedEvent=ExNtdllNtCreateKeyedEvent
+    NtOpenKeyedEvent=ExNtdllNtOpenKeyedEvent
+    NtReleaseKeyedEvent=ExNtdllNtReleaseKeyedEvent
+    NtWaitForKeyedEvent=ExNtdllNtWaitForKeyedEvent
+    ZwCreateKeyedEvent=ExNtdllNtCreateKeyedEvent
+    ZwOpenKeyedEvent=ExNtdllNtOpenKeyedEvent
+    ZwReleaseKeyedEvent=ExNtdllNtReleaseKeyedEvent
+    ZwWaitForKeyedEvent=ExNtdllNtWaitForKeyedEvent
+    ; --- RTL in-memory IStream (exntdll_memstream.c) ---
+    RtlInitMemoryStream=ExNtdllRtlInitMemoryStream
+    RtlReadMemoryStream=ExNtdllRtlReadMemoryStream
+    RtlSeekMemoryStream=ExNtdllRtlSeekMemoryStream
+    RtlWriteMemoryStream=ExNtdllRtlWriteMemoryStream
+    RtlStatMemoryStream=ExNtdllRtlStatMemoryStream
+    RtlAddRefMemoryStream=ExNtdllRtlAddRefMemoryStream
+    RtlReleaseMemoryStream=ExNtdllRtlReleaseMemoryStream
+    RtlQueryInterfaceMemoryStream=ExNtdllRtlQueryInterfaceMemoryStream
+    RtlCopyMemoryStreamTo=ExNtdllRtlCopyMemoryStreamTo
+    RtlSetMemoryStreamSize=ExNtdllRtlSetMemoryStreamSize
+    RtlLockMemoryStreamRegion=ExNtdllRtlLockMemoryStreamRegion
+    RtlUnlockMemoryStreamRegion=ExNtdllRtlUnlockMemoryStreamRegion
+    RtlCommitMemoryStream=ExNtdllRtlCommitMemoryStream
+    RtlRevertMemoryStream=ExNtdllRtlRevertMemoryStream
+    RtlCloneMemoryStream=ExNtdllRtlCloneMemoryStream
+    RtlCopyOutOfProcessMemoryStreamTo=ExNtdllRtlCopyOutOfProcessMemoryStreamTo
+    ; --- UNICODE_STRING / PEB helpers (exntdll_ustr.c) ---
+    RtlValidateUnicodeString=ExNtdllRtlValidateUnicodeString
+    RtlInitUnicodeStringEx=ExNtdllRtlInitUnicodeStringEx
+    RtlDuplicateUnicodeString=ExNtdllRtlDuplicateUnicodeString
+    RtlFindCharInUnicodeString=ExNtdllRtlFindCharInUnicodeString
+    RtlGetCurrentPeb=ExNtdllRtlGetCurrentPeb
+    RtlIpv4AddressToStringA=ExNtdllRtlIpv4AddressToStringA
+    RtlIpv4AddressToStringW=ExNtdllRtlIpv4AddressToStringW
+    RtlIpv4AddressToStringExA=ExNtdllRtlIpv4AddressToStringExA
+    RtlIpv4AddressToStringExW=ExNtdllRtlIpv4AddressToStringExW
+    RtlIpv4StringToAddressA=ExNtdllRtlIpv4StringToAddressA
+    RtlIpv4StringToAddressW=ExNtdllRtlIpv4StringToAddressW
+    RtlIpv4StringToAddressExA=ExNtdllRtlIpv4StringToAddressExA
+    RtlIpv4StringToAddressExW=ExNtdllRtlIpv4StringToAddressExW
+    RtlIpv6AddressToStringA=ExNtdllRtlIpv6AddressToStringA
+    RtlIpv6AddressToStringW=ExNtdllRtlIpv6AddressToStringW
+    RtlIpv6AddressToStringExA=ExNtdllRtlIpv6AddressToStringExA
+    RtlIpv6AddressToStringExW=ExNtdllRtlIpv6AddressToStringExW
+    RtlIpv6StringToAddressA=ExNtdllRtlIpv6StringToAddressA
+    RtlIpv6StringToAddressW=ExNtdllRtlIpv6StringToAddressW
+    RtlIpv6StringToAddressExA=ExNtdllRtlIpv6StringToAddressExA
+    RtlIpv6StringToAddressExW=ExNtdllRtlIpv6StringToAddressExW
+    RtlInitUnicodeStringEx=ExNtdllRtlInitUnicodeStringEx
+    RtlValidateUnicodeString=ExNtdllRtlValidateUnicodeString
+    RtlFindCharInUnicodeString=ExNtdllRtlFindCharInUnicodeString
+    RtlDuplicateUnicodeString=ExNtdllRtlDuplicateUnicodeString
+    RtlHashUnicodeString=ExNtdllRtlHashUnicodeString
+    RtlGetLengthWithoutTrailingPathSeperators=ExNtdllRtlGetLengthWithoutTrailingPathSeperators
+    RtlNtStatusToDosErrorNoTeb=ExNtdllRtlNtStatusToDosErrorNoTeb
+    RtlGetLastWin32Error=ExNtdllRtlGetLastWin32Error
+    RtlSetLastWin32Error=ExNtdllRtlSetLastWin32Error
+    RtlRestoreLastWin32Error=ExNtdllRtlRestoreLastWin32Error
+    RtlSetLastWin32ErrorAndNtStatusFromNtStatus=ExNtdllRtlSetLastWin32ErrorAndNtStatusFromNtStatus
+    RtlGetCurrentPeb=ExNtdllRtlGetCurrentPeb
+    RtlGetNtVersionNumbers=ExNtdllRtlGetNtVersionNumbers
+    RtlEncodePointer=ExNtdllRtlEncodePointer
+    RtlDecodePointer=ExNtdllRtlDecodePointer
+    RtlEncodeSystemPointer=ExNtdllRtlEncodeSystemPointer
+    RtlDecodeSystemPointer=ExNtdllRtlDecodeSystemPointer
+    _ui64tow=ExNtdll_ui64tow
+    _lfind=ExNtdll_lfind
+    bsearch=ExNtdllbsearch
+    ; --- small self-contained Rtl helpers (exntdll_rtlmisc.c) ---
+    RtlMapSecurityErrorToNtStatus=ExNtdllRtlMapSecurityErrorToNtStatus
+    RtlGetLastNtStatus=ExNtdllRtlGetLastNtStatus
+    RtlAddressInSectionTable=ExNtdllRtlAddressInSectionTable
+    RtlDllShutdownInProgress=ExNtdllRtlDllShutdownInProgress
+    RtlGetNativeSystemInformation=ExNtdllRtlGetNativeSystemInformation
+    RtlGetFrame=ExNtdllRtlGetFrame
+    RtlPushFrame=ExNtdllRtlPushFrame
+    RtlPopFrame=ExNtdllRtlPopFrame
+    ; --- token-open Ex services (exntdll_tokenex.c) ---
+    NtOpenProcessTokenEx=ExNtdllNtOpenProcessTokenEx
+    ZwOpenProcessTokenEx=ExNtdllNtOpenProcessTokenEx
+    NtOpenThreadTokenEx=ExNtdllNtOpenThreadTokenEx
+    ZwOpenThreadTokenEx=ExNtdllNtOpenThreadTokenEx
+    ; --- RTL growable byte/string buffers (exntdll_strbuf.c) ---
+    RtlpEnsureBufferSize=ExNtdllRtlpEnsureBufferSize
+    RtlMultiAppendUnicodeStringBuffer=ExNtdllRtlMultiAppendUnicodeStringBuffer
+    ; --- SxS .local privatized DLL name (exntdll_privdll.c) ---
+    RtlComputePrivatizedDllName_U=ExNtdllRtlComputePrivatizedDllName_U
+    ; --- NtQuerySystemInformation foundation (exntdll_sysinfo.c): supplies the
+    ;     W2K-absent NUMA / logical-processor classes and passes the rest straight
+    ;     through to the genuine Windows 2000 ntdll. Zw* aliases the same impl. ---
+    NtQuerySystemInformation=ExNtdllNtQuerySystemInformation
+    ZwQuerySystemInformation=ExNtdllNtQuerySystemInformation
+    ; --- SxS activation-context engine (exntdll_sxs.c): the Rtl* family XP's
+    ;     ntdll owns and kernel32 wraps. W2K's ntdll has none of it. ---
+    RtlCreateActivationContext=ExNtdllRtlCreateActivationContext
+    RtlAddRefActivationContext=ExNtdllRtlAddRefActivationContext
+    RtlReleaseActivationContext=ExNtdllRtlReleaseActivationContext
+    RtlZombifyActivationContext=ExNtdllRtlZombifyActivationContext
+    RtlActivateActivationContext=ExNtdllRtlActivateActivationContext
+    RtlDeactivateActivationContext=ExNtdllRtlDeactivateActivationContext
+    RtlGetActiveActivationContext=ExNtdllRtlGetActiveActivationContext
+    RtlIsActivationContextActive=ExNtdllRtlIsActivationContextActive
+    RtlQueryInformationActivationContext=ExNtdllRtlQueryInformationActivationContext
+    RtlFindActivationContextSectionString=ExNtdllRtlFindActivationContextSectionString
+    RtlFindActivationContextSectionGuid=ExNtdllRtlFindActivationContextSectionGuid
+    ; --- additions for Mypal 78 ---
+    SymFromAddr=ExNtdllSymFromAddr

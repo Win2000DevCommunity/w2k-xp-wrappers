@@ -1,0 +1,84 @@
+473000 740 SETUP.EXE: DLL_PROCESS_ATTACH
+473078 740 SETUP.EXE: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+473156 740 SETUP.EXE: attach: spoofed build number 0x00000a28
+473234 740 SETUP.EXE: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+473312 740 SETUP.EXE: cpw-hook: inject primitives ready
+473390 740 SETUP.EXE: cpw-hook: armed (CreateProcessW redirected)
+508593 740 SETUP.EXE: cpw: launching child ose.exe 0x00000001
+508765 740 SETUP.EXE: cpw: child created SUSPENDED, pid 0x000001d0
+508843 740 SETUP.EXE: inject: begin
+508921 740 SETUP.EXE: inject: VirtualAllocEx at 0x00130000
+509000 740 SETUP.EXE: inject: QueueUserAPC(LoadLibraryW) ret 0x00000001
+509078 740 SETUP.EXE: cpw: child resumed (callerWantsResume) 0x00000001
+509218 464 ose.exe: cpw: launching child ose00001.exe 0x00000001
+509328 464 ose.exe: cpw: child created SUSPENDED, pid 0x000000c4
+509421 464 ose.exe: inject: begin
+509500 464 ose.exe: inject: VirtualAllocEx at 0x00130000
+509578 464 ose.exe: inject: QueueUserAPC(LoadLibraryW) ret 0x00000001
+509656 464 ose.exe: cpw: child resumed (callerWantsResume) 0x00000001
+515140 832 MsiExec.exe: DLL_PROCESS_ATTACH
+515234 832 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+515312 832 MsiExec.exe: attach: spoofed build number 0x00000a28
+515390 832 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+515468 832 MsiExec.exe: cpw-hook: inject primitives ready
+515703 832 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+531718 992 MsiExec.exe: DLL_PROCESS_ATTACH
+531796 992 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+531875 992 MsiExec.exe: attach: spoofed build number 0x00000a28
+532187 992 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+532265 992 MsiExec.exe: cpw-hook: inject primitives ready
+532343 992 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+574640 1036 MsiExec.exe: DLL_PROCESS_ATTACH
+574734 1036 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+574828 1036 MsiExec.exe: attach: spoofed build number 0x00000a28
+575062 1036 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+575531 1036 MsiExec.exe: cpw-hook: inject primitives ready
+575609 1036 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+583843 1020 MsiExec.exe: DLL_PROCESS_ATTACH
+583937 1020 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+584015 1020 MsiExec.exe: attach: spoofed build number 0x00000a28
+584093 1020 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+584171 1020 MsiExec.exe: cpw-hook: inject primitives ready
+584265 1020 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+590203 1016 MsiExec.exe: DLL_PROCESS_ATTACH
+590296 1016 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+590375 1016 MsiExec.exe: attach: spoofed build number 0x00000a28
+590453 1016 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+590531 1016 MsiExec.exe: cpw-hook: inject primitives ready
+590609 1016 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+591140 844 MsiExec.exe: DLL_PROCESS_ATTACH
+591234 844 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+591312 844 MsiExec.exe: attach: spoofed build number 0x00000a28
+591390 844 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+591468 844 MsiExec.exe: cpw-hook: inject primitives ready
+591546 844 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+592000 1052 MsiExec.exe: DLL_PROCESS_ATTACH
+592078 1052 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+592156 1052 MsiExec.exe: attach: spoofed build number 0x00000a28
+592234 1052 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+592312 1052 MsiExec.exe: cpw-hook: inject primitives ready
+592390 1052 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+593953 1012 MsiExec.exe: DLL_PROCESS_ATTACH
+594046 1012 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+594125 1012 MsiExec.exe: attach: spoofed build number 0x00000a28
+594203 1012 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+594281 1012 MsiExec.exe: cpw-hook: inject primitives ready
+594359 1012 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+597468 1040 MsiExec.exe: DLL_PROCESS_ATTACH
+597546 1040 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+597625 1040 MsiExec.exe: attach: spoofed build number 0x00000a28
+597703 1040 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+597781 1040 MsiExec.exe: cpw-hook: inject primitives ready
+597859 1040 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+599703 980 MsiExec.exe: DLL_PROCESS_ATTACH
+599781 980 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+599875 980 MsiExec.exe: attach: spoofed build number 0x00000a28
+599953 980 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+600046 980 MsiExec.exe: cpw-hook: inject primitives ready
+600125 980 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)
+611562 996 MsiExec.exe: DLL_PROCESS_ATTACH
+611640 996 MsiExec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+611718 996 MsiExec.exe: attach: spoofed build number 0x00000a28
+611796 996 MsiExec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+611875 996 MsiExec.exe: cpw-hook: inject primitives ready
+611953 996 MsiExec.exe: cpw-hook: armed (CreateProcessW redirected)

@@ -1,0 +1,93 @@
+########## SaferCreateLevel ##########
+
+undefined4 CreateCodeAuthzLevel(int param_1,undefined4 param_2,byte param_3,uint *param_4)
+
+{
+  int iVar1;
+  bool bVar2;
+  
+                    /* 0x4e99d  93  CreateCodeAuthzLevel
+                       0x4e99d  529  SaferCreateLevel */
+  if (DAT_77e46420 == '\0') {
+    iVar1 = -0x3fffffff;
+    goto LAB_77e1e9b1;
+  }
+  if (param_4 == (uint *)0x0) {
+    iVar1 = -0x3ffffffb;
+    goto LAB_77e1e9b1;
+  }
+  RtlEnterCriticalSection(&DAT_77e46440);
+  if (DAT_77e464c8 == 0) {
+    if (param_1 != 1) {
+      bVar2 = param_1 == 2;
+      goto LAB_77e1e9f1;
+    }
+LAB_77e1e9fa:
+    iVar1 = FUN_77e1e90b(param_2,param_3,param_1,0,param_4);
+  }
+  else {
+    bVar2 = param_1 == 3;
+LAB_77e1e9f1:
+    if (bVar2) goto LAB_77e1e9fa;
+    iVar1 = -0x3fffffd0;
+  }
+  RtlLeaveCriticalSection(&DAT_77e46440);
+  if (-1 < iVar1) {
+    return 1;
+  }
+LAB_77e1e9b1:
+  FUN_77dd6d4b(iVar1);
+  return 0;
+}
+
+
+
+########## SaferCloseLevel ##########
+
+bool CloseCodeAuthzLevel(uint param_1)
+
+{
+  int iVar1;
+  
+                    /* 0xaf88  61  CloseCodeAuthzLevel
+                       0xaf88  527  SaferCloseLevel */
+  iVar1 = FUN_77ddafa9(param_1);
+  if (iVar1 < 0) {
+    FUN_77dd6d4b(iVar1);
+  }
+  return iVar1 >= 0;
+}
+
+
+
+########## SaferGetLevelInformation ##########
+
+undefined4
+GetInformationCodeAuthzLevelW(uint param_1,int param_2,uint *param_3,uint param_4,uint *param_5)
+
+{
+  int iVar1;
+  
+                    /* 0x1fcd0  243  GetInformationCodeAuthzLevelW
+                       0x1fcd0  530  SaferGetLevelInformation */
+  if (DAT_77e46420 == '\0') {
+    iVar1 = -0x3fffffff;
+  }
+  else if (param_5 == (uint *)0x0) {
+    iVar1 = -0x3ffffff3;
+  }
+  else {
+    RtlEnterCriticalSection(&DAT_77e46440);
+    iVar1 = FUN_77defd2d(param_1,param_2,param_3,param_4,param_5);
+    RtlLeaveCriticalSection(&DAT_77e46440);
+    if (-1 < iVar1) {
+      return 1;
+    }
+  }
+  FUN_77dd6d4b(iVar1);
+  return 0;
+}
+
+
+
+########## SaferComputeTokenFromLevel ##########

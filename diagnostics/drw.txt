@@ -1,0 +1,9 @@
+===DRWATSON=== 
+ Volume in drive C has no label.
+ Volume Serial Number is F0BA-E906
+
+ Directory of C:\Documents and Settings\All Users\Documents
+
+File Not Found
+===LOGTAIL=== 
+The system cannot find the path specified.

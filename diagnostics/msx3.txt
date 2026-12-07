@@ -1,0 +1,443 @@
+ÿþ=== Verbose logging started: 12/3/2026  7:51:39  Build type: SHIP UNICODE 4.05.6001.00  Calling process: C:\WINNT\system32\msiexec.exe ===
+MSI (c) (00:0C) [07:51:39:234]: Resetting cached policy values
+MSI (c) (00:0C) [07:51:39:234]: Machine policy value 'Debug' is 7
+MSI (c) (00:0C) [07:51:39:234]: ******* RunEngine:
+           ******* Product: D:\MSXML6SD.MSI
+           ******* Action: 
+           ******* CommandLine:  
+MSI (c) (00:0C) [07:51:39:265]: Client-side and UI is none or basic: Running entire install on the server.
+MSI (c) (00:0C) [07:51:39:281]: Grabbed execution mutex.
+MSI (c) (00:0C) [07:51:43:734]: Cloaking enabled.
+MSI (c) (00:0C) [07:51:43:734]: Attempting to enable all disabled privileges before calling Install on Server
+MSI (c) (00:0C) [07:51:44:828]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (s) (2C:14) [07:51:46:671]: Running installation inside multi-package transaction D:\MSXML6SD.MSI
+MSI (s) (2C:14) [07:51:46:671]: Grabbed execution mutex.
+MSI (s) (2C:8C) [07:51:47:421]: Resetting cached policy values
+MSI (s) (2C:8C) [07:51:47:421]: Machine policy value 'Debug' is 7
+MSI (s) (2C:8C) [07:51:47:421]: ******* RunEngine:
+           ******* Product: D:\MSXML6SD.MSI
+           ******* Action: 
+           ******* CommandLine:   CURRENTDIRECTORY="C:\Documents and Settings\Administrator" CLIENTUILEVEL=3  CLIENTPROCESSID=512 
+MSI (s) (2C:8C) [07:51:47:500]: Machine policy value 'DisableUserInstalls' is 0
+MSI (s) (2C:8C) [07:51:47:625]: File will have security applied from OpCode.
+MSI (s) (2C:8C) [07:51:48:015]: SOFTWARE RESTRICTION POLICY: Verifying package --> 'D:\MSXML6SD.MSI' against software restriction policy
+MSI (s) (2C:8C) [07:51:48:015]: SOFTWARE RESTRICTION POLICY: D:\MSXML6SD.MSI has a digital signature
+MSI (s) (2C:8C) [07:51:48:015]: SOFTWARE RESTRICTION POLICY: D:\MSXML6SD.MSI is permitted to run because the user token authorizes execution (marked SANDBOX_INERT).
+MSI (s) (2C:8C) [07:51:48:015]: End dialog not enabled
+MSI (s) (2C:8C) [07:51:48:015]: Original package ==> D:\MSXML6SD.MSI
+MSI (s) (2C:8C) [07:51:48:015]: Package we're running from ==> C:\WINNT\Installer\461c3.msi
+MSI (s) (2C:8C) [07:51:48:031]: APPCOMPAT: unable to initialize database.
+MSI (s) (2C:8C) [07:51:48:046]: MSCOREE not loaded loading copy from system32
+MSI (s) (2C:8C) [07:51:48:046]: Machine policy value 'TransformsSecure' is 0
+MSI (s) (2C:8C) [07:51:48:046]: User policy value 'TransformsAtSource' is 0
+MSI (s) (2C:8C) [07:51:48:062]: Machine policy value 'DisablePatch' is 0
+MSI (s) (2C:8C) [07:51:48:062]: Machine policy value 'AllowLockdownPatch' is 0
+MSI (s) (2C:8C) [07:51:48:062]: Machine policy value 'DisableLUAPatching' is 0
+MSI (s) (2C:8C) [07:51:48:062]: Machine policy value 'DisableFlyWeightPatching' is 0
+MSI (s) (2C:8C) [07:51:48:093]: APPCOMPAT: unable to initialize database.
+MSI (s) (2C:8C) [07:51:48:093]: Transforms are not secure.
+MSI (s) (2C:8C) [07:51:48:093]: PROPERTY CHANGE: Adding MsiLogFileLocation property. Its value is 'C:\msx3.log'.
+MSI (s) (2C:8C) [07:51:48:093]: Command Line: CURRENTDIRECTORY=C:\Documents and Settings\Administrator CLIENTUILEVEL=3 CLIENTPROCESSID=512 
+MSI (s) (2C:8C) [07:51:48:093]: PROPERTY CHANGE: Adding PackageCode property. Its value is '{C85CF064-9A6D-4E54-9994-B4E1BFA1102C}'.
+MSI (s) (2C:8C) [07:51:48:109]: Product Code passed to Engine.Initialize:           ''
+MSI (s) (2C:8C) [07:51:48:109]: Product Code from property table before transforms: '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'
+MSI (s) (2C:8C) [07:51:48:109]: Product Code from property table after transforms:  '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'
+MSI (s) (2C:8C) [07:51:48:109]: Product not registered: beginning first-time install
+MSI (s) (2C:8C) [07:51:48:109]: Product {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00} is not managed.
+MSI (s) (2C:8C) [07:51:48:109]: MSI_LUA: Credential prompt functionality not available on this operating system
+MSI (s) (2C:8C) [07:51:48:109]: PROPERTY CHANGE: Adding ProductState property. Its value is '-1'.
+MSI (s) (2C:8C) [07:51:48:109]: Entering CMsiConfigurationManager::SetLastUsedSource.
+MSI (s) (2C:8C) [07:51:48:109]: User policy value 'SearchOrder' is 'nmu'
+MSI (s) (2C:8C) [07:51:48:125]: Adding new sources is allowed.
+MSI (s) (2C:8C) [07:51:48:125]: PROPERTY CHANGE: Adding PackagecodeChanging property. Its value is '1'.
+MSI (s) (2C:8C) [07:51:48:125]: Package name extracted from package path: 'MSXML6SD.MSI'
+MSI (s) (2C:8C) [07:51:48:125]: Package to be registered: 'MSXML6SD.MSI'
+MSI (s) (2C:8C) [07:51:48:156]: Note: 1: 2262 2: AdminProperties 3: -2147287038 
+MSI (s) (2C:8C) [07:51:48:156]: Machine policy value 'DisableMsi' is 0
+MSI (s) (2C:8C) [07:51:48:156]: Machine policy value 'AlwaysInstallElevated' is 0
+MSI (s) (2C:8C) [07:51:48:156]: User policy value 'AlwaysInstallElevated' is 0
+MSI (s) (2C:8C) [07:51:48:156]: Product installation will be elevated because user is admin and product is being installed per-machine.
+MSI (s) (2C:8C) [07:51:48:156]: Running product '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}' with elevated privileges: Product is assigned.
+MSI (s) (2C:8C) [07:51:48:156]: PROPERTY CHANGE: Adding CURRENTDIRECTORY property. Its value is 'C:\Documents and Settings\Administrator'.
+MSI (s) (2C:8C) [07:51:48:156]: PROPERTY CHANGE: Adding CLIENTUILEVEL property. Its value is '3'.
+MSI (s) (2C:8C) [07:51:48:156]: PROPERTY CHANGE: Adding CLIENTPROCESSID property. Its value is '512'.
+MSI (s) (2C:8C) [07:51:48:156]: Machine policy value 'DisableAutomaticApplicationShutdown' is 0
+MSI (s) (2C:8C) [07:51:48:156]: DisableAutomaticApplicationShutdown system policy is ignored on this version of Windows.
+MSI (s) (2C:8C) [07:51:48:156]: TRANSFORMS property is now: 
+MSI (s) (2C:8C) [07:51:48:156]: PROPERTY CHANGE: Adding VersionDatabase property. Its value is '300'.
+MSI (s) (2C:8C) [07:51:48:187]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Application Data
+MSI (s) (2C:8C) [07:51:48:203]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Favorites
+MSI (s) (2C:8C) [07:51:48:218]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\NetHood
+MSI (s) (2C:8C) [07:51:48:234]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents
+MSI (s) (2C:8C) [07:51:48:234]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\PrintHood
+MSI (s) (2C:8C) [07:51:48:250]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Recent
+MSI (s) (2C:8C) [07:51:48:265]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\SendTo
+MSI (s) (2C:8C) [07:51:48:281]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Templates
+MSI (s) (2C:8C) [07:51:48:296]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Application Data
+MSI (s) (2C:8C) [07:51:48:312]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Local Settings\Application Data
+MSI (s) (2C:8C) [07:51:48:328]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents\My Pictures
+MSI (s) (2C:8C) [07:51:48:328]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Administrative Tools
+MSI (s) (2C:8C) [07:51:48:343]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Startup
+MSI (s) (2C:8C) [07:51:48:343]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs
+MSI (s) (2C:8C) [07:51:48:359]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu
+MSI (s) (2C:8C) [07:51:48:375]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Desktop
+MSI (s) (2C:8C) [07:51:48:375]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Administrative Tools
+MSI (s) (2C:8C) [07:51:48:390]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Startup
+MSI (s) (2C:8C) [07:51:48:406]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs
+MSI (s) (2C:8C) [07:51:48:406]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu
+MSI (s) (2C:8C) [07:51:48:421]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Desktop
+MSI (s) (2C:8C) [07:51:48:437]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Templates
+MSI (s) (2C:8C) [07:51:48:437]: SHELL32::SHGetFolderPath returned: C:\WINNT\Fonts
+MSI (s) (2C:8C) [07:51:48:484]: Note: 1: 2898 2: MS Sans Serif 3: MS Sans Serif 4: 0 5: 16 
+MSI (s) (2C:8C) [07:51:48:484]: MSCOREE not loaded loading copy from system32
+MSI (s) (2C:8C) [07:51:48:484]: PROPERTY CHANGE: Adding Privileged property. Its value is '1'.
+MSI (s) (2C:8C) [07:51:48:484]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (s) (2C:8C) [07:51:48:484]: PROPERTY CHANGE: Adding USERNAME property. Its value is 'Administrator'.
+MSI (s) (2C:8C) [07:51:48:484]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (s) (2C:8C) [07:51:48:500]: PROPERTY CHANGE: Adding COMPANYNAME property. Its value is 'ExWrapper'.
+MSI (s) (2C:8C) [07:51:48:500]: PROPERTY CHANGE: Adding DATABASE property. Its value is 'C:\WINNT\Installer\461c3.msi'.
+MSI (s) (2C:8C) [07:51:48:500]: PROPERTY CHANGE: Adding OriginalDatabase property. Its value is 'D:\MSXML6SD.MSI'.
+MSI (s) (2C:8C) [07:51:48:500]: Machine policy value 'MsiDisableEmbeddedUI' is 0
+MSI (s) (2C:8C) [07:51:48:500]: EEUI - Disabling MsiEmbeddedUI for service because it's not a quiet/basic install
+MSI (s) (2C:8C) [07:51:48:500]: Note: 1: 2205 2:  3: PatchPackage 
+MSI (s) (2C:8C) [07:51:48:500]: Machine policy value 'DisableRollback' is 0
+MSI (s) (2C:8C) [07:51:48:515]: User policy value 'DisableRollback' is 0
+MSI (s) (2C:8C) [07:51:48:515]: PROPERTY CHANGE: Adding UILevel property. Its value is '2'.
+=== Logging started: 12/3/2026  7:51:48 ===
+MSI (s) (2C:8C) [07:51:48:515]: PROPERTY CHANGE: Adding ACTION property. Its value is 'INSTALL'.
+MSI (s) (2C:8C) [07:51:48:531]: Doing action: INSTALL
+Action start 7:51:48: INSTALL.
+MSI (s) (2C:8C) [07:51:48:562]: Running ExecuteSequence
+MSI (s) (2C:8C) [07:51:48:578]: Doing action: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2
+MSI (s) (2C:8C) [07:51:48:609]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' 
+MSI (s) (2C:8C) [07:51:48:609]: PROPERTY CHANGE: Adding ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\'.
+Action start 7:51:48: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2.
+MSI (s) (2C:8C) [07:51:48:625]: Skipping action: SkipInstallCA (condition is false)
+MSI (s) (2C:8C) [07:51:48:625]: Doing action: LaunchConditions
+Action ended 7:51:48: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2. Return value 1.
+Action start 7:51:48: LaunchConditions.
+MSI (s) (2C:8C) [07:51:48:625]: Doing action: FindRelatedProducts
+Action ended 7:51:48: LaunchConditions. Return value 1.
+Action start 7:51:48: FindRelatedProducts.
+MSI (s) (2C:8C) [07:51:48:640]: Skipping action: CA_SetRefCountUpgradeFlag (condition is false)
+MSI (s) (2C:8C) [07:51:48:640]: Skipping action: CA_SetRefCountNewerFoundFlag (condition is false)
+MSI (s) (2C:8C) [07:51:48:640]: Doing action: IsPendingRebootKey
+Action ended 7:51:48: FindRelatedProducts. Return value 1.
+MSI (s) (2C:8C) [07:51:48:671]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'IsPendingRebootKey' 
+MSI (s) (2C:1C) [07:51:48:718]: Invoking remote custom action. DLL: C:\WINNT\Installer\MSI1.tmp, Entrypoint: IsPendingReboot
+MSI (s) (2C:54) [07:51:48:734]: Generating random cookie.
+MSI (s) (2C:54) [07:51:48:781]: Created Custom Action Server with PID 264 (0x108).
+MSI (s) (2C:78) [07:51:50:687]: Running as a service.
+MSI (s) (2C:78) [07:51:51:453]: Custom Action Server rejected - Unknown Process.
+MSI (s) (2C:54) [07:51:52:312]: CA Server Process has terminated.
+MSI (s) (2C:8C) [07:51:52:328]: Note: 1: 1719 
+Action start 7:51:48: IsPendingRebootKey.
+MSI (s) (2C:8C) [07:51:52:328]: Üí¥¬í¥gß?ìí¥Üí¥ð¥Äí¥hß?ð þ?Èí¥¸gß?’	¼®ðï¥WCå?’	°®{Cå?’	ìí¥
+Error 1719. The Windows Installer Service could not be accessed. This can occur if you are running Windows in safe mode, or if the Windows Installer is not correctly installed. Contact your support personnel for assistance.
+Action ended 7:51:52: IsPendingRebootKey. Return value 3.
+Action ended 7:51:52: INSTALL. Return value 3.
+Property(S): ProductCode = {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+Property(S): Manufacturer = Microsoft Corporation
+Property(S): ProductVersion = 6.00.3883.8
+Property(S): ProductLanguage = 1033
+Property(S): UpgradeCode = {A2E4A883-A3AA-4FA7-86D2-44F500F818B0}
+Property(S): ARPPRODUCTICON = ARPIco
+Property(S): PIDTemplate = 53934<````=````=````=````=`````>@@@@@
+Property(S): PROMPTROLLBACKCOST = P
+Property(S): DiskPrompt = [1]
+Property(S): INSTALLLEVEL = 100
+Property(S): ALLUSERS = 1
+Property(S): InstallMode = Typical
+Property(S): ErrorIcon = ErrorIco
+Property(S): SuccessIcon = SuccessIco
+Property(S): WarningIcon = WarningIco
+Property(S): LicenseIcon = LicenseIco
+Property(S): SetupIcon = SetupIco
+Property(S): CompleteIcon = CompleteIco
+Property(S): CustomIcon = CustomIco
+Property(S): RepairIcon = RepairIco
+Property(S): RemoveIcon = RemoveIco
+Property(S): ModifyIcon = ModifyIco
+Property(S): NewIcon = NewIco
+Property(S): UpIcon = UpIco
+Property(S): DialogBanner = BannerBmp
+Property(S): WelcomeBmp = WelcomeBmp
+Property(S): ApplicationUsers = AllUsers
+Property(S): Details = 0
+Property(S): AgreeToLicense = No
+Property(S): _IsMaintenance = Reinstall
+Property(S): _IsMaintenance2 = Modify
+Property(S): ReinstallModeText = omus
+Property(S): Display_IsBitmapDlg = 1
+Property(S): Interrupted = 0
+Property(S): ProductID = none
+Property(S): ISENABLEDWUSFINISHDIALOG = 1
+Property(S): SQLServerText1 = 0
+Property(S): SQLServerVersionText1 = 0
+Property(S): SQLServerVersionText2 = 0
+Property(S): SQLServerVersionText3 = 0
+Property(S): CA_ERRORCOUNT = 0
+Property(S): CA_WARNINGCOUNT = 0
+Property(S): CA_SUCCESSCOUNT = 0
+Property(S): MINIMUMOS = true
+Property(S): UI_SHOWCOPYRIGHT = yes
+Property(S): ShowUserRegistrationDlg = 1
+Property(S): ErrorDialog = ErrorDlg
+Property(S): DefaultUIFont = Tahoma8
+Property(S): VersionNT = 501
+Property(S): ARPHELPLINK = http://msdn.microsoft.com/data
+Property(S): SecureCustomProperties = NEWFOUND999893F976BBB4A4DAD8F62CFA4D7C55;UPGRADE999893F976BBB4A4DAD8F62CFA4D7C55
+Property(S): DesktopFolder = C:\Documents and Settings\All Users.WINNT\Desktop\
+Property(S): ProgramFilesFolder = C:\Program Files\
+Property(S): ButtonTextStyle = {\ButtonTextStyle}
+Property(S): DlgTextStyle = {\DlgTextStyle}
+Property(S): DlgTextStyleB = {\DlgTextStyleB}
+Property(S): DlgTitleStyle = {\DlgTitleStyle}
+Property(S): DlgTitleStyleB = {\DlgTitleStyleB}
+Property(S): FixedStyle = {\FixedStyle}
+Property(S): COMPANYNAME = ExWrapper
+Property(S): USERNAME = Administrator
+Property(S): DialogTitleSetup = Setup
+Property(S): DialogTitlePatch = Patch
+Property(S): DialogTitleUpgrade = Upgrade
+Property(S): Text_ArrowLeft = < 
+Property(S): Text_ArrowRight =  >
+Property(S): ButtonText_Next = Next
+Property(S): ButtonText_Next_Hot = &Next
+Property(S): ButtonText_Cancel = Cancel
+Property(S): ButtonText_Cancel_Hot = &Cancel
+Property(S): ButtonText_Back = Back
+Property(S): ButtonText_Back_Hot = &Back
+Property(S): ButtonText_Finish = Finish
+Property(S): ButtonText_Finish_Hot = &Finish
+Property(S): ButtonText_Update = Update >
+Property(S): ButtonText_Update_Hot = &Update >
+Property(S): ButtonText_Ok = OK
+Property(S): ButtonText_Ok_Hot = &OK
+Property(S): ButtonText_Yes = Yes
+Property(S): ButtonText_Yes_Hot = &Yes
+Property(S): ButtonText_No = No
+Property(S): ButtonText_No_Hot = &No
+Property(S): ButtonText_Abort = Abort
+Property(S): ButtonText_Abort_Hot = &Abort
+Property(S): ButtonText_Ignore = Ignore
+Property(S): ButtonText_Ignore_Hot = &Ignore
+Property(S): ButtonText_Retry = Retry
+Property(S): ButtonText_Retry_Hot = &Retry
+Property(S): ButtonText_Change = Change...
+Property(S): ButtonText_Change_Hot = &Change...
+Property(S): ButtonText_Help = Help
+Property(S): ButtonText_Help_Hot = &Help
+Property(S): ButtonText_Install = Install
+Property(S): ButtonText_Install_Hot = &Install
+Property(S): ButtonText_Exit = Exit
+Property(S): ButtonText_Exit_Hot = &Exit
+Property(S): ButtonText_Remove = Remove
+Property(S): ButtonText_Remove_Hot = &Remove
+Property(S): ButtonText_Space = Space
+Property(S): ButtonText_Space_Hot = &Space
+Property(S): ButtonText_Browse = Browse...
+Property(S): ButtonText_Browse_Hot = Bro&wse...
+Property(S): ButtonText_DiskCost = Disk Cost...
+Property(S): ButtonText_DiskCost_Hot = &Disk Cost...
+Property(S): LabelText_Status = Status
+Property(S): LabelText_SerialNumber = &Serial Number:
+Property(S): LabelText_UserName = &User Name
+Property(S): LabelText_PersonName = Name
+Property(S): LabelText_PersonOrganization = Company
+Property(S): LabelText_InstallTo = Install to
+Property(S): LabelText_Modify = &Modify
+Property(S): LabelText_Repair = Re&pair
+Property(S): LabelText_Remove = &Remove
+Property(S): LabelText_Complete = &Complete
+Property(S): LabelText_Custom = Cu&stom
+Property(S): LabelText_NetworkLocation = &Network location:
+Property(S): LabelText_LookIn = &Look in
+Property(S): LabelText_FolderName = &Folder name
+Property(S): LabelText_FeatureDescription = Feature description
+Property(S): LabelText_CopyFilesFrom = Copy Files from
+Property(S): LabelText_InstallFor = Install this application for
+Property(S): HeadText_AdminWelcome = Welcome to the Install Wizard for 
+Property(S): HeadText_InstallWelcome = Welcome to the Install Wizard for 
+Property(S): HeadText_WelcomePatch = Welcome to the Patch for 
+Property(S): HeadText_SetupWelcome = Welcome to the 
+Property(S): HeadText_SetupWelcome2 =  Setup
+Property(S): HeadText_ResumeInstall = Resuming the Install Wizard for 
+Property(S): HeadText_SetupInterrupted =  Setup Interrupted
+Property(S): HeadText_LicenseAgreement = License Agreement
+Property(S): HeadText_FeatureSelection = Feature Selection
+Property(S): HeadText_NetworkLocation = Network Location
+Property(S): HeadText_ProgramMaintenance = Program Maintenance
+Property(S): HeadText_DiskSpaceRequirements = Disk Space Requirements
+Property(S): HeadText_FilesInUse = Files in Use
+Property(S): HeadText_DatabaseFolder = Database Folder
+Property(S): HeadText_RegistrationInformation = Registration Information
+Property(S): HeadText_CompletingSetup = Completing the 
+Property(S): HeadText_CompletingSetup2 =  Setup
+Property(S): HeadText_InstallingProduct = Installing 
+Property(S): HeadText_UninstallProduct = Uninstalling 
+Property(S): HeadText_ChangeDestinationFolder = Change Current Destination Folder
+Property(S): HeadText_ReadyInstall = Ready to Install the Program
+Property(S): HeadText_ReadyRepair = Ready to Repair the Program
+Property(S): HeadText_ReadyModify = Ready to Modify the Program
+Property(S): HeadText_RemoveProgram = Remove the Program
+Property(S): HeadText_OutOfDiskSpace = Out of Disk Space
+Property(S): DescText_FilesInUse = Some files that need to be updated are currently in use.
+Property(S): DescText_RegistrationInformation = The following information will personalize your installation.
+Property(S): DescText_ServerImage = Setup will create a server image of 
+Property(S): DescText_ServerImage2 =  at a specified network location. To continue, click Next.
+Property(S): DescText_InstallModifyRemove = Setup helps you install, modify or remove 
+Property(S): DescText_InstallModifyRemove2 = . To continue, click Next.
+Property(S): DescText_PatchInstall = The Install Wizard will install the Patch for 
+Property(S): DescText_PatchInstall2 =  on your computer. To continue, click Update.
+Property(S): DescText_WizardComplete = The Install Wizard will complete the installation of 
+Property(S): DescText_WizardComplete2 =  on your computer. To continue, click Next.
+Property(S): DescText_CompleteSuspended = The Install Wizard will complete the suspended installation of 
+Property(S): DescText_CompleteSuspended2 =  on your computer. To continue, click Next.
+Property(S): DescText_SuccessfulInstallation = Setup has installed 
+Property(S): DescText_SuccessfulInstallation2 =  successfully. Click Finish to exit.
+Property(S): DescText_SuccessfulRemove = Setup has removed 
+Property(S): DescText_SuccessfulRemove2 =  successfully. Click Finish to exit.
+Property(S): DescText_SuccessfulRepair = Setup has repaired 
+Property(S): DescText_SuccessfulRepair2 =  successfully. Click Finish to exit.
+Property(S): DescText_SuccessfulModify = Setup has modified 
+Property(S): DescText_SuccessfulModify2 =  successfully. Click Finish to exit.
+Property(S): DescText_SetupInterrupted = Setup was interrupted before 
+Property(S): DescText_SetupInterrupted2 =  could be completely installed.
+Property(S): DescText_PreparingSetup =  Setup is preparing the Install Wizard which will guide you through the program setup process. Please wait.
+Property(S): DescText_FeatureSelection = Select the program features you want installed.
+Property(S): DescText_ProgramFeaturesInstall = The program features you selected are being installed.
+Property(S): DescText_ProgramFeaturesUninstall = The program features you selected are being uninstalled.
+Property(S): DescText_ReadLicense = Please read the following license agreement carefully.
+Property(S): DescText_SpecifyNetworkLocation = Specify a network location for the server image of the product.
+Property(S): DescText_BrowseDestination = Browse to the destination folder.
+Property(S): DescText_ModifyRepairRemove = Repair or remove the program.
+Property(S): DescText_ReadyInstallation = Setup is ready to begin installation.
+Property(S): DescText_ChosenRemove = You have chosen to remove the program from your system.
+Property(S): DescText_DiskSpaceRequirements = The disk space required for the installation of the selected features.
+Property(S): DescText_DiskExceedsAvailable = Disk space required for the installation exceeds available disk space.
+Property(S): Text_ReRunSetup = Your system has not been modified. To complete installation at another time, please run setup again.
+Property(S): Text_FinishExit = Click Finish to exit Setup.
+Property(S): Text_RestoreState = You can either keep any existing installed elements on your system to continue this installation at a later time or you can restore your system to its original state prior to the installation.
+Property(S): Text_RestoreClick = Click Restore or Continue Later to exit Setup.
+Property(S): Text_InstallWait = Please wait while the Install Wizard installs 
+Property(S): Text_InstallWait2 = . This may take several minutes.
+Property(S): Text_UninstallWaitText = Please wait while the Install Wizard uninstalls 
+Property(S): Text_UninstallWaitText2 = . This may take several minutes.
+Property(S): Text_UninstallWait = Please wait while the Install Wizard uninstalls 
+Property(S): Text_UninstallWait2 = . This may take several minutes.
+Property(S): Text_ProgressDone = Progress done
+Property(S): Text_Copyright = WARNING: This program is protected by copyright law and international treaties.
+Property(S): Text_BeginInstallation = Click Install to begin the installation.
+Property(S): Text_ReviewChange = If you want to review or change any of your installation settings, click Back. Click Cancel to exit Setup.
+Property(S): Text_AlterFeatureInstall = Click an icon in the following list to change how a feature is installed.
+Property(S): Text_ConfirmExit = The installation is not yet complete. Are you sure you want to exit?
+Property(S): Text_FeatureSelectionDescription = This feature requires 4 MB on your hard drive.
+Property(S): Text_EnterNetworkLocation = Enter the network location or click Change to browse to a location. Click Install to create a server image of 
+Property(S): Text_EnterNetworkLocation2 =  at the specified network location or click Cancel to exit Setup.
+Property(S): Text_SelectDifferentDrive = The highlighted volumes do not have enough disk space available for the currently selected features. You can remove files from the highlighted volumes, choose to install less features onto local drives, or select different destination drives.
+Property(S): Text_RepairInstallationErrors = Repair installation errors in the program. This option fixes missing or corrupt files, shortcuts, and registry entries.
+Property(S): Text_RemoveFromComputer = Remove 
+Property(S): Text_RemoveFromComputer2 =  from your computer.
+Property(S): Text_UsingFilesRetry = The following applications are using files that need to be updated by this setup. Close these applications and click Retry to continue.
+Property(S): Text_ClickRemove = Click Remove to remove 
+Property(S): Text_ClickRemove2 =  from your computer. After removal, this program will no longer be available for use.
+Property(S): Text_ReviewChangeBack = If you want to review or change any settings, click Back.
+Property(S): Text_AllUsers = &Anyone who uses this computer (all users)
+Property(S): Text_OnlyMe = Only for &me ([USERNAME])
+Property(S): Text_NotAcceptTerms = I &do not accept the terms in the license agreement
+Property(S): Text_AcceptTerms = I &accept the terms in the license agreement
+Property(S): Text_RegInfoNameAndOrg = Enter your name and the name of your organization in the fields below.
+Property(S): Text_RegInfoOrg = Enter the name of your organization in the field below.
+Property(S): Upgrade_Confirmation = A lower version of this product has been detected on your system. Would you like to upgrade your existing installation?
+Property(S): AdminMessage = Setup requires user to be in the administrator group in order to continue the installation process. Setup is aborting as the current user is not in the administrator group.
+Property(S): SupportedOSMessage = Installation of this product failed because it is not supported on this operating system. For information on supported configurations, see the product documentation.
+Property(S): ShortCutText = MSXML 6.0
+Property(S): DialogTitle = MSXML 6.0 SDK Setup
+Property(S): ProductName = MSXML 6.0 SDK
+Property(S): ShortName = MSXML 6.0 SDK
+Property(S): WrongPackage = This MSXML6.0 package is not supported on the current processor type.
+Property(S): DialogPatchTitle = MSXML 6.0 SDK Patch
+Property(S): ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+Property(S): MsiLogFileLocation = C:\msx3.log
+Property(S): PackageCode = {C85CF064-9A6D-4E54-9994-B4E1BFA1102C}
+Property(S): ProductState = -1
+Property(S): PackagecodeChanging = 1
+Property(S): CURRENTDIRECTORY = C:\Documents and Settings\Administrator
+Property(S): CLIENTUILEVEL = 3
+Property(S): CLIENTPROCESSID = 512
+Property(S): VersionDatabase = 300
+Property(S): VersionMsi = 4.05
+Property(S): WindowsBuild = 2600
+Property(S): ServicePackLevel = 3
+Property(S): ServicePackLevelMinor = 0
+Property(S): MsiNTProductType = 1
+Property(S): WindowsFolder = C:\WINNT\
+Property(S): WindowsVolume = C:\
+Property(S): SystemFolder = C:\WINNT\system32\
+Property(S): System16Folder = C:\WINNT\system\
+Property(S): TempFolder = C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\
+Property(S): CommonFilesFolder = C:\Program Files\Common Files\
+Property(S): AppDataFolder = C:\Documents and Settings\Administrator\Application Data\
+Property(S): FavoritesFolder = C:\Documents and Settings\Administrator\Favorites\
+Property(S): NetHoodFolder = C:\Documents and Settings\Administrator\NetHood\
+Property(S): PersonalFolder = C:\Documents and Settings\Administrator\My Documents\
+Property(S): PrintHoodFolder = C:\Documents and Settings\Administrator\PrintHood\
+Property(S): RecentFolder = C:\Documents and Settings\Administrator\Recent\
+Property(S): SendToFolder = C:\Documents and Settings\Administrator\SendTo\
+Property(S): TemplateFolder = C:\Documents and Settings\All Users.WINNT\Templates\
+Property(S): CommonAppDataFolder = C:\Documents and Settings\All Users.WINNT\Application Data\
+Property(S): LocalAppDataFolder = C:\Documents and Settings\Administrator\Local Settings\Application Data\
+Property(S): MyPicturesFolder = C:\Documents and Settings\Administrator\My Documents\My Pictures\
+Property(S): AdminToolsFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Administrative Tools\
+Property(S): StartupFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Startup\
+Property(S): ProgramMenuFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+Property(S): StartMenuFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\
+Property(S): FontsFolder = C:\WINNT\Fonts\
+Property(S): GPTSupport = 1
+Property(S): OLEAdvtSupport = 1
+Property(S): ShellAdvtSupport = 1
+Property(S): Intel = 6
+Property(S): PhysicalMemory = 2048
+Property(S): VirtualMemory = 3373
+Property(S): AdminUser = 1
+Property(S): LogonUser = Administrator
+Property(S): UserSID = S-1-5-21-343818398-1935655697-1606980848-500
+Property(S): UserLanguageID = 1033
+Property(S): ComputerName = W2KCLEAN
+Property(S): SystemLanguageID = 1033
+Property(S): ScreenX = 800
+Property(S): ScreenY = 600
+Property(S): CaptionHeight = 19
+Property(S): BorderTop = 1
+Property(S): BorderSide = 1
+Property(S): TextHeight = 16
+Property(S): TextInternalLeading = 3
+Property(S): ColorBits = 16
+Property(S): TTCSupport = 1
+Property(S): Time = 7:51:52
+Property(S): Date = 12/3/2026
+Property(S): RedirectedDllSupport = 1
+Property(S): Privileged = 1
+Property(S): DATABASE = C:\WINNT\Installer\461c3.msi
+Property(S): OriginalDatabase = D:\MSXML6SD.MSI
+Property(S): UILevel = 2
+Property(S): ACTION = INSTALL
+MSI (s) (2C:8C) [07:51:52:937]: 
+MSI (s) (2C:8C) [07:51:52:953]: Cleaning up uninstalled install packages, if any exist
+MSI (s) (2C:8C) [07:51:52:953]: MainEngineThread is returning 1603
+MSI (s) (2C:14) [07:51:52:953]: No System Restore sequence number for this installation.
+=== Logging stopped: 12/3/2026  7:51:52 ===
+MSI (s) (2C:14) [07:51:52:968]: User policy value 'DisableRollback' is 0
+MSI (s) (2C:14) [07:51:52:968]: Machine policy value 'DisableRollback' is 0
+MSI (s) (2C:14) [07:51:52:968]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (s) (2C:14) [07:51:52:968]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (2C:14) [07:51:52:984]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (2C:14) [07:51:52:984]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\InProgress 3: 2 
+MSI (s) (2C:14) [07:51:52:984]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\InProgress 3: 2 
+MSI (s) (2C:14) [07:51:52:984]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (s) (2C:14) [07:51:52:984]: Restoring environment variables
+MSI (c) (00:0C) [07:51:53:000]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (c) (00:0C) [07:51:53:000]: MainEngineThread is returning 1603
+=== Verbose logging stopped: 12/3/2026  7:51:53 ===
+

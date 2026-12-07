@@ -1,0 +1,20 @@
+131796 668 SETUP.EXE: DLL_PROCESS_ATTACH
+131890 668 SETUP.EXE: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+131968 668 SETUP.EXE: attach: spoofed build number 0x00000a28
+132046 668 SETUP.EXE: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+132125 668 SETUP.EXE: cpw-hook: inject primitives ready
+132203 668 SETUP.EXE: cpw-hook: armed (CreateProcessW redirected)
+172656 668 SETUP.EXE: cpw: launching child ose.exe 0x00000001
+172906 668 SETUP.EXE: cpw: child created SUSPENDED, pid 0x00000330
+173000 668 SETUP.EXE: inject: begin
+173078 668 SETUP.EXE: inject: VirtualAllocEx at 0x00130000
+173156 668 SETUP.EXE: inject: QueueUserAPC(LoadLibraryW) ret 0x00000001
+173234 668 SETUP.EXE: cpw: child resumed (callerWantsResume) 0x00000001
+173500 816 ose.exe: cpw: launching child ose00000.exe 0x00000000
+173687 724 ose00000.exe: DLL_PROCESS_ATTACH
+177078 964 msiexec.exe: DLL_PROCESS_ATTACH
+177218 964 msiexec.exe: attach: opted in (bit0=spoof bit1=relax) 0x00000003
+177296 964 msiexec.exe: attach: spoofed build number 0x00000a28
+177375 964 msiexec.exe: gate: patched BasepIsImageVersionOk at rva 0x0002493b
+177453 964 msiexec.exe: cpw-hook: inject primitives ready
+177531 964 msiexec.exe: cpw-hook: armed (CreateProcessW redirected)

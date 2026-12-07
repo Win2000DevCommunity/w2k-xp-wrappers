@@ -1,0 +1,8 @@
+;============================================================================
+; exole.def -- export table for ExOle.dll (ole32.dll additions)
+;============================================================================
+LIBRARY ExOle.dll
+EXPORTS
+    CoFreeUnusedLibrariesEx=ExOleCoFreeUnusedLibrariesEx
+    ; --- per-process identity GUID (exole_procid.c) ---
+    CoGetProcessIdentifier=ExOleCoGetProcessIdentifier

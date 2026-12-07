@@ -1,0 +1,943 @@
+﻿=== Verbose logging started: 12/2/2026  0:21:08  Build type: SHIP UNICODE 4.05.6001.00  Calling process: C:\WINNT\system32\MSIEXEC.EXE ===
+MSI (c) (1C:14) [00:21:09:000]: Resetting cached policy values
+MSI (c) (1C:14) [00:21:09:000]: Machine policy value 'Debug' is 7
+MSI (c) (1C:14) [00:21:09:000]: ******* RunEngine:
+           ******* Product: C:\WEBFLDRS.MSI
+           ******* Action: 
+           ******* CommandLine:  
+MSI (c) (1C:14) [00:21:09:015]: Client-side and UI is none or basic: Running entire install on the server.
+MSI (c) (1C:14) [00:21:09:015]: Grabbed execution mutex.
+MSI (c) (1C:14) [00:21:09:250]: Cloaking enabled.
+MSI (c) (1C:14) [00:21:09:250]: Attempting to enable all disabled privileges before calling Install on Server
+MSI (c) (1C:14) [00:21:09:390]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (s) (AC:4C) [00:21:09:687]: Running installation inside multi-package transaction C:\WEBFLDRS.MSI
+MSI (s) (AC:4C) [00:21:09:687]: Grabbed execution mutex.
+MSI (s) (AC:EC) [00:21:09:703]: Resetting cached policy values
+MSI (s) (AC:EC) [00:21:09:703]: Machine policy value 'Debug' is 7
+MSI (s) (AC:EC) [00:21:09:703]: ******* RunEngine:
+           ******* Product: C:\WEBFLDRS.MSI
+           ******* Action: 
+           ******* CommandLine:   CURRENTDIRECTORY="C:\" CLIENTUILEVEL=3  CLIENTPROCESSID=796 
+MSI (s) (AC:EC) [00:21:09:750]: Machine policy value 'DisableUserInstalls' is 0
+MSI (s) (AC:EC) [00:21:09:750]: Setting cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:09:750]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:09:921]: SOFTWARE RESTRICTION POLICY: Verifying package --> 'C:\WEBFLDRS.MSI' against software restriction policy
+MSI (s) (AC:EC) [00:21:09:921]: Note: 1: 2262 2: DigitalSignature 3: -2147287038 
+MSI (s) (AC:EC) [00:21:09:921]: SOFTWARE RESTRICTION POLICY: C:\WEBFLDRS.MSI is not digitally signed
+MSI (s) (AC:EC) [00:21:09:921]: SOFTWARE RESTRICTION POLICY: C:\WEBFLDRS.MSI is permitted to run because the user token authorizes execution (marked SANDBOX_INERT).
+MSI (s) (AC:EC) [00:21:09:921]: End dialog not enabled
+MSI (s) (AC:EC) [00:21:09:921]: Original package ==> C:\WEBFLDRS.MSI
+MSI (s) (AC:EC) [00:21:09:921]: Package we're running from ==> C:\WINNT\Installer\24397.msi
+MSI (s) (AC:EC) [00:21:09:953]: APPCOMPAT: unable to initialize database.
+MSI (s) (AC:EC) [00:21:09:953]: MSCOREE not loaded loading copy from system32
+MSI (s) (AC:EC) [00:21:09:953]: Machine policy value 'TransformsSecure' is 0
+MSI (s) (AC:EC) [00:21:09:953]: User policy value 'TransformsAtSource' is 0
+MSI (s) (AC:EC) [00:21:09:968]: Note: 1: 2205 2:  3: MsiFileHash 
+MSI (s) (AC:EC) [00:21:09:968]: Machine policy value 'DisablePatch' is 0
+MSI (s) (AC:EC) [00:21:09:968]: Machine policy value 'AllowLockdownPatch' is 0
+MSI (s) (AC:EC) [00:21:09:968]: Machine policy value 'DisableLUAPatching' is 0
+MSI (s) (AC:EC) [00:21:09:968]: Machine policy value 'DisableFlyWeightPatching' is 0
+MSI (s) (AC:EC) [00:21:09:968]: Enabling baseline caching for this transaction since all active patches are MSI 3.0 style MSPs or at least one MSI 3.0 minor update patch is active
+MSI (s) (AC:EC) [00:21:09:984]: APPCOMPAT: unable to initialize database.
+MSI (s) (AC:EC) [00:21:09:984]: Transforms are not secure.
+MSI (s) (AC:EC) [00:21:09:984]: PROPERTY CHANGE: Adding MsiLogFileLocation property. Its value is 'C:\LOGQN.TXT'.
+MSI (s) (AC:EC) [00:21:09:984]: Command Line: CURRENTDIRECTORY=C:\ CLIENTUILEVEL=3 CLIENTPROCESSID=796 
+MSI (s) (AC:EC) [00:21:09:984]: PROPERTY CHANGE: Adding PackageCode property. Its value is '{350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}'.
+MSI (s) (AC:EC) [00:21:09:984]: Product Code passed to Engine.Initialize:           ''
+MSI (s) (AC:EC) [00:21:09:984]: Product Code from property table before transforms: '{350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}'
+MSI (s) (AC:EC) [00:21:09:984]: Product Code from property table after transforms:  '{350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}'
+MSI (s) (AC:EC) [00:21:09:984]: Product not registered: beginning first-time install
+MSI (s) (AC:EC) [00:21:10:000]: Product {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227} is not managed.
+MSI (s) (AC:EC) [00:21:10:000]: MSI_LUA: Credential prompt functionality not available on this operating system
+MSI (s) (AC:EC) [00:21:10:000]: PROPERTY CHANGE: Adding ProductState property. Its value is '-1'.
+MSI (s) (AC:EC) [00:21:10:000]: Entering CMsiConfigurationManager::SetLastUsedSource.
+MSI (s) (AC:EC) [00:21:10:000]: User policy value 'SearchOrder' is 'nmu'
+MSI (s) (AC:EC) [00:21:10:000]: Adding new sources is allowed.
+MSI (s) (AC:EC) [00:21:10:000]: PROPERTY CHANGE: Adding PackagecodeChanging property. Its value is '1'.
+MSI (s) (AC:EC) [00:21:10:000]: Package name extracted from package path: 'WEBFLDRS.MSI'
+MSI (s) (AC:EC) [00:21:10:000]: Package to be registered: 'WEBFLDRS.MSI'
+MSI (s) (AC:EC) [00:21:10:015]: Note: 1: 2262 2: AdminProperties 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:015]: PROPERTY CHANGE: Modifying ALLUSERS property. Its current value is '2'. Its new value: '1'.
+MSI (s) (AC:EC) [00:21:10:015]: Machine policy value 'DisableMsi' is 0
+MSI (s) (AC:EC) [00:21:10:015]: Machine policy value 'AlwaysInstallElevated' is 0
+MSI (s) (AC:EC) [00:21:10:015]: User policy value 'AlwaysInstallElevated' is 0
+MSI (s) (AC:EC) [00:21:10:015]: Product installation will be elevated because user is admin and product is being installed per-machine.
+MSI (s) (AC:EC) [00:21:10:015]: Running product '{350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}' with elevated privileges: Product is assigned.
+MSI (s) (AC:EC) [00:21:10:015]: PROPERTY CHANGE: Adding CURRENTDIRECTORY property. Its value is 'C:\'.
+MSI (s) (AC:EC) [00:21:10:015]: PROPERTY CHANGE: Adding CLIENTUILEVEL property. Its value is '3'.
+MSI (s) (AC:EC) [00:21:10:031]: PROPERTY CHANGE: Adding CLIENTPROCESSID property. Its value is '796'.
+MSI (s) (AC:EC) [00:21:10:031]: Machine policy value 'DisableAutomaticApplicationShutdown' is 0
+MSI (s) (AC:EC) [00:21:10:031]: DisableAutomaticApplicationShutdown system policy is ignored on this version of Windows.
+MSI (s) (AC:EC) [00:21:10:031]: TRANSFORMS property is now: 
+MSI (s) (AC:EC) [00:21:10:031]: PROPERTY CHANGE: Adding VersionDatabase property. Its value is '30'.
+MSI (s) (AC:EC) [00:21:10:046]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Application Data
+MSI (s) (AC:EC) [00:21:10:062]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Favorites
+MSI (s) (AC:EC) [00:21:10:078]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\NetHood
+MSI (s) (AC:EC) [00:21:10:093]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents
+MSI (s) (AC:EC) [00:21:10:093]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\PrintHood
+MSI (s) (AC:EC) [00:21:10:109]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Recent
+MSI (s) (AC:EC) [00:21:10:125]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\SendTo
+MSI (s) (AC:EC) [00:21:10:125]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Templates
+MSI (s) (AC:EC) [00:21:10:140]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users\Application Data
+MSI (s) (AC:EC) [00:21:10:156]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Local Settings\Application Data
+MSI (s) (AC:EC) [00:21:10:156]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents\My Pictures
+MSI (s) (AC:EC) [00:21:10:156]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users\Start Menu\Programs\Administrative Tools
+MSI (s) (AC:EC) [00:21:10:171]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users\Start Menu\Programs\Startup
+MSI (s) (AC:EC) [00:21:10:187]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users\Start Menu\Programs
+MSI (s) (AC:EC) [00:21:10:187]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users\Start Menu
+MSI (s) (AC:EC) [00:21:10:203]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users\Desktop
+MSI (s) (AC:EC) [00:21:10:203]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Administrative Tools
+MSI (s) (AC:EC) [00:21:10:218]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Startup
+MSI (s) (AC:EC) [00:21:10:218]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs
+MSI (s) (AC:EC) [00:21:10:234]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu
+MSI (s) (AC:EC) [00:21:10:250]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Desktop
+MSI (s) (AC:EC) [00:21:10:250]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users\Templates
+MSI (s) (AC:EC) [00:21:10:265]: SHELL32::SHGetFolderPath returned: C:\WINNT\Fonts
+MSI (s) (AC:EC) [00:21:10:265]: Note: 1: 2898 2: MS Sans Serif 3: MS Sans Serif 4: 0 5: 16 
+MSI (s) (AC:EC) [00:21:10:265]: MSCOREE not loaded loading copy from system32
+MSI (s) (AC:EC) [00:21:10:281]: PROPERTY CHANGE: Adding Privileged property. Its value is '1'.
+MSI (s) (AC:EC) [00:21:10:281]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (s) (AC:EC) [00:21:10:281]: PROPERTY CHANGE: Adding USERNAME property. Its value is 'wifitest'.
+MSI (s) (AC:EC) [00:21:10:281]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (s) (AC:EC) [00:21:10:281]: PROPERTY CHANGE: Adding COMPANYNAME property. Its value is 'lab'.
+MSI (s) (AC:EC) [00:21:10:281]: PROPERTY CHANGE: Adding DATABASE property. Its value is 'C:\WINNT\Installer\24397.msi'.
+MSI (s) (AC:EC) [00:21:10:281]: PROPERTY CHANGE: Adding OriginalDatabase property. Its value is 'C:\WEBFLDRS.MSI'.
+MSI (s) (AC:EC) [00:21:10:281]: Machine policy value 'MsiDisableEmbeddedUI' is 0
+MSI (s) (AC:EC) [00:21:10:281]: EEUI - Disabling MsiEmbeddedUI for service because it's not a quiet/basic install
+MSI (s) (AC:EC) [00:21:10:281]: Note: 1: 2262 2: PatchPackage 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:281]: Machine policy value 'DisableRollback' is 0
+MSI (s) (AC:EC) [00:21:10:281]: User policy value 'DisableRollback' is 0
+MSI (s) (AC:EC) [00:21:10:281]: PROPERTY CHANGE: Adding UILevel property. Its value is '2'.
+=== Logging started: 12/2/2026  0:21:10 ===
+MSI (s) (AC:EC) [00:21:10:296]: PROPERTY CHANGE: Adding ACTION property. Its value is 'INSTALL'.
+MSI (s) (AC:EC) [00:21:10:296]: Doing action: INSTALL
+Action start 0:21:10: INSTALL.
+MSI (s) (AC:EC) [00:21:10:312]: Running ExecuteSequence
+MSI (s) (AC:EC) [00:21:10:328]: Skipping action: AppSearch (condition is false)
+MSI (s) (AC:EC) [00:21:10:328]: Doing action: ValidateProductID
+MSI (s) (AC:EC) [00:21:10:343]: PROPERTY CHANGE: Adding ProductID property. Its value is '12345-111-1111111-60984'.
+Action start 0:21:10: ValidateProductID.
+MSI (s) (AC:EC) [00:21:10:343]: Doing action: FindRelatedProducts
+Action ended 0:21:10: ValidateProductID. Return value 1.
+MSI (s) (AC:EC) [00:21:10:375]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:10:375]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:10:375]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+Action start 0:21:10: FindRelatedProducts.
+MSI (s) (AC:EC) [00:21:10:375]: Doing action: CostInitialize
+Action ended 0:21:10: FindRelatedProducts. Return value 1.
+MSI (s) (AC:EC) [00:21:10:375]: Machine policy value 'MaxPatchCacheSize' is 10
+MSI (s) (AC:EC) [00:21:10:375]: Baseline: Sorting baselines for {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}.
+MSI (s) (AC:EC) [00:21:10:375]: Baseline: New baseline 9.50.7523 from transaction.
+MSI (s) (AC:EC) [00:21:10:390]: Baseline: Sorted order Native: Order 0.
+MSI (s) (AC:EC) [00:21:10:390]: Baseline Data Table:
+MSI (s) (AC:EC) [00:21:10:390]: ProductCode: {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227} Version: 9.50.7523 Attributes: 0 PatchId: Native BaselineId: -2147483648 Order: 0
+MSI (s) (AC:EC) [00:21:10:390]: Baseline File Table:
+Action start 0:21:10: CostInitialize.
+MSI (s) (AC:EC) [00:21:10:406]: PROPERTY CHANGE: Adding ROOTDRIVE property. Its value is 'C:\'.
+MSI (s) (AC:EC) [00:21:10:406]: PROPERTY CHANGE: Adding CostingComplete property. Its value is '0'.
+MSI (s) (AC:EC) [00:21:10:421]: Note: 1: 2262 2: Patch 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:421]: Note: 1: 2262 2: PatchPackage 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:421]: Note: 1: 2205 2:  3: MsiPatchHeaders 
+MSI (s) (AC:EC) [00:21:10:421]: Note: 1: 2205 2:  3: __MsiPatchFileList 
+MSI (s) (AC:EC) [00:21:10:421]: Dumping __MsiPatchMedia table...
+MSI (s) (AC:EC) [00:21:10:421]: Delta compression fallback method for this product transaction is 'MSI 2.0 legacy obsolescence'
+MSI (s) (AC:EC) [00:21:10:421]: Doing action: FileCost
+Action ended 0:21:10: CostInitialize. Return value 1.
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: RemoveFile 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2205 2:  3: MsiAssembly 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: TypeLib 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: IniFile 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: MoveFile 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: DuplicateFile 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: ReserveCost 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:437]: Note: 1: 2262 2: Shortcut 3: -2147287038 
+Action start 0:21:10: FileCost.
+MSI (s) (AC:EC) [00:21:10:453]: Doing action: CostFinalize
+Action ended 0:21:10: FileCost. Return value 1.
+MSI (s) (AC:EC) [00:21:10:453]: PROPERTY CHANGE: Adding OutOfDiskSpace property. Its value is '0'.
+MSI (s) (AC:EC) [00:21:10:453]: PROPERTY CHANGE: Adding OutOfNoRbDiskSpace property. Its value is '0'.
+MSI (s) (AC:EC) [00:21:10:453]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceAvailable property. Its value is '0'.
+MSI (s) (AC:EC) [00:21:10:453]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceRequired property. Its value is '0'.
+MSI (s) (AC:EC) [00:21:10:453]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceRemaining property. Its value is '0'.
+MSI (s) (AC:EC) [00:21:10:453]: Note: 1: 2262 2: Condition 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:453]: PROPERTY CHANGE: Adding TARGETDIR property. Its value is 'C:\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding SharedFolder property. Its value is 'C:\Program Files\Common Files\Microsoft Shared\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding WebFoldersFolder property. Its value is 'C:\Program Files\Common Files\Microsoft Shared\Web Folders\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding FPSE property. Its value is 'C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding FPSEVersion property. Its value is 'C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding FPSEBin property. Its value is 'C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding FPSEBinIntl property. Its value is 'C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding CommonFilesSystemFolder property. Its value is 'C:\Program Files\Common Files\System\'.
+MSI (s) (AC:EC) [00:21:10:468]: PROPERTY CHANGE: Adding SharedOleDbFolder property. Its value is 'C:\Program Files\Common Files\System\OLE DB\'.
+MSI (s) (AC:EC) [00:21:10:468]: Target path resolution complete. Dumping Directory table...
+MSI (s) (AC:EC) [00:21:10:468]: Note: target paths subject to change (via custom actions or browsing)
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: TARGETDIR	, Object: C:\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: WindowsFolder	, Object: C:\WINNT\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: ProgramFilesFolder	, Object: C:\Program Files\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: CommonFilesFolder	, Object: C:\Program Files\Common Files\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: SharedFolder	, Object: C:\Program Files\Common Files\Microsoft Shared\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: WebFoldersFolder	, Object: C:\Program Files\Common Files\Microsoft Shared\Web Folders\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: FPSE	, Object: C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: FPSEVersion	, Object: C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: FPSEBin	, Object: C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: FPSEBinIntl	, Object: C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: CommonFilesSystemFolder	, Object: C:\Program Files\Common Files\System\
+MSI (s) (AC:EC) [00:21:10:468]: Dir (target): Key: SharedOleDbFolder	, Object: C:\Program Files\Common Files\System\OLE DB\
+MSI (s) (AC:EC) [00:21:10:468]: Note: 1: 2205 2:  3: MsiAssembly 
+MSI (s) (AC:EC) [00:21:10:468]: Note: 1: 2228 2:  3: MsiAssembly 4:  SELECT `MsiAssembly`.`Attributes`, `MsiAssembly`.`File_Application`, `MsiAssembly`.`File_Manifest`,  `Component`.`KeyPath` FROM `MsiAssembly`, `Component` WHERE  `MsiAssembly`.`Component_` = `Component`.`Component` AND `MsiAssembly`.`Component_` = ? 
+Action start 0:21:10: CostFinalize.
+MSI (s) (AC:EC) [00:21:10:625]: Disallowing installation of component: {0A7443C7-6E9A-11D2-AAA2-00A0C90F57B0} since an equal version of its keyfile exists, and is protected by Windows
+MSI (s) (AC:EC) [00:21:10:640]: Doing action: InstallValidate
+Action ended 0:21:10: CostFinalize. Return value 1.
+MSI (s) (AC:EC) [00:21:10:656]: Feature: WebPublFiles; Installed: Absent;   Request: Local;   Action: Local
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_FrontPageCore_CoreUtil; Installed: Absent;   Request: Local;   Action: Null;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_FrontPageCore_WecComClient; Installed: Absent;   Request: Local;   Action: Local;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_FrontPageCore_CoreUtilIntl; Installed: Absent;   Request: Local;   Action: Local;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_Websvr_MSDAipp; Installed: Absent;   Request: Local;   Action: Local;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_Websvr_MSDAPml; Installed: Absent;   Request: Local;   Action: Local;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_Websvr_Publication; Installed: Absent;   Request: Local;   Action: Local;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_Websvr_DiscussionIntl; Installed: Absent;   Request: Local;   Action: Local;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: Global_Websvr_W2KMSDAPML; Installed: Absent;   Request: Local;   Action: Local;   Client State: Unknown
+MSI (s) (AC:EC) [00:21:10:656]: Component: __Global_FrontPageCore_WecComClient65; Installed: Null;   Request: Local;   Action: Local;   Client State: Null
+MSI (s) (AC:EC) [00:21:10:656]: Component: __Global_Websvr_Publication65; Installed: Null;   Request: Local;   Action: Local;   Client State: Null
+MSI (s) (AC:EC) [00:21:10:656]: Component: __Global_Websvr_MSDAipp65; Installed: Null;   Request: Local;   Action: Local;   Client State: Null
+MSI (s) (AC:EC) [00:21:10:656]: Note: 1: 2262 2: BindImage 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:656]: Note: 1: 2262 2: ProgId 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:671]: Note: 1: 2262 2: SelfReg 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:671]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:671]: Note: 1: 2262 2: Font 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:671]: Note: 1: 2262 2: Class 3: -2147287038 
+Action start 0:21:10: InstallValidate.
+MSI (s) (AC:EC) [00:21:10:671]: Note: 1: 2262 2: RemoveFile 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:671]: Note: 1: 2205 2:  3: _RemoveFilePath 
+MSI (s) (AC:EC) [00:21:10:671]: Note: 1: 2205 2:  3: MsiFileHash 
+MSI (s) (AC:EC) [00:21:10:687]: Note: 1: 2262 2: DuplicateFile 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:687]: Note: 1: 2262 2: ReserveCost 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:781]: Note: 1: 2262 2: TypeLib 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:781]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:781]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:781]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:796]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:796]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:796]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:796]: PROPERTY CHANGE: Modifying CostingComplete property. Its current value is '0'. Its new value: '1'.
+MSI (s) (AC:EC) [00:21:10:812]: Note: 1: 2262 2: BindImage 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:812]: Note: 1: 2262 2: ProgId 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:812]: Note: 1: 2262 2: SelfReg 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:812]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:812]: Note: 1: 2262 2: Font 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:812]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:10:812]: Note: 1: 2727 2:  
+MSI (s) (AC:EC) [00:21:10:828]: Note: 1: 2727 2:  
+MSI (s) (AC:EC) [00:21:10:828]: Doing action: InstallInitialize
+Action ended 0:21:10: InstallValidate. Return value 1.
+MSI (s) (AC:EC) [00:21:10:859]: Machine policy value 'AlwaysInstallElevated' is 0
+MSI (s) (AC:EC) [00:21:10:859]: User policy value 'AlwaysInstallElevated' is 0
+MSI (s) (AC:EC) [00:21:10:859]: BeginTransaction: Locking Server
+MSI (s) (AC:EC) [00:21:10:859]: SRSetRestorePoint skipped for this transaction.
+MSI (s) (AC:EC) [00:21:10:859]: Server not locked: locking for product {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}
+Action start 0:21:10: InstallInitialize.
+MSI (s) (AC:EC) [00:21:11:062]: Doing action: RemoveRegistryValues
+Action ended 0:21:11: InstallInitialize. Return value 1.
+MSI (s) (AC:EC) [00:21:11:078]: Note: 1: 2262 2: RemoveRegistry 3: -2147287038 
+Action start 0:21:11: RemoveRegistryValues.
+MSI (s) (AC:EC) [00:21:11:078]: Doing action: UnpublishComponents
+Action ended 0:21:11: RemoveRegistryValues. Return value 1.
+Action start 0:21:11: UnpublishComponents.
+MSI (s) (AC:EC) [00:21:11:109]: Doing action: UnpublishFeatures
+Action ended 0:21:11: UnpublishComponents. Return value 1.
+Action start 0:21:11: UnpublishFeatures.
+MSI (s) (AC:EC) [00:21:11:125]: Doing action: UnregisterTypeLibraries
+Action ended 0:21:11: UnpublishFeatures. Return value 1.
+Action start 0:21:11: UnregisterTypeLibraries.
+MSI (s) (AC:EC) [00:21:11:140]: Doing action: UnregisterClassInfo
+Action ended 0:21:11: UnregisterTypeLibraries. Return value 1.
+MSI (s) (AC:EC) [00:21:11:156]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:156]: Note: 1: 2235 2:  3: Attributes 4: SELECT `BinaryType`, `CLSID`, `ProgId_Default`, `Class`.`Description`, `Context`, `Feature_`, `ComponentId`, `Component`, `Class`.`Attributes`, `AppId_`, `FileTypeMask`, `Icon_`, `IconIndex`, `DefInprocHandler`, `Argument`, `Component`.`RuntimeFlags`, `FileName`, `Component`.`Directory_`, `Component`.`Action`, `Component`.`Installed`, `Feature`.`Action`, `Component`.`Attributes` FROM `Class`, `Component`, `File`, `Feature` WHERE `Feature_` = `Feature` AND `Class`.`Component_` = `Component` AND `Component`.`KeyPath` = `File`.`File` AND (`Feature`.`Action` = 0 OR (`Feature`.`Action` = 4 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2)) OR ((`Feature`.`Action` = NULL OR `Feature`.`Action` = 3) AND `Component`.`Action` = 0 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2))) 
+MSI (s) (AC:EC) [00:21:11:156]: Note: 1: 2262 2: Class 3: -2147287038 
+Action start 0:21:11: UnregisterClassInfo.
+MSI (s) (AC:EC) [00:21:11:156]: Doing action: UnregisterProgIdInfo
+Action ended 0:21:11: UnregisterClassInfo. Return value 1.
+MSI (s) (AC:EC) [00:21:11:171]: Note: 1: 2262 2: ProgId 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:171]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:171]: Note: 1: 2262 2: ProgId 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:171]: Note: 1: 2262 2: Extension 3: -2147287038 
+Action start 0:21:11: UnregisterProgIdInfo.
+MSI (s) (AC:EC) [00:21:11:187]: Doing action: SelfUnregModules
+Action ended 0:21:11: UnregisterProgIdInfo. Return value 1.
+MSI (s) (AC:EC) [00:21:11:203]: Note: 1: 2262 2: SelfReg 3: -2147287038 
+Action start 0:21:11: SelfUnregModules.
+MSI (s) (AC:EC) [00:21:11:203]: Doing action: RemoveFiles
+Action ended 0:21:11: SelfUnregModules. Return value 1.
+Action start 0:21:11: RemoveFiles.
+MSI (s) (AC:EC) [00:21:11:218]: Doing action: InstallFiles
+Action ended 0:21:11: RemoveFiles. Return value 1.
+MSI (s) (AC:EC) [00:21:11:234]: Dumping binary patch manager data...
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'fp4autl.dll' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'fp4awec.dll' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'fpext.msg' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'msdaipp.dll' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'msdapml.dll' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'msonsext.dll' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'msows409.dll' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: The file represented by File table key 'pubplace.htt' has no eligible binary patches
+MSI (s) (AC:EC) [00:21:11:234]: Dumping binary patch manager data...
+MSI (s) (AC:EC) [00:21:11:234]: Note: 1: 2205 2:  3: MsiPatchCertificate 
+MSI (s) (AC:EC) [00:21:11:234]: LUA patching is disabled: missing MsiPatchCertificate table
+MSI (s) (AC:EC) [00:21:11:234]: Resolving source.
+MSI (s) (AC:EC) [00:21:11:234]: Resolving source to launched-from source.
+MSI (s) (AC:EC) [00:21:11:234]: Setting launched-from source as last-used.
+MSI (s) (AC:EC) [00:21:11:234]: PROPERTY CHANGE: Adding SourceDir property. Its value is 'C:\'.
+MSI (s) (AC:EC) [00:21:11:234]: PROPERTY CHANGE: Adding SOURCEDIR property. Its value is 'C:\'.
+MSI (s) (AC:EC) [00:21:11:234]: PROPERTY CHANGE: Adding SourcedirProduct property. Its value is '{350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}'.
+MSI (s) (AC:EC) [00:21:11:234]: SOURCEDIR ==> C:\
+MSI (s) (AC:EC) [00:21:11:234]: SOURCEDIR product ==> {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}
+MSI (s) (AC:EC) [00:21:11:250]: Determining source type
+MSI (s) (AC:EC) [00:21:11:250]: Source type from package 'WEBFLDRS.MSI': 1
+Action start 0:21:11: InstallFiles.
+MSI (s) (AC:EC) [00:21:11:250]: Source path resolution complete. Dumping Directory table...
+MSI (s) (AC:EC) [00:21:11:250]: Dir (source): Key: TARGETDIR	, Object: C:\	, LongSubPath: 	, ShortSubPath: 
+MSI (s) (AC:EC) [00:21:11:250]: Dir (source): Key: WindowsFolder	, Object: C:\	, LongSubPath: 	, ShortSubPath: 
+MSI (s) (AC:EC) [00:21:11:250]: Dir (source): Key: ProgramFilesFolder	, Object: C:\PFiles\	, LongSubPath: Program Files\	, ShortSubPath: PFiles\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: CommonFilesFolder	, Object: C:\PFiles\Common\	, LongSubPath: Program Files\Common Files\	, ShortSubPath: PFiles\Common\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: SharedFolder	, Object: C:\PFiles\Common\MSShared\	, LongSubPath: Program Files\Common Files\Microsoft Shared\	, ShortSubPath: PFiles\Common\MSShared\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: WebFoldersFolder	, Object: C:\PFiles\Common\MSShared\webfldrs\	, LongSubPath: Program Files\Common Files\Microsoft Shared\Web Folders\	, ShortSubPath: PFiles\Common\MSShared\webfldrs\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: FPSE	, Object: C:\PFiles\Common\MSShared\WebSrvEx\	, LongSubPath: Program Files\Common Files\Microsoft Shared\Web Server Extensions\	, ShortSubPath: PFiles\Common\MSShared\WebSrvEx\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: FPSEVersion	, Object: C:\PFiles\Common\MSShared\WebSrvEx\40\	, LongSubPath: Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\	, ShortSubPath: PFiles\Common\MSShared\WebSrvEx\40\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: FPSEBin	, Object: C:\PFiles\Common\MSShared\WebSrvEx\40\bin\	, LongSubPath: Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\	, ShortSubPath: PFiles\Common\MSShared\WebSrvEx\40\bin\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: FPSEBinIntl	, Object: C:\PFiles\Common\MSShared\WebSrvEx\40\bin\1033\	, LongSubPath: Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\	, ShortSubPath: PFiles\Common\MSShared\WebSrvEx\40\bin\1033\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: CommonFilesSystemFolder	, Object: C:\PFiles\Common\System\	, LongSubPath: Program Files\Common Files\System\	, ShortSubPath: PFiles\Common\System\
+MSI (s) (AC:EC) [00:21:11:265]: Dir (source): Key: SharedOleDbFolder	, Object: C:\PFiles\Common\System\OLEDB\	, LongSubPath: Program Files\Common Files\System\OLE DB\	, ShortSubPath: PFiles\Common\System\OLEDB\
+MSI (s) (AC:EC) [00:21:11:265]: Note: 1: 2706 2: SourceDir 
+MSI (s) (AC:EC) [00:21:11:296]: Note: 1: 2235 2:  3: StreamRef_ 4: SELECT `Patch`.`File_`, `Patch`.`Header`, `Patch`.`Attributes`, `Patch`.`Sequence`, `Patch`.`StreamRef_` FROM `Patch` WHERE `Patch`.`File_` = ? AND `Patch`.`#_MsiActive`=? ORDER BY `Patch`.`Sequence` 
+MSI (s) (AC:EC) [00:21:11:296]: Note: 1: 2205 2:  3: MsiPatchOldAssemblyFile 
+MSI (s) (AC:EC) [00:21:11:296]: Note: 1: 2228 2:  3: MsiPatchOldAssemblyFile 4: SELECT `MsiPatchOldAssemblyFile`.`Assembly_` FROM `MsiPatchOldAssemblyFile` WHERE  `MsiPatchOldAssemblyFile`.`File_` = ? 
+MSI (s) (AC:EC) [00:21:11:296]: Note: 1: 2205 2:  3: MsiSFCBypass 
+MSI (s) (AC:EC) [00:21:11:296]: Note: 1: 2228 2:  3: MsiSFCBypass 4: SELECT `File_` FROM `MsiSFCBypass` WHERE `File_` = ? 
+MSI (s) (AC:EC) [00:21:11:296]: Note: 1: 2205 2:  3: MsiPatchHeaders 
+MSI (s) (AC:EC) [00:21:11:296]: Note: 1: 2228 2:  3: MsiPatchHeaders 4: SELECT `Header` FROM `MsiPatchHeaders` WHERE `StreamRef` = ? 
+MSI (s) (AC:EC) [00:21:11:328]: Note: 1: 2205 2:  3: MsiPatchHeaders 
+MSI (s) (AC:EC) [00:21:11:359]: Note: 1: 2235 2:  3: StreamRef_ 4: SELECT `Patch`.`Sequence`, `Patch`.`PatchSize`, `Patch`.`Attributes`, `Patch`.`Header`, `Patch`.`StreamRef_` FROM `File`,`Patch`,`Component` WHERE `File`=? AND `File`=`File_` AND `Component`=`Component_` ORDER BY `Patch`.`Sequence` 
+MSI (s) (AC:EC) [00:21:11:359]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:11:375]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:11:375]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:11:375]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:11:390]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:11:406]: Using cached product context: machine assigned for product: C8D617F6F8933D11581E000540386890
+MSI (s) (AC:EC) [00:21:11:406]: Note: 1: 2203 2:  3: 0 
+MSI (s) (AC:EC) [00:21:11:421]: Note: 1: 2235 2:  3: StreamRef_ 4: SELECT `Patch`.`Sequence`, `Patch`.`PatchSize`, `Patch`.`Attributes`, `Patch`.`Header`, `Patch`.`StreamRef_` FROM `File`,`Patch`,`Component` WHERE `File`=? AND `File`=`File_` AND `Component`=`Component_` ORDER BY `Patch`.`Sequence` 
+MSI (s) (AC:EC) [00:21:11:437]: Note: 1: 2235 2:  3: StreamRef_ 4: SELECT `Patch`.`Sequence`, `Patch`.`PatchSize`, `Patch`.`Attributes`, `Patch`.`Header`, `Patch`.`StreamRef_` FROM `File`,`Patch`,`Component` WHERE `File`=? AND `File`=`File_` AND `Component`=`Component_` ORDER BY `Patch`.`Sequence` 
+MSI (s) (AC:EC) [00:21:11:453]: Note: 1: 2235 2:  3: StreamRef_ 4: SELECT `Patch`.`Sequence`, `Patch`.`PatchSize`, `Patch`.`Attributes`, `Patch`.`Header`, `Patch`.`StreamRef_` FROM `File`,`Patch`,`Component` WHERE `File`=? AND `File`=`File_` AND `Component`=`Component_` ORDER BY `Patch`.`Sequence` 
+MSI (s) (AC:EC) [00:21:11:468]: Note: 1: 2235 2:  3: StreamRef_ 4: SELECT `Patch`.`Sequence`, `Patch`.`PatchSize`, `Patch`.`Attributes`, `Patch`.`Header`, `Patch`.`StreamRef_` FROM `File`,`Patch`,`Component` WHERE `File`=? AND `File`=`File_` AND `Component`=`Component_` ORDER BY `Patch`.`Sequence` 
+MSI (s) (AC:EC) [00:21:11:484]: Doing action: BindImage
+Action ended 0:21:11: InstallFiles. Return value 1.
+MSI (s) (AC:EC) [00:21:11:484]: Note: 1: 2262 2: BindImage 3: -2147287038 
+Action start 0:21:11: BindImage.
+MSI (s) (AC:EC) [00:21:11:484]: Doing action: WriteRegistryValues
+Action ended 0:21:11: BindImage. Return value 1.
+Action start 0:21:11: WriteRegistryValues.
+MSI (s) (AC:EC) [00:21:11:656]: Doing action: RegisterClassInfo
+Action ended 0:21:11: WriteRegistryValues. Return value 1.
+MSI (s) (AC:EC) [00:21:11:671]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:671]: Note: 1: 2235 2:  3: Attributes 4: SELECT `BinaryType`, `CLSID`, `ProgId_Default`, `Class`.`Description`, `Context`, `Feature_`, `ComponentId`, `Component`, `Class`.`Attributes`, `AppId_`, `FileTypeMask`, `Icon_`, `IconIndex`, `DefInprocHandler`, `Argument`, `Component`.`RuntimeFlags`, `FileName`, `Component`.`Directory_`, `Component`.`Action`, `Component`.`Installed`, `Feature`.`Action`, `Component`.`Attributes` FROM `Class`, `Component`, `File`, `Feature` WHERE `Feature_` = `Feature` AND `Class`.`Component_` = `Component` AND `Component`.`KeyPath` = `File`.`File` AND ((`Feature`.`Action` = 1 OR `Feature`.`Action` = 2)  OR (`Feature`.`Action` = 4 AND `Feature`.`Installed` = 0) OR (`Feature`.`Action` = 3 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)) OR (`Feature`.`Action` = NULL AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) AND ((`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)))) 
+MSI (s) (AC:EC) [00:21:11:671]: Note: 1: 2262 2: Class 3: -2147287038 
+Action start 0:21:11: RegisterClassInfo.
+MSI (s) (AC:EC) [00:21:11:671]: Doing action: RegisterProgIdInfo
+Action ended 0:21:11: RegisterClassInfo. Return value 1.
+MSI (s) (AC:EC) [00:21:11:687]: Note: 1: 2262 2: ProgId 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:687]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:687]: Note: 1: 2262 2: ProgId 3: -2147287038 
+MSI (s) (AC:EC) [00:21:11:703]: Note: 1: 2262 2: Extension 3: -2147287038 
+Action start 0:21:11: RegisterProgIdInfo.
+MSI (s) (AC:EC) [00:21:11:703]: Doing action: SelfRegModules
+Action ended 0:21:11: RegisterProgIdInfo. Return value 1.
+MSI (s) (AC:EC) [00:21:11:703]: Note: 1: 2262 2: SelfReg 3: -2147287038 
+Action start 0:21:11: SelfRegModules.
+MSI (s) (AC:EC) [00:21:11:703]: Doing action: CreateShortcuts
+Action ended 0:21:11: SelfRegModules. Return value 1.
+MSI (s) (AC:EC) [00:21:11:718]: Note: 1: 2235 2:  3: DisplayResourceDLL 4: SELECT  `Name`, `FileName`, `Component`.`Directory_`, `Arguments`, `WkDir`, `Icon_`, `IconIndex`, `Hotkey`, `ShowCmd`, `Shortcut`.`Description`, `Shortcut`.`Directory_`, `Component`.`RuntimeFlags`, `Component`.`Action`, `Target`, `ComponentId`, `Feature`.`Action`, `Component`.`Installed`, `DisplayResourceDLL`, `DisplayResourceId`, `DescriptionResourceDLL`, `DescriptionResourceId` From `Shortcut`, `Feature`, `Component`, `File` WHERE `Target` = `Feature` AND `Shortcut`.`Component_` = `Component` AND `Component`.`KeyPath` = `File`.`File` AND ((`Feature`.`Action` = 1 OR `Feature`.`Action` = 2)  OR (`Feature`.`Action` = 4 AND `Feature`.`Installed` = 0) OR (`Feature`.`Action` = 3 AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4)) OR (`Feature`.`Action` = NULL AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) AND (`Feature`.`Installed` = 1 OR `Feature`.`Installed` = 2 OR `Feature`.`Installed` = 4))) 
+MSI (s) (AC:EC) [00:21:11:718]: Note: 1: 2235 2:  3: DisplayResourceDLL 4: SELECT  `Name`, `Target`, null, `Arguments`, `WkDir`, `Icon_`, `IconIndex`, `Hotkey`, `ShowCmd`, `Shortcut`.`Description`, `Shortcut`.`Directory_`, `Component`.`RuntimeFlags`, null, null, null, null, null, `DisplayResourceDLL`, `DisplayResourceId`, `DescriptionResourceDLL`, `DescriptionResourceId` From `Shortcut`, `Component` WHERE `Shortcut`.`Component_` = `Component` AND (`Component`.`Action` = 1 OR `Component`.`Action` = 2) 
+Action start 0:21:11: CreateShortcuts.
+MSI (s) (AC:EC) [00:21:11:718]: Doing action: RegisterUser
+Action ended 0:21:11: CreateShortcuts. Return value 1.
+Action start 0:21:11: RegisterUser.
+MSI (s) (AC:EC) [00:21:11:734]: Doing action: RegisterProduct
+Action ended 0:21:11: RegisterUser. Return value 1.
+Action start 0:21:11: RegisterProduct.
+MSI (s) (AC:EC) [00:21:11:750]: Note: 1: 2706 2: SourceDir 
+MSI (s) (AC:EC) [00:21:11:750]: PROPERTY CHANGE: Adding ProductToBeRegistered property. Its value is '1'.
+MSI (s) (AC:EC) [00:21:11:750]: Doing action: ProcessComponents
+Action ended 0:21:11: RegisterProduct. Return value 1.
+Action start 0:21:11: ProcessComponents.
+MSI (s) (AC:EC) [00:21:11:796]: Doing action: PublishComponents
+Action ended 0:21:11: ProcessComponents. Return value 1.
+Action start 0:21:11: PublishComponents.
+MSI (s) (AC:EC) [00:21:11:812]: Doing action: PublishFeatures
+Action ended 0:21:11: PublishComponents. Return value 1.
+Action start 0:21:11: PublishFeatures.
+MSI (s) (AC:EC) [00:21:11:828]: Doing action: PublishProduct
+Action ended 0:21:11: PublishFeatures. Return value 1.
+Action start 0:21:11: PublishProduct.
+MSI (s) (AC:EC) [00:21:11:875]: Note: 1: 2706 2: SourceDir 
+MSI (s) (AC:EC) [00:21:11:875]: Doing action: InstallExecute
+Action ended 0:21:11: PublishProduct. Return value 1.
+MSI (s) (AC:EC) [00:21:11:890]: Running Script: C:\WINNT\Installer\MSI1.tmp
+MSI (s) (AC:EC) [00:21:11:890]: PROPERTY CHANGE: Adding UpdateStarted property. Its value is '1'.
+MSI (s) (AC:EC) [00:21:11:906]: Machine policy value 'DisableRollback' is 0
+MSI (s) (AC:EC) [00:21:11:921]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (AC:EC) [00:21:11:921]: Executing op: Header(Signature=1397708873,Version=405,Timestamp=1568801446,LangId=1033,Platform=0,ScriptType=1,ScriptMajorVersion=21,ScriptMinorVersion=4,ScriptAttributes=1)
+Action start 0:21:11: InstallExecute.
+MSI (s) (AC:EC) [00:21:11:937]: Executing op: ProductInfo(ProductKey={350C97B0-3D7C-4EE8-BAA9-00BCB3D54227},ProductName=WebFldrs XP,PackageName=WEBFLDRS.MSI,Language=1033,Version=154279267,Assignment=1,ObsoleteArg=0,,,PackageCode={350C97B0-3D7C-4EE8-BAA9-00BCB3D54227},,,InstanceType=0,LUASetting=0,RemoteURTInstalls=0,ProductDeploymentFlags=3)
+MSI (s) (AC:EC) [00:21:11:937]: Executing op: DialogInfo(Type=0,Argument=1033)
+MSI (s) (AC:EC) [00:21:11:937]: Executing op: DialogInfo(Type=1,Argument=WebFldrs XP)
+MSI (s) (AC:EC) [00:21:11:937]: Executing op: RollbackInfo(,RollbackAction=Rollback,RollbackDescription=Rolling back action:,RollbackTemplate=[1],CleanupAction=RollbackCleanup,CleanupDescription=Removing backup files,CleanupTemplate=File: [1])
+MSI (s) (AC:EC) [00:21:11:937]: Executing op: SetBaseline(Baseline=0,)
+MSI (s) (AC:EC) [00:21:11:937]: Executing op: SetBaseline(Baseline=1,)
+MSI (s) (AC:EC) [00:21:11:937]: Executing op: ActionStart(Name=InstallFiles,,)
+MSI (s) (AC:EC) [00:21:11:953]: Executing op: ProgressTotal(Total=803769,Type=0,ByteEquivalent=1)
+MSI (s) (AC:EC) [00:21:11:953]: Executing op: SetTargetFolder(Folder=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\)
+MSI (s) (AC:EC) [00:21:11:953]: Executing op: SetSourceFolder(Folder=1\PFiles\Common\MSShared\WebSrvEx\40\bin\|Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\)
+MSI (s) (AC:EC) [00:21:11:953]: Executing op: ChangeMedia(MediaVolumeLabel=MSOff9,MediaPrompt=Please insert the disk: Please insert disk labeled "WebFldrs",MediaCabinet=Cabinet.1.CAB,BytesPerTick=32768,CopierType=2,ModuleFileName=C:\WINNT\Installer\24397.msi,,,,,IsFirstPhysicalMedia=1)
+MSI (s) (AC:EC) [00:21:11:953]: Executing op: FileCopy(SourceName=FP4AWEC.DLL,SourceCabKey=fp4awec.dll,DestName=FP4AWEC.DLL,Attributes=17408,FileSize=450669,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,Version=4.0.2.4715,Language=1033,InstallMode=58982400,,,,,,,)
+MSI (s) (AC:EC) [00:21:11:968]: File: C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL;	Won't Overwrite;	Won't patch;	Existing file is of an equal version
+MSI (s) (AC:EC) [00:21:11:968]: Executing op: SetTargetFolder(Folder=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\)
+MSI (s) (AC:EC) [00:21:11:968]: Executing op: SetSourceFolder(Folder=1\PFiles\Common\MSShared\WebSrvEx\40\bin\1033\|Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\)
+MSI (s) (AC:EC) [00:21:11:968]: Executing op: FileCopy(SourceName=FPEXT.MSG,SourceCabKey=fpext.msg,DestName=FPEXT.MSG,Attributes=16384,FileSize=78706,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,,,,,,,)
+MSI (s) (AC:EC) [00:21:11:968]: File: C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\FPEXT.MSG;	Overwrite;	Won't patch;	Existing file is unversioned and unmodified - no source file hash provided to compare
+MSI (s) (AC:EC) [00:21:11:968]: Source for file 'fpext.msg' is compressed
+MSI (s) (AC:EC) [00:21:11:984]: Re-applying security from existing file.
+MSI (s) (AC:EC) [00:21:11:984]: Verifying accessibility of file: FPEXT.MSG
+MSI (s) (AC:EC) [00:21:12:000]: SOFTWARE RESTRICTION POLICY: Verifying object --> 'C:\WINNT\Installer\24397.msi' against software restriction policy
+MSI (s) (AC:EC) [00:21:12:000]: Note: 1: 2262 2: DigitalSignature 3: -2147287038 
+MSI (s) (AC:EC) [00:21:12:000]: SOFTWARE RESTRICTION POLICY: C:\WINNT\Installer\24397.msi is not digitally signed
+MSI (s) (AC:EC) [00:21:12:000]: SOFTWARE RESTRICTION POLICY: C:\WINNT\Installer\24397.msi is permitted to run because the user token authorizes execution (marked SANDBOX_INERT).
+MSI (s) (AC:EC) [00:21:12:015]: Note: 1: 2318 2: C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\FPEXT.MSG 
+MSI (s) (AC:EC) [00:21:12:078]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:078]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:093]: Executing op: SetTargetFolder(Folder=C:\Program Files\Common Files\System\OLE DB\)
+MSI (s) (AC:EC) [00:21:12:093]: Executing op: SetSourceFolder(Folder=1\PFiles\Common\System\OLEDB\|Program Files\Common Files\System\OLE DB\)
+MSI (s) (AC:EC) [00:21:12:093]: Executing op: FileCopy(SourceName=MSDAIPP.DLL,SourceCabKey=msdaipp.dll,DestName=MSDAIPP.DLL,Attributes=16384,FileSize=532480,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,Version=8.103.5219.0,Language=1033,InstallMode=58982400,,,,,,,)
+MSI (s) (AC:EC) [00:21:12:093]: File: C:\Program Files\Common Files\System\OLE DB\MSDAIPP.DLL;	Won't Overwrite;	Won't patch;	Existing file is of an equal version
+MSI (s) (AC:EC) [00:21:12:093]: Executing op: CacheRTMFile(SourceFilePath=C:\Program Files\Common Files\System\OLE DB\MSDAPML.DLL,FileKey=msdapml.dll,,ProductCode={6F716D8C-398F-11D3-85E1-005004838609},ProductVersion=9.50.7522,Attributes=17408,,,,CopierFlags=0,,,,,,)
+MSI (s) (AC:EC) [00:21:12:187]: Note: 1: 2318 2: C:\WINNT\Installer\$PatchCache$\Managed\C8D617F6F8933D11581E000540386890\9.50.7522\msdapml.dll 
+MSI (s) (AC:EC) [00:21:12:203]: Executing op: RegisterSharedComponentProvider(,,File=msdapml.dll,Component={9114AEE1-35FA-11D2-AA89-00A0C90F57B0},ComponentVersion=8.103.2016.0,ProductCode={6F716D8C-398F-11D3-85E1-005004838609},ProductVersion=9.50.7522,PatchSize=0,PatchAttributes=0,PatchSequence=0,SharedComponent=0,IsFullFile=0)
+MSI (s) (AC:EC) [00:21:12:203]: Executing op: FileCopy(SourceName=MSDAPML.DLL,SourceCabKey=msdapml.dll,DestName=MSDAPML.DLL,Attributes=17408,FileSize=155648,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,Version=8.103.4004.0,Language=2070,2052,1069,1060,1055,1054,1053,1051,1050,1049,1048,1046,1045,1044,1043,1042,1041,1040,1038,1037,1036,1035,1034,1033,1032,1031,1030,1029,1028,1025,InstallMode=58982400,,,,,,,)
+MSI (s) (AC:EC) [00:21:12:218]: File: C:\Program Files\Common Files\System\OLE DB\MSDAPML.DLL;	Overwrite;	Won't patch;	Existing file is a lower version
+MSI (s) (AC:EC) [00:21:12:218]: Source for file 'msdapml.dll' is compressed
+MSI (s) (AC:EC) [00:21:12:218]: Re-applying security from existing file.
+MSI (s) (AC:EC) [00:21:12:234]: Verifying accessibility of file: MSDAPML.DLL
+MSI (s) (AC:EC) [00:21:12:250]: Note: 1: 2318 2: C:\Program Files\Common Files\System\OLE DB\MSDAPML.DLL 
+MSI (s) (AC:EC) [00:21:12:281]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:281]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:281]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:281]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:296]: Executing op: SetTargetFolder(Folder=C:\Program Files\Common Files\Microsoft Shared\Web Folders\)
+MSI (s) (AC:EC) [00:21:12:296]: Executing op: SetSourceFolder(Folder=1\PFiles\Common\MSShared\webfldrs\|Program Files\Common Files\Microsoft Shared\Web Folders\)
+MSI (s) (AC:EC) [00:21:12:296]: Executing op: CacheRTMFile(SourceFilePath=C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL,FileKey=msonsext.dll,,ProductCode={6F716D8C-398F-11D3-85E1-005004838609},ProductVersion=9.50.7522,Attributes=17408,,,,CopierFlags=0,,,,,,)
+MSI (s) (AC:EC) [00:21:12:312]: Note: 1: 2318 2: C:\WINNT\Installer\$PatchCache$\Managed\C8D617F6F8933D11581E000540386890\9.50.7522\msonsext.dll 
+MSI (s) (AC:EC) [00:21:12:343]: Executing op: RegisterSharedComponentProvider(,,File=msonsext.dll,Component={CC29E95F-7BC2-11D1-A921-00A0C91E2AA2},ComponentVersion=9.0.0.3503,ProductCode={6F716D8C-398F-11D3-85E1-005004838609},ProductVersion=9.50.7522,PatchSize=0,PatchAttributes=0,PatchSequence=0,SharedComponent=0,IsFullFile=0)
+MSI (s) (AC:EC) [00:21:12:343]: Executing op: FileCopy(SourceName=MSONSEXT.DLL,SourceCabKey=msonsext.dll,DestName=MSONSEXT.DLL,Attributes=17408,FileSize=561209,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,Version=9.0.0.5318,Language=0,InstallMode=58982400,,,,,,,)
+MSI (s) (AC:EC) [00:21:12:359]: File: C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL;	Overwrite;	Won't patch;	Existing file is a lower version
+MSI (s) (AC:EC) [00:21:12:359]: Source for file 'msonsext.dll' is compressed
+MSI (s) (AC:EC) [00:21:12:359]: Re-applying security from existing file.
+MSI (s) (AC:EC) [00:21:12:359]: Verifying accessibility of file: MSONSEXT.DLL
+MSI (s) (AC:EC) [00:21:12:375]: Note: 1: 2318 2: C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL 
+MSI (s) (AC:EC) [00:21:12:390]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:390]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:390]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:406]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:406]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:406]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:406]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:421]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:421]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:421]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:421]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:437]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:437]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:437]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:437]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:437]: Note: 1: 2360 
+MSI (s) (AC:EC) [00:21:12:453]: Executing op: FileCopy(SourceName=MSOWS409.DLL,SourceCabKey=msows409.dll,DestName=MSOWS409.DLL,Attributes=17408,FileSize=122937,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,Version=9.0.0.3003,Language=1033,InstallMode=58982400,,,,,,,)
+MSI (s) (AC:EC) [00:21:12:453]: File: C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSOWS409.DLL;	Won't Overwrite;	Won't patch;	Existing file is of an equal version
+MSI (s) (AC:EC) [00:21:12:453]: Executing op: FileCopy(SourceName=PUBPLACE.HTT,SourceCabKey=pubplace.htt,DestName=PUBPLACE.HTT,Attributes=16386,FileSize=8206,PerTick=32768,,VerifyMedia=1,,,,,CheckCRC=0,,,InstallMode=58982400,,,,,,,)
+MSI (s) (AC:EC) [00:21:12:468]: File: C:\Program Files\Common Files\Microsoft Shared\Web Folders\PUBPLACE.HTT;	Overwrite;	Won't patch;	Existing file is unversioned and unmodified - no source file hash provided to compare
+MSI (s) (AC:EC) [00:21:12:468]: Source for file 'pubplace.htt' is compressed
+MSI (s) (AC:EC) [00:21:12:468]: Re-applying security from existing file.
+MSI (s) (AC:EC) [00:21:12:468]: Verifying accessibility of file: PUBPLACE.HTT
+MSI (s) (AC:EC) [00:21:12:484]: Note: 1: 2318 2: C:\Program Files\Common Files\Microsoft Shared\Web Folders\PUBPLACE.HTT 
+MSI (s) (AC:EC) [00:21:12:500]: Executing op: CacheSizeFlush(,)
+MSI (s) (AC:EC) [00:21:12:515]: Executing op: InstallProtectedFiles(AllowUI=0)
+MSI (s) (AC:EC) [00:21:12:515]: Executing op: ActionStart(Name=WriteRegistryValues,Description=Writing system registry values,Template=Key: [1], Name: [2], Value: [3])
+MSI (s) (AC:EC) [00:21:12:515]: Executing op: ProgressTotal(Total=129,Type=1,ByteEquivalent=13200)
+MSI (s) (AC:EC) [00:21:12:515]: Executing op: RegOpenKey(,Key=MSDAIPP.BINDER.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:515]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing - Provider Binder,)
+MSI (s) (AC:EC) [00:21:12:531]: Executing op: RegOpenKey(,Key=PROTOCOLS\Handler\http\oledb,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:531]: Executing op: RegAddValue(Name=CLSID,Value={E1D2BF40-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:531]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:531]: Executing op: RegOpenKey(,Key=PROTOCOLS\Handler\msdaipp\oledb,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:531]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:531]: Executing op: RegAddValue(Name=CLSID,Value={E1D2BF40-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:546]: Executing op: RegOpenKey(,Key=PROTOCOLS\Handler\https\oledb,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:546]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:546]: Executing op: RegAddValue(Name=CLSID,Value={E1D2BF40-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:546]: Executing op: RegOpenKey(,Key=MSDAMON.Binder.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:546]: Executing op: RegAddValue(,Value=Microsoft OLE DB Moniker Binder for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:546]: Executing op: RegOpenKey(,Key=MSDAMON.Binder.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:546]: Executing op: RegAddValue(,Value={E1D2BF42-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegOpenKey(,Key=MSDAMON.Binder,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegAddValue(,Value=Microsoft OLE DB Moniker Binder for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegOpenKey(,Key=MSDAMON.Binder\CurVer,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegAddValue(,Value=MSDAMON.Binder.1,)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegOpenKey(,Key=MSDAIPP.BINDER.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegAddValue(,Value={E1D2BF40-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegOpenKey(,Key=MSDAMON.Binder\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:562]: Executing op: RegAddValue(,Value={E1D2BF42-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF42-A96B-11d1-9C6B-0000F875AC61},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegAddValue(,Value=Microsoft OLE DB Moniker Binder for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF42-A96B-11d1-9C6B-0000F875AC61}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegAddValue(,Value=MSDAMON.Binder.1,)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF42-A96B-11d1-9C6B-0000F875AC61}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegAddValue(,Value=MSDAMON.Binder,)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF42-A96B-11d1-9C6B-0000F875AC61}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:578]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\System\OLE DB\MSDAIPP.DLL,)
+MSI (s) (AC:EC) [00:21:12:593]: Executing op: RegAddValue(Name=ThreadingModel,Value=Both,)
+MSI (s) (AC:EC) [00:21:12:593]: Executing op: RegOpenKey(,Key=PROTOCOLS\Handler\msdaipp\0x00000001,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:593]: Executing op: RegAddValue(,Value=Microsoft OLE DB Moniker Binder for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:593]: Executing op: RegAddValue(Name=CLSID,Value={E1D2BF42-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:593]: Executing op: RegOpenKey(,Key=PROTOCOLS\Handler\http\0x00000001,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:593]: Executing op: RegAddValue(,Value=Microsoft OLE DB Moniker Binder for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:609]: Executing op: RegAddValue(Name=CLSID,Value={E1D2BF42-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:609]: Executing op: RegOpenKey(,Key=MSDAIPP.BINDER,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:609]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing - Provider Binder,)
+MSI (s) (AC:EC) [00:21:12:609]: Executing op: RegOpenKey(,Key=PROTOCOLS\Handler\https\0x00000001,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:609]: Executing op: RegAddValue(,Value=Microsoft OLE DB Moniker Binder for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:609]: Executing op: RegAddValue(Name=CLSID,Value={E1D2BF42-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegOpenKey(,Key=MSDAIPP.DSO.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing - Data Source Object,)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegOpenKey(,Key=MSDAIPP.DSO.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegAddValue(,Value={AF320921-9381-11d1-9C3C-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegOpenKey(,Key=MSDAIPP.DSO,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing - Data Source Object,)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegOpenKey(,Key=MSDAIPP.BINDER\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:625]: Executing op: RegAddValue(,Value={E1D2BF40-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegOpenKey(,Key=MSDAIPP.DSO\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegAddValue(,Value={AF320921-9381-11d1-9C3C-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegOpenKey(,Key=CLSID\{AF320921-9381-11d1-9C3C-0000F875AC61},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegAddValue(,Value=MSDAIPP.DSO,)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegOpenKey(,Key=CLSID\{AF320921-9381-11d1-9C3C-0000F875AC61}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegAddValue(,Value=MSDAIPP.DSO.1,)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegOpenKey(,Key=CLSID\{AF320921-9381-11d1-9C3C-0000F875AC61}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:640]: Executing op: RegAddValue(,Value=MSDAIPP.DSO,)
+MSI (s) (AC:EC) [00:21:12:656]: Executing op: RegOpenKey(,Key=CLSID\{AF320921-9381-11d1-9C3C-0000F875AC61}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:656]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\System\OLE DB\MSDAIPP.DLL,)
+MSI (s) (AC:EC) [00:21:12:656]: Executing op: RegAddValue(Name=ThreadingModel,Value=both,)
+MSI (s) (AC:EC) [00:21:12:656]: Executing op: RegOpenKey(,Key=CLSID\{AF320921-9381-11d1-9C3C-0000F875AC61}\OLE DB Provider,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:656]: Executing op: RegAddValue(,Value=Microsoft OLE DB Provider for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:656]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF40-A96B-11d1-9C6B-0000F875AC61},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:656]: Executing op: RegAddValue(,Value=MSDAIPP.BINDER,)
+MSI (s) (AC:EC) [00:21:12:671]: Executing op: RegOpenKey(,Key=PROTOCOLS\Handler\ipp\0x00000001,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:671]: Executing op: RegAddValue(,Value=Microsoft OLE DB Moniker Binder for Internet Publishing,)
+MSI (s) (AC:EC) [00:21:12:671]: Executing op: RegAddValue(Name=CLSID,Value={E1D2BF42-A96B-11d1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:12:671]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF40-A96B-11d1-9C6B-0000F875AC61}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:671]: Executing op: RegAddValue(,Value=MSDAIPP.BINDER.1,)
+MSI (s) (AC:EC) [00:21:12:671]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF40-A96B-11d1-9C6B-0000F875AC61}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:671]: Executing op: RegAddValue(,Value=MSDAIPP.BINDER,)
+MSI (s) (AC:EC) [00:21:12:687]: Executing op: RegOpenKey(,Key=CLSID\{E1D2BF40-A96B-11d1-9C6B-0000F875AC61}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:687]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\System\OLE DB\MSDAIPP.DLL,)
+MSI (s) (AC:EC) [00:21:12:687]: Executing op: RegAddValue(Name=ThreadingModel,Value=both,)
+MSI (s) (AC:EC) [00:21:12:687]: Executing op: RegOpenKey(,Key=Publishing Folder\shell\explore\command,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:687]: Executing op: RegAddValue(,Value=explorer.exe /e,/idlist,%I,%L,)
+MSI (s) (AC:EC) [00:21:12:687]: Executing op: RegOpenKey(,Key=Publishing Folder\shell\explore\ddeexec,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:687]: Executing op: RegAddValue(Name=NoActivateHandler,,)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegAddValue(,Value=[ExploreFolder("%l", %I, %S)],)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegOpenKey(,Key=Publishing Folder\shell\open\command,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegAddValue(,Value=explorer.exe /idlist,%I,%L,)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegOpenKey(,Key=Publishing Folder\shell\open\ddeexec,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegAddValue(,Value=[ViewFolder("%l", %I, %S)],)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegAddValue(Name=NoActivateHandler,,)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegOpenKey(,Key=CLSID\{BDEADF00-C265-11d0-BCED-00A0C90AB50F},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:703]: Executing op: RegAddValue(Name=InfoTip,Value=Here you can create shortcuts to web folders on your company's intranet or the World Wide Web. To publish documents to a web folder or manage the files in it, click on its shortcut,)
+MSI (s) (AC:EC) [00:21:12:718]: Executing op: RegAddValue(,Value=Web Folders,)
+MSI (s) (AC:EC) [00:21:12:718]: Executing op: RegOpenKey(,Key=CLSID\{BDEADF00-C265-11d0-BCED-00A0C90AB50F}\InProcServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:718]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL,)
+MSI (s) (AC:EC) [00:21:12:718]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:12:734]: Executing op: RegAddValue(Name=LoadWithoutCOM,,)
+MSI (s) (AC:EC) [00:21:12:750]: Executing op: RegOpenKey(,Key=CLSID\{BDEADF00-C265-11d0-BCED-00A0C90AB50F}\DefaultIcon,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:750]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL,0,)
+MSI (s) (AC:EC) [00:21:12:750]: Executing op: RegOpenKey(,Key=CLSID\{BDEADF00-C265-11d0-BCED-00A0C90AB50F}\ShellFolder,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:750]: Executing op: RegAddValue(Name=Attributes,Value=#2822766592,)
+MSI (s) (AC:EC) [00:21:12:765]: Executing op: RegOpenKey(,Key=CLSID\{BDEADF04-C265-11d0-BCED-00A0C90AB50F},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:765]: Executing op: RegAddValue(,,)
+MSI (s) (AC:EC) [00:21:12:765]: Executing op: RegOpenKey(,Key=CLSID\{BDEADF04-C265-11d0-BCED-00A0C90AB50F}\InProcServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:765]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL,)
+MSI (s) (AC:EC) [00:21:12:765]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:12:765]: Executing op: RegOpenKey(,Key=Publishing Folder\Default Icon,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:765]: Executing op: RegAddValue(,Value="C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL,2",)
+MSI (s) (AC:EC) [00:21:12:781]: Executing op: RegOpenKey(,Key=CLSID\{BDEADF00-C265-11d0-BCED-00A0C90AB50F}\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:781]: Executing op: RegAddValue(Name=PersistMoniker,,)
+MSI (s) (AC:EC) [00:21:12:781]: Executing op: RegOpenKey(,Key=WECAPI2.FpFile.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:781]: Executing op: RegAddValue(,Value=FpFile Class,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegOpenKey(,Key=WECAPI2.FpFolder.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegAddValue(,Value=FpFolder Class,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegOpenKey(,Key=WECAPI2.FpFolder.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegAddValue(,Value={F6FD0A11-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegOpenKey(,Key=WECAPI2.FpFolder,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegAddValue(,Value=FpFolder Class,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegOpenKey(,Key=WECAPI2.FpFolder\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegAddValue(,Value={F6FD0A11-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A11-43F0-11D1-BE58-00A0C90A4335},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:796]: Executing op: RegAddValue(,Value=FpFolder Class,)
+MSI (s) (AC:EC) [00:21:12:812]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A11-43F0-11D1-BE58-00A0C90A4335}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:812]: Executing op: RegAddValue(,Value=WECAPI2.FpFolder.1,)
+MSI (s) (AC:EC) [00:21:12:812]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A11-43F0-11D1-BE58-00A0C90A4335}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:812]: Executing op: RegAddValue(,Value=WECAPI2.FpFolder,)
+MSI (s) (AC:EC) [00:21:12:812]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A11-43F0-11D1-BE58-00A0C90A4335}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:812]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,)
+MSI (s) (AC:EC) [00:21:12:828]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:12:828]: Executing op: RegOpenKey(,Key=WECAPI2.WebExtenderClient.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:828]: Executing op: RegAddValue(,Value=WebExtenderClient Class,)
+MSI (s) (AC:EC) [00:21:12:828]: Executing op: RegOpenKey(,Key=WECAPI2.FpFile.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:828]: Executing op: RegAddValue(,Value={F6FD0A0E-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:828]: Executing op: RegOpenKey(,Key=WECAPI2.WebExtenderClient.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:828]: Executing op: RegAddValue(,Value={F6FD0A13-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegOpenKey(,Key=WECAPI2.WebExtenderClient,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegAddValue(,Value=WebExtenderClient Class,)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegOpenKey(,Key=WECAPI2.WebExtenderClient\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegAddValue(,Value={F6FD0A13-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A13-43F0-11D1-BE58-00A0C90A4335},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegAddValue(,Value=WebExtenderClient Class,)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A13-43F0-11D1-BE58-00A0C90A4335}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:843]: Executing op: RegAddValue(,Value=WECAPI2.WebExtenderClient.1,)
+MSI (s) (AC:EC) [00:21:12:859]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A13-43F0-11D1-BE58-00A0C90A4335}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:859]: Executing op: RegAddValue(,Value=WECAPI2.WebExtenderClient,)
+MSI (s) (AC:EC) [00:21:12:859]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A13-43F0-11D1-BE58-00A0C90A4335}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:859]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,)
+MSI (s) (AC:EC) [00:21:12:859]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegOpenKey(,Key=WECAPI2.FpMetaInfo.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegAddValue(,Value=FpMetaInfo Class,)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegOpenKey(,Key=WECAPI2.FpMetaInfo.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegAddValue(,Value={F6FD0A0F-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegOpenKey(,Key=WECAPI2.FpFile,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegAddValue(,Value=FpFile Class,)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegOpenKey(,Key=WECAPI2.FpMetaInfo,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:875]: Executing op: RegAddValue(,Value=FpMetaInfo Class,)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegOpenKey(,Key=WECAPI2.FpMetaInfo\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegAddValue(,Value={F6FD0A0F-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0F-43F0-11D1-BE58-00A0C90A4335},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegAddValue(,Value=FpMetaInfo Class,)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0F-43F0-11D1-BE58-00A0C90A4335}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegAddValue(,Value=WECAPI2.FpMetaInfo.1,)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0F-43F0-11D1-BE58-00A0C90A4335}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:890]: Executing op: RegAddValue(,Value=WECAPI2.FpMetaInfo,)
+MSI (s) (AC:EC) [00:21:12:906]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0F-43F0-11D1-BE58-00A0C90A4335}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:906]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,)
+MSI (s) (AC:EC) [00:21:12:906]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:12:906]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureModification.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:906]: Executing op: RegAddValue(,Value=FpStructureModification Class,)
+MSI (s) (AC:EC) [00:21:12:906]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureModification.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:906]: Executing op: RegAddValue(,Value={F6FD0A00-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureModification,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegAddValue(,Value=FpStructureModification Class,)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegOpenKey(,Key=WECAPI2.FpFile\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegAddValue(,Value={F6FD0A0E-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureModification\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegAddValue(,Value={F6FD0A00-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A00-43F0-11D1-BE58-00A0C90A4335},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:921]: Executing op: RegAddValue(,Value=FpStructureModification Class,)
+MSI (s) (AC:EC) [00:21:12:937]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A00-43F0-11D1-BE58-00A0C90A4335}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:937]: Executing op: RegAddValue(,Value=WECAPI2.FpStructureModification.1,)
+MSI (s) (AC:EC) [00:21:12:937]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A00-43F0-11D1-BE58-00A0C90A4335}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:937]: Executing op: RegAddValue(,Value=WECAPI2.FpStructureModification,)
+MSI (s) (AC:EC) [00:21:12:937]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A00-43F0-11D1-BE58-00A0C90A4335}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:937]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,)
+MSI (s) (AC:EC) [00:21:12:937]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureElement.1,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegAddValue(,Value=FpStructureElement Class,)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureElement.1\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegAddValue(,Value={F6FD0A01-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureElement,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegAddValue(,Value=FpStructureElement Class,)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegOpenKey(,Key=WECAPI2.FpStructureElement\CLSID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:953]: Executing op: RegAddValue(,Value={F6FD0A01-43F0-11D1-BE58-00A0C90A4335},)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0E-43F0-11D1-BE58-00A0C90A4335},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegAddValue(,Value=FpFile Class,)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A01-43F0-11D1-BE58-00A0C90A4335},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegAddValue(,Value=FpStructureElement Class,)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A01-43F0-11D1-BE58-00A0C90A4335}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegAddValue(,Value=WECAPI2.FpStructureElement.1,)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A01-43F0-11D1-BE58-00A0C90A4335}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:968]: Executing op: RegAddValue(,Value=WECAPI2.FpStructureElement,)
+MSI (s) (AC:EC) [00:21:12:984]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A01-43F0-11D1-BE58-00A0C90A4335}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:984]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,)
+MSI (s) (AC:EC) [00:21:12:984]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:12:984]: Executing op: RegOpenKey(,Key=TYPELIB\{F6FD0A0C-43F0-11D1-BE58-00A0C90A4335}\2.0\0\WIN32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:12:984]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegOpenKey(,Key=TYPELIB\{F6FD0A0C-43F0-11D1-BE58-00A0C90A4335}\2.0\FLAGS,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegAddValue(,Value=0,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegOpenKey(,Key=TYPELIB\{F6FD0A0C-43F0-11D1-BE58-00A0C90A4335}\2.0\HELPDIR,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegOpenKey(,Key=TYPELIB\{F6FD0A0C-43F0-11D1-BE58-00A0C90A4335}\2.0,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegAddValue(,Value=FPAPI 2.0 TYPE LIBRARY,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0E-43F0-11D1-BE58-00A0C90A4335}\ProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:000]: Executing op: RegAddValue(,Value=WECAPI2.FpFile.1,)
+MSI (s) (AC:EC) [00:21:13:015]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0E-43F0-11D1-BE58-00A0C90A4335}\VersionIndependentProgID,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:015]: Executing op: RegAddValue(,Value=WECAPI2.FpFile,)
+MSI (s) (AC:EC) [00:21:13:015]: Executing op: RegOpenKey(,Key=CLSID\{F6FD0A0E-43F0-11D1-BE58-00A0C90A4335}\InprocServer32,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:015]: Executing op: RegAddValue(,Value=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,)
+MSI (s) (AC:EC) [00:21:13:015]: Executing op: RegAddValue(Name=ThreadingModel,Value=Apartment,)
+MSI (s) (AC:EC) [00:21:13:015]: Executing op: RegOpenKey(Root=-2147483647,Key=Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{BDEADF00-C265-11d0-BCED-00A0C90AB50F},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegAddValue(,Value=Web Folders,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegOpenKey(Root=-2147483647,Key=Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved\{BDEADF00-C265-11d0-BCED-00A0C90AB50F},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegAddValue(,Value=Web Folders,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegOpenKey(Root=-2147483646,Key=Software\Microsoft\MSDAIPP\Providers\{9FECD570-B9D4-11d1-9C78-0000F875AC61},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegAddValue(,Value=Microsoft Data Access Internet Publishing Provider DAV,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegAddValue(Name=Priority,Value=8800000,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegOpenKey(Root=-2147483646,Key=Software\Microsoft\MSDAIPP\Providers\{9FECD571-B9D4-11d1-9C78-0000F875AC61},,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:031]: Executing op: RegAddValue(,Value=Microsoft Data Access Internet Publishing Provider WEC,)
+MSI (s) (AC:EC) [00:21:13:046]: Executing op: RegAddValue(Name=Priority,Value=1000000,)
+MSI (s) (AC:EC) [00:21:13:046]: Executing op: RegAddValue(Name=ThreadSensitive,Value=1,)
+MSI (s) (AC:EC) [00:21:13:046]: Executing op: RegOpenKey(Root=-2147483646,Key=Software\Microsoft\DataAccess\RootBinder\http,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:046]: Executing op: RegAddValue(,Value={E1D2BF40-A96B-11D1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:13:046]: Executing op: RegOpenKey(Root=-2147483646,Key=Software\Microsoft\DataAccess\RootBinder\https,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:046]: Executing op: RegAddValue(,Value={E1D2BF40-A96B-11D1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:13:062]: Executing op: RegOpenKey(Root=-2147483646,Key=Software\Microsoft\DataAccess\RootBinder\msdaipp,,BinaryType=0,)
+MSI (s) (AC:EC) [00:21:13:062]: Executing op: RegAddValue(,Value={E1D2BF40-A96B-11D1-9C6B-0000F875AC61},)
+MSI (s) (AC:EC) [00:21:13:062]: Executing op: ActionStart(Name=RegisterUser,Description=Registering user,Template=[1])
+MSI (s) (AC:EC) [00:21:13:062]: Executing op: UserRegister(Owner=wifitest,Company=lab,ProductId=12345-111-1111111-60984)
+MSI (s) (AC:EC) [00:21:13:078]: Executing op: ActionStart(Name=RegisterProduct,Description=Registering product,Template=[1])
+MSI (s) (AC:EC) [00:21:13:078]: Executing op: ChangeMedia(MediaVolumeLabel=MSOff9,MediaPrompt=Please insert the disk: Please insert disk labeled "WebFldrs",MediaCabinet=Cabinet.1.CAB,BytesPerTick=0,CopierType=2,ModuleFileName=C:\WINNT\Installer\24397.msi,,,,,IsFirstPhysicalMedia=1)
+MSI (s) (AC:EC) [00:21:13:078]: Executing op: DatabaseCopy(DatabasePath=C:\WINNT\Installer\24397.msi,ProductCode={350C97B0-3D7C-4EE8-BAA9-00BCB3D54227},CabinetStreams=Cabinet.1.CAB,,)
+MSI (s) (AC:EC) [00:21:13:546]: Executing op: ProductRegister(UpgradeCode={8F1210C9-38A0-11D3-85E1-005004838609},VersionString=9.50.7523,HelpLink=http://www.microsoft.com/windows,,,InstallSource=C:\,Publisher=Microsoft Corporation,,,NoRemove=1,NoModify=1,NoRepair=1,,,,,,SystemComponent=1,EstimatedSize=1908,)
+MSI (s) (AC:EC) [00:21:13:625]: Executing op: ProductCPDisplayInfoRegister()
+MSI (s) (AC:EC) [00:21:13:656]: Executing op: ActionStart(Name=ProcessComponents,,)
+MSI (s) (AC:EC) [00:21:13:656]: Executing op: ProgressTotal(Total=8,Type=1,ByteEquivalent=24000)
+MSI (s) (AC:EC) [00:21:13:656]: Executing op: ComponentRegister(ComponentId={0A7443C7-6E9A-11D2-AAA2-00A0C90F57B0},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AUTL.DLL,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:671]: Executing op: ComponentRegister(ComponentId={0A7443C7-6E9A-11D2-AAA2-00A0C90F57B0},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AUTL.DLL,State=3,ProductKey={00000000-0000-0000-0000-000000000000},Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:671]: Executing op: ComponentRegister(ComponentId={95144762-C2B8-11D1-998F-00A0C90A43B3},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:671]: Executing op: ComponentRegister(ComponentId={95144762-C2B8-11D1-998F-00A0C90A43B3},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\FP4AWEC.DLL,State=3,ProductKey={00000000-0000-0000-0000-000000000000},Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:671]: Executing op: ComponentRegister(ComponentId={0A7443C9-6E9A-11D2-AAA2-00A0C90F57B0},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\FPEXT.MSG,State=3,,Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:687]: Executing op: ComponentRegister(ComponentId={0A7443C9-6E9A-11D2-AAA2-00A0C90F57B0},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\FPEXT.MSG,State=3,ProductKey={00000000-0000-0000-0000-000000000000},Disk=1,SharedDllRefCount=0,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:687]: Executing op: ComponentRegister(ComponentId={46C48451-D488-11D1-825C-00A0C9056598},KeyPath=C:\Program Files\Common Files\System\OLE DB\MSDAIPP.DLL,State=3,,Disk=1,SharedDllRefCount=1,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:687]: Executing op: ComponentRegister(ComponentId={9114AEE1-35FA-11D2-AA89-00A0C90F57B0},KeyPath=C:\Program Files\Common Files\System\OLE DB\MSDAPML.DLL,State=3,,Disk=1,SharedDllRefCount=1,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:703]: Executing op: ComponentRegister(ComponentId={CC29E95F-7BC2-11D1-A921-00A0C91E2AA2},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSONSEXT.DLL,State=3,,Disk=1,SharedDllRefCount=1,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:703]: Executing op: ComponentRegister(ComponentId={CC29EA5B-7BC2-11D1-A921-00A0C91E2AA2},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Folders\MSOWS409.DLL,State=3,,Disk=1,SharedDllRefCount=1,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:703]: Executing op: ComponentRegister(ComponentId={1A5459C5-8FAF-11D2-829D-00A0C9056598},KeyPath=C:\Program Files\Common Files\Microsoft Shared\Web Folders\PUBPLACE.HTT,State=3,,Disk=1,SharedDllRefCount=1,BinaryType=0)
+MSI (s) (AC:EC) [00:21:13:703]: Executing op: ActionStart(Name=PublishComponents,,)
+MSI (s) (AC:EC) [00:21:13:718]: Executing op: ComponentPublish(Feature=WebPublFiles,Component={CC29EA5B-7BC2-11D1-A921-00A0C91E2AA2}[~]2,ComponentId={CC29EA5B-7BC2-11D1-A921-00A0C91E2AA2},Qualifier=1033,)
+MSI (s) (AC:EC) [00:21:13:734]: Executing op: ActionStart(Name=PublishFeatures,,)
+MSI (s) (AC:EC) [00:21:13:734]: Executing op: FeaturePublish(Feature=WebPublFiles,,Absent=2,Component=]aZF&kXsf(lf*L[_GKba}gbvW,Qmf(G'*L[H+8]b_aZF&kXsf(lf*L[_GKba_{@h=i,nf(R8(L[JO9}X_}M^V8Xqf(Rp)L[_GKbahlT]jI{jf(=1&L[-81-]eoT]jI{jf(=1&L[-81-]as@O+Khtf(=V*L[JO9}X)
+MSI (s) (AC:EC) [00:21:13:765]: Executing op: ActionStart(Name=PublishProduct,,)
+MSI (s) (AC:EC) [00:21:13:765]: Executing op: IconCreate(Icon=places.exe,Data=BinaryData)
+MSI (s) (AC:EC) [00:21:13:781]: Executing op: CleanupConfigData()
+MSI (s) (AC:EC) [00:21:13:781]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\0B79C053C7D38EE4AB9A00CB3B5D2472\Patches 3: 2 
+MSI (s) (AC:EC) [00:21:13:781]: Executing op: RegisterPatchOrder(Continue=0,SequenceType=1,Remove=0)
+MSI (s) (AC:EC) [00:21:13:781]: Note: 1: 1402 2: UNKNOWN\Products\0B79C053C7D38EE4AB9A00CB3B5D2472\Patches 3: 2 
+MSI (s) (AC:EC) [00:21:13:796]: Executing op: ProductPublish(PackageKey={350C97B0-3D7C-4EE8-BAA9-00BCB3D54227})
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:812]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472 3: 2 
+MSI (s) (AC:EC) [00:21:13:828]: Executing op: UpgradeCodePublish(UpgradeCode={8F1210C9-38A0-11D3-85E1-005004838609})
+MSI (s) (AC:EC) [00:21:13:843]: Executing op: SourceListPublish(,,DiskPromptTemplate=Please insert disk labeled "WebFldrs",,NumberOfDisks=1)
+MSI (s) (AC:EC) [00:21:13:843]: Note: 1: 1402 2: UNKNOWN\Installer\Products\0B79C053C7D38EE4AB9A00CB3B5D2472\SourceList 3: 2 
+MSI (s) (AC:EC) [00:21:13:859]: Executing op: ProductPublishClient(,,)
+MSI (s) (AC:EC) [00:21:13:875]: Executing op: SourceListRegisterLastUsed(SourceProduct={350C97B0-3D7C-4EE8-BAA9-00BCB3D54227},LastUsedSource=C:\)
+MSI (s) (AC:EC) [00:21:13:875]: Entering CMsiConfigurationManager::SetLastUsedSource.
+MSI (s) (AC:EC) [00:21:13:875]: Setting cached product context: machine assigned for product: 0B79C053C7D38EE4AB9A00CB3B5D2472
+MSI (s) (AC:EC) [00:21:13:875]: Specifed source is already in a list.
+MSI (s) (AC:EC) [00:21:13:875]: User policy value 'SearchOrder' is 'nmu'
+MSI (s) (AC:EC) [00:21:13:875]: Machine policy value 'DisableBrowse' is 0
+MSI (s) (AC:EC) [00:21:13:875]: Machine policy value 'AllowLockdownBrowse' is 0
+MSI (s) (AC:EC) [00:21:13:875]: Adding new sources is allowed.
+MSI (s) (AC:EC) [00:21:13:875]: Set LastUsedSource to: C:\.
+MSI (s) (AC:EC) [00:21:13:875]: Set LastUsedType to: n.
+MSI (s) (AC:EC) [00:21:13:875]: Set LastUsedIndex to: 1.
+MSI (s) (AC:EC) [00:21:13:875]: Executing op: End(Checksum=0,ProgressTotalHDWord=0,ProgressTotalLDWord=2698569)
+MSI (s) (AC:EC) [00:21:13:890]: Doing action: RemoveExistingProducts
+Action ended 0:21:13: InstallExecute. Return value 1.
+Action start 0:21:13: RemoveExistingProducts.
+MSI (s) (AC:EC) [00:21:13:921]: Doing action: InstallFinalize
+Action ended 0:21:13: RemoveExistingProducts. Return value 1.
+MSI (s) (AC:EC) [00:21:13:937]: User policy value 'DisableRollback' is 0
+MSI (s) (AC:EC) [00:21:13:937]: Machine policy value 'DisableRollback' is 0
+Action start 0:21:13: InstallFinalize.
+MSI (s) (AC:EC) [00:21:14:109]: No System Restore sequence number for this installation.
+MSI (s) (AC:EC) [00:21:14:109]: Unlocking Server
+MSI (s) (AC:EC) [00:21:14:203]: PROPERTY CHANGE: Deleting UpdateStarted property. Its current value is '1'.
+Action ended 0:21:14: InstallFinalize. Return value 1.
+Action ended 0:21:14: INSTALL. Return value 1.
+Property(S): CommonFilesFolder = C:\Program Files\Common Files\
+Property(S): ProgramFilesFolder = C:\Program Files\
+Property(S): CommonFilesSystemFolder = C:\Program Files\Common Files\System\
+Property(S): FPSE = C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\
+Property(S): SharedFolder = C:\Program Files\Common Files\Microsoft Shared\
+Property(S): FPSEBin = C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\
+Property(S): FPSEVersion = C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\
+Property(S): FPSEBinIntl = C:\Program Files\Common Files\Microsoft Shared\Web Server Extensions\40\bin\1033\
+Property(S): TARGETDIR = C:\
+Property(S): SharedOleDbFolder = C:\Program Files\Common Files\System\OLE DB\
+Property(S): SOURCEDIR = C:\
+Property(S): WebFoldersFolder = C:\Program Files\Common Files\Microsoft Shared\Web Folders\
+Property(S): Manufacturer = Microsoft Corporation
+Property(S): ProductCode = {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}
+Property(S): ProductName = WebFldrs XP
+Property(S): ProductVersion = 9.50.7523
+Property(S): ALLUSERS = 1
+Property(S): ARA_ROOT = \\KOLOB\NSEARA9.rtr\live
+Property(S): ARPHELPLINK = http://www.microsoft.com/windows
+Property(S): ARPNOMODIFY = 1
+Property(S): ARPNOREMOVE = 1
+Property(S): ARPNOREPAIR = 1
+Property(S): ARPSYSTEMCOMPONENT = 1
+Property(S): CHS_ROOT = \\KOLOB\NSECHS9.rtr\live
+Property(S): CHT_ROOT = \\KOLOB\NSECHT9.rtr\live
+Property(S): ComponentDownload = ftp://anonymous@microsoft.com/components/
+Property(S): DialogCaption = WebFldrs Install
+Property(S): DiskPrompt = Please insert disk labeled "WebFldrs"
+Property(S): DiskSerial = 9AE32
+Property(S): ENG_ROOT = \\KOLOB\NSEENG9.rtr\live
+Property(S): ErrorDialog = ErrorDialog
+Property(S): ESN_ROOT = \\KOLOB\NSEESN9.rtr\live
+Property(S): FRA_ROOT = \\KOLOB\NSEFRA9.rtr\live
+Property(S): GER_ROOT = \\KOLOB\NSEGER9.rtr\live
+Property(S): HBR_ROOT = \\KOLOB\NSEHBR9.rtr\live
+Property(S): InstallChoice = AR
+Property(S): INSTALLLEVEL = 3
+Property(S): InstallMode = Typical
+Property(S): JPN_ROOT = \\KOLOB\NSEJPN9.rtr\live
+Property(S): KOR_ROOT = \\KOLOB\NSEKOR9.rtr\live
+Property(S): NewFolder = NewFolder-NOTUSED
+Property(S): NSEARA_ROOT = \\KOLOB\NSEARA9.rtr\live
+Property(S): NSECHS_ROOT = \\KOLOB\NSECHS9.rtr\live
+Property(S): NSECHT_ROOT = \\KOLOB\NSECHT9.rtr\live
+Property(S): NSEENG_ROOT = \\KOLOB\NSEENG9.rtr\live
+Property(S): NSEESN_ROOT = \\KOLOB\NSEESN9.rtr\live
+Property(S): NSEFRA_ROOT = \\KOLOB\NSEFRA9.rtr\live
+Property(S): NSEGER_ROOT = \\KOLOB\NSEGER9.rtr\live
+Property(S): NSEHBR_ROOT = \\KOLOB\NSEHBR9.rtr\live
+Property(S): NSEJPN_ROOT = \\KOLOB\NSEJPN9.rtr\live
+Property(S): NSEKOR_ROOT = \\KOLOB\NSEKOR9.rtr\live
+Property(S): PIDKEY = 111-1111111
+Property(S): PIDTemplate = 12345<###-%%%%%%%>@@@@@
+Property(S): ProductLanguage = 1033
+Property(S): ReinstallFileVersion = o
+Property(S): ReinstallMode = rov
+Property(S): ReinstallRepair = r
+Property(S): SETUP_BUILD_NUM = live
+Property(S): SETUP_BUILD_TREE = rtr
+Property(S): SETUP_BUILD_VERSION = 3907
+Property(S): UpgradeCode = {8F1210C9-38A0-11D3-85E1-005004838609}
+Property(S): USERNAME = wifitest
+Property(S): COMPANYNAME = lab
+Property(S): ProductID = 12345-111-1111111-60984
+Property(S): ProductToBeRegistered = 1
+Property(S): SourceDir = C:\
+Property(S): SourcedirProduct = {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}
+Property(S): PrimaryVolumeSpaceRemaining = 0
+Property(S): PrimaryVolumeSpaceRequired = 0
+Property(S): PrimaryVolumeSpaceAvailable = 0
+Property(S): OutOfNoRbDiskSpace = 0
+Property(S): OutOfDiskSpace = 0
+Property(S): CostingComplete = 1
+Property(S): ROOTDRIVE = C:\
+Property(S): ACTION = INSTALL
+Property(S): UILevel = 2
+Property(S): OriginalDatabase = C:\WEBFLDRS.MSI
+Property(S): DATABASE = C:\WINNT\Installer\24397.msi
+Property(S): Privileged = 1
+Property(S): RedirectedDllSupport = 1
+Property(S): Date = 12/2/2026
+Property(S): Time = 0:21:14
+Property(S): TTCSupport = 1
+Property(S): ColorBits = 16
+Property(S): TextInternalLeading = 3
+Property(S): TextHeight = 16
+Property(S): BorderSide = 1
+Property(S): BorderTop = 1
+Property(S): CaptionHeight = 19
+Property(S): ScreenY = 480
+Property(S): ENG = true
+Property(S): ScreenX = 640
+Property(S): SystemLanguageID = 1033
+Property(S): ComputerName = W2KWIFI
+Property(S): UserLanguageID = 1033
+Property(S): UserSID = S-1-5-21-842925246-1425521274-839522115-500
+Property(S): LogonUser = Administrator
+Property(S): AdminUser = 1
+Property(S): VirtualMemory = 2721
+Property(S): PhysicalMemory = 768
+Property(S): Intel = 6
+Property(S): ShellAdvtSupport = 1
+Property(S): OLEAdvtSupport = 1
+Property(S): GPTSupport = 1
+Property(S): FontsFolder = C:\WINNT\Fonts\
+Property(S): DesktopFolder = C:\Documents and Settings\All Users\Desktop\
+Property(S): StartMenuFolder = C:\Documents and Settings\All Users\Start Menu\
+Property(S): ProgramMenuFolder = C:\Documents and Settings\All Users\Start Menu\Programs\
+Property(S): StartupFolder = C:\Documents and Settings\All Users\Start Menu\Programs\Startup\
+Property(S): AdminToolsFolder = C:\Documents and Settings\All Users\Start Menu\Programs\Administrative Tools\
+Property(S): MyPicturesFolder = C:\Documents and Settings\Administrator\My Documents\My Pictures\
+Property(S): LocalAppDataFolder = C:\Documents and Settings\Administrator\Local Settings\Application Data\
+Property(S): CommonAppDataFolder = C:\Documents and Settings\All Users\Application Data\
+Property(S): RELEASE = true
+Property(S): _buildLang = NSEENG_live
+Property(S): _buildPlat = x86
+Property(S): _buildType = ship
+Property(S): AutoBuild = true
+Property(S): GLOBAL_ROOT = \\kolob\NSEENG9.rtr\live
+Property(S): TemplateFolder = C:\Documents and Settings\All Users\Templates\
+Property(S): SendToFolder = C:\Documents and Settings\Administrator\SendTo\
+Property(S): RecentFolder = C:\Documents and Settings\Administrator\Recent\
+Property(S): PrintHoodFolder = C:\Documents and Settings\Administrator\PrintHood\
+Property(S): PersonalFolder = C:\Documents and Settings\Administrator\My Documents\
+Property(S): NetHoodFolder = C:\Documents and Settings\Administrator\NetHood\
+Property(S): FavoritesFolder = C:\Documents and Settings\Administrator\Favorites\
+Property(S): AppDataFolder = C:\Documents and Settings\Administrator\Application Data\
+Property(S): TempFolder = C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\
+Property(S): System16Folder = C:\WINNT\system\
+Property(S): SystemFolder = C:\WINNT\system32\
+Property(S): WindowsVolume = C:\
+Property(S): WindowsFolder = C:\WINNT\
+Property(S): MsiNTProductType = 1
+Property(S): ServicePackLevelMinor = 0
+Property(S): ServicePackLevel = 3
+Property(S): WindowsBuild = 2600
+Property(S): VersionNT = 501
+Property(S): VersionMsi = 4.05
+Property(S): VersionDatabase = 30
+Property(S): CLIENTPROCESSID = 796
+Property(S): CLIENTUILEVEL = 3
+Property(S): CURRENTDIRECTORY = C:\
+Property(S): PackagecodeChanging = 1
+Property(S): ProductState = -1
+Property(S): PackageCode = {350C97B0-3D7C-4EE8-BAA9-00BCB3D54227}
+Property(S): MsiLogFileLocation = C:\LOGQN.TXT
+Property(S): SecureCustomProperties = UPG_WEBFLDR
+MSI (s) (AC:EC) [00:21:14:500]: Note: 1: 1707 
+MSI (s) (AC:EC) [00:21:14:500]:  む
+MSI (s) (AC:EC) [00:21:14:515]:  む
+MSI (s) (AC:EC) [00:21:14:531]: Cleaning up uninstalled install packages, if any exist
+MSI (s) (AC:EC) [00:21:14:531]: MainEngineThread is returning 0
+MSI (s) (AC:4C) [00:21:14:531]: No System Restore sequence number for this installation.
+=== Logging stopped: 12/2/2026  0:21:14 ===
+MSI (s) (AC:4C) [00:21:14:546]: User policy value 'DisableRollback' is 0
+MSI (s) (AC:4C) [00:21:14:546]: Machine policy value 'DisableRollback' is 0
+MSI (s) (AC:4C) [00:21:14:546]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (s) (AC:4C) [00:21:14:546]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (AC:4C) [00:21:14:562]: Note: 1: 1402 2: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Installer\Rollback\Scripts 3: 2 
+MSI (s) (AC:4C) [00:21:14:562]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (s) (AC:4C) [00:21:14:562]: Restoring environment variables
+MSI (c) (1C:14) [00:21:14:578]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (c) (1C:14) [00:21:14:578]: MainEngineThread is returning 0
+=== Verbose logging stopped: 12/2/2026  0:21:14 ===
+

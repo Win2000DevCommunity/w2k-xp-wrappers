@@ -1,0 +1,17 @@
+===SYSLOG=== 
+ÿþ=== Verbose logging started: 12/3/2026  7:29:00  Build type: SHIP UNICODE 4.05.6001.00  Calling process: C:\WINNT\system32\msiexec.exe ===
+MSI (c) (AC:B0) [07:29:00:609]: Resetting cached policy values
+MSI (c) (AC:B0) [07:29:00:609]: Machine policy value 'Debug' is 7
+MSI (c) (AC:B0) [07:29:00:609]: ******* RunEngine:
+           ******* Product: D:\MSXML6SD.MSI
+           ******* Action: 
+           ******* CommandLine:  
+MSI (c) (AC:B0) [07:29:00:625]: Client-side and UI is none or basic: Running entire install on the server.
+MSI (c) (AC:B0) [07:29:00:640]: Grabbed execution mutex.
+MSI (c) (AC:B0) [07:29:00:796]: Cloaking enabled.
+MSI (c) (AC:B0) [07:29:00:796]: Attempting to enable all disabled privileges before calling Install on Server
+MSI (c) (AC:B0) [07:29:00:937]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (c) (AC:B0) [07:29:01:203]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (c) (AC:B0) [07:29:01:203]: MainEngineThread is returning 1603
+=== Verbose logging stopped: 12/3/2026  7:29:01 ===
+

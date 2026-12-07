@@ -1,0 +1,649 @@
+# Implemented function inventory
+
+The augmented W2K shim layer exports **542 functions** across **19 system-DLL replacements**. Each `Ex*` module is an
+augmented build of the corresponding Windows 2000 system DLL: it provides the
+XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
+from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
+export so behaviour stays correct. All strings/locale data are derived from the
+running system so the wrappers work on **every localized Windows 2000**.
+
+Status key:  **✓ provided** — the export is served by the shim layer on W2K
+(either a new W2K-correct implementation or a verified pass-through forward).
+
+## `exntdll` — NTDLL.DLL  (122 exports)
+
+Native API / RtlXxx, heap, sync, native calls
+
+- ✓ `NtCreateKeyedEvent`
+- ✓ `NtOpenKeyedEvent`
+- ✓ `NtOpenProcessTokenEx`
+- ✓ `NtOpenThreadTokenEx`
+- ✓ `NtQuerySystemInformation`
+- ✓ `NtReleaseKeyedEvent`
+- ✓ `NtResumeProcess`
+- ✓ `NtSuspendProcess`
+- ✓ `NtWaitForKeyedEvent`
+- ✓ `RtlActivateActivationContext`
+- ✓ `RtlAddRefActivationContext`
+- ✓ `RtlAddRefMemoryStream`
+- ✓ `RtlAddVectoredExceptionHandler`
+- ✓ `RtlAddressInSectionTable`
+- ✓ `RtlCaptureContext`
+- ✓ `RtlCaptureStackBackTrace`
+- ✓ `RtlCloneMemoryStream`
+- ✓ `RtlCommitMemoryStream`
+- ✓ `RtlComputeCrc32`
+- ✓ `RtlComputePrivatizedDllName_U`
+- ✓ `RtlCopyMemoryStreamTo`
+- ✓ `RtlCopyOutOfProcessMemoryStreamTo`
+- ✓ `RtlCreateActivationContext`
+- ✓ `RtlDeactivateActivationContext`
+- ✓ `RtlDecodePointer`
+- ✓ `RtlDecodeSystemPointer`
+- ✓ `RtlDeleteElementGenericTableAvl`
+- ✓ `RtlDllShutdownInProgress`
+- ✓ `RtlDowncaseUnicodeChar`
+- ✓ `RtlDuplicateUnicodeString`
+- ✓ `RtlEncodePointer`
+- ✓ `RtlEncodeSystemPointer`
+- ✓ `RtlEnumerateGenericTableAvl`
+- ✓ `RtlEnumerateGenericTableLikeADirectory`
+- ✓ `RtlEnumerateGenericTableWithoutSplayingAvl`
+- ✓ `RtlFindActivationContextSectionGuid`
+- ✓ `RtlFindActivationContextSectionString`
+- ✓ `RtlFindCharInUnicodeString`
+- ✓ `RtlFirstEntrySList`
+- ✓ `RtlGetActiveActivationContext`
+- ✓ `RtlGetCurrentPeb`
+- ✓ `RtlGetElementGenericTableAvl`
+- ✓ `RtlGetFrame`
+- ✓ `RtlGetLastNtStatus`
+- ✓ `RtlGetLastWin32Error`
+- ✓ `RtlGetLengthWithoutTrailingPathSeperators`
+- ✓ `RtlGetNativeSystemInformation`
+- ✓ `RtlGetNtVersionNumbers`
+- ✓ `RtlHashUnicodeString`
+- ✓ `RtlInitMemoryStream`
+- ✓ `RtlInitUnicodeStringEx`
+- ✓ `RtlInitializeGenericTableAvl`
+- ✓ `RtlInitializeSListHead`
+- ✓ `RtlInsertElementGenericTableAvl`
+- ✓ `RtlInterlockedFlushSList`
+- ✓ `RtlInterlockedPopEntrySList`
+- ✓ `RtlInterlockedPushEntrySList`
+- ✓ `RtlInterlockedPushListSList`
+- ✓ `RtlIpv4AddressToStringA`
+- ✓ `RtlIpv4AddressToStringExA`
+- ✓ `RtlIpv4AddressToStringExW`
+- ✓ `RtlIpv4AddressToStringW`
+- ✓ `RtlIpv4StringToAddressA`
+- ✓ `RtlIpv4StringToAddressExA`
+- ✓ `RtlIpv4StringToAddressExW`
+- ✓ `RtlIpv4StringToAddressW`
+- ✓ `RtlIpv6AddressToStringA`
+- ✓ `RtlIpv6AddressToStringExA`
+- ✓ `RtlIpv6AddressToStringExW`
+- ✓ `RtlIpv6AddressToStringW`
+- ✓ `RtlIpv6StringToAddressA`
+- ✓ `RtlIpv6StringToAddressExA`
+- ✓ `RtlIpv6StringToAddressExW`
+- ✓ `RtlIpv6StringToAddressW`
+- ✓ `RtlIsActivationContextActive`
+- ✓ `RtlIsGenericTableEmptyAvl`
+- ✓ `RtlLockMemoryStreamRegion`
+- ✓ `RtlLookupElementGenericTableAvl`
+- ✓ `RtlMapSecurityErrorToNtStatus`
+- ✓ `RtlMultiAppendUnicodeStringBuffer`
+- ✓ `RtlNtStatusToDosErrorNoTeb`
+- ✓ `RtlNumberGenericTableElementsAvl`
+- ✓ `RtlPopFrame`
+- ✓ `RtlPushFrame`
+- ✓ `RtlQueryDepthSList`
+- ✓ `RtlQueryInformationActivationContext`
+- ✓ `RtlQueryInterfaceMemoryStream`
+- ✓ `RtlRandomEx`
+- ✓ `RtlReadMemoryStream`
+- ✓ `RtlReleaseActivationContext`
+- ✓ `RtlReleaseMemoryStream`
+- ✓ `RtlRemoveVectoredExceptionHandler`
+- ✓ `RtlRestoreLastWin32Error`
+- ✓ `RtlRevertMemoryStream`
+- ✓ `RtlSeekMemoryStream`
+- ✓ `RtlSetLastWin32Error`
+- ✓ `RtlSetLastWin32ErrorAndNtStatusFromNtStatus`
+- ✓ `RtlSetMemoryStreamSize`
+- ✓ `RtlStatMemoryStream`
+- ✓ `RtlUnlockMemoryStreamRegion`
+- ✓ `RtlValidateUnicodeString`
+- ✓ `RtlWriteMemoryStream`
+- ✓ `RtlZombifyActivationContext`
+- ✓ `RtlpEnsureBufferSize`
+- ✓ `SymFromAddr`
+- ✓ `ZwCreateKeyedEvent`
+- ✓ `ZwOpenKeyedEvent`
+- ✓ `ZwOpenProcessTokenEx`
+- ✓ `ZwOpenThreadTokenEx`
+- ✓ `ZwQuerySystemInformation`
+- ✓ `ZwReleaseKeyedEvent`
+- ✓ `ZwResumeProcess`
+- ✓ `ZwSuspendProcess`
+- ✓ `ZwWaitForKeyedEvent`
+- ✓ `_CIcos`
+- ✓ `_CIlog`
+- ✓ `_CIsin`
+- ✓ `_CIsqrt`
+- ✓ `_lfind`
+- ✓ `_ui64tow`
+- ✓ `_vsnwprintf`
+- ✓ `bsearch`
+
+## `exkernel` — KERNEL32.DLL  (89 exports)
+
+Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.
+
+- ✓ `ActivateActCtx`
+- ✓ `AddRefActCtx`
+- ✓ `AddVectoredExceptionHandler`
+- ✓ `AttachConsole`
+- ✓ `CheckNameLegalDOS8Dot3A`
+- ✓ `CheckNameLegalDOS8Dot3W`
+- ✓ `CheckRemoteDebuggerPresent`
+- ✓ `ConvertFiberToThread`
+- ✓ `CopyLZFile`
+- ✓ `CreateActCtxA`
+- ✓ `CreateActCtxW`
+- ✓ `DeactivateActCtx`
+- ✓ `DebugBreakProcess`
+- ✓ `DecodePointer`
+- ✓ `DecodeSystemPointer`
+- ✓ `EncodePointer`
+- ✓ `EncodeSystemPointer`
+- ✓ `FindActCtxSectionGuid`
+- ✓ `FindActCtxSectionStringA`
+- ✓ `FindActCtxSectionStringW`
+- ✓ `GetCPFileNameFromRegistry`
+- ✓ `GetCurrentActCtx`
+- ✓ `GetDllDirectoryA`
+- ✓ `GetDllDirectoryW`
+- ✓ `GetExpandedNameA`
+- ✓ `GetExpandedNameW`
+- ✓ `GetFirmwareEnvironmentVariableA`
+- ✓ `GetFirmwareEnvironmentVariableW`
+- ✓ `GetGeoInfoW`
+- ✓ `GetLogicalProcessorInformation`
+- ✓ `GetModuleHandleExA`
+- ✓ `GetModuleHandleExW`
+- ✓ `GetNativeSystemInfo`
+- ✓ `GetNumaAvailableMemory`
+- ✓ `GetNumaAvailableMemoryNode`
+- ✓ `GetNumaHighestNodeNumber`
+- ✓ `GetNumaNodeProcessorMask`
+- ✓ `GetNumaProcessorMap`
+- ✓ `GetNumaProcessorNode`
+- ✓ `GetProcessDEPPolicy`
+- ✓ `GetProcessHandleCount`
+- ✓ `GetProcessId`
+- ✓ `GetProcessImageFileNameW`
+- ✓ `GetSystemDEPPolicy`
+- ✓ `GetSystemRegistryQuota`
+- ✓ `GetSystemTimes`
+- ✓ `GetSystemWindowsDirectoryA`
+- ✓ `GetSystemWindowsDirectoryW`
+- ✓ `GetSystemWow64DirectoryA`
+- ✓ `GetSystemWow64DirectoryW`
+- ✓ `GetThreadIOPendingFlag`
+- ✓ `GetUserGeoID`
+- ✓ `GetVersion`
+- ✓ `GetVersionExA`
+- ✓ `GetVersionExW`
+- ✓ `HeapQueryInformation`
+- ✓ `HeapSetInformation`
+- ✓ `InitializeSListHead`
+- ✓ `InterlockedFlushSList`
+- ✓ `InterlockedPopEntrySList`
+- ✓ `InterlockedPushEntrySList`
+- ✓ `IsWow64Process`
+- ✓ `LZClose`
+- ✓ `LZCloseFile`
+- ✓ `LZCopy`
+- ✓ `LZCreateFileW`
+- ✓ `LZDone`
+- ✓ `LZInit`
+- ✓ `LZOpenFileA`
+- ✓ `LZOpenFileW`
+- ✓ `LZRead`
+- ✓ `LZSeek`
+- ✓ `LZStart`
+- ✓ `NumaVirtualQueryNode`
+- ✓ `QueryActCtxW`
+- ✓ `QueryDepthSList`
+- ✓ `ReleaseActCtx`
+- ✓ `RemoveVectoredExceptionHandler`
+- ✓ `RestoreLastError`
+- ✓ `SetDllDirectoryA`
+- ✓ `SetDllDirectoryW`
+- ✓ `SetFirmwareEnvironmentVariableA`
+- ✓ `SetFirmwareEnvironmentVariableW`
+- ✓ `SetProcessDEPPolicy`
+- ✓ `SetUserGeoID`
+- ✓ `TzSpecificLocalTimeToSystemTime`
+- ✓ `VerifyVersionInfoW`
+- ✓ `WTSGetActiveConsoleSessionId`
+- ✓ `ZombifyActCtx`
+
+## `exadvapi` — ADVAPI32.DLL  (71 exports)
+
+Security, services (SCM), registry, token, LSA, crypto
+
+- ✓ `A_SHAFinal`
+- ✓ `A_SHAInit`
+- ✓ `A_SHAUpdate`
+- ✓ `CloseCodeAuthzLevel`
+- ✓ `CreateCodeAuthzLevel`
+- ✓ `CreateWellKnownSid`
+- ✓ `CredDeleteA`
+- ✓ `CredDeleteW`
+- ✓ `CredEnumerateA`
+- ✓ `CredEnumerateW`
+- ✓ `CredFree`
+- ✓ `CredIsMarshaledCredentialA`
+- ✓ `CredIsMarshaledCredentialW`
+- ✓ `CredMarshalCredentialA`
+- ✓ `CredMarshalCredentialW`
+- ✓ `CredReadA`
+- ✓ `CredReadW`
+- ✓ `CredRenameA`
+- ✓ `CredRenameW`
+- ✓ `CredUnmarshalCredentialA`
+- ✓ `CredUnmarshalCredentialW`
+- ✓ `CredWriteA`
+- ✓ `CredWriteW`
+- ✓ `CredpDecodeCredential`
+- ✓ `CredpEncodeCredential`
+- ✓ `ExCreateServiceAccountToken`
+- ✓ `ExInstallServiceAccountHostW`
+- ✓ `ExIsServiceAccountNameW`
+- ✓ `ExMountServiceAccountHives`
+- ✓ `ExQueryServiceAccountTokenLayout`
+- ✓ `ExRegisterServiceAccounts`
+- ✓ `ExRewriteAccountServicesToDotForm`
+- ✓ `ExServiceAccountHostEnumEntryW`
+- ✓ `ExServiceAccountHostLaunchAll`
+- ✓ `ExServiceAccountHostServiceName`
+- ✓ `ExUninstallServiceAccountHost`
+- ✓ `ExWatchServiceAccountNames`
+- ✓ `FlushTraceA`
+- ✓ `FlushTraceW`
+- ✓ `GetInformationCodeAuthzLevelW`
+- ✓ `GetTokenInformation`
+- ✓ `IsTokenUntrusted`
+- ✓ `IsWellKnownSid`
+- ✓ `LogonUserA`
+- ✓ `LogonUserExA`
+- ✓ `LogonUserExW`
+- ✓ `LogonUserW`
+- ✓ `LookupAccountNameA`
+- ✓ `LookupAccountNameW`
+- ✓ `LookupAccountSidA`
+- ✓ `LookupAccountSidW`
+- ✓ `LsaLookupNames`
+- ✓ `MD4Final`
+- ✓ `MD4Init`
+- ✓ `MD4Update`
+- ✓ `MD5Final`
+- ✓ `MD5Init`
+- ✓ `MD5Update`
+- ✓ `QueryTraceA`
+- ✓ `QueryTraceW`
+- ✓ `RegSaveKeyExA`
+- ✓ `RegSaveKeyExW`
+- ✓ `SaferCloseLevel`
+- ✓ `SaferCreateLevel`
+- ✓ `SaferGetLevelInformation`
+- ✓ `StopTraceA`
+- ✓ `StopTraceW`
+- ✓ `SystemFunction036`
+- ✓ `TraceMessage`
+- ✓ `UpdateTraceA`
+- ✓ `UpdateTraceW`
+
+## `exuxtheme` — UXTHEME.DLL  (50 exports)
+
+Visual styles / theming (XP-era)
+
+- ✓ `BeginPanningFeedback`
+- ✓ `CloseThemeData`
+- ✓ `DrawThemeBackground`
+- ✓ `DrawThemeEdge`
+- ✓ `DrawThemeIcon`
+- ✓ `DrawThemeParentBackground`
+- ✓ `DrawThemeText`
+- ✓ `DrawThemeTextEx`
+- ✓ `EnableThemeDialogTexture`
+- ✓ `EnableTheming`
+- ✓ `EndPanningFeedback`
+- ✓ `GetCurrentThemeName`
+- ✓ `GetThemeAppProperties`
+- ✓ `GetThemeBackgroundContentRect`
+- ✓ `GetThemeBackgroundExtent`
+- ✓ `GetThemeBackgroundRegion`
+- ✓ `GetThemeBool`
+- ✓ `GetThemeColor`
+- ✓ `GetThemeDocumentationProperty`
+- ✓ `GetThemeEnumValue`
+- ✓ `GetThemeFilename`
+- ✓ `GetThemeFont`
+- ✓ `GetThemeInt`
+- ✓ `GetThemeIntList`
+- ✓ `GetThemeMargins`
+- ✓ `GetThemeMetric`
+- ✓ `GetThemePartSize`
+- ✓ `GetThemePosition`
+- ✓ `GetThemePropertyOrigin`
+- ✓ `GetThemeRect`
+- ✓ `GetThemeString`
+- ✓ `GetThemeSysBool`
+- ✓ `GetThemeSysColor`
+- ✓ `GetThemeSysColorBrush`
+- ✓ `GetThemeSysFont`
+- ✓ `GetThemeSysInt`
+- ✓ `GetThemeSysSize`
+- ✓ `GetThemeSysString`
+- ✓ `GetThemeTextExtent`
+- ✓ `GetThemeTextMetrics`
+- ✓ `GetWindowTheme`
+- ✓ `HitTestThemeBackground`
+- ✓ `IsAppThemed`
+- ✓ `IsThemeActive`
+- ✓ `IsThemeBackgroundPartiallyTransparent`
+- ✓ `IsThemePartDefined`
+- ✓ `OpenThemeData`
+- ✓ `SetThemeAppProperties`
+- ✓ `SetWindowTheme`
+- ✓ `UpdatePanningFeedback`
+
+## `exmsvcrt` — MSVCRT.DLL  (37 exports)
+
+C runtime additions
+
+- ✓ `___lc_codepage_func`
+- ✓ `___lc_handle_func`
+- ✓ `___mb_cur_max_func`
+- ✓ `___setlc_active_func`
+- ✓ `___unguarded_readlc_active_add_func`
+- ✓ `__crtCompareStringW`
+- ✓ `__crtGetStringTypeW`
+- ✓ `__crtLCMapStringW`
+- ✓ `__iob_func`
+- ✓ `__pctype_func`
+- ✓ `__wcserror`
+- ✓ `_aligned_free`
+- ✓ `_aligned_malloc`
+- ✓ `_aligned_offset_malloc`
+- ✓ `_aligned_offset_realloc`
+- ✓ `_aligned_realloc`
+- ✓ `_cgetws`
+- ✓ `_cputws`
+- ✓ `_cwprintf`
+- ✓ `_cwscanf`
+- ✓ `_getwch`
+- ✓ `_getwche`
+- ✓ `_putwch`
+- ✓ `_scprintf`
+- ✓ `_scwprintf`
+- ✓ `_set_SSE2_enable`
+- ✓ `_snscanf`
+- ✓ `_snwscanf`
+- ✓ `_strtoi64`
+- ✓ `_strtoui64`
+- ✓ `_ungetwch`
+- ✓ `_vscprintf`
+- ✓ `_vscwprintf`
+- ✓ `_wcserror`
+- ✓ `_wcstoi64`
+- ✓ `_wcstoui64`
+- ✓ `_wtof`
+
+## `exshell` — SHELL32.DLL  (37 exports)
+
+Shell: SHGetFolderPath and friends
+
+- ✓ `DriveType`
+- ✓ `ILAppendID`
+- ✓ `ILClone`
+- ✓ `ILCloneFirst`
+- ✓ `ILCombine`
+- ✓ `ILCreateFromPath`
+- ✓ `ILCreateFromPathA`
+- ✓ `ILCreateFromPathW`
+- ✓ `ILFindChild`
+- ✓ `ILFindLastID`
+- ✓ `ILFree`
+- ✓ `ILGetNext`
+- ✓ `ILGetSize`
+- ✓ `ILIsEqual`
+- ✓ `ILIsParent`
+- ✓ `ILLoadFromStream`
+- ✓ `ILRemoveLastID`
+- ✓ `ILSaveToStream`
+- ✓ `IsLFNDriveA`
+- ✓ `IsLFNDriveW`
+- ✓ `IsNetDrive`
+- ✓ `IsUserAnAdmin`
+- ✓ `OpenRegStream`
+- ✓ `PathIsExe`
+- ✓ `RealDriveType`
+- ✓ `SHAlloc`
+- ✓ `SHAllocShared`
+- ✓ `SHCLSIDFromString`
+- ✓ `SHCreateDirectory`
+- ✓ `SHFree`
+- ✓ `SHFreeShared`
+- ✓ `SHLockShared`
+- ✓ `SHOpenFolderAndSelectItems`
+- ✓ `SHParseDisplayName`
+- ✓ `SHTestTokenMembership`
+- ✓ `SHUnlockShared`
+- ✓ `Win32DeleteFile`
+
+## `exsetup` — SETUPAPI.DLL  (27 exports)
+
+Setup/install device & INF APIs
+
+- ✓ `SetupGetNonInteractiveMode`
+- ✓ `SetupSetNonInteractiveMode`
+- ✓ `pSetupConcatenatePaths`
+- ✓ `pSetupDoesUserHavePrivilege`
+- ✓ `pSetupDuplicateString`
+- ✓ `pSetupEnablePrivilege`
+- ✓ `pSetupFree`
+- ✓ `pSetupFreeStringArray`
+- ✓ `pSetupGetFileTitle`
+- ✓ `pSetupGetRealSystemTime`
+- ✓ `pSetupIsUserAdmin`
+- ✓ `pSetupMalloc`
+- ✓ `pSetupMultiByteToUnicode`
+- ✓ `pSetupRealloc`
+- ✓ `pSetupStringTableAddString`
+- ✓ `pSetupStringTableAddStringEx`
+- ✓ `pSetupStringTableDestroy`
+- ✓ `pSetupStringTableDuplicate`
+- ✓ `pSetupStringTableGetExtraData`
+- ✓ `pSetupStringTableInitialize`
+- ✓ `pSetupStringTableInitializeEx`
+- ✓ `pSetupStringTableLookUpString`
+- ✓ `pSetupStringTableLookUpStringEx`
+- ✓ `pSetupStringTableSetExtraData`
+- ✓ `pSetupStringTableStringFromId`
+- ✓ `pSetupStringTableStringFromIdEx`
+- ✓ `pSetupUnicodeToMultiByte`
+
+## `exshlwap` — SHLWAPI.DLL  (27 exports)
+
+Shell lightweight utility / path APIs
+
+- ✓ `GetAcceptLanguagesA`
+- ✓ `GetAcceptLanguagesW`
+- ✓ `IsCharSpaceA`
+- ✓ `IsCharSpaceW`
+- ✓ `SHAllocShared`
+- ✓ `SHCreateStreamOnFileEx`
+- ✓ `SHCreateThreadRef`
+- ✓ `SHFreeShared`
+- ✓ `SHLoadIndirectString`
+- ✓ `SHLockShared`
+- ✓ `SHRegGetValueA`
+- ✓ `SHRegGetValueW`
+- ✓ `SHReleaseThreadRef`
+- ✓ `SHUnlockShared`
+- ✓ `StrCatChainW`
+- ✓ `StrChrNIW`
+- ✓ `StrChrNW`
+- ✓ `StrCmpCA`
+- ✓ `StrCmpCW`
+- ✓ `StrCmpICA`
+- ✓ `StrCmpICW`
+- ✓ `StrCmpLogicalW`
+- ✓ `StrRetToBSTR`
+- ✓ `StrStrNIW`
+- ✓ `StrStrNW`
+- ✓ `StrToInt64ExA`
+- ✓ `StrToInt64ExW`
+
+## `excomctl` — COMCTL32.DLL  (26 exports)
+
+Common controls (v6)
+
+- ✓ `AddMRUStringW`
+- ✓ `CreateMRUListW`
+- ✓ `DPA_Create`
+- ✓ `DPA_DeleteAllPtrs`
+- ✓ `DPA_DeletePtr`
+- ✓ `DPA_Destroy`
+- ✓ `DPA_DestroyCallback`
+- ✓ `DPA_EnumCallback`
+- ✓ `DPA_GetPtr`
+- ✓ `DPA_InsertPtr`
+- ✓ `DPA_Search`
+- ✓ `DPA_SetPtr`
+- ✓ `DPA_Sort`
+- ✓ `DSA_Create`
+- ✓ `DSA_DeleteAllItems`
+- ✓ `DSA_Destroy`
+- ✓ `DSA_DestroyCallback`
+- ✓ `DSA_GetItemPtr`
+- ✓ `DSA_InsertItem`
+- ✓ `DefSubclassProc`
+- ✓ `EnumMRUListW`
+- ✓ `FreeMRUList`
+- ✓ `GetWindowSubclass`
+- ✓ `RemoveWindowSubclass`
+- ✓ `SetWindowSubclass`
+- ✓ `Str_SetPtrW`
+
+## `exbcrypt` — BCRYPT.DLL  (14 exports)
+
+CNG cryptography primitives
+
+- ✓ `BCryptCloseAlgorithmProvider`
+- ✓ `BCryptCreateHash`
+- ✓ `BCryptDestroyHash`
+- ✓ `BCryptDestroyKey`
+- ✓ `BCryptDuplicateHash`
+- ✓ `BCryptFinishHash`
+- ✓ `BCryptFreeBuffer`
+- ✓ `BCryptGenRandom`
+- ✓ `BCryptGetProperty`
+- ✓ `BCryptHash`
+- ✓ `BCryptHashData`
+- ✓ `BCryptOpenAlgorithmProvider`
+- ✓ `BCryptVerifySignature`
+- ✓ `ExRsaImportPublicKeyInfoEx2`
+
+## `exsvcauth` — MSV1_0 / LSA  (9 exports)
+
+Service-account token minting (NetworkService/LocalService)
+
+- ✓ `ExLogonServiceAccount`
+- ✓ `ExMsvInitializePackage`
+- ✓ `ExMsvLogonUserEx2`
+- ✓ `ExRegisterServiceAuthPackage`
+- ✓ `ExRunAsServiceAccount`
+- ✓ `LsaApCallPackage`
+- ✓ `LsaApInitializePackage`
+- ✓ `LsaApLogonTerminated`
+- ✓ `LsaApLogonUser`
+
+## `exuser` — USER32.DLL  (8 exports)
+
+Windowing additions
+
+- ✓ `BroadcastSystemMessageExA`
+- ✓ `BroadcastSystemMessageExW`
+- ✓ `DisableProcessWindowsGhosting`
+- ✓ `GetWindowRgnBox`
+- ✓ `IsWinEventHookInstalled`
+- ✓ `PrintWindow`
+- ✓ `WTSRegisterSessionNotification`
+- ✓ `WTSUnRegisterSessionNotification`
+
+## `exgdi` — GDI32.DLL  (7 exports)
+
+GDI additions
+
+- ✓ `ClearBitmapAttributes`
+- ✓ `ClearBrushAttributes`
+- ✓ `GdiGetBitmapBitsSize`
+- ✓ `GetBitmapAttributes`
+- ✓ `GetBrushAttributes`
+- ✓ `SetBitmapAttributes`
+- ✓ `SetBrushAttributes`
+
+## `exwsock` — WS2_32.DLL  (7 exports)
+
+Winsock additions
+
+- ✓ `FreeAddrInfoW`
+- ✓ `GetAdaptersAddresses`
+- ✓ `GetAddrInfoW`
+- ✓ `GetNameInfoW`
+- ✓ `freeaddrinfo`
+- ✓ `getaddrinfo`
+- ✓ `getnameinfo`
+
+## `exrpcrt4` — RPCRT4.DLL  (5 exports)
+
+RPC runtime additions
+
+- ✓ `I_RpcBindingInqLocalClientPID`
+- ✓ `I_RpcExceptionFilter`
+- ✓ `RpcBindingSetAuthInfoExW`
+- ✓ `RpcServerInqCallAttributesW`
+- ✓ `RpcServerRegisterIfEx`
+
+## `exmsi` — MSI.DLL  (2 exports)
+
+Windows Installer additions
+
+- ✓ `MsiMessageBoxExW`
+- ✓ `MsiSourceListEnumSourcesW`
+
+## `exole` — OLE32.DLL  (2 exports)
+
+COM/OLE additions
+
+- ✓ `CoFreeUnusedLibrariesEx`
+- ✓ `CoGetProcessIdentifier`
+
+## `exdnsapi` — DNSAPI.DLL  (1 exports)
+
+DNS resolver additions
+
+- ✓ `DnsFree`
+
+## `exoleaut` — OLEAUT32.DLL  (1 exports)
+
+OLE automation additions
+
+- ✓ `VarDateFromUdateEx`
+

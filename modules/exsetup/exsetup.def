@@ -1,0 +1,36 @@
+;============================================================================
+; exsetup.def -- export table for ExSetup.dll (setupapi.dll additions)
+;
+; The published names are the setupapi "pSetup*" helpers that Windows 2000
+; does not provide. Each maps to its ExSetup-prefixed implementation.
+;============================================================================
+LIBRARY ExSetup.dll
+EXPORTS
+    pSetupMalloc=ExSetuppSetupMalloc
+    pSetupFree=ExSetuppSetupFree
+    pSetupRealloc=ExSetuppSetupRealloc
+    pSetupDuplicateString=ExSetuppSetupDuplicateString
+    pSetupConcatenatePaths=ExSetuppSetupConcatenatePaths
+    pSetupGetRealSystemTime=ExSetuppSetupGetRealSystemTime
+    pSetupGetFileTitle=ExSetuppSetupGetFileTitle
+    pSetupMultiByteToUnicode=ExSetuppSetupMultiByteToUnicode
+    pSetupUnicodeToMultiByte=ExSetuppSetupUnicodeToMultiByte
+    pSetupFreeStringArray=ExSetuppSetupFreeStringArray
+    pSetupIsUserAdmin=ExSetuppSetupIsUserAdmin
+    pSetupDoesUserHavePrivilege=ExSetuppSetupDoesUserHavePrivilege
+    pSetupEnablePrivilege=ExSetuppSetupEnablePrivilege
+    pSetupStringTableInitialize=ExSetuppSetupStringTableInitialize
+    pSetupStringTableInitializeEx=ExSetuppSetupStringTableInitializeEx
+    pSetupStringTableDestroy=ExSetuppSetupStringTableDestroy
+    pSetupStringTableAddString=ExSetuppSetupStringTableAddString
+    pSetupStringTableAddStringEx=ExSetuppSetupStringTableAddStringEx
+    pSetupStringTableLookUpString=ExSetuppSetupStringTableLookUpString
+    pSetupStringTableLookUpStringEx=ExSetuppSetupStringTableLookUpStringEx
+    pSetupStringTableStringFromId=ExSetuppSetupStringTableStringFromId
+    pSetupStringTableStringFromIdEx=ExSetuppSetupStringTableStringFromIdEx
+    pSetupStringTableGetExtraData=ExSetuppSetupStringTableGetExtraData
+    pSetupStringTableSetExtraData=ExSetuppSetupStringTableSetExtraData
+    pSetupStringTableDuplicate=ExSetuppSetupStringTableDuplicate
+    ; --- non-interactive mode switch (exsetup_ninteractive.c) ---
+    SetupGetNonInteractiveMode=ExSetupSetupGetNonInteractiveMode
+    SetupSetNonInteractiveMode=ExSetupSetupSetNonInteractiveMode

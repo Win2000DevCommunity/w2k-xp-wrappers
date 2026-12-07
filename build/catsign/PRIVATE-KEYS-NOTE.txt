@@ -1,0 +1,4 @@
+The code-signing PRIVATE keys (exwrap_key.pem, exwrap_root_key.pem) are intentionally
+NOT committed. Generate your own with the openssl config in certcfg.cnf, then re-sign the
+catalog. The public certificates (exwrap_cert.pem / .der, exwrap_root_cert.pem / .der,
+exwrap_bundle.pem) and the signed catalog (exwrap.cat) are kept for reference.

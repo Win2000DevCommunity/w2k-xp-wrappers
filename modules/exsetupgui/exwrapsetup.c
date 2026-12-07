@@ -1,0 +1,1980 @@
+/*===========================================================================
+  exwrapsetup.c -- ExWrapperSetup.exe: the native Windows 2000 GUI installer
+  (and uninstaller) for the whole ExWrapper compatibility suite.
+
+  WHAT IT INSTALLS (once, permanently)
+  ------------------------------------
+    * The ExWrapper API modules      -> %SystemRoot%\system32  (ExCore, ExKernel,
+      ExAdvapi, ExNtdll, ... : the 500+ XP/2003-era functions, plus uxtheme).
+    * The export-augmented system DLLs (kernel32, user32, advapi32, ntdll,
+      oleaut32, ...) -> system32, scheduled with MoveFileEx(...DELAY_UNTIL_REBOOT)
+      because they are KnownDLLs and cannot be swapped while Windows is running;
+      the originals are backed up first so the uninstaller can restore them.
+    * The tools -> %ProgramFiles%\ExWrapper  (ExSpoof, ExSpoofGui, ExCompatCfg,
+      ExSvcAcctd, ExSvcHost), and a copy of this program so the uninstaller
+      remains available after the source media is gone.
+    * The OS-version spoofer's resident (ExCompat via AppInit_DLLs) and the
+      Local Service / Network Service account host service (ExSvcHost).
+    * Windows Installer 4.5: the installer LAUNCHES the separate Microsoft
+      redistributable (shipped alongside, not merged into our files) under the
+      version spoof and waits for it, then verifies msi.dll really became 4.5.
+    * Start Menu shortcuts: the spoofer (ExSpoofGui) and an uninstall entry.
+    * Add/Remove Programs registration, so it appears and uninstalls normally.
+
+  ONE BINARY, TWO ROLES
+  ---------------------
+  Run with no arguments it installs; run with "/uninstall" it reverses every
+  step. The Start Menu "Uninstall" shortcut and the Add/Remove Programs entry
+  both point at the installed copy with that switch.
+
+  DESIGN RULES (shared with the rest of the suite)
+  ------------------------------------------------
+    * It runs on STOCK Windows 2000 -- it is what puts the shims in place -- so
+      it imports only functions that plain Windows 2000 already exports.
+    * No path is hardcoded: the Windows and system directories come from
+      GetSystemDirectoryW / GetWindowsDirectoryW, and the Program Files and
+      Start Menu locations from SHGetSpecialFolderPathW, so it is correct on
+      every install whether the system drive is C: or not and whether the
+      Windows folder is WINNT or Windows.
+    * Every visible string comes from exlang.h in the running Windows' own UI
+      language (15 languages, English fallback), so one binary localizes itself.
+    * It is freestanding and CRT-free (entry point "start"), like the modules.
+
+  The payload lives in four folders beside this program on the setup media:
+      modules\   -> copied into system32 as-is (new files)
+      sysrepl\   -> system DLLs that REPLACE existing ones (backup + on reboot)
+      tools\     -> copied into %ProgramFiles%\ExWrapper
+      msi45\     -> the Windows Installer 4.5 redistributable EXE, run + waited on
+  The installer processes whatever files it finds in those folders, so the set
+  can change without touching this code; it records what it did in the registry
+  so the uninstaller can reverse it without the original media.
+===========================================================================*/
+#include "excore.h"     /* base Win32 scalar types and calling conventions   */
+#include "exlang.h"     /* OS-language-aware UI strings (needs excore.h first) */
+#include "resource.h"
+#include "exwrap_trust.h"  /* embedded trust certificate + augmented-DLL catalog */
+
+/*---------------------------------------------------------------------------
+  Handle / window / COM typedefs not already in excore.h.
+---------------------------------------------------------------------------*/
+typedef ULONG_PTR    UINT_PTR;
+typedef ULONG_PTR    WPARAM;
+typedef LONG_PTR     INT_PTR;
+typedef LONG_PTR     LRESULT;
+typedef HANDLE       HWND;
+typedef HANDLE       HKEY;
+typedef HANDLE       HGDIOBJ;
+typedef HANDLE       HFONT;
+typedef LONG         HRESULT;
+
+typedef INT_PTR (CALLBACK *DLGPROC)(HWND, UINT, WPARAM, LPARAM);
+
+/*---------------------------------------------------------------------------
+  Structures (only the fields we use; unused tail fields are zeroed/typed raw).
+---------------------------------------------------------------------------*/
+typedef struct { LONG x, y; } POINT;
+
+typedef struct {
+    HWND   hwnd;
+    UINT   message;
+    WPARAM wParam;
+    LPARAM lParam;
+    DWORD  time;
+    POINT  pt;
+} MSG;
+
+typedef struct {
+    DWORD  cb;
+    LPWSTR lpReserved, lpDesktop, lpTitle;
+    DWORD  dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars;
+    DWORD  dwFillAttribute, dwFlags;
+    WORD   wShowWindow, cbReserved2;
+    BYTE  *lpReserved2;
+    HANDLE hStdInput, hStdOutput, hStdError;
+} STARTUPINFOW;
+
+typedef struct {
+    HANDLE hProcess, hThread;
+    DWORD  dwProcessId, dwThreadId;
+} PROCESS_INFORMATION;
+
+typedef struct {
+    DWORD    dwFileAttributes;
+    FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime;
+    DWORD    nFileSizeHigh, nFileSizeLow;
+    DWORD    dwReserved0, dwReserved1;
+    WCHAR    cFileName[260];
+    WCHAR    cAlternateFileName[14];
+} WIN32_FIND_DATAW;
+
+/* Logical-font description, for making a bold copy of the dialog's own font. */
+typedef struct {
+    LONG  lfHeight, lfWidth, lfEscapement, lfOrientation, lfWeight;
+    BYTE  lfItalic, lfUnderline, lfStrikeOut, lfCharSet;
+    BYTE  lfOutPrecision, lfClipPrecision, lfQuality, lfPitchAndFamily;
+    WCHAR lfFaceName[32];
+} LOGFONTW;
+
+/* The fixed version block returned for "\" by VerQueryValueW. */
+typedef struct {
+    DWORD dwSignature, dwStrucVersion;
+    DWORD dwFileVersionMS, dwFileVersionLS;
+    DWORD dwProductVersionMS, dwProductVersionLS;
+    DWORD dwFileFlagsMask, dwFileFlags, dwFileOS, dwFileType, dwFileSubtype;
+    DWORD dwFileDateMS, dwFileDateLS;
+} VS_FIXEDFILEINFO;
+
+/* Token privilege structures for enabling SeShutdownPrivilege before reboot. */
+typedef struct { DWORD LowPart; LONG HighPart; } LUID;
+typedef struct { LUID Luid; DWORD Attributes; } LUID_AND_ATTRIBUTES;
+typedef struct { DWORD PrivilegeCount; LUID_AND_ATTRIBUTES Privileges[1]; } TOKEN_PRIVILEGES;
+
+/* COM GUID and the two shell interfaces used to create Start Menu shortcuts. */
+typedef struct { DWORD Data1; WORD Data2, Data3; BYTE Data4[8]; } GUID;
+
+typedef struct IShellLinkWVtbl {
+    HRESULT (WINAPI *QueryInterface)(void *, const GUID *, void **);
+    ULONG   (WINAPI *AddRef)(void *);
+    ULONG   (WINAPI *Release)(void *);
+    HRESULT (WINAPI *GetPath)(void *, WCHAR *, int, void *, DWORD);
+    HRESULT (WINAPI *GetIDList)(void *, void **);
+    HRESULT (WINAPI *SetIDList)(void *, void *);
+    HRESULT (WINAPI *GetDescription)(void *, WCHAR *, int);
+    HRESULT (WINAPI *SetDescription)(void *, const WCHAR *);
+    HRESULT (WINAPI *GetWorkingDirectory)(void *, WCHAR *, int);
+    HRESULT (WINAPI *SetWorkingDirectory)(void *, const WCHAR *);
+    HRESULT (WINAPI *GetArguments)(void *, WCHAR *, int);
+    HRESULT (WINAPI *SetArguments)(void *, const WCHAR *);
+    HRESULT (WINAPI *GetHotkey)(void *, WORD *);
+    HRESULT (WINAPI *SetHotkey)(void *, WORD);
+    HRESULT (WINAPI *GetShowCmd)(void *, int *);
+    HRESULT (WINAPI *SetShowCmd)(void *, int);
+    HRESULT (WINAPI *GetIconLocation)(void *, WCHAR *, int, int *);
+    HRESULT (WINAPI *SetIconLocation)(void *, const WCHAR *, int);
+    HRESULT (WINAPI *SetRelativePath)(void *, const WCHAR *, DWORD);
+    HRESULT (WINAPI *Resolve)(void *, HWND, DWORD);
+    HRESULT (WINAPI *SetPath)(void *, const WCHAR *);
+} IShellLinkWVtbl;
+typedef struct IShellLinkW { IShellLinkWVtbl *lpVtbl; } IShellLinkW;
+
+typedef struct IPersistFileVtbl {
+    HRESULT (WINAPI *QueryInterface)(void *, const GUID *, void **);
+    ULONG   (WINAPI *AddRef)(void *);
+    ULONG   (WINAPI *Release)(void *);
+    HRESULT (WINAPI *GetClassID)(void *, GUID *);
+    HRESULT (WINAPI *IsDirty)(void *);
+    HRESULT (WINAPI *Load)(void *, const WCHAR *, DWORD);
+    HRESULT (WINAPI *Save)(void *, const WCHAR *, BOOL);
+    HRESULT (WINAPI *SaveCompleted)(void *, const WCHAR *);
+    HRESULT (WINAPI *GetCurFile)(void *, WCHAR **);
+} IPersistFileVtbl;
+typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
+
+/*---------------------------------------------------------------------------
+  Win32 constants (documented numeric values; no <windows.h> in this build).
+---------------------------------------------------------------------------*/
+#define WM_INITDIALOG         0x0110u
+#define WM_COMMAND            0x0111u
+#define WM_CLOSE              0x0010u
+#define WM_SETFONT            0x0030u
+#define WM_GETFONT            0x0031u
+#define BN_CLICKED            0u
+
+#define MB_OK                 0x00000000u
+#define MB_YESNO              0x00000004u
+#define MB_ICONINFORMATION    0x00000040u
+#define MB_ICONWARNING        0x00000030u
+#define MB_ICONERROR          0x00000010u
+#define IDYES                 6
+#define SW_HIDE               0
+#define SW_SHOW               5
+
+#define GENERIC_READ          0x80000000u
+#define GENERIC_WRITE         0x40000000u
+#define FILE_SHARE_READ       0x00000001u
+#define OPEN_EXISTING         3u
+#define CREATE_ALWAYS         2u
+#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu
+#define FILE_ATTRIBUTE_DIRECTORY 0x00000010u
+#define FILE_ATTRIBUTE_NORMAL  0x00000080u
+#define CREATE_NO_WINDOW      0x08000000u
+#define STARTF_USESHOWWINDOW  0x00000001u
+#define INFINITE              0xFFFFFFFFu
+
+/* MoveFileExW flags. */
+#define MOVEFILE_REPLACE_EXISTING   0x00000001u
+#define MOVEFILE_COPY_ALLOWED       0x00000002u
+#define MOVEFILE_DELAY_UNTIL_REBOOT 0x00000004u
+
+/* Registry. */
+#define HKEY_LOCAL_MACHINE    ((HKEY)(ULONG_PTR)0x80000002u)
+#define HKEY_CURRENT_USER     ((HKEY)(ULONG_PTR)0x80000001u)
+#define KEY_READ              0x00020019u
+#define KEY_WRITE             0x00020006u
+#define KEY_ALL_ACCESS        0x000F003Fu
+#define REG_OPTION_NON_VOLATILE 0u
+#define REG_SZ                1u
+#define REG_DWORD             4u
+#define REG_BINARY            3u
+
+/* CSIDL folder ids for SHGetSpecialFolderPathW. */
+#define CSIDL_PROGRAMS        0x0002   /* current user Start Menu\Programs     */
+#define CSIDL_COMMON_PROGRAMS 0x0017   /* All Users Start Menu\Programs         */
+#define CSIDL_PROGRAM_FILES   0x0026   /* %ProgramFiles%                        */
+
+/* Window-long indices and extended styles (for the bold heading + RTL). */
+#define GWL_STYLE             (-16)
+#define GWL_EXSTYLE           (-20)
+#define WS_EX_RIGHT           0x00001000u
+#define WS_EX_RTLREADING      0x00002000u
+#define WS_EX_LAYOUTRTL       0x00400000u
+#define FW_BOLD               700
+
+/* PeekMessageW. */
+#define PM_REMOVE             0x0001u
+
+/* Progress-bar messages (comctl32 msctls_progress32). */
+#define PBM_SETRANGE32        0x0406u
+#define PBM_SETPOS            0x0402u
+#define PBM_SETSTEP           0x0404u
+#define PBM_STEPIT            0x0405u
+
+/* Edit-control messages, for appending to the read-only log. */
+#define EM_SETSEL             0x00B1u
+#define EM_REPLACESEL         0x00C2u
+
+/* CreateProcess / shutdown. */
+#define COINIT_NONE           0u
+#define CLSCTX_INPROC_SERVER  1u
+#define EWX_REBOOT            0x00000002u
+#define EWX_FORCEIFHUNG       0x00000010u
+#define TOKEN_ADJUST_PRIVILEGES 0x0020u
+#define TOKEN_QUERY           0x0008u
+#define SE_PRIVILEGE_ENABLED  0x00000002u
+
+/*---------------------------------------------------------------------------
+  Imports -- every one of these is exported by stock Windows 2000.
+---------------------------------------------------------------------------*/
+/* kernel32 */
+__declspec(dllimport) HANDLE WINAPI GetModuleHandleW(LPCWSTR name);
+__declspec(dllimport) DWORD  WINAPI GetModuleFileNameW(HANDLE mod, LPWSTR buf, DWORD cch);
+__declspec(dllimport) LPWSTR WINAPI GetCommandLineW(void);
+__declspec(dllimport) UINT   WINAPI GetSystemDirectoryW(LPWSTR buf, UINT cch);
+__declspec(dllimport) UINT   WINAPI GetWindowsDirectoryW(LPWSTR buf, UINT cch);
+__declspec(dllimport) DWORD  WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buf, DWORD cch);
+__declspec(dllimport) HANDLE WINAPI CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *sa, DWORD disp, DWORD flags, HANDLE templ);
+__declspec(dllimport) BOOL   WINAPI ReadFile(HANDLE h, void *buf, DWORD n, DWORD *read, void *ov);
+__declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE h, const void *buf, DWORD n, DWORD *wrote, void *ov);
+__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE h);
+__declspec(dllimport) DWORD  WINAPI GetFileAttributesW(LPCWSTR name);
+__declspec(dllimport) BOOL   WINAPI SetFileAttributesW(LPCWSTR name, DWORD attrs);
+__declspec(dllimport) BOOL   WINAPI CopyFileW(LPCWSTR src, LPCWSTR dst, BOOL failIfExists);
+__declspec(dllimport) BOOL   WINAPI MoveFileExW(LPCWSTR src, LPCWSTR dst, DWORD flags);
+__declspec(dllimport) BOOL   WINAPI CreateDirectoryW(LPCWSTR path, void *sa);
+__declspec(dllimport) BOOL   WINAPI DeleteFileW(LPCWSTR name);
+__declspec(dllimport) HANDLE WINAPI LoadLibraryW(LPCWSTR name);
+__declspec(dllimport) void  *WINAPI GetProcAddress(HANDLE mod, const char *name);
+__declspec(dllimport) BOOL   WINAPI FreeLibrary(HANDLE mod);
+/* Windows File Protection's documented runtime exemption. SfcFileException lives
+   in sfc.dll on Windows 2000 (sfc_os.dll on XP). Calling it tells the running WFP
+   watcher thread to allow the next change(s) to one protected file without
+   restoring it or prompting -- the same mechanism hotfix installers use to drop a
+   newer system DLL in place. It is resolved dynamically (sfc.dll is not imported
+   so the installer still loads on a hypothetical WFP-less system). Prototype:
+   DWORD SfcFileException(HANDLE RpcHandle, PCWSTR FileName, DWORD ExpectedChanges). */
+typedef DWORD (WINAPI *PFN_SfcFileException)(HANDLE, LPCWSTR, DWORD);
+/* sfc.dll!SfcTerminateWatcherThread stops Windows File Protection's watcher
+   thread (in winlogon) for the current boot session. With the watcher stopped,
+   the live KnownDLL replacements below are not restored mid-operation, and WFP
+   does not revert them until a fresh watcher starts at the next boot. Takes no
+   arguments; returns 0 on success. */
+typedef DWORD (WINAPI *PFN_SfcTerminateWatcherThread)(void);
+
+/* Windows catalog ("security catalog") administration -- wintrust.dll, present on
+   stock Windows 2000. A catalog is a signed list of file Authenticode hashes;
+   when a protected system file's hash is found in an installed, trusted catalog,
+   Windows File Protection accepts the file as genuine and never restores it. This
+   is the mechanism a Microsoft service pack / rollup uses to replace ntdll,
+   kernel32 and the rest; ExWrapper ships its own signed catalog (embedded, see
+   exwrap_trust.h) covering the forwarder-augmented DLLs and installs it the same
+   way. The functions are resolved dynamically so the installer still loads on a
+   hypothetical system without wintrust.dll. CryptCATAdminAddCatalog copies the
+   catalog into %SystemRoot%\system32\CatRoot and registers it with WFP; it
+   returns a catalog-info handle (0 on failure). */
+typedef BOOL   (WINAPI *PFN_CryptCATAdminAcquireContext)(HANDLE *phCatAdmin, const GUID *pgSubsystem, DWORD dwFlags);
+typedef HANDLE (WINAPI *PFN_CryptCATAdminAddCatalog)(HANDLE hCatAdmin, LPCWSTR pwszCatalogFile, LPCWSTR pwszSelectBaseName, DWORD dwFlags);
+typedef BOOL   (WINAPI *PFN_CryptCATAdminReleaseCatalogContext)(HANDLE hCatAdmin, HANDLE hCatInfo, DWORD dwFlags);
+typedef BOOL   (WINAPI *PFN_CryptCATAdminReleaseContext)(HANDLE hCatAdmin, DWORD dwFlags);
+
+/* Certificate-store administration -- crypt32.dll, present on stock Windows 2000.
+   CertAddEncodedCertificateToStore adds a DER certificate to a system store (here
+   the machine's trusted ROOT), writing the serialized store element and all the
+   derived properties exactly the way the OS expects -- more robust than hand-
+   writing the registry blob. Resolved dynamically so the installer still loads if
+   crypt32 is somehow unavailable (a registry-blob fallback then applies). */
+typedef void * HCERTSTORE;
+typedef HCERTSTORE (WINAPI *PFN_CertOpenStore)(LPCSTR lpszStoreProvider, DWORD dwEncodingType, HANDLE hCryptProv, DWORD dwFlags, const void *pvPara);
+typedef BOOL       (WINAPI *PFN_CertAddEncodedCertificateToStore)(HCERTSTORE hStore, DWORD dwCertEncodingType, const BYTE *pbCert, DWORD cbCert, DWORD dwAddDisposition, const void **ppCertContext);
+typedef BOOL       (WINAPI *PFN_CertCloseStore)(HCERTSTORE hStore, DWORD dwFlags);
+#define CERT_STORE_PROV_SYSTEM_W        ((LPCSTR)10)
+#define CERT_SYSTEM_STORE_LOCAL_MACHINE 0x00020000u
+#define X509_ASN_ENCODING               0x00000001u
+#define PKCS_7_ASN_ENCODING             0x00010000u
+#define CERT_STORE_ADD_REPLACE_EXISTING 3u
+
+__declspec(dllimport) HANDLE WINAPI FindFirstFileW(LPCWSTR pattern, WIN32_FIND_DATAW *data);
+__declspec(dllimport) BOOL   WINAPI FindNextFileW(HANDLE h, WIN32_FIND_DATAW *data);
+__declspec(dllimport) BOOL   WINAPI FindClose(HANDLE h);
+__declspec(dllimport) BOOL   WINAPI CreateProcessW(LPCWSTR app, LPWSTR cmd, void *pa, void *ta, BOOL inherit,
+                                                   DWORD flags, void *env, LPCWSTR curDir,
+                                                   STARTUPINFOW *si, PROCESS_INFORMATION *pi);
+__declspec(dllimport) DWORD  WINAPI WaitForSingleObject(HANDLE h, DWORD ms);
+__declspec(dllimport) BOOL   WINAPI GetExitCodeProcess(HANDLE h, DWORD *code);
+__declspec(dllimport) VOID   WINAPI Sleep(DWORD ms);
+__declspec(dllimport) VOID   WINAPI ExitProcess(UINT code);
+__declspec(dllimport) DWORD  WINAPI GetLastError(void);
+__declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
+
+/* user32 */
+__declspec(dllimport) INT_PTR WINAPI DialogBoxParamW(HANDLE inst, LPCWSTR templ, HWND parent, DLGPROC proc, LPARAM init);
+__declspec(dllimport) BOOL    WINAPI EndDialog(HWND dlg, INT_PTR result);
+__declspec(dllimport) HWND    WINAPI GetDlgItem(HWND dlg, int id);
+__declspec(dllimport) BOOL    WINAPI SetDlgItemTextW(HWND dlg, int id, LPCWSTR str);
+__declspec(dllimport) LRESULT WINAPI SendDlgItemMessageW(HWND dlg, int id, UINT msg, WPARAM wp, LPARAM lp);
+__declspec(dllimport) LRESULT WINAPI SendMessageW(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);
+__declspec(dllimport) BOOL    WINAPI SetWindowTextW(HWND wnd, LPCWSTR str);
+__declspec(dllimport) int     WINAPI MessageBoxW(HWND parent, LPCWSTR text, LPCWSTR caption, UINT type);
+__declspec(dllimport) BOOL    WINAPI EnableWindow(HWND wnd, BOOL enable);
+__declspec(dllimport) BOOL    WINAPI ShowWindow(HWND wnd, int cmd);
+__declspec(dllimport) LONG    WINAPI SetWindowLongW(HWND wnd, int index, LONG v);
+__declspec(dllimport) LONG    WINAPI GetWindowLongW(HWND wnd, int index);
+__declspec(dllimport) HWND    WINAPI SetFocus(HWND wnd);
+__declspec(dllimport) BOOL    WINAPI PeekMessageW(MSG *m, HWND wnd, UINT min, UINT max, UINT remove);
+__declspec(dllimport) BOOL    WINAPI TranslateMessage(const MSG *m);
+__declspec(dllimport) LRESULT WINAPI DispatchMessageW(const MSG *m);
+__declspec(dllimport) BOOL    WINAPI UpdateWindow(HWND wnd);
+__declspec(dllimport) BOOL    WINAPI ExitWindowsEx(UINT flags, DWORD reason);
+
+/* gdi32 (bold heading only) */
+__declspec(dllimport) int    WINAPI GetObjectW(HGDIOBJ obj, int cb, void *out);
+__declspec(dllimport) HFONT  WINAPI CreateFontIndirectW(const LOGFONTW *lf);
+
+/* advapi32 */
+__declspec(dllimport) LONG WINAPI RegCreateKeyExW(HKEY key, LPCWSTR sub, DWORD res, LPWSTR cls, DWORD opt, DWORD sam, void *sa, HKEY *out, DWORD *disp);
+__declspec(dllimport) LONG WINAPI RegOpenKeyExW(HKEY key, LPCWSTR sub, DWORD opt, DWORD sam, HKEY *out);
+__declspec(dllimport) LONG WINAPI RegSetValueExW(HKEY key, LPCWSTR name, DWORD res, DWORD type, const BYTE *data, DWORD cb);
+__declspec(dllimport) LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, DWORD *res, DWORD *type, BYTE *data, DWORD *cb);
+__declspec(dllimport) LONG WINAPI RegDeleteValueW(HKEY key, LPCWSTR name);
+__declspec(dllimport) LONG WINAPI RegDeleteKeyW(HKEY key, LPCWSTR sub);
+__declspec(dllimport) LONG WINAPI RegCloseKey(HKEY key);
+__declspec(dllimport) BOOL WINAPI OpenProcessToken(HANDLE proc, DWORD access, HANDLE *token);
+__declspec(dllimport) BOOL WINAPI LookupPrivilegeValueW(LPCWSTR sys, LPCWSTR name, LUID *luid);
+__declspec(dllimport) BOOL WINAPI AdjustTokenPrivileges(HANDLE token, BOOL disableAll, TOKEN_PRIVILEGES *newState, DWORD bufLen, TOKEN_PRIVILEGES *prev, DWORD *retLen);
+
+/* ole32 + shell32 (Start Menu shortcuts, special folders) */
+__declspec(dllimport) HRESULT WINAPI CoInitialize(void *reserved);
+__declspec(dllimport) HRESULT WINAPI CoCreateInstance(const GUID *clsid, void *outer, DWORD ctx, const GUID *iid, void **ppv);
+__declspec(dllimport) VOID    WINAPI CoUninitialize(void);
+__declspec(dllimport) BOOL    WINAPI SHGetSpecialFolderPathW(HWND owner, LPWSTR path, int csidl, BOOL create);
+
+/* version (verify msi.dll really became 4.5) */
+__declspec(dllimport) DWORD WINAPI GetFileVersionInfoSizeW(LPCWSTR file, DWORD *handle);
+__declspec(dllimport) BOOL  WINAPI GetFileVersionInfoW(LPCWSTR file, DWORD handle, DWORD len, void *data);
+__declspec(dllimport) BOOL  WINAPI VerQueryValueW(const void *block, LPCWSTR sub, void **out, UINT *len);
+
+/* comctl32 (register the progress-bar window class) */
+__declspec(dllimport) VOID WINAPI InitCommonControls(void);
+
+/*===========================================================================
+  Section 1 -- small string / path helpers (no CRT).
+===========================================================================*/
+static ULONG WLen(const WCHAR *s) { ULONG n = 0; while (s[n]) n++; return n; }
+
+/* Append src to dst at *pos (advancing it); dst must be large enough. */
+static void WAppend(WCHAR *dst, ULONG *pos, const WCHAR *src)
+{
+    ULONG i = 0;
+    while (src[i]) dst[(*pos)++] = src[i++];
+    dst[*pos] = 0;
+}
+
+/* Append a NUL-terminated ASCII literal, widened one byte at a time. */
+static void WAppendAscii(WCHAR *dst, ULONG *pos, const char *src)
+{
+    ULONG i = 0;
+    while (src[i]) dst[(*pos)++] = (WCHAR)(BYTE)src[i++];
+    dst[*pos] = 0;
+}
+
+/* Append an unsigned decimal. */
+static void WAppendUInt(WCHAR *dst, ULONG *pos, unsigned v)
+{
+    WCHAR tmp[12]; int n = 0;
+    if (v == 0) { dst[(*pos)++] = L'0'; dst[*pos] = 0; return; }
+    while (v) { tmp[n++] = (WCHAR)(L'0' + v % 10); v /= 10; }
+    while (n) dst[(*pos)++] = tmp[--n];
+    dst[*pos] = 0;
+}
+
+/* Copy a wide string. */
+static void WCopy(WCHAR *dst, const WCHAR *src) { ULONG p = 0; WAppend(dst, &p, src); }
+
+/* Does the command line contain the given ASCII option (e.g. "/uninstall")? */
+static BOOL HasOption(const WCHAR *cmd, const char *opt)
+{
+    ULONG i = 0;
+    for (; cmd[i]; i++) {
+        ULONG k = 0;
+        while (opt[k] && cmd[i + k]) {
+            WCHAR c = cmd[i + k]; char d = opt[k];
+            WCHAR cl = (c >= L'A' && c <= L'Z') ? (WCHAR)(c + 32) : c;
+            WCHAR dl = (d >= 'A' && d <= 'Z') ? (WCHAR)(d + 32) : (WCHAR)(BYTE)d;
+            if (cl != dl) break;
+            k++;
+        }
+        if (opt[k] == 0) return TRUE;
+    }
+    return FALSE;
+}
+
+/* Join dir + "\" + leaf into out. */
+static void PathJoin(WCHAR *out, const WCHAR *dir, const WCHAR *leaf)
+{
+    ULONG p = 0;
+    WAppend(out, &p, dir);
+    if (p && out[p - 1] != L'\\') out[p++] = L'\\';
+    WAppend(out, &p, leaf);
+}
+
+static BOOL FileExists(const WCHAR *p)
+{
+    DWORD a = GetFileAttributesW(p);
+    return (a != INVALID_FILE_ATTRIBUTES) && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+static BOOL DirExists(const WCHAR *p)
+{
+    DWORD a = GetFileAttributesW(p);
+    return (a != INVALID_FILE_ATTRIBUTES) && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/*===========================================================================
+  Section 2 -- program-wide state and the on-screen log.
+
+  The install/uninstall work runs on the UI thread, driven by the action
+  button. After each line of progress we pump the message queue so the log and
+  progress bar repaint and the window stays responsive.
+===========================================================================*/
+static HWND  g_dlg;              /* the main dialog (0 in silent mode)         */
+static HANDLE g_inst;            /* this module's instance handle              */
+static BOOL  g_uninstall;        /* TRUE when invoked with /uninstall          */
+static BOOL  g_silent;           /* TRUE with /silent: no UI, log to COM1       */
+static HANDLE g_com = 0;         /* COM1 handle for silent-mode logging         */
+static BOOL  g_rebootNeeded;     /* a step scheduled a reboot-time operation   */
+static int   g_problems;         /* count of steps that reported a problem     */
+static HFONT g_boldFont;         /* bold copy of the dialog font for the heading */
+
+/* Scratch buffers (file-scope to keep the small stack frames the freestanding
+   build requires). They are used one operation at a time. */
+static WCHAR g_line[1024];       /* a single composed log line                 */
+static WCHAR g_selfPath[520];    /* full path of this running program          */
+static WCHAR g_mediaDir[520];    /* folder the program is running from (media) */
+static WCHAR g_sysDir[520];      /* %SystemRoot%\system32                      */
+static WCHAR g_installDir[520];  /* %ProgramFiles%\ExWrapper                   */
+static WCHAR g_backupDir[520];   /* %ProgramFiles%\ExWrapper\backups           */
+
+/* Drain the message queue so the UI keeps up during the work (no-op silent). */
+static void Pump(void)
+{
+    MSG m;
+    if (g_silent) return;
+    while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}
+
+/* Append one already-composed line to the log. With a UI it goes to the log
+   control; in silent mode it is written to COM1 (as bytes) for a capturable
+   install transcript, so an unattended/automated install is fully traceable. */
+static void LogAppend(const WCHAR *text)
+{
+    static const WCHAR kCRLF[] = { '\r', '\n', 0 };
+    HWND edit;
+
+    if (g_silent) {
+        BYTE  line[1024];
+        ULONG n = 0, i = 0;
+        DWORD wrote = 0;
+        if (g_com == 0 || g_com == INVALID_HANDLE_VALUE) return;
+        while (text[i] && n < sizeof(line) - 2) {         /* widechar -> byte     */
+            WCHAR c = text[i++];
+            line[n++] = (c < 0x80) ? (BYTE)c : (BYTE)'?';  /* ASCII transcript    */
+        }
+        line[n++] = '\r'; line[n++] = '\n';
+        WriteFile(g_com, line, n, &wrote, 0);
+        return;
+    }
+
+    edit = GetDlgItem(g_dlg, IDC_LOG);
+    /* Move the caret to the very end, then replace the (empty) selection. */
+    SendMessageW(edit, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
+    SendMessageW(edit, EM_REPLACESEL, 0, (LPARAM)text);
+    SendMessageW(edit, EM_REPLACESEL, 0, (LPARAM)kCRLF);
+    Pump();
+}
+
+/* Log a localized string by id. */
+static void LogStr(EX_STR_ID id) { LogAppend(ExLangGet(id)); }
+
+/* Log "  <localized label> ... <ok/failed>", the standard verify/step line. */
+static void LogResult(EX_STR_ID label, BOOL ok)
+{
+    ULONG p = 0;
+    WAppendAscii(g_line, &p, "   ");
+    WAppend(g_line, &p, ExLangGet(label));
+    WAppendAscii(g_line, &p, " ... ");
+    WAppend(g_line, &p, ExLangGet(ok ? EX_STR_DONE : EX_STR_FAILED));
+    LogAppend(g_line);
+    if (!ok) g_problems++;
+}
+
+/*===========================================================================
+  Section 3 -- progress bar.
+===========================================================================*/
+static void ProgressInit(int steps)
+{
+    if (g_silent) return;
+    SendDlgItemMessageW(g_dlg, IDC_PROGRESS, PBM_SETRANGE32, 0, (LPARAM)steps);
+    SendDlgItemMessageW(g_dlg, IDC_PROGRESS, PBM_SETPOS, 0, 0);
+    SendDlgItemMessageW(g_dlg, IDC_PROGRESS, PBM_SETSTEP, 1, 0);
+}
+static void ProgressStep(void)
+{
+    if (g_silent) return;
+    SendDlgItemMessageW(g_dlg, IDC_PROGRESS, PBM_STEPIT, 0, 0);
+    Pump();
+}
+
+/*===========================================================================
+  Section 4 -- directory discovery (no hardcoded paths).
+===========================================================================*/
+/* Fill g_selfPath and g_mediaDir from the running module. */
+static void DiscoverSelf(void)
+{
+    ULONG i, cut = 0;
+    GetModuleFileNameW(0, g_selfPath, 520);
+    WCopy(g_mediaDir, g_selfPath);
+    for (i = 0; g_mediaDir[i]; i++)
+        if (g_mediaDir[i] == L'\\') cut = i;
+    g_mediaDir[cut] = 0;          /* strip "\ExWrapperSetup.exe"                */
+}
+
+/* Fill g_sysDir, g_installDir, g_backupDir from the OS (locale/drive safe). */
+static void DiscoverTargets(void)
+{
+    static WCHAR progFiles[520];
+    g_sysDir[0] = 0;
+    GetSystemDirectoryW(g_sysDir, 520);           /* e.g. D:\WINNT\system32     */
+
+    progFiles[0] = 0;
+    if (!SHGetSpecialFolderPathW(0, progFiles, CSIDL_PROGRAM_FILES, FALSE) || progFiles[0] == 0) {
+        /* Fallback: the %ProgramFiles% environment variable. */
+        if (GetEnvironmentVariableW(L"ProgramFiles", progFiles, 520) == 0)
+            WCopy(progFiles, L"C:\\Program Files");  /* last resort only         */
+    }
+    PathJoin(g_installDir, progFiles, L"ExWrapper");
+    PathJoin(g_backupDir, g_installDir, L"backups");
+}
+
+/*===========================================================================
+  Section 5 -- file operations.
+===========================================================================*/
+/* Ask Windows File Protection to allow a protected file to change.
+
+   SfcFileException (exported by sfc.dll on Windows 2000) is the runtime exemption
+   the WFP watcher offers legitimate updaters: it accepts the next change(s) to
+   one named file without restoring the stock copy from the DLL cache / Driver
+   Cache and without raising the "insert your Service Pack CD" dialog. This is the
+   piece that lets us replace a protected system DLL LIVE on Windows 2000 SP4,
+   where the registry SFCDisable switch has no effect. The export is resolved once
+   and cached; on a system without WFP (no sfc.dll) the call is simply skipped.
+   ExpectedChanges = -1 asks WFP to allow any number of changes to the file. */
+static PFN_SfcFileException          g_SfcFileException;    /* resolved lazily   */
+static PFN_SfcTerminateWatcherThread g_SfcTerminateWatcher; /* 0 = absent        */
+static BOOL g_sfcResolved;
+static void ResolveSfc(void)
+{
+    if (!g_sfcResolved) {
+        HANDLE sfc = LoadLibraryW(L"sfc.dll");               /* W2K: sfc.dll */
+        /* On Windows 2000 these entry points are exported from sfc.dll by
+           ORDINAL ONLY -- GetProcAddress by name returns NULL. Verified against
+           the W2K sfc.dll export table / disassembly:
+             ordinal 2 = SfcTerminateWatcherThread  (0 args)
+             ordinal 5 = SfcFileException           (3 args: handle, name, count)
+           GetProcAddress takes an ordinal when the "name" pointer is just the
+           ordinal in its low word (MAKEINTRESOURCE), i.e. a tiny integer cast to
+           const char*. */
+        g_SfcFileException    = sfc ? (PFN_SfcFileException)         GetProcAddress(sfc, (const char *)5) : 0;
+        g_SfcTerminateWatcher = sfc ? (PFN_SfcTerminateWatcherThread)GetProcAddress(sfc, (const char *)2) : 0;
+        g_sfcResolved = TRUE;
+    }
+}
+static void WfpAllow(const WCHAR *path)
+{
+    ResolveSfc();
+    if (g_SfcFileException) g_SfcFileException((HANDLE)0, path, (DWORD)-1);
+}
+/* Stop WFP's watcher thread for this session so the KnownDLL swaps that follow
+   are not restored out from under us while the installer runs. Safe to call when
+   WFP is absent (becomes a no-op). */
+static void WfpStopWatcher(void)
+{
+    ResolveSfc();
+    if (g_SfcTerminateWatcher) g_SfcTerminateWatcher();
+}
+
+/* Copy one file into place, replacing whatever is there -- robustly, even when
+   the target DLL or EXE is currently in use. Returns TRUE on success.
+
+   This is the live-replacement mechanism the UMDF-W2K installer proved out on
+   Windows 2000 SP4:
+     1. Tell WFP to accept the change (WfpAllow) and clear read-only/system/hidden
+        attributes that would block the write.
+     2. Try a plain overwrite -- it lands at once when the target is not in use.
+     3. If that fails (the file is open or image-mapped), RENAME IT ASIDE on the
+        same volume. NTFS lets an open/mapped image be renamed, and processes keep
+        using the copy they already mapped, so the real path is freed immediately
+        and the new file is copied straight into it -- a LIVE replacement in this
+        session, which (unlike a boot-time pending rename) WFP does not revert.
+        The displaced original is queued for deletion on the next reboot.
+     4. Only if even the rename-aside fails do we fall back to a staged reboot
+        swap (which WFP would revert on W2K, so it is a genuine last resort). */
+static BOOL CopyOne(const WCHAR *src, const WCHAR *dst)
+{
+    static WCHAR trash[520], staged[520];
+    ULONG p;
+
+    WfpAllow(dst);
+    SetFileAttributesW(dst, FILE_ATTRIBUTE_NORMAL);
+    if (CopyFileW(src, dst, FALSE)) return TRUE;          /* not in use: done now  */
+
+    /* In use: free the path by renaming the live file aside, then copy over it. */
+    p = 0; WAppend(trash, &p, dst); WAppendAscii(trash, &p, ".exwold");
+    DeleteFileW(trash);                                   /* clear any stale aside */
+    if (MoveFileExW(dst, trash, MOVEFILE_REPLACE_EXISTING)) {
+        MoveFileExW(trash, 0, MOVEFILE_DELAY_UNTIL_REBOOT);   /* delete old on boot */
+        if (CopyFileW(src, dst, FALSE)) return TRUE;
+    }
+
+    /* Last resort: stage beside the target and swap it on the next reboot. */
+    p = 0; WAppend(staged, &p, dst); WAppendAscii(staged, &p, ".new");
+    if (CopyFileW(src, staged, FALSE) &&
+        MoveFileExW(staged, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
+        g_rebootNeeded = TRUE;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Forward declaration: the WFP-trust diagnostic logger (defined in Section 6b). */
+static void TrustLog(const char *msg);
+
+/* Point Windows File Protection's own cache at the augmented DLL.
+
+   Windows 2000 keeps a signed copy of every protected system file in
+   %windir%\system32\dllcache. When a protected file in system32 changes, WFP
+   copies the cached version back over it -- so unless the cached copy is the
+   augmented file too, WFP reverts our DLL to stock. We therefore replace the
+   cached copy as well; then WFP's own restore source IS the augmented file.
+
+   Most dllcache copies can be overwritten directly while Windows runs. The two
+   core KnownDLLs, ntdll.dll and kernel32.dll, are the exception: WFP holds their
+   cache copies open for the life of the session, so a direct overwrite fails with
+   a sharing violation. For those we stage the augmented file beside the cached
+   copy and queue a PendingFileRenameOperations swap, which smss applies at the
+   next boot BEFORE WFP starts.
+
+   Returns TRUE if the cached copy now holds the augmented file (so a live
+   replacement of the system32 copy is safe -- WFP would only "restore" the
+   augmented copy), or FALSE if the cache can only be updated at the next boot (so
+   the system32 copy must be deferred to boot too, see ReplaceSystemDll). */
+static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
+{
+    static WCHAR cacheDir[520], cache[520], cstage[520];
+    ULONG p;
+    PathJoin(cacheDir, g_sysDir, L"dllcache");
+    PathJoin(cache, cacheDir, sysName);
+    if (!FileExists(cache)) return TRUE;            /* not WFP-cached: nothing to do */
+    WfpAllow(cache);                                /* WFP also guards its cache     */
+    SetFileAttributesW(cache, FILE_ATTRIBUTE_NORMAL);
+    if (CopyFileW(srcNew, cache, FALSE)) return TRUE;   /* overwrote the cache now   */
+
+    /* Locked by WFP (ntdll/kernel32): WFP keeps these two cache copies open AND
+       blocks creating files inside the dllcache folder, so stage the augmented
+       file OUTSIDE dllcache (under the install directory) and pending-rename it
+       INTO the cache at the next boot -- before WFP starts, when the cache copy is
+       no longer held. (A matching rename-aside swaps the system32 copy the same
+       boot; see ReplaceSystemDll.) */
+    PathJoin(cstage, g_installDir, sysName);        /* <installdir>\<name>           */
+    p = WLen(cstage); WAppendAscii(cstage, &p, ".cachenew");
+    DeleteFileW(cstage);                            /* clear any stale staged copy   */
+    if (CopyFileW(srcNew, cstage, FALSE) &&
+        MoveFileExW(cstage, cache, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
+        g_rebootNeeded = TRUE;
+        TrustLog("dllcache: locked cache staged outside + boot-swap scheduled");
+    } else {
+        TrustLog("dllcache: FAILED to stage/schedule boot-swap for locked cache");
+    }
+    return FALSE;                                   /* cache augmented only at boot  */
+}
+
+/* Queue a boot-time rename-aside replacement of an in-use protected file, applied
+   by smss from PendingFileRenameOperations at the next boot -- before Windows File
+   Protection starts. This is how a service pack replaces ntdll/kernel32, whose
+   live file cannot be swapped safely while Windows runs (their dllcache copy is
+   locked, so a runtime swap is reverted from the stale cache). Three operations
+   are queued, in order:
+     1. rename the live target aside (NTFS allows renaming even a mapped image),
+     2. move the staged augmented file into the freed path,
+     3. delete the displaced original.
+   The augmented file is staged beside the target now; the swap happens at boot.
+   Returns TRUE if staging succeeded. */
+static BOOL SchedulePendingReplaceAside(const WCHAR *target, const WCHAR *srcNew)
+{
+    static WCHAR staged[520], aside[520];
+    ULONG p;
+    p = 0; WAppend(staged, &p, target); WAppendAscii(staged, &p, ".new");
+    p = 0; WAppend(aside,  &p, target); WAppendAscii(aside,  &p, ".exwold");
+    DeleteFileW(staged);                            /* clear any stale staged copy   */
+    if (!CopyFileW(srcNew, staged, FALSE)) {
+        TrustLog("sys32: FAILED to stage augmented copy beside the target");
+        return FALSE;
+    }
+    MoveFileExW(target, aside, MOVEFILE_DELAY_UNTIL_REBOOT);                              /* 1 */
+    MoveFileExW(staged, target, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING); /* 2 */
+    MoveFileExW(aside, 0, MOVEFILE_DELAY_UNTIL_REBOOT);                                   /* 3 */
+    g_rebootNeeded = TRUE;
+    TrustLog("sys32: boot rename-aside scheduled for a locked KnownDLL");
+    return TRUE;
+}
+
+/* Replace a protected system DLL (kernel32, ntdll, advapi32, ...) with its
+   forwarder-augmented build. Returns TRUE on success.
+
+   The original is backed up first (so the uninstaller can restore it). Then WFP's
+   cache copy is augmented. How the live file is replaced depends on whether the
+   cache could be updated now:
+     * cache updated now  -> replace the live file immediately (rename-aside under
+       an SfcFileException via CopyOne); even if WFP restores it, it restores the
+       augmented cache copy, so the result stands.
+     * cache deferred to boot (ntdll/kernel32, whose cache WFP keeps locked) -> the
+       live file must be deferred to boot too, because replacing it now would be
+       reverted from the still-stock cache. It is swapped at boot by a rename-aside
+       applied before WFP starts, in lockstep with the cache swap.
+   Either way the augmented DLL becomes the mapped image at the next boot when smss
+   rebuilds the KnownDLLs section, so a restart finishes the job. */
+static BOOL ReplaceSystemDll(const WCHAR *srcNew, const WCHAR *sysName)
+{
+    static WCHAR dstSys[520], backup[520];
+    BOOL cacheReady;
+    PathJoin(dstSys, g_sysDir, sysName);
+    PathJoin(backup, g_backupDir, sysName);
+
+    /* Back up the current (stock) system file, once. */
+    if (FileExists(dstSys) && !FileExists(backup)) {
+        if (!CopyFileW(dstSys, backup, FALSE)) return FALSE;
+    }
+
+    cacheReady = UpdateDllCache(srcNew, sysName);
+    if (cacheReady) {
+        /* Cache holds the augmented copy now: a live rename-aside is safe. */
+        if (!CopyOne(srcNew, dstSys)) return FALSE;
+    } else {
+        /* Cache only augmented at boot: defer the live swap to boot as well, so
+           WFP never restores the live file from the still-stock cache. */
+        if (!SchedulePendingReplaceAside(dstSys, srcNew)) return FALSE;
+    }
+    g_rebootNeeded = TRUE;          /* the augmented KnownDLL maps at next boot */
+    return TRUE;
+}
+
+/* Schedule a file for deletion on the next reboot (used for in-use files). */
+static void ScheduleDelete(const WCHAR *path)
+{
+    if (MoveFileExW(path, 0, MOVEFILE_DELAY_UNTIL_REBOOT)) g_rebootNeeded = TRUE;
+}
+
+/*===========================================================================
+  Section 6 -- registry helpers (HKLM\SOFTWARE\ExWrapper install record +
+  Add/Remove Programs). The install record lets the uninstaller reverse the
+  work without the original media.
+===========================================================================*/
+static const WCHAR kExWrapperKey[] = L"SOFTWARE\\ExWrapper";
+static const WCHAR kArpKey[] =
+    L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ExWrapper";
+static const WCHAR kRunOnceKey[] =
+    L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
+
+/* Create-or-open a subkey of HKLM for writing. Returns TRUE and the handle. */
+static BOOL OpenHklmWrite(const WCHAR *sub, HKEY *out)
+{
+    DWORD disp;
+    return RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, 0, REG_OPTION_NON_VOLATILE,
+                           KEY_WRITE, 0, out, &disp) == ERROR_SUCCESS;
+}
+static void RegSetSz(HKEY key, const WCHAR *name, const WCHAR *value)
+{
+    RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)value, (WLen(value) + 1) * sizeof(WCHAR));
+}
+static void RegSetDword(HKEY key, const WCHAR *name, DWORD value)
+{
+    RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+}
+
+/* Turn off Windows File Protection so the augmented system DLLs survive the boot
+   that swaps them in. Without this, WFP notices the protected files in system32
+   changed and restores the stock copies from %windir%\system32\dllcache moments
+   after smss applies our renames -- which is exactly why an otherwise-correct
+   swap reverts to stock after the first reboot.
+
+   0xFFFFFF9D is the documented Windows 2000 / XP SFCDisable value that disables
+   WFP without a kernel debugger attached; SFCScan=0 also stops the scan WFP runs
+   at each boot. winlogon reads both when it initialises WFP, which happens AFTER
+   smss has already applied the pending renames, so the augmented DLLs are in
+   place before WFP could act -- and now it doesn't act at all. UpdateDllCache()
+   provides a second line of defence by making the cache itself hold the
+   augmented files. */
+static void DisableWfp(void)
+{
+    HKEY k;
+    /* The documented SFCDisable/SFCScan values: SFCDisable=0xFFFFFF9D fully
+       disables WFP on Windows XP, and SFCScan=0 stops the boot-time rescan on
+       both. On Windows 2000 SP4 the 0xFFFFFF9D trick does NOT take effect (it is
+       an XP-era value), so these are only a harmless belt-and-suspenders here; the
+       real Windows 2000 mechanism is per-file: WfpAllow() (SfcFileException) tells
+       the running WFP watcher to accept each augmented DLL as it is replaced live,
+       and UpdateDllCache() keeps WFP's own cache copy augmented. Setting SFCScan=0
+       additionally guarantees WFP never rescans the protected set at a later boot. */
+    if (OpenHklmWrite(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", &k)) {
+        RegSetDword(k, L"SFCDisable", 0xFFFFFF9D);
+        RegSetDword(k, L"SFCScan", 0);
+        RegCloseKey(k);
+    }
+    /* Stop WFP's watcher for this session so the KnownDLL (kernel32/ntdll/...)
+       live replacements are not restored while we make them. SfcFileException
+       alone handles ordinary protected files, but the KnownDLLs are reverted so
+       aggressively that the watcher has to be halted outright for the swap. */
+    WfpStopWatcher();
+}
+
+/*===========================================================================
+  Section 6b -- Windows File Protection trust via a signed catalog.
+
+  On a clean Windows 2000 SP4 image WFP restores any protected system file whose
+  Authenticode hash is not found in an installed, trusted catalog -- which is why
+  a live or boot-time swap of ntdll/kernel32/... reverts to stock moments later.
+  Rather than fight WFP file by file, ExWrapper does exactly what a Microsoft
+  service pack or rollup does: it ships a catalog listing the augmented DLLs'
+  Authenticode hashes, signed by a certificate it anchors in the machine's
+  trusted root, installs both, and then lets the ordinary replacement land every
+  augmented DLL -- INCLUDING ntdll -- with WFP accepting the result as genuine.
+
+  The certificate and the catalog are both embedded in this binary (see
+  exwrap_trust.h), so installation needs nothing from the setup media and makes
+  no assumption about the system drive or the Windows directory name.
+===========================================================================*/
+
+/* CERT_CERT_PROP_ID is the serialized-store property that carries a DER
+   certificate, used only by the registry-blob fallback below. */
+#define CERT_CERT_PROP_ID 0x20u
+
+/* The single catalog store Windows 2000 uses for all system and driver catalogs:
+   %SystemRoot%\system32\CatRoot\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}. WFP
+   validates a protected file by looking its Authenticode hash up in the catalogs
+   this store indexes, so the catalog must be registered here through
+   CryptCATAdminAddCatalog (which both copies it in AND updates the catalog
+   database) for WFP to find it. */
+static const GUID kCatRootSubsystem =
+    { 0xF750E6C3, 0x38EE, 0x11D1, { 0x85, 0xE5, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE } };
+static const WCHAR kCatRootGuidDir[] = L"{F750E6C3-38EE-11D1-85E5-00C04FC295EE}";
+
+/* Record one diagnostic line about the WFP trust step, so its outcome can be
+   inspected after the fact (the GUI log is transient). Lines accumulate in memory
+   and the whole buffer is rewritten to %ProgramFiles%\ExWrapper\wfptrust.log each
+   call (the path is derived at runtime, never hardcoded). Best-effort. */
+static char  g_trustLogBuf[4096];
+static DWORD g_trustLogLen;
+static void TrustLog(const char *msg)
+{
+    static WCHAR path[520];
+    HANDLE h; DWORD wrote;
+    while (*msg && g_trustLogLen < sizeof(g_trustLogBuf) - 2)
+        g_trustLogBuf[g_trustLogLen++] = *msg++;
+    g_trustLogBuf[g_trustLogLen++] = '\r';
+    g_trustLogBuf[g_trustLogLen++] = '\n';
+    PathJoin(path, g_installDir, L"wfptrust.log");
+    h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h == INVALID_HANDLE_VALUE) return;
+    WriteFile(h, g_trustLogBuf, g_trustLogLen, &wrote, 0);
+    CloseHandle(h);
+}
+
+/* Add the embedded ExWrapper certificate to the machine's trusted ROOT store via
+   the proper crypt32 API, so the catalog's signature chains to a trusted root.
+   Falls back to a hand-written registry blob only if crypt32 cannot be used.
+   Returns TRUE on success. */
+static BOOL InstallTrustRoot(void)
+{
+    HANDLE crypt32;
+    PFN_CertOpenStore                    pOpen;
+    PFN_CertAddEncodedCertificateToStore pAddCert;
+    PFN_CertCloseStore                   pClose;
+    HCERTSTORE store;
+    BOOL ok = FALSE;
+
+    crypt32 = LoadLibraryW(L"crypt32.dll");
+    if (crypt32) {
+        pOpen    = (PFN_CertOpenStore)                    GetProcAddress(crypt32, "CertOpenStore");
+        pAddCert = (PFN_CertAddEncodedCertificateToStore) GetProcAddress(crypt32, "CertAddEncodedCertificateToStore");
+        pClose   = (PFN_CertCloseStore)                   GetProcAddress(crypt32, "CertCloseStore");
+        if (pOpen && pAddCert && pClose) {
+            /* The machine's trusted ROOT store (persists to the registry). */
+            store = pOpen(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                          CERT_SYSTEM_STORE_LOCAL_MACHINE, L"ROOT");
+            if (store) {
+                ok = pAddCert(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                              kExwrapCertDer, kExwrapCertDer_len,
+                              CERT_STORE_ADD_REPLACE_EXISTING, 0);
+                pClose(store, 0);
+            }
+        }
+        FreeLibrary(crypt32);
+    }
+    TrustLog(ok ? "trust-root: added via crypt32 CertAddEncodedCertificateToStore"
+               : "trust-root: crypt32 path failed -- using registry-blob fallback");
+    if (ok) return TRUE;
+
+    /* Fallback: write the serialized certificate element to the ROOT store's
+       registry location by hand (one CERT_CERT_PROP_ID property). */
+    {
+        static WCHAR sub[256];
+        static BYTE  blob[16 + sizeof(kExwrapCertDer)];
+        ULONG p = 0;
+        DWORD cb = 0, disp, i;
+        HKEY  key;
+        WAppendAscii(sub, &p,
+            "SOFTWARE\\Microsoft\\SystemCertificates\\ROOT\\Certificates\\");
+        WAppend(sub, &p, kExwrapCertThumb);
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, 0, REG_OPTION_NON_VOLATILE,
+                            KEY_WRITE, 0, &key, &disp) != ERROR_SUCCESS)
+            return FALSE;
+        *(DWORD *)(blob + cb) = CERT_CERT_PROP_ID;   cb += 4;
+        *(DWORD *)(blob + cb) = 1;                    cb += 4;
+        *(DWORD *)(blob + cb) = kExwrapCertDer_len;   cb += 4;
+        for (i = 0; i < kExwrapCertDer_len; i++) blob[cb + i] = kExwrapCertDer[i];
+        cb += kExwrapCertDer_len;
+        RegSetValueExW(key, L"Blob", 0, REG_BINARY, blob, cb);
+        RegCloseKey(key);
+        return TRUE;
+    }
+}
+
+/* Write a whole buffer to a file, replacing any existing one. Returns TRUE iff
+   every byte was written. */
+static BOOL WriteWholeFile(const WCHAR *path, const unsigned char *data, DWORD len)
+{
+    HANDLE h; DWORD wrote = 0; BOOL ok;
+    SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    h = CreateFileW(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    ok = WriteFile(h, data, len, &wrote, 0) && wrote == len;
+    CloseHandle(h);
+    return ok;
+}
+
+/* Install the embedded catalog into the Windows 2000 catalog store so WFP trusts
+   the augmented DLLs' hashes.
+
+   The catalog is first written to a STAGING path (under the install directory),
+   then registered with CryptCATAdminAddCatalog, which copies it INTO the CatRoot
+   store under the chosen base name AND updates the catalog database index WFP
+   consults. (Passing a path that is already inside CatRoot makes AddCatalog copy
+   a file onto itself and fail, leaving the database un-indexed -- so the source
+   must be outside the store.) Only if the admin API is unavailable do we fall
+   back to writing the catalog straight into the store folder. Returns TRUE iff
+   the catalog is registered (or, failing that, at least present in the store). */
+static BOOL InstallCatalog(void)
+{
+    static WCHAR stagePath[520], catRoot[520], guidDir[520], catPath[520];
+    HANDLE wintrust, hCatAdmin = 0, hCatInfo = 0;
+    PFN_CryptCATAdminAcquireContext        pAcquire;
+    PFN_CryptCATAdminAddCatalog            pAdd;
+    PFN_CryptCATAdminReleaseCatalogContext pRelCat;
+    PFN_CryptCATAdminReleaseContext        pRelCtx;
+    BOOL registered = FALSE;
+
+    /* Stage the catalog OUTSIDE the CatRoot store (under the install directory). */
+    PathJoin(stagePath, g_installDir, L"exwrap.cat");
+    if (!WriteWholeFile(stagePath, kExwrapCatalog, kExwrapCatalog_len)) {
+        TrustLog("catalog: failed to stage exwrap.cat in the install directory");
+        return FALSE;
+    }
+
+    wintrust = LoadLibraryW(L"wintrust.dll");
+    if (wintrust) {
+        pAcquire = (PFN_CryptCATAdminAcquireContext)        GetProcAddress(wintrust, "CryptCATAdminAcquireContext");
+        pAdd     = (PFN_CryptCATAdminAddCatalog)            GetProcAddress(wintrust, "CryptCATAdminAddCatalog");
+        pRelCat  = (PFN_CryptCATAdminReleaseCatalogContext) GetProcAddress(wintrust, "CryptCATAdminReleaseCatalogContext");
+        pRelCtx  = (PFN_CryptCATAdminReleaseContext)        GetProcAddress(wintrust, "CryptCATAdminReleaseContext");
+        if (!pAcquire || !pAdd) {
+            TrustLog("catalog: wintrust.dll lacks CryptCATAdmin* exports");
+        } else if (!pAcquire(&hCatAdmin, &kCatRootSubsystem, 0)) {
+            TrustLog("catalog: CryptCATAdminAcquireContext failed");
+        } else {
+            hCatInfo = pAdd(hCatAdmin, stagePath, L"exwrap.cat", 0);
+            registered = (hCatInfo != 0);
+            TrustLog(registered ? "catalog: CryptCATAdminAddCatalog OK (copied in + indexed)"
+                                : "catalog: CryptCATAdminAddCatalog returned NULL");
+            if (hCatInfo && pRelCat) pRelCat(hCatAdmin, hCatInfo, 0);
+            if (pRelCtx) pRelCtx(hCatAdmin, 0);
+        }
+        FreeLibrary(wintrust);
+    } else {
+        TrustLog("catalog: wintrust.dll could not be loaded");
+    }
+
+    /* Fallback: if the admin API did not register it, drop the catalog straight
+       into the store folder so at least a directory enumeration can find it. */
+    if (!registered) {
+        PathJoin(catRoot, g_sysDir, L"CatRoot");
+        CreateDirectoryW(catRoot, 0);
+        PathJoin(guidDir, catRoot, kCatRootGuidDir);
+        CreateDirectoryW(guidDir, 0);
+        PathJoin(catPath, guidDir, L"exwrap.cat");
+        if (WriteWholeFile(catPath, kExwrapCatalog, kExwrapCatalog_len))
+            TrustLog("catalog: fell back to a direct copy into CatRoot");
+        else {
+            TrustLog("catalog: direct CatRoot copy also failed");
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Install the trust certificate and catalog together. This is the step that
+   lets Windows File Protection accept the augmented system DLLs; it must run
+   before they are replaced. Logs a single pass/fail line. */
+static void InstallWfpTrust(void)
+{
+    BOOL ok = InstallTrustRoot();
+    ok = InstallCatalog() && ok;
+    LogResult(EX_STR_V_WFPTRUST, ok);
+    if (!ok) g_problems++;
+}
+
+/* Reverse InstallWfpTrust: remove the catalog file and the trusted-root cert.
+   Called from the uninstaller. Best-effort -- failures are not fatal. */
+static void RemoveWfpTrust(void)
+{
+    static WCHAR sub[256], catPath[520];
+    ULONG p = 0;
+
+    /* Delete %SystemRoot%\system32\CatRoot\{F750E6C3-...}\exwrap.cat. */
+    PathJoin(catPath, g_sysDir, L"CatRoot");
+    PathJoin(catPath, catPath, kCatRootGuidDir);
+    PathJoin(catPath, catPath, L"exwrap.cat");
+    SetFileAttributesW(catPath, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileW(catPath);
+
+    /* Delete the trusted-root certificate key (its only value is "Blob", so the
+       key has no subkeys and RegDeleteKeyW removes it directly). */
+    WAppendAscii(sub, &p,
+        "SOFTWARE\\Microsoft\\SystemCertificates\\ROOT\\Certificates\\");
+    WAppend(sub, &p, kExwrapCertThumb);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, sub);
+}
+
+/* Read a REG_SZ from HKLM\SOFTWARE\ExWrapper into out (empty string if absent). */
+static BOOL RegGetExWrapperSz(const WCHAR *name, WCHAR *out, DWORD cchOut)
+{
+    HKEY key; DWORD type = 0, cb = cchOut * sizeof(WCHAR); LONG rc;
+    out[0] = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kExWrapperKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return FALSE;
+    rc = RegQueryValueExW(key, name, 0, &type, (BYTE *)out, &cb);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS) { out[0] = 0; return FALSE; }
+    out[cchOut - 1] = 0;
+    return TRUE;
+}
+static DWORD RegGetExWrapperDword(const WCHAR *name)
+{
+    HKEY key; DWORD type = 0, v = 0, cb = sizeof(v);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kExWrapperKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return 0;
+    RegQueryValueExW(key, name, 0, &type, (BYTE *)&v, &cb);
+    RegCloseKey(key);
+    return v;
+}
+
+/* Record one installed item under a numbered value, e.g. "Module0", "Replaced3". */
+static void RegRecordItem(HKEY key, const char *prefix, int index, const WCHAR *name)
+{
+    WCHAR vname[32]; ULONG p = 0;
+    WAppendAscii(vname, &p, prefix);
+    WAppendUInt(vname, &p, (unsigned)index);
+    RegSetSz(key, vname, name);
+}
+
+/*===========================================================================
+  Section 7 -- run a child process and wait for it.
+===========================================================================*/
+/* Run appPath with the given (writable) command line; wait up to timeoutMs.
+   Returns the process exit code, or 0xFFFFFFFF if it could not be launched. */
+static DWORD RunWait(const WCHAR *appPath, WCHAR *cmdLine, DWORD timeoutMs)
+{
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    DWORD code = 0xFFFFFFFFu, i;
+    BYTE *z = (BYTE *)&si;
+    for (i = 0; i < sizeof(si); i++) z[i] = 0;
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+
+    if (!CreateProcessW(appPath, cmdLine, 0, 0, FALSE, CREATE_NO_WINDOW, 0, 0, &si, &pi))
+        return 0xFFFFFFFFu;
+
+    /* Wait, but keep pumping our own UI so the window stays alive. */
+    for (;;) {
+        DWORD w = WaitForSingleObject(pi.hProcess, 100);
+        Pump();
+        if (w != 0x00000102u /*WAIT_TIMEOUT*/) break;
+        if (timeoutMs != INFINITE) {
+            if (timeoutMs <= 100) break;
+            timeoutMs -= 100;
+        }
+    }
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code;
+}
+
+/* Run one of the installed tools (in g_installDir) by file name + argument tail. */
+static DWORD RunTool(const WCHAR *toolName, const WCHAR *argTail, DWORD timeoutMs)
+{
+    static WCHAR app[520], cmd[1024];
+    ULONG p = 0;
+    PathJoin(app, g_installDir, toolName);
+    /* Command line: "fullpath" <args> (quoted program path). */
+    cmd[p++] = L'"'; WAppend(cmd, &p, app); cmd[p++] = L'"';
+    if (argTail && argTail[0]) { cmd[p++] = L' '; WAppend(cmd, &p, argTail); }
+    return RunWait(app, cmd, timeoutMs);
+}
+
+/*===========================================================================
+  Section 8 -- read a file's version (to verify msi.dll really became 4.5, and
+  to detect Update Rollup 1 by the running ntdll.dll's revision).
+===========================================================================*/
+/* Read a file's full four-part version (major.minor.build.revision). */
+static BOOL GetFileVersion4(const WCHAR *path, unsigned *major, unsigned *minor,
+                            unsigned *build, unsigned *revision)
+{
+    static BYTE buf[16384];
+    DWORD handle = 0, size;
+    void *fixed = 0; UINT flen = 0;
+    VS_FIXEDFILEINFO *vi;
+
+    *major = *minor = *build = *revision = 0;
+    size = GetFileVersionInfoSizeW(path, &handle);
+    if (size == 0 || size > sizeof(buf)) return FALSE;
+    if (!GetFileVersionInfoW(path, 0, size, buf)) return FALSE;
+    if (!VerQueryValueW(buf, L"\\", &fixed, &flen) || fixed == 0) return FALSE;
+    vi = (VS_FIXEDFILEINFO *)fixed;
+    *major    = (vi->dwFileVersionMS >> 16) & 0xFFFF;
+    *minor    =  vi->dwFileVersionMS        & 0xFFFF;
+    *build    = (vi->dwFileVersionLS >> 16) & 0xFFFF;
+    *revision =  vi->dwFileVersionLS        & 0xFFFF;
+    return TRUE;
+}
+
+/* Three-part convenience wrapper (major.minor.build), used by the MSI 4.5 check. */
+static BOOL GetFileVersion(const WCHAR *path, unsigned *major, unsigned *minor, unsigned *build)
+{
+    unsigned revision;
+    return GetFileVersion4(path, major, minor, build, &revision);
+}
+
+/*===========================================================================
+  Section 8a -- prerequisite: Windows 2000 SP4 Update Rollup 1 (KB891861).
+
+  ExWrapper's augmented system DLLs are built ON Update Rollup 1: ntdll, kernel32,
+  advapi32, rpcrt4, shell32, dnsapi and msv1_0 each carry the Rollup 1 code
+  (ntdll/kernel32 5.0.2195.7006, advapi32 7038, rpcrt4 7020, shell32 5.0.3900.7032,
+  dnsapi 7003, msv1_0 6926) plus the XP-era forwarders. Installing them onto a bare
+  SP4 system would REGRESS exactly the DLLs Rollup 1 updates and leave Rollup 1's
+  other ~190 files absent, so Rollup 1 is a hard prerequisite, enforced before any
+  file is touched (see the gate in wWinMain).
+
+  Detection (either signal suffices; both are numeric / key-presence, so they work
+  on every localized Windows 2000):
+    (1) the running ntdll.dll is at Rollup 1 or later (revision >= 7006) -- this
+        also stays true once our Rollup 1-based augmented ntdll is in place, so a
+        re-install over an already-shimmed system is correctly allowed; or
+    (2) the KB891861 hotfix key is registered.
+===========================================================================*/
+#define EXWRAP_ROLLUP1_NTDLL_REVISION 7006u   /* ntdll.dll revision shipped by KB891861 */
+
+static BOOL Rollup1IsInstalled(void)
+{
+    static WCHAR ntdllPath[520];
+    unsigned maj = 0, min_ = 0, bld = 0, rev = 0;
+    HKEY key = 0;
+
+    /* (1) The running ntdll.dll is at Rollup 1 (5.0.2195.7006) or later. */
+    PathJoin(ntdllPath, g_sysDir, L"ntdll.dll");
+    if (GetFileVersion4(ntdllPath, &maj, &min_, &bld, &rev))
+        if (maj == 5 && min_ == 0 && bld == 2195 && rev >= EXWRAP_ROLLUP1_NTDLL_REVISION)
+            return TRUE;
+
+    /* (2) The KB891861 hotfix key is registered. */
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                      L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Hotfix\\KB891861",
+                      0, KEY_READ, &key) == ERROR_SUCCESS) {
+        RegCloseKey(key);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/*===========================================================================
+  Section 9 -- Start Menu shortcuts via the shell (IShellLink / IPersistFile).
+===========================================================================*/
+/* {00021401-0000-0000-C000-000000000046} CLSID_ShellLink  */
+static const GUID CLSID_ShellLink  =
+    { 0x00021401, 0x0000, 0x0000, { 0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46 } };
+/* {000214F9-0000-0000-C000-000000000046} IID_IShellLinkW   */
+static const GUID IID_IShellLinkW  =
+    { 0x000214F9, 0x0000, 0x0000, { 0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46 } };
+/* {0000010B-0000-0000-C000-000000000046} IID_IPersistFile  */
+static const GUID IID_IPersistFile =
+    { 0x0000010B, 0x0000, 0x0000, { 0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46 } };
+
+/* Create (or overwrite) a .lnk pointing at target, with args/description/icon.
+   Returns TRUE on success. COM must already be initialized. */
+static BOOL CreateShortcut(const WCHAR *lnkPath, const WCHAR *target,
+                           const WCHAR *args, const WCHAR *desc,
+                           const WCHAR *workDir, const WCHAR *iconPath)
+{
+    IShellLinkW  *link = 0;
+    IPersistFile *file = 0;
+    HRESULT hr;
+    BOOL ok = FALSE;
+
+    hr = CoCreateInstance(&CLSID_ShellLink, 0, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link);
+    if (hr < 0 || link == 0) return FALSE;
+
+    link->lpVtbl->SetPath(link, target);
+    if (args && args[0])       link->lpVtbl->SetArguments(link, args);
+    if (desc && desc[0])       link->lpVtbl->SetDescription(link, desc);
+    if (workDir && workDir[0]) link->lpVtbl->SetWorkingDirectory(link, workDir);
+    if (iconPath && iconPath[0]) link->lpVtbl->SetIconLocation(link, iconPath, 0);
+
+    hr = link->lpVtbl->QueryInterface(link, &IID_IPersistFile, (void **)&file);
+    if (hr >= 0 && file != 0) {
+        hr = file->lpVtbl->Save(file, lnkPath, TRUE);
+        ok = (hr >= 0);
+        file->lpVtbl->Release(file);
+    }
+    link->lpVtbl->Release(link);
+    return ok;
+}
+
+/* Full path of the ExWrapper Start Menu program group (All Users). Returns
+   FALSE if the common-programs folder cannot be found. */
+static BOOL StartMenuGroup(WCHAR *outDir)
+{
+    static WCHAR programs[520];
+    if (!SHGetSpecialFolderPathW(0, programs, CSIDL_COMMON_PROGRAMS, TRUE) || programs[0] == 0) {
+        /* Fall back to the current user's Programs folder. */
+        if (!SHGetSpecialFolderPathW(0, programs, CSIDL_PROGRAMS, TRUE) || programs[0] == 0)
+            return FALSE;
+    }
+    PathJoin(outDir, programs, L"ExWrapper");
+    CreateDirectoryW(outDir, 0);
+    return TRUE;
+}
+
+/*===========================================================================
+  Section 10 -- enumerate a media sub-folder and act on each file.
+  These drive the data-driven steps: whatever files are present in modules\ /
+  sysrepl\ / tools\ get processed, so the payload can change without code edits.
+===========================================================================*/
+/* Callback kinds for the enumerator. */
+typedef enum { ACT_COPY_MODULE, ACT_REPLACE_SYS, ACT_COPY_TOOL } ENUM_ACTION;
+
+/* Enumerate mediaDir\subFolder\<pattern>, performing 'action' on each file, and
+   recording installed items in the registry under 'key'. Returns files handled. */
+static int EnumerateAndAct(const WCHAR *subFolder, const WCHAR *pattern,
+                           ENUM_ACTION action, HKEY recordKey, const char *recordPrefix)
+{
+    static WCHAR folder[520], search[520], src[520], dst[520];
+    static WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int count = 0;
+
+    PathJoin(folder, g_mediaDir, subFolder);
+    if (!DirExists(folder)) return 0;            /* nothing of this kind shipped */
+
+    PathJoin(search, folder, pattern);
+    h = FindFirstFileW(search, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        PathJoin(src, folder, fd.cFileName);
+
+        /* Compose "   <filename> ... " progress detail and act. */
+        {
+            ULONG p = 0; BOOL ok = FALSE;
+            WAppendAscii(g_line, &p, "   ");
+            WAppend(g_line, &p, fd.cFileName);
+
+            if (action == ACT_REPLACE_SYS) {
+                ok = ReplaceSystemDll(src, fd.cFileName);
+            } else if (action == ACT_COPY_MODULE) {
+                PathJoin(dst, g_sysDir, fd.cFileName);
+                ok = CopyOne(src, dst);
+            } else { /* ACT_COPY_TOOL */
+                PathJoin(dst, g_installDir, fd.cFileName);
+                ok = CopyOne(src, dst);
+            }
+            WAppendAscii(g_line, &p, " ... ");
+            WAppend(g_line, &p, ExLangGet(ok ? EX_STR_DONE : EX_STR_FAILED));
+            LogAppend(g_line);
+            if (!ok) g_problems++;
+
+            if (ok && recordKey) RegRecordItem(recordKey, recordPrefix, count, fd.cFileName);
+            count++;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return count;
+}
+
+/*===========================================================================
+  Section 10b -- Windows Installer 4.5 message resource for the OS language.
+
+  Windows Installer 4.5's dialog/message strings live in per-language resource
+  DLLs (msimsg.dll.<locale>.mui). Windows 2000 has no MUI redirection, so the
+  installer deploys the one matching the running Windows' UI language directly as
+  system32\MSIMSG.DLL.MUI, which msi.dll loads for its text -- reusing Microsoft's
+  own localized resources, so MSI speaks the user's language on every W2K edition.
+===========================================================================*/
+static const WCHAR *MsiMuiFor(int lang)
+{
+    switch (lang) {
+        case EX_LANG_FR:    return L"msimsg.dll.fr-fr.mui";
+        case EX_LANG_DE:    return L"msimsg.dll.de-de.mui";
+        case EX_LANG_ES:    return L"msimsg.dll.es-es.mui";
+        case EX_LANG_IT:    return L"msimsg.dll.it-it.mui";
+        case EX_LANG_PT:    return L"msimsg.dll.pt-br.mui";
+        case EX_LANG_NL:    return L"msimsg.dll.nl-nl.mui";
+        case EX_LANG_RU:    return L"msimsg.dll.ru-ru.mui";
+        case EX_LANG_PL:    return L"msimsg.dll.pl-pl.mui";
+        case EX_LANG_TR:    return L"msimsg.dll.tr-tr.mui";
+        case EX_LANG_JA:    return L"msimsg.dll.ja-jp.mui";
+        case EX_LANG_KO:    return L"msimsg.dll.ko-kr.mui";
+        case EX_LANG_ZH_CN: return L"msimsg.dll.zh-cn.mui";
+        case EX_LANG_ZH_TW: return L"msimsg.dll.zh-tw.mui";
+        case EX_LANG_AR:    return L"msimsg.dll.ar-sa.mui";
+        default:            return L"msimsg.dll.en-us.mui";   /* EN + fallback    */
+    }
+}
+
+/*===========================================================================
+  Section 11 -- the install sequence.
+===========================================================================*/
+/* The eight visible steps, matched to the progress bar and the step strings. */
+#define INSTALL_STEP_COUNT 8
+
+/* Deploy the modules + system DLLs + tools, register everything, run MSI 4.5,
+   create shortcuts and verify. Problems are counted in g_problems, never faked. */
+static void DoInstall(void)
+{
+    HKEY rec = 0;
+    int moduleCount, replacedCount, toolCount;
+    unsigned vmaj = 0, vmin = 0, vbld = 0;
+
+    ProgressInit(INSTALL_STEP_COUNT);
+
+    /* Prepare the install + backup directories and the registry record key. */
+    CreateDirectoryW(g_installDir, 0);
+    CreateDirectoryW(g_backupDir, 0);
+    OpenHklmWrite(kExWrapperKey, &rec);
+    if (rec) RegSetSz(rec, L"InstallDir", g_installDir);
+
+    /* ---- Step 1: ExWrapper API modules -> system32 ---- */
+    LogStr(EX_STR_STEP_FILES);
+    moduleCount = EnumerateAndAct(L"modules", L"*.dll", ACT_COPY_MODULE, rec, "Module");
+    if (rec) RegSetDword(rec, L"ModuleCount", (DWORD)moduleCount);
+    ProgressStep();
+
+    /* ---- Step 2: augmented system DLLs -> system32 (on reboot) ---- */
+    LogStr(EX_STR_STEP_SYSDLL);
+    /* Make Windows File Protection TRUST the augmented DLLs before replacing any
+       of them: install the embedded certificate into the trusted root store and
+       the embedded catalog of the augmented DLLs' Authenticode hashes into the
+       catalog store. With the catalog in place WFP accepts every augmented DLL --
+       ntdll included -- instead of restoring the stock copy, which is the only
+       mechanism that works for ntdll on Windows 2000 SP4. */
+    InstallWfpTrust();
+    /* Belt-and-suspenders: also set the SFCDisable/SFCScan switches and stop the
+       watcher for this session (see DisableWfp). The catalog is the real fix; this
+       just keeps the swap robust if the watcher races the replacement. */
+    DisableWfp();
+    replacedCount = EnumerateAndAct(L"sysrepl", L"*.dll", ACT_REPLACE_SYS, rec, "Replaced");
+    if (rec) RegSetDword(rec, L"ReplacedCount", (DWORD)replacedCount);
+    ProgressStep();
+
+    /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
+    LogStr(EX_STR_STEP_TOOLS);
+    toolCount = EnumerateAndAct(L"tools", L"*.exe", ACT_COPY_TOOL, 0, 0);
+    (void)toolCount;
+    {   /* Copy this installer in so the uninstaller survives the media removal. */
+        static WCHAR dstSelf[520];
+        PathJoin(dstSelf, g_installDir, L"ExWrapperSetup.exe");
+        CopyOne(g_selfPath, dstSelf);
+    }
+    ProgressStep();
+
+    /* ---- Step 4: register the compatibility resident (ExCompat/AppInit) ---- */
+    LogStr(EX_STR_STEP_REGISTER);
+    {
+        DWORD rc = RunTool(L"ExCompatCfg.exe", L"/enable", 30000);
+        LogResult(EX_STR_V_SPOOF, rc == 0);
+
+        /* Relax the service controller's OWN subsystem-version loader gate so it
+           can launch XP-era (subsystem 5.1) services. The Service Control Manager
+           (services.exe) starts every service with CreateProcessAsUserW, and that
+           path runs kernel32!BasepIsImageVersionOk in services.exe's address space;
+           with the gate un-relaxed there, a 5.1 service image is refused with
+           ERROR_BAD_EXE_FORMAT and the SCM reports it as "failed to start"
+           (Windows Installer error 1920). services.exe already carries ExCompat
+           through AppInit_DLLs (it loads user32), so merely opting it into
+           LoaderRelax makes ExCompat relax that gate in-memory at every boot --
+           no binary is patched. This is what lets Office 2010's licensing service,
+           osppsvc.exe (NT AUTHORITY\NetworkService, subsystem 5.1), start at all.
+           Confirmed by a live RAM dump of a 1920 failure: services.exe's gate was
+           the stock prologue while a spoofed setup.exe had the relaxed patch. */
+        RunTool(L"ExCompatCfg.exe", L"/relax services.exe", 20000);
+
+        /* Pre-arm osppsvc.exe itself: once the SCM can launch it, osppsvc loads
+           USER32 and so receives ExCompat via AppInit_DLLs. Present it as Windows
+           XP SP3 (it reads the OS version through GetVersionEx, which the PEB spoof
+           answers) and relax its own gate for any XP-era child it may start. These
+           registry opt-ins are harmless before Office is installed and take effect
+           the first time osppsvc.exe runs, so the licensing service works per-boot
+           with no install-time helper. */
+        RunTool(L"ExCompatCfg.exe", L"/set osppsvc.exe xpsp3", 20000);
+        RunTool(L"ExCompatCfg.exe", L"/relax osppsvc.exe", 20000);
+    }
+    ProgressStep();
+
+    /* ---- Step 5: Local Service / Network Service account host service ---- */
+    LogStr(EX_STR_STEP_SVCACCT);
+    {
+        DWORD rc = RunTool(L"ExSvcHost.exe", L"/install", 30000);
+        LogResult(EX_STR_V_SVCACCT, rc == 0);
+    }
+    ProgressStep();
+
+    /* ---- Step 6: Windows Installer 4.5 -- deploy the 4.5 binaries into system32
+       (the proven direct-binary path: the 1603 that broke /i installs was fixed in
+       ExRpcrt4's I_RpcBindingInqLocalClientPID, shipped above). They replace the
+       in-box Windows Installer and become active with the same restart that
+       activates the augmented system DLLs they depend on. ---- */
+    LogStr(EX_STR_STEP_MSI45);
+    {
+        static WCHAR msiFolder[520], src[520], dstMui[520], msiPath[520];
+        /* The core 4.5 binaries, deployed by their real system32 names. */
+        static const WCHAR *const kMsiBins[] =
+            { L"msi.dll", L"msiexec.exe", L"msihnd.dll", L"msimsg.dll", L"msisip.dll" };
+        int  bi;
+        BOOL anyMsi = FALSE;
+
+        /* Teach the resident to present msiexec as Windows XP SP3 and relax the
+           loader gate for it, so the 4.5 engine is accepted after the restart. */
+        RunTool(L"ExCompatCfg.exe", L"/set msiexec.exe xpsp3", 20000);
+        RunTool(L"ExCompatCfg.exe", L"/relax msiexec.exe", 20000);
+
+        PathJoin(msiFolder, g_mediaDir, L"msi45");
+        for (bi = 0; bi < 5; bi++) {
+            PathJoin(src, msiFolder, kMsiBins[bi]);
+            if (FileExists(src)) {
+                /* Back up the in-box file, then copy the 4.5 binary straight into
+                   system32. These are NOT KnownDLLs and are not in use on a clean
+                   install (the Windows Installer service is stopped), so a direct
+                   copy lands 4.5 on disk at once; CopyOne falls back to a
+                   reboot-time swap only if a file is genuinely locked. (They still
+                   need the restart that activates the augmented system DLLs they
+                   import before the 4.5 engine can run.) */
+                static WCHAR dstSys[520], backup[520];
+                BOOL ok;
+                PathJoin(dstSys, g_sysDir, kMsiBins[bi]);
+                PathJoin(backup, g_backupDir, kMsiBins[bi]);
+                if (FileExists(dstSys) && !FileExists(backup))
+                    CopyFileW(dstSys, backup, FALSE);     /* preserve the original */
+                /* msi.dll and friends are WFP-protected too, so refresh the WFP
+                   cache copy as well -- otherwise WFP restores the in-box 2.0
+                   binary over our 4.5 one after the restart. If the cache copy is
+                   locked by WFP, defer the live swap to boot (as for ntdll). */
+                if (UpdateDllCache(src, kMsiBins[bi]))
+                    ok = CopyOne(src, dstSys);
+                else
+                    ok = SchedulePendingReplaceAside(dstSys, src);
+                {
+                    ULONG p = 0;
+                    WAppendAscii(g_line, &p, "   ");
+                    WAppend(g_line, &p, kMsiBins[bi]);
+                    WAppendAscii(g_line, &p, " ... ");
+                    WAppend(g_line, &p, ExLangGet(ok ? EX_STR_DONE : EX_STR_FAILED));
+                    LogAppend(g_line);
+                }
+                if (ok) anyMsi = TRUE; else g_problems++;
+            }
+        }
+
+        if (anyMsi) {
+            /* Deploy the message resource for the running Windows' language as
+               system32\MSIMSG.DLL.MUI (English if the matched one is absent). */
+            PathJoin(src, msiFolder, MsiMuiFor(g_exLang));
+            if (!FileExists(src)) PathJoin(src, msiFolder, L"msimsg.dll.en-us.mui");
+            if (FileExists(src)) {
+                PathJoin(dstMui, g_sysDir, L"MSIMSG.DLL.MUI");
+                CopyOne(src, dstMui);
+            }
+            /* Register the 4.5 MSIServer after the restart that makes the engine
+               (and the system DLLs it needs) active; the resident spoofs msiexec. */
+            {
+                HKEY ro;
+                if (OpenHklmWrite(kRunOnceKey, &ro)) {
+                    static WCHAR val[600]; ULONG p = 0;
+                    WAppend(val, &p, g_sysDir);
+                    WAppendAscii(val, &p, "\\msiexec.exe /regserver");
+                    RegSetSz(ro, L"ExWrapperMsiRegister", val);
+                    RegCloseKey(ro);
+                }
+            }
+        } else {
+            /* The 4.5 binaries were not on the media: say so plainly. */
+            LogResult(EX_STR_V_MSI45, FALSE);
+        }
+
+        /* Read msi.dll's version for the verify summary. It shows the current
+           (pre-restart) version; it becomes 4.5 once the scheduled swap applies. */
+        PathJoin(msiPath, g_sysDir, L"msi.dll");
+        GetFileVersion(msiPath, &vmaj, &vmin, &vbld);
+    }
+    ProgressStep();
+
+    /* ---- Step 7: Start Menu shortcuts (the spoofer + uninstall) ---- */
+    LogStr(EX_STR_STEP_SHORTCUTS);
+    {
+        static WCHAR group[520], lnk[520], target[520], selfInstalled[520];
+        BOOL ok1 = FALSE, ok2 = FALSE;
+        if (CoInitialize(0) >= 0) {
+            if (StartMenuGroup(group)) {
+                /* Shortcut 1: the spoofer GUI (the one the user navigates to). */
+                PathJoin(target, g_installDir, L"ExSpoofGui.exe");
+                PathJoin(lnk, group, L"ExSpoof.lnk");
+                ok1 = CreateShortcut(lnk, target, L"", ExLangGet(EX_STR_GUI_TITLE),
+                                     g_installDir, target);
+                /* Shortcut 2: uninstall (this program, installed copy, /uninstall). */
+                PathJoin(selfInstalled, g_installDir, L"ExWrapperSetup.exe");
+                PathJoin(lnk, group, L"Uninstall ExWrapper.lnk");
+                ok2 = CreateShortcut(lnk, selfInstalled, L"/uninstall",
+                                     ExLangGet(EX_STR_UNINST_TITLE), g_installDir, selfInstalled);
+            }
+            CoUninitialize();
+        }
+        LogResult(EX_STR_V_SHORTCUT, ok1 && ok2);
+    }
+    ProgressStep();
+
+    /* ---- Step 8: Add/Remove Programs registration + verify summary ---- */
+    LogStr(EX_STR_STEP_VERIFY);
+    {
+        HKEY arp;
+        if (OpenHklmWrite(kArpKey, &arp)) {
+            static WCHAR uninstallCmd[600], selfInstalled[520];
+            ULONG p = 0;
+            PathJoin(selfInstalled, g_installDir, L"ExWrapperSetup.exe");
+            uninstallCmd[p++] = L'"'; WAppend(uninstallCmd, &p, selfInstalled); uninstallCmd[p++] = L'"';
+            WAppendAscii(uninstallCmd, &p, " /uninstall");
+            RegSetSz(arp, L"DisplayName", L"ExWrapper for Windows 2000");
+            RegSetSz(arp, L"DisplayVersion", L"1.0");
+            RegSetSz(arp, L"Publisher", L"ExWrapper");
+            RegSetSz(arp, L"UninstallString", uninstallCmd);
+            RegSetSz(arp, L"InstallLocation", g_installDir);
+            RegSetDword(arp, L"NoModify", 1);
+            RegSetDword(arp, L"NoRepair", 1);
+            RegCloseKey(arp);
+        }
+        /* Verify report: modules present, system DLLs scheduled, resident set,
+           services installed, MSI version, shortcut present. */
+        {
+            static WCHAR probe[520];
+            PathJoin(probe, g_sysDir, L"ExCore.dll");
+            LogResult(EX_STR_V_MODULES, FileExists(probe));
+        }
+        LogResult(EX_STR_V_SYSDLL, g_rebootNeeded);
+        {
+            /* Report Windows Installer honestly: confirmed only when msi.dll is
+               actually 4.5 or newer on disk. Otherwise show the real version and
+               that it is pending the restart -- never a bare "Done". */
+            BOOL msiOk = (vmaj > 4) || (vmaj == 4 && vmin >= 5);
+            if (msiOk) {
+                LogResult(EX_STR_V_MSI45, TRUE);
+            } else {
+                ULONG p = 0;
+                WAppendAscii(g_line, &p, "   ");
+                WAppend(g_line, &p, ExLangGet(EX_STR_V_MSI45));
+                WAppendAscii(g_line, &p, " ... ");
+                WAppendUInt(g_line, &p, vmaj); g_line[p++] = L'.';
+                WAppendUInt(g_line, &p, vmin); g_line[p++] = L'.';
+                WAppendUInt(g_line, &p, vbld);
+                WAppendAscii(g_line, &p, "  (");
+                WAppend(g_line, &p, ExLangGet(EX_STR_PENDING));
+                WAppendAscii(g_line, &p, ")"); g_line[p] = 0;
+                LogAppend(g_line);
+            }
+        }
+    }
+    ProgressStep();
+
+    if (rec) RegCloseKey(rec);
+}
+
+/*===========================================================================
+  Section 12 -- the uninstall sequence (reverses the install from the record).
+===========================================================================*/
+static void DoUninstall(void)
+{
+    int i, n;
+    static WCHAR name[520], src[520], dst[520], group[520], lnk[520];
+
+    ProgressInit(6);
+
+    /* ---- Remove Start Menu shortcuts ---- */
+    LogStr(EX_STR_UNINSTALLING);
+    if (StartMenuGroup(group)) {
+        PathJoin(lnk, group, L"ExSpoof.lnk");             DeleteFileW(lnk);
+        PathJoin(lnk, group, L"Uninstall ExWrapper.lnk"); DeleteFileW(lnk);
+    }
+    ProgressStep();
+
+    /* ---- Unregister the resident and the services ---- */
+    RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
+    RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
+    ProgressStep();
+
+    /* ---- Restore every backed-up original from the backups folder (on reboot).
+       This covers both the augmented system DLLs and the Windows Installer 4.5
+       binaries -- whatever the installer backed up gets put back. ---- */
+    {
+        static WCHAR bsearch[520];
+        static WIN32_FIND_DATAW bfd;
+        HANDLE bh;
+        PathJoin(bsearch, g_backupDir, L"*.*");
+        bh = FindFirstFileW(bsearch, &bfd);
+        if (bh != INVALID_HANDLE_VALUE) {
+            do {
+                if (bfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                PathJoin(src, g_backupDir, bfd.cFileName);
+                PathJoin(dst, g_sysDir, bfd.cFileName);
+                MoveFileExW(src, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT);
+                g_rebootNeeded = TRUE;
+            } while (FindNextFileW(bh, &bfd));
+            FindClose(bh);
+        }
+        /* Remove the MSI message resource we added (not an in-box file). */
+        PathJoin(dst, g_sysDir, L"MSIMSG.DLL.MUI");
+        if (!DeleteFileW(dst)) ScheduleDelete(dst);
+    }
+    ProgressStep();
+
+    /* ---- Remove the ExWrapper modules from system32 (on reboot if in use) ---- */
+    n = (int)RegGetExWrapperDword(L"ModuleCount");
+    for (i = 0; i < n; i++) {
+        WCHAR vname[32]; ULONG p = 0;
+        WAppendAscii(vname, &p, "Module"); WAppendUInt(vname, &p, (unsigned)i);
+        if (RegGetExWrapperSz(vname, name, 520) && name[0]) {
+            PathJoin(dst, g_sysDir, name);
+            if (!DeleteFileW(dst)) ScheduleDelete(dst);
+        }
+    }
+    ProgressStep();
+
+    /* ---- Remove the WFP trust (catalog + trusted-root cert) and the registry
+       footprint (install record + ARP) ---- */
+    RemoveWfpTrust();
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, kArpKey);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, kExWrapperKey);
+    ProgressStep();
+
+    /* The installed tools and this program sit in g_installDir; they are in use
+       as this runs, so schedule the folder's files for deletion on reboot. */
+    {
+        static WCHAR search[520]; static WIN32_FIND_DATAW fd; HANDLE h;
+        PathJoin(search, g_installDir, L"*.*");
+        h = FindFirstFileW(search, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                PathJoin(dst, g_installDir, fd.cFileName);
+                if (!DeleteFileW(dst)) ScheduleDelete(dst);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    LogStr(EX_STR_UNINST_DONE);
+}
+
+/*===========================================================================
+  Section 13 -- privileges and reboot.
+===========================================================================*/
+static void EnableShutdownPrivilege(void)
+{
+    HANDLE token = 0;
+    TOKEN_PRIVILEGES tp;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
+        return;
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW(0, L"SeShutdownPrivilege", &tp.Privileges[0].Luid))
+        AdjustTokenPrivileges(token, FALSE, &tp, 0, 0, 0);
+    CloseHandle(token);
+}
+static void DoReboot(void)
+{
+    EnableShutdownPrivilege();
+    ExitWindowsEx(EWX_REBOOT | EWX_FORCEIFHUNG, 0);
+}
+
+/* Lightweight admin check: can we create our HKLM key? */
+static BOOL HaveAdmin(void)
+{
+    HKEY k;
+    if (!OpenHklmWrite(kExWrapperKey, &k)) return FALSE;
+    RegCloseKey(k);
+    return TRUE;
+}
+
+/*===========================================================================
+  Section 14 -- the dialog: welcome -> working -> finish pages, localized.
+===========================================================================*/
+typedef enum { PAGE_WELCOME, PAGE_WORKING, PAGE_FINISH } PAGE;
+static PAGE g_page;
+
+/* Apply the bold heading font and (for Arabic) right-to-left reading to the
+   text controls, so the dialog reads correctly in every language. */
+static void StyleDialog(HWND dlg)
+{
+    HFONT dlgFont = (HFONT)SendMessageW(dlg, WM_GETFONT, 0, 0);
+    LOGFONTW lf; int i;
+    BYTE *z = (BYTE *)&lf;
+    for (i = 0; i < (int)sizeof(lf); i++) z[i] = 0;
+    if (dlgFont && GetObjectW(dlgFont, sizeof(lf), &lf)) {
+        lf.lfWeight = FW_BOLD;
+        g_boldFont = CreateFontIndirectW(&lf);
+        if (g_boldFont)
+            SendMessageW(GetDlgItem(dlg, IDC_HEAD), WM_SETFONT, (WPARAM)g_boldFont, 1);
+    }
+    if (g_exLang == EX_LANG_AR) {
+        /* Right-align and right-to-left reading for the Arabic UI. */
+        int ids[3]; int k;
+        ids[0] = IDC_HEAD; ids[1] = IDC_BODY; ids[2] = IDC_LOG;
+        for (k = 0; k < 3; k++) {
+            HWND c = GetDlgItem(dlg, ids[k]);
+            LONG ex = GetWindowLongW(c, GWL_EXSTYLE);
+            SetWindowLongW(c, GWL_EXSTYLE, ex | WS_EX_RIGHT | WS_EX_RTLREADING);
+        }
+    }
+}
+
+/* Put the welcome/includes text and the two button captions on screen. */
+static void ShowWelcome(HWND dlg)
+{
+    g_page = PAGE_WELCOME;
+    if (g_uninstall) {
+        SetWindowTextW(dlg, ExLangGet(EX_STR_UNINST_TITLE));
+        SetDlgItemTextW(dlg, IDC_HEAD, ExLangGet(EX_STR_UNINST_TITLE));
+        SetDlgItemTextW(dlg, IDC_BODY, ExLangGet(EX_STR_UNINST_BODY));
+        SetDlgItemTextW(dlg, IDC_ACTION, ExLangGet(EX_STR_BTN_UNINSTALL));
+    } else {
+        SetWindowTextW(dlg, ExLangGet(EX_STR_SETUP_TITLE));
+        SetDlgItemTextW(dlg, IDC_HEAD, ExLangGet(EX_STR_WELCOME_HEAD));
+        SetDlgItemTextW(dlg, IDC_BODY, ExLangGet(EX_STR_WELCOME_BODY));
+        SetDlgItemTextW(dlg, IDC_ACTION, ExLangGet(EX_STR_BTN_INSTALL));
+        /* Pre-fill the log with the "this package installs:" list. */
+        LogStr(EX_STR_WELCOME_INCLUDES);
+        LogStr(EX_STR_INC_MODULES);
+        LogStr(EX_STR_INC_SPOOF);
+        LogStr(EX_STR_INC_SVCACCT);
+        LogStr(EX_STR_INC_MSI45);
+    }
+    SetDlgItemTextW(dlg, IDC_ACTION2, ExLangGet(EX_STR_CANCEL));
+}
+
+/* Switch to the finish page and set the button captions for the reboot choice. */
+static void ShowFinish(HWND dlg)
+{
+    g_page = PAGE_FINISH;
+    SetDlgItemTextW(dlg, IDC_HEAD, ExLangGet(g_uninstall ? EX_STR_UNINST_DONE : EX_STR_FINISH_HEAD));
+    if (g_problems == 0)
+        SetDlgItemTextW(dlg, IDC_BODY,
+                        ExLangGet(g_rebootNeeded ? EX_STR_FINISH_REBOOT : EX_STR_FINISH_OK));
+    else
+        SetDlgItemTextW(dlg, IDC_BODY, ExLangGet(EX_STR_FINISH_PROBLEMS));
+
+    if (g_rebootNeeded) {
+        SetDlgItemTextW(dlg, IDC_ACTION,  ExLangGet(EX_STR_REBOOT_NOW));
+        SetDlgItemTextW(dlg, IDC_ACTION2, ExLangGet(EX_STR_REBOOT_LATER));
+        EnableWindow(GetDlgItem(dlg, IDC_ACTION2), TRUE);
+    } else {
+        SetDlgItemTextW(dlg, IDC_ACTION,  ExLangGet(EX_STR_CLOSE));
+        EnableWindow(GetDlgItem(dlg, IDC_ACTION2), FALSE);
+    }
+    EnableWindow(GetDlgItem(dlg, IDC_ACTION), TRUE);
+}
+
+/* Run the work (install or uninstall) with the buttons disabled. */
+static void RunWork(HWND dlg)
+{
+    g_page = PAGE_WORKING;
+    EnableWindow(GetDlgItem(dlg, IDC_ACTION), FALSE);
+    EnableWindow(GetDlgItem(dlg, IDC_ACTION2), FALSE);
+    LogAppend(L"");
+    LogStr(g_uninstall ? EX_STR_UNINSTALLING : EX_STR_INSTALLING);
+    UpdateWindow(dlg);
+
+    if (g_uninstall) DoUninstall(); else DoInstall();
+
+    LogAppend(L"");
+    ShowFinish(dlg);
+}
+
+static INT_PTR CALLBACK DlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    switch (msg) {
+    case WM_INITDIALOG:
+        g_dlg = dlg;
+        StyleDialog(dlg);
+        ShowWelcome(dlg);
+        if (!HaveAdmin()) {
+            /* Without administrator rights nothing can be installed; say so. */
+            MessageBoxW(dlg, ExLangGet(EX_STR_NEED_ADMIN), ExLangGet(EX_STR_SETUP_TITLE),
+                        MB_OK | MB_ICONWARNING);
+            EnableWindow(GetDlgItem(dlg, IDC_ACTION), FALSE);
+        }
+        return 1;
+
+    case WM_COMMAND:
+        switch ((int)(wp & 0xFFFF)) {
+        case IDC_ACTION:
+            if (g_page == PAGE_WELCOME)      RunWork(dlg);
+            else if (g_page == PAGE_FINISH) {
+                if (g_rebootNeeded) DoReboot();
+                EndDialog(dlg, 0);
+            }
+            return 1;
+        case IDC_ACTION2:
+            if (g_page == PAGE_WELCOME)      EndDialog(dlg, 1);   /* Cancel        */
+            else if (g_page == PAGE_FINISH)  EndDialog(dlg, 0);   /* Restart later */
+            return 1;
+        }
+        return 0;
+
+    case WM_CLOSE:
+        /* Allow closing only when not actively working. */
+        if (g_page != PAGE_WORKING) EndDialog(dlg, 1);
+        return 1;
+    }
+    return 0;
+}
+
+/*===========================================================================
+  Section 15 -- entry point.
+===========================================================================*/
+void start(void)
+{
+    const WCHAR *cmd = GetCommandLineW();
+
+    ExLangInit();                       /* pick the running Windows' language   */
+    InitCommonControls();               /* register the progress-bar class      */
+
+    g_uninstall = HasOption(cmd, "/uninstall") || HasOption(cmd, "-uninstall");
+    g_silent    = HasOption(cmd, "/silent")    || HasOption(cmd, "-silent");
+    g_inst = GetModuleHandleW(0);
+
+    DiscoverSelf();                     /* where we are running from (the media) */
+    DiscoverTargets();                  /* system32 + Program Files (locale-safe)*/
+
+    /* "/trustonly": install ONLY the WFP trust root + catalog, then stop. This
+       isolates the catalog/trust step for diagnostics (run catverify.exe after
+       it) without performing the DLL replacement or the restart. The staging
+       directory used by InstallCatalog must exist first. */
+    if (HasOption(cmd, "/trustonly") || HasOption(cmd, "-trustonly")) {
+        if (!HaveAdmin()) {
+            MessageBoxW(0, L"Administrator rights are required.", L"ExWrapper trust", 0x10);
+            ExitProcess(5);
+        }
+        CreateDirectoryW(g_installDir, 0);          /* ensure the staging dir exists */
+        InstallWfpTrust();
+        MessageBoxW(0,
+            g_problems ? L"Trust/catalog install reported a problem (see wfptrust.log)."
+                       : L"Trust root + catalog installed. Run catverify.exe now.",
+            L"ExWrapper trust", g_problems ? 0x10 : 0x40);
+        ExitProcess((UINT)g_problems);
+    }
+
+    /* ---- Prerequisite gate: Windows 2000 SP4 Update Rollup 1 (KB891861). ----
+       ExWrapper's system DLLs are built on Rollup 1 (see Rollup1IsInstalled), so
+       refuse to install onto a system without it -- in both silent and GUI modes --
+       rather than regressing the system DLLs. This runs before anything is touched
+       and before any /reboot, so a rejected install changes nothing. Uninstall is
+       exempt: it only restores the originals saved by a previous (valid) install. */
+    if (!g_uninstall && !Rollup1IsInstalled()) {
+        if (g_silent) {
+            g_com = CreateFileW(L"COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+            LogStr(EX_STR_NEED_ROLLUP1);
+            if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
+        } else {
+            MessageBoxW(0, ExLangGet(EX_STR_NEED_ROLLUP1),
+                        ExLangGet(EX_STR_SETUP_TITLE), MB_OK | MB_ICONERROR);
+        }
+        ExitProcess(6);   /* distinct "Rollup 1 missing" code; nothing installed, no reboot */
+    }
+
+    if (g_silent) {
+        /* Unattended install/uninstall: no window; transcript to COM1; the exit
+           code is the problem count (0 = clean). Useful for IT deployment and
+           for automated testing. */
+        g_com = CreateFileW(L"COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+        if (!HaveAdmin()) { LogStr(EX_STR_NEED_ADMIN); ExitProcess(5); }
+        if (g_uninstall) DoUninstall(); else DoInstall();
+        if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
+        /* "/silent /reboot": finish with a clean restart (the proper way to make
+           smss apply the scheduled KnownDLL swaps), for unattended deployment. */
+        if (HasOption(cmd, "/reboot") || HasOption(cmd, "-reboot")) DoReboot();
+        ExitProcess((UINT)g_problems);
+    }
+
+    /* MAKEINTRESOURCE(IDD_MAIN): a resource id is passed as an integer atom. */
+    DialogBoxParamW(g_inst, (LPCWSTR)(ULONG_PTR)IDD_MAIN, 0, DlgProc, 0);
+
+    ExitProcess((UINT)g_problems);      /* exit code = problem count (0 = clean) */
+}

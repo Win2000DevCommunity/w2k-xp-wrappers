@@ -1,0 +1,31 @@
+ExCompatCfg: saved ose00000.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00000.exe
+ExCompatCfg: saved ose00001.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00001.exe
+ExCompatCfg: saved ose00002.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00002.exe
+ExCompatCfg: saved ose00003.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00003.exe
+ExCompatCfg: saved ose00004.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00004.exe
+ExCompatCfg: saved ose00005.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00005.exe
+ExCompatCfg: saved ose00006.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00006.exe
+ExCompatCfg: saved ose00007.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00007.exe
+ExCompatCfg: saved ose00008.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00008.exe
+ExCompatCfg: saved ose00009.exe = 5.1.2600.3
+ExCompatCfg: loader-relax enabled for ose00009.exe
+===CFGVERIFY=== 
+ExCompatCfg -- per-application OS-version compatibility
+  /status                   show registration + saved entries
+  /set <image.exe> [ver]    save compat (ver: xpsp3|xpsp2|.. or 5.1.2600.3)
+  /del <image.exe>          remove one saved entry
+  /clear                    remove all saved entries
+  /relax <image.exe>        allow it to launch XP-era (subsystem>5.0) children
+  /unrelax <image.exe>      remove one loader-relax entry
+  /enable                   register the resident (AppInit_DLLs)
+  /disable                  unregister the resident
+  /baseline                 clean default: disable + clear (+ loader-relax)

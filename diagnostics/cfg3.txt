@@ -1,0 +1,20 @@
+===FULLSTATUS=== 
+Resident : REGISTERED (AppInit_DLLs)
+Saved application compatibilities:
+  setup.exe  ->  5.1.2600.3
+  ose.exe  ->  5.1.2600.3
+  msiexec.exe  ->  5.1.2600.3
+  ose00001.exe  ->  5.1.2600.3
+  ose00002.exe  ->  5.1.2600.3
+  ose00003.exe  ->  5.1.2600.3
+  ose00004.exe  ->  5.1.2600.3
+  ose00000.exe  ->  5.1.2600.3
+Loader-relax (may launch XP-era children):
+  setup.exe
+  ose.exe
+  msiexec.exe
+  ose00000.exe
+  ose00001.exe
+  ose00002.exe
+  ose00003.exe
+  ose00004.exe

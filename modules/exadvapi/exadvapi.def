@@ -1,0 +1,124 @@
+;============================================================================
+; exadvapi.def -- export table for ExAdvapi.dll (advapi32.dll additions)
+;============================================================================
+LIBRARY ExAdvapi.dll
+EXPORTS
+    MD5Init=ExAdvapiMD5Init
+    MD5Update=ExAdvapiMD5Update
+    MD5Final=ExAdvapiMD5Final
+    MD4Init=ExAdvapiMD4Init
+    MD4Update=ExAdvapiMD4Update
+    MD4Final=ExAdvapiMD4Final
+    A_SHAInit=ExAdvapiA_SHAInit
+    A_SHAUpdate=ExAdvapiA_SHAUpdate
+    A_SHAFinal=ExAdvapiA_SHAFinal
+    SystemFunction036=ExAdvapiSystemFunction036
+    RegSaveKeyExW=ExAdvapiRegSaveKeyExW
+    RegSaveKeyExA=ExAdvapiRegSaveKeyExA
+    ; --- Credential Manager core cluster (exadvapi_cred.c) ---
+    CredWriteW=ExAdvapiCredWriteW
+    CredWriteA=ExAdvapiCredWriteA
+    CredReadW=ExAdvapiCredReadW
+    CredReadA=ExAdvapiCredReadA
+    CredEnumerateW=ExAdvapiCredEnumerateW
+    CredEnumerateA=ExAdvapiCredEnumerateA
+    CredDeleteW=ExAdvapiCredDeleteW
+    CredDeleteA=ExAdvapiCredDeleteA
+    CredFree=ExAdvapiCredFree
+    CredRenameW=ExAdvapiCredRenameW
+    CredRenameA=ExAdvapiCredRenameA
+    ; --- Event Tracing control wrappers (exadvapi_etw.c) ---
+    ; TraceMessage is the WPP software-trace delivery primitive XP added; Windows
+    ; 2000 has the ETW controller + TraceEvent but not this entry point, which
+    ; WPP-instrumented XP binaries (osppsvc.exe) import by name.
+    TraceMessage=ExAdvapiTraceMessage
+    QueryTraceW=ExAdvapiQueryTraceW
+    QueryTraceA=ExAdvapiQueryTraceA
+    StopTraceW=ExAdvapiStopTraceW
+    StopTraceA=ExAdvapiStopTraceA
+    UpdateTraceW=ExAdvapiUpdateTraceW
+    UpdateTraceA=ExAdvapiUpdateTraceA
+    FlushTraceW=ExAdvapiFlushTraceW
+    FlushTraceA=ExAdvapiFlushTraceA
+    ; --- credential marshaling (exadvapi_credmarshal.c) ---
+    CredMarshalCredentialW=ExAdvapiCredMarshalCredentialW
+    CredMarshalCredentialA=ExAdvapiCredMarshalCredentialA
+    CredUnmarshalCredentialW=ExAdvapiCredUnmarshalCredentialW
+    CredUnmarshalCredentialA=ExAdvapiCredUnmarshalCredentialA
+    CredIsMarshaledCredentialW=ExAdvapiCredIsMarshaledCredentialW
+    CredIsMarshaledCredentialA=ExAdvapiCredIsMarshaledCredentialA
+    ; --- Safer / Software Restriction Policy level objects (exadvapi_safer.c) ---
+    ; Each entry point is exported under both its public Safer* name and the
+    ; engine-internal *CodeAuthz* name, exactly as XP advapi32 does.
+    SaferCreateLevel=ExAdvapiSaferCreateLevel
+    CreateCodeAuthzLevel=ExAdvapiSaferCreateLevel
+    SaferCloseLevel=ExAdvapiSaferCloseLevel
+    CloseCodeAuthzLevel=ExAdvapiSaferCloseLevel
+    SaferGetLevelInformation=ExAdvapiSaferGetLevelInformation
+    GetInformationCodeAuthzLevelW=ExAdvapiSaferGetLevelInformation
+    ; --- token trust test (exadvapi_tokentrust.c) ---
+    IsTokenUntrusted=ExAdvapiIsTokenUntrusted
+    ; --- GetTokenInformation XP-class compatibility (exadvapi_token.c):
+    ;     Windows Installer 4.5's Software Restriction Policy (WinSafer) trust check
+    ;     queries TokenSandBoxInert (class 15, a Windows XP addition), which W2K's
+    ;     GetTokenInformation rejects with ERROR_INVALID_PARAMETER -- aborting the SRP
+    ;     check so the package is declared "not trusted" (install error 1625 for a
+    ;     full-UI client, 1603 on the /qn LocalSystem server). The wrapper answers
+    ;     that XP-era class the Windows 2000-correct way (the token is not sandbox-
+    ;     inert) and forwards every W2K-supported class to the genuine advapi32
+    ;     routine, reached through its ordinal-only alias. ---
+    GetTokenInformation=ExAdvapiGetTokenInformation
+    ; --- credential blob encrypt/decrypt (exadvapi_credp.c) ---
+    CredpEncodeCredential=ExAdvapiCredpEncodeCredential
+    CredpDecodeCredential=ExAdvapiCredpDecodeCredential
+    ; --- well-known SIDs incl. the XP service accounts LocalService (S-1-5-19)
+    ;     and NetworkService (S-1-5-20), which W2K's own table rejects (exadvapi_sid.c) ---
+    CreateWellKnownSid=ExAdvapiCreateWellKnownSid
+    IsWellKnownSid=ExAdvapiIsWellKnownSid
+    ; --- account <-> SID resolution that also knows the XP service accounts
+    ;     LocalService / NetworkService; all other accounts forward to the real
+    ;     advapi32 (exadvapi_sid.c) ---
+    LookupAccountSidW=ExAdvapiLookupAccountSidW
+    LookupAccountSidA=ExAdvapiLookupAccountSidA
+    LookupAccountNameW=ExAdvapiLookupAccountNameW
+    LookupAccountNameA=ExAdvapiLookupAccountNameA
+    ; --- low-level LSA policy name resolution the Windows 2000 Service Control
+    ;     Manager uses to validate a service's start-name account. Answering the
+    ;     XP service accounts here (and forwarding the rest to the real advapi32
+    ;     via the ExReal_* alias) lets the stock services.exe register a service
+    ;     that runs as LocalService / NetworkService (exadvapi_sid.c). ---
+    LsaLookupNames=ExAdvapiLsaLookupNames
+    ; --- register LocalService (S-1-5-19) and NetworkService (S-1-5-20) in the
+    ;     registry so they appear as on XP, and grant the service-logon right
+    ;     (exadvapi_svcacct.c) ---
+    ExRegisterServiceAccounts=ExRegisterServiceAccounts
+    ; --- mount HKU\S-1-5-19 and HKU\S-1-5-20 from their on-disk hives so per-
+    ;     service SPP state kept under those accounts is visible (exadvapi_svcacct.c) ---
+    ExMountServiceAccountHives=ExMountServiceAccountHives
+    ; --- normalize account-service ObjectNames to the ".\" local form so the W2K
+    ;     SCM starts them without injecting the Net Logon dependency: a one-shot
+    ;     pass and a continuous change-watcher (exadvapi_svcacct.c) ---
+    ExRewriteAccountServicesToDotForm=ExRewriteAccountServicesToDotForm
+    ExWatchServiceAccountNames=ExWatchServiceAccountNames
+    ; --- LSA-equivalent service-account token factory (exadvapi_svctoken.c):
+    ;     build a LocalService/NetworkService primary token via NtCreateToken,
+    ;     plus a privilege-free introspection of its composition ---
+    ExCreateServiceAccountToken=ExCreateServiceAccountToken
+    ExQueryServiceAccountTokenLayout=ExQueryServiceAccountTokenLayout
+    ; --- LogonUser foundation (exadvapi_logon.c): recognize LocalService /
+    ;     NetworkService and log them on (passwordless, via the ExW2kSvc LSA
+    ;     package) exactly as XP does, forwarding all other accounts to the real
+    ;     advapi32; plus a privilege-free recognizer ---
+    LogonUserW=ExAdvapiLogonUserW
+    LogonUserA=ExAdvapiLogonUserA
+    LogonUserExW=ExAdvapiLogonUserExW
+    LogonUserExA=ExAdvapiLogonUserExA
+    ExIsServiceAccountNameW=ExAdvapiIsServiceAccountNameW
+    ; --- service-account host: the brains of the ExSvcHost.exe LocalSystem
+    ;     bridge service that launches programs under LocalService /
+    ;     NetworkService without patching services.exe (exadvapi_svchost.c) ---
+    ExServiceAccountHostEnumEntryW=ExServiceAccountHostEnumEntryW
+    ExServiceAccountHostLaunchAll=ExServiceAccountHostLaunchAll
+    ExServiceAccountHostServiceName=ExServiceAccountHostServiceName
+    ExInstallServiceAccountHostW=ExInstallServiceAccountHostW
+    ExUninstallServiceAccountHost=ExUninstallServiceAccountHost

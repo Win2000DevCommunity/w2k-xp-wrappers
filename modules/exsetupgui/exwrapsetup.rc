@@ -1,0 +1,62 @@
+/*===========================================================================
+  exwrapsetup.rc -- the classic-Windows wizard dialog for ExWrapper setup.
+
+  One dialog serves the whole program: install, uninstall and the finish/reboot
+  prompt. It is a plain, classic-look dialog laid out to fit comfortably on a
+  640x480 display. The font is "MS Shell Dlg", the documented alias that the
+  dialog manager maps to each locale's correct UI font, so the same template
+  renders properly on an English, Japanese, Chinese or Arabic Windows 2000.
+
+  Every piece of visible text is replaced at run time (WM_INITDIALOG) with the
+  correct language from exlang.h, so the English words below are placeholders
+  only; they also keep the dialog readable if string lookup ever fails.
+
+  The freestanding build has no <windows.h>, so the window-style constants the
+  template needs are defined here as their documented numeric values.
+===========================================================================*/
+#include "resource.h"
+
+/* --- window and control style bits (from the Windows SDK) ----------------- */
+#define WS_POPUP            0x80000000L
+#define WS_VISIBLE          0x10000000L
+#define WS_CHILD            0x40000000L
+#define WS_CAPTION          0x00C00000L
+#define WS_SYSMENU          0x00080000L
+#define WS_MINIMIZEBOX      0x00020000L
+#define WS_BORDER           0x00800000L
+#define WS_TABSTOP          0x00010000L
+#define WS_VSCROLL          0x00200000L
+#define DS_MODALFRAME       0x00000080L
+#define DS_CENTER           0x00000800L
+#define DS_SETFONT          0x00000040L
+#define SS_LEFT             0x00000000L
+#define ES_MULTILINE        0x00000004L
+#define ES_AUTOVSCROLL      0x00000040L
+#define ES_READONLY         0x00000800L
+#define PBS_SMOOTH          0x00000001L
+
+IDD_MAIN DIALOGEX 0, 0, 340, 232
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFONT | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "ExWrapper for Windows 2000 - Setup"
+FONT 8, "MS Shell Dlg", 400, 0, 1
+BEGIN
+    /* Heading -- made bold at run time by re-sending a bold copy of the font. */
+    LTEXT           "Welcome to ExWrapper for Windows 2000",
+                    IDC_HEAD, 10, 9, 320, 11, SS_LEFT
+
+    /* Explanatory paragraph. */
+    LTEXT           "This will install the ExWrapper compatibility suite.",
+                    IDC_BODY, 10, 24, 320, 34, SS_LEFT
+
+    /* Includes list before installing; live step-by-step log during install. */
+    EDITTEXT        IDC_LOG, 10, 62, 320, 136,
+                    ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+
+    /* Progress bar (comctl32 common control). */
+    CONTROL         "", IDC_PROGRESS, "msctls_progress32",
+                    WS_CHILD | WS_VISIBLE | WS_BORDER | PBS_SMOOTH, 10, 203, 230, 12
+
+    /* Primary and secondary buttons, bottom-right. */
+    DEFPUSHBUTTON   "Install", IDC_ACTION,  246, 202, 42, 15
+    PUSHBUTTON      "Cancel",  IDC_ACTION2, 292, 202, 42, 15
+END

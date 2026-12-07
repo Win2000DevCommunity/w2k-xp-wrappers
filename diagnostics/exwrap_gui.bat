@@ -1,0 +1,3 @@
+@echo off
+echo EXWRAP-GUI-LAUNCH> COM1
+C:\EXWRAP\EXWRAP~1.EXE

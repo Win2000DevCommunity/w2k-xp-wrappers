@@ -1,0 +1,53 @@
+########## W2K rpcrt4 CStdStubBuffer_AddRef (compare to ole32 ComPs_) ##########
+
+ULONG CStdStubBuffer_AddRef(IRpcStubBuffer *This)
+
+{
+                    /* 0x6af5e  9  CStdStubBuffer_AddRef */
+  InterlockedIncrement((LONG *)(This + 1));
+  return (ULONG)This[1].lpVtbl;
+}
+
+
+
+########## W2K rpcrt4 NdrDllCanUnloadNow ##########
+
+HRESULT NdrDllCanUnloadNow(CStdPSFactoryBuffer *pPSFactoryBuffer)
+
+{
+                    /* 0x6a236  177  NdrDllCanUnloadNow */
+  return (uint)(pPSFactoryBuffer->RefCount != 0);
+}
+
+
+
+########## W2K kernel32 ConvertThreadToFiber (fiber flag offset) ##########
+
+LPVOID ConvertThreadToFiber(LPVOID lpParameter)
+
+{
+  void *pvVar1;
+  undefined4 *puVar2;
+  
+                    /* 0x2c54b  43  ConvertThreadToFiber */
+  puVar2 = (undefined4 *)
+           RtlAllocateHeap(*(undefined4 *)((int)ProcessEnvironmentBlock + 0x18),DAT_7c5cb31c,0x2e4);
+  if (puVar2 == (undefined4 *)0x0) {
+    SetLastError(8);
+    puVar2 = (undefined4 *)0x0;
+  }
+  else {
+    *puVar2 = lpParameter;
+    puVar2[2] = StackBase;
+    puVar2[3] = StackLimit;
+    puVar2[4] = DeallocationStack;
+    pvVar1 = ExceptionList;
+    puVar2[0xb8] = 0;
+    puVar2[1] = pvVar1;
+    FiberData = puVar2;
+  }
+  return puVar2;
+}
+
+
+RPCDONE

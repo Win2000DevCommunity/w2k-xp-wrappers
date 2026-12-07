@@ -1,0 +1,8 @@
+Microsoft-derived build outputs are intentionally excluded from version control:
+  - build/sysrepl_rollup1/   augmented genuine W2K-SP4+Rollup1 system DLLs
+                             (KERNEL32, NTDLL, ADVAPI32, SHELL32, USER32, RPCRT4,
+                              OLEAUT32, MSVCRT, MSV1_0, DNSAPI, IPHLPAPI, WS2_32,
+                              DBGHELP). Regenerate from YOUR OWN W2K media via tools/.
+  - build/msi_consistent_31.dll   the Microsoft Windows Installer 3.1 engine.
+Only the project's OWN compiled outputs (Ex*.dll, ExWrapperSetup.exe, ExSpoofGui.exe,
+Bcrypt.dll, test EXEs) are committed here.

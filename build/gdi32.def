@@ -1,0 +1,6 @@
+LIBRARY gdi32.dll
+EXPORTS
+GetObjectA@12
+GetRgnBox@8
+DeleteObject@4
+CreateRectRgn@16

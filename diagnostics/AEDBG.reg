@@ -1,0 +1,5 @@
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug]
+"Debugger"="cmd.exe /c echo crashed pid=%ld evt=%ld >> C:\\SRVCRASH.TXT"
+"Auto"="1"

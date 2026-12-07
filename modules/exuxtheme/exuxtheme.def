@@ -1,0 +1,60 @@
+;============================================================================
+; exuxtheme.def -- export table for uxtheme.dll (the Windows 2000 shim).
+;
+; Every name Windows XP's uxtheme.dll exports that Office 2010 setup.exe (and
+; other XP-era binaries) resolve by GetProcAddress. They are exported by their
+; real, undecorated names so those lookups succeed; each maps to the ExUxt*
+; implementation in exuxtheme.c.
+;============================================================================
+LIBRARY uxtheme.dll
+EXPORTS
+    IsThemeActive=ExUxtIsThemeActive
+    IsAppThemed=ExUxtIsAppThemed
+    OpenThemeData=ExUxtOpenThemeData
+    CloseThemeData=ExUxtCloseThemeData
+    GetWindowTheme=ExUxtGetWindowTheme
+    SetWindowTheme=ExUxtSetWindowTheme
+    GetThemeAppProperties=ExUxtGetThemeAppProperties
+    SetThemeAppProperties=ExUxtSetThemeAppProperties
+    EnableThemeDialogTexture=ExUxtEnableThemeDialogTexture
+    EnableTheming=ExUxtEnableTheming
+    DrawThemeBackground=ExUxtDrawThemeBackground
+    DrawThemeEdge=ExUxtDrawThemeEdge
+    DrawThemeText=ExUxtDrawThemeText
+    DrawThemeIcon=ExUxtDrawThemeIcon
+    DrawThemeTextEx=ExUxtDrawThemeTextEx
+    DrawThemeParentBackground=ExUxtDrawThemeParentBackground
+    GetThemeBackgroundContentRect=ExUxtGetThemeBackgroundContentRect
+    GetThemeBackgroundExtent=ExUxtGetThemeBackgroundExtent
+    GetThemePartSize=ExUxtGetThemePartSize
+    GetThemeTextExtent=ExUxtGetThemeTextExtent
+    GetThemeTextMetrics=ExUxtGetThemeTextMetrics
+    GetThemeBackgroundRegion=ExUxtGetThemeBackgroundRegion
+    HitTestThemeBackground=ExUxtHitTestThemeBackground
+    IsThemePartDefined=ExUxtIsThemePartDefined
+    IsThemeBackgroundPartiallyTransparent=ExUxtIsThemeBackgroundPartiallyTransparent
+    GetThemeColor=ExUxtGetThemeColor
+    GetThemeMetric=ExUxtGetThemeMetric
+    GetThemeString=ExUxtGetThemeString
+    GetThemeBool=ExUxtGetThemeBool
+    GetThemeInt=ExUxtGetThemeInt
+    GetThemeEnumValue=ExUxtGetThemeEnumValue
+    GetThemePosition=ExUxtGetThemePosition
+    GetThemeFont=ExUxtGetThemeFont
+    GetThemeRect=ExUxtGetThemeRect
+    GetThemeMargins=ExUxtGetThemeMargins
+    GetThemeIntList=ExUxtGetThemeIntList
+    GetThemePropertyOrigin=ExUxtGetThemePropertyOrigin
+    GetThemeFilename=ExUxtGetThemeFilename
+    GetThemeSysColor=ExUxtGetThemeSysColor
+    GetThemeSysColorBrush=ExUxtGetThemeSysColorBrush
+    GetThemeSysSize=ExUxtGetThemeSysSize
+    GetThemeSysBool=ExUxtGetThemeSysBool
+    GetThemeSysFont=ExUxtGetThemeSysFont
+    GetThemeSysInt=ExUxtGetThemeSysInt
+    GetThemeSysString=ExUxtGetThemeSysString
+    GetCurrentThemeName=ExUxtGetCurrentThemeName
+    GetThemeDocumentationProperty=ExUxtGetThemeDocumentationProperty
+    BeginPanningFeedback=ExUxtBeginPanningFeedback
+    UpdatePanningFeedback=ExUxtUpdatePanningFeedback
+    EndPanningFeedback=ExUxtEndPanningFeedback

@@ -1,0 +1,17 @@
+;============================================================================
+; excore.def -- export table for ExCore.dll
+;
+; The shared-runtime helpers are published under their plain, undecorated
+; names so the generated import library (excore.lib) and every module that
+; links it agree on exactly these symbols, and so the helpers are also
+; resolvable by name with GetProcAddress if ever needed directly.
+;============================================================================
+LIBRARY ExCore.dll
+EXPORTS
+    ExCoreInitialize
+    ExCoreGetNtRoutine
+    ExCoreAnsiToWide
+    ExCoreWideToAnsi
+    ExCoreSetLastErrorFromNtStatus
+    ExCoreFormatA
+    ExCoreFormatW

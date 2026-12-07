@@ -1,0 +1,83 @@
+PIDPROBE scall=0x000c6780
+  scall+0x04(sig)=0x89abcdef
+  scall+0x08(typ)=0x00002000
+scall off=0094 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall off=00c8 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8008 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=8024 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8408 pid=018c [C:\WINNT\system32\svchost -k rpcss]
+scall->ptr off=846c pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=1c60 pid=018c [C:\WINNT\system32\svchost -k rpcss]
+scall->ptr off=6400 pid=01fc [C:\WINNT\system32\regsvc.exe]
+scall->ptr off=9824 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+PIDPROBE end
+  client pid at known off=0x00000094
+I_RpcBindingInqLocalClientPID called
+  binding=0x00000000
+PIDPROBE own_pid=0x000003a8
+PIDPROBE scall=0x000c6780
+  scall+0x04(sig)=0x89abcdef
+  scall+0x08(typ)=0x00002000
+scall off=0094 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall off=00c8 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=387c pid=0008 []
+scall->ptr off=8008 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=8024 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8408 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=846c pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=087c pid=0008 []
+scall->ptr off=1c60 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=6400 pid=01fc [C:\WINNT\system32\regsvc.exe]
+scall->ptr off=9424 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+PIDPROBE end
+  client pid at known off=0x00000094
+I_RpcBindingInqLocalClientPID called
+  binding=0x00000000
+PIDPROBE own_pid=0x000003a8
+PIDPROBE scall=0x000c6780
+  scall+0x04(sig)=0x89abcdef
+  scall+0x08(typ)=0x00002000
+scall off=0094 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall off=00c8 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8008 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=8024 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8408 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=846c pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=1c60 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=6400 pid=01fc [C:\WINNT\system32\regsvc.exe]
+scall->ptr off=9824 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+PIDPROBE end
+  client pid at known off=0x00000094
+I_RpcBindingInqLocalClientPID called
+  binding=0x00000000
+PIDPROBE own_pid=0x000003a8
+PIDPROBE scall=0x000c6780
+  scall+0x04(sig)=0x89abcdef
+  scall+0x08(typ)=0x00002000
+scall off=0094 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall off=00c8 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=387c pid=0008 []
+scall->ptr off=8008 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=8024 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8408 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=846c pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=087c pid=0008 []
+scall->ptr off=1c60 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=6400 pid=01fc [C:\WINNT\system32\regsvc.exe]
+scall->ptr off=9424 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+PIDPROBE end
+  client pid at known off=0x00000094
+I_RpcBindingInqLocalClientPID called
+  binding=0x00000000
+PIDPROBE own_pid=0x000003a8
+PIDPROBE scall=0x000c6780
+  scall+0x04(sig)=0x89abcdef
+  scall+0x08(typ)=0x00002000
+scall off=0094 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall off=00c8 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8008 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=8024 pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8408 pid=02dc [C:\WINNT\system32\MsiExec.exe -Embedding 4ECEB6711557B13CDCA1E9C0867191AD]
+scall->ptr off=846c pid=03a8 [C:\WINNT\system32\msiexec.exe /V]
+scall->ptr off=8848 pid=01d8 ["C:\Program Files\ExWrapper\ExSvcHost.exe"]
+scall->ptr off=1440 pid=01d8 ["C:\Program Files\ExWrapper\ExSvcHost.exe"]

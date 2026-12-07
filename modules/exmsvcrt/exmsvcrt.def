@@ -1,0 +1,47 @@
+;============================================================================
+; exmsvcrt.def -- export table for ExMsvcrt.dll (msvcrt.dll additions)
+;
+; The published names keep the C runtime's literal leading underscores. The
+; functions are __cdecl, matching the CRT calling convention.
+;============================================================================
+LIBRARY ExMsvcrt.dll
+EXPORTS
+    _strtoi64=ExMsvcrt_strtoi64
+    _strtoui64=ExMsvcrt_strtoui64
+    _wcstoi64=ExMsvcrt_wcstoi64
+    _wcstoui64=ExMsvcrt_wcstoui64
+    _aligned_malloc=ExMsvcrt_aligned_malloc
+    _aligned_free=ExMsvcrt_aligned_free
+    _aligned_realloc=ExMsvcrt_aligned_realloc
+    _aligned_offset_malloc=ExMsvcrt_aligned_offset_malloc
+    _aligned_offset_realloc=ExMsvcrt_aligned_offset_realloc
+    _set_SSE2_enable=ExMsvcrt_set_SSE2_enable
+    _vscprintf=ExMsvcrt_vscprintf
+    _vscwprintf=ExMsvcrt_vscwprintf
+    _scprintf=ExMsvcrt_scprintf
+    _scwprintf=ExMsvcrt_scwprintf
+    _snscanf=ExMsvcrt_snscanf
+    _snwscanf=ExMsvcrt_snwscanf
+    ; --- CRT locale/state cluster (exmsvcrt_locale.c) ---
+    __pctype_func=ExMsvcrt_pctype_func
+    __iob_func=ExMsvcrt_iob_func
+    ___mb_cur_max_func=ExMsvcrt_mb_cur_max_func
+    ___lc_codepage_func=ExMsvcrt_lc_codepage_func
+    ___lc_handle_func=ExMsvcrt_lc_handle_func
+    ___setlc_active_func=ExMsvcrt_setlc_active_func
+    ___unguarded_readlc_active_add_func=ExMsvcrt_unguarded_readlc_active_add_func
+    _wcserror=ExMsvcrt_wcserror
+    __wcserror=ExMsvcrt_wcserror_prefixed
+    _wtof=ExMsvcrt_wtof
+    ; --- wide console I/O (exmsvcrt_conio.c) ---
+    _putwch=ExMsvcrt_putwch
+    _cputws=ExMsvcrt_cputws
+    _getwch=ExMsvcrt_getwch
+    _getwche=ExMsvcrt_getwche
+    _ungetwch=ExMsvcrt_ungetwch
+    _cgetws=ExMsvcrt_cgetws
+    _cwprintf=ExMsvcrt_cwprintf
+    _cwscanf=ExMsvcrt_cwscanf
+    __crtCompareStringW=ExMsvcrt_crtCompareStringW
+    __crtGetStringTypeW=ExMsvcrt_crtGetStringTypeW
+    __crtLCMapStringW=ExMsvcrt_crtLCMapStringW

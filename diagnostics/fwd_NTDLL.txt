@@ -1,0 +1,3 @@
+NtReleaseKeyedEvent
+NtWaitForKeyedEvent
+RtlCaptureContext

@@ -1,0 +1,305 @@
+/*============================================================================
+ * exsvchost.c -- ExSvcHost.exe, the small LocalSystem bridge service that runs
+ *                programs under LocalService / NetworkService on Windows 2000
+ *                without patching services.exe.
+ *
+ * The Windows 2000 Service Control Manager cannot launch a service under the
+ * built-in LocalService / NetworkService accounts -- reverse engineering of the
+ * W2K services.exe shows it has no recognition of them and no passwordless
+ * logon path (see DEFERRED_LOWLEVEL.md). It CAN, however, start an ordinary
+ * LocalSystem service. This program is exactly that: a tiny LocalSystem service
+ * the SCM starts normally, which then launches the configured target programs
+ * under the service accounts through the supported LSA path.
+ *
+ * All of the real work -- reading the configuration, obtaining the account
+ * token through the ExW2kSvc LSA package, and launching each target with
+ * CreateProcessAsUserW -- lives in ExAdvapi's service-account host functions
+ * (exadvapi_svchost.c), which are independently tested. This file is only the
+ * service shell: the SCM dispatch plumbing plus an install / uninstall mode.
+ * It resolves the ExAdvapi functions with GetProcAddress so it needs no import
+ * library and degrades to a clean error if ExAdvapi.dll is absent.
+ *
+ * Usage:
+ *     ExSvcHost.exe /install     register as a LocalSystem auto-start service
+ *     ExSvcHost.exe /uninstall   stop and remove the service
+ *     ExSvcHost.exe              (run by the SCM) host the configured targets
+ *============================================================================*/
+#include "excore.h"   /* base Win32 types only; no ExCore runtime dependency */
+
+/*---------------------------------------------------------------------------
+  Service Control Manager + process primitives (all present on Windows 2000).
+---------------------------------------------------------------------------*/
+typedef PVOID EXS_SERVICE_STATUS_HANDLE;
+
+/* SERVICE_STATUS (winsvc.h): seven DWORDs. */
+typedef struct _EXS_SERVICE_STATUS {
+    DWORD dwServiceType;
+    DWORD dwCurrentState;
+    DWORD dwControlsAccepted;
+    DWORD dwWin32ExitCode;
+    DWORD dwServiceSpecificExitCode;
+    DWORD dwCheckPoint;
+    DWORD dwWaitHint;
+} EXS_SERVICE_STATUS;
+
+typedef VOID (WINAPI *EXS_HANDLER)(DWORD control);
+typedef VOID (WINAPI *EXS_SERVICE_MAIN)(DWORD argc, WCHAR **argv);
+
+/* SERVICE_TABLE_ENTRYW. */
+typedef struct _EXS_SERVICE_TABLE_ENTRY {
+    WCHAR            *lpServiceName;
+    EXS_SERVICE_MAIN  lpServiceProc;
+} EXS_SERVICE_TABLE_ENTRY;
+
+__declspec(dllimport) BOOL WINAPI StartServiceCtrlDispatcherW(const EXS_SERVICE_TABLE_ENTRY *table);
+__declspec(dllimport) EXS_SERVICE_STATUS_HANDLE WINAPI RegisterServiceCtrlHandlerW(const WCHAR *name,
+                                                                                   EXS_HANDLER handler);
+__declspec(dllimport) BOOL WINAPI SetServiceStatus(EXS_SERVICE_STATUS_HANDLE h, EXS_SERVICE_STATUS *s);
+
+typedef PVOID EXS_HMODULE;
+__declspec(dllimport) EXS_HMODULE WINAPI LoadLibraryW(const WCHAR *name);
+__declspec(dllimport) FARPROC     WINAPI GetProcAddress(EXS_HMODULE mod, const char *proc);
+__declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(EXS_HMODULE mod, WCHAR *buf, DWORD cch);
+__declspec(dllimport) WCHAR  *WINAPI GetCommandLineW(void);
+__declspec(dllimport) HANDLE  WINAPI CreateEventW(void *sa, BOOL manualReset, BOOL initial, const WCHAR *name);
+__declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE h, DWORD ms);
+__declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE h);
+__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE h);
+__declspec(dllimport) BOOL    WINAPI TerminateProcess(HANDLE h, UINT exitCode);
+__declspec(dllimport) VOID    WINAPI ExitProcess(UINT exitCode);
+
+/* ExAdvapi service-account host functions, resolved at run time. */
+typedef BOOL (WINAPI *PFN_LaunchAll)(HANDLE *children, DWORD maxChildren,
+                                     DWORD *pLaunched, DWORD *pFailed);
+typedef LONG (WINAPI *PFN_InstallW)(const WCHAR *imagePath);
+typedef LONG (WINAPI *PFN_Uninstall)(void);
+typedef const WCHAR * (WINAPI *PFN_ServiceName)(void);
+
+/* Persistent service-account base + ObjectName watcher, driven at service start
+   so LocalService / NetworkService are always established and any account-service
+   (e.g. Office's osppsvc) can always start -- no per-install bring-up required.
+   ExRegisterServiceAccounts() also mounts the S-1-5-19/20 hives internally. */
+typedef BOOL   (WINAPI *PFN_RegisterAccounts)(void);
+typedef VOID   (WINAPI *PFN_WatchNames)(void);
+typedef HANDLE (WINAPI *PFN_CreateThread)(void *sa, DWORD stack, void *startAddr,
+                                          void *param, DWORD flags, DWORD *threadId);
+
+/*---------------------------------------------------------------------------
+  Service-state constants (winsvc.h).
+---------------------------------------------------------------------------*/
+#define EXS_SERVICE_WIN32_OWN_PROCESS 0x00000010u
+#define EXS_SERVICE_STOPPED           0x00000001u
+#define EXS_SERVICE_START_PENDING     0x00000002u
+#define EXS_SERVICE_STOP_PENDING      0x00000003u
+#define EXS_SERVICE_RUNNING           0x00000004u
+#define EXS_SERVICE_ACCEPT_STOP       0x00000001u
+#define EXS_SERVICE_ACCEPT_SHUTDOWN   0x00000004u
+#define EXS_SERVICE_CONTROL_STOP      0x00000001u
+#define EXS_SERVICE_CONTROL_SHUTDOWN  0x00000005u
+#define EXS_SERVICE_CONTROL_INTERROGATE 0x00000004u
+#define EXS_INFINITE                  0xFFFFFFFFu
+#define EXS_MAX_CHILDREN              64
+
+/* Fallback service name, matching ExServiceAccountHostServiceName(). */
+static const WCHAR kServiceName[] =
+    { 'E','x','W','2','k','S','e','r','v','i','c','e','A','c','c','o','u','n','t','H','o','s','t', 0 };
+
+/*---------------------------------------------------------------------------
+  Shared service state. The service runs single-instance, so file-scope state
+  is appropriate; it is touched only by ServiceMain and the control handler.
+---------------------------------------------------------------------------*/
+static EXS_SERVICE_STATUS_HANDLE g_statusHandle = (EXS_SERVICE_STATUS_HANDLE)0;
+static EXS_SERVICE_STATUS        g_status;
+static HANDLE                    g_stopEvent = (HANDLE)0;
+static HANDLE                    g_children[EXS_MAX_CHILDREN];
+static DWORD                     g_childCount = 0;
+
+/* Resolve a named export from ExAdvapi.dll (cached module handle). */
+static FARPROC ExsResolveAdvapi(const char *name)
+{
+    static EXS_HMODULE advapi = (EXS_HMODULE)0;
+    if (advapi == (EXS_HMODULE)0)
+        advapi = LoadLibraryW(L"ExAdvapi.dll");
+    if (advapi == (EXS_HMODULE)0)
+        return (FARPROC)0;
+    return GetProcAddress(advapi, name);
+}
+
+/* Push the current status to the SCM. */
+static void ExsReport(DWORD state, DWORD checkPoint, DWORD waitHint)
+{
+    g_status.dwServiceType             = EXS_SERVICE_WIN32_OWN_PROCESS;
+    g_status.dwCurrentState            = state;
+    g_status.dwControlsAccepted        = (state == EXS_SERVICE_START_PENDING)
+                                         ? 0
+                                         : (EXS_SERVICE_ACCEPT_STOP | EXS_SERVICE_ACCEPT_SHUTDOWN);
+    g_status.dwWin32ExitCode           = 0;
+    g_status.dwServiceSpecificExitCode = 0;
+    g_status.dwCheckPoint              = checkPoint;
+    g_status.dwWaitHint                = waitHint;
+    if (g_statusHandle != (EXS_SERVICE_STATUS_HANDLE)0)
+        SetServiceStatus(g_statusHandle, &g_status);
+}
+
+/* SCM control handler: begin an orderly stop on STOP / SHUTDOWN. */
+static VOID WINAPI ExsControlHandler(DWORD control)
+{
+    switch (control) {
+    case EXS_SERVICE_CONTROL_STOP:
+    case EXS_SERVICE_CONTROL_SHUTDOWN:
+        ExsReport(EXS_SERVICE_STOP_PENDING, 1, 3000);
+        if (g_stopEvent != (HANDLE)0)
+            SetEvent(g_stopEvent);                 /* wake ServiceMain to tear down */
+        break;
+    default:
+        ExsReport(g_status.dwCurrentState, 0, 0);  /* re-report current state       */
+        break;
+    }
+}
+
+/* Watcher thread: normalize account-service ObjectNames from the full
+   "NT AUTHORITY\<account>" form (which makes the W2K SCM inject an unstartable
+   Net Logon dependency) to the ".\<account>" local form, continuously, for the
+   life of the service. Runs on its own thread so ServiceMain stays responsive to
+   the SCM; it is abandoned (dies with the process) on service stop. */
+static DWORD WINAPI ExsAccountWatchThread(void *param)
+{
+    PFN_WatchNames watchNames = (PFN_WatchNames)ExsResolveAdvapi("ExWatchServiceAccountNames");
+    (void)param;
+    if (watchNames != (PFN_WatchNames)0)
+        watchNames();          /* returns only if the service DB can no longer be watched */
+    return 0;
+}
+
+/* Establish the persistent LocalService/NetworkService account base (ProfileList
+   footprint + SeServiceLogonRight + mounted S-1-5-19/20 hives) and start the
+   ObjectName watcher. Called once at service start so the accounts are always up
+   from boot. Every step is idempotent, so a re-start simply re-asserts them. */
+static void ExsEstablishAccountBase(void)
+{
+    PFN_RegisterAccounts registerAccounts =
+        (PFN_RegisterAccounts)ExsResolveAdvapi("ExRegisterServiceAccounts");
+    EXS_HMODULE          k32;
+    PFN_CreateThread     createThread;
+
+    if (registerAccounts != (PFN_RegisterAccounts)0)
+        registerAccounts();        /* accounts + service-logon right + hives (idempotent) */
+
+    /* Start the ObjectName watcher on its own thread (CreateThread resolved at run
+       time to avoid adding an import; kernel32 is already loaded). */
+    k32 = LoadLibraryW(L"kernel32.dll");
+    createThread = (k32 != (EXS_HMODULE)0)
+                 ? (PFN_CreateThread)GetProcAddress(k32, "CreateThread")
+                 : (PFN_CreateThread)0;
+    if (createThread != (PFN_CreateThread)0) {
+        HANDLE th = createThread(0, 0, (void *)ExsAccountWatchThread, 0, 0, 0);
+        if (th != (HANDLE)0)
+            CloseHandle(th);       /* detached: the watcher runs until the process exits */
+    }
+}
+
+/* Service body: establish the account base + watcher, launch the configured
+   targets, then wait for a stop request. */
+static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
+{
+    PFN_LaunchAll launchAll;
+    DWORD launched = 0, failed = 0, i;
+
+    (void)argc; (void)argv;
+
+    g_statusHandle = RegisterServiceCtrlHandlerW(kServiceName, ExsControlHandler);
+    if (g_statusHandle == (EXS_SERVICE_STATUS_HANDLE)0)
+        return;                                    /* cannot run without a handle   */
+
+    ExsReport(EXS_SERVICE_START_PENDING, 1, 3000);
+
+    g_stopEvent = CreateEventW(0, TRUE /*manual reset*/, FALSE /*nonsignaled*/, 0);
+    if (g_stopEvent == (HANDLE)0) {
+        ExsReport(EXS_SERVICE_STOPPED, 0, 0);
+        return;
+    }
+
+    /* Make LocalService / NetworkService always available, from boot, and keep the
+       ObjectName watcher running -- so any account-service installed later (such as
+       Office's osppsvc) can always start without a per-install bring-up. */
+    ExsEstablishAccountBase();
+
+    /* Launch the configured LocalService / NetworkService targets. A launch that
+       fails (package not yet active, missing privilege) is counted, not faked;
+       the service still runs so it can be managed and retried. */
+    launchAll = (PFN_LaunchAll)ExsResolveAdvapi("ExServiceAccountHostLaunchAll");
+    if (launchAll != (PFN_LaunchAll)0)
+        launchAll(g_children, EXS_MAX_CHILDREN, &launched, &failed);
+    g_childCount = (launched < EXS_MAX_CHILDREN) ? launched : EXS_MAX_CHILDREN;
+
+    ExsReport(EXS_SERVICE_RUNNING, 0, 0);
+
+    /* Run until the SCM asks us to stop. */
+    WaitForSingleObject(g_stopEvent, EXS_INFINITE);
+
+    /* Orderly shutdown: stop the children we launched, then report stopped. */
+    ExsReport(EXS_SERVICE_STOP_PENDING, 2, 3000);
+    for (i = 0; i < g_childCount; i++) {
+        if (g_children[i] != (HANDLE)0) {
+            TerminateProcess(g_children[i], 0);
+            CloseHandle(g_children[i]);
+            g_children[i] = (HANDLE)0;
+        }
+    }
+    CloseHandle(g_stopEvent);
+    g_stopEvent = (HANDLE)0;
+    ExsReport(EXS_SERVICE_STOPPED, 0, 0);
+}
+
+/* Does the command line contain the given ASCII option (case-insensitive)? */
+static int ExsHasOption(const WCHAR *cmd, const char *opt)
+{
+    ULONG i, j;
+    if (cmd == (const WCHAR *)0) return 0;
+    for (i = 0; cmd[i] != 0; i++) {
+        for (j = 0; opt[j] != 0; j++) {
+            WCHAR a = cmd[i + j];
+            WCHAR b = (WCHAR)(unsigned char)opt[j];
+            if (a >= L'A' && a <= L'Z') a = (WCHAR)(a - L'A' + L'a');
+            if (b >= L'A' && b <= L'Z') b = (WCHAR)(b - L'A' + L'a');
+            if (a != b) break;
+        }
+        if (opt[j] == 0) return 1;                 /* matched the whole option      */
+    }
+    return 0;
+}
+
+/* Program body: dispatch to install / uninstall / run-as-service. */
+static int ExsMain(void)
+{
+    const WCHAR *cmd = GetCommandLineW();
+
+    if (ExsHasOption(cmd, "/install") || ExsHasOption(cmd, "-install")) {
+        PFN_InstallW install = (PFN_InstallW)ExsResolveAdvapi("ExInstallServiceAccountHostW");
+        WCHAR imagePath[520];
+        if (install == (PFN_InstallW)0) return 2;  /* ExAdvapi.dll not found        */
+        if (GetModuleFileNameW((EXS_HMODULE)0, imagePath, 520) == 0) return 3;
+        return (int)install(imagePath);            /* 0 = success, else Win32 error */
+    }
+
+    if (ExsHasOption(cmd, "/uninstall") || ExsHasOption(cmd, "-uninstall")) {
+        PFN_Uninstall uninstall = (PFN_Uninstall)ExsResolveAdvapi("ExUninstallServiceAccountHost");
+        if (uninstall == (PFN_Uninstall)0) return 2;
+        return (int)uninstall();
+    }
+
+    /* No option: we were launched by the SCM. Enter the dispatcher. */
+    {
+        EXS_SERVICE_TABLE_ENTRY table[2];
+        table[0].lpServiceName = (WCHAR *)kServiceName;
+        table[0].lpServiceProc = ExsServiceMain;
+        table[1].lpServiceName = (WCHAR *)0;       /* NULL-terminated table         */
+        table[1].lpServiceProc = (EXS_SERVICE_MAIN)0;
+        if (!StartServiceCtrlDispatcherW(table))
+            return 1;                              /* not started by the SCM        */
+    }
+    return 0;
+}
+
+/* Freestanding entry point: no CRT, so run the body and exit with its result. */
+void __stdcall start(void) { ExitProcess((UINT)ExsMain()); }

@@ -1,0 +1,572 @@
+ÿþ=== Verbose logging started: 12/3/2026  7:16:09  Build type: SHIP UNICODE 4.05.6001.00  Calling process: C:\WINNT\system32\msiexec.exe ===
+MSI (c) (58:7C) [07:16:09:656]: Resetting cached policy values
+MSI (c) (58:7C) [07:16:09:656]: Machine policy value 'Debug' is 7
+MSI (c) (58:7C) [07:16:09:656]: ******* RunEngine:
+           ******* Product: D:\MSXML6SD.MSI
+           ******* Action: 
+           ******* CommandLine:  
+MSI (c) (58:7C) [07:16:09:859]: Machine policy value 'DisableUserInstalls' is 0
+MSI (c) (58:7C) [07:16:11:531]: Cloaking enabled.
+MSI (c) (58:7C) [07:16:11:531]: Attempting to enable all disabled privileges before calling Install on Server
+MSI (c) (58:7C) [07:16:11:687]: End dialog not enabled
+MSI (c) (58:7C) [07:16:11:687]: Original package ==> D:\MSXML6SD.MSI
+MSI (c) (58:7C) [07:16:11:687]: Package we're running from ==> C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\2715eb.msi
+MSI (c) (58:7C) [07:16:11:750]: APPCOMPAT: looking for appcompat database entry with ProductCode '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'.
+MSI (c) (58:7C) [07:16:11:750]: APPCOMPAT: no matching ProductCode found in database.
+MSI (c) (58:7C) [07:16:11:750]: MSCOREE not loaded loading copy from system32
+MSI (c) (58:7C) [07:16:11:765]: Machine policy value 'TransformsSecure' is 0
+MSI (c) (58:7C) [07:16:11:765]: User policy value 'TransformsAtSource' is 0
+MSI (c) (58:7C) [07:16:11:781]: Machine policy value 'DisablePatch' is 0
+MSI (c) (58:7C) [07:16:11:781]: Machine policy value 'AllowLockdownPatch' is 0
+MSI (c) (58:7C) [07:16:11:781]: Machine policy value 'DisableLUAPatching' is 0
+MSI (c) (58:7C) [07:16:11:781]: Machine policy value 'DisableFlyWeightPatching' is 0
+MSI (c) (58:7C) [07:16:11:796]: APPCOMPAT: looking for appcompat database entry with ProductCode '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'.
+MSI (c) (58:7C) [07:16:11:796]: APPCOMPAT: no matching ProductCode found in database.
+MSI (c) (58:7C) [07:16:11:796]: Transforms are not secure.
+MSI (c) (58:7C) [07:16:11:796]: PROPERTY CHANGE: Adding MsiLogFileLocation property. Its value is 'C:\msxr.log'.
+MSI (c) (58:7C) [07:16:11:812]: Command Line: CURRENTDIRECTORY=C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp CLIENTUILEVEL=1 CLIENTPROCESSID=600 %HOMEPATH=\Documents and Settings\Administrator %HOMEDRIVE=C: %HOMESHARE= 
+MSI (c) (58:7C) [07:16:11:812]: PROPERTY CHANGE: Adding PackageCode property. Its value is '{C85CF064-9A6D-4E54-9994-B4E1BFA1102C}'.
+MSI (c) (58:7C) [07:16:11:812]: Product Code passed to Engine.Initialize:           ''
+MSI (c) (58:7C) [07:16:11:812]: Product Code from property table before transforms: '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'
+MSI (c) (58:7C) [07:16:11:812]: Product Code from property table after transforms:  '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}'
+MSI (c) (58:7C) [07:16:11:812]: Product not registered: beginning first-time install
+MSI (c) (58:7C) [07:16:11:812]: PROPERTY CHANGE: Adding ProductState property. Its value is '-1'.
+MSI (c) (58:7C) [07:16:11:812]: Entering CMsiConfigurationManager::SetLastUsedSource.
+MSI (c) (58:7C) [07:16:11:812]: User policy value 'SearchOrder' is 'nmu'
+MSI (c) (58:7C) [07:16:11:828]: Adding new sources is allowed.
+MSI (c) (58:7C) [07:16:11:828]: PROPERTY CHANGE: Adding PackagecodeChanging property. Its value is '1'.
+MSI (c) (58:7C) [07:16:11:828]: Package name extracted from package path: 'MSXML6SD.MSI'
+MSI (c) (58:7C) [07:16:11:828]: Package to be registered: 'MSXML6SD.MSI'
+MSI (c) (58:7C) [07:16:11:843]: Note: 1: 2262 2: AdminProperties 3: -2147287038 
+MSI (c) (58:7C) [07:16:11:843]: Machine policy value 'DisableMsi' is 0
+MSI (c) (58:7C) [07:16:11:843]: Machine policy value 'AlwaysInstallElevated' is 0
+MSI (c) (58:7C) [07:16:11:843]: User policy value 'AlwaysInstallElevated' is 0
+MSI (c) (58:7C) [07:16:11:843]: Product installation will be elevated because user is admin and product is being installed per-machine.
+MSI (c) (58:7C) [07:16:11:843]: Running product '{DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}' with elevated privileges: Product is assigned.
+MSI (c) (58:7C) [07:16:11:859]: PROPERTY CHANGE: Adding CURRENTDIRECTORY property. Its value is 'C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp'.
+MSI (c) (58:7C) [07:16:11:859]: PROPERTY CHANGE: Adding CLIENTUILEVEL property. Its value is '1'.
+MSI (c) (58:7C) [07:16:11:859]: PROPERTY CHANGE: Adding CLIENTPROCESSID property. Its value is '600'.
+MSI (c) (58:7C) [07:16:11:859]: PROPERTY CHANGE: Adding MsiSystemRebootPending property. Its value is '1'.
+MSI (c) (58:7C) [07:16:11:859]: TRANSFORMS property is now: 
+MSI (c) (58:7C) [07:16:11:859]: PROPERTY CHANGE: Adding VersionDatabase property. Its value is '300'.
+MSI (c) (58:7C) [07:16:11:859]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Application Data
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Favorites
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\NetHood
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\PrintHood
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Recent
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\SendTo
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Templates
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Application Data
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Local Settings\Application Data
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\My Documents\My Pictures
+MSI (c) (58:7C) [07:16:11:875]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Administrative Tools
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Startup
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Start Menu
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Desktop
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Administrative Tools
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs\Startup
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu\Programs
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Start Menu
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\Administrator\Desktop
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\Documents and Settings\All Users.WINNT\Templates
+MSI (c) (58:7C) [07:16:11:890]: SHELL32::SHGetFolderPath returned: C:\WINNT\Fonts
+MSI (c) (58:7C) [07:16:11:906]: Note: 1: 2898 2: MS Sans Serif 3: MS Sans Serif 4: 0 5: 16 
+MSI (c) (58:7C) [07:16:11:921]: MSCOREE not loaded loading copy from system32
+MSI (c) (58:7C) [07:16:11:921]: PROPERTY CHANGE: Adding Privileged property. Its value is '1'.
+MSI (c) (58:7C) [07:16:11:921]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (c) (58:7C) [07:16:11:921]: PROPERTY CHANGE: Adding USERNAME property. Its value is 'Administrator'.
+MSI (c) (58:7C) [07:16:11:921]: Note: 1: 1402 2: HKEY_CURRENT_USER\Software\Microsoft\MS Setup (ACME)\User Info 3: 2 
+MSI (c) (58:7C) [07:16:11:921]: PROPERTY CHANGE: Adding COMPANYNAME property. Its value is 'ExWrapper'.
+MSI (c) (58:7C) [07:16:11:921]: PROPERTY CHANGE: Adding DATABASE property. Its value is 'C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\2715eb.msi'.
+MSI (c) (58:7C) [07:16:11:921]: PROPERTY CHANGE: Adding OriginalDatabase property. Its value is 'D:\MSXML6SD.MSI'.
+MSI (c) (58:7C) [07:16:11:921]: Machine policy value 'MsiDisableEmbeddedUI' is 0
+MSI (c) (58:7C) [07:16:11:921]: PROPERTY CHANGE: Adding SourceDir property. Its value is 'D:\'.
+MSI (c) (58:7C) [07:16:11:921]: PROPERTY CHANGE: Adding SOURCEDIR property. Its value is 'D:\'.
+MSI (c) (58:D0) [07:16:11:953]: PROPERTY CHANGE: Adding VersionHandler property. Its value is '4.05'.
+=== Logging started: 12/3/2026  7:16:12 ===
+MSI (c) (58:7C) [07:16:12:093]: Note: 1: 2205 2:  3: PatchPackage 
+MSI (c) (58:7C) [07:16:12:093]: Machine policy value 'DisableRollback' is 0
+MSI (c) (58:7C) [07:16:12:093]: User policy value 'DisableRollback' is 0
+MSI (c) (58:7C) [07:16:12:093]: PROPERTY CHANGE: Adding UILevel property. Its value is '4'.
+MSI (c) (58:7C) [07:16:12:109]: PROPERTY CHANGE: Adding ACTION property. Its value is 'INSTALL'.
+MSI (c) (58:7C) [07:16:12:109]: Doing action: INSTALL
+Action 7:16:12: INSTALL. 
+Action start 7:16:12: INSTALL.
+MSI (c) (58:7C) [07:16:12:140]: UI Sequence table 'InstallUISequence' is present and populated.
+MSI (c) (58:7C) [07:16:12:140]: Running UISequence
+MSI (c) (58:7C) [07:16:12:140]: PROPERTY CHANGE: Adding EXECUTEACTION property. Its value is 'INSTALL'.
+MSI (c) (58:7C) [07:16:12:156]: Doing action: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2
+Action 7:16:12: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2. 
+Action start 7:16:12: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2.
+MSI (c) (58:7C) [07:16:12:156]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2' 
+MSI (c) (58:7C) [07:16:12:171]: PROPERTY CHANGE: Adding ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\'.
+Action ended 7:16:12: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2. Return value 1.
+MSI (c) (58:7C) [07:16:12:171]: Skipping action: SkipInstallCA (condition is false)
+MSI (c) (58:7C) [07:16:12:171]: Doing action: LaunchConditions
+Action 7:16:12: LaunchConditions. Evaluating launch conditions
+Action start 7:16:12: LaunchConditions.
+Action ended 7:16:12: LaunchConditions. Return value 1.
+MSI (c) (58:7C) [07:16:12:171]: Doing action: FindRelatedProducts
+Action 7:16:12: FindRelatedProducts. Searching for related applications
+Action start 7:16:12: FindRelatedProducts.
+Action ended 7:16:12: FindRelatedProducts. Return value 1.
+MSI (c) (58:7C) [07:16:12:187]: Skipping action: CA_SetRefCountUpgradeFlag (condition is false)
+MSI (c) (58:7C) [07:16:12:187]: Skipping action: CA_SetRefCountNewerFoundFlag (condition is false)
+MSI (c) (58:7C) [07:16:12:187]: Doing action: IsPendingRebootKey
+Action 7:16:12: IsPendingRebootKey. 
+Action start 7:16:12: IsPendingRebootKey.
+MSI (c) (58:7C) [07:16:12:187]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'IsPendingRebootKey' 
+MSI (c) (58:EC) [07:16:12:218]: Invoking remote custom action. DLL: C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\MSI4.tmp, Entrypoint: IsPendingReboot
+MSI (c) (58:5C) [07:16:12:265]: Cloaking enabled.
+MSI (c) (58:5C) [07:16:12:265]: Attempting to enable all disabled privileges before calling Install on Server
+MSI (c) (58:5C) [07:16:12:281]: Connected to service for CA interface.
+PendingFileRenameOperations contains:
+\??\C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\ose00000.exe~~\??\C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\ose00001.exe~~
+No file in package listed in PendingFileRenameOperations
+Action ended 7:16:12: IsPendingRebootKey. Return value 1.
+MSI (c) (58:7C) [07:16:12:906]: Skipping action: UpgradeDlg (condition is false)
+MSI (c) (58:7C) [07:16:12:906]: Doing action: SetupInitializationDlg
+Action 7:16:12: SetupInitializationDlg. 
+Action start 7:16:12: SetupInitializationDlg.
+MSI (c) (58:7C) [07:16:12:921]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'SetupInitializationDlg' 
+Info 2898.For Tahoma8 textstyle, the system created a 'Tahoma' font, in 0 character set, of 13 pixels height.
+Info 2898.For DlgTitleStyleB textstyle, the system created a 'Tahoma' font, in 0 character set, of 16 pixels height.
+Action 7:16:13: SetupInitializationDlg. Dialog created
+Action ended 7:16:13: SetupInitializationDlg. Return value 1.
+MSI (c) (58:7C) [07:16:13:125]: Skipping action: CA_ErrorNewerVersion (condition is false)
+MSI (c) (58:7C) [07:16:13:125]: Skipping action: CA_ErrorDifferentLang (condition is false)
+MSI (c) (58:7C) [07:16:13:125]: Doing action: AppSearch
+Action 7:16:13: AppSearch. Searching for installed applications
+Action start 7:16:13: AppSearch.
+MSI (c) (58:7C) [07:16:13:140]: Note: 1: 2205 2:  3: AppSearch 
+MSI (c) (58:7C) [07:16:13:140]: Note: 1: 2228 2:  3: AppSearch 4: SELECT `Property`, `Signature_` FROM `AppSearch` 
+Action ended 7:16:13: AppSearch. Return value 0.
+MSI (c) (58:7C) [07:16:13:140]: Skipping action: CA_ErrorPendingReboot (condition is false)
+MSI (c) (58:7C) [07:16:13:140]: Doing action: CCPSearch
+Action 7:16:13: CCPSearch. Searching for qualifying products
+Action start 7:16:13: CCPSearch.
+MSI (c) (58:7C) [07:16:13:156]: Note: 1: 2205 2:  3: CCPSearch 
+MSI (c) (58:7C) [07:16:13:156]: Note: 1: 2228 2:  3: CCPSearch 4: SELECT `Signature_` FROM `CCPSearch` 
+Action ended 7:16:13: CCPSearch. Return value 0.
+MSI (c) (58:7C) [07:16:13:156]: Doing action: RMCCPSearch
+Action 7:16:13: RMCCPSearch. Searching for qualifying products
+Action start 7:16:13: RMCCPSearch.
+MSI (c) (58:7C) [07:16:13:156]: Note: 1: 2205 2:  3: CCPSearch 
+MSI (c) (58:7C) [07:16:13:156]: Note: 1: 2228 2:  3: CCPSearch 4: SELECT `Signature_` FROM `CCPSearch` 
+Action ended 7:16:13: RMCCPSearch. Return value 0.
+MSI (c) (58:7C) [07:16:13:171]: Doing action: ValidateProductID
+Action 7:16:13: ValidateProductID. 
+Action start 7:16:13: ValidateProductID.
+Action ended 7:16:13: ValidateProductID. Return value 1.
+MSI (c) (58:7C) [07:16:13:187]: Doing action: CostInitialize
+Action 7:16:13: CostInitialize. Computing space requirements
+Action start 7:16:13: CostInitialize.
+MSI (c) (58:7C) [07:16:13:187]: Machine policy value 'MaxPatchCacheSize' is 10
+MSI (c) (58:7C) [07:16:13:250]: Note: 1: 1336 2: 112 3: E:\ 
+MSI (c) (58:7C) [07:16:13:250]: PROPERTY CHANGE: Adding ROOTDRIVE property. Its value is 'D:\'.
+MSI (c) (58:7C) [07:16:13:265]: PROPERTY CHANGE: Adding CostingComplete property. Its value is '0'.
+Action ended 7:16:13: CostInitialize. Return value 1.
+MSI (c) (58:7C) [07:16:13:265]: Doing action: FileCost
+Action 7:16:13: FileCost. Computing space requirements
+Action start 7:16:13: FileCost.
+MSI (c) (58:7C) [07:16:13:281]: Note: 1: 2262 2: MsiAssembly 3: -2147287038 
+MSI (c) (58:7C) [07:16:13:281]: Note: 1: 2205 2:  3: Registry 
+MSI (c) (58:7C) [07:16:13:281]: Note: 1: 2205 2:  3: Registry 
+MSI (c) (58:7C) [07:16:13:281]: Note: 1: 2262 2: Class 3: -2147287038 
+MSI (c) (58:7C) [07:16:13:296]: Note: 1: 2262 2: Extension 3: -2147287038 
+MSI (c) (58:7C) [07:16:13:296]: Note: 1: 2262 2: TypeLib 3: -2147287038 
+Action ended 7:16:13: FileCost. Return value 1.
+MSI (c) (58:7C) [07:16:13:296]: Doing action: IsolateComponents
+Action 7:16:13: IsolateComponents. 
+Action start 7:16:13: IsolateComponents.
+Action ended 7:16:13: IsolateComponents. Return value 0.
+MSI (c) (58:7C) [07:16:13:312]: Doing action: CostFinalize
+Action 7:16:13: CostFinalize. Computing space requirements
+Action start 7:16:13: CostFinalize.
+MSI (c) (58:7C) [07:16:13:328]: PROPERTY CHANGE: Adding OutOfDiskSpace property. Its value is '0'.
+MSI (c) (58:7C) [07:16:13:328]: PROPERTY CHANGE: Adding OutOfNoRbDiskSpace property. Its value is '0'.
+MSI (c) (58:7C) [07:16:13:328]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceAvailable property. Its value is '0'.
+MSI (c) (58:7C) [07:16:13:328]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceRequired property. Its value is '0'.
+MSI (c) (58:7C) [07:16:13:328]: PROPERTY CHANGE: Adding PrimaryVolumeSpaceRemaining property. Its value is '0'.
+MSI (c) (58:7C) [07:16:13:328]: Note: 1: 2205 2:  3: Patch 
+MSI (c) (58:7C) [07:16:13:328]: Note: 1: 2262 2: Condition 3: -2147287038 
+MSI (c) (58:7C) [07:16:13:328]: PROPERTY CHANGE: Adding TARGETDIR property. Its value is 'D:\'.
+MSI (c) (58:7C) [07:16:13:343]: PROPERTY CHANGE: Adding MSXML property. Its value is 'C:\Program Files\MSXML 6.0\'.
+MSI (c) (58:7C) [07:16:13:343]: PROPERTY CHANGE: Adding MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Program Files\MSXML 6.0\inc\'.
+MSI (c) (58:7C) [07:16:13:343]: PROPERTY CHANGE: Adding MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Program Files\MSXML 6.0\lib\'.
+MSI (c) (58:7C) [07:16:13:343]: PROPERTY CHANGE: Adding MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Program Files\MSXML 6.0\Docs\'.
+MSI (c) (58:7C) [07:16:13:343]: PROPERTY CHANGE: Adding MSXMLDocMenu.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 property. Its value is 'C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\MSXML 6.0\'.
+MSI (c) (58:7C) [07:16:13:343]: Target path resolution complete. Dumping Directory table...
+MSI (c) (58:7C) [07:16:13:343]: Note: target paths subject to change (via custom actions or browsing)
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: TARGETDIR	, Object: D:\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: DesktopFolder	, Object: C:\Documents and Settings\All Users.WINNT\Desktop\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: ProgramFilesFolder	, Object: C:\Program Files\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: MSXML	, Object: C:\Program Files\MSXML 6.0\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Program Files\MSXML 6.0\inc\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Program Files\MSXML 6.0\lib\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Program Files\MSXML 6.0\Docs\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+MSI (c) (58:7C) [07:16:13:343]: Dir (target): Key: MSXMLDocMenu.D84EC5FD_3B2B_4205_876F_5B337A6F88A2	, Object: C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\MSXML 6.0\
+Action ended 7:16:13: CostFinalize. Return value 1.
+MSI (c) (58:7C) [07:16:13:375]: Doing action: CA_SetARPINSTALLLOCATION
+Action 7:16:13: CA_SetARPINSTALLLOCATION. 
+Action start 7:16:13: CA_SetARPINSTALLLOCATION.
+MSI (c) (58:7C) [07:16:13:390]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'CA_SetARPINSTALLLOCATION' 
+Action ended 7:16:13: CA_SetARPINSTALLLOCATION. Return value 1.
+MSI (c) (58:7C) [07:16:13:390]: Doing action: MigrateFeatureStates
+Action 7:16:13: MigrateFeatureStates. Migrating feature states from related applications
+Action start 7:16:13: MigrateFeatureStates.
+Action ended 7:16:13: MigrateFeatureStates. Return value 0.
+MSI (c) (58:7C) [07:16:13:390]: Doing action: InstallWelcomeDlg
+Action 7:16:13: InstallWelcomeDlg. 
+Action start 7:16:13: InstallWelcomeDlg.
+MSI (c) (58:7C) [07:16:13:406]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'InstallWelcomeDlg' 
+DEBUG: Error 2726:  Action not found: InstallWelcomeDlg
+The installer has encountered an unexpected error installing this package. This may indicate a problem with this package. The error code is 2726. The arguments are: InstallWelcomeDlg, , 
+Action ended 7:16:13: InstallWelcomeDlg. Return value 0.
+MSI (c) (58:7C) [07:16:13:421]: Skipping action: MaintenanceWelcomeDlg (condition is false)
+MSI (c) (58:7C) [07:16:13:421]: Skipping action: PatchWelcomeDlg (condition is false)
+MSI (c) (58:7C) [07:16:13:421]: Doing action: SetupProgressDlg
+Action 7:16:13: SetupProgressDlg. 
+Action start 7:16:13: SetupProgressDlg.
+MSI (c) (58:7C) [07:16:13:437]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'SetupProgressDlg' 
+Info 2898.For DlgTextStyleB textstyle, the system created a 'Tahoma' font, in 0 character set, of 13 pixels height.
+Action 7:16:13: SetupProgressDlg. Dialog created
+Action ended 7:16:13: SetupProgressDlg. Return value 1.
+MSI (c) (58:7C) [07:16:13:531]: Doing action: ExecuteAction
+Action 7:16:13: ExecuteAction. 
+Action start 7:16:13: ExecuteAction.
+MSI (c) (58:7C) [07:16:13:546]: PROPERTY CHANGE: Adding SECONDSEQUENCE property. Its value is '1'.
+MSI (c) (58:7C) [07:16:13:562]: Grabbed execution mutex.
+MSI (c) (58:7C) [07:16:13:562]: Incrementing counter to disable shutdown. Counter after increment: 0
+MSI (c) (58:7C) [07:16:13:562]: Switching to server: MSXML="C:\Program Files\MSXML 6.0\" TARGETDIR="D:\" COMPANYNAME="ExWrapper" USERNAME="Administrator" MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2="C:\Program Files\MSXML 6.0\Docs\" MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2="C:\Program Files\MSXML 6.0\lib\" MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2="C:\Program Files\MSXML 6.0\inc\" CURRENTDIRECTORY="C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp" CLIENTUILEVEL="1" CLIENTPROCESSID="600" SOURCEDIR="D:\" ACTION="INSTALL" EXECUTEACTION="INSTALL" SECONDSEQUENCE="1" ROOTDRIVE="D:\"  ADDLOCAL=XMLSDK  
+MSI (c) (58:7C) [07:16:13:609]: Back from server. Return value: 1603
+MSI (c) (58:7C) [07:16:13:609]: Decrementing counter to disable shutdown. If counter >= 0, shutdown will be denied.  Counter after decrement: -1
+MSI (c) (58:7C) [07:16:13:609]: PROPERTY CHANGE: Deleting SECONDSEQUENCE property. Its current value is '1'.
+Action ended 7:16:13: ExecuteAction. Return value 3.
+MSI (c) (58:7C) [07:16:13:625]: Doing action: SetupCompleteErrorDlg
+Action 7:16:13: SetupCompleteErrorDlg. 
+Action start 7:16:13: SetupCompleteErrorDlg.
+MSI (c) (58:7C) [07:16:13:640]: Note: 1: 2235 2:  3: ExtendedType 4: SELECT `Action`,`Type`,`Source`,`Target`, NULL, `ExtendedType` FROM `CustomAction` WHERE `Action` = 'SetupCompleteErrorDlg' 
+DEBUG: Error 2726:  Action not found: SetupCompleteErrorDlg
+The installer has encountered an unexpected error installing this package. This may indicate a problem with this package. The error code is 2726. The arguments are: SetupCompleteErrorDlg, , 
+Action ended 7:16:13: SetupCompleteErrorDlg. Return value 0.
+Action ended 7:16:13: INSTALL. Return value 3.
+MSI (c) (58:7C) [07:16:13:671]: Destroying RemoteAPI object.
+MSI (c) (58:5C) [07:16:13:687]: Custom Action Manager thread ending.
+Property(C): ProductCode = {DF67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+Property(C): Manufacturer = Microsoft Corporation
+Property(C): ProductVersion = 6.00.3883.8
+Property(C): ProductLanguage = 1033
+Property(C): UpgradeCode = {A2E4A883-A3AA-4FA7-86D2-44F500F818B0}
+Property(C): ARPPRODUCTICON = ARPIco
+Property(C): PIDTemplate = 53934<````=````=````=````=`````>@@@@@
+Property(C): PROMPTROLLBACKCOST = P
+Property(C): DiskPrompt = [1]
+Property(C): INSTALLLEVEL = 100
+Property(C): ALLUSERS = 1
+Property(C): InstallMode = Typical
+Property(C): ErrorIcon = ErrorIco
+Property(C): SuccessIcon = SuccessIco
+Property(C): WarningIcon = WarningIco
+Property(C): LicenseIcon = LicenseIco
+Property(C): SetupIcon = SetupIco
+Property(C): CompleteIcon = CompleteIco
+Property(C): CustomIcon = CustomIco
+Property(C): RepairIcon = RepairIco
+Property(C): RemoveIcon = RemoveIco
+Property(C): ModifyIcon = ModifyIco
+Property(C): NewIcon = NewIco
+Property(C): UpIcon = UpIco
+Property(C): DialogBanner = BannerBmp
+Property(C): WelcomeBmp = WelcomeBmp
+Property(C): ApplicationUsers = AllUsers
+Property(C): Details = 0
+Property(C): AgreeToLicense = No
+Property(C): _IsMaintenance = Reinstall
+Property(C): _IsMaintenance2 = Modify
+Property(C): ReinstallModeText = omus
+Property(C): Display_IsBitmapDlg = 1
+Property(C): Interrupted = 0
+Property(C): ProductID = none
+Property(C): ISENABLEDWUSFINISHDIALOG = 1
+Property(C): SQLServerText1 = 0
+Property(C): SQLServerVersionText1 = 0
+Property(C): SQLServerVersionText2 = 0
+Property(C): SQLServerVersionText3 = 0
+Property(C): CA_ERRORCOUNT = 0
+Property(C): CA_WARNINGCOUNT = 0
+Property(C): CA_SUCCESSCOUNT = 0
+Property(C): MINIMUMOS = true
+Property(C): UI_SHOWCOPYRIGHT = yes
+Property(C): ShowUserRegistrationDlg = 1
+Property(C): ErrorDialog = ErrorDlg
+Property(C): DefaultUIFont = Tahoma8
+Property(C): VersionNT = 500
+Property(C): ARPHELPLINK = http://msdn.microsoft.com/data
+Property(C): SecureCustomProperties = NEWFOUND999893F976BBB4A4DAD8F62CFA4D7C55;UPGRADE999893F976BBB4A4DAD8F62CFA4D7C55
+Property(C): MSXML = C:\Program Files\MSXML 6.0\
+Property(C): SourceDir = D:\
+Property(C): TARGETDIR = D:\
+Property(C): DesktopFolder = C:\Documents and Settings\All Users.WINNT\Desktop\
+Property(C): ProgramFilesFolder = C:\Program Files\
+Property(C): ButtonTextStyle = {\ButtonTextStyle}
+Property(C): DlgTextStyle = {\DlgTextStyle}
+Property(C): DlgTextStyleB = {\DlgTextStyleB}
+Property(C): DlgTitleStyle = {\DlgTitleStyle}
+Property(C): DlgTitleStyleB = {\DlgTitleStyleB}
+Property(C): FixedStyle = {\FixedStyle}
+Property(C): COMPANYNAME = ExWrapper
+Property(C): USERNAME = Administrator
+Property(C): DialogTitleSetup = Setup
+Property(C): DialogTitlePatch = Patch
+Property(C): DialogTitleUpgrade = Upgrade
+Property(C): Text_ArrowLeft = < 
+Property(C): Text_ArrowRight =  >
+Property(C): ButtonText_Next = Next
+Property(C): ButtonText_Next_Hot = &Next
+Property(C): ButtonText_Cancel = Cancel
+Property(C): ButtonText_Cancel_Hot = &Cancel
+Property(C): ButtonText_Back = Back
+Property(C): ButtonText_Back_Hot = &Back
+Property(C): ButtonText_Finish = Finish
+Property(C): ButtonText_Finish_Hot = &Finish
+Property(C): ButtonText_Update = Update >
+Property(C): ButtonText_Update_Hot = &Update >
+Property(C): ButtonText_Ok = OK
+Property(C): ButtonText_Ok_Hot = &OK
+Property(C): ButtonText_Yes = Yes
+Property(C): ButtonText_Yes_Hot = &Yes
+Property(C): ButtonText_No = No
+Property(C): ButtonText_No_Hot = &No
+Property(C): ButtonText_Abort = Abort
+Property(C): ButtonText_Abort_Hot = &Abort
+Property(C): ButtonText_Ignore = Ignore
+Property(C): ButtonText_Ignore_Hot = &Ignore
+Property(C): ButtonText_Retry = Retry
+Property(C): ButtonText_Retry_Hot = &Retry
+Property(C): ButtonText_Change = Change...
+Property(C): ButtonText_Change_Hot = &Change...
+Property(C): ButtonText_Help = Help
+Property(C): ButtonText_Help_Hot = &Help
+Property(C): ButtonText_Install = Install
+Property(C): ButtonText_Install_Hot = &Install
+Property(C): ButtonText_Exit = Exit
+Property(C): ButtonText_Exit_Hot = &Exit
+Property(C): ButtonText_Remove = Remove
+Property(C): ButtonText_Remove_Hot = &Remove
+Property(C): ButtonText_Space = Space
+Property(C): ButtonText_Space_Hot = &Space
+Property(C): ButtonText_Browse = Browse...
+Property(C): ButtonText_Browse_Hot = Bro&wse...
+Property(C): ButtonText_DiskCost = Disk Cost...
+Property(C): ButtonText_DiskCost_Hot = &Disk Cost...
+Property(C): LabelText_Status = Status
+Property(C): LabelText_SerialNumber = &Serial Number:
+Property(C): LabelText_UserName = &User Name
+Property(C): LabelText_PersonName = Name
+Property(C): LabelText_PersonOrganization = Company
+Property(C): LabelText_InstallTo = Install to
+Property(C): LabelText_Modify = &Modify
+Property(C): LabelText_Repair = Re&pair
+Property(C): LabelText_Remove = &Remove
+Property(C): LabelText_Complete = &Complete
+Property(C): LabelText_Custom = Cu&stom
+Property(C): LabelText_NetworkLocation = &Network location:
+Property(C): LabelText_LookIn = &Look in
+Property(C): LabelText_FolderName = &Folder name
+Property(C): LabelText_FeatureDescription = Feature description
+Property(C): LabelText_CopyFilesFrom = Copy Files from
+Property(C): LabelText_InstallFor = Install this application for
+Property(C): HeadText_AdminWelcome = Welcome to the Install Wizard for 
+Property(C): HeadText_InstallWelcome = Welcome to the Install Wizard for 
+Property(C): HeadText_WelcomePatch = Welcome to the Patch for 
+Property(C): HeadText_SetupWelcome = Welcome to the 
+Property(C): HeadText_SetupWelcome2 =  Setup
+Property(C): HeadText_ResumeInstall = Resuming the Install Wizard for 
+Property(C): HeadText_SetupInterrupted =  Setup Interrupted
+Property(C): HeadText_LicenseAgreement = License Agreement
+Property(C): HeadText_FeatureSelection = Feature Selection
+Property(C): HeadText_NetworkLocation = Network Location
+Property(C): HeadText_ProgramMaintenance = Program Maintenance
+Property(C): HeadText_DiskSpaceRequirements = Disk Space Requirements
+Property(C): HeadText_FilesInUse = Files in Use
+Property(C): HeadText_DatabaseFolder = Database Folder
+Property(C): HeadText_RegistrationInformation = Registration Information
+Property(C): HeadText_CompletingSetup = Completing the 
+Property(C): HeadText_CompletingSetup2 =  Setup
+Property(C): HeadText_InstallingProduct = Installing 
+Property(C): HeadText_UninstallProduct = Uninstalling 
+Property(C): HeadText_ChangeDestinationFolder = Change Current Destination Folder
+Property(C): HeadText_ReadyInstall = Ready to Install the Program
+Property(C): HeadText_ReadyRepair = Ready to Repair the Program
+Property(C): HeadText_ReadyModify = Ready to Modify the Program
+Property(C): HeadText_RemoveProgram = Remove the Program
+Property(C): HeadText_OutOfDiskSpace = Out of Disk Space
+Property(C): DescText_FilesInUse = Some files that need to be updated are currently in use.
+Property(C): DescText_RegistrationInformation = The following information will personalize your installation.
+Property(C): DescText_ServerImage = Setup will create a server image of 
+Property(C): DescText_ServerImage2 =  at a specified network location. To continue, click Next.
+Property(C): DescText_InstallModifyRemove = Setup helps you install, modify or remove 
+Property(C): DescText_InstallModifyRemove2 = . To continue, click Next.
+Property(C): DescText_PatchInstall = The Install Wizard will install the Patch for 
+Property(C): DescText_PatchInstall2 =  on your computer. To continue, click Update.
+Property(C): DescText_WizardComplete = The Install Wizard will complete the installation of 
+Property(C): DescText_WizardComplete2 =  on your computer. To continue, click Next.
+Property(C): DescText_CompleteSuspended = The Install Wizard will complete the suspended installation of 
+Property(C): DescText_CompleteSuspended2 =  on your computer. To continue, click Next.
+Property(C): DescText_SuccessfulInstallation = Setup has installed 
+Property(C): DescText_SuccessfulInstallation2 =  successfully. Click Finish to exit.
+Property(C): DescText_SuccessfulRemove = Setup has removed 
+Property(C): DescText_SuccessfulRemove2 =  successfully. Click Finish to exit.
+Property(C): DescText_SuccessfulRepair = Setup has repaired 
+Property(C): DescText_SuccessfulRepair2 =  successfully. Click Finish to exit.
+Property(C): DescText_SuccessfulModify = Setup has modified 
+Property(C): DescText_SuccessfulModify2 =  successfully. Click Finish to exit.
+Property(C): DescText_SetupInterrupted = Setup was interrupted before 
+Property(C): DescText_SetupInterrupted2 =  could be completely installed.
+Property(C): DescText_PreparingSetup =  Setup is preparing the Install Wizard which will guide you through the program setup process. Please wait.
+Property(C): DescText_FeatureSelection = Select the program features you want installed.
+Property(C): DescText_ProgramFeaturesInstall = The program features you selected are being installed.
+Property(C): DescText_ProgramFeaturesUninstall = The program features you selected are being uninstalled.
+Property(C): DescText_ReadLicense = Please read the following license agreement carefully.
+Property(C): DescText_SpecifyNetworkLocation = Specify a network location for the server image of the product.
+Property(C): DescText_BrowseDestination = Browse to the destination folder.
+Property(C): DescText_ModifyRepairRemove = Repair or remove the program.
+Property(C): DescText_ReadyInstallation = Setup is ready to begin installation.
+Property(C): DescText_ChosenRemove = You have chosen to remove the program from your system.
+Property(C): DescText_DiskSpaceRequirements = The disk space required for the installation of the selected features.
+Property(C): DescText_DiskExceedsAvailable = Disk space required for the installation exceeds available disk space.
+Property(C): Text_ReRunSetup = Your system has not been modified. To complete installation at another time, please run setup again.
+Property(C): Text_FinishExit = Click Finish to exit Setup.
+Property(C): Text_RestoreState = You can either keep any existing installed elements on your system to continue this installation at a later time or you can restore your system to its original state prior to the installation.
+Property(C): Text_RestoreClick = Click Restore or Continue Later to exit Setup.
+Property(C): Text_InstallWait = Please wait while the Install Wizard installs 
+Property(C): Text_InstallWait2 = . This may take several minutes.
+Property(C): Text_UninstallWaitText = Please wait while the Install Wizard uninstalls 
+Property(C): Text_UninstallWaitText2 = . This may take several minutes.
+Property(C): Text_UninstallWait = Please wait while the Install Wizard uninstalls 
+Property(C): Text_UninstallWait2 = . This may take several minutes.
+Property(C): Text_ProgressDone = Progress done
+Property(C): Text_Copyright = WARNING: This program is protected by copyright law and international treaties.
+Property(C): Text_BeginInstallation = Click Install to begin the installation.
+Property(C): Text_ReviewChange = If you want to review or change any of your installation settings, click Back. Click Cancel to exit Setup.
+Property(C): Text_AlterFeatureInstall = Click an icon in the following list to change how a feature is installed.
+Property(C): Text_ConfirmExit = The installation is not yet complete. Are you sure you want to exit?
+Property(C): Text_FeatureSelectionDescription = This feature requires 4 MB on your hard drive.
+Property(C): Text_EnterNetworkLocation = Enter the network location or click Change to browse to a location. Click Install to create a server image of 
+Property(C): Text_EnterNetworkLocation2 =  at the specified network location or click Cancel to exit Setup.
+Property(C): Text_SelectDifferentDrive = The highlighted volumes do not have enough disk space available for the currently selected features. You can remove files from the highlighted volumes, choose to install less features onto local drives, or select different destination drives.
+Property(C): Text_RepairInstallationErrors = Repair installation errors in the program. This option fixes missing or corrupt files, shortcuts, and registry entries.
+Property(C): Text_RemoveFromComputer = Remove 
+Property(C): Text_RemoveFromComputer2 =  from your computer.
+Property(C): Text_UsingFilesRetry = The following applications are using files that need to be updated by this setup. Close these applications and click Retry to continue.
+Property(C): Text_ClickRemove = Click Remove to remove 
+Property(C): Text_ClickRemove2 =  from your computer. After removal, this program will no longer be available for use.
+Property(C): Text_ReviewChangeBack = If you want to review or change any settings, click Back.
+Property(C): Text_AllUsers = &Anyone who uses this computer (all users)
+Property(C): Text_OnlyMe = Only for &me ([USERNAME])
+Property(C): Text_NotAcceptTerms = I &do not accept the terms in the license agreement
+Property(C): Text_AcceptTerms = I &accept the terms in the license agreement
+Property(C): Text_RegInfoNameAndOrg = Enter your name and the name of your organization in the fields below.
+Property(C): Text_RegInfoOrg = Enter the name of your organization in the field below.
+Property(C): Upgrade_Confirmation = A lower version of this product has been detected on your system. Would you like to upgrade your existing installation?
+Property(C): AdminMessage = Setup requires user to be in the administrator group in order to continue the installation process. Setup is aborting as the current user is not in the administrator group.
+Property(C): SupportedOSMessage = Installation of this product failed because it is not supported on this operating system. For information on supported configurations, see the product documentation.
+Property(C): ShortCutText = MSXML 6.0
+Property(C): DialogTitle = MSXML 6.0 SDK Setup
+Property(C): ProductName = MSXML 6.0 SDK
+Property(C): ShortName = MSXML 6.0 SDK
+Property(C): WrongPackage = This MSXML6.0 package is not supported on the current processor type.
+Property(C): DialogPatchTitle = MSXML 6.0 SDK Patch
+Property(C): ProgramMenuFolder.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+Property(C): MSXMLDocMenu.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\MSXML 6.0\
+Property(C): MSXML_DOCS.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Program Files\MSXML 6.0\Docs\
+Property(C): MSXML_LIB.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Program Files\MSXML 6.0\lib\
+Property(C): MSXML_INC.D84EC5FD_3B2B_4205_876F_5B337A6F88A2 = C:\Program Files\MSXML 6.0\inc\
+Property(C): MsiLogFileLocation = C:\msxr.log
+Property(C): PackageCode = {C85CF064-9A6D-4E54-9994-B4E1BFA1102C}
+Property(C): ProductState = -1
+Property(C): PackagecodeChanging = 1
+Property(C): CURRENTDIRECTORY = C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp
+Property(C): CLIENTUILEVEL = 1
+Property(C): CLIENTPROCESSID = 600
+Property(C): MsiSystemRebootPending = 1
+Property(C): VersionDatabase = 300
+Property(C): VersionMsi = 4.05
+Property(C): WindowsBuild = 2195
+Property(C): ServicePackLevel = 4
+Property(C): ServicePackLevelMinor = 0
+Property(C): MsiNTProductType = 1
+Property(C): WindowsFolder = C:\WINNT\
+Property(C): WindowsVolume = C:\
+Property(C): SystemFolder = C:\WINNT\system32\
+Property(C): System16Folder = C:\WINNT\system\
+Property(C): TempFolder = C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\
+Property(C): CommonFilesFolder = C:\Program Files\Common Files\
+Property(C): AppDataFolder = C:\Documents and Settings\Administrator\Application Data\
+Property(C): FavoritesFolder = C:\Documents and Settings\Administrator\Favorites\
+Property(C): NetHoodFolder = C:\Documents and Settings\Administrator\NetHood\
+Property(C): PersonalFolder = C:\Documents and Settings\Administrator\My Documents\
+Property(C): PrintHoodFolder = C:\Documents and Settings\Administrator\PrintHood\
+Property(C): RecentFolder = C:\Documents and Settings\Administrator\Recent\
+Property(C): SendToFolder = C:\Documents and Settings\Administrator\SendTo\
+Property(C): TemplateFolder = C:\Documents and Settings\All Users.WINNT\Templates\
+Property(C): CommonAppDataFolder = C:\Documents and Settings\All Users.WINNT\Application Data\
+Property(C): LocalAppDataFolder = C:\Documents and Settings\Administrator\Local Settings\Application Data\
+Property(C): MyPicturesFolder = C:\Documents and Settings\Administrator\My Documents\My Pictures\
+Property(C): AdminToolsFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Administrative Tools\
+Property(C): StartupFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\Startup\
+Property(C): ProgramMenuFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\Programs\
+Property(C): StartMenuFolder = C:\Documents and Settings\All Users.WINNT\Start Menu\
+Property(C): FontsFolder = C:\WINNT\Fonts\
+Property(C): GPTSupport = 1
+Property(C): OLEAdvtSupport = 1
+Property(C): ShellAdvtSupport = 1
+Property(C): Intel = 6
+Property(C): PhysicalMemory = 2048
+Property(C): VirtualMemory = 3374
+Property(C): AdminUser = 1
+Property(C): LogonUser = Administrator
+Property(C): UserSID = S-1-5-21-343818398-1935655697-1606980848-500
+Property(C): UserLanguageID = 1033
+Property(C): ComputerName = W2KCLEAN
+Property(C): SystemLanguageID = 1033
+Property(C): ScreenX = 800
+Property(C): ScreenY = 600
+Property(C): CaptionHeight = 19
+Property(C): BorderTop = 1
+Property(C): BorderSide = 1
+Property(C): TextHeight = 16
+Property(C): TextInternalLeading = 3
+Property(C): ColorBits = 16
+Property(C): TTCSupport = 1
+Property(C): Time = 7:16:14
+Property(C): Date = 12/3/2026
+Property(C): RedirectedDllSupport = 1
+Property(C): Privileged = 1
+Property(C): DATABASE = C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\2715eb.msi
+Property(C): OriginalDatabase = D:\MSXML6SD.MSI
+Property(C): SOURCEDIR = D:\
+Property(C): VersionHandler = 4.05
+Property(C): UILevel = 4
+Property(C): ACTION = INSTALL
+Property(C): EXECUTEACTION = INSTALL
+Property(C): ROOTDRIVE = D:\
+Property(C): CostingComplete = 0
+Property(C): OutOfDiskSpace = 0
+Property(C): OutOfNoRbDiskSpace = 0
+Property(C): PrimaryVolumeSpaceAvailable = 0
+Property(C): PrimaryVolumeSpaceRequired = 0
+Property(C): PrimaryVolumeSpaceRemaining = 0
+=== Logging stopped: 12/3/2026  7:16:14 ===
+MSI (c) (58:7C) [07:16:14:171]: Note: 1: 1708 
+MSI (c) (58:7C) [07:16:14:171]: <ôtôtgß?Lôt<ôtxöt$ôthß?ð þ?(ôt¸gß?ÐŒPötWCå?Ð€{Cå?ÐLôt
+MSI (c) (58:7C) [07:16:14:187]: F67E8C2-1D4C-44E1-93DC-7E26E2D74D00}
+MSI (c) (58:7C) [07:16:14:203]: Grabbed execution mutex.
+MSI (c) (58:7C) [07:16:14:203]: Cleaning up uninstalled install packages, if any exist
+MSI (c) (58:7C) [07:16:14:218]: MainEngineThread is returning 1603
+=== Verbose logging stopped: 12/3/2026  7:16:14 ===
+

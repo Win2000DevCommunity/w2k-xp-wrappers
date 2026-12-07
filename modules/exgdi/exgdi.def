@@ -1,0 +1,12 @@
+;============================================================================
+; exgdi.def -- export table for ExGdi.dll (gdi32.dll additions)
+;============================================================================
+LIBRARY ExGdi.dll
+EXPORTS
+    GdiGetBitmapBitsSize=ExGdiGdiGetBitmapBitsSize
+    GetBitmapAttributes=ExGdiGetBitmapAttributes
+    SetBitmapAttributes=ExGdiSetBitmapAttributes
+    ClearBitmapAttributes=ExGdiClearBitmapAttributes
+    GetBrushAttributes=ExGdiGetBrushAttributes
+    SetBrushAttributes=ExGdiSetBrushAttributes
+    ClearBrushAttributes=ExGdiClearBrushAttributes

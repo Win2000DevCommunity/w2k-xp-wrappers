@@ -1,0 +1,31 @@
+;============================================================================
+; excomctl.def -- export table for ExComctl.dll (comctl32.dll additions)
+;============================================================================
+LIBRARY ExComctl.dll
+EXPORTS
+    DPA_Create=ExComctlDPA_Create
+    DPA_Destroy=ExComctlDPA_Destroy
+    DPA_GetPtr=ExComctlDPA_GetPtr
+    DPA_InsertPtr=ExComctlDPA_InsertPtr
+    DPA_SetPtr=ExComctlDPA_SetPtr
+    DPA_DeletePtr=ExComctlDPA_DeletePtr
+    DPA_DeleteAllPtrs=ExComctlDPA_DeleteAllPtrs
+    DPA_Sort=ExComctlDPA_Sort
+    DPA_Search=ExComctlDPA_Search
+    DPA_EnumCallback=ExComctlDPA_EnumCallback
+    DPA_DestroyCallback=ExComctlDPA_DestroyCallback
+    DSA_Create=ExComctlDSA_Create
+    DSA_Destroy=ExComctlDSA_Destroy
+    DSA_GetItemPtr=ExComctlDSA_GetItemPtr
+    DSA_InsertItem=ExComctlDSA_InsertItem
+    DSA_DeleteAllItems=ExComctlDSA_DeleteAllItems
+    DSA_DestroyCallback=ExComctlDSA_DestroyCallback
+    Str_SetPtrW=ExComctlStr_SetPtrW
+    SetWindowSubclass=ExComctlSetWindowSubclass
+    GetWindowSubclass=ExComctlGetWindowSubclass
+    RemoveWindowSubclass=ExComctlRemoveWindowSubclass
+    DefSubclassProc=ExComctlDefSubclassProc
+    CreateMRUListW=ExComctlCreateMRUListW
+    AddMRUStringW=ExComctlAddMRUStringW
+    EnumMRUListW=ExComctlEnumMRUListW
+    FreeMRUList=ExComctlFreeMRUList

@@ -1,0 +1,6 @@
+FreeAddrInfoW
+GetAddrInfoW
+GetNameInfoW
+freeaddrinfo
+getaddrinfo
+getnameinfo

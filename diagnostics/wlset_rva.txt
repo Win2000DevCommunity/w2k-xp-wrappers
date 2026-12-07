@@ -1,0 +1,8 @@
+# wlset.sys function RVAs (offset from image base; live addr = DriverStart + RVA)
+DriverEntry 0x1000
+PrBindAdapter 0xf20
+do_open_bind 0x14a0
+do_oid 0x2060
+WlsetDeviceControl 0x17b0
+# ndis.sys RVAs: NdisRegisterProtocol 0x10410 NdisOpenAdapter 0xfeb6 NdisRequest 0x1aa2e
+# ntoskrnl RVAs: KeBugCheckEx 0x2ac72

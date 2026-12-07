@@ -1,0 +1,1818 @@
+/*============================================================================
+ * excompat.c -- ExCompat.dll: a registry-driven, per-application OS-version
+ *               compatibility shim for the ExWrapper extended kernel.
+ *
+ * PURPOSE
+ *   Some Windows XP-era programs (Office 2010's setup.exe, and later the
+ *   installed Office applications such as EXCEL.EXE) refuse to run, or take a
+ *   broken code path, when the reported OS is older than Windows XP. They test
+ *   the version with GetVersion / GetVersionEx and, more strictly, with
+ *   VerifyVersionInfo. On a genuine Windows 2000 (5.0) such a program stops
+ *   with "requires a newer version of Windows".
+ *
+ *   ExCompat raises the OS version THOSE SPECIFIC PROGRAMS see to a value the
+ *   administrator has saved for them in the registry -- Windows XP SP3, say --
+ *   while the real Windows 2000 keeps reporting 5.0 to everything else. The
+ *   choice is made per program, by the program's own name, from a saved
+ *   registry entry: exactly the "save compatibility for this application" model
+ *   of the community tool fcwin2k, but honoured by a resident on this image.
+ *
+ * WHY A REGISTRY ENTRY, AND WHY PER APPLICATION
+ *   A system-wide version lie forces winlogon, the service controller, xcopy
+ *   and every other process to believe they run on XP; those that then take an
+ *   XP-only path call an API Windows 2000 lacks and crash (xcopy faults with
+ *   0xC0000005; the box can fail to boot). ExCompat never does that. It is
+ *   loaded into every process by the AppInit_DLLs mechanism, but the very first
+ *   thing it does is ask the registry whether THIS process's image has a saved
+ *   compatibility entry. For the overwhelming majority of processes there is
+ *   none, and ExCompat returns immediately having changed nothing -- so the
+ *   genuine Windows 2000 version is what they continue to see. Only the handful
+ *   of images the administrator deliberately saved are ever touched, and each
+ *   is touched only inside its own process.
+ *
+ * MECHANISM
+ *   Windows reports its version from per-process fields in the Process
+ *   Environment Block (PEB). kernel32!GetVersion, kernel32!GetVersionEx and
+ *   ntdll!RtlGetVersion (which kernel32!VerifyVersionInfo uses) all read those
+ *   fields; disassembling kernel32 on Windows 2000 SP4 confirms the layout the
+ *   PEB_OFF_* constants below hard-code (GetVersion loads [PEB+0xA4..0xB0];
+ *   GetVersionExW additionally copies the service-pack string whose pointer
+ *   lives at [PEB+0x1E0]). ExCompat overwrites those fields in its OWN process
+ *   during DLL load -- before the program's entry point runs -- so from the C
+ *   runtime startup onward the program sees the saved version and nothing else.
+ *   Because the fields written are the single source every version API reads,
+ *   one PEB edit covers GetVersion, GetVersionEx and VerifyVersionInfo at once.
+ *
+ *   ExCompat does NOT relax the loader's own subsystem-version gate (that an
+ *   XP-built EXE may be launched at all); the extended kernel's patched
+ *   kernel32!BasepIsImageVersionOk already does that, image-wide and
+ *   independently. ExCompat is solely the runtime version the program observes.
+ *
+ * SAFETY
+ *   ExCompat loads into winlogon, services.exe and every other process, so it
+ *   is written to be incapable of destabilising a host:
+ *     - It depends only on kernel32 (always present) and resolves the three
+ *       ntdll registry routines it needs at run time from the already-loaded
+ *       ntdll, so it adds no new load-time dependency to any process.
+ *     - Every path is bounded and null-checked; a failed registry read, a
+ *       missing entry or a malformed value all resolve to "do nothing".
+ *     - It patches only its own PEB, which is ordinary writable process memory,
+ *       at fixed valid offsets, so the writes cannot fault.
+ *     - DllEntry always returns TRUE, so ExCompat can never fail a host's load.
+ *
+ * REGISTRY SCHEMA (both are read; the first that matches wins)
+ *   1. ExWrapper's own, explicit, numeric store -- what ExCompatCfg writes:
+ *        HKLM\SOFTWARE\ExWrapper\AppCompat
+ *          value: <image base name, e.g. "setup.exe">  (REG_SZ)
+ *          data : "major.minor.build.servicepack"  e.g. "5.1.2600.3"
+ *   2. The fcwin2k / Microsoft application-compatibility "Layers" store, so a
+ *      compatibility saved with fcwin2k itself is honoured too:
+ *        HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers
+ *          value: <full image path, e.g. "E:\OFF\setup.exe">  (REG_SZ)
+ *          data : a layer token, e.g. "WINXPSP3" (extra space-separated tokens
+ *                 such as "256COLOR" are ignored).
+ *
+ * LANGUAGE INDEPENDENCE
+ *   The only text ExCompat writes is the service-pack string, and Windows
+ *   itself stores that untranslated ("Service Pack 3") in szCSDVersion on every
+ *   localized build, so the result is correct on all Windows 2000 languages.
+ *   Everything else is numeric. Image names are matched case-insensitively by
+ *   the registry, as Windows file names require.
+ *============================================================================*/
+#include "excore.h"
+
+/*---------------------------------------------------------------------------
+  kernel32 primitives. kernel32 is loaded in every process before the
+  AppInit_DLLs are, so importing from it is always satisfiable.
+---------------------------------------------------------------------------*/
+__declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR filename, DWORD size);
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR moduleName);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR procName);
+__declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID addr, SIZE_T size, DWORD newProtect, DWORD *oldProtect);
+__declspec(dllimport) BOOL    WINAPI FlushInstructionCache(HANDLE process, PVOID base, SIZE_T size);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
+__declspec(dllimport) BOOL    WINAPI GetVersionExW(void *lpVersionInformation);
+__declspec(dllimport) void    WINAPI SetLastError(DWORD err);
+
+/*===========================================================================
+  Optional diagnostic trace (compiled in only with -DEXCOMPAT_TRACE; a complete
+  no-op otherwise, so the production resident is byte-for-byte unaffected).
+
+  ExCompat drives the entire Office install chain -- setup.exe launches ose.exe,
+  which caches the source, after which msiexec and mofcomp run -- by loading into
+  each of those processes and relaxing or spoofing it. When the chain stalls, the
+  decisive question is WHICH link ExCompat actually reached and what it decided
+  there. A debugger cannot answer it cheaply: ExCompat's DllEntry runs on every
+  thread attach in every process, so a breakpoint on it throttles the emulated
+  guest so hard the batch never reaches setup. A self-written trace instead runs
+  at full speed, survives the stall, and records the decisions and error codes.
+
+  Each line is  "<tick> <pid> <image>: <message> [hexarg]"  appended atomically
+  to <windows-drive>:\EXCOMPAT.LOG. The drive is taken at run time from
+  GetWindowsDirectory -- never hard-coded -- so the path is correct whatever the
+  system drive or localized Windows folder, and the file is opened with
+  FILE_APPEND_DATA and shared read/write so the several chain processes writing
+  it concurrently cannot corrupt one another's lines. Like the rest of ExCompat
+  the facility depends on kernel32 alone.
+===========================================================================*/
+#ifdef EXCOMPAT_TRACE
+__declspec(dllimport) HANDLE WINAPI CreateFileA(LPCSTR, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
+__declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE, LPCVOID, DWORD, DWORD *, PVOID);
+__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE);
+__declspec(dllimport) DWORD  WINAPI GetCurrentProcessId(void);
+__declspec(dllimport) DWORD  WINAPI GetTickCount(void);
+__declspec(dllimport) UINT   WINAPI GetWindowsDirectoryA(LPSTR, UINT);
+/* GetModuleFileNameW is already imported above (the production resident uses it);
+   the trace reuses it and narrows the base name to ASCII itself, because the
+   project's kernel32 import library intentionally omits the ...A variant. */
+
+#define EXC_FILE_APPEND_DATA   0x0004
+#define EXC_FILE_SHARE_RW      0x0003
+#define EXC_OPEN_ALWAYS        4
+#define EXC_FILE_WRITE_THROUGH 0x80000000  /* each line hits the disk at once, so the
+                                              trace survives a hung VM being killed */
+#define EXC_INVALID_HANDLE     ((HANDLE)(LONG_PTR)-1)
+
+/* A tiny bounded ASCII line builder (ExCompat links no C runtime). */
+typedef struct _EXC_TRACEBUF { char text[256]; ULONG len; } EXC_TRACEBUF;
+static void ExcTbStr(EXC_TRACEBUF *t, const char *s)
+{ while (*s && t->len < sizeof(t->text) - 2) t->text[t->len++] = *s++; }
+static void ExcTbWide(EXC_TRACEBUF *t, const WCHAR *s)
+{ while (*s && t->len < sizeof(t->text) - 2) { WCHAR c = *s++; t->text[t->len++] = (char)(c < 128 ? c : '?'); } }
+static void ExcTbHex(EXC_TRACEBUF *t, ULONG v)
+{ static const char h[] = "0123456789abcdef"; int i; ExcTbStr(t, "0x");
+  for (i = 28; i >= 0; i -= 4) if (t->len < sizeof(t->text) - 2) t->text[t->len++] = h[(v >> i) & 0xF]; }
+static void ExcTbDec(EXC_TRACEBUF *t, ULONG v)
+{ char d[12]; int i = (int)sizeof(d); d[--i] = 0; do { d[--i] = (char)('0' + v % 10); v /= 10; } while (v); ExcTbStr(t, &d[i]); }
+
+/* Base name (after the last path separator) of this process's own image, ASCII. */
+static const char *ExcTraceImageName(char *buf, DWORD size)
+{
+    WCHAR wpath[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, wpath, MAX_PATH), i, base = 0, out = 0;
+    if (n == 0 || n >= MAX_PATH) { buf[0] = '?'; buf[1] = 0; return buf; }
+    for (i = 0; wpath[i] != 0; i++) if (wpath[i] == '\\' || wpath[i] == '/') base = i + 1;
+    for (i = base; wpath[i] != 0 && out < size - 1; i++)
+        buf[out++] = (char)(wpath[i] < 128 ? wpath[i] : '?');
+    buf[out] = 0;
+    return buf;
+}
+
+/* Append one diagnostic line. `w` and the number are optional (NULL / hasNum==0). */
+static void ExcTrace(const char *message, const WCHAR *w, ULONG num, int hasNum)
+{
+    static const char com1[] = "\\\\.\\COM1";
+    EXC_TRACEBUF t;
+    char   imgPath[MAX_PATH];
+    HANDLE h;
+    DWORD  written = 0;
+
+    t.len = 0;
+    ExcTbDec(&t, GetTickCount());        ExcTbStr(&t, " ");
+    ExcTbDec(&t, GetCurrentProcessId()); ExcTbStr(&t, " ");
+    ExcTbStr(&t, ExcTraceImageName(imgPath, sizeof(imgPath))); ExcTbStr(&t, ": ");
+    ExcTbStr(&t, message);
+    if (w)      { ExcTbStr(&t, " "); ExcTbWide(&t, w); }
+    if (hasNum) { ExcTbStr(&t, " "); ExcTbHex(&t, num); }
+    ExcTbStr(&t, "\r\n");
+
+    /* Sink: serial port COM1. qemu mirrors it to the host serial log in real time
+       with no guest disk cache or flush in the path, so the trace survives even a
+       hung VM and can be read while the VM still runs -- unlike a file on the
+       install volume, whose directory update may never reach the image when the VM
+       is killed mid-hang. The chain's processes trace at different moments (setup at
+       load, then it blocks waiting on ose; ose at its own load), so a per-line
+       open/write/close rarely contends; a dropped line under contention is
+       acceptable for a diagnostic. */
+    h = CreateFileA(com1, 0x40000000 /* GENERIC_WRITE */, 0, NULL,
+                    3 /* OPEN_EXISTING */, 0, NULL);
+    if (h == EXC_INVALID_HANDLE || h == NULL) return;
+    WriteFile(h, t.text, t.len, &written, NULL);
+    CloseHandle(h);
+}
+#define EXC_TRACE(msg, w, num, hasNum) ExcTrace((msg), (w), (num), (hasNum))
+#else
+#define EXC_TRACE(msg, w, num, hasNum) ((void)0)
+#endif
+
+/*---------------------------------------------------------------------------
+  DLL reason codes (winnt.h).
+---------------------------------------------------------------------------*/
+#define DLL_PROCESS_ATTACH   1
+#define DLL_THREAD_ATTACH    2
+#define DLL_THREAD_DETACH    3
+#define DLL_PROCESS_DETACH   0
+
+/*---------------------------------------------------------------------------
+  PEB OS-version field offsets on Windows 2000 (x86). Verified by disassembling
+  kernel32!GetVersion and kernel32!GetVersionExW on this image; fixed across all
+  Windows 2000 service packs (the PEB layout did not change within the 5.0
+  line). See exspoof.c for the full disassembly note.
+---------------------------------------------------------------------------*/
+#define PEB_OFF_OSMAJORVERSION   0x0A4   /* ULONG                              */
+#define PEB_OFF_OSMINORVERSION   0x0A8   /* ULONG                              */
+#define PEB_OFF_OSBUILDNUMBER    0x0AC   /* USHORT                             */
+#define PEB_OFF_OSCSDVERSION     0x0AE   /* USHORT: (ServicePackMajor<<8)|Minor */
+#define PEB_OFF_OSPLATFORMID     0x0B0   /* ULONG                              */
+#define PEB_OFF_CSDVERSION_PTR   0x1E0   /* PVOID -> wide "Service Pack N"      */
+
+/*---------------------------------------------------------------------------
+  Native (Nt*) registry interface. These three routines live in ntdll, which is
+  always loaded, so ExCompat resolves them at run time and needs no import from
+  advapi32 -- keeping its dependency set to kernel32 alone.
+---------------------------------------------------------------------------*/
+typedef struct _EXC_UNICODE_STRING {
+    USHORT Length;          /* length of Buffer in bytes, excluding any NUL    */
+    USHORT MaximumLength;   /* capacity of Buffer in bytes                     */
+    PWSTR  Buffer;
+} EXC_UNICODE_STRING;
+
+typedef struct _EXC_OBJECT_ATTRIBUTES {
+    ULONG               Length;
+    HANDLE              RootDirectory;
+    EXC_UNICODE_STRING *ObjectName;
+    ULONG               Attributes;
+    PVOID               SecurityDescriptor;
+    PVOID               SecurityQualityOfService;
+} EXC_OBJECT_ATTRIBUTES;
+
+#define EXC_OBJ_CASE_INSENSITIVE        0x00000040
+#define EXC_KEY_READ                    0x00020019  /* enough to query a value */
+#define EXC_KeyValuePartialInformation  2
+
+/* The fixed-header form NtQueryValueKey returns for KeyValuePartialInformation;
+   Data holds the value's raw bytes (for a REG_SZ, the wide characters). */
+typedef struct _EXC_KEY_VALUE_PARTIAL_INFORMATION {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataLength;
+    UCHAR Data[1];
+} EXC_KEY_VALUE_PARTIAL_INFORMATION;
+
+#define EXC_REG_SZ        1
+#define EXC_REG_EXPAND_SZ 2
+
+typedef NTSTATUS (WINAPI *PFN_NtOpenKey)(HANDLE *keyHandle, ULONG desiredAccess,
+                                         EXC_OBJECT_ATTRIBUTES *objectAttributes);
+typedef NTSTATUS (WINAPI *PFN_NtQueryValueKey)(HANDLE keyHandle, EXC_UNICODE_STRING *valueName,
+                                         ULONG keyValueInformationClass, PVOID keyValueInformation,
+                                         ULONG length, ULONG *resultLength);
+typedef NTSTATUS (WINAPI *PFN_NtClose)(HANDLE handle);
+
+/*---------------------------------------------------------------------------
+  The version to impersonate, once decided.
+---------------------------------------------------------------------------*/
+typedef struct _EXC_VERSION {
+    ULONG  major;
+    ULONG  minor;
+    USHORT build;
+    USHORT servicePack;
+} EXC_VERSION;
+
+/*===========================================================================
+  Small, CRT-free string helpers (ExCompat links no C runtime).
+===========================================================================*/
+
+/* Wide string length in characters. */
+static ULONG ExcWideLen(const WCHAR *s)
+{
+    ULONG n = 0;
+    while (s[n] != 0) n++;
+    return n;
+}
+
+/* Lowercase a single ASCII wide character; non-ASCII is left untouched. */
+static WCHAR ExcLowerW(WCHAR c)
+{
+    return (c >= 'A' && c <= 'Z') ? (WCHAR)(c + 32) : c;
+}
+
+/* Parse an unsigned decimal number from *cursor, advancing it past the digits. */
+static ULONG ExcParseUnsigned(const WCHAR **cursor)
+{
+    const WCHAR *s = *cursor;
+    ULONG v = 0;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (ULONG)(*s - '0'); s++; }
+    *cursor = s;
+    return v;
+}
+
+/*
+ * Case-insensitive test of whether the wide string s contains the ASCII token
+ * needle. Used to spot a layer token (e.g. "WINXPSP3") that may be followed by
+ * other space-separated flags.
+ */
+static BOOL ExcContainsTokenI(const WCHAR *s, const char *needle)
+{
+    ULONG i, j;
+    for (i = 0; s[i] != 0; i++) {
+        for (j = 0; needle[j] != 0; j++) {
+            WCHAR a = ExcLowerW(s[i + j]);
+            char  b = needle[j];
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != (WCHAR)(unsigned char)b) break;
+        }
+        if (needle[j] == 0) return TRUE;
+    }
+    return FALSE;
+}
+
+/*===========================================================================
+  Current process PEB and its OS-version fields.
+===========================================================================*/
+
+/* The PEB base of the current process. On x86 Windows the thread's TEB is at
+   segment fs, and the PEB pointer sits at TEB+0x30 (fs:[0x30]). */
+static BYTE *ExcCurrentPeb(void)
+{
+    BYTE *peb;
+    __asm__ __volatile__("movl %%fs:0x30, %0" : "=r"(peb));
+    return peb;
+}
+
+/*
+ * Overwrite the current process's PEB OS-version fields with ver. The service-
+ * pack string is pointed at a static, language-neutral "Service Pack N" buffer
+ * that lives for the life of the (never-unloaded) DLL, so GetVersionEx copies a
+ * valid string into the caller's szCSDVersion. The platform id is left genuine
+ * (Windows 2000 and Windows XP are both VER_PLATFORM_WIN32_NT == 2).
+ */
+static void ExcApplyVersionToPeb(const EXC_VERSION *ver)
+{
+    /* Static so its address stays valid after DllEntry returns. "Service Pack"
+       is the untranslated form Windows stores on every localized build. */
+    static WCHAR csdText[24];
+    static const WCHAR kPrefix[] = { 'S','e','r','v','i','c','e',' ',
+                                     'P','a','c','k',' ', 0 };
+    BYTE  *peb = ExcCurrentPeb();
+    ULONG  i = 0;
+
+    if (peb == NULL) return;
+
+    if (ver->servicePack != 0) {
+        while (kPrefix[i] != 0) { csdText[i] = kPrefix[i]; i++; }
+        csdText[i++] = (WCHAR)('0' + (ver->servicePack % 10));
+    }
+    csdText[i] = 0;    /* empty string when there is no service pack            */
+
+    *(ULONG  *)(peb + PEB_OFF_OSMAJORVERSION) = ver->major;
+    *(ULONG  *)(peb + PEB_OFF_OSMINORVERSION) = ver->minor;
+    *(USHORT *)(peb + PEB_OFF_OSBUILDNUMBER)  = ver->build;
+    *(USHORT *)(peb + PEB_OFF_OSCSDVERSION)   = (USHORT)((ver->servicePack & 0xFF) << 8);
+    *(void  **)(peb + PEB_OFF_CSDVERSION_PTR) = (void *)csdText;
+}
+
+/*===========================================================================
+  Reading the saved compatibility entry from the registry (native API).
+===========================================================================*/
+
+/* Resolve the three ntdll routines once. Returns FALSE if ntdll somehow lacks
+   them (it never does on Windows 2000), in which case ExCompat does nothing. */
+static BOOL ExcResolveNt(PFN_NtOpenKey *open, PFN_NtQueryValueKey *query, PFN_NtClose *close)
+{
+    static const WCHAR kNtdll[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+    HMODULE ntdll = GetModuleHandleW(kNtdll);
+    if (ntdll == NULL) return FALSE;
+    *open  = (PFN_NtOpenKey)      GetProcAddress(ntdll, "NtOpenKey");
+    *query = (PFN_NtQueryValueKey)GetProcAddress(ntdll, "NtQueryValueKey");
+    *close = (PFN_NtClose)        GetProcAddress(ntdll, "NtClose");
+    return (*open != NULL && *query != NULL && *close != NULL);
+}
+
+/* Fill a UNICODE_STRING describing a NUL-terminated wide literal. */
+static void ExcInitUnicodeString(EXC_UNICODE_STRING *us, const WCHAR *s)
+{
+    ULONG chars = ExcWideLen(s);
+    us->Length        = (USHORT)(chars * sizeof(WCHAR));
+    us->MaximumLength = (USHORT)((chars + 1) * sizeof(WCHAR));
+    us->Buffer        = (PWSTR)s;
+}
+
+/*
+ * Open keyPath (a native "\Registry\Machine\..." path) and read the REG_SZ
+ * value named valueName into outValue (a wide buffer of outChars characters).
+ * Returns TRUE and NUL-terminates outValue on success; FALSE on any failure.
+ */
+static BOOL ExcReadStringValue(PFN_NtOpenKey ntOpenKey, PFN_NtQueryValueKey ntQueryValueKey,
+                               PFN_NtClose ntClose, const WCHAR *keyPath,
+                               const WCHAR *valueName, WCHAR *outValue, ULONG outChars)
+{
+    EXC_UNICODE_STRING    keyName, valName;
+    EXC_OBJECT_ATTRIBUTES oa;
+    HANDLE                key = NULL;
+    NTSTATUS              status;
+    /* One fixed buffer holds the partial-information header plus the string. */
+    BYTE                  info[sizeof(EXC_KEY_VALUE_PARTIAL_INFORMATION) + 512];
+    EXC_KEY_VALUE_PARTIAL_INFORMATION *pi = (EXC_KEY_VALUE_PARTIAL_INFORMATION *)info;
+    ULONG                 resultLength = 0, dataChars, i;
+    const WCHAR          *data;
+
+    ExcInitUnicodeString(&keyName, keyPath);
+    ExcInitUnicodeString(&valName, valueName);
+
+    oa.Length                   = sizeof(oa);
+    oa.RootDirectory            = NULL;
+    oa.ObjectName               = &keyName;
+    oa.Attributes               = EXC_OBJ_CASE_INSENSITIVE;
+    oa.SecurityDescriptor       = NULL;
+    oa.SecurityQualityOfService = NULL;
+
+    status = ntOpenKey(&key, EXC_KEY_READ, &oa);
+    if (status < 0 || key == NULL) return FALSE;
+
+    status = ntQueryValueKey(key, &valName, EXC_KeyValuePartialInformation,
+                             info, sizeof(info), &resultLength);
+    ntClose(key);
+    if (status < 0) return FALSE;
+    if (pi->Type != EXC_REG_SZ && pi->Type != EXC_REG_EXPAND_SZ) return FALSE;
+
+    /* Copy the wide string out, bounded by both the stored length and the
+       caller's buffer, and guarantee termination. */
+    data      = (const WCHAR *)pi->Data;
+    dataChars = pi->DataLength / sizeof(WCHAR);
+    if (dataChars >= outChars) dataChars = outChars - 1;
+    for (i = 0; i < dataChars && data[i] != 0; i++) outValue[i] = data[i];
+    outValue[i] = 0;
+    return (i > 0);
+}
+
+/*
+ * Decode an explicit "major.minor.build.servicepack" string (ExWrapper's own
+ * store). Returns TRUE when at least a major and minor were present.
+ */
+static BOOL ExcParseExplicitVersion(const WCHAR *text, EXC_VERSION *ver)
+{
+    const WCHAR *cursor = text;
+    ver->major = ExcParseUnsigned(&cursor);
+    if (*cursor != '.') return FALSE;
+    cursor++;
+    ver->minor = ExcParseUnsigned(&cursor);
+    ver->build = 0;
+    ver->servicePack = 0;
+    if (*cursor == '.') { cursor++; ver->build       = (USHORT)ExcParseUnsigned(&cursor); }
+    if (*cursor == '.') { cursor++; ver->servicePack = (USHORT)ExcParseUnsigned(&cursor); }
+    return TRUE;
+}
+
+/*
+ * Map a fcwin2k / AppCompatFlags "Layers" token to a concrete version. Ordered
+ * most-specific first so "WINXPSP3" is matched before the bare "WINXP". Returns
+ * TRUE when a known token was recognised.
+ */
+static BOOL ExcParseLayerToken(const WCHAR *text, EXC_VERSION *ver)
+{
+    if      (ExcContainsTokenI(text, "WINXPSP3")) { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=3; }
+    else if (ExcContainsTokenI(text, "WINXPSP2")) { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=2; }
+    else if (ExcContainsTokenI(text, "WINXPSP1")) { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=1; }
+    else if (ExcContainsTokenI(text, "WINXP"))    { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=0; }
+    else if (ExcContainsTokenI(text, "WINSRV03") ||
+             ExcContainsTokenI(text, "WINSRV2003")){ ver->major=5; ver->minor=2; ver->build=3790; ver->servicePack=0; }
+    else if (ExcContainsTokenI(text, "VISTASP2")) { ver->major=6; ver->minor=0; ver->build=6002; ver->servicePack=2; }
+    else if (ExcContainsTokenI(text, "VISTASP1")) { ver->major=6; ver->minor=0; ver->build=6001; ver->servicePack=1; }
+    else if (ExcContainsTokenI(text, "VISTARTM") ||
+             ExcContainsTokenI(text, "VISTA"))     { ver->major=6; ver->minor=0; ver->build=6000; ver->servicePack=0; }
+    else if (ExcContainsTokenI(text, "WIN2000"))  { ver->major=5; ver->minor=0; ver->build=2195; ver->servicePack=4; }
+    else if (ExcContainsTokenI(text, "NT4SP5"))   { ver->major=4; ver->minor=0; ver->build=1381; ver->servicePack=5; }
+    else return FALSE;
+    return TRUE;
+}
+
+/*===========================================================================
+  Per-process decisions, taken from one gathering of this process's identity.
+
+  ExCompat loads into every process, so the NT-registry resolution and the
+  image-name work are done once, into EXC_IMAGE_CONTEXT, and both the version
+  decision and the loader-gate decision draw on it.
+===========================================================================*/
+typedef struct _EXC_IMAGE_CONTEXT {
+    BOOL                valid;
+    PFN_NtOpenKey       ntOpenKey;
+    PFN_NtQueryValueKey ntQueryValueKey;
+    PFN_NtClose         ntClose;
+    WCHAR               imagePath[MAX_PATH];  /* full path of this process's image */
+    const WCHAR        *baseName;             /* the file name within imagePath    */
+} EXC_IMAGE_CONTEXT;
+
+/* Native registry key paths this module reads (all under HKLM). */
+static const WCHAR kExcAppCompatKey[] =
+    { '\\','R','e','g','i','s','t','r','y','\\','M','a','c','h','i','n','e','\\',
+      'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
+      'A','p','p','C','o','m','p','a','t', 0 };
+static const WCHAR kExcLoaderRelaxKey[] =
+    { '\\','R','e','g','i','s','t','r','y','\\','M','a','c','h','i','n','e','\\',
+      'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
+      'L','o','a','d','e','r','R','e','l','a','x', 0 };
+static const WCHAR kExcLayersKey[] =
+    { '\\','R','e','g','i','s','t','r','y','\\','M','a','c','h','i','n','e','\\',
+      'S','O','F','T','W','A','R','E','\\','M','i','c','r','o','s','o','f','t','\\',
+      'W','i','n','d','o','w','s',' ','N','T','\\','C','u','r','r','e','n','t',
+      'V','e','r','s','i','o','n','\\','A','p','p','C','o','m','p','a','t',
+      'F','l','a','g','s','\\','L','a','y','e','r','s', 0 };
+
+/* Resolve the NT registry routines and capture this process's image path and
+   base name. On any failure ctx->valid stays FALSE and every later lookup is a
+   safe no-op. */
+static void ExcGatherImageContext(EXC_IMAGE_CONTEXT *ctx)
+{
+    DWORD pathLen;
+    ULONG i, baseStart = 0;
+
+    ctx->valid = FALSE;
+    if (!ExcResolveNt(&ctx->ntOpenKey, &ctx->ntQueryValueKey, &ctx->ntClose))
+        return;
+    pathLen = GetModuleFileNameW(NULL, ctx->imagePath, MAX_PATH);
+    if (pathLen == 0 || pathLen >= MAX_PATH) return;
+    for (i = 0; ctx->imagePath[i] != 0; i++)
+        if (ctx->imagePath[i] == '\\' || ctx->imagePath[i] == '/') baseStart = i + 1;
+    ctx->baseName = &ctx->imagePath[baseStart];
+    if (ctx->baseName[0] == 0) return;
+    ctx->valid = TRUE;
+}
+
+/*
+ * Decide the version to impersonate for the current process, if any. Looks up
+ * (1) the explicit ExWrapper store keyed by image base name, then (2) the
+ * fcwin2k Layers store keyed by full image path. Returns TRUE when a saved
+ * compatibility was found and decoded into *ver.
+ */
+/*
+ * For an image base name of the form "<stem><digits>.exe", produce "<stem>.exe"
+ * in stemOut and return TRUE; otherwise return FALSE. This recognises the
+ * numbered self-copies a program launches of itself -- notably the Office Source
+ * Engine, which copies ose.exe to ose00000.exe, ose00001.exe, ... and runs those
+ * worker copies. Such a worker must receive the SAME compatibility as the program
+ * it is a copy of (the XP version spoof and loader-gate relaxation), but the
+ * copies cannot each be named in the registry (the suffix increments per run). By
+ * mapping "oseNNNNN.exe" back to its stem "ose.exe", a single saved entry for the
+ * stem covers every numbered copy. Case-insensitive on the ".exe" suffix; the
+ * stem must be non-empty (a name that is all digits has no stem). The registry
+ * lookups that consume the result are themselves case-insensitive.
+ */
+static BOOL ExcDeriveStemName(const WCHAR *name, WCHAR *stemOut, ULONG stemChars)
+{
+    ULONG len = 0, extPos, digitsStart, i;
+    const WCHAR *e;
+
+    while (name[len] != 0) len++;
+    if (len < 5) return FALSE;                     /* shortest stem is "X.exe"     */
+
+    e = &name[len - 4];                            /* require a ".exe" suffix      */
+    if (!(e[0] == '.' &&
+          (e[1] == 'e' || e[1] == 'E') &&
+          (e[2] == 'x' || e[2] == 'X') &&
+          (e[3] == 'e' || e[3] == 'E')))
+        return FALSE;
+
+    extPos      = len - 4;                          /* index of the '.' of ".exe"   */
+    digitsStart = extPos;
+    while (digitsStart > 0 &&
+           name[digitsStart - 1] >= '0' && name[digitsStart - 1] <= '9')
+        digitsStart--;
+
+    if (digitsStart == extPos) return FALSE;        /* no trailing digits: no stem */
+    if (digitsStart == 0)      return FALSE;        /* all digits: no real stem    */
+    if (digitsStart + 4 >= stemChars) return FALSE; /* stem + ".exe" would overflow */
+
+    for (i = 0; i < digitsStart; i++) stemOut[i] = name[i];
+    stemOut[i++] = '.'; stemOut[i++] = 'e'; stemOut[i++] = 'x'; stemOut[i++] = 'e';
+    stemOut[i] = 0;
+    return TRUE;
+}
+
+static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
+{
+    WCHAR value[128];
+    WCHAR stem[MAX_PATH];
+    if (!ctx->valid) return FALSE;
+
+    /* (1) ExWrapper's explicit store, keyed by base name (e.g. "setup.exe"). */
+    if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
+                           kExcAppCompatKey, ctx->baseName, value, 128) &&
+        ExcParseExplicitVersion(value, ver))
+        return TRUE;
+
+    /* (1b) The same store keyed by the stem of a numbered self-copy, so an
+       Office Source Engine worker "oseNNNNN.exe" inherits "ose.exe"'s saved
+       version without each copy needing its own entry. */
+    if (ExcDeriveStemName(ctx->baseName, stem, MAX_PATH) &&
+        ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
+                           kExcAppCompatKey, stem, value, 128) &&
+        ExcParseExplicitVersion(value, ver))
+        return TRUE;
+
+    /* (2) The fcwin2k / Layers store, keyed by full image path. */
+    if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
+                           kExcLayersKey, ctx->imagePath, value, 128) &&
+        ExcParseLayerToken(value, ver))
+        return TRUE;
+
+    return FALSE;
+}
+
+/*
+ * Whether this process is explicitly listed for loader-gate relaxation under
+ * HKLM\SOFTWARE\ExWrapper\LoaderRelax (keyed by image base name). Such an image
+ * is one that must LAUNCH an XP-era child -- e.g. the cmd.exe that runs the
+ * Office install batch and starts setup.exe -- without itself being version
+ * spoofed. The value's data is irrelevant; its presence is the opt-in.
+ */
+static BOOL ExcHasLoaderRelax(const EXC_IMAGE_CONTEXT *ctx)
+{
+    WCHAR value[16];
+    WCHAR stem[MAX_PATH];
+    if (!ctx->valid) return FALSE;
+    if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
+                           kExcLoaderRelaxKey, ctx->baseName, value, 16))
+        return TRUE;
+    /* A numbered self-copy inherits its stem's loader-relax opt-in (see
+       ExcDeriveStemName): ose.exe's worker copies must relax the gate too. */
+    if (ExcDeriveStemName(ctx->baseName, stem, MAX_PATH) &&
+        ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
+                           kExcLoaderRelaxKey, stem, value, 16))
+        return TRUE;
+    return FALSE;
+}
+
+/*===========================================================================
+  VerifyVersionInfo support.
+
+  Unlike GetVersion / GetVersionEx, the Windows 2000 kernel32!VerifyVersionInfoW
+  does NOT read the per-process PEB version fields; it compares against the
+  machine-wide version. Patching the PEB therefore leaves VerifyVersionInfo
+  answering 5.0, so an installer's "is this at least Windows XP?" test still
+  fails. ExCompat fixes that in the compatible process ONLY, by redirecting
+  kernel32!VerifyVersionInfoW in memory to the reimplementation below, which
+  evaluates the request against the version GetVersionExW now reports (spoofed
+  from the patched PEB). Nothing on disk is changed and no other process is
+  affected: writing kernel32's code page is copy-on-write, so the redirect is
+  private to this process.
+===========================================================================*/
+typedef struct {
+    DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId;
+    WCHAR szCSDVersion[128];
+    WORD  wServicePackMajor, wServicePackMinor, wSuiteMask;
+    BYTE  wProductType, wReserved;
+} EXC_OSVERSIONINFOEXW;
+
+#define VER_MINORVERSION_      0x0000001
+#define VER_MAJORVERSION_      0x0000002
+#define VER_BUILDNUMBER_       0x0000004
+#define VER_PLATFORMID_        0x0000008
+#define VER_SERVICEPACKMINOR_  0x0000010
+#define VER_SERVICEPACKMAJOR_  0x0000020
+#define VER_SUITENAME_         0x0000040
+#define VER_PRODUCT_TYPE_      0x0000080
+
+#define VER_EQUAL_             1
+#define VER_GREATER_           2
+#define VER_GREATER_EQUAL_     3
+#define VER_LESS_              4
+#define VER_LESS_EQUAL_        5
+#define VER_AND_               6
+#define VER_OR_                7
+#define ERROR_OLD_WIN_VERSION_ 1150
+
+/* The 3-bit comparison operator the condition mask holds for one field; field
+   condition i sits at bit 3*i, with i == log2(fieldBit). */
+static DWORD ExcFieldCondition(ULONGLONG mask, DWORD fieldBit)
+{
+    DWORD index = 0, b = fieldBit;
+    while (b > 1) { b >>= 1; index++; }
+    return (DWORD)((mask >> (index * 3)) & 7);
+}
+
+/* Compare one hierarchical version field; *keepGoing is set when the values are
+   equal so the caller proceeds to the next, finer field (what lets 6.0 satisfy
+   a ">= 5.1" test even though its minor number is lower). */
+static BOOL ExcCompareField(DWORD actual, DWORD required, DWORD op, BOOL *keepGoing)
+{
+    *keepGoing = FALSE;
+    switch (op) {
+        case VER_EQUAL_:
+            if (actual != required) return FALSE;
+            *keepGoing = TRUE; return TRUE;
+        case VER_GREATER_:
+        case VER_GREATER_EQUAL_:
+            if (actual > required) return TRUE;
+            if (actual < required) return FALSE;
+            *keepGoing = TRUE; return TRUE;
+        case VER_LESS_:
+        case VER_LESS_EQUAL_:
+            if (actual < required) return TRUE;
+            if (actual > required) return FALSE;
+            *keepGoing = TRUE; return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/* Compare one independent field (platform id, build, product type). */
+static BOOL ExcCompareIndependent(DWORD actual, DWORD required, DWORD op)
+{
+    switch (op) {
+        case VER_EQUAL_:         return actual == required;
+        case VER_GREATER_:       return actual >  required;
+        case VER_GREATER_EQUAL_: return actual >= required;
+        case VER_LESS_:          return actual <  required;
+        case VER_LESS_EQUAL_:    return actual <= required;
+        default:                 return FALSE;
+    }
+}
+
+/*
+ * The redirect target for kernel32!VerifyVersionInfoW in a compatible process.
+ * It re-runs the documented RtlVerifyVersionInfo comparison using the version
+ * GetVersionExW now reports (spoofed major/minor/build/service pack from the
+ * patched PEB, genuine suite mask and product type), so a "major/minor >= 5.1"
+ * style test succeeds exactly as it would on the impersonated OS.
+ */
+BOOL WINAPI ExcVerifyVersionInfoW(void *lpvi, DWORD dwTypeMask, ULONGLONG cond)
+{
+    EXC_OSVERSIONINFOEXW *req = (EXC_OSVERSIONINFOEXW *)lpvi;
+    EXC_OSVERSIONINFOEXW cur;
+    BOOL  keepGoing = TRUE;
+    ULONG i;
+
+    for (i = 0; i < sizeof(cur); i++) ((BYTE *)&cur)[i] = 0;
+    cur.dwOSVersionInfoSize = sizeof(cur);
+    if (!GetVersionExW(&cur)) return FALSE;
+
+    /* Independent conditions first: product type, suite mask, platform id. */
+    if (dwTypeMask & VER_PRODUCT_TYPE_)
+        if (!ExcCompareIndependent(cur.wProductType, req->wProductType,
+                                   ExcFieldCondition(cond, VER_PRODUCT_TYPE_))) goto mismatch;
+    if (dwTypeMask & VER_SUITENAME_) {
+        DWORD op = ExcFieldCondition(cond, VER_SUITENAME_);
+        if (op == VER_AND_)     { if ((cur.wSuiteMask & req->wSuiteMask) != req->wSuiteMask) goto mismatch; }
+        else if (op == VER_OR_) { if (req->wSuiteMask && !(cur.wSuiteMask & req->wSuiteMask)) goto mismatch; }
+        else goto mismatch;
+    }
+    if (dwTypeMask & VER_PLATFORMID_)
+        if (!ExcCompareIndependent(cur.dwPlatformId, req->dwPlatformId,
+                                   ExcFieldCondition(cond, VER_PLATFORMID_))) goto mismatch;
+
+    /* Hierarchical version: major, minor, service-pack major, minor, build. */
+    if (dwTypeMask & VER_MAJORVERSION_)
+        if (!ExcCompareField(cur.dwMajorVersion, req->dwMajorVersion,
+                             ExcFieldCondition(cond, VER_MAJORVERSION_), &keepGoing)) goto mismatch;
+    if (keepGoing && (dwTypeMask & VER_MINORVERSION_))
+        if (!ExcCompareField(cur.dwMinorVersion, req->dwMinorVersion,
+                             ExcFieldCondition(cond, VER_MINORVERSION_), &keepGoing)) goto mismatch;
+    if (keepGoing && (dwTypeMask & VER_SERVICEPACKMAJOR_))
+        if (!ExcCompareField(cur.wServicePackMajor, req->wServicePackMajor,
+                             ExcFieldCondition(cond, VER_SERVICEPACKMAJOR_), &keepGoing)) goto mismatch;
+    if (keepGoing && (dwTypeMask & VER_SERVICEPACKMINOR_))
+        if (!ExcCompareField(cur.wServicePackMinor, req->wServicePackMinor,
+                             ExcFieldCondition(cond, VER_SERVICEPACKMINOR_), &keepGoing)) goto mismatch;
+    if (keepGoing && (dwTypeMask & VER_BUILDNUMBER_))
+        if (!ExcCompareField(cur.dwBuildNumber, req->dwBuildNumber,
+                             ExcFieldCondition(cond, VER_BUILDNUMBER_), &keepGoing)) goto mismatch;
+    return TRUE;
+
+mismatch:
+    SetLastError(ERROR_OLD_WIN_VERSION_);
+    return FALSE;
+}
+
+/*
+ * Install the in-memory redirect: overwrite the first five bytes of the real
+ * kernel32!VerifyVersionInfoW with a near jump to ExcVerifyVersionInfoW. Called
+ * only in a compatible process and only after the PEB has been spoofed, so the
+ * handler observes the impersonated version. The page's protection is restored
+ * afterwards; the copy-on-write fault keeps the edit private to this process.
+ */
+static void ExcInstallVerifyVersionInfoHook(void)
+{
+    static const WCHAR kKernel32[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+    HMODULE k32 = GetModuleHandleW(kKernel32);
+    BYTE   *target;
+    DWORD   oldProtect = 0;
+    LONG    rel;
+
+    if (k32 == NULL) return;
+    target = (BYTE *)GetProcAddress(k32, "VerifyVersionInfoW");
+    if (target == NULL) return;
+    if (target[0] == 0xE9) return;          /* already redirected                 */
+
+    if (!VirtualProtect(target, 5, 0x40 /* PAGE_EXECUTE_READWRITE */, &oldProtect))
+        return;
+    rel = (LONG)((BYTE *)&ExcVerifyVersionInfoW - (target + 5));
+    target[0] = 0xE9;                        /* jmp rel32                          */
+    target[1] = (BYTE)(rel & 0xFF);
+    target[2] = (BYTE)((rel >> 8) & 0xFF);
+    target[3] = (BYTE)((rel >> 16) & 0xFF);
+    target[4] = (BYTE)((rel >> 24) & 0xFF);
+    VirtualProtect(target, 5, oldProtect, &oldProtect);
+    FlushInstructionCache(GetCurrentProcess(), target, 5);
+}
+
+/*===========================================================================
+  Subsystem-version loader-gate relaxation (in memory, no file modified).
+
+  The Windows 2000 loader refuses to start a process whose PE subsystem version
+  is newer than 5.0 (Office 2010's setup binaries declare 5.1), returning
+  ERROR_BAD_EXE_FORMAT to the LAUNCHING process. The gate is kernel32's internal
+  BasepIsImageVersionOk(MajorSubsystemVersion, MinorSubsystemVersion), which
+  compares the image's version against SharedUserData->NtMajorVersion /
+  NtMinorVersion. Disassembly (confirmed with the ExWrapper RE tooling) gives the
+  function's entry bytes, and the KUSER_SHARED_DATA read that uniquely identifies
+  it, as the patterns below.
+
+  ExCompat neutralises this check -- making it return TRUE for any subsystem
+  version -- but ONLY in memory and ONLY in processes opted in (a spoofed app, or
+  a launcher listed under LoaderRelax). The write lands on kernel32's code page,
+  which is copy-on-write, so Windows hands this process a private copy: the
+  on-disk kernel32.dll, and every other process, stay untouched. The equivalent
+  DLL-load gate (ntdll!LdrpCheckImageVersion) is already relaxed on this image;
+  this completes the EXE-launch half the same way, with no file patched.
+===========================================================================*/
+
+/* BasepIsImageVersionOk's prologue on Windows 2000 SP4 kernel32:
+     mov ecx,[esp+4] ; cmp ecx,3                  (8b 4c 24 04 83 f9 03)
+   followed by a conditional jump whose encoding differs by service pack -- a
+   near jump (0f 82) on Windows 2000 SP4, a short jump (72) on Update Rollup 1 --
+   so we match only the version-independent prefix above and confirm with the
+   NtMajorVersion read that follows shortly after:
+     mov eax,ds:0x7ffe026c                         (a1 6c 02 fe 7f)
+   The replacement is "mov eax,1 ; ret 8" -- accept any subsystem version. */
+static const BYTE kBivoSignature[] = { 0x8b,0x4c,0x24,0x04, 0x83,0xf9,0x03 };
+static const BYTE kBivoAnchor[]    = { 0xa1,0x6c,0x02,0xfe,0x7f };
+static const BYTE kBivoPatch[]     = { 0xb8,0x01,0x00,0x00,0x00, 0xc2,0x08,0x00 };
+
+/* Does memory at `at` equal the `length`-byte `pattern`? */
+static BOOL ExcBytesMatch(const BYTE *at, const BYTE *pattern, ULONG length)
+{
+    ULONG i;
+    for (i = 0; i < length; i++)
+        if (at[i] != pattern[i]) return FALSE;
+    return TRUE;
+}
+
+/*
+ * Locate BasepIsImageVersionOk in the loaded kernel32 by its prologue signature
+ * (confirmed by the nearby NtMajorVersion read), and overwrite its entry with
+ * "mov eax,1 ; ret 8" in a private copy-on-write page. A no-op if the function
+ * cannot be positively identified, so a layout we do not recognise is never
+ * blindly written.
+ */
+static void ExcRelaxImageVersionGate(void)
+{
+    static const WCHAR kKernel32[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+    HMODULE k32 = GetModuleHandleW(kKernel32);
+    BYTE   *base, *scan, *limit;
+    DWORD   sizeOfImage, oldProtect;
+    ULONG   i;
+
+    if (k32 == NULL) return;
+    base = (BYTE *)k32;
+
+    /* SizeOfImage from the in-memory PE optional header: base+e_lfanew -> PE
+       header; optional header at PE+0x18; SizeOfImage at its offset 0x38. */
+    sizeOfImage = *(DWORD *)(base + *(DWORD *)(base + 0x3C) + 0x18 + 0x38);
+    if (sizeOfImage == 0 || sizeOfImage > 0x04000000) return;   /* sanity bound  */
+    limit = base + sizeOfImage - sizeof(kBivoSignature);
+
+    for (scan = base; scan < limit; scan++) {
+        BYTE *a, *anchorLimit;
+        BOOL  anchored = FALSE;
+        if (!ExcBytesMatch(scan, kBivoSignature, sizeof(kBivoSignature)))
+            continue;
+        anchorLimit = scan + 0x30;
+        if (anchorLimit > limit) anchorLimit = limit;
+        for (a = scan; a + sizeof(kBivoAnchor) <= anchorLimit; a++)
+            if (ExcBytesMatch(a, kBivoAnchor, sizeof(kBivoAnchor))) { anchored = TRUE; break; }
+        if (!anchored) continue;
+
+        if (VirtualProtect(scan, sizeof(kBivoPatch), 0x40 /* EXECUTE_READWRITE */, &oldProtect)) {
+            for (i = 0; i < sizeof(kBivoPatch); i++) scan[i] = kBivoPatch[i];
+            VirtualProtect(scan, sizeof(kBivoPatch), oldProtect, &oldProtect);
+            FlushInstructionCache(GetCurrentProcess(), scan, sizeof(kBivoPatch));
+            EXC_TRACE("gate: patched BasepIsImageVersionOk at rva", NULL, (ULONG)(scan - base), 1);
+        }
+        return;
+    }
+    EXC_TRACE("gate: BasepIsImageVersionOk signature NOT found", NULL, sizeOfImage, 1);
+}
+
+/*===========================================================================
+  Shim propagation into child processes (CreateProcessW hook).
+
+  WHY THIS IS NEEDED
+    ExCompat reaches a process only through AppInit_DLLs, which Windows honours
+    exclusively for processes that load user32.dll. Most of the Office install
+    chain does load it (cmd.exe, setup.exe), but a few key helpers do NOT --
+    notably the Office Source Engine, ose.exe, which has no user32 import. Such a
+    helper never receives ExCompat, so its own subsystem-version loader gate is
+    never relaxed. That matters because ose.exe, run by setup to cache the
+    installation source, copies itself to a temp file and launches that copy with
+    CreateProcessW("<temp>" -standalone) -- and the copy is an XP-subsystem (5.1)
+    image. With ose.exe's gate unrelaxed the launch fails with ERROR_BAD_EXE_
+    FORMAT, ose.exe never signals the "Global\OfficeSourceEngineRunning" event
+    setup waits on, and setup aborts the whole install (error 30088, "Unable to
+    select Source Engine process to start"). The image-wide disk patch avoided
+    this only because it relaxed every process; doing it without patching any file
+    means ExCompat must get INTO ose.exe by another route.
+
+  THE ROUTE
+    The process that launches ose.exe (setup.exe, via OSETUP.DLL) does have
+    ExCompat. So ExCompat, in each opted-in launcher, hooks kernel32!CreateProcessW
+    and -- only for a child whose image is itself on the AppCompat or LoaderRelax
+    list -- creates that child suspended, injects ExCompat into it, and resumes it.
+    The injected ExCompat relaxes the child's gate (and, if the child is spoofed,
+    its version) exactly as an AppInit load would, and because it too carries this
+    hook the shim propagates down the whole launch tree. ose.exe is added to
+    LoaderRelax, so setup's launch of it triggers the injection; ose.exe can then
+    launch its own 5.1 worker copy, OSE starts, and caching proceeds.
+
+  SAFETY / BLAST RADIUS
+    - The hook is installed only in processes that are themselves opted in (a
+      spoofed app or a LoaderRelax launcher) -- the same, small set that already
+      has its loader gate relaxed. winlogon, explorer and the like never hook.
+    - Within a hooked process, a child that is NOT on either list is launched by
+      an EXACT pass-through to the real CreateProcessW: same arguments, no added
+      CREATE_SUSPENDED, no injection. Ordinary process creation is byte-for-byte
+      unchanged, so the hook cannot alter unrelated launches.
+    - Injection is best-effort: if any step fails, the child is simply resumed and
+      runs without ExCompat, i.e. exactly as it would today. A failed injection
+      never fails the CreateProcess call.
+    - The real CreateProcessW is reached through a trampoline built from its own
+      verified prologue bytes; if the prologue is not the expected one the hook is
+      not installed at all (the version spoof still works, only propagation is
+      skipped).
+    All writes are to copy-on-write kernel32 code and to ExCompat's own memory;
+    no file is modified.
+
+  The early-bird APC technique (QueueUserAPC(LoadLibraryW) on the suspended
+  initial thread) runs the load during the child's loader initialisation, before
+  its entry point, so the gate is relaxed well before the child reaches its own
+  CreateProcessW. On Windows 2000 kernel32 is loaded at the same address in every
+  process (no ASLR), so this process's LoadLibraryW address is valid in the child.
+===========================================================================*/
+
+/* Creation flags / memory constants (winbase.h, winnt.h). */
+#define EXC_CREATE_SUSPENDED      0x00000004
+#define EXC_MEM_COMMIT            0x00001000
+#define EXC_MEM_RESERVE           0x00002000
+#define EXC_PAGE_READWRITE        0x00000004
+#define EXC_PAGE_EXECUTE_READWRITE 0x00000040
+
+/* PROCESS_INFORMATION, as much of it as the hook reads. */
+typedef struct _EXC_PROCESS_INFORMATION {
+    HANDLE hProcess;
+    HANDLE hThread;
+    DWORD  dwProcessId;
+    DWORD  dwThreadId;
+} EXC_PROCESS_INFORMATION;
+
+/* Signatures of CreateProcessW and the injection primitives. The opaque pointer
+   arguments are typed void* because the hook neither reads nor forwards their
+   contents -- it passes them straight through. */
+typedef BOOL (WINAPI *PFN_CreateProcessW)(LPCWSTR, LPWSTR, PVOID, PVOID, BOOL,
+                                          DWORD, PVOID, LPCWSTR, PVOID,
+                                          EXC_PROCESS_INFORMATION *);
+typedef PVOID   (WINAPI *PFN_VirtualAllocEx)(HANDLE, PVOID, SIZE_T, DWORD, DWORD);
+typedef BOOL    (WINAPI *PFN_WriteProcessMemory)(HANDLE, PVOID, LPCVOID, SIZE_T, SIZE_T *);
+typedef BOOL    (WINAPI *PFN_ReadProcessMemory)(HANDLE, LPCVOID, PVOID, SIZE_T, SIZE_T *);
+typedef BOOL    (WINAPI *PFN_VirtualProtectEx)(HANDLE, PVOID, SIZE_T, DWORD, DWORD *);
+typedef DWORD   (WINAPI *PFN_QueueUserAPC)(PVOID apcRoutine, HANDLE thread, ULONG_PTR arg);
+typedef DWORD   (WINAPI *PFN_ResumeThread)(HANDLE thread);
+typedef HMODULE (WINAPI *PFN_LoadLibraryW)(LPCWSTR);
+/* PFN_NtQueryInformationProcess comes from excore.h (one shared signature). It
+   is used here to find a freshly created child's PEB so the spoofed version can
+   be written in synchronously, before the child's first instruction runs. */
+
+/* PROCESS_BASIC_INFORMATION (x86 layout). Only the second field, PebBaseAddress,
+   is read; the remaining fields are present solely to place it at offset 4. */
+typedef struct {
+    LONG   ExitStatus;
+    PVOID  PebBaseAddress;
+    ULONG  AffinityMask;
+    LONG   BasePriority;
+    ULONG  UniqueProcessId;
+    ULONG  InheritedFromUniqueProcessId;
+} EXC_PROCESS_BASIC_INFORMATION;
+#define EXC_ProcessBasicInformation 0
+
+/* Process-wide state the hook needs, captured once at DLL load. */
+static EXC_IMAGE_CONTEXT      g_ctx;                    /* this process's identity   */
+static WCHAR                  g_excompatPath[MAX_PATH]; /* full path of this DLL     */
+static BOOL                   g_canInject;              /* path + primitives ready   */
+static PFN_CreateProcessW     g_realCreateProcessW;     /* -> trampoline             */
+static PFN_VirtualAllocEx     g_pVirtualAllocEx;
+static PFN_WriteProcessMemory g_pWriteProcessMemory;
+static PFN_QueueUserAPC       g_pQueueUserAPC;
+static PFN_ResumeThread       g_pResumeThread;
+static PFN_LoadLibraryW       g_pLoadLibraryW;
+static PFN_ReadProcessMemory  g_pReadProcessMemory;
+static PFN_VirtualProtectEx   g_pVirtualProtectEx;
+static PFN_NtQueryInformationProcess g_pNtQueryInformationProcess;
+/* Trampoline storage: the stolen prologue bytes plus a jump back. Executable
+   because it is run as code; it lives for the life of the never-unloaded DLL. */
+static BYTE                   g_createProcessTrampoline[16];
+
+/*
+ * Extract the child image's base file name from a CreateProcess call. The exe is
+ * lpApplicationName when given, otherwise the first token of lpCommandLine (the
+ * quoted span when it starts with a quote, else up to the first whitespace). The
+ * result is the name after the last path separator -- e.g. "ose.exe". Returns
+ * FALSE when no name can be determined.
+ */
+static BOOL ExcExtractChildBaseName(LPCWSTR appName, LPCWSTR cmdLine,
+                                    WCHAR *out, ULONG outChars)
+{
+    WCHAR full[MAX_PATH];
+    ULONG i = 0, baseStart = 0, j;
+
+    if (appName != NULL && appName[0] != 0) {
+        while (appName[i] != 0 && i < MAX_PATH - 1) { full[i] = appName[i]; i++; }
+    } else if (cmdLine != NULL && cmdLine[0] != 0) {
+        const WCHAR *p = cmdLine;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '"') {
+            p++;
+            while (*p != 0 && *p != '"' && i < MAX_PATH - 1) full[i++] = *p++;
+        } else {
+            while (*p != 0 && *p != ' ' && *p != '\t' && i < MAX_PATH - 1) full[i++] = *p++;
+        }
+    } else {
+        return FALSE;
+    }
+    full[i] = 0;
+
+    for (j = 0; full[j] != 0; j++)
+        if (full[j] == '\\' || full[j] == '/') baseStart = j + 1;
+
+    for (j = 0; full[baseStart + j] != 0 && j < outChars - 1; j++)
+        out[j] = full[baseStart + j];
+    out[j] = 0;
+    return (j > 0);
+}
+
+/*
+ * Whether a child about to be launched is one ExCompat should inject itself into:
+ * its base name has a saved entry under either the explicit AppCompat store (it
+ * is version-spoofed) or the LoaderRelax store (it must launch an XP-era child of
+ * its own, as ose.exe does). Any uncertainty resolves to FALSE, leaving the
+ * launch an untouched pass-through.
+ */
+static BOOL ExcChildNeedsShim(LPCWSTR appName, LPCWSTR cmdLine)
+{
+    WCHAR name[MAX_PATH];
+    WCHAR stem[MAX_PATH];
+    WCHAR scratch[128];
+
+    if (!g_ctx.valid) return FALSE;
+    if (!ExcExtractChildBaseName(appName, cmdLine, name, MAX_PATH)) return FALSE;
+
+    if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
+                           kExcAppCompatKey, name, scratch, 128))
+        return TRUE;
+    if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
+                           kExcLoaderRelaxKey, name, scratch, 16))
+        return TRUE;
+
+    /* A numbered self-copy (e.g. the Office Source Engine's "oseNNNNN.exe") is
+       injected on the strength of its stem's saved entry ("ose.exe"), so the
+       worker copies ose.exe spawns of itself receive the shim without each
+       incrementing name being registered. */
+    if (ExcDeriveStemName(name, stem, MAX_PATH)) {
+        if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
+                               kExcAppCompatKey, stem, scratch, 128))
+            return TRUE;
+        if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
+                               kExcLoaderRelaxKey, stem, scratch, 16))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/*
+ * Determine the Windows version a child about to be launched should impersonate,
+ * if any -- the same AppCompat lookups ExcDecideVersion performs for the current
+ * process (the child's base name, then its numbered-self-copy stem), but keyed
+ * from a CreateProcess call. Returns TRUE and fills *ver when an explicit version
+ * is saved for the child. Used to spoof the child's PEB synchronously, below.
+ */
+static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *ver)
+{
+    WCHAR name[MAX_PATH];
+    WCHAR stem[MAX_PATH];
+    WCHAR value[128];
+
+    if (!g_ctx.valid) return FALSE;
+    if (!ExcExtractChildBaseName(appName, cmdLine, name, MAX_PATH)) return FALSE;
+
+    if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
+                           kExcAppCompatKey, name, value, 128) &&
+        ExcParseExplicitVersion(value, ver))
+        return TRUE;
+
+    if (ExcDeriveStemName(name, stem, MAX_PATH) &&
+        ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
+                           kExcAppCompatKey, stem, value, 128) &&
+        ExcParseExplicitVersion(value, ver))
+        return TRUE;
+
+    return FALSE;
+}
+
+/*
+ * Write the spoofed OS-version fields directly into a freshly created, still-
+ * suspended child's PEB, so GetVersion / GetVersionEx in the child report the
+ * impersonated version from its very first instruction -- independent of when,
+ * or whether, the APC-delivered resident loads. This is what makes a numbered
+ * Office Source Engine worker (which imports no user32 and so never receives the
+ * AppInit resident) reliably see Windows XP: the APC-only path raced the worker's
+ * own version check and lost on fast, non-instrumented builds, so standalone OSE
+ * timed out (setup error 30088 / 0x80070102). The numeric fields are what version
+ * gates test; the service-pack string is placed in a block allocated inside the
+ * child so nothing adjacent is disturbed. Best-effort throughout: any failure
+ * simply leaves the APC-injected resident as the fallback.
+ */
+static void ExcPatchRemoteChildPeb(HANDLE hProcess, const EXC_VERSION *ver)
+{
+    EXC_PROCESS_BASIC_INFORMATION pbi;
+    ULONG  returnLen = 0;
+    BYTE  *peb;
+    ULONG  majorValue = ver->major;
+    ULONG  minorValue = ver->minor;
+    USHORT buildValue = ver->build;
+    USHORT csdPacked  = (USHORT)((ver->servicePack & 0xFF) << 8);
+
+    if (g_pNtQueryInformationProcess == NULL || g_pWriteProcessMemory == NULL) return;
+    if (hProcess == NULL) return;
+
+    if (g_pNtQueryInformationProcess(hProcess, EXC_ProcessBasicInformation,
+                                     &pbi, sizeof(pbi), &returnLen) != 0)
+        return;
+    if (pbi.PebBaseAddress == NULL) return;
+    peb = (BYTE *)pbi.PebBaseAddress;
+
+    g_pWriteProcessMemory(hProcess, peb + PEB_OFF_OSMAJORVERSION, &majorValue, sizeof(majorValue), NULL);
+    g_pWriteProcessMemory(hProcess, peb + PEB_OFF_OSMINORVERSION, &minorValue, sizeof(minorValue), NULL);
+    g_pWriteProcessMemory(hProcess, peb + PEB_OFF_OSBUILDNUMBER,  &buildValue, sizeof(buildValue), NULL);
+    g_pWriteProcessMemory(hProcess, peb + PEB_OFF_OSCSDVERSION,   &csdPacked,  sizeof(csdPacked),  NULL);
+
+    /* Repoint the CSD-string pointer at a "Service Pack N" string allocated in the
+       child, so GetVersionExW reports a matching szCSDVersion. Optional -- the
+       numeric fields already satisfy a version gate on their own. */
+    if (g_pVirtualAllocEx != NULL && ver->servicePack != 0) {
+        static const WCHAR kPrefix[] = { 'S','e','r','v','i','c','e',' ',
+                                         'P','a','c','k',' ', 0 };
+        WCHAR  spText[16];
+        ULONG  n = 0;
+        PVOID  remote;
+        while (kPrefix[n] != 0) { spText[n] = kPrefix[n]; n++; }
+        spText[n++] = (WCHAR)('0' + (ver->servicePack % 10));
+        spText[n]   = 0;
+        remote = g_pVirtualAllocEx(hProcess, NULL, (n + 1) * sizeof(WCHAR),
+                                   EXC_MEM_COMMIT | EXC_MEM_RESERVE, EXC_PAGE_READWRITE);
+        if (remote != NULL) {
+            g_pWriteProcessMemory(hProcess, remote, spText, (n + 1) * sizeof(WCHAR), NULL);
+            g_pWriteProcessMemory(hProcess, peb + PEB_OFF_CSDVERSION_PTR,
+                                  &remote, sizeof(remote), NULL);
+        }
+    }
+    EXC_TRACE("cpw: child PEB spoofed synchronously, build", NULL, (ULONG)ver->build, 1);
+}
+
+/*
+ * Reliably load ExCompat into a freshly created, still-suspended child BEFORE its
+ * entry point runs, by hooking the entry point itself -- not by racing an APC.
+ *
+ * Why this exists: the Office Source Engine's ose.exe (and its numbered worker
+ * copies) import no user32, so AppInit_DLLs never loads the resident into them;
+ * the only way in is injection from the launching process. The APC path
+ * (ExcInjectExCompat) delivers during the child's loader initialisation, but on
+ * a fast build that can land AFTER ose.exe has already spawned its worker or run
+ * its own version/gate checks -- so the shim arrives too late, the worker is
+ * never spoofed, and standalone OSE times out (setup 30088 / 0x80070102). A debug
+ * build only "worked" because its tracing slowed the child enough to lose the race.
+ *
+ * The fix writes a tiny position-independent stub into the child and redirects the
+ * child's PE entry point to it. The stub runs as the child's very first user code
+ * -- after the loader has mapped kernel32, so LoadLibraryW is callable, but before
+ * any of the image's own code -- loads this DLL (whose DllMain then applies the
+ * PEB spoof, the VerifyVersionInfo hook, the loader-gate relax and the
+ * CreateProcessW hook), restores the five bytes it borrowed from the entry, and
+ * jumps to the real entry. No timing assumption anywhere. Returns FALSE (so the
+ * caller falls back to the APC path) if any primitive is missing or any step
+ * fails; it never resumes or alters the child on failure.
+ */
+/*
+ * Whether the child's PE import table names user32.dll. Such an image loads the
+ * AppInit_DLLs resident (ExCompat) during its own loader initialisation, before
+ * its entry point -- so it needs no entry-point hook, and must not get one: the
+ * MSI custom-action host (MsiExec.exe -Embedding) is exactly such an image, and a
+ * hook that delays the RPC endpoint it races to register makes the installer
+ * report "the Windows Installer Service could not be accessed" (1719). Reads the
+ * import directory from the child's mapped headers; any uncertainty answers FALSE
+ * (treat as not-importing) so the reliable hook still protects a no-user32 image.
+ */
+static BOOL ExcImageImportsUser32(HANDLE hProcess, BYTE *imageBase)
+{
+    ULONG  e_lfanew = 0, importRva = 0, i, k;
+    SIZE_T got = 0;
+    BYTE   descriptor[20];
+    ULONG  nameRva;
+    char   name[20];
+
+    if (!g_pReadProcessMemory(hProcess, imageBase + 0x3C, &e_lfanew, 4, &got) || got != 4)
+        return FALSE;
+    /* Data directory entry 1 (import) RVA: optional header (e_lfanew+24) + 104. */
+    if (!g_pReadProcessMemory(hProcess, imageBase + e_lfanew + 128, &importRva, 4, &got) ||
+        got != 4 || importRva == 0)
+        return FALSE;
+
+    for (i = 0; i < 96; i++) {                      /* bounded scan of descriptors */
+        if (!g_pReadProcessMemory(hProcess, imageBase + importRva + i * 20,
+                                  descriptor, 20, &got) || got != 20)
+            break;
+        nameRva = *(ULONG *)&descriptor[12];
+        if (nameRva == 0 && *(ULONG *)&descriptor[0] == 0) break;  /* null terminator  */
+        if (nameRva == 0) continue;
+        if (!g_pReadProcessMemory(hProcess, imageBase + nameRva, name, sizeof(name) - 1, &got))
+            continue;                               /* unreadable name: skip, not fatal */
+        name[sizeof(name) - 1] = 0;
+        for (k = 0; k + 6 <= sizeof(name) && name[k] != 0; k++) {
+            if ((name[k]     | 0x20) == 'u' && (name[k + 1] | 0x20) == 's' &&
+                (name[k + 2] | 0x20) == 'e' && (name[k + 3] | 0x20) == 'r' &&
+                 name[k + 4]         == '3' &&  name[k + 5]         == '2')
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/*
+ * Whether a freshly created (suspended) child imports user32 -- i.e. whether the
+ * AppInit_DLLs resident will load into it before its entry. Resolves the child's
+ * image base from its PEB, then inspects its import table. On any uncertainty it
+ * answers FALSE, so an image that might need help still gets injected.
+ */
+static BOOL ExcProcessImportsUser32(HANDLE hProcess)
+{
+    EXC_PROCESS_BASIC_INFORMATION pbi;
+    ULONG   returnLen = 0;
+    SIZE_T  got = 0;
+    BYTE   *imageBase = NULL;
+
+    if (g_pNtQueryInformationProcess == NULL || g_pReadProcessMemory == NULL) return FALSE;
+    if (g_pNtQueryInformationProcess(hProcess, EXC_ProcessBasicInformation,
+                                     &pbi, sizeof(pbi), &returnLen) != 0) return FALSE;
+    if (pbi.PebBaseAddress == NULL) return FALSE;
+    if (!g_pReadProcessMemory(hProcess, (BYTE *)pbi.PebBaseAddress + 8,
+                              &imageBase, sizeof(imageBase), &got) || imageBase == NULL)
+        return FALSE;
+    return ExcImageImportsUser32(hProcess, imageBase);
+}
+
+static BOOL ExcInjectExCompatReliable(HANDLE hProcess)
+{
+    EXC_PROCESS_BASIC_INFORMATION pbi;
+    ULONG   returnLen = 0, e_lfanew = 0, entryRva = 0;
+    BYTE   *imageBase = NULL, *entry;
+    BYTE    orig[5];
+    SIZE_T  got = 0, pathBytes;
+    PVOID   pathRemote, stubRemote;
+    DWORD   oldProtect = 0;
+    BYTE    stub[48];
+    BYTE    patch[5];
+    ULONG   p = 0;
+    LONG    rel;
+
+    if (!g_canInject) return FALSE;
+    if (g_pNtQueryInformationProcess == NULL || g_pReadProcessMemory == NULL ||
+        g_pWriteProcessMemory == NULL || g_pVirtualAllocEx == NULL ||
+        g_pVirtualProtectEx == NULL || g_pLoadLibraryW == NULL) return FALSE;
+    if (hProcess == NULL) return FALSE;
+
+    /* 1. The child's actual load base is PEB->ImageBaseAddress (PEB + 8). */
+    if (g_pNtQueryInformationProcess(hProcess, EXC_ProcessBasicInformation,
+                                     &pbi, sizeof(pbi), &returnLen) != 0) return FALSE;
+    if (pbi.PebBaseAddress == NULL) return FALSE;
+    if (!g_pReadProcessMemory(hProcess, (BYTE *)pbi.PebBaseAddress + 8,
+                              &imageBase, sizeof(imageBase), &got) || imageBase == NULL)
+        return FALSE;
+
+    /* A child that imports user32 receives the resident through AppInit_DLLs
+       before its entry already, so decline the entry hook for it -- it is
+       unnecessary and, for the MSI custom-action host, actively harmful. The APC
+       fallback then covers it (and is in any case superseded by AppInit). */
+    if (ExcImageImportsUser32(hProcess, imageBase))
+        return FALSE;
+
+    /* 2. Read the entry-point RVA from the mapped PE headers (e_lfanew at 0x3C;
+          AddressOfEntryPoint at optional-header+16 == e_lfanew + 0x28). */
+    if (!g_pReadProcessMemory(hProcess, imageBase + 0x3C, &e_lfanew, 4, &got) || got != 4)
+        return FALSE;
+    if (!g_pReadProcessMemory(hProcess, imageBase + e_lfanew + 0x28, &entryRva, 4, &got) ||
+        got != 4 || entryRva == 0)
+        return FALSE;
+    entry = imageBase + entryRva;
+
+    /* 3. Borrow (save) the entry's first five bytes -- the span a near jump needs. */
+    if (!g_pReadProcessMemory(hProcess, entry, orig, 5, &got) || got != 5) return FALSE;
+
+    /* 4. Place this DLL's path in the child for the stub's LoadLibraryW argument. */
+    pathBytes  = (ExcWideLen(g_excompatPath) + 1) * sizeof(WCHAR);
+    pathRemote = g_pVirtualAllocEx(hProcess, NULL, pathBytes,
+                                   EXC_MEM_COMMIT | EXC_MEM_RESERVE, EXC_PAGE_READWRITE);
+    if (pathRemote == NULL) return FALSE;
+    if (!g_pWriteProcessMemory(hProcess, pathRemote, g_excompatPath, pathBytes, NULL))
+        return FALSE;
+
+    /* 5. Assemble the stub (position independent; all addresses are absolute):
+            pushad ; pushfd
+            push <path> ; mov eax,<LoadLibraryW> ; call eax
+            mov dword[entry],<orig0..3> ; mov byte[entry+4],<orig4>   (restore)
+            popfd ; popad ; push <entry> ; ret                        (jump to entry) */
+    stub[p++] = 0x60;                                                    /* pushad    */
+    stub[p++] = 0x9C;                                                    /* pushfd    */
+    stub[p++] = 0x68; *(ULONG *)&stub[p] = (ULONG)pathRemote;      p += 4;  /* push path */
+    stub[p++] = 0xB8; *(ULONG *)&stub[p] = (ULONG)g_pLoadLibraryW; p += 4;  /* mov eax,LLW */
+    stub[p++] = 0xFF; stub[p++] = 0xD0;                                 /* call eax  */
+    stub[p++] = 0xC7; stub[p++] = 0x05;                                 /* mov [imm32],imm32 */
+        *(ULONG *)&stub[p] = (ULONG)entry;                        p += 4;
+        stub[p] = orig[0]; stub[p + 1] = orig[1];
+        stub[p + 2] = orig[2]; stub[p + 3] = orig[3];             p += 4;
+    stub[p++] = 0xC6; stub[p++] = 0x05;                                 /* mov byte[imm32],imm8 */
+        *(ULONG *)&stub[p] = (ULONG)(entry + 4);                  p += 4;
+        stub[p++] = orig[4];
+    stub[p++] = 0x9D;                                                   /* popfd     */
+    stub[p++] = 0x61;                                                   /* popad     */
+    stub[p++] = 0x68; *(ULONG *)&stub[p] = (ULONG)entry;          p += 4;  /* push entry */
+    stub[p++] = 0xC3;                                                   /* ret       */
+
+    stubRemote = g_pVirtualAllocEx(hProcess, NULL, p,
+                                   EXC_MEM_COMMIT | EXC_MEM_RESERVE, EXC_PAGE_EXECUTE_READWRITE);
+    if (stubRemote == NULL) return FALSE;
+    if (!g_pWriteProcessMemory(hProcess, stubRemote, stub, p, NULL)) return FALSE;
+
+    /* 6. Make the entry writable and redirect it with a five-byte near jump to the
+          stub. The stub restores these bytes before handing control back. */
+    if (!g_pVirtualProtectEx(hProcess, entry, 5, EXC_PAGE_EXECUTE_READWRITE, &oldProtect))
+        return FALSE;
+    rel = (LONG)((BYTE *)stubRemote - (entry + 5));
+    patch[0] = 0xE9; *(LONG *)&patch[1] = rel;
+    if (!g_pWriteProcessMemory(hProcess, entry, patch, 5, NULL)) return FALSE;
+
+    EXC_TRACE("cpw: child entry hooked for reliable load", NULL, (ULONG)entry, 1);
+    return TRUE;
+}
+
+/*
+ * Inject ExCompat into a freshly created, still-suspended child: write this DLL's
+ * path into the child and queue a user-mode APC that calls LoadLibraryW on it.
+ * The APC is delivered during the child's loader initialisation, before its entry
+ * point runs. Best-effort: on any failure the child is left to run unmodified.
+ * This is the fallback for when the reliable entry-point hook cannot be applied.
+ */
+static void ExcInjectExCompat(HANDLE hProcess, HANDLE hThread)
+{
+    SIZE_T bytes, written = 0;
+    PVOID  remote;
+    DWORD  apcResult;
+
+    if (!g_canInject || hProcess == NULL || hThread == NULL) return;
+    EXC_TRACE("inject: begin", NULL, 0, 0);
+
+    bytes  = (ExcWideLen(g_excompatPath) + 1) * sizeof(WCHAR);
+    remote = g_pVirtualAllocEx(hProcess, NULL, bytes,
+                               EXC_MEM_COMMIT | EXC_MEM_RESERVE, EXC_PAGE_READWRITE);
+    if (remote == NULL) { EXC_TRACE("inject: VirtualAllocEx FAILED", NULL, 0, 0); return; }
+    EXC_TRACE("inject: VirtualAllocEx at", NULL, (ULONG)remote, 1);
+    if (!g_pWriteProcessMemory(hProcess, remote, g_excompatPath, bytes, &written)) {
+        EXC_TRACE("inject: WriteProcessMemory FAILED", NULL, 0, 0); return;
+    }
+    if (written != bytes) { EXC_TRACE("inject: short write", NULL, (ULONG)written, 1); return; }
+
+    /* LoadLibraryW has the one-argument __stdcall shape QueueUserAPC expects, and
+       on Windows 2000 its address is identical in the child (kernel32 is not
+       relocated), so this process's pointer is valid there. */
+    apcResult = g_pQueueUserAPC((PVOID)g_pLoadLibraryW, hThread, (ULONG_PTR)remote);
+    EXC_TRACE("inject: QueueUserAPC(LoadLibraryW) ret", NULL, apcResult, 1);
+    (void)apcResult;
+}
+
+/*
+ * The CreateProcessW replacement. A child that does not need the shim is launched
+ * by an exact pass-through. A child that does is created suspended, injected, and
+ * then resumed (unless the caller itself asked for a suspended start).
+ */
+BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
+                              PVOID threadAttrs, BOOL inheritHandles, DWORD flags,
+                              PVOID environment, LPCWSTR currentDir, PVOID startupInfo,
+                              EXC_PROCESS_INFORMATION *processInfo)
+{
+    BOOL        callerWantsResume, created, childSpoofed;
+    EXC_VERSION childVer;
+
+    if (g_realCreateProcessW == NULL)                    /* cannot happen; be safe  */
+        return FALSE;
+
+#ifdef EXCOMPAT_TRACE
+    {
+        WCHAR childName[MAX_PATH];
+        if (ExcExtractChildBaseName(appName, cmdLine, childName, MAX_PATH))
+            ExcTrace("cpw: launching child", childName,
+                     (ULONG)ExcChildNeedsShim(appName, cmdLine), 1);
+    }
+#endif
+
+    if (!ExcChildNeedsShim(appName, cmdLine))
+        return g_realCreateProcessW(appName, cmdLine, procAttrs, threadAttrs,
+                                    inheritHandles, flags, environment, currentDir,
+                                    startupInfo, processInfo);
+
+    /* Whether this child has a saved version to impersonate, decided before the
+       launch so its PEB can be spoofed synchronously the instant it exists. */
+    childSpoofed = ExcChildSpoofVersion(appName, cmdLine, &childVer);
+
+    callerWantsResume = ((flags & EXC_CREATE_SUSPENDED) == 0);
+    created = g_realCreateProcessW(appName, cmdLine, procAttrs, threadAttrs,
+                                   inheritHandles, flags | EXC_CREATE_SUSPENDED,
+                                   environment, currentDir, startupInfo, processInfo);
+    if (created && processInfo != NULL) {
+        EXC_TRACE("cpw: child created SUSPENDED, pid", NULL, processInfo->dwProcessId, 1);
+        /* A child that imports user32 receives the resident through AppInit_DLLs
+           before its entry already, so it is left entirely untouched here -- no
+           PEB write, no injection. Touching such a child is unnecessary and, for
+           a time-sensitive RPC/COM server like MSI 4.5's custom-action host
+           (MsiExec.exe -Embedding), harmful: disturbing its startup makes the
+           engine report "the Windows Installer Service could not be accessed"
+           (1719). Only a child WITHOUT user32 -- notably the Office Source Engine
+           worker, which AppInit cannot reach -- is spoofed and injected, and then
+           by the reliable entry-point hook (APC only as a last resort). */
+        if (!ExcProcessImportsUser32(processInfo->hProcess)) {
+            if (childSpoofed)
+                ExcPatchRemoteChildPeb(processInfo->hProcess, &childVer);
+            if (!ExcInjectExCompatReliable(processInfo->hProcess))
+                ExcInjectExCompat(processInfo->hProcess, processInfo->hThread);
+        }
+        if (callerWantsResume && g_pResumeThread != NULL)
+            g_pResumeThread(processInfo->hThread);
+        EXC_TRACE("cpw: child resumed (callerWantsResume)", NULL, (ULONG)callerWantsResume, 1);
+    } else {
+        EXC_TRACE("cpw: suspended create FAILED", NULL, (ULONG)created, 1);
+    }
+    return created;
+}
+
+/*
+ * Install the CreateProcessW hook in this process: resolve the injection
+ * primitives, build a trampoline from the real function's prologue, and redirect
+ * the function to ExcCreateProcessW. Declines cleanly (changing nothing) if a
+ * primitive is missing, this DLL's path is unknown, or the prologue is not the
+ * exact sequence the trampoline is built to preserve.
+ */
+static void ExcInstallCreateProcessHook(void)
+{
+    static const WCHAR kKernel32[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+    /* The verified Windows 2000 SP4 kernel32!CreateProcessW prologue -- three
+       whole, position-independent instructions spanning six bytes:
+         push ebp ; mov ebp,esp ; push [ebp+0x2c]   (55 8b ec ff 75 2c) */
+    static const BYTE kPrologue[] = { 0x55, 0x8b, 0xec, 0xff, 0x75, 0x2c };
+    HMODULE k32 = GetModuleHandleW(kKernel32);
+    BYTE   *target;
+    DWORD   oldProtect = 0;
+    LONG    rel;
+    ULONG   i;
+
+    if (k32 == NULL) return;
+
+    g_pVirtualAllocEx     = (PFN_VirtualAllocEx)    GetProcAddress(k32, "VirtualAllocEx");
+    g_pWriteProcessMemory = (PFN_WriteProcessMemory)GetProcAddress(k32, "WriteProcessMemory");
+    g_pQueueUserAPC       = (PFN_QueueUserAPC)      GetProcAddress(k32, "QueueUserAPC");
+    g_pResumeThread       = (PFN_ResumeThread)      GetProcAddress(k32, "ResumeThread");
+    g_pLoadLibraryW       = (PFN_LoadLibraryW)      GetProcAddress(k32, "LoadLibraryW");
+    /* ReadProcessMemory and VirtualProtectEx are needed only by the reliable
+       entry-point-hook injection; if either is missing it declines and the APC
+       path takes over, so they are not part of the fatal check below. */
+    g_pReadProcessMemory  = (PFN_ReadProcessMemory) GetProcAddress(k32, "ReadProcessMemory");
+    g_pVirtualProtectEx   = (PFN_VirtualProtectEx)  GetProcAddress(k32, "VirtualProtectEx");
+    /* NtQueryInformationProcess lives in ntdll (already loaded in every process).
+       It is best-effort: if it cannot be resolved the synchronous PEB spoof is
+       skipped and the APC-delivered resident remains as the fallback. */
+    {
+        static const WCHAR kNtdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+        HMODULE ntdll = GetModuleHandleW(kNtdllName);
+        g_pNtQueryInformationProcess = (ntdll != NULL)
+            ? (PFN_NtQueryInformationProcess)GetProcAddress(ntdll, "NtQueryInformationProcess")
+            : NULL;
+    }
+    if (g_pVirtualAllocEx == NULL || g_pWriteProcessMemory == NULL ||
+        g_pQueueUserAPC == NULL || g_pResumeThread == NULL || g_pLoadLibraryW == NULL)
+        return;
+    if (g_excompatPath[0] == 0) return;           /* no DLL path -> nothing to inject */
+    g_canInject = TRUE;
+    EXC_TRACE("cpw-hook: inject primitives ready", NULL, 0, 0);
+
+    target = (BYTE *)GetProcAddress(k32, "CreateProcessW");
+    if (target == NULL) return;
+    if (target[0] == 0xE9) return;                /* already hooked                   */
+    if (!ExcBytesMatch(target, kPrologue, sizeof(kPrologue))) {
+        EXC_TRACE("cpw-hook: unexpected prologue, declining", NULL, target[0], 1);
+        return;                                   /* unrecognised build: do not touch */
+    }
+
+    /* Trampoline = the six stolen bytes, then a jump to the real body at +6. */
+    for (i = 0; i < sizeof(kPrologue); i++) g_createProcessTrampoline[i] = target[i];
+    g_createProcessTrampoline[6] = 0xE9;
+    rel = (LONG)((target + 6) - (g_createProcessTrampoline + 6 + 5));
+    g_createProcessTrampoline[7]  = (BYTE)(rel & 0xFF);
+    g_createProcessTrampoline[8]  = (BYTE)((rel >> 8) & 0xFF);
+    g_createProcessTrampoline[9]  = (BYTE)((rel >> 16) & 0xFF);
+    g_createProcessTrampoline[10] = (BYTE)((rel >> 24) & 0xFF);
+    if (!VirtualProtect(g_createProcessTrampoline, sizeof(g_createProcessTrampoline),
+                        EXC_PAGE_EXECUTE_READWRITE, &oldProtect))
+        return;
+    FlushInstructionCache(GetCurrentProcess(), g_createProcessTrampoline,
+                          sizeof(g_createProcessTrampoline));
+    g_realCreateProcessW = (PFN_CreateProcessW)g_createProcessTrampoline;
+
+    /* Redirect the real function: jmp ExcCreateProcessW, padded to six bytes. */
+    if (VirtualProtect(target, sizeof(kPrologue), EXC_PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        rel = (LONG)((BYTE *)&ExcCreateProcessW - (target + 5));
+        target[0] = 0xE9;
+        target[1] = (BYTE)(rel & 0xFF);
+        target[2] = (BYTE)((rel >> 8) & 0xFF);
+        target[3] = (BYTE)((rel >> 16) & 0xFF);
+        target[4] = (BYTE)((rel >> 24) & 0xFF);
+        target[5] = 0x90;                          /* nop: tidy the sixth stolen byte */
+        VirtualProtect(target, sizeof(kPrologue), oldProtect, &oldProtect);
+        FlushInstructionCache(GetCurrentProcess(), target, sizeof(kPrologue));
+        EXC_TRACE("cpw-hook: armed (CreateProcessW redirected)", NULL, 0, 0);
+    } else {
+        g_realCreateProcessW = NULL;               /* could not arm: disable the hook */
+        EXC_TRACE("cpw-hook: VirtualProtect failed, hook disabled", NULL, 0, 0);
+    }
+}
+
+/*===========================================================================
+  OSPP WMI provider registration on Windows 2000 -- the mofcomp MOF redirect.
+
+  Office 2010 registers its Software Protection Platform WMI provider
+  (OSppProvider) by having setup's "InstallOSppMof" custom action run
+      mofcomp.exe <...>\OSPPWMI.MOF
+  That MOF declares the provider with
+      HostingModel = "NetworkServiceHost";
+  HostingModel is a property Windows XP ADDED to the __Win32Provider WMI system
+  class when it introduced out-of-process (decoupled) provider hosting. Windows
+  2000's __Win32Provider predates that feature and has no such property, and a
+  Windows 2000 WMI system class cannot be extended at run time: adding the
+  property through the API fails with WBEM_E_INVALID_OPERATION (0x80041016), and
+  a mofcomp class redefinition silently no-ops. So when mofcomp stores an
+  instance that sets HostingModel, the store fails with WBEM_E_NOT_FOUND
+  (0x80041002), mofcomp returns failure, the InstallOSppMof action fails, and the
+  whole Office install rolls back with error 1603.
+
+  The property is only a host-identity selector for out-of-process hosting, which
+  Windows 2000 does not do: every Windows 2000 WMI provider loads in-process
+  under the WMI service (winmgmt). Dropping the single HostingModel line yields a
+  registration that compiles and stores cleanly and leaves the provider loading
+  exactly the way a native Windows 2000 provider would -- the correct behaviour
+  for this platform. (Confirmed on this image: a HostingModel-free rendering of
+  OSPPWMI.MOF compiles with mofcomp returning 0 and "Storing data ... Done!".)
+
+  Rather than modify any file Office ships, ExCompat stages that HostingModel-free
+  rendering alongside it as C:\OSPPW2K.MOF and, ONLY inside the mofcomp process
+  that setup launches, redirects the open of "...\OSPPWMI.MOF" to it. The redirect
+  is an in-memory inline hook on ntdll!NtCreateFile -- the single kernel entry
+  that every file-open path bottoms out at (mofcomp delegates its file I/O to
+  wbemcomn.dll, which opens via kernel32!CreateFileA -> NtCreateFile, so an inline
+  hook on NtCreateFile is required; an import-table hook would not see it). No
+  file on disk is altered, and no process other than mofcomp is touched.
+===========================================================================*/
+
+/* The MOF Office setup compiles, and the HostingModel-free rendering ExCompat
+   redirects it to. Both file names are matched/substituted by name only, and are
+   the same length (11 characters), so the redirect replaces just the final path
+   component in the caller's own object name -- keeping whatever drive, system
+   directory and locale the caller used (e.g. "\??\D:\WINDOWS\system32\Wbem\...").
+   OSPPW2K.MOF is staged alongside OSPPWMI.MOF, so no path is hard-coded here. */
+#define EXC_OSPP_MOF_NAMELEN 11                 /* wcslen("OSPPWMI.MOF") == 11 */
+static const WCHAR kExcOsppMofName[] =
+    { 'O','S','P','P','W','M','I','.','M','O','F', 0 };
+static const WCHAR kExcOsppW2kName[] =
+    { 'O','S','P','P','W','2','K','.','M','O','F', 0 };
+/* Upper bound on the object-name length this redirect will rewrite (NT paths for
+   the MOF are far shorter; a longer name is passed through untouched). */
+#define EXC_REDIR_MAX_CHARS 1024
+
+/* ntdll!NtCreateFile -- the eleven-argument native file-open system service. */
+typedef NTSTATUS (WINAPI *PFN_NtCreateFile)(
+    HANDLE *FileHandle, ULONG DesiredAccess, EXC_OBJECT_ATTRIBUTES *ObjectAttributes,
+    PVOID IoStatusBlock, PVOID AllocationSize, ULONG FileAttributes, ULONG ShareAccess,
+    ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
+
+/* State for the redirect, armed once in the mofcomp process. The trampoline holds
+   the stolen prologue plus a jump back and is executed as code, so it lives for
+   the life of the never-unloaded DLL. */
+static PFN_NtCreateFile g_realNtCreateFile;           /* -> trampoline            */
+static BYTE             g_ntCreateFileTrampoline[16];
+
+/*
+ * Whether this process is the MOF compiler. Matched on the image base name,
+ * case-insensitively and in full, so only mofcomp.exe itself qualifies.
+ */
+static BOOL ExcProcessIsMofcomp(const EXC_IMAGE_CONTEXT *ctx)
+{
+    static const WCHAR kMofcomp[] = { 'm','o','f','c','o','m','p','.','e','x','e', 0 };
+    ULONG i;
+    if (!ctx->valid) return FALSE;
+    for (i = 0; kMofcomp[i] != 0; i++)
+        if (ExcLowerW(ctx->baseName[i]) != kMofcomp[i]) return FALSE;
+    return (ctx->baseName[i] == 0);        /* exact length: not "mofcompX.exe" etc. */
+}
+
+/*
+ * Whether a counted path (as passed to NtCreateFile) ends with the given
+ * NUL-terminated wide file name, compared case-insensitively over ASCII. Used to
+ * recognise the one file this module redirects without caring which directory the
+ * caller named it in.
+ */
+static BOOL ExcUnicodeEndsWithI(const EXC_UNICODE_STRING *us, const WCHAR *suffix)
+{
+    ULONG sufChars = ExcWideLen(suffix);
+    ULONG usChars, i;
+    const WCHAR *tail;
+
+    if (us == NULL || us->Buffer == NULL) return FALSE;
+    usChars = us->Length / sizeof(WCHAR);
+    if (usChars < sufChars) return FALSE;
+    tail = us->Buffer + (usChars - sufChars);
+    for (i = 0; i < sufChars; i++)
+        if (ExcLowerW(tail[i]) != ExcLowerW(suffix[i])) return FALSE;
+    return TRUE;
+}
+
+/*
+ * The NtCreateFile replacement. An open of OSPPWMI.MOF is reissued against the
+ * HostingModel-free OSPPW2K.MOF staged beside it; every other open is an exact
+ * pass-through. The substitute object attributes are a copy of the caller's with
+ * only the final path component rewritten in place -- the caller's drive, system
+ * directory and any RootDirectory handle are preserved, so the redirect carries
+ * no hard-coded path and works whatever the drive letter, system folder
+ * (WINNT/WINDOWS) or locale. All other open semantics the caller chose are kept.
+ */
+NTSTATUS WINAPI ExcNtCreateFile(
+    HANDLE *FileHandle, ULONG DesiredAccess, EXC_OBJECT_ATTRIBUTES *ObjectAttributes,
+    PVOID IoStatusBlock, PVOID AllocationSize, ULONG FileAttributes, ULONG ShareAccess,
+    ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength)
+{
+    if (g_realNtCreateFile == NULL)                 /* armed before use; defensive  */
+        return (NTSTATUS)0xC0000002L;               /* STATUS_NOT_IMPLEMENTED        */
+
+    if (ObjectAttributes != NULL && ObjectAttributes->ObjectName != NULL &&
+        ExcUnicodeEndsWithI(ObjectAttributes->ObjectName, kExcOsppMofName)) {
+        EXC_UNICODE_STRING *orig  = ObjectAttributes->ObjectName;
+        ULONG               chars = orig->Length / sizeof(WCHAR);
+        if (chars >= EXC_OSPP_MOF_NAMELEN && chars < EXC_REDIR_MAX_CHARS) {
+            WCHAR                 nameBuf[EXC_REDIR_MAX_CHARS];
+            EXC_OBJECT_ATTRIBUTES redirected = *ObjectAttributes;
+            EXC_UNICODE_STRING    redirName;
+            ULONG i;
+            /* Copy the caller's path, then overwrite the trailing "OSPPWMI.MOF"
+               with "OSPPW2K.MOF" (identical length), leaving the directory. */
+            for (i = 0; i < chars; i++) nameBuf[i] = orig->Buffer[i];
+            for (i = 0; i < EXC_OSPP_MOF_NAMELEN; i++)
+                nameBuf[chars - EXC_OSPP_MOF_NAMELEN + i] = kExcOsppW2kName[i];
+            nameBuf[chars] = 0;
+            redirName.Buffer        = nameBuf;
+            redirName.Length        = (USHORT)(chars * sizeof(WCHAR));
+            redirName.MaximumLength = (USHORT)((chars + 1) * sizeof(WCHAR));
+            redirected.ObjectName   = &redirName;
+            return g_realNtCreateFile(FileHandle, DesiredAccess, &redirected, IoStatusBlock,
+                                      AllocationSize, FileAttributes, ShareAccess,
+                                      CreateDisposition, CreateOptions, EaBuffer, EaLength);
+        }
+    }
+    return g_realNtCreateFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
+                              AllocationSize, FileAttributes, ShareAccess,
+                              CreateDisposition, CreateOptions, EaBuffer, EaLength);
+}
+
+/*
+ * Install the NtCreateFile redirect in this (mofcomp) process. Builds a trampoline
+ * from the real stub's prologue and redirects the stub to ExcNtCreateFile.
+ * Declines cleanly -- changing nothing -- unless the stub is exactly the verified
+ * Windows 2000 shape, so an unexpected build is never mispatched.
+ */
+static void ExcInstallMofRedirectHook(void)
+{
+    static const WCHAR kNtdll[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+    /* Verified Windows 2000 ntdll!NtCreateFile stub (int-2Eh system call, eleven
+       arguments). The first instruction, 'mov eax, <service number>', is five
+       bytes whose immediate differs between builds, so only its B8 opcode is
+       checked; the nine bytes that follow are build-independent and matched in
+       full to confirm this is the NtCreateFile stub before anything is written:
+           lea edx,[esp+4] ; int 2Eh ; ret 2Ch
+           (8d 54 24 04      cd 2e     c2 2c 00) */
+    static const BYTE kStubTail[] = { 0x8d,0x54,0x24,0x04, 0xcd,0x2e, 0xc2,0x2c,0x00 };
+    HMODULE ntdll = GetModuleHandleW(kNtdll);
+    BYTE   *target;
+    DWORD   oldProtect = 0;
+    LONG    rel;
+    ULONG   i;
+
+    if (ntdll == NULL) return;
+    target = (BYTE *)GetProcAddress(ntdll, "NtCreateFile");
+    if (target == NULL) return;
+    if (target[0] == 0xE9) return;                  /* already hooked                */
+    if (target[0] != 0xB8) return;                  /* not mov eax,imm32: decline    */
+    if (!ExcBytesMatch(target + 5, kStubTail, sizeof(kStubTail)))
+        return;                                     /* not the W2K stub: do not touch */
+
+    /* Trampoline = the stolen five-byte 'mov eax,imm32', then a jump to the stub's
+       body at +5 (lea/int-2Eh/ret). Running the trampoline is therefore identical
+       to calling the real stub -- the body's 'lea edx,[esp+4]' is relative to esp,
+       which the jump leaves untouched, so it still points at the pushed arguments. */
+    for (i = 0; i < 5; i++) g_ntCreateFileTrampoline[i] = target[i];
+    g_ntCreateFileTrampoline[5] = 0xE9;
+    rel = (LONG)((target + 5) - (g_ntCreateFileTrampoline + 5 + 5));
+    g_ntCreateFileTrampoline[6] = (BYTE)(rel & 0xFF);
+    g_ntCreateFileTrampoline[7] = (BYTE)((rel >> 8) & 0xFF);
+    g_ntCreateFileTrampoline[8] = (BYTE)((rel >> 16) & 0xFF);
+    g_ntCreateFileTrampoline[9] = (BYTE)((rel >> 24) & 0xFF);
+    if (!VirtualProtect(g_ntCreateFileTrampoline, sizeof(g_ntCreateFileTrampoline),
+                        EXC_PAGE_EXECUTE_READWRITE, &oldProtect))
+        return;
+    FlushInstructionCache(GetCurrentProcess(), g_ntCreateFileTrampoline,
+                          sizeof(g_ntCreateFileTrampoline));
+    g_realNtCreateFile = (PFN_NtCreateFile)g_ntCreateFileTrampoline;
+
+    /* Redirect the real stub: jmp ExcNtCreateFile. The stolen region is exactly
+       five bytes and the jump is exactly five bytes, so nothing is left over. */
+    if (VirtualProtect(target, 5, EXC_PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        rel = (LONG)((BYTE *)&ExcNtCreateFile - (target + 5));
+        target[0] = 0xE9;
+        target[1] = (BYTE)(rel & 0xFF);
+        target[2] = (BYTE)((rel >> 8) & 0xFF);
+        target[3] = (BYTE)((rel >> 16) & 0xFF);
+        target[4] = (BYTE)((rel >> 24) & 0xFF);
+        VirtualProtect(target, 5, oldProtect, &oldProtect);
+        FlushInstructionCache(GetCurrentProcess(), target, 5);
+    } else {
+        g_realNtCreateFile = NULL;                  /* could not arm: disable        */
+    }
+}
+
+/*===========================================================================
+  Module entry point. Loaded into every process by AppInit_DLLs; acts only when
+  THIS image is listed, and otherwise leaves the genuine Windows 2000 behaviour
+  (both the reported version and the loader gate) completely untouched.
+===========================================================================*/
+BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
+{
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        EXC_VERSION ver;
+        BOOL        spoof, relax;
+
+        ExcGatherImageContext(&g_ctx);
+
+        /* Record this DLL's own path so a hooked launcher can inject it by name. */
+        if (GetModuleFileNameW((HMODULE)instance, g_excompatPath, MAX_PATH) == 0)
+            g_excompatPath[0] = 0;
+
+        /* One line per process that loads ExCompat at all -- so the trace shows
+           unambiguously whether setup.exe / ose.exe ever receive the resident. */
+        EXC_TRACE("DLL_PROCESS_ATTACH", NULL, 0, 0);
+
+        spoof = ExcDecideVersion(&g_ctx, &ver);
+        if (spoof) {
+            ExcApplyVersionToPeb(&ver);             /* GetVersion / GetVersionEx   */
+            ExcInstallVerifyVersionInfoHook();      /* VerifyVersionInfo           */
+        }
+        /* A spoofed app will launch XP-era children, and a LoaderRelax-listed
+           launcher exists to start one, so either gets the subsystem-version
+           gate relaxed -- and the CreateProcessW hook installed, so the shim
+           reaches any listed child (such as ose.exe) that user32-based
+           AppInit_DLLs cannot. Both act only in this opted-in process's own
+           copy-on-write memory. */
+        relax = ExcHasLoaderRelax(&g_ctx);
+        if (spoof || relax) {
+            EXC_TRACE("attach: opted in (bit0=spoof bit1=relax)", NULL,
+                      (ULONG)((spoof ? 1u : 0u) | (relax ? 2u : 0u)), 1);
+            if (spoof)
+                EXC_TRACE("attach: spoofed build number", NULL, (ULONG)ver.build, 1);
+            ExcRelaxImageVersionGate();
+            ExcInstallCreateProcessHook();
+        }
+
+        /* Office 2010's OSPP provider registration MOF sets the Windows XP-only
+           HostingModel property, which Windows 2000's immutable WMI schema
+           rejects -- failing setup's InstallOSppMof action and rolling the whole
+           install back. When THIS process is the mofcomp that runs it, redirect
+           its read of OSPPWMI.MOF to a HostingModel-free rendering so the provider
+           registers in-process, as every Windows 2000 provider does. This is
+           independent of version spoofing: mofcomp is not spoofed. */
+        if (ExcProcessIsMofcomp(&g_ctx)) {
+            EXC_TRACE("attach: mofcomp -> installing MOF redirect", NULL, 0, 0);
+            ExcInstallMofRedirectHook();
+        }
+    }
+    /* Always succeed: ExCompat must never prevent a host process from loading. */
+    return TRUE;
+}

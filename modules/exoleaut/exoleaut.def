@@ -1,0 +1,11 @@
+;============================================================================
+; exoleaut.def -- export table for ExOleaut.dll (oleaut32.dll additions).
+;
+; The published name is what the augmented oleaut32's ordinal-327 forwarder
+; points at (oleaut32 #327 -> ExOleaut.VarDateFromUdateEx). The right-hand side
+; is the module-internal implementation symbol.
+;============================================================================
+LIBRARY ExOleaut.dll
+EXPORTS
+    ; --- XP-era OLE Automation date conversion (exoleaut.c) ---
+    VarDateFromUdateEx=ExOleautVarDateFromUdateEx

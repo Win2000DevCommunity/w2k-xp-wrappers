@@ -1,0 +1,29 @@
+;============================================================================
+; exsvcauth.def -- export table for ExW2kSvc.dll
+;
+; The Windows 2000 LSA authentication package for the LocalService (S-1-5-19)
+; and NetworkService (S-1-5-20) accounts, plus the caller-side helpers that
+; register it and drive a logon through it.
+;============================================================================
+LIBRARY ExW2kSvc.dll
+EXPORTS
+    ; --- LSA authentication-package contract (exsvcauth.c). lsass resolves
+    ;     these by their exact, undecorated names, so they are not renamed. ---
+    LsaApInitializePackage=LsaApInitializePackage
+    LsaApLogonUser=LsaApLogonUser
+    LsaApCallPackage=LsaApCallPackage
+    LsaApLogonTerminated=LsaApLogonTerminated
+    ; --- MSV1_0 logon augmentation (exsvcauth.c): the augmented system msv1_0.dll
+    ;     forwards its LsaApInitializePackage / LsaApLogonUserEx2 here so the stock
+    ;     SCM can start a service as LocalService / NetworkService (W2K's MSV1_0
+    ;     has no passwordless logon for them). Every other logon is forwarded to
+    ;     the preserved-original MSV1_0 untouched. ---
+    ExMsvInitializePackage=ExMsvInitializePackage
+    ExMsvLogonUserEx2=ExMsvLogonUserEx2
+    ; --- caller-side helpers (exsvcauth_client.c): install the package into the
+    ;     LSA configuration, and obtain a service-account token through it ---
+    ExRegisterServiceAuthPackage=ExRegisterServiceAuthPackage
+    ExLogonServiceAccount=ExLogonServiceAccount
+    ; --- launch a process under LocalService/NetworkService (the LocalSystem
+    ;     bridge primitive; the W2K SCM cannot do this itself) ---
+    ExRunAsServiceAccount=ExRunAsServiceAccount

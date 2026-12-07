@@ -1,0 +1,12 @@
+ExAdvapi
+ExDnsapi
+ExKernel
+ExMsvcrt
+ExNtdll
+ExOleaut
+ExRpcrt4
+ExShell
+ExUser
+ExW2kSvc
+ExWsock
+NTDLL

@@ -1,0 +1,327 @@
+/*===========================================================================
+  excore.h -- Shared declarations for the ExWrapper Windows 2000 API suite.
+
+  ExWrapper brings Windows XP / Server 2003 era API functions to Windows 2000
+  by implementing them with primitives that genuinely exist on Windows 2000
+  (NT native calls, the Win32 functions W2K already ships, and the registry).
+  Nothing here is a stub: every function is a working reimplementation.
+
+  THE SUITE IS MODULAR
+  --------------------
+  One module per Windows system DLL we extend, over a single shared core:
+
+      ExCore.dll     - this shared runtime (resolver, conversions, errors)
+      ExKernel.dll   - the functions kernel32.dll gained after Windows 2000
+      ExAdvapi.dll   - advapi32.dll additions        (future batch)
+      ExNtdll.dll    - ntdll.dll additions           (future batch)
+      ExUser.dll / ExGdi.dll / ExShell.dll / ...      (future batches)
+
+  An application loads only the modules whose functions it actually calls, so
+  a program that needs three kernel32 additions pulls in ExKernel + ExCore and
+  nothing from the shell or GDI layers. Every module imports its shared
+  plumbing from ExCore so that common behaviour is written and tested once.
+
+  THIS HEADER
+  -----------
+  Because the cross-build is freestanding (no Windows SDK is available for the
+  target), we declare the handful of Win32 types and native structures the
+  suite needs ourselves. Keeping them in one shared header guarantees every
+  module agrees on their layout. The declarations mirror the public Windows
+  SDK exactly in size and field order.
+
+  LOCALE / LANGUAGE INDEPENDENCE
+  ------------------------------
+  ExWrapper must behave identically on every localized Windows 2000 edition
+  (English, Japanese, Russian, German, ...). The two rules that guarantee this
+  live in ExCore and are used by all modules:
+
+    1. Never hardcode a localized string or path; always obtain it from the
+       OS (GetWindowsDirectory, the registry, ...), which returns the value in
+       the machine's own language.
+    2. Convert between ANSI and Unicode only through the system's active ANSI
+       code page (CP_ACP) via ExCoreAnsiToWide / ExCoreWideToAnsi, never by
+       assuming one byte equals one character. On a Japanese or Russian W2K
+       the ANSI code page is a multi-byte or non-Latin encoding, and these
+       helpers handle it correctly.
+===========================================================================*/
+#ifndef EXWRAPPER_EXCORE_H
+#define EXWRAPPER_EXCORE_H
+
+/*---------------------------------------------------------------------------
+  Calling conventions and basic Win32 scalar types.
+---------------------------------------------------------------------------*/
+#define EXAPI    __declspec(dllimport)   /* symbols imported from ExCore.dll */
+#define WINAPI   __stdcall               /* standard Win32 calling convention */
+
+typedef void                 VOID;
+typedef int                  BOOL;
+typedef unsigned char        BYTE;
+typedef unsigned char        BOOLEAN;
+typedef unsigned char        UCHAR;
+typedef unsigned short       WORD;
+typedef unsigned short       WCHAR;       /* UTF-16 code unit */
+typedef unsigned short       USHORT;
+typedef short                SHORT;
+typedef int                  INT;
+typedef unsigned int         UINT;
+typedef long                 LONG;        /* 32-bit on the i386 target */
+typedef unsigned long        ULONG;
+typedef unsigned long        DWORD;
+typedef int                  NTSTATUS;    /* native status code */
+
+typedef char                 CHAR;
+typedef CHAR                *LPSTR;
+typedef CHAR                *PSTR;
+typedef const CHAR          *LPCSTR;
+typedef const CHAR          *PCSTR;
+typedef WCHAR               *LPWSTR;
+typedef WCHAR               *PWSTR;
+typedef const WCHAR         *LPCWSTR;
+typedef const WCHAR         *PCWSTR;
+
+typedef void                *PVOID;
+typedef void                *LPVOID;
+typedef const void          *LPCVOID;
+typedef PVOID                HANDLE;
+typedef HANDLE               HMODULE;     /* a loaded module's base address */
+typedef HANDLE               HINSTANCE;
+
+typedef BOOL                *PBOOL;
+typedef DWORD               *PDWORD;
+typedef DWORD               *LPDWORD;
+typedef ULONG               *PULONG;
+typedef UINT                *PUINT;
+
+/* Pointer-sized integers (the target is strictly 32-bit). */
+typedef unsigned long        ULONG_PTR;
+typedef long                 LONG_PTR;
+typedef ULONG_PTR            SIZE_T;
+
+/* Message/callback parameter word and the callback calling convention. */
+typedef LONG_PTR             LPARAM;
+#define CALLBACK             __stdcall
+
+/* 64-bit signed integer and the structures that carry 64-bit time values.
+   LARGE_INTEGER mirrors the Win32 union exactly (low DWORD first on little
+   endian), so .QuadPart and the split halves alias the same 8 bytes. */
+typedef long long            LONGLONG;
+typedef unsigned long long   ULONGLONG;
+typedef union _LARGE_INTEGER {
+    struct { DWORD LowPart; LONG HighPart; } u;
+    LONGLONG QuadPart;
+} LARGE_INTEGER;
+
+typedef struct _FILETIME {
+    DWORD dwLowDateTime;
+    DWORD dwHighDateTime;
+} FILETIME, *LPFILETIME;
+
+/* Broken-down calendar time, and the time-zone description used to convert
+   between local and universal time. Field layout matches the Win32 SDK. */
+typedef struct _SYSTEMTIME {
+    WORD wYear;
+    WORD wMonth;
+    WORD wDayOfWeek;
+    WORD wDay;
+    WORD wHour;
+    WORD wMinute;
+    WORD wSecond;
+    WORD wMilliseconds;
+} SYSTEMTIME, *LPSYSTEMTIME;
+
+typedef struct _TIME_ZONE_INFORMATION {
+    LONG       Bias;            /* UTC = local + Bias (minutes)              */
+    WCHAR      StandardName[32];
+    SYSTEMTIME StandardDate;    /* when daylight time ends                   */
+    LONG       StandardBias;    /* usually 0                                 */
+    WCHAR      DaylightName[32];
+    SYSTEMTIME DaylightDate;    /* when daylight time begins (wMonth 0 = none) */
+    LONG       DaylightBias;    /* usually -60                               */
+} TIME_ZONE_INFORMATION, *LPTIME_ZONE_INFORMATION;
+
+/* Interlocked singly-linked list (SList). A node is just a forward link; the
+   header packs the list head, element count and an ABA sequence number into
+   eight bytes, 8-byte aligned, exactly as the Win32 SLIST_HEADER does on
+   32-bit Windows. */
+typedef struct _SLIST_ENTRY {
+    struct _SLIST_ENTRY *Next;
+} SLIST_ENTRY, *PSLIST_ENTRY;
+
+typedef union _SLIST_HEADER {
+    ULONGLONG Alignment;                 /* forces 8-byte size and alignment */
+    struct {
+        PSLIST_ENTRY Next;               /* first element (NULL when empty)   */
+        WORD         Depth;              /* number of elements                */
+        WORD         Sequence;           /* bumped on push, guards against ABA */
+    } s;
+} SLIST_HEADER, *PSLIST_HEADER;
+
+/* A generic exported-function pointer, as returned by GetProcAddress. */
+typedef INT (WINAPI *FARPROC)(void);
+
+/*---------------------------------------------------------------------------
+  Universal constants.
+---------------------------------------------------------------------------*/
+#define TRUE                 1
+#define FALSE                0
+#ifndef NULL
+#  define NULL               ((void*)0)
+#endif
+
+#define MAX_PATH             260
+#define INVALID_HANDLE_VALUE ((HANDLE)(LONG_PTR)-1)
+#define CP_ACP               0            /* the system's active ANSI code page */
+
+/* A small selection of Win32 error codes the suite reports via SetLastError. */
+#define ERROR_SUCCESS            0UL
+#define ERROR_INVALID_PARAMETER  87UL
+#define ERROR_INVALID_HANDLE     6UL
+#define ERROR_MOD_NOT_FOUND      126UL
+#define ERROR_INSUFFICIENT_BUFFER 122UL
+#define ERROR_CALL_NOT_IMPLEMENTED 120UL
+
+/*---------------------------------------------------------------------------
+  Native structures we query through ntdll. Layout matches the Windows SDK /
+  Windows 2000 kernel exactly; do not reorder fields.
+---------------------------------------------------------------------------*/
+
+/* Returned by GetSystemInfo / GetNativeSystemInfo. */
+typedef struct _SYSTEM_INFO {
+    WORD      wProcessorArchitecture;     /* PROCESSOR_ARCHITECTURE_INTEL == 0 */
+    WORD      wReserved;
+    DWORD     dwPageSize;
+    LPVOID    lpMinimumApplicationAddress;
+    LPVOID    lpMaximumApplicationAddress;
+    ULONG_PTR dwActiveProcessorMask;
+    DWORD     dwNumberOfProcessors;
+    DWORD     dwProcessorType;
+    DWORD     dwAllocationGranularity;
+    WORD      wProcessorLevel;
+    WORD      wProcessorRevision;
+} SYSTEM_INFO, *LPSYSTEM_INFO;
+
+/* Returned by VirtualQuery; used to map an address back to its module base. */
+typedef struct _MEMORY_BASIC_INFORMATION {
+    PVOID     BaseAddress;
+    PVOID     AllocationBase;              /* module base for an image mapping */
+    DWORD     AllocationProtect;
+    SIZE_T    RegionSize;
+    DWORD     State;
+    DWORD     Protect;
+    DWORD     Type;
+} MEMORY_BASIC_INFORMATION, *PMEMORY_BASIC_INFORMATION;
+
+/*
+ * PROCESS_BASIC_INFORMATION is what NtQueryInformationProcess returns for the
+ * ProcessBasicInformation class. UniqueProcessId is the numeric PID; it is the
+ * foundation of our GetProcessId implementation.
+ */
+typedef struct _PROCESS_BASIC_INFORMATION {
+    NTSTATUS  ExitStatus;
+    PVOID     PebBaseAddress;
+    ULONG_PTR AffinityMask;
+    LONG      BasePriority;
+    ULONG_PTR UniqueProcessId;
+    ULONG_PTR InheritedFromUniqueProcessId;
+} PROCESS_BASIC_INFORMATION;
+
+/*
+ * The subset of PROCESSINFOCLASS values the suite queries. These numeric
+ * values are stable across NT versions, so they are valid on Windows 2000.
+ */
+#define ProcessBasicInformation   0    /* -> PROCESS_BASIC_INFORMATION       */
+#define ProcessDebugPort          7    /* -> HANDLE (0 == no user debugger)  */
+#define ProcessHandleCount        20   /* 0x14 -> ULONG open-handle count    */
+
+/*
+ * NtQueryInformationProcess, resolved from ntdll at run time. Declared here so
+ * every module shares one signature. ReturnLength may be NULL.
+ */
+typedef NTSTATUS (WINAPI *PFN_NtQueryInformationProcess)(
+    HANDLE   ProcessHandle,
+    ULONG    ProcessInformationClass,
+    PVOID    ProcessInformation,
+    ULONG    ProcessInformationLength,
+    PULONG   ReturnLength);
+
+/*===========================================================================
+  ExCore public API -- the shared services every module builds on.
+  (Declared dllimport here; ExCore itself defines EXCORE_BUILD to export them.)
+===========================================================================*/
+/* When building ExCore the exports are published by excore.def with their
+   plain, undecorated names (kernel32-style), so no dllexport decoration is
+   applied here; other modules see them as dllimport. */
+#ifdef EXCORE_BUILD
+#  define EXCORE_API
+#else
+#  define EXCORE_API EXAPI
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * ExCoreInitialize
+ *   Performs the suite's one-time, idempotent setup (locating ntdll). It is
+ *   safe to call from any module at any time and is also triggered lazily by
+ *   the other helpers, so modules rarely need to call it explicitly.
+ *   Returns TRUE once the core is ready to serve requests.
+ */
+EXCORE_API BOOL WINAPI ExCoreInitialize(void);
+
+/*
+ * ExCoreGetNtRoutine
+ *   Resolves an exported routine from ntdll.dll by name, e.g.
+ *   "NtQueryInformationProcess". ntdll is always mapped into every process,
+ *   so this never loads a new module. Returns NULL if the routine is absent
+ *   on this build of Windows 2000 (the caller then reports a clean failure
+ *   rather than crashing).
+ */
+EXCORE_API FARPROC WINAPI ExCoreGetNtRoutine(LPCSTR routineName);
+
+/*
+ * ExCoreAnsiToWide / ExCoreWideToAnsi
+ *   Locale-correct conversion through the system ANSI code page (CP_ACP).
+ *   These are the ONLY sanctioned way for a module to move between ANSI and
+ *   Unicode, which is what makes ExWrapper work on every localized W2K.
+ *
+ *   sourceLength may be -1 to mean "the source is NUL-terminated; convert it
+ *   and append a terminator". Otherwise exactly sourceLength units are
+ *   converted and no terminator is added.
+ *
+ *   Returns the number of units written to the destination, or 0 on failure
+ *   (GetLastError gives the reason, e.g. ERROR_INSUFFICIENT_BUFFER). Passing a
+ *   NULL destination with destCapacity 0 returns the required size, exactly
+ *   like the underlying Win32 conversion functions.
+ */
+EXCORE_API INT WINAPI ExCoreAnsiToWide(LPCSTR  source, INT sourceLength,
+                                       LPWSTR  destination, INT destCapacity);
+EXCORE_API INT WINAPI ExCoreWideToAnsi(LPCWSTR source, INT sourceLength,
+                                       LPSTR   destination, INT destCapacity);
+
+/*
+ * ExCoreSetLastErrorFromNtStatus
+ *   Translates a native NTSTATUS into the matching Win32 error code (via
+ *   ntdll!RtlNtStatusToDosError), records it with SetLastError, and returns
+ *   it. Modules call this on every native-call failure so that callers see
+ *   the same GetLastError value the real XP function would have set.
+ */
+EXCORE_API DWORD WINAPI ExCoreSetLastErrorFromNtStatus(NTSTATUS status);
+
+/*
+ * ExCoreFormatA / ExCoreFormatW
+ *   The shared printf-style formatting engine (see core/exformat.c). Each
+ *   formats 'format' with the i386 argument block 'args' (a va_list cursor),
+ *   writing up to 'limit' characters into 'buffer' (which may be NULL to only
+ *   measure) and returning the full length the output would have. Every
+ *   printf-family shim across the suite is a thin wrapper over these.
+ */
+EXCORE_API INT WINAPI ExCoreFormatA(CHAR  *buffer, INT limit, LPCSTR  format, CHAR *args);
+EXCORE_API INT WINAPI ExCoreFormatW(WCHAR *buffer, INT limit, LPCWSTR format, CHAR *args);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* EXWRAPPER_EXCORE_H */

@@ -1,0 +1,89 @@
+########## advapi32!ConvertStringSDToSDDomainW ##########
+
+bool ConvertStringSDToSDDomainW
+               (wchar_t *param_1,undefined4 *param_2,wchar_t *param_3,int param_4,
+               undefined4 *param_5,SIZE_T *param_6)
+
+{
+  char cVar1;
+  DWORD dwErrCode;
+  
+                    /* 0x4495e  84  ConvertStringSDToSDDomainW */
+  if (((param_3 != (wchar_t *)0x0) && (param_5 != (undefined4 *)0x0)) && (param_1 != (wchar_t *)0x0)
+     ) {
+    cVar1 = RtlValidSid(param_1);
+    if (cVar1 != '\0') {
+      if (param_2 != (undefined4 *)0x0) {
+        cVar1 = RtlValidSid(param_2);
+        if (cVar1 == '\0') goto LAB_77e149b9;
+      }
+      if (param_4 == 1) {
+        dwErrCode = FUN_77de2f34(param_2,param_1,'\0',param_3,param_5,param_6);
+      }
+      else {
+        dwErrCode = 0x519;
+      }
+      goto LAB_77e149bc;
+    }
+  }
+LAB_77e149b9:
+  dwErrCode = 0x57;
+LAB_77e149bc:
+  SetLastError(dwErrCode);
+  return dwErrCode == 0;
+}
+
+
+
+########## advapi32!ConvertStringSDToSDRootDomainW ##########
+
+bool ConvertStringSDToSDRootDomainW
+               (undefined4 *param_1,wchar_t *param_2,int param_3,undefined4 *param_4,SIZE_T *param_5
+               )
+
+{
+  DWORD dwErrCode;
+  
+                    /* 0x448b3  86  ConvertStringSDToSDRootDomainW */
+  if ((param_2 == (wchar_t *)0x0) || (param_4 == (undefined4 *)0x0)) {
+    dwErrCode = 0x57;
+  }
+  else if (param_3 == 1) {
+    dwErrCode = FUN_77de2f34(param_1,(wchar_t *)0x0,'\x01',param_2,param_4,param_5);
+  }
+  else {
+    dwErrCode = 0x519;
+  }
+  SetLastError(dwErrCode);
+  return dwErrCode == 0;
+}
+
+
+
+########## kernel32!GetLogicalProcessorInformation ##########
+
+BOOL GetLogicalProcessorInformation
+               (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION Buffer,PDWORD ReturnedLength)
+
+{
+  int iVar1;
+  
+                    /* 0x61c97  369  GetLogicalProcessorInformation */
+  if (ReturnedLength == (PDWORD)0x0) {
+    FUN_7c809342(0x57);
+  }
+  else {
+    iVar1 = NtQuerySystemInformation(0x49,Buffer,*ReturnedLength,ReturnedLength);
+    if (iVar1 == -0x3ffffffc) {
+      iVar1 = -0x3fffffdd;
+    }
+    if (-1 < iVar1) {
+      return 1;
+    }
+    FUN_7c8093fd(iVar1);
+  }
+  return 0;
+}
+
+
+BATCHDONE

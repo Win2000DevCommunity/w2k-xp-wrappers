@@ -1,0 +1,146 @@
+LIBRARY kernel32.dll
+EXPORTS
+    IsBadReadPtr@8
+    CreateProcessW@40
+    WriteProcessMemory@20
+    ReadProcessMemory@20
+    VirtualAllocEx@20
+    GetExitCodeProcess@8
+    GetCommandLineW@0
+    GetUserDefaultUILanguage@0
+    GetUserDefaultLangID@0
+    GetSystemDefaultLangID@0
+    CreateEventW@16
+    SetEvent@4
+    TerminateProcess@8
+    Sleep@4
+    HeapAlloc@12
+    GetProcessHeap@0
+    InterlockedCompareExchange@12
+    HeapFree@12
+    WaitForSingleObject@8
+    SetEvent@4
+    CreateEventW@16
+    CreateThread@24
+    RaiseException@16
+    VirtualProtect@16
+    VirtualAlloc@16
+    VirtualFree@12
+    FlushInstructionCache@12
+    InterlockedIncrement@4
+    InterlockedDecrement@4
+GetCurrentProcessId@0
+GetCurrentProcess@0
+GetSystemInfo@4
+GetModuleHandleW@4
+GetModuleHandleA@4
+GetModuleFileNameW@12
+LoadLibraryW@4
+LoadLibraryExW@12
+LoadLibraryA@4
+GetProcAddress@8
+VirtualQuery@12
+GetWindowsDirectoryW@8
+GetWindowsDirectoryA@8
+SetLastError@4
+GetLastError@0
+GetStdHandle@4
+CreateFileA@28
+WriteFile@20
+CloseHandle@4
+ExitProcess@4
+MultiByteToWideChar@24
+WideCharToMultiByte@32
+GetTickCount@0
+InterlockedExchange@8
+GetCurrentThread@0
+SystemTimeToFileTime@8
+FileTimeToSystemTime@8
+GetTimeZoneInformation@4
+CompareStringW@24
+GetStringTypeW@16
+LocalAlloc@8
+LocalReAlloc@12
+LocalFree@4
+GetProcessHeap@0
+HeapAlloc@12
+HeapReAlloc@16
+HeapFree@12
+GetSystemTime@4
+CreateToolhelp32Snapshot@8
+Thread32First@8
+Thread32Next@8
+OpenThread@12
+SuspendThread@4
+ResumeThread@4
+GlobalMemoryStatus@4
+CreateRemoteThread@28
+GetModuleHandleA@4
+GetProcAddress@8
+WaitForSingleObject@8
+CreateFileMappingW@24
+MapViewOfFile@20
+UnmapViewOfFile@4
+DuplicateHandle@28
+OpenProcess@12
+ExpandEnvironmentStringsW@12
+lstrcpynW@12
+FreeLibrary@4
+GetLocaleInfoW@16
+DeleteFileW@4
+CreateDirectoryW@8
+GetFileAttributesW@4
+CreateFileW@28
+SetFileAttributesW@8
+ReadFile@20
+QueryPerformanceCounter@4
+SetFilePointer@16
+SetEndOfFile@4
+GetFileSize@8
+FlushFileBuffers@4
+LockFile@20
+UnlockFile@20
+InterlockedIncrement@4
+InterlockedDecrement@4
+InterlockedCompareExchange@12
+TlsAlloc@0
+TlsFree@4
+TlsGetValue@4
+TlsSetValue@8
+FindResourceW@12
+LoadResource@8
+LockResource@4
+SizeofResource@8
+GetCurrentThreadId@0
+GetVolumeInformationW@32
+GetDriveTypeW@4
+LCMapStringW@24
+lstrcmpiW@8
+CompareStringA@24
+GetStringTypeA@20
+LCMapStringA@24
+WaitForSingleObjectEx@12
+GetSystemTimeAsFileTime@4
+InitializeCriticalSection@4
+DeleteCriticalSection@4
+EnterCriticalSection@4
+LeaveCriticalSection@4
+WriteConsoleW@20
+ReadConsoleW@20
+ReadConsoleInputW@16
+GetConsoleMode@8
+SetConsoleMode@8
+GetConsoleOutputCP@0
+GetConsoleCP@0
+WriteConsoleInputW@16
+FlushConsoleInputBuffer@4
+CreateThread@24
+Sleep@4
+GetHandleInformation@8
+ConvertThreadToFiber@4
+HeapValidate@12
+GetVersionExW@4
+GetVersionExA@4
+GetVersion@0
+VerifyVersionInfoW@16
+GetEnvironmentVariableA@12

@@ -1,0 +1,13 @@
+;============================================================================
+; exwsock.def -- export table for ExWsock.dll (ws2_32.dll additions)
+;============================================================================
+LIBRARY ExWsock.dll
+EXPORTS
+    getaddrinfo=ExWsockgetaddrinfo
+    freeaddrinfo=ExWsockfreeaddrinfo
+    getnameinfo=ExWsockgetnameinfo
+    GetAddrInfoW=ExWsockGetAddrInfoW
+    FreeAddrInfoW=ExWsockFreeAddrInfoW
+    GetNameInfoW=ExWsockGetNameInfoW
+    ; --- additions for Mypal 78 ---
+    GetAdaptersAddresses=ExWsockGetAdaptersAddresses

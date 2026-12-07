@@ -1,0 +1,175 @@
+qemu pid 19885
+=== booting; will send logon at 80s ===
+[5s] sz=0
+[10s] sz=0
+[15s] sz=0
+[20s] sz=0
+[25s] sz=0
+[30s] sz=0
+[35s] sz=0
+[40s] sz=0
+[45s] sz=0
+[50s] sz=0
+[55s] sz=0
+[60s] sz=0
+[65s] sz=0
+[70s] sz=0
+[75s] sz=0
+[80s] sz=0  <-- logon sent
+[85s] sz=5114
+CT:done at 85s
+=================== serial.log ===================
+CT:alive
+CT:ExKernel loaded 0x11000000
+CT:[SHIM]   GetProcessId
+CT:  -> PASS id=784
+CT:[SHIM]   GetProcessHandleCount
+CT:  -> PASS count=28
+CT:[SHIM]   CheckRemoteDebuggerPresent
+CT:  -> PASS present=0
+CT:[SHIM]   GetModuleHandleExW
+CT:  -> PASS h=0x7C4E0000
+CT:[SHIM]   GetModuleHandleExW/addr
+CT:  -> PASS base=0x7C4E0000
+CT:[SHIM]   GetModuleHandleExA
+CT:  -> PASS h=0x7C4E0000
+CT:[SHIM]   GetNativeSystemInfo
+CT:  -> PASS arch=0 page=4096
+CT:[SHIM]   IsWow64Process
+CT:  -> PASS wow=0
+CT:[NATIVE] GetSystemWindowsDirectoryW
+CT:  -> PASS len=8
+CT:[NATIVE] GetSystemWindowsDirectoryA
+CT:  -> PASS len=8
+CT:[SHIM]   EncodePointer
+CT:  -> PASS enc=0xBA77E0D5
+CT:[SHIM]   EncodeSystemPointer
+CT:  -> PASS roundtrip ok
+CT:[SHIM]   GetSystemTimes
+CT:  -> PASS idleHi=0x00000000
+CT:[SHIM]   WTSGetActiveConsoleSessionId
+CT:  -> PASS session=0
+CT:[SHIM]   InterlockedSList
+CT:  -> PASS depth 0->3->1 LIFO ok
+CT:[SHIM]   GetThreadIOPendingFlag
+CT:  -> PASS pending=0
+CT:[SHIM]   GetSystemWow64DirectoryW
+CT:  -> PASS len=0 (no WOW64)
+CT:[SHIM]   CheckNameLegalDOS8Dot3W
+CT:  -> PASS CONFIG.SYS=legal, long=illegal
+CT:[SHIM]   TzSpecificLocalTimeToSystemTime
+CT:  -> PASS EST=+5h EDT=+4h
+CT:[SHIM]   MD5(abc)
+CT:  -> PASS digest ok
+CT:[SHIM]   SHA1(abc)
+CT:  -> PASS digest ok
+CT:[SHIM]   StrCmpLogicalW
+CT:  -> PASS file2<file10
+CT:[SHIM]   StrToInt64ExW
+CT:  -> PASS 0xFF=255
+CT:[SHIM]   DPA array
+CT:  -> PASS sort+search ok
+CT:[SHIM]   _strtoi64/_aligned
+CT:  -> PASS 12345, 64-aligned
+CT:[SHIM]   PIDL ops
+CT:  -> PASS size 12->8, clone eq
+CT:[SHIM]   RtlComputeCrc32
+CT:  -> PASS crc=0xCBF43926
+CT:[SHIM]   LZOpenFileA->lz32
+CT:  -> PASS forwarded, err=4294967295
+CT:[SHIM]   pSetupStringTable
+CT:  -> PASS intern+lookup ok idA=1 blen=5 b0=97 b1=108 b4=97
+CT:[SHIM]   RtlIpv4AddressToStringW
+CT:  -> PASS 127.0.0.1
+CT:[SHIM]   RtlHashUnicodeString
+CT:  -> PASS hash consistent
+CT:[SHIM]   _ui64tow
+CT:  -> PASS 255=0xff/255
+CT:[SHIM]   bsearch
+CT:  -> PASS found 7, missed 4
+CT:[SHIM]   SHAllocShared
+CT:  -> PASS shared bytes match
+CT:[SHIM]   SHLoadIndirectString
+CT:  -> PASS literal passthrough
+CT:[SHIM]   SystemFunction036
+CT:  -> PASS random bytes ok
+CT:[SHIM]   RtlIpv4StringToAddressW
+CT:  -> PASS 192.168.1.200
+CT:[SHIM]   IsUserAnAdmin
+CT:  -> PASS admin=1
+CT:[SHIM]   PathIsExe
+CT:  -> PASS exe=1 txt=0
+CT:[SHIM]   SHCreateDirectory
+CT:  -> PASS tree exists rc=183
+CT:[SHIM]   RtlIpv6AddressToString
+CT:  -> PASS ::1 + 2001:db8::1 round-trip
+CT:[SHIM]   IsLFNDrive/IsNetDrive
+CT:  -> PASS lfn=1 net=0
+CT:[SHIM]   Get/SetUserGeoID
+CT:  -> PASS geo=244
+CT:[SHIM]   MRU list
+CT:  -> PASS order three,two,one
+CT:[SHIM]   Rtl SList
+CT:  -> PASS depth+LIFO ok
+CT:[SHIM]   RtlDowncaseUnicodeChar
+CT:  -> PASS A->a Z->z 5->5
+CT:[SHIM]   pSetupIsUserAdmin/Priv
+CT:  -> PASS admin=1 chgNotify=1
+CT:[SHIM]   SHTestTokenMembership
+CT:  -> PASS in Administrators
+CT:[SHIM]   RtlCaptureContext
+CT:  -> PASS eip/esp captured
+CT:[NATIVE] RtlCaptureStackBackTrace
+CT:  -> PASS frames=2
+CT:[SHIM]   _vsnwprintf
+CT:  -> PASS n=7 s=ab h=00BE
+CT:[SHIM]   SHRegGetValue
+CT:  -> PASS 9-flag matrix + expand/noexpand content
+CT:[SHIM]   AVL generic table
+CT:  -> PASS insert/lookup/dup/enum/index/delete
+CT:[SHIM]   DriveType/RegistryQuota
+CT:  -> PASS DriveType==GetDriveType, quota sane
+CT:[SHIM]   VEH
+CT:  -> PASS ordered head->tail, search->continue, resumed
+CT:[SHIM]   RtlRandomEx
+CT:  -> PASS shuffle sequence matches native
+CT:[SHIM]   EnumLikeADirectory
+CT:  -> PASS positions/advance/skip/halt/restart match native
+CT:[SHIM]   ILCreateFromPath/stream
+CT:  -> PASS A==W, stream round-trip, regstream readable
+CT:[SHIM]   SHCreateStreamOnFileEx
+CT:  -> PASS create/write/readback + OPEN_ALWAYS
+CT:[SHIM]   StrRetToBSTR
+CT:  -> PASS cStr->BSTR length+content
+CT:[SHIM]   SHCreateThreadRef
+CT:  -> PASS refcount 1->2->1->0, release-empty S_FALSE
+CT:[SHIM]   Activation contexts
+CT:  -> PASS create/activate/query/find/deactivate
+CT:[SHIM]   _snscanf/_snwscanf
+CT:  -> PASS int/hex/str/char/float/scanset/wide/partial
+CT:[SHIM]   crt-locale-cluster
+CT:  -> PASS accessors/wcserror/wtof/crtNLS
+CT:[SHIM]   keyed-event
+CT:  -> PASS rendezvous/release-blocks/timeout/badkey/null-invalid
+CT:[SHIM]   cred-manager
+CT:  -> PASS write/read/enum/delete/notfound
+CT:[SHIM]   wide-conio
+CT:  -> PASS putwch/cputws/cwprintf/getwch/ungetwch/getwche/cgetws/cwscanf
+CT:[SHIM]   rtl-memstream
+CT:  -> PASS read/seek/stat/refcount/notimpl
+CT:[SHIM]   dll-directory
+CT:  -> PASS set/get W+A, size query, reject-semicolon
+CT:[SHIM]   rtl-ustring
+CT:  -> PASS validate/initex/duplicate/findchar/peb
+CT:[SHIM]   cred-rename
+CT:  -> PASS write/rename/read-new/old-gone
+CT:[SHIM]   etw-trace-control
+CT:  -> PASS query/stop/update/flush qret=0x00001069
+CT:[SHIM]   rtl-misc
+CT:  -> PASS mapsecerr/lastntstatus/addrinsec/shutdown/nativesi
+CT:[SHIM]   rtl-frame
+CT:  -> PASS push/head/previous/pop/restore
+CT:[SHIM]   token-open-ex
+CT:  -> PASS open/inherit/nothread
+CT:done
+=================== end ===================

@@ -1,0 +1,36 @@
+# QEMU disk images / installation media -- never committed
+*.img
+*.iso
+*.vmdk
+*.qcow2
+*.vhd
+
+# build / python intermediates
+__pycache__/
+*.pyc
+*.o
+*.obj
+
+# Microsoft-derived binaries are not redistributed (supply from licensed media)
+dist/ExWrapperSetup/sysrepl/*.dll
+dist/ExWrapperSetup/sysrepl/*.DLL
+dist/ExWrapperSetup/sysrepl/*.exe
+dist/ExWrapperSetup/sysrepl/*.EXE
+dist/ExWrapperSetup/msi45/*.dll
+dist/ExWrapperSetup/msi45/*.exe
+dist/ExWrapperSetup/msi45/*.mui
+
+# local credentials -- never commit
+.ghtoken
+push-with-token.local.sh
+
+# augmented genuine Microsoft system DLLs + MS MSI engine (regenerate from licensed media)
+build/sysrepl_rollup1/
+build/sysrepl/
+build/msi_consistent_31.dll
+
+# code-signing PRIVATE keys -- never commit (generate your own; see build/catsign/)
+*_key.pem
+*.pvk
+*.pfx
+*.p12

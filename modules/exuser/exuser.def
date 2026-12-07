@@ -1,0 +1,14 @@
+;============================================================================
+; exuser.def -- export table for ExUser.dll (user32.dll additions)
+;============================================================================
+LIBRARY ExUser.dll
+EXPORTS
+    GetWindowRgnBox=ExUserGetWindowRgnBox
+    DisableProcessWindowsGhosting=ExUserDisableProcessWindowsGhosting
+    BroadcastSystemMessageExW=ExUserBroadcastSystemMessageExW
+    BroadcastSystemMessageExA=ExUserBroadcastSystemMessageExA
+    IsWinEventHookInstalled=ExUserIsWinEventHookInstalled
+    ; --- additions for Mypal 78 ---
+    PrintWindow=ExUserPrintWindow
+    WTSRegisterSessionNotification=ExUserWTSRegisterSessionNotification
+    WTSUnRegisterSessionNotification=ExUserWTSUnRegisterSessionNotification

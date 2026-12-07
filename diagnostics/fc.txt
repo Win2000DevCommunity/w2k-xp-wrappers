@@ -1,0 +1,13 @@
+===FC_EXRPCRT4=== 
+Comparing files C:\WINNT\SYSTEM32\ExRpcrt4.dll and E:\EXWRAP\MODULES\EXRPCRT4.DLL
+FC: no differences encountered
+
+===DIR_SYS32_EXRPC=== 
+ Volume in drive C has no label.
+ Volume Serial Number is F0BA-E906
+
+ Directory of C:\WINNT\system32
+
+11/01/2024  09:01a               6,144 ExRpcrt4.dll
+               1 File(s)          6,144 bytes
+               0 Dir(s)     907,124,736 bytes free

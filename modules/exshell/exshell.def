@@ -1,0 +1,44 @@
+;============================================================================
+; exshell.def -- export table for ExShell.dll (shell32.dll additions)
+;============================================================================
+LIBRARY ExShell.dll
+EXPORTS
+    SHAlloc=ExShellSHAlloc
+    SHFree=ExShellSHFree
+    ILGetSize=ExShellILGetSize
+    ILGetNext=ExShellILGetNext
+    ILFindLastID=ExShellILFindLastID
+    ILClone=ExShellILClone
+    ILCloneFirst=ExShellILCloneFirst
+    ILCombine=ExShellILCombine
+    ILAppendID=ExShellILAppendID
+    ILRemoveLastID=ExShellILRemoveLastID
+    ILIsEqual=ExShellILIsEqual
+    ILIsParent=ExShellILIsParent
+    ILFindChild=ExShellILFindChild
+    ILFree=ExShellILFree
+    IsUserAnAdmin=ExShellIsUserAnAdmin
+    Win32DeleteFile=ExShellWin32DeleteFile
+    SHCreateDirectory=ExShellSHCreateDirectory
+    PathIsExe=ExShellPathIsExe
+    IsNetDrive=ExShellIsNetDrive
+    IsLFNDriveA=ExShellIsLFNDriveA
+    IsLFNDriveW=ExShellIsLFNDriveW
+    SHAllocShared=ExShellSHAllocShared
+    SHLockShared=ExShellSHLockShared
+    SHUnlockShared=ExShellSHUnlockShared
+    SHFreeShared=ExShellSHFreeShared
+    SHTestTokenMembership=ExShellSHTestTokenMembership
+    DriveType=ExShellDriveType
+    RealDriveType=ExShellRealDriveType
+    ILCreateFromPath=ExShellILCreateFromPathW
+    ILCreateFromPathW=ExShellILCreateFromPathW
+    ILCreateFromPathA=ExShellILCreateFromPathA
+    ILLoadFromStream=ExShellILLoadFromStream
+    ILSaveToStream=ExShellILSaveToStream
+    OpenRegStream=ExShellOpenRegStream
+    ; --- string GUID -> CLSID (exshell_clsid.c) ---
+    SHCLSIDFromString=ExShellSHCLSIDFromString
+    ; --- additions for Mypal 78 ---
+    SHParseDisplayName=ExShellSHParseDisplayName
+    SHOpenFolderAndSelectItems=ExShellSHOpenFolderAndSelectItems

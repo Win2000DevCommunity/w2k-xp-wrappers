@@ -1,0 +1,24 @@
+;============================================================================
+; exrpcrt4.def -- export table for ExRpcrt4.dll (rpcrt4.dll additions for W2K).
+;
+; XP-era RPC entry points absent from Windows 2000's rpcrt4.dll that Office
+; 2010's osppsvc.exe / osppc.dll / osppobjs.dll import by name. Forwarders added
+; to the system rpcrt4.dll for each name point at these implementations.
+;============================================================================
+LIBRARY ExRpcrt4.dll
+EXPORTS
+    I_RpcExceptionFilter=ExRpcrt4_I_RpcExceptionFilter
+    I_RpcBindingInqLocalClientPID=ExRpcrt4_I_RpcBindingInqLocalClientPID
+    RpcServerInqCallAttributesW=ExRpcrt4_RpcServerInqCallAttributesW
+    ; Behavior shim (not a missing export): the augmented rpcrt4 redirects the
+    ; exported RpcBindingSetAuthInfoExW here so a version-2 RPC_SECURITY_QOS is
+    ; downgraded to the version-1 Windows 2000 accepts; the genuine routine is
+    ; reached through an ordinal-only alias (see tools/augment_rpcrt4.py).
+    RpcBindingSetAuthInfoExW=ExRpcrt4_RpcBindingSetAuthInfoExW
+    ; Behavior shim (not a missing export): the augmented rpcrt4 redirects the
+    ; exported RpcServerRegisterIfEx here so that osppsvc's local-only interface
+    ; with a security callback is allowed to receive unauthenticated local calls
+    ; (RPC_IF_ALLOW_CALLBACKS_WITH_NO_AUTH), letting the service's own callback run
+    ; as it does on XP; the genuine routine is reached through an ordinal-only
+    ; alias (see tools/augment_rpcrt4.py).
+    RpcServerRegisterIfEx=ExRpcrt4_RpcServerRegisterIfEx

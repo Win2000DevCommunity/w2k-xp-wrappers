@@ -1,0 +1,170 @@
+qemu pid 19408
+=== XP booting ===
+[5s] sz=0
+[10s] sz=0
+[15s] sz=0
+[20s] sz=0
+[25s] sz=0
+[30s] sz=0
+[35s] sz=0
+[40s] sz=0
+[45s] sz=0
+[50s] sz=0
+[55s] sz=4247
+[60s] sz=5097
+CT:done at 60s
+=================== XP serial.log ===================
+CT:alive
+CT:ExKernel loaded 0x11000000
+CT:[NATIVE] GetProcessId
+CT:  -> PASS id=1840
+CT:[NATIVE] GetProcessHandleCount
+CT:  -> PASS count=24
+CT:[NATIVE] CheckRemoteDebuggerPresent
+CT:  -> PASS present=0
+CT:[NATIVE] GetModuleHandleExW
+CT:  -> PASS h=0x7C800000
+CT:[NATIVE] GetModuleHandleExW/addr
+CT:  -> PASS base=0x7C800000
+CT:[NATIVE] GetModuleHandleExA
+CT:  -> PASS h=0x7C800000
+CT:[NATIVE] GetNativeSystemInfo
+CT:  -> PASS arch=0 page=4096
+CT:[NATIVE] IsWow64Process
+CT:  -> PASS wow=0
+CT:[NATIVE] GetSystemWindowsDirectoryW
+CT:  -> PASS len=10
+CT:[NATIVE] GetSystemWindowsDirectoryA
+CT:  -> PASS len=10
+CT:[NATIVE] EncodePointer
+CT:  -> PASS enc=0x68001BAF
+CT:[NATIVE] EncodeSystemPointer
+CT:  -> PASS roundtrip ok
+CT:[NATIVE] GetSystemTimes
+CT:  -> PASS idleHi=0x00000000
+CT:[NATIVE] WTSGetActiveConsoleSessionId
+CT:  -> PASS session=0
+CT:[NATIVE] InterlockedSList
+CT:  -> PASS depth 0->3->1 LIFO ok
+CT:[NATIVE] GetThreadIOPendingFlag
+CT:  -> PASS pending=0
+CT:[NATIVE] GetSystemWow64DirectoryW
+CT:  -> PASS len=0 (no WOW64)
+CT:[NATIVE] CheckNameLegalDOS8Dot3W
+CT:  -> PASS CONFIG.SYS=legal, long=illegal
+CT:[NATIVE] TzSpecificLocalTimeToSystemTime
+CT:  -> PASS EST=+5h EDT=+4h
+CT:[NATIVE] MD5(abc)
+CT:  -> PASS digest ok
+CT:[NATIVE] SHA1(abc)
+CT:  -> PASS digest ok
+CT:[NATIVE] StrCmpLogicalW
+CT:  -> PASS file2<file10
+CT:[NATIVE] StrToInt64ExW
+CT:  -> PASS 0xFF=255
+CT:[NATIVE] DPA array
+CT:  -> PASS sort+search ok
+CT:[NATIVE] _strtoi64/_aligned
+CT:  -> PASS 12345, 64-aligned
+CT:[NATIVE] PIDL ops
+CT:  -> PASS size 12->8, clone eq
+CT:[NATIVE] RtlComputeCrc32
+CT:  -> PASS crc=0xCBF43926
+CT:[NATIVE] LZOpenFileA->lz32
+CT:  -> PASS forwarded, err=4294967295
+CT:[NATIVE] pSetupStringTable
+CT:  -> PASS intern+lookup ok idA=2036 blen=5 b0=97 b1=108 b4=97
+CT:[NATIVE] RtlIpv4AddressToStringW
+CT:  -> PASS 127.0.0.1
+CT:[NATIVE] RtlHashUnicodeString
+CT:  -> PASS hash consistent
+CT:[NATIVE] _ui64tow
+CT:  -> PASS 255=0xff/255
+CT:[NATIVE] bsearch
+CT:  -> PASS found 7, missed 4
+CT:[NATIVE] SHAllocShared
+CT:  -> PASS shared bytes match
+CT:[NATIVE] SHLoadIndirectString
+CT:  -> PASS literal passthrough
+CT:[NATIVE] SystemFunction036
+CT:  -> PASS random bytes ok
+CT:[NATIVE] RtlIpv4StringToAddressW
+CT:  -> PASS 192.168.1.200
+CT:[NATIVE] IsUserAnAdmin
+CT:  -> PASS admin=1
+CT:[NATIVE] PathIsExe
+CT:  -> PASS exe=1 txt=0
+CT:[NATIVE] SHCreateDirectory
+CT:  -> PASS tree exists rc=183
+CT:[NATIVE] RtlIpv6AddressToString
+CT:  -> PASS ::1 + 2001:db8::1 round-trip
+CT:[NATIVE] IsLFNDrive/IsNetDrive
+CT:  -> PASS lfn=1 net=0
+CT:[NATIVE] Get/SetUserGeoID
+CT:  -> PASS geo=244
+CT:[NATIVE] MRU list
+CT:  -> PASS order three,two,one
+CT:[NATIVE] Rtl SList
+CT:  -> PASS depth+LIFO ok
+CT:[NATIVE] RtlDowncaseUnicodeChar
+CT:  -> PASS A->a Z->z 5->5
+CT:[NATIVE] pSetupIsUserAdmin/Priv
+CT:  -> PASS admin=1 chgNotify=1
+CT:[NATIVE] SHTestTokenMembership
+CT:  -> PASS in Administrators
+CT:[NATIVE] RtlCaptureContext
+CT:  -> PASS eip/esp captured
+CT:[NATIVE] RtlCaptureStackBackTrace
+CT:  -> PASS frames=2
+CT:[NATIVE] _vsnwprintf
+CT:  -> PASS n=7 s=ab h=00BE
+CT:[NATIVE] SHRegGetValue
+CT:  -> PASS 9-flag matrix + expand/noexpand content
+CT:[NATIVE] AVL generic table
+CT:  -> PASS insert/lookup/dup/enum/index/delete
+CT:[NATIVE] DriveType/RegistryQuota
+CT:  -> PASS DriveType==GetDriveType, quota sane
+CT:[NATIVE] VEH
+CT:  -> PASS ordered head->tail, search->continue, resumed
+CT:[NATIVE] RtlRandomEx
+CT:  -> PASS shuffle sequence matches native
+CT:[NATIVE] EnumLikeADirectory
+CT:  -> PASS positions/advance/skip/halt/restart match native
+CT:[NATIVE] ILCreateFromPath/stream
+CT:  -> PASS A==W, stream round-trip, regstream readable
+CT:[NATIVE] SHCreateStreamOnFileEx
+CT:  -> PASS create/write/readback + OPEN_ALWAYS
+CT:[NATIVE] StrRetToBSTR
+CT:  -> PASS cStr->BSTR length+content
+CT:[NATIVE] SHCreateThreadRef
+CT:  -> PASS refcount 1->2->1->0, release-empty S_FALSE
+CT:[NATIVE] Activation contexts
+CT:  -> PASS create/activate/query/find/deactivate
+CT:[NATIVE] _snscanf/_snwscanf
+CT:  -> PASS int/hex/str/char/float/scanset/wide/partial
+CT:[NATIVE] crt-locale-cluster
+CT:  -> PASS accessors/wcserror/wtof/crtNLS
+CT:[NATIVE] keyed-event
+CT:  -> PASS rendezvous/release-blocks/timeout/badkey/null-invalid
+CT:[NATIVE] cred-manager
+CT:  -> PASS write/read/enum/delete/notfound
+CT:[NATIVE] wide-conio
+CT:  -> PASS putwch/cputws/cwprintf/getwch/ungetwch/getwche/cgetws/cwscanf
+CT:[NATIVE] rtl-memstream
+CT:  -> PASS read/seek/stat/refcount/notimpl
+CT:[NATIVE] dll-directory
+CT:  -> PASS set/get W+A, size query, reject-semicolon
+CT:[NATIVE] rtl-ustring
+CT:  -> PASS validate/initex/duplicate/findchar/peb
+CT:[NATIVE] cred-rename
+CT:  -> PASS write/rename/read-new/old-gone
+CT:[NATIVE] etw-trace-control
+CT:  -> PASS query/stop/update/flush qret=0x00001069
+CT:[NATIVE] rtl-misc
+CT:  -> PASS mapsecerr/lastntstatus/addrinsec/shutdown/nativesi
+CT:[NATIVE] rtl-frame
+CT:  -> PASS push/head/previous/pop/restore
+CT:[NATIVE] token-open-ex
+CT:  -> FAIL mask=0x00000002
+CT:done
+=================== end ===================

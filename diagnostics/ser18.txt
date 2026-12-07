@@ -1,0 +1,100 @@
+[ALL] === manager bring-up === 
+svcmgr: name=[UMWdf] type=16 path=[C:\WINNT\system32\wdfmgr.exe]
+  (service created)
+  calling StartService...
+  RESULT: StartService returned OK
+  status: state=2 (4=RUNNING 1=STOPPED 2=START_PENDING)
+svcmgr: done
+[ALL] manager started; waiting ~35s for device_add ... 
+[ALL] === launching opendev (background; WdfDeviceOpenW trigger) === 
+[ALL] opendev launched; waiting 30s for open + I/O ... 
+[ALL] ---- OPENDEV.OUT ---- 
+[ALL] ---- WUDFDBG.LOG ---- 
+uexc hook installed: KiUED=0x77fa15f8 hook=0x10007200 byte0=0x000000e9
+[M t000002e8] ConvertStringSD rev=1 [aliases->SIDs] fixed='D:(A;OICI;GA;;;SY)(A;OICI;GRGW;;;S-1-5-19)(A;OICI;GRGW;;;S-1-5-20)(A;OICI;GA;;;BA)' -> OK
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegCloseKey
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegCloseKey
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegCloseKey
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegCloseKey
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegCloseKey
+[M t000002e8] > RegCreateKeyExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegSetValueExW
+[M t000002e8] > RegCloseKey
+[M t000002e8] > LocalFree
+[M t000002e8] > RegCloseKey
+[M t000002e8] > RegCloseKey
+[M t00000124] > RegisterServiceCtrlHandlerExW
+[M t00000124] SetServiceStatus(state=2 win32err=0 svcerr=0 chkpt=1) caller=0x010079bf
+[M t00000124] CreateEventW(manual=0 init=0 name=(null)) = 0x00000094 caller=0x01002a18
+RegOpenKeyExW(SOFTWARE\Microsoft\Windows NT\CurrentVersion\WDF) = 0
+RegQueryValueExW(WdfHostProcessStartTimeoutMax) = 2 type=2373284
+RegQueryValueExW(WdfHostProcessExitTimeoutMax) = 2 type=2373288
+RegQueryValueExW(WdfNumDeviceStacksMax) = 2 type=2373292
+RegQueryValueExW(WdfNumDeviceInterfacesMax) = 2 type=2373296
+RegQueryValueExW(WdfHealthMonitorTimerPeriod) = 2 type=2373300
+RegQueryValueExW(WdfLogEnable) = 2 type=2373304
+RegQueryValueExW(WdfLogName) = 2 type=0
+RegQueryValueExW(WdfLogkd) = 2 type=2373308
+RegQueryValueExW(WdfLogLevel) = 2 type=2373312
+[M t00000124] > RegCloseKey
+[M t00000124] > RpcServerUseProtseqEpW
+[M t00000124] > RpcServerRegisterIfEx
+[M t00000124] > RpcServerListen
+[M t00000124] CreateEventW(manual=0 init=0 name=(null)) = 0x000000a4 caller=0x01002a18
+[M t00000124] CreateEventW(manual=0 init=0 name=(null)) = 0x000000a8 caller=0x01002a18
+[M t00000124] CreateEventW(manual=0 init=0 name=(null)) = 0x000000ac caller=0x01002a18
+[M t00000124] CreateEventW(manual=1 init=1 name=(null)) = 0x000000b0 caller=0x01006f3a
+[M t00000124] > CreateTimerQueue
+[M t00000124] CreateThread(start=0x0100566b param=0x00243630) = h 0x000000bc tid=0x00000070 caller=0x0100706a
+[M t00000124]   [SetServiceStatus: masked XP ctrl bits 0x00000085 -> 0x7F-only]
+[M t00000124] SetServiceStatus(state=4 win32err=0 svcerr=0 chkpt=0) caller=0x010079bf
+RegOpenKeyExW(WDFU) = 0
+RegQueryValueExW(DriverList) = 0 type=7
+RegQueryValueExW(DriverList) = 0 type=7
+RegQueryValueExW(StartMode) = 2 type=2373912
+RegQueryValueExW(UnloadMode) = 2 type=2373916
+RegQueryValueExW(DriverCredential) = 2 type=2373920
+RegQueryValueExW(Exclusive) = 2 type=457612
+RegQueryValueExW(Isolated) = 0 type=4
+RegQueryValueExW(DeviceInterfaces) = 0 type=7
+RegQueryValueExW(DeviceInterfaces) = 0 type=7
+RegQueryValueExW(WdfHostProcessGUID) = 0 type=1
+RegQueryValueExW(WdfHostProcessGUID) = 0 type=1
+[M t000002e8] > UuidFromStringW
+RegQueryValueExW(ImagePath) = 0 type=2
+RegQueryValueExW(ImagePath) = 0 type=2
+[M t000002e8] > ExpandEnvironmentStringsW
+[M t000002e8] > ExpandEnvironmentStringsW
+[M t000002e8] > GetSystemDirectoryW
+[M t000002e8] SearchPathW file=WpdMtpDr.dll -> len=31
+[M t000002e8] SearchPathW file=WpdMtpDr.dll -> len=30 [C:\WINNT\system32\WpdMtpDr.dll]
+[M t000002e8] > RegCloseKey
+[M t000002e8] > RegCloseKey
+[M t000002e8] > UuidFromStringW
+[M t000002e8] > UuidFromStringW
+[M t000002e8] > CloseHandle
+[M t000002e8]   [SetServiceStatus: masked XP ctrl bits 0x00000085 -> 0x7F-only]
+[M t000002e8] SetServiceStatus(state=4 win32err=0 svcerr=0 chkpt=0) caller=0x010079bf
+[ALL] ---- MTPHOST.LOG ---- 
+[ALL] === END === 
