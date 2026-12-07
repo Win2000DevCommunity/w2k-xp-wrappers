@@ -1061,10 +1061,94 @@ launches it receives ExCompat via AppInit automatically; it is also pre-armed
 fresh dump shows `services.exe` with the **relaxed** gate, and the install proceeds past
 the 1920. The installer writes all three opt-ins in Step 4 (resident registration).
 
-### Office 2010 SPP: product-key validation 25004 — OPEN (version-spoof hypothesis under test; "solved" retracted 2026-12-04)
+### Office 2010 SPP: product-key validation 25004 — OPEN (NOT cache/pollution [clean-state proven]; OS-version ELIMINATED; reload-timing REFUTED; cause = W2K divergence in the SPP config load/parse [H2]; 2026-12-07)
+
+> **CURRENT STATE (2026-12-07) — supersedes the dated notes below.** Three things are now
+> *proven*, one hypothesis is under active test:
+>
+> **(P1) It is NOT a cache / state-pollution problem.** A full clean-state reinstall — every
+> prior SPP + Office artifact wiped first (the whole `%ALLUSERSPROFILE%\Microsoft\
+> OfficeSoftwareProtectionPlatform` store, `HKLM\SOFTWARE\Microsoft\OfficeSoftwareProtectionPlatform`,
+> `HKLM\...\Office\14.0`, the install target, `MSOCache`, `Config.Msi`; all paths derived at
+> run time, never hardcoded — see `vm/CLEANUP.BAT`) — reproduces 25004 identically with the
+> product-config collection `[this+0x48]` **still NULL**. So a stale/corrupt token or plugin
+> cache is not the cause.
+>
+> **(P2) The validator runs inside `OSPPSVC.EXE` itself, and that process IS version-XP.** The
+> 2026-12-07 GDB capture (`vm/capture_pop_clean.py`) resolved the process at the validator
+> breakpoint by walking the user-mode TEB→PEB→`ImagePathName`: **pid 0x3e4, image
+> `...\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE`**. Combined with the earlier frozen-RAM
+> proof that osppsvc's PEB is stamped to XP 5.1.2600, the OS-version hypothesis is now
+> **doubly eliminated** — the exact process doing the validation already sees XP and still
+> yields an empty collection. (`/set osppsvc.exe xpsp3` is kept: correct and harmless, but not
+> the fix.)
+>
+> **(P3) Static RE of the config loader is impossible by design — it is Microsoft _Warbird_.**
+> `FUN_6f08241f` (the builder of `this`, whose `[this+0x48]` embedded collection the validator
+> reads) is not a config loader at all: full `rea decompile` shows a Warbird runtime
+> decrypt/anti-tamper stub — LCG keystream `*0x343fd + 0x269ec3`, per-page
+> `VirtualAlloc(PAGE_EXECUTE_READWRITE)` scratch, byte-feistel decrypt keyed by a 6-byte hash,
+> a per-blob checksum (`local_e == *(pcVar1+8)`), base-relocation fixups, and inline parameters
+> read past the call via `unaff_retaddr`. The real product-config load/parse exists in cleartext
+> only transiently at run time, so it cannot be read statically. This confirms the right tools
+> are **GDB + RAM dumps**, not static REA.
+>
+> **Authoritative setup-log diagnosis (2026-12-07, silent install logging to FAT so setup
+> returns an exit code instead of hanging on the modal dialog; `vm/GOFFDIAG.BAT`):** in the
+> deferred execute sequence — `CAInstallSppPlugin.x86` → **Return value 1 (the Office SPP plugin
+> manifest `osppobjs-spp-plugin-manifest-signed.xrm-ms` installs OK)**; `CAInstallLicenses`
+> installs the licenses (the SPP store afterwards holds `tokens.dat` + `Cache\cache.dat`, i.e.
+> the pkeyconfig **is** on disk) and then logs **`Error: Failed to install proof of purchase.
+> HResult: 0xc004f050.`** → `Error 25004` → Catalyst return code 25004. So the plugin and the
+> key-config are both installed *before* the proof-of-purchase runs, yet osppsvc's in-memory
+> collection is empty at that moment. (`SPPREG.TXT` is absent in the dump because the plugin is
+> registered as a *license in `tokens.dat`*, not a registry key — the old "Plugins key empty"
+> note was a red herring.)
+>
+> **XP-only shim audit (candidate "W2K-wrong return during the parse"): all correct.** osppobjs'
+> XP-only imports resolve through the augmented kernel32/advapi32 to ExKernel/ExAdvapi:
+> `EncodePointer`/`DecodePointer` (verified exact inverses, native x86 `ROR(cookie^ptr,
+> cookie&0x1F)` algorithm), `GetModuleHandleExW`, `GetUserGeoID`, `IsWow64Process`,
+> `SystemFunction036`. No statically-visible defect — expected, since the deciding call is
+> inside the Warbird-encrypted parse.
+>
+> **(H1) osppsvc config-load/reload timing — TESTED and REFUTED (2026-12-07, `vm/run-pass2.sh`).**
+> The idea was: osppsvc loads its product-config DB once at service start; during install it is
+> demand-started *to service the license installs themselves*, caching an **empty** DB *before*
+> those configs are written to `tokens.dat`, and never reloads before the same-session
+> proof-of-purchase. Decisive test: boot a machine whose `tokens.dat` **already** contains the
+> plugin manifest + pkeyconfig (left by the prior GOFFDIAG attempt — the MSI rolls back the
+> Office *files* but osppsvc's store survives) and re-run licensing, so a freshly demand-started
+> osppsvc reads the already-present configs. **Result: the collection is STILL NULL**
+> (`[this+0x48]=0`, count 0; pid 0x3b8, again inside `OSPPSVC.EXE`). So it is **not** a
+> timing/reload problem — a fresh osppsvc that reads the already-installed configs *still*
+> produces an empty collection. H1 is eliminated.
+>
+> **(H2) THEREFORE: the W2K divergence is in the config LOAD/PARSE itself — current lead.**
+> osppsvc reads `tokens.dat` (configs present) but fails to turn them into the in-memory
+> product-config collection on W2K. The parse lives in the Warbird-encrypted region (P3), so it
+> is opaque statically; it must be traced at run time. Candidate sub-causes, in order to check:
+>   1. **Signature verification of the signed configs** — the plugin manifest and pkeyconfig are
+>      signed XrML (`.xrm-ms`); osppsvc verifies before accepting them into the collection. The
+>      crypto is SHA-256 / RSA via the **ExBcrypt** CNG shim (W2K has no CNG). If a verify
+>      diverges on W2K the config is silently rejected → empty collection. (NB: the earlier GPA
+>      trace proved *no dynamic* crypto resolution *during the PoP handler* — but that handler
+>      bails on the already-empty collection; the LOAD/enumerate path that builds the collection
+>      is separate and its crypto is statically imported, so GPA would not see it.)
+>   2. **XrML/XML parse** — cf. the *same* setup log showing `XML document load failed for file:
+>      ...BRANDING.DLL HResult: 0x1` (an MSXML load divergence on W2K). If osppsvc's config parse
+>      hits the analogous MSXML/stream behaviour, the configs don't load.
+>   3. **A specific registry/file read** that returns differently on W2K during enumerate.
+> Next diagnostic: a **startup** file/registry/crypto trace of osppsvc (not just at the
+> validator — the load happens at service start, before the validator). `vm/capture_regtrace.py`
+> traces advapi32 `Reg*` (VAs for the deployed augmented advapi32 recorded in
+> `FINDINGS_25004.md`); the ExBcrypt diagnostic build (`-DEXB_TRACE`) logs every hash/verify to
+> COM1 with its result. Watch for a verify that returns failure or a config entry that is read
+> then dropped.
 
 > **HYPOTHESIS, NOT confirmed (2026-12-04 — an earlier "RESOLUTION" note here was premature and
-> is retracted).** 25004 **still reproduces** with `/set osppsvc.exe xpsp3` applied (the
+> is retracted). [SUPERSEDED by the 2026-12-07 note above — OS-version is now eliminated.]**
+> 25004 **still reproduces** with `/set osppsvc.exe xpsp3` applied (the
 > installer dialog shows *"Error 25004 … (System error: -1073418160)"* = `0xC004F050`; the
 > ~684 MB written is pre-PIDKEY staging and the missing `rc=` was setup blocked on the modal
 > error dialog, not progress). The *idea* under test: the empty config collection

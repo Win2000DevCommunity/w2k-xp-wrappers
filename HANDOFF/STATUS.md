@@ -32,7 +32,7 @@ Hard rules (from the user, non-negotiable):
 | Blocker | State |
 |---|---|
 | **Error 1920** — osppsvc (SPP service) won't start | **SOLVED + validated end-to-end.** |
-| **Error 25004** — product-key validation fails | **OPEN; version cause ELIMINATED (2026-12-04).** Frozen-RAM read proved osppsvc's PEB IS stamped to XP 5.1.2600, yet 25004 still occurs → OS version is not the cause. Missing-export, COM, and version are all now excluded. Leading remaining lead: SPP product-config **registration / load** yields nothing on W2K (collection `[this+0x48]` never built). |
+| **Error 25004** — product-key validation fails | **OPEN; NOT pollution + OS-version ELIMINATED (2026-12-07).** A full clean-state reinstall reproduces it (so not a stale/corrupt cache); the validator is confirmed running *inside* `OSPPSVC.EXE`, which is version-XP (frozen-RAM PEB 5.1.2600) → version doubly excluded. Setup log: `CAInstallSppPlugin` succeeds + `CAInstallLicenses` installs the licenses (`tokens.dat` present), then "Failed to install proof of purchase. HResult: 0xc004f050" → the collection `[this+0x48]` is empty despite the configs being on disk. The config loader is Microsoft **Warbird**-encrypted (static RE impossible by design). Reload-timing **REFUTED** (pass-2: a freshly-started osppsvc with the configs already in `tokens.dat` STILL builds an empty collection), so the divergence is in the W2K config **load/parse** itself (H2) — next: trace osppsvc's startup config read + signature verify (`vm/capture_regtrace.py`, ExBcrypt `-DEXB_TRACE`). Missing-export, COM, and version all excluded. |
 
 ### Error 1920 — SOLVED
 Root cause: the W2K Service Control Manager launches services via
@@ -45,9 +45,36 @@ installer). osppsvc imports USER32 so it gets ExCompat via AppInit automatically
 the gate level (fresh RAM dump shows services.exe RELAXED) and end-to-end (the installer now
 reaches 25004, i.e. past 1920, every run).
 
-### Error 25004 — OPEN (version-spoof hypothesis under test; earlier "SOLVED" retracted 2026-12-04)
+### Error 25004 — OPEN (NOT pollution; OS-version ELIMINATED; reload-timing REFUTED; W2K config load/parse divergence [H2] 2026-12-07)
 
-> **CORRECTION (2026-12-04):** An earlier note this session called 25004 "solved." That was
+> **CURRENT STATE (2026-12-07) — supersedes the version-spoof notes below.**
+> - **Not a cache/pollution problem** — a full clean-state reinstall (entire SPP store +
+>   Office + registry wiped first, all paths run-time-derived) reproduces 25004 with the
+>   product-config collection `[this+0x48]` still NULL.
+> - **OS-version doubly eliminated** — the validator runs *inside* `OSPPSVC.EXE` (pid 0x3e4,
+>   proven by a TEB→PEB→ImagePathName walk at the breakpoint), and that process's PEB is
+>   XP 5.1.2600. It sees XP and still builds an empty collection.
+> - **Config loader is Microsoft _Warbird_** (`FUN_6f08241f` is a runtime decrypt/anti-tamper
+>   stub) — static RE is impossible by design; GDB + RAM dumps are the way through.
+> - **Nothing is missing on disk** — `CAInstallSppPlugin` succeeds and `CAInstallLicenses`
+>   installs the licenses (`tokens.dat` + `cache.dat` present) *before* the proof-of-purchase
+>   step logs `HResult: 0xc004f050`.
+> - **Reload-timing hypothesis REFUTED (`vm/run-pass2.sh`).** The idea was that osppsvc caches
+>   an empty config DB at service start (demand-started to service the license *installs*) and
+>   never reloads before the same-session PoP. Test: boot a machine whose `tokens.dat` already
+>   holds the configs (from a prior attempt) and re-run licensing, so a freshly-started osppsvc
+>   reads them. **Result: collection STILL NULL** — so a fresh osppsvc that reads the
+>   already-installed configs *still* fails. Not a timing problem.
+> - **Current lead (H2): the W2K config load/parse itself diverges.** osppsvc reads `tokens.dat`
+>   (configs present) but builds an empty collection on W2K. Prime suspects: signature
+>   verification of the signed configs (SHA-256/RSA via the ExBcrypt CNG shim), the XrML/XML
+>   parse (cf. the setup log's `XML document load failed ... HResult: 0x1`), or a diverging
+>   registry/file read at enumerate. Next: a **startup** trace of osppsvc (the load happens at
+>   service start, before the validator) — registry (`vm/capture_regtrace.py`) + crypto
+>   (ExBcrypt `-DEXB_TRACE`).
+> Full technical detail in `DEFERRED_LOWLEVEL.md` § "Office 2010 SPP ... 25004".
+
+> **CORRECTION (2026-12-04) [SUPERSEDED — OS-version is now eliminated, see above]:** An earlier note this session called 25004 "solved." That was
 > **premature and is retracted.** 25004 **still reproduces** with `/set osppsvc.exe xpsp3`
 > applied — the install's own dialog shows *"Error 25004 … (System error: -1073418160)"* =
 > `0xC004F050`. The ~684 MB that had been written is the **normal pre-PIDKEY file staging**, and

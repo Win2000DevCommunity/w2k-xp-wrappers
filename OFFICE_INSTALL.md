@@ -180,11 +180,53 @@ read it to track progress and diagnose failures.
 
 ## 7. Known remaining wall — 25004 (SPP product-key)
 
-Even with everything above correct, the install reaches the SPP licensing step and can fail at
-**"Installing PIDKEY"** with `0xC004F050 SL_E_INVALID_PRODUCT_KEY` (25004): OSPPOBJS's product
-key → SKU config matcher returns no match on W2K. This is the deep, separate blocker tracked in
-`DEFERRED_LOWLEVEL.md` (§ Office 2010 SPP / 25004). Reaching 25004 cleanly means every step 0–6
-is correct; everything before licensing works.
+Even with every step above correct, the install reaches the SPP licensing step and fails at
+**"Installing PIDKEY"** with `0xC004F050 SL_E_INVALID_PRODUCT_KEY` (25004). Reaching 25004
+cleanly means steps 0–6 are all correct; everything before licensing works. This is the deep,
+separate blocker tracked in `DEFERRED_LOWLEVEL.md` (§ Office 2010 SPP / 25004).
+
+**What is proven about 25004 (2026-12-07):**
+
+- **It is not a cache/pollution problem.** A full clean-state reinstall — the entire SPP store,
+  the Office install, and the SPP/Office registry keys wiped first (`vm/CLEANUP.BAT`, all paths
+  derived at run time) — reproduces 25004 identically. So "previous Office trials" (what the
+  error text blames) is **not** the cause; do not chase store cleanup as the fix.
+- **It is not an OS-version problem.** The proof-of-purchase validator runs *inside*
+  `OSPPSVC.EXE`, and ExCompat already stamps that process's PEB to **XP 5.1.2600** (proven by
+  both a frozen-RAM PEB read and a live TEB→PEB walk at the validator). It sees XP and still
+  fails. `/set osppsvc.exe xpsp3` is kept (correct, harmless) but is not the fix.
+- **Nothing is missing on disk.** In the setup log, `CAInstallSppPlugin` succeeds (the SPP
+  plugin manifest installs) and `CAInstallLicenses` installs the licenses — afterwards the SPP
+  store holds `tokens.dat` + `Cache\cache.dat`, i.e. the pkeyconfig is present — and only then
+  does it log `Failed to install proof of purchase. HResult: 0xc004f050`. So the plugin and
+  key-config are both installed *before* the proof-of-purchase, yet osppsvc's in-memory
+  product-config collection (`OSPPOBJS [this+0x48]`) is empty at that moment.
+- **The config loader cannot be read statically** — it is Microsoft **Warbird**-obfuscated
+  (decrypts to RWX scratch at run time). Diagnosis is by GDB + RAM dump, not static RE.
+
+**A reload/timing cause was tested and REFUTED (`vm/run-pass2.sh`).** The idea was that osppsvc
+caches an empty config database at service start (it is demand-started to service the license
+*installs themselves*) and never reloads before the same-session proof-of-purchase. The test
+booted a machine whose `tokens.dat` already held the plugin + pkeyconfig (from a prior attempt)
+and re-ran licensing, so a **freshly-started** osppsvc read the already-present configs — and the
+collection was **still empty**. So it is not a timing problem; a fresh osppsvc that reads the
+installed configs still fails.
+
+**Current lead (H2): the W2K config load/parse itself diverges.** osppsvc reads `tokens.dat`
+(configs present) yet builds an empty collection on W2K. Prime suspects: signature verification
+of the signed configs (SHA-256/RSA via the ExBcrypt CNG shim), the XrML/XML parse (cf. the same
+setup log's `XML document load failed ... HResult: 0x1`), or a diverging registry/file read at
+enumerate. The fix, once the diverging step is found, will be in the relevant `Ex*` shim —
+**from foundations, no binary patched**. Next diagnostic: a **startup** trace of osppsvc (the
+load runs at service start, before the validator) — registry (`vm/capture_regtrace.py`) + crypto
+(ExBcrypt `-DEXB_TRACE`).
+
+> **GOTCHA — run setup SILENTLY to diagnose 25004.** With `Display Level="basic"` the 25004
+> error is a **modal dialog**: `setup.exe` never returns, so `GOFFICE-SETUP-RETURNED` never
+> prints and the batch appears to hang. Use `Display Level="none"` (see `vm/GOFFDIAG.BAT`) and
+> setup returns exit code **25004**, letting post-steps (log copy, `regedit /e` dumps) run. Log
+> to the FAT data disk (`Path="E:\LOGS"`), not `C:` — the C: logs are NTFS and not readable
+> offline from the host.
 
 ---
 

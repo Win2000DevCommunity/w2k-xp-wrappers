@@ -656,3 +656,102 @@ populated; static RE blocked by OSPP anti-tamper):
   Most definitive (user-suggested): W2K-vs-XP GDB compare of the config-build at
   0x6f07c056/0x6f08241f (xp.img was deleted for disk space; rebuildable from
   work/xpiso_re/*.iso).
+
+## 2026-12-07: WARBIRD obfuscation confirmed -- static loader RE is impossible by design
+Decompiled FUN_6f08241f (the "this/collection builder" called from 0x7c16d) in full via REA.
+It is NOT a config loader: it is a Microsoft **Warbird** runtime decrypt/anti-tamper stub:
+  - LCG keystream DAT_6f15e6bc = DAT_6f15e6bc*0x343fd + 0x269ec3 (MS CRT rand constants)
+  - per-page VirtualAlloc(0x40 = PAGE_EXECUTE_READWRITE) scratch + zero-fill, retry loop
+  - byte-by-byte feistel/XOR decrypt keyed by local_48[] (a hash of the protected blob)
+  - integrity check: local_e (running XOR) == (byte)*(pcVar1+8)  (per-blob checksum)
+  - base-relocation fixups on the decrypted bytes (reloc-type bits at &DAT_6f0b5d04 table)
+  - reads inline parameters past the call site via unaff_retaddr (Warbird call convention)
+=> The product-config LOAD path (what populates the embedded collection at this+0x48 and the
+   parallel arrays this+0x50/0x54/0x58/0x5c) lives in a Warbird-ENCRYPTED code region that only
+   exists in cleartext transiently at runtime. Static REA cannot read it (confirms the earlier
+   "static RE blocked" note). This is BY DESIGN (SPP anti-piracy), not a tooling gap.
+
+### Decompiled validator chain (static, pre-Warbird portions):
+  0x7c056 dispatcher: reads descriptor param_2 = {sz>=0x14, ver=param_2[1], dataPtr=param_2[2],
+    len=param_2[3], flags=param_2[4]}. For our GVLK: ver=2 -> calls 0x7b32b(keydata,len=3,flag=1).
+  0x7b32b group loop: for each of the 3 key groups (stride 0x10), FUN_6f06f722(this+0x48, group)
+    = lookup in the embedded collection. EMPTY collection => every lookup misses => 0 matches =>
+    count 0. (With flag=1, misses are skipped silently; count returned 0.)
+  0x7be7f: same FUN_6f06f722(this+0x48,...) + FUN_6f06f856(this+0x54,...) lookups; count at
+    this+0x58, entry array at this+0x5c. All empty => 0 => error -> 0x80041023 -> 0xC004F050.
+
+### CONSEQUENCE FOR THE FIX (no patch possible, none wanted):
+Cannot (and per user must not) patch the Warbird loader. The fix MUST be environmental -- make
+osppsvc populate its config DB correctly on W2K. Two dynamic hypotheses to test, in order:
+  (H1) STARTUP-CACHE/TIMING: osppsvc loads registered SPP plugins + pkeyconfig ONCE at service
+       startup. If osppsvc is already running (per-boot bring-up/watcher) BEFORE setup's
+       CAInstallSppPlugin registers the plugin, its cached config DB is empty -> empty collection.
+       On XP osppsvc demand-starts fresh AFTER plugin registration. FIX: stop osppsvc before the
+       licensing phase so setup's PoP call demand-starts it fresh WITH the plugin registered
+       (or restart it between CAInstallSppPlugin and CAInstallLicenses).
+  (H2) W2K LOAD-PATH BUG: even freshly started after registration, the decrypted loader calls an
+       API that behaves differently on W2K (resolved != identical behaviour; GPA-trace only
+       proved resolution, not semantics). Would need a file/registry trace of osppsvc during the
+       load to pinpoint. 
+The clean-state test (running now) + an osppsvc-restart-timing test discriminate H1 from H2.
+
+## 2026-12-07 (cont): XP-only shim import audit (candidate H2) -- all correct, no smoking gun
+osppobjs.dll's XP-only imports (absent on native W2K -> satisfied by the augmented kernel32/
+advapi32 forwarding to ExKernel/ExAdvapi): GetModuleHandleExW, GetUserGeoID, IsWow64Process,
+EncodePointer, DecodePointer (kernel32); SystemFunction036 (advapi32). GlobalMemoryStatusEx is
+native on W2K SP4. Audited the shim implementations:
+  - EncodePointer/DecodePointer: EXACT inverses -- Decode(Encode(p)) = ROL(ROR(cookie^p,c),c)^c
+    = p; stable per-process cookie; matches native x86 ROR(cookie^ptr, cookie&0x1F). CORRECT.
+  - IsWow64Process: *Wow64Process=FALSE, returns TRUE (correct for 32-bit W2K). CORRECT.
+  - GetModuleHandleExW: FROM_ADDRESS via VirtualQuery AllocationBase; PIN via never-freed
+    LoadLibrary ref; UNCHANGED_REFCOUNT touches nothing. CORRECT.
+  - GetUserGeoID: reads HKCU\...\Geo\Nation; GEOID_NOT_AVAILABLE if unset (matches native). Low
+    risk (ProPlus product-config is not geo-filtered).
+=> No statically-visible shim defect on the candidate list. Expected: the actual failing call is
+   inside the Warbird-encrypted loader, so which return value matters cannot be seen statically.
+   Next: authoritative GOFFDIAG run (silent install, logs to E:, dumps HKLM\...\
+   OfficeSoftwareProtectionPlatform) to see whether the Office SPP plugin is REGISTERED (Plugins
+   key populated) and where CAInstallLicenses reports failure. Then, if the plugin is registered
+   but the collection is still empty, a GDB registry-read trace (advapi32!RegOpenKeyExW /
+   RegQueryValueExW in osppsvc during the PoP) to find exactly which config source reads empty.
+
+## 2026-12-07 (cont): advapi32 Reg* VAs for a startup registry-read trace (if needed)
+The deployed (augmented) ADVAPI32.DLL on the image differs from native W2K (575 vs 568 exports;
+md5 3d2cf2fd... vs 4e2af020...). Both ImageBase 0x7c2d0000 (W2K has no ASLR, so VA = base+RVA):
+  DEPLOYED (what osppsvc loads):  RegOpenKeyExW=0x7c2f49b1  RegQueryValueExW=0x7c2f4aba
+                                  RegEnumKeyExW=0x7c2efdd3  RegQueryInfoKeyW=0x7c2efb79
+  NATIVE W2K (fallback):          RegOpenKeyExW=0x7c2d20ac  RegQueryValueExW=0x7c2d2413
+The product-config collection is almost certainly built per-PoP-call FROM an in-memory global DB
+that osppsvc loads ONCE at service startup; so a registry trace armed only at the validator would
+see nothing (the startup reads already happened). The robust trace arms Reg* breakpoints from
+osppsvc startup, filters hits by return-address in osppobjs (0x6f000000..0x6f0c0000). capture_regtrace.py
+resolves advapi32 dynamically at the validator (good for retries); a startup variant would use the
+fixed VAs above. ONLY needed if GOFFDIAG shows the SPP plugin IS registered yet the collection is
+still empty; if the Plugins key is empty, fix CAInstallSppPlugin's registration instead.
+
+## 2026-12-07 (cont): PASS-2 — reload-timing hypothesis (H1) REFUTED
+run-pass2.sh: booted w2kclean-cleantest.img WITHOUT cleanup (so tokens.dat still held the plugin
+manifest + pkeyconfig installed by the prior GOFFDIAG run — MSI rolls back Office files but the
+osppsvc store survives) and re-ran GOFF4 licensing, so a freshly demand-started osppsvc reads the
+ALREADY-PRESENT configs. GDB capture at the validator:
+    VALIDATOR hit x2: pid=0x3b8 image=...\OSPPSVC.EXE  [this+0x48]=0x0  count=0x0  (STILL NULL)
+=> A fresh osppsvc that reads the already-installed configs STILL builds an empty collection.
+   The empty collection is NOT a startup-cache/reload-timing artifact. H1 ELIMINATED.
+=> Cause is a W2K divergence in the SPP config LOAD/PARSE itself (H2): osppsvc reads tokens.dat
+   (configs present) but fails to materialize them into the product-config collection on W2K.
+   Suspects, to trace at run time (parse is Warbird-encrypted, not static):
+     1. signature verify of the signed .xrm-ms configs (SHA-256/RSA via ExBcrypt CNG shim) --
+        a diverging verify silently drops the config. (GPA showed no dynamic crypto resolution
+        during the PoP HANDLER, but the LOAD/enumerate path is separate + statically imported.)
+     2. XrML/XML parse -- same setup log shows "XML document load failed ... HResult: 0x1" for
+        BRANDING.DLL, an MSXML load divergence on W2K.
+     3. a registry/file read at enumerate that returns differently on W2K.
+   Next: STARTUP trace of osppsvc (load runs at service start, before the validator) --
+   capture_regtrace.py (advapi32 Reg*) + ExBcrypt -DEXB_TRACE (hash/verify results to COM1).
+
+Authoritative setup-log facts (GOFFDIAG silent run, 2026-12-07):
+  CAInstallSppPlugin.x86 -> Return value 1 (plugin manifest osppobjs-spp-plugin-manifest-signed
+    .xrm-ms installs OK); CAInstallLicenses installs licenses; SPP store = tokens.dat + cache.dat;
+  then "CAInstallLicenses: Error: Failed to install proof of purchase. HResult: 0xc004f050."
+  -> Error 25004 -> Catalyst Return code: 25004. (SPPREG.TXT absent: the plugin is a license in
+  tokens.dat, not a registry key -- the "Plugins key empty" lead was a red herring.)

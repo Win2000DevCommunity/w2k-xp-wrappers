@@ -32,16 +32,31 @@ proceeds through its sequence **up to the product-key step**.
 
 **The remaining blocker is error 25004** at "Installing PIDKEY". The Office Software
 Protection service (`osppsvc`) ends up with an **empty product-config collection**, so the
-product key cannot be validated. Investigation has **excluded**, with evidence:
+product key cannot be validated. Investigation (as of 2026-12-07) has **excluded**, with
+evidence:
 
 - a missing export — 138 `GetProcAddress` resolutions by the SPP modules, **0 misses**;
-- MSXML-over-COM — `osppsvc` performs **no** `CoCreateInstance` for the parse;
-- the OS version — `osppsvc`'s PEB is **confirmed stamped to Windows XP 5.1.2600 at runtime**
-  (read from frozen guest RAM), yet 25004 still occurs.
+- MSXML-over-COM — `osppsvc` performs **no** `CoCreateInstance` in the proof-of-purchase handler;
+- the OS version (**doubly** excluded) — the validator runs *inside* `OSPPSVC.EXE` (proven by a
+  TEB→PEB→image-path walk at the breakpoint), and that process's PEB is **confirmed Windows XP
+  5.1.2600** (frozen-RAM read); it sees XP and still builds an empty collection;
+- **state pollution** — a full clean-state reinstall (entire SPP store + Office + registry wiped
+  first, all paths run-time-derived) reproduces 25004 identically, so it is not a stale cache;
+- **reload timing** — a freshly-started `osppsvc` booted with the plugin + key-config **already
+  present** in its token store *still* builds an empty collection, so it is not a
+  cache-at-startup / reload-order problem.
 
-Open leads: the SPP product-config / plugin **registration or load** path on Windows 2000,
-or a Windows-2000-wrong return value from a statically-imported shim function. Full detail:
-[`HANDOFF/STATUS.md`](HANDOFF/STATUS.md) and
+Also established: `CAInstallSppPlugin` **succeeds** and `CAInstallLicenses` installs the licenses
+(the token store ends up with `tokens.dat` + `cache.dat`) **before** the proof-of-purchase fails
+— so nothing is missing on disk. The config loader itself is **Microsoft Warbird**-obfuscated
+(decrypts to RWX scratch at run time), so it cannot be read statically; diagnosis is by live GDB
++ RAM dumps.
+
+**Current lead:** a Windows-2000 divergence in the SPP config **load/parse** itself — osppsvc
+reads the installed configs but fails to materialize them into the collection. Prime suspects:
+signature verification of the signed `.xrm-ms` configs (SHA-256/RSA via the `exbcrypt` CNG shim),
+the XrML/XML parse, or a W2K-wrong return from a statically-imported shim on the enumerate path.
+Full detail: [`HANDOFF/STATUS.md`](HANDOFF/STATUS.md) and
 [`diagnostics/FINDINGS_25004.md`](diagnostics/FINDINGS_25004.md).
 
 ---
