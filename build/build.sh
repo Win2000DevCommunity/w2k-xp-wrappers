@@ -36,8 +36,13 @@ CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
 # so naming one affects only that module. Never set for a release build.
 CFLAGS="$CFLAGS ${EXWRAPPER_DIAGNOSTIC_DEFINES:-}"
 
-LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib"
-LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib"
+# /Brepro makes every link reproducible: the PE TimeDateStamp becomes a hash of the
+# output instead of the wall-clock build time, so rebuilding unchanged sources yields
+# byte-identical binaries (no spurious diffs in git, and a rebuilt installer can be
+# verified against a published one). The Windows 2000 loader never interprets the
+# stamp of these modules (none of them is bound), so the value is purely cosmetic.
+LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib /Brepro"
+LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib /Brepro"
 
 # dir : published DLL name : preferred image base
 MODULES="

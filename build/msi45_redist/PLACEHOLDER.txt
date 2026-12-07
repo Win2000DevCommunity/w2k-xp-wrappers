@@ -1,0 +1,3 @@
+msi45/ -- Microsoft Windows Installer 4.5 redistributable (msi.dll, msiexec.exe,
+msihnd.dll, msimsg.dll + localized .mui). NOT redistributed here. Download the official
+Microsoft "Windows Installer 4.5 Redistributable" and extract its files into this folder.

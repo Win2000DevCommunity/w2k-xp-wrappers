@@ -11,8 +11,13 @@
 #                               (backed up + replaced on reboot; KnownDLLs)
 #       tools\                  ExSpoof / ExSpoofGui / ExCompatCfg / ExSvcAcctd /
 #                               ExSvcHost -> %ProgramFiles%\ExWrapper
-#       msi45\                  the Windows Installer 4.5 redistributable EXE,
-#                               launched under the spoof and waited on
+#       msi45\                  the Windows Installer 4.5 binaries (+ per-language
+#                               message resources), swapped into system32 on reboot
+#
+# Inputs that are Microsoft binaries (not in git) come from durable in-tree folders:
+#   build/sysrepl_rollup1/   the 15 augmented Rollup1 system DLLs   (SYSREPL_SRC)
+#   build/msi45_redist/      the Installer 4.5 redistributable files (MSI45_SRC)
+# Each holds a tracked PLACEHOLDER.txt explaining how to regenerate/obtain it.
 #
 # The augmented system DLLs are the UNION of the project's two augmentation
 # campaigns (Office/services + the Mypal browser), so one package supports both:
@@ -27,14 +32,42 @@
 set -e
 cd "$(dirname "$0")"
 B=.                       # build output dir (Ex* modules + tools live here)
-T=/tmp/claude-0           # augmented system DLLs live here
-MYP=/tmp/claude-0/mypal_ext
 # The forwarder-augmented system DLLs, rebased onto Update Rollup 1 (KB891861).
 # Kept durably in-tree (build/sysrepl_rollup1/) so the Rollup1 wrapper set is not
 # lost when /tmp is cleared; see the sysrepl step below for why Rollup1, not SP4.
-SYSREPL_RU1="$B/sysrepl_rollup1"
-ATT=/mnt/user-data/attachments/0920733e-0311-526b-b156-2ff3a8fc0a2a
+SYSREPL_RU1="${SYSREPL_SRC:-$B/sysrepl_rollup1}"
+# The Windows Installer 4.5 redistributable binaries. Kept durably in-tree for the
+# same reason (an earlier /tmp location was lost on every build-host reset). They
+# are Microsoft binaries, so git ignores them; the folder's tracked PLACEHOLDER.txt
+# says how to obtain them.
+MSI45_REDIST="${MSI45_SRC:-$B/msi45_redist}"
 DIST="${DIST:-../dist/ExWrapperSetup}"
+
+# require_files DIR FILE... -- stop with a clear message when a payload input is
+# missing, rather than silently assembling an installer that lacks it.
+require_files() {
+    local folder="$1"; shift
+    local missing_count=0
+    for required in "$@"; do
+        if [ ! -f "$folder/$required" ]; then
+            echo "ERROR: missing $folder/$required" >&2
+            missing_count=$((missing_count + 1))
+        fi
+    done
+    if [ "$missing_count" -ne 0 ]; then
+        echo "ERROR: $missing_count required file(s) missing from $folder;" \
+             "see $folder/PLACEHOLDER.txt" >&2
+        exit 1
+    fi
+}
+
+# The 15 augmented system DLLs and the five Installer 4.5 binaries the package needs.
+SYSREPL_DLLS="ADVAPI32.DLL DBGHELP.DLL DNSAPI.DLL IPHLPAPI.DLL KERNEL32.DLL MSV1_0.DLL
+              MSVCRT.DLL NTDLL.DLL OLEAUT32.DLL PSAPI.DLL RPCRT4.DLL SHELL32.DLL
+              USER32.DLL WS2_32.DLL WTSAPI32.DLL"
+MSI45_BINARIES="msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll"
+require_files "$SYSREPL_RU1" $SYSREPL_DLLS
+require_files "$MSI45_REDIST" $MSI45_BINARIES
 
 echo "== clean + create layout under $DIST =="
 rm -rf "$DIST"
@@ -77,8 +110,12 @@ echo "== sysrepl\\  (Rollup1-augmented system DLLs, renamed to real names) =="
 # regenerate from newer Rollup1 DLLs, re-run build/augment_system_dlls.sh with the
 # Rollup1 DLLs as IN_* (and the Mypal superset campaign for kernel32/user32/ntdll/
 # shell32), then refresh $SYSREPL_RU1; see DEFERRED_LOWLEVEL.md "Rollup1 rebase".
-cp -f "$SYSREPL_RU1"/*.DLL "$DIST/sysrepl/"
-echo "   sysrepl: $(ls "$DIST/sysrepl" | wc -l) files (Rollup1-based)"
+for system_dll in $SYSREPL_DLLS; do
+    cp -f "$SYSREPL_RU1/$system_dll" "$DIST/sysrepl/$system_dll"
+done
+# The explanatory note travels with the payload (the installer only acts on *.dll).
+[ -f "$SYSREPL_RU1/PLACEHOLDER.txt" ] && cp -f "$SYSREPL_RU1/PLACEHOLDER.txt" "$DIST/sysrepl/"
+echo "   sysrepl: $(ls "$DIST/sysrepl"/*.DLL | wc -l) DLLs (Rollup1-based)"
 
 echo "== tools\\  (-> %ProgramFiles%\\ExWrapper) =="
 for t in ExSpoof.exe ExSpoofGui.exe ExCompatCfg.exe ExSvcAcctd.exe ExSvcHost.exe; do
@@ -91,15 +128,16 @@ echo "== msi45\\  (Windows Installer 4.5 binaries + language message resources) 
 # Windows Installer and swaps these 4.5 binaries into system32 on restart. The
 # server-side /i 1603 that this used to hit was root-caused and fixed in ExRpcrt4
 # (I_RpcBindingInqLocalClientPID), which ships in modules\, so /i installs return 0.
-MSISRC=/tmp/claude-0/msi45
-for f in msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll; do
-    cp -f "$MSISRC/$f" "$DIST/msi45/$f" && echo "   +$f"
+for msi_binary in $MSI45_BINARIES; do
+    cp -f "$MSI45_REDIST/$msi_binary" "$DIST/msi45/$msi_binary" && echo "   +$msi_binary"
 done
 # One message resource per supported UI language (+ en-us fallback); the installer
 # deploys the one matching the running Windows as system32\MSIMSG.DLL.MUI.
-for loc in en-us fr-fr de-de es-es it-it pt-br nl-nl ru-ru pl-pl tr-tr ja-jp ko-kr zh-cn zh-tw ar-sa; do
-    [ -f "$MSISRC/msimsg.dll.$loc.mui" ] && cp -f "$MSISRC/msimsg.dll.$loc.mui" "$DIST/msi45/msimsg.dll.$loc.mui"
+for ui_locale in en-us fr-fr de-de es-es it-it pt-br nl-nl ru-ru pl-pl tr-tr ja-jp ko-kr zh-cn zh-tw ar-sa; do
+    message_resource="$MSI45_REDIST/msimsg.dll.$ui_locale.mui"
+    [ -f "$message_resource" ] && cp -f "$message_resource" "$DIST/msi45/"
 done
+[ -f "$MSI45_REDIST/PLACEHOLDER.txt" ] && cp -f "$MSI45_REDIST/PLACEHOLDER.txt" "$DIST/msi45/"
 echo "   +$(ls "$DIST/msi45"/*.mui 2>/dev/null | wc -l) language message resources"
 
 echo

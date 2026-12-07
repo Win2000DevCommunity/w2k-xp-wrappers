@@ -24,8 +24,13 @@ dist/ExWrapperSetup/msi45/*.mui
 .ghtoken
 push-with-token.local.sh
 
-# augmented genuine Microsoft system DLLs + MS MSI engine (regenerate from licensed media)
-build/sysrepl_rollup1/
+# augmented genuine Microsoft system DLLs + MS MSI engine (regenerate from licensed media).
+# The binaries stay out of git; each source folder keeps a tracked PLACEHOLDER.txt that
+# explains where its contents come from (assemble_package.sh copies it into dist/).
+build/sysrepl_rollup1/*
+!build/sysrepl_rollup1/PLACEHOLDER.txt
+build/msi45_redist/*
+!build/msi45_redist/PLACEHOLDER.txt
 build/sysrepl/
 build/msi_consistent_31.dll
 

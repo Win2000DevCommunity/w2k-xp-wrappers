@@ -14,8 +14,8 @@ cd "$(dirname "$0")"
 INC=../include
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
         -fno-stack-protector -fno-builtin -fms-extensions -mno-stack-arg-probe -Wall -I$INC"
-LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib"
-LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib"
+LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib /Brepro"
+LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib /Brepro"
 
 echo "== import libraries (kernel32, advapi32) from the project's .def files =="
 for imp in kernel32 advapi32; do

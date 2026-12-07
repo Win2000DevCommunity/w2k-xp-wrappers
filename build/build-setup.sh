@@ -20,7 +20,7 @@ OUT=.
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
         -fno-stack-protector -fno-builtin -fms-extensions -mno-stack-arg-probe \
         -Wall -I$INC -I$SRC"
-LDEXE="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:start /nodefaultlib"
+LDEXE="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:start /nodefaultlib /Brepro"
 
 DEFDIR=$(mktemp -d)
 trap 'rm -rf "$DEFDIR"' EXIT

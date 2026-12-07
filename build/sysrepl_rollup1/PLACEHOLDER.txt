@@ -1,0 +1,5 @@
+sysrepl/ -- augmented Windows 2000 system DLLs (KERNEL32, ADVAPI32, MSV1_0, MSVCRT,
+DNSAPI, IPHLPAPI, DBGHELP, ...). These derive from licensed Microsoft binaries and are
+NOT redistributed in this repository. Regenerate them from YOUR OWN Windows 2000 media
+using the system-DLL augmenter in ../../tools/ (see ARCHITECTURE.md). Place the produced
+*.DLL files in this folder before building the installer image.

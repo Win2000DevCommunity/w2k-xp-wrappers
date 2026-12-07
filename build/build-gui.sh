@@ -20,7 +20,7 @@ GUIDIR=../modules/exspoofgui
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
         -fno-stack-protector -fno-builtin -fms-extensions -mno-stack-arg-probe \
         -Wall -I$INC -I$GUIDIR"
-LDEXE="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:start /nodefaultlib"
+LDEXE="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:start /nodefaultlib /Brepro"
 
 echo "== import libraries =="
 for imp in kernel32 user32 advapi32 comdlg32; do
@@ -29,7 +29,7 @@ done
 
 echo "== ExSpoof.exe (console launcher; kernel32 only, ntdll resolved at run time) =="
 clang $CFLAGS ../modules/exspoof/exspoof.c -o exspoof.obj
-lld-link /machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start /nodefaultlib \
+lld-link /machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start /nodefaultlib /Brepro \
          exspoof.obj kernel32.lib /out:ExSpoof.exe
 python3 ../tools/fix_w2k_bss.py    ExSpoof.exe
 python3 ../tools/fix_forwarders.py ExSpoof.exe
