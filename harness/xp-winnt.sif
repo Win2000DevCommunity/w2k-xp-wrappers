@@ -5,6 +5,10 @@ UnattendedInstall=Yes
 
 [Unattended]
 UnattendMode=FullUnattended
+; XP only: skip the first-run "Welcome to Microsoft Windows" wizard (OOBE) and go
+; straight to the desktop. Without it the unattended install finishes at that
+; wizard, which then needs several manual clicks. Windows 2000 has no OOBE.
+UnattendSwitch=Yes
 OemSkipEula=Yes
 OemPreinstall=No
 TargetPath=WINDOWS

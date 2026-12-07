@@ -67,3 +67,38 @@ appends to the previous entry (`D:\GO.BATD:\VER.BAT`). Clear it first (End, then
 Backspace) before typing the next command.
 
 Images kept: `w2kclean-sp4-pristine.img` (SP4 only), `w2kclean-ru1.img` (SP4+RU1 master).
+
+## XP: skip the first-run wizard
+
+XP's `winnt.sif` also needs **`[Unattended] UnattendSwitch=Yes`**; without it a
+`FullUnattended` install ends at the "Welcome to Microsoft Windows" first-run wizard
+(OOBE), which then wants several manual clicks. (Windows 2000 has no OOBE.) The image
+`xpinstall/xpclean-sp3-oobe.img` was captured at that wizard before this was added.
+
+## Long-running VMs: run QEMU in its own session
+
+A VM started from a shell with a plain `nohup … &` belongs to that shell's session and
+can be killed when the session is torn down (an XP install died this way the moment an
+interrupted command ended). `harness/run-acceptance.sh` therefore starts QEMU with
+`setsid` and records its pid; the monitoring part can be stopped and resumed
+(`--resume`) without touching the guest.
+
+## Installer-based acceptance run (ExWrapper + Office 2010)
+
+1. `build/build.sh`, `build-excompat.sh`, `build-gui.sh`, `build-setup.sh`,
+   `assemble_package.sh` (the package needs `build/sysrepl_rollup1/` and
+   `build/msi45_redist/` populated — Microsoft binaries, not in git).
+2. `harness/build-exwdata.sh` — one FAT32 data disk (`/home/claude/vm/exwdata.img`) with
+   `\ExWrapperSetup\` (the package), `\OFF\` (Office 2010 ProPlus source, unpacked from
+   `14.0.4734.1000_ProfessionalPlus_volume_x86_en-us.iso`), the test batches
+   (`GINST.BAT`, `GOFFAES3.BAT`, `CLEANUP.BAT`, …, CRLF), `AESTEST.EXE` and the MSXML 6
+   runtime. **MSXML 6 runtime source:** `I386\MSXML6.DL_` / `MSXML6R.DL_` of the XP SP3
+   CD (`msxml6.dll` 6.20.1076.0 ≥ Office's 6.10.1129.0). `msxml6_SDK.msi` is the MSXML 6
+   *SDK* (headers, docs, import library) and contains no runtime DLL.
+3. `harness/run-acceptance.sh` — boots a fresh sparse copy of
+   `w2kinstall/w2kclean-ru1.img` (SP4 + Rollup 1, never booted itself) with the data
+   disk, logs on, runs `GINST.BAT` from whichever drive letter the data disk received,
+   and follows the COM1 markers through the installer restart and phase B to
+   `GAES3-DONE`, then powers off. Logs: `acceptance-run.log`, `acceptance-serial.log`;
+   phase B's logs are in the data disk's `\LOGS` (read offline with mtools:
+   `mcopy -s -i exwdata.img@@1048576 ::/LOGS out/`).
