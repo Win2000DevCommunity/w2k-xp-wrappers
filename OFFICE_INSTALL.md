@@ -226,6 +226,13 @@ in the current installer. (An older ExCompat redirected mofcomp to a hand-copied
 deployed that file, so mofcomp reported `error SYNTAX 0X0089: This is not a valid MOF file` at line 1
 — if you ever see that, the machine has an old ExWrapper: reinstall the current one.)
 
+**Result (2026-12-07, run #4): the install completes — setup exits with code 0.** `InstallOSppMof`
+logs *"MOF file has been successfully parsed … Storing data in the repository … Done!"*,
+`InstallFinalize` returns 1, the chainer reports "Successfully installed package: ProPlusWW", and the
+Office Software Protection service logs *"Proof of Purchase installed successfully"* followed by a
+completed licensing status check (Application event log, source "Office Software Protection Platform
+Service", events 1016 and 1003).
+
 > **GOTCHA — read the Windows Installer log, not just the setup log.** The Office chainer's log can
 > omit a package's Installer messages entirely (seen for `ProPlusWW` on W2K). Set the logging policy
 > before setup — `HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer` `"Logging"="voicewarmupx"`

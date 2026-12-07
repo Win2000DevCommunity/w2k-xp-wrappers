@@ -33,7 +33,9 @@ Hard rules (from the user, non-negotiable):
 |---|---|
 | **Error 1920** — osppsvc (SPP service) won't start | **SOLVED + validated end-to-end.** |
 | **Error 25004** — product-key validation fails | **FIXED + CONFIRMED on W2K (2026-12-07).** Root cause: osppsvc's XML license engine needs CryptoAPI **PROV_RSA_AES (type 24)**, which W2K lacks (`NTE_PROV_TYPE_NOT_DEF`, captured live). Fix: a PROV_RSA_AES provider in ExAdvapi (`exadvapi_aesprov.c` on `core/crypto`), handed to osppsvc in memory. Installer-based run #3: `Installing PIDKEY` → `Starting ConsumeRight` → `InstallExecute. Return value 1`. |
-| **InstallOSppMof** — Windows Installer 1603 in `InstallFinalize` | **FIXED in ExCompat (2026-12-07); W2K validation = run #4.** W2K's mofcomp cannot store `OSPPWMI.MOF`'s `__Win32Provider.HostingModel` (an XP-only property). The old redirect needed a hand-staged `OSPPW2K.MOF` nothing deployed (→ `error SYNTAX 0X0089 ... (1)`). ExCompat now renders the W2K form on the fly inside mofcomp (`exc_mofrender.c`; host suite 2469 checks). |
+| **InstallOSppMof** — Windows Installer 1603 in `InstallFinalize` | **FIXED + VALIDATED on W2K (2026-12-07, run #4).** W2K's mofcomp cannot store `OSPPWMI.MOF`'s `__Win32Provider.HostingModel` (XP-only). ExCompat now renders the W2K form on the fly inside mofcomp (`exc_mofrender.c`; 2469 host checks). Run #4: "MOF file has been successfully parsed … Done!", `InstallFinalize` = 1. |
+| **Office 2010 ProPlus install** | **COMPLETES on W2K SP4 + Rollup 1 (2026-12-07, run #4): setup exit code 0.** "Successfully installed package: ProPlusWW"; SPP events 1016 "Proof of Purchase installed successfully" + 1003 licensing check. Acceptance run (pure installer build + `OSPP.VBS /dstatus`) = run #5. |
+| **SCM event 7005 at osppsvc start** | **OPEN, non-blocking.** "LoadUserProfile failed: file not found" for the NetworkService service; service runs normally. userenv verbose log captured in run #5 to pinpoint. (Also fixed: ProfileImagePath was a hard-coded English path → now derived from `ProfilesDirectory`.) |
 | **Installer package** | **Rebuilt 2026-12-07.** Production modules only (it used to ship the HANDLER_PAUSE ExRpcrt4 + diag/trace DLLs); upgrades remove those diagnostic DLLs; ExSpoof now built reproducibly (`build-gui.sh`). Tests go through the installer (`vm/run-aesprov3.sh`/`run-aesprov4.sh`). |
 
 ### Error 1920 — SOLVED
@@ -172,21 +174,17 @@ on disk; the step that reads it into the in-memory config cache is what fails/sk
 
 ---
 
-## 3. CURRENT ACTION — validate the full install through the installer (run #4)
+## 3. CURRENT ACTION — acceptance run (#5) with the pure installer build
 
-25004 is fixed and confirmed; the next blocker (`InstallOSppMof` → 1603) is fixed in ExCompat. Run #4
-(`vm/run-aesprov4.sh`) validates the whole chain the way a user installs: fresh copy of
-`w2kinstall/w2kclean.img` → `E:\GINST.BAT` upgrades with the current `D:\ExWrapperSetup\
-ExWrapperSetup.exe /silent /reboot` → restart (auto-logon armed once) → RunOnce starts
-`E:\GOFFAES3.BAT`: byte-compare of the installed modules/tools against the media, CLEANUP, event
-logs cleared, diagnostic overlay of the trace ExAdvapi (`EXADVAES.DLL`) + self-test
-(`AESTEST.EXE`), Windows Installer logging policy, silent ProPlus install through
-`%ProgramFiles%\ExWrapper\ExCompatCfg.exe` + `ExSpoof.exe`, then logs to `E:\LOGS` (chainer log,
-`MSI\MSI*.LOG`, SPP registry/store, services, event logs).
+Run #4 completed the install (setup exit 0). Run #5 (`vm/run-aesprov5.sh`) repeats the whole path with
+the **production installer build only** — `EXADVAES.DLL` is no longer staged on E:, so phase B makes
+no diagnostic overlay — and adds: `OSPP.VBS /dstatus` (licensing state through the SPP WMI provider
+that InstallOSppMof registers; expected: KMS client, in grace, no KMS host in the VM), the userenv
+verbose log (for the 7005 item), and a `ProfileList` export.
 
-If run #4 completes: repeat once with **no diagnostic overlay** (pure installer build) as the
-acceptance run, then check activation state (`ospp.vbs /dstatus` → KMS client in grace; no KMS host
-exists in the VM) and that Office applications start.
+Next after the acceptance run: (1) resolve SCM 7005 from the userenv log; (2) Office applications
+start (Word/Excel/…) under the installed spoof; (3) WMI autorecover coverage for the MOF rendering;
+(4) migrate ExBcrypt's own SHA-2/RSA onto `core/crypto` (dedupe).
 
 ---
 
@@ -233,9 +231,10 @@ exists in the VM) and that Office applications start.
 ## 6. COMPLETION CHECKLIST
 
 - [x] 25004 root cause found and fixed (PROV_RSA_AES provider), confirmed on W2K.
-- [x] InstallOSppMof root cause found; fix implemented + host-tested (W2K validation: run #4).
+- [x] InstallOSppMof root cause found; fix implemented + host-tested; validated on W2K (run #4).
 - [x] Installer package production-only, upgrade-clean; tests go through the installer.
-- [ ] Full install completes (run #4), then an acceptance run without diagnostic overlay.
+- [x] Full install completes (run #4: setup exit 0).
+- [ ] Acceptance run without diagnostic overlay (run #5) + `/dstatus`.
 - [ ] Activation state + Office apps start.
 - [ ] Docs + repo (`Win2000DevCommunity/w2k-xp-wrappers`, branch `dev`) updated.
 

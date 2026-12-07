@@ -392,8 +392,19 @@ renders exactly that, on the fly, inside mofcomp.exe only** (`modules/excompat/e
 small MOF lexer that removes only `HostingModel = "...";` statements of `__Win32Provider` instances;
 mofcomp reads a delete-on-close temporary copy; nothing staged, nothing on disk modified, both
 UTF-16LE and 8-bit MOFs). Host suite: `test/host/mofrender_hosttest.py`, 2469 checks. (The previous
-ExCompat redirected to a hand-copied `OSPPW2K.MOF` that nothing deployed.) Validation of the full
-install with this fix is the run in progress; status in `HANDOFF/STATUS.md`.
+ExCompat redirected to a hand-copied `OSPPW2K.MOF` that nothing deployed.)
+
+#### Result: Office 2010 Professional Plus installs completely on Windows 2000
+
+Validated on Windows 2000 SP4 + Update Rollup 1 through the installer (run #4, 2026-12-07): the
+current `ExWrapperSetup.exe` upgrades the machine and restarts it; the silent ProPlus install then
+runs to the end — `Installing PIDKEY` → `Starting ConsumeRight`; `InstallOSppMof`: *"MOF file has
+been successfully parsed … Storing data in the repository … Done!"*; `InstallFinalize` returns 1 —
+and **setup exits with code 0** ("Successfully installed package: ProPlusWW", "Catalyst execution
+finished … Return code: 0"). The Office Software Protection service logs *"Proof of Purchase
+installed successfully"* and completes its licensing status check. An acceptance run with the pure
+installer build (no diagnostic overlay) and the licensing state via `OSPP.VBS /dstatus` follows;
+status in `HANDOFF/STATUS.md`.
 
 #### The installer is the deployment path
 

@@ -817,11 +817,29 @@ Windows 2000 does not present: LocalService (S-1-5-19) and NetworkService
   (NT AUTHORITY\LOCAL SERVICE / NETWORK SERVICE, SidTypeWellKnownGroup) and forward
   every other account to the real advapi32.
 - **The registry footprint WAS missing**: a fresh W2K `ProfileList` has only
-  S-1-5-18. `ExRegisterServiceAccounts` writes the S-1-5-19/20 keys with the exact
-  REG_EXPAND_SZ `ProfileImagePath` measured from native XP
-  (`%SystemDrive%\Documents and Settings\{LocalService,NetworkService}`), the
-  account SID/Flags/State values, and creates the profile directories -- so the
-  accounts appear in the W2K registry exactly as on XP. Idempotent.
+  S-1-5-18. `ExRegisterServiceAccounts` writes the S-1-5-19/20 keys with a
+  REG_EXPAND_SZ `ProfileImagePath` of XP's form -- the system's own
+  `ProfileList\ProfilesDirectory` value (unexpanded) + `\LocalService` /
+  `\NetworkService`; on an English system that is exactly the value measured on
+  native XP, `%SystemDrive%\Documents and Settings\{LocalService,NetworkService}`
+  -- the account SID/Flags/State values, and creates the profile directories, so
+  the accounts appear in the W2K registry exactly as on XP. Idempotent.
+  **(2026-12-07 locale fix:** this path used to be written as the fixed English
+  string while the hive was created under the system's real profiles directory --
+  on a language edition whose profiles folder is localized, or with a relocated
+  profiles directory, `ProfileImagePath` pointed at a folder that does not exist.
+  Both now derive from the same registry value.)
+- **Open (2026-12-07):** on every start of `osppsvc` (NetworkService) the Service
+  Control Manager logs System event **7005** "The LoadUserProfile call failed ...
+  The system cannot find the file specified." The service starts and runs
+  normally (its HKCU is the hive the account host mounted), so this is not
+  blocking, but it is not XP-clean. userenv's verbose log
+  (`HKLM\...\Winlogon\UserEnvDebugLevel = 0x10002` →
+  `%SystemRoot%\Debug\UserMode\userenv.log`, collected by the acceptance run)
+  will name the missing file/value; W2K's userenv reads `RefCount`,
+  `CentralProfile`, `ProfileLoadTimeLow/High`, `State`, `Flags` and
+  `UserPreference` from the ProfileList key, of which the registration writes only
+  `State`/`Flags`.
 
 - **The access token WAS missing**, and is now shipped (`exadvapi_svctoken.c`):
   `ExCreateServiceAccountToken` is the LSA-equivalent token factory. It assembles
@@ -1078,7 +1096,7 @@ binary loading and running on W2K:
   process tree), so the XP-era setup and apps run while the real W2K keeps reporting 5.0
   to everything else. No system-wide version lie.
 
-### Office 2010 SPP: WMI provider registration (InstallOSppMof) 1603 — FIXED in ExCompat (2026-12-07)
+### Office 2010 SPP: WMI provider registration (InstallOSppMof) 1603 — FIXED in ExCompat, VALIDATED on W2K (2026-12-07)
 
 **Symptom.** With 25004 fixed, `ProPlusWW.msi` ran through `InstallExecute` and then rolled back in
 `InstallFinalize` with 1603. Windows Installer policy log (logging `voicewarmupx`):
@@ -1122,6 +1140,11 @@ inside a `__Win32Provider` instance body; class property declarations, other cla
 comments and string contents are never touched. Host suite `test/host/mofrender_hosttest.py`
 (ASan/UBSan): 2469 checks incl. fuzzing and — when `EXC_REAL_MOF` points to a copy of Office's
 `OSPPWMI.MOF` — exactly one assignment removed with every line kept.
+
+**Validated on Windows 2000 (installer-based run #4):** the same commit action now logs
+`MOF file has been successfully parsed` / `Storing data in the repository...` / `Done!`,
+`InstallFinalize` returns 1 and Office setup exits with 0 — the first complete Office 2010 ProPlus
+install on this Windows 2000 base.
 
 **Deferred:** WMI *autorecover*. `OSPPWMI.MOF` carries `#pragma autorecover`, so its original path is
 recorded for repository recovery; a rebuild of the WMI repository recompiles it inside the WMI

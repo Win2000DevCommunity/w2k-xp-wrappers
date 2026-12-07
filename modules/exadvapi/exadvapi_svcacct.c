@@ -10,16 +10,24 @@
  * fresh Windows 2000 install has only LocalSystem (S-1-5-18) there.
  *
  * ExRegisterServiceAccounts() reproduces XP's footprint on Windows 2000: it
- * creates the two ProfileList keys (with the exact REG_EXPAND_SZ ProfileImage-
- * Path strings measured from a live XP system -- see below), records each
- * account's binary SID and the standard Flags/State values, and creates the
- * profile directories. After it runs, the two accounts are present in the
- * registry exactly as on XP.
+ * creates the two ProfileList keys with a REG_EXPAND_SZ ProfileImagePath of the
+ * same form XP uses -- the system's own profiles directory (the ProfileList
+ * "ProfilesDirectory" value, unexpanded) followed by the account's folder name --
+ * records each account's binary SID and the standard Flags/State values, and
+ * creates the profile directories. After it runs, the two accounts are present
+ * in the registry exactly as on XP.
+ *
+ * The profiles directory is read from the running system, never assumed: its
+ * name is localized on some language editions of Windows 2000 and it can be
+ * relocated, and the hive mounted below lives in that same directory, so the
+ * registered ProfileImagePath and the actual profile always agree.
  *
  * Idempotent: existing keys are opened and their values refreshed, so running
  * it again (or on a system that already has the accounts) changes nothing.
  *
- * Measured ProfileImagePath values (native XP, REG_EXPAND_SZ):
+ * Measured ProfileImagePath values (native English XP, REG_EXPAND_SZ) -- what
+ * this code produces on an English Windows 2000, whose ProfilesDirectory is
+ * "%SystemDrive%\Documents and Settings":
  *     S-1-5-19  %SystemDrive%\Documents and Settings\LocalService    (100 bytes)
  *     S-1-5-20  %SystemDrive%\Documents and Settings\NetworkService   (104 bytes)
  *============================================================================*/
@@ -59,19 +67,19 @@ __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE h);
 /* One built-in service account to register. */
 typedef struct {
     const char   *profileListSubKey;   /* ...\ProfileList\<SID>                 */
-    const char   *profileImagePath;    /* REG_EXPAND_SZ ProfileImagePath value  */
+    const char   *profileFolderName;   /* folder under the profiles directory   */
     unsigned char sid[12];             /* the account's binary SID (S-1-5-x)    */
 } EX_SERVICE_ACCOUNT;
 
 static const EX_SERVICE_ACCOUNT g_serviceAccounts[2] = {
     {
         "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-19",
-        "%SystemDrive%\\Documents and Settings\\LocalService",
+        "LocalService",                                /* invariant on every locale */
         { 1,1,0,0,0,0,0,5, 19,0,0,0 }                  /* S-1-5-19 LocalService   */
     },
     {
         "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-20",
-        "%SystemDrive%\\Documents and Settings\\NetworkService",
+        "NetworkService",                              /* invariant on every locale */
         { 1,1,0,0,0,0,0,5, 20,0,0,0 }                  /* S-1-5-20 NetworkService */
     }
 };
@@ -103,16 +111,6 @@ static ULONG ExWideBytes(const WCHAR *w)
     return (n + 1) * (ULONG)sizeof(WCHAR);
 }
 
-/* Create the profile directory for an account (best effort; its absence does
-   not stop the registry footprint from being created). The parent "Documents
-   and Settings" already exists on a Windows 2000 install. */
-static void ExCreateProfileDirectory(const char *profileImagePath)
-{
-    WCHAR raw[320], expanded[320];
-    ExWidenAscii(profileImagePath, raw, 320);
-    if (ExpandEnvironmentStringsW(raw, expanded, 320) != 0)
-        CreateDirectoryW(expanded, NULL);           /* ignore "already exists" */
-}
 
 /*---------------------------------------------------------------------------
   Grant the service-logon right to the two accounts.
@@ -319,15 +317,21 @@ static void ExGetDefaultUserFolder(WCHAR *out, ULONG cap)
         ExWideCopy(out, kDefaultUserFallback, cap);
 }
 
-/* Final path component of a profile image path, e.g. the "NetworkService" of
-   "%SystemDrive%\Documents and Settings\NetworkService" -- the account's own
-   folder name, which is invariant across locales. */
-static const char *ExProfileFolderLeaf(const char *profileImagePath)
+/* An account's ProfileImagePath in the REG_EXPAND_SZ form XP uses: the system's
+   profiles directory exactly as ProfileList\ProfilesDirectory holds it (normally
+   "%SystemDrive%\<localized folder>", left unexpanded so it follows the system
+   drive) + "\" + the account's folder name. */
+static void ExBuildProfileImagePath(const EX_SERVICE_ACCOUNT *account, WCHAR *out, ULONG cap)
 {
-    const char *leaf = profileImagePath, *p;
-    for (p = profileImagePath; *p; p++)
-        if (*p == '\\' || *p == '/') leaf = p + 1;
-    return leaf;
+    WCHAR folderW[96];
+    ULONG length = 0;
+    if (!ExReadProfileListValue(kProfilesDirectoryVal, out, cap))
+        ExWideCopy(out, kProfilesDirFallback, cap);
+    ExWidenAscii(account->profileFolderName, folderW, 96);
+    while (out[length] != 0) length++;
+    if (length == 0 || out[length - 1] != '\\')        /* tolerate a trailing separator */
+        ExWideConcat(out, kPathSep);
+    ExWideConcat(out, folderW);
 }
 
 /* Enable one named privilege in this process's token (best effort). */
@@ -403,7 +407,7 @@ BOOL WINAPI ExMountServiceAccountHives(void)
         /* The account's profile dir is <profilesRoot>\<folder> (the account
            folder name -- "LocalService"/"NetworkService" -- is locale-invariant);
            ensure it exists, then the hive is <that>\NTUSER.DAT. */
-        ExWidenAscii(ExProfileFolderLeaf(g_serviceAccounts[i].profileImagePath), folderW, 96);
+        ExWidenAscii(g_serviceAccounts[i].profileFolderName, folderW, 96);
         ExWideCopy(hivePath, profilesRoot, 352);
         ExWideConcat(hivePath, kPathSep);
         ExWideConcat(hivePath, folderW);
@@ -454,12 +458,12 @@ BOOL WINAPI ExRegisterServiceAccounts(void)
 
     for (i = 0; i < 2; i++) {
         const EX_SERVICE_ACCOUNT *acct = &g_serviceAccounts[i];
-        WCHAR   subKeyW[256], pathW[320];
+        WCHAR   subKeyW[256], pathW[320], expandedW[320];
         HANDLE  hKey = NULL;
         DWORD   disposition = 0, zero = 0;
 
         ExWidenAscii(acct->profileListSubKey, subKeyW, 256);
-        ExWidenAscii(acct->profileImagePath, pathW, 320);
+        ExBuildProfileImagePath(acct, pathW, 320);
 
         if (RegCreateKeyExW(EX_HKEY_LOCAL_MACHINE, subKeyW, 0, NULL, 0,
                             EX_KEY_WRITE, NULL, &hKey, &disposition) != EX_ERROR_SUCCESS) {
@@ -475,7 +479,10 @@ BOOL WINAPI ExRegisterServiceAccounts(void)
         RegSetValueExW(hKey, kState, 0, EX_REG_DWORD, (const BYTE *)&zero, 4);
         RegCloseKey(hKey);
 
-        ExCreateProfileDirectory(acct->profileImagePath);
+        /* The profile directory itself (best effort: the registry footprint does
+           not depend on it, and the hive step below creates it too). */
+        if (ExpandEnvironmentStringsW(pathW, expandedW, 320) != 0)
+            CreateDirectoryW(expandedW, NULL);      /* "already exists" is fine */
     }
 
     /* Grant the accounts the service-logon right so the SCM will start services

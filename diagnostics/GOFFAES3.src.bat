@@ -64,13 +64,18 @@ call %SRC%\CLEANUP.BAT
 cscript //nologo %SRC%\EVTDUMP.VBS /clear Application >nul 2>&1
 cscript //nologo %SRC%\EVTDUMP.VBS /clear System >nul 2>&1
 
-rem --- 3. diagnostic overlay (test runs only): trace build of ExAdvapi ---
+rem --- 3. diagnostic overlay (diagnostic runs only): the trace build of ExAdvapi
+rem        is swapped in only when it is staged on the data disk (EXADVAES.DLL);
+rem        an acceptance run leaves the installer's own ExAdvapi untouched ---
+if not exist %SRC%\EXADVAES.DLL echo GAES3-NO-OVERLAY-PURE-INSTALLER-BUILD >COM1
+if not exist %SRC%\EXADVAES.DLL goto selftest
 del %SystemRoot%\system32\ExAdvapi.release >nul 2>&1
 ren %SystemRoot%\system32\ExAdvapi.dll ExAdvapi.release
 if errorlevel 1 echo GAES3-RENAME-FAILED >COM1
 copy /y %SRC%\EXADVAES.DLL %SystemRoot%\system32\ExAdvapi.dll >nul
 if errorlevel 1 echo GAES3-COPY-FAILED >COM1
 if exist %SystemRoot%\system32\ExAdvapi.dll echo GAES3-TRACE-OVERLAY >COM1
+:selftest
 %SRC%\AESTEST.EXE
 echo GAES3-SELFTEST-RC=%errorlevel% >COM1
 
@@ -79,6 +84,10 @@ copy /y %SRC%\MSXML6.DLL  %SystemRoot%\system32\msxml6.dll >nul
 copy /y %SRC%\MSXML6R.DLL %SystemRoot%\system32\msxml6r.dll >nul
 regsvr32 /s %SystemRoot%\system32\msxml6.dll
 regedit /s %SRC%\MSILOG.REG
+rem     userenv's own verbose log (%SystemRoot%\Debug\UserMode\userenv.log) records
+rem     every LoadUserProfile -- including the ones the Service Control Manager makes
+rem     for services that run as LocalService / NetworkService
+if exist %SRC%\USERENV.REG regedit /s %SRC%\USERENV.REG
 if exist "%TEMP%\MSI*.LOG" del /q "%TEMP%\MSI*.LOG"
 if exist "%SystemRoot%\Temp\MSI*.LOG" del /q "%SystemRoot%\Temp\MSI*.LOG"
 set OIC=%SystemDrive%\OIC.XML
@@ -107,8 +116,19 @@ echo GAES3-MSILOGS-COPIED >COM1
 regedit /e %LOGS%\SPPREG.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\OfficeSoftwareProtectionPlatform"
 regedit /e %LOGS%\OFF14REG.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Office\14.0\Registration"
 dir /s /b "%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform" > %LOGS%\SPPSTORE.TXT 2>&1
+if exist "%SystemRoot%\Debug\UserMode\userenv.log" copy /y "%SystemRoot%\Debug\UserMode\userenv.log" %LOGS%\USERENV.TXT >nul
+regedit /e %LOGS%\PROFLIST.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
 cscript //nologo %SRC%\EVTDUMP.VBS Application %LOGS%\APPEVT.TXT >nul 2>&1
 cscript //nologo %SRC%\EVTDUMP.VBS System %LOGS%\SYSEVT.TXT >nul 2>&1
 echo GAES3-EVENTS-DUMPED >COM1
+rem --- 6. licensing state through Office's own script (needs the SPP WMI provider
+rem        that InstallOSppMof registers); only when Office is installed ---
+set OSPPVBS=%SRC%\Microsoft Office\Office14\OSPP.VBS
+if not exist "%OSPPVBS%" echo GAES3-NO-OSPPVBS >COM1
+if not exist "%OSPPVBS%" goto done
+echo GAES3-DSTATUS-START >COM1
+cscript //nologo "%OSPPVBS%" /dstatus > %LOGS%\DSTATUS.TXT 2>&1
+echo GAES3-DSTATUS-RC=%errorlevel% >COM1
+:done
 echo GAES3-DONE >COM1
 :end

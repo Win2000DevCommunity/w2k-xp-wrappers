@@ -847,3 +847,23 @@ removed with all 268 lines kept. Validation on W2K: installer-based run #4.
 Also found and fixed on the way: the installer package itself was stale (its modules\ExRpcrt4.dll was
 the HANDLER_PAUSE debug build, plus -diag/-trace DLLs) and the clean master carried the GPA-trace
 ExRpcrt4 in system32 (holds COM1 inside osppsvc). The package now ships production builds only.
+
+## 2026-12-07 (cont): RUN #4 — OFFICE 2010 PROPLUS INSTALLS COMPLETELY ON WINDOWS 2000
+Same installer-based flow as run #3, with the ExCompat on-the-fly MOF rendering in the package.
+ProPlusWW policy log (MSI17396.LOG):
+    CAInstallLicenses:  Installing PIDKEY / Starting ConsumeRight
+    CAQuietExec:  "...\WBEM\mofcomp.exe" "...\Wbem\OSPPWMI.MOF"
+    CAQuietExec:  Parsing MOF file: ...\OSPPWMI.MOF
+    CAQuietExec:  MOF file has been successfully parsed
+    CAQuietExec:  Storing data in the repository...
+    CAQuietExec:  Done!
+    Action ended 19:47:43: InstallFinalize. Return value 1.
+    MainEngineThread is returning 0
+Chainer: "Successfully installed package: ProPlusWW", "Catalyst execution finished ... Return code: 0".
+Phase B: GAES3-SETUP-RETURNED rc=0. Application log (source "Office Software Protection Platform
+Service"): 1004 x N license installs, 1016 "Proof of Purchase installed successfully.
+ACID=6f327760-8c5c-417c-9b61-836a98287e0c PKeyId=bf9e64e9-...", 1003 "completed licensing status
+check". HKLM\SOFTWARE\Microsoft\OfficeSoftwareProtectionPlatform populated (data, ServiceSessionId).
+In this run the chainer log DID carry ProPlusWW's Installer messages (absent in runs #1/#3).
+Remaining non-blocking item: System event 7005 (SCM LoadUserProfile "file not found") when osppsvc
+starts as NetworkService -- userenv verbose log collected in the acceptance run (#5).
