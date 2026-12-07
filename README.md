@@ -617,10 +617,14 @@ transcript and an exit code for unattended / scripted installs):
    `%ProgramFiles%\ExWrapper`, plus a copy of itself so the uninstaller survives the media.
 4. Registers the OS-version-spoof resident (`ExCompatCfg /enable`) and the Local Service /
    Network Service account host service (`ExSvcHost /install`).
-5. Runs the **separate** Windows Installer 4.5 redistributable (shipped in `msi45\`, not merged
-   into our files) under the version spoof (`ExSpoof /osver:5.1.2600 /sp:3 … /quiet /norestart`),
-   waits for it, then **verifies `msi.dll`** — reporting the real on-disk version, and
-   "pending restart" rather than a bare "Done" when 4.5 is not yet confirmed.
+5. Installs **Windows Installer 4.5** by deploying its binaries directly (`msi.dll`,
+   `msiexec.exe`, `msihnd.dll`, `msimsg.dll`, `msisip.dll` from `msi45\`, plus the message
+   resource matching the running Windows' UI language as `MSIMSG.DLL.MUI`): the in-box Installer
+   is backed up, the 4.5 files are copied into system32 (a reboot-time swap only if one is in
+   use), `msiexec` is spoofed to XP SP3 in ExCompat, and MSIServer is re-registered for 4.5 after
+   the restart. (Microsoft's KB942288 redistributable is an XP/2003 `Update.exe` package that does
+   not lay 4.5 down on Windows 2000, so it is not run.) The verify pass reports the real
+   on-disk `msi.dll` version — "pending restart" rather than a bare "Done" until it is live.
 6. Creates Start Menu shortcuts — the spoofer (`ExSpoofGui`) and an uninstall entry — via the
    shell's `IShellLink`/`IPersistFile`.
 7. Writes Add/Remove Programs registration and runs a verify pass, then offers the restart the
@@ -658,9 +662,10 @@ root); a lone self-signed signer is rejected by Windows' Authenticode catalog po
 See `DEFERRED_LOWLEVEL.md` → "the trusted-catalog path" for the full format and cert details.
 
 With this in place, Office 2010's own XP-targeted `setup.exe` launches on the augmented W2K through
-`ExSpoof` (whose loader-gate relaxation was made SP4/Rollup1-independent, see DEFERRED_LOWLEVEL.md)
-and runs its GUI prerequisite check — the next genuine gate is Office's **MSXML 6.10.1129.0**
-requirement.
+`ExSpoof` (whose loader-gate relaxation was made SP4/Rollup1-independent, see DEFERRED_LOWLEVEL.md).
+Its remaining prerequisite, the MSXML 6.0 runtime, is installed separately (`OFFICE_INSTALL.md`
+step 2), and the install then runs to completion — see "Result: Office 2010 Professional Plus
+installs completely on Windows 2000" above for the current status.
 
 ## Building
 
@@ -705,17 +710,38 @@ simplest option). An application uses the shimmed functions either by resolving 
 ## Source layout
 
 ```
-  include/excore.h            shared Win32 types + ExCore public API
-  core/excore.c  excore.def   ExCore.dll — shared runtime (resolver, CP_ACP, status map)
-  modules/ex<area>/           one module per host DLL (exkernel, exntdll, exshell, …)
-     <area>.c  <area>.def        each module's implementation + export table
-  test/comptest.c             comparative test harness (W2K-shim vs XP-native)
-  test/result_w2k.txt         captured Windows 2000 run (all SHIM, all PASS)
-  test/result_xp.txt          captured Windows XP run   (all NATIVE, all PASS)
-  tools/fix_w2k_bss.py        Windows 2000 loader PE fix-ups
-  tools/fix_forwarders.py     PE export-forwarder target-string fix-ups
-  tools/pe_exports.py         PE export extractor (used to compute the deltas)
-  delta/*.missing.txt         per-DLL lists of XP functions missing from W2K
-  build/build.sh              data-driven cross-build script (the MODULES list)
-  dist/                       the built ExCore.dll + Ex*.dll + comptest.exe
+  include/excore.h              shared Win32 types + ExCore public API
+  include/excrypto.h            the shared crypto library's API (see core/crypto)
+  include/exlang.h              the 15-language UI string table (installer, ExSpoofGui)
+  include/exverpresets.h        friendly name <-> Windows version table (ExSpoofGui, ExCompatCfg)
+  core/excore.c, exformat.c     ExCore.dll - shared runtime (resolver, CP_ACP, status map,
+                                printf engine)
+  core/crypto/                  excrypto.lib - static SHA-1/2, MD5, AES, RSA (Montgomery, CRT),
+                                PKCS#1 v1.5 and OAEP, linked into the modules that need them
+  modules/ex<area>/             one module per host DLL (exkernel, exntdll, exadvapi, exrpcrt4, ...)
+     <area>*.c  <area>.def         its implementation + export table
+  modules/excompat/             ExCompat.dll (per-application version spoof resident, mofcomp
+                                MOF rendering) + ExCompatCfg.exe
+  modules/exspoof/, exspoofgui/ ExSpoof.exe (per-process launcher) + ExSpoofGui.exe
+  modules/exsvcauth/            ExW2kSvc.dll, the LSA package for LocalService / NetworkService
+  modules/exsvchost/, exsvcacctd/  the service-account host service and preparer
+  modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller (+ catalog tools)
+  build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
+                                WFP-trust catalog and the public certificates
+  build/sysrepl_rollup1/,       Microsoft-binary inputs of the package (not in git;
+  build/msi45_redist/             PLACEHOLDER.txt in each)
+  dist/ExWrapperSetup/          the assembled installer package
+  test/comptest.c               comparative test harness (W2K-shim vs XP-native)
+  test/result_w2k.txt, _xp.txt  captured runs on both systems (identical verdicts)
+  test/aesprovtest.c            on-target known-answer test of the PROV_RSA_AES provider
+  test/host/                    host test suites (crypto, AES provider, MOF renderer) run
+                                against Python reference implementations
+  test/*.c                      the smaller on-target probes and tools used during bring-up
+  tools/*.py                    PE fix-ups, export forwarding/augmentation, FAT helpers
+  delta/*.missing.txt           per-DLL lists of XP functions missing from W2K
+  harness/                      QEMU test lab: unattended W2K/XP installs, data-disk builder,
+                                installer-based acceptance run (see harness/INSTALL_NOTES.md)
+  diagnostics/                  in-guest test batches (GINST, GOFFAES3, CLEANUP, ...), capture
+                                scripts and investigation logs (e.g. FINDINGS_25004.md)
+  HANDOFF/STATUS.md             session-to-session status and run procedure
 ```
