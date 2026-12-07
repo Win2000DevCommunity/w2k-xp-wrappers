@@ -338,58 +338,28 @@ blocker for Office, which needs just `osppsvc` as NetworkService.)
 
 ### Current status
 
-The service-account base is **done and verified** (above): `osppsvc` runs as the real S-1-5-20,
-both built-in accounts start services, and the state persists across reboot behind one canonical
-bring-up. The SPP RPC chain works and the token store populates correctly on W2K (pkeyconfig +
-all product licenses, with SHA-256 integrity hashing via the ExBcrypt CNG shim).
+The live, dated status is kept in **`README.md`** (the Office 2010 section) and
+**`HANDOFF/STATUS.md`**; this section is only a summary.
 
-Two items remain open. (a) **Shim exposure breadth:** all 520 implemented+validated functions
-across the 18 `Ex*` modules are deployed, but the augmented *system* DLLs currently forward only
-the ~22 XP-only APIs Office needed under their standard `kernel32`/`user32`/… names; surfacing
-*every* `Ex*` export under its home DLL (so any program, not just Office, resolves them by name)
-is a bounded extension of `augment_system_dlls.sh` via `tools/extend_pe_exports.py`. (b) The
-**25004** product-key blocker (below) — still open; a version-spoof fix for osppsvc is under
-active investigation (adding the `/set` entry alone did not clear it; GDB verification of
-osppsvc's runtime version is the next step).
-
-The earlier `InstallFiles` **Error 1312** blocker is **resolved**: it was a stray leftover
-`PROPLUS` *file* occupying the path where setup must create the `ProPlus.WW` directory
-(disk cruft from rolled-back test installs) — removed, not a shim defect. Full-speed
-installs now get past `InstallFiles` and reach the deferred **"Installing PIDKEY"** step.
-
-That step is still the blocker **25004 / `SL_E_INVALID_PRODUCT_KEY` (0xC004F050)**.
-**Leading hypothesis under test (2026-12-04):** `osppsvc.exe` runs un-version-spoofed. The
-install batch `E:\GOFF4.BAT` issued `/relax osppsvc.exe` but not `/set osppsvc.exe xpsp3` — the
-canonical sequence above *does* include the `/set`; GOFF4 had diverged from it. osppsvc is
-SCM-launched (not a child of setup), so it inherits no version spoof unless it has its own
-per-exe entry; without one, `OSPPOBJS.DLL` (which imports `GetVersion`/`GetVersionExW`) builds an
-empty product-config collection on the real W2K 5.0 version → 25004. **However, adding
-`/set osppsvc.exe xpsp3` (the entry saves) did NOT clear 25004** — so either the ExCompat PEB
-stamp is not actually reaching the SCM-launched service, or the version is not the cause. The
-decisive next test is a GDB read of osppsvc's live PEB OS-version. Full status:
-`HANDOFF/STATUS.md` and `DEFERRED_LOWLEVEL.md`. The diagnostic findings that localized the empty
-collection (kept for reference):
-
-- **Crypto is definitively excluded by runtime evidence.** A COM1 trace from an instrumented
-  build of our own `Bcrypt.dll` shows OSPPOBJS makes **zero** crypto calls during the
-  proof-of-purchase handler (no `CryptImportPublicKeyInfoEx2`, no `BCryptVerifySignature`, no
-  GetProcAddress redirect). OSPPOBJS *does* contain the CNG imports statically, but they are
-  on a post-match path this failure never reaches.
-- **The key is valid.** The key being installed is `VYBBJ-TRJPB-QFQRF-QFT4D-H3GVB`, the
-  legitimate Office 2010 Professional Plus KMS client key (GVLK), and the hint lookup
-  (`SppPkeyHintSkuId`) and `method@0x80` both **succeed**, building a valid proof-of-purchase
-  descriptor. (This overturns the earlier "null descriptor" reading, which predated the
-  fully-populated store.)
-- **The failure is a W2K divergence in SPP product-config matching.** With a valid
-  descriptor, the validator (`0x7c204→0x7c16d→0x7c056→0x7b32b`) looks the key's candidate
-  groups up in its in-memory config collection and finds **none** → empty match list →
-  final matcher `0x7be7f` sees entry count 0 → internal `0x80041023` → mapped to
-  `0xC004F050`. I.e. the installed product-configs are not matched to the valid key on W2K,
-  though the store itself is correctly populated.
-
-Next: determine whether that config collection is empty (configs not loaded on W2K) or
-populated-but-mismatched (group IDs computed differently), then implement the genuine fix.
-See `DEFERRED_LOWLEVEL.md` for the full instruction-level trace.
+- **Service accounts — done and verified.** `osppsvc` runs as the real S-1-5-20, both
+  built-in accounts start services, and the state persists across reboot.
+- **Error 1920 (osppsvc would not start) — fixed:** the installer opts `services.exe` into
+  `LoaderRelax`, so the SCM can launch XP-subsystem services.
+- **Error 25004 (product key rejected) — fixed (2026-12-07):** osppsvc's license engine
+  needs the CryptoAPI *PROV_RSA_AES* provider (type 24), which Windows 2000 lacks.
+  ExAdvapi now provides it (`exadvapi_aesprov.c` on `core/crypto`), handed to osppsvc in
+  memory. (The earlier version-spoof and config-load hypotheses were investigated and
+  refuted; the record is in `diagnostics/FINDINGS_25004.md`.)
+- **InstallOSppMof (Windows Installer 1603) — fixed:** ExCompat renders the Windows 2000
+  form of `OSPPWMI.MOF` (without the XP-only `__Win32Provider.HostingModel`) on the fly
+  inside `mofcomp.exe`.
+- **Result:** Office 2010 Professional Plus installs completely on Windows 2000 SP4 +
+  Update Rollup 1 through the installer (setup exit code 0, proof of purchase installed).
+- **Still open:** surfacing *every* `Ex*` export under its home system DLL's name (today the
+  augmented system DLLs forward the curated set XP-era software needs; extending
+  `augment_system_dlls.sh` with `tools/extend_pe_exports.py` would make all of them
+  resolvable by name for any program), WMI autorecover coverage for the MOF rendering, and
+  the non-blocking SCM event 7005 at osppsvc start.
 
 ## Running Mypal 78 on Windows 2000 — the XP-era browser
 

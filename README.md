@@ -664,15 +664,36 @@ requirement.
 
 ## Building
 
+The whole suite and its installer are built by five scripts, in this order:
+
 ```
-cd build && bash build.sh
+cd build
+bash build.sh             # ExCore.dll + every Ex*.dll module, excrypto.lib, ExSvcHost.exe,
+                          #   ExSvcAcctd.exe, comptest.exe, aesprovtest.exe
+bash build-excompat.sh    # ExCompat.dll (version-spoof resident) + ExCompatCfg.exe
+bash build-gui.sh         # ExSpoof.exe + ExSpoofGui.exe
+bash build-setup.sh       # ExWrapperSetup.exe (embeds the WFP-trust catalog + root cert)
+bash assemble_package.sh  # lays out ../dist/ExWrapperSetup (production builds only)
 ```
 
-Requires `clang` (i686-windows-msvc target), `lld-link`, and `llvm-dlltool`. Output:
-`ExCore.dll`, the thirteen `Ex*.dll` modules, and `comptest.exe`, each passed through
-`tools/fix_w2k_bss.py` (so the Windows 2000 loader commits zero-initialised globals and
-the binaries carry no post-W2K header flags) and `tools/fix_forwarders.py` (so PE export
+Requires `clang` (i686-windows-msvc target), `lld-link`, `llvm-lib`, `llvm-rc` and
+`llvm-dlltool`. Every binary is pinned to OS version 5.00, linked with `/Brepro` (so
+rebuilding unchanged sources gives byte-identical files), and passed through
+`tools/fix_w2k_bss.py` (so the Windows 2000 loader commits zero-initialised globals and the
+binaries carry no post-W2K header flags) and `tools/fix_forwarders.py` (so PE export
 forwarders carry the exact `lz32.LZ…` target strings W2K expects).
+
+`assemble_package.sh` also needs two inputs that are **Microsoft binaries and therefore not
+in git**; each folder holds a tracked `PLACEHOLDER.txt` saying how to obtain its contents,
+and the script stops with a clear message if anything is missing:
+
+- `build/sysrepl_rollup1/` — the 15 forwarder-augmented Rollup 1 system DLLs (generated from
+  your own Windows 2000 SP4 + Rollup 1 files; see `DEFERRED_LOWLEVEL.md` → "Rollup 1 rebase");
+- `build/msi45_redist/` — the Windows Installer 4.5 binaries and per-language message
+  resources (from Microsoft's Windows Installer 4.5 redistributable).
+
+The installer-based test harness (data disk + acceptance run on a clean SP4 + Rollup 1
+image) is described in `harness/INSTALL_NOTES.md`.
 
 ## Deploying
 

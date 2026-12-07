@@ -40,8 +40,10 @@ over an earlier ExWrapper is supported and is the normal update path: modules ar
 first install are kept for the uninstaller, and diagnostic DLLs that early test packages installed
 (`ExRpcrt4-diag.dll`, `ExRpcrt4-trace.dll`, `ExCompat-trace.dll`) are removed ("removed (no longer
 part of ExWrapper)" in the transcript). The package ships production builds only.
-(`build/assemble_package.sh` lays it out from the build; the VM harness `vm/run-aesprov3.sh` +
-`GINST.BAT` tests exactly this upgrade → restart → install path.)
+(`build/assemble_package.sh` lays it out from the build; the VM harness
+`harness/run-acceptance.sh` + `GINST.BAT` / `GOFFAES3.BAT` tests exactly this install →
+restart → Office install path on a fresh copy of the clean SP4 + Rollup 1 image — see
+`harness/INSTALL_NOTES.md`.)
 
 ### 1a. Verify the shim install in `system32` (do this every time)
 
@@ -84,8 +86,19 @@ Error: CoCreateInstance failed HResult: 0x80040154   (REGDB_E_CLASSNOTREG)
 "...requires that MSXML version 6.10.1129.0 be installed..."
 ```
 
-The shimmed base does NOT ship MSXML 6.0. Install it from the redist staged on the Office
-disk (`MSXML6.DLL` + `MSXML6R.DLL`, ~1.3 MB):
+The shimmed base does NOT ship MSXML 6.0. Install the runtime (`MSXML6.DLL` +
+`MSXML6R.DLL`, ~1.3 MB) staged on the Office disk. Where to get it: Microsoft's MSXML 6.0
+SP1 (or later) redistributable `msxml6.msi`, which supports Windows 2000 SP4, or the copy on
+a Windows XP SP3 CD (`I386\MSXML6.DL_` / `MSXML6R.DL_`, cabinet-compressed: `msxml6.dll`
+**6.20.1076.0**, above the required 6.10.1129.0). The test harness uses the XP SP3 copy.
+
+> **GOTCHA — `msxml6_SDK.msi` is not the runtime.** It is the MSXML 6.0 *SDK*: the help
+> file, `msxml6.h` / `msxml6.idl` / `msxml6did.h` and the import library `msxml6.lib` —
+> no `msxml6.dll`. Installing it leaves `CLSID_DOMDocument60` unregistered and setup fails
+> with the 30066 prerequisite error above. (It is still a handy small MSI for exercising
+> Windows Installer 4.5 itself.)
+
+Install it like this:
 
 ```bat
 copy /y <SRC>\MSXML6.DLL  %SystemRoot%\system32\msxml6.dll

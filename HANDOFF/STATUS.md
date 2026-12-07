@@ -190,7 +190,7 @@ start (Word/Excel/…) under the installed spoof; (3) WMI autorecover coverage f
 
 ## 4. KEY FILES, TOOLS, LOCATIONS
 
-**Source** (`/home/claude/w2k-shim/`)
+**Source** (the git checkout, `/home/claude/w2k-xp-wrappers/`, branch `dev`)
 - `core/crypto/` → `excrypto.lib` — shared static crypto (SHA-1/2, AES, Montgomery RSA, PKCS#1, OAEP).
 - `modules/exadvapi/exadvapi_aesprov.c` (provider), `exadvapi_cryptoapi.c` (26 entry points +
   osppsvc import redirect), `exadvapi_crypto.h`. Trace build: `EXWRAPPER_DIAGNOSTIC_DEFINES=
@@ -202,29 +202,35 @@ start (Word/Excel/…) under the installed spoof; (3) WMI autorecover coverage f
 - Tests: `test/host/excrypto_hosttest.py` (2563), `aesprov_hosttest.py` (296, ASan/UBSan + TSan),
   `mofrender_hosttest.py` (2469); on target `build/aesprovtest.exe` (15/15).
 
-**VM harness** (`/home/claude/vm/`)
-- `run-aesprov4.sh` (current) / `run-aesprov3.sh` — installer-based runs (see §3).
-- Payload disk `w2kinstall/payload.img` (D:): rebuilt from `dist/ExWrapperSetup` with
-  `mkfat32.py` + `fatdeploy_tree.py` (long names), disk signature preserved so it stays D:.
+**VM harness** (repo `harness/`, run from `/home/claude/vm/`; stock `qemu-system-i386` 8.2.2)
+- Clean masters: `vm/w2kinstall/w2kclean-sp4-pristine.img` (SP4) and
+  `vm/w2kinstall/w2kclean-ru1.img` (**SP4 + Rollup 1**, the baseline; never booted by a run).
+  XP SP3 reference VM: `vm/xpinstall/xpclean-sp3-oobe.img`. How they were built:
+  `harness/INSTALL_NOTES.md`.
+- `harness/build-exwdata.sh` — ONE FAT32 data disk `vm/exwdata.img` with `\ExWrapperSetup\`
+  (the package), `\OFF\` (Office source), the batches (CRLF), `AESTEST.EXE`, MSXML 6 runtime;
+  `--trace-exadvapi` stages the diagnostic overlay (never for an acceptance run).
+- `harness/run-acceptance.sh` — fresh copy of the RU1 master + data disk, logon, `GINST.BAT`
+  from whichever letter the data disk got, follows COM1 to `GAES3-DONE`, powers off. QEMU runs
+  in its own session; `--resume` re-attaches the monitor. gdb stub on :1234 (`-s`).
+- Batch sources (in git): `diagnostics/GINST.src.bat`, `GOFFAES3.src.bat`, `CLEANUP.BAT`,
+  `EVTDUMP.crlf.vbs`, `MSILOG.reg`, `USERENV.crlf.reg`.
 - `ntfsread.py IMAGE ls|get|md5 PATH` — offline read of the NTFS C: of a powered-off image
   (e.g. verify system32 / Program Files files, read logs). Uses `dissect.ntfs` (pip).
-- `fetch_logs.py OUTDIR [LOGS]` — copy E:\LOGS (recursively) + UTF-8 twins of every log.
-- `fatput.py` / `fatread.py` / `fatdel.py` / `fatls.py` (8.3 names) with
-  `W2KIMG=<img> PART_OFF=1048576` for office_data.img / payload.img.
-- On E:: `GINST.BAT`, `GOFFAES3.BAT`, `CLEANUP.BAT`, `MSILOG.REG`, `EVTDUMP.VBS`,
-  `EXADVAES.DLL` (trace ExAdvapi), `AESTEST.EXE`. Sources: `/tmp/claude-0/*.src.bat`.
+- Phase B logs on the data disk, offline: `mcopy -s -i vm/exwdata.img@@1048576 ::/LOGS out/`.
 
 ---
 
 ## 5. RUN PROCEDURE
 
 1. Build: `build/build.sh`, `build-excompat.sh`, `build-gui.sh`, `build-setup.sh`, then
-   `assemble_package.sh`. Rebuild `payload.img` from `dist/ExWrapperSetup` (VM off).
-2. Stage batches/diagnostics on E: with `fatput.py` (VM off); verify with `fatread.py` + `cmp`.
-3. `run-aesprov4.sh` in the background with a 2 h timeout; arm a Monitor on the serial log for
-   `GINST-|GAES3-|AESPROV: (RESULT|FAIL)|EXAES ... FAIL`.
-4. After `GAES3-DONE` + powerdown: `fetch_logs.py` E:\LOGS; in the ProPlusWW `MSI*.LOG` search
-   `Return value 3` and read the custom action just before it.
+   `assemble_package.sh` (needs `build/sysrepl_rollup1/` + `build/msi45_redist/`).
+2. `harness/build-exwdata.sh` (VM off).
+3. `harness/run-acceptance.sh` in the background (2 h tool limit; the VM survives the monitor,
+   `--resume` continues); watch `vm/acceptance-run.log`.
+4. After `GAES3-DONE` + power-off: copy `\LOGS` off the data disk; in the ProPlusWW `MSI*.LOG`
+   search `Return value 3` and read the custom action just before it; `DSTATUS.TXT` holds
+   `OSPP.VBS /dstatus`, `USERENV.TXT` the userenv log for the 7005 item.
 
 ---
 

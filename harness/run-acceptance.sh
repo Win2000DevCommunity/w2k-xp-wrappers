@@ -76,15 +76,38 @@ system_disk_read_mib() {
         awk '/ide0-hd0/{for(j=1;j<=NF;j++)if($j~/rd=/){sub("rd=","",$j);sub("MB","",$j);print int($j)}}'
 }
 
-# Log on with the blank administrator password of the clean master. Ctrl+Alt+Del
-# first in case the "press Ctrl+Alt+Del" welcome screen is showing (harmless on
-# the logon dialog itself); the password field has the focus, so Enter submits.
+# Log on with the blank administrator password of the clean master, and verify
+# that the logon really happened. Ctrl+Alt+Del first in case the "press
+# Ctrl+Alt+Del" welcome screen is showing (harmless on the logon dialog itself);
+# Enter then presses the dialog's default OK button. Keys sent before winlogon
+# has put its dialog up are simply lost, so success is measured, not assumed:
+# loading the profile and Explorer reads several MiB from C: (about 8 MiB on the
+# clean master), while an idle logon dialog reads nothing at all. Up to three
+# attempts.
+LOGON_READ_GROWTH_MIB=4
 log_on() {
-    drive_guest key ctrl+alt+delete; sleep 6
-    drive_guest key ret; sleep 45
-    # Close the "Getting Started" window if it opened (its title-bar close box);
-    # on an empty desktop this click lands on nothing.
-    drive_guest click 628 123; sleep 3
+    local attempt read_before read_now waited
+    for attempt in 1 2 3; do
+        read_before=$(system_disk_read_mib); read_before=${read_before:-0}
+        drive_guest key ctrl+alt+delete; sleep 6
+        drive_guest key ret
+        waited=0
+        while [ "$waited" -lt 60 ]; do
+            sleep 5; waited=$((waited + 5))
+            read_now=$(system_disk_read_mib); read_now=${read_now:-0}
+            if [ $((read_now - read_before)) -ge "$LOGON_READ_GROWTH_MIB" ]; then
+                log "logon accepted (attempt $attempt, C: read +$((read_now - read_before)) MiB)"
+                sleep 30          # let Explorer finish starting
+                # Close the "Getting Started" window if it opened (its title-bar
+                # close box); on an empty desktop this click lands on nothing.
+                drive_guest click 628 123; sleep 3
+                return 0
+            fi
+        done
+        log "logon not taken yet (attempt $attempt); retrying"
+    done
+    log "WARNING: logon could not be confirmed"
+    return 1
 }
 
 # Start -> Run..., clear the field, type COMMAND, Enter.
