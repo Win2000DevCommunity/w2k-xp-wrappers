@@ -28,6 +28,13 @@
 #   3. Returns are caught with one temporary breakpoint per pending call, keyed by
 #      (thread, return address), so concurrent threads do not hide each other.
 #
+# SWITCHES (environment): TRACE_TARGET (the image name), TRACE_LOADER=0 (no
+# GetProcAddress / LoadLibraryExW breakpoints), TRACE_LICENSING=0 (no osppc /
+# WinVerifyTrust / CryptoAPI / ExAdvapi breakpoints -- for a crash hunt in an
+# application: a software breakpoint in a shared DLL stops the whole machine
+# whichever process hits it, and the licensing service calls CryptoAPI
+# constantly), TRACE_EXADVAPI=0, TRACE_WATCH, TRACE_PROBES (below).
+#
 # All addresses are the preferred bases of the DLLs deployed in the test image
 # (Windows 2000 has no ASLR): read from the files with pefile.
 
@@ -307,9 +314,11 @@ arm(NTDLL_KIUSEREXCEPTIONDISPATCHER, "KiUserExceptionDispatcher")
 arm(KERNEL32_EXITPROCESS, "ExitProcess")
 arm(KERNEL32_OUTPUTDEBUGSTRINGA, "OutputDebugStringA")
 arm(NTDLL_NTTERMINATEPROCESS, "NtTerminateProcess")
-arm(WINTRUST_WINVERIFYTRUST, "WinVerifyTrust", hardware=True)
-for address, name in OSPPC_EXPORTS.items():
-    arm(address, name, hardware=True)
+TRACE_LICENSING = os.environ.get("TRACE_LICENSING", "1") == "1"
+if TRACE_LICENSING:
+    arm(WINTRUST_WINVERIFYTRUST, "WinVerifyTrust", hardware=True)
+    for address, name in OSPPC_EXPORTS.items():
+        arm(address, name, hardware=True)
 # CryptoAPI (native Windows 2000 advapi32, base 0x7c2d0000; crypt32 base 0x7c740000).
 # BOOL functions: a FALSE return is a failure, logged with GetLastError.
 CRYPTO_APIS = {
@@ -356,14 +365,15 @@ def exadvapi_dispatcher_addresses(dll_path):
             addresses[base + symbol.address] = name[len("ExAdvapi"):]
     return addresses
 
-TRACE_EXADVAPI = os.environ.get("TRACE_EXADVAPI", "1") == "1"
+TRACE_EXADVAPI = TRACE_LICENSING and os.environ.get("TRACE_EXADVAPI", "1") == "1"
 if TRACE_EXADVAPI:
     EXADVAPI_CRYPTO = exadvapi_dispatcher_addresses(EXADVAPI_DLL)
     emit("%s ExAdvapi dispatcher: %d entry points from %s\n" % (stamp(), len(EXADVAPI_CRYPTO), EXADVAPI_DLL))
     for address, name in EXADVAPI_CRYPTO.items():
         CRYPTO_APIS[address] = ("Ex:" + name, True)
-for address, (name, always) in CRYPTO_APIS.items():
-    arm(address, name)
+if TRACE_LICENSING:
+    for address, (name, always) in CRYPTO_APIS.items():
+        arm(address, name)
 
 # Optional write watchpoints (TRACE_WATCH="0xADDR[,0xADDR...]"): every write to
 # one of these 32-bit cells in the target is logged with the writing code's

@@ -884,7 +884,10 @@ simplest option). An application uses the shimmed functions either by resolving 
   modules/exsvcauth/            ExW2kSvc.dll, the LSA package for LocalService / NetworkService
   modules/exsvchost/, exsvcacctd/  the service-account host service (which also keeps XP's
                                 memory-condition events, exsvchost_memcond.c) and preparer
-  modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller (+ catalog tools)
+  modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller (+ catalog tools);
+                                exaugment.c applies a recipe of export-table edits to a system
+                                DLL (install-time augmentation, being built: DEFERRED_LOWLEVEL.md,
+                                "OPEN (design): the shipped system DLLs carry one language ...")
   modules/exwmiutils/           wbem\wmiutils.dll - XP's WMI object path parser (exwmiutils_path.c)
                                 and WQL query parser (exwmiutils_query.c), an in-process COM server
   build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
@@ -908,13 +911,17 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 Windows XP's own recorded behaviour; pe_emulator.py runs a 32-bit
                                 DLL's exports in the Unicorn emulator, so
                                 excrypt_strings_hosttest.py holds the shipped ExCrypt.dll to
-                                Windows XP's own crypt32.dll case by case (pip install unicorn)
+                                Windows XP's own crypt32.dll case by case (pip install unicorn);
+                                exaugment_hosttest.py holds the installer's DLL augmenter to the
+                                build's augmented system DLLs
   test/officesmoke.c            on-target start-up test of the installed Office applications
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:
                                 the Office 2010 applications' forwarders), FAT helpers,
                                 xp_winsxs_payload.py (XP SP3 GDI+ assemblies from the user's media),
-                                xp_system_payload.py (XP SP3's msvcp60.dll from the user's media)
+                                xp_system_payload.py (XP SP3's msvcp60.dll from the user's media),
+                                sysdll_recipe.py (the augmented system DLLs as a recipe of
+                                export-table edits)
   delta/*.missing.txt           per-DLL lists of XP functions missing from W2K
   harness/                      QEMU test lab: unattended W2K/XP installs, data-disk builder,
                                 installer-based acceptance run (see harness/INSTALL_NOTES.md)

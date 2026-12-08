@@ -1,0 +1,637 @@
+/*===========================================================================
+  exaugment.c -- apply a recipe of export-table edits to a Windows 2000
+                 system DLL (see exaugment.h for the why and the contract).
+
+  Layout of the work:
+    Section 1 -- byte, string and PE-header helpers;
+    Section 2 -- the recipe: finding a DLL's block, splitting its lines;
+    Section 3 -- the export model: the DLL's own export table, read into
+                 static tables, then edited line by line;
+    Section 4 -- writing the augmented image: the new ".exfwd" section, the
+                 header updates, the checksum;
+    Section 5 -- ExAugmentApply / ExAugmentRecipeDll.
+  The PE mechanics follow tools/extend_pe_exports.py line for line (its
+  comments explain each loader requirement); this is the same edit, made on the
+  user's machine.
+===========================================================================*/
+#include "exaugment.h"
+
+/*===========================================================================
+  Section 1 -- helpers (no C runtime).
+===========================================================================*/
+static EXA_UINT32 Read16(const EXA_BYTE *p) { return (EXA_UINT32)p[0] | ((EXA_UINT32)p[1] << 8); }
+static EXA_UINT32 Read32(const EXA_BYTE *p)
+{
+    return (EXA_UINT32)p[0] | ((EXA_UINT32)p[1] << 8) | ((EXA_UINT32)p[2] << 16) | ((EXA_UINT32)p[3] << 24);
+}
+static void Write16(EXA_BYTE *p, EXA_UINT32 v) { p[0] = (EXA_BYTE)v; p[1] = (EXA_BYTE)(v >> 8); }
+static void Write32(EXA_BYTE *p, EXA_UINT32 v)
+{
+    p[0] = (EXA_BYTE)v; p[1] = (EXA_BYTE)(v >> 8); p[2] = (EXA_BYTE)(v >> 16); p[3] = (EXA_BYTE)(v >> 24);
+}
+static void CopyBytes(EXA_BYTE *to, const EXA_BYTE *from, EXA_UINT32 count)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < count; i++) to[i] = from[i];
+}
+static void ZeroBytes(EXA_BYTE *to, EXA_UINT32 count)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < count; i++) to[i] = 0;
+}
+static EXA_UINT32 AlignUp(EXA_UINT32 value, EXA_UINT32 alignment)
+{
+    return alignment ? (value + alignment - 1) / alignment * alignment : value;
+}
+static char UpperAscii(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
+
+/* A run of characters inside the recipe text (not NUL-terminated). */
+typedef struct _EXA_TOKEN {
+    const char *text;
+    EXA_UINT32  length;
+} EXA_TOKEN;
+
+static int TokenEquals(EXA_TOKEN token, const char *literal)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < token.length; i++)
+        if (literal[i] == 0 || token.text[i] != literal[i]) return 0;
+    return literal[token.length] == 0;
+}
+static int TokenEqualsNoCase(EXA_TOKEN token, const char *literal)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < token.length; i++)
+        if (literal[i] == 0 || UpperAscii(token.text[i]) != UpperAscii(literal[i])) return 0;
+    return literal[token.length] == 0;
+}
+/* Decimal number; 0 on success. */
+static int TokenNumber(EXA_TOKEN token, EXA_UINT32 *value)
+{
+    EXA_UINT32 i, result = 0;
+    if (token.length == 0 || token.length > 9) return 1;
+    for (i = 0; i < token.length; i++) {
+        if (token.text[i] < '0' || token.text[i] > '9') return 1;
+        result = result * 10 + (EXA_UINT32)(token.text[i] - '0');
+    }
+    *value = result;
+    return 0;
+}
+/* Compare a token with a NUL-terminated name like strcmp (unsigned bytes). */
+static int CompareTokenWithName(EXA_TOKEN token, const char *name)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < token.length; i++) {
+        EXA_BYTE a = (EXA_BYTE)token.text[i], b = (EXA_BYTE)name[i];
+        if (b == 0 || a != b) return b == 0 ? 1 : (a < b ? -1 : 1);
+    }
+    return name[token.length] == 0 ? 0 : -1;
+}
+static int CompareNames(const char *first, const char *second)
+{
+    for (;; first++, second++) {
+        EXA_BYTE a = (EXA_BYTE)*first, b = (EXA_BYTE)*second;
+        if (a != b) return a < b ? -1 : 1;
+        if (a == 0) return 0;
+    }
+}
+
+/* Append a plain ASCII text to the report's message (once: the first problem). */
+static void ReportProblem(EXA_REPORT *report, const char *what, EXA_TOKEN detail)
+{
+    EXA_UINT32 at = 0, i;
+    if (report->message[0]) return;
+    for (i = 0; what[i] && at < sizeof(report->message) - 1; i++) report->message[at++] = what[i];
+    if (detail.length && at < sizeof(report->message) - 3) {
+        report->message[at++] = ':'; report->message[at++] = ' ';
+        for (i = 0; i < detail.length && at < sizeof(report->message) - 1; i++)
+            report->message[at++] = detail.text[i];
+    }
+    report->message[at] = 0;
+}
+
+/* The PE32 fields this module reads and writes. */
+typedef struct _EXA_PE {
+    const EXA_BYTE *image;
+    EXA_UINT32 size;
+    EXA_UINT32 fileHeader;        /* offset of IMAGE_FILE_HEADER              */
+    EXA_UINT32 optionalHeader;    /* offset of IMAGE_OPTIONAL_HEADER32        */
+    EXA_UINT32 sectionTable;      /* offset of the first section header       */
+    EXA_UINT32 sectionCount;
+    EXA_UINT32 sectionAlignment;
+    EXA_UINT32 fileAlignment;
+    EXA_UINT32 directoryCount;
+    EXA_UINT32 directories;       /* offset of DataDirectory[0]               */
+} EXA_PE;
+
+static int PeParse(EXA_PE *pe, const EXA_BYTE *image, EXA_UINT32 size)
+{
+    EXA_UINT32 peOffset, optionalSize;
+    pe->image = image; pe->size = size;
+    if (size < 0x40 || image[0] != 'M' || image[1] != 'Z') return 0;
+    peOffset = Read32(image + 0x3C);
+    if (peOffset > size - 24 || image[peOffset] != 'P' || image[peOffset + 1] != 'E' ||
+        image[peOffset + 2] != 0 || image[peOffset + 3] != 0)
+        return 0;
+    pe->fileHeader = peOffset + 4;
+    pe->sectionCount = Read16(image + pe->fileHeader + 2);
+    optionalSize = Read16(image + pe->fileHeader + 16);
+    pe->optionalHeader = pe->fileHeader + 20;
+    if (pe->optionalHeader + 96 > size || Read16(image + pe->optionalHeader) != 0x10B) return 0;
+    pe->sectionAlignment = Read32(image + pe->optionalHeader + 32);
+    pe->fileAlignment = Read32(image + pe->optionalHeader + 36);
+    pe->directoryCount = Read32(image + pe->optionalHeader + 92);
+    pe->directories = pe->optionalHeader + 96;
+    pe->sectionTable = pe->optionalHeader + optionalSize;
+    if (pe->directoryCount < 1 || pe->directoryCount > 16 ||
+        pe->directories + 8 * pe->directoryCount > size ||
+        pe->sectionTable + 40 * pe->sectionCount > size || pe->sectionCount == 0 ||
+        pe->fileAlignment == 0 || pe->sectionAlignment == 0)
+        return 0;
+    return 1;
+}
+
+static const EXA_BYTE *SectionHeader(const EXA_PE *pe, EXA_UINT32 index)
+{
+    return pe->image + pe->sectionTable + 40 * index;
+}
+
+/* File offset of an RVA inside a section's raw data; 0 when it is not there. */
+static int RvaToOffset(const EXA_PE *pe, EXA_UINT32 rva, EXA_UINT32 *offset)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < pe->sectionCount; i++) {
+        const EXA_BYTE *header = SectionHeader(pe, i);
+        EXA_UINT32 virtualSize = Read32(header + 8), virtualAddress = Read32(header + 12);
+        EXA_UINT32 rawSize = Read32(header + 16), rawPointer = Read32(header + 20);
+        EXA_UINT32 span = virtualSize > rawSize ? virtualSize : rawSize;
+        if (rva >= virtualAddress && rva - virtualAddress < span) {
+            if (rva - virtualAddress >= rawSize) return 0;          /* uninitialised data */
+            *offset = rawPointer + (rva - virtualAddress);
+            return *offset < pe->size;
+        }
+    }
+    return 0;
+}
+
+/* The NUL-terminated string at an RVA (checked to end inside the image). */
+static const char *StringAtRva(const EXA_PE *pe, EXA_UINT32 rva)
+{
+    EXA_UINT32 offset, end;
+    if (!RvaToOffset(pe, rva, &offset)) return 0;
+    for (end = offset; end < pe->size; end++)
+        if (pe->image[end] == 0) return (const char *)pe->image + offset;
+    return 0;
+}
+
+/*===========================================================================
+  Section 2 -- the recipe.
+  A block starts with "dll NAME [VERSION]" and ends with "end"; '#' starts a
+  comment line. Tokens are separated by spaces or tabs.
+===========================================================================*/
+typedef struct _EXA_LINE_READER {
+    const char *text;
+    EXA_UINT32  size;
+    EXA_UINT32  position;
+} EXA_LINE_READER;
+
+/* The next line split into up to 6 tokens; returns the token count, -1 at the
+   end of the text. Blank lines and comments give 0. */
+static int NextLine(EXA_LINE_READER *reader, EXA_TOKEN *tokens)
+{
+    int count = 0;
+    if (reader->position >= reader->size) return -1;
+    while (reader->position < reader->size && reader->text[reader->position] != '\n') {
+        char c = reader->text[reader->position];
+        if (c == ' ' || c == '\t' || c == '\r') { reader->position++; continue; }
+        if (c == '#' && count == 0) {                       /* comment: skip the line */
+            while (reader->position < reader->size && reader->text[reader->position] != '\n')
+                reader->position++;
+            break;
+        }
+        if (count < 6) { tokens[count].text = reader->text + reader->position; tokens[count].length = 0; }
+        while (reader->position < reader->size) {
+            c = reader->text[reader->position];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') break;
+            if (count < 6) tokens[count].length++;
+            reader->position++;
+        }
+        count++;
+    }
+    if (reader->position < reader->size) reader->position++;   /* the '\n' */
+    return count > 6 ? 6 : count;
+}
+
+/* Position the reader just after the "dll NAME" line of the wanted block. */
+static int FindBlock(EXA_LINE_READER *reader, const char *recipe, EXA_UINT32 recipeSize, const char *dllName)
+{
+    EXA_TOKEN tokens[6];
+    int count;
+    reader->text = recipe; reader->size = recipeSize; reader->position = 0;
+    while ((count = NextLine(reader, tokens)) >= 0)
+        if (count >= 2 && TokenEquals(tokens[0], "dll") && TokenEqualsNoCase(tokens[1], dllName))
+            return 1;
+    return 0;
+}
+
+/*===========================================================================
+  Section 3 -- the export model.
+===========================================================================*/
+enum { SLOT_EMPTY = 0, SLOT_CODE = 1, SLOT_FORWARDER = 2 };
+
+/* Export address table: per slot, what it holds -- a code RVA, or the pool
+   offset of a forwarder string. */
+static EXA_BYTE   g_slotKind[EXA_MAX_EXPORTS];
+static EXA_UINT32 g_slotValue[EXA_MAX_EXPORTS];
+static EXA_BYTE   g_slotClaimed[EXA_MAX_EXPORTS];  /* taken by this recipe's pins */
+static EXA_UINT32 g_slotCount;                     /* slots in use (max index + 1) */
+static EXA_UINT32 g_originalSlotCount;
+
+/* Name table: the name (original: pointer into the image; new: into the
+   pool), its RVA source and the slot it names. */
+static const char *g_nameText[EXA_MAX_EXPORTS];
+static EXA_UINT32  g_nameIsNew[EXA_MAX_EXPORTS];   /* 0: original RVA in g_nameValue */
+static EXA_UINT32  g_nameValue[EXA_MAX_EXPORTS];   /* original RVA, or pool offset   */
+static EXA_UINT32  g_nameSlot[EXA_MAX_EXPORTS];
+static EXA_UINT32  g_nameCount;
+
+/* New strings (forwarder strings, new names), each NUL-terminated. */
+static char       g_pool[EXA_MAX_STRING_BYTES];
+static EXA_UINT32 g_poolUsed;
+
+static EXA_UINT32 g_ordinalBase;
+
+/* Copy a string into the pool; returns its offset, or ~0 when full. */
+static EXA_UINT32 PoolAdd(const char *text, EXA_UINT32 length)
+{
+    EXA_UINT32 offset = g_poolUsed, i;
+    if (length + 1 > EXA_MAX_STRING_BYTES - g_poolUsed) return 0xFFFFFFFFu;
+    for (i = 0; i < length; i++) g_pool[offset + i] = text[i];
+    g_pool[offset + length] = 0;
+    g_poolUsed += length + 1;
+    return offset;
+}
+static EXA_UINT32 CStringLength(const char *text)
+{
+    EXA_UINT32 n = 0;
+    while (text[n]) n++;
+    return n;
+}
+
+/* Index of the name entry equal to the token, or -1. */
+static int FindName(EXA_TOKEN name)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < g_nameCount; i++)
+        if (CompareTokenWithName(name, g_nameText[i]) == 0) return (int)i;
+    return -1;
+}
+static int SlotHasName(EXA_UINT32 slot)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < g_nameCount; i++)
+        if (g_nameSlot[i] == slot) return 1;
+    return 0;
+}
+
+/* Insert a new name (kept sorted, as the loader binary-searches the table). */
+static int AddName(EXA_TOKEN name, EXA_UINT32 slot)
+{
+    EXA_UINT32 offset, position, i;
+    if (g_nameCount >= EXA_MAX_EXPORTS) return 0;
+    offset = PoolAdd(name.text, name.length);
+    if (offset == 0xFFFFFFFFu) return 0;
+    for (position = 0; position < g_nameCount; position++)
+        if (CompareNames(g_pool + offset, g_nameText[position]) < 0) break;
+    for (i = g_nameCount; i > position; i--) {
+        g_nameText[i] = g_nameText[i - 1]; g_nameIsNew[i] = g_nameIsNew[i - 1];
+        g_nameValue[i] = g_nameValue[i - 1]; g_nameSlot[i] = g_nameSlot[i - 1];
+    }
+    g_nameText[position] = g_pool + offset;
+    g_nameIsNew[position] = 1;
+    g_nameValue[position] = offset;
+    g_nameSlot[position] = slot;
+    g_nameCount++;
+    return 1;
+}
+
+/* A slot is free when the DLL has no export there and no pin of this recipe
+   claimed it. */
+static int SlotFree(EXA_UINT32 slot)
+{
+    return slot < EXA_MAX_EXPORTS && (slot >= g_slotCount || g_slotKind[slot] == SLOT_EMPTY) &&
+           !g_slotClaimed[slot];
+}
+static void UseSlot(EXA_UINT32 slot, EXA_BYTE kind, EXA_UINT32 value)
+{
+    EXA_UINT32 i;
+    for (i = g_slotCount; i < slot; i++) { g_slotKind[i] = SLOT_EMPTY; g_slotValue[i] = 0; }
+    if (slot >= g_slotCount) g_slotCount = slot + 1;
+    g_slotKind[slot] = kind; g_slotValue[slot] = value;
+    g_slotClaimed[slot] = 1;
+}
+
+/* Read the DLL's export table into the model. */
+static EXA_STATUS LoadExports(const EXA_PE *pe, EXA_UINT32 *exportRva, EXA_UINT32 *exportSize,
+                              EXA_UINT32 *directoryOffset)
+{
+    EXA_UINT32 functions, names, functionTable, nameTable, ordinalTable, i, offset;
+    EXA_UINT32 functionOffset, nameOffset, ordinalOffset;
+    *exportRva = Read32(pe->image + pe->directories);
+    *exportSize = Read32(pe->image + pe->directories + 4);
+    if (*exportRva == 0 || !RvaToOffset(pe, *exportRva, &offset) || offset + 40 > pe->size)
+        return EXA_BAD_IMAGE;
+    *directoryOffset = offset;
+    g_ordinalBase = Read32(pe->image + offset + 16);
+    functions = Read32(pe->image + offset + 20);
+    names = Read32(pe->image + offset + 24);
+    functionTable = Read32(pe->image + offset + 28);
+    nameTable = Read32(pe->image + offset + 32);
+    ordinalTable = Read32(pe->image + offset + 36);
+    if (functions > EXA_MAX_EXPORTS || names > functions) return EXA_TOO_LARGE;
+    if (!RvaToOffset(pe, functionTable, &functionOffset) || functionOffset + 4 * functions > pe->size ||
+        (names && (!RvaToOffset(pe, nameTable, &nameOffset) || nameOffset + 4 * names > pe->size ||
+                   !RvaToOffset(pe, ordinalTable, &ordinalOffset) || ordinalOffset + 2 * names > pe->size)))
+        return EXA_BAD_IMAGE;
+    g_poolUsed = 0;
+    for (i = 0; i < EXA_MAX_EXPORTS; i++) g_slotClaimed[i] = 0;
+    for (i = 0; i < functions; i++) {
+        EXA_UINT32 rva = Read32(pe->image + functionOffset + 4 * i);
+        if (rva == 0) { g_slotKind[i] = SLOT_EMPTY; g_slotValue[i] = 0; continue; }
+        if (rva >= *exportRva && rva - *exportRva < *exportSize) {
+            /* An original forwarder: its string moves with the export table. */
+            const char *forwarder = StringAtRva(pe, rva);
+            EXA_UINT32 pooled;
+            if (!forwarder) return EXA_BAD_IMAGE;
+            pooled = PoolAdd(forwarder, CStringLength(forwarder));
+            if (pooled == 0xFFFFFFFFu) return EXA_TOO_LARGE;
+            g_slotKind[i] = SLOT_FORWARDER; g_slotValue[i] = pooled;
+        } else {
+            g_slotKind[i] = SLOT_CODE; g_slotValue[i] = rva;
+        }
+    }
+    g_slotCount = g_originalSlotCount = functions;
+    for (i = 0; i < names; i++) {
+        EXA_UINT32 nameRva = Read32(pe->image + nameOffset + 4 * i);
+        EXA_UINT32 slot = Read16(pe->image + ordinalOffset + 2 * i);
+        const char *text = StringAtRva(pe, nameRva);
+        if (!text || slot >= functions) return EXA_BAD_IMAGE;
+        g_nameText[i] = text; g_nameIsNew[i] = 0; g_nameValue[i] = nameRva; g_nameSlot[i] = slot;
+    }
+    g_nameCount = names;
+    return EXA_OK;
+}
+
+/* The original code RVA of an export named by "Name" or "#ordinal" (before
+   any redirect of this recipe); 0 when there is none. */
+static EXA_UINT32 OriginalCode(EXA_TOKEN which)
+{
+    EXA_UINT32 slot;
+    if (which.length > 1 && which.text[0] == '#') {
+        EXA_TOKEN number; EXA_UINT32 ordinal;
+        number.text = which.text + 1; number.length = which.length - 1;
+        if (TokenNumber(number, &ordinal) || ordinal < g_ordinalBase) return 0;
+        slot = ordinal - g_ordinalBase;
+    } else {
+        int index = FindName(which);
+        if (index < 0) return 0;
+        slot = g_nameSlot[index];
+    }
+    if (slot >= g_originalSlotCount || g_slotKind[slot] != SLOT_CODE) return 0;
+    return g_slotValue[slot];
+}
+
+/* Apply the block's edits, in the order the build applied them: names for
+   ordinal-only exports, aliases (capturing original code before any redirect),
+   pinned forwarders, the other forwarders, redirects. */
+static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
+{
+    EXA_TOKEN tokens[6];
+    int count, pass;
+    for (pass = 0; pass < 5; pass++) {
+        EXA_LINE_READER reader = blockStart;
+        while ((count = NextLine(&reader, tokens)) >= 0) {
+            EXA_UINT32 ordinal, slot, offset;
+            if (count == 0) continue;
+            if (TokenEquals(tokens[0], "end")) break;
+            if (TokenEquals(tokens[0], "name") && count == 3) {
+                if (pass != 0) continue;
+                if (TokenNumber(tokens[1], &ordinal)) { ReportProblem(report, "bad ordinal", tokens[1]); return EXA_BAD_RECIPE; }
+                if (FindName(tokens[2]) >= 0) { report->namesNative++; continue; }
+                slot = ordinal - g_ordinalBase;
+                if (ordinal < g_ordinalBase || slot >= g_originalSlotCount || g_slotKind[slot] == SLOT_EMPTY ||
+                    SlotHasName(slot))
+                    continue;                  /* this DLL has no ordinal-only export there */
+                if (!AddName(tokens[2], slot)) return EXA_TOO_LARGE;
+                report->namesAdded++;
+            } else if (TokenEquals(tokens[0], "alias") && count == 3) {
+                EXA_UINT32 code;
+                if (pass != 1) continue;
+                if (TokenNumber(tokens[1], &ordinal) || ordinal < g_ordinalBase) {
+                    ReportProblem(report, "bad ordinal", tokens[1]); return EXA_BAD_RECIPE;
+                }
+                code = OriginalCode(tokens[2]);
+                if (code == 0) { ReportProblem(report, "no original code for alias", tokens[2]); return EXA_CONFLICT; }
+                slot = ordinal - g_ordinalBase;
+                if (!SlotFree(slot)) { ReportProblem(report, "alias ordinal already used", tokens[1]); return EXA_CONFLICT; }
+                UseSlot(slot, SLOT_CODE, code);
+                report->aliases++;
+            } else if (TokenEquals(tokens[0], "forward") && count == 5) {
+                int pinned = TokenEquals(tokens[2], "pin"), named = !TokenEquals(tokens[3], "-");
+                if (!pinned && !TokenEquals(tokens[2], "any")) { ReportProblem(report, "bad forward mode", tokens[2]); return EXA_BAD_RECIPE; }
+                if (pass != (pinned ? 2 : 3)) continue;
+                if (TokenNumber(tokens[1], &ordinal) || ordinal < g_ordinalBase) {
+                    ReportProblem(report, "bad ordinal", tokens[1]); return EXA_BAD_RECIPE;
+                }
+                if (named && FindName(tokens[3]) >= 0) { report->forwardersNative++; continue; }
+                slot = ordinal - g_ordinalBase;
+                if (!SlotFree(slot)) {
+                    if (pinned) { ReportProblem(report, "pinned ordinal already used", tokens[1]); return EXA_CONFLICT; }
+                    slot = g_originalSlotCount;            /* first free slot after the DLL's own */
+                    while (slot < EXA_MAX_EXPORTS && !SlotFree(slot)) slot++;
+                    if (slot >= EXA_MAX_EXPORTS) return EXA_TOO_LARGE;
+                    report->forwardersMoved++;
+                }
+                offset = PoolAdd(tokens[4].text, tokens[4].length);
+                if (offset == 0xFFFFFFFFu) return EXA_TOO_LARGE;
+                UseSlot(slot, SLOT_FORWARDER, offset);
+                if (named && !AddName(tokens[3], slot)) return EXA_TOO_LARGE;
+                report->forwardersAdded++;
+            } else if (TokenEquals(tokens[0], "redirect") && count == 3) {
+                int index;
+                if (pass != 4) continue;
+                index = FindName(tokens[1]);
+                if (index < 0 || g_nameIsNew[index]) { ReportProblem(report, "redirected export missing", tokens[1]); return EXA_CONFLICT; }
+                offset = PoolAdd(tokens[2].text, tokens[2].length);
+                if (offset == 0xFFFFFFFFu) return EXA_TOO_LARGE;
+                g_slotKind[g_nameSlot[index]] = SLOT_FORWARDER;
+                g_slotValue[g_nameSlot[index]] = offset;
+                report->redirects++;
+            } else {
+                ReportProblem(report, "unknown recipe line", tokens[0]);
+                return EXA_BAD_RECIPE;
+            }
+        }
+    }
+    return EXA_OK;
+}
+
+/*===========================================================================
+  Section 4 -- writing the augmented image.
+===========================================================================*/
+/* The standard PE image checksum (CheckSumMappedFile): 16-bit one's-complement
+   style sum with the CheckSum field taken as zero, plus the file length. */
+static EXA_UINT32 ImageChecksum(const EXA_BYTE *image, EXA_UINT32 size, EXA_UINT32 checksumOffset)
+{
+    EXA_UINT32 total = 0, i;
+    for (i = 0; i + 1 < size; i += 2) {
+        EXA_UINT32 word = (i == checksumOffset || i == checksumOffset + 2) ? 0 : Read16(image + i);
+        total += word;
+        total = (total & 0xFFFF) + (total >> 16);
+    }
+    if (size & 1) {
+        total += image[size - 1];
+        total = (total & 0xFFFF) + (total >> 16);
+    }
+    total = (total & 0xFFFF) + (total >> 16);
+    total = (total + (total >> 16)) & 0xFFFF;
+    return total + size;
+}
+
+static EXA_STATUS WriteImage(const EXA_PE *pe, EXA_UINT32 directoryOffset, EXA_BYTE *output,
+                             EXA_UINT32 outputCapacity, EXA_UINT32 *outputSize, EXA_REPORT *report)
+{
+    EXA_UINT32 i, sectionEnd = 0, rawEnd = 0, firstRaw = 0xFFFFFFFFu;
+    EXA_UINT32 newVirtualAddress, newRaw, tablesSize, blobSize, blobRaw, totalSize;
+    EXA_UINT32 functionTable, nameTable, ordinalTable, stringsRva, newHeader, timeStamp;
+    EXA_BYTE *blob;
+    EXA_TOKEN none = { 0, 0 };
+
+    for (i = 0; i < pe->sectionCount; i++) {
+        const EXA_BYTE *header = SectionHeader(pe, i);
+        EXA_UINT32 virtualSize = Read32(header + 8), virtualAddress = Read32(header + 12);
+        EXA_UINT32 rawSize = Read32(header + 16), rawPointer = Read32(header + 20);
+        EXA_UINT32 span = virtualSize ? virtualSize : rawSize;
+        if (virtualAddress + span > sectionEnd) sectionEnd = virtualAddress + span;
+        if (rawPointer + rawSize > rawEnd) rawEnd = rawPointer + rawSize;
+        if (rawSize && rawPointer < firstRaw) firstRaw = rawPointer;
+    }
+    newVirtualAddress = AlignUp(sectionEnd, pe->sectionAlignment);
+    /* After ALL file content: some DLLs keep a debug record past the last
+       section that the Debug directory addresses by file offset. */
+    newRaw = AlignUp(rawEnd > pe->size ? rawEnd : pe->size, pe->fileAlignment);
+
+    tablesSize = 40 + 4 * g_slotCount + 4 * g_nameCount + 2 * g_nameCount;
+    blobSize = tablesSize + g_poolUsed;
+    blobRaw = AlignUp(blobSize, pe->fileAlignment);
+    totalSize = newRaw + blobRaw;
+    *outputSize = totalSize;
+    if (totalSize > outputCapacity) return EXA_OUTPUT_TOO_SMALL;
+
+    /* The new section header goes right after the section table, inside the
+       header slack before the first section's raw data. */
+    newHeader = pe->sectionTable + 40 * pe->sectionCount;
+    if (newHeader + 40 > firstRaw) { ReportProblem(report, "no header room for another section", none); return EXA_CONFLICT; }
+
+    CopyBytes(output, pe->image, pe->size);
+    ZeroBytes(output + pe->size, totalSize - pe->size);
+
+    /* A data directory in the bytes the new header takes: the bound-import
+       table may live there (dropped: the loader then snaps imports normally);
+       anything else would be corrupted, so the DLL is left alone. */
+    for (i = 0; i < pe->directoryCount; i++) {
+        EXA_UINT32 rva = Read32(output + pe->directories + 8 * i), size = Read32(output + pe->directories + 8 * i + 4);
+        if (size && rva < newHeader + 40 && newHeader < rva + size) {
+            if (i == 11) { Write32(output + pe->directories + 8 * 11, 0); Write32(output + pe->directories + 8 * 11 + 4, 0); }
+            else { ReportProblem(report, "a data directory lies in the header slack", none); return EXA_CONFLICT; }
+        }
+    }
+
+    /* The blob: [directory][address table][name pointers][ordinals][strings]. */
+    blob = output + newRaw;
+    functionTable = newVirtualAddress + 40;
+    nameTable = functionTable + 4 * g_slotCount;
+    ordinalTable = nameTable + 4 * g_nameCount;
+    stringsRva = newVirtualAddress + tablesSize;
+    CopyBytes(blob, pe->image + directoryOffset, 16);            /* flags, stamp, version, DLL name */
+    Write32(blob + 16, g_ordinalBase);
+    Write32(blob + 20, g_slotCount);
+    Write32(blob + 24, g_nameCount);
+    Write32(blob + 28, functionTable);
+    Write32(blob + 32, nameTable);
+    Write32(blob + 36, ordinalTable);
+    for (i = 0; i < g_slotCount; i++) {
+        EXA_UINT32 value = g_slotKind[i] == SLOT_FORWARDER ? stringsRva + g_slotValue[i]
+                         : g_slotKind[i] == SLOT_CODE ? g_slotValue[i] : 0;
+        Write32(blob + 40 + 4 * i, value);
+    }
+    for (i = 0; i < g_nameCount; i++) {
+        Write32(blob + 40 + 4 * g_slotCount + 4 * i, g_nameIsNew[i] ? stringsRva + g_nameValue[i] : g_nameValue[i]);
+        Write16(blob + 40 + 4 * g_slotCount + 4 * g_nameCount + 2 * i, g_nameSlot[i]);
+    }
+    CopyBytes(blob + tablesSize, (const EXA_BYTE *)g_pool, g_poolUsed);
+
+    /* Section header ".exfwd": initialised, readable data. */
+    ZeroBytes(output + newHeader, 40);
+    CopyBytes(output + newHeader, (const EXA_BYTE *)".exfwd", 6);
+    Write32(output + newHeader + 8, blobSize);
+    Write32(output + newHeader + 12, newVirtualAddress);
+    Write32(output + newHeader + 16, blobRaw);
+    Write32(output + newHeader + 20, newRaw);
+    Write32(output + newHeader + 36, 0x40000040u);
+    Write16(output + pe->fileHeader + 2, pe->sectionCount + 1);
+    Write32(output + pe->optionalHeader + 56, AlignUp(newVirtualAddress + blobSize, pe->sectionAlignment));
+    Write32(output + pe->directories, newVirtualAddress);           /* [Export] */
+    Write32(output + pe->directories + 4, blobSize);
+
+    /* Invalidate bindings to the original (see the header) and checksum. */
+    timeStamp = Read32(output + pe->fileHeader + 4);
+    Write32(output + pe->fileHeader + 4, timeStamp + 1);
+    Write32(output + pe->optionalHeader + 64, 0);
+    Write32(output + pe->optionalHeader + 64, ImageChecksum(output, totalSize, pe->optionalHeader + 64));
+    return EXA_OK;
+}
+
+/*===========================================================================
+  Section 5 -- entry points.
+===========================================================================*/
+EXA_STATUS ExAugmentApply(const EXA_BYTE *image, EXA_UINT32 imageSize,
+                          const char *recipe, EXA_UINT32 recipeSize,
+                          const char *dllName,
+                          EXA_BYTE *output, EXA_UINT32 outputCapacity,
+                          EXA_UINT32 *outputSize, EXA_REPORT *report)
+{
+    EXA_PE pe;
+    EXA_LINE_READER block;
+    EXA_UINT32 exportRva, exportSize, directoryOffset;
+    EXA_STATUS status;
+
+    ZeroBytes((EXA_BYTE *)report, sizeof(*report));
+    *outputSize = 0;
+    if (!FindBlock(&block, recipe, recipeSize, dllName)) return EXA_NOT_IN_RECIPE;
+    if (!PeParse(&pe, image, imageSize)) return EXA_BAD_IMAGE;
+    status = LoadExports(&pe, &exportRva, &exportSize, &directoryOffset);
+    if (status != EXA_OK) return status;
+    status = ApplyEdits(block, report);
+    if (status != EXA_OK) return status;
+    return WriteImage(&pe, directoryOffset, output, outputCapacity, outputSize, report);
+}
+
+int ExAugmentRecipeDll(const char *recipe, EXA_UINT32 recipeSize, EXA_UINT32 index,
+                       char *name, EXA_UINT32 capacity)
+{
+    EXA_LINE_READER reader;
+    EXA_TOKEN tokens[6];
+    EXA_UINT32 seen = 0, i;
+    int count;
+    reader.text = recipe; reader.size = recipeSize; reader.position = 0;
+    while ((count = NextLine(&reader, tokens)) >= 0) {
+        if (count < 2 || !TokenEquals(tokens[0], "dll")) continue;
+        if (seen++ != index) continue;
+        if (tokens[1].length + 1 > capacity) return 0;
+        for (i = 0; i < tokens[1].length; i++) name[i] = tokens[1].text[i];
+        name[tokens[1].length] = 0;
+        return 1;
+    }
+    return 0;
+}

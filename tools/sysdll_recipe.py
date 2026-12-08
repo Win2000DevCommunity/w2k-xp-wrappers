@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""
+sysdll_recipe.py -- describe, as a RECIPE of export-table edits, how each
+augmented system DLL differs from the Windows 2000 file it was built from.
+
+Why: every change ExWrapper makes to a Windows 2000 system DLL (kernel32,
+user32, shell32, ...) is an edit of its export table -- the code, data and
+resources stay byte-for-byte the original's (tools/extend_pe_exports.py
+appends one section holding the rebuilt export directory). A recipe of those
+edits can therefore be applied to ANY copy of the same DLL -- the one on the
+user's machine, in the user's language and at the user's update level --
+instead of shipping the build machine's own file (one language, one update
+level). This tool derives the recipe by comparing each augmented DLL with its
+pristine original, so it captures every augmentation the build pipeline made,
+whichever script made it.
+
+The recipe is plain text, one DLL block per file, one edit per line:
+
+    dll KERNEL32.DLL 5.0.2195.7006
+    forward 830 any GetModuleHandleExW ExKernel.GetModuleHandleExW
+    forward 1131 pin CryptBinaryToStringA ExCrypt.CryptBinaryToStringA
+    forward 264 pin - ExMsi.MsiSourceListEnumSourcesW        (ordinal-only)
+    redirect CopyFileExW ExKernel.CopyFileExW
+    alias 1100 CopyFileExW            (ordinal-only export of the original code)
+    alias 1101 #45                    (the original is named by ordinal)
+    name 410 SetWindowSubclass        (a name for an existing ordinal-only export)
+    end
+
+  forward   a new export that forwards to an ExWrapper module; "pin" when the
+            ordinal itself matters (Windows XP's ordinal, imported by number),
+            "any" when it is only where the build appended it.
+  redirect  an existing export (by name) repointed at an ExWrapper module.
+  alias     the ORIGINAL code of an existing export, kept reachable at a fixed
+            ordinal-only export (the ExWrapper module behind a redirect calls the
+            genuine routine through it); always pinned.
+  name      Windows XP's name for a function Windows 2000 exports by ordinal only.
+
+Usage:
+    sysdll_recipe.py PRISTINE_DIR AUGMENTED_DIR [OUTPUT]
+        writes the recipe for every *.DLL present in both folders (OUTPUT, or
+        stdout), after checking that the augmented DLL's original sections are
+        byte-identical to the pristine file's (anything else cannot be a recipe).
+"""
+import os
+import sys
+
+import pefile
+
+
+class RecipeError(Exception):
+    pass
+
+
+def file_version(pe):
+    if not hasattr(pe, "VS_FIXEDFILEINFO"):
+        return "0.0.0.0"
+    info = pe.VS_FIXEDFILEINFO[0]
+    return "%d.%d.%d.%d" % (info.FileVersionMS >> 16, info.FileVersionMS & 0xFFFF,
+                            info.FileVersionLS >> 16, info.FileVersionLS & 0xFFFF)
+
+
+def export_map(pe):
+    """{ordinal: (name or None, rva, forwarder string or None)}"""
+    exports = {}
+    for symbol in pe.DIRECTORY_ENTRY_EXPORT.symbols:
+        exports[symbol.ordinal] = (symbol.name.decode("latin1") if symbol.name else None,
+                                   symbol.address,
+                                   symbol.forwarder.decode("latin1") if symbol.forwarder else None)
+    return exports
+
+
+def check_sections(pristine, augmented, dll):
+    """The augmented image must hold the pristine sections unchanged."""
+    pristine_sections = {section.Name: section for section in pristine.sections}
+    for section in augmented.sections:
+        original = pristine_sections.get(section.Name)
+        if original is None:
+            if not section.Name.startswith(b".exfwd"):
+                raise RecipeError("%s: unexpected new section %r" % (dll, section.Name))
+            continue
+        if original.get_data() != section.get_data():
+            raise RecipeError("%s: section %r differs from the pristine file -- "
+                              "not an export-table edit" % (dll, section.Name))
+
+
+def recipe_for(pristine_path, augmented_path, dll):
+    pristine = pefile.PE(pristine_path)
+    augmented = pefile.PE(augmented_path)
+    check_sections(pristine, augmented, dll)
+    before, after = export_map(pristine), export_map(augmented)
+    base = pristine.DIRECTORY_ENTRY_EXPORT.struct.Base
+    original_count = pristine.DIRECTORY_ENTRY_EXPORT.struct.NumberOfFunctions
+    code_rva_owner = {}                       # original code RVA -> how to name its export
+    for ordinal, (name, rva, forwarder) in sorted(before.items()):
+        if forwarder is None and rva not in code_rva_owner:
+            code_rva_owner[rva] = name if name else "#%d" % ordinal
+
+    # The build appends its new exports right after the original table, one run
+    # after another; an addition outside that contiguous run was placed at a
+    # chosen ordinal (Windows XP's, imported by number) and is pinned.
+    added = sorted(ordinal for ordinal in after if ordinal not in before)
+    appended = set()
+    next_free = base + original_count
+    for ordinal in added:
+        if ordinal == next_free:
+            appended.add(ordinal)
+            next_free += 1
+
+    lines = ["dll %s %s" % (dll, file_version(pristine))]
+    for ordinal in added:
+        name, rva, forwarder = after[ordinal]
+        if forwarder is not None:
+            lines.append("forward %d %s %s %s" % (ordinal, "any" if ordinal in appended else "pin",
+                                                 name or "-", forwarder))
+        else:
+            owner = code_rva_owner.get(rva)
+            if owner is None or name:
+                raise RecipeError("%s: export %d (%s) is new code, not an alias" % (dll, ordinal, name))
+            lines.append("alias %d %s" % (ordinal, owner))
+    for ordinal in sorted(before):
+        old_name, old_rva, old_forwarder = before[ordinal]
+        new_name, new_rva, new_forwarder = after[ordinal]
+        if old_name != new_name:
+            if old_name is None:
+                lines.append("name %d %s" % (ordinal, new_name))
+            else:
+                raise RecipeError("%s: export %d renamed %s -> %s" % (dll, ordinal, old_name, new_name))
+        if old_forwarder != new_forwarder:
+            if old_forwarder is not None:
+                raise RecipeError("%s: forwarder %d changed %s -> %s" % (dll, ordinal, old_forwarder,
+                                                                         new_forwarder))
+            if not new_name:
+                raise RecipeError("%s: ordinal-only export %d redirected" % (dll, ordinal))
+            lines.append("redirect %s %s" % (new_name, new_forwarder))
+        elif old_forwarder is None and old_rva != new_rva:
+            raise RecipeError("%s: export %d moved to new code" % (dll, ordinal))
+    lines.append("end")
+    return lines
+
+
+def main(arguments):
+    if len(arguments) not in (2, 3) or arguments[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 2
+    pristine_dir, augmented_dir = arguments[0], arguments[1]
+    output = []
+    for entry in sorted(os.listdir(augmented_dir)):
+        if not entry.upper().endswith(".DLL"):
+            continue
+        pristine_path = os.path.join(pristine_dir, entry)
+        if not os.path.exists(pristine_path):
+            print("error: no pristine %s in %s" % (entry, pristine_dir), file=sys.stderr)
+            return 1
+        try:
+            output.extend(recipe_for(pristine_path, os.path.join(augmented_dir, entry), entry.upper()))
+        except RecipeError as error:
+            print("error: %s" % error, file=sys.stderr)
+            return 1
+    text = "# ExWrapper system DLL recipe (tools/sysdll_recipe.py)\n" + "\n".join(output) + "\n"
+    if len(arguments) == 3:
+        with open(arguments[2], "w") as handle:
+            handle.write(text)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

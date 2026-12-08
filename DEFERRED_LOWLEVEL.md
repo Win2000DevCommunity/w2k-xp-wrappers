@@ -3199,6 +3199,72 @@ fine and isolated the fault to the self-signed-signer cert shape.
 dependency-free FAT32 reader/writer (LFN-aware) used to drop updated binaries into the FAT payload
 image offline.
 
+## OPEN (design): the shipped system DLLs carry one language and one update level (2026-12-08)
+
+**Finding.** The 18 augmented system DLLs in the package (`build/sysrepl_rollup1/` ->
+`sysrepl\`) are built from ONE Windows 2000 installation's files -- the build machine's
+(the test lab's: US English, SP4 + Rollup 1). Their resources are that installation's:
+every one of them carries language 0x409 only -- shell32 (106 dialogs, 56 menus, 134 string
+tables: Explorer's whole interface), user32 (the system menu, MessageBox's buttons, 7 menus),
+kernel32 and ntdll (the system message tables behind FormatMessage), ole32, shlwapi, crypt32
+(OID names), advapi32, iphlpapi. And the installer replaces the machine's files with them
+unconditionally (`ReplaceSystemDll`: back up, then swap; no version or language check).
+Consequences on a machine that is not the build machine's twin:
+  * a **localized Windows 2000** (German, French, Japanese, ...) gets English system
+    resources -- Explorer's menus and dialogs, the system menu, message-box buttons and
+    system error texts turn English: contrary to the rule that ExWrapper supports every
+    Windows 2000 language;
+  * a machine with **updates after Rollup 1** (Windows Update ran until July 2010; Internet
+    Explorer 6 SP1 brings shlwapi 6.0) gets its newer files replaced by the Rollup 1 builds --
+    their fixes are lost, and components built against the newer DLL (IE 6's browseui /
+    shdocvw against shlwapi 6.0) may no longer load.
+
+**What ExWrapper should do instead (the design to implement): augment the machine's own
+files at install time.** Every change the build makes is a deterministic edit of the export
+table (forwarders by name, forwarders pinned at XP's ordinals, redirects that keep the
+genuine routine at an ordinal-only alias, names for ordinal-only functions) plus the loader
+fix-ups (`tools/extend_pe_exports.py`): the installer can make the same edits to the DLL it
+finds -- whatever its language and update level -- from a recipe the package carries, so the
+result keeps the machine's own code and resources. What that needs:
+  1. the recipe: generated at build time from the build's augmented DLLs against their
+     pristine originals (every added name / ordinal / forwarder / alias), shipped in the package;
+  2. the export-table editor in the installer (C, no CRT -- the port of extend_pe_exports.py),
+     with the checks a different base requires: a name the machine's DLL already exports
+     natively keeps its native code (unless it is a redirect), a pinned ordinal already
+     taken falls back to an unpinned one, a redirect's original must exist;
+  3. Windows File Protection trust for files whose hashes are only known on the machine: a
+     catalog built and signed at install time with a key made for that one installation
+     (the certificate goes into the machine's root store, the private key is never stored).
+Until then, the package is correct only for the language and update level it was built
+from; building it from the machine's own files (as `build/sysrepl_rollup1/PLACEHOLDER.txt`
+describes) is the way to use it on another language edition.
+
+**Progress (2026-12-08).** Steps 1 and 2 exist, held to the build by a host test:
+  * `tools/sysdll_recipe.py PRISTINE_DIR AUGMENTED_DIR [OUT]` derives the recipe by comparing
+    each augmented DLL with its pristine original. On the current set it first proves that the
+    build's changes ARE only export-table edits -- all 18 DLLs keep every original section
+    byte-for-byte -- and describes them in 358 lines: 199 forwarders (pinned where the
+    ordinal matters, e.g. crypt32 1131/1132/1218/1219, the Cred* family at advapi32
+    1002-1018), 61 redirects and the 61 aliases that keep their originals reachable.
+  * `modules/exsetupgui/exaugment.c` (+ `.h`) applies a recipe to a DLL image: portable C
+    without a C runtime or allocations (static tables), the same edit as
+    `tools/extend_pe_exports.py` (one appended `.exfwd` section, sorted name table, original
+    forwarder strings carried along, a bound-import table in the header slack dropped, time
+    stamp +1, checksum), with the install-time rules above (a name the DLL already exports
+    keeps its native code; a taken ordinal moves an "any" forwarder and fails a pin or an
+    alias, which leaves that DLL unaugmented).
+  * `test/host/exaugment_hosttest.py` (ASan + UBSan, 32-bit): applied to the 18 pristine
+    Rollup 1 DLLs, the result exports exactly what the build's augmented DLL exports --
+    every name, ordinal, forwarder string and code address -- with every original section
+    byte-identical, the checksum Microsoft's tools compute (pefile's `generate_checksum`
+    disagrees with Microsoft's own stored values for six of the originals; the test's
+    reference reproduces all of them) and the time stamp bumped; the install-time rules on
+    edited recipes; 300 truncated or damaged images without a crash or a sanitizer finding.
+    160 checks, 0 failures.
+Next: the per-installation catalog (step 3; `build/make_catalog.py` is the reference to
+port), then the installer step that augments the machine's own originals (the backed-up
+ones on an upgrade) and swaps them in as today.
+
 ## Rollup 1 rebase — the augmented system DLLs are built on Update Rollup 1 (KB891861)
 
 **Decision (permanent).** ExWrapper targets **Windows 2000 SP4 + Update Rollup 1 (KB891861)**,

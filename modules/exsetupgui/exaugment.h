@@ -1,0 +1,89 @@
+/*===========================================================================
+  exaugment.h -- augment a Windows 2000 system DLL from a RECIPE of
+                 export-table edits (ExWrapperSetup, install time).
+
+  Every change ExWrapper makes to a system DLL (kernel32, user32, shell32, ...)
+  is an edit of its export table: forwarders to the ExWrapper modules, a few
+  existing exports redirected to them (each original kept at an ordinal-only
+  alias), names Windows XP gave functions Windows 2000 exports by ordinal only.
+  The code, data and resources of the DLL stay byte-for-byte its own. So the
+  installer applies those edits to the DLL it finds ON THE MACHINE -- in the
+  machine's language, at the machine's update level -- instead of shipping the
+  build machine's copy. tools/sysdll_recipe.py writes the recipe (see its
+  header for the format); this module applies it, exactly as
+  tools/extend_pe_exports.py does at build time:
+
+    * the export directory is rebuilt in one appended section (".exfwd"):
+      the export address table (original entries, original forwarder strings
+      copied along, the additions), the name table re-sorted (the loader
+      binary-searches it), the parallel ordinal table, the new strings;
+    * the image's own sections are not touched;
+    * a bound-import table in the header slack the new section header needs is
+      dropped (it is an optimisation only; the loader then snaps normally);
+    * the file header's time stamp is bumped, so programs bound to the
+      original re-snap their imports by name and reach the forwarders;
+    * the image checksum is recomputed.
+
+  Applied to a DLL that is not the exact build the recipe was made from, an
+  edit is checked first: a forwarder whose name the DLL already exports
+  natively is left out (the native function wins); a forwarder whose recorded
+  ordinal is taken goes to a free one, unless the ordinal itself matters
+  ("pin", or an alias), which makes the whole DLL fail. A failed DLL is not
+  augmented at all -- the machine keeps its own file.
+
+  Portable C without a C runtime: no allocation (the working tables are static,
+  sized below), no library calls, so the installer and the host test
+  (test/host/exaugment_hosttest.py) build the same code.
+===========================================================================*/
+#ifndef EXAUGMENT_H
+#define EXAUGMENT_H
+
+typedef unsigned char  EXA_BYTE;
+typedef unsigned short EXA_UINT16;
+typedef unsigned int   EXA_UINT32;
+
+/* Results of ExAugmentApply. */
+typedef enum _EXA_STATUS {
+    EXA_OK = 0,
+    EXA_NOT_IN_RECIPE,        /* the recipe has no block for this DLL            */
+    EXA_BAD_IMAGE,            /* not a PE32 image with an export directory      */
+    EXA_BAD_RECIPE,           /* a line of the DLL's block cannot be parsed      */
+    EXA_CONFLICT,             /* an edit does not fit this DLL (see the message) */
+    EXA_TOO_LARGE,            /* exceeds the working tables (EXA_MAX_*)          */
+    EXA_OUTPUT_TOO_SMALL      /* *outputSize holds the size needed               */
+} EXA_STATUS;
+
+/* What the edits did, for the installer's log. */
+typedef struct _EXA_REPORT {
+    EXA_UINT32 forwardersAdded;      /* new forwarder exports                    */
+    EXA_UINT32 forwardersNative;     /* left out: the DLL exports the name itself */
+    EXA_UINT32 forwardersMoved;      /* "any" forwarders placed at another ordinal */
+    EXA_UINT32 redirects;            /* existing exports repointed               */
+    EXA_UINT32 aliases;              /* originals kept at ordinal-only aliases    */
+    EXA_UINT32 namesAdded;           /* names given to ordinal-only exports       */
+    EXA_UINT32 namesNative;          /* left out: the name is exported already    */
+    char       message[160];         /* the first problem, in plain ASCII         */
+} EXA_REPORT;
+
+/* Working limits (static tables): enough for every Windows 2000 system DLL
+   (ntdll has about 1200 exports) with room for every addition. */
+#define EXA_MAX_EXPORTS      8192u    /* export address table entries           */
+#define EXA_MAX_STRING_BYTES 262144u  /* new forwarder strings and names        */
+
+/* Apply the recipe block for dllName (case-insensitive, e.g. "KERNEL32.DLL")
+   to image[0..imageSize). On EXA_OK the augmented image is in
+   output[0..*outputSize). recipe is the whole recipe text (not necessarily
+   NUL-terminated). The output must not overlap the image. */
+EXA_STATUS ExAugmentApply(const EXA_BYTE *image, EXA_UINT32 imageSize,
+                          const char *recipe, EXA_UINT32 recipeSize,
+                          const char *dllName,
+                          EXA_BYTE *output, EXA_UINT32 outputCapacity,
+                          EXA_UINT32 *outputSize, EXA_REPORT *report);
+
+/* The recipe's block names, one call per index (0, 1, ...): copies the DLL
+   name of block `index` into name[0..capacity) and returns 1, or returns 0
+   past the last block. Lets the installer walk the DLLs the recipe covers. */
+int ExAugmentRecipeDll(const char *recipe, EXA_UINT32 recipeSize, EXA_UINT32 index,
+                       char *name, EXA_UINT32 capacity);
+
+#endif /* EXAUGMENT_H */
