@@ -117,8 +117,8 @@ python3 "$TOOLS/extend_pe_exports.py" "$IN_DNS" "$OUT_DNS" \
 echo "== augmenting msv1_0 =="
 python3 "$TOOLS/augment_msv1_0.py" "$IN_MSV" "$OUT_MSV"
 
-# Note: oleaut32 is also a KnownDLL that gains an additive forwarder, but for the
-# Mypal 78 browser rather than Office (oleaut32 ordinal 327 == VarDateFromUdateEx,
-# forwarded to ExOleaut). It is produced by the companion build/augment_oleaut32.sh
-# and deployed into system32 the same way; see "Running Mypal 78" in README.md.
+# Note: oleaut32 is also a KnownDLL that gains forwarders and redirects (Windows
+# XP's VT_I8/VT_UI8 support and SetOaNoCache, ordinal 327, implemented in
+# ExOleaut). They are added by tools/augment_sysrepl_office.py with the rest of
+# the Office set; build/augment_oleaut32.sh produces the same file on its own.
 echo "== done: $OUT_K32 $OUT_U32 $OUT_ADV $OUT_MSVCRT $OUT_RPC $OUT_DNS $OUT_MSV =="

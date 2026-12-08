@@ -133,6 +133,10 @@ fi
 if wait_for_serial 'GAES3-FILECOPY-RC' 300; then
     log "CopyFileEx (Windows XP flags) test:"; grep -a 'FILECOPY:\|GAES3-FILECOPY' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-OLEI8-RC' 900; then
+    log "64-bit integer OLE Automation comparison (report: data disk \\LOGS\\OLEI8RPT.TXT):"
+    grep -a 'OLEAUTI8:\|GAES3-OLEI8' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if [ -z "$PHASE_B_MODE" ]; then
     wait_for_serial 'GAES3-LAUNCH-SETUP' 600 && log "Office setup launched through ExSpoof (+$(elapsed_minutes) min)"
     log "waiting for Office setup to return"

@@ -173,3 +173,6 @@ SetThreadLocale@4
 DisableThreadLibraryCalls@4
 GetTempPathA@8
 DeleteFileA@4
+GetLocaleInfoA@16
+GetUserDefaultLCID@0
+GetNumberFormatW@24

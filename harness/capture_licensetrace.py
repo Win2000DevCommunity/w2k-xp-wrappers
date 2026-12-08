@@ -18,7 +18,13 @@
 #        * kernel32!LoadLibraryExW (LoadLibraryW/A end there) -- log name and result;
 #        * kernel32!RaiseException -- log the code; decode delay-load failures
 #          (0xC06D007E module not found / 0xC06D007F procedure not found);
-#        * wintrust!WinVerifyTrust -- log the file and the result.
+#        * wintrust!WinVerifyTrust -- log the file and the result;
+#        * ntdll!KiUserExceptionDispatcher -- every other exception (access
+#          violations and the like): code, address and the call chain at the fault;
+#        * kernel32!UnhandledExceptionFilter -- the exception nothing handled (the
+#          one behind an application's "has encountered a problem and needs to
+#          close" report): code, address, C++ type, and the call chain at the
+#          fault, read from the CONTEXT the system passes.
 #   3. Returns are caught with one temporary breakpoint per pending call, keyed by
 #      (thread, return address), so concurrent threads do not hide each other.
 #
@@ -37,6 +43,12 @@ KERNEL32_GETPROCADDRESS = 0x7c590cab   # kernel32 (augmented, base 0x7c570000)
 KERNEL32_LOADLIBRARYEXW = 0x7c590549
 KERNEL32_RAISEEXCEPTION = 0x7c59bbe9
 KERNEL32_EXITPROCESS = 0x7c5969be
+KERNEL32_UNHANDLEDEXCEPTIONFILTER = 0x7c59bd28   # called for an exception no handler took
+NTDLL_KIUSEREXCEPTIONDISPATCHER = 0x77f91bb8     # every exception, hardware or software, as
+                                                 # the kernel hands it to user mode
+# Exceptions that are notifications, not errors: OutputDebugString's, Visual C++'s
+# thread naming. C++ throws are logged at RaiseException with their throw site.
+NOTIFICATION_EXCEPTIONS = (0x40010006, 0x406D1388, CXX_EXCEPTION_CODE)
 KERNEL32_OUTPUTDEBUGSTRINGA = 0x7c57f79d   # OutputDebugStringW converts and calls it
 NTDLL_NTTERMINATEPROCESS = 0x77f88e6c
 MSO_LOW, MSO_HIGH = 0x39000000, 0x3a1de000  # MSO.DLL image (ImageBase + SizeOfImage)
@@ -290,6 +302,8 @@ if TRACE_LOADER:
     arm(KERNEL32_GETPROCADDRESS, "GetProcAddress")
     arm(KERNEL32_LOADLIBRARYEXW, "LoadLibraryExW")
 arm(KERNEL32_RAISEEXCEPTION, "RaiseException")
+arm(KERNEL32_UNHANDLEDEXCEPTIONFILTER, "UnhandledExceptionFilter")
+arm(NTDLL_KIUSEREXCEPTIONDISPATCHER, "KiUserExceptionDispatcher")
 arm(KERNEL32_EXITPROCESS, "ExitProcess")
 arm(KERNEL32_OUTPUTDEBUGSTRINGA, "OutputDebugStringA")
 arm(NTDLL_NTTERMINATEPROCESS, "NtTerminateProcess")
@@ -382,13 +396,47 @@ for item in os.environ.get("TRACE_PROBES", "").split(","):
 for address, name in EXTRA_PROBES.items():
     arm(address, "probe:" + name, hardware=True)
 
+def printable_wide_text(address, limit=60):
+    """The UTF-16 text at address when it looks like text (two or more
+    printable characters), else ""."""
+    if address < 0x10000:
+        return ""
+    text = wide_text(address, limit)
+    if text and text != "?" and len(text) >= 2 and all(32 <= ord(c) < 0xfffe for c in text):
+        return text
+    return ""
+
+def describe_pointer(value):
+    """A pointer argument: the text it points at, or its first four dwords
+    (each followed by the text IT points at, when it does) -- enough to read
+    a string object or an error object without knowing its layout."""
+    text = printable_wide_text(value)
+    if text:
+        return " %r" % text
+    if value < 0x10000:
+        return ""
+    raw = read_bytes(value, 16)
+    if not raw or len(raw) != 16:
+        return ""
+    words = struct.unpack("<4I", raw)
+    shown = []
+    for word in words:
+        inner = printable_wide_text(word)
+        shown.append("%08x%s" % (word, (" %r" % inner) if inner else ""))
+    return " [" + " ".join(shown) + "]"
+
 def describe_probe_arguments(sp):
-    parts = ["ecx=0x%x" % register("ecx")]
+    """ecx, the first four stack arguments as seen at a function's entry, and
+    -- for a probe inside a function with an EBP frame -- that function's own
+    first two arguments, [ebp+8] and [ebp+0xc]."""
+    parts = ["ecx=0x%x%s" % (register("ecx"), describe_pointer(register("ecx")))]
     for index in range(1, 5):
         value = arg(sp, index)
-        text = wide_text(value, 60) if value >= 0x10000 else ""
-        printable = text and text != "?" and all(32 <= ord(c) < 0xfffe for c in text) and len(text) >= 2
-        parts.append("a%d=0x%x%s" % (index, value, (" %r" % text) if printable else ""))
+        parts.append("a%d=0x%x%s" % (index, value, describe_pointer(value)))
+    frame = register("ebp")
+    for offset in (8, 0xc):
+        value = read_u32(frame + offset)
+        parts.append("[ebp+%d]=0x%x%s" % (offset, value, describe_pointer(value)))
     return " ".join(parts)
 emit("%s armed %d entry breakpoints in the target\n" % (stamp(), len(entry_points)))
 
@@ -525,6 +573,36 @@ for _ in range(400000):
         emit("%s RaiseException code=0x%08x caller=0x%08x%s\n" % (stamp(), code, read_u32(sp), text))
         emit("      thrown from: %s\n" % " ".join(
             call_return_addresses(sp, loaded_modules(), skip_names=("KERNEL32.DLL", "NTDLL.DLL"))))
+    elif label == "KiUserExceptionDispatcher":
+        # [esp] -> EXCEPTION_RECORD, [esp+4] -> CONTEXT (x86)
+        record, context = read_u32(sp), read_u32(sp + 4)
+        code = read_u32(record)
+        if code not in NOTIFICATION_EXCEPTIONS:
+            address = read_u32(record + 0x0C)
+            count = min(read_u32(record + 0x10), 15)
+            parameters = [read_u32(record + 0x14 + 4 * index) for index in range(count)]
+            modules = loaded_modules()
+            emit("%s EXCEPTION code=0x%08x at %s parameters=%s\n" % (
+                stamp(), code, module_offset_text(address, modules), " ".join("%08x" % p for p in parameters)))
+            fault_esp = read_u32(context + CONTEXT_ESP) if context else 0
+            if fault_esp:
+                emit("      at the fault: %s\n" % " ".join(call_return_addresses(fault_esp, modules, limit=24)))
+    elif label == "UnhandledExceptionFilter":
+        # UnhandledExceptionFilter(EXCEPTION_POINTERS *) -> {EXCEPTION_RECORD *, CONTEXT *}
+        pointers = arg(sp, 1)
+        record, context = read_u32(pointers), read_u32(pointers + 4)
+        code, address = read_u32(record), read_u32(record + 0x0C)
+        count = min(read_u32(record + 0x10), 15)
+        parameters = [read_u32(record + 0x14 + 4 * index) for index in range(count)]
+        modules = loaded_modules()
+        text = ""
+        if code == CXX_EXCEPTION_CODE and count >= 3:
+            text = " C++ %s" % "/".join(cxx_exception_type_names(parameters[2]))
+        emit("%s UNHANDLED exception code=0x%08x at %s parameters=%s%s\n" % (
+            stamp(), code, module_offset_text(address, modules), " ".join("%08x" % p for p in parameters), text))
+        fault_esp = read_u32(context + CONTEXT_ESP) if context else 0
+        if fault_esp:
+            emit("      at the fault: %s\n" % " ".join(call_return_addresses(fault_esp, modules, limit=24)))
     elif label.startswith("probe:"):
         emit("%s PROBE %s %s lastErr=%d\n" % (stamp(), label[len("probe:"):], describe_probe_arguments(sp),
                                                current_last_error()))

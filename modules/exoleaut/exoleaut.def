@@ -1,11 +1,104 @@
 ;============================================================================
 ; exoleaut.def -- export table for ExOleaut.dll (oleaut32.dll additions).
 ;
-; The published name is what the augmented oleaut32's ordinal-327 forwarder
-; points at (oleaut32 #327 -> ExOleaut.VarDateFromUdateEx). The right-hand side
-; is the module-internal implementation symbol.
+; The augmented oleaut32 (tools/augment_sysrepl_office.py, OLEAUT32_*) points
+; at these names:
+;   * forwarders for the entry points Windows XP added, by name AND at XP's own
+;     ordinals (327, 329, 333-349, 360-379, 425-441), since programs import
+;     oleaut32 by ordinal as often as by name;
+;   * redirects of existing entry points (VariantClear, ..., SysFreeString),
+;     whose genuine Windows 2000 routines stay reachable at ordinal-only
+;     aliases (see exoleaut_native.c).
+; The right-hand side is the module-internal implementation symbol. Where XP
+; exports one routine under two names (VarBoolFromI8/UI8, VarUI1FromI8/UI8,
+; VarUI2FromI8/UI8), both names lead to the one implementation here too.
 ;============================================================================
 LIBRARY ExOleaut.dll
 EXPORTS
-    ; --- XP-era OLE Automation date conversion (exoleaut.c) ---
-    VarDateFromUdateEx=ExOleautVarDateFromUdateEx
+    ; --- SetOaNoCache (exoleaut.c): oleaut32 ordinal 327 ---
+    SetOaNoCache=ExOleautSetOaNoCache
+
+    ; --- 64-bit integer conversions (exoleaut_int64.c) ---
+    VarCyMulI8=ExOleautVarCyMulI8
+    VarI8FromUI1=ExOleautVarI8FromUI1
+    VarI8FromI2=ExOleautVarI8FromI2
+    VarI8FromR4=ExOleautVarI8FromR4
+    VarI8FromR8=ExOleautVarI8FromR8
+    VarI8FromCy=ExOleautVarI8FromCy
+    VarI8FromDate=ExOleautVarI8FromDate
+    VarI8FromStr=ExOleautVarI8FromStr
+    VarI8FromDisp=ExOleautVarI8FromDisp
+    VarI8FromBool=ExOleautVarI8FromBool
+    VarI8FromI1=ExOleautVarI8FromI1
+    VarI8FromUI2=ExOleautVarI8FromUI2
+    VarI8FromUI4=ExOleautVarI8FromUI4
+    VarI8FromDec=ExOleautVarI8FromDec
+    VarI8FromUI8=ExOleautVarI8FromUI8
+    VarI2FromI8=ExOleautVarI2FromI8
+    VarI2FromUI8=ExOleautVarI2FromUI8
+    VarI4FromI8=ExOleautVarI4FromI8
+    VarI4FromUI8=ExOleautVarI4FromUI8
+    VarR4FromI8=ExOleautVarR4FromI8
+    VarR4FromUI8=ExOleautVarR4FromUI8
+    VarR8FromI8=ExOleautVarR8FromI8
+    VarR8FromUI8=ExOleautVarR8FromUI8
+    VarDateFromI8=ExOleautVarDateFromI8
+    VarDateFromUI8=ExOleautVarDateFromUI8
+    VarCyFromI8=ExOleautVarCyFromI8
+    VarCyFromUI8=ExOleautVarCyFromUI8
+    VarBstrFromI8=ExOleautVarBstrFromI8
+    VarBstrFromUI8=ExOleautVarBstrFromUI8
+    VarBoolFromI8=ExOleautVarBoolFromI8
+    VarBoolFromUI8=ExOleautVarBoolFromI8
+    VarUI1FromI8=ExOleautVarUI1FromI8
+    VarUI1FromUI8=ExOleautVarUI1FromI8
+    VarDecFromI8=ExOleautVarDecFromI8
+    VarDecFromUI8=ExOleautVarDecFromUI8
+    VarI1FromI8=ExOleautVarI1FromI8
+    VarI1FromUI8=ExOleautVarI1FromUI8
+    VarUI2FromI8=ExOleautVarUI2FromI8
+    VarUI2FromUI8=ExOleautVarUI2FromI8
+    VarUI4FromI8=ExOleautVarUI4FromI8
+    VarUI4FromUI8=ExOleautVarUI4FromUI8
+    VarUI8FromI8=ExOleautVarUI8FromI8
+    VarUI8FromUI1=ExOleautVarUI8FromUI1
+    VarUI8FromI2=ExOleautVarUI8FromI2
+    VarUI8FromR4=ExOleautVarUI8FromR4
+    VarUI8FromR8=ExOleautVarUI8FromR8
+    VarUI8FromCy=ExOleautVarUI8FromCy
+    VarUI8FromDate=ExOleautVarUI8FromDate
+    VarUI8FromStr=ExOleautVarUI8FromStr
+    VarUI8FromDisp=ExOleautVarUI8FromDisp
+    VarUI8FromBool=ExOleautVarUI8FromBool
+    VarUI8FromI1=ExOleautVarUI8FromI1
+    VarUI8FromUI2=ExOleautVarUI8FromUI2
+    VarUI8FromUI4=ExOleautVarUI8FromUI4
+    VarUI8FromDec=ExOleautVarUI8FromDec
+
+    ; --- redirected Variant functions (exoleaut_variant.c) ---
+    VariantClear=ExOleautVariantClear
+    VariantCopy=ExOleautVariantCopy
+    VariantCopyInd=ExOleautVariantCopyInd
+    VariantChangeType=ExOleautVariantChangeType
+    VariantChangeTypeEx=ExOleautVariantChangeTypeEx
+
+    ; --- redirected SafeArray functions (exoleaut_safearray.c) ---
+    SafeArrayCreate=ExOleautSafeArrayCreate
+    SafeArrayCreateEx=ExOleautSafeArrayCreateEx
+    SafeArrayCreateVector=ExOleautSafeArrayCreateVector
+    SafeArrayCreateVectorEx=ExOleautSafeArrayCreateVectorEx
+    SafeArrayDestroy=ExOleautSafeArrayDestroy
+    SafeArrayDestroyData=ExOleautSafeArrayDestroyData
+    SafeArrayCopy=ExOleautSafeArrayCopy
+    SafeArrayCopyData=ExOleautSafeArrayCopyData
+    SafeArrayPutElement=ExOleautSafeArrayPutElement
+    SafeArrayGetElement=ExOleautSafeArrayGetElement
+    SafeArrayRedim=ExOleautSafeArrayRedim
+
+    ; --- redirected BSTR allocation (exoleaut.c; SetOaNoCache) ---
+    SysAllocString=ExOleautSysAllocString
+    SysAllocStringLen=ExOleautSysAllocStringLen
+    SysAllocStringByteLen=ExOleautSysAllocStringByteLen
+    SysReAllocString=ExOleautSysReAllocString
+    SysReAllocStringLen=ExOleautSysReAllocStringLen
+    SysFreeString=ExOleautSysFreeString

@@ -148,6 +148,10 @@ def call_return_addresses(stack_pointer, modules, depth=0x2000, limit=16, skip_n
             break
     return found
 
+# ---- x86 CONTEXT ---------------------------------------------------------------------------
+CONTEXT_EIP = 0xb8
+CONTEXT_ESP = 0xc4
+
 # ---- Microsoft C++ exceptions (code 0xE06D7363) -------------------------------------------
 CXX_EXCEPTION_CODE = 0xE06D7363
 THROWINFO_CATCHABLE_TYPES = 0x0c   # _ThrowInfo.pCatchableTypeArray

@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **542 functions** across **19 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **619 functions** across **19 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -641,9 +641,95 @@ DNS resolver additions
 
 - ✓ `DnsFree`
 
-## `exoleaut` — OLEAUT32.DLL  (1 exports)
+## `exoleaut` — OLEAUT32.DLL  (78 exports)
 
-OLE automation additions
+OLE Automation additions of Windows XP: the 64-bit integer VARIANT types VT_I8 / VT_UI8
+and SetOaNoCache. The augmented oleaut32 forwards the XP-only entry points here by name
+and at XP's own ordinals; the redirected ones are existing oleaut32 exports that lead
+here and hand every request without a 64-bit integer to the genuine Windows 2000 routine
+(SafeArrayCreateVector then records the vector's element type, as XP's does for every
+vector).
 
-- ✓ `VarDateFromUdateEx`
+- ✓ `SetOaNoCache` (ordinal 327)
+- ✓ `VarCyMulI8`
+- ✓ `VarI8FromUI1`
+- ✓ `VarI8FromI2`
+- ✓ `VarI8FromR4`
+- ✓ `VarI8FromR8`
+- ✓ `VarI8FromCy`
+- ✓ `VarI8FromDate`
+- ✓ `VarI8FromStr`
+- ✓ `VarI8FromDisp`
+- ✓ `VarI8FromBool`
+- ✓ `VarI8FromI1`
+- ✓ `VarI8FromUI2`
+- ✓ `VarI8FromUI4`
+- ✓ `VarI8FromDec`
+- ✓ `VarI8FromUI8`
+- ✓ `VarI2FromI8`
+- ✓ `VarI2FromUI8`
+- ✓ `VarI4FromI8`
+- ✓ `VarI4FromUI8`
+- ✓ `VarR4FromI8`
+- ✓ `VarR4FromUI8`
+- ✓ `VarR8FromI8`
+- ✓ `VarR8FromUI8`
+- ✓ `VarDateFromI8`
+- ✓ `VarDateFromUI8`
+- ✓ `VarCyFromI8`
+- ✓ `VarCyFromUI8`
+- ✓ `VarBstrFromI8`
+- ✓ `VarBstrFromUI8`
+- ✓ `VarBoolFromI8`
+- ✓ `VarBoolFromUI8`
+- ✓ `VarUI1FromI8`
+- ✓ `VarUI1FromUI8`
+- ✓ `VarDecFromI8`
+- ✓ `VarDecFromUI8`
+- ✓ `VarI1FromI8`
+- ✓ `VarI1FromUI8`
+- ✓ `VarUI2FromI8`
+- ✓ `VarUI2FromUI8`
+- ✓ `VarUI4FromI8`
+- ✓ `VarUI4FromUI8`
+- ✓ `VarUI8FromI8`
+- ✓ `VarUI8FromUI1`
+- ✓ `VarUI8FromI2`
+- ✓ `VarUI8FromR4`
+- ✓ `VarUI8FromR8`
+- ✓ `VarUI8FromCy`
+- ✓ `VarUI8FromDate`
+- ✓ `VarUI8FromStr`
+- ✓ `VarUI8FromDisp`
+- ✓ `VarUI8FromBool`
+- ✓ `VarUI8FromI1`
+- ✓ `VarUI8FromUI2`
+- ✓ `VarUI8FromUI4`
+- ✓ `VarUI8FromDec`
+
+Redirected (Windows XP's handling of VT_I8 / VT_UI8; the genuine routines at the
+ordinal-only aliases 1100..1121):
+
+- ✓ `VariantClear`
+- ✓ `VariantCopy`
+- ✓ `VariantCopyInd`
+- ✓ `VariantChangeType`
+- ✓ `VariantChangeTypeEx`
+- ✓ `SafeArrayCreate`
+- ✓ `SafeArrayCreateEx`
+- ✓ `SafeArrayCreateVector` (every vector records its element type, as on XP)
+- ✓ `SafeArrayCreateVectorEx`
+- ✓ `SafeArrayDestroy`
+- ✓ `SafeArrayDestroyData`
+- ✓ `SafeArrayCopy`
+- ✓ `SafeArrayCopyData`
+- ✓ `SafeArrayPutElement`
+- ✓ `SafeArrayGetElement`
+- ✓ `SafeArrayRedim`
+- ✓ `SysAllocString`
+- ✓ `SysAllocStringLen`
+- ✓ `SysAllocStringByteLen`
+- ✓ `SysReAllocString`
+- ✓ `SysReAllocStringLen`
+- ✓ `SysFreeString`
 

@@ -1,160 +1,231 @@
 /*===========================================================================
-  exoleaut.c -- ExOleaut.dll, the oleaut32.dll extension module of ExWrapper.
+  exoleaut.c -- ExOleaut.dll, the oleaut32.dll extension module of
+                ExWrapper: module entry, SetOaNoCache and the BSTR
+                allocation routines it governs.
 
-  Windows 2000 ships oleaut32.dll, but a handful of OLE Automation entry points
-  were only added in Windows XP / Server 2003. Mypal 78 (and other XP-era Gecko
-  builds) import one of them from xul.dll *by ordinal*:
+  WHAT EXOLEAUT ADDS TO WINDOWS 2000'S OLE AUTOMATION
+  ---------------------------------------------------
+    * The 64-bit integer VARIANT types VT_I8 / VT_UI8 of Windows XP: the 55
+      conversion entry points (exoleaut_int64.c) and their handling in the
+      Variant and SafeArray functions (exoleaut_variant.c,
+      exoleaut_safearray.c). See exoleaut_private.h for how programs reach
+      them through the augmented oleaut32.
+    * SetOaNoCache (oleaut32 ordinal 327), below.
 
-      oleaut32 ordinal 327  ==  VarDateFromUdateEx
+  SETOANOCACHE AND ORDINAL 327
+  ----------------------------
+  oleaut32 keeps the blocks of freed BSTRs in a per-thread cache and hands
+  them out again. Windows XP added SetOaNoCache(), which switches that cache
+  off for the process: from then on SysFreeString gives the memory straight
+  back to the COM task allocator and SysAllocString* take it straight from
+  there. Programs call it to keep freed strings from piling up (Firefox and
+  its descendants such as Mypal do so at start-up: ipc/mscom's process
+  runtime calls ::SetOaNoCache()), and import it BY ORDINAL: 327, which is
+  an empty slot in Windows 2000's oleaut32, so the Windows 2000 loader
+  refuses to start such a program ("The ordinal 327 could not be located").
 
-  On Windows 2000 ordinal 327 is an empty slot in oleaut32's export address
-  table (the exports jump straight from GetVarConversionLocaleSetting at 326 to
-  VarDateFromUdate at 330), so the Windows 2000 loader fails to bind xul.dll and
-  the process dies at start-up with
+  Earlier ExWrapper releases filled ordinal 327 with VarDateFromUdateEx. That
+  was a mistake: VarDateFromUdateEx is ordinal 319 on Windows 2000 and XP
+  alike (Windows 2000 exports it already), and ordinal 327 is SetOaNoCache
+  on Windows XP SP3 (oleaut32 5.1.2600.5512, 0x7718e742). Binding a
+  parameterless call to a routine that takes four parameters and pops
+  sixteen bytes on return corrupts the caller's stack. Ordinal 327 now
+  leads to SetOaNoCache, with Windows XP's meaning.
 
-      "The ordinal 327 could not be located in the dynamic link library
-       OLEAUT32.dll".
-
-  This module implements VarDateFromUdateEx genuinely. The augmented oleaut32
-  carries an ordinal-only forwarder export at 327 -> ExOleaut.VarDateFromUdateEx
-  (added by build/augment_oleaut32.sh via tools/extend_pe_exports.py), so the
-  loader follows it here and binds our implementation. oleaut32's own code and
-  every original export are left byte-for-byte intact.
-
-  WHY DELEGATION TO THE NATIVE PRIMITIVE IS THE FAITHFUL IMPLEMENTATION
-  ---------------------------------------------------------------------
-  VarDateFromUdateEx is simply the locale-parameterized spelling of the
-  VarDateFromUdate that Windows 2000 already exports (ordinal 330):
-
-      HRESULT VarDateFromUdate  (UDATE *pudateIn,            ULONG dwFlags, DATE *pdateOut);
-      HRESULT VarDateFromUdateEx(UDATE *pudateIn, LCID lcid, ULONG dwFlags, DATE *pdateOut);
-
-  The conversion an unpacked date (UDATE: a broken-down SYSTEMTIME plus the
-  day-of-year) into an OLE Automation DATE is fixed-epoch Gregorian arithmetic:
-  the DATE is the number of days since 1899-12-30, which does not depend on any
-  locale. The lcid argument does not change that number; calendar selection is
-  driven entirely by the VAR_CALENDAR_* bits in dwFlags, which Windows 2000's
-  VarDateFromUdate already understands (VAR_CALENDAR_HIJRI, the time/date-only
-  masks, VAR_VALIDDATE, ...). We therefore forward the flags unchanged and let
-  the battle-tested system primitive do the arithmetic -- which is both more
-  correct than any hand reimplementation (it handles every leap-year and
-  negative-DATE edge case) and automatically right on every localized Windows
-  2000, because VarDateFromUdate reads the machine's own locale from the OS.
-
-  This is the same delegation pattern the rest of the suite uses (e.g.
-  GetAdaptersAddresses over GetAdaptersInfo): a real conversion performed by a
-  genuine routine, never a stub or a faked success value.
+  How the switch works here, as on XP: SetOaNoCache sets a process-wide flag
+  (XP 0x771a1014). The augmented oleaut32 sends SysAllocString,
+  SysAllocStringLen, SysAllocStringByteLen, SysReAllocString,
+  SysReAllocStringLen and SysFreeString here; while the flag is clear they
+  go to the genuine Windows 2000 routines untouched, and once it is set they
+  allocate from and free to the COM task allocator directly, sized and laid
+  out exactly as XP lays out a BSTR (a 32-bit byte count, the characters, a
+  terminating NUL, the block rounded to 16 bytes). Windows 2000's cache
+  takes its blocks from the same task allocator, so a string allocated on
+  either side may be freed on the other. Strings oleaut32 allocates for
+  itself (inside its conversion routines, for instance) still pass through
+  its cache, which Windows 2000 cannot switch off; that only changes when
+  memory is returned, never what a program sees.
 ===========================================================================*/
-#include "excore.h"
+#include "exoleaut_private.h"
 
-/*---------------------------------------------------------------------------
-  OLE Automation types, declared here because the freestanding cross-build has
-  no Windows SDK. Sizes and field order mirror the public SDK exactly.
----------------------------------------------------------------------------*/
-typedef LONG   HRESULT;          /* 32-bit COM status code                   */
-typedef double DATE;             /* OLE Automation date: days since 1899-12-30 */
-typedef DWORD  LCID;             /* locale identifier                        */
+/* The compiler references _fltused from any module that handles floating
+   point (the 64-bit integer conversions to and from float, double, DATE and
+   CY); this DLL has no C run-time to provide it, so the marker is defined
+   here. Only its existence matters. */
+int _fltused = 0x9875;
 
-/* UDATE -- an "unpacked" date: a fully broken-down time plus the 1-based day
-   of the year. This is exactly oleaut32's UDATE structure. */
-typedef struct {
-    SYSTEMTIME st;               /* year/month/day/hour/minute/second/ms      */
-    USHORT     wDayOfYear;       /* 1..366, or 0 if the caller leaves it unset */
-} UDATE;
+__declspec(dllimport) LONG WINAPI InterlockedExchange(LONG volatile *target, LONG value);
 
-/* COM status codes we return. */
-#define EX_S_OK          ((HRESULT)0x00000000L)
-#define EX_E_INVALIDARG  ((HRESULT)0x80070057L)   /* a required pointer was NULL */
-#define EX_E_FAIL        ((HRESULT)0x80004005L)   /* system primitive unavailable */
+/* The COM task allocator (IMalloc), through the slots this file calls. */
+typedef struct _EX_MALLOC EX_MALLOC;
+typedef struct _EX_MALLOC_VTBL {
+    HRESULT (WINAPI *QueryInterface)(EX_MALLOC *self, const EX_GUID *iid, void **object);
+    ULONG   (WINAPI *AddRef)(EX_MALLOC *self);
+    ULONG   (WINAPI *Release)(EX_MALLOC *self);
+    void   *(WINAPI *Alloc)(EX_MALLOC *self, SIZE_T bytes);
+    void   *(WINAPI *Realloc)(EX_MALLOC *self, void *block, SIZE_T bytes);
+    void    (WINAPI *Free)(EX_MALLOC *self, void *block);
+    SIZE_T  (WINAPI *GetSize)(EX_MALLOC *self, void *block);
+    int     (WINAPI *DidAlloc)(EX_MALLOC *self, void *block);
+    void    (WINAPI *HeapMinimize)(EX_MALLOC *self);
+} EX_MALLOC_VTBL;
+struct _EX_MALLOC { const EX_MALLOC_VTBL *vtbl; };
 
-/* VAR_CALENDAR_GREGORIAN is an XP-era dwFlags bit meaning "interpret the date
-   in the Gregorian calendar" -- which is already the default when no calendar
-   bit is set. Windows 2000's VarDateFromUdate predates this flag and rejects
-   unknown flag bits with E_INVALIDARG, so we strip this single redundant bit
-   before delegating. Doing so is semantically identical (Gregorian is the
-   default) and keeps the common case from spuriously failing. Every other
-   flag -- including VAR_CALENDAR_HIJRI, which W2K does understand -- is
-   forwarded unchanged so the primitive honors it. */
-#define EX_VAR_CALENDAR_GREGORIAN  0x00000040UL
+#define MEMCTX_TASK 1
+__declspec(dllimport) HRESULT WINAPI CoGetMalloc(DWORD memoryContext, EX_MALLOC **allocator);
 
-/*---------------------------------------------------------------------------
-  kernel32 primitives used to resolve the native oleaut32 routine at run time.
-  Declared dllimport (resolved from the system kernel32 at link time).
----------------------------------------------------------------------------*/
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
-__declspec(dllimport) HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE file, DWORD flags);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE mod, LPCSTR name);
+/* Set by SetOaNoCache; never cleared (XP has no way to clear it either). */
+static LONG volatile g_bstrCacheDisabled;
 
-/* The native Windows 2000 conversion primitive we delegate to. */
-typedef HRESULT (WINAPI *PFN_VarDateFromUdate)(UDATE *pudateIn, ULONG dwFlags, DATE *pdateOut);
+/* The size of the block XP allocates for a BSTR of `bytes` bytes: the
+   32-bit length prefix, the bytes, a two-byte terminator, rounded up to a
+   multiple of 16 -- (bytes + 0x15) & ~0xF. */
+static SIZE_T BstrBlockSize(ULONG bytes) { return (SIZE_T)((bytes + 0x15) & ~0xFUL); }
 
-/* Cached resolution of oleaut32!VarDateFromUdate (NULL until first resolved). */
-static PFN_VarDateFromUdate g_pfnVarDateFromUdate;
-
-/*---------------------------------------------------------------------------
-  ExOleautResolveVarDateFromUdate
-    Resolve oleaut32!VarDateFromUdate once and cache it. We are reached only as
-    a forwarder target of oleaut32 itself, so oleaut32 is already mapped into
-    the process and GetModuleHandleW finds it without a load; the LoadLibraryExW
-    fallback is for the (unexpected) case of being called before oleaut32 maps.
-    We resolve by name, which is stable across every language and service pack.
-
-    The cache uses a benign double-checked read/write: concurrent callers all
-    resolve to the identical function address and store it idempotently, so the
-    worst a race can do is resolve twice -- no lock is required.
----------------------------------------------------------------------------*/
-static PFN_VarDateFromUdate ExOleautResolveVarDateFromUdate(void)
+static ULONG WideLength(const WCHAR *text)
 {
-    PFN_VarDateFromUdate cached = g_pfnVarDateFromUdate;
-    if (cached == NULL) {
-        static const WCHAR kOleaut32Dll[] =
-            { 'o','l','e','a','u','t','3','2','.','d','l','l', 0 };
-        HMODULE oleaut = GetModuleHandleW(kOleaut32Dll);
-        if (oleaut == NULL)
-            oleaut = LoadLibraryExW(kOleaut32Dll, NULL, 0);
-        cached = oleaut ? (PFN_VarDateFromUdate)GetProcAddress(oleaut, "VarDateFromUdate")
-                        : NULL;
-        g_pfnVarDateFromUdate = cached;
+    const WCHAR *end = text;
+    while (*end != 0) end++;
+    return (ULONG)(end - text);
+}
+
+/* A block from the task allocator, or NULL. */
+static void *AllocateFromTaskAllocator(SIZE_T bytes)
+{
+    EX_MALLOC *allocator;
+    void *block;
+    if (EX_FAILED(CoGetMalloc(MEMCTX_TASK, &allocator))) return NULL;
+    block = allocator->vtbl->Alloc(allocator, bytes);
+    allocator->vtbl->Release(allocator);
+    return block;
+}
+
+/*===========================================================================
+  SetOaNoCache (oleaut32 ordinal 327; XP 0x7718e742)
+===========================================================================*/
+void WINAPI ExOleautSetOaNoCache(void)
+{
+    InterlockedExchange(&g_bstrCacheDisabled, 1);
+}
+
+/*===========================================================================
+  The BSTR routines. While the cache is on: Windows 2000's own. Once
+  SetOaNoCache has been called: Windows XP's, with the cache bypassed.
+===========================================================================*/
+
+/* XP 0x77124b39 */
+BSTR WINAPI ExOleautSysAllocStringLen(LPCOLESTR text, UINT characters)
+{
+    ULONG *block;
+    ULONG bytes;
+    WCHAR *string;
+
+    if (!g_bstrCacheDisabled) return EX_CALL_NATIVE(SysAllocStringLen, (text, characters), NULL);
+    if (characters >= 0x80000000UL) return NULL;
+    bytes = characters * 2;
+    block = (ULONG *)AllocateFromTaskAllocator(BstrBlockSize(bytes));
+    if (block == NULL) return NULL;
+    block[0] = bytes;
+    string = (WCHAR *)(block + 1);
+    if (text != NULL) ExCopyBytes(string, text, bytes);
+    string[characters] = 0;
+    return string;
+}
+
+/* XP 0x77124ba2 */
+BSTR WINAPI ExOleautSysAllocString(LPCOLESTR text)
+{
+    if (!g_bstrCacheDisabled) return EX_CALL_NATIVE(SysAllocString, (text), NULL);
+    if (text == NULL) return NULL;
+    return ExOleautSysAllocStringLen(text, WideLength(text));
+}
+
+/* XP 0x77124c35: a byte string, with a NUL byte after it and a NUL
+   character at the next even offset. */
+BSTR WINAPI ExOleautSysAllocStringByteLen(LPCSTR bytes, UINT byteCount)
+{
+    ULONG *block;
+    BYTE *data;
+
+    if (!g_bstrCacheDisabled) return EX_CALL_NATIVE(SysAllocStringByteLen, (bytes, byteCount), NULL);
+    if (byteCount >= 0xFFFFFFFBUL) return NULL;
+    block = (ULONG *)AllocateFromTaskAllocator(BstrBlockSize(byteCount));
+    if (block == NULL) return NULL;
+    block[0] = byteCount;
+    data = (BYTE *)(block + 1);
+    if (bytes != NULL) ExCopyBytes(data, bytes, byteCount);
+    data[byteCount] = 0;
+    *(WCHAR *)(data + ((byteCount + 1) & ~1UL)) = 0;
+    return (BSTR)data;
+}
+
+/* XP 0x77124880 */
+void WINAPI ExOleautSysFreeString(BSTR string)
+{
+    EX_MALLOC *allocator;
+
+    if (!g_bstrCacheDisabled) {
+        PFN_SysFreeString native = EX_NATIVE_ROUTINE(SysFreeString);
+        if (native != NULL) native(string);
+        return;
     }
-    return cached;
+    if (string == NULL) return;
+    if (EX_FAILED(CoGetMalloc(MEMCTX_TASK, &allocator))) return;
+    allocator->vtbl->Free(allocator, (ULONG *)string - 1);
+    allocator->vtbl->Release(allocator);
 }
 
-/*===========================================================================
-  VarDateFromUdateEx  (oleaut32 ordinal 327)
-    Convert an unpacked date to an OLE Automation DATE, honoring the calendar
-    flags in dwFlags. See the file header for why the lcid argument does not
-    affect the resulting DATE and why delegating to Windows 2000's own
-    VarDateFromUdate is the faithful implementation.
-
-    Returns S_OK on success; E_INVALIDARG if a required pointer is NULL (or if
-    the primitive rejects the date/flags); E_FAIL only if the system primitive
-    cannot be resolved at all (never expected on a real Windows 2000).
-===========================================================================*/
-HRESULT WINAPI ExOleautVarDateFromUdateEx(UDATE *pudateIn, LCID lcid,
-                                          ULONG dwFlags, DATE *pdateOut)
+/* XP 0x7712a3ec: an existing string's block is resized in place by the
+   task allocator (keeping its contents when the new text IS the old
+   string); a missing one is allocated. */
+INT WINAPI ExOleautSysReAllocStringLen(BSTR *string, LPCOLESTR text, UINT characters)
 {
-    PFN_VarDateFromUdate convert;
+    EX_MALLOC *allocator;
+    ULONG *block;
+    ULONG bytes;
+    WCHAR *result;
 
-    (void)lcid;   /* accepted for signature compatibility; does not affect the
-                     numeric UDATE->DATE conversion (see the file header). */
+    if (!g_bstrCacheDisabled) return EX_CALL_NATIVE(SysReAllocStringLen, (string, text, characters), FALSE);
+    if (characters > 0x7FFFFFFFUL) return FALSE;
+    bytes = characters * 2;
+    if (EX_FAILED(CoGetMalloc(MEMCTX_TASK, &allocator))) return FALSE;
+    if (*string != NULL) {
+        if (text == *string) text = NULL;
+        block = (ULONG *)allocator->vtbl->Realloc(allocator, (ULONG *)*string - 1, BstrBlockSize(bytes));
+    } else {
+        block = (ULONG *)allocator->vtbl->Alloc(allocator, BstrBlockSize(bytes));
+    }
+    allocator->vtbl->Release(allocator);
+    if (block == NULL) return FALSE;
+    block[0] = bytes;
+    result = (WCHAR *)(block + 1);
+    if (text != NULL) ExCopyBytes(result, text, bytes);
+    result[characters] = 0;
+    *string = result;
+    return TRUE;
+}
 
-    if (pudateIn == NULL || pdateOut == NULL)
-        return EX_E_INVALIDARG;
-
-    convert = ExOleautResolveVarDateFromUdate();
-    if (convert == NULL)
-        return EX_E_FAIL;                 /* honest failure, never a faked date */
-
-    /* Drop only the redundant XP-era "explicitly Gregorian" bit (the default),
-       forwarding every other flag so the primitive applies it. */
-    return convert(pudateIn, dwFlags & ~EX_VAR_CALENDAR_GREGORIAN, pdateOut);
+/* XP 0x7713de4f: no new text frees the string. */
+INT WINAPI ExOleautSysReAllocString(BSTR *string, LPCOLESTR text)
+{
+    if (!g_bstrCacheDisabled) return EX_CALL_NATIVE(SysReAllocString, (string, text), FALSE);
+    if (text == NULL) {
+        ExOleautSysFreeString(*string);
+        *string = NULL;
+        return TRUE;
+    }
+    return ExOleautSysReAllocStringLen(string, text, WideLength(text));
 }
 
 /*===========================================================================
-  DllEntry -- no per-process state to set up; the resolver caches lazily.
+  DllEntry -- at process attach, resolve the genuine oleaut32 routines once
+  (exoleaut_native.c explains why then).
 ===========================================================================*/
+#define DLL_PROCESS_ATTACH 1
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) ExOleautNativeInitialize((HMODULE)instance);
     return TRUE;
 }

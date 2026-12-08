@@ -28,7 +28,9 @@ address as module+offset, the parameters (for an access violation: read/write
 and the address; for a failed delay load 0xC06D007E/0xC06D007F: the DLL and the
 function), and the stack at the fault, from the CONTEXT's registers. Visual
 C++ exceptions (0xE06D7363), which Office raises and catches routinely, are
-counted but not reported unless --all-exceptions is given. OutputDebugString
+counted but not reported unless --all-exceptions is given; Visual C++'s
+thread-naming notification (0x406D1388) is printed on one line with the name.
+OutputDebugString
 (0x40010006) is not an error either: its text is printed on one line, and it
 does not count as a hit.
 
@@ -107,6 +109,8 @@ STACK_BYTES = 0x2000          # how much stack report() lists (--stack-bytes)
 
 VISUAL_CPP_EXCEPTION = 0xE06D7363
 DEBUG_PRINT_EXCEPTION = 0x40010006               # OutputDebugStringA: [0] length, [1] text
+THREAD_NAMING_EXCEPTION = 0x406D1388             # Visual C++ SetThreadName: [0] 0x1000, [1] name,
+                                                 # [2] thread id (-1 = caller), [3] flags
 DELAY_LOAD_FAILURES = (0xC06D007E, 0xC06D007F)   # module not found / procedure not found
 
 
@@ -244,6 +248,12 @@ def main():
                         sys.stdout.flush()
                     elif code == VISUAL_CPP_EXCEPTION and not arguments.all_exceptions:
                         skipped_cpp += 1
+                    elif code == THREAD_NAMING_EXCEPTION and not arguments.all_exceptions:
+                        # a debugger notification that names a thread, not an error
+                        name_address = u32(d, record + 0x18)
+                        thread_name = d.cstr(name_address, 64).decode('latin1', 'replace') if name_address else ''
+                        print('-- thread named in %s: %r' % (image, thread_name.split('\x00', 1)[0]))
+                        sys.stdout.flush()
                     else:
                         hits += 1
                         print('== exception in %s' % image)

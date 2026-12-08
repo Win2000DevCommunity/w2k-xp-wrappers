@@ -92,7 +92,7 @@ and DLL-initialisation cost low.
 | ExWsock  | ws2_32   | 6  | getaddrinfo/GetAddrInfoW/getnameinfo family |
 | ExUser   | user32   | 4  | GetWindowRgnBox, DisableProcessWindowsGhosting, BroadcastSystemMessageExA/W |
 | ExOle    | ole32    | 2  | CoFreeUnusedLibrariesEx, **CoGetProcessIdentifier** (stable per-process GUID, minted once via CoCreateGuid and cached) |
-| ExOleaut | oleaut32 | 1  | **VarDateFromUdateEx** (oleaut32 ordinal 327 — the XP locale-parameterized form of W2K's own VarDateFromUdate; the UDATE→OLE-DATE conversion is fixed-epoch Gregorian arithmetic that does not depend on the lcid, so it delegates to the battle-tested W2K primitive and forwards the VAR_CALENDAR_* flags, dropping only the redundant XP "explicitly Gregorian" bit W2K would reject. This is the sole load-time gap that stops Mypal 78's xul.dll binding on W2K; see the Mypal section) |
+| ExOleaut | oleaut32 | 78 | **Windows XP's 64-bit integer OLE Automation (VT_I8 / VT_UI8)** — the 55 conversion entry points XP added (VarI8FromStr, VarUI8FromR8, VarBstrFromI8, VarCyMulI8, …; forwarded by name and at XP's own ordinals 329/333-349/360-379/425-441) and XP's handling of the two types in **VariantClear / VariantCopy / VariantCopyInd / VariantChangeType(Ex)** and the **SafeArray** routines (arrays of VT_I8/VT_UI8/VT_INT_PTR/VT_UINT_PTR; arrays of VARIANTs holding 64-bit values: destroy, copy, put/get element, redim), reverse-engineered from XP SP3's oleaut32 5.1.2600.5512 (its rounding, ranges and quirks kept; five XP defects that produce wrong numbers corrected and documented). The augmented oleaut32 redirects those Variant/SafeArray exports here, and a request with no 64-bit value goes to the genuine Windows 2000 routine (kept at ordinal-only aliases 1100..1121) unchanged — except that every vector from SafeArrayCreateVector records its element type, as XP's does (Windows 2000's recorded none, so SafeArrayGetVartype failed on them). SharePoint Workspace needs it: it clears a VT_UI8 VARIANT at start-up and ends itself when Windows 2000 refuses. Plus **SetOaNoCache** (ordinal 327 — XP's switch that turns the BSTR cache off; the redirected SysAllocString* / SysReAllocString* / SysFreeString then use the COM task allocator directly), which Firefox-family browsers such as Mypal 78 import by ordinal. Held to XP by `test/oleauti8test.c`, which runs every case through XP's own DLL and ours in one process on Windows 2000 |
 | ExW2kSvc | lsass (LSA auth package) | 7 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
 
 **~523 exported functions across 18 modules.** The original **442 Win32 additions
@@ -100,11 +100,12 @@ across 12 host-DLL shims** (kernel32, ntdll, comctl32, shell32, setupapi, shlwap
 msvcrt, advapi32, gdi32, ws2_32, user32, ole32) are each validated identically on
 W2K-shim and XP-native by the comparative harness. Added for the Office 2010 effort:
 the **9-export ExW2kSvc** LSA authentication package, and **six more host-DLL shims**
-— ExUxTheme (50), ExBcrypt (14), ExRpcrt4 (5), ExMsi (2), ExDnsapi (1), ExOleaut (1) —
+— ExUxTheme (50), ExBcrypt (14), ExRpcrt4 (5), ExMsi (2), ExDnsapi (1), ExOleaut (78) —
 validated by their XP-era target binaries loading and running on W2K (and, for ExBcrypt,
 against published crypto test vectors). ExOleaut (oleaut32 ordinal 327,
-VarDateFromUdateEx) is what lets the XP-era Mypal 78 browser's xul.dll bind on Windows
-2000 — see "Running Mypal 78" below. Alongside them are the standalone executables/residents
+SetOaNoCache) is what lets the XP-era Mypal 78 browser's xul.dll bind on Windows
+2000 — see "Running Mypal 78" below — and its VT_I8/VT_UI8 support (held to XP's own
+oleaut32 by a comparative test) is what SharePoint Workspace needs. Alongside them are the standalone executables/residents
 ExSvcHost.exe, ExSvcAcctd.exe, ExSpoof.exe and ExCompat.dll (see the SPP section above).
 
 Alongside the DLLs the build also produces **`ExSvcHost.exe`**, a small standalone LocalSystem bridge service: the W2K Service Control Manager starts it like any LocalSystem service (which it fully supports), and it launches the configured programs **under LocalService / NetworkService** through the ExW2kSvc package — the supported way to run work as those accounts without patching `services.exe` (which the W2K SCM cannot do itself; see DEFERRED_LOWLEVEL.md). `ExSvcHost.exe /install` registers it and the LSA package; `/uninstall` removes it. Its logic lives in ExAdvapi's service-account host functions (above) and is validated there; the EXE is the thin SCM shell.
@@ -380,7 +381,7 @@ one-function shim**.
    load and their `GetVersion*` checks pass. See the two-part spoof section above — the Mypal
    launch is the same path.
 
-2. **The one genuine API gap — oleaut32 ordinal 327 (`VarDateFromUdateEx`).** A complete
+2. **The one genuine API gap — oleaut32 ordinal 327 (`SetOaNoCache`).** A complete
    static import-closure sweep of the Mypal binary set (`tools`-side `sweep_imports.py`,
    resolving every static import of every shipped PE by **name and by ordinal** against the
    augmented system DLLs, the stock W2K DLLs, and Mypal's own bundled DLLs) shows that the
@@ -388,10 +389,14 @@ one-function shim**.
    which Windows 2000 does not export (its export table jumps from
    `GetVarConversionLocaleSetting` at 326 straight to `VarDateFromUdate` at 330 — 327 is an
    empty slot). Without it the loader cannot bind `xul.dll` and the process dies at start-up
-   with *"The ordinal 327 could not be located in OLEAUT32.dll"*. The new **`ExOleaut.dll`**
-   implements `VarDateFromUdateEx` genuinely (see the module table and
-   `modules/exoleaut/exoleaut.c`), and `build/augment_oleaut32.sh` adds an **ordinal-only**
-   forwarder at 327 → `ExOleaut.VarDateFromUdateEx` to a copy of oleaut32.
+   with *"The ordinal 327 could not be located in OLEAUT32.dll"*. On Windows XP SP3 ordinal 327
+   is **`SetOaNoCache`** (Firefox's COM process runtime calls `::SetOaNoCache()` at start-up to
+   switch the BSTR cache off); **`ExOleaut.dll`** implements it with XP's meaning (see the module
+   table and `modules/exoleaut/exoleaut.c`), and the augmented oleaut32 forwards ordinal 327 to
+   it. (Earlier releases filled ordinal 327 with `VarDateFromUdateEx`. That was wrong:
+   `VarDateFromUdateEx` is ordinal 319, which Windows 2000 already exports, and binding a
+   parameterless call to a four-parameter routine that pops sixteen bytes corrupts the
+   caller's stack.)
 
 ### oleaut32 is a KnownDLL — the fix goes in system32, additively
 
@@ -401,14 +406,15 @@ from the `\KnownDlls` section, which is rebuilt at boot from the copy in `system
 app-local `C:\MYPAL\oleaut32.dll` is therefore silently ignored; this was confirmed on the
 image — placing the augmented copy only in `C:\MYPAL` left the ordinal-327 dialog, and only
 replacing `system32\oleaut32.dll` plus a reboot resolved it.) So the augmented oleaut32
-replaces `C:\WINNT\system32\oleaut32.dll` in place and `ExOleaut.dll` is deployed alongside it
+replaces `%SystemRoot%\system32\oleaut32.dll` in place and `ExOleaut.dll` is deployed alongside it
 in `system32` (`tools/fat_sys32_deploy.py` does the in-place FAT replacement, reusing the
 directory slot so no duplicate entry is created), after which a reboot rebuilds the KnownDlls
 section with ordinal 327 present.
 
-The change is **purely additive** — oleaut32's original code and all 360 named exports are
-byte-for-byte intact; only the previously-empty ordinal-327 slot is filled and a new `.exfwd`
-forwarder section is appended. This is the same, already-proven mechanism the image uses for
+The change is **additive** — oleaut32's original code and all 360 named exports are
+byte-for-byte intact: Windows XP's additions fill previously-empty ordinals (327 and the
+VT_I8/VT_UI8 conversions), the Variant/SafeArray/BSTR exports ExOleaut extends lead to it with
+each original kept at an ordinal-only alias, and a new `.exfwd` export section is appended. This is the same, already-proven mechanism the image uses for
 the Office KnownDLLs (`kernel32`/`user32`/`advapi32` on this image each already carry an
 `.exfwd` section), so every other program keeps oleaut32's original behavior unchanged. The
 subsystem-version **gate** relaxation remains in-memory copy-on-write only (never on disk);
@@ -429,7 +435,7 @@ chase WebGL, which is independently blocked by the absent `d3d9.dll`.
 ### Deploying and running Mypal
 
 `build/augment_oleaut32.sh` produces the augmented `oleaut32.dll`; it replaces
-`C:\WINNT\system32\oleaut32.dll` in place and `ExOleaut.dll` is added to `system32` with
+`%SystemRoot%\system32\oleaut32.dll` in place and `ExOleaut.dll` is added to `system32` with
 `tools/fat_sys32_deploy.py`. Mypal's own files go in `C:\MYPAL`: the ~69 top-level files
 (xul.dll, mozglue, the UCRT apiset shims, …) with `tools/fatdeploy_mypal.py`, and the
 **subdirectories** — above all `browser\omni.ja` (the ~11 MB browser-application resource
@@ -582,8 +588,8 @@ The augmented system DLLs the package ships are the **union** of the project's t
 campaigns — the Office/service-account set and the Mypal browser set — so one install supports
 both (kernel32/user32 from the Mypal builds, which are supersets; a union advapi32 carrying the
 Office `GetTokenInformation`/`Safer*`/`LsaLookupNames` redirects plus the Mypal `Cred*`
-forwarders; ntdll/ws2_32/psapi/iphlpapi/dbghelp/shell32/wtsapi32 from Mypal; oleaut32 with the
-ordinal-327 `VarDateFromUdateEx` forwarder; msvcrt/rpcrt4/dnsapi/msv1_0 from the Office set).
+forwarders; ntdll/ws2_32/psapi/iphlpapi/dbghelp/shell32/wtsapi32 from Mypal; oleaut32 with
+Windows XP's OLE Automation additions (SetOaNoCache at ordinal 327, VT_I8/VT_UI8); msvcrt/rpcrt4/dnsapi/msv1_0 from the Office set).
 
 Validated on a real Windows 2000 image: a `/silent` install logs every step succeeding; the GUI
 renders the welcome, progress and finish pages correctly; and the installer's self-check reports

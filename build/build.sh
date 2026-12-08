@@ -147,6 +147,17 @@ clang $CFLAGS ../test/filecopytest.c -o filecopytest.obj
 lld-link $LDEXE filecopytest.obj kernel32.lib /out:filecopytest.exe
 PES="$PES filecopytest.exe"
 
+echo "== oleauti8test.exe (on-target comparison test of 64-bit integer OLE Automation) =="
+# Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
+# oleaut32.dll next to it as XPOLEAUT.DLL (test lab only, never shipped): every
+# case runs through XP's DLL and through the system's oleaut32 (-> ExOleaut) in
+# the same process and the two results are compared; report OLEI8RPT.TXT next
+# to the program, "OLEAUTI8:" summary lines on the console and COM1. Run by
+# diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/oleauti8test.c -o oleauti8test.obj
+lld-link $LDEXE oleauti8test.obj kernel32.lib /out:oleauti8test.exe
+PES="$PES oleauti8test.exe"
+
 echo "== wmiutilstest.exe (on-target comparison test of the WMI path and query parsers) =="
 # Runs test/wmiutils_cases.txt against a wmiutils.dll given on the command line
 # (Windows XP's or ours, loaded directly) and writes a report; the reports of

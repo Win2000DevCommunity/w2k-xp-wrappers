@@ -1,35 +1,38 @@
 #!/bin/bash
 #============================================================================
-# augment_oleaut32.sh -- produce the forwarder-augmented oleaut32.dll that lets
-# Mypal 78 (and other XP-era Gecko builds) load on Windows 2000.
+# augment_oleaut32.sh -- produce the augmented oleaut32.dll on its own (the
+# same file tools/augment_sysrepl_office.py puts in the system DLL set).
 #
-# xul.dll imports oleaut32 ordinal 327 == VarDateFromUdateEx, which Windows 2000
-# does not export (ordinal 327 is an empty slot: the exports jump from
-# GetVarConversionLocaleSetting at 326 to VarDateFromUdate at 330). Without it
-# the Windows 2000 loader cannot bind xul.dll and the process dies at start-up
-# with "The ordinal 327 could not be located in OLEAUT32.dll".
+# What the augmentation adds (implemented in ExOleaut.dll, modules/exoleaut/):
+#   * Windows XP's OLE Automation additions, as forwarders by name AND at XP's
+#     own ordinals (programs import oleaut32 by ordinal as often as by name):
+#       - SetOaNoCache, ordinal 327. Firefox-family browsers such as Mypal 78
+#         import it by ordinal from xul.dll; on Windows 2000 ordinal 327 is an
+#         empty slot, so the loader refused to start them ("The ordinal 327
+#         could not be located in OLEAUT32.dll").
+#       - the 55 conversion routines of the 64-bit integer VARIANT types
+#         VT_I8 / VT_UI8 (VarI8FromStr, VarBstrFromUI8, VarCyMulI8, ...),
+#         ordinals 329, 333-349, 360-379, 425-441.
+#   * REDIRECTS of the Variant, SafeArray and BSTR routines whose Windows 2000
+#     code refuses VT_I8 / VT_UI8 or that SetOaNoCache governs; each original
+#     stays reachable at an ordinal-only alias (1100..1121) that ExOleaut calls.
 #
-# We add a single ordinal-only forwarder export at 327 pointing at ExOleaut.dll,
-# which implements VarDateFromUdateEx genuinely (see modules/exoleaut/exoleaut.c).
-# An ORDINAL-ONLY forwarder leaves oleaut32's export NAME table byte-for-byte
-# unchanged, so every by-name import hint compiled into other binaries stays
-# valid (the same reasoning as the advapi32/msi augmentations); ordinal 327 is
-# simply an empty EAT slot that extend_pe_exports.py fills in place. The
-# augmentation is purely additive: oleaut32's original code and all 360 named
-# exports are left byte-for-byte intact (only the empty ordinal-327 slot is
-# filled and a new .exfwd section is appended), exactly as kernel32/user32/
-# advapi32 are augmented for Office.
+# Earlier releases put VarDateFromUdateEx at ordinal 327. That was wrong:
+# VarDateFromUdateEx is ordinal 319, which Windows 2000 already exports, and a
+# parameterless SetOaNoCache call bound to a four-parameter routine corrupts the
+# caller's stack. See modules/exoleaut/exoleaut.c.
+#
+# Ordinal-only aliases and new names leave every existing name, ordinal and
+# code byte of oleaut32 as they were (tools/extend_pe_exports.py appends a new
+# export directory in an .exfwd section).
 #
 # oleaut32 IS a KnownDLL on Windows 2000, so -- like kernel32/user32/advapi32 --
 # it cannot be overridden from an application directory: the loader always maps
 # a KnownDLL from the \KnownDlls section, which is built at boot from the copy in
-# system32. (An app-local C:\MYPAL\oleaut32.dll is therefore ignored; this was
-# confirmed on the image -- the app-local copy did not resolve ordinal 327, only
-# the system32 copy + a reboot did.) So the augmented oleaut32 replaces
-# C:\WINNT\system32\oleaut32.dll in place and ExOleaut.dll is deployed alongside
-# it in system32 (tools/fat_sys32_deploy.py), after which a reboot rebuilds the
-# KnownDlls section with ordinal 327 present. The replacement is additive only,
-# so every other program keeps oleaut32's original behavior unchanged.
+# system32. The augmented oleaut32 therefore replaces system32's copy in place
+# (the ExWrapper installer does this with the rest of the system DLL set) and
+# ExOleaut.dll is deployed alongside it in system32; a reboot rebuilds the
+# KnownDlls section.
 #
 # Inputs  (pristine, extracted from the target image):  $IN_OLEAUT
 # Outputs (augmented, ready to deploy into system32):   $OUT_OLEAUT
@@ -40,8 +43,7 @@ TOOLS=../tools
 IN_OLEAUT="${IN_OLEAUT:-/tmp/claude-0/w2ksys/OLEAUT32.DLL}"
 OUT_OLEAUT="${OUT_OLEAUT:-/tmp/claude-0/oleaut32_ext.dll}"
 
-echo "== augmenting oleaut32 (ordinal-only forwarder 327 -> ExOleaut.VarDateFromUdateEx) =="
-python3 "$TOOLS/extend_pe_exports.py" "$IN_OLEAUT" "$OUT_OLEAUT" \
-    @327=ExOleaut.VarDateFromUdateEx
+echo "== augmenting oleaut32 (Windows XP additions -> ExOleaut) =="
+python3 "$TOOLS/augment_sysrepl_office.py" --oleaut32 "$IN_OLEAUT" "$OUT_OLEAUT"
 
 echo "== done: $OUT_OLEAUT =="

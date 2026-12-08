@@ -106,6 +106,12 @@ rem     Windows XP's CopyFileEx flags through the installed kernel32 (Office's
 rem     document cache needs COPY_FILE_ALLOW_DECRYPTED_DESTINATION)
 if exist %SRC%\FILECOPY.EXE %SRC%\FILECOPY.EXE
 if exist %SRC%\FILECOPY.EXE echo GAES3-FILECOPY-RC=%errorlevel% >COM1
+rem     64-bit integer OLE Automation (VT_I8/VT_UI8) and SetOaNoCache through the
+rem     installed oleaut32, compared with Windows XP's own DLL when the test lab
+rem     staged it (report OLEI8RPT.TXT next to the program)
+if exist %SRC%\OLEI8.EXE %SRC%\OLEI8.EXE
+if exist %SRC%\OLEI8.EXE echo GAES3-OLEI8-RC=%errorlevel% >COM1
+if exist %SRC%\OLEI8RPT.TXT copy /y %SRC%\OLEI8RPT.TXT %SRC%\LOGS\OLEI8RPT.TXT >nul
 
 rem --- 4. (full run) MSXML 6.0 (idempotent), Installer logging policy, Office
 rem        config, the silent install, and its Installer logs ---

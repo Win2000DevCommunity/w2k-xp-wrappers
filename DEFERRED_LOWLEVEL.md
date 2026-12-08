@@ -1419,6 +1419,160 @@ ANSI form -- all in the user's temporary folder.
 document cache and stops later with Office's "has encountered a problem and needs to close"
 report (exit status 2), traced next.
 
+### Office 2010: SharePoint Workspace exits with code 2 — Windows XP's 64-bit integer OLE Automation (VT_I8 / VT_UI8) (2026-12-08)
+
+**Symptom.** With its CopyFileEx exit (-5, above) fixed, SharePoint Workspace (GROOVE.EXE) got
+further and then ended with Office's "has encountered a problem and needs to close" report and
+exit status 2.
+
+**Trace (gdb on Windows 2000, `harness/capture_licensetrace.py` with entry probes).** GROOVE's
+fatal-error routine (`0x2ed51b00`: error object, show-message, crash and exit-code arguments)
+was reached from its HRESULT-to-fatal-error helper (`0x2ed54c6c`) with **0x80020008,
+DISP_E_BADVARTYPE**, returned by GROOVE's own `VariantClear` wrapper (`0x2e0162bb`; its failure
+path `0x2e5a66f4`, assertion tag `0x61337170`) for a **VT_UI8** VARIANT. GROOVE then raises
+0xE0000002 (the Watson report) and calls `TerminateProcess(..., 2)`.
+
+**Root cause, from the two oleaut32s (Ghidra).** Every Variant routine of Windows 2000's
+oleaut32 (2.40.4522) checks the VARIANT type against a list without VT_I8 (20) and VT_UI8 (21)
+(`0x779ddb30`); Windows XP SP3's (5.1.2600.5512, `0x7712499a`) has both. So on Windows 2000
+`VariantClear`, `VariantCopy` and `VariantCopyInd` refuse a 64-bit integer VARIANT (a value,
+a reference to one, or an array of them -- which is then never freed), `VariantChangeType(Ex)`
+has no conversion to or from them (its conversion table, indexed by source * 24 + target, has
+no such entries), `SafeArrayCreate*` refuse them as element types, every routine that clears or
+copies the elements of an array of VARIANTs fails on (or leaks) them, and the 55 conversion
+entry points XP added (VarI8FromStr, VarUI8FromR8, VarBstrFromI8, VarCyMulI8, ...) do not
+exist.
+
+**Fix -- Windows XP's support, implemented in ExOleaut, nothing patched.**
+`modules/exoleaut/` (reverse-engineered from XP SP3's oleaut32; XP's addresses are in the
+sources):
+* `exoleaut_int64.c` -- the 55 conversion routines, with XP's ranges (VarI8FromR8 only
+  -2^62 <= x < 2^62; VarUI8FromR8 -0.5 <= x < 2^64; VarCyFromI8 strictly inside
+  +-922337203685477), its round-half-to-even done the way XP does it through the x87 unit (the
+  instruction sequences are XP's: FILD/FISTP under the thread's precision control, the
+  truncating control word of `_ftol`, the low-63-bits-plus-top-bit sum for unsigned values),
+  XP's own DECIMAL-to-double arithmetic, its digit arithmetic over `VarParseNumFromStr`
+  (VarI8FromStr: at most 19 integer digits, &H/&O up to 65 bits; VarUI8FromStr: XP's
+  `VarNumFromParseNum` for VT_UI8, 20-digit and 10-digit rules included) and
+  `LOCALE_USE_NLS` formatting from the locale's own number conventions (`GetNumberFormatW`).
+  The routines XP exports twice keep one implementation (VarBoolFromI8/UI8, VarUI1FromI8/UI8,
+  VarUI2FromI8/UI8); VarUI8FromBool sign-extends like XP's.
+* `exoleaut_variant.c` -- `VariantClear`, `VariantCopy`, `VariantCopyInd`,
+  `VariantChangeType(Ex)`: XP's type check; XP's conversion table rows and columns for VT_I8 /
+  VT_UI8 (INT -> I8 has no entry but UINT -> I8 has, I8 <-> UI8 copies the 64 bits, a DATE is
+  range-checked after the double conversion, ...); XP's loop that follows VT_BYREF (to a
+  scalar, a DECIMAL, an array or a VARIANT) and fetches an object's value property
+  (`DISPID_VALUE`, property get) before converting; XP's store, which releases the
+  destination's old value only after a successful conversion, so converting in place works.
+* `exoleaut_safearray.c` -- arrays of VT_I8 / VT_UI8 / VT_INT_PTR / VT_UINT_PTR created as XP
+  creates them (a descriptor recording the element type, from Windows 2000's own
+  `SafeArrayAllocDescriptorEx` / `SafeArrayAllocData`; a vector built by Windows 2000 for a
+  same-size type and given the element type XP records); arrays of VARIANTs holding 64-bit
+  values destroyed, copied, read, written and shrunk with XP's element handling; and **every
+  vector** from `SafeArrayCreateVector` recording its element type (`FADF_HAVEVARTYPE`), as
+  XP's (`0x771251e9`) does for every type -- Windows 2000's recorded none, so
+  `SafeArrayGetVartype` failed on its vectors (E_INVALIDARG) and `SafeArrayCopy` made copies
+  that recorded none either. (Windows 2000's `SafeArrayCreateVectorEx` already records the
+  type as XP's does; its vector block has the same 16-byte header in front of the descriptor
+  that holds the recorded type.)
+
+**How programs reach it, and why existing programs see no change.** The augmented oleaut32
+(`tools/augment_sysrepl_office.py`) forwards XP's new entry points by name and at **XP's own
+ordinals** (327, 329, 333-349, 360-379, 425-441 -- all empty on Windows 2000), and REDIRECTS
+`VariantClear`, `VariantCopy`, `VariantCopyInd`, `VariantChangeType`, `VariantChangeTypeEx`,
+the eleven SafeArray routines above and the six BSTR routines (see SetOaNoCache below) to
+ExOleaut, keeping each original at an **ordinal-only alias 1100..1121** -- the CryptoAPI /
+CopyFileEx mechanism. Each redirected routine first decides whether the request involves a
+64-bit integer anywhere: in the value, behind a reference, inside an array of VARIANTs, in the
+destination it is about to overwrite, or (for a conversion) in an object's value property. If
+not, the genuine Windows 2000 routine runs unchanged (the one addition: a vector made by
+`SafeArrayCreateVector` records its element type, as above); if so, XP's algorithm runs, with
+the genuine routines doing every part that has no 64-bit value in it (a BSTR, an object, the
+array memory). The genuine routines are resolved once, at process attach (from inside the
+loader lock the attaching thread already holds), never on a thread's first call.
+
+**Kept as on XP, deliberately:** the +-2^62 range of the signed conversions from a double; no
+conversion from VT_INT; VT_I8 <-> VT_UI8 copying the bits without a range check; VARIANT_TRUE
+becoming 0xFFFFFFFFFFFFFFFF as an unsigned value; no rounding of a 10-digit string that starts
+with 4 in VarUI8FromStr; the four-character limits of XP's locale record (a grouping longer
+than "3;0" counts as 3).
+
+**Corrected, deliberately (XP defects that produce wrong numbers, not errors):**
+1. XP's VarBstrFromI8 formats a negative number from its low 32 bits only (-4294967297 ->
+   "-1"); here every value is formatted in full.
+2. XP's VarUI8FromR8 (and so R4, DATE, and scaled DECIMALs) converts the integer part with a
+   signed truncation: every value from 2^63 to 2^64 becomes 9223372036854775808. Here they
+   convert exactly.
+3. XP's VarUI8FromDec returns the magnitude of a negative integer DECIMAL whose upper or lower
+   half is zero (-5 -> 5); here any negative non-zero value is DISP_E_OVERFLOW, as XP does for
+   every other negative value.
+4. XP's VarI8FromCy (`0x7716e1a6`) decides its rounding from a remainder whose upper half it
+   computes from zero instead of from the amount's upper 32 bits (`xor ecx,ecx` / `sub` /
+   `sbb ecx`), so the remainder is right only for 0 .. 429 496.7295: every negative amount and
+   every larger one ends one step further from zero than its truncation (-1 -> -2,
+   -0.4 -> -1, -2.5 -> -3, 500 000 -> 500 001). Here the remainder is exact and XP's own rule
+   (round half to even) applies, so VarI8FromCy agrees with VarI4FromCy -- Windows 2000's and
+   XP's -- wherever both are defined (the test checks Windows 2000's VarI4FromCy as the
+   reference).
+5. `LOCALE_USE_NLS` for en-US with `LOCALE_NOUSEROVERRIDE`: XP's oleaut32 copies that one
+   locale record from a built-in table (`0x7713ce08`) instead of reading the locale -- Windows
+   2000's table, byte for byte (`0x779bc638`), laid out for Windows 2000's record, which has no
+   negative-number-order field. XP's record gained one at +0x44, in front of the digit count,
+   so XP takes en-US's digit count (2) as the order: "- 1,234" instead of en-US's "-1,234".
+   Here the record is read from the locale, as XP reads it for every other locale and flag
+   combination.
+
+**SetOaNoCache (ordinal 327).** XP's switch that turns oleaut32's per-thread cache of freed
+BSTR blocks off for the process (Firefox-family browsers call it at start-up; see the Mypal
+correction). It sets a flag; while it is clear, the redirected `SysAllocString`,
+`SysAllocStringLen`, `SysAllocStringByteLen`, `SysReAllocString`, `SysReAllocStringLen` and
+`SysFreeString` run Windows 2000's own routines untouched; once it is set they allocate from
+and free to the COM task allocator directly, sized and laid out as XP lays out a BSTR. Windows
+2000's cache takes its blocks from the same allocator, so a string may be freed on either side.
+Strings oleaut32 allocates internally still pass through its cache (Windows 2000 cannot switch
+it off) -- which changes only when memory is returned.
+
+**Test -- XP's own DLL, in the same process.** XP SP3's oleaut32.dll loads on Windows 2000 +
+ExWrapper under another name (every function it imports exists), so `test/oleauti8test.c`
+(OLEI8.EXE, run by `GOFFAES3.BAT`) loads it as XPOLEAUT.DLL from its own folder (test lab only:
+`harness/build-exwdata.sh` stages it from `$EXW_XP_OLEAUT32`; never committed or shipped) and
+runs every case through it and through the system's oleaut32, comparing the results line by
+line in `OLEI8RPT.TXT`: (A) routing -- XP's ordinals and names lead to one routine, the
+redirects to ExOleaut, the aliases to the genuine code; (B) every conversion routine with
+boundary, rounding, overflow, NaN/infinity, invalid and locale-dependent inputs (three locales,
+with and without user overrides; five for LOCALE_USE_NLS); (C) VariantChangeTypeEx -- every
+source type to VT_I8/VT_UI8, VT_I8/VT_UI8 to every target type (including the illegal and the
+array/reference ones), references, objects (value property returning a 64-bit value, a string,
+another object, failing), in-place conversion and destinations that hold 64-bit values,
+VariantChangeType; (D) VariantClear/Copy/CopyInd over eleven shapes and four destinations;
+(E) SafeArrays of the four new element types through all four creators, arrays of
+VARIANTs holding 64-bit values (copy-data over one, put over a 64-bit element, a locked array,
+redim, clear), and the vectors of every element type, valid or not, through both vector
+creators and `SafeArrayCopy` (features and recorded type); (F) the five corrected defects
+against their correct values, with Windows 2000's own VarI4FromCy as the reference for the
+fourth; (G)
+SetOaNoCache by ordinal and the BSTR routines after it. Reference counts of the test objects
+are part of every object result, so a missing or extra Release shows as a difference.
+
+**Validation (Windows 2000 SP4 + Rollup 1 VM, 2026-12-08).** OLEI8.EXE against XP SP3's own
+oleaut32 in one process: `OLEAUTI8: RESULT cases=6350 same=6350 diff=0 checks=45
+checkfail=0` -- every case identical, the 45 checks of section F at their correct values (XP's
+defect values beside them, and Windows 2000's own VarI4FromCy agreeing with the corrected
+VarI8FromCy), all 22 redirects in ExOleaut with the genuine routines at their aliases. The
+earlier runs of the same test are what found defects 4 and 5 and the vectors' missing element
+type (38 differences: VarI8FromCy, en-US `LOCALE_USE_NLS` without user overrides,
+`SafeArrayCreateVector`), each traced to XP's instructions before it was settled.
+
+Upgrade acceptance run #13 (2026-12-08, `harness/run-acceptance.sh --upgrade`: the installer
+deploys the augmented oleaut32 and ExOleaut, phase B checks the installed files): OLEI8.EXE
+against the installed set gives the same `cases=6350 same=6350 diff=0 checks=45 checkfail=0`,
+AESPROV 20/20, FILECOPY 15/15, and **SharePoint Workspace starts** -- "Opening - Microsoft
+SharePoint Workspace", its notification-area icon, no crash report -- so OFFSMOKE counts 9 of
+10 applications started (PowerPoint: the DirectX 9.0c prerequisite). Run #12, with the 64-bit
+types but neither the recorded vector type nor the routines resolved at process attach, still
+ended GROOVE.EXE with Office's crash report (exit 2) after 51 s; GROOVE.EXE imports both
+`SafeArrayCreateVector` and `SafeArrayGetVartype`.
+
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 
 The augmented system DLLs survive WFP through ExWrapper's own signed catalog (see the WFP
@@ -2566,8 +2720,9 @@ boot-by-boot hunt into one authoritative gap list.
 
 RESULT — exactly **one** load-blocking gap: `xul.dll` imports `oleaut32` **ordinal 327 by
 number**, which W2K does not export (its EAT jumps from `GetVarConversionLocaleSetting` #326 to
-`VarDateFromUdate` #330 — 327 is an empty slot). That ordinal is the XP-era
-**`VarDateFromUdateEx`**. Everything else resolves. `xul`'s other oleaut32 ordinals [2,6,8,9,417]
+`VarDateFromUdate` #330 — 327 is an empty slot). That ordinal is Windows XP's
+**`SetOaNoCache`** (see the correction below; it was first taken for `VarDateFromUdateEx`).
+Everything else resolves. `xul`'s other oleaut32 ordinals [2,6,8,9,417]
 all exist on W2K (417 == `OleCreatePropertyFrame`, present), disproving the earlier guess that
 417 was also missing.
 
@@ -2583,6 +2738,20 @@ replace `system32\oleaut32.dll` (an app-local `C:\MYPAL\oleaut32.dll` is ignored
 the image) and `ExOleaut.dll` is deployed to `system32` too; a reboot rebuilds the KnownDlls
 section with 327 present. The replacement is additive only (original code + all 360 named
 exports byte-for-byte intact).
+
+CORRECTION (2026-12-08) — ordinal 327 is `SetOaNoCache`. Comparing the export tables of Windows
+XP SP3's oleaut32 (5.1.2600.5512) and Windows 2000's (2.40.4522) shows `VarDateFromUdateEx` at
+ordinal **319 on both** — Windows 2000 exports it already — and ordinal **327 = `SetOaNoCache`**
+on XP (`0x7718e742`: it sets the process-wide "no BSTR cache" flag). Firefox's COM process
+runtime calls `::SetOaNoCache()` at start-up, which is why xul.dll imports it. Binding that
+parameterless call to a four-parameter stdcall routine makes the callee read four arguments the
+caller never passed and pop sixteen bytes it never pushed, leaving the caller's stack pointer
+sixteen bytes off. Ordinal 327
+now leads to `ExOleaut.SetOaNoCache` (named, at XP's ordinal) with XP's meaning, and the
+redundant `VarDateFromUdateEx` copy is gone from ExOleaut; see "Office 2010: SharePoint
+Workspace exits with code 2" for the rest of Windows XP's OLE Automation additions that came
+with it. An OLEAUT32.DLL that still carries the old forwarder is rebuilt from the pristine file
+by `tools/augment_sysrepl_office.py`.
 
 DEFERRED — the WebGL / Direct3D path (**inert on W2K**, not a blocker). The sweep also reports
 ~20 security-enhanced CRT functions (`sprintf_s`, `wcscpy_s`, `_ftol2`, `__CxxFrameHandler3`, …)

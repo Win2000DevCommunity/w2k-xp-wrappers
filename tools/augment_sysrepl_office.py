@@ -80,6 +80,27 @@ of KERNEL32_REDIRECTS below, which the C file mirrors as
 EX_NATIVE_KERNEL32_ROUTINE. kernel32's own callers (CopyFileW, CopyFileA,
 CopyFileExA, MoveFile*) reach the genuine code directly and are unaffected.
 
+oleaut32 gets Windows XP's OLE Automation additions (ExOleaut.dll,
+modules/exoleaut/):
+  * forwarders for the 55 entry points XP added for the 64-bit integer types
+    VT_I8 / VT_UI8 (VarI8FromStr, VarBstrFromUI8, VarCyMulI8, ...) and for
+    SetOaNoCache, by name AND at XP's own ordinals (327, 329, 333-349,
+    360-379, 425-441 -- all free in the Windows 2000 table), because programs
+    import oleaut32 by ordinal as often as by name. Firefox-family browsers
+    such as Mypal 78 import SetOaNoCache as ordinal 327;
+  * REDIRECTS of the Variant, SafeArray and BSTR routines whose Windows 2000
+    code refuses VT_I8/VT_UI8 (VariantClear & co.) or that SetOaNoCache
+    governs (SysAllocString & co.). SharePoint Workspace clears a VT_UI8
+    VARIANT at start-up and ends itself when Windows 2000 refuses. The
+    originals stay at the ordinal-only aliases 1100..1121, in the order of
+    OLEAUT32_REDIRECTS below, which modules/exoleaut/exoleaut_private.h
+    mirrors as EX_OLEAUT_NATIVE_ROUTINE.
+  Earlier ExWrapper sets carried an ordinal-only forwarder at 327 to
+  ExOleaut.VarDateFromUdateEx; that mapping was wrong (VarDateFromUdateEx is
+  ordinal 319, which Windows 2000 already exports; 327 is SetOaNoCache on XP).
+  An OLEAUT32.DLL that still carries it is rebuilt from the pristine
+  oleaut32.dll given as the optional fourth argument.
+
 Deliberately NOT exported from kernel32: FindActCtxSectionStringW/A. The Visual
 C++ 2005/2008 runtimes (msvcr80/msvcr90) decide in their DllMain whether the OS
 has Side-by-Side by looking that one name up in kernel32; if it is there, a
@@ -91,9 +112,15 @@ ExWrapper's loader integration honours activation contexts regardless).
 
 Run on the in-tree set; idempotent (a name the DLL already exports is skipped):
     augment_sysrepl_office.py build/sysrepl_rollup1 <pristine ole32.dll> <pristine shlwapi.dll>
-ole32.dll / shlwapi.dll must be the Rollup 1 system's own (5.0.2195.7034 /
-5.0.3900.7032); they are only used when the set does not contain them yet. Then
-rebuild the WFP catalog (build/make_catalog.py), the installer and the package.
+                              [<pristine oleaut32.dll>]
+ole32.dll / shlwapi.dll / oleaut32.dll must be the Rollup 1 system's own
+(5.0.2195.7034 / 5.0.3900.7032 / 2.40.4522.0); they are only used when the set
+does not contain them yet (or, for oleaut32, still carries the obsolete
+ordinal-327 forwarder). Then rebuild the WFP catalog (build/make_catalog.py),
+the installer and the package.
+
+    augment_sysrepl_office.py --oleaut32 <pristine oleaut32.dll> <output>
+augments one oleaut32.dll alone (what build/augment_oleaut32.sh runs).
 """
 import os
 import shutil
@@ -137,7 +164,30 @@ FORWARDERS = {
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
         "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem")] + [
         ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743)],   # XP's ordinal
+    # Windows XP SP3's own ordinals (oleaut32 5.1.2600.5512), every one free
+    # in the Windows 2000 table.
+    "OLEAUT32.DLL": [(name, "ExOleaut." + name, ordinal) for ordinal, name in (
+        (327, "SetOaNoCache"), (329, "VarCyMulI8"),
+        (333, "VarI8FromUI1"), (334, "VarI8FromI2"), (335, "VarI8FromR4"), (336, "VarI8FromR8"),
+        (337, "VarI8FromCy"), (338, "VarI8FromDate"), (339, "VarI8FromStr"), (340, "VarI8FromDisp"),
+        (341, "VarI8FromBool"), (342, "VarI8FromI1"), (343, "VarI8FromUI2"), (344, "VarI8FromUI4"),
+        (345, "VarI8FromDec"), (346, "VarI2FromI8"), (347, "VarI2FromUI8"), (348, "VarI4FromI8"),
+        (349, "VarI4FromUI8"),
+        (360, "VarR4FromI8"), (361, "VarR4FromUI8"), (362, "VarR8FromI8"), (363, "VarR8FromUI8"),
+        (364, "VarDateFromI8"), (365, "VarDateFromUI8"), (366, "VarCyFromI8"), (367, "VarCyFromUI8"),
+        (368, "VarBstrFromI8"), (369, "VarBstrFromUI8"), (370, "VarBoolFromI8"), (371, "VarBoolFromUI8"),
+        (372, "VarUI1FromI8"), (373, "VarUI1FromUI8"), (374, "VarDecFromI8"), (375, "VarDecFromUI8"),
+        (376, "VarI1FromI8"), (377, "VarI1FromUI8"), (378, "VarUI2FromI8"), (379, "VarUI2FromUI8"),
+        (425, "VarUI4FromI8"), (426, "VarUI4FromUI8"), (427, "VarI8FromUI8"), (428, "VarUI8FromI8"),
+        (429, "VarUI8FromUI1"), (430, "VarUI8FromI2"), (431, "VarUI8FromR4"), (432, "VarUI8FromR8"),
+        (433, "VarUI8FromCy"), (434, "VarUI8FromDate"), (435, "VarUI8FromStr"), (436, "VarUI8FromDisp"),
+        (437, "VarUI8FromBool"), (438, "VarUI8FromI1"), (439, "VarUI8FromUI2"), (440, "VarUI8FromUI4"),
+        (441, "VarUI8FromDec"))],
 }
+
+# The ordinal-327 forwarder earlier ExWrapper sets carried by mistake (see the
+# notes): an OLEAUT32.DLL with it is rebuilt from the pristine file.
+OBSOLETE_FORWARDERS = {"OLEAUT32.DLL": (327, b"ExOleaut.VarDateFromUdateEx")}
 
 NEVER_EXPORTED = {"KERNEL32.DLL": ("FindActCtxSectionStringW", "FindActCtxSectionStringA")}
 
@@ -165,10 +215,27 @@ CRYPTOAPI_REDIRECTS = (
 KERNEL32_FIRST_ALIAS = 1100
 KERNEL32_REDIRECTS = ("CopyFileExW", "CopyFileExA")
 
+# oleaut32 exports repointed at ExOleaut (modules/exoleaut/): the Variant and
+# SafeArray routines whose Windows 2000 code refuses VT_I8/VT_UI8, and the BSTR
+# allocation routines SetOaNoCache governs. The ORDER is a contract with
+# EX_OLEAUT_NATIVE_ROUTINE in modules/exoleaut/exoleaut_private.h: the original
+# of entry N stays reachable at ordinal OLEAUT32_FIRST_ALIAS + N. Never
+# reorder; append only.
+OLEAUT32_FIRST_ALIAS = 1100
+OLEAUT32_REDIRECTS = (
+    "VariantClear", "VariantCopy", "VariantCopyInd", "VariantChangeType", "VariantChangeTypeEx",
+    "SafeArrayCreate", "SafeArrayCreateEx", "SafeArrayCreateVector", "SafeArrayCreateVectorEx",
+    "SafeArrayDestroy", "SafeArrayDestroyData", "SafeArrayCopy", "SafeArrayCopyData",
+    "SafeArrayPutElement", "SafeArrayGetElement", "SafeArrayRedim",
+    "SysAllocString", "SysAllocStringLen", "SysAllocStringByteLen", "SysReAllocString",
+    "SysReAllocStringLen", "SysFreeString")
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
              "KERNEL32.DLL": [(name, "ExKernel." + name, KERNEL32_FIRST_ALIAS + index)
-                              for index, name in enumerate(KERNEL32_REDIRECTS)]}
+                              for index, name in enumerate(KERNEL32_REDIRECTS)],
+             "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
+                              for index, name in enumerate(OLEAUT32_REDIRECTS)]}
 
 
 def exported_names(path):
@@ -203,6 +270,50 @@ def export_table(path):
     return table, (export_rva, export_rva + export_size)
 
 
+def forwarder_at_ordinal(path, ordinal):
+    """The forwarder string ("Module.Function") exported at `ordinal`, or None
+    when that ordinal is empty or holds code."""
+    pe = PE(open(path, "rb").read())
+    data = pe.data
+    export_rva, export_size = pe.dir_entry(0)
+    directory = pe.rva_to_off(export_rva)
+    base = int.from_bytes(data[directory + 16:directory + 20], "little")
+    count = int.from_bytes(data[directory + 20:directory + 24], "little")
+    functions_offset = pe.rva_to_off(int.from_bytes(data[directory + 28:directory + 32], "little"))
+    index = ordinal - base
+    if not 0 <= index < count:
+        return None
+    rva = int.from_bytes(data[functions_offset + 4 * index:functions_offset + 4 * index + 4], "little")
+    if rva == 0 or not export_rva <= rva < export_rva + export_size:
+        return None
+    return pe.cstr_at_rva(rva)
+
+
+def augment_one(target, dll, additions):
+    """Add the missing forwarders of `additions` to `target` in place. Returns
+    the names added."""
+    present = exported_names(target)
+    for name in NEVER_EXPORTED.get(dll, ()):
+        if name in present:
+            raise SystemExit("%s exports %s, which must stay unexported (see the notes)" % (dll, name))
+    # an addition is (name, "Module.Function") or, when programs import it by
+    # number, (name, "Module.Function", ordinal)
+    missing = [(spec[0], spec[1], spec[2] if len(spec) > 2 else None)
+               for spec in additions if spec[0] not in present]
+    if not missing:
+        return []
+    handle, temporary = tempfile.mkstemp(suffix=".dll")
+    os.close(handle)
+    try:
+        extend(target, temporary, missing)
+        shutil.copymode(target, temporary)          # keep the set's file mode
+        shutil.move(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    return [name for name, _, _ in missing]
+
+
 def apply_redirects(target, redirects):
     """Repoint existing exports at forwarders, keeping each original at its
     ordinal-only alias. Idempotent: an export that is already a forwarder is
@@ -231,47 +342,59 @@ def apply_redirects(target, redirects):
     return [name for name, _, _ in pending]
 
 
+def report_redirects(dll, target, redirects):
+    redirected = apply_redirects(target, redirects)
+    if redirected:
+        print("%-13s %d exports redirected (originals at ordinals %d..%d): %s" % (
+            dll, len(redirected), redirects[0][2], redirects[-1][2], ", ".join(redirected)))
+    else:
+        print("%-13s redirects up to date" % dll)
+
+
+def augment_oleaut32_alone(pristine, output):
+    """--oleaut32 mode: one augmented oleaut32.dll from a pristine copy."""
+    shutil.copyfile(pristine, output)
+    if forwarder_at_ordinal(output, OBSOLETE_FORWARDERS["OLEAUT32.DLL"][0]) is not None:
+        raise SystemExit("%s is not a pristine oleaut32.dll (ordinal 327 is already a forwarder)" % pristine)
+    added = augment_one(output, "OLEAUT32.DLL", FORWARDERS["OLEAUT32.DLL"])
+    print("OLEAUT32.DLL  +%d forwarders" % len(added))
+    report_redirects("OLEAUT32.DLL", output, REDIRECTS["OLEAUT32.DLL"])
+    return 0
+
+
 def main(argv):
-    if len(argv) != 4:
+    if len(argv) == 4 and argv[1] == "--oleaut32":
+        return augment_oleaut32_alone(argv[2], argv[3])
+    if len(argv) not in (4, 5):
         sys.stderr.write(__doc__)
         return 2
     sysrepl, pristine_ole32, pristine_shlwapi = argv[1], argv[2], argv[3]
     pristine = {"OLE32.DLL": pristine_ole32, "SHLWAPI.DLL": pristine_shlwapi}
+    if len(argv) == 5:
+        pristine["OLEAUT32.DLL"] = argv[4]
     for dll, additions in FORWARDERS.items():
         target = os.path.join(sysrepl, dll)
+        obsolete = OBSOLETE_FORWARDERS.get(dll)
+        if os.path.exists(target) and obsolete and forwarder_at_ordinal(target, obsolete[0]) == obsolete[1]:
+            if dll not in pristine:
+                raise SystemExit("%s carries the obsolete ordinal-%d forwarder to %s: give the pristine %s "
+                                 "as the fourth argument to rebuild it" % (dll, obsolete[0],
+                                                                           obsolete[1].decode(), dll.lower()))
+            shutil.copyfile(pristine[dll], target)
+            print("%-13s carried the obsolete ordinal-%d forwarder: rebuilt from %s" % (
+                dll, obsolete[0], pristine[dll]))
         if not os.path.exists(target):
             if dll not in pristine:
                 raise SystemExit("%s is not in %s" % (dll, sysrepl))
             shutil.copyfile(pristine[dll], target)
             print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
-        present = exported_names(target)
-        for name in NEVER_EXPORTED.get(dll, ()):
-            if name in present:
-                raise SystemExit("%s exports %s, which must stay unexported (see the notes)" % (dll, name))
-        # an addition is (name, "Module.Function") or, when programs import it by
-        # number, (name, "Module.Function", ordinal)
-        missing = [(spec[0], spec[1], spec[2] if len(spec) > 2 else None)
-                   for spec in additions if spec[0] not in present]
-        if not missing:
-            print("%-13s up to date" % dll)
-            continue
-        handle, temporary = tempfile.mkstemp(suffix=".dll")
-        os.close(handle)
-        try:
-            extend(target, temporary, missing)
-            shutil.copymode(target, temporary)          # keep the set's file mode
-            shutil.move(temporary, target)
-        finally:
-            if os.path.exists(temporary):
-                os.remove(temporary)
-        print("%-13s +%d forwarders: %s" % (dll, len(missing), ", ".join(name for name, _, _ in missing)))
-    for dll, redirects in REDIRECTS.items():
-        redirected = apply_redirects(os.path.join(sysrepl, dll), redirects)
-        if redirected:
-            print("%-13s %d exports redirected (originals at ordinals %d..%d): %s" % (
-                dll, len(redirected), redirects[0][2], redirects[-1][2], ", ".join(redirected)))
+        added = augment_one(target, dll, additions)
+        if added:
+            print("%-13s +%d forwarders: %s" % (dll, len(added), ", ".join(added)))
         else:
-            print("%-13s redirects up to date" % dll)
+            print("%-13s up to date" % dll)
+    for dll, redirects in REDIRECTS.items():
+        report_redirects(dll, os.path.join(sysrepl, dll), redirects)
     return 0
 
 
