@@ -158,27 +158,40 @@ PVOID WINAPI ExNtdllRtlAddressInSectionTable(PVOID NtHeaders, PVOID BaseAddress,
  * (ordinal 517) this reads an internal loader global (LdrpShutdownInProgress)
  * that a shim running on Windows 2000 cannot see.
  *
- * We track the same condition from the signal the loader does expose to us: our
- * own module entry point receives DLL_PROCESS_DETACH with a non-NULL "reserved"
- * argument precisely when the detach is part of process termination (as opposed
- * to a FreeLibrary unload, where it is NULL). DllEntry sets the flag below in
- * that case; see exntdll.c. During normal execution -- the entire time a
- * running application can observe this function -- the flag is FALSE, exactly as
- * on XP. The one unavoidable limitation of doing this in user mode is ordering:
- * a DLL unloaded ahead of ExNtdll during shutdown that queries this before our
- * detach runs would still see FALSE. That window is documented rather than
- * papered over, and the value returned is always a real tracked state, never a
- * hard-coded answer.
+ * We track the same condition from two signals:
+ *   1. XP's own point. kernel32 starts loader shutdown by calling
+ *      ntdll!LdrShutdownProcess (from ExitProcess, and when the last thread
+ *      exits) -- where XP's ntdll sets LdrpShutdownInProgress. ExWrapper's
+ *      loader layer (ExKernel, exsxs_loader.c) interposes on that call in
+ *      kernel32's import table and reports it through
+ *      ExNtdllNoteLoaderShutdown below BEFORE the first DLL_PROCESS_DETACH,
+ *      so every DLL's detach -- in whatever order the loader runs them --
+ *      sees TRUE, as on XP. (The layer runs in every process the ExCompat
+ *      resident reaches.)
+ *   2. A fallback for a process without the layer: our own module entry point
+ *      receives DLL_PROCESS_DETACH with a non-NULL "reserved" argument
+ *      precisely when the detach is part of process termination (NULL for a
+ *      FreeLibrary unload); DllEntry sets the flag then (exntdll.c). A DLL
+ *      detached ahead of ExNtdll still sees FALSE in such a process.
+ * During normal execution -- the entire time a running application can
+ * observe this function -- the flag is FALSE, exactly as on XP; the value is
+ * always a real tracked state, never a hard-coded answer.
  *--------------------------------------------------------------------------*/
 
-/* Set by exntdll.c's DllEntry on DLL_PROCESS_DETACH during process teardown.
- * Declared volatile because it is written from the loader callback and read
- * from arbitrary application threads. */
+/* Set when loader shutdown begins (see above). Declared volatile because it is
+ * written from the loader path and read from arbitrary application threads. */
 volatile LONG g_exNtdllShutdownInProgress = 0;
 
 BOOLEAN WINAPI ExNtdllRtlDllShutdownInProgress(void)
 {
     return (BOOLEAN)(g_exNtdllShutdownInProgress != 0);
+}
+
+/* The loader layer's report that kernel32 is calling LdrShutdownProcess: the
+ * process is terminating and DLL_PROCESS_DETACH notifications follow. */
+VOID WINAPI ExNtdllNoteLoaderShutdown(void)
+{
+    g_exNtdllShutdownInProgress = 1;
 }
 
 /*--------------------------------------------------------------------------

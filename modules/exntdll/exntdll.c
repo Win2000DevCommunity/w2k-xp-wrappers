@@ -2163,8 +2163,10 @@ ULONG WINAPI ExNtdllRtlRandomEx(PULONG Seed)
 extern void ExNtdllKeyedEventThreadDetach(void);
 
 /* Implemented in exntdll_rtlmisc.c: the process-shutdown flag that backs
- * RtlDllShutdownInProgress. We set it here because only the loader callback
- * can tell us the process is terminating. */
+ * RtlDllShutdownInProgress. ExKernel's loader layer sets it first, when
+ * kernel32 calls LdrShutdownProcess (ExNtdllNoteLoaderShutdown); our own
+ * process-teardown detach below is the fallback for a process the layer does
+ * not run in. */
 extern volatile LONG g_exNtdllShutdownInProgress;
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
@@ -2180,8 +2182,9 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         ExNtdllKeyedEventThreadDetach();           /* close this thread's park event */
     } else if (reason == DLL_PROCESS_DETACH) {
         /* A non-NULL "reserved" means the detach is part of process teardown
-         * (not a FreeLibrary unload): from this point loader shutdown is in
-         * progress, which is what RtlDllShutdownInProgress reports. */
+         * (not a FreeLibrary unload): loader shutdown is in progress, which is
+         * what RtlDllShutdownInProgress reports (normally already recorded at
+         * LdrShutdownProcess; see exntdll_rtlmisc.c). */
         if (reserved != NULL)
             g_exNtdllShutdownInProgress = 1;
     }

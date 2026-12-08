@@ -370,7 +370,7 @@ Known open items (being worked on; see `DEFERRED_LOWLEVEL.md`, "Office 2010 appl
 Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer feature control
 (urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have -- not even
 Internet Explorer 6 SP1, the last for Windows 2000 (feature control came with Windows XP SP2);
-OneNote creates its first notebook and then shows Office's crash report (being traced); SharePoint
+SharePoint
 Workspace (GROOVE.EXE) now starts -- its exit -5 (Windows XP's CopyFileEx flags) and its exit 2
 (Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and, given MSXML 3.0 SP9 or later
 (section 2a), its first-run wizard creates the account (Windows XP's `CryptProtectData`,

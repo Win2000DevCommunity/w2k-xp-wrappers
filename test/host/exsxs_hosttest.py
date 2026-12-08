@@ -802,15 +802,20 @@ def test_load_and_child(driver, tree, system, crt, mfc):
 
 def test_integration(tree, crt, mfc, system):
     """ExKernelSxsInitializeProcess on a synthetic kernel32; LoadLibrary and
-    CreateProcess through its import slots; the process default (WORD.EXE's)."""
+    CreateProcess through its import slots; the process default (WORD.EXE's);
+    process shutdown (LdrShutdownProcess) and Windows 2000's mlang.dll."""
     driver = start(tree)
     search = "%s;%s;%s" % (APP, system, tree.windows)
     check(driver.call("IMAGEPATH", APP + "\\WORD.EXE") == "OK", "integration: process image")
+    check(driver.call("MLANG", "w2k") == "OK", "integration: Windows 2000's mlang.dll loaded with the process")
     reply = driver.call("LOADLIB", "msvcr90.dll", search, "0")
     check(reply == "OK status=0 calls=1 path=%s name=msvcr90.dll characteristics=0 lasterror_in=4321 "
           "lasterror_out=1234" % search, "integration: before INIT the loader is called directly", reply)
+    reply = driver.call("HEAPDESTROY")
+    check(reply == "OK slot=genuine result=1 genuine_calls=1 lasterror=4321",
+          "shutdown: before INIT mlang.dll's HeapDestroy is untouched", reply)
     reply = driver.call("INIT")
-    check(reply == "OK init=1 createprocess=hooked loaddll=hooked decoy=intact ordinal=intact",
+    check(reply == "OK init=1 createprocess=hooked loaddll=hooked shutdown=hooked decoy=intact ordinal=intact",
           "integration: interposition on kernel32's ntdll imports only", reply)
     check(driver.call("INIT") == reply, "integration: initialization is idempotent")
     reply = driver.call("LOADLIB", "msvcr90.dll", search, "0")
@@ -830,6 +835,38 @@ def test_integration(tree, crt, mfc, system):
     check(reply == "OK status=0 calls=1 dllpath=%s" % search, "integration: unmanifested child unchanged", reply)
     check(driver.call("FINDDLL", "msvcr90.dll") == "OK %s\\msvcr90.dll" % crt,
           "integration: msvcr90's DllMain check (FindActCtxSectionString via the process default)")
+
+    # Process shutdown (exkernel_shutdown.c). Windows 2000's MLang destroys its
+    # private heap in its detach; while the process runs that stays as it is.
+    reply = driver.call("HEAPDESTROY")
+    check(reply == "OK slot=hooked result=1 genuine_calls=1 lasterror=4321",
+          "shutdown: mlang.dll loaded with the process corrected at INIT; heap destroyed while running", reply)
+    check(driver.call("MLANG", "xp") == "OK", "shutdown: XP's mlang.dll design (no HeapCreate) loaded")
+    driver.call("LOADLIB", "msvcr90.dll", search, "0")
+    reply = driver.call("HEAPDESTROY")
+    check(reply == "OK slot=genuine result=1 genuine_calls=1 lasterror=4321",
+          "shutdown: XP's design is left alone", reply)
+    check(driver.call("MLANG", "w2k") == "OK", "shutdown: Windows 2000's mlang.dll loaded again, later")
+    driver.call("LOADLIB", "msvcr90.dll", search, "%x" % DONT_RESOLVE_DLL_REFERENCES)
+    reply = driver.call("HEAPDESTROY")
+    check(reply == "OK slot=genuine result=1 genuine_calls=1 lasterror=4321",
+          "shutdown: a DONT_RESOLVE_DLL_REFERENCES load corrects nothing", reply)
+    reply = driver.call("LOADLIB", "msvcr90.dll", search, "0")
+    check(reply.endswith(" lasterror_in=4321 lasterror_out=1234"),
+          "shutdown: the correction after a load keeps the loader's last error", reply)
+    reply = driver.call("HEAPDESTROY")
+    check(reply == "OK slot=hooked result=1 genuine_calls=1 lasterror=4321",
+          "shutdown: mlang.dll loaded later is corrected after that LoadLibrary", reply)
+    driver.call("LOADLIB", "msvcr90.dll", search, "0")
+    reply = driver.call("HEAPDESTROY")
+    check(reply == "OK slot=hooked result=1 genuine_calls=1 lasterror=4321",
+          "shutdown: the correction is applied once (the genuine target is never the hook)", reply)
+    reply = driver.call("SHUTDOWN")
+    check(reply == "OK status=0 genuine_calls=1 notes=1 noted_before_detach=1",
+          "shutdown: LdrShutdownProcess reports to ExNtdll before the first detach", reply)
+    reply = driver.call("HEAPDESTROY")
+    check(reply == "OK slot=hooked result=1 genuine_calls=0 lasterror=4321",
+          "shutdown: during process termination mlang.dll's heap outlives its detach (XP's lifetime)", reply)
     driver.process.stdin.close()
     driver.process.wait()
 

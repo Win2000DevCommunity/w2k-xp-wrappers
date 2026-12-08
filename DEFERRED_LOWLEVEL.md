@@ -1297,10 +1297,10 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
 - **Still open** (traced, not yet fixed): Outlook's Social Connector imports urlmon
   `CoInternetSetFeatureEnabled` (Internet Explorer's feature control, which came with
   Windows XP SP2: neither Windows 2000's IE 5.01 nor IE 6 SP1 has it), and InfoPath
-  delay-imports it with `CreateURLMonikerEx`; OneNote shows Office's crash report on its first
-  start (see "Office's ink components cannot load" below; the blank "initial sections"
-  location of the early runs is no longer seen, and Word's "Product Activation Failed" is
-  fixed: see "Office 2010 applications: the license cannot be verified" below); InfoPath asks
+  delay-imports it with `CreateURLMonikerEx`; (OneNote's crash report on closing is fixed: see
+  "OneNote's crash report on closing" below; the blank "initial sections" location of the early
+  runs is no longer seen, and Word's "Product Activation Failed" is fixed: see "Office 2010
+  applications: the license cannot be verified" below); InfoPath asks
   for Internet Explorer 6 (a user prerequisite: IE 6 SP1 is the last for Windows 2000);
   delay-loaded XP additions in cryptui, dbghelp (minidumps), iphlpapi (`GetBestInterfaceEx`)
   and wininet (`InternetGetCookieExW`) are reached only on particular paths (crypt32's Base64
@@ -1787,11 +1787,86 @@ which OneNote never got past "OneNote cannot create all of the initial sections"
 to #17 it creates its notebook ("Opening notebooks on this computer...", then its window "OneNote
 keeps track of stuff at Work, Home, or School") and the crash report follows within half a
 minute. Its trace is under way on the first-start state (a fresh copy of the run #5 master,
-ExWrapper upgraded, OneNote started alone under the tracer).
+ExWrapper upgraded, OneNote started alone under the tracer). Found and fixed: see the next
+section.
 
 **Still open around ink:** IACOM2.DLL (ink analysis, Office's own) imports `faultrep.dll`
 (`ReportFault`, Windows XP's error reporting), which Windows 2000 lacks; it is loaded only when
 ink analysis is used.
+
+### Office 2010: OneNote's crash report on closing — Windows 2000's MLang heap (2026-12-08)
+
+**Where it crashes.** The per-process tracer saw nothing wrong: ONENOTE.EXE reaches
+`ExitProcess` normally, and the report ("Microsoft OneNote has encountered a problem and needs to
+close") is shown by DW20.EXE, which Office's own exception filter starts and which then restarts
+OneNote. A system-wide crash catcher (`harness/capture_crashes.py`: kernel32!
+UnhandledExceptionFilter, the first-chance fatal exceptions through ntdll!
+KiUserExceptionDispatcher and every CreateProcess, in all processes, through the QEMU gdb stub)
+caught it inside OneNote's exit: an access violation reading 0x06881ED0 at
+**fpsrvutl.dll+0x88470**, with the call chain MSVCR90's `exit` -> kernel32!ExitProcess ->
+ntdll!LdrShutdownProcess -> fpsrvutl.dll's DLL_PROCESS_DETACH -> its C++ static destructors.
+The register dump names the object: esi points at a static object of fpsrvutl.dll holding
+{ the module handle of mlang.dll (0x75D50000), the interface 0x06881ED0, the interface
+0x06881F10 }; the destructor (FUN_3f968466 in Ghidra) calls Release on the two interfaces and then
+FreeLibrary(mlang.dll), and the first Release faults reading the object's vtable pointer.
+
+**Why on Windows 2000 only.** The interfaces are MLang objects (Internet Explorer's
+multi-language component, mlang.dll). Windows 2000's MLang (mlang.dll 5.00.3700.6655, SP4)
+allocates every object through its operator new from a **private heap** it creates on first use
+(`HeapCreate(0, 0, 0)`, then `HeapAlloc`), and its DLL_PROCESS_DETACH destroys that heap
+unconditionally -- also when the detach is part of process termination (FUN_75d557f0: the only
+`HeapDestroy` call in the DLL). Windows XP's MLang (6.00.2900.5512) has the very same detach
+routine (FUN_75cf17f3: the same three critical sections, then `HeapDestroy` of the heap in the
+same slot if there is one) but never creates that heap: it imports no `HeapCreate` and allocates
+from the C runtime's heap (`malloc` in msvcrt; its attach probes it with `malloc(2)` / `free`
+where Windows 2000's probes its own heap). So on XP nothing is destroyed at detach and an MLang
+object stays valid until the process is gone, whatever order the detaches run in. The loader detaches DLLs in reverse order
+of initialization; fpsrvutl.dll loads mlang.dll after it initialized itself, so mlang.dll detaches
+first -- on Windows 2000 its heap, with the objects fpsrvutl.dll still holds, is gone by the time
+fpsrvutl.dll's destructor releases them. It happens whenever OneNote closes after a session that
+created those MLang objects (its first start, which creates the first notebook, always does).
+The critical sections MLang deletes at its detach are not the difference (XP's MLang deletes the
+same ones); only the heap is.
+
+**The correction (ExKernel, `modules/exkernel/exkernel_shutdown.c`; ExNtdll).** Two pieces of
+Windows XP's process-shutdown semantics, at the kernel32 -> ntdll loader boundary where
+ExKernel's loader layer already works (it interposes on kernel32's import of
+ntdll!RtlCreateProcessParameters and ntdll!LdrLoadDll; started in every process the ExCompat
+resident reaches):
+  1. **"Shutdown in progress" from XP's point.** kernel32 starts loader shutdown by calling
+     ntdll!LdrShutdownProcess (from ExitProcess, also for the last thread's ExitThread); XP's ntdll
+     marks shutdown as in progress right there, before the first DLL_PROCESS_DETACH, and
+     `RtlDllShutdownInProgress()` reports it. Windows 2000 keeps that flag private and exports no
+     `RtlDllShutdownInProgress`; ExNtdll implements the export, until now from its own
+     process-teardown detach only -- too late for every DLL detached before ExNtdll. ExKernel now
+     interposes on kernel32's import of LdrShutdownProcess (kernel32's import table, in memory) and
+     reports the start of shutdown to ExNtdll (`ExNtdllNoteLoaderShutdown`, an ExWrapper-internal
+     export) before calling the genuine routine, so every DLL's detach sees TRUE, as on XP.
+     ExNtdll's own detach stays as the fallback for a process the layer does not run in.
+  2. **Windows 2000's MLang keeps XP's object lifetime.** mlang.dll's import of
+     kernel32!HeapDestroy is pointed (in memory) at `ExKernelMlangHeapDestroy`: while the process
+     is ending (after LdrShutdownProcess began) it leaves the heap to the destruction of the
+     process, which releases every heap the process has -- so MLang's objects stay valid until the
+     process is gone, as XP's do; whenever else mlang.dll destroys its heap (a FreeLibrary while
+     the process goes on) the genuine HeapDestroy runs, as always. Applied only to an mlang.dll of
+     that private-heap design (it imports both HeapCreate and HeapDestroy from kernel32; XP's
+     MLang imports no HeapCreate), only once its imports are resolved, whether it was loaded with
+     the process (checked when the layer starts) or later: every successful LoadLibrary through the
+     layer (not DONT_RESOLVE_DLL_REFERENCES) is followed by `ExKernelApplyModuleFixups`, which keeps
+     the caller's last-error value.
+
+**Checked.** `test/host/exsxs_hosttest.py` (ASan + UBSan, 32-bit; 208 checks, 12 new): the
+synthetic kernel32 gains an ntdll!LdrShutdownProcess import, interposed at INIT and nothing else
+touched; LdrShutdownProcess through kernel32's slot reports to ExNtdll before the genuine routine
+runs; a synthetic mlang.dll in Windows 2000's design (KERNEL32 imports HeapDestroy, HeapFree,
+HeapCreate, HeapAlloc) loaded with the process is corrected at INIT, one loaded later after its
+LoadLibrary (not after a DONT_RESOLVE_DLL_REFERENCES load), XP's design (HeapDestroy alone) never;
+the correction is applied once (the genuine target is never the hook); while the process runs
+HeapDestroy reaches the genuine routine, during shutdown it does not; the loader's last error
+survives. Upgrade acceptance run #18 (2026-12-08): OneNote creates its first notebook, opens
+"OneNote keeps track of stuff at Work, Home, or School" and **closes without a crash report** (runs
+#11 to #17 showed one every time); AESPROV 20/20, FILECOPY 15/15, CRYPT32 26/26, OLEI8 6384/6384,
+9 of 10 applications start (PowerPoint: the DirectX 9.0c prerequisite).
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 

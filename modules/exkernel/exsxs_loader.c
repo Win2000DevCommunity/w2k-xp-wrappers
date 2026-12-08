@@ -63,8 +63,14 @@
   The interposition is reentrancy-safe (a per-thread flag: the layer's own file
   and registry work never re-enters it), preserves the caller's last-error value,
   and passes every call through unchanged when there is nothing to do.
+
+  The same per-process start also brings Windows XP's process-shutdown
+  semantics (exkernel_shutdown.c: kernel32's call to ntdll!LdrShutdownProcess),
+  and every successful LoadLibrary is followed by the corrections that file
+  makes to Windows 2000 system DLLs as they load (exkernel_loader.h).
 ===========================================================================*/
 #include "exsxs_private.h"
+#include "exkernel_loader.h"
 
 __declspec(dllimport) DWORD WINAPI TlsAlloc(void);
 __declspec(dllimport) PVOID WINAPI TlsGetValue(DWORD index);
@@ -523,6 +529,12 @@ static NTSTATUS WINAPI ExSxsLdrLoadDll(PWSTR dllPath, PULONG dllCharacteristics,
                               redirectedPath != NULL ? &redirectedName : dllName, dllHandle);
     ExSxsFree(effectiveSearchPath);
     ExSxsFree(redirectedPath);
+    /* A load that resolved imports may have brought in a Windows 2000 system
+       DLL that needs XP's behaviour (exkernel_shutdown.c); the last error is
+       left as the loader set it. */
+    if (status >= 0 && (dllCharacteristics == NULL ||
+                        (*dllCharacteristics & EXSXS_IMAGE_FILE_EXECUTABLE_IMAGE) == 0))
+        ExKernelApplyModuleFixups();
     return status;
 }
 
@@ -616,8 +628,8 @@ static NTSTATUS WINAPI ExSxsRtlCreateProcessParameters(
 
 /* Interpose on one kernel32 -> ntdll call: record the genuine target first (so
    a call racing the installation can never find the hook without its target),
-   then rewrite the slot. */
-static BOOL ExSxsInterpose(HMODULE kernel32, const char *routineName, PVOID hook, PVOID *genuine)
+   then rewrite the slot. Shared with exkernel_shutdown.c (exkernel_loader.h). */
+BOOL ExKernelInterposeLoaderCall(HMODULE kernel32, const char *routineName, PVOID hook, PVOID *genuine)
 {
     PVOID *slot = ExCoreFindImportSlot(kernel32, "ntdll.dll", routineName);
     if (slot == NULL || *slot == NULL || *slot == hook) return FALSE;
@@ -629,9 +641,11 @@ static BOOL ExSxsInterpose(HMODULE kernel32, const char *routineName, PVOID hook
  * ExKernelSxsInitializeProcess -- bring Side-by-Side to the calling process:
  * create the process default activation context from the executable's manifest
  * and interpose on kernel32's process-creation and LoadLibrary calls into the
- * ntdll loader. Idempotent and failure-tolerant: when any piece is unavailable
- * the process simply keeps Windows 2000's own behaviour. Called by the ExCompat
- * resident as each process starts (exported by name for that purpose).
+ * ntdll loader; then start Windows XP's process-shutdown semantics
+ * (exkernel_shutdown.c), which also live at that boundary. Idempotent and
+ * failure-tolerant: when any piece is unavailable the process simply keeps
+ * Windows 2000's own behaviour. Called by the ExCompat resident as each process
+ * starts (exported by name for that purpose).
  */
 BOOL WINAPI ExKernelSxsInitializeProcess(void)
 {
@@ -653,8 +667,12 @@ BOOL WINAPI ExKernelSxsInitializeProcess(void)
 
     kernel32 = GetModuleHandleW(kKernel32);
     if (kernel32 == NULL) return FALSE;
-    ExSxsInterpose(kernel32, "RtlCreateProcessParameters", (PVOID)ExSxsRtlCreateProcessParameters,
-                   (PVOID *)&g_realRtlCreateProcessParameters);
-    ExSxsInterpose(kernel32, "LdrLoadDll", (PVOID)ExSxsLdrLoadDll, (PVOID *)&g_realLdrLoadDll);
+    ExKernelInterposeLoaderCall(kernel32, "RtlCreateProcessParameters", (PVOID)ExSxsRtlCreateProcessParameters,
+                                (PVOID *)&g_realRtlCreateProcessParameters);
+    ExKernelInterposeLoaderCall(kernel32, "LdrLoadDll", (PVOID)ExSxsLdrLoadDll, (PVOID *)&g_realLdrLoadDll);
+
+    /* Process termination: XP's "shutdown in progress" and the corrections to
+       Windows 2000 system DLLs that depend on it (exkernel_shutdown.c). */
+    ExKernelInitializeShutdownSemantics(kernel32);
     return TRUE;
 }

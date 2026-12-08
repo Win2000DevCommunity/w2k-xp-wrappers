@@ -16,13 +16,17 @@
 
   The in-process integration is exercised end to end: the driver builds a small
   PE image in memory standing in for kernel32.dll -- its import table names
-  ntdll.dll!RtlCreateProcessParameters and ntdll.dll!LdrLoadDll (plus a decoy
-  import of the same name from another DLL and a by-ordinal import) -- and
-  registers it as the loaded kernel32. ExKernelSxsInitializeProcess then
-  interposes on that import table exactly as it does on Windows, and the LOADLIB
-  and CREATEPROC commands call through the import slots, as kernel32's
-  LoadLibrary and CreateProcess do, into recording stand-ins for the ntdll
-  routines.
+  ntdll.dll!RtlCreateProcessParameters, ntdll.dll!LdrLoadDll and
+  ntdll.dll!LdrShutdownProcess (plus a decoy import of the same name from
+  another DLL and a by-ordinal import) -- and registers it as the loaded
+  kernel32. ExKernelSxsInitializeProcess then interposes on that import table
+  exactly as it does on Windows, and the LOADLIB, CREATEPROC and SHUTDOWN
+  commands call through the import slots, as kernel32's LoadLibrary,
+  CreateProcess and ExitProcess do, into recording stand-ins for the ntdll
+  routines. The process-shutdown semantics (exkernel_shutdown.c, also included
+  directly) are exercised the same way on a synthetic mlang.dll in Windows
+  2000's design (kernel32 HeapCreate + HeapDestroy imports) or XP's (no
+  HeapCreate), whose HeapDestroy slot the HEAPDESTROY command calls through.
 
   Commands: one per line, fields separated by TAB; "-" means absent/NULL.
   Replies are one line: "OK ...", "NONE", "FAIL" or "ERR <code>".
@@ -49,12 +53,17 @@
     INIT                            ExKernelSxsInitializeProcess
     LOADLIB <dll name> <dll path> <characteristics>   through kernel32's slot
     CREATEPROC <exe path> <dll path>                  through kernel32's slot
+    MLANG <w2k|xp|->                a fresh synthetic mlang.dll is now loaded
+                                    (Windows 2000's or XP's design), or none
+    HEAPDESTROY                     mlang.dll's HeapDestroy, through its slot
+    SHUTDOWN                        LdrShutdownProcess, through kernel32's slot
 ===========================================================================*/
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../../modules/exkernel/exsxs_loader.c"
+#include "../../modules/exkernel/exkernel_shutdown.c"
 
 /* host shim extension points (win32_hostshim.c, win32_fileshim.c) */
 typedef struct { const char *name; void *address; } HOST_EXPORT;
@@ -91,6 +100,10 @@ BOOL   WINAPI ExKernelFindActCtxSectionStringW(DWORD flags, const void *extensio
                                                LPCWSTR stringToFind, PVOID returnedData);
 BOOL   WINAPI ExKernelSetDllDirectoryW(LPCWSTR path);
 
+/* ExNtdll's report of loader shutdown (ExNtdllNoteLoaderShutdown): counted. */
+static int g_loaderShutdownNotes;
+static VOID WINAPI RecordNoteLoaderShutdown(void) { g_loaderShutdownNotes++; }
+
 static const HOST_EXPORT kExNtdllExports[] = {
     { "RtlCreateActivationContext",            (void *)ExNtdllRtlCreateActivationContext },
     { "RtlAddRefActivationContext",            (void *)ExNtdllRtlAddRefActivationContext },
@@ -106,6 +119,7 @@ static const HOST_EXPORT kExNtdllExports[] = {
     { "ExNtdllGetProcessDefaultActivationContext", (void *)ExNtdllGetProcessDefaultActivationContext },
     { "ExNtdllSetSystemDefaultActivationContext",  (void *)ExNtdllSetSystemDefaultActivationContext },
     { "ExNtdllGetSystemDefaultActivationContext",  (void *)ExNtdllGetSystemDefaultActivationContext },
+    { "ExNtdllNoteLoaderShutdown",                 (void *)RecordNoteLoaderShutdown },
     { NULL, NULL }
 };
 
@@ -202,9 +216,11 @@ static BYTE g_kernel32Image[HOST_IMAGE_SIZE] __attribute__((aligned(16)));
 #define K32_DECOY_NAME_TABLE    0x2C0u
 #define K32_DECOY_SLOTS         0x2D0u
 #define K32_NTDLL_NAME_TABLE    0x300u
-#define K32_NTDLL_SLOTS         0x340u     /* [0] RtlCreateProcessParameters [1] ordinal [2] LdrLoadDll */
+#define K32_NTDLL_SLOTS         0x340u     /* [0] RtlCreateProcessParameters [1] ordinal [2] LdrLoadDll
+                                              [3] LdrShutdownProcess */
 #define K32_BYNAME_CREATE       0x400u
 #define K32_BYNAME_LOADDLL      0x430u
+#define K32_BYNAME_SHUTDOWN     0x460u
 
 static int   g_genuineLoadCalls, g_genuineCreateCalls;
 static WCHAR g_seenSearchPath[8192], g_seenName[1024], g_seenChildPath[8192];
@@ -252,6 +268,16 @@ static NTSTATUS WINAPI GenuineRtlCreateProcessParameters(
 static NTSTATUS WINAPI DecoyLdrLoadDll(PWSTR a, PULONG b, EXSXS_UNICODE_STRING *c, PVOID *d)
 { (void)a; (void)b; (void)c; (void)d; return (NTSTATUS)0xC0000135; }
 
+/* LdrShutdownProcess: counts its calls and records whether ExNtdll had already
+   been told -- XP marks shutdown in progress before the first detach. */
+static int g_genuineShutdownCalls, g_notesBeforeGenuineShutdown;
+static NTSTATUS WINAPI GenuineLdrShutdownProcess(void)
+{
+    g_genuineShutdownCalls++;
+    g_notesBeforeGenuineShutdown = g_loaderShutdownNotes;
+    return 0;
+}
+
 static void Put32(ULONG rva, ULONG value) { memcpy(g_kernel32Image + rva, &value, 4); }
 
 static void BuildSyntheticKernel32(void)
@@ -281,11 +307,57 @@ static void BuildSyntheticKernel32(void)
     Put32(K32_NTDLL_NAME_TABLE + 0, K32_BYNAME_CREATE);
     Put32(K32_NTDLL_NAME_TABLE + 4, 0x80000010u);       /* an import by ordinal (16) */
     Put32(K32_NTDLL_NAME_TABLE + 8, K32_BYNAME_LOADDLL);
+    Put32(K32_NTDLL_NAME_TABLE + 12, K32_BYNAME_SHUTDOWN);
     Put32(K32_NTDLL_SLOTS + 0, (ULONG)(ULONG_PTR)GenuineRtlCreateProcessParameters);
     Put32(K32_NTDLL_SLOTS + 4, 0xDEAD0010u);
     Put32(K32_NTDLL_SLOTS + 8, (ULONG)(ULONG_PTR)GenuineLdrLoadDll);
+    Put32(K32_NTDLL_SLOTS + 12, (ULONG)(ULONG_PTR)GenuineLdrShutdownProcess);
     strcpy((char *)image + K32_BYNAME_CREATE + 2, "RtlCreateProcessParameters");
     strcpy((char *)image + K32_BYNAME_LOADDLL + 2, "LdrLoadDll");
+    strcpy((char *)image + K32_BYNAME_SHUTDOWN + 2, "LdrShutdownProcess");
+}
+
+/*---------------------------------------------------------------------------
+  The synthetic mlang.dll: one KERNEL32.DLL import descriptor, in Windows
+  2000's design (HeapDestroy, HeapFree, HeapCreate, HeapAlloc -- the MLang 5.0
+  private heap) or XP's (HeapDestroy alone, as MLang 6.0 imports it). Its
+  HeapDestroy slot holds a recording stand-in for kernel32!HeapDestroy.
+---------------------------------------------------------------------------*/
+static BYTE g_mlangImage[HOST_IMAGE_SIZE] __attribute__((aligned(16)));
+
+#define MLANG_IMPORT_DESCRIPTORS 0x200u    /* KERNEL32.DLL, terminator */
+#define MLANG_NAME_KERNEL32      0x280u
+#define MLANG_NAME_TABLE         0x300u
+#define MLANG_SLOTS              0x340u    /* [0] HeapDestroy [1..3] the others */
+#define MLANG_BYNAME             0x400u    /* 0x20 bytes per IMAGE_IMPORT_BY_NAME */
+
+static int g_genuineHeapDestroyCalls;
+static BOOL WINAPI GenuineHeapDestroy(HANDLE heap) { (void)heap; g_genuineHeapDestroyCalls++; return TRUE; }
+static void WINAPI OtherHeapRoutine(void) { }
+
+static void PutMlang32(ULONG rva, ULONG value) { memcpy(g_mlangImage + rva, &value, 4); }
+
+static void BuildSyntheticMlang(int privateHeapDesign)
+{
+    static const char *const kImports[] = { "HeapDestroy", "HeapFree", "HeapCreate", "HeapAlloc" };
+    unsigned int count = privateHeapDesign ? 4u : 1u, i;
+    memset(g_mlangImage, 0, HOST_IMAGE_SIZE);
+    g_mlangImage[0] = 'M'; g_mlangImage[1] = 'Z';
+    PutMlang32(0x3C, 0x80);                                   /* e_lfanew */
+    memcpy(g_mlangImage + 0x80, "PE\0\0", 4);
+    PutMlang32(0x80 + 24 + 56, HOST_IMAGE_SIZE);             /* SizeOfImage */
+    PutMlang32(0x80 + 24 + 104, MLANG_IMPORT_DESCRIPTORS);   /* data directory 1: imports */
+    PutMlang32(MLANG_IMPORT_DESCRIPTORS + 0,  MLANG_NAME_TABLE);
+    PutMlang32(MLANG_IMPORT_DESCRIPTORS + 4,  0xFFFFFFFFu);  /* bound, as the real file is */
+    PutMlang32(MLANG_IMPORT_DESCRIPTORS + 12, MLANG_NAME_KERNEL32);
+    PutMlang32(MLANG_IMPORT_DESCRIPTORS + 16, MLANG_SLOTS);
+    strcpy((char *)g_mlangImage + MLANG_NAME_KERNEL32, "KERNEL32.DLL");
+    for (i = 0; i < count; i++) {
+        PutMlang32(MLANG_NAME_TABLE + 4 * i, MLANG_BYNAME + 0x20 * i);
+        strcpy((char *)g_mlangImage + MLANG_BYNAME + 0x20 * i + 2, kImports[i]);
+        PutMlang32(MLANG_SLOTS + 4 * i, (ULONG)(ULONG_PTR)(i == 0 ? (void *)GenuineHeapDestroy
+                                                                    : (void *)OtherHeapRoutine));
+    }
 }
 
 static PVOID Slot(ULONG rva) { PVOID value; memcpy(&value, g_kernel32Image + rva, sizeof(value)); return value; }
@@ -541,10 +613,11 @@ static const char *SlotState(ULONG rva, PVOID hook, PVOID genuine)
 static void CommandInit(void)
 {
     BOOL initialized = ExKernelSxsInitializeProcess();
-    printf("OK init=%d createprocess=%s loaddll=%s decoy=%s ordinal=%s\n", initialized,
+    printf("OK init=%d createprocess=%s loaddll=%s shutdown=%s decoy=%s ordinal=%s\n", initialized,
            SlotState(K32_NTDLL_SLOTS + 0, (PVOID)ExSxsRtlCreateProcessParameters,
                      (PVOID)GenuineRtlCreateProcessParameters),
            SlotState(K32_NTDLL_SLOTS + 8, (PVOID)ExSxsLdrLoadDll, (PVOID)GenuineLdrLoadDll),
+           SlotState(K32_NTDLL_SLOTS + 12, (PVOID)ExKernelLdrShutdownProcess, (PVOID)GenuineLdrShutdownProcess),
            Slot(K32_DECOY_SLOTS) == (PVOID)DecoyLdrLoadDll ? "intact" : "changed",
            Slot(K32_NTDLL_SLOTS + 4) == (PVOID)(ULONG_PTR)0xDEAD0010u ? "intact" : "changed");
 }
@@ -584,6 +657,42 @@ static void CommandCreateProcess(char **f)
     printf("OK status=%lx calls=%d dllpath=", (unsigned long)status, g_genuineCreateCalls - callsBefore);
     PrintWide(g_seenChildPath); putchar('\n');
     free(image); free(dllPath);
+}
+
+static void CommandMlang(char **f)
+{
+    if (strcmp(f[1], "-") == 0) {
+        HostRegisterModule("mlang.dll", NULL);              /* unloaded */
+    } else {
+        BuildSyntheticMlang(strcmp(f[1], "w2k") == 0);
+        HostRegisterImage("mlang.dll", g_mlangImage, HOST_IMAGE_SIZE);
+    }
+    puts("OK");
+}
+
+static void CommandHeapDestroy(void)
+{
+    EXKERNEL_PFN_HeapDestroy destroy;
+    PVOID target;
+    int callsBefore = g_genuineHeapDestroyCalls;
+    BOOL result;
+    memcpy(&target, g_mlangImage + MLANG_SLOTS, sizeof(target));
+    destroy = (EXKERNEL_PFN_HeapDestroy)target;
+    SetLastError(4321u);
+    result = destroy((HANDLE)(ULONG_PTR)0x00350000u);
+    printf("OK slot=%s result=%d genuine_calls=%d lasterror=%lu\n",
+           target == (PVOID)ExKernelMlangHeapDestroy ? "hooked" : target == (PVOID)GenuineHeapDestroy ? "genuine" : "other",
+           result, g_genuineHeapDestroyCalls - callsBefore, (unsigned long)GetLastError());
+}
+
+static void CommandShutdown(void)
+{
+    EXKERNEL_PFN_LdrShutdownProcess shutdown = (EXKERNEL_PFN_LdrShutdownProcess)Slot(K32_NTDLL_SLOTS + 12);
+    int callsBefore = g_genuineShutdownCalls, notesBefore = g_loaderShutdownNotes;
+    NTSTATUS status = shutdown();
+    printf("OK status=%lx genuine_calls=%d notes=%d noted_before_detach=%d\n", (unsigned long)status,
+           g_genuineShutdownCalls - callsBefore, g_loaderShutdownNotes - notesBefore,
+           g_notesBeforeGenuineShutdown - notesBefore);
 }
 
 int main(void)
@@ -630,6 +739,9 @@ int main(void)
         else if (!strcmp(fields[0], "INIT"))                     CommandInit();
         else if (!strcmp(fields[0], "LOADLIB")    && count == 4) CommandLoadLibrary(fields);
         else if (!strcmp(fields[0], "CREATEPROC") && count == 3) CommandCreateProcess(fields);
+        else if (!strcmp(fields[0], "MLANG")      && count == 2) CommandMlang(fields);
+        else if (!strcmp(fields[0], "HEAPDESTROY"))              CommandHeapDestroy();
+        else if (!strcmp(fields[0], "SHUTDOWN"))                 CommandShutdown();
         else puts("ERR badcommand");
     }
     return 0;
