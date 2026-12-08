@@ -26,7 +26,7 @@
 # ExWrapper's augmented set maps them (Windows 2000 has no ASLR); see
 # capture_licensetrace.py for the same constants.
 
-import sys, time, os
+import sys, time, os, struct
 # gdbtrace_common.py sits beside this script (harness/); the test lab keeps a
 # copy in /home/claude/vm as well.
 sys.path.insert(0, "/home/claude/vm")
@@ -38,6 +38,9 @@ KERNEL32_UNHANDLEDEXCEPTIONFILTER = 0x7c59bd28
 KERNEL32_CREATEPROCESSW = 0x7c596935
 KERNEL32_CREATEPROCESSA = 0x7c594ff4
 NTDLL_KIUSEREXCEPTIONDISPATCHER = 0x77f91bb8
+# x86 CONTEXT: where the general registers are.
+CONTEXT_REGISTERS = (("eax", 0xB0), ("ebx", 0xA4), ("ecx", 0xAC), ("edx", 0xA8), ("esi", 0xA0),
+                     ("edi", 0x9C), ("ebp", 0xB4))
 # Exceptions that end a process when nothing handles them.
 FATAL_CODES = (0xC0000005, 0xC000001D, 0xC00000FD, 0xC0000094, 0xC0000096, 0xC0000006,
                0xC0000374, 0xC0000409, 0xC0000420)
@@ -72,6 +75,17 @@ def describe_exception(record, context, title):
     fault_esp = read_u32(context + CONTEXT_ESP) if context else 0
     if fault_esp:
         emit("      at the fault: %s\n" % " ".join(call_return_addresses(fault_esp, modules, limit=24)))
+    if context:
+        # The registers at the fault, each with what it points to: a module
+        # offset, or the first dwords of readable memory (e.g. the C++ object
+        # in esi whose member pointer faulted).
+        for name, offset in CONTEXT_REGISTERS:
+            value = read_u32(context + offset)
+            words = read_bytes(value, 16) if value >= 0x10000 else None
+            where = module_offset_text(value, modules)
+            detail = " ".join("%08x" % struct.unpack_from("<I", words, i)[0] for i in range(0, 16, 4)) \
+                if words and len(words) == 16 else "(not readable)"
+            emit("      %s=%08x %s %s\n" % (name, value, where if where != "%08x" % value else "", detail))
 
 gdb.execute("set pagination off")
 gdb.execute("set confirm off")

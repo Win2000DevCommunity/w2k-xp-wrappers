@@ -886,8 +886,10 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 memory-condition events, exsvchost_memcond.c) and preparer
   modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller (+ catalog tools);
                                 exaugment.c applies a recipe of export-table edits to a system
-                                DLL (install-time augmentation, being built: DEFERRED_LOWLEVEL.md,
-                                "OPEN (design): the shipped system DLLs carry one language ...")
+                                DLL, excatalog.c builds the per-installation certificates and
+                                signed WFP catalog for the result (install-time augmentation,
+                                being built: DEFERRED_LOWLEVEL.md, "OPEN (design): the shipped
+                                system DLLs carry one language ...")
   modules/exwmiutils/           wbem\wmiutils.dll - XP's WMI object path parser (exwmiutils_path.c)
                                 and WQL query parser (exwmiutils_query.c), an in-process COM server
   build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
@@ -913,7 +915,8 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 excrypt_strings_hosttest.py holds the shipped ExCrypt.dll to
                                 Windows XP's own crypt32.dll case by case (pip install unicorn);
                                 exaugment_hosttest.py holds the installer's DLL augmenter to the
-                                build's augmented system DLLs
+                                build's augmented system DLLs, excatalog_hosttest.py its catalog
+                                builder to build/make_catalog.py (byte-identical catalogs)
   test/officesmoke.c            on-target start-up test of the installed Office applications
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:

@@ -3261,9 +3261,29 @@ describes) is the way to use it on another language edition.
     reference reproduces all of them) and the time stamp bumped; the install-time rules on
     edited recipes; 300 truncated or damaged images without a crash or a sanitizer finding.
     160 checks, 0 failures.
-Next: the per-installation catalog (step 3; `build/make_catalog.py` is the reference to
-port), then the installer step that augments the machine's own originals (the backed-up
-ones on an upgrade) and swaps them in as today.
+  * Step 3, the catalog: `modules/exsetupgui/excatalog.c` (+ `.h`), portable C without a C
+    runtime or allocations, builds what `build/make_catalog.py` and `build/catsign/` make at
+    build time -- the Authenticode SHA-1 of each member file (the file without its CheckSum
+    field, its certificate-table directory entry and any attribute certificates), the root and
+    signer certificates laid out like build/catsign's (root CA:TRUE, critical, with
+    keyCertSign + cRLSign; signer CA:FALSE, critical, with digitalSignature and the
+    code-signing extended key usage; subject and authority key identifiers; valid 1 January
+    2000 to 31 December 2049, so a wrong clock never invalidates them), and the catalog: a
+    CTL of the members' hashes with Windows 2000's OSAttr "2:5.0" in a PKCS#7 SignedData with
+    the Authenticode signed attributes. It only lays out DER and computes digests; the RSA
+    signatures come through a callback (CryptoAPI with keys made for the one installation, in
+    the installer). `test/host/excatalog_hosttest.py` (ASan + UBSan, 32-bit): the hashes of
+    every pristine, augmented and MSI 4.5 file at hand equal make_catalog.py's (validated
+    there against Microsoft's sp5.cat); with freshly generated keys both certificates parse,
+    chain and carry exactly the names, validity and extensions above, and the catalog is
+    byte-identical to what make_catalog.py writes from the same certificates, key, files,
+    GUID, identifier and time (`make_catalog.py --check` accepts it); with the build's own
+    signing keys (present only on the build host, never in git) the certificates are
+    byte-identical to `build/catsign/exwrap_root_cert.der` and `exwrap_cert.der`. 63 checks,
+    0 failures.
+Next: the installer step that augments the machine's own originals (the backed-up ones on an
+upgrade), makes the installation's two keys through CryptoAPI, builds and installs the root
+certificate and the catalog, and swaps the results in as today.
 
 ## Rollup 1 rebase — the augmented system DLLs are built on Update Rollup 1 (KB891861)
 
