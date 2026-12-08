@@ -512,12 +512,18 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   and SharePoint Workspace opens its Launchbar**. ExCrypt also adds the binary ⇄ text conversions
   XP added to crypt32 (`CryptBinaryToStringW`, `CryptStringToBinaryW`, ...), which MSO.DLL
   imports, held to XP's own crypt32 case by case.
+- **Windows XP's Visual C++ 6.0 C++ runtime** (`msvcp60.dll`): Office's ink components
+  (`INKOBJ.DLL`, `INKDIV.DLL`, the pen input service) import it; every Windows XP has it in
+  system32, Windows 2000 does not, so they could not load (OneNote tries `INKOBJ.DLL` at every
+  start). The installer puts XP SP3's copy (taken from the user's own XP SP3 media) into
+  system32 as a shared DLL, and **Office's ink components load**.
 
 Three prerequisites come from Microsoft and are installed by the user (`OFFICE_INSTALL.md`):
 **DirectX 9.0c** (PowerPoint's OfficeArt calls Direct3D 9, part of Windows on XP SP2 and later;
 the February 2010 redistributable is the last that installs on Windows 2000), **Windows XP
-SP3's GDI+ assemblies** for the WinSxS store (`tools/xp_winsxs_payload.py <your XP SP3 CD image
-or folder>` before building the package), and **Microsoft's MSXML 3.0 update for Windows 2000
+SP3's GDI+ assemblies and its `msvcp60.dll`**, taken from the user's own XP SP3 media before
+building the package (`tools/xp_winsxs_payload.py` and `tools/xp_system_payload.py <your XP SP3
+CD image or folder>`), and **Microsoft's MSXML 3.0 update for Windows 2000
 SP4** (KB955069, MS08-069) for SharePoint Workspace: Windows 2000 SP4's MSXML 3.0 SP5 does not
 know the `MaxElementDepth` property that SharePoint Workspace sets on every XML document it
 creates, so its account wizard fails with "Property name is invalid." (Windows XP SP3 carries
@@ -732,7 +738,13 @@ transcript and an exit code for unattended / scripted installs):
    (`winsxs\`: GDI+ and the system default assembly through which XP programs load it, laid out
    by `tools/xp_winsxs_payload.py` from the user's own XP SP3 media) into the WinSxS store
    (`%SystemRoot%\WinSxS`, read from the running system): a file already there is kept, every
-   file added is recorded, and the uninstaller removes exactly those.
+   file added is recorded, and the uninstaller removes exactly those. Likewise **Windows XP
+   SP3's own system32 files Windows 2000 does not ship** (`xpsys\`: `msvcp60.dll`, the Visual
+   C++ 6.0 C++ runtime Office's ink components import, from the user's XP SP3 media by
+   `tools/xp_system_payload.py`) go into system32 as shared DLLs: a copy of the same or a newer
+   version another program installed is kept (an older one is updated), ExWrapper's use is
+   counted under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs` like every
+   installer's, and the uninstaller removes a file only when no other program counts on it.
 2. Replaces the forwarder-augmented system DLLs (kernel32, user32, advapi32, ntdll, oleaut32,
    …) in system32 via `MoveFileEx(…, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)`
    — the only safe way to swap a KnownDLL — after backing up each original for the uninstaller.
@@ -826,13 +838,18 @@ and the script stops with a clear message if anything is missing:
 - `build/msi45_redist/` — the Windows Installer 4.5 binaries and per-language message
   resources (from Microsoft's Windows Installer 4.5 redistributable).
 
-and one optional input of the same kind:
+and two optional inputs of the same kind, both from the user's own Windows XP SP3 media:
 
 - `build/xp_winsxs/` — Windows XP SP3's GDI+ and system default side-by-side assemblies in XP's
   WinSxS layout, written by `python3 tools/xp_winsxs_payload.py <XP SP3 CD .iso | CD folder |
   XP SP3 WinSxS folder>` (each file checked, byte-for-byte as XP SP3 Setup installs it). Without
   it the package still builds; programs that import `gdiplus.dll` (SharePoint Workspace) then
   cannot find GDI+.
+- `build/xp_system/` — Windows XP SP3's system32 files Windows 2000 does not ship
+  (`msvcp60.dll`), written by `python3 tools/xp_system_payload.py <XP SP3 CD .iso | CD folder |
+  XP SP3 system32 folder>` (each file checked: an x86 image with the expected version).
+  Without it the package still builds; Office's ink components (OneNote's ink among them) then
+  miss `msvcp60.dll`.
 
 The installer-based test harness (data disk + acceptance run on a clean SP4 + Rollup 1
 image) is described in `harness/INSTALL_NOTES.md`.
@@ -874,7 +891,7 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 WFP-trust catalog and the public certificates
   build/sysrepl_rollup1/,       Microsoft-binary inputs of the package (not in git;
   build/msi45_redist/,            PLACEHOLDER.txt in each)
-  build/xp_winsxs/
+  build/xp_winsxs/, build/xp_system/
   dist/ExWrapperSetup/          the assembled installer package
   test/comptest.c               comparative test harness (W2K-shim vs XP-native)
   test/result_w2k.txt, _xp.txt  captured runs on both systems (identical verdicts)
@@ -896,7 +913,8 @@ simplest option). An application uses the shimmed functions either by resolving 
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:
                                 the Office 2010 applications' forwarders), FAT helpers,
-                                xp_winsxs_payload.py (XP SP3 GDI+ assemblies from the user's media)
+                                xp_winsxs_payload.py (XP SP3 GDI+ assemblies from the user's media),
+                                xp_system_payload.py (XP SP3's msvcp60.dll from the user's media)
   delta/*.missing.txt           per-DLL lists of XP functions missing from W2K
   harness/                      QEMU test lab: unattended W2K/XP installs, data-disk builder,
                                 installer-based acceptance run (see harness/INSTALL_NOTES.md)

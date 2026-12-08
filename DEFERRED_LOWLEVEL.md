@@ -1295,13 +1295,16 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
   down. DirectX 9.0c is a Microsoft redistributable installed by the user, so it is a
   documented prerequisite (OFFICE_INSTALL.md), not something ExWrapper reimplements.
 - **Still open** (traced, not yet fixed): Outlook's Social Connector imports urlmon
-  `CoInternetSetFeatureEnabled` (Internet Explorer's feature control, IE6 for XP SP2+;
-  Windows 2000's IE 5.01 has none); OneNote shows a blank "initial sections" location
-  (Word's "Product Activation Failed" is fixed: see "Office 2010 applications: the license
-  cannot be verified" below); InfoPath asks for Internet Explorer 6 (a user prerequisite:
-  IE 6 SP1 is the last for Windows 2000); delay-loaded XP additions in crypt32 (Base64 string conversion),
-  cryptui, dbghelp (minidumps), iphlpapi (`GetBestInterfaceEx`) and wininet
-  (`InternetGetCookieExW`) are reached only on particular paths.
+  `CoInternetSetFeatureEnabled` (Internet Explorer's feature control, which came with
+  Windows XP SP2: neither Windows 2000's IE 5.01 nor IE 6 SP1 has it), and InfoPath
+  delay-imports it with `CreateURLMonikerEx`; OneNote shows Office's crash report on its first
+  start (see "Office's ink components cannot load" below; the blank "initial sections"
+  location of the early runs is no longer seen, and Word's "Product Activation Failed" is
+  fixed: see "Office 2010 applications: the license cannot be verified" below); InfoPath asks
+  for Internet Explorer 6 (a user prerequisite: IE 6 SP1 is the last for Windows 2000);
+  delay-loaded XP additions in cryptui, dbghelp (minidumps), iphlpapi (`GetBestInterfaceEx`)
+  and wininet (`InternetGetCookieExW`) are reached only on particular paths (crypt32's Base64
+  conversions are now ExCrypt's).
 
 ### Office 2010 applications: the license cannot be verified (2026-12-08)
 
@@ -1723,6 +1726,72 @@ refusals, a PEM block after other text found by CRYPT_STRING_ANY with skip 6, th
 by CRYPT_STRING_HEX_ANY as HEXASCIIADDR, a Unicode Base64 text after a byte order mark, and a hex
 text given with length 0 refused as XP refuses it); OLEI8 6384/6384, AESPROV 20/20, FILECOPY
 15/15, 9 of 10 applications start.
+
+### Office 2010: Office's ink components cannot load — Windows XP's msvcp60.dll (2026-12-08)
+
+**Found while tracing OneNote.** The API trace on the guest (`harness/capture_licensetrace.py`
+through the QEMU gdb stub, ONENOTE.EXE as its target) shows OneNote calling
+`LoadLibraryExW("<Common Files>\Microsoft Shared\INK\INKOBJ.DLL", NULL,
+LOAD_WITH_ALTERED_SEARCH_PATH)` four times within three seconds at every start, each returning
+NULL with error 126 (ERROR_MOD_NOT_FOUND). Loading INKOBJ.DLL on its own (`OFFSMOKE.EXE
+/load`) names the missing piece: "The dynamic link library MSVCP60.dll could not be found".
+Office's ink components -- the Tablet PC ink objects INKOBJ.DLL and INKDIV.DLL in `Common
+Files\Microsoft Shared\INK`, and the pen input service `wisptis.exe` -- import **msvcp60.dll,
+the Visual C++ 6.0 C++ runtime** (the Standard C++ Library). Every Windows XP has it in system32
+(XP SP3: 6.02.3104.0); Windows 2000 does not ship it (the clean SP4 + Rollup 1 system32 has only
+msvcp50.dll).
+
+**Why a payload and not a module.** msvcp60.dll is not a Windows API that ExWrapper could
+implement from XP's behaviour but a complete Microsoft runtime library (Microsoft redistributes
+it with Visual C++ 6.0). Like GDI+, it is Microsoft's file, so it comes from the user's own XP
+SP3 media: `tools/xp_system_payload.py <XP SP3 CD .iso | CD folder | XP SP3 system32>` takes
+`I386\MSVCP60.DL_` (expanded) or the system32 copy, checks it is an x86 image whose
+FileVersion starts with 6., and writes `build/xp_system/` (git-ignored); `build/
+assemble_package.sh` puts it in the package's `xpsys\`; the installer (`exwrapsetup.c`,
+Section 10c, step 1c) puts it into system32. Checked against a stock Windows 2000 SP4: every
+function XP SP3's msvcp60.dll imports exists there (76 from msvcrt.dll 6.1.9844.0, 20 from
+kernel32.dll), and the file is not in Windows File Protection's list (sfcfiles.dll), so WFP
+leaves it alone.
+
+**A shared DLL, handled as one.** Many programs' installers put their own msvcp60.dll into
+system32. The installer follows the convention every Windows 2000 installer is expected to follow
+for such files (Windows Installer's SharedDllRefCount, InstallShield, the Visual C++
+redistributables): a copy of the same or a newer version already there is kept (it is never
+downgraded), an older one is updated (the newer runtime serves that program too; an in-use copy
+is renamed aside and replaced live); `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs`
+counts the file's users under its full path -- ExWrapper adds its one reference once (an upgrade
+keeps the one it holds) and counts a copy it found there without a count as one more user, its
+owner -- and the uninstaller gives the reference back and removes the file only when no user
+remains (a count that has gone missing keeps the file: nothing then says no other program needs
+it). The names ExWrapper holds a reference for are recorded under `HKLM\SOFTWARE\ExWrapper`
+(`XpSysFile<n>`, `XpSysFileCount`); a file a later package no longer carries has its reference
+given back at the upgrade. File names are compared with a locale-independent ASCII case fold
+(`WSameFileName`), not `lstrcmpiW`, whose comparison follows the user's locale (Turkish I).
+
+**Checked on Windows 2000.** With XP SP3's msvcp60.dll in system32, `OFFSMOKE /load
+INKOBJ.DLL` succeeds (INKOBJ.DLL at 0x49a90000, bringing in MSVCP60.dll, ATL.DLL, ole32, oleaut32
+with ExOleaut, and gdiplus.dll from WinSxS through the system default activation context).
+Upgrade acceptance run #17 (2026-12-08): the installer's transcript shows "Installing the
+Windows XP system files Windows 2000 does not have... msvcp60.dll 6.2.3104.0 ... Done", phase B
+finds the file byte-for-byte as shipped, SharedDLLs holds `C:\WINNT\system32\msvcp60.dll` =
+1 and the record `XpSysFile0 = msvcp60.dll`; CRYPT32 26/26, OLEI8 6384/6384, AESPROV 20/20,
+FILECOPY 15/15, 9 of 10 applications start.
+
+**OneNote's crash report is a separate defect.** The ink load failure was first taken for the
+cause of the crash report OneNote shows in every acceptance run since #11 ("Microsoft OneNote
+has encountered a problem and needs to close."): on a copy of the run #16 system, OneNote ran
+without a crash report once msvcp60.dll was there. Run #17 shows the crash report with msvcp60.dll
+installed: that copy had already been through OneNote's first start (its notebook existed),
+and the crash belongs to the first start. Every upgrade run starts from the run #5 master, on
+which OneNote never got past "OneNote cannot create all of the initial sections"; in runs #11
+to #17 it creates its notebook ("Opening notebooks on this computer...", then its window "OneNote
+keeps track of stuff at Work, Home, or School") and the crash report follows within half a
+minute. Its trace is under way on the first-start state (a fresh copy of the run #5 master,
+ExWrapper upgraded, OneNote started alone under the tracer).
+
+**Still open around ink:** IACOM2.DLL (ink analysis, Office's own) imports `faultrep.dll`
+(`ReportFault`, Windows XP's error reporting), which Windows 2000 lacks; it is loaded only when
+ink analysis is used.
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 

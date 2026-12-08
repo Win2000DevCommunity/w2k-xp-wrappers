@@ -405,6 +405,22 @@ __declspec(dllimport) VOID WINAPI InitCommonControls(void);
 ===========================================================================*/
 static ULONG WLen(const WCHAR *s) { ULONG n = 0; while (s[n]) n++; return n; }
 
+/* TRUE when two file names are the same name to the file system, letter case
+   aside. Only A-Z/a-z are folded, independently of the user's locale: lstrcmpiW
+   compares by the locale's rules (in Turkish, "I" is not the capital of "i"),
+   whereas NTFS matches names with one fixed table -- and the names compared
+   here (the ExWrapper payload's) are ASCII. */
+static BOOL WSameFileName(const WCHAR *first, const WCHAR *second)
+{
+    for (;; first++, second++) {
+        WCHAR a = *first, b = *second;
+        if (a >= L'a' && a <= L'z') a = (WCHAR)(a - L'a' + L'A');
+        if (b >= L'a' && b <= L'z') b = (WCHAR)(b - L'a' + L'A');
+        if (a != b) return FALSE;
+        if (a == 0) return TRUE;
+    }
+}
+
 /* Append src to dst at *pos (advancing it); dst must be large enough. */
 static void WAppend(WCHAR *dst, ULONG *pos, const WCHAR *src)
 {
@@ -1616,6 +1632,215 @@ static void RemoveSideBySideAssemblies(void)
 }
 
 /*===========================================================================
+  Section 10c -- Windows XP system32 files Windows 2000 does not ship.
+
+  Some programs written for Windows XP need a DLL that every Windows XP has in
+  system32 and Windows 2000 lacks altogether -- a whole Microsoft runtime
+  library rather than a Windows API ExWrapper could implement: msvcp60.dll,
+  the Visual C++ 6.0 C++ runtime, which Office 2010's ink components import
+  (INKOBJ.DLL -- loaded by OneNote --, INKDIV.DLL, the pen input service).
+  tools/xp_system_payload.py takes such files from the user's own Windows XP
+  SP3 media into the media's xpsys\ folder; this step puts each into system32
+  under its own name. (Checked against a stock Windows 2000 SP4: msvcp60.dll
+  is not there, it is not in Windows File Protection's list (sfcfiles.dll),
+  and every function XP SP3's copy imports exists in Windows 2000's msvcrt.dll
+  and kernel32.dll.)
+
+  msvcp60.dll is also the classic SHARED runtime: many programs' installers
+  put their own copy into system32. ExWrapper follows the convention every
+  Windows 2000 installer is expected to follow for such files (Windows
+  Installer's SharedDllRefCount, InstallShield, the Visual C++ redistributable
+  packages), so that neither side removes the runtime while the other still
+  needs it:
+    * a copy already in system32 is kept, unless it is an older version (the
+      newer runtime serves that program as well) -- it is never downgraded;
+    * HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs counts, under
+      the file's full path, how many installed programs use the file;
+      ExWrapper adds its one reference once (an upgrade keeps the one it
+      holds), and counts a copy it found there without a count as one more
+      user -- its owner;
+    * the uninstaller gives the reference back and removes the file only when
+      no other user remains.
+  The names ExWrapper holds a reference for are recorded (XpSysFile<n>).
+===========================================================================*/
+#define XPSYS_MAX_FILES 16
+
+static const WCHAR kSharedDllsKey[] =
+    L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SharedDLLs";
+
+/* The SharedDLLs count of the file at path: TRUE and *count, FALSE when none
+   is recorded. (Some older installers wrote it as a 4-byte REG_BINARY.) */
+static BOOL SharedDllGetCount(const WCHAR *path, DWORD *count)
+{
+    HKEY key;
+    DWORD type = 0, value = 0, size = sizeof(value);
+    LONG rc;
+    *count = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSharedDllsKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return FALSE;
+    rc = RegQueryValueExW(key, path, 0, &type, (BYTE *)&value, &size);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS || size != sizeof(value) || (type != REG_DWORD && type != REG_BINARY))
+        return FALSE;
+    *count = value;
+    return TRUE;
+}
+
+/* Store the SharedDLLs count of the file at path; zero removes the entry. */
+static void SharedDllSetCount(const WCHAR *path, DWORD count)
+{
+    HKEY key;
+    if (!OpenHklmWrite(kSharedDllsKey, &key)) return;
+    if (count) RegSetDword(key, path, count);
+    else       RegDeleteValueW(key, path);
+    RegCloseKey(key);
+}
+
+/* Add ExWrapper's reference to the shared file at path. wasPresent: the file
+   was in system32 before ExWrapper installed it -- without a count, its owner
+   is counted as one user, so ExWrapper's uninstall never takes it away. */
+static void SharedDllAddReference(const WCHAR *path, BOOL wasPresent)
+{
+    DWORD count;
+    if (!SharedDllGetCount(path, &count)) count = wasPresent ? 1 : 0;
+    SharedDllSetCount(path, count + 1);
+}
+
+/* Give ExWrapper's reference to the shared file at path back. TRUE when it was
+   the last one, so the file may go. A file whose count is missing is kept:
+   nothing then says that no other program needs it. */
+static BOOL SharedDllReleaseReference(const WCHAR *path)
+{
+    DWORD count;
+    if (!SharedDllGetCount(path, &count) || count == 0) return FALSE;
+    SharedDllSetCount(path, count - 1);
+    return count == 1;
+}
+
+/* >0 when the file first has a higher four-part version than second, <0 when
+   lower, 0 when equal or when either version cannot be read. */
+static int CompareFileVersions(const WCHAR *first, const WCHAR *second)
+{
+    unsigned a[4], b[4];
+    int part;
+    if (!GetFileVersion4(first, &a[0], &a[1], &a[2], &a[3]) ||
+        !GetFileVersion4(second, &b[0], &b[1], &b[2], &b[3]))
+        return 0;
+    for (part = 0; part < 4; part++)
+        if (a[part] != b[part]) return a[part] > b[part] ? 1 : -1;
+    return 0;
+}
+
+/* Append " major.minor.build.revision" of the file at path to a log line (nothing
+   when it has no version resource). */
+static void AppendFileVersion(WCHAR *line, ULONG *position, const WCHAR *path)
+{
+    unsigned part[4];
+    if (!GetFileVersion4(path, &part[0], &part[1], &part[2], &part[3])) return;
+    WAppendAscii(line, position, " ");
+    WAppendUInt(line, position, part[0]); WAppendAscii(line, position, ".");
+    WAppendUInt(line, position, part[1]); WAppendAscii(line, position, ".");
+    WAppendUInt(line, position, part[2]); WAppendAscii(line, position, ".");
+    WAppendUInt(line, position, part[3]);
+}
+
+/* Give back ExWrapper's reference to system32\name and remove the file when no
+   other program uses it (at the next restart when it is in use). */
+static void ReleaseXpSystemFile(const WCHAR *name)
+{
+    static WCHAR path[520];
+    PathJoin(path, g_sysDir, name);
+    if (!SharedDllReleaseReference(path)) return;          /* another program uses it: kept */
+    SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    if (!DeleteFileW(path)) ScheduleDelete(path);
+}
+
+static void InstallXpSystemFiles(HKEY record)
+{
+    static WCHAR mediaFolder[520], search[520], source[520], target[520];
+    static WCHAR earlier[XPSYS_MAX_FILES][MAX_PATH];         /* names an earlier install holds */
+    static BOOL  earlierStillShipped[XPSYS_MAX_FILES];
+    static WIN32_FIND_DATAW found;
+    int earlierCount, i, recorded = 0;
+    HANDLE find;
+
+    PathJoin(mediaFolder, g_mediaDir, L"xpsys");
+    /* Media built without the user's XP media carries no xpsys\ folder: what an
+       earlier installation added stays, and so does its record. */
+    if (!DirExists(mediaFolder)) return;
+
+    /* The names an earlier installation holds a reference for (read before the
+       record is rewritten). */
+    earlierCount = (int)RegGetExWrapperDword(L"XpSysFileCount");
+    if (earlierCount > XPSYS_MAX_FILES) earlierCount = XPSYS_MAX_FILES;
+    for (i = 0; i < earlierCount; i++) {
+        WCHAR valueName[32]; ULONG p = 0;
+        WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)i);
+        RegGetExWrapperSz(valueName, earlier[i], MAX_PATH);
+        earlierStillShipped[i] = FALSE;
+    }
+
+    PathJoin(search, mediaFolder, L"*.dll");
+    find = FindFirstFileW(search, &found);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            BOOL present, heldBefore = FALSE, kept = FALSE, done;
+            ULONG p = 0;
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            PathJoin(source, mediaFolder, found.cFileName);
+            PathJoin(target, g_sysDir, found.cFileName);
+            for (i = 0; i < earlierCount; i++)
+                if (earlier[i][0] && WSameFileName(earlier[i], found.cFileName)) {
+                    heldBefore = TRUE;
+                    earlierStillShipped[i] = TRUE;
+                }
+
+            present = FileExists(target);
+            if (!present)
+                done = CopyFileW(source, target, TRUE);
+            else if (CompareFileVersions(source, target) > 0)
+                done = CopyOne(source, target);              /* an older copy: updated */
+            else
+                done = kept = TRUE;                           /* the same or a newer one: kept */
+
+            /* "   msvcp60.dll 6.2.3104.0 ... Done" -- the version now serving. */
+            WAppendAscii(g_line, &p, "   ");
+            WAppend(g_line, &p, found.cFileName);
+            AppendFileVersion(g_line, &p, kept ? target : source);
+            WAppendAscii(g_line, &p, " ... ");
+            WAppend(g_line, &p, ExLangGet(done ? EX_STR_DONE : EX_STR_FAILED));
+            LogAppend(g_line);
+
+            if (!done) g_problems++;
+            if (done && !heldBefore) SharedDllAddReference(target, present);
+            if ((done || heldBefore) && record && recorded < XPSYS_MAX_FILES)
+                RegRecordItem(record, "XpSysFile", recorded++, found.cFileName);
+        } while (FindNextFileW(find, &found));
+        FindClose(find);
+    }
+
+    /* A file an earlier installation added that this media no longer carries:
+       its reference is given back like at uninstall. */
+    for (i = 0; i < earlierCount; i++)
+        if (earlier[i][0] && !earlierStillShipped[i]) ReleaseXpSystemFile(earlier[i]);
+
+    if (record) RegSetDword(record, L"XpSysFileCount", (DWORD)recorded);
+}
+
+/* Uninstall: give back every reference InstallXpSystemFiles recorded; a file is
+   removed only when no other program uses it. */
+static void RemoveXpSystemFiles(void)
+{
+    static WCHAR name[MAX_PATH];
+    int i, count = (int)RegGetExWrapperDword(L"XpSysFileCount");
+    for (i = 0; i < count && i < XPSYS_MAX_FILES; i++) {
+        WCHAR valueName[32]; ULONG p = 0;
+        WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)i);
+        if (RegGetExWrapperSz(valueName, name, MAX_PATH) && name[0]) ReleaseXpSystemFile(name);
+    }
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -1687,6 +1912,14 @@ static void DoInstall(void)
         PathJoin(mediaWinSxS, g_mediaDir, L"winsxs");
         if (DirExists(mediaWinSxS)) LogStr(EX_STR_STEP_WINSXS);
         InstallSideBySideAssemblies(rec);
+    }
+    /* ---- Step 1c: Windows XP system32 files Windows 2000 lacks (msvcp60.dll),
+       when the media carries them; another program's copy is kept ---- */
+    {
+        static WCHAR mediaXpSys[520];
+        PathJoin(mediaXpSys, g_mediaDir, L"xpsys");
+        if (DirExists(mediaXpSys)) LogStr(EX_STR_STEP_XPSYS);
+        InstallXpSystemFiles(rec);
     }
     ProgressStep();
 
@@ -2011,6 +2244,7 @@ static void DoUninstall(void)
 
     /* ---- Remove the Windows XP side-by-side assemblies the install added ---- */
     RemoveSideBySideAssemblies();
+    RemoveXpSystemFiles();
 
     /* ---- Remove the WFP trust (catalog + trusted-root cert) and the registry
        footprint (install record + ARP) ---- */

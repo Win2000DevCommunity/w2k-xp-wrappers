@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""
+xp_system_payload.py -- take the Windows XP system32 files Windows 2000 lacks
+from your own Windows XP SP3 media, for the ExWrapper installer.
+
+Some programs written for Windows XP depend on a DLL that every Windows XP has
+in system32 but Windows 2000 does not ship at all. ExWrapper implements XP's
+APIs itself where they belong to Windows (kernel32, crypt32, ...); a DLL that
+is a whole Microsoft runtime library is Microsoft's file, which ExWrapper does
+not ship -- this tool takes it from the user's own XP SP3 media, the way
+tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
+
+    msvcp60.dll   The Visual C++ 6.0 C++ runtime (XP SP3: 6.02.3104.0). Office
+                  2010's ink components need it -- the Tablet PC ink objects
+                  (Common Files\\Microsoft Shared\\INK\\INKOBJ.DLL, INKDIV.DLL) and
+                  the pen input service (wisptis.exe); OneNote tries to load
+                  INKOBJ.DLL at every start.
+
+The files go into OUTPUT (default build/xp_system, git-ignored except for its
+PLACEHOLDER.txt); build/assemble_package.sh copies them into the package's
+xpsys\\ folder, and the installer puts each into system32 as a shared DLL: a
+copy of the same or a newer version another program installed is kept (an
+older one is updated), ExWrapper's use is counted under SharedDLLs, and the
+uninstaller removes the file only when no other program counts on it.
+
+Usage:
+    python3 tools/xp_system_payload.py SOURCE [OUTPUT]
+
+SOURCE is any one of:
+    * a Windows XP SP3 x86 CD image (.iso)                      (needs 7z)
+    * that CD's root folder or its I386 folder                  (compressed
+      files on it are expanded with 7z or cabextract)
+    * the system32 folder of a Windows XP SP3 installation
+
+Each file is checked to be an x86 PE image whose version resource names the
+expected product, so a file from the wrong place or the wrong release is
+refused.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from xp_winsxs_payload import (PayloadError, check_file, expand_compressed,  # noqa: E402
+                               find_case_insensitive)
+
+REPOSITORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_OUTPUT = os.path.join(REPOSITORY, "build", "xp_system")
+
+# (file name in system32, its compressed name in the CD's I386 folder, the
+#  version resource's FileVersion must start with this)
+PAYLOAD = (
+    ("msvcp60.dll", "MSVCP60.DL_", "6."),
+)
+
+
+def file_version(data):
+    """The FileVersion string of a PE image's version resource, or ''."""
+    marker = "FileVersion".encode("utf-16-le") + b"\0\0"
+    position = data.find(marker)
+    if position < 0:
+        return ""
+    position += len(marker)
+    while position % 4:                                # the value is DWORD-aligned
+        position += 1
+    end = data.find(b"\0\0", position)
+    while end > 0 and (end - position) % 2:
+        end = data.find(b"\0\0", end + 1)
+    return data[position:end].decode("utf-16-le", errors="replace") if end > position else ""
+
+
+def read_from_folder(folder, name, compressed_name):
+    plain = find_case_insensitive(folder, name)
+    if plain is not None:
+        with open(plain, "rb") as handle:
+            return handle.read()
+    packed = find_case_insensitive(folder, compressed_name)
+    if packed is not None:
+        return expand_compressed(packed)
+    return None
+
+
+def collect(source, workspace):
+    """Read every payload file from SOURCE; returns {name: bytes} and where from."""
+    if os.path.isfile(source):
+        if not shutil.which("7z"):
+            raise PayloadError("reading a CD image needs 7z (p7zip)")
+        patterns = ["I386/" + entry[1] for entry in PAYLOAD]
+        result = subprocess.run(["7z", "e", "-y", "-o" + workspace, source] + patterns,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if result.returncode != 0:
+            raise PayloadError("7z could not read %s: %s" % (source,
+                               result.stderr.decode(errors="replace").strip()))
+        folders, origin = [workspace], "the XP SP3 CD image"
+    else:
+        folders = [path for path in (source, find_case_insensitive(source, "I386")) if path]
+        origin = "the XP SP3 folder"
+    files = {}
+    for name, compressed_name, version_prefix in PAYLOAD:
+        data = None
+        for folder in folders:
+            data = read_from_folder(folder, name, compressed_name)
+            if data is not None:
+                break
+        if data is None:
+            raise PayloadError("missing on the XP SP3 media: %s (I386\\%s)" % (name, compressed_name))
+        check_file(data, ("image",), name)
+        version = file_version(data)
+        if not version.startswith(version_prefix):
+            raise PayloadError("%s has version %r, expected %s*" % (name, version, version_prefix))
+        files[name] = (data, version)
+    return files, origin
+
+
+def write_payload(files, output):
+    """Replace the payload under OUTPUT (its PLACEHOLDER.txt is kept)."""
+    os.makedirs(output, exist_ok=True)
+    for entry in os.listdir(output):
+        if entry != "PLACEHOLDER.txt":
+            os.remove(os.path.join(output, entry))
+    for name, (data, _) in files.items():
+        with open(os.path.join(output, name), "wb") as handle:
+            handle.write(data)
+
+
+def main(arguments):
+    if len(arguments) not in (1, 2) or arguments[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 2
+    source = os.path.abspath(arguments[0])
+    output = os.path.abspath(arguments[1]) if len(arguments) == 2 else DEFAULT_OUTPUT
+    if not os.path.exists(source):
+        print("error: %s does not exist" % source, file=sys.stderr)
+        return 1
+    workspace = tempfile.mkdtemp(prefix="xp-system-")
+    try:
+        files, origin = collect(source, workspace)
+        write_payload(files, output)
+    except PayloadError as error:
+        print("error: %s" % error, file=sys.stderr)
+        return 1
+    finally:
+        shutil.rmtree(workspace, ignore_errors=True)
+    print("Windows XP SP3 system files: %d from %s -> %s" % (len(files), origin, output))
+    for name in sorted(files):
+        print("   %-16s %8d  %s" % (name, len(files[name][0]), files[name][1]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,23 @@
+xp_system/ -- Windows XP SP3's own system32 files that Windows 2000 does not ship
+at all: msvcp60.dll, the Visual C++ 6.0 C++ runtime (XP SP3: 6.02.3104.0).
+
+Why: Office 2010's ink components -- the Tablet PC ink objects in Common Files\
+Microsoft Shared\INK (INKOBJ.DLL, INKDIV.DLL) and the pen input service
+wisptis.exe -- import msvcp60.dll, which every Windows XP has in system32. On
+Windows 2000 they fail to load ("MSVCP60.dll could not be found"); OneNote tries
+to load INKOBJ.DLL at every start. The installer copies this folder's files (its
+xpsys\ payload) into system32 as shared DLLs: a copy of the same or a newer
+version that another program installed is kept (an older one is updated),
+ExWrapper's use is counted under HKLM\SOFTWARE\Microsoft\Windows\
+CurrentVersion\SharedDLLs, and the uninstaller removes a file only when no other
+program counts on it.
+
+NOT redistributed here: these are Microsoft's files. Fill this folder from your own
+Windows XP SP3 (x86) media with:
+
+    python3 tools/xp_system_payload.py <XP SP3 CD .iso | CD folder | XP SP3 system32 folder>
+
+The tool checks every file (an x86 image whose version resource is the expected
+one). Without them the package still builds and installs; only Office's ink
+components then miss msvcp60.dll (install it from another Microsoft package that
+carries the Visual C++ 6.0 runtime, or copy XP's into system32).

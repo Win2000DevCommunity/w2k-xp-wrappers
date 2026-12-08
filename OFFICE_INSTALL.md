@@ -9,7 +9,7 @@ Order matters:
 
 ```
 Rollup 1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
-          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies  ->  run the applications (step 8)
+          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies and msvcp60.dll  ->  run the applications (step 8)
 ```
 
 ---
@@ -41,6 +41,18 @@ XP SP3 media: run `python3 tools/xp_winsxs_payload.py <XP SP3 CD .iso | CD folde
 WinSxS folder>` before `build/assemble_package.sh`; the package then carries them in
 `winsxs\` and the installer copies them into `%SystemRoot%\WinSxS` (transcript: "Installing the
 Windows XP side-by-side assemblies (GDI+)..."). The uninstaller removes exactly what it added.
+
+**... and with XP SP3's `msvcp60.dll`** (once, from the same media): Office's ink components
+(`Common Files\Microsoft Shared\INK\INKOBJ.DLL`, `INKDIV.DLL`, the pen input service
+`wisptis.exe`) import the Visual C++ 6.0 C++ runtime, which every Windows XP has in system32 and
+Windows 2000 does not ship, so without it they cannot load (OneNote tries `INKOBJ.DLL` at every
+start). Run `python3 tools/xp_system_payload.py <XP SP3 CD .iso | CD folder | XP SP3 system32
+folder>` before `build/assemble_package.sh`; the package then carries it in `xpsys\` and the
+installer puts it into system32 (transcript: "Installing the Windows XP system files Windows
+2000 does not have... msvcp60.dll 6.2.3104.0 ... Done") as a shared DLL: a copy of the same or
+a newer version that another program installed is kept, an older one is updated, ExWrapper's
+use is counted under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs`, and the
+uninstaller removes the file only when no other program counts on it.
 
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
@@ -336,6 +348,8 @@ already:
   lists the saved entries.
 - installed the Side-by-Side loader layer (ExCompat starts it in every process), so the Visual C++
   2008 runtime Office installed into WinSxS is found, and GDI+ through the system default context.
+- installed Windows XP SP3's `msvcp60.dll` into system32 (when the package carries it, step 1),
+  which Office's ink components -- OneNote's ink among them -- need.
 - installed and registered `wbem\wmiutils.dll` -- Windows XP's WMI object path and query parsers
   (`CLSID_WbemDefPath`, `CLSID_WbemQuery`), which Office's licensing WMI provider (`OSPPWMI.DLL`,
   the one `OSPP.VBS` talks to) needs and Windows 2000 never had. Without them every
@@ -354,8 +368,9 @@ InfoPath -- a user prerequisite like DirectX 9.0c for PowerPoint.
 
 Known open items (being worked on; see `DEFERRED_LOWLEVEL.md`, "Office 2010 applications on
 Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer feature control
-(urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have; OneNote shows
-Office's crash report while it runs, and a blank "initial sections" location; SharePoint
+(urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have -- not even
+Internet Explorer 6 SP1, the last for Windows 2000 (feature control came with Windows XP SP2);
+OneNote creates its first notebook and then shows Office's crash report (being traced); SharePoint
 Workspace (GROOVE.EXE) now starts -- its exit -5 (Windows XP's CopyFileEx flags) and its exit 2
 (Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and, given MSXML 3.0 SP9 or later
 (section 2a), its first-run wizard creates the account (Windows XP's `CryptProtectData`,

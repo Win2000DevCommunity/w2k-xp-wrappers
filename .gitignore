@@ -37,6 +37,12 @@ build/xp_winsxs/*
 !build/xp_winsxs/PLACEHOLDER.txt
 dist/ExWrapperSetup/winsxs/*
 !dist/ExWrapperSetup/winsxs/PLACEHOLDER.txt
+# Windows XP SP3's system32 files Windows 2000 lacks (msvcp60.dll), laid out by
+# tools/xp_system_payload.py from the user's XP SP3 media.
+build/xp_system/*
+!build/xp_system/PLACEHOLDER.txt
+dist/ExWrapperSetup/xpsys/*
+!dist/ExWrapperSetup/xpsys/PLACEHOLDER.txt
 build/sysrepl/
 build/msi_consistent_31.dll
 

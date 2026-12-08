@@ -564,7 +564,16 @@ changes nothing and never reboots. (`/uninstall` is exempt: it only restores the
 What it does, with an honest per-step log and a progress bar (or, with `/silent`, a COM1
 transcript and an exit code for unattended / scripted installs):
 
-1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32.
+1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32
+   (and `wmiutils.dll` into `system32\wbem`). When the package carries them -- taken from the
+   user's own Windows XP SP3 media, never shipped by ExWrapper -- it also installs XP SP3's own
+   side-by-side assemblies (`winsxs\`: GDI+ and the system default assembly) into the WinSxS
+   store, and XP SP3's own system32 files Windows 2000 does not ship (`xpsys\`: `msvcp60.dll`,
+   the Visual C++ 6.0 C++ runtime Office's ink components import) into system32 as **shared
+   DLLs**: a copy of the same or a newer version another program installed is kept, an older
+   one is updated, ExWrapper's use is counted under `HKLM\SOFTWARE\Microsoft\Windows\
+   CurrentVersion\SharedDLLs`, and the uninstaller removes a file only when no other program
+   counts on it.
 2. Replaces the forwarder-augmented system DLLs (kernel32, user32, advapi32, ntdll, oleaut32,
    …) in system32 via `MoveFileEx(…, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)`
    — the only safe way to swap a KnownDLL — after backing up each original for the uninstaller.

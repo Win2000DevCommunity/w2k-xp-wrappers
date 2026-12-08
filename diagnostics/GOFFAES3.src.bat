@@ -5,10 +5,11 @@ rem RunOnce after GINST.BAT's installer restart). On a machine that now runs
 rem the CURRENT ExWrapper release exactly as the installer laid it down:
 rem
 rem   1. verify byte-for-byte that the installer deployed the current modules
-rem      (system32, and the COM servers in system32\wbem), tools, augmented
-rem      system DLLs and Windows Installer 4.5 binaries -- the
-rem      last two after the restart, i.e. as Windows File Protection left them --
-rem      and that no diagnostic module of an earlier release is left;
+rem      (system32, and the COM servers in system32\wbem), tools, Windows XP's
+rem      own system32 files, augmented system DLLs and Windows Installer 4.5
+rem      binaries -- the last two after the restart, i.e. as Windows File
+rem      Protection left them -- and that no diagnostic module of an earlier
+rem      release is left;
 rem   2. clean every Office/SPP artifact of earlier attempts (CLEANUP.BAT);
 rem   3. DIAGNOSTIC OVERLAY, test runs only: swap in the trace build of
 rem      ExAdvapi (EXADVAES.DLL), which logs the PROV_RSA_AES provider's events
@@ -73,11 +74,17 @@ popd
 pushd %PAYLOAD%\msi45
 for %%F in (msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
 popd
+rem     Windows XP's own system32 files (msvcp60.dll), when the payload carries
+rem     them: the test machine has no other copy, so the installer's is expected
+if exist %PAYLOAD%\xpsys\*.dll pushd %PAYLOAD%\xpsys
+if exist %PAYLOAD%\xpsys\*.dll for %%F in (*.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-XPSYS-DIFFERS %%F >COM1)
+if exist %PAYLOAD%\xpsys\*.dll popd
 for %%F in (ExRpcrt4-diag.dll ExRpcrt4-trace.dll ExRpcrt4-gpa.dll ExCompat-trace.dll) do if exist "%SystemRoot%\system32\%%F" echo GAES3-STALE-DIAGNOSTIC %%F >COM1
 echo GAES3-INSTALL-VERIFIED >COM1
 :verified
 net start > %LOGS%\SERVICES.TXT 2>&1
 regedit /e %LOGS%\EXWREG.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\ExWrapper"
+regedit /e %LOGS%\SHAREDDLLS.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs"
 
 rem --- 2. (full run) clean Office/SPP state from earlier attempts; empty the
 rem        Application and System event logs (a full Windows 2000 log silently

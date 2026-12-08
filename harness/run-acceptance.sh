@@ -126,7 +126,7 @@ sed -n '/GINST-PHASE-B-ARMED/,/GAES3-START/p' "$SERIAL_LOG" | tr -d '\r' | grep 
 
 #--- phase B milestones -------------------------------------------------------
 wait_for_serial 'GAES3-INSTALL-VERIFIED\|GAES3-NO-PAYLOAD' 600 && log "installed files verified (+$(elapsed_minutes) min)"
-grep -a 'GAES3-MODULE-DIFFERS\|GAES3-WBEM-DIFFERS\|GAES3-TOOL-DIFFERS\|GAES3-SYSDLL-DIFFERS\|GAES3-STALE\|GAES3-NO-\|GAES3-TRACE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+grep -a 'GAES3-MODULE-DIFFERS\|GAES3-WBEM-DIFFERS\|GAES3-TOOL-DIFFERS\|GAES3-XPSYS-DIFFERS\|GAES3-SYSDLL-DIFFERS\|GAES3-STALE\|GAES3-NO-\|GAES3-TRACE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 if wait_for_serial 'GAES3-SELFTEST-RC' 900; then
     log "PROV_RSA_AES self-test:"; grep -a 'AESPROV:\|GAES3-SELFTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi

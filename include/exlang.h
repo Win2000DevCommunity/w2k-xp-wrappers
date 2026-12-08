@@ -77,6 +77,8 @@ typedef enum {
 
     EX_STR_STEP_WINSXS,  /* setup step: Windows XP side-by-side assemblies -> WinSxS */
 
+    EX_STR_STEP_XPSYS,   /* setup step: Windows XP system32 files Windows 2000 lacks */
+
     EX_STR__COUNT
 } EX_STR_ID;
 
@@ -164,6 +166,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     L"Windows 2000 Update Rollup 1 (KB891861) is required. ExWrapper's system DLLs are built on Update Rollup 1 and must not be installed without it. Please install Update Rollup 1, then run Setup again.",
     [EX_STR_OBSOLETE_REMOVED] = L"removed (no longer part of ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Installing the Windows XP side-by-side assemblies (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Installing the Windows XP system files Windows 2000 does not have...",
 };
 
 /* French. */
@@ -239,6 +242,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     L"La mise \u00e0 jour cumulative 1 (KB891861) pour Windows 2000 est requise. Les DLL syst\u00e8me d'ExWrapper sont bas\u00e9es sur la mise \u00e0 jour cumulative 1 et ne peuvent pas \u00eatre install\u00e9es sans elle. Veuillez installer la mise \u00e0 jour cumulative 1, puis relancer le programme d'installation.",
     [EX_STR_OBSOLETE_REMOVED] = L"supprim\u00e9 (ne fait plus partie d'ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Installation des assemblys c\u00f4te \u00e0 c\u00f4te de Windows XP (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Installation des fichiers syst\u00e8me de Windows XP absents de Windows 2000...",
 };
 
 /* German. */
@@ -314,6 +318,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     L"Windows 2000 Update Rollup 1 (KB891861) ist erforderlich. Die System-DLLs von ExWrapper basieren auf Update Rollup 1 und dürfen nicht ohne dieses installiert werden. Bitte installieren Sie Update Rollup 1 und führen Sie das Setup erneut aus.",
     [EX_STR_OBSOLETE_REMOVED] = L"entfernt (nicht mehr Teil von ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Die parallelen Assemblys von Windows XP werden installiert (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Die Windows XP-Systemdateien, die Windows 2000 fehlen, werden installiert...",
 };
 
 /* Spanish. */
@@ -387,6 +392,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     L"&Argumentos:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"quitado (ya no forma parte de ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Instalando los ensamblados simultáneos de Windows XP (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Instalando los archivos de sistema de Windows XP que Windows 2000 no tiene...",
 };
 
 /* Italian. */
@@ -460,6 +466,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     L"&Argomenti:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"rimosso (non fa più parte di ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Installazione degli assembly side-by-side di Windows XP (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Installazione dei file di sistema di Windows XP assenti in Windows 2000...",
 };
 
 /* Portuguese. */
@@ -533,6 +540,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     L"&Argumentos:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"removido (não faz mais parte do ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Instalando os assemblies lado a lado do Windows XP (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Instalando os arquivos de sistema do Windows XP que o Windows 2000 n\u00e3o tem...",
 };
 
 /* Dutch. */
@@ -606,6 +614,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     L"&Argumenten:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"verwijderd (maakt geen deel meer uit van ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"De side-by-side-assembly's van Windows XP worden geïnstalleerd (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"De systeembestanden van Windows XP die Windows 2000 niet heeft, worden ge\u00efnstalleerd...",
 };
 
 /* Russian. */
@@ -679,6 +688,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     L"&Аргументы:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"удалён (больше не входит в ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Установка параллельных сборок Windows XP (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0445 \u0444\u0430\u0439\u043b\u043e\u0432 Windows XP, \u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u044e\u0449\u0438\u0445 \u0432 Windows 2000...",
 };
 
 /* Polish. */
@@ -752,6 +762,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     L"&Argumenty:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"usunięto (nie jest już częścią ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Instalowanie zestawów side-by-side systemu Windows XP (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Instalowanie plik\u00f3w systemowych Windows XP, kt\u00f3rych brak w Windows 2000...",
 };
 
 /* Turkish. */
@@ -825,6 +836,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     L"&Argümanlar:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"kaldırıldı (artık ExWrapper'ın parçası değil)",
     [EX_STR_STEP_WINSXS] = L"Windows XP yan yana derlemeleri yükleniyor (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Windows 2000'de bulunmayan Windows XP sistem dosyalar\u0131 y\u00fckleniyor...",
 };
 
 /* Japanese. */
@@ -898,6 +910,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     L"引数(&A):",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"削除しました (ExWrapper に含まれなくなりました)",
     [EX_STR_STEP_WINSXS] = L"Windows XP のサイド バイ サイド アセンブリをインストールしています (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Windows 2000 \u306b\u306a\u3044 Windows XP \u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb\u3092\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3057\u3066\u3044\u307e\u3059...",
 };
 
 /* Korean. */
@@ -971,6 +984,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     L"인수(&A):",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"제거됨 (더 이상 ExWrapper에 포함되지 않음)",
     [EX_STR_STEP_WINSXS] = L"Windows XP Side-by-Side 어셈블리를 설치하는 중 (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"Windows 2000\uc5d0 \uc5c6\ub294 Windows XP \uc2dc\uc2a4\ud15c \ud30c\uc77c\uc744 \uc124\uce58\ud558\ub294 \uc911...",
 };
 
 /* Chinese (Simplified). */
@@ -1044,6 +1058,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     L"参数(&A):",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"已删除（不再属于 ExWrapper）",
     [EX_STR_STEP_WINSXS] = L"正在安装 Windows XP 并行程序集 (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"\u6b63\u5728\u5b89\u88c5 Windows 2000 \u6ca1\u6709\u7684 Windows XP \u7cfb\u7edf\u6587\u4ef6...",
 };
 
 /* Chinese (Traditional). */
@@ -1117,6 +1132,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     L"引數(&A):",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"已移除（不再屬於 ExWrapper）",
     [EX_STR_STEP_WINSXS] = L"正在安裝 Windows XP 並存組件 (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"\u6b63\u5728\u5b89\u88dd Windows 2000 \u6c92\u6709\u7684 Windows XP \u7cfb\u7d71\u6a94\u6848...",
 };
 
 /* Arabic. */
@@ -1190,6 +1206,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     L"الوسائط:",   /* EX_STR_GUI_ARGS */
     [EX_STR_OBSOLETE_REMOVED] = L"تمت الإزالة (لم يعد جزءًا من ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"جارٍ تثبيت تجميعات Windows XP المتجاورة (GDI+)...",
+    [EX_STR_STEP_XPSYS] = L"\u062c\u0627\u0631\u064d \u062a\u062b\u0628\u064a\u062a \u0645\u0644\u0641\u0627\u062a \u0646\u0638\u0627\u0645 Windows XP \u063a\u064a\u0631 \u0627\u0644\u0645\u0648\u062c\u0648\u062f\u0629 \u0641\u064a Windows 2000...",
 };
 
 /* Table of tables, indexed by EX_LANG. */
