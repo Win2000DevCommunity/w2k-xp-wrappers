@@ -52,7 +52,7 @@ static const char *const NativeRoutineNames[ExOleautNativeRoutineCount] = {
     "SafeArrayDestroy", "SafeArrayDestroyData", "SafeArrayCopy", "SafeArrayCopyData",
     "SafeArrayPutElement", "SafeArrayGetElement", "SafeArrayRedim",
     "SysAllocString", "SysAllocStringLen", "SysAllocStringByteLen", "SysReAllocString",
-    "SysReAllocStringLen", "SysFreeString",
+    "SysReAllocStringLen", "SysFreeString", "DispCallFunc",
     /* not redirected */
     "VarParseNumFromStr", "VarR8FromCy", "VarCyFromR8",
     "SafeArrayLock", "SafeArrayUnlock", "SafeArrayPtrOfIndex", "SafeArrayAllocDescriptorEx",

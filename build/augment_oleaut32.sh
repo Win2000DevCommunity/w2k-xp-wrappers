@@ -13,9 +13,10 @@
 #       - the 55 conversion routines of the 64-bit integer VARIANT types
 #         VT_I8 / VT_UI8 (VarI8FromStr, VarBstrFromUI8, VarCyMulI8, ...),
 #         ordinals 329, 333-349, 360-379, 425-441.
-#   * REDIRECTS of the Variant, SafeArray and BSTR routines whose Windows 2000
-#     code refuses VT_I8 / VT_UI8 or that SetOaNoCache governs; each original
-#     stays reachable at an ordinal-only alias (1100..1121) that ExOleaut calls.
+#   * REDIRECTS of the Variant, SafeArray and BSTR routines and DispCallFunc,
+#     whose Windows 2000 code refuses VT_I8 / VT_UI8 or that SetOaNoCache
+#     governs; each original stays reachable at an ordinal-only alias
+#     (1100..1122) that ExOleaut calls.
 #
 # Earlier releases put VarDateFromUdateEx at ordinal 327. That was wrong:
 # VarDateFromUdateEx is ordinal 319, which Windows 2000 already exports, and a

@@ -15,6 +15,9 @@
       VT_UI8 VARIANT and treats the refusal as fatal).
     * SetOaNoCache, oleaut32 ordinal 327, and the BSTR allocation routines
       it switches to the uncached path (exoleaut.c).
+    * DispCallFunc with VT_I8 / VT_UI8 arguments and results
+      (exoleaut_dispcall.c): Windows 2000's refuses them, XP's passes and
+      returns them.
 
   HOW PROGRAMS REACH THE MODULE
   -----------------------------
@@ -66,6 +69,8 @@ typedef LONG           DISPID;
 #define DISP_E_OVERFLOW         ((HRESULT)0x8002000AL)
 #define DISP_E_ARRAYISLOCKED    ((HRESULT)0x8002000DL)
 #define DISP_E_BADINDEX         ((HRESULT)0x8002000BL)
+#define DISP_E_BADCALLEE        ((HRESULT)0x80020010L)
+#define E_POINTER               ((HRESULT)0x80004003L)
 #define EX_SUCCEEDED(hr)        ((HRESULT)(hr) >= 0)
 #define EX_FAILED(hr)           ((HRESULT)(hr) < 0)
 
@@ -277,6 +282,7 @@ typedef enum _EX_OLEAUT_NATIVE_ROUTINE {
     ExNativeSysReAllocString,
     ExNativeSysReAllocStringLen,
     ExNativeSysFreeString,
+    ExNativeDispCallFunc,                   /* alias 1122 */
     ExOleautRedirectedRoutineCount,
     /* not redirected: reached by name */
     ExNativeVarParseNumFromStr = ExOleautRedirectedRoutineCount,
@@ -332,6 +338,11 @@ typedef BSTR    (WINAPI *PFN_SysAllocStringByteLen)(LPCSTR bytes, UINT byteCount
 typedef INT     (WINAPI *PFN_SysReAllocString)(BSTR *string, LPCOLESTR text);
 typedef INT     (WINAPI *PFN_SysReAllocStringLen)(BSTR *string, LPCOLESTR text, UINT characters);
 typedef void    (WINAPI *PFN_SysFreeString)(BSTR string);
+/* oaidl.h CALLCONV: CC_CDECL = 1, CC_STDCALL = 4 are the ones DispCallFunc takes. */
+typedef int CALLCONV;
+typedef HRESULT (WINAPI *PFN_DispCallFunc)(void *instance, ULONG_PTR vtableOffset, CALLCONV callingConvention,
+                                           VARTYPE resultType, UINT argumentCount, VARTYPE *argumentTypes,
+                                           VARIANTARG **arguments, VARIANT *result);
 typedef HRESULT (WINAPI *PFN_VarParseNumFromStr)(LPCOLESTR text, LCID lcid, ULONG flags, NUMPARSE *numbers,
                                                  BYTE *digits);
 typedef HRESULT (WINAPI *PFN_VarR8FromCy)(CY value, double *result);

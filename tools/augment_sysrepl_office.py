@@ -88,11 +88,11 @@ modules/exoleaut/):
     360-379, 425-441 -- all free in the Windows 2000 table), because programs
     import oleaut32 by ordinal as often as by name. Firefox-family browsers
     such as Mypal 78 import SetOaNoCache as ordinal 327;
-  * REDIRECTS of the Variant, SafeArray and BSTR routines whose Windows 2000
-    code refuses VT_I8/VT_UI8 (VariantClear & co.) or that SetOaNoCache
-    governs (SysAllocString & co.). SharePoint Workspace clears a VT_UI8
+  * REDIRECTS of the Variant, SafeArray and BSTR routines and DispCallFunc,
+    whose Windows 2000 code refuses VT_I8/VT_UI8 (VariantClear & co.,
+    DispCallFunc) or that SetOaNoCache governs (SysAllocString & co.). SharePoint Workspace clears a VT_UI8
     VARIANT at start-up and ends itself when Windows 2000 refuses. The
-    originals stay at the ordinal-only aliases 1100..1121, in the order of
+    originals stay at the ordinal-only aliases 1100..1122, in the order of
     OLEAUT32_REDIRECTS below, which modules/exoleaut/exoleaut_private.h
     mirrors as EX_OLEAUT_NATIVE_ROUTINE.
   Earlier ExWrapper sets carried an ordinal-only forwarder at 327 to
@@ -216,8 +216,9 @@ KERNEL32_FIRST_ALIAS = 1100
 KERNEL32_REDIRECTS = ("CopyFileExW", "CopyFileExA")
 
 # oleaut32 exports repointed at ExOleaut (modules/exoleaut/): the Variant and
-# SafeArray routines whose Windows 2000 code refuses VT_I8/VT_UI8, and the BSTR
-# allocation routines SetOaNoCache governs. The ORDER is a contract with
+# SafeArray routines whose Windows 2000 code refuses VT_I8/VT_UI8, the BSTR
+# allocation routines SetOaNoCache governs, and DispCallFunc (64-bit integer
+# arguments and results). The ORDER is a contract with
 # EX_OLEAUT_NATIVE_ROUTINE in modules/exoleaut/exoleaut_private.h: the original
 # of entry N stays reachable at ordinal OLEAUT32_FIRST_ALIAS + N. Never
 # reorder; append only.
@@ -228,7 +229,7 @@ OLEAUT32_REDIRECTS = (
     "SafeArrayDestroy", "SafeArrayDestroyData", "SafeArrayCopy", "SafeArrayCopyData",
     "SafeArrayPutElement", "SafeArrayGetElement", "SafeArrayRedim",
     "SysAllocString", "SysAllocStringLen", "SysAllocStringByteLen", "SysReAllocString",
-    "SysReAllocStringLen", "SysFreeString")
+    "SysReAllocStringLen", "SysFreeString", "DispCallFunc")
 
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)],

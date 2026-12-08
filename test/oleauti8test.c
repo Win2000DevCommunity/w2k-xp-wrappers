@@ -17,7 +17,7 @@
   WHAT IT COVERS (one report section each)
     A  routing: XP's ordinals and names lead to the same routine in the
        system's oleaut32; the redirected exports lead to ExOleaut and the
-       genuine routines are still at the aliases 1100..1121;
+       genuine routines are still at the aliases 1100..1122;
     B  every conversion entry point XP added, with boundary, rounding,
        overflow and invalid inputs;
     C  VariantChangeTypeEx: every source type to VT_I8/VT_UI8, VT_I8/VT_UI8
@@ -34,7 +34,9 @@
        against the correct values, XP's shown for information; and, as
        references, what Windows 2000's own oleaut32 answers for the same
        request in a type it has always had (VarI4FromCy, VarBstrFromI4);
-    G  SetOaNoCache (ordinal 327) and the BSTR routines once it is on.
+    G  SetOaNoCache (ordinal 327) and the BSTR routines once it is on;
+    H  DispCallFunc with 64-bit integer arguments and results (functions,
+       methods, both calling conventions, every result kind, the refusals).
   The inputs of section F are kept out of the comparisons of B and C.
 
   OUTPUT
@@ -512,7 +514,7 @@ static const char *const RedirectedNames[] = {
     "SafeArrayDestroy", "SafeArrayDestroyData", "SafeArrayCopy", "SafeArrayCopyData",
     "SafeArrayPutElement", "SafeArrayGetElement", "SafeArrayRedim",
     "SysAllocString", "SysAllocStringLen", "SysAllocStringByteLen", "SysReAllocString",
-    "SysReAllocStringLen", "SysFreeString",
+    "SysReAllocStringLen", "SysFreeString", "DispCallFunc",
 };
 
 /* TRUE when `address` lies inside the image of `module`. */
@@ -1871,6 +1873,240 @@ static void RunNoCache(void)
 }
 
 /*===========================================================================
+  Section H -- DispCallFunc with 64-bit integer arguments and results.
+
+  Routines of known signature (below), called through XP's DispCallFunc and
+  through the system's with the same argument VARIANTs. Each case records
+  the HRESULT, the whole result VARIANT (filled with 0xCC first, so what
+  DispCallFunc leaves unwritten shows too) and what the routine received.
+  Cases without a 64-bit integer check that the system's DispCallFunc still
+  behaves as XP's for everything else.
+===========================================================================*/
+#define CC_CDECL    1
+#define CC_STDCALL  4
+typedef HRESULT (WINAPI *PFN_DISP_CALL_FUNC)(void *instance, ULONG_PTR vtableOffset, int callingConvention,
+                                              VARTYPE resultType, UINT count, VARTYPE *types,
+                                              VARIANTARG **arguments, VARIANT *result);
+
+/* What the routine last called received. */
+static ULONGLONG g_receivedFirst, g_receivedSecond, g_receivedThird;
+
+static LONGLONG __stdcall EchoInt64(LONGLONG value)
+{
+    g_receivedFirst = (ULONGLONG)value;
+    return value;
+}
+static ULONGLONG __stdcall MixArguments(ULONG small, ULONGLONG large, short word, double real)
+{
+    ULONGLONG realBits;
+    ExCopyBytes(&realBits, &real, 8);
+    g_receivedFirst = small; g_receivedSecond = large; g_receivedThird = realBits ^ (USHORT)word;
+    return large + small;
+}
+static LONGLONG __cdecl CdeclProduct(LONGLONG left, LONG right)
+{
+    g_receivedFirst = (ULONGLONG)left; g_receivedSecond = (ULONG)right;
+    return left * right;
+}
+static double __stdcall HalfOfInt64(LONGLONG value)
+{
+    g_receivedFirst = (ULONGLONG)value;
+    return (double)value / 2;
+}
+static float __stdcall SingleOfInt64(LONGLONG value)
+{
+    g_receivedFirst = (ULONGLONG)value;
+    return (float)value;
+}
+static LONG __stdcall LowHalf(ULONGLONG value, VARIANT_BOOL flag)
+{
+    g_receivedFirst = value; g_receivedSecond = (USHORT)flag;
+    return (LONG)value;
+}
+static LONGLONG __stdcall SumWithVariant(VARIANT value, LONGLONG addend)
+{
+    g_receivedFirst = value.vt; g_receivedSecond = (ULONGLONG)addend;
+    return value.u.llVal + addend;
+}
+static LONGLONG __stdcall NoArguments(void)
+{
+    g_receivedFirst = 0x5A5A;
+    return 0x0123456789ABCDEFLL;
+}
+static LONG __stdcall ReadThrough(const LONGLONG *value, short word)
+{
+    g_receivedFirst = (ULONGLONG)*value; g_receivedSecond = (USHORT)word;
+    return (LONG)(*value >> 32);
+}
+static LONG __stdcall SumOfLongs(LONG left, LONG right)
+{
+    g_receivedFirst = (ULONG)left; g_receivedSecond = (ULONG)right;
+    return left + right;
+}
+
+/* Plain functions returning a CY (EDX:EAX) and a VARIANT (through the
+   hidden result pointer the caller passes first). */
+static CY __stdcall MakeCurrency(LONGLONG units)
+{
+    CY amount;
+    g_receivedFirst = (ULONGLONG)units;
+    amount.int64 = units * 10000;
+    return amount;
+}
+static VARIANT __stdcall MakeVariant(LONGLONG value, ULONGLONG tag)
+{
+    VARIANT variant;
+    g_receivedFirst = (ULONGLONG)value; g_receivedSecond = tag;
+    ExZeroBytes(&variant, sizeof(variant));
+    variant.vt = VT_UI8; variant.u.ullVal = tag + (ULONGLONG)value;
+    return variant;
+}
+
+/* An object whose methods take and return 64-bit integers, called as COM
+   methods are: stdcall, the object first. A method returns a CY or a
+   VARIANT through a hidden result pointer that follows the object -- the
+   C++ member-function convention -- which these C functions spell out. */
+typedef struct _CALL_TARGET CALL_TARGET;
+typedef struct _CALL_TARGET_VTBL {
+    LONGLONG (__stdcall *Negate)(CALL_TARGET *self, LONGLONG value);                       /* slot 0 */
+    HRESULT  (__stdcall *Store)(CALL_TARGET *self, ULONGLONG value, CY *last);             /* slot 1 */
+    CY      *(__stdcall *AsCurrency)(CALL_TARGET *self, CY *result, LONGLONG units);       /* slot 2: CY */
+    VARIANT *(__stdcall *AsVariant)(CALL_TARGET *self, VARIANT *result, LONGLONG value);   /* slot 3: VARIANT */
+} CALL_TARGET_VTBL;
+struct _CALL_TARGET { const CALL_TARGET_VTBL *vtbl; ULONGLONG stored; };
+
+static LONGLONG __stdcall TargetNegate(CALL_TARGET *self, LONGLONG value)
+{
+    (void)self; g_receivedFirst = (ULONGLONG)value;
+    return -value;
+}
+static HRESULT __stdcall TargetStore(CALL_TARGET *self, ULONGLONG value, CY *last)
+{
+    self->stored = value; g_receivedFirst = value;
+    if (last != NULL) last->int64 = (LONGLONG)value;
+    return S_FALSE;
+}
+static CY *__stdcall TargetAsCurrency(CALL_TARGET *self, CY *result, LONGLONG units)
+{
+    (void)self; g_receivedFirst = (ULONGLONG)units;
+    result->int64 = units * 10000;
+    return result;
+}
+static VARIANT *__stdcall TargetAsVariant(CALL_TARGET *self, VARIANT *result, LONGLONG value)
+{
+    (void)self; g_receivedFirst = (ULONGLONG)value;
+    ExZeroBytes(result, sizeof(*result));
+    result->vt = VT_I8; result->u.llVal = value;
+    return result;
+}
+static const CALL_TARGET_VTBL CallTargetVtbl = { TargetNegate, TargetStore, TargetAsCurrency, TargetAsVariant };
+
+typedef struct _CALL_CASE {
+    const char *label;
+    BOOL        method;           /* through the target object's vtable */
+    ULONG_PTR   routine;          /* a function, or a method's byte offset in the vtable */
+    int         convention;
+    VARTYPE     resultType;
+    UINT        count;
+    VARTYPE     types[4];
+} CALL_CASE;
+
+static void CallThroughDispCallFunc(const SIDE *side, const CALL_CASE *test, TEXT *text)
+{
+    static CALL_TARGET target;
+    VARIANT values[4], result;
+    VARIANTARG *pointers[4];
+    CY referencedCurrency;
+    static LONGLONG referencedInteger = -0x123456789ALL;
+    PFN_DISP_CALL_FUNC dispCallFunc = (PFN_DISP_CALL_FUNC)Routine(side, "DispCallFunc");
+    HRESULT hr;
+    UINT index;
+
+    if (dispCallFunc == NULL) { Add(text, "missing"); return; }
+    /* The same argument values on both sides: each VARIANT holds a distinct
+       8-byte pattern (a VT_VARIANT argument holds a VT_I8 VARIANT); a
+       VT_BYREF|VT_CY argument points at a CY. */
+    for (index = 0; index < 4; index++) {
+        ExZeroBytes(&values[index], sizeof(VARIANT));
+        values[index].vt = test->types[index];
+        values[index].u.ullVal = 0xFEDCBA9876543210ULL - index * 0x1111111111ULL;
+        if (test->types[index] == VT_VARIANT) { values[index].vt = VT_I8; values[index].u.llVal = -7; }
+        if (test->types[index] == (VT_BYREF | VT_CY)) values[index].u.byref = &referencedCurrency;
+        if (test->types[index] == (VT_BYREF | VT_I8)) values[index].u.byref = &referencedInteger;
+        if (test->types[index] == VT_R8 || test->types[index] == VT_DATE) values[index].u.dblVal = 2.5;
+        pointers[index] = &values[index];
+    }
+    referencedCurrency.int64 = 0;
+    for (index = 0; index < sizeof(result); index++) ((BYTE *)&result)[index] = 0xCC;
+    target.vtbl = &CallTargetVtbl; target.stored = 0;
+    g_receivedFirst = g_receivedSecond = g_receivedThird = 0;
+
+    hr = dispCallFunc(test->method ? (void *)&target : NULL, test->routine, test->convention, test->resultType,
+                      test->count, (VARTYPE *)test->types, pointers, &result);
+
+    AddHResult(text, hr);
+    Add(text, " result=");
+    for (index = 0; index < 4; index++) {
+        if (index != 0) AddCharacter(text, '.');
+        AddHex(text, ((const ULONG *)&result)[index], 8);
+    }
+    Add(text, " received="); AddHex(text, g_receivedFirst, 16); AddCharacter(text, ',');
+    AddHex(text, g_receivedSecond, 16); AddCharacter(text, ','); AddHex(text, g_receivedThird, 16);
+    if (test->method) {
+        Add(text, " stored="); AddHex(text, target.stored, 16);
+        Add(text, " currency="); AddHex(text, (ULONGLONG)referencedCurrency.int64, 16);
+    }
+}
+
+static void RunDispatchCalls(void)
+{
+    static const CALL_CASE Cases[] = {
+        {"EchoInt64(i8)->i8",             FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_I8,   1, {VT_I8}},
+        {"EchoInt64(ui8)->ui8",           FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_UI8,  1, {VT_UI8}},
+        {"EchoInt64(i8)->i4",             FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_I4,   1, {VT_I8}},
+        {"EchoInt64(r8)->i8",             FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_I8,   1, {VT_R8}},
+        {"EchoInt64(cy)->ui8",            FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_UI8,  1, {VT_CY}},
+        {"MixArguments(ui4,ui8,i2,r8)",   FALSE, (ULONG_PTR)MixArguments,  CC_STDCALL, VT_UI8,  4, {VT_UI4, VT_UI8, VT_I2, VT_R8}},
+        {"MixArguments(bool,i8,bool,date)",FALSE,(ULONG_PTR)MixArguments,  CC_STDCALL, VT_UI8,  4, {VT_BOOL, VT_I8, VT_BOOL, VT_DATE}},
+        {"CdeclProduct(i8,i4)",           FALSE, (ULONG_PTR)CdeclProduct,  CC_CDECL,   VT_I8,   2, {VT_I8, VT_I4}},
+        {"CdeclProduct-called-stdcall",   FALSE, (ULONG_PTR)CdeclProduct,  CC_STDCALL, VT_I8,   2, {VT_I8, VT_I4}},
+        {"EchoInt64-called-cdecl",        FALSE, (ULONG_PTR)EchoInt64,     CC_CDECL,   VT_I8,   1, {VT_I8}},
+        {"HalfOfInt64->r8",               FALSE, (ULONG_PTR)HalfOfInt64,   CC_STDCALL, VT_R8,   1, {VT_I8}},
+        {"HalfOfInt64->date",             FALSE, (ULONG_PTR)HalfOfInt64,   CC_STDCALL, VT_DATE, 1, {VT_I8}},
+        {"SingleOfInt64->r4",             FALSE, (ULONG_PTR)SingleOfInt64, CC_STDCALL, VT_R4,   1, {VT_UI8}},
+        {"LowHalf(ui8,bool)->i4",         FALSE, (ULONG_PTR)LowHalf,       CC_STDCALL, VT_I4,   2, {VT_UI8, VT_BOOL}},
+        {"LowHalf(ui8,bool)->empty",      FALSE, (ULONG_PTR)LowHalf,       CC_STDCALL, VT_EMPTY,2, {VT_UI8, VT_BOOL}},
+        {"SumWithVariant(variant,i8)",    FALSE, (ULONG_PTR)SumWithVariant,CC_STDCALL, VT_I8,   2, {VT_VARIANT, VT_I8}},
+        {"NoArguments->i8",               FALSE, (ULONG_PTR)NoArguments,   CC_STDCALL, VT_I8,   0, {0}},
+        {"NoArguments->ui8|array",        FALSE, (ULONG_PTR)NoArguments,   CC_STDCALL, VT_UI8 | VT_ARRAY, 0, {0}},
+        {"NoArguments(i8)->vt15",         FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, 15,      1, {VT_I8}},
+        {"null-routine",                  FALSE, 0,                        CC_STDCALL, VT_I8,   1, {VT_I8}},
+        {"bad-convention",                FALSE, (ULONG_PTR)EchoInt64,     3,          VT_I8,   1, {VT_I8}},
+        {"bad-result-type",               FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_I8 | VT_BYREF, 1, {VT_I8}},
+        {"bad-argument-type",             FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_I8,   2, {VT_I8, 15}},
+        {"vector-argument",               FALSE, (ULONG_PTR)EchoInt64,     CC_STDCALL, VT_I8,   2, {VT_I8, VT_VECTOR | VT_I4}},
+        {"byref-i8-argument",             FALSE, (ULONG_PTR)ReadThrough,   CC_STDCALL, VT_I4,   2, {VT_BYREF | VT_I8, VT_I2}},
+        {"no-int64:SumOfLongs(i4,i4)",    FALSE, (ULONG_PTR)SumOfLongs,    CC_STDCALL, VT_I4,   2, {VT_I4, VT_I4}},
+        {"no-int64:SumOfLongs->error",    FALSE, (ULONG_PTR)SumOfLongs,    CC_STDCALL, VT_ERROR,2, {VT_I4, VT_UI4}},
+        {"MakeCurrency(i8)->cy",          FALSE, (ULONG_PTR)MakeCurrency,  CC_STDCALL, VT_CY,   1, {VT_I8}},
+        {"MakeVariant(i8,ui8)->variant",  FALSE, (ULONG_PTR)MakeVariant,   CC_STDCALL, VT_VARIANT, 2, {VT_I8, VT_UI8}},
+        {"Target::Negate(i8)->i8",        TRUE,  0 * sizeof(void *),       CC_STDCALL, VT_I8,   1, {VT_I8}},
+        {"Target::Store(ui8,byref-cy)",   TRUE,  1 * sizeof(void *),       CC_STDCALL, VT_ERROR,2, {VT_UI8, VT_BYREF | VT_CY}},
+        {"Target::AsCurrency(i8)->cy",    TRUE,  2 * sizeof(void *),       CC_STDCALL, VT_CY,   1, {VT_I8}},
+        {"Target::AsVariant(i8)->variant",TRUE,  3 * sizeof(void *),       CC_STDCALL, VT_VARIANT, 1, {VT_I8}},
+    };
+    unsigned index;
+    for (index = 0; index < sizeof(Cases) / sizeof(Cases[0]); index++) {
+        static TEXT xp, ex, name;
+        Reset(&xp); Reset(&ex); Reset(&name);
+        Add(&name, "DispCallFunc:"); Add(&name, Cases[index].label);
+        if (g_xp.module != NULL) CallThroughDispCallFunc(&g_xp, &Cases[index], &xp);
+        CallThroughDispCallFunc(&g_ex, &Cases[index], &ex);
+        RecordCase("H", name.data, &xp, &ex);
+    }
+}
+
+/*===========================================================================
   Entry point.
 ===========================================================================*/
 static void FolderOfThisProgram(WCHAR *path, DWORD capacity, DWORD *folderLength)
@@ -1912,6 +2148,7 @@ void start(void)
     WriteReport("== E SafeArrays\r\n");     RunSafeArrays();          Summary("OLEAUTI8: section E done");
     WriteReport("== F XP defects\r\n");     RunDefectChecks();        Summary("OLEAUTI8: section F done");
     WriteReport("== G SetOaNoCache\r\n");   RunNoCache();             Summary("OLEAUTI8: section G done");
+    WriteReport("== H DispCallFunc\r\n");   RunDispatchCalls();       Summary("OLEAUTI8: section H done");
 
     Reset(&line);
     Add(&line, "OLEAUTI8: RESULT cases="); AddDecimal(&line, (ULONG)g_cases);

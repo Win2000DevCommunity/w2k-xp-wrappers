@@ -157,6 +157,13 @@ if exist "%SystemRoot%\Debug\UserMode\userenv.log" copy /y "%SystemRoot%\Debug\U
 regedit /e %LOGS%\PROFLIST.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
 
 rem --- 6. the installed Office, checked: licensing, applications, logs ---
+rem     SharePoint Workspace needs MSXML 3.0 SP9 or later (Microsoft's MSXML 3.0
+rem     update for Windows 2000 SP4, KB955069). Test lab: when the data disk
+rem     carries Windows XP SP3's msxml3.dll (8.90.1101.0) -- with msxml3r.dll,
+rem     its resource DLL, beside it -- it stands in for that update, registered
+rem     from the data disk (system32's file stays untouched)
+if exist %SRC%\XPMSXML3\msxml3.dll regsvr32 /s %SRC%\XPMSXML3\msxml3.dll
+if exist %SRC%\XPMSXML3\msxml3.dll echo GAES3-XPMSXML3-REGISTERED rc=%errorlevel% >COM1
 call %SRC%\OFFCHECK.BAT
 echo GAES3-DONE >COM1
 :end

@@ -1475,13 +1475,26 @@ sources):
   that recorded none either. (Windows 2000's `SafeArrayCreateVectorEx` already records the
   type as XP's does; its vector block has the same 16-byte header in front of the descriptor
   that holds the recorded type.)
+* `exoleaut_dispcall.c` -- `DispCallFunc` with VT_I8 / VT_UI8 arguments and results. Windows
+  2000's (`0x779d7c00`) and XP's (`0x77135c16`) are the same routine except for those two types:
+  XP pushes their eight bytes and stores a 64-bit result from EDX:EAX; Windows 2000 refuses
+  such an argument (E_INVALIDARG) and, for such a result, makes the call and then returns
+  E_INVALIDARG with the result thrown away. A call with neither goes to the genuine routine; a
+  call with one is made XP's way (its checks in its order, its stack layout -- the object, the
+  hidden result pointer of a VARIANT/DECIMAL result or of a method's CY, then the arguments --
+  its result stores and error codes) through a small piece of machine code that copies the
+  argument image onto the stack, calls, and reports EDX:EAX, st(0) and the stack balance. XP
+  also marks the thread around the call (TEB `SafeThunkCall`, +0xFB4) for XP SP2's ATL-thunk
+  emulation under DEP; Windows 2000 has neither, so the mark is left out. oleaut32's own
+  callers of DispCallFunc (`ITypeInfo::Invoke`, the standard dispatch) call Windows 2000's
+  routine directly and are unaffected.
 
 **How programs reach it, and why existing programs see no change.** The augmented oleaut32
 (`tools/augment_sysrepl_office.py`) forwards XP's new entry points by name and at **XP's own
 ordinals** (327, 329, 333-349, 360-379, 425-441 -- all empty on Windows 2000), and REDIRECTS
 `VariantClear`, `VariantCopy`, `VariantCopyInd`, `VariantChangeType`, `VariantChangeTypeEx`,
-the eleven SafeArray routines above and the six BSTR routines (see SetOaNoCache below) to
-ExOleaut, keeping each original at an **ordinal-only alias 1100..1121** -- the CryptoAPI /
+the eleven SafeArray routines above, the six BSTR routines (see SetOaNoCache below) and
+`DispCallFunc` to ExOleaut, keeping each original at an **ordinal-only alias 1100..1122** -- the CryptoAPI /
 CopyFileEx mechanism. Each redirected routine first decides whether the request involves a
 64-bit integer anywhere: in the value, behind a reference, inside an array of VARIANTs, in the
 destination it is about to overwrite, or (for a conversion) in an object's value property. If
@@ -1550,7 +1563,9 @@ VARIANTs holding 64-bit values (copy-data over one, put over a 64-bit element, a
 redim, clear), and the vectors of every element type, valid or not, through both vector
 creators and `SafeArrayCopy` (features and recorded type); (F) the five corrected defects
 against their correct values, with Windows 2000's own VarI4FromCy as the reference for the
-fourth; (G)
+fourth; (H) DispCallFunc: functions and methods with 64-bit arguments and results, both
+calling conventions, every result kind (EDX:EAX, st(0), the hidden VARIANT/CY pointer), the
+refusals, and calls without a 64-bit value; (G)
 SetOaNoCache by ordinal and the BSTR routines after it. Reference counts of the test objects
 are part of every object result, so a missing or extra Release shows as a difference.
 
@@ -1572,6 +1587,50 @@ SharePoint Workspace", its notification-area icon, no crash report -- so OFFSMOK
 types but neither the recorded vector type nor the routines resolved at process attach, still
 ended GROOVE.EXE with Office's crash report (exit 2) after 51 s; GROOVE.EXE imports both
 `SafeArrayCreateVector` and `SafeArrayGetVartype`.
+
+Upgrade acceptance run #14 (2026-12-08, with `DispCallFunc`): OLEI8.EXE against the installed
+set gives `cases=6384 same=6384 diff=0 checks=45 checkfail=0` -- section H's calls through
+`DispCallFunc` (64-bit arguments and results of every kind, both calling conventions, the
+refusals, calls without a 64-bit value) identical to XP's, and the 23 redirects in ExOleaut with
+the genuine routines at their aliases 1100..1122 -- with AESPROV 20/20 and FILECOPY 15/15 as
+before.
+
+### Office 2010: SharePoint Workspace cannot create its account — "Property name is invalid." (MSXML 3.0) (2026-12-08)
+
+**Symptom.** With Windows XP's 64-bit integer OLE Automation in place, SharePoint Workspace
+(GROOVE.EXE) starts and shows its first-run *Account Configuration Wizard*. Creating the
+account ("Create the account using your e-mail address", any name and address, Finish) ends in
+"SharePoint Workspace Error -- Property name is invalid. HRESULT: 0x80004005".
+
+**Trace (gdb on Windows 2000, `harness/capture_licensetrace.py`).** The text is MSXML's message
+0xC00CE21D (`setProperty` / `getProperty` with a name the parser does not know). It is raised in
+**msxml3.dll** -- `msxml3.dll+0x46066 ... +0x614ce`, called from GROOVE.EXE `0x2e346226`
+(its `IXMLDOMDocument2::setProperty` helper) for the call at `0x2e3462e2`. That is GROOVE's
+XML document factory (`0x2e346248`, 60 callers): it creates every XML document as an MSXML 3.0
+`DOMDocument30` / `FreeThreadedDOMDocument30` and sets `ProhibitDTD` and **`MaxElementDepth`
+(256)** on it. MSXML 6 (whose own property table was checked too) is not involved.
+
+**Root cause: Windows 2000's MSXML 3.0 is older than Windows XP's.** Windows 2000 SP4 carries
+MSXML 3.0 SP5 (`msxml3.dll` 8.50.2162.0), whose `setProperty` knows `ProhibitDTD` but not
+`MaxElementDepth`; Windows XP SP3 carries MSXML 3.0 post-SP9 (8.90.1101.0), which knows both.
+Microsoft updated MSXML 3.0 on Windows 2000 SP4 too -- MS07-042 and MS08-069 (KB955069) list
+"Microsoft XML Core Services 3.0" on "Microsoft Windows 2000 Service Pack 4" -- so a Windows 2000
+that has Microsoft's MSXML 3.0 updates has what SharePoint Workspace needs.
+
+**Resolution: a Microsoft prerequisite, like MSXML 6.0.** Nothing in Windows 2000 is missing that
+ExWrapper should provide; Microsoft's own component is out of date. Install Microsoft's MSXML 3.0
+security update for Windows 2000 SP4 (KB955069, MS08-069, or the earlier MS07-042 update) -- see
+`OFFICE_INSTALL.md`. XP SP3's `msxml3.dll` 8.90.1101.0 (CD: `I386\MSXML3.DL_`) imports nothing
+that Windows 2000 + ExWrapper lacks; it loads its resource DLL `msxml3r.dll` from its own folder
+(`GetModuleFileNameW` of itself, the file name replaced, `LoadLibraryExW(...,
+LOAD_LIBRARY_AS_DATAFILE | LOAD_WITH_ALTERED_SEARCH_PATH)`) and does not load without it -- the
+test lab's stand-in therefore carries both files (acceptance run #14, with `msxml3.dll` alone on
+the data disk: `regsvr32` ended with 3, "LoadLibrary failed").
+
+**Checked on Windows 2000 (2026-12-08).** With XP SP3's `msxml3.dll` registered from the data
+disk (the test lab's stand-in for the update; `regsvr32` succeeds), the wizard gets past
+"Property name is invalid." and account creation stops at a later step: "Account Creation
+Failure -- An account could not be created." -- next.
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 

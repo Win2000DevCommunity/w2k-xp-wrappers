@@ -6,9 +6,9 @@
 ;   * forwarders for the entry points Windows XP added, by name AND at XP's own
 ;     ordinals (327, 329, 333-349, 360-379, 425-441), since programs import
 ;     oleaut32 by ordinal as often as by name;
-;   * redirects of existing entry points (VariantClear, ..., SysFreeString),
-;     whose genuine Windows 2000 routines stay reachable at ordinal-only
-;     aliases (see exoleaut_native.c).
+;   * redirects of existing entry points (VariantClear, ..., SysFreeString,
+;     DispCallFunc), whose genuine Windows 2000 routines stay reachable at
+;     ordinal-only aliases (see exoleaut_native.c).
 ; The right-hand side is the module-internal implementation symbol. Where XP
 ; exports one routine under two names (VarBoolFromI8/UI8, VarUI1FromI8/UI8,
 ; VarUI2FromI8/UI8), both names lead to the one implementation here too.
@@ -102,3 +102,6 @@ EXPORTS
     SysReAllocString=ExOleautSysReAllocString
     SysReAllocStringLen=ExOleautSysReAllocStringLen
     SysFreeString=ExOleautSysFreeString
+
+    ; --- redirected DispCallFunc (exoleaut_dispcall.c) ---
+    DispCallFunc=ExOleautDispCallFunc

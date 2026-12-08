@@ -29,6 +29,14 @@
 #                      when that file exists, never part of the package)
 #   MSXML6.DLL         the MSXML 6.0 runtime Office's prerequisite check needs
 #   MSXML6R.DLL        (>= 6.10.1129.0) and its resource DLL
+#   \XPMSXML3\         test lab only: Windows XP SP3's msxml3.dll (MSXML 3.0
+#                      post-SP9, 8.90.1101.0) and its resource DLL msxml3r.dll,
+#                      staged from $EXW_XP_MSXML3 (and the msxml3r.dll beside it)
+#                      when that file exists -- the stand-in for Microsoft's
+#                      MSXML 3.0 update for Windows 2000 SP4 (KB955069), which
+#                      SharePoint Workspace needs; GOFFAES3.BAT registers it from
+#                      the data disk. msxml3.dll loads msxml3r.dll from its own
+#                      folder and refuses to load without it.
 #   MSILOG.REG         Windows Installer verbose-logging policy
 #   USERENV.REG        userenv verbose logging (LoadUserProfile diagnostics)
 #   \LOGS\             where phase B writes every log (FAT32: readable offline)
@@ -115,6 +123,8 @@ FILECOPY_BINARY="$REPO_DIR/build/filecopytest.exe"
 OLEI8_BINARY="$REPO_DIR/build/oleauti8test.exe"
 [ -f "$OLEI8_BINARY" ] || fail "missing $OLEI8_BINARY (run build/build.sh)"
 XP_OLEAUT32_REFERENCE="${EXW_XP_OLEAUT32:-/tmp/claude-0/xpref/OLEAUT32.XPSP3.DLL}"
+XP_MSXML3_STANDIN="${EXW_XP_MSXML3:-/tmp/claude-0/xpmsxml/msxml3.dll}"
+XP_MSXML3_RESOURCES="$(dirname "$XP_MSXML3_STANDIN")/msxml3r.dll"
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then
     TRACE_EXADVAPI_BINARY="${EXW_TRACE_EXADVAPI:-$REPO_DIR/build/ExAdvapi-trace.dll}"
     [ -f "$TRACE_EXADVAPI_BINARY" ] || fail "--trace-exadvapi: missing $TRACE_EXADVAPI_BINARY"
@@ -191,6 +201,15 @@ mdel -i "$FAT_TARGET" "::/OLEI8RPT.TXT" >/dev/null 2>&1 || true
 if [ -f "$XP_OLEAUT32_REFERENCE" ]; then
     echo "   test lab: staging XPOLEAUT.DLL (Windows XP's oleaut32, the comparison reference)"
     mcopy -o -i "$FAT_TARGET" "$XP_OLEAUT32_REFERENCE"       "::/XPOLEAUT.DLL"
+fi
+mdel -i "$FAT_TARGET" "::/XPMSXML3/msxml3.dll" >/dev/null 2>&1 || true
+mdel -i "$FAT_TARGET" "::/XPMSXML3/msxml3r.dll" >/dev/null 2>&1 || true
+if [ -f "$XP_MSXML3_STANDIN" ]; then
+    [ -f "$XP_MSXML3_RESOURCES" ] || fail "missing $XP_MSXML3_RESOURCES (msxml3.dll does not load without it)"
+    echo "   test lab: staging XPMSXML3\\msxml3.dll + msxml3r.dll (MSXML 3.0 post-SP9, stand-in for KB955069)"
+    mmd -i "$FAT_TARGET" "::/XPMSXML3" >/dev/null 2>&1 || true
+    mcopy -o -i "$FAT_TARGET" "$XP_MSXML3_STANDIN"           "::/XPMSXML3/msxml3.dll"
+    mcopy -o -i "$FAT_TARGET" "$XP_MSXML3_RESOURCES"         "::/XPMSXML3/msxml3r.dll"
 fi
 mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6.dll"    "::/MSXML6.DLL"
 mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6r.dll"   "::/MSXML6R.DLL"

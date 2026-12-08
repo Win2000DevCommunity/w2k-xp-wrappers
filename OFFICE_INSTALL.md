@@ -125,6 +125,27 @@ direct copy + regsvr32 is simpler and deterministic. Confirm the "succeeded" mes
 > NULs host-side). `reg query` silently "fails" because the command does not exist — it does
 > **not** mean the key is missing.
 
+## 2a. MSXML 3.0 SP9 or later — needed by SharePoint Workspace
+
+Windows 2000 SP4 carries MSXML 3.0 SP5 (`msxml3.dll` 8.50.2162.0). SharePoint Workspace
+(GROOVE.EXE) creates its XML documents as MSXML 3.0 documents and sets their
+`MaxElementDepth` property, which MSXML 3.0 SP5 does not know: the first-run Account
+Configuration Wizard then fails with **"Property name is invalid." (HRESULT 0x80004005)**.
+Windows XP SP3 carries MSXML 3.0 post-SP9 (8.90.1101.0), which has it.
+
+Install **Microsoft's MSXML 3.0 security update for Windows 2000 SP4** -- KB955069
+(MS08-069; it replaced the MS07-042 one) -- which brings `msxml3.dll` up to date. (Its file is a
+protected system file: install it with Microsoft's update package, not by copying a DLL over
+system32's -- Windows File Protection would put the old one back.) The other Office 2010
+applications do not need it.
+
+The test harness, which has no Windows Update, stands in for it with XP SP3's `msxml3.dll`
+(CD: `I386\MSXML3.DL_`, 8.90.1101.0) and its resource DLL `msxml3r.dll` (`I386\MSXML3R.DL_`)
+on its data disk, registered from there (`regsvr32 <data disk>\XPMSXML3\msxml3.dll`), so
+system32's file is not touched. The two must sit side by side: this `msxml3.dll` loads
+`msxml3r.dll` from its own folder and does not load at all without it (`regsvr32` then ends
+with 3, "LoadLibrary failed").
+
 ## 3. osppsvc SPP bring-up (service accounts + the real NetworkService)
 
 Office registers its licensing service `osppsvc` as `NT AUTHORITY\NetworkService` (PE subsystem
@@ -336,9 +357,9 @@ Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer featur
 (urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have; OneNote shows
 Office's crash report while it runs, and a blank "initial sections" location; SharePoint
 Workspace (GROOVE.EXE) now starts -- its exit -5 (Windows XP's CopyFileEx flags) and its exit 2
-(Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and what it does after its splash
-(the first-run account wizard) is being checked; the "About" pane under File > Help shows no
-product ID. Check the licensing state with `cscript
+(Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and its first-run account wizard,
+given MSXML 3.0 SP9 or later (section 2a), stops with "An account could not be created."; the
+"About" pane under File > Help shows no product ID. Check the licensing state with `cscript
 "%ProgramFiles%\Microsoft Office\Office14\OSPP.VBS" /dstatus` -- it works on Windows 2000 with the
 current ExWrapper (a KMS client installation without a KMS host reports "---OOB_GRACE---",
 0x4004F00C, 30 days of grace, exactly as on Windows XP), and the applications accept that license.

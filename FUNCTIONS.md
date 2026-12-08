@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **619 functions** across **19 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **620 functions** across **19 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -641,7 +641,7 @@ DNS resolver additions
 
 - ✓ `DnsFree`
 
-## `exoleaut` — OLEAUT32.DLL  (78 exports)
+## `exoleaut` — OLEAUT32.DLL  (79 exports)
 
 OLE Automation additions of Windows XP: the 64-bit integer VARIANT types VT_I8 / VT_UI8
 and SetOaNoCache. The augmented oleaut32 forwards the XP-only entry points here by name
@@ -708,7 +708,7 @@ vector).
 - ✓ `VarUI8FromDec`
 
 Redirected (Windows XP's handling of VT_I8 / VT_UI8; the genuine routines at the
-ordinal-only aliases 1100..1121):
+ordinal-only aliases 1100..1122):
 
 - ✓ `VariantClear`
 - ✓ `VariantCopy`
@@ -732,4 +732,5 @@ ordinal-only aliases 1100..1121):
 - ✓ `SysReAllocString`
 - ✓ `SysReAllocStringLen`
 - ✓ `SysFreeString`
+- ✓ `DispCallFunc` (64-bit integer arguments and results, as on XP)
 
