@@ -11,3 +11,5 @@ EXPORTS
     GetNameInfoW=ExWsockGetNameInfoW
     ; --- additions for Mypal 78 ---
     GetAdaptersAddresses=ExWsockGetAdaptersAddresses
+    ; --- additions for Office 2010 (CSI.DLL) ---
+    WSANSPIoctl=ExWsockWSANSPIoctl

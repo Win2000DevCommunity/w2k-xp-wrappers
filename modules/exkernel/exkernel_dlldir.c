@@ -12,11 +12,12 @@
  *     the terminator) when it fits, or the required size (including the
  *     terminator) when the caller's buffer is too small.
  *
- * Scope note (stated honestly): on real XP the stored directory also joins the
- * LoadLibrary search order. Reproducing that would require hooking the Windows
- * 2000 image loader; this module implements the get/set string contract that
- * applications read and write, not the loader-search side effect. The common
- * pattern -- set a directory, query it back -- is exact.
+ * The loader side effect XP attaches to it is implemented too: while a DLL
+ * directory is set, LoadLibrary searches the application directory, then the
+ * DLL directory, then the system directories and PATH, and no longer the
+ * current directory. ExKernel's loader integration (exsxs_loader.c), which sits
+ * in front of the Windows 2000 loader for every LoadLibrary, reads the stored
+ * directory through ExKernelCopyDllDirectory below and composes that order.
  *==========================================================================*/
 
 #include "excore.h"
@@ -110,4 +111,20 @@ DWORD WINAPI ExKernelGetDllDirectoryA(DWORD nBufferLength, LPSTR lpBuffer)
         return need - 1;                           /* chars copied, excl. NUL   */
     }
     return need;                                   /* required size, incl. NUL  */
+}
+
+/* ExKernelCopyDllDirectory -- the stored DLL directory, for ExKernel's loader
+   integration (internal to ExKernel, not exported). Copies at most capacity-1
+   characters plus the terminator and returns the length copied (0: none set). */
+DWORD ExKernelCopyDllDirectory(WCHAR *buffer, DWORD capacity)
+{
+    DWORD length, i;
+    if (buffer == NULL || capacity == 0) return 0;
+    DdLock();
+    length = g_dllDirLen;
+    if (length >= capacity) length = capacity - 1;
+    for (i = 0; i < length; i++) buffer[i] = g_dllDir[i];
+    buffer[length] = 0;
+    DdUnlock();
+    return length;
 }

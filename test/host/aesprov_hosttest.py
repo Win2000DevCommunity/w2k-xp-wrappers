@@ -37,14 +37,17 @@ import struct
 import subprocess
 import sys
 
-from cryptography.hazmat.primitives import hashes, padding as symmetric_padding
-from cryptography.hazmat.primitives.asymmetric import padding, rsa, utils
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hosttest_common import (HERE, ROOT, HOSTED_EXCORE_FLAGS, HOSTED_EXCORE_SOURCES,         # noqa: E402
+                             LineDriver, build_driver, check, report, source_files, temporary_path)
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-DRIVER = os.path.join(os.environ.get("TMPDIR", "/tmp"), "aesprov_hostdriver")
+from cryptography.hazmat.primitives import hashes, padding as symmetric_padding              # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import padding, rsa, utils                    # noqa: E402
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes                 # noqa: E402
+
+DRIVER = temporary_path("aesprov_hostdriver")
 DRIVER_THREAD_SANITIZER = DRIVER + "_tsan"
+EXADVAPI_DIR = os.path.join(ROOT, "modules", "exadvapi")
 
 CALG = {"md5": 0x8003, "sha1": 0x8004, "sha256": 0x800c, "sha384": 0x800d, "sha512": 0x800e}
 HASH_CLASS = {"md5": hashes.MD5, "sha1": hashes.SHA1, "sha256": hashes.SHA256,
@@ -52,50 +55,19 @@ HASH_CLASS = {"md5": hashes.MD5, "sha1": hashes.SHA1, "sha256": hashes.SHA256,
 AES_CALG = {16: 0x660e, 24: 0x660f, 32: 0x6610}
 CALG_RSA_KEYX = 0xa400
 
-failures = 0
-checks = 0
 
-
-def build_driver(output=DRIVER, sanitizers="address,undefined"):
-    crypto = [os.path.join(ROOT, "core", "crypto", n) for n in sorted(os.listdir(os.path.join(ROOT, "core", "crypto")))
-              if n.endswith(".c")]
-    sources = [os.path.join(HERE, "aesprov_hostdriver.c"), os.path.join(HERE, "win32_hostshim.c"),
-               os.path.join(ROOT, "modules", "exadvapi", "exadvapi_aesprov.c"),
-               os.path.join(ROOT, "modules", "exadvapi", "exadvapi_cryptoapi.c")] + crypto
-    # gcc with AddressSanitizer + UndefinedBehaviorSanitizer: any out-of-bounds
-    # access, use-after-free or leak-prone misuse in the provider aborts the run.
-    # The Windows-only annotations (__declspec(dllimport), __stdcall) are
-    # defined away; they carry no meaning on the host.
-    command = ["gcc", "-O1", "-g", "-Wall", "-Werror", "-Wno-unused-parameter",
-               "-D__declspec(x)=", "-D__stdcall=",
-               "-fsanitize=" + sanitizers] + (["-fno-sanitize-recover=all"] if "undefined" in sanitizers else []) + [
-               "-I", os.path.join(ROOT, "include"), "-I", os.path.join(ROOT, "modules", "exadvapi")] + \
-              sources + ["-lpthread", "-o", output]
-    subprocess.check_call(command)
-
-
-class Driver:
-    def __init__(self, executable=DRIVER):
-        self.process = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE if executable != DRIVER else None,
-                                        text=True, bufsize=1)
-
-    def call(self, *tokens):
-        line = " ".join(t if isinstance(t, str) else (t.hex() if t else "-") for t in tokens)
-        self.process.stdin.write(line + "\n")
-        self.process.stdin.flush()
-        reply = self.process.stdout.readline().strip()
-        if not reply:
-            raise RuntimeError("driver died on: " + line[:120])
-        return reply
-
-
-def check(condition, description):
-    global failures, checks
-    checks += 1
-    if not condition:
-        failures += 1
-        print("FAIL:", description)
+def build(output=DRIVER, sanitizers="address,undefined"):
+    """The provider, its CryptoAPI front end and ExCrypto, with win32_hostshim.c
+    standing in for kernel32 and the native CryptoAPI. Under AddressSanitizer +
+    UndefinedBehaviorSanitizer any out-of-bounds access or use-after-free in the
+    provider aborts the run; the "thread" build serves the race check."""
+    build_driver(output,
+                 [os.path.join(HERE, "aesprov_hostdriver.c"), os.path.join(HERE, "win32_hostshim.c"),
+                  os.path.join(EXADVAPI_DIR, "exadvapi_aesprov.c"), os.path.join(EXADVAPI_DIR, "exadvapi_cryptoapi.c")]
+                 + source_files("core", "crypto") + HOSTED_EXCORE_SOURCES,
+                 include_dirs=[EXADVAPI_DIR], sanitizers=sanitizers,
+                 warning_flags=("-Wall", "-Werror", "-Wno-unused-parameter"),
+                 extra_flags=HOSTED_EXCORE_FLAGS, libraries=["-lpthread"])
 
 
 def le(value, length):
@@ -219,7 +191,7 @@ def test_concurrency(driver, key):
 def test_thread_sanitizer(key):
     """The same stress run under ThreadSanitizer: any data race in the handle
     registry or the provider objects is reported and fails the suite."""
-    build_driver(DRIVER_THREAD_SANITIZER, "thread")
+    build(DRIVER_THREAD_SANITIZER, "thread")
     data = os.urandom(300)
     signature = key.sign(data, padding.PKCS1v15(), hashes.SHA256())
     process = subprocess.run([DRIVER_THREAD_SANITIZER],
@@ -232,8 +204,8 @@ def test_thread_sanitizer(key):
 
 def main():
     random.seed(20261207)
-    build_driver()
-    driver = Driver()
+    build()
+    driver = LineDriver(DRIVER)
     keys = [rsa.generate_private_key(public_exponent=65537, key_size=bits) for bits in (1024, 2048, 4096)]
     keys.append(rsa.generate_private_key(public_exponent=3, key_size=2048))
     test_hashes(driver)
@@ -242,8 +214,7 @@ def main():
     test_misc(driver)
     test_concurrency(driver, keys[1])
     test_thread_sanitizer(keys[1])
-    print("%d checks, %d failures" % (checks, failures))
-    return 1 if failures else 0
+    return report()
 
 
 if __name__ == "__main__":

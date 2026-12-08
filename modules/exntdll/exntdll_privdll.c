@@ -9,7 +9,9 @@
  * Behaviour recovered by RE (XP ntdll, 0x514cb):
  *   - The application image path is taken from
  *     PEB->ProcessParameters->ImagePathName (handling the denormalized case
- *     where the string buffer is an offset from the parameter block).
+ *     where the string buffer is an offset from the parameter block) -- read
+ *     through ExCore's ExCoreGetProcessImagePath, the suite's one copy of that
+ *     PEB walk.
  *   - The DLL name is reduced to its last path element (its base name), and
  *     whether that base name already carries an extension is noted.
  *   - RealName  receives  "<image directory>\<base name>"
@@ -37,11 +39,6 @@ typedef struct _UNICODE_STRING {
 
 __declspec(dllimport) PVOID WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID WINAPI HeapAlloc(PVOID hHeap, DWORD dwFlags, SIZE_T dwBytes);
-
-/* RTL_USER_PROCESS_PARAMETERS offsets (x86): Flags, then ImagePathName. */
-#define EX_PP_FLAGS_OFFSET       0x08
-#define EX_PP_IMAGEPATH_OFFSET   0x38       /* UNICODE_STRING ImagePathName */
-#define EX_PP_NORMALIZED_FLAG    0x00000001
 
 /* Ensure out->Buffer can hold needBytes (including the NUL); grow from the heap
  * only when the caller's buffer is too small. Returns 0 on success. */
@@ -73,22 +70,18 @@ NTSTATUS WINAPI ExNtdllRtlComputePrivatizedDllName_U(PUNICODE_STRING DllName,
     static const WCHAR kDotLocalBack[7] = { L'.', L'L', L'o', L'c', L'a', L'l', L'\\' };
     static const WCHAR kDotDll[4]       = { L'.', L'D', L'L', L'L' };
 
-    ULONG_PTR peb, pp;
-    USHORT    imgLen;
-    PWSTR     imgBuf, dllBuf;
+    LPCWSTR   imgBuf;
+    DWORD     imgLength;
+    PWSTR     dllBuf;
     ULONG     imgChars, dirChars, baseChars, dllChars, baseStart, i, pos;
     int       hasExt;
     ULONG     realChars, realBytes, localChars, localBytes;
     NTSTATUS  st;
 
-    /* --- Application image path from the PEB. --- */
-    __asm__ volatile ("movl %%fs:0x30, %0" : "=r"(peb));
-    pp = *(ULONG_PTR *)(peb + 0x10);
-    imgLen = *(USHORT *)(pp + EX_PP_IMAGEPATH_OFFSET);
-    imgBuf = *(PWSTR *)(pp + EX_PP_IMAGEPATH_OFFSET + 4);
-    if ((*(ULONG *)(pp + EX_PP_FLAGS_OFFSET) & EX_PP_NORMALIZED_FLAG) == 0)
-        imgBuf = (PWSTR)((ULONG_PTR)imgBuf + pp);   /* denormalized: offset -> pointer */
-    imgChars = (ULONG)(imgLen / sizeof(WCHAR));
+    /* --- Application image path from the PEB (ExCore). --- */
+    imgBuf = ExCoreGetProcessImagePath(&imgLength);
+    if (imgBuf == NULL) imgLength = 0;
+    imgChars = (ULONG)imgLength;
 
     /* Directory = everything up to and including the last separator. */
     dirChars = 0;

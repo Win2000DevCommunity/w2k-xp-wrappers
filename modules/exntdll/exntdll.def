@@ -141,5 +141,12 @@ EXPORTS
     RtlQueryInformationActivationContext=ExNtdllRtlQueryInformationActivationContext
     RtlFindActivationContextSectionString=ExNtdllRtlFindActivationContextSectionString
     RtlFindActivationContextSectionGuid=ExNtdllRtlFindActivationContextSectionGuid
+    ; The process default and system default activation contexts (XP keeps both
+    ; in the PEB, which W2K lacks); ExWrapper-internal, used by ExKernel's
+    ; CreateActCtx, section lookups and loader.
+    ExNtdllSetProcessDefaultActivationContext
+    ExNtdllGetProcessDefaultActivationContext
+    ExNtdllSetSystemDefaultActivationContext
+    ExNtdllGetSystemDefaultActivationContext
     ; --- additions for Mypal 78 ---
     SymFromAddr=ExNtdllSymFromAddr

@@ -146,3 +146,25 @@ VerifyVersionInfoW@16
 GetEnvironmentVariableA@12
     GetTempPathW@8
     GetTempFileNameW@16
+    SearchPathW@24
+    GetSystemDirectoryW@8
+    FindFirstFileW@8
+    FindNextFileW@8
+    FindClose@4
+IsBadWritePtr@8
+OutputDebugStringA@4
+GetVolumeNameForVolumeMountPointW@12
+FindFirstVolumeMountPointW@12
+FindNextVolumeMountPointW@12
+FindVolumeMountPointClose@4
+GetLogicalDrives@0
+SetErrorMode@4
+QueryInformationJobObject@20
+FindFirstVolumeW@8
+FindNextVolumeW@12
+FindVolumeClose@4
+GlobalMemoryStatusEx@4
+ResetEvent@4
+GetThreadLocale@0
+GetSystemDefaultLCID@0
+SetThreadLocale@4

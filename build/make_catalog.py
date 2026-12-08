@@ -27,8 +27,28 @@
 #                  HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT so the
 #                  catalog's signature chains to a trusted root on the guest.
 #
+# WHAT WFP ACTUALLY CHECKS (Windows 2000, reverse-engineered)
+# -------------------------------------------------------------
+# WFP (sfc.dll in winlogon) verifies a changed protected file with WinVerifyTrust
+# under DRIVER_ACTION_VERIFY -- the driver-signing policy, not Authenticode's
+# generic one. Its final policy, wintrust!DriverFinalPolicy, accepts a catalog
+# member only when the catalog -- the member's own attributes or the catalog's
+# -- carries an "OSAttr" attribute naming the running Windows ("2:5.0" =
+# platform 2, NT, version 5.0, read with GetVersionEx in winlogon); without one
+# the verdict is ERROR_APP_WRONG_OS (0x47F) and WFP restores the stock file from
+# dllcache / %windir%\Driver Cache\i386 (event 64001 "File replacement was
+# attempted on the protected system file ..."). Every Microsoft catalog of the
+# era carries it as a catalog attribute (SP4.CAT, sp5.cat: OSAttr "2:5.0", flags
+# 0x10010001), so this catalog does the same (CATALOG_ATTRIBUTES below). A
+# generic Authenticode check (catverify's WINTRUST_ACTION_GENERIC_VERIFY_V2)
+# does not look at OSAttr, which is why it passed while WFP still refused.
+#
 # USAGE
-#   make_catalog.py <out-basename> <dll> [<dll> ...]
+#   make_catalog.py <out.cat> <signer-key.pem> <signer+root-bundle.pem> <file> [<file> ...]
+#   make_catalog.py --check <cat> <file> [<file> ...]
+#       exit status 0 when the catalog lists exactly these files' hashes and
+#       carries the catalog attributes below, 1 otherwise (build-setup.sh uses
+#       it to keep the installer's embedded catalog in step with the package).
 # =============================================================================
 import sys, os, struct, hashlib, datetime, secrets
 
@@ -96,6 +116,22 @@ OID_CTL               = OID('1.3.6.1.4.1.311.10.1')
 OID_CATALOG_LIST      = OID('1.3.6.1.4.1.311.12.1.1')
 OID_CATALOG_LIST_MEMBER = OID('1.3.6.1.4.1.311.12.1.2')
 OID_CAT_MEMBERINFO    = OID('1.3.6.1.4.1.311.12.2.2')
+OID_CAT_NAMEVALUE     = OID('1.3.6.1.4.1.311.12.2.1')
+
+# Catalog attributes (CryptCATPutCatAttrInfo / CryptCATGetCatAttrInfo), carried as
+# CTL extensions: name, CRYPTCAT_ATTR_* flags, value. 0x10010001 = AUTHENTICATED
+# | DATAASCII | NAMEASCII, exactly as Microsoft's own Windows 2000 catalogs.
+CRYPTCAT_ATTR_AUTHENTICATED_ASCII = 0x10010001
+CATALOG_ATTRIBUTES = [
+    ('OSAttr', CRYPTCAT_ATTR_AUTHENTICATED_ASCII, '2:5.0'),   # Windows 2000 (see the header)
+]
+
+def catalog_attribute_extension(name, flags, value):
+    """One catalog attribute as a CTL extension: Extension { CAT_NAMEVALUE OID,
+    OCTET STRING( CAT_NAMEVALUE { BMPString name, INTEGER flags, OCTET STRING value
+    (UTF-16LE, NUL-terminated) } ) }."""
+    name_value = SEQ(BMP(name), INT(flags), OCTET((value + '\0').encode('utf-16-le')))
+    return SEQ(OID_CAT_NAMEVALUE, OCTET(name_value))
 
 # ----------------------------------------------------------------------------
 # Authenticode PE hash (validated against sp5.cat).
@@ -169,11 +205,14 @@ def build_ctl(files):
     now = datetime.datetime.now(datetime.timezone.utc)
     effective = tlv(0x17, now.strftime('%y%m%d%H%M%SZ').encode())   # UTCTime
     subj_usage = SEQ(OID_CATALOG_LIST_MEMBER, NULL())
+    extensions = ctx(0, SEQ(*[catalog_attribute_extension(*attribute)
+                              for attribute in CATALOG_ATTRIBUTES]))
     ctl = SEQ(SEQ(OID_CATALOG_LIST),
               identifier,
               effective,
               subj_usage,
-              SEQ(*members))
+              SEQ(*members),
+              extensions)                                # ctlExtensions [0]
     return ctl
 
 # ----------------------------------------------------------------------------
@@ -267,7 +306,23 @@ def issuer_der_to_name(issuer_der):
     # it can be embedded verbatim as the issuer in issuerAndSerialNumber.
     return issuer_der
 
+def catalog_is_current(cat_path, files):
+    """Does the catalog list exactly these files (by Authenticode hash) and carry
+    every catalog attribute this tool writes?"""
+    if not os.path.exists(cat_path):
+        return False
+    catalog = open(cat_path, 'rb').read()
+    hashes = {authenticode_sha1(f) for f in files}
+    member_tags = catalog.count(OID_SPC_PE_IMAGE_DATA)       # one per member
+    if member_tags != len(hashes) or any(h not in catalog for h in hashes):
+        return False
+    return all(catalog_attribute_extension(*attribute) in catalog for attribute in CATALOG_ATTRIBUTES)
+
 if __name__ == '__main__':
+    if len(sys.argv) >= 3 and sys.argv[1] == '--check':
+        current = catalog_is_current(sys.argv[2], sys.argv[3:])
+        print('%s: %s' % (sys.argv[2], 'current' if current else 'STALE (members or attributes differ)'))
+        sys.exit(0 if current else 1)
     out, key_pem, cert_pem = sys.argv[1], sys.argv[2], sys.argv[3]
     files = sys.argv[4:]
     ctl = build_ctl(files)

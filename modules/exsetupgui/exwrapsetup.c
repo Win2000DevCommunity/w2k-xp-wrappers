@@ -259,6 +259,7 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 __declspec(dllimport) HANDLE WINAPI GetModuleHandleW(LPCWSTR name);
 __declspec(dllimport) DWORD  WINAPI GetModuleFileNameW(HANDLE mod, LPWSTR buf, DWORD cch);
 __declspec(dllimport) LPWSTR WINAPI GetCommandLineW(void);
+__declspec(dllimport) UINT   WINAPI SetErrorMode(UINT mode);
 __declspec(dllimport) UINT   WINAPI GetSystemDirectoryW(LPWSTR buf, UINT cch);
 __declspec(dllimport) UINT   WINAPI GetWindowsDirectoryW(LPWSTR buf, UINT cch);
 __declspec(dllimport) DWORD  WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buf, DWORD cch);
@@ -1537,6 +1538,17 @@ static void DoInstall(void)
            with no install-time helper. */
         RunTool(L"ExCompatCfg.exe", L"/set osppsvc.exe xpsp3", 20000);
         RunTool(L"ExCompatCfg.exe", L"/relax osppsvc.exe", 20000);
+
+        /* Pre-arm the Office 2010 programs. Their shared library MSO.DLL checks
+           the Windows version in its DllMain (GetVersionExW must report at least
+           5.1) and fails to load on Windows 2000, so without an entry every
+           Office 2010 application stops at once with "The operating system is
+           not presently configured to run this application". The preset saves
+           an XP SP3 entry restricted to product version 14 for each of them, so
+           the same names from older Office releases keep seeing Windows 2000,
+           and it keeps any entry the administrator already saved. Harmless
+           before Office is installed, like the osppsvc entries above. */
+        RunTool(L"ExCompatCfg.exe", L"/preset office2010", 20000);
     }
     ProgressStep();
 
@@ -1967,9 +1979,25 @@ static INT_PTR CALLBACK DlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 /*===========================================================================
   Section 15 -- entry point.
 ===========================================================================*/
+/* SetErrorMode flags (winbase.h). */
+#define SEM_FAILCRITICALERRORS      0x0001u
+#define SEM_NOOPENFILEERRORBOX      0x8000u
+
 void start(void)
 {
     const WCHAR *cmd = GetCommandLineW();
+
+    /* Never wait on a system error box raised by a component the installer does
+       not own. Creating the Start-menu shortcut runs the shell, which loads the
+       shell extensions installed applications registered; on a machine being
+       upgraded from an older ExWrapper (whose loader has no Side-by-Side yet), an
+       XP-built extension -- Office 2010's, for one -- cannot find its WinSxS
+       runtime, and Windows would stop the (possibly unattended) installer with an
+       "Unable To Locate DLL" box until someone answered it. With critical-error
+       boxes off, such a load simply fails and the shell carries on without the
+       extension; every failure of the installer's own work is still reported by
+       its return codes. */
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
 
     ExLangInit();                       /* pick the running Windows' language   */
     InitCommonControls();               /* register the progress-bar class      */

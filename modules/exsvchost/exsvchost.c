@@ -19,6 +19,10 @@
  * It resolves the ExAdvapi functions with GetProcAddress so it needs no import
  * library and degrades to a clean error if ExAdvapi.dll is absent.
  *
+ * As the one ExWrapper component that runs for the life of the system, it also
+ * keeps Windows XP's memory-resource condition events, which the Windows 2000
+ * kernel lacks (exsvchost_memcond.c).
+ *
  * Usage:
  *     ExSvcHost.exe /install     register as a LocalSystem auto-start service
  *     ExSvcHost.exe /uninstall   stop and remove the service
@@ -99,6 +103,9 @@ typedef HANDLE (WINAPI *PFN_CreateThread)(void *sa, DWORD stack, void *startAddr
 #define EXS_SERVICE_CONTROL_INTERROGATE 0x00000004u
 #define EXS_INFINITE                  0xFFFFFFFFu
 #define EXS_MAX_CHILDREN              64
+
+/* The memory-resource condition events (exsvchost_memcond.c). */
+void ExsStartMemoryConditionMonitor(HANDLE stopEvent);
 
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
@@ -223,6 +230,11 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        ObjectName watcher running -- so any account-service installed later (such as
        Office's osppsvc) can always start without a per-install bring-up. */
     ExsEstablishAccountBase();
+
+    /* Keep Windows XP's low/high memory-resource condition events, which the
+       Windows 2000 kernel lacks, for CreateMemoryResourceNotification
+       (exsvchost_memcond.c, include/exmemcond.h). */
+    ExsStartMemoryConditionMonitor(g_stopEvent);
 
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;

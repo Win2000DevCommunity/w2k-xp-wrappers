@@ -13,11 +13,25 @@
  *   ExCompatCfg /status
  *       Show whether the resident is registered and list every saved entry.
  *
- *   ExCompatCfg /set <image.exe> [version]
+ *   ExCompatCfg /set <image.exe> [version] [/product N]
  *       Save a per-application compatibility. <image.exe> is the program's file
  *       name (e.g. setup.exe, EXCEL.EXE). [version] is either a friendly name
  *       (xp, xpsp3, xpsp2, xpsp1, xprtm, 2003, vista, 2000) or an explicit
  *       "major.minor.build.servicepack" (e.g. 5.1.2600.3). Defaults to xpsp3.
+ *       /product N restricts the entry to an image whose version resource
+ *       gives product version N.x (stored as "<version> product=N"), so a
+ *       same-named program of another product release is left alone.
+ *
+ *   ExCompatCfg /preset office2010
+ *       Save, in one step, an XP SP3 entry restricted to product 14 for every
+ *       program of the Office 2010 family that loads the suite's MSO.DLL --
+ *       which refuses, in its DllMain, any Windows older than XP. A name that
+ *       already has an entry keeps it (an administrator's choice is never
+ *       overwritten).
+ *
+ *   ExCompatCfg /unpreset office2010
+ *       Remove the preset's entries -- only those still holding exactly the
+ *       value the preset writes.
  *
  *   ExCompatCfg /del <image.exe>
  *       Remove one saved entry.
@@ -44,9 +58,11 @@
  *     ExCompatCfg /enable
  *     ... run setup from the hard disk ...
  *     ExCompatCfg /disable            (return to the default)
- *     ExCompatCfg /set EXCEL.EXE xpsp3 ; ExCompatCfg /enable   (keep, per app,
- *                                         for an installed app that version-
- *                                         checks its own files at runtime)
+ *     ExCompatCfg /preset office2010 ; ExCompatCfg /enable   (keep: the
+ *                                         installed Office 2010 programs load
+ *                                         MSO.DLL, which checks the version
+ *                                         at run time; ExWrapperSetup applies
+ *                                         this preset itself)
  *
  * The tool links only kernel32 (console/args) and advapi32 (registry); it runs
  * as the administrator who drives the install.
@@ -63,6 +79,7 @@ __declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE h, const void *buf, DWORD n
 __declspec(dllimport) HANDLE WINAPI CreateFileA(const char *name, DWORD access, DWORD share, void *sa,
                                                 DWORD creation, DWORD flags, HANDLE templ);
 __declspec(dllimport) VOID   WINAPI ExitProcess(UINT code);
+__declspec(dllimport) UINT   WINAPI GetWindowsDirectoryA(char *buffer, UINT size);
 
 __declspec(dllimport) LONG WINAPI RegOpenKeyExW(HANDLE hKey, LPCWSTR sub, DWORD opt, DWORD sam, HANDLE *out);
 __declspec(dllimport) LONG WINAPI RegCreateKeyExW(HANDLE hKey, LPCWSTR sub, DWORD res, LPWSTR cls, DWORD opt,
@@ -101,12 +118,28 @@ static const WCHAR kAppInitValue[] =
     { 'A','p','p','I','n','i','t','_','D','L','L','s', 0 };
 
 /*===========================================================================
-  Diagnostics: write to stdout and to C:\EXCOMPAT.LOG so output survives a
-  batch whose console has closed.
+  Diagnostics: write to stdout and to EXCOMPAT.LOG at the root of the Windows
+  drive (taken from GetWindowsDirectory at run time -- never a fixed "C:"), so
+  output survives a batch whose console has closed.
 ===========================================================================*/
 static HANDLE g_log = NULL;
 
 static ULONG AsciiLen(const char *s) { ULONG n = 0; while (s[n]) n++; return n; }
+
+/* Create <windows drive>:\EXCOMPAT.LOG (e.g. D:\EXCOMPAT.LOG when Windows is
+   installed on D:). Returns NULL when the Windows folder cannot be determined. */
+static HANDLE OpenDiagnosticLog(void)
+{
+    static const char kLogName[] = "\\EXCOMPAT.LOG";
+    char  path[MAX_PATH];
+    UINT  length = GetWindowsDirectoryA(path, MAX_PATH);
+    ULONG i;
+    /* the Windows folder is "<drive>:\<folder>": keep "<drive>:" */
+    if (length < 2 || length >= MAX_PATH || path[1] != ':') return NULL;
+    for (i = 0; kLogName[i] != 0; i++) path[2 + i] = kLogName[i];
+    path[2 + i] = 0;
+    return CreateFileA(path, GENERIC_WRITE_, FILE_SHARE_READ_, NULL, CREATE_ALWAYS_, 0, NULL);
+}
 
 static void PrintA(const char *s)
 {
@@ -417,12 +450,35 @@ static int CmdDisable(void)
 /*===========================================================================
   Per-application entries (set / del / clear / status).
 ===========================================================================*/
-static int CmdSet(const WCHAR *image, const WCHAR *verArg)
+/* Append " product=N" -- the qualifier ExCompat honours (exc_imageversion.c)
+   -- to a stored version string. productArg must be a decimal number 1..65535
+   (a product version's major part is a WORD). Returns FALSE when it is not. */
+static BOOL AppendProductQualifier(WCHAR *stored, DWORD storedChars, const WCHAR *productArg)
+{
+    static const char kQualifier[] = " product=";
+    ULONG pos = WLen(stored), value = 0, i;
+    for (i = 0; productArg[i] != 0; i++) {
+        if (productArg[i] < '0' || productArg[i] > '9' || i >= 5) return FALSE;
+        value = value * 10 + (ULONG)(productArg[i] - '0');
+    }
+    if (i == 0 || value == 0 || value > 65535) return FALSE;
+    if (pos + AsciiLen(kQualifier) + i + 1 > storedChars) return FALSE;
+    for (i = 0; kQualifier[i] != 0; i++) stored[pos++] = (WCHAR)kQualifier[i];
+    WAppendUInt(stored, &pos, (unsigned)value);
+    stored[pos] = 0;
+    return TRUE;
+}
+
+static int CmdSet(const WCHAR *image, const WCHAR *verArg, const WCHAR *productArg)
 {
     HANDLE key;
     WCHAR  stored[64];
     if (image == NULL || image[0] == 0) { PrintA("ExCompatCfg: /set needs an image name.\r\n"); return 1; }
     if (!ResolveVersion(verArg, stored, 64)) { PrintA("ExCompatCfg: unrecognised version.\r\n"); return 1; }
+    if (productArg != NULL && !AppendProductQualifier(stored, 64, productArg)) {
+        PrintA("ExCompatCfg: /product needs a number from 1 to 65535.\r\n");
+        return 1;
+    }
 
     key = OpenHklm(kAppCompatKey, TRUE);
     if (key == NULL) { PrintA("ExCompatCfg: cannot open the AppCompat key.\r\n"); return 1; }
@@ -444,6 +500,99 @@ static int CmdDel(const WCHAR *image)
     if (RegDeleteValueW(key, image) == 0) { PrintA("ExCompatCfg: removed "); PrintW(image); PrintA("\r\n"); }
     else                                  { PrintA("ExCompatCfg: no such entry.\r\n"); }
     RegCloseKey(key);
+    return 0;
+}
+
+/*===========================================================================
+  Presets: every program of a product family that needs a saved compatibility
+  to run on Windows 2000 at all, written in one step.
+
+  office2010 -- the Office 2010 family (product version 14). Its shared library
+  MSO.DLL checks the Windows version in its DllMain, while it is being loaded:
+  the attach path calls GetVersionExW and fails unless the platform is NT and
+  (major << 16) + minor is at least 0x50001 -- Windows XP (MSO.DLL 14.0.4734,
+  the routine that registers its event-trace provider). On Windows 2000 the
+  load therefore fails, and every Office 2010 application stops at once with
+  "The operating system is not presently configured to run this application"
+  (or, where MSO.DLL is delay-loaded, the delay-load exception 0xC06D007E).
+  The programs below are every Office 2010 executable that loads MSO.DLL --
+  directly, through its import tables, or by name at run time -- plus Office's
+  setup controller and Source Engine, which the Add/Remove Programs "Change"
+  and repair paths run. Each entry is restricted to product 14, so a
+  same-named program of another release (Word 2003's WINWORD.EXE runs natively
+  on Windows 2000) keeps seeing Windows 2000.
+===========================================================================*/
+static const char *const kOffice2010Programs[] = {
+    /* the applications (Visio, Project and SharePoint Designer 2010 are the
+       same MSO.DLL family) */
+    "WINWORD.EXE", "EXCEL.EXE", "POWERPNT.EXE", "OUTLOOK.EXE", "MSACCESS.EXE",
+    "MSPUB.EXE", "ONENOTE.EXE", "INFOPATH.EXE", "GROOVE.EXE", "OIS.EXE",
+    "VISIO.EXE", "WINPROJ.EXE", "SPDESIGN.EXE",
+    /* their companions and tools */
+    "BCSSYNC.EXE", "CLVIEW.EXE", "CNFNOT32.EXE", "DW20.EXE", "DWTRIG20.EXE",
+    "GRAPH.EXE", "GROOVEMN.EXE", "IECONTENTSERVICE.EXE", "MSOHTMED.EXE",
+    "MSOSYNC.EXE", "MSOUC.EXE", "MSQRY32.EXE", "MSTORDB.EXE", "MSTORE.EXE",
+    "NAMECONTROLSERVER.EXE", "ONENOTEM.EXE", "SCANPST.EXE", "SELFCERT.EXE",
+    "SETLANG.EXE", "VPREVIEW.EXE", "XL12CNV.EXE",
+    /* maintenance: the setup controller and the Office Source Engine */
+    "SETUP.EXE", "OSE.EXE",
+};
+#define OFFICE2010_PRODUCT_ARG  L"14"
+
+/* The value a preset writes for each of its programs: XP SP3, restricted to
+   the product. FALSE only if the shared preset table lost its XP SP3 row. */
+static BOOL PresetValue(WCHAR *stored, DWORD storedChars)
+{
+    static const WCHAR kXpSp3[] = { 'x','p','s','p','3', 0 };
+    return ResolveVersion(kXpSp3, stored, storedChars) &&
+           AppendProductQualifier(stored, storedChars, OFFICE2010_PRODUCT_ARG);
+}
+
+/* /preset <name> (remove == FALSE) or /unpreset <name> (remove == TRUE). */
+static int CmdPreset(const WCHAR *presetName, BOOL remove)
+{
+    HANDLE key;
+    WCHAR  value[64], existing[64], name[64];
+    ULONG  changed = 0, kept = 0, i, k;
+
+    if (presetName == NULL || !WEqualAsciiI(presetName, "office2010")) {
+        PrintA("ExCompatCfg: unknown preset (known: office2010).\r\n");
+        return 1;
+    }
+    if (!PresetValue(value, 64)) { PrintA("ExCompatCfg: internal error (preset value).\r\n"); return 1; }
+    key = OpenHklm(kAppCompatKey, !remove);
+    if (key == NULL) {
+        if (remove) { PrintA("ExCompatCfg: no saved entries.\r\n"); return 0; }
+        PrintA("ExCompatCfg: cannot open the AppCompat key.\r\n");
+        return 1;
+    }
+    for (i = 0; i < sizeof(kOffice2010Programs) / sizeof(kOffice2010Programs[0]); i++) {
+        for (k = 0; kOffice2010Programs[i][k] != 0 && k < 63; k++) name[k] = (WCHAR)kOffice2010Programs[i][k];
+        name[k] = 0;
+        if (remove) {
+            /* only an entry the preset wrote, unchanged since */
+            if (ReadSz(key, name, existing, 64) && WEqualI(existing, value) &&
+                RegDeleteValueW(key, name) == 0)
+                changed++;
+        } else if (ReadSz(key, name, existing, 64)) {
+            kept++;                                   /* the administrator's own entry */
+        } else if (WriteSz(key, name, value)) {
+            changed++;
+        }
+    }
+    RegCloseKey(key);
+    /* e.g. "preset office2010: 36 entries saved as 5.1.2600.3 product=14, 2 existing kept." */
+    PrintA("ExCompatCfg: preset office2010: ");
+    PrintU(changed);
+    PrintA(changed == 1 ? " entry " : " entries ");
+    if (remove) {
+        PrintA("removed");
+    } else {
+        PrintA("saved as ");
+        PrintW(value);
+        if (kept != 0) { PrintA(", "); PrintU(kept); PrintA(" existing kept"); }
+    }
+    PrintA(".\r\n");
     return 0;
 }
 
@@ -571,7 +720,11 @@ static void Usage(void)
 {
     PrintA("ExCompatCfg -- per-application OS-version compatibility\r\n"
            "  /status                   show registration + saved entries\r\n"
-           "  /set <image.exe> [ver]    save compat (ver: xpsp3|xpsp2|.. or 5.1.2600.3)\r\n"
+           "  /set <image.exe> [ver] [/product N]\r\n"
+           "                            save compat (ver: xpsp3|xpsp2|.. or 5.1.2600.3);\r\n"
+           "                            /product N: only for product version N.x\r\n"
+           "  /preset office2010        save the Office 2010 programs (XP SP3, product 14)\r\n"
+           "  /unpreset office2010      remove those preset entries\r\n"
            "  /del <image.exe>          remove one saved entry\r\n"
            "  /clear                    remove all saved entries\r\n"
            "  /relax <image.exe>        allow it to launch XP-era (subsystem>5.0) children\r\n"
@@ -589,7 +742,7 @@ void start(void)
     const WCHAR *cmd;
     int rc = 0;
 
-    g_log = CreateFileA("C:\\EXCOMPAT.LOG", GENERIC_WRITE_, FILE_SHARE_READ_, NULL, CREATE_ALWAYS_, 0, NULL);
+    g_log = OpenDiagnosticLog();
 
     TokenizeCommandLine();
     if (g_ntok == 0) { Usage(); ExitProcess(0); }
@@ -600,8 +753,21 @@ void start(void)
     else if (WEqualAsciiI(cmd, "/disable") || WEqualAsciiI(cmd, "disable"))  rc = CmdDisable();
     else if (WEqualAsciiI(cmd, "/clear")   || WEqualAsciiI(cmd, "clear"))    rc = CmdClear();
     else if (WEqualAsciiI(cmd, "/baseline")|| WEqualAsciiI(cmd, "baseline")) rc = CmdBaseline();
-    else if (WEqualAsciiI(cmd, "/set")     || WEqualAsciiI(cmd, "set"))
-        rc = CmdSet(g_ntok > 1 ? g_tok[1] : NULL, g_ntok > 2 ? g_tok[2] : NULL);
+    else if (WEqualAsciiI(cmd, "/set")     || WEqualAsciiI(cmd, "set")) {
+        /* /set <image> [version] [/product N], the version and the option in
+           either order */
+        const WCHAR *version = NULL, *product = NULL;
+        int t;
+        for (t = 2; t < g_ntok; t++) {
+            if (WEqualAsciiI(g_tok[t], "/product") && t + 1 < g_ntok) product = g_tok[++t];
+            else if (version == NULL)                                 version = g_tok[t];
+        }
+        rc = CmdSet(g_ntok > 1 ? g_tok[1] : NULL, version, product);
+    }
+    else if (WEqualAsciiI(cmd, "/preset")  || WEqualAsciiI(cmd, "preset"))
+        rc = CmdPreset(g_ntok > 1 ? g_tok[1] : NULL, FALSE);
+    else if (WEqualAsciiI(cmd, "/unpreset")|| WEqualAsciiI(cmd, "unpreset"))
+        rc = CmdPreset(g_ntok > 1 ? g_tok[1] : NULL, TRUE);
     else if (WEqualAsciiI(cmd, "/del")     || WEqualAsciiI(cmd, "del"))
         rc = CmdDel(g_ntok > 1 ? g_tok[1] : NULL);
     else if (WEqualAsciiI(cmd, "/relax")   || WEqualAsciiI(cmd, "relax"))

@@ -31,8 +31,15 @@ class Dbg:
         if connect: self.connect()
 
     def connect(self):
-        self.s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.s.settimeout(self.timeout); self.s.connect(self.path)
+        # "tcp:HOST:PORT" reaches QEMU's TCP stub (-s / -gdb tcp::1234); any
+        # other path is the unix socket of launch-debug.sh (-gdb unix:...).
+        if self.path.startswith('tcp:'):
+            _, host, port = self.path.split(':')
+            self.s=socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.s.settimeout(self.timeout); self.s.connect((host or '127.0.0.1', int(port)))
+        else:
+            self.s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.s.settimeout(self.timeout); self.s.connect(self.path)
         self.buf=b''; self.stopped=True
         # QEMU halts the guest as soon as a gdb client attaches; sync state.
         self._cmd('qSupported')

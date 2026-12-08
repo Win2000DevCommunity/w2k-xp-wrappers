@@ -320,6 +320,39 @@ EXCORE_API DWORD WINAPI ExCoreSetLastErrorFromNtStatus(NTSTATUS status);
 EXCORE_API INT WINAPI ExCoreFormatA(CHAR  *buffer, INT limit, LPCSTR  format, CHAR *args);
 EXCORE_API INT WINAPI ExCoreFormatW(WCHAR *buffer, INT limit, LPCWSTR format, CHAR *args);
 
+/*
+ * ExCoreFindImportSlot / ExCoreRedirectImport
+ *   In-memory import redirection -- the one mechanism every module uses to
+ *   route a single call site of a loaded image to an ExWrapper implementation
+ *   without touching any file on disk.
+ *
+ *   ExCoreFindImportSlot returns the address of `module`'s import-address-table
+ *   slot through which it calls `importedDllName`!`functionName` (module names
+ *   compare case-insensitively; by-ordinal imports are never matched), or NULL.
+ *
+ *   ExCoreRedirectImport points that slot at `replacement` (atomically, so a
+ *   concurrent caller sees either the old or the new target, both valid) and
+ *   stores the previous target in *original. It is idempotent: when the slot
+ *   already holds `replacement` it returns TRUE and leaves *original alone, so a
+ *   repeated installation never records itself as "the original".
+ */
+EXCORE_API PVOID * WINAPI ExCoreFindImportSlot(HMODULE module, LPCSTR importedDllName,
+                                               LPCSTR functionName);
+EXCORE_API BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllName,
+                                            LPCSTR functionName, PVOID replacement,
+                                            PVOID *original);
+
+/*
+ * ExCoreGetProcessImagePath
+ *   The running executable's full Win32 path, as CreateProcess recorded it in
+ *   PEB->ProcessParameters->ImagePathName. Returns a pointer into the process
+ *   parameters (valid, read-only, for the life of the process; NOT necessarily
+ *   NUL-terminated) and its length in characters, or NULL. It takes no lock, so
+ *   unlike GetModuleFileNameW(NULL, ...) it is safe inside DllMain and inside
+ *   the loader's own call paths.
+ */
+EXCORE_API LPCWSTR WINAPI ExCoreGetProcessImagePath(DWORD *lengthInCharacters);
+
 #ifdef __cplusplus
 }
 #endif

@@ -164,10 +164,21 @@ loader hook); `ExCompat.dll` — loaded into every `user32`-linked process via `
 - `…\ExWrapper\AppCompat`   — value *name* = image file name (e.g. `setup.exe`), *data* = the
   version string (`major.minor.build.servicepack`) that image should see. For a listed image,
   `GetVersion` / `GetVersionEx` / `VerifyVersionInfo` return that version; nothing else changes.
-- `…\ExWrapper\LoaderRelax` — images allowed to LAUNCH an XP-era child (PE subsystem version
-  > 5.0) without being spoofed themselves (e.g. the `cmd.exe` running the install batch), by
-  relaxing kernel32's subsystem-version gate in that process's memory only.
+- `…\ExWrapper\LoaderRelax` — launchers opted in further (e.g. `services.exe`, `setup.exe`):
+  they accept a child of **any** subsystem version, and carry ExCompat into listed children
+  that have no `user32` import (the `CreateProcessW` propagation hook below).
 - `…\Windows NT\CurrentVersion\Windows\AppInit_DLLs` — loads the resident at process start.
+
+**Windows XP's launch gate, for every program.** Whether a program may be *started* is decided
+in the launching process by `kernel32!BasepIsImageVersionOk`, which accepts PE subsystem
+versions 3.10 up to the running system's own version: 5.1 on XP, so every XP-built program
+starts; 5.0 on Windows 2000, so none does — Word, PowerPoint, Outlook, OneNote, Publisher and
+InfoPath 2010 all declare 5.1, and Explorer refuses them with "is not a valid Win32
+application" (`ERROR_BAD_EXE_FORMAT`). ExCompat therefore gives every process it loads into
+(all but winlogon, lsass, smss and csrss) XP's rule: the gate's entry is redirected, in that
+process's copy-on-write view of kernel32, to ExCompat's `ExcIsImageVersionOk` — 3.10 up to 5.1,
+exactly XP's range. Programs started that way see the genuine Windows 2000 version unless they
+are also listed for a spoof; nothing on disk changes.
 
 **Commands** (run as administrator; the resident must be `/enable`d for entries to take effect):
 
@@ -261,10 +272,13 @@ mechanisms must cooperate to run it, in this order. **This is the piece that is 
 — do not launch `setup.exe` directly.**
 
 1. **Getting it born — `ExSpoof`.** A child can only be `CreateProcess`'d if the *launcher's*
-   `kernel32!BasepIsImageVersionOk` accepts the child's PE subsystem version. On stock W2K that
-   gate rejects anything newer than 5.0, so a plain `setup.exe` run from the install batch's
-   `cmd.exe` fails immediately with **`ERROR_BAD_EXE_FORMAT` (193)** and setup never starts —
-   and because it never starts, `AppInit_DLLs`/`ExCompat` never get the chance to touch it.
+   `kernel32!BasepIsImageVersionOk` accepts the child's PE subsystem version. On a Windows 2000
+   without the ExCompat resident that gate rejects anything newer than 5.0, so a plain
+   `setup.exe` run from a `cmd.exe` fails immediately with **`ERROR_BAD_EXE_FORMAT` (193)** and
+   setup never starts — and because it never starts, `AppInit_DLLs`/`ExCompat` never get the
+   chance to touch it. (With the resident enabled every process has XP's gate, see above; ExSpoof
+   stays the documented launcher because it works whatever the resident's state and puts XP into
+   setup's PEB before setup's first instruction.)
    `ExSpoof` is built for exactly this: in its own process it (a) relaxes that gate in memory
    (copy-on-write page; the on-disk `kernel32.dll` is never modified) so `CreateProcess` will
    accept the 5.1 image, and (b) writes XP SP3 into the child's **PEB** before the child runs a
@@ -279,7 +293,8 @@ mechanisms must cooperate to run it, in this order. **This is the piece that is 
 
 2. **Carrying the spoof down the process tree — `ExCompat`.** Once `setup.exe` is running it
    maps `user32`, `AppInit_DLLs` loads `ExCompat`, and ExCompat (idempotently) re-applies the
-   XP version, relaxes *setup's own* loader gate so setup can in turn launch its 5.1 children,
+   XP version, opens *setup's own* launch gate (any version, setup being listed) so setup can
+   in turn launch its 5.1 children,
    hooks `VerifyVersionInfo`, and installs the `CreateProcessW` propagation hook that injects
    ExCompat into the 5.1 children setup spawns (such as `ose.exe`, which `AppInit_DLLs` alone
    cannot reach because it has no `user32` import). This is why the `EXCCFG /set` + `/relax` +
@@ -559,12 +574,14 @@ has no pop-time fault window — the right trade for a compatibility shim.
 | `GetSystemWow64DirectoryW` / `…A` | fail with `ERROR_CALL_NOT_IMPLEMENTED` — there is no WOW64 directory on 32-bit Windows (identical to native 32-bit behaviour) |
 | `CheckNameLegalDOS8Dot3W` / `…A` | validates the classic 8.3 form (1-8 base, optional `.` + 0-3 extension, no reserved characters); ANSI path converts through `CP_ACP` |
 
-`IsProcessInJob` was evaluated for this batch but **deliberately not shipped**: its
-only primitive, `NtIsProcessInJob`, is a Windows XP addition that Windows 2000's
-kernel does not provide, and job membership cannot be determined another way. Rather
-than fabricate an answer, it is omitted so callers discover its absence just as they
-would on a stock Windows 2000. The comparative test flagged this, which is exactly
-what the method is for.
+`IsProcessInJob` was first left out of this batch: its XP primitive, `NtIsProcessInJob`,
+does not exist in Windows 2000's kernel. It is now shipped (`exkernel_job.c`, needed by
+every Office 2010 application through MSO.DLL), answering from what Windows 2000 does
+provide: with a job handle, the job's member list (`JobObjectBasicProcessIdList`) is
+searched for the process; for the calling process itself with no job handle,
+`QueryInformationJobObject(NULL, …)` succeeds exactly when the caller belongs to a job.
+The one question Windows 2000 cannot answer from user mode — whether *another* process
+is in *some* job — fails with `ERROR_NOT_SUPPORTED` rather than a guessed answer.
 
 ### Batch 5 — time-zone conversion
 
@@ -650,10 +667,11 @@ the honest Windows Installer version.
 clean SP4 + Update Rollup 1 image, WFP is fully active and would restore any changed system DLL.
 Before replacing any DLL, the installer therefore installs a **trusted catalog** (`InstallWfpTrust`,
 run first in Step 2): it adds a self-signed **Root CA** to the machine ROOT store and registers
-`exwrap.cat` (via `CryptCATAdminAddCatalog`) listing the Authenticode hashes of the 15 augmented
-system DLLs + the 5 MSI 4.5 binaries, signed by an **end-entity** cert that chains to that root.
-Because the hashes are in a trusted catalog, WFP accepts the augmented files instead of reverting
-them — so **all 15 augmented DLLs survive the reboot**, the two hardest included: on-disk
+`exwrap.cat` (via `CryptCATAdminAddCatalog`) listing the Authenticode hashes of the augmented
+system DLLs (17 since `ole32.dll` and `shlwapi.dll` joined for the Office 2010 applications) + the
+5 MSI 4.5 binaries, signed by an **end-entity** cert that chains to that root. Because the hashes
+are in a trusted catalog, WFP accepts the augmented files instead of reverting them — so **every
+augmented DLL survives the reboot**, the two hardest included: on-disk
 `ntdll.dll` = 508,416 and `kernel32.dll` = 722,944 after reboot, with MSI 4.5 live and `msiexec`
 starting with no `RtlRandomEx` error. The catalog signer **must** be a two-tier PKI (end-entity →
 root); a lone self-signed signer is rejected by Windows' Authenticode catalog policy with
@@ -674,7 +692,7 @@ The whole suite and its installer are built by five scripts, in this order:
 ```
 cd build
 bash build.sh             # ExCore.dll + every Ex*.dll module, excrypto.lib, ExSvcHost.exe,
-                          #   ExSvcAcctd.exe, comptest.exe, aesprovtest.exe
+                          #   ExSvcAcctd.exe, comptest.exe, aesprovtest.exe, officesmoke.exe
 bash build-excompat.sh    # ExCompat.dll (version-spoof resident) + ExCompatCfg.exe
 bash build-gui.sh         # ExSpoof.exe + ExSpoofGui.exe
 bash build-setup.sh       # ExWrapperSetup.exe (embeds the WFP-trust catalog + root cert)
@@ -692,8 +710,9 @@ forwarders carry the exact `lz32.LZ…` target strings W2K expects).
 in git**; each folder holds a tracked `PLACEHOLDER.txt` saying how to obtain its contents,
 and the script stops with a clear message if anything is missing:
 
-- `build/sysrepl_rollup1/` — the 15 forwarder-augmented Rollup 1 system DLLs (generated from
-  your own Windows 2000 SP4 + Rollup 1 files; see `DEFERRED_LOWLEVEL.md` → "Rollup 1 rebase");
+- `build/sysrepl_rollup1/` — the 17 forwarder-augmented Rollup 1 system DLLs (generated from
+  your own Windows 2000 SP4 + Rollup 1 files by `build/augment_system_dlls.sh` and
+  `tools/augment_sysrepl_office.py`; see `DEFERRED_LOWLEVEL.md` → "Rollup 1 rebase");
 - `build/msi45_redist/` — the Windows Installer 4.5 binaries and per-language message
   resources (from Microsoft's Windows Installer 4.5 redistributable).
 

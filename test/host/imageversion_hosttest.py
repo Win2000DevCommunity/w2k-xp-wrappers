@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""
+imageversion_hosttest.py -- verify ExCompat's image product-version reader and
+the AppCompat product qualifier (modules/excompat/exc_imageversion.c) on the
+build host.
+
+ExCompat restricts an AppCompat entry such as
+    WINWORD.EXE = "5.1.2600.3 product=14"
+to images whose version resource carries product version 14.x -- the Office
+2010 programs, whose MSO.DLL refuses any Windows older than XP -- so a
+same-named program of another release (Word 2003, product 11) keeps seeing
+Windows 2000. This suite checks:
+
+  * the reader on synthetic PE images built here, with known answers: the
+    version resource found among other resource types, after named entries,
+    in any language, at any product version; and refused (never misread) when
+    the image has no resources, no RT_VERSION, a bad VS_FIXEDFILEINFO
+    signature, a truncated block, or offsets outside the image;
+  * that corrupted images never make it read outside the mapped image or
+    misbehave (AddressSanitizer + UndefinedBehaviorSanitizer, 32-bit build);
+  * the "product=" qualifier parser;
+  * optionally, real binaries: if EXC_IMAGE_SAMPLES names one or more
+    directories (separated by ':') of PE files -- e.g. an Office 2010 install
+    and a Windows 2000 system32, which are not redistributed with this
+    project -- every file's answer is compared with pefile's reading of its
+    VS_FIXEDFILEINFO.
+
+Usage:  python3 test/host/imageversion_hosttest.py      (exit status 0 = all pass)
+"""
+import os
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hosttest_common import HERE, ROOT, build_driver, check, report      # noqa: E402
+
+WORK = tempfile.mkdtemp(prefix="imageversion_", dir=os.environ.get("TMPDIR"))
+DRIVER = os.path.join(WORK, "imageversion_hostdriver")
+EXCOMPAT_DIR = os.path.join(ROOT, "modules", "excompat")
+
+RT_ICON, RT_VERSION, RT_MANIFEST = 3, 16, 24
+SECTION_RVA = 0x1000
+FILE_ALIGNMENT = 0x200
+
+
+def build():
+    build_driver(DRIVER, [os.path.join(HERE, "imageversion_hostdriver.c"),
+                          os.path.join(EXCOMPAT_DIR, "exc_imageversion.c")],
+                 include_dirs=[EXCOMPAT_DIR], target_32bit=True)
+
+
+def run(*arguments):
+    result = subprocess.run([DRIVER] + list(arguments), capture_output=True, text=True)
+    if result.returncode != 0:
+        return "CRASH rc=%d %s" % (result.returncode, result.stderr.strip().splitlines()[-1:] or "")
+    return result.stdout.strip()
+
+
+# --------------------------------------------------------------------------
+# Synthetic PE images
+# --------------------------------------------------------------------------
+def version_block(product_major, product_minor=0, signature=0xFEEF04BD, value_length=52):
+    """A VS_VERSIONINFO block holding only its VS_FIXEDFILEINFO."""
+    key = "VS_VERSION_INFO\0".encode("utf-16-le")                       # 32 bytes
+    head = struct.pack("<HHH", 0, value_length, 0) + key                 # 38 bytes
+    head += b"\0" * (-len(head) % 4)                                     # pad to 40
+    fixed = struct.pack("<13I", signature, 0x00010000,
+                        (product_major << 16) | product_minor, 0x12340000,      # file version
+                        (product_major << 16) | product_minor, 0x56780000,      # product version
+                        0x3F, 0, 0x40004, 1, 0, 0, 0)
+    block = head + fixed
+    return struct.pack("<H", len(block)) + block[2:]
+
+
+def resource_section(types, named_types=()):
+    """Build a resource section.
+
+    types: {type_id: [(name_id, [(language, data_bytes), ...]), ...]}
+    named_types: names (strings) of extra types listed by name, which the PE
+                 format places before every integer id.
+    Returns the section bytes (offsets relative to its start, data entry RVAs
+    relative to the image, as the format requires)."""
+    # Lay out: root dir, then one dir per type, then one dir per name, then the
+    # data entries, then strings, then data. Build with placeholders first.
+    layout = bytearray()
+    fixups = []                                  # (position, kind, key)
+
+    def directory(entries):
+        """entries: list of (name_or_id, is_named, target_kind, target_key)."""
+        position = len(layout)
+        named = sum(1 for e in entries if e[1])
+        layout.extend(struct.pack("<IIHHHH", 0, 0, 0, 0, named, len(entries) - named))
+        for name, is_named, kind, key in entries:
+            fixups.append((len(layout), "name", name) if is_named else (None, None, None))
+            layout.extend(struct.pack("<I", 0 if is_named else name))
+            fixups.append((len(layout), kind, key))
+            layout.extend(struct.pack("<I", 0))
+        return position
+
+    root_entries = [(n, True, "dir", ("named", n)) for n in named_types]
+    root_entries += [(t, False, "dir", ("type", t)) for t in sorted(types)]
+    positions = {"root": directory(root_entries)}
+    for n in named_types:
+        positions[("named", n)] = directory([(1, False, "dir", ("namedname", n))])
+        positions[("namedname", n)] = directory([(0x409, False, "data", ("nameddata", n))])
+    for t in sorted(types):
+        positions[("type", t)] = directory([(name, False, "dir", ("name", t, name)) for name, _ in types[t]])
+        for name, languages in types[t]:
+            positions[("name", t, name)] = directory(
+                [(lang, False, "data", ("data", t, name, lang)) for lang, _ in languages])
+    data_entries, blobs = {}, []
+    for n in named_types:
+        blobs.append((("nameddata", n), b"not a version resource\0\0"))
+    for t in sorted(types):
+        for name, languages in types[t]:
+            for lang, data in languages:
+                blobs.append((("data", t, name, lang), data))
+    for key, data in blobs:
+        data_entries[key] = len(layout)
+        layout.extend(struct.pack("<IIII", 0, len(data), 0, 0))
+    strings = {}
+    for n in named_types:
+        strings[n] = len(layout)
+        encoded = n.encode("utf-16-le")
+        layout.extend(struct.pack("<H", len(n)) + encoded)
+    while len(layout) % 4:
+        layout.append(0)
+    data_offsets = {}
+    for key, data in blobs:
+        data_offsets[key] = len(layout)
+        layout.extend(data)
+        while len(layout) % 4:
+            layout.append(0)
+    for position, kind, key in fixups:
+        if position is None:
+            continue
+        if kind == "name":
+            struct.pack_into("<I", layout, position, 0x80000000 | strings[key])
+        elif kind == "dir":
+            struct.pack_into("<I", layout, position, 0x80000000 | positions[key])
+        elif kind == "data":
+            struct.pack_into("<I", layout, position, data_entries[key])
+    for key, entry in data_entries.items():
+        struct.pack_into("<I", layout, entry, SECTION_RVA + data_offsets[key])
+    return bytes(layout)
+
+
+def pe_image(resources=None, resource_directory=None):
+    """A minimal PE32 DLL whose only section is .rsrc (or none at all)."""
+    resources = resources or b""
+    raw_size = (len(resources) + FILE_ALIGNMENT - 1) // FILE_ALIGNMENT * FILE_ALIGNMENT
+    virtual_size = max(len(resources), 1)
+    size_of_image = SECTION_RVA + (virtual_size + 0xFFF) // 0x1000 * 0x1000
+    pe_offset = 0x80
+    dos = bytearray(pe_offset)
+    dos[0:2] = b"MZ"
+    struct.pack_into("<I", dos, 0x3C, pe_offset)
+    file_header = struct.pack("<HHIIIHH", 0x14C, 1 if resources else 0, 0, 0, 0, 0xE0, 0x2102)
+    directories = [(0, 0)] * 16
+    if resource_directory is not None:
+        directories[2] = resource_directory
+    elif resources:
+        directories[2] = (SECTION_RVA, len(resources))
+    optional = struct.pack("<HBBIIIIIIIIIHHHHHHIIIIHHIIIIII",
+                           0x10B, 9, 0, 0, 0, 0, 0, 0, 0, 0x10000000, 0x1000, FILE_ALIGNMENT,
+                           5, 0, 0, 0, 5, 0, 0, size_of_image, FILE_ALIGNMENT, 0, 2, 0,
+                           0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+    optional += b"".join(struct.pack("<II", rva, size) for rva, size in directories)
+    headers = bytes(dos) + b"PE\0\0" + file_header + optional
+    if resources:
+        headers += struct.pack("<8sIIIIIIHHI", b".rsrc", virtual_size, SECTION_RVA, raw_size,
+                               FILE_ALIGNMENT, 0, 0, 0, 0, 0x40000040)
+    headers += b"\0" * (FILE_ALIGNMENT - len(headers))
+    return headers + resources + b"\0" * (raw_size - len(resources))
+
+
+def answer_for(image_bytes):
+    path = os.path.join(WORK, "image.dll")
+    with open(path, "wb") as handle:
+        handle.write(image_bytes)
+    return run("image", path)
+
+
+def synthetic_cases():
+    icon = (1, [(0x409, b"\x28\0\0\0" + b"\0" * 36)])
+    manifest = (1, [(0x409, b"<assembly/>")])
+    office14 = version_block(14, 0)
+
+    check(answer_for(pe_image(resource_section({RT_VERSION: [(1, [(0x409, office14)])]}))) == "product=14",
+          "the version resource alone: product 14")
+    check(answer_for(pe_image(resource_section({RT_ICON: [icon], RT_VERSION: [(1, [(0x409, version_block(11))])],
+                                                RT_MANIFEST: [manifest]}))) == "product=11",
+          "RT_VERSION among other resource types: product 11")
+    check(answer_for(pe_image(resource_section({RT_VERSION: [(1, [(0x407, office14)])]},
+                                               named_types=("MUI", "TYPELIB")))) == "product=14",
+          "named types are skipped; a German-only (0x407) version resource is read")
+    check(answer_for(pe_image(resource_section({RT_VERSION: [(1, [(0x411, version_block(5, 0)),
+                                                                   (0x409, version_block(5, 0))])]}))) == "product=5",
+          "several languages: the first one is read")
+    check(answer_for(pe_image(resource_section({RT_VERSION: [(1, [(0, version_block(65535, 1))])]}))) == "product=65535",
+          "the largest product number")
+    check(answer_for(pe_image()) == "none", "an image without resources answers none")
+    check(answer_for(pe_image(resource_section({RT_ICON: [icon], RT_MANIFEST: [manifest]}))) == "none",
+          "resources without RT_VERSION answer none")
+    check(answer_for(pe_image(resource_section({RT_VERSION: [(1, [(0x409, version_block(14, signature=0xDEADBEEF))])]})))
+          == "none", "a wrong VS_FIXEDFILEINFO signature answers none")
+    check(answer_for(pe_image(resource_section({RT_VERSION: [(1, [(0x409, version_block(14, value_length=0))])]})))
+          == "none", "a block without a fixed-info value answers none")
+    check(answer_for(pe_image(resource_section({RT_VERSION: [(1, [(0x409, version_block(14)[:60])])]}))) == "none",
+          "a truncated version block answers none")
+    good = resource_section({RT_VERSION: [(1, [(0x409, office14)])]})
+    check(answer_for(pe_image(good, resource_directory=(0x7FFFF000, len(good)))) == "none",
+          "a resource directory outside the image answers none")
+    check(answer_for(pe_image(good, resource_directory=(SECTION_RVA, 0x7FFFFFFF))) == "none",
+          "a resource size beyond the image answers none")
+    return good
+
+
+def fuzz_cases(seed_image):
+    """Random corruption of a valid image: any answer is acceptable, a crash
+    (an out-of-image read caught by ASan, or undefined behaviour) is not."""
+    generator = random.Random(20261208)
+    crashes = 0
+    for round_number in range(400):
+        image = bytearray(seed_image)
+        for _ in range(generator.randint(1, 12)):
+            if generator.random() < 0.5:
+                position = generator.randrange(0, 0x200)                       # headers
+            else:
+                position = 0x200 + generator.randrange(0, max(1, len(image) - 0x200))   # resources
+            image[position] = generator.randrange(256)
+        result = answer_for(bytes(image))
+        if result.startswith("CRASH"):
+            crashes += 1
+            if crashes <= 3:
+                print("    fuzz round %d: %s" % (round_number, result))
+    check(crashes == 0, "400 corrupted images: no out-of-image read, no undefined behaviour")
+
+
+def entry_cases():
+    expectations = [
+        ("5.1.2600.3 product=14", 14), ("5.1.2600.3", 0), ("5.1.2600.3 PRODUCT=11", 11),
+        ("5.1.2600.3;product=9", 9), ("5.1.2600.3,product=12", 12), ("5.1.2600.3\tproduct=6", 6),
+        ("5.1.2600.3 xproduct=14", 0), ("5.1.2600.3 product=", 0), ("product=14", 14),
+        ("5.1.2600.3 product=99999999", 99999), ("", 0),
+    ]
+    for text, expected in expectations:
+        check(run("entry", text) == "product=%d" % expected, "qualifier %r -> %d" % (text, expected))
+
+
+def sample_cases():
+    roots = [d for d in os.environ.get("EXC_IMAGE_SAMPLES", "").split(":") if d]
+    if not roots:
+        print("  (EXC_IMAGE_SAMPLES not set: real binaries not checked)")
+        return
+    import pefile                                        # only needed for this optional part
+    checked = mismatches = skipped = 0
+    for root in roots:
+        for name in sorted(os.listdir(root)):
+            path = os.path.join(root, name)
+            try:
+                with open(path, "rb") as handle:
+                    if handle.read(2) != b"MZ":
+                        continue
+                pe = pefile.PE(path, fast_load=True)
+                if pe.OPTIONAL_HEADER.Magic != 0x10B:
+                    continue
+                pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+                expected = "none"
+                for entry in getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None).entries if hasattr(
+                        pe, "DIRECTORY_ENTRY_RESOURCE") else []:
+                    if entry.id == RT_VERSION:
+                        pe.parse_version_information(entry.directory.entries[0].directory.entries[0].data.struct)
+                        fixed = pe.VS_FIXEDFILEINFO[0] if getattr(pe, "VS_FIXEDFILEINFO", None) else None
+                        if fixed is not None and fixed.Signature == 0xFEEF04BD:
+                            expected = "product=%d" % (fixed.ProductVersionMS >> 16)
+                        break
+            except Exception:
+                continue
+            got = run("image", path)
+            if got == "skip":                    # not an image the loader could map
+                skipped += 1
+                continue
+            checked += 1
+            if got != expected:
+                mismatches += 1
+                if mismatches <= 10:
+                    print("    %s: driver %s, pefile %s" % (path, got, expected))
+    check(checked > 0 and mismatches == 0,
+          "%d real PE32 images agree with pefile's VS_FIXEDFILEINFO (%d not mappable, skipped)"
+          % (checked, skipped))
+
+
+def main():
+    build()
+    seed = synthetic_cases()
+    fuzz_cases(pe_image(seed))
+    entry_cases()
+    sample_cases()
+    return report()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

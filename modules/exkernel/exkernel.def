@@ -32,6 +32,9 @@ EXPORTS
     GetThreadIOPendingFlag=ExKernelGetThreadIOPendingFlag
     GetSystemWow64DirectoryW=ExKernelGetSystemWow64DirectoryW
     GetSystemWow64DirectoryA=ExKernelGetSystemWow64DirectoryA
+    IsProcessInJob=ExKernelIsProcessInJob
+    GetVolumePathNamesForVolumeNameW=ExKernelGetVolumePathNamesForVolumeNameW
+    GetVolumePathNamesForVolumeNameA=ExKernelGetVolumePathNamesForVolumeNameA
     CheckNameLegalDOS8Dot3W=ExKernelCheckNameLegalDOS8Dot3W
     CheckNameLegalDOS8Dot3A=ExKernelCheckNameLegalDOS8Dot3A
     TzSpecificLocalTimeToSystemTime=ExKernelTzSpecificLocalTimeToSystemTime
@@ -73,6 +76,9 @@ EXPORTS
     FindActCtxSectionStringW=ExKernelFindActCtxSectionStringW
     FindActCtxSectionStringA=ExKernelFindActCtxSectionStringA
     FindActCtxSectionGuid=ExKernelFindActCtxSectionGuid
+    ; Side-by-Side loader integration for the calling process (exsxs_loader.c);
+    ; ExWrapper-internal, called by the ExCompat resident as each process starts.
+    ExKernelSxsInitializeProcess
     ; --- DLL directory (exkernel_dlldir.c) ---
     SetDllDirectoryW=ExKernelSetDllDirectoryW
     SetDllDirectoryA=ExKernelSetDllDirectoryA
@@ -119,3 +125,10 @@ EXPORTS
     HeapQueryInformation=ExKernelHeapQueryInformation
     AttachConsole=ExKernelAttachConsole
     GetProcessImageFileNameW=ExKernelGetProcessImageFileNameW
+    ; --- additions for Office 2010 (MSO.DLL's table of optional kernel32 entry
+    ;     points, FrontPage's FPSRVUTL.DLL): XP's SetThreadUILanguage
+    ;     (exkernel_uilanguage.c) and the memory-resource notifications over the
+    ;     condition events ExSvcHost keeps (exkernel_memnotify.c) ---
+    SetThreadUILanguage=ExKernelSetThreadUILanguage
+    CreateMemoryResourceNotification=ExKernelCreateMemoryResourceNotification
+    QueryMemoryResourceNotification=ExKernelQueryMemoryResourceNotification

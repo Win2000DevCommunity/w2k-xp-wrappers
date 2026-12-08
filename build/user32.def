@@ -37,3 +37,8 @@ IsDlgButtonChecked@8
 CheckRadioButton@16
 EnableWindow@8
 SetFocus@4
+EnumWindows@8
+EnumChildWindows@12
+IsWindowVisible@4
+GetWindowTextW@12
+WaitForInputIdle@8

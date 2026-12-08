@@ -56,9 +56,11 @@ __declspec(dllimport) LONG  WINAPI RegNotifyChangeKeyValue(HANDLE hKey, BOOL wat
                                                            HANDLE event, BOOL async);
 __declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE h);
+__declspec(dllimport) VOID   WINAPI GetSystemTimeAsFileTime(FILETIME *time);
 
 #define EX_HKEY_LOCAL_MACHINE  ((HANDLE)(ULONG_PTR)0x80000002u)
 #define EX_KEY_WRITE           0x20006u          /* STANDARD_RIGHTS_WRITE|SET_VALUE|CREATE_SUB_KEY */
+#define EX_REG_SZ_VALUE        1u
 #define EX_REG_EXPAND_SZ       2u
 #define EX_REG_BINARY          3u
 #define EX_REG_DWORD           4u
@@ -90,6 +92,14 @@ static const WCHAR kProfileImagePath[] =
 static const WCHAR kSid[]   = { 'S','i','d', 0 };
 static const WCHAR kFlags[] = { 'F','l','a','g','s', 0 };
 static const WCHAR kState[] = { 'S','t','a','t','e', 0 };
+/* The values userenv keeps for a LOADED profile (see ExRecordServiceProfileLoad). */
+static const WCHAR kCentralProfile[] =
+    { 'C','e','n','t','r','a','l','P','r','o','f','i','l','e', 0 };
+static const WCHAR kRefCount[] = { 'R','e','f','C','o','u','n','t', 0 };
+static const WCHAR kProfileLoadTimeLow[] =
+    { 'P','r','o','f','i','l','e','L','o','a','d','T','i','m','e','L','o','w', 0 };
+static const WCHAR kProfileLoadTimeHigh[] =
+    { 'P','r','o','f','i','l','e','L','o','a','d','T','i','m','e','H','i','g','h', 0 };
 
 /* Widen an ASCII string into 'out' (UTF-16, NUL-terminated); returns char count. */
 static ULONG ExWidenAscii(const char *src, WCHAR *out, ULONG outChars)
@@ -352,6 +362,48 @@ static void ExEnablePrivilege(PFN_OpenProcessToken openTok, PFN_LookupPrivilegeV
 }
 
 /*
+ * ExRecordServiceProfileLoad -- write the ProfileList bookkeeping userenv keeps
+ * for a loaded profile, after this module has loaded an account's hive itself.
+ *
+ * Why: the Service Control Manager loads the account's profile
+ * (LoadUserProfileW) every time it starts a service as LocalService or
+ * NetworkService. Windows 2000's userenv finds the hive already mounted (by
+ * ExMountServiceAccountHives) and takes its "already loaded" path, which reads
+ * the profile's CentralProfile value and increments RefCount. A ProfileList key
+ * without CentralProfile makes that read fail, LoadUserProfile fails, and the
+ * SCM logs event 7005 ("The LoadUserProfile call failed ... The system cannot
+ * find the file specified") for every such service start.
+ *
+ * What: exactly what userenv records when IT loads a local profile -- and what
+ * Windows XP's ProfileList shows for these two accounts once the system has
+ * loaded them at boot: CentralProfile = "" (REG_SZ: a local, non-roaming
+ * profile), RefCount = 1 (this module's load, which keeps the hive mounted for
+ * as long as the system runs, so the SCM's load/unload pairs never take the
+ * count to zero and unload it from under a running service) and
+ * ProfileLoadTimeLow/High (the load time as a FILETIME). Written only when the
+ * hive was loaded here, i.e. once per boot.
+ */
+static void ExRecordServiceProfileLoad(const EX_SERVICE_ACCOUNT *account)
+{
+    static const WCHAR kEmpty[] = { 0 };
+    WCHAR subKey[256];
+    HANDLE key = NULL;
+    FILETIME loadTime;
+    DWORD one = 1;
+
+    ExWidenAscii(account->profileListSubKey, subKey, 256);
+    if (RegCreateKeyExW(EX_HKEY_LOCAL_MACHINE, subKey, 0, NULL, 0, EX_KEY_WRITE, NULL, &key, NULL)
+        != EX_ERROR_SUCCESS)
+        return;
+    GetSystemTimeAsFileTime(&loadTime);
+    RegSetValueExW(key, kCentralProfile, 0, EX_REG_SZ_VALUE, (const BYTE *)kEmpty, sizeof(kEmpty));
+    RegSetValueExW(key, kRefCount, 0, EX_REG_DWORD, (const BYTE *)&one, 4);
+    RegSetValueExW(key, kProfileLoadTimeLow, 0, EX_REG_DWORD, (const BYTE *)&loadTime.dwLowDateTime, 4);
+    RegSetValueExW(key, kProfileLoadTimeHigh, 0, EX_REG_DWORD, (const BYTE *)&loadTime.dwHighDateTime, 4);
+    RegCloseKey(key);
+}
+
+/*
  * Mount the two service accounts' user hives under HKEY_USERS, creating a hive
  * file in each account's profile directory when one does not yet exist. Returns
  * TRUE if, for every account, HKEY_USERS\<SID> is mounted on return (whether it
@@ -432,9 +484,12 @@ BOOL WINAPI ExMountServiceAccountHives(void)
                 regSaveKey(tmpKey, hivePath, NULL);
                 RegCloseKey(tmpKey);
             }
-            if (regLoadKey(EX_HKEY_USERS, sidStr[i], hivePath) != EX_ERROR_SUCCESS)
+            if (regLoadKey(EX_HKEY_USERS, sidStr[i], hivePath) != EX_ERROR_SUCCESS) {
                 allOk = FALSE;
+                continue;
+            }
         }
+        ExRecordServiceProfileLoad(&g_serviceAccounts[i]);    /* loaded here: userenv's footprint */
     }
     return allOk;
 }

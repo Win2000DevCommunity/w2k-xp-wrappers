@@ -341,16 +341,106 @@ UCHAR WINAPI ExNtdllRtlIsActivationContextActive(PVOID handle)
 }
 
 /*===========================================================================
+  The process default activation context.
+
+  Windows XP builds it in CreateProcess from the application manifest and keeps
+  it in the PEB (ActivationContextData); whenever a thread has no context of its
+  own active -- an empty activation stack, or a frame that activated NULL --
+  lookups and the loader use the process default. The Windows 2000 PEB has no
+  field for it, so the engine keeps it here. It is set once (by ExKernel's
+  CreateActCtx with ACTCTX_FLAG_SET_PROCESS_DEFAULT, or by its loader integration
+  from the executable's manifest at process start) and lives for the process.
+===========================================================================*/
+static EXSXS_ACTCTX *volatile g_processDefaultContext;
+
+/*
+ * ExNtdllSetProcessDefaultActivationContext -- install `handle` as the process
+ * default context (a reference is taken). As on XP, a process has at most one:
+ * a second attempt fails with STATUS_SXS_PROCESS_DEFAULT_ALREADY_SET.
+ */
+NTSTATUS WINAPI ExNtdllSetProcessDefaultActivationContext(PVOID handle)
+{
+    if (!ExSxsIsRealContext(handle))
+        return EXSXS_STATUS_INVALID_PARAMETER;
+    ExNtdllRtlAddRefActivationContext(handle);
+    if (InterlockedCompareExchange((LONG *)&g_processDefaultContext, (LONG)(ULONG_PTR)handle, 0) != 0) {
+        ExNtdllRtlReleaseActivationContext(handle);
+        return EXSXS_STATUS_SXS_PROCESS_DEFAULT_ALREADY_SET;
+    }
+    return EXSXS_STATUS_SUCCESS;
+}
+
+/*
+ * ExNtdllGetProcessDefaultActivationContext -- the process default context with
+ * a reference added for the caller (release it with RtlReleaseActivationContext),
+ * or NULL when the process has none.
+ */
+PVOID WINAPI ExNtdllGetProcessDefaultActivationContext(void)
+{
+    EXSXS_ACTCTX *context = g_processDefaultContext;
+    if (context != NULL)
+        ExNtdllRtlAddRefActivationContext(context);
+    return context;
+}
+
+/*===========================================================================
+  The system default activation context.
+
+  Windows XP keeps a second implicit context for every process in the PEB
+  (SystemDefaultActivationContextData), built by the Windows subsystem from the
+  Microsoft.Windows.SystemCompatible assembly -- the context through which a
+  process loads GDI+ out of WinSxS without naming it in any manifest. Section
+  lookups end in it after the active context and the process default (see
+  ExSxsFindSection). ExKernel builds it (exsxs.c) and installs it here once; it
+  lives for the process.
+===========================================================================*/
+static EXSXS_ACTCTX *volatile g_systemDefaultContext;
+
+/*
+ * ExNtdllSetSystemDefaultActivationContext -- install `handle` as the system
+ * default context (a reference is taken). A process has at most one; a second
+ * attempt fails with STATUS_SXS_PROCESS_DEFAULT_ALREADY_SET, as for the
+ * process default.
+ */
+NTSTATUS WINAPI ExNtdllSetSystemDefaultActivationContext(PVOID handle)
+{
+    if (!ExSxsIsRealContext(handle))
+        return EXSXS_STATUS_INVALID_PARAMETER;
+    ExNtdllRtlAddRefActivationContext(handle);
+    if (InterlockedCompareExchange((LONG *)&g_systemDefaultContext, (LONG)(ULONG_PTR)handle, 0) != 0) {
+        ExNtdllRtlReleaseActivationContext(handle);
+        return EXSXS_STATUS_SXS_PROCESS_DEFAULT_ALREADY_SET;
+    }
+    return EXSXS_STATUS_SUCCESS;
+}
+
+/*
+ * ExNtdllGetSystemDefaultActivationContext -- the system default context with a
+ * reference added for the caller, or NULL when the process has none (yet).
+ */
+PVOID WINAPI ExNtdllGetSystemDefaultActivationContext(void)
+{
+    EXSXS_ACTCTX *context = g_systemDefaultContext;
+    if (context != NULL)
+        ExNtdllRtlAddRefActivationContext(context);
+    return context;
+}
+
+/*===========================================================================
   Content queries: QueryInformation and FindSection.
 ===========================================================================*/
 
 /* Resolve the context a query/find should read: the active one when the
-   USE_ACTIVE flag is set (or a NULL handle is given), else the named one. */
+   USE_ACTIVE flag is set (or a NULL handle is given), else the named one. The
+   active context is the top frame's; an empty stack, or a frame that activated
+   NULL, means the process default (as on XP). */
 static EXSXS_ACTCTX *ExSxsResolveQueryContext(ULONG flags, PVOID handle)
 {
     if ((flags & EXSXS_QUERY_FLAG_USE_ACTIVE_ACTCTX) || handle == NULL) {
         EXSXS_FRAME *top = ExSxsStackTop();
-        return (top != NULL) ? top->context : NULL;
+        if (top != NULL && top->context != NULL)
+            return top->context;
+        return g_processDefaultContext;
     }
     return ExSxsIsRealContext(handle) ? (EXSXS_ACTCTX *)handle : NULL;
 }
@@ -384,20 +474,15 @@ NTSTATUS WINAPI ExNtdllRtlQueryInformationActivationContext(
 }
 
 /*
- * Scan a context's entries for a key in a section and fill the caller's
- * ACTCTX_SECTION_KEYED_DATA on a hit. Shared by the string and GUID finders.
+ * Scan one context's entries for a key in a section and fill the caller's
+ * ACTCTX_SECTION_KEYED_DATA on a hit.
  */
-static NTSTATUS ExSxsFindSection(ULONG flags, ULONG sectionId, const WCHAR *key,
-                                 EXSXS_SECTION_KEYED_DATA *data)
+static int ExSxsFindInContext(EXSXS_ACTCTX *ctx, ULONG flags, ULONG sectionId, const WCHAR *key,
+                              EXSXS_SECTION_KEYED_DATA *data)
 {
-    EXSXS_ACTCTX *ctx = ExSxsResolveQueryContext(EXSXS_QUERY_FLAG_USE_ACTIVE_ACTCTX, NULL);
-    EXSXS_ENTRY  *e;
-
-    if (data == NULL || data->cbSize < sizeof(EXSXS_SECTION_KEYED_DATA))
-        return EXSXS_STATUS_INVALID_PARAMETER;
+    EXSXS_ENTRY *e;
     if (ctx == NULL || ctx->data == NULL)
-        return EXSXS_STATUS_SXS_KEY_NOT_FOUND;
-
+        return 0;
     for (e = ctx->data->entries; e != NULL; e = e->next) {
         if (e->sectionId == sectionId && ExSxsWcsICmp(e->key, key) == 0) {
             data->ulDataFormatVersion       = 1;
@@ -412,9 +497,47 @@ static NTSTATUS ExSxsFindSection(ULONG flags, ULONG sectionId, const WCHAR *key,
                 data->hActCtx = (HANDLE)ctx;
                 ExNtdllRtlAddRefActivationContext(ctx);
             }
-            return EXSXS_STATUS_SUCCESS;
+            return 1;
         }
     }
+    return 0;
+}
+
+/*
+ * Look a key up in a section, shared by the string and GUID finders. Windows
+ * XP SP3's ntdll walks up to three contexts in order (the section-search state
+ * machine behind RtlFindActivationContextSectionString, reverse-engineered):
+ *   1. the active frame's context, when the thread has activated one that has
+ *      data;
+ *   2. the process default (PEB->ActivationContextData);
+ *   3. the system default (PEB->SystemDefaultActivationContextData);
+ * the first context holding the key answers. A context met twice (a frame
+ * that activated the process default itself) is searched once.
+ *
+ * Model note: XP keeps the two defaults as bare data and reports a hit in one
+ * of them with hActCtx = NULL; this engine keeps them as ordinary context
+ * objects and returns that object (with a reference, as for any hit), which
+ * every activation-context routine accepts wherever XP accepts NULL.
+ */
+static NTSTATUS ExSxsFindSection(ULONG flags, ULONG sectionId, const WCHAR *key,
+                                 EXSXS_SECTION_KEYED_DATA *data)
+{
+    EXSXS_FRAME  *top = ExSxsStackTop();
+    EXSXS_ACTCTX *frameContext = (top != NULL) ? top->context : NULL;
+    EXSXS_ACTCTX *processDefault = g_processDefaultContext;
+    EXSXS_ACTCTX *systemDefault = g_systemDefaultContext;
+
+    if (data == NULL || data->cbSize < sizeof(EXSXS_SECTION_KEYED_DATA))
+        return EXSXS_STATUS_INVALID_PARAMETER;
+
+    if (ExSxsFindInContext(frameContext, flags, sectionId, key, data))
+        return EXSXS_STATUS_SUCCESS;
+    if (processDefault != frameContext &&
+        ExSxsFindInContext(processDefault, flags, sectionId, key, data))
+        return EXSXS_STATUS_SUCCESS;
+    if (systemDefault != frameContext && systemDefault != processDefault &&
+        ExSxsFindInContext(systemDefault, flags, sectionId, key, data))
+        return EXSXS_STATUS_SUCCESS;
     return EXSXS_STATUS_SXS_KEY_NOT_FOUND;
 }
 

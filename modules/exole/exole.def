@@ -6,3 +6,6 @@ EXPORTS
     CoFreeUnusedLibrariesEx=ExOleCoFreeUnusedLibrariesEx
     ; --- per-process identity GUID (exole_procid.c) ---
     CoGetProcessIdentifier=ExOleCoGetProcessIdentifier
+    ; --- initialize spies (exole_initspy.c) ---
+    CoRegisterInitializeSpy=ExOleCoRegisterInitializeSpy
+    CoRevokeInitializeSpy=ExOleCoRevokeInitializeSpy

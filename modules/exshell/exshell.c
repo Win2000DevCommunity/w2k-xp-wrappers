@@ -10,7 +10,7 @@
   documented owner of PIDL memory, so a PIDL produced here can be freed by the
   shell and vice versa.
 ===========================================================================*/
-#include "excore.h"
+#include "exshell_internal.h"
 
 /*---------------------------------------------------------------------------
   The OLE task allocator (ole32, present on Windows 2000). It is the allocator
@@ -23,21 +23,7 @@ __declspec(dllimport) VOID  WINAPI CoTaskMemFree(PVOID pv);
 static void CopyBytes(void *dst, const void *src, SIZE_T n)
 { BYTE *d=(BYTE*)dst; const BYTE *s=(const BYTE*)src; while(n--)*d++=*s++; }
 
-/*---------------------------------------------------------------------------
-  PIDL structure. cb is the size of one item INCLUDING the cb field itself; a
-  terminating item has cb == 0 (two zero bytes).
----------------------------------------------------------------------------*/
-#pragma pack(push,1)
-typedef struct _SHITEMID {
-    WORD cb;
-    BYTE abID[1];
-} SHITEMID;
-typedef struct _ITEMIDLIST {
-    SHITEMID mkid;
-} ITEMIDLIST;
-#pragma pack(pop)
-typedef ITEMIDLIST       *LPITEMIDLIST;
-typedef const ITEMIDLIST *LPCITEMIDLIST;
+/* The PIDL types (SHITEMID / ITEMIDLIST) are in exshell_internal.h. */
 
 /*===========================================================================
   SHAlloc / SHFree -- the shell task allocator, exposed by name.
@@ -614,9 +600,7 @@ int WINAPI ExShellDriveType(int driveIndex)
       ILLoadFromStream   26        ILSaveToStream     27
       OpenRegStream      85        ILCreateFromPath  157  (== Wide variant)
 ===========================================================================*/
-typedef LONG   HRESULT;                    /* 32-bit COM status code       */
 typedef HANDLE HKEY;                       /* registry key handle          */
-#define EX_E_NOTIMPL  ((HRESULT)0x80004001L)
 
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR lpModuleName);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE hModule, LPCSTR lpProcName);
@@ -717,7 +701,7 @@ typedef BOOL    (WINAPI *PFN_SHGetPathFromIDListW)(LPCITEMIDLIST pidl, LPWSTR ps
 typedef HANDLE  (WINAPI *PFN_ShellExecuteW)(HANDLE hwnd, LPCWSTR lpOp, LPCWSTR lpFile,
                                 LPCWSTR lpParams, LPCWSTR lpDir, INT nShowCmd);
 
-static FARPROC ExShellShell32ByName(LPCSTR name)
+FARPROC ExShellShell32ByName(LPCSTR name)
 {
     static HMODULE s_shell32ByName;
     static const WCHAR kShell32[] = { 's','h','e','l','l','3','2','.','d','l','l', 0 };
@@ -726,9 +710,19 @@ static FARPROC ExShellShell32ByName(LPCSTR name)
     return s_shell32ByName ? GetProcAddress(s_shell32ByName, name) : NULL;
 }
 
-#define EX_S_OK          ((HRESULT)0L)
-#define EX_E_FAIL        ((HRESULT)0x80004005L)
-#define EX_E_INVALIDARG  ((HRESULT)0x80070057L)
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR name);
+
+/* shlwapi is mapped wherever shell32 is (shell32 imports it); it is loaded here
+   only if, unusually, it is not -- and then kept, like the shell's own use. */
+FARPROC ExShellShlwapiByName(LPCSTR name)
+{
+    static HMODULE s_shlwapi;
+    static const WCHAR kShlwapi[] = { 's','h','l','w','a','p','i','.','d','l','l', 0 };
+    if (s_shlwapi == NULL) s_shlwapi = GetModuleHandleW(kShlwapi);
+    if (s_shlwapi == NULL) s_shlwapi = LoadLibraryW(kShlwapi);
+    return s_shlwapi ? GetProcAddress(s_shlwapi, name) : NULL;
+}
+
 #define EX_SW_SHOWNORMAL 1
 
 /*
@@ -816,6 +810,106 @@ HRESULT WINAPI ExShellSHOpenFolderAndSelectItems(LPCITEMIDLIST pidlFolder, UINT 
     }
     /* ShellExecute returns a value > 32 on success. */
     return ((ULONG_PTR)rc > 32) ? EX_S_OK : EX_E_FAIL;
+}
+
+/*===========================================================================
+  SHGetFolderPathAndSubDirW / SHGetFolderPathAndSubDirA (Windows XP)
+
+  A special folder's path with a subdirectory appended -- created, verified or
+  taken as is, as the CSIDL flags ask. Office 2010 imports the wide form by name
+  (OneNote's ONSYNCPC.DLL, the Business Connectivity client LOBICLI.DLL).
+
+  XP's shell32 (reverse-engineered, 6.0.2900.5512), in order:
+    1. the folder path: SHGetFolderPathW with the caller's csidl (so
+       CSIDL_FLAG_CREATE creates the folder itself) -- its failure is returned;
+    2. no subdirectory (NULL or ""): done;
+    3. PathAppendW(path, subdirectory) -- on failure (too long)
+       HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    4. CSIDL_FLAG_CREATE: SHCreateDirectoryExW on the whole path, an existing
+       directory being success, any other error HRESULT_FROM_WIN32(error);
+       else CSIDL_FLAG_DONT_VERIFY: S_OK without looking;
+       else the path must exist and be a directory -- otherwise
+       HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) for a file in the way, or
+       HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    5. on any failure after step 1 the returned path is emptied.
+  Windows 2000's shell32 has SHGetFolderPathW and SHCreateDirectoryExW, and its
+  shlwapi has PathAppendW, so every step runs on the system's own routines.
+===========================================================================*/
+#define EXSH_CSIDL_FLAG_DONT_VERIFY     0x4000
+#define EXSH_CSIDL_FLAG_CREATE          0x8000
+#define EXSH_ERROR_PATH_NOT_FOUND       3u
+#define EXSH_ERROR_FILE_EXISTS          80u
+#define EXSH_ERROR_ALREADY_EXISTS       183u
+#define EXSH_ERROR_FILENAME_EXCED_RANGE 206u
+#define EXSH_INVALID_FILE_ATTRIBUTES    0xFFFFFFFFu
+#define EXSH_FILE_ATTRIBUTE_DIRECTORY   0x00000010u
+#define EXSH_HRESULT_FROM_WIN32(error)  ((HRESULT)(((error) & 0xFFFFu) | 0x80070000u))
+
+typedef HRESULT (WINAPI *PFN_SHGetFolderPathW)(HANDLE hwnd, int csidl, HANDLE token, DWORD flags, LPWSTR path);
+typedef int     (WINAPI *PFN_SHCreateDirectoryExW)(HANDLE hwnd, LPCWSTR path, PVOID securityAttributes);
+typedef BOOL    (WINAPI *PFN_PathAppendW)(LPWSTR path, LPCWSTR more);
+
+/* shlwapi!PathAppendW. */
+static PFN_PathAppendW ExShellPathAppendRoutine(void)
+{
+    return (PFN_PathAppendW)ExShellShlwapiByName("PathAppendW");
+}
+
+HRESULT WINAPI ExShellSHGetFolderPathAndSubDirW(HANDLE hwnd, int csidl, HANDLE hToken, DWORD dwFlags,
+                                                LPCWSTR pszSubDir, LPWSTR pszPath)
+{
+    PFN_SHGetFolderPathW     getFolderPath = (PFN_SHGetFolderPathW)ExShellShell32ByName("SHGetFolderPathW");
+    PFN_SHCreateDirectoryExW createDirectory;
+    PFN_PathAppendW          pathAppend;
+    HRESULT result;
+
+    if (getFolderPath == NULL || pszPath == NULL) return EX_E_INVALIDARG;
+    result = getFolderPath(hwnd, csidl, hToken, dwFlags, pszPath);
+    if (result != EX_S_OK || pszSubDir == NULL || pszSubDir[0] == 0) return result;
+
+    pathAppend = ExShellPathAppendRoutine();
+    if (pathAppend == NULL || !pathAppend(pszPath, pszSubDir)) {
+        result = EXSH_HRESULT_FROM_WIN32(EXSH_ERROR_FILENAME_EXCED_RANGE);
+    } else if (csidl & EXSH_CSIDL_FLAG_CREATE) {
+        int error;
+        createDirectory = (PFN_SHCreateDirectoryExW)ExShellShell32ByName("SHCreateDirectoryExW");
+        error = createDirectory ? createDirectory(NULL, pszPath, NULL) : (int)EXSH_ERROR_PATH_NOT_FOUND;
+        if (error == (int)EXSH_ERROR_ALREADY_EXISTS) error = 0;
+        result = (error > 0) ? EXSH_HRESULT_FROM_WIN32((DWORD)error) : (HRESULT)error;
+    } else if ((csidl & EXSH_CSIDL_FLAG_DONT_VERIFY) == 0) {
+        DWORD attributes = GetFileAttributesW(pszPath);
+        if (attributes == EXSH_INVALID_FILE_ATTRIBUTES)
+            result = EXSH_HRESULT_FROM_WIN32(EXSH_ERROR_PATH_NOT_FOUND);
+        else if ((attributes & EXSH_FILE_ATTRIBUTE_DIRECTORY) == 0)
+            result = EXSH_HRESULT_FROM_WIN32(EXSH_ERROR_FILE_EXISTS);
+    }
+    if (result != EX_S_OK) pszPath[0] = 0;
+    return result;
+}
+
+/* The ANSI form, as XP's: the subdirectory widened and the path narrowed through
+   the system code page (so every Windows 2000 language works). */
+HRESULT WINAPI ExShellSHGetFolderPathAndSubDirA(HANDLE hwnd, int csidl, HANDLE hToken, DWORD dwFlags,
+                                                LPCSTR pszSubDir, LPSTR pszPath)
+{
+    WCHAR subDirectory[MAX_PATH], path[MAX_PATH];
+    HRESULT result;
+    if (pszPath == NULL) return EX_E_INVALIDARG;
+    if (pszSubDir != NULL && ExCoreAnsiToWide(pszSubDir, -1, subDirectory, MAX_PATH) <= 0) {
+        pszPath[0] = 0;
+        return EXSH_HRESULT_FROM_WIN32(EXSH_ERROR_FILENAME_EXCED_RANGE);
+    }
+    result = ExShellSHGetFolderPathAndSubDirW(hwnd, csidl, hToken, dwFlags,
+                                              pszSubDir != NULL ? subDirectory : NULL, path);
+    if (result == EX_S_OK) {
+        if (ExCoreWideToAnsi(path, -1, pszPath, MAX_PATH) <= 0) {
+            pszPath[0] = 0;
+            result = EXSH_HRESULT_FROM_WIN32(EXSH_ERROR_FILENAME_EXCED_RANGE);
+        }
+    } else {
+        pszPath[0] = 0;
+    }
+    return result;
 }
 
 /*===========================================================================

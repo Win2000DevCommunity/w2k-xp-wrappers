@@ -15,3 +15,6 @@ EXPORTS
     ExCoreSetLastErrorFromNtStatus
     ExCoreFormatA
     ExCoreFormatW
+    ExCoreFindImportSlot
+    ExCoreRedirectImport
+    ExCoreGetProcessImagePath

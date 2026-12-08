@@ -4,23 +4,35 @@ rem GOFFAES3.BAT -- phase B of the installer-based test run (started once by
 rem RunOnce after GINST.BAT's installer restart). On a machine that now runs
 rem the CURRENT ExWrapper release exactly as the installer laid it down:
 rem
-rem   1. verify byte-for-byte that the installer deployed the current modules
-rem      and tools, and that no diagnostic module of an earlier release is left;
+rem   1. verify byte-for-byte that the installer deployed the current modules,
+rem      tools, augmented system DLLs and Windows Installer 4.5 binaries -- the
+rem      last two after the restart, i.e. as Windows File Protection left them --
+rem      and that no diagnostic module of an earlier release is left;
 rem   2. clean every Office/SPP artifact of earlier attempts (CLEANUP.BAT);
 rem   3. DIAGNOSTIC OVERLAY, test runs only: swap in the trace build of
 rem      ExAdvapi (EXADVAES.DLL), which logs the PROV_RSA_AES provider's events
-rem      and every refused CryptoAPI request to COM1, and run the provider's
+rem      and every refused CryptoAPI request to COM1; then run the provider's
 rem      on-target known-answer test;
 rem   4. run the silent Office 2010 ProPlus install the documented way -- the
 rem      INSTALLED spoof tools in %ProgramFiles%\ExWrapper (ExCompatCfg for
 rem      the remembered per-program spoof, ExSpoof for the launch) -- with the
-rem      Windows Installer logging policy set;
-rem   5. collect the Installer logs, SPP state, services and event logs on the
-rem      data disk's LOGS folder (FAT32, readable offline).
+rem      Windows Installer logging policy set, and collect the Installer logs;
+rem   5. collect the SPP, userenv and profile state on the data disk's LOGS
+rem      folder (FAT32, readable offline);
+rem   6. check the installed Office (OFFCHECK.BAT): Office's WMI provider and
+rem      licensing state, every application's start-up, the WMI / Dr. Watson
+rem      logs and the event logs.
+rem
+rem Mode (the argument GINST.BAT hands on, see there):
+rem   (none)  a full run: every step above;
+rem   CHECK   an upgrade run on a machine whose Office is already installed:
+rem           steps 2 and 4 are skipped, so the existing installation is
+rem           checked as the upgraded ExWrapper runs it.
 rem Every path is derived at run time (%SystemRoot%, %SystemDrive%, %TEMP%,
 rem %ProgramFiles%, %ALLUSERSPROFILE%, the drives holding the payload/source).
 rem ===========================================================================
-echo GAES3-START >COM1
+set MODE=%1
+echo GAES3-START mode=%MODE% >COM1
 set SRC=
 for %%d in (C D E F G H) do if exist %%d:\OFF\setup.exe set SRC=%%d:
 set PAYLOAD=
@@ -51,15 +63,22 @@ popd
 pushd %PAYLOAD%\tools
 for %%F in (*.exe) do (fc /b "%%F" "%EXW%\%%F" >nul 2>&1 || echo GAES3-TOOL-DIFFERS %%F >COM1)
 popd
+pushd %PAYLOAD%\sysrepl
+for %%F in (*.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
+popd
+pushd %PAYLOAD%\msi45
+for %%F in (msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
+popd
 for %%F in (ExRpcrt4-diag.dll ExRpcrt4-trace.dll ExRpcrt4-gpa.dll ExCompat-trace.dll) do if exist "%SystemRoot%\system32\%%F" echo GAES3-STALE-DIAGNOSTIC %%F >COM1
 echo GAES3-INSTALL-VERIFIED >COM1
 :verified
 net start > %LOGS%\SERVICES.TXT 2>&1
 regedit /e %LOGS%\EXWREG.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\ExWrapper"
 
-rem --- 2. clean Office/SPP state from earlier attempts; empty the Application
-rem        and System event logs (a full Windows 2000 log silently drops new
-rem        events, which would hide the run's own) ---
+rem --- 2. (full run) clean Office/SPP state from earlier attempts; empty the
+rem        Application and System event logs (a full Windows 2000 log silently
+rem        drops new events, which would hide the run's own) ---
+if /i "%MODE%"=="CHECK" goto overlay
 call %SRC%\CLEANUP.BAT
 cscript //nologo %SRC%\EVTDUMP.VBS /clear Application >nul 2>&1
 cscript //nologo %SRC%\EVTDUMP.VBS /clear System >nul 2>&1
@@ -67,6 +86,7 @@ cscript //nologo %SRC%\EVTDUMP.VBS /clear System >nul 2>&1
 rem --- 3. diagnostic overlay (diagnostic runs only): the trace build of ExAdvapi
 rem        is swapped in only when it is staged on the data disk (EXADVAES.DLL);
 rem        an acceptance run leaves the installer's own ExAdvapi untouched ---
+:overlay
 if not exist %SRC%\EXADVAES.DLL echo GAES3-NO-OVERLAY-PURE-INSTALLER-BUILD >COM1
 if not exist %SRC%\EXADVAES.DLL goto selftest
 del %SystemRoot%\system32\ExAdvapi.release >nul 2>&1
@@ -79,7 +99,9 @@ if exist %SystemRoot%\system32\ExAdvapi.dll echo GAES3-TRACE-OVERLAY >COM1
 %SRC%\AESTEST.EXE
 echo GAES3-SELFTEST-RC=%errorlevel% >COM1
 
-rem --- 4. MSXML 6.0 (idempotent), Installer logging policy, Office config ---
+rem --- 4. (full run) MSXML 6.0 (idempotent), Installer logging policy, Office
+rem        config, the silent install, and its Installer logs ---
+if /i "%MODE%"=="CHECK" goto state
 copy /y %SRC%\MSXML6.DLL  %SystemRoot%\system32\msxml6.dll >nul
 copy /y %SRC%\MSXML6R.DLL %SystemRoot%\system32\msxml6r.dll >nul
 regsvr32 /s %SystemRoot%\system32\msxml6.dll
@@ -107,28 +129,20 @@ echo ^</Configuration^> >>%OIC%
 echo GAES3-LAUNCH-SETUP >COM1
 "%EXW%\ExSpoof.exe" %SRC%\OFF\setup.exe /config %OIC%
 echo GAES3-SETUP-RETURNED rc=%errorlevel% >COM1
-
-rem --- 5. post-mortem: Installer logs, SPP state, event logs ---
 copy /y "%TEMP%\MSI*.LOG" %LOGS%\MSI\ >nul 2>&1
 copy /y "%SystemRoot%\Temp\MSI*.LOG" %LOGS%\MSI\ >nul 2>&1
 dir "%TEMP%\MSI*.LOG" "%SystemRoot%\Temp\MSI*.LOG" > %LOGS%\MSILIST.TXT 2>&1
 echo GAES3-MSILOGS-COPIED >COM1
+
+rem --- 5. SPP, userenv and profile state ---
+:state
 regedit /e %LOGS%\SPPREG.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\OfficeSoftwareProtectionPlatform"
 regedit /e %LOGS%\OFF14REG.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Office\14.0\Registration"
 dir /s /b "%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform" > %LOGS%\SPPSTORE.TXT 2>&1
 if exist "%SystemRoot%\Debug\UserMode\userenv.log" copy /y "%SystemRoot%\Debug\UserMode\userenv.log" %LOGS%\USERENV.TXT >nul
 regedit /e %LOGS%\PROFLIST.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
-cscript //nologo %SRC%\EVTDUMP.VBS Application %LOGS%\APPEVT.TXT >nul 2>&1
-cscript //nologo %SRC%\EVTDUMP.VBS System %LOGS%\SYSEVT.TXT >nul 2>&1
-echo GAES3-EVENTS-DUMPED >COM1
-rem --- 6. licensing state through Office's own script (needs the SPP WMI provider
-rem        that InstallOSppMof registers); only when Office is installed ---
-set OSPPVBS=%SRC%\Microsoft Office\Office14\OSPP.VBS
-if not exist "%OSPPVBS%" echo GAES3-NO-OSPPVBS >COM1
-if not exist "%OSPPVBS%" goto done
-echo GAES3-DSTATUS-START >COM1
-cscript //nologo "%OSPPVBS%" /dstatus > %LOGS%\DSTATUS.TXT 2>&1
-echo GAES3-DSTATUS-RC=%errorlevel% >COM1
-:done
+
+rem --- 6. the installed Office, checked: licensing, applications, logs ---
+call %SRC%\OFFCHECK.BAT
 echo GAES3-DONE >COM1
 :end

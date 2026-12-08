@@ -42,3 +42,11 @@ EXPORTS
     ; --- additions for Mypal 78 ---
     SHParseDisplayName=ExShellSHParseDisplayName
     SHOpenFolderAndSelectItems=ExShellSHOpenFolderAndSelectItems
+    ; --- additions for Office 2010 (ONSYNCPC.DLL, LOBICLI.DLL) ---
+    SHGetFolderPathAndSubDirW=ExShellSHGetFolderPathAndSubDirW
+    SHGetFolderPathAndSubDirA=ExShellSHGetFolderPathAndSubDirA
+    ; --- Windows XP's Shell Item and file icon extractor, for Office 2010
+    ;     (GROOVEEX.DLL / OUTLOOK.EXE: SHCreateShellItem; MSOXEV.DLL / ONMAIN.DLL:
+    ;     shell32 ordinal 743 = SHCreateFileExtractIconW) ---
+    SHCreateShellItem=ExShellSHCreateShellItem
+    SHCreateFileExtractIconW=ExShellSHCreateFileExtractIconW

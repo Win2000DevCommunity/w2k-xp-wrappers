@@ -62,6 +62,7 @@ EXPORTS
     LoadLibraryW@4
     GetProcAddress@8
     FreeLibrary@4
+    SetErrorMode@4
 EOF
 
 cat > "$DEFDIR/user32.def" <<'EOF'
@@ -140,6 +141,32 @@ EOF
 for imp in kernel32 user32 gdi32 advapi32 ole32 shell32 version comctl32; do
     llvm-dlltool -m i386 -k -d "$DEFDIR/$imp.def" -l "$DEFDIR/$imp.lib"
 done
+
+echo "== WFP-trust catalog: every protected file the installer replaces =="
+# The catalog must list exactly the files the installer puts into system32 under
+# Windows File Protection: the augmented system DLLs (build/sysrepl_rollup1) and
+# the Windows Installer 4.5 binaries (kMsiBins in exwrapsetup.c). A file missing
+# from it is restored to stock by WFP the moment WFP checks it. make_catalog.py
+# --check compares the catalog with the files; a stale catalog is re-signed when
+# the signing key is present here, and the build stops otherwise.
+CATALOG_MEMBERS="$(ls sysrepl_rollup1/*.DLL 2>/dev/null | tr '\n' ' ')"
+for msi_binary in msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll; do
+    CATALOG_MEMBERS="$CATALOG_MEMBERS msi45_redist/$msi_binary"
+done
+catalog_inputs_present=1
+for member in $CATALOG_MEMBERS; do [ -f "$member" ] || catalog_inputs_present=0; done
+if [ -z "$(ls sysrepl_rollup1/*.DLL 2>/dev/null)" ] || [ "$catalog_inputs_present" = 0 ]; then
+    echo "   (package inputs missing -- catalog not checked against them)"
+elif ! python3 make_catalog.py --check catsign/exwrap.cat $CATALOG_MEMBERS; then
+    if [ -f catsign/exwrap_key.pem ] && [ -f catsign/exwrap_bundle.pem ]; then
+        python3 make_catalog.py catsign/exwrap.cat catsign/exwrap_key.pem catsign/exwrap_bundle.pem \
+            $CATALOG_MEMBERS
+    else
+        echo "ERROR: catsign/exwrap.cat does not match the files the installer replaces, and the" >&2
+        echo "       signing key (catsign/exwrap_key.pem) is not here to re-sign it" >&2
+        exit 1
+    fi
+fi
 
 echo "== regenerate embedded WFP-trust header (cert + catalog) =="
 # The installer embeds the self-signed trust certificate and the signed catalog

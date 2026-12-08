@@ -9,3 +9,4 @@ htons@4
 ntohs@4
 WSAGetLastError@0
 WSASetLastError@4
+gethostname@8

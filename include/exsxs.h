@@ -147,8 +147,42 @@ typedef struct EXSXS_SECTION_KEYED_DATA {
 #define EXSXS_STATUS_NO_MEMORY              ((NTSTATUS)0xC0000017)
 #define EXSXS_STATUS_BUFFER_TOO_SMALL       ((NTSTATUS)0xC0000023)
 #define EXSXS_STATUS_NOT_FOUND              ((NTSTATUS)0xC0000225)
-#define EXSXS_STATUS_SXS_KEY_NOT_FOUND      ((NTSTATUS)0xC0150013)
-#define EXSXS_STATUS_SXS_SECTION_NOT_FOUND  ((NTSTATUS)0xC0150001)
+#define EXSXS_STATUS_SXS_SECTION_NOT_FOUND          ((NTSTATUS)0xC0150001)
+#define EXSXS_STATUS_SXS_CANT_GEN_ACTCTX            ((NTSTATUS)0xC0150002)
+#define EXSXS_STATUS_SXS_ASSEMBLY_NOT_FOUND         ((NTSTATUS)0xC0150004)
+#define EXSXS_STATUS_SXS_KEY_NOT_FOUND              ((NTSTATUS)0xC0150008)
+#define EXSXS_STATUS_SXS_PROCESS_DEFAULT_ALREADY_SET ((NTSTATUS)0xC015000E)
+
+/*---------------------------------------------------------------------------
+  The process default activation context.
+
+  On Windows XP every process may carry a default activation context, built by
+  CreateProcess from the application manifest and kept in the PEB; the loader
+  and every lookup use it whenever a thread has no other context active. The
+  Windows 2000 PEB has no such field, so the ExNtdll engine keeps the process
+  default itself and publishes these two ExWrapper-internal entry points
+  (ExKernel's CreateActCtx(ACTCTX_FLAG_SET_PROCESS_DEFAULT) and its loader
+  integration are the callers). Set returns STATUS_SXS_PROCESS_DEFAULT_ALREADY_SET
+  when a default exists, as XP does; Get returns it with a reference added (the
+  caller releases), or NULL.
+---------------------------------------------------------------------------*/
+typedef NTSTATUS (WINAPI *EXSXS_PFN_SetProcessDefaultActivationContext)(PVOID Handle);
+typedef PVOID    (WINAPI *EXSXS_PFN_GetProcessDefaultActivationContext)(void);
+
+/*---------------------------------------------------------------------------
+  The system default activation context.
+
+  Windows XP gives every process a second implicit context: the system
+  default (PEB->SystemDefaultActivationContextData), built from the
+  Microsoft.Windows.SystemCompatible manifest of the assembly store. Every
+  lookup walks the active frame's context, then the process default, then the
+  system default (XP SP3 ntdll, RtlFindActivationContextSectionString). The
+  engine keeps it as it keeps the process default; ExKernel builds it and
+  installs it once (Set returns STATUS_SXS_PROCESS_DEFAULT_ALREADY_SET for a
+  second one); Get returns it with a reference added, or NULL.
+---------------------------------------------------------------------------*/
+typedef NTSTATUS (WINAPI *EXSXS_PFN_SetSystemDefaultActivationContext)(PVOID Handle);
+typedef PVOID    (WINAPI *EXSXS_PFN_GetSystemDefaultActivationContext)(void);
 
 /*---------------------------------------------------------------------------
   The ExNtdll activation-context engine, as ExKernel resolves and calls it. The

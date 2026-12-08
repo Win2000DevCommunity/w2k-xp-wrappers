@@ -13,7 +13,12 @@ rem installer -- nothing is copied into system32 by hand.
 rem
 rem Phase B (GOFFAES3.BAT on the Office data disk) is armed through
 rem HKLM\...\RunOnce, and the one restart logs on by itself (Winlogon
-rem AutoAdminLogon) as the account running this batch. The account and domain
+rem AutoAdminLogon) as the account running this batch. GINST.BAT's own argument,
+rem if any, is handed on to phase B as its mode:
+rem     GINST.BAT          a full run: phase B installs Office, then checks it
+rem     GINST.BAT CHECK    an UPGRADE run on a machine whose Office is already
+rem                        installed: phase B only checks it (licensing, every
+rem                        application's start-up), after ExWrapper's upgrade. The account and domain
 rem names come from %USERNAME% / %USERDOMAIN% -- never assumed, since the
 rem administrator account has a different name on localized Windows 2000.
 rem Every path is derived at run time.
@@ -40,9 +45,9 @@ echo "DefaultDomainName"="%USERDOMAIN%">> "%ARM%"
 echo "DefaultPassword"="">> "%ARM%"
 echo.>> "%ARM%"
 echo [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce]>> "%ARM%"
-echo "ExWrapperTestPhaseB"="%ComSpec:\=\\% /c start %SRC%\\GOFFAES3.BAT">> "%ARM%"
+echo "ExWrapperTestPhaseB"="%ComSpec:\=\\% /c start %SRC%\\GOFFAES3.BAT %1">> "%ARM%"
 regedit /s "%ARM%"
-echo GINST-PHASE-B-ARMED >COM1
+echo GINST-PHASE-B-ARMED mode=%1 >COM1
 
 rem --- the installer itself: silent (transcript on COM1), then it restarts ---
 "%SETUPEXE%" /silent /reboot

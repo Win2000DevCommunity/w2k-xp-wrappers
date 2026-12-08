@@ -60,11 +60,20 @@ DbgUiStopDebugging, DbgUiConvertStateChangeStructure).
 Foundation: the debug-object kernel service. (W2K has the older
 DbgkCreateThread-based debugging, so a translation layer is feasible.)
 
-### A3. Job-membership query
-`ntdll`: NtIsProcessInJob (and the kernel32 IsProcessInJob that wraps it).
-`kernel32`: CreateJobSet; `ntdll`: NtCreateJobSet.
+### A3. Job-membership query -- kernel32 IsProcessInJob DONE in user mode (2026-12-08)
+`ntdll`: NtIsProcessInJob; `kernel32`: CreateJobSet; `ntdll`: NtCreateJobSet.
 Foundation: a kernel query for "is process P in job J". W2K has jobs but no
-membership query service.
+membership query service. `kernel32!IsProcessInJob` (imported by name by Office
+2010's MSO.DLL) is nevertheless implemented exactly for the questions Windows 2000
+can answer (`modules/exkernel/exkernel_job.c`): with a job handle, by searching the
+job's `JobObjectBasicProcessIdList` (the same JOB_OBJECT_QUERY access XP requires);
+for the caller itself with no job handle, by `QueryInformationJobObject(NULL, ...)`,
+which Windows 2000 documents as "the job of the calling process" and which succeeds
+exactly when there is one. Another process with no job handle stays unanswerable
+from user mode (the kernel keeps a process's job only in EPROCESS, and a job can
+outlive every handle to it, so even a system-wide handle scan could miss it):
+FALSE with ERROR_NOT_SUPPORTED, never a guess. NtIsProcessInJob and the job-set
+calls remain deferred.
 
 ### A4. Boot configuration / firmware environment (EFI-era; N/A on BIOS W2K)
 `ntdll`: NtAddBootEntry, NtDeleteBootEntry, NtEnumerateBootEntries,
@@ -113,7 +122,7 @@ otherwise reproduces the stock path by calling the recovered RtlDispatchExceptio
 then NtContinue/NtRaiseException. Validated on real W2K (strict P5): a registered
 handler fires before SEH and resumes the thread, identically to native XP.
 
-### B2. Activation Contexts / Side-by-Side assemblies -- API RUNTIME DONE (validated W2K == XP)
+### B2. Activation Contexts / Side-by-Side assemblies -- API RUNTIME DONE (validated W2K == XP); LOADER INTEGRATION DONE
 `kernel32` CreateActCtxA/W, ActivateActCtx, DeactivateActCtx, AddRefActCtx,
 ReleaseActCtx, ZombifyActCtx, QueryActCtxW, FindActCtxSectionStringA/W,
 GetCurrentActCtx -- all implemented in `modules/exkernel/exsxs.c` and
@@ -133,14 +142,18 @@ miss, deactivate, revert). It is a genuine subsystem, not stubs:
   * real section lookups honouring FIND_ACTCTX_SECTION_KEY_RETURN_HACTCTX exactly
     as the system does (hActCtx returned, reference-counted, only when asked).
 
-Still to do (a deeper, separate layer -- NOT stubbed, simply out of this
-subsystem's scope): wiring the active context into the Windows 2000 image loader
-and COM runtime so LoadLibrary / CoCreateInstance transparently honour manifest
-DLL-redirection and registration-free COM. `FindActCtxSectionGuid` (CLSID lookup
-by GUID) and the ntdll `Rtl*ActivationContext*` family are now shipped (see the
-SxS section below); the one remaining gap is the byte-exact
-ACTIVATION_CONTEXT_DATA section blob that `lpData` points at for callers that
-parse it raw (ExWrapper models the manifest as a parsed entry list instead).
+**The image loader honours activation contexts too (2026-12-08)** -- see "Side-by-Side
+in the Windows 2000 image loader" below: the WinSxS store and publisher policy
+(`exsxs_store.c`), the PE/manifest reader (`exsxs_image.c`), the process default
+context, and the loader integration (`exsxs_loader.c`) that makes CreateProcess and
+LoadLibrary resolve an XP program's side-by-side DLLs (Office 2010's Visual C++ 2008
+runtime) exactly where XP's loader finds them. `FindActCtxSectionGuid` (CLSID lookup
+by GUID) and the ntdll `Rtl*ActivationContext*` family are shipped (see the SxS section
+below). Still deferred: registration-free COM through `CoCreateInstance` (Windows
+2000's ole32 never consults an activation context; callers that query
+`FindActCtxSectionGuid` themselves get the answer), and the byte-exact
+ACTIVATION_CONTEXT_DATA section blob that `lpData` points at for callers that parse it
+raw (ExWrapper models the manifest as a parsed entry list instead).
 
 ### B3. Raw Input (HID)
 `user32`: GetRawInputData, GetRawInputBuffer, GetRawInputDeviceList,
@@ -774,9 +787,70 @@ ActCtx lifecycle still passes unchanged (now via delegation), and the Rtl* famil
 is validated directly (`Rtl activation ctx`: activate / isactive / getactive /
 find / deactivate, W2K == XP). ExWrapper models the compiled manifest as a parsed
 entry list rather than XP's byte-exact binary `ACTIVATION_CONTEXT_DATA` blob; the
-observable API behaviour is identical. (The deeper loader/COM integration that
-makes `LoadLibrary` / `CoCreateInstance` consult the active context transparently
-remains a separate layer, as before.)
+observable API behaviour is identical. (The loader integration that makes
+`CreateProcess` / `LoadLibrary` consult activation contexts is the next section.)
+
+### Side-by-Side in the Windows 2000 image loader (2026-12-08)
+
+An XP program's DLLs are resolved through activation contexts: CreateProcess builds the
+process default context from the application manifest and the loader resolves the
+executable's imports through it; the loader activates each DLL's own manifest
+(resource 2) while it resolves that DLL's imports; LoadLibrary of a bare name consults
+the active context. Windows 2000's loader knows none of it, so every program whose
+runtime lives in WinSxS -- every Office 2010 application, and Office's WMI provider
+`OSPPWMI.DLL` (hosted by winmgmt) -- failed with "MSVCR90.dll was not found". The layer
+that adds it, from XP's behaviour (kernel32/ntdll/sxs of XP SP3 reverse-engineered):
+
+- **The store** (`exsxs_store.c`), as XP's sxs.dll resolves an identity: publisher
+  policy first (`WinSxS\Policies\...\<version>.policy`, the newest file's
+  `bindingRedirect` moves a requested version to the serviced one), then shared
+  assemblies in `<Windows directory>\WinSxS\<arch>_<name>_<token>_<version>_<language>_<hash>\`
+  confirmed by `WinSxS\Manifests\<same>.manifest` -- the layout the Visual C++ merge
+  modules write when Office installs on an XP-version system -- and private
+  assemblies beside the application. The Windows directory is read from the running
+  system (never a fixed drive or folder name); identity fields are validated before
+  they become path parts; results are cached per process. Language-specific
+  assemblies (`language="*"` probing) are not resolved yet: the neutral `x-ww` ones
+  are, which is what Office's runtimes are.
+- **The reader** (`exsxs_image.c`): PE headers, import directories and RT_MANIFEST
+  resources read from the file, bounds-checked against every header field
+  (fuzzed on the host: 1500 PE + 600 manifest cases).
+- **The process default** (`exsxs.c`): built on first need in each process from the
+  image path in the PEB -- an external `<exe>.manifest` wins over resource id 1, the
+  only id CreateProcess honours (`LdrFindCreateProcessManifest`); the DLL prober uses
+  id 2. Publication is lock-free (no loader lock is taken), so it is safe from any
+  loader callback.
+- **The loader integration** (`exsxs_loader.c`), at the two points XP does it, by
+  interposing on two calls in kernel32's import table (in memory, no file changed):
+  `RtlCreateProcessParameters` (CreateProcess: the child's application context is
+  built, its static import graph walked through it, and the side-by-side directories
+  it needs are prepended to the child's initial DLL search path -- before any code of
+  the child runs), and `LdrLoadDll` (LoadLibrary: a bare name is redirected through
+  the active context, the DLL's own manifest and import graph are walked, and the
+  assembly directories prepended to the search path; the SetDllDirectory directory is
+  composed in as XP SP1 does). Started in every process by ExCompat
+  (`ExKernelSxsInitializeProcess`), the session-critical processes excepted.
+- **Windows 2000 adaptations, stated plainly**: a context's redirections become search
+  directories (an assembly directory holds only that assembly's files, so nothing
+  else is shadowed); one module per base name per process (two versions of one
+  assembly cannot both load -- publisher policy normally binds one); an assembly that
+  is not installed never fails a load (XP refuses the process with "the application
+  configuration is incorrect"; here the search proceeds and a genuinely missing DLL
+  is reported by the loader as usual).
+- **The Visual C++ 2005/2008 runtime check.** msvcr80/msvcr90's DllMain
+  (`_check_manifest`, R6034 "an application has made an attempt to load the C runtime
+  library incorrectly") looks up `FindActCtxSectionStringW` in **kernel32**: when the
+  name resolves, a runtime loaded from outside WinSxS -- system32, where the Visual C++
+  redistributables install the runtimes on Windows 2000 -- refuses to start. kernel32
+  therefore deliberately does **not** export `FindActCtxSectionStringW/A`
+  (`tools/augment_sysrepl_office.py` enforces it); ExKernel implements and exports
+  both, and the loader integration does not depend on them.
+
+Host suite: `test/host/exsxs_hosttest.py` (parser, resolver, policy, closure,
+application context, image reader fuzz, planner, process default, CreateActCtx,
+LoadLibrary and child-process composition, a Windows directory elsewhere than C:\WINNT;
+154 checks, 160 with the real Office binaries via `OFFICE_PE_DIR`), driving the real
+`exsxs*.c` sources under ASan/UBSan.
 
 ### XP service accounts: LocalService / NetworkService (session: service accounts)
 
@@ -2347,7 +2421,7 @@ augments. If the augmented set were based on bare SP4, installing it onto a Roll
 **overwrite and regress** exactly those DLLs (losing Rollup 1's fixes) and leave the system in a
 half-Rollup-1 state. Building the augmented set on Rollup 1 makes the install **preserve** Rollup 1.
 
-**Which DLLs are rebased, and to what.** Of the 15 augmented system DLLs, the 8 that Rollup 1
+**Which DLLs are rebased, and to what.** Of the 17 augmented system DLLs, the 10 that Rollup 1
 updates are rebased onto the Rollup 1 binary; the 7 Rollup 1 does not ship stay at their SP4 base.
 
 | sysrepl DLL | base | with Rollup 1 | note |
@@ -2360,12 +2434,14 @@ updates are rebased onto the Rollup 1 binary; the 7 Rollup 1 does not ship stay 
 | `dnsapi.dll` | 5.0.2195.6680 | **5.0.2195.7003** | `DnsFree` forwarder |
 | `msv1_0.dll` | 5.0.2195.6680 | **5.0.2195.6926** | passwordless LocalService/NetworkService logon redirect |
 | `user32.dll` | (SP4) | **Rollup 1** | `IsWinEventHookInstalled` forwarder |
+| `ole32.dll` | (SP4) | **5.0.2195.7034** | `CoRegisterInitializeSpy`/`CoRevokeInitializeSpy`/`CoGetProcessIdentifier` → ExOle (Office 2010 applications) |
+| `shlwapi.dll` | (SP4) | **5.0.3900.7032** | 27 XP shlwapi forwarders → ExShlwap (`SHCreateStreamOnFileEx`, `StrCmpLogicalW`, …) |
 | `ws2_32` `psapi` `iphlpapi` `dbghelp` `wtsapi32` `oleaut32` `msvcrt` | — | *not in Rollup 1* | SP4 base kept, augmented as before |
 
 The Rollup 1-augmented set is kept in-tree at **`build/sysrepl_rollup1/`** (so it survives a `/tmp`
 wipe), and `build/assemble_package.sh` lays it into `dist/.../sysrepl/`. The embedded WFP-trust
 catalog (`build/catsign/exwrap.cat`, compiled into the installer by `gen_trust_header.py`) carries
-the **Authenticode hashes of these Rollup 1 DLLs** — verified: all 15 members present — so WFP
+the **Authenticode hashes of these Rollup 1 DLLs** — verified: all 17 members present — so WFP
 accepts the swap by catalog, not merely by the belt-and-suspenders watcher stop.
 
 **Regenerating from newer Rollup 1 DLLs.** Re-run `build/augment_system_dlls.sh` with the Rollup 1
@@ -2373,7 +2449,16 @@ binaries as `IN_*` (the Office/service campaign: `rpcrt4`, `dnsapi`, `msv1_0`, `
 `advapi32` union via `tools/augment_advapi32_union.py`); the Mypal superset campaign supplies
 `kernel32`/`user32`/`ntdll`/`shell32`. Each forwarder is emitted **only for an API the Rollup 1
 binary still lacks** — e.g. a Rollup-1-native `kernel32!HeapSetInformation` is left as the native
-export, not forwarded. Refresh `build/sysrepl_rollup1/`, rebuild the catalog with
+export, not forwarded. Then run `tools/augment_sysrepl_office.py build/sysrepl_rollup1
+<ole32.dll> <shlwapi.dll>` (the Rollup 1 system's own two files): it adds the forwarders
+Office 2010's *applications* import by name — kernel32 (`IsProcessInJob`,
+`GetThreadIOPendingFlag`, `GetVolumePathNamesForVolumeNameW`, `GetDllDirectoryW`, the
+activation-context family …), advapi32 (the Credential Manager cluster), ole32, shlwapi,
+ws2_32 (`WSANSPIoctl`, `GetAddrInfoW` …), rpcrt4 (`RpcError*`), shell32
+(`SHGetFolderPathAndSubDirW`) — brings `ole32.dll` and `shlwapi.dll` into the set, and
+refuses a kernel32 that exports `FindActCtxSectionStringW/A` (see "Side-by-Side in the
+Windows 2000 image loader": it would break every Visual C++ 2005/2008 runtime installed in
+system32). It is idempotent. Refresh `build/sysrepl_rollup1/`, rebuild the catalog with
 `make_catalog.py`, then `build-setup.sh` + `assemble_package.sh`.
 
 **Installer enforcement.** `ExWrapperSetup.exe` refuses to install without Rollup 1

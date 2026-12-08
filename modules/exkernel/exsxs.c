@@ -1,60 +1,55 @@
 /*===========================================================================
-  exsxs.c -- kernel32 Side-by-Side (SxS) activation-context entry points for
-             ExWrapper (the Act* family).
+  exsxs.c -- kernel32 Side-by-Side (SxS) for ExWrapper: the Act* API, the
+             manifest parser and activation-context generation.
 
-  Windows XP introduced "activation contexts": an application supplies a
-  manifest (an XML document) describing the assemblies, redirected DLLs, COM
-  classes and window classes it depends on, creates an activation context from
-  it with CreateActCtx, pushes it onto a per-thread stack with ActivateActCtx,
-  and the system then resolves those names against the active context. Windows
-  2000 has none of this.
+  Windows XP introduced "activation contexts": an application or DLL carries a
+  manifest (an XML document) naming the assemblies it depends on -- the Visual
+  C++ runtimes, Common Controls 6, GDI+ ... -- and the files, window classes and
+  COM classes it provides. An activation context is a manifest compiled together
+  with its whole dependency closure: each dependency is located through
+  publisher policy and the WinSxS assembly store, and every file of every
+  assembly in the closure becomes a DLL-redirection entry mapping the file name
+  to its full path. Windows 2000 has none of this.
 
-  As on Windows XP, the engine lives one layer down, in ntdll: the
-  Rtl*ActivationContext family (ExWrapper: exntdll_sxs.c) owns the context
-  object, the per-thread activation stack and the section lookups. This file is
-  the kernel32 layer: it compiles a manifest into activation-context data and
-  then delegates every lifetime, activation, query and find operation to that
-  single ntdll engine -- so the kernel32 Act* API and the ntdll Rtl* API share
-  one object model and one activation stack, exactly as they do on XP.
+  As on Windows XP, the work is split in layers:
+    * ntdll owns the activation-context engine (the object, the per-thread
+      activation stack, the process default, section lookups): ExNtdll,
+      exntdll_sxs.c, published as the Rtl*ActivationContext family;
+    * kernel32 parses manifests, resolves assemblies (XP: sxs.dll) and exposes
+      the Act* API as thin wrappers over the engine: this file, exsxs_store.c
+      (assembly resolution) and exsxs_image.c (manifest resources in PE files);
+    * the image loader and CreateProcess consult the contexts when they resolve
+      DLL names: exsxs_loader.c.
 
-  Scope note for future developers: this implements the activation-context API
-  surface and its data model faithfully (create / activate / deactivate / query
-  / find-section). What it deliberately does NOT do is reach into the Windows
-  2000 image loader and COM runtime so that LoadLibrary and CoCreateInstance
-  transparently honour the active context -- that loader/COM integration is a
-  separate, deeper layer. Everything here is a real implementation of its own
-  layer; there are no stubs.
+  This file:
+    * the shared helpers of the four ExKernel SxS files (exsxs_private.h);
+    * the manifest parser: XML -> EXSXS_MANIFEST (identity, dependencies, files,
+      window classes, COM classes, publisher-policy binding redirects);
+    * activation-context generation: a manifest plus its resolved dependency
+      closure -> EXSXS_ACTCTX_DATA, wrapped by the ExNtdll engine;
+    * CreateActCtxW/A with XP's full source rules (manifest file, PE file and
+      resource id, module resource, assembly directory, process default) and the
+      remaining kernel32 Act* entry points, delegated to the engine.
 
-  This file is compiled into ExKernel.dll alongside exkernel.c. The kernel32
-  activation-context entry points are published from exkernel.def.
+  It is compiled into ExKernel.dll; the kernel32 activation-context entry points
+  are published from exkernel.def.
 ===========================================================================*/
-#include "excore.h"
-#include "exsxs.h"
+#include "exsxs_private.h"
 
-/*---------------------------------------------------------------------------
-  Windows 2000 primitives this layer builds on (all present on original W2K).
----------------------------------------------------------------------------*/
-__declspec(dllimport) PVOID   WINAPI GetProcessHeap(void);
-__declspec(dllimport) PVOID   WINAPI HeapAlloc(PVOID heap, DWORD flags, SIZE_T bytes);
-__declspec(dllimport) BOOL    WINAPI HeapFree(PVOID heap, DWORD flags, PVOID mem);
-__declspec(dllimport) VOID    WINAPI SetLastError(DWORD err);
-__declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR name, DWORD access, DWORD share,
-                                                 PVOID sa, DWORD disp, DWORD flags, HANDLE tmpl);
-__declspec(dllimport) BOOL    WINAPI ReadFile(HANDLE h, PVOID buf, DWORD n, PDWORD read, PVOID ov);
-__declspec(dllimport) DWORD   WINAPI GetFileSize(HANDLE h, PDWORD hi);
-__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE h);
-__declspec(dllimport) HANDLE  WINAPI FindResourceW(HMODULE mod, LPCWSTR name, LPCWSTR type);
-__declspec(dllimport) HANDLE  WINAPI LoadResource(HMODULE mod, HANDLE res);
-__declspec(dllimport) PVOID   WINAPI LockResource(HANDLE resData);
-__declspec(dllimport) DWORD   WINAPI SizeofResource(HMODULE mod, HANDLE res);
-__declspec(dllimport) INT     WINAPI MultiByteToWideChar(UINT cp, DWORD flags, LPCSTR mb,
-                                                          INT mbc, LPWSTR wc, INT wcc);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
+__declspec(dllimport) HANDLE  WINAPI FindResourceW(HMODULE module, LPCWSTR name, LPCWSTR type);
+__declspec(dllimport) HANDLE  WINAPI LoadResource(HMODULE module, HANDLE resource);
+__declspec(dllimport) PVOID   WINAPI LockResource(HANDLE resourceData);
+__declspec(dllimport) DWORD   WINAPI SizeofResource(HMODULE module, HANDLE resource);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR name);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE mod, LPCSTR name);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
+__declspec(dllimport) LONG    WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange,
+                                                                LONG comparand);
+__declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *target, LONG value);
+__declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
+__declspec(dllimport) VOID    WINAPI Sleep(DWORD milliseconds);
 
 /*---------------------------------------------------------------------------
-  Constants: ACTCTX flags, resource type and error codes (SDK values).
+  ACTCTX flags and resource identifiers (SDK values).
 ---------------------------------------------------------------------------*/
 #define EXSXS_ACTCTX_FLAG_PROCESSOR_ARCHITECTURE_VALID  0x001
 #define EXSXS_ACTCTX_FLAG_LANGID_VALID                  0x002
@@ -65,96 +60,185 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE mod, LPCSTR name);
 #define EXSXS_ACTCTX_FLAG_HMODULE_VALID                 0x080
 #define EXSXS_ACTCTX_FLAG_ALL                           0x0BF
 
-#define EXSXS_RT_MANIFEST                24     /* MAKEINTRESOURCE(24) */
+#define EXSXS_RT_MANIFEST                    24     /* MAKEINTRESOURCE(24)            */
+#define EXSXS_CREATEPROCESS_MANIFEST_ID      1      /* an executable's own manifest   */
 
-#define EXSXS_ERROR_INVALID_PARAMETER    87
-#define EXSXS_ERROR_NOT_ENOUGH_MEMORY    8
-#define EXSXS_ERROR_RESOURCE_DATA_NOT_FOUND 1812
-#define EXSXS_ERROR_SXS_CANT_GEN_ACTCTX  14001  /* malformed manifest */
-#define EXSXS_ERROR_INSUFFICIENT_BUFFER  122
-
-#define EXSXS_INVALID_HANDLE_VALUE       ((HANDLE)(LONG_PTR)-1)
-#define EXSXS_CP_UTF8                    65001
+/* IS_INTRESOURCE: a resource "name" below 0x10000 is an integer id. */
+#define EXSXS_IS_INT_RESOURCE(name)          (((ULONG_PTR)(name) >> 16) == 0)
 
 /*===========================================================================
-  Small freestanding string helpers (no CRT).
+  Shared helpers (declared in exsxs_private.h). Freestanding: no C runtime.
 ===========================================================================*/
-static SIZE_T ExSxsWcsLen(const WCHAR *s)
+#define EXSXS_HEAP_ZERO_MEMORY 0x00000008u
+
+void *ExSxsAlloc(SIZE_T bytes)
 {
-    SIZE_T n = 0;
-    if (s) while (s[n]) n++;
-    return n;
+    return HeapAlloc(GetProcessHeap(), EXSXS_HEAP_ZERO_MEMORY, bytes ? bytes : 1);
 }
-static void *ExSxsAlloc(SIZE_T bytes)
+
+void ExSxsFree(void *memory)
 {
-    return HeapAlloc(GetProcessHeap(), 0, bytes ? bytes : 1);
+    if (memory != NULL) HeapFree(GetProcessHeap(), 0, memory);
 }
-static void ExSxsFree(void *p)
+
+SIZE_T ExSxsWcsLen(const WCHAR *text)
 {
-    if (p) HeapFree(GetProcessHeap(), 0, p);
+    SIZE_T length = 0;
+    if (text != NULL) while (text[length] != 0) length++;
+    return length;
 }
-/* Duplicate 'count' wide chars into a fresh NUL-terminated buffer. */
-static WCHAR *ExSxsWcsDupN(const WCHAR *s, SIZE_T count)
+
+WCHAR *ExSxsWcsDupN(const WCHAR *text, SIZE_T count)
 {
-    WCHAR *out = (WCHAR *)ExSxsAlloc((count + 1) * sizeof(WCHAR));
+    WCHAR *copy = (WCHAR *)ExSxsAlloc((count + 1) * sizeof(WCHAR));
     SIZE_T i;
-    if (out == NULL) return NULL;
-    for (i = 0; i < count; i++) out[i] = s[i];
-    out[count] = 0;
-    return out;
+    if (copy == NULL) return NULL;
+    for (i = 0; i < count; i++) copy[i] = text[i];
+    copy[count] = 0;
+    return copy;
 }
+
+WCHAR *ExSxsWcsDup(const WCHAR *text)
+{
+    return text != NULL ? ExSxsWcsDupN(text, ExSxsWcsLen(text)) : NULL;
+}
+
+/* SxS names compare ordinal case-insensitively over ASCII (XP folds with the
+   invariant upcase table; assembly names, versions and file names are ASCII). */
+static WCHAR ExSxsLowerAscii(WCHAR c)
+{
+    return (c >= 'A' && c <= 'Z') ? (WCHAR)(c + ('a' - 'A')) : c;
+}
+
+int ExSxsWcsICmp(const WCHAR *first, const WCHAR *second)
+{
+    for (;;) {
+        WCHAR a = ExSxsLowerAscii(*first++), b = ExSxsLowerAscii(*second++);
+        if (a != b) return (a < b) ? -1 : 1;
+        if (a == 0) return 0;
+    }
+}
+
+int ExSxsWcsNICmp(const WCHAR *first, const WCHAR *second, SIZE_T count)
+{
+    SIZE_T i;
+    for (i = 0; i < count; i++) {
+        WCHAR a = ExSxsLowerAscii(first[i]), b = ExSxsLowerAscii(second[i]);
+        if (a != b) return (a < b) ? -1 : 1;
+        if (a == 0) return 0;
+    }
+    return 0;
+}
+
+BOOL ExSxsWcsCopy(WCHAR *buffer, SIZE_T capacity, const WCHAR *text)
+{
+    SIZE_T length = ExSxsWcsLen(text), i;
+    if (capacity == 0) return FALSE;
+    if (length >= capacity) { buffer[0] = 0; return FALSE; }
+    for (i = 0; i < length; i++) buffer[i] = text[i];
+    buffer[length] = 0;
+    return TRUE;
+}
+
+BOOL ExSxsWcsAppend(WCHAR *buffer, SIZE_T capacity, const WCHAR *text)
+{
+    SIZE_T used = ExSxsWcsLen(buffer), length = ExSxsWcsLen(text), i;
+    if (used + length >= capacity) return FALSE;
+    for (i = 0; i < length; i++) buffer[used + i] = text[i];
+    buffer[used + length] = 0;
+    return TRUE;
+}
+
+BOOL ExSxsWcsAppendAscii(WCHAR *buffer, SIZE_T capacity, const char *text)
+{
+    SIZE_T used = ExSxsWcsLen(buffer), i;
+    for (i = 0; text[i] != 0; i++) {
+        if (used + i + 1 >= capacity) { buffer[used] = 0; return FALSE; }
+        buffer[used + i] = (WCHAR)(unsigned char)text[i];
+    }
+    buffer[used + i] = 0;
+    return TRUE;
+}
+
+const WCHAR *ExSxsFileNamePart(const WCHAR *path)
+{
+    const WCHAR *name = path;
+    if (path == NULL) return NULL;
+    for (; *path != 0; path++)
+        if (*path == '\\' || *path == '/') name = path + 1;
+    return name;
+}
+
+BOOL ExSxsDirectoryOf(const WCHAR *path, WCHAR *directory, SIZE_T capacity)
+{
+    const WCHAR *name = ExSxsFileNamePart(path);
+    SIZE_T length, i;
+    if (path == NULL || name == path) return FALSE;     /* no directory part */
+    length = (SIZE_T)(name - path) - 1;                 /* drop the separator */
+    if (length == 0 || length >= capacity) return FALSE;
+    for (i = 0; i < length; i++) directory[i] = path[i];
+    directory[length] = 0;
+    return TRUE;
+}
+
 static int ExSxsIsSpace(WCHAR c)
 {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
 /*===========================================================================
-  Delegation to the ntdll activation-context engine (ExNtdll, exntdll_sxs.c).
-
-  The Rtl*ActivationContext routines are resolved once from ExNtdll.dll. The
-  kernel32 Act* entry points below are thin wrappers over them, so kernel32 and
+  The ntdll activation-context engine (ExNtdll, exntdll_sxs.c), resolved once.
+  The kernel32 Act* entry points are thin wrappers over it, so kernel32 and
   ntdll share one engine -- the XP architecture.
+
+  Threads may race the first resolution; each resolves into its own copy and
+  the table is published by the final interlocked store of `state`, so a reader
+  that sees state 1 always sees every pointer. (Two racing resolutions write
+  identical values, so neither can corrupt the other.)
 ===========================================================================*/
-typedef struct {
-    EXSXS_PFN_RtlCreateActivationContext            create;
-    EXSXS_PFN_RtlAddRefActivationContext            addRef;
-    EXSXS_PFN_RtlReleaseActivationContext           release;
-    EXSXS_PFN_RtlZombifyActivationContext           zombify;
-    EXSXS_PFN_RtlActivateActivationContext          activate;
-    EXSXS_PFN_RtlDeactivateActivationContext        deactivate;
-    EXSXS_PFN_RtlGetActiveActivationContext         getActive;
-    EXSXS_PFN_RtlQueryInformationActivationContext  query;
-    EXSXS_PFN_RtlFindActivationContextSectionString findString;
-    EXSXS_PFN_RtlFindActivationContextSectionGuid   findGuid;
-    int                                             state;   /* 0 unknown, 1 ok, -1 failed */
-} EXSXS_ENGINE;
-
 static EXSXS_ENGINE g_engine;
+static LONG volatile g_engineState;                 /* 0 unresolved, 1 ready, -1 unavailable */
 
-static const EXSXS_ENGINE *ExSxsEngine(void)
+const EXSXS_ENGINE *ExSxsEngine(void)
 {
-    if (g_engine.state == 0) {
-        static const WCHAR exNtdll[] =
-            { 'E','x','N','t','d','l','l','.','d','l','l', 0 };
-        HMODULE m = GetModuleHandleW(exNtdll);
-        if (m == NULL) m = LoadLibraryW(exNtdll);
-        if (m != NULL) {
-            g_engine.create     = (EXSXS_PFN_RtlCreateActivationContext)           GetProcAddress(m, "RtlCreateActivationContext");
-            g_engine.addRef     = (EXSXS_PFN_RtlAddRefActivationContext)           GetProcAddress(m, "RtlAddRefActivationContext");
-            g_engine.release    = (EXSXS_PFN_RtlReleaseActivationContext)          GetProcAddress(m, "RtlReleaseActivationContext");
-            g_engine.zombify    = (EXSXS_PFN_RtlZombifyActivationContext)          GetProcAddress(m, "RtlZombifyActivationContext");
-            g_engine.activate   = (EXSXS_PFN_RtlActivateActivationContext)         GetProcAddress(m, "RtlActivateActivationContext");
-            g_engine.deactivate = (EXSXS_PFN_RtlDeactivateActivationContext)       GetProcAddress(m, "RtlDeactivateActivationContext");
-            g_engine.getActive  = (EXSXS_PFN_RtlGetActiveActivationContext)        GetProcAddress(m, "RtlGetActiveActivationContext");
-            g_engine.query      = (EXSXS_PFN_RtlQueryInformationActivationContext) GetProcAddress(m, "RtlQueryInformationActivationContext");
-            g_engine.findString = (EXSXS_PFN_RtlFindActivationContextSectionString)GetProcAddress(m, "RtlFindActivationContextSectionString");
-            g_engine.findGuid   = (EXSXS_PFN_RtlFindActivationContextSectionGuid)  GetProcAddress(m, "RtlFindActivationContextSectionGuid");
-            g_engine.state = (g_engine.create && g_engine.activate) ? 1 : -1;
-        } else {
-            g_engine.state = -1;
+    if (g_engineState == 0) {
+        static const WCHAR kExNtdll[] = { 'E','x','N','t','d','l','l','.','d','l','l', 0 };
+        EXSXS_ENGINE resolved;
+        HMODULE engineModule = GetModuleHandleW(kExNtdll);
+        if (engineModule == NULL) engineModule = LoadLibraryW(kExNtdll);
+        if (engineModule == NULL) {
+            InterlockedExchange(&g_engineState, -1);
+            return NULL;
         }
+        resolved.create     = (EXSXS_PFN_RtlCreateActivationContext)           GetProcAddress(engineModule, "RtlCreateActivationContext");
+        resolved.addRef     = (EXSXS_PFN_RtlAddRefActivationContext)           GetProcAddress(engineModule, "RtlAddRefActivationContext");
+        resolved.release    = (EXSXS_PFN_RtlReleaseActivationContext)          GetProcAddress(engineModule, "RtlReleaseActivationContext");
+        resolved.zombify    = (EXSXS_PFN_RtlZombifyActivationContext)          GetProcAddress(engineModule, "RtlZombifyActivationContext");
+        resolved.activate   = (EXSXS_PFN_RtlActivateActivationContext)         GetProcAddress(engineModule, "RtlActivateActivationContext");
+        resolved.deactivate = (EXSXS_PFN_RtlDeactivateActivationContext)       GetProcAddress(engineModule, "RtlDeactivateActivationContext");
+        resolved.getActive  = (EXSXS_PFN_RtlGetActiveActivationContext)        GetProcAddress(engineModule, "RtlGetActiveActivationContext");
+        resolved.query      = (EXSXS_PFN_RtlQueryInformationActivationContext) GetProcAddress(engineModule, "RtlQueryInformationActivationContext");
+        resolved.findString = (EXSXS_PFN_RtlFindActivationContextSectionString)GetProcAddress(engineModule, "RtlFindActivationContextSectionString");
+        resolved.findGuid   = (EXSXS_PFN_RtlFindActivationContextSectionGuid)  GetProcAddress(engineModule, "RtlFindActivationContextSectionGuid");
+        resolved.setProcessDefault = (EXSXS_PFN_SetProcessDefaultActivationContext)
+            GetProcAddress(engineModule, "ExNtdllSetProcessDefaultActivationContext");
+        resolved.getProcessDefault = (EXSXS_PFN_GetProcessDefaultActivationContext)
+            GetProcAddress(engineModule, "ExNtdllGetProcessDefaultActivationContext");
+        resolved.setSystemDefault = (EXSXS_PFN_SetSystemDefaultActivationContext)
+            GetProcAddress(engineModule, "ExNtdllSetSystemDefaultActivationContext");
+        resolved.getSystemDefault = (EXSXS_PFN_GetSystemDefaultActivationContext)
+            GetProcAddress(engineModule, "ExNtdllGetSystemDefaultActivationContext");
+        if (resolved.create == NULL || resolved.addRef == NULL || resolved.release == NULL ||
+            resolved.zombify == NULL || resolved.activate == NULL || resolved.deactivate == NULL ||
+            resolved.getActive == NULL || resolved.query == NULL || resolved.findString == NULL ||
+            resolved.findGuid == NULL) {
+            InterlockedExchange(&g_engineState, -1);
+            return NULL;
+        }
+        g_engine = resolved;
+        InterlockedExchange(&g_engineState, 1);
     }
-    return (g_engine.state == 1) ? &g_engine : NULL;
+    return (g_engineState == 1) ? &g_engine : NULL;
 }
 
 /* Map an NTSTATUS from the engine to a Win32 BOOL + last-error, as the kernel32
@@ -167,336 +251,866 @@ static BOOL ExSxsStatusToBool(NTSTATUS status)
 }
 
 /*===========================================================================
+  Assembly versions: "major.minor.build.revision", each part 0..65535.
+===========================================================================*/
+BOOL ExSxsParseVersion(const WCHAR *text, EXSXS_VERSION *version)
+{
+    USHORT parts[4] = { 0, 0, 0, 0 };
+    ULONG  partIndex = 0, value = 0;
+    BOOL   sawDigit = FALSE;
+    if (text == NULL || version == NULL) return FALSE;
+    for (;; text++) {
+        if (*text >= '0' && *text <= '9') {
+            value = value * 10 + (ULONG)(*text - '0');
+            if (value > 0xFFFF) return FALSE;
+            sawDigit = TRUE;
+        } else if (*text == '.' || *text == 0 || ExSxsIsSpace(*text)) {
+            if (!sawDigit || partIndex >= 4) return FALSE;
+            parts[partIndex++] = (USHORT)value;
+            value = 0; sawDigit = FALSE;
+            if (*text != '.') break;
+        } else {
+            return FALSE;
+        }
+    }
+    if (partIndex != 4) return FALSE;      /* XP requires all four parts */
+    version->major = parts[0]; version->minor = parts[1];
+    version->build = parts[2]; version->revision = parts[3];
+    return TRUE;
+}
+
+int ExSxsCompareVersions(const EXSXS_VERSION *first, const EXSXS_VERSION *second)
+{
+    if (first->major    != second->major)    return first->major    < second->major    ? -1 : 1;
+    if (first->minor    != second->minor)    return first->minor    < second->minor    ? -1 : 1;
+    if (first->build    != second->build)    return first->build    < second->build    ? -1 : 1;
+    if (first->revision != second->revision) return first->revision < second->revision ? -1 : 1;
+    return 0;
+}
+
+static void ExSxsAppendDecimal(WCHAR *buffer, SIZE_T capacity, ULONG value)
+{
+    WCHAR digits[8];
+    int   count = 0;
+    do { digits[count++] = (WCHAR)('0' + value % 10); value /= 10; } while (value != 0 && count < 7);
+    while (count > 0) {
+        WCHAR one[2];
+        one[0] = digits[--count]; one[1] = 0;
+        ExSxsWcsAppend(buffer, capacity, one);
+    }
+}
+
+void ExSxsFormatVersion(const EXSXS_VERSION *version, WCHAR *buffer, SIZE_T capacity)
+{
+    static const WCHAR kDot[] = { '.', 0 };
+    if (capacity == 0) return;
+    buffer[0] = 0;
+    ExSxsAppendDecimal(buffer, capacity, version->major);    ExSxsWcsAppend(buffer, capacity, kDot);
+    ExSxsAppendDecimal(buffer, capacity, version->minor);    ExSxsWcsAppend(buffer, capacity, kDot);
+    ExSxsAppendDecimal(buffer, capacity, version->build);    ExSxsWcsAppend(buffer, capacity, kDot);
+    ExSxsAppendDecimal(buffer, capacity, version->revision);
+}
+
+/*===========================================================================
   Manifest XML parsing.
 
   SxS manifests are small, well-formed XML documents. This is a focused,
-  forward-only parser -- not a general XML engine -- that recognises exactly the
-  constructs an activation context is built from:
+  forward-only parser -- not a general XML engine -- for exactly the constructs
+  XP's manifest compiler acts on:
 
-      <assemblyIdentity name="..." .../>   -> the context's assembly name
-      <file name="..." ...>...</file>      -> a DLL-redirection entry per file
-      <windowClass ...>name</windowClass>  -> a window-class entry
-      <comClass clsid="..." ...>           -> a COM-server (CLSID) entry
+      <assemblyIdentity .../>             the manifest's own identity (the first
+                                          one outside any dependentAssembly)
+      <dependency [optional="yes"]>
+        <dependentAssembly>
+          <assemblyIdentity .../>         a dependency
+          <bindingRedirect oldVersion="a-b" newVersion="c"/>   (policy manifests)
+        </dependentAssembly>
+      </dependency>
+      <file name="...">                   a DLL-redirection entry per file
+        <comClass clsid="..."/>           a COM-server (CLSID) entry served by
+                                          that file
+        <windowClass>name</windowClass>   a window-class entry registered by
+                                          that file
+      </file>
 
-  It tolerates the XML prolog (<?xml ...?>), comments (<!-- ... -->), arbitrary
-  whitespace, both ' and " attribute quoting, and self-closing or paired tags.
-  Anything it does not recognise is skipped, so richer manifests still parse for
-  the parts this runtime models. The parser fills an EXSXS_ACTCTX_DATA (the
-  compiled-manifest content); RtlCreateActivationContext then wraps it.
+  It tolerates the XML prolog, comments, arbitrary whitespace, ' and " quoting,
+  self-closing or paired tags, and namespace prefixes on element names
+  ("asmv1:assembly"); anything else is skipped, so richer manifests (trustInfo,
+  compatibility, windowsSettings ...) still parse.
 ===========================================================================*/
 
-/* Forward declaration: name comparison helper, defined after the parser. */
-static int ExSxsNameEq(const WCHAR *name, const char *lit, SIZE_T nlen);
-
-/* Parser cursor over a NUL-terminated wide manifest. */
-typedef struct {
-    const WCHAR *p;        /* current position */
-    const WCHAR *end;      /* one past the last char */
+/* Parser cursor over the wide manifest text. */
+typedef struct EXSXS_XML {
+    const WCHAR *position;
+    const WCHAR *end;
 } EXSXS_XML;
 
-/* True if the text at the cursor begins with the given ASCII literal. */
-static int ExSxsStartsWith(EXSXS_XML *x, const char *lit)
+static int ExSxsStartsWith(const EXSXS_XML *xml, const char *literal)
 {
-    const WCHAR *q = x->p;
-    while (*lit) {
-        if (q >= x->end || *q != (WCHAR)(unsigned char)*lit) return 0;
-        q++; lit++;
+    const WCHAR *at = xml->position;
+    while (*literal) {
+        if (at >= xml->end || *at != (WCHAR)(unsigned char)*literal) return 0;
+        at++; literal++;
     }
     return 1;
 }
 
-/* Append a new entry to the content. Takes ownership of 'key'/'value' (which
-   are freed on failure). Returns FALSE only on allocation failure. */
-static BOOL ExSxsAddEntry(EXSXS_ACTCTX_DATA *data, ULONG sectionId, WCHAR *key, WCHAR *value)
+/* Does the element name [name, name+length) -- with any "prefix:" removed --
+   equal the ASCII literal? Element names are case-sensitive in XML. */
+static int ExSxsElementIs(const WCHAR *name, SIZE_T length, const char *literal)
 {
-    EXSXS_ENTRY *e = (EXSXS_ENTRY *)ExSxsAlloc(sizeof(EXSXS_ENTRY));
-    if (e == NULL) { ExSxsFree(key); ExSxsFree(value); return FALSE; }
-    e->next      = data->entries;
-    e->sectionId = sectionId;
-    e->key       = key;
-    e->value     = value;
-    data->entries = e;
-    return TRUE;
+    SIZE_T i, colon;
+    for (colon = 0; colon < length; colon++)
+        if (name[colon] == ':') { name += colon + 1; length -= colon + 1; break; }
+    for (i = 0; i < length; i++)
+        if (literal[i] == 0 || name[i] != (WCHAR)(unsigned char)literal[i]) return 0;
+    return literal[length] == 0;
 }
 
-/* Read the value of attribute 'attrName' from within the current start-tag that
-   begins at 'tagStart' (just past the element name) and ends at 'tagEnd'. Does
-   not advance the main cursor. Returns a freshly allocated copy, or NULL. */
-static WCHAR *ExSxsReadAttr(const WCHAR *tagStart, const WCHAR *tagEnd, const char *attrName)
+/* Is the attribute name [name, name+length) a namespace declaration
+   ("xmlns" or "xmlns:prefix")? Those are never manifest data. */
+static int ExSxsIsNamespaceDeclaration(const WCHAR *name, SIZE_T length)
 {
-    const WCHAR *p = tagStart;
-    SIZE_T nameLen = 0;
-    while (attrName[nameLen]) nameLen++;
+    static const char kXmlns[] = "xmlns";
+    SIZE_T i;
+    if (length < 5) return 0;
+    for (i = 0; i < 5; i++)
+        if (name[i] != (WCHAR)(unsigned char)kXmlns[i]) return 0;
+    return length == 5 || name[5] == ':';
+}
 
-    while (p < tagEnd) {
-        /* find an identifier start */
-        if (!ExSxsIsSpace(*p)) { p++; continue; }
-        while (p < tagEnd && ExSxsIsSpace(*p)) p++;
-        /* compare attribute name */
-        {
-            SIZE_T i = 0;
-            const WCHAR *q = p;
-            while (i < nameLen && q < tagEnd &&
-                   *q == (WCHAR)(unsigned char)attrName[i]) { q++; i++; }
-            if (i == nameLen) {
-                /* must be followed by optional space then '=' */
-                const WCHAR *r = q;
-                while (r < tagEnd && ExSxsIsSpace(*r)) r++;
-                if (r < tagEnd && *r == '=') {
-                    WCHAR quote;
-                    const WCHAR *valStart;
-                    r++;
-                    while (r < tagEnd && ExSxsIsSpace(*r)) r++;
-                    if (r >= tagEnd || (*r != '"' && *r != '\'')) return NULL;
-                    quote = *r++;
-                    valStart = r;
-                    while (r < tagEnd && *r != quote) r++;
-                    return ExSxsWcsDupN(valStart, (SIZE_T)(r - valStart));
-                }
-            }
-            p = q;    /* advance past this identifier */
+/* Find attribute `attributeName` in the start-tag attribute region
+   [attributes, end) and return a fresh copy of its value, or NULL. Attributes
+   are walked one by one (name, '=', quoted value), so text inside another
+   attribute's value can never be mistaken for an attribute. A namespace prefix
+   on the attribute name ("asmv2:name") is ignored, like on element names. */
+static WCHAR *ExSxsReadAttribute(const WCHAR *attributes, const WCHAR *end, const char *attributeName)
+{
+    const WCHAR *at = attributes;
+    while (at < end) {
+        const WCHAR *nameStart, *nameEnd, *valueStart;
+        WCHAR quote;
+        while (at < end && (ExSxsIsSpace(*at) || *at == '/')) at++;
+        nameStart = at;
+        while (at < end && *at != '=' && !ExSxsIsSpace(*at) && *at != '/') at++;
+        nameEnd = at;
+        while (at < end && ExSxsIsSpace(*at)) at++;
+        if (at >= end || *at != '=') {
+            if (at == nameStart) at++;             /* stray character: make progress */
+            continue;
         }
+        at++;                                       /* past '=' */
+        while (at < end && ExSxsIsSpace(*at)) at++;
+        if (at >= end || (*at != '"' && *at != '\'')) return NULL;   /* malformed tag */
+        quote = *at++;
+        valueStart = at;
+        while (at < end && *at != quote) at++;
+        if (at >= end) return NULL;
+        if (!ExSxsIsNamespaceDeclaration(nameStart, (SIZE_T)(nameEnd - nameStart)) &&
+            ExSxsElementIs(nameStart, (SIZE_T)(nameEnd - nameStart), attributeName))
+            return ExSxsWcsDupN(valueStart, (SIZE_T)(at - valueStart));
+        at++;                                       /* past the closing quote */
     }
     return NULL;
 }
 
-/* Parse the whole manifest into 'data'. Returns TRUE on a usable parse (a valid
-   <assembly> root was seen); FALSE on a malformed document. */
-static BOOL ExSxsParseManifest(EXSXS_ACTCTX_DATA *data, const WCHAR *text, SIZE_T len)
+static BOOL ExSxsReadIdentity(EXSXS_IDENTITY *identity, const WCHAR *attributes, const WCHAR *end)
 {
-    EXSXS_XML x;
-    int sawAssembly = 0;
-    x.p = text;
-    x.end = text + len;
+    identity->name                  = ExSxsReadAttribute(attributes, end, "name");
+    identity->version               = ExSxsReadAttribute(attributes, end, "version");
+    identity->type                  = ExSxsReadAttribute(attributes, end, "type");
+    identity->processorArchitecture = ExSxsReadAttribute(attributes, end, "processorArchitecture");
+    identity->publicKeyToken        = ExSxsReadAttribute(attributes, end, "publicKeyToken");
+    identity->language              = ExSxsReadAttribute(attributes, end, "language");
+    return identity->name != NULL;
+}
 
-    while (x.p < x.end) {
-        if (*x.p != '<') { x.p++; continue; }
+static void ExSxsFreeIdentity(EXSXS_IDENTITY *identity)
+{
+    ExSxsFree(identity->name);
+    ExSxsFree(identity->version);
+    ExSxsFree(identity->type);
+    ExSxsFree(identity->processorArchitecture);
+    ExSxsFree(identity->publicKeyToken);
+    ExSxsFree(identity->language);
+}
 
-        /* Prolog <?xml ... ?> */
-        if (ExSxsStartsWith(&x, "<?")) {
-            while (x.p < x.end && *x.p != '>') x.p++;
-            if (x.p < x.end) x.p++;
+/* Append an entry to a list; takes ownership of key/value (freed on failure). */
+static BOOL ExSxsAppendEntry(EXSXS_ENTRY **list, ULONG sectionId, WCHAR *key, WCHAR *value)
+{
+    EXSXS_ENTRY *entry = (EXSXS_ENTRY *)ExSxsAlloc(sizeof(EXSXS_ENTRY));
+    if (entry == NULL) { ExSxsFree(key); ExSxsFree(value); return FALSE; }
+    entry->sectionId = sectionId;
+    entry->key       = key;
+    entry->value     = value;
+    while (*list != NULL) list = &(*list)->next;     /* keep document order */
+    *list = entry;
+    return TRUE;
+}
+
+static void ExSxsFreeEntries(EXSXS_ENTRY *entry)
+{
+    while (entry != NULL) {
+        EXSXS_ENTRY *next = entry->next;
+        ExSxsFree(entry->key);
+        ExSxsFree(entry->value);
+        ExSxsFree(entry);
+        entry = next;
+    }
+}
+
+/* oldVersion is "a.b.c.d-e.f.g.h" or a single "a.b.c.d". */
+static BOOL ExSxsParseVersionRange(const WCHAR *text, EXSXS_VERSION *lowest, EXSXS_VERSION *highest)
+{
+    WCHAR first[64];
+    SIZE_T i = 0;
+    while (text[i] != 0 && text[i] != '-' && i < 63) { first[i] = text[i]; i++; }
+    first[i] = 0;
+    if (!ExSxsParseVersion(first, lowest)) return FALSE;
+    if (text[i] == '-') return ExSxsParseVersion(text + i + 1, highest);
+    *highest = *lowest;
+    return TRUE;
+}
+
+void ExSxsFreeManifest(EXSXS_MANIFEST *manifest)
+{
+    EXSXS_DEPENDENCY *dependency;
+    EXSXS_BINDING_REDIRECT *redirect;
+    if (manifest == NULL) return;
+    ExSxsFreeIdentity(&manifest->identity);
+    dependency = manifest->dependencies;
+    while (dependency != NULL) {
+        EXSXS_DEPENDENCY *next = dependency->next;
+        ExSxsFreeIdentity(&dependency->identity);
+        ExSxsFree(dependency);
+        dependency = next;
+    }
+    redirect = manifest->redirects;
+    while (redirect != NULL) {
+        EXSXS_BINDING_REDIRECT *next = redirect->next;
+        ExSxsFree(redirect->assemblyName);
+        ExSxsFree(redirect);
+        redirect = next;
+    }
+    ExSxsFreeEntries(manifest->entries);
+    ExSxsFree(manifest);
+}
+
+/* Parse a whole wide manifest. Returns NULL on a malformed document (no
+   <assembly> root) or on allocation failure. */
+static EXSXS_MANIFEST *ExSxsParseManifestText(const WCHAR *text, SIZE_T length)
+{
+    EXSXS_MANIFEST *manifest = (EXSXS_MANIFEST *)ExSxsAlloc(sizeof(EXSXS_MANIFEST));
+    EXSXS_XML xml;
+    BOOL sawAssembly = FALSE, ok = TRUE;
+    BOOL inDependency = FALSE, dependencyOptional = FALSE;
+    BOOL inDependentAssembly = FALSE;
+    EXSXS_DEPENDENCY **dependencyTail;
+    EXSXS_BINDING_REDIRECT **redirectTail;
+    WCHAR *currentDependencyName = NULL;      /* borrowed from the dependency list */
+    WCHAR *currentFileName = NULL;            /* borrowed: the enclosing <file>'s name */
+
+    if (manifest == NULL) return NULL;
+    dependencyTail = &manifest->dependencies;
+    redirectTail   = &manifest->redirects;
+    xml.position = text;
+    xml.end      = text + length;
+
+    while (ok && xml.position < xml.end) {
+        if (*xml.position != '<') { xml.position++; continue; }
+
+        if (ExSxsStartsWith(&xml, "<!--")) {                    /* comment */
+            xml.position += 4;
+            while (xml.position + 2 < xml.end &&
+                   !(xml.position[0] == '-' && xml.position[1] == '-' && xml.position[2] == '>'))
+                xml.position++;
+            xml.position = (xml.position + 3 <= xml.end) ? xml.position + 3 : xml.end;
             continue;
         }
-        /* Comment <!-- ... --> (and other <! ... >) */
-        if (ExSxsStartsWith(&x, "<!--")) {
-            x.p += 4;
-            while (x.p + 2 < x.end &&
-                   !(x.p[0] == '-' && x.p[1] == '-' && x.p[2] == '>')) x.p++;
-            x.p = (x.p + 3 <= x.end) ? x.p + 3 : x.end;
+        if (ExSxsStartsWith(&xml, "<?") || ExSxsStartsWith(&xml, "<!")) {   /* prolog, DOCTYPE */
+            while (xml.position < xml.end && *xml.position != '>') xml.position++;
+            if (xml.position < xml.end) xml.position++;
             continue;
         }
-        if (ExSxsStartsWith(&x, "<!")) {
-            while (x.p < x.end && *x.p != '>') x.p++;
-            if (x.p < x.end) x.p++;
-            continue;
-        }
-        /* End tag </...> */
-        if (ExSxsStartsWith(&x, "</")) {
-            while (x.p < x.end && *x.p != '>') x.p++;
-            if (x.p < x.end) x.p++;
+        if (ExSxsStartsWith(&xml, "</")) {                      /* end tag */
+            const WCHAR *nameStart = xml.position + 2, *nameEnd;
+            while (xml.position < xml.end && *xml.position != '>') xml.position++;
+            nameEnd = xml.position;
+            while (nameEnd > nameStart && ExSxsIsSpace(nameEnd[-1])) nameEnd--;
+            if (ExSxsElementIs(nameStart, (SIZE_T)(nameEnd - nameStart), "dependentAssembly")) {
+                inDependentAssembly = FALSE;
+                currentDependencyName = NULL;
+            } else if (ExSxsElementIs(nameStart, (SIZE_T)(nameEnd - nameStart), "dependency")) {
+                inDependency = FALSE;
+                dependencyOptional = FALSE;
+            } else if (ExSxsElementIs(nameStart, (SIZE_T)(nameEnd - nameStart), "file")) {
+                currentFileName = NULL;
+            }
+            if (xml.position < xml.end) xml.position++;
             continue;
         }
 
-        /* A start tag. Capture the element name and the attribute region. */
-        {
-            const WCHAR *nameStart, *nameEnd, *tagEnd;
-            x.p++;                                  /* past '<' */
-            nameStart = x.p;
-            while (x.p < x.end && !ExSxsIsSpace(*x.p) &&
-                   *x.p != '>' && *x.p != '/') x.p++;
-            nameEnd = x.p;
-            /* attribute region runs to the closing '>' */
-            {
-                const WCHAR *attrStart = x.p;
-                while (x.p < x.end && *x.p != '>') x.p++;
-                tagEnd = x.p;                       /* at '>' or end */
-                if (x.p < x.end) x.p++;             /* step past '>' */
+        {   /* a start tag: <name attributes...> or <name attributes.../> */
+            const WCHAR *nameStart, *nameEnd, *attributes, *tagEnd;
+            BOOL selfClosing;
+            SIZE_T nameLength;
+            xml.position++;
+            nameStart = xml.position;
+            while (xml.position < xml.end && !ExSxsIsSpace(*xml.position) &&
+                   *xml.position != '>' && *xml.position != '/') xml.position++;
+            nameEnd = xml.position;
+            attributes = xml.position;
+            while (xml.position < xml.end && *xml.position != '>') {
+                if (*xml.position == '"' || *xml.position == '\'') {      /* skip quoted values */
+                    WCHAR quote = *xml.position++;
+                    while (xml.position < xml.end && *xml.position != quote) xml.position++;
+                }
+                if (xml.position < xml.end) xml.position++;
+            }
+            tagEnd = xml.position;
+            selfClosing = (tagEnd > attributes && tagEnd[-1] == '/');
+            if (xml.position < xml.end) xml.position++;          /* past '>' */
+            nameLength = (SIZE_T)(nameEnd - nameStart);
 
-                /* Dispatch on element name. */
-                {
-                    SIZE_T nlen = (SIZE_T)(nameEnd - nameStart);
-                    #define EXSXS_NAME_IS(lit) \
-                        (nlen == (sizeof(lit) - 1) && ExSxsNameEq(nameStart, lit, nlen))
-                    if (EXSXS_NAME_IS("assembly")) {
-                        sawAssembly = 1;
-                    } else if (EXSXS_NAME_IS("assemblyIdentity")) {
-                        if (data->assemblyName == NULL)
-                            data->assemblyName = ExSxsReadAttr(attrStart, tagEnd, "name");
-                    } else if (EXSXS_NAME_IS("file")) {
-                        WCHAR *fn = ExSxsReadAttr(attrStart, tagEnd, "name");
-                        if (fn) {
-                            if (!ExSxsAddEntry(data, EXSXS_SECTION_DLL_REDIRECTION, fn, NULL))
-                                return FALSE;
-                        }
-                    } else if (EXSXS_NAME_IS("windowClass")) {
-                        /* window class name is the element's text content */
-                        const WCHAR *cs = x.p, *ce;
-                        while (x.p < x.end && *x.p != '<') x.p++;
-                        ce = x.p;
-                        /* trim surrounding whitespace */
-                        while (cs < ce && ExSxsIsSpace(*cs)) cs++;
-                        while (ce > cs && ExSxsIsSpace(ce[-1])) ce--;
-                        if (ce > cs) {
-                            WCHAR *wc = ExSxsWcsDupN(cs, (SIZE_T)(ce - cs));
-                            if (wc && !ExSxsAddEntry(data,
-                                    EXSXS_SECTION_WINDOW_CLASS_REDIRECTION, wc, NULL))
-                                return FALSE;
-                        }
-                    } else if (EXSXS_NAME_IS("comClass")) {
-                        WCHAR *clsid = ExSxsReadAttr(attrStart, tagEnd, "clsid");
-                        if (clsid) {
-                            if (!ExSxsAddEntry(data, EXSXS_SECTION_COM_SERVER_REDIRECTION,
-                                               clsid, NULL))
-                                return FALSE;
+            if (ExSxsElementIs(nameStart, nameLength, "assembly")) {
+                sawAssembly = TRUE;
+            } else if (ExSxsElementIs(nameStart, nameLength, "dependency")) {
+                WCHAR *optional = ExSxsReadAttribute(attributes, tagEnd, "optional");
+                static const WCHAR kYes[] = { 'y','e','s', 0 };
+                inDependency = !selfClosing;
+                dependencyOptional = (optional != NULL && ExSxsWcsICmp(optional, kYes) == 0);
+                ExSxsFree(optional);
+            } else if (ExSxsElementIs(nameStart, nameLength, "dependentAssembly")) {
+                inDependentAssembly = !selfClosing;
+                currentDependencyName = NULL;
+            } else if (ExSxsElementIs(nameStart, nameLength, "assemblyIdentity")) {
+                if (inDependentAssembly) {
+                    if (currentDependencyName == NULL) {        /* first identity only */
+                        EXSXS_DEPENDENCY *dependency = (EXSXS_DEPENDENCY *)ExSxsAlloc(sizeof(EXSXS_DEPENDENCY));
+                        if (dependency == NULL) { ok = FALSE; break; }
+                        if (ExSxsReadIdentity(&dependency->identity, attributes, tagEnd)) {
+                            dependency->optional = inDependency && dependencyOptional;
+                            *dependencyTail = dependency;
+                            dependencyTail = &dependency->next;
+                            currentDependencyName = dependency->identity.name;
+                        } else {
+                            ExSxsFreeIdentity(&dependency->identity);
+                            ExSxsFree(dependency);
                         }
                     }
-                    #undef EXSXS_NAME_IS
+                } else if (manifest->identity.name == NULL) {
+                    ExSxsFreeIdentity(&manifest->identity);
+                    ExSxsReadIdentity(&manifest->identity, attributes, tagEnd);
+                }
+            } else if (ExSxsElementIs(nameStart, nameLength, "bindingRedirect")) {
+                WCHAR *oldVersion = ExSxsReadAttribute(attributes, tagEnd, "oldVersion");
+                WCHAR *newVersion = ExSxsReadAttribute(attributes, tagEnd, "newVersion");
+                if (inDependentAssembly && currentDependencyName != NULL &&
+                    oldVersion != NULL && newVersion != NULL) {
+                    EXSXS_BINDING_REDIRECT *redirect =
+                        (EXSXS_BINDING_REDIRECT *)ExSxsAlloc(sizeof(EXSXS_BINDING_REDIRECT));
+                    if (redirect == NULL) ok = FALSE;
+                    else if (ExSxsParseVersionRange(oldVersion, &redirect->oldLowest, &redirect->oldHighest) &&
+                             ExSxsParseVersion(newVersion, &redirect->newVersion) &&
+                             (redirect->assemblyName = ExSxsWcsDup(currentDependencyName)) != NULL) {
+                        *redirectTail = redirect;
+                        redirectTail = &redirect->next;
+                    } else {
+                        ExSxsFree(redirect);
+                    }
+                }
+                ExSxsFree(oldVersion);
+                ExSxsFree(newVersion);
+            } else if (ExSxsElementIs(nameStart, nameLength, "file")) {
+                WCHAR *fileName = ExSxsReadAttribute(attributes, tagEnd, "name");
+                currentFileName = NULL;
+                if (fileName != NULL) {
+                    if (!ExSxsAppendEntry(&manifest->entries, EXSXS_SECTION_DLL_REDIRECTION, fileName, NULL))
+                        ok = FALSE;
+                    else if (!selfClosing)
+                        currentFileName = fileName;               /* owned by the entry list now */
+                }
+            } else if (ExSxsElementIs(nameStart, nameLength, "comClass")) {
+                /* value: the file that serves the class (made a full path when the
+                   context is built), as XP's COM-server redirection records it */
+                WCHAR *clsid = ExSxsReadAttribute(attributes, tagEnd, "clsid");
+                if (clsid != NULL) {
+                    WCHAR *server = ExSxsWcsDup(currentFileName);
+                    if ((currentFileName != NULL && server == NULL) ||
+                        !ExSxsAppendEntry(&manifest->entries, EXSXS_SECTION_COM_SERVER_REDIRECTION, clsid, server))
+                        ok = FALSE;
+                }
+            } else if (ExSxsElementIs(nameStart, nameLength, "windowClass") && !selfClosing) {
+                /* the window class name is the element's text content; the value is
+                   the file that registers it */
+                const WCHAR *contentStart = xml.position, *contentEnd;
+                while (xml.position < xml.end && *xml.position != '<') xml.position++;
+                contentEnd = xml.position;
+                while (contentStart < contentEnd && ExSxsIsSpace(*contentStart)) contentStart++;
+                while (contentEnd > contentStart && ExSxsIsSpace(contentEnd[-1])) contentEnd--;
+                if (contentEnd > contentStart) {
+                    WCHAR *className = ExSxsWcsDupN(contentStart, (SIZE_T)(contentEnd - contentStart));
+                    WCHAR *module = ExSxsWcsDup(currentFileName);
+                    if (className == NULL || (currentFileName != NULL && module == NULL)) {
+                        ExSxsFree(className); ExSxsFree(module);
+                        ok = FALSE;
+                    } else if (!ExSxsAppendEntry(&manifest->entries, EXSXS_SECTION_WINDOW_CLASS_REDIRECTION,
+                                                 className, module)) {
+                        ok = FALSE;
+                    }
                 }
             }
         }
     }
-    return sawAssembly;
+
+    if (!ok || !sawAssembly) {
+        ExSxsFreeManifest(manifest);
+        return NULL;
+    }
+    return manifest;
 }
 
-/* Case-sensitive compare of an element name (not NUL-terminated) with an ASCII
-   literal of exactly 'nlen' chars. */
-static int ExSxsNameEq(const WCHAR *name, const char *lit, SIZE_T nlen)
+/* Manifest bytes in any encoding XP accepts: UTF-16LE with a byte-order mark,
+   or UTF-8 (with or without its BOM; plain ASCII is UTF-8). */
+EXSXS_MANIFEST *ExSxsParseManifestBytes(const BYTE *bytes, SIZE_T size)
 {
-    SIZE_T i;
-    for (i = 0; i < nlen; i++)
-        if (name[i] != (WCHAR)(unsigned char)lit[i]) return 0;
-    return 1;
+    EXSXS_MANIFEST *manifest;
+    WCHAR *wide;
+    INT    wideLength;
+
+    if (bytes == NULL || size == 0 || size > 0x00400000u) return NULL;   /* 4 MB sanity cap */
+    if (size >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {             /* UTF-16LE */
+        SIZE_T count = (size - 2) / sizeof(WCHAR), i;
+        wide = (WCHAR *)ExSxsAlloc((count + 1) * sizeof(WCHAR));
+        if (wide == NULL) return NULL;
+        for (i = 0; i < count; i++)
+            wide[i] = (WCHAR)(bytes[2 + 2 * i] | (bytes[3 + 2 * i] << 8));
+        manifest = ExSxsParseManifestText(wide, count);
+        ExSxsFree(wide);
+        return manifest;
+    }
+    if (size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+        bytes += 3; size -= 3;
+    }
+    if (size == 0) return NULL;
+    wideLength = MultiByteToWideChar(EXSXS_CP_UTF8, 0, (LPCSTR)bytes, (INT)size, NULL, 0);
+    if (wideLength <= 0) return NULL;
+    wide = (WCHAR *)ExSxsAlloc(((SIZE_T)wideLength + 1) * sizeof(WCHAR));
+    if (wide == NULL) return NULL;
+    MultiByteToWideChar(EXSXS_CP_UTF8, 0, (LPCSTR)bytes, (INT)size, wide, wideLength);
+    manifest = ExSxsParseManifestText(wide, (SIZE_T)wideLength);
+    ExSxsFree(wide);
+    return manifest;
+}
+
+EXSXS_MANIFEST *ExSxsParseManifestFile(const WCHAR *path)
+{
+    HANDLE file;
+    DWORD  size, bytesRead = 0;
+    BYTE  *buffer;
+    EXSXS_MANIFEST *manifest = NULL;
+
+    file = CreateFileW(path, EXSXS_GENERIC_READ, EXSXS_FILE_SHARE_READ_DELETE, NULL,
+                       EXSXS_OPEN_EXISTING, 0, NULL);
+    if (file == EXSXS_INVALID_HANDLE_VALUE) return NULL;
+    size = GetFileSize(file, NULL);
+    if (size != 0xFFFFFFFFu && size != 0 && size <= 0x00400000u) {
+        buffer = (BYTE *)ExSxsAlloc(size);
+        if (buffer != NULL) {
+            if (ReadFile(file, buffer, size, &bytesRead, NULL) && bytesRead == size)
+                manifest = ExSxsParseManifestBytes(buffer, size);
+            ExSxsFree(buffer);
+        }
+    }
+    CloseHandle(file);
+    return manifest;
 }
 
 /*===========================================================================
-  Context creation: manifest -> content -> object (via the ntdll engine).
-===========================================================================*/
+  Activation-context generation.
 
-/* Free a partially-built content block (used only on the parse-failure path,
-   before the object has adopted it). */
-static void ExSxsFreeData(EXSXS_ACTCTX_DATA *data)
+  XP compiles a manifest and the manifests of its whole dependency closure into
+  one ACTIVATION_CONTEXT_DATA. ExWrapper builds the equivalent entry list: the
+  manifest's own entries (its files resolved against the manifest's directory)
+  followed by the entries of every assembly the closure resolves to (their files
+  resolved against the assembly's directory). The first entry for a key wins, so
+  an application's own files take precedence over its dependencies', as on XP.
+===========================================================================*/
+#define EXSXS_MAX_CLOSURE  64        /* distinct assemblies in one context */
+#define EXSXS_MAX_DEPTH    8         /* dependency nesting                 */
+
+typedef struct EXSXS_BUILD_STATE {
+    EXSXS_ACTCTX_DATA             *data;
+    const WCHAR                   *applicationDirectory;  /* private-assembly probing */
+    BOOL                           failOnMissing;
+    BOOL                           failed;
+    const EXSXS_RESOLVED_ASSEMBLY *visited[EXSXS_MAX_CLOSURE];
+    ULONG                          visitedCount;
+} EXSXS_BUILD_STATE;
+
+static BOOL ExSxsDataHasKey(const EXSXS_ACTCTX_DATA *data, ULONG sectionId, const WCHAR *key)
 {
-    EXSXS_ENTRY *e;
-    if (data == NULL) return;
-    e = data->entries;
-    while (e) {
-        EXSXS_ENTRY *next = e->next;
-        ExSxsFree(e->key);
-        ExSxsFree(e->value);
-        ExSxsFree(e);
-        e = next;
+    const EXSXS_ENTRY *entry;
+    for (entry = data->entries; entry != NULL; entry = entry->next)
+        if (entry->sectionId == sectionId && ExSxsWcsICmp(entry->key, key) == 0) return TRUE;
+    return FALSE;
+}
+
+/* "<directory>\<fileName>" in a fresh allocation. */
+static WCHAR *ExSxsJoinPath(const WCHAR *directory, const WCHAR *fileName)
+{
+    static const WCHAR kSeparator[] = { '\\', 0 };
+    SIZE_T capacity = ExSxsWcsLen(directory) + ExSxsWcsLen(fileName) + 2;
+    WCHAR *path = (WCHAR *)ExSxsAlloc(capacity * sizeof(WCHAR));
+    if (path == NULL) return NULL;
+    ExSxsWcsCopy(path, capacity, directory);
+    ExSxsWcsAppend(path, capacity, kSeparator);
+    ExSxsWcsAppend(path, capacity, fileName);
+    return path;
+}
+
+/* Copy one manifest's entries into the context data, with every file made a
+   full path in `directory`: a DLL-redirection entry's own file, and the file
+   that serves a COM class or registers a window class. */
+static BOOL ExSxsAddManifestEntries(EXSXS_BUILD_STATE *state, const EXSXS_MANIFEST *manifest,
+                                    const WCHAR *directory)
+{
+    const EXSXS_ENTRY *entry;
+    for (entry = manifest->entries; entry != NULL; entry = entry->next) {
+        WCHAR *key, *value = NULL;
+        if (ExSxsDataHasKey(state->data, entry->sectionId, entry->key)) continue;
+        key = ExSxsWcsDup(entry->key);
+        if (key == NULL) return FALSE;
+        if (entry->sectionId == EXSXS_SECTION_DLL_REDIRECTION && directory != NULL)
+            value = ExSxsJoinPath(directory, entry->key);
+        else if (entry->value != NULL && directory != NULL)
+            value = ExSxsJoinPath(directory, entry->value);
+        else if (entry->value != NULL)
+            value = ExSxsWcsDup(entry->value);
+        if ((value == NULL && (entry->value != NULL ||
+                               (entry->sectionId == EXSXS_SECTION_DLL_REDIRECTION && directory != NULL)))) {
+            ExSxsFree(key);
+            return FALSE;                                    /* out of memory */
+        }
+        if (!ExSxsAppendEntry(&state->data->entries, entry->sectionId, key, value)) return FALSE;
     }
+    return TRUE;
+}
+
+static void ExSxsAddDependencyClosure(EXSXS_BUILD_STATE *state, const EXSXS_MANIFEST *manifest,
+                                      ULONG depth)
+{
+    const EXSXS_DEPENDENCY *dependency;
+    for (dependency = manifest->dependencies; dependency != NULL && !state->failed;
+         dependency = dependency->next) {
+        const EXSXS_RESOLVED_ASSEMBLY *assembly;
+        ULONG i;
+        BOOL seen = FALSE;
+        assembly = ExSxsResolveAssembly(&dependency->identity, state->applicationDirectory);
+        if (assembly == NULL) {
+            /* Not installed. An optional dependency, or an operating-system
+               assembly that Windows 2000 provides as its own system DLL, is
+               satisfied without redirection; anything else fails a context
+               built under the strict CreateActCtx contract. */
+            if (!dependency->optional && !ExSxsIsPlatformAssembly(&dependency->identity) &&
+                state->failOnMissing)
+                state->failed = TRUE;
+            continue;
+        }
+        for (i = 0; i < state->visitedCount; i++)
+            if (state->visited[i] == assembly) { seen = TRUE; break; }
+        if (seen || state->visitedCount >= EXSXS_MAX_CLOSURE) continue;
+        state->visited[state->visitedCount++] = assembly;
+        if (!ExSxsAddManifestEntries(state, assembly->manifest, assembly->directory)) {
+            state->failed = TRUE;
+            return;
+        }
+        if (depth + 1 < EXSXS_MAX_DEPTH)
+            ExSxsAddDependencyClosure(state, assembly->manifest, depth + 1);
+    }
+}
+
+void ExSxsFreeContextData(EXSXS_ACTCTX_DATA *data)
+{
+    if (data == NULL) return;
+    ExSxsFreeEntries(data->entries);
     ExSxsFree(data->assemblyName);
     ExSxsFree(data);
 }
 
-/* Build a context handle from an in-memory manifest (wide text). Returns the
-   handle, or NULL (with last error set) on failure. */
-static HANDLE ExSxsCreateFromWideManifest(const WCHAR *text, SIZE_T len)
+EXSXS_ACTCTX_DATA *ExSxsBuildContextData(const EXSXS_MANIFEST *manifest,
+                                         const WCHAR *manifestDirectory, BOOL failOnMissing)
+{
+    EXSXS_BUILD_STATE *state;
+    EXSXS_ACTCTX_DATA *data;
+
+    if (manifest == NULL) return NULL;
+    state = (EXSXS_BUILD_STATE *)ExSxsAlloc(sizeof(EXSXS_BUILD_STATE));   /* ~280 bytes: heap */
+    data  = (EXSXS_ACTCTX_DATA *)ExSxsAlloc(sizeof(EXSXS_ACTCTX_DATA));
+    if (state == NULL || data == NULL) { ExSxsFree(state); ExSxsFree(data); return NULL; }
+    data->assemblyName = ExSxsWcsDup(manifest->identity.name);
+    state->data = data;
+    state->applicationDirectory = manifestDirectory;
+    state->failOnMissing = failOnMissing;
+
+    if (!ExSxsAddManifestEntries(state, manifest, manifestDirectory))
+        state->failed = TRUE;
+    else
+        ExSxsAddDependencyClosure(state, manifest, 0);
+
+    if (state->failed) {
+        ExSxsFreeContextData(data);
+        data = NULL;
+    }
+    ExSxsFree(state);
+    return data;
+}
+
+HANDLE ExSxsCreateContextFromData(EXSXS_ACTCTX_DATA *data)
 {
     const EXSXS_ENGINE *engine = ExSxsEngine();
-    EXSXS_ACTCTX_DATA  *data;
-    PVOID               handle = NULL;
-    NTSTATUS            status;
-
-    if (engine == NULL) { SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX); return NULL; }
-
-    data = (EXSXS_ACTCTX_DATA *)ExSxsAlloc(sizeof(EXSXS_ACTCTX_DATA));
-    if (data == NULL) { SetLastError(EXSXS_ERROR_NOT_ENOUGH_MEMORY); return NULL; }
-    data->assemblyName = NULL;
-    data->entries      = NULL;
-
-    if (!ExSxsParseManifest(data, text, len)) {
-        ExSxsFreeData(data);
-        SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX);
-        return NULL;
-    }
-
-    /* The engine adopts 'data' on success; on failure we still own it. */
-    status = engine->create(0, data, 0, NULL, NULL, &handle);
+    PVOID handle = NULL;
+    NTSTATUS status;
+    if (data == NULL) return NULL;
+    if (engine == NULL) { ExSxsFreeContextData(data); return NULL; }
+    status = engine->create(0, data, 0, NULL, NULL, &handle);    /* adopts data on success */
     if (status < 0 || handle == NULL) {
-        ExSxsFreeData(data);
-        ExCoreSetLastErrorFromNtStatus(status < 0 ? status : (NTSTATUS)0xC0000017);
+        ExSxsFreeContextData(data);
         return NULL;
     }
     return (HANDLE)handle;
 }
 
-/* Convert raw manifest bytes (UTF-8 / ASCII, optionally with a BOM) to wide and
-   build a context. Frees nothing of the caller's. */
-static HANDLE ExSxsCreateFromBytes(const BYTE *bytes, DWORD size)
+const WCHAR *ExSxsContextRedirectDll(const EXSXS_ACTCTX *context, const WCHAR *dllName)
 {
-    const BYTE *data = bytes;
-    DWORD       count = size;
-    WCHAR      *wide;
-    INT         wlen;
-    HANDLE      ctx;
-
-    /* Skip a UTF-8 BOM if present. */
-    if (count >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
-        data += 3; count -= 3;
-    }
-    if (count == 0) { SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX); return NULL; }
-
-    wlen = MultiByteToWideChar(EXSXS_CP_UTF8, 0, (LPCSTR)data, (INT)count, NULL, 0);
-    if (wlen <= 0) { SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX); return NULL; }
-    wide = (WCHAR *)ExSxsAlloc(((SIZE_T)wlen + 1) * sizeof(WCHAR));
-    if (wide == NULL) { SetLastError(EXSXS_ERROR_NOT_ENOUGH_MEMORY); return NULL; }
-    MultiByteToWideChar(EXSXS_CP_UTF8, 0, (LPCSTR)data, (INT)count, wide, wlen);
-    wide[wlen] = 0;
-
-    ctx = ExSxsCreateFromWideManifest(wide, (SIZE_T)wlen);
-    ExSxsFree(wide);
-    return ctx;
+    const EXSXS_ENTRY *entry;
+    if (context == NULL || context->data == NULL || dllName == NULL) return NULL;
+    for (entry = context->data->entries; entry != NULL; entry = entry->next)
+        if (entry->sectionId == EXSXS_SECTION_DLL_REDIRECTION && entry->value != NULL &&
+            ExSxsWcsICmp(entry->key, dllName) == 0)
+            return entry->value;
+    return NULL;
 }
 
-/* Load a manifest from a module resource into a context. */
-static HANDLE ExSxsCreateFromResource(HMODULE mod, LPCWSTR resName)
+const WCHAR *ExSxsRedirectDllThroughContexts(const EXSXS_ACTCTX *activeContext,
+                                             const EXSXS_ACTCTX *processDefault,
+                                             const EXSXS_ACTCTX *systemDefault,
+                                             const WCHAR *dllName)
 {
-    HANDLE res, resData;
-    DWORD  size;
-    PVOID  bytes;
-    res = FindResourceW(mod, resName, (LPCWSTR)(ULONG_PTR)EXSXS_RT_MANIFEST);
-    if (res == NULL) { SetLastError(EXSXS_ERROR_RESOURCE_DATA_NOT_FOUND); return NULL; }
-    size    = SizeofResource(mod, res);
-    resData = LoadResource(mod, res);
-    bytes   = resData ? LockResource(resData) : NULL;
-    if (bytes == NULL || size == 0) {
-        SetLastError(EXSXS_ERROR_RESOURCE_DATA_NOT_FOUND);
-        return NULL;
-    }
-    return ExSxsCreateFromBytes((const BYTE *)bytes, size);
+    const WCHAR *redirected = ExSxsContextRedirectDll(activeContext, dllName);
+    if (redirected == NULL && processDefault != activeContext)
+        redirected = ExSxsContextRedirectDll(processDefault, dllName);
+    if (redirected == NULL && systemDefault != activeContext && systemDefault != processDefault)
+        redirected = ExSxsContextRedirectDll(systemDefault, dllName);
+    return redirected;
 }
 
-/* Load a manifest from a file into a context. */
-static HANDLE ExSxsCreateFromFile(LPCWSTR path)
+/* A manifest in the RT_MANIFEST resource `resourceId` of the PE file `path`. */
+static EXSXS_MANIFEST *ExSxsParseManifestFromImageFile(const WCHAR *path, ULONG resourceId)
 {
-    HANDLE h;
-    DWORD  size, got = 0;
-    BYTE  *buf;
-    HANDLE ctx;
+    EXSXS_IMAGE_FILE image;
+    const BYTE *bytes;
+    ULONG size;
+    EXSXS_MANIFEST *manifest = NULL;
+    if (!ExSxsOpenImageFile(path, &image)) return NULL;
+    if (ExSxsImageFindManifest(&image, resourceId, &bytes, &size))
+        manifest = ExSxsParseManifestBytes(bytes, size);
+    ExSxsCloseImageFile(&image);
+    return manifest;
+}
 
-    h = CreateFileW(path, 0x80000000 /*GENERIC_READ*/, 1 /*FILE_SHARE_READ*/,
-                    NULL, 3 /*OPEN_EXISTING*/, 0x80 /*FILE_ATTRIBUTE_NORMAL*/, NULL);
-    if (h == EXSXS_INVALID_HANDLE_VALUE) return NULL;   /* last error already set */
-    size = GetFileSize(h, NULL);
-    if (size == 0xFFFFFFFFu || size == 0) {
-        CloseHandle(h);
-        SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX);
-        return NULL;
+typedef struct EXSXS_APPLICATION_SCRATCH {
+    WCHAR manifestPath[EXSXS_PATH_CHARS];
+    WCHAR directory[EXSXS_PATH_CHARS];
+} EXSXS_APPLICATION_SCRATCH;
+
+HANDLE ExSxsCreateApplicationContext(const WCHAR *imagePath)
+{
+    static const WCHAR kManifestSuffix[] = { '.','m','a','n','i','f','e','s','t', 0 };
+    EXSXS_APPLICATION_SCRATCH *scratch;
+    EXSXS_MANIFEST *manifest = NULL;
+    EXSXS_ACTCTX_DATA *data = NULL;
+
+    if (imagePath == NULL) return NULL;
+    scratch = (EXSXS_APPLICATION_SCRATCH *)ExSxsAlloc(sizeof(EXSXS_APPLICATION_SCRATCH));
+    if (scratch == NULL) return NULL;
+    if (ExSxsDirectoryOf(imagePath, scratch->directory, EXSXS_PATH_CHARS)) {
+        /* Windows XP: an external manifest beside the executable takes precedence
+           over the embedded one. */
+        if (ExSxsWcsCopy(scratch->manifestPath, EXSXS_PATH_CHARS, imagePath) &&
+            ExSxsWcsAppend(scratch->manifestPath, EXSXS_PATH_CHARS, kManifestSuffix) &&
+            GetFileAttributesW(scratch->manifestPath) != EXSXS_INVALID_FILE_ATTRIBUTES)
+            manifest = ExSxsParseManifestFile(scratch->manifestPath);
+        if (manifest == NULL)
+            manifest = ExSxsParseManifestFromImageFile(imagePath, EXSXS_CREATEPROCESS_MANIFEST_ID);
+        if (manifest != NULL) {
+            data = ExSxsBuildContextData(manifest, scratch->directory, FALSE);
+            ExSxsFreeManifest(manifest);
+        }
     }
-    buf = (BYTE *)ExSxsAlloc(size);
-    if (buf == NULL) { CloseHandle(h); SetLastError(EXSXS_ERROR_NOT_ENOUGH_MEMORY); return NULL; }
-    if (!ReadFile(h, buf, size, &got, NULL) || got != size) {
-        CloseHandle(h); ExSxsFree(buf);
-        SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX);
-        return NULL;
+    ExSxsFree(scratch);
+    return ExSxsCreateContextFromData(data);
+}
+
+/*===========================================================================
+  The process default activation context.
+
+  Windows XP builds it in CreateProcess, from the application manifest (an
+  external "<image>.manifest" beside the executable, else the executable's
+  resource 1), and every lookup made while a thread has no context of its own
+  resolves through it -- from the very first ones a process makes: DLL
+  initialization routines run before the executable's entry point, and the
+  Visual C++ 8/9 runtimes check in their DllMain that they were loaded through
+  this context (FindActCtxSectionString of their own file name), refusing to
+  initialize otherwise ("R6034").
+
+  Windows 2000's CreateProcess cannot build it, so ExKernel builds the very same
+  context on first need in each process: the first time anything consults the
+  process default (the Find* lookups, QueryActCtx, CreateActCtx with
+  ACTCTX_FLAG_SET_PROCESS_DEFAULT, the loader integration, or
+  ExKernelSxsInitializeProcess) -- whichever comes first. Every observer
+  therefore sees exactly the default an XP process would have had from its
+  first instruction, and an application that has a manifest still gets
+  ERROR_SXS_PROCESS_DEFAULT_ALREADY_SET from CreateActCtx(SET_PROCESS_DEFAULT),
+  as on XP.
+
+  Lookups arrive from DllMain, with the loader lock held, so nothing here may
+  need that lock: the image path is read from the process parameters
+  (ExCoreGetProcessImagePath) rather than through GetModuleFileNameW, and the
+  engine is resolved (it may load ExNtdll) before the build begins. A thread
+  that arrives while another builds waits for it; the building thread itself is
+  never made to wait on its own build.
+===========================================================================*/
+#define EXSXS_DEFAULT_NOT_BUILT  0
+#define EXSXS_DEFAULT_BUILDING   1
+#define EXSXS_DEFAULT_SETTLED    2
+
+static LONG volatile  g_processDefaultState;     /* EXSXS_DEFAULT_*                  */
+static DWORD volatile g_processDefaultBuilder;   /* thread id while BUILDING         */
+
+void ExSxsEnsureProcessDefaultContext(void)
+{
+    const EXSXS_ENGINE *engine;
+    DWORD imageLength = 0;
+    LPCWSTR image;
+
+    if (g_processDefaultState == EXSXS_DEFAULT_SETTLED) return;
+    engine = ExSxsEngine();
+    if (engine == NULL || engine->setProcessDefault == NULL) return;
+
+    if (InterlockedCompareExchange(&g_processDefaultState, EXSXS_DEFAULT_BUILDING,
+                                   EXSXS_DEFAULT_NOT_BUILT) != EXSXS_DEFAULT_NOT_BUILT) {
+        /* Built already, or being built: wait unless this thread is the builder. */
+        while (g_processDefaultState == EXSXS_DEFAULT_BUILDING &&
+               g_processDefaultBuilder != GetCurrentThreadId())
+            Sleep(0);
+        return;
     }
-    CloseHandle(h);
-    ctx = ExSxsCreateFromBytes(buf, size);
-    ExSxsFree(buf);
-    return ctx;
+    g_processDefaultBuilder = GetCurrentThreadId();
+
+    image = ExCoreGetProcessImagePath(&imageLength);
+    if (image != NULL && imageLength != 0 && imageLength < EXSXS_PATH_CHARS) {
+        WCHAR *imagePath = ExSxsWcsDupN(image, imageLength);
+        if (imagePath != NULL) {
+            HANDLE context = ExSxsCreateApplicationContext(imagePath);
+            if (context != NULL) {
+                engine->setProcessDefault((PVOID)context);    /* the engine keeps its own reference */
+                engine->release((PVOID)context);
+            }
+            ExSxsFree(imagePath);
+        }
+    }
+    g_processDefaultBuilder = 0;
+    InterlockedExchange(&g_processDefaultState, EXSXS_DEFAULT_SETTLED);
+}
+
+/*===========================================================================
+  The system default activation context.
+
+  Windows XP gives every process a second implicit context, which the Windows
+  subsystem builds (basesrv.dll, BaseSrvSxsDoSystemDefaultActivationContext)
+  from one assembly identity -- in XP SP3:
+      Microsoft.Windows.SystemCompatible, version="5.1.2600.2000", type="win32",
+      publicKeyToken="6595b64144ccf1df", processorArchitecture="x86"
+  -- resolved in the store like any other identity. That assembly is a manifest
+  alone: it depends on GDI+ (Microsoft.Windows.GdiPlus 1.0.0.0, which publisher
+  policy binds to the serviced 1.0.2600.5512) and, optionally, on the RTC
+  networking assemblies. Every lookup that misses in the active context and the
+  process default ends in it (XP SP3 ntdll, RtlFindActivationContextSectionString),
+  which is how a program without a manifest -- or with one that never mentions
+  GDI+, like Office 2010's GROOVE.EXE -- loads gdiplus.dll out of WinSxS on XP.
+
+  ExKernel builds the same context from the same identity the first time a
+  lookup reaches it -- a lookup that the active context or the process default
+  satisfies never does, so a process that never needs it never pays for it --
+  and hands it to the engine, which keeps it for the life of the process. A
+  store without the SystemCompatible manifest has no system default, exactly as
+  XP would have none without it. The same rules as the process default apply:
+  no loader lock is needed, a thread arriving during the build waits for it, and
+  the building thread itself never waits on its own build.
+===========================================================================*/
+static LONG volatile  g_systemDefaultState;      /* EXSXS_DEFAULT_*                  */
+static DWORD volatile g_systemDefaultBuilder;    /* thread id while BUILDING         */
+
+BOOL ExSxsSystemDefaultSettled(void)
+{
+    return g_systemDefaultState == EXSXS_DEFAULT_SETTLED;
+}
+
+void ExSxsEnsureSystemDefaultContext(void)
+{
+    /* The identity XP SP3's basesrv.dll asks the store for. */
+    static const WCHAR kSystemCompatibleName[]    = { 'M','i','c','r','o','s','o','f','t','.','W','i','n','d','o','w','s','.',
+                                                      'S','y','s','t','e','m','C','o','m','p','a','t','i','b','l','e', 0 };
+    static const WCHAR kSystemCompatibleVersion[] = { '5','.','1','.','2','6','0','0','.','2','0','0','0', 0 };
+    static const WCHAR kWin32[]                   = { 'w','i','n','3','2', 0 };
+    static const WCHAR kX86[]                     = { 'x','8','6', 0 };
+    static const WCHAR kMicrosoftWindowsToken[]   = { '6','5','9','5','b','6','4','1','4','4','c','c','f','1','d','f', 0 };
+    const EXSXS_ENGINE *engine;
+    const EXSXS_RESOLVED_ASSEMBLY *assembly;
+    EXSXS_IDENTITY identity;
+
+    if (g_systemDefaultState == EXSXS_DEFAULT_SETTLED) return;
+    engine = ExSxsEngine();
+    if (engine == NULL || engine->setSystemDefault == NULL) return;
+
+    if (InterlockedCompareExchange(&g_systemDefaultState, EXSXS_DEFAULT_BUILDING,
+                                   EXSXS_DEFAULT_NOT_BUILT) != EXSXS_DEFAULT_NOT_BUILT) {
+        while (g_systemDefaultState == EXSXS_DEFAULT_BUILDING &&
+               g_systemDefaultBuilder != GetCurrentThreadId())
+            Sleep(0);
+        return;
+    }
+    g_systemDefaultBuilder = GetCurrentThreadId();
+
+    identity.name                  = (WCHAR *)kSystemCompatibleName;
+    identity.version               = (WCHAR *)kSystemCompatibleVersion;
+    identity.type                  = (WCHAR *)kWin32;
+    identity.processorArchitecture = (WCHAR *)kX86;
+    identity.publicKeyToken        = (WCHAR *)kMicrosoftWindowsToken;
+    identity.language              = NULL;                     /* neutral */
+    assembly = ExSxsResolveAssembly(&identity, NULL);
+    if (assembly != NULL) {
+        /* Its dependencies are resolved leniently, as the loader's are: an
+           assembly that is not installed is left out rather than failing every
+           lookup of the process. */
+        HANDLE context = ExSxsCreateContextFromData(
+            ExSxsBuildContextData(assembly->manifest, assembly->directory, FALSE));
+        if (context != NULL) {
+            engine->setSystemDefault((PVOID)context);        /* the engine keeps its own reference */
+            engine->release((PVOID)context);
+        }
+    }
+    g_systemDefaultBuilder = 0;
+    InterlockedExchange(&g_systemDefaultState, EXSXS_DEFAULT_SETTLED);
+}
+
+PVOID ExSxsAcquireSystemDefaultContext(void)
+{
+    const EXSXS_ENGINE *engine = ExSxsEngine();
+    if (engine == NULL || engine->getSystemDefault == NULL) return NULL;
+    ExSxsEnsureSystemDefaultContext();
+    return engine->getSystemDefault();
 }
 
 /*===========================================================================
@@ -514,36 +1128,155 @@ typedef struct {
     HMODULE hModule;
 } EXSXS_ACTCTXW;
 
+/* The manifest of a loaded module's RT_MANIFEST resource. */
+static EXSXS_MANIFEST *ExSxsParseManifestFromModule(HMODULE module, LPCWSTR resourceName)
+{
+    HANDLE resource, resourceData;
+    DWORD  size;
+    PVOID  bytes;
+    resource = FindResourceW(module, resourceName, (LPCWSTR)(ULONG_PTR)EXSXS_RT_MANIFEST);
+    if (resource == NULL) return NULL;
+    size = SizeofResource(module, resource);
+    resourceData = LoadResource(module, resource);
+    bytes = (resourceData != NULL) ? LockResource(resourceData) : NULL;
+    if (bytes == NULL || size == 0) return NULL;
+    return ExSxsParseManifestBytes((const BYTE *)bytes, size);
+}
+
+/* Is `path` a PE file (as opposed to an XML manifest)? */
+static BOOL ExSxsFileIsImage(const WCHAR *path)
+{
+    HANDLE file;
+    BYTE   signature[2] = { 0, 0 };
+    DWORD  bytesRead = 0;
+    file = CreateFileW(path, EXSXS_GENERIC_READ, EXSXS_FILE_SHARE_READ_DELETE, NULL,
+                       EXSXS_OPEN_EXISTING, 0, NULL);
+    if (file == EXSXS_INVALID_HANDLE_VALUE) return FALSE;
+    ReadFile(file, signature, 2, &bytesRead, NULL);
+    CloseHandle(file);
+    return bytesRead == 2 && signature[0] == 'M' && signature[1] == 'Z';
+}
+
 /*===========================================================================
   CreateActCtxW -- create an activation context from an ACTCTXW (Windows XP).
-  Returns a context handle, or INVALID_HANDLE_VALUE (with last error set).
+
+  Source rules, as on XP:
+    * ACTCTX_FLAG_HMODULE_VALID: the manifest is a resource of that loaded
+      module -- lpResourceName with ACTCTX_FLAG_RESOURCE_NAME_VALID, else id 1;
+    * otherwise lpSource names the manifest: an XML file, or a PE file whose
+      resource (lpResourceName, else id 1) holds it.
+  The manifest's own files live in lpAssemblyDirectory with
+  ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID, else in the source's directory. The
+  context is the manifest plus its resolved dependency closure; a non-optional
+  dependency that is not installed fails with ERROR_SXS_CANT_GEN_ACTCTX.
+  ACTCTX_FLAG_SET_PROCESS_DEFAULT makes it the process default (once per
+  process; then ERROR_SXS_PROCESS_DEFAULT_ALREADY_SET).
+  Returns a context handle, or INVALID_HANDLE_VALUE with the last error set.
 ===========================================================================*/
-HANDLE WINAPI ExKernelCreateActCtxW(EXSXS_ACTCTXW *pActCtx)
+typedef struct EXSXS_CREATE_SCRATCH {
+    WCHAR directory[EXSXS_PATH_CHARS];
+    WCHAR modulePath[EXSXS_PATH_CHARS];
+} EXSXS_CREATE_SCRATCH;
+
+static HANDLE ExSxsCreateActCtxWith(EXSXS_CREATE_SCRATCH *scratch, EXSXS_ACTCTXW *pActCtx)
 {
-    HANDLE ctx;
+    const EXSXS_ENGINE *engine;
+    EXSXS_MANIFEST *manifest = NULL;
+    EXSXS_ACTCTX_DATA *data;
+    WCHAR *directory = scratch->directory;
+    BOOL haveDirectory = FALSE;
+    LPCWSTR resourceName;
+    HANDLE context;
 
     if (pActCtx == NULL || pActCtx->cbSize < sizeof(EXSXS_ACTCTXW) ||
         (pActCtx->dwFlags & ~EXSXS_ACTCTX_FLAG_ALL) != 0) {
         SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
         return EXSXS_INVALID_HANDLE_VALUE;
     }
+    engine = ExSxsEngine();
+    if (engine == NULL) { SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX); return EXSXS_INVALID_HANDLE_VALUE; }
 
-    if ((pActCtx->dwFlags & EXSXS_ACTCTX_FLAG_HMODULE_VALID) &&
-        (pActCtx->dwFlags & EXSXS_ACTCTX_FLAG_RESOURCE_NAME_VALID)) {
-        ctx = ExSxsCreateFromResource(pActCtx->hModule, pActCtx->lpResourceName);
+    resourceName = (pActCtx->dwFlags & EXSXS_ACTCTX_FLAG_RESOURCE_NAME_VALID)
+                   ? pActCtx->lpResourceName
+                   : (LPCWSTR)(ULONG_PTR)EXSXS_CREATEPROCESS_MANIFEST_ID;
+
+    if (pActCtx->dwFlags & EXSXS_ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID) {
+        if (pActCtx->lpAssemblyDirectory == NULL ||
+            !ExSxsWcsCopy(directory, EXSXS_PATH_CHARS, pActCtx->lpAssemblyDirectory)) {
+            SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
+            return EXSXS_INVALID_HANDLE_VALUE;
+        }
+        haveDirectory = TRUE;
+    }
+
+    if (pActCtx->dwFlags & EXSXS_ACTCTX_FLAG_HMODULE_VALID) {
+        manifest = ExSxsParseManifestFromModule(pActCtx->hModule, resourceName);
+        if (manifest == NULL) { SetLastError(EXSXS_ERROR_RESOURCE_DATA_NOT_FOUND); return EXSXS_INVALID_HANDLE_VALUE; }
+        if (!haveDirectory) {
+            DWORD length = GetModuleFileNameW(pActCtx->hModule, scratch->modulePath, EXSXS_PATH_CHARS);
+            haveDirectory = (length != 0 && length < EXSXS_PATH_CHARS &&
+                             ExSxsDirectoryOf(scratch->modulePath, directory, EXSXS_PATH_CHARS));
+        }
     } else if (pActCtx->lpSource != NULL) {
-        ctx = ExSxsCreateFromFile(pActCtx->lpSource);
+        if (GetFileAttributesW(pActCtx->lpSource) == EXSXS_INVALID_FILE_ATTRIBUTES) {
+            SetLastError(EXSXS_ERROR_FILE_NOT_FOUND);
+            return EXSXS_INVALID_HANDLE_VALUE;
+        }
+        if (ExSxsFileIsImage(pActCtx->lpSource)) {
+            if (!EXSXS_IS_INT_RESOURCE(resourceName)) {
+                /* Named (string) manifest resources are not used by SxS clients;
+                   only integer ids are looked up in an unloaded PE file. */
+                SetLastError(EXSXS_ERROR_RESOURCE_DATA_NOT_FOUND);
+                return EXSXS_INVALID_HANDLE_VALUE;
+            }
+            manifest = ExSxsParseManifestFromImageFile(pActCtx->lpSource,
+                                                       (ULONG)(ULONG_PTR)resourceName);
+            if (manifest == NULL) { SetLastError(EXSXS_ERROR_RESOURCE_DATA_NOT_FOUND); return EXSXS_INVALID_HANDLE_VALUE; }
+        } else {
+            manifest = ExSxsParseManifestFile(pActCtx->lpSource);
+            if (manifest == NULL) { SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX); return EXSXS_INVALID_HANDLE_VALUE; }
+        }
+        if (!haveDirectory)
+            haveDirectory = ExSxsDirectoryOf(pActCtx->lpSource, directory, EXSXS_PATH_CHARS);
     } else {
         SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
         return EXSXS_INVALID_HANDLE_VALUE;
     }
 
-    return ctx ? ctx : EXSXS_INVALID_HANDLE_VALUE;
+    data = ExSxsBuildContextData(manifest, haveDirectory ? directory : NULL, TRUE);
+    ExSxsFreeManifest(manifest);
+    if (data == NULL) { SetLastError(EXSXS_ERROR_SXS_CANT_GEN_ACTCTX); return EXSXS_INVALID_HANDLE_VALUE; }
+    context = ExSxsCreateContextFromData(data);
+    if (context == NULL) { SetLastError(EXSXS_ERROR_NOT_ENOUGH_MEMORY); return EXSXS_INVALID_HANDLE_VALUE; }
+
+    if (pActCtx->dwFlags & EXSXS_ACTCTX_FLAG_SET_PROCESS_DEFAULT) {
+        NTSTATUS status;
+        ExSxsEnsureProcessDefaultContext();     /* an application manifest's default comes first */
+        status = (engine->setProcessDefault != NULL)
+                 ? engine->setProcessDefault((PVOID)context)
+                 : EXSXS_STATUS_INVALID_PARAMETER;
+        if (status < 0) {
+            engine->release((PVOID)context);
+            ExCoreSetLastErrorFromNtStatus(status);
+            return EXSXS_INVALID_HANDLE_VALUE;
+        }
+    }
+    return context;
+}
+
+HANDLE WINAPI ExKernelCreateActCtxW(EXSXS_ACTCTXW *pActCtx)
+{
+    EXSXS_CREATE_SCRATCH *scratch = (EXSXS_CREATE_SCRATCH *)ExSxsAlloc(sizeof(EXSXS_CREATE_SCRATCH));
+    HANDLE context;
+    if (scratch == NULL) { SetLastError(EXSXS_ERROR_NOT_ENOUGH_MEMORY); return EXSXS_INVALID_HANDLE_VALUE; }
+    context = ExSxsCreateActCtxWith(scratch, pActCtx);
+    ExSxsFree(scratch);
+    return context;
 }
 
 /*===========================================================================
-  CreateActCtxA -- ANSI wrapper. Widens the source string through the system
-  code page and calls the Wide form.
+  CreateActCtxA -- ANSI wrapper: widens the strings through the system code page
+  and calls the wide form. Resource ids pass through unchanged.
 ===========================================================================*/
 HANDLE WINAPI ExKernelCreateActCtxA(void *pActCtxA)
 {
@@ -558,42 +1291,54 @@ HANDLE WINAPI ExKernelCreateActCtxA(void *pActCtxA)
         LPCSTR  lpApplicationName;
         HMODULE hModule;
     } EXSXS_ACTCTXA;
-    EXSXS_ACTCTXA *a = (EXSXS_ACTCTXA *)pActCtxA;
-    EXSXS_ACTCTXW  w;
-    WCHAR sourceW[520];
-    HANDLE ctx;
+    typedef struct {
+        WCHAR source[EXSXS_PATH_CHARS];
+        WCHAR directory[EXSXS_PATH_CHARS];
+        WCHAR resource[260];
+    } EXSXS_WIDE_STRINGS;
+    EXSXS_ACTCTXA *ansi = (EXSXS_ACTCTXA *)pActCtxA;
+    EXSXS_ACTCTXW  wide;
+    EXSXS_WIDE_STRINGS *strings;
+    HANDLE context = EXSXS_INVALID_HANDLE_VALUE;
 
-    if (a == NULL || a->cbSize < sizeof(EXSXS_ACTCTXA)) {
+    if (ansi == NULL || ansi->cbSize < sizeof(EXSXS_ACTCTXA)) {
         SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
         return EXSXS_INVALID_HANDLE_VALUE;
     }
+    strings = (EXSXS_WIDE_STRINGS *)ExSxsAlloc(sizeof(EXSXS_WIDE_STRINGS));
+    if (strings == NULL) { SetLastError(EXSXS_ERROR_NOT_ENOUGH_MEMORY); return EXSXS_INVALID_HANDLE_VALUE; }
+    wide.cbSize                 = sizeof(EXSXS_ACTCTXW);
+    wide.dwFlags                = ansi->dwFlags;
+    wide.wProcessorArchitecture = ansi->wProcessorArchitecture;
+    wide.wLangId                = ansi->wLangId;
+    wide.hModule                = ansi->hModule;
+    wide.lpApplicationName      = NULL;
+    wide.lpSource               = NULL;
+    wide.lpAssemblyDirectory    = NULL;
+    wide.lpResourceName         = (LPCWSTR)ansi->lpResourceName;
 
-    w.cbSize  = sizeof(EXSXS_ACTCTXW);
-    w.dwFlags = a->dwFlags;
-    w.wProcessorArchitecture = a->wProcessorArchitecture;
-    w.wLangId = a->wLangId;
-    w.lpAssemblyDirectory = NULL;
-    w.lpApplicationName   = NULL;
-    w.hModule = a->hModule;
-    w.lpSource = NULL;
-    w.lpResourceName = (LPCWSTR)a->lpResourceName;   /* resource ids pass through */
+    if (ansi->lpSource != NULL) {
+        if (ExCoreAnsiToWide(ansi->lpSource, -1, strings->source, EXSXS_PATH_CHARS) <= 0) goto invalid;
+        wide.lpSource = strings->source;
+    }
+    if ((ansi->dwFlags & EXSXS_ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID) && ansi->lpAssemblyDirectory != NULL) {
+        if (ExCoreAnsiToWide(ansi->lpAssemblyDirectory, -1, strings->directory, EXSXS_PATH_CHARS) <= 0)
+            goto invalid;
+        wide.lpAssemblyDirectory = strings->directory;
+    }
+    if ((ansi->dwFlags & EXSXS_ACTCTX_FLAG_RESOURCE_NAME_VALID) &&
+        !EXSXS_IS_INT_RESOURCE(ansi->lpResourceName)) {
+        if (ExCoreAnsiToWide(ansi->lpResourceName, -1, strings->resource, 260) <= 0) goto invalid;
+        wide.lpResourceName = strings->resource;
+    }
+    context = ExKernelCreateActCtxW(&wide);
+    ExSxsFree(strings);
+    return context;
 
-    if ((a->dwFlags & EXSXS_ACTCTX_FLAG_HMODULE_VALID) &&
-        (a->dwFlags & EXSXS_ACTCTX_FLAG_RESOURCE_NAME_VALID)) {
-        ctx = ExSxsCreateFromResource(a->hModule, (LPCWSTR)a->lpResourceName);
-        return ctx ? ctx : EXSXS_INVALID_HANDLE_VALUE;
-    }
-    if (a->lpSource == NULL) {
-        SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
-        return EXSXS_INVALID_HANDLE_VALUE;
-    }
-    if (ExCoreAnsiToWide(a->lpSource, -1, sourceW,
-                         (INT)(sizeof(sourceW) / sizeof(sourceW[0]))) <= 0) {
-        SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
-        return EXSXS_INVALID_HANDLE_VALUE;
-    }
-    w.lpSource = sourceW;
-    return ExKernelCreateActCtxW(&w);
+invalid:
+    ExSxsFree(strings);
+    SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
+    return EXSXS_INVALID_HANDLE_VALUE;
 }
 
 /*===========================================================================
@@ -627,7 +1372,8 @@ BOOL WINAPI ExKernelZombifyActCtx(HANDLE hActCtx)
 
 /*===========================================================================
   ActivateActCtx -- push a context onto this thread's activation stack and
-  return a cookie identifying the activation (Windows XP).
+  return a cookie identifying the activation (Windows XP). NULL activates the
+  process default.
 ===========================================================================*/
 BOOL WINAPI ExKernelActivateActCtx(HANDLE hActCtx, ULONG_PTR *lpCookie)
 {
@@ -659,7 +1405,7 @@ BOOL WINAPI ExKernelDeactivateActCtx(DWORD dwFlags, ULONG_PTR ulCookie)
 
 /*===========================================================================
   GetCurrentActCtx -- return this thread's active context, reference-counted
-  (Windows XP). An empty stack or an empty top frame yields NULL.
+  (Windows XP). An empty stack or a frame that activated the default yields NULL.
 ===========================================================================*/
 BOOL WINAPI ExKernelGetCurrentActCtx(HANDLE *lphActCtx)
 {
@@ -681,6 +1427,7 @@ BOOL WINAPI ExKernelQueryActCtxW(DWORD dwFlags, HANDLE hActCtx, PVOID pvSubInsta
 {
     const EXSXS_ENGINE *engine = ExSxsEngine();
     if (engine == NULL) { SetLastError(EXSXS_ERROR_INVALID_PARAMETER); return FALSE; }
+    ExSxsEnsureProcessDefaultContext();
     return ExSxsStatusToBool(engine->query(dwFlags, (PVOID)hActCtx, pvSubInstance,
                                            ulInfoClass, pvBuffer, cbBuffer, pcbWritten));
 }
@@ -688,7 +1435,12 @@ BOOL WINAPI ExKernelQueryActCtxW(DWORD dwFlags, HANDLE hActCtx, PVOID pvSubInsta
 /*===========================================================================
   FindActCtxSectionString / FindActCtxSectionGuid -- look a key up in a section
   of the active activation context (Windows XP). The kernel32 forms take a wide
-  or ANSI string / a binary GUID and pass through to the ntdll finder.
+  or ANSI string / a binary GUID and pass through to the ntdll finder, which
+  walks the active context, the process default and the system default.
+
+  The system default is built on the first lookup that misses without it: when
+  it was not settled before the lookup began, a miss builds it and the lookup is
+  made once more, so the answer is always the one the full XP walk gives.
 ===========================================================================*/
 BOOL WINAPI ExKernelFindActCtxSectionStringW(DWORD dwFlags, const void *lpExtGuid,
                                              ULONG ulSectionId, LPCWSTR lpStringToFind,
@@ -696,33 +1448,40 @@ BOOL WINAPI ExKernelFindActCtxSectionStringW(DWORD dwFlags, const void *lpExtGui
 {
     const EXSXS_ENGINE   *engine = ExSxsEngine();
     EXSXS_UNICODE_STRING  key;
-    SIZE_T                len;
+    SIZE_T                length;
+    BOOL                  systemDefaultSettled;
+    NTSTATUS              status;
 
     if (lpStringToFind == NULL) {
         SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     if (engine == NULL) { SetLastError(EXSXS_ERROR_INVALID_PARAMETER); return FALSE; }
+    ExSxsEnsureProcessDefaultContext();
 
-    len = ExSxsWcsLen(lpStringToFind);
-    key.Length        = (USHORT)(len * sizeof(WCHAR));
-    key.MaximumLength = (USHORT)((len + 1) * sizeof(WCHAR));
+    length = ExSxsWcsLen(lpStringToFind);
+    key.Length        = (USHORT)(length * sizeof(WCHAR));
+    key.MaximumLength = (USHORT)((length + 1) * sizeof(WCHAR));
     key.Buffer        = (WCHAR *)lpStringToFind;
-    return ExSxsStatusToBool(engine->findString(dwFlags, lpExtGuid, ulSectionId,
-                                                &key, returnedData));
+    systemDefaultSettled = ExSxsSystemDefaultSettled();
+    status = engine->findString(dwFlags, lpExtGuid, ulSectionId, &key, returnedData);
+    if (status == EXSXS_STATUS_SXS_KEY_NOT_FOUND && !systemDefaultSettled) {
+        ExSxsEnsureSystemDefaultContext();
+        status = engine->findString(dwFlags, lpExtGuid, ulSectionId, &key, returnedData);
+    }
+    return ExSxsStatusToBool(status);
 }
 
 BOOL WINAPI ExKernelFindActCtxSectionStringA(DWORD dwFlags, const void *lpExtGuid,
                                              ULONG ulSectionId, LPCSTR lpStringToFind,
                                              PVOID returnedData)
 {
-    WCHAR wide[520];
+    WCHAR wide[EXSXS_PATH_CHARS];
     if (lpStringToFind == NULL) {
         SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (ExCoreAnsiToWide(lpStringToFind, -1, wide,
-                         (INT)(sizeof(wide) / sizeof(wide[0]))) <= 0) {
+    if (ExCoreAnsiToWide(lpStringToFind, -1, wide, EXSXS_PATH_CHARS) <= 0) {
         SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -734,11 +1493,19 @@ BOOL WINAPI ExKernelFindActCtxSectionGuid(DWORD dwFlags, const void *lpExtGuid,
                                           PVOID returnedData)
 {
     const EXSXS_ENGINE *engine = ExSxsEngine();
+    BOOL systemDefaultSettled;
+    NTSTATUS status;
     if (lpGuidToFind == NULL) {
         SetLastError(EXSXS_ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     if (engine == NULL) { SetLastError(EXSXS_ERROR_INVALID_PARAMETER); return FALSE; }
-    return ExSxsStatusToBool(engine->findGuid(dwFlags, lpExtGuid, ulSectionId,
-                                              lpGuidToFind, returnedData));
+    ExSxsEnsureProcessDefaultContext();
+    systemDefaultSettled = ExSxsSystemDefaultSettled();
+    status = engine->findGuid(dwFlags, lpExtGuid, ulSectionId, lpGuidToFind, returnedData);
+    if (status == EXSXS_STATUS_SXS_KEY_NOT_FOUND && !systemDefaultSettled) {
+        ExSxsEnsureSystemDefaultContext();
+        status = engine->findGuid(dwFlags, lpExtGuid, ulSectionId, lpGuidToFind, returnedData);
+    }
+    return ExSxsStatusToBool(status);
 }

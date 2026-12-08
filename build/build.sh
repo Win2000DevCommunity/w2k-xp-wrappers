@@ -126,11 +126,22 @@ clang $CFLAGS -I../test ../test/aesprovtest.c -o aesprovtest.obj
 lld-link $LDEXE aesprovtest.obj kernel32.lib /out:aesprovtest.exe
 PES="$PES aesprovtest.exe"
 
+echo "== officesmoke.exe (on-target start-up test of the installed Office 2010 applications) =="
+# Starts each installed Office application the way Explorer does and reports
+# STARTED / EXITED / NOT-STARTED / TIMEOUT, the windows it shows and any loader
+# hard-error box; /load lists the modules a DLL load resolves to (Side-by-Side).
+# Console and COM1, "OSMOKE:" lines. Run by diagnostics/OFFCHECK.src.bat.
+clang $CFLAGS ../test/officesmoke.c -o officesmoke.obj
+lld-link $LDEXE officesmoke.obj kernel32.lib user32.lib /out:officesmoke.exe
+PES="$PES officesmoke.exe"
+
 echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # A standalone service EXE (not a shim DLL): the SCM starts it as LocalSystem and
 # it launches the configured LocalService/NetworkService targets via ExAdvapi.
+# exsvchost_memcond.c keeps Windows XP's memory-resource condition events.
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
-lld-link $LDEXE exsvchost.obj kernel32.lib advapi32.lib /out:ExSvcHost.exe
+clang $CFLAGS ../modules/exsvchost/exsvchost_memcond.c -o exsvchost_memcond.obj
+lld-link $LDEXE exsvchost.obj exsvchost_memcond.obj kernel32.lib advapi32.lib /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
 
 echo "== ExSvcAcctd.exe (service-account prep + ObjectName '.\\' watcher) =="

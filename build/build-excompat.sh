@@ -2,9 +2,12 @@
 #============================================================================
 # build-excompat.sh -- build the ExCompat per-application compatibility system:
 #   ExCompat.dll     AppInit_DLLs resident: reads a saved per-image version
-#                    from the registry and spoofs only that process (PEB fields
-#                    + an in-memory VerifyVersionInfoW redirect). Depends on
-#                    kernel32 alone, so it is safe to load into every process.
+#                    (optionally restricted to one product version) from the
+#                    registry and spoofs only that process (PEB fields
+#                    + an in-memory VerifyVersionInfoW redirect); gives every
+#                    process Windows XP's subsystem-version launch gate and
+#                    starts ExKernel's Side-by-Side layer. Depends on kernel32
+#                    alone, so it is safe to load into every process.
 #   ExCompatCfg.exe  administrator tool to save/clear entries and register or
 #                    unregister the resident (links kernel32 + advapi32).
 # Both are freestanding, no CRT, Pentium-baseline, pinned to OS version 5.00.
@@ -23,11 +26,14 @@ for imp in kernel32 advapi32; do
 done
 
 echo "== ExCompat.dll =="
-# exc_mofrender.c is the Windows 2000 MOF rendering used inside mofcomp (pure
-# computation; also built into the host unit test test/host/mofrender_hosttest.py).
+# exc_mofrender.c is the Windows 2000 MOF rendering used inside mofcomp, and
+# exc_imageversion.c reads the product version of a mapped image for the
+# AppCompat product qualifier (both pure computation, also built into the host
+# unit tests test/host/mofrender_hosttest.py and imageversion_hosttest.py).
 clang $CFLAGS ../modules/excompat/excompat.c -o excompat.obj
 clang $CFLAGS ../modules/excompat/exc_mofrender.c -o exc_mofrender.obj
-lld-link $LDDLL /base:0x26000000 /dll excompat.obj exc_mofrender.obj kernel32.lib /out:ExCompat.dll
+clang $CFLAGS ../modules/excompat/exc_imageversion.c -o exc_imageversion.obj
+lld-link $LDDLL /base:0x26000000 /dll excompat.obj exc_mofrender.obj exc_imageversion.obj kernel32.lib /out:ExCompat.dll
 
 echo "== ExCompatCfg.exe =="
 clang $CFLAGS ../modules/excompat/excompatcfg.c -o excompatcfg.obj

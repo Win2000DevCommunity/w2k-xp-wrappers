@@ -1786,6 +1786,78 @@ static void ExInstallLoaderHook(void){
 }
 
 /*===========================================================================
+  The extended error information enumeration API (Windows XP):
+  RpcErrorStartEnumeration, RpcErrorGetNextRecord, RpcErrorEndEnumeration,
+  RpcErrorSaveErrorInfo, RpcErrorLoadErrorInfo. Office 2010's Exchange
+  transport (EMSMDB32.DLL) imports all five by name.
+
+  XP's rpcrt4 keeps, per thread, a chain of extended error records its runtime
+  appends to as a failing call unwinds (TEB->ReservedForNtRpc -> thread object
+  -> EEInfo chain). Reverse-engineered contract (rpcrt4 5.1.2600.5512):
+    * Start: no records on this thread -> RPC_S_ENTRY_NOT_FOUND; otherwise it
+      fills the RPC_ERROR_ENUM_HANDLE and stamps it with signature 0xFCFCFCFC;
+    * GetNextRecord / End / Save: a handle without that signature ->
+      ERROR_INVALID_PARAMETER; GetNextRecord past the last record ->
+      RPC_S_ENTRY_NOT_FOUND; End re-stamps the handle 0xFDFDFDFD;
+    * Load: decodes a blob produced by Save into a new enumeration.
+  Windows 2000's RPC runtime records no extended error information at all, so
+  on Windows 2000 every thread is in the "no records" state: Start answers
+  RPC_S_ENTRY_NOT_FOUND exactly as XP does for such a thread, and a handle can
+  therefore never carry the started signature. A Save blob can only come from a
+  started enumeration, so none exists on this system for Load to read; a buffer
+  that is not such a blob is refused with RPC_S_INVALID_ARG.
+===========================================================================*/
+#define EXRPC_RPC_S_OK               0
+#define EXRPC_ERROR_INVALID_PARAMETER 87
+#define EXRPC_RPC_S_INVALID_ARG      87
+#define EXRPC_RPC_S_ENTRY_NOT_FOUND  1761
+#define EXRPC_ENUM_STARTED           0xFCFCFCFCu
+#define EXRPC_ENUM_ENDED             0xFDFDFDFDu
+
+/* RPC_ERROR_ENUM_HANDLE (rpcasync.h): Signature, CurrentPos, Head. */
+typedef struct { ULONG Signature; PVOID CurrentPos; PVOID Head; } EXRPC_ERROR_ENUM_HANDLE;
+
+long WINAPI ExRpcrt4_RpcErrorStartEnumeration(EXRPC_ERROR_ENUM_HANDLE *EnumHandle)
+{
+    (void)EnumHandle;                   /* the runtime kept no records for this thread */
+    return EXRPC_RPC_S_ENTRY_NOT_FOUND;
+}
+
+long WINAPI ExRpcrt4_RpcErrorGetNextRecord(EXRPC_ERROR_ENUM_HANDLE *EnumHandle, BOOL CopyStrings,
+                                          PVOID ErrorInfo)
+{
+    (void)CopyStrings; (void)ErrorInfo;
+    if (EnumHandle == NULL || EnumHandle->Signature != EXRPC_ENUM_STARTED)
+        return EXRPC_ERROR_INVALID_PARAMETER;
+    return EXRPC_RPC_S_ENTRY_NOT_FOUND;
+}
+
+long WINAPI ExRpcrt4_RpcErrorEndEnumeration(EXRPC_ERROR_ENUM_HANDLE *EnumHandle)
+{
+    if (EnumHandle == NULL || EnumHandle->Signature != EXRPC_ENUM_STARTED)
+        return EXRPC_ERROR_INVALID_PARAMETER;
+    EnumHandle->Head = NULL;
+    EnumHandle->CurrentPos = NULL;
+    EnumHandle->Signature = EXRPC_ENUM_ENDED;
+    return EXRPC_RPC_S_OK;
+}
+
+long WINAPI ExRpcrt4_RpcErrorSaveErrorInfo(EXRPC_ERROR_ENUM_HANDLE *EnumHandle, PVOID *ErrorBlob,
+                                          SIZE_T *BlobSize)
+{
+    (void)ErrorBlob; (void)BlobSize;
+    if (EnumHandle == NULL || EnumHandle->Signature != EXRPC_ENUM_STARTED)
+        return EXRPC_ERROR_INVALID_PARAMETER;
+    return EXRPC_RPC_S_ENTRY_NOT_FOUND;
+}
+
+long WINAPI ExRpcrt4_RpcErrorLoadErrorInfo(PVOID ErrorBlob, SIZE_T BlobSize, EXRPC_ERROR_ENUM_HANDLE *EnumHandle)
+{
+    (void)ErrorBlob; (void)BlobSize; (void)EnumHandle;
+    return EXRPC_RPC_S_INVALID_ARG;
+}
+
+/*===========================================================================
   DllEntry.
 ===========================================================================*/
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)

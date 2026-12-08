@@ -43,10 +43,13 @@
  *   Because the fields written are the single source every version API reads,
  *   one PEB edit covers GetVersion, GetVersionEx and VerifyVersionInfo at once.
  *
- *   ExCompat does NOT relax the loader's own subsystem-version gate (that an
- *   XP-built EXE may be launched at all); the extended kernel's patched
- *   kernel32!BasepIsImageVersionOk already does that, image-wide and
- *   independently. ExCompat is solely the runtime version the program observes.
+ *   The version a program OBSERVES is separate from whether an XP-built
+ *   program may be STARTED at all. That second question is decided in the
+ *   launching process by kernel32's subsystem-version gate, and ExCompat gives
+ *   every process (but the session-critical ones) Windows XP's answer to it --
+ *   see "The subsystem-version launch gate" below. Programs that are merely
+ *   started that way see the genuine Windows 2000 version unless they are
+ *   listed for a spoof.
  *
  * SAFETY
  *   ExCompat loads into winlogon, services.exe and every other process, so it
@@ -59,12 +62,20 @@
  *     - It patches only its own PEB, which is ordinary writable process memory,
  *       at fixed valid offsets, so the writes cannot fault.
  *     - DllEntry always returns TRUE, so ExCompat can never fail a host's load.
+ *     - The one thing it does in every process is start ExKernel's Side-by-Side
+ *       layer (see "Side-by-Side for every process" below), loaded on demand by
+ *       name: an absent ExKernel leaves the process exactly as it was, and the
+ *       session/security processes (winlogon, lsass, smss, csrss) are skipped.
  *
  * REGISTRY SCHEMA (both are read; the first that matches wins)
  *   1. ExWrapper's own, explicit, numeric store -- what ExCompatCfg writes:
  *        HKLM\SOFTWARE\ExWrapper\AppCompat
  *          value: <image base name, e.g. "setup.exe">  (REG_SZ)
- *          data : "major.minor.build.servicepack"  e.g. "5.1.2600.3"
+ *          data : "major.minor.build.servicepack"  e.g. "5.1.2600.3",
+ *                 optionally followed by " product=N": the entry then applies
+ *                 only to an image whose version resource gives product
+ *                 version N.x (see "The product qualifier" below), e.g.
+ *                 "5.1.2600.3 product=14" for the Office 2010 programs.
  *   2. The fcwin2k / Microsoft application-compatibility "Layers" store, so a
  *      compatibility saved with fcwin2k itself is honoured too:
  *        HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers
@@ -80,6 +91,7 @@
  *   the registry, as Windows file names require.
  *============================================================================*/
 #include "excore.h"
+#include "exc_imageversion.h"   /* product version of a mapped image (AppCompat qualifier) */
 
 /*---------------------------------------------------------------------------
   kernel32 primitives. kernel32 is loaded in every process before the
@@ -478,6 +490,37 @@ static BOOL ExcParseLayerToken(const WCHAR *text, EXC_VERSION *ver)
 }
 
 /*===========================================================================
+  The product qualifier of an AppCompat entry.
+
+  An entry may name, after its version, the product it is meant for
+  ("5.1.2600.3 product=14"); it then applies only to an image whose version
+  resource carries that product version. The parser lives in
+  exc_imageversion.c (pure computation, host-tested); this module asks it about
+  its own process image here, and about a freshly created child's image in the
+  CreateProcessW hook below (ExcChildImageIsProduct).
+===========================================================================*/
+/*
+ * Whether this process's own image satisfies an entry's product qualifier
+ * (always, for an entry without one). The image's product version is read once.
+ */
+static BOOL ExcEntryAppliesToThisImage(const WCHAR *entry)
+{
+    static BOOL  productKnown = FALSE, productReadable = FALSE;
+    static ULONG productMajor = 0;
+    ULONG required = ExcEntryRequiredProduct(entry);
+
+    if (required == EXC_PRODUCT_ANY) return TRUE;
+    if (!productKnown) {
+        /* GetModuleHandleW(NULL) is the process's own image. DllEntry runs under
+           the loader lock, so this one-time initialisation is not raced. */
+        productReadable = ExcImageProductMajor(ExcReadMappedImage, NULL,
+                                               (const BYTE *)GetModuleHandleW(NULL), &productMajor);
+        productKnown = TRUE;
+    }
+    return productReadable && productMajor == required;
+}
+
+/*===========================================================================
   Per-process decisions, taken from one gathering of this process's identity.
 
   ExCompat loads into every process, so the NT-registry resolution and the
@@ -530,12 +573,6 @@ static void ExcGatherImageContext(EXC_IMAGE_CONTEXT *ctx)
 }
 
 /*
- * Decide the version to impersonate for the current process, if any. Looks up
- * (1) the explicit ExWrapper store keyed by image base name, then (2) the
- * fcwin2k Layers store keyed by full image path. Returns TRUE when a saved
- * compatibility was found and decoded into *ver.
- */
-/*
  * For an image base name of the form "<stem><digits>.exe", produce "<stem>.exe"
  * in stemOut and return TRUE; otherwise return FALSE. This recognises the
  * numbered self-copies a program launches of itself -- notably the Office Source
@@ -579,16 +616,25 @@ static BOOL ExcDeriveStemName(const WCHAR *name, WCHAR *stemOut, ULONG stemChars
     return TRUE;
 }
 
+/*
+ * Decide the version to impersonate for the current process, if any. Looks up
+ * (1) the explicit ExWrapper store keyed by image base name (1b: or by the stem
+ * of a numbered self-copy), then (2) the fcwin2k Layers store keyed by full
+ * image path. Returns TRUE when a saved compatibility that applies to this
+ * image was found and decoded into *ver.
+ */
 static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
 {
     WCHAR value[128];
     WCHAR stem[MAX_PATH];
     if (!ctx->valid) return FALSE;
 
-    /* (1) ExWrapper's explicit store, keyed by base name (e.g. "setup.exe"). */
+    /* (1) ExWrapper's explicit store, keyed by base name (e.g. "setup.exe").
+       An entry restricted to a product (see "The product qualifier") applies
+       only when this image is of that product; otherwise the search goes on. */
     if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, ctx->baseName, value, 128) &&
-        ExcParseExplicitVersion(value, ver))
+        ExcParseExplicitVersion(value, ver) && ExcEntryAppliesToThisImage(value))
         return TRUE;
 
     /* (1b) The same store keyed by the stem of a numbered self-copy, so an
@@ -597,7 +643,7 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
     if (ExcDeriveStemName(ctx->baseName, stem, MAX_PATH) &&
         ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
-        ExcParseExplicitVersion(value, ver))
+        ExcParseExplicitVersion(value, ver) && ExcEntryAppliesToThisImage(value))
         return TRUE;
 
     /* (2) The fcwin2k / Layers store, keyed by full image path. */
@@ -807,24 +853,39 @@ static void ExcInstallVerifyVersionInfoHook(void)
 }
 
 /*===========================================================================
-  Subsystem-version loader-gate relaxation (in memory, no file modified).
+  The subsystem-version launch gate (in memory, no file modified).
 
-  The Windows 2000 loader refuses to start a process whose PE subsystem version
-  is newer than 5.0 (Office 2010's setup binaries declare 5.1), returning
-  ERROR_BAD_EXE_FORMAT to the LAUNCHING process. The gate is kernel32's internal
-  BasepIsImageVersionOk(MajorSubsystemVersion, MinorSubsystemVersion), which
-  compares the image's version against SharedUserData->NtMajorVersion /
-  NtMinorVersion. Disassembly (confirmed with the ExWrapper RE tooling) gives the
-  function's entry bytes, and the KUSER_SHARED_DATA read that uniquely identifies
-  it, as the patterns below.
+  Every Windows decides, in the LAUNCHING process, whether a new program's PE
+  subsystem version is one it can run: kernel32's internal
+  BasepIsImageVersionOk(MajorSubsystemVersion, MinorSubsystemVersion) accepts
+  3.10 up to the running system's own version, read from KUSER_SHARED_DATA
+  (NtMajorVersion / NtMinorVersion), and CreateProcess fails with
+  ERROR_BAD_EXE_FORMAT (193, "is not a valid Win32 application") otherwise --
+  ShellExecute, WinExec and the Service Control Manager all reach it through
+  CreateProcess. On Windows XP the ceiling is 5.1, so every program built for
+  XP starts; on Windows 2000 it is 5.0, so none of them does: WINWORD.EXE,
+  POWERPNT.EXE, OUTLOOK.EXE, ONENOTE.EXE, Office's setup.exe and its helpers
+  all declare 5.1, however completely the XP API surface beneath them is
+  provided. (Loading a 5.1 DLL is not gated on Windows 2000.)
 
-  ExCompat neutralises this check -- making it return TRUE for any subsystem
-  version -- but ONLY in memory and ONLY in processes opted in (a spoofed app, or
-  a launcher listed under LoaderRelax). The write lands on kernel32's code page,
-  which is copy-on-write, so Windows hands this process a private copy: the
-  on-disk kernel32.dll, and every other process, stay untouched. The equivalent
-  DLL-load gate (ntdll!LdrpCheckImageVersion) is already relaxed on this image;
-  this completes the EXE-launch half the same way, with no file patched.
+  ExCompat gives every process it is loaded into -- all but the session-critical
+  ones, see ExcIsSessionCriticalProcess -- Windows XP's gate: the entry of
+  BasepIsImageVersionOk is redirected to ExcIsImageVersionOk below, which applies
+  XP's rule with XP's ceiling, 5.1. A process the administrator explicitly opted
+  in (a spoofed program, or a launcher listed under LoaderRelax) accepts any
+  subsystem version from 3.10 up, as ExSpoof does for the program it launches:
+  that is a deliberate per-program choice, not the XP default.
+
+  The redirection is a five-byte jump written over the function's entry in this
+  process's copy-on-write view of kernel32: Windows hands the process a private
+  copy of that page, so the on-disk kernel32.dll and every other process stay
+  untouched. It is written while ExCompat's DllEntry runs, during the process's
+  loader initialisation -- before the program's own code can call CreateProcess.
+
+  Disassembly (confirmed with the ExWrapper RE tooling) gives the function's
+  entry bytes, and the KUSER_SHARED_DATA read that uniquely identifies it, as
+  the patterns below. Nothing is written unless both match, so a kernel32 whose
+  layout we have not analysed keeps its own gate.
 ===========================================================================*/
 
 /* BasepIsImageVersionOk's prologue on Windows 2000 SP4 kernel32:
@@ -834,10 +895,41 @@ static void ExcInstallVerifyVersionInfoHook(void)
    so we match only the version-independent prefix above and confirm with the
    NtMajorVersion read that follows shortly after:
      mov eax,ds:0x7ffe026c                         (a1 6c 02 fe 7f)
-   The replacement is "mov eax,1 ; ret 8" -- accept any subsystem version. */
+   The prologue is seven bytes long, so the five-byte jump replaces whole
+   instructions only. */
 static const BYTE kBivoSignature[] = { 0x8b,0x4c,0x24,0x04, 0x83,0xf9,0x03 };
 static const BYTE kBivoAnchor[]    = { 0xa1,0x6c,0x02,0xfe,0x7f };
-static const BYTE kBivoPatch[]     = { 0xb8,0x01,0x00,0x00,0x00, 0xc2,0x08,0x00 };
+#define EXC_JMP_REL32_OPCODE  0xE9
+#define EXC_JMP_REL32_LENGTH  5
+
+/* The subsystem versions the gate weighs (IMAGE_OPTIONAL_HEADER
+   Major/MinorSubsystemVersion): the oldest Win32 subsystem every NT accepts, and
+   the newest Windows XP accepts -- its own. */
+#define EXC_OLDEST_SUBSYSTEM_MAJOR  3
+#define EXC_OLDEST_SUBSYSTEM_MINOR  10
+#define EXC_XP_SUBSYSTEM_MAJOR      5
+#define EXC_XP_SUBSYSTEM_MINOR      1
+
+/* Set before the gate is redirected and never changed afterwards: an opted-in
+   process accepts any subsystem version (see above). */
+static BOOL g_acceptAnySubsystemVersion;
+
+/*
+ * The launch gate this process uses in place of kernel32's: TRUE when a program
+ * whose PE declares subsystem version majorVersion.minorVersion may be started.
+ * Same contract and calling convention as BasepIsImageVersionOk (stdcall, two
+ * 32-bit arguments), so kernel32's CreateProcess calls it unchanged.
+ */
+static BOOL WINAPI ExcIsImageVersionOk(ULONG majorVersion, ULONG minorVersion)
+{
+    if (majorVersion < EXC_OLDEST_SUBSYSTEM_MAJOR ||
+        (majorVersion == EXC_OLDEST_SUBSYSTEM_MAJOR && minorVersion < EXC_OLDEST_SUBSYSTEM_MINOR))
+        return FALSE;                               /* older than any Win32 subsystem */
+    if (g_acceptAnySubsystemVersion)
+        return TRUE;
+    return majorVersion < EXC_XP_SUBSYSTEM_MAJOR ||
+           (majorVersion == EXC_XP_SUBSYSTEM_MAJOR && minorVersion <= EXC_XP_SUBSYSTEM_MINOR);
+}
 
 /* Does memory at `at` equal the `length`-byte `pattern`? */
 static BOOL ExcBytesMatch(const BYTE *at, const BYTE *pattern, ULONG length)
@@ -850,21 +942,22 @@ static BOOL ExcBytesMatch(const BYTE *at, const BYTE *pattern, ULONG length)
 
 /*
  * Locate BasepIsImageVersionOk in the loaded kernel32 by its prologue signature
- * (confirmed by the nearby NtMajorVersion read), and overwrite its entry with
- * "mov eax,1 ; ret 8" in a private copy-on-write page. A no-op if the function
- * cannot be positively identified, so a layout we do not recognise is never
- * blindly written.
+ * (confirmed by the nearby NtMajorVersion read) and redirect its entry to
+ * ExcIsImageVersionOk, in a private copy-on-write page. acceptAnyVersion selects
+ * the opted-in rule. A no-op if the function cannot be positively identified, so
+ * a layout we do not recognise is never blindly written; calling it again in the
+ * same process changes nothing (the signature no longer matches).
  */
-static void ExcRelaxImageVersionGate(void)
+static void ExcInstallLaunchGate(BOOL acceptAnyVersion)
 {
     static const WCHAR kKernel32[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
     HMODULE k32 = GetModuleHandleW(kKernel32);
     BYTE   *base, *scan, *limit;
     DWORD   sizeOfImage, oldProtect;
-    ULONG   i;
 
     if (k32 == NULL) return;
     base = (BYTE *)k32;
+    g_acceptAnySubsystemVersion = acceptAnyVersion;
 
     /* SizeOfImage from the in-memory PE optional header: base+e_lfanew -> PE
        header; optional header at PE+0x18; SizeOfImage at its offset 0x38. */
@@ -875,6 +968,7 @@ static void ExcRelaxImageVersionGate(void)
     for (scan = base; scan < limit; scan++) {
         BYTE *a, *anchorLimit;
         BOOL  anchored = FALSE;
+        LONG  displacement;
         if (!ExcBytesMatch(scan, kBivoSignature, sizeof(kBivoSignature)))
             continue;
         anchorLimit = scan + 0x30;
@@ -883,11 +977,19 @@ static void ExcRelaxImageVersionGate(void)
             if (ExcBytesMatch(a, kBivoAnchor, sizeof(kBivoAnchor))) { anchored = TRUE; break; }
         if (!anchored) continue;
 
-        if (VirtualProtect(scan, sizeof(kBivoPatch), 0x40 /* EXECUTE_READWRITE */, &oldProtect)) {
-            for (i = 0; i < sizeof(kBivoPatch); i++) scan[i] = kBivoPatch[i];
-            VirtualProtect(scan, sizeof(kBivoPatch), oldProtect, &oldProtect);
-            FlushInstructionCache(GetCurrentProcess(), scan, sizeof(kBivoPatch));
-            EXC_TRACE("gate: patched BasepIsImageVersionOk at rva", NULL, (ULONG)(scan - base), 1);
+        /* Written during loader initialisation (ExCompat's DllEntry, loader lock
+           held), before the program can run a CreateProcess of its own. */
+        displacement = (LONG)((BYTE *)&ExcIsImageVersionOk - (scan + EXC_JMP_REL32_LENGTH));
+        if (VirtualProtect(scan, EXC_JMP_REL32_LENGTH, 0x40 /* EXECUTE_READWRITE */, &oldProtect)) {
+            scan[0] = EXC_JMP_REL32_OPCODE;
+            scan[1] = (BYTE)(displacement & 0xFF);
+            scan[2] = (BYTE)((displacement >> 8) & 0xFF);
+            scan[3] = (BYTE)((displacement >> 16) & 0xFF);
+            scan[4] = (BYTE)((displacement >> 24) & 0xFF);
+            VirtualProtect(scan, EXC_JMP_REL32_LENGTH, oldProtect, &oldProtect);
+            FlushInstructionCache(GetCurrentProcess(), scan, EXC_JMP_REL32_LENGTH);
+            EXC_TRACE("gate: BasepIsImageVersionOk redirected at rva (bit0=any version)",
+                      NULL, (ULONG)(scan - base) | (acceptAnyVersion ? 0x80000000u : 0u), 1);
         }
         return;
     }
@@ -1091,27 +1193,36 @@ static BOOL ExcChildNeedsShim(LPCWSTR appName, LPCWSTR cmdLine)
  * if any -- the same AppCompat lookups ExcDecideVersion performs for the current
  * process (the child's base name, then its numbered-self-copy stem), but keyed
  * from a CreateProcess call. Returns TRUE and fills *ver when an explicit version
- * is saved for the child. Used to spoof the child's PEB synchronously, below.
+ * is saved for the child, and *requiredProduct with the product the entry is
+ * restricted to (EXC_PRODUCT_ANY when it names none): the child does not exist
+ * yet, so that qualifier is checked against its image once it is created
+ * (ExcChildImageIsProduct). Used to spoof the child's PEB synchronously, below.
  */
-static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *ver)
+static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *ver,
+                                 ULONG *requiredProduct)
 {
     WCHAR name[MAX_PATH];
     WCHAR stem[MAX_PATH];
     WCHAR value[128];
 
+    *requiredProduct = EXC_PRODUCT_ANY;
     if (!g_ctx.valid) return FALSE;
     if (!ExcExtractChildBaseName(appName, cmdLine, name, MAX_PATH)) return FALSE;
 
     if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, name, value, 128) &&
-        ExcParseExplicitVersion(value, ver))
+        ExcParseExplicitVersion(value, ver)) {
+        *requiredProduct = ExcEntryRequiredProduct(value);
         return TRUE;
+    }
 
     if (ExcDeriveStemName(name, stem, MAX_PATH) &&
         ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
-        ExcParseExplicitVersion(value, ver))
+        ExcParseExplicitVersion(value, ver)) {
+        *requiredProduct = ExcEntryRequiredProduct(value);
         return TRUE;
+    }
 
     return FALSE;
 }
@@ -1245,6 +1356,29 @@ static BOOL ExcImageImportsUser32(HANDLE hProcess, BYTE *imageBase)
 }
 
 /*
+ * The load base of a freshly created (suspended) child's image: the
+ * ImageBaseAddress field of its PEB (PEB + 8). NULL when it cannot be read.
+ */
+static BYTE *ExcChildImageBase(HANDLE hProcess)
+{
+    EXC_PROCESS_BASIC_INFORMATION pbi;
+    ULONG  returnLen = 0;
+    SIZE_T got = 0;
+    BYTE  *imageBase = NULL;
+
+    if (hProcess == NULL || g_pNtQueryInformationProcess == NULL || g_pReadProcessMemory == NULL)
+        return NULL;
+    if (g_pNtQueryInformationProcess(hProcess, EXC_ProcessBasicInformation,
+                                     &pbi, sizeof(pbi), &returnLen) != 0 ||
+        pbi.PebBaseAddress == NULL)
+        return NULL;
+    if (!g_pReadProcessMemory(hProcess, (BYTE *)pbi.PebBaseAddress + 8,
+                              &imageBase, sizeof(imageBase), &got) || got != sizeof(imageBase))
+        return NULL;
+    return imageBase;
+}
+
+/*
  * Whether a freshly created (suspended) child imports user32 -- i.e. whether the
  * AppInit_DLLs resident will load into it before its entry. Resolves the child's
  * image base from its PEB, then inspects its import table. On any uncertainty it
@@ -1252,25 +1386,40 @@ static BOOL ExcImageImportsUser32(HANDLE hProcess, BYTE *imageBase)
  */
 static BOOL ExcProcessImportsUser32(HANDLE hProcess)
 {
-    EXC_PROCESS_BASIC_INFORMATION pbi;
-    ULONG   returnLen = 0;
-    SIZE_T  got = 0;
-    BYTE   *imageBase = NULL;
+    BYTE *imageBase = ExcChildImageBase(hProcess);
+    return imageBase != NULL && ExcImageImportsUser32(hProcess, imageBase);
+}
 
-    if (g_pNtQueryInformationProcess == NULL || g_pReadProcessMemory == NULL) return FALSE;
-    if (g_pNtQueryInformationProcess(hProcess, EXC_ProcessBasicInformation,
-                                     &pbi, sizeof(pbi), &returnLen) != 0) return FALSE;
-    if (pbi.PebBaseAddress == NULL) return FALSE;
-    if (!g_pReadProcessMemory(hProcess, (BYTE *)pbi.PebBaseAddress + 8,
-                              &imageBase, sizeof(imageBase), &got) || imageBase == NULL)
-        return FALSE;
-    return ExcImageImportsUser32(hProcess, imageBase);
+/* Reader for an image mapped in a freshly created (suspended) child, for the
+   version-resource parser (ExcImageProductMajor). */
+static BOOL ExcReadChildImage(void *readerContext, const BYTE *address, void *buffer, ULONG size)
+{
+    SIZE_T got = 0;
+    return g_pReadProcessMemory != NULL &&
+           g_pReadProcessMemory((HANDLE)readerContext, address, buffer, size, &got) && got == size;
+}
+
+/*
+ * Whether a freshly created child's image is of the product an AppCompat entry
+ * is restricted to (always, when the entry names no product). This is the
+ * child-side counterpart of ExcEntryAppliesToThisImage, used before the
+ * child's PEB is spoofed synchronously.
+ */
+static BOOL ExcChildImageIsProduct(HANDLE hProcess, ULONG requiredProduct)
+{
+    BYTE *imageBase;
+    ULONG productMajor = 0;
+
+    if (requiredProduct == EXC_PRODUCT_ANY) return TRUE;
+    imageBase = ExcChildImageBase(hProcess);
+    return imageBase != NULL &&
+           ExcImageProductMajor(ExcReadChildImage, (void *)hProcess, imageBase, &productMajor) &&
+           productMajor == requiredProduct;
 }
 
 static BOOL ExcInjectExCompatReliable(HANDLE hProcess)
 {
-    EXC_PROCESS_BASIC_INFORMATION pbi;
-    ULONG   returnLen = 0, e_lfanew = 0, entryRva = 0;
+    ULONG   e_lfanew = 0, entryRva = 0;
     BYTE   *imageBase = NULL, *entry;
     BYTE    orig[5];
     SIZE_T  got = 0, pathBytes;
@@ -1287,13 +1436,9 @@ static BOOL ExcInjectExCompatReliable(HANDLE hProcess)
         g_pVirtualProtectEx == NULL || g_pLoadLibraryW == NULL) return FALSE;
     if (hProcess == NULL) return FALSE;
 
-    /* 1. The child's actual load base is PEB->ImageBaseAddress (PEB + 8). */
-    if (g_pNtQueryInformationProcess(hProcess, EXC_ProcessBasicInformation,
-                                     &pbi, sizeof(pbi), &returnLen) != 0) return FALSE;
-    if (pbi.PebBaseAddress == NULL) return FALSE;
-    if (!g_pReadProcessMemory(hProcess, (BYTE *)pbi.PebBaseAddress + 8,
-                              &imageBase, sizeof(imageBase), &got) || imageBase == NULL)
-        return FALSE;
+    /* 1. The child's actual load base, from its PEB. */
+    imageBase = ExcChildImageBase(hProcess);
+    if (imageBase == NULL) return FALSE;
 
     /* A child that imports user32 receives the resident through AppInit_DLLs
        before its entry already, so decline the entry hook for it -- it is
@@ -1407,6 +1552,7 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
 {
     BOOL        callerWantsResume, created, childSpoofed;
     EXC_VERSION childVer;
+    ULONG       childRequiredProduct = EXC_PRODUCT_ANY;
 
     if (g_realCreateProcessW == NULL)                    /* cannot happen; be safe  */
         return FALSE;
@@ -1427,7 +1573,7 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
 
     /* Whether this child has a saved version to impersonate, decided before the
        launch so its PEB can be spoofed synchronously the instant it exists. */
-    childSpoofed = ExcChildSpoofVersion(appName, cmdLine, &childVer);
+    childSpoofed = ExcChildSpoofVersion(appName, cmdLine, &childVer, &childRequiredProduct);
 
     callerWantsResume = ((flags & EXC_CREATE_SUSPENDED) == 0);
     created = g_realCreateProcessW(appName, cmdLine, procAttrs, threadAttrs,
@@ -1445,7 +1591,10 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
            worker, which AppInit cannot reach -- is spoofed and injected, and then
            by the reliable entry-point hook (APC only as a last resort). */
         if (!ExcProcessImportsUser32(processInfo->hProcess)) {
-            if (childSpoofed)
+            /* An entry restricted to a product spoofs only a child whose image
+               is of that product (checked now that the image is mapped). */
+            if (childSpoofed &&
+                ExcChildImageIsProduct(processInfo->hProcess, childRequiredProduct))
                 ExcPatchRemoteChildPeb(processInfo->hProcess, &childVer);
             if (!ExcInjectExCompatReliable(processInfo->hProcess))
                 ExcInjectExCompat(processInfo->hProcess, processInfo->hThread);
@@ -1842,9 +1991,61 @@ static void ExcInstallMofRenderingHook(void)
 }
 
 /*===========================================================================
+  Side-by-Side for every process.
+
+  Windows XP resolves a program's DLLs through activation contexts (its
+  manifest, its DLLs' manifests, the WinSxS store) in every process; the layer
+  that brings this to Windows 2000 lives in ExKernel (exsxs_loader.c). ExCompat,
+  being loaded into every user32 process before the program's entry point runs,
+  is what starts it: ExKernelSxsInitializeProcess creates the process default
+  activation context from the executable's manifest and interposes on kernel32's
+  process-creation and LoadLibrary calls into the loader, so this process both
+  loads its own side-by-side DLLs and starts its children with theirs.
+
+  Windows 2000's session and security processes are left untouched: they carry
+  no manifests and never start a side-by-side program, and anything that
+  disturbed them would take the whole session down. ExKernel being absent (a
+  partial installation) simply leaves Windows 2000's own behaviour.
+===========================================================================*/
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR fileName);
+
+static BOOL ExcIsSessionCriticalProcess(const EXC_IMAGE_CONTEXT *ctx)
+{
+    static const char *const kSessionProcesses[] = { "winlogon.exe", "lsass.exe", "smss.exe", "csrss.exe" };
+    ULONG i;
+    if (!ctx->valid) return TRUE;                   /* unknown image: stay out of it */
+    for (i = 0; i < sizeof(kSessionProcesses) / sizeof(kSessionProcesses[0]); i++) {
+        const char *name = kSessionProcesses[i];
+        const WCHAR *base = ctx->baseName;
+        while (*name != 0 && ExcLowerW(*base) == (WCHAR)(unsigned char)*name) { name++; base++; }
+        if (*name == 0 && *base == 0) return TRUE;
+    }
+    return FALSE;
+}
+
+static void ExcInitializeSideBySide(const EXC_IMAGE_CONTEXT *ctx)
+{
+    static const WCHAR kExKernel[] = { 'E','x','K','e','r','n','e','l','.','d','l','l', 0 };
+    typedef BOOL (WINAPI *PFN_ExKernelSxsInitializeProcess)(void);
+    PFN_ExKernelSxsInitializeProcess initialize;
+    HMODULE exKernel;
+
+    if (ExcIsSessionCriticalProcess(ctx)) return;
+    exKernel = LoadLibraryW(kExKernel);
+    if (exKernel == NULL) return;
+    initialize = (PFN_ExKernelSxsInitializeProcess)GetProcAddress(exKernel, "ExKernelSxsInitializeProcess");
+    if (initialize != NULL) {
+        BOOL started = initialize();
+        EXC_TRACE("attach: side-by-side layer started", NULL, (ULONG)started, 1);
+        (void)started;
+    }
+}
+
+/*===========================================================================
   Module entry point. Loaded into every process by AppInit_DLLs; acts only when
   THIS image is listed, and otherwise leaves the genuine Windows 2000 behaviour
-  (both the reported version and the loader gate) completely untouched.
+  (both the reported version and the loader gate) completely untouched -- apart
+  from starting the Side-by-Side layer above, which every XP program needs.
 ===========================================================================*/
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
@@ -1868,21 +2069,25 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
             ExcApplyVersionToPeb(&ver);             /* GetVersion / GetVersionEx   */
             ExcInstallVerifyVersionInfoHook();      /* VerifyVersionInfo           */
         }
-        /* A spoofed app will launch XP-era children, and a LoaderRelax-listed
-           launcher exists to start one, so either gets the subsystem-version
-           gate relaxed -- and the CreateProcessW hook installed, so the shim
-           reaches any listed child (such as ose.exe) that user32-based
-           AppInit_DLLs cannot. Both act only in this opted-in process's own
-           copy-on-write memory. */
+        /* Windows XP's subsystem-version launch gate, so this process can start
+           the XP-built programs (subsystem 5.1) every Windows XP starts: in every
+           process but the session-critical ones. A spoofed app or a
+           LoaderRelax-listed launcher is opted in: it accepts any subsystem
+           version, and gets the CreateProcessW hook as well, so the shim reaches
+           any listed child (such as ose.exe) that user32-based AppInit_DLLs
+           cannot. All of it acts only in this process's own copy-on-write
+           memory. */
         relax = ExcHasLoaderRelax(&g_ctx);
         if (spoof || relax) {
             EXC_TRACE("attach: opted in (bit0=spoof bit1=relax)", NULL,
                       (ULONG)((spoof ? 1u : 0u) | (relax ? 2u : 0u)), 1);
             if (spoof)
                 EXC_TRACE("attach: spoofed build number", NULL, (ULONG)ver.build, 1);
-            ExcRelaxImageVersionGate();
-            ExcInstallCreateProcessHook();
         }
+        if (spoof || relax || !ExcIsSessionCriticalProcess(&g_ctx))
+            ExcInstallLaunchGate(spoof || relax);
+        if (spoof || relax)
+            ExcInstallCreateProcessHook();
 
         /* Office 2010's OSPP provider registration MOF sets the Windows XP-only
            HostingModel property, which Windows 2000's immutable WMI schema
@@ -1896,6 +2101,10 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
             EXC_TRACE("attach: mofcomp -> installing the MOF rendering hook", NULL, 0, 0);
             ExcInstallMofRenderingHook();
         }
+
+        /* Side-by-Side (the XP activation-context loader behaviour) for this
+           process and the children it starts. */
+        ExcInitializeSideBySide(&g_ctx);
     }
     /* Always succeed: ExCompat must never prevent a host process from loading. */
     return TRUE;

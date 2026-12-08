@@ -23,10 +23,17 @@ VOID WINAPI ExOleCoFreeUnusedLibrariesEx(DWORD dwUnloadDelay, DWORD dwReserved)
 }
 
 /*===========================================================================
-  DllEntry.
+  DllEntry. A thread that ends releases the initialize spies it registered
+  (exole_initspy.c), as XP's ole32 does with the rest of the thread's COM state.
 ===========================================================================*/
+#define EXOLE_DLL_THREAD_DETACH 3
+
+void ExOleReleaseThreadSpies(void);
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)instance; (void)reserved;
+    if (reason == EXOLE_DLL_THREAD_DETACH)
+        ExOleReleaseThreadSpies();
     return TRUE;
 }

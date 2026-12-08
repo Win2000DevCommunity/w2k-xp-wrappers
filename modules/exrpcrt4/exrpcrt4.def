@@ -22,3 +22,9 @@ EXPORTS
     ; as it does on XP; the genuine routine is reached through an ordinal-only
     ; alias (see tools/augment_rpcrt4.py).
     RpcServerRegisterIfEx=ExRpcrt4_RpcServerRegisterIfEx
+    ; Extended error information enumeration (EMSMDB32.DLL, Office's Exchange transport)
+    RpcErrorStartEnumeration=ExRpcrt4_RpcErrorStartEnumeration
+    RpcErrorGetNextRecord=ExRpcrt4_RpcErrorGetNextRecord
+    RpcErrorEndEnumeration=ExRpcrt4_RpcErrorEndEnumeration
+    RpcErrorSaveErrorInfo=ExRpcrt4_RpcErrorSaveErrorInfo
+    RpcErrorLoadErrorInfo=ExRpcrt4_RpcErrorLoadErrorInfo

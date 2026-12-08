@@ -63,8 +63,8 @@ require_files() {
 
 # The 15 augmented system DLLs and the five Installer 4.5 binaries the package needs.
 SYSREPL_DLLS="ADVAPI32.DLL DBGHELP.DLL DNSAPI.DLL IPHLPAPI.DLL KERNEL32.DLL MSV1_0.DLL
-              MSVCRT.DLL NTDLL.DLL OLEAUT32.DLL PSAPI.DLL RPCRT4.DLL SHELL32.DLL
-              USER32.DLL WS2_32.DLL WTSAPI32.DLL"
+              MSVCRT.DLL NTDLL.DLL OLE32.DLL OLEAUT32.DLL PSAPI.DLL RPCRT4.DLL SHELL32.DLL
+              SHLWAPI.DLL USER32.DLL WS2_32.DLL WTSAPI32.DLL"
 MSI45_BINARIES="msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll"
 require_files "$SYSREPL_RU1" $SYSREPL_DLLS
 require_files "$MSI45_REDIST" $MSI45_BINARIES
@@ -106,10 +106,14 @@ echo "== sysrepl\\  (Rollup1-augmented system DLLs, renamed to real names) =="
 #      HeapQueryInformation -- no forwarder is emitted; the native export is used.)
 #   * The DLLs Rollup1 does not ship stay at their SP4 base, augmented as before:
 #        ws2_32, psapi, iphlpapi, dbghelp, wtsapi32, oleaut32, msvcrt.
-# All 15 live in $SYSREPL_RU1 already named to their real system32 names. To
+#   * ole32 (Rollup1 5.0.2195.7034) and shlwapi (5.0.3900.7032) carry the forwarders
+#     Office 2010's applications import (tools/augment_sysrepl_office.py, which also
+#     extends kernel32/advapi32/ws2_32/rpcrt4/shell32 for them).
+# All 17 live in $SYSREPL_RU1 already named to their real system32 names. To
 # regenerate from newer Rollup1 DLLs, re-run build/augment_system_dlls.sh with the
 # Rollup1 DLLs as IN_* (and the Mypal superset campaign for kernel32/user32/ntdll/
-# shell32), then refresh $SYSREPL_RU1; see DEFERRED_LOWLEVEL.md "Rollup1 rebase".
+# shell32), then tools/augment_sysrepl_office.py, then refresh $SYSREPL_RU1; see
+# DEFERRED_LOWLEVEL.md "Rollup1 rebase".
 for system_dll in $SYSREPL_DLLS; do
     cp -f "$SYSREPL_RU1/$system_dll" "$DIST/sysrepl/$system_dll"
 done

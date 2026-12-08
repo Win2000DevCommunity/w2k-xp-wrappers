@@ -13,7 +13,11 @@
 #   GINST.BAT          phase A: arm phase B, run the installer, restart
 #   GOFFAES3.BAT       phase B: verify the install, clean state, self-test,
 #                      silent Office install through the installed spoof tools,
-#                      collect logs into \LOGS
+#                      collect logs into \LOGS, then OFFCHECK.BAT
+#   OFFCHECK.BAT       checks the installed Office: WMI provider + licensing
+#                      (OSPP.VBS /dstatus), every application's start-up
+#                      (OFFSMOKE.EXE), WMI / Dr. Watson / event logs
+#   OFFSMOKE.EXE       on-target start-up test of the Office applications
 #   CLEANUP.BAT        removes Office/SPP state of earlier attempts
 #   EVTDUMP.VBS        exports/clears an event log through WMI
 #   AESTEST.EXE        on-target known-answer test of the PROV_RSA_AES provider
@@ -37,8 +41,14 @@
 # on Windows 2000 mis-parses labels/GOTO in LF-only batch files, and REGEDIT4
 # files are expected to be CRLF.
 #
+# An UPGRADE run (run-acceptance.sh --upgrade) needs the data disk of an earlier
+# run instead: Office was installed onto it (INSTALLLOCATION is the data disk),
+# so that disk is copied and only the installer package, the batches and the
+# tools on it are replaced (--refresh BASE); its \LOGS folder starts empty.
+#
 # Usage:
 #   build-exwdata.sh [--output IMAGE] [--size-gib N] [--trace-exadvapi]
+#   build-exwdata.sh --refresh BASE_IMAGE [--output IMAGE] [--trace-exadvapi]
 # Inputs (override with environment variables):
 #   EXW_PACKAGE_DIR    default: <repo>/dist/ExWrapperSetup
 #   EXW_OFFICE_DIR     default: /home/claude/vm/media/office/OFF
@@ -54,12 +64,14 @@ MSXML_RUNTIME_DIR="${EXW_MSXML_DIR:-/home/claude/vm/media/msxml/runtime}"
 OUTPUT_IMAGE="/home/claude/vm/exwdata.img"
 IMAGE_SIZE_GIB=6
 STAGE_TRACE_EXADVAPI=0
+REFRESH_BASE_IMAGE=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --output)          OUTPUT_IMAGE="$2"; shift 2 ;;
         --size-gib)        IMAGE_SIZE_GIB="$2"; shift 2 ;;
         --trace-exadvapi)  STAGE_TRACE_EXADVAPI=1; shift ;;
+        --refresh)         REFRESH_BASE_IMAGE="$2"; shift 2 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -78,36 +90,59 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 for payload_folder in modules sysrepl tools msi45; do
     [ -d "$PACKAGE_DIR/$payload_folder" ] || fail "package folder missing: $PACKAGE_DIR/$payload_folder"
 done
-[ -f "$OFFICE_SOURCE_DIR/setup.exe" ] || fail "no Office source (setup.exe) at $OFFICE_SOURCE_DIR"
+if [ -n "$REFRESH_BASE_IMAGE" ]; then
+    [ -f "$REFRESH_BASE_IMAGE" ] || fail "--refresh: no base data disk at $REFRESH_BASE_IMAGE"
+    [ "$(realpath "$REFRESH_BASE_IMAGE")" != "$(realpath -m "$OUTPUT_IMAGE")" ] \
+        || fail "--refresh: the output must be a new image, not the base itself"
+else
+    [ -f "$OFFICE_SOURCE_DIR/setup.exe" ] || fail "no Office source (setup.exe) at $OFFICE_SOURCE_DIR"
+fi
 for msxml_file in msxml6.dll msxml6r.dll; do
     [ -f "$MSXML_RUNTIME_DIR/$msxml_file" ] || fail "MSXML 6 runtime file missing: $MSXML_RUNTIME_DIR/$msxml_file"
 done
 AESTEST_BINARY="$REPO_DIR/build/aesprovtest.exe"
 [ -f "$AESTEST_BINARY" ] || fail "missing $AESTEST_BINARY (run build/build.sh)"
+OFFSMOKE_BINARY="$REPO_DIR/build/officesmoke.exe"
+[ -f "$OFFSMOKE_BINARY" ] || fail "missing $OFFSMOKE_BINARY (run build/build.sh)"
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then
     TRACE_EXADVAPI_BINARY="${EXW_TRACE_EXADVAPI:-$REPO_DIR/build/ExAdvapi-trace.dll}"
     [ -f "$TRACE_EXADVAPI_BINARY" ] || fail "--trace-exadvapi: missing $TRACE_EXADVAPI_BINARY"
 fi
-for tool in sfdisk mkfs.vfat mcopy mmd mdir; do
+for tool in sfdisk mkfs.vfat mcopy mmd mdir mdel mdeltree; do
     command -v "$tool" >/dev/null || fail "required host tool not found: $tool"
 done
 
-#--- 1. sparse raw image + MBR with one FAT32-LBA partition ----------------
-echo "== creating ${IMAGE_SIZE_GIB} GiB sparse image $OUTPUT_IMAGE =="
-rm -f "$OUTPUT_IMAGE"
-truncate -s "${IMAGE_SIZE_GIB}G" "$OUTPUT_IMAGE"
-sfdisk --quiet "$OUTPUT_IMAGE" <<EOF
+if [ -n "$REFRESH_BASE_IMAGE" ]; then
+    #--- 1+2 (refresh). a sparse copy of the earlier run's data disk; what the
+    #    test owns on it is replaced below, the installed Office is kept -------
+    echo "== copying $REFRESH_BASE_IMAGE -> $OUTPUT_IMAGE (sparse) =="
+    rm -f "$OUTPUT_IMAGE"
+    cp --sparse=always "$REFRESH_BASE_IMAGE" "$OUTPUT_IMAGE"
+    for test_owned_folder in ExWrapperSetup LOGS; do
+        mdeltree -i "$FAT_TARGET" "::/$test_owned_folder" >/dev/null 2>&1 || true
+    done
+    # a trace overlay an earlier diagnostic run staged must not leak into this
+    # one (it is staged again below only with --trace-exadvapi)
+    mdel -i "$FAT_TARGET" "::/EXADVAES.DLL" >/dev/null 2>&1 || true
+else
+    #--- 1. sparse raw image + MBR with one FAT32-LBA partition ------------
+    echo "== creating ${IMAGE_SIZE_GIB} GiB sparse image $OUTPUT_IMAGE =="
+    rm -f "$OUTPUT_IMAGE"
+    truncate -s "${IMAGE_SIZE_GIB}G" "$OUTPUT_IMAGE"
+    sfdisk --quiet "$OUTPUT_IMAGE" <<EOF
 label: dos
 label-id: $DISK_SIGNATURE
 start=$PARTITION_START_SECTOR, type=c
 EOF
 
-#--- 2. FAT32 file system inside the partition -----------------------------
-# --offset places the file system at the partition; -h records the same value
-# as "hidden sectors" in the boot sector, which Windows uses to locate it.
-echo "== formatting FAT32 (label EXWDATA) =="
-mkfs.vfat -F 32 -n EXWDATA --offset="$PARTITION_START_SECTOR" -h "$PARTITION_START_SECTOR" \
-          "$OUTPUT_IMAGE" >/dev/null
+    #--- 2. FAT32 file system inside the partition -------------------------
+    # --offset places the file system at the partition; -h records the same
+    # value as "hidden sectors" in the boot sector, which Windows uses to
+    # locate it.
+    echo "== formatting FAT32 (label EXWDATA) =="
+    mkfs.vfat -F 32 -n EXWDATA --offset="$PARTITION_START_SECTOR" -h "$PARTITION_START_SECTOR" \
+              "$OUTPUT_IMAGE" >/dev/null
+fi
 
 #--- 3. content -------------------------------------------------------------
 # copy_text_crlf SOURCE NAME -- copy a text file to the disk root with CRLF endings.
@@ -122,18 +157,22 @@ copy_text_crlf() {
 echo "== installer package -> \\ExWrapperSetup =="
 mcopy -s -i "$FAT_TARGET" "$PACKAGE_DIR" "::/ExWrapperSetup"
 
-echo "== Office source -> \\OFF (this takes a minute) =="
-mcopy -s -i "$FAT_TARGET" "$OFFICE_SOURCE_DIR" "::/OFF"
+if [ -z "$REFRESH_BASE_IMAGE" ]; then
+    echo "== Office source -> \\OFF (this takes a minute) =="
+    mcopy -s -i "$FAT_TARGET" "$OFFICE_SOURCE_DIR" "::/OFF"
+fi
 
 echo "== test batches, helpers and MSXML 6 runtime -> disk root =="
 DIAGNOSTICS_DIR="$REPO_DIR/diagnostics"
 copy_text_crlf "$DIAGNOSTICS_DIR/GINST.src.bat"    GINST.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/GOFFAES3.src.bat" GOFFAES3.BAT
+copy_text_crlf "$DIAGNOSTICS_DIR/OFFCHECK.src.bat" OFFCHECK.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/CLEANUP.BAT"      CLEANUP.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/EVTDUMP.crlf.vbs" EVTDUMP.VBS
 copy_text_crlf "$DIAGNOSTICS_DIR/MSILOG.reg"       MSILOG.REG
 copy_text_crlf "$DIAGNOSTICS_DIR/USERENV.crlf.reg" USERENV.REG
 mcopy -o -i "$FAT_TARGET" "$AESTEST_BINARY"                  "::/AESTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$OFFSMOKE_BINARY"                 "::/OFFSMOKE.EXE"
 mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6.dll"    "::/MSXML6.DLL"
 mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6r.dll"   "::/MSXML6R.DLL"
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then
@@ -149,4 +188,8 @@ staged_module_count=$(mdir -b -i "$FAT_TARGET" "::/ExWrapperSetup/modules" | gre
 source_module_count=$(ls "$PACKAGE_DIR/modules"/*.dll | wc -l)
 [ "$staged_module_count" = "$source_module_count" ] \
     || fail "module count mismatch on disk: $staged_module_count staged vs $source_module_count in package"
-echo "== data disk ready: $OUTPUT_IMAGE ($staged_module_count modules, Office source, test batches) =="
+if [ -n "$REFRESH_BASE_IMAGE" ]; then
+    echo "== data disk ready: $OUTPUT_IMAGE ($staged_module_count modules, test batches; the rest kept from $(basename "$REFRESH_BASE_IMAGE")) =="
+else
+    echo "== data disk ready: $OUTPUT_IMAGE ($staged_module_count modules, Office source, test batches) =="
+fi

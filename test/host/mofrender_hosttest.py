@@ -28,31 +28,18 @@ import subprocess
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hosttest_common import HERE, ROOT, build_driver, check, report      # noqa: E402
+
 WORK = tempfile.mkdtemp(prefix="mofrender_", dir=os.environ.get("TMPDIR"))
 DRIVER = os.path.join(WORK, "mofrender_hostdriver")
-
-checks = 0
-failures = 0
+EXCOMPAT_DIR = os.path.join(ROOT, "modules", "excompat")
 
 
-def check(condition, label, detail=""):
-    global checks, failures
-    checks += 1
-    if not condition:
-        failures += 1
-        print("FAIL %s %s" % (label, detail))
-
-
-def build_driver():
-    subprocess.check_call([
-        "gcc", "-O1", "-g", "-Wall", "-Werror", "-D__declspec(x)=", "-D__stdcall=",
-        "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-        "-I", os.path.join(ROOT, "include"), "-I", os.path.join(ROOT, "modules", "excompat"),
-        os.path.join(HERE, "mofrender_hostdriver.c"),
-        os.path.join(ROOT, "modules", "excompat", "exc_mofrender.c"),
-        "-o", DRIVER])
+def build():
+    """The scanner alone, under AddressSanitizer + UndefinedBehaviorSanitizer."""
+    build_driver(DRIVER, [os.path.join(HERE, "mofrender_hostdriver.c"), os.path.join(EXCOMPAT_DIR, "exc_mofrender.c")],
+                 include_dirs=[EXCOMPAT_DIR])
 
 
 def render(data):
@@ -212,12 +199,11 @@ def run_real_office_mof():
 
 
 def main():
-    build_driver()
+    build()
     run_cases()
     run_fuzz()
     run_real_office_mof()
-    print("%d checks, %d failures" % (checks, failures))
-    return 1 if failures else 0
+    return report()
 
 
 if __name__ == "__main__":
