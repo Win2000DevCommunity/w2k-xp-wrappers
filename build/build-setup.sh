@@ -110,6 +110,7 @@ EXPORTS
     RegQueryValueExW@24
     RegDeleteValueW@8
     RegDeleteKeyW@8
+    RegEnumKeyExW@32
     RegCloseKey@4
     OpenProcessToken@12
     LookupPrivilegeValueW@12

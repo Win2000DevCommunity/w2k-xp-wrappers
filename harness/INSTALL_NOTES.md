@@ -102,3 +102,27 @@ interrupted command ended). `harness/run-acceptance.sh` therefore starts QEMU wi
    `GAES3-DONE`, then powers off. Logs: `acceptance-run.log`, `acceptance-serial.log`;
    phase B's logs are in the data disk's `\LOGS` (read offline with mtools:
    `mcopy -s -i exwdata.img@@1048576 ::/LOGS out/`).
+4. Upgrade run (what users do when a new version comes out, and the quick way to re-test
+   the Office applications): `harness/build-exwdata.sh --refresh <earlier data disk>
+   --output vm/exwdata-upgrade.img`, then
+   `EXW_MASTER_IMAGE=<image with ExWrapper + Office> EXW_DATA_IMAGE=vm/exwdata-upgrade.img
+   harness/run-acceptance.sh --upgrade` -- phase A upgrades ExWrapper with the current
+   installer, phase B checks the installation without reinstalling Office.
+
+## Uninstall check
+
+`harness/run-uninstall-check.sh <image with ExWrapper installed>` (for example the
+`w2kinstall/w2krun-acceptance.img` an acceptance run leaves) boots a sparse scratch copy
+with a small data disk of its own, runs `UNINST.BAT` (phase A: notes the installation's
+root, arms phase B, runs the uninstaller Add/Remove Programs runs -- or, with
+`EXW_UNINSTALLER=current`, the current build's -- with `/uninstall /silent /reboot`), and
+after the restart `UCHECK.BAT` (phase B: Windows started and logged on; the originals back
+in system32 and dllcache, compared byte for byte with the test lab's copies in
+`EXW_PRISTINE_DLLS`; modules, catalogs, roots and the install folder gone). After the
+graceful power-down `harness/uninstall_offline_check.py` reads the image itself -- the
+registry hives (LSA packages, pending restart operations, the service, the install record
+and Add/Remove Programs entry, `SFCDisable`, `AppInit_DLLs`, the ROOT store) and the files
+(every module, any file a replacement leaves beside its target, the localized
+`%ProgramFiles%\ExWrapper`, Windows' own Windows Installer files compared with the clean
+master `EXW_REFERENCE_IMAGE`). It ends with `RESULT: the machine is as Windows had it` or
+`RESULT: NOT clean` and the findings.

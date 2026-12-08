@@ -97,13 +97,13 @@ and DLL-initialisation cost low.
 | ExOle    | ole32    | 4  | CoFreeUnusedLibrariesEx, **CoGetProcessIdentifier** (stable per-process GUID, minted once via CoCreateGuid and cached), **CoRegisterInitializeSpy / CoRevokeInitializeSpy** (XP's per-thread IInitializeSpy chain around CoInitializeEx/CoUninitialize) |
 | ExOleaut | oleaut32 | 79 | **Windows XP's 64-bit integer OLE Automation (VT_I8 / VT_UI8)** — the 55 conversion entry points XP added (VarI8FromStr, VarUI8FromR8, VarBstrFromI8, VarCyMulI8, …; forwarded by name and at XP's own ordinals 329/333-349/360-379/425-441) and XP's handling of the two types in **VariantClear / VariantCopy / VariantCopyInd / VariantChangeType(Ex)**, **DispCallFunc** (64-bit arguments and results) and the **SafeArray** routines (arrays of VT_I8/VT_UI8/VT_INT_PTR/VT_UINT_PTR; arrays of VARIANTs holding 64-bit values: destroy, copy, put/get element, redim), reverse-engineered from XP SP3's oleaut32 5.1.2600.5512 (its rounding, ranges and quirks kept; five XP defects that produce wrong numbers corrected and documented). The augmented oleaut32 redirects those Variant/SafeArray/DispCallFunc exports here, and a request with no 64-bit value goes to the genuine Windows 2000 routine (kept at ordinal-only aliases 1100..1122) unchanged — except that every vector from SafeArrayCreateVector records its element type, as XP's does (Windows 2000's recorded none, so SafeArrayGetVartype failed on them). SharePoint Workspace needs it: it clears a VT_UI8 VARIANT at start-up and ends itself when Windows 2000 refuses. Plus **SetOaNoCache** (ordinal 327 — XP's switch that turns the BSTR cache off; the redirected SysAllocString* / SysReAllocString* / SysFreeString then use the COM task allocator directly), which Firefox-family browsers such as Mypal 78 import by ordinal. Held to XP by `test/oleauti8test.c`, which runs every case through XP's own DLL and ours in one process on Windows 2000 |
 | ExCrypt  | crypt32  | 5  | **Windows XP's crypt32 behaviour** — **CryptProtectData** with XP's optional description (Windows 2000 refuses a NULL one with ERROR_INVALID_PARAMETER; XP stores an empty one: the augmented crypt32 redirects it here, the genuine routine kept at the ordinal-only alias 1100) — SharePoint Workspace protects its new account's secrets with no description, and without it its account wizard ends in "An account could not be created." — and the **binary ⇄ text conversions XP added, CryptBinaryToStringA/W and CryptStringToBinaryA/W** (Base64 with or without PEM headers, hex dumps with addresses and ASCII, the "any" formats; forwarded by name and at XP's own ordinals 1131/1132/1218/1219), which MSO.DLL — loaded by every Office application — delay-imports. Reverse-engineered from XP SP3's crypt32 5.131.2600.5512 with its quirks kept and two defects corrected (a NUL written past the caller's buffer, a binary decode that read past its input); held to XP's own code by `test/host/excrypt_strings_hosttest.py`, which runs both DLLs in one emulator (51886 cases identical apart from the two corrections), and on Windows 2000 by `test/crypt32test.c` |
-| ExW2kSvc | lsass (LSA auth package) | 7 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
+| ExW2kSvc | lsass (LSA auth package) | 8 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExUnregisterServiceAuthPackage** (its exact inverse, for the uninstall: every other package kept in its order, the value deleted when the package was all of it), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
 
 **~675 exported functions across 20 modules.** The original **442 Win32 additions
 across 12 host-DLL shims** (kernel32, ntdll, comctl32, shell32, setupapi, shlwapi,
 msvcrt, advapi32, gdi32, ws2_32, user32, ole32) are each validated identically on
 W2K-shim and XP-native by the comparative harness. Added for the Office 2010 effort:
-the **9-export ExW2kSvc** LSA authentication package, and **seven more host-DLL shims**
+the **10-export ExW2kSvc** LSA authentication package, and **seven more host-DLL shims**
 — ExUxTheme (50), ExBcrypt (14), ExRpcrt4 (5), ExMsi (2), ExDnsapi (1), ExOleaut (79), ExCrypt (5) —
 validated by their XP-era target binaries loading and running on W2K (and, for ExBcrypt,
 against published crypto test vectors). ExOleaut (oleaut32 ordinal 327,
@@ -112,7 +112,7 @@ SetOaNoCache) is what lets the XP-era Mypal 78 browser's xul.dll bind on Windows
 oleaut32 by a comparative test) is what SharePoint Workspace needs to start; ExCrypt (held to XP's crypt32 by an emulated comparison) is what it needs to create its account. Alongside them are the standalone executables/residents
 ExSvcHost.exe, ExSvcAcctd.exe, ExSpoof.exe and ExCompat.dll (see the SPP section above).
 
-Alongside the DLLs the build also produces **`ExSvcHost.exe`**, a small standalone LocalSystem bridge service: the W2K Service Control Manager starts it like any LocalSystem service (which it fully supports), and it launches the configured programs **under LocalService / NetworkService** through the ExW2kSvc package — the supported way to run work as those accounts without patching `services.exe` (which the W2K SCM cannot do itself; see DEFERRED_LOWLEVEL.md). `ExSvcHost.exe /install` registers it and the LSA package; `/uninstall` removes it. Its logic lives in ExAdvapi's service-account host functions (above) and is validated there; the EXE is the thin SCM shell.
+Alongside the DLLs the build also produces **`ExSvcHost.exe`**, a small standalone LocalSystem bridge service: the W2K Service Control Manager starts it like any LocalSystem service (which it fully supports), and it launches the configured programs **under LocalService / NetworkService** through the ExW2kSvc package — the supported way to run work as those accounts without patching `services.exe` (which the W2K SCM cannot do itself; see DEFERRED_LOWLEVEL.md). `ExSvcHost.exe /install` registers it and the LSA package; `/uninstall` removes it and takes the LSA package back out of lsass's list. Its logic lives in ExAdvapi's service-account host functions (above) and is validated there; the EXE is the thin SCM shell.
 Shared runtime services (locale-correct ANSI⇄Unicode conversion, the NT-routine
 resolver, and the **printf format engine** `ExCoreFormatA/W` behind the msvcrt and
 ntdll printf variants) live in `ExCore.dll`. The LZ family is implemented as true
@@ -760,9 +760,15 @@ transcript and an exit code for unattended / scripted installs):
    language and at its update level (on an upgrade, the backed-up originals) -- makes Windows
    File Protection trust the results with a catalog signed under a root created for this one
    installation (its private keys are destroyed as soon as the catalog is signed), and swaps
-   them in, backing up each original for the uninstaller (`MoveFileEx(…,
-   MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)` for the KnownDLLs -- the only
-   safe way to swap one). A DLL the recipe does not fit keeps its own file.
+   them in, backing up each original for the uninstaller. Every replacement is staged first
+   (the new file copied beside its target, the only step that needs disk space) and then put
+   in place by renames alone -- the file in use renamed aside, which NTFS allows even for a
+   mapped `kernel32.dll`, the staged copy renamed into its name -- so a failure can never
+   leave a system file's name empty; running programs keep the copy they mapped until the
+   restart. Only a file that cannot even be renamed is swapped at the restart, with the
+   Session Manager's `AllowProtectedRenames` set for that boot (Windows 2000's smss refuses
+   -- and deletes -- a restart-time move onto a WFP-protected file without it). A DLL the
+   recipe does not fit keeps its own file.
 3. Installs the tools (`ExSpoof`, `ExSpoofGui`, `ExCompatCfg`, `ExSvcAcctd`, `ExSvcHost`) into
    `%ProgramFiles%\ExWrapper`, plus a copy of itself so the uninstaller survives the media.
 4. Registers the OS-version-spoof resident (`ExCompatCfg /enable`), presets the Office 2010
@@ -773,8 +779,8 @@ transcript and an exit code for unattended / scripted installs):
 5. Installs **Windows Installer 4.5** by deploying its binaries directly (`msi.dll`,
    `msiexec.exe`, `msihnd.dll`, `msimsg.dll`, `msisip.dll` from `msi45\`, plus the message
    resource matching the running Windows' UI language as `MSIMSG.DLL.MUI`): the in-box Installer
-   is backed up, the 4.5 files are copied into system32 (a reboot-time swap only if one is in
-   use), `msiexec` is spoofed to XP SP3 in ExCompat, and MSIServer is re-registered for 4.5 after
+   is backed up, the 4.5 files are put into system32 the same staged way as the system DLLs
+   above, `msiexec` is spoofed to XP SP3 in ExCompat, and MSIServer is re-registered for 4.5 after
    the restart. (Microsoft's KB942288 redistributable is an XP/2003 `Update.exe` package that does
    not lay 4.5 down on Windows 2000, so it is not run.) The verify pass reports the real
    on-disk `msi.dll` version — "pending restart" rather than a bare "Done" until it is live.
@@ -786,7 +792,14 @@ transcript and an exit code for unattended / scripted installs):
 Its entire UI is localized into the same **15 languages** as `ExSpoofGui`, selected from the
 running Windows' UI language (with Arabic laid out right-to-left), from the shared
 `include/exlang.h`. The uninstaller reverses every step from a registry record
-(`HKLM\SOFTWARE\ExWrapper`), restoring the backed-up system DLLs on the next restart.
+(`HKLM\SOFTWARE\ExWrapper`), and in the one order that is safe -- every augmented DLL forwards
+into the `Ex*` modules, so Windows' own files go back first and ExWrapper's go only after: it
+stages Windows' original of every file the install replaced (when that fails, it stops having
+changed nothing), removes the shortcuts, the resident, the services and the LSA package
+registration, puts the originals back live into system32 and Windows File Protection's cache,
+and only then removes the modules, the WFP trust, the install record and the folder (whatever
+is in use, at the restart). `harness/run-uninstall-check.sh` checks the result: Windows starts
+again, every original is back byte for byte, nothing of ExWrapper is left.
 
 The augmentation the recipe describes is the **union** of the project's two augmentation
 campaigns — the Office/service-account set and the Mypal browser set — so one install supports
@@ -947,7 +960,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 build's augmented system DLLs, excatalog_hosttest.py its catalog
                                 builder to build/make_catalog.py (byte-identical catalogs) and
                                 exlocaltrust_hosttest.py its CryptoAPI glue (over a stand-in
-                                with Windows 2000's blob formats)
+                                with Windows 2000's blob formats); exsvcauth_hosttest.py holds
+                                the LSA package-list editing (install and uninstall) to its
+                                exact inverse over a stand-in registry value
   test/officesmoke.c            on-target start-up test of the installed Office applications
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:
@@ -958,7 +973,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 export-table edits)
   delta/*.missing.txt           per-DLL lists of XP functions missing from W2K
   harness/                      QEMU test lab: unattended W2K/XP installs, data-disk builder,
-                                installer-based acceptance run (see harness/INSTALL_NOTES.md)
+                                installer-based acceptance run (see harness/INSTALL_NOTES.md),
+                                uninstall check (run-uninstall-check.sh: uninstall, restart,
+                                check inside Windows and offline in the image)
   diagnostics/                  in-guest test batches (GINST, GOFFAES3, CLEANUP, ...), capture
                                 scripts and investigation logs (e.g. FINDINGS_25004.md)
   HANDOFF/STATUS.md             session-to-session status and run procedure

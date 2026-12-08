@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **625 functions** across **20 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **626 functions** across **20 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -560,7 +560,7 @@ CNG cryptography primitives
 - ✓ `BCryptVerifySignature`
 - ✓ `ExRsaImportPublicKeyInfoEx2`
 
-## `exsvcauth` — MSV1_0 / LSA  (9 exports)
+## `exsvcauth` — MSV1_0 / LSA  (10 exports)
 
 Service-account token minting (NetworkService/LocalService)
 
@@ -569,6 +569,7 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `ExMsvLogonUserEx2`
 - ✓ `ExRegisterServiceAuthPackage`
 - ✓ `ExRunAsServiceAccount`
+- ✓ `ExUnregisterServiceAuthPackage`
 - ✓ `LsaApCallPackage`
 - ✓ `LsaApInitializePackage`
 - ✓ `LsaApLogonTerminated`

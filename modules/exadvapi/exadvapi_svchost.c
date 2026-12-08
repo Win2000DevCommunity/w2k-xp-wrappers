@@ -79,8 +79,10 @@ typedef struct _EXH_PROCESS_INFORMATION {
 typedef NTSTATUS (WINAPI *PFN_ExRunAsServiceAccount)(int whichAccount, WCHAR *commandLine,
                                                      EXH_PROCESS_INFORMATION *processInformation);
 
-/* Register the ExW2kSvc LSA package (ExW2kSvc.dll), resolved lazily. */
+/* Register / unregister the ExW2kSvc LSA package (ExW2kSvc.dll), resolved
+   lazily. Both return a Win32 error code (0 = success). */
 typedef LONG (WINAPI *PFN_ExRegisterServiceAuthPackage)(void);
+typedef LONG (WINAPI *PFN_ExUnregisterServiceAuthPackage)(void);
 
 /*---------------------------------------------------------------------------
   Constants.
@@ -377,8 +379,17 @@ LONG WINAPI ExInstallServiceAccountHostW(const WCHAR *imagePath)
 }
 
 /*
- * ExUninstallServiceAccountHost -- stop and remove the bridge service.
- * Returns a Win32 error code (0 = success; "service does not exist" is success).
+ * ExUninstallServiceAccountHost -- the exact inverse of
+ * ExInstallServiceAccountHostW: stop and remove the bridge service, and take
+ * the ExW2kSvc LSA package back out of lsass's "Authentication Packages" list.
+ *
+ * The LSA registration must go with the files: the uninstall deletes
+ * ExW2kSvc.dll at the next restart, and lsass reads that list at every boot.
+ * It is unregistered whether or not the service still exists, so an
+ * uninstall that runs after a partial or failed install cleans it up too.
+ *
+ * Returns a Win32 error code (0 = success; "service does not exist" and
+ * "package not listed" are success). The first failure is the one reported.
  */
 LONG WINAPI ExUninstallServiceAccountHost(void)
 {
@@ -386,22 +397,42 @@ LONG WINAPI ExUninstallServiceAccountHost(void)
     LONG result = EXH_ERROR_SUCCESS;
 
     scm = OpenSCManagerW(0, 0, EXH_SC_MANAGER_CONNECT);
-    if (scm == (EXH_HANDLE)0)
-        return (LONG)GetLastError();
-
-    service = OpenServiceW(scm, kHostServiceName, EXH_SERVICE_ALL_ACCESS | EXH_DELETE);
-    if (service == (EXH_HANDLE)0) {
-        result = (LONG)GetLastError();              /* likely ERROR_SERVICE_DOES_NOT_EXIST (1060) */
+    if (scm == (EXH_HANDLE)0) {
+        result = (LONG)GetLastError();
+    } else {
+        service = OpenServiceW(scm, kHostServiceName, EXH_SERVICE_ALL_ACCESS | EXH_DELETE);
+        if (service == (EXH_HANDLE)0) {
+            result = (LONG)GetLastError();
+            if (result == 1060L)                    /* ERROR_SERVICE_DOES_NOT_EXIST */
+                result = EXH_ERROR_SUCCESS;
+        } else {
+            /* Best-effort stop (ignored if already stopped), then delete. */
+            { unsigned char statusBuf[36]; ControlService(service, EXH_SERVICE_CONTROL_STOP, statusBuf); }
+            if (!DeleteService(service))
+                result = (LONG)GetLastError();
+            CloseServiceHandle(service);
+        }
         CloseServiceHandle(scm);
-        return (result == 1060L) ? EXH_ERROR_SUCCESS : result;
     }
 
-    /* Best-effort stop (ignored if already stopped), then delete. */
-    { unsigned char statusBuf[36]; ControlService(service, EXH_SERVICE_CONTROL_STOP, statusBuf); }
-    if (!DeleteService(service))
-        result = (LONG)GetLastError();
-
-    CloseServiceHandle(service);
-    CloseServiceHandle(scm);
+    /* Take the LSA package out of lsass's list (resolved lazily, like the
+       registration in ExInstallServiceAccountHostW). When ExW2kSvc.dll cannot
+       be loaded, or lacks the export, the entry cannot be taken out through
+       it; that is reported as the result rather than ignored, because a
+       listed package whose DLL is missing is exactly the dangling
+       registration this step exists to prevent. */
+    {
+        EXH_HMODULE pkg = LoadLibraryW(L"ExW2kSvc.dll");
+        LONG unregResult = 126L;                    /* ERROR_MOD_NOT_FOUND          */
+        if (pkg != (EXH_HMODULE)0) {
+            PFN_ExUnregisterServiceAuthPackage unreg =
+                (PFN_ExUnregisterServiceAuthPackage)GetProcAddress(pkg, "ExUnregisterServiceAuthPackage");
+            unregResult = (unreg != (PFN_ExUnregisterServiceAuthPackage)0)
+                              ? unreg()
+                              : 127L;               /* ERROR_PROC_NOT_FOUND         */
+        }
+        if (result == EXH_ERROR_SUCCESS && unregResult != EXH_ERROR_SUCCESS)
+            result = unregResult;
+    }
     return result;
 }

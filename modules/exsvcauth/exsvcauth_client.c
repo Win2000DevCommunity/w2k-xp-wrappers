@@ -9,6 +9,10 @@
  *       value "Authentication Packages", REG_MULTI_SZ) so lsass loads the
  *       package at the next boot. Idempotent.
  *
+ *   ExUnregisterServiceAuthPackage() -- the exact inverse, for the uninstall:
+ *       take "ExW2kSvc" out of that list again, every other package kept in
+ *       its place. Idempotent.
+ *
  *   ExLogonServiceAccount() -- drive LsaLogonUser through the package to obtain
  *       a real primary token for LocalService / NetworkService. This is the
  *       supported path: LSA (holding SeCreateTokenPrivilege) mints the token
@@ -31,6 +35,7 @@
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HANDLE, LPCWSTR, PDWORD, PDWORD, BYTE *, PDWORD);
 __declspec(dllimport) LONG    WINAPI RegSetValueExW(HANDLE, LPCWSTR, DWORD, DWORD, const BYTE *, DWORD);
+__declspec(dllimport) LONG    WINAPI RegDeleteValueW(HANDLE, LPCWSTR);
 __declspec(dllimport) LONG    WINAPI RegCloseKey(HANDLE);
 
 __declspec(dllimport) HANDLE  WINAPI LoadLibraryW(LPCWSTR);
@@ -145,7 +150,7 @@ LONG WINAPI ExRegisterServiceAuthPackage(void)
     WCHAR  updated[512 + 16];
     HANDLE lsaKey = (HANDLE)0;
     DWORD  type = 0;
-    DWORD  cbData = (DWORD)sizeof(current) - (DWORD)sizeof(WCHAR); /* keep room to re-terminate */
+    DWORD  cbData = (DWORD)sizeof(current) - 2u * (DWORD)sizeof(WCHAR); /* room to re-terminate */
     DWORD  cchData, i;
     ULONG  w;
     LONG   rc;
@@ -164,10 +169,12 @@ LONG WINAPI ExRegisterServiceAuthPackage(void)
         type = EXC_REG_MULTI_SZ;
     }
 
-    /* Normalize to a parseable, NUL-terminated buffer regardless of how the
-       stored value was (or was not) terminated. */
+    /* Normalize to a parseable list regardless of how the stored value was (or
+       was not) terminated: two NULs after the data end the last entry AND the
+       list, even when the stored value carried no terminator at all. */
     cchData = cbData / (DWORD)sizeof(WCHAR);
-    current[cchData] = 0;
+    current[cchData]     = 0;
+    current[cchData + 1] = 0;
 
     /* Walk existing entries: if we are already listed, there is nothing to do. */
     w = 0;
@@ -193,6 +200,91 @@ LONG WINAPI ExRegisterServiceAuthPackage(void)
 
     rc = RegSetValueExW(lsaKey, valueName, 0, EXC_REG_MULTI_SZ,
                         (const BYTE *)updated, (DWORD)(w * sizeof(WCHAR)));
+    RegCloseKey(lsaKey);
+    return rc;
+}
+
+/*
+ * Take "ExW2kSvc" out of the LSA "Authentication Packages" REG_MULTI_SZ value
+ * again -- the exact inverse of ExRegisterServiceAuthPackage, run by the
+ * uninstall (ExUninstallServiceAccountHost). Every other package stays listed,
+ * in its original order; the comparison ignores case, as lsass's own does.
+ *
+ * lsass loads every package this value names at each boot. Once the uninstall
+ * has deleted ExW2kSvc.dll, a name still listed here would be a registration
+ * pointing at a file that no longer exists, so it must go with the file.
+ *
+ * Returns ERROR_SUCCESS (0) once the package is no longer listed -- including
+ * when it never was, or the value does not exist at all -- or a Win32 registry
+ * error code (the list is then left exactly as it was).
+ *
+ * When ExW2kSvc was the ONLY entry, the value is deleted rather than written
+ * back empty: ExRegisterServiceAuthPackage creates the value holding only our
+ * name when it finds none, so deleting it restores exactly that earlier state.
+ * (A real Windows 2000 list always holds msv1_0 as well, so this is the edge
+ * case, not the rule.)
+ *
+ * Same fixed-buffer discipline as the registration, for the same reasons.
+ */
+LONG WINAPI ExUnregisterServiceAuthPackage(void)
+{
+    static const WCHAR lsaKeyPath[]  = L"SYSTEM\\CurrentControlSet\\Control\\Lsa";
+    static const WCHAR valueName[]   = L"Authentication Packages";
+    static const WCHAR packageName[] = EXS_PACKAGE_DLL_NAME;
+
+    WCHAR  current[512];
+    WCHAR  kept[512];
+    HANDLE lsaKey = (HANDLE)0;
+    DWORD  type = 0;
+    DWORD  cbData = (DWORD)sizeof(current) - 2u * (DWORD)sizeof(WCHAR); /* room to re-terminate */
+    DWORD  cchData;
+    ULONG  readAt, keptLength = 0, entriesKept = 0;
+    int    removedAny = 0;
+    LONG   rc;
+
+    rc = RegOpenKeyExW(EXC_HKEY_LOCAL_MACHINE, lsaKeyPath, 0, EXC_KEY_READWRITE, &lsaKey);
+    if (rc != EXC_ERROR_SUCCESS)
+        return rc;
+
+    rc = RegQueryValueExW(lsaKey, valueName, 0, &type, (BYTE *)current, &cbData);
+    if (rc != EXC_ERROR_SUCCESS || type != EXC_REG_MULTI_SZ) {
+        /* No list (or not a list we wrote): nothing of ours to take out. A list
+           too large for the buffer (ERROR_MORE_DATA) is reported, not guessed. */
+        RegCloseKey(lsaKey);
+        return (rc == EXC_ERROR_MORE_DATA) ? rc : EXC_ERROR_SUCCESS;
+    }
+
+    /* Two NULs after the data make any stored form -- properly double-NUL
+       terminated or not -- parse as a finished list. */
+    cchData = cbData / (DWORD)sizeof(WCHAR);
+    current[cchData]     = 0;
+    current[cchData + 1] = 0;
+
+    /* Copy every entry except ours into kept[], each with its own NUL. */
+    readAt = 0;
+    while (readAt < cchData && current[readAt] != 0) {
+        if (ExcWideEqualNoCase(&current[readAt], packageName)) {
+            removedAny = 1;                         /* drop this entry              */
+        } else {
+            keptLength = ExcCopyWideZ(kept, keptLength, &current[readAt]);
+            entriesKept++;
+        }
+        while (current[readAt] != 0) readAt++;      /* skip to this entry's NUL     */
+        readAt++;                                   /* and over it                  */
+    }
+
+    if (!removedAny) {                              /* not listed: nothing to do    */
+        RegCloseKey(lsaKey);
+        return EXC_ERROR_SUCCESS;
+    }
+
+    if (entriesKept == 0) {
+        rc = RegDeleteValueW(lsaKey, valueName);    /* we were the whole list       */
+    } else {
+        kept[keptLength++] = 0;                     /* final list terminator        */
+        rc = RegSetValueExW(lsaKey, valueName, 0, EXC_REG_MULTI_SZ,
+                            (const BYTE *)kept, (DWORD)(keptLength * sizeof(WCHAR)));
+    }
     RegCloseKey(lsaKey);
     return rc;
 }

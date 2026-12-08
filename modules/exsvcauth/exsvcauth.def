@@ -21,8 +21,10 @@ EXPORTS
     ExMsvInitializePackage=ExMsvInitializePackage
     ExMsvLogonUserEx2=ExMsvLogonUserEx2
     ; --- caller-side helpers (exsvcauth_client.c): install the package into the
-    ;     LSA configuration, and obtain a service-account token through it ---
+    ;     LSA configuration (and take it out again at uninstall), and obtain a
+    ;     service-account token through it ---
     ExRegisterServiceAuthPackage=ExRegisterServiceAuthPackage
+    ExUnregisterServiceAuthPackage=ExUnregisterServiceAuthPackage
     ExLogonServiceAccount=ExLogonServiceAccount
     ; --- launch a process under LocalService/NetworkService (the LocalSystem
     ;     bridge primitive; the W2K SCM cannot do this itself) ---

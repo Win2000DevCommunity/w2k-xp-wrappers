@@ -82,6 +82,9 @@ typedef enum {
     EX_STR_V_WFPTRUST_LOCAL, /* verify label: WFP trust made for this computer's own
                                 augmented system DLLs (root + catalog of this install) */
 
+    EX_STR_UNINST_STEP_RESTORE, /* uninstall step: Windows' own system files go back */
+    EX_STR_UNINST_KEPT,      /* uninstall stopped early: ExWrapper kept, Windows starts */
+
     EX_STR__COUNT
 } EX_STR_ID;
 
@@ -171,6 +174,8 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Installing the Windows XP side-by-side assemblies (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Installing the Windows XP system files Windows 2000 does not have...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows File Protection trust (this computer's system DLLs)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Putting Windows' own system files back...",
+    [EX_STR_UNINST_KEPT] = L"Some of Windows' own system files could not be put back, so ExWrapper was left in place and Windows will still start. Make sure the disk has free space, restart the computer and run the uninstall again.",
 };
 
 /* French. */
@@ -248,6 +253,8 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Installation des assemblys c\u00f4te \u00e0 c\u00f4te de Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Installation des fichiers syst\u00e8me de Windows XP absents de Windows 2000...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Approbation de la protection de fichiers Windows (DLL syst\u00e8me de cet ordinateur)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Restauration des fichiers syst\u00e8me d'origine de Windows...",
+    [EX_STR_UNINST_KEPT] = L"Certains fichiers syst\u00e8me d'origine de Windows n'ont pas pu \u00eatre restaur\u00e9s ; ExWrapper a donc \u00e9t\u00e9 conserv\u00e9 et Windows d\u00e9marrera normalement. V\u00e9rifiez qu'il reste de l'espace libre sur le disque, red\u00e9marrez l'ordinateur et relancez la d\u00e9sinstallation.",
 };
 
 /* German. */
@@ -325,6 +332,8 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Die parallelen Assemblys von Windows XP werden installiert (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Die Windows XP-Systemdateien, die Windows 2000 fehlen, werden installiert...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows-Dateischutz-Vertrauen (System-DLLs dieses Computers)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Die urspr\u00fcnglichen Windows-Systemdateien werden wiederhergestellt...",
+    [EX_STR_UNINST_KEPT] = L"Einige urspr\u00fcngliche Windows-Systemdateien konnten nicht wiederhergestellt werden. ExWrapper wurde daher beibehalten, und Windows startet weiterhin. Stellen Sie sicher, dass auf dem Datentr\u00e4ger Speicherplatz frei ist, starten Sie den Computer neu und f\u00fchren Sie die Deinstallation erneut aus.",
 };
 
 /* Spanish. */
@@ -400,6 +409,8 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Instalando los ensamblados simultáneos de Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Instalando los archivos de sistema de Windows XP que Windows 2000 no tiene...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Confianza de Protecci\u00f3n de archivos de Windows (DLL del sistema de este equipo)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Restaurando los archivos de sistema originales de Windows...",
+    [EX_STR_UNINST_KEPT] = L"Algunos archivos de sistema originales de Windows no se pudieron restaurar, por lo que ExWrapper se ha mantenido instalado y Windows seguir\u00e1 inici\u00e1ndose. Compruebe que hay espacio libre en el disco, reinicie el equipo y vuelva a ejecutar la desinstalaci\u00f3n.",
 };
 
 /* Italian. */
@@ -475,6 +486,8 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Installazione degli assembly side-by-side di Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Installazione dei file di sistema di Windows XP assenti in Windows 2000...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Attendibilit\u00e0 Protezione file di Windows (DLL di sistema di questo computer)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Ripristino dei file di sistema originali di Windows...",
+    [EX_STR_UNINST_KEPT] = L"Non \u00e8 stato possibile ripristinare alcuni file di sistema originali di Windows, quindi ExWrapper \u00e8 stato mantenuto e Windows continuer\u00e0 ad avviarsi. Verificare che sul disco ci sia spazio libero, riavviare il computer ed eseguire di nuovo la disinstallazione.",
 };
 
 /* Portuguese. */
@@ -550,6 +563,8 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Instalando os assemblies lado a lado do Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Instalando os arquivos de sistema do Windows XP que o Windows 2000 n\u00e3o tem...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Confian\u00e7a da Prote\u00e7\u00e3o de Arquivos do Windows (DLLs do sistema deste computador)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Restaurando os arquivos de sistema originais do Windows...",
+    [EX_STR_UNINST_KEPT] = L"N\u00e3o foi poss\u00edvel restaurar alguns arquivos de sistema originais do Windows; por isso o ExWrapper foi mantido e o Windows continuar\u00e1 iniciando normalmente. Verifique se h\u00e1 espa\u00e7o livre no disco, reinicie o computador e execute a desinstala\u00e7\u00e3o novamente.",
 };
 
 /* Dutch. */
@@ -625,6 +640,8 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"De side-by-side-assembly's van Windows XP worden geïnstalleerd (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"De systeembestanden van Windows XP die Windows 2000 niet heeft, worden ge\u00efnstalleerd...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Vertrouwen voor Windows-bestandsbeveiliging (systeem-DLL's van deze computer)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"De oorspronkelijke Windows-systeembestanden worden teruggezet...",
+    [EX_STR_UNINST_KEPT] = L"Sommige oorspronkelijke Windows-systeembestanden konden niet worden teruggezet. ExWrapper is daarom behouden en Windows blijft gewoon starten. Zorg dat er vrije schijfruimte is, start de computer opnieuw op en voer de verwijdering opnieuw uit.",
 };
 
 /* Russian. */
@@ -700,6 +717,8 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Установка параллельных сборок Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0445 \u0444\u0430\u0439\u043b\u043e\u0432 Windows XP, \u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u044e\u0449\u0438\u0445 \u0432 Windows 2000...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"\u0414\u043e\u0432\u0435\u0440\u0438\u0435 \u0437\u0430\u0449\u0438\u0442\u044b \u0444\u0430\u0439\u043b\u043e\u0432 Windows (\u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0435 DLL \u044d\u0442\u043e\u0433\u043e \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440\u0430)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"\u0412\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0445 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0445 \u0444\u0430\u0439\u043b\u043e\u0432 Windows...",
+    [EX_STR_UNINST_KEPT] = L"\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u043d\u0435\u043a\u043e\u0442\u043e\u0440\u044b\u0435 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0435 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0435 \u0444\u0430\u0439\u043b\u044b Windows, \u043f\u043e\u044d\u0442\u043e\u043c\u0443 ExWrapper \u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d \u043d\u0430 \u043c\u0435\u0441\u0442\u0435, \u0438 Windows \u043f\u043e-\u043f\u0440\u0435\u0436\u043d\u0435\u043c\u0443 \u0431\u0443\u0434\u0435\u0442 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0442\u044c\u0441\u044f. \u0423\u0431\u0435\u0434\u0438\u0442\u0435\u0441\u044c, \u0447\u0442\u043e \u043d\u0430 \u0434\u0438\u0441\u043a\u0435 \u0435\u0441\u0442\u044c \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e\u0435 \u043c\u0435\u0441\u0442\u043e, \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440 \u0438 \u0441\u043d\u043e\u0432\u0430 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0435 \u0443\u0434\u0430\u043b\u0435\u043d\u0438\u0435.",
 };
 
 /* Polish. */
@@ -775,6 +794,8 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Instalowanie zestawów side-by-side systemu Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Instalowanie plik\u00f3w systemowych Windows XP, kt\u00f3rych brak w Windows 2000...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Zaufanie ochrony plik\u00f3w Windows (systemowe biblioteki DLL tego komputera)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Przywracanie oryginalnych plik\u00f3w systemowych Windows...",
+    [EX_STR_UNINST_KEPT] = L"Nie uda\u0142o si\u0119 przywr\u00f3ci\u0107 niekt\u00f3rych oryginalnych plik\u00f3w systemowych Windows, dlatego ExWrapper pozosta\u0142 zainstalowany, a system Windows nadal b\u0119dzie si\u0119 uruchamia\u0107. Upewnij si\u0119, \u017ce na dysku jest wolne miejsce, uruchom ponownie komputer i jeszcze raz przeprowad\u017a dezinstalacj\u0119.",
 };
 
 /* Turkish. */
@@ -850,6 +871,8 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Windows XP yan yana derlemeleri yükleniyor (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Windows 2000'de bulunmayan Windows XP sistem dosyalar\u0131 y\u00fckleniyor...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows Dosya Korumas\u0131 g\u00fcveni (bu bilgisayar\u0131n sistem DLL'leri)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Windows'un \u00f6zg\u00fcn sistem dosyalar\u0131 geri y\u00fckleniyor...",
+    [EX_STR_UNINST_KEPT] = L"Windows'un baz\u0131 \u00f6zg\u00fcn sistem dosyalar\u0131 geri y\u00fcklenemedi; bu nedenle ExWrapper yerinde b\u0131rak\u0131ld\u0131 ve Windows yine ba\u015flayacak. Diskte bo\u015f alan oldu\u011fundan emin olun, bilgisayar\u0131 yeniden ba\u015flat\u0131n ve kald\u0131rma i\u015flemini yeniden \u00e7al\u0131\u015ft\u0131r\u0131n.",
 };
 
 /* Japanese. */
@@ -925,6 +948,8 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Windows XP のサイド バイ サイド アセンブリをインストールしています (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Windows 2000 \u306b\u306a\u3044 Windows XP \u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb\u3092\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3057\u3066\u3044\u307e\u3059...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u30d5\u30a1\u30a4\u30eb\u4fdd\u8b77\u306e\u4fe1\u983c (\u3053\u306e\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u306e\u30b7\u30b9\u30c6\u30e0 DLL)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Windows \u672c\u6765\u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb\u3092\u5143\u306b\u623b\u3057\u3066\u3044\u307e\u3059...",
+    [EX_STR_UNINST_KEPT] = L"Windows \u672c\u6765\u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb\u306e\u4e00\u90e8\u3092\u5143\u306b\u623b\u305b\u306a\u304b\u3063\u305f\u305f\u3081\u3001ExWrapper \u306f\u305d\u306e\u307e\u307e\u6b8b\u3055\u308c\u307e\u3057\u305f\u3002Windows \u306f\u5f15\u304d\u7d9a\u304d\u8d77\u52d5\u3057\u307e\u3059\u3002\u30c7\u30a3\u30b9\u30af\u306b\u7a7a\u304d\u5bb9\u91cf\u304c\u3042\u308b\u3053\u3068\u3092\u78ba\u8a8d\u3057\u3001\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u3092\u518d\u8d77\u52d5\u3057\u3066\u304b\u3089\u3001\u3082\u3046\u4e00\u5ea6\u30a2\u30f3\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3092\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
 };
 
 /* Korean. */
@@ -1000,6 +1025,8 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"Windows XP Side-by-Side 어셈블리를 설치하는 중 (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Windows 2000\uc5d0 \uc5c6\ub294 Windows XP \uc2dc\uc2a4\ud15c \ud30c\uc77c\uc744 \uc124\uce58\ud558\ub294 \uc911...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \ud30c\uc77c \ubcf4\ud638 \uc2e0\ub8b0 (\uc774 \ucef4\ud4e8\ud130\uc758 \uc2dc\uc2a4\ud15c DLL)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"Windows \uc6d0\ub798 \uc2dc\uc2a4\ud15c \ud30c\uc77c\uc744 \ubcf5\uc6d0\ud558\ub294 \uc911...",
+    [EX_STR_UNINST_KEPT] = L"Windows \uc6d0\ub798 \uc2dc\uc2a4\ud15c \ud30c\uc77c \uc911 \uc77c\ubd80\ub97c \ubcf5\uc6d0\ud560 \uc218 \uc5c6\uc5b4 ExWrapper\ub97c \uadf8\ub300\ub85c \ub450\uc5c8\uc2b5\ub2c8\ub2e4. Windows\ub294 \uacc4\uc18d \uc815\uc0c1\uc801\uc73c\ub85c \uc2dc\uc791\ub429\ub2c8\ub2e4. \ub514\uc2a4\ud06c\uc5d0 \uc5ec\uc720 \uacf5\uac04\uc774 \uc788\ub294\uc9c0 \ud655\uc778\ud558\uace0 \ucef4\ud4e8\ud130\ub97c \ub2e4\uc2dc \uc2dc\uc791\ud55c \ub2e4\uc74c \uc81c\uac70\ub97c \ub2e4\uc2dc \uc2e4\ud589\ud558\uc2ed\uc2dc\uc624.",
 };
 
 /* Chinese (Simplified). */
@@ -1075,6 +1102,8 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"正在安装 Windows XP 并行程序集 (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u6b63\u5728\u5b89\u88c5 Windows 2000 \u6ca1\u6709\u7684 Windows XP \u7cfb\u7edf\u6587\u4ef6...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u6587\u4ef6\u4fdd\u62a4\u4fe1\u4efb\uff08\u672c\u8ba1\u7b97\u673a\u7684\u7cfb\u7edf DLL\uff09",
+    [EX_STR_UNINST_STEP_RESTORE] = L"\u6b63\u5728\u6062\u590d Windows \u539f\u6709\u7684\u7cfb\u7edf\u6587\u4ef6...",
+    [EX_STR_UNINST_KEPT] = L"\u90e8\u5206 Windows \u539f\u6709\u7cfb\u7edf\u6587\u4ef6\u65e0\u6cd5\u6062\u590d\uff0c\u56e0\u6b64\u4fdd\u7559\u4e86 ExWrapper\uff0cWindows \u4ecd\u53ef\u6b63\u5e38\u542f\u52a8\u3002\u8bf7\u786e\u8ba4\u78c1\u76d8\u6709\u53ef\u7528\u7a7a\u95f4\uff0c\u91cd\u65b0\u542f\u52a8\u8ba1\u7b97\u673a\uff0c\u7136\u540e\u518d\u6b21\u8fd0\u884c\u5378\u8f7d\u3002",
 };
 
 /* Chinese (Traditional). */
@@ -1150,6 +1179,8 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"正在安裝 Windows XP 並存組件 (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u6b63\u5728\u5b89\u88dd Windows 2000 \u6c92\u6709\u7684 Windows XP \u7cfb\u7d71\u6a94\u6848...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u6a94\u6848\u4fdd\u8b77\u4fe1\u4efb\uff08\u672c\u96fb\u8166\u7684\u7cfb\u7d71 DLL\uff09",
+    [EX_STR_UNINST_STEP_RESTORE] = L"\u6b63\u5728\u9084\u539f Windows \u539f\u6709\u7684\u7cfb\u7d71\u6a94\u6848...",
+    [EX_STR_UNINST_KEPT] = L"\u90e8\u5206 Windows \u539f\u6709\u7cfb\u7d71\u6a94\u6848\u7121\u6cd5\u9084\u539f\uff0c\u56e0\u6b64\u4fdd\u7559\u4e86 ExWrapper\uff0cWindows \u4ecd\u53ef\u6b63\u5e38\u555f\u52d5\u3002\u8acb\u78ba\u8a8d\u78c1\u789f\u6709\u53ef\u7528\u7a7a\u9593\uff0c\u91cd\u65b0\u555f\u52d5\u96fb\u8166\uff0c\u7136\u5f8c\u518d\u6b21\u57f7\u884c\u89e3\u9664\u5b89\u88dd\u3002",
 };
 
 /* Arabic. */
@@ -1225,6 +1256,8 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_STEP_WINSXS] = L"جارٍ تثبيت تجميعات Windows XP المتجاورة (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u062c\u0627\u0631\u064d \u062a\u062b\u0628\u064a\u062a \u0645\u0644\u0641\u0627\u062a \u0646\u0638\u0627\u0645 Windows XP \u063a\u064a\u0631 \u0627\u0644\u0645\u0648\u062c\u0648\u062f\u0629 \u0641\u064a Windows 2000...",
     [EX_STR_V_WFPTRUST_LOCAL] = L"\u062b\u0642\u0629 \u062d\u0645\u0627\u064a\u0629 \u0645\u0644\u0641\u0627\u062a Windows (\u0645\u0644\u0641\u0627\u062a DLL \u0627\u0644\u0646\u0638\u0627\u0645\u064a\u0629 \u0644\u0647\u0630\u0627 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631)",
+    [EX_STR_UNINST_STEP_RESTORE] = L"\u062c\u0627\u0631\u064d \u0625\u0639\u0627\u062f\u0629 \u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0646\u0638\u0627\u0645 \u0627\u0644\u0623\u0635\u0644\u064a\u0629 \u0644\u0640 Windows...",
+    [EX_STR_UNINST_KEPT] = L"\u062a\u0639\u0630\u0651\u0631\u062a \u0625\u0639\u0627\u062f\u0629 \u0628\u0639\u0636 \u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0646\u0638\u0627\u0645 \u0627\u0644\u0623\u0635\u0644\u064a\u0629 \u0644\u0640 Windows\u060c \u0644\u0630\u0644\u0643 \u062a\u0645 \u0627\u0644\u0625\u0628\u0642\u0627\u0621 \u0639\u0644\u0649 ExWrapper \u0648\u0633\u064a\u0633\u062a\u0645\u0631 Windows \u0641\u064a \u0628\u062f\u0621 \u0627\u0644\u062a\u0634\u063a\u064a\u0644. \u062a\u0623\u0643\u062f \u0645\u0646 \u0648\u062c\u0648\u062f \u0645\u0633\u0627\u062d\u0629 \u0641\u0627\u0631\u063a\u0629 \u0639\u0644\u0649 \u0627\u0644\u0642\u0631\u0635\u060c \u0648\u0623\u0639\u062f \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631\u060c \u062b\u0645 \u0634\u063a\u0651\u0644 \u0625\u0644\u063a\u0627\u0621 \u0627\u0644\u062a\u062b\u0628\u064a\u062a \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.",
 };
 
 /* Table of tables, indexed by EX_LANG. */

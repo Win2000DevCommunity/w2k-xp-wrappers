@@ -229,6 +229,8 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 /* Registry. */
 #define HKEY_LOCAL_MACHINE    ((HKEY)(ULONG_PTR)0x80000002u)
 #define HKEY_CURRENT_USER     ((HKEY)(ULONG_PTR)0x80000001u)
+#define KEY_QUERY_VALUE       0x00000001u
+#define KEY_SET_VALUE         0x00000002u
 #define KEY_READ              0x00020019u
 #define KEY_WRITE             0x00020006u
 #define KEY_ALL_ACCESS        0x000F003Fu
@@ -397,6 +399,7 @@ __declspec(dllimport) LONG WINAPI RegSetValueExW(HKEY key, LPCWSTR name, DWORD r
 __declspec(dllimport) LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, DWORD *res, DWORD *type, BYTE *data, DWORD *cb);
 __declspec(dllimport) LONG WINAPI RegDeleteValueW(HKEY key, LPCWSTR name);
 __declspec(dllimport) LONG WINAPI RegDeleteKeyW(HKEY key, LPCWSTR sub);
+__declspec(dllimport) LONG WINAPI RegEnumKeyExW(HKEY key, DWORD index, LPWSTR name, DWORD *cchName, DWORD *res, LPWSTR cls, DWORD *cchCls, void *lastWrite);
 __declspec(dllimport) LONG WINAPI RegCloseKey(HKEY key);
 __declspec(dllimport) BOOL WINAPI OpenProcessToken(HANDLE proc, DWORD access, HANDLE *token);
 __declspec(dllimport) BOOL WINAPI LookupPrivilegeValueW(LPCWSTR sys, LPCWSTR name, LUID *luid);
@@ -682,51 +685,176 @@ static void WfpStopWatcher(void)
     if (g_SfcTerminateWatcher) g_SfcTerminateWatcher();
 }
 
-/* Copy one file into place, replacing whatever is there -- robustly, even when
-   the target DLL or EXE is currently in use. Returns TRUE on success.
+/* Forward declarations: the WFP-trust diagnostic logger (Section 6b) and the
+   restart-time delete (below). */
+static void TrustLog(const char *msg);
+static void ScheduleDelete(const WCHAR *path);
 
-   This is the live-replacement mechanism the UMDF-W2K installer proved out on
-   Windows 2000 SP4:
-     1. Tell WFP to accept the change (WfpAllow) and clear read-only/system/hidden
-        attributes that would block the write.
-     2. Try a plain overwrite -- it lands at once when the target is not in use.
-     3. If that fails (the file is open or image-mapped), RENAME IT ASIDE on the
-        same volume. NTFS lets an open/mapped image be renamed, and processes keep
-        using the copy they already mapped, so the real path is freed immediately
-        and the new file is copied straight into it -- a LIVE replacement in this
-        session, which (unlike a boot-time pending rename) WFP does not revert.
-        The displaced original is queued for deletion on the next reboot.
-     4. Only if even the rename-aside fails do we fall back to a staged reboot
-        swap (which WFP would revert on W2K, so it is a genuine last resort). */
-static BOOL CopyOne(const WCHAR *src, const WCHAR *dst)
+/* Let the next boot's Session Manager carry out the restart-time moves that
+   involve a file Windows File Protection guards. Returns TRUE when the
+   permission is recorded.
+
+   Windows 2000's smss.exe works through PendingFileRenameOperations early in
+   each boot, and it checks every queued operation against WFP's list of
+   protected files (sfcfiles.dll!SfcGetFiles: kernel32.dll, ntdll.dll, msi.dll
+   and the rest). An operation whose source OR target is a protected file is
+   not carried out -- and when it is the TARGET that is protected, smss deletes
+   the SOURCE file instead, treating it as an unauthorised replacement. The one
+   exception is a boot for which
+       HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AllowProtectedRenames
+   is a nonzero REG_DWORD: smss then performs every queued operation as it was
+   written. smss reads that value with RTL_QUERY_REGISTRY_DELETE, so the
+   permission is consumed by the very next boot and never lingers. This is the
+   mechanism Microsoft's own Windows 2000 update installer uses to replace
+   protected files that are in use; ExWrapper sets it only when it has just
+   queued such a move. (Reverse engineered from Windows 2000's smss.exe --
+   SmpProcessFileRenames and its registry configuration table; see
+   DEFERRED_LOWLEVEL.md, "the uninstall left a Windows that no longer started".)
+
+   Without it, an uninstall that queued "the backup of kernel32.dll -> system32"
+   had the backup deleted at the restart while the augmented kernel32.dll stayed
+   -- forwarding into an ExKernel.dll the same restart removed, so Windows no
+   longer started. */
+static BOOL AllowProtectedBootRenames(void)
 {
-    static WCHAR trash[520], staged[520];
-    ULONG p;
+    static const WCHAR kSessionManager[] = L"SYSTEM\\CurrentControlSet\\Control\\Session Manager";
+    HKEY key;
+    DWORD allow = 1;
+    BOOL recorded = FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSessionManager, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        recorded = RegSetValueExW(key, L"AllowProtectedRenames", 0, REG_DWORD,
+                                  (const BYTE *)&allow, sizeof(allow)) == ERROR_SUCCESS;
+        RegCloseKey(key);
+    }
+    TrustLog(recorded ? "restart moves: protected files allowed for the next boot (AllowProtectedRenames)"
+                      : "restart moves: FAILED to set AllowProtectedRenames -- protected moves will be refused");
+    return recorded;
+}
+
+/* "<path><suffix>" into out (520 WCHARs). */
+static void SiblingName(WCHAR *out, const WCHAR *path, const char *suffix)
+{
+    ULONG p = 0;
+    WAppend(out, &p, path);
+    WAppendAscii(out, &p, suffix);
+}
+
+/* A free name to rename `target` aside to: "<target>.exwold", or -- when an
+   earlier replacement's displaced copy still holds that name because it is
+   still in use (it is deleted at the restart) -- "<target>.exwold1" ... 9.
+   Returns FALSE when all ten are taken. */
+static BOOL PickAsideName(const WCHAR *target, WCHAR *aside)
+{
+    static const char *const kAsideSuffixes[] = {
+        ".exwold", ".exwold1", ".exwold2", ".exwold3", ".exwold4",
+        ".exwold5", ".exwold6", ".exwold7", ".exwold8", ".exwold9"
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(kAsideSuffixes) / sizeof(kAsideSuffixes[0]); i++) {
+        SiblingName(aside, target, kAsideSuffixes[i]);
+        if (!FileExists(aside)) return TRUE;
+        SetFileAttributesW(aside, FILE_ATTRIBUTE_NORMAL);
+        if (DeleteFileW(aside)) return TRUE;          /* a stale copy no longer in use */
+    }
+    return FALSE;
+}
+
+/* Replacing a file is split in two so that a failure can never leave its name
+   empty -- for kernel32.dll or ntdll.dll that would be a Windows that no
+   longer starts:
+
+   StageReplacement(src, dst)  copies the new file beside its target as
+       "<dst>.exnew". This is the only step that needs disk space, so it is the
+       step that can fail -- and when it fails nothing at all has changed.
+
+   CommitReplacement(dst)      puts "<dst>.exnew" in the target's place. Both
+       files are in the same folder, so this is renames only (no copying, no
+       space needed):
+         1. tell WFP to accept the change (WfpAllow) and clear the read-only /
+            system / hidden attributes that would block a rename;
+         2. rename the current file aside ("<dst>.exwold"). NTFS lets an open or
+            image-mapped file be renamed, and every process keeps the copy it
+            already mapped, so this works for a DLL in use -- even kernel32.dll;
+         3. rename the staged file into the freed name. The new file is in place
+            at once, LIVE, in this session. (Should that rename fail, the
+            displaced file is renamed straight back, so the name is never left
+            empty.) The displaced file is deleted now when nothing uses it, or
+            at the next restart;
+         4. only when even the rename aside is impossible is the swap queued for
+            the next restart -- with AllowProtectedBootRenames(), without which
+            Windows 2000's Session Manager would refuse it for a protected file
+            and delete the staged copy instead.
+
+   CopyOne(src, dst) is both steps for one file. The uninstall stages EVERY file
+   first and commits only when all of them are staged, so it either puts all of
+   Windows' files back or changes nothing (StageWindowsFiles and
+   CommitWindowsFiles, Section 12). */
+static BOOL StageReplacement(const WCHAR *src, const WCHAR *dst)
+{
+    static WCHAR staged[520];
+    SiblingName(staged, dst, ".exnew");
+    SetFileAttributesW(staged, FILE_ATTRIBUTE_NORMAL);   /* an earlier attempt's copy */
+    if (CopyFileW(src, staged, FALSE)) return TRUE;
+    DeleteFileW(staged);                    /* never leave a partial copy to swap in */
+    return FALSE;
+}
+
+/* Undo StageReplacement (when the operation it was staged for is abandoned). */
+static void DiscardReplacement(const WCHAR *dst)
+{
+    static WCHAR staged[520];
+    SiblingName(staged, dst, ".exnew");
+    SetFileAttributesW(staged, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileW(staged);
+}
+
+static BOOL CommitReplacement(const WCHAR *dst)
+{
+    static WCHAR staged[520], aside[520];
+    SiblingName(staged, dst, ".exnew");
+    if (!FileExists(staged)) return FALSE;            /* nothing staged to commit */
 
     WfpAllow(dst);
-    SetFileAttributesW(dst, FILE_ATTRIBUTE_NORMAL);
-    if (CopyFileW(src, dst, FALSE)) return TRUE;          /* not in use: done now  */
-
-    /* In use: free the path by renaming the live file aside, then copy over it. */
-    p = 0; WAppend(trash, &p, dst); WAppendAscii(trash, &p, ".exwold");
-    DeleteFileW(trash);                                   /* clear any stale aside */
-    if (MoveFileExW(dst, trash, MOVEFILE_REPLACE_EXISTING)) {
-        MoveFileExW(trash, 0, MOVEFILE_DELAY_UNTIL_REBOOT);   /* delete old on boot */
-        if (CopyFileW(src, dst, FALSE)) return TRUE;
+    if (!FileExists(dst)) {
+        if (MoveFileExW(staged, dst, 0)) return TRUE;  /* a new file: just name it */
+    } else {
+        SetFileAttributesW(dst, FILE_ATTRIBUTE_NORMAL);
+        if (PickAsideName(dst, aside) && MoveFileExW(dst, aside, 0)) {
+            if (MoveFileExW(staged, dst, 0)) {
+                SetFileAttributesW(aside, FILE_ATTRIBUTE_NORMAL);
+                if (!DeleteFileW(aside)) {            /* still mapped somewhere   */
+                    ScheduleDelete(aside);
+                    g_rebootNeeded = TRUE;
+                }
+                return TRUE;
+            }
+            /* Never leave the name empty: the displaced file goes straight
+               back. (Should even that fail, the swap below fills the name at
+               the restart and the displaced copy is deleted then.) */
+            if (!MoveFileExW(aside, dst, 0)) ScheduleDelete(aside);
+        }
     }
 
-    /* Last resort: stage beside the target and swap it on the next reboot. */
-    p = 0; WAppend(staged, &p, dst); WAppendAscii(staged, &p, ".new");
-    if (CopyFileW(src, staged, FALSE) &&
-        MoveFileExW(staged, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
+    /* Even the rename aside is impossible: swap at the next restart. */
+    if (MoveFileExW(staged, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
+        AllowProtectedBootRenames();
         g_rebootNeeded = TRUE;
         return TRUE;
     }
     return FALSE;
 }
 
-/* Forward declaration: the WFP-trust diagnostic logger (defined in Section 6b). */
-static void TrustLog(const char *msg);
+/* Copy one file into place, replacing whatever is there -- safely, even when
+   the target DLL or EXE is in use (see StageReplacement / CommitReplacement).
+   Returns TRUE when the new file is in place, or certainly will be at the next
+   restart. */
+static BOOL CopyOne(const WCHAR *src, const WCHAR *dst)
+{
+    if (!StageReplacement(src, dst)) return FALSE;     /* nothing changed */
+    if (CommitReplacement(dst)) return TRUE;
+    DiscardReplacement(dst);
+    return FALSE;
+}
 
 /* TRUE when a restart-time move of `source` is already queued -- by an earlier
    run of this installer whose restart has not happened yet. Windows keeps the
@@ -776,7 +904,8 @@ static BOOL PendingRenameQueuedFrom(const WCHAR *source)
     return queued;
 }
 
-/* Point Windows File Protection's own cache at the augmented DLL.
+/* Point Windows File Protection's own cache at a new file (the augmented DLL
+   at install, Windows' own original again at uninstall).
 
    Windows 2000 keeps a signed copy of every protected system file in
    %windir%\system32\dllcache. When a protected file in system32 changes, WFP
@@ -791,11 +920,14 @@ static BOOL PendingRenameQueuedFrom(const WCHAR *source)
    copy and queue a PendingFileRenameOperations swap, which smss applies at the
    next boot BEFORE WFP starts.
 
-   Returns TRUE if the cached copy now holds the augmented file (so a live
+   stageDir is where a locked cache copy's replacement waits for the boot (a
+   folder nothing deletes before then).
+
+   Returns TRUE if the cached copy now holds the new file (so a live
    replacement of the system32 copy is safe -- WFP would only "restore" the
-   augmented copy), or FALSE if the cache can only be updated at the next boot (so
+   new copy), or FALSE if the cache can only be updated at the next boot (so
    the system32 copy must be deferred to boot too, see ReplaceSystemDll). */
-static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
+static BOOL UpdateDllCacheStagedIn(const WCHAR *srcNew, const WCHAR *sysName, const WCHAR *stageDir)
 {
     static WCHAR cacheDir[520], cache[520], cstage[520];
     ULONG p;
@@ -812,7 +944,7 @@ static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
        INTO the cache at the next boot -- before WFP starts, when the cache copy is
        no longer held. (A matching rename-aside swaps the system32 copy the same
        boot; see ReplaceSystemDll.) */
-    PathJoin(cstage, g_installDir, sysName);        /* <installdir>\<name>           */
+    PathJoin(cstage, stageDir, sysName);            /* <stage dir>\<name>            */
     p = WLen(cstage); WAppendAscii(cstage, &p, ".cachenew");
     if (PendingRenameQueuedFrom(cstage)) {
         /* An earlier run queued this move and the restart has not happened yet:
@@ -833,7 +965,14 @@ static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
     } else {
         TrustLog("dllcache: FAILED to stage/schedule boot-swap for locked cache");
     }
-    return FALSE;                                   /* cache augmented only at boot  */
+    return FALSE;                                   /* cache updated only at boot    */
+}
+
+/* The installer's case: a locked cache copy's replacement waits in the
+   install directory. */
+static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
+{
+    return UpdateDllCacheStagedIn(srcNew, sysName, g_installDir);
 }
 
 /* Queue a boot-time rename-aside replacement of an in-use protected file, applied
@@ -845,6 +984,9 @@ static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
      1. rename the live target aside (NTFS allows renaming even a mapped image),
      2. move the staged augmented file into the freed path,
      3. delete the displaced original.
+   Steps 1 and 2 name a protected file, so Windows 2000's Session Manager
+   performs them only with AllowProtectedBootRenames() set for that boot
+   (otherwise it skips step 1 and DELETES the staged file at step 2).
    The augmented file is staged beside the target now; the swap happens at boot.
    Returns TRUE if staging succeeded. */
 static BOOL SchedulePendingReplaceAside(const WCHAR *target, const WCHAR *srcNew)
@@ -860,6 +1002,7 @@ static BOOL SchedulePendingReplaceAside(const WCHAR *target, const WCHAR *srcNew
             TrustLog("sys32: FAILED to refresh the already-queued staged copy");
             return FALSE;
         }
+        AllowProtectedBootRenames();
         g_rebootNeeded = TRUE;
         TrustLog("sys32: boot rename-aside already queued -- staged copy refreshed");
         return TRUE;
@@ -872,6 +1015,7 @@ static BOOL SchedulePendingReplaceAside(const WCHAR *target, const WCHAR *srcNew
     MoveFileExW(target, aside, MOVEFILE_DELAY_UNTIL_REBOOT);                              /* 1 */
     MoveFileExW(staged, target, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING); /* 2 */
     MoveFileExW(aside, 0, MOVEFILE_DELAY_UNTIL_REBOOT);                                   /* 3 */
+    AllowProtectedBootRenames();
     g_rebootNeeded = TRUE;
     TrustLog("sys32: boot rename-aside scheduled for a locked KnownDLL");
     return TRUE;
@@ -950,48 +1094,55 @@ static void RegSetDword(HKEY key, const WCHAR *name, DWORD value)
     RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
 }
 
-/* Turn off Windows File Protection so the augmented system DLLs survive the boot
-   that swaps them in. Without this, WFP notices the protected files in system32
-   changed and restores the stock copies from %windir%\system32\dllcache moments
-   after smss applies our renames -- which is exactly why an otherwise-correct
-   swap reverts to stock after the first reboot.
-
-   0xFFFFFF9D is the documented Windows 2000 / XP SFCDisable value that disables
-   WFP without a kernel debugger attached; SFCScan=0 also stops the scan WFP runs
-   at each boot. winlogon reads both when it initialises WFP, which happens AFTER
-   smss has already applied the pending renames, so the augmented DLLs are in
-   place before WFP could act -- and now it doesn't act at all. UpdateDllCache()
-   provides a second line of defence by making the cache itself hold the
-   augmented files. */
-static void DisableWfp(void)
+/* Delete a registry key with everything beneath it. Windows 2000's
+   RegDeleteKey removes only a key that has no subkeys (RegDeleteTree arrived
+   with Windows Vista), and the install record has some: the resident's
+   per-program settings, SOFTWARE\ExWrapper\AppCompat and \LoaderRelax. So
+   every subkey is deleted first, deepest first, then the key itself. Returns
+   the result of deleting the key itself (ERROR_SUCCESS once it is gone). The
+   record is only ever a few levels deep, so the recursion is shallow. */
+static LONG RegDeleteKeyTree(HKEY root, const WCHAR *subKey)
 {
-    HKEY k;
-    /* The documented SFCDisable/SFCScan values: SFCDisable=0xFFFFFF9D fully
-       disables WFP on Windows XP, and SFCScan=0 stops the boot-time rescan on
-       both. On Windows 2000 SP4 the 0xFFFFFF9D trick does NOT take effect (it is
-       an XP-era value), so these are only a harmless belt-and-suspenders here; the
-       real Windows 2000 mechanism is per-file: WfpAllow() (SfcFileException) tells
-       the running WFP watcher to accept each augmented DLL as it is replaced live,
-       and UpdateDllCache() keeps WFP's own cache copy augmented. Setting SFCScan=0
-       additionally guarantees WFP never rescans the protected set at a later boot. */
-    if (OpenHklmWrite(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", &k)) {
-        RegSetDword(k, L"SFCDisable", 0xFFFFFF9D);
-        RegSetDword(k, L"SFCScan", 0);
-        RegCloseKey(k);
+    HKEY key;
+    if (RegOpenKeyExW(root, subKey, 0, KEY_ALL_ACCESS, &key) == ERROR_SUCCESS) {
+        for (;;) {
+            WCHAR child[256];
+            DWORD childLength = sizeof(child) / sizeof(child[0]);
+            /* Always index 0: each pass deletes the subkey it found. */
+            if (RegEnumKeyExW(key, 0, child, &childLength, 0, 0, 0, 0) != ERROR_SUCCESS) break;
+            if (RegDeleteKeyTree(key, child) != ERROR_SUCCESS) break;   /* never spin */
+        }
+        RegCloseKey(key);
     }
-    /* Stop WFP's watcher for this session so the KnownDLL (kernel32/ntdll/...)
-       live replacements are not restored while we make them. SfcFileException
-       alone handles ordinary protected files, but the KnownDLLs are reverted so
-       aggressively that the watcher has to be halted outright for the swap. */
-    WfpStopWatcher();
+    return RegDeleteKeyW(root, subKey);
 }
+
+/* Windows File Protection and the swaps -- what the installer does, and what it
+   no longer does.
+
+   Earlier versions also wrote Winlogon\SFCDisable = 0xFFFFFF9D and SFCScan = 0
+   here, believing WFP restored the stock DLLs "moments after smss applied our
+   renames". That was a misdiagnosis: a restart-time swap onto a protected file
+   is refused by the Session Manager itself, which deletes the staged file (see
+   AllowProtectedBootRenames). And the switch does nothing useful on Windows
+   2000 SP4 -- sfc.dll maps 0xFFFFFF9D to 1, which disables WFP only while a
+   kernel debugger is attached -- so it is no longer written, and the uninstall
+   gives the value back Windows' default (RestoreWfpSettings, Section 12).
+
+   What does work is per-session and per-file: WfpStopWatcher() halts WFP's
+   watcher for this session before the KnownDLL swaps (SfcFileException alone
+   was not enough for them in testing), WfpAllow() accepts each change, and the
+   per-installation catalog (Section 10d) makes WFP accept the augmented files
+   for good, at every later boot. */
 
 /*===========================================================================
   Section 6b -- Windows File Protection trust via a signed catalog.
 
   On a clean Windows 2000 SP4 image WFP restores any protected system file whose
   Authenticode hash is not found in an installed, trusted catalog -- which is why
-  a live or boot-time swap of ntdll/kernel32/... reverts to stock moments later.
+  a live swap of ntdll/kernel32/... reverts to stock moments later. (A swap
+  queued for the restart never even happens: the Session Manager refuses it
+  unless that boot is allowed protected renames -- AllowProtectedBootRenames.)
   Rather than fight WFP file by file, ExWrapper does exactly what a Microsoft
   service pack or rollup does: it ships a catalog listing the augmented DLLs'
   Authenticode hashes, signed by a certificate it anchors in the machine's
@@ -2216,8 +2367,11 @@ static void AugmentSystemDlls(HKEY record)
        copy it does not accept either, and Windows would ask for its CD. Where
        no trusted augmentation can be put in place, an earlier ExWrapper's
        augmentation goes too and Windows' own original comes back (Microsoft's
-       catalogs vouch for it), so the machine is always in a state WFP accepts. */
-    DisableWfp();
+       catalogs vouch for it), so the machine is always in a state WFP accepts.
+       WFP's watcher is halted for this session first (see the note above
+       Section 6b on what the installer does to WFP, and what it no longer
+       does). */
+    WfpStopWatcher();
     for (i = 0; i < dllCount; i++) {
         static WCHAR stagePath[520];
         SYSAUG_DLL *dll = &g_sysAugDlls[i];
@@ -2337,8 +2491,7 @@ static void DoInstall(void)
        files known when the package was built (the Windows Installer 4.5
        binaries, Step 6); the system DLLs augmented on this machine get their own
        catalog and root, made here (Section 10d, which also stops the WFP watcher
-       for this session and sets the SFCDisable/SFCScan switches -- DisableWfp --
-       as belt-and-suspenders). */
+       for this session). */
     InstallWfpTrust();
     AugmentSystemDlls(rec);
     ProgressStep();
@@ -2575,53 +2728,214 @@ static void DoInstall(void)
 
 /*===========================================================================
   Section 12 -- the uninstall sequence (reverses the install from the record).
+
+  Order matters, because every augmented system DLL forwards into the
+  ExWrapper modules: a Windows whose kernel32.dll still forwards into an
+  ExKernel.dll that is gone does not start. So Windows' own files go back
+  FIRST, and ExWrapper's own files go only once that has succeeded:
+
+    1. stage Windows' own copy of every file the install replaced beside its
+       target (StageWindowsFiles). This is the only step that needs disk
+       space; when it fails, the uninstall stops having changed nothing;
+    2. remove the Start Menu shortcuts, the resident and the services (with
+       the ExW2kSvc LSA package registration, see ExUninstallServiceAccountHost);
+    3. put Windows' files in place -- WFP's cache first, then system32 itself,
+       LIVE (CommitWindowsFiles; see StageReplacement / CommitReplacement);
+    4. only then remove ExWrapper's own files and settings: the modules, the
+       WMI COM server, the side-by-side assemblies and Windows XP system files,
+       the WFP trust, the staged augmented copies, the install record and the
+       install folder -- each now, or at the restart when it is in use.
+
+  Why step 3 is live and not queued for the restart: Windows 2000's Session
+  Manager refuses a restart-time move onto a WFP-protected file unless that
+  boot is explicitly allowed protected renames -- it DELETES the queued file
+  instead (see AllowProtectedBootRenames). A live restore leaves the restart
+  nothing to do but delete ExWrapper's own, unprotected files.
 ===========================================================================*/
+
+#define UNINST_MAX_FILES 64u   /* the backups hold 18 system DLLs and the
+                                  Windows Installer files today */
+
+/* The files the backups folder holds -- Windows' own copy of each file the
+   install replaced -- as StageWindowsFiles staged them. */
+static WCHAR        g_windowsFileNames[UNINST_MAX_FILES][MAX_PATH];
+static unsigned int g_windowsFileCount;
+static BOOL         g_uninstallKept;   /* TRUE when the uninstall stopped early */
+
+/* Log "   <file> ... Done / Failed", the per-file line the install writes too. */
+static void LogFileResult(const WCHAR *fileName, BOOL ok)
+{
+    ULONG p = 0;
+    WAppendAscii(g_line, &p, "   ");
+    WAppend(g_line, &p, fileName);
+    WAppendAscii(g_line, &p, " ... ");
+    WAppend(g_line, &p, ExLangGet(ok ? EX_STR_DONE : EX_STR_FAILED));
+    LogAppend(g_line);
+}
+
+/* Step 1: stage Windows' own copy of every replaced file beside its system32
+   target ("<file>.exnew", StageReplacement). Returns TRUE when every backup is
+   staged (or there are none); on failure every copy staged so far is taken
+   back, so nothing has changed. */
+static BOOL StageWindowsFiles(void)
+{
+    static WCHAR search[520], backup[520], target[520];
+    static WIN32_FIND_DATAW found;
+    HANDLE find;
+    unsigned int i;
+    BOOL ok = TRUE;
+
+    g_windowsFileCount = 0;
+    PathJoin(search, g_backupDir, L"*.*");
+    find = FindFirstFileW(search, &found);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            if (g_windowsFileCount >= UNINST_MAX_FILES) {   /* never restore a part */
+                LogFileResult(found.cFileName, FALSE);
+                ok = FALSE;
+                break;
+            }
+            PathJoin(backup, g_backupDir, found.cFileName);
+            PathJoin(target, g_sysDir, found.cFileName);
+            if (!StageReplacement(backup, target)) {
+                LogFileResult(found.cFileName, FALSE);
+                ok = FALSE;
+                break;
+            }
+            WCopy(g_windowsFileNames[g_windowsFileCount++], found.cFileName);
+        } while (FindNextFileW(find, &found));
+        FindClose(find);
+    }
+    if (!ok) {
+        for (i = 0; i < g_windowsFileCount; i++) {
+            PathJoin(target, g_sysDir, g_windowsFileNames[i]);
+            DiscardReplacement(target);
+        }
+        g_windowsFileCount = 0;
+    }
+    return ok;
+}
+
+/* Step 3: put every staged file in place -- Windows File Protection's own
+   cache (dllcache) first, so WFP's restore source is Windows' file again
+   before system32 changes, then the system32 file itself (CommitReplacement:
+   live; only a file not even renamable is swapped at the restart, with the
+   permission the Session Manager needs). Each backup is deleted once its file
+   is back. Returns the number of files that could not be put back (their
+   backups are kept). */
+static unsigned int CommitWindowsFiles(void)
+{
+    static WCHAR restoreDir[520], backup[520], target[520];
+    unsigned int i, failures = 0;
+
+    /* Where a cache copy WFP holds open gets its original at the restart
+       (UpdateDllCacheStagedIn); nothing deletes this folder before then. */
+    PathJoin(restoreDir, g_installDir, L"restore");
+    CreateDirectoryW(restoreDir, 0);
+
+    /* As the install does before its swaps: stop WFP's watcher for this
+       session, so no change is "restored" while it is being made. (Windows'
+       own files are what WFP would restore anyway; this only keeps it out of
+       the way.) */
+    WfpStopWatcher();
+
+    for (i = 0; i < g_windowsFileCount; i++) {
+        BOOL ok;
+        PathJoin(backup, g_backupDir, g_windowsFileNames[i]);
+        PathJoin(target, g_sysDir, g_windowsFileNames[i]);
+        UpdateDllCacheStagedIn(backup, g_windowsFileNames[i], restoreDir);
+        ok = CommitReplacement(target);
+        if (ok) {
+            SetFileAttributesW(backup, FILE_ATTRIBUTE_NORMAL);
+            if (!DeleteFileW(backup)) ScheduleDelete(backup);
+        } else {
+            failures++;
+        }
+        LogFileResult(g_windowsFileNames[i], ok);
+    }
+
+    /* The folders go once empty: now, or after the restart has moved what
+       waits in them (the queue runs in order). One still holding a backup
+       that could not be put back is kept. */
+    if (!RemoveDirectoryW(restoreDir)) MoveFileExW(restoreDir, 0, MOVEFILE_DELAY_UNTIL_REBOOT);
+    if (failures == 0 && !RemoveDirectoryW(g_backupDir))
+        MoveFileExW(g_backupDir, 0, MOVEFILE_DELAY_UNTIL_REBOOT);
+
+    /* Running programs keep the copies they mapped -- every KnownDLL above
+       all -- until Windows restarts. */
+    g_rebootNeeded = TRUE;
+    return failures;
+}
+
+/* Step 4, Windows File Protection's settings: undo the switch earlier
+   ExWrapper versions wrote at every install. They set Winlogon\SFCDisable to
+   0xFFFFFF9D (and SFCScan to 0, which is already Windows' default). Windows
+   itself never writes that value; on Windows 2000 SP4 its only effect is to
+   switch WFP off whenever a kernel debugger is attached (sfc.dll maps it to
+   1), so the uninstall gives it back Windows' default of 0. Any other value
+   -- one the administrator chose -- is left as it is. */
+static void RestoreWfpSettings(void)
+{
+    static const WCHAR kWinlogonKey[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
+    HKEY key;
+    DWORD value = 0, type = 0, size = sizeof(value);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kWinlogonKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key) != ERROR_SUCCESS)
+        return;
+    if (RegQueryValueExW(key, L"SFCDisable", 0, &type, (BYTE *)&value, &size) == ERROR_SUCCESS &&
+        type == REG_DWORD && value == 0xFFFFFF9Du) {
+        value = 0;
+        RegSetValueExW(key, L"SFCDisable", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+    }
+    RegCloseKey(key);
+}
+
 static void DoUninstall(void)
 {
     int i, n;
-    static WCHAR name[520], src[520], dst[520], group[520], lnk[520];
+    unsigned int failures;
+    static WCHAR name[520], dst[520], group[520], lnk[520];
 
     ProgressInit(6);
-
-    /* ---- Remove Start Menu shortcuts ---- */
     LogStr(EX_STR_UNINSTALLING);
+
+    /* ---- 1. Stage Windows' own files (the one step that can fail for want of
+       disk space -- and then nothing has changed) ---- */
+    LogStr(EX_STR_UNINST_STEP_RESTORE);
+    if (!StageWindowsFiles()) {
+        LogStr(EX_STR_UNINST_KEPT);
+        g_problems++;
+        g_uninstallKept = TRUE;
+        return;
+    }
+    ProgressStep();
+
+    /* ---- 2. Remove the Start Menu shortcuts, then unregister the resident and
+       the services (and the LSA package) while everything they run on is still
+       in place ---- */
     if (StartMenuGroup(group)) {
         PathJoin(lnk, group, L"ExSpoof.lnk");             DeleteFileW(lnk);
         PathJoin(lnk, group, L"Uninstall ExWrapper.lnk"); DeleteFileW(lnk);
     }
-    ProgressStep();
-
-    /* ---- Unregister the resident and the services ---- */
     RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
     ProgressStep();
 
-    /* ---- Restore every backed-up original from the backups folder (on reboot).
-       This covers both the augmented system DLLs and the Windows Installer 4.5
-       binaries -- whatever the installer backed up gets put back. ---- */
-    {
-        static WCHAR bsearch[520];
-        static WIN32_FIND_DATAW bfd;
-        HANDLE bh;
-        PathJoin(bsearch, g_backupDir, L"*.*");
-        bh = FindFirstFileW(bsearch, &bfd);
-        if (bh != INVALID_HANDLE_VALUE) {
-            do {
-                if (bfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-                PathJoin(src, g_backupDir, bfd.cFileName);
-                PathJoin(dst, g_sysDir, bfd.cFileName);
-                MoveFileExW(src, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT);
-                g_rebootNeeded = TRUE;
-            } while (FindNextFileW(bh, &bfd));
-            FindClose(bh);
-        }
-        /* Remove the MSI message resource we added (not an in-box file). */
-        PathJoin(dst, g_sysDir, L"MSIMSG.DLL.MUI");
-        if (!DeleteFileW(dst)) ScheduleDelete(dst);
+    /* ---- 3. Put Windows' own files back: the augmented system DLLs and the
+       Windows Installer binaries -- whatever the install backed up ---- */
+    failures = CommitWindowsFiles();
+    if (failures != 0) {
+        /* A file still augmented forwards into the ExWrapper modules, so they
+           and the install record stay -- the uninstall can be run again. */
+        LogStr(EX_STR_UNINST_KEPT);
+        g_problems += (int)failures;
+        g_uninstallKept = TRUE;
+        return;
     }
     ProgressStep();
 
-    /* ---- Remove the ExWrapper modules from system32 (on reboot if in use) ---- */
+    /* ---- 4. Nothing augmented is left: remove ExWrapper's own files. First
+       the modules in system32 (at the restart when in use) ... ---- */
     n = (int)RegGetExWrapperDword(L"ModuleCount");
     for (i = 0; i < n; i++) {
         WCHAR vname[32]; ULONG p = 0;
@@ -2631,8 +2945,8 @@ static void DoUninstall(void)
             if (!DeleteFileW(dst)) ScheduleDelete(dst);
         }
     }
-    /* ... and the COM servers in WMI's folder: unregistered first (their
-       classes then no longer point at a file about to go), then removed. */
+    /* ... the COM servers in WMI's folder: unregistered first (their classes
+       then no longer point at a file about to go), then removed ... */
     n = (int)RegGetExWrapperDword(L"WbemModuleCount");
     for (i = 0; i < n; i++) {
         WCHAR vname[32]; ULONG p = 0;
@@ -2643,16 +2957,22 @@ static void DoUninstall(void)
             if (!DeleteFileW(dst)) ScheduleDelete(dst);
         }
     }
+    /* ... the Windows Installer message resource the install added (not an
+       in-box file) ... */
+    PathJoin(dst, g_sysDir, L"MSIMSG.DLL.MUI");
+    if (!DeleteFileW(dst)) ScheduleDelete(dst);
     ProgressStep();
 
-    /* ---- Remove the Windows XP side-by-side assemblies the install added ---- */
+    /* ... the Windows XP side-by-side assemblies and system files ... */
     RemoveSideBySideAssemblies();
     RemoveXpSystemFiles();
 
-    /* ---- Remove the WFP trust (both catalogs, both roots), the augmented
-       copies made on this machine (<install dir>\sysaug, Section 10d) and the
-       registry footprint (install record + ARP) ---- */
+    /* ... the WFP trust (both catalogs, both roots) and the switch earlier
+       versions set, the augmented copies made on this machine (<install
+       dir>\sysaug, Section 10d) and the registry footprint (install record +
+       Add/Remove Programs) ... */
     RemoveWfpTrust();
+    RestoreWfpSettings();
     {
         static WCHAR stageDir[520], search[520], path[520];
         static WIN32_FIND_DATAW fd;
@@ -2668,14 +2988,15 @@ static void DoUninstall(void)
             } while (FindNextFileW(h, &fd));
             FindClose(h);
         }
-        RemoveDirectoryW(stageDir);
+        if (!RemoveDirectoryW(stageDir)) MoveFileExW(stageDir, 0, MOVEFILE_DELAY_UNTIL_REBOOT);
     }
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, kArpKey);
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, kExWrapperKey);
+    RegDeleteKeyTree(HKEY_LOCAL_MACHINE, kExWrapperKey);   /* with the resident's settings */
     ProgressStep();
 
-    /* The installed tools and this program sit in g_installDir; they are in use
-       as this runs, so schedule the folder's files for deletion on reboot. */
+    /* ... and last the install folder: the installed tools and this program
+       sit there and may be in use as this runs, so what cannot go now goes at
+       the restart -- the folder itself last in the queue, once empty. */
     {
         static WCHAR search[520]; static WIN32_FIND_DATAW fd; HANDLE h;
         PathJoin(search, g_installDir, L"*.*");
@@ -2688,7 +3009,9 @@ static void DoUninstall(void)
             } while (FindNextFileW(h, &fd));
             FindClose(h);
         }
+        if (!RemoveDirectoryW(g_installDir)) MoveFileExW(g_installDir, 0, MOVEFILE_DELAY_UNTIL_REBOOT);
     }
+    ProgressStep();
     LogStr(EX_STR_UNINST_DONE);
 }
 
@@ -2782,7 +3105,12 @@ static void ShowWelcome(HWND dlg)
 static void ShowFinish(HWND dlg)
 {
     g_page = PAGE_FINISH;
-    SetDlgItemTextW(dlg, IDC_HEAD, ExLangGet(g_uninstall ? EX_STR_UNINST_DONE : EX_STR_FINISH_HEAD));
+    /* An uninstall that stopped early (g_uninstallKept) has NOT removed
+       ExWrapper: its heading stays the uninstall's title, and the log above
+       says what to do. */
+    SetDlgItemTextW(dlg, IDC_HEAD,
+                    ExLangGet(!g_uninstall     ? EX_STR_FINISH_HEAD :
+                              g_uninstallKept ? EX_STR_UNINST_TITLE : EX_STR_UNINST_DONE));
     if (g_problems == 0)
         SetDlgItemTextW(dlg, IDC_BODY,
                         ExLangGet(g_rebootNeeded ? EX_STR_FINISH_REBOOT : EX_STR_FINISH_OK));

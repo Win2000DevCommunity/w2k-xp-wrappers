@@ -58,9 +58,11 @@ uninstaller removes the file only when no other program counts on it.
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
 `InstallOSppMof` 1603 (ExCompat) included; an older `ExWrapperSetup.exe` has neither. Installing
-over an earlier ExWrapper is supported and is the normal update path: modules are replaced live
-(rename-aside), the system DLLs are re-staged for the restart, the original-file backups from the
-first install are kept for the uninstaller, and diagnostic DLLs that early test packages installed
+over an earlier ExWrapper is supported and is the normal update path: modules and system DLLs
+are replaced live (each new file staged beside its target, then the file in use renamed aside
+and the staged copy renamed into its name; running programs keep the copy they mapped until the
+restart), the original-file backups from the first install are kept for the uninstaller, and
+diagnostic DLLs that early test packages installed
 (`ExRpcrt4-diag.dll`, `ExRpcrt4-trace.dll`, `ExCompat-trace.dll`) are removed ("removed (no longer
 part of ExWrapper)" in the transcript). The package ships production builds only.
 (`build/assemble_package.sh` lays it out from the build; the VM harness
@@ -70,11 +72,14 @@ restart → Office install path on a fresh copy of the clean SP4 + Rollup 1 imag
 
 ### 1a. Verify the shim install in `system32` (do this every time)
 
-The `kernel32.dll` and `ntdll.dll` swaps are the ones most likely to silently fail:
-they are protected / KnownDLLs, so the installer cannot overwrite them live — it
-schedules a **boot-time** swap and the `/reboot` applies it. If that swap does not land,
-`system32` keeps the *stock* Rollup 1 DLLs and everything downstream mis-behaves in ways
-that look like unrelated bugs.
+The `kernel32.dll` and `ntdll.dll` swaps are the ones that matter most: they are protected
+KnownDLLs, in use by every process, so the installer puts them in by renames (the live file
+renamed aside -- NTFS allows that even for a mapped image -- and the staged copy renamed into
+its name) and the `/reboot` makes Windows map them. Only a file that cannot even be renamed is
+swapped at the restart instead, with `Session Manager\AllowProtectedRenames` set for that boot:
+without it Windows 2000's Session Manager refuses a restart-time move onto a protected file and
+deletes the staged copy, and `system32` keeps the *stock* Rollup 1 DLLs -- everything
+downstream then mis-behaves in ways that look like unrelated bugs.
 
 **A version check is not sufficient here:** the augmented `kernel32`/`ntdll` carry the
 *same* version as Windows' own (e.g. Rollup 1's `5.0.2195.7006`) — the augmentation adds exports
@@ -98,6 +103,20 @@ The versions are Windows' own (the augmentation keeps them) -- on SP4 + Update R
 `shell32` 5.0.3900.7032, `user32` 5.0.2195.7032; each file is a little larger than Windows'
 own (the appended export section). (`%SystemRoot%` derives the Windows dir — WINNT or Windows — at
 runtime; never hardcode it. `E:\VERIFY.BAT` in `vm/` runs this whole check to COM1.)
+
+### 1b. Uninstalling ExWrapper
+
+Add/Remove Programs → "ExWrapper", or `"%ProgramFiles%\ExWrapper\ExWrapperSetup.exe" /uninstall`
+(`/silent /reboot` for a scripted uninstall), then restart. Every augmented system DLL forwards
+into the `Ex*` modules, so the uninstaller works in the one safe order: it stages Windows' own
+original of every file the install replaced (if that fails -- a full disk -- it stops having
+changed nothing, says so, and Windows keeps starting), removes the shortcuts, the resident, the
+services and the LSA package registration, puts the originals back live into `system32` and
+Windows File Protection's cache (`dllcache`), and only then removes the modules, the WFP trust,
+the install record and `%ProgramFiles%\ExWrapper` (what is in use, at the restart). After the
+restart Windows is as it was before ExWrapper; `harness/run-uninstall-check.sh` checks exactly
+that in the test lab. (Office itself is not touched: uninstall it first if it goes too -- it
+needs ExWrapper to run, and its own uninstaller runs through Windows Installer 4.5.)
 
 ## 2. MSXML 6.0 — **REQUIRED, easy to forget (GOTCHA)**
 

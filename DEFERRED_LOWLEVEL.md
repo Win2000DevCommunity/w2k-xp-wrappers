@@ -3407,12 +3407,116 @@ their originals whenever both are on the build host. `ExWrapperSetup.exe` (Secti
     `GAES3-SYSDLL-DIFFERS`: WFP accepted every one under the installation's own root);
     AESPROV 20/20, FILECOPY 15/15, CRYPT32 26/26, OLEI8 6384/6384, 9 of 10 applications start,
     OneNote closes cleanly -- the same results as with the shipped DLLs.
-  * Still open around it: the uninstaller puts Windows' originals back into system32 but leaves
-    the augmented copies in WFP's own cache (`system32\dllcache`), now unsigned once the roots are
-    gone -- harmless until WFP has to restore one of those files, when it would ask for the
-    Windows 2000 CD (it did the same before; the uninstaller should restore the cache copies
-    too). A fresh (non-upgrade) installation takes the same path with system32's own files as
-    the originals; the acceptance runs exercise the upgrade.
+  * The uninstaller now puts Windows' originals back into WFP's own cache (`system32\dllcache`)
+    as well as into system32 -- and, as the first uninstall check showed, it did not actually
+    put them back into system32 at all before; see the next section. A fresh (non-upgrade)
+    installation takes the same path with system32's own files as the originals; the
+    acceptance runs exercise the upgrade.
+
+## FIXED: the uninstall left a Windows that no longer started (2026-12-08)
+
+**Symptom.** The first uninstall check (`harness/run-uninstall-check.sh`, on a copy of the
+machine upgrade run #19 left): the uninstaller reported "ExWrapper was removed. Please restart
+to finish.", Windows restarted -- and never started again. Every boot ended in STOP 0x4C
+(FATAL_UNHANDLED_HARD_ERROR) with `c000021a` (caught with gdb at `KeBugCheckEx`).
+
+**What the image showed** (read offline: `dissect.ntfs` for the file system, `python-registry`
+for the hives):
+  * all 18 augmented DLLs were still in system32 -- `kernel32.dll` still forwarding into an
+    `ExKernel.dll` that the same restart had deleted, like every other module -- so no Win32
+    process could start (winlogon, hence `c000021a`);
+  * the backups folder was gone. The MFT says how: every backup's file record was freed while
+    still in the backups folder (its `$FILE_NAME` still names that folder as parent), and the
+    records' `$LogFile` sequence numbers put all of them in one run at the boot, in the order
+    the uninstaller had queued them. The boot DELETED the backups instead of moving them into
+    system32;
+  * lsass's `Authentication Packages` still listed `ExW2kSvc`, whose DLL was gone -- not what
+    stopped Windows (Windows 2000's lsasrv skips a package it cannot load: `SpmpLoadPackages`
+    counts the packages that load and fails only when none does), but a dangling registration;
+    `HKLM\SOFTWARE\ExWrapper` was still there (Windows 2000's `RegDeleteKey` refuses a key
+    with subkeys, and the resident keeps its per-program settings in `AppCompat` and
+    `LoaderRelax` below it); `Winlogon\SFCDisable` still held the `0xFFFFFF9D` the install
+    had written.
+
+**Root cause -- reverse engineered from Windows 2000's `smss.exe` (5.0.2195,
+`SmpProcessFileRenames` and its registry configuration table).** Before it works through
+`PendingFileRenameOperations`, the Session Manager loads Windows File Protection's list of
+protected files (`sfcfiles.dll!SfcGetFiles`, expanded to NT paths) and checks every queued
+operation against it. An operation whose source or target is a protected file is not carried
+out -- and when it is the TARGET that is protected, smss opens the SOURCE and deletes it
+(`FileDispositionInformation`). The one override is
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AllowProtectedRenames`, a REG_DWORD
+whose nonzero value turns the check off; smss reads it with `RTL_QUERY_REGISTRY_DELETE`, so it
+holds for exactly one boot. (An entry whose source or target starts with `@` also skips the
+check.) The uninstaller had queued `backups\<file> -> !system32\<file>` for every file it
+restores, and every one of them -- the 18 DLLs and the Windows Installer files, `kernel32.dll`,
+`ntdll.dll`, `msi.dll` -- is on the protected list: smss deleted every backup.
+
+It also explains an old note in the installer: "an otherwise-correct boot-time swap reverts to
+stock after the first reboot" had been blamed on WFP and answered by writing
+`SFCDisable = 0xFFFFFF9D` and `SFCScan = 0`. It was smss refusing the swap. And on Windows 2000
+SP4 the switch never did anything useful: `sfc.dll` 5.0.2195.6673 maps `0xFFFFFF9D` to `1`,
+which disables WFP only while a kernel debugger is attached.
+
+**Fix.**
+  * **The uninstall is the install's mirror image: put Windows' files back first, remove
+    ExWrapper's only after.** (1) Stage Windows' own copy of every file the install replaced
+    beside its system32 target -- the only step that needs disk space; when it fails nothing
+    has changed and ExWrapper stays installed ("Some of Windows' own system files could not be
+    put back, so ExWrapper was left in place and Windows will still start...", in all 15
+    languages); (2) shortcuts, the resident, the services, the LSA package; (3) WFP's cache,
+    then system32, **live**: the current file renamed aside, the staged file renamed into its
+    name -- NTFS lets a mapped image be renamed, so this works for `kernel32.dll` and
+    `ntdll.dll`, exactly as the install puts the augmented ones in; (4) only then the modules,
+    the WMI server, the side-by-side assemblies and Windows XP system files, the WFP trust, the
+    staged augmented copies, the install record (with its subkeys) and the install folder. The
+    restart that follows only deletes ExWrapper's own, unprotected files.
+  * **The replacement primitive is transactional.** `CopyOne` used to rename the live file aside
+    BEFORE copying the new one in: a copy that then failed (a full disk) left system32 without
+    the file -- for `kernel32.dll` an unbootable Windows, the displaced file already queued for
+    deletion. Now `StageReplacement` copies the new file beside its target (`<file>.exnew`;
+    nothing changes when it fails) and `CommitReplacement` only renames; should the rename in
+    fail, the displaced file is renamed straight back.
+  * **Every restart-time move that names a protected file sets `AllowProtectedRenames`**
+    (`AllowProtectedBootRenames`) -- the last-resort swap of a file that cannot even be renamed,
+    and the install's cache-deferred rename-aside -- as Microsoft's own update installer does.
+  * `ExUninstallServiceAccountHost` (run by `ExSvcHost /uninstall`) takes `ExW2kSvc` back out of
+    lsass's list: `ExUnregisterServiceAuthPackage`, a new export of `ExW2kSvc.dll`, the exact
+    inverse of the registration -- every other package kept in its order, the value deleted
+    when `ExW2kSvc` was all of it (the state the registration started from). Also fixed: the
+    registration read one character past the stored data when a list carried no terminator.
+  * The installer no longer writes `SFCDisable` / `SFCScan`; the uninstall gives `SFCDisable`
+    back Windows' default `0` when it holds the `0xFFFFFF9D` earlier versions wrote (any other
+    value is the administrator's and stays).
+  * `HKLM\SOFTWARE\ExWrapper` is deleted with everything below it (`RegDeleteKeyTree`).
+
+**Tests.** `test/host/exsvcauth_hosttest.py` (48/0): the two list editors over a stand-in for the
+one registry value -- appended after the existing packages, register-then-unregister gives back
+the original bytes for real Windows 2000 lists, every `ExW2kSvc` entry in any letter case taken
+out and nothing else, the value deleted when it was all of it, lists ending in zero, one or three
+NULs, a key that cannot be opened, a write or delete that fails, a list too large to parse (all
+reported, the list unchanged), only that key and value opened, every key closed.
+`harness/run-uninstall-check.sh` now also reads the image after the graceful power-down
+(`harness/uninstall_offline_check.py`): the LSA list, pending restart operations, the service,
+the install record and Add/Remove Programs entry, `SFCDisable`, `AppInit_DLLs`, both roots, every
+module, any `*.exnew` / `*.exwold*` / `*.new` / `*.cachenew` left in system32 or dllcache,
+`%ProgramFiles%\ExWrapper` (its localized name read from the hive), both catalogs, and the
+originals byte for byte in system32 and dllcache, and Windows' own Windows Installer files
+against the clean master image. On the image of the failed check it reports exactly the
+findings above (and the four protected Windows Installer files not restored either;
+`msisip.dll`, which WFP does not protect, was).
+
+**Validated on Windows 2000 (2026-12-08).** Upgrade acceptance run #20 with this installer --
+the modules, the 18 system DLLs and the Windows Installer files all replaced through the new
+staged replacement -- gives the results of run #19 (`GAES3-SYSAUG-COUNT 18` with no DIFFERS,
+AESPROV 20/20, FILECOPY 15/15, CRYPT32 26/26, OLEI8 6384/6384, 9 of 10 applications). The
+uninstall check on the machine it left, with the uninstaller Add/Remove Programs runs: all 23
+files put back ("... Done" each), Windows restarted and logged on, phase B found the 18
+originals byte-identical in system32 and dllcache and nothing of ExWrapper left; offline: the
+Windows Installer files identical to the clean master's, lsass's list back to `msv1_0` alone, no
+pending restart operation, no service, no install record or Add/Remove Programs entry,
+`SFCDisable` back to 0, neither root, no module, no leftover file -- "RESULT: the machine is as
+Windows had it".
 
 ## Rollup 1 rebase — the augmented system DLLs are built on Update Rollup 1 (KB891861)
 

@@ -24,8 +24,10 @@
  * kernel lacks (exsvchost_memcond.c).
  *
  * Usage:
- *     ExSvcHost.exe /install     register as a LocalSystem auto-start service
- *     ExSvcHost.exe /uninstall   stop and remove the service
+ *     ExSvcHost.exe /install     register as a LocalSystem auto-start service,
+ *                                and the ExW2kSvc LSA package with lsass
+ *     ExSvcHost.exe /uninstall   stop and remove the service, and take the
+ *                                ExW2kSvc LSA package back out of lsass's list
  *     ExSvcHost.exe              (run by the SCM) host the configured targets
  *============================================================================*/
 #include "excore.h"   /* base Win32 types only; no ExCore runtime dependency */

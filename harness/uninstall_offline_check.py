@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""
+uninstall_offline_check.py -- the host-side half of the uninstall check
+(harness/run-uninstall-check.sh). After ExWrapper has been uninstalled, Windows
+restarted, phase B (diagnostics/UCHECK.src.bat) ran and the guest was powered
+down gracefully, this reads the system image directly -- NTFS through
+dissect.ntfs, the registry hives through python-registry -- and reports
+everything of ExWrapper's that is left behind, and every place where the
+machine is not as Windows had it before ExWrapper:
+
+  registry, SYSTEM hive (the control set Select\\Current names):
+    * lsass's "Authentication Packages" no longer lists ExW2kSvc;
+    * Session Manager holds no AllowProtectedRenames and no pending
+      PendingFileRenameOperations / PendingFileRenameOperations2;
+    * the ExW2kServiceAccountHost service is gone;
+  registry, SOFTWARE hive:
+    * SOFTWARE\\ExWrapper and the Add/Remove Programs entry are gone;
+    * Winlogon\\SFCDisable is not the 0xFFFFFF9D earlier versions wrote;
+    * AppInit_DLLs no longer names ExCompat.dll;
+    * neither root (the build's, nor the one the installation made) is left
+      in the machine's ROOT store;
+  files:
+    * the ExWrapper modules (the package's modules\\*.dll in system32,
+      wbem\\*.dll in system32\\wbem) are gone;
+    * no file a replacement leaves beside its target (*.exnew, *.exwold,
+      *.exwold1-9, *.new, *.cachenew) remains in system32 or its dllcache;
+    * %ProgramFiles%\\ExWrapper is gone (the folder's real name is read from
+      the SOFTWARE hive: localized Windows 2000 names it differently);
+    * both catalogs are gone from the catalog store;
+    * every Windows 2000 original the install had augmented (the test lab's
+      copies, never shipped) is byte-identical in system32 and dllcache;
+    * with --reference-image (the clean Windows 2000 image the machine was
+      installed from): Windows' own Windows Installer files are back, byte for
+      byte, in system32 and dllcache, and the message resource the install
+      added (MSIMSG.DLL.MUI) is gone.
+
+Nothing about the image is assumed: the Windows folder is found by looking for
+system32\\config\\SYSTEM (WINNT, Windows, or any other name), the NTFS partition
+from the partition table.
+
+Usage:
+  uninstall_offline_check.py IMAGE --package DIR --pristine DIR [--root THUMBPRINT]...
+                             [--reference-image CLEAN_IMAGE]
+Prints one line per finding ("LEFT: ...", "DIFFERS: ...", "NOTE: ..."), then
+"OFFLINE-RESULT: clean" or "OFFLINE-RESULT: <n> finding(s)". Exit status 0 =
+clean, 1 = findings, 2 = the image could not be read.
+"""
+import argparse
+import os
+import struct
+import sys
+import tempfile
+
+from dissect.ntfs import NTFS
+from Registry import Registry
+
+SECTOR = 512
+NTFS_PARTITION_TYPES = (0x07,)
+REPLACEMENT_SUFFIXES = (".exnew", ".new", ".cachenew", ".exwold") + tuple(".exwold%d" % i for i in range(1, 10))
+CATALOG_STORE = ("system32", "CatRoot", "{F750E6C3-38EE-11D1-85E5-00C04FC295EE}")
+CATALOG_NAMES = ("exwrap.cat", "exwrapsys.cat")
+SERVICE_NAME = "ExW2kServiceAccountHost"
+LSA_PACKAGE = "exw2ksvc"
+SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
+# The Windows Installer files the install replaces (backing up Windows' own), and
+# the one it adds.
+WINDOWS_INSTALLER_FILES = ("msi.dll", "msiexec.exe", "msihnd.dll", "msimsg.dll", "msisip.dll")
+WINDOWS_INSTALLER_ADDED = "MSIMSG.DLL.MUI"
+
+
+class OffsetFile:
+    """A file object for the NTFS volume that starts `base` bytes into the disk."""
+
+    def __init__(self, handle, base):
+        self.handle, self.base = handle, base
+
+    def seek(self, position, whence=0):
+        if whence == 0:
+            return self.handle.seek(self.base + position) - self.base
+        return self.handle.seek(position, whence) - self.base
+
+    def tell(self):
+        return self.handle.tell() - self.base
+
+    def read(self, count=-1):
+        return self.handle.read(count)
+
+
+def ntfs_partition_offset(image_handle):
+    """Byte offset of the first NTFS partition in the MBR partition table."""
+    image_handle.seek(0)
+    mbr = image_handle.read(SECTOR)
+    for index in range(4):
+        entry = mbr[446 + 16 * index: 446 + 16 * (index + 1)]
+        partition_type = entry[4]
+        first_sector = struct.unpack("<I", entry[8:12])[0]
+        if partition_type in NTFS_PARTITION_TYPES and first_sector:
+            return first_sector * SECTOR
+    raise RuntimeError("no NTFS partition in the partition table")
+
+
+class Volume:
+    """Case-insensitive path access to the NTFS volume."""
+
+    def __init__(self, image_handle):
+        self.ntfs = NTFS(OffsetFile(image_handle, ntfs_partition_offset(image_handle)))
+
+    def record(self, *parts):
+        """The MFT record at the path (components matched case-insensitively), or None."""
+        record = self.ntfs.mft.root
+        for part in parts:
+            try:
+                entries = record.listdir(dereference=True)
+            except Exception:
+                return None
+            match = next((entry for name, entry in entries.items() if name.lower() == part.lower()), None)
+            if match is None:
+                return None
+            record = match
+        return record
+
+    def exists(self, *parts):
+        return self.record(*parts) is not None
+
+    def read(self, *parts):
+        record = self.record(*parts)
+        return None if record is None else record.open().read()
+
+    def names(self, *parts):
+        record = self.record(*parts)
+        if record is None:
+            return []
+        try:
+            return list(record.listdir(ignore_dos=True).keys())
+        except Exception:
+            return []
+
+    def windows_folder(self):
+        """The folder holding system32\\config\\SYSTEM (WINNT, Windows, ...)."""
+        for name in self.names():
+            if self.exists(name, "system32", "config", "SYSTEM"):
+                return name
+        raise RuntimeError("no Windows folder (system32\\config\\SYSTEM) on the volume")
+
+
+def open_hive(volume, windows, hive_name, scratch):
+    data = volume.read(windows, "system32", "config", hive_name)
+    if data is None:
+        raise RuntimeError("no %s hive" % hive_name)
+    path = os.path.join(scratch, hive_name)
+    with open(path, "wb") as handle:
+        handle.write(data)
+    return Registry.Registry(path)
+
+
+def open_key(hive, path):
+    try:
+        return hive.open(path)
+    except Registry.RegistryKeyNotFoundException:
+        return None
+
+
+def value_of(key, name):
+    if key is None:
+        return None
+    try:
+        return key.value(name).value()
+    except Registry.RegistryValueNotFoundException:
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("image")
+    parser.add_argument("--package", required=True, help="the assembled package (dist/ExWrapperSetup)")
+    parser.add_argument("--pristine", required=True, help="the Windows 2000 originals of the augmented DLLs")
+    parser.add_argument("--root", action="append", default=[], help="a root thumbprint that must be gone")
+    parser.add_argument("--reference-image", help="the clean image the machine was installed from")
+    arguments = parser.parse_args()
+
+    findings = []
+
+    def finding(text):
+        findings.append(text)
+        print(text)
+
+    try:
+        image_handle = open(arguments.image, "rb")
+        volume = Volume(image_handle)
+        windows = volume.windows_folder()
+    except Exception as error:                                   # noqa: BLE001
+        print("OFFLINE-ERROR: cannot read the image: %s" % error)
+        return 2
+
+    with tempfile.TemporaryDirectory() as scratch:
+        system_hive = open_hive(volume, windows, "SYSTEM", scratch)
+        software_hive = open_hive(volume, windows, "SOFTWARE", scratch)
+
+        # ---- SYSTEM: the control set Windows boots with ----
+        current = value_of(open_key(system_hive, "Select"), "Current")
+        control_set = "ControlSet%03d" % current
+        lsa = open_key(system_hive, control_set + "\\Control\\Lsa")
+        packages = value_of(lsa, "Authentication Packages") or []
+        if any(package.lower() == LSA_PACKAGE for package in packages):
+            finding("LEFT: lsass Authentication Packages still lists ExW2kSvc %s" % packages)
+        session_manager = open_key(system_hive, control_set + "\\Control\\Session Manager")
+        for name in ("AllowProtectedRenames", "PendingFileRenameOperations", "PendingFileRenameOperations2"):
+            if value_of(session_manager, name) is not None:
+                finding("LEFT: Session Manager value %s = %r" % (name, value_of(session_manager, name)))
+        if open_key(system_hive, control_set + "\\Services\\" + SERVICE_NAME) is not None:
+            finding("LEFT: service %s" % SERVICE_NAME)
+
+        # ---- SOFTWARE ----
+        for path in ("ExWrapper", "Microsoft\\Windows\\CurrentVersion\\Uninstall\\ExWrapper"):
+            if open_key(software_hive, path) is not None:
+                subkeys = [key.name() for key in open_key(software_hive, path).subkeys()]
+                finding("LEFT: registry key SOFTWARE\\%s (subkeys %s)" % (path, subkeys))
+        winlogon = open_key(software_hive, "Microsoft\\Windows NT\\CurrentVersion\\Winlogon")
+        if value_of(winlogon, "SFCDisable") == SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS:
+            finding("LEFT: Winlogon SFCDisable = 0xFFFFFF9D")
+        app_init = value_of(open_key(software_hive, "Microsoft\\Windows NT\\CurrentVersion\\Windows"),
+                            "AppInit_DLLs") or ""
+        if "excompat" in app_init.lower():
+            finding("LEFT: AppInit_DLLs = %r" % app_init)
+        for thumbprint in arguments.root:
+            if open_key(software_hive, "Microsoft\\SystemCertificates\\ROOT\\Certificates\\" + thumbprint):
+                finding("LEFT: root certificate %s in the ROOT store" % thumbprint)
+
+        # ---- files ----
+        system32 = (windows, "system32")
+        for module in sorted(os.listdir(os.path.join(arguments.package, "modules"))):
+            if module.lower().endswith(".dll") and volume.exists(*system32, module):
+                finding("LEFT: system32\\%s" % module)
+        wbem_dir = os.path.join(arguments.package, "wbem")
+        for module in sorted(os.listdir(wbem_dir)) if os.path.isdir(wbem_dir) else []:
+            if module.lower().endswith(".dll") and volume.exists(*system32, "wbem", module):
+                finding("LEFT: system32\\wbem\\%s" % module)
+        for folder in (system32, system32 + ("dllcache",)):
+            for name in volume.names(*folder):
+                if name.lower().endswith(REPLACEMENT_SUFFIXES):
+                    finding("LEFT: %s\\%s" % ("\\".join(folder[1:]), name))
+        for name in CATALOG_NAMES:
+            if volume.exists(windows, *CATALOG_STORE, name):
+                finding("LEFT: catalog %s" % name)
+
+        program_files = value_of(open_key(software_hive, "Microsoft\\Windows\\CurrentVersion"),
+                                 "ProgramFilesDir") or ""
+        if len(program_files) > 3 and program_files[1:3] == ":\\":
+            parts = [part for part in program_files[3:].split("\\") if part]
+            if volume.exists(*parts, "ExWrapper"):
+                leftovers = volume.names(*parts, "ExWrapper")
+                finding("LEFT: %s\\ExWrapper (holding %s)" % (program_files, leftovers))
+        else:
+            print("NOTE: ProgramFilesDir %r not checked" % program_files)
+
+        # ---- Windows' own files, byte for byte ----
+        compared = 0
+        for name in sorted(os.listdir(arguments.pristine)):
+            with open(os.path.join(arguments.pristine, name), "rb") as handle:
+                original = handle.read()
+            compared += 1
+            in_system32 = volume.read(*system32, name)
+            if in_system32 != original:
+                finding("DIFFERS: system32\\%s (%s)" % (name, "missing" if in_system32 is None else
+                                                         "%d bytes" % len(in_system32)))
+            in_cache = volume.read(*system32, "dllcache", name)
+            if in_cache is not None and in_cache != original:
+                finding("DIFFERS: system32\\dllcache\\%s" % name)
+        print("NOTE: %d originals compared (Windows folder %s, %s)" % (compared, windows, control_set))
+
+        # ---- the Windows Installer files, against the clean image ----
+        if arguments.reference_image:
+            with open(arguments.reference_image, "rb") as reference_handle:
+                reference = Volume(reference_handle)
+                reference_windows = reference.windows_folder()
+                for name in WINDOWS_INSTALLER_FILES:
+                    for folder in (("system32",), ("system32", "dllcache")):
+                        original = reference.read(reference_windows, *folder, name)
+                        present = volume.read(windows, *folder, name)
+                        if original is not None and present != original:
+                            finding("DIFFERS: %s\\%s (%s; Windows' own is %d bytes)" % (
+                                "\\".join(folder), name,
+                                "missing" if present is None else "%d bytes" % len(present), len(original)))
+                if (volume.exists(*system32, WINDOWS_INSTALLER_ADDED) and
+                        not reference.exists(reference_windows, "system32", WINDOWS_INSTALLER_ADDED)):
+                    finding("LEFT: system32\\%s" % WINDOWS_INSTALLER_ADDED)
+            print("NOTE: Windows Installer files compared with %s" % os.path.basename(arguments.reference_image))
+
+    image_handle.close()
+    if findings:
+        print("OFFLINE-RESULT: %d finding(s)" % len(findings))
+        return 1
+    print("OFFLINE-RESULT: clean")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

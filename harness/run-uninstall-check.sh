@@ -1,0 +1,124 @@
+#!/bin/bash
+#============================================================================
+# run-uninstall-check.sh -- uninstall ExWrapper from a Windows 2000 image an
+# installer-based run left behind, the way a user does it (/uninstall, then the
+# restart it asks for), and check after that restart that the machine is as
+# Windows had it before ExWrapper:
+#   * Windows starts and logs on again (phase B runs at all);
+#   * every system DLL ExWrapper augmented is Windows' own original again, in
+#     system32 and in Windows File Protection's cache (dllcache), byte for byte;
+#   * nothing of ExWrapper is left: its modules, both catalogs, both roots (the
+#     build's and the one that installation made), %ProgramFiles%\ExWrapper,
+#     the install record and its Add/Remove Programs entry, the service, the
+#     LSA package registration, the resident's AppInit_DLLs entry, the WFP
+#     switch earlier versions wrote, any file a replacement leaves beside its
+#     target, and any restart-time operation still pending.
+#
+# Usage:
+#   harness/run-uninstall-check.sh INSTALLED_IMAGE
+#     INSTALLED_IMAGE  a system image with ExWrapper installed, e.g. the one an
+#                      acceptance run leaves (vm/w2kinstall/w2krun-acceptance.img);
+#                      a sparse scratch copy is booted, the image stays as it is
+# Environment:
+#   EXW_PRISTINE_DLLS  the Windows 2000 originals of the augmented DLLs (test lab
+#                      only, never committed or shipped); default
+#                      /tmp/claude-0/w2kpristine
+#   EXW_REFERENCE_IMAGE  the clean Windows 2000 image the machine was installed
+#                      from (default vm/w2kinstall/w2kclean-ru1.img, the acceptance
+#                      runs' master): Windows' own Windows Installer files are
+#                      compared with it; skipped when the image does not exist
+#   EXW_UNINSTALLER    "installed" (default): the uninstaller Add/Remove Programs
+#                      runs, the copy in %ProgramFiles%\ExWrapper -- after an
+#                      acceptance run that is the current build; "current": the
+#                      current build's, from the data disk, whatever is installed
+#
+# Phase A (diagnostics/UNINST.src.bat) notes the installation's root, arms phase
+# B through RunOnce and runs the uninstaller with /uninstall /silent /reboot;
+# phase B (diagnostics/UCHECK.src.bat) checks from inside Windows and reports
+# each finding as a UCHECK-* line on COM1 (vm/guestbatch-serial.log). After the
+# graceful power-down, harness/uninstall_offline_check.py reads the image itself
+# (registry hives and files). The result is clean when phase B says
+# "UCHECK-VERIFIED" with no -DIFFERS / -LEFT line and the offline check says
+# "OFFLINE-RESULT: clean".
+#============================================================================
+set -eu
+[ $# -eq 1 ] || { sed -n '2,43p' "$0" >&2; exit 2; }
+INSTALLED_IMAGE="$1"
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+VM_DIR=/home/claude/vm
+PRISTINE_DLLS="${EXW_PRISTINE_DLLS:-/tmp/claude-0/w2kpristine}"
+UNINSTALLER_MODE="${EXW_UNINSTALLER:-installed}"
+REFERENCE_IMAGE="${EXW_REFERENCE_IMAGE:-/home/claude/vm/w2kinstall/w2kclean-ru1.img}"
+PACKAGE_DIR="$REPO_DIR/dist/ExWrapperSetup"
+SCRATCH_IMAGE="$VM_DIR/w2kinstall/w2kuninstall-check.img"
+DATA_IMAGE="$VM_DIR/uninstall-check-data.img"
+DATA_SIZE_MIB=128
+PARTITION_START_SECTOR=2048
+FAT_TARGET="$DATA_IMAGE@@$((PARTITION_START_SECTOR * 512))"
+
+fail() { echo "ERROR: $*" >&2; exit 1; }
+[ -f "$INSTALLED_IMAGE" ] || fail "no image at $INSTALLED_IMAGE"
+[ -f "$REPO_DIR/build/ExWrapperSetup.exe" ] || fail "no build/ExWrapperSetup.exe (run build/build-setup.sh)"
+ls "$PRISTINE_DLLS"/*.DLL >/dev/null 2>&1 || fail "no original DLLs in $PRISTINE_DLLS"
+case "$UNINSTALLER_MODE" in installed|current) ;; *) fail "EXW_UNINSTALLER must be installed or current" ;; esac
+[ -d "$PACKAGE_DIR/modules" ] || fail "no assembled package at $PACKAGE_DIR (run build/assemble_package.sh)"
+for tool in sfdisk mkfs.vfat mcopy mmd mtype; do command -v "$tool" >/dev/null || fail "missing host tool $tool"; done
+
+# The build's root: its thumbprint is the name the ROOT store files it under.
+BUILD_ROOT=$(sed -n 's/.*kExwrapCertThumb\[\] = L"\([0-9A-F]*\)".*/\1/p' \
+             "$REPO_DIR/modules/exsetupgui/exwrap_trust.h")
+[ -n "$BUILD_ROOT" ] || fail "cannot read the build root's thumbprint from exwrap_trust.h"
+
+echo "== data disk $DATA_IMAGE (${DATA_SIZE_MIB} MiB, FAT32) =="
+rm -f "$DATA_IMAGE"
+truncate -s "${DATA_SIZE_MIB}M" "$DATA_IMAGE"
+printf 'label: dos\nstart=%d, type=c\n' "$PARTITION_START_SECTOR" | sfdisk --quiet "$DATA_IMAGE"
+mkfs.vfat -F 32 -n UNINSTCHK --offset="$PARTITION_START_SECTOR" -h "$PARTITION_START_SECTOR" \
+          "$DATA_IMAGE" >/dev/null
+STAGING_DIR="$(mktemp -d)"
+trap 'rm -rf "$STAGING_DIR"' EXIT
+for batch in UNINST UCHECK; do
+    sed 's/\r*$/\r/' "$REPO_DIR/diagnostics/$batch.src.bat" > "$STAGING_DIR/$batch.BAT"
+    mcopy -o -i "$FAT_TARGET" "$STAGING_DIR/$batch.BAT" "::/$batch.BAT"
+done
+printf '%s\r\n' "$BUILD_ROOT" > "$STAGING_DIR/BROOT.TXT"
+mcopy -o -i "$FAT_TARGET" "$STAGING_DIR/BROOT.TXT" "::/BROOT.TXT"
+printf '%s\r\n' "$UNINSTALLER_MODE" > "$STAGING_DIR/UNINSTALLER.TXT"
+mcopy -o -i "$FAT_TARGET" "$STAGING_DIR/UNINSTALLER.TXT" "::/UNINSTALLER.TXT"
+mcopy -o -i "$FAT_TARGET" "$REPO_DIR/build/ExWrapperSetup.exe" "::/ExWrapperSetup.exe"
+mmd -i "$FAT_TARGET" "::/PRISTINE"
+mcopy -o -i "$FAT_TARGET" "$PRISTINE_DLLS"/*.DLL "::/PRISTINE/"
+
+echo "== scratch copy of $(basename "$INSTALLED_IMAGE") =="
+rm -f "$SCRATCH_IMAGE"
+cp --sparse=always "$INSTALLED_IMAGE" "$SCRATCH_IMAGE"
+
+echo "== uninstall, restart, check =="
+"$REPO_DIR/harness/run-guest-batch.sh" "$SCRATCH_IMAGE" "$DATA_IMAGE" \
+    'cmd /c for %d in (D E F G H I) do @if exist %d:\UNINST.BAT call %d:\UNINST.BAT' UCHECK-DONE 2700
+
+echo "== findings: inside Windows (phase B) =="
+tr -d '\r' < "$VM_DIR/guestbatch-serial.log" | grep -a 'UNINST-\|UCHECK-\|\.\.\. ' || true
+GUEST_CLEAN=0
+if grep -aq 'UCHECK-VERIFIED' "$VM_DIR/guestbatch-serial.log" &&
+   ! grep -aq 'DIFFERS\|-LEFT\|UCHECK-NO-' "$VM_DIR/guestbatch-serial.log"; then
+    GUEST_CLEAN=1
+fi
+
+echo "== findings: the image itself (offline) =="
+MACHINE_ROOT=$(mtype -i "$FAT_TARGET" "::/UROOT.TXT" 2>/dev/null | tr -d '\r\n ' || true)
+OFFLINE_ARGUMENTS=(--root "$BUILD_ROOT")
+[ -n "$MACHINE_ROOT" ] && OFFLINE_ARGUMENTS+=(--root "$MACHINE_ROOT")
+[ -f "$REFERENCE_IMAGE" ] && OFFLINE_ARGUMENTS+=(--reference-image "$REFERENCE_IMAGE")
+OFFLINE_CLEAN=0
+if python3 -I "$REPO_DIR/harness/uninstall_offline_check.py" "$SCRATCH_IMAGE" \
+       --package "$PACKAGE_DIR" --pristine "$PRISTINE_DLLS" "${OFFLINE_ARGUMENTS[@]}"; then
+    OFFLINE_CLEAN=1
+fi
+
+if [ "$GUEST_CLEAN" = 1 ] && [ "$OFFLINE_CLEAN" = 1 ]; then
+    echo "RESULT: the machine is as Windows had it"
+else
+    echo "RESULT: NOT clean (see the findings above)"
+    exit 1
+fi
