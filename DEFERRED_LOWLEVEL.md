@@ -1281,6 +1281,80 @@ the installer's embedded catalog in step with the package (`build-setup.sh`). A 
 Authenticode check (`catverify`, WINTRUST_ACTION_GENERIC_VERIFY_V2) ignores OSAttr, which
 is why it had passed.
 
+### Office 2010 SPP: `OSPP.VBS /dstatus` — Windows XP's WMI utility classes (wbem\wmiutils.dll) (2026-12-08)
+
+**Symptom.** With Office installed, `OSPP.VBS /dstatus` failed: every query of the
+`OfficeSoftwareProtection*` classes came back 0x80041013 (`WBEM_E_PROVIDER_LOAD_FAILURE`), and
+wbemcore.log read *"Provider OSppProvider returned failure from call to initialize, error code
+0x80040154"* (class not registered).
+
+**Root cause.** `OSPPWMI.DLL` (hosted in winmgmt) is written for XP's WMI: its
+`IWbemProviderInit::Initialize` caches the class factory of `CLSID_WbemDefPath`
+{cf4cc405-e2c5-4ddd-b3ce-5e7582d8c9fa} (the WMI object path parser) and its `ExecQueryAsync`
+creates `CLSID_WbemQuery` {eac8a024-21e2-4523-ad73-a71a0aa2f56a} and calls
+`IWbemQuery::Parse` + `GetAnalysis(WMIQ_ANALYSIS_RPN_SEQUENCE)` on every query. XP serves both
+from `%SystemRoot%\system32\wbem\wmiutils.dll`, which Windows 2000 does not have (its WMI
+only has `CLSID_WbemStatusCodeText`, in wbemcomn.dll).
+
+**Fix (from the foundation): `modules/exwmiutils` — wmiutils.dll for Windows 2000.** Both
+classes reimplemented from XP SP3's wmiutils.dll 5.1.2600.5512 (reverse-engineered with the
+decompiler, the disassembly of every questionable branch, and XP's DLL run on the Windows 2000
+VM), as a freestanding in-process COM server that imports only stock Windows 2000 functions
+(kernel32, advapi32, ole32, oleaut32 -- no ExCore, so it works before the restart too):
+
+* `exwmiutils_path.c` — `IWbemPath` (all 29 methods: the path grammar with XP's three
+  `SetText` modes and their quirks, the server/namespace/scope/class setters, the text forms,
+  `GetInfo`'s bits, the relative/local/same-class tests) and `IWbemPathKeyList` (keys of every
+  CIM type, `SetKey`/`SetKey2` with XP's VARIANT conversions, the singleton, the text forms);
+  objects aggregate the free-threaded marshaler, like XP's.
+* `exwmiutils_query.c` — `IWbemQuery`: XP's WQL lexer (decoded from its genlex table) and
+  recursive-descent grammar (SELECT with ALL/DISTINCT, columns, COUNT, UPPER/LOWER, FROM a
+  class, a class list, a join or a `[namespace]` scope, WHERE with AND/OR/NOT, every comparison
+  operator, IS [NOT] NULL, [NOT] LIKE / BETWEEN / IN (constant list or subselect), ISA,
+  DATEPART/ISNULL, GROUP BY / HAVING, ORDER BY; DELETE; INSERT/UPDATE recognised and refused),
+  the RPN analysis (`SWbemRpnEncodedQuery`), the association-query parser (`SWbemAssocQueryInf`,
+  its object path parsed by `CLSID_WbemDefPath` through `CoCreateInstance`, as XP does), the
+  query text, and the registry of analyses handed out that `FreeMemory` consults.
+* Registration as on XP: `HKLM\SOFTWARE\Classes\CLSID\{clsid}` (class name) and
+  `InprocServer32` (the module's own path as loaded, `ThreadingModel` Both), for the two
+  classes Windows 2000 lacks only.
+
+**Held to XP.** `test/wmiutilstest.c` runs `test/wmiutils_cases.txt` (157 path cases, 162 WQL
+statements, 30 association queries, the objects' interfaces and a query object's life cycle)
+against a wmiutils.dll it loads directly. On Windows 2000 (W2K SP4 + Rollup 1, each DLL
+registered with regsvr32 in turn) XP's DLL and ours give **byte-identical reports: 12 sections,
+8 684 lines** -- XP's is `test/wmiutils_xp_reference.txt`. The same program is compiled on the
+host with the module (`test/host/wmiutils_hosttest.py`: 32-bit, ASan + UBSan + LeakSanitizer,
+the reference compared line for line, registration, unload rules, 8 threads at once).
+
+**XP behaviour kept on purpose** (clients written for XP saw it): the keyword table's binary
+search never finds `__QUALIFIER`/`__THIS` (out of order) nor DATEPART's `MONTH`; `AS alias`,
+`WITHIN`, array subscripts and hexadecimal numbers are syntax errors; `NOT` takes the whole
+condition after it; a constant on the left is moved to the right (`1 < B` = `B > 1`); a
+`FROM [namespace]` query parses but its RPN analysis fails with `WBEM_E_OUT_OF_MEMORY` (XP's
+code takes the successful copy of the namespace for an allocation failure); joins parse, their
+RPN is `WBEM_E_INVALID_QUERY`; XP's integer limits (e.g. 23058430092136939500 is accepted as
+4611686018427387884: its overflow test misses that wrap); `RemoveAllScopes` removes half the
+scopes; `SetScopeFromText` is `WBEM_E_NOT_AVAILABLE`; and the rest listed in the sources.
+
+**Deliberate deviations** (only where XP has no usable behaviour): a NULL argument XP
+dereferences (crash) fails with `WBEM_E_INVALID_PARAMETER`; `FreeMemory` on a query object with
+no parse answers instead of crashing; `SetLanguageFeatures` keeps at most the 40 features its
+array holds (XP overruns it); the RPN select list of a three-part column name carries the names
+(XP copies them with a wrong indirection and returns two characters of a heap address); an
+analysis that cannot be recorded for `FreeMemory` is not handed out; `DllRegisterServer`
+reports a failed registry write (XP returns S_OK whatever happens); XP's leftover "EMIT:"
+console trace in `ISNULL(...)` is not reproduced.
+
+**Installer.** The package's new `wbem\` folder holds the DLL; `ExWrapperSetup` copies it to
+`GetSystemDirectoryW()\wbem` (no fixed path; the folder is created only if missing), calls
+its `DllRegisterServer`, records it (`WbemModule<n>`), and on removal calls
+`DllUnregisterServer` before deleting it.
+
+**Not covered (no client known):** `IWbemQuery::TestLanguageFeatures` and `GetQueryInfo` are
+`E_NOTIMPL` on XP too; the purpose of the eleventh slot of XP's query vtable (one argument,
+returns S_OK) is unknown and it is reproduced as exactly that.
+
 ### Office 2010 SPP: loader shims (session: Office on W2K)
 
 Installing Office 2010 Professional Plus on W2K requires its setup and Software

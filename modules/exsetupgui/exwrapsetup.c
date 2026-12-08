@@ -6,6 +6,11 @@
   ------------------------------------
     * The ExWrapper API modules      -> %SystemRoot%\system32  (ExCore, ExKernel,
       ExAdvapi, ExNtdll, ... : the 500+ XP/2003-era functions, plus uxtheme).
+    * ExWrapper's implementation of Windows XP's WMI path and query parsers
+      (wmiutils.dll: CLSID_WbemDefPath, CLSID_WbemQuery, which WMI providers
+      written for XP create -- Office 2010's licensing provider among them)
+      -> %SystemRoot%\system32\wbem, where XP keeps it, registered as the
+      in-process COM server of those two classes.
     * The export-augmented system DLLs (kernel32, user32, advapi32, ntdll,
       oleaut32, ...) -> system32, scheduled with MoveFileEx(...DELAY_UNTIL_REBOOT)
       because they are KnownDLLs and cannot be swapped while Windows is running;
@@ -43,8 +48,10 @@
       language (15 languages, English fallback), so one binary localizes itself.
     * It is freestanding and CRT-free (entry point "start"), like the modules.
 
-  The payload lives in five folders beside this program on the setup media:
+  The payload lives in six folders beside this program on the setup media:
       modules\   -> copied into system32 as-is (new files)
+      wbem\      -> copied into system32\wbem and registered (COM in-process
+                    servers: DllRegisterServer; DllUnregisterServer on removal)
       sysrepl\   -> system DLLs that REPLACE existing ones (backup + on reboot)
       tools\     -> copied into %ProgramFiles%\ExWrapper
       msi45\     -> the Windows Installer 4.5 binaries, swapped into system32
@@ -487,6 +494,7 @@ static WCHAR g_line[1024];       /* a single composed log line                 *
 static WCHAR g_selfPath[520];    /* full path of this running program          */
 static WCHAR g_mediaDir[520];    /* folder the program is running from (media) */
 static WCHAR g_sysDir[520];      /* %SystemRoot%\system32                      */
+static WCHAR g_wbemDir[520];     /* %SystemRoot%\system32\wbem (WMI's folder)   */
 static WCHAR g_installDir[520];  /* %ProgramFiles%\ExWrapper                   */
 static WCHAR g_backupDir[520];   /* %ProgramFiles%\ExWrapper\backups           */
 
@@ -583,6 +591,7 @@ static void DiscoverTargets(void)
     static WCHAR progFiles[520];
     g_sysDir[0] = 0;
     GetSystemDirectoryW(g_sysDir, 520);           /* e.g. D:\WINNT\system32     */
+    PathJoin(g_wbemDir, g_sysDir, L"wbem");       /* WMI's own folder there      */
 
     progFiles[0] = 0;
     if (!SHGetSpecialFolderPathW(0, progFiles, CSIDL_PROGRAM_FILES, FALSE) || progFiles[0] == 0) {
@@ -1320,7 +1329,25 @@ static BOOL StartMenuGroup(WCHAR *outDir)
   sysrepl\ / tools\ get processed, so the payload can change without code edits.
 ===========================================================================*/
 /* Callback kinds for the enumerator. */
-typedef enum { ACT_COPY_MODULE, ACT_REPLACE_SYS, ACT_COPY_TOOL } ENUM_ACTION;
+typedef enum { ACT_COPY_MODULE, ACT_COPY_WBEM, ACT_REPLACE_SYS, ACT_COPY_TOOL } ENUM_ACTION;
+
+/* Call an in-process COM server's DllRegisterServer or DllUnregisterServer
+   (what regsvr32 does, without a separate process): TRUE when the module
+   loads, exports the entry and the entry succeeds. The module registers its
+   own path as loaded, so the registration names the folder it really is in. */
+typedef LONG (WINAPI *PFN_DLL_SERVER_ENTRY)(void);
+
+static BOOL CallServerEntry(const WCHAR *path, const char *entryName)
+{
+    HANDLE module = LoadLibraryW(path);
+    PFN_DLL_SERVER_ENTRY entry;
+    LONG hr = -1;
+    if (module == 0) return FALSE;
+    entry = (PFN_DLL_SERVER_ENTRY)GetProcAddress(module, entryName);
+    if (entry != 0) hr = entry();
+    FreeLibrary(module);
+    return hr >= 0;
+}
 
 /* Enumerate mediaDir\subFolder\<pattern>, performing 'action' on each file, and
    recording installed items in the registry under 'key'. Returns files handled. */
@@ -1347,6 +1374,7 @@ static int EnumerateAndAct(const WCHAR *subFolder, const WCHAR *pattern,
         {
             ULONG p = 0; BOOL ok = FALSE;
             WAppendAscii(g_line, &p, "   ");
+            if (action == ACT_COPY_WBEM) WAppendAscii(g_line, &p, "wbem\\");
             WAppend(g_line, &p, fd.cFileName);
 
             if (action == ACT_REPLACE_SYS) {
@@ -1354,6 +1382,13 @@ static int EnumerateAndAct(const WCHAR *subFolder, const WCHAR *pattern,
             } else if (action == ACT_COPY_MODULE) {
                 PathJoin(dst, g_sysDir, fd.cFileName);
                 ok = CopyOne(src, dst);
+            } else if (action == ACT_COPY_WBEM) {
+                /* Into WMI's folder, then registered from there. An update over
+                   a copy WMI holds loaded is renamed aside by CopyOne first; a
+                   reboot-time swap leaves the old copy registering the same
+                   classes until then. */
+                PathJoin(dst, g_wbemDir, fd.cFileName);
+                ok = CopyOne(src, dst) && CallServerEntry(dst, "DllRegisterServer");
             } else { /* ACT_COPY_TOOL */
                 PathJoin(dst, g_installDir, fd.cFileName);
                 ok = CopyOne(src, dst);
@@ -1621,7 +1656,7 @@ static const WCHAR *MsiMuiFor(int lang)
 static void DoInstall(void)
 {
     HKEY rec = 0;
-    int moduleCount, replacedCount, toolCount;
+    int moduleCount, wbemCount, replacedCount, toolCount;
     unsigned vmaj = 0, vmin = 0, vbld = 0;
 
     ProgressInit(INSTALL_STEP_COUNT);
@@ -1637,6 +1672,12 @@ static void DoInstall(void)
     RetireDiagnosticModulesFromEarlierInstall();   /* upgrade: before the record is rewritten */
     moduleCount = EnumerateAndAct(L"modules", L"*.dll", ACT_COPY_MODULE, rec, "Module");
     if (rec) RegSetDword(rec, L"ModuleCount", (DWORD)moduleCount);
+    /* ... and the COM servers that belong in WMI's folder (wmiutils.dll). The
+       folder is part of every Windows 2000 installation; it is created only
+       should it be missing. */
+    CreateDirectoryW(g_wbemDir, 0);
+    wbemCount = EnumerateAndAct(L"wbem", L"*.dll", ACT_COPY_WBEM, rec, "WbemModule");
+    if (rec) RegSetDword(rec, L"WbemModuleCount", (DWORD)wbemCount);
     ProgressStep();
 
     /* ---- Step 1b: Windows XP side-by-side assemblies -> %SystemRoot%\WinSxS
@@ -1951,6 +1992,18 @@ static void DoUninstall(void)
         WAppendAscii(vname, &p, "Module"); WAppendUInt(vname, &p, (unsigned)i);
         if (RegGetExWrapperSz(vname, name, 520) && name[0]) {
             PathJoin(dst, g_sysDir, name);
+            if (!DeleteFileW(dst)) ScheduleDelete(dst);
+        }
+    }
+    /* ... and the COM servers in WMI's folder: unregistered first (their
+       classes then no longer point at a file about to go), then removed. */
+    n = (int)RegGetExWrapperDword(L"WbemModuleCount");
+    for (i = 0; i < n; i++) {
+        WCHAR vname[32]; ULONG p = 0;
+        WAppendAscii(vname, &p, "WbemModule"); WAppendUInt(vname, &p, (unsigned)i);
+        if (RegGetExWrapperSz(vname, name, 520) && name[0]) {
+            PathJoin(dst, g_wbemDir, name);
+            CallServerEntry(dst, "DllUnregisterServer");
             if (!DeleteFileW(dst)) ScheduleDelete(dst);
         }
     }

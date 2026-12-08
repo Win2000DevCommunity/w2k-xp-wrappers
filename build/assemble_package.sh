@@ -2,11 +2,14 @@
 #============================================================================
 # assemble_package.sh -- lay out the distributable ExWrapper setup folder that
 # ExWrapperSetup.exe installs from. The installer processes whatever it finds in
-# the four payload sub-folders, so this script simply places the right files:
+# the payload sub-folders, so this script simply places the right files:
 #
 #   ExWrapperSetup/
 #       ExWrapperSetup.exe      the GUI installer/uninstaller (one binary)
 #       modules\                Ex* shim modules + new DLLs -> system32 (copied)
+#       wbem\                   COM servers that belong in WMI's folder (wmiutils.dll:
+#                               XP's WMI path and query parsers) -> system32\wbem,
+#                               registered (DllRegisterServer)
 #       sysrepl\                forwarder-augmented system DLLs -> system32
 #                               (backed up + replaced on reboot; KnownDLLs)
 #       tools\                  ExSpoof / ExSpoofGui / ExCompatCfg / ExSvcAcctd /
@@ -81,7 +84,7 @@ require_files "$MSI45_REDIST" $MSI45_BINARIES
 
 echo "== clean + create layout under $DIST =="
 rm -rf "$DIST"
-mkdir -p "$DIST/modules" "$DIST/sysrepl" "$DIST/tools" "$DIST/msi45"
+mkdir -p "$DIST/modules" "$DIST/wbem" "$DIST/sysrepl" "$DIST/tools" "$DIST/msi45"
 
 echo "== the installer itself =="
 cp -f "$B/ExWrapperSetup.exe" "$DIST/ExWrapperSetup.exe"
@@ -102,6 +105,15 @@ done
 cp -f "$B/uxtheme.dll" "$DIST/modules/"      # XP visual-styles API
 cp -f "$B/Bcrypt.dll"  "$DIST/modules/"      # CNG BCrypt* primitives
 echo "   modules: $(ls "$DIST/modules" | wc -l) files"
+
+echo "== wbem\\  (COM servers -> system32\\wbem, registered) =="
+# ExWrapper's wmiutils.dll: Windows XP's WMI object path parser (CLSID_WbemDefPath)
+# and WQL query parser (CLSID_WbemQuery), which Windows 2000 never had and WMI
+# providers written for XP create -- Office 2010's licensing provider (OSPPWMI,
+# behind OSPP.VBS) among them. XP keeps the DLL in system32\wbem; the installer
+# puts it there and registers it.
+cp -f "$B/wmiutils.dll" "$DIST/wbem/"
+echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"
 
 echo "== sysrepl\\  (Rollup1-augmented system DLLs, renamed to real names) =="
 # The target image is Windows 2000 SP4 + Update Rollup 1 (KB891861), so these are

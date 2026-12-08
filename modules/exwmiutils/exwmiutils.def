@@ -1,0 +1,13 @@
+;============================================================================
+; exwmiutils.def -- exports for wmiutils.dll, the Windows 2000 implementation
+; of Windows XP's WMI path and query parsers (CLSID_WbemDefPath and
+; CLSID_WbemQuery). An in-process COM server: the four standard entry points,
+; kept PRIVATE (out of the import library) as COM servers do, since callers
+; reach them only through COM or GetProcAddress.
+;============================================================================
+LIBRARY wmiutils.dll
+EXPORTS
+    DllCanUnloadNow         PRIVATE
+    DllGetClassObject       PRIVATE
+    DllRegisterServer       PRIVATE
+    DllUnregisterServer     PRIVATE

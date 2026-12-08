@@ -304,6 +304,10 @@ already:
   lists the saved entries.
 - installed the Side-by-Side loader layer (ExCompat starts it in every process), so the Visual C++
   2008 runtime Office installed into WinSxS is found, and GDI+ through the system default context.
+- installed and registered `wbem\wmiutils.dll` -- Windows XP's WMI object path and query parsers
+  (`CLSID_WbemDefPath`, `CLSID_WbemQuery`), which Office's licensing WMI provider (`OSPPWMI.DLL`,
+  the one `OSPP.VBS` talks to) needs and Windows 2000 never had. Without them every
+  `OSPP.VBS /dstatus` query fails with WMI error 0x80041013 (the provider cannot initialize).
 
 **GOTCHA -- DirectX 9.0c for PowerPoint.** PowerPoint's graphics engine (GFX.DLL) calls Direct3D 9
 through a delay-load with no fallback: on Windows XP SP2 and later d3d9.dll is part of Windows.

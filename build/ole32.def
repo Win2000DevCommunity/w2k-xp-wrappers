@@ -5,3 +5,7 @@ CoTaskMemFree@4
 CoTaskMemRealloc@8
 CoFreeUnusedLibraries@0
 CoCreateGuid@4
+CoInitializeEx@8
+CoCreateFreeThreadedMarshaler@8
+CoUninitialize@0
+CoCreateInstance@20

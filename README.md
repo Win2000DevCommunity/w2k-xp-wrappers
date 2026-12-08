@@ -65,7 +65,9 @@ and DLL-initialisation cost low.
      ├── ExMsi.dll      msi additions        (base 0x22000000)
      ├── ExRpcrt4.dll   rpcrt4 additions     (base 0x23000000)
      ├── ExDnsapi.dll   dnsapi additions     (base 0x24000000)
-     └── Bcrypt.dll     CNG hashing          (base 0x25000000)   ← ExBcrypt
+     ├── Bcrypt.dll     CNG hashing          (base 0x25000000)   ← ExBcrypt
+     └── wbem\wmiutils.dll  XP's WMI path + WQL parsers (base 0x28000000) ← ExWmiutils
+                        (a COM server: no ExCore dependency, registered by the installer)
 
   plus standalone executables / residents (not host-DLL shims):
      ExSvcHost.exe   LocalSystem bridge service (runs programs as S-1-5-19/20)
@@ -143,6 +145,7 @@ or by a resident that corrects process state at runtime.
 | **ExRpcrt4** (ExRpcrt4.dll) | 0x23000000, rpcrt4 forwarders | `osppsvc.exe`, `osppc.dll`, `osppobjs.dll`, **Windows Installer 4.5 (`MSIServer`)** | The three XP rpcrt4 additions they import by name — `I_RpcExceptionFilter`, `I_RpcBindingInqLocalClientPID`, `RpcServerInqCallAttributesW` — plus `RpcServerRegisterIfEx` / `RpcBindingSetAuthInfoExW` hooks that let the SPP RPC server come up correctly as a service (the security-callback and endpoint path). `I_RpcBindingInqLocalClientPID` is a **genuine three-tier read**, service-level- and locale-independent: (1) it reads the local client's pid from the W2K LRPC server-call object at a known offset — **+0x8C on SP4, +0x94 on SP4 Update Rollup 1** (Rollup 1 grows the object header by 8 bytes), the analogue of XP's binding+0xB0 — validated by the object's 0x89ABCDEF signature and 0x2000 type tag and confirmed live; (2) failing a known offset, it locates this process's own pid in the object and reads the client field a fixed 0x34 before it, so any service level is covered without a blind scan; (3) for Installer 4.5's **out-of-process custom-action server** — whose validation query runs on a thread that carries no client pid in its current call object — it returns the pid of the **youngest** `msiexec.exe` child this installer spawned (the one now connecting), chosen by **creation time** from a single `NtQuerySystemInformation(SystemProcessInformation)` snapshot. Creation time, not pid: Windows recycles pids and does not hand them out in creation order, so the newly-spawned *Elevated* CA server for a deferred action routinely gets a *lower* pid than an older pooled *Impersonated* server still alive — a highest-pid pick returns the stale pooled server and the installer rejects it as "Unknown Process" → 1719 (observed: deferred `CA_BeginHelpTransaction`'s server pid 996 created after the pooled pid 1008). The snapshot opens no process, so it works from the thread impersonating the install client (whose token cannot `OpenProcess(PROCESS_QUERY_INFORMATION)` the SYSTEM-owned CA server to read its creation time); a ToolHelp highest-pid walk is kept only as a fallback. Tier (1)/(2) let server-side **begin-transaction** succeed (its transaction-manager constructor needs the client pid and turns any failure into 1603); tier (3) stops the installer rejecting its own CA server as an "Unknown Process" (1719). Together they make a quiet per-machine MSI 4.5 install — handoff → begin-transaction → out-of-process custom actions → InstallFinalize — return **0** on the clean SP4+Rollup1 image. Everything the W2K RPC runtime already has is reached through its own exports. |
 | **ExMsi** (ExMsi.dll) | 0x22000000, msi.dll ord. 264 | `osetup.dll` (Office setup engine) | `MsiSourceListEnumSourcesW` — a Windows Installer 3.0 addition `osetup.dll` imports by ordinal 264, so on W2K's Installer 2.0 it would fail to bind (“a required OSETUP.DLL cannot be loaded”). Returns the correct *ERROR_UNKNOWN_PRODUCT* for a not-yet-registered product. Also `MsiMessageBoxExW`. |
 | **ExDnsapi** (ExDnsapi.dll) | 0x24000000, dnsapi forwarder | `osppobjs.dll` | `DnsFree` — XP's `DNS_FREE_TYPE`-dispatching free (W2K shipped only `DnsRecordListFree`). osppobjs resolves KMS SRV records and frees them with `DnsFree`. No DNS logic reimplemented; it dispatches to the genuine W2K free paths. |
+| **ExWmiutils** (wbem\wmiutils.dll) | 0x28000000, in-process COM server | `OSPPWMI.DLL`, Office's licensing WMI provider (`OSPP.VBS /dstatus`) | **Windows XP's WMI utility classes**, which Windows 2000 never had: the object path parser `CLSID_WbemDefPath` (`IWbemPath`, `IWbemPathKeyList`) and the WQL query parser `CLSID_WbemQuery` (`IWbemQuery`: `Parse`, `GetAnalysis` -- the RPN encoding of a SELECT, the ASSOCIATORS OF / REFERENCES OF analysis, the query text -- `FreeMemory`). OSPPWMI's `Initialize` caches the path parser's class factory and its `ExecQueryAsync` parses every query with the WQL parser, so without them WMI reports 0x80041013 for the provider. Reverse-engineered from XP SP3's wmiutils.dll 5.1.2600.5512 and held to it by a comparative test run on Windows 2000 against XP's own DLL: 8 684 report lines over 12 sections -- 157 path cases (paths of every shape, key values of every CIM type, the setters) and 192 queries (162 WQL statements, 30 association queries) -- byte-identical (`test/wmiutils_xp_reference.txt`). XP's quirks are kept where clients could see them; where XP dereferences a NULL argument and crashes, the call fails with `WBEM_E_INVALID_PARAMETER` instead. Installed into `system32\wbem`, where XP keeps it, and registered (`DllRegisterServer`). Host suite: `test/host/wmiutils_hosttest.py`. |
 | **ExBcrypt** (Bcrypt.dll) | 0x25000000, CNG | the SPP crypto surface | A real **Bcrypt.dll for Windows 2000** — which has no CNG at all. Genuine, test-vector-verified SHA-256/384/512, SHA-1, MD5, HMAC-over-any, `BCryptGenRandom`, and RSA PKCS#1 v1.5 `BCryptVerifySignature` + `CryptImportPublicKeyInfoEx2`-equivalent. (Implemented from first principles — W2K has no SHA-2 anywhere to delegate to.) |
 | **ExAdvapi** — PROV_RSA_AES (ExAdvapi.dll) | CryptoAPI provider, in-memory import redirect | `osppsvc.exe` (fixes **25004**) | A **"Microsoft Enhanced RSA and AES Cryptographic Provider" (type 24) for Windows 2000**, which has none: SHA-1/256/384/512, AES-128/192/256, RSA PKCS#1 v1.5 + OAEP and every key-blob format osppsvc uses, on the shared static crypto library `core/crypto`. Native CryptoAPI is always asked first; only ephemeral type-24 requests W2K rejects are served. Reaches osppsvc through an in-memory rewrite of its own advapi32 import slots (matched by file name; nothing on disk changes, no other process touched). Host-verified against Python `cryptography`; on-target self-test `aesprovtest.exe`. |
 | **ExUxTheme** (uxtheme.dll) | 0x21000000, 50 exports | Office 2010 `setup.exe` | The XP visual-styles (“Luna”) engine, which does not exist on W2K. setup.exe builds a 50-entry dispatch table from `uxtheme.dll` and faults on the first call if the DLL is absent. Each export returns the answer a correct uxtheme gives when **no style is active** — W2K’s permanent state — so themed code takes the classic path instead of crashing. |
@@ -421,6 +424,18 @@ installed successfully"* and completes its licensing status check. An acceptance
 installer build (no diagnostic overlay) and the licensing state via `OSPP.VBS /dstatus` follows;
 status in `HANDOFF/STATUS.md`.
 
+#### Next blocker — `OSPP.VBS /dstatus` (WMI 0x80041013) — Windows XP's WMI utility classes
+
+The licensing state is read through Office's own WMI provider, `OSPPWMI.DLL`. On Windows 2000 WMI
+answered every query with 0x80041013 (provider load failure): wbemcore.log showed the provider's
+`Initialize` failing with 0x80040154, *class not registered*. `OSPPWMI.DLL` is written for XP: its
+`Initialize` takes the class factory of XP's WMI object path parser (`CLSID_WbemDefPath`), and its
+`ExecQueryAsync` parses each query with XP's WQL parser (`CLSID_WbemQuery`, `IWbemQuery::Parse` +
+`GetAnalysis` for the RPN form) -- both served on XP by `system32\wbem\wmiutils.dll`, a DLL Windows
+2000 does not have. **ExWmiutils is that DLL for Windows 2000** (`modules/exwmiutils`): both classes
+reimplemented from XP SP3's own, and installed and registered by the installer. On Windows 2000 its
+report for the 12-section comparative test is byte-identical to XP's DLL's (see the module table).
+
 #### The installer is the deployment path
 
 Every fix above ships inside `ExWrapperSetup.exe`, and the VM tests now go through it exactly as a
@@ -657,6 +672,9 @@ What it does, with an honest per-step log and a progress bar (or, with `/silent`
 transcript and an exit code for unattended / scripted installs):
 
 1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32,
+   the COM servers of `wbem\` (`wmiutils.dll`, XP's WMI path and query parsers) into
+   `system32\wbem` -- WMI's folder, where XP keeps it -- registering each with its own
+   `DllRegisterServer` (the uninstaller calls `DllUnregisterServer` before removing it),
    and -- when the package carries them -- **Windows XP SP3's own side-by-side assemblies**
    (`winsxs\`: GDI+ and the system default assembly through which XP programs load it, laid out
    by `tools/xp_winsxs_payload.py` from the user's own XP SP3 media) into the WinSxS store
@@ -796,6 +814,8 @@ simplest option). An application uses the shimmed functions either by resolving 
   modules/exsvchost/, exsvcacctd/  the service-account host service (which also keeps XP's
                                 memory-condition events, exsvchost_memcond.c) and preparer
   modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller (+ catalog tools)
+  modules/exwmiutils/           wbem\wmiutils.dll - XP's WMI object path parser (exwmiutils_path.c)
+                                and WQL query parser (exwmiutils_query.c), an in-process COM server
   build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
                                 WFP-trust catalog and the public certificates
   build/sysrepl_rollup1/,       Microsoft-binary inputs of the package (not in git;
@@ -805,9 +825,13 @@ simplest option). An application uses the shimmed functions either by resolving 
   test/comptest.c               comparative test harness (W2K-shim vs XP-native)
   test/result_w2k.txt, _xp.txt  captured runs on both systems (identical verdicts)
   test/aesprovtest.c            on-target known-answer test of the PROV_RSA_AES provider
+  test/wmiutilstest.c,          the comparative test of the WMI path and query parsers: the same
+  test/wmiutils_cases.txt,        program runs the case script against XP's wmiutils.dll and ours
+  test/wmiutils_xp_reference.txt  (on Windows 2000, and on the host); XP's report is the reference
   test/host/                    host test suites (crypto, AES provider, BCrypt, MOF renderer,
-                                Side-by-Side, image version reader) under ASan/UBSan, checked
-                                against Python reference implementations
+                                Side-by-Side, image version reader, WMI path/query parsers) under
+                                ASan/UBSan, checked against Python reference implementations or
+                                Windows XP's own recorded behaviour
   test/officesmoke.c            on-target start-up test of the installed Office applications
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:

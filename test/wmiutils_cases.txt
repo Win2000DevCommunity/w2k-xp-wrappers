@@ -1,0 +1,384 @@
+# wmiutils_cases.txt -- the cases test/wmiutilstest.c runs against an
+# implementation of Windows XP's WMI utility classes (IWbemPath, IWbemQuery).
+# The report Windows XP's own wmiutils.dll gives for them is
+# test/wmiutils_xp_reference.txt; ExWrapper's implementation must give the
+# identical report. Syntax: see the header of test/wmiutilstest.c.
+
+#--- object paths: the shapes of a path --------------------------------------
+P 4 Win32_Process
+P 4 Win32_Process.Handle="0"
+P 4 Win32_Process.Handle=0
+P 4 Win32_Process="x"
+P 4 Win32_Process=@
+P 4 Win32_LogicalDisk.DeviceID="C:"
+P 4 Win32_Process.Handle="4",Name="System"
+P 4 \\.\root\cimv2:Win32_Process.Handle="4"
+P 4 \\MACHINE\root\cimv2:Win32_Process.Handle="4"
+P 4 //machine/root/cimv2:Win32_Process.Handle="4"
+P 4 \\machine\root/cimv2:Win32_Process
+P 4 \\.\root\cimv2
+P 4 \\.
+P 4 \\MACHINE
+P 4 root\cimv2
+P 4 root\cimv2:Win32_Process
+P 4 \root\cimv2:Win32_Process
+P 4 :Win32_Process
+P 4 root:__NAMESPACE.Name="cimv2"
+P 4 \\[::1]\root:A.B=1
+P 4 \\.\root\cimv2:A.B=1:C.D=2
+P 4 \\.\root\cimv2:A.B=1:C.D=2:E=@
+P 4 root\cimv2:A=@:B.C=1
+P 4 A:B
+P 4 A.B=1:C
+
+#--- SetText modes ------------------------------------------------------------
+P 1 Win32_Process.Handle="0"
+P 2 Win32_Process.Handle="0"
+P 1 \\.\root\cimv2:Win32_Process
+P 2 \\.\root\cimv2:Win32_Process
+P 2 \\MACHINE
+P 1 \\MACHINE
+P 3 Win32_Process
+P 0 Win32_Process
+P 8 cimv2
+P c cimv2
+P 5 cimv2
+P c cimv2.A=1
+P 10 Win32_Process
+P 4 (null)
+P 4
+P 4  Win32_Process
+P 4 Win32_Process
+P 4 ..
+P 4 .
+
+#--- key values -------------------------------------------------------------
+P 4 A.B=1,C="x",D=TRUE,E=FALSE,F=-5,G=0x1F
+P 4 A.H=4294967295,I=4294967296,J=-2147483648,K=-2147483649,L=2147483647,M=2147483648
+P 4 A.N=18446744073709551615,O=99999999999999999999,P=0xFFFFFFFFFFFFFFFFF
+P 4 A.B=00123,C=0,D=-0,E=0x0,F=0X1f
+P 4 A.B='single quoted'
+P 4 A.B='single "with" quotes'
+P 4 A.B="esc\"aped\\back"
+P 4 A.B="bad\escape"
+P 4 A.B=""
+P 4 A.B={\\.\root:X.Y=1}
+P 4 A.B={\\.\root:X.Y="a\}b"}
+P 4 A.Ref="\\\\.\\root\\cimv2:B.K=\"v\""
+P 4 A.B=true
+P 4 A.B=False
+P 4 A.B=Yes
+P 4 A.B=1.5
+P 4 A.B=--1
+P 4 A.B=0x
+P 4 A.B=-
+P 4 A.B="x"y
+P 4 A.B=1,B=2
+
+#--- malformed paths ----------------------------------------------------------
+P 4 A.B=
+P 4 A.
+P 4 A=
+P 4 A.B=1,
+P 4 A.B=1,,C=2
+P 4 A B
+P 4 A.B =1
+P 4 \\\root
+P 4 \\.\\root
+P 4 \\.\root\
+P 4 \\.\root:
+P 4 \\
+P 4 \\.\:A
+P 4 9A.B=1
+P 4 A.9B=1
+P 4 _x.y_z=1
+P 4 Ünicode.Ä="ö"
+P 4 A$B
+P 4 A.B=1;C=2
+
+#--- building a path through the setters ---------------------------------------
+N
+M server MACHINE
+M nsset 0 root
+M nsset 1 cimv2
+M class Win32_Service
+M key Name 8 Spooler
+M key Count 3 42
+M key Big 20 -5
+M key Huge 21 0xFFFFFFFFFFFF
+M key Flag 11 1
+M key Small 2 -3
+M key Byte 17 200
+M key Word 18 60000
+M key UInt 19 4000000000
+M key Char 103 Q
+M key When 101 20261208000000.000000+000
+M key Ref 102 \\.\root:A.B=1
+M key Real 5 1
+M keydel Count
+M keydel Nonexistent
+M singleton 1
+M singleton 0
+M keyclear
+M key - 8 unnamed
+M key - 8 second
+M classpart 0 NewClass
+M classpart 1 Other
+M classdel
+M classdel
+M scope 0 ScopeClass
+M scopetext 0 ScopeClass.K="1"
+M scopetext 1 Second=@
+M scopedel 0
+M scopeclear
+M nsset 5 far
+M nsdel 0
+M nsdel 7
+M nsclear
+M server -
+M server .
+M server
+# SetKey2 (VARIANT values). A 64-bit key travels as a string (VT_BSTR):
+# Windows XP reads the BSTR of the VARIANT whatever its type for CIM_SINT64 and
+# CIM_UINT64, so only VT_BSTR is given there (another type would crash it).
+P 4 Win32_Service.Name="x"
+M key2 Name 8 8 Alerter
+M key2 Num 3 3 7
+M key2 Num2 3 19 7
+M key2 Num3 19 3 9
+M key2 Flag 11 11 1
+M key2 Short 2 2 -3
+M key2 Byte 17 17 250
+M key2 Big 8 20 -9
+M key2 UBig 8 21 18446744073709551615
+M key2 BadU 8 21 abc
+M key2 Mismatch 8 3 notanumber
+M key2 NumAsText 3 8 65
+M key2 Auto 3 4095 12
+M key2 AutoText 8 4095 text
+M key2 AutoBad 20 4095 5
+M key2 Real 5 5 1
+M key2 - 8 8 unnamed
+M key2 Name 8 8 Replaced
+P 4 \\.\root\cimv2:Win32_Process.Handle="4"
+M key Handle 8 8
+M key Handle 3 8
+M class Win32_Service
+M class -
+P 4 root\cimv2
+M class X
+P 4 Win32_Process
+M key A 8 one
+M key B 8 two
+M singleton 1
+P 4 Win32_Process=@
+M key A 8 one
+
+#--- queries: the language and the SELECT shapes --------------------------------
+Q WQL SELECT * FROM Win32_Process
+Q SQL SELECT * FROM Win32_Process
+Q wql select * from Win32_Process
+Q XYZ SELECT * FROM Win32_Process
+# (no case with a NULL language: Windows XP dereferences it and crashes)
+Q WQL (null)
+Q WQL
+Q WQL SELECT Name, Handle FROM Win32_Process WHERE Handle = 4
+Q WQL SELECT ID, ApplicationId, PartialProductKey, Description, Name, LicenseStatus, LicenseStatusReason, ProductKeyID, GracePeriodRemaining FROM OfficeSoftwareProtectionProduct
+Q WQL SELECT ID, ApplicationId, PartialProductKey, Description, Name FROM OfficeSoftwareProtectionProduct WHERE PartialProductKey <> null
+Q WQL SELECT ID, Name, ApplicationId, PartialProductKey, Description, LicenseIsAddon  FROM OfficeSoftwareProtectionProduct WHERE ApplicationId = '59a52881-a989-479d-af46-f275c6370663' AND PartialProductKey <> NULL AND LicenseIsAddon = FALSE
+Q WQL Select * from Win32_Service where StartMode = 'Manual' or StartMode = 'Disabled'
+Q WQL SELECT * FROM A WHERE B = 1 OR C = 2
+Q WQL SELECT * FROM A WHERE NOT B = 1
+Q WQL SELECT * FROM A WHERE NOT (B = 1 AND C = 2)
+Q WQL SELECT * FROM A WHERE (B = 1 OR C = 2) AND D <> "x"
+Q WQL SELECT * FROM A WHERE B > 1 AND B < 10 AND C >= 2 AND C <= 3 AND D != 4
+Q WQL SELECT * FROM A WHERE B IS NULL
+Q WQL SELECT * FROM A WHERE B IS NOT NULL
+Q WQL SELECT * FROM A WHERE B = NULL
+Q WQL SELECT * FROM A WHERE B LIKE "x%"
+Q WQL SELECT * FROM A WHERE B NOT LIKE "x%"
+Q WQL SELECT * FROM A WHERE B ISA "C"
+Q WQL SELECT * FROM A WHERE B ISA C
+Q WQL SELECT * FROM __InstanceCreationEvent WITHIN 5 WHERE TargetInstance ISA "Win32_Process"
+Q WQL SELECT * FROM __InstanceModificationEvent WITHIN 2.5 WHERE TargetInstance ISA 'Win32_Service' AND TargetInstance.State = 'Stopped'
+Q WQL SELECT * FROM A WHERE 1 = B
+Q WQL SELECT * FROM A WHERE "x" <> B
+Q WQL SELECT * FROM A WHERE B = C
+Q WQL SELECT * FROM A WHERE B = TRUE
+Q WQL SELECT * FROM A WHERE B = false
+Q WQL SELECT * FROM A WHERE B = 1.5
+Q WQL SELECT * FROM A WHERE B = -5
+Q WQL SELECT * FROM A WHERE B = 4294967295
+Q WQL SELECT * FROM A WHERE B = 4294967296
+Q WQL SELECT * FROM A WHERE B = -2147483649
+Q WQL SELECT * FROM A WHERE B = 0x1F
+Q WQL SELECT * FROM A WHERE B.C = 1
+Q WQL SELECT * FROM A WHERE B[2] = 1
+Q WQL SELECT * FROM A WHERE UPPER(B) = "X"
+Q WQL SELECT * FROM A WHERE B = LOWER("X")
+Q WQL SELECT * FROM A WHERE __CLASS = "A"
+Q WQL SELECT __CLASS, __RELPATH FROM A
+Q WQL SELECT * FROM A ORDER BY B
+Q WQL SELECT * FROM A ORDER BY B DESC, C ASC
+Q WQL SELECT COUNT(*) FROM A
+Q WQL SELECT DISTINCT B FROM A
+Q WQL SELECT * FROM A GROUP WITHIN 10 BY B
+Q WQL SELECT * FROM A WHERE B BETWEEN 1 AND 2
+Q WQL SELECT * FROM A WHERE B IN (1,2)
+Q WQL SELECT * FROM A, B
+Q WQL SELECT * FROM A JOIN B ON A.X = B.Y
+Q WQL SELECT A.B FROM A
+Q WQL SELECT * FROM A AS X
+Q WQL SELECT * FROM A WHERE B = "x" AND C = 'y' AND D = "it's"
+Q WQL SELECT * FROM A WHERE B = "esc\"aped"
+Q WQL   SELECT * FROM A
+Q WQL SELECT*FROM A WHERE B=1
+
+#--- association queries --------------------------------------------------------
+Q WQL ASSOCIATORS OF {Win32_Service.Name="Spooler"}
+Q WQL ASSOCIATORS OF {Win32_Service.Name="Spooler"} WHERE ResultClass = Win32_Service AssocClass = Win32_DependentService Role = Dependent ResultRole = Antecedent RequiredQualifier = Q RequiredAssocQualifier = R ClassDefsOnly
+Q WQL REFERENCES OF {Win32_Service.Name="Spooler"} WHERE ResultClass = Win32_DependentService KeysOnly
+Q WQL REFERENCES OF {\\.\root\cimv2:Win32_Service.Name="Spooler"} WHERE SchemaOnly
+Q WQL ASSOCIATORS OF {A} WHERE ClassRefsOnly
+Q WQL associators of {A.B=1} where resultclass=C
+Q WQL ASSOCIATORS OF A
+Q WQL ASSOCIATORS OF {A} WHERE Bogus = 1
+Q WQL REFERENCES OF {A} WHERE ClassDefsOnly KeysOnly
+
+#--- the objects: interfaces, reference counts, class factories ----------------
+I
+
+#--- a query object's life cycle ------------------------------------------------
+E
+
+#--- malformed queries ----------------------------------------------------------
+Q WQL SELECT * FROM
+Q WQL SELECT FROM A
+Q WQL SELECT * A
+Q WQL SELECT * FROM A WHERE
+Q WQL SELECT * FROM A WHERE B =
+Q WQL SELECT * FROM A WHERE B = 'unterminated
+Q WQL SELECT * FROM A WHERE B = "x" AND
+Q WQL SELECT * FROM A WHERE (B = 1
+Q WQL DELETE FROM A
+Q WQL UPDATE A SET B = 1
+Q WQL SELECT * FROM A extra
+Q WQL SELECT * FROM 1
+Q WQL hello
+
+#--- more WQL: scopes, functions, subselects, operators, numbers, columns, joins ---
+Q WQL SELECT * FROM [root\cimv2] Win32_Process
+Q WQL SELECT * FROM [\\.\root\cimv2] {Win32_Process, Win32_Service}
+Q WQL SELECT * FROM [root] {A B}
+Q WQL SELECT * FROM [root
+Q WQL SELECT * FROM A WHERE DATEPART(yy, B) = 2005
+Q WQL SELECT * FROM A WHERE DATEPART(month, B.C) > 6
+Q WQL SELECT * FROM A WHERE DATEPART(week, B) = 1
+Q WQL SELECT * FROM A WHERE 7 = DATEPART(dd, B)
+Q WQL SELECT * FROM A WHERE ISNULL(B, 1) = 2
+Q WQL SELECT * FROM A WHERE B = ISNULL(C, 'x')
+Q WQL SELECT * FROM A WHERE __QUALIFIER(B) = 1
+Q WQL SELECT * FROM A WHERE __THIS ISA "B"
+Q WQL SELECT * FROM A WHERE B IN (SELECT C FROM D WHERE E = 1)
+Q WQL SELECT * FROM A WHERE B NOT IN (SELECT C FROM D)
+Q WQL SELECT * FROM A WHERE B NOT IN (1, 2)
+Q WQL SELECT * FROM A WHERE B IN ()
+Q WQL SELECT * FROM A WHERE B IN (C)
+Q WQL SELECT * FROM A WHERE B NOT BETWEEN 'a' AND 'z'
+Q WQL SELECT * FROM A WHERE B BETWEEN 1 OR 2
+Q WQL SELECT * FROM A WHERE B IS LIKE "x"
+Q WQL SELECT * FROM A WHERE B IS IN (1)
+Q WQL SELECT * FROM A WHERE B IS BETWEEN 1 AND 3
+Q WQL SELECT * FROM A WHERE B IS NOT LIKE "x"
+Q WQL SELECT * FROM A WHERE B IS ISA "C"
+Q WQL SELECT * FROM A WHERE B NOT ISA "C"
+Q WQL SELECT * FROM A WHERE 1 < B AND 2 >= C AND 3 <= D AND 4 > E
+Q WQL SELECT * FROM A WHERE 'x' = B.C
+Q WQL SELECT * FROM A WHERE 'x' = B.C.D
+Q WQL SELECT * FROM A WHERE B.C.D = 1
+Q WQL SELECT * FROM A WHERE B = C.D
+Q WQL SELECT * FROM A WHERE B.C.D <> E.F.G
+Q WQL SELECT * FROM A WHERE UPPER(B) = UPPER(C)
+Q WQL SELECT * FROM A WHERE UPPER("x") = B
+Q WQL SELECT * FROM A WHERE LOWER(B) = 1 AND UPPER(B) = 2
+Q WQL SELECT * FROM A WHERE UPPER(B = 1
+Q WQL SELECT * FROM A WHERE NOT B = 1 AND C = 2
+Q WQL SELECT * FROM A WHERE B = 1 AND NOT C = 2 OR D = 3
+Q WQL SELECT * FROM A WHERE B = 1 OR C = 2 AND D = 3
+Q WQL SELECT * FROM A WHERE ((B = 1))
+Q WQL SELECT * FROM A WHERE B = .5
+Q WQL SELECT * FROM A WHERE B = 1e3
+Q WQL SELECT * FROM A WHERE B = 2.5E-3
+Q WQL SELECT * FROM A WHERE B = 1.2.3
+Q WQL SELECT * FROM A WHERE B = 1E
+Q WQL SELECT * FROM A WHERE B = - 5
+Q WQL SELECT * FROM A WHERE B = +5
+Q WQL SELECT * FROM A WHERE B = + 7
+Q WQL SELECT * FROM A WHERE B = -0
+Q WQL SELECT * FROM A WHERE B = 2147483647
+Q WQL SELECT * FROM A WHERE B = 2147483648
+Q WQL SELECT * FROM A WHERE B = -2147483648
+Q WQL SELECT * FROM A WHERE B = 9223372036854775807
+Q WQL SELECT * FROM A WHERE B = 9223372036854775808
+Q WQL SELECT * FROM A WHERE B = 18446744073709551615
+Q WQL SELECT * FROM A WHERE B = 18446744073709551616
+Q WQL SELECT * FROM A WHERE B = 23058430092136939500
+Q WQL SELECT * FROM A WHERE B = -9223372036854775808
+Q WQL SELECT * FROM A WHERE B = -9223372036854775809
+Q WQL SELECT * FROM A WHERE B = -1152921504606846975
+Q WQL SELECT * FROM A WHERE B = -11529215046068469750
+Q WQL SELECT * FROM A WHERE B = 12abc
+Q WQL SELECT * FROM A WHERE B = 1x2
+Q WQL SELECT * FROM A WHERE B = 'x\'y' AND C = "a\\b"
+Q WQL SELECT * FROM A WHERE B != 1
+Q WQL SELECT * FROM A WHERE B ! 1
+Q WQL SELECT * FROM A WHERE B == 1
+Q WQL SELECT * FROM A WHERE B LIKE NULL
+Q WQL SELECT * FROM A WHERE B = 1 extra
+Q WQL SELECT * FROM Ä WHERE Ü = 'ß'
+Q WQL SELECT ALL B FROM A
+Q WQL SELECT DISTINCT * FROM A
+Q WQL SELECT UPPER(B), LOWER(C) FROM A
+Q WQL SELECT A.* FROM A
+Q WQL SELECT *, B FROM A
+Q WQL SELECT COUNT(B) FROM A
+Q WQL SELECT COUNT() FROM A
+Q WQL SELECT count FROM A
+Q WQL SELECT count, B FROM A
+Q WQL SELECT COUNT(*), B FROM A
+Q WQL SELECT COUNT(*,B) FROM A
+Q WQL SELECT * FROM A WHERE B = 1 GROUP BY C
+Q WQL SELECT * FROM A GROUP BY B, C HAVING D = 1
+Q WQL SELECT * FROM A GROUP BY B HAVING
+Q WQL SELECT * FROM A WHERE B = 1 ORDER BY C, D.E DESC
+Q WQL SELECT * FROM A, B, C WHERE A.X = B.Y
+Q WQL SELECT * FROM A LEFT OUTER JOIN B ON A.X = B.Y
+Q WQL SELECT * FROM A INNER JOIN B FIRSTROW ON A.X = B.Y RIGHT JOIN C ON B.Z = C.Z
+Q WQL SELECT * FROM A JOIN B LASTROW ON A.X = B.Y
+Q WQL SELECT * FROM A FULL JOIN B ON X = 1
+Q WQL DELETE FROM A WHERE B = 1
+Q WQL DELETE A
+Q WQL INSERT INTO A
+
+#--- more association queries ---------------------------------------------------
+Q WQL ASSOCIATORS OF {A} WHERE ResultClass = B ResultClass = C
+Q WQL REFERENCES OF {A} WHERE ResultRole = B
+Q WQL REFERENCES OF {A} WHERE AssocClass = B
+Q WQL REFERENCES OF {A} WHERE RequiredAssocQualifier = B
+Q WQL REFERENCES OF {A} WHERE Role = B RequiredQualifier = C ClassDefsOnly
+Q WQL ASSOCIATORS OF {A} WHERE
+Q WQL ASSOCIATORS OF {A} WHERE SchemaOnly ClassDefsOnly
+Q WQL ASSOCIATORS OF {A.B="}"}
+Q WQL ASSOCIATORS OF {A.B="x\"y"} WHERE KeysOnly
+Q WQL ASSOCIATORS OF {}
+Q WQL ASSOCIATORS OF {\\.\root\cimv2:Win32_Process.Handle="0"} WHERE ResultClass = Win32_Thread
+Q WQL ASSOCIATORS OF {A} WHERE ResultClass = 5
+Q WQL ASSOCIATORS OF {A} extra
+Q WQL ASSOCIATORS {A}
+Q WQL Associators Of {A} Where resultclass = B
+Q WQL ASSOCIATORS OF {A} WHERE ResultClass = B.C
+Q WQL ASSOCIATORS OF {A WHERE ResultClass = B
+Q WQL ASSOCIATORS OF {A.B=1}{C}
+Q WQL ASSOCIATORS OF {A:B}
+Q WQL ASSOCIATORS OF {"bad}
+Q WQL ASSOCIATORS OF {A..B}

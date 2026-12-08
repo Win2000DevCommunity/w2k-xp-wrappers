@@ -15,7 +15,8 @@
 # Every module is a directory under ../modules/<dir> holding <dir>.c and
 # <dir>.def. The MODULES list maps each to its published DLL name and a
 # distinct preferred image base (so nothing is relocated when several are
-# loaded into one process).
+# loaded into one process), plus, optionally, the extra import libraries
+# only that module links against (comma-separated).
 #============================================================================
 set -e
 cd "$(dirname "$0")"
@@ -44,7 +45,7 @@ CFLAGS="$CFLAGS ${EXWRAPPER_DIAGNOSTIC_DEFINES:-}"
 LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib /Brepro"
 LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib /Brepro"
 
-# dir : published DLL name : preferred image base
+# dir : published DLL name : preferred image base [: extra import libraries]
 MODULES="
 exkernel:ExKernel:0x11000000
 exadvapi:ExAdvapi:0x12000000
@@ -65,10 +66,11 @@ exmsi:ExMsi:0x22000000
 exrpcrt4:ExRpcrt4:0x23000000
 exdnsapi:ExDnsapi:0x24000000
 exbcrypt:Bcrypt:0x25000000
+exwmiutils:wmiutils:0x28000000:oleaut32.lib
 "
 
 echo "== import libraries =="
-for imp in kernel32 ole32 advapi32 ws2_32 user32 gdi32; do
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -98,6 +100,7 @@ for entry in $MODULES; do
     dir=$(echo "$entry"  | cut -d: -f1)
     name=$(echo "$entry" | cut -d: -f2)
     base=$(echo "$entry" | cut -d: -f3)
+    extralibs=$(echo "$entry" | cut -s -d: -f4 | tr ',' ' ')
     echo "== $name.dll (from modules/$dir) =="
     # Compile every .c in the module directory (a large module may be split
     # across several source files, e.g. exntdll.c + exsxs.c) and link them all.
@@ -108,7 +111,7 @@ for entry in $MODULES; do
         objs="$objs $obj"
     done
     lld-link $LDDLL /base:$base /dll $objs excore.lib excrypto.lib \
-             kernel32.lib ole32.lib advapi32.lib ws2_32.lib user32.lib gdi32.lib \
+             kernel32.lib ole32.lib advapi32.lib ws2_32.lib user32.lib gdi32.lib $extralibs \
              /def:../modules/$dir/$dir.def /implib:$dir.lib /out:$name.dll
     PES="$PES $name.dll"
 done
@@ -134,6 +137,15 @@ echo "== officesmoke.exe (on-target start-up test of the installed Office 2010 a
 clang $CFLAGS ../test/officesmoke.c -o officesmoke.obj
 lld-link $LDEXE officesmoke.obj kernel32.lib user32.lib /out:officesmoke.exe
 PES="$PES officesmoke.exe"
+
+echo "== wmiutilstest.exe (on-target comparison test of the WMI path and query parsers) =="
+# Runs test/wmiutils_cases.txt against a wmiutils.dll given on the command line
+# (Windows XP's or ours, loaded directly) and writes a report; the reports of
+# the two must be identical (test/wmiutils_xp_reference.txt is XP's).
+# Usage: wmiutilstest.exe <dll> <cases> <report> [section]
+clang $CFLAGS ../test/wmiutilstest.c -o wmiutilstest.obj
+lld-link $LDEXE wmiutilstest.obj kernel32.lib ole32.lib oleaut32.lib /out:wmiutilstest.exe
+PES="$PES wmiutilstest.exe"
 
 echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # A standalone service EXE (not a shim DLL): the SCM starts it as LocalSystem and

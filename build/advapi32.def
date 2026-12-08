@@ -82,3 +82,4 @@ SetSecurityDescriptorGroup@12
 SetSecurityDescriptorOwner@12
 SystemFunction040@12
 SystemFunction041@12
+RegDeleteKeyW@8

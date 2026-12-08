@@ -170,3 +170,4 @@ ResetEvent@4
 GetThreadLocale@0
 GetSystemDefaultLCID@0
 SetThreadLocale@4
+DisableThreadLibraryCalls@4

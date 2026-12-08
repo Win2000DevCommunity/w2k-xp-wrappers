@@ -1,0 +1,10 @@
+LIBRARY oleaut32.dll
+EXPORTS
+SysAllocString@4
+SysAllocStringLen@8
+SysFreeString@4
+SysStringLen@4
+VariantInit@4
+VariantClear@4
+VariantCopy@8
+VariantChangeTypeEx@20
