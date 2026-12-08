@@ -140,7 +140,21 @@ def real_dlls():
               "%s: time stamp bumped" % dll)
         names_sorted = [symbol.name for symbol in result_pe.DIRECTORY_ENTRY_EXPORT.symbols if symbol.name]
         check(names_sorted == sorted(names_sorted), "%s: name table sorted" % dll)
+        # What the installer decides from: an augmentation (ours, or the build's)
+        # is recognised and never augmented again; the original is not.
+        check(is_augmented(pristine_path) == 0 and is_augmented(output_path) == 1 and
+              is_augmented(os.path.join(AUGMENTED, dll)) == 1,
+              "%s: augmentation recognised (original 0, ours 1, the build's 1)" % dll)
+        again = run(output_path, recipe_path, dll, os.path.join(WORK, dll + ".twice"))
+        check(again["status"] == "7" and not os.path.exists(os.path.join(WORK, dll + ".twice")),
+              "%s: an augmented image is refused (EXA_ALREADY_AUGMENTED)" % dll)
     return recipe_path
+
+
+def is_augmented(path):
+    line = subprocess.run([DRIVER, "--is-augmented", path], check=True,
+                          stdout=subprocess.PIPE).stdout.decode().strip()
+    return int(line.split("=", 1)[1])
 
 
 def edited_recipe_checks(recipe_path):
@@ -218,6 +232,9 @@ def corrupted_image_checks(recipe_path):
             if crashes == 1:
                 print(completed.stderr.decode(errors="replace")[:2000])
     check(crashes == 0, "300 corrupted images: no crash, no sanitizer finding")
+    with open(path, "wb") as handle:
+        handle.write(b"MZ" + bytes(200))
+    check(is_augmented(path) == -1, "not a PE32 image: -1")
 
 
 def main():

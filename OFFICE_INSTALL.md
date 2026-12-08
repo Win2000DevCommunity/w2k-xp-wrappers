@@ -26,7 +26,8 @@ in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Hotfix`.
 
 ## 1. ExWrapper shims — `ExWrapperSetup.exe /silent /reboot`
 
-Installs the Rollup1-augmented system DLLs, all `Ex*.dll` modules, the tools
+Adds Windows XP's functions to the machine's own system DLLs (from the package's recipe, in
+the machine's language and at its update level), installs all `Ex*.dll` modules, the tools
 (`ExSpoof`/`ExCompatCfg`/`ExSvcAcctd`/`ExSvcHost`) into `%ProgramFiles%\ExWrapper`, and
 Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6). The `/reboot`
 applies the KnownDLL swaps via the session manager. After the restart the Local Service /
@@ -76,24 +77,26 @@ schedules a **boot-time** swap and the `/reboot` applies it. If that swap does n
 that look like unrelated bugs.
 
 **A version check is not sufficient here:** the augmented `kernel32`/`ntdll` carry the
-*same* version as stock Rollup 1 (`5.0.2195.7006`) — the augmentation adds exports but
-keeps the version resource. Only a **byte compare** distinguishes "augmented" from "stock
-Rollup 1". So verify both, from a live command prompt after the reboot:
+*same* version as Windows' own (e.g. Rollup 1's `5.0.2195.7006`) — the augmentation adds exports
+but keeps the version resource. Only a **byte compare** distinguishes "augmented" from "stock".
+The installer keeps the copies it made on this machine in `%ProgramFiles%\ExWrapper\sysaug`
+(and Windows' originals in `%ProgramFiles%\ExWrapper\backups`, for the uninstaller), so verify
+both, from a live command prompt after the reboot:
 
 ```bat
-:: byte-exact match against the known-good augmented copies (reconstructed to C:\EXWSET\sysrepl)
-for %F in (NTDLL KERNEL32 ADVAPI32 RPCRT4 SHELL32 USER32 DNSAPI MSV1_0 WS2_32 ^
-           PSAPI IPHLPAPI DBGHELP WTSAPI32 OLEAUT32 MSVCRT) do ^
-   fc /b %SystemRoot%\system32\%F.DLL C:\EXWSET\sysrepl\%F.DLL
-:: each must print "FC: no differences encountered"
+:: system32 must hold exactly the copies the installer augmented on this machine
+cd /d "%ProgramFiles%\ExWrapper\sysaug"
+for %F in (*.DLL) do fc /b "%F" "%SystemRoot%\system32\%F"
+:: each must print "FC: no differences encountered" (18 DLLs)
 
 :: and the live versions (EXVER.EXE, built by build/build-exver.sh)
 EXVER %SystemRoot%\system32\ntdll.dll %SystemRoot%\system32\kernel32.dll
 ```
 
-Expected augmented versions: `ntdll` **5.0.2195.7006** / 508,416 B, `kernel32` **5.0.2195.7006** /
-722,944 B, `advapi32` 5.0.2195.7038, `rpcrt4` 5.0.2195.7020, `shell32` 5.0.3900.7032,
-`user32` 5.0.2195.7032. (`%SystemRoot%` derives the Windows dir — WINNT or Windows — at
+The versions are Windows' own (the augmentation keeps them) -- on SP4 + Update Rollup 1:
+`ntdll` and `kernel32` **5.0.2195.7006**, `advapi32` 5.0.2195.7038, `rpcrt4` 5.0.2195.7020,
+`shell32` 5.0.3900.7032, `user32` 5.0.2195.7032; each file is a little larger than Windows'
+own (the appended export section). (`%SystemRoot%` derives the Windows dir — WINNT or Windows — at
 runtime; never hardcode it. `E:\VERIFY.BAT` in `vm/` runs this whole check to COM1.)
 
 ## 2. MSXML 6.0 — **REQUIRED, easy to forget (GOTCHA)**

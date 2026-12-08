@@ -65,6 +65,10 @@ EXPORTS
     GetProcAddress@8
     FreeLibrary@4
     SetErrorMode@4
+    VirtualAlloc@16
+    VirtualFree@12
+    GetFileSize@8
+    GetSystemTime@4
 EOF
 
 cat > "$DEFDIR/user32.def" <<'EOF'
@@ -110,6 +114,16 @@ EXPORTS
     OpenProcessToken@12
     LookupPrivilegeValueW@12
     AdjustTokenPrivileges@24
+    CryptAcquireContextW@20
+    CryptReleaseContext@8
+    CryptGenKey@16
+    CryptDestroyKey@4
+    CryptExportKey@24
+    CryptCreateHash@20
+    CryptSetHashParam@16
+    CryptSignHashW@24
+    CryptDestroyHash@4
+    CryptGenRandom@12
 EOF
 
 cat > "$DEFDIR/ole32.def" <<'EOF'
@@ -144,20 +158,22 @@ for imp in kernel32 user32 gdi32 advapi32 ole32 shell32 version comctl32; do
     llvm-dlltool -m i386 -k -d "$DEFDIR/$imp.def" -l "$DEFDIR/$imp.lib"
 done
 
-echo "== WFP-trust catalog: every protected file the installer replaces =="
-# The catalog must list exactly the files the installer puts into system32 under
-# Windows File Protection: the augmented system DLLs (build/sysrepl_rollup1) and
-# the Windows Installer 4.5 binaries (kMsiBins in exwrapsetup.c). A file missing
-# from it is restored to stock by WFP the moment WFP checks it. make_catalog.py
+echo "== WFP-trust catalog: the protected files whose hashes the build knows =="
+# The build's catalog must list exactly the protected files the package carries
+# and the installer puts into system32 under Windows File Protection: the
+# Windows Installer 4.5 binaries (kMsiBins in exwrapsetup.c). A file missing
+# from it is restored to stock by WFP the moment WFP checks it. (The system DLLs
+# are not among them: the installer augments the machine's own and makes their
+# catalog there -- exwrapsetup.c Section 10d, exlocaltrust.c.) make_catalog.py
 # --check compares the catalog with the files; a stale catalog is re-signed when
 # the signing key is present here, and the build stops otherwise.
-CATALOG_MEMBERS="$(ls sysrepl_rollup1/*.DLL 2>/dev/null | tr '\n' ' ')"
+CATALOG_MEMBERS=""
 for msi_binary in msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll; do
     CATALOG_MEMBERS="$CATALOG_MEMBERS msi45_redist/$msi_binary"
 done
 catalog_inputs_present=1
 for member in $CATALOG_MEMBERS; do [ -f "$member" ] || catalog_inputs_present=0; done
-if [ -z "$(ls sysrepl_rollup1/*.DLL 2>/dev/null)" ] || [ "$catalog_inputs_present" = 0 ]; then
+if [ "$catalog_inputs_present" = 0 ]; then
     echo "   (package inputs missing -- catalog not checked against them)"
 elif ! python3 make_catalog.py --check catsign/exwrap.cat $CATALOG_MEMBERS; then
     if [ -f catsign/exwrap_key.pem ] && [ -f catsign/exwrap_bundle.pem ]; then
@@ -183,14 +199,27 @@ else
     echo "   (catsign/ inputs missing -- reusing existing exwrap_trust.h)"
 fi
 
-echo "== compile exwrapsetup.c =="
+echo "== compile exwrapsetup.c and the install-time augmentation =="
+# exaugment.c applies the system-DLL recipe to the machine's own DLLs;
+# excatalog.c and exlocaltrust.c make this installation's WFP root and catalog
+# for them, with the SHA-1/RSA/PKCS#1 primitives of core/crypto (the same
+# sources as excrypto.lib, compiled here: the installer links nothing of the
+# suite it installs).
 clang $CFLAGS "$SRC/exwrapsetup.c" -o "$OUT/exwrapsetup.obj"
+SETUP_OBJECTS="$OUT/exwrapsetup.obj"
+for source in "$SRC/exaugment.c" "$SRC/excatalog.c" "$SRC/exlocaltrust.c" \
+              ../core/crypto/excrypto_hash.c ../core/crypto/excrypto_rsa.c \
+              ../core/crypto/excrypto_pkcs1.c ../core/crypto/excrypto_util.c; do
+    object="$OUT/setup-$(basename "$source" .c).obj"
+    clang $CFLAGS "$source" -o "$object"
+    SETUP_OBJECTS="$SETUP_OBJECTS $object"
+done
 
 echo "== compile dialog resources (llvm-rc) =="
 llvm-rc /I "$SRC" /FO "$OUT/exwrapsetup.res" "$SRC/exwrapsetup.rc"
 
 echo "== link ExWrapperSetup.exe =="
-lld-link $LDEXE "$OUT/exwrapsetup.obj" "$OUT/exwrapsetup.res" \
+lld-link $LDEXE $SETUP_OBJECTS "$OUT/exwrapsetup.res" \
          "$DEFDIR/user32.lib" "$DEFDIR/gdi32.lib" "$DEFDIR/kernel32.lib" \
          "$DEFDIR/advapi32.lib" "$DEFDIR/ole32.lib" "$DEFDIR/shell32.lib" \
          "$DEFDIR/version.lib" "$DEFDIR/comctl32.lib" \

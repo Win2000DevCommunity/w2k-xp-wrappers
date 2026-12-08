@@ -50,7 +50,8 @@ typedef enum _EXA_STATUS {
     EXA_BAD_RECIPE,           /* a line of the DLL's block cannot be parsed      */
     EXA_CONFLICT,             /* an edit does not fit this DLL (see the message) */
     EXA_TOO_LARGE,            /* exceeds the working tables (EXA_MAX_*)          */
-    EXA_OUTPUT_TOO_SMALL      /* *outputSize holds the size needed               */
+    EXA_OUTPUT_TOO_SMALL,     /* *outputSize holds the size needed               */
+    EXA_ALREADY_AUGMENTED     /* the image carries ExWrapper's export section    */
 } EXA_STATUS;
 
 /* What the edits did, for the installer's log. */
@@ -85,5 +86,14 @@ EXA_STATUS ExAugmentApply(const EXA_BYTE *image, EXA_UINT32 imageSize,
    past the last block. Lets the installer walk the DLLs the recipe covers. */
 int ExAugmentRecipeDll(const char *recipe, EXA_UINT32 recipeSize, EXA_UINT32 index,
                        char *name, EXA_UINT32 capacity);
+
+/* Whether image[0..imageSize) is already an ExWrapper augmentation (it has the
+   ".exfwd" export section this module -- or the build's
+   tools/extend_pe_exports.py -- appends): 1 if so, 0 for a PE32 image without
+   it (a DLL as Windows installed it), -1 for anything that is not a PE32 image.
+   The installer augments only the machine's own originals: when system32 holds
+   an augmentation (an earlier ExWrapper), the original is its backup.
+   ExAugmentApply refuses an augmented image with EXA_ALREADY_AUGMENTED. */
+int ExAugmentIsAugmented(const EXA_BYTE *image, EXA_UINT32 imageSize);
 
 #endif /* EXAUGMENT_H */

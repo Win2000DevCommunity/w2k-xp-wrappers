@@ -3274,7 +3274,7 @@ fine and isolated the fault to the self-signed-signer cert shape.
 dependency-free FAT32 reader/writer (LFN-aware) used to drop updated binaries into the FAT payload
 image offline.
 
-## OPEN (design): the shipped system DLLs carry one language and one update level (2026-12-08)
+## FIXED (design): the shipped system DLLs carried one language and one update level -- the installer now augments the machine's own (2026-12-08)
 
 **Finding.** The 18 augmented system DLLs in the package (`build/sysrepl_rollup1/` ->
 `sysrepl\`) are built from ONE Windows 2000 installation's files -- the build machine's
@@ -3356,9 +3356,63 @@ describes) is the way to use it on another language edition.
     signing keys (present only on the build host, never in git) the certificates are
     byte-identical to `build/catsign/exwrap_root_cert.der` and `exwrap_cert.der`. 63 checks,
     0 failures.
-Next: the installer step that augments the machine's own originals (the backed-up ones on an
-upgrade), makes the installation's two keys through CryptoAPI, builds and installs the root
-certificate and the catalog, and swaps the results in as today.
+
+**Step 4, the installer (2026-12-08): implemented and validated.** The package no longer carries
+any system DLL: `build/sysdlls.recipe` (in git, written by `tools/sysdll_recipe.py`; 18 DLL
+blocks, 199 forwarders, 61 redirects, 61 aliases) goes into its `sysaug\` folder, and
+`build/assemble_package.sh` checks the committed recipe against the build's augmented DLLs and
+their originals whenever both are on the build host. `ExWrapperSetup.exe` (Section 10d of
+`exwrapsetup.c`), Step 2:
+  1. For each DLL the recipe names, the machine's own original -- the system32 file when it is
+     Windows' own (it then becomes, or replaces, the backup the uninstaller restores, so a file
+     Windows Update made newer is the one kept), or the backup when system32 holds an earlier
+     ExWrapper augmentation (`ExAugmentIsAugmented`: the `.exfwd` section; `ExAugmentApply`
+     refuses an augmented image outright, `EXA_ALREADY_AUGMENTED`) -- is augmented in memory
+     and staged in `%ProgramFiles%\ExWrapper\sysaug`, with its Authenticode hash.
+  2. `exlocaltrust.c` makes this installation's trust: two 2048-bit RSA key pairs from CryptoAPI
+     (`CryptAcquireContext(CRYPT_VERIFYCONTEXT)` + `CryptGenKey`: ephemeral keys, never in a key
+     container or on disk; tried in order: Enhanced provider signature key, Enhanced exchange
+     key, Base signature key), the root and signer certificates and the catalog of the staged
+     hashes (excatalog.c), each signature from `CryptSignHash` (HP_HASHVAL, little-endian, turned
+     around) checked with the public key before use; the contexts are released right after, so
+     nothing can ever sign with that root again. The root goes into the machine's ROOT store
+     (its thumbprint into `HKLM\SOFTWARE\ExWrapper\SysAugRoot`; an upgrade removes the previous
+     installation's root once the new one is in), the catalog into the catalog store as
+     `exwrapsys.cat`. The build's own embedded catalog (`exwrap.cat`, re-signed at build time)
+     now lists only the Windows Installer 4.5 binaries.
+  3. Each staged DLL replaces the system32 file through the unchanged `ReplaceSystemDll` (WFP
+     cache, live rename-aside or boot-time swap) -- only with that trust in place: without it a
+     protected file would be "restored" from a cache copy WFP does not accept either, and Windows
+     would ask for its CD. A DLL that cannot be augmented keeps Windows' own file (an earlier
+     ExWrapper augmentation of it is replaced by the original); the reasons go to
+     `%ProgramFiles%\ExWrapper\wfptrust.log`. The uninstaller also removes `exwrapsys.cat`, the
+     recorded root and the staged copies.
+  * **A latent defect corrected on the way:** `SchedulePendingReplaceAside` (the boot-time swap of
+    a locked KnownDLL: rename aside, move the staged file in, delete the aside copy) queued its
+    three operations again when the installer ran a second time before the restart -- and at
+    boot the second "rename aside" + "delete" would have removed the kernel32.dll or ntdll.dll
+    the first had just moved in: a system that no longer starts. Both restart-time moves now
+    look in `PendingFileRenameOperations` first (`PendingRenameQueuedFrom`) and, when theirs is
+    already queued, only refresh the staged file.
+  * Host tests: `exaugment_hosttest.py` 197/0 (augmentations recognised, refused twice),
+    `excatalog_hosttest.py` 63/0, `exlocaltrust_hosttest.py` 45/0 (the CryptoAPI glue over a
+    stand-in that writes Windows 2000's PUBLICKEYBLOB and little-endian signatures: the catalog
+    is byte-identical to make_catalog.py's from the same keys and inputs; the three key sources
+    in order; every context, key and hash released; no trust at all, and the reason, when no
+    2048-bit key can be made or a signature does not verify).
+  * **Upgrade acceptance run #19 (2026-12-08):** the installer augmented all 18 DLLs of the lab
+    machine from its backed-up originals ("Windows File Protection trust (this computer's system
+    DLLs) ... Done", keys from the Enhanced provider's signature keys), and after the restart
+    system32 holds exactly the 18 copies it made (`GAES3-SYSAUG-COUNT 18`, no
+    `GAES3-SYSDLL-DIFFERS`: WFP accepted every one under the installation's own root);
+    AESPROV 20/20, FILECOPY 15/15, CRYPT32 26/26, OLEI8 6384/6384, 9 of 10 applications start,
+    OneNote closes cleanly -- the same results as with the shipped DLLs.
+  * Still open around it: the uninstaller puts Windows' originals back into system32 but leaves
+    the augmented copies in WFP's own cache (`system32\dllcache`), now unsigned once the roots are
+    gone -- harmless until WFP has to restore one of those files, when it would ask for the
+    Windows 2000 CD (it did the same before; the uninstaller should restore the cache copies
+    too). A fresh (non-upgrade) installation takes the same path with system32's own files as
+    the originals; the acceptance runs exercise the upgrade.
 
 ## Rollup 1 rebase — the augmented system DLLs are built on Update Rollup 1 (KB891861)
 

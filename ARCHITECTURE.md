@@ -574,9 +574,18 @@ transcript and an exit code for unattended / scripted installs):
    one is updated, ExWrapper's use is counted under `HKLM\SOFTWARE\Microsoft\Windows\
    CurrentVersion\SharedDLLs`, and the uninstaller removes a file only when no other program
    counts on it.
-2. Replaces the forwarder-augmented system DLLs (kernel32, user32, advapi32, ntdll, oleaut32,
-   …) in system32 via `MoveFileEx(…, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)`
-   — the only safe way to swap a KnownDLL — after backing up each original for the uninstaller.
+2. Adds Windows XP's functions to **this machine's own system DLLs** (kernel32, user32,
+   advapi32, ntdll, shell32, oleaut32, … -- 18 of them). The package carries no system DLL,
+   only `sysaug\sysdlls.recipe`: the export-table edits (forwarders to the `Ex*` modules, a few
+   redirected exports whose originals stay reachable at ordinal-only aliases, names for
+   ordinal-only functions) that `tools/sysdll_recipe.py` derives from the build's augmentation.
+   The installer applies them to the DLLs it finds -- Windows' own files, in the machine's
+   language and at its update level (on an upgrade, the backed-up originals) -- makes Windows
+   File Protection trust the results with a catalog signed under a root created for this one
+   installation (its private keys are destroyed as soon as the catalog is signed), and swaps
+   them in, backing up each original for the uninstaller (`MoveFileEx(…,
+   MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)` for the KnownDLLs -- the only
+   safe way to swap one). A DLL the recipe does not fit keeps its own file.
 3. Installs the tools (`ExSpoof`, `ExSpoofGui`, `ExCompatCfg`, `ExSvcAcctd`, `ExSvcHost`) into
    `%ProgramFiles%\ExWrapper`, plus a copy of itself so the uninstaller survives the media.
 4. Registers the OS-version-spoof resident (`ExCompatCfg /enable`) and the Local Service /
@@ -595,7 +604,7 @@ running Windows' UI language (with Arabic laid out right-to-left), from the shar
 `include/exlang.h`. The uninstaller reverses every step from a registry record
 (`HKLM\SOFTWARE\ExWrapper`), restoring the backed-up system DLLs on the next restart.
 
-The augmented system DLLs the package ships are the **union** of the project's two augmentation
+The augmentation the recipe describes is the **union** of the project's two augmentation
 campaigns — the Office/service-account set and the Mypal browser set — so one install supports
 both (kernel32/user32 from the Mypal builds, which are supersets; a union advapi32 carrying the
 Office `GetTokenInformation`/`Safer*`/`LsaLookupNames` redirects plus the Mypal `Cred*`
@@ -608,12 +617,17 @@ the honest Windows Installer version.
 
 **Windows File Protection — the augmented DLLs are now ACCEPTED, not fought (2026-12-03).** On a
 clean SP4 + Update Rollup 1 image, WFP is fully active and would restore any changed system DLL.
-Before replacing any DLL, the installer therefore installs a **trusted catalog** (`InstallWfpTrust`,
-run first in Step 2): it adds a self-signed **Root CA** to the machine ROOT store and registers
-`exwrap.cat` (via `CryptCATAdminAddCatalog`) listing the Authenticode hashes of the 15 augmented
-system DLLs + the 5 MSI 4.5 binaries, signed by an **end-entity** cert that chains to that root.
-Because the hashes are in a trusted catalog, WFP accepts the augmented files instead of reverting
-them — so **all 15 augmented DLLs survive the reboot**, the two hardest included: on-disk
+Before replacing any DLL, the installer therefore installs **trusted catalogs** (run first in Step 2):
+the build's root and `exwrap.cat` (`InstallWfpTrust`: the Windows Installer 4.5 binaries, whose
+hashes are known when the package is built) and -- since the system DLLs are augmented on the
+machine itself (2026-12-08) -- a root and catalog made for the one installation
+(`exwrapsys.cat`, `modules/exsetupgui/exlocaltrust.c` + `excatalog.c`: two 2048-bit RSA key pairs
+from CryptoAPI in verify-only contexts, the certificates and the catalog of the augmented DLLs'
+Authenticode hashes, every signature checked before use, the private keys destroyed right
+after signing). Each catalog is registered with `CryptCATAdminAddCatalog` and signed by an
+**end-entity** cert that chains to its root in the machine ROOT store. Because the hashes are in
+a trusted catalog, WFP accepts the augmented files instead of reverting them — so **every
+augmented DLL survives the reboot**, the two hardest included: on-disk
 `ntdll.dll` = 508,416 and `kernel32.dll` = 722,944 after reboot, with MSI 4.5 live and `msiexec`
 starting with no `RtlRandomEx` error. The catalog signer **must** be a two-tier PKI (end-entity →
 root); a lone self-signed signer is rejected by Windows' Authenticode catalog policy with

@@ -79,6 +79,9 @@ typedef enum {
 
     EX_STR_STEP_XPSYS,   /* setup step: Windows XP system32 files Windows 2000 lacks */
 
+    EX_STR_V_WFPTRUST_LOCAL, /* verify label: WFP trust made for this computer's own
+                                augmented system DLLs (root + catalog of this install) */
+
     EX_STR__COUNT
 } EX_STR_ID;
 
@@ -167,6 +170,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"removed (no longer part of ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Installing the Windows XP side-by-side assemblies (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Installing the Windows XP system files Windows 2000 does not have...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Windows File Protection trust (this computer's system DLLs)",
 };
 
 /* French. */
@@ -243,6 +247,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"supprim\u00e9 (ne fait plus partie d'ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Installation des assemblys c\u00f4te \u00e0 c\u00f4te de Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Installation des fichiers syst\u00e8me de Windows XP absents de Windows 2000...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Approbation de la protection de fichiers Windows (DLL syst\u00e8me de cet ordinateur)",
 };
 
 /* German. */
@@ -319,6 +324,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"entfernt (nicht mehr Teil von ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Die parallelen Assemblys von Windows XP werden installiert (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Die Windows XP-Systemdateien, die Windows 2000 fehlen, werden installiert...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Windows-Dateischutz-Vertrauen (System-DLLs dieses Computers)",
 };
 
 /* Spanish. */
@@ -393,6 +399,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"quitado (ya no forma parte de ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Instalando los ensamblados simultáneos de Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Instalando los archivos de sistema de Windows XP que Windows 2000 no tiene...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Confianza de Protecci\u00f3n de archivos de Windows (DLL del sistema de este equipo)",
 };
 
 /* Italian. */
@@ -467,6 +474,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"rimosso (non fa più parte di ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Installazione degli assembly side-by-side di Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Installazione dei file di sistema di Windows XP assenti in Windows 2000...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Attendibilit\u00e0 Protezione file di Windows (DLL di sistema di questo computer)",
 };
 
 /* Portuguese. */
@@ -541,6 +549,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"removido (não faz mais parte do ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Instalando os assemblies lado a lado do Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Instalando os arquivos de sistema do Windows XP que o Windows 2000 n\u00e3o tem...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Confian\u00e7a da Prote\u00e7\u00e3o de Arquivos do Windows (DLLs do sistema deste computador)",
 };
 
 /* Dutch. */
@@ -615,6 +624,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"verwijderd (maakt geen deel meer uit van ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"De side-by-side-assembly's van Windows XP worden geïnstalleerd (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"De systeembestanden van Windows XP die Windows 2000 niet heeft, worden ge\u00efnstalleerd...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Vertrouwen voor Windows-bestandsbeveiliging (systeem-DLL's van deze computer)",
 };
 
 /* Russian. */
@@ -689,6 +699,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"удалён (больше не входит в ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Установка параллельных сборок Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0445 \u0444\u0430\u0439\u043b\u043e\u0432 Windows XP, \u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u044e\u0449\u0438\u0445 \u0432 Windows 2000...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"\u0414\u043e\u0432\u0435\u0440\u0438\u0435 \u0437\u0430\u0449\u0438\u0442\u044b \u0444\u0430\u0439\u043b\u043e\u0432 Windows (\u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0435 DLL \u044d\u0442\u043e\u0433\u043e \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440\u0430)",
 };
 
 /* Polish. */
@@ -763,6 +774,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"usunięto (nie jest już częścią ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"Instalowanie zestawów side-by-side systemu Windows XP (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Instalowanie plik\u00f3w systemowych Windows XP, kt\u00f3rych brak w Windows 2000...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Zaufanie ochrony plik\u00f3w Windows (systemowe biblioteki DLL tego komputera)",
 };
 
 /* Turkish. */
@@ -837,6 +849,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"kaldırıldı (artık ExWrapper'ın parçası değil)",
     [EX_STR_STEP_WINSXS] = L"Windows XP yan yana derlemeleri yükleniyor (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Windows 2000'de bulunmayan Windows XP sistem dosyalar\u0131 y\u00fckleniyor...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Windows Dosya Korumas\u0131 g\u00fcveni (bu bilgisayar\u0131n sistem DLL'leri)",
 };
 
 /* Japanese. */
@@ -911,6 +924,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"削除しました (ExWrapper に含まれなくなりました)",
     [EX_STR_STEP_WINSXS] = L"Windows XP のサイド バイ サイド アセンブリをインストールしています (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Windows 2000 \u306b\u306a\u3044 Windows XP \u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb\u3092\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3057\u3066\u3044\u307e\u3059...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u30d5\u30a1\u30a4\u30eb\u4fdd\u8b77\u306e\u4fe1\u983c (\u3053\u306e\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u306e\u30b7\u30b9\u30c6\u30e0 DLL)",
 };
 
 /* Korean. */
@@ -985,6 +999,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"제거됨 (더 이상 ExWrapper에 포함되지 않음)",
     [EX_STR_STEP_WINSXS] = L"Windows XP Side-by-Side 어셈블리를 설치하는 중 (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"Windows 2000\uc5d0 \uc5c6\ub294 Windows XP \uc2dc\uc2a4\ud15c \ud30c\uc77c\uc744 \uc124\uce58\ud558\ub294 \uc911...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \ud30c\uc77c \ubcf4\ud638 \uc2e0\ub8b0 (\uc774 \ucef4\ud4e8\ud130\uc758 \uc2dc\uc2a4\ud15c DLL)",
 };
 
 /* Chinese (Simplified). */
@@ -1059,6 +1074,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"已删除（不再属于 ExWrapper）",
     [EX_STR_STEP_WINSXS] = L"正在安装 Windows XP 并行程序集 (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u6b63\u5728\u5b89\u88c5 Windows 2000 \u6ca1\u6709\u7684 Windows XP \u7cfb\u7edf\u6587\u4ef6...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u6587\u4ef6\u4fdd\u62a4\u4fe1\u4efb\uff08\u672c\u8ba1\u7b97\u673a\u7684\u7cfb\u7edf DLL\uff09",
 };
 
 /* Chinese (Traditional). */
@@ -1133,6 +1149,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"已移除（不再屬於 ExWrapper）",
     [EX_STR_STEP_WINSXS] = L"正在安裝 Windows XP 並存組件 (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u6b63\u5728\u5b89\u88dd Windows 2000 \u6c92\u6709\u7684 Windows XP \u7cfb\u7d71\u6a94\u6848...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u6a94\u6848\u4fdd\u8b77\u4fe1\u4efb\uff08\u672c\u96fb\u8166\u7684\u7cfb\u7d71 DLL\uff09",
 };
 
 /* Arabic. */
@@ -1207,6 +1224,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_OBSOLETE_REMOVED] = L"تمت الإزالة (لم يعد جزءًا من ExWrapper)",
     [EX_STR_STEP_WINSXS] = L"جارٍ تثبيت تجميعات Windows XP المتجاورة (GDI+)...",
     [EX_STR_STEP_XPSYS] = L"\u062c\u0627\u0631\u064d \u062a\u062b\u0628\u064a\u062a \u0645\u0644\u0641\u0627\u062a \u0646\u0638\u0627\u0645 Windows XP \u063a\u064a\u0631 \u0627\u0644\u0645\u0648\u062c\u0648\u062f\u0629 \u0641\u064a Windows 2000...",
+    [EX_STR_V_WFPTRUST_LOCAL] = L"\u062b\u0642\u0629 \u062d\u0645\u0627\u064a\u0629 \u0645\u0644\u0641\u0627\u062a Windows (\u0645\u0644\u0641\u0627\u062a DLL \u0627\u0644\u0646\u0638\u0627\u0645\u064a\u0629 \u0644\u0647\u0630\u0627 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631)",
 };
 
 /* Table of tables, indexed by EX_LANG. */

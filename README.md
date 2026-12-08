@@ -751,9 +751,18 @@ transcript and an exit code for unattended / scripted installs):
    version another program installed is kept (an older one is updated), ExWrapper's use is
    counted under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs` like every
    installer's, and the uninstaller removes a file only when no other program counts on it.
-2. Replaces the forwarder-augmented system DLLs (kernel32, user32, advapi32, ntdll, oleaut32,
-   …) in system32 via `MoveFileEx(…, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)`
-   — the only safe way to swap a KnownDLL — after backing up each original for the uninstaller.
+2. Adds Windows XP's functions to **this machine's own system DLLs** (kernel32, user32,
+   advapi32, ntdll, shell32, oleaut32, … -- 18 of them). The package carries no system DLL,
+   only `sysaug\sysdlls.recipe`: the export-table edits (forwarders to the `Ex*` modules, a few
+   redirected exports whose originals stay reachable at ordinal-only aliases, names for
+   ordinal-only functions) that `tools/sysdll_recipe.py` derives from the build's augmentation.
+   The installer applies them to the DLLs it finds -- Windows' own files, in the machine's
+   language and at its update level (on an upgrade, the backed-up originals) -- makes Windows
+   File Protection trust the results with a catalog signed under a root created for this one
+   installation (its private keys are destroyed as soon as the catalog is signed), and swaps
+   them in, backing up each original for the uninstaller (`MoveFileEx(…,
+   MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING)` for the KnownDLLs -- the only
+   safe way to swap one). A DLL the recipe does not fit keeps its own file.
 3. Installs the tools (`ExSpoof`, `ExSpoofGui`, `ExCompatCfg`, `ExSvcAcctd`, `ExSvcHost`) into
    `%ProgramFiles%\ExWrapper`, plus a copy of itself so the uninstaller survives the media.
 4. Registers the OS-version-spoof resident (`ExCompatCfg /enable`), presets the Office 2010
@@ -779,7 +788,7 @@ running Windows' UI language (with Arabic laid out right-to-left), from the shar
 `include/exlang.h`. The uninstaller reverses every step from a registry record
 (`HKLM\SOFTWARE\ExWrapper`), restoring the backed-up system DLLs on the next restart.
 
-The augmented system DLLs the package ships are the **union** of the project's two augmentation
+The augmentation the recipe describes is the **union** of the project's two augmentation
 campaigns — the Office/service-account set and the Mypal browser set — so one install supports
 both (kernel32/user32 from the Mypal builds, which are supersets; a union advapi32 carrying the
 Office `GetTokenInformation`/`Safer*`/`LsaLookupNames` redirects plus the Mypal `Cred*`
@@ -792,11 +801,15 @@ the honest Windows Installer version.
 
 **Windows File Protection — the augmented DLLs are now ACCEPTED, not fought (2026-12-03).** On a
 clean SP4 + Update Rollup 1 image, WFP is fully active and would restore any changed system DLL.
-Before replacing any DLL, the installer therefore installs a **trusted catalog** (`InstallWfpTrust`,
-run first in Step 2): it adds a self-signed **Root CA** to the machine ROOT store and registers
-`exwrap.cat` (via `CryptCATAdminAddCatalog`) listing the Authenticode hashes of the augmented
-system DLLs (17 since `ole32.dll` and `shlwapi.dll` joined for the Office 2010 applications) + the
-5 MSI 4.5 binaries, signed by an **end-entity** cert that chains to that root. Because the hashes
+Before replacing any DLL, the installer therefore installs **trusted catalogs** (run first in Step 2):
+the build's root and `exwrap.cat` (`InstallWfpTrust`: the Windows Installer 4.5 binaries, whose
+hashes are known when the package is built) and -- since the system DLLs are augmented on the
+machine itself (2026-12-08) -- a root and catalog made for the one installation
+(`exwrapsys.cat`, `modules/exsetupgui/exlocaltrust.c` + `excatalog.c`: two 2048-bit RSA key pairs
+from CryptoAPI in verify-only contexts, the certificates and the catalog of the augmented DLLs'
+Authenticode hashes, every signature checked before use, the private keys destroyed right
+after signing). Each catalog is registered with `CryptCATAdminAddCatalog` and signed by an
+**end-entity** cert that chains to its root in the machine ROOT store. Because the hashes
 are in a trusted catalog, WFP accepts the augmented files instead of reverting them — so **every
 augmented DLL survives the reboot**, the two hardest included: on-disk
 `ntdll.dll` = 508,416 and `kernel32.dll` = 722,944 after reboot, with MSI 4.5 live and `msiexec`
@@ -833,16 +846,22 @@ rebuilding unchanged sources gives byte-identical files), and passed through
 binaries carry no post-W2K header flags) and `tools/fix_forwarders.py` (so PE export
 forwarders carry the exact `lz32.LZ…` target strings W2K expects).
 
-`assemble_package.sh` also needs two inputs that are **Microsoft binaries and therefore not
-in git**; each folder holds a tracked `PLACEHOLDER.txt` saying how to obtain its contents,
-and the script stops with a clear message if anything is missing:
+`assemble_package.sh` also needs one input that is **Microsoft binaries and therefore not
+in git**; its folder holds a tracked `PLACEHOLDER.txt` saying how to obtain its contents, and
+the script stops with a clear message if anything is missing:
 
-- `build/sysrepl_rollup1/` — the 18 forwarder-augmented Rollup 1 system DLLs (generated from
-  your own Windows 2000 SP4 + Rollup 1 files by `build/augment_system_dlls.sh` and
-  `tools/augment_sysrepl_office.py` -- `build/augment_oleaut32.sh` and `build/augment_crypt32.sh`
-  make OLEAUT32.DLL and CRYPT32.DLL on their own; see `DEFERRED_LOWLEVEL.md` → "Rollup 1 rebase");
 - `build/msi45_redist/` — the Windows Installer 4.5 binaries and per-language message
   resources (from Microsoft's Windows Installer 4.5 redistributable).
+
+The system DLLs are not an input: the package carries `build/sysdlls.recipe` (in git) and the
+installer applies it to the user's own DLLs. `build/sysrepl_rollup1/` -- the build's 18
+augmented Rollup 1 DLLs, generated from your own Windows 2000 SP4 + Rollup 1 files by
+`build/augment_system_dlls.sh` and `tools/augment_sysrepl_office.py` (`build/augment_oleaut32.sh`
+and `build/augment_crypt32.sh` make OLEAUT32.DLL and CRYPT32.DLL; see `DEFERRED_LOWLEVEL.md` →
+"Rollup 1 rebase") -- is needed only to change the augmentation: `tools/sysdll_recipe.py
+<pristine originals> build/sysrepl_rollup1 build/sysdlls.recipe` rewrites the recipe, and
+`assemble_package.sh` checks the committed recipe against them whenever both folders are present
+(`EXW_PRISTINE_DLLS` names the originals').
 
 and two optional inputs of the same kind, both from the user's own Windows XP SP3 media:
 
@@ -893,18 +912,20 @@ simplest option). An application uses the shimmed functions either by resolving 
   modules/exsvchost/, exsvcacctd/  the service-account host service (which also keeps XP's
                                 memory-condition events, exsvchost_memcond.c) and preparer
   modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller (+ catalog tools);
-                                exaugment.c applies a recipe of export-table edits to a system
-                                DLL, excatalog.c builds the per-installation certificates and
-                                signed WFP catalog for the result (install-time augmentation,
-                                being built: DEFERRED_LOWLEVEL.md, "OPEN (design): the shipped
-                                system DLLs carry one language ...")
+                                the machine's own system DLLs augmented at install time:
+                                exaugment.c applies the recipe of export-table edits to a DLL,
+                                excatalog.c lays out the certificates and the signed WFP catalog,
+                                exlocaltrust.c makes this installation's keys and signatures with
+                                CryptoAPI (DEFERRED_LOWLEVEL.md, "the shipped system DLLs carried
+                                one language ...")
   modules/exwmiutils/           wbem\wmiutils.dll - XP's WMI object path parser (exwmiutils_path.c)
                                 and WQL query parser (exwmiutils_query.c), an in-process COM server
   build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
                                 WFP-trust catalog and the public certificates
-  build/sysrepl_rollup1/,       Microsoft-binary inputs of the package (not in git;
-  build/msi45_redist/,            PLACEHOLDER.txt in each)
-  build/xp_winsxs/, build/xp_system/
+  build/sysdlls.recipe          the system-DLL recipe the package carries (tools/sysdll_recipe.py)
+  build/msi45_redist/,          Microsoft-binary inputs of the package (not in git;
+  build/xp_winsxs/,               PLACEHOLDER.txt in each); build/sysrepl_rollup1/ (the same) is
+  build/xp_system/                needed only to change the recipe
   dist/ExWrapperSetup/          the assembled installer package
   test/comptest.c               comparative test harness (W2K-shim vs XP-native)
   test/result_w2k.txt, _xp.txt  captured runs on both systems (identical verdicts)
@@ -924,7 +945,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 Windows XP's own crypt32.dll case by case (pip install unicorn);
                                 exaugment_hosttest.py holds the installer's DLL augmenter to the
                                 build's augmented system DLLs, excatalog_hosttest.py its catalog
-                                builder to build/make_catalog.py (byte-identical catalogs)
+                                builder to build/make_catalog.py (byte-identical catalogs) and
+                                exlocaltrust_hosttest.py its CryptoAPI glue (over a stand-in
+                                with Windows 2000's blob formats)
   test/officesmoke.c            on-target start-up test of the installed Office applications
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:

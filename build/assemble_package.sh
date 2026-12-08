@@ -10,8 +10,11 @@
 #       wbem\                   COM servers that belong in WMI's folder (wmiutils.dll:
 #                               XP's WMI path and query parsers) -> system32\wbem,
 #                               registered (DllRegisterServer)
-#       sysrepl\                forwarder-augmented system DLLs -> system32
-#                               (backed up + replaced on reboot; KnownDLLs)
+#       sysaug\                 sysdlls.recipe: the export-table edits that add
+#                               Windows XP's functions to Windows 2000's system DLLs;
+#                               the installer applies it to the machine's OWN DLLs
+#                               (its language, its update level) and swaps the results
+#                               into system32 -- no system DLL is shipped
 #       tools\                  ExSpoof / ExSpoofGui / ExCompatCfg / ExSvcAcctd /
 #                               ExSvcHost -> %ProgramFiles%\ExWrapper
 #       msi45\                  the Windows Installer 4.5 binaries (+ per-language
@@ -23,8 +26,13 @@
 #                               does not ship (msvcp60.dll) -> system32, as a shared
 #                               DLL (optional: user-supplied)
 #
+# The system-DLL recipe is in git: build/sysdlls.recipe, written by
+# tools/sysdll_recipe.py from the build's augmented Rollup 1 DLLs
+# (build/sysrepl_rollup1/, SYSREPL_SRC) and their pristine originals; when both
+# folders are present here (the pristine one named by EXW_PRISTINE_DLLS) this
+# script checks that the committed recipe still describes them.
+#
 # Inputs that are Microsoft binaries (not in git) come from durable in-tree folders:
-#   build/sysrepl_rollup1/   the 18 augmented Rollup1 system DLLs   (SYSREPL_SRC)
 #   build/msi45_redist/      the Installer 4.5 redistributable files (MSI45_SRC)
 #   build/xp_winsxs/         XP SP3's GDI+ + system default assemblies (XP_WINSXS_SRC),
 #                            laid out by tools/xp_winsxs_payload.py from XP SP3 media
@@ -33,8 +41,8 @@
 #                            XP SP3 media
 # Each holds a tracked PLACEHOLDER.txt explaining how to regenerate/obtain it.
 #
-# The augmented system DLLs are the UNION of the project's two augmentation
-# campaigns (Office/services + the Mypal browser), so one package supports both:
+# The recipe describes the UNION of the project's two augmentation campaigns
+# (Office/services + the Mypal browser), so one package supports both:
 #   kernel32/user32         -- the Mypal builds (strict supersets of the Office ones)
 #   advapi32                -- a union (Office GetTokenInformation/Safer*/LsaLookupNames
 #                              redirects + the Mypal Cred* forwarders)
@@ -42,15 +50,15 @@
 #   oleaut32                -- the ordinal-327 (VarDateFromUdateEx) augmentation
 #   msvcrt/rpcrt4/dnsapi/msv1_0 -- the Office/service-account builds
 #   crypt32                 -- the Office build (CryptProtectData -> ExCrypt)
-# Each is renamed to its real system32 name so the installer drops it in place.
 #============================================================================
 set -e
 cd "$(dirname "$0")"
 B=.                       # build output dir (Ex* modules + tools live here)
-# The forwarder-augmented system DLLs, rebased onto Update Rollup 1 (KB891861).
-# Kept durably in-tree (build/sysrepl_rollup1/) so the Rollup1 wrapper set is not
-# lost when /tmp is cleared; see the sysrepl step below for why Rollup1, not SP4.
+# The system-DLL recipe (in git), and -- optionally, only to check that recipe --
+# the build's augmented Rollup 1 DLLs and their pristine originals.
+SYSDLL_RECIPE="$B/sysdlls.recipe"
 SYSREPL_RU1="${SYSREPL_SRC:-$B/sysrepl_rollup1}"
+PRISTINE_DLLS="${EXW_PRISTINE_DLLS:-}"
 # The Windows Installer 4.5 redistributable binaries. Kept durably in-tree for the
 # same reason (an earlier /tmp location was lost on every build-host reset). They
 # are Microsoft binaries, so git ignores them; the folder's tracked PLACEHOLDER.txt
@@ -86,17 +94,36 @@ require_files() {
     fi
 }
 
-# The 18 augmented system DLLs and the five Installer 4.5 binaries the package needs.
-SYSREPL_DLLS="ADVAPI32.DLL CRYPT32.DLL DBGHELP.DLL DNSAPI.DLL IPHLPAPI.DLL KERNEL32.DLL MSV1_0.DLL
-              MSVCRT.DLL NTDLL.DLL OLE32.DLL OLEAUT32.DLL PSAPI.DLL RPCRT4.DLL SHELL32.DLL
-              SHLWAPI.DLL USER32.DLL WS2_32.DLL WTSAPI32.DLL"
+# The recipe and the five Installer 4.5 binaries the package needs.
 MSI45_BINARIES="msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll"
-require_files "$SYSREPL_RU1" $SYSREPL_DLLS
+if [ ! -f "$SYSDLL_RECIPE" ]; then
+    echo "ERROR: missing $SYSDLL_RECIPE (in git; regenerate it with tools/sysdll_recipe.py)" >&2
+    exit 1
+fi
 require_files "$MSI45_REDIST" $MSI45_BINARIES
+
+echo "== system-DLL recipe: still the build's augmentation? =="
+# Whenever the augmented DLLs and their originals are both at hand, the recipe
+# derived from them must be the one committed -- otherwise the build's
+# augmentation changed and the recipe was not regenerated.
+if [ -n "$PRISTINE_DLLS" ] && [ -d "$PRISTINE_DLLS" ] && ls "$SYSREPL_RU1"/*.DLL >/dev/null 2>&1; then
+    derived_recipe="$(mktemp)"
+    python3 ../tools/sysdll_recipe.py "$PRISTINE_DLLS" "$SYSREPL_RU1" "$derived_recipe"
+    if ! cmp -s "$derived_recipe" "$SYSDLL_RECIPE"; then
+        rm -f "$derived_recipe"
+        echo "ERROR: build/sysdlls.recipe no longer describes $SYSREPL_RU1; regenerate it:" >&2
+        echo "       python3 tools/sysdll_recipe.py $PRISTINE_DLLS $SYSREPL_RU1 build/sysdlls.recipe" >&2
+        exit 1
+    fi
+    rm -f "$derived_recipe"
+    echo "   current ($(grep -c '^dll ' "$SYSDLL_RECIPE") DLLs)"
+else
+    echo "   (augmented or pristine DLLs not on this host -- the committed recipe is used as is)"
+fi
 
 echo "== clean + create layout under $DIST =="
 rm -rf "$DIST"
-mkdir -p "$DIST/modules" "$DIST/wbem" "$DIST/sysrepl" "$DIST/tools" "$DIST/msi45"
+mkdir -p "$DIST/modules" "$DIST/wbem" "$DIST/sysaug" "$DIST/tools" "$DIST/msi45"
 
 echo "== the installer itself =="
 cp -f "$B/ExWrapperSetup.exe" "$DIST/ExWrapperSetup.exe"
@@ -127,35 +154,25 @@ echo "== wbem\\  (COM servers -> system32\\wbem, registered) =="
 cp -f "$B/wmiutils.dll" "$DIST/wbem/"
 echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"
 
-echo "== sysrepl\\  (Rollup1-augmented system DLLs, renamed to real names) =="
-# The target image is Windows 2000 SP4 + Update Rollup 1 (KB891861), so these are
-# the ROLLUP 1 system DLLs with the project's XP-era forwarder augmentation applied
-# on top -- NOT the bare-SP4 builds. This is what makes installing the shim layer
-# PRESERVE Rollup1 instead of regressing it:
-#   * The DLLs Rollup1 updates keep their Rollup1 code and gain only forwarders for
-#     the APIs Rollup1 still lacks:
+echo "== sysaug\\  (the system-DLL recipe, applied on the user's machine) =="
+# The installer applies it to the machine's own system DLLs (exwrapsetup.c,
+# Section 10d). What it adds -- on Windows 2000 SP4 + Update Rollup 1 (KB891861),
+# the installer's prerequisite -- is what the build's augmentation adds to the
+# Rollup 1 DLLs, whose own code and fixes stay in place:
+#   * the DLLs Rollup1 updates gain only forwarders for the APIs it still lacks:
 #        ntdll 5.0.2195.7006, kernel32 7006, advapi32 7038, rpcrt4 7020,
-#        shell32 5.0.3900.7032, dnsapi 7003, msv1_0 6926, crypt32 5.131.2195.6926.
-#     (Where Rollup1 added an API natively -- e.g. kernel32!HeapSetInformation,
-#      HeapQueryInformation -- no forwarder is emitted; the native export is used.)
-#   * The DLLs Rollup1 does not ship stay at their SP4 base, augmented as before:
-#        ws2_32, psapi, iphlpapi, dbghelp, wtsapi32, oleaut32, msvcrt.
-#   * ole32 (Rollup1 5.0.2195.7034) and shlwapi (5.0.3900.7032) carry the forwarders
-#     Office 2010's applications import (tools/augment_sysrepl_office.py, which also
-#     extends kernel32/advapi32/ws2_32/rpcrt4/shell32 for them).
-#   * crypt32 (Rollup1 5.131.2195.6926) redirects CryptProtectData to ExCrypt
-#     (tools/augment_sysrepl_office.py --crypt32, build/augment_crypt32.sh).
-# All 18 live in $SYSREPL_RU1 already named to their real system32 names. To
-# regenerate from newer Rollup1 DLLs, re-run build/augment_system_dlls.sh with the
-# Rollup1 DLLs as IN_* (and the Mypal superset campaign for kernel32/user32/ntdll/
-# shell32), then tools/augment_sysrepl_office.py, then refresh $SYSREPL_RU1; see
-# DEFERRED_LOWLEVEL.md "Rollup1 rebase".
-for system_dll in $SYSREPL_DLLS; do
-    cp -f "$SYSREPL_RU1/$system_dll" "$DIST/sysrepl/$system_dll"
-done
-# The explanatory note travels with the payload (the installer only acts on *.dll).
-[ -f "$SYSREPL_RU1/PLACEHOLDER.txt" ] && cp -f "$SYSREPL_RU1/PLACEHOLDER.txt" "$DIST/sysrepl/"
-echo "   sysrepl: $(ls "$DIST/sysrepl"/*.DLL | wc -l) DLLs (Rollup1-based)"
+#        shell32 5.0.3900.7032, dnsapi 7003, msv1_0 6926, crypt32 5.131.2195.6926
+#     (where Rollup1 added an API natively -- e.g. kernel32!HeapSetInformation --
+#      the machine's native export is kept);
+#   * ws2_32, psapi, iphlpapi, dbghelp, wtsapi32, oleaut32 and msvcrt (SP4 level);
+#   * ole32 and shlwapi carry the forwarders Office 2010's applications import
+#     (tools/augment_sysrepl_office.py, which also extends kernel32/advapi32/ws2_32/
+#     rpcrt4/shell32 for them); crypt32 redirects CryptProtectData to ExCrypt.
+# To change the augmentation: re-run build/augment_system_dlls.sh (+ the Office
+# and Mypal campaigns, see DEFERRED_LOWLEVEL.md "Rollup1 rebase") into
+# $SYSREPL_RU1, then regenerate build/sysdlls.recipe with tools/sysdll_recipe.py.
+cp -f "$SYSDLL_RECIPE" "$DIST/sysaug/sysdlls.recipe"
+echo "   sysaug: sysdlls.recipe ($(grep -c '^dll ' "$SYSDLL_RECIPE") DLLs)"
 
 echo "== tools\\  (-> %ProgramFiles%\\ExWrapper) =="
 for t in ExSpoof.exe ExSpoofGui.exe ExCompatCfg.exe ExSvcAcctd.exe ExSvcHost.exe; do

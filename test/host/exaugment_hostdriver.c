@@ -8,9 +8,12 @@
         names=.. namesnative=.. size=.. message=..." (status 0 = EXA_OK).
     exaugment_hostdriver --list RECIPE
         prints the DLL names of the recipe's blocks, one per line.
+    exaugment_hostdriver --is-augmented IMAGE
+        prints "augmented=N" (ExAugmentIsAugmented: 1, 0 or -1).
 ===========================================================================*/
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "exaugment.h"
 
 static unsigned char *ReadWhole(const char *path, unsigned int *size)
@@ -37,6 +40,13 @@ int main(int argc, char **argv)
     EXA_STATUS status;
     FILE *file;
 
+    if (argc == 3 && strcmp(argv[1], "--is-augmented") == 0) {
+        image = ReadWhole(argv[2], &imageSize);
+        if (!image) return 2;
+        printf("augmented=%d\n", ExAugmentIsAugmented(image, imageSize));
+        free(image);
+        return 0;
+    }
     if (argc == 3 && argv[1][0] == '-') {
         char name[64];
         unsigned int index;

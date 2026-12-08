@@ -15,7 +15,7 @@ echo "[$(date +%H:%M:%S)] qemu pid $!" >> $LOG
 sleep 95
 python3 /tmp/claude-0/qf.py key ret >/dev/null 2>&1; sleep 3; python3 /tmp/claude-0/qf.py key ret >/dev/null 2>&1
 echo "[$(date +%H:%M:%S)] phase1 login sent" >> $LOG
-# wait for PH1 done (install schedules the sysrepl swaps)
+# wait for PH1 done (install schedules the system-DLL swaps)
 for i in $(seq 1 30); do
   tr -d '\000' < exwrap-serial.log 2>/dev/null | grep -qa 'PH1-DONE-REBOOT-PENDING' && { echo "[$(date +%H:%M:%S)] PH1 done (i=$i)" >> $LOG; break; }
   sleep 6

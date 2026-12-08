@@ -51,6 +51,16 @@ class RecipeError(Exception):
     pass
 
 
+RECIPE_HEADER = """\
+# ExWrapper system DLL recipe: the export-table edits that add Windows XP's
+# functions to Windows 2000's own system DLLs. Written by tools/sysdll_recipe.py
+# from the pristine Windows 2000 SP4 + Update Rollup 1 DLLs and the build's
+# augmented ones (build/sysrepl_rollup1); the installer applies it to the DLLs
+# it finds on the machine -- in the machine's language, at its update level --
+# with modules/exsetupgui/exaugment.c. Regenerate it; do not edit it by hand.
+"""
+
+
 def file_version(pe):
     if not hasattr(pe, "VS_FIXEDFILEINFO"):
         return "0.0.0.0"
@@ -156,7 +166,7 @@ def main(arguments):
         except RecipeError as error:
             print("error: %s" % error, file=sys.stderr)
             return 1
-    text = "# ExWrapper system DLL recipe (tools/sysdll_recipe.py)\n" + "\n".join(output) + "\n"
+    text = RECIPE_HEADER + "\n".join(output) + "\n"
     if len(arguments) == 3:
         with open(arguments[2], "w") as handle:
             handle.write(text)

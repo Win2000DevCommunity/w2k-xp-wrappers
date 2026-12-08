@@ -68,9 +68,17 @@ popd
 pushd %PAYLOAD%\tools
 for %%F in (*.exe) do (fc /b "%%F" "%EXW%\%%F" >nul 2>&1 || echo GAES3-TOOL-DIFFERS %%F >COM1)
 popd
-pushd %PAYLOAD%\sysrepl
-for %%F in (*.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
-popd
+rem     the system DLLs the installer augmented on THIS machine (from the
+rem     package's recipe): system32 must hold exactly the copies it staged in
+rem     %EXW%\sysaug -- after the restart, so Windows File Protection accepted
+rem     them (a reverted file differs); and how many there are
+set SYSAUGN=0
+if not exist "%EXW%\sysaug\*.DLL" echo GAES3-NO-SYSAUG-COPIES >COM1
+if exist "%EXW%\sysaug\*.DLL" pushd "%EXW%\sysaug"
+if exist "%EXW%\sysaug\*.DLL" for %%F in (*.DLL) do (set /a SYSAUGN+=1 >nul & fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
+if exist "%EXW%\sysaug\*.DLL" popd
+echo GAES3-SYSAUG-COUNT %SYSAUGN% >COM1
+copy /y "%EXW%\wfptrust.log" %LOGS%\WFPTRUST.LOG >nul 2>&1
 pushd %PAYLOAD%\msi45
 for %%F in (msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
 popd

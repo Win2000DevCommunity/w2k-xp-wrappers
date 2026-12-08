@@ -48,15 +48,20 @@
       language (15 languages, English fallback), so one binary localizes itself.
     * It is freestanding and CRT-free (entry point "start"), like the modules.
 
-  The payload lives in six folders beside this program on the setup media:
+  The payload lives in folders beside this program on the setup media:
       modules\   -> copied into system32 as-is (new files)
       wbem\      -> copied into system32\wbem and registered (COM in-process
                     servers: DllRegisterServer; DllUnregisterServer on removal)
-      sysrepl\   -> system DLLs that REPLACE existing ones (backup + on reboot)
+      sysaug\    -> sysdlls.recipe: the export-table edits that add Windows XP's
+                    functions to the machine's OWN system DLLs (kernel32, user32,
+                    shell32, ...), applied here, on this machine, in its language
+                    and at its update level (Section 10d); no system DLL is shipped
       tools\     -> copied into %ProgramFiles%\ExWrapper
       msi45\     -> the Windows Installer 4.5 binaries, swapped into system32
       winsxs\    -> Windows XP's own side-by-side assemblies (GDI+ and the
                     system default), mirrored into the WinSxS store (optional)
+      xpsys\     -> Windows XP system32 files Windows 2000 lacks (msvcp60.dll),
+                    installed as shared DLLs (optional)
   The installer processes whatever files it finds in those folders, so the set
   can change without touching this code; it records what it did in the registry
   so the uninstaller can reverse it without the original media.
@@ -64,7 +69,10 @@
 #include "excore.h"     /* base Win32 scalar types and calling conventions   */
 #include "exlang.h"     /* OS-language-aware UI strings (needs excore.h first) */
 #include "resource.h"
-#include "exwrap_trust.h"  /* embedded trust certificate + augmented-DLL catalog */
+#include "exwrap_trust.h"  /* embedded trust certificate + build-time catalog       */
+#include "exaugment.h"     /* the system-DLL recipe applied to the machine's DLLs  */
+#include "excatalog.h"     /* Authenticode hashes of the augmented DLLs            */
+#include "exlocaltrust.h"  /* this installation's own WFP root + catalog           */
 
 /*---------------------------------------------------------------------------
   Handle / window / COM typedefs not already in excore.h.
@@ -228,6 +236,11 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define REG_SZ                1u
 #define REG_DWORD             4u
 #define REG_BINARY            3u
+#define REG_MULTI_SZ          7u
+#define MEM_COMMIT            0x00001000u
+#define MEM_RESERVE           0x00002000u
+#define MEM_RELEASE           0x00008000u
+#define PAGE_READWRITE        0x04u
 
 /* CSIDL folder ids for SHGetSpecialFolderPathW. */
 #define CSIDL_PROGRAMS        0x0002   /* current user Start Menu\Programs     */
@@ -290,6 +303,9 @@ __declspec(dllimport) BOOL   WINAPI DeleteFileW(LPCWSTR name);
 __declspec(dllimport) HANDLE WINAPI LoadLibraryW(LPCWSTR name);
 __declspec(dllimport) void  *WINAPI GetProcAddress(HANDLE mod, const char *name);
 __declspec(dllimport) BOOL   WINAPI FreeLibrary(HANDLE mod);
+__declspec(dllimport) void  *WINAPI VirtualAlloc(void *address, SIZE_T size, DWORD type, DWORD protect);
+__declspec(dllimport) BOOL   WINAPI VirtualFree(void *address, SIZE_T size, DWORD type);
+__declspec(dllimport) DWORD  WINAPI GetFileSize(HANDLE file, DWORD *high);
 /* Windows File Protection's documented runtime exemption. SfcFileException lives
    in sfc.dll on Windows 2000 (sfc_os.dll on XP). Calling it tells the running WFP
    watcher thread to allow the next change(s) to one protected file without
@@ -712,6 +728,54 @@ static BOOL CopyOne(const WCHAR *src, const WCHAR *dst)
 /* Forward declaration: the WFP-trust diagnostic logger (defined in Section 6b). */
 static void TrustLog(const char *msg);
 
+/* TRUE when a restart-time move of `source` is already queued -- by an earlier
+   run of this installer whose restart has not happened yet. Windows keeps the
+   queue in HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\
+   PendingFileRenameOperations (REG_MULTI_SZ): pairs of NT paths, "\??\<source>"
+   then the target (empty for a delete, so the list holds empty strings and only
+   its size marks its end). smss performs them in order at the next boot.
+
+   The installer must never queue the same swap twice: SchedulePendingReplaceAside
+   queues "rename the target aside, move the staged file in, delete the aside
+   copy", and a second copy of those three would, at boot, rename aside and
+   delete the very file the first copy moved in -- for ntdll.dll or kernel32.dll,
+   a system that no longer starts. */
+static BOOL PendingRenameQueuedFrom(const WCHAR *source)
+{
+    static const WCHAR kSessionManager[] = L"SYSTEM\\CurrentControlSet\\Control\\Session Manager";
+    static const WCHAR kPendingRenames[] = L"PendingFileRenameOperations";
+    HKEY key;
+    DWORD type = 0, bytes = 0, count, at = 0, entry = 0;
+    WCHAR *list = 0;
+    BOOL queued = FALSE;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSessionManager, 0, KEY_READ, &key) != ERROR_SUCCESS) return FALSE;
+    if (RegQueryValueExW(key, kPendingRenames, 0, &type, 0, &bytes) == ERROR_SUCCESS &&
+        type == REG_MULTI_SZ && bytes >= sizeof(WCHAR)) {
+        list = (WCHAR *)VirtualAlloc(0, bytes + 2 * sizeof(WCHAR), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (list && RegQueryValueExW(key, kPendingRenames, 0, &type, (BYTE *)list, &bytes) == ERROR_SUCCESS) {
+            count = bytes / sizeof(WCHAR);
+            list[count] = 0;
+            list[count + 1] = 0;
+            while (at < count) {
+                const WCHAR *path = list + at;
+                ULONG length = WLen(path);
+                /* Even entries are sources: "\??\" + the Win32 path. */
+                if ((entry & 1) == 0 && length > 4 && path[0] == L'\\' && path[1] == L'?' &&
+                    path[2] == L'?' && path[3] == L'\\' && WSameFileName(path + 4, source)) {
+                    queued = TRUE;
+                    break;
+                }
+                at += length + 1;
+                entry++;
+            }
+        }
+        if (list) VirtualFree(list, 0, MEM_RELEASE);
+    }
+    RegCloseKey(key);
+    return queued;
+}
+
 /* Point Windows File Protection's own cache at the augmented DLL.
 
    Windows 2000 keeps a signed copy of every protected system file in
@@ -750,6 +814,17 @@ static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
        boot; see ReplaceSystemDll.) */
     PathJoin(cstage, g_installDir, sysName);        /* <installdir>\<name>           */
     p = WLen(cstage); WAppendAscii(cstage, &p, ".cachenew");
+    if (PendingRenameQueuedFrom(cstage)) {
+        /* An earlier run queued this move and the restart has not happened yet:
+           refresh what it will move, queue nothing more. */
+        if (CopyFileW(srcNew, cstage, FALSE)) {
+            g_rebootNeeded = TRUE;
+            TrustLog("dllcache: boot-swap already queued -- staged copy refreshed");
+        } else {
+            TrustLog("dllcache: FAILED to refresh the already-queued staged copy");
+        }
+        return FALSE;
+    }
     DeleteFileW(cstage);                            /* clear any stale staged copy   */
     if (CopyFileW(srcNew, cstage, FALSE) &&
         MoveFileExW(cstage, cache, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
@@ -778,6 +853,17 @@ static BOOL SchedulePendingReplaceAside(const WCHAR *target, const WCHAR *srcNew
     ULONG p;
     p = 0; WAppend(staged, &p, target); WAppendAscii(staged, &p, ".new");
     p = 0; WAppend(aside,  &p, target); WAppendAscii(aside,  &p, ".exwold");
+    if (PendingRenameQueuedFrom(staged)) {
+        /* An earlier run queued this very swap and the restart has not happened
+           yet: refresh the staged file only (see PendingRenameQueuedFrom). */
+        if (!CopyFileW(srcNew, staged, FALSE)) {
+            TrustLog("sys32: FAILED to refresh the already-queued staged copy");
+            return FALSE;
+        }
+        g_rebootNeeded = TRUE;
+        TrustLog("sys32: boot rename-aside already queued -- staged copy refreshed");
+        return TRUE;
+    }
     DeleteFileW(staged);                            /* clear any stale staged copy   */
     if (!CopyFileW(srcNew, staged, FALSE)) {
         TrustLog("sys32: FAILED to stage augmented copy beside the target");
@@ -935,7 +1021,7 @@ static const WCHAR kCatRootGuidDir[] = L"{F750E6C3-38EE-11D1-85E5-00C04FC295EE}"
    inspected after the fact (the GUI log is transient). Lines accumulate in memory
    and the whole buffer is rewritten to %ProgramFiles%\ExWrapper\wfptrust.log each
    call (the path is derived at runtime, never hardcoded). Best-effort. */
-static char  g_trustLogBuf[4096];
+static char  g_trustLogBuf[16384];
 static DWORD g_trustLogLen;
 static void TrustLog(const char *msg)
 {
@@ -952,11 +1038,13 @@ static void TrustLog(const char *msg)
     CloseHandle(h);
 }
 
-/* Add the embedded ExWrapper certificate to the machine's trusted ROOT store via
-   the proper crypt32 API, so the catalog's signature chains to a trusted root.
-   Falls back to a hand-written registry blob only if crypt32 cannot be used.
+/* Add a root certificate (DER; its SHA-1 thumbprint as upper-case hex, the name
+   the store files it under) to the machine's trusted ROOT store via the proper
+   crypt32 API, so a catalog's signature chains to a trusted root. Falls back to a
+   hand-written registry blob only if crypt32 cannot be used. Used for the
+   build's root (embedded) and for this installation's own (exlocaltrust.c).
    Returns TRUE on success. */
-static BOOL InstallTrustRoot(void)
+static BOOL InstallRootCertificate(const BYTE *certificate, DWORD certificateBytes, const WCHAR *thumbprint)
 {
     HANDLE crypt32;
     PFN_CertOpenStore                    pOpen;
@@ -976,7 +1064,7 @@ static BOOL InstallTrustRoot(void)
                           CERT_SYSTEM_STORE_LOCAL_MACHINE, L"ROOT");
             if (store) {
                 ok = pAddCert(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
-                              kExwrapCertDer, kExwrapCertDer_len,
+                              certificate, certificateBytes,
                               CERT_STORE_ADD_REPLACE_EXISTING, 0);
                 pClose(store, 0);
             }
@@ -991,21 +1079,22 @@ static BOOL InstallTrustRoot(void)
        registry location by hand (one CERT_CERT_PROP_ID property). */
     {
         static WCHAR sub[256];
-        static BYTE  blob[16 + sizeof(kExwrapCertDer)];
+        static BYTE  blob[16 + 4096];
         ULONG p = 0;
         DWORD cb = 0, disp, i;
         HKEY  key;
+        if (certificateBytes > sizeof(blob) - 16) return FALSE;
         WAppendAscii(sub, &p,
             "SOFTWARE\\Microsoft\\SystemCertificates\\ROOT\\Certificates\\");
-        WAppend(sub, &p, kExwrapCertThumb);
+        WAppend(sub, &p, thumbprint);
         if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, 0, REG_OPTION_NON_VOLATILE,
                             KEY_WRITE, 0, &key, &disp) != ERROR_SUCCESS)
             return FALSE;
         *(DWORD *)(blob + cb) = CERT_CERT_PROP_ID;   cb += 4;
         *(DWORD *)(blob + cb) = 1;                    cb += 4;
-        *(DWORD *)(blob + cb) = kExwrapCertDer_len;   cb += 4;
-        for (i = 0; i < kExwrapCertDer_len; i++) blob[cb + i] = kExwrapCertDer[i];
-        cb += kExwrapCertDer_len;
+        *(DWORD *)(blob + cb) = certificateBytes;     cb += 4;
+        for (i = 0; i < certificateBytes; i++) blob[cb + i] = certificate[i];
+        cb += certificateBytes;
         RegSetValueExW(key, L"Blob", 0, REG_BINARY, blob, cb);
         RegCloseKey(key);
         return TRUE;
@@ -1025,8 +1114,9 @@ static BOOL WriteWholeFile(const WCHAR *path, const unsigned char *data, DWORD l
     return ok;
 }
 
-/* Install the embedded catalog into the Windows 2000 catalog store so WFP trusts
-   the augmented DLLs' hashes.
+/* Install a catalog (its bytes, and the name it gets in the store) into the
+   Windows 2000 catalog store so WFP trusts the hashes it lists -- the build's
+   embedded catalog (exwrap.cat) or this installation's own (exwrapsys.cat).
 
    The catalog is first written to a STAGING path (under the install directory),
    then registered with CryptCATAdminAddCatalog, which copies it INTO the CatRoot
@@ -1036,7 +1126,7 @@ static BOOL WriteWholeFile(const WCHAR *path, const unsigned char *data, DWORD l
    must be outside the store.) Only if the admin API is unavailable do we fall
    back to writing the catalog straight into the store folder. Returns TRUE iff
    the catalog is registered (or, failing that, at least present in the store). */
-static BOOL InstallCatalog(void)
+static BOOL InstallCatalogBytes(const BYTE *catalog, DWORD catalogBytes, const WCHAR *catalogName)
 {
     static WCHAR stagePath[520], catRoot[520], guidDir[520], catPath[520];
     HANDLE wintrust, hCatAdmin = 0, hCatInfo = 0;
@@ -1047,9 +1137,9 @@ static BOOL InstallCatalog(void)
     BOOL registered = FALSE;
 
     /* Stage the catalog OUTSIDE the CatRoot store (under the install directory). */
-    PathJoin(stagePath, g_installDir, L"exwrap.cat");
-    if (!WriteWholeFile(stagePath, kExwrapCatalog, kExwrapCatalog_len)) {
-        TrustLog("catalog: failed to stage exwrap.cat in the install directory");
+    PathJoin(stagePath, g_installDir, catalogName);
+    if (!WriteWholeFile(stagePath, catalog, catalogBytes)) {
+        TrustLog("catalog: failed to stage the catalog in the install directory");
         return FALSE;
     }
 
@@ -1064,7 +1154,7 @@ static BOOL InstallCatalog(void)
         } else if (!pAcquire(&hCatAdmin, &kCatRootSubsystem, 0)) {
             TrustLog("catalog: CryptCATAdminAcquireContext failed");
         } else {
-            hCatInfo = pAdd(hCatAdmin, stagePath, L"exwrap.cat", 0);
+            hCatInfo = pAdd(hCatAdmin, stagePath, catalogName, 0);
             registered = (hCatInfo != 0);
             TrustLog(registered ? "catalog: CryptCATAdminAddCatalog OK (copied in + indexed)"
                                 : "catalog: CryptCATAdminAddCatalog returned NULL");
@@ -1083,8 +1173,8 @@ static BOOL InstallCatalog(void)
         CreateDirectoryW(catRoot, 0);
         PathJoin(guidDir, catRoot, kCatRootGuidDir);
         CreateDirectoryW(guidDir, 0);
-        PathJoin(catPath, guidDir, L"exwrap.cat");
-        if (WriteWholeFile(catPath, kExwrapCatalog, kExwrapCatalog_len))
+        PathJoin(catPath, guidDir, catalogName);
+        if (WriteWholeFile(catPath, catalog, catalogBytes))
             TrustLog("catalog: fell back to a direct copy into CatRoot");
         else {
             TrustLog("catalog: direct CatRoot copy also failed");
@@ -1094,37 +1184,60 @@ static BOOL InstallCatalog(void)
     return TRUE;
 }
 
-/* Install the trust certificate and catalog together. This is the step that
-   lets Windows File Protection accept the augmented system DLLs; it must run
-   before they are replaced. Logs a single pass/fail line. */
+/* The catalog names in the store: the build's (files whose hashes are known
+   when the package is built: the Windows Installer 4.5 binaries) and this
+   installation's (the system DLLs augmented on this machine, Section 10d). */
+static const WCHAR kBuildCatalogName[]   = L"exwrap.cat";
+static const WCHAR kMachineCatalogName[] = L"exwrapsys.cat";
+
+/* Install the build's trust certificate and catalog together; it must run
+   before the files it covers are replaced. Logs a single pass/fail line. */
 static void InstallWfpTrust(void)
 {
-    BOOL ok = InstallTrustRoot();
-    ok = InstallCatalog() && ok;
+    BOOL ok = InstallRootCertificate(kExwrapCertDer, kExwrapCertDer_len, kExwrapCertThumb);
+    ok = InstallCatalogBytes(kExwrapCatalog, kExwrapCatalog_len, kBuildCatalogName) && ok;
     LogResult(EX_STR_V_WFPTRUST, ok);
     if (!ok) g_problems++;
 }
 
-/* Reverse InstallWfpTrust: remove the catalog file and the trusted-root cert.
-   Called from the uninstaller. Best-effort -- failures are not fatal. */
-static void RemoveWfpTrust(void)
+/* Remove a root certificate from the machine's ROOT store by its thumbprint
+   (its key's only value is "Blob", so the key has no subkeys and RegDeleteKeyW
+   removes it directly). */
+static void RemoveRootCertificate(const WCHAR *thumbprint)
 {
-    static WCHAR sub[256], catPath[520];
+    static WCHAR sub[256];
     ULONG p = 0;
-
-    /* Delete %SystemRoot%\system32\CatRoot\{F750E6C3-...}\exwrap.cat. */
-    PathJoin(catPath, g_sysDir, L"CatRoot");
-    PathJoin(catPath, catPath, kCatRootGuidDir);
-    PathJoin(catPath, catPath, L"exwrap.cat");
-    SetFileAttributesW(catPath, FILE_ATTRIBUTE_NORMAL);
-    DeleteFileW(catPath);
-
-    /* Delete the trusted-root certificate key (its only value is "Blob", so the
-       key has no subkeys and RegDeleteKeyW removes it directly). */
+    if (thumbprint == 0 || thumbprint[0] == 0) return;
     WAppendAscii(sub, &p,
         "SOFTWARE\\Microsoft\\SystemCertificates\\ROOT\\Certificates\\");
-    WAppend(sub, &p, kExwrapCertThumb);
+    WAppend(sub, &p, thumbprint);
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, sub);
+}
+
+/* Delete %SystemRoot%\system32\CatRoot\{F750E6C3-...}\<name>. */
+static void RemoveCatalogFile(const WCHAR *catalogName)
+{
+    static WCHAR catPath[520];
+    PathJoin(catPath, g_sysDir, L"CatRoot");
+    PathJoin(catPath, catPath, kCatRootGuidDir);
+    PathJoin(catPath, catPath, catalogName);
+    SetFileAttributesW(catPath, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileW(catPath);
+}
+
+/* Forward declaration: the install record's string reader (defined below). */
+static BOOL RegGetExWrapperSz(const WCHAR *name, WCHAR *out, DWORD cchOut);
+
+/* Reverse the install's WFP trust: both catalogs, the build's root and this
+   installation's root (its thumbprint is in the install record, "SysAugRoot").
+   Called from the uninstaller before the record is deleted. Best-effort. */
+static void RemoveWfpTrust(void)
+{
+    static WCHAR machineRoot[64];
+    RemoveCatalogFile(kBuildCatalogName);
+    RemoveCatalogFile(kMachineCatalogName);
+    RemoveRootCertificate(kExwrapCertThumb);
+    if (RegGetExWrapperSz(L"SysAugRoot", machineRoot, 64)) RemoveRootCertificate(machineRoot);
 }
 
 /* Read a REG_SZ from HKLM\SOFTWARE\ExWrapper into out (empty string if absent). */
@@ -1342,10 +1455,10 @@ static BOOL StartMenuGroup(WCHAR *outDir)
 /*===========================================================================
   Section 10 -- enumerate a media sub-folder and act on each file.
   These drive the data-driven steps: whatever files are present in modules\ /
-  sysrepl\ / tools\ get processed, so the payload can change without code edits.
+  wbem\ / tools\ get processed, so the payload can change without code edits.
 ===========================================================================*/
 /* Callback kinds for the enumerator. */
-typedef enum { ACT_COPY_MODULE, ACT_COPY_WBEM, ACT_REPLACE_SYS, ACT_COPY_TOOL } ENUM_ACTION;
+typedef enum { ACT_COPY_MODULE, ACT_COPY_WBEM, ACT_COPY_TOOL } ENUM_ACTION;
 
 /* Call an in-process COM server's DllRegisterServer or DllUnregisterServer
    (what regsvr32 does, without a separate process): TRUE when the module
@@ -1393,9 +1506,7 @@ static int EnumerateAndAct(const WCHAR *subFolder, const WCHAR *pattern,
             if (action == ACT_COPY_WBEM) WAppendAscii(g_line, &p, "wbem\\");
             WAppend(g_line, &p, fd.cFileName);
 
-            if (action == ACT_REPLACE_SYS) {
-                ok = ReplaceSystemDll(src, fd.cFileName);
-            } else if (action == ACT_COPY_MODULE) {
+            if (action == ACT_COPY_MODULE) {
                 PathJoin(dst, g_sysDir, fd.cFileName);
                 ok = CopyOne(src, dst);
             } else if (action == ACT_COPY_WBEM) {
@@ -1841,6 +1952,301 @@ static void RemoveXpSystemFiles(void)
 }
 
 /*===========================================================================
+  Section 10d -- the machine's own system DLLs, augmented here.
+
+  ExWrapper adds Windows XP's functions to Windows 2000's system DLLs
+  (kernel32, user32, shell32, ...) by editing their export tables only:
+  forwarders to the ExWrapper modules, a few exports redirected to them (each
+  original kept reachable at an ordinal-only alias), names Windows XP gave
+  functions Windows 2000 exports by ordinal only. The code, data and resources
+  of every DLL stay its own. The package carries those edits as a RECIPE
+  (sysaug\sysdlls.recipe, derived at build time by tools/sysdll_recipe.py),
+  and the installer applies it to the DLLs it finds on THIS machine -- in the
+  machine's language, at the machine's update level -- instead of shipping one
+  build machine's copies (DEFERRED_LOWLEVEL.md, "the shipped system DLLs carried
+  one language and one update level"):
+
+    1. for each DLL the recipe names, the machine's own original -- the
+       system32 file, or, when system32 already holds an augmentation (an
+       earlier ExWrapper), the backup of the original -- is augmented in memory
+       (exaugment.c) and the result staged in <install dir>\sysaug. The
+       original becomes (or stays) the backup the uninstaller restores. A DLL
+       the recipe does not fit is left as Windows installed it (an earlier
+       augmentation of it is undone), and the log says why;
+    2. Windows File Protection is made to trust the results: a catalog of
+       their hashes, signed under a root made for this one installation, whose
+       private keys are destroyed as soon as the catalog is signed
+       (exlocaltrust.c, excatalog.c). The root goes into the machine's ROOT
+       store (its thumbprint into the install record, "SysAugRoot", so the
+       uninstaller and the next upgrade remove exactly it), the catalog into
+       the catalog store as exwrapsys.cat;
+    3. each staged DLL then replaces the system32 file exactly as before
+       (ReplaceSystemDll: WFP cache, live rename-aside or boot-time swap).
+  The staged copies stay in <install dir>\sysaug: they are what was installed
+  on this machine (the acceptance test compares system32 with them).
+===========================================================================*/
+#define SYSAUG_MAX_DLLS       40u             /* the recipe names 18 today           */
+#define SYSAUG_MAX_FILE_BYTES (32u << 20)     /* shell32, the largest, is ~2.3 MB    */
+#define SYSAUG_OUTPUT_SLACK   (1u << 20)      /* room for the appended .exfwd section */
+#define SYSAUG_CATALOG_BYTES  (256u << 10)
+
+typedef struct _SYSAUG_DLL {
+    WCHAR name[64];          /* as the recipe names it, e.g. KERNEL32.DLL        */
+    BOOL  staged;            /* the augmented copy is in <install dir>\sysaug      */
+    BOOL  wasAugmented;      /* system32 holds an earlier ExWrapper augmentation   */
+} SYSAUG_DLL;
+
+static SYSAUG_DLL g_sysAugDlls[SYSAUG_MAX_DLLS];
+static BYTE       g_sysAugHashes[SYSAUG_MAX_DLLS * EXCAT_SHA1_BYTES];
+static BOOL       g_sysAugComplete;   /* every recipe DLL augmented and trusted (verify line) */
+
+/* Read a whole file into memory from VirtualAlloc (FreeFileData releases it). */
+static BOOL ReadFileData(const WCHAR *path, BYTE **data, DWORD *size)
+{
+    HANDLE file;
+    DWORD high = 0, length, read = 0;
+    BYTE *buffer;
+    *data = 0;
+    *size = 0;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    length = GetFileSize(file, &high);
+    if (length == 0xFFFFFFFFu || high != 0 || length == 0 || length > SYSAUG_MAX_FILE_BYTES) {
+        CloseHandle(file);
+        return FALSE;
+    }
+    buffer = (BYTE *)VirtualAlloc(0, length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (buffer == 0) { CloseHandle(file); return FALSE; }
+    if (!ReadFile(file, buffer, length, &read, 0) || read != length) {
+        VirtualFree(buffer, 0, MEM_RELEASE);
+        CloseHandle(file);
+        return FALSE;
+    }
+    CloseHandle(file);
+    *data = buffer;
+    *size = length;
+    return TRUE;
+}
+static void FreeFileData(BYTE *data) { if (data) VirtualFree(data, 0, MEM_RELEASE); }
+
+/* One line of the installer's diagnostic log (wfptrust.log):
+   "sysaug: [<DLL>: ]<what>[ -- <detail>]", plain ASCII. */
+static void SysAugLog(const WCHAR *dllName, const char *what, const char *detail)
+{
+    static char line[400];
+    unsigned int at = 0, i;
+    const char *prefix = "sysaug: ";
+    for (i = 0; prefix[i] && at < sizeof(line) - 1; i++) line[at++] = prefix[i];
+    for (i = 0; dllName && dllName[i] && at < sizeof(line) - 1; i++)
+        line[at++] = (char)(dllName[i] < 0x80 ? dllName[i] : '?');
+    if (dllName && at < sizeof(line) - 3) { line[at++] = ':'; line[at++] = ' '; }
+    for (i = 0; what[i] && at < sizeof(line) - 1; i++) line[at++] = what[i];
+    if (detail && detail[0] && at < sizeof(line) - 5) {
+        line[at++] = ' '; line[at++] = '-'; line[at++] = '-'; line[at++] = ' ';
+        for (i = 0; detail[i] && at < sizeof(line) - 1; i++) line[at++] = detail[i];
+    }
+    line[at] = 0;
+    TrustLog(line);
+}
+
+/* Upper-case hex of a SHA-1 thumbprint (the ROOT store's key name). */
+static void ThumbprintText(const BYTE *thumbprint, WCHAR *text)
+{
+    static const char kDigits[] = "0123456789ABCDEF";
+    unsigned int i;
+    for (i = 0; i < EXLT_THUMBPRINT_BYTES; i++) {
+        text[2 * i] = (WCHAR)kDigits[thumbprint[i] >> 4];
+        text[2 * i + 1] = (WCHAR)kDigits[thumbprint[i] & 15];
+    }
+    text[2 * EXLT_THUMBPRINT_BYTES] = 0;
+}
+
+/* Step 1 for one DLL: augment the machine's original into the staging folder,
+   recording its Authenticode hash. TRUE when staged. */
+static BOOL StageAugmentedDll(SYSAUG_DLL *dll, const char *recipeName, const BYTE *recipe, DWORD recipeSize,
+                              const WCHAR *stageDir, BYTE *hash)
+{
+    static WCHAR systemPath[520], backupPath[520], stagePath[520];
+    static EXA_REPORT report;
+    BYTE *image = 0, *output = 0;
+    DWORD imageSize = 0;
+    EXA_UINT32 outputSize = 0, capacity;
+    EXA_STATUS status;
+    int augmentation;
+    BOOL staged = FALSE;
+
+    PathJoin(systemPath, g_sysDir, dll->name);
+    PathJoin(backupPath, g_backupDir, dll->name);
+    PathJoin(stagePath, stageDir, dll->name);
+
+    if (!ReadFileData(systemPath, &image, &imageSize)) {
+        SysAugLog(dll->name, "cannot read the system32 file", 0);
+        return FALSE;
+    }
+    augmentation = ExAugmentIsAugmented(image, imageSize);
+    if (augmentation == 1) {
+        /* An earlier ExWrapper's augmentation: the original is its backup. */
+        dll->wasAugmented = TRUE;
+        FreeFileData(image);
+        if (!ReadFileData(backupPath, &image, &imageSize) || ExAugmentIsAugmented(image, imageSize) != 0) {
+            SysAugLog(dll->name, "system32 holds an augmentation and there is no original to redo it from", 0);
+            FreeFileData(image);
+            return FALSE;
+        }
+    } else if (augmentation == 0) {
+        /* Windows' own file (maybe newer than an earlier backup): it is the
+           original from now on -- the file the uninstaller restores. */
+        SetFileAttributesW(backupPath, FILE_ATTRIBUTE_NORMAL);
+        if (!CopyFileW(systemPath, backupPath, FALSE)) {
+            SysAugLog(dll->name, "cannot back up the original", 0);
+            FreeFileData(image);
+            return FALSE;
+        }
+    } else {
+        SysAugLog(dll->name, "the system32 file is not a Windows DLL image", 0);
+        FreeFileData(image);
+        return FALSE;
+    }
+
+    capacity = imageSize + SYSAUG_OUTPUT_SLACK;
+    output = (BYTE *)VirtualAlloc(0, capacity, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (output == 0) {
+        SysAugLog(dll->name, "out of memory", 0);
+        FreeFileData(image);
+        return FALSE;
+    }
+    status = ExAugmentApply(image, imageSize, (const char *)recipe, recipeSize, recipeName,
+                            output, capacity, &outputSize, &report);
+    if (status == EXA_OK) {
+        if (WriteWholeFile(stagePath, output, outputSize) &&
+            ExCatAuthenticodeSha1(output, outputSize, hash)) {
+            staged = TRUE;
+            SysAugLog(dll->name, "augmented", 0);
+        } else {
+            SysAugLog(dll->name, "cannot write the augmented copy", 0);
+        }
+    } else {
+        static const char *const kStatusText[] = {
+            "", "not in the recipe", "not a PE32 DLL with exports", "malformed recipe block",
+            "the recipe does not fit this DLL", "too large for the augmenter", "output buffer too small",
+            "already augmented"
+        };
+        SysAugLog(dll->name, (unsigned)status < sizeof(kStatusText) / sizeof(kStatusText[0])
+                             ? kStatusText[status] : "failed", report.message);
+    }
+    VirtualFree(output, 0, MEM_RELEASE);
+    FreeFileData(image);
+    return staged;
+}
+
+/* Step 2: this installation's root and catalog for the staged DLLs, installed.
+   Replaces (after the new one is in) the root an earlier install made. */
+static BOOL InstallMachineTrust(HKEY record, unsigned int stagedCount)
+{
+    static EXLT_TRUST trust;
+    static WCHAR thumbprint[2 * EXLT_THUMBPRINT_BYTES + 1], previous[64];
+    BYTE *catalog;
+    BOOL ok = FALSE;
+
+    catalog = (BYTE *)VirtualAlloc(0, SYSAUG_CATALOG_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (catalog == 0) return FALSE;
+    if (!ExLocalTrustBuild(g_sysAugHashes, stagedCount, catalog, SYSAUG_CATALOG_BYTES, &trust)) {
+        SysAugLog(0, "this installation's trust could not be made", trust.detail);
+    } else {
+        SysAugLog(0, "this installation's root and catalog made", trust.detail);
+        ThumbprintText(trust.rootThumbprint, thumbprint);
+        RegGetExWrapperSz(L"SysAugRoot", previous, 64);       /* an earlier install's root */
+        ok = InstallRootCertificate(trust.rootCertificate, trust.rootCertificateBytes, thumbprint) &&
+             InstallCatalogBytes(catalog, trust.catalogBytes, kMachineCatalogName);
+        if (ok) {
+            if (record) RegSetSz(record, L"SysAugRoot", thumbprint);
+            if (previous[0] && !WSameFileName(previous, thumbprint)) RemoveRootCertificate(previous);
+        }
+    }
+    VirtualFree(catalog, 0, MEM_RELEASE);
+    return ok;
+}
+
+/* Steps 1-3 (see the section header). Problems are counted, never hidden. */
+static void AugmentSystemDlls(HKEY record)
+{
+    static WCHAR recipePath[520], stageDir[520], backupPath[520];
+    static char recipeName[64];
+    BYTE *recipe = 0;
+    DWORD recipeSize = 0;
+    unsigned int dllCount = 0, stagedCount = 0, replacedCount = 0, index, i;
+    BOOL trusted;
+
+    g_sysAugComplete = FALSE;
+    PathJoin(recipePath, g_mediaDir, L"sysaug");
+    PathJoin(recipePath, recipePath, L"sysdlls.recipe");
+    if (!ReadFileData(recipePath, &recipe, &recipeSize)) {
+        SysAugLog(0, "the package has no sysaug\\sysdlls.recipe", 0);
+        LogResult(EX_STR_V_SYSDLL, FALSE);
+        g_problems++;
+        return;
+    }
+    PathJoin(stageDir, g_installDir, L"sysaug");
+    CreateDirectoryW(stageDir, 0);
+
+    /* 1. Augment each DLL the recipe names. */
+    for (index = 0; dllCount < SYSAUG_MAX_DLLS &&
+                    ExAugmentRecipeDll((const char *)recipe, recipeSize, index, recipeName, sizeof(recipeName));
+         index++) {
+        SYSAUG_DLL *dll = &g_sysAugDlls[dllCount++];
+        for (i = 0; recipeName[i] && i < 63; i++) dll->name[i] = (WCHAR)(BYTE)recipeName[i];
+        dll->name[i] = 0;
+        dll->staged = dll->wasAugmented = FALSE;
+        dll->staged = StageAugmentedDll(dll, recipeName, recipe, recipeSize, stageDir,
+                                        g_sysAugHashes + EXCAT_SHA1_BYTES * stagedCount);
+        if (dll->staged) stagedCount++;
+        Pump();                                   /* keep the window responsive */
+    }
+    FreeFileData(recipe);
+
+    /* 2. Make Windows File Protection trust exactly those files. */
+    trusted = stagedCount > 0 && InstallMachineTrust(record, stagedCount);
+    if (stagedCount > 0) {
+        LogResult(EX_STR_V_WFPTRUST_LOCAL, trusted);
+        if (!trusted) g_problems++;
+    }
+
+    /* 3. Put them in place (the ordinary replacement) -- only with WFP's trust:
+       a protected file WFP does not accept would be "restored" from a cache
+       copy it does not accept either, and Windows would ask for its CD. Where
+       no trusted augmentation can be put in place, an earlier ExWrapper's
+       augmentation goes too and Windows' own original comes back (Microsoft's
+       catalogs vouch for it), so the machine is always in a state WFP accepts. */
+    DisableWfp();
+    for (i = 0; i < dllCount; i++) {
+        static WCHAR stagePath[520];
+        SYSAUG_DLL *dll = &g_sysAugDlls[i];
+        BOOL ok = FALSE;
+        ULONG p = 0;
+        if (dll->staged && trusted) {
+            PathJoin(stagePath, stageDir, dll->name);
+            ok = ReplaceSystemDll(stagePath, dll->name);
+        } else if (dll->wasAugmented) {
+            PathJoin(backupPath, g_backupDir, dll->name);
+            if (FileExists(backupPath) && ReplaceSystemDll(backupPath, dll->name))
+                SysAugLog(dll->name, "Windows' own original restored", 0);
+        }
+        if (ok) {
+            if (record) RegRecordItem(record, "Replaced", (int)replacedCount, dll->name);
+            replacedCount++;
+        }
+        WAppendAscii(g_line, &p, "   ");
+        WAppend(g_line, &p, dll->name);
+        WAppendAscii(g_line, &p, " ... ");
+        WAppend(g_line, &p, ExLangGet(ok ? EX_STR_DONE : EX_STR_FAILED));
+        LogAppend(g_line);
+        if (!ok) g_problems++;
+    }
+    if (record) RegSetDword(record, L"ReplacedCount", (DWORD)replacedCount);
+    g_sysAugComplete = dllCount > 0 && replacedCount == dllCount && trusted;
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -1881,7 +2287,7 @@ static const WCHAR *MsiMuiFor(int lang)
 static void DoInstall(void)
 {
     HKEY rec = 0;
-    int moduleCount, wbemCount, replacedCount, toolCount;
+    int moduleCount, wbemCount, toolCount;
     unsigned vmaj = 0, vmin = 0, vbld = 0;
 
     ProgressInit(INSTALL_STEP_COUNT);
@@ -1923,21 +2329,18 @@ static void DoInstall(void)
     }
     ProgressStep();
 
-    /* ---- Step 2: augmented system DLLs -> system32 (on reboot) ---- */
+    /* ---- Step 2: the machine's own system DLLs, augmented -> system32 ---- */
     LogStr(EX_STR_STEP_SYSDLL);
-    /* Make Windows File Protection TRUST the augmented DLLs before replacing any
-       of them: install the embedded certificate into the trusted root store and
-       the embedded catalog of the augmented DLLs' Authenticode hashes into the
-       catalog store. With the catalog in place WFP accepts every augmented DLL --
-       ntdll included -- instead of restoring the stock copy, which is the only
-       mechanism that works for ntdll on Windows 2000 SP4. */
+    /* Windows File Protection must TRUST every protected file before it is
+       replaced, or it restores the stock copy (the only mechanism that works for
+       ntdll on Windows 2000 SP4): the build's embedded root and catalog cover the
+       files known when the package was built (the Windows Installer 4.5
+       binaries, Step 6); the system DLLs augmented on this machine get their own
+       catalog and root, made here (Section 10d, which also stops the WFP watcher
+       for this session and sets the SFCDisable/SFCScan switches -- DisableWfp --
+       as belt-and-suspenders). */
     InstallWfpTrust();
-    /* Belt-and-suspenders: also set the SFCDisable/SFCScan switches and stop the
-       watcher for this session (see DisableWfp). The catalog is the real fix; this
-       just keeps the swap robust if the watcher races the replacement. */
-    DisableWfp();
-    replacedCount = EnumerateAndAct(L"sysrepl", L"*.dll", ACT_REPLACE_SYS, rec, "Replaced");
-    if (rec) RegSetDword(rec, L"ReplacedCount", (DWORD)replacedCount);
+    AugmentSystemDlls(rec);
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -2142,7 +2545,7 @@ static void DoInstall(void)
             PathJoin(probe, g_sysDir, L"ExCore.dll");
             LogResult(EX_STR_V_MODULES, FileExists(probe));
         }
-        LogResult(EX_STR_V_SYSDLL, g_rebootNeeded);
+        LogResult(EX_STR_V_SYSDLL, g_sysAugComplete);
         {
             /* Report Windows Installer honestly: confirmed only when msi.dll is
                actually 4.5 or newer on disk. Otherwise show the real version and
@@ -2246,9 +2649,27 @@ static void DoUninstall(void)
     RemoveSideBySideAssemblies();
     RemoveXpSystemFiles();
 
-    /* ---- Remove the WFP trust (catalog + trusted-root cert) and the registry
-       footprint (install record + ARP) ---- */
+    /* ---- Remove the WFP trust (both catalogs, both roots), the augmented
+       copies made on this machine (<install dir>\sysaug, Section 10d) and the
+       registry footprint (install record + ARP) ---- */
     RemoveWfpTrust();
+    {
+        static WCHAR stageDir[520], search[520], path[520];
+        static WIN32_FIND_DATAW fd;
+        HANDLE h;
+        PathJoin(stageDir, g_installDir, L"sysaug");
+        PathJoin(search, stageDir, L"*.*");
+        h = FindFirstFileW(search, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                PathJoin(path, stageDir, fd.cFileName);
+                if (!DeleteFileW(path)) ScheduleDelete(path);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        RemoveDirectoryW(stageDir);
+    }
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, kArpKey);
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, kExWrapperKey);
     ProgressStep();

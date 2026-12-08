@@ -1,9 +1,16 @@
-sysrepl/ -- the 18 augmented Windows 2000 system DLLs (KERNEL32, NTDLL, ADVAPI32, USER32,
-SHELL32, OLE32, SHLWAPI, RPCRT4, WS2_32, MSV1_0, MSVCRT, DNSAPI, IPHLPAPI, DBGHELP, PSAPI,
-WTSAPI32, OLEAUT32, CRYPT32), each the Windows 2000 SP4 + Update Rollup 1 system's own file with
-forwarder exports added. These derive from licensed Microsoft binaries and are NOT redistributed in
-this repository. Regenerate them from YOUR OWN Windows 2000 SP4 + Rollup 1 files with
-build/augment_system_dlls.sh, then tools/augment_sysrepl_office.py (see DEFERRED_LOWLEVEL.md,
-"Rollup 1 rebase"; build/augment_oleaut32.sh and build/augment_crypt32.sh produce OLEAUT32.DLL and
-CRYPT32.DLL on their own), and place the produced *.DLL files in this folder before building the
-installer image (build/assemble_package.sh).
+sysrepl_rollup1/ -- the build's 18 augmented Windows 2000 system DLLs (KERNEL32, NTDLL, ADVAPI32,
+USER32, SHELL32, OLE32, SHLWAPI, RPCRT4, WS2_32, MSV1_0, MSVCRT, DNSAPI, IPHLPAPI, DBGHELP, PSAPI,
+WTSAPI32, OLEAUT32, CRYPT32), each a Windows 2000 SP4 + Update Rollup 1 system file with forwarder
+exports added. They derive from licensed Microsoft binaries and are NOT redistributed, in this
+repository or in the package: the package carries only build/sysdlls.recipe, the description of
+the export-table edits, and the installer applies it to the user's OWN system DLLs (in their
+language, at their update level; modules/exsetupgui/exwrapsetup.c, Section 10d).
+
+This folder is needed only to CHANGE the augmentation: regenerate the DLLs from your own Windows
+2000 SP4 + Rollup 1 files with build/augment_system_dlls.sh, then tools/augment_sysrepl_office.py
+(see DEFERRED_LOWLEVEL.md, "Rollup 1 rebase"; build/augment_oleaut32.sh and build/augment_crypt32.sh
+produce OLEAUT32.DLL and CRYPT32.DLL on their own), place them here, and rewrite the recipe:
+    python3 tools/sysdll_recipe.py <folder of the pristine originals> build/sysrepl_rollup1 \
+        build/sysdlls.recipe
+build/assemble_package.sh checks the committed recipe against this folder whenever it and the
+pristine originals (EXW_PRISTINE_DLLS) are both present.

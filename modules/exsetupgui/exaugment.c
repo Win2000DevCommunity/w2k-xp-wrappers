@@ -156,6 +156,22 @@ static const EXA_BYTE *SectionHeader(const EXA_PE *pe, EXA_UINT32 index)
     return pe->image + pe->sectionTable + 40 * index;
 }
 
+/* The name of the section that holds the rebuilt export directory (8 bytes in
+   the section header, NUL-padded). Every ExWrapper augmentation has one. */
+static const char kExportSectionName[] = ".exfwd";
+#define EXA_EXPORT_SECTION_NAME_LENGTH 6u
+
+static int HasExportSection(const EXA_PE *pe)
+{
+    EXA_UINT32 index, i;
+    for (index = 0; index < pe->sectionCount; index++) {
+        const EXA_BYTE *name = SectionHeader(pe, index);
+        for (i = 0; i < EXA_EXPORT_SECTION_NAME_LENGTH && name[i] == (EXA_BYTE)kExportSectionName[i]; i++) { }
+        if (i == EXA_EXPORT_SECTION_NAME_LENGTH) return 1;
+    }
+    return 0;
+}
+
 /* File offset of an RVA inside a section's raw data; 0 when it is not there. */
 static int RvaToOffset(const EXA_PE *pe, EXA_UINT32 rva, EXA_UINT32 *offset)
 {
@@ -573,7 +589,7 @@ static EXA_STATUS WriteImage(const EXA_PE *pe, EXA_UINT32 directoryOffset, EXA_B
 
     /* Section header ".exfwd": initialised, readable data. */
     ZeroBytes(output + newHeader, 40);
-    CopyBytes(output + newHeader, (const EXA_BYTE *)".exfwd", 6);
+    CopyBytes(output + newHeader, (const EXA_BYTE *)kExportSectionName, EXA_EXPORT_SECTION_NAME_LENGTH);
     Write32(output + newHeader + 8, blobSize);
     Write32(output + newHeader + 12, newVirtualAddress);
     Write32(output + newHeader + 16, blobRaw);
@@ -610,11 +626,19 @@ EXA_STATUS ExAugmentApply(const EXA_BYTE *image, EXA_UINT32 imageSize,
     *outputSize = 0;
     if (!FindBlock(&block, recipe, recipeSize, dllName)) return EXA_NOT_IN_RECIPE;
     if (!PeParse(&pe, image, imageSize)) return EXA_BAD_IMAGE;
+    if (HasExportSection(&pe)) return EXA_ALREADY_AUGMENTED;   /* never augment twice */
     status = LoadExports(&pe, &exportRva, &exportSize, &directoryOffset);
     if (status != EXA_OK) return status;
     status = ApplyEdits(block, report);
     if (status != EXA_OK) return status;
     return WriteImage(&pe, directoryOffset, output, outputCapacity, outputSize, report);
+}
+
+int ExAugmentIsAugmented(const EXA_BYTE *image, EXA_UINT32 imageSize)
+{
+    EXA_PE pe;
+    if (!PeParse(&pe, image, imageSize)) return -1;
+    return HasExportSection(&pe);
 }
 
 int ExAugmentRecipeDll(const char *recipe, EXA_UINT32 recipeSize, EXA_UINT32 index,

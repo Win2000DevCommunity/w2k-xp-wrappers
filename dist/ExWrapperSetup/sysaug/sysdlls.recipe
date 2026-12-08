@@ -1,0 +1,363 @@
+# ExWrapper system DLL recipe: the export-table edits that add Windows XP's
+# functions to Windows 2000's own system DLLs. Written by tools/sysdll_recipe.py
+# from the pristine Windows 2000 SP4 + Update Rollup 1 DLLs and the build's
+# augmented ones (build/sysrepl_rollup1); the installer applies it to the DLLs
+# it finds on the machine -- in the machine's language, at its update level --
+# with modules/exsetupgui/exaugment.c. Regenerate it; do not edit it by hand.
+dll ADVAPI32.DLL 5.0.2195.7038
+forward 567 any TraceMessage ExAdvapi.TraceMessage
+forward 568 any SystemFunction036 ExAdvapi.SystemFunction036
+forward 569 any SaferCreateLevel ExAdvapi.SaferCreateLevel
+forward 570 any SaferCloseLevel ExAdvapi.SaferCloseLevel
+forward 571 any SaferGetLevelInformation ExAdvapi.SaferGetLevelInformation
+alias 1000 LsaLookupNames
+alias 1001 GetTokenInformation
+forward 1002 pin CredReadA ExAdvapi.CredReadA
+forward 1003 pin CredWriteA ExAdvapi.CredWriteA
+forward 1004 pin CredFree ExAdvapi.CredFree
+forward 1005 pin CredDeleteA ExAdvapi.CredDeleteA
+forward 1006 pin CredWriteW ExAdvapi.CredWriteW
+forward 1007 pin CredReadW ExAdvapi.CredReadW
+forward 1008 pin CredEnumerateW ExAdvapi.CredEnumerateW
+forward 1009 pin CredEnumerateA ExAdvapi.CredEnumerateA
+forward 1010 pin CredDeleteW ExAdvapi.CredDeleteW
+forward 1011 pin CredRenameW ExAdvapi.CredRenameW
+forward 1012 pin CredRenameA ExAdvapi.CredRenameA
+forward 1013 pin CredMarshalCredentialW ExAdvapi.CredMarshalCredentialW
+forward 1014 pin CredMarshalCredentialA ExAdvapi.CredMarshalCredentialA
+forward 1015 pin CredUnmarshalCredentialW ExAdvapi.CredUnmarshalCredentialW
+forward 1016 pin CredUnmarshalCredentialA ExAdvapi.CredUnmarshalCredentialA
+forward 1017 pin CredIsMarshaledCredentialW ExAdvapi.CredIsMarshaledCredentialW
+forward 1018 pin CredIsMarshaledCredentialA ExAdvapi.CredIsMarshaledCredentialA
+alias 1100 CryptAcquireContextA
+alias 1101 CryptAcquireContextW
+alias 1102 CryptReleaseContext
+alias 1103 CryptContextAddRef
+alias 1104 CryptGenRandom
+alias 1105 CryptGetProvParam
+alias 1106 CryptSetProvParam
+alias 1107 CryptCreateHash
+alias 1108 CryptHashData
+alias 1109 CryptHashSessionKey
+alias 1110 CryptGetHashParam
+alias 1111 CryptSetHashParam
+alias 1112 CryptDuplicateHash
+alias 1113 CryptDestroyHash
+alias 1114 CryptGenKey
+alias 1115 CryptDeriveKey
+alias 1116 CryptImportKey
+alias 1117 CryptExportKey
+alias 1118 CryptDuplicateKey
+alias 1119 CryptGetKeyParam
+alias 1120 CryptSetKeyParam
+alias 1121 CryptGetUserKey
+alias 1122 CryptDestroyKey
+alias 1123 CryptEncrypt
+alias 1124 CryptDecrypt
+alias 1125 CryptSignHashA
+alias 1126 CryptSignHashW
+alias 1127 CryptVerifySignatureA
+alias 1128 CryptVerifySignatureW
+redirect CryptAcquireContextA ExAdvapi.CryptAcquireContextA
+redirect CryptAcquireContextW ExAdvapi.CryptAcquireContextW
+redirect CryptContextAddRef ExAdvapi.CryptContextAddRef
+redirect CryptCreateHash ExAdvapi.CryptCreateHash
+redirect CryptDecrypt ExAdvapi.CryptDecrypt
+redirect CryptDeriveKey ExAdvapi.CryptDeriveKey
+redirect CryptDestroyHash ExAdvapi.CryptDestroyHash
+redirect CryptDestroyKey ExAdvapi.CryptDestroyKey
+redirect CryptDuplicateHash ExAdvapi.CryptDuplicateHash
+redirect CryptDuplicateKey ExAdvapi.CryptDuplicateKey
+redirect CryptEncrypt ExAdvapi.CryptEncrypt
+redirect CryptExportKey ExAdvapi.CryptExportKey
+redirect CryptGenKey ExAdvapi.CryptGenKey
+redirect CryptGenRandom ExAdvapi.CryptGenRandom
+redirect CryptGetHashParam ExAdvapi.CryptGetHashParam
+redirect CryptGetKeyParam ExAdvapi.CryptGetKeyParam
+redirect CryptGetProvParam ExAdvapi.CryptGetProvParam
+redirect CryptGetUserKey ExAdvapi.CryptGetUserKey
+redirect CryptHashData ExAdvapi.CryptHashData
+redirect CryptHashSessionKey ExAdvapi.CryptHashSessionKey
+redirect CryptImportKey ExAdvapi.CryptImportKey
+redirect CryptReleaseContext ExAdvapi.CryptReleaseContext
+redirect CryptSetHashParam ExAdvapi.CryptSetHashParam
+redirect CryptSetKeyParam ExAdvapi.CryptSetKeyParam
+redirect CryptSetProvParam ExAdvapi.CryptSetProvParam
+redirect CryptSignHashA ExAdvapi.CryptSignHashA
+redirect CryptSignHashW ExAdvapi.CryptSignHashW
+redirect CryptVerifySignatureA ExAdvapi.CryptVerifySignatureA
+redirect CryptVerifySignatureW ExAdvapi.CryptVerifySignatureW
+redirect GetTokenInformation ExAdvapi.GetTokenInformation
+redirect LsaLookupNames ExAdvapi.LsaLookupNames
+end
+dll CRYPT32.DLL 5.131.2195.6926
+alias 1100 CryptProtectData
+forward 1131 pin CryptBinaryToStringA ExCrypt.CryptBinaryToStringA
+forward 1132 pin CryptBinaryToStringW ExCrypt.CryptBinaryToStringW
+forward 1218 pin CryptStringToBinaryA ExCrypt.CryptStringToBinaryA
+forward 1219 pin CryptStringToBinaryW ExCrypt.CryptStringToBinaryW
+redirect CryptProtectData ExCrypt.CryptProtectData
+end
+dll DBGHELP.DLL 5.0.2195.6613
+forward 77 any SymFromAddr ExNtdll.SymFromAddr
+end
+dll DNSAPI.DLL 5.0.2195.7003
+forward 131 any DnsFree ExDnsapi.DnsFree
+end
+dll IPHLPAPI.DLL 5.0.2195.6602
+forward 118 any GetAdaptersAddresses ExWsock.GetAdaptersAddresses
+end
+dll KERNEL32.DLL 5.0.2195.7006
+forward 830 any GetModuleHandleExW ExKernel.GetModuleHandleExW
+forward 831 any GetModuleHandleExA ExKernel.GetModuleHandleExA
+forward 832 any IsWow64Process ExKernel.IsWow64Process
+forward 833 any InitializeSListHead ExKernel.InitializeSListHead
+forward 834 any InterlockedPushEntrySList ExKernel.InterlockedPushEntrySList
+forward 835 any InterlockedPopEntrySList ExKernel.InterlockedPopEntrySList
+forward 836 any InterlockedFlushSList ExKernel.InterlockedFlushSList
+forward 837 any QueryDepthSList ExKernel.QueryDepthSList
+forward 838 any RtlCaptureStackBackTrace ExNtdll.RtlCaptureStackBackTrace
+forward 839 any EncodePointer ExKernel.EncodePointer
+forward 840 any DecodePointer ExKernel.DecodePointer
+forward 841 any GetUserGeoID ExKernel.GetUserGeoID
+forward 842 any NNNVersionExW ExKernel.GetVersionExW
+forward 843 any NNNVersionExA ExKernel.GetVersionExA
+forward 844 any NNNVersion ExKernel.GetVersion
+forward 845 any NNNifyVersionInfoW ExKernel.VerifyVersionInfoW
+forward 846 any GetLogicalProcessorInformation ExKernel.GetLogicalProcessorInformation
+forward 847 any GetNumaHighestNodeNumber ExKernel.GetNumaHighestNodeNumber
+forward 848 any SetDllDirectoryW ExKernel.SetDllDirectoryW
+forward 849 any SetDllDirectoryA ExKernel.SetDllDirectoryA
+forward 850 any GetNativeSystemInfo ExKernel.GetNativeSystemInfo
+forward 851 any GetProcessId ExKernel.GetProcessId
+forward 852 any AddVectoredExceptionHandler ExKernel.AddVectoredExceptionHandler
+forward 853 any TzSpecificLocalTimeToSystemTime ExKernel.TzSpecificLocalTimeToSystemTime
+forward 854 any GetGeoInfoW ExKernel.GetGeoInfoW
+forward 855 any AttachConsole ExKernel.AttachConsole
+forward 856 any ActivateActCtx ExKernel.ActivateActCtx
+forward 857 any AddRefActCtx ExKernel.AddRefActCtx
+forward 858 any CreateActCtxA ExKernel.CreateActCtxA
+forward 859 any CreateActCtxW ExKernel.CreateActCtxW
+forward 860 any DeactivateActCtx ExKernel.DeactivateActCtx
+forward 861 any FindActCtxSectionGuid ExKernel.FindActCtxSectionGuid
+forward 862 any GetCurrentActCtx ExKernel.GetCurrentActCtx
+forward 863 any QueryActCtxW ExKernel.QueryActCtxW
+forward 864 any ReleaseActCtx ExKernel.ReleaseActCtx
+forward 865 any ZombifyActCtx ExKernel.ZombifyActCtx
+forward 866 any GetDllDirectoryA ExKernel.GetDllDirectoryA
+forward 867 any GetDllDirectoryW ExKernel.GetDllDirectoryW
+forward 868 any GetThreadIOPendingFlag ExKernel.GetThreadIOPendingFlag
+forward 869 any IsProcessInJob ExKernel.IsProcessInJob
+forward 870 any GetSystemWow64DirectoryA ExKernel.GetSystemWow64DirectoryA
+forward 871 any GetSystemWow64DirectoryW ExKernel.GetSystemWow64DirectoryW
+forward 872 any WTSGetActiveConsoleSessionId ExKernel.WTSGetActiveConsoleSessionId
+forward 873 any RemoveVectoredExceptionHandler ExKernel.RemoveVectoredExceptionHandler
+forward 874 any GetVolumePathNamesForVolumeNameA ExKernel.GetVolumePathNamesForVolumeNameA
+forward 875 any GetVolumePathNamesForVolumeNameW ExKernel.GetVolumePathNamesForVolumeNameW
+forward 876 any RtlCaptureContext NTDLL.RtlCaptureContext
+forward 877 any SetThreadUILanguage ExKernel.SetThreadUILanguage
+forward 878 any CreateMemoryResourceNotification ExKernel.CreateMemoryResourceNotification
+forward 879 any QueryMemoryResourceNotification ExKernel.QueryMemoryResourceNotification
+alias 1100 CopyFileExW
+alias 1101 CopyFileExA
+redirect CopyFileExA ExKernel.CopyFileExA
+redirect CopyFileExW ExKernel.CopyFileExW
+end
+dll MSV1_0.DLL 5.0.2195.6926
+alias 1001 LsaApInitializePackage
+alias 1002 LsaApLogonUserEx2
+redirect LsaApInitializePackage ExW2kSvc.ExMsvInitializePackage
+redirect LsaApLogonUserEx2 ExW2kSvc.ExMsvLogonUserEx2
+end
+dll MSVCRT.DLL 6.1.9844.0
+forward 781 any _wtof ExMsvcrt._wtof
+forward 782 any _wcstoi64 ExMsvcrt._wcstoi64
+forward 783 any _wcstoui64 ExMsvcrt._wcstoui64
+end
+dll NTDLL.DLL 5.0.2195.7006
+forward 1190 any NtReleaseKeyedEvent ExNtdll.NtReleaseKeyedEvent
+forward 1191 any NtWaitForKeyedEvent ExNtdll.NtWaitForKeyedEvent
+forward 1192 any RtlCaptureContext ExNtdll.RtlCaptureContext
+forward 1193 any RtlRandomEx ExNtdll.RtlRandomEx
+end
+dll OLE32.DLL 5.0.2195.7034
+forward 306 any CoRegisterInitializeSpy ExOle.CoRegisterInitializeSpy
+forward 307 any CoRevokeInitializeSpy ExOle.CoRevokeInitializeSpy
+forward 308 any CoGetProcessIdentifier ExOle.CoGetProcessIdentifier
+end
+dll OLEAUT32.DLL 2.40.4522.0
+forward 327 pin SetOaNoCache ExOleaut.SetOaNoCache
+forward 329 pin VarCyMulI8 ExOleaut.VarCyMulI8
+forward 333 pin VarI8FromUI1 ExOleaut.VarI8FromUI1
+forward 334 pin VarI8FromI2 ExOleaut.VarI8FromI2
+forward 335 pin VarI8FromR4 ExOleaut.VarI8FromR4
+forward 336 pin VarI8FromR8 ExOleaut.VarI8FromR8
+forward 337 pin VarI8FromCy ExOleaut.VarI8FromCy
+forward 338 pin VarI8FromDate ExOleaut.VarI8FromDate
+forward 339 pin VarI8FromStr ExOleaut.VarI8FromStr
+forward 340 pin VarI8FromDisp ExOleaut.VarI8FromDisp
+forward 341 pin VarI8FromBool ExOleaut.VarI8FromBool
+forward 342 pin VarI8FromI1 ExOleaut.VarI8FromI1
+forward 343 pin VarI8FromUI2 ExOleaut.VarI8FromUI2
+forward 344 pin VarI8FromUI4 ExOleaut.VarI8FromUI4
+forward 345 pin VarI8FromDec ExOleaut.VarI8FromDec
+forward 346 pin VarI2FromI8 ExOleaut.VarI2FromI8
+forward 347 pin VarI2FromUI8 ExOleaut.VarI2FromUI8
+forward 348 pin VarI4FromI8 ExOleaut.VarI4FromI8
+forward 349 pin VarI4FromUI8 ExOleaut.VarI4FromUI8
+forward 360 pin VarR4FromI8 ExOleaut.VarR4FromI8
+forward 361 pin VarR4FromUI8 ExOleaut.VarR4FromUI8
+forward 362 pin VarR8FromI8 ExOleaut.VarR8FromI8
+forward 363 pin VarR8FromUI8 ExOleaut.VarR8FromUI8
+forward 364 pin VarDateFromI8 ExOleaut.VarDateFromI8
+forward 365 pin VarDateFromUI8 ExOleaut.VarDateFromUI8
+forward 366 pin VarCyFromI8 ExOleaut.VarCyFromI8
+forward 367 pin VarCyFromUI8 ExOleaut.VarCyFromUI8
+forward 368 pin VarBstrFromI8 ExOleaut.VarBstrFromI8
+forward 369 pin VarBstrFromUI8 ExOleaut.VarBstrFromUI8
+forward 370 pin VarBoolFromI8 ExOleaut.VarBoolFromI8
+forward 371 pin VarBoolFromUI8 ExOleaut.VarBoolFromUI8
+forward 372 pin VarUI1FromI8 ExOleaut.VarUI1FromI8
+forward 373 pin VarUI1FromUI8 ExOleaut.VarUI1FromUI8
+forward 374 pin VarDecFromI8 ExOleaut.VarDecFromI8
+forward 375 pin VarDecFromUI8 ExOleaut.VarDecFromUI8
+forward 376 pin VarI1FromI8 ExOleaut.VarI1FromI8
+forward 377 pin VarI1FromUI8 ExOleaut.VarI1FromUI8
+forward 378 pin VarUI2FromI8 ExOleaut.VarUI2FromI8
+forward 379 pin VarUI2FromUI8 ExOleaut.VarUI2FromUI8
+forward 425 any VarUI4FromI8 ExOleaut.VarUI4FromI8
+forward 426 any VarUI4FromUI8 ExOleaut.VarUI4FromUI8
+forward 427 any VarI8FromUI8 ExOleaut.VarI8FromUI8
+forward 428 any VarUI8FromI8 ExOleaut.VarUI8FromI8
+forward 429 any VarUI8FromUI1 ExOleaut.VarUI8FromUI1
+forward 430 any VarUI8FromI2 ExOleaut.VarUI8FromI2
+forward 431 any VarUI8FromR4 ExOleaut.VarUI8FromR4
+forward 432 any VarUI8FromR8 ExOleaut.VarUI8FromR8
+forward 433 any VarUI8FromCy ExOleaut.VarUI8FromCy
+forward 434 any VarUI8FromDate ExOleaut.VarUI8FromDate
+forward 435 any VarUI8FromStr ExOleaut.VarUI8FromStr
+forward 436 any VarUI8FromDisp ExOleaut.VarUI8FromDisp
+forward 437 any VarUI8FromBool ExOleaut.VarUI8FromBool
+forward 438 any VarUI8FromI1 ExOleaut.VarUI8FromI1
+forward 439 any VarUI8FromUI2 ExOleaut.VarUI8FromUI2
+forward 440 any VarUI8FromUI4 ExOleaut.VarUI8FromUI4
+forward 441 any VarUI8FromDec ExOleaut.VarUI8FromDec
+alias 1100 VariantClear
+alias 1101 VariantCopy
+alias 1102 VariantCopyInd
+alias 1103 VariantChangeType
+alias 1104 VariantChangeTypeEx
+alias 1105 SafeArrayCreate
+alias 1106 SafeArrayCreateEx
+alias 1107 SafeArrayCreateVector
+alias 1108 SafeArrayCreateVectorEx
+alias 1109 SafeArrayDestroy
+alias 1110 SafeArrayDestroyData
+alias 1111 SafeArrayCopy
+alias 1112 SafeArrayCopyData
+alias 1113 SafeArrayPutElement
+alias 1114 SafeArrayGetElement
+alias 1115 SafeArrayRedim
+alias 1116 SysAllocString
+alias 1117 SysAllocStringLen
+alias 1118 SysAllocStringByteLen
+alias 1119 SysReAllocString
+alias 1120 SysReAllocStringLen
+alias 1121 SysFreeString
+alias 1122 DispCallFunc
+redirect SysAllocString ExOleaut.SysAllocString
+redirect SysReAllocString ExOleaut.SysReAllocString
+redirect SysAllocStringLen ExOleaut.SysAllocStringLen
+redirect SysReAllocStringLen ExOleaut.SysReAllocStringLen
+redirect SysFreeString ExOleaut.SysFreeString
+redirect VariantClear ExOleaut.VariantClear
+redirect VariantCopy ExOleaut.VariantCopy
+redirect VariantCopyInd ExOleaut.VariantCopyInd
+redirect VariantChangeType ExOleaut.VariantChangeType
+redirect SafeArrayCreate ExOleaut.SafeArrayCreate
+redirect SafeArrayDestroy ExOleaut.SafeArrayDestroy
+redirect SafeArrayGetElement ExOleaut.SafeArrayGetElement
+redirect SafeArrayPutElement ExOleaut.SafeArrayPutElement
+redirect SafeArrayCopy ExOleaut.SafeArrayCopy
+redirect SafeArrayDestroyData ExOleaut.SafeArrayDestroyData
+redirect SafeArrayRedim ExOleaut.SafeArrayRedim
+redirect SafeArrayCreateEx ExOleaut.SafeArrayCreateEx
+redirect SafeArrayCreateVectorEx ExOleaut.SafeArrayCreateVectorEx
+redirect DispCallFunc ExOleaut.DispCallFunc
+redirect VariantChangeTypeEx ExOleaut.VariantChangeTypeEx
+redirect SysAllocStringByteLen ExOleaut.SysAllocStringByteLen
+redirect SafeArrayCreateVector ExOleaut.SafeArrayCreateVector
+redirect SafeArrayCopyData ExOleaut.SafeArrayCopyData
+end
+dll PSAPI.DLL 5.0.2134.1
+forward 20 any GetProcessImageFileNameW ExKernel.GetProcessImageFileNameW
+end
+dll RPCRT4.DLL 5.0.2195.7020
+forward 476 any I_RpcExceptionFilter ExRpcrt4.I_RpcExceptionFilter
+forward 477 any I_RpcBindingInqLocalClientPID ExRpcrt4.I_RpcBindingInqLocalClientPID
+forward 478 any RpcServerInqCallAttributesW ExRpcrt4.RpcServerInqCallAttributesW
+alias 1100 RpcBindingSetAuthInfoExW
+alias 1102 RpcServerRegisterIfEx
+forward 1103 pin RpcErrorStartEnumeration ExRpcrt4.RpcErrorStartEnumeration
+forward 1104 pin RpcErrorGetNextRecord ExRpcrt4.RpcErrorGetNextRecord
+forward 1105 pin RpcErrorEndEnumeration ExRpcrt4.RpcErrorEndEnumeration
+forward 1106 pin RpcErrorSaveErrorInfo ExRpcrt4.RpcErrorSaveErrorInfo
+forward 1107 pin RpcErrorLoadErrorInfo ExRpcrt4.RpcErrorLoadErrorInfo
+redirect RpcBindingSetAuthInfoExW ExRpcrt4.RpcBindingSetAuthInfoExW
+redirect RpcServerRegisterIfEx ExRpcrt4.RpcServerRegisterIfEx
+end
+dll SHELL32.DLL 5.0.3900.7032
+forward 717 any SHParseDisplayName ExShell.SHParseDisplayName
+forward 718 any SHOpenFolderAndSelectItems ExShell.SHOpenFolderAndSelectItems
+forward 719 any SHGetFolderPathAndSubDirW ExShell.SHGetFolderPathAndSubDirW
+forward 720 any SHGetFolderPathAndSubDirA ExShell.SHGetFolderPathAndSubDirA
+forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
+forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
+end
+dll SHLWAPI.DLL 5.0.3900.7032
+forward 750 any StrCmpCW ExShlwap.StrCmpCW
+forward 751 any StrCmpCA ExShlwap.StrCmpCA
+forward 752 any StrCmpICW ExShlwap.StrCmpICW
+forward 753 any StrCmpICA ExShlwap.StrCmpICA
+forward 754 any StrChrNW ExShlwap.StrChrNW
+forward 755 any StrChrNIW ExShlwap.StrChrNIW
+forward 756 any StrStrNW ExShlwap.StrStrNW
+forward 757 any StrStrNIW ExShlwap.StrStrNIW
+forward 758 any StrCatChainW ExShlwap.StrCatChainW
+forward 759 any IsCharSpaceW ExShlwap.IsCharSpaceW
+forward 760 any IsCharSpaceA ExShlwap.IsCharSpaceA
+forward 761 any StrToInt64ExW ExShlwap.StrToInt64ExW
+forward 762 any StrToInt64ExA ExShlwap.StrToInt64ExA
+forward 763 any StrCmpLogicalW ExShlwap.StrCmpLogicalW
+forward 764 any SHAllocShared ExShlwap.SHAllocShared
+forward 765 any SHLockShared ExShlwap.SHLockShared
+forward 766 any SHUnlockShared ExShlwap.SHUnlockShared
+forward 767 any SHFreeShared ExShlwap.SHFreeShared
+forward 768 any SHLoadIndirectString ExShlwap.SHLoadIndirectString
+forward 769 any GetAcceptLanguagesW ExShlwap.GetAcceptLanguagesW
+forward 770 any GetAcceptLanguagesA ExShlwap.GetAcceptLanguagesA
+forward 771 any SHRegGetValueW ExShlwap.SHRegGetValueW
+forward 772 any SHRegGetValueA ExShlwap.SHRegGetValueA
+forward 773 any SHCreateStreamOnFileEx ExShlwap.SHCreateStreamOnFileEx
+forward 774 any StrRetToBSTR ExShlwap.StrRetToBSTR
+forward 775 any SHCreateThreadRef ExShlwap.SHCreateThreadRef
+forward 776 any SHReleaseThreadRef ExShlwap.SHReleaseThreadRef
+end
+dll USER32.DLL 5.0.2195.7032
+forward 696 any IsWinEventHookInstalled ExUser.IsWinEventHookInstalled
+forward 697 any GetWindowRgnBox ExUser.GetWindowRgnBox
+forward 698 any PrintWindow ExUser.PrintWindow
+end
+dll WS2_32.DLL 5.0.2195.6601
+forward 501 any getaddrinfo ExWsock.getaddrinfo
+forward 502 any freeaddrinfo ExWsock.freeaddrinfo
+forward 503 any getnameinfo ExWsock.getnameinfo
+forward 504 any WSANSPIoctl ExWsock.WSANSPIoctl
+forward 505 any GetAddrInfoW ExWsock.GetAddrInfoW
+forward 506 any FreeAddrInfoW ExWsock.FreeAddrInfoW
+forward 507 any GetNameInfoW ExWsock.GetNameInfoW
+end
+dll WTSAPI32.DLL 5.0.2134.1
+forward 33 any WTSRegisterSessionNotification ExUser.WTSRegisterSessionNotification
+forward 34 any WTSUnRegisterSessionNotification ExUser.WTSUnRegisterSessionNotification
+end
