@@ -101,6 +101,21 @@ modules/exoleaut/):
   An OLEAUT32.DLL that still carries it is rebuilt from the pristine
   oleaut32.dll given as the optional fourth argument.
 
+crypt32 joins the set with Windows XP's additions in ExCrypt (ExCrypt.dll,
+modules/excrypt/):
+  * forwarders for the binary <-> text conversions XP added,
+    CryptBinaryToStringA/W and CryptStringToBinaryA/W, by name and at XP's
+    own ordinals (1131, 1132, 1218, 1219 -- free in the Windows 2000 table).
+    MSO.DLL, which every Office 2010 application loads, imports the Unicode
+    pair through its delay-load table;
+  * a REDIRECT of CryptProtectData, whose Windows 2000 code refuses a NULL
+    description (ERROR_INVALID_PARAMETER) where Windows XP's stores an empty
+    one. SharePoint Workspace protects its new account's secrets with a NULL
+    description; its account wizard ends in "An account could not be
+    created." without it. The original stays at the ordinal-only alias 1100,
+    in the order of CRYPT32_REDIRECTS below, which
+    modules/excrypt/excrypt_private.h mirrors as EX_NATIVE_CRYPT32_ROUTINE.
+
 Deliberately NOT exported from kernel32: FindActCtxSectionStringW/A. The Visual
 C++ 2005/2008 runtimes (msvcr80/msvcr90) decide in their DllMain whether the OS
 has Side-by-Side by looking that one name up in kernel32; if it is there, a
@@ -112,15 +127,17 @@ ExWrapper's loader integration honours activation contexts regardless).
 
 Run on the in-tree set; idempotent (a name the DLL already exports is skipped):
     augment_sysrepl_office.py build/sysrepl_rollup1 <pristine ole32.dll> <pristine shlwapi.dll>
-                              [<pristine oleaut32.dll>]
-ole32.dll / shlwapi.dll / oleaut32.dll must be the Rollup 1 system's own
-(5.0.2195.7034 / 5.0.3900.7032 / 2.40.4522.0); they are only used when the set
-does not contain them yet (or, for oleaut32, still carries the obsolete
-ordinal-327 forwarder). Then rebuild the WFP catalog (build/make_catalog.py),
-the installer and the package.
+                              [<pristine oleaut32.dll> [<pristine crypt32.dll>]]
+ole32.dll / shlwapi.dll / oleaut32.dll / crypt32.dll must be the Rollup 1
+system's own (5.0.2195.7034 / 5.0.3900.7032 / 2.40.4522.0 / 5.131.2195.6926);
+they are only used when the set does not contain them yet (or, for oleaut32,
+still carries the obsolete ordinal-327 forwarder). Then rebuild the WFP
+catalog (build/make_catalog.py), the installer and the package.
 
     augment_sysrepl_office.py --oleaut32 <pristine oleaut32.dll> <output>
-augments one oleaut32.dll alone (what build/augment_oleaut32.sh runs).
+    augment_sysrepl_office.py --crypt32  <pristine crypt32.dll>  <output>
+augment one oleaut32.dll / crypt32.dll alone (what build/augment_oleaut32.sh
+and build/augment_crypt32.sh run).
 """
 import os
 import shutil
@@ -164,6 +181,11 @@ FORWARDERS = {
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
         "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem")] + [
         ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743)],   # XP's ordinal
+    # Windows XP SP3's own ordinals (crypt32 5.131.2600.5512), every one free
+    # in the Windows 2000 table (which ends at 268).
+    "CRYPT32.DLL": [(name, "ExCrypt." + name, ordinal) for ordinal, name in (
+        (1131, "CryptBinaryToStringA"), (1132, "CryptBinaryToStringW"),
+        (1218, "CryptStringToBinaryA"), (1219, "CryptStringToBinaryW"))],
     # Windows XP SP3's own ordinals (oleaut32 5.1.2600.5512), every one free
     # in the Windows 2000 table.
     "OLEAUT32.DLL": [(name, "ExOleaut." + name, ordinal) for ordinal, name in (
@@ -231,12 +253,22 @@ OLEAUT32_REDIRECTS = (
     "SysAllocString", "SysAllocStringLen", "SysAllocStringByteLen", "SysReAllocString",
     "SysReAllocStringLen", "SysFreeString", "DispCallFunc")
 
+# crypt32 exports repointed at ExCrypt (modules/excrypt/): CryptProtectData
+# with Windows XP's optional description. The ORDER is a contract with
+# EX_NATIVE_CRYPT32_ROUTINE in modules/excrypt/excrypt_private.h: the original
+# of entry N stays reachable at ordinal CRYPT32_FIRST_ALIAS + N (Windows 2000's
+# crypt32 uses ordinals 1..268). Never reorder; append only.
+CRYPT32_FIRST_ALIAS = 1100
+CRYPT32_REDIRECTS = ("CryptProtectData",)
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
              "KERNEL32.DLL": [(name, "ExKernel." + name, KERNEL32_FIRST_ALIAS + index)
                               for index, name in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
-                              for index, name in enumerate(OLEAUT32_REDIRECTS)]}
+                              for index, name in enumerate(OLEAUT32_REDIRECTS)],
+             "CRYPT32.DLL":  [(name, "ExCrypt." + name, CRYPT32_FIRST_ALIAS + index)
+                              for index, name in enumerate(CRYPT32_REDIRECTS)]}
 
 
 def exported_names(path):
@@ -363,16 +395,33 @@ def augment_oleaut32_alone(pristine, output):
     return 0
 
 
+def augment_crypt32_alone(pristine, output):
+    """--crypt32 mode: one augmented crypt32.dll from a pristine copy."""
+    shutil.copyfile(pristine, output)
+    table, (low, high) = export_table(output)
+    if any(low <= table[name][1] < high for name in CRYPT32_REDIRECTS if name in table):
+        raise SystemExit("%s is not a pristine crypt32.dll (already redirected)" % pristine)
+    added = augment_one(output, "CRYPT32.DLL", FORWARDERS.get("CRYPT32.DLL", []))
+    if added:
+        print("CRYPT32.DLL   +%d forwarders" % len(added))
+    report_redirects("CRYPT32.DLL", output, REDIRECTS["CRYPT32.DLL"])
+    return 0
+
+
 def main(argv):
     if len(argv) == 4 and argv[1] == "--oleaut32":
         return augment_oleaut32_alone(argv[2], argv[3])
-    if len(argv) not in (4, 5):
+    if len(argv) == 4 and argv[1] == "--crypt32":
+        return augment_crypt32_alone(argv[2], argv[3])
+    if len(argv) not in (4, 5, 6):
         sys.stderr.write(__doc__)
         return 2
     sysrepl, pristine_ole32, pristine_shlwapi = argv[1], argv[2], argv[3]
     pristine = {"OLE32.DLL": pristine_ole32, "SHLWAPI.DLL": pristine_shlwapi}
-    if len(argv) == 5:
+    if len(argv) >= 5:
         pristine["OLEAUT32.DLL"] = argv[4]
+    if len(argv) == 6:
+        pristine["CRYPT32.DLL"] = argv[5]
     for dll, additions in FORWARDERS.items():
         target = os.path.join(sysrepl, dll)
         obsolete = OBSOLETE_FORWARDERS.get(dll)
@@ -395,7 +444,14 @@ def main(argv):
         else:
             print("%-13s up to date" % dll)
     for dll, redirects in REDIRECTS.items():
-        report_redirects(dll, os.path.join(sysrepl, dll), redirects)
+        target = os.path.join(sysrepl, dll)
+        if not os.path.exists(target):
+            if dll not in pristine:
+                raise SystemExit("%s is not in %s: give the pristine %s (see the usage)" % (
+                    dll, sysrepl, dll.lower()))
+            shutil.copyfile(pristine[dll], target)
+            print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
+        report_redirects(dll, target, redirects)
     return 0
 
 

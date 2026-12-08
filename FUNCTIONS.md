@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **620 functions** across **19 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **625 functions** across **20 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -734,3 +734,18 @@ ordinal-only aliases 1100..1122):
 - ✓ `SysFreeString`
 - ✓ `DispCallFunc` (64-bit integer arguments and results, as on XP)
 
+## `excrypt` — CRYPT32.DLL  (5 exports)
+
+Windows XP's crypt32 behaviour (reverse-engineered from XP SP3's crypt32 5.131.2600.5512). The
+augmented crypt32 forwards the conversions XP added here by name and at XP's own ordinals; the
+redirected export is an existing crypt32 export that leads here and calls the genuine Windows
+2000 routine (kept at the ordinal-only alias 1100) the way XP's does.
+
+- ✓ `CryptBinaryToStringA` (ordinal 1131; Base64 with or without PEM headers, hex dumps)
+- ✓ `CryptBinaryToStringW` (ordinal 1132)
+- ✓ `CryptStringToBinaryA` (ordinal 1218; Base64 / PEM / hex dump / binary, the "any" formats)
+- ✓ `CryptStringToBinaryW` (ordinal 1219)
+
+Redirected (the genuine routine at the ordinal-only alias 1100):
+
+- ✓ `CryptProtectData` (the description is optional, as on XP: a NULL one is stored empty)

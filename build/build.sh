@@ -67,6 +67,7 @@ exrpcrt4:ExRpcrt4:0x23000000
 exdnsapi:ExDnsapi:0x24000000
 exbcrypt:Bcrypt:0x25000000
 exwmiutils:wmiutils:0x28000000:oleaut32.lib
+excrypt:ExCrypt:0x29000000
 "
 
 echo "== import libraries =="
@@ -146,6 +147,16 @@ echo "== filecopytest.exe (on-target test of Windows XP's CopyFileEx flags throu
 clang $CFLAGS ../test/filecopytest.c -o filecopytest.obj
 lld-link $LDEXE filecopytest.obj kernel32.lib /out:filecopytest.exe
 PES="$PES filecopytest.exe"
+
+echo "== crypt32test.exe (on-target test of Windows XP's crypt32 behaviour through crypt32) =="
+# Run on Windows 2000 after installing ExWrapper: checks that crypt32's
+# redirected exports lead to ExCrypt, that the genuine Windows 2000 routines
+# are kept at their aliases, and Windows XP's contracts (CryptProtectData with
+# no description, round trips through CryptUnprotectData, the errors).
+# Console and COM1, "CRYPT32:" lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/crypt32test.c -o crypt32test.obj
+lld-link $LDEXE crypt32test.obj kernel32.lib /out:crypt32test.exe
+PES="$PES crypt32test.exe"
 
 echo "== oleauti8test.exe (on-target comparison test of 64-bit integer OLE Automation) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own

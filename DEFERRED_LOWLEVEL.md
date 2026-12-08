@@ -1630,7 +1630,99 @@ the data disk: `regsvr32` ended with 3, "LoadLibrary failed").
 **Checked on Windows 2000 (2026-12-08).** With XP SP3's `msxml3.dll` registered from the data
 disk (the test lab's stand-in for the update; `regsvr32` succeeds), the wizard gets past
 "Property name is invalid." and account creation stops at a later step: "Account Creation
-Failure -- An account could not be created." -- next.
+Failure -- An account could not be created." -- the next section.
+
+### Office 2010: SharePoint Workspace cannot create its account — "An account could not be created." (CryptProtectData; ExCrypt) (2026-12-08)
+
+**Symptom.** With MSXML 3.0 SP9 or later in place, SharePoint Workspace's first-run wizard
+("Create the account using your e-mail address", any name and address, Finish) ends in
+"Account Creation Failure -- An account could not be created." (string 7543 of
+GrooveIntlResource.dll).
+
+**Trace (gdb on Windows 2000, `harness/capture_licensetrace.py`, probes on the wizard).** The
+message is shown by a `catch (...)` handler (GROOVE.EXE `0x2e611477`) of the wizard's
+account-creation routine (`0x2e4da51x`, try states 6..7). The exception it catches is a
+`GCError` carrying **E_INVALIDARG**, thrown at `0x2e5a513d` (an Office assert tag, 'hms.') when
+GROOVE's DPAPI wrapper (`0x2e1a3b11`) gets FALSE from
+`CryptProtectData(&secret, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &blob)` --
+crypt32 reached through GROOVE's delay-load table (slot `0x2f81d044`). The secret is a UTF-16
+string of the new account; **the description is NULL**.
+
+**Root cause: Windows 2000's CryptProtectData requires a description.** Windows 2000 SP4 Rollup
+1's crypt32 (5.131.2195.6926, `CryptProtectData` at `0x7c744955`) refuses `pDataOut`, `pDataIn`,
+`pDataIn->pbData` -- and `szDataDescr` -- when NULL, with ERROR_INVALID_PARAMETER (Microsoft's
+documentation says the same: "Windows 2000: This parameter is required and cannot be set to
+NULL"). Windows XP SP3's (5.131.2600.5512, `0x77a8b942`) first replaces a NULL description with
+an empty string (`0x77a8b975`: the string at `0x77a842b8`) and then checks the other three the
+same way, with the same error, before it calls the DPAPI server in the LSA as Windows 2000 does.
+
+**Resolution: Windows XP's CryptProtectData, system-wide -- a new module, ExCrypt.** The
+augmented crypt32 (`tools/augment_sysrepl_office.py`, `CRYPT32_REDIRECTS`; `build/augment_crypt32.sh`;
+crypt32 joins the system DLL set, the WFP catalog now has 23 members) redirects
+`CryptProtectData` to `ExCrypt.dll` (`modules/excrypt/excrypt_dpapi.c`), the genuine routine kept
+at the ordinal-only alias 1100. ExCrypt does what XP does: a NULL description becomes `L""`;
+the checks, the server call, the blob and the errors are the genuine routine's, so the blob
+carries the same empty description XP's would. ExCrypt resolves the genuine routine once, at
+process attach (as ExOleaut does), never loading anything under the loader lock.
+
+**XP's crypt32 conversions too.** crypt32 is also where Windows XP added the binary ⇄ text
+conversions `CryptBinaryToStringA/W` and `CryptStringToBinaryA/W`, and Office 2010's MSO.DLL --
+loaded by every Office application -- imports `CryptBinaryToStringW` and `CryptStringToBinaryW`
+through its delay-load table (on Windows 2000 the first call would fail in the delay-load
+helper). ExCrypt implements the four (`excrypt_strings.c`), forwarded from the augmented crypt32
+by name and at XP's own ordinals 1131/1132/1218/1219, reverse-engineered from XP's crypt32
+(`0x77ab4020`, `0x77ab433f`, `0x77ab452b`, `0x77ab461d` and their helpers): Base64 at 64
+characters a line, each line -- the last too -- ended by CRLF (LF with CRYPT_STRING_NOCR), with
+the CERTIFICATE / NEW CERTIFICATE REQUEST / X509 CRL markers for the three header formats; hex
+dumps of 16 bytes a line (TAB, two spaces before the ninth byte, `%04x` addresses, the ASCII
+column after `(17 - n) * 3 (+1)` spaces); decoding of any `-----BEGIN ...-----` block (up to two
+extra dashes, the skip count), Base64 with white space and `=` padding, hex with `, -` and
+white-space separators, the three hex-dump layouts (addresses rising by 16, only the last line
+short), and the "any" formats in XP's order (HEX_ANY: HEXADDR, HEXASCIIADDR, HEX, HEXASCII;
+BASE64_ANY: BASE64HEADER, BASE64; ANY: those and BINARY). XP's quirks are kept -- an empty input
+is refused, a format number XP does not know encodes as plain Base64, a length of 0 counts the
+text's NUL (so a hex text given that way fails, as on XP), the Unicode forms convert through the
+ANSI code page and skip a byte order mark, CRYPT_STRING_BINARY with the Unicode forms copies the
+bytes themselves, every SetLastError XP makes on the way (even on success) -- and **two XP
+defects are corrected**: (1) an encoder whose buffer holds the text but not its NUL returns
+success, as XP does, but XP writes the NUL one character past the buffer (`0x77ab41f2`), which
+ExCrypt does not; (2) CRYPT_STRING_BINARY decoding (also CRYPT_STRING_ANY's last resort) into a
+buffer copies and reports as many bytes as the buffer holds (`0x77ab44c5` compares and copies
+`*pcbBinary`, not `cchString`), reading past a shorter input; ExCrypt copies as many bytes of the
+input as the buffer holds -- XP's result whenever the input is at least as long as the buffer.
+
+**Held to XP.** `test/host/excrypt_strings_hosttest.py` runs Windows XP SP3's own crypt32 and the
+shipped `ExCrypt.dll` side by side in one Unicorn emulator (`test/host/pe_emulator.py`: both
+images mapped at their bases, their imports served by Python for the "C" locale and code page
+1252, FS a real TEB): every format 0..13 with and without CRYPT_STRING_NOCR, data of 0..300 bytes,
+size queries, exact, short and roomy buffers, A and W; then the encoders' output and thousands of
+mutations of it through the decoders (white space, separators, dropped / replaced / doubled
+characters, padding, damaged PEM markers, bytes 0x80..0xFF, NULs, byte order marks), comparing
+the return value, the last error, the length, the buffer and the 16 bytes after it, the skip
+count and the format found: **51886 cases, 50347 identical, 924 the corrected defect 1, 615 the
+corrected defect 2, 0 different.** On Windows 2000, `test/crypt32test.c` (CRYPT32T.EXE, run by
+GOFFAES3.BAT) checks the routing and XP's contracts through crypt32 by name.
+
+**Checked on Windows 2000 (2026-12-08).** Upgrade acceptance run #15 (CryptProtectData only):
+`CRYPT32: RESULT pass=13 fail=0` -- crypt32's CryptProtectData is ExCrypt's, the genuine routine at
+1100 still refuses a NULL description, and through crypt32 data protected with no description
+comes back with an empty description, a description travels with the data, entropy must match,
+CRYPTPROTECT_LOCAL_MACHINE works, the three missing-pointer cases are refused with
+ERROR_INVALID_PARAMETER; OLEI8 6384/6384, AESPROV 20/20, FILECOPY 15/15, the MSXML 3.0 stand-in
+registered (`rc=0`), 9 of 10 applications start. Then SharePoint Workspace's wizard on that
+system: **the account is created** and SharePoint Workspace opens its **Launchbar** (Workspaces
+and Contacts, "This list shows your workspaces. To create a workspace, click New."), with the
+notifications "Please enable account recovery for your account to avoid data loss", "Your
+contact information is listed in the local network directory!" and, offline, "Cannot contact
+provisioning server." -- what it shows on any computer without a network. Upgrade acceptance run
+#16 (with the string conversions): `CRYPT32: RESULT pass=26 fail=0` -- the thirteen checks above
+and thirteen more: crypt32's four conversion names are ExCrypt's, and through crypt32 they give
+XP's own results (the size query counting the NUL, Base64 with CRLF and with LF, a CERTIFICATE
+PEM block, a HEXASCIIADDR dump of 20 bytes, the Unicode encoder, the empty-input and short-buffer
+refusals, a PEM block after other text found by CRYPT_STRING_ANY with skip 6, the dump decoded
+by CRYPT_STRING_HEX_ANY as HEXASCIIADDR, a Unicode Base64 text after a byte order mark, and a hex
+text given with length 0 refused as XP refuses it); OLEI8 6384/6384, AESPROV 20/20, FILECOPY
+15/15, 9 of 10 applications start.
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 

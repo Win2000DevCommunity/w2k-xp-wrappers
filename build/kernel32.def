@@ -53,6 +53,7 @@ CloseHandle@4
 ExitProcess@4
 MultiByteToWideChar@24
 WideCharToMultiByte@32
+GetACP@0
 GetTickCount@0
 InterlockedExchange@8
 GetCurrentThread@0

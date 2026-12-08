@@ -1,0 +1,25 @@
+;============================================================================
+; excrypt.def -- export table for ExCrypt.dll (crypt32.dll additions for
+; Windows 2000).
+;
+; The augmented crypt32 (tools/augment_sysrepl_office.py, CRYPT32_*) points at
+; these names:
+;   * forwarders for the entry points Windows XP added (CryptBinaryToStringA/W,
+;     CryptStringToBinaryA/W), by name and at XP's own ordinals 1131, 1132,
+;     1218, 1219;
+;   * redirects of existing entry points whose Windows 2000 behaviour differs
+;     from Windows XP's (CryptProtectData); each genuine Windows 2000 routine
+;     stays reachable at an ordinal-only alias of crypt32 (1100 and up, see
+;     excrypt.c).
+; The right-hand side is the module-internal implementation symbol.
+;============================================================================
+LIBRARY ExCrypt.dll
+EXPORTS
+    ; --- Data Protection API (excrypt_dpapi.c): crypt32 redirect, original at 1100 ---
+    CryptProtectData=ExCryptProtectData
+
+    ; --- Binary <-> text conversions Windows XP added (excrypt_strings.c) ---
+    CryptBinaryToStringA=ExCryptBinaryToStringA
+    CryptBinaryToStringW=ExCryptBinaryToStringW
+    CryptStringToBinaryA=ExCryptStringToBinaryA
+    CryptStringToBinaryW=ExCryptStringToBinaryW

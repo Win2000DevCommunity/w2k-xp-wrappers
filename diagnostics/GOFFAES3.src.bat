@@ -106,6 +106,10 @@ rem     Windows XP's CopyFileEx flags through the installed kernel32 (Office's
 rem     document cache needs COPY_FILE_ALLOW_DECRYPTED_DESTINATION)
 if exist %SRC%\FILECOPY.EXE %SRC%\FILECOPY.EXE
 if exist %SRC%\FILECOPY.EXE echo GAES3-FILECOPY-RC=%errorlevel% >COM1
+rem     Windows XP's crypt32 behaviour through the installed crypt32 (SharePoint
+rem     Workspace protects its account with CryptProtectData and no description)
+if exist %SRC%\CRYPT32T.EXE %SRC%\CRYPT32T.EXE
+if exist %SRC%\CRYPT32T.EXE echo GAES3-CRYPT32-RC=%errorlevel% >COM1
 rem     64-bit integer OLE Automation (VT_I8/VT_UI8) and SetOaNoCache through the
 rem     installed oleaut32, compared with Windows XP's own DLL when the test lab
 rem     staged it (report OLEI8RPT.TXT next to the program)

@@ -21,7 +21,7 @@
 #                               <Windows>\WinSxS (optional: user-supplied)
 #
 # Inputs that are Microsoft binaries (not in git) come from durable in-tree folders:
-#   build/sysrepl_rollup1/   the 15 augmented Rollup1 system DLLs   (SYSREPL_SRC)
+#   build/sysrepl_rollup1/   the 18 augmented Rollup1 system DLLs   (SYSREPL_SRC)
 #   build/msi45_redist/      the Installer 4.5 redistributable files (MSI45_SRC)
 #   build/xp_winsxs/         XP SP3's GDI+ + system default assemblies (XP_WINSXS_SRC),
 #                            laid out by tools/xp_winsxs_payload.py from XP SP3 media
@@ -35,6 +35,7 @@
 #   ntdll/ws2_32/psapi/iphlpapi/dbghelp/shell32/wtsapi32 -- the Mypal builds
 #   oleaut32                -- the ordinal-327 (VarDateFromUdateEx) augmentation
 #   msvcrt/rpcrt4/dnsapi/msv1_0 -- the Office/service-account builds
+#   crypt32                 -- the Office build (CryptProtectData -> ExCrypt)
 # Each is renamed to its real system32 name so the installer drops it in place.
 #============================================================================
 set -e
@@ -74,8 +75,8 @@ require_files() {
     fi
 }
 
-# The 15 augmented system DLLs and the five Installer 4.5 binaries the package needs.
-SYSREPL_DLLS="ADVAPI32.DLL DBGHELP.DLL DNSAPI.DLL IPHLPAPI.DLL KERNEL32.DLL MSV1_0.DLL
+# The 18 augmented system DLLs and the five Installer 4.5 binaries the package needs.
+SYSREPL_DLLS="ADVAPI32.DLL CRYPT32.DLL DBGHELP.DLL DNSAPI.DLL IPHLPAPI.DLL KERNEL32.DLL MSV1_0.DLL
               MSVCRT.DLL NTDLL.DLL OLE32.DLL OLEAUT32.DLL PSAPI.DLL RPCRT4.DLL SHELL32.DLL
               SHLWAPI.DLL USER32.DLL WS2_32.DLL WTSAPI32.DLL"
 MSI45_BINARIES="msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll"
@@ -123,7 +124,7 @@ echo "== sysrepl\\  (Rollup1-augmented system DLLs, renamed to real names) =="
 #   * The DLLs Rollup1 updates keep their Rollup1 code and gain only forwarders for
 #     the APIs Rollup1 still lacks:
 #        ntdll 5.0.2195.7006, kernel32 7006, advapi32 7038, rpcrt4 7020,
-#        shell32 5.0.3900.7032, dnsapi 7003, msv1_0 6926.
+#        shell32 5.0.3900.7032, dnsapi 7003, msv1_0 6926, crypt32 5.131.2195.6926.
 #     (Where Rollup1 added an API natively -- e.g. kernel32!HeapSetInformation,
 #      HeapQueryInformation -- no forwarder is emitted; the native export is used.)
 #   * The DLLs Rollup1 does not ship stay at their SP4 base, augmented as before:
@@ -131,7 +132,9 @@ echo "== sysrepl\\  (Rollup1-augmented system DLLs, renamed to real names) =="
 #   * ole32 (Rollup1 5.0.2195.7034) and shlwapi (5.0.3900.7032) carry the forwarders
 #     Office 2010's applications import (tools/augment_sysrepl_office.py, which also
 #     extends kernel32/advapi32/ws2_32/rpcrt4/shell32 for them).
-# All 17 live in $SYSREPL_RU1 already named to their real system32 names. To
+#   * crypt32 (Rollup1 5.131.2195.6926) redirects CryptProtectData to ExCrypt
+#     (tools/augment_sysrepl_office.py --crypt32, build/augment_crypt32.sh).
+# All 18 live in $SYSREPL_RU1 already named to their real system32 names. To
 # regenerate from newer Rollup1 DLLs, re-run build/augment_system_dlls.sh with the
 # Rollup1 DLLs as IN_* (and the Mypal superset campaign for kernel32/user32/ntdll/
 # shell32), then tools/augment_sysrepl_office.py, then refresh $SYSREPL_RU1; see

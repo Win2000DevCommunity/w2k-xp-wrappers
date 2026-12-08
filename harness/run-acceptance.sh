@@ -133,6 +133,9 @@ fi
 if wait_for_serial 'GAES3-FILECOPY-RC' 300; then
     log "CopyFileEx (Windows XP flags) test:"; grep -a 'FILECOPY:\|GAES3-FILECOPY' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-CRYPT32-RC' 300; then
+    log "crypt32 (Windows XP behaviour) test:"; grep -a 'CRYPT32:\|GAES3-CRYPT32' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-OLEI8-RC' 900; then
     log "64-bit integer OLE Automation comparison (report: data disk \\LOGS\\OLEI8RPT.TXT):"
     grep -a 'OLEAUTI8:\|GAES3-OLEI8' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
@@ -149,7 +152,7 @@ fi
 
 #--- the installed Office, checked (OFFCHECK.BAT) -----------------------------
 wait_for_serial 'OFFCHECK-DSTATUS-RC\|OFFCHECK-NO-OFFICE' 3600 && log "licensing checked (+$(elapsed_minutes) min):"
-grep -a 'OFFCHECK-NO-\|OFFCHECK-OSPPWMI\|OFFCHECK-WMIUTILS\|OFFCHECK-DSTATUS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+grep -a 'GAES3-XPMSXML3\|OFFCHECK-NO-\|OFFCHECK-OSPPWMI\|OFFCHECK-WMIUTILS\|OFFCHECK-DSTATUS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 # One screenshot per application verdict (the application's own window, or the
 # message box that stopped it), taken while the application is still showing.
 log "application start-up test running; one screenshot per verdict"

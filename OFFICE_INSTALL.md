@@ -357,9 +357,11 @@ Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer featur
 (urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have; OneNote shows
 Office's crash report while it runs, and a blank "initial sections" location; SharePoint
 Workspace (GROOVE.EXE) now starts -- its exit -5 (Windows XP's CopyFileEx flags) and its exit 2
-(Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and its first-run account wizard,
-given MSXML 3.0 SP9 or later (section 2a), stops with "An account could not be created."; the
-"About" pane under File > Help shows no product ID. Check the licensing state with `cscript
+(Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and, given MSXML 3.0 SP9 or later
+(section 2a), its first-run wizard creates the account (Windows XP's `CryptProtectData`,
+ExCrypt) and its Launchbar opens; offline it then reports "Cannot contact provisioning server.",
+as it does on any computer without a network; the "About" pane under File > Help shows no
+product ID. Check the licensing state with `cscript
 "%ProgramFiles%\Microsoft Office\Office14\OSPP.VBS" /dstatus` -- it works on Windows 2000 with the
 current ExWrapper (a KMS client installation without a KMS host reports "---OOB_GRACE---",
 0x4004F00C, 30 days of grace, exactly as on Windows XP), and the applications accept that license.
