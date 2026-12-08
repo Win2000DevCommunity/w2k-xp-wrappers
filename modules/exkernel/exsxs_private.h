@@ -46,7 +46,7 @@ __declspec(dllimport) BOOL    WINAPI ReadFile(HANDLE file, PVOID buffer, DWORD b
 __declspec(dllimport) DWORD   WINAPI GetFileSize(HANDLE file, PDWORD high);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR name);
-__declspec(dllimport) UINT    WINAPI GetWindowsDirectoryW(LPWSTR buffer, UINT size);
+__declspec(dllimport) UINT    WINAPI GetSystemWindowsDirectoryW(LPWSTR buffer, UINT size);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR name, DWORD size);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);

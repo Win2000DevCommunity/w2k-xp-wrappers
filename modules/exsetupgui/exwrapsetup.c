@@ -15,6 +15,9 @@
       remains available after the source media is gone.
     * The OS-version spoofer's resident (ExCompat via AppInit_DLLs) and the
       Local Service / Network Service account host service (ExSvcHost).
+    * Windows XP's side-by-side assemblies, when the media carries them (GDI+
+      and the system default assembly through which XP programs load it)
+      -> %SystemRoot%\WinSxS, in XP's own store layout.
     * Windows Installer 4.5: the installer LAUNCHES the separate Microsoft
       redistributable (shipped alongside, not merged into our files) under the
       version spoof and waits for it, then verifies msi.dll really became 4.5.
@@ -40,11 +43,13 @@
       language (15 languages, English fallback), so one binary localizes itself.
     * It is freestanding and CRT-free (entry point "start"), like the modules.
 
-  The payload lives in four folders beside this program on the setup media:
+  The payload lives in five folders beside this program on the setup media:
       modules\   -> copied into system32 as-is (new files)
       sysrepl\   -> system DLLs that REPLACE existing ones (backup + on reboot)
       tools\     -> copied into %ProgramFiles%\ExWrapper
-      msi45\     -> the Windows Installer 4.5 redistributable EXE, run + waited on
+      msi45\     -> the Windows Installer 4.5 binaries, swapped into system32
+      winsxs\    -> Windows XP's own side-by-side assemblies (GDI+ and the
+                    system default), mirrored into the WinSxS store (optional)
   The installer processes whatever files it finds in those folders, so the set
   can change without touching this code; it records what it did in the registry
   so the uninstaller can reverse it without the original media.
@@ -262,6 +267,7 @@ __declspec(dllimport) LPWSTR WINAPI GetCommandLineW(void);
 __declspec(dllimport) UINT   WINAPI SetErrorMode(UINT mode);
 __declspec(dllimport) UINT   WINAPI GetSystemDirectoryW(LPWSTR buf, UINT cch);
 __declspec(dllimport) UINT   WINAPI GetWindowsDirectoryW(LPWSTR buf, UINT cch);
+__declspec(dllimport) UINT   WINAPI GetSystemWindowsDirectoryW(LPWSTR buf, UINT cch);
 __declspec(dllimport) DWORD  WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buf, DWORD cch);
 __declspec(dllimport) HANDLE WINAPI CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *sa, DWORD disp, DWORD flags, HANDLE templ);
 __declspec(dllimport) BOOL   WINAPI ReadFile(HANDLE h, void *buf, DWORD n, DWORD *read, void *ov);
@@ -272,6 +278,7 @@ __declspec(dllimport) BOOL   WINAPI SetFileAttributesW(LPCWSTR name, DWORD attrs
 __declspec(dllimport) BOOL   WINAPI CopyFileW(LPCWSTR src, LPCWSTR dst, BOOL failIfExists);
 __declspec(dllimport) BOOL   WINAPI MoveFileExW(LPCWSTR src, LPCWSTR dst, DWORD flags);
 __declspec(dllimport) BOOL   WINAPI CreateDirectoryW(LPCWSTR path, void *sa);
+__declspec(dllimport) BOOL   WINAPI RemoveDirectoryW(LPCWSTR path);
 __declspec(dllimport) BOOL   WINAPI DeleteFileW(LPCWSTR name);
 __declspec(dllimport) HANDLE WINAPI LoadLibraryW(LPCWSTR name);
 __declspec(dllimport) void  *WINAPI GetProcAddress(HANDLE mod, const char *name);
@@ -1422,6 +1429,158 @@ static void RetireDiagnosticModulesFromEarlierInstall(void)
 }
 
 /*===========================================================================
+  Section 10b -- Windows XP side-by-side assemblies -> the WinSxS store.
+
+  Windows XP keeps some shared components only as side-by-side assemblies in
+  its store, %SystemRoot%\WinSxS -- GDI+ above all (XP has no gdiplus.dll in
+  system32), together with the system default assembly
+  (Microsoft.Windows.SystemCompatible) through which every XP process reaches
+  it. ExKernel's Side-by-Side layer reads that store exactly as XP does. The
+  media's winsxs\ folder holds those assemblies in XP's own store layout
+  (assembly directories, Manifests\, Policies\) under XP SP3's exact names --
+  tools/xp_winsxs_payload.py lays them out from the user's own XP SP3 media --
+  and this step mirrors that tree into the store of the running system (its
+  shared Windows directory, whatever it is called and wherever it lives).
+
+  The store only ever gains assemblies, so a file already there is kept, never
+  overwritten. Every payload file and directory is recorded (SxsFile<n> and
+  SxsDir<n>, relative to the store) so the uninstaller can remove them again:
+  files first, then directories in reverse order and only when empty, so
+  nothing another program put in the store -- the Visual C++ runtimes that
+  Office installs there -- is ever touched. The media's PLACEHOLDER.txt (the
+  note on where the files come from) is not part of the store.
+===========================================================================*/
+#define SXS_PATH_CHARS  264      /* a MAX_PATH path and its terminator, with room */
+#define SXS_MAX_DEPTH   4        /* XP's store is three levels deep at most        */
+
+static WCHAR g_storeRoot[520];   /* <shared Windows directory>\WinSxS             */
+static HKEY  g_sxsRecord;        /* the install record, while the step runs       */
+static int   g_sxsFileCount, g_sxsDirectoryCount;
+
+/* out = first + "\" + second (second may be empty); FALSE when too long. */
+static BOOL SxsJoin(WCHAR *out, const WCHAR *first, const WCHAR *second)
+{
+    ULONG p = 0;
+    if (WLen(first) + 1 + WLen(second) + 1 > SXS_PATH_CHARS) return FALSE;
+    WAppend(out, &p, first);
+    if (second[0] != 0) {
+        if (p != 0 && out[p - 1] != L'\\') out[p++] = L'\\';
+        WAppend(out, &p, second);
+    }
+    return TRUE;
+}
+
+/* The store root of the running system: %SystemRoot%\WinSxS, as XP's sxs.dll
+   names it (the shared Windows directory, also under Terminal Services). */
+static BOOL SxsStoreRoot(void)
+{
+    static WCHAR windowsDirectory[520];
+    UINT length = GetSystemWindowsDirectoryW(windowsDirectory, 500);
+    if (length == 0 || length >= 500) return FALSE;
+    PathJoin(g_storeRoot, windowsDirectory, L"WinSxS");
+    return TRUE;
+}
+
+/* Mirror media\winsxs\<relative> (a directory) into <store>\<relative>. Each
+   directory is recorded before its contents, so the uninstaller -- which takes
+   the directories in reverse order -- always empties one before removing it. */
+static void SxsMirrorDirectory(const WCHAR *mediaRoot, const WCHAR *relative, int depth)
+{
+    WCHAR sourceDirectory[SXS_PATH_CHARS], targetPath[SXS_PATH_CHARS];
+    WCHAR search[SXS_PATH_CHARS], childRelative[SXS_PATH_CHARS];
+    WIN32_FIND_DATAW found;
+    HANDLE find;
+
+    if (!SxsJoin(sourceDirectory, mediaRoot, relative) || !SxsJoin(targetPath, g_storeRoot, relative) ||
+        !SxsJoin(search, sourceDirectory, L"*"))
+        return;
+    if (relative[0] != 0) {
+        CreateDirectoryW(targetPath, 0);                 /* fails harmlessly if present */
+        if (g_sxsRecord) RegRecordItem(g_sxsRecord, "SxsDir", g_sxsDirectoryCount, relative);
+        g_sxsDirectoryCount++;
+    }
+    find = FindFirstFileW(search, &found);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        WCHAR sourceFile[SXS_PATH_CHARS];
+        BOOL present;
+        ULONG p = 0;
+        if (found.cFileName[0] == L'.' &&
+            (found.cFileName[1] == 0 || (found.cFileName[1] == L'.' && found.cFileName[2] == 0)))
+            continue;
+        if (!SxsJoin(childRelative, relative, found.cFileName)) { g_problems++; continue; }
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (depth < SXS_MAX_DEPTH) SxsMirrorDirectory(mediaRoot, childRelative, depth + 1);
+            continue;
+        }
+        if (relative[0] == 0) {                          /* the media's note stays on the media */
+            static const WCHAR kPlaceholder[] = L"PLACEHOLDER.txt";
+            ULONG i = 0;
+            while (kPlaceholder[i] != 0 && (found.cFileName[i] | 0x20) == (kPlaceholder[i] | 0x20)) i++;
+            if (kPlaceholder[i] == 0 && found.cFileName[i] == 0) continue;
+        }
+        if (!SxsJoin(sourceFile, sourceDirectory, found.cFileName) ||
+            !SxsJoin(targetPath, g_storeRoot, childRelative)) { g_problems++; continue; }
+        present = FileExists(targetPath) || CopyFileW(sourceFile, targetPath, TRUE);
+        WAppendAscii(g_line, &p, "   ");
+        WAppend(g_line, &p, childRelative);
+        WAppendAscii(g_line, &p, " ... ");
+        WAppend(g_line, &p, ExLangGet(present ? EX_STR_DONE : EX_STR_FAILED));
+        LogAppend(g_line);
+        if (!present) { g_problems++; continue; }
+        if (g_sxsRecord) RegRecordItem(g_sxsRecord, "SxsFile", g_sxsFileCount, childRelative);
+        g_sxsFileCount++;
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+}
+
+static void InstallSideBySideAssemblies(HKEY record)
+{
+    static WCHAR mediaRoot[520];
+    PathJoin(mediaRoot, g_mediaDir, L"winsxs");
+    g_sxsFileCount = g_sxsDirectoryCount = 0;
+    if (!DirExists(mediaRoot) || !SxsStoreRoot()) return;   /* nothing of this kind shipped */
+    g_sxsRecord = record;
+    /* The store root itself is recorded first: removed last, and only if empty. */
+    CreateDirectoryW(g_storeRoot, 0);
+    SxsMirrorDirectory(mediaRoot, L"", 0);
+    if (record) {
+        RegSetDword(record, L"SxsFileCount", (DWORD)g_sxsFileCount);
+        RegSetDword(record, L"SxsDirCount", (DWORD)g_sxsDirectoryCount);
+    }
+    g_sxsRecord = 0;
+}
+
+/* Remove what InstallSideBySideAssemblies recorded: files (at the next restart
+   when one is in use), then directories deepest first, each only once empty;
+   finally the store root, should nothing else live in it. */
+static void RemoveSideBySideAssemblies(void)
+{
+    static WCHAR relative[520], path[520];
+    int i, count;
+    if (!SxsStoreRoot()) return;
+    count = (int)RegGetExWrapperDword(L"SxsFileCount");
+    for (i = 0; i < count; i++) {
+        WCHAR valueName[32]; ULONG p = 0;
+        WAppendAscii(valueName, &p, "SxsFile"); WAppendUInt(valueName, &p, (unsigned)i);
+        if (RegGetExWrapperSz(valueName, relative, 520) && relative[0] && SxsJoin(path, g_storeRoot, relative)) {
+            SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+            if (!DeleteFileW(path)) ScheduleDelete(path);
+        }
+    }
+    count = (int)RegGetExWrapperDword(L"SxsDirCount");
+    for (i = count - 1; i >= 0; i--) {
+        WCHAR valueName[32]; ULONG p = 0;
+        WAppendAscii(valueName, &p, "SxsDir"); WAppendUInt(valueName, &p, (unsigned)i);
+        if (RegGetExWrapperSz(valueName, relative, 520) && relative[0] && SxsJoin(path, g_storeRoot, relative) &&
+            !RemoveDirectoryW(path))
+            MoveFileExW(path, 0, MOVEFILE_DELAY_UNTIL_REBOOT);   /* once its files are gone */
+    }
+    if (count > 0 && !RemoveDirectoryW(g_storeRoot))
+        MoveFileExW(g_storeRoot, 0, MOVEFILE_DELAY_UNTIL_REBOOT); /* kept if anything remains */
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -1455,7 +1614,7 @@ static const WCHAR *MsiMuiFor(int lang)
   Section 11 -- the install sequence.
 ===========================================================================*/
 /* The eight visible steps, matched to the progress bar and the step strings. */
-#define INSTALL_STEP_COUNT 8
+#define INSTALL_STEP_COUNT 9
 
 /* Deploy the modules + system DLLs + tools, register everything, run MSI 4.5,
    create shortcuts and verify. Problems are counted in g_problems, never faked. */
@@ -1478,6 +1637,16 @@ static void DoInstall(void)
     RetireDiagnosticModulesFromEarlierInstall();   /* upgrade: before the record is rewritten */
     moduleCount = EnumerateAndAct(L"modules", L"*.dll", ACT_COPY_MODULE, rec, "Module");
     if (rec) RegSetDword(rec, L"ModuleCount", (DWORD)moduleCount);
+    ProgressStep();
+
+    /* ---- Step 1b: Windows XP side-by-side assemblies -> %SystemRoot%\WinSxS
+       (GDI+ and the system default assembly, when the media carries them) ---- */
+    {
+        static WCHAR mediaWinSxS[520];
+        PathJoin(mediaWinSxS, g_mediaDir, L"winsxs");
+        if (DirExists(mediaWinSxS)) LogStr(EX_STR_STEP_WINSXS);
+        InstallSideBySideAssemblies(rec);
+    }
     ProgressStep();
 
     /* ---- Step 2: augmented system DLLs -> system32 (on reboot) ---- */
@@ -1786,6 +1955,9 @@ static void DoUninstall(void)
         }
     }
     ProgressStep();
+
+    /* ---- Remove the Windows XP side-by-side assemblies the install added ---- */
+    RemoveSideBySideAssemblies();
 
     /* ---- Remove the WFP trust (catalog + trusted-root cert) and the registry
        footprint (install record + ARP) ---- */

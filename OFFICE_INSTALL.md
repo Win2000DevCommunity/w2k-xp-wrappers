@@ -9,6 +9,7 @@ Order matters:
 
 ```
 Rollup 1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
+          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies  ->  run the applications (step 8)
 ```
 
 ---
@@ -31,6 +32,15 @@ Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6). The
 applies the KnownDLL swaps via the session manager. After the restart the Local Service /
 Network Service account host runs permanently, and the spoof tools (`ExSpoofGui` in the Start
 Menu, `ExSpoof`/`ExCompatCfg` beside it) are what launch Office setup (step 4).
+
+**Build the package with the XP SP3 GDI+ assemblies** (once): Windows XP has no gdiplus.dll in
+system32 -- its programs load GDI+ from WinSxS through the system default activation context,
+which ExWrapper implements -- so SharePoint Workspace (GROOVE.EXE), which imports gdiplus.dll,
+needs XP SP3's own GDI+ assemblies in the store. They are Microsoft's files and come from your
+XP SP3 media: run `python3 tools/xp_winsxs_payload.py <XP SP3 CD .iso | CD folder | XP SP3
+WinSxS folder>` before `build/assemble_package.sh`; the package then carries them in
+`winsxs\` and the installer copies them into `%SystemRoot%\WinSxS` (transcript: "Installing the
+Windows XP side-by-side assemblies (GDI+)..."). The uninstaller removes exactly what it added.
 
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
@@ -278,6 +288,35 @@ static RE.
 > suspended — use it for every repeated test run. (If a machine is already in the 1704 state,
 > let setup undo the suspended install, or restore a clean image; `CLEANUP.BAT` alone does not
 > clear the suspended MSI transaction.)
+
+## 8. Running the Office applications
+
+Nothing more is needed per application once the steps above are done -- the installer has
+already:
+
+- preset the Office 2010 programs in ExCompat (`ExCompatCfg /preset office2010`): MSO.DLL, which
+  every Office program loads, refuses to initialize below Windows 5.1 ("The operating system is
+  not presently configured to run this application"). Each of the 36 programs (WINWORD, EXCEL,
+  POWERPNT, OUTLOOK, MSACCESS, MSPUB, ONENOTE, INFOPATH, GROOVE, OIS, VISIO, WINPROJ, ...) gets a
+  Windows XP SP3 entry **restricted to product version 14** (`5.1.2600.3 product=14`), so an
+  older Office with the same file names keeps seeing Windows 2000. Entries you saved yourself are
+  kept; `ExCompatCfg /unpreset office2010` removes exactly the preset ones; `ExCompatCfg /status`
+  lists the saved entries.
+- installed the Side-by-Side loader layer (ExCompat starts it in every process), so the Visual C++
+  2008 runtime Office installed into WinSxS is found, and GDI+ through the system default context.
+
+**GOTCHA -- DirectX 9.0c for PowerPoint.** PowerPoint's graphics engine (GFX.DLL) calls Direct3D 9
+through a delay-load with no fallback: on Windows XP SP2 and later d3d9.dll is part of Windows.
+On Windows 2000, install Microsoft's **DirectX 9.0c redistributable** (the February 2010 release is
+the last one that installs on Windows 2000) before starting PowerPoint; without it PowerPoint
+stops at start-up (exception 0xC06D007E, then Office's hang detector ends the process).
+
+Known open items (being worked on; see `DEFERRED_LOWLEVEL.md`, "Office 2010 applications on
+Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer feature control
+(urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have; OneNote shows a
+blank "initial sections" location; Word's title bar may read "Product Activation Failed" until the
+licensing state is settled (check with `cscript "%ProgramFiles%\Microsoft Office\Office14\OSPP.VBS"
+/dstatus`).
 
 ---
 

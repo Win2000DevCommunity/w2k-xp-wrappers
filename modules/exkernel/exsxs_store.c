@@ -23,9 +23,11 @@
      <appdir>\<name>.dll (manifest in resource 1), <appdir>\<name>.manifest,
      <appdir>\<name>\<name>.dll, <appdir>\<name>\<name>.manifest.
 
-  The store root is <Windows directory>\WinSxS, read from the running system
-  (GetWindowsDirectoryW): correct whatever the Windows folder is called and
-  whichever drive it is on. Results -- found or not -- are cached per process,
+  The store root is XP's "%SystemRoot%\WinSxS" (XP SP3 sxs.dll): the shared
+  Windows directory of the running system (GetSystemWindowsDirectoryW, which
+  Windows 2000 exports) -- correct whatever the Windows folder is called and
+  whichever drive it is on, and machine-wide under Terminal Services, where
+  GetWindowsDirectory would name a user's private Windows folder instead. Results -- found or not -- are cached per process,
   because the loader integration resolves the same few runtimes for every DLL
   that declares them.
 
@@ -119,10 +121,10 @@ static BOOL ExSxsLanguageToken(const EXSXS_IDENTITY *identity, WCHAR *token, SIZ
     return TRUE;
 }
 
-/* <Windows directory>\WinSxS */
+/* <shared Windows directory>\WinSxS */
 static BOOL ExSxsStoreRoot(WCHAR *root, SIZE_T capacity)
 {
-    UINT length = GetWindowsDirectoryW(root, (UINT)capacity);
+    UINT length = GetSystemWindowsDirectoryW(root, (UINT)capacity);
     if (length == 0 || length >= capacity) return FALSE;
     if (root[length - 1] == '\\') root[length - 1] = 0;     /* a root drive "C:\" */
     return ExSxsWcsAppend(root, capacity, kWinSxS);

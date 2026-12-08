@@ -5,7 +5,7 @@ later session can continue without re-deriving anything. This file is the index;
 current as work proceeds. The deep per-mechanism detail lives in `../DEFERRED_LOWLEVEL.md`;
 the user-facing overview in `../README.md`.
 
-Last updated: 2026-12-07 (session in progress).
+Last updated: 2026-12-08 (session in progress).
 
 ---
 
@@ -35,6 +35,9 @@ Hard rules (from the user, non-negotiable):
 | **Error 25004** — product-key validation fails | **FIXED + CONFIRMED on W2K (2026-12-07).** Root cause: osppsvc's XML license engine needs CryptoAPI **PROV_RSA_AES (type 24)**, which W2K lacks (`NTE_PROV_TYPE_NOT_DEF`, captured live). Fix: a PROV_RSA_AES provider in ExAdvapi (`exadvapi_aesprov.c` on `core/crypto`), handed to osppsvc in memory. Installer-based run #3: `Installing PIDKEY` → `Starting ConsumeRight` → `InstallExecute. Return value 1`. |
 | **InstallOSppMof** — Windows Installer 1603 in `InstallFinalize` | **FIXED + VALIDATED on W2K (2026-12-07, run #4).** W2K's mofcomp cannot store `OSPPWMI.MOF`'s `__Win32Provider.HostingModel` (XP-only). ExCompat now renders the W2K form on the fly inside mofcomp (`exc_mofrender.c`; 2469 host checks). Run #4: "MOF file has been successfully parsed … Done!", `InstallFinalize` = 1. |
 | **Office 2010 ProPlus install** | **COMPLETES on W2K SP4 + Rollup 1 (2026-12-07, run #4): setup exit code 0.** "Successfully installed package: ProPlusWW"; SPP events 1016 "Proof of Purchase installed successfully" + 1003 licensing check. Acceptance run (pure installer build + `OSPP.VBS /dstatus`) = run #5. |
+| **Office 2010 applications start** | **8 of 10 START on W2K (2026-12-08, upgrade acceptance run #6):** Word, Excel, Outlook (startup wizard), Access, Publisher, OneNote, InfoPath, Picture Manager reach their main window. Fixed on the way (all from XP SP3 RE, see DEFERRED_LOWLEVEL.md "Office 2010 applications"): MSO.DLL's DllMain version gate (ExCompat product-qualified XP entries + installer `/preset office2010`), Side-by-Side loader with XP's system default context (GDI+), SetThreadUILanguage (InfoPath), memory resource notifications (ExSvcHost events), XP Shell Item + SHCreateFileExtractIconW, and the kernel32/ole32/shlwapi/ws2_32/rpcrt4/advapi32/shell32 forwarders of `tools/augment_sysrepl_office.py`. **PowerPoint** needs DirectX 9.0c (user prerequisite; GFX.DLL's delay-loaded d3d9). **SharePoint Workspace** (GROOVE.EXE) now loads (GDI+ from WinSxS) but exits at once with status -5: open. |
+| **Licensing status (`OSPP.VBS /dstatus`)** | **OPEN, root cause found.** WMI reports 0x80041013: wbemcore.log "Provider OSppProvider returned failure from call to initialize, error code 0x80040154". OSPPWMI.DLL's `Initialize` caches the class factory of XP's WMI path parser (CLSID_WbemDefPath {cf4cc405-e2c5-4ddd-b3ce-5e7582d8c9fa}) and its ExecQueryAsync creates XP's WQL parser (CLSID_WbemQuery {eac8a024-21e2-4523-ad73-a71a0aa2f56a}, IWbemQuery: Parse + GetAnalysis(RPN)); both live in XP's wbem\wmiutils.dll, which Windows 2000 does not have. Next: implement them (IWbemPath/IWbemPathKeyList/IWbemQuery). The applications' titles read "non-commercial use (Product Activation Failed)" -- the licensing state to read once /dstatus works. |
+| **OneNote "initial sections" location blank** | **OPEN.** "OneNote cannot create all of the initial sections in the following location: [empty]". |
 | **SCM event 7005 at osppsvc start** | **OPEN, non-blocking.** "LoadUserProfile failed: file not found" for the NetworkService service; service runs normally. userenv verbose log captured in run #5 to pinpoint. (Also fixed: ProfileImagePath was a hard-coded English path → now derived from `ProfilesDirectory`.) |
 | **Installer package** | **Rebuilt 2026-12-07.** Production modules only (it used to ship the HANDLER_PAUSE ExRpcrt4 + diag/trace DLLs); upgrades remove those diagnostic DLLs; ExSpoof now built reproducibly (`build-gui.sh`). Tests go through the installer (`vm/run-aesprov3.sh`/`run-aesprov4.sh`). |
 
@@ -174,7 +177,27 @@ on disk; the step that reads it into the in-memory config cache is what fails/sk
 
 ---
 
-## 3. CURRENT ACTION — acceptance run (#5) with the pure installer build
+## 3. CURRENT ACTION — the Office 2010 applications (2026-12-08)
+
+Run #5 installed Office through the pure installer build; every application then stopped on
+MSO.DLL's version gate. Run #6 (`harness/run-acceptance.sh --upgrade`, master
+`w2koffice-run5.img`, data disk refreshed from `exwdata-run5.img`) upgraded ExWrapper through
+the installer (which now also mirrors XP SP3's GDI+ / SystemCompatible assemblies into
+`%SystemRoot%\WinSxS`) and ran OFFSMOKE.EXE: **tested=10 started=8 failed=2** (PowerPoint:
+DirectX 9.0c absent, a user prerequisite; GROOVE.EXE: exit -5). Next, in order: XP's WMI
+utility classes (WbemDefPath / WbemQuery) so `OSPP.VBS /dstatus` works, then the licensing
+state ("Product Activation Failed" in the titles), GROOVE's exit -5, OneNote's blank initial
+location, Outlook's Social Connector (urlmon feature control), the "Upload Center" popup at
+Picture Manager start.
+
+How to repeat the application check after a change: `bash build/build.sh && bash
+build/build-excompat.sh && bash build/build-setup.sh && bash build/assemble_package.sh`, then
+`harness/build-exwdata.sh --refresh /home/claude/vm/exwdata-run5.img --output
+/home/claude/vm/exwdata-upgrade.img` and `EXW_MASTER_IMAGE=/home/claude/vm/w2kinstall/w2koffice-run5.img
+EXW_DATA_IMAGE=/home/claude/vm/exwdata-upgrade.img harness/run-acceptance.sh --upgrade`
+(~10 minutes; results as `OSMOKE:` lines on COM1, screenshots `acceptance-app-*.png`).
+
+## 3a. Earlier action — acceptance run (#5) with the pure installer build
 
 Run #4 completed the install (setup exit 0). Run #5 (`vm/run-aesprov5.sh`) repeats the whole path with
 the **production installer build only** — `EXADVAES.DLL` is no longer staged on E:, so phase B makes

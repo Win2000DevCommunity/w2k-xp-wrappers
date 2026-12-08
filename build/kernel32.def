@@ -42,6 +42,8 @@ GetProcAddress@8
 VirtualQuery@12
 GetWindowsDirectoryW@8
 GetWindowsDirectoryA@8
+GetSystemWindowsDirectoryW@8
+GetSystemWindowsDirectoryA@8
 SetLastError@4
 GetLastError@0
 GetStdHandle@4

@@ -31,8 +31,8 @@
   Windows 2000 release.
 ---------------------------------------------------------------------------*/
 __declspec(dllimport) VOID    WINAPI GetSystemInfo(LPSYSTEM_INFO lpSystemInfo);
-__declspec(dllimport) UINT    WINAPI GetWindowsDirectoryW(LPWSTR lpBuffer, UINT uSize);
-__declspec(dllimport) UINT    WINAPI GetWindowsDirectoryA(LPSTR lpBuffer, UINT uSize);
+__declspec(dllimport) UINT    WINAPI GetSystemWindowsDirectoryW(LPWSTR lpBuffer, UINT uSize);
+__declspec(dllimport) UINT    WINAPI GetSystemWindowsDirectoryA(LPSTR lpBuffer, UINT uSize);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR lpModuleName);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR lpLibFileName);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE hModule, LPWSTR lpFilename, DWORD nSize);
@@ -323,18 +323,20 @@ BOOL WINAPI ExKernelIsWow64Process(HANDLE Process, PBOOL Wow64Process)
   GetSystemWindowsDirectoryW / ...A -- the shared Windows directory.
 
   The "system" Windows directory differs from the ordinary Windows directory
-  only under Terminal Services per-user installations. On a base Windows 2000
-  the two coincide, so we return the ordinary Windows directory, which the OS
-  already reports in the machine's own language.
+  under Terminal Services, where GetWindowsDirectory reports each user's
+  private Windows folder. Windows 2000's kernel32 already exports both forms
+  (they read the shared directory the kernel recorded at boot), so the
+  augmented kernel32 keeps its own and these exports -- for callers that bind
+  to ExKernel directly -- delegate to it rather than approximating it.
 ===========================================================================*/
 UINT WINAPI ExKernelGetSystemWindowsDirectoryW(LPWSTR Buffer, UINT Size)
 {
-    return GetWindowsDirectoryW(Buffer, Size);
+    return GetSystemWindowsDirectoryW(Buffer, Size);
 }
 
 UINT WINAPI ExKernelGetSystemWindowsDirectoryA(LPSTR Buffer, UINT Size)
 {
-    return GetWindowsDirectoryA(Buffer, Size);
+    return GetSystemWindowsDirectoryA(Buffer, Size);
 }
 
 /*===========================================================================

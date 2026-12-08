@@ -31,6 +31,12 @@ build/sysrepl_rollup1/*
 !build/sysrepl_rollup1/PLACEHOLDER.txt
 build/msi45_redist/*
 !build/msi45_redist/PLACEHOLDER.txt
+# Windows XP SP3's own side-by-side assemblies (GDI+, the system default), laid out by
+# tools/xp_winsxs_payload.py from the user's XP SP3 media.
+build/xp_winsxs/*
+!build/xp_winsxs/PLACEHOLDER.txt
+dist/ExWrapperSetup/winsxs/*
+!dist/ExWrapperSetup/winsxs/PLACEHOLDER.txt
 build/sysrepl/
 build/msi_consistent_31.dll
 

@@ -846,11 +846,61 @@ that adds it, from XP's behaviour (kernel32/ntdll/sxs of XP SP3 reverse-engineer
   (`tools/augment_sysrepl_office.py` enforces it); ExKernel implements and exports
   both, and the loader integration does not depend on them.
 
+- **The system default activation context** (2026-12-08). XP gives every process a
+  second implicit context besides the process default: the Windows subsystem
+  (basesrv.dll, `BaseSrvSxsDoSystemDefaultActivationContext`) builds it from one
+  identity -- in XP SP3, `Microsoft.Windows.SystemCompatible, version="5.1.2600.2000",
+  type="win32", publicKeyToken="6595b64144ccf1df", processorArchitecture="x86"`
+  (the string in XP SP3 basesrv.dll) -- resolved in the store like any other, and keeps
+  it in `PEB->SystemDefaultActivationContextData` (PEB+0x200). That assembly is a
+  manifest alone (no files, so no store directory -- only its `WinSxS\Manifests` entry);
+  it depends on GDI+ (`Microsoft.Windows.GdiPlus` 1.0.0.0, which XP's publisher policy
+  binds to the serviced 1.0.2600.5512) and, optionally, the RTC networking assemblies.
+  XP SP3 ntdll's section-search state machine (behind
+  `RtlFindActivationContextSectionString`, disassembled: depth 0 = the TEB's active frame
+  when its context has data, 1 -> the process default at PEB+0x1F8, 2 -> the system
+  default at PEB+0x200, 3 -> SXS_SECTION_NOT_FOUND) walks **active frame -> process default
+  -> system default**, so a program with no manifest -- or one that never mentions GDI+,
+  like Office 2010's **GROOVE.EXE**, which imports `gdiplus.dll` -- loads GDI+ out of WinSxS:
+  XP has no gdiplus.dll in system32 at all. ExWrapper now does the same:
+  - the store resolves manifest-only assemblies from `WinSxS\Manifests` (an assembly
+    whose manifest lists files is still installed only together with its directory);
+  - ExKernel builds the system default from XP SP3's exact identity the first time a
+    lookup reaches it (lazily: a process whose lookups all hit earlier never pays) and
+    hands it to the ExNtdll engine (`ExNtdllSet/GetSystemDefaultActivationContext`);
+  - the engine's `RtlFindActivationContextSectionString/Guid` walk the three contexts in
+    XP's order; kernel32's `FindActCtxSectionString*` retry once after building it when
+    it was not settled before the lookup began; the loader integration redirects bare
+    names, plans a DLL's import graph and plans a child's import graph through all three
+    (a child's process default is its application context, its system default the same
+    as the parent's, since both come from the one store) -- so CreateProcess of
+    GROOVE.EXE gives the child the GDI+ directory on its initial DLL search path.
+  - Model note: XP keeps both defaults as bare data and reports a hit in one of them with
+    `hActCtx = NULL`; the engine keeps them as ordinary context objects and returns that
+    object (referenced, as for any hit), which every Act* routine accepts where XP accepts
+    NULL.
+- **The store root is `%SystemRoot%\WinSxS`**, as XP SP3's sxs.dll names it: the shared
+  Windows directory (`GetSystemWindowsDirectoryW`, which Windows 2000 exports), not
+  `GetWindowsDirectory`, which under Terminal Services names a user's private Windows
+  folder. (ExKernel's own `GetSystemWindowsDirectoryW/A` exports, which used to return the
+  per-user directory, now delegate to Windows 2000's genuine ones.)
+- **Where GDI+ comes from.** The assemblies are Microsoft's files, so ExWrapper does not
+  ship them: `tools/xp_winsxs_payload.py` lays them out from the user's own XP SP3 media (CD
+  image, CD folder or an XP SP3 WinSxS folder) under XP SP3's exact store names -- read from
+  an installed XP SP3 (its WinSxS and its `SideBySide\Installations` records:
+  `..._GdiPlus_..._1.0.0.0_x-ww_8d353f13`, `..._1.0.2600.5512_x-ww_dfb54e0c`,
+  `x86_policy.1.0...GdiPlus..._x-ww_4e8510ac`, `..._SystemCompatible_..._5.1.0.0_x-ww_fc342b0b`,
+  `..._5.1.2600.2000_x-ww_bcc9a281`, `x86_policy.5.1...SystemCompatible..._x-ww_a0111510`) --
+  byte-for-byte the files XP SP3 Setup installs (it copies `I386\ASMS` unchanged). The
+  package carries them in `winsxs\`; the installer mirrors that tree into the store, keeps
+  any file already there, records what it added and the uninstaller removes exactly that.
+
 Host suite: `test/host/exsxs_hosttest.py` (parser, resolver, policy, closure,
 application context, image reader fuzz, planner, process default, CreateActCtx,
-LoadLibrary and child-process composition, a Windows directory elsewhere than C:\WINNT;
-154 checks, 160 with the real Office binaries via `OFFICE_PE_DIR`), driving the real
-`exsxs*.c` sources under ASan/UBSan.
+LoadLibrary and child-process composition, the system default and XP's three-context
+walk with XP SP3's real GDI+/SystemCompatible layout, a Windows directory elsewhere than
+C:\WINNT; 196 checks, more with the real Office binaries via `OFFICE_PE_DIR`), driving
+the real `exsxs*.c` sources under ASan/UBSan.
 
 ### XP service accounts: LocalService / NetworkService (session: service accounts)
 
@@ -1130,6 +1180,106 @@ reproduces, plus ERROR_INVALID_PARAMETER for a NULL name.
   kernel's CPUID-to-topology computation; once both VMs ran the same CPU the
   single-package topology proved reproducible byte-for-byte, so it is now
   shipped — see the NUMA-family section above.)
+
+### Office 2010 applications on Windows 2000: start-up (2026-12-08)
+
+With the install complete (run #5), every Office 2010 application was started on the
+installed machine by `test/officesmoke.c` (OFFSMOKE.EXE, one screenshot each) and every
+failure was traced to its root on the guest with `harness/dbg_msgbox_stack.py` (QEMU gdb
+stub: return-address breakpoints, first-chance exception capture through
+`KiUserExceptionDispatcher`, the message box's call stack) and the XP SP3 binaries
+disassembled for comparison. Findings and fixes, each implemented from XP's behaviour:
+
+- **MSO.DLL's version gate: "The operating system is not presently configured to run this
+  application".** MSO.DLL 14.0.4734's DllMain calls an internal check (0x3900531F ->
+  0x39005462) that reads `GetVersionExW` and refuses anything below 5.1 (`cmp eax,0x50001`
+  on `(major<<16)+minor`, platform 2): DllMain returns FALSE, so every application stops,
+  and delay-loaders of MSO see 0xC06D007E. MSO is loaded by every Office program, so each
+  needs to see Windows XP -- but only Office 2010's: the same file names belong to other
+  Office releases that run on Windows 2000 as they are. **ExCompat's per-image entries
+  gained a product qualifier**: `5.1.2600.3 product=14` applies only when the image's
+  `VS_FIXEDFILEINFO.dwProductVersionMS >> 16` is 14 (read from the mapped image of the
+  running process, or of a child through `ReadProcessMemory` before its first instruction;
+  `exc_imageversion.c`, bounds-checked and fuzzed on the host:
+  `test/host/imageversion_hosttest.py`). `ExCompatCfg /preset office2010` writes that entry
+  for the 36 Office 2010 programs (keeping any entry the administrator saved;
+  `/unpreset office2010` removes only exact matches), and the installer runs it.
+- **SharePoint Workspace (GROOVE.EXE): gdiplus.dll not found.** XP has no gdiplus.dll in
+  system32; GROOVE.EXE imports it and gets it from WinSxS through the system default
+  activation context. Implemented (see "Side-by-Side in the Windows 2000 image loader"
+  above, the system default bullet), plus the XP SP3 GDI+ assemblies from the user's own
+  media (`tools/xp_winsxs_payload.py` -> package `winsxs\` -> installer).
+- **InfoPath: access violation at address 0.** MSO.DLL resolves optional kernel32 entry
+  points at run time into a 16-slot table (0x39FFBC48, names at 0x393B1CC0) and calls some of
+  them without a NULL test, because every Windows it supports exports them. Slot 14 (+0x38)
+  is `SetThreadUILanguage`, absent from Windows 2000: IPEDITOR.DLL -> MSO ordinal 8730 ->
+  `jmp [table+0x38]` -> EIP 0. **ExKernel now implements `SetThreadUILanguage`** as XP SP3
+  kernel32 5.1.2600.5512 does (`exkernel_uilanguage.c`): the argument is ignored (the XP
+  SDK says so); it picks the user's UI language when the console's output code page is
+  both one of the system locale's code pages and one of that language's, the system
+  language is not one a console cannot render (Arabic, Hebrew, Thai, Vietnamese) and a
+  console exists, else US English; sets the thread locale to it and returns it (the thread
+  locale if that fails). Every input is the running system's own locale data, so each
+  language edition answers as XP does. Forwarded from the augmented kernel32.
+- **Memory resource notifications.** FrontPage's FPSRVUTL.DLL imports, and MSO.DLL resolves
+  into the same table, `CreateMemoryResourceNotification` / `QueryMemoryResourceNotification`.
+  On XP they open the kernel memory manager's `\KernelObjects\LowMemoryCondition` /
+  `HighMemoryCondition` notification events (XP SP3 kernel32: `NtOpenEvent(SYNCHRONIZE |
+  EVENT_QUERY_STATE)`, any other type -> ERROR_INVALID_PARAMETER; the query is
+  `NtQueryEvent(EventBasicInformation)`, state = signalled). Windows 2000's kernel has no
+  such events, so **ExSvcHost keeps them** (`exsvchost_memcond.c`): two notification events
+  in the global namespace (`include/exmemcond.h`; DACL: Everyone SYNCHRONIZE |
+  QUERY_STATE, SYSTEM/Administrators all access), updated every second from the available
+  physical memory with XP SP3's `MiInitializeMemoryEvents` thresholds (in pages: 800 up to
+  128 MB of RAM; 800 + (pages - 32768) / 32 up to 1 GB; 8192 + (pages - 262144) / 128 above;
+  capped at 16384; high = 3 x low; the registry `LowMemoryThreshold` / `HighMemoryThreshold`
+  overrides in MB), and ExKernel's two functions (`exkernel_memnotify.c`) open and read
+  them exactly as XP's do. Without the service the open fails as for a missing object.
+- **The Shell Item.** GROOVEEX.DLL (the SharePoint Workspace shell extension, which any
+  process that shows shell icons loads -- Word included) and OUTLOOK.EXE import
+  `SHCreateShellItem`; MSOXEV.DLL and ONMAIN.DLL (OneNote) import shell32 **ordinal 743**,
+  which is `SHCreateFileExtractIconW` on XP. **ExShell now implements XP's Shell Item**
+  (`exshell_item.c`): `IShellItem` (BindToHandler for every XP BHID -- SFObject,
+  SFUIObject, SFViewObject, Storage, Stream, StorageEnum, LinkTargetItem;
+  GetDisplayName including SIGDN_FILESYSPATH, which needs SFGAO_FILESYSTEM, and SIGDN_URL
+  through `UrlCreateFromPathW`; GetAttributes; Compare by COM identity), `IPersistIDList`,
+  `IParentAndItem` and `IEnumShellItems`, with XP's IIDs; and the file extract-icon object
+  (`exshell_extracticon.c`: `IExtractIconW/A`, the system image list for the "*" location,
+  `SHDefExtractIconW` otherwise). The augmented shell32 forwards `SHCreateShellItem` by name
+  (W2K's ordinal 282 is OpenAs_RunDLLW) and `SHCreateFileExtractIconW` pinned to ordinal
+  743, free in the Windows 2000 shell32.
+- **PowerPoint: 0xC06D007E, then MSO's hang detector.** GFX.DLL (OfficeArt) calls the
+  delay-loaded `d3d9!Direct3DCreate9` without a delay-load exception handler: on XP SP2+
+  d3d9.dll is part of Windows. On Windows 2000 it comes with **DirectX 9.0c** (the
+  February 2010 redistributable is the last that installs there); without it the
+  delay-load raises 0xC06D007E and MSO's crash/hang mechanism (0x39CB4373: SuspendThread /
+  SetThreadContext EIP = 0x39CB426B -> RaiseException 0xE0000002) takes the main thread
+  down. DirectX 9.0c is a Microsoft redistributable installed by the user, so it is a
+  documented prerequisite (OFFICE_INSTALL.md), not something ExWrapper reimplements.
+- **Still open** (traced, not yet fixed): Outlook's Social Connector imports urlmon
+  `CoInternetSetFeatureEnabled` (Internet Explorer's feature control, IE6 for XP SP2+;
+  Windows 2000's IE 5.01 has none); OneNote shows a blank "initial sections" location;
+  Word's title bar reads "Product Activation Failed" (licensing state to be read with
+  `OSPP.VBS /dstatus`); delay-loaded XP additions in crypt32 (Base64 string conversion),
+  cryptui, dbghelp (minidumps), iphlpapi (`GetBestInterfaceEx`) and wininet
+  (`InternetGetCookieExW`) are reached only on particular paths.
+
+### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
+
+The augmented system DLLs survive WFP through ExWrapper's own signed catalog (see the WFP
+sections below). Extending the set again (Office's kernel32/shell32 forwarders) showed why
+a correctly signed catalog could still lose: WFP (sfc.dll in winlogon) verifies a changed
+protected file with `WinVerifyTrust` under `DRIVER_ACTION_VERIFY` -- the driver-signing
+policy, not Authenticode's generic one -- and its final policy,
+`wintrust!DriverFinalPolicy`, accepts a catalog member only when the catalog (or the
+member) carries an **`OSAttr` attribute naming the running Windows** -- `2:5.0` = platform 2
+(NT), version 5.0, as winlogon's `GetVersionEx` reports it. Without it the verdict is
+ERROR_APP_WRONG_OS (0x47F) and WFP restores the stock file (event 64001). Every Microsoft
+catalog of the era carries it as a catalog attribute (SP4.CAT, sp5.cat: `OSAttr` "2:5.0",
+flags 0x10010001), and `build/make_catalog.py` now writes the same; its `--check` mode keeps
+the installer's embedded catalog in step with the package (`build-setup.sh`). A generic
+Authenticode check (`catverify`, WINTRUST_ACTION_GENERIC_VERIFY_V2) ignores OSAttr, which
+is why it had passed.
 
 ### Office 2010 SPP: loader shims (session: Office on W2K)
 

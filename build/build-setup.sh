@@ -38,6 +38,7 @@ EXPORTS
     GetSystemDefaultLangID@0
     GetSystemDirectoryW@8
     GetWindowsDirectoryW@8
+    GetSystemWindowsDirectoryW@8
     GetEnvironmentVariableW@12
     CreateFileW@28
     ReadFile@20
@@ -48,6 +49,7 @@ EXPORTS
     CopyFileW@12
     MoveFileExW@12
     CreateDirectoryW@8
+    RemoveDirectoryW@4
     DeleteFileW@4
     FindFirstFileW@8
     FindNextFileW@8

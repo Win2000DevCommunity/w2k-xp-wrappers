@@ -187,6 +187,13 @@ UINT GetWindowsDirectoryW(LPWSTR buffer, UINT size)
     return length;
 }
 
+/* The shared Windows directory: the same folder on the emulated machine (no
+   Terminal Services per-user Windows folders here). */
+UINT GetSystemWindowsDirectoryW(LPWSTR buffer, UINT size)
+{
+    return GetWindowsDirectoryW(buffer, size);
+}
+
 UINT GetSystemDirectoryW(LPWSTR buffer, UINT size)
 {
     static const WCHAR kSystem32[] = { '\\','s','y','s','t','e','m','3','2', 0 };

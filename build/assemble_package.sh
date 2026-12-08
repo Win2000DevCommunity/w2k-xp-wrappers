@@ -13,10 +13,15 @@
 #                               ExSvcHost -> %ProgramFiles%\ExWrapper
 #       msi45\                  the Windows Installer 4.5 binaries (+ per-language
 #                               message resources), swapped into system32 on reboot
+#       winsxs\                 Windows XP SP3's own side-by-side assemblies (GDI+
+#                               and the system default), in XP's WinSxS layout ->
+#                               <Windows>\WinSxS (optional: user-supplied)
 #
 # Inputs that are Microsoft binaries (not in git) come from durable in-tree folders:
 #   build/sysrepl_rollup1/   the 15 augmented Rollup1 system DLLs   (SYSREPL_SRC)
 #   build/msi45_redist/      the Installer 4.5 redistributable files (MSI45_SRC)
+#   build/xp_winsxs/         XP SP3's GDI+ + system default assemblies (XP_WINSXS_SRC),
+#                            laid out by tools/xp_winsxs_payload.py from XP SP3 media
 # Each holds a tracked PLACEHOLDER.txt explaining how to regenerate/obtain it.
 #
 # The augmented system DLLs are the UNION of the project's two augmentation
@@ -41,6 +46,11 @@ SYSREPL_RU1="${SYSREPL_SRC:-$B/sysrepl_rollup1}"
 # are Microsoft binaries, so git ignores them; the folder's tracked PLACEHOLDER.txt
 # says how to obtain them.
 MSI45_REDIST="${MSI45_SRC:-$B/msi45_redist}"
+# Windows XP SP3's own GDI+ and system default side-by-side assemblies, in XP's
+# store layout (tools/xp_winsxs_payload.py fills it from the user's XP SP3 media).
+# Optional: without it the package is complete except that programs importing
+# gdiplus.dll (Office 2010's GROOVE.EXE) cannot find GDI+.
+XP_WINSXS="${XP_WINSXS_SRC:-$B/xp_winsxs}"
 DIST="${DIST:-../dist/ExWrapperSetup}"
 
 # require_files DIR FILE... -- stop with a clear message when a payload input is
@@ -143,6 +153,24 @@ for ui_locale in en-us fr-fr de-de es-es it-it pt-br nl-nl ru-ru pl-pl tr-tr ja-
 done
 [ -f "$MSI45_REDIST/PLACEHOLDER.txt" ] && cp -f "$MSI45_REDIST/PLACEHOLDER.txt" "$DIST/msi45/"
 echo "   +$(ls "$DIST/msi45"/*.mui 2>/dev/null | wc -l) language message resources"
+
+echo "== winsxs\\  (Windows XP SP3 side-by-side assemblies -> <Windows>\\WinSxS) =="
+# Copied as a tree: XP's store layout (assembly directories, Manifests\,
+# Policies\) under XP SP3's exact names; the installer mirrors it into the store.
+if [ -d "$XP_WINSXS/Manifests" ]; then
+    winsxs_target="$(cd "$DIST" && pwd)/winsxs"           # absolute: the copy runs from the payload folder
+    mkdir -p "$winsxs_target"
+    (cd "$XP_WINSXS" && find . -type f ! -name PLACEHOLDER.txt -print0 |
+        while IFS= read -r -d '' payload_file; do
+            mkdir -p "$winsxs_target/$(dirname "$payload_file")"
+            cp -f "$payload_file" "$winsxs_target/$payload_file"
+        done)
+    echo "   winsxs: $(find "$winsxs_target" -type f ! -name PLACEHOLDER.txt | wc -l) files"
+else
+    echo "   (none: GDI+ for programs that import gdiplus.dll is not included;"
+    echo "    see $XP_WINSXS/PLACEHOLDER.txt and tools/xp_winsxs_payload.py)"
+fi
+[ -f "$XP_WINSXS/PLACEHOLDER.txt" ] && mkdir -p "$DIST/winsxs" && cp -f "$XP_WINSXS/PLACEHOLDER.txt" "$DIST/winsxs/"
 
 echo
 echo "== package assembled =="
