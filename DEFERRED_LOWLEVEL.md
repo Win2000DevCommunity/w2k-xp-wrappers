@@ -330,61 +330,99 @@ code-page utilities — are already implemented in ExSetup.)
 Contract-unconfirmed (held back pending a confirmed ABI, not a foundation):
 pSetupStringTableEnum (callback signature), pSetupAppendStringToMultiSz.
 
-### B13. CryptoAPI provider type PROV_RSA_AES (24) -- EPHEMERAL HALF DONE (2026-12-07); containers deferred
+### B13. CryptoAPI provider type PROV_RSA_AES (24) -- SYSTEM-WIDE, EPHEMERAL HALF DONE (2026-12-08); containers deferred
 Windows XP SP3 / Server 2003 added the **"Microsoft Enhanced RSA and AES Cryptographic Provider"**,
 the only CryptoAPI provider with SHA-256/384/512, AES and RSA-OAEP. Windows 2000 has no provider
 of type 24, so `CryptAcquireContext(..., PROV_RSA_AES, CRYPT_VERIFYCONTEXT)` fails with
-`NTE_PROV_TYPE_NOT_DEF`. This was the **confirmed root cause of Office 2010 error 25004** (see the
-SPP section below).
+`NTE_PROV_TYPE_NOT_DEF`. This was the **confirmed root cause of Office 2010 error 25004** (the
+Software Protection service, see the SPP section below) **and of "Microsoft Office ... cannot verify
+the license for this product" in every Office 2010 application** (MSO.DLL's licensing client, see
+"Office 2010 applications: the license cannot be verified" below).
 
 **Implemented** (`modules/exadvapi/exadvapi_aesprov.c` + `exadvapi_cryptoapi.c`, on the shared
 static crypto library `core/crypto` / `include/excrypto.h`): the ephemeral (verification-context)
 provider with XP SP3 semantics -- MD5/SHA-1/SHA-256/384/512 hashes (`HP_ALGID/HASHVAL/HASHSIZE`,
-settable `HP_HASHVAL`, `CryptDuplicateHash`); AES-128/192/256 session keys (`CryptGenKey`,
+settable `HP_HASHVAL`, `CryptDuplicateHash`, `CryptHashSessionKey` in both byte orders);
+**`CALG_HMAC`** keyed with a session key over any of those hashes (`HP_HMAC_INFO` with the caller's
+or the RFC 2104 default pad strings, the key XORed into them as rsaenh does -- for 64-byte-block
+hashes exactly RFC 2104's HMAC); AES-128/
+192/256 session keys (`CryptGenKey`, `CryptDeriveKey` from an MD5/SHA-1/SHA-2 hash with MSDN's
+derivation rule -- the 0x36/0x5C stretch that [MS-OFFCRYPTO] document encryption relies on --
 `PLAINTEXTKEYBLOB` and `SIMPLEBLOB` import/export, CBC/ECB, PKCS#5, `KP_IV/MODE/PADDING/...`,
 multi-call and size-query `CryptEncrypt`/`CryptDecrypt`); RSA `PUBLICKEYBLOB`/`PRIVATEKEYBLOB`
 import/export (an imported private key becomes the context's `AT_KEYEXCHANGE`/`AT_SIGNATURE`
 key, as in rsaenh), PKCS#1 v1.5 `CryptSignHash`/`CryptVerifySignature` (with/without the hash
 OID), RSA encryption and session-key wrapping with PKCS#1 v1.5 or OAEP (`CRYPT_OAEP`);
-`CryptGetProvParam` (`PP_NAME`, `PP_ENUMALGS(_EX)`, ...), `CryptContextAddRef`, `CryptGetUserKey`.
+`CryptGetProvParam` (`PP_NAME`, `PP_ENUMALGS(_EX)`, ...), `CryptSetProvParam` (a verification
+context has no settable parameter: `NTE_BAD_TYPE`), `CryptContextAddRef`, `CryptGetUserKey`.
 RSA private operations use the CRT and are re-checked with the public exponent before release.
 
 **Routing contract:** the native Windows 2000 CryptoAPI is always asked first; the provider only
 serves type-24 `CRYPT_VERIFYCONTEXT` requests that Windows 2000 answers with "type/provider not
 defined"; every native handle goes to the native function untouched (a registry of our own
-handles decides, without dereferencing foreign values).
+handles decides, without dereferencing foreign values), and our handles never reach a native
+provider (a call mixing the two -- a native hash with our key, ... -- is refused with the standard
+error).
 
-**Wiring:** today the entry points are connected **in memory to osppsvc.exe only** (its advapi32
-import slots are redirected at ExAdvapi's process attach; Ghidra inventory shows every osppsvc
-CryptoAPI call site lives in that image and no handle crosses into another module). Making the
-provider **system-wide** (every program on the machine, like XP) would mean forwarding the
-advapi32 CryptoAPI names to ExAdvapi in `tools/augment_advapi32.py` *and* switching ExAdvapi's
-native calls to ordinal-only aliases of the genuine routines (as `exadvapi_token.c` does), or they
-would recurse. Deferred deliberately: the whole system's crypto (logon, SChannel, EFS) would
-then route through the dispatcher, a larger blast radius than Office needs today.
+**Wiring: system-wide, like XP (since 2026-12-08).** The augmented advapi32 forwards its 29
+CryptoAPI exports that take or return a provider/key/hash handle to ExAdvapi's dispatcher of the
+same name (`tools/augment_sysrepl_office.py`, REDIRECTS), and keeps each original routine at an
+**ordinal-only alias, ordinals 1100..1128** (the order of `CRYPTOAPI_REDIRECTS`, mirrored by
+`EX_NATIVE_CRYPTO_ROUTINE` in `exadvapi_crypto.h`). ExAdvapi no longer imports a single CryptoAPI
+name from advapi32 (the import would resolve to itself); it reaches the genuine routines through
+those aliases only, and detects the one unsafe mix -- an advapi32 that forwards the names but has
+no aliases -- by the name resolving to its own entry point, answering `NTE_PROVIDER_DLL_FAIL`
+instead of recursing. Ordinal-only aliases add no name, so advapi32's export name table and every
+import hint compiled into the system's binaries are unchanged (588 names, same order, verified).
+Why system-wide rather than per program (the first wiring, 2026-12-07, rewrote osppsvc.exe's own
+import slots in memory): every Office 2010 application needs the provider too, through **MSO.DLL**,
+a DLL loaded into each application, and MSO's handles then flow into crypt32, which calls
+advapi32 itself -- an image-scoped redirection reaches neither. XP has the provider for every
+program; so does Windows 2000 with ExWrapper now. Cost and blast radius: in a process that never
+creates a type-24 context, the dispatcher adds one interlocked read per CryptoAPI call before the
+genuine routine; native handles are never interpreted; the provider's state is created on first
+use and never torn down at process detach (other DLLs may still release handles from their own
+detach). A GOTCHA found on the way: `extend()` used to overwrite an EAT slot silently when a pinned
+ordinal was already taken (aliases first placed at 1010 landed on the Cred* forwarders appended at
+1006..1018, turning `CredDeleteW` into `CryptAcquireContextA`); it now refuses a taken ordinal and
+plans pinned slots before appended ones.
 
 **Verification:** `test/host/excrypto_hosttest.py` (2563 checks vs Python `cryptography`),
-`test/host/aesprov_hosttest.py` (296 checks replaying osppsvc's exact call sequences, under
-ASan/UBSan, plus a 10-thread stress clean under ThreadSanitizer), and the on-target known-answer
-test `test/aesprovtest.c` (run on Windows 2000: 15/15).
+`test/host/aesprov_hosttest.py` (359 checks: osppsvc's exact call sequences, **MSO.DLL's licensing
+session key** -- AES-256 `CryptGenKey`, the service's 1024-bit RSA key, PKCS#1 v1.5 `SIMPLEBLOB`
+export, unwrapped by `cryptography` --, `CALG_HMAC` over every hash with default and supplied pads
+and a mid-stream `CryptDuplicateHash` against Python's `hmac`, `CryptDeriveKey` for every hash/AES pair against MSDN's
+rule, `CryptHashSessionKey`, the genuine-routine resolution in three advapi32 configurations
+(augmented / plain / forwarding-without-aliases), under ASan/UBSan, plus a 10-thread stress clean
+under ThreadSanitizer), and the on-target known-answer test `test/aesprovtest.c` -- **20/20 on
+Windows 2000** (upgrade run #9), including the system-wide checks: through the *system* advapi32,
+MSO's own `CryptAcquireContextA(NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)`, SHA-256 and
+`CryptDeriveKey` known answers, and crypt32's `CryptHashCertificate` with a PROV_RSA_AES handle
+(crypt32 passing our handle on to advapi32).
 
 **Diagnostics (test runs only, never shipped):** `EXWRAPPER_DIAGNOSTIC_DEFINES="-DEXADVAPI_CRYPTO_TRACE"
 ./build.sh` builds an ExAdvapi that writes the provider's events and *every* refused CryptoAPI
 request — the provider's own and the native CryptoAPI's, each with the entry point that raised it —
 to COM1 as `EXAES[pid] ...`. COM1 is opened per line and never held (serial ports admit one open
 handle; a held port silences every other writer). GOTCHA: any other in-process COM1 holder — e.g.
-the `-DEXRPC_GPA_TRACE` ExRpcrt4 — silences these lines, so never combine the two traces.
+the `-DEXRPC_GPA_TRACE` ExRpcrt4 — silences these lines, so never combine the two traces. Since the
+provider is system-wide, a trace build logs from every process that uses CryptoAPI.
 
 **Deferred (each fails cleanly with the standard CryptoAPI error today):**
 - *Persistent key containers* (named containers, `CRYPT_NEWKEYSET`, `CRYPT_DELETEKEYSET`, machine
   keysets) -- needs the DPAPI-protected per-user/machine key-file store
   (`%APPDATA%\Microsoft\Crypto\RSA\<SID>`, `%ALLUSERSPROFILE%\...\MachineKeys`). Such requests get
   the native `NTE_PROV_TYPE_NOT_DEF` unchanged.
+- *Listing the provider* in `CryptEnumProviders` / `CryptEnumProviderTypes` /
+  `CryptGetDefaultProvider`: deliberately not done while containers are missing -- a program that
+  picks a provider from that list to create a persistent key (certificate enrollment) would pick
+  one that cannot hold keys. Acquisition by type, or by either of the provider's names (XP SP3's
+  and XP SP2's "... (Prototype)"), works.
 - *RSA key-pair generation* (`CryptGenKey(AT_KEYEXCHANGE/AT_SIGNATURE)`): needs prime generation
   (Miller-Rabin over the bignum layer) -- `NTE_BAD_ALGID` today.
-- *Keyed hashes and derivation* (`CALG_HMAC`, `CALG_MAC`, `CryptDeriveKey`,
-  `CryptHashSessionKey`), and the legacy RC2/RC4/DES/3DES ciphers under type 24 (the native
-  `PROV_RSA_FULL` providers already offer those).
+- *The block-cipher MAC* (`CALG_MAC`) and the legacy RC2/RC4/DES/3DES ciphers under type 24 (the
+  native `PROV_RSA_FULL` providers already offer those); with them, the `CRYPT_IPSEC_HMAC_KEY`
+  form of an HMAC key (an RC2 `PLAINTEXTKEYBLOB` of any length).
 
 ---
 
@@ -1258,11 +1296,60 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
   documented prerequisite (OFFICE_INSTALL.md), not something ExWrapper reimplements.
 - **Still open** (traced, not yet fixed): Outlook's Social Connector imports urlmon
   `CoInternetSetFeatureEnabled` (Internet Explorer's feature control, IE6 for XP SP2+;
-  Windows 2000's IE 5.01 has none); OneNote shows a blank "initial sections" location;
-  Word's title bar reads "Product Activation Failed" (licensing state to be read with
-  `OSPP.VBS /dstatus`); delay-loaded XP additions in crypt32 (Base64 string conversion),
+  Windows 2000's IE 5.01 has none); OneNote shows a blank "initial sections" location
+  (Word's "Product Activation Failed" is fixed: see "Office 2010 applications: the license
+  cannot be verified" below); InfoPath asks for Internet Explorer 6 (a user prerequisite:
+  IE 6 SP1 is the last for Windows 2000); delay-loaded XP additions in crypt32 (Base64 string conversion),
   cryptui, dbghelp (minidumps), iphlpapi (`GetBestInterfaceEx`) and wininet
   (`InternetGetCookieExW`) are reached only on particular paths.
+
+### Office 2010 applications: the license cannot be verified (2026-12-08)
+
+**Symptom.** With the license in its valid grace period on the service side (`OSPP.VBS /dstatus`:
+"---OOB_GRACE---", 0x4004F00C; event 1003 for the KMS-client SKU: grace type 5, 30 days), every
+Office application painted "**non-commercial use (Product Activation Failed)**" in its caption
+(drawn by MSO, so `GetWindowText` never showed it), raised "*Microsoft Office Professional Plus
+2010 cannot verify the license for this product. You should repair the Office program by using
+Control Panel*" a few seconds after start and **closed itself** once it was dismissed
+(`TerminateProcess(self, 1)`). OFFSMOKE had only seen it as an unexplained `#32770` window titled
+with the application's name (its message is drawn by MSO's own control, `MSOUNISTAT`, which the
+tool now reports).
+
+**Trace (gdb on Windows 2000, `harness/capture_licensetrace.py`).** Every `SL*` call into the
+licensing client osppc.dll succeeded (`SLOpen`, `SLConsumeRight`, the policy comparisons,
+`SLGetLicensingStatusInformation`: the SKU in grace). The alert's frame chain led to MSO.DLL
+14.0.4760's decision `0x39042b5c` (`[this+0xe8] < 0` -> "cannot verify", `0x39a8362c`), and a
+write watchpoint on `[this+0xe8]` to the result of a Warbird-protected evaluation (`0x398d8a6c`
+runs an encrypted fragment described by the 32 bytes after the call). Decompiling MSO with Ghidra
+and tracing ExAdvapi's CryptoAPI entry points showed what that evaluation needs:
+
+1. **Session key** (`0x3908856b`, right after `SLOpen`): `CryptAcquireContextA(NULL, NULL,
+   PROV_RSA_AES, CRYPT_VERIFYCONTEXT)`; `CryptGenKey(CALG_AES_256, CRYPT_EXPORTABLE)`; the
+   service's 1024-bit RSA `PUBLICKEYBLOB` embedded in MSO (`0x3a043828`) imported;
+   `CryptExportKey(SIMPLEBLOB, PKCS#1 v1.5)` -> `SLSetAuthenticationData`. Windows 2000 has no
+   type-24 provider: the acquisition failed with `NTE_PROV_TYPE_NOT_DEF` (0x80090017), which MSO
+   kept as its validation result.
+2. **Answer authentication** (`0x39089539`): MSO serializes the licensing answer, computes
+   **HMAC-SHA1** keyed with that session key (`CryptCreateHash(CALG_HMAC, key)`, `HP_HMAC_INFO`
+   with the default pads), and compares it with the MAC the service returns through
+   `SLGetAuthenticationResult` (header `{size, 2, 20}`; mismatch -> 0xC004F027
+   `SL_E_TAMPER_DETECTED`). With step 1 fixed this failed with `NTE_BAD_ALGID` (the provider had
+   no keyed hashes), and MSO reported 0xC004E003.
+
+**Fix -- from foundations, nothing patched.** The PROV_RSA_AES provider (B13) became
+**system-wide** -- advapi32's CryptoAPI exports forwarded to ExAdvapi's dispatcher, the genuine
+routines kept at ordinal-only aliases -- because MSO.DLL is a DLL inside every application (an
+image-scoped redirection cannot reach it) and its handles flow on into crypt32; and the provider
+gained **`CALG_HMAC`** (plus `CryptDeriveKey`, `CryptHashSessionKey`, `CryptSetProvParam`). The
+service side, which serves the same authenticated session, uses the same provider.
+
+**Validated on Windows 2000** (upgrade run #10, 2026-12-08): the alert is gone -- OFFSMOKE lists no
+license dialog for Word, Excel or Picture Manager any more (Word reaches its first-run "Welcome to
+Microsoft Office 2010" dialog, which only follows a passed license check); `aesprovtest.exe`
+20/20 including the system-wide checks; `OSPP.VBS /dstatus` unchanged (OOB grace, 30 days).
+The trace of MSO's calls is reproducible with `harness/capture_licensetrace.py`
+(`TRACE_WATCH=0x13702e8` for the result cell; MSO's licensing object sits at `0x1370200` in
+WINWORD.EXE on these images).
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 
@@ -1530,11 +1617,13 @@ the 1920. The installer writes all three opt-ins in Step 4 (resident registratio
 > library `core/crypto` (`excrypto.lib`: SHA-1/2, AES, Montgomery RSA with CRT + fault check,
 > PKCS#1 v1.5, OAEP), and 26 CryptoAPI entry points (`exadvapi_cryptoapi.c`) that route by handle —
 > native advapi32 always first, only an ephemeral type-24 request the native CryptoAPI rejects is
-> served by the new provider. They reach osppsvc.exe through an in-memory rewrite of its own
-> advapi32 import slots at ExAdvapi's process attach (image matched by file name only: every
-> language, any install folder); no other process is touched. Verified on the host against Python
-> `cryptography` (2563 + 296 checks, ASan/UBSan/TSan clean) and on Windows 2000 by
-> `test/aesprovtest.c` (15/15 known-answer checks).
+> served by the new provider. They first reached osppsvc.exe through an in-memory rewrite of its
+> own advapi32 import slots at ExAdvapi's process attach; since 2026-12-08 the augmented advapi32
+> forwards its CryptoAPI exports to them, so the provider is system-wide as on XP (every Office
+> application needs it as well -- see B13 and "Office 2010 applications: the license cannot be
+> verified"). Verified on the host against Python `cryptography` (2563 + 296 checks then, 342
+> now; ASan/UBSan/TSan clean) and on Windows 2000 by `test/aesprovtest.c` (15/15 known-answer
+> checks then, 20/20 with the system-wide checks now).
 >
 > **Status — CONFIRMED on Windows 2000 (2026-12-07, installer-based run #3).** With the provider
 > deployed by the current `ExWrapperSetup.exe`, the Windows Installer policy log of

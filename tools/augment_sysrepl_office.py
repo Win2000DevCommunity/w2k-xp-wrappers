@@ -50,6 +50,24 @@ Families are completed where ExWrapper implements the rest (the whole Credential
 Manager cluster, the A forms, the rest of ExOle's and ExShlwap's surface), so a
 program never finds half of an API set.
 
+advapi32 also gets REDIRECTS: its own CryptoAPI exports that take or return a
+provider, key or hash handle are repointed at ExAdvapi's dispatcher of the same
+name (modules/exadvapi/exadvapi_cryptoapi.c), which adds the PROV_RSA_AES
+provider ("Microsoft Enhanced RSA and AES Cryptographic Provider", type 24) that
+Windows XP SP3 has and Windows 2000 lacks. Every Office 2010 application needs
+it: MSO.DLL's licensing client acquires a PROV_RSA_AES verification context
+right after opening its licensing session and, without one, reports that the
+license cannot be verified and closes. Repointing advapi32 itself -- rather
+than one program's import table -- makes the provider reachable from every
+program and from the DLLs that act for them (crypt32 passes a caller's handle
+on to advapi32), exactly as rsaenh.dll is on XP. Each original routine stays
+reachable through an ORDINAL-ONLY alias at a fixed ordinal (1100..1128, in the
+order of CRYPTOAPI_REDIRECTS below, which modules/exadvapi/exadvapi_crypto.h
+mirrors as EX_NATIVE_CRYPTO_ROUTINE): the dispatcher calls the genuine Windows
+2000 routines through those aliases. An ordinal-only alias adds no name, so
+advapi32's export name table -- and every import hint compiled into the
+system's binaries -- stays as it was (see extend_pe_exports.py).
+
 Deliberately NOT exported from kernel32: FindActCtxSectionStringW/A. The Visual
 C++ 2005/2008 runtimes (msvcr80/msvcr90) decide in their DllMain whether the OS
 has Side-by-Side by looking that one name up in kernel32; if it is there, a
@@ -111,6 +129,23 @@ FORWARDERS = {
 
 NEVER_EXPORTED = {"KERNEL32.DLL": ("FindActCtxSectionStringW", "FindActCtxSectionStringA")}
 
+# advapi32 CryptoAPI exports repointed at ExAdvapi's dispatcher. The ORDER is a
+# contract with modules/exadvapi/exadvapi_crypto.h (EX_NATIVE_CRYPTO_ROUTINE):
+# the original of entry N stays reachable at ordinal CRYPTOAPI_FIRST_ALIAS + N.
+# Never reorder; append only (in both places).
+CRYPTOAPI_FIRST_ALIAS = 1100
+CRYPTOAPI_REDIRECTS = (
+    "CryptAcquireContextA", "CryptAcquireContextW", "CryptReleaseContext", "CryptContextAddRef",
+    "CryptGenRandom", "CryptGetProvParam", "CryptSetProvParam", "CryptCreateHash", "CryptHashData",
+    "CryptHashSessionKey", "CryptGetHashParam", "CryptSetHashParam", "CryptDuplicateHash",
+    "CryptDestroyHash", "CryptGenKey", "CryptDeriveKey", "CryptImportKey", "CryptExportKey",
+    "CryptDuplicateKey", "CryptGetKeyParam", "CryptSetKeyParam", "CryptGetUserKey", "CryptDestroyKey",
+    "CryptEncrypt", "CryptDecrypt", "CryptSignHashA", "CryptSignHashW", "CryptVerifySignatureA",
+    "CryptVerifySignatureW")
+
+REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
+                              for index, name in enumerate(CRYPTOAPI_REDIRECTS)]}
+
 
 def exported_names(path):
     """Every name in a PE's export name table."""
@@ -122,6 +157,54 @@ def exported_names(path):
     names_offset = pe.rva_to_off(int.from_bytes(data[directory + 32:directory + 36], "little"))
     return {pe.cstr_at_rva(int.from_bytes(data[names_offset + 4 * i:names_offset + 4 * i + 4], "little"))
             .decode("latin1") for i in range(count)}
+
+
+def export_table(path):
+    """{name: (EAT index, RVA)} for every named export, and the export
+    directory's RVA range (a forwarder's RVA lies inside it)."""
+    pe = PE(open(path, "rb").read())
+    data = pe.data
+    export_rva, export_size = pe.dir_entry(0)
+    directory = pe.rva_to_off(export_rva)
+    count = int.from_bytes(data[directory + 24:directory + 28], "little")
+    functions_offset = pe.rva_to_off(int.from_bytes(data[directory + 28:directory + 32], "little"))
+    names_offset = pe.rva_to_off(int.from_bytes(data[directory + 32:directory + 36], "little"))
+    ordinals_offset = pe.rva_to_off(int.from_bytes(data[directory + 36:directory + 40], "little"))
+    table = {}
+    for i in range(count):
+        name = pe.cstr_at_rva(int.from_bytes(data[names_offset + 4 * i:names_offset + 4 * i + 4], "little"))
+        index = int.from_bytes(data[ordinals_offset + 2 * i:ordinals_offset + 2 * i + 2], "little")
+        rva = int.from_bytes(data[functions_offset + 4 * index:functions_offset + 4 * index + 4], "little")
+        table[name.decode("latin1")] = (index, rva)
+    return table, (export_rva, export_rva + export_size)
+
+
+def apply_redirects(target, redirects):
+    """Repoint existing exports at forwarders, keeping each original at its
+    ordinal-only alias. Idempotent: an export that is already a forwarder is
+    left alone. Returns the names redirected by this run."""
+    table, (low, high) = export_table(target)
+    pending = []
+    for name, forwarder, alias_ordinal in redirects:
+        if name not in table:
+            raise SystemExit("%s does not export %s" % (os.path.basename(target), name))
+        if low <= table[name][1] < high:
+            continue                                   # already a forwarder
+        pending.append((name, forwarder, alias_ordinal))
+    if not pending:
+        return []
+    handle, temporary = tempfile.mkstemp(suffix=".dll")
+    os.close(handle)
+    try:
+        extend(target, temporary, [],
+               redirects={name: forwarder for name, forwarder, _ in pending},
+               code_aliases=[(None, name, alias_ordinal) for name, _, alias_ordinal in pending])
+        shutil.copymode(target, temporary)
+        shutil.move(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    return [name for name, _, _ in pending]
 
 
 def main(argv):
@@ -158,6 +241,13 @@ def main(argv):
             if os.path.exists(temporary):
                 os.remove(temporary)
         print("%-13s +%d forwarders: %s" % (dll, len(missing), ", ".join(name for name, _, _ in missing)))
+    for dll, redirects in REDIRECTS.items():
+        redirected = apply_redirects(os.path.join(sysrepl, dll), redirects)
+        if redirected:
+            print("%-13s %d exports redirected (originals at ordinals %d..%d): %s" % (
+                dll, len(redirected), redirects[0][2], redirects[-1][2], ", ".join(redirected)))
+        else:
+            print("%-13s redirects up to date" % dll)
     return 0
 
 

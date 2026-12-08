@@ -20,6 +20,26 @@
     DUPHASH    <algid> <data1> <data2>             CryptDuplicateHash mid-stream
     PROVPARAM                                      PP_NAME + PP_ENUMALGS(_EX) walk
     ROUTING                                        native/emulated routing checks
+    DERIVE     <hashalgid> <aesalgid> <flags> <data> <plaintext>
+               CryptDeriveKey from a hash of <data>, then encrypt <plaintext>
+               with the derived key (CBC, zero IV, PKCS#5): replies the
+               ciphertext and the hash value (finished by the derivation)
+    HASHKEY    <hashalgid> <aesalgid> <key> <flags>
+               CryptHashSessionKey of an imported AES key: replies the digest
+    SETPROVPARAM                                   CryptSetProvParam refusals
+    HMAC       <hashalgid> <aeskey> <data> <inner|-> <outer|->
+               CALG_HMAC keyed with a PLAINTEXTKEYBLOB-imported AES key, with
+               the given pad strings or the defaults ("-"): replies the HMAC,
+               HP_HASHSIZE, and the HMAC of a CryptDuplicateHash taken
+               mid-stream
+    MSOSESSION <publickeyblob> <data>              MSO.DLL 14.0.4760 0x3908856b: the
+               licensing client's session key -- AES-256 CryptGenKey, the
+               service's RSA PUBLICKEYBLOB imported, SIMPLEBLOB export with
+               PKCS#1 v1.5 (size query, then export); replies the blob and
+               <data> encrypted under the session key
+    NATIVEPATH                                     how the genuine routines
+               are reached in the advapi32 configuration the driver runs in
+               (environment AESPROV_ADVAPI32 = augmented | plain | broken)
     STRESS     <algid> <publickeyblob> <data> <signatureLE>
                8 threads x 150 rounds of the VERIFY sequence on private
                handles, while 2 more threads hammer the handle registry with
@@ -52,6 +72,14 @@ BOOL WINAPI ExAdvapiCryptEncrypt(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWO
 BOOL WINAPI ExAdvapiCryptDecrypt(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *);
 BOOL WINAPI ExAdvapiCryptSignHashA(HCRYPTHASH, DWORD, LPCSTR, DWORD, BYTE *, DWORD *);
 BOOL WINAPI ExAdvapiCryptVerifySignatureA(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCSTR, DWORD);
+BOOL WINAPI ExAdvapiCryptAcquireContextA(HCRYPTPROV *, LPCSTR, LPCSTR, DWORD, DWORD);
+BOOL WINAPI ExAdvapiCryptSetProvParam(HCRYPTPROV, DWORD, const BYTE *, DWORD);
+BOOL WINAPI ExAdvapiCryptHashSessionKey(HCRYPTHASH, HCRYPTKEY, DWORD);
+BOOL WINAPI ExAdvapiCryptDeriveKey(HCRYPTPROV, ALG_ID, HCRYPTHASH, DWORD, HCRYPTKEY *);
+BOOL WINAPI ExAdvapiCryptDuplicateKey(HCRYPTKEY, DWORD *, DWORD, HCRYPTKEY *);
+BOOL WINAPI ExAdvapiCryptGetUserKey(HCRYPTPROV, DWORD, HCRYPTKEY *);
+BOOL WINAPI ExAdvapiCryptSignHashW(HCRYPTHASH, DWORD, LPCWSTR, DWORD, BYTE *, DWORD *);
+BOOL WINAPI ExAdvapiCryptVerifySignatureW(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCWSTR, DWORD);
 DWORD GetLastError(void);
 extern int g_nativeCalls;
 
@@ -354,6 +382,176 @@ static void CommandRouting(void)
     printf("OK\n");
 }
 
+/* DERIVE: CryptDeriveKey (MSDN's rule) checked through the key it yields. */
+static void CommandDerive(char **arguments)
+{
+    HCRYPTPROV provider = AcquireAesContext();
+    HCRYPTHASH hash = 0;
+    HCRYPTKEY key = 0;
+    ALG_ID hashAlgorithm = ParseAlgorithm(arguments[1]), aesAlgorithm = ParseAlgorithm(arguments[2]);
+    DWORD flags = (DWORD)strtoul(arguments[3], NULL, 0);
+    int dataLength = DecodeHex(arguments[4], g_a), plainLength = DecodeHex(arguments[5], g_out);
+    DWORD length = (DWORD)plainLength, valueLength = sizeof(g_out2);
+    REQUIRE(provider != 0, "acquire");
+    REQUIRE(ExAdvapiCryptCreateHash(provider, hashAlgorithm, 0, 0, &hash), "create-hash");
+    REQUIRE(ExAdvapiCryptHashData(hash, g_a, (DWORD)dataLength, 0), "hash-data");
+    if (!ExAdvapiCryptDeriveKey(provider, aesAlgorithm, hash, flags, &key)) {
+        printf("ERR 0x%08lx\n", (unsigned long)GetLastError());
+        ExAdvapiCryptDestroyHash(hash);
+        ExAdvapiCryptReleaseContext(provider, 0);
+        return;
+    }
+    /* The derivation finishes the hash: more data is refused. */
+    REQUIRE(!ExAdvapiCryptHashData(hash, g_a, 1, 0) && GetLastError() == NTE_BAD_HASH_STATE, "hash-finished");
+    REQUIRE(ExAdvapiCryptGetHashParam(hash, HP_HASHVAL, g_out2, &valueLength, 0), "hash-value");
+    REQUIRE(ExAdvapiCryptEncrypt(key, 0, TRUE, 0, g_out, &length, sizeof(g_out)), "encrypt");
+    printf("OK "); PrintHex(g_out, length); printf(" "); PrintHex(g_out2, valueLength); printf("\n");
+    ExAdvapiCryptDestroyKey(key);
+    ExAdvapiCryptDestroyHash(hash);
+    ExAdvapiCryptReleaseContext(provider, 0);
+}
+
+/* HASHKEY: CryptHashSessionKey of a PLAINTEXTKEYBLOB-imported AES key. */
+static void CommandHashSessionKey(char **arguments)
+{
+    HCRYPTPROV provider = AcquireAesContext();
+    HCRYPTHASH hash = 0;
+    HCRYPTKEY key = 0;
+    ALG_ID hashAlgorithm = ParseAlgorithm(arguments[1]), aesAlgorithm = ParseAlgorithm(arguments[2]);
+    int keyLength = DecodeHex(arguments[3], g_a);
+    DWORD flags = (DWORD)strtoul(arguments[4], NULL, 0), length = sizeof(g_out);
+    BYTE blob[12 + 32];
+    REQUIRE(provider != 0 && keyLength > 0 && keyLength <= 32, "acquire");
+    /* PLAINTEXTKEYBLOB: BLOBHEADER { 8, 2, 0, algid } + DWORD length + key */
+    blob[0] = PLAINTEXTKEYBLOB; blob[1] = CUR_BLOB_VERSION; blob[2] = 0; blob[3] = 0;
+    memcpy(blob + 4, &aesAlgorithm, 4);
+    memcpy(blob + 8, &keyLength, 4);
+    memcpy(blob + 12, g_a, (size_t)keyLength);
+    REQUIRE(ExAdvapiCryptImportKey(provider, blob, 12 + (DWORD)keyLength, 0, 0, &key), "import");
+    REQUIRE(ExAdvapiCryptCreateHash(provider, hashAlgorithm, 0, 0, &hash), "create-hash");
+    if (!ExAdvapiCryptHashSessionKey(hash, key, flags)) {
+        printf("ERR 0x%08lx\n", (unsigned long)GetLastError());
+    } else {
+        REQUIRE(ExAdvapiCryptGetHashParam(hash, HP_HASHVAL, g_out, &length, 0), "hash-value");
+        printf("OK "); PrintHex(g_out, length); printf("\n");
+    }
+    ExAdvapiCryptDestroyHash(hash);
+    ExAdvapiCryptDestroyKey(key);
+    ExAdvapiCryptReleaseContext(provider, 0);
+}
+
+static BOOL ImportAesKey(HCRYPTPROV provider, const BYTE *material, int length, HCRYPTKEY *key)
+{
+    BYTE blob[12 + 32];
+    ALG_ID algorithm = length == 16 ? CALG_AES_128 : length == 24 ? CALG_AES_192 : CALG_AES_256;
+    if (length != 16 && length != 24 && length != 32) return FALSE;
+    blob[0] = PLAINTEXTKEYBLOB; blob[1] = CUR_BLOB_VERSION; blob[2] = 0; blob[3] = 0;
+    memcpy(blob + 4, &algorithm, 4);
+    memcpy(blob + 8, &length, 4);
+    memcpy(blob + 12, material, (size_t)length);
+    return ExAdvapiCryptImportKey(provider, blob, 12 + (DWORD)length, 0, 0, key);
+}
+
+/* HMAC: Office 2010's licensing client authenticates the service's answers
+   with CALG_HMAC keyed by its AES-256 session key (MSO.DLL 0x390895eb). */
+static void CommandHmac(char **arguments)
+{
+    static BYTE inner[256], outer[256];
+    HCRYPTPROV provider = AcquireAesContext();
+    HCRYPTHASH hash = 0, copy = 0;
+    HCRYPTKEY key = 0;
+    EX_HMAC_INFO info;
+    int keyLength = DecodeHex(arguments[2], g_a), dataLength = DecodeHex(arguments[3], g_b);
+    int innerLength = strcmp(arguments[4], "-") ? DecodeHex(arguments[4], inner) : 0;
+    int outerLength = strcmp(arguments[5], "-") ? DecodeHex(arguments[5], outer) : 0;
+    DWORD length = sizeof(g_out), copyLength = sizeof(g_out2), size = 0, sizeLength = 4;
+    REQUIRE(provider != 0, "acquire");
+    REQUIRE(ImportAesKey(provider, g_a, keyLength, &key), "import-key");
+    REQUIRE(ExAdvapiCryptCreateHash(provider, CALG_HMAC, key, 0, &hash), "create-hmac");
+    /* Data before HP_HMAC_INFO is refused: the HMAC is not set up yet. */
+    REQUIRE(!ExAdvapiCryptHashData(hash, g_b, 1, 0) && GetLastError() == NTE_BAD_HASH_STATE, "data-before-info");
+    info.HashAlgid = ParseAlgorithm(arguments[1]);
+    info.pbInnerString = innerLength ? inner : NULL; info.cbInnerString = (DWORD)innerLength;
+    info.pbOuterString = outerLength ? outer : NULL; info.cbOuterString = (DWORD)outerLength;
+    if (!ExAdvapiCryptSetHashParam(hash, HP_HMAC_INFO, (const BYTE *)&info, 0)) {
+        printf("ERR 0x%08lx\n", (unsigned long)GetLastError());
+        ExAdvapiCryptDestroyHash(hash); ExAdvapiCryptDestroyKey(key); ExAdvapiCryptReleaseContext(provider, 0);
+        return;
+    }
+    /* The key can go: the HMAC keeps its own copy of the material. */
+    REQUIRE(ExAdvapiCryptDestroyKey(key), "destroy-key");
+    REQUIRE(ExAdvapiCryptHashData(hash, g_b, (DWORD)(dataLength / 2), 0), "hash-first-half");
+    REQUIRE(ExAdvapiCryptDuplicateHash(hash, NULL, 0, &copy), "duplicate");
+    REQUIRE(ExAdvapiCryptHashData(hash, g_b + dataLength / 2, (DWORD)(dataLength - dataLength / 2), 0), "hash-rest");
+    REQUIRE(ExAdvapiCryptHashData(copy, g_b + dataLength / 2, (DWORD)(dataLength - dataLength / 2), 0), "copy-rest");
+    REQUIRE(ExAdvapiCryptGetHashParam(hash, HP_HASHSIZE, (BYTE *)&size, &sizeLength, 0), "hash-size");
+    REQUIRE(ExAdvapiCryptGetHashParam(hash, HP_HASHVAL, g_out, &length, 0), "hash-value");
+    REQUIRE(ExAdvapiCryptGetHashParam(copy, HP_HASHVAL, g_out2, &copyLength, 0), "copy-value");
+    printf("OK "); PrintHex(g_out, length); printf(" %lu ", (unsigned long)size); PrintHex(g_out2, copyLength); printf("\n");
+    ExAdvapiCryptDestroyHash(copy);
+    ExAdvapiCryptDestroyHash(hash);
+    ExAdvapiCryptReleaseContext(provider, 0);
+}
+
+/* MSOSESSION: Office 2010's licensing client sets up its encrypted session
+   with the Software Protection service exactly like this (MSO.DLL
+   0x3908856b, recovered with Ghidra): it keeps the AES-256 key and sends the
+   SIMPLEBLOB (behind a 16-byte header) to the service. */
+static void CommandMsoSession(char **arguments)
+{
+    HCRYPTPROV provider = 0;
+    HCRYPTKEY sessionKey = 0, serviceKey = 0;
+    int blobLength = DecodeHex(arguments[1], g_a), dataLength = DecodeHex(arguments[2], g_out2);
+    DWORD exportLength = 0, length = (DWORD)dataLength;
+    REQUIRE(ExAdvapiCryptAcquireContextA(&provider, NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT), "acquire-ansi");
+    REQUIRE(ExAdvapiCryptGenKey(provider, CALG_AES_256, CRYPT_EXPORTABLE, &sessionKey), "genkey-aes256");
+    REQUIRE(ExAdvapiCryptImportKey(provider, g_a, (DWORD)blobLength, 0, 0, &serviceKey), "import-publickeyblob");
+    REQUIRE(ExAdvapiCryptExportKey(sessionKey, serviceKey, SIMPLEBLOB, 0, NULL, &exportLength), "export-size");
+    REQUIRE(exportLength <= sizeof(g_out), "export-size-fits");
+    REQUIRE(ExAdvapiCryptExportKey(sessionKey, serviceKey, SIMPLEBLOB, 0, g_out, &exportLength), "export");
+    REQUIRE(ExAdvapiCryptEncrypt(sessionKey, 0, TRUE, 0, g_out2, &length, sizeof(g_out2)), "encrypt");
+    printf("OK "); PrintHex(g_out, exportLength); printf(" "); PrintHex(g_out2, length); printf("\n");
+    ExAdvapiCryptDestroyKey(serviceKey);
+    ExAdvapiCryptDestroyKey(sessionKey);
+    ExAdvapiCryptReleaseContext(provider, 0);
+}
+
+/* SETPROVPARAM: a verification context has no settable parameter; a native
+   handle still reaches the native routine; mixing handles is refused. */
+static void CommandSetProvParam(void)
+{
+    HCRYPTPROV provider = AcquireAesContext(), native = 0;
+    HCRYPTHASH hash = 0, nativeHash = 0;
+    HCRYPTKEY derived = 0;
+    BYTE byte = 0;
+    int before;
+    REQUIRE(provider != 0, "acquire");
+    REQUIRE(!ExAdvapiCryptSetProvParam(provider, 8 /* PP_KEYSET_SEC_DESCR */, &byte, 0) &&
+            GetLastError() == NTE_BAD_TYPE, "keyset-descriptor-refused");
+    REQUIRE(!ExAdvapiCryptSetProvParam(provider, 8, &byte, 0x80000000) && GetLastError() == NTE_BAD_FLAGS,
+            "bad-flags");
+    REQUIRE(ExAdvapiCryptAcquireContextW(&native, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT), "native");
+    before = g_nativeCalls;
+    REQUIRE(ExAdvapiCryptSetProvParam(native, 8, &byte, 0) && g_nativeCalls == before + 1, "native-routed");
+    /* A native hash cannot feed our provider's derivation, nor ours a native one. */
+    REQUIRE(ExAdvapiCryptCreateHash(native, CALG_SHA1, 0, 0, &nativeHash), "native-hash");
+    REQUIRE(!ExAdvapiCryptDeriveKey(provider, CALG_AES_128, nativeHash, 0, &derived) &&
+            GetLastError() == NTE_BAD_HASH, "native-hash-refused");
+    REQUIRE(ExAdvapiCryptCreateHash(provider, CALG_SHA1, 0, 0, &hash), "our-hash");
+    before = g_nativeCalls;
+    REQUIRE(!ExAdvapiCryptDeriveKey(native, CALG_AES_128, hash, 0, &derived) &&
+            GetLastError() == NTE_BAD_HASH && g_nativeCalls == before, "our-hash-never-native");
+    REQUIRE(!ExAdvapiCryptDeriveKey(provider, 0x6801 /* CALG_RC4 */, hash, 0, &derived) &&
+            GetLastError() == NTE_BAD_ALGID, "legacy-cipher-refused");
+    REQUIRE(!ExAdvapiCryptDeriveKey(provider, CALG_AES_128, hash, 192u << 16, &derived) &&
+            GetLastError() == NTE_BAD_FLAGS, "wrong-length-refused");
+    REQUIRE(!ExAdvapiCryptDeriveKey(provider, CALG_AES_128, hash, CRYPT_UPDATE_KEY, &derived) &&
+            GetLastError() == NTE_BAD_FLAGS, "update-key-refused");
+    ExAdvapiCryptDestroyHash(hash);
+    ExAdvapiCryptReleaseContext(provider, 0);
+    printf("OK\n");
+}
+
 /*---------------------------------------------------------------------------
   Concurrency stress (osppsvc is a multi-threaded RPC server).
 ---------------------------------------------------------------------------*/
@@ -428,10 +626,115 @@ static void CommandStress(char **arguments)
     else printf("OK\n");
 }
 
+/*---------------------------------------------------------------------------
+  The advapi32 the provider runs against (exadvapi_cryptoapi.c reaches the
+  genuine CryptoAPI through GetModuleHandleW/GetProcAddress):
+
+    augmented (default)  ExWrapper's advapi32: the CryptoAPI names forward to
+                         the dispatcher itself, the genuine routines live at
+                         the ordinal-only aliases 1100..1128;
+    plain                an advapi32 that does not forward CryptoAPI: the
+                         names are the genuine routines, there are no aliases;
+    broken               a forwarding advapi32 without its aliases -- the
+                         names lead back to the dispatcher, which must refuse
+                         (NTE_PROVIDER_DLL_FAIL) instead of recursing.
+
+  The "genuine routines" are win32_hostshim.c's stand-ins for the Windows
+  2000 CryptoAPI (PROV_RSA_FULL only).
+---------------------------------------------------------------------------*/
+typedef struct { const char *name; void *address; } HOST_EXPORT;
+void HostRegisterModule(const char *baseName, const HOST_EXPORT *exports);
+
+BOOL CryptAcquireContextA(HCRYPTPROV *, LPCSTR, LPCSTR, DWORD, DWORD);
+BOOL CryptAcquireContextW(HCRYPTPROV *, LPCWSTR, LPCWSTR, DWORD, DWORD);
+BOOL CryptReleaseContext(HCRYPTPROV, DWORD);
+BOOL CryptContextAddRef(HCRYPTPROV, DWORD *, DWORD);
+BOOL CryptGenRandom(HCRYPTPROV, DWORD, BYTE *);
+BOOL CryptGetProvParam(HCRYPTPROV, DWORD, BYTE *, DWORD *, DWORD);
+BOOL CryptSetProvParam(HCRYPTPROV, DWORD, const BYTE *, DWORD);
+BOOL CryptCreateHash(HCRYPTPROV, ALG_ID, HCRYPTKEY, DWORD, HCRYPTHASH *);
+BOOL CryptHashData(HCRYPTHASH, const BYTE *, DWORD, DWORD);
+BOOL CryptHashSessionKey(HCRYPTHASH, HCRYPTKEY, DWORD);
+BOOL CryptGetHashParam(HCRYPTHASH, DWORD, BYTE *, DWORD *, DWORD);
+BOOL CryptSetHashParam(HCRYPTHASH, DWORD, const BYTE *, DWORD);
+BOOL CryptDuplicateHash(HCRYPTHASH, DWORD *, DWORD, HCRYPTHASH *);
+BOOL CryptDestroyHash(HCRYPTHASH);
+BOOL CryptGenKey(HCRYPTPROV, ALG_ID, DWORD, HCRYPTKEY *);
+BOOL CryptDeriveKey(HCRYPTPROV, ALG_ID, HCRYPTHASH, DWORD, HCRYPTKEY *);
+BOOL CryptImportKey(HCRYPTPROV, const BYTE *, DWORD, HCRYPTKEY, DWORD, HCRYPTKEY *);
+BOOL CryptExportKey(HCRYPTKEY, HCRYPTKEY, DWORD, DWORD, BYTE *, DWORD *);
+BOOL CryptDuplicateKey(HCRYPTKEY, DWORD *, DWORD, HCRYPTKEY *);
+BOOL CryptGetKeyParam(HCRYPTKEY, DWORD, BYTE *, DWORD *, DWORD);
+BOOL CryptSetKeyParam(HCRYPTKEY, DWORD, const BYTE *, DWORD);
+BOOL CryptGetUserKey(HCRYPTPROV, DWORD, HCRYPTKEY *);
+BOOL CryptDestroyKey(HCRYPTKEY);
+BOOL CryptEncrypt(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *, DWORD);
+BOOL CryptDecrypt(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *);
+BOOL CryptSignHashA(HCRYPTHASH, DWORD, LPCSTR, DWORD, BYTE *, DWORD *);
+BOOL CryptSignHashW(HCRYPTHASH, DWORD, LPCWSTR, DWORD, BYTE *, DWORD *);
+BOOL CryptVerifySignatureA(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCSTR, DWORD);
+BOOL CryptVerifySignatureW(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCWSTR, DWORD);
+
+/* In EX_NATIVE_CRYPTO_ROUTINE order: name, genuine stand-in, dispatcher entry. */
+#define ROUTINE(name) { #name, (void *)name, (void *)ExAdvapi##name }
+static const struct { const char *name; void *genuine; void *dispatcher; } Routines[ExNativeCryptoRoutineCount] = {
+    ROUTINE(CryptAcquireContextA), ROUTINE(CryptAcquireContextW), ROUTINE(CryptReleaseContext),
+    ROUTINE(CryptContextAddRef), ROUTINE(CryptGenRandom), ROUTINE(CryptGetProvParam),
+    ROUTINE(CryptSetProvParam), ROUTINE(CryptCreateHash), ROUTINE(CryptHashData),
+    ROUTINE(CryptHashSessionKey), ROUTINE(CryptGetHashParam), ROUTINE(CryptSetHashParam),
+    ROUTINE(CryptDuplicateHash), ROUTINE(CryptDestroyHash), ROUTINE(CryptGenKey), ROUTINE(CryptDeriveKey),
+    ROUTINE(CryptImportKey), ROUTINE(CryptExportKey), ROUTINE(CryptDuplicateKey), ROUTINE(CryptGetKeyParam),
+    ROUTINE(CryptSetKeyParam), ROUTINE(CryptGetUserKey), ROUTINE(CryptDestroyKey), ROUTINE(CryptEncrypt),
+    ROUTINE(CryptDecrypt), ROUTINE(CryptSignHashA), ROUTINE(CryptSignHashW), ROUTINE(CryptVerifySignatureA),
+    ROUTINE(CryptVerifySignatureW) };
+
+static HOST_EXPORT g_advapiExports[2 * ExNativeCryptoRoutineCount + 1];
+static char        g_aliasNames[ExNativeCryptoRoutineCount][16];
+static const char *g_advapiMode = "augmented";
+
+static void RegisterAdvapi32(void)
+{
+    const char *mode = getenv("AESPROV_ADVAPI32");
+    int i, count = 0;
+    if (mode != NULL && *mode != 0) g_advapiMode = mode;
+    for (i = 0; i < ExNativeCryptoRoutineCount; i++) {
+        BOOL forwarding = strcmp(g_advapiMode, "plain") != 0;
+        g_advapiExports[count].name = Routines[i].name;
+        g_advapiExports[count++].address = forwarding ? Routines[i].dispatcher : Routines[i].genuine;
+        if (strcmp(g_advapiMode, "augmented") == 0) {
+            snprintf(g_aliasNames[i], sizeof(g_aliasNames[i]), "#%d", EX_NATIVE_CRYPTO_FIRST_ALIAS_ORDINAL + i);
+            g_advapiExports[count].name = g_aliasNames[i];
+            g_advapiExports[count++].address = Routines[i].genuine;
+        }
+    }
+    g_advapiExports[count].name = NULL;
+    HostRegisterModule("advapi32.dll", g_advapiExports);
+}
+
+/* NATIVEPATH: which genuine routine each EX_NATIVE_CRYPTO_ROUTINE resolves to
+   ("G" genuine stand-in, "-" refused, "?" anything else -- a bug), then the
+   outcome of a PROV_RSA_FULL acquisition through the dispatcher. */
+static void CommandNativePath(void)
+{
+    char map[ExNativeCryptoRoutineCount + 1];
+    HCRYPTPROV provider = 0;
+    BOOL acquired;
+    int i;
+    for (i = 0; i < ExNativeCryptoRoutineCount; i++) {
+        void *address = ExAdvapiNativeCryptoRoutine((EX_NATIVE_CRYPTO_ROUTINE)i);
+        map[i] = address == Routines[i].genuine ? 'G' : address == NULL ? '-' : '?';
+    }
+    map[ExNativeCryptoRoutineCount] = 0;
+    acquired = ExAdvapiCryptAcquireContextW(&provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
+    printf("OK %s %s %d 0x%08lx\n", g_advapiMode, map, acquired ? 1 : 0,
+           acquired ? 0UL : (unsigned long)GetLastError());
+}
+
 int main(void)
 {
     static char line[1 << 20];
     setvbuf(stdout, NULL, _IOLBF, 0);
+    RegisterAdvapi32();
     while (fgets(line, sizeof(line), stdin) != NULL) {
         char *arguments[16];
         int count = 0;
@@ -450,6 +753,12 @@ int main(void)
         else if (!strcmp(arguments[0], "PROVPARAM"))                 CommandProviderParameters();
         else if (!strcmp(arguments[0], "ROUTING"))                   CommandRouting();
         else if (!strcmp(arguments[0], "STRESS") && count == 5)      CommandStress(arguments);
+        else if (!strcmp(arguments[0], "DERIVE") && count == 6)      CommandDerive(arguments);
+        else if (!strcmp(arguments[0], "HASHKEY") && count == 5)     CommandHashSessionKey(arguments);
+        else if (!strcmp(arguments[0], "SETPROVPARAM"))              CommandSetProvParam();
+        else if (!strcmp(arguments[0], "MSOSESSION") && count == 3)  CommandMsoSession(arguments);
+        else if (!strcmp(arguments[0], "HMAC") && count == 6)        CommandHmac(arguments);
+        else if (!strcmp(arguments[0], "NATIVEPATH"))                CommandNativePath();
         else printf("ERR badcommand\n");
     }
     return 0;

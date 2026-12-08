@@ -27,6 +27,17 @@
   (SL_E_... 0xC004F050). That was confirmed live with a debugger: see
   OFFICE_INSTALL.md section 7.
 
+  Every Office 2010 application needs it too. MSO.DLL's licensing client
+  acquires a PROV_RSA_AES verification context right after opening its
+  session with that service (CryptAcquireContextA(NULL, NULL, PROV_RSA_AES,
+  CRYPT_VERIFYCONTEXT)); when that fails it keeps the error (0x80090017) as
+  its license-validation result, and the application paints "(Product
+  Activation Failed)" in its caption, reports "Microsoft Office ... cannot
+  verify the license for this product" and closes -- although the service
+  reports the license in its valid grace period. Traced live with gdb on
+  Windows 2000 (DEFERRED_LOWLEVEL.md, "Office 2010 applications: the
+  license cannot be verified").
+
   WHAT THIS FILE IS
   -----------------
   A real implementation of that provider's ephemeral (verification-context)
@@ -51,20 +62,28 @@
   osppsvc.exe issues were recovered with Ghidra and are exercised one for one
   by the host test harness (test/host/aesprov_hosttest.py).
 
+      HMAC        CALG_HMAC keyed with a session key, over any of the hashes
+                  above (HP_HMAC_INFO with the caller's or the RFC 2104
+                  default pad strings, as rsaenh computes it)
+      derivation  CryptDeriveKey of AES-128/192/256 keys from an MD5, SHA-1 or
+                  SHA-2 hash (MSDN's derivation rule, which [MS-OFFCRYPTO]
+                  document encryption relies on), CryptHashSessionKey
+
   Deliberately NOT provided (documented in DEFERRED_LOWLEVEL.md): persistent
   key containers (named containers survive across processes and need the
-  DPAPI-protected key-file store), RSA key-pair generation, keyed hashes
-  (HMAC/MAC), key derivation, and the legacy RC2/RC4/DES ciphers, which the
-  native Windows 2000 providers already offer under PROV_RSA_FULL. A request
-  for any of these fails cleanly with the standard error code.
+  DPAPI-protected key-file store), RSA key-pair generation, the block-cipher
+  MAC (CALG_MAC), and the legacy RC2/RC4/DES ciphers, which the native
+  Windows 2000 providers already offer under PROV_RSA_FULL. A request for any
+  of these fails cleanly with the standard error code.
 
   HOW IT IS REACHED
   -----------------
-  exadvapi_cryptoapi.c owns the CryptoAPI entry points. It always tries the
-  native Windows 2000 provider first and only hands a request here when the
-  native answer is "no such provider type". From then on every handle this
-  file issues is recognised by its registry (below), so calls on native
-  handles continue to go to the native providers untouched.
+  exadvapi_cryptoapi.c owns the CryptoAPI entry points, which the augmented
+  advapi32 forwards to in every process. It always tries the native Windows
+  2000 provider first and only hands a request here when the native answer
+  is "no such provider type". From then on every handle this file issues is
+  recognised by its registry (below), so calls on native handles continue to
+  go to the native providers untouched.
 
   HANDLES AND THREADS
   -------------------
@@ -277,10 +296,22 @@ typedef struct _EXAES_PROVIDER {
 typedef struct _EXAES_HASH {
     EXAES_OBJECT            header;
     EXAES_PROVIDER         *provider;    /* counted reference */
-    ALG_ID                  algorithm;
+    ALG_ID                  algorithm;   /* CALG_* of CryptCreateHash (CALG_HMAC for HMAC) */
     EXCRYPTO_HASH           running;
     BOOL                    finished;    /* HP_HASHVAL read or set: no more data */
     BYTE                    value[EXCRYPTO_MAX_DIGEST_BYTES];
+    /* CALG_HMAC only. The key material is copied from the session key at
+       CryptCreateHash (the key may be destroyed afterwards). HP_HMAC_INFO
+       then names the underlying hash and the pad strings, which are stored
+       already XORed with the key: `running` is the inner hash, started with
+       the inner string; finishing hashes outer string || inner digest. */
+    BYTE                    hmacKey[32];
+    DWORD                   hmacKeyBytes;
+    ALG_ID                  hmacHashAlgorithm;   /* 0 until HP_HMAC_INFO */
+    BYTE                   *hmacInner;           /* heap, hmacInnerBytes */
+    DWORD                   hmacInnerBytes;
+    BYTE                   *hmacOuter;           /* heap, hmacOuterBytes */
+    DWORD                   hmacOuterBytes;
 } EXAES_HASH;
 
 typedef struct _EXAES_KEY {
@@ -426,6 +457,8 @@ static void ReleaseObject(EXAES_OBJECT *object)
         case EXAES_KIND_HASH: {
             EXAES_HASH *hash = (EXAES_HASH *)object;
             EXAES_PROVIDER *provider = hash->provider;
+            FreeSecret(hash->hmacInner, hash->hmacInnerBytes);
+            FreeSecret(hash->hmacOuter, hash->hmacOuterBytes);
             FreeSecret(hash, sizeof(*hash));
             ReleaseObject(&provider->header);
             break;
@@ -753,6 +786,7 @@ static const EXAES_ALGORITHM_INFO SupportedAlgorithms[] = {
     { CALG_SHA_384,  384,  384,  384, "SHA-384",  "Secure Hash Algorithm (SHA-384)" },
     { CALG_SHA_512,  512,  512,  512, "SHA-512",  "Secure Hash Algorithm (SHA-512)" },
     { CALG_MD5,      128,  128,  128, "MD5",      "Message Digest 5 (MD5)" },
+    { CALG_HMAC,       0,    0,    0, "HMAC",     "Hugo's MAC (HMAC)" },
     { CALG_RSA_SIGN, 1024, 384, 4096, "RSA_SIGN", "RSA Signature" },
     { CALG_RSA_KEYX, 1024, 384, 4096, "RSA_KEYX", "RSA Key Exchange" } };
 #define SUPPORTED_ALGORITHM_COUNT (sizeof(SupportedAlgorithms) / sizeof(SupportedAlgorithms[0]))
@@ -819,15 +853,66 @@ BOOL ExAesProvGetProvParam(HCRYPTPROV providerHandle, DWORD parameter, BYTE *dat
     return ok;
 }
 
+/* CryptSetProvParam. The settable provider parameters (PP_KEYSET_SEC_DESCR,
+   the smart-card PINs, PP_USE_HARDWARE_RNG, ...) all concern a persistent key
+   container or hardware; a verification context -- the only kind this
+   provider creates -- has none of them, so every parameter is refused with
+   NTE_BAD_TYPE, as rsaenh refuses a parameter its context does not have. */
+BOOL ExAesProvSetProvParam(HCRYPTPROV providerHandle, DWORD parameter, const BYTE *data, DWORD flags)
+{
+    EXAES_PROVIDER *provider = AcquireProvider(providerHandle);
+    BOOL ok;
+    (void)parameter; (void)data;
+    if (provider == NULL) return Fail(ERROR_INVALID_HANDLE);
+    ok = (flags & ~(DWORD)CRYPT_MACHINE_KEYSET) != 0 ? Fail(NTE_BAD_FLAGS) : Fail(NTE_BAD_TYPE);
+    ReleaseObject(&provider->header);
+    return ok;
+}
+
 /*===========================================================================
   Hashes.
 ===========================================================================*/
+/* The hash algorithm whose digest a hash object produces: its own, or for
+   HMAC the underlying one named by HP_HMAC_INFO (none before that). */
+static EXCRYPTO_HASH_ALGORITHM EffectiveHashAlgorithm(const EXAES_HASH *hash)
+{
+    return HashAlgorithmFor(hash->algorithm == CALG_HMAC ? hash->hmacHashAlgorithm : hash->algorithm);
+}
+
 static void FinishHash(EXAES_HASH *hash)
 {
-    if (!hash->finished) {
-        ExCryptoHashFinish(&hash->running, hash->value);
-        hash->finished = TRUE;
+    if (hash->finished) return;
+    ExCryptoHashFinish(&hash->running, hash->value);
+    if (hash->algorithm == CALG_HMAC) {
+        /* HMAC = H((key ^ outer) || H((key ^ inner) || data)) */
+        EXCRYPTO_HASH outer;
+        ExCryptoHashBegin(&outer, EffectiveHashAlgorithm(hash));
+        ExCryptoHashAppend(&outer, hash->hmacOuter, hash->hmacOuterBytes);
+        ExCryptoHashAppend(&outer, hash->value, outer.digestBytes);
+        ExCryptoHashFinish(&outer, hash->value);
     }
+    hash->finished = TRUE;
+}
+
+/* An HMAC object can take data only once HP_HMAC_INFO has set it up. */
+static BOOL HashAcceptsData(const EXAES_HASH *hash)
+{
+    return !hash->finished && (hash->algorithm != CALG_HMAC || hash->hmacHashAlgorithm != 0);
+}
+
+/* A pad string for HP_HMAC_INFO: the caller's, or `defaultByte` x 64 when the
+   caller gives none; the key is XORed into its first bytes (rsaenh's rule:
+   a key longer than the pad string is cut to it). Returns a heap copy. */
+static BYTE *BuildHmacPad(const BYTE *callerString, DWORD callerBytes, BYTE defaultByte,
+                          const BYTE *key, DWORD keyBytes, DWORD *padBytes)
+{
+    DWORD length = (callerBytes != 0 && callerString != NULL) ? callerBytes : 64, i;
+    BYTE *pad = (BYTE *)AllocateZeroed(length);
+    if (pad == NULL) return NULL;
+    for (i = 0; i < length; i++) pad[i] = (callerBytes != 0 && callerString != NULL) ? callerString[i] : defaultByte;
+    for (i = 0; i < keyBytes && i < length; i++) pad[i] ^= key[i];
+    *padBytes = length;
+    return pad;
 }
 
 BOOL ExAesProvCreateHash(HCRYPTPROV providerHandle, ALG_ID algorithm, HCRYPTKEY keyHandle, DWORD flags,
@@ -837,20 +922,47 @@ BOOL ExAesProvCreateHash(HCRYPTPROV providerHandle, ALG_ID algorithm, HCRYPTKEY 
     EXAES_HASH *hash;
     EXCRYPTO_HASH_ALGORITHM hashAlgorithm = HashAlgorithmFor(algorithm);
 
+    EXAES_KEY *hmacKey = NULL;
+
     if (hashHandle == NULL) return Fail(ERROR_INVALID_PARAMETER);
     provider = AcquireProvider(providerHandle);
     if (provider == NULL) return Fail(ERROR_INVALID_HANDLE);
-    if (hashAlgorithm == ExCryptoHashNone) { ReleaseObject(&provider->header); return Fail(NTE_BAD_ALGID); }
-    if (keyHandle != 0)                     { ReleaseObject(&provider->header); return Fail(NTE_BAD_KEY); }
-    if (flags != 0)                         { ReleaseObject(&provider->header); return Fail(NTE_BAD_FLAGS); }
+    if (algorithm == CALG_HMAC) {
+        /* A keyed hash: the key must be one of this provider's session keys. */
+        hmacKey = AcquireKey(keyHandle);
+        if (hmacKey == NULL || hmacKey->materialBytes == 0 || hmacKey->provider != provider) {
+            if (hmacKey != NULL) ReleaseObject(&hmacKey->header);
+            ReleaseObject(&provider->header);
+            return Fail(NTE_BAD_KEY);
+        }
+    } else {
+        if (hashAlgorithm == ExCryptoHashNone) { ReleaseObject(&provider->header); return Fail(NTE_BAD_ALGID); }
+        if (keyHandle != 0)                     { ReleaseObject(&provider->header); return Fail(NTE_BAD_KEY); }
+    }
+    if (flags != 0) {
+        if (hmacKey != NULL) ReleaseObject(&hmacKey->header);
+        ReleaseObject(&provider->header);
+        return Fail(NTE_BAD_FLAGS);
+    }
 
     hash = (EXAES_HASH *)AllocateZeroed(sizeof(EXAES_HASH));
-    if (hash == NULL) { ReleaseObject(&provider->header); return Fail(NTE_NO_MEMORY); }
+    if (hash == NULL) {
+        if (hmacKey != NULL) ReleaseObject(&hmacKey->header);
+        ReleaseObject(&provider->header);
+        return Fail(NTE_NO_MEMORY);
+    }
     hash->header.kind = EXAES_KIND_HASH;
     hash->header.references = 1;
     hash->provider = provider;                         /* keeps this call's reference */
     hash->algorithm = algorithm;
-    ExCryptoHashBegin(&hash->running, hashAlgorithm);
+    if (hmacKey != NULL) {
+        /* The running hash starts when HP_HMAC_INFO names the hash to use. */
+        CopyBytes(hash->hmacKey, hmacKey->material, hmacKey->materialBytes);
+        hash->hmacKeyBytes = hmacKey->materialBytes;
+        ReleaseObject(&hmacKey->header);
+    } else {
+        ExCryptoHashBegin(&hash->running, hashAlgorithm);
+    }
     *hashHandle = Publish(&hash->header);
     EXAES_TRACE("create-hash", algorithm, *hashHandle);
     return TRUE;
@@ -862,9 +974,39 @@ BOOL ExAesProvHashData(HCRYPTHASH hashHandle, const BYTE *data, DWORD length, DW
     BOOL ok = TRUE;
     if (hash == NULL) return Fail(ERROR_INVALID_HANDLE);
     if (flags & ~(DWORD)CRYPT_USERDATA)      ok = Fail(NTE_BAD_FLAGS);
-    else if (hash->finished)                 ok = Fail(NTE_BAD_HASH_STATE);
+    else if (!HashAcceptsData(hash))         ok = Fail(NTE_BAD_HASH_STATE);
     else if (length != 0 && data == NULL)    ok = Fail(ERROR_INVALID_PARAMETER);
     else ExCryptoHashAppend(&hash->running, data, length);
+    ReleaseObject(&hash->header);
+    return ok;
+}
+
+/* CryptHashSessionKey: feed a session key's material into a hash. As rsaenh
+   does, the key bytes are hashed in big-endian form -- the material reversed
+   -- unless the caller passes CRYPT_LITTLE_ENDIAN. Only session (symmetric)
+   keys can be hashed; an RSA key is refused with NTE_BAD_KEY. The key must
+   come from this provider (the dispatcher refuses a native key). */
+BOOL ExAesProvHashSessionKey(HCRYPTHASH hashHandle, HCRYPTKEY keyHandle, DWORD flags)
+{
+    EXAES_HASH *hash = AcquireHash(hashHandle);
+    EXAES_KEY *key;
+    BYTE material[32];
+    DWORD i, length;
+    BOOL ok = TRUE;
+
+    if (hash == NULL) return Fail(ERROR_INVALID_HANDLE);
+    key = AcquireKey(keyHandle);
+    if (flags & ~(DWORD)CRYPT_LITTLE_ENDIAN)        ok = Fail(NTE_BAD_FLAGS);
+    else if (key == NULL || key->materialBytes == 0) ok = Fail(NTE_BAD_KEY);      /* missing, or RSA */
+    else if (!HashAcceptsData(hash))                ok = Fail(NTE_BAD_HASH_STATE);
+    else {
+        length = key->materialBytes;
+        for (i = 0; i < length; i++)
+            material[i] = (flags & CRYPT_LITTLE_ENDIAN) ? key->material[i] : key->material[length - 1 - i];
+        ExCryptoHashAppend(&hash->running, material, length);
+        ExCryptoSecureZero(material, sizeof(material));
+    }
+    if (key != NULL) ReleaseObject(&key->header);
     ReleaseObject(&hash->header);
     return ok;
 }
@@ -880,6 +1022,7 @@ BOOL ExAesProvGetHashParam(HCRYPTHASH hashHandle, DWORD parameter, BYTE *data, D
         case HP_HASHSIZE: ok = ReturnUint32(data, dataLength, hash->running.digestBytes); break;
         case HP_HASHVAL:
             /* Reading the value finishes the hash: further data is refused. */
+            if (hash->algorithm == CALG_HMAC && hash->hmacHashAlgorithm == 0) { ok = Fail(NTE_BAD_HASH_STATE); break; }
             FinishHash(hash);
             ok = ReturnBytes(data, dataLength, hash->value, hash->running.digestBytes);
             break;
@@ -896,7 +1039,33 @@ BOOL ExAesProvSetHashParam(HCRYPTHASH hashHandle, DWORD parameter, const BYTE *d
     if (hash == NULL) return Fail(ERROR_INVALID_HANDLE);
     if (flags != 0)                ok = Fail(NTE_BAD_FLAGS);
     else if (data == NULL)         ok = Fail(ERROR_INVALID_PARAMETER);
+    else if (parameter == HP_HMAC_INFO) {
+        /* (Re)start an HMAC: the underlying hash and the two pad strings. */
+        const EX_HMAC_INFO *info = (const EX_HMAC_INFO *)data;
+        EXCRYPTO_HASH_ALGORITHM underlying = HashAlgorithmFor(info->HashAlgid);
+        BYTE *inner = NULL, *outer = NULL;
+        DWORD innerBytes = 0, outerBytes = 0;
+        if (hash->algorithm != CALG_HMAC)          ok = Fail(NTE_BAD_TYPE);
+        else if (underlying == ExCryptoHashNone)   ok = Fail(NTE_BAD_ALGID);
+        else if ((inner = BuildHmacPad(info->pbInnerString, info->cbInnerString, 0x36, hash->hmacKey,
+                                       hash->hmacKeyBytes, &innerBytes)) == NULL ||
+                 (outer = BuildHmacPad(info->pbOuterString, info->cbOuterString, 0x5C, hash->hmacKey,
+                                       hash->hmacKeyBytes, &outerBytes)) == NULL) {
+            FreeSecret(inner, innerBytes);
+            ok = Fail(NTE_NO_MEMORY);
+        } else {
+            FreeSecret(hash->hmacInner, hash->hmacInnerBytes);
+            FreeSecret(hash->hmacOuter, hash->hmacOuterBytes);
+            hash->hmacInner = inner;  hash->hmacInnerBytes = innerBytes;
+            hash->hmacOuter = outer;  hash->hmacOuterBytes = outerBytes;
+            hash->hmacHashAlgorithm = info->HashAlgid;
+            hash->finished = FALSE;
+            ExCryptoHashBegin(&hash->running, underlying);
+            ExCryptoHashAppend(&hash->running, inner, innerBytes);
+        }
+    }
     else if (parameter != HP_HASHVAL) ok = Fail(NTE_BAD_TYPE);
+    else if (hash->running.digestBytes == 0) ok = Fail(NTE_BAD_HASH_STATE);   /* HMAC not set up */
     else {
         /* Sign a value computed elsewhere: it replaces the running digest. */
         CopyBytes(hash->value, data, hash->running.digestBytes);
@@ -917,6 +1086,20 @@ BOOL ExAesProvDuplicateHash(HCRYPTHASH hashHandle, DWORD *reserved, DWORD flags,
     CopyBytes(copy, source, sizeof(EXAES_HASH));
     copy->header.nextInBucket = NULL;
     copy->header.references = 1;
+    copy->hmacInner = copy->hmacOuter = NULL;          /* the pads are the copy's own */
+    if (source->hmacInner != NULL) {
+        copy->hmacInner = (BYTE *)AllocateZeroed(source->hmacInnerBytes);
+        copy->hmacOuter = (BYTE *)AllocateZeroed(source->hmacOuterBytes);
+        if (copy->hmacInner == NULL || copy->hmacOuter == NULL) {
+            FreeSecret(copy->hmacInner, source->hmacInnerBytes);
+            FreeSecret(copy->hmacOuter, source->hmacOuterBytes);
+            FreeSecret(copy, sizeof(EXAES_HASH));
+            ReleaseObject(&source->header);
+            return Fail(NTE_NO_MEMORY);
+        }
+        CopyBytes(copy->hmacInner, source->hmacInner, source->hmacInnerBytes);
+        CopyBytes(copy->hmacOuter, source->hmacOuter, source->hmacOuterBytes);
+    }
     InterlockedIncrement(&copy->provider->header.references);
     *newHashHandle = Publish(&copy->header);
     ReleaseObject(&source->header);
@@ -966,6 +1149,96 @@ BOOL ExAesProvGenKey(HCRYPTPROV providerHandle, ALG_ID algorithm, DWORD flags, H
     ExCryptoSecureZero(material, sizeof(material));
     *keyHandle = Publish(&key->header);
     EXAES_TRACE("gen-key", algorithm, *keyHandle);
+    return TRUE;
+}
+
+/* Key material for CryptDeriveKey from a finished hash value (MSDN,
+   "CryptDeriveKey", and [MS-OFFCRYPTO] 2.3.4.7, which relies on it):
+
+     * a SHA-2 hash (SHA-256/384/512) gives the key directly: its first
+       keyBytes bytes;
+     * otherwise (MD5, SHA-1) -- and for AES that is the case even when the
+       digest is longer than the key -- the value is stretched:
+         buffer1 = 64 x 0x36, its first k bytes XORed with the k-byte value;
+         buffer2 = 64 x 0x5C, likewise;
+         material = Hash(buffer1) || Hash(buffer2), with the same algorithm;
+       and the key is the first keyBytes bytes of that.
+
+   `output` receives keyBytes bytes (at most 32: AES-256). */
+static void DeriveKeyMaterial(const EXAES_HASH *hash, DWORD keyBytes, BYTE *output)
+{
+    EXCRYPTO_HASH_ALGORITHM algorithm = EffectiveHashAlgorithm(hash);
+    DWORD digestBytes = hash->running.digestBytes, i;
+    BYTE stretched[2 * EXCRYPTO_MAX_DIGEST_BYTES], buffer[64];
+    EXCRYPTO_HASH round;
+
+    if (algorithm == ExCryptoHashSha256 || algorithm == ExCryptoHashSha384 || algorithm == ExCryptoHashSha512) {
+        CopyBytes(output, hash->value, keyBytes);           /* digest >= 32 bytes >= keyBytes */
+        return;
+    }
+    for (i = 0; i < 64; i++) buffer[i] = (BYTE)(0x36 ^ (i < digestBytes ? hash->value[i] : 0));
+    ExCryptoHashBegin(&round, algorithm);
+    ExCryptoHashAppend(&round, buffer, 64);
+    ExCryptoHashFinish(&round, stretched);
+    for (i = 0; i < 64; i++) buffer[i] = (BYTE)(0x5C ^ (i < digestBytes ? hash->value[i] : 0));
+    ExCryptoHashBegin(&round, algorithm);
+    ExCryptoHashAppend(&round, buffer, 64);
+    ExCryptoHashFinish(&round, stretched + digestBytes);
+    CopyBytes(output, stretched, keyBytes);                 /* 2 x 16 (MD5) >= 32 >= keyBytes */
+    ExCryptoSecureZero(stretched, sizeof(stretched));
+    ExCryptoSecureZero(buffer, sizeof(buffer));
+}
+
+/* CryptDeriveKey: an AES session key from a hash of this provider. The
+   upper word of `flags` may give the key size in bits, which for AES must be
+   the algorithm's own; the lower word takes CRYPT_EXPORTABLE and the salt
+   flags (AES keys have no salt, so those change nothing). CRYPT_UPDATE_KEY
+   is not supported by the Microsoft software providers and is refused. The
+   hash is finished by the derivation: data can no longer be added to it. */
+BOOL ExAesProvDeriveKey(HCRYPTPROV providerHandle, ALG_ID algorithm, HCRYPTHASH hashHandle, DWORD flags,
+                        HCRYPTKEY *keyHandle)
+{
+    EXAES_PROVIDER *provider;
+    EXAES_HASH *hash;
+    EXAES_KEY *key;
+    BYTE material[32];
+    DWORD keyBytes = AesKeyBytesFor(algorithm);
+    DWORD requestedBits = flags >> 16;
+
+    if (keyHandle == NULL) return Fail(ERROR_INVALID_PARAMETER);
+    provider = AcquireProvider(providerHandle);
+    if (provider == NULL) return Fail(ERROR_INVALID_HANDLE);
+    hash = AcquireHash(hashHandle);
+    if (hash == NULL || hash->provider != provider || EffectiveHashAlgorithm(hash) == ExCryptoHashNone) {
+        if (hash != NULL) ReleaseObject(&hash->header);
+        ReleaseObject(&provider->header);
+        return Fail(NTE_BAD_HASH);
+    }
+    if (keyBytes == 0) {
+        /* Only AES session keys are derived by this provider (the legacy
+           ciphers stay with the native PROV_RSA_FULL providers). */
+        ReleaseObject(&hash->header);
+        ReleaseObject(&provider->header);
+        return Fail(NTE_BAD_ALGID);
+    }
+    if ((requestedBits != 0 && requestedBits != keyBytes * 8) ||
+        (flags & 0xFFFF & ~(CRYPT_EXPORTABLE | CRYPT_CREATE_SALT | CRYPT_NO_SALT | CRYPT_SERVER))) {
+        ReleaseObject(&hash->header);
+        ReleaseObject(&provider->header);
+        return Fail(NTE_BAD_FLAGS);
+    }
+
+    FinishHash(hash);
+    DeriveKeyMaterial(hash, keyBytes, material);
+    ReleaseObject(&hash->header);
+
+    key = NewKey(provider, algorithm);
+    ReleaseObject(&provider->header);
+    if (key == NULL) { ExCryptoSecureZero(material, sizeof(material)); return Fail(NTE_NO_MEMORY); }
+    InitializeAesKey(key, material, keyBytes, (flags & CRYPT_EXPORTABLE) != 0);
+    ExCryptoSecureZero(material, sizeof(material));
+    *keyHandle = Publish(&key->header);
+    EXAES_TRACE("derive-key", algorithm, *keyHandle);
     return TRUE;
 }
 
@@ -1507,6 +1780,7 @@ BOOL ExAesProvSignHash(HCRYPTHASH hashHandle, DWORD keySpec, LPCWSTR description
     if (flags & ~CRYPT_NOHASHOID) return Fail(NTE_BAD_FLAGS);
     hash = AcquireHash(hashHandle);
     if (hash == NULL) return Fail(ERROR_INVALID_HANDLE);
+    if (hash->algorithm == CALG_HMAC) { ReleaseObject(&hash->header); return Fail(NTE_BAD_ALGID); }  /* no signature OID */
     material = GetUserKeyMaterial(hash->provider, keySpec);
     if (material == NULL || !material->hasPrivateKey) {
         ReleaseRsaMaterial(material);
@@ -1553,6 +1827,7 @@ BOOL ExAesProvVerifySignature(HCRYPTHASH hashHandle, const BYTE *signature, DWOR
     if (flags & ~CRYPT_NOHASHOID) return Fail(NTE_BAD_FLAGS);
     hash = AcquireHash(hashHandle);
     if (hash == NULL) return Fail(ERROR_INVALID_HANDLE);
+    if (hash->algorithm == CALG_HMAC) { ReleaseObject(&hash->header); return Fail(NTE_BAD_ALGID); }  /* no signature OID */
     key = AcquireKey(publicKeyHandle);
     if (key == NULL) { ReleaseObject(&hash->header); return Fail(NTE_BAD_KEY); }
 

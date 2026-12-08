@@ -347,8 +347,9 @@ The live, dated status is kept in **`README.md`** (the Office 2010 section) and
   `LoaderRelax`, so the SCM can launch XP-subsystem services.
 - **Error 25004 (product key rejected) — fixed (2026-12-07):** osppsvc's license engine
   needs the CryptoAPI *PROV_RSA_AES* provider (type 24), which Windows 2000 lacks.
-  ExAdvapi now provides it (`exadvapi_aesprov.c` on `core/crypto`), handed to osppsvc in
-  memory. (The earlier version-spoof and config-load hypotheses were investigated and
+  ExAdvapi now provides it (`exadvapi_aesprov.c` on `core/crypto`), system-wide since
+  2026-12-08 (the augmented advapi32 forwards its CryptoAPI exports to ExAdvapi's dispatcher;
+  every Office application needs the provider too, with HMAC, for its own license check). (The earlier version-spoof and config-load hypotheses were investigated and
   refuted; the record is in `diagnostics/FINDINGS_25004.md`.)
 - **InstallOSppMof (Windows Installer 1603) — fixed:** ExCompat renders the Windows 2000
   form of `OSPPWMI.MOF` (without the XP-only `__Win32Provider.HostingModel`) on the fly

@@ -208,8 +208,16 @@ HMODULE LoadLibraryA(LPCSTR name) { (void)name; return NULL; }
 FARPROC GetProcAddress(HMODULE module, LPCSTR name)
 {
     const HOST_EXPORT *export;
+    char ordinalName[16];
     int i;
     if (module == NULL || name == NULL) return NULL;
+    /* A lookup by ordinal (MAKEINTRESOURCE: a value below 0x10000) finds an
+       export registered under the name "#<ordinal>", e.g. advapi32's
+       ordinal-only aliases of the genuine CryptoAPI routines. */
+    if ((ULONG_PTR)name < 0x10000) {
+        snprintf(ordinalName, sizeof(ordinalName), "#%u", (unsigned)(ULONG_PTR)name);
+        name = ordinalName;
+    }
     for (i = 0; i < g_hostModuleCount; i++) {          /* only export-table modules answer */
         if ((HMODULE)&g_hostModules[i] != module || g_hostModules[i].exports == NULL) continue;
         for (export = g_hostModules[i].exports; export->name != NULL; export++)
@@ -287,6 +295,9 @@ BOOL CryptContextAddRef(HCRYPTPROV h, DWORD *r, DWORD f) { (void)r; (void)f; ret
 BOOL CryptGenRandom(HCRYPTPROV h, DWORD l, BYTE *b)
 { return NativeHandleCall(h) && ExAdvapiSystemFunction036(b, l); }
 BOOL CryptGetProvParam(HCRYPTPROV h, DWORD p, BYTE *d, DWORD *l, DWORD f) { (void)p; (void)d; (void)l; (void)f; return NativeHandleCall(h); }
+BOOL CryptSetProvParam(HCRYPTPROV h, DWORD p, const BYTE *d, DWORD f) { (void)p; (void)d; (void)f; return NativeHandleCall(h); }
+BOOL CryptHashSessionKey(HCRYPTHASH h, HCRYPTKEY k, DWORD f) { (void)k; (void)f; return NativeHandleCall(h); }
+BOOL CryptDeriveKey(HCRYPTPROV h, ALG_ID a, HCRYPTHASH x, DWORD f, HCRYPTKEY *k) { (void)a; (void)x; (void)f; (void)k; return NativeHandleCall(h); }
 BOOL CryptCreateHash(HCRYPTPROV h, ALG_ID a, HCRYPTKEY k, DWORD f, HCRYPTHASH *o) { (void)a; (void)k; (void)f; (void)o; return NativeHandleCall(h); }
 BOOL CryptHashData(HCRYPTHASH h, const BYTE *d, DWORD l, DWORD f) { (void)d; (void)l; (void)f; return NativeHandleCall(h); }
 BOOL CryptGetHashParam(HCRYPTHASH h, DWORD p, BYTE *d, DWORD *l, DWORD f) { (void)p; (void)d; (void)l; (void)f; return NativeHandleCall(h); }

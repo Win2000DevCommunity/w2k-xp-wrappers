@@ -147,7 +147,7 @@ or by a resident that corrects process state at runtime.
 | **ExDnsapi** (ExDnsapi.dll) | 0x24000000, dnsapi forwarder | `osppobjs.dll` | `DnsFree` — XP's `DNS_FREE_TYPE`-dispatching free (W2K shipped only `DnsRecordListFree`). osppobjs resolves KMS SRV records and frees them with `DnsFree`. No DNS logic reimplemented; it dispatches to the genuine W2K free paths. |
 | **ExWmiutils** (wbem\wmiutils.dll) | 0x28000000, in-process COM server | `OSPPWMI.DLL`, Office's licensing WMI provider (`OSPP.VBS /dstatus`) | **Windows XP's WMI utility classes**, which Windows 2000 never had: the object path parser `CLSID_WbemDefPath` (`IWbemPath`, `IWbemPathKeyList`) and the WQL query parser `CLSID_WbemQuery` (`IWbemQuery`: `Parse`, `GetAnalysis` -- the RPN encoding of a SELECT, the ASSOCIATORS OF / REFERENCES OF analysis, the query text -- `FreeMemory`). OSPPWMI's `Initialize` caches the path parser's class factory and its `ExecQueryAsync` parses every query with the WQL parser, so without them WMI reports 0x80041013 for the provider. Reverse-engineered from XP SP3's wmiutils.dll 5.1.2600.5512 and held to it by a comparative test run on Windows 2000 against XP's own DLL: 8 684 report lines over 12 sections -- 157 path cases (paths of every shape, key values of every CIM type, the setters) and 192 queries (162 WQL statements, 30 association queries) -- byte-identical (`test/wmiutils_xp_reference.txt`). XP's quirks are kept where clients could see them; where XP dereferences a NULL argument and crashes, the call fails with `WBEM_E_INVALID_PARAMETER` instead. Installed into `system32\wbem`, where XP keeps it, and registered (`DllRegisterServer`). Host suite: `test/host/wmiutils_hosttest.py`. |
 | **ExBcrypt** (Bcrypt.dll) | 0x25000000, CNG | the SPP crypto surface | A real **Bcrypt.dll for Windows 2000** — which has no CNG at all. Genuine, test-vector-verified SHA-256/384/512, SHA-1, MD5, HMAC-over-any, `BCryptGenRandom`, and RSA PKCS#1 v1.5 `BCryptVerifySignature` + `CryptImportPublicKeyInfoEx2`-equivalent. (Implemented from first principles — W2K has no SHA-2 anywhere to delegate to.) |
-| **ExAdvapi** — PROV_RSA_AES (ExAdvapi.dll) | CryptoAPI provider, in-memory import redirect | `osppsvc.exe` (fixes **25004**) | A **"Microsoft Enhanced RSA and AES Cryptographic Provider" (type 24) for Windows 2000**, which has none: SHA-1/256/384/512, AES-128/192/256, RSA PKCS#1 v1.5 + OAEP and every key-blob format osppsvc uses, on the shared static crypto library `core/crypto`. Native CryptoAPI is always asked first; only ephemeral type-24 requests W2K rejects are served. Reaches osppsvc through an in-memory rewrite of its own advapi32 import slots (matched by file name; nothing on disk changes, no other process touched). Host-verified against Python `cryptography`; on-target self-test `aesprovtest.exe`. |
+| **ExAdvapi** — PROV_RSA_AES (ExAdvapi.dll) | CryptoAPI provider, system-wide through advapi32's forwarders | `osppsvc.exe` (fixes **25004**), every Office application through MSO.DLL (fixes "cannot verify the license") | A **"Microsoft Enhanced RSA and AES Cryptographic Provider" (type 24) for Windows 2000**, which has none: SHA-1/256/384/512, HMAC, AES-128/192/256 (`CryptGenKey`, `CryptDeriveKey`), RSA PKCS#1 v1.5 + OAEP and every key-blob format Office uses, on the shared static crypto library `core/crypto`. The augmented advapi32 forwards its 29 handle-taking CryptoAPI exports to ExAdvapi's dispatcher (originals kept at ordinal-only aliases 1100..1128): native CryptoAPI is always asked first, only ephemeral type-24 requests W2K rejects are served, native handles go to the genuine routines untouched -- so every program and DLL reaches the provider as it reaches rsaenh.dll on XP. Host-verified against Python `cryptography` (359 checks); on-target self-test `aesprovtest.exe` (20/20). |
 | **ExUxTheme** (uxtheme.dll) | 0x21000000, 50 exports | Office 2010 `setup.exe` | The XP visual-styles (“Luna”) engine, which does not exist on W2K. setup.exe builds a 50-entry dispatch table from `uxtheme.dll` and faults on the first call if the DLL is absent. Each export returns the answer a correct uxtheme gives when **no style is active** — W2K’s permanent state — so themed code takes the classic path instead of crashing. |
 | **ExCompat** (ExCompat.dll, resident) | registry-driven | setup.exe + installed Office apps; `mofcomp.exe` | Raises the OS version *only the named programs* see (to e.g. Windows XP SP3) via `GetVersion`/`GetVersionEx`/`VerifyVersionInfo`, per-application by name from a saved registry entry — the *fcwin2k* model — while the real W2K keeps reporting 5.0 to winlogon, the SCM and everything else. Inside `mofcomp.exe` it also supplies the **Windows 2000 rendering of XP-style WMI provider registrations** (drops the XP-only `__Win32Provider.HostingModel` assignment on the fly), which fixes Office's `InstallOSppMof` 1603. |
 | **ExSpoof** (ExSpoof.exe) | per-process | one-shot launches | Launches an XP-era target on Windows 2000 by doing two things its own process needs, both in memory only: (1) it **relaxes its own subsystem-version loader gate** (`kernel32!BasepIsImageVersionOk`) so `CreateProcess` will accept a PE whose subsystem version is > 5.0 — e.g. Office 2010 `setup.exe` (subsystem 5.1), which a plain launcher cannot start (`CreateProcess` fails `ERROR_BAD_EXE_FORMAT` / 193); and (2) it writes the chosen newer version into the **target's PEB** before the target executes a single instruction, so the target sees (say) XP SP3 from its very first version check. Touches nothing system-wide — no registry value, no patched on-disk DLL; when it exits there is nothing to undo. The spoof reaches the target's **children** through `ExCompat` (which the target loads via `AppInit_DLLs` once it maps `user32`), not through ExSpoof itself. |
@@ -386,14 +386,15 @@ The earlier "crypto excluded" conclusion had only covered CNG/BCrypt, never Cryp
 **The fix, from foundations — no binary patched, no stub:** ExAdvapi now contains a
 **PROV_RSA_AES provider for Windows 2000** with XP SP3's semantics (SHA-1/256/384/512, AES-128/
 192/256, RSA PKCS#1 v1.5 and OAEP, every key-blob format osppsvc uses), built on the new shared
-static crypto library `core/crypto` (`excrypto.lib`). Its 26 CryptoAPI entry points always ask
-the native Windows 2000 CryptoAPI first and serve only the ephemeral type-24 requests Windows 2000
-rejects; they reach `osppsvc.exe` through an in-memory rewrite of its own advapi32 import slots
-when ExAdvapi loads there (matched by file name: every language, any install folder) — no other
-process is affected. Verified on the host against Python `cryptography` (2563 primitive checks;
-296 replays of osppsvc's exact call sequences under ASan/UBSan/TSan) and on Windows 2000 by the
-known-answer test `test/aesprovtest.c` (15/15). Details: `DEFERRED_LOWLEVEL.md` **B13** and the
-25004 section; evidence log: `diagnostics/FINDINGS_25004.md`.
+static crypto library `core/crypto` (`excrypto.lib`). Its CryptoAPI entry points always ask the
+native Windows 2000 CryptoAPI first and serve only the ephemeral type-24 requests Windows 2000
+rejects. They first reached `osppsvc.exe` through an in-memory rewrite of its own advapi32 import
+slots; since 2026-12-08 the augmented advapi32 forwards its CryptoAPI exports to them, so the
+provider is system-wide as on XP (the Office applications need it too -- see "The applications'
+own license check" above). Verified on the host against Python `cryptography` (2563 primitive
+checks; 359 provider checks including osppsvc's exact call sequences, under ASan/UBSan/TSan) and
+on Windows 2000 by the known-answer test `test/aesprovtest.c` (20/20). Details:
+`DEFERRED_LOWLEVEL.md` **B13** and the 25004 section; evidence log: `diagnostics/FINDINGS_25004.md`.
 
 **Confirmed on Windows 2000** (installer-based run, Windows Installer policy log of
 `ProPlusWW.msi`): every license installs, then `Installing PIDKEY` → `Starting ConsumeRight` →
@@ -439,9 +440,30 @@ report for the 12-section comparative test is byte-identical to XP's DLL's (see 
 **Validated on Windows 2000** (installer upgrade run #7, 2026-12-08): `OSPP.VBS /dstatus` answers as
 it does on XP -- *"LICENSE NAME: Office 14, OfficeProPlus-KMS_Client edition"*, *"LICENSE STATUS:
 ---OOB_GRACE---"*, *"ERROR CODE: 0x4004F00C -- the application is running within the valid grace
-period"*, *"REMAINING GRACE: 30 days"* (a KMS client with no KMS host in reach). What remains open is
-the text Word draws in its own title ("Product Activation Failed"), which comes from the
-applications' own licensing check, not from WMI; see `HANDOFF/STATUS.md`.
+period"*, *"REMAINING GRACE: 30 days"* (a KMS client with no KMS host in reach).
+
+#### The applications' own license check — "cannot verify the license" fixed (2026-12-08)
+
+Even with the license in its grace period, every Office application painted *"non-commercial use
+(Product Activation Failed)"* in its caption, reported *"Microsoft Office Professional Plus 2010
+cannot verify the license for this product"* and **closed itself**. Traced with gdb on Windows 2000
+and decompiled with Ghidra: MSO.DLL's licensing client opens an authenticated session with the
+licensing service -- `CryptAcquireContextA(NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)`, an
+AES-256 session key wrapped (PKCS#1 v1.5) with the service's RSA key and handed over with
+`SLSetAuthenticationData`, then **HMAC-SHA1** over every licensing answer, compared with the MAC
+the service returns. Windows 2000 had no type-24 provider for MSO (the PROV_RSA_AES provider was
+connected to osppsvc.exe only), and the provider had no keyed hashes.
+
+**Fix, from foundations:** the PROV_RSA_AES provider is now **system-wide, as on Windows XP SP3**:
+the augmented advapi32 forwards its 29 handle-taking CryptoAPI exports to ExAdvapi's dispatcher,
+which keeps calling the genuine Windows 2000 routines (kept at ordinal-only aliases 1100..1128)
+for every native handle -- so MSO.DLL inside each application, and crypt32 acting for it, reach
+the provider like rsaenh.dll on XP. The provider gained `CALG_HMAC`, `CryptDeriveKey`,
+`CryptHashSessionKey` and `CryptSetProvParam`. **Validated** (upgrade run #10): no license alert in
+any application, Word's caption reads *"Document1 - Microsoft Word"*, `aesprovtest.exe` 20/20
+(including MSO's own acquisition through the system advapi32 and crypt32 using a PROV_RSA_AES
+handle). Details: `DEFERRED_LOWLEVEL.md`, B13 and "Office 2010 applications: the license cannot be
+verified".
 
 #### The installer is the deployment path
 

@@ -365,6 +365,33 @@ static BOOL WINAPI CollectStaticText(HWND child, LPARAM context)
     return TRUE;
 }
 
+/* When a dialog has no static text (Office's own alerts draw their message
+   in controls of their own), name its child windows instead -- class and,
+   where there is one, text -- so the report still tells what the dialog is. */
+static BOOL WINAPI CollectChildDescription(HWND child, LPARAM context)
+{
+    static WCHAR text[OSM_TEXT_CHARS];
+    OSM_DIALOG_TEXT *collected = (OSM_DIALOG_TEXT *)context;
+    WCHAR className[64];
+    int   length, i, classLength;
+    if ((classLength = GetClassNameW(child, className, 64)) <= 0) return TRUE;
+    length = GetWindowTextW(child, text, OSM_TEXT_CHARS);
+    if (collected->length != 0 && collected->length + 3 < OSM_TEXT_CHARS) {
+        collected->text[collected->length++] = ' ';
+        collected->text[collected->length++] = '|';
+        collected->text[collected->length++] = ' ';
+    }
+    for (i = 0; i < classLength && collected->length + 1 < OSM_TEXT_CHARS; i++)
+        collected->text[collected->length++] = className[i];
+    if (length > 0 && collected->length + 2 < OSM_TEXT_CHARS) {
+        collected->text[collected->length++] = ':';
+        for (i = 0; i < length && collected->length + 1 < OSM_TEXT_CHARS; i++)
+            collected->text[collected->length++] = text[i];
+    }
+    collected->text[collected->length] = 0;
+    return TRUE;
+}
+
 /* One line describing a window: its class, its title, and -- for a dialog --
    the text it shows. */
 static void ReportWindow(const char *label, HWND window)
@@ -384,6 +411,10 @@ static void ReportWindow(const char *label, HWND window)
         dialogText.text[0] = 0;
         EnumChildWindows(window, CollectStaticText, (LPARAM)&dialogText);
         if (dialogText.length != 0) { LineAppend(" text='"); LineAppendWide(dialogText.text); LineAppend("'"); }
+        else {
+            EnumChildWindows(window, CollectChildDescription, (LPARAM)&dialogText);
+            if (dialogText.length != 0) { LineAppend(" children='"); LineAppendWide(dialogText.text); LineAppend("'"); }
+        }
     }
     LineEnd();
 }

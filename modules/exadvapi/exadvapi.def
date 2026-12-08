@@ -125,27 +125,62 @@ EXPORTS
     ; --- the "Microsoft Enhanced RSA and AES Cryptographic Provider" (CryptoAPI
     ;     provider type PROV_RSA_AES = 24) that Windows XP SP3 added and Windows
     ;     2000 lacks: SHA-256/384/512, AES-128/192/256 and RSA-OAEP over the
-    ;     ExCrypto primitives (exadvapi_aesprov.c). These are the CryptoAPI entry
+    ;     ExCrypto primitives (exadvapi_aesprov.c), behind the CryptoAPI entry
     ;     points that route each call to that provider or, for every native
     ;     handle, to the genuine Windows 2000 CryptoAPI (exadvapi_cryptoapi.c).
-    ;     They are exported under ExAdvapi* names, NOT the advapi32 names: they
-    ;     are connected to the programs that need them (Office 2010's
-    ;     osppsvc.exe) by an in-memory import redirection at process attach, and
-    ;     the system advapi32 is not forwarded to them. The exports exist so the
-    ;     provider can be exercised directly (test/aesprovtest.c). ---
-    ExAdvapiCryptAcquireContextW=ExAdvapiCryptAcquireContextW
+    ;
+    ;     Exported under the advapi32 names: the augmented advapi32 forwards
+    ;     each of these CryptoAPI exports here (tools/augment_sysrepl_office.py),
+    ;     so every program and DLL reaches the provider as it reaches rsaenh.dll
+    ;     on Windows XP. The genuine routines stay reachable at the ordinal-only
+    ;     aliases advapi32 1100..1128 (exadvapi_crypto.h). The same entry points
+    ;     are exported again under ExAdvapi* names for the on-target self-test
+    ;     (test/aesprovtest.c), which calls the provider directly. ---
+    CryptAcquireContextA=ExAdvapiCryptAcquireContextA
+    CryptAcquireContextW=ExAdvapiCryptAcquireContextW
+    CryptReleaseContext=ExAdvapiCryptReleaseContext
+    CryptContextAddRef=ExAdvapiCryptContextAddRef
+    CryptGenRandom=ExAdvapiCryptGenRandom
+    CryptGetProvParam=ExAdvapiCryptGetProvParam
+    CryptSetProvParam=ExAdvapiCryptSetProvParam
+    CryptCreateHash=ExAdvapiCryptCreateHash
+    CryptHashData=ExAdvapiCryptHashData
+    CryptHashSessionKey=ExAdvapiCryptHashSessionKey
+    CryptGetHashParam=ExAdvapiCryptGetHashParam
+    CryptSetHashParam=ExAdvapiCryptSetHashParam
+    CryptDuplicateHash=ExAdvapiCryptDuplicateHash
+    CryptDestroyHash=ExAdvapiCryptDestroyHash
+    CryptGenKey=ExAdvapiCryptGenKey
+    CryptDeriveKey=ExAdvapiCryptDeriveKey
+    CryptImportKey=ExAdvapiCryptImportKey
+    CryptExportKey=ExAdvapiCryptExportKey
+    CryptDuplicateKey=ExAdvapiCryptDuplicateKey
+    CryptGetKeyParam=ExAdvapiCryptGetKeyParam
+    CryptSetKeyParam=ExAdvapiCryptSetKeyParam
+    CryptGetUserKey=ExAdvapiCryptGetUserKey
+    CryptDestroyKey=ExAdvapiCryptDestroyKey
+    CryptEncrypt=ExAdvapiCryptEncrypt
+    CryptDecrypt=ExAdvapiCryptDecrypt
+    CryptSignHashA=ExAdvapiCryptSignHashA
+    CryptSignHashW=ExAdvapiCryptSignHashW
+    CryptVerifySignatureA=ExAdvapiCryptVerifySignatureA
+    CryptVerifySignatureW=ExAdvapiCryptVerifySignatureW
     ExAdvapiCryptAcquireContextA=ExAdvapiCryptAcquireContextA
+    ExAdvapiCryptAcquireContextW=ExAdvapiCryptAcquireContextW
     ExAdvapiCryptReleaseContext=ExAdvapiCryptReleaseContext
     ExAdvapiCryptContextAddRef=ExAdvapiCryptContextAddRef
     ExAdvapiCryptGenRandom=ExAdvapiCryptGenRandom
     ExAdvapiCryptGetProvParam=ExAdvapiCryptGetProvParam
+    ExAdvapiCryptSetProvParam=ExAdvapiCryptSetProvParam
     ExAdvapiCryptCreateHash=ExAdvapiCryptCreateHash
     ExAdvapiCryptHashData=ExAdvapiCryptHashData
+    ExAdvapiCryptHashSessionKey=ExAdvapiCryptHashSessionKey
     ExAdvapiCryptGetHashParam=ExAdvapiCryptGetHashParam
     ExAdvapiCryptSetHashParam=ExAdvapiCryptSetHashParam
     ExAdvapiCryptDuplicateHash=ExAdvapiCryptDuplicateHash
     ExAdvapiCryptDestroyHash=ExAdvapiCryptDestroyHash
     ExAdvapiCryptGenKey=ExAdvapiCryptGenKey
+    ExAdvapiCryptDeriveKey=ExAdvapiCryptDeriveKey
     ExAdvapiCryptImportKey=ExAdvapiCryptImportKey
     ExAdvapiCryptExportKey=ExAdvapiCryptExportKey
     ExAdvapiCryptDuplicateKey=ExAdvapiCryptDuplicateKey

@@ -226,13 +226,24 @@ pkeyconfig was never trusted or decrypted, and the product-config collection sta
 `NTE_PROV_TYPE_NOT_DEF`, then the validator with an empty collection.)
 
 **Fix (in the installer since 2026-12-07 — nothing to do by hand):** ExAdvapi carries a
-PROV_RSA_AES provider for Windows 2000 (SHA-2, AES, RSA PKCS#1 v1.5 + OAEP; native CryptoAPI is
-always asked first) and hands it to `osppsvc.exe` in memory when ExAdvapi loads there. Just
-install the **current** `ExWrapperSetup.exe` (step 1) — an older installer does not have it.
-Technical detail: `DEFERRED_LOWLEVEL.md` **B13** and the 25004 section.
+PROV_RSA_AES provider for Windows 2000 (SHA-2, HMAC, AES, RSA PKCS#1 v1.5 + OAEP; native
+CryptoAPI is always asked first). Since 2026-12-08 it is system-wide, as on Windows XP: the
+augmented advapi32 forwards its CryptoAPI exports to it, which every Office application needs as
+well (see "The applications' license check" below). Just install the **current**
+`ExWrapperSetup.exe` (step 1) — an older installer does not have it. Technical detail:
+`DEFERRED_LOWLEVEL.md` **B13** and the 25004 section.
 
 **Quick self-check on a machine:** `aesprovtest.exe` (built by `build/build.sh`) must print
-`AESPROV: RESULT pass=15 fail=0`.
+`AESPROV: RESULT pass=20 fail=0`.
+
+### The applications' license check ("cannot verify the license") — fixed (2026-12-08)
+
+With an older ExWrapper every Office application showed *"non-commercial use (Product Activation
+Failed)"* in its title, reported *"Microsoft Office Professional Plus 2010 cannot verify the
+license for this product"* and closed, although `OSPP.VBS /dstatus` reported the license in its
+grace period. MSO.DLL authenticates the licensing service's answers with a PROV_RSA_AES session key
+and HMAC-SHA1; the current installer provides both system-wide. Nothing to do by hand: install
+the current `ExWrapperSetup.exe`.
 
 **Confirmed on Windows 2000 (2026-12-07):** the Installer log of `ProPlusWW.msi` now shows every
 license installed, then `Installing PIDKEY` → `Starting ConsumeRight` → `InstallExecute. Return
@@ -315,14 +326,19 @@ On Windows 2000, install Microsoft's **DirectX 9.0c redistributable** (the Febru
 the last one that installs on Windows 2000) before starting PowerPoint; without it PowerPoint
 stops at start-up (exception 0xC06D007E, then Office's hang detector ends the process).
 
+**InfoPath needs Internet Explorer 6** (it asks "Microsoft InfoPath requires Internet Explorer
+version 6 or 7. Do you want to install the latest version of Internet Explorer?" on Windows 2000's
+IE 5.01): install Internet Explorer 6 SP1, the last version for Windows 2000, before starting
+InfoPath -- a user prerequisite like DirectX 9.0c for PowerPoint.
+
 Known open items (being worked on; see `DEFERRED_LOWLEVEL.md`, "Office 2010 applications on
 Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer feature control
 (urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have; OneNote shows a
-blank "initial sections" location; Word's title bar may read "Product Activation Failed" although
-the license is valid. Check the real licensing state with `cscript "%ProgramFiles%\Microsoft
-Office\Office14\OSPP.VBS" /dstatus` -- it works on Windows 2000 with the current ExWrapper (a KMS
-client installation without a KMS host reports "---OOB_GRACE---", 0x4004F00C, 30 days of grace,
-exactly as on Windows XP).
+blank "initial sections" location; SharePoint Workspace (GROOVE.EXE) exits at start (-5); the
+"About" pane under File > Help shows no product ID. Check the licensing state with `cscript
+"%ProgramFiles%\Microsoft Office\Office14\OSPP.VBS" /dstatus` -- it works on Windows 2000 with the
+current ExWrapper (a KMS client installation without a KMS host reports "---OOB_GRACE---",
+0x4004F00C, 30 days of grace, exactly as on Windows XP), and the applications accept that license.
 
 ---
 

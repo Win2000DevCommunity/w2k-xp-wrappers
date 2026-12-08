@@ -13,6 +13,15 @@
   PROV_RSA_FULL context still comes from Windows 2000 itself, and its SHA-1
   agrees with the new provider's SHA-1.
 
+  And it checks that the provider is a system-wide one, as on Windows XP SP3:
+  through the SYSTEM advapi32 (whose CryptoAPI exports the installed,
+  augmented advapi32 forwards to ExAdvapi), Office 2010's own acquisition --
+  CryptAcquireContextA(NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT), the
+  call MSO.DLL's licensing client makes -- succeeds and hashes correctly;
+  CryptDeriveKey yields the expected AES key; and crypt32, which hands a
+  caller's provider handle on to advapi32, works with a PROV_RSA_AES handle
+  (CryptHashCertificate with SHA-256).
+
   Results go to the console and to COM1 (the VM test host's serial log), one
   "AESPROV: PASS|FAIL <check>" line each, then a final
   "AESPROV: RESULT pass=<n> fail=<m>" line. The exit code is the failure count.
@@ -65,6 +74,11 @@ typedef BOOL (WINAPI *PFN_Encrypt)(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, D
 typedef BOOL (WINAPI *PFN_Decrypt)(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *);
 typedef BOOL (WINAPI *PFN_SignHashA)(HCRYPTHASH, DWORD, LPCSTR, DWORD, BYTE *, DWORD *);
 typedef BOOL (WINAPI *PFN_VerifySignatureA)(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCSTR, DWORD);
+
+/* The same CryptoAPI, resolved from the SYSTEM advapi32 / crypt32 by name. */
+typedef BOOL (WINAPI *PFN_AcquireContextA)(HCRYPTPROV *, LPCSTR, LPCSTR, DWORD, DWORD);
+typedef BOOL (WINAPI *PFN_DeriveKey)(HCRYPTPROV, ALG_ID, HCRYPTHASH, DWORD, HCRYPTKEY *);
+typedef BOOL (WINAPI *PFN_HashCertificate)(HCRYPTPROV, ALG_ID, DWORD, const BYTE *, DWORD, BYTE *, DWORD *);
 
 static PFN_AcquireContextW  AcquireContext;
 static PFN_ReleaseContext   ReleaseContext;
@@ -322,6 +336,83 @@ static void CheckSessionKeys(HCRYPTPROV aes)
     if (aesKey) DestroyKey(aesKey);
 }
 
+/* The provider through the system DLLs, the way every program reaches it. */
+static void CheckSystemWide(void)
+{
+    static const WCHAR advapiName[] = { 'a','d','v','a','p','i','3','2','.','d','l','l', 0 };
+    static const WCHAR cryptName[]  = { 'c','r','y','p','t','3','2','.','d','l','l', 0 };
+    HMODULE advapi = LoadLibraryW(advapiName), crypt = LoadLibraryW(cryptName);
+    PFN_AcquireContextA systemAcquire = NULL;
+    PFN_CreateHash systemCreateHash = NULL;
+    PFN_HashData systemHashData = NULL;
+    PFN_GetHashParam systemGetHashParam = NULL;
+    PFN_DestroyHash systemDestroyHash = NULL;
+    PFN_DeriveKey systemDeriveKey = NULL;
+    PFN_Encrypt systemEncrypt = NULL;
+    PFN_DestroyKey systemDestroyKey = NULL;
+    PFN_ReleaseContext systemRelease = NULL;
+    PFN_HashCertificate hashCertificate = NULL;
+    HCRYPTPROV provider = 0;
+    HCRYPTHASH hash = 0;
+    HCRYPTKEY derived = 0;
+    BYTE digest[64], buffer[VECTORDERIVEDAES128CIPHERTEXT_LENGTH];
+    DWORD length = sizeof(digest), i;
+    BOOL ok;
+
+    if (advapi != NULL) {
+        systemAcquire      = (PFN_AcquireContextA)GetProcAddress(advapi, "CryptAcquireContextA");
+        systemCreateHash   = (PFN_CreateHash)GetProcAddress(advapi, "CryptCreateHash");
+        systemHashData     = (PFN_HashData)GetProcAddress(advapi, "CryptHashData");
+        systemGetHashParam = (PFN_GetHashParam)GetProcAddress(advapi, "CryptGetHashParam");
+        systemDestroyHash  = (PFN_DestroyHash)GetProcAddress(advapi, "CryptDestroyHash");
+        systemDeriveKey    = (PFN_DeriveKey)GetProcAddress(advapi, "CryptDeriveKey");
+        systemEncrypt      = (PFN_Encrypt)GetProcAddress(advapi, "CryptEncrypt");
+        systemDestroyKey   = (PFN_DestroyKey)GetProcAddress(advapi, "CryptDestroyKey");
+        systemRelease      = (PFN_ReleaseContext)GetProcAddress(advapi, "CryptReleaseContext");
+    }
+    if (crypt != NULL) hashCertificate = (PFN_HashCertificate)GetProcAddress(crypt, "CryptHashCertificate");
+    if (!systemAcquire || !systemCreateHash || !systemHashData || !systemGetHashParam || !systemDestroyHash ||
+        !systemDeriveKey || !systemEncrypt || !systemDestroyKey || !systemRelease) {
+        Report(FALSE, "system-advapi32-resolve", GetLastError());
+        return;
+    }
+
+    /* MSO.DLL's own call (Office 2010 applications' licensing client). */
+    ok = systemAcquire(&provider, NULL, NULL, PROV_RSA_AES, CRYPT_VERIFYCONTEXT);
+    Report(ok, "system-advapi32-acquire-prov-rsa-aes-ansi", GetLastError());
+    if (!ok) return;
+
+    ok = systemCreateHash(provider, CALG_SHA_256, 0, 0, &hash) &&
+         systemHashData(hash, VectorMessage, VECTORMESSAGE_LENGTH, 0) &&
+         systemGetHashParam(hash, HP_HASHVAL, digest, &length, 0) && length == 32 &&
+         SameBytes(digest, VectorSha256Digest, 32);
+    Report(ok, "system-advapi32-sha256-known-answer", GetLastError());
+    if (hash) { systemDestroyHash(hash); hash = 0; }
+
+    /* CryptDeriveKey: SHA-1 -> AES-128 (stretched, as MSDN specifies). */
+    length = VECTORPLAINTEXT_LENGTH;
+    CopyBytes(buffer, VectorPlaintext, VECTORPLAINTEXT_LENGTH);
+    ok = systemCreateHash(provider, CALG_SHA1, 0, 0, &hash) &&
+         systemHashData(hash, VectorMessage, VECTORMESSAGE_LENGTH, 0) &&
+         systemDeriveKey(provider, CALG_AES_128, hash, 0, &derived) &&
+         systemEncrypt(derived, 0, TRUE, 0, buffer, &length, sizeof(buffer)) &&
+         length == VECTORDERIVEDAES128CIPHERTEXT_LENGTH &&
+         SameBytes(buffer, VectorDerivedAes128Ciphertext, length);
+    Report(ok, "system-advapi32-derive-aes128-known-answer", GetLastError());
+    if (derived) systemDestroyKey(derived);
+    if (hash) systemDestroyHash(hash);
+
+    /* crypt32 passes our handle on to advapi32's CryptCreateHash & co. */
+    if (hashCertificate != NULL) {
+        length = sizeof(digest);
+        for (i = 0; i < sizeof(digest); i++) digest[i] = 0;
+        ok = hashCertificate(provider, CALG_SHA_256, 0, VectorMessage, VECTORMESSAGE_LENGTH, digest, &length) &&
+             length == 32 && SameBytes(digest, VectorSha256Digest, 32);
+        Report(ok, "system-crypt32-hashcertificate-sha256-with-aes-provider", GetLastError());
+    }
+    Report(systemRelease(provider, 0), "system-advapi32-release-context", GetLastError());
+}
+
 static BOOL ResolveEntryPoints(void)
 {
     static const WCHAR moduleName[] = { 'E','x','A','d','v','a','p','i','.','d','l','l', 0 };
@@ -361,6 +452,7 @@ static int RunTests(void)
         CheckSessionKeys(aes);
         Report(ReleaseContext(aes, 0), "release-context", GetLastError());
     }
+    CheckSystemWide();
     Emit("AESPROV: RESULT pass=");
     EmitDecimal((DWORD)g_passed);
     Emit(" fail=");

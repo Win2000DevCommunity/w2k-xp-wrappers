@@ -306,10 +306,15 @@ typedef HANDLE        HKEY;
 #define CRYPT_VERIFYCONTEXT 0xF0000000
 #define CRYPT_SILENT        0x00000040
 
-__declspec(dllimport) BOOL WINAPI CryptAcquireContextW(HCRYPTPROV *phProv, LPCWSTR container,
-                               LPCWSTR provider, DWORD provType, DWORD flags);
-__declspec(dllimport) BOOL WINAPI CryptGenRandom(HCRYPTPROV hProv, DWORD len, BYTE *buffer);
-__declspec(dllimport) BOOL WINAPI CryptReleaseContext(HCRYPTPROV hProv, DWORD flags);
+/* The CryptoAPI entry points of exadvapi_cryptoapi.c, called directly: the
+   augmented advapi32 forwards its CryptoAPI names to them, so importing those
+   names from advapi32 would only add a detour through the forwarder. For a
+   PROV_RSA_FULL context they hand every call to the genuine Windows 2000
+   routines. */
+BOOL WINAPI ExAdvapiCryptAcquireContextW(HCRYPTPROV *providerHandle, LPCWSTR container, LPCWSTR provider,
+                                         DWORD providerType, DWORD flags);
+BOOL WINAPI ExAdvapiCryptGenRandom(HCRYPTPROV providerHandle, DWORD length, BYTE *buffer);
+BOOL WINAPI ExAdvapiCryptReleaseContext(HCRYPTPROV providerHandle, DWORD flags);
 __declspec(dllimport) LONG  WINAPI RegSaveKeyW(HKEY hKey, LPCWSTR file, PVOID securityAttrs);
 __declspec(dllimport) DWORD WINAPI GetLastError(void);
 
@@ -328,10 +333,10 @@ static BOOL EnsureRandomProvider(void)
     HCRYPTPROV candidate = 0;
     if (g_randomProvider != 0)
         return TRUE;
-    if (!CryptAcquireContextW(&candidate, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
+    if (!ExAdvapiCryptAcquireContextW(&candidate, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
         return FALSE;
     if (InterlockedCompareExchange((LONG volatile *)&g_randomProvider, (LONG)candidate, 0) != 0)
-        CryptReleaseContext(candidate, 0);              /* another thread won the race */
+        ExAdvapiCryptReleaseContext(candidate, 0);      /* another thread won the race */
     return TRUE;
 }
 
@@ -341,7 +346,7 @@ BOOLEAN WINAPI ExAdvapiSystemFunction036(PVOID buffer, ULONG length)
     if (buffer == NULL)    return 0;
     if (!EnsureRandomProvider())
         return 0;
-    return CryptGenRandom(g_randomProvider, length, (BYTE *)buffer) ? 1 : 0;
+    return ExAdvapiCryptGenRandom(g_randomProvider, length, (BYTE *)buffer) ? 1 : 0;
 }
 
 /*===========================================================================
@@ -370,16 +375,15 @@ LONG WINAPI ExAdvapiRegSaveKeyExA(HKEY hKey, LPCSTR file, PVOID securityAttrs, D
 /*===========================================================================
   DllEntry.
 
-  At process attach, connect the PROV_RSA_AES CryptoAPI provider to the
-  programs that need it (exadvapi_cryptoapi.c). That routine returns at once
-  in every other process, and uses only loader-safe calls.
+  Nothing to do at attach or detach. The PROV_RSA_AES CryptoAPI provider
+  (exadvapi_cryptoapi.c / exadvapi_aesprov.c) is reached through the
+  augmented advapi32's forwarders in every process and creates its state on
+  first use; that state is deliberately never torn down at process detach,
+  because other DLLs may still release CryptoAPI handles from their own
+  DLL_PROCESS_DETACH after ours has run.
 ===========================================================================*/
-void ExAdvapiInstallCryptoApiRedirects(void);      /* exadvapi_cryptoapi.c */
-
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reserved;
-    if (reason == 1 /* DLL_PROCESS_ATTACH */)
-        ExAdvapiInstallCryptoApiRedirects();
+    (void)instance; (void)reason; (void)reserved;
     return TRUE;
 }

@@ -227,14 +227,39 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None):
     planned = []                       # (name, target, eat_index)
     append_idx = num_funcs
     max_idx = num_funcs - 1
-    for nm, target, ordinal in additions:
-        if ordinal is not None:
-            idx = ordinal - ord_base
-            if idx < 0:
-                raise ValueError("ordinal %d is below the export Base %d"
-                                 % (ordinal, ord_base))
-        else:
-            idx = append_idx; append_idx += 1
+    # A pinned ordinal must be free: an EAT slot that already holds an export
+    # (an earlier augmentation's addition or alias among them) would be
+    # overwritten silently, leaving that export's NAME pointing at the new
+    # target -- e.g. a Cred* forwarder turned into a CryptoAPI routine. Two
+    # pins of this run may not share an ordinal either.
+    pinned_indices = set()
+
+    def claim_pinned(ordinal, what):
+        idx = ordinal - ord_base
+        if idx < 0:
+            raise ValueError("%s ordinal %d is below the export Base %d" % (what, ordinal, ord_base))
+        if (idx < num_funcs and orig_eat[idx] != 0) or idx in pinned_indices:
+            raise ValueError("%s ordinal %d is already used in this image" % (what, ordinal))
+        pinned_indices.add(idx)
+        return idx
+
+    # Pinned slots first (additions, then aliases), so that the appended ones
+    # -- placed after the original EAT -- can step around every pinned slot.
+    pinned_addition = {i: claim_pinned(spec[2], "addition")
+                       for i, spec in enumerate(additions) if spec[2] is not None}
+    pinned_alias = {i: claim_pinned(spec[2], "code-alias")
+                    for i, spec in enumerate(alias_specs) if spec[2] is not None}
+
+    def next_appended_slot():
+        nonlocal append_idx
+        while append_idx in pinned_indices:
+            append_idx += 1
+        idx = append_idx
+        append_idx += 1
+        return idx
+
+    for i, (nm, target, ordinal) in enumerate(additions):
+        idx = pinned_addition[i] if i in pinned_addition else next_appended_slot()
         planned.append((nm, target, idx))
         if idx > max_idx:
             max_idx = idx
@@ -242,14 +267,8 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None):
     # Each code alias gets an EAT slot holding the original RVA -- at a pinned
     # ordinal when given (the EAT grows to reach it), otherwise appended.
     alias_planned = []                     # (new_name_or_None, original_rva, eat_index)
-    for new_name, orig_rva, alias_ord in alias_specs:
-        if alias_ord is not None:
-            idx = alias_ord - ord_base
-            if idx < 0:
-                raise ValueError("code-alias ordinal %d is below the export Base %d"
-                                 % (alias_ord, ord_base))
-        else:
-            idx = append_idx; append_idx += 1
+    for i, (new_name, orig_rva, alias_ord) in enumerate(alias_specs):
+        idx = pinned_alias[i] if i in pinned_alias else next_appended_slot()
         alias_planned.append((new_name, orig_rva, idx))
         if idx > max_idx:
             max_idx = idx

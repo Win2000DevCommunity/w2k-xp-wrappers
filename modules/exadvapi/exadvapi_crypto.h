@@ -4,10 +4,10 @@
 
       exadvapi_aesprov.c    the "Microsoft Enhanced RSA and AES Cryptographic
                             Provider" (PROV_RSA_AES) for Windows 2000
-      exadvapi_cryptoapi.c  the CryptoAPI entry points that route each call to
-                            that provider or to the native Windows 2000
-                            providers, and the in-memory import redirection
-                            that connects them to the programs that need them
+      exadvapi_cryptoapi.c  the CryptoAPI entry points (the targets of the
+                            augmented advapi32's CryptoAPI forwarders) that
+                            route each call to that provider or to the
+                            native Windows 2000 providers
 
   Not a public header: nothing outside modules/exadvapi includes it.
 
@@ -49,6 +49,7 @@ typedef unsigned int ALG_ID;
 #define CALG_SHA_256                  0x0000800cu
 #define CALG_SHA_384                  0x0000800du
 #define CALG_SHA_512                  0x0000800eu
+#define CALG_HMAC                     0x00008009u    /* keyed hash; see HP_HMAC_INFO */
 #define CALG_RSA_SIGN                 0x00002400u
 #define CALG_RSA_KEYX                 0x0000a400u
 #define CALG_AES_128                  0x0000660eu
@@ -91,6 +92,17 @@ typedef unsigned int ALG_ID;
 #define HP_ALGID                      0x0001
 #define HP_HASHVAL                    0x0002
 #define HP_HASHSIZE                   0x0004
+#define HP_HMAC_INFO                  0x0005
+
+/* HP_HMAC_INFO's structure (wincrypt.h HMAC_INFO). A NULL/zero-length pad
+   string means the RFC 2104 default: 64 bytes of 0x36 (inner) / 0x5C (outer). */
+typedef struct _EX_HMAC_INFO {
+    ALG_ID HashAlgid;
+    BYTE  *pbInnerString;
+    DWORD  cbInnerString;
+    BYTE  *pbOuterString;
+    DWORD  cbOuterString;
+} EX_HMAC_INFO;
 
 #define KP_IV                         1
 #define KP_PADDING                    3
@@ -123,6 +135,14 @@ typedef unsigned int ALG_ID;
 /* CryptHashData flag. */
 #define CRYPT_USERDATA                1
 
+/* CryptHashSessionKey flag: hash the key bytes in little-endian order (the
+   default is big-endian, i.e. the key material reversed). */
+#define CRYPT_LITTLE_ENDIAN           0x00000001UL
+
+/* CryptDeriveKey flags beyond the CryptGenKey ones. */
+#define CRYPT_UPDATE_KEY              0x00000008UL
+#define CRYPT_SERVER                  0x00000400UL
+
 /*---------------------------------------------------------------------------
   Error codes reported through SetLastError (winerror.h).
 ---------------------------------------------------------------------------*/
@@ -146,42 +166,109 @@ typedef unsigned int ALG_ID;
 #define NTE_PROV_TYPE_NOT_DEF         0x80090017UL
 #define NTE_PROV_TYPE_ENTRY_BAD       0x80090018UL
 #define NTE_KEYSET_NOT_DEF            0x80090019UL
+#define NTE_PROVIDER_DLL_FAIL         0x8009001DUL
 #define NTE_PROV_DLL_NOT_FOUND        0x8009001EUL
 #define NTE_FAIL                      0x80090020UL
 #define ERROR_MORE_DATA_              234UL
 #define ERROR_NO_MORE_ITEMS_          259UL
 
 /*---------------------------------------------------------------------------
-  The genuine Windows 2000 CryptoAPI (advapi32 exports). ExAdvapi imports
-  these directly; the system advapi32 is never altered for them, so these
-  always reach the native Windows 2000 implementation.
+  The genuine Windows 2000 CryptoAPI.
+
+  The augmented advapi32 forwards every handle-taking CryptoAPI export to
+  ExAdvapi (the dispatcher in exadvapi_cryptoapi.c), so that the PROV_RSA_AES
+  provider is reachable from every program and every DLL -- crypt32 and
+  wintrust included -- exactly as Windows XP SP3's rsaenh.dll is. ExAdvapi
+  therefore must NOT import these names from advapi32: the import would
+  resolve, through the forwarder, straight back to ExAdvapi itself. The
+  augmentation keeps each untouched original routine reachable through an
+  ordinal-only alias at a fixed ordinal (the same scheme as LsaLookupNames and
+  GetTokenInformation; tools/augment_sysrepl_office.py), and the dispatcher
+  reaches the genuine routines through those aliases only.
+
+  EX_NATIVE_CRYPTO_ROUTINE numbers the routines; the alias of routine N is
+  advapi32 ordinal EX_NATIVE_CRYPTO_FIRST_ALIAS_ORDINAL + N. The order and the
+  first ordinal are a contract with the augmentation tool: never reorder,
+  only append (and append in the tool too).
 ---------------------------------------------------------------------------*/
-__declspec(dllimport) BOOL WINAPI CryptAcquireContextW(HCRYPTPROV *, LPCWSTR, LPCWSTR, DWORD, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptAcquireContextA(HCRYPTPROV *, LPCSTR, LPCSTR, DWORD, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptReleaseContext(HCRYPTPROV, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptContextAddRef(HCRYPTPROV, DWORD *, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptGenRandom(HCRYPTPROV, DWORD, BYTE *);
-__declspec(dllimport) BOOL WINAPI CryptGetProvParam(HCRYPTPROV, DWORD, BYTE *, DWORD *, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptCreateHash(HCRYPTPROV, ALG_ID, HCRYPTKEY, DWORD, HCRYPTHASH *);
-__declspec(dllimport) BOOL WINAPI CryptHashData(HCRYPTHASH, const BYTE *, DWORD, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptGetHashParam(HCRYPTHASH, DWORD, BYTE *, DWORD *, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptSetHashParam(HCRYPTHASH, DWORD, const BYTE *, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptDuplicateHash(HCRYPTHASH, DWORD *, DWORD, HCRYPTHASH *);
-__declspec(dllimport) BOOL WINAPI CryptDestroyHash(HCRYPTHASH);
-__declspec(dllimport) BOOL WINAPI CryptGenKey(HCRYPTPROV, ALG_ID, DWORD, HCRYPTKEY *);
-__declspec(dllimport) BOOL WINAPI CryptImportKey(HCRYPTPROV, const BYTE *, DWORD, HCRYPTKEY, DWORD, HCRYPTKEY *);
-__declspec(dllimport) BOOL WINAPI CryptExportKey(HCRYPTKEY, HCRYPTKEY, DWORD, DWORD, BYTE *, DWORD *);
-__declspec(dllimport) BOOL WINAPI CryptDuplicateKey(HCRYPTKEY, DWORD *, DWORD, HCRYPTKEY *);
-__declspec(dllimport) BOOL WINAPI CryptGetKeyParam(HCRYPTKEY, DWORD, BYTE *, DWORD *, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptSetKeyParam(HCRYPTKEY, DWORD, const BYTE *, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptGetUserKey(HCRYPTPROV, DWORD, HCRYPTKEY *);
-__declspec(dllimport) BOOL WINAPI CryptDestroyKey(HCRYPTKEY);
-__declspec(dllimport) BOOL WINAPI CryptEncrypt(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptDecrypt(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *);
-__declspec(dllimport) BOOL WINAPI CryptSignHashA(HCRYPTHASH, DWORD, LPCSTR, DWORD, BYTE *, DWORD *);
-__declspec(dllimport) BOOL WINAPI CryptSignHashW(HCRYPTHASH, DWORD, LPCWSTR, DWORD, BYTE *, DWORD *);
-__declspec(dllimport) BOOL WINAPI CryptVerifySignatureA(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCSTR, DWORD);
-__declspec(dllimport) BOOL WINAPI CryptVerifySignatureW(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCWSTR, DWORD);
+#define EX_NATIVE_CRYPTO_FIRST_ALIAS_ORDINAL 1100
+
+typedef enum _EX_NATIVE_CRYPTO_ROUTINE {
+    ExNativeCryptAcquireContextA = 0,   /* advapi32 ordinal 1100 */
+    ExNativeCryptAcquireContextW,       /* 1101 */
+    ExNativeCryptReleaseContext,        /* 1102 */
+    ExNativeCryptContextAddRef,         /* 1103 */
+    ExNativeCryptGenRandom,             /* 1104 */
+    ExNativeCryptGetProvParam,          /* 1105 */
+    ExNativeCryptSetProvParam,          /* 1106 */
+    ExNativeCryptCreateHash,            /* 1107 */
+    ExNativeCryptHashData,              /* 1108 */
+    ExNativeCryptHashSessionKey,        /* 1109 */
+    ExNativeCryptGetHashParam,          /* 1110 */
+    ExNativeCryptSetHashParam,          /* 1111 */
+    ExNativeCryptDuplicateHash,         /* 1112 */
+    ExNativeCryptDestroyHash,           /* 1113 */
+    ExNativeCryptGenKey,                /* 1114 */
+    ExNativeCryptDeriveKey,             /* 1115 */
+    ExNativeCryptImportKey,             /* 1116 */
+    ExNativeCryptExportKey,             /* 1117 */
+    ExNativeCryptDuplicateKey,          /* 1118 */
+    ExNativeCryptGetKeyParam,           /* 1119 */
+    ExNativeCryptSetKeyParam,           /* 1120 */
+    ExNativeCryptGetUserKey,            /* 1121 */
+    ExNativeCryptDestroyKey,            /* 1122 */
+    ExNativeCryptEncrypt,               /* 1123 */
+    ExNativeCryptDecrypt,               /* 1124 */
+    ExNativeCryptSignHashA,             /* 1125 */
+    ExNativeCryptSignHashW,             /* 1126 */
+    ExNativeCryptVerifySignatureA,      /* 1127 */
+    ExNativeCryptVerifySignatureW,      /* 1128 */
+    ExNativeCryptoRoutineCount
+} EX_NATIVE_CRYPTO_ROUTINE;
+
+/* The address of the genuine Windows 2000 routine, or NULL when it cannot be
+   reached safely (advapi32 forwards the name to ExAdvapi but lacks the alias:
+   a mismatched installation; calling the name would recurse). Resolved once
+   per routine and cached. */
+void *ExAdvapiNativeCryptoRoutine(EX_NATIVE_CRYPTO_ROUTINE routine);
+
+/* Signatures of the genuine routines (wincrypt.h). */
+typedef BOOL (WINAPI *PFN_CryptAcquireContextA)(HCRYPTPROV *, LPCSTR, LPCSTR, DWORD, DWORD);
+typedef BOOL (WINAPI *PFN_CryptAcquireContextW)(HCRYPTPROV *, LPCWSTR, LPCWSTR, DWORD, DWORD);
+typedef BOOL (WINAPI *PFN_CryptReleaseContext)(HCRYPTPROV, DWORD);
+typedef BOOL (WINAPI *PFN_CryptContextAddRef)(HCRYPTPROV, DWORD *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptGenRandom)(HCRYPTPROV, DWORD, BYTE *);
+typedef BOOL (WINAPI *PFN_CryptGetProvParam)(HCRYPTPROV, DWORD, BYTE *, DWORD *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptSetProvParam)(HCRYPTPROV, DWORD, const BYTE *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptCreateHash)(HCRYPTPROV, ALG_ID, HCRYPTKEY, DWORD, HCRYPTHASH *);
+typedef BOOL (WINAPI *PFN_CryptHashData)(HCRYPTHASH, const BYTE *, DWORD, DWORD);
+typedef BOOL (WINAPI *PFN_CryptHashSessionKey)(HCRYPTHASH, HCRYPTKEY, DWORD);
+typedef BOOL (WINAPI *PFN_CryptGetHashParam)(HCRYPTHASH, DWORD, BYTE *, DWORD *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptSetHashParam)(HCRYPTHASH, DWORD, const BYTE *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptDuplicateHash)(HCRYPTHASH, DWORD *, DWORD, HCRYPTHASH *);
+typedef BOOL (WINAPI *PFN_CryptDestroyHash)(HCRYPTHASH);
+typedef BOOL (WINAPI *PFN_CryptGenKey)(HCRYPTPROV, ALG_ID, DWORD, HCRYPTKEY *);
+typedef BOOL (WINAPI *PFN_CryptDeriveKey)(HCRYPTPROV, ALG_ID, HCRYPTHASH, DWORD, HCRYPTKEY *);
+typedef BOOL (WINAPI *PFN_CryptImportKey)(HCRYPTPROV, const BYTE *, DWORD, HCRYPTKEY, DWORD, HCRYPTKEY *);
+typedef BOOL (WINAPI *PFN_CryptExportKey)(HCRYPTKEY, HCRYPTKEY, DWORD, DWORD, BYTE *, DWORD *);
+typedef BOOL (WINAPI *PFN_CryptDuplicateKey)(HCRYPTKEY, DWORD *, DWORD, HCRYPTKEY *);
+typedef BOOL (WINAPI *PFN_CryptGetKeyParam)(HCRYPTKEY, DWORD, BYTE *, DWORD *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptSetKeyParam)(HCRYPTKEY, DWORD, const BYTE *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptGetUserKey)(HCRYPTPROV, DWORD, HCRYPTKEY *);
+typedef BOOL (WINAPI *PFN_CryptDestroyKey)(HCRYPTKEY);
+typedef BOOL (WINAPI *PFN_CryptEncrypt)(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *, DWORD);
+typedef BOOL (WINAPI *PFN_CryptDecrypt)(HCRYPTKEY, HCRYPTHASH, BOOL, DWORD, BYTE *, DWORD *);
+typedef BOOL (WINAPI *PFN_CryptSignHashA)(HCRYPTHASH, DWORD, LPCSTR, DWORD, BYTE *, DWORD *);
+typedef BOOL (WINAPI *PFN_CryptSignHashW)(HCRYPTHASH, DWORD, LPCWSTR, DWORD, BYTE *, DWORD *);
+typedef BOOL (WINAPI *PFN_CryptVerifySignatureA)(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCSTR, DWORD);
+typedef BOOL (WINAPI *PFN_CryptVerifySignatureW)(HCRYPTHASH, const BYTE *, DWORD, HCRYPTKEY, LPCWSTR, DWORD);
+
+/* The dispatcher's public entry points (exadvapi_cryptoapi.c) that other
+   ExAdvapi sources call directly -- never through advapi32. */
+BOOL WINAPI ExAdvapiCryptAcquireContextW(HCRYPTPROV *providerHandle, LPCWSTR container, LPCWSTR provider,
+                                         DWORD providerType, DWORD flags);
+BOOL WINAPI ExAdvapiCryptReleaseContext(HCRYPTPROV providerHandle, DWORD flags);
+BOOL WINAPI ExAdvapiCryptGenRandom(HCRYPTPROV providerHandle, DWORD length, BYTE *buffer);
 
 /*---------------------------------------------------------------------------
   The PROV_RSA_AES provider (exadvapi_aesprov.c).
@@ -210,13 +297,17 @@ BOOL ExAesProvReleaseContext(HCRYPTPROV providerHandle, DWORD flags);
 BOOL ExAesProvContextAddRef(HCRYPTPROV providerHandle, DWORD *reserved, DWORD flags);
 BOOL ExAesProvGenRandom(HCRYPTPROV providerHandle, DWORD length, BYTE *buffer);
 BOOL ExAesProvGetProvParam(HCRYPTPROV providerHandle, DWORD parameter, BYTE *data, DWORD *dataLength, DWORD flags);
+BOOL ExAesProvSetProvParam(HCRYPTPROV providerHandle, DWORD parameter, const BYTE *data, DWORD flags);
 BOOL ExAesProvCreateHash(HCRYPTPROV providerHandle, ALG_ID algorithm, HCRYPTKEY keyHandle, DWORD flags, HCRYPTHASH *hashHandle);
 BOOL ExAesProvHashData(HCRYPTHASH hashHandle, const BYTE *data, DWORD length, DWORD flags);
+BOOL ExAesProvHashSessionKey(HCRYPTHASH hashHandle, HCRYPTKEY keyHandle, DWORD flags);
 BOOL ExAesProvGetHashParam(HCRYPTHASH hashHandle, DWORD parameter, BYTE *data, DWORD *dataLength, DWORD flags);
 BOOL ExAesProvSetHashParam(HCRYPTHASH hashHandle, DWORD parameter, const BYTE *data, DWORD flags);
 BOOL ExAesProvDuplicateHash(HCRYPTHASH hashHandle, DWORD *reserved, DWORD flags, HCRYPTHASH *newHashHandle);
 BOOL ExAesProvDestroyHash(HCRYPTHASH hashHandle);
 BOOL ExAesProvGenKey(HCRYPTPROV providerHandle, ALG_ID algorithm, DWORD flags, HCRYPTKEY *keyHandle);
+BOOL ExAesProvDeriveKey(HCRYPTPROV providerHandle, ALG_ID algorithm, HCRYPTHASH hashHandle, DWORD flags,
+                        HCRYPTKEY *keyHandle);
 BOOL ExAesProvImportKey(HCRYPTPROV providerHandle, const BYTE *blob, DWORD blobLength, HCRYPTKEY unwrapKeyHandle,
                         DWORD flags, HCRYPTKEY *keyHandle);
 BOOL ExAesProvExportKey(HCRYPTKEY keyHandle, HCRYPTKEY wrapKeyHandle, DWORD blobType, DWORD flags,

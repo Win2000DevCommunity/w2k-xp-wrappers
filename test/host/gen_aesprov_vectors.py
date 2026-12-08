@@ -41,6 +41,20 @@ def c_array(name, data):
     return "\n".join(lines)
 
 
+def derived_aes128_ciphertext(message, plaintext):
+    """CryptDeriveKey(CALG_AES_128) from a SHA-1 hash of `message` (MSDN's
+    rule: an MD5/SHA-1 value is stretched through the 0x36 / 0x5C buffers even
+    when it is longer than the key), then AES-128-CBC, zero IV, PKCS#7."""
+    import hashlib
+    digest = hashlib.sha1(message).digest()
+    buffer1 = bytes(0x36 ^ (digest[i] if i < len(digest) else 0) for i in range(64))
+    buffer2 = bytes(0x5C ^ (digest[i] if i < len(digest) else 0) for i in range(64))
+    key = (hashlib.sha1(buffer1).digest() + hashlib.sha1(buffer2).digest())[:16]
+    padder = symmetric_padding.PKCS7(128).padder()
+    return Cipher(algorithms.AES(key), modes.CBC(bytes(16))).encryptor().update(
+        padder.update(plaintext) + padder.finalize())
+
+
 def main():
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     numbers = key.private_numbers()
@@ -87,6 +101,7 @@ def main():
         c_array("VectorPlaintext", plaintext),
         c_array("VectorAes128Key", plain_key),
         c_array("VectorAes128Ciphertext", plain_key_ciphertext),
+        c_array("VectorDerivedAes128Ciphertext", derived_aes128_ciphertext(message, plaintext)),
     ]
     with open(OUTPUT, "w") as handle:
         handle.write("\n\n".join(parts) + "\n")
