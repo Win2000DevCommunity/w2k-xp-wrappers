@@ -126,7 +126,7 @@ sed -n '/GINST-PHASE-B-ARMED/,/GAES3-START/p' "$SERIAL_LOG" | tr -d '\r' | grep 
 
 #--- phase B milestones -------------------------------------------------------
 wait_for_serial 'GAES3-INSTALL-VERIFIED\|GAES3-NO-PAYLOAD' 600 && log "installed files verified (+$(elapsed_minutes) min)"
-grep -a 'GAES3-MODULE-DIFFERS\|GAES3-TOOL-DIFFERS\|GAES3-SYSDLL-DIFFERS\|GAES3-STALE\|GAES3-NO-\|GAES3-TRACE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+grep -a 'GAES3-MODULE-DIFFERS\|GAES3-WBEM-DIFFERS\|GAES3-TOOL-DIFFERS\|GAES3-SYSDLL-DIFFERS\|GAES3-STALE\|GAES3-NO-\|GAES3-TRACE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 if wait_for_serial 'GAES3-SELFTEST-RC' 900; then
     log "PROV_RSA_AES self-test:"; grep -a 'AESPROV:\|GAES3-SELFTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
@@ -142,7 +142,7 @@ fi
 
 #--- the installed Office, checked (OFFCHECK.BAT) -----------------------------
 wait_for_serial 'OFFCHECK-DSTATUS-RC\|OFFCHECK-NO-OFFICE' 3600 && log "licensing checked (+$(elapsed_minutes) min):"
-grep -a 'OFFCHECK-NO-\|OFFCHECK-OSPPWMI\|OFFCHECK-DSTATUS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+grep -a 'OFFCHECK-NO-\|OFFCHECK-OSPPWMI\|OFFCHECK-WMIUTILS\|OFFCHECK-DSTATUS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 # One screenshot per application verdict (the application's own window, or the
 # message box that stopped it), taken while the application is still showing.
 log "application start-up test running; one screenshot per verdict"

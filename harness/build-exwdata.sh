@@ -7,8 +7,8 @@
 # need by scanning drive letters, so ONE data disk carries all of it:
 #
 #   \ExWrapperSetup\   the installer package exactly as build/assemble_package.sh
-#                      lays it out (ExWrapperSetup.exe + modules\ sysrepl\ tools\
-#                      msi45\); GINST.BAT runs it /silent /reboot
+#                      lays it out (ExWrapperSetup.exe + modules\ wbem\ sysrepl\
+#                      tools\ msi45\ winsxs\); GINST.BAT runs it /silent /reboot
 #   \OFF\              the Office 2010 ProPlus source (setup.exe at its root)
 #   GINST.BAT          phase A: arm phase B, run the installer, restart
 #   GOFFAES3.BAT       phase B: verify the install, clean state, self-test,
@@ -87,7 +87,7 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 
 #--- check every input before touching the output --------------------------
 [ -f "$PACKAGE_DIR/ExWrapperSetup.exe" ] || fail "no installer package at $PACKAGE_DIR (run build/assemble_package.sh)"
-for payload_folder in modules sysrepl tools msi45; do
+for payload_folder in modules wbem sysrepl tools msi45; do
     [ -d "$PACKAGE_DIR/$payload_folder" ] || fail "package folder missing: $PACKAGE_DIR/$payload_folder"
 done
 if [ -n "$REFRESH_BASE_IMAGE" ]; then

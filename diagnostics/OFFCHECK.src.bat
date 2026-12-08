@@ -9,7 +9,8 @@ rem      way COM loads an in-process server and list the modules it resolves
 rem      to -- its Visual C++ 2008 runtime must come from the WinSxS store
 rem      (OFFSMOKE.EXE /load);
 rem   2. licensing: Office's own OSPP.VBS /dstatus, which goes through that WMI
-rem      provider and the Office Software Protection Platform service;
+rem      provider (and the WMI utility classes it creates, system32\wbem\
+rem      wmiutils.dll) and the Office Software Protection Platform service;
 rem   3. every installed application's start-up (OFFSMOKE.EXE), each started the
 rem      way Explorer starts it, from the user's profile folder;
 rem   4. logs: WMI (wbem\Logs), Dr. Watson, and the Application/System event logs.
@@ -35,6 +36,13 @@ set OSPPWMI=%SHARED%\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.D
 if not exist "%OSPPWMI%" echo OFFCHECK-NO-OSPPWMI >COM1
 if exist "%OSPPWMI%" %SRC%\OFFSMOKE.EXE /load "%OSPPWMI%" > %LOGS%\OSPPWMI.TXT
 if exist "%OSPPWMI%" echo OFFCHECK-OSPPWMI-LOAD-RC=%errorlevel% >COM1
+
+rem --- 1b. Windows XP's WMI utility classes, which OSPPWMI.DLL creates (the
+rem         path parser in Initialize, the WQL parser for every query): the
+rem         installer puts ExWrapper's wmiutils.dll in system32\wbem, as on XP,
+rem         and registers it ---
+if exist "%SystemRoot%\system32\wbem\wmiutils.dll" echo OFFCHECK-WMIUTILS-PRESENT >COM1
+if not exist "%SystemRoot%\system32\wbem\wmiutils.dll" echo OFFCHECK-NO-WMIUTILS >COM1
 
 rem --- 2. licensing state, through Office's own script and WMI provider (at most
 rem        15 minutes: the script reports some failures in a message box, which

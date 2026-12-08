@@ -4,8 +4,9 @@ rem GOFFAES3.BAT -- phase B of the installer-based test run (started once by
 rem RunOnce after GINST.BAT's installer restart). On a machine that now runs
 rem the CURRENT ExWrapper release exactly as the installer laid it down:
 rem
-rem   1. verify byte-for-byte that the installer deployed the current modules,
-rem      tools, augmented system DLLs and Windows Installer 4.5 binaries -- the
+rem   1. verify byte-for-byte that the installer deployed the current modules
+rem      (system32, and the COM servers in system32\wbem), tools, augmented
+rem      system DLLs and Windows Installer 4.5 binaries -- the
 rem      last two after the restart, i.e. as Windows File Protection left them --
 rem      and that no diagnostic module of an earlier release is left;
 rem   2. clean every Office/SPP artifact of earlier attempts (CLEANUP.BAT);
@@ -59,6 +60,9 @@ rem     (FOR over a relative wildcard yields bare file names, so no ~ modifiers
 rem      are needed -- they misbehave on Windows 2000 cmd with long names)
 pushd %PAYLOAD%\modules
 for %%F in (*.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-MODULE-DIFFERS %%F >COM1)
+popd
+pushd %PAYLOAD%\wbem
+for %%F in (*.dll) do (fc /b "%%F" "%SystemRoot%\system32\wbem\%%F" >nul 2>&1 || echo GAES3-WBEM-DIFFERS %%F >COM1)
 popd
 pushd %PAYLOAD%\tools
 for %%F in (*.exe) do (fc /b "%%F" "%EXW%\%%F" >nul 2>&1 || echo GAES3-TOOL-DIFFERS %%F >COM1)
