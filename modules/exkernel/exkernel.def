@@ -132,3 +132,10 @@ EXPORTS
     SetThreadUILanguage=ExKernelSetThreadUILanguage
     CreateMemoryResourceNotification=ExKernelCreateMemoryResourceNotification
     QueryMemoryResourceNotification=ExKernelQueryMemoryResourceNotification
+    ; --- Windows XP's copy flags (exkernel_filecopy.c): the augmented kernel32
+    ;     forwards CopyFileExW/CopyFileExA here (tools/augment_sysrepl_office.py,
+    ;     KERNEL32_REDIRECTS); COPY_FILE_ALLOW_DECRYPTED_DESTINATION, which the
+    ;     Windows 2000 engine refuses, is honoured and the genuine routines --
+    ;     kept at kernel32 ordinals 1100/1101 -- do the copy ---
+    CopyFileExW=ExKernelCopyFileExW
+    CopyFileExA=ExKernelCopyFileExA

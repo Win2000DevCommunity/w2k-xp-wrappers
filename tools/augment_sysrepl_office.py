@@ -68,6 +68,18 @@ mirrors as EX_NATIVE_CRYPTO_ROUTINE): the dispatcher calls the genuine Windows
 advapi32's export name table -- and every import hint compiled into the
 system's binaries -- stays as it was (see extend_pe_exports.py).
 
+kernel32 gets REDIRECTS the same way: CopyFileExW and CopyFileExA are
+repointed at ExKernel (modules/exkernel/exkernel_filecopy.c), which accepts
+Windows XP's COPY_FILE_ALLOW_DECRYPTED_DESTINATION. The Windows 2000 copy
+engine refuses that flag with ERROR_INVALID_PARAMETER (the bit is one of its
+private PrivCopyFileExW flags there), and Office 2010's document cache CSI.DLL
+passes it whenever it fills its cache; SharePoint Workspace (GROOVE.EXE) then
+ends itself with exit code -5 at start-up. The originals stay at the
+ordinal-only aliases 1100 (CopyFileExW) and 1101 (CopyFileExA), in the order
+of KERNEL32_REDIRECTS below, which the C file mirrors as
+EX_NATIVE_KERNEL32_ROUTINE. kernel32's own callers (CopyFileW, CopyFileA,
+CopyFileExA, MoveFile*) reach the genuine code directly and are unaffected.
+
 Deliberately NOT exported from kernel32: FindActCtxSectionStringW/A. The Visual
 C++ 2005/2008 runtimes (msvcr80/msvcr90) decide in their DllMain whether the OS
 has Side-by-Side by looking that one name up in kernel32; if it is there, a
@@ -143,8 +155,20 @@ CRYPTOAPI_REDIRECTS = (
     "CryptEncrypt", "CryptDecrypt", "CryptSignHashA", "CryptSignHashW", "CryptVerifySignatureA",
     "CryptVerifySignatureW")
 
+# kernel32 exports repointed at ExKernel (modules/exkernel/exkernel_filecopy.c):
+# CopyFileExW/A accept Windows XP's COPY_FILE_ALLOW_DECRYPTED_DESTINATION,
+# which the Windows 2000 copy engine refuses (bit 0x8 is one of its private
+# flags) and which Office 2010's document cache CSI.DLL passes -- SharePoint
+# Workspace ends with exit code -5 without it. The ORDER is a contract with
+# EX_NATIVE_KERNEL32_ROUTINE in that file: the original of entry N stays
+# reachable at ordinal KERNEL32_FIRST_ALIAS + N. Never reorder; append only.
+KERNEL32_FIRST_ALIAS = 1100
+KERNEL32_REDIRECTS = ("CopyFileExW", "CopyFileExA")
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
-                              for index, name in enumerate(CRYPTOAPI_REDIRECTS)]}
+                              for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
+             "KERNEL32.DLL": [(name, "ExKernel." + name, KERNEL32_FIRST_ALIAS + index)
+                              for index, name in enumerate(KERNEL32_REDIRECTS)]}
 
 
 def exported_names(path):

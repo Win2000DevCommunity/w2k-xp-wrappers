@@ -318,25 +318,34 @@ CRYPTO_APIS = {
     0x7c757c47: ("CryptMsgControl", False), 0x7c757f67: ("CertGetCertificateChain", False),
     0x7c772ad7: ("CryptVerifyCertificateSignature", True),
 }
-# ExAdvapi's dispatcher entry points (ExAdvapi.dll, base 0x12000000): the
-# augmented advapi32 forwards its CryptoAPI exports here, so importers call
-# these addresses directly, and calls on PROV_RSA_AES handles never reach the
-# native code above. Logged as "Ex:<name>". The addresses are those of ONE
-# build of ExAdvapi.dll: regenerate them from the build that is installed
-# (pefile, the Crypt* exports) or set TRACE_EXADVAPI=0, or the labels lie.
-EXADVAPI_CRYPTO = {
-    0x12006db1: "CryptAcquireContextA", 0x12006d2d: "CryptAcquireContextW", 0x12006efe: "CryptContextAddRef",
-    0x12007081: "CryptCreateHash", 0x120077c9: "CryptDecrypt", 0x120073af: "CryptDeriveKey",
-    0x12007305: "CryptDestroyHash", 0x120076e2: "CryptDestroyKey", 0x120072a4: "CryptDuplicateHash",
-    0x12007557: "CryptDuplicateKey", 0x1200772b: "CryptEncrypt", 0x120074c5: "CryptExportKey",
-    0x1200734e: "CryptGenKey", 0x12006f57: "CryptGenRandom", 0x120071d3: "CryptGetHashParam",
-    0x120075b8: "CryptGetKeyParam", 0x12006fb0: "CryptGetProvParam", 0x12007689: "CryptGetUserKey",
-    0x12007105: "CryptHashData", 0x12007166: "CryptHashSessionKey", 0x12007433: "CryptImportKey",
-    0x12006ead: "CryptReleaseContext", 0x12007243: "CryptSetHashParam", 0x12007628: "CryptSetKeyParam",
-    0x12007020: "CryptSetProvParam", 0x120078d9: "CryptSignHashA", 0x1200785b: "CryptSignHashW",
-    0x12007a2c: "CryptVerifySignatureA", 0x1200799a: "CryptVerifySignatureW"}
+# ExAdvapi's dispatcher entry points: the augmented advapi32 forwards its
+# CryptoAPI exports to ExAdvapi.dll, so importers call these addresses directly,
+# and calls on PROV_RSA_AES handles never reach the native code above. Logged
+# as "Ex:<name>". The addresses change with every build, so they are read from
+# the ExAdvapi.dll that is installed in the guest (its "ExAdvapiCrypt*" exports
+# at the DLL's preferred base; Windows 2000 has no ASLR):
+#   TRACE_EXADVAPI_DLL  host copy of that DLL (default: the repository build)
+#   TRACE_EXADVAPI=0    do not trace the dispatcher at all
+EXADVAPI_DLL = os.environ.get("TRACE_EXADVAPI_DLL", "/home/claude/w2k-xp-wrappers/build/ExAdvapi.dll")
+
+def exadvapi_dispatcher_addresses(dll_path):
+    """{run-time address: "CryptXxx"} for every ExAdvapiCryptXxx export of dll_path."""
+    import pefile
+    image = pefile.PE(dll_path, fast_load=True)
+    image.parse_data_directories(
+        directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]])
+    base = image.OPTIONAL_HEADER.ImageBase
+    addresses = {}
+    for symbol in image.DIRECTORY_ENTRY_EXPORT.symbols:
+        name = symbol.name.decode("ascii") if symbol.name else ""
+        if name.startswith("ExAdvapiCrypt") and not symbol.forwarder:
+            addresses[base + symbol.address] = name[len("ExAdvapi"):]
+    return addresses
+
 TRACE_EXADVAPI = os.environ.get("TRACE_EXADVAPI", "1") == "1"
 if TRACE_EXADVAPI:
+    EXADVAPI_CRYPTO = exadvapi_dispatcher_addresses(EXADVAPI_DLL)
+    emit("%s ExAdvapi dispatcher: %d entry points from %s\n" % (stamp(), len(EXADVAPI_CRYPTO), EXADVAPI_DLL))
     for address, name in EXADVAPI_CRYPTO.items():
         CRYPTO_APIS[address] = ("Ex:" + name, True)
 for address, (name, always) in CRYPTO_APIS.items():
@@ -360,6 +369,27 @@ watched_values = {cell: None for cell in WATCHED_CELLS}
 MSO_PROBES = {0x39042b5c: "MsoLicenseDecision"}
 for address, name in MSO_PROBES.items():
     arm(address, name, hardware=True)
+
+# Optional entry probes (TRACE_PROBES="0xADDR=label[,0xADDR=label...]"): each hit
+# logs ecx (a C++ "this"), the first four stack arguments -- with the UTF-16 text
+# an argument points at, when it does -- and the call chain. Hardware breakpoints,
+# so a probe may name code in a DLL the target has not loaded yet.
+EXTRA_PROBES = {}
+for item in os.environ.get("TRACE_PROBES", "").split(","):
+    if "=" in item:
+        address_text, probe_label = item.split("=", 1)
+        EXTRA_PROBES[int(address_text, 16)] = probe_label.strip()
+for address, name in EXTRA_PROBES.items():
+    arm(address, "probe:" + name, hardware=True)
+
+def describe_probe_arguments(sp):
+    parts = ["ecx=0x%x" % register("ecx")]
+    for index in range(1, 5):
+        value = arg(sp, index)
+        text = wide_text(value, 60) if value >= 0x10000 else ""
+        printable = text and text != "?" and all(32 <= ord(c) < 0xfffe for c in text) and len(text) >= 2
+        parts.append("a%d=0x%x%s" % (index, value, (" %r" % text) if printable else ""))
+    return " ".join(parts)
 emit("%s armed %d entry breakpoints in the target\n" % (stamp(), len(entry_points)))
 
 CRYPTO_LABELS = {name: always for (name, always) in CRYPTO_APIS.values()}
@@ -470,8 +500,9 @@ for _ in range(400000):
         emit("%s OutputDebugString %r caller=0x%08x mso=[%s]\n" % (
             stamp(), ansi_text(arg(sp, 1), 240), read_u32(sp), mso_return_addresses(sp, 0x200, 4)))
     elif label == "NtTerminateProcess":
-        emit("%s NtTerminateProcess(handle=0x%x, status=0x%x) caller=0x%08x mso=[%s]\n" % (
-            stamp(), arg(sp, 1), arg(sp, 2), read_u32(sp), mso_return_addresses(sp)))
+        emit("%s NtTerminateProcess(handle=0x%x, status=0x%x) caller=0x%08x\n" % (
+            stamp(), arg(sp, 1), arg(sp, 2), read_u32(sp)))
+        emit("      called from: %s\n" % " ".join(call_return_addresses(sp, loaded_modules(), limit=24)))
         if arg(sp, 1) in (0xffffffff, 0):
             exited = True
             break
@@ -485,7 +516,19 @@ for _ in range(400000):
             by_name = read_u32(info + 0x10); proc = read_u32(info + 0x14)
             text = " delay-load dll=%r proc=%s" % (ansi_text(read_u32(info + 0x0C)),
                                                   repr(ansi_text(proc)) if by_name else "#%d" % proc)
+        if code == CXX_EXCEPTION_CODE and count >= 3:
+            # ExceptionInformation = {magic, thrown object, _ThrowInfo}
+            thrown_object = read_u32(args + 4)
+            object_bytes = read_bytes(thrown_object, 16) if thrown_object else None
+            text = " C++ %s object=%s" % ("/".join(cxx_exception_type_names(read_u32(args + 8))),
+                                          object_bytes.hex() if object_bytes else "?")
         emit("%s RaiseException code=0x%08x caller=0x%08x%s\n" % (stamp(), code, read_u32(sp), text))
+        emit("      thrown from: %s\n" % " ".join(
+            call_return_addresses(sp, loaded_modules(), skip_names=("KERNEL32.DLL", "NTDLL.DLL"))))
+    elif label.startswith("probe:"):
+        emit("%s PROBE %s %s lastErr=%d\n" % (stamp(), label[len("probe:"):], describe_probe_arguments(sp),
+                                               current_last_error()))
+        emit("      called from: %s\n" % " ".join(call_return_addresses(sp, loaded_modules(), limit=14)))
     elif label == "MsoLicenseDecision":
         this = register("ecx")
         inner = read_u32(this + 0xdc)
@@ -501,6 +544,7 @@ for _ in range(400000):
             emit("   dc +%03x: %s\n" % (offset, " ".join("%08x" % v for v in struct.unpack_from("<8I", raw, offset))))
     elif label == "ExitProcess":
         emit("%s ExitProcess(%d / 0x%x) caller=0x%08x\n" % (stamp(), signed(arg(sp, 1)), arg(sp, 1), read_u32(sp)))
+        emit("      called from: %s\n" % " ".join(call_return_addresses(sp, loaded_modules(), limit=24)))
         exited = True
         break
     elif label == "WinVerifyTrust":

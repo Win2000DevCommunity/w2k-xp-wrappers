@@ -334,7 +334,7 @@ InfoPath -- a user prerequisite like DirectX 9.0c for PowerPoint.
 Known open items (being worked on; see `DEFERRED_LOWLEVEL.md`, "Office 2010 applications on
 Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer feature control
 (urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have; OneNote shows a
-blank "initial sections" location; SharePoint Workspace (GROOVE.EXE) exits at start (-5); the
+blank "initial sections" location; SharePoint Workspace (GROOVE.EXE) stops at start with Office's crash report (its earlier exit -5 -- Windows XP's CopyFileEx flags -- is fixed); the
 "About" pane under File > Help shows no product ID. Check the licensing state with `cscript
 "%ProgramFiles%\Microsoft Office\Office14\OSPP.VBS" /dstatus` -- it works on Windows 2000 with the
 current ExWrapper (a KMS client installation without a KMS host reports "---OOB_GRACE---",

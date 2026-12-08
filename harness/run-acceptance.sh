@@ -130,6 +130,9 @@ grep -a 'GAES3-MODULE-DIFFERS\|GAES3-WBEM-DIFFERS\|GAES3-TOOL-DIFFERS\|GAES3-SYS
 if wait_for_serial 'GAES3-SELFTEST-RC' 900; then
     log "PROV_RSA_AES self-test:"; grep -a 'AESPROV:\|GAES3-SELFTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-FILECOPY-RC' 300; then
+    log "CopyFileEx (Windows XP flags) test:"; grep -a 'FILECOPY:\|GAES3-FILECOPY' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if [ -z "$PHASE_B_MODE" ]; then
     wait_for_serial 'GAES3-LAUNCH-SETUP' 600 && log "Office setup launched through ExSpoof (+$(elapsed_minutes) min)"
     log "waiting for Office setup to return"

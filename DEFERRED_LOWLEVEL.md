@@ -1351,6 +1351,74 @@ The trace of MSO's calls is reproducible with `harness/capture_licensetrace.py`
 (`TRACE_WATCH=0x13702e8` for the result cell; MSO's licensing object sits at `0x1370200` in
 WINWORD.EXE on these images).
 
+### Office 2010: SharePoint Workspace exits with -5 — Windows XP's CopyFileEx flags (2026-12-08)
+
+**Symptom.** SharePoint Workspace (GROOVE.EXE) ended about five seconds after it started, with
+exit status `0xFFFFFFFB` (-5), showing nothing. Its license check passes (MSO's decision cell
+`[this+0xe8]` = 0, same trace as above).
+
+**Trace (gdb on Windows 2000, `harness/capture_licensetrace.py` with `TRACE_TARGET=GROOVE.EXE`).**
+After MSO.DLL loads the Office document cache CSI.DLL (`MsiProvideQualifiedComponentEx`,
+qualifier `Csi.dll.x86`), CSI.DLL threw C++ exceptions (`MsoCF::CErrorException` /
+`Ofc::CException`; the tracer now decodes the thrown type from the `_ThrowInfo`), rethrew them up
+to MSO and GROOVE.EXE, and GROOVE.EXE ended itself with `TerminateProcess(GetCurrentProcess(),
+-5)` from `GROOVE.EXE+0x5aaaf2`. Entry probes (`TRACE_PROBES`) on CSI.DLL's two error throwers
+(`0x3c398d5d`, `0x3c3ff1b8`) gave the error: **87, ERROR_INVALID_PARAMETER**, for a file named
+`{GUID}`. Ghidra on CSI.DLL: the caller (`0x3c29503c`) fills the cache by copying a file to a new
+GUID-named file and retries with another GUID while the answer is ERROR_FILE_EXISTS; the copy
+(`0x3c2957b9`) is `CopyFileExW(source, destination, progress, data, NULL, flags)` with flags
+**`COPY_FILE_ALLOW_DECRYPTED_DESTINATION` (0x8)**, `| COPY_FILE_FAIL_IF_EXISTS` (0x9) in that
+path.
+
+**Root cause, from the two kernels (Ghidra).** Windows 2000's `BasepCopyFileExW` (kernel32
+5.0.2195, the worker behind every CopyFile* entry point) refuses `copyFlags & 0xFFFFFFF8` and
+`privateFlags & 0xFFFFFC07`: bit 0x8 is one of its PRIVATE flags (PrivCopyFileExW: open the
+destination with WRITE_DAC and copy the DACL). Windows XP SP3 (5.1.2600.5512) moved every
+private flag up one bit (masks `0xFFFFFFF0` / `0xFFFFF80F`) and made 0x8 the public
+`COPY_FILE_ALLOW_DECRYPTED_DESTINATION`. XP uses it in one place, the check its copy engine
+runs once the destination exists (`0x7c8285ae`): an encrypted source whose destination came out
+unencrypted (a file system that cannot encrypt) makes XP delete the destination and fail with
+ERROR_ENCRYPTION_FAILED -- unless the caller passed the flag, or the destination is on a remote
+device and the policy `HKLM\Software\Policies\Microsoft\Windows\System`
+`CopyFileAllowDecryptedRemoteDestination` = 1 allows it, or a PrivCopyFileExW caller's
+callback accepts the loss. A destination that cannot be created fails on both systems alike.
+Windows 2000's engine has no such check (no ERROR_ENCRYPTION_FAILED in its copy code): it
+always keeps a decrypted destination -- exactly what the flag asks for.
+
+**Fix -- from foundations, nothing patched.** `modules/exkernel/exkernel_filecopy.c`:
+`CopyFileExW` / `CopyFileExA` validate the flags against XP's public set (any other bit --
+0x10, Vista's `COPY_FILE_COPY_SYMLINK` -- fails with ERROR_INVALID_PARAMETER, as on XP), remove
+`COPY_FILE_ALLOW_DECRYPTED_DESTINATION` (its meaning is the Windows 2000 engine's own behaviour,
+and its bit means something else to that engine), and run the genuine Windows 2000 routine with
+the remaining flags, progress routine and cancel flag. The augmented kernel32 forwards both
+exports to ExKernel (`tools/augment_sysrepl_office.py`, `KERNEL32_REDIRECTS`), so every program
+gets XP's flag set; the genuine routines stay at **ordinal-only aliases 1100 (CopyFileExW) and
+1101 (CopyFileExA)** -- the same mechanism as the CryptoAPI redirect, with the same detection of
+a forwarding kernel32 without aliases. kernel32's own CopyFileW/CopyFileA/CopyFileExA/MoveFile*
+call the genuine code directly. The ANSI form converts nothing itself: the genuine
+`CopyFileExA` converts with the code page the process's file APIs use (ANSI or OEM), on every
+language edition.
+
+**Kept as on Windows 2000, deliberately:** a copy WITHOUT the flag still produces a decrypted
+destination instead of XP's ERROR_ENCRYPTION_FAILED. On XP that refusal is half of a pair whose
+other half is the shell's "Confirm Encryption Loss" dialog (which retries with the flag); no
+Windows 2000 program has that dialog or knows the error, so the refusal would only make
+encrypted files impossible to copy to a diskette or a share from Explorer. `PrivCopyFileExW`
+(undocumented, backup tools) keeps Windows 2000's private-flag layout.
+
+**Test.** `test/filecopytest.c` (FILECOPY.EXE, run by `GOFFAES3.BAT` after the provider
+self-test): the routing (kernel32's exports are ExKernel's; the genuine routines at 1100/1101
+still refuse the XP flag on their own), and XP's contract through kernel32 by name -- the copy
+with the flag, FAIL_IF_EXISTS -> ERROR_FILE_EXISTS (CSI.DLL's retry condition), overwrite,
+RESTARTABLE, refusal of 0x10 and 0x800, the progress routine with the caller's data and its
+cancel (ERROR_REQUEST_ABORTED, no destination left), a cancel flag set beforehand, and the
+ANSI form -- all in the user's temporary folder.
+
+**Validated on Windows 2000** (upgrade run #11, 2026-12-08, through the installer): FILECOPY
+15/15, AESPROV 20/20; SharePoint Workspace no longer ends with -5 -- it now gets past the
+document cache and stops later with Office's "has encountered a problem and needs to close"
+report (exit status 2), traced next.
+
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 
 The augmented system DLLs survive WFP through ExWrapper's own signed catalog (see the WFP

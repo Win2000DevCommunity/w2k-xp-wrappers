@@ -138,6 +138,15 @@ clang $CFLAGS ../test/officesmoke.c -o officesmoke.obj
 lld-link $LDEXE officesmoke.obj kernel32.lib user32.lib /out:officesmoke.exe
 PES="$PES officesmoke.exe"
 
+echo "== filecopytest.exe (on-target test of Windows XP's CopyFileEx flags through kernel32) =="
+# Run on Windows 2000 after installing ExWrapper: kernel32's CopyFileExW/A must
+# lead to ExKernel, keep the genuine routines at ordinals 1100/1101, and honour
+# COPY_FILE_ALLOW_DECRYPTED_DESTINATION (Office 2010's document cache needs it).
+# Console and COM1, "FILECOPY:" lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/filecopytest.c -o filecopytest.obj
+lld-link $LDEXE filecopytest.obj kernel32.lib /out:filecopytest.exe
+PES="$PES filecopytest.exe"
+
 echo "== wmiutilstest.exe (on-target comparison test of the WMI path and query parsers) =="
 # Runs test/wmiutils_cases.txt against a wmiutils.dll given on the command line
 # (Windows XP's or ours, loaded directly) and writes a report; the reports of

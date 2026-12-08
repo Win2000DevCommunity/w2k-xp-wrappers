@@ -21,6 +21,7 @@
 #   CLEANUP.BAT        removes Office/SPP state of earlier attempts
 #   EVTDUMP.VBS        exports/clears an event log through WMI
 #   AESTEST.EXE        on-target known-answer test of the PROV_RSA_AES provider
+#   FILECOPY.EXE       on-target test of Windows XP's CopyFileEx flags (kernel32)
 #   MSXML6.DLL         the MSXML 6.0 runtime Office's prerequisite check needs
 #   MSXML6R.DLL        (>= 6.10.1129.0) and its resource DLL
 #   MSILOG.REG         Windows Installer verbose-logging policy
@@ -104,6 +105,8 @@ AESTEST_BINARY="$REPO_DIR/build/aesprovtest.exe"
 [ -f "$AESTEST_BINARY" ] || fail "missing $AESTEST_BINARY (run build/build.sh)"
 OFFSMOKE_BINARY="$REPO_DIR/build/officesmoke.exe"
 [ -f "$OFFSMOKE_BINARY" ] || fail "missing $OFFSMOKE_BINARY (run build/build.sh)"
+FILECOPY_BINARY="$REPO_DIR/build/filecopytest.exe"
+[ -f "$FILECOPY_BINARY" ] || fail "missing $FILECOPY_BINARY (run build/build.sh)"
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then
     TRACE_EXADVAPI_BINARY="${EXW_TRACE_EXADVAPI:-$REPO_DIR/build/ExAdvapi-trace.dll}"
     [ -f "$TRACE_EXADVAPI_BINARY" ] || fail "--trace-exadvapi: missing $TRACE_EXADVAPI_BINARY"
@@ -173,6 +176,7 @@ copy_text_crlf "$DIAGNOSTICS_DIR/MSILOG.reg"       MSILOG.REG
 copy_text_crlf "$DIAGNOSTICS_DIR/USERENV.crlf.reg" USERENV.REG
 mcopy -o -i "$FAT_TARGET" "$AESTEST_BINARY"                  "::/AESTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$OFFSMOKE_BINARY"                 "::/OFFSMOKE.EXE"
+mcopy -o -i "$FAT_TARGET" "$FILECOPY_BINARY"                 "::/FILECOPY.EXE"
 mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6.dll"    "::/MSXML6.DLL"
 mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6r.dll"   "::/MSXML6R.DLL"
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then

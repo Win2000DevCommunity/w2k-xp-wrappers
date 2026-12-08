@@ -102,6 +102,10 @@ if exist %SystemRoot%\system32\ExAdvapi.dll echo GAES3-TRACE-OVERLAY >COM1
 :selftest
 %SRC%\AESTEST.EXE
 echo GAES3-SELFTEST-RC=%errorlevel% >COM1
+rem     Windows XP's CopyFileEx flags through the installed kernel32 (Office's
+rem     document cache needs COPY_FILE_ALLOW_DECRYPTED_DESTINATION)
+if exist %SRC%\FILECOPY.EXE %SRC%\FILECOPY.EXE
+if exist %SRC%\FILECOPY.EXE echo GAES3-FILECOPY-RC=%errorlevel% >COM1
 
 rem --- 4. (full run) MSXML 6.0 (idempotent), Installer logging policy, Office
 rem        config, the silent install, and its Installer logs ---
