@@ -436,6 +436,13 @@ answered every query with 0x80041013 (provider load failure): wbemcore.log showe
 reimplemented from XP SP3's own, and installed and registered by the installer. On Windows 2000 its
 report for the 12-section comparative test is byte-identical to XP's DLL's (see the module table).
 
+**Validated on Windows 2000** (installer upgrade run #7, 2026-12-08): `OSPP.VBS /dstatus` answers as
+it does on XP -- *"LICENSE NAME: Office 14, OfficeProPlus-KMS_Client edition"*, *"LICENSE STATUS:
+---OOB_GRACE---"*, *"ERROR CODE: 0x4004F00C -- the application is running within the valid grace
+period"*, *"REMAINING GRACE: 30 days"* (a KMS client with no KMS host in reach). What remains open is
+the text Word draws in its own title ("Product Activation Failed"), which comes from the
+applications' own licensing check, not from WMI; see `HANDOFF/STATUS.md`.
+
 #### The installer is the deployment path
 
 Every fix above ships inside `ExWrapperSetup.exe`, and the VM tests now go through it exactly as a

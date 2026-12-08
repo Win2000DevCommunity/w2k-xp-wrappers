@@ -36,7 +36,7 @@ Hard rules (from the user, non-negotiable):
 | **InstallOSppMof** — Windows Installer 1603 in `InstallFinalize` | **FIXED + VALIDATED on W2K (2026-12-07, run #4).** W2K's mofcomp cannot store `OSPPWMI.MOF`'s `__Win32Provider.HostingModel` (XP-only). ExCompat now renders the W2K form on the fly inside mofcomp (`exc_mofrender.c`; 2469 host checks). Run #4: "MOF file has been successfully parsed … Done!", `InstallFinalize` = 1. |
 | **Office 2010 ProPlus install** | **COMPLETES on W2K SP4 + Rollup 1 (2026-12-07, run #4): setup exit code 0.** "Successfully installed package: ProPlusWW"; SPP events 1016 "Proof of Purchase installed successfully" + 1003 licensing check. Acceptance run (pure installer build + `OSPP.VBS /dstatus`) = run #5. |
 | **Office 2010 applications start** | **8 of 10 START on W2K (2026-12-08, upgrade acceptance run #6):** Word, Excel, Outlook (startup wizard), Access, Publisher, OneNote, InfoPath, Picture Manager reach their main window. Fixed on the way (all from XP SP3 RE, see DEFERRED_LOWLEVEL.md "Office 2010 applications"): MSO.DLL's DllMain version gate (ExCompat product-qualified XP entries + installer `/preset office2010`), Side-by-Side loader with XP's system default context (GDI+), SetThreadUILanguage (InfoPath), memory resource notifications (ExSvcHost events), XP Shell Item + SHCreateFileExtractIconW, and the kernel32/ole32/shlwapi/ws2_32/rpcrt4/advapi32/shell32 forwarders of `tools/augment_sysrepl_office.py`. **PowerPoint** needs DirectX 9.0c (user prerequisite; GFX.DLL's delay-loaded d3d9). **SharePoint Workspace** (GROOVE.EXE) now loads (GDI+ from WinSxS) but exits at once with status -5: open. |
-| **Licensing status (`OSPP.VBS /dstatus`)** | **ROOT CAUSE FIXED (2026-12-08), acceptance run pending.** WMI reported 0x80041013: wbemcore.log "Provider OSppProvider returned failure from call to initialize, error code 0x80040154". OSPPWMI.DLL's `Initialize` caches the class factory of XP's WMI path parser (CLSID_WbemDefPath {cf4cc405-e2c5-4ddd-b3ce-5e7582d8c9fa}) and its ExecQueryAsync parses every query with XP's WQL parser (CLSID_WbemQuery {eac8a024-21e2-4523-ad73-a71a0aa2f56a}, IWbemQuery: Parse + GetAnalysis(RPN)); both live in XP's wbem\wmiutils.dll, which Windows 2000 does not have. **New module `modules/exwmiutils` = wmiutils.dll for W2K**, both classes reimplemented from XP SP3; on the W2K VM its report for the 12-section comparative test is byte-identical to XP's DLL's (8 684 lines, `test/wmiutils_xp_reference.txt`; host suite `test/host/wmiutils_hosttest.py`, 53 checks under ASan/UBSan/LSan). The installer copies it to `system32\wbem` and registers it. Next: upgrade acceptance run, then `OSPP.VBS /dstatus` and the licensing state behind the applications' "non-commercial use (Product Activation Failed)" titles. |
+| **Licensing status (`OSPP.VBS /dstatus`)** | **WORKS on W2K (2026-12-08, upgrade acceptance runs #7 and #8 -- #8 with the final wmiutils.dll).** `OSPP.VBS /dstatus` returns, as on XP: "LICENSE NAME: Office 14, OfficeProPlus-KMS_Client edition", "LICENSE STATUS: ---OOB_GRACE---", "ERROR CODE: 0x4004F00C" (valid grace period), "REMAINING GRACE: 30 days" -- the expected state of a KMS client with no KMS host in reach. Root cause was WMI 0x80041013: wbemcore.log "Provider OSppProvider returned failure from call to initialize, error code 0x80040154"; OSPPWMI.DLL's `Initialize` caches the class factory of XP's WMI path parser (CLSID_WbemDefPath {cf4cc405-e2c5-4ddd-b3ce-5e7582d8c9fa}) and its ExecQueryAsync parses every query with XP's WQL parser (CLSID_WbemQuery {eac8a024-21e2-4523-ad73-a71a0aa2f56a}); both live in XP's wbem\wmiutils.dll, which Windows 2000 does not have. **New module `modules/exwmiutils` = wmiutils.dll for W2K**, both classes reimplemented from XP SP3; its report for the 12-section comparative test is byte-identical to XP's DLL's on the W2K VM (8 684 lines, `test/wmiutils_xp_reference.txt`; host suite `test/host/wmiutils_hosttest.py`, 53 checks under ASan/UBSan/LSan); the installer copies it to `system32\wbem` and registers it (run #7 transcript: `wbem\wmiutils.dll ... Done`; phase B verified it byte-for-byte; no OSppProvider error in wbemcore.log). Still open: Word draws "non-commercial use (Product Activation Failed)" in its title although the license is in its valid grace period -- the applications' own licensing check (MSO.DLL through osppc.dll), not WMI. |
 | **OneNote "initial sections" location blank** | **OPEN.** "OneNote cannot create all of the initial sections in the following location: [empty]". |
 | **SCM event 7005 at osppsvc start** | **OPEN, non-blocking.** "LoadUserProfile failed: file not found" for the NetworkService service; service runs normally. userenv verbose log captured in run #5 to pinpoint. (Also fixed: ProfileImagePath was a hard-coded English path → now derived from `ProfilesDirectory`.) |
 | **Installer package** | **Rebuilt 2026-12-07.** Production modules only (it used to ship the HANDLER_PAUSE ExRpcrt4 + diag/trace DLLs); upgrades remove those diagnostic DLLs; ExSpoof now built reproducibly (`build-gui.sh`). Tests go through the installer (`vm/run-aesprov3.sh`/`run-aesprov4.sh`). |
@@ -187,10 +187,16 @@ the installer (which now also mirrors XP SP3's GDI+ / SystemCompatible assemblie
 DirectX 9.0c absent, a user prerequisite; GROOVE.EXE: exit -5). XP's WMI utility classes
 (WbemDefPath / WbemQuery), which `OSPP.VBS /dstatus` needs, are now implemented
 (`modules/exwmiutils`, installed into `system32\wbem` and registered by the installer;
-byte-identical to XP's DLL on the comparative test). Next, in order: the upgrade acceptance run
-with `OSPP.VBS /dstatus`, then the licensing state ("Product Activation Failed" in the titles),
-GROOVE's exit -5, OneNote's blank initial location, Outlook's Social Connector (urlmon feature
-control), the "Upload Center" popup at Picture Manager start.
+byte-identical to XP's DLL on the comparative test). Upgrade acceptance run #7 (same procedure
+as below, 2026-12-08): the installer deployed and registered `wbem\wmiutils.dll`, and
+`OSPP.VBS /dstatus` works -- "OfficeProPlus-KMS_Client edition", "---OOB_GRACE---",
+0x4004F00C, 30 days of grace (no KMS host in the VM) -- with the applications unchanged
+(tested=10 started=8 failed=2); run #8 repeated it with the final DLL (factory lifetime, casing
+fallback) -- same result. Next, in order: the licensing state the applications themselves
+show ("non-commercial use (Product Activation Failed)" in Word's title, although the license is in
+its valid grace period: MSO.DLL's own check through osppc.dll), GROOVE's exit -5, OneNote's blank
+initial location, Outlook's Social Connector (urlmon feature control), the "Upload Center" popup at
+Picture Manager start.
 
 How to repeat the WMI utility comparison on Windows 2000: stage `build/wmiutilstest.exe` as
 WMIUTEST.EXE, XP SP3's wmiutils.dll as XPWMIU.DLL (test lab only -- never committed or shipped),
@@ -273,7 +279,7 @@ start (Word/Excel/…) under the installed spoof; (3) WMI autorecover coverage f
 - [x] InstallOSppMof root cause found; fix implemented + host-tested; validated on W2K (run #4).
 - [x] Installer package production-only, upgrade-clean; tests go through the installer.
 - [x] Full install completes (run #4: setup exit 0).
-- [ ] Acceptance run without diagnostic overlay (run #5) + `/dstatus`.
+- [x] Acceptance run without diagnostic overlay (run #5); `/dstatus` works (run #7: OOB_GRACE, 30 days).
 - [ ] Activation state + Office apps start.
 - [ ] Docs + repo (`Win2000DevCommunity/w2k-xp-wrappers`, branch `dev`) updated.
 

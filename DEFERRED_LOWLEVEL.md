@@ -1355,6 +1355,14 @@ there WMI itself keeps wmiutils.dll loaded, while on Windows 2000 only XP-era pr
 and OSPPWMI keeps the path parser's factory from `Initialize` on -- without the count COM's
 `CoFreeUnusedLibraries` could unload the DLL under that cached factory between two queries).
 
+**Validated on Windows 2000** (upgrade acceptance run #7, 2026-12-08, `harness/run-acceptance.sh
+--upgrade`): the installer logged `wbem\wmiutils.dll ... Done`, phase B found it byte-identical to
+the media, wbemcore.log records no provider failure any more, and `OSPP.VBS /dstatus` returned
+"Office 14, OfficeProPlus-KMS_Client edition", "---OOB_GRACE---", 0x4004F00C ("running within the
+valid grace period"), "REMAINING GRACE: 30 days" -- exactly XP's answer for a KMS client without a
+KMS host. Run #8 repeated it with the final DLL (factory lifetime, casing fallback): same answer;
+and on the comparison VM that DLL's 12-section report is still byte-identical to XP's.
+
 **Installer.** The package's new `wbem\` folder holds the DLL; `ExWrapperSetup` copies it to
 `GetSystemDirectoryW()\wbem` (no fixed path; the folder is created only if missing), calls
 its `DllRegisterServer`, records it (`WbemModule<n>`), and on removal calls
