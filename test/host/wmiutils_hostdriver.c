@@ -14,7 +14,8 @@
 
   Below are host stand-ins for the Windows 2000 services the module imports:
   the process heap, critical sections, the interlocked functions, LCMapStringW
-  and GetStringTypeW (the invariant-locale case mapping and space test), the
+  and GetStringTypeW (Windows 2000's case mapping -- without the invariant
+  locale, which only XP has -- and space test), the
   OLE Automation BSTR/VARIANT functions with VariantChangeTypeEx's string to
   double conversion, CoCreateFreeThreadedMarshaler (an aggregated object whose
   IMarshal delegates to its outer object, like COM's), CoCreateInstance (to
@@ -32,8 +33,9 @@
         DllRegisterServer with GetModuleFileNameW answering <modulePath>; the
         registry is printed, then DllUnregisterServer and the registry again.
     lifetime
-        DllCanUnloadNow with no objects, with a live object of each class,
-        under IClassFactory::LockServer, and after everything is released.
+        DllCanUnloadNow with no objects, with the class factories held, with a
+        live object of each class, under IClassFactory::LockServer, and after
+        everything is released.
     threads <count> <rounds>
         <count> threads each parse and analyse queries and build paths on
         their own objects, and share one query object and one path object,
@@ -135,12 +137,16 @@ static WCHAR InvariantLowerCase(WCHAR c)
 }
 
 #define HOST_LCMAP_LOWERCASE 0x00000100UL
+#define HOST_LOCALE_INVARIANT 0x007F
 
+/* Windows 2000's LCMapStringW: its default casing table for every locale it
+   has -- and no invariant locale (LCID 0x7F arrived with Windows XP), which
+   it refuses. */
 int WINAPI LCMapStringW(LCID locale, DWORD flags, LPCWSTR source, int sourceLength, LPWSTR destination,
                         int destinationLength)
 {
     int i;
-    (void)locale;
+    if (locale == HOST_LOCALE_INVARIANT) return 0;
     if (flags != HOST_LCMAP_LOWERCASE || sourceLength < 0 || destinationLength < sourceLength) return 0;
     for (i = 0; i < sourceLength; i++) destination[i] = InvariantLowerCase(source[i]);
     return sourceLength;
@@ -587,6 +593,7 @@ static int CommandLifetime(void)
            (unsigned long)DllGetClassObject(&WU_IID_IUnknown, &WU_IID_IClassFactory, (void **)&path));
     pathFactory->lpVtbl->Release(pathFactory);
     queryFactory->lpVtbl->Release(queryFactory);
+    printf("factories-released=0x%08lx\n", (unsigned long)DllCanUnloadNow());
     DllEntry(kModuleHandle, DLL_PROCESS_DETACH_CODE, NULL);
     return 0;
 }

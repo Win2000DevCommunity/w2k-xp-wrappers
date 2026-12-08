@@ -1325,7 +1325,8 @@ against a wmiutils.dll it loads directly. On Windows 2000 (W2K SP4 + Rollup 1, e
 registered with regsvr32 in turn) XP's DLL and ours give **byte-identical reports: 12 sections,
 8 684 lines** -- XP's is `test/wmiutils_xp_reference.txt`. The same program is compiled on the
 host with the module (`test/host/wmiutils_hosttest.py`: 32-bit, ASan + UBSan + LeakSanitizer,
-the reference compared line for line, registration, unload rules, 8 threads at once).
+the reference compared line for line, registration, unload rules, non-ASCII case folding without
+an invariant locale, 8 threads at once).
 
 **XP behaviour kept on purpose** (clients written for XP saw it): the keyword table's binary
 search never finds `__QUALIFIER`/`__THIS` (out of order) nor DATEPART's `MONTH`; `AS alias`,
@@ -1344,7 +1345,15 @@ array holds (XP overruns it); the RPN select list of a three-part column name ca
 (XP copies them with a wrong indirection and returns two characters of a heap address); an
 analysis that cannot be recorded for `FreeMemory` is not handed out; `DllRegisterServer`
 reports a failed registry write (XP returns S_OK whatever happens); XP's leftover "EMIT:"
-console trace in `ISNULL(...)` is not reproduced.
+console trace in `ISNULL(...)` is not reproduced. Names compare without regard to case beyond
+ASCII as they do on XP: XP folds non-ASCII characters with the invariant locale, which Windows
+2000 does not have (`LCMapStringW` refuses LCID 0x7F there, so XP's own DLL on Windows 2000
+would compare them unfolded); the module then folds with the system default locale, whose
+lower-case mapping is the same single casing table on every Windows 2000 language edition.
+A class factory someone holds counts as a live object for `DllCanUnloadNow` (XP's does not:
+there WMI itself keeps wmiutils.dll loaded, while on Windows 2000 only XP-era providers use it,
+and OSPPWMI keeps the path parser's factory from `Initialize` on -- without the count COM's
+`CoFreeUnusedLibraries` could unload the DLL under that cached factory between two queries).
 
 **Installer.** The package's new `wbem\` folder holds the DLL; `ExWrapperSetup` copies it to
 `GetSystemDirectoryW()\wbem` (no fixed path; the folder is created only if missing), calls

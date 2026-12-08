@@ -29,7 +29,11 @@ What is checked:
     lacks, under the module's own path as loaded (a Windows directory that is
     not C:\\WINNT), ThreadingModel Both; nothing left behind on removal; a
     module path too long to register is refused, not truncated;
-  * DllCanUnloadNow through the life of objects and server locks;
+  * names compare case-insensitively beyond ASCII on Windows 2000 too, which
+    has no invariant locale (the module falls back to the system default
+    locale's identical casing);
+  * DllCanUnloadNow through the life of class factories, objects and server
+    locks;
   * several threads parsing, analysing and building paths at once, on their
     own objects and on shared ones;
   * no run leaks memory (LeakSanitizer).
@@ -143,6 +147,27 @@ def check_unregistered_association_queries():
         check(block == ["  parse=0x80041017"], "unregistered, malformed: " + query, str(block))
 
 
+def check_case_folding():
+    """Names compare case-insensitively beyond ASCII, as on XP (whose invariant
+    locale Windows 2000 does not have: the stand-in LCMapStringW refuses LCID
+    0x7F as Windows 2000 does, and the module folds with the system default
+    locale's identical mapping): setting key "\u00e4" updates the key "\u00c4";
+    "\u00d6" is another key."""
+    script = temporary_path("wmiutils_casefold.txt")
+    with open(script, "w", encoding="utf-8") as handle:
+        handle.write("#--- non-ASCII names\nP 4 A.\u00c4=1\nM key \u00e4 3 2\nM key \u00d6 3 7\n")
+    status, output, errors = run_driver("run", script, "1", "1")
+    check(status == 0, "case folding runs cleanly", errors[-2000:])
+    lines = output.split("\n")
+    same = case_block(lines, "M key \u00e4 3 2") or []
+    check("  keys=0x00000000 count=1 info=0x00000000 0x0 info1=0x80041008" in same and
+          '    key2[0]=0x00000000 name="\\u{0xc4}" chars=2 vt=3 2 cim=3' in same,
+          "a key named in another case (beyond ASCII) is the same key", "\n".join(same[-20:]))
+    other = case_block(lines, "M key \u00d6 3 7") or []
+    check("  keys=0x00000000 count=2 info=0x00000000 0x20 info1=0x80041008" in other,
+          "a different letter is a different key", "\n".join(other[-20:]))
+
+
 def check_registration():
     module_path = "D:\\Windows\\system32\\wbem\\wmiutils.dll"
     status, output, errors = run_driver("register", module_path)
@@ -168,10 +193,12 @@ def check_registration():
 def check_lifetime():
     status, output, errors = run_driver("lifetime")
     check(status == 0, "lifetime runs cleanly", errors[-2000:])
-    expected = ("idle=0x00000000\nfactories=0x00000000\npath=0x00000001\npath-released=0x00000000\n"
-                "query=0x00000001\nquery-released=0x00000000\nlocked=0x00000001\nunlocked=0x00000000\n"
-                "unknown-class=0x80040111\n")
-    check(output == expected, "DllCanUnloadNow follows objects and locks", "\n" + output)
+    # A class factory someone holds keeps the DLL loaded (Office's provider
+    # caches one between queries), as do objects and IClassFactory locks.
+    expected = ("idle=0x00000000\nfactories=0x00000001\npath=0x00000001\npath-released=0x00000001\n"
+                "query=0x00000001\nquery-released=0x00000001\nlocked=0x00000001\nunlocked=0x00000001\n"
+                "unknown-class=0x80040111\nfactories-released=0x00000000\n")
+    check(output == expected, "DllCanUnloadNow follows factories, objects and locks", "\n" + output)
 
 
 def check_threads():
@@ -184,6 +211,7 @@ def main():
     build()
     check_against_reference()
     check_unregistered_association_queries()
+    check_case_folding()
     check_registration()
     check_lifetime()
     check_threads()

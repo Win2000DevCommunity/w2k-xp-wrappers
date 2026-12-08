@@ -78,7 +78,7 @@ BOOL WuGuidEqual(WU_REFGUID first, WU_REFGUID second)
   Module lifetime.
 ===========================================================================*/
 static HMODULE      g_moduleHandle;
-static LONG volatile g_liveObjectCount;   /* path and query objects alive      */
+static LONG volatile g_liveObjectCount;   /* path/query objects and factories  */
 static LONG volatile g_serverLockCount;   /* IClassFactory::LockServer(TRUE)s  */
 
 void WuObjectCreated(void)   { InterlockedIncrement(&g_liveObjectCount); }
@@ -102,6 +102,14 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 /*===========================================================================
   Class factories. One static-less object per DllGetClassObject call, as on
   XP: a vtable pointer, a reference count and the class it creates.
+
+  Unlike XP's, a factory counts as a live object for DllCanUnloadNow while
+  anyone holds it. On XP nothing depends on that, because WMI itself keeps
+  wmiutils.dll loaded; on Windows 2000 the DLL serves only providers written
+  for XP, and Office's (OSPPWMI) keeps the path parser's factory from its
+  Initialize on, between queries that may leave no other object alive -- so
+  without this, COM's CoFreeUnusedLibraries could unload the DLL under that
+  cached factory and the provider's next query would call into freed code.
 ===========================================================================*/
 typedef HRESULT (*WU_CREATE_OBJECT)(WU_REFGUID iid, void **object);
 
@@ -138,7 +146,10 @@ static ULONG WINAPI FactoryAddRef(WU_CLASS_FACTORY *self)
 static ULONG WINAPI FactoryRelease(WU_CLASS_FACTORY *self)
 {
     LONG remaining = InterlockedDecrement(&self->referenceCount);
-    if (remaining == 0) WuFree(self);
+    if (remaining == 0) {
+        WuFree(self);
+        WuObjectDestroyed();
+    }
     return (ULONG)remaining;
 }
 
@@ -179,8 +190,12 @@ HRESULT WINAPI DllGetClassObject(WU_REFGUID clsid, WU_REFGUID iid, void **object
     factory->lpVtbl         = &g_classFactoryVtbl;
     factory->referenceCount = 0;
     factory->createObject   = createObject;
+    WuObjectCreated();                                           /* see the section header */
     hr = factory->lpVtbl->QueryInterface(factory, iid, object);
-    if (WU_FAILED(hr)) WuFree(factory);
+    if (WU_FAILED(hr)) {
+        WuFree(factory);
+        WuObjectDestroyed();
+    }
     return hr;
 }
 
@@ -343,16 +358,25 @@ WCHAR *WuStrChr(const WCHAR *text, WCHAR character)
     }
 }
 
-#define WU_LOCALE_INVARIANT 0x007F
-#define WU_LCMAP_LOWERCASE  0x00000100UL
+#define WU_LOCALE_INVARIANT      0x007F
+#define WU_LOCALE_SYSTEM_DEFAULT 0x0800
+#define WU_LCMAP_LOWERCASE       0x00000100UL
 
-/* One character folded the way XP's comparison folds it. */
+/* One character folded the way XP's comparison folds it on XP: ASCII
+   directly, anything else with the invariant locale's lower-case mapping.
+   Windows 2000 has no invariant locale (it arrived with XP; LCMapStringW
+   refuses LCID 0x7F there), but the mapping it stands for is Windows' one
+   default casing table, which every locale of Windows 2000 uses (there is no
+   linguistic casing before XP) -- so the system default locale gives the same
+   result on every language edition. (XP's own DLL, loaded on Windows 2000,
+   would compare such characters unfolded; folding them is what XP does.) */
 static WCHAR FoldCase(WCHAR character)
 {
     WCHAR folded;
     if (character < 0x80)
         return (character >= 'A' && character <= 'Z') ? (WCHAR)(character + 0x20) : character;
-    if (LCMapStringW(WU_LOCALE_INVARIANT, WU_LCMAP_LOWERCASE, &character, 1, &folded, 1) != 0)
+    if (LCMapStringW(WU_LOCALE_INVARIANT, WU_LCMAP_LOWERCASE, &character, 1, &folded, 1) != 0 ||
+        LCMapStringW(WU_LOCALE_SYSTEM_DEFAULT, WU_LCMAP_LOWERCASE, &character, 1, &folded, 1) != 0)
         return folded;
     return character;
 }

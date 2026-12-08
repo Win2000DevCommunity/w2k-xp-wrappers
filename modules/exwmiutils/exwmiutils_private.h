@@ -204,10 +204,12 @@ int    WuStrCompare(const WCHAR *first, const WCHAR *second);   /* wcscmp      *
 WCHAR *WuStrChr(const WCHAR *text, WCHAR character);            /* wcschr      */
 
 /* XP wmiutils' own case-insensitive comparison: ASCII letters are folded to
-   lower case directly, every other character through LCMapStringW with the
-   invariant locale -- so the result is the same on every language edition
-   of Windows. Returns the difference of the first folded characters that
-   differ (0 = equal). Neither argument may be NULL (as on XP). */
+   lower case directly, every other character with Windows' default casing
+   table (XP: the invariant locale; Windows 2000, which has none: the system
+   default locale, whose lower-case mapping is that same table) -- so the
+   result is the same on every language edition of Windows. Returns the
+   difference of the first folded characters that differ (0 = equal). Neither
+   argument may be NULL (as on XP). */
 int    WuStrCompareNoCase(const WCHAR *first, const WCHAR *second);
 
 /* iswspace() of the C run-time in its default "C" locale: the six ASCII
