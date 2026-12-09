@@ -179,6 +179,9 @@ forward 1190 any NtReleaseKeyedEvent ExNtdll.NtReleaseKeyedEvent
 forward 1191 any NtWaitForKeyedEvent ExNtdll.NtWaitForKeyedEvent
 forward 1192 any RtlCaptureContext ExNtdll.RtlCaptureContext
 forward 1193 any RtlRandomEx ExNtdll.RtlRandomEx
+forward 1194 any LdrLockLoaderLock ExNtdll.LdrLockLoaderLock
+forward 1195 any LdrUnlockLoaderLock ExNtdll.LdrUnlockLoaderLock
+forward 1196 any _vsnwprintf ExNtdll._vsnwprintf
 end
 dll OLE32.DLL 5.0.2195.7034
 forward 306 any CoRegisterInitializeSpy ExOle.CoRegisterInitializeSpy

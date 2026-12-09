@@ -13,6 +13,9 @@ machine is not as Windows had it before ExWrapper:
     * Session Manager holds no AllowProtectedRenames and no pending
       PendingFileRenameOperations / PendingFileRenameOperations2;
     * the ExW2kServiceAccountHost service is gone;
+    * the event sources the install registers for Windows XP's faultrep.dll
+      ("Application Error", "Application Hang", "System Error"; Windows 2000
+      has none of them) are gone;
   registry, SOFTWARE hive:
     * SOFTWARE\\ExWrapper and the Add/Remove Programs entry are gone;
     * Winlogon\\SFCDisable is not the 0xFFFFFF9D earlier versions wrote;
@@ -22,6 +25,9 @@ machine is not as Windows had it before ExWrapper:
   files:
     * the ExWrapper modules (the package's modules\\*.dll in system32,
       wbem\\*.dll in system32\\wbem) are gone;
+    * the Windows XP system files the install added (the package's xpsys\\
+      payload: msvcp60.dll, faultrep.dll, dwwin.exe, dumprep.exe) are gone
+      from system32, and so are their SharedDLLs counts;
     * no file a replacement leaves beside its target (*.exnew, *.exwold,
       *.exwold1-9, *.new, *.cachenew) remains in system32 or its dllcache;
     * %ProgramFiles%\\ExWrapper is gone (the folder's real name is read from
@@ -66,6 +72,9 @@ SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # the one it adds.
 WINDOWS_INSTALLER_FILES = ("msi.dll", "msiexec.exe", "msihnd.dll", "msimsg.dll", "msisip.dll")
 WINDOWS_INSTALLER_ADDED = "MSIMSG.DLL.MUI"
+# The event sources the install registers for Windows XP's faultrep.dll.
+FAULTREP_EVENT_SOURCES = ("Application\\Application Error", "Application\\Application Hang",
+                          "System\\System Error")
 
 
 class OffsetFile:
@@ -209,6 +218,9 @@ def main():
                 finding("LEFT: Session Manager value %s = %r" % (name, value_of(session_manager, name)))
         if open_key(system_hive, control_set + "\\Services\\" + SERVICE_NAME) is not None:
             finding("LEFT: service %s" % SERVICE_NAME)
+        for source in FAULTREP_EVENT_SOURCES:
+            if open_key(system_hive, control_set + "\\Services\\EventLog\\" + source) is not None:
+                finding("LEFT: event source %s" % source)
 
         # ---- SOFTWARE ----
         for path in ("ExWrapper", "Microsoft\\Windows\\CurrentVersion\\Uninstall\\ExWrapper"):
@@ -235,6 +247,16 @@ def main():
         for module in sorted(os.listdir(wbem_dir)) if os.path.isdir(wbem_dir) else []:
             if module.lower().endswith(".dll") and volume.exists(*system32, "wbem", module):
                 finding("LEFT: system32\\wbem\\%s" % module)
+        xpsys_dir = os.path.join(arguments.package, "xpsys")
+        shared_dlls = open_key(software_hive, "Microsoft\\Windows\\CurrentVersion\\SharedDLLs")
+        shared_entries = [value.name().lower() for value in shared_dlls.values()] if shared_dlls else []
+        for name in sorted(os.listdir(xpsys_dir)) if os.path.isdir(xpsys_dir) else []:
+            if not name.lower().endswith((".dll", ".exe")):
+                continue
+            if volume.exists(*system32, name):
+                finding("LEFT: system32\\%s" % name)
+            if any(entry.endswith("\\system32\\" + name.lower()) for entry in shared_entries):
+                finding("LEFT: SharedDLLs count for system32\\%s" % name)
         for folder in (system32, system32 + ("dllcache",)):
             for name in volume.names(*folder):
                 if name.lower().endswith(REPLACEMENT_SUFFIXES):

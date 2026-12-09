@@ -106,7 +106,7 @@ and DLL-initialisation cost low.
 | Module | Host DLL | Functions | Highlights |
 |---|---|---|---|
 | ExKernel | kernel32 | 98 | **Set/GetDllDirectoryW/A** (process DLL-directory string, exact XP get/set contract), process/module info, GetModuleHandleEx, GetSystemRegistryQuota, **AddVectoredExceptionHandler** (→ExNtdll), **Side-by-Side activation contexts (12): CreateActCtxW/A, Activate/Deactivate/GetCurrentActCtx, AddRef/Release/ZombifyActCtx, QueryActCtxW, FindActCtxSectionStringW/A, FindActCtxSectionGuid** (manifest parser in exsxs.c; every lifetime/activation/query/find operation delegates to the ntdll Rtl*ActivationContext engine in ExNtdll, the XP architecture), **ConvertFiberToThread** (heap-validated fiber teardown — W2K keeps no HasFiberData TEB flag, so the FiberData slot is validated as a live process-heap block), **GetCPFileNameFromRegistry** (code-page→.nls name via the Nls\\CodePage registry table, language-neutral), pointer encoding, SList, time zones, Get/SetUserGeoID, LZ family (→lz32.dll), **NUMA topology (6): GetNumaHighestNodeNumber / GetNumaNodeProcessorMask / GetNumaProcessorNode / GetNumaAvailableMemoryNode / GetNumaProcessorMap / GetNumaAvailableMemory** (W2K's kernel lacks XP's NtQuerySystemInformation NUMA classes 0x37/0x3C; the single-node reality — node 0 owns every processor and all memory — is computed from GetSystemInfo/GlobalMemoryStatus, matching native XP on non-NUMA hardware, with ERROR_INVALID_PARAMETER for a bad node/processor; validated at 2 CPUs), **firmware-environment (4): Get/SetFirmwareEnvironmentVariableW/A** (legacy BIOS has no firmware variables, so these fail with ERROR_INVALID_FUNCTION exactly as native XP does on BIOS), **GetLogicalProcessorInformation** (the faithful XP wrapper over NtQuerySystemInformation class 0x49 in the ExNtdll foundation; synthesizes the single-package core/package/NUMA map from the live active-processor set), **NumaVirtualQueryNode** (walks the process working set via NtQueryVirtualMemory and maps each in-range resident page to its NUMA node; validated W2K==XP, count=4), **SetThreadUILanguage** (XP SP3's console-language choice; MSO.DLL calls it through its optional-entry table without a NULL test), **CreateMemoryResourceNotification / QueryMemoryResourceNotification** (open and read the low/high memory-condition events ExSvcHost keeps with XP's thresholds), **IsProcessInJob**, **GetVolumePathNamesForVolumeNameW**, **CopyFileExW / CopyFileExA with Windows XP's copy flags** (the augmented kernel32 forwards both here; `COPY_FILE_ALLOW_DECRYPTED_DESTINATION` -- which the Windows 2000 engine refuses, its bit being a private PrivCopyFileExW flag there -- is honoured, every other bit XP refuses is refused, and the genuine routines, kept at kernel32 ordinals 1100/1101, do the copy; Office 2010's document cache CSI.DLL needs it -- `exkernel_filecopy.c`), the **Side-by-Side loader integration** (`exsxs_loader.c`: the WinSxS store, the process default and the **system default** activation contexts, CreateProcess/LoadLibrary redirection -- see DEFERRED_LOWLEVEL.md B2), and **Windows XP's process-shutdown semantics** (`exkernel_shutdown.c`: kernel32's call to ntdll!LdrShutdownProcess reported to ExNtdll, so `RtlDllShutdownInProgress` turns TRUE before the first DLL_PROCESS_DETACH as on XP; Windows 2000's MLang keeps XP's object lifetime -- its private heap is left to a terminating process -- which ends OneNote's crash report on closing) |
-| ExNtdll  | ntdll    | 126 | **RTL in-memory IStream (16): RtlInitMemoryStream + Read/Seek/Stat/AddRef/Release/QueryInterface/CopyTo (and the read-only E_NOTIMPL methods), a faithful read-only memory stream**, **Keyed events (NtCreateKeyedEvent/NtOpenKeyedEvent/NtReleaseKeyedEvent/NtWaitForKeyedEvent, + Zw aliases): faithful user-mode rendezvous on W2K primitives**, **RTL AVL generic tables (10, incl. directory-style enumeration)**, **Vectored Exception Handling** (dispatcher hook), RtlCaptureContext/StackBackTrace, `_vsnwprintf`, IPv4/IPv6 address⇄text, Rtl SList, UNICODE_STRING helpers, `_CIcos/_CIsin/_CIsqrt/_CIlog`, X65599 hash, RtlComputeCrc32, **small Rtl helpers (8): RtlMapSecurityErrorToNtStatus (SEC_E_→NTSTATUS table), RtlGetLastNtStatus & RtlGetFrame/RtlPushFrame/RtlPopFrame (TEB fields at +0x0BF4/+0x0FB0), RtlAddressInSectionTable (PE RVA→file offset via RtlImageRvaToSection), RtlGetNativeSystemInformation (=NtQuerySystemInformation on 32-bit), RtlDllShutdownInProgress** (TRUE from kernel32's LdrShutdownProcess on, as on XP), **token-open Ex (4): NtOpenProcessTokenEx / NtOpenThreadTokenEx (+Zw aliases)** (open the token via the W2K base service, then apply the extra HandleAttributes), **RTL growable buffers (2): RtlpEnsureBufferSize + RtlMultiAppendUnicodeStringBuffer** (the static-to-heap RTL_BUFFER grow primitive and the multi-source UNICODE_STRING concatenator built on it), **RtlComputePrivatizedDllName_U** (SxS ".local" DLL-redirection path builder: reads PEB ImagePathName, emits `<dir>\<base>[.DLL]` and `<image>.Local\<base>[.DLL]`), **NtQuerySystemInformation foundation (+ZwQuerySystemInformation)** (supplies the three W2K-absent classes — SystemNumaProcessorMap 0x37, SystemNumaAvailableMemory 0x3C, SystemLogicalProcessorInformation 0x49 — at the ntdll layer and passes every other class through to genuine W2K ntdll; the kernel32 NUMA/logical-processor wrappers layer on top, as on XP), **SxS activation-context Rtl* family (11): RtlCreateActivationContext, Rtl{AddRef,Release,Zombify,Activate,Deactivate}ActivationContext, RtlGetActiveActivationContext, RtlIsActivationContextActive, RtlQueryInformationActivationContext, RtlFindActivationContextSection{String,Guid}** (the ntdll activation-context engine XP owns and kernel32 wraps: object lifetime with the XP notification contract, a per-thread activation stack, and section lookups; exsxs.c's kernel32 Act* API delegates here) |
+| ExNtdll  | ntdll    | 128 | **The loader lock for system components (2): LdrLockLoaderLock / LdrUnlockLoaderLock** (Windows 2000's own loader lock, PEB->LoaderLock, with XP's argument checks, cookie and TRY_ONLY answers; Windows XP's faultrep.dll holds it), **RTL in-memory IStream (16): RtlInitMemoryStream + Read/Seek/Stat/AddRef/Release/QueryInterface/CopyTo (and the read-only E_NOTIMPL methods), a faithful read-only memory stream**, **Keyed events (NtCreateKeyedEvent/NtOpenKeyedEvent/NtReleaseKeyedEvent/NtWaitForKeyedEvent, + Zw aliases): faithful user-mode rendezvous on W2K primitives**, **RTL AVL generic tables (10, incl. directory-style enumeration)**, **Vectored Exception Handling** (dispatcher hook), RtlCaptureContext/StackBackTrace, `_vsnwprintf` (the C runtime's string-stream contract, as XP's ntdll: exact fill, truncation, WEOF), IPv4/IPv6 address⇄text, Rtl SList, UNICODE_STRING helpers, `_CIcos/_CIsin/_CIsqrt/_CIlog`, X65599 hash, RtlComputeCrc32, **small Rtl helpers (8): RtlMapSecurityErrorToNtStatus (SEC_E_→NTSTATUS table), RtlGetLastNtStatus & RtlGetFrame/RtlPushFrame/RtlPopFrame (TEB fields at +0x0BF4/+0x0FB0), RtlAddressInSectionTable (PE RVA→file offset via RtlImageRvaToSection), RtlGetNativeSystemInformation (=NtQuerySystemInformation on 32-bit), RtlDllShutdownInProgress** (TRUE from kernel32's LdrShutdownProcess on, as on XP), **token-open Ex (4): NtOpenProcessTokenEx / NtOpenThreadTokenEx (+Zw aliases)** (open the token via the W2K base service, then apply the extra HandleAttributes), **RTL growable buffers (2): RtlpEnsureBufferSize + RtlMultiAppendUnicodeStringBuffer** (the static-to-heap RTL_BUFFER grow primitive and the multi-source UNICODE_STRING concatenator built on it), **RtlComputePrivatizedDllName_U** (SxS ".local" DLL-redirection path builder: reads PEB ImagePathName, emits `<dir>\<base>[.DLL]` and `<image>.Local\<base>[.DLL]`), **NtQuerySystemInformation foundation (+ZwQuerySystemInformation)** (supplies the three W2K-absent classes — SystemNumaProcessorMap 0x37, SystemNumaAvailableMemory 0x3C, SystemLogicalProcessorInformation 0x49 — at the ntdll layer and passes every other class through to genuine W2K ntdll; the kernel32 NUMA/logical-processor wrappers layer on top, as on XP), **SxS activation-context Rtl* family (11): RtlCreateActivationContext, Rtl{AddRef,Release,Zombify,Activate,Deactivate}ActivationContext, RtlGetActiveActivationContext, RtlIsActivationContextActive, RtlQueryInformationActivationContext, RtlFindActivationContextSection{String,Guid}** (the ntdll activation-context engine XP owns and kernel32 wraps: object lifetime with the XP notification contract, a per-thread activation stack, and section lookups; exsxs.c's kernel32 Act* API delegates here) |
 | ExComctl | comctl32 | 26 | DPA/DSA containers, window subclassing, **MRU lists** (CreateMRUListW/AddMRUStringW/EnumMRUListW/FreeMRUList) |
 | ExShell  | shell32  | 41 | ITEMIDLIST (PIDL) manipulation, **ILCreateFromPath[A/W]**, **ILLoadFromStream/ILSaveToStream**, **OpenRegStream** (name exports routed to W2K's own code at stable ordinals), shell task allocator, IsUserAnAdmin, Win32DeleteFile, SHCreateDirectory, SHTestTokenMembership, PathIsExe, IsNetDrive, IsLFNDrive, **SHCLSIDFromString** (strict brace-GUID parse → S_OK / CO_E_CLASSSTRING), **XP Shell Item: SHCreateShellItem** (IShellItem with every XP bind handler, IPersistIDList, IParentAndItem, IEnumShellItems), **SHCreateFileExtractIconW** (shell32 ordinal 743 on XP), **SHGetFolderPathAndSubDirW** |
 | ExSetup  | setupapi | 27 | string-table interning API + `pSetup` memory/path/code-page helpers, pSetupIsUserAdmin / DoesUserHavePrivilege / EnablePrivilege, **Setup{Get,Set}NonInteractiveMode** (process-global non-interactive switch, the 0x4 flag bit) |
@@ -541,6 +541,13 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   system32, Windows 2000 does not, so they could not load (OneNote tries `INKOBJ.DLL` at every
   start). The installer puts XP SP3's copy (taken from the user's own XP SP3 media) into
   system32 as a shared DLL, and **Office's ink components load**.
+- **Windows XP's error reporting** (`faultrep.dll`, with ExNtdll's loader lock): Office's ink
+  analysis (`IACOM2.DLL`) imports `faultrep.dll!ReportFault`, which Windows 2000 lacks, so it
+  could not load. The installer puts XP SP3's `faultrep.dll` and the two programs it starts
+  (`dwwin.exe`, `dumprep.exe`) into system32 the same way and registers the event sources XP
+  registers for it; the three ntdll functions `faultrep.dll` imports and Windows 2000 lacks --
+  `LdrLockLoaderLock` / `LdrUnlockLoaderLock` (the loader lock, Windows 2000's own) and
+  `_vsnwprintf` -- are ExNtdll's, held to XP's own ntdll case by case.
 - **Windows XP's process-shutdown semantics** (ExKernel): OneNote releases Internet Explorer's
   MLang objects while it exits, after Windows 2000's mlang.dll has already destroyed the private
   heap they live in (XP's MLang allocates them where they outlive every detach) -- "Microsoft
@@ -552,7 +559,8 @@ Besides Update Rollup 1 and Internet Explorer 6 SP1 (which ExWrapper's own setup
 the top of this README), three prerequisites come from Microsoft and are installed by the user
 (`OFFICE_INSTALL.md`): **DirectX 9.0c** (PowerPoint's OfficeArt calls Direct3D 9, part of Windows on XP SP2 and later;
 the February 2010 redistributable is the last that installs on Windows 2000), **Windows XP
-SP3's GDI+ assemblies and its `msvcp60.dll`**, taken from the user's own XP SP3 media before
+SP3's GDI+ assemblies, its `msvcp60.dll` and its error reporting** (`faultrep.dll`, `dwwin.exe`,
+`dumprep.exe`), taken from the user's own XP SP3 media before
 building the package (`tools/xp_winsxs_payload.py` and `tools/xp_system_payload.py <your XP SP3
 CD image or folder>`), and **Microsoft's MSXML 3.0 update for Windows 2000
 SP4** (KB955069, MS08-069) for SharePoint Workspace: Windows 2000 SP4's MSXML 3.0 SP5 does not
@@ -773,13 +781,18 @@ transcript and an exit code for unattended / scripted installs):
    (`%SystemRoot%\WinSxS`, read from the running system): a file already there is kept, every
    file added is recorded, and the uninstaller removes exactly those. Likewise **Windows XP
    SP3's own system32 files Windows 2000 does not ship** (`xpsys\`: `msvcp60.dll`, the Visual
-   C++ 6.0 C++ runtime Office's ink components import, from the user's XP SP3 media by
-   `tools/xp_system_payload.py`) go into system32 as shared DLLs: a copy of the same or a newer
-   version another program installed is kept (an older one is updated), ExWrapper's use is
-   counted under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs` like every
-   installer's, and the uninstaller removes a file only when no other program counts on it.
+   C++ 6.0 C++ runtime Office's ink components import, and `faultrep.dll` -- Windows XP's error
+   reporting, which Office's ink analysis imports -- with `dwwin.exe` and `dumprep.exe`, from
+   the user's XP SP3 media by `tools/xp_system_payload.py`) go into system32 as shared files: a
+   copy of the same or a newer version another program installed is kept (an older one is
+   updated), ExWrapper's use is counted under
+   `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs` like every installer's, and
+   the uninstaller removes a file only when no other program counts on it. With `faultrep.dll`
+   the installer registers the event sources Windows XP registers for it ("Application Error",
+   "Application Hang", "System Error"), each only where the machine has none of that name, and
+   the uninstaller removes those it registered.
 2. Adds Windows XP's functions to **this machine's own system DLLs** (kernel32, user32,
-   advapi32, ntdll, shell32, oleaut32, … -- 18 of them). The package carries no system DLL,
+   advapi32, ntdll, shell32, oleaut32, urlmon, … -- 19 of them). The package carries no system DLL,
    only `sysaug\sysdlls.recipe`: the export-table edits (forwarders to the `Ex*` modules, a few
    redirected exports whose originals stay reachable at ordinal-only aliases, names for
    ordinal-only functions) that `tools/sysdll_recipe.py` derives from the build's augmentation.
@@ -915,10 +928,11 @@ and two optional inputs of the same kind, both from the user's own Windows XP SP
   it the package still builds; programs that import `gdiplus.dll` (SharePoint Workspace) then
   cannot find GDI+.
 - `build/xp_system/` — Windows XP SP3's system32 files Windows 2000 does not ship
-  (`msvcp60.dll`), written by `python3 tools/xp_system_payload.py <XP SP3 CD .iso | CD folder |
-  XP SP3 system32 folder>` (each file checked: an x86 image with the expected version).
-  Without it the package still builds; Office's ink components (OneNote's ink among them) then
-  miss `msvcp60.dll`.
+  (`msvcp60.dll`, `faultrep.dll`, `dwwin.exe`, `dumprep.exe`), written by
+  `python3 tools/xp_system_payload.py <XP SP3 CD .iso | CD folder | XP SP3 system32 folder>`
+  (each file checked: an x86 image with the expected fixed file version). Without it the
+  package still builds; Office's ink components (OneNote's ink among them) then miss
+  `msvcp60.dll`, and its ink analysis `faultrep.dll`.
 
 The installer-based test harness (data disk + acceptance run on a clean SP4 + Rollup 1
 image) is described in `harness/INSTALL_NOTES.md`.
@@ -999,7 +1013,8 @@ simplest option). An application uses the shimmed functions either by resolving 
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:
                                 the Office 2010 applications' forwarders), FAT helpers,
                                 xp_winsxs_payload.py (XP SP3 GDI+ assemblies from the user's media),
-                                xp_system_payload.py (XP SP3's msvcp60.dll from the user's media),
+                                xp_system_payload.py (XP SP3's msvcp60.dll, faultrep.dll, dwwin.exe,
+                                dumprep.exe from the user's media),
                                 sysdll_recipe.py (the augmented system DLLs as a recipe of
                                 export-table edits)
   delta/*.missing.txt           per-DLL lists of XP functions missing from W2K

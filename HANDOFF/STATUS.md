@@ -5,7 +5,7 @@ later session can continue without re-deriving anything. This file is the index;
 current as work proceeds. The deep per-mechanism detail lives in `../DEFERRED_LOWLEVEL.md`;
 the user-facing overview in `../README.md`.
 
-Last updated: 2026-12-08 (session in progress; ExOleaut with DispCallFunc; SharePoint Workspace's MSXML 3.0 prerequisite; ExCrypt -- XP's crypt32: SharePoint Workspace creates its account; XP SP3's msvcp60.dll for Office's ink components, a shared DLL; OneNote's crash on closing fixed -- XP's process-shutdown semantics, Windows 2000's MLang heap; the installer augments the machine's own system DLLs -- per-installation WFP trust; the uninstall leaves a Windows that starts, as Windows had it -- Windows 2000's Session Manager refuses restart-time moves onto protected files).
+Last updated: 2026-12-09 (session in progress; Internet Explorer's feature control (ExUrlmon) and XP's exact SHRegGetValue, Internet Explorer 6 SP1 required; Windows XP's error reporting for Office's ink analysis -- faultrep.dll from the user's XP media, ExNtdll's loader lock, XP's exact _vsnwprintf; ExOleaut with DispCallFunc; SharePoint Workspace's MSXML 3.0 prerequisite; ExCrypt -- XP's crypt32: SharePoint Workspace creates its account; XP SP3's msvcp60.dll for Office's ink components, a shared DLL; OneNote's crash on closing fixed -- XP's process-shutdown semantics, Windows 2000's MLang heap; the installer augments the machine's own system DLLs -- per-installation WFP trust; the uninstall leaves a Windows that starts, as Windows had it -- Windows 2000's Session Manager refuses restart-time moves onto protected files).
 
 ---
 
@@ -237,11 +237,25 @@ Explorer 6 SP1 is now a hard prerequisite of the installer (exit code 7; its url
 InfoPath's CreateURLMonikerEx). The uninstaller restores a backup only while system32 still holds
 ExWrapper's version (an Internet Explorer update installed later stays) and refuses to run before
 the install's own restart. Test lab: `harness/make-ie6sp1-master.sh` makes
-`w2kinstall/w2kclean-ru1-ie6sp1.img`; the acceptance run on that master and the uninstall check on
-what it leaves are the verification (DEFERRED_LOWLEVEL.md, "Internet Explorer's feature control").
+`w2kinstall/w2kclean-ru1-ie6sp1.img`. Fresh acceptance run #21 on that master (2026-12-09): the
+installer augmented all 19 recipe DLLs, Internet Explorer 6 SP1's shlwapi and urlmon included;
+Office installed; 9 of 10 applications start (PowerPoint: DirectX 9.0c); the uninstall check on
+the machine it left: "RESULT: the machine is as Windows had it" (19 originals, Internet Explorer
+6 SP1's shlwapi/urlmon back byte for byte; the Windows Installer files Windows' own).
+`w2kinstall/w2koffice-run21-ie6.img` keeps that machine (ExWrapper + Office + IE6 SP1) as the
+master of later upgrade runs, with its data disk `exwdata-ie6.img`.
+2026-12-09: Windows XP's error reporting for Office's ink analysis (IACOM2.DLL imports
+`faultrep.dll!ReportFault`): XP SP3's `faultrep.dll`, `dwwin.exe`, `dumprep.exe` join the xpsys
+payload (shared files) with the event sources XP registers for `faultrep.dll`; the ntdll imports
+Windows 2000 lacks -- `LdrLockLoaderLock` / `LdrUnlockLoaderLock` (new in ExNtdll, Windows 2000's
+own loader lock with XP's contract) and `_vsnwprintf` (now the C runtime's exact contract: an
+exact fill, WEOF, the room arithmetic) -- are forwarded by the augmented ntdll; held to XP's ntdll
+in the emulator (`test/host/exntdll_loaderlock_hosttest.py`, 2032 checks) and on the target
+(`test/faultreptest.c`, comptest check 100); DEFERRED_LOWLEVEL.md, "Windows XP's error reporting
+for Office's ink analysis". Open there: `MiniDumpWriteDump` (Windows 2000's dbghelp lacks it).
 Next, in order: PowerPoint's DirectX 9.0c (`d3d9.dll`; the June 2010 redistributable carries no
-core runtime), the "Upload Center" popup at Picture Manager start, the empty product ID in
-File > Help.
+core runtime -- waiting for the February 2010 redistributable from the user), the "Upload Center"
+popup at Picture Manager start, the empty product ID in File > Help.
 
 How to repeat the WMI utility comparison on Windows 2000: stage `build/wmiutilstest.exe` as
 WMIUTEST.EXE, XP SP3's wmiutils.dll as XPWMIU.DLL (test lab only -- never committed or shipped),
@@ -253,10 +267,13 @@ the XP and EX reports must be identical, and XP's become `test/wmiutils_xp_refer
 
 How to repeat the application check after a change: `bash build/build.sh && bash
 build/build-excompat.sh && bash build/build-setup.sh && bash build/assemble_package.sh`, then
-`harness/build-exwdata.sh --refresh /home/claude/vm/exwdata-run5.img --output
-/home/claude/vm/exwdata-upgrade.img` and `EXW_MASTER_IMAGE=/home/claude/vm/w2kinstall/w2koffice-run5.img
+`harness/build-exwdata.sh --refresh /home/claude/vm/exwdata-ie6.img --output
+/home/claude/vm/exwdata-upgrade.img` and `EXW_MASTER_IMAGE=/home/claude/vm/w2kinstall/w2koffice-run21-ie6.img
 EXW_DATA_IMAGE=/home/claude/vm/exwdata-upgrade.img harness/run-acceptance.sh --upgrade`
-(~10 minutes; results as `OSMOKE:` lines on COM1, screenshots `acceptance-app-*.png`).
+(~10 minutes; results as `OSMOKE:` lines on COM1, screenshots `acceptance-app-*.png`). The
+run #5 master (`w2koffice-run5.img`) has no Internet Explorer 6 SP1, which the installer now
+requires: it serves only with an Internet Explorer 6 SP1 copy made by
+`EXW_SOURCE_MASTER=.../w2koffice-run5.img harness/make-ie6sp1-master.sh <out>`.
 Then the uninstall check on the machine that run left:
 `harness/run-uninstall-check.sh /home/claude/vm/w2kinstall/w2krun-acceptance.img` (~5 minutes;
 ends with "RESULT: the machine is as Windows had it", or the findings).

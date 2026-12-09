@@ -15,13 +15,23 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   (Common Files\\Microsoft Shared\\INK\\INKOBJ.DLL, INKDIV.DLL) and
                   the pen input service (wisptis.exe); OneNote tries to load
                   INKOBJ.DLL at every start.
+    faultrep.dll  Windows XP's error reporting (5.1.2600.5512): ReportFault
+                  and its relatives. Office 2010's ink analysis (IACOM2.DLL)
+                  imports it; without it that DLL cannot load at all.
+    dwwin.exe     The error report dialog faultrep.dll starts (10.0.5815.0).
+    dumprep.exe   The queued-report helper faultrep.dll starts (5.1.2600.5512).
+                  faultrep.dll's ntdll imports Windows 2000 lacks
+                  (LdrLockLoaderLock, LdrUnlockLoaderLock, _vsnwprintf) are
+                  ExNtdll's, through the augmented ntdll.dll.
 
 The files go into OUTPUT (default build/xp_system, git-ignored except for its
 PLACEHOLDER.txt); build/assemble_package.sh copies them into the package's
 xpsys\\ folder, and the installer puts each into system32 as a shared DLL: a
 copy of the same or a newer version another program installed is kept (an
 older one is updated), ExWrapper's use is counted under SharedDLLs, and the
-uninstaller removes the file only when no other program counts on it.
+uninstaller removes the file only when no other program counts on it. (The
+installer also registers the event sources XP names faultrep.dll for when it
+puts faultrep.dll there; see Section 10c of modules/exsetupgui/exwrapsetup.c.)
 
 Usage:
     python3 tools/xp_system_payload.py SOURCE [OUTPUT]
@@ -32,9 +42,9 @@ SOURCE is any one of:
       files on it are expanded with 7z or cabextract)
     * the system32 folder of a Windows XP SP3 installation
 
-Each file is checked to be an x86 PE image whose version resource names the
-expected product, so a file from the wrong place or the wrong release is
-refused.
+Each file is checked to be an x86 PE image whose version resource (its fixed
+file version) is the expected release, so a file from the wrong place or the
+wrong release is refused.
 """
 import os
 import shutil
@@ -50,25 +60,37 @@ REPOSITORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUTPUT = os.path.join(REPOSITORY, "build", "xp_system")
 
 # (file name in system32, its compressed name in the CD's I386 folder, the
-#  version resource's FileVersion must start with this)
+#  leading parts its fixed file version must have)
 PAYLOAD = (
-    ("msvcp60.dll", "MSVCP60.DL_", "6."),
+    ("msvcp60.dll", "MSVCP60.DL_", (6,)),
+    ("faultrep.dll", "FAULTREP.DL_", (5, 1, 2600)),
+    ("dwwin.exe", "DWWIN.EX_", (10, 0)),
+    ("dumprep.exe", "DUMPREP.EX_", (5, 1, 2600)),
 )
+
+VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD
 
 
 def file_version(data):
-    """The FileVersion string of a PE image's version resource, or ''."""
-    marker = "FileVersion".encode("utf-16-le") + b"\0\0"
-    position = data.find(marker)
-    if position < 0:
-        return ""
-    position += len(marker)
-    while position % 4:                                # the value is DWORD-aligned
-        position += 1
-    end = data.find(b"\0\0", position)
-    while end > 0 and (end - position) % 2:
-        end = data.find(b"\0\0", end + 1)
-    return data[position:end].decode("utf-16-le", errors="replace") if end > position else ""
+    """The fixed file version (major, minor, build, revision) of a PE image's
+    version resource, or None. The VS_VERSION_INFO block is found by its key,
+    and its VS_FIXEDFILEINFO by the signature right after it -- a search for a
+    "FileVersion" string would also match program text that names it (as
+    faultrep.dll's does)."""
+    key = "VS_VERSION_INFO".encode("utf-16-le") + b"\0\0"
+    position = data.find(key)
+    while position >= 0:
+        signature = data.find(VS_FIXEDFILEINFO_SIGNATURE.to_bytes(4, "little"), position, position + 64)
+        if signature >= 0 and signature + 16 <= len(data):
+            most = int.from_bytes(data[signature + 8:signature + 12], "little")
+            least = int.from_bytes(data[signature + 12:signature + 16], "little")
+            return (most >> 16, most & 0xFFFF, least >> 16, least & 0xFFFF)
+        position = data.find(key, position + 1)
+    return None
+
+
+def dotted(version):
+    return ".".join(str(part) for part in version) if version else "(none)"
 
 
 def read_from_folder(folder, name, compressed_name):
@@ -108,9 +130,9 @@ def collect(source, workspace):
             raise PayloadError("missing on the XP SP3 media: %s (I386\\%s)" % (name, compressed_name))
         check_file(data, ("image",), name)
         version = file_version(data)
-        if not version.startswith(version_prefix):
-            raise PayloadError("%s has version %r, expected %s*" % (name, version, version_prefix))
-        files[name] = (data, version)
+        if version is None or version[:len(version_prefix)] != version_prefix:
+            raise PayloadError("%s has version %s, expected %s.*" % (name, dotted(version), dotted(version_prefix)))
+        files[name] = (data, dotted(version))
     return files, origin
 
 

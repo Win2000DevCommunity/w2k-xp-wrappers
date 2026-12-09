@@ -159,6 +159,16 @@ clang $CFLAGS ../test/crypt32test.c -o crypt32test.obj
 lld-link $LDEXE crypt32test.obj kernel32.lib /out:crypt32test.exe
 PES="$PES crypt32test.exe"
 
+echo "== faultreptest.exe (on-target test of what Windows XP's error reporting needs) =="
+# Run on Windows 2000 after installing ExWrapper (with the xpsys payload): the
+# ntdll functions faultrep.dll imports (LdrLockLoaderLock, LdrUnlockLoaderLock,
+# _vsnwprintf, forwarded to ExNtdll) with XP's contracts, faultrep.dll loading
+# from the system folder, and its event sources. Same verdicts on Windows XP.
+# Console and COM1, "FAULTREP:" lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/faultreptest.c -o faultreptest.obj
+lld-link $LDEXE faultreptest.obj kernel32.lib advapi32.lib /out:faultreptest.exe
+PES="$PES faultreptest.exe"
+
 echo "== oleauti8test.exe (on-target comparison test of 64-bit integer OLE Automation) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
 # oleaut32.dll next to it as XPOLEAUT.DLL (test lab only, never shipped): every

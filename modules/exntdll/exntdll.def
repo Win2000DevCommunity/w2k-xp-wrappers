@@ -151,3 +151,8 @@ EXPORTS
     ExNtdllNoteLoaderShutdown
     ; --- additions for Mypal 78 ---
     SymFromAddr=ExNtdllSymFromAddr
+    ; --- the loader lock for system components (exntdll_loaderlock.c): XP's
+    ;     error reporting (faultrep.dll) holds it while it walks the loaded
+    ;     modules. The lock itself is Windows 2000's (PEB->LoaderLock). ---
+    LdrLockLoaderLock=ExNtdllLdrLockLoaderLock
+    LdrUnlockLoaderLock=ExNtdllLdrUnlockLoaderLock

@@ -82,10 +82,11 @@ copy /y "%EXW%\wfptrust.log" %LOGS%\WFPTRUST.LOG >nul 2>&1
 pushd %PAYLOAD%\msi45
 for %%F in (msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
 popd
-rem     Windows XP's own system32 files (msvcp60.dll), when the payload carries
-rem     them: the test machine has no other copy, so the installer's is expected
+rem     Windows XP's own system32 files (msvcp60.dll, faultrep.dll, dwwin.exe,
+rem     dumprep.exe), when the payload carries them: the test machine has no
+rem     other copy, so the installer's is expected
 if exist %PAYLOAD%\xpsys\*.dll pushd %PAYLOAD%\xpsys
-if exist %PAYLOAD%\xpsys\*.dll for %%F in (*.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-XPSYS-DIFFERS %%F >COM1)
+if exist %PAYLOAD%\xpsys\*.dll for %%F in (*.dll *.exe) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-XPSYS-DIFFERS %%F >COM1)
 if exist %PAYLOAD%\xpsys\*.dll popd
 for %%F in (ExRpcrt4-diag.dll ExRpcrt4-trace.dll ExRpcrt4-gpa.dll ExCompat-trace.dll) do if exist "%SystemRoot%\system32\%%F" echo GAES3-STALE-DIAGNOSTIC %%F >COM1
 echo GAES3-INSTALL-VERIFIED >COM1
@@ -125,6 +126,11 @@ rem     Windows XP's crypt32 behaviour through the installed crypt32 (SharePoint
 rem     Workspace protects its account with CryptProtectData and no description)
 if exist %SRC%\CRYPT32T.EXE %SRC%\CRYPT32T.EXE
 if exist %SRC%\CRYPT32T.EXE echo GAES3-CRYPT32-RC=%errorlevel% >COM1
+rem     what Windows XP's error reporting (faultrep.dll, which Office's ink
+rem     analysis imports) needs: ntdll's loader-lock functions and _vsnwprintf
+rem     through the installed ntdll, faultrep.dll itself, its event sources
+if exist %SRC%\FAULTRPT.EXE %SRC%\FAULTRPT.EXE
+if exist %SRC%\FAULTRPT.EXE echo GAES3-FAULTREP-RC=%errorlevel% >COM1
 rem     64-bit integer OLE Automation (VT_I8/VT_UI8) and SetOaNoCache through the
 rem     installed oleaut32, compared with Windows XP's own DLL when the test lab
 rem     staged it (report OLEI8RPT.TXT next to the program)

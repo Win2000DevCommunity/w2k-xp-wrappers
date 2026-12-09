@@ -641,6 +641,12 @@ static DWORD WINAPI KeWorker(LPVOID param)
 }
 
 /*---------------------------------------------------------------------------
+  Loader-lock check support (ntdll LdrLockLoaderLock / LdrUnlockLoaderLock):
+  the checks are shared with the on-target error-reporting test.
+---------------------------------------------------------------------------*/
+#include "loaderlock_checks.h"
+
+/*---------------------------------------------------------------------------
   Credential Manager check support (advapi32 Cred*). The public CREDENTIALW
   structure (wincred.h layout, unchanged since XP) is defined here so the test
   constructs and reads it at the real field offsets -- the XP-native round-trip
@@ -4467,6 +4473,26 @@ int main(void)
             if (launched != 0)                      fail |= 1u << 5;
 
             if (fail == 0) aps("PASS host enum/launch/install contract (fails closed, no config)");
+            else { aps("FAIL mask="); aph(fail); }
+            nl();
+        }
+    }
+
+    /* ---- 100. ntdll: LdrLockLoaderLock / LdrUnlockLoaderLock (ExNtdll).
+       XP's error reporting (faultrep.dll) holds the loader lock with these.
+       The verdicts depend only on XP's contract (test/loaderlock_checks.h):
+       argument checks in XP's order, the cookie layout (thread id bits
+       16..27, a process-wide acquisition count in bits 0..15), TRY_ONLY's
+       "not acquired" answer while another thread holds the lock, the lock
+       being PEB->LoaderLock, and a cookie only its own thread can give back. */
+    {
+        PFN_LdrLockLoaderLock   pLock   = (PFN_LdrLockLoaderLock)  resolveIn (g_ntdll, g_exntdll, "LdrLockLoaderLock");
+        PFN_LdrUnlockLoaderLock pUnlock = (PFN_LdrUnlockLoaderLock)resolveIn2(g_ntdll, g_exntdll, "LdrUnlockLoaderLock");
+        begin("loader-lock");
+        if (!pLock || !pUnlock) { aps("UNRESOLVED"); nl(); }
+        else {
+            unsigned fail = RunLoaderLockChecks(pLock, pUnlock);
+            if (fail == 0) aps("PASS acquire/recursive/foreign-cookie/argument-order/try-only/held-elsewhere");
             else { aps("FAIL mask="); aph(fail); }
             nl();
         }

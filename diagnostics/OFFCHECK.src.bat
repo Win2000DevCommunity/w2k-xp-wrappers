@@ -7,7 +7,9 @@ rem
 rem   1. Side-by-Side as COM uses it: load Office's WMI provider OSPPWMI.DLL the
 rem      way COM loads an in-process server and list the modules it resolves
 rem      to -- its Visual C++ 2008 runtime must come from the WinSxS store
-rem      (OFFSMOKE.EXE /load);
+rem      (OFFSMOKE.EXE /load); and Outlook's Social Connector add-in the same
+rem      way (Internet Explorer's feature control, ExUrlmon), and Office's ink
+rem      analysis IACOM2.DLL (Windows XP's error reporting, faultrep.dll);
 rem   2. licensing: Office's own OSPP.VBS /dstatus, which goes through that WMI
 rem      provider (and the WMI utility classes it creates, system32\wbem\
 rem      wmiutils.dll) and the Office Software Protection Platform service;
@@ -36,6 +38,27 @@ set OSPPWMI=%SHARED%\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.D
 if not exist "%OSPPWMI%" echo OFFCHECK-NO-OSPPWMI >COM1
 if exist "%OSPPWMI%" %SRC%\OFFSMOKE.EXE /load "%OSPPWMI%" > %LOGS%\OSPPWMI.TXT
 if exist "%OSPPWMI%" echo OFFCHECK-OSPPWMI-LOAD-RC=%errorlevel% >COM1
+
+rem --- 1a. Outlook's Social Connector add-in, loaded as Outlook loads it: it
+rem         imports urlmon!CoInternetSetFeatureEnabled (Internet Explorer's
+rem         feature control, Windows XP SP2's), which the augmented urlmon.dll
+rem         forwards to ExUrlmon -- RC 0 when every import resolves ---
+set SOCIALCONNECTOR=%OFFICE14%\SOCIALCONNECTOR.DLL
+if not exist "%SOCIALCONNECTOR%" echo OFFCHECK-NO-SOCIALCONNECTOR >COM1
+if exist "%SOCIALCONNECTOR%" %SRC%\OFFSMOKE.EXE /load "%SOCIALCONNECTOR%" > %LOGS%\SOCIALCONNECTOR.TXT
+if exist "%SOCIALCONNECTOR%" echo OFFCHECK-SOCIALCONNECTOR-LOAD-RC=%errorlevel% >COM1
+
+rem --- 1b0. Office's ink analysis, IACOM2.DLL, loaded the same way: it imports
+rem         faultrep.dll (Windows XP's error reporting, from the user's XP media
+rem         through the installer's xpsys payload), whose ntdll imports Windows
+rem         2000 lacks (LdrLockLoaderLock, LdrUnlockLoaderLock, _vsnwprintf) the
+rem         augmented ntdll.dll forwards to ExNtdll -- RC 0 when all resolve ---
+set IACOM2=%SHARED%\Microsoft Shared\OFFICE14\IACOM2.DLL
+if not exist "%IACOM2%" echo OFFCHECK-NO-IACOM2 >COM1
+if exist "%IACOM2%" %SRC%\OFFSMOKE.EXE /load "%IACOM2%" > %LOGS%\IACOM2.TXT
+if exist "%IACOM2%" echo OFFCHECK-IACOM2-LOAD-RC=%errorlevel% >COM1
+if exist "%SystemRoot%\system32\faultrep.dll" echo OFFCHECK-FAULTREP-PRESENT >COM1
+if not exist "%SystemRoot%\system32\faultrep.dll" echo OFFCHECK-NO-FAULTREP >COM1
 
 rem --- 1b. Windows XP's WMI utility classes, which OSPPWMI.DLL creates (the
 rem         path parser in Initialize, the WQL parser for every query): the

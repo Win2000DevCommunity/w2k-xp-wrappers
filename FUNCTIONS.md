@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **630 functions** across **21 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **632 functions** across **21 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -10,10 +10,12 @@ running system so the wrappers work on **every localized Windows 2000**.
 Status key:  **✓ provided** — the export is served by the shim layer on W2K
 (either a new W2K-correct implementation or a verified pass-through forward).
 
-## `exntdll` — NTDLL.DLL  (122 exports)
+## `exntdll` — NTDLL.DLL  (124 exports)
 
 Native API / RtlXxx, heap, sync, native calls
 
+- ✓ `LdrLockLoaderLock`
+- ✓ `LdrUnlockLoaderLock`
 - ✓ `NtCreateKeyedEvent`
 - ✓ `NtOpenKeyedEvent`
 - ✓ `NtOpenProcessTokenEx`

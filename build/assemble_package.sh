@@ -23,8 +23,9 @@
 #                               and the system default), in XP's WinSxS layout ->
 #                               <Windows>\WinSxS (optional: user-supplied)
 #       xpsys\                  Windows XP SP3's own system32 files Windows 2000
-#                               does not ship (msvcp60.dll) -> system32, as a shared
-#                               DLL (optional: user-supplied)
+#                               does not ship (msvcp60.dll, faultrep.dll, dwwin.exe,
+#                               dumprep.exe) -> system32, as shared files (optional:
+#                               user-supplied)
 #
 # The system-DLL recipe is in git: build/sysdlls.recipe, written by
 # tools/sysdll_recipe.py from the build's augmented Rollup 1 DLLs
@@ -36,9 +37,9 @@
 #   build/msi45_redist/      the Installer 4.5 redistributable files (MSI45_SRC)
 #   build/xp_winsxs/         XP SP3's GDI+ + system default assemblies (XP_WINSXS_SRC),
 #                            laid out by tools/xp_winsxs_payload.py from XP SP3 media
-#   build/xp_system/         XP SP3's system32 files Windows 2000 lacks: msvcp60.dll
-#                            (XP_SYSTEM_SRC), taken by tools/xp_system_payload.py from
-#                            XP SP3 media
+#   build/xp_system/         XP SP3's system32 files Windows 2000 lacks: msvcp60.dll,
+#                            faultrep.dll, dwwin.exe, dumprep.exe (XP_SYSTEM_SRC),
+#                            taken by tools/xp_system_payload.py from XP SP3 media
 # Each holds a tracked PLACEHOLDER.txt explaining how to regenerate/obtain it.
 #
 # The recipe describes the UNION of the project's two augmentation campaigns
@@ -72,7 +73,8 @@ XP_WINSXS="${XP_WINSXS_SRC:-$B/xp_winsxs}"
 # Windows XP SP3's own system32 files that Windows 2000 does not ship
 # (tools/xp_system_payload.py takes them from the user's XP SP3 media).
 # Optional: without them the package is complete except that Office's ink
-# components (OneNote's ink among them) miss msvcp60.dll.
+# components (OneNote's ink among them) miss msvcp60.dll, and its ink analysis
+# Windows XP's error reporting (faultrep.dll).
 XP_SYSTEM="${XP_SYSTEM_SRC:-$B/xp_system}"
 DIST="${DIST:-../dist/ExWrapperSetup}"
 
@@ -216,13 +218,15 @@ fi
 [ -f "$XP_WINSXS/PLACEHOLDER.txt" ] && mkdir -p "$DIST/winsxs" && cp -f "$XP_WINSXS/PLACEHOLDER.txt" "$DIST/winsxs/"
 
 echo "== xpsys\\  (Windows XP SP3 system32 files Windows 2000 lacks -> system32, shared) =="
-# Flat: each file goes to system32 under its own name, as a shared DLL -- the
+# Flat: each file goes to system32 under its own name, as a shared file -- the
 # installer keeps a copy of the same or a newer version another program put
 # there, updates an older one, and counts its use under SharedDLLs, so its
-# uninstall removes the file only when no other program uses it.
+# uninstall removes the file only when no other program uses it. Files an
+# earlier assembly left here that the payload no longer has are removed first.
 mkdir -p "$DIST/xpsys"
+find "$DIST/xpsys" -maxdepth 1 -type f \( -iname '*.dll' -o -iname '*.exe' \) -delete
 xp_system_count=0
-for xp_system_file in "$XP_SYSTEM"/*.dll; do
+for xp_system_file in "$XP_SYSTEM"/*.dll "$XP_SYSTEM"/*.exe; do
     [ -f "$xp_system_file" ] || continue
     cp -f "$xp_system_file" "$DIST/xpsys/"
     xp_system_count=$((xp_system_count + 1))
@@ -230,8 +234,9 @@ done
 if [ "$xp_system_count" -gt 0 ]; then
     echo "   xpsys: $xp_system_count files"
 else
-    echo "   (none: msvcp60.dll for Office's ink components is not included;"
-    echo "    see $XP_SYSTEM/PLACEHOLDER.txt and tools/xp_system_payload.py)"
+    echo "   (none: msvcp60.dll for Office's ink components and faultrep.dll for its ink"
+    echo "    analysis are not included; see $XP_SYSTEM/PLACEHOLDER.txt and"
+    echo "    tools/xp_system_payload.py)"
 fi
 [ -f "$XP_SYSTEM/PLACEHOLDER.txt" ] && cp -f "$XP_SYSTEM/PLACEHOLDER.txt" "$DIST/xpsys/"
 

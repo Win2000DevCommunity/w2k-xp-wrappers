@@ -236,6 +236,7 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define KEY_ALL_ACCESS        0x000F003Fu
 #define REG_OPTION_NON_VOLATILE 0u
 #define REG_SZ                1u
+#define REG_EXPAND_SZ         2u
 #define REG_DWORD             4u
 #define REG_BINARY            3u
 #define REG_MULTI_SZ          7u
@@ -2004,17 +2005,23 @@ static void RemoveSideBySideAssemblies(void)
 /*===========================================================================
   Section 10c -- Windows XP system32 files Windows 2000 does not ship.
 
-  Some programs written for Windows XP need a DLL that every Windows XP has in
-  system32 and Windows 2000 lacks altogether -- a whole Microsoft runtime
-  library rather than a Windows API ExWrapper could implement: msvcp60.dll,
-  the Visual C++ 6.0 C++ runtime, which Office 2010's ink components import
-  (INKOBJ.DLL -- loaded by OneNote --, INKDIV.DLL, the pen input service).
+  Some programs written for Windows XP need a file that every Windows XP has in
+  system32 and Windows 2000 lacks altogether -- a whole Microsoft component
+  rather than a Windows API ExWrapper could implement:
+    * msvcp60.dll, the Visual C++ 6.0 C++ runtime, which Office 2010's ink
+      components import (INKOBJ.DLL -- loaded by OneNote --, INKDIV.DLL, the
+      pen input service);
+    * faultrep.dll, Windows XP's error reporting, which Office's ink analysis
+      (IACOM2.DLL) imports, with the two programs it starts, dwwin.exe (the
+      report dialog) and dumprep.exe (queued reports). Its ntdll imports that
+      Windows 2000 lacks (LdrLockLoaderLock, LdrUnlockLoaderLock, _vsnwprintf)
+      are ExNtdll's, through the augmented ntdll.dll (Section 10d).
   tools/xp_system_payload.py takes such files from the user's own Windows XP
   SP3 media into the media's xpsys\ folder; this step puts each into system32
-  under its own name. (Checked against a stock Windows 2000 SP4: msvcp60.dll
-  is not there, it is not in Windows File Protection's list (sfcfiles.dll),
-  and every function XP SP3's copy imports exists in Windows 2000's msvcrt.dll
-  and kernel32.dll.)
+  under its own name. (Checked against a stock Windows 2000 SP4: none of them
+  is there, none is in Windows File Protection's list (sfcfiles.dll), and
+  every other function their XP SP3 copies import exists in Windows 2000 with
+  Internet Explorer 6 SP1.)
 
   msvcp60.dll is also the classic SHARED runtime: many programs' installers
   put their own copy into system32. ExWrapper follows the convention every
@@ -2032,6 +2039,15 @@ static void RemoveSideBySideAssemblies(void)
     * the uninstaller gives the reference back and removes the file only when
       no other user remains.
   The names ExWrapper holds a reference for are recorded (XpSysFile<n>).
+
+  faultrep.dll writes its reports to the event log under the sources Windows
+  XP registers for it (hivesys.inf): "Application Error" and "Application
+  Hang" in the Application log, "System Error" in the System log, each with
+  faultrep.dll as its message file. Windows 2000 has none of them. While
+  ExWrapper holds faultrep.dll, each source the machine does not have is
+  registered as XP does and recorded (XpEventSource<n>); a source of that
+  name another program registered is left alone. The uninstaller removes the
+  recorded ones -- only while they still are as ExWrapper wrote them.
 ===========================================================================*/
 #define XPSYS_MAX_FILES 16
 
@@ -2125,6 +2141,132 @@ static void ReleaseXpSystemFile(const WCHAR *name)
     if (!DeleteFileW(path)) ScheduleDelete(path);
 }
 
+/* The payload's files: the DLLs and programs tools/xp_system_payload.py takes
+   from the XP media (the folder can also hold its PLACEHOLDER.txt). */
+static BOOL IsXpSystemPayloadFile(const WCHAR *name)
+{
+    ULONG length = WLen(name);
+    return length > 4 && (WSameFileName(name + length - 4, L".dll") ||
+                          WSameFileName(name + length - 4, L".exe"));
+}
+
+/* faultrep.dll's event sources, as Windows XP registers them (hivesys.inf):
+   "<log>\<source>" under HKLM\SYSTEM\CurrentControlSet\Services\EventLog. The
+   message file is written as XP writes it, %SystemRoot% expanded by the Event
+   Viewer to the machine's own Windows folder. */
+#define XPSYS_MAX_EVENT_SOURCES 4
+#define EVENT_SOURCE_TYPES_SUPPORTED 7u       /* error, warning, information */
+static const WCHAR kEventLogKey[] = L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\";
+static const WCHAR kFaultrepMessageFile[] = L"%SystemRoot%\\System32\\faultrep.dll";
+static const WCHAR *const kFaultrepEventSources[] = {
+    L"Application\\Application Error",
+    L"Application\\Application Hang",
+    L"System\\System Error",
+};
+#define FAULTREP_EVENT_SOURCE_COUNT (sizeof(kFaultrepEventSources) / sizeof(kFaultrepEventSources[0]))
+
+static void EventSourceKeyPath(WCHAR *path, const WCHAR *logAndSource)
+{
+    ULONG p = 0;
+    WAppend(path, &p, kEventLogKey);
+    WAppend(path, &p, logAndSource);
+    path[p] = 0;
+}
+
+static BOOL EventSourceExists(const WCHAR *logAndSource)
+{
+    static WCHAR path[260];
+    HKEY key;
+    EventSourceKeyPath(path, logAndSource);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key) != ERROR_SUCCESS) return FALSE;
+    RegCloseKey(key);
+    return TRUE;
+}
+
+/* TRUE when the source is still exactly as RegisterFaultrepEventSource wrote it. */
+static BOOL EventSourceIsExWrappers(const WCHAR *logAndSource)
+{
+    static WCHAR path[260], messageFile[MAX_PATH];
+    HKEY key;
+    DWORD type = 0, size = sizeof(messageFile) - sizeof(WCHAR), types = 0, typesSize = sizeof(types);
+    BOOL same;
+    EventSourceKeyPath(path, logAndSource);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key) != ERROR_SUCCESS) return FALSE;
+    same = RegQueryValueExW(key, L"EventMessageFile", 0, &type, (BYTE *)messageFile, &size) == ERROR_SUCCESS &&
+           type == REG_EXPAND_SZ;
+    if (same) {
+        messageFile[size / sizeof(WCHAR)] = 0;
+        same = WSameFileName(messageFile, kFaultrepMessageFile) &&
+               RegQueryValueExW(key, L"TypesSupported", 0, &type, (BYTE *)&types, &typesSize) == ERROR_SUCCESS &&
+               type == REG_DWORD && types == EVENT_SOURCE_TYPES_SUPPORTED;
+    }
+    RegCloseKey(key);
+    return same;
+}
+
+static BOOL RegisterFaultrepEventSource(const WCHAR *logAndSource)
+{
+    static WCHAR path[260];
+    HKEY key;
+    BOOL written;
+    EventSourceKeyPath(path, logAndSource);
+    if (!OpenHklmWrite(path, &key)) return FALSE;
+    written = RegSetValueExW(key, L"EventMessageFile", 0, REG_EXPAND_SZ, (const BYTE *)kFaultrepMessageFile,
+                             (WLen(kFaultrepMessageFile) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+    RegSetDword(key, L"TypesSupported", EVENT_SOURCE_TYPES_SUPPORTED);
+    RegCloseKey(key);
+    return written;
+}
+
+/* The sources an earlier installation recorded as ExWrapper's. */
+static int ReadRecordedEventSources(WCHAR names[XPSYS_MAX_EVENT_SOURCES][64])
+{
+    int count = (int)RegGetExWrapperDword(L"XpEventSourceCount"), i;
+    if (count > XPSYS_MAX_EVENT_SOURCES) count = XPSYS_MAX_EVENT_SOURCES;
+    for (i = 0; i < count; i++) {
+        WCHAR valueName[32]; ULONG p = 0;
+        WAppendAscii(valueName, &p, "XpEventSource"); WAppendUInt(valueName, &p, (unsigned)i);
+        RegGetExWrapperSz(valueName, names[i], 64);
+    }
+    return count;
+}
+
+/* While ExWrapper holds faultrep.dll: register the sources the machine lacks
+   and record those that are ExWrapper's (an earlier installation's stay so). */
+static void InstallFaultrepEventSources(HKEY record)
+{
+    static WCHAR earlier[XPSYS_MAX_EVENT_SOURCES][64];
+    int earlierCount = ReadRecordedEventSources(earlier), recorded = 0, i;
+    unsigned source;
+    for (source = 0; source < FAULTREP_EVENT_SOURCE_COUNT; source++) {
+        const WCHAR *name = kFaultrepEventSources[source];
+        BOOL heldBefore = FALSE, ours;
+        for (i = 0; i < earlierCount; i++)
+            if (WSameFileName(earlier[i], name)) heldBefore = TRUE;
+        if (EventSourceExists(name))
+            ours = heldBefore;                               /* another program's stays its own */
+        else
+            ours = RegisterFaultrepEventSource(name);
+        if (ours && record && recorded < XPSYS_MAX_EVENT_SOURCES)
+            RegRecordItem(record, "XpEventSource", recorded++, name);
+    }
+    if (record) RegSetDword(record, L"XpEventSourceCount", (DWORD)recorded);
+}
+
+/* Remove the sources recorded as ExWrapper's, each only while it is still as
+   ExWrapper wrote it; the record itself goes with the install record. */
+static void RemoveFaultrepEventSources(HKEY record)
+{
+    static WCHAR names[XPSYS_MAX_EVENT_SOURCES][64], path[260];
+    int count = ReadRecordedEventSources(names), i;
+    for (i = 0; i < count; i++) {
+        if (!names[i][0] || !EventSourceIsExWrappers(names[i])) continue;
+        EventSourceKeyPath(path, names[i]);
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, path);
+    }
+    if (record) RegSetDword(record, L"XpEventSourceCount", 0);
+}
+
 static void InstallXpSystemFiles(HKEY record)
 {
     static WCHAR mediaFolder[520], search[520], source[520], target[520];
@@ -2132,6 +2274,7 @@ static void InstallXpSystemFiles(HKEY record)
     static BOOL  earlierStillShipped[XPSYS_MAX_FILES];
     static WIN32_FIND_DATAW found;
     int earlierCount, i, recorded = 0;
+    BOOL faultrepHeld = FALSE;
     HANDLE find;
 
     PathJoin(mediaFolder, g_mediaDir, L"xpsys");
@@ -2150,13 +2293,14 @@ static void InstallXpSystemFiles(HKEY record)
         earlierStillShipped[i] = FALSE;
     }
 
-    PathJoin(search, mediaFolder, L"*.dll");
+    PathJoin(search, mediaFolder, L"*.*");
     find = FindFirstFileW(search, &found);
     if (find != INVALID_HANDLE_VALUE) {
         do {
             BOOL present, heldBefore = FALSE, kept = FALSE, done;
             ULONG p = 0;
             if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            if (!IsXpSystemPayloadFile(found.cFileName)) continue;
             PathJoin(source, mediaFolder, found.cFileName);
             PathJoin(target, g_sysDir, found.cFileName);
             for (i = 0; i < earlierCount; i++)
@@ -2185,6 +2329,8 @@ static void InstallXpSystemFiles(HKEY record)
             if (done && !heldBefore) SharedDllAddReference(target, present);
             if ((done || heldBefore) && record && recorded < XPSYS_MAX_FILES)
                 RegRecordItem(record, "XpSysFile", recorded++, found.cFileName);
+            if ((done || heldBefore) && WSameFileName(found.cFileName, L"faultrep.dll"))
+                faultrepHeld = TRUE;
         } while (FindNextFileW(find, &found));
         FindClose(find);
     }
@@ -2195,6 +2341,10 @@ static void InstallXpSystemFiles(HKEY record)
         if (earlier[i][0] && !earlierStillShipped[i]) ReleaseXpSystemFile(earlier[i]);
 
     if (record) RegSetDword(record, L"XpSysFileCount", (DWORD)recorded);
+
+    /* faultrep.dll's event sources follow ExWrapper's hold on faultrep.dll. */
+    if (faultrepHeld) InstallFaultrepEventSources(record);
+    else              RemoveFaultrepEventSources(record);
 }
 
 /* Uninstall: give back every reference InstallXpSystemFiles recorded; a file is
@@ -3211,9 +3361,11 @@ static void DoUninstall(void)
     if (!DeleteFileW(dst)) ScheduleDelete(dst);
     ProgressStep();
 
-    /* ... the Windows XP side-by-side assemblies and system files ... */
+    /* ... the Windows XP side-by-side assemblies and system files, and the
+       event sources registered for faultrep.dll ... */
     RemoveSideBySideAssemblies();
     RemoveXpSystemFiles();
+    RemoveFaultrepEventSources(0);
 
     /* ... the WFP trust (both catalogs, both roots) and the switch earlier
        versions set, the augmented copies made on this machine (<install

@@ -1792,9 +1792,9 @@ minute. Its trace is under way on the first-start state (a fresh copy of the run
 ExWrapper upgraded, OneNote started alone under the tracer). Found and fixed: see the next
 section.
 
-**Still open around ink:** IACOM2.DLL (ink analysis, Office's own) imports `faultrep.dll`
-(`ReportFault`, Windows XP's error reporting), which Windows 2000 lacks; it is loaded only when
-ink analysis is used.
+**Ink analysis:** IACOM2.DLL (ink analysis, Office's own) imports `faultrep.dll`
+(`ReportFault`, Windows XP's error reporting), which Windows 2000 lacks -- see "Windows XP's error
+reporting for Office's ink analysis" below.
 
 ### Office 2010: OneNote's crash report on closing — Windows 2000's MLang heap (2026-12-08)
 
@@ -1944,6 +1944,89 @@ Explorer's own and moves the forwards whose recipe ordinals its larger export ta
 (`test/host/exaugment_hosttest.py` applies the committed recipe to Internet Explorer 6 SP1's
 files: 15 forwards added and 12 native in shlwapi, 4 added in urlmon, every original export and
 section unchanged).
+
+### Windows XP's error reporting for Office's ink analysis: faultrep.dll, ExNtdll's loader lock (2026-12-09)
+
+**What was missing.** Office's ink analysis, `Common Files\Microsoft Shared\OFFICE14\IACOM2.DLL`,
+imports `faultrep.dll!ReportFault` (and MSVCR90 through Side-by-Side), so on Windows 2000 it cannot
+load at all: `faultrep.dll` is Windows XP's error reporting, in every XP's system32 and in no
+Windows 2000. Checked against a Windows 2000 SP4 + Rollup 1 + Internet Explorer 6 SP1 system:
+XP SP3's `faultrep.dll` (5.1.2600.5512) finds every import except three in ntdll --
+`LdrLockLoaderLock`, `LdrUnlockLoaderLock`, `_vsnwprintf`; the two programs it starts, `dwwin.exe`
+(10.0.5815.0, the report dialog) and `dumprep.exe` (5.1.2600.5512, queued and kernel reports),
+find all of theirs (Internet Explorer 6 SP1's comctl32 and wininet included); none of the three
+files is in Windows 2000's Windows File Protection list (`sfcfiles.dll`).
+
+**Deployment.** Like `msvcp60.dll`, the three files are Microsoft's and come from the user's own XP
+SP3 media: `tools/xp_system_payload.py` (now four files, each checked by its fixed file version --
+a search for a "FileVersion" string matched program text in `faultrep.dll`, which names it) ->
+`build/xp_system/` -> the package's `xpsys\` -> the installer (Section 10c), as shared files
+(SharedDLLs; a same-or-newer copy kept; the uninstaller removes a file only when no other user
+remains). While ExWrapper holds `faultrep.dll` the installer registers the event sources Windows
+XP's `hivesys.inf` registers for it -- `Application\Application Error`, `Application\Application
+Hang`, `System\System Error` under `SYSTEM\CurrentControlSet\Services\EventLog`, each with
+`EventMessageFile` = `%SystemRoot%\System32\faultrep.dll` (REG_EXPAND_SZ, expanded by the Event
+Viewer to the machine's own Windows folder) and `TypesSupported` = 7 -- so the reports
+`faultrep.dll` writes to the event log are readable (Windows 2000 has none of these sources; XP
+also names `xpsp2res.dll` for Application Error, which ExWrapper does not deploy). A source of that
+name another program registered is left alone; those ExWrapper registered are recorded
+(`XpEventSource<n>`) and the uninstaller removes them while they still are as written. The
+`PCHealth\ErrorReporting` settings are not written: `faultrep.dll`'s built-in defaults
+(`DoReport` 1, `ShowUI` 1, `AllOrNone` 1, `IncludeMicrosoftApps` 1, `IncludeWindowsApps` 1,
+`IncludeKernelFaults` 1; its settings reader at 0x6945f880) are the very values XP's setup writes.
+
+**LdrLockLoaderLock / LdrUnlockLoaderLock** (`modules/exntdll/exntdll_loaderlock.c`) are XP SP3's
+(ntdll.dll 5.1.2600.5512: 0x7c912c43 and 0x7c912cf9, with their side paths), taking Windows 2000's
+own loader lock -- the critical section `PEB->LoaderLock` points at, which Windows 2000's loader
+holds around every load, unload and DllMain call: Disposition and Cookie zeroed first; unknown
+flags `STATUS_INVALID_PARAMETER_1`, no Cookie `_3`, TRY_ONLY without a Disposition `_2`, in that
+order, each raised with RtlRaiseStatus under RAISE_ON_ERRORS; nothing taken and success while
+loader shutdown is in progress (ExNtdll's `RtlDllShutdownInProgress` flag, XP's
+LdrpShutdownInProgress read at entry); RtlEnterCriticalSection, or RtlTryEnterCriticalSection with
+Disposition 2 ("not acquired", success) when another thread holds the lock; the cookie
+`(++count & 0xFFFF) | ((thread id & 0xFFF) << 16)`, the count process-wide. The unlock refuses a
+cookie with reserved bits or another thread's bits (`_2`) and gives nothing back for a zero cookie.
+One difference, in a path that does not occur: without RAISE_ON_ERRORS XP runs the
+critical-section call in an exception frame and returns the code of an exception it raises (only a
+corrupted lock or the critical-section timeout raise); ExNtdll lets such an exception travel to
+the caller's handlers. The augmented ntdll forwards the two names and `_vsnwprintf` to ExNtdll
+(`build/sysdlls.recipe`, ordinals 1194..1196 in the reference set; `tools/augment_sysrepl_office.py`
+now lists ntdll's and urlmon's forwards, so the reference set is reproducible).
+
+**_vsnwprintf, corrected.** Holding ExNtdll's `_vsnwprintf` to XP's (ntdll 0x7c96fc31, the C
+runtime's own string-stream code) found defects a caller sees: a result exactly as long as the
+buffer came back as -1 where the runtime writes it unterminated and returns its length; a NULL
+buffer with no room returned -1 where XP measures; U+FFFF -- the wide end-of-file value, which the
+runtime takes for a failed store -- did not end the output with -1; counts whose byte room
+(`count * 2` in an int) is negative or wraps were not XP's. ExNtdll now keeps that arithmetic: each
+character takes 2 bytes of room (the first that does not fit fails the output), the terminator is
+written as two bytes taking 1 each whether the output failed or not, and 0x80000000 -- which the
+first "less 2" wraps to 0x7FFFFFFE -- leaves room for 0x40000000 characters. Two differences remain,
+neither in the string a caller gets: after a U+FFFF the rest of the output stays in the buffer
+beyond the terminator (XP leaves those units untouched), and a NULL buffer with room only measures
+(XP writes the terminator through the NULL pointer and faults).
+
+**How it is verified (host).** `test/host/exntdll_loaderlock_hosttest.py` runs XP SP3's own ntdll.dll
+and the shipped ExNtdll.dll (on the shipped ExCore.dll) side by side in the emulator: every flag
+value, Disposition/Cookie presence, a free lock and one another thread holds (written into the
+critical section as a real owner leaves it), thread ids with any low bits, loader shutdown,
+acquisition counting, the unlock's cookie shapes -- both implementations taking the lock with
+XP's own critical-section code, the raised statuses recorded -- and `_vsnwprintf` with every format
+`faultrep.dll` uses at every buffer size around the result, the room arithmetic, NULL buffers and
+U+FFFF: 2032 checks, 0 differences; nine deliberately broken builds are all caught. On the target,
+`test/faultreptest.c` (phase B of the acceptance run, `FAULTREP:` lines) checks the installed path:
+ntdll's three exports by name (and which module implements them), the loader-lock contract
+(`test/loaderlock_checks.h`, shared with comptest check 100: also that the lock is
+`PEB->LoaderLock` and a worker thread holding it makes TRY_ONLY answer "not acquired"),
+`_vsnwprintf`'s known answers, `faultrep.dll` loading from the system folder with `ReportFault`, and
+the event sources; `OFFCHECK` loads IACOM2.DLL the way COM does.
+
+**Still open: minidumps.** `faultrep.dll` writes a minidump through `<system32>\dbghelp.dll`'s
+`MiniDumpWriteDump` (looked up with GetProcAddress, 0x6945ae9b). Windows 2000's dbghelp.dll
+(5.0.2195.6613) has no `MiniDumpWriteDump`, so the reports carry no minidump: `faultrep.dll`
+checks for the function and goes on without one. The remaining piece is `MiniDumpWriteDump` itself
+(the minidump writer of XP's dbghelp 5.1), forwarded from the machine's dbghelp.dll the way
+`SymFromAddr` already is.
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 

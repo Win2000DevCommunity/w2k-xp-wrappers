@@ -128,6 +128,7 @@ GetSystemTimeAsFileTime@4
 InitializeCriticalSection@4
 DeleteCriticalSection@4
 EnterCriticalSection@4
+TryEnterCriticalSection@4
 LeaveCriticalSection@4
 WriteConsoleW@20
 ReadConsoleW@20

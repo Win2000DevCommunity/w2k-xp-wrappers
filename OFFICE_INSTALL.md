@@ -9,7 +9,7 @@ Order matters:
 
 ```
 Rollup 1  ->  Internet Explorer 6 SP1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
-          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies and msvcp60.dll  ->  run the applications (step 8)
+          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies, msvcp60.dll and faultrep.dll  ->  run the applications (step 8)
 ```
 
 ---
@@ -78,6 +78,17 @@ installer puts it into system32 (transcript: "Installing the Windows XP system f
 a newer version that another program installed is kept, an older one is updated, ExWrapper's
 use is counted under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs`, and the
 uninstaller removes the file only when no other program counts on it.
+
+**... and with XP SP3's error reporting** (the same run of `tools/xp_system_payload.py`):
+Office's ink analysis (`Common Files\Microsoft Shared\OFFICE14\IACOM2.DLL`) imports
+`faultrep.dll!ReportFault`, Windows XP's error reporting, which Windows 2000 does not have. The
+tool takes XP SP3's `faultrep.dll` and the two programs it starts (`dwwin.exe`, `dumprep.exe`)
+into `xpsys\` as well; the installer puts them into system32 the same way and registers the
+event sources Windows XP registers for `faultrep.dll` ("Application Error", "Application Hang",
+"System Error"). The ntdll functions `faultrep.dll` needs and Windows 2000 lacks
+(`LdrLockLoaderLock`, `LdrUnlockLoaderLock`, `_vsnwprintf`) come with ExWrapper itself (ExNtdll,
+through the augmented ntdll.dll). Windows 2000's dbghelp.dll has no `MiniDumpWriteDump`, so a
+report `faultrep.dll` makes carries no minidump (see `DEFERRED_LOWLEVEL.md`).
 
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
@@ -403,7 +414,9 @@ already:
 - installed the Side-by-Side loader layer (ExCompat starts it in every process), so the Visual C++
   2008 runtime Office installed into WinSxS is found, and GDI+ through the system default context.
 - installed Windows XP SP3's `msvcp60.dll` into system32 (when the package carries it, step 1),
-  which Office's ink components -- OneNote's ink among them -- need.
+  which Office's ink components -- OneNote's ink among them -- need, and XP SP3's `faultrep.dll`
+  (with `dwwin.exe`, `dumprep.exe` and its event sources), which Office's ink analysis
+  (`IACOM2.DLL`) needs.
 - installed and registered `wbem\wmiutils.dll` -- Windows XP's WMI object path and query parsers
   (`CLSID_WbemDefPath`, `CLSID_WbemQuery`), which Office's licensing WMI provider (`OSPPWMI.DLL`,
   the one `OSPP.VBS` talks to) needs and Windows 2000 never had. Without them every

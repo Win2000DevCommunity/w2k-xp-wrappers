@@ -45,6 +45,15 @@ import tables of the Office 2010 Professional Plus binaries:
               SHCreateFileExtractIconW on Windows XP -- imported BY NUMBER,
               so the forwarder is pinned to that ordinal (free in the
               Windows 2000 shell32)
+  urlmon    SOCIALCONNECTOR.DLL (Outlook), INFOPATH.EXE (delay-loaded):
+              CoInternetSetFeatureEnabled and the rest of Internet
+              Explorer's feature control (ExUrlmon)
+  ntdll     the Windows Installer 4.5 msi.dll: RtlRandomEx; the keyed-event
+              pair (NtReleaseKeyedEvent / NtWaitForKeyedEvent) and
+              RtlCaptureContext, which kernel32's own RtlCaptureContext
+              forwarder above names; FAULTREP.DLL (Windows XP's error
+              reporting, which Office's ink analysis IACOM2.DLL imports):
+              LdrLockLoaderLock, LdrUnlockLoaderLock, _vsnwprintf
 
 Families are completed where ExWrapper implements the rest (the whole Credential
 Manager cluster, the A forms, the rest of ExOle's and ExShlwap's surface), so a
@@ -181,6 +190,14 @@ FORWARDERS = {
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
         "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem")] + [
         ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743)],   # XP's ordinal
+    "URLMON.DLL": [(name, "ExUrlmon." + name) for name in (
+        "CoInternetSetFeatureEnabled", "CoInternetIsFeatureEnabled", "CoInternetIsFeatureEnabledForUrl",
+        "CoInternetFeatureSettingsChanged")],
+    # The first four were added before this table named ntdll; their order (and
+    # so their ordinals in the reference set) is kept.
+    "NTDLL.DLL": [(name, "ExNtdll." + name) for name in (
+        "NtReleaseKeyedEvent", "NtWaitForKeyedEvent", "RtlCaptureContext", "RtlRandomEx",
+        "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf")],
     # Windows XP SP3's own ordinals (crypt32 5.131.2600.5512), every one free
     # in the Windows 2000 table (which ends at 268).
     "CRYPT32.DLL": [(name, "ExCrypt." + name, ordinal) for ordinal, name in (
