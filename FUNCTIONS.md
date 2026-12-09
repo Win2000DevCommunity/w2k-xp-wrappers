@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **679 functions** across **25 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **681 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -873,3 +873,21 @@ kernel32 in one emulator by `test/host/exversion_hosttest.py`; on the target by
 - ✓ `GetVersionExA` (OSVERSIONINFOA / OSVERSIONINFOEXA over GetVersionExW, the text through RtlUnicodeStringToAnsiString; TRUE when that conversion succeeds)
 - ✓ `VerifyVersionInfoW` (RtlVerifyVersionInfo: the suite only when the type mask asks, VER_AND / VER_OR; major, minor, service-pack major and minor in order with the condition handed down; the minor version and service-pack minor compared as decimal text; build, platform and product type each on its own; marked and unmarked condition masks; STATUS_INVALID_PARAMETER -> ERROR_BAD_ARGUMENTS, STATUS_REVISION_MISMATCH -> ERROR_OLD_WIN_VERSION)
 - ✓ `VerifyVersionInfoA` (the members -- not the text -- copied into an OSVERSIONINFOEXW for VerifyVersionInfoW)
+
+## `exads` — ACTIVEDS.DLL  (2 exports)
+
+Windows XP's conversions between a binary security descriptor and ADSI's security-descriptor
+object, which Windows 2000's activeds.dll does not have; the augmented activeds.dll forwards both,
+by name and at Windows XP's ordinals 29 and 30 (InfoPath imports #30 by ordinal). Windows XP's own
+code, ported from activeds 5.1.2600.5512 on its Active Directory path (the one both exports take):
+trustee names to SIDs with XP's order of lookups (this machine for unqualified, BUILTIN and NT
+AUTHORITY names; a domain controller for other domains and for the BUILTIN groups only domain
+controllers have; then the caller's server, the machine's own domain, a rediscovered controller,
+and the name read as a SID), the built-in group names read from the machine's activeds.dll (so in
+its language), the ACE builder (object ACEs with their GUIDs and XP's sizes), XP's canonical ACE
+order, and the ACEs of an ACL named in one LsaLookupSids. The objects are ADSI's own classes. Held
+to Windows XP SP3's own activeds on the target by `test/adssdtest.c` (31 conversions, the hashes in
+`test/adssd_xp.h`).
+
+- ✓ `BinarySDToSecurityDescriptor` (#29: a binary SD -- self-relative or absolute -- as a new SecurityDescriptor in a VT_DISPATCH VARIANT: owner and group named with LookupAccountSidW, "DOMAIN\name" or the name alone, else the SID's text; Revision, Control; the DACL and SACL as AccessControlLists of AccessControlEntries in the ACL's order, named together, an unnamed SID as its text; E_FAIL for no SD or an ACL with a compound ACE)
+- ✓ `SecurityDescriptorToBinarySD` (#30: an IADsSecurityDescriptor in a VT_DISPATCH VARIANT as a self-relative SD from AllocADsMem: the object's revision and settable control bits, owner and group (none when empty, the defaulted flag when "defaulted"), the DACL -- an empty one for DaclDefaulted without a list -- and the SACL in canonical order; E_INVALIDARG for alarm and compound ACEs, ERROR_INVALID_ACL for unknown types, ERROR_INVALID_SID for a trustee that is neither a known name nor a SID, E_FAIL for anything but an object)

@@ -2006,7 +2006,8 @@ gaps on paths the acceptance run does not walk:
 * `iphlpapi.dll!GetBestInterfaceEx` -- delay-loaded by `OLMAPI32.DLL` beside Windows 2000's own
   connection functions.
 * `activeds.dll` ordinal 30 (`SecurityDescriptorToBinarySD`) -- delay-loaded by InfoPath
-  (`IPEDITOR.DLL`, `IPDESIGN.DLL`); see "Still open" below.
+  (`IPEDITOR.DLL`, `IPDESIGN.DLL`); fixed since: "InfoPath reads a directory object's security
+  descriptor" (ExAds) below.
 
 **credui.dll.** A whole Windows component (the dialog, its credential control, smart-card and
 certificate support), so -- like `faultrep.dll` -- it comes from the user's own XP SP3 media:
@@ -2087,16 +2088,8 @@ ERROR_INVALID_PARAMETER. Forwarded by the augmented iphlpapi.dll (`forward 119 a
   ExAdvapi's store.
 * `secur32!SetContextAttributesW`: reached only with an SSPI context (above).
 * `activeds.dll` ordinals 29 / 30 (`BinarySDToSecurityDescriptor`, `SecurityDescriptorToBinarySD`):
-  XP's are thin wrappers (a 16-byte CCredentials, then ConvertSecDescriptorToVariant /
-  ConvertSecurityDescriptorToSecDes, ordinals 27 / 28, which Windows 2000 exports too). Windows
-  2000's #28 is not XP's: XP reads the revision from the IADsSecurityDescriptor (W2K always 1),
-  maps an InitializeSecurityDescriptor failure to its Win32 error (W2K: E_FAIL), gives a present
-  but empty DACL where Windows 2000 gives a NULL one (everyone allowed), and writes every ACL in
-  canonical order (ten passes: explicit deny/allow, object/non-object, then inherited) where
-  Windows 2000 keeps the given order. Delegating to Windows 2000's #28 would therefore not be
-  XP's behaviour; XP's whole conversion (owner/group trustee lookup -- the same in both, the
-  credentials unused on the NTDS path both pass -- ACE building, canonical ordering) is to be
-  reimplemented. Only InfoPath calls #30, on a domain object's `ntSecurityDescriptor`.
+  done since -- Windows XP's whole conversions in ExAds, see "InfoPath reads a directory object's
+  security descriptor" below.
 
 ### Office 2010: Publisher cannot create a publication and its automation server closes at once -- Windows XP's STGOPTIONS version 2 (ExOle) (2026-12-09)
 
@@ -2461,6 +2454,82 @@ Validated:
   XP SP3's answers. Windows starts with the augmented kernel32 (`GAES3-SYSAUG-COUNT 21`), and
   every other result is as in run #34 (run #35's one failure, OFFDOC's Access size check, was the
   test's own race -- HANDOFF/STATUS.md; run #36: OFFDOC 24 of 24).
+
+### InfoPath reads a directory object's security descriptor: Windows XP's activeds #29 / #30 (ExAds) (2026-12-09)
+
+**What was missing.** InfoPath (`IPEDITOR.DLL` 0x3B19E11A, `IPDESIGN.DLL`) delay-loads
+`activeds.dll` ordinal 30, `SecurityDescriptorToBinarySD`: it reads a directory object's
+`nTSecurityDescriptor`, converts it to binary and walks its DACL for Authenticated Users and
+Everyone to decide whether a distribution list hides its members. Windows XP's activeds
+(5.1.2600.5512) exports #29 `BinarySDToSecurityDescriptor` and #30; Windows 2000's (5.0.2195.6601)
+neither -- the delay-load helper would raise 0xC06D007F and end InfoPath the first time it looks.
+
+**Windows XP's code, reverse engineered.** Both exports are thin wrappers (0x77CC5020,
+0x77CC5064): a 16-byte CCredentials from user name / password / flags, then the internal
+conversion with fNTDS = TRUE, the Active Directory path, on which the credentials are never read.
+* #30 -> ConvertSecurityDescriptorToSecDes (0x77CD58F6): `InitializeSecurityDescriptor` with the
+  object's Revision; `SetSecurityDescriptorControl(0x3FC0, Control & 0x3FC0)`; owner and group
+  (0x77CD4FDD / 0x77CD507B: none for an empty name, none but the defaulted flag when
+  "defaulted"); the DACL (0x77CD57A8) present when there is a list or DaclDefaulted -- with
+  DaclDefaulted and no list an EMPTY revision-2 ACL; the SACL (0x77CD584F) present when there is
+  a list or SaclDefaulted; `MakeSelfRelativeSD` into AllocADsMem. An ACL (0x77CD542C): AceCount
+  entries from the list's enumerator, each built (0x77CD5119: types 0..3 header + mask + SID,
+  type 4 sized SID + 12 with the SID written from 0x18, types 5..8 header + mask + Flags + the
+  GUIDs Flags announces + SID with AceSize 32 bytes larger -- both GUID texts converted with
+  CLSIDFromString whatever Flags says --, any other type ERROR_INVALID_ACL; the SID from XP's
+  private ACE interface {FD145DF2-...} when the object holds a valid one, else from the trustee
+  name), an ACL of the list's AclRevision just big enough, filled by ten passes (0x77CD46FE: the
+  explicit ACEs as audit, deny, deny-object, allow, allow-object, then the inherited ones the same
+  way; alarm, compound and alarm-object ACEs end the pass with E_INVALIDARG).
+* Trustee to SID (0x77CD4903): the whole name goes to `LookupAccountNameW`; its parts choose
+  where -- this machine for no domain, BUILTIN and NT AUTHORITY; a controller of the machine's
+  domain for "BUILTIN\<a group only domain controllers have>" (Account, Print, Backup and Server
+  Operators, Pre-Windows 2000 Compatible Access); a controller of the named domain otherwise
+  (`GetDomainDNSNameForDomain`, adsldpc) -- then, failing, the caller's server, the machine's own
+  domain, a rediscovered controller after RPC_S_SERVER_UNAVAILABLE, and the text as a string SID
+  (else ERROR_INVALID_SID). The built-in names come from activeds' string table, IDs 500000..500006
+  -- user32 reads them as 41248..41254 (XP SP3's LoadStringW: `movzx eax, si`), where Windows
+  2000's activeds has them too, in the machine's language.
+* #29 -> ConvertSecDescriptorToVariant (0x77CD6889): owner and group named (0x77CD5FB6:
+  `LookupAccountSidW` on the caller's server or a controller of the machine's domain, then this
+  machine; "DOMAIN\name", the name alone for an empty domain, else the SID's text); each ACL
+  (0x77CD6595) as an AccessControlList: every ACE's SID collected (none for a compound ACE:
+  E_FAIL), all named in ONE `LsaLookupSids` (0x77CD5C65 opens the policy; the lookup's own answer
+  is not looked at), each ACE an AccessControlEntry (0x77CD62D7) given AccessMask, AceFlags,
+  AceType, Flags, the GUID texts, Trustee (the LSA's name, else the SID's text, else "Unknown
+  Trustee"), then AclRevision and AceCount; the SecurityDescriptor given Owner, Group, Revision,
+  Control, DiscretionaryAcl, SystemAcl.
+Windows 2000's own #28 is not XP's (always revision 1, E_FAIL for an InitializeSecurityDescriptor
+failure, a present NULL DACL -- everyone allowed -- where XP gives an empty one, the given ACE
+order) nor is its #27 (each ACE named with its own `LookupAccountSidW`, no handling of a missing
+owner or group), so ExAds implements XP's two in full.
+
+**ExAds** (`modules/exads/`): `exads_tobinary.c` (#30's conversion), `exads_toobject.c` (#29's),
+`exads_trustee.c` (names and SIDs), `exads.c` (the exports). It runs on ADSI's own classes
+(Windows 2000's activeds registers SecurityDescriptor, AccessControlList, AccessControlEntry) and
+uses adsldpc's memory and directory helpers, advapi32's security and LSA functions and msvcrt's
+`_wcsicmp`, as XP's activeds does. The augmented activeds.dll forwards both names at XP's
+ordinals (`forward 29 pin` / `forward 30 pin`); activeds.dll joins the augmented set (22 DLLs,
+in the WFP catalog; the uninstaller restores it). Corrected XP defects, each marked in the code:
+an enumeration shorter than AceCount (XP calls through an uninitialised pointer), the compound
+ACE's 12-byte overrun, the double free after a failed MakeSelfRelativeSD, the domain-index
+check one entry short, XP's 520-character count for 260-character name buffers -- none changes
+an answer. One adaptation to Windows 2000's objects: its SecurityDescriptor refuses a NULL owner
+(E_FAIL) and a NULL group (E_ADS_BAD_PARAMETER), keeping what it had, where XP's takes them; a
+new object has neither and reads back NULL (a probe of Windows 2000's object), as XP's does after
+the NULL put (XP's dumps: `owner=(null)`), so a missing owner or group is left unset. XP's AccessControlEntry objects also carry their SID
+through the private interface, so XP's #30 can skip the name lookup for objects #29 made;
+Windows 2000's objects do not, and ExAds looks the name up as Windows 2000's own #28 does --
+the same SID for every name the system can resolve.
+
+Validated:
+* target: `test/adssdtest.c` (ADSSDT.EXE, GOFFAES3) -- 31 conversions, each reduced to a dump of
+  the whole result (the SD's bytes, or every property of every object made), trustee names written
+  as the well-known SIDs they name so the dumps hold in any language; their hashes recorded on
+  Windows XP SP3 with its own activeds (`test/adssd_xp.h`: 32 of 32 there, the exports included).
+  On Windows 2000 + ExWrapper the first form matched 26 of 31 -- the five SDs without an owner or
+  a group differed (the object adaptation above) -- and the final one 31 of 31 (upgrade acceptance
+  run #38; the uninstall check on that machine restores activeds.dll with the 21 other originals).
 
 ### Windows XP's error reporting for Office's ink analysis: faultrep.dll, ExNtdll's loader lock (2026-12-09)
 

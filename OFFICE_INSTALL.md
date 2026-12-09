@@ -441,6 +441,11 @@ through a delay-load with no fallback: on Windows XP SP2 and later d3d9.dll is p
 On Windows 2000, install Microsoft's **DirectX 9.0c redistributable** (the February 2010 release is
 the last one that installs on Windows 2000) before starting PowerPoint; without it PowerPoint
 stops at start-up (exception 0xC06D007E, then Office's hang detector ends the process).
+PowerPoint needs DirectX 9.0c's **core runtime** only, not a newer redistributable's helper
+libraries: on a Windows XP SP3 with nothing but its own DirectX 9.0c (`d3d9.dll`
+5.3.2600.5512, no `d3dx9_*.dll`) all ten Office 2010 applications start, and PowerPoint's
+process loads `d3d9.dll` and `d3d8thk.dll` and no D3DX library (checked on the XP SP3 reference
+machine, 2026-12-09). What Windows 2000 lacks is that core runtime.
 
 **Publisher, and Word's 97-2003 documents.** Publisher creates the scratch file of every
 publication -- and its save file -- with Windows XP's version 2 of the storage options
@@ -472,6 +477,14 @@ program and its other modules keep seeing Windows 2000. Without the entry (`ExCo
 or `/unpreset office2010`) Explorer shows no SharePoint Workspace folder integration and a program
 sending mail with Outlook as the mail client ends with the exception 0xC06D007E
 (`DEFERRED_LOWLEVEL.md`, "Office's modules outside Office").
+
+**InfoPath and directory security descriptors.** InfoPath reads a directory object's security
+descriptor through Windows XP's `activeds.dll` export #30 (`SecurityDescriptorToBinarySD`; #29
+is its counterpart), which Windows 2000's activeds does not have -- without it InfoPath ends the
+first time it looks, e.g. at a distribution list's membership in a domain. The installer adds
+both to the machine's own activeds.dll as forwarders to ExAds, Windows XP's own conversions;
+nothing needs configuring (`DEFERRED_LOWLEVEL.md`, "InfoPath reads a directory object's security
+descriptor").
 
 **GOTCHA -- Excel's PDF / XPS export needs a printer.** Excel lays its pages out with the default
 printer's driver; on a Windows with no printer installed (any Windows, XP included) File > Save As

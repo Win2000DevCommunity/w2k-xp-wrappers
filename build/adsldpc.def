@@ -1,0 +1,8 @@
+LIBRARY adsldpc.dll
+EXPORTS
+AllocADsMem@4
+FreeADsMem@4
+AllocADsStr@4
+FreeADsStr@4
+GetDomainDNSNameForDomain@20
+ConvertSidToString@8

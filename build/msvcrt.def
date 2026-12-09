@@ -1,0 +1,7 @@
+LIBRARY msvcrt.dll
+EXPORTS
+_wcsicmp
+wcslen
+wcscpy
+wcsncpy
+wcscat

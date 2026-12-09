@@ -216,3 +216,5 @@ LocalSize@4
 VerSetConditionMask@16
 SetUnhandledExceptionFilter@4
 VerifyVersionInfoA@16
+GetComputerNameW@8
+GetCommandLineW@0

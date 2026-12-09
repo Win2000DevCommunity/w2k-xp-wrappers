@@ -67,6 +67,11 @@ import tables of the Office 2010 Professional Plus binaries:
               MiniDumpReadDumpStream in the system's dbghelp.dll by name;
               without them every error report goes without its minidump
               (ExDbghelp: Windows XP's writer and reader)
+  activeds  InfoPath (IPEDITOR.DLL, IPDESIGN.DLL) delay-loads ordinal 30,
+              SecurityDescriptorToBinarySD, to read a directory object's
+              security descriptor; Windows XP's activeds has it and
+              BinarySDToSecurityDescriptor at 29 (ExAds: XP's own
+              conversions; both ordinals are free in Windows 2000's table)
   winspool  MSO.DLL (Word, Excel, PowerPoint, Publisher) looks up
               IsValidDevmodeW in winspool.drv by name and checks every
               printer DEVMODE it takes from a document with it (ExSpool:
@@ -273,6 +278,10 @@ FORWARDERS = {
     # Windows XP's DEVMODE check (modules/exspool/). Looked up by name.
     "WINSPOOL.DRV": [(name, "ExSpool." + name) for name in (
         "IsValidDevmodeW", "IsValidDevmodeA")],
+    # Windows XP SP3's own ordinals (activeds 5.1.2600.5512), both free in
+    # the Windows 2000 table: InfoPath imports #30 by ordinal.
+    "ACTIVEDS.DLL": [(name, "ExAds." + name, ordinal) for ordinal, name in (
+        (29, "BinarySDToSecurityDescriptor"), (30, "SecurityDescriptorToBinarySD"))],
     # Windows XP SP3's own ordinals (crypt32 5.131.2600.5512), every one free
     # in the Windows 2000 table (which ends at 268).
     "CRYPT32.DLL": [(name, "ExCrypt." + name, ordinal) for ordinal, name in (

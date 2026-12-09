@@ -4,6 +4,10 @@
 # augmented ones (build/sysrepl_rollup1); the installer applies it to the DLLs
 # it finds on the machine -- in the machine's language, at its update level --
 # with modules/exsetupgui/exaugment.c. Regenerate it; do not edit it by hand.
+dll ACTIVEDS.DLL 5.0.2195.6601
+forward 29 pin BinarySDToSecurityDescriptor ExAds.BinarySDToSecurityDescriptor
+forward 30 pin SecurityDescriptorToBinarySD ExAds.SecurityDescriptorToBinarySD
+end
 dll ADVAPI32.DLL 5.0.2195.7038
 forward 567 any TraceMessage ExAdvapi.TraceMessage
 forward 568 any SystemFunction036 ExAdvapi.SystemFunction036

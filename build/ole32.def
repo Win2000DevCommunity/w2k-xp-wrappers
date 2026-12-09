@@ -10,3 +10,6 @@ CoCreateFreeThreadedMarshaler@8
 CoUninitialize@0
 CoCreateInstance@20
 CoGetMalloc@8
+CLSIDFromString@8
+StringFromGUID2@12
+CoInitialize@4

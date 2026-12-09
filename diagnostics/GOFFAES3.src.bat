@@ -167,6 +167,12 @@ rem     (-> ExSpool), which Office looks up before it prints a document's
 rem     printer settings
 if exist %SRC%\DEVMODET.EXE %SRC%\DEVMODET.EXE
 if exist %SRC%\DEVMODET.EXE echo GAES3-DEVMODE-RC=%errorlevel% >COM1
+rem     Windows XP's activeds #29 / #30 through the installed activeds.dll
+rem     (-> ExAds): security descriptors between their binary form and ADSI's
+rem     objects, each result compared with Windows XP SP3's; every result in
+rem     LOGS\ADSSD.TXT
+if exist %SRC%\ADSSDT.EXE %SRC%\ADSSDT.EXE %LOGS%\ADSSD.TXT
+if exist %SRC%\ADSSDT.EXE echo GAES3-ADSSD-RC=%errorlevel% >COM1
 rem     Windows XP's minidump writer and reader through the installed dbghelp.dll
 rem     (-> ExDbghelp), which Windows XP's error reporting and Office's crash
 rem     reporter use: every dump compared byte for byte with Windows XP's own

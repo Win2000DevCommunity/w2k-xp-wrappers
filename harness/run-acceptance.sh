@@ -168,6 +168,10 @@ if wait_for_serial 'GAES3-DEVMODE-RC' 300; then
     log "Windows XP printer DEVMODE check (winspool -> ExSpool) test:"
     grep -a 'DEVMODE:\|GAES3-DEVMODE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-ADSSD-RC' 300; then
+    log "Windows XP's activeds #29 / #30 (activeds -> ExAds) test (dumps: data disk \\LOGS\\ADSSD.TXT):"
+    grep -a 'ADSSD:\|GAES3-ADSSD' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-MDUMP-RC' 900; then
     log "Windows XP minidump writer and reader (ExDbghelp) comparison (differing dumps: data disk \\MDUMPS):"
     grep -a 'MDUMP:\|GAES3-MDUMP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

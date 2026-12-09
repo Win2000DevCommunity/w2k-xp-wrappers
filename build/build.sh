@@ -72,10 +72,14 @@ exurlmon:ExUrlmon:0x2A000000:exshlwap.lib
 exnls:ExNls:0x14000000
 exdbghelp:ExDbghelp:0x2B000000:version.lib
 exspool:ExSpool:0x2C000000
+exads:ExAds:0x2E000000:oleaut32.lib,msvcrt.lib,adsldpc.lib
 "
 
 echo "== import libraries =="
-for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version; do
+# msvcrt: the C runtime's string routines a module uses as Windows XP's own
+# code does (ExAds compares account names with _wcsicmp, as XP's activeds);
+# adsldpc: ADSI's memory and directory helpers (ExAds, as XP's activeds).
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -251,6 +255,21 @@ echo "== devmodetest.exe (on-target test of Windows XP's IsValidDevmodeW / IsVal
 clang $CFLAGS ../test/devmodetest.c -o devmodetest.obj
 lld-link $LDEXE devmodetest.obj kernel32.lib /out:devmodetest.exe
 PES="$PES devmodetest.exe"
+
+echo "== adssdtest.exe (on-target test of Windows XP's activeds #29 / #30) =="
+# Run on Windows 2000 after installing ExWrapper: activeds.dll's
+# BinarySDToSecurityDescriptor (#29) and SecurityDescriptorToBinarySD (#30)
+# lead to ExAds and convert as Windows XP's activeds does -- ADSI objects made
+# with the system's own classes into binary security descriptors (canonical
+# order, object ACEs, defaulted flags, trustee names and SIDs, the refusals)
+# and back. Each case's result is hashed and compared with what Windows XP
+# SP3 gave (test/adssd_xp.h); every result also goes to the dump file named on
+# the command line. Console and COM1, "ADSSD:" lines. Run by
+# diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS -I../test ../test/adssdtest.c -o adssdtest.obj
+lld-link $LDEXE adssdtest.obj kernel32.lib ole32.lib oleaut32.lib advapi32.lib user32.lib adsldpc.lib \
+         /out:adssdtest.exe
+PES="$PES adssdtest.exe"
 
 echo "== versiontest.exe + verprb14.dll / verprb11.dll (on-target test of ExVersion) =="
 # Run on Windows 2000 after installing ExWrapper (ExVersion.dll is built by

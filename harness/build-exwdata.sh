@@ -52,6 +52,10 @@
 #                      Windows 2000's comctl32/shell32 export by ordinal only
 #                      (SetWindowSubclass, DPA/DSA, MRU lists, SHRestricted):
 #                      each name at its ordinal's address, the functions at work
+#   ADSSDT.EXE         on-target test of Windows XP's activeds #29 / #30
+#                      (activeds.dll -> ExAds): security descriptors between
+#                      their binary form and ADSI's objects, each result's
+#                      hash compared with Windows XP SP3's (dump: LOGS\ADSSD.TXT)
 #   DEVMODET.EXE       on-target test of Windows XP's IsValidDevmodeW/A
 #                      (winspool.drv -> ExSpool): the DEVMODE checks, the name
 #                      fix-up, read-only and unreadable pages
@@ -180,6 +184,8 @@ XPNAMES_TEST_BINARY="$REPO_DIR/build/xpnamestest.exe"
 [ -f "$XPNAMES_TEST_BINARY" ] || fail "missing $XPNAMES_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
+ADSSD_TEST_BINARY="$REPO_DIR/build/adssdtest.exe"
+[ -f "$ADSSD_TEST_BINARY" ] || fail "missing $ADSSD_TEST_BINARY (run build/build.sh)"
 VERSION_TEST_BINARY="$REPO_DIR/build/versiontest.exe"
 [ -f "$VERSION_TEST_BINARY" ] || fail "missing $VERSION_TEST_BINARY (run build/build.sh)"
 VERSION_PROBE14_BINARY="$REPO_DIR/build/verprb14.dll"
@@ -277,6 +283,7 @@ mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
+mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSION_TEST_BINARY"             "::/VERSIONT.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE14_BINARY"          "::/VERPRB14.DLL"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE11_BINARY"          "::/VERPRB11.DLL"

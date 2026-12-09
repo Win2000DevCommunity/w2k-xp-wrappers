@@ -1,0 +1,7 @@
+; ExAds.dll -- Windows XP's binary <-> ADSI security-descriptor conversions
+; (activeds #29 / #30). The augmented activeds.dll forwards its #29 and #30
+; to these names.
+LIBRARY ExAds.dll
+EXPORTS
+    BinarySDToSecurityDescriptor = ExAdsBinarySDToSecurityDescriptor
+    SecurityDescriptorToBinarySD = ExAdsSecurityDescriptorToBinarySD
