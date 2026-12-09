@@ -62,7 +62,16 @@ typedef struct {
     HANDLE   release;        /* set by the checking thread: give it back */
     NTSTATUS lockStatus, unlockStatus;
     ULONG    disposition, cookie;
+    DWORD    releaseWait;    /* the worker's wait for "release" */
 } LOADERLOCK_HOLDER;
+
+/* What the "another thread holds the lock" part saw, for a failure report. */
+typedef struct {
+    NTSTATUS holderLockStatus, holderUnlockStatus, tryStatus;
+    ULONG    holderDisposition, holderCookie, tryDisposition, tryCookie;
+    DWORD    heldWait, releaseWait, exitWait;   /* WaitForSingleObject results */
+    BOOL     enteredWhileHeld, enteredAfter;    /* TryEnterCriticalSection(PEB->LoaderLock) */
+} LOADERLOCK_DETAILS;
 
 /* The worker: take the loader lock, say so, hold it until told, give it back. */
 static DWORD WINAPI LoaderLockHolderThread(LPVOID parameter)
@@ -70,7 +79,7 @@ static DWORD WINAPI LoaderLockHolderThread(LPVOID parameter)
     LOADERLOCK_HOLDER *holder = (LOADERLOCK_HOLDER *)parameter;
     holder->lockStatus = holder->lock(0, &holder->disposition, &holder->cookie);
     SetEvent(holder->held);
-    WaitForSingleObject(holder->release, LLC_WAIT_MILLISECONDS);
+    holder->releaseWait = WaitForSingleObject(holder->release, LLC_WAIT_MILLISECONDS);
     holder->unlockStatus = holder->unlock(0, holder->cookie);
     return 0;
 }
@@ -83,13 +92,22 @@ static PVOID ProcessLoaderLock(void)
     return *(PVOID *)(peb + 0xA0);
 }
 
-/* Run every check; returns the mask of failed ones (0: all passed). */
-static unsigned RunLoaderLockChecks(PFN_LdrLockLoaderLock lock, PFN_LdrUnlockLoaderLock unlock)
+/* Run every check; returns the mask of failed ones (0: all passed). details,
+   when given, receives what the "another thread holds the lock" part saw. */
+static unsigned RunLoaderLockChecks(PFN_LdrLockLoaderLock lock, PFN_LdrUnlockLoaderLock unlock,
+                                    LOADERLOCK_DETAILS *details)
 {
+    static LOADERLOCK_DETAILS unused;
     unsigned fail = 0;
     ULONG    disposition, cookie, second;
     ULONG    threadBits = (GetCurrentThreadId() & 0xFFFu) << 16;
     PVOID    loaderLock = ProcessLoaderLock();
+
+    if (details == NULL) details = &unused;
+    details->holderLockStatus = details->holderUnlockStatus = details->tryStatus = (NTSTATUS)LLC_UNSET;
+    details->holderDisposition = details->holderCookie = details->tryDisposition = details->tryCookie = LLC_UNSET;
+    details->heldWait = details->releaseWait = details->exitWait = LLC_UNSET;
+    details->enteredWhileHeld = details->enteredAfter = FALSE;
 
     /* acquire and release: disposition 1, a cookie of this thread */
     disposition = cookie = LLC_UNSET;
@@ -146,30 +164,47 @@ static unsigned RunLoaderLockChecks(PFN_LdrLockLoaderLock lock, PFN_LdrUnlockLoa
         holder.held = CreateEventW((LPVOID)0, TRUE, FALSE, (LPCWSTR)0);
         holder.release = CreateEventW((LPVOID)0, TRUE, FALSE, (LPCWSTR)0);
         holder.lockStatus = holder.unlockStatus = (NTSTATUS)LLC_UNSET;
-        holder.disposition = holder.cookie = LLC_UNSET;
+        holder.disposition = holder.cookie = holder.releaseWait = LLC_UNSET;
         thread = (holder.held && holder.release)
             ? CreateThread((PVOID)0, 0, LoaderLockHolderThread, &holder, 0, (PDWORD)0) : (HANDLE)0;
-        if (!thread || WaitForSingleObject(holder.held, LLC_WAIT_MILLISECONDS) != 0) {
+        details->heldWait = thread ? WaitForSingleObject(holder.held, LLC_WAIT_MILLISECONDS) : LLC_UNSET;
+        if (!thread || details->heldWait != 0) {
             fail |= LLC_FAIL_HELD_ELSEWHERE;
         } else {
+            NTSTATUS tryStatus;
+            details->holderLockStatus = holder.lockStatus;
+            details->holderDisposition = holder.disposition;
+            details->holderCookie = holder.cookie;
             if (holder.lockStatus != 0 || holder.disposition != 1) fail |= LLC_FAIL_HELD_ELSEWHERE;
             disposition = cookie = LLC_UNSET;
-            if (lock(LLC_FLAG_TRY_ONLY, &disposition, &cookie) != 0 || disposition != 2 || cookie != 0)
+            tryStatus = lock(LLC_FLAG_TRY_ONLY, &disposition, &cookie);
+            details->tryStatus = tryStatus;
+            details->tryDisposition = disposition;
+            details->tryCookie = cookie;
+            if (tryStatus != 0 || disposition != 2 || cookie != 0)
                 fail |= LLC_FAIL_HELD_ELSEWHERE;
+            if (tryStatus == 0 && disposition == 1)
+                unlock(0, cookie);                   /* taken after all: give it back */
             if (TryEnterCriticalSection(loaderLock)) {
                 LeaveCriticalSection(loaderLock);
+                details->enteredWhileHeld = TRUE;
                 fail |= LLC_FAIL_NOT_LOADER_LOCK;
             }
             if (((holder.cookie >> 16) & 0xFFFu) != (GetCurrentThreadId() & 0xFFFu) &&
                 unlock(0, holder.cookie) != LLC_STATUS_INVALID_PARAMETER_2)
                 fail |= LLC_FAIL_HOLDERS_COOKIE;
             SetEvent(holder.release);
-            if (WaitForSingleObject(thread, LLC_WAIT_MILLISECONDS) != 0 || holder.unlockStatus != 0)
+            details->exitWait = WaitForSingleObject(thread, LLC_WAIT_MILLISECONDS);
+            details->releaseWait = holder.releaseWait;
+            details->holderUnlockStatus = holder.unlockStatus;
+            if (details->exitWait != 0 || holder.unlockStatus != 0) {
                 fail |= LLC_FAIL_HELD_ELSEWHERE;
-            else if (!TryEnterCriticalSection(loaderLock))
+            } else if (!TryEnterCriticalSection(loaderLock)) {
                 fail |= LLC_FAIL_NOT_LOADER_LOCK;
-            else
+            } else {
                 LeaveCriticalSection(loaderLock);
+                details->enteredAfter = TRUE;
+            }
         }
         if (thread) CloseHandle(thread);
         if (holder.held) CloseHandle(holder.held);

@@ -169,6 +169,15 @@ clang $CFLAGS ../test/faultreptest.c -o faultreptest.obj
 lld-link $LDEXE faultreptest.obj kernel32.lib advapi32.lib /out:faultreptest.exe
 PES="$PES faultreptest.exe"
 
+echo "== sppdigitalpid.exe (on-target probe of Office's product ID through SPP) =="
+# Makes the calls MSO.DLL makes for the product ID File > Help shows (SLOpen,
+# SLGetSLIDList for the edition's product key, SLGetPKeyInformation
+# "DigitalPID2", SLGetPolicyInformation "office-MPC") and reports each result.
+# Console and COM1, "SPPPID:" lines. Run by hand (osppsvc started first).
+clang $CFLAGS ../test/sppdigitalpid.c -o sppdigitalpid.obj
+lld-link $LDEXE sppdigitalpid.obj kernel32.lib /out:sppdigitalpid.exe
+PES="$PES sppdigitalpid.exe"
+
 echo "== oleauti8test.exe (on-target comparison test of 64-bit integer OLE Automation) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
 # oleaut32.dll next to it as XPOLEAUT.DLL (test lab only, never shipped): every

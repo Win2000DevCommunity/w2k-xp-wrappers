@@ -4491,9 +4491,16 @@ int main(void)
         begin("loader-lock");
         if (!pLock || !pUnlock) { aps("UNRESOLVED"); nl(); }
         else {
-            unsigned fail = RunLoaderLockChecks(pLock, pUnlock);
+            LOADERLOCK_DETAILS seen;
+            unsigned fail = RunLoaderLockChecks(pLock, pUnlock, &seen);
             if (fail == 0) aps("PASS acquire/recursive/foreign-cookie/argument-order/try-only/held-elsewhere");
-            else { aps("FAIL mask="); aph(fail); }
+            else {
+                aps("FAIL mask="); aph(fail);
+                aps(" holder="); aph((unsigned)seen.holderLockStatus); aps("/"); aph(seen.holderDisposition);
+                aps(" try="); aph((unsigned)seen.tryStatus); aps("/"); aph(seen.tryDisposition);
+                aps(" waits="); aph(seen.heldWait); aps("/"); aph(seen.releaseWait); aps("/"); aph(seen.exitWait);
+                aps(" entered="); aph((unsigned)seen.enteredWhileHeld); aps("/"); aph((unsigned)seen.enteredAfter);
+            }
             nl();
         }
     }

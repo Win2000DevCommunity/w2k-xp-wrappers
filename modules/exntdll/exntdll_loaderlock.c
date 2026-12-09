@@ -32,6 +32,12 @@
  *     Returns STATUS_SUCCESS, STATUS_INVALID_PARAMETER_1 (unknown flags) or
  *     STATUS_INVALID_PARAMETER_2 (a cookie from another thread, or malformed).
  *
+ * Neither function ever enters the loader, as on XP -- a TRY_ONLY call must
+ * not wait, and a thread holding the loader lock may be waiting for the very
+ * thread that calls. Windows 2000's GetProcAddress takes the loader lock, so
+ * the critical-section routines are found once through ExCoreGetNtRoutine,
+ * which reads ntdll's export directory without the loader (core/excore.c).
+ *
  * One difference, in a path that does not occur: without RAISE_ON_ERRORS, XP
  * runs the critical-section call inside an exception frame and returns the
  * code of an exception it raises (only a corrupted lock, or a configured
@@ -69,6 +75,23 @@ extern volatile LONG g_exNtdllShutdownInProgress;
 /* XP's LdrpLoaderLockAcquisitionCount: one count for the process. */
 static LONG volatile g_loaderLockAcquisitionCount;
 
+/* Windows 2000's critical-section routines and RtlRaiseStatus, found once
+   without entering the loader. Two threads finding them at once store the
+   same addresses. */
+static EXNT_PFN_RtlEnterCriticalSection    g_enterCriticalSection;
+static EXNT_PFN_RtlTryEnterCriticalSection g_tryEnterCriticalSection;
+static EXNT_PFN_RtlLeaveCriticalSection    g_leaveCriticalSection;
+static EXNT_PFN_RtlRaiseStatus             g_raiseStatus;
+
+static void FindNtdllRoutines(void)
+{
+    if (g_leaveCriticalSection != NULL) return;
+    g_enterCriticalSection = (EXNT_PFN_RtlEnterCriticalSection)ExCoreGetNtRoutine("RtlEnterCriticalSection");
+    g_tryEnterCriticalSection = (EXNT_PFN_RtlTryEnterCriticalSection)ExCoreGetNtRoutine("RtlTryEnterCriticalSection");
+    g_raiseStatus = (EXNT_PFN_RtlRaiseStatus)ExCoreGetNtRoutine("RtlRaiseStatus");
+    g_leaveCriticalSection = (EXNT_PFN_RtlLeaveCriticalSection)ExCoreGetNtRoutine("RtlLeaveCriticalSection");
+}
+
 /* The loader lock: PEB->LoaderLock. */
 static EXNT_CRITICAL_SECTION *LoaderLock(void)
 {
@@ -89,8 +112,8 @@ static ULONG CurrentThreadIdFromTeb(void)
 static NTSTATUS Fail(ULONG flags, NTSTATUS status)
 {
     if (flags & EXNT_LOCK_FLAG_RAISE_ON_ERRORS) {
-        EXNT_PFN_RtlRaiseStatus raiseStatus = (EXNT_PFN_RtlRaiseStatus)ExCoreGetNtRoutine("RtlRaiseStatus");
-        if (raiseStatus) raiseStatus(status);
+        FindNtdllRoutines();
+        if (g_raiseStatus) g_raiseStatus(status);
     }
     return status;
 }
@@ -117,17 +140,14 @@ NTSTATUS WINAPI ExNtdllLdrLockLoaderLock(ULONG flags, ULONG *disposition, ULONG 
     if (shuttingDown)
         return EXNT_STATUS_SUCCESS;
 
+    FindNtdllRoutines();
     if (flags & EXNT_LOCK_FLAG_TRY_ONLY) {
-        EXNT_PFN_RtlTryEnterCriticalSection tryEnter =
-            (EXNT_PFN_RtlTryEnterCriticalSection)ExCoreGetNtRoutine("RtlTryEnterCriticalSection");
-        if (!tryEnter(LoaderLock())) {
+        if (!g_tryEnterCriticalSection(LoaderLock())) {
             *disposition = EXNT_DISPOSITION_NOT_ACQUIRED;
             return EXNT_STATUS_SUCCESS;
         }
     } else {
-        EXNT_PFN_RtlEnterCriticalSection enter =
-            (EXNT_PFN_RtlEnterCriticalSection)ExCoreGetNtRoutine("RtlEnterCriticalSection");
-        enter(LoaderLock());
+        g_enterCriticalSection(LoaderLock());
     }
     if (disposition) *disposition = EXNT_DISPOSITION_ACQUIRED;
     *cookie = NewCookie();
@@ -136,8 +156,6 @@ NTSTATUS WINAPI ExNtdllLdrLockLoaderLock(ULONG flags, ULONG *disposition, ULONG 
 
 NTSTATUS WINAPI ExNtdllLdrUnlockLoaderLock(ULONG flags, ULONG cookie)
 {
-    EXNT_PFN_RtlLeaveCriticalSection leave;
-
     if (flags & ~EXNT_LOCK_FLAG_RAISE_ON_ERRORS)
         return Fail(flags, EXNT_STATUS_INVALID_PARAMETER_1);
     if (cookie == 0)
@@ -145,7 +163,7 @@ NTSTATUS WINAPI ExNtdllLdrUnlockLoaderLock(ULONG flags, ULONG cookie)
     if ((cookie & EXNT_COOKIE_RESERVED_BITS) ||
         (((cookie >> 16) ^ CurrentThreadIdFromTeb()) & EXNT_COOKIE_THREAD_BITS))
         return Fail(flags, EXNT_STATUS_INVALID_PARAMETER_2);
-    leave = (EXNT_PFN_RtlLeaveCriticalSection)ExCoreGetNtRoutine("RtlLeaveCriticalSection");
-    leave(LoaderLock());
+    FindNtdllRoutines();
+    g_leaveCriticalSection(LoaderLock());
     return EXNT_STATUS_SUCCESS;
 }

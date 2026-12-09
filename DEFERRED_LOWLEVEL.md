@@ -1304,9 +1304,10 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
   runs is no longer seen, and Word's "Product Activation Failed" is fixed: see "Office 2010
   applications: the license cannot be verified" below); InfoPath asks
   for Internet Explorer 6 (a user prerequisite: IE 6 SP1 is the last for Windows 2000);
-  delay-loaded XP additions in cryptui, dbghelp (minidumps), iphlpapi (`GetBestInterfaceEx`)
-  and wininet (`InternetGetCookieExW`) are reached only on particular paths (crypt32's Base64
-  conversions are now ExCrypt's).
+  delay-loaded XP additions in cryptui, dbghelp (minidumps) and iphlpapi (`GetBestInterfaceEx`)
+  are reached only on particular paths (crypt32's Base64 conversions are now ExCrypt's; wininet's
+  `InternetGetCookieExW` comes with Internet Explorer 6 SP1's wininet.dll, see "What Internet
+  Explorer 6 SP1 changes").
 
 ### Office 2010 applications: the license cannot be verified (2026-12-08)
 
@@ -1945,6 +1946,41 @@ Explorer's own and moves the forwards whose recipe ordinals its larger export ta
 files: 15 forwards added and 12 native in shlwapi, 4 added in urlmon, every original export and
 section unchanged).
 
+### What Internet Explorer 6 SP1 changes in Windows 2000, and what that means for ExWrapper (2026-12-09)
+
+Internet Explorer 6 SP1 is ExWrapper's prerequisite, so every ExWrapper machine runs its files.
+The two test-lab masters -- Windows 2000 SP4 + Rollup 1 (`w2kclean-ru1.img`) and the same machine
+after `ie6setup.exe /Q:A /R:N` (`w2kclean-ru1-ie6sp1.img`, `harness/make-ie6sp1-master.sh`) -- were
+compared file by file (the Windows folder, system32, dllcache, inf, Program Files\Internet
+Explorer and Common Files): Internet Explorer 6 SP1 replaces 79 files in system32 (the same 79 in
+dllcache) and adds 9, none of them a kernel, driver or core system DLL.
+
+- **shell32.dll is not replaced** (Rollup 1's 5.0.3900.7032 stays) -- nor is any other system DLL
+  ExWrapper augments except two: **shlwapi.dll** (5.0.3900.7032 -> 6.0.2800.1106) and
+  **urlmon.dll** (5.0.3824.700 -> 6.0.2800.1106). The augmenter applies the recipe to Internet
+  Explorer's files: it keeps the twelve functions Internet Explorer's shlwapi already has and moves
+  forwards whose ordinals its larger export tables use (`test/host/exaugment_hosttest.py`); the
+  acceptance runs augment both, and the uninstaller gives back Internet Explorer's own copies
+  (runs #21 and #22, both clean).
+- **mlang.dll** 5.0.3700.6655 -> 6.0.2800.1106: Internet Explorer 6's MLang imports only
+  `HeapDestroy` from kernel32 -- Windows XP's design, objects that outlive the DLL's detach. ExKernel's
+  MLang correction (`exkernel_shutdown.c`, "OneNote's crash report on closing") applies only to
+  Windows 2000's private-heap design (HeapCreate and HeapDestroy both imported), so on an
+  Internet Explorer 6 SP1 machine it finds nothing to correct and stays out of the way.
+- **comctl32.dll** 5.81.3502.6601 -> 5.81.4916.400: the same 179 exports; DPA/DSA, the window
+  subclassing and MRU functions are still ordinal-only there and still come by name from ExComctl,
+  as Windows XP's comctl32 has them.
+- **wininet.dll** 5.0.3826.1800 -> 6.0.2800.1106: gains `InternetGetCookieExW` / `ExA`,
+  `InternetSetCookieExW` / `ExA` and the per-site cookie and privacy functions -- the wininet
+  function Office delay-imports (`InternetGetCookieExW`) is native now.
+- mshtml, shdocvw, browseui, jscript / vbscript (5.6), the Windows Script Host, inetcpl, wab32 and
+  the rest of Internet Explorer are 6.0.2800.1106 (InfoPath's "requires Internet Explorer 6"
+  prerequisite is met); `msxml3a.dll` (8.20.8730.1), `mstime.dll`, `browsewm.dll`, `msratelc.dll`,
+  `setupwbv.dll`, `wshcon.dll`, `csseqchk.dll` and `updcrl.exe` are added.
+- One file goes back: Internet Explorer 6 SP1 installs **cryptdlg.dll 5.0.1558.4434** over Rollup
+  1's 5.0.1558.6608 (and in dllcache). ExWrapper does not touch that file; Internet Explorer 6
+  SP1's later security updates replace it.
+
 ### Windows XP's error reporting for Office's ink analysis: faultrep.dll, ExNtdll's loader lock (2026-12-09)
 
 **What was missing.** Office's ink analysis, `Common Files\Microsoft Shared\OFFICE14\IACOM2.DLL`,
@@ -2021,12 +2057,43 @@ ntdll's three exports by name (and which module implements them), the loader-loc
 `_vsnwprintf`'s known answers, `faultrep.dll` loading from the system folder with `ReportFault`, and
 the event sources; `OFFCHECK` loads IACOM2.DLL the way COM does.
 
+**What the target found: ntdll routines must not enter the loader.** Upgrade acceptance run #22
+(2026-12-09) installed all of it -- `faultrep.dll` 5.1.2600.5512, `dwwin.exe`, `dumprep.exe` byte
+for byte, the event sources, ntdll's three names forwarded to ExNtdll -- and IACOM2.DLL loads
+(`OFFCHECK-IACOM2-LOAD-RC=0`); `faultreptest` passed 7 of 8 checks and failed one: while a worker
+thread held the loader lock through `LdrLockLoaderLock`, the main thread's TRY_ONLY call did not
+answer "not acquired" -- it **waited**. ExNtdll found `RtlTryEnterCriticalSection` through
+`ExCoreGetNtRoutine`, which called GetProcAddress, and Windows 2000's `LdrpGetProcedureAddress`
+(ntdll 5.0.2195.7006, 0x77f8d9c3) enters `PEB->LoaderLock` on every call unless the process is
+still initializing (`LdrpInLdrInit`). Windows XP's ntdll routines never touch the loader lock, and
+their callers rely on it: a TRY_ONLY call must not wait, and a thread that holds the loader lock (in
+a DllMain) while it waits for another thread deadlocks when that thread's call into an ExWrapper
+routine blocks on the loader lock. The cause was general -- every ExWrapper module resolves ntdll
+routines through `ExCoreGetNtRoutine`, several on each call -- so the fix is general:
+`ExCoreGetNtRoutine` no longer enters the loader. ExCore takes ntdll's base from the second entry
+of `PEB->Ldr->InLoadOrderModuleList` (the loader lists the executable first and ntdll.dll second
+from process start to process end and never removes either, so reading them needs no lock; the
+entry's name is checked, GetModuleHandleA is the fallback) and looks each routine up in ntdll's
+export directory by binary search of its sorted name table, as the loader's own import snapping
+does; only a forwarder export (the augmented ntdll forwards a few names to ExWrapper's modules)
+goes to GetProcAddress, whose target only the loader can resolve. `test/host/excore_ntroutine_hosttest.py`
+runs the shipped ExCore.dll over a loader list laid out as Windows lays it out: all 1315 names of
+XP SP3's ntdll and all 1196 of the augmented Windows 2000 ntdll (7 forwarders) resolve to their
+export-table addresses with no loader call except one GetProcAddress per forwarder; absent names,
+prefixes, extensions and other letter cases resolve to NULL without the loader; a list without ntdll
+second, or without loader data, falls back to GetModuleHandleA (2534 checks; five broken builds
+caught). ExNtdll's loader-lock functions also find their four routines once. `faultreptest` now
+reports what the "held elsewhere" part saw when it fails.
+
 **Still open: minidumps.** `faultrep.dll` writes a minidump through `<system32>\dbghelp.dll`'s
 `MiniDumpWriteDump` (looked up with GetProcAddress, 0x6945ae9b). Windows 2000's dbghelp.dll
 (5.0.2195.6613) has no `MiniDumpWriteDump`, so the reports carry no minidump: `faultrep.dll`
-checks for the function and goes on without one. The remaining piece is `MiniDumpWriteDump` itself
-(the minidump writer of XP's dbghelp 5.1), forwarded from the machine's dbghelp.dll the way
-`SymFromAddr` already is.
+checks for the function and goes on without one. Office 2010's own crash reporter, `Common Files\Microsoft Shared\DW\DW20.EXE`,
+loads `dbghelp.dll` for `MiniDumpWriteDump` and `MiniDumpReadDumpStream` too ("Failed to get
+minidump"), so its reports have no minidump on Windows 2000 either. The remaining piece is those
+two functions themselves (the minidump writer of XP's dbghelp 5.1 -- its MiniDumpWriteDump
+0x59a8b9b0 builds a live-process provider, an output provider and an allocator and hands them to
+the generator), forwarded from the machine's dbghelp.dll the way `SymFromAddr` already is.
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 

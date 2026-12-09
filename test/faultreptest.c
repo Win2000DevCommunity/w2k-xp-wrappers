@@ -242,17 +242,34 @@ static void CheckNtdllExports(void)
 ---------------------------------------------------------------------------*/
 static void CheckLoaderLock(void)
 {
+    LOADERLOCK_DETAILS seen;
     unsigned failures;
     if (!g_lockLoaderLock || !g_unlockLoaderLock) { Report(FALSE, "loader-lock", "unresolved"); return; }
-    failures = RunLoaderLockChecks(g_lockLoaderLock, g_unlockLoaderLock);
+    failures = RunLoaderLockChecks(g_lockLoaderLock, g_unlockLoaderLock, &seen);
     if (failures == 0) {
         Report(TRUE, "loader-lock", "acquire/recursive/foreign-cookie/argument-order/try-only/held-elsewhere");
-    } else {
-        Emit("FAULTREP: FAIL loader-lock mask=");
-        EmitHex(failures);
-        Emit("\r\n");
-        g_failed++;
+        return;
     }
+    Emit("FAULTREP: FAIL loader-lock mask=");
+    EmitHex(failures);
+    Emit("\r\n");
+    /* what the "another thread holds the lock" part saw */
+    Emit("FAULTREP:   holder lock="); EmitHex((DWORD)seen.holderLockStatus);
+    Emit(" disposition="); EmitHex(seen.holderDisposition);
+    Emit(" cookie="); EmitHex(seen.holderCookie);
+    Emit(" unlock="); EmitHex((DWORD)seen.holderUnlockStatus);
+    Emit("\r\n");
+    Emit("FAULTREP:   try-only status="); EmitHex((DWORD)seen.tryStatus);
+    Emit(" disposition="); EmitHex(seen.tryDisposition);
+    Emit(" cookie="); EmitHex(seen.tryCookie);
+    Emit(" entered-while-held="); EmitDecimal((DWORD)seen.enteredWhileHeld);
+    Emit(" entered-after="); EmitDecimal((DWORD)seen.enteredAfter);
+    Emit("\r\n");
+    Emit("FAULTREP:   waits held="); EmitHex(seen.heldWait);
+    Emit(" release="); EmitHex(seen.releaseWait);
+    Emit(" exit="); EmitHex(seen.exitWait);
+    Emit("\r\n");
+    g_failed++;
 }
 
 /*---------------------------------------------------------------------------

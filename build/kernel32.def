@@ -149,6 +149,7 @@ GetVersionExA@4
 GetVersion@0
 VerifyVersionInfoW@16
 GetEnvironmentVariableA@12
+GetEnvironmentVariableW@12
     GetTempPathW@8
     GetTempFileNameW@16
     SearchPathW@24

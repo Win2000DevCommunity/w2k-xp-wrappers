@@ -253,6 +253,18 @@ exact fill, WEOF, the room arithmetic) -- are forwarded by the augmented ntdll; 
 in the emulator (`test/host/exntdll_loaderlock_hosttest.py`, 2032 checks) and on the target
 (`test/faultreptest.c`, comptest check 100); DEFERRED_LOWLEVEL.md, "Windows XP's error reporting
 for Office's ink analysis". Open there: `MiniDumpWriteDump` (Windows 2000's dbghelp lacks it).
+Upgrade acceptance run #22 (2026-12-09, from the run #21 machine): everything installed, IACOM2.DLL
+and the Social Connector load, 9 of 10 applications start -- and `faultreptest` caught a real
+defect: a TRY_ONLY `LdrLockLoaderLock` waited while another thread held the loader lock, because
+ExCore resolved ntdll routines through GetProcAddress, which takes Windows 2000's loader lock on
+every call. `ExCoreGetNtRoutine` now reads ntdll's export directory itself (the base from the
+loader list) and never enters the loader (forwarders excepted) -- a fix for every module that
+resolves ntdll routines (`test/host/excore_ntroutine_hosttest.py`, 2534 checks). The uninstall
+check on the run #22 machine: clean, the XP files, their SharedDLLs counts and the event sources
+gone. Run #23 with the fix: `FAULTREP` 8/8, AESPROV 20/20, FILECOPY 15/15, CRYPT32 26/26, OLEI8
+6384/6384. The product ID File > Help leaves empty comes from SPP (MSO.DLL: SLGetSLIDList +
+SLGetPKeyInformation "DigitalPID2" + "office-MPC"); `test/sppdigitalpid.c` makes those calls on
+the target to name the one that fails.
 Next, in order: PowerPoint's DirectX 9.0c (`d3d9.dll`; the June 2010 redistributable carries no
 core runtime -- waiting for the February 2010 redistributable from the user), the "Upload Center"
 popup at Picture Manager start, the empty product ID in File > Help.

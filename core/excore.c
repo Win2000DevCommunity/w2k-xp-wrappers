@@ -3,7 +3,8 @@
 
   ExCore provides the services every ExWrapper module depends on:
 
-      * run-time resolution of ntdll native routines   (ExCoreGetNtRoutine)
+      * run-time resolution of ntdll native routines,
+        without entering the loader                     (ExCoreGetNtRoutine)
       * locale-correct ANSI <-> Unicode conversion      (ExCoreAnsiToWide /
                                                           ExCoreWideToAnsi)
       * NTSTATUS -> Win32 error translation, including
@@ -86,39 +87,167 @@ void *memset(void *dst, int value, unsigned int n)
 #endif
 
 /*===========================================================================
+  ntdll's routines, found without entering the loader.
+
+  Windows 2000's GetModuleHandle and GetProcAddress both take the loader lock
+  (LdrGetDllHandle; LdrpGetProcedureAddress enters PEB->LoaderLock unless the
+  process is still initializing), and so would every module routine that
+  resolves an ntdll function through them. Windows XP's ntdll functions never
+  touch the loader lock, and their callers rely on that: LdrLockLoaderLock
+  with TRY_ONLY must never wait, and a thread that holds the loader lock (in a
+  DllMain, say) and waits for another thread deadlocks if that thread's call
+  into ExWrapper blocks on the loader lock. So ExCore finds ntdll and its
+  exports the way the loader itself does, by reading memory that never
+  changes while the process lives:
+    * ntdll's base is the second entry of PEB->Ldr->InLoadOrderModuleList --
+      the loader lists the executable first and ntdll.dll second from process
+      start to process end, and neither entry is ever removed, so reading
+      them needs no lock (the entry's BaseDllName is checked);
+    * a routine is looked up in ntdll's export directory, by binary search of
+      its sorted name table, as LdrpSnapThunk does.
+  An export that is a forwarder (the augmented ntdll forwards a few names to
+  ExWrapper's modules) needs the loader to resolve its target: only that case
+  goes through GetProcAddress. Should the loader list ever not show ntdll
+  where expected, GetModuleHandleA is the fallback.
+===========================================================================*/
+#ifndef EXCORE_HOSTED
+/* PEB / loader-data offsets, identical on Windows 2000 and Windows XP (x86). */
+#define PEB_OFFSET_LOADER_DATA            0x0C   /* PEB->Ldr                          */
+#define LOADER_DATA_OFFSET_LOAD_ORDER     0x0C   /* PEB_LDR_DATA.InLoadOrderModuleList */
+#define LOADER_ENTRY_OFFSET_DLL_BASE      0x18   /* LDR_DATA_TABLE_ENTRY.DllBase       */
+#define LOADER_ENTRY_OFFSET_BASE_NAME     0x2C   /* LDR_DATA_TABLE_ENTRY.BaseDllName   */
+
+typedef struct _EXCORE_LIST_LINK {
+    struct _EXCORE_LIST_LINK *Flink, *Blink;
+} EXCORE_LIST_LINK;
+
+typedef struct _EXCORE_COUNTED_WIDE_STRING {
+    USHORT Length, MaximumLength;                /* bytes */
+    WCHAR *Buffer;
+} EXCORE_COUNTED_WIDE_STRING;
+
+/* TRUE when the counted string is "ntdll.dll", letter case aside. */
+static BOOL IsNtdllName(const EXCORE_COUNTED_WIDE_STRING *name)
+{
+    static const char expected[] = "ntdll.dll";
+    USHORT i, characters;
+    if (name->Buffer == NULL) return FALSE;
+    characters = (USHORT)(name->Length / sizeof(WCHAR));
+    if (characters != sizeof(expected) - 1) return FALSE;
+    for (i = 0; i < characters; i++) {
+        WCHAR c = name->Buffer[i];
+        if (c >= L'A' && c <= L'Z') c = (WCHAR)(c - L'A' + L'a');
+        if (c != (WCHAR)expected[i]) return FALSE;
+    }
+    return TRUE;
+}
+
+static HMODULE NtdllFromLoaderList(void)
+{
+    BYTE *peb, *loaderData, *entry;
+    EXCORE_LIST_LINK *head, *first;
+    __asm__ volatile ("movl %%fs:0x30, %0" : "=r"(peb));
+    if (peb == NULL) return NULL;
+    loaderData = *(BYTE **)(peb + PEB_OFFSET_LOADER_DATA);
+    if (loaderData == NULL) return NULL;
+    head = (EXCORE_LIST_LINK *)(loaderData + LOADER_DATA_OFFSET_LOAD_ORDER);
+    first = head->Flink;                         /* the executable */
+    if (first == NULL || first == head || first->Flink == NULL || first->Flink == head) return NULL;
+    entry = (BYTE *)first->Flink;                /* ntdll.dll */
+    if (!IsNtdllName((const EXCORE_COUNTED_WIDE_STRING *)(entry + LOADER_ENTRY_OFFSET_BASE_NAME)))
+        return NULL;
+    return *(HMODULE *)(entry + LOADER_ENTRY_OFFSET_DLL_BASE);
+}
+
+/* An export of the loaded image at module, by name: the address, or NULL
+   when the name is not exported. *isForwarder: the export is a forwarder
+   (its "address" is then the forwarder string's). */
+static FARPROC FindExportByName(HMODULE module, LPCSTR name, BOOL *isForwarder)
+{
+    const BYTE *base = (const BYTE *)module;
+    const BYTE *ntHeaders = base + *(const LONG *)(base + 0x3C);         /* IMAGE_DOS_HEADER.e_lfanew */
+    ULONG exportRva = *(const ULONG *)(ntHeaders + 0x78);                /* DataDirectory[EXPORT]    */
+    ULONG exportSize = *(const ULONG *)(ntHeaders + 0x7C);
+    const BYTE *directory = base + exportRva;
+    ULONG nameCount = *(const ULONG *)(directory + 0x18);                /* NumberOfNames            */
+    ULONG functionCount = *(const ULONG *)(directory + 0x14);            /* NumberOfFunctions        */
+    const ULONG *functions = (const ULONG *)(base + *(const ULONG *)(directory + 0x1C));
+    const ULONG *names = (const ULONG *)(base + *(const ULONG *)(directory + 0x20));
+    const USHORT *nameOrdinals = (const USHORT *)(base + *(const ULONG *)(directory + 0x24));
+    LONG low = 0, high = (LONG)nameCount - 1;
+
+    *isForwarder = FALSE;
+    if (exportRva == 0 || exportSize == 0) return NULL;
+    while (low <= high) {
+        LONG middle = (low + high) / 2;
+        const unsigned char *candidate = (const unsigned char *)(base + names[middle]);
+        const unsigned char *wanted = (const unsigned char *)name;
+        int order;
+        while (*candidate != 0 && *candidate == *wanted) { candidate++; wanted++; }
+        order = (int)*wanted - (int)*candidate;
+        if (order == 0) {
+            USHORT index = nameOrdinals[middle];
+            ULONG rva;
+            if (index >= functionCount) return NULL;
+            rva = functions[index];
+            if (rva == 0) return NULL;
+            *isForwarder = rva >= exportRva && rva < exportRva + exportSize;
+            return (FARPROC)(base + rva);
+        }
+        if (order < 0) high = middle - 1; else low = middle + 1;
+    }
+    return NULL;
+}
+#endif /* !EXCORE_HOSTED */
+
+/*===========================================================================
   ExCoreInitialize -- one-time, idempotent setup.
 
-  ntdll.dll is mapped into every Win32 process before any user code runs, so
-  GetModuleHandleA always finds it; LoadLibraryA is only a defensive fallback.
-  We do the work lazily (never from DllMain) to stay clear of the loader lock.
+  ntdll.dll is mapped into every Win32 process before any user code runs:
+  the loader list names it (see above); GetModuleHandleA, and LoadLibraryA,
+  are only the defensive fallback. Two threads initializing at once store the
+  same values.
 ===========================================================================*/
 EXCORE_API BOOL WINAPI ExCoreInitialize(void)
 {
     if (g_initialized)
         return TRUE;
 
-    g_ntdll = GetModuleHandleA("ntdll.dll");
+#ifndef EXCORE_HOSTED
+    g_ntdll = NtdllFromLoaderList();
+#endif
+    if (g_ntdll == NULL)
+        g_ntdll = GetModuleHandleA("ntdll.dll");
     if (g_ntdll == NULL)
         g_ntdll = LoadLibraryA("ntdll.dll");
     if (g_ntdll == NULL)
         return FALSE;                 /* cannot happen on a real NT system */
 
-    /* Pre-resolve the error translator; absence is tolerated (see below). */
-    g_RtlNtStatusToDosError =
-        (PFN_RtlNtStatusToDosError)GetProcAddress(g_ntdll, "RtlNtStatusToDosError");
-
     g_initialized = TRUE;
+
+    /* Pre-resolve the error translator; absence is tolerated (see below). */
+    g_RtlNtStatusToDosError = (PFN_RtlNtStatusToDosError)ExCoreGetNtRoutine("RtlNtStatusToDosError");
     return TRUE;
 }
 
 /*===========================================================================
-  ExCoreGetNtRoutine -- resolve an ntdll export by name.
+  ExCoreGetNtRoutine -- resolve an ntdll export by name, without entering the
+  loader (a forwarder excepted, see above).
 ===========================================================================*/
 EXCORE_API FARPROC WINAPI ExCoreGetNtRoutine(LPCSTR routineName)
 {
+#ifndef EXCORE_HOSTED
+    FARPROC routine;
+    BOOL isForwarder;
+#endif
     if (!ExCoreInitialize() || routineName == NULL)
         return NULL;
-    return GetProcAddress(g_ntdll, routineName);
+#ifndef EXCORE_HOSTED
+    routine = FindExportByName(g_ntdll, routineName, &isForwarder);
+    if (routine == NULL || !isForwarder)
+        return routine;
+#endif
+    return GetProcAddress(g_ntdll, routineName);     /* a forwarder: the loader resolves it */
 }
 
 /*===========================================================================

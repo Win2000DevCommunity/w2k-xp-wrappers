@@ -64,7 +64,9 @@ and DLL-initialisation cost low.
 
 ```
   ExCore.dll     shared runtime  (base 0x10000000)
-     │             • ntdll routine resolver        (ExCoreGetNtRoutine)
+     │             • ntdll routine resolver        (ExCoreGetNtRoutine: reads ntdll's
+     │               export directory, never the loader -- Windows 2000's GetProcAddress
+     │               takes the loader lock, which XP's ntdll routines never do)
      │             • CP_ACP ANSI⇄Unicode conversion (ExCoreAnsiToWide / …WideToAnsi)
      │             • NTSTATUS → Win32 error mapping (ExCoreSetLastErrorFromNtStatus)
      │
