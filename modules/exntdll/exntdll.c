@@ -959,15 +959,100 @@ PVOID WINAPI ExNtdllRtlGetCurrentPeb(void)
     return peb;
 }
 
-/* RtlGetNtVersionNumbers: read the OS version straight from the PEB. The build
-   number is returned with the high bits set to 0xF0000000, exactly as the
-   native routine does. */
+/*===========================================================================
+  RtlGetNtVersionNumbers -- the version of the running system itself.
+
+  WINDOWS XP (ntdll 5.1.2600.5512, 0x7C92130F): three stores of constants
+  that ntdll was built with -- NtMajorVersion (5) and NtMinorVersion (1) in
+  its data section, and the build 0xF0000A28 (2600, with 0xF in the top
+  nibble for a free build; a checked build has 0xC). Each output is written
+  only when its pointer is not NULL. Nothing a program or a compatibility
+  setting changes reaches these numbers: that is what callers use the
+  function for (Cygwin and MSYS2 -- Git for Windows' msys-2.0.dll -- read the
+  real version with it, whatever GetVersionEx says).
+
+  ON WINDOWS 2000 the same numbers come from the running system:
+    * major and minor from KUSER_SHARED_DATA, which the kernel fills for every
+      process (NtMajorVersion at 0x7FFE026C, NtMinorVersion at 0x7FFE0270) --
+      unlike the PEB, where ExCompat and ExSpoof write the version a program
+      was GIVEN (see modules/exversion/exversion_answer.c);
+    * the build from the version resource of the ntdll.dll this process runs
+      (its file version's third part, 2195 on every Windows 2000), and the
+      free/checked nibble from that resource's VS_FF_DEBUG flag -- the very
+      build constants XP's ntdll returns of itself.
+  Read once and kept (the values cannot change while the system runs).
+===========================================================================*/
+__declspec(dllimport) HANDLE WINAPI FindResourceW(HMODULE module, LPCWSTR name, LPCWSTR type);
+__declspec(dllimport) HANDLE WINAPI LoadResource(HMODULE module, HANDLE resourceInfo);
+__declspec(dllimport) PVOID  WINAPI LockResource(HANDLE resourceData);
+__declspec(dllimport) DWORD  WINAPI SizeofResource(HMODULE module, HANDLE resourceInfo);
+
+#define EXN_SHARED_NT_MAJOR_VERSION  ((const volatile ULONG *)0x7FFE026Cu)
+#define EXN_SHARED_NT_MINOR_VERSION  ((const volatile ULONG *)0x7FFE0270u)
+#define EXN_PEB_OS_BUILD_NUMBER      0x0ACu            /* USHORT, Windows 2000 and XP */
+#define EXN_RT_VERSION               16u
+#define EXN_VS_VERSION_INFO          1u
+#define EXN_VS_FIXEDFILEINFO_SIGNATURE 0xFEEF04BDu
+#define EXN_VS_FF_DEBUG              0x00000001u
+#define EXN_BUILD_FREE               0xF0000000u       /* top nibble of a free build   */
+#define EXN_BUILD_CHECKED            0xC0000000u       /* top nibble of a checked build */
+
+typedef struct {
+    DWORD Signature, StructureVersion;
+    DWORD FileVersionMS, FileVersionLS, ProductVersionMS, ProductVersionLS;
+    DWORD FileFlagsMask, FileFlags, FileOS, FileType, FileSubtype, FileDateMS, FileDateLS;
+} EXN_VS_FIXEDFILEINFO;
+
+static volatile ULONG g_systemBuildNumber;        /* 0 until first read */
+
+/* The build of the ntdll.dll mapped in this process, with the free/checked
+   nibble, from its VS_VERSIONINFO: WORD length, WORD value length, WORD type,
+   L"VS_VERSION_INFO" with its terminator (32 bytes), padding to a 4-byte
+   boundary (offset 40), then the VS_FIXEDFILEINFO. 0 when unreadable. */
+static ULONG ReadNtdllBuildNumber(void)
+{
+    static const WCHAR kKey[] = L"VS_VERSION_INFO";
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    HANDLE  info, data;
+    const BYTE *block;
+    const EXN_VS_FIXEDFILEINFO *fixed;
+    DWORD   size;
+    ULONG   i;
+
+    if (ntdll == NULL) return 0;
+    info = FindResourceW(ntdll, (LPCWSTR)(ULONG_PTR)EXN_VS_VERSION_INFO, (LPCWSTR)(ULONG_PTR)EXN_RT_VERSION);
+    if (info == NULL) return 0;
+    size = SizeofResource(ntdll, info);
+    data = LoadResource(ntdll, info);
+    block = data != NULL ? (const BYTE *)LockResource(data) : NULL;
+    if (block == NULL || size < 40 + sizeof(EXN_VS_FIXEDFILEINFO)) return 0;
+    if (*(const USHORT *)(block + 2) < sizeof(EXN_VS_FIXEDFILEINFO)) return 0;
+    for (i = 0; i < sizeof(kKey) / sizeof(kKey[0]); i++)
+        if (((const WCHAR *)(block + 6))[i] != kKey[i]) return 0;
+    fixed = (const EXN_VS_FIXEDFILEINFO *)(block + 40);
+    if (fixed->Signature != EXN_VS_FIXEDFILEINFO_SIGNATURE) return 0;
+    return (fixed->FileVersionLS >> 16) |
+           ((fixed->FileFlags & fixed->FileFlagsMask & EXN_VS_FF_DEBUG) ? EXN_BUILD_CHECKED : EXN_BUILD_FREE);
+}
+
 VOID WINAPI ExNtdllRtlGetNtVersionNumbers(PULONG Major, PULONG Minor, PULONG Build)
 {
-    BYTE *peb = (BYTE *)ExNtdllRtlGetCurrentPeb();
-    if (Major) *Major = *(ULONG *)(peb + 0xA4);
-    if (Minor) *Minor = *(ULONG *)(peb + 0xA8);
-    if (Build) *Build = (ULONG)(*(USHORT *)(peb + 0xAC)) | 0xF0000000u;
+    if (Major) *Major = *EXN_SHARED_NT_MAJOR_VERSION;
+    if (Minor) *Minor = *EXN_SHARED_NT_MINOR_VERSION;
+    if (Build) {
+        ULONG build = g_systemBuildNumber;
+        if (build == 0) {
+            build = ReadNtdllBuildNumber();
+            /* Last resort, never seen: the kernel's build as it filled the
+               PEB (right unless this program was given another version). */
+            if (build == 0)
+                build = (ULONG)*(const USHORT *)((const BYTE *)ExNtdllRtlGetCurrentPeb() + EXN_PEB_OS_BUILD_NUMBER) |
+                        EXN_BUILD_FREE;
+            else
+                g_systemBuildNumber = build;
+        }
+        *Build = build;
+    }
 }
 
 /*===========================================================================
@@ -1078,20 +1163,65 @@ void * __cdecl ExNtdll_lfind(const void *key, const void *base, unsigned int *nu
     return NULL;
 }
 
-/* bsearch: binary search of a sorted array (the standard C contract). */
+/*===========================================================================
+  bsearch -- Windows XP's ntdll bsearch (0x7C9151D3), the Microsoft C
+  runtime's algorithm, which programs linked against ntdll import by name
+  (the MinGW-w64 programs of Git for Windows 2.10, the last release for XP:
+  git.exe, git-daemon.exe, git-credential-store.exe, ...).
+
+  It is not a textbook binary search, and the difference shows: the element
+  probed first is the middle one for an odd count but the one BEFORE the
+  middle for an even count, and the count of the half kept follows the same
+  rule -- so with equal keys in the array, XP returns a particular one of
+  them, and a comparison function is called with a particular sequence of
+  elements. Both are kept here, step for step:
+
+      lo = base, hi = base + (num - 1) * width
+      while lo <= hi:
+          half = num / 2
+          if half != 0:
+              mid = lo + (num odd ? half : half - 1) * width
+              r = compare(key, mid)
+              r == 0: return mid
+              r <  0: hi = mid - width;  num = (num odd ? half : half - 1)
+              r >  0: lo = mid + width;  num = half
+          else if num != 0: return compare(key, lo) == 0 ? lo : NULL
+          else: stop
+      return NULL
+
+  No argument is checked (XP checks none): a NULL key reaches the comparison
+  function, which may well accept it. With num == 0, hi lies below lo and
+  nothing is compared. The pointers are handled as unsigned addresses, as
+  XP's code compares them (unsigned), so that the wrap-around of (num - 1)
+  for num == 0 behaves the same and no compiler assumption about pointer
+  overflow can change it.
+===========================================================================*/
 void * __cdecl ExNtdllbsearch(const void *key, const void *base, SIZE_T num,
                               SIZE_T width, int (__cdecl *compare)(const void *, const void *))
 {
-    SIZE_T low = 0, high = num;
-    if (key == NULL || base == NULL || width == 0 || compare == NULL)
-        return NULL;
-    while (low < high) {
-        SIZE_T mid = low + (high - low) / 2;
-        const BYTE *elem = (const BYTE *)base + mid * width;
-        int c = compare(key, elem);
-        if (c == 0)      return (void *)elem;
-        else if (c < 0)  high = mid;
-        else             low = mid + 1;
+    ULONG_PTR low  = (ULONG_PTR)base;
+    ULONG_PTR high = (ULONG_PTR)base + (num - 1) * width;
+
+    while (low <= high) {
+        SIZE_T half = num / 2;
+        if (half != 0) {
+            BOOL      odd   = (num & 1) != 0;
+            ULONG_PTR probe = low + (odd ? half : half - 1) * width;
+            int       order = compare(key, (const void *)probe);
+            if (order == 0)
+                return (void *)probe;
+            if (order < 0) {
+                high = probe - width;
+                num  = odd ? half : half - 1;
+            } else {
+                low = probe + width;
+                num = half;
+            }
+        } else if (num != 0) {
+            return compare(key, (const void *)low) == 0 ? (void *)low : NULL;
+        } else {
+            break;
+        }
     }
     return NULL;
 }

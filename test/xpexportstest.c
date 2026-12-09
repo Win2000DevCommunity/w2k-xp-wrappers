@@ -1,7 +1,8 @@
 /*===========================================================================
   xpexportstest.c -- on-target test of the Windows XP functions ExWrapper's
-                     augmented msvcrt.dll and kernel32.dll export for every
-                     program (tools/augment_sysrepl_office.py FORWARDERS).
+                     augmented msvcrt.dll, kernel32.dll, ntdll.dll and
+                     user32.dll export for every program
+                     (tools/augment_sysrepl_office.py FORWARDERS).
 
   The program IMPORTS each of them by name, as a program written for Windows
   XP does: on a Windows 2000 without them it does not even start ("The
@@ -37,7 +38,23 @@
       grow);
     * systemtimes / handlecount / remotedebugger: kernel32's GetSystemTimes,
       GetProcessHandleCount and CheckRemoteDebuggerPresent, with XP's
-      ERROR_INVALID_PARAMETER for a NULL handle or result pointer.
+      ERROR_INVALID_PARAMETER for a NULL handle or result pointer;
+    * bsearch-<n>: ntdll's bsearch (Git for Windows' MinGW-w64 programs
+      import it from ntdll): the element found AND the sequence of elements
+      the comparison function was called with, for every key around two
+      arrays with equal keys (an even and an odd count) -- Windows XP probes
+      the element before the middle for an even count, so both differ from a
+      textbook binary search -- plus an empty array (nothing compared), one
+      element, and a NULL key, which XP passes on to the comparison function;
+    * ntversion-<n>: ntdll's RtlGetNtVersionNumbers (Git for Windows' MSYS2
+      runtime reads the real version with it) gives the running system's
+      version -- the kernel's major and minor (KUSER_SHARED_DATA) and the
+      build of this ntdll.dll's file version with 0xF in its top nibble --
+      whatever this process's PEB says (the test writes another version into
+      its PEB for one call, as ExCompat does for a program given another
+      version), and each output only where its pointer is not NULL;
+    * ghosting: user32's DisableProcessWindowsGhosting returns and leaves the
+      thread's last error alone.
 
   Results go to the console and to COM1, one "XPEXP: PASS|FAIL <check>" line
   each, then "XPEXP: RESULT pass=<n> fail=<m>"; the exit code is the number of
@@ -64,6 +81,8 @@ __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD);
+
+__declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
 
 __declspec(dllimport) BOOL    WINAPI GetSystemTimes(FILETIME *, FILETIME *, FILETIME *);
 __declspec(dllimport) BOOL    WINAPI GetProcessHandleCount(HANDLE, PDWORD);
@@ -108,6 +127,18 @@ __declspec(dllimport) int             __cdecl _scprintf(const char *, ...);
 __declspec(dllimport) int             __cdecl _vscprintf(const char *, char *);
 __declspec(dllimport) int             __cdecl _scwprintf(const WCHAR *, ...);
 __declspec(dllimport) int             __cdecl _vscwprintf(const WCHAR *, char *);
+
+/*---------------------------------------------------------------------------
+  ntdll and user32: the functions under test, and version.dll to read
+  ntdll.dll's file version independently of the code under test.
+---------------------------------------------------------------------------*/
+__declspec(dllimport) void *  __cdecl bsearch(const void *, const void *, SIZE_T, SIZE_T,
+                                              int (__cdecl *)(const void *, const void *));
+__declspec(dllimport) VOID    WINAPI RtlGetNtVersionNumbers(PULONG, PULONG, PULONG);
+__declspec(dllimport) VOID    WINAPI DisableProcessWindowsGhosting(void);
+__declspec(dllimport) DWORD   WINAPI GetFileVersionInfoSizeW(LPCWSTR, PDWORD);
+__declspec(dllimport) BOOL    WINAPI GetFileVersionInfoW(LPCWSTR, DWORD, DWORD, PVOID);
+__declspec(dllimport) BOOL    WINAPI VerQueryValueW(const void *, LPCWSTR, PVOID *, PUINT);
 
 #define GENERIC_WRITE_          0x40000000UL
 #define OPEN_EXISTING_          3UL
@@ -564,6 +595,236 @@ static void CheckKernel32(void)
 }
 
 /*---------------------------------------------------------------------------
+  bsearch-<n>: ntdll's bsearch -- the element found and the elements the
+  comparison function was shown, in order.
+---------------------------------------------------------------------------*/
+#define BSEARCH_MAX_PROBES   8
+#define BSEARCH_NOT_FOUND    (-1)
+
+static const int *g_probeBase;                         /* the array searched     */
+static int        g_probes[BSEARCH_MAX_PROBES + 1];   /* indices compared       */
+static int        g_probeCount;
+static int        g_nullKeyTarget;                     /* for the NULL-key case  */
+static BOOL       g_nullKeySeen;
+
+static int __cdecl CompareRecordingProbe(const void *key, const void *element)
+{
+    int wanted = *(const int *)key, value = *(const int *)element;
+    if (g_probeCount < BSEARCH_MAX_PROBES)
+        g_probes[g_probeCount] = (int)((const int *)element - g_probeBase);
+    g_probeCount++;
+    return wanted < value ? -1 : (wanted > value ? 1 : 0);
+}
+
+/* The NULL-key case: the key is ignored; the value sought is a global. */
+static int __cdecl CompareIgnoringKey(const void *key, const void *element)
+{
+    int value = *(const int *)element;
+    if (key == NULL) g_nullKeySeen = TRUE;
+    if (g_probeCount < BSEARCH_MAX_PROBES)
+        g_probes[g_probeCount] = (int)((const int *)element - g_probeBase);
+    g_probeCount++;
+    return g_nullKeyTarget < value ? -1 : (g_nullKeyTarget > value ? 1 : 0);
+}
+
+typedef struct {
+    int         key;
+    int         found;                     /* index, or BSEARCH_NOT_FOUND     */
+    int         probeCount;
+    signed char probes[BSEARCH_MAX_PROBES];
+} BSEARCH_CASE;
+
+/* Windows XP SP3's answers (ntdll 5.1.2600.5512), for an even count ... */
+static const int kEvenArray[10] = { 1, 2, 2, 2, 3, 4, 4, 5, 6, 7 };
+static const BSEARCH_CASE kEvenCases[] = {
+    { 0, BSEARCH_NOT_FOUND, 3, { 4, 1, 0 } },   { 1, 0, 3, { 4, 1, 0 } },
+    { 2, 1, 2, { 4, 1 } },                      { 3, 4, 1, { 4 } },
+    { 4, 5, 3, { 4, 7, 5 } },                   { 5, 7, 2, { 4, 7 } },
+    { 6, 8, 3, { 4, 7, 8 } },                   { 7, 9, 4, { 4, 7, 8, 9 } },
+    { 8, BSEARCH_NOT_FOUND, 4, { 4, 7, 8, 9 } },
+};
+/* ... and for an odd count. */
+static const int kOddArray[7] = { 1, 3, 3, 3, 5, 7, 9 };
+static const BSEARCH_CASE kOddCases[] = {
+    { 0, BSEARCH_NOT_FOUND, 3, { 3, 1, 0 } },   { 1, 0, 3, { 3, 1, 0 } },
+    { 2, BSEARCH_NOT_FOUND, 3, { 3, 1, 0 } },   { 3, 3, 1, { 3 } },
+    { 4, BSEARCH_NOT_FOUND, 3, { 3, 5, 4 } },   { 5, 4, 3, { 3, 5, 4 } },
+    { 7, 5, 2, { 3, 5 } },                      { 8, BSEARCH_NOT_FOUND, 3, { 3, 5, 6 } },
+    { 9, 6, 3, { 3, 5, 6 } },
+};
+
+static BOOL SameSearch(const int *array, const void *result, const BSEARCH_CASE *expected)
+{
+    int i, foundIndex = result == NULL ? BSEARCH_NOT_FOUND : (int)((const int *)result - array);
+    if (foundIndex != expected->found || g_probeCount != expected->probeCount) return FALSE;
+    for (i = 0; i < expected->probeCount; i++)
+        if (g_probes[i] != expected->probes[i]) return FALSE;
+    return TRUE;
+}
+
+static void EmitProbes(const int *array, const void *result)
+{
+    int i;
+    EmitValue("found", result == NULL ? BSEARCH_NOT_FOUND : (LONG)((const int *)result - array));
+    Emit(" probes=");
+    for (i = 0; i < g_probeCount && i < BSEARCH_MAX_PROBES; i++) {
+        if (i != 0) Emit(",");
+        EmitDecimal(g_probes[i]);
+    }
+}
+
+static void RunSearchCases(const char *label, const int *array, SIZE_T count,
+                           const BSEARCH_CASE *cases, int caseCount)
+{
+    int i;
+    for (i = 0; i < caseCount; i++) {
+        void *result;
+        g_probeBase = array; g_probeCount = 0;
+        result = bsearch(&cases[i].key, array, count, sizeof(int), CompareRecordingProbe);
+        Verdict(SameSearch(array, result, &cases[i]), label);
+        EmitValue("key", cases[i].key);
+        EmitProbes(array, result);
+        Emit("\r\n");
+    }
+}
+
+static void CheckBsearch(void)
+{
+    static const BSEARCH_CASE emptyCase = { 5, BSEARCH_NOT_FOUND, 0, { 0 } };
+    static const BSEARCH_CASE oneMatch  = { 7, 0, 1, { 0 } };
+    static const BSEARCH_CASE oneMiss   = { 6, BSEARCH_NOT_FOUND, 1, { 0 } };
+    static const BSEARCH_CASE nullKey   = { 0, 7, 2, { 4, 7 } };
+    static const int single[1] = { 7 };
+    int key;
+    void *result;
+
+    RunSearchCases("bsearch-even", kEvenArray, 10, kEvenCases, (int)(sizeof(kEvenCases) / sizeof(kEvenCases[0])));
+    RunSearchCases("bsearch-odd", kOddArray, 7, kOddCases, (int)(sizeof(kOddCases) / sizeof(kOddCases[0])));
+
+    /* No elements: nothing is compared, with a real array and with none. */
+    key = 5; g_probeBase = kEvenArray; g_probeCount = 0;
+    result = bsearch(&key, kEvenArray, 0, sizeof(int), CompareRecordingProbe);
+    Verdict(SameSearch(kEvenArray, result, &emptyCase), "bsearch-empty");
+    EmitProbes(kEvenArray, result); Emit("\r\n");
+    g_probeBase = NULL; g_probeCount = 0;
+    result = bsearch(&key, NULL, 0, sizeof(int), CompareRecordingProbe);
+    Verdict(result == NULL && g_probeCount == 0, "bsearch-empty-null-base");
+    EmitValue("compared", g_probeCount); Emit("\r\n");
+
+    /* One element. */
+    key = 7; g_probeBase = single; g_probeCount = 0;
+    result = bsearch(&key, single, 1, sizeof(int), CompareRecordingProbe);
+    Verdict(SameSearch(single, result, &oneMatch), "bsearch-one-match");
+    EmitProbes(single, result); Emit("\r\n");
+    key = 6; g_probeCount = 0;
+    result = bsearch(&key, single, 1, sizeof(int), CompareRecordingProbe);
+    Verdict(SameSearch(single, result, &oneMiss), "bsearch-one-miss");
+    EmitProbes(single, result); Emit("\r\n");
+
+    /* A NULL key reaches the comparison function. */
+    g_nullKeyTarget = 5; g_nullKeySeen = FALSE; g_probeBase = kEvenArray; g_probeCount = 0;
+    result = bsearch(NULL, kEvenArray, 10, sizeof(int), CompareIgnoringKey);
+    Verdict(g_nullKeySeen && SameSearch(kEvenArray, result, &nullKey), "bsearch-null-key");
+    EmitProbes(kEvenArray, result); Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
+  ntversion-<n>: RtlGetNtVersionNumbers gives the running system's version.
+---------------------------------------------------------------------------*/
+#define SHARED_NT_MAJOR_VERSION  ((const volatile ULONG *)0x7FFE026Cu)
+#define SHARED_NT_MINOR_VERSION  ((const volatile ULONG *)0x7FFE0270u)
+#define PEB_OS_MAJOR_VERSION     0x0A4u
+#define PEB_OS_MINOR_VERSION     0x0A8u
+#define PEB_OS_BUILD_NUMBER      0x0ACu
+#define BUILD_FREE_NIBBLE        0xF0000000u
+#define UNTOUCHED                0xA5A5A5A5u
+
+typedef struct {
+    DWORD Signature, StructureVersion, FileVersionMS, FileVersionLS;
+    DWORD ProductVersionMS, ProductVersionLS, FileFlagsMask, FileFlags;
+    DWORD FileOS, FileType, FileSubtype, FileDateMS, FileDateLS;
+} TEST_FIXED_FILE_INFO;
+
+static BYTE g_versionBlock[8192];
+
+/* The build of ntdll.dll's file version, read through version.dll. */
+static ULONG NtdllFileBuild(void)
+{
+    static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+    static const WCHAR rootBlock[] = { '\\', 0 };
+    WCHAR path[260];
+    DWORD handle = 0, size;
+    TEST_FIXED_FILE_INFO *fixed = NULL;
+    UINT fixedSize = 0;
+    if (GetModuleFileNameW(GetModuleHandleW(ntdllName), path, 260) == 0) return 0;
+    size = GetFileVersionInfoSizeW(path, &handle);
+    if (size == 0 || size > sizeof(g_versionBlock)) return 0;
+    if (!GetFileVersionInfoW(path, 0, size, g_versionBlock)) return 0;
+    if (!VerQueryValueW(g_versionBlock, rootBlock, (PVOID *)&fixed, &fixedSize) || fixed == NULL) return 0;
+    return fixed->FileVersionLS >> 16;
+}
+
+static BYTE *CurrentPeb(void)
+{
+    BYTE *peb;
+    __asm__ __volatile__("movl %%fs:0x30, %0" : "=r"(peb));
+    return peb;
+}
+
+static void CheckNtVersion(void)
+{
+    ULONG major = UNTOUCHED, minor = UNTOUCHED, build = UNTOUCHED;
+    ULONG givenMajor = UNTOUCHED, givenMinor = UNTOUCHED, givenBuild = UNTOUCHED;
+    ULONG onlyMinor = UNTOUCHED;
+    ULONG fileBuild = NtdllFileBuild();
+    BYTE *peb = CurrentPeb();
+    ULONG savedMajor, savedMinor;
+    USHORT savedBuild;
+
+    RtlGetNtVersionNumbers(&major, &minor, &build);
+    Verdict(major == *SHARED_NT_MAJOR_VERSION && minor == *SHARED_NT_MINOR_VERSION &&
+            fileBuild != 0 && build == (fileBuild | BUILD_FREE_NIBBLE), "ntversion-system");
+    EmitValue("major", (LONG)major); EmitValue("minor", (LONG)minor);
+    Emit(" build="); EmitHex64(build); EmitValue("ntdll-file-build", (LONG)fileBuild); Emit("\r\n");
+
+    /* A program given another version: its PEB says so; the function does not. */
+    savedMajor = *(ULONG *)(peb + PEB_OS_MAJOR_VERSION);
+    savedMinor = *(ULONG *)(peb + PEB_OS_MINOR_VERSION);
+    savedBuild = *(USHORT *)(peb + PEB_OS_BUILD_NUMBER);
+    *(ULONG *)(peb + PEB_OS_MAJOR_VERSION) = 4;
+    *(ULONG *)(peb + PEB_OS_MINOR_VERSION) = 10;
+    *(USHORT *)(peb + PEB_OS_BUILD_NUMBER) = 1998;
+    RtlGetNtVersionNumbers(&givenMajor, &givenMinor, &givenBuild);
+    *(ULONG *)(peb + PEB_OS_MAJOR_VERSION) = savedMajor;
+    *(ULONG *)(peb + PEB_OS_MINOR_VERSION) = savedMinor;
+    *(USHORT *)(peb + PEB_OS_BUILD_NUMBER) = savedBuild;
+    Verdict(givenMajor == major && givenMinor == minor && givenBuild == build, "ntversion-given-version");
+    EmitValue("major", (LONG)givenMajor); EmitValue("minor", (LONG)givenMinor);
+    Emit(" build="); EmitHex64(givenBuild); Emit("\r\n");
+
+    /* Each output is optional. */
+    RtlGetNtVersionNumbers(NULL, NULL, NULL);
+    RtlGetNtVersionNumbers(NULL, &onlyMinor, NULL);
+    Verdict(onlyMinor == minor, "ntversion-null-outputs");
+    EmitValue("minor", (LONG)onlyMinor); Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
+  ghosting: user32's DisableProcessWindowsGhosting.
+---------------------------------------------------------------------------*/
+#define LAST_ERROR_MARK  0x1234u
+
+static void CheckGhosting(void)
+{
+    DWORD error;
+    SetLastError(LAST_ERROR_MARK);
+    DisableProcessWindowsGhosting();
+    error = GetLastError();
+    Verdict(error == LAST_ERROR_MARK, "ghosting");
+    EmitValue("last-error", (LONG)error); Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
   Entry point.
 ---------------------------------------------------------------------------*/
 void __stdcall start(void)
@@ -577,6 +838,9 @@ void __stdcall start(void)
     CheckAligned();
     CheckCounts();
     CheckKernel32();
+    CheckBsearch();
+    CheckNtVersion();
+    CheckGhosting();
     Emit("XPEXP: RESULT pass="); EmitDecimal(g_passed);
     Emit(" fail="); EmitDecimal(g_failed);
     Emit("\r\n");

@@ -1,0 +1,6 @@
+; ntdll.dll imports of the on-target tests (xpexportstest: the Windows XP
+; functions ExWrapper's augmented ntdll exports by name).
+LIBRARY ntdll.dll
+EXPORTS
+bsearch
+RtlGetNtVersionNumbers@12

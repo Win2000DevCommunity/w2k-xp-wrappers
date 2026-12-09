@@ -1,7 +1,7 @@
 /*===========================================================================
-  iphlpapitest.c -- on-target test of Windows XP's GetBestInterfaceEx through
-                    the installed iphlpapi.dll (Windows 2000 + ExWrapper:
-                    ExWsock).
+  iphlpapitest.c -- on-target test of Windows XP's GetBestInterfaceEx and
+                    ICMP echo functions through the installed iphlpapi.dll
+                    (Windows 2000 + ExWrapper: ExWsock).
 
   Windows XP added iphlpapi!GetBestInterfaceEx, the SOCKADDR form of
   GetBestInterface. Outlook's MAPI layer (OLMAPI32.DLL) delay-imports it; the
@@ -25,7 +25,19 @@
       with an IPv6 stack it is NO_ERROR. With no index pointer the answer is
       ERROR_INVALID_PARAMETER either way;
     * bad-arguments: a NULL address, AF_UNSPEC and AF_IPX are
-      ERROR_INVALID_PARAMETER.
+      ERROR_INVALID_PARAMETER;
+    * icmp-*: the ICMP echo functions Windows XP moved into iphlpapi
+      (modules/exwsock/exwsock_icmp.c on Windows 2000): every one exported by
+      name; a ping of 127.0.0.1 through IcmpSendEcho (with and without IP
+      options) and IcmpSendEcho2 -- synchronous, with an event and with an
+      APC routine (ERROR_IO_PENDING, then IcmpParseReplies) -- answered by
+      127.0.0.1 with the data sent; a reply buffer one byte too small
+      (ERROR_INSUFFICIENT_BUFFER); IcmpParseReplies on a buffer that holds no
+      reply (its status becomes the last error; IP_NEGOTIATING_IPSEC reads
+      IP_DEST_HOST_UNREACHABLE); Icmp6CreateFile without an IPv6 stack
+      (ERROR_FILE_NOT_FOUND, as Windows XP before "netsh interface ipv6
+      install"); IcmpCloseHandle; and the older register_icmp / do_echo_req /
+      do_echo_rep round trip.
 
   Results go to the console and to COM1, one "IPHLP: PASS|FAIL <check>" line
   each, then "IPHLP: RESULT pass=<n> fail=<m>". The exit code is the number
@@ -43,6 +55,11 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
 __declspec(dllimport) SIZE_T  WINAPI VirtualQuery(LPCVOID, MEMORY_BASIC_INFORMATION *, SIZE_T);
 __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
+__declspec(dllimport) DWORD   WINAPI SleepEx(DWORD, BOOL);
+__declspec(dllimport) DWORD   WINAPI GetLastError(void);
+__declspec(dllimport) VOID    WINAPI SetLastError(DWORD);
+__declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID, BOOL, BOOL, LPCWSTR);
+__declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
 
 #define GENERIC_WRITE                  0x40000000UL
 #define OPEN_EXISTING                  3UL
@@ -58,6 +75,22 @@ __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 
 typedef DWORD (WINAPI *PFN_GetBestInterface)(ULONG, PDWORD);
 typedef DWORD (WINAPI *PFN_GetBestInterfaceEx)(PVOID, PDWORD);
+typedef struct { BYTE Ttl, Tos, Flags, OptionsSize; BYTE *OptionsData; } TEST_IP_OPTIONS;
+typedef struct {
+    ULONG Address, Status, RoundTripTime;
+    USHORT DataSize, Reserved;
+    BYTE *Data;
+    TEST_IP_OPTIONS Options;
+} TEST_ECHO_REPLY;
+typedef HANDLE (WINAPI *PFN_IcmpCreateFile)(void);
+typedef BOOL   (WINAPI *PFN_IcmpCloseHandle)(HANDLE);
+typedef DWORD  (WINAPI *PFN_IcmpSendEcho)(HANDLE, ULONG, PVOID, WORD, TEST_IP_OPTIONS *, PVOID, DWORD, DWORD);
+typedef DWORD  (WINAPI *PFN_IcmpSendEcho2)(HANDLE, HANDLE, PVOID, PVOID, ULONG, PVOID, WORD, TEST_IP_OPTIONS *,
+                                          PVOID, DWORD, DWORD);
+typedef DWORD  (WINAPI *PFN_IcmpParseReplies)(PVOID, DWORD);
+typedef HANDLE (WINAPI *PFN_register_icmp)(void);
+typedef DWORD  (WINAPI *PFN_do_echo_req)(HANDLE, ULONG, PVOID, int, BYTE *, int, int, int, int, int);
+typedef DWORD  (WINAPI *PFN_do_echo_rep)(HANDLE, PVOID, int, int *, int *, int *, int *, int *, BYTE *, int *);
 typedef int (WINAPI *PFN_WSAStartup)(WORD, PVOID);
 typedef ULONG_PTR (WINAPI *PFN_socket)(int, int, int);
 typedef int (WINAPI *PFN_closesocket)(ULONG_PTR);
@@ -195,6 +228,219 @@ static BOOL HasIpv6Stack(void)
 }
 
 /*---------------------------------------------------------------------------
+  icmp-*: the ICMP echo functions.
+---------------------------------------------------------------------------*/
+#define ERROR_FILE_NOT_FOUND_          2UL
+#define ERROR_INSUFFICIENT_BUFFER_     122UL
+#define ERROR_IO_PENDING_              997UL
+#define IP_DEST_HOST_UNREACHABLE_      11003UL
+#define IP_REQ_TIMED_OUT_              11010UL
+#define IP_NEGOTIATING_IPSEC_          11032UL
+#define IP_FLAG_DF_                    0x02
+#define WAIT_OBJECT_0_                 0UL
+#define WAIT_IO_COMPLETION_            0xC0UL
+#define ECHO_TIMEOUT_MS                3000UL
+#define REPLY_BUFFER_BYTES             512UL
+#define LAST_ERROR_MARK                0x5EEDUL
+
+static const char kEchoData[] = "ExWrapper ICMP echo";      /* 19 bytes, sent without the terminator */
+#define ECHO_DATA_BYTES  19
+static BYTE  g_replyBuffer[REPLY_BUFFER_BYTES];
+static int   g_apcCalls;
+static PVOID g_apcContextSeen;
+
+static void WINAPI EchoApc(PVOID context, PVOID ioStatusBlock, ULONG reserved)
+{
+    (void)ioStatusBlock; (void)reserved;
+    g_apcCalls++;
+    g_apcContextSeen = context;
+}
+
+/* One reply from 127.0.0.1, successful, with our data, the data pointer
+   inside the reply buffer. */
+static BOOL LoopbackReplyGood(DWORD replies)
+{
+    const TEST_ECHO_REPLY *reply = (const TEST_ECHO_REPLY *)g_replyBuffer;
+    int i;
+    if (replies != 1 || reply->Address != Ipv4Value(127, 0, 0, 1) || reply->Status != 0 ||
+        reply->DataSize != ECHO_DATA_BYTES)
+        return FALSE;
+    if (reply->Data < g_replyBuffer || reply->Data + ECHO_DATA_BYTES > g_replyBuffer + REPLY_BUFFER_BYTES)
+        return FALSE;
+    for (i = 0; i < ECHO_DATA_BYTES; i++)
+        if (reply->Data[i] != (BYTE)kEchoData[i]) return FALSE;
+    return TRUE;
+}
+
+static void ClearReplyBuffer(void)
+{
+    DWORD i;
+    for (i = 0; i < REPLY_BUFFER_BYTES; i++) g_replyBuffer[i] = 0xCD;
+}
+
+static void EmitReply(DWORD replies, DWORD error)
+{
+    const TEST_ECHO_REPLY *reply = (const TEST_ECHO_REPLY *)g_replyBuffer;
+    Emit(" replies="); EmitDecimal(replies);
+    Emit(" error="); EmitDecimal(error);
+    if (replies != 0) {
+        Emit(" status="); EmitDecimal(reply->Status);
+        Emit(" size="); EmitDecimal(reply->DataSize);
+    }
+}
+
+static void CheckIcmp(HMODULE iphlpapi, BOOL ipv6)
+{
+    static const char *const names[] = {
+        "IcmpCreateFile", "IcmpCloseHandle", "IcmpSendEcho", "IcmpSendEcho2", "IcmpParseReplies",
+        "Icmp6CreateFile", "Icmp6SendEcho2", "Icmp6ParseReplies", "register_icmp", "do_echo_req", "do_echo_rep" };
+    PFN_IcmpCreateFile   icmpCreateFile   = (PFN_IcmpCreateFile)GetProcAddress(iphlpapi, "IcmpCreateFile");
+    PFN_IcmpCloseHandle  icmpCloseHandle  = (PFN_IcmpCloseHandle)GetProcAddress(iphlpapi, "IcmpCloseHandle");
+    PFN_IcmpSendEcho     icmpSendEcho     = (PFN_IcmpSendEcho)GetProcAddress(iphlpapi, "IcmpSendEcho");
+    PFN_IcmpSendEcho2    icmpSendEcho2    = (PFN_IcmpSendEcho2)GetProcAddress(iphlpapi, "IcmpSendEcho2");
+    PFN_IcmpParseReplies icmpParseReplies = (PFN_IcmpParseReplies)GetProcAddress(iphlpapi, "IcmpParseReplies");
+    PFN_IcmpCreateFile   icmp6CreateFile  = (PFN_IcmpCreateFile)GetProcAddress(iphlpapi, "Icmp6CreateFile");
+    PFN_register_icmp    registerIcmp     = (PFN_register_icmp)GetProcAddress(iphlpapi, "register_icmp");
+    PFN_do_echo_req      doEchoReq        = (PFN_do_echo_req)GetProcAddress(iphlpapi, "do_echo_req");
+    PFN_do_echo_rep      doEchoRep        = (PFN_do_echo_rep)GetProcAddress(iphlpapi, "do_echo_rep");
+    MEMORY_BASIC_INFORMATION region;
+    WCHAR modulePath[260];
+    TEST_IP_OPTIONS options;
+    TEST_ECHO_REPLY *reply = (TEST_ECHO_REPLY *)g_replyBuffer;
+    HANDLE icmp, event;
+    DWORD replies, error, wait, i;
+    int missing = 0;
+
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (GetProcAddress(iphlpapi, names[i]) == NULL) missing++;
+    Verdict(missing == 0, "icmp-export");
+    EmitResult("missing", (DWORD)missing, 0);
+    if (icmpCreateFile != NULL &&
+        VirtualQuery((LPCVOID)icmpCreateFile, &region, sizeof(region)) == sizeof(region) &&
+        GetModuleFileNameW((HMODULE)region.AllocationBase, modulePath, 260) != 0) {
+        Emit(" implemented by "); EmitWide(modulePath);
+    }
+    Emit("\r\n");
+    if (missing != 0) return;
+
+    icmp = icmpCreateFile();
+    Verdict(icmp != INVALID_HANDLE_VALUE && icmp != NULL, "icmp-create");
+    Emit("\r\n");
+    if (icmp == INVALID_HANDLE_VALUE || icmp == NULL) return;
+
+    /* IcmpSendEcho to 127.0.0.1, plain and with options (TTL 7, don't fragment) */
+    ClearReplyBuffer(); SetLastError(LAST_ERROR_MARK);
+    replies = icmpSendEcho(icmp, Ipv4Value(127, 0, 0, 1), (PVOID)kEchoData, ECHO_DATA_BYTES, NULL,
+                           g_replyBuffer, REPLY_BUFFER_BYTES, ECHO_TIMEOUT_MS);
+    error = GetLastError();
+    Verdict(LoopbackReplyGood(replies), "icmp-echo-loopback");
+    EmitReply(replies, error); Emit("\r\n");
+    options.Ttl = 7; options.Tos = 0; options.Flags = IP_FLAG_DF_; options.OptionsSize = 0; options.OptionsData = NULL;
+    ClearReplyBuffer();
+    replies = icmpSendEcho(icmp, Ipv4Value(127, 0, 0, 1), (PVOID)kEchoData, ECHO_DATA_BYTES, &options,
+                           g_replyBuffer, REPLY_BUFFER_BYTES, ECHO_TIMEOUT_MS);
+    Verdict(LoopbackReplyGood(replies), "icmp-echo-options");
+    EmitReply(replies, GetLastError()); Emit("\r\n");
+
+    /* a reply buffer one byte smaller than one reply */
+    SetLastError(LAST_ERROR_MARK);
+    replies = icmpSendEcho(icmp, Ipv4Value(127, 0, 0, 1), (PVOID)kEchoData, ECHO_DATA_BYTES, NULL,
+                           g_replyBuffer, sizeof(TEST_ECHO_REPLY) - 1, ECHO_TIMEOUT_MS);
+    error = GetLastError();
+    Verdict(replies == 0 && error == ERROR_INSUFFICIENT_BUFFER_, "icmp-echo-small-buffer");
+    EmitReply(replies, error); Emit("\r\n");
+
+    /* IcmpSendEcho2: synchronous, with an event, with an APC routine */
+    ClearReplyBuffer();
+    replies = icmpSendEcho2(icmp, NULL, NULL, NULL, Ipv4Value(127, 0, 0, 1), (PVOID)kEchoData, ECHO_DATA_BYTES,
+                            NULL, g_replyBuffer, REPLY_BUFFER_BYTES, ECHO_TIMEOUT_MS);
+    Verdict(LoopbackReplyGood(replies), "icmp-echo2-sync");
+    EmitReply(replies, GetLastError()); Emit("\r\n");
+
+    event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ClearReplyBuffer(); SetLastError(LAST_ERROR_MARK);
+    replies = icmpSendEcho2(icmp, event, NULL, NULL, Ipv4Value(127, 0, 0, 1), (PVOID)kEchoData, ECHO_DATA_BYTES,
+                            NULL, g_replyBuffer, REPLY_BUFFER_BYTES, ECHO_TIMEOUT_MS);
+    error = GetLastError();
+    wait = WaitForSingleObject(event, ECHO_TIMEOUT_MS + 2000);
+    i = replies == 0 && error == ERROR_IO_PENDING_ && wait == WAIT_OBJECT_0_
+        ? icmpParseReplies(g_replyBuffer, REPLY_BUFFER_BYTES) : 0;
+    Verdict(replies == 0 && error == ERROR_IO_PENDING_ && wait == WAIT_OBJECT_0_ && LoopbackReplyGood(i),
+            "icmp-echo2-event");
+    EmitReply(i, error); Emit(" wait="); EmitDecimal(wait); Emit("\r\n");
+    CloseHandle(event);
+
+    g_apcCalls = 0; g_apcContextSeen = NULL;
+    ClearReplyBuffer(); SetLastError(LAST_ERROR_MARK);
+    replies = icmpSendEcho2(icmp, NULL, (PVOID)EchoApc, (PVOID)g_replyBuffer, Ipv4Value(127, 0, 0, 1),
+                            (PVOID)kEchoData, ECHO_DATA_BYTES, NULL, g_replyBuffer, REPLY_BUFFER_BYTES,
+                            ECHO_TIMEOUT_MS);
+    error = GetLastError();
+    wait = SleepEx(ECHO_TIMEOUT_MS + 2000, TRUE);
+    i = g_apcCalls == 1 ? icmpParseReplies(g_replyBuffer, REPLY_BUFFER_BYTES) : 0;
+    Verdict(replies == 0 && error == ERROR_IO_PENDING_ && wait == WAIT_IO_COMPLETION_ && g_apcCalls == 1 &&
+            g_apcContextSeen == (PVOID)g_replyBuffer && LoopbackReplyGood(i), "icmp-echo2-apc");
+    EmitReply(i, error); Emit(" apc-calls="); EmitDecimal((DWORD)g_apcCalls); Emit("\r\n");
+
+    /* the parser on a buffer that holds no reply */
+    ClearReplyBuffer();
+    reply->Status = IP_REQ_TIMED_OUT_; reply->Reserved = 0;
+    SetLastError(LAST_ERROR_MARK);
+    replies = icmpParseReplies(g_replyBuffer, REPLY_BUFFER_BYTES);
+    error = GetLastError();
+    Verdict(replies == 0 && error == IP_REQ_TIMED_OUT_, "icmp-parse-no-reply");
+    EmitReply(replies, error); Emit("\r\n");
+    reply->Status = IP_NEGOTIATING_IPSEC_; reply->Reserved = 0;
+    replies = icmpParseReplies(g_replyBuffer, REPLY_BUFFER_BYTES);
+    error = GetLastError();
+    Verdict(replies == 0 && error == IP_DEST_HOST_UNREACHABLE_ && reply->Status == IP_DEST_HOST_UNREACHABLE_,
+            "icmp-parse-ipsec");
+    EmitReply(replies, error); Emit("\r\n");
+    SetLastError(LAST_ERROR_MARK);
+    replies = icmpParseReplies(NULL, REPLY_BUFFER_BYTES);
+    Verdict(replies == 0 && GetLastError() == LAST_ERROR_MARK, "icmp-parse-null");
+    Emit("\r\n");
+
+    Verdict(icmpCloseHandle(icmp), "icmp-close");
+    Emit("\r\n");
+
+    /* IPv6: no stack, no \Device\Ip6 */
+    if (!ipv6) {
+        SetLastError(LAST_ERROR_MARK);
+        icmp = icmp6CreateFile();
+        error = GetLastError();
+        Verdict(icmp == INVALID_HANDLE_VALUE && error == ERROR_FILE_NOT_FOUND_, "icmp6-create-no-stack");
+        Emit(" error="); EmitDecimal(error); Emit("\r\n");
+    }
+
+    /* register_icmp / do_echo_req / do_echo_rep */
+    icmp = registerIcmp();
+    if (icmp != INVALID_HANDLE_VALUE && icmp != NULL && icmp != (HANDLE)(LONG_PTR)-3) {
+        static BYTE received[64];
+        int result = -1, ttl = -1, precedence = -1, tos = -1, dontFragment = -1, optionsSize = 0;
+        DWORD request = doEchoReq(icmp, Ipv4Value(127, 0, 0, 1), (PVOID)kEchoData, ECHO_DATA_BYTES, NULL, 0,
+                                  0, 0, 0, 0);
+        DWORD answer = doEchoRep(icmp, received, (int)sizeof(received), &result, &ttl, &precedence, &tos,
+                                 &dontFragment, NULL, &optionsSize);
+        DWORD again;
+        BOOL same = TRUE;
+        for (i = 0; i < ECHO_DATA_BYTES; i++) if (received[i] != (BYTE)kEchoData[i]) same = FALSE;
+        SetLastError(LAST_ERROR_MARK);
+        again = doEchoRep(icmp, received, (int)sizeof(received), &result, &ttl, &precedence, &tos,
+                          &dontFragment, NULL, &optionsSize);
+        error = GetLastError();
+        Verdict(request == 0 && answer == 0 && result == 0 && same && ttl > 0 && again == (DWORD)-1 && error == 1,
+                "icmp-do-echo");
+        Emit(" req="); EmitDecimal(request); Emit(" rep="); EmitDecimal(answer);
+        Emit(" result="); EmitDecimal((DWORD)result); Emit(" again-error="); EmitDecimal(error); Emit("\r\n");
+        icmpCloseHandle(icmp);
+    } else {
+        Verdict(FALSE, "icmp-do-echo");
+        Emit(" register_icmp failed\r\n");
+    }
+}
+
+/*---------------------------------------------------------------------------
   The checks.
 ---------------------------------------------------------------------------*/
 static int RunChecks(void)
@@ -277,6 +523,8 @@ static int RunChecks(void)
         EmitResult("null", nullAddress, 0); EmitResult("unspec", unspecified, 0); EmitResult("ipx", ipx, 0);
         Emit("\r\n");
     }
+
+    CheckIcmp(iphlpapi, ipv6);
 
 done:
     Emit("IPHLP: RESULT pass="); EmitDecimal((DWORD)g_passed);

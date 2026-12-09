@@ -37,8 +37,10 @@
 #   XPOLEAUT.DLL       and ExWrapper's; XPOLEAUT.DLL is Windows XP SP3's own
 #                      oleaut32.dll (test lab only: staged from $EXW_XP_OLEAUT32
 #                      when that file exists, never part of the package)
-#   IPHLPT.EXE         on-target test of Windows XP's GetBestInterfaceEx through
-#                      iphlpapi (ExWsock): GetBestInterface's answers, no IPv6
+#   IPHLPT.EXE         on-target test of Windows XP's GetBestInterfaceEx and ICMP
+#                      echo functions through iphlpapi (ExWsock): GetBestInterface's
+#                      answers, no IPv6; pings of 127.0.0.1 (synchronous, event,
+#                      APC), the parsers, Icmp6CreateFile, do_echo_req/rep
 #   CREDUIT.EXE        on-target test of Windows XP's credui.dll (from the xpsys
 #                      payload) and the Credential Manager helpers it imports
 #                      from advapi32 (ExAdvapi): Windows XP's block layouts,
@@ -53,11 +55,13 @@
 #                      only (SetWindowSubclass, DPA/DSA, MRU lists, SHRestricted,
 #                      the ILxxx functions, IsUserAnAdmin, the shared memory):
 #                      each name at its ordinal's address, the functions at work
-#   XPEXPT.EXE         on-target test of the Windows XP functions msvcrt.dll and
-#                      kernel32.dll export for every program (__iob_func & the
-#                      locale accessors, _strtoi64, _aligned_*, _scprintf & co.,
-#                      GetSystemTimes, GetProcessHandleCount,
-#                      CheckRemoteDebuggerPresent): imported by name, XP's answers
+#   XPEXPT.EXE         on-target test of the Windows XP functions msvcrt.dll,
+#                      kernel32.dll, ntdll.dll and user32.dll export for every
+#                      program (__iob_func & the locale accessors, _strtoi64,
+#                      _aligned_*, _scprintf & co., GetSystemTimes,
+#                      GetProcessHandleCount, CheckRemoteDebuggerPresent, bsearch,
+#                      RtlGetNtVersionNumbers, DisableProcessWindowsGhosting):
+#                      imported by name, XP's answers
 #   ADSSDT.EXE         on-target test of Windows XP's activeds #29 / #30
 #                      (activeds.dll -> ExAds): security descriptors between
 #                      their binary form and ADSI's objects, each result's

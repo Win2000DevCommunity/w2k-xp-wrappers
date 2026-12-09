@@ -395,8 +395,21 @@ INT WINAPI ExWsockWSANSPIoctl(HANDLE hLookup, DWORD dwControlCode, LPVOID lpvInB
     return EXWS_SOCKET_ERROR;
 }
 
+/* The ICMP functions' queue of do_echo_req results has a lock, set up and
+   removed with the module as Windows XP's iphlpapi does with its own
+   (exwsock_icmp.c). */
+void ExWsockIcmpAttach(void);
+void ExWsockIcmpDetach(void);
+
+#define EXWS_DLL_PROCESS_DETACH  0
+#define EXWS_DLL_PROCESS_ATTACH  1
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)instance; (void)reserved;
+    if (reason == EXWS_DLL_PROCESS_ATTACH)
+        ExWsockIcmpAttach();
+    else if (reason == EXWS_DLL_PROCESS_DETACH)
+        ExWsockIcmpDetach();
     return TRUE;
 }

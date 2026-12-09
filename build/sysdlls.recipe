@@ -144,6 +144,17 @@ end
 dll IPHLPAPI.DLL 5.0.2195.6602
 forward 118 any GetAdaptersAddresses ExWsock.GetAdaptersAddresses
 forward 119 any GetBestInterfaceEx ExWsock.GetBestInterfaceEx
+forward 120 any IcmpCreateFile ExWsock.IcmpCreateFile
+forward 121 any IcmpCloseHandle ExWsock.IcmpCloseHandle
+forward 122 any IcmpSendEcho ExWsock.IcmpSendEcho
+forward 123 any IcmpSendEcho2 ExWsock.IcmpSendEcho2
+forward 124 any IcmpParseReplies ExWsock.IcmpParseReplies
+forward 125 any Icmp6CreateFile ExWsock.Icmp6CreateFile
+forward 126 any Icmp6SendEcho2 ExWsock.Icmp6SendEcho2
+forward 127 any Icmp6ParseReplies ExWsock.Icmp6ParseReplies
+forward 128 any register_icmp ExWsock.register_icmp
+forward 129 any do_echo_req ExWsock.do_echo_req
+forward 130 any do_echo_rep ExWsock.do_echo_rep
 end
 dll KERNEL32.DLL 5.0.2195.7006
 forward 830 any GetModuleHandleExW ExKernel.GetModuleHandleExW
@@ -314,6 +325,8 @@ forward 1193 any RtlRandomEx ExNtdll.RtlRandomEx
 forward 1194 any LdrLockLoaderLock ExNtdll.LdrLockLoaderLock
 forward 1195 any LdrUnlockLoaderLock ExNtdll.LdrUnlockLoaderLock
 forward 1196 any _vsnwprintf ExNtdll._vsnwprintf
+forward 1197 any bsearch ExNtdll.bsearch
+forward 1198 any RtlGetNtVersionNumbers ExNtdll.RtlGetNtVersionNumbers
 end
 dll OLE32.DLL 5.0.2195.7034
 forward 306 any CoRegisterInitializeSpy ExOle.CoRegisterInitializeSpy
@@ -603,6 +616,7 @@ dll USER32.DLL 5.0.2195.7032
 forward 696 any IsWinEventHookInstalled ExUser.IsWinEventHookInstalled
 forward 697 any GetWindowRgnBox ExUser.GetWindowRgnBox
 forward 698 any PrintWindow ExUser.PrintWindow
+forward 699 any DisableProcessWindowsGhosting ExUser.DisableProcessWindowsGhosting
 end
 dll WINSPOOL.DRV 5.0.2195.6659
 forward 285 any IsValidDevmodeW ExSpool.IsValidDevmodeW

@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **681 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **692 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -18,8 +18,12 @@ shell32, 11 in shlwapi, 25 in comctl32). Since 2026-12-09 that includes, for
 every XP-era program, msvcrt's `__iob_func` and locale accessors, `_strtoi64`/
 `_strtoui64`, the `_aligned_*` family and `_scprintf` & co., and kernel32's
 `GetSystemTimes`, `GetProcessHandleCount` and `CheckRemoteDebuggerPresent`
-(DEFERRED_LOWLEVEL.md, "Every XP-era program, not only Office"). A module
-export not forwarded there is reachable only by loading the module itself.
+(DEFERRED_LOWLEVEL.md, "Every XP-era program, not only Office"), and -- found
+by auditing the imports of XP-era programs (Git for Windows 2.10, MPC-HC
+1.7.13, ...) -- ntdll's `bsearch` and `RtlGetNtVersionNumbers`, user32's
+`DisableProcessWindowsGhosting` and iphlpapi's ICMP echo functions
+(DEFERRED_LOWLEVEL.md, "What XP-era programs import"). A module export not
+forwarded there is reachable only by loading the module itself.
 
 ## `exntdll` — NTDLL.DLL  (124 exports)
 
@@ -621,19 +625,31 @@ GDI additions
 - ✓ `SetBitmapAttributes`
 - ✓ `SetBrushAttributes`
 
-## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL  (9 exports)
+## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL  (20 exports)
 
-Winsock and IP Helper additions
+Winsock and IP Helper additions; the ICMP echo functions are Windows XP SP3's
+iphlpapi code (exwsock_icmp.c)
 
 - ✓ `FreeAddrInfoW`
 - ✓ `GetAdaptersAddresses`
 - ✓ `GetAddrInfoW`
 - ✓ `GetBestInterfaceEx`
 - ✓ `GetNameInfoW`
+- ✓ `Icmp6CreateFile`
+- ✓ `Icmp6ParseReplies`
+- ✓ `Icmp6SendEcho2`
+- ✓ `IcmpCloseHandle`
+- ✓ `IcmpCreateFile`
+- ✓ `IcmpParseReplies`
+- ✓ `IcmpSendEcho`
+- ✓ `IcmpSendEcho2`
 - ✓ `WSANSPIoctl`
+- ✓ `do_echo_rep`
+- ✓ `do_echo_req`
 - ✓ `freeaddrinfo`
 - ✓ `getaddrinfo`
 - ✓ `getnameinfo`
+- ✓ `register_icmp`
 
 ## `exrpcrt4` — RPCRT4.DLL  (5 exports)
 

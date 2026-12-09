@@ -222,3 +222,5 @@ GetCommandLineW@0
     GetProcessHandleCount@8
     CheckRemoteDebuggerPresent@8
     GetExitCodeThread@8
+CreateEventA@16
+SleepEx@8

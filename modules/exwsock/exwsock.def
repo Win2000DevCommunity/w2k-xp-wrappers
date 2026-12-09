@@ -15,3 +15,15 @@ EXPORTS
     WSANSPIoctl=ExWsockWSANSPIoctl
     ; --- additions for Office 2010 (Outlook's OLMAPI32.DLL, iphlpapi) ---
     GetBestInterfaceEx=ExWsockGetBestInterfaceEx
+    ; --- Windows XP's ICMP echo functions in iphlpapi (exwsock_icmp.c) ---
+    IcmpCreateFile=ExWsockIcmpCreateFile
+    IcmpCloseHandle=ExWsockIcmpCloseHandle
+    IcmpSendEcho=ExWsockIcmpSendEcho
+    IcmpSendEcho2=ExWsockIcmpSendEcho2
+    IcmpParseReplies=ExWsockIcmpParseReplies
+    Icmp6CreateFile=ExWsockIcmp6CreateFile
+    Icmp6SendEcho2=ExWsockIcmp6SendEcho2
+    Icmp6ParseReplies=ExWsockIcmp6ParseReplies
+    register_icmp=ExWsockregister_icmp
+    do_echo_req=ExWsockdo_echo_req
+    do_echo_rep=ExWsockdo_echo_rep

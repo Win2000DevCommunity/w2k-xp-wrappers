@@ -56,7 +56,8 @@ DbgUiConnectToDbg-family (DbgUiDebugActiveProcess, DbgUiGetThreadDebugObject,
 DbgUiIssueRemoteBreakin, DbgUiRemoteBreakin, DbgUiSetThreadDebugObject,
 DbgUiStopDebugging, DbgUiConvertStateChangeStructure).
 `kernel32`: DebugActiveProcessStop, DebugBreakProcess, DebugSetProcessKillOnExit
-(these wrap the above).
+(these wrap the above). Git for Windows 2.10's ldd.exe imports DebugSetProcessKillOnExit
+(the import audit).
 Foundation: the debug-object kernel service. (W2K has the older
 DbgkCreateThread-based debugging, so a translation layer is feasible.)
 
@@ -160,6 +161,10 @@ raw (ExWrapper models the manifest as a parsed entry list instead).
 GetRawInputDeviceInfoA/W, GetRegisteredRawInputDevices, RegisterRawInputDevices,
 DefRawInputProc.
 Foundation: a raw-input/HID layer feeding the window message loop.
+Who needs it (the import audit, "What XP-era programs import"): Media Player Classic -
+Home Cinema 1.7.13 imports RegisterRawInputDevices, GetRawInputData, GetRawInputDeviceList
+and GetRawInputDeviceInfoW statically (its remote-control and multimedia-key support), so it
+does not start on Windows 2000 without them.
 
 ### B4. Credential Manager -- CORE CLUSTER DONE (implemented; validated W2K == XP)
 `advapi32`: the core read/write/enumerate/delete/free cluster is implemented in
@@ -2595,6 +2600,89 @@ HANDOFF/STATUS.md for the runs. Results: Windows XP SP3 XPNAMES 159/159, XPEXP 6
 included); Windows 2000 upgrade acceptance runs #40 (XPNAMES 185/185, XPEXP 46/46) and #41 (XPNAMES
 185/185, XPEXP 66/66), every other on-target test unchanged, and both uninstall checks "the machine
 is as Windows had it".
+
+### What XP-era programs import: an audit of real programs, and the third round (2026-12-09)
+
+**The method.** "Every XP SP3-era program" cannot be checked one program at a time, but what a
+program needs from Windows is written in its import table. `tools/xp_program_import_audit.py`
+reads the import tables (static and delay-loaded) of a folder of programs and lists every function
+Windows 2000 SP4 + Rollup 1 + IE 6 SP1 + ExWrapper does not export -- the machine's own system32,
+the XP files and WinSxS assemblies the installer adds, ExWrapper's new DLLs and the augmented
+system DLLs as the recipe makes them -- with how many images import it. Nothing is run; the files
+are parsed. The first corpus (lab only, never committed): XP-supporting releases downloaded from
+the projects' own GitHub release pages -- Git for Windows 2.10.0 (the last for XP, 32-bit portable:
+MinGW-w64 programs and the MSYS2 runtime), Media Player Classic - Home Cinema 1.7.13, CMake 3.13.4,
+Notepad++ 7.5.9 and 7.9.2, WinMerge 2.16.10, PeaZip 6.5.1, Rufus 2.18, ninja 1.8.2, ConEmu, Process
+Hacker 2.39 -- and Python 2.7 extension wheels from PyPI built with Visual C++ 2008 (pywin32 228,
+psutil, wxPython, pygame, Pillow, lxml, pyzmq): 980 x86 images.
+
+**What it found.** Many functions those releases import are Windows **Vista** functions --
+condition variables, SRW locks, InitializeCriticalSectionEx, GetTickCount64,
+QueryFullProcessImageNameW, if_nametoindex, ConvertLengthToIpv4Mask, PdhAddEnglishCounterW -- in
+programs whose later releases quietly stopped running on XP (Pillow 6.2.2's _imaging.pyd, ConEmu
+2023, Notepad++ 7.9.2's libcurl, psutil 5.6.7, Process Hacker 2.39): those do not run on Windows XP
+SP3 either and are outside ExWrapper's goal (Windows XP SP3's surface). The Windows XP functions
+missing were few and specific:
+* ntdll `bsearch` -- 15 of Git for Windows' MinGW-w64 programs (git.exe, git-daemon.exe,
+  git-credential-store.exe, ...) import it from ntdll, not from msvcrt;
+* ntdll `RtlGetNtVersionNumbers` -- Git's MSYS2 runtime msys-2.0.dll (bash, ssh, the Unix tools);
+* user32 `DisableProcessWindowsGhosting` -- MPC-HC's crash reporter CrashRpt.dll;
+* iphlpapi's ICMP echo functions -- Process Hacker's network tools (delay-loaded); XP programs
+  that ping import them from iphlpapi because Windows XP moved them there from icmp.dll;
+* uxtheme ordinal 61 (`OpenThemeDataEx`, ordinal-only in XP) -- MPC-HC.EXE imports it by number --
+  and `IsThemeDialogTextureEnabled` -- pywin32's _winxptheme.pyd: ExUxTheme's export table is not
+  yet XP's (next round: ExUxTheme as XP's uxtheme in the classic style, from XP's own code);
+* user32's Raw Input (`RegisterRawInputDevices`, `GetRawInputData`, `GetRawInputDeviceList`,
+  `GetRawInputDeviceInfoW`) -- MPC-HC.EXE imports them statically (see B3);
+* advapi32 `CredGetTargetInfoW`, `CredReadDomainCredentialsW`, `CredWriteDomainCredentialsW` --
+  pywin32's win32cred.pyd (the lsass side of the Credential Manager, B4);
+* kernel32 `DebugSetProcessKillOnExit` -- Git's ldd.exe (the XP debug-object model, A2).
+
+**The third round** exposes the first four, each Windows XP SP3's own code (or proved the same):
+* `bsearch` (ExNtdll) is XP's ntdll bsearch (0x7C9151D3), which is the Microsoft C runtime's: the
+  element probed first is the middle one for an odd count but the one before the middle for an even
+  count, and the half kept is counted the same way -- so among equal keys XP returns a particular
+  one, and the comparison function sees a particular sequence of elements. The version before was a
+  textbook binary search that also refused a NULL key (XP passes it to the comparison function).
+  `test/host/exntdll_xpexports_hosttest.py` runs XP's ntdll and the shipped ExNtdll in one emulator:
+  12,829 searches (lengths 0..48 with many equal keys, every key around their values, element widths
+  1/4/12, an empty array at address 0, NULL keys) with the element returned and every comparison
+  made identical; the version before fails 11,136 of them.
+* `RtlGetNtVersionNumbers` (ExNtdll): XP's returns constants of its own build (5, 1, 0xF0000A28)
+  that nothing a program does can change -- Cygwin and MSYS2 use it to read the real version. On
+  Windows 2000 the equivalent is the running system's: major and minor from KUSER_SHARED_DATA (the
+  kernel's, the same in every process), the build from the version resource of the ntdll.dll the
+  process runs (2195), with 0xF for a free build or 0xC when that resource carries VS_FF_DEBUG. The
+  version before read the PEB, where ExCompat and ExSpoof write the version a program is GIVEN --
+  so a program given Windows XP would have read XP's numbers there.
+* `DisableProcessWindowsGhosting` (ExUser): XP's (user32 0x7E456421) is NtUserCallNoParam(2), which
+  sets a flag the window manager reads when a window stops responding; Windows 2000's window manager
+  does not ghost windows at all (its user32 knows no "Ghost" class), so there is nothing to opt out
+  of: returning, with the thread's last error untouched, is the whole function.
+* The ICMP echo functions (ExWsock, `exwsock_icmp.c`): XP SP3's iphlpapi code for IcmpCreateFile,
+  IcmpCloseHandle, IcmpSendEcho, IcmpSendEcho2, IcmpParseReplies (and the internal parser
+  IcmpSendEcho2 uses, which does not turn IP_NEGOTIATING_IPSEC into IP_DEST_HOST_UNREACHABLE),
+  Icmp6CreateFile, Icmp6SendEcho2, Icmp6ParseReplies, register_icmp, do_echo_req and do_echo_rep
+  (with XP's status table). They open \Device\Ip (\Device\Ip6) and send IOCTL_ICMP_ECHO_REQUEST
+  exactly as Windows 2000's own icmp.dll does -- whose code is the same but for two places, XP's
+  here: a synchronous request the driver completes later is judged by its I/O status, not by the
+  wait's result; and CreateEventA's failure is tested against NULL. Windows 2000 has no IPv6 stack,
+  so Icmp6CreateFile fails as on an XP without IPv6 (ERROR_FILE_NOT_FOUND). An asynchronous
+  IcmpSendEcho2 keeps its I/O status block in the last 8 aligned bytes of the reply buffer, as XP.
+  `test/host/exwsock_icmp_hosttest.py` runs XP's iphlpapi and the shipped ExWsock against a TCP/IP
+  driver played by Python -- every NtCreateFile argument, the request block byte for byte, the
+  lengths, event, APC and status-block place, the return value, the last error and the reply buffer
+  afterwards, for synchronous and asynchronous echoes with every driver outcome, data and option
+  sizes, reply buffers from too small to large, odd alignments, the parsers and the do_echo queue:
+  20,314 checks, all equal.
+
+The on-target tests take the same functions on the real systems: XPEXP (`test/xpexportstest.c`)
+imports `bsearch` and `RtlGetNtVersionNumbers` from ntdll and `DisableProcessWindowsGhosting` from
+user32 -- probe order and results for an even and an odd array with equal keys, the system's
+version against KUSER_SHARED_DATA and ntdll.dll's file version (through version.dll), the same
+answer with another version written into the PEB; IPHLP (`test/iphlpapitest.c`) pings 127.0.0.1
+through every ICMP function, synchronously, with an event and with an APC routine, and checks the
+parsers, a too-small buffer, Icmp6CreateFile without IPv6 and the do_echo round trip.
 
 ### InfoPath reads a directory object's security descriptor: Windows XP's activeds #29 / #30 (ExAds) (2026-12-09)
 

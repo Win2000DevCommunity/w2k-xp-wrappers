@@ -78,8 +78,9 @@ exads:ExAds:0x2E000000:oleaut32.lib,msvcrt.lib,adsldpc.lib
 echo "== import libraries =="
 # msvcrt: the C runtime's string routines a module uses as Windows XP's own
 # code does (ExAds compares account names with _wcsicmp, as XP's activeds);
-# adsldpc: ADSI's memory and directory helpers (ExAds, as XP's activeds).
-for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc; do
+# adsldpc: ADSI's memory and directory helpers (ExAds, as XP's activeds);
+# ntdll: the Windows XP functions the augmented ntdll exports, for the tests.
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -196,12 +197,15 @@ clang $CFLAGS -I../test ../test/nlsinvarianttest.c -o nlsinvarianttest.obj
 lld-link $LDEXE nlsinvarianttest.obj kernel32.lib /out:nlsinvarianttest.exe
 PES="$PES nlsinvarianttest.exe"
 
-echo "== iphlpapitest.exe (on-target test of Windows XP's GetBestInterfaceEx through iphlpapi) =="
+echo "== iphlpapitest.exe (on-target test of Windows XP's GetBestInterfaceEx and ICMP echo functions through iphlpapi) =="
 # Run on Windows 2000 after installing ExWrapper: iphlpapi's GetBestInterfaceEx
 # leads to ExWsock and answers as Windows XP's: IPv4 (and IPv4-mapped IPv6)
 # destinations exactly as GetBestInterface, IPv6 without an IPv6 stack
-# ERROR_NOT_SUPPORTED, bad arguments ERROR_INVALID_PARAMETER. Same verdicts on
-# Windows XP. Console and COM1, "IPHLP:" lines. Run by diagnostics/GOFFAES3.src.bat.
+# ERROR_NOT_SUPPORTED, bad arguments ERROR_INVALID_PARAMETER; the ICMP echo
+# functions Windows XP moved into iphlpapi ping 127.0.0.1 synchronously, with an
+# event and with an APC routine, and their parsers, Icmp6CreateFile without
+# IPv6 and the do_echo round trip answer as XP's. Same verdicts on Windows XP.
+# Console and COM1, "IPHLP:" lines. Run by diagnostics/GOFFAES3.src.bat.
 clang $CFLAGS ../test/iphlpapitest.c -o iphlpapitest.obj
 lld-link $LDEXE iphlpapitest.obj kernel32.lib /out:iphlpapitest.exe
 PES="$PES iphlpapitest.exe"
@@ -244,16 +248,17 @@ clang $CFLAGS ../test/xpnamestest.c -o xpnamestest.obj
 lld-link $LDEXE xpnamestest.obj kernel32.lib /out:xpnamestest.exe
 PES="$PES xpnamestest.exe"
 
-echo "== xpexportstest.exe (on-target test of Windows XP's msvcrt and kernel32 functions for every program) =="
+echo "== xpexportstest.exe (on-target test of Windows XP's msvcrt, kernel32, ntdll and user32 functions for every program) =="
 # Run on Windows 2000 after installing ExWrapper: imports by name the Windows
-# XP functions the augmented msvcrt.dll and kernel32.dll export for every
-# program (__iob_func and the C runtime's locale accessors, _strtoi64,
-# _aligned_*, _scprintf & co., GetSystemTimes, GetProcessHandleCount,
-# CheckRemoteDebuggerPresent) -- it does not start where one is missing -- and
+# XP functions the augmented msvcrt.dll, kernel32.dll, ntdll.dll and user32.dll
+# export for every program (__iob_func and the C runtime's locale accessors,
+# _strtoi64, _aligned_*, _scprintf & co., GetSystemTimes, GetProcessHandleCount,
+# CheckRemoteDebuggerPresent, ntdll's bsearch and RtlGetNtVersionNumbers,
+# DisableProcessWindowsGhosting) -- it does not start where one is missing -- and
 # checks each against Windows XP's own answers. Same verdicts on Windows XP.
 # Console and COM1, "XPEXP:" lines. Run by diagnostics/GOFFAES3.src.bat.
 clang $CFLAGS ../test/xpexportstest.c -o xpexportstest.obj
-lld-link $LDEXE xpexportstest.obj kernel32.lib msvcrt.lib /out:xpexportstest.exe
+lld-link $LDEXE xpexportstest.obj kernel32.lib msvcrt.lib ntdll.lib user32.lib version.lib /out:xpexportstest.exe
 PES="$PES xpexportstest.exe"
 
 echo "== devmodetest.exe (on-target test of Windows XP's IsValidDevmodeW / IsValidDevmodeA) =="

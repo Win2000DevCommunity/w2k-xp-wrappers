@@ -281,7 +281,16 @@ FORWARDERS = {
         "SHCreateThreadRef", "SHReleaseThreadRef")],
     "WS2_32.DLL": [(name, "ExWsock." + name) for name in (
         "WSANSPIoctl", "GetAddrInfoW", "FreeAddrInfoW", "GetNameInfoW")],
-    "IPHLPAPI.DLL": [("GetBestInterfaceEx", "ExWsock.GetBestInterfaceEx")],
+    # iphlpapi: Windows XP moved the ICMP echo functions here from icmp.dll
+    # (XP's icmp.dll only forwards to iphlpapi) and added the IPv6 forms;
+    # programs written for XP import them from iphlpapi -- network monitors,
+    # ping and traceroute tools, Process Hacker's network tools. ExWsock holds
+    # XP SP3's own code (exwsock_icmp.c).
+    "IPHLPAPI.DLL": [("GetBestInterfaceEx", "ExWsock.GetBestInterfaceEx")] + [
+        (name, "ExWsock." + name) for name in (
+            "IcmpCreateFile", "IcmpCloseHandle", "IcmpSendEcho", "IcmpSendEcho2", "IcmpParseReplies",
+            "Icmp6CreateFile", "Icmp6SendEcho2", "Icmp6ParseReplies", "register_icmp", "do_echo_req",
+            "do_echo_rep")],
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
         "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],
@@ -293,9 +302,18 @@ FORWARDERS = {
         "CoInternetFeatureSettingsChanged")],
     # The first four were added before this table named ntdll; their order (and
     # so their ordinals in the reference set) is kept.
+    # bsearch and RtlGetNtVersionNumbers: Git for Windows 2.10 (the last release
+    # for Windows XP) -- its MinGW-w64 programs (git.exe, git-daemon.exe, ...)
+    # import bsearch from ntdll, and its MSYS2 runtime msys-2.0.dll, which
+    # bash, ssh and the other Unix tools load, RtlGetNtVersionNumbers: Windows
+    # XP's own algorithm and answers (modules/exntdll/exntdll.c).
     "NTDLL.DLL": [(name, "ExNtdll." + name) for name in (
         "NtReleaseKeyedEvent", "NtWaitForKeyedEvent", "RtlCaptureContext", "RtlRandomEx",
-        "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf")],
+        "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf", "bsearch", "RtlGetNtVersionNumbers")],
+    # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
+    # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
+    # ghosting, which Windows 2000's window manager does not do (ExUser).
+    "USER32.DLL": [("DisableProcessWindowsGhosting", "ExUser.DisableProcessWindowsGhosting")],
     # Windows XP's minidump writer and reader (modules/exdbghelp/). Looked up
     # by name (GetProcAddress), so the next free ordinals serve.
     "DBGHELP.DLL": [(name, "ExDbghelp." + name) for name in (
