@@ -28,7 +28,9 @@
  *   procedure entry point ... could not be located in the dynamic link library
  *   ..."), which csrss displays on the failing program's behalf and which name
  *   the missing DLL or function in the system's own language -- and then
- *   dismissed so the run goes on. Each started application is closed again
+ *   dismissed so the run goes on, with their check boxes cleared first (Office's
+ *   crash reporter would otherwise restart the program that crashed: see
+ *   ClearCheckedBoxes). Each started application is closed again
  *   (WM_CLOSE to its windows, terminated only if it does not close in time).
  *
  *   The second form loads one DLL the way COM loads an in-process server
@@ -94,6 +96,9 @@ __declspec(dllimport) int     WINAPI GetWindowTextW(HWND, LPWSTR, int);
 __declspec(dllimport) int     WINAPI GetClassNameW(HWND, LPWSTR, int);
 __declspec(dllimport) DWORD   WINAPI GetWindowThreadProcessId(HWND, PDWORD);
 __declspec(dllimport) BOOL    WINAPI PostMessageW(HWND, UINT, WPARAM, LPARAM);
+__declspec(dllimport) LONG_PTR WINAPI SendMessageTimeoutW(HWND, UINT, WPARAM, LPARAM, UINT, UINT, ULONG_PTR *);
+__declspec(dllimport) LONG    WINAPI GetWindowLongW(HWND, int);
+__declspec(dllimport) int     WINAPI GetDlgCtrlID(HWND);
 __declspec(dllimport) DWORD   WINAPI WaitForInputIdle(HANDLE, DWORD);
 
 #define OSM_GENERIC_WRITE              0x40000000u
@@ -110,6 +115,19 @@ __declspec(dllimport) DWORD   WINAPI WaitForInputIdle(HANDLE, DWORD);
 #define OSM_WM_CLOSE                   0x0010u
 #define OSM_WM_COMMAND                 0x0111u
 #define OSM_IDOK                       1u
+/* Check boxes in a foreign dialog (see ClearCheckedBoxes). */
+#define OSM_GWL_STYLE                  (-16)
+#define OSM_BS_TYPEMASK                0x0000000Fu
+#define OSM_BS_CHECKBOX                0x00000002u
+#define OSM_BS_AUTOCHECKBOX            0x00000003u
+#define OSM_BS_3STATE                  0x00000005u
+#define OSM_BS_AUTO3STATE              0x00000006u
+#define OSM_BM_GETCHECK                0x00F0u
+#define OSM_BM_SETCHECK                0x00F1u
+#define OSM_BST_UNCHECKED              0u
+#define OSM_BN_CLICKED                 0u
+#define OSM_SMTO_ABORTIFHUNG           0x0002u
+#define OSM_SEND_TIMEOUT_MS            5000u
 
 /* Timing (milliseconds). Generous on purpose: an Office application's first
    start configures the user's settings through Windows Installer, and the test
@@ -419,6 +437,54 @@ static void ReportWindow(const char *label, HWND window)
     LineEnd();
 }
 
+/* Clear every checked check box of a foreign dialog before it is answered, so
+   that answering it starts nothing more.
+   WHY: Office's crash reporter (DW20.EXE, dialog 133 of DWINTL20.DLL) shows
+   "Recover my work and restart Microsoft PowerPoint" checked by default. Left
+   checked, whichever button ends the dialog restarts the crashed application:
+   a program that crashes at start (PowerPoint without DirectX 9.0c) then
+   crashes again and again in the middle of the next applications' tests, and
+   one of its error-report dialogs may still be open when the harness asks
+   Windows to power off, which that dialog then holds up. A user who answers
+   such a report clears the box the same way -- a click unchecks it and the
+   dialog is told through BN_CLICKED -- which is what is done here:
+   BM_SETCHECK, then WM_COMMAND(id, BN_CLICKED) to the dialog, both sent and
+   bounded by a timeout so a hung dialog cannot stop the test. */
+static BOOL WINAPI ClearOneCheckBox(HWND child, LPARAM context)
+{
+    static const WCHAR kButtonClass[] = L"Button";
+    static WCHAR label[OSM_TEXT_CHARS];
+    HWND      dialog = (HWND)context;
+    WCHAR     className[64];
+    DWORD     buttonType;
+    ULONG_PTR checkState = 0, ignored;
+    int       controlId;
+
+    if (GetClassNameW(child, className, 64) <= 0 || !WideEqualNoCase(className, kButtonClass)) return TRUE;
+    buttonType = (DWORD)GetWindowLongW(child, OSM_GWL_STYLE) & OSM_BS_TYPEMASK;
+    if (buttonType != OSM_BS_CHECKBOX && buttonType != OSM_BS_AUTOCHECKBOX &&
+        buttonType != OSM_BS_3STATE && buttonType != OSM_BS_AUTO3STATE) return TRUE;
+    if (!SendMessageTimeoutW(child, OSM_BM_GETCHECK, 0, 0, OSM_SMTO_ABORTIFHUNG, OSM_SEND_TIMEOUT_MS, &checkState) ||
+        checkState == OSM_BST_UNCHECKED)
+        return TRUE;
+
+    controlId = GetDlgCtrlID(child);
+    SendMessageTimeoutW(child, OSM_BM_SETCHECK, OSM_BST_UNCHECKED, 0, OSM_SMTO_ABORTIFHUNG, OSM_SEND_TIMEOUT_MS, &ignored);
+    /* WM_COMMAND's wParam: the notification code in the high word, the
+       control's id in the low word; lParam: the control's window. */
+    SendMessageTimeoutW(dialog, OSM_WM_COMMAND, ((WPARAM)OSM_BN_CLICKED << 16) | ((WPARAM)controlId & 0xFFFFu),
+                        (LPARAM)child, OSM_SMTO_ABORTIFHUNG, OSM_SEND_TIMEOUT_MS, &ignored);
+
+    if (GetWindowTextW(child, label, OSM_TEXT_CHARS) <= 0) label[0] = 0;
+    LineBegin(); LineAppend("  cleared check box '"); LineAppendWide(label); LineAppend("'"); LineEnd();
+    return TRUE;
+}
+
+static void ClearCheckedBoxes(HWND dialog)
+{
+    EnumChildWindows(dialog, ClearOneCheckBox, (LPARAM)dialog);
+}
+
 /* Report and dismiss every new visible dialog of another process (a hard-error
    box csrss shows for a failing program, a crash reporter, ...). Returns how
    many new ones were found. */
@@ -441,7 +507,9 @@ static ULONG HandleForeignPopups(DWORD applicationProcessId)
         if (g_reportedPopupCount < OSM_MAX_REPORTED_POPUPS) g_reportedPopups[g_reportedPopupCount++] = window;
         LineBegin(); LineAppend("  popup from process "); LineAppendDecimal(owner); LineEnd();
         ReportWindow("  popup", window);
-        /* A message box closes on IDOK; anything else on WM_CLOSE. */
+        /* Nothing the dialog offers to do afterwards (restart the program,
+           ...); then a message box closes on IDOK, anything else on WM_CLOSE. */
+        ClearCheckedBoxes(window);
         PostMessageW(window, OSM_WM_COMMAND, OSM_IDOK, 0);
         Sleep(OSM_POPUP_DISMISS_WAIT_MS);
         if (IsWindow(window)) PostMessageW(window, OSM_WM_CLOSE, 0, 0);

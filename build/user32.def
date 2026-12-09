@@ -25,6 +25,8 @@ EnumThreadWindows@12
 PostMessageW@16
 IsWindow@4
 SendMessageW@16
+SendMessageTimeoutW@28
+GetDlgCtrlID@4
 DialogBoxParamW@20
 EndDialog@8
 GetDlgItem@8

@@ -2455,6 +2455,38 @@ Validated:
   every other result is as in run #34 (run #35's one failure, OFFDOC's Access size check, was the
   test's own race -- HANDOFF/STATUS.md; run #36: OFFDOC 24 of 24).
 
+### The test machine that did not power off (2026-12-09)
+
+**Symptom.** Some acceptance runs ended with "guest did not power off" -- runs #39 and #40 among
+them, not every run -- and the harness then stopped qemu by force after three minutes. The results
+were already in, but a forced stop is exactly what a test of an installer must not need, and an
+intermittent hang hides whatever else might be holding a shut-down.
+
+**What held it.** `harness/guest_session.sh` keeps the screen of a guest that does not power off
+(`poweroff-blocked-HHMMSS.png`). Run #40's: PowerPoint's window ("Presentation1") behind Office's
+error report, "Microsoft PowerPoint has encountered a problem and needs to close", with "Recover my
+work and restart Microsoft PowerPoint" checked. While that report is open, Windows' shut-down does
+not proceed. The start-up test's own log (OSMOKE) gives the chain: PowerPoint crashes at start
+without DirectX 9.0c (the user's prerequisite: GFX.DLL's delay-loaded `d3d9!Direct3DCreate9`);
+Office's crash reporter DW20.EXE shows its report (dialog 133 of `DWINTL20.DLL`: "Don't Send"
+1001, "Send Error Report" 1005 -- labelled "Send Report Later" when offline -- and the check box
+1071, BS_AUTOCHECKBOX, checked by default); the test answered every foreign dialog with IDOK and
+then WM_CLOSE, which with that box checked restarts the crashed program. So PowerPoint started
+again, crashed again and reported again: in run #40, eight more reports, from eight more DW20.EXE
+processes, during the tests of Outlook and Access. Whether one of them was open when the harness
+pressed the power button was a matter of timing -- hence "intermittent".
+
+**Not ExWrapper's, but the test's.** `test/officesmoke.c` now clears a foreign dialog's checked
+check boxes before it answers the dialog, the way a user who clears the box does: BM_SETCHECK to
+unchecked, then the WM_COMMAND(BN_CLICKED) notification a click sends the dialog, both through
+SendMessageTimeout (SMTO_ABORTIFHUNG, 5 s) so a hung dialog cannot stop the test; each cleared box
+is named in the log. Hard-error message boxes, the other foreign dialogs the test answers, have no
+check boxes. Upgrade acceptance run #41: one report, "cleared check box '&Recover my work and
+restart Microsoft PowerPoint'", PowerPoint gone (exit status 1), no report during the seven
+applications tested after it, and the guest powered itself off three seconds after the power
+button. PowerPoint itself starts once DirectX 9.0c is installed (checked on Windows XP SP3, whose
+own DirectX 9.0c is enough).
+
 ### Every XP-era program, not only Office: what the system DLLs export by name (2026-12-09)
 
 **The question.** ExWrapper's modules implement more of Windows XP than the augmented system DLLs
@@ -2559,7 +2591,10 @@ and kernel32 name -- it does not start where one is missing -- and checks the ac
 msvcrt's data, 22 _strtoi64/_strtoui64 cases (value, end, errno), the aligned allocator (alignment,
 data kept, XP's layout, EINVAL), the four counts against sprintf/swprintf (short and long) and the
 three kernel32 functions. Both give their verdicts on Windows XP SP3 first (the reference): see
-HANDOFF/STATUS.md for the runs.
+HANDOFF/STATUS.md for the runs. Results: Windows XP SP3 XPNAMES 159/159, XPEXP 66/66 (second round
+included); Windows 2000 upgrade acceptance runs #40 (XPNAMES 185/185, XPEXP 46/46) and #41 (XPNAMES
+185/185, XPEXP 66/66), every other on-target test unchanged, and both uninstall checks "the machine
+is as Windows had it".
 
 ### InfoPath reads a directory object's security descriptor: Windows XP's activeds #29 / #30 (ExAds) (2026-12-09)
 
