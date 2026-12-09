@@ -2682,7 +2682,10 @@ user32 -- probe order and results for an even and an odd array with equal keys, 
 version against KUSER_SHARED_DATA and ntdll.dll's file version (through version.dll), the same
 answer with another version written into the PEB; IPHLP (`test/iphlpapitest.c`) pings 127.0.0.1
 through every ICMP function, synchronously, with an event and with an APC routine, and checks the
-parsers, a too-small buffer, Icmp6CreateFile without IPv6 and the do_echo round trip.
+parsers, a too-small buffer, Icmp6CreateFile without IPv6 and the do_echo round trip. Windows XP
+SP3 (the reference): XPEXP 93/93, IPHLP 22/22. Windows 2000 + ExWrapper (upgrade acceptance run
+#42): XPEXP 93/93 and IPHLP 22/22 with the same answers, every earlier on-target test unchanged,
+Office's documents 24/24, and the uninstall check after it found the machine as Windows had it.
 
 ### InfoPath reads a directory object's security descriptor: Windows XP's activeds #29 / #30 (ExAds) (2026-12-09)
 
