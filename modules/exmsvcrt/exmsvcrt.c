@@ -1,10 +1,29 @@
 /*===========================================================================
   exmsvcrt.c -- ExMsvcrt.dll, the msvcrt.dll extension module of ExWrapper.
 
-  First batch: the 64-bit integer parsers and the aligned-allocation family
-  that the C runtime gained after Windows 2000. All are self-contained and
-  fully implemented. Memory comes from the Win32 process heap (always present),
-  so the module does not depend on the C runtime's own allocator.
+  Functions Windows XP's msvcrt.dll (7.0.2600) has and Windows 2000's (6.1)
+  lacks. Those the augmented msvcrt.dll forwards here are Windows XP's own
+  code, ported from XP SP3's msvcrt.dll and run on the Windows 2000 C
+  runtime's own state, so a program sees one C runtime:
+
+    _strtoi64 / _strtoui64      XP's _strtoxq (0x77C1C610): the locale's
+                                isspace/isdigit/isalpha/toupper, ERANGE and
+                                the clamped value on overflow
+    _aligned_malloc / _free / _realloc / _offset_malloc / _offset_realloc
+                                XP's block layout on the C runtime's heap
+                                (malloc, _expand, _msize, free), EINVAL for a
+                                bad alignment or offset
+    _vscprintf / _scprintf / _vscwprintf / _scwprintf
+                                the length the C runtime's own printf engine
+                                produces (XP counts with its engine into an
+                                unbounded string; here the Windows 2000
+                                engine formats into a growing buffer), so a
+                                buffer sized by them always fits vsprintf
+
+  The wide 64-bit parsers and _wtof (forwarded too: Office's licensing
+  service imports them) keep their earlier implementation until ported the
+  same way; _set_SSE2_enable and the length-limited scanf forms are
+  ExWrapper's own and are not forwarded by msvcrt.dll.
 ===========================================================================*/
 #include "excore.h"
 
@@ -21,6 +40,27 @@ __declspec(dllimport) PVOID WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID WINAPI HeapAlloc(PVOID hHeap, DWORD dwFlags, SIZE_T dwBytes);
 __declspec(dllimport) PVOID WINAPI HeapReAlloc(PVOID hHeap, DWORD dwFlags, PVOID lpMem, SIZE_T dwBytes);
 __declspec(dllimport) BOOL  WINAPI HeapFree(PVOID hHeap, DWORD dwFlags, PVOID lpMem);
+
+/*---------------------------------------------------------------------------
+  The Windows 2000 C runtime itself (msvcrt.dll, already loaded: ExMsvcrt is
+  reached through its forwarders). Its heap, errno and ctype tables are the
+  program's, so the XP functions below use them, as XP's do inside msvcrt.
+---------------------------------------------------------------------------*/
+__declspec(dllimport) void * __cdecl malloc(SIZE_T size);
+__declspec(dllimport) void   __cdecl free(void *memory);
+__declspec(dllimport) void * __cdecl _expand(void *memory, SIZE_T size);
+__declspec(dllimport) SIZE_T __cdecl _msize(void *memory);
+__declspec(dllimport) void * __cdecl memmove(void *destination, const void *source, SIZE_T size);
+__declspec(dllimport) int *  __cdecl _errno(void);
+__declspec(dllimport) int    __cdecl isspace(int c);
+__declspec(dllimport) int    __cdecl isdigit(int c);
+__declspec(dllimport) int    __cdecl isalpha(int c);
+__declspec(dllimport) int    __cdecl toupper(int c);
+__declspec(dllimport) int    __cdecl _vsnprintf(char *buffer, SIZE_T count, const char *format, char *arguments);
+__declspec(dllimport) int    __cdecl _vsnwprintf(WCHAR *buffer, SIZE_T count, const WCHAR *format, char *arguments);
+
+#define EX_CRT_EINVAL 22                 /* errno.h */
+#define EX_CRT_ERANGE 34
 
 /*===========================================================================
   Signed/unsigned 64-bit string parsers: _strtoi64, _strtoui64 and their wide
@@ -90,15 +130,125 @@ static ULONGLONG ParseInteger64(const void *str, void **end, int base,
     return value;
 }
 
+/*---------------------------------------------------------------------------
+  _strtoi64 / _strtoui64: Windows XP's _strtoxq (msvcrt 0x77C1C610).
+
+    * white space by the C runtime's locale (isspace), then one sign;
+    * a base below 0, 1 or above 36: 0, *endPointer = the string, errno kept;
+    * base 0: "0x"/"0X" -> 16, another leading 0 -> 8, else 10; base 16 skips
+      a "0x" prefix;
+    * digits are isdigit's ('0'..'9') and isalpha's (toupper(c) - 'A' + 10,
+      XP passes the byte as a signed char there), up to the base;
+    * no digit: 0 and *endPointer = the string;
+    * overflow -- of the 64 bits, or of the signed range for _strtoi64 --
+      errno ERANGE and _UI64_MAX, _I64_MIN or _I64_MAX;
+    * a minus sign negates the result (for _strtoui64 too, modulo 2^64).
+---------------------------------------------------------------------------*/
+#define STRTOXQ_UNSIGNED   0x1
+#define STRTOXQ_NEGATIVE   0x2
+#define STRTOXQ_OVERFLOW   0x4
+#define STRTOXQ_READ_DIGIT 0x8
+
+/* 64-bit value / a base of 2..36, in 16-bit steps of 32-bit arithmetic: the
+   freestanding build links no C runtime, hence no __aulldiv. Each step
+   divides (remainder << 16 | next 16 bits), which stays below 36 << 16. */
+static ULONGLONG DivideByBase(ULONGLONG dividend, unsigned base, unsigned *remainder)
+{
+    ULONGLONG quotient = 0;
+    unsigned rest = 0;
+    int shift;
+    for (shift = 48; shift >= 0; shift -= 16) {
+        unsigned chunk = (rest << 16) | (unsigned)((dividend >> shift) & 0xFFFFu);
+        quotient = (quotient << 16) | (chunk / base);
+        rest = chunk % base;
+    }
+    *remainder = rest;
+    return quotient;
+}
+
+static ULONGLONG StrToXq(const char *string, char **endPointer, int base, unsigned flags)
+{
+    const unsigned char *cursor = (const unsigned char *)string;
+    unsigned char c;
+    ULONGLONG number = 0, maximumBeforeMultiply;
+    unsigned maximumLastDigit, digit;
+
+    c = *cursor++;
+    while (isspace(c))
+        c = *cursor++;
+    if (c == '-') {
+        flags |= STRTOXQ_NEGATIVE;
+        c = *cursor++;
+    } else if (c == '+') {
+        c = *cursor++;
+    }
+    if (base < 0 || base == 1 || base > 36) {
+        if (endPointer != NULL)
+            *endPointer = (char *)string;
+        return 0;
+    }
+    if (base == 0) {
+        if (c != '0')
+            base = 10;
+        else if (*cursor == 'x' || *cursor == 'X')
+            base = 16;
+        else
+            base = 8;
+    }
+    if (base == 16 && c == '0' && (*cursor == 'x' || *cursor == 'X')) {
+        c = cursor[1];
+        cursor += 2;
+    }
+    maximumBeforeMultiply = DivideByBase(0xFFFFFFFFFFFFFFFFULL, (unsigned)base, &maximumLastDigit);
+    for (;;) {
+        if (isdigit(c))
+            digit = (unsigned)(c - '0');
+        else if (isalpha(c))
+            digit = (unsigned)(toupper((int)(signed char)c) - 'A' + 10);
+        else
+            break;
+        if (digit >= (unsigned)base)
+            break;
+        if (number < maximumBeforeMultiply ||
+            (number == maximumBeforeMultiply && digit <= maximumLastDigit)) {
+            number = number * (unsigned)base + digit;
+            flags |= STRTOXQ_READ_DIGIT;
+        } else {
+            flags |= STRTOXQ_READ_DIGIT | STRTOXQ_OVERFLOW;
+        }
+        c = *cursor++;
+    }
+    --cursor;                               /* back onto the first non-digit */
+    if (!(flags & STRTOXQ_READ_DIGIT)) {
+        if (endPointer != NULL)
+            cursor = (const unsigned char *)string;
+        number = 0;
+    } else if ((flags & STRTOXQ_OVERFLOW) ||
+               (!(flags & STRTOXQ_UNSIGNED) &&
+                (((flags & STRTOXQ_NEGATIVE) && number > 0x8000000000000000ULL) ||
+                 (!(flags & STRTOXQ_NEGATIVE) && number > 0x7FFFFFFFFFFFFFFFULL)))) {
+        *_errno() = EX_CRT_ERANGE;
+        if (flags & STRTOXQ_UNSIGNED)
+            number = 0xFFFFFFFFFFFFFFFFULL;
+        else if (flags & STRTOXQ_NEGATIVE)
+            number = 0x8000000000000000ULL;
+        else
+            number = 0x7FFFFFFFFFFFFFFFULL;
+    }
+    if (endPointer != NULL)
+        *endPointer = (char *)cursor;
+    if (flags & STRTOXQ_NEGATIVE)
+        number = (ULONGLONG)(-(LONGLONG)number);
+    return number;
+}
+
 LONGLONG __cdecl ExMsvcrt_strtoi64(const char *str, char **end, int base)
 {
-    int neg; ULONGLONG v = ParseInteger64(str, (void **)end, base, 0, &neg);
-    return neg ? -(LONGLONG)v : (LONGLONG)v;
+    return (LONGLONG)StrToXq(str, end, base, 0);
 }
 ULONGLONG __cdecl ExMsvcrt_strtoui64(const char *str, char **end, int base)
 {
-    int neg; ULONGLONG v = ParseInteger64(str, (void **)end, base, 0, &neg);
-    return neg ? (ULONGLONG)(-(LONGLONG)v) : v;
+    return StrToXq(str, end, base, STRTOXQ_UNSIGNED);
 }
 LONGLONG __cdecl ExMsvcrt_wcstoi64(const WCHAR *str, WCHAR **end, int base)
 {
@@ -113,64 +263,43 @@ ULONGLONG __cdecl ExMsvcrt_wcstoui64(const WCHAR *str, WCHAR **end, int base)
 
 /*===========================================================================
   Aligned allocation: _aligned_malloc / _aligned_free / _aligned_realloc and
-  the "offset" variants.
+  the "offset" variants -- Windows XP's msvcrt (0x77C29DAF.. 0x77C29FC6).
 
-  Strategy: over-allocate enough for the requested size, the chosen alignment,
-  and a small bookkeeping header. The aligned (plus offset) user address is
-  placed inside the block and the header is written in the bytes immediately
-  before it. The header keeps both the original heap pointer (so _aligned_free
-  can release the real allocation) and the usable payload size (so
-  _aligned_realloc knows exactly how many bytes to preserve -- never reading
-  past the old block, even when the block grows).
+  The block comes from the C runtime's heap (malloc). Its layout is XP's: the
+  data starts where (data + offset) is a multiple of the alignment (at least
+  4); the pointer malloc returned is kept in the DWORD just below the data,
+  rounded down to a multiple of 4 (offsetPad = -offset & 3 bytes of padding
+  keep that DWORD aligned). An alignment that is not a power of two (0 is
+  taken as one, then raised to 4) or an offset not below a non-zero size is
+  errno EINVAL and NULL.
 ===========================================================================*/
+#define ALIGNED_POINTER_SIZE 4u
 
-/* Bookkeeping stored just before every aligned user pointer. */
-typedef struct _ALIGNED_HEADER {
-    PVOID  raw;     /* the original HeapAlloc pointer                 */
-    SIZE_T size;    /* usable payload size the caller asked for       */
-} ALIGNED_HEADER;
-
-/* Round 'value' up to the next multiple of 'alignment' (a power of two). */
-static ULONG_PTR AlignUp(ULONG_PTR value, SIZE_T alignment)
+/* The pointer malloc returned for an aligned block. */
+static void *AlignedBlockStart(void *memblock)
 {
-    return (value + (alignment - 1)) & ~(ULONG_PTR)(alignment - 1);
-}
-
-/* Is 'alignment' a non-zero power of two? */
-static BOOL IsPowerOfTwo(SIZE_T alignment)
-{
-    return alignment != 0 && (alignment & (alignment - 1)) == 0;
-}
-
-/* Recover the header that sits immediately before a user pointer. */
-static ALIGNED_HEADER *AlignedHeaderOf(PVOID userPtr)
-{
-    return (ALIGNED_HEADER *)((ULONG_PTR)userPtr - sizeof(ALIGNED_HEADER));
+    return *(void **)(((ULONG_PTR)memblock & ~(ULONG_PTR)(ALIGNED_POINTER_SIZE - 1)) - ALIGNED_POINTER_SIZE);
 }
 
 PVOID __cdecl ExMsvcrt_aligned_offset_malloc(SIZE_T size, SIZE_T alignment, SIZE_T offset)
 {
-    SIZE_T headroom;
-    PVOID raw;
-    ULONG_PTR userAddr;
-    ALIGNED_HEADER *header;
+    SIZE_T alignmentMask, offsetPad;
+    ULONG_PTR block, data;
 
-    if (!IsPowerOfTwo(alignment))
+    if ((alignment & (alignment - 1)) != 0 || (offset >= size && offset != 0)) {
+        *_errno() = EX_CRT_EINVAL;
         return NULL;
-
-    /* Worst case: alignment-1 bytes of slack plus space for the header. */
-    headroom = alignment - 1 + sizeof(ALIGNED_HEADER);
-    raw = HeapAlloc(GetProcessHeap(), 0, size + headroom);
-    if (raw == NULL)
+    }
+    if (alignment < ALIGNED_POINTER_SIZE + 1)
+        alignment = ALIGNED_POINTER_SIZE;
+    alignmentMask = alignment - 1;
+    offsetPad = (0 - offset) & (ALIGNED_POINTER_SIZE - 1);
+    block = (ULONG_PTR)malloc(offsetPad + size + ALIGNED_POINTER_SIZE + alignmentMask);
+    if (block == 0)
         return NULL;
-
-    /* Choose the user address so that (userAddr + offset) is aligned, leaving
-       room before it for the header. */
-    userAddr = AlignUp((ULONG_PTR)raw + sizeof(ALIGNED_HEADER) + offset, alignment) - offset;
-    header = AlignedHeaderOf((PVOID)userAddr);
-    header->raw  = raw;
-    header->size = size;
-    return (PVOID)userAddr;
+    data = ((block + offset + alignmentMask + offsetPad + ALIGNED_POINTER_SIZE) & ~(ULONG_PTR)alignmentMask) - offset;
+    *(ULONG_PTR *)(data - ALIGNED_POINTER_SIZE - offsetPad) = block;
+    return (PVOID)data;
 }
 
 PVOID __cdecl ExMsvcrt_aligned_malloc(SIZE_T size, SIZE_T alignment)
@@ -181,32 +310,67 @@ PVOID __cdecl ExMsvcrt_aligned_malloc(SIZE_T size, SIZE_T alignment)
 VOID __cdecl ExMsvcrt_aligned_free(PVOID memblock)
 {
     if (memblock != NULL)
-        HeapFree(GetProcessHeap(), 0, AlignedHeaderOf(memblock)->raw);
+        free(AlignedBlockStart(memblock));
 }
 
+/* XP's order: no block -> allocate; size 0 -> free; an offset not below the
+   new size -> EINVAL (before the alignment is looked at); then the block is
+   grown or shrunk in place with _expand when the data cannot move down out
+   of it, else a new block; the data moves only if its place changes. */
 PVOID __cdecl ExMsvcrt_aligned_offset_realloc(PVOID memblock, SIZE_T size,
                                              SIZE_T alignment, SIZE_T offset)
 {
-    PVOID fresh;
-    SIZE_T oldSize, copy;
+    ULONG_PTR oldBlock, newBlock, dataOffsetInBlock, alignmentMask, offsetPad, requestSize;
+    ULONG_PTR sourceBlock, newData;
+    SIZE_T bytesToKeep;
+    BOOL freeOldBlock = FALSE;
 
     if (memblock == NULL)
         return ExMsvcrt_aligned_offset_malloc(size, alignment, offset);
-    if (size == 0) { ExMsvcrt_aligned_free(memblock); return NULL; }
-
-    /* The recorded payload size lets us copy exactly the bytes that are known
-       to belong to the old block -- the smaller of the old and new sizes. */
-    oldSize = AlignedHeaderOf(memblock)->size;
-    fresh = ExMsvcrt_aligned_offset_malloc(size, alignment, offset);
-    if (fresh != NULL) {
-        BYTE *d = (BYTE *)fresh;
-        const BYTE *s = (const BYTE *)memblock;
-        SIZE_T i;
-        copy = (oldSize < size) ? oldSize : size;
-        for (i = 0; i < copy; i++) d[i] = s[i];
+    if (size == 0) {
         ExMsvcrt_aligned_free(memblock);
+        return NULL;
     }
-    return fresh;
+    if (size <= offset && offset != 0) {
+        *_errno() = EX_CRT_EINVAL;
+        return NULL;
+    }
+    oldBlock = (ULONG_PTR)AlignedBlockStart(memblock);
+    if ((alignment & (alignment - 1)) != 0) {
+        *_errno() = EX_CRT_EINVAL;
+        return NULL;
+    }
+    if (alignment < ALIGNED_POINTER_SIZE + 1)
+        alignment = ALIGNED_POINTER_SIZE;
+    dataOffsetInBlock = (ULONG_PTR)memblock - oldBlock;
+    alignmentMask = alignment - 1;
+    offsetPad = (0 - offset) & (ALIGNED_POINTER_SIZE - 1);
+    bytesToKeep = oldBlock + _msize((void *)oldBlock) - (ULONG_PTR)memblock;
+    if (size < bytesToKeep)
+        bytesToKeep = size;
+    requestSize = offsetPad + size + ALIGNED_POINTER_SIZE + alignmentMask;
+
+    sourceBlock = oldBlock;
+    newBlock = 0;
+    if (oldBlock + alignmentMask + offsetPad + ALIGNED_POINTER_SIZE >= (ULONG_PTR)memblock)
+        newBlock = (ULONG_PTR)_expand((void *)oldBlock, requestSize);
+    if (newBlock == 0) {
+        newBlock = (ULONG_PTR)malloc(requestSize);
+        if (newBlock == 0)
+            return NULL;
+        freeOldBlock = TRUE;
+    } else {
+        sourceBlock = newBlock;
+    }
+    if (newBlock == (ULONG_PTR)memblock - dataOffsetInBlock &&
+        (((ULONG_PTR)memblock + offset + offsetPad) & ~alignmentMask) == 0)
+        return memblock;                    /* XP's test: the data stays put */
+    newData = ((newBlock + offset + alignmentMask + offsetPad + ALIGNED_POINTER_SIZE) & ~alignmentMask) - offset;
+    memmove((void *)newData, (void *)(sourceBlock + dataOffsetInBlock), bytesToKeep);
+    if (freeOldBlock)
+        free((void *)sourceBlock);
+    *(ULONG_PTR *)(newData - ALIGNED_POINTER_SIZE - offsetPad) = newBlock;
+    return (PVOID)newData;
 }
 
 PVOID __cdecl ExMsvcrt_aligned_realloc(PVOID memblock, SIZE_T size, SIZE_T alignment)
@@ -235,39 +399,94 @@ int __cdecl ExMsvcrt_set_SSE2_enable(int flag)
 /*===========================================================================
   Formatted-length queries: _vscprintf / _vscwprintf / _scprintf / _scwprintf.
 
-  Each returns the number of characters a corresponding printf would produce,
-  which callers use to size a buffer before formatting. They run the shared
-  engine with no output buffer, so only the length is computed. The "v" forms
-  take an existing argument list; the others start one from their varargs.
+  Windows XP's (msvcrt 0x77C3FEA7, 0x77C3F990, 0x77C3FF53, 0x77C3FA3E) run the
+  C runtime's printf engine into a string stream with no buffer and a limit of
+  0x7FFFFFFF characters, so nothing is written and the engine's own count --
+  or its -1 -- is the answer. The Windows 2000 engine has no such counting
+  stream, but its _vsnprintf / _vsnwprintf return the same count whenever the
+  output fits and -1 when it does not (they never fail for another reason on
+  a string): the text is formatted into a buffer that doubles until it fits.
+  The count therefore is exactly what this machine's vsprintf will write -- a
+  buffer sized by it always holds the result. Only memory running out ends
+  the attempt early, with -1.
 ===========================================================================*/
+#define LENGTH_QUERY_FIRST_CAPACITY 512u         /* characters, on the stack */
+#define LENGTH_QUERY_LIMIT          0x7FFFFFFFu  /* XP's limit, characters   */
+
+static int MeasureNarrow(const char *format, char *arguments)
+{
+    char firstBuffer[LENGTH_QUERY_FIRST_CAPACITY];
+    char *buffer = firstBuffer;
+    SIZE_T capacity = LENGTH_QUERY_FIRST_CAPACITY;
+    int length;
+
+    for (;;) {
+        length = _vsnprintf(buffer, capacity, format, arguments);
+        if (length >= 0 || capacity > LENGTH_QUERY_LIMIT / 2)
+            break;
+        if (buffer != firstBuffer)
+            free(buffer);
+        capacity *= 2;
+        buffer = (char *)malloc(capacity);
+        if (buffer == NULL)
+            return -1;
+    }
+    if (buffer != firstBuffer)
+        free(buffer);
+    return length;
+}
+
+static int MeasureWide(const WCHAR *format, char *arguments)
+{
+    WCHAR firstBuffer[LENGTH_QUERY_FIRST_CAPACITY];
+    WCHAR *buffer = firstBuffer;
+    SIZE_T capacity = LENGTH_QUERY_FIRST_CAPACITY;
+    int length;
+
+    for (;;) {
+        length = _vsnwprintf(buffer, capacity, format, arguments);
+        if (length >= 0 || capacity > LENGTH_QUERY_LIMIT / 4)
+            break;
+        if (buffer != firstBuffer)
+            free(buffer);
+        capacity *= 2;
+        buffer = (WCHAR *)malloc(capacity * sizeof(WCHAR));
+        if (buffer == NULL)
+            return -1;
+    }
+    if (buffer != firstBuffer)
+        free(buffer);
+    return length;
+}
+
 int __cdecl ExMsvcrt_vscprintf(const char *format, char *argptr)
 {
-    return ExCoreFormatA(NULL, 0, format, argptr);
+    return MeasureNarrow(format, argptr);
 }
 
 int __cdecl ExMsvcrt_vscwprintf(const WCHAR *format, char *argptr)
 {
-    return ExCoreFormatW(NULL, 0, format, argptr);
+    return MeasureWide(format, argptr);
 }
 
 int __cdecl ExMsvcrt_scprintf(const char *format, ...)
 {
-    __builtin_va_list va;
-    int result;
-    __builtin_va_start(va, format);
-    result = ExCoreFormatA(NULL, 0, format, (char *)va);
-    __builtin_va_end(va);
-    return result;
+    __builtin_va_list arguments;
+    int length;
+    __builtin_va_start(arguments, format);
+    length = MeasureNarrow(format, (char *)arguments);
+    __builtin_va_end(arguments);
+    return length;
 }
 
 int __cdecl ExMsvcrt_scwprintf(const WCHAR *format, ...)
 {
-    __builtin_va_list va;
-    int result;
-    __builtin_va_start(va, format);
-    result = ExCoreFormatW(NULL, 0, format, (char *)va);
-    __builtin_va_end(va);
-    return result;
+    __builtin_va_list arguments;
+    int length;
+    __builtin_va_start(arguments, format);
+    length = MeasureWide(format, (char *)arguments);
+    __builtin_va_end(arguments);
+    return length;
 }
 
 /*===========================================================================

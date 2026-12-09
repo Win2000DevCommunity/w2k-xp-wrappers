@@ -1,7 +1,8 @@
 /*===========================================================================
   xpnamestest.c -- on-target test of the names Windows XP gives to functions
-                   that Windows 2000 exports by ordinal only (comctl32 and
-                   shell32; tools/augment_sysrepl_office.py ORDINAL_NAMES).
+                   that Windows 2000 exports by ordinal only (comctl32,
+                   shell32 and shlwapi; tools/augment_sysrepl_office.py
+                   ORDINAL_NAMES).
 
   Windows 2000's comctl32.dll (5.81) and Windows XP's system comctl32.dll
   (5.82) export the same 179 ordinals, but XP names 25 of them -- the window
@@ -10,7 +11,12 @@
   written for XP look them up by name: Office 2010's MSO.DLL calls
   GetProcAddress(comctl32, "SetWindowSubclass") for every window it subclasses
   and got NULL on Windows 2000. ExWrapper's augmented comctl32/shell32 add the
-  names, pointing at the functions' existing exports.
+  names, pointing at the functions' existing exports. shell32 gets 111 of
+  them (the ILxxx ID-list functions, IsUserAnAdmin, SHAlloc/SHFree, the
+  change notifications, ...: each checked to be the same function on both
+  systems), shlwapi 11 (the cross-process shared memory, StrCmpC*,
+  IsCharSpaceW, GetAcceptLanguages*), which earlier ExWrapper versions served
+  from ExShlwap -- whose shared memory was not in Windows' format.
 
   The checks, each giving Windows XP's own answer (the program gives the same
   verdicts on Windows XP, where the names are the DLLs' own):
@@ -30,6 +36,16 @@
       add, re-add (moves to the front), enumerate, the registry's MRUList
       order, free (the key is deleted before and after);
     * shrestricted: SHRestricted(REST_NORUN) by the name and by the ordinal;
+    * shared-<direction>: a block allocated by one DLL's SHAllocShared is
+      locked, read, unlocked and freed through the other's names (shlwapi ->
+      shell32 and back): one format in both, Windows' own (the DWORD before
+      the data, part of Windows' block header, is printed for comparison);
+    * idlist: ILCreateFromPathW (the Windows folder), ILGetSize, ILClone,
+      ILIsEqual, ILFindLastID, ILFree by their names;
+    * shalloc: SHAlloc / SHFree by their names;
+    * strcmpc: StrCmpCW / StrCmpICW and IsCharSpaceW by their names;
+    * isuseranadmin: IsUserAnAdmin by its name agrees with
+      CheckTokenMembership(BUILTIN\Administrators);
     * excomctl-<function> (Windows 2000 + ExWrapper only, where ExComctl.dll
       exists): ExComctl's exports are forwarders to comctl32's own functions
       -- each resolves to the address comctl32 gives for its ordinal (one
@@ -55,6 +71,8 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
 __declspec(dllimport) SIZE_T  WINAPI VirtualQuery(LPCVOID, MEMORY_BASIC_INFORMATION *, SIZE_T);
 __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
+__declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
+__declspec(dllimport) UINT    WINAPI GetWindowsDirectoryW(LPWSTR, UINT);
 
 #define GENERIC_WRITE                   0x40000000UL
 #define OPEN_EXISTING                   3UL
@@ -158,6 +176,29 @@ static int     (WINAPI *g_AddMRUStringW)(HANDLE, LPCWSTR);
 static int     (WINAPI *g_EnumMRUListW)(HANDLE, int, PVOID, UINT);
 static VOID    (WINAPI *g_FreeMRUList)(HANDLE);
 static DWORD   (WINAPI *g_SHRestricted)(DWORD);
+/* shell32's ID-list helpers and allocator (ITEMIDLIST is opaque here). */
+static PVOID   (WINAPI *g_ILCreateFromPathW)(LPCWSTR);
+static UINT    (WINAPI *g_ILGetSize)(PVOID);
+static PVOID   (WINAPI *g_ILClone)(PVOID);
+static BOOL    (WINAPI *g_ILIsEqual)(PVOID, PVOID);
+static PVOID   (WINAPI *g_ILFindLastID)(PVOID);
+static VOID    (WINAPI *g_ILFree)(PVOID);
+static PVOID   (WINAPI *g_SHAlloc)(SIZE_T);
+static VOID    (WINAPI *g_SHFree)(PVOID);
+static BOOL    (WINAPI *g_IsUserAnAdmin)(void);
+/* The cross-process shared memory, once through each DLL's names. */
+typedef HANDLE (WINAPI *PFN_SHALLOCSHARED_)(const void *, DWORD, DWORD);
+typedef PVOID  (WINAPI *PFN_SHLOCKSHARED_)(HANDLE, DWORD);
+typedef BOOL   (WINAPI *PFN_SHUNLOCKSHARED_)(PVOID);
+typedef BOOL   (WINAPI *PFN_SHFREESHARED_)(HANDLE, DWORD);
+static PFN_SHALLOCSHARED_  g_Shell32SHAllocShared, g_ShlwapiSHAllocShared;
+static PFN_SHLOCKSHARED_   g_Shell32SHLockShared, g_ShlwapiSHLockShared;
+static PFN_SHUNLOCKSHARED_ g_Shell32SHUnlockShared, g_ShlwapiSHUnlockShared;
+static PFN_SHFREESHARED_   g_Shell32SHFreeShared, g_ShlwapiSHFreeShared;
+/* shlwapi's string helpers. */
+static int     (WINAPI *g_StrCmpCW)(LPCWSTR, LPCWSTR);
+static int     (WINAPI *g_StrCmpICW)(LPCWSTR, LPCWSTR);
+static BOOL    (WINAPI *g_IsCharSpaceW)(WCHAR);
 
 static ATOM    (WINAPI *g_RegisterClassW)(const WNDCLASSW_ *);
 static HWND    (WINAPI *g_CreateWindowExW)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int,
@@ -169,6 +210,10 @@ static LONG    (WINAPI *g_RegOpenKeyExW)(HKEY, LPCWSTR, DWORD, DWORD, HKEY *);
 static LONG    (WINAPI *g_RegQueryValueExW)(HKEY, LPCWSTR, PDWORD, PDWORD, BYTE *, PDWORD);
 static LONG    (WINAPI *g_RegCloseKey)(HKEY);
 static LONG    (WINAPI *g_RegDeleteKeyW)(HKEY, LPCWSTR);
+static BOOL    (WINAPI *g_AllocateAndInitializeSid)(const BYTE *, BYTE, DWORD, DWORD, DWORD, DWORD,
+                                                    DWORD, DWORD, DWORD, DWORD, PVOID *);
+static BOOL    (WINAPI *g_CheckTokenMembership)(HANDLE, PVOID, BOOL *);
+static PVOID   (WINAPI *g_FreeSid)(PVOID);
 
 /*---------------------------------------------------------------------------
   Output: console + COM1, hand-formatted (no C runtime). The serial port is
@@ -291,6 +336,7 @@ static const WCHAR kComctl32[] = { 'c','o','m','c','t','l','3','2','.','d','l','
 static const WCHAR kShell32[]  = { 's','h','e','l','l','3','2','.','d','l','l', 0 };
 static const WCHAR kUser32[]   = { 'u','s','e','r','3','2','.','d','l','l', 0 };
 static const WCHAR kAdvapi32[] = { 'a','d','v','a','p','i','3','2','.','d','l','l', 0 };
+static const WCHAR kShlwapi[]  = { 's','h','l','w','a','p','i','.','d','l','l', 0 };
 
 /* Windows XP's names, in ordinal order (ORDINAL_NAMES in
    tools/augment_sysrepl_office.py). */
@@ -321,8 +367,134 @@ static const NAMED_ORDINAL kComctl32Names[] = {
     { "RemoveWindowSubclass", 412, (FARPROC *)&g_RemoveWindowSubclass },
     { "DefSubclassProc",      413, (FARPROC *)&g_DefSubclassProc },
 };
+/* shell32: every name the augmented shell32 adds (tools/augment_sysrepl_
+   office.py lists how each was checked to be the same function on both
+   systems); the slot keeps the functions the behaviour checks below call. */
 static const NAMED_ORDINAL kShell32Names[] = {
-    { "SHRestricted",         100, (FARPROC *)&g_SHRestricted },
+    { "SHChangeNotifyRegister",            2, NULL },
+    { "SHDefExtractIconA",                 3, NULL },
+    { "SHChangeNotifyDeregister",          4, NULL },
+    { "SHDefExtractIconW",                 6, NULL },
+    { "PifMgr_OpenProperties",             9, NULL },
+    { "PifMgr_GetProperties",             10, NULL },
+    { "PifMgr_SetProperties",             11, NULL },
+    { "PifMgr_CloseProperties",           13, NULL },
+    { "SHStartNetConnectionDialogW",      14, NULL },
+    { "ILFindLastID",                     16, (FARPROC *)&g_ILFindLastID },
+    { "ILRemoveLastID",                   17, NULL },
+    { "ILClone",                          18, (FARPROC *)&g_ILClone },
+    { "ILCloneFirst",                     19, NULL },
+    { "ILIsEqual",                        21, (FARPROC *)&g_ILIsEqual },
+    { "DAD_DragEnterEx2",                 22, NULL },
+    { "ILIsParent",                       23, NULL },
+    { "ILFindChild",                      24, NULL },
+    { "ILCombine",                        25, NULL },
+    { "ILLoadFromStream",                 26, NULL },
+    { "ILSaveToStream",                   27, NULL },
+    { "SHILCreateFromPath",               28, NULL },
+    { "IsLFNDriveA",                      41, NULL },
+    { "IsLFNDriveW",                      42, NULL },
+    { "PathIsExe",                        43, NULL },
+    { "PathMakeUniqueName",               47, NULL },
+    { "PathQualify",                      49, NULL },
+    { "PathResolve",                      51, NULL },
+    { "RestartDialog",                    59, NULL },
+    { "PickIconDlg",                      62, NULL },
+    { "GetFileNameFromBrowse",            63, NULL },
+    { "DriveType",                        64, NULL },
+    { "IsNetDrive",                       66, NULL },
+    { "Shell_MergeMenus",                 67, NULL },
+    { "SHGetSetSettings",                 68, NULL },
+    { "Shell_GetImageLists",              71, NULL },
+    { "Shell_GetCachedImageIndex",        72, NULL },
+    { "SHShellFolderView_Message",        73, NULL },
+    { "SHCreateStdEnumFmtEtc",            74, NULL },
+    { "PathYetAnotherMakeUniqueName",     75, NULL },
+    { "SHMapPIDLToSystemImageListIndex",   77, NULL },
+    { "SHOpenPropSheetW",                 80, NULL },
+    { "OpenRegStream",                    85, NULL },
+    { "SHDoDragDrop",                     88, NULL },
+    { "SHCloneSpecialIDList",             89, NULL },
+    { "SHFindFiles",                      90, NULL },
+    { "PathGetShortPath",                 92, NULL },
+    { "SHGetRealIDL",                     98, NULL },
+    { "SHRestricted",                    100, (FARPROC *)&g_SHRestricted },
+    { "SHCoCreateInstance",              102, NULL },
+    { "SignalFileOpen",                  103, NULL },
+    { "IsLFNDrive",                      119, NULL },
+    { "SHFlushClipboard",                121, NULL },
+    { "DAD_AutoScroll",                  129, NULL },
+    { "DAD_DragEnterEx",                 131, NULL },
+    { "DAD_DragLeave",                   132, NULL },
+    { "DAD_DragMove",                    134, NULL },
+    { "DAD_SetDragImage",                136, NULL },
+    { "DAD_ShowDragImage",               137, NULL },
+    { "SHCLSIDFromString",               147, NULL },
+    { "SHFind_InitMenuPopup",            149, NULL },
+    { "SHLoadOLE",                       151, NULL },
+    { "ILGetSize",                       152, (FARPROC *)&g_ILGetSize },
+    { "ILGetNext",                       153, NULL },
+    { "ILAppendID",                      154, NULL },
+    { "ILFree",                          155, (FARPROC *)&g_ILFree },
+    { "ILCreateFromPath",                157, NULL },
+    { "SHRunControlPanel",               161, NULL },
+    { "SHSimpleIDListFromPath",          162, NULL },
+    { "Win32DeleteFile",                 164, NULL },
+    { "SHCreateDirectory",               165, NULL },
+    { "CallCPLEntry16",                  166, NULL },
+    { "SHAddFromPropSheetExtArray",      167, NULL },
+    { "SHCreatePropSheetExtArray",       168, NULL },
+    { "SHDestroyPropSheetExtArray",      169, NULL },
+    { "SHReplaceFromPropSheetExtArray",  170, NULL },
+    { "PathCleanupSpec",                 171, NULL },
+    { "SHValidateUNC",                   173, NULL },
+    { "SHCreateShellFolderViewEx",       174, NULL },
+    { "SHSetInstanceExplorer",           176, NULL },
+    { "SHObjectProperties",              178, NULL },
+    { "ShellMessageBoxW",                182, NULL },
+    { "ShellMessageBoxA",                183, NULL },
+    { "ILCreateFromPathA",               189, NULL },
+    { "ILCreateFromPathW",               190, (FARPROC *)&g_ILCreateFromPathW },
+    { "SHUpdateImageA",                  191, NULL },
+    { "SHUpdateImageW",                  192, NULL },
+    { "SHHandleUpdateImage",             193, NULL },
+    { "SHFree",                          195, (FARPROC *)&g_SHFree },
+    { "SHAlloc",                         196, (FARPROC *)&g_SHAlloc },
+    { "PathIsSlowW",                     239, NULL },
+    { "PathIsSlowA",                     240, NULL },
+    { "SHCreateShellFolderView",         256, NULL },
+    { "SHAllocShared",                   520, (FARPROC *)&g_Shell32SHAllocShared },
+    { "SHLockShared",                    521, (FARPROC *)&g_Shell32SHLockShared },
+    { "SHUnlockShared",                  522, (FARPROC *)&g_Shell32SHUnlockShared },
+    { "SHFreeShared",                    523, (FARPROC *)&g_Shell32SHFreeShared },
+    { "RealDriveType",                   524, NULL },
+    { "SHFlushSFCache",                  526, NULL },
+    { "SHChangeNotification_Lock",       644, NULL },
+    { "SHChangeNotification_Unlock",     645, NULL },
+    { "WriteCabinetState",               652, NULL },
+    { "PathProcessCommand",              653, NULL },
+    { "ReadCabinetState",                654, NULL },
+    { "IsUserAnAdmin",                   680, (FARPROC *)&g_IsUserAnAdmin },
+    { "SHPropStgCreate",                 685, NULL },
+    { "SHPropStgReadMultiple",           688, NULL },
+    { "SHPropStgWriteMultiple",          689, NULL },
+    { "CDefFolderMenu_Create",           700, NULL },
+    { "CDefFolderMenu_Create2",          701, NULL },
+    { "SHGetSetFolderCustomSettingsW",   709, NULL },
+    { "SHMultiFileProperties",           716, NULL },
+};
+static const NAMED_ORDINAL kShlwapiNames[] = {
+    { "SHAllocShared",          7, (FARPROC *)&g_ShlwapiSHAllocShared },
+    { "SHLockShared",           8, (FARPROC *)&g_ShlwapiSHLockShared },
+    { "SHUnlockShared",         9, (FARPROC *)&g_ShlwapiSHUnlockShared },
+    { "SHFreeShared",          10, (FARPROC *)&g_ShlwapiSHFreeShared },
+    { "GetAcceptLanguagesA",   14, NULL },
+    { "GetAcceptLanguagesW",   15, NULL },
+    { "IsCharSpaceW",          29, (FARPROC *)&g_IsCharSpaceW },
+    { "StrCmpCA",             155, NULL },
+    { "StrCmpCW",             156, (FARPROC *)&g_StrCmpCW },
+    { "StrCmpICA",            157, NULL },
+    { "StrCmpICW",            158, (FARPROC *)&g_StrCmpICW },
 };
 
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
@@ -335,7 +507,8 @@ static void CheckNames(HMODULE module, const char *dllName, const NAMED_ORDINAL 
     for (i = 0; i < count; i++) {
         FARPROC byName = module ? GetProcAddress(module, names[i].name) : NULL;
         FARPROC byOrdinal = module ? GetProcAddress(module, ORDINAL_NAME(names[i].ordinal)) : NULL;
-        *names[i].slot = byOrdinal;
+        if (names[i].slot != NULL)
+            *names[i].slot = byOrdinal;
         Verdict(byName != NULL && byName == byOrdinal, "name-");
         Emit(names[i].name);
         Emit(" "); Emit(dllName); Emit(" #"); EmitDecimal(names[i].ordinal);
@@ -687,6 +860,145 @@ static void CheckShRestricted(HMODULE shell32)
 }
 
 /*---------------------------------------------------------------------------
+  shared-<direction>: one DLL's SHAllocShared, the other's lock/unlock/free.
+
+  Windows keeps a shared block as a page-file mapping that starts with a
+  header of its own; SHLockShared maps it and returns the address after that
+  header. Programs mix the two DLLs' names (Explorer sends blocks made by
+  shell32, a program written for XP locks them through shlwapi), so both must
+  use that one format. The DWORD just before the data -- the end of Windows'
+  header -- is printed, so the two systems' runs can be compared.
+---------------------------------------------------------------------------*/
+static const char kSharedText[] = "ExWrapper shared block";
+
+static void CheckSharedMemory(const char *direction,
+                              PFN_SHALLOCSHARED_ allocate, PFN_SHLOCKSHARED_ lock,
+                              PFN_SHUNLOCKSHARED_ unlock, PFN_SHFREESHARED_ release)
+{
+    DWORD processId = GetCurrentProcessId();
+    DWORD size = sizeof(kSharedText), i, storedSize = 0;
+    HANDLE block;
+    const char *data;
+    BOOL same = TRUE, unlocked, freed;
+
+    if (allocate == NULL || lock == NULL || unlock == NULL || release == NULL) {
+        Verdict(FALSE, "shared-"); Emit(direction); Emit(" (function missing)\r\n");
+        return;
+    }
+    block = allocate(kSharedText, size, processId);
+    data = block != NULL ? (const char *)lock(block, processId) : NULL;
+    if (data != NULL) {
+        for (i = 0; i < size; i++)
+            if (data[i] != kSharedText[i]) same = FALSE;
+        storedSize = ((const DWORD *)data)[-1];
+    }
+    unlocked = data != NULL ? unlock((PVOID)data) : FALSE;
+    freed = block != NULL ? release(block, processId) : FALSE;
+    Verdict(block != NULL && data != NULL && same && unlocked && freed, "shared-");
+    Emit(direction);
+    EmitValue("same-data", (LONG)same); EmitValue("dword-before-data", (LONG)storedSize);
+    EmitValue("unlocked", (LONG)unlocked); EmitValue("freed", (LONG)freed);
+    Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
+  idlist: shell32's ID-list functions by their Windows XP names.
+---------------------------------------------------------------------------*/
+static void CheckIdLists(void)
+{
+    WCHAR windowsFolder[MAX_PATH];
+    PVOID original = NULL, copy = NULL, last = NULL;
+    UINT size = 0;
+    BOOL equal = FALSE;
+    if (g_ILCreateFromPathW == NULL || g_ILGetSize == NULL || g_ILClone == NULL ||
+        g_ILIsEqual == NULL || g_ILFindLastID == NULL || g_ILFree == NULL ||
+        GetWindowsDirectoryW(windowsFolder, MAX_PATH) == 0) {
+        Verdict(FALSE, "idlist (function missing)\r\n");
+        return;
+    }
+    original = g_ILCreateFromPathW(windowsFolder);
+    if (original != NULL) {
+        size = g_ILGetSize(original);
+        copy = g_ILClone(original);
+        equal = copy != NULL && g_ILIsEqual(original, copy);
+        last = g_ILFindLastID(original);
+    }
+    /* A folder below a drive: at least the drive's and the folder's items
+       plus the terminator; its last item is not the first. */
+    Verdict(original != NULL && size > 2 && equal && last != NULL && last != original, "idlist");
+    EmitValue("size", (LONG)size); EmitValue("clone-equal", (LONG)equal);
+    EmitValue("last-item-offset", (LONG)((const BYTE *)last - (const BYTE *)original));
+    Emit("\r\n");
+    if (copy != NULL) g_ILFree(copy);
+    if (original != NULL) g_ILFree(original);
+}
+
+/*---------------------------------------------------------------------------
+  shalloc: the shell's task allocator by its names.
+---------------------------------------------------------------------------*/
+static void CheckShAlloc(void)
+{
+    BYTE *memory;
+    if (g_SHAlloc == NULL || g_SHFree == NULL) { Verdict(FALSE, "shalloc (function missing)\r\n"); return; }
+    memory = (BYTE *)g_SHAlloc(64);
+    if (memory != NULL) { memory[0] = 0x5A; memory[63] = 0xA5; }
+    Verdict(memory != NULL && memory[0] == 0x5A && memory[63] == 0xA5, "shalloc");
+    Emit("\r\n");
+    if (memory != NULL) g_SHFree(memory);
+}
+
+/*---------------------------------------------------------------------------
+  strcmpc: shlwapi's code-point comparisons and IsCharSpaceW by their names.
+---------------------------------------------------------------------------*/
+static void CheckStrCmpC(void)
+{
+    static const WCHAR lowerAbc[] = { 'a','b','c', 0 };
+    static const WCHAR lowerAbd[] = { 'a','b','d', 0 };
+    static const WCHAR upperAbc[] = { 'A','B','C', 0 };
+    int ordered, ignoringCase, exact;
+    BOOL space, letter;
+    if (g_StrCmpCW == NULL || g_StrCmpICW == NULL || g_IsCharSpaceW == NULL) {
+        Verdict(FALSE, "strcmpc (function missing)\r\n");
+        return;
+    }
+    ordered = g_StrCmpCW(lowerAbc, lowerAbd);
+    ignoringCase = g_StrCmpICW(upperAbc, lowerAbc);
+    exact = g_StrCmpCW(upperAbc, lowerAbc);
+    space = g_IsCharSpaceW(' ');
+    letter = g_IsCharSpaceW('a');
+    Verdict(ordered < 0 && ignoringCase == 0 && exact < 0 && space && !letter, "strcmpc");
+    EmitValue("abc-vs-abd", ordered < 0 ? -1 : ordered > 0 ? 1 : 0);
+    EmitValue("ABC-vs-abc-ignoring-case", ignoringCase);
+    EmitValue("ABC-vs-abc", exact < 0 ? -1 : exact > 0 ? 1 : 0);
+    EmitValue("space", (LONG)space); EmitValue("letter", (LONG)letter);
+    Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
+  isuseranadmin: IsUserAnAdmin by its name, against the Administrators alias.
+---------------------------------------------------------------------------*/
+static void CheckIsUserAnAdmin(void)
+{
+    static const BYTE ntAuthority[6] = { 0, 0, 0, 0, 0, 5 };
+    PVOID administrators = NULL;
+    BOOL member = FALSE, checked = FALSE, answer;
+    if (g_IsUserAnAdmin == NULL || g_AllocateAndInitializeSid == NULL ||
+        g_CheckTokenMembership == NULL || g_FreeSid == NULL) {
+        Verdict(FALSE, "isuseranadmin (function missing)\r\n");
+        return;
+    }
+    /* S-1-5-32-544: SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS. */
+    if (g_AllocateAndInitializeSid(ntAuthority, 2, 32, 544, 0, 0, 0, 0, 0, 0, &administrators)) {
+        checked = g_CheckTokenMembership(NULL, administrators, &member);
+        g_FreeSid(administrators);
+    }
+    answer = g_IsUserAnAdmin();
+    Verdict(checked && (answer != FALSE) == (member != FALSE), "isuseranadmin");
+    EmitValue("IsUserAnAdmin", (LONG)answer); EmitValue("Administrators-member", (LONG)member);
+    Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
   excomctl-<function>: ExComctl's forwarders land on comctl32's own code.
 ---------------------------------------------------------------------------*/
 static void CheckExComctlForwarders(HMODULE comctl32)
@@ -721,6 +1033,7 @@ void __stdcall start(void)
     HMODULE shell32 = LoadLibraryW(kShell32);
     HMODULE user32 = LoadLibraryW(kUser32);
     HMODULE advapi32 = LoadLibraryW(kAdvapi32);
+    HMODULE shlwapi = LoadLibraryW(kShlwapi);
 
     Emit("XPNAMES: START comctl32 at "); EmitHex((DWORD)(ULONG_PTR)comctl32);
     Emit(" shell32 at "); EmitHex((DWORD)(ULONG_PTR)shell32);
@@ -737,6 +1050,9 @@ void __stdcall start(void)
         *(FARPROC *)&g_RegQueryValueExW = GetProcAddress(advapi32, "RegQueryValueExW");
         *(FARPROC *)&g_RegCloseKey = GetProcAddress(advapi32, "RegCloseKey");
         *(FARPROC *)&g_RegDeleteKeyW = GetProcAddress(advapi32, "RegDeleteKeyW");
+        *(FARPROC *)&g_AllocateAndInitializeSid = GetProcAddress(advapi32, "AllocateAndInitializeSid");
+        *(FARPROC *)&g_CheckTokenMembership = GetProcAddress(advapi32, "CheckTokenMembership");
+        *(FARPROC *)&g_FreeSid = GetProcAddress(advapi32, "FreeSid");
     }
     /* GetWindowSubclass (411) is unnamed on Windows XP too: by ordinal. */
     if (comctl32 != NULL)
@@ -744,12 +1060,21 @@ void __stdcall start(void)
 
     CheckNames(comctl32, "comctl32", kComctl32Names, COUNT_OF(kComctl32Names));
     CheckNames(shell32, "shell32", kShell32Names, COUNT_OF(kShell32Names));
+    CheckNames(shlwapi, "shlwapi", kShlwapiNames, COUNT_OF(kShlwapiNames));
     CheckSubclassing();
     CheckDpa();
     CheckDsa();
     CheckStrSetPtr();
     CheckMru();
     CheckShRestricted(shell32);
+    CheckSharedMemory("shlwapi-to-shell32", g_ShlwapiSHAllocShared, g_Shell32SHLockShared,
+                      g_Shell32SHUnlockShared, g_Shell32SHFreeShared);
+    CheckSharedMemory("shell32-to-shlwapi", g_Shell32SHAllocShared, g_ShlwapiSHLockShared,
+                      g_ShlwapiSHUnlockShared, g_ShlwapiSHFreeShared);
+    CheckIdLists();
+    CheckShAlloc();
+    CheckStrCmpC();
+    CheckIsUserAnAdmin();
     CheckExComctlForwarders(comctl32);
 
     Emit("XPNAMES: RESULT pass="); EmitDecimal(g_passed);

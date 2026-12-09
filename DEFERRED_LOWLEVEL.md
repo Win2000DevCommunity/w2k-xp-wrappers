@@ -2455,6 +2455,102 @@ Validated:
   every other result is as in run #34 (run #35's one failure, OFFDOC's Access size check, was the
   test's own race -- HANDOFF/STATUS.md; run #36: OFFDOC 24 of 24).
 
+### Every XP-era program, not only Office: what the system DLLs export by name (2026-12-09)
+
+**The question.** ExWrapper's modules implement more of Windows XP than the augmented system DLLs
+used to export: the forwarders had been added for what Office 2010, its setup and Mypal import. A
+program reaches a function only through the system DLL it imports it from, so everything else was
+unreachable -- e.g. every MinGW-w64 C program that prints, whose stdio takes stdin/stdout/stderr
+from `msvcrt!__iob_func`, stopped on Windows 2000 with "The procedure entry point __iob_func could
+not be located". A sweep compared, for the 22 augmented DLLs, Windows XP SP3's exports with
+Windows 2000's (SP4 + Rollup 1 + Internet Explorer 6 SP1) plus the recipe: 252 missing XP names
+had an implementation in a module. They were not all exposed: each was compared with Windows XP
+SP3's own code (Ghidra on XP's binaries, with the Windows XP SP3 and Windows 2000 SP4 symbol files
+the user supplied -- lab only, never committed), and only faithful ones go out; the older
+"contract-level" versions found on the way are being ported first.
+
+**shell32 and shlwapi: Windows 2000's own functions under XP's names.** Windows XP exports by name
+many functions Windows 2000 has too but exports by ordinal only. 111 shell32 names are given now,
+each to an ordinal that is provably the same function on both systems: XP SP3 exports it by that
+name at that ordinal; Windows 2000 exports the ordinal unnamed; Windows 2000 SP4's own symbols
+(shell32.pdb, mapped through the .dbg file's OMAP table because the binary is BBT-optimized) name
+the function at that ordinal -- or its alias, as XP aliases it (ILCreateFromPath = ILCreateFromPathW,
+IsLFNDrive = IsLFNDriveW); SHFlushClipboard is OleFlushClipboard, SHLoadOLE folded with another
+"return S_OK"; ShellMessageBoxW and SHAllocShared..SHFreeShared (520..523) jump into shlwapi as XP's
+forward there -- and both functions pop the same number of argument bytes. The test keeps out
+ordinals 104/105, Windows XP's Activate_RunDLL / AppCompat_RunDLLW, which are FileMenu_DeleteAllItems
+/ FileMenu_DrawItem on Windows 2000. Among the 111: IsUserAnAdmin, the ILxxx ID-list functions,
+SHAlloc/SHFree, SHChangeNotifyRegister/Deregister, Shell_GetImageLists, PickIconDlg, RestartDialog,
+SHCreateDirectory, ShellMessageBoxA/W, SHGetSetSettings, Read/WriteCabinetState. shlwapi gets 11:
+the shared memory (7..10), GetAcceptLanguagesA/W (14/15), IsCharSpaceW (29) and StrCmpCA/CW/ICA/ICW
+(155..158) -- the same ordinals and argument bytes in XP's, Windows 2000's and Internet Explorer 6
+SP1's shlwapi. Those names used to be forwarded to ExShlwap, whose SHAllocShared/SHLockShared kept
+no block header: Windows' blocks start with one, so a block Explorer made was read from the wrong
+place and one made by a program through the name was not Windows' format. The genuine functions
+carry the names now (ExShlwap keeps its versions exported only for the restart that completes an
+upgrade, when an earlier augmented shlwapi still forwards to them).
+
+**msvcrt: the C runtime functions XP's msvcrt 7.0 added**, as programs built against msvcrt.dll
+(MinGW, MinGW-w64) import them -- 18 of them, in ExMsvcrt:
+* `__iob_func`, `__pctype_func`, `___mb_cur_max_func`, `___lc_codepage_func`, `___lc_handle_func`,
+  `___setlc_active_func`, `___unguarded_readlc_active_add_func`: return Windows 2000's msvcrt's own
+  data exports (`_iob`, `_pctype`, `__mb_cur_max`, ...), as XP's do (disassembled earlier);
+* `_strtoi64` / `_strtoui64`: Windows XP's `_strtoxq` (msvcrt 0x77C1C610), ported: white space by the
+  locale's isspace, one sign, the bases (below 0, 1 or above 36: 0 and *end = the string, errno
+  untouched), "0x" for base 0 and 16, digits by isdigit/isalpha/toupper (the byte passed to toupper
+  as a signed char, as XP does), no digit -> 0 and *end = the string, overflow -> ERANGE and
+  _UI64_MAX / _I64_MIN / _I64_MAX, a minus sign negating (for the unsigned form too). The version
+  before skipped only four white-space characters and never set ERANGE;
+* the `_aligned_*` family: XP's code (0x77C29DAF..0x77C29FC6) on the C runtime's heap -- malloc,
+  _expand, _msize, free, memmove -- with XP's block layout (the malloc'd block in the DWORD below
+  the data, rounded down to 4), alignment 0 taken as 4, EINVAL for an alignment that is not a power
+  of two or an offset not below a non-zero size, XP's realloc order (offset check before the
+  alignment check, _expand in place when the data cannot move down, the data moved to its new
+  place). The version before used the process heap, its own header and no errno;
+* `_vscprintf`, `_vscwprintf`, `_scprintf`, `_scwprintf`: XP's run msvcrt's printf engine into an
+  unbounded string stream that writes nothing; Windows 2000's engine has no such stream, so the text
+  is formatted by Windows 2000's own `_vsnprintf` / `_vsnwprintf` into a buffer that doubles until it
+  fits (those return the count when it fits and -1 only when it does not). The count is therefore
+  exactly what this machine's vsprintf writes -- a buffer sized by it always holds the result. The
+  version before counted with ExWrapper's own printf engine, which could differ from msvcrt's (a
+  buffer sized by it could be too small for msvcrt's sprintf).
+ExMsvcrt now imports these from msvcrt.dll itself (already loaded: it is reached through msvcrt's
+forwarders). `_wcstoi64`/`_wcstoui64`/`_wtof` were forwarded before (Office's licensing service
+imports them) and keep their earlier implementation until ported the same way. Not exposed:
+`_snscanf`/`_snwscanf` and the wide console
+functions still run on ExWrapper's own engines rather than msvcrt's, `_set_SSE2_enable`,
+`__crtCompareStringW` & co., `_wcserror`, `__uncaught_exception`, `_resetstkoflw` and the C++
+exception helpers wait for the same treatment.
+
+**kernel32: GetSystemTimes, GetProcessHandleCount, CheckRemoteDebuggerPresent**, ported from XP SP3
+(0x7C861EA6, 0x7C86210A, 0x7C85AA22): GetSystemTimes sums one 0x30-byte record per processor from a
+buffer of the call's own (the version before shared a static buffer between threads) and treats an
+answer of another length as STATUS_INTERNAL_ERROR; GetProcessHandleCount writes through the result
+pointer without testing it, as XP; CheckRemoteDebuggerPresent refuses a NULL process handle or result
+pointer with ERROR_INVALID_PARAMETER before asking the kernel. The other implemented kernel32 names
+(DEP policy, DebugBreakProcess, SetUserGeoID, CheckNameLegalDOS8Dot3, ConvertFiberToThread, NUMA,
+firmware variables, LZ) are approximations of XP and stay unexported until each is ported: e.g.
+XP's CheckNameLegalDOS8Dot3W is ntdll's RtlIsNameLegalDOS8Dot3, XP's SetUserGeoID validates the id
+against the GEO table, XP's DebugBreakProcess is ntdll's DbgUiIssueRemoteBreakin.
+`FindActCtxSectionStringW/A` stay unexported on purpose (see the notes in the augmentation tool:
+the Visual C++ 2005/2008 runtimes would refuse to start from system32).
+
+**The recipe.** tools/extend_pe_exports.py appended new forwarders after the highest ordinal in use;
+in kernel32 that is the pinned aliases' 1100..1136, so a new forwarder landed at 1137 and the recipe
+recorded it as pinned there (an ordinal the installer would require free on every machine). New
+forwarders now continue the run appended right after the original export table (kernel32: 880..882,
+"any").
+
+**Validated.** `test/xpnamestest.c` (XPNAMES) checks every name at its ordinal's address and the
+functions at work -- a shared block allocated through one DLL's name and locked, read, unlocked and
+freed through the other's in both directions, an ID list, the shell allocator, StrCmpC*/IsCharSpaceW,
+IsUserAnAdmin against CheckTokenMembership; `test/xpexportstest.c` (XPEXP) imports every new msvcrt
+and kernel32 name -- it does not start where one is missing -- and checks the accessors against
+msvcrt's data, 22 _strtoi64/_strtoui64 cases (value, end, errno), the aligned allocator (alignment,
+data kept, XP's layout, EINVAL), the four counts against sprintf/swprintf (short and long) and the
+three kernel32 functions. Both give their verdicts on Windows XP SP3 first (the reference): see
+HANDOFF/STATUS.md for the runs.
+
 ### InfoPath reads a directory object's security descriptor: Windows XP's activeds #29 / #30 (ExAds) (2026-12-09)
 
 **What was missing.** InfoPath (`IPEDITOR.DLL` 0x3B19E11A, `IPDESIGN.DLL`) delay-loads

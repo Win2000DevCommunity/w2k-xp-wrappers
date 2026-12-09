@@ -132,22 +132,18 @@ DWORD WINAPI ExKernelGetProcessId(HANDLE Process)
 /*===========================================================================
   GetProcessHandleCount -- number of open handles owned by a process.
 
-  ProcessHandleCount returns the count directly as a ULONG.
+  Windows XP SP3's kernel32 (0x7C86210A), exactly: ProcessHandleCount (20)
+  into a local, then the count through the caller's pointer -- which XP does
+  not test (a NULL pointer faults there as on XP). A failed query leaves the
+  pointer untouched and sets the error from the NTSTATUS.
 ===========================================================================*/
 BOOL WINAPI ExKernelGetProcessHandleCount(HANDLE Process, PDWORD HandleCount)
 {
     PFN_NtQueryInformationProcess query = GetQueryProcessRoutine();
     ULONG count = 0;
-    ULONG returnLength = 0;
     NTSTATUS status;
 
-    if (HandleCount == NULL || query == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    status = query(Process, ProcessHandleCount,
-                   &count, sizeof(count), &returnLength);
+    status = query(Process, ProcessHandleCount, &count, sizeof(count), NULL);
     if (status < 0) {
         ExCoreSetLastErrorFromNtStatus(status);
         return FALSE;
@@ -159,8 +155,10 @@ BOOL WINAPI ExKernelGetProcessHandleCount(HANDLE Process, PDWORD HandleCount)
 /*===========================================================================
   CheckRemoteDebuggerPresent -- is a user-mode debugger attached to a process?
 
-  ProcessDebugPort yields a non-zero debug object handle when a debugger is
-  attached, and zero otherwise.
+  Windows XP SP3's kernel32 (0x7C85AA22), exactly: a NULL process handle or
+  a NULL result pointer is ERROR_INVALID_PARAMETER (the handle is tested
+  before the kernel sees it); otherwise ProcessDebugPort (7) -- a non-zero
+  port while a debugger is attached -- and TRUE.
 ===========================================================================*/
 BOOL WINAPI ExKernelCheckRemoteDebuggerPresent(HANDLE Process, PBOOL DebuggerPresent)
 {
@@ -168,13 +166,12 @@ BOOL WINAPI ExKernelCheckRemoteDebuggerPresent(HANDLE Process, PBOOL DebuggerPre
     ULONG_PTR debugPort = 0;          /* pointer-sized: the port is a handle */
     NTSTATUS status;
 
-    if (DebuggerPresent == NULL || query == NULL) {
+    if (Process == NULL || DebuggerPresent == NULL) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    status = query(Process, ProcessDebugPort,
-                   &debugPort, sizeof(debugPort), NULL);
+    status = query(Process, ProcessDebugPort, &debugPort, sizeof(debugPort), NULL);
     if (status < 0) {
         ExCoreSetLastErrorFromNtStatus(status);
         return FALSE;
@@ -419,12 +416,20 @@ PVOID WINAPI ExKernelDecodeSystemPointer(PVOID pointer)
 /*---------------------------------------------------------------------------
   GetSystemTimes -- total idle, kernel and user time across all processors.
 
-  Implemented with NtQuerySystemInformation(SystemProcessorPerformanceInform-
-  ation), which returns one record per logical processor; we sum each field.
-  As documented, the reported kernel time includes the idle time.
+  Windows XP SP3's kernel32 (0x7C861EA6), exactly: one SYSTEM_PROCESSOR_
+  PERFORMANCE_INFORMATION record (0x30 bytes) per processor the system has,
+  in a buffer from the process heap; an answer of another length than asked
+  for is STATUS_INTERNAL_ERROR; the three totals are each optional. (The
+  version before this one summed into a static buffer that two threads
+  calling at once would share.) As documented, kernel time includes idle.
 ---------------------------------------------------------------------------*/
 #define SystemProcessorPerformanceInformation 8
-#define EXW_MAX_PROCESSORS                    64
+#define EX_STATUS_NO_MEMORY                   ((NTSTATUS)0xC0000017L)
+#define EX_STATUS_INTERNAL_ERROR              ((NTSTATUS)0xC00000E5L)
+
+__declspec(dllimport) PVOID WINAPI GetProcessHeap(void);
+__declspec(dllimport) PVOID WINAPI HeapAlloc(PVOID heap, DWORD flags, SIZE_T bytes);
+__declspec(dllimport) BOOL  WINAPI HeapFree(PVOID heap, DWORD flags, PVOID memory);
 
 typedef struct _SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION {
     LARGE_INTEGER IdleTime;
@@ -452,40 +457,44 @@ BOOL WINAPI ExKernelGetSystemTimes(LPFILETIME lpIdleTime,
                                    LPFILETIME lpKernelTime,
                                    LPFILETIME lpUserTime)
 {
-    static SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION perf[EXW_MAX_PROCESSORS];
     PFN_NtQuerySystemInformation query =
         (PFN_NtQuerySystemInformation)ExCoreGetNtRoutine("NtQuerySystemInformation");
+    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *perProcessor;
     SYSTEM_INFO systemInfo;
     LONGLONG idleTotal = 0, kernelTotal = 0, userTotal = 0;
-    ULONG processors, returnLength = 0, i;
+    ULONG processors, bufferSize, returnLength = 0, i;
     NTSTATUS status;
 
-    if (query == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
+    /* One record per processor the system has, in a buffer of this call's
+       own (XP: the process heap), so concurrent callers never share one. */
     GetSystemInfo(&systemInfo);
     processors = systemInfo.dwNumberOfProcessors;
-    if (processors == 0) processors = 1;
-    if (processors > EXW_MAX_PROCESSORS) processors = EXW_MAX_PROCESSORS;
-
-    status = query(SystemProcessorPerformanceInformation, perf,
-                   processors * sizeof(perf[0]), &returnLength);
+    bufferSize = processors * (ULONG)sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION);
+    perProcessor = (SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *)
+        HeapAlloc(GetProcessHeap(), 0, bufferSize);
+    if (perProcessor == NULL) {
+        ExCoreSetLastErrorFromNtStatus(EX_STATUS_NO_MEMORY);
+        return FALSE;
+    }
+    status = query(SystemProcessorPerformanceInformation, perProcessor, bufferSize, &returnLength);
+    if (status >= 0 && returnLength != bufferSize)
+        status = EX_STATUS_INTERNAL_ERROR;      /* XP: a short answer is an error */
+    if (status >= 0) {
+        for (i = 0; i < processors; i++) {
+            idleTotal   += perProcessor[i].IdleTime.QuadPart;
+            kernelTotal += perProcessor[i].KernelTime.QuadPart;   /* includes idle */
+            userTotal   += perProcessor[i].UserTime.QuadPart;
+        }
+        /* Each result is optional. */
+        StoreAsFileTime(lpIdleTime,   idleTotal);
+        StoreAsFileTime(lpKernelTime, kernelTotal);
+        StoreAsFileTime(lpUserTime,   userTotal);
+    }
+    HeapFree(GetProcessHeap(), 0, perProcessor);
     if (status < 0) {
         ExCoreSetLastErrorFromNtStatus(status);
         return FALSE;
     }
-
-    for (i = 0; i < processors; i++) {
-        idleTotal   += perf[i].IdleTime.QuadPart;
-        kernelTotal += perf[i].KernelTime.QuadPart;   /* already includes idle */
-        userTotal   += perf[i].UserTime.QuadPart;
-    }
-
-    StoreAsFileTime(lpIdleTime,   idleTotal);
-    StoreAsFileTime(lpKernelTime, kernelTotal);
-    StoreAsFileTime(lpUserTime,   userTotal);
     return TRUE;
 }
 

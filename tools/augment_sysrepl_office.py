@@ -186,9 +186,12 @@ ordinal): exactly the layout of Windows XP's own DLL, nothing reimplemented.
 comctl32 gets every name Windows XP's system comctl32.dll (5.82.2900.5512) has
 for an ordinal Windows 2000's (5.81) exports unnamed -- the window subclassing
 trio, the DPA/DSA dynamic arrays, the MRU lists and Str_SetPtrW, 25 in all,
-the same ordinals in both; shell32 only SHRestricted, because Windows XP's
-shell32 renumbered most of its ordinal-only exports and only an ordinal both
-systems give the same function may be named (see the notes there).
+the same ordinals in both; shell32 the 111 functions Windows XP names at an
+ordinal both systems give the same function (IsUserAnAdmin, the ILxxx ID-list
+functions, SHAlloc/SHFree, SHChangeNotifyRegister, ...; Windows XP's shell32
+renumbered many others, so each was checked against both systems' binaries and
+Windows 2000's symbols, see the notes there); shlwapi 11 more, among them the
+cross-process shared memory, which ExShlwap used to serve in another format.
 
 Deliberately NOT exported from kernel32: FindActCtxSectionStringW/A. The Visual
 C++ 2005/2008 runtimes (msvcr80/msvcr90) decide in their DllMain whether the OS
@@ -237,7 +240,10 @@ FORWARDERS = {
         "GetSystemWow64DirectoryA", "GetSystemWow64DirectoryW", "WTSGetActiveConsoleSessionId",
         "RemoveVectoredExceptionHandler", "GetVolumePathNamesForVolumeNameA",
         "GetVolumePathNamesForVolumeNameW", "SetThreadUILanguage",
-        "CreateMemoryResourceNotification", "QueryMemoryResourceNotification")] + [
+        "CreateMemoryResourceNotification", "QueryMemoryResourceNotification",
+        # For every XP-era program (process monitors, crash reporters, anti-
+        # debugging checks): Windows XP SP3's own code, ported (exkernel.c).
+        "GetSystemTimes", "GetProcessHandleCount", "CheckRemoteDebuggerPresent")] + [
         ("RtlCaptureContext", "NTDLL.RtlCaptureContext")],          # as XP's kernel32 does
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
@@ -247,11 +253,30 @@ FORWARDERS = {
         "CredpDecodeCredential", "CredpEncodeCredential")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
+    # shlwapi: only functions the machine's shlwapi lacks. Those it has at
+    # Windows XP's ordinal without a name -- the shared-memory family, StrCmpC*,
+    # IsCharSpaceW, GetAcceptLanguages* -- get the name instead (ORDINAL_NAMES).
+    # With Internet Explorer 6 SP1 (ExWrapper's prerequisite) the machine's
+    # shlwapi already exports StrChrN*, StrStrN*, StrCatChainW, StrToInt64Ex*,
+    # StrCmpLogicalW, SHLoadIndirectString, SHCreateStreamOnFileEx, StrRetToBSTR
+    # and SHReleaseThreadRef by name, and the installer keeps its own.
+    # msvcrt: the C runtime functions Windows XP's msvcrt.dll (7.0) added that
+    # programs built against msvcrt.dll -- MinGW and MinGW-w64 above all --
+    # import by name: MinGW-w64's stdio reaches stdin/stdout/stderr through
+    # __iob_func, so every such C program that prints stopped with "The
+    # procedure entry point __iob_func could not be located" on Windows 2000.
+    # The locale accessors read the Windows 2000 runtime's own data exports;
+    # _strtoi64/_strtoui64, the _aligned_* family and the length queries are
+    # Windows XP's code ported onto the Windows 2000 runtime (exmsvcrt.c).
+    "MSVCRT.DLL": [(name, "ExMsvcrt." + name) for name in (
+        "__iob_func", "__pctype_func", "___mb_cur_max_func", "___lc_codepage_func",
+        "___lc_handle_func", "___setlc_active_func", "___unguarded_readlc_active_add_func",
+        "_strtoi64", "_strtoui64", "_aligned_malloc", "_aligned_free", "_aligned_realloc",
+        "_aligned_offset_malloc", "_aligned_offset_realloc", "_vscprintf", "_vscwprintf",
+        "_scprintf", "_scwprintf")],
     "SHLWAPI.DLL": [(name, "ExShlwap." + name) for name in (
-        "StrCmpCW", "StrCmpCA", "StrCmpICW", "StrCmpICA", "StrChrNW", "StrChrNIW", "StrStrNW",
-        "StrStrNIW", "StrCatChainW", "IsCharSpaceW", "IsCharSpaceA", "StrToInt64ExW",
-        "StrToInt64ExA", "StrCmpLogicalW", "SHAllocShared", "SHLockShared", "SHUnlockShared",
-        "SHFreeShared", "SHLoadIndirectString", "GetAcceptLanguagesW", "GetAcceptLanguagesA",
+        "StrChrNW", "StrChrNIW", "StrStrNW", "StrStrNIW", "StrCatChainW", "IsCharSpaceA",
+        "StrToInt64ExW", "StrToInt64ExA", "StrCmpLogicalW", "SHLoadIndirectString",
         "SHRegGetValueW", "SHRegGetValueA", "SHCreateStreamOnFileEx", "StrRetToBSTR",
         "SHCreateThreadRef", "SHReleaseThreadRef")],
     "WS2_32.DLL": [(name, "ExWsock." + name) for name in (
@@ -322,9 +347,29 @@ NEVER_EXPORTED = {"KERNEL32.DLL": ("FindActCtxSectionStringW", "FindActCtxSectio
 #    411, stays ordinal-only there too). test/xpnamestest.c checks on both
 #    systems that each name and its ordinal give one address and that the
 #    functions behave alike;
-#  * shell32 -- ordinal 100 is SHRestricted in every shell32 since Windows 95;
-#    Windows XP's shell32 6.0 renumbered most other ordinal-only exports, so
-#    only names checked against both binaries belong here.
+#  * shell32 -- ordinal 100 is SHRestricted in every shell32 since Windows 95.
+#    Windows XP's shell32 6.0 renumbered many of its ordinal-only exports, so
+#    a name is given only where the ordinal is provably the same function on
+#    both systems: Windows XP SP3 exports it by that name at that ordinal;
+#    Windows 2000 exports it at the same ordinal without a name; Windows 2000
+#    SP4's own symbols (shell32.pdb through the .dbg's OMAP) name that very
+#    function (ILClone, IsUserAnAdmin, SHChangeNotifyRegister, ...), or its
+#    alias (ILCreateFromPath = ILCreateFromPathW and IsLFNDrive = IsLFNDriveW
+#    on both systems; SHFlushClipboard = OleFlushClipboard; SHLoadOLE folded
+#    with another "return S_OK"; ShellMessageBoxW and SHAllocShared..SHFreeShared
+#    jump to shlwapi's functions, as XP's forward there); and both pop the same
+#    number of argument bytes. The test is the reason 104 and 105 are left out:
+#    Windows XP's Activate_RunDLL / AppCompat_RunDLLW sit where Windows 2000
+#    has FileMenu_DeleteAllItems / FileMenu_DrawItem. 111 names, all Windows
+#    2000's own code;
+#  * shlwapi -- the cross-process shared memory (SHAllocShared 7, SHLockShared
+#    8, SHUnlockShared 9, SHFreeShared 10), GetAcceptLanguagesA/W (14/15),
+#    IsCharSpaceW (29) and StrCmpCA/CW/ICA/ICW (155..158) are the same ordinals
+#    in Windows XP's shlwapi, Windows 2000's and Internet Explorer 6 SP1's
+#    (same argument bytes in all three). The names used to be forwarded to
+#    ExShlwap's own versions, whose shared memory lacked Windows' block header
+#    -- a block from Explorer was read from the wrong place, and one passed to
+#    Explorer was not in Windows' format: the genuine functions carry them now.
 ORDINAL_NAMES = {
     "COMCTL32.DLL": [
         (152, "FreeMRUList"), (236, "Str_SetPtrW"),
@@ -335,7 +380,49 @@ ORDINAL_NAMES = {
         (388, "DSA_DestroyCallback"), (400, "CreateMRUListW"), (401, "AddMRUStringW"),
         (403, "EnumMRUListW"), (410, "SetWindowSubclass"), (412, "RemoveWindowSubclass"),
         (413, "DefSubclassProc")],
-    "SHELL32.DLL": [(100, "SHRestricted")],
+    "SHELL32.DLL": [
+        (100, "SHRestricted"),
+        (2, "SHChangeNotifyRegister"), (3, "SHDefExtractIconA"), (4, "SHChangeNotifyDeregister"),
+        (6, "SHDefExtractIconW"), (9, "PifMgr_OpenProperties"), (10, "PifMgr_GetProperties"),
+        (11, "PifMgr_SetProperties"), (13, "PifMgr_CloseProperties"),
+        (14, "SHStartNetConnectionDialogW"), (16, "ILFindLastID"), (17, "ILRemoveLastID"),
+        (18, "ILClone"), (19, "ILCloneFirst"), (21, "ILIsEqual"), (22, "DAD_DragEnterEx2"),
+        (23, "ILIsParent"), (24, "ILFindChild"), (25, "ILCombine"), (26, "ILLoadFromStream"),
+        (27, "ILSaveToStream"), (28, "SHILCreateFromPath"), (41, "IsLFNDriveA"), (42, "IsLFNDriveW"),
+        (43, "PathIsExe"), (47, "PathMakeUniqueName"), (49, "PathQualify"), (51, "PathResolve"),
+        (59, "RestartDialog"), (62, "PickIconDlg"), (63, "GetFileNameFromBrowse"), (64, "DriveType"),
+        (66, "IsNetDrive"), (67, "Shell_MergeMenus"), (68, "SHGetSetSettings"),
+        (71, "Shell_GetImageLists"), (72, "Shell_GetCachedImageIndex"),
+        (73, "SHShellFolderView_Message"), (74, "SHCreateStdEnumFmtEtc"),
+        (75, "PathYetAnotherMakeUniqueName"), (77, "SHMapPIDLToSystemImageListIndex"),
+        (80, "SHOpenPropSheetW"), (85, "OpenRegStream"), (88, "SHDoDragDrop"),
+        (89, "SHCloneSpecialIDList"), (90, "SHFindFiles"), (92, "PathGetShortPath"),
+        (98, "SHGetRealIDL"), (102, "SHCoCreateInstance"), (103, "SignalFileOpen"),
+        (119, "IsLFNDrive"), (121, "SHFlushClipboard"), (129, "DAD_AutoScroll"),
+        (131, "DAD_DragEnterEx"), (132, "DAD_DragLeave"), (134, "DAD_DragMove"),
+        (136, "DAD_SetDragImage"), (137, "DAD_ShowDragImage"), (147, "SHCLSIDFromString"),
+        (149, "SHFind_InitMenuPopup"), (151, "SHLoadOLE"), (152, "ILGetSize"), (153, "ILGetNext"),
+        (154, "ILAppendID"), (155, "ILFree"), (157, "ILCreateFromPath"), (161, "SHRunControlPanel"),
+        (162, "SHSimpleIDListFromPath"), (164, "Win32DeleteFile"), (165, "SHCreateDirectory"),
+        (166, "CallCPLEntry16"), (167, "SHAddFromPropSheetExtArray"),
+        (168, "SHCreatePropSheetExtArray"), (169, "SHDestroyPropSheetExtArray"),
+        (170, "SHReplaceFromPropSheetExtArray"), (171, "PathCleanupSpec"), (173, "SHValidateUNC"),
+        (174, "SHCreateShellFolderViewEx"), (176, "SHSetInstanceExplorer"),
+        (178, "SHObjectProperties"), (182, "ShellMessageBoxW"), (183, "ShellMessageBoxA"),
+        (189, "ILCreateFromPathA"), (190, "ILCreateFromPathW"), (191, "SHUpdateImageA"),
+        (192, "SHUpdateImageW"), (193, "SHHandleUpdateImage"), (195, "SHFree"), (196, "SHAlloc"),
+        (239, "PathIsSlowW"), (240, "PathIsSlowA"), (256, "SHCreateShellFolderView"),
+        (520, "SHAllocShared"), (521, "SHLockShared"), (522, "SHUnlockShared"), (523, "SHFreeShared"),
+        (524, "RealDriveType"), (526, "SHFlushSFCache"), (644, "SHChangeNotification_Lock"),
+        (645, "SHChangeNotification_Unlock"), (652, "WriteCabinetState"), (653, "PathProcessCommand"),
+        (654, "ReadCabinetState"), (680, "IsUserAnAdmin"), (685, "SHPropStgCreate"),
+        (688, "SHPropStgReadMultiple"), (689, "SHPropStgWriteMultiple"),
+        (700, "CDefFolderMenu_Create"), (701, "CDefFolderMenu_Create2"),
+        (709, "SHGetSetFolderCustomSettingsW"), (716, "SHMultiFileProperties")],
+    "SHLWAPI.DLL": [
+        (7, "SHAllocShared"), (8, "SHLockShared"), (9, "SHUnlockShared"), (10, "SHFreeShared"),
+        (14, "GetAcceptLanguagesA"), (15, "GetAcceptLanguagesW"), (29, "IsCharSpaceW"),
+        (155, "StrCmpCA"), (156, "StrCmpCW"), (157, "StrCmpICA"), (158, "StrCmpICW")],
 }
 
 # advapi32 CryptoAPI exports repointed at ExAdvapi's dispatcher. The ORDER is a
@@ -491,9 +578,11 @@ def forwarder_at_ordinal(path, ordinal):
     return pe.cstr_at_rva(rva)
 
 
-def augment_one(target, dll, additions):
-    """Add the missing forwarders of `additions` to `target` in place. Returns
-    the names added."""
+def augment_one(target, dll, additions, pristine_path=None):
+    """Add the missing forwarders of `additions` to `target` in place, after
+    the run the build appended to the original export table (pristine_path:
+    the DLL's original, whose table size starts that run). Returns the names
+    added."""
     present = exported_names(target)
     for name in NEVER_EXPORTED.get(dll, ()):
         if name in present:
@@ -507,7 +596,10 @@ def augment_one(target, dll, additions):
     handle, temporary = tempfile.mkstemp(suffix=".dll")
     os.close(handle)
     try:
-        extend(target, temporary, missing)
+        append_from = None
+        if pristine_path is not None:
+            append_from = PE(open(pristine_path, "rb").read()).export_table_size()
+        extend(target, temporary, missing, append_from=append_from)
         shutil.copymode(target, temporary)          # keep the set's file mode
         shutil.move(temporary, target)
     finally:
@@ -644,7 +736,7 @@ def main(argv):
                 raise SystemExit("%s is not in %s" % (dll, sysrepl))
             shutil.copyfile(pristine[dll], target)
             print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
-        added = augment_one(target, dll, additions)
+        added = augment_one(target, dll, additions, pristine.get(dll))
         if added:
             print("%-13s +%d forwarders: %s" % (dll, len(added), ", ".join(added)))
         else:

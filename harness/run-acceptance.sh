@@ -161,8 +161,12 @@ if wait_for_serial 'GAES3-STGOPT-RC' 300; then
     grep -a 'STGOPT:\|GAES3-STGOPT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
 if wait_for_serial 'GAES3-XPNAMES-RC' 300; then
-    log "Windows XP's names for comctl32/shell32 ordinal-only exports test:"
+    log "Windows XP's names for comctl32/shell32/shlwapi ordinal-only exports test:"
     grep -a 'XPNAMES:\|GAES3-XPNAMES' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPEXP-RC' 300; then
+    log "Windows XP's msvcrt/kernel32 functions for every program test:"
+    grep -a 'XPEXP:\|GAES3-XPEXP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
 if wait_for_serial 'GAES3-DEVMODE-RC' 300; then
     log "Windows XP printer DEVMODE check (winspool -> ExSpool) test:"

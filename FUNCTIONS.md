@@ -10,6 +10,17 @@ running system so the wrappers work on **every localized Windows 2000**.
 Status key:  **✓ provided** — the export is served by the shim layer on W2K
 (either a new W2K-correct implementation or a verified pass-through forward).
 
+A program reaches a module's function by importing it from the system DLL, so
+what every program can import by name is what the augmented system DLLs export
+(`build/sysdlls.recipe`): the forwarders to these modules, and Windows XP's
+names for functions Windows 2000 itself exports by ordinal only (111 in
+shell32, 11 in shlwapi, 25 in comctl32). Since 2026-12-09 that includes, for
+every XP-era program, msvcrt's `__iob_func` and locale accessors, `_strtoi64`/
+`_strtoui64`, the `_aligned_*` family and `_scprintf` & co., and kernel32's
+`GetSystemTimes`, `GetProcessHandleCount` and `CheckRemoteDebuggerPresent`
+(DEFERRED_LOWLEVEL.md, "Every XP-era program, not only Office"). A module
+export not forwarded there is reachable only by loading the module itself.
+
 ## `exntdll` — NTDLL.DLL  (124 exports)
 
 Native API / RtlXxx, heap, sync, native calls

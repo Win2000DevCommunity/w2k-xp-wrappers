@@ -51,7 +51,7 @@ exkernel:ExKernel:0x11000000
 exadvapi:ExAdvapi:0x12000000
 exshlwap:ExShlwap:0x17000000
 excomctl:ExComctl:0x1C000000
-exmsvcrt:ExMsvcrt:0x1A000000
+exmsvcrt:ExMsvcrt:0x1A000000:msvcrt.lib
 exshell:ExShell:0x16000000
 exntdll:ExNtdll:0x13000000
 exgdi:ExGdi:0x15000000
@@ -243,6 +243,18 @@ echo "== xpnamestest.exe (on-target test of Windows XP's names for ordinal-only 
 clang $CFLAGS ../test/xpnamestest.c -o xpnamestest.obj
 lld-link $LDEXE xpnamestest.obj kernel32.lib /out:xpnamestest.exe
 PES="$PES xpnamestest.exe"
+
+echo "== xpexportstest.exe (on-target test of Windows XP's msvcrt and kernel32 functions for every program) =="
+# Run on Windows 2000 after installing ExWrapper: imports by name the Windows
+# XP functions the augmented msvcrt.dll and kernel32.dll export for every
+# program (__iob_func and the C runtime's locale accessors, _strtoi64,
+# _aligned_*, _scprintf & co., GetSystemTimes, GetProcessHandleCount,
+# CheckRemoteDebuggerPresent) -- it does not start where one is missing -- and
+# checks each against Windows XP's own answers. Same verdicts on Windows XP.
+# Console and COM1, "XPEXP:" lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/xpexportstest.c -o xpexportstest.obj
+lld-link $LDEXE xpexportstest.obj kernel32.lib msvcrt.lib /out:xpexportstest.exe
+PES="$PES xpexportstest.exe"
 
 echo "== devmodetest.exe (on-target test of Windows XP's IsValidDevmodeW / IsValidDevmodeA) =="
 # Run on Windows 2000 after installing ExWrapper: winspool.drv's

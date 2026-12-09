@@ -10,6 +10,19 @@
   (CompareStringW, GetStringTypeW), so the module behaves correctly on every
   localized edition rather than assuming an ASCII character set. ANSI entry
   points convert to Unicode through ExCore's CP_ACP helpers.
+
+  NOT FORWARDED ANY MORE (kept exported for upgrades): SHAllocShared,
+  SHLockShared, SHUnlockShared, SHFreeShared, GetAcceptLanguagesA/W,
+  IsCharSpaceW and StrCmpCA/CW/ICA/ICW. Every shlwapi.dll ExWrapper augments
+  has these functions itself, at Windows XP's ordinals but without the names,
+  and the augmented shlwapi now gives its own functions the names
+  (tools/augment_sysrepl_office.py ORDINAL_NAMES). That matters most for the
+  shared memory: Windows' blocks start with a header of their own, which the
+  versions below neither write nor skip, so a block Explorer made was read
+  from the wrong place and one made here was not in Windows' format. They
+  stay in this DLL only
+  because an augmented shlwapi.dll of an earlier ExWrapper -- in use until the
+  restart that completes an upgrade -- forwards to them.
 ===========================================================================*/
 #include "excore.h"
 

@@ -196,6 +196,9 @@ forward 876 any RtlCaptureContext NTDLL.RtlCaptureContext
 forward 877 any SetThreadUILanguage ExKernel.SetThreadUILanguage
 forward 878 any CreateMemoryResourceNotification ExKernel.CreateMemoryResourceNotification
 forward 879 any QueryMemoryResourceNotification ExKernel.QueryMemoryResourceNotification
+forward 880 any GetSystemTimes ExKernel.GetSystemTimes
+forward 881 any GetProcessHandleCount ExKernel.GetProcessHandleCount
+forward 882 any CheckRemoteDebuggerPresent ExKernel.CheckRemoteDebuggerPresent
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW
@@ -281,6 +284,24 @@ dll MSVCRT.DLL 6.1.9844.0
 forward 781 any _wtof ExMsvcrt._wtof
 forward 782 any _wcstoi64 ExMsvcrt._wcstoi64
 forward 783 any _wcstoui64 ExMsvcrt._wcstoui64
+forward 784 any __iob_func ExMsvcrt.__iob_func
+forward 785 any __pctype_func ExMsvcrt.__pctype_func
+forward 786 any ___mb_cur_max_func ExMsvcrt.___mb_cur_max_func
+forward 787 any ___lc_codepage_func ExMsvcrt.___lc_codepage_func
+forward 788 any ___lc_handle_func ExMsvcrt.___lc_handle_func
+forward 789 any ___setlc_active_func ExMsvcrt.___setlc_active_func
+forward 790 any ___unguarded_readlc_active_add_func ExMsvcrt.___unguarded_readlc_active_add_func
+forward 791 any _strtoi64 ExMsvcrt._strtoi64
+forward 792 any _strtoui64 ExMsvcrt._strtoui64
+forward 793 any _aligned_malloc ExMsvcrt._aligned_malloc
+forward 794 any _aligned_free ExMsvcrt._aligned_free
+forward 795 any _aligned_realloc ExMsvcrt._aligned_realloc
+forward 796 any _aligned_offset_malloc ExMsvcrt._aligned_offset_malloc
+forward 797 any _aligned_offset_realloc ExMsvcrt._aligned_offset_realloc
+forward 798 any _vscprintf ExMsvcrt._vscprintf
+forward 799 any _vscwprintf ExMsvcrt._vscwprintf
+forward 800 any _scprintf ExMsvcrt._scprintf
+forward 801 any _scwprintf ExMsvcrt._scwprintf
 end
 dll NTDLL.DLL 5.0.2195.7006
 forward 1190 any NtReleaseKeyedEvent ExNtdll.NtReleaseKeyedEvent
@@ -428,36 +449,146 @@ forward 719 any SHGetFolderPathAndSubDirW ExShell.SHGetFolderPathAndSubDirW
 forward 720 any SHGetFolderPathAndSubDirA ExShell.SHGetFolderPathAndSubDirA
 forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
 forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
+name 2 SHChangeNotifyRegister
+name 3 SHDefExtractIconA
+name 4 SHChangeNotifyDeregister
+name 6 SHDefExtractIconW
+name 9 PifMgr_OpenProperties
+name 10 PifMgr_GetProperties
+name 11 PifMgr_SetProperties
+name 13 PifMgr_CloseProperties
+name 14 SHStartNetConnectionDialogW
+name 16 ILFindLastID
+name 17 ILRemoveLastID
+name 18 ILClone
+name 19 ILCloneFirst
+name 21 ILIsEqual
+name 22 DAD_DragEnterEx2
+name 23 ILIsParent
+name 24 ILFindChild
+name 25 ILCombine
+name 26 ILLoadFromStream
+name 27 ILSaveToStream
+name 28 SHILCreateFromPath
+name 41 IsLFNDriveA
+name 42 IsLFNDriveW
+name 43 PathIsExe
+name 47 PathMakeUniqueName
+name 49 PathQualify
+name 51 PathResolve
+name 59 RestartDialog
+name 62 PickIconDlg
+name 63 GetFileNameFromBrowse
+name 64 DriveType
+name 66 IsNetDrive
+name 67 Shell_MergeMenus
+name 68 SHGetSetSettings
+name 71 Shell_GetImageLists
+name 72 Shell_GetCachedImageIndex
+name 73 SHShellFolderView_Message
+name 74 SHCreateStdEnumFmtEtc
+name 75 PathYetAnotherMakeUniqueName
+name 77 SHMapPIDLToSystemImageListIndex
+name 80 SHOpenPropSheetW
+name 85 OpenRegStream
+name 88 SHDoDragDrop
+name 89 SHCloneSpecialIDList
+name 90 SHFindFiles
+name 92 PathGetShortPath
+name 98 SHGetRealIDL
 name 100 SHRestricted
+name 102 SHCoCreateInstance
+name 103 SignalFileOpen
+name 119 IsLFNDrive
+name 121 SHFlushClipboard
+name 129 DAD_AutoScroll
+name 131 DAD_DragEnterEx
+name 132 DAD_DragLeave
+name 134 DAD_DragMove
+name 136 DAD_SetDragImage
+name 137 DAD_ShowDragImage
+name 147 SHCLSIDFromString
+name 149 SHFind_InitMenuPopup
+name 151 SHLoadOLE
+name 152 ILGetSize
+name 153 ILGetNext
+name 154 ILAppendID
+name 155 ILFree
+name 157 ILCreateFromPath
+name 161 SHRunControlPanel
+name 162 SHSimpleIDListFromPath
+name 164 Win32DeleteFile
+name 165 SHCreateDirectory
+name 166 CallCPLEntry16
+name 167 SHAddFromPropSheetExtArray
+name 168 SHCreatePropSheetExtArray
+name 169 SHDestroyPropSheetExtArray
+name 170 SHReplaceFromPropSheetExtArray
+name 171 PathCleanupSpec
+name 173 SHValidateUNC
+name 174 SHCreateShellFolderViewEx
+name 176 SHSetInstanceExplorer
+name 178 SHObjectProperties
+name 182 ShellMessageBoxW
+name 183 ShellMessageBoxA
+name 189 ILCreateFromPathA
+name 190 ILCreateFromPathW
+name 191 SHUpdateImageA
+name 192 SHUpdateImageW
+name 193 SHHandleUpdateImage
+name 195 SHFree
+name 196 SHAlloc
+name 239 PathIsSlowW
+name 240 PathIsSlowA
+name 256 SHCreateShellFolderView
+name 520 SHAllocShared
+name 521 SHLockShared
+name 522 SHUnlockShared
+name 523 SHFreeShared
+name 524 RealDriveType
+name 526 SHFlushSFCache
+name 644 SHChangeNotification_Lock
+name 645 SHChangeNotification_Unlock
+name 652 WriteCabinetState
+name 653 PathProcessCommand
+name 654 ReadCabinetState
+name 680 IsUserAnAdmin
+name 685 SHPropStgCreate
+name 688 SHPropStgReadMultiple
+name 689 SHPropStgWriteMultiple
+name 700 CDefFolderMenu_Create
+name 701 CDefFolderMenu_Create2
+name 709 SHGetSetFolderCustomSettingsW
+name 716 SHMultiFileProperties
 end
 dll SHLWAPI.DLL 5.0.3900.7032
-forward 750 any StrCmpCW ExShlwap.StrCmpCW
-forward 751 any StrCmpCA ExShlwap.StrCmpCA
-forward 752 any StrCmpICW ExShlwap.StrCmpICW
-forward 753 any StrCmpICA ExShlwap.StrCmpICA
-forward 754 any StrChrNW ExShlwap.StrChrNW
-forward 755 any StrChrNIW ExShlwap.StrChrNIW
-forward 756 any StrStrNW ExShlwap.StrStrNW
-forward 757 any StrStrNIW ExShlwap.StrStrNIW
-forward 758 any StrCatChainW ExShlwap.StrCatChainW
-forward 759 any IsCharSpaceW ExShlwap.IsCharSpaceW
-forward 760 any IsCharSpaceA ExShlwap.IsCharSpaceA
-forward 761 any StrToInt64ExW ExShlwap.StrToInt64ExW
-forward 762 any StrToInt64ExA ExShlwap.StrToInt64ExA
-forward 763 any StrCmpLogicalW ExShlwap.StrCmpLogicalW
-forward 764 any SHAllocShared ExShlwap.SHAllocShared
-forward 765 any SHLockShared ExShlwap.SHLockShared
-forward 766 any SHUnlockShared ExShlwap.SHUnlockShared
-forward 767 any SHFreeShared ExShlwap.SHFreeShared
-forward 768 any SHLoadIndirectString ExShlwap.SHLoadIndirectString
-forward 769 any GetAcceptLanguagesW ExShlwap.GetAcceptLanguagesW
-forward 770 any GetAcceptLanguagesA ExShlwap.GetAcceptLanguagesA
-forward 771 any SHRegGetValueW ExShlwap.SHRegGetValueW
-forward 772 any SHRegGetValueA ExShlwap.SHRegGetValueA
-forward 773 any SHCreateStreamOnFileEx ExShlwap.SHCreateStreamOnFileEx
-forward 774 any StrRetToBSTR ExShlwap.StrRetToBSTR
-forward 775 any SHCreateThreadRef ExShlwap.SHCreateThreadRef
-forward 776 any SHReleaseThreadRef ExShlwap.SHReleaseThreadRef
+forward 750 any StrChrNW ExShlwap.StrChrNW
+forward 751 any StrChrNIW ExShlwap.StrChrNIW
+forward 752 any StrStrNW ExShlwap.StrStrNW
+forward 753 any StrStrNIW ExShlwap.StrStrNIW
+forward 754 any StrCatChainW ExShlwap.StrCatChainW
+forward 755 any IsCharSpaceA ExShlwap.IsCharSpaceA
+forward 756 any StrToInt64ExW ExShlwap.StrToInt64ExW
+forward 757 any StrToInt64ExA ExShlwap.StrToInt64ExA
+forward 758 any StrCmpLogicalW ExShlwap.StrCmpLogicalW
+forward 759 any SHLoadIndirectString ExShlwap.SHLoadIndirectString
+forward 760 any SHRegGetValueW ExShlwap.SHRegGetValueW
+forward 761 any SHRegGetValueA ExShlwap.SHRegGetValueA
+forward 762 any SHCreateStreamOnFileEx ExShlwap.SHCreateStreamOnFileEx
+forward 763 any StrRetToBSTR ExShlwap.StrRetToBSTR
+forward 764 any SHCreateThreadRef ExShlwap.SHCreateThreadRef
+forward 765 any SHReleaseThreadRef ExShlwap.SHReleaseThreadRef
+name 7 SHAllocShared
+name 8 SHLockShared
+name 9 SHUnlockShared
+name 10 SHFreeShared
+name 14 GetAcceptLanguagesA
+name 15 GetAcceptLanguagesW
+name 29 IsCharSpaceW
+name 155 StrCmpCA
+name 156 StrCmpCW
+name 157 StrCmpICA
+name 158 StrCmpICW
 end
 dll URLMON.DLL 5.0.3824.700
 forward 78 any CoInternetSetFeatureEnabled ExUrlmon.CoInternetSetFeatureEnabled

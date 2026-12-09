@@ -218,3 +218,6 @@ SetUnhandledExceptionFilter@4
 VerifyVersionInfoA@16
 GetComputerNameW@8
 GetCommandLineW@0
+    GetSystemTimes@12
+    GetProcessHandleCount@8
+    CheckRemoteDebuggerPresent@8

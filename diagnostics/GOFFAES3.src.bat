@@ -167,6 +167,11 @@ rem     shell32.dll export by ordinal only (the installed, augmented DLLs):
 rem     Office looks up SetWindowSubclass and SHRestricted by name
 if exist %SRC%\XPNAMEST.EXE %SRC%\XPNAMEST.EXE
 if exist %SRC%\XPNAMEST.EXE echo GAES3-XPNAMES-RC=%errorlevel% >COM1
+rem     the Windows XP functions the installed msvcrt.dll and kernel32.dll
+rem     export for every program (MinGW programs need __iob_func): imported
+rem     by name, so the test does not start if one is missing
+if exist %SRC%\XPEXPT.EXE %SRC%\XPEXPT.EXE
+if exist %SRC%\XPEXPT.EXE echo GAES3-XPEXP-RC=%errorlevel% >COM1
 rem     Windows XP's printer DEVMODE check through the installed winspool.drv
 rem     (-> ExSpool), which Office looks up before it prints a document's
 rem     printer settings

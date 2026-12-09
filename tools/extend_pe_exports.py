@@ -113,6 +113,13 @@ class PE:
             })
         return out
 
+    def export_table_size(self):
+        """The number of slots in the export address table (NumberOfFunctions)."""
+        exp_rva, _ = self.dir_entry(0)
+        if exp_rva == 0:
+            return 0
+        return u32(self.data, self.rva_to_off(exp_rva) + 20)
+
     def rva_to_off(self, rva):
         """Map a virtual address to a file offset using the section table."""
         for s in self.sections():
@@ -150,7 +157,8 @@ def recompute_checksum(data):
     return saved, total
 
 
-def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordinal_names=None):
+def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordinal_names=None,
+           append_from=None):
     """additions: list of (export_name, "TargetDll.Func", ordinal) forwarder specs.
 
     ordinal_names: list of (ordinal, name) -- give an export the DLL already has
@@ -189,6 +197,13 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     redirects = redirects or {}
     code_aliases = code_aliases or []
     ordinal_names = ordinal_names or []
+    # append_from: the size of the ORIGINAL DLL's export address table (the
+    # pristine file's). Unpinned additions then continue the run the build
+    # appends right after it -- the first free slots from there -- instead of
+    # going after the highest ordinal in use, which may be a pinned alias far
+    # above (kernel32's 1100..1136): an addition must stay in that run, which
+    # tools/sysdll_recipe.py records as "any" (any free ordinal will do), not
+    # as a pinned ordinal the installer would require free on every machine.
     pe = PE(open(in_path, "rb").read())
     d = pe.data
 
@@ -261,7 +276,7 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     # appended after the originals. A *named* addition also gets a name-table
     # entry; an ordinal-only addition (empty name) is reachable solely by ordinal.
     planned = []                       # (name, target, eat_index)
-    append_idx = num_funcs
+    append_idx = num_funcs if append_from is None else append_from
     max_idx = num_funcs - 1
     # A pinned ordinal must be free: an EAT slot that already holds an export
     # (an earlier augmentation's addition or alias among them) would be
@@ -288,7 +303,7 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
 
     def next_appended_slot():
         nonlocal append_idx
-        while append_idx in pinned_indices:
+        while append_idx in pinned_indices or (append_idx < num_funcs and orig_eat[append_idx] != 0):
             append_idx += 1
         idx = append_idx
         append_idx += 1

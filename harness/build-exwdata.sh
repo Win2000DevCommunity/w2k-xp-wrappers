@@ -49,9 +49,15 @@
 #                      Publisher's scratch-file call, XP's refusals, template
 #                      files (EFS)
 #   XPNAMEST.EXE       on-target test of Windows XP's names for the functions
-#                      Windows 2000's comctl32/shell32 export by ordinal only
-#                      (SetWindowSubclass, DPA/DSA, MRU lists, SHRestricted):
+#                      Windows 2000's comctl32/shell32/shlwapi export by ordinal
+#                      only (SetWindowSubclass, DPA/DSA, MRU lists, SHRestricted,
+#                      the ILxxx functions, IsUserAnAdmin, the shared memory):
 #                      each name at its ordinal's address, the functions at work
+#   XPEXPT.EXE         on-target test of the Windows XP functions msvcrt.dll and
+#                      kernel32.dll export for every program (__iob_func & the
+#                      locale accessors, _strtoi64, _aligned_*, _scprintf & co.,
+#                      GetSystemTimes, GetProcessHandleCount,
+#                      CheckRemoteDebuggerPresent): imported by name, XP's answers
 #   ADSSDT.EXE         on-target test of Windows XP's activeds #29 / #30
 #                      (activeds.dll -> ExAds): security descriptors between
 #                      their binary form and ADSI's objects, each result's
@@ -182,6 +188,8 @@ STGOPTIONS_TEST_BINARY="$REPO_DIR/build/stgoptstest.exe"
 [ -f "$STGOPTIONS_TEST_BINARY" ] || fail "missing $STGOPTIONS_TEST_BINARY (run build/build.sh)"
 XPNAMES_TEST_BINARY="$REPO_DIR/build/xpnamestest.exe"
 [ -f "$XPNAMES_TEST_BINARY" ] || fail "missing $XPNAMES_TEST_BINARY (run build/build.sh)"
+XPEXPORTS_TEST_BINARY="$REPO_DIR/build/xpexportstest.exe"
+[ -f "$XPEXPORTS_TEST_BINARY" ] || fail "missing $XPEXPORTS_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
 ADSSD_TEST_BINARY="$REPO_DIR/build/adssdtest.exe"
@@ -282,6 +290,7 @@ mcopy -o -i "$FAT_TARGET" "$IPHLPAPI_TEST_BINARY"            "::/IPHLPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$XPEXPORTS_TEST_BINARY"           "::/XPEXPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSION_TEST_BINARY"             "::/VERSIONT.EXE"
