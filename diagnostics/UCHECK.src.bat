@@ -7,7 +7,7 @@ rem
 rem   * every system DLL ExWrapper augmented is Windows' own original again --
 rem     in system32 AND in Windows File Protection's cache (system32\dllcache),
 rem     compared byte for byte with the originals staged on this data disk
-rem     (\PRISTINE\*.DLL: the test lab's Windows 2000 files, never shipped);
+rem     (\PRISTINE\*.DLL and *.DRV: the test lab's Windows 2000 files, never shipped);
 rem   * ExWrapper's modules, catalogs (exwrap.cat, exwrapsys.cat) and both of
 rem     its roots (the build's, whose thumbprint the harness wrote to BROOT.TXT,
 rem     and the one this installation made, whose thumbprint phase A noted in
@@ -31,8 +31,8 @@ regedit /s "%DISARM%"
 rem --- 1. Windows' own system DLLs, in system32 and in WFP's cache ---
 set COMPARED=0
 pushd %DATA%\PRISTINE
-for %%F in (*.DLL) do (set /a COMPARED+=1 >nul & fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo UCHECK-SYSTEM32-DIFFERS %%F >COM1)
-for %%F in (*.DLL) do if exist "%SystemRoot%\system32\dllcache\%%F" (fc /b "%%F" "%SystemRoot%\system32\dllcache\%%F" >nul 2>&1 || echo UCHECK-DLLCACHE-DIFFERS %%F >COM1)
+for %%F in (*.DLL *.DRV) do (set /a COMPARED+=1 >nul & fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo UCHECK-SYSTEM32-DIFFERS %%F >COM1)
+for %%F in (*.DLL *.DRV) do if exist "%SystemRoot%\system32\dllcache\%%F" (fc /b "%%F" "%SystemRoot%\system32\dllcache\%%F" >nul 2>&1 || echo UCHECK-DLLCACHE-DIFFERS %%F >COM1)
 popd
 echo UCHECK-COMPARED %COMPARED% >COM1
 

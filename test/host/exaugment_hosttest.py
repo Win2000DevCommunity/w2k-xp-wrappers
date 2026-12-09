@@ -21,10 +21,11 @@ section byte-for-byte. This suite:
   * runs it on corrupted images (truncations, random byte flips): it must never
     read or write out of bounds (the sanitizers) and never crash;
   * applies the committed recipe (build/sysdlls.recipe) to Internet Explorer 6
-    SP1's shlwapi.dll and urlmon.dll -- the files ExWrapper's setup requires
-    and augments on the user's machine -- and checks that every function the
-    recipe adds is exported afterwards: as Internet Explorer's own where it
-    has it, as the forwarder otherwise.
+    SP1's shlwapi.dll, urlmon.dll and comctl32.dll -- the files ExWrapper's
+    setup requires and augments on the user's machine -- and checks that every
+    function the recipe adds is exported afterwards: as Internet Explorer's own
+    where it has it, as the forwarder otherwise; and that every name the recipe
+    gives an ordinal-only export names Internet Explorer's own code there.
 
 The DLLs are Microsoft's and are not in the repository:
     EXW_PRISTINE_DLLS   the Windows 2000 SP4 + Rollup 1 originals
@@ -262,12 +263,29 @@ def recipe_forwards(recipe_path, dll):
     return forwards
 
 
+def recipe_names(recipe_path, dll):
+    """The "name" lines of `dll`'s block: {name: ordinal}."""
+    names, inside = {}, False
+    for line in open(recipe_path, encoding="ascii"):
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        if words[0] == "dll":
+            inside = words[1].upper() == dll.upper()
+        elif inside and words[0] == "end":
+            break
+        elif inside and words[0] == "name":
+            names[words[2]] = int(words[1])
+    return names
+
+
 def internet_explorer_6_dlls():
     """The committed recipe on Internet Explorer 6 SP1's own files."""
     if not os.path.isdir(IE6SP1):
         print("(no Internet Explorer 6 SP1 files in %s -- those checks skipped)" % IE6SP1)
         return
-    for file_name, dll in (("shlwapi.dll", "SHLWAPI.DLL"), ("urlmon.dll", "URLMON.DLL")):
+    for file_name, dll in (("shlwapi.dll", "SHLWAPI.DLL"), ("urlmon.dll", "URLMON.DLL"),
+                           ("comctl32.dll", "COMCTL32.DLL")):
         original_path = os.path.join(IE6SP1, file_name)
         output_path = os.path.join(WORK, "ie6sp1_" + file_name)
         result = run(original_path, COMMITTED_RECIPE, dll, output_path)
@@ -287,7 +305,19 @@ def internet_explorer_6_dlls():
             else:
                 check(exported is not None and exported[2] == forwarder.encode(),
                       "IE6 SP1 %s: %s forwards to %s" % (file_name, name, forwarder), exported)
+        # A name for an ordinal-only export: Internet Explorer's own function
+        # at that ordinal, reachable by the name -- same code address.
+        expected_names = recipe_names(COMMITTED_RECIPE, dll)
+        for name, ordinal in sorted(expected_names.items()):
+            original = original_exports.get(ordinal)
+            check(original is not None and original[0] is None and original[1],
+                  "IE6 SP1 %s: @%d is an ordinal-only code export to name %s" % (file_name, ordinal, name))
+            check(result_exports.get(ordinal) == (name.encode(), original[1] if original else None, None),
+                  "IE6 SP1 %s: %s names @%d, the same code" % (file_name, name, ordinal),
+                  result_exports.get(ordinal))
         for ordinal, value in original_exports.items():
+            if value[0] is None and any(o == ordinal for o in expected_names.values()):
+                continue                                   # named above
             check(result_exports.get(ordinal) == value,
                   "IE6 SP1 %s: original export @%d unchanged" % (file_name, ordinal))
         check(sections_unchanged(original_pe, result_pe), "IE6 SP1 %s: original sections byte-identical" % file_name)
@@ -296,8 +326,8 @@ def internet_explorer_6_dlls():
         check(names_sorted == sorted(names_sorted), "IE6 SP1 %s: name table sorted" % file_name)
         check(is_augmented(original_path) == 0 and is_augmented(output_path) == 1,
               "IE6 SP1 %s: augmentation recognised" % file_name)
-        print("   IE6 SP1 %s: %s forwarders added, %s native, %s moved" % (file_name, result["added"],
-                                                                         result["native"], result["moved"]))
+        print("   IE6 SP1 %s: %s forwarders added, %s native, %s moved, %s names given" % (
+            file_name, result["added"], result["native"], result["moved"], result["names"]))
 
 
 def main():

@@ -643,6 +643,12 @@ route it straight to W2K's own code at the stable ordinal. Shipped this way in
   transparent pass-through, so it is correct regardless; only the test needed
   Unicode arguments.
 
+- **`comctl32` SetWindowSubclass and 24 more, `shell32` SHRestricted** (2026-12-09): the names
+  now go into the augmented system DLL itself -- a name-table entry pointing at the existing
+  export, the layout of XP's own DLL -- because programs look them up with GetProcAddress on the
+  system DLL, which no shim module reaches (see "Office 2010 looks XP-era functions up at run
+  time" below).
+
 Lesson: an ordinal-only presence on W2K is not automatically a "skip" — if the
 XP addition is a *name*, forwarding that name to the existing ordinal is a real,
 low-risk compatibility win. And confirm a function's A/W identity from the binary
@@ -1973,8 +1979,9 @@ dllcache) and adds 9, none of them a kernel, driver or core system DLL.
   Windows 2000's private-heap design (HeapCreate and HeapDestroy both imported), so on an
   Internet Explorer 6 SP1 machine it finds nothing to correct and stays out of the way.
 - **comctl32.dll** 5.81.3502.6601 -> 5.81.4916.400: the same 179 exports; DPA/DSA, the window
-  subclassing and MRU functions are still ordinal-only there and still come by name from ExComctl,
-  as Windows XP's comctl32 has them.
+  subclassing and MRU functions are still ordinal-only there. The augmented comctl32 gives them
+  Windows XP's names (2026-12-09: "Office 2010 looks XP-era functions up at run time"); the
+  installer augments Internet Explorer's copy, as it does shlwapi and urlmon.
 - **wininet.dll** 5.0.3826.1800 -> 6.0.2800.1106: gains `InternetGetCookieExW` / `ExA`,
   `InternetSetCookieExW` / `ExA` and the per-site cookie and privacy functions -- the wininet
   function Office delay-imports (`InternetGetCookieExW`) is native now.
@@ -2201,6 +2208,117 @@ printer's driver, so `ExportAsFixedFormat` fails with "unknown printer (check yo
 (0x3EC) on any Windows without a printer -- Word does not need one. OFFCHECK.BAT therefore installs
 Windows 2000's own "Generic / Text Only" printer on FILE: for the run (`printui.dll,PrintUIEntry`,
 the driver from `%windir%\inf\ntprint.inf`) and removes it afterwards.
+
+### Office 2010 looks XP-era functions up at run time: Windows XP's names for comctl32's and shell32's ordinal-only functions, and XP's IsValidDevmodeW (ExSpool) (2026-12-09)
+
+**How the gaps were found.** A program that imports a function Windows 2000 lacks does not start
+(the loader names the function), so every static gap shows itself. A function a program looks up
+with GetProcAddress fails quietly, and the program takes whatever path it has for "not there".
+Upgrade acceptance run #31 ran with a breakpoint on the failure branch of Windows 2000's
+kernel32!GetProcAddress (kernel32 5.0.2195.7006, 0x7C590D0A: EDI holds the name or ordinal, [EBP+8]
+the module) that logged each distinct failed lookup per process, through the whole run: 747 of them.
+Most are lookups that fail on Windows XP as well -- the TAPI service providers' optional `TSPI_*`
+entry points (tapisrv probes every one), names Windows Vista and later added (`Fls*`,
+`RegisterApplicationRestart`, `WerRegisterFile`, `GetTickCount64`, `SetThreadPreferredUILanguages`,
+`SHCreateItemFromParsingName`, `RegisterPowerSettingNotification`, ...), Office's own probes of its
+executables (`GrooveChainCoCreateInstance`). Checked against Windows XP SP3's DLLs, the names XP
+exports and Windows 2000 does not:
+
+| Name | DLL | Who looks it up | Outcome |
+|---|---|---|---|
+| `SetWindowSubclass` | comctl32 | MSO.DLL: Word, Excel, PowerPoint, Access (32 times), Publisher, OneNote, InfoPath | **fixed: name for ordinal 410** |
+| `SHRestricted` | shell32 | MSO.DLL: the same applications | **fixed: name for ordinal 100** |
+| `IsValidDevmodeW` | winspool.drv | MSO.DLL: Word, Excel, PowerPoint, Publisher | **fixed: ExSpool** |
+| `SetProcessDEPPolicy`, `GetSystemDEPPolicy` | kernel32 | every Office program; OneNote's launcher and MSOSYNC | left as is (below) |
+| `FindActCtxSectionStringW` | kernel32 | the Visual C++ 2005/2008 runtimes in every process | deliberately not exported (see `tools/augment_sysrepl_office.py`) |
+| `CredWriteDomainCredentialsW` | advapi32 | Windows XP's credui.dll (the CREDUI test) | the lsass-side Credential Manager work still deferred |
+| `RtlGetUnloadEventTrace` | ntdll | Windows XP's dbghelp.dll in the MDUMP comparison | Windows 2000's loader keeps no unload trace; ExDbghelp reproduces XP's dbghelp *on Windows 2000* |
+
+**comctl32: the function is there, the name is not.** MSO.DLL's subclassing wrapper (0x3904CCDC)
+resolves `SetWindowSubclass` by name in `Comctl32.dll` through MSO's lazy loader (0x39028726, the
+descriptor at 0x39303E6C), caches it at 0x3A046B40 and, when it finds nothing, returns FALSE
+without subclassing -- so on Windows 2000 every window MSO subclasses went without its subclass
+procedure. Windows 2000's comctl32 (5.81: 3502.6601 with Rollup 1, 4916.400 with Internet
+Explorer 6 SP1) and Windows XP's system comctl32 (5.82.2900.5512) export the same 179 ordinals;
+XP names 25 of them that Windows 2000 exports unnamed: `FreeMRUList` (152), `Str_SetPtrW` (236), the
+DSA and DPA arrays (`DSA_Create` 320, `DSA_Destroy` 321, `DSA_GetItemPtr` 323, `DSA_InsertItem` 324,
+`DSA_DeleteAllItems` 327, `DPA_Create` 328, `DPA_Destroy` 329, `DPA_GetPtr` 332, `DPA_InsertPtr` 334,
+`DPA_SetPtr` 335, `DPA_DeletePtr` 336, `DPA_DeleteAllPtrs` 337, `DPA_Sort` 338, `DPA_Search` 339,
+`DPA_EnumCallback` 385, `DPA_DestroyCallback` 386, `DSA_DestroyCallback` 388), the MRU lists
+(`CreateMRUListW` 400, `AddMRUStringW` 401, `EnumMRUListW` 403) and the subclassing functions
+(`SetWindowSubclass` 410, `RemoveWindowSubclass` 412, `DefSubclassProc` 413; `GetWindowSubclass`,
+411, stays unnamed in XP's system comctl32 too). The fix is the ordinal-forwarding lesson above,
+at the system DLL itself: the augmented comctl32 gets those 25 names, each pointing at the export
+it already has -- the same code at the same ordinal, so GetProcAddress by the name and by the
+ordinal return one address, exactly the layout of XP's DLL. The recipe's `name` edit
+(`name 410 SetWindowSubclass`), which the installer's augmenter has applied since the install-time
+augmentation (`modules/exsetupgui/exaugment.c`), is used for the first time; the build side gained
+`extend_pe_exports.py`'s `ordinal_names` and `augment_sysrepl_office.py`'s ORDINAL_NAMES, and
+comctl32 joins the augmented set (20, then 21 DLLs with winspool.drv). On a machine whose
+comctl32 already has a name the augmenter leaves it, and an ordinal that is not an unnamed export
+there is skipped, so the recipe fits every comctl32 5.8x.
+
+**shell32: only SHRestricted.** XP's shell32 6.0 renumbered most of shell32's ordinal-only
+exports: of the 149 XP names whose ordinals are unnamed in Windows 2000's shell32, most belong to
+other functions there (XP's `DllCanUnloadNow` is ordinal 116; Windows 2000's 116 is something
+else). A name may be given only where both binaries hold the same function at the ordinal;
+`SHRestricted` at 100 is (since Windows 95), and it is the one Office looks up. The rest are
+left: ExShell already serves the XP names Office imports (ILCreateFromPath and the others in
+"Completed via ordinal-forwarding").
+
+**ExComctl corrected.** ExComctl carried its own implementations of these 26 functions, written on
+the belief that "Windows 2000's comctl32 predates" window subclassing. It does not: the functions
+are all in Windows 2000's comctl32. With the names in comctl32 itself, a second implementation in
+a process would be a hazard (a window subclassed through one SetWindowSubclass and passed on with
+the other's DefSubclassProc), so ExComctl's exports are now forwarders to comctl32's own
+functions by ordinal (`comctl32.#410` and so on: Windows 2000's loader resolves `#ordinal`
+forwarders, ntdll 0x77F8C207). The module stays in the package so an upgrade over an earlier
+ExWrapper and the uninstaller treat it as before.
+
+**IsValidDevmodeW / IsValidDevmodeA (ExSpool).** MSO.DLL's DEVMODE check (0x3956A762) runs when
+its "ValidatePrinters" option is on: the length check dmSize + dmDriverExtra <= size, then
+`IsValidDevmodeW` through MSO's winspool table (slot 29, 0x3956A81D), then Office's own checks of
+the members; it is how a printer DEVMODE stored in a document is checked before a printer driver
+sees it. Windows 2000's winspool.drv has no such function. Windows XP's (winspool.drv
+5.1.2600.5512; W 0x73006847, A 0x730151CB), reverse engineered: the DEVMODE and the size must
+cover the fixed header (to dmFields: 0x4C / 0x2C) and dmSize + dmDriverExtra; dmSize itself must
+cover the header; driver data needs a DWORD-aligned public part; every field claimed in dmFields
+must lie inside dmSize (XP's table at 0x73006150 / 0x7301E800: each DM_* bit with the offset where
+its member ends, in XP's order); then, inside XP's only `__try`, a device name -- and, with
+DM_FORMNAME, a form name -- that has no NUL among its 32 characters (searched from the last back)
+gets one in its last character. Failure is FALSE with ERROR_INVALID_DATA; an exception in the
+guarded part makes its code the answer (FALSE, STATUS_ACCESS_VIOLATION for a page that cannot be
+read or written); success leaves the last error alone. `modules/exspool/exspool_devmode.c` is that
+code step for step; without a C runtime's `__try`, the guarded reads and the write ask
+IsBadReadPtr / IsBadWritePtr first, character by character in XP's order, so a NUL found before
+an unreadable character succeeds as on XP. The augmented winspool.drv (`.DRV`, which
+`sysdll_recipe.py` now accepts) forwards both names to ExSpool (ordinals 285/286 after Windows
+2000's table; XP's own 259/260 are other functions there).
+
+**SetProcessDEPPolicy / GetSystemDEPPolicy: left as is.** ExKernel implements them for a system
+without Data Execution Prevention (Windows 2000 has none: the policy is AlwaysOff, enabling fails),
+but kernel32 does not forward them, and Office's answer to "not there" is the same as to "AlwaysOff"
+-- it goes on without DEP. Exporting them would change no Office behaviour while exposing an
+implementation not yet held to Windows XP SP3's own (its exact answers on a machine whose policy
+is AlwaysOff); they stay ExKernel's until it is.
+
+Validated:
+* host: `test/host/exaugment_hosttest.py` -- the installer's augmenter on each pristine DLL gives
+  the build's exports (COMCTL32.DLL and WINSPOOL.DRV among them), and the committed recipe on
+  Internet Explorer 6 SP1's own comctl32 names its code at the 25 ordinals (1396 checks);
+  `test/host/exspool_hosttest.py` -- XP's winspool.drv and ExSpool.dll in one emulator, 53116
+  DEVMODEs (every dmSize with each field, driver data, size arguments, names with and without NUL,
+  random): result, last error and the whole buffer identical; XP's two tables found in ExSpool byte
+  for byte; six mutants caught.
+* target: `test/xpnamestest.c` -- on Windows XP SP3 32 of 32 (each name at its ordinal's address in
+  comctl32.dll / shell32.dll; a window subclassed, its reference data updated and read, removed
+  once; DPA/DSA; Str_SetPtrW; an MRU list -- MRUList "ab"; SHRestricted), on Windows 2000 +
+  ExWrapper (upgrade run #32) the same 32 lines; with ExComctl's forwarders also checked on
+  Windows 2000. `test/devmodetest.c` -- 27 of 27 on Windows XP SP3 (complete and broken DEVMODEs,
+  the name fix-up, read-only pages and a device name across an unreadable page), the same verdicts
+  on Windows 2000 + ExWrapper.
+* acceptance: upgrade runs #32 and #33 (below in HANDOFF/STATUS.md); the uninstall check restores
+  comctl32.dll and winspool.drv with the other originals.
 
 ### Windows XP's error reporting for Office's ink analysis: faultrep.dll, ExNtdll's loader lock (2026-12-09)
 

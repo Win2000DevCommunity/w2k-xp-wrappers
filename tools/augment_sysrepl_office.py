@@ -67,6 +67,12 @@ import tables of the Office 2010 Professional Plus binaries:
               MiniDumpReadDumpStream in the system's dbghelp.dll by name;
               without them every error report goes without its minidump
               (ExDbghelp: Windows XP's writer and reader)
+  winspool  MSO.DLL (Word, Excel, PowerPoint, Publisher) looks up
+              IsValidDevmodeW in winspool.drv by name and checks every
+              printer DEVMODE it takes from a document with it (ExSpool:
+              Windows XP's IsValidDevmodeW / IsValidDevmodeA; Windows XP's
+              ordinals 259/260 are other functions in Windows 2000's table,
+              so the forwarders go after it)
 
 Families are completed where ExWrapper implements the rest (the whole Credential
 Manager cluster, the A forms, the rest of ExOle's and ExShlwap's surface), so a
@@ -155,6 +161,22 @@ The originals stay at the ordinal-only aliases 1100 (StgCreateStorageEx) and
 1101 (StgOpenStorageEx), in the order of OLE32_REDIRECTS below, which the C
 file mirrors as EX_NATIVE_OLE32_ROUTINE.
 
+comctl32 and shell32 get NAMES (ORDINAL_NAMES below): Windows XP exports by
+name functions that Windows 2000 has too but exports by ordinal only, and
+programs written for XP look them up by name. Office 2010's MSO.DLL calls
+comctl32's window subclassing through GetProcAddress(comctl32,
+"SetWindowSubclass") -- found on XP, NULL on Windows 2000, where every Office
+window MSO subclasses (Word, Excel, Access, Publisher, OneNote, InfoPath, ...)
+then went without it -- and looks up shell32's SHRestricted (ordinal 100) the
+same way. The name points at the function's existing export (same code, same
+ordinal): exactly the layout of Windows XP's own DLL, nothing reimplemented.
+comctl32 gets every name Windows XP's system comctl32.dll (5.82.2900.5512) has
+for an ordinal Windows 2000's (5.81) exports unnamed -- the window subclassing
+trio, the DPA/DSA dynamic arrays, the MRU lists and Str_SetPtrW, 25 in all,
+the same ordinals in both; shell32 only SHRestricted, because Windows XP's
+shell32 renumbered most of its ordinal-only exports and only an ordinal both
+systems give the same function may be named (see the notes there).
+
 Deliberately NOT exported from kernel32: FindActCtxSectionStringW/A. The Visual
 C++ 2005/2008 runtimes (msvcr80/msvcr90) decide in their DllMain whether the OS
 has Side-by-Side by looking that one name up in kernel32; if it is there, a
@@ -165,13 +187,19 @@ installation of those runtimes. ExKernel.dll implements and exports both (and
 ExWrapper's loader integration honours activation contexts regardless).
 
 Run on the in-tree set; idempotent (a name the DLL already exports is skipped):
+    augment_sysrepl_office.py --pristine <folder> build/sysrepl_rollup1
+the folder holding the Rollup 1 system's own DLLs (ExWrapper's lab keeps them
+in /tmp/claude-0/w2kpristine, which assemble_package.sh's recipe check reads
+too): a DLL this script adds to the set, or must rebuild, is copied from there
+under its own name -- OLE32.DLL 5.0.2195.7034, SHLWAPI.DLL 5.0.3900.7032,
+OLEAUT32.DLL 2.40.4522.0, CRYPT32.DLL 5.131.2195.6926, COMCTL32.DLL
+5.81.3502.6601, WINSPOOL.DRV 5.0.2195.6659. The earlier form names the files
+one by one and still works:
     augment_sysrepl_office.py build/sysrepl_rollup1 <pristine ole32.dll> <pristine shlwapi.dll>
-                              [<pristine oleaut32.dll> [<pristine crypt32.dll>]]
-ole32.dll / shlwapi.dll / oleaut32.dll / crypt32.dll must be the Rollup 1
-system's own (5.0.2195.7034 / 5.0.3900.7032 / 2.40.4522.0 / 5.131.2195.6926);
-they are only used when the set does not contain them yet (or, for oleaut32,
-still carries the obsolete ordinal-327 forwarder). Then rebuild the WFP
-catalog (build/make_catalog.py), the installer and the package.
+                              [<pristine oleaut32.dll> [<pristine crypt32.dll>
+                              [<pristine comctl32.dll>]]]
+Then regenerate build/sysdlls.recipe (tools/sysdll_recipe.py) and rebuild the
+installer and the package.
 
     augment_sysrepl_office.py --oleaut32 <pristine oleaut32.dll> <output>
     augment_sysrepl_office.py --crypt32  <pristine crypt32.dll>  <output>
@@ -234,6 +262,9 @@ FORWARDERS = {
     # by name (GetProcAddress), so the next free ordinals serve.
     "DBGHELP.DLL": [(name, "ExDbghelp." + name) for name in (
         "MiniDumpWriteDump", "MiniDumpReadDumpStream")],
+    # Windows XP's DEVMODE check (modules/exspool/). Looked up by name.
+    "WINSPOOL.DRV": [(name, "ExSpool." + name) for name in (
+        "IsValidDevmodeW", "IsValidDevmodeA")],
     # Windows XP SP3's own ordinals (crypt32 5.131.2600.5512), every one free
     # in the Windows 2000 table (which ends at 268).
     "CRYPT32.DLL": [(name, "ExCrypt." + name, ordinal) for ordinal, name in (
@@ -265,6 +296,30 @@ FORWARDERS = {
 OBSOLETE_FORWARDERS = {"OLEAUT32.DLL": (327, b"ExOleaut.VarDateFromUdateEx")}
 
 NEVER_EXPORTED = {"KERNEL32.DLL": ("FindActCtxSectionStringW", "FindActCtxSectionStringA")}
+
+# Windows XP's names for functions Windows 2000 exports by ordinal only, as
+# (ordinal, name). Each ordinal is the same function on both systems:
+#  * comctl32 -- Windows XP's system comctl32.dll 5.82.2900.5512 and Windows
+#    2000's 5.81 (3502.6601 with Rollup 1, 4916.400 with Internet Explorer 6
+#    SP1) export the same 179 ordinals; XP names these 25 (GetWindowSubclass,
+#    411, stays ordinal-only there too). test/xpnamestest.c checks on both
+#    systems that each name and its ordinal give one address and that the
+#    functions behave alike;
+#  * shell32 -- ordinal 100 is SHRestricted in every shell32 since Windows 95;
+#    Windows XP's shell32 6.0 renumbered most other ordinal-only exports, so
+#    only names checked against both binaries belong here.
+ORDINAL_NAMES = {
+    "COMCTL32.DLL": [
+        (152, "FreeMRUList"), (236, "Str_SetPtrW"),
+        (320, "DSA_Create"), (321, "DSA_Destroy"), (323, "DSA_GetItemPtr"), (324, "DSA_InsertItem"),
+        (327, "DSA_DeleteAllItems"), (328, "DPA_Create"), (329, "DPA_Destroy"), (332, "DPA_GetPtr"),
+        (334, "DPA_InsertPtr"), (335, "DPA_SetPtr"), (336, "DPA_DeletePtr"), (337, "DPA_DeleteAllPtrs"),
+        (338, "DPA_Sort"), (339, "DPA_Search"), (385, "DPA_EnumCallback"), (386, "DPA_DestroyCallback"),
+        (388, "DSA_DestroyCallback"), (400, "CreateMRUListW"), (401, "AddMRUStringW"),
+        (403, "EnumMRUListW"), (410, "SetWindowSubclass"), (412, "RemoveWindowSubclass"),
+        (413, "DefSubclassProc")],
+    "SHELL32.DLL": [(100, "SHRestricted")],
+}
 
 # advapi32 CryptoAPI exports repointed at ExAdvapi's dispatcher. The ORDER is a
 # contract with modules/exadvapi/exadvapi_crypto.h (EX_NATIVE_CRYPTO_ROUTINE):
@@ -461,6 +516,36 @@ def apply_redirects(target, redirects):
     return [name for name, _, _ in pending]
 
 
+def name_ordinals(target, names):
+    """Give the ordinal-only exports of `names` [(ordinal, name)] their names
+    in `target`, in place. Idempotent: a name the DLL exports already must be
+    at that very ordinal and is left alone. Returns the names added."""
+    present = export_table(target)[0]
+    pe = PE(open(target, "rb").read())
+    directory = pe.rva_to_off(pe.dir_entry(0)[0])
+    base = int.from_bytes(pe.data[directory + 16:directory + 20], "little")
+    pending = []
+    for ordinal, name in names:
+        if name in present:
+            if present[name][0] != ordinal - base:
+                raise SystemExit("%s exports %s at another ordinal than %d" % (
+                    os.path.basename(target), name, ordinal))
+            continue
+        pending.append((ordinal, name))
+    if not pending:
+        return []
+    handle, temporary = tempfile.mkstemp(suffix=".dll")
+    os.close(handle)
+    try:
+        extend(target, temporary, [], ordinal_names=pending)
+        shutil.copymode(target, temporary)
+        shutil.move(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    return [name for _, name in pending]
+
+
 def report_redirects(dll, target, redirects):
     redirected = apply_redirects(target, redirects)
     if redirected:
@@ -499,15 +584,22 @@ def main(argv):
         return augment_oleaut32_alone(argv[2], argv[3])
     if len(argv) == 4 and argv[1] == "--crypt32":
         return augment_crypt32_alone(argv[2], argv[3])
-    if len(argv) not in (4, 5, 6):
+    if len(argv) == 4 and argv[1] == "--pristine":
+        # every DLL the set needs, from the folder of Windows 2000's originals
+        sysrepl = argv[3]
+        pristine = {entry.upper(): os.path.join(argv[2], entry) for entry in sorted(os.listdir(argv[2]))}
+    elif len(argv) in (4, 5, 6, 7):
+        sysrepl, pristine_ole32, pristine_shlwapi = argv[1], argv[2], argv[3]
+        pristine = {"OLE32.DLL": pristine_ole32, "SHLWAPI.DLL": pristine_shlwapi}
+        if len(argv) >= 5:
+            pristine["OLEAUT32.DLL"] = argv[4]
+        if len(argv) >= 6:
+            pristine["CRYPT32.DLL"] = argv[5]
+        if len(argv) == 7:
+            pristine["COMCTL32.DLL"] = argv[6]
+    else:
         sys.stderr.write(__doc__)
         return 2
-    sysrepl, pristine_ole32, pristine_shlwapi = argv[1], argv[2], argv[3]
-    pristine = {"OLE32.DLL": pristine_ole32, "SHLWAPI.DLL": pristine_shlwapi}
-    if len(argv) >= 5:
-        pristine["OLEAUT32.DLL"] = argv[4]
-    if len(argv) == 6:
-        pristine["CRYPT32.DLL"] = argv[5]
     for dll, additions in FORWARDERS.items():
         target = os.path.join(sysrepl, dll)
         obsolete = OBSOLETE_FORWARDERS.get(dll)
@@ -538,6 +630,19 @@ def main(argv):
             shutil.copyfile(pristine[dll], target)
             print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
         report_redirects(dll, target, redirects)
+    for dll, names in ORDINAL_NAMES.items():
+        target = os.path.join(sysrepl, dll)
+        if not os.path.exists(target):
+            if dll not in pristine:
+                raise SystemExit("%s is not in %s: give the pristine %s (see the usage)" % (
+                    dll, sysrepl, dll.lower()))
+            shutil.copyfile(pristine[dll], target)
+            print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
+        named = name_ordinals(target, names)
+        if named:
+            print("%-13s +%d names for ordinal-only exports: %s" % (dll, len(named), ", ".join(named)))
+        else:
+            print("%-13s names up to date" % dll)
     return 0
 
 

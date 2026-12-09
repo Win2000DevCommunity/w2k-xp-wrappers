@@ -93,6 +93,10 @@ mcopy -o -i "$FAT_TARGET" "$STAGING_DIR/UNINSTALLER.TXT" "::/UNINSTALLER.TXT"
 mcopy -o -i "$FAT_TARGET" "$REPO_DIR/build/ExWrapperSetup.exe" "::/ExWrapperSetup.exe"
 mmd -i "$FAT_TARGET" "::/PRISTINE"
 mcopy -o -i "$FAT_TARGET" "$PRISTINE_DLLS"/*.DLL "::/PRISTINE/"
+# winspool.drv is a DLL under a driver's extension (ExWrapper augments it too)
+for driver_library in "$PRISTINE_DLLS"/*.DRV; do
+    if [ -f "$driver_library" ]; then mcopy -o -i "$FAT_TARGET" "$driver_library" "::/PRISTINE/"; fi
+done
 
 echo "== scratch copy of $(basename "$INSTALLED_IMAGE") =="
 rm -f "$SCRATCH_IMAGE"

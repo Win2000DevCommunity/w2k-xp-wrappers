@@ -1,0 +1,7 @@
+;============================================================================
+; exspool.def -- export table for ExSpool.dll (winspool.drv additions)
+;============================================================================
+LIBRARY ExSpool.dll
+EXPORTS
+    IsValidDevmodeW=ExSpoolIsValidDevmodeW
+    IsValidDevmodeA=ExSpoolIsValidDevmodeA

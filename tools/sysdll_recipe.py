@@ -37,8 +37,9 @@ The recipe is plain text, one DLL block per file, one edit per line:
 
 Usage:
     sysdll_recipe.py PRISTINE_DIR AUGMENTED_DIR [OUTPUT]
-        writes the recipe for every *.DLL present in both folders (OUTPUT, or
-        stdout), after checking that the augmented DLL's original sections are
+        writes the recipe for every *.DLL (and *.DRV: winspool.drv is a DLL
+        with a driver's name) present in both folders (OUTPUT, or stdout),
+        after checking that the augmented DLL's original sections are
         byte-identical to the pristine file's (anything else cannot be a recipe).
 """
 import os
@@ -49,6 +50,11 @@ import pefile
 
 class RecipeError(Exception):
     pass
+
+
+# The file names a system library can have: DLLs, and winspool.drv, the
+# spooler's client library, which is a DLL under a driver's extension.
+SYSTEM_LIBRARY_EXTENSIONS = (".DLL", ".DRV")
 
 
 RECIPE_HEADER = """\
@@ -155,7 +161,7 @@ def main(arguments):
     pristine_dir, augmented_dir = arguments[0], arguments[1]
     output = []
     for entry in sorted(os.listdir(augmented_dir)):
-        if not entry.upper().endswith(".DLL"):
+        if not entry.upper().endswith(SYSTEM_LIBRARY_EXTENSIONS):
             continue
         pristine_path = os.path.join(pristine_dir, entry)
         if not os.path.exists(pristine_path):

@@ -451,6 +451,14 @@ publication"). Without it Publisher could make no publication, and its automatio
 template when it saves in the 97-2003 format, so an EFS-encrypted document's copy is encrypted
 too, as on Windows XP.
 
+**Window subclassing and printer settings.** Every Office application subclasses its windows
+through comctl32's `SetWindowSubclass`, which it looks up by name; Windows 2000's comctl32 has the
+function but exports it by ordinal only (Windows XP's names it), so those windows went without
+their subclass procedures. The augmented comctl32 exports Windows XP's names for it and 24 more of
+its functions, and shell32 the name `SHRestricted`; Word, Excel, PowerPoint and Publisher check a
+document's printer settings with winspool's `IsValidDevmodeW`, which ExSpool provides as Windows XP
+does (`DEFERRED_LOWLEVEL.md`, "Office 2010 looks XP-era functions up at run time").
+
 **GOTCHA -- Excel's PDF / XPS export needs a printer.** Excel lays its pages out with the default
 printer's driver; on a Windows with no printer installed (any Windows, XP included) File > Save As
 PDF and `ExportAsFixedFormat` fail ("unknown printer (check your Control Panel)", automation error

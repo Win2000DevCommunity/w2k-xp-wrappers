@@ -68,14 +68,14 @@ popd
 pushd %PAYLOAD%\tools
 for %%F in (*.exe) do (fc /b "%%F" "%EXW%\%%F" >nul 2>&1 || echo GAES3-TOOL-DIFFERS %%F >COM1)
 popd
-rem     the system DLLs the installer augmented on THIS machine (from the
+rem     the system DLLs (winspool.drv among them) the installer augmented on THIS machine (from the
 rem     package's recipe): system32 must hold exactly the copies it staged in
 rem     %EXW%\sysaug -- after the restart, so Windows File Protection accepted
 rem     them (a reverted file differs); and how many there are
 set SYSAUGN=0
 if not exist "%EXW%\sysaug\*.DLL" echo GAES3-NO-SYSAUG-COPIES >COM1
 if exist "%EXW%\sysaug\*.DLL" pushd "%EXW%\sysaug"
-if exist "%EXW%\sysaug\*.DLL" for %%F in (*.DLL) do (set /a SYSAUGN+=1 >nul & fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
+if exist "%EXW%\sysaug\*.DLL" for %%F in (*.DLL *.DRV) do (set /a SYSAUGN+=1 >nul & fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
 if exist "%EXW%\sysaug\*.DLL" popd
 echo GAES3-SYSAUG-COUNT %SYSAUGN% >COM1
 copy /y "%EXW%\wfptrust.log" %LOGS%\WFPTRUST.LOG >nul 2>&1
@@ -157,6 +157,16 @@ rem     (-> ExOle): Publisher creates the scratch file of every publication
 rem     with it
 if exist %SRC%\STGOPTT.EXE %SRC%\STGOPTT.EXE
 if exist %SRC%\STGOPTT.EXE echo GAES3-STGOPT-RC=%errorlevel% >COM1
+rem     Windows XP's names for functions Windows 2000's comctl32.dll and
+rem     shell32.dll export by ordinal only (the installed, augmented DLLs):
+rem     Office looks up SetWindowSubclass and SHRestricted by name
+if exist %SRC%\XPNAMEST.EXE %SRC%\XPNAMEST.EXE
+if exist %SRC%\XPNAMEST.EXE echo GAES3-XPNAMES-RC=%errorlevel% >COM1
+rem     Windows XP's printer DEVMODE check through the installed winspool.drv
+rem     (-> ExSpool), which Office looks up before it prints a document's
+rem     printer settings
+if exist %SRC%\DEVMODET.EXE %SRC%\DEVMODET.EXE
+if exist %SRC%\DEVMODET.EXE echo GAES3-DEVMODE-RC=%errorlevel% >COM1
 rem     Windows XP's minidump writer and reader through the installed dbghelp.dll
 rem     (-> ExDbghelp), which Windows XP's error reporting and Office's crash
 rem     reporter use: every dump compared byte for byte with Windows XP's own

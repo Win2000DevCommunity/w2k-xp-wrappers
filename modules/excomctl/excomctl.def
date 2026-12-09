@@ -1,31 +1,37 @@
 ;============================================================================
 ; excomctl.def -- export table for ExComctl.dll (comctl32.dll additions)
+;
+; Every export forwards to Windows 2000's own comctl32.dll, by the ordinal
+; comctl32 has always exported the function under (the same ordinal on
+; Windows XP, which also gives it the name). See excomctl.c for why there is
+; no implementation here. (lld-link writes "_comctl32.#n" for these;
+; tools/fix_forwarders.py, run by build.sh, makes it "comctl32.#n".)
 ;============================================================================
 LIBRARY ExComctl.dll
 EXPORTS
-    DPA_Create=ExComctlDPA_Create
-    DPA_Destroy=ExComctlDPA_Destroy
-    DPA_GetPtr=ExComctlDPA_GetPtr
-    DPA_InsertPtr=ExComctlDPA_InsertPtr
-    DPA_SetPtr=ExComctlDPA_SetPtr
-    DPA_DeletePtr=ExComctlDPA_DeletePtr
-    DPA_DeleteAllPtrs=ExComctlDPA_DeleteAllPtrs
-    DPA_Sort=ExComctlDPA_Sort
-    DPA_Search=ExComctlDPA_Search
-    DPA_EnumCallback=ExComctlDPA_EnumCallback
-    DPA_DestroyCallback=ExComctlDPA_DestroyCallback
-    DSA_Create=ExComctlDSA_Create
-    DSA_Destroy=ExComctlDSA_Destroy
-    DSA_GetItemPtr=ExComctlDSA_GetItemPtr
-    DSA_InsertItem=ExComctlDSA_InsertItem
-    DSA_DeleteAllItems=ExComctlDSA_DeleteAllItems
-    DSA_DestroyCallback=ExComctlDSA_DestroyCallback
-    Str_SetPtrW=ExComctlStr_SetPtrW
-    SetWindowSubclass=ExComctlSetWindowSubclass
-    GetWindowSubclass=ExComctlGetWindowSubclass
-    RemoveWindowSubclass=ExComctlRemoveWindowSubclass
-    DefSubclassProc=ExComctlDefSubclassProc
-    CreateMRUListW=ExComctlCreateMRUListW
-    AddMRUStringW=ExComctlAddMRUStringW
-    EnumMRUListW=ExComctlEnumMRUListW
-    FreeMRUList=ExComctlFreeMRUList
+    DPA_Create=comctl32.#328
+    DPA_Destroy=comctl32.#329
+    DPA_GetPtr=comctl32.#332
+    DPA_InsertPtr=comctl32.#334
+    DPA_SetPtr=comctl32.#335
+    DPA_DeletePtr=comctl32.#336
+    DPA_DeleteAllPtrs=comctl32.#337
+    DPA_Sort=comctl32.#338
+    DPA_Search=comctl32.#339
+    DPA_EnumCallback=comctl32.#385
+    DPA_DestroyCallback=comctl32.#386
+    DSA_Create=comctl32.#320
+    DSA_Destroy=comctl32.#321
+    DSA_GetItemPtr=comctl32.#323
+    DSA_InsertItem=comctl32.#324
+    DSA_DeleteAllItems=comctl32.#327
+    DSA_DestroyCallback=comctl32.#388
+    Str_SetPtrW=comctl32.#236
+    SetWindowSubclass=comctl32.#410
+    GetWindowSubclass=comctl32.#411
+    RemoveWindowSubclass=comctl32.#412
+    DefSubclassProc=comctl32.#413
+    CreateMRUListW=comctl32.#400
+    AddMRUStringW=comctl32.#401
+    EnumMRUListW=comctl32.#403
+    FreeMRUList=comctl32.#152

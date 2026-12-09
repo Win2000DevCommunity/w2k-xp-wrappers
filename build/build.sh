@@ -71,6 +71,7 @@ excrypt:ExCrypt:0x29000000
 exurlmon:ExUrlmon:0x2A000000:exshlwap.lib
 exnls:ExNls:0x14000000
 exdbghelp:ExDbghelp:0x2B000000:version.lib
+exspool:ExSpool:0x2C000000
 "
 
 echo "== import libraries =="
@@ -225,6 +226,31 @@ echo "== stgoptstest.exe (on-target test of Windows XP's STGOPTIONS version 2) =
 clang $CFLAGS ../test/stgoptstest.c -o stgoptstest.obj
 lld-link $LDEXE stgoptstest.obj kernel32.lib /out:stgoptstest.exe
 PES="$PES stgoptstest.exe"
+
+echo "== xpnamestest.exe (on-target test of Windows XP's names for ordinal-only exports) =="
+# Run on Windows 2000 after installing ExWrapper: the augmented comctl32 and
+# shell32 export by name what Windows XP exports by name and Windows 2000 by
+# ordinal only (SetWindowSubclass, the DPA/DSA arrays, the MRU lists,
+# Str_SetPtrW, SHRestricted -- tools/augment_sysrepl_office.py ORDINAL_NAMES):
+# each name at its ordinal's address, and the functions at work (a window
+# subclassed and unsubclassed, arrays, an MRU list in the registry). Same
+# verdicts on Windows XP. Console and COM1, "XPNAMES:" lines. Run by
+# diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/xpnamestest.c -o xpnamestest.obj
+lld-link $LDEXE xpnamestest.obj kernel32.lib /out:xpnamestest.exe
+PES="$PES xpnamestest.exe"
+
+echo "== devmodetest.exe (on-target test of Windows XP's IsValidDevmodeW / IsValidDevmodeA) =="
+# Run on Windows 2000 after installing ExWrapper: winspool.drv's
+# IsValidDevmodeW / IsValidDevmodeA lead to ExSpool and check a printer
+# DEVMODE as Windows XP's winspool.drv does -- complete and broken DEVMODEs,
+# the NUL fix-up of the names, and read-only and unreadable pages (XP's
+# exception handler answers STATUS_ACCESS_VIOLATION). Same verdicts on
+# Windows XP. Console and COM1, "DEVMODE:" lines. Run by
+# diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/devmodetest.c -o devmodetest.obj
+lld-link $LDEXE devmodetest.obj kernel32.lib /out:devmodetest.exe
+PES="$PES devmodetest.exe"
 
 echo "== minidumptest.exe (on-target comparison test of Windows XP's minidump writer) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own

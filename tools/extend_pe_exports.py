@@ -38,12 +38,20 @@ Everything new (the export directory struct, the full rebuilt EAT / name-pointer
 is placed in a single appended section; original name strings are referenced at
 their original, still-valid RVAs. The PE checksum is recomputed.
 
+  * A name can also be given to a function the DLL already exports by ORDINAL
+    only, when a later Windows named it (Windows XP's comctl32 exports
+    SetWindowSubclass by name, Windows 2000's only as ordinal 410): the new
+    name-table entry points at the existing slot, whose code and ordinal stay
+    the original's -- see extend()'s ordinal_names.
+
 Usage:
     extend_pe_exports.py <in.dll> <out.dll> name=Target.Func [name=Target.Func ...]
+    (a spec "Name=#410" names the existing ordinal-only export 410)
 e.g.
     extend_pe_exports.py kernel32.dll kernel32_ext.dll \\
         GetModuleHandleExW=ExKernel.GetModuleHandleExW \\
         RtlCaptureStackBackTrace=ExNtdll.RtlCaptureStackBackTrace
+    extend_pe_exports.py comctl32.dll comctl32_ext.dll SetWindowSubclass=#410
 """
 import sys, struct
 
@@ -142,8 +150,18 @@ def recompute_checksum(data):
     return saved, total
 
 
-def extend(in_path, out_path, additions, redirects=None, code_aliases=None):
+def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordinal_names=None):
     """additions: list of (export_name, "TargetDll.Func", ordinal) forwarder specs.
+
+    ordinal_names: list of (ordinal, name) -- give an export the DLL already has
+        BY ORDINAL ONLY the name a later Windows gave the same function (Windows
+        XP's comctl32 names SetWindowSubclass, which Windows 2000's exports only
+        as ordinal 410). Nothing else changes: the export address table slot,
+        its code and its ordinal stay the original's; only a name-table entry
+        pointing at that slot is added, so GetProcAddress by the name and by the
+        ordinal return the same address -- the layout of Windows XP's own DLL.
+        The ordinal must hold code, must not be named yet, and the name must
+        not be exported already.
 
     redirects: dict {existing_export_name: "TargetDll.Func"} -- repoint an export
         that ALREADY exists in this image at a forwarder into another DLL. Used to
@@ -170,6 +188,7 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None):
         ordinal range so the wrapper can resolve it by number on every language/SP."""
     redirects = redirects or {}
     code_aliases = code_aliases or []
+    ordinal_names = ordinal_names or []
     pe = PE(open(in_path, "rb").read())
     d = pe.data
 
@@ -203,6 +222,23 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None):
     for nm, _, _ in additions:
         if nm and nm in existing:
             raise ValueError("export already present: %s" % nm)
+    # Names for ordinal-only exports: the slot must hold the DLL's own code and
+    # carry no name yet; the name must be new (and given only once).
+    named_slots = set(orig_ords)
+    ordinal_names_planned = []             # (name, eat_index)
+    for ordinal, nm in ordinal_names:
+        idx = ordinal - ord_base
+        if not 0 <= idx < num_funcs or orig_eat[idx] == 0:
+            raise ValueError("ordinal %d to be named %s is not exported" % (ordinal, nm))
+        if exp_rva <= orig_eat[idx] < exp_rva + exp_size:
+            raise ValueError("ordinal %d to be named %s is a forwarder, not code" % (ordinal, nm))
+        if idx in named_slots:
+            raise ValueError("ordinal %d already has a name (wanted %s)" % (ordinal, nm))
+        if nm in existing or any(nm == other for other, _, _ in additions):
+            raise ValueError("export already present: %s" % nm)
+        named_slots.add(idx)
+        existing.add(nm)
+        ordinal_names_planned.append((nm, idx))
     for nm in redirects:
         if nm not in name_to_idx:
             raise ValueError("redirect target is not an existing export: %s" % nm)
@@ -279,7 +315,8 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None):
     # inside the new export range), the new forwarder strings, and the new names.
     new_func_count = max_idx + 1
     new_name_count = (num_names + sum(1 for nm, _, _ in additions if nm)
-                      + sum(1 for nm, _, _ in alias_planned if nm))  # ordinal-only aliases add no name
+                      + sum(1 for nm, _, _ in alias_planned if nm)   # ordinal-only aliases add no name
+                      + len(ordinal_names_planned))
 
     dir_sz   = 40
     eat_sz   = new_func_count * 4
@@ -341,6 +378,11 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None):
         if new_name:
             name_rva = add_string(new_name.encode("latin1"))
             merged.append((new_name.encode("latin1"), name_rva, idx))
+    # Names for ordinal-only exports: a name-table entry for the existing slot
+    # (its EAT entry, copied above, is not touched).
+    for nm, idx in ordinal_names_planned:
+        name_rva = add_string(nm.encode("latin1"))
+        merged.append((nm.encode("latin1"), name_rva, idx))
     # Redirects: repoint an EXISTING export's slot at a forwarder string. Its name
     # entry is unchanged (still points at this slot), so every caller now reaches
     # the forwarder target. Done last so it overrides the original RVA copied above.
@@ -459,18 +501,23 @@ def main(argv):
     # Each spec is "Name=Target.Func" or "Name@Ordinal=Target.Func". The optional
     # @Ordinal pins the export to a specific ordinal (the EAT is grown to reach
     # it); Name may be empty for an ordinal-only export ("@264=Target.Func").
+    # "Name=#Ordinal" names an existing ordinal-only export instead.
     additions = []
+    ordinal_names = []
     for spec in argv[3:]:
         lhs, target = spec.split("=", 1)
+        if target.startswith("#"):
+            ordinal_names.append((int(target[1:]), lhs))
+            continue
         if "@" in lhs:
             name, ordstr = lhs.split("@", 1)
             ordinal = int(ordstr)
         else:
             name, ordinal = lhs, None
         additions.append((name, target, ordinal))
-    nf, nn = extend(in_path, out_path, additions)
-    print("wrote %s: %d exports (%d named), added %d forwarder(s)"
-          % (out_path, nf, nn, len(additions)))
+    nf, nn = extend(in_path, out_path, additions, ordinal_names=ordinal_names)
+    print("wrote %s: %d exports (%d named), added %d forwarder(s), named %d ordinal-only export(s)"
+          % (out_path, nf, nn, len(additions), len(ordinal_names)))
     return 0
 
 

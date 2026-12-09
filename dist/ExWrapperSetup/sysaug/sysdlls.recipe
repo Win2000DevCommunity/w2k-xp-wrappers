@@ -94,6 +94,33 @@ redirect CryptVerifySignatureW ExAdvapi.CryptVerifySignatureW
 redirect GetTokenInformation ExAdvapi.GetTokenInformation
 redirect LsaLookupNames ExAdvapi.LsaLookupNames
 end
+dll COMCTL32.DLL 5.81.3502.6601
+name 152 FreeMRUList
+name 236 Str_SetPtrW
+name 320 DSA_Create
+name 321 DSA_Destroy
+name 323 DSA_GetItemPtr
+name 324 DSA_InsertItem
+name 327 DSA_DeleteAllItems
+name 328 DPA_Create
+name 329 DPA_Destroy
+name 332 DPA_GetPtr
+name 334 DPA_InsertPtr
+name 335 DPA_SetPtr
+name 336 DPA_DeletePtr
+name 337 DPA_DeleteAllPtrs
+name 338 DPA_Sort
+name 339 DPA_Search
+name 385 DPA_EnumCallback
+name 386 DPA_DestroyCallback
+name 388 DSA_DestroyCallback
+name 400 CreateMRUListW
+name 401 AddMRUStringW
+name 403 EnumMRUListW
+name 410 SetWindowSubclass
+name 412 RemoveWindowSubclass
+name 413 DefSubclassProc
+end
 dll CRYPT32.DLL 5.131.2195.6926
 alias 1100 CryptProtectData
 forward 1131 pin CryptBinaryToStringA ExCrypt.CryptBinaryToStringA
@@ -387,6 +414,7 @@ forward 719 any SHGetFolderPathAndSubDirW ExShell.SHGetFolderPathAndSubDirW
 forward 720 any SHGetFolderPathAndSubDirA ExShell.SHGetFolderPathAndSubDirA
 forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
 forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
+name 100 SHRestricted
 end
 dll SHLWAPI.DLL 5.0.3900.7032
 forward 750 any StrCmpCW ExShlwap.StrCmpCW
@@ -427,6 +455,10 @@ dll USER32.DLL 5.0.2195.7032
 forward 696 any IsWinEventHookInstalled ExUser.IsWinEventHookInstalled
 forward 697 any GetWindowRgnBox ExUser.GetWindowRgnBox
 forward 698 any PrintWindow ExUser.PrintWindow
+end
+dll WINSPOOL.DRV 5.0.2195.6659
+forward 285 any IsValidDevmodeW ExSpool.IsValidDevmodeW
+forward 286 any IsValidDevmodeA ExSpool.IsValidDevmodeA
 end
 dll WS2_32.DLL 5.0.2195.6601
 forward 501 any getaddrinfo ExWsock.getaddrinfo

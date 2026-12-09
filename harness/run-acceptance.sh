@@ -160,6 +160,14 @@ if wait_for_serial 'GAES3-STGOPT-RC' 300; then
     log "Windows XP STGOPTIONS version 2 (ole32 -> ExOle) test:"
     grep -a 'STGOPT:\|GAES3-STGOPT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPNAMES-RC' 300; then
+    log "Windows XP's names for comctl32/shell32 ordinal-only exports test:"
+    grep -a 'XPNAMES:\|GAES3-XPNAMES' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-DEVMODE-RC' 300; then
+    log "Windows XP printer DEVMODE check (winspool -> ExSpool) test:"
+    grep -a 'DEVMODE:\|GAES3-DEVMODE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-MDUMP-RC' 900; then
     log "Windows XP minidump writer and reader (ExDbghelp) comparison (differing dumps: data disk \\MDUMPS):"
     grep -a 'MDUMP:\|GAES3-MDUMP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

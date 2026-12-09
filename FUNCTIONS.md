@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **672 functions** across **23 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **674 functions** across **24 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -516,7 +516,13 @@ Shell lightweight utility / path APIs
 
 ## `excomctl` — COMCTL32.DLL  (26 exports)
 
-Common controls (v6)
+Common controls: **forwarders to Windows 2000's own comctl32.dll**, by the ordinals comctl32 has
+always exported these functions under. Windows 2000's comctl32 5.81 contains every one of them;
+Windows XP's comctl32 5.82 exports the same ordinals and gives 25 of them names
+(SetWindowSubclass is ordinal 410 on both), which the augmented comctl32 now exports itself,
+pointing at its own code (`tools/augment_sysrepl_office.py` ORDINAL_NAMES; `test/xpnamestest.c`).
+ExComctl's earlier implementations of the same functions are gone, so a process has one of
+each (see `modules/excomctl/excomctl.c`).
 
 - ✓ `AddMRUStringW`
 - ✓ `CreateMRUListW`
@@ -833,3 +839,16 @@ every dump type, the callbacks and the failure paths to a model of XP's rules).
 
 - ✓ `MiniDumpWriteDump` (every MINIDUMP_TYPE XP's writer knows, 0x7FF; exceptions from the caller or the target; user streams; the include, module, thread and memory callbacks)
 - ✓ `MiniDumpReadDumpStream`
+
+## `exspool` — WINSPOOL.DRV  (2 exports)
+
+Windows XP's printer DEVMODE check, which Windows 2000's winspool.drv lacks: Office 2010's
+MSO.DLL looks `IsValidDevmodeW` up in winspool.drv (Word, Excel, PowerPoint, Publisher) and checks
+the printer DEVMODE stored in a document with it before printing. Reverse engineered from XP
+SP3's winspool.drv 5.1.2600.5512 (its field table byte for byte); the augmented winspool.drv
+forwards both names here. Held to XP's own functions by `test/host/exspool_hosttest.py` (result,
+last error and the whole buffer, in one emulator) and on Windows XP and Windows 2000 by
+`test/devmodetest.c`.
+
+- ✓ `IsValidDevmodeW` (the fixed header, dmSize + dmDriverExtra inside the buffer, a DWORD-aligned public part before driver data, every field in dmFields inside dmSize -- else FALSE, ERROR_INVALID_DATA; a device or form name without a NUL gets one in its last character; unreadable or read-only names: FALSE, STATUS_ACCESS_VIOLATION, as XP's exception handler answers)
+- ✓ `IsValidDevmodeA` (the same over DEVMODEA)

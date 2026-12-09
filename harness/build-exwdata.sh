@@ -48,6 +48,13 @@
 #                      StgCreateStorageEx / StgOpenStorageEx (ole32 -> ExOle):
 #                      Publisher's scratch-file call, XP's refusals, template
 #                      files (EFS)
+#   XPNAMEST.EXE       on-target test of Windows XP's names for the functions
+#                      Windows 2000's comctl32/shell32 export by ordinal only
+#                      (SetWindowSubclass, DPA/DSA, MRU lists, SHRestricted):
+#                      each name at its ordinal's address, the functions at work
+#   DEVMODET.EXE       on-target test of Windows XP's IsValidDevmodeW/A
+#                      (winspool.drv -> ExSpool): the DEVMODE checks, the name
+#                      fix-up, read-only and unreadable pages
 #   MDUMPT.EXE         on-target comparison of Windows XP's minidump writer and
 #                      reader (ExDbghelp, through the system dbghelp.dll) with
 #   XPDBGHL.DLL        Windows XP SP3's own dbghelp.dll, byte for byte; XPDBGHL.DLL
@@ -162,6 +169,10 @@ CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
 [ -f "$CREDUI_TEST_BINARY" ] || fail "missing $CREDUI_TEST_BINARY (run build/build.sh)"
 STGOPTIONS_TEST_BINARY="$REPO_DIR/build/stgoptstest.exe"
 [ -f "$STGOPTIONS_TEST_BINARY" ] || fail "missing $STGOPTIONS_TEST_BINARY (run build/build.sh)"
+XPNAMES_TEST_BINARY="$REPO_DIR/build/xpnamestest.exe"
+[ -f "$XPNAMES_TEST_BINARY" ] || fail "missing $XPNAMES_TEST_BINARY (run build/build.sh)"
+DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
+[ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
 MINIDUMP_TEST_BINARY="$REPO_DIR/build/minidumptest.exe"
 [ -f "$MINIDUMP_TEST_BINARY" ] || fail "missing $MINIDUMP_TEST_BINARY (run build/build.sh)"
 XP_DBGHELP_REFERENCE="${EXW_XP_DBGHELP:-/tmp/claude-0/xpdbghelp/DBGHELP.DLL}"
@@ -251,6 +262,8 @@ fi
 mcopy -o -i "$FAT_TARGET" "$IPHLPAPI_TEST_BINARY"            "::/IPHLPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$MINIDUMP_TEST_BINARY"            "::/MDUMPT.EXE"
 mdel -i "$FAT_TARGET" "::/XPDBGHL.DLL" >/dev/null 2>&1 || true
 mdeltree -i "$FAT_TARGET" "::/MDUMPS" >/dev/null 2>&1 || true
