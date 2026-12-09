@@ -228,9 +228,20 @@ Run #20 carries the reworked replacement primitive (staged, then renames only), 
 uninstall check on the machine it left passes: the uninstall restores every original live and
 removes everything else, and Windows starts again exactly as it was (DEFERRED_LOWLEVEL.md,
 "the uninstall left a Windows that no longer started").
-Next, in order: Outlook's Social Connector and InfoPath (urlmon feature control, XP SP2's
-`CoInternetSetFeatureEnabled`, absent even from IE 6 SP1 for Windows 2000), the "Upload Center"
-popup at Picture Manager start, the empty product ID in File > Help.
+2026-12-09: Internet Explorer's feature control (XP SP2's `CoInternetSetFeatureEnabled` family,
+which Outlook's Social Connector imports) is implemented as XP SP3's urlmon.dll has it (new module
+ExUrlmon; the recipe now augments URLMON.DLL), and ExShlwap's SHRegGetValueW/A became XP SP3's
+exact algorithm (ExUrlmon reads the registry through it as XP's urlmon does); both are held to
+XP's own DLLs in the emulator (`test/host/exshlwap_hosttest.py`, `exurlmon_hosttest.py`). Internet
+Explorer 6 SP1 is now a hard prerequisite of the installer (exit code 7; its urlmon.dll has
+InfoPath's CreateURLMonikerEx). The uninstaller restores a backup only while system32 still holds
+ExWrapper's version (an Internet Explorer update installed later stays) and refuses to run before
+the install's own restart. Test lab: `harness/make-ie6sp1-master.sh` makes
+`w2kinstall/w2kclean-ru1-ie6sp1.img`; the acceptance run on that master and the uninstall check on
+what it leaves are the verification (DEFERRED_LOWLEVEL.md, "Internet Explorer's feature control").
+Next, in order: PowerPoint's DirectX 9.0c (`d3d9.dll`; the June 2010 redistributable carries no
+core runtime), the "Upload Center" popup at Picture Manager start, the empty product ID in
+File > Help.
 
 How to repeat the WMI utility comparison on Windows 2000: stage `build/wmiutilstest.exe` as
 WMIUTEST.EXE, XP SP3's wmiutils.dll as XPWMIU.DLL (test lab only -- never committed or shipped),

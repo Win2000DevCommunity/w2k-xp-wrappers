@@ -1,0 +1,14 @@
+;============================================================================
+; exurlmon.def -- export table for ExUrlmon.dll (urlmon.dll additions for W2K).
+;
+; Windows XP SP2's Internet Explorer feature control, which no urlmon.dll for
+; Windows 2000 has (Internet Explorer 5.01 and 6 SP1 alike). Office 2010's
+; Outlook Social Connector and InfoPath import CoInternetSetFeatureEnabled by
+; name; the augmented system urlmon.dll forwards the family's names here.
+;============================================================================
+LIBRARY ExUrlmon.dll
+EXPORTS
+    CoInternetSetFeatureEnabled=ExUrlmonCoInternetSetFeatureEnabled
+    CoInternetIsFeatureEnabled=ExUrlmonCoInternetIsFeatureEnabled
+    CoInternetIsFeatureEnabledForUrl=ExUrlmonCoInternetIsFeatureEnabledForUrl
+    CoInternetFeatureSettingsChanged=ExUrlmonCoInternetFeatureSettingsChanged

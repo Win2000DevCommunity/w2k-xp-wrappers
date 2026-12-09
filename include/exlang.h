@@ -85,6 +85,10 @@ typedef enum {
     EX_STR_UNINST_STEP_RESTORE, /* uninstall step: Windows' own system files go back */
     EX_STR_UNINST_KEPT,      /* uninstall stopped early: ExWrapper kept, Windows starts */
 
+    EX_STR_NEED_IE6SP1,      /* prerequisite error: Internet Explorer 6 SP1 required */
+    EX_STR_UNINST_RESTART_FIRST, /* uninstall refused: the install's restart is still due */
+    EX_STR_KEPT_NEWER,       /* uninstall log: Windows updated this file since; it stays */
+
     EX_STR__COUNT
 } EX_STR_ID;
 
@@ -176,6 +180,9 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows File Protection trust (this computer's system DLLs)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Putting Windows' own system files back...",
     [EX_STR_UNINST_KEPT] = L"Some of Windows' own system files could not be put back, so ExWrapper was left in place and Windows will still start. Make sure the disk has free space, restart the computer and run the uninstall again.",
+    [EX_STR_NEED_IE6SP1] = L"Internet Explorer 6 Service Pack 1 is required. ExWrapper extends Internet Explorer 6 SP1's own system files (shlwapi.dll, urlmon.dll), and Office 2010 needs it. Please install Internet Explorer 6 SP1, restart the computer, then run Setup again.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"The installation of ExWrapper has not been completed by a restart yet. Please restart the computer, then run the uninstall again.",
+    [EX_STR_KEPT_NEWER] = L"kept (Windows has updated it since)",
 };
 
 /* French. */
@@ -255,6 +262,9 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Approbation de la protection de fichiers Windows (DLL syst\u00e8me de cet ordinateur)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Restauration des fichiers syst\u00e8me d'origine de Windows...",
     [EX_STR_UNINST_KEPT] = L"Certains fichiers syst\u00e8me d'origine de Windows n'ont pas pu \u00eatre restaur\u00e9s ; ExWrapper a donc \u00e9t\u00e9 conserv\u00e9 et Windows d\u00e9marrera normalement. V\u00e9rifiez qu'il reste de l'espace libre sur le disque, red\u00e9marrez l'ordinateur et relancez la d\u00e9sinstallation.",
+    [EX_STR_NEED_IE6SP1] = L"Internet Explorer 6 Service Pack 1 est requis. ExWrapper compl\u00e8te les fichiers syst\u00e8me d'Internet Explorer 6 SP1 (shlwapi.dll, urlmon.dll), et Office 2010 en a besoin. Veuillez installer Internet Explorer 6 SP1, red\u00e9marrer l'ordinateur, puis relancer le programme d'installation.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"L'installation d'ExWrapper n'a pas encore \u00e9t\u00e9 termin\u00e9e par un red\u00e9marrage. Veuillez red\u00e9marrer l'ordinateur, puis relancer la d\u00e9sinstallation.",
+    [EX_STR_KEPT_NEWER] = L"conserv\u00e9 (Windows l'a mis \u00e0 jour depuis)",
 };
 
 /* German. */
@@ -334,6 +344,9 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows-Dateischutz-Vertrauen (System-DLLs dieses Computers)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Die urspr\u00fcnglichen Windows-Systemdateien werden wiederhergestellt...",
     [EX_STR_UNINST_KEPT] = L"Einige urspr\u00fcngliche Windows-Systemdateien konnten nicht wiederhergestellt werden. ExWrapper wurde daher beibehalten, und Windows startet weiterhin. Stellen Sie sicher, dass auf dem Datentr\u00e4ger Speicherplatz frei ist, starten Sie den Computer neu und f\u00fchren Sie die Deinstallation erneut aus.",
+    [EX_STR_NEED_IE6SP1] = L"Internet Explorer 6 Service Pack 1 ist erforderlich. ExWrapper erweitert die Systemdateien von Internet Explorer 6 SP1 (shlwapi.dll, urlmon.dll), und Office 2010 ben\u00f6tigt ihn. Bitte installieren Sie Internet Explorer 6 SP1, starten Sie den Computer neu und f\u00fchren Sie das Setup erneut aus.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"Die Installation von ExWrapper wurde noch nicht durch einen Neustart abgeschlossen. Bitte starten Sie den Computer neu und f\u00fchren Sie die Deinstallation dann erneut aus.",
+    [EX_STR_KEPT_NEWER] = L"beibehalten (Windows hat die Datei inzwischen aktualisiert)",
 };
 
 /* Spanish. */
@@ -411,6 +424,9 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Confianza de Protecci\u00f3n de archivos de Windows (DLL del sistema de este equipo)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Restaurando los archivos de sistema originales de Windows...",
     [EX_STR_UNINST_KEPT] = L"Algunos archivos de sistema originales de Windows no se pudieron restaurar, por lo que ExWrapper se ha mantenido instalado y Windows seguir\u00e1 inici\u00e1ndose. Compruebe que hay espacio libre en el disco, reinicie el equipo y vuelva a ejecutar la desinstalaci\u00f3n.",
+    [EX_STR_NEED_IE6SP1] = L"Se requiere Internet Explorer 6 Service Pack 1. ExWrapper ampl\u00eda los archivos de sistema de Internet Explorer 6 SP1 (shlwapi.dll, urlmon.dll), y Office 2010 lo necesita. Instale Internet Explorer 6 SP1, reinicie el equipo y vuelva a ejecutar el programa de instalaci\u00f3n.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"La instalaci\u00f3n de ExWrapper a\u00fan no se ha completado con un reinicio. Reinicie el equipo y vuelva a ejecutar la desinstalaci\u00f3n.",
+    [EX_STR_KEPT_NEWER] = L"conservado (Windows lo ha actualizado desde entonces)",
 };
 
 /* Italian. */
@@ -488,6 +504,9 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Attendibilit\u00e0 Protezione file di Windows (DLL di sistema di questo computer)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Ripristino dei file di sistema originali di Windows...",
     [EX_STR_UNINST_KEPT] = L"Non \u00e8 stato possibile ripristinare alcuni file di sistema originali di Windows, quindi ExWrapper \u00e8 stato mantenuto e Windows continuer\u00e0 ad avviarsi. Verificare che sul disco ci sia spazio libero, riavviare il computer ed eseguire di nuovo la disinstallazione.",
+    [EX_STR_NEED_IE6SP1] = L"\u00c8 necessario Internet Explorer 6 Service Pack 1. ExWrapper estende i file di sistema di Internet Explorer 6 SP1 (shlwapi.dll, urlmon.dll) e Office 2010 lo richiede. Installare Internet Explorer 6 SP1, riavviare il computer ed eseguire di nuovo il programma di installazione.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"L'installazione di ExWrapper non \u00e8 ancora stata completata con un riavvio. Riavviare il computer, quindi eseguire di nuovo la disinstallazione.",
+    [EX_STR_KEPT_NEWER] = L"mantenuto (Windows lo ha aggiornato nel frattempo)",
 };
 
 /* Portuguese. */
@@ -565,6 +584,9 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Confian\u00e7a da Prote\u00e7\u00e3o de Arquivos do Windows (DLLs do sistema deste computador)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Restaurando os arquivos de sistema originais do Windows...",
     [EX_STR_UNINST_KEPT] = L"N\u00e3o foi poss\u00edvel restaurar alguns arquivos de sistema originais do Windows; por isso o ExWrapper foi mantido e o Windows continuar\u00e1 iniciando normalmente. Verifique se h\u00e1 espa\u00e7o livre no disco, reinicie o computador e execute a desinstala\u00e7\u00e3o novamente.",
+    [EX_STR_NEED_IE6SP1] = L"O Internet Explorer 6 Service Pack 1 \u00e9 necess\u00e1rio. O ExWrapper amplia os arquivos de sistema do Internet Explorer 6 SP1 (shlwapi.dll, urlmon.dll), e o Office 2010 precisa dele. Instale o Internet Explorer 6 SP1, reinicie o computador e execute a instala\u00e7\u00e3o novamente.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"A instala\u00e7\u00e3o do ExWrapper ainda n\u00e3o foi conclu\u00edda com uma reinicializa\u00e7\u00e3o. Reinicie o computador e execute a desinstala\u00e7\u00e3o novamente.",
+    [EX_STR_KEPT_NEWER] = L"mantido (o Windows o atualizou desde ent\u00e3o)",
 };
 
 /* Dutch. */
@@ -642,6 +664,9 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Vertrouwen voor Windows-bestandsbeveiliging (systeem-DLL's van deze computer)",
     [EX_STR_UNINST_STEP_RESTORE] = L"De oorspronkelijke Windows-systeembestanden worden teruggezet...",
     [EX_STR_UNINST_KEPT] = L"Sommige oorspronkelijke Windows-systeembestanden konden niet worden teruggezet. ExWrapper is daarom behouden en Windows blijft gewoon starten. Zorg dat er vrije schijfruimte is, start de computer opnieuw op en voer de verwijdering opnieuw uit.",
+    [EX_STR_NEED_IE6SP1] = L"Internet Explorer 6 Service Pack 1 is vereist. ExWrapper breidt de systeembestanden van Internet Explorer 6 SP1 uit (shlwapi.dll, urlmon.dll) en Office 2010 heeft het nodig. Installeer Internet Explorer 6 SP1, start de computer opnieuw op en voer Setup daarna opnieuw uit.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"De installatie van ExWrapper is nog niet voltooid met een herstart. Start de computer opnieuw op en voer de verwijdering daarna opnieuw uit.",
+    [EX_STR_KEPT_NEWER] = L"behouden (Windows heeft het bestand sindsdien bijgewerkt)",
 };
 
 /* Russian. */
@@ -719,6 +744,9 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"\u0414\u043e\u0432\u0435\u0440\u0438\u0435 \u0437\u0430\u0449\u0438\u0442\u044b \u0444\u0430\u0439\u043b\u043e\u0432 Windows (\u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0435 DLL \u044d\u0442\u043e\u0433\u043e \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440\u0430)",
     [EX_STR_UNINST_STEP_RESTORE] = L"\u0412\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0445 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0445 \u0444\u0430\u0439\u043b\u043e\u0432 Windows...",
     [EX_STR_UNINST_KEPT] = L"\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u043d\u0435\u043a\u043e\u0442\u043e\u0440\u044b\u0435 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0435 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0435 \u0444\u0430\u0439\u043b\u044b Windows, \u043f\u043e\u044d\u0442\u043e\u043c\u0443 ExWrapper \u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d \u043d\u0430 \u043c\u0435\u0441\u0442\u0435, \u0438 Windows \u043f\u043e-\u043f\u0440\u0435\u0436\u043d\u0435\u043c\u0443 \u0431\u0443\u0434\u0435\u0442 \u0437\u0430\u043f\u0443\u0441\u043a\u0430\u0442\u044c\u0441\u044f. \u0423\u0431\u0435\u0434\u0438\u0442\u0435\u0441\u044c, \u0447\u0442\u043e \u043d\u0430 \u0434\u0438\u0441\u043a\u0435 \u0435\u0441\u0442\u044c \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e\u0435 \u043c\u0435\u0441\u0442\u043e, \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440 \u0438 \u0441\u043d\u043e\u0432\u0430 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0435 \u0443\u0434\u0430\u043b\u0435\u043d\u0438\u0435.",
+    [EX_STR_NEED_IE6SP1] = L"\u0422\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044f Internet Explorer 6 \u0441 \u043f\u0430\u043a\u0435\u0442\u043e\u043c \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f 1 (SP1). ExWrapper \u0434\u043e\u043f\u043e\u043b\u043d\u044f\u0435\u0442 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0435 \u0444\u0430\u0439\u043b\u044b Internet Explorer 6 SP1 (shlwapi.dll, urlmon.dll), \u0438 \u043e\u043d \u043d\u0435\u043e\u0431\u0445\u043e\u0434\u0438\u043c \u0434\u043b\u044f Office 2010. \u0423\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u0435 Internet Explorer 6 SP1, \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440 \u0438 \u0441\u043d\u043e\u0432\u0430 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0435 \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0443 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 ExWrapper \u0435\u0449\u0451 \u043d\u0435 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043d\u0430 \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u043e\u0439. \u041f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440, \u0430 \u0437\u0430\u0442\u0435\u043c \u0441\u043d\u043e\u0432\u0430 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0435 \u0443\u0434\u0430\u043b\u0435\u043d\u0438\u0435.",
+    [EX_STR_KEPT_NEWER] = L"\u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d (\u0441 \u0442\u0435\u0445 \u043f\u043e\u0440 Windows \u043e\u0431\u043d\u043e\u0432\u0438\u043b\u0430 \u0444\u0430\u0439\u043b)",
 };
 
 /* Polish. */
@@ -796,6 +824,9 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Zaufanie ochrony plik\u00f3w Windows (systemowe biblioteki DLL tego komputera)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Przywracanie oryginalnych plik\u00f3w systemowych Windows...",
     [EX_STR_UNINST_KEPT] = L"Nie uda\u0142o si\u0119 przywr\u00f3ci\u0107 niekt\u00f3rych oryginalnych plik\u00f3w systemowych Windows, dlatego ExWrapper pozosta\u0142 zainstalowany, a system Windows nadal b\u0119dzie si\u0119 uruchamia\u0107. Upewnij si\u0119, \u017ce na dysku jest wolne miejsce, uruchom ponownie komputer i jeszcze raz przeprowad\u017a dezinstalacj\u0119.",
+    [EX_STR_NEED_IE6SP1] = L"Wymagany jest program Internet Explorer 6 z dodatkiem Service Pack 1. ExWrapper rozszerza pliki systemowe programu Internet Explorer 6 SP1 (shlwapi.dll, urlmon.dll), a pakiet Office 2010 go wymaga. Zainstaluj program Internet Explorer 6 SP1, uruchom ponownie komputer, a nast\u0119pnie ponownie uruchom Instalatora.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"Instalacja programu ExWrapper nie zosta\u0142a jeszcze doko\u0144czona ponownym uruchomieniem. Uruchom ponownie komputer, a nast\u0119pnie jeszcze raz przeprowad\u017a dezinstalacj\u0119.",
+    [EX_STR_KEPT_NEWER] = L"zachowano (system Windows od tego czasu go zaktualizowa\u0142)",
 };
 
 /* Turkish. */
@@ -873,6 +904,9 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows Dosya Korumas\u0131 g\u00fcveni (bu bilgisayar\u0131n sistem DLL'leri)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Windows'un \u00f6zg\u00fcn sistem dosyalar\u0131 geri y\u00fckleniyor...",
     [EX_STR_UNINST_KEPT] = L"Windows'un baz\u0131 \u00f6zg\u00fcn sistem dosyalar\u0131 geri y\u00fcklenemedi; bu nedenle ExWrapper yerinde b\u0131rak\u0131ld\u0131 ve Windows yine ba\u015flayacak. Diskte bo\u015f alan oldu\u011fundan emin olun, bilgisayar\u0131 yeniden ba\u015flat\u0131n ve kald\u0131rma i\u015flemini yeniden \u00e7al\u0131\u015ft\u0131r\u0131n.",
+    [EX_STR_NEED_IE6SP1] = L"Internet Explorer 6 Service Pack 1 gereklidir. ExWrapper, Internet Explorer 6 SP1'in sistem dosyalar\u0131n\u0131 (shlwapi.dll, urlmon.dll) geni\u015fletir ve Office 2010 buna ihtiya\u00e7 duyar. L\u00fctfen Internet Explorer 6 SP1'i y\u00fckleyin, bilgisayar\u0131 yeniden ba\u015flat\u0131n ve ard\u0131ndan Kurulum'u yeniden \u00e7al\u0131\u015ft\u0131r\u0131n.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper kurulumu hen\u00fcz bir yeniden ba\u015flatma ile tamamlanmad\u0131. L\u00fctfen bilgisayar\u0131 yeniden ba\u015flat\u0131n ve ard\u0131ndan kald\u0131rma i\u015flemini yeniden \u00e7al\u0131\u015ft\u0131r\u0131n.",
+    [EX_STR_KEPT_NEWER] = L"korundu (Windows o zamandan beri dosyay\u0131 g\u00fcncelledi)",
 };
 
 /* Japanese. */
@@ -950,6 +984,9 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u30d5\u30a1\u30a4\u30eb\u4fdd\u8b77\u306e\u4fe1\u983c (\u3053\u306e\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u306e\u30b7\u30b9\u30c6\u30e0 DLL)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Windows \u672c\u6765\u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb\u3092\u5143\u306b\u623b\u3057\u3066\u3044\u307e\u3059...",
     [EX_STR_UNINST_KEPT] = L"Windows \u672c\u6765\u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb\u306e\u4e00\u90e8\u3092\u5143\u306b\u623b\u305b\u306a\u304b\u3063\u305f\u305f\u3081\u3001ExWrapper \u306f\u305d\u306e\u307e\u307e\u6b8b\u3055\u308c\u307e\u3057\u305f\u3002Windows \u306f\u5f15\u304d\u7d9a\u304d\u8d77\u52d5\u3057\u307e\u3059\u3002\u30c7\u30a3\u30b9\u30af\u306b\u7a7a\u304d\u5bb9\u91cf\u304c\u3042\u308b\u3053\u3068\u3092\u78ba\u8a8d\u3057\u3001\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u3092\u518d\u8d77\u52d5\u3057\u3066\u304b\u3089\u3001\u3082\u3046\u4e00\u5ea6\u30a2\u30f3\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3092\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+    [EX_STR_NEED_IE6SP1] = L"Internet Explorer 6 Service Pack 1 \u304c\u5fc5\u8981\u3067\u3059\u3002ExWrapper \u306f Internet Explorer 6 SP1 \u306e\u30b7\u30b9\u30c6\u30e0 \u30d5\u30a1\u30a4\u30eb (shlwapi.dll\u3001urlmon.dll) \u3092\u62e1\u5f35\u3057\u307e\u3059\u3002\u307e\u305f\u3001Office 2010 \u306b\u3082\u5fc5\u8981\u3067\u3059\u3002Internet Explorer 6 SP1 \u3092\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3057\u3001\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u3092\u518d\u8d77\u52d5\u3057\u3066\u304b\u3089\u3001\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u3092\u3082\u3046\u4e00\u5ea6\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+    [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \u306e\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u306f\u3001\u307e\u3060\u518d\u8d77\u52d5\u306b\u3088\u3063\u3066\u5b8c\u4e86\u3057\u3066\u3044\u307e\u305b\u3093\u3002\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u3092\u518d\u8d77\u52d5\u3057\u3066\u304b\u3089\u3001\u30a2\u30f3\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3092\u3082\u3046\u4e00\u5ea6\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+    [EX_STR_KEPT_NEWER] = L"\u4fdd\u6301 (\u305d\u306e\u5f8c Windows \u306b\u3088\u3063\u3066\u66f4\u65b0\u3055\u308c\u3066\u3044\u307e\u3059)",
 };
 
 /* Korean. */
@@ -1027,6 +1064,9 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \ud30c\uc77c \ubcf4\ud638 \uc2e0\ub8b0 (\uc774 \ucef4\ud4e8\ud130\uc758 \uc2dc\uc2a4\ud15c DLL)",
     [EX_STR_UNINST_STEP_RESTORE] = L"Windows \uc6d0\ub798 \uc2dc\uc2a4\ud15c \ud30c\uc77c\uc744 \ubcf5\uc6d0\ud558\ub294 \uc911...",
     [EX_STR_UNINST_KEPT] = L"Windows \uc6d0\ub798 \uc2dc\uc2a4\ud15c \ud30c\uc77c \uc911 \uc77c\ubd80\ub97c \ubcf5\uc6d0\ud560 \uc218 \uc5c6\uc5b4 ExWrapper\ub97c \uadf8\ub300\ub85c \ub450\uc5c8\uc2b5\ub2c8\ub2e4. Windows\ub294 \uacc4\uc18d \uc815\uc0c1\uc801\uc73c\ub85c \uc2dc\uc791\ub429\ub2c8\ub2e4. \ub514\uc2a4\ud06c\uc5d0 \uc5ec\uc720 \uacf5\uac04\uc774 \uc788\ub294\uc9c0 \ud655\uc778\ud558\uace0 \ucef4\ud4e8\ud130\ub97c \ub2e4\uc2dc \uc2dc\uc791\ud55c \ub2e4\uc74c \uc81c\uac70\ub97c \ub2e4\uc2dc \uc2e4\ud589\ud558\uc2ed\uc2dc\uc624.",
+    [EX_STR_NEED_IE6SP1] = L"Internet Explorer 6 \uc11c\ube44\uc2a4 \ud329 1\uc774 \ud544\uc694\ud569\ub2c8\ub2e4. ExWrapper\ub294 Internet Explorer 6 SP1\uc758 \uc2dc\uc2a4\ud15c \ud30c\uc77c(shlwapi.dll, urlmon.dll)\uc744 \ud655\uc7a5\ud558\uba70, Office 2010\uc5d0\ub3c4 \ud544\uc694\ud569\ub2c8\ub2e4. Internet Explorer 6 SP1\uc744 \uc124\uce58\ud558\uace0 \ucef4\ud4e8\ud130\ub97c \ub2e4\uc2dc \uc2dc\uc791\ud55c \ub2e4\uc74c \uc124\uce58 \ud504\ub85c\uadf8\ub7a8\uc744 \ub2e4\uc2dc \uc2e4\ud589\ud558\uc2ed\uc2dc\uc624.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \uc124\uce58\uac00 \uc544\uc9c1 \ub2e4\uc2dc \uc2dc\uc791\uc73c\ub85c \uc644\ub8cc\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4. \ucef4\ud4e8\ud130\ub97c \ub2e4\uc2dc \uc2dc\uc791\ud55c \ub2e4\uc74c \uc81c\uac70\ub97c \ub2e4\uc2dc \uc2e4\ud589\ud558\uc2ed\uc2dc\uc624.",
+    [EX_STR_KEPT_NEWER] = L"\uc720\uc9c0\ub428 (\uadf8 \uc774\ud6c4 Windows\uc5d0\uc11c \uc5c5\ub370\uc774\ud2b8\ub428)",
 };
 
 /* Chinese (Simplified). */
@@ -1104,6 +1144,9 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u6587\u4ef6\u4fdd\u62a4\u4fe1\u4efb\uff08\u672c\u8ba1\u7b97\u673a\u7684\u7cfb\u7edf DLL\uff09",
     [EX_STR_UNINST_STEP_RESTORE] = L"\u6b63\u5728\u6062\u590d Windows \u539f\u6709\u7684\u7cfb\u7edf\u6587\u4ef6...",
     [EX_STR_UNINST_KEPT] = L"\u90e8\u5206 Windows \u539f\u6709\u7cfb\u7edf\u6587\u4ef6\u65e0\u6cd5\u6062\u590d\uff0c\u56e0\u6b64\u4fdd\u7559\u4e86 ExWrapper\uff0cWindows \u4ecd\u53ef\u6b63\u5e38\u542f\u52a8\u3002\u8bf7\u786e\u8ba4\u78c1\u76d8\u6709\u53ef\u7528\u7a7a\u95f4\uff0c\u91cd\u65b0\u542f\u52a8\u8ba1\u7b97\u673a\uff0c\u7136\u540e\u518d\u6b21\u8fd0\u884c\u5378\u8f7d\u3002",
+    [EX_STR_NEED_IE6SP1] = L"\u9700\u8981 Internet Explorer 6 Service Pack 1\u3002ExWrapper \u6269\u5c55 Internet Explorer 6 SP1 \u81ea\u8eab\u7684\u7cfb\u7edf\u6587\u4ef6\uff08shlwapi.dll\u3001urlmon.dll\uff09\uff0cOffice 2010 \u4e5f\u9700\u8981\u5b83\u3002\u8bf7\u5b89\u88c5 Internet Explorer 6 SP1\uff0c\u91cd\u65b0\u542f\u52a8\u8ba1\u7b97\u673a\uff0c\u7136\u540e\u518d\u6b21\u8fd0\u884c\u5b89\u88c5\u7a0b\u5e8f\u3002",
+    [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \u7684\u5b89\u88c5\u5c1a\u672a\u901a\u8fc7\u91cd\u65b0\u542f\u52a8\u5b8c\u6210\u3002\u8bf7\u91cd\u65b0\u542f\u52a8\u8ba1\u7b97\u673a\uff0c\u7136\u540e\u518d\u6b21\u8fd0\u884c\u5378\u8f7d\u3002",
+    [EX_STR_KEPT_NEWER] = L"\u5df2\u4fdd\u7559\uff08Windows \u6b64\u540e\u5df2\u66f4\u65b0\u8be5\u6587\u4ef6\uff09",
 };
 
 /* Chinese (Traditional). */
@@ -1181,6 +1224,9 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"Windows \u6a94\u6848\u4fdd\u8b77\u4fe1\u4efb\uff08\u672c\u96fb\u8166\u7684\u7cfb\u7d71 DLL\uff09",
     [EX_STR_UNINST_STEP_RESTORE] = L"\u6b63\u5728\u9084\u539f Windows \u539f\u6709\u7684\u7cfb\u7d71\u6a94\u6848...",
     [EX_STR_UNINST_KEPT] = L"\u90e8\u5206 Windows \u539f\u6709\u7cfb\u7d71\u6a94\u6848\u7121\u6cd5\u9084\u539f\uff0c\u56e0\u6b64\u4fdd\u7559\u4e86 ExWrapper\uff0cWindows \u4ecd\u53ef\u6b63\u5e38\u555f\u52d5\u3002\u8acb\u78ba\u8a8d\u78c1\u789f\u6709\u53ef\u7528\u7a7a\u9593\uff0c\u91cd\u65b0\u555f\u52d5\u96fb\u8166\uff0c\u7136\u5f8c\u518d\u6b21\u57f7\u884c\u89e3\u9664\u5b89\u88dd\u3002",
+    [EX_STR_NEED_IE6SP1] = L"\u9700\u8981 Internet Explorer 6 Service Pack 1\u3002ExWrapper \u6703\u64f4\u5145 Internet Explorer 6 SP1 \u672c\u8eab\u7684\u7cfb\u7d71\u6a94\u6848\uff08shlwapi.dll\u3001urlmon.dll\uff09\uff0c\u800c\u4e14 Office 2010 \u4e5f\u9700\u8981\u5b83\u3002\u8acb\u5b89\u88dd Internet Explorer 6 SP1\uff0c\u91cd\u65b0\u555f\u52d5\u96fb\u8166\uff0c\u7136\u5f8c\u518d\u6b21\u57f7\u884c\u5b89\u88dd\u7a0b\u5f0f\u3002",
+    [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \u7684\u5b89\u88dd\u5c1a\u672a\u900f\u904e\u91cd\u65b0\u555f\u52d5\u5b8c\u6210\u3002\u8acb\u91cd\u65b0\u555f\u52d5\u96fb\u8166\uff0c\u7136\u5f8c\u518d\u6b21\u57f7\u884c\u89e3\u9664\u5b89\u88dd\u3002",
+    [EX_STR_KEPT_NEWER] = L"\u5df2\u4fdd\u7559\uff08Windows \u4e4b\u5f8c\u5df2\u66f4\u65b0\u6b64\u6a94\u6848\uff09",
 };
 
 /* Arabic. */
@@ -1258,6 +1304,9 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_V_WFPTRUST_LOCAL] = L"\u062b\u0642\u0629 \u062d\u0645\u0627\u064a\u0629 \u0645\u0644\u0641\u0627\u062a Windows (\u0645\u0644\u0641\u0627\u062a DLL \u0627\u0644\u0646\u0638\u0627\u0645\u064a\u0629 \u0644\u0647\u0630\u0627 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631)",
     [EX_STR_UNINST_STEP_RESTORE] = L"\u062c\u0627\u0631\u064d \u0625\u0639\u0627\u062f\u0629 \u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0646\u0638\u0627\u0645 \u0627\u0644\u0623\u0635\u0644\u064a\u0629 \u0644\u0640 Windows...",
     [EX_STR_UNINST_KEPT] = L"\u062a\u0639\u0630\u0651\u0631\u062a \u0625\u0639\u0627\u062f\u0629 \u0628\u0639\u0636 \u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0646\u0638\u0627\u0645 \u0627\u0644\u0623\u0635\u0644\u064a\u0629 \u0644\u0640 Windows\u060c \u0644\u0630\u0644\u0643 \u062a\u0645 \u0627\u0644\u0625\u0628\u0642\u0627\u0621 \u0639\u0644\u0649 ExWrapper \u0648\u0633\u064a\u0633\u062a\u0645\u0631 Windows \u0641\u064a \u0628\u062f\u0621 \u0627\u0644\u062a\u0634\u063a\u064a\u0644. \u062a\u0623\u0643\u062f \u0645\u0646 \u0648\u062c\u0648\u062f \u0645\u0633\u0627\u062d\u0629 \u0641\u0627\u0631\u063a\u0629 \u0639\u0644\u0649 \u0627\u0644\u0642\u0631\u0635\u060c \u0648\u0623\u0639\u062f \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631\u060c \u062b\u0645 \u0634\u063a\u0651\u0644 \u0625\u0644\u063a\u0627\u0621 \u0627\u0644\u062a\u062b\u0628\u064a\u062a \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.",
+    [EX_STR_NEED_IE6SP1] = L"\u064a\u0644\u0632\u0645 Internet Explorer 6 Service Pack 1. \u064a\u0648\u0633\u0651\u0639 ExWrapper \u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0646\u0638\u0627\u0645 \u0627\u0644\u062e\u0627\u0635\u0629 \u0628\u0640 Internet Explorer 6 SP1 (shlwapi.dll \u0648urlmon.dll)\u060c \u0643\u0645\u0627 \u064a\u062d\u062a\u0627\u062c \u0625\u0644\u064a\u0647 Office 2010. \u0627\u0644\u0631\u062c\u0627\u0621 \u062a\u062b\u0628\u064a\u062a Internet Explorer 6 SP1\u060c \u062b\u0645 \u0625\u0639\u0627\u062f\u0629 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631\u060c \u062b\u0645 \u062a\u0634\u063a\u064a\u0644 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.",
+    [EX_STR_UNINST_RESTART_FIRST] = L"\u0644\u0645 \u064a\u0643\u062a\u0645\u0644 \u062a\u062b\u0628\u064a\u062a ExWrapper \u0628\u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644 \u0628\u0639\u062f. \u0627\u0644\u0631\u062c\u0627\u0621 \u0625\u0639\u0627\u062f\u0629 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631\u060c \u062b\u0645 \u062a\u0634\u063a\u064a\u0644 \u0625\u0644\u063a\u0627\u0621 \u0627\u0644\u062a\u062b\u0628\u064a\u062a \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.",
+    [EX_STR_KEPT_NEWER] = L"\u062a\u0645 \u0627\u0644\u0627\u062d\u062a\u0641\u0627\u0638 \u0628\u0647 (\u0642\u0627\u0645 Windows \u0628\u062a\u062d\u062f\u064a\u062b\u0647 \u0645\u0646\u0630 \u0630\u0644\u0643 \u0627\u0644\u062d\u064a\u0646)",
 };
 
 /* Table of tables, indexed by EX_LANG. */

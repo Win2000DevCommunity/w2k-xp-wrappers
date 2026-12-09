@@ -68,6 +68,7 @@ exdnsapi:ExDnsapi:0x24000000
 exbcrypt:Bcrypt:0x25000000
 exwmiutils:wmiutils:0x28000000:oleaut32.lib
 excrypt:ExCrypt:0x29000000
+exurlmon:ExUrlmon:0x2A000000:exshlwap.lib
 "
 
 echo "== import libraries =="

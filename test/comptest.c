@@ -1843,9 +1843,11 @@ int main(void)
                 /* Flag-validation matrix: {value, flags} -> {status, type}, each
                    cell matched against native XP. 87=ERROR_INVALID_PARAMETER,
                    1630=ERROR_UNSUPPORTED_TYPE. Covers Rule A (a type bit is
-                   mandatory: p2), Rule B (RT_EXPAND_SZ needs NOEXPAND or an
-                   RT_SZ fallback: p6), expansion changing the effective type
-                   (p4,p8), and NOEXPAND preserving REG_EXPAND_SZ (p5,p7,p9). */
+                   mandatory: p2), Rule B (RT_EXPAND_SZ needs NOEXPAND unless
+                   every type is accepted -- an RT_SZ beside it does not help,
+                   XP shlwapi 0x77f64203: p6, p10), expansion changing the
+                   effective type (p4,p8), and NOEXPAND preserving REG_EXPAND_SZ
+                   (p5,p7,p9). */
                 Probe((PFN_RegGetValW)pGetW, hkcu, subKey, vPlain,  0x00000002, 0,    1, &pass); /* RT_SZ        */
                 Probe((PFN_RegGetValW)pGetW, hkcu, subKey, vPlain,  0x00000000, 87,   0, &pass); /* no RT bits   */
                 Probe((PFN_RegGetValW)pGetW, hkcu, subKey, vPlain,  0x0000ffff, 0,    1, &pass); /* RT_ANY       */
@@ -1855,6 +1857,7 @@ int main(void)
                 Probe((PFN_RegGetValW)pGetW, hkcu, subKey, vExpand, 0x1000ffff, 0,    2, &pass); /* ANY|NOEXPAND */
                 Probe((PFN_RegGetValW)pGetW, hkcu, subKey, vExpand, 0x00000002, 0,    1, &pass); /* RT_SZ->expand*/
                 Probe((PFN_RegGetValW)pGetW, hkcu, subKey, vExpand, 0x10000002, 1630, 2, &pass); /* SZ|NOEXPAND  */
+                Probe((PFN_RegGetValW)pGetW, hkcu, subKey, vExpand, 0x00000006, 87,   0, &pass); /* SZ|EXP alone */
 
                 /* Content: an expanded read drops the leading '%'; an unexpanded
                    read keeps the literal "%SystemRoot%..." verbatim. */
@@ -1870,7 +1873,7 @@ int main(void)
                 for (i = 0; expandData[i] && pass; i++) if (cbuf[i] != expandData[i]) pass = 0;
 
                 if (pDelKey) pDelKey(hkcu, subKey);
-                if (pass) aps("PASS 9-flag matrix + expand/noexpand content");
+                if (pass) aps("PASS 10-flag matrix + expand/noexpand content");
                 else      aps("FAIL SHRegGetValue");
                 nl();
             }

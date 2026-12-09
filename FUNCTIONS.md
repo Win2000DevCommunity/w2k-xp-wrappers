@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **626 functions** across **20 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **630 functions** across **21 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -492,8 +492,8 @@ Shell lightweight utility / path APIs
 - ✓ `SHFreeShared`
 - ✓ `SHLoadIndirectString`
 - ✓ `SHLockShared`
-- ✓ `SHRegGetValueA`
-- ✓ `SHRegGetValueW`
+- ✓ `SHRegGetValueA` (Windows XP SP3's algorithm, `exshlwap_regget.c`; held to XP's shlwapi.dll by `test/host/exshlwap_hosttest.py`)
+- ✓ `SHRegGetValueW` (likewise)
 - ✓ `SHReleaseThreadRef`
 - ✓ `SHUnlockShared`
 - ✓ `StrCatChainW`
@@ -750,3 +750,18 @@ redirected export is an existing crypt32 export that leads here and calls the ge
 Redirected (the genuine routine at the ordinal-only alias 1100):
 
 - ✓ `CryptProtectData` (the description is optional, as on XP: a NULL one is stored empty)
+
+## `exurlmon` — URLMON.DLL  (4 exports)
+
+Internet Explorer's feature control, which came with Windows XP SP2 (Internet Explorer 6 SP2)
+and which no Internet Explorer for Windows 2000 has -- not even 6 SP1, the last one, which
+ExWrapper's setup requires. Reverse engineered from XP SP3's urlmon.dll 6.0.2900.5512 and held
+to it in an emulator (`test/host/exurlmon_hosttest.py`); the augmented urlmon forwards the names
+here by name. Outlook's Social Connector imports `CoInternetSetFeatureEnabled` statically.
+
+- ✓ `CoInternetSetFeatureEnabled` (per process, per thread, per zone; E_FAIL for features 19 and later, as XP SP3)
+- ✓ `CoInternetIsFeatureEnabled` (the four FeatureControl registry keys in XP's order, Security_HKLM_only)
+- ✓ `CoInternetIsFeatureEnabledForUrl` (the feature's URL action asked of the machine's own security manager)
+- ✓ `CoInternetFeatureSettingsChanged` (the next call reloads the registry settings)
+
+(`CreateURLMonikerEx`, which InfoPath imports, is Internet Explorer 6 SP1's own.)

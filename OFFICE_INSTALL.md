@@ -8,7 +8,7 @@ The notes marked **GOTCHA** are mistakes that have cost real time — do not rep
 Order matters:
 
 ```
-Rollup 1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
+Rollup 1  ->  Internet Explorer 6 SP1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
           ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies and msvcp60.dll  ->  run the applications (step 8)
 ```
 
@@ -24,12 +24,36 @@ in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Hotfix`.
 - To install Rollup 1 from scratch: `Windows2000-KB891861-v2-x86-ENU.EXE /quiet /norestart /nobackup`
   (returns **3010** = success, reboot-required), then reboot to apply the deferred file swaps.
 
+## 0a. Prerequisite: Internet Explorer 6 SP1
+
+ExWrapper's setup requires **Internet Explorer 6 Service Pack 1** (6.0.2800.1106), the last
+Internet Explorer for Windows 2000 (README "Prerequisite — Internet Explorer 6 SP1"). Two of
+the system DLLs ExWrapper augments, `shlwapi.dll` and `urlmon.dll`, belong to Internet Explorer
+and its setup replaces them, so Internet Explorer comes first; Office 2010's InfoPath needs it
+too.
+
+- Install it from Microsoft's full offline package (the folder holding `ie6setup.exe` and its
+  cabinets): `ie6setup.exe /Q:A /R:N` runs it with no window and no restart (its administrator
+  quiet command, `ie6wzd.exe /Q:A /S:"#e" /R:N`), or run `ie6setup.exe` and follow the wizard.
+  **Restart** afterwards: the files in use are replaced at the next start, and the first logon
+  finishes Internet Explorer's per-user setup.
+- Verify: system32's `shlwapi.dll` and `urlmon.dll` report **6.0.2800.1106** (or later, with
+  Internet Explorer 6 SP1 updates). ExWrapper's setup checks exactly that and otherwise stops
+  before touching anything (exit code **7**, a localized message).
+- Test lab: `harness/make-ie6sp1-master.sh` makes `vm/w2kinstall/w2kclean-ru1-ie6sp1.img` from
+  the SP4 + Rollup 1 master that way (`diagnostics/IE6SP1.src.bat`, `IECHECK.src.bat`).
+- **An Internet Explorer update installed after ExWrapper** (a security update, or Internet
+  Explorer 6 SP1 set up again) replaces the augmented `shlwapi.dll` / `urlmon.dll` with plain
+  newer files, and Office loses the Windows XP functions they carried: run ExWrapper's setup
+  again -- it augments the newer files and keeps them as the originals the uninstaller restores.
+
 ## 1. ExWrapper shims — `ExWrapperSetup.exe /silent /reboot`
 
 Adds Windows XP's functions to the machine's own system DLLs (from the package's recipe, in
 the machine's language and at its update level), installs all `Ex*.dll` modules, the tools
 (`ExSpoof`/`ExCompatCfg`/`ExSvcAcctd`/`ExSvcHost`) into `%ProgramFiles%\ExWrapper`, and
-Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6). The `/reboot`
+Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6) **or without Internet
+Explorer 6 SP1** (exit code 7). The `/reboot`
 applies the KnownDLL swaps via the session manager. After the restart the Local Service /
 Network Service account host runs permanently, and the spoof tools (`ExSpoofGui` in the Start
 Menu, `ExSpoof`/`ExCompatCfg` beside it) are what launch Office setup (step 4).
@@ -110,13 +134,21 @@ Add/Remove Programs → "ExWrapper", or `"%ProgramFiles%\ExWrapper\ExWrapperSetu
 (`/silent /reboot` for a scripted uninstall), then restart. Every augmented system DLL forwards
 into the `Ex*` modules, so the uninstaller works in the one safe order: it stages Windows' own
 original of every file the install replaced (if that fails -- a full disk -- it stops having
-changed nothing, says so, and Windows keeps starting), removes the shortcuts, the resident, the
+changed nothing, says so, and Windows keeps starting) -- of every file `system32` still holds
+ExWrapper's version of: a file Windows updated since ExWrapper was installed (`shlwapi.dll` or
+`urlmon.dll` from an Internet Explorer update) is newer than the backup and stays, and the
+stale backup is discarded -- removes the shortcuts, the resident, the
 services and the LSA package registration, puts the originals back live into `system32` and
 Windows File Protection's cache (`dllcache`), and only then removes the modules, the WFP trust,
 the install record and `%ProgramFiles%\ExWrapper` (what is in use, at the restart). After the
 restart Windows is as it was before ExWrapper; `harness/run-uninstall-check.sh` checks exactly
 that in the test lab. (Office itself is not touched: uninstall it first if it goes too -- it
 needs ExWrapper to run, and its own uninstaller runs through Windows Installer 4.5.)
+
+The uninstaller refuses to run (changing nothing, exit code 1 in silent mode) while the
+install's own restart is still due: the file swaps the install queued for that restart would
+otherwise apply after the uninstall and bring back augmented `kernel32.dll` / `ntdll.dll`
+forwarding into modules that are gone. Restart first, then uninstall.
 
 ## 2. MSXML 6.0 — **REQUIRED, easy to forget (GOTCHA)**
 
@@ -385,14 +417,18 @@ stops at start-up (exception 0xC06D007E, then Office's hang detector ends the pr
 
 **InfoPath needs Internet Explorer 6** (it asks "Microsoft InfoPath requires Internet Explorer
 version 6 or 7. Do you want to install the latest version of Internet Explorer?" on Windows 2000's
-IE 5.01): install Internet Explorer 6 SP1, the last version for Windows 2000, before starting
-InfoPath -- a user prerequisite like DirectX 9.0c for PowerPoint.
+IE 5.01): Internet Explorer 6 SP1, the last version for Windows 2000, is ExWrapper's own
+prerequisite (step 0a), so it is in place; its urlmon.dll has the `CreateURLMonikerEx` InfoPath
+imports.
+
+Outlook's Social Connector add-in needs Internet Explorer's feature control (urlmon
+`CoInternetSetFeatureEnabled`), which came with Windows XP SP2 and which no Internet Explorer
+for Windows 2000 has, not even 6 SP1: ExUrlmon implements it as XP SP3's urlmon.dll does, and
+the augmented urlmon.dll forwards it there (`DEFERRED_LOWLEVEL.md`, "Internet Explorer's feature
+control").
 
 Known open items (being worked on; see `DEFERRED_LOWLEVEL.md`, "Office 2010 applications on
-Windows 2000"): Outlook's Social Connector add-in needs Internet Explorer feature control
-(urlmon `CoInternetSetFeatureEnabled`), which Windows 2000's IE does not have -- not even
-Internet Explorer 6 SP1, the last for Windows 2000 (feature control came with Windows XP SP2);
-SharePoint
+Windows 2000"): SharePoint
 Workspace (GROOVE.EXE) now starts -- its exit -5 (Windows XP's CopyFileEx flags) and its exit 2
 (Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and, given MSXML 3.0 SP9 or later
 (section 2a), its first-run wizard creates the account (Windows XP's `CryptProtectData`,

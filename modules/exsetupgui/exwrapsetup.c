@@ -868,14 +868,27 @@ static BOOL CopyOne(const WCHAR *src, const WCHAR *dst)
    copy", and a second copy of those three would, at boot, rename aside and
    delete the very file the first copy moved in -- for ntdll.dll or kernel32.dll,
    a system that no longer starts. */
-static BOOL PendingRenameQueuedFrom(const WCHAR *source)
+/* Walk the queue: visit(source, target) for every operation, each path
+   without its "\??\" prefix (and the target without the '!' that marks a
+   replacing move; empty for a delete), until a visit returns TRUE. TRUE when
+   one did. */
+typedef BOOL (*PENDING_RENAME_VISITOR)(const WCHAR *source, const WCHAR *target);
+
+static const WCHAR *WithoutNtPrefix(const WCHAR *path)
+{
+    if (path[0] == L'!') path++;
+    if (path[0] == L'\\' && path[1] == L'?' && path[2] == L'?' && path[3] == L'\\') path += 4;
+    return path;
+}
+
+static BOOL FindPendingRename(PENDING_RENAME_VISITOR visit)
 {
     static const WCHAR kSessionManager[] = L"SYSTEM\\CurrentControlSet\\Control\\Session Manager";
     static const WCHAR kPendingRenames[] = L"PendingFileRenameOperations";
     HKEY key;
-    DWORD type = 0, bytes = 0, count, at = 0, entry = 0;
+    DWORD type = 0, bytes = 0, count, at = 0;
     WCHAR *list = 0;
-    BOOL queued = FALSE;
+    BOOL found = FALSE;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSessionManager, 0, KEY_READ, &key) != ERROR_SUCCESS) return FALSE;
     if (RegQueryValueExW(key, kPendingRenames, 0, &type, 0, &bytes) == ERROR_SUCCESS &&
@@ -885,23 +898,74 @@ static BOOL PendingRenameQueuedFrom(const WCHAR *source)
             count = bytes / sizeof(WCHAR);
             list[count] = 0;
             list[count + 1] = 0;
-            while (at < count) {
-                const WCHAR *path = list + at;
-                ULONG length = WLen(path);
-                /* Even entries are sources: "\??\" + the Win32 path. */
-                if ((entry & 1) == 0 && length > 4 && path[0] == L'\\' && path[1] == L'?' &&
-                    path[2] == L'?' && path[3] == L'\\' && WSameFileName(path + 4, source)) {
-                    queued = TRUE;
-                    break;
-                }
-                at += length + 1;
-                entry++;
+            /* Pairs: a source, then its target (an empty string for a delete). */
+            while (at < count && !found) {
+                const WCHAR *source = list + at;
+                const WCHAR *target;
+                at += WLen(source) + 1;
+                target = (at < count) ? list + at : L"";
+                at += WLen(target) + 1;
+                if (source[0] == 0) continue;
+                found = visit(WithoutNtPrefix(source), WithoutNtPrefix(target));
             }
         }
         if (list) VirtualFree(list, 0, MEM_RELEASE);
     }
     RegCloseKey(key);
-    return queued;
+    return found;
+}
+
+static const WCHAR *g_pendingSourceWanted;      /* PendingRenameQueuedFrom's comparand */
+
+static BOOL VisitSourceIsWanted(const WCHAR *source, const WCHAR *target)
+{
+    (void)target;
+    return WSameFileName(source, g_pendingSourceWanted);
+}
+
+static BOOL PendingRenameQueuedFrom(const WCHAR *source)
+{
+    g_pendingSourceWanted = source;
+    return FindPendingRename(VisitSourceIsWanted);
+}
+
+/* Does `path` lie in `directory` (directly) and end in `suffix`? */
+static BOOL PathIsInDirectoryWithSuffix(const WCHAR *path, const WCHAR *directory, const char *suffix)
+{
+    static WCHAR folder[520];
+    ULONG length = WLen(path), suffixLength = 0, i, slash = 0;
+    while (suffix[suffixLength]) suffixLength++;
+    if (length <= suffixLength || length >= 520) return FALSE;
+    for (i = 0; i < suffixLength; i++) {
+        WCHAR c = path[length - suffixLength + i];
+        if (c >= L'A' && c <= L'Z') c = (WCHAR)(c - L'A' + L'a');
+        if (c != (WCHAR)suffix[i]) return FALSE;
+    }
+    for (i = 0; i < length; i++) if (path[i] == L'\\') slash = i;
+    for (i = 0; i < slash; i++) folder[i] = path[i];
+    folder[slash] = 0;
+    return WSameFileName(folder, directory);
+}
+
+/* An install's restart-time swap: a move INTO place of a file an ExWrapper
+   install staged -- "<system32 file>.new" (SchedulePendingReplaceAside) or
+   "<install dir>\<file>.cachenew" (UpdateDllCacheStagedIn). The uninstall's
+   own restart-time operations are deletes and ".exnew" moves; never these. */
+static BOOL VisitIsInstallSwap(const WCHAR *source, const WCHAR *target)
+{
+    if (target[0] == 0) return FALSE;
+    return PathIsInDirectoryWithSuffix(source, g_sysDir, ".new") ||
+           PathIsInDirectoryWithSuffix(source, g_installDir, ".cachenew");
+}
+
+/* Is an install's restart still due? Then the uninstall must not run: the
+   swaps the install queued would apply at that restart -- after the uninstall
+   had put Windows' files back and removed the modules -- and leave, for
+   ntdll.dll or kernel32.dll, augmented files forwarding into modules that are
+   gone: a Windows that does not start. */
+static BOOL InstallRestartPending(void)
+{
+    return FindPendingRename(VisitIsInstallSwap);
 }
 
 /* Point Windows File Protection's own cache at a new file (the augmented DLL
@@ -1546,6 +1610,50 @@ static BOOL Rollup1IsInstalled(void)
 }
 
 /*===========================================================================
+  Section 8b -- prerequisite: Internet Explorer 6 Service Pack 1.
+
+  Two of the system DLLs ExWrapper augments belong to Internet Explorer:
+  shlwapi.dll and urlmon.dll. On Windows 2000 they come from whichever
+  Internet Explorer is installed -- 5.01 with Windows, 5.5, or 6 SP1, the last
+  version made for Windows 2000 -- and Internet Explorer's setup replaces
+  them. ExWrapper requires 6 SP1 (6.0.2800.1106) or later:
+    * Office 2010 needs it (InfoPath refuses to start with an older one);
+    * the augmentation is then applied to the files Internet Explorer 6 SP1
+      installed, after its setup has run, rather than being replaced by them
+      later (which would take Windows XP's functions away from Office until
+      Setup is run again);
+    * it is the configuration ExWrapper is built and tested on.
+  Both files must be 6.0.2800.1106 or later. The augmented copies of an
+  installed ExWrapper are too (augmenting edits the export table, not the
+  version resource), so running Setup again over an installation passes.
+  The test is numeric and the files are found through the system directory,
+  so it is the same on every language edition of Windows 2000.
+===========================================================================*/
+#define EXWRAP_IE6SP1_MAJOR    6u
+#define EXWRAP_IE6SP1_MINOR    0u
+#define EXWRAP_IE6SP1_BUILD    2800u
+#define EXWRAP_IE6SP1_REVISION 1106u
+
+/* Is system32's `fileName` at Internet Explorer 6 SP1's version or later? */
+static BOOL FileIsInternetExplorer6Sp1OrLater(const WCHAR *fileName)
+{
+    static WCHAR path[520];
+    unsigned major = 0, minor = 0, build = 0, revision = 0;
+    PathJoin(path, g_sysDir, fileName);
+    if (!GetFileVersion4(path, &major, &minor, &build, &revision)) return FALSE;
+    if (major != EXWRAP_IE6SP1_MAJOR) return major > EXWRAP_IE6SP1_MAJOR;
+    if (minor != EXWRAP_IE6SP1_MINOR) return minor > EXWRAP_IE6SP1_MINOR;
+    if (build != EXWRAP_IE6SP1_BUILD) return build > EXWRAP_IE6SP1_BUILD;
+    return revision >= EXWRAP_IE6SP1_REVISION;
+}
+
+static BOOL InternetExplorer6Sp1IsInstalled(void)
+{
+    return FileIsInternetExplorer6Sp1OrLater(L"shlwapi.dll") &&
+           FileIsInternetExplorer6Sp1OrLater(L"urlmon.dll");
+}
+
+/*===========================================================================
   Section 9 -- Start Menu shortcuts via the shell (IShellLink / IPersistFile).
 ===========================================================================*/
 /* {00021401-0000-0000-C000-000000000046} CLSID_ShellLink  */
@@ -2180,6 +2288,73 @@ static BOOL ReadFileData(const WCHAR *path, BYTE **data, DWORD *size)
 }
 static void FreeFileData(BYTE *data) { if (data) VirtualFree(data, 0, MEM_RELEASE); }
 
+/* The core Windows Installer 4.5 binaries the install puts into system32 in
+   place of Windows' own (Step 6), by their real system32 names. */
+#define MSI45_BINARY_COUNT 5
+static const WCHAR *const kMsiBins[MSI45_BINARY_COUNT] =
+    { L"msi.dll", L"msiexec.exe", L"msihnd.dll", L"msimsg.dll", L"msisip.dll" };
+
+static BOOL IsWindowsInstallerBinary(const WCHAR *fileName)
+{
+    int i;
+    for (i = 0; i < MSI45_BINARY_COUNT; i++) if (WSameFileName(fileName, kMsiBins[i])) return TRUE;
+    return FALSE;
+}
+
+static BOOL SameBytes(const BYTE *first, const BYTE *second, DWORD count)
+{
+    DWORD i;
+    for (i = 0; i < count; i++) if (first[i] != second[i]) return FALSE;
+    return TRUE;
+}
+
+/* A file's fingerprint: its Authenticode SHA-1, as the catalogs use. The
+   install records the fingerprint of each file it copies into system32 in
+   place of Windows' own (the Windows Installer binaries), so the uninstall
+   can tell whether system32 still holds that very file (BackupStillApplies).
+   The record value is "Fingerprint.<file name>", REG_BINARY. */
+static BOOL FileFingerprint(const WCHAR *path, BYTE *fingerprint)
+{
+    BYTE *data = 0;
+    DWORD size = 0;
+    BOOL ok;
+    if (!ReadFileData(path, &data, &size)) return FALSE;
+    ok = ExCatAuthenticodeSha1(data, size, fingerprint) != 0;
+    FreeFileData(data);
+    return ok;
+}
+
+static void FingerprintValueName(WCHAR *valueName, const WCHAR *fileName)
+{
+    ULONG p = 0;
+    WAppendAscii(valueName, &p, "Fingerprint.");
+    WAppend(valueName, &p, fileName);
+}
+
+static void RecordInstalledFingerprint(HKEY record, const WCHAR *fileName, const WCHAR *installedFrom)
+{
+    static WCHAR valueName[300];
+    BYTE fingerprint[EXCAT_SHA1_BYTES];
+    if (record == 0 || !FileFingerprint(installedFrom, fingerprint)) return;
+    FingerprintValueName(valueName, fileName);
+    RegSetValueExW(record, valueName, 0, REG_BINARY, fingerprint, sizeof(fingerprint));
+}
+
+static BOOL RecordedFingerprint(const WCHAR *fileName, BYTE *fingerprint)
+{
+    static WCHAR valueName[300];
+    HKEY key;
+    DWORD type = 0, size = EXCAT_SHA1_BYTES;
+    BOOL found = FALSE;
+    FingerprintValueName(valueName, fileName);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kExWrapperKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return FALSE;
+    if (RegQueryValueExW(key, valueName, 0, &type, fingerprint, &size) == ERROR_SUCCESS &&
+        type == REG_BINARY && size == EXCAT_SHA1_BYTES)
+        found = TRUE;
+    RegCloseKey(key);
+    return found;
+}
+
 /* One line of the installer's diagnostic log (wfptrust.log):
    "sysaug: [<DLL>: ]<what>[ -- <detail>]", plain ASCII. */
 static void SysAugLog(const WCHAR *dllName, const char *what, const char *detail)
@@ -2567,9 +2742,6 @@ static void DoInstall(void)
     LogStr(EX_STR_STEP_MSI45);
     {
         static WCHAR msiFolder[520], src[520], dstMui[520], msiPath[520];
-        /* The core 4.5 binaries, deployed by their real system32 names. */
-        static const WCHAR *const kMsiBins[] =
-            { L"msi.dll", L"msiexec.exe", L"msihnd.dll", L"msimsg.dll", L"msisip.dll" };
         int  bi;
         BOOL anyMsi = FALSE;
 
@@ -2579,7 +2751,7 @@ static void DoInstall(void)
         RunTool(L"ExCompatCfg.exe", L"/relax msiexec.exe", 20000);
 
         PathJoin(msiFolder, g_mediaDir, L"msi45");
-        for (bi = 0; bi < 5; bi++) {
+        for (bi = 0; bi < MSI45_BINARY_COUNT; bi++) {
             PathJoin(src, msiFolder, kMsiBins[bi]);
             if (FileExists(src)) {
                 /* Back up the in-box file, then copy the 4.5 binary straight into
@@ -2603,6 +2775,7 @@ static void DoInstall(void)
                     ok = CopyOne(src, dstSys);
                 else
                     ok = SchedulePendingReplaceAside(dstSys, src);
+                if (ok) RecordInstalledFingerprint(rec, kMsiBins[bi], src);
                 {
                     ULONG p = 0;
                     WAppendAscii(g_line, &p, "   ");
@@ -2734,9 +2907,15 @@ static void DoInstall(void)
   ExKernel.dll that is gone does not start. So Windows' own files go back
   FIRST, and ExWrapper's own files go only once that has succeeded:
 
+    0. refuse, changing nothing, while the install's restart is still due
+       (InstallRestartPending): the swaps it queued would undo the uninstall;
     1. stage Windows' own copy of every file the install replaced beside its
-       target (StageWindowsFiles). This is the only step that needs disk
-       space; when it fails, the uninstall stops having changed nothing;
+       target (StageWindowsFiles) -- of every file system32 still holds
+       ExWrapper's version of (BackupStillApplies): a file Windows updated
+       since, such as shlwapi.dll or urlmon.dll from an Internet Explorer
+       update, is newer than the backup and stays. This is the only step that
+       needs disk space; when it fails, the uninstall stops having changed
+       nothing;
     2. remove the Start Menu shortcuts, the resident and the services (with
        the ExW2kSvc LSA package registration, see ExUninstallServiceAccountHost);
     3. put Windows' files in place -- WFP's cache first, then system32 itself,
@@ -2757,9 +2936,12 @@ static void DoInstall(void)
                                   Windows Installer files today */
 
 /* The files the backups folder holds -- Windows' own copy of each file the
-   install replaced -- as StageWindowsFiles staged them. */
+   install replaced -- as StageWindowsFiles staged them; and the backups that
+   no longer apply (BackupStillApplies), deleted once nothing can fail. */
 static WCHAR        g_windowsFileNames[UNINST_MAX_FILES][MAX_PATH];
 static unsigned int g_windowsFileCount;
+static WCHAR        g_staleBackupNames[UNINST_MAX_FILES][MAX_PATH];
+static unsigned int g_staleBackupCount;
 static BOOL         g_uninstallKept;   /* TRUE when the uninstall stopped early */
 
 /* Log "   <file> ... Done / Failed", the per-file line the install writes too. */
@@ -2773,10 +2955,46 @@ static void LogFileResult(const WCHAR *fileName, BOOL ok)
     LogAppend(g_line);
 }
 
+/* Should the backup of `fileName` go back into system32? Only while system32
+   still holds what ExWrapper put there in its place:
+     * an augmentation: a system DLL ExWrapper extends -- its backup goes back;
+     * a Windows Installer binary: the very file the install copied in, by the
+       fingerprint the install recorded (an install by an older ExWrapper,
+       which recorded none, put Windows Installer 4.5 there: back it goes);
+     * any other file is one Windows put there (or that was there all along):
+       it stays when it is NEWER than the backup -- shlwapi.dll or urlmon.dll
+       from an Internet Explorer update installed after ExWrapper, say, which
+       an older backup must not replace -- and otherwise the backup goes back
+       (the same file, or the original of an augmentation that failed).
+   A stale backup is discarded (CommitWindowsFiles). */
+static BOOL BackupStillApplies(const WCHAR *fileName)
+{
+    static WCHAR systemPath[520], backupPath[520];
+    BYTE recorded[EXCAT_SHA1_BYTES], current[EXCAT_SHA1_BYTES];
+    BYTE *image = 0;
+    DWORD size = 0;
+    BOOL applies;
+
+    PathJoin(systemPath, g_sysDir, fileName);
+    PathJoin(backupPath, g_backupDir, fileName);
+    if (!ReadFileData(systemPath, &image, &size)) return TRUE;  /* nothing readable there: Windows' copy back */
+    if (ExAugmentIsAugmented(image, size) == 1) {
+        applies = TRUE;
+    } else if (IsWindowsInstallerBinary(fileName)) {
+        applies = !RecordedFingerprint(fileName, recorded) ||
+                  (ExCatAuthenticodeSha1(image, size, current) && SameBytes(current, recorded, EXCAT_SHA1_BYTES));
+    } else {
+        applies = CompareFileVersions(systemPath, backupPath) <= 0;
+    }
+    FreeFileData(image);
+    return applies;
+}
+
 /* Step 1: stage Windows' own copy of every replaced file beside its system32
-   target ("<file>.exnew", StageReplacement). Returns TRUE when every backup is
-   staged (or there are none); on failure every copy staged so far is taken
-   back, so nothing has changed. */
+   target ("<file>.exnew", StageReplacement) -- every backup that still applies
+   (BackupStillApplies); a stale one is only noted. Returns TRUE when every
+   backup is staged (or there are none); on failure every copy staged so far
+   is taken back, so nothing has changed. */
 static BOOL StageWindowsFiles(void)
 {
     static WCHAR search[520], backup[520], target[520];
@@ -2786,15 +3004,20 @@ static BOOL StageWindowsFiles(void)
     BOOL ok = TRUE;
 
     g_windowsFileCount = 0;
+    g_staleBackupCount = 0;
     PathJoin(search, g_backupDir, L"*.*");
     find = FindFirstFileW(search, &found);
     if (find != INVALID_HANDLE_VALUE) {
         do {
             if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            if (g_windowsFileCount >= UNINST_MAX_FILES) {   /* never restore a part */
-                LogFileResult(found.cFileName, FALSE);
+            if (g_windowsFileCount >= UNINST_MAX_FILES || g_staleBackupCount >= UNINST_MAX_FILES) {
+                LogFileResult(found.cFileName, FALSE);       /* never restore a part */
                 ok = FALSE;
                 break;
+            }
+            if (!BackupStillApplies(found.cFileName)) {
+                WCopy(g_staleBackupNames[g_staleBackupCount++], found.cFileName);
+                continue;
             }
             PathJoin(backup, g_backupDir, found.cFileName);
             PathJoin(target, g_sysDir, found.cFileName);
@@ -2813,6 +3036,7 @@ static BOOL StageWindowsFiles(void)
             DiscardReplacement(target);
         }
         g_windowsFileCount = 0;
+        g_staleBackupCount = 0;
     }
     return ok;
 }
@@ -2853,6 +3077,19 @@ static unsigned int CommitWindowsFiles(void)
             failures++;
         }
         LogFileResult(g_windowsFileNames[i], ok);
+    }
+
+    /* The stale backups go: Windows' newer file stays where it is. */
+    for (i = 0; i < g_staleBackupCount; i++) {
+        ULONG p = 0;
+        PathJoin(backup, g_backupDir, g_staleBackupNames[i]);
+        SetFileAttributesW(backup, FILE_ATTRIBUTE_NORMAL);
+        if (!DeleteFileW(backup)) ScheduleDelete(backup);
+        WAppendAscii(g_line, &p, "   ");
+        WAppend(g_line, &p, g_staleBackupNames[i]);
+        WAppendAscii(g_line, &p, " ... ");
+        WAppend(g_line, &p, ExLangGet(EX_STR_KEPT_NEWER));
+        LogAppend(g_line);
     }
 
     /* The folders go once empty: now, or after the restart has moved what
@@ -2898,6 +3135,17 @@ static void DoUninstall(void)
 
     ProgressInit(6);
     LogStr(EX_STR_UNINSTALLING);
+
+    /* ---- 0. Not before the install's restart (InstallRestartPending): its
+       queued swaps would undo this uninstall at that restart. Nothing has been
+       changed; the finish page offers the restart. ---- */
+    if (InstallRestartPending()) {
+        LogStr(EX_STR_UNINST_RESTART_FIRST);
+        g_problems++;
+        g_uninstallKept = TRUE;
+        g_rebootNeeded = TRUE;
+        return;
+    }
 
     /* ---- 1. Stage Windows' own files (the one step that can fail for want of
        disk space -- and then nothing has changed) ---- */
@@ -3251,6 +3499,20 @@ void start(void)
                         ExLangGet(EX_STR_SETUP_TITLE), MB_OK | MB_ICONERROR);
         }
         ExitProcess(6);   /* distinct "Rollup 1 missing" code; nothing installed, no reboot */
+    }
+
+    /* ---- Prerequisite gate: Internet Explorer 6 SP1 (Section 8b). Same rules:
+       before anything is touched, silent and GUI alike, uninstall exempt. ---- */
+    if (!g_uninstall && !InternetExplorer6Sp1IsInstalled()) {
+        if (g_silent) {
+            g_com = CreateFileW(L"COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+            LogStr(EX_STR_NEED_IE6SP1);
+            if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
+        } else {
+            MessageBoxW(0, ExLangGet(EX_STR_NEED_IE6SP1),
+                        ExLangGet(EX_STR_SETUP_TITLE), MB_OK | MB_ICONERROR);
+        }
+        ExitProcess(7);   /* distinct "Internet Explorer 6 SP1 missing" code; nothing installed */
     }
 
     if (g_silent) {

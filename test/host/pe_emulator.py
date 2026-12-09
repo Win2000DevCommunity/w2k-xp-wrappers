@@ -134,6 +134,38 @@ class PeEmulator:
         self.modules[path.lower()] = (base, pe)
         return base
 
+    def link(self, importer_path, dll_name, exporter_path):
+        """Bind the imports the image loaded from `importer_path` takes from
+        `dll_name` to the exports of the image loaded from `exporter_path`, as
+        the Windows loader binds them: the importer then calls the exporter's
+        own code, whose imports are served in turn. Imports are matched by
+        name, or by ordinal when imported by ordinal. An import the exporter
+        does not export, or exports as a forwarder, keeps its stub (calling it
+        stops the run with its name). Returns how many imports were bound."""
+        _, importer = self.modules[importer_path.lower()]
+        base, exporter = self.modules[exporter_path.lower()]
+        by_name, by_ordinal = {}, {}
+        for symbol in exporter.DIRECTORY_ENTRY_EXPORT.symbols:
+            address = None if symbol.forwarder else base + symbol.address
+            if symbol.name:
+                by_name[symbol.name.decode()] = address
+            by_ordinal[symbol.ordinal] = address
+        bound = 0
+        for entry in getattr(importer, "DIRECTORY_ENTRY_IMPORT", []):
+            if entry.dll.decode().lower() != dll_name.lower():
+                continue
+            for item in entry.imports:
+                address = by_name.get(item.name.decode()) if item.name else by_ordinal.get(item.ordinal)
+                if address is not None:
+                    self.uc.mem_write(item.address, struct.pack("<I", address))
+                    bound += 1
+        return bound
+
+    def entry_point(self, path):
+        """The address of the image's entry point (its DllMain)."""
+        base, pe = self.modules[path.lower()]
+        return base + pe.OPTIONAL_HEADER.AddressOfEntryPoint
+
     def export(self, path, name):
         """The address of export `name` of the image loaded from `path`."""
         base, pe = self.modules[path.lower()]

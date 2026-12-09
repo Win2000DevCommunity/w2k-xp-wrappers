@@ -87,6 +87,7 @@ UnmapViewOfFile@4
 DuplicateHandle@28
 OpenProcess@12
 ExpandEnvironmentStringsW@12
+ExpandEnvironmentStringsA@12
 lstrcpynW@12
 FreeLibrary@4
 GetLocaleInfoW@16

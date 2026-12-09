@@ -1294,10 +1294,12 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
   SetThreadContext EIP = 0x39CB426B -> RaiseException 0xE0000002) takes the main thread
   down. DirectX 9.0c is a Microsoft redistributable installed by the user, so it is a
   documented prerequisite (OFFICE_INSTALL.md), not something ExWrapper reimplements.
-- **Still open** (traced, not yet fixed): Outlook's Social Connector imports urlmon
-  `CoInternetSetFeatureEnabled` (Internet Explorer's feature control, which came with
-  Windows XP SP2: neither Windows 2000's IE 5.01 nor IE 6 SP1 has it), and InfoPath
-  delay-imports it with `CreateURLMonikerEx`; (OneNote's crash report on closing is fixed: see
+- Outlook's Social Connector imports urlmon `CoInternetSetFeatureEnabled` (Internet
+  Explorer's feature control, which came with Windows XP SP2: neither Windows 2000's IE 5.01
+  nor IE 6 SP1 has it), and InfoPath delay-imports it with `CreateURLMonikerEx`: ExUrlmon
+  implements the feature control (see "Internet Explorer's feature control" below), and
+  Internet Explorer 6 SP1 -- ExWrapper's prerequisite now -- has `CreateURLMonikerEx`.
+- **Still open** (traced, not yet fixed): (OneNote's crash report on closing is fixed: see
   "OneNote's crash report on closing" below; the blank "initial sections" location of the early
   runs is no longer seen, and Word's "Product Activation Failed" is fixed: see "Office 2010
   applications: the license cannot be verified" below); InfoPath asks
@@ -1867,6 +1869,81 @@ survives. Upgrade acceptance run #18 (2026-12-08): OneNote creates its first not
 "OneNote keeps track of stuff at Work, Home, or School" and **closes without a crash report** (runs
 #11 to #17 showed one every time); AESPROV 20/20, FILECOPY 15/15, CRYPT32 26/26, OLEI8 6384/6384,
 9 of 10 applications start (PowerPoint: the DirectX 9.0c prerequisite).
+
+### Internet Explorer's feature control (ExUrlmon) and SHRegGetValue (ExShlwap), from XP SP3 (2026-12-09)
+
+**What was missing.** Outlook's Social Connector (SOCIALCONNECTOR.DLL) imports urlmon
+`CoInternetSetFeatureEnabled` statically -- without it the add-in does not load -- and InfoPath
+delay-imports it. Feature control came with Internet Explorer 6 SP2 (Windows XP SP2); no
+Internet Explorer for Windows 2000 has it, not even 6 SP1.
+
+**ExUrlmon** (`modules/exurlmon/exurlmon_feature.c`) is the family as Windows XP SP3's urlmon.dll
+6.0.2900.5512 has it, reverse engineered (CoInternetSetFeatureEnabled 0x7e20ff3d,
+CoInternetIsFeatureEnabled 0x7e1e27c0, CoInternetIsFeatureEnabledForUrl 0x7e1ebb5e, the loader
+0x7e1e18d0 with its two readers 0x7e20d31d / 0x7e1e6b17, the table 0x7e1e6c45, DllMain
+0x7e1e17fb / 0x7e1e1877):
+- nineteen features (0..18); E_FAIL for FEATURE_TABBED_BROWSING (19) and later, as XP SP3 with
+  IE 6 answers -- the Social Connector asks for one of those and expects exactly that;
+- the process settings, each thread's word (bits 0..18) and five zone switches (bits 31..27,
+  SET_FEATURE_ON_THREAD_<zone>), which are FEATURE_PROTOCOL_LOCKDOWN's per-zone settings: a
+  thread's word copied from the process settings has all five on when protocol lockdown is on;
+- loading as XP's loader does: on the first call from any entry point, and in DLL_THREAD_ATTACH
+  (which also hands a starting thread the process settings) -- the thread that loads gets the
+  settings; a thread that was already running when the module was loaded and does not load
+  them has none, as on XP, whose DllMain process attach gives the loading thread nothing;
+  without a lock, since XP's takes none and a lock taken under the loader lock could deadlock;
+- the registry: HKLM then HKCU Policies (REG_SZ "0"/"1"), then HKCU and HKLM
+  `...\Internet Explorer\Main\FeatureControl\<FEATURE>` (REG_DWORD 0/1), the program's value
+  before "*", HKCU skipped with Security_HKLM_only = 1; defaults inside Internet Explorer's
+  own processes (iexplore.exe, explorer.exe) and outside them from XP's table. Each value is
+  read with SHRegGetValueW with exactly XP's arguments (SRRF_RT_REG_SZ into room for one
+  character and its terminator, SRRF_RT_REG_DWORD into a DWORD), so what counts as an answer
+  is XP's decision;
+- CoInternetIsFeatureEnabledForUrl: the feature's URL action (0x2100..0x2102, 0x2000) asked of
+  the given security manager or a default one made through the machine's own urlmon.dll, with
+  PUAF_NOUI; the feature's Internet Explorer default when the security manager fails (Internet
+  Explorer 6 SP1 does not know the three actions IE 6 SP2 added, so for those it always does).
+On Windows 2000 no system code consults the settings (XP's urlmon and mshtml do): they are what
+a program reads back, which is what Office does with them.
+
+**SHRegGetValueW / SHRegGetValueA** (`modules/exshlwap/exshlwap_regget.c`) are now Windows XP
+SP3's algorithm (shlwapi.dll 6.0.2900.5512: SHRegGetValueW 0x77f6431f, SHRegGetValueA
+0x77f7002a, the checks 0x77f64203 / 0x77f642cb / 0x77f644d8, the fix-ups 0x77f642f0 /
+0x77f66af9 / 0x77f738f3 / 0x77f685fb / 0x77f68695 and their ANSI twins), written once over a
+character-set description. The earlier implementation differed in ways a caller sees: a size
+query (no buffer) did not count room for the terminator(s); a string read without one was
+returned unterminated; SRRF_RT_REG_SZ | SRRF_RT_REG_EXPAND_SZ without SRRF_NOEXPAND was accepted
+(XP refuses REG_EXPAND_SZ among the accepted types while expansion is on unless every type is
+accepted); the SRRF_RM_* boot-mode restriction was ignored; SRRF_ZEROONFAILURE did not zero
+after ERROR_MORE_DATA; the ANSI form converted wide data itself instead of RegQueryValueExA.
+One XP defect is corrected and documented: a REG_MULTI_SZ whose data ends in "\0x" gets one
+terminator from XP where two are missing (XP computes "last != 0" + "second-to-last != 0"),
+leaving a list that is not double-terminated; ExShlwap adds both. ExUrlmon imports
+SHRegGetValueW from ExShlwap.dll itself (not through shlwapi's forwarder), so feature control
+never depends on the state of the augmented shlwapi.dll.
+
+**How it is verified (host).** `test/host/exshlwap_hosttest.py` runs XP's own shlwapi.dll and the
+shipped ExShlwap.dll side by side in the Unicorn emulator over one model of the registry, the
+environment and the boot mode: ~103,000 systematic and 6,000 random calls (every value kind and
+size, every restriction, NOEXPAND / ZEROONFAILURE / boot modes, no buffer / no size / no type,
+buffers of every size around the value, invalid keys), comparing the status, type, size, the
+whole buffer and the bytes after it, heap and key balance. `test/host/exurlmon_hosttest.py` runs
+XP's urlmon.dll on XP's own shlwapi.dll (`PeEmulator.link` binds one image's imports to
+another's exports, as the loader does) beside ExUrlmon on ExShlwap: defaults for a dozen program
+paths, process/thread/zone sequences, URL policies over a stand-in security manager, every
+registry value kind in each key, precedence and Security_HKLM_only, and 400 random registries
+with 40-step call sequences across four threads -- every answer identical. Both suites were
+checked to catch deliberately broken builds (`EXW_EXSHLWAP`, `EXW_EXURLMON`).
+
+**Internet Explorer 6 SP1 is now ExWrapper's prerequisite.** It replaces shlwapi.dll and
+urlmon.dll; requiring it means the augmentation is applied to its files after its setup has run.
+Its shlwapi.dll already has twelve of the 27 functions the recipe forwards (StrCmpLogicalW,
+StrToInt64ExW/A, SHCreateStreamOnFileEx, StrChrNW, ...) and its urlmon.dll has CreateURLMonikerEx
+(the same function as XP SP3's, the same flag handling): the augmenter keeps Internet
+Explorer's own and moves the forwards whose recipe ordinals its larger export tables already use
+(`test/host/exaugment_hosttest.py` applies the committed recipe to Internet Explorer 6 SP1's
+files: 15 forwards added and 12 native in shlwapi, 4 added in urlmon, every original export and
+section unchanged).
 
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 

@@ -343,6 +343,12 @@ forward 774 any StrRetToBSTR ExShlwap.StrRetToBSTR
 forward 775 any SHCreateThreadRef ExShlwap.SHCreateThreadRef
 forward 776 any SHReleaseThreadRef ExShlwap.SHReleaseThreadRef
 end
+dll URLMON.DLL 5.0.3824.700
+forward 78 any CoInternetSetFeatureEnabled ExUrlmon.CoInternetSetFeatureEnabled
+forward 79 any CoInternetIsFeatureEnabled ExUrlmon.CoInternetIsFeatureEnabled
+forward 80 any CoInternetIsFeatureEnabledForUrl ExUrlmon.CoInternetIsFeatureEnabledForUrl
+forward 81 any CoInternetFeatureSettingsChanged ExUrlmon.CoInternetFeatureSettingsChanged
+end
 dll USER32.DLL 5.0.2195.7032
 forward 696 any IsWinEventHookInstalled ExUser.IsWinEventHookInstalled
 forward 697 any GetWindowRgnBox ExUser.GetWindowRgnBox

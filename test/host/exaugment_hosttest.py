@@ -19,12 +19,19 @@ section byte-for-byte. This suite:
     taken moves an "any" forwarder and fails a "pin" or alias, a missing
     redirect target fails the DLL, a malformed recipe is refused;
   * runs it on corrupted images (truncations, random byte flips): it must never
-    read or write out of bounds (the sanitizers) and never crash.
+    read or write out of bounds (the sanitizers) and never crash;
+  * applies the committed recipe (build/sysdlls.recipe) to Internet Explorer 6
+    SP1's shlwapi.dll and urlmon.dll -- the files ExWrapper's setup requires
+    and augments on the user's machine -- and checks that every function the
+    recipe adds is exported afterwards: as Internet Explorer's own where it
+    has it, as the forwarder otherwise.
 
 The DLLs are Microsoft's and are not in the repository:
     EXW_PRISTINE_DLLS   the Windows 2000 SP4 + Rollup 1 originals
                         (default /tmp/claude-0/w2kpristine)
     EXW_AUGMENTED_DLLS  the build's augmented set (default build/sysrepl_rollup1)
+    EXW_IE6SP1_DLLS     Internet Explorer 6 SP1's Windows 2000 files, from its
+                        IEW2K_*.CAB cabinets (default /tmp/claude-0/ie6sp1/w2kfiles)
 Without them only the synthetic checks run.
 
 Usage:  python3 test/host/exaugment_hosttest.py      (exit status 0 = all pass)
@@ -44,6 +51,8 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import sysdll_recipe                                                  # noqa: E402
 
 PRISTINE = os.environ.get("EXW_PRISTINE_DLLS", "/tmp/claude-0/w2kpristine")
+IE6SP1 = os.environ.get("EXW_IE6SP1_DLLS", "/tmp/claude-0/ie6sp1/w2kfiles")
+COMMITTED_RECIPE = os.path.join(ROOT, "build", "sysdlls.recipe")
 AUGMENTED = os.environ.get("EXW_AUGMENTED_DLLS", os.path.join(ROOT, "build", "sysrepl_rollup1"))
 WORK = tempfile.mkdtemp(prefix="exaugment_", dir=os.environ.get("TMPDIR"))
 DRIVER = os.path.join(WORK, "exaugment_hostdriver")
@@ -237,12 +246,67 @@ def corrupted_image_checks(recipe_path):
     check(is_augmented(path) == -1, "not a PE32 image: -1")
 
 
+def recipe_forwards(recipe_path, dll):
+    """The named forwards of `dll`'s block: {name: forwarder string}."""
+    forwards, inside = {}, False
+    for line in open(recipe_path, encoding="ascii"):
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        if words[0] == "dll":
+            inside = words[1].upper() == dll.upper()
+        elif inside and words[0] == "end":
+            break
+        elif inside and words[0] == "forward" and words[3] != "-":
+            forwards[words[3]] = words[4]
+    return forwards
+
+
+def internet_explorer_6_dlls():
+    """The committed recipe on Internet Explorer 6 SP1's own files."""
+    if not os.path.isdir(IE6SP1):
+        print("(no Internet Explorer 6 SP1 files in %s -- those checks skipped)" % IE6SP1)
+        return
+    for file_name, dll in (("shlwapi.dll", "SHLWAPI.DLL"), ("urlmon.dll", "URLMON.DLL")):
+        original_path = os.path.join(IE6SP1, file_name)
+        output_path = os.path.join(WORK, "ie6sp1_" + file_name)
+        result = run(original_path, COMMITTED_RECIPE, dll, output_path)
+        check(result["status"] == "0", "IE6 SP1 %s: the recipe applies (%s)" % (file_name, result["message"]))
+        if result["status"] != "0":
+            continue
+        original_pe, original_exports = exports(original_path)
+        result_pe, result_exports = exports(output_path)
+        # pefile gives names and forwarder strings as bytes
+        by_name = {value[0].decode(): value for value in result_exports.values() if value[0]}
+        original_by_name = {value[0].decode(): value for value in original_exports.values() if value[0]}
+        for name, forwarder in sorted(recipe_forwards(COMMITTED_RECIPE, dll).items()):
+            exported = by_name.get(name)
+            if name in original_by_name:
+                check(exported == original_by_name[name],
+                      "IE6 SP1 %s: %s stays Internet Explorer's own" % (file_name, name), exported)
+            else:
+                check(exported is not None and exported[2] == forwarder.encode(),
+                      "IE6 SP1 %s: %s forwards to %s" % (file_name, name, forwarder), exported)
+        for ordinal, value in original_exports.items():
+            check(result_exports.get(ordinal) == value,
+                  "IE6 SP1 %s: original export @%d unchanged" % (file_name, ordinal))
+        check(sections_unchanged(original_pe, result_pe), "IE6 SP1 %s: original sections byte-identical" % file_name)
+        check(checksum_ok(output_path), "IE6 SP1 %s: image checksum" % file_name)
+        names_sorted = [symbol.name for symbol in result_pe.DIRECTORY_ENTRY_EXPORT.symbols if symbol.name]
+        check(names_sorted == sorted(names_sorted), "IE6 SP1 %s: name table sorted" % file_name)
+        check(is_augmented(original_path) == 0 and is_augmented(output_path) == 1,
+              "IE6 SP1 %s: augmentation recognised" % file_name)
+        print("   IE6 SP1 %s: %s forwarders added, %s native, %s moved" % (file_name, result["added"],
+                                                                         result["native"], result["moved"]))
+
+
 def main():
     build()
     recipe_path = real_dlls()
     if recipe_path:
         edited_recipe_checks(recipe_path)
         corrupted_image_checks(recipe_path)
+    internet_explorer_6_dlls()
     return report()
 
 

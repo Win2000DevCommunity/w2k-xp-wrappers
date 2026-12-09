@@ -35,6 +35,27 @@ clear message (silent-mode exit code `6`) if Rollup 1 is absent. Install Rollup 
 then run Setup. See `DEFERRED_LOWLEVEL.md` → "Rollup 1 rebase" for how the augmented set
 is regenerated from newer Rollup 1 DLLs.
 
+## Prerequisite — **Internet Explorer 6 SP1**
+
+ExWrapper also requires **Internet Explorer 6 Service Pack 1** (6.0.2800.1106), the last
+Internet Explorer made for Windows 2000, and refuses to install without it. Two of the system
+DLLs it augments belong to Internet Explorer -- `shlwapi.dll` and `urlmon.dll` -- and Internet
+Explorer's setup replaces them; requiring 6 SP1 means its setup has run *before* ExWrapper
+augments them (afterwards it would replace the augmented files and take Windows XP's functions
+away from Office until Setup is run again), and Office 2010 needs it anyway (InfoPath does not
+start with an older one). With 6 SP1 in place, twelve of the shlwapi functions ExWrapper would
+otherwise add (`StrCmpLogicalW`, `StrToInt64ExW`, `SHCreateStreamOnFileEx`, ...) and urlmon's
+`CreateURLMonikerEx` are Internet Explorer's own, and the augmenter leaves them so.
+
+`ExWrapperSetup.exe` checks that system32's `shlwapi.dll` and `urlmon.dll` are both 6.0.2800.1106
+or later (numeric, found through the system directory: the same on every language edition;
+the augmented copies of an installed ExWrapper keep Internet Explorer's version, so re-running
+Setup passes) and otherwise shows a localized message and stops before touching anything
+(silent-mode exit code `7`). Install Internet Explorer 6 SP1, restart, then run Setup. Should an
+Internet Explorer update replace `shlwapi.dll` or `urlmon.dll` later, run Setup again: it
+augments the newer files and keeps them as the originals; the uninstaller never puts an older
+backup over a file Windows updated since.
+
 ## Modular architecture
 
 One shared core plus one module per Windows system DLL we extend. An application
@@ -61,6 +82,7 @@ and DLL-initialisation cost low.
      ├── ExOle.dll      ole32 additions      (base 0x1F000000)
      ├── ExOleaut.dll   oleaut32 additions   (base 0x27000000)
      ├── ExCrypt.dll    crypt32 additions    (base 0x29000000)
+     ├── ExUrlmon.dll   urlmon additions     (base 0x2A000000)
      ├── ExW2kSvc.dll   LSA auth package     (base 0x20000000)
      ├── uxtheme.dll    visual-styles engine (base 0x21000000)   ← ExUxTheme
      ├── ExMsi.dll      msi additions        (base 0x22000000)
@@ -88,7 +110,7 @@ and DLL-initialisation cost low.
 | ExComctl | comctl32 | 26 | DPA/DSA containers, window subclassing, **MRU lists** (CreateMRUListW/AddMRUStringW/EnumMRUListW/FreeMRUList) |
 | ExShell  | shell32  | 41 | ITEMIDLIST (PIDL) manipulation, **ILCreateFromPath[A/W]**, **ILLoadFromStream/ILSaveToStream**, **OpenRegStream** (name exports routed to W2K's own code at stable ordinals), shell task allocator, IsUserAnAdmin, Win32DeleteFile, SHCreateDirectory, SHTestTokenMembership, PathIsExe, IsNetDrive, IsLFNDrive, **SHCLSIDFromString** (strict brace-GUID parse → S_OK / CO_E_CLASSSTRING), **XP Shell Item: SHCreateShellItem** (IShellItem with every XP bind handler, IPersistIDList, IParentAndItem, IEnumShellItems), **SHCreateFileExtractIconW** (shell32 ordinal 743 on XP), **SHGetFolderPathAndSubDirW** |
 | ExSetup  | setupapi | 27 | string-table interning API + `pSetup` memory/path/code-page helpers, pSetupIsUserAdmin / DoesUserHavePrivilege / EnablePrivilege, **Setup{Get,Set}NonInteractiveMode** (process-global non-interactive switch, the 0x4 flag bit) |
-| ExShlwap | shlwapi  | 27 | **SHRegGetValueW/A** (XP one-call registry reader, exact flag contract), **SHCreateStreamOnFileEx** (full file IStream reimplementation), **StrRetToBSTR**, **SHCreateThreadRef/SHReleaseThreadRef**, StrCmp*/StrToInt64Ex/StrCmpLogicalW, SHAllocShared, SHLoadIndirectString, GetAcceptLanguages |
+| ExShlwap | shlwapi  | 27 | **SHRegGetValueW/A** (Windows XP SP3's own algorithm, reverse engineered and held to XP's shlwapi.dll by an emulator test of 100,000+ cases: the terminator(s) a string lacks, REG_EXPAND_SZ expansion only into a buffer that holds the unexpanded value, the SRRF_RT_* / SRRF_RM_* restrictions, SRRF_ZEROONFAILURE -- `exshlwap_regget.c`), **SHCreateStreamOnFileEx** (full file IStream reimplementation), **StrRetToBSTR**, **SHCreateThreadRef/SHReleaseThreadRef**, StrCmp*/StrToInt64Ex/StrCmpLogicalW, SHAllocShared, SHLoadIndirectString, GetAcceptLanguages (with Internet Explorer 6 SP1 twelve of them are Internet Explorer's own, which the augmenter keeps) |
 | ExMsvcrt | msvcrt   | 37 | `_strtoi64`/`_wcstoi64` family, `_aligned_malloc` family, `_vscprintf/_vscwprintf/_scprintf/_scwprintf` (count-only printf), **`_snscanf`/`_snwscanf`** (full formatted-input engine: d/i/u/o/x/c/s/scanset/e/f/g/p/n, width, `*`, h/l/ll/L/I64), `_set_SSE2_enable`, **CRT locale/state cluster (13): the seven accessors `__iob_func`/`__pctype_func`/`___mb_cur_max_func`/`___lc_codepage_func`/`___lc_handle_func`/`___setlc_active_func`/`___unguarded_readlc_active_add_func` (forwarded to W2K msvcrt's own data exports), `__crtCompareStringW`/`__crtGetStringTypeW`/`__crtLCMapStringW` (Win32 NLS wrappers), `_wcserror`/`__wcserror`/`_wtof`** (all __cdecl), **wide console I/O (8): `_putwch`/`_cputws`/`_cwprintf` (on the ExCore printf engine), `_getwch`/`_getwche`/`_ungetwch`/`_cgetws`/`_cwscanf` (on the shared scan engine)** |
 | ExAdvapi | advapi32 | 97 | MD4/MD5/SHA-1, **SystemFunction036 (RtlGenRandom)** via CryptoAPI, RegSaveKeyEx, **Credential Manager (11): CredWriteW/A, CredReadW/A, CredEnumerateW/A, CredDeleteW/A, CredFree, CredRenameW/A** (DPAPI-encrypted per-user registry store), **Event Tracing control (8): QueryTraceW/A, StopTraceW/A, UpdateTraceW/A, FlushTraceW/A** (forward to W2K's own ControlTrace with the XP-era control codes, RE-confirmed QUERY=0/STOP=1/UPDATE=2/FLUSH=3), **credential marshaling (6): CredMarshal/CredUnmarshal/CredIsMarshaledCredentialW/A** (the `@@`-prefixed base64 codec, alphabet `A–Za–z0–9#-`), **Safer / Software Restriction Policy level objects (6): SaferCreateLevel/SaferCloseLevel/SaferGetLevelInformation plus the engine-internal CreateCodeAuthzLevel/CloseCodeAuthzLevel/GetInformationCodeAuthzLevelW twins** (lock-free level table; create/close/query scope and level ids, language-neutral; the three public Safer names are forwarded from the augmented advapi32 so Windows Installer 4.5 — which resolves them by name via GetProcAddress — reaches them), **GetTokenInformation (TokenSandBoxInert compatibility)** (behavioral redirect: forwards every Windows 2000-supported token class straight to the genuine routine and answers only the XP-era TokenSandBoxInert class — which W2K rejects with ERROR_INVALID_PARAMETER — with the W2K-correct value, since W2K has no Software Restriction Policy subsystem; this lets MSI 4.5's SRP trust check complete instead of aborting the install), **IsTokenUntrusted** (faithful self-access AccessCheck test, all on W2K security primitives), **CredpEncode/CredpDecodeCredential** (in-place credential-blob encrypt/decrypt via SystemFunction040/041 = RtlEncrypt/DecryptMemory, 8-byte-padded, same-logon), **well-known SIDs (2): CreateWellKnownSid, IsWellKnownSid** (complete WELL_KNOWN_SID_TYPE table through the XP range, incl. the service accounts WinLocalServiceSid→S-1-5-19 and WinNetworkServiceSid→S-1-5-20; byte-for-byte identical to native, cross-checked), **service-account name resolution (4): LookupAccountSidW/A, LookupAccountNameW/A** (resolve S-1-5-19/20 ↔ NT AUTHORITY\LOCAL SERVICE / NETWORK SERVICE — which W2K's own LSA cannot — and forward every other account to real advapi32), **ExRegisterServiceAccounts** (writes the XP ProfileList footprint so LocalService/NetworkService appear in the W2K registry: ProfileImagePath `%SystemDrive%\Documents and Settings\{LocalService,NetworkService}` as REG_EXPAND_SZ, measured from native XP, plus the account SID/Flags/State and profile directories), **service-account token factory (2): ExCreateServiceAccountToken, ExQueryServiceAccountTokenLayout** (the LSA-equivalent path that builds a LocalService/NetworkService primary token via NtCreateToken — user SID, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set, all from SIDs/LUIDs/privilege-names so it is language-independent; minting requires the account's LSA logon session and SeCreateTokenPrivilege, exactly as on real Windows, and the composition is independently inspectable), **LogonUser foundation (5): LogonUserW/A, LogonUserExW/A, ExIsServiceAccountNameW** (brings XP's service-account logon to W2K at the exact layer XP uses — recognizes LocalService/NetworkService by a privilege-free, locale-aware name match and logs them on passwordlessly through the ExW2kSvc LSA package, forwarding every other account to the real advapi32; the W2K-absent LogonUserEx* are resolved dynamically and emulated via LogonUserW/A, so ExAdvapi still loads on bare W2K), **service-account host (5): ExServiceAccountHostEnumEntryW / LaunchAll / ServiceName, ExInstallServiceAccountHostW, ExUninstallServiceAccountHost** (the brains of the ExSvcHost.exe bridge service — reads the registry config of programs to run as LocalService/NetworkService and launches each via the package, plus the LocalSystem auto-start service install/uninstall; see ExSvcHost.exe below) |
 | ExGdi    | gdi32    | 7  | DIB bits-size, bitmap/brush attribute side-tables |
@@ -96,15 +118,17 @@ and DLL-initialisation cost low.
 | ExUser   | user32   | 8  | GetWindowRgnBox, DisableProcessWindowsGhosting, BroadcastSystemMessageExA/W, PrintWindow, IsWinEventHookInstalled, WTSRegisterSessionNotification / WTSUnRegisterSessionNotification |
 | ExOle    | ole32    | 4  | CoFreeUnusedLibrariesEx, **CoGetProcessIdentifier** (stable per-process GUID, minted once via CoCreateGuid and cached), **CoRegisterInitializeSpy / CoRevokeInitializeSpy** (XP's per-thread IInitializeSpy chain around CoInitializeEx/CoUninitialize) |
 | ExOleaut | oleaut32 | 79 | **Windows XP's 64-bit integer OLE Automation (VT_I8 / VT_UI8)** — the 55 conversion entry points XP added (VarI8FromStr, VarUI8FromR8, VarBstrFromI8, VarCyMulI8, …; forwarded by name and at XP's own ordinals 329/333-349/360-379/425-441) and XP's handling of the two types in **VariantClear / VariantCopy / VariantCopyInd / VariantChangeType(Ex)**, **DispCallFunc** (64-bit arguments and results) and the **SafeArray** routines (arrays of VT_I8/VT_UI8/VT_INT_PTR/VT_UINT_PTR; arrays of VARIANTs holding 64-bit values: destroy, copy, put/get element, redim), reverse-engineered from XP SP3's oleaut32 5.1.2600.5512 (its rounding, ranges and quirks kept; five XP defects that produce wrong numbers corrected and documented). The augmented oleaut32 redirects those Variant/SafeArray/DispCallFunc exports here, and a request with no 64-bit value goes to the genuine Windows 2000 routine (kept at ordinal-only aliases 1100..1122) unchanged — except that every vector from SafeArrayCreateVector records its element type, as XP's does (Windows 2000's recorded none, so SafeArrayGetVartype failed on them). SharePoint Workspace needs it: it clears a VT_UI8 VARIANT at start-up and ends itself when Windows 2000 refuses. Plus **SetOaNoCache** (ordinal 327 — XP's switch that turns the BSTR cache off; the redirected SysAllocString* / SysReAllocString* / SysFreeString then use the COM task allocator directly), which Firefox-family browsers such as Mypal 78 import by ordinal. Held to XP by `test/oleauti8test.c`, which runs every case through XP's own DLL and ours in one process on Windows 2000 |
+| ExUrlmon | urlmon   | 4  | **Internet Explorer's feature control** -- **CoInternetSetFeatureEnabled / CoInternetIsFeatureEnabled / CoInternetIsFeatureEnabledForUrl / CoInternetFeatureSettingsChanged**, which came with Windows XP SP2 and which no Internet Explorer for Windows 2000 has (Outlook's Social Connector imports it statically and does not load without it): Windows XP SP3's per-process, per-thread and per-zone settings, its defaults inside and outside Internet Explorer's own processes, the four FeatureControl registry keys in XP's order with Security_HKLM_only, each read through SHRegGetValueW exactly as XP reads it, the URL actions asked of the machine's own security manager -- reverse engineered from XP SP3's urlmon.dll and held to it, running beside it on XP's own shlwapi.dll in an emulator over thousands of registries and call sequences (`test/host/exurlmon_hosttest.py`) |
 | ExCrypt  | crypt32  | 5  | **Windows XP's crypt32 behaviour** — **CryptProtectData** with XP's optional description (Windows 2000 refuses a NULL one with ERROR_INVALID_PARAMETER; XP stores an empty one: the augmented crypt32 redirects it here, the genuine routine kept at the ordinal-only alias 1100) — SharePoint Workspace protects its new account's secrets with no description, and without it its account wizard ends in "An account could not be created." — and the **binary ⇄ text conversions XP added, CryptBinaryToStringA/W and CryptStringToBinaryA/W** (Base64 with or without PEM headers, hex dumps with addresses and ASCII, the "any" formats; forwarded by name and at XP's own ordinals 1131/1132/1218/1219), which MSO.DLL — loaded by every Office application — delay-imports. Reverse-engineered from XP SP3's crypt32 5.131.2600.5512 with its quirks kept and two defects corrected (a NUL written past the caller's buffer, a binary decode that read past its input); held to XP's own code by `test/host/excrypt_strings_hosttest.py`, which runs both DLLs in one emulator (51886 cases identical apart from the two corrections), and on Windows 2000 by `test/crypt32test.c` |
 | ExW2kSvc | lsass (LSA auth package) | 8 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExUnregisterServiceAuthPackage** (its exact inverse, for the uninstall: every other package kept in its order, the value deleted when the package was all of it), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
 
-**~675 exported functions across 20 modules.** The original **442 Win32 additions
+**~679 exported functions across 21 modules.** The original **442 Win32 additions
 across 12 host-DLL shims** (kernel32, ntdll, comctl32, shell32, setupapi, shlwapi,
 msvcrt, advapi32, gdi32, ws2_32, user32, ole32) are each validated identically on
 W2K-shim and XP-native by the comparative harness. Added for the Office 2010 effort:
-the **10-export ExW2kSvc** LSA authentication package, and **seven more host-DLL shims**
-— ExUxTheme (50), ExBcrypt (14), ExRpcrt4 (5), ExMsi (2), ExDnsapi (1), ExOleaut (79), ExCrypt (5) —
+the **10-export ExW2kSvc** LSA authentication package, and **eight more host-DLL shims**
+— ExUxTheme (50), ExBcrypt (14), ExRpcrt4 (5), ExMsi (2), ExDnsapi (1), ExOleaut (79), ExCrypt (5),
+ExUrlmon (4) —
 validated by their XP-era target binaries loading and running on W2K (and, for ExBcrypt,
 against published crypto test vectors). ExOleaut (oleaut32 ordinal 327,
 SetOaNoCache) is what lets the XP-era Mypal 78 browser's xul.dll bind on Windows
@@ -524,8 +548,9 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   Windows 2000's MLang and makes `RtlDllShutdownInProgress` turn TRUE where XP's does, when
   kernel32 starts the loader's shutdown: **OneNote closes cleanly**.
 
-Three prerequisites come from Microsoft and are installed by the user (`OFFICE_INSTALL.md`):
-**DirectX 9.0c** (PowerPoint's OfficeArt calls Direct3D 9, part of Windows on XP SP2 and later;
+Besides Update Rollup 1 and Internet Explorer 6 SP1 (which ExWrapper's own setup requires, see
+the top of this README), three prerequisites come from Microsoft and are installed by the user
+(`OFFICE_INSTALL.md`): **DirectX 9.0c** (PowerPoint's OfficeArt calls Direct3D 9, part of Windows on XP SP2 and later;
 the February 2010 redistributable is the last that installs on Windows 2000), **Windows XP
 SP3's GDI+ assemblies and its `msvcp60.dll`**, taken from the user's own XP SP3 media before
 building the package (`tools/xp_winsxs_payload.py` and `tools/xp_system_payload.py <your XP SP3
@@ -731,7 +756,9 @@ Before any of the steps below it **enforces the Rollup 1 prerequisite** (see the
 README): it checks the running `ntdll.dll` revision (`>= 7006`) or the `KB891861` hotfix key and,
 if Rollup 1 is absent, writes the localized "Rollup 1 required" message and aborts *before
 touching anything* — silent-mode exit code `6`, GUI mode a message box — so a rejected install
-changes nothing and never reboots. (`/uninstall` is exempt: it only restores the saved originals.)
+changes nothing and never reboots. The **Internet Explorer 6 SP1 prerequisite** is enforced the
+same way right after it (system32's `shlwapi.dll` and `urlmon.dll` at 6.0.2800.1106 or later;
+exit code `7`). (`/uninstall` is exempt: it only restores the saved originals.)
 
 What it does, with an honest per-step log and a progress bar (or, with `/silent`, a COM1
 transcript and an exit code for unattended / scripted installs):
@@ -794,11 +821,15 @@ running Windows' UI language (with Arabic laid out right-to-left), from the shar
 `include/exlang.h`. The uninstaller reverses every step from a registry record
 (`HKLM\SOFTWARE\ExWrapper`), and in the one order that is safe -- every augmented DLL forwards
 into the `Ex*` modules, so Windows' own files go back first and ExWrapper's go only after: it
-stages Windows' original of every file the install replaced (when that fails, it stops having
-changed nothing), removes the shortcuts, the resident, the services and the LSA package
-registration, puts the originals back live into system32 and Windows File Protection's cache,
-and only then removes the modules, the WFP trust, the install record and the folder (whatever
-is in use, at the restart). `harness/run-uninstall-check.sh` checks the result: Windows starts
+refuses (changing nothing) while the install's restart is still due, since the swaps the install
+queued for that restart would undo it; it stages Windows' original of every file the install
+replaced and system32 still holds ExWrapper's version of -- an augmentation, or the very file
+the install copied in (by the fingerprint the install recorded) -- while a file Windows updated
+since (`shlwapi.dll` from an Internet Explorer update, say) is newer than the backup and stays
+(when staging fails, it stops having changed nothing); removes the shortcuts, the resident, the
+services and the LSA package registration, puts the originals back live into system32 and
+Windows File Protection's cache, and only then removes the modules, the WFP trust, the install
+record and the folder (whatever is in use, at the restart). `harness/run-uninstall-check.sh` checks the result: Windows starts
 again, every original is back byte for byte, nothing of ExWrapper is left.
 
 The augmentation the recipe describes is the **union** of the project's two augmentation

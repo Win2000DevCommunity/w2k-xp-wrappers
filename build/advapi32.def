@@ -16,6 +16,8 @@ SetServiceStatus@8
 RegOpenKeyExW@20
 RegCreateKeyExW@36
 RegQueryValueExW@24
+RegOpenKeyExA@20
+RegQueryValueExA@24
 RegNotifyChangeKeyValue@20
 RegSetValueExW@24
 RegDeleteValueW@8
