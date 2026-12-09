@@ -70,10 +70,11 @@ exwmiutils:wmiutils:0x28000000:oleaut32.lib
 excrypt:ExCrypt:0x29000000
 exurlmon:ExUrlmon:0x2A000000:exshlwap.lib
 exnls:ExNls:0x14000000
+exdbghelp:ExDbghelp:0x2B000000:version.lib
 "
 
 echo "== import libraries =="
-for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32; do
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -189,6 +190,18 @@ echo "== nlsinvarianttest.exe (on-target test of Windows XP's invariant locale) 
 clang $CFLAGS -I../test ../test/nlsinvarianttest.c -o nlsinvarianttest.obj
 lld-link $LDEXE nlsinvarianttest.obj kernel32.lib /out:nlsinvarianttest.exe
 PES="$PES nlsinvarianttest.exe"
+
+echo "== minidumptest.exe (on-target comparison test of Windows XP's minidump writer) =="
+# Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
+# dbghelp.dll next to it as XPDBGHL.DLL (test lab only, never shipped): checks
+# that dbghelp's MiniDumpWriteDump and MiniDumpReadDumpStream lead to
+# ExDbghelp, then writes the same dumps of a parked child process (every dump
+# type, exceptions, user streams, callbacks, failures) with XP's writer and
+# through dbghelp and compares them byte for byte. Console and COM1, "MDUMP:"
+# lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS -I../test ../test/minidumptest.c -o minidumptest.obj
+lld-link $LDEXE minidumptest.obj kernel32.lib /out:minidumptest.exe
+PES="$PES minidumptest.exe"
 
 echo "== oleauti8test.exe (on-target comparison test of 64-bit integer OLE Automation) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own

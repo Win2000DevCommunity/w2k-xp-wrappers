@@ -1304,10 +1304,10 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
   runs is no longer seen, and Word's "Product Activation Failed" is fixed: see "Office 2010
   applications: the license cannot be verified" below); InfoPath asks
   for Internet Explorer 6 (a user prerequisite: IE 6 SP1 is the last for Windows 2000);
-  delay-loaded XP additions in cryptui, dbghelp (minidumps) and iphlpapi (`GetBestInterfaceEx`)
-  are reached only on particular paths (crypt32's Base64 conversions are now ExCrypt's; wininet's
-  `InternetGetCookieExW` comes with Internet Explorer 6 SP1's wininet.dll, see "What Internet
-  Explorer 6 SP1 changes").
+  delay-loaded XP additions in cryptui and iphlpapi (`GetBestInterfaceEx`) are reached only on
+  particular paths (crypt32's Base64 conversions are now ExCrypt's; dbghelp's minidump functions
+  are ExDbghelp's, see "Windows XP's minidump writer"; wininet's `InternetGetCookieExW` comes with
+  Internet Explorer 6 SP1's wininet.dll, see "What Internet Explorer 6 SP1 changes").
 
 ### Office 2010 applications: the license cannot be verified (2026-12-08)
 
@@ -2085,15 +2085,100 @@ second, or without loader data, falls back to GetModuleHandleA (2534 checks; fiv
 caught). ExNtdll's loader-lock functions also find their four routines once. `faultreptest` now
 reports what the "held elsewhere" part saw when it fails.
 
-**Still open: minidumps.** `faultrep.dll` writes a minidump through `<system32>\dbghelp.dll`'s
-`MiniDumpWriteDump` (looked up with GetProcAddress, 0x6945ae9b). Windows 2000's dbghelp.dll
-(5.0.2195.6613) has no `MiniDumpWriteDump`, so the reports carry no minidump: `faultrep.dll`
-checks for the function and goes on without one. Office 2010's own crash reporter, `Common Files\Microsoft Shared\DW\DW20.EXE`,
-loads `dbghelp.dll` for `MiniDumpWriteDump` and `MiniDumpReadDumpStream` too ("Failed to get
-minidump"), so its reports have no minidump on Windows 2000 either. The remaining piece is those
-two functions themselves (the minidump writer of XP's dbghelp 5.1 -- its MiniDumpWriteDump
-0x59a8b9b0 builds a live-process provider, an output provider and an allocator and hands them to
-the generator), forwarded from the machine's dbghelp.dll the way `SymFromAddr` already is.
+**Minidumps.** The report `faultrep.dll` makes carries a minidump written through
+`<system32>\dbghelp.dll`'s `MiniDumpWriteDump`, which Windows 2000's dbghelp.dll does not have: see
+the next section, "Windows XP's minidump writer for error reports: ExDbghelp".
+
+### Windows XP's minidump writer for error reports: ExDbghelp (2026-12-09)
+
+**What was missing.** `faultrep.dll` (Windows XP's error reporting, which Office's ink analysis
+imports) looks `MiniDumpWriteDump` up in `<system32>\dbghelp.dll` (GetProcAddress, 0x6945ae9b) and,
+not finding it, sends its report without a minidump. Office 2010's own crash reporter,
+`Common Files\Microsoft Shared\DW\DW20.EXE`, loads `dbghelp.dll` for `MiniDumpWriteDump` and
+`MiniDumpReadDumpStream` and reports "Failed to get minidump". Windows 2000's dbghelp.dll
+(5.0.2195.6613) has neither: the minidump arrived with Windows XP's dbghelp 5.1.
+
+**What ExDbghelp is.** `modules/exdbghelp/` is Windows XP SP3's minidump writer and reader,
+reverse engineered from dbghelp.dll 5.1.2600.5512 (Ghidra; the routine each piece comes from is
+named in the code), and the augmented dbghelp.dll forwards both names to it (the recipe's
+`forward 78 any MiniDumpWriteDump ExDbghelp.MiniDumpWriteDump`, ordinal 79 for the reader;
+`tools/augment_sysrepl_office.py`). XP's `MiniDumpWriteDump` (0x59a8b9b0) builds three objects and
+hands them to its generator (FUN_59a8b80a): a live-system provider, an output provider and an
+allocator. XP's dbghelp carries one live-system provider per Windows version and picks the one
+for builds 2195..2468 on Windows 2000 (vtable 0x59a63ed0): threads from a Toolhelp snapshot,
+modules from psapi (`EnumProcessModules`, `GetModuleFileNameExW`, the "\??\" prefix removed), TEB,
+PEB and handles through ntdll -- `exdbghelp_system.c` is that provider, method by method, with
+XP's HRESULTs; the output provider writes at absolute offsets (SetFilePointer + WriteFile); the
+allocator is the process heap. The generator is split by what it does: `exdbghelp_gather.c` (the
+process model: threads opened and suspended with XP's access mask, full contexts, stack ranges
+from ESP - 4 or from the stack limit when ESP lies outside the stack; modules identified from
+their FILE when it can be mapped -- size, checksum, timestamp, CodeView and misc records under
+0x2800 bytes -- else from the image in memory, with their long path and version resource; the
+include/module/thread/memory callbacks; the scans that mark referenced modules and add memory
+around stack values), `exdbghelp_memory.c` (XP's list of memory ranges: unreadable pages trimmed
+at both ends with one-byte probes, a new range absorbing every range it overlaps or touches in
+one pass and going to the end of the list, the stacks carved out again -- a split range keeps
+its head and has its tail added again -- and XP's running total, which a trim never shrinks; the
+instruction windows, data sections, PEB/TEB memory, private read/write memory), and
+`exdbghelp_write.c` (XP's layout -- header, directory, system and misc information, exception,
+thread list, module list, strings, "other" data, user streams, memory descriptors, memory data,
+handle data, Memory64 last -- and every stream).
+
+What XP's writer does that looks odd is kept, because readers of the file see it: the header's
+CheckSum holds the writer's status bits (1 an allocation failed, 2 a module image could not be
+read, 4 a thread or module failed, 8 a memory range was impossible); the directory has room for
+7 streams (+1 exception, +1 per user stream, +1 handle data) and an empty stream leaves its slot
+zero; PriorityClass and Priority are 0; the misc information's ProcessUserTime holds the KERNEL
+time and ProcessKernelTime the user time; a module keeps its debug-record sizes when a callback
+drops the records; the IncludeModule callback's answer is masked with the default flags plus
+ModuleReferencedByMemory; MiniDumpWithFullMemory refuses memory a callback asks for
+(E_INVALIDARG -- confirmed against XP's own DLL); a "File" handle gets no name (querying it can
+block). Deliberate differences, each named where it is: a thread whose context or TEB cannot be
+read is resumed (XP leaves it suspended for good), PE headers are parsed within what was read
+(XP relies on an exception handler), at most 4096 modules are listed (XP's buffer), and the
+system information's AMD extended-features field is 0 on other CPUs (XP's writer leaves it
+uninitialised and writes whatever its stack held).
+
+**How it is verified.** On the target, `test/minidumptest.c` (phase B of the acceptance run,
+`MDUMP:` lines) parks a child process -- three waiting threads, known memory patterns, version.dll
+and psapi.dll loaded, an exception record with addresses above 2 GB -- and dumps it with Windows
+XP's own dbghelp.dll (XPDBGHL.DLL, test lab only) and through the system dbghelp.dll, for 26 cases:
+every dump type, the combinations Office's and faultrep's reports use, the target's and the
+caller's exception, user streams, callbacks that include, exclude, trim and add, an aborting
+callback, an unknown type, a memory callback on a full-memory dump. The files must be identical
+byte for byte except where two dumps cannot be: the header's TimeDateStamp, XP's uninitialised CPU
+field, the clock in the shared user data page, the x87 last-instruction and last-operand pointers
+in a thread's context (FLOATING_SAVE_AREA bytes 12..27: Windows 2000's GetThreadContext does not
+return the same values twice for the child's main thread -- run #26 caught XP's own writer with
+different values there in its two dumps of that parked thread, every other byte the same), and
+memory the system changes underneath (a counter in a shared section changed between two
+full-memory dumps; XP writes each dump again after ours, and a byte may differ only where ours
+equals XP's second dump or XP's two dumps disagree). The
+callback sequences must be the same, the failures the same HRESULTs; MiniDumpReadDumpStream must
+answer as XP's for every stream type and a damaged header; a dump of the test process itself must
+have the same streams, system information, modules and threads. Lab probe on Windows 2000 SP4 +
+Rollup 1 + IE 6 SP1 (ExDbghelp loaded directly): all 26 cases as Windows XP's dbghelp (the 23 dumps
+identical, the 3 refused calls failing alike).
+Upgrade acceptance run #26 (installed through the installer): the system dbghelp.dll's two
+functions are ExDbghelp's, 20 of the 23 dumps identical, the other three differing only in those x87
+pointers; with the test naming and counting them, the same machine (a scratch copy of it) passes
+29 of 29: every dump the same as XP's. And the real consumer: PowerPoint (which still
+needs DirectX 9.0c) crashes at start, and Office's crash reporter, which in run #25 showed only
+"... has encountered a problem and needs to close", now adds "We have created an error report
+that you can send to help us improve Microsoft PowerPoint" -- DW20.EXE writes its report with
+ExDbghelp's minidump (and, offline, cannot reach Microsoft's servers).
+On the host, `test/host/exdbghelp_hosttest.py` runs the generator under AddressSanitizer and
+UndefinedBehaviorSanitizer on a simulated Windows 2000 process and checks every dump against a
+model of XP's rules written independently of the C code: all 2048 dump types with an exception
+and user streams (and spreads with the target's exception, without, with callbacks: 3434 dumps),
+every stream and every memory byte where XP's layout puts it; the range list by hand-written cases
+and 400 random sequences; the callbacks' order and arguments; an exited thread skipped, threads
+that cannot be opened or read failing the dump with every thread resumed; each single allocation
+and each single file write failing in turn -- never a leak, a thread left suspended or a mapping
+left open; the reader; the helpers (281 checks). Of 24 deliberately broken builds, 23 are caught;
+the 24th removes XP's restart after a split range's tail is added again, which cannot change the
+result: ranges in the list never touch (every addition absorbs all it touches), so the tail never
+merges with anything and a restart finds nothing new.
 
 ### Office 2010: File > Help shows no product ID and no activation status -- Windows XP's invariant locale (ExNls) (2026-12-09)
 

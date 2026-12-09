@@ -204,3 +204,9 @@ EnumCalendarInfoA@16
 EnumCalendarInfoExW@16
 EnumCalendarInfoExA@16
 GetLocalTime@4
+CreateFileMappingA@24
+VirtualQueryEx@16
+GetThreadContext@8
+OpenFileMappingW@12
+OpenEventW@12
+SignalObjectAndWait@16

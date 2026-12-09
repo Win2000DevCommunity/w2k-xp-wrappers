@@ -34,6 +34,12 @@
 #   XPOLEAUT.DLL       and ExWrapper's; XPOLEAUT.DLL is Windows XP SP3's own
 #                      oleaut32.dll (test lab only: staged from $EXW_XP_OLEAUT32
 #                      when that file exists, never part of the package)
+#   MDUMPT.EXE         on-target comparison of Windows XP's minidump writer and
+#                      reader (ExDbghelp, through the system dbghelp.dll) with
+#   XPDBGHL.DLL        Windows XP SP3's own dbghelp.dll, byte for byte; XPDBGHL.DLL
+#                      is test lab only (staged from $EXW_XP_DBGHELP when that
+#                      file exists, never part of the package); the dumps of a
+#                      case that differs are kept in \MDUMPS
 #   MSXML6.DLL         the MSXML 6.0 runtime Office's prerequisite check needs
 #   MSXML6R.DLL        (>= 6.10.1129.0) and its resource DLL
 #   \XPMSXML3\         test lab only: Windows XP SP3's msxml3.dll (MSXML 3.0
@@ -136,6 +142,9 @@ NLSINVARIANT_TEST_BINARY="$REPO_DIR/build/nlsinvarianttest.exe"
 OLEI8_BINARY="$REPO_DIR/build/oleauti8test.exe"
 [ -f "$OLEI8_BINARY" ] || fail "missing $OLEI8_BINARY (run build/build.sh)"
 XP_OLEAUT32_REFERENCE="${EXW_XP_OLEAUT32:-/tmp/claude-0/xpref/OLEAUT32.XPSP3.DLL}"
+MINIDUMP_TEST_BINARY="$REPO_DIR/build/minidumptest.exe"
+[ -f "$MINIDUMP_TEST_BINARY" ] || fail "missing $MINIDUMP_TEST_BINARY (run build/build.sh)"
+XP_DBGHELP_REFERENCE="${EXW_XP_DBGHELP:-/tmp/claude-0/xpdbghelp/DBGHELP.DLL}"
 XP_MSXML3_STANDIN="${EXW_XP_MSXML3:-/tmp/claude-0/xpmsxml/msxml3.dll}"
 XP_MSXML3_RESOURCES="$(dirname "$XP_MSXML3_STANDIN")/msxml3r.dll"
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then
@@ -217,6 +226,13 @@ mdel -i "$FAT_TARGET" "::/OLEI8RPT.TXT" >/dev/null 2>&1 || true
 if [ -f "$XP_OLEAUT32_REFERENCE" ]; then
     echo "   test lab: staging XPOLEAUT.DLL (Windows XP's oleaut32, the comparison reference)"
     mcopy -o -i "$FAT_TARGET" "$XP_OLEAUT32_REFERENCE"       "::/XPOLEAUT.DLL"
+fi
+mcopy -o -i "$FAT_TARGET" "$MINIDUMP_TEST_BINARY"            "::/MDUMPT.EXE"
+mdel -i "$FAT_TARGET" "::/XPDBGHL.DLL" >/dev/null 2>&1 || true
+mdeltree -i "$FAT_TARGET" "::/MDUMPS" >/dev/null 2>&1 || true
+if [ -f "$XP_DBGHELP_REFERENCE" ]; then
+    echo "   test lab: staging XPDBGHL.DLL (Windows XP's dbghelp, the minidump reference)"
+    mcopy -o -i "$FAT_TARGET" "$XP_DBGHELP_REFERENCE"        "::/XPDBGHL.DLL"
 fi
 mdel -i "$FAT_TARGET" "::/XPMSXML3/msxml3.dll" >/dev/null 2>&1 || true
 mdel -i "$FAT_TARGET" "::/XPMSXML3/msxml3r.dll" >/dev/null 2>&1 || true

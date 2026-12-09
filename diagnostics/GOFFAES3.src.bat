@@ -142,6 +142,12 @@ rem     staged it (report OLEI8RPT.TXT next to the program)
 if exist %SRC%\OLEI8.EXE %SRC%\OLEI8.EXE
 if exist %SRC%\OLEI8.EXE echo GAES3-OLEI8-RC=%errorlevel% >COM1
 if exist %SRC%\OLEI8RPT.TXT copy /y %SRC%\OLEI8RPT.TXT %SRC%\LOGS\OLEI8RPT.TXT >nul
+rem     Windows XP's minidump writer and reader through the installed dbghelp.dll
+rem     (-> ExDbghelp), which Windows XP's error reporting and Office's crash
+rem     reporter use: every dump compared byte for byte with Windows XP's own
+rem     dbghelp.dll when the test lab staged it (a differing pair stays in \MDUMPS)
+if exist %SRC%\MDUMPT.EXE %SRC%\MDUMPT.EXE
+if exist %SRC%\MDUMPT.EXE echo GAES3-MDUMP-RC=%errorlevel% >COM1
 
 rem --- 4. (full run) MSXML 6.0 (idempotent), Installer logging policy, Office
 rem        config, the silent install, and its Installer logs ---

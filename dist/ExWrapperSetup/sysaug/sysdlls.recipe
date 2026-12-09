@@ -100,6 +100,8 @@ redirect CryptProtectData ExCrypt.CryptProtectData
 end
 dll DBGHELP.DLL 5.0.2195.6613
 forward 77 any SymFromAddr ExNtdll.SymFromAddr
+forward 78 any MiniDumpWriteDump ExDbghelp.MiniDumpWriteDump
+forward 79 any MiniDumpReadDumpStream ExDbghelp.MiniDumpReadDumpStream
 end
 dll DNSAPI.DLL 5.0.2195.7003
 forward 131 any DnsFree ExDnsapi.DnsFree

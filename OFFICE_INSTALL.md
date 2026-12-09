@@ -87,8 +87,11 @@ into `xpsys\` as well; the installer puts them into system32 the same way and re
 event sources Windows XP registers for `faultrep.dll` ("Application Error", "Application Hang",
 "System Error"). The ntdll functions `faultrep.dll` needs and Windows 2000 lacks
 (`LdrLockLoaderLock`, `LdrUnlockLoaderLock`, `_vsnwprintf`) come with ExWrapper itself (ExNtdll,
-through the augmented ntdll.dll). Windows 2000's dbghelp.dll has no `MiniDumpWriteDump`, so a
-report `faultrep.dll` makes carries no minidump (see `DEFERRED_LOWLEVEL.md`).
+through the augmented ntdll.dll). So does the minidump its reports carry: Windows 2000's
+dbghelp.dll has no `MiniDumpWriteDump` and no `MiniDumpReadDumpStream`, so the augmented
+dbghelp.dll forwards both to ExDbghelp, Windows XP's own minidump writer and reader -- which
+Office's crash reporter `DW20.EXE` uses as well (see `DEFERRED_LOWLEVEL.md`, "Windows XP's
+minidump writer").
 
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the

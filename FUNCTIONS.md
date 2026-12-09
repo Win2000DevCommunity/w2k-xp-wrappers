@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **662 functions** across **22 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **664 functions** across **23 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -804,3 +804,18 @@ here by name. Outlook's Social Connector imports `CoInternetSetFeatureEnabled` s
 - ✓ `CoInternetFeatureSettingsChanged` (the next call reloads the registry settings)
 
 (`CreateURLMonikerEx`, which InfoPath imports, is Internet Explorer 6 SP1's own.)
+
+## `exdbghelp` — DBGHELP.DLL minidumps  (2 exports)
+
+Windows XP's minidump writer and reader, which Windows 2000's dbghelp.dll (5.0.2195) lacks:
+Windows XP's error reporting (`faultrep.dll`) and Office 2010's crash reporter (`DW20.EXE`) look
+both up in the system's dbghelp.dll and send their reports without a minidump when they are
+missing. Reverse engineered from XP SP3's dbghelp.dll 5.1.2600.5512 together with the
+live-system provider it uses on Windows 2000 (threads from a Toolhelp snapshot, modules from
+psapi); the augmented dbghelp forwards both names here. Given the same process and arguments it
+writes the same file, byte for byte, as Windows XP's dbghelp.dll on Windows 2000
+(`test/minidumptest.c` compares the two on the target; `test/host/exdbghelp_hosttest.py` holds
+every dump type, the callbacks and the failure paths to a model of XP's rules).
+
+- ✓ `MiniDumpWriteDump` (every MINIDUMP_TYPE XP's writer knows, 0x7FF; exceptions from the caller or the target; user streams; the include, module, thread and memory callbacks)
+- ✓ `MiniDumpReadDumpStream`

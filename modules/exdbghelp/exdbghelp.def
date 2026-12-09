@@ -1,0 +1,11 @@
+;============================================================================
+; exdbghelp.def -- export table for ExDbghelp.dll
+;
+; Windows XP's minidump writer and reader (dbghelp.dll 5.1.2600.5512), which
+; Windows 2000's dbghelp.dll lacks. The augmented system dbghelp.dll forwards
+; both names here ("ExDbghelp.<name>").
+;============================================================================
+LIBRARY ExDbghelp.dll
+EXPORTS
+    MiniDumpWriteDump=ExDbgMiniDumpWriteDump
+    MiniDumpReadDumpStream=ExDbgMiniDumpReadDumpStream

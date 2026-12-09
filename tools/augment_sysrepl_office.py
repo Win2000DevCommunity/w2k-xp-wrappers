@@ -54,6 +54,11 @@ import tables of the Office 2010 Professional Plus binaries:
               forwarder above names; FAULTREP.DLL (Windows XP's error
               reporting, which Office's ink analysis IACOM2.DLL imports):
               LdrLockLoaderLock, LdrUnlockLoaderLock, _vsnwprintf
+  dbghelp   FAULTREP.DLL (Windows XP's error reporting) and Office's own
+              crash reporter DW20.EXE look up MiniDumpWriteDump and
+              MiniDumpReadDumpStream in the system's dbghelp.dll by name;
+              without them every error report goes without its minidump
+              (ExDbghelp: Windows XP's writer and reader)
 
 Families are completed where ExWrapper implements the rest (the whole Credential
 Manager cluster, the A forms, the rest of ExOle's and ExShlwap's surface), so a
@@ -204,6 +209,10 @@ FORWARDERS = {
     "NTDLL.DLL": [(name, "ExNtdll." + name) for name in (
         "NtReleaseKeyedEvent", "NtWaitForKeyedEvent", "RtlCaptureContext", "RtlRandomEx",
         "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf")],
+    # Windows XP's minidump writer and reader (modules/exdbghelp/). Looked up
+    # by name (GetProcAddress), so the next free ordinals serve.
+    "DBGHELP.DLL": [(name, "ExDbghelp." + name) for name in (
+        "MiniDumpWriteDump", "MiniDumpReadDumpStream")],
     # Windows XP SP3's own ordinals (crypt32 5.131.2600.5512), every one free
     # in the Windows 2000 table (which ends at 268).
     "CRYPT32.DLL": [(name, "ExCrypt." + name, ordinal) for ordinal, name in (
