@@ -51,6 +51,10 @@ set MACHINEROOT=
 for /f %%t in (%DATA%\UROOT.TXT) do set MACHINEROOT=%%t
 if "%MACHINEROOT%"=="" echo UCHECK-NO-MACHINE-ROOT-NOTED >COM1
 if not "%MACHINEROOT%"=="" find /i "%MACHINEROOT%" "%TEMP%\UROOTS.TXT" >nul && echo UCHECK-ROOT-LEFT this-installation >COM1
+rem --- the uninstaller's record: the setup log stays in the Windows folder, as
+rem     Windows' own update logs do; an uninstaller that keeps one adds its run ---
+if exist "%SystemRoot%\ExWrapperSetup.log" type "%SystemRoot%\ExWrapperSetup.log" > "%TEMP%\USETUP.TXT"
+if exist "%SystemRoot%\ExWrapperSetup.log" for /f "delims=" %%L in ('find /c "ExWrapper setup: uninstall," ^< "%TEMP%\USETUP.TXT"') do echo UCHECK-SETUPLOG uninstall-runs=%%L >COM1
 echo UCHECK-VERIFIED >COM1
 
 :done

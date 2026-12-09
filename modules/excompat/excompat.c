@@ -120,13 +120,11 @@ __declspec(dllimport) void    WINAPI SetLastError(DWORD err);
   guest so hard the batch never reaches setup. A self-written trace instead runs
   at full speed, survives the stall, and records the decisions and error codes.
 
-  Each line is  "<tick> <pid> <image>: <message> [hexarg]"  appended atomically
-  to <windows-drive>:\EXCOMPAT.LOG. The drive is taken at run time from
-  GetWindowsDirectory -- never hard-coded -- so the path is correct whatever the
-  system drive or localized Windows folder, and the file is opened with
-  FILE_APPEND_DATA and shared read/write so the several chain processes writing
-  it concurrently cannot corrupt one another's lines. Like the rest of ExCompat
-  the facility depends on kernel32 alone.
+  Each line is  "<tick> <pid> <image>: <message> [hexarg]"  written to the
+  serial port COM1 of the test machine (see the sink in ExcTrace for why a
+  serial port and not a file). A lab facility only: on a real machine COM1 may
+  drive a UPS, so no shipped build may carry it. Like the rest of ExCompat it
+  depends on kernel32 alone.
 ===========================================================================*/
 #ifdef EXCOMPAT_TRACE
 __declspec(dllimport) HANDLE WINAPI CreateFileA(LPCSTR, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
@@ -134,7 +132,6 @@ __declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE, LPCVOID, DWORD, DWORD *, P
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) DWORD  WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) DWORD  WINAPI GetTickCount(void);
-__declspec(dllimport) UINT   WINAPI GetWindowsDirectoryA(LPSTR, UINT);
 /* GetModuleFileNameW is already imported above (the production resident uses it);
    the trace reuses it and narrows the base name to ASCII itself, because the
    project's kernel32 import library intentionally omits the ...A variant. */

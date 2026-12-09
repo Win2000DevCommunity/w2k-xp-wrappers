@@ -21,6 +21,7 @@ EXPORTS
     GetProcAddress@8
     GetLastError@0
     ExitProcess@4
+    GetSystemDirectoryW@8
 EOF
 cat > "$DEFDIR/user32.def" <<'EOF'
 LIBRARY user32.dll

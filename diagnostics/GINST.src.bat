@@ -49,7 +49,8 @@ echo "ExWrapperTestPhaseB"="%ComSpec:\=\\% /c start %SRC%\\GOFFAES3.BAT %1">> "%
 regedit /s "%ARM%"
 echo GINST-PHASE-B-ARMED mode=%1 >COM1
 
-rem --- the installer itself: silent (transcript on COM1), then it restarts ---
-"%SETUPEXE%" /silent /reboot
+rem --- the installer itself: silent, its transcript in %SystemRoot%\ExWrapperSetup.log
+rem     and (/serial, this test machine only) on COM1; then it restarts ---
+"%SETUPEXE%" /silent /serial /reboot
 echo GINST-INSTALLER-RETURNED rc=%errorlevel% >COM1
 :end

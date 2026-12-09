@@ -692,8 +692,10 @@ static EX_LSA_REFERENCED_DOMAIN_LIST *ExBuildNtAuthorityDomainList(void)
 #ifdef EX_LSA_DEBUG
 /*---------------------------------------------------------------------------
   Temporary diagnostic trace (compiled only with -DEX_LSA_DEBUG; never in a
-  production build). Appends one line per LsaLookupNames call to C:\LSAHIT.TXT:
-  the calling process id, the requested-name count, the first name's text, how
+  production build). Appends one line per LsaLookupNames call to ExLsaHit.log
+  in the calling process's temporary folder (GetTempPathA: the user's TEMP, or
+  the Windows folder's TEMP for services running as SYSTEM -- never a fixed
+  drive): the calling process id, the requested-name count, the first name's text, how
   this wrapper classified it, and the status returned. This proves whether the
   stock Windows 2000 services.exe actually routes its service-account lookup
   through the augmented advapi32 and into this wrapper, and -- if it does --
@@ -704,6 +706,7 @@ __declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE, const void *, DWORD, DWORD
 __declspec(dllimport) DWORD  WINAPI SetFilePointer(HANDLE, LONG, LONG *, DWORD);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) DWORD  WINAPI GetCurrentProcessId(void);
+__declspec(dllimport) DWORD  WINAPI GetTempPathA(DWORD, char *);
 
 static char *ExDbgStr(char *d, const char *s) { while (*s) *d++ = *s++; return d; }
 static char *ExDbgHex(char *d, ULONG v)
@@ -728,7 +731,14 @@ static void ExLsaTrace(const EX_LSA_UNICODE_STRING *name0, ULONG count, int whic
     p = ExDbgStr(p, "' which="); p = ExDbgHex(p, (ULONG)which);
     p = ExDbgStr(p, " st=");     p = ExDbgHex(p, (ULONG)st);
     p = ExDbgStr(p, "\r\n");
-    h = CreateFileA("C:\\LSAHIT.TXT", 0x40000000u, 0x3u, 0, 4u /*OPEN_ALWAYS*/, 0x80u, 0);
+    {
+        char  logPath[300];
+        DWORD folderLength = GetTempPathA(sizeof(logPath) - 16, logPath);
+        if (folderLength == 0 || folderLength >= sizeof(logPath) - 16)
+            return;
+        ExDbgStr(logPath + folderLength, "ExLsaHit.log")[0] = '\0';
+        h = CreateFileA(logPath, 0x40000000u, 0x3u, 0, 4u /*OPEN_ALWAYS*/, 0x80u, 0);
+    }
     if (h != (HANDLE)(ULONG_PTR)-1) {
         SetFilePointer(h, 0, 0, 2u /*FILE_END*/);
         WriteFile(h, line, (DWORD)(p - line), &w, 0);

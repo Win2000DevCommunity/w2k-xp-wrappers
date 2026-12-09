@@ -214,6 +214,8 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define FILE_SHARE_READ       0x00000001u
 #define OPEN_EXISTING         3u
 #define CREATE_ALWAYS         2u
+#define OPEN_ALWAYS           4u
+#define FILE_END              2u
 #define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu
 #define FILE_ATTRIBUTE_DIRECTORY 0x00000010u
 #define FILE_ATTRIBUTE_NORMAL  0x00000080u
@@ -309,6 +311,9 @@ __declspec(dllimport) BOOL   WINAPI FreeLibrary(HANDLE mod);
 __declspec(dllimport) void  *WINAPI VirtualAlloc(void *address, SIZE_T size, DWORD type, DWORD protect);
 __declspec(dllimport) BOOL   WINAPI VirtualFree(void *address, SIZE_T size, DWORD type);
 __declspec(dllimport) DWORD  WINAPI GetFileSize(HANDLE file, DWORD *high);
+__declspec(dllimport) DWORD  WINAPI SetFilePointer(HANDLE file, LONG distance, LONG *distanceHigh, DWORD method);
+__declspec(dllimport) DWORD  WINAPI GetTempPathW(DWORD cch, LPWSTR buf);
+__declspec(dllimport) VOID   WINAPI GetLocalTime(SYSTEMTIME *time);
 /* Windows File Protection's documented runtime exemption. SfcFileException lives
    in sfc.dll on Windows 2000 (sfc_os.dll on XP). Calling it tells the running WFP
    watcher thread to allow the next change(s) to one protected file without
@@ -518,8 +523,10 @@ static BOOL DirExists(const WCHAR *p)
 static HWND  g_dlg;              /* the main dialog (0 in silent mode)         */
 static HANDLE g_inst;            /* this module's instance handle              */
 static BOOL  g_uninstall;        /* TRUE when invoked with /uninstall          */
-static BOOL  g_silent;           /* TRUE with /silent: no UI, log to COM1       */
-static HANDLE g_com = 0;         /* COM1 handle for silent-mode logging         */
+static BOOL  g_silent;           /* TRUE with /silent: no UI, exit code result  */
+static BOOL  g_serialTranscript; /* TRUE with /serial: silent transcript to COM1 */
+static HANDLE g_com = 0;         /* COM1 handle (silent mode with /serial only) */
+static HANDLE g_setupLog = INVALID_HANDLE_VALUE; /* ExWrapperSetup.log, see OpenSetupLog */
 static BOOL  g_rebootNeeded;     /* a step scheduled a reboot-time operation   */
 static int   g_problems;         /* count of steps that reported a problem     */
 static HFONT g_boldFont;         /* bold copy of the dialog font for the heading */
@@ -545,13 +552,23 @@ static void Pump(void)
     }
 }
 
-/* Append one already-composed line to the log. With a UI it goes to the log
-   control; in silent mode it is written to COM1 (as bytes) for a capturable
-   install transcript, so an unattended/automated install is fully traceable. */
+/* Append one already-composed line to the log. Every line goes to the setup
+   log file (OpenSetupLog) in the text's own language, so an unattended install
+   is fully traceable and a GUI one keeps its record after the window closes.
+   With a UI the line also goes to the log control; in silent mode with /serial
+   it is also written to COM1 (as ASCII bytes) for a test machine whose serial
+   port is captured. */
 static void LogAppend(const WCHAR *text)
 {
     static const WCHAR kCRLF[] = { '\r', '\n', 0 };
     HWND edit;
+
+    if (g_setupLog != INVALID_HANDLE_VALUE) {
+        DWORD textBytes = 0, wrote = 0;
+        while (text[textBytes / sizeof(WCHAR)]) textBytes += sizeof(WCHAR);
+        WriteFile(g_setupLog, text, textBytes, &wrote, 0);
+        WriteFile(g_setupLog, kCRLF, 2 * sizeof(WCHAR), &wrote, 0);
+    }
 
     if (g_silent) {
         BYTE  line[1024];
@@ -577,6 +594,101 @@ static void LogAppend(const WCHAR *text)
 
 /* Log a localized string by id. */
 static void LogStr(EX_STR_ID id) { LogAppend(ExLangGet(id)); }
+
+/* Append a number of at least 'digits' decimal digits (zero-padded). */
+static void WAppendDecimal(WCHAR *dst, ULONG *pos, ULONG value, ULONG digits)
+{
+    WCHAR reversed[12];
+    ULONG count = 0;
+    do { reversed[count++] = (WCHAR)(L'0' + value % 10); value /= 10; } while (value != 0 && count < 10);
+    while (count < digits && count < 10) reversed[count++] = L'0';
+    while (count > 0) dst[(*pos)++] = reversed[--count];
+    dst[*pos] = 0;
+}
+
+/* Open the setup log, ExWrapperSetup.log, for this run and write its header.
+
+   Where: the Windows folder, as Windows 2000's own updates keep their logs
+   there (Update Rollup 1 writes %SystemRoot%\KB891861.log) -- found with
+   GetWindowsDirectoryW, never assumed; when that folder cannot be written
+   (setup started without administrator rights, which it then reports), the
+   user's temporary folder instead. Each run is appended after a header line
+   with the run's kind and local time, so the file keeps the history of
+   installs, upgrades and the uninstall, which also leaves it behind for the
+   record as Windows' own update logs stay. The text is UTF-16 (a byte-order
+   mark starts a new file), so every Windows 2000 language reads back as
+   written; Notepad opens it. Best effort: without a log the setup still runs. */
+static void OpenSetupLog(void)
+{
+    static WCHAR logPath[540];
+    static const WCHAR kSetupLogName[] = L"ExWrapperSetup.log";
+    static const WCHAR kByteOrderMark[] = { 0xFEFF };
+    SYSTEMTIME now;
+    UINT  folderLength;
+    DWORD wrote = 0;
+    ULONG pos = 0;
+    HANDLE file = INVALID_HANDLE_VALUE;
+
+    folderLength = GetWindowsDirectoryW(logPath, 520);
+    if (folderLength != 0 && folderLength < 520) {
+        PathJoin(logPath, logPath, kSetupLogName);
+        file = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ, 0, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, 0);
+    }
+    if (file == INVALID_HANDLE_VALUE) {
+        folderLength = GetTempPathW(520, logPath);
+        if (folderLength == 0 || folderLength >= 520)
+            return;
+        PathJoin(logPath, logPath, kSetupLogName);
+        file = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ, 0, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, 0);
+        if (file == INVALID_HANDLE_VALUE)
+            return;
+    }
+    if (GetFileSize(file, 0) == 0)
+        WriteFile(file, kByteOrderMark, sizeof(kByteOrderMark), &wrote, 0);
+    else
+        SetFilePointer(file, 0, 0, FILE_END);
+    g_setupLog = file;
+
+    /* "==== ExWrapper setup: install, 2026-12-09 21:40:05 ====" -- the kind
+       and an ISO date, the same in every language. */
+    GetLocalTime(&now);
+    g_line[0] = 0;
+    WAppendAscii(g_line, &pos, g_uninstall ? "==== ExWrapper setup: uninstall, "
+                                           : "==== ExWrapper setup: install, ");
+    WAppendDecimal(g_line, &pos, now.wYear, 4);   WAppendAscii(g_line, &pos, "-");
+    WAppendDecimal(g_line, &pos, now.wMonth, 2);  WAppendAscii(g_line, &pos, "-");
+    WAppendDecimal(g_line, &pos, now.wDay, 2);    WAppendAscii(g_line, &pos, " ");
+    WAppendDecimal(g_line, &pos, now.wHour, 2);   WAppendAscii(g_line, &pos, ":");
+    WAppendDecimal(g_line, &pos, now.wMinute, 2); WAppendAscii(g_line, &pos, ":");
+    WAppendDecimal(g_line, &pos, now.wSecond, 2); WAppendAscii(g_line, &pos, " ====");
+    if (g_line[0] != 0) {
+        DWORD textBytes = pos * sizeof(WCHAR);
+        static const WCHAR kCRLF[] = { '\r', '\n' };
+        WriteFile(g_setupLog, g_line, textBytes, &wrote, 0);
+        WriteFile(g_setupLog, kCRLF, sizeof(kCRLF), &wrote, 0);
+    }
+}
+
+/* Close the setup log (before a restart, and at the end of a silent run). */
+static void CloseSetupLog(void)
+{
+    if (g_setupLog != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_setupLog);
+        g_setupLog = INVALID_HANDLE_VALUE;
+    }
+}
+
+/* COM1, for the silent transcript of a test machine (/serial). Never opened
+   otherwise: on a real machine COM1 may drive a UPS, whose serial protocol
+   takes single letters as commands (and some cables use the transmit line as
+   the "turn off" signal), so setup sends nothing there unless asked. */
+static void OpenSerialTranscript(void)
+{
+    if (g_serialTranscript)
+        g_com = CreateFileW(L"COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+}
 
 /* Log "  <localized label> ... <ok/failed>", the standard verify/step line. */
 static void LogResult(EX_STR_ID label, BOOL ok)
@@ -621,6 +733,29 @@ static void DiscoverSelf(void)
     g_mediaDir[cut] = 0;          /* strip "\ExWrapperSetup.exe"                */
 }
 
+/* The Program Files folder as Windows setup recorded it for this installation:
+   HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion, value ProgramFilesDir -- the
+   localized name on its own drive ("D:\Programme" on a German Windows 2000).
+   Shell32 itself answers CSIDL_PROGRAM_FILES from this value, which Windows
+   2000 setup writes as a plain REG_SZ path. Returns FALSE when the value is
+   missing or is not a plain string. */
+static BOOL ReadProgramFilesFromRegistry(WCHAR *folder, DWORD folderCapacity)
+{
+    static const WCHAR kCurrentVersionKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion";
+    HKEY  key;
+    DWORD valueType = 0, valueBytes = (folderCapacity - 1) * sizeof(WCHAR);
+    LONG  status;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kCurrentVersionKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return FALSE;
+    status = RegQueryValueExW(key, L"ProgramFilesDir", 0, &valueType, (BYTE *)folder, &valueBytes);
+    RegCloseKey(key);
+    if (status != ERROR_SUCCESS || valueType != REG_SZ || valueBytes < sizeof(WCHAR))
+        return FALSE;
+    folder[valueBytes / sizeof(WCHAR)] = 0;        /* a stored value may lack its NUL */
+    return folder[0] != 0;
+}
+
 /* Fill g_sysDir, g_installDir, g_backupDir from the OS (locale/drive safe). */
 static void DiscoverTargets(void)
 {
@@ -629,11 +764,20 @@ static void DiscoverTargets(void)
     GetSystemDirectoryW(g_sysDir, 520);           /* e.g. D:\WINNT\system32     */
     PathJoin(g_wbemDir, g_sysDir, L"wbem");       /* WMI's own folder there      */
 
+    /* The Program Files folder, asked in the order of authority: the shell,
+       then the value it is read from, then the %ProgramFiles% environment
+       variable. Each names the folder's real, localized name and drive. Only
+       if all three fail (a damaged installation) is the folder assumed to be
+       "Program Files" on the drive of the system folder -- never a fixed
+       drive letter. */
     progFiles[0] = 0;
-    if (!SHGetSpecialFolderPathW(0, progFiles, CSIDL_PROGRAM_FILES, FALSE) || progFiles[0] == 0) {
-        /* Fallback: the %ProgramFiles% environment variable. */
-        if (GetEnvironmentVariableW(L"ProgramFiles", progFiles, 520) == 0)
-            WCopy(progFiles, L"C:\\Program Files");  /* last resort only         */
+    if ((!SHGetSpecialFolderPathW(0, progFiles, CSIDL_PROGRAM_FILES, FALSE) || progFiles[0] == 0) &&
+        !ReadProgramFilesFromRegistry(progFiles, 520) &&
+        GetEnvironmentVariableW(L"ProgramFiles", progFiles, 520) == 0) {
+        progFiles[0] = g_sysDir[0];               /* the system folder's drive   */
+        progFiles[1] = L':';
+        progFiles[2] = 0;
+        PathJoin(progFiles, progFiles, L"Program Files");
     }
     PathJoin(g_installDir, progFiles, L"ExWrapper");
     PathJoin(g_backupDir, g_installDir, L"backups");
@@ -3439,6 +3583,7 @@ static void EnableShutdownPrivilege(void)
 }
 static void DoReboot(void)
 {
+    CloseSetupLog();                    /* the record is complete before Windows restarts */
     EnableShutdownPrivilege();
     ExitWindowsEx(EWX_REBOOT | EWX_FORCEIFHUNG, 0);
 }
@@ -3619,10 +3764,12 @@ void start(void)
 
     g_uninstall = HasOption(cmd, "/uninstall") || HasOption(cmd, "-uninstall");
     g_silent    = HasOption(cmd, "/silent")    || HasOption(cmd, "-silent");
+    g_serialTranscript = HasOption(cmd, "/serial") || HasOption(cmd, "-serial");
     g_inst = GetModuleHandleW(0);
 
     DiscoverSelf();                     /* where we are running from (the media) */
     DiscoverTargets();                  /* system32 + Program Files (locale-safe)*/
+    OpenSetupLog();                     /* ExWrapperSetup.log, every mode        */
 
     /* "/trustonly": install ONLY the WFP trust root + catalog, then stop. This
        isolates the catalog/trust step for diagnostics (run catverify.exe after
@@ -3650,7 +3797,7 @@ void start(void)
        exempt: it only restores the originals saved by a previous (valid) install. */
     if (!g_uninstall && !Rollup1IsInstalled()) {
         if (g_silent) {
-            g_com = CreateFileW(L"COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+            OpenSerialTranscript();
             LogStr(EX_STR_NEED_ROLLUP1);
             if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
         } else {
@@ -3664,7 +3811,7 @@ void start(void)
        before anything is touched, silent and GUI alike, uninstall exempt. ---- */
     if (!g_uninstall && !InternetExplorer6Sp1IsInstalled()) {
         if (g_silent) {
-            g_com = CreateFileW(L"COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+            OpenSerialTranscript();
             LogStr(EX_STR_NEED_IE6SP1);
             if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
         } else {
@@ -3675,13 +3822,15 @@ void start(void)
     }
 
     if (g_silent) {
-        /* Unattended install/uninstall: no window; transcript to COM1; the exit
-           code is the problem count (0 = clean). Useful for IT deployment and
-           for automated testing. */
-        g_com = CreateFileW(L"COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
-        if (!HaveAdmin()) { LogStr(EX_STR_NEED_ADMIN); ExitProcess(5); }
+        /* Unattended install/uninstall: no window; the transcript goes to
+           ExWrapperSetup.log (and to COM1 with /serial); the exit code is the
+           problem count (0 = clean). Useful for IT deployment and for
+           automated testing. */
+        OpenSerialTranscript();
+        if (!HaveAdmin()) { LogStr(EX_STR_NEED_ADMIN); CloseSetupLog(); ExitProcess(5); }
         if (g_uninstall) DoUninstall(); else DoInstall();
         if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
+        CloseSetupLog();
         /* "/silent /reboot": finish with a clean restart (the proper way to make
            smss apply the scheduled KnownDLL swaps), for unattended deployment. */
         if (HasOption(cmd, "/reboot") || HasOption(cmd, "-reboot")) DoReboot();

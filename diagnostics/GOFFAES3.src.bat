@@ -79,6 +79,11 @@ if exist "%EXW%\sysaug\*.DLL" for %%F in (*.DLL *.DRV) do (set /a SYSAUGN+=1 >nu
 if exist "%EXW%\sysaug\*.DLL" popd
 echo GAES3-SYSAUG-COUNT %SYSAUGN% >COM1
 copy /y "%EXW%\wfptrust.log" %LOGS%\WFPTRUST.LOG >nul 2>&1
+rem     the installer's own record, ExWrapperSetup.log in the Windows folder
+rem     (UTF-16; "type" turns it into text): its last run's header and summary
+if not exist "%SystemRoot%\ExWrapperSetup.log" echo GAES3-SETUPLOG missing >COM1
+if exist "%SystemRoot%\ExWrapperSetup.log" type "%SystemRoot%\ExWrapperSetup.log" > %LOGS%\SETUPLOG.TXT
+if exist "%SystemRoot%\ExWrapperSetup.log" for /f "delims=" %%L in ('find /c "ExWrapper setup: install," ^< %LOGS%\SETUPLOG.TXT') do echo GAES3-SETUPLOG install-runs=%%L >COM1
 pushd %PAYLOAD%\msi45
 for %%F in (msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll) do (fc /b "%%F" "%SystemRoot%\system32\%%F" >nul 2>&1 || echo GAES3-SYSDLL-DIFFERS %%F >COM1)
 popd

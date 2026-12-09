@@ -15,7 +15,8 @@
           NOSIGNATURE is a certificate-chain / trust issue.  FAIL => W2K rejects
           the signature bytes themselves (digest/attrs/padding).
 
-  Pass the catalog path as argv[1]; defaults to the installed ExWrapper catalog.
+  Pass the catalog path as argv[1]; defaults to the installed ExWrapper catalog
+  (exwrapsys.cat in the system folder's CatRoot store).
   Freestanding / CRT-free (entry "start"), like the rest of the suite.
 ===========================================================================*/
 #include "excore.h"
@@ -29,6 +30,7 @@ __declspec(dllimport) int    WINAPI MessageBoxW(HANDLE, LPCWSTR, LPCWSTR, UINT);
 __declspec(dllimport) HANDLE WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, void *, DWORD, DWORD, HANDLE);
 __declspec(dllimport) BOOL   WINAPI ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE);
+__declspec(dllimport) UINT   WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 
 #define GENERIC_READ_     0x80000000u
 #define FILE_SHARE_READ_  1u
@@ -97,8 +99,13 @@ void start(void)
         if(*q==L'"'){q++;while(*q&&*q!=L'"')q++;if(*q)q++;} else {while(*q&&*q!=L' ')q++;}
         while(*q==L' ')q++;
         if(*q){if(*q==L'"')q++;arg=q;{WCHAR*e=arg;while(*e&&*e!=L'"')e++;*e=0;}}
+        /* No argument: this installation's catalog in the catalog store of the
+           system folder, which GetSystemDirectoryW names on every drive and
+           Windows folder (WINNT, Windows, ...). */
         {ULONG a=0; if(arg&&*arg) SCat(path,&a,arg);
-         else SCat(path,&a,L"C:\\WINNT\\system32\\CatRoot\\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}\\exwrap.cat");}
+         else { a = GetSystemDirectoryW(path, 400);
+                if (a == 0 || a >= 400) { MessageBoxW(0,L"system folder unknown",L"catq",0); ExitProcess(1); }
+                SCat(path,&a,L"\\CatRoot\\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}\\exwrapsys.cat"); }}
     }
 
     crypt32 = LoadLibraryW(L"crypt32.dll");

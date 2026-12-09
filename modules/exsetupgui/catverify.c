@@ -30,6 +30,7 @@ __declspec(dllimport) HANDLE WINAPI LoadLibraryW(LPCWSTR);
 __declspec(dllimport) void  *WINAPI GetProcAddress(HANDLE, const char *);
 __declspec(dllimport) DWORD  WINAPI GetLastError(void);
 __declspec(dllimport) VOID   WINAPI ExitProcess(UINT);
+__declspec(dllimport) UINT   WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 __declspec(dllimport) int    WINAPI MessageBoxW(HANDLE, LPCWSTR, LPCWSTR, UINT);
 
 #define GENERIC_READ_         0x80000000u
@@ -98,7 +99,6 @@ static CVGUID kVerifyV2 =
     { 0x00AAC56B, 0xCD44, 0x11D0, { 0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE } };
 
 /* Minimal wide-string helpers. */
-static ULONG SLen(const WCHAR *s){ULONG n=0;while(s[n])n++;return n;}
 static void SCat(WCHAR *d,ULONG *p,const WCHAR *s){while(*s)d[(*p)++]=*s++;d[*p]=0;}
 static void SCatHex(WCHAR *d,ULONG *p,BYTE b){
     static const WCHAR h[]=L"0123456789ABCDEF";
@@ -120,8 +120,8 @@ void start(void)
     DWORD cbHash = sizeof(hash);
 
     /* Parse an optional quoted/space-delimited argument as the file path; else
-       default to the augmented ntdll on the setup media (drive of this program
-       is not assumed -- the caller passes a full path in practice). */
+       default to this system's installed ntdll.dll, in the system folder that
+       GetSystemDirectoryW names (no drive or Windows folder name is assumed). */
     {
         WCHAR *q = cmd; WCHAR *arg = 0;
         /* skip program name (handle a leading quoted token) */
@@ -130,7 +130,11 @@ void start(void)
         while (*q == L' ') q++;
         if (*q) { if (*q == L'"') q++; arg = q; {WCHAR*e=arg; while(*e&&*e!=L'"')e++; *e=0;} }
         if (arg && *arg) { ULONG a=0; SCat(path,&a,arg); }
-        else { ULONG a=0; SCat(path,&a,L"E:\\EXWRAP\\sysrepl\\NTDLL.DLL"); }
+        else {
+            ULONG a = GetSystemDirectoryW(path, 400);
+            if (a == 0 || a >= 400) { MessageBoxW(0, L"system folder unknown", L"catverify", 0); ExitProcess(1); }
+            SCat(path, &a, L"\\ntdll.dll");
+        }
     }
 
     wintrust = LoadLibraryW(L"wintrust.dll");

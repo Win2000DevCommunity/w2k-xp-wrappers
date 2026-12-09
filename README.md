@@ -853,8 +853,17 @@ changes nothing and never reboots. The **Internet Explorer 6 SP1 prerequisite** 
 same way right after it (system32's `shlwapi.dll` and `urlmon.dll` at 6.0.2800.1106 or later;
 exit code `7`). (`/uninstall` is exempt: it only restores the saved originals.)
 
-What it does, with an honest per-step log and a progress bar (or, with `/silent`, a COM1
-transcript and an exit code for unattended / scripted installs):
+Every run, GUI or silent, appends its transcript to **`ExWrapperSetup.log` in the Windows folder**
+(where Windows 2000's own updates keep theirs; `%TEMP%` when setup lacks the rights it then
+reports), after a header line with the run's kind and time, in UTF-16 so every Windows 2000
+language reads back as written; the uninstall adds its run and leaves the file, as Windows' update
+logs stay. Setup sends nothing to a serial port unless `/serial` asks for the silent transcript on
+COM1 as well (the test machines' capture): on a real machine COM1 may drive a UPS, whose serial
+protocol takes single letters as commands.
+
+What it does, with an honest per-step log and a progress bar (or, with `/silent`, no window and
+an exit code -- the number of steps that reported a problem -- for unattended / scripted
+installs):
 
 1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32,
    the COM servers of `wbem\` (`wmiutils.dll`, XP's WMI path and query parsers) into
@@ -940,7 +949,8 @@ Office `GetTokenInformation`/`Safer*`/`LsaLookupNames` redirects plus the Mypal 
 forwarders; ntdll/ws2_32/psapi/iphlpapi/dbghelp/shell32/wtsapi32 from Mypal; oleaut32 with
 Windows XP's OLE Automation additions (SetOaNoCache at ordinal 327, VT_I8/VT_UI8); msvcrt/rpcrt4/dnsapi/msv1_0 from the Office set).
 
-Validated on a real Windows 2000 image: a `/silent` install logs every step succeeding; the GUI
+Validated on a real Windows 2000 image: a `/silent` install logs every step succeeding (the
+test machines run it `/silent /serial`); the GUI
 renders the welcome, progress and finish pages correctly; and the installer's self-check reports
 the honest Windows Installer version.
 

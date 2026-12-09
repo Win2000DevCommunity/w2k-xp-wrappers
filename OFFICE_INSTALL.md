@@ -53,7 +53,10 @@ Adds Windows XP's functions to the machine's own system DLLs (from the package's
 the machine's language and at its update level), installs all `Ex*.dll` modules, the tools
 (`ExSpoof`/`ExCompatCfg`/`ExSvcAcctd`/`ExSvcHost`) into `%ProgramFiles%\ExWrapper`, and
 Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6) **or without Internet
-Explorer 6 SP1** (exit code 7). The `/reboot`
+Explorer 6 SP1** (exit code 7). Its transcript, in the machine's language, is appended to
+`ExWrapperSetup.log` in the Windows folder (`%SystemRoot%\ExWrapperSetup.log`); the exit code is
+the number of steps that reported a problem. (`/serial` sends the transcript to COM1 as well --
+for a test machine whose serial port is captured; never on a machine with a UPS on COM1.) The `/reboot`
 applies the KnownDLL swaps via the session manager. After the restart the Local Service /
 Network Service account host runs permanently, and the spoof tools (`ExSpoofGui` in the Start
 Menu, `ExSpoof`/`ExCompatCfg` beside it) are what launch Office setup (step 4).

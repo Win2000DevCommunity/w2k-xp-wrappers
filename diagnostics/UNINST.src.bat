@@ -52,7 +52,8 @@ echo "ExWrapperUninstallCheck"="%ComSpec:\=\\% /c start %DATA%\\UCHECK.BAT">> "%
 regedit /s "%ARM%"
 echo UNINST-PHASE-B-ARMED >COM1
 
-rem --- the uninstaller: silent (transcript on COM1), then it restarts ---
-"%UNINSTALLER%" /uninstall /silent /reboot
+rem --- the uninstaller: silent, its transcript in %SystemRoot%\ExWrapperSetup.log
+rem     and (/serial, this test machine only) on COM1; then it restarts ---
+"%UNINSTALLER%" /uninstall /silent /serial /reboot
 echo UNINST-RETURNED rc=%errorlevel% >COM1
 :end

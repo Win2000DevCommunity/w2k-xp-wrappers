@@ -51,7 +51,9 @@
  *     /platform:ID               platform id (2 == Win32/NT) (default 2)
  *     /quiet                     suppress ExSpoof's own diagnostics
  *   Everything from the first non-option token onward is the command line of
- *   the program to launch, passed through untouched.
+ *   the program to launch, passed through untouched. ExSpoof's diagnostics go
+ *   to stderr (unless /quiet) and always to ExSpoof.log in the user's
+ *   temporary folder (%TEMP%), which each launch rewrites.
  *
  *   Example (drive the Office 2010 installer as Windows XP SP3):
  *     ExSpoof E:\OFF\setup.exe /config C:\OIC.XML
@@ -115,6 +117,7 @@ __declspec(dllimport) HANDLE  WINAPI CreateFileA(const char *name, DWORD access,
 __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE handle, const void *buffer, DWORD toWrite,
                                  DWORD *written, void *overlapped);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
+__declspec(dllimport) DWORD   WINAPI GetTempPathA(DWORD bufferLength, char *buffer);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT exitCode);
 /* For relaxing this launcher's own subsystem-version loader gate (see
    ExsRelaxImageVersionGate below) so it can CreateProcess an XP-era (5.1) image. */
@@ -125,6 +128,7 @@ __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
 #define EXS_GENERIC_WRITE      0x40000000u
 #define EXS_FILE_SHARE_READ    0x00000001u
 #define EXS_CREATE_ALWAYS      2u
+#define EXS_INVALID_HANDLE     ((HANDLE)(LONG_PTR)-1)
 
 /*--------------------------------------------------------------------------
   PEB OS-version field offsets on Windows 2000 (x86). Verified by disassembling
@@ -163,7 +167,9 @@ typedef struct _EXS_SPOOF_VERSION {
 
 /* Write a NUL-terminated ASCII diagnostic line to stderr and, so the output
    survives even when ExSpoof is driven from a batch file whose console closes,
-   to the log file C:\ExSpoof.log. */
+   to the log file ExSpoof.log in the user's temporary folder (see
+   ExsOpenLogFile). */
+#define EXS_LOG_PATH_CAPACITY  300      /* the temporary folder plus "ExSpoof.log" */
 static BOOL   g_quiet = FALSE;
 static HANDLE g_logHandle = NULL;
 static void ExsPrint(const char *text)
@@ -176,6 +182,34 @@ static void ExsPrint(const char *text)
         HANDLE errorHandle = GetStdHandle(EXS_STD_ERROR_HANDLE);
         if (errorHandle != NULL) WriteFile(errorHandle, text, length, &written, NULL);
     }
+}
+
+/*
+ * Open (and truncate) ExSpoof.log in the temporary folder Windows gives this
+ * user -- GetTempPathA, i.e. %TEMP% -- so the log is written wherever that
+ * user may write, whatever the system drive and the Windows folder are called
+ * on this installation. The previous run's log is replaced. Leaves
+ * g_logHandle NULL when the folder is unknown or the file cannot be created;
+ * ExSpoof then reports on stderr only.
+ */
+static void ExsOpenLogFile(void)
+{
+    static const char logFileName[] = "ExSpoof.log";
+    char   logPath[EXS_LOG_PATH_CAPACITY];
+    DWORD  folderLength, nameIndex;
+    HANDLE logHandle;
+
+    folderLength = GetTempPathA(EXS_LOG_PATH_CAPACITY, logPath);
+    if (folderLength == 0 ||
+        folderLength + sizeof(logFileName) > EXS_LOG_PATH_CAPACITY)
+        return;
+    for (nameIndex = 0; nameIndex < sizeof(logFileName); nameIndex++)
+        logPath[folderLength + nameIndex] = logFileName[nameIndex];
+
+    logHandle = CreateFileA(logPath, EXS_GENERIC_WRITE, EXS_FILE_SHARE_READ,
+                            NULL, EXS_CREATE_ALWAYS, 0, NULL);
+    if (logHandle != EXS_INVALID_HANDLE)
+        g_logHandle = logHandle;
 }
 
 /* Append an unsigned decimal number to the diagnostic stream. */
@@ -475,8 +509,7 @@ void start(void)
     DWORD   exitCode = 0;
     ULONG   i;
 
-    g_logHandle = CreateFileA("C:\\ExSpoof.log", EXS_GENERIC_WRITE, EXS_FILE_SHARE_READ,
-                              NULL, EXS_CREATE_ALWAYS, 0, NULL);
+    ExsOpenLogFile();
 
     /* 1) Split our own program name and any options off the command line; the
           remainder is the target's command line, which we copy verbatim into a

@@ -614,22 +614,47 @@ VOID WINAPI LsaApLogonTerminated(EXS_LUID *LogonId)
 #define EX_MSV_INTERACTIVE_MIN_SIZE  0x1C
 
 /* --------------------------------------------------------------------------
-   Diagnostic trace (compile-time switch). When enabled, each wrapper invocation
-   appends one line to C:\MSVLOG.TXT so a test run can confirm the wrapper is
-   reached, what it classified, and the token-build status. lsass runs as SYSTEM
-   and can write the file; every call is fully guarded and ignores failures, so
-   it can never fault or disturb a logon. Set to 0 for production builds.
+   Diagnostic trace -- a compile-time switch that is OFF in every shipped build.
+
+   ExMsvLogonUserEx2 sees every MSV1_0 logon on the machine (interactive,
+   service and network ones alike), and the trace records each logon's type and
+   account name. A shipped build must therefore never carry it: the file would
+   grow with every logon and tell any reader who logged on. Build ExW2kSvc.dll
+   with -DEX_MSV_DEBUG=1 for a lab run only. Each wrapper invocation then
+   appends one line to "<Windows folder>\Debug\ExW2kSvc.log" -- the folder
+   where Windows 2000 keeps its own component logs (netlogon.log, userenv.log),
+   found with GetWindowsDirectoryA, so it is right whatever the system drive
+   and Windows folder are called -- showing that the wrapper is reached, what
+   it classified and the token-build status. lsass runs as SYSTEM and can
+   write there; every call ignores failures, so it can never fault or disturb
+   a logon.
    -------------------------------------------------------------------------- */
-#define EX_MSV_DEBUG 1
+#ifndef EX_MSV_DEBUG
+#define EX_MSV_DEBUG 0
+#endif
 #if EX_MSV_DEBUG
 __declspec(dllimport) HANDLE WINAPI CreateFileA(LPCSTR,DWORD,DWORD,LPVOID,DWORD,DWORD,HANDLE);
 __declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE,LPCVOID,DWORD,PDWORD,LPVOID);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) DWORD  WINAPI SetFilePointer(HANDLE,LONG,LONG*,DWORD);
+__declspec(dllimport) UINT   WINAPI GetWindowsDirectoryA(LPSTR,UINT);
+#define EX_MSV_LOG_PATH_CAPACITY 300
 static void ExMsvLogRaw(const char *s)
 {
-    HANDLE h = CreateFileA("C:\\MSVLOG.TXT", 0x40000000u /*GENERIC_WRITE*/,
-                           1u|2u /*share RW*/, 0, 4u /*OPEN_ALWAYS*/, 0x80u, 0);
+    static const char logFileName[] = "\\Debug\\ExW2kSvc.log";
+    char  logPath[EX_MSV_LOG_PATH_CAPACITY];
+    UINT  windowsFolderLength, nameIndex;
+    HANDLE h;
+
+    windowsFolderLength = GetWindowsDirectoryA(logPath, EX_MSV_LOG_PATH_CAPACITY);
+    if (windowsFolderLength == 0 ||
+        windowsFolderLength + sizeof(logFileName) > EX_MSV_LOG_PATH_CAPACITY)
+        return;
+    for (nameIndex = 0; nameIndex < sizeof(logFileName); nameIndex++)
+        logPath[windowsFolderLength + nameIndex] = logFileName[nameIndex];
+
+    h = CreateFileA(logPath, 0x40000000u /*GENERIC_WRITE*/,
+                    1u|2u /*share RW*/, 0, 4u /*OPEN_ALWAYS*/, 0x80u, 0);
     if (h != INVALID_HANDLE_VALUE) {
         DWORD written = 0, n = 0;
         while (s[n] != '\0') n++;

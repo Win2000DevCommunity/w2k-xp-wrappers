@@ -69,6 +69,9 @@ EXPORTS
     VirtualFree@12
     GetFileSize@8
     GetSystemTime@4
+    GetLocalTime@4
+    GetTempPathW@8
+    SetFilePointer@16
 EOF
 
 cat > "$DEFDIR/user32.def" <<'EOF'
