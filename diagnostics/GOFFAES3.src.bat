@@ -131,6 +131,11 @@ rem     analysis imports) needs: ntdll's loader-lock functions and _vsnwprintf
 rem     through the installed ntdll, faultrep.dll itself, its event sources
 if exist %SRC%\FAULTRPT.EXE %SRC%\FAULTRPT.EXE
 if exist %SRC%\FAULTRPT.EXE echo GAES3-FAULTREP-RC=%errorlevel% >COM1
+rem     Windows XP's invariant locale (LOCALE_INVARIANT) through the installed
+rem     kernel32 (-> ExNls): Office's licence client compares its licence type
+rem     with it; every answer is checked against Windows XP SP3's
+if exist %SRC%\NLSINVT.EXE %SRC%\NLSINVT.EXE
+if exist %SRC%\NLSINVT.EXE echo GAES3-NLSINV-RC=%errorlevel% >COM1
 rem     64-bit integer OLE Automation (VT_I8/VT_UI8) and SetOaNoCache through the
 rem     installed oleaut32, compared with Windows XP's own DLL when the test lab
 rem     staged it (report OLEI8RPT.TXT next to the program)

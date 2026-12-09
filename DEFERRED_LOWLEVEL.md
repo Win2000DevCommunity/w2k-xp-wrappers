@@ -2095,6 +2095,142 @@ two functions themselves (the minidump writer of XP's dbghelp 5.1 -- its MiniDum
 0x59a8b9b0 builds a live-process provider, an output provider and an allocator and hands them to
 the generator), forwarded from the machine's dbghelp.dll the way `SymFromAddr` already is.
 
+### Office 2010: File > Help shows no product ID and no activation status -- Windows XP's invariant locale (ExNls) (2026-12-09)
+
+**What was seen.** Word's File > Help showed "Product ID:" with nothing after it, and the
+activation block that belongs above "About Microsoft Word" (the product's activation state, its
+name, the applications it contains) was missing altogether -- on a machine where
+`OSPP.VBS /dstatus` reports the licence correctly and the applications run without any licence
+complaint.
+
+**How it was found.** The product ID is the `DigitalPID2` of the edition's product key with the
+`office-MPC` policy put in front (MSO.DLL FUN_3908ce7a), filled in by the licence object's refresh
+FUN_39041e71. A probe making those same SPP calls on the target (`test/sppdigitalpid.c`) got the
+`DigitalPID2` back, so SPP was not the problem. A gdb trace in Word (`FUN_3908ce7a` never ran) and
+a dump of Word's licence objects at run time showed why: the per-SKU object's refresh had stopped
+early -- its licence type read 2 ("Trial") although the licence is a KMS client's, its product ID
+was empty and its "refreshed" fields had never been set. The refresh reads the policy
+`office-LicenseType` as a string and turns it into a number with FUN_3908c986, which compares the
+string with the ten names it knows ("Free", "Perpetual", "Trial", ..., "KMS", "MAK", ...) using
+`CompareStringW(LOCALE_INVARIANT, NORM_IGNORECASE, ...)` and falls back to 2 ("Trial") when none
+matches. A trace of every kernel32 locale call made with LCID 0x007F during Word's start showed it:
+
+    CompareStringW(lcid=0x7f) from 0x3908c9ad flags=0x1 'Free' vs 'KMS'  -> 0, error 87
+    CompareStringW(lcid=0x7f) from 0x3908c9ad flags=0x1 'Perpetual' vs 'KMS' -> 0, error 87 ...
+
+Windows 2000 has no invariant locale: it arrived with Windows XP, and every Windows 2000 locale
+function refuses LCID 0x007F with ERROR_INVALID_PARAMETER. So "KMS" never matched, the type became
+"Trial", the refresh then required the `office-TrialType` policy a KMS licence does not have
+(`FUN_3908cd24` returning SL_E_VALUE_NOT_FOUND with the type 2 is fatal there), and the refresh
+gave up before the product ID and the activation status were read. The same trace showed MSO's
+COM loader comparing in-process server paths with "mscoree.dll" through
+`CompareStringA(LOCALE_INVARIANT, ...)` -- every such test failed too; a scan of the Office
+binaries finds invariant comparisons in Outlook, Access, InfoPath, SharePoint Workspace and
+OUTLMIME as well.
+
+**What Windows XP does.** kernel32 5.1.2600.5512 special-cases exactly the value 0x007F in its
+locale validation (`CompareStringW` and `GetLocaleInfoW` compare the LCID with 0x7F and take a hash
+node built for it at start-up, `[0x7c88579c]`; any other spelling -- 0x047F, a sort ID -- stays an
+invalid locale, and `ConvertDefaultLocale(0x7F)` is 0x047F). The invariant locale has its own data
+in locale.nls ("Invariant Language (Invariant Country)", ".", ",", "MM/dd/yyyy", "HH:mm:ss", the
+generic currency sign U+00A4, code page 1252, ...), English names, no era, the Gregorian calendar
+only, and Windows' default sort table. `IsValidLocale(0x7F, LCID_SUPPORTED)` is TRUE and
+`LCID_INSTALLED` is FALSE (XP's registry has no `Nls\Locale\0000007F`).
+
+**The XP reference.** Rather than read all of that from code, a test program asks Windows XP
+itself: `test/nlsinvarianttest.c` in its `dump` mode, run on the XP SP3 reference VM
+(`vm/xpinstall/xpref.img`, a working copy of the OOBE master, the program delivered on a FAT disk),
+recorded 2007 observations -- GetLocaleInfoW/A for every locale type with every flag and buffer
+edge, IsValidLocale and neighbouring LCIDs, CompareString/LCMapString for 24 string pairs and 15
+flag sets each (relative to English, 0x0409), GetStringTypeExW/GetStringTypeExA/GetStringTypeA
+(relative to English too), number/currency/date/time formats with their flag rules,
+GetCalendarInfoW/A, and all ten enumerations. That record is
+`test/nlsinvariant_xp.h` (`tools/nlsinvariant_reference.py` turns a dump into it). Facts it
+established: for every pair and flag set, sorting, case mapping and sort keys (byte for byte) are
+the same for LOCALE_INVARIANT and English (United States); any explicit date/time picture gives
+English's text ("gg" is empty for both); `EnumDateFormats` refuses DATE_USE_ALT_CALENDAR for the
+invariant locale; `EnumCalendarInfo` gives nothing for the era types and the 13th month;
+`LOCALE_RETURN_NUMBER` with LOCALE_FONTSIGNATURE is a plain signature copy (so 2 WCHARs give
+ERROR_INSUFFICIENT_BUFFER); `DATE_LTRREADING`/`DATE_RTLREADING` put U+200E/U+200F before each
+element.
+
+**The implementation: ExNls.dll (`modules/exnls/`).** The augmented kernel32 redirects 30 locale
+functions -- CompareString, LCMapString, GetLocaleInfo, IsValidLocale, GetStringTypeEx,
+GetNumberFormat, GetCurrencyFormat, GetDateFormat, GetTimeFormat, GetCalendarInfo,
+EnumDateFormats(Ex), EnumTimeFormats, EnumCalendarInfo(Ex), W and A, and GetStringTypeA -- to ExNls
+and keeps every original at an ordinal-only alias (1102..1131, after CopyFileExW/A's 1100/1101;
+GetStringTypeExW, added after acceptance run #24, is the last, 1131;
+`tools/augment_sysrepl_office.py`, recipe regenerated). Any locale but 0x007F goes to the original
+untouched. For the invariant locale:
+  * sorting, case mapping and character types go to the original as English (0x0409): the default
+    table with no exceptions, Windows 2000's own (`exnls_sorting.c`), every other argument --
+    LCMapString's flags included -- exactly as the caller gave it (see "Linguistic casing and
+    character types" below);
+  * locale and calendar information come from Windows XP's own invariant data
+    (`exnls_invariant_data.c`) with XP's buffer and flag contract (`exnls_localeinfo.c`); the
+    ANSI forms convert with code page 1252 (CP_ACP with LOCALE_USE_CP_ACP);
+    `CAL_ITWODIGITYEARMAX` is the user's two-digit-year setting, kept per calendar, read through
+    the original; `IsValidLocale(LCID_INSTALLED)` reads `Nls\Locale\0000007F` and the language
+    group exactly as XP does (through ntdll -- see below);
+  * formatting checks XP's flag rules, gives the invariant locale's own format when the caller
+    gave none, and has the original format it as English with that explicit format
+    (`exnls_formats.c`); the ANSI forms convert in and out as XP's do;
+  * the enumerations call the procedure with the invariant locale's one format of each kind
+    (`exnls_enum.c`).
+
+**Why a module of its own.** user32.dll and gdi32.dll import these functions, and csrss.exe loads
+both at boot (winsrv.dll imports user32, gdi32 and kernel32): with the timestamp bump that
+invalidates stale bindings, the module behind these forwarders is loaded into csrss.exe, winlogon
+and lsass as well as every program. ExKernel imports advapi32, which csrss never loads; ExNls
+imports kernel32 alone (it reaches ntdll's NtOpenKey/NtQueryValueKey/NtClose through
+GetProcAddress for IsValidLocale), never imports a function kernel32 forwards back to it, and
+does nothing in DllMain but look up the 30 originals (a call that arrives before its DllMain does
+the lookup itself). A forwarder that leads back into ExNls (a kernel32 without the aliases) is
+recognised through `__ImageBase` and never called.
+
+**Linguistic casing and character types: what acceptance run #24 taught.** The first version
+removed `LCMAP_LINGUISTIC_CASING` from invariant requests, on the theory that Windows 2000 refuses
+the flag and that it changes nothing for a locale without casing exceptions. Run #24's on-target
+test disproved both: `LCMapStringW(0x7F, LCMAP_LINGUISTIC_CASING | LCMAP_UPPERCASE)` answered
+with the file system casing where XP's record has the linguistic one. The question was then
+settled by measurement, not reading: a probe recorded, for every BMP code unit, both casings
+(`LCMAP_UPPERCASE`/`LOWERCASE` with and without `LCMAP_LINGUISTIC_CASING`) in eleven locales
+(English, French, Greek, Russian, Lithuanian, Japanese, Chinese, Turkish, both Azeris, and the
+invariant locale on XP) plus the flag rules, on Windows XP SP3 and on Windows 2000 SP4. Results:
+  * the file system casing is the same on both systems and in every locale, Turkish included
+    (1309 BMP characters, no differences);
+  * linguistic casing differs from it in 17 characters for every locale (U+0130 -> i, U+0131 -> I,
+    the title-case digraphs U+01C5/01C8/01CB/01F2, the Greek symbol letters U+0390/03B0/03D0-03D6/
+    03F0/03F1), and Turkish and Azeri (Latin) add i -> U+0130 and I -> U+0131; XP's invariant
+    locale is English here (no Turkic i);
+  * **Windows 2000 implements `LCMAP_LINGUISTIC_CASING` natively, with XP's results for every
+    locale and XP's flag rules** (alone, or with both UPPER and LOWER, it is ERROR_INVALID_FLAGS).
+So ExNls hands the flags to Windows 2000 untouched: an invariant request is answered as an English
+one, which is exactly XP's answer. The same run showed that Windows 2000's character-type tables
+differ from XP's for every locale (no C1_DEFINED bit, a few C2/C3 values) -- a property of the
+system, not of the invariant locale -- so the on-target test now compares the invariant locale's
+character types with English's on the machine under test, as it already did for sorting; and
+that Windows 2000's `GetStringTypeExW`, unlike `GetStringTypeW`, validates its locale and refused
+0x007F, so GetStringTypeExW joined the redirected functions (alias 1131).
+
+**Verification.** On the host, `test/host/exnls_hosttest.py` (1930 checks, ASan/UBSan/LSan):
+every answer ExNls gives from its own data equals XP's record value for value; what it hands
+Windows 2000 for each invariant request (LCMapString's flags reach it unchanged, linguistic casing
+included); pass-through of every other locale (arguments, result, last error) for all 30
+functions; the three resolution paths and the lazy one; the registry path of LCID_INSTALLED; no
+leak. 33 mutants of the module, all killed by the checks. On the target, `nlsinvarianttest.exe`
+(NLSINVT.EXE in the acceptance run) checks all 2007 observations against XP's record.
+
+**Result (upgrade acceptance run #24).** With ExNls, Word's File > Help shows the activation block
+-- "Product Activation Required", the product (Microsoft Office Professional Plus 2010) and the
+applications it contains, "Change Product Key" -- and "Product ID: 02260-018-0000106-48511" under
+"About Microsoft Word"; the machine boots with ExNls loaded in csrss, winlogon and lsass, and the
+other on-target tests are unchanged. Upgrade acceptance run #25, with GetStringTypeExW redirected
+and LCMapString's flags passed through: `NLSINVT.EXE` passes all six groups -- all 2007 of XP's
+answers (locale information 971, validity 34, sorting 640, character types 9, formats 119,
+calendars 234) -- and AESPROV 20/20, FILECOPY 15/15, CRYPT32 26/26, FAULTREP 8/8, OLEI8 6384/6384,
+`/dstatus` OOB_GRACE 0x4004F00C, 9 of 10 applications start (PowerPoint waits for DirectX 9.0c).
+
 ### Windows File Protection: the catalog must name the operating system (OSAttr) (2026-12-08)
 
 The augmented system DLLs survive WFP through ExWrapper's own signed catalog (see the WFP

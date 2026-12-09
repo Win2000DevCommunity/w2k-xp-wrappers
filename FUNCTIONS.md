@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **632 functions** across **21 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **662 functions** across **22 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -752,6 +752,43 @@ redirected export is an existing crypt32 export that leads here and calls the ge
 Redirected (the genuine routine at the ordinal-only alias 1100):
 
 - ✓ `CryptProtectData` (the description is optional, as on XP: a NULL one is stored empty)
+
+## `exnls` — KERNEL32.DLL locale functions  (30 exports)
+
+Windows XP's invariant locale (`LOCALE_INVARIANT`, LCID 0x007F). The augmented kernel32
+redirects these existing exports here (originals at its ordinal-only aliases 1102..1131);
+every locale but the invariant one passes through to the genuine Windows 2000 routine.
+
+- ✓ `CompareStringA`
+- ✓ `CompareStringW`
+- ✓ `EnumCalendarInfoA`
+- ✓ `EnumCalendarInfoExA`
+- ✓ `EnumCalendarInfoExW`
+- ✓ `EnumCalendarInfoW`
+- ✓ `EnumDateFormatsA`
+- ✓ `EnumDateFormatsExA`
+- ✓ `EnumDateFormatsExW`
+- ✓ `EnumDateFormatsW`
+- ✓ `EnumTimeFormatsA`
+- ✓ `EnumTimeFormatsW`
+- ✓ `GetCalendarInfoA`
+- ✓ `GetCalendarInfoW`
+- ✓ `GetCurrencyFormatA`
+- ✓ `GetCurrencyFormatW`
+- ✓ `GetDateFormatA`
+- ✓ `GetDateFormatW`
+- ✓ `GetLocaleInfoA`
+- ✓ `GetLocaleInfoW`
+- ✓ `GetNumberFormatA`
+- ✓ `GetNumberFormatW`
+- ✓ `GetStringTypeA`
+- ✓ `GetStringTypeExA`
+- ✓ `GetStringTypeExW` (Windows 2000's validates its locale, unlike GetStringTypeW, and refused 0x007F)
+- ✓ `GetTimeFormatA`
+- ✓ `GetTimeFormatW`
+- ✓ `IsValidLocale`
+- ✓ `LCMapStringA` (flags untouched, `LCMAP_LINGUISTIC_CASING` included: Windows 2000 implements it as XP does)
+- ✓ `LCMapStringW` (likewise)
 
 ## `exurlmon` — URLMON.DLL  (4 exports)
 

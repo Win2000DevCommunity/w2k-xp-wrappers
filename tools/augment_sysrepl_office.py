@@ -88,6 +88,12 @@ ordinal-only aliases 1100 (CopyFileExW) and 1101 (CopyFileExA), in the order
 of KERNEL32_REDIRECTS below, which the C file mirrors as
 EX_NATIVE_KERNEL32_ROUTINE. kernel32's own callers (CopyFileW, CopyFileA,
 CopyFileExA, MoveFile*) reach the genuine code directly and are unaffected.
+The locale functions (CompareString, LCMapString, GetLocaleInfo, IsValidLocale,
+GetStringTypeEx/GetStringTypeA, the formatting functions, GetCalendarInfo and
+the enumerations, W and A) are repointed at ExNls (modules/exnls/), which adds
+Windows XP's invariant locale (LOCALE_INVARIANT) and passes every other locale
+to the originals, kept at the aliases 1102..1131 (GetStringTypeExW, appended, at
+1131: Windows 2000 validates its locale although the wide form never uses it).
 
 oleaut32 gets Windows XP's OLE Automation additions (ExOleaut.dll,
 modules/exoleaut/):
@@ -244,15 +250,37 @@ CRYPTOAPI_REDIRECTS = (
     "CryptEncrypt", "CryptDecrypt", "CryptSignHashA", "CryptSignHashW", "CryptVerifySignatureA",
     "CryptVerifySignatureW")
 
-# kernel32 exports repointed at ExKernel (modules/exkernel/exkernel_filecopy.c):
-# CopyFileExW/A accept Windows XP's COPY_FILE_ALLOW_DECRYPTED_DESTINATION,
-# which the Windows 2000 copy engine refuses (bit 0x8 is one of its private
-# flags) and which Office 2010's document cache CSI.DLL passes -- SharePoint
-# Workspace ends with exit code -5 without it. The ORDER is a contract with
-# EX_NATIVE_KERNEL32_ROUTINE in that file: the original of entry N stays
+# kernel32 exports repointed at an ExWrapper module, as (name, module):
+#  * ExKernel (modules/exkernel/exkernel_filecopy.c): CopyFileExW/A accept
+#    Windows XP's COPY_FILE_ALLOW_DECRYPTED_DESTINATION, which the Windows 2000
+#    copy engine refuses (bit 0x8 is one of its private flags) and which Office
+#    2010's document cache CSI.DLL passes -- SharePoint Workspace ends with
+#    exit code -5 without it;
+#  * ExNls (modules/exnls/): the locale functions, which answer Windows XP's
+#    invariant locale (LOCALE_INVARIANT, 0x007F) that Windows 2000 lacks and
+#    pass every other locale to the original. Office 2010's licence client
+#    compares its licence type with CompareStringW(LOCALE_INVARIANT, ...): on
+#    Windows 2000 no comparison matched and File > Help showed no activation
+#    status and no product ID. ExNls imports kernel32 alone, because csrss.exe
+#    loads user32/gdi32, which import these functions, at boot.
+# The ORDER is a contract with EX_NATIVE_KERNEL32_ROUTINE in exkernel_filecopy.c
+# (entries 0-1) and EXNLS_NATIVE_ROUTINE in modules/exnls/exnls_private.h
+# (entries 2.., EXNLS_FIRST_ALIAS_ORDINAL 1102): the original of entry N stays
 # reachable at ordinal KERNEL32_FIRST_ALIAS + N. Never reorder; append only.
 KERNEL32_FIRST_ALIAS = 1100
-KERNEL32_REDIRECTS = ("CopyFileExW", "CopyFileExA")
+KERNEL32_REDIRECTS = (
+    ("CopyFileExW", "ExKernel"), ("CopyFileExA", "ExKernel"),
+    ("CompareStringW", "ExNls"), ("CompareStringA", "ExNls"), ("LCMapStringW", "ExNls"),
+    ("LCMapStringA", "ExNls"), ("GetLocaleInfoW", "ExNls"), ("GetLocaleInfoA", "ExNls"),
+    ("IsValidLocale", "ExNls"), ("GetStringTypeExA", "ExNls"), ("GetStringTypeA", "ExNls"),
+    ("GetNumberFormatW", "ExNls"), ("GetNumberFormatA", "ExNls"), ("GetCurrencyFormatW", "ExNls"),
+    ("GetCurrencyFormatA", "ExNls"), ("GetDateFormatW", "ExNls"), ("GetDateFormatA", "ExNls"),
+    ("GetTimeFormatW", "ExNls"), ("GetTimeFormatA", "ExNls"), ("GetCalendarInfoW", "ExNls"),
+    ("GetCalendarInfoA", "ExNls"), ("EnumDateFormatsW", "ExNls"), ("EnumDateFormatsA", "ExNls"),
+    ("EnumDateFormatsExW", "ExNls"), ("EnumDateFormatsExA", "ExNls"), ("EnumTimeFormatsW", "ExNls"),
+    ("EnumTimeFormatsA", "ExNls"), ("EnumCalendarInfoW", "ExNls"), ("EnumCalendarInfoA", "ExNls"),
+    ("EnumCalendarInfoExW", "ExNls"), ("EnumCalendarInfoExA", "ExNls"),
+    ("GetStringTypeExW", "ExNls"))
 
 # oleaut32 exports repointed at ExOleaut (modules/exoleaut/): the Variant and
 # SafeArray routines whose Windows 2000 code refuses VT_I8/VT_UI8, the BSTR
@@ -280,8 +308,8 @@ CRYPT32_REDIRECTS = ("CryptProtectData",)
 
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
-             "KERNEL32.DLL": [(name, "ExKernel." + name, KERNEL32_FIRST_ALIAS + index)
-                              for index, name in enumerate(KERNEL32_REDIRECTS)],
+             "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
+                              for index, (name, module) in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
                               for index, name in enumerate(OLEAUT32_REDIRECTS)],
              "CRYPT32.DLL":  [(name, "ExCrypt." + name, CRYPT32_FIRST_ALIAS + index)

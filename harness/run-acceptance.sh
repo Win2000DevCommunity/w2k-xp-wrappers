@@ -140,6 +140,10 @@ if wait_for_serial 'GAES3-FAULTREP-RC' 300; then
     log "Windows XP error reporting (faultrep.dll, ntdll's loader lock) test:"
     grep -a 'FAULTREP:\|GAES3-FAULTREP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-NLSINV-RC' 300; then
+    log "Windows XP invariant locale (ExNls) test:"
+    grep -a 'NLSINV:\|GAES3-NLSINV' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-OLEI8-RC' 900; then
     log "64-bit integer OLE Automation comparison (report: data disk \\LOGS\\OLEI8RPT.TXT):"
     grep -a 'OLEAUTI8:\|GAES3-OLEI8' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

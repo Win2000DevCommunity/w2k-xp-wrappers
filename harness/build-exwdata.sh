@@ -26,6 +26,9 @@
 #   FAULTRPT.EXE       on-target test of what Windows XP's error reporting needs:
 #                      ntdll's loader-lock functions and _vsnwprintf (ExNtdll),
 #                      faultrep.dll from the xpsys payload, its event sources
+#   NLSINVT.EXE        on-target test of Windows XP's invariant locale (ExNls):
+#                      every locale function asked about LOCALE_INVARIANT must
+#                      answer as Windows XP SP3 does (test/nlsinvariant_xp.h)
 #   OLEI8.EXE          on-target comparison of 64-bit integer OLE Automation
 #                      (VT_I8/VT_UI8, SetOaNoCache) between Windows XP's oleaut32
 #   XPOLEAUT.DLL       and ExWrapper's; XPOLEAUT.DLL is Windows XP SP3's own
@@ -128,6 +131,8 @@ CRYPT32_TEST_BINARY="$REPO_DIR/build/crypt32test.exe"
 [ -f "$CRYPT32_TEST_BINARY" ] || fail "missing $CRYPT32_TEST_BINARY (run build/build.sh)"
 FAULTREP_TEST_BINARY="$REPO_DIR/build/faultreptest.exe"
 [ -f "$FAULTREP_TEST_BINARY" ] || fail "missing $FAULTREP_TEST_BINARY (run build/build.sh)"
+NLSINVARIANT_TEST_BINARY="$REPO_DIR/build/nlsinvarianttest.exe"
+[ -f "$NLSINVARIANT_TEST_BINARY" ] || fail "missing $NLSINVARIANT_TEST_BINARY (run build/build.sh)"
 OLEI8_BINARY="$REPO_DIR/build/oleauti8test.exe"
 [ -f "$OLEI8_BINARY" ] || fail "missing $OLEI8_BINARY (run build/build.sh)"
 XP_OLEAUT32_REFERENCE="${EXW_XP_OLEAUT32:-/tmp/claude-0/xpref/OLEAUT32.XPSP3.DLL}"
@@ -205,6 +210,7 @@ mcopy -o -i "$FAT_TARGET" "$OFFSMOKE_BINARY"                 "::/OFFSMOKE.EXE"
 mcopy -o -i "$FAT_TARGET" "$FILECOPY_BINARY"                 "::/FILECOPY.EXE"
 mcopy -o -i "$FAT_TARGET" "$CRYPT32_TEST_BINARY"             "::/CRYPT32T.EXE"
 mcopy -o -i "$FAT_TARGET" "$FAULTREP_TEST_BINARY"            "::/FAULTRPT.EXE"
+mcopy -o -i "$FAT_TARGET" "$NLSINVARIANT_TEST_BINARY"        "::/NLSINVT.EXE"
 mcopy -o -i "$FAT_TARGET" "$OLEI8_BINARY"                    "::/OLEI8.EXE"
 mdel -i "$FAT_TARGET" "::/XPOLEAUT.DLL" >/dev/null 2>&1 || true
 mdel -i "$FAT_TARGET" "::/OLEI8RPT.TXT" >/dev/null 2>&1 || true

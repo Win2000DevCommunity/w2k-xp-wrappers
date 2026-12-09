@@ -1,0 +1,56 @@
+/*===========================================================================
+  exnls.c -- ExNls.dll: Windows XP's invariant locale (LOCALE_INVARIANT,
+             LCID 0x007F) for Windows 2000.
+
+  WHY
+  Windows XP added the invariant locale, a locale of no language and no
+  country whose data never changes, for results that must not depend on the
+  user's language: comparing keywords, parsing and printing machine-readable
+  text. Programs built for XP pass it to the locale functions freely. Windows
+  2000 has no such locale; every one of those calls fails there with
+  ERROR_INVALID_PARAMETER, and a failed CompareString reads as "not equal".
+  Office 2010 shows it plainly: its licence client compares the licence's
+  "office-LicenseType" policy with CompareStringW(LOCALE_INVARIANT, ...), and
+  on Windows 2000 no licence type ever matched, so File > Help showed neither
+  the product's activation status nor its product ID; its COM loader compares
+  in-process server names with "mscoree.dll" the same way.
+
+  HOW
+  The augmented kernel32 (tools/augment_sysrepl_office.py, applied on the
+  machine by the installer's recipe) forwards its locale functions here --
+  CompareString, LCMapString, GetStringTypeExW/A, GetStringTypeA, GetLocaleInfo,
+  IsValidLocale, the number/currency/date/time formatting functions,
+  GetCalendarInfo and the format and calendar enumerations, W and A -- and
+  keeps each original routine at an ordinal-only alias (exnls_native.c).
+  Every request about any other locale goes to that original unchanged. A
+  request about LOCALE_INVARIANT is answered as Windows XP SP3 answers it:
+    * sorting, case mapping and character types with Windows' default
+      tables, through English (United States), the locale those tables
+      belong to (exnls_sorting.c);
+    * locale and calendar information from Windows XP's own invariant-locale
+      data, with Windows XP's buffer and flag rules (exnls_localeinfo.c,
+      exnls_invariant_data.c);
+    * formatting with the invariant locale's formats and English names
+      (exnls_formats.c), and the enumerations (exnls_enum.c).
+  test/nlsinvarianttest.c checks every one of those answers against the
+  record of Windows XP SP3's (test/nlsinvariant_xp.h).
+
+  CONSTRAINTS
+  user32.dll and gdi32.dll import these functions and csrss.exe loads both
+  at boot, so this module runs in csrss.exe, winlogon.exe and lsass.exe as
+  well as in every program. It imports kernel32.dll only, keeps no state but
+  the routine addresses it looks up once, and does nothing else in DllMain.
+===========================================================================*/
+#include "exnls_private.h"
+
+#define DLL_PROCESS_ATTACH_REASON 1
+
+BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
+{
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH_REASON) {
+        DisableThreadLibraryCalls((HMODULE)instance);   /* no per-thread work */
+        ExNlsResolveNativeRoutines();
+    }
+    return TRUE;
+}

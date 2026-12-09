@@ -1,0 +1,40 @@
+;============================================================================
+; exnls.def -- export table for ExNls.dll
+;
+; The kernel32 locale functions the augmented kernel32 forwards here, under
+; their exact Win32 names (kernel32's forwarders read "ExNls.<name>"). Each
+; answers Windows XP's invariant locale (LOCALE_INVARIANT) itself and passes
+; every other locale to the genuine Windows 2000 routine.
+;============================================================================
+LIBRARY ExNls.dll
+EXPORTS
+    CompareStringW=ExNlsCompareStringW
+    CompareStringA=ExNlsCompareStringA
+    LCMapStringW=ExNlsLCMapStringW
+    LCMapStringA=ExNlsLCMapStringA
+    GetLocaleInfoW=ExNlsGetLocaleInfoW
+    GetLocaleInfoA=ExNlsGetLocaleInfoA
+    IsValidLocale=ExNlsIsValidLocale
+    GetStringTypeExA=ExNlsGetStringTypeExA
+    GetStringTypeA=ExNlsGetStringTypeA
+    GetNumberFormatW=ExNlsGetNumberFormatW
+    GetNumberFormatA=ExNlsGetNumberFormatA
+    GetCurrencyFormatW=ExNlsGetCurrencyFormatW
+    GetCurrencyFormatA=ExNlsGetCurrencyFormatA
+    GetDateFormatW=ExNlsGetDateFormatW
+    GetDateFormatA=ExNlsGetDateFormatA
+    GetTimeFormatW=ExNlsGetTimeFormatW
+    GetTimeFormatA=ExNlsGetTimeFormatA
+    GetCalendarInfoW=ExNlsGetCalendarInfoW
+    GetCalendarInfoA=ExNlsGetCalendarInfoA
+    EnumDateFormatsW=ExNlsEnumDateFormatsW
+    EnumDateFormatsA=ExNlsEnumDateFormatsA
+    EnumDateFormatsExW=ExNlsEnumDateFormatsExW
+    EnumDateFormatsExA=ExNlsEnumDateFormatsExA
+    EnumTimeFormatsW=ExNlsEnumTimeFormatsW
+    EnumTimeFormatsA=ExNlsEnumTimeFormatsA
+    EnumCalendarInfoW=ExNlsEnumCalendarInfoW
+    EnumCalendarInfoA=ExNlsEnumCalendarInfoA
+    EnumCalendarInfoExW=ExNlsEnumCalendarInfoExW
+    EnumCalendarInfoExA=ExNlsEnumCalendarInfoExA
+    GetStringTypeExW=ExNlsGetStringTypeExW

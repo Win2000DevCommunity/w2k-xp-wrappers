@@ -446,8 +446,12 @@ Workspace (GROOVE.EXE) now starts -- its exit -5 (Windows XP's CopyFileEx flags)
 (Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and, given MSXML 3.0 SP9 or later
 (section 2a), its first-run wizard creates the account (Windows XP's `CryptProtectData`,
 ExCrypt) and its Launchbar opens; offline it then reports "Cannot contact provisioning server.",
-as it does on any computer without a network; the "About" pane under File > Help shows no
-product ID. Check the licensing state with `cscript
+as it does on any computer without a network. File > Help shows the licence as on Windows XP --
+the activation status ("Product Activation Required" for a KMS client without a KMS host), the
+product and its applications, "Change Product Key", and the product ID under "About" -- since
+ExNls gives Windows 2000 Windows XP's invariant locale, which Office's licence client compares
+the licence type with (`DEFERRED_LOWLEVEL.md`, "File > Help shows no product ID"). Check the
+licensing state with `cscript
 "%ProgramFiles%\Microsoft Office\Office14\OSPP.VBS" /dstatus` -- it works on Windows 2000 with the
 current ExWrapper (a KMS client installation without a KMS host reports "---OOB_GRACE---",
 0x4004F00C, 30 days of grace, exactly as on Windows XP), and the applications accept that license.

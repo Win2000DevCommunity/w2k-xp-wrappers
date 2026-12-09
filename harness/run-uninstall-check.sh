@@ -20,9 +20,14 @@
 #                      acceptance run leaves (vm/w2kinstall/w2krun-acceptance.img);
 #                      a sparse scratch copy is booted, the image stays as it is
 # Environment:
-#   EXW_PRISTINE_DLLS  the Windows 2000 originals of the augmented DLLs (test lab
-#                      only, never committed or shipped); default
-#                      /tmp/claude-0/w2kpristine
+#   EXW_PRISTINE_DLLS  the originals of the augmented DLLs as the machine had them
+#                      before ExWrapper (test lab only, never committed or
+#                      shipped): Windows 2000 SP4 + Rollup 1 + Internet Explorer 6
+#                      SP1, the installer's prerequisite, whose shlwapi.dll and
+#                      urlmon.dll replace Windows 2000's; default
+#                      /tmp/claude-0/w2kpristine-ie6sp1 (/tmp/claude-0/w2kpristine,
+#                      without Internet Explorer 6 SP1, is the build's input,
+#                      not a machine's originals)
 #   EXW_REFERENCE_IMAGE  the clean Windows 2000 image the machine was installed
 #                      from (default vm/w2kinstall/w2kclean-ru1.img, the acceptance
 #                      runs' master): Windows' own Windows Installer files are
@@ -42,11 +47,11 @@
 # "OFFLINE-RESULT: clean".
 #============================================================================
 set -eu
-[ $# -eq 1 ] || { sed -n '2,43p' "$0" >&2; exit 2; }
+[ $# -eq 1 ] || { sed -n '2,48p' "$0" >&2; exit 2; }
 INSTALLED_IMAGE="$1"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VM_DIR=/home/claude/vm
-PRISTINE_DLLS="${EXW_PRISTINE_DLLS:-/tmp/claude-0/w2kpristine}"
+PRISTINE_DLLS="${EXW_PRISTINE_DLLS:-/tmp/claude-0/w2kpristine-ie6sp1}"
 UNINSTALLER_MODE="${EXW_UNINSTALLER:-installed}"
 REFERENCE_IMAGE="${EXW_REFERENCE_IMAGE:-/home/claude/vm/w2kinstall/w2kclean-ru1.img}"
 PACKAGE_DIR="$REPO_DIR/dist/ExWrapperSetup"

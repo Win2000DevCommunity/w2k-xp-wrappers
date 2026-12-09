@@ -69,6 +69,7 @@ exbcrypt:Bcrypt:0x25000000
 exwmiutils:wmiutils:0x28000000:oleaut32.lib
 excrypt:ExCrypt:0x29000000
 exurlmon:ExUrlmon:0x2A000000:exshlwap.lib
+exnls:ExNls:0x14000000
 "
 
 echo "== import libraries =="
@@ -177,6 +178,17 @@ echo "== sppdigitalpid.exe (on-target probe of Office's product ID through SPP) 
 clang $CFLAGS ../test/sppdigitalpid.c -o sppdigitalpid.obj
 lld-link $LDEXE sppdigitalpid.obj kernel32.lib /out:sppdigitalpid.exe
 PES="$PES sppdigitalpid.exe"
+
+echo "== nlsinvarianttest.exe (on-target test of Windows XP's invariant locale) =="
+# Run on Windows 2000 after installing ExWrapper: every locale function asked
+# about LOCALE_INVARIANT (GetLocaleInfo, IsValidLocale, CompareString,
+# LCMapString, GetStringType, the formatting functions, GetCalendarInfo and
+# the enumerations, W and A) must answer exactly as Windows XP SP3 does
+# (test/nlsinvariant_xp.h, recorded on XP with "nlsinvarianttest.exe dump").
+# Console and COM1, "NLSINV:" lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS -I../test ../test/nlsinvarianttest.c -o nlsinvarianttest.obj
+lld-link $LDEXE nlsinvarianttest.obj kernel32.lib /out:nlsinvarianttest.exe
+PES="$PES nlsinvarianttest.exe"
 
 echo "== oleauti8test.exe (on-target comparison test of 64-bit integer OLE Automation) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
