@@ -113,6 +113,14 @@ the enumerations, W and A) are repointed at ExNls (modules/exnls/), which adds
 Windows XP's invariant locale (LOCALE_INVARIANT) and passes every other locale
 to the originals, kept at the aliases 1102..1131 (GetStringTypeExW, appended, at
 1131: Windows 2000 validates its locale although the wide form never uses it).
+The version functions (GetVersion, GetVersionExA/W, VerifyVersionInfoA/W) are
+repointed at ExVersion (modules/exversion/), which answers the modules the
+AppCompat entry "*" names -- the Office 2010 family's -- Windows XP SP3 in any
+program, and a program given another version with Windows XP's rules, and
+passes every other call to the originals, kept at the aliases 1132..1136:
+Office's MSO.DLL and SharePoint Workspace's GROOVEEX.DLL refuse Windows 2000 in
+their DllMain, also in programs that are not Office (Explorer, a program that
+sends mail through Simple MAPI).
 
 oleaut32 gets Windows XP's OLE Automation additions (ExOleaut.dll,
 modules/exoleaut/):
@@ -347,11 +355,20 @@ CRYPTOAPI_REDIRECTS = (
 #    compares its licence type with CompareStringW(LOCALE_INVARIANT, ...): on
 #    Windows 2000 no comparison matched and File > Help showed no activation
 #    status and no product ID. ExNls imports kernel32 alone, because csrss.exe
-#    loads user32/gdi32, which import these functions, at boot.
+#    loads user32/gdi32, which import these functions, at boot;
+#  * ExVersion (modules/exversion/): the version functions, which answer the
+#    modules the AppCompat entry "*" names (the Office 2010 family's) Windows
+#    XP SP3 in every program -- MSO.DLL and GROOVEEX.DLL refuse Windows 2000 in
+#    their DllMain, also in Explorer and in programs sending mail through Simple
+#    MAPI -- and a program given another version with Windows XP's rules, and
+#    pass every other call to the original. advapi32 and msvcrt import these
+#    functions, so ExVersion too imports kernel32 alone.
 # The ORDER is a contract with EX_NATIVE_KERNEL32_ROUTINE in exkernel_filecopy.c
-# (entries 0-1) and EXNLS_NATIVE_ROUTINE in modules/exnls/exnls_private.h
-# (entries 2.., EXNLS_FIRST_ALIAS_ORDINAL 1102): the original of entry N stays
-# reachable at ordinal KERNEL32_FIRST_ALIAS + N. Never reorder; append only.
+# (entries 0-1), EXNLS_NATIVE_ROUTINE in modules/exnls/exnls_private.h
+# (entries 2..31, EXNLS_FIRST_ALIAS_ORDINAL 1102) and EXV_NATIVE_ROUTINE in
+# modules/exversion/exversion_private.h (entries 32..36, EXV_FIRST_ALIAS_ORDINAL
+# 1132): the original of entry N stays reachable at ordinal
+# KERNEL32_FIRST_ALIAS + N. Never reorder; append only.
 KERNEL32_FIRST_ALIAS = 1100
 KERNEL32_REDIRECTS = (
     ("CopyFileExW", "ExKernel"), ("CopyFileExA", "ExKernel"),
@@ -365,7 +382,9 @@ KERNEL32_REDIRECTS = (
     ("EnumDateFormatsExW", "ExNls"), ("EnumDateFormatsExA", "ExNls"), ("EnumTimeFormatsW", "ExNls"),
     ("EnumTimeFormatsA", "ExNls"), ("EnumCalendarInfoW", "ExNls"), ("EnumCalendarInfoA", "ExNls"),
     ("EnumCalendarInfoExW", "ExNls"), ("EnumCalendarInfoExA", "ExNls"),
-    ("GetStringTypeExW", "ExNls"))
+    ("GetStringTypeExW", "ExNls"),
+    ("GetVersion", "ExVersion"), ("GetVersionExA", "ExVersion"), ("GetVersionExW", "ExVersion"),
+    ("VerifyVersionInfoA", "ExVersion"), ("VerifyVersionInfoW", "ExVersion"))
 
 # oleaut32 exports repointed at ExOleaut (modules/exoleaut/): the Variant and
 # SafeArray routines whose Windows 2000 code refuses VT_I8/VT_UI8, the BSTR

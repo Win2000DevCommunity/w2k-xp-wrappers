@@ -13,6 +13,9 @@
         file is not a PE image the loader could map).
     imageversion_hostdriver entry <text>
         Print "product=<n>" for ExcEntryRequiredProduct(<text>) (0 = none).
+    imageversion_hostdriver version <text>
+        Print "version=<major>.<minor>.<build>.<servicepack>" for
+        ExcEntryVersion(<text>), or "none" when it refuses the text.
 
   Built with gcc -m32 (the i386 data model the module is written for) under
   AddressSanitizer + UndefinedBehaviorSanitizer. The mapping buffer is
@@ -110,10 +113,28 @@ static int command_entry(const char *text)
     return 0;
 }
 
+static int command_version(const char *text)
+{
+    size_t length = strlen(text), i;
+    WCHAR *wide = (WCHAR *)malloc((length + 1) * sizeof(WCHAR));      /* exact size */
+    EXC_VERSION version;
+    if (wide == NULL) return 2;
+    for (i = 0; i < length; i++) wide[i] = (WCHAR)(unsigned char)text[i];
+    wide[length] = 0;
+    if (ExcEntryVersion(wide, &version))
+        printf("version=%lu.%lu.%u.%u\n", (unsigned long)version.major, (unsigned long)version.minor,
+               (unsigned)version.build, (unsigned)version.servicePack);
+    else
+        puts("none");
+    free(wide);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 3 && strcmp(argv[1], "image") == 0) return command_image(argv[2]);
-    if (argc == 3 && strcmp(argv[1], "entry") == 0) return command_entry(argv[2]);
-    fprintf(stderr, "usage: %s image <pe-file> | entry <text>\n", argv[0]);
+    if (argc == 3 && strcmp(argv[1], "image") == 0)   return command_image(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "entry") == 0)   return command_entry(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "version") == 0) return command_version(argv[2]);
+    fprintf(stderr, "usage: %s image <pe-file> | entry <text> | version <text>\n", argv[0]);
     return 2;
 }

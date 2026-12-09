@@ -233,27 +233,79 @@ End Sub
 '---------------------------------------------------------------------------
 ' Access
 '---------------------------------------------------------------------------
+' Access writes a database as it goes, and the database engine keeps the file
+' open while any Database object of it is alive -- the one this script gets
+' from CurrentDb included. Windows records a file's size in its directory
+' entry when the file is flushed or closed, not on every write, and
+' FileSystemObject reads that entry: while the engine still has the file open
+' the size it reports is a stale one (0, 64 KB or 128 KB in the acceptance
+' runs, for a database that ends up 280 KB). So the save is judged after the
+' engine has closed the file, which it signals by deleting the database's
+' lock file (<name>.laccdb), and the database is then opened again and its
+' table read back, as the other applications' documents are.
+
+' Waits up to 30 seconds for the database engine to close a database: true
+' once the database's lock file is gone.
+Function DatabaseClosed(databasePath)
+    Const kWaitStepMilliseconds = 250
+    Const kWaitLimitMilliseconds = 30000
+    Dim lockFilePath, waitedMilliseconds
+    lockFilePath = fileSystem.BuildPath(fileSystem.GetParentFolderName(databasePath), _
+                                        fileSystem.GetBaseName(databasePath) & ".laccdb")
+    waitedMilliseconds = 0
+    Do While fileSystem.FileExists(lockFilePath) And waitedMilliseconds < kWaitLimitMilliseconds
+        WScript.Sleep kWaitStepMilliseconds
+        waitedMilliseconds = waitedMilliseconds + kWaitStepMilliseconds
+    Loop
+    DatabaseClosed = Not fileSystem.FileExists(lockFilePath)
+End Function
+
 Sub TestAccess()
-    Dim access, database, count, detail
+    Dim access, database, databasePath, count, secondPerson, closeError, detail
     On Error Resume Next
     Set access = CreateObject("Access.Application")
     If Err.Number <> 0 Then
         Verdict False, "access-start", ErrorText()
         Exit Sub
     End If
-    RemoveFile outputFolder & "\access.accdb"
+    databasePath = outputFolder & "\access.accdb"
+    RemoveFile databasePath
     Err.Clear
-    access.NewCurrentDatabase outputFolder & "\access.accdb"
+    access.NewCurrentDatabase databasePath
     Set database = access.CurrentDb
     database.Execute "CREATE TABLE People (ID LONG, Name TEXT(50))"
     database.Execute "INSERT INTO People (ID, Name) VALUES (1, 'Ada')"
     database.Execute "INSERT INTO People (ID, Name) VALUES (2, 'Grace')"
     count = access.DCount("*", "People")
     Verdict Err.Number = 0 And count = 2, "access-table", ErrorText()
+
+    ' Save: let go of this script's Database object, close the database, and
+    ' judge the file once the engine has closed it.
     Err.Clear
+    Set database = Nothing
     access.CloseCurrentDatabase
-    Verdict Err.Number = 0 And FileWritten(outputFolder & "\access.accdb", detail), "access-save", _
-            ErrorText() & detail
+    closeError = ErrorText()
+    If closeError <> "" Then
+        Verdict False, "access-save", closeError
+    ElseIf Not DatabaseClosed(databasePath) Then
+        Verdict False, "access-save", "(the database is still open 30 s after closing it)"
+    Else
+        Verdict FileWritten(databasePath, detail), "access-save", detail
+    End If
+
+    ' Open the saved database again and read the table back.
+    Err.Clear
+    access.OpenCurrentDatabase databasePath
+    count = 0
+    secondPerson = ""
+    If Err.Number = 0 Then
+        count = access.DCount("*", "People")
+        secondPerson = access.DLookup("Name", "People", "ID = 2")
+        If IsNull(secondPerson) Then secondPerson = ""   ' no such row
+    End If
+    Verdict Err.Number = 0 And count = 2 And secondPerson = "Grace", "access-reopen", ErrorText()
+    access.CloseCurrentDatabase
+
     Err.Clear
     access.Quit
     Verdict Err.Number = 0, "access-quit", ErrorText()

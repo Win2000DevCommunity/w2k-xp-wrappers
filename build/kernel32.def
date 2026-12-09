@@ -213,3 +213,6 @@ SignalObjectAndWait@16
 IsBadStringPtrW@8
 IsBadStringPtrA@8
 LocalSize@4
+VerSetConditionMask@16
+SetUnhandledExceptionFilter@4
+VerifyVersionInfoA@16

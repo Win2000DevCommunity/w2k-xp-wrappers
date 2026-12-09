@@ -18,7 +18,8 @@ Windows 2000. This suite checks:
     signature, a truncated block, or offsets outside the image;
   * that corrupted images never make it read outside the mapped image or
     misbehave (AddressSanitizer + UndefinedBehaviorSanitizer, 32-bit build);
-  * the "product=" qualifier parser;
+  * the "product=" qualifier parser, and the entry's version parser
+    (ExcEntryVersion, which ExCompat and ExVersion share);
   * optionally, real binaries: if EXC_IMAGE_SAMPLES names one or more
     directories (separated by ':') of PE files -- e.g. an Office 2010 install
     and a Windows 2000 system32, which are not redistributed with this
@@ -249,6 +250,15 @@ def entry_cases():
     ]
     for text, expected in expectations:
         check(run("entry", text) == "product=%d" % expected, "qualifier %r -> %d" % (text, expected))
+    versions = [
+        ("5.1.2600.3 product=14", "version=5.1.2600.3"), ("5.1.2600.3", "version=5.1.2600.3"),
+        ("5.1", "version=5.1.0.0"), ("5.1.2600", "version=5.1.2600.0"), ("6.0.6002.2", "version=6.0.6002.2"),
+        ("5.1.70000.3", "version=5.1.4464.3"),          # the build is a USHORT, as in the PEB
+        ("5", "none"), ("xp", "none"), ("", "none"), (".1.2600.3", "version=0.1.2600.3"),
+        ("5.1.2600.3.9", "version=5.1.2600.3"),
+    ]
+    for text, expected in versions:
+        check(run("version", text) == expected, "entry version %r -> %s" % (text, expected))
 
 
 def sample_cases():

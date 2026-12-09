@@ -55,6 +55,13 @@
 #   DEVMODET.EXE       on-target test of Windows XP's IsValidDevmodeW/A
 #                      (winspool.drv -> ExSpool): the DEVMODE checks, the name
 #                      fix-up, read-only and unreadable pages
+#   VERSIONT.EXE       on-target test of ExVersion (kernel32's version functions
+#   VERPRB14.DLL       answered by the module that asks): the program and
+#   VERPRB11.DLL       VERPRB11.DLL (product 11) get Windows 2000's answers,
+#                      VERPRB14.DLL (product 14, the Office 2010 family's) loads
+#                      past its Windows XP SP3 check and gets Windows XP SP3's;
+#                      MSO.DLL, GROOVEEX.DLL and Simple MAPI outside Office; run
+#                      again with /given after ExCompatCfg /set VERSIONT.EXE xpsp3
 #   MDUMPT.EXE         on-target comparison of Windows XP's minidump writer and
 #                      reader (ExDbghelp, through the system dbghelp.dll) with
 #   XPDBGHL.DLL        Windows XP SP3's own dbghelp.dll, byte for byte; XPDBGHL.DLL
@@ -173,6 +180,12 @@ XPNAMES_TEST_BINARY="$REPO_DIR/build/xpnamestest.exe"
 [ -f "$XPNAMES_TEST_BINARY" ] || fail "missing $XPNAMES_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
+VERSION_TEST_BINARY="$REPO_DIR/build/versiontest.exe"
+[ -f "$VERSION_TEST_BINARY" ] || fail "missing $VERSION_TEST_BINARY (run build/build.sh)"
+VERSION_PROBE14_BINARY="$REPO_DIR/build/verprb14.dll"
+[ -f "$VERSION_PROBE14_BINARY" ] || fail "missing $VERSION_PROBE14_BINARY (run build/build.sh)"
+VERSION_PROBE11_BINARY="$REPO_DIR/build/verprb11.dll"
+[ -f "$VERSION_PROBE11_BINARY" ] || fail "missing $VERSION_PROBE11_BINARY (run build/build.sh)"
 MINIDUMP_TEST_BINARY="$REPO_DIR/build/minidumptest.exe"
 [ -f "$MINIDUMP_TEST_BINARY" ] || fail "missing $MINIDUMP_TEST_BINARY (run build/build.sh)"
 XP_DBGHELP_REFERENCE="${EXW_XP_DBGHELP:-/tmp/claude-0/xpdbghelp/DBGHELP.DLL}"
@@ -264,6 +277,9 @@ mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
+mcopy -o -i "$FAT_TARGET" "$VERSION_TEST_BINARY"             "::/VERSIONT.EXE"
+mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE14_BINARY"          "::/VERPRB14.DLL"
+mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE11_BINARY"          "::/VERPRB11.DLL"
 mcopy -o -i "$FAT_TARGET" "$MINIDUMP_TEST_BINARY"            "::/MDUMPT.EXE"
 mdel -i "$FAT_TARGET" "::/XPDBGHL.DLL" >/dev/null 2>&1 || true
 mdeltree -i "$FAT_TARGET" "::/MDUMPS" >/dev/null 2>&1 || true

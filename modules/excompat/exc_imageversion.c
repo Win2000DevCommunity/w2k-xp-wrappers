@@ -1,9 +1,10 @@
 /*===========================================================================
   exc_imageversion.c -- the product version of a mapped PE image, and the
-                        product qualifier of an AppCompat entry (see
-                        exc_imageversion.h for what and why). Pure computation:
-                        no Win32 calls and no allocation, so the same source
-                        builds into ExCompat.dll and into the host unit test.
+                        version and product qualifier of an AppCompat entry
+                        (see exc_imageversion.h for what and why). Pure
+                        computation: no Win32 calls and no allocation, so the
+                        same source builds into ExCompat.dll, ExVersion.dll and
+                        the host unit test.
 ===========================================================================*/
 #include "exc_imageversion.h"
 
@@ -184,6 +185,32 @@ BOOL ExcImageProductMajor(EXC_IMAGE_READER read, void *readerContext,
 
     *productMajor = ExcLoadU32(versionHead + EXC_VERSION_FIXED_OFFSET +
                                EXC_FIXED_PRODUCT_MS_INDEX * 4) >> 16;
+    return TRUE;
+}
+
+/* Parse an unsigned decimal number at *cursor, advancing it past the digits. */
+static ULONG ExcParseUnsigned(const WCHAR **cursor)
+{
+    const WCHAR *text = *cursor;
+    ULONG value = 0;
+    while (*text >= '0' && *text <= '9') { value = value * 10 + (ULONG)(*text - '0'); text++; }
+    *cursor = text;
+    return value;
+}
+
+BOOL ExcEntryVersion(const WCHAR *entry, EXC_VERSION *version)
+{
+    const WCHAR *cursor = entry;
+
+    if (entry == NULL || version == NULL) return FALSE;
+    version->major = ExcParseUnsigned(&cursor);
+    if (*cursor != '.') return FALSE;
+    cursor++;
+    version->minor       = ExcParseUnsigned(&cursor);
+    version->build       = 0;
+    version->servicePack = 0;
+    if (*cursor == '.') { cursor++; version->build       = (USHORT)ExcParseUnsigned(&cursor); }
+    if (*cursor == '.') { cursor++; version->servicePack = (USHORT)ExcParseUnsigned(&cursor); }
     return TRUE;
 }
 

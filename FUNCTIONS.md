@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **674 functions** across **24 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **679 functions** across **25 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -852,3 +852,24 @@ last error and the whole buffer, in one emulator) and on Windows XP and Windows 
 
 - ✓ `IsValidDevmodeW` (the fixed header, dmSize + dmDriverExtra inside the buffer, a DWORD-aligned public part before driver data, every field in dmFields inside dmSize -- else FALSE, ERROR_INVALID_DATA; a device or form name without a NUL gets one in its last character; unreadable or read-only names: FALSE, STATUS_ACCESS_VIOLATION, as XP's exception handler answers)
 - ✓ `IsValidDevmodeA` (the same over DEVMODEA)
+
+## `exversion` — KERNEL32.DLL version functions  (5 exports)
+
+kernel32's version functions, answered by the module that asks. The augmented kernel32 forwards
+the five names here and keeps Windows 2000's own at the ordinal-only aliases 1132..1136. A module
+whose version resource gives the product the module entry `*` of
+`HKLM\SOFTWARE\ExWrapper\AppCompat` names (`5.1.2600.3 product=14`, `ExCompatCfg /preset
+office2010`: Office 2010's MSO.DLL, GROOVEEX.DLL and the rest) sees that version -- Windows XP SP3
+-- in any program, while the program and its other modules keep Windows 2000's; a program ExCompat
+or ExSpoof gave another version keeps it in every module; everything else is passed to Windows
+2000's own function. Where the answer is not Windows 2000's it is Windows XP SP3's own code,
+ported from its kernel32 and ntdll (`modules/exversion/exversion_verify.c`, which ExCompat
+shares). Held to Windows XP's ntdll and, as the shipped DLL, to Windows XP's and Windows 2000's
+kernel32 in one emulator by `test/host/exversion_hosttest.py`; on the target by
+`test/versiontest.c`.
+
+- ✓ `GetVersion` (XP's packing of major, minor, build and platform: 0x0A280105 for Windows XP SP3)
+- ✓ `GetVersionExW` (OSVERSIONINFOW / OSVERSIONINFOEXW, else ERROR_INSUFFICIENT_BUFFER; the policy's version and "Service Pack N"; an empty service-pack text where the system has none; no Terminal Server suite on a workstation; the machine's platform, suite and product type)
+- ✓ `GetVersionExA` (OSVERSIONINFOA / OSVERSIONINFOEXA over GetVersionExW, the text through RtlUnicodeStringToAnsiString; TRUE when that conversion succeeds)
+- ✓ `VerifyVersionInfoW` (RtlVerifyVersionInfo: the suite only when the type mask asks, VER_AND / VER_OR; major, minor, service-pack major and minor in order with the condition handed down; the minor version and service-pack minor compared as decimal text; build, platform and product type each on its own; marked and unmarked condition masks; STATUS_INVALID_PARAMETER -> ERROR_BAD_ARGUMENTS, STATUS_REVISION_MISMATCH -> ERROR_OLD_WIN_VERSION)
+- ✓ `VerifyVersionInfoA` (the members -- not the text -- copied into an OSVERSIONINFOEXW for VerifyVersionInfoW)

@@ -182,6 +182,18 @@ if [ -z "$PHASE_B_MODE" ]; then
     fi
 fi
 
+#--- ExVersion: the version functions answered by the module that asks -------
+if wait_for_serial 'GAES3-VERSION-RC' 1200; then
+    log "ExVersion (kernel32's version functions by the asking module; Office's modules outside Office) test:"
+    grep -a 'VERSION:\|GAES3-VERSION-RC' "$SERIAL_LOG" | grep -av 'GAES3-VERSIONGIVEN' | tr -d '\r' | \
+        awk '/GAES3-VERSION-RC/{print; exit} {print}' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-VERSIONGIVEN-RC' 600; then
+    log "ExVersion test again, the program given Windows XP SP3 by ExCompat (/given):"
+    sed -n '/GAES3-VERSION-RC/,/GAES3-VERSIONGIVEN-RC/p' "$SERIAL_LOG" | grep -a 'VERSION:\|GAES3-VERSIONGIVEN' | \
+        tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+
 #--- the installed Office, checked (OFFCHECK.BAT) -----------------------------
 wait_for_serial 'OFFCHECK-DSTATUS-RC\|OFFCHECK-NO-OFFICE' 3600 && log "licensing checked (+$(elapsed_minutes) min):"
 grep -a 'GAES3-XPMSXML3\|OFFCHECK-NO-\|OFFCHECK-OSPPWMI\|OFFCHECK-WMIUTILS\|OFFCHECK-DSTATUS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

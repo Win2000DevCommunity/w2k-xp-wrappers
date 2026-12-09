@@ -92,6 +92,7 @@
  *============================================================================*/
 #include "excore.h"
 #include "exc_imageversion.h"   /* product version of a mapped image (AppCompat qualifier) */
+#include "../exversion/exversion_verify.h"   /* Windows XP's VerifyVersionInfo rules (shared with ExVersion) */
 
 /*---------------------------------------------------------------------------
   kernel32 primitives. kernel32 is loaded in every process before the
@@ -271,15 +272,8 @@ typedef NTSTATUS (WINAPI *PFN_NtQueryValueKey)(HANDLE keyHandle, EXC_UNICODE_STR
                                          ULONG length, ULONG *resultLength);
 typedef NTSTATUS (WINAPI *PFN_NtClose)(HANDLE handle);
 
-/*---------------------------------------------------------------------------
-  The version to impersonate, once decided.
----------------------------------------------------------------------------*/
-typedef struct _EXC_VERSION {
-    ULONG  major;
-    ULONG  minor;
-    USHORT build;
-    USHORT servicePack;
-} EXC_VERSION;
+/* The version to impersonate, once decided, is an EXC_VERSION
+   (exc_imageversion.h, shared with ExVersion.dll). */
 
 /*===========================================================================
   Small, CRT-free string helpers (ExCompat links no C runtime).
@@ -297,16 +291,6 @@ static ULONG ExcWideLen(const WCHAR *s)
 static WCHAR ExcLowerW(WCHAR c)
 {
     return (c >= 'A' && c <= 'Z') ? (WCHAR)(c + 32) : c;
-}
-
-/* Parse an unsigned decimal number from *cursor, advancing it past the digits. */
-static ULONG ExcParseUnsigned(const WCHAR **cursor)
-{
-    const WCHAR *s = *cursor;
-    ULONG v = 0;
-    while (*s >= '0' && *s <= '9') { v = v * 10 + (ULONG)(*s - '0'); s++; }
-    *cursor = s;
-    return v;
 }
 
 /*
@@ -448,23 +432,9 @@ static BOOL ExcReadStringValue(PFN_NtOpenKey ntOpenKey, PFN_NtQueryValueKey ntQu
     return (i > 0);
 }
 
-/*
- * Decode an explicit "major.minor.build.servicepack" string (ExWrapper's own
- * store). Returns TRUE when at least a major and minor were present.
- */
-static BOOL ExcParseExplicitVersion(const WCHAR *text, EXC_VERSION *ver)
-{
-    const WCHAR *cursor = text;
-    ver->major = ExcParseUnsigned(&cursor);
-    if (*cursor != '.') return FALSE;
-    cursor++;
-    ver->minor = ExcParseUnsigned(&cursor);
-    ver->build = 0;
-    ver->servicePack = 0;
-    if (*cursor == '.') { cursor++; ver->build       = (USHORT)ExcParseUnsigned(&cursor); }
-    if (*cursor == '.') { cursor++; ver->servicePack = (USHORT)ExcParseUnsigned(&cursor); }
-    return TRUE;
-}
+/* An explicit "major.minor.build.servicepack" string (ExWrapper's own store)
+   is decoded by ExcEntryVersion (exc_imageversion.c), which ExVersion.dll
+   shares, so both read an entry identically. */
 
 /*
  * Map a fcwin2k / AppCompatFlags "Layers" token to a concrete version. Ordered
@@ -634,7 +604,7 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
        only when this image is of that product; otherwise the search goes on. */
     if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, ctx->baseName, value, 128) &&
-        ExcParseExplicitVersion(value, ver) && ExcEntryAppliesToThisImage(value))
+        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value))
         return TRUE;
 
     /* (1b) The same store keyed by the stem of a numbered self-copy, so an
@@ -643,7 +613,7 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
     if (ExcDeriveStemName(ctx->baseName, stem, MAX_PATH) &&
         ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
-        ExcParseExplicitVersion(value, ver) && ExcEntryAppliesToThisImage(value))
+        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value))
         return TRUE;
 
     /* (2) The fcwin2k / Layers store, keyed by full image path. */
@@ -682,142 +652,66 @@ static BOOL ExcHasLoaderRelax(const EXC_IMAGE_CONTEXT *ctx)
 /*===========================================================================
   VerifyVersionInfo support.
 
-  Unlike GetVersion / GetVersionEx, the Windows 2000 kernel32!VerifyVersionInfoW
-  does NOT read the per-process PEB version fields; it compares against the
-  machine-wide version. Patching the PEB therefore leaves VerifyVersionInfo
-  answering 5.0, so an installer's "is this at least Windows XP?" test still
-  fails. ExCompat fixes that in the compatible process ONLY, by redirecting
-  kernel32!VerifyVersionInfoW in memory to the reimplementation below, which
-  evaluates the request against the version GetVersionExW now reports (spoofed
-  from the patched PEB). Nothing on disk is changed and no other process is
-  affected: writing kernel32's code page is copy-on-write, so the redirect is
-  private to this process.
+  Windows 2000's kernel32!VerifyVersionInfoW judges a request against
+  ntdll!RtlGetVersion, which reads the version fields of this process's PEB --
+  the fields ExCompat has just given the impersonated version -- but it judges
+  with Windows 2000's rules, which answer some requests differently from
+  Windows XP's (it compares an uninitialised suite mask the type mask does not
+  ask about, and reads two conditions of an unmarked condition mask otherwise;
+  ../exversion/exversion_verify.h has the details). A program given Windows
+  XP's version was written against Windows XP's answers, so ExCompat points
+  kernel32!VerifyVersionInfoW, in the compatible process only, at
+  ExcVerifyVersionInfoW below: Windows XP's own rules
+  (../exversion/exversion_verify.c, the code ExVersion.dll answers with)
+  against the version GetVersionExW reports in this process. kernel32's
+  VerifyVersionInfoA asks VerifyVersionInfoW, so it follows.
+
+  An augmented kernel32 forwards VerifyVersionInfoW to ExVersion.dll, which
+  answers every module of a program given another version with Windows XP's
+  rules itself; GetProcAddress then returns ExVersion's routine rather than
+  code inside kernel32, and ExCompat leaves it alone. Nothing on disk is
+  changed and no other process is affected: writing kernel32's code page is
+  copy-on-write, so the redirect is private to this process.
 ===========================================================================*/
-typedef struct {
-    DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId;
-    WCHAR szCSDVersion[128];
-    WORD  wServicePackMajor, wServicePackMinor, wSuiteMask;
-    BYTE  wProductType, wReserved;
-} EXC_OSVERSIONINFOEXW;
-
-#define VER_MINORVERSION_      0x0000001
-#define VER_MAJORVERSION_      0x0000002
-#define VER_BUILDNUMBER_       0x0000004
-#define VER_PLATFORMID_        0x0000008
-#define VER_SERVICEPACKMINOR_  0x0000010
-#define VER_SERVICEPACKMAJOR_  0x0000020
-#define VER_SUITENAME_         0x0000040
-#define VER_PRODUCT_TYPE_      0x0000080
-
-#define VER_EQUAL_             1
-#define VER_GREATER_           2
-#define VER_GREATER_EQUAL_     3
-#define VER_LESS_              4
-#define VER_LESS_EQUAL_        5
-#define VER_AND_               6
-#define VER_OR_                7
-#define ERROR_OLD_WIN_VERSION_ 1150
-
-/* The 3-bit comparison operator the condition mask holds for one field; field
-   condition i sits at bit 3*i, with i == log2(fieldBit). */
-static DWORD ExcFieldCondition(ULONGLONG mask, DWORD fieldBit)
-{
-    DWORD index = 0, b = fieldBit;
-    while (b > 1) { b >>= 1; index++; }
-    return (DWORD)((mask >> (index * 3)) & 7);
-}
-
-/* Compare one hierarchical version field; *keepGoing is set when the values are
-   equal so the caller proceeds to the next, finer field (what lets 6.0 satisfy
-   a ">= 5.1" test even though its minor number is lower). */
-static BOOL ExcCompareField(DWORD actual, DWORD required, DWORD op, BOOL *keepGoing)
-{
-    *keepGoing = FALSE;
-    switch (op) {
-        case VER_EQUAL_:
-            if (actual != required) return FALSE;
-            *keepGoing = TRUE; return TRUE;
-        case VER_GREATER_:
-        case VER_GREATER_EQUAL_:
-            if (actual > required) return TRUE;
-            if (actual < required) return FALSE;
-            *keepGoing = TRUE; return TRUE;
-        case VER_LESS_:
-        case VER_LESS_EQUAL_:
-            if (actual < required) return TRUE;
-            if (actual > required) return FALSE;
-            *keepGoing = TRUE; return TRUE;
-        default:
-            return FALSE;
-    }
-}
-
-/* Compare one independent field (platform id, build, product type). */
-static BOOL ExcCompareIndependent(DWORD actual, DWORD required, DWORD op)
-{
-    switch (op) {
-        case VER_EQUAL_:         return actual == required;
-        case VER_GREATER_:       return actual >  required;
-        case VER_GREATER_EQUAL_: return actual >= required;
-        case VER_LESS_:          return actual <  required;
-        case VER_LESS_EQUAL_:    return actual <= required;
-        default:                 return FALSE;
-    }
-}
 
 /*
- * The redirect target for kernel32!VerifyVersionInfoW in a compatible process.
- * It re-runs the documented RtlVerifyVersionInfo comparison using the version
- * GetVersionExW now reports (spoofed major/minor/build/service pack from the
- * patched PEB, genuine suite mask and product type), so a "major/minor >= 5.1"
- * style test succeeds exactly as it would on the impersonated OS.
+ * The redirect target for kernel32!VerifyVersionInfoW in a compatible process:
+ * Windows XP's VerifyVersionInfoW against the version GetVersionExW reports
+ * here (the impersonated numbers from the PEB, the machine's suite mask and
+ * product type), with Windows XP's RtlGetVersion rule for the suite applied.
  */
-BOOL WINAPI ExcVerifyVersionInfoW(void *lpvi, DWORD dwTypeMask, ULONGLONG cond)
+BOOL WINAPI ExcVerifyVersionInfoW(void *requested, DWORD typeMask, ULONGLONG conditionMask)
 {
-    EXC_OSVERSIONINFOEXW *req = (EXC_OSVERSIONINFOEXW *)lpvi;
-    EXC_OSVERSIONINFOEXW cur;
-    BOOL  keepGoing = TRUE;
-    ULONG i;
+    EXV_OSVERSIONINFOEXW current;
+    NTSTATUS             status;
+    DWORD                errorToSet;
+    BOOL                 result;
+    ULONG                i;
 
-    for (i = 0; i < sizeof(cur); i++) ((BYTE *)&cur)[i] = 0;
-    cur.dwOSVersionInfoSize = sizeof(cur);
-    if (!GetVersionExW(&cur)) return FALSE;
-
-    /* Independent conditions first: product type, suite mask, platform id. */
-    if (dwTypeMask & VER_PRODUCT_TYPE_)
-        if (!ExcCompareIndependent(cur.wProductType, req->wProductType,
-                                   ExcFieldCondition(cond, VER_PRODUCT_TYPE_))) goto mismatch;
-    if (dwTypeMask & VER_SUITENAME_) {
-        DWORD op = ExcFieldCondition(cond, VER_SUITENAME_);
-        if (op == VER_AND_)     { if ((cur.wSuiteMask & req->wSuiteMask) != req->wSuiteMask) goto mismatch; }
-        else if (op == VER_OR_) { if (req->wSuiteMask && !(cur.wSuiteMask & req->wSuiteMask)) goto mismatch; }
-        else goto mismatch;
+    /* RtlVerifyVersionInfo refuses an empty type mask before it reads the
+       version. */
+    if (typeMask == 0) {
+        status = EXV_STATUS_INVALID_PARAMETER;
+    } else {
+        for (i = 0; i < sizeof(current); i++) ((BYTE *)&current)[i] = 0;
+        current.dwOSVersionInfoSize = EXV_OSVERSIONINFOEXW_SIZE;
+        if (!GetVersionExW(&current)) return FALSE;
+        ExvHideTerminalSuiteOnWorkstation(&current);
+        status = ExvVerifyVersionInfo((const EXV_OSVERSIONINFOEXW *)requested, typeMask,
+                                      conditionMask, &current);
     }
-    if (dwTypeMask & VER_PLATFORMID_)
-        if (!ExcCompareIndependent(cur.dwPlatformId, req->dwPlatformId,
-                                   ExcFieldCondition(cond, VER_PLATFORMID_))) goto mismatch;
+    result = ExvVerifyResult(status, &errorToSet);
+    if (errorToSet != 0) SetLastError(errorToSet);
+    return result;
+}
 
-    /* Hierarchical version: major, minor, service-pack major, minor, build. */
-    if (dwTypeMask & VER_MAJORVERSION_)
-        if (!ExcCompareField(cur.dwMajorVersion, req->dwMajorVersion,
-                             ExcFieldCondition(cond, VER_MAJORVERSION_), &keepGoing)) goto mismatch;
-    if (keepGoing && (dwTypeMask & VER_MINORVERSION_))
-        if (!ExcCompareField(cur.dwMinorVersion, req->dwMinorVersion,
-                             ExcFieldCondition(cond, VER_MINORVERSION_), &keepGoing)) goto mismatch;
-    if (keepGoing && (dwTypeMask & VER_SERVICEPACKMAJOR_))
-        if (!ExcCompareField(cur.wServicePackMajor, req->wServicePackMajor,
-                             ExcFieldCondition(cond, VER_SERVICEPACKMAJOR_), &keepGoing)) goto mismatch;
-    if (keepGoing && (dwTypeMask & VER_SERVICEPACKMINOR_))
-        if (!ExcCompareField(cur.wServicePackMinor, req->wServicePackMinor,
-                             ExcFieldCondition(cond, VER_SERVICEPACKMINOR_), &keepGoing)) goto mismatch;
-    if (keepGoing && (dwTypeMask & VER_BUILDNUMBER_))
-        if (!ExcCompareField(cur.dwBuildNumber, req->dwBuildNumber,
-                             ExcFieldCondition(cond, VER_BUILDNUMBER_), &keepGoing)) goto mismatch;
-    return TRUE;
-
-mismatch:
-    SetLastError(ERROR_OLD_WIN_VERSION_);
-    return FALSE;
+/* TRUE when address lies inside the image mapped at moduleBase (its
+   SizeOfImage: base + e_lfanew -> PE header; the optional header at +0x18;
+   SizeOfImage at its offset 0x38). */
+static BOOL ExcAddressInsideImage(const void *address, const BYTE *moduleBase)
+{
+    DWORD sizeOfImage = *(const DWORD *)(moduleBase + *(const DWORD *)(moduleBase + 0x3C) + 0x18 + 0x38);
+    return (const BYTE *)address >= moduleBase && (const BYTE *)address < moduleBase + sizeOfImage;
 }
 
 /*
@@ -826,6 +720,7 @@ mismatch:
  * only in a compatible process and only after the PEB has been spoofed, so the
  * handler observes the impersonated version. The page's protection is restored
  * afterwards; the copy-on-write fault keeps the edit private to this process.
+ * Nothing is written when kernel32 forwards the function (to ExVersion.dll).
  */
 static void ExcInstallVerifyVersionInfoHook(void)
 {
@@ -838,6 +733,7 @@ static void ExcInstallVerifyVersionInfoHook(void)
     if (k32 == NULL) return;
     target = (BYTE *)GetProcAddress(k32, "VerifyVersionInfoW");
     if (target == NULL) return;
+    if (!ExcAddressInsideImage(target, (const BYTE *)k32)) return;   /* served by ExVersion */
     if (target[0] == 0xE9) return;          /* already redirected                 */
 
     if (!VirtualProtect(target, 5, 0x40 /* PAGE_EXECUTE_READWRITE */, &oldProtect))
@@ -1211,7 +1107,7 @@ static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *
 
     if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, name, value, 128) &&
-        ExcParseExplicitVersion(value, ver)) {
+        ExcEntryVersion(value, ver)) {
         *requiredProduct = ExcEntryRequiredProduct(value);
         return TRUE;
     }
@@ -1219,7 +1115,7 @@ static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *
     if (ExcDeriveStemName(name, stem, MAX_PATH) &&
         ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
-        ExcParseExplicitVersion(value, ver)) {
+        ExcEntryVersion(value, ver)) {
         *requiredProduct = ExcEntryRequiredProduct(value);
         return TRUE;
     }

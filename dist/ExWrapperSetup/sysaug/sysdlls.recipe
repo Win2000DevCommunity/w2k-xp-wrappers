@@ -224,6 +224,11 @@ alias 1128 EnumCalendarInfoA
 alias 1129 EnumCalendarInfoExW
 alias 1130 EnumCalendarInfoExA
 alias 1131 GetStringTypeExW
+alias 1132 GetVersion
+alias 1133 GetVersionExA
+alias 1134 GetVersionExW
+alias 1135 VerifyVersionInfoA
+alias 1136 VerifyVersionInfoW
 redirect CompareStringA ExNls.CompareStringA
 redirect CompareStringW ExNls.CompareStringW
 redirect CopyFileExA ExKernel.CopyFileExA
@@ -253,9 +258,14 @@ redirect GetStringTypeExA ExNls.GetStringTypeExA
 redirect GetStringTypeExW ExNls.GetStringTypeExW
 redirect GetTimeFormatA ExNls.GetTimeFormatA
 redirect GetTimeFormatW ExNls.GetTimeFormatW
+redirect GetVersion ExVersion.GetVersion
+redirect GetVersionExA ExVersion.GetVersionExA
+redirect GetVersionExW ExVersion.GetVersionExW
 redirect IsValidLocale ExNls.IsValidLocale
 redirect LCMapStringA ExNls.LCMapStringA
 redirect LCMapStringW ExNls.LCMapStringW
+redirect VerifyVersionInfoA ExVersion.VerifyVersionInfoA
+redirect VerifyVersionInfoW ExVersion.VerifyVersionInfoW
 end
 dll MSV1_0.DLL 5.0.2195.6926
 alias 1001 LsaApInitializePackage

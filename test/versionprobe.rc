@@ -1,0 +1,33 @@
+/*===========================================================================
+  versionprobe.rc -- the version resource of the version test's probe DLLs.
+  Built twice, with VERSIONPROBE_PRODUCT_MAJOR 14 (VERPRB14.DLL: the product
+  version of the Office 2010 family, which the module policy names) and 11
+  (VERPRB11.DLL: a product the policy does not name). ExVersion reads only
+  the numeric product version of VS_FIXEDFILEINFO, as ExCompat does.
+===========================================================================*/
+#ifndef VERSIONPROBE_PRODUCT_MAJOR
+#define VERSIONPROBE_PRODUCT_MAJOR 14
+#endif
+
+1 VERSIONINFO
+FILEVERSION     VERSIONPROBE_PRODUCT_MAJOR,0,0,1
+PRODUCTVERSION  VERSIONPROBE_PRODUCT_MAJOR,0,0,1
+FILEFLAGSMASK   0x3F
+FILEFLAGS       0x0
+FILEOS          0x40004
+FILETYPE        0x2
+FILESUBTYPE     0x0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "ExWrapper version test probe\0"
+            VALUE "ProductName", "ExWrapper version test\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

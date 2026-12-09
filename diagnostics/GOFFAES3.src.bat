@@ -217,6 +217,19 @@ dir /s /b "%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform" > %LOGS
 if exist "%SystemRoot%\Debug\UserMode\userenv.log" copy /y "%SystemRoot%\Debug\UserMode\userenv.log" %LOGS%\USERENV.TXT >nul
 regedit /e %LOGS%\PROFLIST.TXT "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
 
+rem --- 5b. ExVersion: kernel32's version functions answered by the module that
+rem        asks -- the Office 2010 family's modules see Windows XP SP3 in any
+rem        program, everything else keeps Windows 2000's answers -- then
+rem        MSO.DLL, GROOVEEX.DLL and Simple MAPI in this program, which is not
+rem        Office; and again with the program itself given Windows XP SP3 by
+rem        ExCompat (every module then sees it) ---
+if exist %SRC%\VERSIONT.EXE %SRC%\VERSIONT.EXE /office "%SRC%\Microsoft Office\Office14"
+if exist %SRC%\VERSIONT.EXE echo GAES3-VERSION-RC=%errorlevel% >COM1
+if exist %SRC%\VERSIONT.EXE "%EXW%\ExCompatCfg.exe" /set VERSIONT.EXE xpsp3 >nul 2>&1
+if exist %SRC%\VERSIONT.EXE %SRC%\VERSIONT.EXE /given
+if exist %SRC%\VERSIONT.EXE echo GAES3-VERSIONGIVEN-RC=%errorlevel% >COM1
+if exist %SRC%\VERSIONT.EXE "%EXW%\ExCompatCfg.exe" /del VERSIONT.EXE >nul 2>&1
+
 rem --- 6. the installed Office, checked: licensing, applications, logs ---
 rem     SharePoint Workspace needs MSXML 3.0 SP9 or later (Microsoft's MSXML 3.0
 rem     update for Windows 2000 SP4, KB955069). Test lab: when the data disk

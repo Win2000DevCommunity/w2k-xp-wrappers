@@ -9,6 +9,15 @@
  * compatibility for this application" -- but revertible to a clean default and
  * never touching the system-wide version.
  *
+ * The same store holds the MODULE entry "*", which ExVersion.dll reads (the
+ * augmented kernel32 forwards its version functions there): the version every
+ * module of one product sees, in whichever program loads it -- e.g.
+ * "* = 5.1.2600.3 product=14": every Office 2010 module sees Windows XP SP3,
+ * also in Explorer and in a program sending mail through Simple MAPI. It must
+ * name its product (ExCompatCfg refuses "*" without /product, and ExVersion
+ * ignores such an entry): without one it would change every module of every
+ * program.
+ *
  * COMMANDS
  *   ExCompatCfg /status
  *       Show whether the resident is registered and list every saved entry.
@@ -22,12 +31,17 @@
  *       gives product version N.x (stored as "<version> product=N"), so a
  *       same-named program of another product release is left alone.
  *
+ *   ExCompatCfg /set * <version> /product N
+ *       Save the module entry: every module whose version resource gives
+ *       product version N.x sees <version>, in every program.
+ *
  *   ExCompatCfg /preset office2010
  *       Save, in one step, an XP SP3 entry restricted to product 14 for every
  *       program of the Office 2010 family that loads the suite's MSO.DLL --
- *       which refuses, in its DllMain, any Windows older than XP. A name that
- *       already has an entry keeps it (an administrator's choice is never
- *       overwritten).
+ *       which refuses, in its DllMain, any Windows older than XP -- and the
+ *       module entry "*" for product 14, for Office's modules in programs that
+ *       are not Office. A name that already has an entry keeps it (an
+ *       administrator's choice is never overwritten).
  *
  *   ExCompatCfg /unpreset office2010
  *       Remove the preset's entries -- only those still holding exactly the
@@ -469,11 +483,25 @@ static BOOL AppendProductQualifier(WCHAR *stored, DWORD storedChars, const WCHAR
     return TRUE;
 }
 
+/* The name of the module entry ExVersion.dll reads: "*" (no file can be named
+   so, so it never matches a program's own entry). */
+static const WCHAR kModuleEntryName[] = { '*', 0 };
+
+static BOOL IsModuleEntryName(const WCHAR *name)
+{
+    return WEqualI(name, kModuleEntryName);
+}
+
 static int CmdSet(const WCHAR *image, const WCHAR *verArg, const WCHAR *productArg)
 {
     HANDLE key;
     WCHAR  stored[64];
     if (image == NULL || image[0] == 0) { PrintA("ExCompatCfg: /set needs an image name.\r\n"); return 1; }
+    if (IsModuleEntryName(image) && productArg == NULL) {
+        /* without a product the entry would change every module of every program */
+        PrintA("ExCompatCfg: the module entry * needs /product N (the product its modules belong to).\r\n");
+        return 1;
+    }
     if (!ResolveVersion(verArg, stored, 64)) { PrintA("ExCompatCfg: unrecognised version.\r\n"); return 1; }
     if (productArg != NULL && !AppendProductQualifier(stored, 64, productArg)) {
         PrintA("ExCompatCfg: /product needs a number from 1 to 65535.\r\n");
@@ -521,6 +549,14 @@ static int CmdDel(const WCHAR *image)
   and repair paths run. Each entry is restricted to product 14, so a
   same-named program of another release (Word 2003's WINWORD.EXE runs natively
   on Windows 2000) keeps seeing Windows 2000.
+
+  The preset also saves the module entry "*" for product 14 (ExVersion.dll):
+  Office's modules are loaded by programs that are not Office too -- Explorer
+  loads SharePoint Workspace's GROOVEEX.DLL, which refuses anything older than
+  Windows XP SP3 in its DllMain, and every program that sends mail through
+  Simple MAPI loads Outlook's OLMAPI32.DLL and with it MSO.DLL -- and there
+  only those modules see Windows XP SP3, while the program and its other
+  modules keep seeing Windows 2000.
 ===========================================================================*/
 static const char *const kOffice2010Programs[] = {
     /* the applications (Visio, Project and SharePoint Designer 2010 are the
@@ -536,6 +572,8 @@ static const char *const kOffice2010Programs[] = {
     "SETLANG.EXE", "VPREVIEW.EXE", "XL12CNV.EXE",
     /* maintenance: the setup controller and the Office Source Engine */
     "SETUP.EXE", "OSE.EXE",
+    /* every Office 2010 module, in every program (ExVersion.dll) */
+    "*",
 };
 #define OFFICE2010_PRODUCT_ARG  L"14"
 
@@ -678,7 +716,9 @@ static int CmdStatus(void)
         LONG  rc = RegEnumValueW(key, index, name, &cchName, NULL, &type, (BYTE *)data, &cbData);
         if (rc != 0) break;
         data[(cbData / sizeof(WCHAR)) < 64 ? (cbData / sizeof(WCHAR)) : 63] = 0;
-        PrintA("  "); PrintW(name); PrintA("  ->  "); PrintW(data); PrintA("\r\n");
+        PrintA("  "); PrintW(name); PrintA("  ->  "); PrintW(data);
+        if (IsModuleEntryName(name)) PrintA("   (every module of that product, in every program)");
+        PrintA("\r\n");
         index++;
     }
     if (index == 0) PrintA("  (none)\r\n");
@@ -723,7 +763,9 @@ static void Usage(void)
            "  /set <image.exe> [ver] [/product N]\r\n"
            "                            save compat (ver: xpsp3|xpsp2|.. or 5.1.2600.3);\r\n"
            "                            /product N: only for product version N.x\r\n"
-           "  /preset office2010        save the Office 2010 programs (XP SP3, product 14)\r\n"
+           "  /set * <ver> /product N   every module of product N sees ver (in any program)\r\n"
+           "  /preset office2010        save the Office 2010 programs and modules (XP SP3,\r\n"
+           "                            product 14)\r\n"
            "  /unpreset office2010      remove those preset entries\r\n"
            "  /del <image.exe>          remove one saved entry\r\n"
            "  /clear                    remove all saved entries\r\n"

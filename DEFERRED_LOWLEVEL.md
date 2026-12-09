@@ -2302,6 +2302,24 @@ but kernel32 does not forward them, and Office's answer to "not there" is the sa
 implementation not yet held to Windows XP SP3's own (its exact answers on a machine whose policy
 is AlwaysOff); they stay ExKernel's until it is.
 
+**The second trace: failed LoadLibrary (run #34).** The same run traced kernel32!LoadLibraryExW's
+failure branch (0x7C59082D: ESI the status, [EBP+8] the name; LoadLibraryA/W and LoadLibraryExA
+end there too) and recorded each caller. Office's processes fail to load only what they fail to
+load on Windows XP as well: resource DLLs of languages not installed, a private usp10.dll in the
+Office folder before the system's, the .NET runtime (`mscoree.dll`, which MSO tries for managed
+add-ins: Windows XP has no .NET Framework of its own either), Vista's `dwmapi.dll`, and
+PowerPoint's `d3d9.dll` (DirectX 9.0c, the user's prerequisite). One failure is Windows 2000's
+alone: **Explorer cannot load SharePoint Workspace's shell extension, GROOVEEX.DLL**
+(STATUS_DLL_INIT_FAILED, four times a session). A static initializer (0x4949BE88) stores
+GetVersionExW's OSVERSIONINFOEXW and sets its "supported" flag only when 0x494992C3(0, 3) -- "Windows
+XP with Service Pack 3, or later" -- is true; the DLL's DllMain (0x49462EAC) returns FALSE without
+that flag. In Office's own processes the extension loads (a file dialog in Word, say), because
+ExCompat raises the version their images see; Explorer is not an Office program, and ExCompat's
+mechanism -- the version fields of the process's PEB, which every version API reads -- answers a
+whole process, never one module in it: raising Explorer's would hand Windows XP's version to every
+shell extension and to the shell itself. Fixed by answering the version per module (ExVersion,
+next section).
+
 Validated:
 * host: `test/host/exaugment_hosttest.py` -- the installer's augmenter on each pristine DLL gives
   the build's exports (COMCTL32.DLL and WINSPOOL.DRV among them), and the committed recipe on
@@ -2319,6 +2337,130 @@ Validated:
   on Windows 2000 + ExWrapper.
 * acceptance: upgrade runs #32 and #33 (below in HANDOFF/STATUS.md); the uninstall check restores
   comctl32.dll and winspool.drv with the other originals.
+
+### Office's modules outside Office: the Windows version answered per module (ExVersion) (2026-12-09)
+
+**Two failures, one cause.** Office 2010's modules check the Windows version when they load, and
+Office's modules are loaded by programs that are not Office:
+* **Explorer and SharePoint Workspace's shell extension.** GROOVEEX.DLL's DllMain refuses anything
+  older than Windows XP SP3 (the run #34 trace above: STATUS_DLL_INIT_FAILED, four times a session),
+  so Explorer showed none of SharePoint Workspace's folder integration.
+* **Simple MAPI.** A program sending mail -- Explorer's "Send To > Mail Recipient", any program
+  calling `MAPISendMail`/`MAPILogon` -- loads mapi32.dll, which hands the call to the default mail
+  client: with Outlook 2010, MSMAPI32.DLL and OLMAPI32.DLL, which delay-loads MSO.DLL. MSO.DLL's
+  DllMain refuses anything older than Windows XP (0x3900531F -> GetVersionExW, 0x39005462: the
+  platform must be NT and (major << 16) + minor at least 0x50001), so the load fails with
+  ERROR_DLL_INIT_FAILED (1114) and OLMAPI32's delay-load helper raises 0xC06D007E, which ends the
+  program sending the mail. Observed with a probe on a copy of the run #34 machine: `MAPILogon`
+  (no logon interface) from a plain program -- "UNHANDLED exception 0xC06D007E ... delay-load of
+  MSO.dll ... in olmapi32.dll", MSMAPI32 loaded, MSO.DLL not; `LoadLibrary("MSO.DLL")` from the
+  same program: 1114.
+In Office's own programs neither happens: ExCompat gives each of them Windows XP SP3 through the
+version fields of its PEB. That is a whole program's version, and Explorer and a mail-sending
+program cannot be given one without lying to everything else in them.
+
+**ExVersion: kernel32's version functions, answered by the module that asks.** The augmented
+kernel32 forwards GetVersion, GetVersionExA, GetVersionExW, VerifyVersionInfoA and
+VerifyVersionInfoW to ExVersion.dll and keeps Windows 2000's own at the ordinal-only aliases
+1132..1136 (`KERNEL32_REDIRECTS`, appended after ExNls's). The module asking is the image the
+call returns to (VirtualQuery of the return address: a MEM_IMAGE region's allocation base); its
+product version comes from the VS_FIXEDFILEINFO of its version resource, read where it is mapped
+by ExCompat's own parser (`exc_imageversion.c`, now shared), each range first confirmed readable
+(IsBadReadPtr: a section without the read attribute is mapped PAGE_NOACCESS). Three answers:
+1. a program that was given another version (ExCompat's AppCompat entry for it, ExSpoof's launch)
+   -- recognised by its PEB's major/minor differing from the running system's
+   (KUSER_SHARED_DATA.NtMajorVersion/NtMinorVersion) -- keeps it in every module, answered with
+   Windows XP's rules;
+2. otherwise, a module of the product the **module entry** names sees the entry's version with
+   Windows XP's rules: `HKLM\SOFTWARE\ExWrapper\AppCompat`, value `*` (no file can be named so),
+   `5.1.2600.3 product=14`, written by `ExCompatCfg /preset office2010` (which the installer runs)
+   and removed by `/unpreset`; ExCompatCfg refuses `*` without `/product`, and ExVersion ignores
+   an entry naming no product -- it would change every module of every program. The program and
+   its other modules keep Windows 2000's answers;
+3. everything else: Windows 2000's own function, unchanged.
+The entry is read once per process with ntdll's registry routines; the registry's answer --
+entry, absence, or an invalid entry -- is kept (a changed entry applies to programs started
+afterwards, as ExCompat's), while a read that fails otherwise (a thread impersonating a client
+that may not read the key) is not, and is retried at the next call. advapi32, msvcrt, rpcrt4,
+ole32 and most of Windows import these functions, so ExVersion is in winlogon, lsass, services
+and nearly every program: it imports kernel32 alone and none of the five functions (an import
+would come back to itself), resolves its routines once, keeps no per-module cache (a module can
+be unloaded and another loaded at its address), allocates nothing and uses under 2 KB of stack.
+
+**Windows XP's rules, reverse engineered.** Windows XP SP3's own code (kernel32 and ntdll
+5.1.2600.5512) against Windows 2000 SP4 + Rollup 1's (5.0.2195.7006):
+* `RtlVerifyVersionInfo` (XP 0x7C934AC7, its blocks spread over 0x7C92CF4B..0x7C94D89B; W2K
+  0x77FAB820): a zero type mask is STATUS_INVALID_PARAMETER; RtlGetVersion fills a zeroed
+  OSVERSIONINFOEXW; the suite: for each of the 16 bits the request sets, the condition must be
+  VER_AND (the bit present, else STATUS_REVISION_MISMATCH) or VER_OR (a present bit noted), any
+  other STATUS_INVALID_PARAMETER, then VER_OR with no bit present is a mismatch; then major,
+  minor, service-pack major and minor, most significant first: the condition starts VER_EQUAL,
+  the major reads its own, each later part reads its own only while the one in hand is still
+  VER_EQUAL (otherwise the major's is handed down); a failed comparison of unequal parts is a
+  mismatch, a passed one of unequal parts settles the version (the rest skipped), equal parts go
+  on; a failed service-pack-minor comparison is a mismatch whatever; then build, platform and
+  product type each on its own. The comparison helper (XP 0x7C92E27A = W2K 0x77FAB75F) compares
+  signed 32-bit values, and for the minor version and the service-pack minor number compares the
+  sprintf("%d") texts instead (strcmp: a minor version reads as the digits after a point, 2 above
+  10). Windows XP differs from Windows 2000 in two places: **it looks at the suite only when the
+  type mask has VER_SUITENAME** (Windows 2000 whenever the request's suite mask is not 0 -- an
+  uninitialised suite member makes its answer FALSE with ERROR_BAD_ARGUMENTS), and for a condition
+  mask without VerSetConditionMask's mark (bit 63) it reads **0 -- never passing -- for the
+  service-pack minor number and the platform id** (Windows 2000 the mask's low byte; both read the
+  same fixed places for the other fields, the compiler's folding of an old `mask >> (1 << bit)`).
+  VerSetConditionMask is the same code in both.
+* `RtlGetVersion` (XP 0x7C91964B): as Windows 2000's, plus the service-pack text from the PEB
+  (bounded, an empty text when there is none: Windows 2000's GetVersionExW copies one only when
+  there is one, leaving the caller's buffer otherwise) and one rule: on a workstation
+  (RtlGetNtProductType == VER_NT_WORKSTATION) VER_SUITE_TERMINAL is cleared from the suite mask.
+* kernel32's `GetVersionExW/A`, `VerifyVersionInfoW/A` and `GetVersion` are the same code in both
+  (the size checks -- ERROR_INSUFFICIENT_BUFFER --, the reserved byte from a kernel32 global, the
+  ANSI text through RtlUnicodeStringToAnsiString, STATUS_INVALID_PARAMETER -> ERROR_BAD_ARGUMENTS
+  and STATUS_REVISION_MISMATCH -> ERROR_OLD_WIN_VERSION, anything else TRUE; GetVersion's
+  packing, 0x0A280105 for XP SP3).
+`modules/exversion/exversion_verify.c` is RtlVerifyVersionInfo, kernel32's mapping, the
+workstation rule and the packing, as pure computation; ExVersion answers 1 and 2 with it over
+Windows 2000's GetVersionExW (the numbers from the PEB) or RtlGetVersion, the module entry's
+numbers and "Service Pack N" put in where it applies.
+
+**ExCompat corrected.** ExCompat's in-memory redirect of kernel32!VerifyVersionInfoW was
+introduced as "Windows 2000's VerifyVersionInfoW compares against the machine-wide version, not
+the PEB". It does not: Windows 2000's RtlGetVersion reads the PEB fields ExCompat writes. What
+differs is the rules, and the redirect's own comparison was an approximation (the suite and the
+independent fields in another order, no decimal text, no unmarked masks). It now answers with the
+shared `exversion_verify.c`, and steps aside where kernel32 forwards VerifyVersionInfoW to
+ExVersion (GetProcAddress then returns code outside kernel32), which answers a program given
+another version itself. ExCompat's `EXC_VERSION` and its entry parser moved into
+`exc_imageversion.c` (`ExcEntryVersion`), so both modules read an entry the same way.
+
+Validated:
+* host: `test/host/exversion_hosttest.py` -- part 1: Windows XP's ntdll in the emulator over a PEB
+  and shared user data the suite lays out, against `exversion_verify.c` built natively (ASan +
+  UBSan): 22,462 requests (each type bit with each condition, marked and unmarked masks, the
+  hierarchy, the decimal texts, the suite, random), every status identical; GetVersion's packing
+  on 2,000 machines; Windows 2000's RtlGetVersion plus the workstation rule equal to Windows XP's
+  on 500. Part 2: the shipped ExVersion.dll beside Windows 2000's and Windows XP's kernel32 and
+  ntdll in one emulator -- a product-14 module on Windows 2000 and every module of a program
+  given XP SP3 get exactly Windows XP SP3's answers (the return value, the last error, the whole
+  structure; every size, good and bad), product-11 modules, modules without a version resource
+  and code outside any image exactly Windows 2000's; the entry absent, without a product,
+  malformed, not a string or too long: Windows 2000's; unreadable: Windows 2000's, read again,
+  then applied and kept; no DllMain yet; no aliases (ERROR_PROC_NOT_FOUND, never a call back into
+  itself). Both parts: 43,399 checks, 0 failures; 10 of 10 mutants of `exversion_verify.c`
+  caught. `test/host/imageversion_hosttest.py` adds the entry's version parser.
+* target: `test/versiontest.c` (VERSIONT.EXE with VERPRB14.DLL / VERPRB11.DLL) -- on Windows XP
+  SP3 20 of 20 (every module Windows XP's answers, the request table's verdicts confirmed).
+  On Windows 2000 + ExWrapper (upgrade acceptance runs #35 and #36, GOFFAES3 step 5b): 25 of 25 --
+  kernel32's five functions lead to ExVersion.dll with Windows 2000's own at #1132..#1136, the
+  module entry `* = 5.1.2600.3 product=14` in place, the test program and its product-11 module
+  given Windows 2000's own answers byte for byte (5.0.2195 "Service Pack 4"), the product-14
+  module Windows XP SP3's from its DllMain on (0x0A280105, 5.1.2600 platform 2 "Service Pack 3",
+  13 requests with XP's verdicts and last errors), MSO.DLL and GROOVEEX.DLL loaded by a program
+  that is not Office, `MAPILogon` returning 0 with MSO.DLL loaded; and with the program given
+  Windows XP SP3 (`ExCompatCfg /set VERSIONT.EXE xpsp3`) 54 of 54 -- every module of it Windows
+  XP SP3's answers. Windows starts with the augmented kernel32 (`GAES3-SYSAUG-COUNT 21`), and
+  every other result is as in run #34 (run #35's one failure, OFFDOC's Access size check, was the
+  test's own race -- HANDOFF/STATUS.md; run #36: OFFDOC 24 of 24).
 
 ### Windows XP's error reporting for Office's ink analysis: faultrep.dll, ExNtdll's loader lock (2026-12-09)
 

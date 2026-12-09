@@ -459,6 +459,20 @@ its functions, and shell32 the name `SHRestricted`; Word, Excel, PowerPoint and 
 document's printer settings with winspool's `IsValidDevmodeW`, which ExSpool provides as Windows XP
 does (`DEFERRED_LOWLEVEL.md`, "Office 2010 looks XP-era functions up at run time").
 
+**Office's modules outside Office: Explorer and sending mail.** Office's shared library MSO.DLL
+refuses, as it loads, any Windows older than XP, and SharePoint Workspace's shell extension
+GROOVEEX.DLL any older than XP SP3. In the Office programs themselves ExCompat's saved entries give
+the whole program Windows XP SP3; but Explorer loads GROOVEEX.DLL for SharePoint Workspace's
+folders, and every program that sends mail through Simple MAPI (Explorer's "Send To > Mail
+Recipient", a program's "send as attachment") loads Outlook's MAPI layer, which loads MSO.DLL.
+ExVersion answers kernel32's version functions by the module that asks: the installer's
+`ExCompatCfg /preset office2010` also saves the module entry `* = 5.1.2600.3 product=14`, with
+which every Office 2010 module sees Windows XP SP3 in whatever program loaded it, while that
+program and its other modules keep seeing Windows 2000. Without the entry (`ExCompatCfg /del *`
+or `/unpreset office2010`) Explorer shows no SharePoint Workspace folder integration and a program
+sending mail with Outlook as the mail client ends with the exception 0xC06D007E
+(`DEFERRED_LOWLEVEL.md`, "Office's modules outside Office").
+
 **GOTCHA -- Excel's PDF / XPS export needs a printer.** Excel lays its pages out with the default
 printer's driver; on a Windows with no printer installed (any Windows, XP included) File > Save As
 PDF and `ExportAsFixedFormat` fail ("unknown printer (check your Control Panel)", automation error

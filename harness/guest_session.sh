@@ -131,10 +131,18 @@ run_from_start_menu() {
 
 # Graceful power-down (ACPI power button), so the FAT32 data disk is readable
 # offline; hard stop only if the guest does not power off within three minutes.
+# A guest that does not power off is usually held by a window on the screen (a
+# program asking to be ended, an error report): the screen is kept as
+# /tmp/claude-0/w2kshots/poweroff-blocked-HHMMSS.png before qemu is stopped.
 power_down_guest() {
     python3 -I "$QMP_HELPER" powerdown >/dev/null 2>&1
     for _ in $(seq 1 60); do qemu_alive || break; sleep 3; done
-    if qemu_alive; then log "guest did not power off; stopping qemu"; kill -TERM "$(cat "$QEMU_PID_FILE")"; sleep 8; fi
+    if qemu_alive; then
+        local blocked_screen="poweroff-blocked-$(date +%H%M%S)"
+        drive_guest shot "$blocked_screen"
+        log "guest did not power off (screen: $blocked_screen.png); stopping qemu"
+        kill -TERM "$(cat "$QEMU_PID_FILE")"; sleep 8
+    fi
     qemu_alive && kill -9 "$(cat "$QEMU_PID_FILE")"
     rm -f "$QEMU_PID_FILE"
 }

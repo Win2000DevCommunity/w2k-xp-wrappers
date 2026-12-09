@@ -1,0 +1,16 @@
+;============================================================================
+; exversion.def -- export table for ExVersion.dll
+;
+; kernel32's five version functions, under their exact Win32 names (the
+; augmented kernel32's forwarders read "ExVersion.<name>"). Each answers with
+; Windows XP's rules the modules the module policy names and the programs
+; that were given another version, and passes every other call to the
+; genuine Windows 2000 routine (kept at kernel32 ordinals 1132..1136).
+;============================================================================
+LIBRARY ExVersion.dll
+EXPORTS
+    GetVersion=ExVersionGetVersion
+    GetVersionExA=ExVersionGetVersionExA
+    GetVersionExW=ExVersionGetVersionExW
+    VerifyVersionInfoA=ExVersionVerifyVersionInfoA
+    VerifyVersionInfoW=ExVersionVerifyVersionInfoW

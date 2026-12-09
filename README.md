@@ -91,6 +91,9 @@ and DLL-initialisation cost low.
      │                  MiniDumpReadDumpStream (Windows XP's error reporting, Office's DW20)
      ├── ExSpool.dll    winspool additions   (base 0x2C000000)  XP's IsValidDevmodeW/A (Office checks
      │                  a document's printer DEVMODE with it)
+     ├── ExVersion.dll  kernel32's version functions (base 0x2D000000)  answered by the module that
+     │                  asks: Windows XP SP3 for Office 2010's modules in any program; imports
+     │                  kernel32 only (winlogon and lsass load it: advapi32 imports them)
      ├── ExW2kSvc.dll   LSA auth package     (base 0x20000000)
      ├── uxtheme.dll    visual-styles engine (base 0x21000000)   ← ExUxTheme
      ├── ExMsi.dll      msi additions        (base 0x22000000)
@@ -131,17 +134,20 @@ and DLL-initialisation cost low.
 | ExNls    | kernel32 (locale functions) | 30 | **Windows XP's invariant locale** (`LOCALE_INVARIANT`, LCID 0x007F), which Windows 2000 lacks -- every Windows 2000 locale function refuses that LCID with ERROR_INVALID_PARAMETER, so a `CompareString(LOCALE_INVARIANT, ...)` never matches. The augmented kernel32 redirects its 30 locale functions here (**CompareString, LCMapString, GetLocaleInfo, IsValidLocale, GetStringTypeEx, GetNumberFormat, GetCurrencyFormat, GetDateFormat, GetTimeFormat, GetCalendarInfo, EnumDateFormats(Ex), EnumTimeFormats, EnumCalendarInfo(Ex)**, W and A, and **GetStringTypeA**; the originals at kernel32's ordinal-only aliases 1102..1131); every other locale goes to the original untouched. For the invariant locale: sorting, case mapping and character types with Windows' default table (as English, 0x0409, whose table it is -- LCMapString's flags reach Windows 2000 untouched: it implements Windows XP's linguistic casing natively, with XP's results in every locale, as measured on both systems for every BMP character); Windows XP's own invariant-locale data and buffer/flag contract for locale and calendar information; the invariant formats with English names for numbers, currency, dates and times; the enumerations. Office 2010's licence client compares its licence type ("KMS", "MAK", ...) with it -- without it File > Help showed no product ID and no activation status -- and MSO's COM loader compares server names with "mscoree.dll" the same way. Held to Windows XP SP3's recorded answers (2007 observations, `test/nlsinvariant_xp.h`) on the host (`test/host/exnls_hosttest.py`) and on Windows 2000 (`test/nlsinvarianttest.c`). Imports kernel32 only, because csrss.exe loads it (user32 and gdi32 import these functions) |
 | ExDbghelp | dbghelp (minidumps) | 2 | **Windows XP's minidump writer and reader** -- **MiniDumpWriteDump** and **MiniDumpReadDumpStream**, which Windows 2000's dbghelp.dll (5.0.2195) does not have. Windows XP's error reporting (`faultrep.dll`) and Office 2010's own crash reporter (`DW20.EXE`, "Failed to get minidump") look both up in the system's dbghelp.dll, so on Windows 2000 every error report went without the minidump that makes it useful. The augmented dbghelp forwards both names here. Reverse engineered from XP SP3's dbghelp.dll 5.1.2600.5512 -- the generator behind MiniDumpWriteDump (0x59a8b9b0) and the live-system provider XP's dbghelp itself chooses on Windows 2000 (threads from a Toolhelp snapshot, modules from psapi, the full context with the extended registers): every dump type XP's writer knows (0x7FF), the exception from the caller or from the target, user streams, the include / module / thread / memory callbacks, XP's layout and its quirks (the header's CheckSum holds the writer's status bits, the process times are stored swapped, the memory ranges merge and are carved exactly as XP's do). Given the same process it writes the same file, byte for byte, as Windows XP's dbghelp.dll on Windows 2000: `test/minidumptest.c` compares 26 cases with XP's own DLL on the target, `test/host/exdbghelp_hosttest.py` holds all 2048 dump types, the callbacks and every failure path to a model of XP's rules. Imports kernel32 and version only; psapi and ntdll are found at run time, as XP's provider finds them |
 | ExSpool  | winspool.drv | 2 | **Windows XP's printer DEVMODE check** -- **IsValidDevmodeW / IsValidDevmodeA**, which Windows 2000's winspool.drv does not have: TRUE when a DEVMODE is consistent with the size of the buffer it came in (the fixed header present, dmSize + dmDriverExtra inside the buffer, driver data after a DWORD-aligned public part, every field claimed in dmFields inside dmSize), FALSE with ERROR_INVALID_DATA otherwise; a device or form name without a NUL gets one in its last character, as on XP; memory XP's exception handler would catch answers STATUS_ACCESS_VIOLATION. Office 2010's MSO.DLL looks IsValidDevmodeW up in winspool.drv (Word, Excel, PowerPoint, Publisher) and checks the printer DEVMODE stored in a document with it before printing. The augmented winspool.drv forwards both names here. Reverse engineered from XP SP3's winspool.drv 5.1.2600.5512 (its field table byte for byte); held to XP's own functions by `test/host/exspool_hosttest.py` (53,000+ cases in one emulator: result, last error and the whole buffer identical) and on Windows XP and Windows 2000 by `test/devmodetest.c` (read-only and unreadable pages included). Imports kernel32 only |
+| ExVersion | kernel32 (version functions) | 5 | **The Windows version, answered by the module that asks** -- **GetVersion, GetVersionExA, GetVersionExW, VerifyVersionInfoA, VerifyVersionInfoW**, which the augmented kernel32 forwards here (the originals at its ordinal-only aliases 1132..1136). Office 2010's modules refuse Windows 2000 when they load -- MSO.DLL's DllMain wants at least Windows XP, SharePoint Workspace's shell extension GROOVEEX.DLL Windows XP SP3 -- also in programs that are not Office: Explorer loads GROOVEEX.DLL, and every program that sends mail through Simple MAPI loads Outlook's OLMAPI32.DLL and with it MSO.DLL (on Windows 2000 the delay-load exception 0xC06D007E ended that program). ExCompat's per-program version cannot reach them without lying to the whole program, so ExVersion decides per call: a module whose version resource gives the product the module entry `*` of ExCompat's AppCompat store names (`5.1.2600.3 product=14`, written by `ExCompatCfg /preset office2010`) sees that version -- Windows XP SP3 -- in any program, while the program and its other modules keep Windows 2000's; a program ExCompat or ExSpoof gave another version keeps it in every module; everything else gets Windows 2000's own functions, unchanged. Where the answer is not Windows 2000's it follows **Windows XP SP3's own code**, ported from its kernel32 and ntdll: RtlVerifyVersionInfo's comparisons (the suite only when asked about, the conditions of an unmarked mask, the minor version as decimal text, the conditions a major version hands down), RtlGetVersion's suite rule for workstations, GetVersionEx's empty service-pack text. Held to Windows XP's ntdll (22,000+ requests) and, as the shipped binary, to Windows XP's and Windows 2000's kernel32 in one emulator by `test/host/exversion_hosttest.py`, and on the target by `test/versiontest.c` (with two probe DLLs of product 14 and 11). Imports kernel32 only, and none of the five functions it serves: advapi32 and msvcrt import them, so it runs in winlogon and lsass |
 | ExW2kSvc | lsass (LSA auth package) | 8 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExUnregisterServiceAuthPackage** (its exact inverse, for the uninstall: every other package kept in its order, the value deleted when the package was all of it), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
 
-**~713 exported functions across 24 modules.** The original **442 Win32 additions
+**~722 exported functions across 25 modules.** The original **442 Win32 additions
 across 12 host-DLL shims** (kernel32, ntdll, comctl32, shell32, setupapi, shlwapi,
 msvcrt, advapi32, gdi32, ws2_32, user32, ole32) are each validated identically on
 W2K-shim and XP-native by the comparative harness. Added for the Office 2010 effort:
-the **10-export ExW2kSvc** LSA authentication package, and **eleven more host-DLL shims**
+the **10-export ExW2kSvc** LSA authentication package, and **twelve more host-DLL shims**
 — ExUxTheme (50), ExBcrypt (14), ExRpcrt4 (5), ExMsi (2), ExDnsapi (1), ExOleaut (79), ExCrypt (5),
 ExUrlmon (4), ExNls (30, kernel32's locale functions with Windows XP's invariant locale),
 ExDbghelp (2, dbghelp's minidump writer and reader, held to XP's own dbghelp byte for byte),
-ExSpool (2, winspool's DEVMODE check, held to XP's own winspool.drv in an emulator) —
+ExSpool (2, winspool's DEVMODE check, held to XP's own winspool.drv in an emulator),
+ExVersion (5, kernel32's version functions answered by the asking module, held to XP's and
+Windows 2000's own kernel32 in an emulator) —
 validated by their XP-era target binaries loading and running on W2K (and, for ExBcrypt,
 against published crypto test vectors). ExOleaut (oleaut32 ordinal 327,
 SetOaNoCache) is what lets the XP-era Mypal 78 browser's xul.dll bind on Windows
@@ -207,6 +213,11 @@ loader hook); `ExCompat.dll` — loaded into every `user32`-linked process via `
 - `…\ExWrapper\AppCompat`   — value *name* = image file name (e.g. `setup.exe`), *data* = the
   version string (`major.minor.build.servicepack`) that image should see. For a listed image,
   `GetVersion` / `GetVersionEx` / `VerifyVersionInfo` return that version; nothing else changes.
+  The value named `*` is the **module entry**, read by ExVersion.dll (the augmented kernel32's
+  version functions), not by ExCompat: `* = 5.1.2600.3 product=14` gives every *module* whose
+  product version is 14 -- Office 2010's -- Windows XP SP3 in any program that loads it (Explorer
+  with SharePoint Workspace's shell extension, a program sending mail through Simple MAPI), while
+  that program and its other modules keep seeing Windows 2000. It must name its product.
 - `…\ExWrapper\LoaderRelax` — launchers opted in further (e.g. `services.exe`, `setup.exe`):
   they accept a child of **any** subsystem version, and carry ExCompat into listed children
   that have no `user32` import (the `CreateProcessW` propagation hook below).
@@ -229,6 +240,8 @@ are also listed for a spoof; nothing on disk changes.
 |---|---|
 | `EXCCFG /status` | show whether the resident is registered, and list every saved entry |
 | `EXCCFG /set <image.exe> [ver]` | spoof `<image.exe>` to `ver` (default `xpsp3`) |
+| `EXCCFG /set * <ver> /product N` | the module entry: every module of product N sees `ver`, in any program |
+| `EXCCFG /preset office2010` | XP SP3 for the 36 Office 2010 programs and the module entry, all restricted to product 14 |
 | `EXCCFG /del <image.exe>` | remove one spoof entry |
 | `EXCCFG /clear` | remove all spoof entries |
 | `EXCCFG /relax <image.exe>` | let `<image.exe>` launch XP-era (subsystem>5.0) children unspoofed |
@@ -338,7 +351,9 @@ mechanisms must cooperate to run it, in this order. **This is the piece that is 
    maps `user32`, `AppInit_DLLs` loads `ExCompat`, and ExCompat (idempotently) re-applies the
    XP version, opens *setup's own* launch gate (any version, setup being listed) so setup can
    in turn launch its 5.1 children,
-   hooks `VerifyVersionInfo`, and installs the `CreateProcessW` propagation hook that injects
+   gives `VerifyVersionInfo` Windows XP's rules (ExVersion's, where the augmented kernel32
+   forwards the function to it; otherwise through an in-memory redirect of kernel32's own),
+   and installs the `CreateProcessW` propagation hook that injects
    ExCompat into the 5.1 children setup spawns (such as `ose.exe`, which `AppInit_DLLs` alone
    cannot reach because it has no `user32` import). This is why the `EXCCFG /set` + `/relax` +
    `/enable` block above is still required alongside ExSpoof.
@@ -525,7 +540,9 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   application"): MSO's DllMain requires Windows 5.1. ExCompat entries can now be restricted to a
   product version -- `5.1.2600.3 product=14` applies only to images whose product version is 14 --
   and `ExCompatCfg /preset office2010` (run by the installer) writes one for each of the 36 Office
-  2010 programs, so earlier Office releases with the same file names still see Windows 2000.
+  2010 programs, so earlier Office releases with the same file names still see Windows 2000 --
+  and the module entry `*` for product 14, with which ExVersion gives MSO.DLL and Office's other
+  modules Windows XP SP3 in programs that are not Office (Explorer, Simple MAPI clients).
 - **Side-by-Side in the loader**: the Visual C++ 2008 runtime Office's programs and DLLs use lives
   in WinSxS; ExKernel resolves activation contexts at XP's two points (CreateProcess and
   LoadLibrary) -- including XP's **system default activation context**, through which
@@ -592,6 +609,17 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   stored in a document before printing with them; Windows 2000's winspool.drv has none. The
   augmented winspool.drv forwards both names to ExSpool -- Windows XP's own checks, reverse
   engineered and held to XP's winspool.drv in an emulator and on the target.
+- **Office's modules outside Office** (ExVersion): Office 2010's MSO.DLL refuses, in its
+  DllMain, any Windows older than XP, and SharePoint Workspace's shell extension GROOVEEX.DLL
+  anything older than XP SP3. In Office's own programs ExCompat gives the whole program Windows
+  XP SP3, but those modules are loaded by other programs too: Explorer showed none of SharePoint
+  Workspace's folder integration (GROOVEEX.DLL failed to load), and a program sending mail
+  through Simple MAPI -- Explorer's "Send To > Mail Recipient", any mail-enabled program --
+  ended with the delay-load exception 0xC06D007E when Outlook's MAPI layer could not load
+  MSO.DLL. kernel32's version functions now answer by the module that asks: Office 2010's
+  modules see Windows XP SP3 in every program, with Windows XP's own rules, while Explorer and
+  everything else keep seeing Windows 2000 (`test/versiontest.c`: MSO.DLL, GROOVEEX.DLL and
+  Simple MAPI in a program that is not Office).
 - **Windows XP's process-shutdown semantics** (ExKernel): OneNote releases Internet Explorer's
   MLang objects while it exits, after Windows 2000's mlang.dll has already destroyed the private
   heap they live in (XP's MLang allocates them where they outlive every detach) -- "Microsoft
@@ -858,8 +886,9 @@ transcript and an exit code for unattended / scripted installs):
 3. Installs the tools (`ExSpoof`, `ExSpoofGui`, `ExCompatCfg`, `ExSvcAcctd`, `ExSvcHost`) into
    `%ProgramFiles%\ExWrapper`, plus a copy of itself so the uninstaller survives the media.
 4. Registers the OS-version-spoof resident (`ExCompatCfg /enable`), presets the Office 2010
-   programs (`ExCompatCfg /preset office2010`: Windows XP SP3 for each of them, restricted to
-   product version 14 so other Office releases are untouched) and installs the Local Service /
+   programs (`ExCompatCfg /preset office2010`: Windows XP SP3 for each of them, and for every
+   Office 2010 module in any program through ExVersion, restricted to product version 14 so
+   other Office releases are untouched) and installs the Local Service /
    Network Service account host service (`ExSvcHost /install`, which also keeps XP's
    low/high memory-condition events).
 5. Installs **Windows Installer 4.5** by deploying its binaries directly (`msi.dll`,
@@ -936,7 +965,8 @@ The whole suite and its installer are built by five scripts, in this order:
 cd build
 bash build.sh             # ExCore.dll + every Ex*.dll module, excrypto.lib, ExSvcHost.exe,
                           #   ExSvcAcctd.exe, comptest.exe, aesprovtest.exe, officesmoke.exe
-bash build-excompat.sh    # ExCompat.dll (version-spoof resident) + ExCompatCfg.exe
+bash build-excompat.sh    # ExCompat.dll (version-spoof resident) + ExCompatCfg.exe +
+                          #   ExVersion.dll (kernel32's version functions, per module)
 bash build-gui.sh         # ExSpoof.exe + ExSpoofGui.exe
 bash build-setup.sh       # ExWrapperSetup.exe (embeds the WFP-trust catalog + root cert)
 bash assemble_package.sh  # lays out ../dist/ExWrapperSetup (production builds only)
@@ -1058,7 +1088,10 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 exole_storage_hosttest.py holds ExOle's StgCreateStorageEx /
                                 StgOpenStorageEx checks to Windows XP's own ole32 routines;
                                 exspool_hosttest.py holds ExSpool's IsValidDevmodeW/A to Windows
-                                XP's own winspool.drv (result, last error, buffer)
+                                XP's own winspool.drv (result, last error, buffer);
+                                exversion_hosttest.py holds Windows XP's VerifyVersionInfo rules
+                                to XP's ntdll and the shipped ExVersion.dll to XP's and Windows
+                                2000's kernel32 (every answer kind, the module policy)
   test/officesmoke.c            on-target start-up test of the installed Office applications
   diagnostics/OFFDOC.src.vbs    document round trips through the Office applications' automation
                                 (Word, Excel, Access, Publisher: create, save in the 2010 and
@@ -1071,6 +1104,10 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 work; the same answers on Windows XP and on Windows 2000 + ExWrapper
   test/devmodetest.c            on-target test of Windows XP's IsValidDevmodeW/A (ExSpool), the
                                 same verdicts on Windows XP and on Windows 2000 + ExWrapper
+  test/versiontest.c,           on-target test of ExVersion: the program and a product-11 DLL get
+  test/versionprobe*.c            Windows 2000's own answers, a product-14 DLL (the Office 2010
+                                family's) Windows XP SP3's; MSO.DLL, GROOVEEX.DLL and Simple MAPI
+                                in a program that is not Office; with /given every module
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:
                                 the Office 2010 applications' forwarders), FAT helpers,

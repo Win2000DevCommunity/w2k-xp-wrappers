@@ -252,6 +252,31 @@ clang $CFLAGS ../test/devmodetest.c -o devmodetest.obj
 lld-link $LDEXE devmodetest.obj kernel32.lib /out:devmodetest.exe
 PES="$PES devmodetest.exe"
 
+echo "== versiontest.exe + verprb14.dll / verprb11.dll (on-target test of ExVersion) =="
+# Run on Windows 2000 after installing ExWrapper (ExVersion.dll is built by
+# build-excompat.sh): kernel32's version functions answered by the module that
+# asks -- the program itself and VERPRB11.DLL (product 11) get Windows 2000's
+# own answers, VERPRB14.DLL (product 14, the Office 2010 family's) loads past
+# its Windows XP SP3 check and gets Windows XP SP3's -- then MSO.DLL,
+# GROOVEEX.DLL and Simple MAPI in a program that is not Office; with /given
+# (after ExCompatCfg /set VERSIONT.EXE xpsp3) every module gets Windows XP
+# SP3's. The two probes are one source with two version resources; the
+# measurement is compiled into each of the three binaries, since ExVersion
+# decides by the module a call comes from. Same verdicts on Windows XP.
+# Console and COM1, "VERSION:" lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS -I../test ../test/versionprobe_measure.c -o versionprobe_measure.obj
+clang $CFLAGS -I../test -DVERSIONPROBE_REQUIRES_XP_SP3 ../test/versionprobe.c -o versionprobe14.obj
+clang $CFLAGS -I../test ../test/versionprobe.c -o versionprobe11.obj
+llvm-rc /D VERSIONPROBE_PRODUCT_MAJOR=14 /FO versionprobe14.res ../test/versionprobe.rc
+llvm-rc /D VERSIONPROBE_PRODUCT_MAJOR=11 /FO versionprobe11.res ../test/versionprobe.rc
+lld-link $LDDLL /base:0x3A000000 /dll versionprobe14.obj versionprobe_measure.obj versionprobe14.res \
+         kernel32.lib /def:../test/versionprobe.def /noimplib /out:verprb14.dll
+lld-link $LDDLL /base:0x3B000000 /dll versionprobe11.obj versionprobe_measure.obj versionprobe11.res \
+         kernel32.lib /def:../test/versionprobe.def /noimplib /out:verprb11.dll
+clang $CFLAGS -I../test ../test/versiontest.c -o versiontest.obj
+lld-link $LDEXE versiontest.obj versionprobe_measure.obj kernel32.lib advapi32.lib user32.lib /out:versiontest.exe
+PES="$PES verprb14.dll verprb11.dll versiontest.exe"
+
 echo "== minidumptest.exe (on-target comparison test of Windows XP's minidump writer) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
 # dbghelp.dll next to it as XPDBGHL.DLL (test lab only, never shipped): checks
