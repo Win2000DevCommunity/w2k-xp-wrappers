@@ -214,6 +214,18 @@ clang $CFLAGS ../test/creduitest.c -o creduitest.obj
 lld-link $LDEXE creduitest.obj kernel32.lib user32.lib /out:creduitest.exe
 PES="$PES creduitest.exe"
 
+echo "== stgoptstest.exe (on-target test of Windows XP's STGOPTIONS version 2) =="
+# Run on Windows 2000 after installing ExWrapper: ole32's StgCreateStorageEx /
+# StgOpenStorageEx lead to ExOle and take Windows XP's version-2 STGOPTIONS
+# block -- compound files created, written, reopened, the sector size reported
+# back, Publisher's scratch-file call, XP's refusals and its order of checks,
+# template files (missing, plain, EFS-encrypted). Same verdicts on Windows XP
+# (one documented exception, see the program). Console and COM1, "STGOPT:"
+# lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/stgoptstest.c -o stgoptstest.obj
+lld-link $LDEXE stgoptstest.obj kernel32.lib /out:stgoptstest.exe
+PES="$PES stgoptstest.exe"
+
 echo "== minidumptest.exe (on-target comparison test of Windows XP's minidump writer) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
 # dbghelp.dll next to it as XPDBGHL.DLL (test lab only, never shipped): checks

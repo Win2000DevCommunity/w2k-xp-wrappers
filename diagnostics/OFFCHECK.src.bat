@@ -14,10 +14,13 @@ rem   2. licensing: Office's own OSPP.VBS /dstatus, which goes through that WMI
 rem      provider (and the WMI utility classes it creates, system32\wbem\
 rem      wmiutils.dll) and the Office Software Protection Platform service;
 rem   3. every installed application's start-up (OFFSMOKE.EXE), each started the
-rem      way Explorer starts it, from the user's profile folder;
+rem      way Explorer starts it, from the user's profile folder; then documents
+rem      created, saved (2010, 97-2003, PDF) and reopened through Word's,
+rem      Excel's, Access's and Publisher's automation (OFFDOC.VBS);
 rem   4. logs: WMI (wbem\Logs), Dr. Watson, and the Application/System event logs.
 rem
-rem Results go to COM1 (OFFCHECK-* markers, and the tool's OSMOKE: lines) and to
+rem Results go to COM1 (OFFCHECK-* markers, the tool's OSMOKE: lines and the
+rem script's OFFDOC: lines) and to
 rem %LOGS%. Every path is derived at run time.
 rem ===========================================================================
 echo OFFCHECK-START >COM1
@@ -95,6 +98,26 @@ pushd "%USERPROFILE%"
 %SRC%\OFFSMOKE.EXE "%OFFICE14%" > %LOGS%\OFFSMOKE.TXT
 echo OFFCHECK-APPS-RC=%errorlevel% >COM1
 popd
+
+rem --- 3b. documents: Word, Excel, Access and Publisher each create a document
+rem         through their own automation interface, save it in the 2010 and the
+rem         97-2003 format and as PDF, and open it again; then an Excel chart
+rem         (OFFDOC.VBS; the files stay in LOGS\OFFDOC). At most 15 minutes:
+rem         //T ends a script that an unexpected dialog holds. ---
+rem         Excel lays its pages out with the default printer's driver: on a
+rem         machine without any printer its PDF export fails, on every Windows.
+rem         The test machine therefore gets a printer first, as a user's has --
+rem         Windows 2000's own "Generic / Text Only" driver on FILE: (from the
+rem         system's driver cache) -- removed again afterwards.
+echo OFFCHECK-DOCS-START >COM1
+set TESTPRINTER=ExWrapper Test Printer
+rundll32 printui.dll,PrintUIEntry /if /b "%TESTPRINTER%" /f %windir%\inf\ntprint.inf /r "FILE:" /m "Generic / Text Only" /q
+rundll32 printui.dll,PrintUIEntry /y /n "%TESTPRINTER%" /q
+if not exist %LOGS%\OFFDOC mkdir %LOGS%\OFFDOC
+cscript //nologo //T:900 %SRC%\OFFDOC.VBS %LOGS%\OFFDOC > %LOGS%\OFFDOC.TXT 2>&1
+echo OFFCHECK-DOCS-RC=%errorlevel% >COM1
+for /f "tokens=*" %%L in ('findstr /b /c:"OFFDOC:" %LOGS%\OFFDOC.TXT') do echo %%L >COM1
+rundll32 printui.dll,PrintUIEntry /dl /n "%TESTPRINTER%" /q
 
 rem --- 4. logs ---
 :logs

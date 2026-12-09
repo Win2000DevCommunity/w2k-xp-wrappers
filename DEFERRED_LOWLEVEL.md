@@ -2091,6 +2091,117 @@ ERROR_INVALID_PARAMETER. Forwarded by the augmented iphlpapi.dll (`forward 119 a
   credentials unused on the NTDS path both pass -- ACE building, canonical ordering) is to be
   reimplemented. Only InfoPath calls #30, on a domain object's `ntSecurityDescriptor`.
 
+### Office 2010: Publisher cannot create a publication and its automation server closes at once -- Windows XP's STGOPTIONS version 2 (ExOle) (2026-12-09)
+
+**How it was found.** The document round trips through the applications' own automation
+(`diagnostics/OFFDOC.src.vbs`, run by OFFCHECK step 3b; see below) failed for Publisher:
+`CreateObject("Publisher.Application")` ended with RPC_E_DISCONNECTED (0x80010108) -- MSPUB.EXE,
+started by COM with `/Automation -Embedding`, closed itself about 3 s later with exit code 0;
+attaching to a Publisher started by hand worked. Live on the guest (gdb on QEMU's stub, breakpoints
+filtered to MSPUB.EXE by EPROCESS name):
+* the end was Publisher's own: user32!PostMessageA(main window, WM_CLOSE) from its start-up routine
+  (MSPUB+0x173E92, the WinMain step that builds the frame), posted because the step at MSPUB+0x25D36
+  returned a failure;
+* a breakpoint on the return address of every call that step makes, and on MSO's failure tagger
+  (MSO.DLL ordinal 8559: HRESULT + four-character tag), named the chain: MSPUB+0x59766(1, 0) -- the
+  first blank publication, which an automation start makes at once (an interactive start shows the
+  template gallery and makes none) -- -> MSPUB+0x57767 -> MSPUB+0x561E3 -> MSPUB+0x5468E returned 14
+  (0x80FF0009, tag `sjue`) because MSPUB+0x56640 could not create the publication's scratch
+  compound file;
+* that routine calls MSO ordinal 9617 through Publisher's delay-load table, which resolves to
+  ole32!StgCreateStorageEx: `StgCreateStorageEx(NULL, STGM_DELETEONRELEASE | STGM_SHARE_EXCLUSIVE |
+  STGM_READWRITE, STGFMT_DOCFILE, 0, {usVersion 2, reserved 0, ulSectorSize 512,
+  pwcsTemplateFile NULL}, NULL, IID_IStorage, &storage)` -> **0x80030057 (STG_E_INVALIDPARAMETER)**.
+So Publisher could make no publication on Windows 2000: each one gets such a scratch file (one
+call per publication on the acceptance run's trace), and saving goes through version-2 calls too
+(its `pubNN.tmp` save file).
+
+**Windows XP and Windows 2000.** STGOPTIONS version 1 (Windows 2000) is `{usVersion, reserved,
+ulSectorSize}`; Windows XP added version 2, which appends `pwcsTemplateFile` -- a file whose EFS
+encryption the new compound file takes over. Reverse engineered (Ghidra + disassembly of the cold
+blocks):
+* Windows 2000's ole32 5.0.2195.7034 checks the block at 0x7CE2AF93: `usVersion` must be **1**
+  and `reserved` 0; creating, the sector size is 512 (any format) or 4096 (compound files only);
+  opening, the format must be STGFMT_DOCFILE. It always probes the block (IsBadReadPtr, 4 bytes).
+* Windows XP SP3's ole32 5.1.2600.5512, StgCreateStorageEx 0x7753B9C0 / StgOpenStorageEx 0x7754ED80
+  / the block check 0x7753BB01: versions 1 **and 2**; version 2 is for compound files only, and
+  opening, its template must be NULL; the template name is probed only when XP's
+  pointer-validation compatibility flag (PEB+0x1D8 bit 0x80) is set, as is everything else. The
+  checks run in this order: result pointer (cleared), security descriptor, name (opening), the
+  attributes (0x7753AB34: none, except FILE_FLAG_NO_BUFFERING for a compound file), the access mode
+  (0x7753AB58), sharing and transactions (0x775036CA), then the block. Windows 2000's routines for
+  the attributes, the access mode (0x7CE3CA90) and sharing (0x7CE3DCC9) are XP's, rule for rule.
+  Then, creating a compound file with a version-2 block that names a template: GetFileAttributesW
+  on it (a failure is the call's HRESULT); an EFS-encrypted template makes XP create the new file
+  with `DuplicateEncryptionInfoFile(template, name, STGM_CREATE ? CREATE_ALWAYS : CREATE_NEW,
+  FILE_ATTRIBUTE_NORMAL, NULL)` and pass attribute 0x4000 down, so its docfile layer builds the
+  compound file in that file instead of deleting it first (0x77539917).
+* Opening with a block, both systems write the compound file's sector size back into it
+  (Windows 2000 0x7CE85BE9, XP 0x7756C60B).
+
+**The fix (ExOle, `modules/exole/exole_storage.c`, checks in `exole_stgcheck.c`).** The augmented
+ole32.dll redirects StgCreateStorageEx and StgOpenStorageEx to ExOle (`redirect`), the genuine
+routines staying at the ordinal-only aliases 1100 and 1101 (`tools/augment_sysrepl_office.py`,
+OLE32_REDIRECTS; the recipe gains `alias 1100/1101` and the two redirects). A call without a block,
+with an unreadable block or with any version but 2 goes to the genuine routine unchanged -- both
+systems answer those alike. A version-2 call is checked as XP checks it, in XP's order, then handed
+to the genuine routine as the version-1 equivalent (the same sector size, all either system takes
+from the block for these calls); opening, the sector size reported back is copied into the
+caller's block. The template step follows XP: a missing template's error; an unencrypted one
+changes nothing (Word's 97-2003 save passes the document itself as the template -- traced on the
+acceptance run: `~WRDnnnn.tmp`, simple mode, template = the document); an EFS-encrypted one gives
+the new compound file its encryption. Windows 2000's docfile code deletes an existing file before
+it builds a compound file, and its own `DuplicateEncryptionInfoFile(source, destination)` takes an
+existing destination only (re-creating it empty with the source's encryption -- measured on the
+guest), so ExOle reaches XP's result in steps Windows 2000 supports: the file created as XP would
+(CREATE_ALWAYS / CREATE_NEW), encrypted like the template with Windows 2000's
+DuplicateEncryptionInfoFile, then
+* simple mode (Word's call): the genuine routine creates the compound file in it -- Windows 2000's
+  simple-mode creation (0x7CE2C716) opens with CREATE_ALWAYS and deletes nothing, so it writes in
+  place and the file stays encrypted, as on XP;
+* otherwise: the genuine routine builds an empty compound file of the requested sector size in a
+  scratch file (ole32's own "~DF" temporary-file convention), ExOle copies it into the encrypted
+  file (EFS encrypts what is written) and opens it with the caller's mode minus the creation flags.
+  STGM_CONVERT changes nothing, as on XP (measured: S_OK, no "CONTENTS" stream).
+
+**Documented difference:** STGM_DELETEONRELEASE together with an EFS-encrypted template is refused
+with STG_E_INVALIDFLAG (XP creates it): a storage deleted on release can only come from a creation,
+and Windows 2000's non-simple creation deletes the encrypted file first -- refusing is chosen over
+an unencrypted scratch copy of protected data. No Office call seen uses that combination (Publisher's
+scratch files name no template).
+
+**Validated.**
+* host: `test/host/exole_storage_hosttest.py` -- ExOle's checks against XP SP3's own routines
+  (0x7753AB34, 0x7753AB58, 0x775036CA, 0x7753BB01) run in the Unicorn emulator: every combination of
+  the 14 mode flags the rules read (16384 modes, creating/opening, root or not), every undefined bit,
+  random modes, the attributes for every format, and the STGOPTIONS space (versions, `reserved`,
+  sector sizes, NULL / readable / unreadable blocks and templates, formats, creating/opening), with
+  XP's pointer validation on and off: 113451 checks identical; mutants caught.
+* target: `test/stgoptstest.c` (GOFFAES3 runs it): the same 25 verdicts on Windows XP SP3 and on
+  Windows 2000 + ExWrapper (24 identical answers plus the documented refusal) -- version-2 creation,
+  reading back, the sector size reported (512 and 4096), Publisher's own scratch-file call (deleted
+  on release), XP's refusals and its order of checks, the template files (missing: 0x80070002;
+  plain; EFS-encrypted, normal and simple mode -- encrypted, readable, reopened; existing name
+  without STGM_CREATE: 0x80070050; STGM_CONVERT).
+* acceptance (upgrade runs #29 and #30): OFFDOC 20/20, then 23/23 with the reopen checks --
+  Publisher creates a publication through its automation interface, saves it as .pub (96768 bytes)
+  and as PDF, opens it again and reads its text back, quits; Word and Excel save and reopen their
+  2010 and 97-2003 files (PDF included, Excel's with the test printer); Access; an Excel chart. A
+  trace of the run's calls into ExOle: Publisher's scratch files and save file (version 2, no
+  template), Word's 97-2003 save (version 2, simple mode, the document as the template), and the
+  opens of the .doc, the .xls and the publication (version 2, no template). The uninstall check
+  on the run #29 machine restored ole32.dll with the other 18 originals ("the machine is as
+  Windows had it").
+
+**OFFDOC, and Excel's PDF.** `diagnostics/OFFDOC.src.vbs` drives Word, Excel, Access and Publisher
+through their automation interfaces the way a macro or another program does: create, save in the
+2010 and 97-2003 formats and as PDF, reopen and check, quit; an Excel chart (GFX.DLL) last.
+PowerPoint is left out until DirectX 9.0c is installed. Excel lays its pages out with the default
+printer's driver, so `ExportAsFixedFormat` fails with "unknown printer (check your Control Panel)"
+(0x3EC) on any Windows without a printer -- Word does not need one. OFFCHECK.BAT therefore installs
+Windows 2000's own "Generic / Text Only" printer on FILE: for the run (`printui.dll,PrintUIEntry`,
+the driver from `%windir%\inf\ntprint.inf`) and removes it afterwards.
+
 ### Windows XP's error reporting for Office's ink analysis: faultrep.dll, ExNtdll's loader lock (2026-12-09)
 
 **What was missing.** Office's ink analysis, `Common Files\Microsoft Shared\OFFICE14\IACOM2.DLL`,

@@ -254,6 +254,10 @@ dll OLE32.DLL 5.0.2195.7034
 forward 306 any CoRegisterInitializeSpy ExOle.CoRegisterInitializeSpy
 forward 307 any CoRevokeInitializeSpy ExOle.CoRevokeInitializeSpy
 forward 308 any CoGetProcessIdentifier ExOle.CoGetProcessIdentifier
+alias 1100 StgCreateStorageEx
+alias 1101 StgOpenStorageEx
+redirect StgCreateStorageEx ExOle.StgCreateStorageEx
+redirect StgOpenStorageEx ExOle.StgOpenStorageEx
 end
 dll OLEAUT32.DLL 2.40.4522.0
 forward 327 pin SetOaNoCache ExOleaut.SetOaNoCache

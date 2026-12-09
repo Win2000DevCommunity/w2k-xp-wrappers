@@ -156,6 +156,10 @@ if wait_for_serial 'GAES3-CREDUI-RC' 300; then
     log "Windows XP credential prompt (credui.dll) and advapi32's Credp helpers (ExAdvapi) test:"
     grep -a 'CREDUI:\|GAES3-CREDUI' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-STGOPT-RC' 300; then
+    log "Windows XP STGOPTIONS version 2 (ole32 -> ExOle) test:"
+    grep -a 'STGOPT:\|GAES3-STGOPT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-MDUMP-RC' 900; then
     log "Windows XP minidump writer and reader (ExDbghelp) comparison (differing dumps: data disk \\MDUMPS):"
     grep -a 'MDUMP:\|GAES3-MDUMP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
@@ -185,11 +189,18 @@ while [ "$waited" -lt 7200 ] && ! serial_has 'OFFCHECK-DONE\|GAES3-DONE'; do
         screenshots_taken=$((screenshots_taken + 1))
         drive_guest shot "acceptance-app-$screenshots_taken"
     done
+    # the document round trips: a screenshot once they end (or are ended)
+    if [ -z "${documents_shot:-}" ] && serial_has 'OFFCHECK-DOCS-RC'; then
+        documents_shot=1
+        drive_guest shot "acceptance-documents"
+    fi
     sleep 5; waited=$((waited + 5))
 done
 wait_for_serial 'GAES3-DONE' 1800 && log "Office checked, logs collected (+$(elapsed_minutes) min)"
 log "application start-up (OSMOKE), $screenshots_taken screenshot(s) acceptance-app-N:"
 grep -a 'OSMOKE: ' "$SERIAL_LOG" | grep -av 'OSMOKE:   module' | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+log "document round trips through the applications' automation (OFFDOC; files: data disk \\LOGS\\OFFDOC, screenshot acceptance-documents):"
+grep -a 'OFFDOC: \|OFFCHECK-DOCS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 drive_guest shot "$SCREENSHOT_NAME"
 
 #--- graceful power-down (the FAT32 data disk is then readable offline) -------

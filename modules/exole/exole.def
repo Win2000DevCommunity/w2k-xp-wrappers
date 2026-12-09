@@ -9,3 +9,7 @@ EXPORTS
     ; --- initialize spies (exole_initspy.c) ---
     CoRegisterInitializeSpy=ExOleCoRegisterInitializeSpy
     CoRevokeInitializeSpy=ExOleCoRevokeInitializeSpy
+    ; --- STGOPTIONS version 2 (exole_storage.c); the augmented ole32
+    ;     redirects its own exports here, originals at ordinals 1100/1101 ---
+    StgCreateStorageEx=ExOleStgCreateStorageEx
+    StgOpenStorageEx=ExOleStgOpenStorageEx

@@ -20,6 +20,9 @@
 #   OFFSMOKE.EXE       on-target start-up test of the Office applications
 #   CLEANUP.BAT        removes Office/SPP state of earlier attempts
 #   EVTDUMP.VBS        exports/clears an event log through WMI
+#   OFFDOC.VBS         document round trips through the Office applications'
+#                      automation (OFFCHECK.BAT step 3b): Word, Excel, Access,
+#                      Publisher create, save (2010, 97-2003, PDF) and reopen
 #   AESTEST.EXE        on-target known-answer test of the PROV_RSA_AES provider
 #   FILECOPY.EXE       on-target test of Windows XP's CopyFileEx flags (kernel32)
 #   CRYPT32T.EXE       on-target test of Windows XP's crypt32 behaviour (ExCrypt)
@@ -41,6 +44,10 @@
 #                      from advapi32 (ExAdvapi): Windows XP's block layouts,
 #                      encryption round trips, user-name parsing and a prompt
 #                      a helper thread fills in
+#   STGOPTT.EXE        on-target test of Windows XP's STGOPTIONS version 2 in
+#                      StgCreateStorageEx / StgOpenStorageEx (ole32 -> ExOle):
+#                      Publisher's scratch-file call, XP's refusals, template
+#                      files (EFS)
 #   MDUMPT.EXE         on-target comparison of Windows XP's minidump writer and
 #                      reader (ExDbghelp, through the system dbghelp.dll) with
 #   XPDBGHL.DLL        Windows XP SP3's own dbghelp.dll, byte for byte; XPDBGHL.DLL
@@ -153,6 +160,8 @@ IPHLPAPI_TEST_BINARY="$REPO_DIR/build/iphlpapitest.exe"
 [ -f "$IPHLPAPI_TEST_BINARY" ] || fail "missing $IPHLPAPI_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
 [ -f "$CREDUI_TEST_BINARY" ] || fail "missing $CREDUI_TEST_BINARY (run build/build.sh)"
+STGOPTIONS_TEST_BINARY="$REPO_DIR/build/stgoptstest.exe"
+[ -f "$STGOPTIONS_TEST_BINARY" ] || fail "missing $STGOPTIONS_TEST_BINARY (run build/build.sh)"
 MINIDUMP_TEST_BINARY="$REPO_DIR/build/minidumptest.exe"
 [ -f "$MINIDUMP_TEST_BINARY" ] || fail "missing $MINIDUMP_TEST_BINARY (run build/build.sh)"
 XP_DBGHELP_REFERENCE="${EXW_XP_DBGHELP:-/tmp/claude-0/xpdbghelp/DBGHELP.DLL}"
@@ -223,6 +232,7 @@ copy_text_crlf "$DIAGNOSTICS_DIR/GOFFAES3.src.bat" GOFFAES3.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/OFFCHECK.src.bat" OFFCHECK.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/CLEANUP.BAT"      CLEANUP.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/EVTDUMP.crlf.vbs" EVTDUMP.VBS
+copy_text_crlf "$DIAGNOSTICS_DIR/OFFDOC.src.vbs"   OFFDOC.VBS
 copy_text_crlf "$DIAGNOSTICS_DIR/MSILOG.reg"       MSILOG.REG
 copy_text_crlf "$DIAGNOSTICS_DIR/USERENV.crlf.reg" USERENV.REG
 mcopy -o -i "$FAT_TARGET" "$AESTEST_BINARY"                  "::/AESTEST.EXE"
@@ -240,6 +250,7 @@ if [ -f "$XP_OLEAUT32_REFERENCE" ]; then
 fi
 mcopy -o -i "$FAT_TARGET" "$IPHLPAPI_TEST_BINARY"            "::/IPHLPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
+mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$MINIDUMP_TEST_BINARY"            "::/MDUMPT.EXE"
 mdel -i "$FAT_TARGET" "::/XPDBGHL.DLL" >/dev/null 2>&1 || true
 mdeltree -i "$FAT_TARGET" "::/MDUMPS" >/dev/null 2>&1 || true

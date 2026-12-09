@@ -152,6 +152,11 @@ rem     advapi32.dll (-> ExAdvapi); Outlook and SharePoint Workspace load it
 rem     for their password prompts
 if exist %SRC%\CREDUIT.EXE %SRC%\CREDUIT.EXE
 if exist %SRC%\CREDUIT.EXE echo GAES3-CREDUI-RC=%errorlevel% >COM1
+rem     Windows XP's STGOPTIONS version 2 through the installed ole32.dll
+rem     (-> ExOle): Publisher creates the scratch file of every publication
+rem     with it
+if exist %SRC%\STGOPTT.EXE %SRC%\STGOPTT.EXE
+if exist %SRC%\STGOPTT.EXE echo GAES3-STGOPT-RC=%errorlevel% >COM1
 rem     Windows XP's minidump writer and reader through the installed dbghelp.dll
 rem     (-> ExDbghelp), which Windows XP's error reporting and Office's crash
 rem     reporter use: every dump compared byte for byte with Windows XP's own

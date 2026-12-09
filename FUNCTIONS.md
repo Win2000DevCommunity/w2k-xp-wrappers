@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **668 functions** across **23 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **672 functions** across **23 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -635,12 +635,22 @@ Windows Installer additions
 - ✓ `MsiMessageBoxExW`
 - ✓ `MsiSourceListEnumSourcesW`
 
-## `exole` — OLE32.DLL  (2 exports)
+## `exole` — OLE32.DLL  (6 exports)
 
-COM/OLE additions
+COM/OLE additions. The augmented ole32 forwards the new names here; the redirected exports are
+existing ole32 exports that lead here and call the genuine Windows 2000 routine (kept at the
+ordinal-only aliases 1100 / 1101).
 
 - ✓ `CoFreeUnusedLibrariesEx`
 - ✓ `CoGetProcessIdentifier`
+- ✓ `CoRegisterInitializeSpy` (XP's per-thread IInitializeSpy chain)
+- ✓ `CoRevokeInitializeSpy`
+
+Redirected (the genuine routines at the ordinal-only aliases 1100 / 1101):
+
+- ✓ `StgCreateStorageEx` (Windows XP's STGOPTIONS version 2: checked in XP's order, then the
+  genuine routine with the version-1 equivalent; a template file's EFS encryption carried over)
+- ✓ `StgOpenStorageEx` (STGOPTIONS version 2; the sector size reported back into the block)
 
 ## `exdnsapi` — DNSAPI.DLL  (1 exports)
 

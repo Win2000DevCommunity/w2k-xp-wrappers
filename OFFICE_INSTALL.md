@@ -442,6 +442,21 @@ On Windows 2000, install Microsoft's **DirectX 9.0c redistributable** (the Febru
 the last one that installs on Windows 2000) before starting PowerPoint; without it PowerPoint
 stops at start-up (exception 0xC06D007E, then Office's hang detector ends the process).
 
+**Publisher, and Word's 97-2003 documents.** Publisher creates the scratch file of every
+publication -- and its save file -- with Windows XP's version 2 of the storage options
+(`STGOPTIONS`), which Windows 2000's ole32 refuses; the augmented ole32 hands those calls to ExOle,
+which takes them as Windows XP does (`DEFERRED_LOWLEVEL.md`, "Publisher cannot create a
+publication"). Without it Publisher could make no publication, and its automation server
+(`CreateObject("Publisher.Application")`) closed at once. Word passes the document itself as the
+template when it saves in the 97-2003 format, so an EFS-encrypted document's copy is encrypted
+too, as on Windows XP.
+
+**GOTCHA -- Excel's PDF / XPS export needs a printer.** Excel lays its pages out with the default
+printer's driver; on a Windows with no printer installed (any Windows, XP included) File > Save As
+PDF and `ExportAsFixedFormat` fail ("unknown printer (check your Control Panel)", automation error
+0x3EC). Installing any printer is enough -- Windows 2000's own "Generic / Text Only" on the FILE:
+port will do (Control Panel > Printers > Add Printer). Word exports without one.
+
 **InfoPath needs Internet Explorer 6** (it asks "Microsoft InfoPath requires Internet Explorer
 version 6 or 7. Do you want to install the latest version of Internet Explorer?" on Windows 2000's
 IE 5.01): Internet Explorer 6 SP1, the last version for Windows 2000, is ExWrapper's own

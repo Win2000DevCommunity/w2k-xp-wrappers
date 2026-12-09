@@ -144,6 +144,17 @@ modules/excrypt/):
     in the order of CRYPT32_REDIRECTS below, which
     modules/excrypt/excrypt_private.h mirrors as EX_NATIVE_CRYPT32_ROUTINE.
 
+ole32 gets REDIRECTS too: StgCreateStorageEx and StgOpenStorageEx are
+repointed at ExOle (modules/exole/exole_storage.c), which accepts Windows XP's
+STGOPTIONS version 2 (the block with pwcsTemplateFile). Windows 2000's code
+refuses it with STG_E_INVALIDPARAMETER; Publisher 2010 creates the scratch
+compound file of every publication with it, so it could not create a
+publication and, started by COM as an automation server, closed itself at
+once (CreateObject("Publisher.Application") failed with RPC_E_DISCONNECTED).
+The originals stay at the ordinal-only aliases 1100 (StgCreateStorageEx) and
+1101 (StgOpenStorageEx), in the order of OLE32_REDIRECTS below, which the C
+file mirrors as EX_NATIVE_OLE32_ROUTINE.
+
 Deliberately NOT exported from kernel32: FindActCtxSectionStringW/A. The Visual
 C++ 2005/2008 runtimes (msvcr80/msvcr90) decide in their DllMain whether the OS
 has Side-by-Side by looking that one name up in kernel32; if it is there, a
@@ -325,6 +336,15 @@ OLEAUT32_REDIRECTS = (
 CRYPT32_FIRST_ALIAS = 1100
 CRYPT32_REDIRECTS = ("CryptProtectData",)
 
+# ole32 exports repointed at ExOle (modules/exole/exole_storage.c):
+# StgCreateStorageEx and StgOpenStorageEx with Windows XP's STGOPTIONS
+# version 2. The ORDER is a contract with EX_NATIVE_OLE32_ROUTINE in that file:
+# the original of entry N stays reachable at ordinal OLE32_FIRST_ALIAS + N
+# (Windows 2000's ole32 uses ordinals 1..305, ExWrapper's forwarders 306..308).
+# Never reorder; append only.
+OLE32_FIRST_ALIAS = 1100
+OLE32_REDIRECTS = ("StgCreateStorageEx", "StgOpenStorageEx")
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
@@ -332,7 +352,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
                               for index, name in enumerate(OLEAUT32_REDIRECTS)],
              "CRYPT32.DLL":  [(name, "ExCrypt." + name, CRYPT32_FIRST_ALIAS + index)
-                              for index, name in enumerate(CRYPT32_REDIRECTS)]}
+                              for index, name in enumerate(CRYPT32_REDIRECTS)],
+             "OLE32.DLL":    [(name, "ExOle." + name, OLE32_FIRST_ALIAS + index)
+                              for index, name in enumerate(OLE32_REDIRECTS)]}
 
 
 def exported_names(path):
