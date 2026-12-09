@@ -2515,12 +2515,22 @@ upgrade, when an earlier augmented shlwapi still forwards to them).
   version before counted with ExWrapper's own printf engine, which could differ from msvcrt's (a
   buffer sized by it could be too small for msvcrt's sprintf).
 ExMsvcrt now imports these from msvcrt.dll itself (already loaded: it is reached through msvcrt's
-forwarders). `_wcstoi64`/`_wcstoui64`/`_wtof` were forwarded before (Office's licensing service
-imports them) and keep their earlier implementation until ported the same way. Not exposed:
+forwarders). Then, the same way: `_wcstoi64`/`_wcstoui64` (forwarded before: Office's licensing
+service imports them) are Windows XP's `_wcstoxq` (0x77C1CB03) -- white space by the locale's
+iswctype, and XP's `_wchartodigit` (0x77C1DF66): the decimal digits of every script it knows
+(Arabic-Indic, Extended Arabic-Indic, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Telugu,
+Kannada, Malayalam, Thai, Lao, Tibetan, Myanmar, Khmer, Mongolian, fullwidth), any script's zero
+taken as the leading 0 of base 0; the version before read ASCII digits only and never set ERANGE.
+`_wtof` is XP's (0x77C1CD9B): the locale's white space, wcstombs, Windows 2000's atof (before:
+wcstod). `_wcserror` / `__wcserror` follow XP (0x77C3647B / 0x77C35390) -- the C runtime's message
+table through mbstowcs, the prefix and ": " only for a prefix that is not empty (before: also for
+an empty one), XP's 68-character buffer, a static fallback for `_wcserror` -- and are exported now,
+as is `_resetstkoflw` (0x77C2C03F, the Windows NT path: the page below the stack pointer's becomes
+the guard page again unless it is within two pages of the stack's base). Not exposed:
 `_snscanf`/`_snwscanf` and the wide console
 functions still run on ExWrapper's own engines rather than msvcrt's, `_set_SSE2_enable`,
-`__crtCompareStringW` & co., `_wcserror`, `__uncaught_exception`, `_resetstkoflw` and the C++
-exception helpers wait for the same treatment.
+`__crtCompareStringW` & co., `__uncaught_exception` and the C++ exception helpers wait for the
+same treatment.
 
 **kernel32: GetSystemTimes, GetProcessHandleCount, CheckRemoteDebuggerPresent**, ported from XP SP3
 (0x7C861EA6, 0x7C86210A, 0x7C85AA22): GetSystemTimes sums one 0x30-byte record per processor from a

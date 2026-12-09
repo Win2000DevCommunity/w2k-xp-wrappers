@@ -221,3 +221,4 @@ GetCommandLineW@0
     GetSystemTimes@12
     GetProcessHandleCount@8
     CheckRemoteDebuggerPresent@8
+    GetExitCodeThread@8

@@ -273,7 +273,7 @@ FORWARDERS = {
         "___lc_handle_func", "___setlc_active_func", "___unguarded_readlc_active_add_func",
         "_strtoi64", "_strtoui64", "_aligned_malloc", "_aligned_free", "_aligned_realloc",
         "_aligned_offset_malloc", "_aligned_offset_realloc", "_vscprintf", "_vscwprintf",
-        "_scprintf", "_scwprintf")],
+        "_scprintf", "_scwprintf", "_wcserror", "__wcserror", "_resetstkoflw")],
     "SHLWAPI.DLL": [(name, "ExShlwap." + name) for name in (
         "StrChrNW", "StrChrNIW", "StrStrNW", "StrStrNIW", "StrCatChainW", "IsCharSpaceA",
         "StrToInt64ExW", "StrToInt64ExA", "StrCmpLogicalW", "SHLoadIndirectString",

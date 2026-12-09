@@ -20,10 +20,13 @@
                                 engine formats into a growing buffer), so a
                                 buffer sized by them always fits vsprintf
 
-  The wide 64-bit parsers and _wtof (forwarded too: Office's licensing
-  service imports them) keep their earlier implementation until ported the
-  same way; _set_SSE2_enable and the length-limited scanf forms are
-  ExWrapper's own and are not forwarded by msvcrt.dll.
+    _wcstoi64 / _wcstoui64      XP's _wcstoxq (0x77C1CB03): the locale's
+                                iswspace, the digits of every script XP's
+                                _wchartodigit knows (Arabic-Indic, Devanagari,
+                                Thai, fullwidth, ...), ERANGE on overflow
+
+  _set_SSE2_enable and the length-limited scanf forms are ExWrapper's own and
+  are not forwarded by msvcrt.dll.
 ===========================================================================*/
 #include "excore.h"
 
@@ -56,79 +59,31 @@ __declspec(dllimport) int    __cdecl isspace(int c);
 __declspec(dllimport) int    __cdecl isdigit(int c);
 __declspec(dllimport) int    __cdecl isalpha(int c);
 __declspec(dllimport) int    __cdecl toupper(int c);
+__declspec(dllimport) int    __cdecl iswctype(unsigned short c, unsigned short type);
 __declspec(dllimport) int    __cdecl _vsnprintf(char *buffer, SIZE_T count, const char *format, char *arguments);
 __declspec(dllimport) int    __cdecl _vsnwprintf(WCHAR *buffer, SIZE_T count, const WCHAR *format, char *arguments);
 
+typedef struct _EX_MEMORY_BASIC_INFORMATION {
+    PVOID  BaseAddress;
+    PVOID  AllocationBase;
+    DWORD  AllocationProtect;
+    SIZE_T RegionSize;
+    DWORD  State;
+    DWORD  Protect;
+    DWORD  Type;
+} EX_MEMORY_BASIC_INFORMATION;
+__declspec(dllimport) SIZE_T WINAPI VirtualQuery(const void *address, EX_MEMORY_BASIC_INFORMATION *information, SIZE_T size);
+__declspec(dllimport) BOOL   WINAPI VirtualProtect(void *address, SIZE_T size, DWORD protection, DWORD *oldProtection);
+__declspec(dllimport) VOID   WINAPI GetSystemInfo(SYSTEM_INFO *information);
+
+#define EX_CRT_SPACE  0x8                /* ctype.h: _SPACE */
 #define EX_CRT_EINVAL 22                 /* errno.h */
 #define EX_CRT_ERANGE 34
 
 /*===========================================================================
-  Signed/unsigned 64-bit string parsers: _strtoi64, _strtoui64 and their wide
-  forms. Semantics follow the C runtime:
-    * leading whitespace is skipped;
-    * an optional +/- sign is honoured (unsigned applies it modulo 2^64);
-    * base 0 auto-detects ("0x" -> 16, leading "0" -> 8, else 10);
-    * parsing stops at the first character not valid for the base;
-    * if 'end' is non-NULL it receives the stop position.
-  One generic core serves all four exports.
+  Signed/unsigned 64-bit string parsers: _strtoi64 / _strtoui64 and the wide
+  _wcstoi64 / _wcstoui64, each Windows XP's own algorithm (below).
 ===========================================================================*/
-static int DigitValue(unsigned int c)
-{
-    if (c >= '0' && c <= '9') return (int)(c - '0');
-    if (c >= 'a' && c <= 'z') return (int)(c - 'a' + 10);
-    if (c >= 'A' && c <= 'Z') return (int)(c - 'A' + 10);
-    return -1;
-}
-
-/*
- * Parse from a "next character" callback so the same logic drives both the
- * narrow and wide entry points. getChar returns the code value at *pos and the
- * caller advances pos; it returns 0 at end of string.
- */
-static ULONGLONG ParseInteger64(const void *str, void **end, int base,
-                                int wide, int *outNegative)
-{
-    const char  *narrow = (const char *)str;
-    const WCHAR *widep  = (const WCHAR *)str;
-    SIZE_T i = 0;
-    ULONGLONG value = 0;
-    int negative = 0;
-
-    #define CUR() (wide ? (unsigned int)widep[i] : (unsigned char)narrow[i])
-
-    while (CUR() == ' ' || CUR() == '\t' || CUR() == '\n' || CUR() == '\r')
-        i++;
-    if (CUR() == '+') { i++; }
-    else if (CUR() == '-') { negative = 1; i++; }
-
-    if (base == 0) {
-        if (CUR() == '0' && (((wide?widep[i+1]:narrow[i+1]) | 0x20) == 'x')) {
-            base = 16; i += 2;
-        } else if (CUR() == '0') {
-            base = 8; i++;
-        } else {
-            base = 10;
-        }
-    } else if (base == 16) {
-        if (CUR() == '0' && (((wide?widep[i+1]:narrow[i+1]) | 0x20) == 'x'))
-            i += 2;
-    }
-
-    for (;;) {
-        int d = DigitValue(CUR());
-        if (d < 0 || d >= base)
-            break;
-        value = value * (ULONGLONG)base + (ULONGLONG)d;
-        i++;
-    }
-
-    #undef CUR
-    if (end != NULL)
-        *end = wide ? (void *)(widep + i) : (void *)(narrow + i);
-    if (outNegative != NULL)
-        *outNegative = negative;
-    return value;
-}
 
 /*---------------------------------------------------------------------------
   _strtoi64 / _strtoui64: Windows XP's _strtoxq (msvcrt 0x77C1C610).
@@ -242,6 +197,116 @@ static ULONGLONG StrToXq(const char *string, char **endPointer, int base, unsign
     return number;
 }
 
+/*---------------------------------------------------------------------------
+  _wcstoi64 / _wcstoui64: Windows XP's _wcstoxq (msvcrt 0x77C1CB03) -- the
+  narrow algorithm above with wide characters:
+    * white space by the C runtime's locale (iswctype(c, _SPACE));
+    * digits by _wchartodigit (XP 0x77C1DF66, below): '0'..'9' and the
+      decimal digits of the scripts Windows XP knows, so "\x0661\x0662"
+      (Arabic-Indic one, two) is 12 -- base 0 takes any script's zero as
+      the leading 0 of an octal or "0x" number;
+    * letters only 'A'..'Z' / 'a'..'z' (toupper(c) - 'A' + 10).
+---------------------------------------------------------------------------*/
+static int WideCharToDigit(unsigned short c)
+{
+    /* The first code point of each run of ten decimal digits, ascending, as
+       Windows XP's _wchartodigit tests them (fullwidth digits last). */
+    static const unsigned short kDigitZeros[] = {
+        0x0660, 0x06F0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0C66,
+        0x0CE6, 0x0D66, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x17E0, 0x1810 };
+    unsigned i;
+    if (c < 0x30)
+        return -1;
+    if (c < 0x3A)
+        return c - 0x30;
+    if (c >= 0xFF10)
+        return c < 0xFF1A ? c - 0xFF10 : -1;
+    for (i = 0; i < sizeof(kDigitZeros) / sizeof(kDigitZeros[0]); i++) {
+        if (c < kDigitZeros[i])
+            return -1;
+        if (c < kDigitZeros[i] + 10)
+            return c - kDigitZeros[i];
+    }
+    return -1;
+}
+
+static ULONGLONG WcsToXq(const WCHAR *string, WCHAR **endPointer, int base, unsigned flags)
+{
+    const WCHAR *cursor = string;
+    unsigned short c;
+    ULONGLONG number = 0, maximumBeforeMultiply;
+    unsigned maximumLastDigit;
+    int digit;
+
+    c = *cursor++;
+    while (iswctype(c, EX_CRT_SPACE))
+        c = *cursor++;
+    if (c == '-') {
+        flags |= STRTOXQ_NEGATIVE;
+        c = *cursor++;
+    } else if (c == '+') {
+        c = *cursor++;
+    }
+    if (base < 0 || base == 1 || base > 36) {
+        if (endPointer != NULL)
+            *endPointer = (WCHAR *)string;
+        return 0;
+    }
+    if (base == 0) {
+        if (WideCharToDigit(c) != 0)
+            base = 10;
+        else if (*cursor == 'x' || *cursor == 'X')
+            base = 16;
+        else
+            base = 8;
+    }
+    if (base == 16 && WideCharToDigit(c) == 0 && (*cursor == 'x' || *cursor == 'X')) {
+        c = cursor[1];
+        cursor += 2;
+    }
+    maximumBeforeMultiply = DivideByBase(0xFFFFFFFFFFFFFFFFULL, (unsigned)base, &maximumLastDigit);
+    for (;;) {
+        digit = WideCharToDigit(c);
+        if (digit == -1) {
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')))
+                break;
+            digit = toupper(c) - 'A' + 10;
+        }
+        if ((unsigned)digit >= (unsigned)base)
+            break;
+        if (number < maximumBeforeMultiply ||
+            (number == maximumBeforeMultiply && (unsigned)digit <= maximumLastDigit)) {
+            number = number * (unsigned)base + (unsigned)digit;
+            flags |= STRTOXQ_READ_DIGIT;
+        } else {
+            flags |= STRTOXQ_READ_DIGIT | STRTOXQ_OVERFLOW;
+        }
+        c = *cursor++;
+    }
+    --cursor;
+    if (!(flags & STRTOXQ_READ_DIGIT)) {
+        if (endPointer != NULL)
+            cursor = string;
+        number = 0;
+    } else if ((flags & STRTOXQ_OVERFLOW) ||
+               (!(flags & STRTOXQ_UNSIGNED) &&
+                (((flags & STRTOXQ_NEGATIVE) && number > 0x8000000000000000ULL) ||
+                 (!(flags & STRTOXQ_NEGATIVE) && number > 0x7FFFFFFFFFFFFFFFULL)))) {
+        *_errno() = EX_CRT_ERANGE;
+        if (flags & STRTOXQ_UNSIGNED)
+            number = 0xFFFFFFFFFFFFFFFFULL;
+        else if (flags & STRTOXQ_NEGATIVE)
+            number = 0x8000000000000000ULL;
+        else
+            number = 0x7FFFFFFFFFFFFFFFULL;
+    }
+    if (endPointer != NULL)
+        *endPointer = (WCHAR *)cursor;
+    if (flags & STRTOXQ_NEGATIVE)
+        number = (ULONGLONG)(-(LONGLONG)number);
+    return number;
+}
+
 LONGLONG __cdecl ExMsvcrt_strtoi64(const char *str, char **end, int base)
 {
     return (LONGLONG)StrToXq(str, end, base, 0);
@@ -252,13 +317,11 @@ ULONGLONG __cdecl ExMsvcrt_strtoui64(const char *str, char **end, int base)
 }
 LONGLONG __cdecl ExMsvcrt_wcstoi64(const WCHAR *str, WCHAR **end, int base)
 {
-    int neg; ULONGLONG v = ParseInteger64(str, (void **)end, base, 1, &neg);
-    return neg ? -(LONGLONG)v : (LONGLONG)v;
+    return (LONGLONG)WcsToXq(str, end, base, 0);
 }
 ULONGLONG __cdecl ExMsvcrt_wcstoui64(const WCHAR *str, WCHAR **end, int base)
 {
-    int neg; ULONGLONG v = ParseInteger64(str, (void **)end, base, 1, &neg);
-    return neg ? (ULONGLONG)(-(LONGLONG)v) : v;
+    return WcsToXq(str, end, base, STRTOXQ_UNSIGNED);
 }
 
 /*===========================================================================
@@ -487,6 +550,36 @@ int __cdecl ExMsvcrt_scwprintf(const WCHAR *format, ...)
     length = MeasureWide(format, (char *)arguments);
     __builtin_va_end(arguments);
     return length;
+}
+
+/*===========================================================================
+  _resetstkoflw -- put the stack's guard page back after a stack overflow
+  was handled, so the next overflow raises EXCEPTION_STACK_OVERFLOW again
+  instead of ending the process. Windows XP's (msvcrt 0x77C2C03F), Windows
+  NT path: the page just below the one the stack pointer is in becomes the
+  guard page (PAGE_READWRITE | PAGE_GUARD) unless it lies less than two pages
+  above the stack's allocation base; the answer is VirtualProtect's, and 0
+  when the stack cannot be queried or is too short.
+===========================================================================*/
+#define RESETSTKOFLW_MINIMUM_PAGES  2u           /* XP on Windows NT */
+#define RESETSTKOFLW_GUARD_PROTECT  0x104u       /* PAGE_READWRITE | PAGE_GUARD */
+
+int __cdecl ExMsvcrt_resetstkoflw(void)
+{
+    volatile BYTE stackMarker = 0;               /* an address on this stack */
+    EX_MEMORY_BASIC_INFORMATION region;
+    SYSTEM_INFO systemInfo;
+    ULONG_PTR guardPage;
+    DWORD previousProtection;
+
+    if (VirtualQuery((const void *)&stackMarker, &region, sizeof(region)) == 0)
+        return 0;
+    GetSystemInfo(&systemInfo);
+    guardPage = ((ULONG_PTR)&stackMarker & ~(ULONG_PTR)(systemInfo.dwPageSize - 1)) - systemInfo.dwPageSize;
+    if (guardPage < (ULONG_PTR)region.AllocationBase + RESETSTKOFLW_MINIMUM_PAGES * systemInfo.dwPageSize)
+        return 0;
+    return VirtualProtect((void *)guardPage, systemInfo.dwPageSize, RESETSTKOFLW_GUARD_PROTECT,
+                          &previousProtection);
 }
 
 /*===========================================================================

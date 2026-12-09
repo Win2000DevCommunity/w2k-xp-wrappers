@@ -22,6 +22,7 @@ EXPORTS
     _scwprintf=ExMsvcrt_scwprintf
     _snscanf=ExMsvcrt_snscanf
     _snwscanf=ExMsvcrt_snwscanf
+    _resetstkoflw=ExMsvcrt_resetstkoflw
     ; --- CRT locale/state cluster (exmsvcrt_locale.c) ---
     __pctype_func=ExMsvcrt_pctype_func
     __iob_func=ExMsvcrt_iob_func

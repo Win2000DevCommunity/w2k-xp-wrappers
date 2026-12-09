@@ -20,6 +20,14 @@
     * strtoi64-<n> / strtoui64-<n>: value, end position and errno for white
       space, signs, the bases 0/8/10/16/36, the prefixes, the limits, every
       overflow, an empty string and the bases XP refuses;
+    * wcstoi64-<n> / wcstoui64-<n>: the same for the wide forms, with the
+      decimal digits of other scripts XP reads (Arabic-Indic, Devanagari,
+      Thai, fullwidth) and the ideographic space;
+    * wtof-<n>: the wide atof, white space and all;
+    * wcserror-<n>: _wcserror / __wcserror against strerror's text (the C
+      runtime's message table, English in every Windows language), the prefix
+      only when it is not empty, the newline;
+    * resetstkoflw: _resetstkoflw in a new thread puts a guard page back;
     * aligned-<n>: _aligned_malloc / _offset_malloc / _realloc / _free --
       the alignment, data kept across a realloc, XP's block layout (the
       malloc'd block's address in the DWORD below the data, rounded down to
@@ -81,6 +89,16 @@ __declspec(dllimport) int             __cdecl ___setlc_active_func(void);
 __declspec(dllimport) int *           __cdecl ___unguarded_readlc_active_add_func(void);
 __declspec(dllimport) LONGLONG        __cdecl _strtoi64(const char *, char **, int);
 __declspec(dllimport) ULONGLONG       __cdecl _strtoui64(const char *, char **, int);
+__declspec(dllimport) LONGLONG        __cdecl _wcstoi64(const WCHAR *, WCHAR **, int);
+__declspec(dllimport) ULONGLONG       __cdecl _wcstoui64(const WCHAR *, WCHAR **, int);
+__declspec(dllimport) double          __cdecl _wtof(const WCHAR *);
+__declspec(dllimport) WCHAR *         __cdecl _wcserror(int);
+__declspec(dllimport) WCHAR *         __cdecl __wcserror(const WCHAR *);
+__declspec(dllimport) int             __cdecl _resetstkoflw(void);
+__declspec(dllimport) char *          __cdecl strerror(int);
+__declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID, SIZE_T, DWORD (WINAPI *)(PVOID), PVOID, DWORD, PDWORD);
+__declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
+__declspec(dllimport) BOOL    WINAPI GetExitCodeThread(HANDLE, PDWORD);
 __declspec(dllimport) void *          __cdecl _aligned_malloc(SIZE_T, SIZE_T);
 __declspec(dllimport) void *          __cdecl _aligned_offset_malloc(SIZE_T, SIZE_T, SIZE_T);
 __declspec(dllimport) void *          __cdecl _aligned_realloc(void *, SIZE_T, SIZE_T);
@@ -272,6 +290,123 @@ static void CheckStrTo(void)
 }
 
 /*---------------------------------------------------------------------------
+  wcstoi64-<n> / wcstoui64-<n>: Windows XP's _wcstoxq; wtof-<n>: its _wtof.
+---------------------------------------------------------------------------*/
+typedef struct {
+    WCHAR       text[24];
+    int         base;
+    BOOL        isUnsigned;
+    ULONGLONG   value;
+    int         endOffset;
+    int         errnoAfter;
+} WCSTO_CASE;
+
+static const WCSTO_CASE kWcsToCases[] = {
+    { { ' ',' ','-','1','2','3','a','b','c', 0 },      10, FALSE, (ULONGLONG)-123LL, 6, ERRNO_UNTOUCHED },
+    { { 0x0661, 0x0662, 0 },                           10, FALSE, 12,                2, ERRNO_UNTOUCHED },
+    { { 0xFF11, 0xFF10, 0 },                           10, FALSE, 10,                2, ERRNO_UNTOUCHED },
+    { { 0x0966, 'x', '1', 'F', 0 },                     0, FALSE, 31,                4, ERRNO_UNTOUCHED },
+    { { 0x0E52, 0x0E55, 0 },                            0, FALSE, 25,                2, ERRNO_UNTOUCHED },
+    { { 0x3000, '4', '2', 0 },                         10, FALSE, 42,                3, ERRNO_UNTOUCHED },
+    { { '9','2','2','3','3','7','2','0','3','6','8','5','4','7','7','5','8','0','8', 0 },
+                                                       10, FALSE, 0x7FFFFFFFFFFFFFFFULL, 19, ERANGE_ },
+    { { 'z','z', 0 },                                  36, FALSE, 1295,              2, ERRNO_UNTOUCHED },
+    { { '1','2', 0 },                                  37, FALSE, 0,                 0, ERRNO_UNTOUCHED },
+    { { '1','8','4','4','6','7','4','4','0','7','3','7','0','9','5','5','1','6','1','6', 0 },
+                                                       10, TRUE,  0xFFFFFFFFFFFFFFFFULL, 20, ERANGE_ },
+    { { '-','1', 0 },                                  10, TRUE,  0xFFFFFFFFFFFFFFFFULL, 2, ERRNO_UNTOUCHED },
+};
+
+static void CheckWcsTo(void)
+{
+    static const WCHAR exponent[] = { ' ',' ','3','.','5','e','2', 0 };
+    static const WCHAR letters[]  = { 'a','b','c', 0 };
+    static const WCHAR ideographicSpace[] = { 0x3000, '1','.','2','5', 0 };
+    DWORD i;
+    for (i = 0; i < sizeof(kWcsToCases) / sizeof(kWcsToCases[0]); i++) {
+        const WCSTO_CASE *entry = &kWcsToCases[i];
+        WCHAR *end = NULL;
+        ULONGLONG value;
+        int errnoAfter;
+        *_errno() = ERRNO_UNTOUCHED;
+        value = entry->isUnsigned ? _wcstoui64(entry->text, &end, entry->base)
+                                  : (ULONGLONG)_wcstoi64(entry->text, &end, entry->base);
+        errnoAfter = *_errno();
+        Verdict(value == entry->value && end == entry->text + entry->endOffset &&
+                errnoAfter == entry->errnoAfter,
+                entry->isUnsigned ? "wcstoui64-" : "wcstoi64-");
+        EmitDecimal((LONG)i);
+        Emit(" value="); EmitHex64(value);
+        EmitValue("end", end != NULL ? (LONG)(end - entry->text) : -1);
+        EmitValue("errno", errnoAfter == ERRNO_UNTOUCHED ? 0 : errnoAfter);
+        Emit("\r\n");
+    }
+    Verdict(_wtof(exponent) == 350.0, "wtof-exponent"); Emit("\r\n");
+    Verdict(_wtof(letters) == 0.0, "wtof-letters"); Emit("\r\n");
+    Verdict(_wtof(ideographicSpace) == 1.25, "wtof-ideographic-space"); Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
+  wcserror-<n>: the wide strerror family against strerror's own text.
+---------------------------------------------------------------------------*/
+/* text == prefix (when not empty) + ": " + message (+ "\n"), the message being
+   strerror(errnum) widened character by character (it is plain ASCII). */
+static BOOL SameErrorText(const WCHAR *text, const WCHAR *prefix, int errnum, BOOL newline)
+{
+    const char *message = strerror(errnum);
+    DWORD i = 0, j;
+    if (text == NULL || message == NULL)
+        return FALSE;
+    if (prefix != NULL && prefix[0] != 0) {
+        for (j = 0; prefix[j] != 0; j++)
+            if (text[i++] != prefix[j]) return FALSE;
+        if (text[i++] != ':' || text[i++] != ' ') return FALSE;
+    }
+    for (j = 0; message[j] != 0; j++)
+        if (text[i++] != (WCHAR)(unsigned char)message[j]) return FALSE;
+    if (newline && text[i++] != '\n')
+        return FALSE;
+    return text[i] == 0;
+}
+
+static void CheckWcsError(void)
+{
+    static const WCHAR prefix[] = { 'X','P','E','X','P', 0 };
+    static const WCHAR empty[] = { 0 };
+    Verdict(SameErrorText(_wcserror(2), NULL, 2, FALSE), "wcserror-enoent"); Emit("\r\n");
+    Verdict(SameErrorText(_wcserror(-1), NULL, -1, FALSE), "wcserror-unknown"); Emit("\r\n");
+    *_errno() = 2;
+    Verdict(SameErrorText(__wcserror(prefix), prefix, 2, TRUE), "wcserror-prefixed"); Emit("\r\n");
+    *_errno() = 2;
+    Verdict(SameErrorText(__wcserror(empty), NULL, 2, TRUE), "wcserror-empty-prefix"); Emit("\r\n");
+    *_errno() = 2;
+    Verdict(SameErrorText(__wcserror(NULL), NULL, 2, TRUE), "wcserror-no-prefix"); Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
+  resetstkoflw: on a new thread's stack, the page below the current one
+  becomes a guard page again (it is far enough above the allocation base).
+---------------------------------------------------------------------------*/
+static DWORD WINAPI ResetStackThread(PVOID unused)
+{
+    (void)unused;
+    return (DWORD)_resetstkoflw();
+}
+
+static void CheckResetStkOflw(void)
+{
+    DWORD answer = 0;
+    HANDLE thread = CreateThread(NULL, 0, ResetStackThread, NULL, 0, NULL);
+    if (thread != NULL) {
+        WaitForSingleObject(thread, 10000);
+        GetExitCodeThread(thread, &answer);
+        CloseHandle(thread);
+    }
+    Verdict(thread != NULL && answer != 0, "resetstkoflw");
+    EmitValue("answer", (LONG)answer); Emit("\r\n");
+}
+
+/*---------------------------------------------------------------------------
   aligned-<n>: the aligned allocator, Windows XP's layout and answers.
 ---------------------------------------------------------------------------*/
 /* The pointer malloc returned for an aligned block: XP keeps it in the DWORD
@@ -436,6 +571,9 @@ void __stdcall start(void)
     Emit("XPEXP: START\r\n");
     CheckAccessors();
     CheckStrTo();
+    CheckWcsTo();
+    CheckWcsError();
+    CheckResetStkOflw();
     CheckAligned();
     CheckCounts();
     CheckKernel32();

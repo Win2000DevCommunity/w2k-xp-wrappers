@@ -38,3 +38,11 @@ _scprintf
 _vscprintf
 _scwprintf
 _vscwprintf
+iswctype
+_wcstoi64
+_wcstoui64
+_wtof
+_wcserror
+__wcserror
+_resetstkoflw
+strerror

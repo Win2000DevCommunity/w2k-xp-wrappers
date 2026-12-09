@@ -35,7 +35,8 @@
       through the system ANSI code page, into a per-thread buffer -- so the
       result is locale-correct and thread-safe exactly like the native function.
 
-    * _wtof -- wide atof, forwarded to Windows 2000's own wcstod.
+    * _wtof -- wide atof, Windows XP's own: the locale's white space, wcstombs
+      and Windows 2000's atof.
 
     * __crtCompareStringW / __crtGetStringTypeW / __crtLCMapStringW -- the CRT's
       internal NLS wrappers. On an NT system (which Windows 2000 is) the wide
@@ -203,33 +204,103 @@ int * __cdecl ExMsvcrt_unguarded_readlc_active_add_func(void)
 }
 
 /*===========================================================================
-  _wtof -- wide atof. Forwarded to Windows 2000's own wcstod (full locale-aware
-  parse), stopping at the first unconvertible character just like atof/_wtof.
+  _wtof -- wide atof.
 ===========================================================================*/
-typedef double (__cdecl *PFN_wcstod)(const WCHAR *, WCHAR **);
+/* Windows XP's _wtof (msvcrt 0x77C1CD9B): skip the white space the C
+   runtime's locale knows (iswctype _SPACE), convert the rest to the locale's
+   multibyte text with wcstombs and read the number with atof -- so the
+   result, a number's end and the decimal point are the narrow atof's. XP
+   converts into a stack buffer; a heap buffer gives the same text without
+   putting a long string on the stack. A string wcstombs cannot convert (it
+   answers (size_t)-1) reads as an empty one, 0.0 (XP then reads a buffer it
+   never filled). */
+typedef int    (__cdecl *PFN_iswctype)(unsigned short, unsigned short);
+typedef SIZE_T (__cdecl *PFN_wcstombs)(char *, const WCHAR *, SIZE_T);
+typedef double (__cdecl *PFN_atof)(const char *);
+typedef void * (__cdecl *PFN_malloc)(SIZE_T);
+typedef void   (__cdecl *PFN_free)(void *);
+#define WTOF_SPACE 0x8                       /* ctype.h: _SPACE */
 
 double __cdecl ExMsvcrt_wtof(const WCHAR *string)
 {
-    static PFN_wcstod wcstod_fn = (PFN_wcstod)0;
-    if (wcstod_fn == (PFN_wcstod)0)
-        wcstod_fn = (PFN_wcstod)MsvcrtExport("wcstod");
-    return wcstod_fn ? wcstod_fn(string, (WCHAR **)0) : 0.0;
+    static PFN_iswctype iswctype_fn = (PFN_iswctype)0;
+    static PFN_wcstombs wcstombs_fn = (PFN_wcstombs)0;
+    static PFN_atof     atof_fn     = (PFN_atof)0;
+    static PFN_malloc   malloc_fn   = (PFN_malloc)0;
+    static PFN_free     free_fn     = (PFN_free)0;
+    SIZE_T length;
+    char  *narrow;
+    double value;
+
+    if (atof_fn == (PFN_atof)0) {
+        iswctype_fn = (PFN_iswctype)MsvcrtExport("iswctype");
+        wcstombs_fn = (PFN_wcstombs)MsvcrtExport("wcstombs");
+        malloc_fn   = (PFN_malloc)MsvcrtExport("malloc");
+        free_fn     = (PFN_free)MsvcrtExport("free");
+        atof_fn     = (PFN_atof)MsvcrtExport("atof");
+    }
+    if (iswctype_fn == (PFN_iswctype)0 || wcstombs_fn == (PFN_wcstombs)0 || atof_fn == (PFN_atof)0 ||
+        malloc_fn == (PFN_malloc)0 || free_fn == (PFN_free)0)
+        return 0.0;
+
+    while (iswctype_fn(*string, WTOF_SPACE))
+        string++;
+    length = wcstombs_fn((char *)0, string, 0);
+    if (length == (SIZE_T)-1)
+        return atof_fn("");
+    narrow = (char *)malloc_fn(length + 1);
+    if (narrow == (char *)0)
+        return 0.0;
+    wcstombs_fn(narrow, string, length + 1);
+    narrow[length] = 0;
+    value = atof_fn(narrow);
+    free_fn(narrow);
+    return value;
 }
 
 /*===========================================================================
-  _wcserror / __wcserror -- the wide strerror family.
+  _wcserror / __wcserror -- the wide strerror family, Windows XP's
+  (msvcrt 0x77C3647B / 0x77C35390).
 
-  Both return a pointer to a per-thread buffer (so two threads formatting an
-  error at once never clobber one another, matching the CRT). The buffer is
-  allocated on first use for each thread and released when the thread or the
-  process detaches (see the lifecycle hooks at the bottom, driven from DllEntry).
-  The message text itself is produced by the running msvcrt's own strerror and
-  widened through CP_ACP, so it is correct on every localized Windows 2000.
+  Both return a per-thread buffer (two threads formatting an error at once
+  never clobber one another). XP keeps it in the C runtime's per-thread data;
+  here a TLS slot holds it, allocated on first use and released when the
+  thread or the process detaches (see the lifecycle hooks at the bottom,
+  driven from DllEntry). The text is the C runtime's own message table,
+  _sys_errlist (strerror gives the same entry: an errno outside 0.._sys_nerr-1
+  is _sys_nerr's, "Unknown error"), converted with the C runtime's mbstowcs as
+  XP converts it. _wcserror gives its fixed fallback buffer when the per-thread
+  one cannot be allocated (XP: a static one), __wcserror NULL (XP too); the
+  prefix and ": " come only for a prefix that is not empty. XP sizes its
+  buffer for 68 characters but lets mbstowcs write up to 134 (a long prefix
+  could overrun it); the copies here stop at the buffer's end.
 ===========================================================================*/
 typedef char * (__cdecl *PFN_strerror)(int);
 typedef int  * (__cdecl *PFN_errno)(void);
+typedef SIZE_T (__cdecl *PFN_mbstowcs)(WCHAR *, const char *, SIZE_T);
 
-#define WCSERROR_UNITS  256          /* generous; CRT messages are far shorter */
+#define WCSERROR_UNITS  68           /* XP's buffer: 0x88 bytes */
+
+/* The C runtime's mbstowcs, as XP converts the message with it. Returns the
+   number of characters written before the terminator; the destination always
+   ends with a NUL (a failed conversion leaves it empty). */
+static SIZE_T WidenErrorText(WCHAR *destination, const char *text, SIZE_T capacity)
+{
+    static PFN_mbstowcs mbstowcs_fn = (PFN_mbstowcs)0;
+    SIZE_T written;
+    if (capacity == 0)
+        return 0;
+    if (mbstowcs_fn == (PFN_mbstowcs)0)
+        mbstowcs_fn = (PFN_mbstowcs)MsvcrtExport("mbstowcs");
+    destination[0] = 0;
+    if (mbstowcs_fn == (PFN_mbstowcs)0 || text == (const char *)0)
+        return 0;
+    written = mbstowcs_fn(destination, text, capacity - 1);
+    if (written == (SIZE_T)-1)
+        written = 0;
+    destination[written] = 0;
+    return written;
+}
 
 static DWORD g_errTls = TLS_OUT_OF_INDEXES;
 
@@ -260,15 +331,11 @@ static const char *NarrowErrorText(int errnum)
 /* _wcserror(errnum): the wide error message for errnum, with no prefix. */
 WCHAR * __cdecl ExMsvcrt_wcserror(int errnum)
 {
-    WCHAR      *buffer = ThreadErrorBuffer();
-    const char *narrow;
+    static WCHAR fallbackBuffer[WCSERROR_UNITS];     /* XP: a static buffer too */
+    WCHAR *buffer = ThreadErrorBuffer();
     if (buffer == (WCHAR *)0)
-        return (WCHAR *)0;
-    narrow = NarrowErrorText(errnum);
-    if (narrow != (const char *)0)
-        ExCoreAnsiToWide(narrow, -1, buffer, WCSERROR_UNITS);   /* NUL-terminates */
-    else
-        buffer[0] = 0;
+        buffer = fallbackBuffer;
+    WidenErrorText(buffer, NarrowErrorText(errnum), WCSERROR_UNITS);
     return buffer;
 }
 
@@ -289,25 +356,18 @@ WCHAR * __cdecl ExMsvcrt_wcserror_prefixed(const WCHAR *prefix)
         errno_fn = (PFN_errno)MsvcrtExport("_errno");
     errnum = errno_fn ? *errno_fn() : 0;
 
-    /* Optional "prefix: " -- bounded so the message and the trailing "\n" always
-       fit (reserve 4 units: ": " is written here, "\n" and NUL are appended). */
-    if (prefix != (const WCHAR *)0) {
+    /* "prefix: " only for a prefix that is not empty (XP) -- bounded so the
+       message, the "\n" and the NUL still fit (4 units kept back). */
+    if (prefix != (const WCHAR *)0 && prefix[0] != 0) {
         while (prefix[i] != 0 && i < WCSERROR_UNITS - 4)
             buffer[i] = prefix[i], i++;
         buffer[i++] = ':';
         buffer[i++] = ' ';
     }
 
-    /* Widen the errno message after the prefix. ExCoreAnsiToWide returns the
-       unit count including its NUL terminator; back up over that NUL so we can
-       append the newline. */
+    /* The errno message after the prefix, then the newline. */
     narrow = NarrowErrorText(errnum);
-    if (narrow != (const char *)0) {
-        INT written = ExCoreAnsiToWide(narrow, -1, buffer + i, WCSERROR_UNITS - i - 2);
-        if (written > 0)
-            i += written - 1;
-    }
-
+    i += (INT)WidenErrorText(buffer + i, narrow, (SIZE_T)(WCSERROR_UNITS - i - 1));
     buffer[i++] = '\n';
     buffer[i]   = 0;
     return buffer;

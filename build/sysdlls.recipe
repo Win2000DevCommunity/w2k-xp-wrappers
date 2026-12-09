@@ -302,6 +302,9 @@ forward 798 any _vscprintf ExMsvcrt._vscprintf
 forward 799 any _vscwprintf ExMsvcrt._vscwprintf
 forward 800 any _scprintf ExMsvcrt._scprintf
 forward 801 any _scwprintf ExMsvcrt._scwprintf
+forward 802 any _wcserror ExMsvcrt._wcserror
+forward 803 any __wcserror ExMsvcrt.__wcserror
+forward 804 any _resetstkoflw ExMsvcrt._resetstkoflw
 end
 dll NTDLL.DLL 5.0.2195.7006
 forward 1190 any NtReleaseKeyedEvent ExNtdll.NtReleaseKeyedEvent
