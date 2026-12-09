@@ -68,7 +68,11 @@ EXPORTS
     ;     inert) and forwards every W2K-supported class to the genuine advapi32
     ;     routine, reached through its ordinal-only alias. ---
     GetTokenInformation=ExAdvapiGetTokenInformation
-    ; --- credential blob encrypt/decrypt (exadvapi_credp.c) ---
+    ; --- the Credential Manager's internal helpers that Windows XP's advapi32
+    ;     shares with credui.dll (exadvapi_credp.c): credential and target-
+    ;     information copies with string conversion, secret encrypt/decrypt ---
+    CredpConvertCredential=ExAdvapiCredpConvertCredential
+    CredpConvertTargetInfo=ExAdvapiCredpConvertTargetInfo
     CredpEncodeCredential=ExAdvapiCredpEncodeCredential
     CredpDecodeCredential=ExAdvapiCredpDecodeCredential
     ; --- well-known SIDs incl. the XP service accounts LocalService (S-1-5-19)

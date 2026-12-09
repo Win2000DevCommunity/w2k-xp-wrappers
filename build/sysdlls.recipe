@@ -58,6 +58,10 @@ alias 1125 CryptSignHashA
 alias 1126 CryptSignHashW
 alias 1127 CryptVerifySignatureA
 alias 1128 CryptVerifySignatureW
+forward 1129 pin CredpConvertCredential ExAdvapi.CredpConvertCredential
+forward 1130 pin CredpConvertTargetInfo ExAdvapi.CredpConvertTargetInfo
+forward 1131 pin CredpDecodeCredential ExAdvapi.CredpDecodeCredential
+forward 1132 pin CredpEncodeCredential ExAdvapi.CredpEncodeCredential
 redirect CryptAcquireContextA ExAdvapi.CryptAcquireContextA
 redirect CryptAcquireContextW ExAdvapi.CryptAcquireContextW
 redirect CryptContextAddRef ExAdvapi.CryptContextAddRef
@@ -108,6 +112,7 @@ forward 131 any DnsFree ExDnsapi.DnsFree
 end
 dll IPHLPAPI.DLL 5.0.2195.6602
 forward 118 any GetAdaptersAddresses ExWsock.GetAdaptersAddresses
+forward 119 any GetBestInterfaceEx ExWsock.GetBestInterfaceEx
 end
 dll KERNEL32.DLL 5.0.2195.7006
 forward 830 any GetModuleHandleExW ExKernel.GetModuleHandleExW

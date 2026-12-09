@@ -142,6 +142,16 @@ rem     staged it (report OLEI8RPT.TXT next to the program)
 if exist %SRC%\OLEI8.EXE %SRC%\OLEI8.EXE
 if exist %SRC%\OLEI8.EXE echo GAES3-OLEI8-RC=%errorlevel% >COM1
 if exist %SRC%\OLEI8RPT.TXT copy /y %SRC%\OLEI8RPT.TXT %SRC%\LOGS\OLEI8RPT.TXT >nul
+rem     Windows XP's GetBestInterfaceEx through the installed iphlpapi.dll
+rem     (-> ExWsock), which Outlook's MAPI layer delay-imports
+if exist %SRC%\IPHLPT.EXE %SRC%\IPHLPT.EXE
+if exist %SRC%\IPHLPT.EXE echo GAES3-IPHLP-RC=%errorlevel% >COM1
+rem     Windows XP's credential prompt (credui.dll, from the xpsys payload)
+rem     and the Credential Manager helpers it imports from the installed
+rem     advapi32.dll (-> ExAdvapi); Outlook and SharePoint Workspace load it
+rem     for their password prompts
+if exist %SRC%\CREDUIT.EXE %SRC%\CREDUIT.EXE
+if exist %SRC%\CREDUIT.EXE echo GAES3-CREDUI-RC=%errorlevel% >COM1
 rem     Windows XP's minidump writer and reader through the installed dbghelp.dll
 rem     (-> ExDbghelp), which Windows XP's error reporting and Office's crash
 rem     reporter use: every dump compared byte for byte with Windows XP's own

@@ -23,6 +23,16 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   faultrep.dll's ntdll imports Windows 2000 lacks
                   (LdrLockLoaderLock, LdrUnlockLoaderLock, _vsnwprintf) are
                   ExNtdll's, through the augmented ntdll.dll.
+    credui.dll    Windows XP's credential prompt (5.1.2600.5512): the
+                  "Connect to <server>" user-name / password dialog,
+                  CredUIPromptForCredentials and its relatives. Outlook's MAPI
+                  layer (OLMAPI32.DLL) and SharePoint Workspace (GROOVE.EXE)
+                  delay-load it when a server asks for a password. Its advapi32
+                  imports Windows 2000 lacks (the Credential Manager helpers
+                  CredpConvertCredential, CredpConvertTargetInfo,
+                  CredpDecodeCredential) are ExAdvapi's, through the augmented
+                  advapi32.dll. The dialog's resources are in the file itself,
+                  so media in the machine's language gives the dialog in it.
 
 The files go into OUTPUT (default build/xp_system, git-ignored except for its
 PLACEHOLDER.txt); build/assemble_package.sh copies them into the package's
@@ -66,6 +76,7 @@ PAYLOAD = (
     ("faultrep.dll", "FAULTREP.DL_", (5, 1, 2600)),
     ("dwwin.exe", "DWWIN.EX_", (10, 0)),
     ("dumprep.exe", "DUMPREP.EX_", (5, 1, 2600)),
+    ("credui.dll", "CREDUI.DL_", (5, 1, 2600)),
 )
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD

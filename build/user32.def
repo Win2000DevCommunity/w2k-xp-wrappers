@@ -42,3 +42,4 @@ EnumChildWindows@12
 IsWindowVisible@4
 GetWindowTextW@12
 WaitForInputIdle@8
+FindWindowW@8

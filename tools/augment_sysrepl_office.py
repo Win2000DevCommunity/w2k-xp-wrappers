@@ -33,8 +33,16 @@ import tables of the Office 2010 Professional Plus binaries:
               CoRevokeInitializeSpy
   advapi32  OUTLOOK.EXE, OLMAPI32.DLL, SOCIALCONNECTOR.DLL: CredReadW, CredWriteW,
               CredDeleteW, CredMarshalCredentialW, CredUnmarshalCredentialW
+            credui.dll (Windows XP's credential prompt -- the "Connect to"
+              password dialog Outlook and SharePoint Workspace open): the
+              Credential Manager's internal helpers CredpConvertCredential,
+              CredpConvertTargetInfo and CredpDecodeCredential, with
+              CredpEncodeCredential completing XP's set (ExAdvapi,
+              modules/exadvapi/exadvapi_credp.c)
   shlwapi   OLMAPI32.DLL: SHCreateStreamOnFileEx;  GROOVE.EXE: StrCmpLogicalW
   ws2_32    CSI.DLL: WSANSPIoctl
+  iphlpapi  OLMAPI32.DLL (Outlook's MAPI layer, delay-loaded with Windows
+              2000's own connection functions): GetBestInterfaceEx
   rpcrt4    EMSMDB32.DLL (Exchange transport): RpcErrorStartEnumeration and
               the rest of the extended-error enumeration API
   shell32   ONSYNCPC.DLL, LOBICLI.DLL: SHGetFolderPathAndSubDirW
@@ -183,7 +191,8 @@ FORWARDERS = {
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
         "CredRenameW", "CredRenameA", "CredMarshalCredentialW", "CredMarshalCredentialA",
         "CredUnmarshalCredentialW", "CredUnmarshalCredentialA", "CredIsMarshaledCredentialW",
-        "CredIsMarshaledCredentialA")],
+        "CredIsMarshaledCredentialA", "CredpConvertCredential", "CredpConvertTargetInfo",
+        "CredpDecodeCredential", "CredpEncodeCredential")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     "SHLWAPI.DLL": [(name, "ExShlwap." + name) for name in (
@@ -195,6 +204,7 @@ FORWARDERS = {
         "SHCreateThreadRef", "SHReleaseThreadRef")],
     "WS2_32.DLL": [(name, "ExWsock." + name) for name in (
         "WSANSPIoctl", "GetAddrInfoW", "FreeAddrInfoW", "GetNameInfoW")],
+    "IPHLPAPI.DLL": [("GetBestInterfaceEx", "ExWsock.GetBestInterfaceEx")],
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
         "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],

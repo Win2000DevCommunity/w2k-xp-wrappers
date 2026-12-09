@@ -148,6 +148,14 @@ if wait_for_serial 'GAES3-OLEI8-RC' 900; then
     log "64-bit integer OLE Automation comparison (report: data disk \\LOGS\\OLEI8RPT.TXT):"
     grep -a 'OLEAUTI8:\|GAES3-OLEI8' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-IPHLP-RC' 300; then
+    log "Windows XP GetBestInterfaceEx (iphlpapi -> ExWsock) test:"
+    grep -a 'IPHLP:\|GAES3-IPHLP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-CREDUI-RC' 300; then
+    log "Windows XP credential prompt (credui.dll) and advapi32's Credp helpers (ExAdvapi) test:"
+    grep -a 'CREDUI:\|GAES3-CREDUI' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-MDUMP-RC' 900; then
     log "Windows XP minidump writer and reader (ExDbghelp) comparison (differing dumps: data disk \\MDUMPS):"
     grep -a 'MDUMP:\|GAES3-MDUMP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

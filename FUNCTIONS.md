@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **664 functions** across **23 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **668 functions** across **23 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -233,7 +233,7 @@ Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.
 - ✓ `WTSGetActiveConsoleSessionId`
 - ✓ `ZombifyActCtx`
 
-## `exadvapi` — ADVAPI32.DLL  (71 exports)
+## `exadvapi` — ADVAPI32.DLL  (73 exports)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -260,6 +260,8 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `CredUnmarshalCredentialW`
 - ✓ `CredWriteA`
 - ✓ `CredWriteW`
+- ✓ `CredpConvertCredential`
+- ✓ `CredpConvertTargetInfo`
 - ✓ `CredpDecodeCredential`
 - ✓ `CredpEncodeCredential`
 - ✓ `ExCreateServiceAccountToken`
@@ -602,14 +604,16 @@ GDI additions
 - ✓ `SetBitmapAttributes`
 - ✓ `SetBrushAttributes`
 
-## `exwsock` — WS2_32.DLL  (7 exports)
+## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL  (9 exports)
 
-Winsock additions
+Winsock and IP Helper additions
 
 - ✓ `FreeAddrInfoW`
 - ✓ `GetAdaptersAddresses`
 - ✓ `GetAddrInfoW`
+- ✓ `GetBestInterfaceEx`
 - ✓ `GetNameInfoW`
+- ✓ `WSANSPIoctl`
 - ✓ `freeaddrinfo`
 - ✓ `getaddrinfo`
 - ✓ `getnameinfo`

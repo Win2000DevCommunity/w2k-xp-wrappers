@@ -191,6 +191,29 @@ clang $CFLAGS -I../test ../test/nlsinvarianttest.c -o nlsinvarianttest.obj
 lld-link $LDEXE nlsinvarianttest.obj kernel32.lib /out:nlsinvarianttest.exe
 PES="$PES nlsinvarianttest.exe"
 
+echo "== iphlpapitest.exe (on-target test of Windows XP's GetBestInterfaceEx through iphlpapi) =="
+# Run on Windows 2000 after installing ExWrapper: iphlpapi's GetBestInterfaceEx
+# leads to ExWsock and answers as Windows XP's: IPv4 (and IPv4-mapped IPv6)
+# destinations exactly as GetBestInterface, IPv6 without an IPv6 stack
+# ERROR_NOT_SUPPORTED, bad arguments ERROR_INVALID_PARAMETER. Same verdicts on
+# Windows XP. Console and COM1, "IPHLP:" lines. Run by diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/iphlpapitest.c -o iphlpapitest.obj
+lld-link $LDEXE iphlpapitest.obj kernel32.lib /out:iphlpapitest.exe
+PES="$PES iphlpapitest.exe"
+
+echo "== creduitest.exe (on-target test of Windows XP's credui.dll and the Credp helpers) =="
+# Run on Windows 2000 after installing ExWrapper (with credui.dll from the XP
+# payload): advapi32's CredpConvertCredential / CredpConvertTargetInfo /
+# CredpEncodeCredential / CredpDecodeCredential lead to ExAdvapi and copy,
+# convert, encrypt and decrypt exactly as Windows XP's advapi32 (block sizes,
+# layouts, results for unreadable memory); credui.dll loads, parses user names
+# and prompts for credentials (a helper thread types into its dialog). Same
+# verdicts on Windows XP. Console and COM1, "CREDUI:" lines. Run by
+# diagnostics/GOFFAES3.src.bat.
+clang $CFLAGS ../test/creduitest.c -o creduitest.obj
+lld-link $LDEXE creduitest.obj kernel32.lib user32.lib /out:creduitest.exe
+PES="$PES creduitest.exe"
+
 echo "== minidumptest.exe (on-target comparison test of Windows XP's minidump writer) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own
 # dbghelp.dll next to it as XPDBGHL.DLL (test lab only, never shipped): checks

@@ -9,7 +9,7 @@ Order matters:
 
 ```
 Rollup 1  ->  Internet Explorer 6 SP1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
-          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies, msvcp60.dll and faultrep.dll  ->  run the applications (step 8)
+          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies, msvcp60.dll, faultrep.dll and credui.dll  ->  run the applications (step 8)
 ```
 
 ---
@@ -92,6 +92,16 @@ dbghelp.dll has no `MiniDumpWriteDump` and no `MiniDumpReadDumpStream`, so the a
 dbghelp.dll forwards both to ExDbghelp, Windows XP's own minidump writer and reader -- which
 Office's crash reporter `DW20.EXE` uses as well (see `DEFERRED_LOWLEVEL.md`, "Windows XP's
 minidump writer").
+
+**... and with XP SP3's credential prompt** (the same run of `tools/xp_system_payload.py`):
+Outlook's MAPI layer (`OLMAPI32.DLL`) and SharePoint Workspace (`GROOVE.EXE`) load `credui.dll`
+-- Windows XP's "Connect to <server>" user-name / password dialog -- when a server asks for a
+password. Windows 2000 has no `credui.dll`, so on Windows 2000 that moment ended the program. The
+tool takes XP SP3's `credui.dll` into `xpsys\` as well (its dialog's text is in the file itself:
+media in your Windows language gives the dialog in your language); the installer puts it into
+system32 the same way. The advapi32 functions it needs and Windows 2000 lacks (the Credential
+Manager's `CredpConvertCredential`, `CredpConvertTargetInfo`, `CredpDecodeCredential`) come with
+ExWrapper itself (ExAdvapi, through the augmented advapi32.dll).
 
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
@@ -419,7 +429,8 @@ already:
 - installed Windows XP SP3's `msvcp60.dll` into system32 (when the package carries it, step 1),
   which Office's ink components -- OneNote's ink among them -- need, and XP SP3's `faultrep.dll`
   (with `dwwin.exe`, `dumprep.exe` and its event sources), which Office's ink analysis
-  (`IACOM2.DLL`) needs.
+  (`IACOM2.DLL`) needs, and XP SP3's `credui.dll`, the password prompt Outlook and SharePoint
+  Workspace open when a server asks for a password.
 - installed and registered `wbem\wmiutils.dll` -- Windows XP's WMI object path and query parsers
   (`CLSID_WbemDefPath`, `CLSID_WbemQuery`), which Office's licensing WMI provider (`OSPPWMI.DLL`,
   the one `OSPP.VBS` talks to) needs and Windows 2000 never had. Without them every

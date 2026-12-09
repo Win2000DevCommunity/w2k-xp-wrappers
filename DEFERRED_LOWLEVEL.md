@@ -191,10 +191,12 @@ exposed: Windows 2000's early DPAPI rejects a NULL `szDataDescr` from
 CryptProtectData with ERROR_INVALID_PARAMETER (it became optional in XP), so the
 shim always supplies a description.
 
-Still to do here (a follow-on, NOT stubbed): the marshalling helpers
-(CredMarshalCredential/CredUnmarshalCredential/CredIsMarshaledCredential),
-Cred*DomainCredentials, CredGetTargetInfo, CredRename, CredGetSessionTypes, and
-the Credp* internal encoders.
+Since done: the marshalling helpers (CredMarshalCredential/CredUnmarshalCredential/
+CredIsMarshaledCredential), CredRename, and the Credp* internal helpers Windows XP's credui.dll
+imports (CredpConvertCredential, CredpConvertTargetInfo, CredpEncode/DecodeCredential: see
+"Outlook's and SharePoint Workspace's password prompt" below). Still to do (a follow-on, NOT
+stubbed): Cred*DomainCredentials, CredGetTargetInfo and CredGetSessionTypes -- the four credui.dll
+needs for its own saving and pre-filling of credentials.
 
 ### B5. Event Tracing for Windows (ETW) and WMI event consumer
 `advapi32`: TraceMessage, TraceMessageVa, the Wmi*Trace*/Wmi*Event* family.
@@ -711,12 +713,9 @@ and comparatively validated" rule holds.
   credential store, so there is no faithful standalone form; reproducing them
   would mean reimplementing the domain-credential query and the intricate
   target-info name-matching, outside the drop-in model.
-- **`advapi32` CredpConvertCredential** — a CREDENTIALW⇄flat marshaler that sizes
-  (one helper) then serializes every pointer field (TargetName, Comment,
-  CredentialBlob, Attributes[], TargetAlias, UserName) into a contiguous blob
-  with offsets (a second helper). Faithful reproduction needs the exact nested
-  flat layout; deep, deferred. (Its siblings CredpEncode/DecodeCredential — which
-  only encrypt/decrypt the blob in place — WERE shipped and validated.)
+- **`advapi32` CredpConvertCredential** — DONE (2026-12-09) with CredpConvertTargetInfo: XP's
+  exact one-block layout, conversions and unreadable-memory answers, validated against XP's own
+  advapi32 on the target (see "Outlook's and SharePoint Workspace's password prompt").
 - **`advapi32` SaferiIsExecutableFileType** — delegates to a policy-list lookup
   (`FUN_77df98ec`) that consults the Software Restriction Policy executable-type
   list; policy-engine-coupled (see B6).
@@ -1001,7 +1000,12 @@ Windows 2000 does not present: LocalService (S-1-5-19) and NetworkService
   will name the missing file/value; W2K's userenv reads `RefCount`,
   `CentralProfile`, `ProfileLoadTimeLow/High`, `State`, `Flags` and
   `UserPreference` from the ProfileList key, of which the registration writes only
-  `State`/`Flags`.
+  `State`/`Flags`. **No longer seen (2026-12-09):** the System event log of upgrade
+  acceptance run #26, exported after `OSPP.VBS /dstatus` and every Office application
+  had started osppsvc, holds no 7005 -- the service runs under the ExWrapper Service
+  Account Host, and both accounts' ProfileList entries now carry `RefCount`,
+  `CentralProfile` and `ProfileLoadTimeLow/High` (userenv writes them once a profile
+  has been loaded).
 
 - **The access token WAS missing**, and is now shipped (`exadvapi_svctoken.c`):
   `ExCreateServiceAccountToken` is the LSA-equivalent token factory. It assembles
@@ -1304,8 +1308,9 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
   runs is no longer seen, and Word's "Product Activation Failed" is fixed: see "Office 2010
   applications: the license cannot be verified" below); InfoPath asks
   for Internet Explorer 6 (a user prerequisite: IE 6 SP1 is the last for Windows 2000);
-  delay-loaded XP additions in cryptui and iphlpapi (`GetBestInterfaceEx`) are reached only on
-  particular paths (crypt32's Base64 conversions are now ExCrypt's; dbghelp's minidump functions
+  delay-loaded XP additions in cryptui are reached only on particular paths (iphlpapi's
+  `GetBestInterfaceEx` is now ExWsock's and credui.dll comes from the XP payload, see "Outlook's
+  and SharePoint Workspace's password prompt"; crypt32's Base64 conversions are now ExCrypt's; dbghelp's minidump functions
   are ExDbghelp's, see "Windows XP's minidump writer"; wininet's `InternetGetCookieExW` comes with
   Internet Explorer 6 SP1's wininet.dll, see "What Internet Explorer 6 SP1 changes").
 
@@ -1980,6 +1985,111 @@ dllcache) and adds 9, none of them a kernel, driver or core system DLL.
 - One file goes back: Internet Explorer 6 SP1 installs **cryptdlg.dll 5.0.1558.4434** over Rollup
   1's 5.0.1558.6608 (and in dllcache). ExWrapper does not touch that file; Internet Explorer 6
   SP1's later security updates replace it.
+
+### Outlook's and SharePoint Workspace's password prompt: Windows XP's credui.dll and the Credential Manager helpers; Outlook's GetBestInterfaceEx (2026-12-09)
+
+**How it was found.** An import audit of every Office 2010 binary against Windows 2000 SP4 +
+Update Rollup 1 + Internet Explorer 6 SP1 with ExWrapper installed (the machine's system32
+overlaid by the augmented DLLs and the xpsys payload; static and delay-load imports) left three
+gaps on paths the acceptance run does not walk:
+* `credui.dll` -- the whole DLL: Outlook's MAPI layer (`OLMAPI32.DLL`) delay-loads
+  `CredUIPromptForCredentialsW`, SharePoint Workspace (`GROOVE.EXE`) the same and two Vista
+  functions it calls only on Vista. Windows 2000 has no credui.dll, so the moment a server asks
+  Outlook for a password the delay-load fails and Outlook ends.
+* `iphlpapi.dll!GetBestInterfaceEx` -- delay-loaded by `OLMAPI32.DLL` beside Windows 2000's own
+  connection functions.
+* `activeds.dll` ordinal 30 (`SecurityDescriptorToBinarySD`) -- delay-loaded by InfoPath
+  (`IPEDITOR.DLL`, `IPDESIGN.DLL`); see "Still open" below.
+
+**credui.dll.** A whole Windows component (the dialog, its credential control, smart-card and
+certificate support), so -- like `faultrep.dll` -- it comes from the user's own XP SP3 media:
+`tools/xp_system_payload.py` takes `credui.dll` 5.1.2600.5512 into `xpsys\`, and the installer puts
+it into system32 as a shared file (SharedDLLs, removed at uninstall only when no other program
+counts on it). Its dialog resources are in the file, so media in the machine's language gives the
+dialog in that language. Checked against Windows 2000: every import exists except three in
+advapi32 -- `CredpConvertCredential`, `CredpConvertTargetInfo`, `CredpDecodeCredential` -- and the
+delay-loaded `secur32!SetContextAttributesW`, which credui calls only when the caller passes an
+SSPI context (Outlook passes NULL: `pContext` is "reserved, must be NULL" in XP's documentation).
+Its isolation-aware Common Controls 6 manifest resolves through ExKernel's Side-by-Side, which
+satisfies `Microsoft.Windows.*` assemblies Windows 2000 does not have with the system's own DLLs,
+so the dialog uses Windows 2000's comctl32 (`ComboBoxEx32` for the user name, registered through
+the `InitCommonControlsEx` credui calls).
+
+**The Credential Manager helpers (ExAdvapi, `modules/exadvapi/exadvapi_credp.c`).** Reverse
+engineered from XP SP3's advapi32.dll 5.1.2600.5512 (Ghidra; exception handlers disassembled):
+* `CredpConvertCredential(conversion, secretHandling, credential, &result)` (0x77e17808, sizing
+  0x77e174c9, copying 0x77e1756e) copies a CREDENTIAL with everything it points at into one
+  `LocalAlloc(LMEM_ZEROINIT)` block: the 0x38-byte "encrypted credential" header (the CREDENTIAL
+  plus the secret's plaintext size), the secret and every attribute value padded to 8 bytes, the
+  attribute array, then TargetName, Comment, TargetAlias, UserName and the keywords, the total
+  rounded to 8. Conversion 1 / 2 / 3 = Unicode->ANSI / ANSI->Unicode / Unicode->Unicode, through
+  ntdll's counted-string routines (`RtlUnicodeStringToAnsiString` & co., MaximumLength 0xFFFF),
+  sized with `RtlxUnicodeStringToAnsiSize` / `RtlxAnsiStringToUnicodeSize` on a double-byte system
+  (`NlsMbCodePageTag`) -- the system code page decides the bytes, as on XP, on every language
+  edition. Secret handling 0 = encrypt (`CredpEncodeCredential`; its failure is
+  ERROR_INVALID_PARAMETER), 1 = decrypt (the result ignored), 2 = keep, other =
+  ERROR_INVALID_PARAMETER -- checked only when there is a secret. Errors free the block and
+  return NULL.
+* `CredpConvertTargetInfo(conversion, targetInfo, &result, &resultSize)` (0x77e178a9): the 0x28
+  header, the credential-type array, the seven names; no padding; the size reported.
+* `CredpEncodeCredential` / `CredpDecodeCredential` (shipped earlier) use SystemFunction040/041
+  (RtlEncryptMemory / RtlDecryptMemory) with option 1 -- RTL_ENCRYPT_OPTION_CROSS_PROCESS (the
+  earlier code called it "same logon"; the value was right, the name is corrected).
+* Caller memory: XP reads the caller's structures inside `__try`; its handlers return
+  ERROR_INVALID_PARAMETER. CredpConvertTargetInfo's frees the block; CredpConvertCredential's
+  does not, so a fault in its copying pass leaves the half-built block in `*result` for the caller
+  to free (credui does, scrubbing the secret first). ExWrapper has no C runtime and so no
+  compiler `__try` (Windows 2000 exports the 32-bit handler only from msvcrt); the same outcomes
+  come from kernel32's `IsBadReadPtr` / `IsBadStringPtr` before each read XP makes, in the pass
+  XP makes it. XP adds the sizes in 32 bits and would wrap (then overrun a small block) for sizes
+  past 4 GB; ExAdvapi sums in 64 bits and reports such a block as the allocation failure it is.
+
+The augmented advapi32.dll forwards all four (`forward 1129..1132 pin Credp*`). Validated:
+* host: `test/host/exadvapi_credp_hosttest.py` -- the module under AddressSanitizer +
+  UndefinedBehaviorSanitizer against an independent model of XP's code, byte for byte: every
+  conversion on single- and double-byte code pages, the secret handlings, every failure and
+  unreadable-memory path (404 checks; all 55 mutants of the source caught).
+* target: `test/creduitest.c` (GOFFAES3 runs it) -- the same 21 verdicts on Windows XP SP3 (its
+  own advapi32 and credui) and on Windows 2000 + ExWrapper (upgrade acceptance run #27): block
+  sizes and the place of every copied part, RtlEncryptMemory / RtlDecryptMemory round trips with
+  the cross-process option, the unreadable-memory answers ("block left to the caller", the size
+  already reported), credui.dll loading from system32, `CredUIParseUserName` ("DOM\alice", a UPN
+  kept whole, a bare name ERROR_INVALID_ACCOUNT_NAME), `CredUIConfirmCredentials` for a target never
+  prompted for (ERROR_NOT_FOUND), and `CredUIPromptForCredentials` as Outlook calls it (generic
+  credentials, `CREDUI_FLAGS_DO_NOT_PERSIST`): a helper thread finds the dialog, types a user name
+  and a password, presses OK, and the call returns them.
+
+**GetBestInterfaceEx (ExWsock, `modules/exwsock/exwsock_bestinterface.c`).** XP SP3's iphlpapi
+5.1.2600.5512 (0x76d6a35b): the address must be readable for 16 bytes (else
+ERROR_INVALID_PARAMETER); AF_INET goes to `GetBestInterface` with sin_addr; AF_INET6 must be
+readable for 28 bytes, an IPv4-mapped address (::ffff:a.b.c.d) goes to `GetBestInterface` with its
+IPv4 part, any other IPv6 address is ERROR_NOT_SUPPORTED (no IPv6 stack -- Windows 2000 has none)
+with a writable index pointer and ERROR_INVALID_PARAMETER without one; other families
+ERROR_INVALID_PARAMETER. Forwarded by the augmented iphlpapi.dll (`forward 119 any`). Host test
+27 checks, 6 of 6 mutants caught; on target `test/iphlpapitest.c` gives the same 8 verdicts as XP.
+
+**Still open (RE done, deferred, not stubbed):**
+* credui's own Credential Manager mode. credui binds 14 Cred* functions with `GetProcAddress` and
+  uses the Credential Manager only when all are there; Windows 2000 + ExWrapper lacks four --
+  `CredGetSessionTypes`, `CredGetTargetInfoW`, `CredReadDomainCredentialsW`,
+  `CredWriteDomainCredentialsW` (on XP these are RPC calls into lsass's credential manager,
+  `lsasrv.dll`) -- so credui prompts and returns what was typed but does not save or pre-fill
+  credentials itself ("Remember my password"). Outlook does not ask it to: it passes
+  `CREDUI_FLAGS_DO_NOT_PERSIST` and keeps the password in its own profile. Faithful versions need
+  lsasrv's session-type policy, target-information cache and domain-credential matching on top of
+  ExAdvapi's store.
+* `secur32!SetContextAttributesW`: reached only with an SSPI context (above).
+* `activeds.dll` ordinals 29 / 30 (`BinarySDToSecurityDescriptor`, `SecurityDescriptorToBinarySD`):
+  XP's are thin wrappers (a 16-byte CCredentials, then ConvertSecDescriptorToVariant /
+  ConvertSecurityDescriptorToSecDes, ordinals 27 / 28, which Windows 2000 exports too). Windows
+  2000's #28 is not XP's: XP reads the revision from the IADsSecurityDescriptor (W2K always 1),
+  maps an InitializeSecurityDescriptor failure to its Win32 error (W2K: E_FAIL), gives a present
+  but empty DACL where Windows 2000 gives a NULL one (everyone allowed), and writes every ACL in
+  canonical order (ten passes: explicit deny/allow, object/non-object, then inherited) where
+  Windows 2000 keeps the given order. Delegating to Windows 2000's #28 would therefore not be
+  XP's behaviour; XP's whole conversion (owner/group trustee lookup -- the same in both, the
+  credentials unused on the NTDS path both pass -- ACE building, canonical ordering) is to be
+  reimplemented. Only InfoPath calls #30, on a domain object's `ntSecurityDescriptor`.
 
 ### Windows XP's error reporting for Office's ink analysis: faultrep.dll, ExNtdll's loader lock (2026-12-09)
 

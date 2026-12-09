@@ -4,6 +4,7 @@ at all:
     faultrep.dll  Windows XP's error reporting (5.1.2600.5512)
     dwwin.exe     the error report dialog faultrep.dll starts (10.0.5815.0)
     dumprep.exe   the queued-report helper faultrep.dll starts (5.1.2600.5512)
+    credui.dll    Windows XP's credential prompt (5.1.2600.5512)
 
 Why: Office 2010's ink components -- the Tablet PC ink objects in Common Files\
 Microsoft Shared\INK (INKOBJ.DLL, INKDIV.DLL) and the pen input service
@@ -12,7 +13,11 @@ Windows 2000 they fail to load ("MSVCP60.dll could not be found"); OneNote tries
 to load INKOBJ.DLL at every start. Office's ink analysis (IACOM2.DLL) imports
 faultrep.dll (ReportFault), which cannot load without it either; faultrep.dll
 starts dwwin.exe and dumprep.exe. The ntdll functions faultrep.dll imports and
-Windows 2000 lacks are ExNtdll's (through the augmented ntdll.dll).
+Windows 2000 lacks are ExNtdll's (through the augmented ntdll.dll). Outlook's
+MAPI layer (OLMAPI32.DLL) and SharePoint Workspace (GROOVE.EXE) load credui.dll
+for their "Connect to <server>" password prompt; the Credential Manager helpers
+it imports from advapi32 and Windows 2000 lacks are ExAdvapi's (through the
+augmented advapi32.dll).
 
 The installer copies this folder's files (its xpsys\ payload) into system32 as
 shared files: a copy of the same or a newer version that another program
@@ -29,5 +34,6 @@ Windows XP SP3 (x86) media with:
 
 The tool checks every file (an x86 image whose fixed file version is the
 expected release). Without them the package still builds and installs; only
-Office's ink components then miss msvcp60.dll and faultrep.dll (install them
-from another Microsoft package that carries them, or copy XP's into system32).
+Office's ink components then miss msvcp60.dll and faultrep.dll, and Outlook and
+SharePoint Workspace cannot show their password prompt (install the files from
+another Microsoft package that carries them, or copy XP's into system32).

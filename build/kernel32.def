@@ -210,3 +210,6 @@ GetThreadContext@8
 OpenFileMappingW@12
 OpenEventW@12
 SignalObjectAndWait@16
+IsBadStringPtrW@8
+IsBadStringPtrA@8
+LocalSize@4

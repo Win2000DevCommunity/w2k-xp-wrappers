@@ -13,3 +13,5 @@ EXPORTS
     GetAdaptersAddresses=ExWsockGetAdaptersAddresses
     ; --- additions for Office 2010 (CSI.DLL) ---
     WSANSPIoctl=ExWsockWSANSPIoctl
+    ; --- additions for Office 2010 (Outlook's OLMAPI32.DLL, iphlpapi) ---
+    GetBestInterfaceEx=ExWsockGetBestInterfaceEx

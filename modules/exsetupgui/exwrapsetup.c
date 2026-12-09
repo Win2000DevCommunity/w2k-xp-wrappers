@@ -2015,13 +2015,20 @@ static void RemoveSideBySideAssemblies(void)
       (IACOM2.DLL) imports, with the two programs it starts, dwwin.exe (the
       report dialog) and dumprep.exe (queued reports). Its ntdll imports that
       Windows 2000 lacks (LdrLockLoaderLock, LdrUnlockLoaderLock, _vsnwprintf)
-      are ExNtdll's, through the augmented ntdll.dll (Section 10d).
+      are ExNtdll's, through the augmented ntdll.dll (Section 10d);
+    * credui.dll, Windows XP's credential prompt, which Outlook's MAPI layer and
+      SharePoint Workspace load for their "Connect to" password dialogs. Its
+      advapi32 imports that Windows 2000 lacks (the Credential Manager helpers
+      CredpConvertCredential, CredpConvertTargetInfo, CredpDecodeCredential) are
+      ExAdvapi's, through the augmented advapi32.dll (Section 10d).
   tools/xp_system_payload.py takes such files from the user's own Windows XP
   SP3 media into the media's xpsys\ folder; this step puts each into system32
   under its own name. (Checked against a stock Windows 2000 SP4: none of them
   is there, none is in Windows File Protection's list (sfcfiles.dll), and
   every other function their XP SP3 copies import exists in Windows 2000 with
-  Internet Explorer 6 SP1.)
+  Internet Explorer 6 SP1 -- but for credui.dll's delay-loaded
+  secur32!SetContextAttributesW, which it calls only for a caller's own SSPI
+  context, a parameter Windows XP documents as reserved.)
 
   msvcp60.dll is also the classic SHARED runtime: many programs' installers
   put their own copy into system32. ExWrapper follows the convention every
