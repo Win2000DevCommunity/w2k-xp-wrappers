@@ -103,3 +103,4 @@ LsaLookupSids@20
 LsaClose@4
 LsaFreeMemory@4
 LsaNtStatusToWinError@4
+RegOpenCurrentUser@8

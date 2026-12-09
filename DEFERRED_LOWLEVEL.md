@@ -2630,8 +2630,8 @@ missing were few and specific:
 * iphlpapi's ICMP echo functions -- Process Hacker's network tools (delay-loaded); XP programs
   that ping import them from iphlpapi because Windows XP moved them there from icmp.dll;
 * uxtheme ordinal 61 (`OpenThemeDataEx`, ordinal-only in XP) -- MPC-HC.EXE imports it by number --
-  and `IsThemeDialogTextureEnabled` -- pywin32's _winxptheme.pyd: ExUxTheme's export table is not
-  yet XP's (next round: ExUxTheme as XP's uxtheme in the classic style, from XP's own code);
+  and `IsThemeDialogTextureEnabled` -- pywin32's _winxptheme.pyd: ExUxTheme's export table was not
+  XP's (the fourth round, below, makes ExUxTheme XP's uxtheme in the classic style, from XP's code);
 * user32's Raw Input (`RegisterRawInputDevices`, `GetRawInputData`, `GetRawInputDeviceList`,
   `GetRawInputDeviceInfoW`) -- MPC-HC.EXE imports them statically (see B3);
 * advapi32 `CredGetTargetInfoW`, `CredReadDomainCredentialsW`, `CredWriteDomainCredentialsW` --
@@ -2686,6 +2686,101 @@ parsers, a too-small buffer, Icmp6CreateFile without IPv6 and the do_echo round 
 SP3 (the reference): XPEXP 93/93, IPHLP 22/22. Windows 2000 + ExWrapper (upgrade acceptance run
 #42): XPEXP 93/93 and IPHLP 22/22 with the same answers, every earlier on-target test unchanged,
 Office's documents 24/24, and the uninstall check after it found the machine as Windows had it.
+
+### Windows XP's uxtheme in the classic style: ExUxTheme, the fourth round (2026-12-09)
+
+**Why.** The audit above found MPC-HC.EXE importing uxtheme's ordinal 61 (`OpenThemeDataEx`, which
+Windows XP exports by number only) and pywin32's _winxptheme.pyd importing
+`IsThemeDialogTextureEnabled`; neither program starts without them. ExUxTheme was written earlier
+for Office 2010's setup and answered "no visual style" by its documentation: 50 exports by name
+(two of XP's missing, four Windows Vista/7 functions XP does not have), no ordinals, and answers
+that were what the documentation describes rather than what XP's code does -- which error comes for
+which wrong argument, what SetWindowTheme leaves on the window, what DrawThemeParentBackground sends
+to the parent.
+
+**What Windows XP does with no visual style** -- reverse engineered from XP SP3's uxtheme.dll
+(6.0.2900.5512, base 0x5AD70000; Ghidra with XP's symbol file, lab only). With the Windows Classic
+style (or its Themes service stopped) uxtheme's list of render objects is empty, its hook state is
+"no hooks" (g_eThemeHookState = 2), and IsThemeActive asks the Themes service over \ThemeApiPort,
+which answers nothing. Theme handles exist only for a loaded visual style, so every function that
+takes one first makes its own argument checks -- in its own order: E_INVALIDARG, E_POINTER, a NULL
+device context's E_HANDLE, an empty rectangle's S_FALSE -- and then finds no render object for the
+handle: E_HANDLE (0x80070006), NULL included. Windows 2000 has no Themes service and no visual-style
+engine: this is its permanent state. ExWrapper keeps it so: **Windows 2000's classic look stays the
+default** -- not imitated, but the look XP's own engine leaves alone when no style is active -- and
+nothing in ExWrapper loads a visual style.
+
+**ExUxTheme now** (`modules/exuxtheme/exuxtheme.c`) is XP's code on that path, step for step:
+* XP's export table: the 48 named exports at XP's ordinals (with XP's aliases: GetThemeColor =
+  GetThemeEnumValue = GetThemeInt, GetThemeFilename = GetThemeString -- one function each in XP),
+  OpenThemeDataEx at #61 and the Classic* system functions at #43-#46, by number only as in XP.
+  XP's other ordinal-only exports serve its theme control panel and Themes service (OpenThemeFile,
+  ApplyTheme, SetSystemVisualStyle, ...): they load and apply visual styles, which this DLL never
+  does, so they are not exported. The four Vista/7 functions are gone: XP has none of them, and a
+  program finding them would take the system for a newer Windows.
+* IsThemeActive / IsAppThemed FALSE with the last error 0; OpenThemeData / OpenThemeDataEx NULL with
+  HRESULT_FROM_WIN32(ERROR_NOT_FOUND) as the last error, after removing the window's theme property
+  as XP does; CloseThemeData and every handle function with XP's checks before E_HANDLE.
+* What needs no visual style works as on XP: Get/SetThemeAppProperties (3 by default); SetWindowTheme
+  and EnableThemeDialogTexture keep their state in window properties at XP's fixed atoms (0xA910 the
+  sub-id list, 0xA911 the sub-application name, 0xA912 the theme handle, 0xA916 the parent-background
+  handshake, 0xA917 the dialog texture flags; "$" marks an empty name) and SetWindowTheme sends
+  WM_THEMECHANGED(-1, 3) as XP; GetWindowTheme, IsThemeDialogTextureEnabled; DrawThemeParentBackground
+  asks the parent to paint the child's background with WM_ERASEBKGND and WM_PRINTCLIENT through the
+  child's origin and clip region (XP's CSaveClipRegion: the DC's clip region saved and restored, a
+  rectangle intersected); the system values through a NULL theme (GetThemeSysColor / ColorBrush /
+  Size / Bool / Int / Font / String: the classic values, the font from SPI_GETICONTITLELOGFONT or
+  the 500-byte NONCLIENTMETRICS); the Classic* ordinals (user32's functions, after clearing the last
+  error as XP's ENTER_CLASSICSYSMETCALL does through IsAppThemed); GetCurrentThemeName
+  HRESULT_FROM_WIN32(ERROR_NOT_FOUND).
+* EnableTheming: XP's UpdateThemeRegistry and InitUserTheme on the user's own hive
+  (RegOpenCurrentUser, HKCU\Software\Microsoft\Windows\CurrentVersion\ThemeManager: ThemeActive,
+  LoadedBefore, the policy values of HKCU\...\Policies\System and Terminal Services' per-session
+  rule) -- the user's choice is recorded as XP records it, and with no Themes service no style loads.
+* GetThemeDocumentationProperty on a visual-style file named by path: the file is loaded as a data
+  library, its PACKTHEM_VERSION resource must be 3 (else HRESULT_FROM_WIN32(ERROR_BAD_FORMAT)), the
+  string table answers the eight standard names (DisplayName, ToolTip, Company, Author, Copyright,
+  URL, Version, Description: strings 5000-5007), and any other name -- or a standard one the table
+  lacks -- is looked up in the [documentation] section of the file's THEMES_INI text by XP's parser -- its scanner with XP's line capacity
+  (518 characters; XP's buffer runs into the next field beyond that), sections it skips (ColorScheme,
+  Size, File, Subst) and the parse error 0x80070648 for any other, an empty value's
+  HRESULT_FROM_WIN32(ERROR_NOT_FOUND).
+
+**Three answers differ from XP's**, each for a Windows 2000 reason, and the code says why at each:
+DrawThemeIcon first makes sure the Common Controls 6.0 it would draw with can be loaded (XP's
+EnsureUxCtrlLoaded, through ExUxTheme's own manifest, resource 1, which names Common Controls 6.0):
+Windows XP always has it, Windows 2000 has 5.81, so the answer is E_FAIL where XP's is E_HANDLE (no
+icon is drawn either way; with a Common Controls 6.0 assembly in WinSxS it is XP's). GetThemeSysBool
+for flat menus asks user32 for SPI_GETFLATMENU, which Windows 2000's user32 refuses with
+ERROR_INVALID_PARAMETER; its menus are the non-flat ones, so the answer is XP's with the setting off,
+FALSE with the last error 0. EnableTheming under the visual-style policy would also schedule XP's
+visual-style installer (themeui.dll /InstallVS) at the next logon: Windows 2000 has no themeui.dll
+and ExWrapper installs no visual style, so nothing is scheduled.
+
+**Office 2010 and the four Vista/7 names.** setup.exe, osetup.dll and MSO.DLL resolve the same 50
+uxtheme names -- DrawThemeTextEx and the three panning-feedback functions among them -- into a table
+with GetProcAddress, once, and call through it without a NULL test. On Windows XP the four are NULL,
+so Office guards them: osetup.dll calls DrawThemeTextEx only when IsThemeActive and IsAppThemed are
+both TRUE and the panning functions only on Windows 7 or later (its cached version, major.minor at
+least 6.1); setup.exe calls only IsThemeActive, CloseThemeData, IsAppThemed and GetCurrentThemeName.
+On Windows 2000 with ExUxTheme neither guard opens, exactly as on Windows XP.
+
+**Testing.** `test/host/exuxtheme_hosttest.py` loads XP's uxtheme.dll and the shipped ExUxTheme (a
+relocated copy) in one emulator and asks both every question, with Windows played by Python --
+windows, window properties and atoms, device contexts and clip regions, the user's registry, theme
+files (valid ones, wrong packer versions, documentation sections with long lines, odd sections and
+empty values), Windows 2000's SystemParametersInfo, activation contexts with Common Controls 5.81 or
+6.0 -- and compares the return value, the last error and everything written: 26,370 checks, all equal
+(the three differences above checked as such). On the target, `test/uxthemetest.c` (UXTHEMET.EXE,
+with UXTTHEME.MSS, a theme file built from `test/uxthemetest_theme.rc`) takes the same functions on
+the real systems: XP's export table and ordinals, the classic state, OpenThemeData / #61, the window
+properties and WM_THEMECHANGED, DrawThemeParentBackground's messages, the handle functions' argument
+checks, the system values against user32's, EnableTheming's ThemeActive choice (put back afterwards)
+and GetThemeDocumentationProperty: 69 checks. Windows XP SP3 with its Themes service stopped (the
+reference): 69/69. Windows 2000 + ExWrapper (upgrade acceptance run #43): 69/69 -- DrawThemeIcon
+E_FAIL and flat menus FALSE with the last error 0 as explained above, EnableTheming leaving
+ThemeActive at 0 because no visual style is named -- with every earlier on-target test unchanged,
+the start-up test 9 of 10 as before (PowerPoint: DirectX 9.0c) and Office's documents 24/24.
 
 ### InfoPath reads a directory object's security descriptor: Windows XP's activeds #29 / #30 (ExAds) (2026-12-09)
 
@@ -3230,12 +3325,12 @@ binary loading and running on W2K:
 - **ExDnsapi** (dnsapi forwarder) — `osppobjs.dll` imports `DnsFree` (XP's
   `DNS_FREE_TYPE` dispatcher); W2K shipped only `DnsRecordListFree`. The shim dispatches
   to the genuine W2K free paths; no DNS logic is reimplemented.
-- **ExUxTheme** (uxtheme.dll, 50 exports) — W2K has no visual-styles engine. Office
-  setup.exe builds a 50-entry dispatch table from uxtheme and faults on the first call if
-  the DLL is absent. Each export returns the "no style active" answer (W2K's permanent
-  state), so themed code takes the classic path. This is a correctness contract, not a
-  stub set: state queries report no-theme, draw/size calls fall back the way a caller
-  expects when `IsThemeActive` is FALSE.
+- **ExUxTheme** (uxtheme.dll, 53 exports: XP's 48 names and 5 ordinals) — W2K has no
+  visual-styles engine. Office setup.exe resolves 50 uxtheme names into a table and calls
+  through it without a NULL test, so it faults if the DLL is absent. ExUxTheme is Windows
+  XP SP3's own uxtheme code as it runs with the Windows Classic style -- no visual style is
+  ever loaded, Windows 2000's look stays the default -- held to XP's uxtheme.dll; see "Windows
+  XP's uxtheme in the classic style: ExUxTheme, the fourth round".
 - **ExBcrypt** (Bcrypt.dll) — W2K has no CNG and no SHA-2 anywhere. A real Bcrypt.dll
   with genuine, test-vector-verified SHA-256/384/512, SHA-1, MD5, HMAC, `BCryptGenRandom`,
   and RSA PKCS#1 v1.5 `BCryptVerifySignature` + a `CryptImportPublicKeyInfoEx2` equivalent.

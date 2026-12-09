@@ -172,6 +172,12 @@ rem     export for every program (MinGW programs need __iob_func): imported
 rem     by name, so the test does not start if one is missing
 if exist %SRC%\XPEXPT.EXE %SRC%\XPEXPT.EXE
 if exist %SRC%\XPEXPT.EXE echo GAES3-XPEXP-RC=%errorlevel% >COM1
+rem     uxtheme.dll (ExUxTheme) as Windows XP's uxtheme answers with no visual
+rem     style: the export table, OpenThemeData, the window properties, the
+rem     parent background, the system values, EnableTheming (the user's setting
+rem     put back) and a theme file's documentation (UXTTHEME.MSS next to it)
+if exist %SRC%\UXTHEMET.EXE %SRC%\UXTHEMET.EXE
+if exist %SRC%\UXTHEMET.EXE echo GAES3-UXTHEME-RC=%errorlevel% >COM1
 rem     Windows XP's printer DEVMODE check through the installed winspool.drv
 rem     (-> ExSpool), which Office looks up before it prints a document's
 rem     printer settings

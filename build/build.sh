@@ -120,6 +120,14 @@ for entry in $MODULES; do
         clang $CFLAGS "$src" -o "$obj"
         objs="$objs $obj"
     done
+    # A module's resources, when it has any: modules/<dir>/<dir>.rc (e.g. the
+    # manifest ExUxTheme creates its activation context from), compiled to
+    # <dir>.res and linked into the DLL. Files the .rc names are found next
+    # to it.
+    if [ -f "../modules/$dir/$dir.rc" ]; then
+        llvm-rc /I "../modules/$dir" /FO "$dir.res" "../modules/$dir/$dir.rc"
+        objs="$objs $dir.res"
+    fi
     lld-link $LDDLL /base:$base /dll $objs excore.lib excrypto.lib \
              kernel32.lib ole32.lib advapi32.lib ws2_32.lib user32.lib gdi32.lib $extralibs \
              /def:../modules/$dir/$dir.def /implib:$dir.lib /out:$name.dll
@@ -260,6 +268,28 @@ echo "== xpexportstest.exe (on-target test of Windows XP's msvcrt, kernel32, ntd
 clang $CFLAGS ../test/xpexportstest.c -o xpexportstest.obj
 lld-link $LDEXE xpexportstest.obj kernel32.lib msvcrt.lib ntdll.lib user32.lib version.lib /out:xpexportstest.exe
 PES="$PES xpexportstest.exe"
+
+echo "== uxthemetest.exe + uxthemetest_theme.mss (on-target test of uxtheme.dll in the classic state) =="
+# Run on Windows 2000 after installing ExWrapper: asks the installed
+# uxtheme.dll (ExUxTheme) every question a program can ask it with no visual
+# style -- XP's export table, OpenThemeData / #61, the window properties of
+# SetWindowTheme and EnableThemeDialogTexture, DrawThemeParentBackground's
+# messages, the handle functions' argument checks, the system values with no
+# theme, the Classic* ordinals, EnableTheming's ThemeActive choice (put back
+# afterwards) and GetThemeDocumentationProperty on UXTTHEME.MSS, a theme file
+# made here from test/uxthemetest_theme.rc (a resource-only DLL: the packer
+# version, a string table, a themes_ini text). Same verdicts on Windows XP SP3
+# with its Themes service stopped. Console and COM1, "UXTHEME:" lines. Run by
+# diagnostics/GOFFAES3.src.bat with UXTTHEME.MSS next to it.
+clang $CFLAGS ../test/uxthemetest.c -o uxthemetest.obj
+lld-link $LDEXE uxthemetest.obj kernel32.lib user32.lib gdi32.lib advapi32.lib /out:uxthemetest.exe
+PES="$PES uxthemetest.exe"
+llvm-rc /FO uxthemetest_theme.res ../test/uxthemetest_theme.rc
+printf 'void UxtThemeFileHoldsResourcesOnly(void) {}\n' > uxthemetest_theme_code.c
+clang $CFLAGS uxthemetest_theme_code.c -o uxthemetest_theme_code.obj
+lld-link /machine:x86 /dll /noentry /noimplib /nodefaultlib /Brepro /subsystem:windows,5.00 /osversion:5.00 \
+         uxthemetest_theme_code.obj uxthemetest_theme.res /out:uxthemetest_theme.mss
+rm -f uxthemetest_theme_code.c uxthemetest_theme_code.obj
 
 echo "== devmodetest.exe (on-target test of Windows XP's IsValidDevmodeW / IsValidDevmodeA) =="
 # Run on Windows 2000 after installing ExWrapper: winspool.drv's

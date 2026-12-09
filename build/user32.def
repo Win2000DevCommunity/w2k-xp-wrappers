@@ -47,3 +47,16 @@ GetWindowTextW@12
 WaitForInputIdle@8
 FindWindowW@8
 wsprintfW
+IsCharAlphaNumericW@4
+GetParent@4
+GetClientRect@8
+MapWindowPoints@16
+IsRectEmpty@4
+SystemParametersInfoW@16
+SystemParametersInfoA@16
+AdjustWindowRectEx@16
+RegisterClassW@4
+CreateWindowExW@48
+DestroyWindow@4
+GetDC@4
+ReleaseDC@8

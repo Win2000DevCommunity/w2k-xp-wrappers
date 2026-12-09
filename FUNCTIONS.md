@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **692 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **695 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -326,21 +326,22 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `UpdateTraceA`
 - ✓ `UpdateTraceW`
 
-## `exuxtheme` — UXTHEME.DLL  (50 exports)
+## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only)
 
-Visual styles / theming (XP-era)
+Windows XP SP3's uxtheme as it runs with the Windows Classic style (no visual style loaded) --
+Windows 2000's look stays the default. Every export at XP's ordinal; XP's own code on that path
+(`modules/exuxtheme/exuxtheme.c`), held to XP's uxtheme.dll by `test/host/exuxtheme_hosttest.py`
+and on the target by `test/uxthemetest.c`.
 
-- ✓ `BeginPanningFeedback`
 - ✓ `CloseThemeData`
 - ✓ `DrawThemeBackground`
+- ✓ `DrawThemeBackgroundEx`
 - ✓ `DrawThemeEdge`
 - ✓ `DrawThemeIcon`
 - ✓ `DrawThemeParentBackground`
 - ✓ `DrawThemeText`
-- ✓ `DrawThemeTextEx`
 - ✓ `EnableThemeDialogTexture`
 - ✓ `EnableTheming`
-- ✓ `EndPanningFeedback`
 - ✓ `GetCurrentThemeName`
 - ✓ `GetThemeAppProperties`
 - ✓ `GetThemeBackgroundContentRect`
@@ -375,11 +376,16 @@ Visual styles / theming (XP-era)
 - ✓ `IsAppThemed`
 - ✓ `IsThemeActive`
 - ✓ `IsThemeBackgroundPartiallyTransparent`
+- ✓ `IsThemeDialogTextureEnabled`
 - ✓ `IsThemePartDefined`
 - ✓ `OpenThemeData`
 - ✓ `SetThemeAppProperties`
 - ✓ `SetWindowTheme`
-- ✓ `UpdatePanningFeedback`
+- ✓ `#43` ClassicGetSystemMetrics (ordinal only)
+- ✓ `#44` ClassicSystemParametersInfoA (ordinal only)
+- ✓ `#45` ClassicSystemParametersInfoW (ordinal only)
+- ✓ `#46` ClassicAdjustWindowRectEx (ordinal only)
+- ✓ `#61` OpenThemeDataEx (ordinal only, as in XP)
 
 ## `exmsvcrt` — MSVCRT.DLL  (37 exports)
 

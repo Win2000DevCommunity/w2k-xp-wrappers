@@ -55,6 +55,13 @@
 #                      only (SetWindowSubclass, DPA/DSA, MRU lists, SHRestricted,
 #                      the ILxxx functions, IsUserAnAdmin, the shared memory):
 #                      each name at its ordinal's address, the functions at work
+#   UXTHEMET.EXE       on-target test of uxtheme.dll (ExUxTheme) in the classic
+#                      state: XP's export table, OpenThemeData / #61, the window
+#                      properties, DrawThemeParentBackground's messages, the
+#                      handle functions' checks, the system values with no
+#                      theme, EnableTheming, GetThemeDocumentationProperty
+#   UXTTHEME.MSS       the theme file UXTHEMET.EXE reads documentation from
+#                      (test/uxthemetest_theme.rc; holds no visual style)
 #   XPEXPT.EXE         on-target test of the Windows XP functions msvcrt.dll,
 #                      kernel32.dll, ntdll.dll and user32.dll export for every
 #                      program (__iob_func & the locale accessors, _strtoi64,
@@ -196,6 +203,10 @@ XPEXPORTS_TEST_BINARY="$REPO_DIR/build/xpexportstest.exe"
 [ -f "$XPEXPORTS_TEST_BINARY" ] || fail "missing $XPEXPORTS_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
+UXTHEME_TEST_BINARY="$REPO_DIR/build/uxthemetest.exe"
+[ -f "$UXTHEME_TEST_BINARY" ] || fail "missing $UXTHEME_TEST_BINARY (run build/build.sh)"
+UXTHEME_TEST_THEME="$REPO_DIR/build/uxthemetest_theme.mss"
+[ -f "$UXTHEME_TEST_THEME" ] || fail "missing $UXTHEME_TEST_THEME (run build/build.sh)"
 ADSSD_TEST_BINARY="$REPO_DIR/build/adssdtest.exe"
 [ -f "$ADSSD_TEST_BINARY" ] || fail "missing $ADSSD_TEST_BINARY (run build/build.sh)"
 VERSION_TEST_BINARY="$REPO_DIR/build/versiontest.exe"
@@ -297,6 +308,8 @@ mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPEXPORTS_TEST_BINARY"           "::/XPEXPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
+mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_BINARY"             "::/UXTHEMET.EXE"
+mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_THEME"              "::/UXTTHEME.MSS"
 mcopy -o -i "$FAT_TARGET" "$VERSION_TEST_BINARY"             "::/VERSIONT.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE14_BINARY"          "::/VERPRB14.DLL"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE11_BINARY"          "::/VERPRB11.DLL"

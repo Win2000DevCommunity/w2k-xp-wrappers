@@ -224,3 +224,9 @@ GetCommandLineW@0
     GetExitCodeThread@8
 CreateEventA@16
 SleepEx@8
+    GetFullPathNameW@16
+    lstrlenW@4
+    AddAtomW@4
+    DeleteAtom@4
+    lstrcmpW@8
+    GetAtomNameW@12

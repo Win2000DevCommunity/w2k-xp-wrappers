@@ -1,0 +1,18 @@
+//===========================================================================
+// exuxtheme.rc -- resources of uxtheme.dll (ExUxTheme).
+//
+// Resource 1 of type RT_MANIFEST (24): the activation context ExUxTheme
+// creates, as Windows XP's uxtheme.dll does, before it loads the Common
+// Controls it draws theme icons with (EnsureUxCtrlLoaded in exuxtheme.c).
+// The manifest asks for Microsoft.Windows.Common-Controls 6.0, the version
+// that has DrawShadowText. Resource 1 of a DLL is never applied by the
+// loader on its own; only the explicit CreateActCtxW call uses it.
+//
+// When no Common Controls 6.0 assembly is installed in WinSxS (Windows 2000
+// ships 5.81 only), CreateActCtxW fails, comctl32.dll 5.81 is loaded instead
+// and EnsureUxCtrlLoaded reports E_FAIL, as XP's would without 6.0.
+//===========================================================================
+#define UXT_MANIFEST_RESOURCE_ID 1
+#define UXT_RT_MANIFEST          24
+
+UXT_MANIFEST_RESOURCE_ID UXT_RT_MANIFEST "exuxtheme.manifest"

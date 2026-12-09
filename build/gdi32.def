@@ -4,3 +4,8 @@ GetObjectA@12
 GetRgnBox@8
 DeleteObject@4
 CreateRectRgn@16
+GetViewportOrgEx@8
+SetViewportOrgEx@16
+GetClipRgn@8
+SelectClipRgn@8
+IntersectClipRect@20

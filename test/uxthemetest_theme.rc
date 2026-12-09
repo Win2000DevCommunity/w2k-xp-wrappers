@@ -1,0 +1,41 @@
+//===========================================================================
+// uxthemetest_theme.rc -- UXTTHEME.MSS, the visual-style file the uxtheme
+// on-target test (test/uxthemetest.c) reads documentation properties from.
+//
+// A visual-style file (.msstyles) is a resource-only DLL; uxtheme's
+// GetThemeDocumentationProperty accepts one that carries:
+//   * PACKTHEM_VERSION #1: two bytes holding 3 (the packer's format version);
+//   * a string table with the documentation properties at 5000 + their index
+//     (DisplayName 5000, ToolTip 5001, Company 5002, Author 5003, Copyright
+//     5004, URL 5005, Version 5006, Description 5007) -- read first;
+//   * TEXTFILE "THEMES_INI": the theme's description, whose [documentation]
+//     section answers for the properties the string table lacks.
+// This file has DisplayName and Author in its string table and Company and
+// Description only in its text; URL nowhere. Everything is language-neutral,
+// so it reads the same on every language of Windows. It holds no visual
+// style: uxtheme only reads its documentation.
+//===========================================================================
+LANGUAGE 0, 0
+
+1 PACKTHEM_VERSION
+{
+    3
+}
+
+STRINGTABLE
+{
+    5000, "ExWrapper Test Theme"
+    5003, "Win2000 Dev Community"
+}
+
+THEMES_INI TEXTFILE
+{
+    L"; ExWrapper's uxtheme test: a theme description with documentation only\r\n"
+    L"[documentation]\r\n"
+    L"DisplayName = not read: the string table has it\r\n"
+    L"Company = ExWrapper\r\n"
+    L"Description = A theme file for the uxtheme test\r\n"
+    L"\r\n"
+    L"[Size.Test]\r\n"
+    L"DisplayName = Test size\r\n"
+}
