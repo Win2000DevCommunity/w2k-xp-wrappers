@@ -9,6 +9,7 @@
     exwsock_adapters.c    GetAdaptersAddresses, NhGetInterfaceNameFromDeviceGuid
     exwsock_bestinterface.c  GetBestInterfaceEx
     exwsock_icmp.c        the ICMP echo functions Windows XP moved into iphlpapi
+    exwsock_notify.c      CancelIPChangeNotify
     exwsock_extensions.c  ConnectEx, DisconnectEx, SO_UPDATE_CONNECT_CONTEXT
                           (msafd.dll's WSPStartup, forwarded here)
     exwsock_tcptables.c, exwsock_tcpstack.c, exwsock_tcpowner.c
@@ -72,6 +73,7 @@ INT WINAPI ExWsockWSANSPIoctl(HANDLE hLookup, DWORD dwControlCode, LPVOID lpvInB
    (exwsock_icmp.c). */
 void ExWsockIcmpAttach(void);
 void ExWsockIcmpDetach(void);
+void ExWsockNotifyDetach(void);
 
 /*===========================================================================
   DllEntry.
@@ -84,7 +86,9 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     (void)instance; (void)reserved;
     if (reason == EXWS_DLL_PROCESS_ATTACH)
         ExWsockIcmpAttach();
-    else if (reason == EXWS_DLL_PROCESS_DETACH)
+    else if (reason == EXWS_DLL_PROCESS_DETACH) {
         ExWsockIcmpDetach();
+        ExWsockNotifyDetach();
+    }
     return TRUE;
 }

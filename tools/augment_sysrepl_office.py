@@ -84,6 +84,22 @@ import tables of the Office 2010 Professional Plus binaries:
               ordinals 259/260 are other functions in Windows 2000's table,
               so the forwarders go after it)
 
+Functions the last Windows XP Steam client and its web helper (Chromium
+Embedded) look up at run time (GetProcAddress) -- found by
+tools/xp_program_import_audit.py --xp-system32 over Steam's folder:
+  hid       SDL2.dll, steamclient.dll, streaming_client.exe: HidD_SetOutputReport
+              (SDL's HID support gives up without it), with Windows XP's other
+              two report functions, HidD_GetInputReport and
+              HidD_GetMsGenreDescriptor (ExHid; hid.dll joins the set)
+  ntdll     libcef.dll, steamwebhelper.exe: NtOpenProcessTokenEx,
+              NtOpenThreadTokenEx (and the Zw names) for Chromium's sandbox;
+              the IPv4 / IPv6 text routines Windows XP added, now Windows XP's
+              own code (ExNtdll)
+  kernel32  libcef.dll, steamwebhelper.exe: SetProcessDEPPolicy, with
+              GetProcessDEPPolicy and GetSystemDEPPolicy (ExKernel)
+  psapi     libcef.dll: GetPerformanceInfo (ExKernel)
+  iphlpapi  steamclient.dll, libcef.dll: CancelIPChangeNotify (ExWsock)
+
 Families are completed where ExWrapper implements the rest (the whole Credential
 Manager cluster, the A forms, the rest of ExOle's and ExShlwap's surface), so a
 program never finds half of an API set.
@@ -259,7 +275,11 @@ FORWARDERS = {
         "GetSystemTimes", "GetProcessHandleCount", "CheckRemoteDebuggerPresent",
         # ICU's icuuc.dll (Steam; Chromium Embedded): the region code
         # (exkernel_geo.c, XP's GetGeoInfoA over GetGeoInfoW).
-        "GetGeoInfoA")] + [
+        "GetGeoInfoA",
+        # Chromium's sandbox (Steam's web helper): Windows XP SP3's DEP policy
+        # functions over a kernel without DEP -- the AlwaysOff answers
+        # (exkernel_dep.c).
+        "GetSystemDEPPolicy", "GetProcessDEPPolicy", "SetProcessDEPPolicy")] + [
         ("RtlCaptureContext", "NTDLL.RtlCaptureContext")],          # as XP's kernel32 does
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
@@ -329,7 +349,19 @@ FORWARDERS = {
         # Windows XP's interface-name lookup by device GUID, which its
         # GetAdaptersAddresses falls back on for a friendly name
         # (exwsock_adapters.c, beside GetAdaptersAddresses itself).
-        ("NhGetInterfaceNameFromDeviceGuid", "ExWsock.NhGetInterfaceNameFromDeviceGuid")],
+        ("NhGetInterfaceNameFromDeviceGuid", "ExWsock.NhGetInterfaceNameFromDeviceGuid")] + [
+        # Windows XP's withdrawal of a pending NotifyAddrChange /
+        # NotifyRouteChange request: steamclient.dll and Chromium Embedded
+        # look it up (exwsock_notify.c).
+        ("CancelIPChangeNotify", "ExWsock.CancelIPChangeNotify")],
+    # psapi: Windows XP's GetPerformanceInfo, which Chromium Embedded looks up
+    # for its memory statistics (exkernel_psapi.c).
+    "PSAPI.DLL": [("GetPerformanceInfo", "ExKernel.GetPerformanceInfo")],
+    # hid: Windows XP's three report functions (ExHid). SDL2's HID support
+    # looks up every HidD_ function it uses, HidD_SetOutputReport among them,
+    # and gives the support up -- unloading hid.dll -- when one is missing.
+    "HID.DLL": [(name, "ExHid." + name) for name in (
+        "HidD_GetInputReport", "HidD_SetOutputReport", "HidD_GetMsGenreDescriptor")],
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
         "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],
@@ -348,7 +380,19 @@ FORWARDERS = {
     # XP's own algorithm and answers (modules/exntdll/exntdll.c).
     "NTDLL.DLL": [(name, "ExNtdll." + name) for name in (
         "NtReleaseKeyedEvent", "NtWaitForKeyedEvent", "RtlCaptureContext", "RtlRandomEx",
-        "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf", "bsearch", "RtlGetNtVersionNumbers")],
+        "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf", "bsearch", "RtlGetNtVersionNumbers",
+        # Chromium's sandbox (Steam's web helper) looks these up: Windows XP's
+        # token-opening services, whose attribute rules exntdll_tokenex.c
+        # follows over Windows 2000's NtOpenProcessToken / NtOpenThreadToken.
+        "NtOpenProcessTokenEx", "ZwOpenProcessTokenEx", "NtOpenThreadTokenEx", "ZwOpenThreadTokenEx",
+        # Windows XP's IPv4 / IPv6 text routines, Windows XP's own code
+        # (exntdll_iptext.c, held to XP's ntdll byte for byte in the emulator).
+        "RtlIpv4StringToAddressA", "RtlIpv4StringToAddressW", "RtlIpv4StringToAddressExA",
+        "RtlIpv4StringToAddressExW", "RtlIpv6StringToAddressA", "RtlIpv6StringToAddressW",
+        "RtlIpv6StringToAddressExA", "RtlIpv6StringToAddressExW", "RtlIpv4AddressToStringA",
+        "RtlIpv4AddressToStringW", "RtlIpv4AddressToStringExA", "RtlIpv4AddressToStringExW",
+        "RtlIpv6AddressToStringA", "RtlIpv6AddressToStringW", "RtlIpv6AddressToStringExA",
+        "RtlIpv6AddressToStringExW")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).

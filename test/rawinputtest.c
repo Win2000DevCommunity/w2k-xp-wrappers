@@ -39,7 +39,8 @@
                        input arrives, their legacy messages do not (not even
                        Tab's: Windows XP lets Tab and Alt reach its Alt+Tab
                        handling, but posts no message), and do again without
-                       the flag;
+                       the flag (a sample another program's window disturbed
+                       is taken again, the window named);
     defrawinputproc    DefRawInputProc's return values;
     hotkey-*           a key that fires a hot key (RegisterHotKey) gives no
                        raw input, the hot key fires; with RIDEV_NOHOTKEYS the
@@ -102,6 +103,7 @@ __declspec(dllimport) int     WINAPI GetClassNameW(HWND, WCHAR *, int);
 __declspec(dllimport) DWORD   WINAPI GetWindowThreadProcessId(HWND, PDWORD);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) BOOL    WINAPI UnregisterHotKey(HWND, int);
+__declspec(dllimport) BOOL    WINAPI SetWindowPos(HWND, HWND, int, int, int, int, UINT);
 
 /*---------------------------------------------------------------------------
   The raw input API's structures (winuser.h, Windows XP), with explicit
@@ -184,6 +186,12 @@ __declspec(dllimport) UINT WINAPI SendInput(UINT, TEST_INPUT *, int);
 #define MOUSEEVENTF_LEFTDOWN_ 0x0002
 #define MOUSEEVENTF_LEFTUP_  0x0004
 #define VK_TAB_              0x09
+#define HWND_TOPMOST_        ((HWND)(LONG_PTR)-1)
+#define SWP_NOSIZE_          0x0001
+#define SWP_NOMOVE_          0x0002
+#define SWP_NOACTIVATE_      0x0010
+#define SWP_SHOWWINDOW_      0x0040
+#define SAMPLE_ATTEMPTS      3          /* a disturbed RIDEV_NOLEGACY sample is taken again */
 
 /*---------------------------------------------------------------------------
   Output: console + COM1 (see connectextest.c).
@@ -548,10 +556,12 @@ static VOID ResetLegacyCounts(void)
 }
 
 static UINT g_hotKeysFired;           /* WM_HOTKEY messages */
+static UINT g_deactivations;          /* WM_ACTIVATEAPP (FALSE): another program's window was activated */
 
 static LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == 0x0312 /* WM_HOTKEY */) g_hotKeysFired++;
+    if (message == 0x001C /* WM_ACTIVATEAPP */ && wParam == FALSE) g_deactivations++;
     if (message == WM_KEYDOWN_ && wParam == VK_F24_) g_legacyF24Downs++;
     if (message == WM_KEYUP_ && wParam == VK_F24_) g_legacyF24Ups++;
     if (message == WM_KEYDOWN_ && wParam == VK_TAB_) g_legacyTabDowns++;
@@ -677,8 +687,12 @@ static void CheckLiveInput(void)
          UshortAt(down->data) == keyboardScan && down->header.dwSize == 32;
     Verdict(ok, "input-keyboard"); EmitNamed("events", (LONG)g_eventCount); Emit("\r\n");
 
-    /* mouse: two relative moves, one past the acceleration threshold, and the wheel */
-    SetCursorPos(300, 300);
+    /* mouse: two relative moves, one past the acceleration threshold, and the
+       wheel, from a point in the test window's client area */
+    start.x = 100;
+    start.y = 80;
+    ClientToScreen(g_window, &start);
+    SetCursorPos(start.x, start.y);
     Pump(200);
     EnsureForeground("mouse");
     GetCursorPos(&start);
@@ -794,24 +808,42 @@ static void CheckLiveInput(void)
 }
 
 /*---------------------------------------------------------------------------
-  The test window in the foreground: the checks below need the keyboard's
-  and the mouse's legacy messages to come to it. When another window has
-  taken the foreground (on a busy test machine), it is named and the test
-  window brought back -- allowed, this process having sent the last input.
+  The test window on top and in the foreground: the checks below need the
+  keyboard's and the mouse's legacy messages to come to it, and the mouse's
+  to the window under the cursor. Other programs' windows can come up while
+  the test runs -- Windows 2000's "Getting Started" screen appears at every
+  logon, over other windows -- so before each phase the test window is put
+  back at the top of the topmost band (SetWindowPos does not need the
+  foreground) and, when another window has taken the foreground, that
+  window is named and the test window brought back -- allowed, this process
+  having sent the last input.
 ---------------------------------------------------------------------------*/
+static void EmitWindowClass(const char *label, HWND window)
+{
+    WCHAR className[64];
+    DWORD processId = 0;
+    className[0] = 0;
+    if (window != NULL) {
+        GetClassNameW(window, className, 64);
+        GetWindowThreadProcessId(window, &processId);
+    }
+    Emit(" "); Emit(label); Emit("="); EmitWide(className, 64);
+    Emit(" "); Emit(label); Emit("-own-process="); EmitDecimal(processId == GetCurrentProcessId());
+}
+
+static void RaiseTestWindow(void)
+{
+    SetWindowPos(g_window, HWND_TOPMOST_, 0, 0, 0, 0, SWP_NOMOVE_ | SWP_NOSIZE_ | SWP_NOACTIVATE_ | SWP_SHOWWINDOW_);
+}
+
 static void EnsureForeground(const char *phase)
 {
-    HWND foreground = GetForegroundWindow();
+    HWND foreground;
+    RaiseTestWindow();
+    foreground = GetForegroundWindow();
     if (foreground != g_window) {
-        WCHAR className[64];
-        DWORD processId = 0;
-        className[0] = 0;
-        if (foreground != NULL) {
-            GetClassNameW(foreground, className, 64);
-            GetWindowThreadProcessId(foreground, &processId);
-        }
-        Emit("RAWINPUT: INFO foreground-taken phase="); Emit(phase); Emit(" class=");
-        EmitWide(className, 64); EmitNamed("own-process", processId == GetCurrentProcessId()); Emit("\r\n");
+        Emit("RAWINPUT: INFO foreground-taken phase="); Emit(phase);
+        EmitWindowClass("class", foreground); Emit("\r\n");
         SetForegroundWindow(g_window);
         Pump(200);
     }
@@ -828,6 +860,19 @@ static UINT CountEvents(DWORD type)
     return count;
 }
 
+/* TRUE when the test window is in the foreground and under the cursor at
+   point, and no other program's window was activated since the sample
+   began; otherwise the windows that are there instead are named. */
+static BOOL SampleConditionsHold(TEST_POINT point, const char *when, int attempt)
+{
+    HWND foreground = GetForegroundWindow(), underCursor = WindowFromPoint(point);
+    if (foreground == g_window && underCursor == g_window && g_deactivations == 0) return TRUE;
+    Emit("RAWINPUT: INFO sample-disturbed when="); Emit(when); EmitNamed("attempt", attempt);
+    EmitNamed("deactivated", (LONG)g_deactivations);
+    EmitWindowClass("foreground", foreground); EmitWindowClass("under-cursor", underCursor); Emit("\r\n");
+    return FALSE;
+}
+
 /* F24 and Tab pressed and released, a move inside the window from the
    client point (x, y), a click -- each step's messages retrieved before the
    next step, so that the move's mouse-move message is not merged into the
@@ -835,39 +880,55 @@ static UINT CountEvents(DWORD type)
    movement's end with the previous movement's, not with where SetCursorPos
    put the cursor: each call starts at its own point, so that every move
    really is one.) The legacy mouse messages go to the window under the
-   cursor: the test window is topmost and the point is taken in its client
-   area, and a window found there all the same is named. */
+   cursor, and raw input to the foreground process: the sample is only
+   meaningful while the test window is both. When another program's window
+   took either place before or during the sample -- on the test machine,
+   Windows 2000's "Getting Started" screen came up over the test window, and
+   the sample's click, landing on its "Register Now", opened the
+   Registration Wizard -- the sample is taken again, up to SAMPLE_ATTEMPTS
+   times, each time the windows are named. Whether a sample was disturbed
+   is judged by the foreground window, the window under the cursor and the
+   test window's WM_ACTIVATEAPP alone, never by the input counted. */
 static VOID SendSampleInput(int x, int y, UINT *rawKeys, UINT *rawMouse)
 {
     TEST_POINT point;
-    HWND underCursor;
+    int attempt;
     point.x = x;
     point.y = y;
     ClientToScreen(g_window, &point);
-    SetCursorPos(point.x, point.y);
-    Pump(200);
-    EnsureForeground("sample-input");
-    underCursor = WindowFromPoint(point);
-    if (underCursor != g_window) {
-        WCHAR className[64];
-        className[0] = 0;
-        if (underCursor != NULL) GetClassNameW(underCursor, className, 64);
-        Emit("RAWINPUT: INFO window-under-cursor class="); EmitWide(className, 64); Emit("\r\n");
+    for (attempt = 1; attempt <= SAMPLE_ATTEMPTS; attempt++) {
+        /* on top and in the foreground first, then the cursor: the messages
+           either of them causes are retrieved before the counting starts */
+        EnsureForeground("sample-input");
+        SetCursorPos(point.x, point.y);
+        Pump(200);
+        g_deactivations = 0;
+        if (!SampleConditionsHold(point, "before", attempt) && attempt < SAMPLE_ATTEMPTS) {
+            Pump(1000);
+            continue;
+        }
+        g_eventCount = 0;
+        ResetLegacyCounts();
+        SendKey(VK_F24_, FALSE);
+        SendKey(VK_F24_, TRUE);
+        SendKey(VK_TAB_, FALSE);
+        SendKey(VK_TAB_, TRUE);
+        Pump(300);
+        SendMouse(5, 5, MOUSEEVENTF_MOVE_, 0);
+        Pump(300);
+        SendMouse(0, 0, MOUSEEVENTF_LEFTDOWN_, 0);
+        SendMouse(0, 0, MOUSEEVENTF_LEFTUP_, 0);
+        Pump(400);
+        *rawKeys = CountEvents(RIM_TYPEKEYBOARD);
+        *rawMouse = CountEvents(RIM_TYPEMOUSE);
+        /* the move took the cursor 5 counts further: that is where it is now */
+        {
+            TEST_POINT now;
+            GetCursorPos(&now);
+            if (SampleConditionsHold(now, "after", attempt)) return;
+        }
+        Pump(1000);
     }
-    g_eventCount = 0;
-    ResetLegacyCounts();
-    SendKey(VK_F24_, FALSE);
-    SendKey(VK_F24_, TRUE);
-    SendKey(VK_TAB_, FALSE);
-    SendKey(VK_TAB_, TRUE);
-    Pump(300);
-    SendMouse(5, 5, MOUSEEVENTF_MOVE_, 0);
-    Pump(300);
-    SendMouse(0, 0, MOUSEEVENTF_LEFTDOWN_, 0);
-    SendMouse(0, 0, MOUSEEVENTF_LEFTUP_, 0);
-    Pump(400);
-    *rawKeys = CountEvents(RIM_TYPEKEYBOARD);
-    *rawMouse = CountEvents(RIM_TYPEMOUSE);
 }
 
 static void CheckNoLegacy(void)

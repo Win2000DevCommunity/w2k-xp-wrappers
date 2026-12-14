@@ -3011,20 +3011,34 @@ OLEAUTI8, IPHLP 22, CONNECTEX 33, TCPTABLE 34, CREDUI 21, STGOPT 25, XPNAMES 185
 while another window held the foreground (the test now takes it back before the checks that need it,
 and names the window that had it).
 
-**The input thread's priority (2026-12-14).** Acceptance run #53 failed one RIDEV_NOLEGACY check with a
-pattern of its own: the injected movement gave no raw record and a legacy WM_MOUSEMOVE got through
-(raw-mouse=2, moves=1), while the keys and buttons around it were right -- the pattern of a skipped
-low-level hook. Windows 2000's raw input thread calls a low-level hook and waits only so long for its
-answer (LowLevelHooksTimeout); when the hooking thread has not run by then the event goes on without it:
-no raw record, and nothing held back. At that moment the host was starting a second virtual machine, so
-the test machine's processor stood still while its clock went on. Load inside Windows from programs of
-normal priority does not do it: under two CPU-bound threads the test passed five runs of five (Windows
-boosts the thread a hook call wakes). A busy thread of higher priority would. Windows XP produces raw
-input in win32k's raw input thread, which runs at a real-time priority; ExUser's input thread, which does
-that work for its process, now runs at the highest priority a thread of an ordinary process can have
-(THREAD_PRIORITY_TIME_CRITICAL), so no thread below real time keeps it from answering. It waits between
-events, so it takes no time from the process's other threads; with it the test passed the same load
-three runs of three.
+**The input thread's priority (2026-12-14).** Windows 2000's raw input thread calls a low-level hook
+and waits only so long for its answer (LowLevelHooksTimeout); when the hooking thread has not run by
+then, the event goes on without it: no raw record, and nothing held back. Windows XP produces raw input
+in win32k's raw input thread, which runs at a real-time priority; ExUser's input thread, which does that
+work for its process, now runs at the highest priority a thread of an ordinary process can have
+(THREAD_PRIORITY_TIME_CRITICAL), so no busy thread below real time keeps it from answering. It waits
+between events, so it takes no time from the process's other threads. Load from programs of normal
+priority did not skip the hook at the earlier priority either -- under two CPU-bound threads the test
+passed five runs of five (Windows boosts the thread a hook call wakes) -- and passes the same load three
+runs of three at this one. (The change was made for acceptance run #53's RIDEV_NOLEGACY failure, first
+put down to the host's load at that moment; the failure was something else -- the next paragraph.)
+
+**RIDEV_NOLEGACY in the acceptance runs: Windows 2000's "Getting Started" screen (2026-12-14).** Run #54
+failed the same check as run #53 (raw-mouse=2 where 3 are expected, moves=2 where none are), and both
+runs' own records name the cause: "foreground-taken phase=mouse class=_BerksWin2kWelcomeApp_" and
+"window-under-cursor class=_BerksWin2kWelcomeApp_". Windows 2000's "Getting Started" screen
+(welcome.exe), which appears at every logon, had come up over the topmost test window and taken the
+foreground; the sample's click landed on its "Register Now" and opened the Registration Wizard -- the
+"#32770" window that held the foreground in the next phase, and the wizard on the runs' later
+screenshots. The movement's raw record and the click's release went nowhere because the test process was
+no longer in the foreground, as on Windows XP, and the mouse messages went to the window under the
+cursor, as on Windows XP: the input went where Windows sends it, not where the test expected. (Run #51's
+two RIDEV_NOLEGACY failures, put down to "another window held the foreground", were the same.) The
+test now puts its window back at the top of the topmost band before each phase, keeps the cursor in its
+client area, and takes a RIDEV_NOLEGACY sample again -- up to three times, naming the windows -- when
+the test window was not both the foreground window and the window under the cursor before or after it,
+or another program's window was activated meanwhile (WM_ACTIVATEAPP): judged from the windows alone,
+never from the input counted.
 
 ### Steam on Windows 2000, step 3: Windows XP's GetAdaptersAddresses (ExWsock) (2026-12-14)
 
@@ -3223,9 +3237,125 @@ Office image, with the new ExWsock and ExNtdll): ADDRINFO 22 of 22, AESPROV 20, 
 FAULTREP 8, NLSINV 6, OLEAUTI8 6384 the same, IPHLP 22, CONNECTEX 33, TCPTABLE 34, ADAPTADDR 19, CREDUI
 21, STGOPT 25, XPNAMES 185, XPEXP 93, UXTHEME 69, D3D9 20, DEVMODE 27, ADSSD 32, MDUMP 29, VERSION 29 and
 73, all 10 Office applications started, OFFDOC 38 of 38, the 24 system DLLs augmented; RAWINPUT 24 of 25
-(one RIDEV_NOLEGACY check, which ran while the test machine shared the processor with another machine --
+(one RIDEV_NOLEGACY check: Windows 2000's "Getting Started" screen had come up over the test window --
 see step 2). The uninstall check after it: "the machine is as Windows had it" (the 24 originals byte for
 byte, nothing of ExWrapper left).
+
+### Steam on Windows 2000, step 5: the Windows XP functions Steam looks up at run time (ExHid, ExNtdll, ExKernel, ExWsock) (2026-12-14)
+
+**How they were found.** A program reaches some functions not through its import table but with
+GetProcAddress, by name. `tools/xp_program_import_audit.py` now takes `--xp-system32` (Windows XP's
+system32, extracted): it lists the names of Windows XP functions that Windows 2000 + ExWrapper does not
+export and that the images hold as text beyond their imports. Over the last Windows XP Steam client's
+folder, past the names that belong to the programs' own DLLs, to Windows XP's debugging helpers (Steam
+brings its own dbghelp.dll) or to DLLs Windows 2000 does not have at all (wlanapi.dll, msctf.dll), these
+remained -- each checked where it is used:
+
+* **hid.dll: HidD_SetOutputReport** (SDL2.dll, steamclient.dll, streaming_client.exe). SDL's HID support
+  looks up every HidD_ function it uses when it starts and gives the support up when one is missing --
+  unloading hid.dll; on Windows 2000 Steam loaded and unloaded hid.dll every three seconds (step 3's
+  trace). Windows XP added three report functions to hid.dll: HidD_GetInputReport,
+  HidD_SetOutputReport, HidD_GetMsGenreDescriptor (hid.dll 5.1.2600.5512, reverse engineered): each is one
+  request to the HID class driver on the caller's handle -- IOCTL_HID_GET_INPUT_REPORT (0xB01A2),
+  IOCTL_HID_SET_OUTPUT_REPORT (0xB0195), IOCTL_HID_GET_MS_GENRE_DESCRIPTOR (0xB01E6) -- synchronous, 1
+  or 0 in EAX. ExHid (`modules/exhid/exhid.c`, a new module) sends the same requests; the augmented
+  hid.dll -- now in the set, which counts 25 DLLs -- forwards the three names. Windows 2000's HID class
+  driver does not know these requests (its dispatch has no case for them; Windows XP's hidclass.sys has):
+  there they answer ERROR_INVALID_FUNCTION, as Windows XP answers for a device without such reports. SDL's
+  HID support starts, reads and writes reports through ReadFile / WriteFile and the feature-report
+  functions Windows 2000 has, as on Windows XP.
+* **ntdll: NtOpenProcessTokenEx / NtOpenThreadTokenEx** (and the Zw names; libcef.dll,
+  steamwebhelper.exe -- Chromium's sandbox). ExNtdll.dll had them -- but the augmented ntdll did not
+  forward them, so no program found them -- as "the old services plus the attributes"; Windows XP's
+  kernel (ntoskrnl 5.1.2600.5512, with its symbols) shows otherwise: the Ex
+  form is the service and the old one calls it with no attributes; HandleAttributes may hold
+  OBJ_KERNEL_HANDLE and nothing else -- OBJ_INHERIT included gives STATUS_INVALID_PARAMETER, checked
+  before anything else -- and a user-mode caller's attributes are then dropped. So from user mode the Ex
+  form is the old service once the attributes pass that check: that is what `exntdll_tokenex.c` now does
+  (the version before applied OBJ_INHERIT to the handle, which Windows XP refuses). The augmented ntdll
+  forwards the four names, and with them **ntdll's sixteen IPv4 / IPv6 text routines**, Windows XP's own
+  code since step 4.
+* **kernel32: SetProcessDEPPolicy, GetProcessDEPPolicy, GetSystemDEPPolicy** (libcef.dll,
+  steamwebhelper.exe). Windows XP SP3's code (kernel32 and the kernel's MmGet/MmSetExecuteOptions,
+  reverse engineered): the system policy is SharedUserData's NXSupportPolicy byte; GetProcessDEPPolicy
+  asks NtQueryInformationProcess(ProcessExecuteFlags), which Windows XP's kernel answers with the calling
+  process's options whatever handle it is given; SetProcessDEPPolicy refuses unknown flags
+  (STATUS_INVALID_PARAMETER) and the ATL flag alone (STATUS_INVALID_PARAMETER_MIX), else sets the
+  options, which the kernel refuses with STATUS_ACCESS_DENIED when they are permanent. Windows 2000 has no
+  execute options: every process runs with execution allowed everywhere, unchangeably -- what Windows
+  XP's kernel gives every process under the AlwaysOff policy -- and its SharedUserData ends before
+  NXSupportPolicy, so the byte reads 0, AlwaysOff. `exkernel_dep.c` is Windows XP's code with those
+  answers: AlwaysOff; DEP off and permanent; ERROR_INVALID_PARAMETER for bad flags,
+  ERROR_ACCESS_DENIED for a change -- the error Chromium's sandbox expects from a fixed policy and
+  accepts. (ExKernel had these as "contract" versions: SetProcessDEPPolicy answered
+  ERROR_NOT_SUPPORTED, which Chromium treats as a failure.)
+* **psapi: GetPerformanceInfo** (libcef.dll). Windows XP's code (psapi 5.1.2600.5512) reads four system
+  information classes Windows 2000 serves the same way -- basic, performance, file cache, the process list
+  (grown until it fits) -- and counts processes, threads and handles with its own walk: ported in
+  `exkernel_psapi.c`; the augmented psapi.dll forwards it.
+* **iphlpapi: CancelIPChangeNotify** (steamclient.dll, libcef.dll). Windows XP's function is one request
+  to the IP driver, IOCTL_IP_CANCEL_CHANGE_NOTIFY (0x1200A4), with the caller's OVERLAPPED pointer, on the
+  change-notification handle iphlpapi opens ("\\.\Ip", overlapped). `exwsock_notify.c` sends the same
+  request on a handle opened the same way. Windows 2000's IP driver does not know it: a probe sent it on
+  Windows 2000's iphlpapi's own handle, for a request NotifyAddrChange had left pending -- the driver
+  answered ERROR_INVALID_FUNCTION and the request stayed pending, where Windows XP's driver completes it
+  at once with ERROR_OPERATION_ABORTED. Windows 2000 offers no other way to withdraw one particular
+  request (CancelIo withdraws every request of the calling thread on the handle; CancelIoEx came with
+  Windows Vista), so the function answers as Windows 2000's driver does.
+
+Not taken, each because Windows 2000 has nothing for it to reach and the program checks the lookup and
+goes on without it:
+* ImmDisableTextFrameService (imm32) and SetInputScopes (msctf.dll; both libcef.dll) belong to the Text
+  Services Framework, which Windows 2000 does not have: ImmDisableTextFrameService turns it off for a
+  thread through flags Windows XP's user32 and Cicero share.
+* The wireless LAN API (wlanapi.dll: Wlan*; libcef.dll, steamclient.dll), which Windows XP received with
+  its wireless updates and SP3 and Windows 2000 never had; both programs use it only to list wireless
+  networks.
+* DirectX 8 and 9's DirectSoundCreate8 and DirectSoundCaptureCreate8 (dsound.dll; SDL2.dll), GetDeviceID
+  (dsound.dll; libcef.dll) and DirectInput8Create (dinput8.dll; GameOverlayRenderer.dll, the in-game
+  overlay): Windows 2000's own DirectX is version 7, and these come with Microsoft's DirectX 9.0c
+  runtime for Windows 2000, which supplies them when it is installed. Without it SDL finds no DirectX 8
+  sound and plays through its next driver, waveOut; the overlay's DirectInput 8 matters only inside a
+  game that itself needs DirectX 8 or later.
+* The debugging functions named by Steam's own dbghelp.dll and the programs that use it: Windows XP's
+  debug-object services (NtCreateDebugObject, DbgUi*, DebugActiveProcessStop, DebugSetProcessKillOnExit,
+  DebugBreakProcess -- Windows 2000's kernel has no debug objects; ExKernel's DebugBreakProcess, which
+  breaks into a process whether or not a debugger is attached, is not forwarded, because Windows XP's
+  breaks only into a process being debugged) and the Sym* functions of newer dbghelp builds, which
+  Steam's crash handler finds in the dbghelp.dll Steam brings with it.
+
+After step 5 the audit's run-time list over Steam's folder holds only these and words other Windows XP
+DLLs happen to export (DllMain, Initialize, Encrypt, ...); WSPStartup among them is Windows XP's
+mswsock.dll's, which Windows 2000's TCP/IP provider, msafd.dll, answers since step 1; SRSetRestorePointW,
+which the controller driver's co-installer (WdfCoinstaller01009.dll) looks up, is System Restore's, which
+Windows 2000 does not have.
+
+**Verified.** `test/xplookupstest.c` (XPLOOKT.EXE, in GOFFAES3 after ADDRINFT) looks every name up where
+a program looks it up -- ntdll, kernel32, psapi, hid, iphlpapi -- and holds each answer to the system's
+own: NtOpenProcessTokenEx / NtOpenThreadTokenEx and their Zw names against the old services and
+Windows XP's attribute rules (0 and OBJ_KERNEL_HANDLE open the token, not inheritable; OBJ_INHERIT and
+OBJ_CASE_INSENSITIVE STATUS_INVALID_PARAMETER, also with a bad TokenHandle, which alone gives
+STATUS_ACCESS_VIOLATION; a thread without a token STATUS_NO_TOKEN; an impersonating thread's token, as
+itself and as the thread); the IP text routines through ntdll; the DEP functions against the machine's
+own policy byte, a change refused with ERROR_ACCESS_DENIED where the policy is AlwaysOff or AlwaysOn;
+each HID device's three reports through the function and through the same request sent to the driver
+directly; GetPerformanceInfo against the system information classes; CancelIPChangeNotify on a pending
+NotifyAddrChange request against the IP driver's direct answer for a second one. Windows XP SP3: 13 of 13
+-- OptIn, so the fixed-policy check does not run; the tablet's HID driver refuses the three reports
+(ERROR_INVALID_FUNCTION), as Windows 2000's does; the cancelled request ends at once with
+ERROR_OPERATION_ABORTED. Windows 2000 + ExWrapper (upgrade acceptance runs #54 and #55): 14 of 14 --
+AlwaysOff, DEP off and permanent, a change refused with ERROR_ACCESS_DENIED; the HID answers the
+driver's own; the file-cache class answering 36 bytes (and 12 to a shorter buffer) exactly as Windows
+XP's kernel does, with the system cache in pages at offset 0x14; CancelIPChangeNotify ERROR_INVALID_FUNCTION
+with the request left pending, exactly as the driver answers directly. Run #54 passed everything else as
+before (OSMOKE 10 of 10, OFFDOC 38 of 38, the 25 system DLLs augmented, hid.dll among them) but one
+RIDEV_NOLEGACY sample that Windows 2000's "Getting Started" screen disturbed (step 2, "RIDEV_NOLEGACY in
+the acceptance runs"); run #55, with the raw input test taking a disturbed sample again, passed
+everything, RAWINPUT 25 of 25 (the updated test: 25 of 25 on Windows XP SP3 too). The uninstall checks
+after runs #54 and #55: "the machine is as Windows had it" -- 25 originals compared, hid.dll and
+psapi.dll among them. Steam on the run #54 machine, under LTRACE for four minutes: hid.dll loaded once, with ExHid.dll,
+and kept -- 96 DLL loads and one unload, where step 3's trace had 170 loads and 77 unloads, 76 of each
+hid.dll's --, the window as on Windows XP, no unhandled exception.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 

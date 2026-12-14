@@ -178,6 +178,13 @@ rem     argument checks and errors, numeric hosts, the services database,
 rem     AI_CANONNAME, IPv6 literals, lookups through the name space providers
 if exist %SRC%\ADDRINFT.EXE %SRC%\ADDRINFT.EXE
 if exist %SRC%\ADDRINFT.EXE echo GAES3-ADDRINFO-RC=%errorlevel% >COM1
+rem     the Windows XP functions Steam's client and its web helper look up at
+rem     run time, through the installed ntdll, kernel32, hid, psapi and
+rem     iphlpapi: the token-opening Ex services, ntdll's IP text routines, the
+rem     DEP policy functions, hid.dll's report functions, GetPerformanceInfo,
+rem     CancelIPChangeNotify
+if exist %SRC%\XPLOOKT.EXE %SRC%\XPLOOKT.EXE
+if exist %SRC%\XPLOOKT.EXE echo GAES3-XPLOOKUP-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

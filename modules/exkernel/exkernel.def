@@ -126,6 +126,8 @@ EXPORTS
     HeapQueryInformation=ExKernelHeapQueryInformation
     AttachConsole=ExKernelAttachConsole
     GetProcessImageFileNameW=ExKernelGetProcessImageFileNameW
+    ; Windows XP's GetPerformanceInfo, in psapi (exkernel_psapi.c)
+    GetPerformanceInfo=ExKernelGetPerformanceInfo
     ; --- additions for Office 2010 (MSO.DLL's table of optional kernel32 entry
     ;     points, FrontPage's FPSRVUTL.DLL): XP's SetThreadUILanguage
     ;     (exkernel_uilanguage.c) and the memory-resource notifications over the

@@ -33,9 +33,17 @@ they do not run on Windows XP either, and are not Windows 2000 + ExWrapper's to
 answer. The report lists everything; telling those apart is the reader's job
 (the function's minimum Windows version).
 
+With --xp-system32 (Windows XP's system32, extracted) the report also lists the
+names of Windows XP functions that Windows 2000 + ExWrapper does not export and
+that appear in the images as text (ASCII or UTF-16), other than through their
+import tables: the functions a program may look up at run time with
+GetProcAddress. Such a lookup failing usually sends the program down an older
+path rather than stopping it, so each name is a lead to check in the
+program's code, not a gap proven.
+
 Usage:
     python3 tools/xp_program_import_audit.py --system32 <extracted W2K system32> CORPUS_FOLDER
-        [--augmented <folder>] [--top N]
+        [--augmented <folder>] [--top N] [--xp-system32 <extracted XP system32>]
 
 The extracted system32 and the corpus are the user's own files: never part of
 this repository. Run with python3 -I, the corpus being untrusted input (the
@@ -44,6 +52,7 @@ files are only parsed).
 import argparse
 import collections
 import os
+import re
 import sys
 
 import pefile
@@ -135,6 +144,63 @@ def audit(corpus, system):
     return audited, missing, missing_dlls, redistributable
 
 
+# A function name as a program stores it for GetProcAddress: ASCII, or UTF-16
+# for the few programs that widen their tables.
+ASCII_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_]{5,}")
+UTF16_NAME = re.compile(rb"(?:[A-Za-z_]\x00)(?:[A-Za-z0-9_]\x00){5,}")
+
+
+def xp_only_functions(xp_system32, system):
+    """{function name: the XP DLLs exporting it} for every function a DLL in
+    Windows XP's system32 exports by name that the same-named DLL of Windows
+    2000 + ExWrapper does not export (or that is not there at all)."""
+    table = collections.defaultdict(set)
+    for name, path in pe_files(xp_system32):
+        if not name.lower().endswith(".dll"):
+            continue
+        result = exports(path)
+        if result is None:
+            continue
+        provider = system.get(name.upper())
+        provided = provider[0] if provider is not None else set()
+        for function in result[0]:
+            if function not in provided:
+                table[function].add(name.upper())
+    return table
+
+
+def imported_names(pe):
+    names = set()
+    for entries in (getattr(pe, "DIRECTORY_ENTRY_IMPORT", []), getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", [])):
+        for entry in entries:
+            for imported in entry.imports:
+                if imported.name:
+                    names.add(imported.name.decode("latin-1"))
+    return names
+
+
+def audit_strings(corpus, xp_only):
+    """{function: set of images} for the Windows XP-only function names found
+    as text in the corpus's x86 images, beyond the names they import."""
+    found = collections.defaultdict(set)
+    for name, path in pe_files(corpus):
+        try:
+            pe = pefile.PE(path, fast_load=True)
+        except Exception:
+            continue
+        if pe.FILE_HEADER.Machine != I386:
+            continue
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                                               pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]])
+        data = pe.__data__
+        texts = {match.group().decode("latin-1") for match in ASCII_NAME.finditer(data)}
+        texts |= {match.group().decode("utf-16-le") for match in UTF16_NAME.finditer(data)}
+        importer = os.path.relpath(path, corpus).split(os.sep)[0] + ":" + name
+        for function in (texts & set(xp_only)) - imported_names(pe):
+            found[function].add(importer)
+    return found
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("corpus", help="folder of unpacked programs")
@@ -142,6 +208,8 @@ def main(argv):
     parser.add_argument("--augmented", default=os.path.join(ROOT, "build", "sysrepl_rollup1"),
                         help="the augmented system DLLs (default build/sysrepl_rollup1)")
     parser.add_argument("--top", type=int, default=0, help="list only the N most imported functions")
+    parser.add_argument("--xp-system32", help="Windows XP's system32, extracted: also list the XP-only "
+                                             "function names the images hold as text (run-time lookups)")
     arguments = parser.parse_args(argv[1:])
 
     system = provider_table(arguments.system32, arguments.augmented)
@@ -171,6 +239,14 @@ def main(argv):
     print("== redistributable runtimes imported (the programs bring them) ==")
     for dll in sorted(redistributable):
         print("%-28s n=%d" % (dll, len(redistributable[dll])))
+    if arguments.xp_system32:
+        xp_only = xp_only_functions(arguments.xp_system32, system)
+        found = audit_strings(arguments.corpus, xp_only)
+        print("== Windows XP functions named as text, not exported here (run-time lookups to check) ==")
+        for function in sorted(found, key=lambda item: (-len(found[item]), item)):
+            users = sorted(found[function])
+            print("%-42s %-26s n=%-3d %s" % (function, ",".join(sorted(xp_only[function]))[:26], len(users),
+                                             ", ".join(users[:4]) + (" ..." if len(users) > 4 else "")))
     return 0
 
 

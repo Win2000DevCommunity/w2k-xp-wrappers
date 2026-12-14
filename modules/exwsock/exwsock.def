@@ -55,3 +55,5 @@ EXPORTS
     GetUdpStatsFromStackEx=ExWsockGetUdpStatsFromStackEx
     GetIpStatsFromStackEx=ExWsockGetIpStatsFromStackEx
     GetIcmpStatsFromStackEx=ExWsockGetIcmpStatsFromStackEx
+    ; --- Windows XP's CancelIPChangeNotify, in iphlpapi (exwsock_notify.c) ---
+    CancelIPChangeNotify=ExWsockCancelIPChangeNotify

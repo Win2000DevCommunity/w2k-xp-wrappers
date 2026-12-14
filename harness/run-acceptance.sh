@@ -168,6 +168,10 @@ if wait_for_serial 'GAES3-ADDRINFO-RC' 300; then
     log "Windows XP getaddrinfo / getnameinfo (ws2_32 -> ExWsock) test:"
     grep -a 'ADDRINFO:\|GAES3-ADDRINFO' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPLOOKUP-RC' 300; then
+    log "Windows XP functions Steam looks up at run time (ntdll, kernel32, hid, psapi, iphlpapi) test:"
+    grep -a 'XPLOOKUP:\|GAES3-XPLOOKUP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

@@ -976,28 +976,7 @@ BOOL WINAPI ExKernelTzSpecificLocalTimeToSystemTime(
   definition.
 ---------------------------------------------------------------------------*/
 
-/*---------------------------------------------------------------------------
-  Data Execution Prevention. Windows 2000 has none; it is permanently off.
----------------------------------------------------------------------------*/
-BOOL WINAPI ExKernelGetProcessDEPPolicy(HANDLE hProcess, PDWORD lpFlags, PBOOL lpPermanent)
-{
-    (void)hProcess;
-    if (lpFlags != NULL)    *lpFlags = 0;       /* no PROCESS_DEP_ENABLE */
-    if (lpPermanent != NULL) *lpPermanent = TRUE; /* cannot be turned on  */
-    return TRUE;
-}
-
-DWORD WINAPI ExKernelGetSystemDEPPolicy(void)
-{
-    return 0;                                   /* AlwaysOff */
-}
-
-BOOL WINAPI ExKernelSetProcessDEPPolicy(DWORD dwFlags)
-{
-    (void)dwFlags;
-    SetLastError(ERROR_NOT_SUPPORTED);          /* DEP cannot be enabled on W2K */
-    return FALSE;
-}
+/* Data Execution Prevention: Windows XP SP3's functions in exkernel_dep.c. */
 
 /*---------------------------------------------------------------------------
   DebugBreakProcess -- raise a breakpoint inside another process.

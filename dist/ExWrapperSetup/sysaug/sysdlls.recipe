@@ -207,6 +207,11 @@ forward 599 any DdEntry54 ExGdi.DdEntry54
 forward 600 any DdEntry55 ExGdi.DdEntry55
 forward 601 any DdEntry56 ExGdi.DdEntry56
 end
+dll HID.DLL 5.0.2195.6655
+forward 43 any HidD_GetInputReport ExHid.HidD_GetInputReport
+forward 44 any HidD_SetOutputReport ExHid.HidD_SetOutputReport
+forward 45 any HidD_GetMsGenreDescriptor ExHid.HidD_GetMsGenreDescriptor
+end
 dll IPHLPAPI.DLL 5.0.2195.6602
 forward 118 any GetAdaptersAddresses ExWsock.GetAdaptersAddresses
 forward 119 any GetBestInterfaceEx ExWsock.GetBestInterfaceEx
@@ -242,6 +247,7 @@ forward 148 any GetUdpStatsFromStackEx ExWsock.GetUdpStatsFromStackEx
 forward 149 any GetIpStatsFromStackEx ExWsock.GetIpStatsFromStackEx
 forward 150 any GetIcmpStatsFromStackEx ExWsock.GetIcmpStatsFromStackEx
 forward 151 any NhGetInterfaceNameFromDeviceGuid ExWsock.NhGetInterfaceNameFromDeviceGuid
+forward 152 any CancelIPChangeNotify ExWsock.CancelIPChangeNotify
 end
 dll KERNEL32.DLL 5.0.2195.7006
 forward 830 any GetModuleHandleExW ExKernel.GetModuleHandleExW
@@ -298,6 +304,9 @@ forward 880 any GetSystemTimes ExKernel.GetSystemTimes
 forward 881 any GetProcessHandleCount ExKernel.GetProcessHandleCount
 forward 882 any CheckRemoteDebuggerPresent ExKernel.CheckRemoteDebuggerPresent
 forward 883 any GetGeoInfoA ExKernel.GetGeoInfoA
+forward 884 any GetSystemDEPPolicy ExKernel.GetSystemDEPPolicy
+forward 885 any GetProcessDEPPolicy ExKernel.GetProcessDEPPolicy
+forward 886 any SetProcessDEPPolicy ExKernel.SetProcessDEPPolicy
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW
@@ -419,6 +428,26 @@ forward 1195 any LdrUnlockLoaderLock ExNtdll.LdrUnlockLoaderLock
 forward 1196 any _vsnwprintf ExNtdll._vsnwprintf
 forward 1197 any bsearch ExNtdll.bsearch
 forward 1198 any RtlGetNtVersionNumbers ExNtdll.RtlGetNtVersionNumbers
+forward 1199 any NtOpenProcessTokenEx ExNtdll.NtOpenProcessTokenEx
+forward 1200 any ZwOpenProcessTokenEx ExNtdll.ZwOpenProcessTokenEx
+forward 1201 any NtOpenThreadTokenEx ExNtdll.NtOpenThreadTokenEx
+forward 1202 any ZwOpenThreadTokenEx ExNtdll.ZwOpenThreadTokenEx
+forward 1203 any RtlIpv4StringToAddressA ExNtdll.RtlIpv4StringToAddressA
+forward 1204 any RtlIpv4StringToAddressW ExNtdll.RtlIpv4StringToAddressW
+forward 1205 any RtlIpv4StringToAddressExA ExNtdll.RtlIpv4StringToAddressExA
+forward 1206 any RtlIpv4StringToAddressExW ExNtdll.RtlIpv4StringToAddressExW
+forward 1207 any RtlIpv6StringToAddressA ExNtdll.RtlIpv6StringToAddressA
+forward 1208 any RtlIpv6StringToAddressW ExNtdll.RtlIpv6StringToAddressW
+forward 1209 any RtlIpv6StringToAddressExA ExNtdll.RtlIpv6StringToAddressExA
+forward 1210 any RtlIpv6StringToAddressExW ExNtdll.RtlIpv6StringToAddressExW
+forward 1211 any RtlIpv4AddressToStringA ExNtdll.RtlIpv4AddressToStringA
+forward 1212 any RtlIpv4AddressToStringW ExNtdll.RtlIpv4AddressToStringW
+forward 1213 any RtlIpv4AddressToStringExA ExNtdll.RtlIpv4AddressToStringExA
+forward 1214 any RtlIpv4AddressToStringExW ExNtdll.RtlIpv4AddressToStringExW
+forward 1215 any RtlIpv6AddressToStringA ExNtdll.RtlIpv6AddressToStringA
+forward 1216 any RtlIpv6AddressToStringW ExNtdll.RtlIpv6AddressToStringW
+forward 1217 any RtlIpv6AddressToStringExA ExNtdll.RtlIpv6AddressToStringExA
+forward 1218 any RtlIpv6AddressToStringExW ExNtdll.RtlIpv6AddressToStringExW
 end
 dll OLE32.DLL 5.0.2195.7034
 forward 306 any CoRegisterInitializeSpy ExOle.CoRegisterInitializeSpy
@@ -535,6 +564,7 @@ redirect SafeArrayCopyData ExOleaut.SafeArrayCopyData
 end
 dll PSAPI.DLL 5.0.2134.1
 forward 20 any GetProcessImageFileNameW ExKernel.GetProcessImageFileNameW
+forward 21 any GetPerformanceInfo ExKernel.GetPerformanceInfo
 end
 dll RPCRT4.DLL 5.0.2195.7020
 forward 476 any I_RpcExceptionFilter ExRpcrt4.I_RpcExceptionFilter

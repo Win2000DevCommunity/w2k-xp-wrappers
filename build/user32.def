@@ -86,3 +86,4 @@ RegisterDeviceNotificationW@12
 WindowFromPoint@8
 ClientToScreen@8
 GetAsyncKeyState@4
+SetWindowPos@28

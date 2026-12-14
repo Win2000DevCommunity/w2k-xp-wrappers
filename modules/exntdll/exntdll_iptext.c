@@ -7,7 +7,9 @@
  *                       RtlIpv6AddressToString{A,W,ExA,ExW}
  *
  * Windows XP added these sixteen routines to ntdll (ntoskrnl has the same
- * code); Windows 2000 has none of them. ExNtdll exports them, and ExWsock's
+ * code); Windows 2000 has none of them. ExNtdll exports them, the augmented
+ * ntdll forwards the sixteen names here (so a program that imports them from
+ * ntdll or looks them up there finds them, as on Windows XP), and ExWsock's
  * getaddrinfo reads numeric host names with them.
  *
  * Reverse engineered from Windows XP SP3's ntoskrnl.exe and ntdll.dll

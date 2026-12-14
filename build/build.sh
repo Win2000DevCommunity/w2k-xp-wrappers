@@ -73,6 +73,7 @@ exnls:ExNls:0x14000000
 exdbghelp:ExDbghelp:0x2B000000:version.lib
 exspool:ExSpool:0x2C000000
 exads:ExAds:0x2E000000:oleaut32.lib,msvcrt.lib,adsldpc.lib
+exhid:ExHid:0x2F000000
 "
 
 echo "== import libraries =="
@@ -325,6 +326,19 @@ echo "== addrinfotest.exe (on-target test of Windows XP's getaddrinfo / getnamei
 clang $CFLAGS ../test/addrinfotest.c -o addrinfotest.obj
 lld-link $LDEXE addrinfotest.obj kernel32.lib ws2_32.lib /out:addrinfotest.exe
 PES="$PES addrinfotest.exe"
+
+echo "== xplookupstest.exe (on-target test of the Windows XP functions Steam looks up at run time) =="
+# Run on Windows 2000 + ExWrapper (the augmented ntdll, kernel32, hid, psapi
+# and iphlpapi) and on Windows XP SP3 (their own): every name exported,
+# NtOpenProcessTokenEx / NtOpenThreadTokenEx with Windows XP's attribute
+# rules, ntdll's IP text routines, the DEP policy functions judged against
+# the machine's own policy, hid.dll's three report functions against the
+# HID driver's answer, GetPerformanceInfo against the system information,
+# CancelIPChangeNotify on a pending address-change request. "XPLOOKUP:"
+# lines, console and COM1.
+clang $CFLAGS ../test/xplookupstest.c -o xplookupstest.obj
+lld-link $LDEXE xplookupstest.obj kernel32.lib advapi32.lib /out:xplookupstest.exe
+PES="$PES xplookupstest.exe"
 
 echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
 # Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and

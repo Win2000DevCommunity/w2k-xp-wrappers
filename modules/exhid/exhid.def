@@ -1,0 +1,8 @@
+;============================================================================
+; exhid.def -- export table for ExHid.dll (hid.dll additions)
+;============================================================================
+LIBRARY ExHid.dll
+EXPORTS
+    HidD_GetInputReport=ExHidGetInputReport
+    HidD_SetOutputReport=ExHidSetOutputReport
+    HidD_GetMsGenreDescriptor=ExHidGetMsGenreDescriptor

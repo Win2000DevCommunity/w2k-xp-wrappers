@@ -6,8 +6,9 @@ Windows XP's ntdll, byte for byte.
 Windows XP added sixteen routines to ntdll that turn addresses into text and
 back: RtlIpv4StringToAddress{A,W,ExA,ExW}, RtlIpv6StringToAddress{A,W,ExA,ExW},
 RtlIpv4AddressToString{A,W,ExA,ExW} and RtlIpv6AddressToString{A,W,ExA,ExW}.
-Windows 2000's ntdll has none of them; ExNtdll exports them, and ExWsock's
-getaddrinfo reads numeric hosts with them.
+Windows 2000's ntdll has none of them; ExNtdll exports them, the augmented
+ntdll forwards the sixteen names to it, and ExWsock's getaddrinfo reads
+numeric hosts with them.
 
 Windows XP SP3's ntdll.dll (the user's own file, never part of this repository)
 and the ExNtdll.dll the installer ships run side by side in the CPU emulator

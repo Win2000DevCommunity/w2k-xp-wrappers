@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **784 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **789 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -28,10 +28,14 @@ Windows XP Steam -- Winsock's ConnectEx / DisconnectEx in the TCP/IP provider
 (GetExtendedTcpTable & co.), kernel32's GetGeoInfoA and advapi32's
 StopTrace / QueryTrace / UpdateTrace / FlushTrace shorthands, user32's raw
 input and GetLayeredWindowAttributes, iphlpapi's
-NhGetInterfaceNameFromDeviceGuid, and ws2_32's getaddrinfo / getnameinfo
-family and ntdll's IPv4 / IPv6 text routines rebuilt from Windows XP's code
-(DEFERRED_LOWLEVEL.md, "Steam on Windows 2000"). A module export not
-forwarded there is reachable only by loading the module itself.
+NhGetInterfaceNameFromDeviceGuid, ws2_32's getaddrinfo / getnameinfo family
+and ntdll's IPv4 / IPv6 text routines rebuilt from Windows XP's code, and the
+functions Steam looks up by name at run time: hid.dll's three report
+functions, ntdll's NtOpenProcessTokenEx / NtOpenThreadTokenEx (and Zw),
+kernel32's DEP policy functions, psapi's GetPerformanceInfo and iphlpapi's
+CancelIPChangeNotify (DEFERRED_LOWLEVEL.md, "Steam on Windows 2000"). A
+module export not forwarded there is reachable only by loading the module
+itself.
 
 ## `exntdll` — NTDLL.DLL  (124 exports)
 
@@ -39,7 +43,12 @@ Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
 `RtlIpv4AddressToString*`, `RtlIpv6AddressToString*`) are Windows XP SP3's
 code, held to XP's ntdll byte for byte in the CPU emulator
-(exntdll_iptext.c)
+(exntdll_iptext.c), and the augmented ntdll forwards them by name;
+`NtOpenProcessTokenEx` / `NtOpenThreadTokenEx` (and their Zw names, also
+forwarded) are Windows XP's services as a user-mode caller meets them:
+HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
+(STATUS_INVALID_PARAMETER first), then the old service opens the token
+(exntdll_tokenex.c)
 
 - ✓ `LdrLockLoaderLock`
 - ✓ `LdrUnlockLoaderLock`
@@ -166,9 +175,15 @@ code, held to XP's ntdll byte for byte in the CPU emulator
 - ✓ `_vsnwprintf`
 - ✓ `bsearch`
 
-## `exkernel` — KERNEL32.DLL  (90 exports)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (91 exports)
 
-Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.
+Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
+`GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
+Windows XP SP3's code with Windows 2000's answers -- the AlwaysOff policy read
+from the shared user data, execution allowed and permanent, a change refused
+with ERROR_ACCESS_DENIED after XP's own flag checks (exkernel_dep.c);
+`GetPerformanceInfo` is Windows XP's psapi function over the same four system
+information classes, forwarded by the augmented psapi.dll (exkernel_psapi.c)
 
 - ✓ `ActivateActCtx`
 - ✓ `AddRefActCtx`
@@ -210,6 +225,7 @@ Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.
 - ✓ `GetNumaNodeProcessorMask`
 - ✓ `GetNumaProcessorMap`
 - ✓ `GetNumaProcessorNode`
+- ✓ `GetPerformanceInfo` (psapi.dll's: STATUS_INFO_LENGTH_MISMATCH -> ERROR_BAD_LENGTH below 56 bytes; the page size and physical pages, the available, committed, commit-limit and peak-commit pages, the paged and nonpaged pool, the system cache with its transition pages, and the processes, threads and handles counted with Windows XP's walk of the process list)
 - ✓ `GetProcessDEPPolicy`
 - ✓ `GetProcessHandleCount`
 - ✓ `GetProcessId`
@@ -724,7 +740,7 @@ Windows 2000 counterpart) is not imported by `d3d8thk.dll` and not exported.
 - ✓ `DdEntry55` (NtGdiDdUpdateOverlay, Windows 2000 service 0x1061, 12 argument bytes)
 - ✓ `DdEntry56` (NtGdiDdWaitForVerticalBlank, Windows 2000 service 0x1062, 8 argument bytes)
 
-## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL, MSAFD.DLL  (42 exports)
+## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL, MSAFD.DLL  (43 exports)
 
 Winsock and IP Helper additions; the ICMP echo functions are Windows XP SP3's
 iphlpapi code (exwsock_icmp.c); the TCP/UDP owner tables and the statistics
@@ -743,12 +759,17 @@ included, as Windows XP always lists it (exwsock_adapters.c); `getaddrinfo`,
 `GetNameInfoW` are Windows XP SP3's ws2_32 algorithm -- its argument checks
 and error codes, the services database, numeric hosts read by Windows XP's
 RtlIpv4StringToAddress, IPv6 literal names, lookups through Windows 2000's
-name space providers (exwsock_addrinfo.c)
+name space providers (exwsock_addrinfo.c); `CancelIPChangeNotify` is Windows
+XP's request to the IP driver on a change-notification handle opened as
+iphlpapi opens it (exwsock_notify.c) -- Windows 2000's IP driver does not
+know the request and answers ERROR_INVALID_FUNCTION, which the function
+returns as Windows XP returns its driver's answer
 
 - ✓ `AllocateAndGetTcpExTable2FromStack`
 - ✓ `AllocateAndGetTcpExTableFromStack`
 - ✓ `AllocateAndGetUdpExTable2FromStack`
 - ✓ `AllocateAndGetUdpExTableFromStack`
+- ✓ `CancelIPChangeNotify`
 - ✓ `FreeAddrInfoW`
 - ✓ `GetAdaptersAddresses`
 - ✓ `GetAddrInfoW`
@@ -1059,3 +1080,18 @@ to Windows XP SP3's own activeds on the target by `test/adssdtest.c` (31 convers
 
 - ✓ `BinarySDToSecurityDescriptor` (#29: a binary SD -- self-relative or absolute -- as a new SecurityDescriptor in a VT_DISPATCH VARIANT: owner and group named with LookupAccountSidW, "DOMAIN\name" or the name alone, else the SID's text; Revision, Control; the DACL and SACL as AccessControlLists of AccessControlEntries in the ACL's order, named together, an unnamed SID as its text; E_FAIL for no SD or an ACL with a compound ACE)
 - ✓ `SecurityDescriptorToBinarySD` (#30: an IADsSecurityDescriptor in a VT_DISPATCH VARIANT as a self-relative SD from AllocADsMem: the object's revision and settable control bits, owner and group (none when empty, the defaulted flag when "defaulted"), the DACL -- an empty one for DaclDefaulted without a list -- and the SACL in canonical order; E_INVALIDARG for alarm and compound ACEs, ERROR_INVALID_ACL for unknown types, ERROR_INVALID_SID for a trustee that is neither a known name nor a SID, E_FAIL for anything but an object)
+
+## `exhid` — HID.DLL  (3 exports)
+
+Windows XP's three HID report functions, which Windows 2000's hid.dll does not
+have; the augmented hid.dll forwards them by name. SDL (Steam's controller
+support) looks up every HidD_ function it uses and gives HID up -- unloading
+hid.dll -- when one is missing. Windows XP's code (hid.dll 5.1.2600.5512):
+one synchronous request to the HID class driver on the caller's handle, 1 or
+0 in EAX, the driver's error as the last error. Windows 2000's HID class
+driver does not know the three requests and answers ERROR_INVALID_FUNCTION, as
+Windows XP's answers for a device without such reports (exhid.c).
+
+- ✓ `HidD_GetInputReport` (IOCTL_HID_GET_INPUT_REPORT, 0xB01A2: the report into the caller's buffer)
+- ✓ `HidD_SetOutputReport` (IOCTL_HID_SET_OUTPUT_REPORT, 0xB0195: the caller's report to the device)
+- ✓ `HidD_GetMsGenreDescriptor` (IOCTL_HID_GET_MS_GENRE_DESCRIPTOR, 0xB01E6: the descriptor into the caller's buffer)
