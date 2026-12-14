@@ -313,6 +313,19 @@ clang $CFLAGS ../test/adaptersaddrtest.c -o adaptersaddrtest.obj
 lld-link $LDEXE adaptersaddrtest.obj kernel32.lib advapi32.lib ws2_32.lib msvcrt.lib /out:adaptersaddrtest.exe
 PES="$PES adaptersaddrtest.exe"
 
+echo "== addrinfotest.exe (on-target test of Windows XP's getaddrinfo / getnameinfo in ws2_32) =="
+# Run on Windows 2000 + ExWrapper (ExWsock behind the augmented ws2_32.dll)
+# and on Windows XP SP3 (ws2_32's own): Windows XP's argument checks and
+# error codes, Winsock not started, numeric hosts in every form Windows XP's
+# RtlIpv4StringToAddress reads, service names and numbers from the services
+# database, the answers without a host, AI_CANONNAME, IPv6 literals, name
+# lookups through the name space providers, getnameinfo's numeric, reverse
+# and service answers and their errors, the wide functions. "ADDRINFO:"
+# lines, console and COM1.
+clang $CFLAGS ../test/addrinfotest.c -o addrinfotest.obj
+lld-link $LDEXE addrinfotest.obj kernel32.lib ws2_32.lib /out:addrinfotest.exe
+PES="$PES addrinfotest.exe"
+
 echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
 # Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and
 # on Windows XP SP3 (user32 + win32k's own): the device list, names and

@@ -171,6 +171,13 @@ rem     start-up -- every adapter and the loopback interface, their addresses,
 rem     multicast groups, DNS data and friendly names, Windows XP's packing
 if exist %SRC%\ADAPTADR.EXE %SRC%\ADAPTADR.EXE
 if exist %SRC%\ADAPTADR.EXE echo GAES3-ADAPTADDR-RC=%errorlevel% >COM1
+rem     Windows XP's getaddrinfo / getnameinfo and their wide forms through
+rem     the installed ws2_32.dll (-> ExWsock): Steam's client and every
+rem     program written for Windows XP resolve names with them -- XP's
+rem     argument checks and errors, numeric hosts, the services database,
+rem     AI_CANONNAME, IPv6 literals, lookups through the name space providers
+if exist %SRC%\ADDRINFT.EXE %SRC%\ADDRINFT.EXE
+if exist %SRC%\ADDRINFT.EXE echo GAES3-ADDRINFO-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

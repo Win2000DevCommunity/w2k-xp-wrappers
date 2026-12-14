@@ -29,3 +29,11 @@ recv@16
 send@16
 shutdown@8
 connect@12
+WSALookupServiceBeginW@12
+WSALookupServiceNextW@16
+WSALookupServiceEnd@4
+WSAStringToAddressW@20
+WSAAddressToStringW@20
+getservbyport@8
+htonl@4
+ntohl@4

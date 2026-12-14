@@ -27,14 +27,19 @@ Windows XP Steam -- Winsock's ConnectEx / DisconnectEx in the TCP/IP provider
 (msafd.dll's WSPStartup redirected to ExWsock), iphlpapi's TCP/UDP owner tables
 (GetExtendedTcpTable & co.), kernel32's GetGeoInfoA and advapi32's
 StopTrace / QueryTrace / UpdateTrace / FlushTrace shorthands, user32's raw
-input and GetLayeredWindowAttributes, and iphlpapi's
-NhGetInterfaceNameFromDeviceGuid (DEFERRED_LOWLEVEL.md, "Steam on Windows
-2000"). A module export not
+input and GetLayeredWindowAttributes, iphlpapi's
+NhGetInterfaceNameFromDeviceGuid, and ws2_32's getaddrinfo / getnameinfo
+family and ntdll's IPv4 / IPv6 text routines rebuilt from Windows XP's code
+(DEFERRED_LOWLEVEL.md, "Steam on Windows 2000"). A module export not
 forwarded there is reachable only by loading the module itself.
 
 ## `exntdll` — NTDLL.DLL  (124 exports)
 
-Native API / RtlXxx, heap, sync, native calls
+Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
+routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
+`RtlIpv4AddressToString*`, `RtlIpv6AddressToString*`) are Windows XP SP3's
+code, held to XP's ntdll byte for byte in the CPU emulator
+(exntdll_iptext.c)
 
 - ✓ `LdrLockLoaderLock`
 - ✓ `LdrUnlockLoaderLock`
@@ -733,7 +738,12 @@ here to add Windows XP's ConnectEx, DisconnectEx and SO_UPDATE_CONNECT_CONTEXT
 `NhGetInterfaceNameFromDeviceGuid` are Windows XP SP3's iphlpapi algorithm
 over Windows 2000's adapter list, address table, interface rows, IGMP groups,
 LAN connection names and TCP/IP registry keys -- the loopback interface
-included, as Windows XP always lists it (exwsock_adapters.c)
+included, as Windows XP always lists it (exwsock_adapters.c); `getaddrinfo`,
+`GetAddrInfoW`, `freeaddrinfo`, `FreeAddrInfoW`, `getnameinfo` and
+`GetNameInfoW` are Windows XP SP3's ws2_32 algorithm -- its argument checks
+and error codes, the services database, numeric hosts read by Windows XP's
+RtlIpv4StringToAddress, IPv6 literal names, lookups through Windows 2000's
+name space providers (exwsock_addrinfo.c)
 
 - ✓ `AllocateAndGetTcpExTable2FromStack`
 - ✓ `AllocateAndGetTcpExTableFromStack`

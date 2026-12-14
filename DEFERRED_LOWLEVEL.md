@@ -3116,6 +3116,102 @@ machine. One difference remains visible in the trace: hid.dll is loaded and unlo
 seconds (SDL's device polling); on Windows XP another module (XInput) keeps it loaded. It has no effect
 on Steam.
 
+### Steam on Windows 2000, step 4: Windows XP's getaddrinfo / getnameinfo (ExWsock) and IP text routines (ExNtdll) (2026-12-14)
+
+**Why.** Steam's client finds its servers by name with getaddrinfo, as every program written for
+Windows XP resolves names; Windows 2000's ws2_32 has none of the six functions (getaddrinfo,
+GetAddrInfoW, freeaddrinfo, FreeAddrInfoW, getnameinfo, GetNameInfoW), and the augmented ws2_32.dll
+forwards them to ExWsock. ExWsock's resolver was its own, not Windows XP's. An on-target test of XP's
+behaviour (`test/addrinfotest.c`, below) found it passing 4 checks of 22: it answered without Winsock
+started; it made none of XP's argument checks; a numeric host's result lacked AI_NUMERICHOST in
+ai_flags; it forced a socket type where XP leaves 0, and failed services with a code of its own (11)
+instead of XP's WSATYPE_NOT_FOUND; it refused " 80" and "-1", which XP's strtoul reads; it gave a
+numeric host no canonical name, read an IPv4 literal for AF_INET6, knew no "ipv6-literal.net" names; its
+getnameinfo answered the port number instead of the services database's name, and had none of XP's
+errors.
+
+**What Windows XP does (reverse engineered, ws2_32.dll 5.1.2600.5512 with its public symbols).**
+GetAddrInfoW: Winsock not started -- WSANOTINITIALISED, returned without touching *ppResult or the last
+error; no node and no service -- WSAHOST_NOT_FOUND; hints with ai_addrlen, ai_canonname, ai_addr or
+ai_next set -- WSANO_RECOVERY; AI_CANONNAME without a node -- WSAEINVAL; a family other than 0, AF_INET
+and AF_INET6 -- WSAEAFNOSUPPORT; a socket type above SOCK_RAW -- WSAESOCKTNOSUPPORT (other flag bits are
+not looked at). The service (ServiceNameLookup): a number when strtoul reads the whole text (" 80" and
+"-1" included: htons of the value), else the services database for TCP unless datagrams were asked for
+and for UDP unless streams were; a name only one protocol knows sets the socket type to it; unknown --
+WSATYPE_NOT_FOUND, or WSANO_RECOVERY when the database itself failed. The node: an IPv6 literal
+(WSAStringToAddressW for AF_INET6, then for link- and site-local addresses the "-s.ipv6-literal.net"
+form, Dns_Ip6LiteralNameToAddressW), else an IPv4 literal (RtlIpv4StringToAddressW, non-strict, the
+whole text, and -- unless AI_NUMERICHOST -- at least three dots, so "127.1" is a name), else, unless
+AI_NUMERICHOST (WSAHOST_NOT_FOUND then), a lookup through the name space providers (QueryDns,
+QueryDnsForFamily: WSALookupServiceBeginW / NextW with SVCID_INET_HOSTADDRBYNAME and, for IPv6, the AAAA
+class, NS_DNS, a 0x83C-byte buffer grown once), following aliases up to 8 times, the addresses sorted
+with SIO_ADDRESS_LIST_SORT only when an IPv6 socket can be made; the canonical name with AI_CANONNAME (a
+numeric host's is its own text, and its node carries AI_NUMERICHOST). No node: the unspecified
+(AI_PASSIVE) or loopback address, IPv6 first when the IPv6 stack runs or AF_INET6 was asked for. Every
+node carries the hints' socket type and protocol (0 when not given). getaddrinfo widens its strings with
+the system code page, narrows the canonical names, and sets the Winsock error to its result.
+GetNameInfoW: a NULL address or a short length -- WSAEFAULT; another family -- WSAEAFNOSUPPORT; the host,
+unless NI_NUMERICHOST, from a reverse lookup (LookupNodeByAddr: SVCID_DNS(T_PTR) for
+"d.c.b.a.in-addr.arpa.", WSASERVICE_NOT_FOUND mapped to WSAHOST_NOT_FOUND), NI_NOFQDN cutting the name
+at its first dot; NI_NAMEREQD makes a failed lookup the result; without it the numeric text
+(WSAAddressToStringW, port cleared) is written -- but the lookup's error stays the result unless a
+service was asked for too, whose step stores its own (GetServiceNameForPort: getservbyport for TCP, UDP
+with NI_DGRAM, or the number with NI_NUMERICSERV). getnameinfo calls it with buffers of its own (256
+and 33 characters) and converts only after a result of 0, so a small caller buffer gives
+ERROR_INSUFFICIENT_BUFFER from the conversion.
+
+**On Windows 2000 (ExWsock, `modules/exwsock/exwsock_addrinfo.c`).** The same steps, over the same
+Winsock services of Windows 2000: its name space providers do the lookups, its services database the
+service names, its WSAStringToAddressW / WSAAddressToStringW the address text; numeric IPv4 hosts are
+read by Windows XP's RtlIpv4StringToAddressW and the literal names by its RtlIpv6StringToAddressExW
+(ExNtdll, below). Windows 2000 has no IPv6 stack: an AF_INET6 socket cannot be made, so the AAAA queries
+and the sorting find nothing -- what Windows XP does when IPv6 is not installed. What a provider answers
+is the provider's: for an address without a name the reverse lookup fails with WSANO_DATA on Windows XP
+and with WSAHOST_NOT_FOUND on Windows 2000 (each system's own DNS provider, the same on both with and
+without a network card).
+
+**ExNtdll: Windows XP's IPv4 / IPv6 text routines (`modules/exntdll/exntdll_iptext.c`).** The sixteen
+routines Windows XP added to ntdll -- RtlIpv4StringToAddress{A,W,ExA,ExW},
+RtlIpv6StringToAddress{A,W,ExA,ExW}, RtlIpv4AddressToString{A,W,ExA,ExW},
+RtlIpv6AddressToString{A,W,ExA,ExW} -- are now Windows XP SP3's code (reverse engineered from ntoskrnl
+and ntdll 5.1.2600.5512 with their symbols; the same code in both), moved out of exntdll.c into their own
+file. Holding the earlier ones to XP's ntdll in the emulator found them wrong in many places: the Ex
+formatters wrote ":0" for port 0, where Windows XP writes no port; the IPv6 formatter wrote neither
+Windows XP's IPv4-compatible ("::1.2.3.4"), IPv4-translated ("::ffff:0:1.2.3.4") nor ISATAP
+("fe80::5efe:1.2.3.4") forms, and the mapped form also where Windows XP does not (a zero seventh group);
+the IPv6 parser was a textbook one -- now it is Windows XP's state machine, which writes the groups into
+the caller's buffer as it reads them, stops at the first character that does not fit and takes what it
+read ("1:2:3:4:5:6:7:8:9" is an address with *Terminator at the last ":"; ":::" is "::"), reads the
+last group with the C runtime's strtol / wcstol from its start (so "::0x12" is ::12, and the decimal
+digits of 17 other scripts that end a group are read on, as Windows XP's wcstol reads them -- found by
+running XP's wcstol over every UTF-16 code unit), and whose Ex forms have their own rules for brackets,
+scope and port (an empty port after "]:" is 0); the IPv4 parser put *Terminator on the dot after a part
+without digits, where Windows XP puts it after the dot; and the A forms read at most 63 or 79 characters,
+a limit Windows XP does not have -- the A and W forms now share one implementation reading through a
+cursor.
+
+**Verified.** Host: `test/host/exntdll_iptext_hosttest.py` runs Windows XP SP3's ntdll and the shipped
+ExNtdll in one CPU emulator and compares, for all sixteen routines, the status, *Terminator (whether it
+was written, and where), every byte of every output buffer (pattern-filled, so partial writes count),
+ports, scopes and *Size: hand-picked cases at every boundary of both grammars, every special form of the
+formatter and its near misses, every zero run, and random texts and mutations (seeded) -- 123,086 checks,
+0 failures; the routines before failed 5,085 of a quicker run's 40,774. The other ExNtdll suites pass
+unchanged (12,848 and 2,032 checks). On target: `test/addrinfotest.c` (ADDRINFT.EXE) checks, on the
+machine it runs on, Windows XP's results for the not-started case, the argument errors, twelve numeric
+forms, "127.1", the service lookups (both protocols, one protocol, unknown, a datagram hint, numbers
+with a space and a sign), the answers without a node, canonical names, IPv6 literals and
+"ipv6-literal.net" names, name lookups, getnameinfo's numeric, service and reverse answers and errors,
+the fallback and its service variant, and the wide functions -- Windows XP SP3 22 of 22, Windows 2000
+with the new ExWsock 22 of 22 with the same values apart from each machine's own (its name and address),
+without and with a network card; the ExWsock before passed 4. Acceptance run #53 (upgrade over the
+Office image, with the new ExWsock and ExNtdll): ADDRINFO 22 of 22, AESPROV 20, FILECOPY 15, CRYPT32 26,
+FAULTREP 8, NLSINV 6, OLEAUTI8 6384 the same, IPHLP 22, CONNECTEX 33, TCPTABLE 34, ADAPTADDR 19, CREDUI
+21, STGOPT 25, XPNAMES 185, XPEXP 93, UXTHEME 69, D3D9 20, DEVMODE 27, ADSSD 32, MDUMP 29, VERSION 29 and
+73, all 10 Office applications started, OFFDOC 38 of 38, the 24 system DLLs augmented; RAWINPUT 24 of 25
+(one RIDEV_NOLEGACY check, which ran while the test machine shared the processor with another machine --
+see step 2). The uninstall check after it: "the machine is as Windows had it" (the 24 originals byte for
+byte, nothing of ExWrapper left).
+
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
 **Why.** PowerPoint 2010's graphics engine (GFX.DLL) calls Direct3D 9 through a delay-load with no
