@@ -241,3 +241,4 @@ SleepEx@8
     WaitForMultipleObjects@16
     DeviceIoControl@32
     ReadFileEx@20
+    SetThreadPriority@8

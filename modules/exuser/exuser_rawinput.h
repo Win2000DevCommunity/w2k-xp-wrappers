@@ -106,6 +106,8 @@ __declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T 
 __declspec(dllimport) PVOID   WINAPI HeapReAlloc(HANDLE heap, DWORD flags, PVOID memory, SIZE_T bytes);
 __declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
 __declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentThread(void);
+__declspec(dllimport) BOOL    WINAPI SetThreadPriority(HANDLE thread, INT priority);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD error);

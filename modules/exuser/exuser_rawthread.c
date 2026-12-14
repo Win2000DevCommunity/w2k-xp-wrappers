@@ -59,6 +59,7 @@
 
 #define WH_KEYBOARD_LL_          13
 #define WH_MOUSE_LL_             14
+#define THREAD_PRIORITY_TIME_CRITICAL_ 15
 #define HC_ACTION_               0
 #define LLKHF_EXTENDED_          0x01
 #define LLKHF_INJECTED_          0x10
@@ -746,6 +747,17 @@ static VOID CreateNotificationWindow(void)
 static DWORD WINAPI InputThreadProcedure(PVOID startedEvent)
 {
     EXRAW_MSG message;
+    /* This thread does, for its process, the work of win32k's raw input
+       thread, which runs at a real-time priority. Windows 2000's raw input
+       thread calls a low-level hook and waits only so long for the answer
+       (LowLevelHooksTimeout): a hook thread that a busy process or system has
+       not scheduled by then is skipped -- the event's raw record is lost, and
+       RIDEV_NOLEGACY cannot hold back its legacy message. At the highest
+       priority a thread of an ordinary process can have, the hook runs as
+       soon as it is called; the thread does nothing else between events (it
+       waits in MsgWaitForMultipleObjectsEx), so it takes no time from the
+       process's other threads. */
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL_);
     PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE_);       /* this thread's message queue */
     ExRawRefreshDevices();          /* the devices hardware events are attributed to */
     CreateNotificationWindow();

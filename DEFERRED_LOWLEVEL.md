@@ -3011,6 +3011,21 @@ OLEAUTI8, IPHLP 22, CONNECTEX 33, TCPTABLE 34, CREDUI 21, STGOPT 25, XPNAMES 185
 while another window held the foreground (the test now takes it back before the checks that need it,
 and names the window that had it).
 
+**The input thread's priority (2026-12-14).** Acceptance run #53 failed one RIDEV_NOLEGACY check with a
+pattern of its own: the injected movement gave no raw record and a legacy WM_MOUSEMOVE got through
+(raw-mouse=2, moves=1), while the keys and buttons around it were right -- the pattern of a skipped
+low-level hook. Windows 2000's raw input thread calls a low-level hook and waits only so long for its
+answer (LowLevelHooksTimeout); when the hooking thread has not run by then the event goes on without it:
+no raw record, and nothing held back. At that moment the host was starting a second virtual machine, so
+the test machine's processor stood still while its clock went on. Load inside Windows from programs of
+normal priority does not do it: under two CPU-bound threads the test passed five runs of five (Windows
+boosts the thread a hook call wakes). A busy thread of higher priority would. Windows XP produces raw
+input in win32k's raw input thread, which runs at a real-time priority; ExUser's input thread, which does
+that work for its process, now runs at the highest priority a thread of an ordinary process can have
+(THREAD_PRIORITY_TIME_CRITICAL), so no thread below real time keeps it from answering. It waits between
+events, so it takes no time from the process's other threads; with it the test passed the same load
+three runs of three.
+
 ### Steam on Windows 2000, step 3: Windows XP's GetAdaptersAddresses (ExWsock) (2026-12-14)
 
 **Why.** With steps 1 and 2 in place Steam.exe starts on Windows 2000 and loads steamclient.dll, but
