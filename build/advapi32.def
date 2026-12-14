@@ -107,3 +107,4 @@ RegOpenCurrentUser@8
 ImpersonateSelf@4
 SetThreadToken@8
 LookupPrivilegeValueA@12
+QueryServiceStatusEx@20

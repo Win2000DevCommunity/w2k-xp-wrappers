@@ -1,0 +1,13 @@
+;============================================================================
+; exwbem.def -- exports of ExWbem.dll, WMI's locator class (CLSID_WbemLocator)
+; with Windows XP's connection flags for Windows 2000 (exwbem.c). An
+; in-process COM server in system32\wbem: the four standard entry points,
+; kept PRIVATE (out of the import library) as COM servers do, since callers
+; reach them only through COM or GetProcAddress.
+;============================================================================
+LIBRARY ExWbem.dll
+EXPORTS
+    DllCanUnloadNow         PRIVATE
+    DllGetClassObject       PRIVATE
+    DllRegisterServer       PRIVATE
+    DllUnregisterServer     PRIVATE

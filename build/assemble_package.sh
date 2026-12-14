@@ -8,7 +8,8 @@
 #       ExWrapperSetup.exe      the GUI installer/uninstaller (one binary)
 #       modules\                Ex* shim modules + new DLLs -> system32 (copied)
 #       wbem\                   COM servers that belong in WMI's folder (wmiutils.dll:
-#                               XP's WMI path and query parsers) -> system32\wbem,
+#                               XP's WMI path and query parsers; ExWbem.dll: WMI's
+#                               locator with XP's connection flags) -> system32\wbem,
 #                               registered (DllRegisterServer)
 #       sysaug\                 sysdlls.recipe: the export-table edits that add
 #                               Windows XP's functions to Windows 2000's system DLLs;
@@ -137,10 +138,13 @@ echo "== modules\\  (Ex* shim modules + new DLLs apps load by real name) =="
 # after a hyphen (ExRpcrt4-gpa.dll, ExRpcrt4-diag.dll, ExCompat-trace.dll, ...)
 # and are never shipped: they write to COM1, pause for a debugger, or hold the
 # serial port, none of which belongs on a user's machine.
+# ExWbem.dll is a COM server of WMI's folder, not a shim module: it goes to
+# wbem\ below.
 for module in "$B"/Ex*.dll; do
     case "$(basename "$module")" in
-        *-*) echo "   (skipping diagnostic build $(basename "$module"))" ;;
-        *)   cp -f "$module" "$DIST/modules/" ;;
+        *-*)        echo "   (skipping diagnostic build $(basename "$module"))" ;;
+        ExWbem.dll) ;;
+        *)          cp -f "$module" "$DIST/modules/" ;;
     esac
 done
 # New DLLs that do not exist on Windows 2000 and are loaded by their real name.
@@ -155,6 +159,12 @@ echo "== wbem\\  (COM servers -> system32\\wbem, registered) =="
 # behind OSPP.VBS) among them. XP keeps the DLL in system32\wbem; the installer
 # puts it there and registers it.
 cp -f "$B/wmiutils.dll" "$DIST/wbem/"
+# ExWbem.dll: WMI's locator class (CLSID_WbemLocator) with Windows XP's
+# connection flags -- WBEM_FLAG_CONNECT_USE_MAX_WAIT, which Steam's client
+# connects with and Windows 2000's own locator refuses -- around Windows 2000's
+# own wbemprox.dll. Its DllRegisterServer makes it the class's server and keeps
+# the one before; DllUnregisterServer, at uninstall, puts that one back.
+cp -f "$B/ExWbem.dll" "$DIST/wbem/"
 echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"
 
 echo "== sysaug\\  (the system-DLL recipe, applied on the user's machine) =="

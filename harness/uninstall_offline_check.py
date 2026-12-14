@@ -39,7 +39,11 @@ machine is not as Windows had it before ExWrapper:
     * with --reference-image (the clean Windows 2000 image the machine was
       installed from): Windows' own Windows Installer files are back, byte for
       byte, in system32 and dllcache, and the message resource the install
-      added (MSIMSG.DLL.MUI) is gone.
+      added (MSIMSG.DLL.MUI) is gone;
+  registry, SOFTWARE hive, against --reference-image:
+    * WMI's locator class (CLSID_WbemLocator) is registered to the server
+      Windows had (ExWbem's DllUnregisterServer puts it back), with no value
+      of ExWrapper's left in its InprocServer32 key.
 
 Nothing about the image is assumed: the Windows folder is found by looking for
 system32\\config\\SYSTEM (WINNT, Windows, or any other name), the NTFS partition
@@ -73,6 +77,8 @@ SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # the one it adds.
 WINDOWS_INSTALLER_FILES = ("msi.dll", "msiexec.exe", "msihnd.dll", "msimsg.dll", "msisip.dll")
 WINDOWS_INSTALLER_ADDED = "MSIMSG.DLL.MUI"
+# WMI's locator class, whose server ExWbem.dll is while ExWrapper is installed.
+WBEM_LOCATOR_SERVER_KEY = "Classes\\CLSID\\{4590F811-1D3A-11D0-891F-00AA004B2E24}\\InprocServer32"
 # The event sources the install registers for Windows XP's faultrep.dll.
 FAULTREP_EVENT_SOURCES = ("Application\\Application Error", "Application\\Application Hang",
                           "System\\System Error")
@@ -307,7 +313,20 @@ def main():
                 if (volume.exists(*system32, WINDOWS_INSTALLER_ADDED) and
                         not reference.exists(reference_windows, "system32", WINDOWS_INSTALLER_ADDED)):
                     finding("LEFT: system32\\%s" % WINDOWS_INSTALLER_ADDED)
-            print("NOTE: Windows Installer files compared with %s" % os.path.basename(arguments.reference_image))
+
+                # ---- WMI's locator class, against the clean image's registration ----
+                reference_scratch = os.path.join(scratch, "reference")
+                os.mkdir(reference_scratch)
+                reference_hive = open_hive(reference, reference_windows, "SOFTWARE", reference_scratch)
+                expected = open_key(reference_hive, WBEM_LOCATOR_SERVER_KEY)
+                present = open_key(software_hive, WBEM_LOCATOR_SERVER_KEY)
+                expected_values = {value.name(): value.value() for value in expected.values()} if expected else {}
+                present_values = {value.name(): value.value() for value in present.values()} if present else {}
+                if present_values != expected_values:
+                    finding("DIFFERS: CLSID_WbemLocator InprocServer32 %r (Windows had %r)" % (present_values,
+                                                                                             expected_values))
+            print("NOTE: Windows Installer files and CLSID_WbemLocator's registration compared with %s" %
+                  os.path.basename(arguments.reference_image))
 
     image_handle.close()
     if findings:

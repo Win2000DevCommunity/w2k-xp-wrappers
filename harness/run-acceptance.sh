@@ -172,6 +172,10 @@ if wait_for_serial 'GAES3-XPLOOKUP-RC' 300; then
     log "Windows XP functions Steam looks up at run time (ntdll, kernel32, hid, psapi, iphlpapi) test:"
     grep -a 'XPLOOKUP:\|GAES3-XPLOOKUP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-WMIFLAG-RC' 300; then
+    log "WMI's locator with Windows XP's connection flags (CLSID_WbemLocator -> ExWbem) test:"
+    grep -a 'WMIFLAG:\|GAES3-WMIFLAG' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

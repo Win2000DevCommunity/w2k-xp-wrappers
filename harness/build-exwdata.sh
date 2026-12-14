@@ -90,6 +90,10 @@
 #                      NtOpenThreadTokenEx, ntdll's IP text routines, the DEP
 #                      policy functions, hid.dll's report functions,
 #                      GetPerformanceInfo, CancelIPChangeNotify
+#   WMIFLAGT.EXE       on-target test of WMI's locator (ExWbem) and Windows XP's
+#                      connection flags: ROOT\CIMV2 with and without
+#                      WBEM_FLAG_CONNECT_USE_MAX_WAIT, Steam's BIOS read, the
+#                      other flags against the system's own wbemprox.dll
 #   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -242,6 +246,8 @@ ADDRINFO_TEST_BINARY="$REPO_DIR/build/addrinfotest.exe"
 [ -f "$ADDRINFO_TEST_BINARY" ] || fail "missing $ADDRINFO_TEST_BINARY (run build/build.sh)"
 LOOKUPS_TEST_BINARY="$REPO_DIR/build/xplookupstest.exe"
 [ -f "$LOOKUPS_TEST_BINARY" ] || fail "missing $LOOKUPS_TEST_BINARY (run build/build.sh)"
+WMIFLAGS_TEST_BINARY="$REPO_DIR/build/wmiflagstest.exe"
+[ -f "$WMIFLAGS_TEST_BINARY" ] || fail "missing $WMIFLAGS_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -362,6 +368,7 @@ mcopy -o -i "$FAT_TARGET" "$TCPTABLE_TEST_BINARY"            "::/TCPTABT.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADAPTERS_TEST_BINARY"            "::/ADAPTADR.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADDRINFO_TEST_BINARY"            "::/ADDRINFT.EXE"
 mcopy -o -i "$FAT_TARGET" "$LOOKUPS_TEST_BINARY"             "::/XPLOOKT.EXE"
+mcopy -o -i "$FAT_TARGET" "$WMIFLAGS_TEST_BINARY"            "::/WMIFLAGT.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

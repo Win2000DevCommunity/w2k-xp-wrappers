@@ -74,6 +74,7 @@ exdbghelp:ExDbghelp:0x2B000000:version.lib
 exspool:ExSpool:0x2C000000
 exads:ExAds:0x2E000000:oleaut32.lib,msvcrt.lib,adsldpc.lib
 exhid:ExHid:0x2F000000
+exwbem:ExWbem:0x30000000
 "
 
 echo "== import libraries =="
@@ -339,6 +340,18 @@ echo "== xplookupstest.exe (on-target test of the Windows XP functions Steam loo
 clang $CFLAGS ../test/xplookupstest.c -o xplookupstest.obj
 lld-link $LDEXE xplookupstest.obj kernel32.lib advapi32.lib /out:xplookupstest.exe
 PES="$PES xplookupstest.exe"
+
+echo "== wmiflagstest.exe (on-target test of WMI's locator and Windows XP's connection flags) =="
+# Run on Windows 2000 + ExWrapper (ExWbem, CLSID_WbemLocator's server, around
+# Windows 2000's wbemprox.dll) and on Windows XP SP3 (its own wbemprox.dll):
+# ROOT\CIMV2 with and without WBEM_FLAG_CONNECT_USE_MAX_WAIT, Steam's own BIOS
+# read, the argument checks, the other flags against the system's own
+# wbemprox.dll, the class factory and the interfaces. With /timeout (lab
+# only) the bounded wait with the WMI service's process suspended.
+# "WMIFLAG:" lines, console and COM1.
+clang $CFLAGS ../test/wmiflagstest.c -o wmiflagstest.obj
+lld-link $LDEXE wmiflagstest.obj kernel32.lib ole32.lib oleaut32.lib advapi32.lib /out:wmiflagstest.exe
+PES="$PES wmiflagstest.exe"
 
 echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
 # Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and

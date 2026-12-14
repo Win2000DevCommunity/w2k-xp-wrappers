@@ -3357,6 +3357,89 @@ psapi.dll among them. Steam on the run #54 machine, under LTRACE for four minute
 and kept -- 96 DLL loads and one unload, where step 3's trace had 170 loads and 77 unloads, 76 of each
 hid.dll's --, the window as on Windows XP, no unhandled exception.
 
+### Steam on Windows 2000, step 6: WMI's connection flags -- Windows XP's WBEM_FLAG_CONNECT_USE_MAX_WAIT (ExWbem) (2026-12-14)
+
+**How it was found.** Steam's start under LTRACE on Windows XP and on Windows 2000 + ExWrapper
+(step 5's machine), the loaded DLLs compared: Windows XP's Steam.exe loaded WMI's client side in full
+-- wbemprox.dll and wbemcomn.dll, then wbemsvc.dll and fastprox.dll, which come only with a working
+connection and its results --, Windows 2000's stopped after wbemprox.dll and wbemcomn.dll, without a
+word in the debug output. A probe running the WMI queries steamclient.dll holds as text
+(Win32_BaseBoard, Win32_ComputerSystem, Win32_DiskDrive, Win32_DiskPartition, Win32_PhysicalMedia,
+Win32_VideoController, Win32_BIOS, Win32_NetworkAdapter's GUID) gave the same answers on both systems
+but for Win32_PhysicalMedia, a class Windows XP's WMI added (Windows 2000: WBEM_E_INVALID_CLASS), and
+Win32_NetworkAdapter's GUID and PhysicalAdapter, Windows Vista's (WBEM_E_INVALID_QUERY on both); the
+difference was in the connection. steamclient.dll, disassembled where it names Win32_BIOS: Steam reads
+the BIOS's Manufacturer and SerialNumber through `IWbemLocator::ConnectServer(ROOT\CIMV2, ...,
+lSecurityFlags = 0x80, ...)` -- WBEM_FLAG_CONNECT_USE_MAX_WAIT -- then CoSetProxyBlanket (NTLM, call
+level, impersonation) and an ExecQuery that returns at once and goes forward only; on any failure it
+goes on with the two strings empty, silently. Through WbemScripting the same connection answers
+WBEM_E_INVALID_PARAMETER (0x80041008) on Windows 2000 for every flag (0x40, 0x80, 0x100) and succeeds
+on Windows XP SP3 for each (with 0x40, repository only, the query of a class a provider serves then
+fails, 0x8004100A).
+(Steam's own logs were not read: the Steam folder holds the user's account data.)
+
+**The two systems' code** (wbemprox.dll with its symbols: Windows 2000 SP4's 5.0.2195, Windows XP SP3's
+5.1.2600.5512). Windows 2000's CDCOMTrans::ConnectServer returns WBEM_E_INVALID_PARAMETER for any
+lSecurityFlags before anything else. Windows XP's CLocator::ConnectServer refuses a missing namespace
+or result pointer (WBEM_E_INVALID_PARAMETER), and CDCOMTrans::DoConnection makes one attempt and, when
+it fails with RPC_S_CALL_FAILED (0x800706BE), a second one 5 seconds later. Each attempt
+(DoActualConnection) activates the WMI service's login object (DoCCI: CoCreateInstanceEx of
+CLSID_WbemLevel1Login) and logs in (IWbemLevel1Login::NTLMLogin) with the flags less
+WBEM_FLAG_CONNECT_USE_MAX_WAIT: 0x40 and 0x100 are for the service, 0x80 never reaches it. With 0x80,
+DoCCI bounds the activation: an auto-reset event (none: WBEM_E_OUT_OF_MEMORY),
+CoEnableCallCancellation on the calling thread, a thread (none: WBEM_E_OUT_OF_MEMORY) that waits 60
+seconds for the event and, if it is not set by then, joins the multithreaded apartment and cancels the
+calling thread's outstanding call (CoGetCancelObject, ICancelMethodCalls::Cancel(0)); after the
+activation CoDisableCallCancellation, the event set, the thread waited for. (Windows XP first asks the
+WMI service's own module, wmisvc.dll, whether the service is shutting down -- only when that module is
+loaded in the process; Windows 2000 has no wmisvc.dll, so the question never arises there.) Windows
+2000's ole32 has the call-cancellation functions (they came with Windows 2000).
+
+**ExWbem** (`modules/exwbem/exwbem.c`, a new module, an in-process COM server in system32\wbem like
+ExWrapper's wmiutils.dll) is CLSID_WbemLocator's server while ExWrapper is installed. Its locator wraps
+Windows 2000's own -- created through the DllGetClassObject of the wbemprox.dll registered before --
+and is Windows XP's CLocator::ConnectServer around it: the argument check, DoConnection's single retry
+and, for WBEM_FLAG_CONNECT_USE_MAX_WAIT, DoCCI's bounded wait, handing Windows 2000's locator the flags
+without 0x80. The login type, the security, the activation and the login are Windows 2000's code.
+Windows 2000's locator activates and logs in inside one method, so the 60-second window covers both
+where Windows XP's covers the activation alone (narrowing it would mean changing a function pointer
+private to Windows 2000's wbemprox.dll): a login that alone outlasts the window is cancelled here where
+Windows XP would keep waiting; within the window the answers are the same. 0x40 and 0x100 ask the WMI
+service for modes Windows 2000's does not have, and Windows 2000's locator's refusal is the answer.
+QueryInterface (IUnknown and IWbemLocator only), the class factory (CLASS_E_NOAGGREGATION, LockServer)
+and DllCanUnloadNow behave as both systems' do; Windows 2000's wbemprox.dll, once loaded by ExWbem,
+stays loaded with the process (ExWbem's locators hold its objects). **Registration**:
+DllRegisterServer points `CLSID\{4590F811-1D3A-11D0-891F-00AA004B2E24}\InprocServer32` at ExWbem.dll
+-- its path as loaded, so in any Windows folder and language -- and keeps the server before in that
+key's value `ExWrapperPreviousServer` (once: an upgrade's second registration keeps the first record);
+DllUnregisterServer puts it back unless the class has been registered elsewhere since (a repair of
+WMI), and removes the record. The installer registers the COM servers it copies into system32\wbem and
+unregisters them at uninstall, so the installer itself is unchanged; `build/assemble_package.sh` puts
+ExWbem.dll into the package's wbem\ folder. The other two classes of Windows 2000's wbemprox.dll (its
+DCOM transport and address resolver, which its locator creates through COM) stay registered to it.
+`harness/uninstall_offline_check.py` now also compares the class's registration with the clean image's.
+
+**Verified.** `test/wmiflagstest.c` (WMIFLAGT.EXE, in GOFFAES3 after XPLOOKT): the locator as programs
+create it; ROOT\CIMV2 with no flag and with WBEM_FLAG_CONNECT_USE_MAX_WAIT, each with the proxy blanket
+WMI clients set (impersonation; without it both systems refuse the query, WBEM_E_ACCESS_DENIED) and
+Win32_BIOS answering; Steam's sequence call for call, Manufacturer and SerialNumber read; no namespace
+or no result pointer refused; 0x40, 0x100 and each with 0x80 answered as the system's own wbemprox.dll
+(loaded directly from system32\wbem) answers them without 0x80; the class factory and the interfaces.
+Windows XP SP3: 8 of 8. Windows 2000 with ExWbem registered by hand on the run #55 machine: the same
+answers (Steam's BIOS read: VT_NULL for both strings on the test machines' BIOS, as on XP), with 0x40
+and 0x100 refused as Windows 2000's own locator refuses them; without ExWbem the flag and Steam's read
+fail (0x80041008). The bounded wait (`WMIFLAGT.EXE /timeout`, a lab check: the threads of the process
+running the WMI service suspended, a connection with 0x80 made, the threads resumed): Windows XP SP3
+returns RPC_E_CALL_CANCELED (0x80010002) after 60,015 ms, Windows 2000 + ExWbem RPC_E_CALL_CANCELED after
+60,000 ms; a plain connection works again afterwards on both. Upgrade acceptance run #56 (the package
+with ExWbem, registered by the installer: "server=ExWbem.dll previous=wbemprox.dll"): WMIFLAG 8 of 8,
+every other test as before -- XPLOOKUP 14, RAWINPUT 25, OSPP.VBS /dstatus through WMI, all 10 Office
+applications, OFFDOC 38 of 38, the 25 system DLLs augmented; the uninstall check after it: "the machine
+is as Windows had it", CLSID_WbemLocator's registration Windows' own again and ExWbem.dll gone. Steam
+on the run #56 machine, under LTRACE: ExWbem.dll, wbemprox.dll, wbemcomn.dll, then wbemsvc.dll and
+fastprox.dll -- the BIOS connection and its results, the WMI DLLs Windows XP's Steam.exe loads --, 99
+DLL loads, no unhandled exception.
+
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
 **Why.** PowerPoint 2010's graphics engine (GFX.DLL) calls Direct3D 9 through a delay-load with no

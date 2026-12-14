@@ -35,7 +35,9 @@ functions, ntdll's NtOpenProcessTokenEx / NtOpenThreadTokenEx (and Zw),
 kernel32's DEP policy functions, psapi's GetPerformanceInfo and iphlpapi's
 CancelIPChangeNotify (DEFERRED_LOWLEVEL.md, "Steam on Windows 2000"). A
 module export not forwarded there is reachable only by loading the module
-itself.
+itself. COM classes are reached through their registration instead: WMI's
+locator (CLSID_WbemLocator) is ExWbem's while ExWrapper is installed (the
+last section; it exports no functions of its own).
 
 ## `exntdll` — NTDLL.DLL  (124 exports)
 
@@ -1095,3 +1097,13 @@ Windows XP's answers for a device without such reports (exhid.c).
 - ✓ `HidD_GetInputReport` (IOCTL_HID_GET_INPUT_REPORT, 0xB01A2: the report into the caller's buffer)
 - ✓ `HidD_SetOutputReport` (IOCTL_HID_SET_OUTPUT_REPORT, 0xB0195: the caller's report to the device)
 - ✓ `HidD_GetMsGenreDescriptor` (IOCTL_HID_GET_MS_GENRE_DESCRIPTOR, 0xB01E6: the descriptor into the caller's buffer)
+
+## `exwbem` — WMI's locator class (CLSID_WbemLocator), a COM server in system32\wbem
+
+No exported API functions: programs reach it through COM (`CoCreateInstance`
+of CLSID_WbemLocator, or WbemScripting's SWbemLocator, which creates it).
+ExWbem.dll is the class's registered server while ExWrapper is installed and
+wraps Windows 2000's own locator (the wbemprox.dll registered before).
+
+- ✓ `IWbemLocator::ConnectServer` with Windows XP SP3's CLocator::ConnectServer around Windows 2000's: WBEM_E_INVALID_PARAMETER for a missing namespace or result pointer; one retry 5 s after RPC_S_CALL_FAILED; **WBEM_FLAG_CONNECT_USE_MAX_WAIT** (0x80) -- refused by Windows 2000's locator -- accepted as on XP: the connection's outstanding call cancelled after 60 s (CoEnableCallCancellation, a timeout thread, CoGetCancelObject / ICancelMethodCalls::Cancel), the flag not passed on; WBEM_FLAG_CONNECT_REPOSITORY_ONLY / WBEM_FLAG_CONNECT_PROVIDERS answered by Windows 2000's locator (its WMI service has no such modes)
+- ✓ `QueryInterface` (IUnknown, IWbemLocator), the class factory (CLASS_E_NOAGGREGATION, LockServer), `DllCanUnloadNow`, `DllRegisterServer` / `DllUnregisterServer` (the class's previous server kept in `ExWrapperPreviousServer` and put back)

@@ -13,3 +13,8 @@ CoGetMalloc@8
 CLSIDFromString@8
 StringFromGUID2@12
 CoInitialize@4
+CoEnableCallCancellation@4
+CoDisableCallCancellation@4
+CoGetCancelObject@12
+CoSetProxyBlanket@32
+CoGetClassObject@20
