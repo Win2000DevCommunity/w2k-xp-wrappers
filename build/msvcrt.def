@@ -47,3 +47,5 @@ __wcserror
 _resetstkoflw
 strerror
 qsort
+time
+strtoul

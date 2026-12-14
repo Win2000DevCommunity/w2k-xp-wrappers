@@ -90,6 +90,8 @@ __declspec(dllimport) HWND    WINAPI GetDesktopWindow(void);
 __declspec(dllimport) BOOL    WINAPI ClipCursor(const TEST_RECT *);
 __declspec(dllimport) BOOL    WINAPI GetCursorPos(TEST_POINT *);
 __declspec(dllimport) BOOL    WINAPI SetCursorPos(int, int);
+__declspec(dllimport) BOOL    WINAPI ClientToScreen(HWND, TEST_POINT *);
+__declspec(dllimport) HWND    WINAPI WindowFromPoint(TEST_POINT);
 __declspec(dllimport) UINT    WINAPI MapVirtualKeyW(UINT, UINT);
 __declspec(dllimport) BOOL    WINAPI ShowWindow(HWND, int);
 __declspec(dllimport) BOOL    WINAPI SetForegroundWindow(HWND);
@@ -826,17 +828,32 @@ static UINT CountEvents(DWORD type)
     return count;
 }
 
-/* F24 and Tab pressed and released, a move inside the window from (x, y),
-   a click -- each step's messages retrieved before the next step, so that
-   the move's mouse-move message is not merged into the click; the raw and
-   legacy input that arrived. (win32k compares a movement's end with the
-   previous movement's, not with where SetCursorPos put the cursor: each call
-   starts at its own point, so that every move really is one.) */
+/* F24 and Tab pressed and released, a move inside the window from the
+   client point (x, y), a click -- each step's messages retrieved before the
+   next step, so that the move's mouse-move message is not merged into the
+   click; the raw and legacy input that arrived. (win32k compares a
+   movement's end with the previous movement's, not with where SetCursorPos
+   put the cursor: each call starts at its own point, so that every move
+   really is one.) The legacy mouse messages go to the window under the
+   cursor: the test window is topmost and the point is taken in its client
+   area, and a window found there all the same is named. */
 static VOID SendSampleInput(int x, int y, UINT *rawKeys, UINT *rawMouse)
 {
-    SetCursorPos(x, y);                     /* inside the test window's client area */
+    TEST_POINT point;
+    HWND underCursor;
+    point.x = x;
+    point.y = y;
+    ClientToScreen(g_window, &point);
+    SetCursorPos(point.x, point.y);
     Pump(200);
     EnsureForeground("sample-input");
+    underCursor = WindowFromPoint(point);
+    if (underCursor != g_window) {
+        WCHAR className[64];
+        className[0] = 0;
+        if (underCursor != NULL) GetClassNameW(underCursor, className, 64);
+        Emit("RAWINPUT: INFO window-under-cursor class="); EmitWide(className, 64); Emit("\r\n");
+    }
     g_eventCount = 0;
     ResetLegacyCounts();
     SendKey(VK_F24_, FALSE);
@@ -864,7 +881,7 @@ static void CheckNoLegacy(void)
     devices[1].usUsagePage = 1; devices[1].usUsage = 2; devices[1].dwFlags = RIDEV_NOLEGACY;
     devices[1].hwndTarget = g_window;
     ok = g_RegisterRawInputDevices(devices, 2, sizeof(TEST_RAWINPUTDEVICE));
-    SendSampleInput(250, 200, &rawKeys, &rawMouse);
+    SendSampleInput(150, 100, &rawKeys, &rawMouse);
     ok = ok && rawKeys == 4 && rawMouse == 3 && g_legacyF24Downs == 0 && g_legacyF24Ups == 0 &&
          g_legacyTabDowns == 0 && g_legacyMoves == 0 && g_legacyButtons == 0;
     Verdict(ok, "nolegacy");
@@ -877,7 +894,7 @@ static void CheckNoLegacy(void)
     devices[0].dwFlags = 0;
     devices[1].dwFlags = 0;
     ok = g_RegisterRawInputDevices(devices, 2, sizeof(TEST_RAWINPUTDEVICE));
-    SendSampleInput(220, 180, &rawKeys, &rawMouse);
+    SendSampleInput(120, 80, &rawKeys, &rawMouse);
     ok = ok && rawKeys == 4 && rawMouse == 3 && g_legacyF24Downs == 1 && g_legacyF24Ups == 1 &&
          g_legacyTabDowns == 1 && g_legacyMoves >= 1 && g_legacyButtons == 2;
     Verdict(ok, "nolegacy-off");
@@ -1062,7 +1079,10 @@ static int RunChecks(void)
     windowClass.hInstance = GetModuleHandleW(NULL);
     windowClass.lpszClassName = className;
     RegisterClassExW(&windowClass);
-    g_window = CreateWindowExW(0, className, className, 0x00CF0000 /* WS_OVERLAPPEDWINDOW */, 100, 100, 300, 200,
+    /* Topmost, so that no other program's window (Windows 2000's "Getting
+       Started" screen, for one) lies over it where the mouse is moved. */
+    g_window = CreateWindowExW(0x00000008 /* WS_EX_TOPMOST */, className, className,
+                               0x00CF0000 /* WS_OVERLAPPEDWINDOW */, 100, 100, 300, 200,
                                NULL, NULL, windowClass.hInstance, NULL);
     /* a window of the console host's thread: owned by another process */
     {

@@ -3011,6 +3011,111 @@ OLEAUTI8, IPHLP 22, CONNECTEX 33, TCPTABLE 34, CREDUI 21, STGOPT 25, XPNAMES 185
 while another window held the foreground (the test now takes it back before the checks that need it,
 and names the window that had it).
 
+### Steam on Windows 2000, step 3: Windows XP's GetAdaptersAddresses (ExWsock) (2026-12-14)
+
+**Why.** With steps 1 and 2 in place Steam.exe starts on Windows 2000 and loads steamclient.dll, but
+under LTRACE (`test/launchtrace.c`) it then wrote "\src\common\net_misc.cpp (213) : Assertion
+Failed: CalcUnIPThisBox - GetAdaptersAddresses returned 232" twice and went no further: no window, none
+of the logs Steam writes next (content_log, shader_log, compat_log, configstore_log), which Windows XP's
+Steam writes within seconds. ExWsock's GetAdaptersAddresses was a translation of GetAdaptersInfo: on a
+machine without a network card -- the test machines have none Windows 2000 or XP has a driver for --
+GetAdaptersInfo has nothing to report, and the translation answered ERROR_NO_DATA (232). Windows XP's
+GetAdaptersAddresses never does that for AF_UNSPEC or AF_INET: it always lists the loopback interface.
+The translation differed elsewhere too -- its packing, the friendly name (the description instead of the
+Network Connections name), no DNS suffix, DNS servers, multicast groups or prefixes, Windows XP's flags
+and lifetimes missing, *SizePointer rewritten on success.
+
+**What Windows XP does (reverse engineered, iphlpapi.dll 5.1.2600.5512 with its public symbols).**
+GetAdaptersAddresses checks its pointers (SizePointer readable and writable, Reserved NULL, a buffer
+writable for one 144-byte record; else ERROR_INVALID_PARAMETER) and builds a list, then packs it.
+For AF_UNSPEC and AF_INET (GetAdapterAddresses, ForEachIPv4Interface) it walks the adapter list that
+GetAdaptersInfo also reports and then a static record, IPv4LoopbackInterfaceInfo -- "MS TCP Loopback
+interface", index 1, type 24 -- and for each (AddIPv4InterfaceInfo): the description widened with the
+system code page; the MTU and the operational state from the interface's MIB_IFROW
+(GetIfEntryFromStack; MIB_IF_OPER_STATUS 0-1 down, 2-3 dormant, 4-5 up); the zone indices (the
+interface for the first four scopes, 1 for ten more, 0 for the last two); the friendly name, unless
+GAA_FLAG_SKIP_FRIENDLY_NAME, from netman's HrLanConnectionNameFromGuidOrPath (the "Name" under
+...\Control\Network\{4D36E972-...}\<adapter GUID>\Connection), else
+NhGetInterfaceNameFromDeviceGuid (the TCP/IP stack's interface list maps the device to its interface
+GUID, the name mappers name it), else the adapter name -- the loopback interface's name is not a GUID,
+so it is "MS TCP Loopback interface" (FindOrCreateIpAdapter, NewIpAdapter); the DNS data from the
+adapter's key under ...\Services\Tcpip\Parameters\Interfaces (GetAdapterDnsInfo): the suffix is
+"Domain", else "DhcpDomain", dynamic DNS is on unless "RegistrationEnabled" is 0, the adapter suffix is
+registered when "RegisterAdapterName" is set, and the servers (GetAdapterDnsServers, after a WSAStartup
+it never undoes) are "NameServer", else "DhcpNameServer", split at spaces, commas and semicolons --
+an empty field ends the list -- and parsed as numeric addresses; then, for every row of the IPv4
+address table with the adapter's index (AddIPv4UnicastAddressInfo): an address 0.x.x.x marks the
+adapter receive-only, any other becomes a unicast record -- origin manual, or DHCP for an adapter with
+DHCP (169.254.x.x: well-known prefix, random suffix), DAD state preferred, the three lifetimes the DHCP
+lease's end minus time() for every address (static ones included: 0 minus now), DNS-eligible unless
+link-local or random (Windows XP compares the network-order address with 0x7F000001, so 127.0.0.1
+itself counts as eligible), transient and "primary" from the row's wType -- and its multicast groups
+(GetIgmpList), each group once per adapter; with GAA_FLAG_INCLUDE_PREFIX each configured address's
+on-link prefix (address AND mask, the mask's length). FixPrimaryOrder then moves the primary addresses
+to the front of each list (the last one found first), leaving their mark (flag 0x04) in the result.
+For AF_UNSPEC and AF_INET6 the IPv6 interfaces follow -- through the IPv6 stack's device; without it
+(Windows XP until "netsh interface ipv6 install") nothing is added. No record at all: ERROR_NO_DATA;
+an unknown family gets that too. The size (GetSizeofAdapterAddresses) and the packing
+(GetAdapterAddressesEx): each record, then its friendly name, description and DNS suffix (UTF-16) and
+its ANSI name, rounded up to 4 bytes, then its unicast (48 bytes), anycast, multicast and DNS server
+records (24 bytes; prefixes only with GAA_FLAG_INCLUDE_PREFIX), each followed by its socket address
+rounded up to 4 bytes, the next adapter right after. A missing or smaller buffer: ERROR_BUFFER_OVERFLOW
+with that size; a big enough one is cleared in full, filled, and *SizePointer left as the caller set
+it.
+
+**On Windows 2000 (ExWsock, `modules/exwsock/exwsock_adapters.c`).** The same algorithm, step for
+step, over Windows 2000's own services, which are the ones Windows XP reads: iphlpapi's
+GetAdaptersInfo, GetIpAddrTable, GetIfEntryFromStack and GetIgmpList, netman's
+HrLanConnectionNameFromGuidOrPath (Windows 2000's netman has the same routine, reading the same key),
+ntdll's RtlGUIDFromString, the same registry keys; the result is packed exactly as Windows XP packs it.
+`NhGetInterfaceNameFromDeviceGuid`, which Windows 2000's iphlpapi lacks, is Windows XP's lookup over
+Windows 2000's NhpAllocateAndGetInterfaceInfoFromStack and NhGetInterfaceNameFromGuid, and the
+augmented iphlpapi.dll now forwards it to ExWsock as well. What Windows 2000 cannot supply stays absent
+rather than made up: there is no IPv6 stack, so nothing follows the IPv4 interfaces and an IPv6 literal
+among the DNS servers is skipped (there is no stack to use it with); a stack
+that cannot list an address's groups leaves its multicast list empty (Windows XP's GetIgmpList never
+refuses one; failing the whole call over it would serve no one). Everything else -- the MTUs, the
+descriptions, the groups -- is what Windows 2000's own stack reports: Windows 2000's loopback interface
+has an MTU of 1500 where Windows XP's has 1520, its RTL8139 driver describes itself as "NDIS 5.0
+driver", and it joins no SSDP group, having no SSDP service.
+
+**LTRACE.** It now loads user32 before it starts the program, as every launcher has (Explorer, cmd.exe,
+any GUI program): user32's start-up loads the AppInit_DLLs, and ExCompat there opens Windows XP's
+launch gate in the process -- without it Windows 2000's kernel32 refused Steam.exe (subsystem version
+5.1) with ERROR_BAD_EXE_FORMAT. When the time limit ends a run with processes still running, it writes
+every thread's stack report to its log (registers, frame chain, return addresses on the stack) --
+what a program that hangs or idles is waiting for.
+
+**Verified.** `test/adaptersaddrtest.c` (ADAPTADR.EXE) derives, from the machine's own data, what
+Windows XP's GetAdaptersAddresses returns there and compares: the errors, the size contract, the
+packing record by record, every adapter (index, name, description, hardware address, type, MTU,
+state, flags, zone indices), its unicast addresses (order, origins, DAD state, flags, lifetimes), its
+multicast groups, DNS suffix and servers and friendly name, the loopback record, the GAA_FLAG_*
+switches and AF_INET. Windows XP SP3 passes it, 19 of 19 without a network card and 24 of 24 with an
+RTL8139 card on QEMU's user network (DHCP address, DNS server and domain); Windows 2000 with the new
+ExWsock passes it the same, 19 of 19 and 24 of 24, with the same values apart from each machine's own
+data -- the old ExWsock failed it (ERROR_NO_DATA). The harness can now give a guest such a card
+(QEMU_EXTRA_ARGS, `harness/guest_session.sh`).
+
+Acceptance run #52 (upgrade over the Office image) passed every suite with the new ExWsock --
+ADAPTADDR 19 of 19 on the test machine, which has no network card Windows 2000 has a driver for,
+IPHLP 22, CONNECTEX 33, TCPTABLE 34, and the Office, XP-function and system DLL suites as before --
+apart from two RAWINPUT checks (RIDEV_NOLEGACY on and off) that a defect of the test failed: the test
+moved the mouse to fixed screen points, and on that machine Windows 2000's "Getting Started" window
+lay over them, so the legacy mouse messages went to that window. The test window is now topmost and
+the points are taken from its client area (ClientToScreen); Windows XP passes the corrected test 25 of
+25.
+
+**Steam.** On the image of run #52, Steam (under LTRACE, 4 minutes) now goes on as on Windows XP: no
+assertion, 170 DLLs loaded and no unhandled exception; it loads netman.dll as XP's Steam does, its
+start-up threads finish (CApplicationManagerPopulateThread, CAppInfoCacheReadFromDiskThread,
+CHTTPRequestCache), DirectSound, WMI, WinHTTP and the name-space providers load, the main thread waits
+in its message loop (GetMessageW, from vgui2 for steamui) -- and Steam's window opens, "CREATE NEW
+ACCOUNT / LOGIN TO AN EXISTING ACCOUNT", the same window Windows XP's Steam shows on the XP reference
+machine. One difference remains visible in the trace: hid.dll is loaded and unloaded every three
+seconds (SDL's device polling); on Windows XP another module (XInput) keeps it loaded. It has no effect
+on Steam.
+
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
 **Why.** PowerPoint 2010's graphics engine (GFX.DLL) calls Direct3D 9 through a delay-load with no

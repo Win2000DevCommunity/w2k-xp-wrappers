@@ -165,6 +165,12 @@ rem     (this program's, a child process's, the System process's), the
 rem     owner-module, AllocateAndGet and statistics functions
 if exist %SRC%\TCPTABT.EXE %SRC%\TCPTABT.EXE
 if exist %SRC%\TCPTABT.EXE echo GAES3-TCPTAB-RC=%errorlevel% >COM1
+rem     Windows XP's GetAdaptersAddresses through the installed iphlpapi.dll
+rem     (-> ExWsock): Steam's client asks it for the machine's addresses at
+rem     start-up -- every adapter and the loopback interface, their addresses,
+rem     multicast groups, DNS data and friendly names, Windows XP's packing
+if exist %SRC%\ADAPTADR.EXE %SRC%\ADAPTADR.EXE
+if exist %SRC%\ADAPTADR.EXE echo GAES3-ADAPTADDR-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

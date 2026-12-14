@@ -8,7 +8,11 @@
 # Sourced (not run) by harness/run-acceptance.sh and harness/run-guest-batch.sh.
 # The sourcing script sets, before sourcing:
 #     REPO_DIR, SERIAL_LOG, RUN_LOG, QEMU_PID_FILE, QEMU_STDERR_LOG
-# and may override QMP_SOCKET / QEMU_BINARY. The guest is driven over QMP with
+# and may override QMP_SOCKET / QEMU_BINARY. QEMU_EXTRA_ARGS, when set, is
+# added to the QEMU command line -- e.g. "-nic user,model=rtl8139,restrict=on"
+# gives the guest a network card Windows 2000 and Windows XP both have a
+# driver for (QEMU's default card has none on either), on an isolated
+# user-mode network. The guest is driven over QMP with
 # harness/drive.py (screenshots, clicks, typing); diagnostics/qf.py reads the
 # block statistics and sends the ACPI power button.
 #============================================================================
@@ -58,7 +62,7 @@ start_guest() {
         -drive file="$system_image",if=ide,index=0,media=disk,format=raw \
         -drive file="$data_image",if=ide,index=1,media=disk,format=raw \
         -boot order=c -vga cirrus -display none -rtc base=localtime \
-        -usb -device usb-tablet -s \
+        -usb -device usb-tablet -s ${QEMU_EXTRA_ARGS:-} \
         -qmp unix:"$QMP_SOCKET",server,nowait \
         -serial file:"$SERIAL_LOG" > "$QEMU_STDERR_LOG" 2>&1 < /dev/null &
     echo $! > "$QEMU_PID_FILE"

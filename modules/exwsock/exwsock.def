@@ -9,8 +9,10 @@ EXPORTS
     GetAddrInfoW=ExWsockGetAddrInfoW
     FreeAddrInfoW=ExWsockFreeAddrInfoW
     GetNameInfoW=ExWsockGetNameInfoW
-    ; --- additions for Mypal 78 ---
+    ; --- Windows XP's GetAdaptersAddresses and the interface-name lookup it
+    ;     falls back on, in iphlpapi (exwsock_adapters.c) ---
     GetAdaptersAddresses=ExWsockGetAdaptersAddresses
+    NhGetInterfaceNameFromDeviceGuid=ExWsockNhGetInterfaceNameFromDeviceGuid
     ; --- additions for Office 2010 (CSI.DLL) ---
     WSANSPIoctl=ExWsockWSANSPIoctl
     ; --- additions for Office 2010 (Outlook's OLMAPI32.DLL, iphlpapi) ---

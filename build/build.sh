@@ -300,6 +300,19 @@ clang $CFLAGS ../test/tcptabletest.c -o tcptabletest.obj
 lld-link $LDEXE tcptabletest.obj kernel32.lib ws2_32.lib /out:tcptabletest.exe
 PES="$PES tcptabletest.exe"
 
+echo "== adaptersaddrtest.exe (on-target test of Windows XP's GetAdaptersAddresses in iphlpapi) =="
+# Run on Windows 2000 + ExWrapper (ExWsock behind the augmented iphlpapi.dll)
+# and on Windows XP SP3 (iphlpapi's own): derives from the machine's own data
+# -- the adapter list, the address table, the interface rows, the IGMP
+# groups, the TCP/IP and Network Connections registry keys -- what Windows
+# XP's GetAdaptersAddresses returns there, and compares: the errors, the size
+# contract, Windows XP's packing, every adapter (the loopback interface
+# included), its addresses, groups, DNS data and friendly name, and the
+# GAA_FLAG_* switches. "ADAPTADDR:" lines, console and COM1.
+clang $CFLAGS ../test/adaptersaddrtest.c -o adaptersaddrtest.obj
+lld-link $LDEXE adaptersaddrtest.obj kernel32.lib advapi32.lib ws2_32.lib msvcrt.lib /out:adaptersaddrtest.exe
+PES="$PES adaptersaddrtest.exe"
+
 echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
 # Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and
 # on Windows XP SP3 (user32 + win32k's own): the device list, names and

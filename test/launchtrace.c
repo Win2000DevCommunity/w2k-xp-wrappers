@@ -60,6 +60,9 @@
       addresses found on the stack) for every second-chance exception and
       for the first occurrence of the serious first-chance ones;
     * OutputDebugString text;
+    * when the time limit ends the run with processes still running, a
+      stack report of every thread of theirs -- what a program that hangs
+      or idles is waiting for (log file only);
     * a summary per process at the end.
 
   WHAT THE TRACE DOES NOT CHANGE
@@ -88,6 +91,8 @@ __declspec(dllimport) BOOL    WINAPI WaitForDebugEvent(PVOID, DWORD);
 __declspec(dllimport) BOOL    WINAPI ContinueDebugEvent(DWORD, DWORD, DWORD);
 __declspec(dllimport) BOOL    WINAPI ReadProcessMemory(HANDLE, LPCVOID, PVOID, SIZE_T, SIZE_T *);
 __declspec(dllimport) BOOL    WINAPI GetThreadContext(HANDLE, PVOID);
+__declspec(dllimport) DWORD   WINAPI SuspendThread(HANDLE);
+__declspec(dllimport) DWORD   WINAPI ResumeThread(HANDLE);
 __declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
 __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, PVOID);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE);
@@ -98,6 +103,7 @@ __declspec(dllimport) DWORD   WINAPI GetTickCount(void);
 __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) HANDLE  WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE, DWORD, SIZE_T);
@@ -1382,6 +1388,32 @@ static void OnExitProcess(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *even
 }
 
 /*===========================================================================
+  At the time limit: where every thread of the processes still running is.
+  Each thread is suspended for its report (its registers, frame chain and the
+  return addresses on its stack) and resumed; the lines go to the log file
+  only, the serial port keeps its short form.
+===========================================================================*/
+static void WriteThreadSnapshots(void)
+{
+    ULONG processIndex, threadIndex;
+    for (processIndex = 0; processIndex < MAX_TRACED_PROCESSES; processIndex++) {
+        TRACED_PROCESS *process = g_processes[processIndex];
+        if (process == NULL || !process->running) continue;
+        for (threadIndex = 0; threadIndex < process->threadCount; threadIndex++) {
+            TRACED_THREAD *thread = &process->threads[threadIndex];
+            DWORD previousSuspendCount = SuspendThread(thread->handle);
+            BeginLine(process->processId, FALSE);
+            AppendChar('t');
+            AppendDecimal(thread->threadId);
+            Append(" at the time limit:");
+            EndLine();
+            WriteStackReport(process, thread->threadId, FALSE);
+            if (previousSuspendCount != (DWORD)-1) ResumeThread(thread->handle);
+        }
+    }
+}
+
+/*===========================================================================
   The summary, one line per traced process.
 ===========================================================================*/
 static void WriteSummary(BOOL timeLimitReached)
@@ -1585,6 +1617,16 @@ void __stdcall start(void)
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), usage, sizeof(usage) - 1, &written, NULL);
         ExitProcess(2);
     }
+    /* user32 first, as every launcher has it (Explorer, cmd.exe, any GUI
+       program): user32's start-up loads the AppInit_DLLs, and on Windows 2000
+       + ExWrapper that is ExCompat, which gives this process Windows XP's
+       launch gate -- without it Windows 2000's kernel32 refuses to start any
+       program built for Windows XP (subsystem version 5.1) with
+       ERROR_BAD_EXE_FORMAT. On Windows XP it changes nothing. */
+    {
+        static const WCHAR user32Name[] = { 'u','s','e','r','3','2','.','d','l','l', 0 };
+        LoadLibraryW(user32Name);
+    }
     g_NtQueryInformationProcess = (PFN_NtQueryInformationProcess)
         GetProcAddress(GetModuleHandleW(ntdllName), "NtQueryInformationProcess");
     g_logFile = CreateFileW(options.logPath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
@@ -1665,6 +1707,7 @@ void __stdcall start(void)
             break;
     }
 
+    if (timeLimitReached) WriteThreadSnapshots();
     WriteSummary(timeLimitReached);
     if (g_logFile != INVALID_HANDLE_VALUE) CloseHandle(g_logFile);
     ExitProcess(g_rootExitCode);

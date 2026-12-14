@@ -325,7 +325,11 @@ FORWARDERS = {
             "GetOwnerModuleFromUdpEntry", "GetOwnerModuleFromTcp6Entry", "GetOwnerModuleFromUdp6Entry",
             "GetTcpStatisticsEx", "GetUdpStatisticsEx", "GetIpStatisticsEx", "GetIcmpStatisticsEx",
             "GetTcpStatsFromStackEx", "GetUdpStatsFromStackEx", "GetIpStatsFromStackEx",
-            "GetIcmpStatsFromStackEx")],
+            "GetIcmpStatsFromStackEx")] + [
+        # Windows XP's interface-name lookup by device GUID, which its
+        # GetAdaptersAddresses falls back on for a friendly name
+        # (exwsock_adapters.c, beside GetAdaptersAddresses itself).
+        ("NhGetInterfaceNameFromDeviceGuid", "ExWsock.NhGetInterfaceNameFromDeviceGuid")],
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
         "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],

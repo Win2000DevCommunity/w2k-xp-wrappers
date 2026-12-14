@@ -74,6 +74,12 @@
 #                      of this program's, a child's and the System process's
 #                      endpoints, GetOwnerModuleFrom*Entry, AllocateAndGet*,
 #                      the statistics functions with a family
+#   ADAPTADR.EXE       on-target test of Windows XP's GetAdaptersAddresses in
+#                      iphlpapi (ExWsock): the errors and size contract,
+#                      Windows XP's packing, every adapter -- the loopback
+#                      interface included -- with its addresses, multicast
+#                      groups, DNS data and friendly name, the GAA_FLAG_*
+#                      switches, all derived from the machine's own data
 #   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -220,6 +226,8 @@ CONNECTEX_TEST_BINARY="$REPO_DIR/build/connectextest.exe"
 [ -f "$CONNECTEX_TEST_BINARY" ] || fail "missing $CONNECTEX_TEST_BINARY (run build/build.sh)"
 TCPTABLE_TEST_BINARY="$REPO_DIR/build/tcptabletest.exe"
 [ -f "$TCPTABLE_TEST_BINARY" ] || fail "missing $TCPTABLE_TEST_BINARY (run build/build.sh)"
+ADAPTERS_TEST_BINARY="$REPO_DIR/build/adaptersaddrtest.exe"
+[ -f "$ADAPTERS_TEST_BINARY" ] || fail "missing $ADAPTERS_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -337,6 +345,7 @@ fi
 mcopy -o -i "$FAT_TARGET" "$IPHLPAPI_TEST_BINARY"            "::/IPHLPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CONNECTEX_TEST_BINARY"           "::/CONNEXT.EXE"
 mcopy -o -i "$FAT_TARGET" "$TCPTABLE_TEST_BINARY"            "::/TCPTABT.EXE"
+mcopy -o -i "$FAT_TARGET" "$ADAPTERS_TEST_BINARY"            "::/ADAPTADR.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

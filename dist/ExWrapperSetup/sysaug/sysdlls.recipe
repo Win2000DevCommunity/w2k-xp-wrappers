@@ -241,6 +241,7 @@ forward 147 any GetTcpStatsFromStackEx ExWsock.GetTcpStatsFromStackEx
 forward 148 any GetUdpStatsFromStackEx ExWsock.GetUdpStatsFromStackEx
 forward 149 any GetIpStatsFromStackEx ExWsock.GetIpStatsFromStackEx
 forward 150 any GetIcmpStatsFromStackEx ExWsock.GetIcmpStatsFromStackEx
+forward 151 any NhGetInterfaceNameFromDeviceGuid ExWsock.NhGetInterfaceNameFromDeviceGuid
 end
 dll KERNEL32.DLL 5.0.2195.7006
 forward 830 any GetModuleHandleExW ExKernel.GetModuleHandleExW

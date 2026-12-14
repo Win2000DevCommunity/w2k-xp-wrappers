@@ -160,6 +160,10 @@ if wait_for_serial 'GAES3-TCPTAB-RC' 300; then
     log "Windows XP TCP/UDP owner tables (iphlpapi -> ExWsock) test:"
     grep -a 'TCPTABLE:\|GAES3-TCPTAB' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-ADAPTADDR-RC' 300; then
+    log "Windows XP GetAdaptersAddresses (iphlpapi -> ExWsock) test:"
+    grep -a 'ADAPTADDR:\|GAES3-ADAPTADDR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
