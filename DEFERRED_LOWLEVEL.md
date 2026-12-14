@@ -2903,11 +2903,113 @@ exceptions with module + export names (access violations, delay-load failures, C
 thread names), debug output, exit codes -- so a program's start can be compared between Windows XP
 and Windows 2000.
 
-**Next (in progress):** the raw input functions SDL2.dll imports (GetRawInputDeviceList,
-GetRawInputDeviceInfoA/W, RegisterRawInputDevices, GetRegisteredRawInputDevices, GetRawInputData,
-GetRawInputBuffer, DefRawInputProc -- Windows XP implements them in win32k.sys; reverse engineered:
-the device list, the device information, the registration rules), GetLayeredWindowAttributes
-(Chromium Embedded, delay-loaded), then Steam's start on Windows 2000 under LTRACE.
+**Next:** step 2 (raw input, GetLayeredWindowAttributes), then Steam's start on Windows 2000 under
+LTRACE.
+
+### Steam on Windows 2000, step 2: Windows XP's raw input and GetLayeredWindowAttributes (ExUser) (2026-12-14)
+
+**Why.** SDL2.dll (SDL 2.0.9), which SteamUI.dll, friendsui.dll, serverbrowser.dll, panorama.dll,
+the overlay and the streaming client import statically, imports GetRawInputData,
+GetRawInputDeviceList, RegisterRawInputDevices and GetRawInputDeviceInfoA from user32 -- SDL's relative
+mouse mode (RegisterRawInputDevices for the mouse, WM_INPUT with RAWMOUSE deltas while the cursor is
+clipped to a 2x2 rectangle) and its XInput check (the device list, "IG_" in the device names). Chromium
+Embedded delay-loads GetLayeredWindowAttributes, DefRawInputProc and GetRawInputDeviceInfoW. Windows XP
+implements raw input in win32k.sys; Windows 2000's win32k has none of it.
+
+**What Windows XP does (reverse engineered, win32k.sys and user32.dll 5.1.2600.5512 with their public
+symbols).** The device list: win32k registers for Plug and Play notifications on the mouse, keyboard
+and HID interface classes, in that order, each including the interfaces that already exist, and puts
+every device it is told about at the head of its list -- HID collections in reverse key order, then
+keyboards, then mice; generic desktop pointer, mouse, keyboard and system-control collections are no
+HID devices to raw input (xxxHidCreateDeviceInfo). Device information comes from the class drivers'
+own requests (IOCTL_MOUSE_QUERY_ATTRIBUTES, IOCTL_KEYBOARD_QUERY_ATTRIBUTES with the type and subtype
+from the keyboard's WMI block MSKeyboard_ExtendedID when there is one, IOCTL_HID_GET_COLLECTION_
+INFORMATION and the preparsed data). Registration: a per-process table of inclusions, page-only
+requests and exclusions plus a word of keyboard/mouse flags (HidRequestValidityCheck,
+SetProcDeviceRequest, InsertProcRequest, DerefIncludeRequest, SetLegacyDeviceFlags,
+AdjustLegacyDeviceFlags, _GetRegisteredRawInputDevices with its Shell sort). Delivery: the raw input
+thread turns each MOUSE_INPUT_DATA / KEYBOARD_INPUT_DATA / HID report into a HIDDATA object and posts
+WM_INPUT into the input queue of the foreground process's target window (no target: the queue's focus
+window, else its active window), RIM_INPUTSINK to sinks that are not in the foreground
+(PostRawMouseInput, PostRawKeyboardInput, ProcessHidInput); a key that fires a hot key gives no raw
+input (xxxDoHotKeyStuff runs first) unless the foreground process has RIDEV_NOHOTKEYS, which turns the
+hot keys off instead; button records are posted before the low-level hooks run, movement records after
+them. RIDEV_NOLEGACY drops the legacy messages: every key's (Alt and Tab still reach the Alt+Tab
+handling, but no message is posted for them), every mouse movement's, the buttons' of the receiving
+process, the wheel's; RIDEV_CAPTUREMOUSE also keeps a click from activating another window. An
+HRAWINPUT lives until the thread removes its next message (xxxRealInternalGetMessage frees the previous
+WM_INPUT's object); GetRawInputBuffer copies the waiting records of the thread's queue at 4-byte-aligned
+offsets, frees them and deletes their messages -- and reports ERROR_INSUFFICIENT_BUFFER, -1, whenever the
+last record it looked at is not smaller than the whole buffer, even after copying records (a buffer of
+exactly one record's size always fails, after taking the record: checked on XP).
+
+**On Windows 2000 (ExUser, `modules/exuser/exuser_raw*.c`).** The same machinery in user mode, in every
+process that registers: the devices from the same Plug and Play manager list
+(CM_Get_Device_Interface_ListW returns each interface's symbolic link as the kernel stores it, so the
+names are Windows XP's, "\??\..." with the instance path's own letter case), asked the same requests
+with handles opened without access rights; the registrations with every rule above; and an input thread
+that holds Windows 2000's low-level keyboard and mouse hooks while the process wants the devices and
+reads registered HID collections itself (ReadFileEx), turning each event back into Windows XP's record
+and delivering it by Windows XP's rules with PostMessageW. A WH_GETMESSAGE hook on each receiving thread
+keeps the books exactly where xxxRealInternalGetMessage does: it frees the previous WM_INPUT's record
+when the thread removes its next message, turns the WM_INPUT of a record GetRawInputBuffer already took
+into WM_NULL, and turns the legacy messages RIDEV_NOLEGACY suppresses into WM_NULL (keys matched by
+message, key, scan code and time; buttons and movements by message and time: an input message carries
+the time of its event). Rebuilding the records: the keyboard hook has every field of RAWKEYBOARD (the
+virtual key reported as XP reports it, VK_SHIFT for both Shift keys; the E0 flag is the hardware
+prefix, which Right Shift and Num Lock never have although the layouts mark them extended; the Pause
+key's E1 1D 45 gives XP's two records). A mouse movement reaches the hook as the point the cursor is
+about to take before the clip rectangle and the screen edges apply: that point less the cursor's
+position before the event is the movement in pixels, and Windows 2000's acceleration (thresholds,
+acceleration level, speed) is undone to recover the mouse's counts -- exact with the cursor clipped to
+2x2 (SDL's relative mode). Hot keys: whether a key fires one is what RegisterHotKey answers (a
+combination someone holds is refused); with RIDEV_NOHOTKEYS the hook holds such a key back from win32k
+(the Windows key, which opens the Start menu, included). GetLayeredWindowAttributes (`exuser_layered.c`):
+Windows 2000's win32k keeps a layered window's attributes but cannot be asked for them, so the augmented
+user32 redirects SetLayeredWindowAttributes to ExUser, which calls Windows 2000's routine (kept at the
+ordinal-only alias 1100) and records what it accepts as two window properties; the getter answers with
+XP's checks and errors (not layered: ERROR_INVALID_PARAMETER; never set: FALSE without an error of its
+own).
+
+**What only win32k could do exactly.** A low-level hook is told that hardware moved the pointer or
+pressed a key, not which device did nor whether a device reported absolute coordinates: injected input
+carries no device, as on XP, hardware input is attributed to the first device of its kind in the list
+(exact with one keyboard and one mouse) and movement is reported as relative counts (a tablet's
+absolute position on XP); a hardware packet with both movement and a button gives two records (XP one);
+GetRawInputDeviceInfo keeps answering for a device that has left until the next device list. WM_INPUT
+is a posted message: it is retrieved before the input messages that follow it, GetMessageTime is the
+posting time and GetMessageExtraInfo 0 for it, and Windows 2000 has no QS_RAWINPUT (GetQueueStatus
+refuses the bit; MsgWaitForMultipleObjects ignores it -- QS_POSTMESSAGE wakes for raw input).
+RIDEV_NOLEGACY's suppressed messages are retrieved and emptied rather than never generated, so the
+thread's synchronous key state still follows the keys, and other processes' windows under the cursor
+still get mouse movements. With RIDEV_NOHOTKEYS but without RIDEV_NOLEGACY, a key held back from a hot
+key reaches the application as raw input only; a click RIDEV_CAPTUREMOUSE holds back does not update
+the asynchronous button state. Whether a key fires a hot key is asked of win32k with RegisterHotKey,
+and win32k (FindHotKey) counts a combination as held only when a window owns it or the asking thread
+does: a window-less hot key that another thread registered is not seen (window-owned hot keys --
+Explorer's, applications', the Windows key's own -- are). A layered window made layered again reports its earlier attributes until
+they are set again. Windows XP skips a foreground raw-keyboard process's own first low-level keyboard
+hook; not reproduced.
+
+**Verified.** `test/rawinputtest.c` (RAWINPT.EXE) on Windows XP SP3 and on Windows 2000 + ExWrapper
+(the installed user32.dll forwarding to ExUser): the same 25 verdicts and the same values -- the device
+list in XP's order with XP's names, the device
+information (the PS/2 mouse's sample rate is what each system's i8042prt reports: 100 on XP, 60 on
+Windows 2000), RegisterRawInputDevices' verdict on 27 flag combinations (Windows Vista's flags refused),
+the registered list, the keyboard (make code, break flag, virtual key, message, extra information, no
+device for injected input) and mouse records through SendInput (3/-2 and 25/0 relative, the wheel's
+120, 30/20 and -40/5 with the cursor clipped to 2x2), GetRawInputData's sizes and errors, a handle's
+life, GetRawInputBuffer (3 records, then XP's refusal of a one-record buffer), RIDEV_NOLEGACY (raw input
+without legacy messages, Tab included; legacy messages again without the flag), hot keys (Ctrl+Alt+F23
+registered for the test window: the hot key fires and the press gives no raw input; with
+RIDEV_NOHOTKEYS the hot key does not fire and the press gives raw input), DefRawInputProc,
+GetLayeredWindowAttributes. Acceptance run #51 (upgrade, the package with ExUser's raw input and the
+augmented user32): no regression -- AESPROV 20, FILECOPY 15, CRYPT32 26, FAULTREP 8, NLSINV 6,
+OLEAUTI8, IPHLP 22, CONNECTEX 33, TCPTABLE 34, CREDUI 21, STGOPT 25, XPNAMES 185, XPEXP 93, UXTHEME
+69, D3D9 20, DEVMODE 27, ADSSD 32, MDUMP 29, VERSION 29 and 73, the 10 Office applications, OFFDOC
+38/38, the 24 system DLLs augmented; RAWINPUT 21 of 23 there, the two RIDEV_NOLEGACY checks having run
+while another window held the foreground (the test now takes it back before the checks that need it,
+and names the window that had it).
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 

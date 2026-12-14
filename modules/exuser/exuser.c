@@ -1,6 +1,11 @@
 /*===========================================================================
   exuser.c -- ExUser.dll, the user32.dll extension module of ExWrapper.
 
+  Windows XP's raw input (GetRawInputDeviceList, GetRawInputDeviceInfoA/W,
+  RegisterRawInputDevices, GetRegisteredRawInputDevices, GetRawInputData,
+  GetRawInputBuffer, DefRawInputProc) lives in exuser_raw*.c; see
+  exuser_rawinput.h for how it is put together.
+
   First batch: GetWindowRgnBox, the convenience wrapper that user32 gained
   after Windows 2000. It is a thin, fully-functional composition of primitives
   Windows 2000 already provides (GetWindowRgn plus the GDI region box query),
@@ -217,10 +222,24 @@ BOOL WINAPI ExUserWTSUnRegisterSessionNotification(HWND hWnd)
 }
 
 /*===========================================================================
-  DllEntry.
+  DllEntry: raw input (exuser_raw*.c) needs its lock at process start, the
+  module handle for its hooks, and every thread's end (the raw input posted
+  to a thread dies with its message queue).
 ===========================================================================*/
+#define DLL_PROCESS_ATTACH_  1
+#define DLL_THREAD_DETACH_   3
+
+extern HINSTANCE g_exUserInstance;
+BOOL ExRawProcessAttach(void);
+VOID ExRawProcessThreadDetach(void);
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH_) {
+        g_exUserInstance = instance;
+        return ExRawProcessAttach();
+    }
+    if (reason == DLL_THREAD_DETACH_) ExRawProcessThreadDetach();
     return TRUE;
 }

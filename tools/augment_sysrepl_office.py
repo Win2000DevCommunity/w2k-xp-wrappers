@@ -348,7 +348,17 @@ FORWARDERS = {
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
-    "USER32.DLL": [("DisableProcessWindowsGhosting", "ExUser.DisableProcessWindowsGhosting")],
+    # Windows XP's raw input (modules/exuser/exuser_raw*.c): SDL2.dll, which
+    # the last Windows XP Steam client's SteamUI.dll, friendsui.dll,
+    # serverbrowser.dll, panorama.dll and overlay import statically, imports
+    # four of them; Chromium Embedded delay-loads more, and Windows XP's
+    # GetLayeredWindowAttributes (modules/exuser/exuser_layered.c). By name,
+    # so the next free ordinals serve.
+    "USER32.DLL": [("DisableProcessWindowsGhosting", "ExUser.DisableProcessWindowsGhosting")] + [
+        (name, "ExUser." + name) for name in (
+            "GetRawInputDeviceList", "GetRawInputDeviceInfoW", "GetRawInputDeviceInfoA",
+            "RegisterRawInputDevices", "GetRegisteredRawInputDevices", "GetRawInputData",
+            "GetRawInputBuffer", "DefRawInputProc", "GetLayeredWindowAttributes")],
     # Windows XP's DirectDraw / Direct3D kernel entry points DdEntry1..56, which
     # Windows XP's d3d8thk.dll imports by name -- the road from Direct3D 9
     # (d3d9.dll) and Direct3D 8 to the display driver; PowerPoint 2010 loads
@@ -589,6 +599,17 @@ OLE32_REDIRECTS = ("StgCreateStorageEx", "StgOpenStorageEx")
 MSAFD_FIRST_ALIAS = 1100
 MSAFD_REDIRECTS = ("WSPStartup",)
 
+# user32.dll has SetLayeredWindowAttributes repointed at ExUser
+# (modules/exuser/exuser_layered.c), which calls the original and records the
+# attributes it accepts, so that Windows XP's GetLayeredWindowAttributes
+# (Chromium Embedded delay-loads it) can report them: Windows 2000's win32k
+# keeps them but offers no way to read them. The ORDER is a contract with
+# EX_NATIVE_USER32_FIRST_ALIAS_ORDINAL in that file: the original of entry N
+# stays reachable at ordinal USER32_FIRST_ALIAS + N. Never reorder; append
+# only.
+USER32_FIRST_ALIAS = 1100
+USER32_REDIRECTS = ("SetLayeredWindowAttributes",)
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
@@ -600,7 +621,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "OLE32.DLL":    [(name, "ExOle." + name, OLE32_FIRST_ALIAS + index)
                               for index, name in enumerate(OLE32_REDIRECTS)],
              "MSAFD.DLL":    [(name, "ExWsock." + name, MSAFD_FIRST_ALIAS + index)
-                              for index, name in enumerate(MSAFD_REDIRECTS)]}
+                              for index, name in enumerate(MSAFD_REDIRECTS)],
+             "USER32.DLL":   [(name, "ExUser." + name, USER32_FIRST_ALIAS + index)
+                              for index, name in enumerate(USER32_REDIRECTS)]}
 
 
 def exported_names(path):

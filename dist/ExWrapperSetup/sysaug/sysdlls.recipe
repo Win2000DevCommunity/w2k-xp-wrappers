@@ -708,6 +708,17 @@ forward 696 any IsWinEventHookInstalled ExUser.IsWinEventHookInstalled
 forward 697 any GetWindowRgnBox ExUser.GetWindowRgnBox
 forward 698 any PrintWindow ExUser.PrintWindow
 forward 699 any DisableProcessWindowsGhosting ExUser.DisableProcessWindowsGhosting
+forward 700 any GetRawInputDeviceList ExUser.GetRawInputDeviceList
+forward 701 any GetRawInputDeviceInfoW ExUser.GetRawInputDeviceInfoW
+forward 702 any GetRawInputDeviceInfoA ExUser.GetRawInputDeviceInfoA
+forward 703 any RegisterRawInputDevices ExUser.RegisterRawInputDevices
+forward 704 any GetRegisteredRawInputDevices ExUser.GetRegisteredRawInputDevices
+forward 705 any GetRawInputData ExUser.GetRawInputData
+forward 706 any GetRawInputBuffer ExUser.GetRawInputBuffer
+forward 707 any DefRawInputProc ExUser.DefRawInputProc
+forward 708 any GetLayeredWindowAttributes ExUser.GetLayeredWindowAttributes
+alias 1100 SetLayeredWindowAttributes
+redirect SetLayeredWindowAttributes ExUser.SetLayeredWindowAttributes
 end
 dll WINSPOOL.DRV 5.0.2195.6659
 forward 285 any IsValidDevmodeW ExSpool.IsValidDevmodeW

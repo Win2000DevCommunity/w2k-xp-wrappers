@@ -238,3 +238,6 @@ SleepEx@8
     GetQueuedCompletionStatus@20
     GetOverlappedResult@16
     CancelIo@4
+    WaitForMultipleObjects@16
+    DeviceIoControl@32
+    ReadFileEx@20

@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **773 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **783 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -612,16 +612,26 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `LsaApLogonTerminated`
 - ✓ `LsaApLogonUser`
 
-## `exuser` — USER32.DLL  (8 exports)
+## `exuser` — USER32.DLL  (18 exports)
 
-Windowing additions
+Windowing additions, Windows XP's raw input and layered-window getter
 
 - ✓ `BroadcastSystemMessageExA`
 - ✓ `BroadcastSystemMessageExW`
+- ✓ `DefRawInputProc`
 - ✓ `DisableProcessWindowsGhosting`
+- ✓ `GetLayeredWindowAttributes`
+- ✓ `GetRawInputBuffer`
+- ✓ `GetRawInputData`
+- ✓ `GetRawInputDeviceInfoA`
+- ✓ `GetRawInputDeviceInfoW`
+- ✓ `GetRawInputDeviceList`
+- ✓ `GetRegisteredRawInputDevices`
 - ✓ `GetWindowRgnBox`
 - ✓ `IsWinEventHookInstalled`
 - ✓ `PrintWindow`
+- ✓ `RegisterRawInputDevices`
+- ✓ `SetLayeredWindowAttributes` (user32's own export, redirected: Windows 2000's routine, plus the record `GetLayeredWindowAttributes` reads)
 - ✓ `WTSRegisterSessionNotification`
 - ✓ `WTSUnRegisterSessionNotification`
 

@@ -74,6 +74,10 @@
 #                      of this program's, a child's and the System process's
 #                      endpoints, GetOwnerModuleFrom*Entry, AllocateAndGet*,
 #                      the statistics functions with a family
+#   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
+#                      (ExUser): devices, registrations, keyboard and mouse
+#                      input through SendInput, GetRawInputData/Buffer, the
+#                      life of an HRAWINPUT, RIDEV_NOLEGACY
 #   D3D9TEST.EXE       on-target test of Direct3D 9 / 8 (Windows XP's d3d9.dll,
 #                      d3d8.dll, d3d8thk.dll) and their kernel road, gdi32's
 #                      DdEntry1..56 (ExGdi): the display's DirectDraw object
@@ -216,6 +220,8 @@ CONNECTEX_TEST_BINARY="$REPO_DIR/build/connectextest.exe"
 [ -f "$CONNECTEX_TEST_BINARY" ] || fail "missing $CONNECTEX_TEST_BINARY (run build/build.sh)"
 TCPTABLE_TEST_BINARY="$REPO_DIR/build/tcptabletest.exe"
 [ -f "$TCPTABLE_TEST_BINARY" ] || fail "missing $TCPTABLE_TEST_BINARY (run build/build.sh)"
+RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
+[ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
 [ -f "$CREDUI_TEST_BINARY" ] || fail "missing $CREDUI_TEST_BINARY (run build/build.sh)"
 STGOPTIONS_TEST_BINARY="$REPO_DIR/build/stgoptstest.exe"
@@ -331,6 +337,7 @@ fi
 mcopy -o -i "$FAT_TARGET" "$IPHLPAPI_TEST_BINARY"            "::/IPHLPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CONNECTEX_TEST_BINARY"           "::/CONNEXT.EXE"
 mcopy -o -i "$FAT_TARGET" "$TCPTABLE_TEST_BINARY"            "::/TCPTABT.EXE"
+mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"

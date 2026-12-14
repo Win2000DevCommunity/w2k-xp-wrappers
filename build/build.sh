@@ -300,6 +300,18 @@ clang $CFLAGS ../test/tcptabletest.c -o tcptabletest.obj
 lld-link $LDEXE tcptabletest.obj kernel32.lib ws2_32.lib /out:tcptabletest.exe
 PES="$PES tcptabletest.exe"
 
+echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
+# Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and
+# on Windows XP SP3 (user32 + win32k's own): the device list, names and
+# information, RegisterRawInputDevices' verdict on every flag combination,
+# GetRegisteredRawInputDevices, keyboard and mouse input through SendInput
+# read with GetRawInputData (also with the cursor clipped to 2x2) and
+# GetRawInputBuffer, the life of an HRAWINPUT, RIDEV_NOLEGACY, DefRawInputProc.
+# "RAWINPUT:" lines, console and COM1.
+clang $CFLAGS ../test/rawinputtest.c -o rawinputtest.obj
+lld-link $LDEXE rawinputtest.obj kernel32.lib user32.lib /out:rawinputtest.exe
+PES="$PES rawinputtest.exe"
+
 echo "== launchtrace.exe (LTRACE: records how a program starts, process by process, under a small debugger) =="
 # A diagnostic, not a test: run as LTRACE [/log file] [/minutes n] <program>
 # on Windows 2000 + ExWrapper and on Windows XP SP3 and compare the two logs

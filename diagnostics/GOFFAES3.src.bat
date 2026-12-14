@@ -165,6 +165,12 @@ rem     (this program's, a child process's, the System process's), the
 rem     owner-module, AllocateAndGet and statistics functions
 if exist %SRC%\TCPTABT.EXE %SRC%\TCPTABT.EXE
 if exist %SRC%\TCPTABT.EXE echo GAES3-TCPTAB-RC=%errorlevel% >COM1
+rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
+rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
+rem     list and information, registrations, keyboard and mouse input read as
+rem     WM_INPUT, GetRawInputBuffer, RIDEV_NOLEGACY
+if exist %SRC%\RAWINPT.EXE %SRC%\RAWINPT.EXE
+if exist %SRC%\RAWINPT.EXE echo GAES3-RAWIN-RC=%errorlevel% >COM1
 rem     Windows XP's credential prompt (credui.dll, from the xpsys payload)
 rem     and the Credential Manager helpers it imports from the installed
 rem     advapi32.dll (-> ExAdvapi); Outlook and SharePoint Workspace load it

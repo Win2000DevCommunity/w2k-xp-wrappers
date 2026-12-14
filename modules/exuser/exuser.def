@@ -12,3 +12,17 @@ EXPORTS
     PrintWindow=ExUserPrintWindow
     WTSRegisterSessionNotification=ExUserWTSRegisterSessionNotification
     WTSUnRegisterSessionNotification=ExUserWTSUnRegisterSessionNotification
+    ; --- Windows XP's raw input (exuser_raw*.c): SDL2.dll, which Steam's
+    ;     SteamUI.dll and its other modules import statically ---
+    GetRawInputDeviceList=ExUserGetRawInputDeviceList
+    GetRawInputDeviceInfoW=ExUserGetRawInputDeviceInfoW
+    GetRawInputDeviceInfoA=ExUserGetRawInputDeviceInfoA
+    RegisterRawInputDevices=ExUserRegisterRawInputDevices
+    GetRegisteredRawInputDevices=ExUserGetRegisteredRawInputDevices
+    GetRawInputData=ExUserGetRawInputData
+    GetRawInputBuffer=ExUserGetRawInputBuffer
+    DefRawInputProc=ExUserDefRawInputProc
+    ; --- layered windows: Windows XP's getter, and the setter that records
+    ;     what it reports (exuser_layered.c; Chromium Embedded) ---
+    GetLayeredWindowAttributes=ExUserGetLayeredWindowAttributes
+    SetLayeredWindowAttributes=ExUserSetLayeredWindowAttributes
