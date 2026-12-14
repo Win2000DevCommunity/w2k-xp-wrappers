@@ -55,7 +55,7 @@ exmsvcrt:ExMsvcrt:0x1A000000:msvcrt.lib
 exshell:ExShell:0x16000000
 exntdll:ExNtdll:0x13000000
 exgdi:ExGdi:0x15000000
-exwsock:ExWsock:0x1D000000
+exwsock:ExWsock:0x1D000000:msvcrt.lib
 exsetup:ExSetup:0x19000000
 exuser:ExUser:0x1E000000
 exole:ExOle:0x1F000000
@@ -276,6 +276,38 @@ echo "== d3d9test.exe (on-target test of Direct3D 9 / 8 and their kernel road: g
 clang $CFLAGS ../test/d3d9test.c -o d3d9test.obj
 lld-link $LDEXE d3d9test.obj kernel32.lib user32.lib gdi32.lib /out:d3d9test.exe
 PES="$PES d3d9test.exe"
+
+echo "== connectextest.exe (on-target test of Windows XP's ConnectEx / DisconnectEx / SO_UPDATE_CONNECT_CONTEXT) =="
+# Run on Windows 2000 + ExWrapper (ExWsock in the augmented msafd.dll) and on
+# Windows XP SP3 (mswsock.dll's own): the same verdicts, over loopback --
+# completion through events and completion ports, data after the connection,
+# refused connections, the requests refused at once, I/O without the context
+# update, SO_UPDATE_CONNECT_CONTEXT and DisconnectEx. "CONNECTEX:" lines,
+# console and COM1.
+clang $CFLAGS ../test/connectextest.c -o connectextest.obj
+lld-link $LDEXE connectextest.obj kernel32.lib ws2_32.lib /out:connectextest.exe
+PES="$PES connectextest.exe"
+
+echo "== tcptabletest.exe (on-target test of Windows XP's TCP/UDP owner tables in iphlpapi) =="
+# Run on Windows 2000 + ExWrapper (ExWsock behind the augmented iphlpapi.dll)
+# and on Windows XP SP3 (iphlpapi's own): GetExtendedTcpTable /
+# GetExtendedUdpTable in every class, the owning processes of this program's,
+# a child process's and the System process's endpoints, the size estimates,
+# sorting and refusals, GetOwnerModuleFrom*Entry, AllocateAndGet*ExTable-
+# FromStack and the statistics functions with a family. "TCPTABLE:" lines,
+# console and COM1.
+clang $CFLAGS ../test/tcptabletest.c -o tcptabletest.obj
+lld-link $LDEXE tcptabletest.obj kernel32.lib ws2_32.lib /out:tcptabletest.exe
+PES="$PES tcptabletest.exe"
+
+echo "== launchtrace.exe (LTRACE: records how a program starts, process by process, under a small debugger) =="
+# A diagnostic, not a test: run as LTRACE [/log file] [/minutes n] <program>
+# on Windows 2000 + ExWrapper and on Windows XP SP3 and compare the two logs
+# (DLL loads, the loader breakpoint, exceptions with module+export names,
+# failed delay-loads, debug output, exit codes). See test/launchtrace.c.
+clang $CFLAGS ../test/launchtrace.c -o launchtrace.obj
+lld-link $LDEXE launchtrace.obj kernel32.lib /out:launchtrace.exe
+PES="$PES launchtrace.exe"
 
 echo "== uxthemetest.exe + uxthemetest_theme.mss (on-target test of uxtheme.dll in the classic state) =="
 # Run on Windows 2000 after installing ExWrapper: asks the installed

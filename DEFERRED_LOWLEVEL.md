@@ -2803,6 +2803,112 @@ E_FAIL and flat menus FALSE with the last error 0 as explained above, EnableThem
 ThemeActive at 0 because no visual style is named -- with every earlier on-target test unchanged,
 the start-up test 9 of 10 as before (PowerPoint: DirectX 9.0c) and Office's documents 24/24.
 
+### Steam on Windows 2000 -- the last Windows XP Steam client, step 1: ConnectEx / DisconnectEx, the TCP/UDP owner tables, GetGeoInfoA, StopTraceA (2026-12-14)
+
+**Why.** The last Steam client that supports Windows XP (December 2018) runs on Windows XP SP3 (checked on
+the XP reference machine: one Steam.exe process, 104 DLLs, its own window). On Windows 2000 +
+ExWrapper it ended at once with exit code 1 and only a line on standard error:
+`\src\common\net.cpp (263) : Fatal Assertion Failed: PlatformSocketsInit failed, error [no name
+available] (10022)`. Steam.exe's PlatformSocketsInit asks the TCP/IP provider for ConnectEx and
+DisconnectEx (WSAIoctl, SIO_GET_EXTENSION_FUNCTION_POINTER); Windows 2000's msafd.dll knows only
+AcceptEx, GetAcceptExSockaddrs and TransmitFile and answers anything else WSAEINVAL. Behind that come
+the DLLs Steam loads, whose static imports Windows 2000 does not export (an import audit of all 56 x86
+images of the client): steamclient.dll imports iphlpapi's GetExtendedTcpTable, ICU's icuuc.dll
+kernel32's GetGeoInfoA, steamservice.dll advapi32's StopTraceA, and SDL2.dll -- statically imported by
+SteamUI.dll, friendsui.dll, serverbrowser.dll, panorama.dll and the overlay -- user32's raw input
+functions.
+
+**ConnectEx / DisconnectEx / SO_UPDATE_CONNECT_CONTEXT (ExWsock, `exwsock_extensions.c`).** Windows XP
+added them to mswsock.dll, the TCP/IP provider, over two new afd.sys requests (SUPER_CONNECT,
+SUPER_DISCONNECT). Windows 2000's afd.sys numbers those functions for WinSock Direct (SAN) instead, so
+they must never be sent there. The provider-level design, like XP's: the augmented msafd.dll redirects
+WSPStartup to `ExWsock.WSPStartup` (the original kept reachable at ordinal 1100), which calls msafd's
+and replaces two entries of the provider's procedure table:
+* WSPIoctl answers SIO_GET_EXTENSION_FUNCTION_POINTER for WSAID_CONNECTEX / WSAID_DISCONNECTEX itself
+  (an overlapped lookup completes through msafd with its own GUID, so the OVERLAPPED, event and
+  completion port behave as XP's), everything else goes to msafd;
+* ConnectEx without data is Windows 2000's own IOCTL_AFD_CONNECT on the socket with the caller's
+  OVERLAPPED -- the request XP's connect uses too; with data, the connect is private and a thread-pool
+  continuation sends the data with the caller's OVERLAPPED (AFD_SEND) or completes it with the
+  failure (AFD's no-operation request, which completes an IRP with a given status); XP's checks in
+  XP's order (no OVERLAPPED: ERROR_INVALID_PARAMETER; short or unreadable name, unreadable data:
+  WSAEFAULT; datagram or raw socket, unbound socket: WSAEINVAL; connected: WSAEISCONN); XP's
+  NtStatusToSocketError table for failures;
+* DisconnectEx is the provider's TransmitFile without a file, with TF_DISCONNECT (and TF_REUSE_SOCKET
+  when asked): Windows 2000's afd.sys disconnects that way, synchronously or with the OVERLAPPED;
+  flags other than TF_REUSE_SOCKET or a non-zero reserved argument WSAEINVAL, as XP;
+* WSPSetSockOpt answers SO_UPDATE_CONNECT_CONTEXT: not connected (SO_CONNECT_TIME 0xFFFFFFFF)
+  WSAENOTCONN; else Windows 2000's SO_UPDATE_ACCEPT_CONTEXT naming the socket itself (msafd's
+  SockCoreAccept: connected state, helper context, window sizes, the handle context), then the
+  connection options re-applied to the new connection (TCP_NODELAY, SO_KEEPALIVE, TCP_EXPEDITED_1122,
+  IP_TOS) as XP's WSH_NOTIFY_CONNECT does.
+Known differences: after SO_UPDATE_CONNECT_CONTEXT getpeername still shows msafd's cached (empty)
+peer address (Windows 2000's afd.sys has no remote-address query); SIO_KEEPALIVE_VALS and SO_RCVBUF
+are not re-applied; with data, the send is issued from a pool thread (CancelIo from the caller's
+thread does not cancel it); TransmitPackets and WSARecvMsg are not provided yet.
+Verified: `test/connectextest.c` gives the same 33 verdicts on Windows XP SP3 (mswsock's own) and on
+Windows 2000 + ExWrapper (acceptance runs #49 and #50): lookups, events and completion ports, data
+after the connection, refusals (WSAECONNREFUSED / ERROR_CONNECTION_REFUSED), the immediate refusals,
+I/O without the context update, shutdown before and after it, DisconnectEx in every form. Host test
+`exwsock_extensions_hosttest.py`: 153 checks against the provider played in Python, and the status
+mapping compared with XP SP3's own routine run in the emulator (mutants caught).
+
+**The TCP/UDP owner tables (ExWsock, `exwsock_tcptables.c`, `exwsock_tcpstack.c`,
+`exwsock_tcpowner.c`).** Windows XP's iphlpapi functions, step for step (XP SP3's iphlpapi
+5.1.2600.5512): GetExtendedTcpTable / GetExtendedUdpTable in every class, AllocateAndGet{Tcp,Udp}Ex-
+TableFromStack (XP RTM) and the Ex2 forms with GetTcpExTable2FromStack / GetUdpExTable2FromStack (XP
+SP2), GetOwnerModuleFrom{Tcp,Udp}[6]Entry, Get{Tcp,Udp,Ip,Icmp}StatisticsEx and
+Get*StatsFromStackEx -- the same checks in the same order, the same size estimates for a call without a
+buffer (the stack's count plus ten rows), the same errors, msvcrt's qsort with XP's comparison
+routines (including XP's sort of the owner-module tables from 4 bytes before their first record).
+Where XP's iphlpapi reads its tcpip.sys, these read Windows XP's query ids (0x102 .. 0x110) answered
+over Windows 2000's stack, whose tcpip.sys has only id 0x101 (the plain rows; 5.0.2195.7049 checked:
+anything else is STATUS_INVALID_PARAMETER). The owning process: Windows 2000's tcpip.sys records it
+(TdiConnect / TdiListen / TdiOpenConnection store PsGetCurrentProcessId) but has no query for it.
+What Windows 2000 shows instead: afd.sys creates each socket's address object with a kernel handle and
+then a user-mode handle to the same file object in the binding process (msafd keeps it as the socket's
+TDI address handle). So the owner scan reads the system handle list, keeps the file objects held both
+by the kernel (Windows 2000 lists its kernel handle table under process id 0 -- found on the target)
+and by a user-mode process, reads their name (\Device\Tcp, \Device\Udp) and their address
+(TDI_QUERY_ADDRESS_INFO) and so maps address and port to the process. No I/O is ever issued on any
+other handle (a query on an arbitrary handle can block for good on Windows 2000). SeDebugPrivilege is
+enabled only in a thread token for the scan. Listeners and UDP endpoints no user-mode process holds
+are kernel-mode clients' (NetBT, the SMB server): the System process, as XP reports them; TIME_WAIT
+connections have no owner (0), as on XP.
+Known differences: the owner-module rows' creation time and call stack are zero (Windows 2000's stack
+records neither; XP's own code then names svchost.exe for a svchost socket, not the service DLL); a
+closed socket's lingering connection (FIN_WAIT, LAST_ACK) reports 0, XP still the process that closed
+it; IPv6 answers as an XP without an IPv6 stack (ERROR_NOT_SUPPORTED); an inherited socket handle is
+reported for the oldest holder.
+Verified: `test/tcptabletest.c` on Windows XP SP3 and on Windows 2000 + ExWrapper -- the same 34
+verdicts: every class, the owner of this program's listener and connections, of a child process's
+client connection (Steam's case: which process is at the other end of a local connection), listener
+and UDP socket, the SMB listeners' System owner, TIME_WAIT's 0, sorting, refusals, the owner modules
+(the program's name and path), the AllocateAndGet forms, the statistics functions.
+
+**GetGeoInfoA (ExKernel, `exkernel_geo.c`)** is XP SP3's: GetGeoInfoW into an 80-character buffer,
+then WideCharToMultiByte with the ANSI code page. ICU (icuuc.dll) reads the user's region code with
+it. GetGeoInfoW itself still answers from ExKernel's table of nations (ISO codes and UN numbers): the
+latitude, longitude, RFC 1766, LCID and the localized names, which Windows XP reads from geo.nls and
+kernel32's string resources, are a separate step (see the backlog below).
+
+**StopTraceA and the other ControlTrace shorthands (ExAdvapi, `exadvapi_etw.c`)** existed in ExAdvapi;
+the augmented advapi32 now exports QueryTrace, StopTrace, UpdateTrace and FlushTrace (A and W).
+Windows 2000's ControlTrace knows query, stop and update; FlushTrace reaches it with
+EVENT_TRACE_CONTROL_FLUSH, which its kernel logger does not have (ERROR_INVALID_PARAMETER).
+
+**LTRACE (`test/launchtrace.c`)**, a diagnostic tool, not part of the package: a small user-mode debugger
+that records how a program starts, process by process -- DLL loads with paths, the loader breakpoint,
+exceptions with module + export names (access violations, delay-load failures, C++ exceptions,
+thread names), debug output, exit codes -- so a program's start can be compared between Windows XP
+and Windows 2000.
+
+**Next (in progress):** the raw input functions SDL2.dll imports (GetRawInputDeviceList,
+GetRawInputDeviceInfoA/W, RegisterRawInputDevices, GetRegisteredRawInputDevices, GetRawInputData,
+GetRawInputBuffer, DefRawInputProc -- Windows XP implements them in win32k.sys; reverse engineered:
+the device list, the device information, the registration rules), GetLayeredWindowAttributes
+(Chromium Embedded, delay-loaded), then Steam's start on Windows 2000 under LTRACE.
+
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
 **Why.** PowerPoint 2010's graphics engine (GFX.DLL) calls Direct3D 9 through a delay-load with no

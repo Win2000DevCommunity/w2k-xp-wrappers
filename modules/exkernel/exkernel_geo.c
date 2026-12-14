@@ -204,3 +204,36 @@ INT WINAPI ExKernelGetGeoInfoW(INT Location, DWORD GeoType, LPWSTR lpGeoData,
         return 0;
     }
 }
+
+/*
+ * GetGeoInfoA(Location, GeoType, lpGeoData, cchData, LangId)
+ *
+ * Windows XP SP3's own (kernel32 5.1.2600.5512, GetGeoInfoA at 0x7c876862):
+ * GetGeoInfoW into an 80-character buffer on the stack, then the answer --
+ * terminator included -- through WideCharToMultiByte with the ANSI code page
+ * (CP_ACP) into the caller's buffer, whose size in bytes is cchData (0: the
+ * size needed). A NULL buffer with a non-zero size is ERROR_INVALID_PARAMETER;
+ * a value longer than 80 characters fails in GetGeoInfoW
+ * (ERROR_INSUFFICIENT_BUFFER), as on XP. ICU's icuuc.dll (Steam, Chromium
+ * Embedded) imports it to read the user's region code (GEO_ISO2).
+ */
+__declspec(dllimport) INT WINAPI WideCharToMultiByte(UINT codePage, DWORD flags, LPCWSTR wide, INT wideCount,
+                                                     LPSTR narrow, INT narrowCount, LPCSTR defaultChar,
+                                                     PBOOL usedDefaultChar);
+
+#define GEO_INFO_A_WIDE_CHARS   0x50
+#define CP_ACP_                 0
+
+INT WINAPI ExKernelGetGeoInfoA(INT Location, DWORD GeoType, LPSTR lpGeoData, INT cchData, SHORT LangId)
+{
+    WCHAR wide[GEO_INFO_A_WIDE_CHARS + 2];
+    INT count, i;
+    for (i = 0; i < GEO_INFO_A_WIDE_CHARS + 2; i++) wide[i] = 0;
+    if (lpGeoData == NULL && cchData > 0) {
+        SetLastError(ERROR_INVALID_PARAMETER_);
+        return 0;
+    }
+    count = ExKernelGetGeoInfoW(Location, GeoType, wide, GEO_INFO_A_WIDE_CHARS, LangId);
+    if (count == 0) return 0;
+    return WideCharToMultiByte(CP_ACP_, 0, wide, count, lpGeoData, cchData, NULL, NULL);
+}

@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **751 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **773 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -22,7 +22,12 @@ every XP-era program, msvcrt's `__iob_func` and locale accessors, `_strtoi64`/
 by auditing the imports of XP-era programs (Git for Windows 2.10, MPC-HC
 1.7.13, ...) -- ntdll's `bsearch` and `RtlGetNtVersionNumbers`, user32's
 `DisableProcessWindowsGhosting` and iphlpapi's ICMP echo functions
-(DEFERRED_LOWLEVEL.md, "What XP-era programs import"). A module export not
+(DEFERRED_LOWLEVEL.md, "What XP-era programs import"); and -- for the last
+Windows XP Steam -- Winsock's ConnectEx / DisconnectEx in the TCP/IP provider
+(msafd.dll's WSPStartup redirected to ExWsock), iphlpapi's TCP/UDP owner tables
+(GetExtendedTcpTable & co.), kernel32's GetGeoInfoA and advapi32's
+StopTrace / QueryTrace / UpdateTrace / FlushTrace shorthands
+(DEFERRED_LOWLEVEL.md, "Steam on Windows 2000"). A module export not
 forwarded there is reachable only by loading the module itself.
 
 ## `exntdll` — NTDLL.DLL  (124 exports)
@@ -154,7 +159,7 @@ Native API / RtlXxx, heap, sync, native calls
 - ✓ `_vsnwprintf`
 - ✓ `bsearch`
 
-## `exkernel` — KERNEL32.DLL  (89 exports)
+## `exkernel` — KERNEL32.DLL  (90 exports)
 
 Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.
 
@@ -186,6 +191,7 @@ Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.
 - ✓ `GetExpandedNameW`
 - ✓ `GetFirmwareEnvironmentVariableA`
 - ✓ `GetFirmwareEnvironmentVariableW`
+- ✓ `GetGeoInfoA`
 - ✓ `GetGeoInfoW`
 - ✓ `GetLogicalProcessorInformation`
 - ✓ `GetModuleHandleExA`
@@ -701,16 +707,43 @@ Windows 2000 counterpart) is not imported by `d3d8thk.dll` and not exported.
 - ✓ `DdEntry55` (NtGdiDdUpdateOverlay, Windows 2000 service 0x1061, 12 argument bytes)
 - ✓ `DdEntry56` (NtGdiDdWaitForVerticalBlank, Windows 2000 service 0x1062, 8 argument bytes)
 
-## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL  (20 exports)
+## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL, MSAFD.DLL  (41 exports)
 
 Winsock and IP Helper additions; the ICMP echo functions are Windows XP SP3's
-iphlpapi code (exwsock_icmp.c)
+iphlpapi code (exwsock_icmp.c); the TCP/UDP owner tables and the statistics
+functions with an address family are Windows XP SP3's iphlpapi code over
+Windows 2000's TCP/IP stack, with the owning processes Windows 2000's stack
+records but does not report found through the handle tables
+(exwsock_tcptables.c, exwsock_tcpstack.c, exwsock_tcpowner.c); `WSPStartup`
+is the TCP/IP provider's entry point, which the augmented msafd.dll forwards
+here to add Windows XP's ConnectEx, DisconnectEx and SO_UPDATE_CONNECT_CONTEXT
+(exwsock_extensions.c)
 
+- ✓ `AllocateAndGetTcpExTable2FromStack`
+- ✓ `AllocateAndGetTcpExTableFromStack`
+- ✓ `AllocateAndGetUdpExTable2FromStack`
+- ✓ `AllocateAndGetUdpExTableFromStack`
 - ✓ `FreeAddrInfoW`
 - ✓ `GetAdaptersAddresses`
 - ✓ `GetAddrInfoW`
 - ✓ `GetBestInterfaceEx`
+- ✓ `GetExtendedTcpTable`
+- ✓ `GetExtendedUdpTable`
+- ✓ `GetIcmpStatisticsEx`
+- ✓ `GetIcmpStatsFromStackEx`
+- ✓ `GetIpStatisticsEx`
+- ✓ `GetIpStatsFromStackEx`
 - ✓ `GetNameInfoW`
+- ✓ `GetOwnerModuleFromTcp6Entry`
+- ✓ `GetOwnerModuleFromTcpEntry`
+- ✓ `GetOwnerModuleFromUdp6Entry`
+- ✓ `GetOwnerModuleFromUdpEntry`
+- ✓ `GetTcpExTable2FromStack`
+- ✓ `GetTcpStatisticsEx`
+- ✓ `GetTcpStatsFromStackEx`
+- ✓ `GetUdpExTable2FromStack`
+- ✓ `GetUdpStatisticsEx`
+- ✓ `GetUdpStatsFromStackEx`
 - ✓ `Icmp6CreateFile`
 - ✓ `Icmp6ParseReplies`
 - ✓ `Icmp6SendEcho2`
@@ -720,6 +753,7 @@ iphlpapi code (exwsock_icmp.c)
 - ✓ `IcmpSendEcho`
 - ✓ `IcmpSendEcho2`
 - ✓ `WSANSPIoctl`
+- ✓ `WSPStartup` (msafd.dll's, wrapped: ConnectEx, DisconnectEx, SO_UPDATE_CONNECT_CONTEXT)
 - ✓ `do_echo_rep`
 - ✓ `do_echo_req`
 - ✓ `freeaddrinfo`

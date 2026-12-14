@@ -27,3 +27,29 @@ EXPORTS
     register_icmp=ExWsockregister_icmp
     do_echo_req=ExWsockdo_echo_req
     do_echo_rep=ExWsockdo_echo_rep
+    ; --- Windows XP's ConnectEx / DisconnectEx in the TCP/IP provider: the
+    ;     augmented msafd.dll forwards WSPStartup here (exwsock_extensions.c) ---
+    WSPStartup=ExWsockWSPStartup
+    ; --- Windows XP's TCP/UDP owner tables and the statistics functions with an
+    ;     address family, in iphlpapi (exwsock_tcptables.c over
+    ;     exwsock_tcpstack.c and exwsock_tcpowner.c) ---
+    GetExtendedTcpTable=ExWsockGetExtendedTcpTable
+    GetExtendedUdpTable=ExWsockGetExtendedUdpTable
+    GetTcpExTable2FromStack=ExWsockGetTcpExTable2FromStack
+    GetUdpExTable2FromStack=ExWsockGetUdpExTable2FromStack
+    AllocateAndGetTcpExTableFromStack=ExWsockAllocateAndGetTcpExTableFromStack
+    AllocateAndGetUdpExTableFromStack=ExWsockAllocateAndGetUdpExTableFromStack
+    AllocateAndGetTcpExTable2FromStack=ExWsockAllocateAndGetTcpExTable2FromStack
+    AllocateAndGetUdpExTable2FromStack=ExWsockAllocateAndGetUdpExTable2FromStack
+    GetOwnerModuleFromTcpEntry=ExWsockGetOwnerModuleFromTcpEntry
+    GetOwnerModuleFromUdpEntry=ExWsockGetOwnerModuleFromUdpEntry
+    GetOwnerModuleFromTcp6Entry=ExWsockGetOwnerModuleFromTcp6Entry
+    GetOwnerModuleFromUdp6Entry=ExWsockGetOwnerModuleFromUdp6Entry
+    GetTcpStatisticsEx=ExWsockGetTcpStatisticsEx
+    GetUdpStatisticsEx=ExWsockGetUdpStatisticsEx
+    GetIpStatisticsEx=ExWsockGetIpStatisticsEx
+    GetIcmpStatisticsEx=ExWsockGetIcmpStatisticsEx
+    GetTcpStatsFromStackEx=ExWsockGetTcpStatsFromStackEx
+    GetUdpStatsFromStackEx=ExWsockGetUdpStatsFromStackEx
+    GetIpStatsFromStackEx=ExWsockGetIpStatsFromStackEx
+    GetIcmpStatsFromStackEx=ExWsockGetIcmpStatsFromStackEx

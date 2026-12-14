@@ -122,6 +122,7 @@ EXPORTS
     VerifyVersionInfoW=ExKernelVerifyVersionInfoW
     ; --- additions for Mypal 78 (Firefox-78 fork) on Windows 2000 ---
     GetGeoInfoW=ExKernelGetGeoInfoW
+    GetGeoInfoA=ExKernelGetGeoInfoA
     HeapQueryInformation=ExKernelHeapQueryInformation
     AttachConsole=ExKernelAttachConsole
     GetProcessImageFileNameW=ExKernelGetProcessImageFileNameW

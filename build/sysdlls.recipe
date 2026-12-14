@@ -14,6 +14,14 @@ forward 568 any SystemFunction036 ExAdvapi.SystemFunction036
 forward 569 any SaferCreateLevel ExAdvapi.SaferCreateLevel
 forward 570 any SaferCloseLevel ExAdvapi.SaferCloseLevel
 forward 571 any SaferGetLevelInformation ExAdvapi.SaferGetLevelInformation
+forward 572 any QueryTraceW ExAdvapi.QueryTraceW
+forward 573 any QueryTraceA ExAdvapi.QueryTraceA
+forward 574 any StopTraceW ExAdvapi.StopTraceW
+forward 575 any StopTraceA ExAdvapi.StopTraceA
+forward 576 any UpdateTraceW ExAdvapi.UpdateTraceW
+forward 577 any UpdateTraceA ExAdvapi.UpdateTraceA
+forward 578 any FlushTraceW ExAdvapi.FlushTraceW
+forward 579 any FlushTraceA ExAdvapi.FlushTraceA
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -213,6 +221,26 @@ forward 127 any Icmp6ParseReplies ExWsock.Icmp6ParseReplies
 forward 128 any register_icmp ExWsock.register_icmp
 forward 129 any do_echo_req ExWsock.do_echo_req
 forward 130 any do_echo_rep ExWsock.do_echo_rep
+forward 131 any GetExtendedTcpTable ExWsock.GetExtendedTcpTable
+forward 132 any GetExtendedUdpTable ExWsock.GetExtendedUdpTable
+forward 133 any GetTcpExTable2FromStack ExWsock.GetTcpExTable2FromStack
+forward 134 any GetUdpExTable2FromStack ExWsock.GetUdpExTable2FromStack
+forward 135 any AllocateAndGetTcpExTableFromStack ExWsock.AllocateAndGetTcpExTableFromStack
+forward 136 any AllocateAndGetUdpExTableFromStack ExWsock.AllocateAndGetUdpExTableFromStack
+forward 137 any AllocateAndGetTcpExTable2FromStack ExWsock.AllocateAndGetTcpExTable2FromStack
+forward 138 any AllocateAndGetUdpExTable2FromStack ExWsock.AllocateAndGetUdpExTable2FromStack
+forward 139 any GetOwnerModuleFromTcpEntry ExWsock.GetOwnerModuleFromTcpEntry
+forward 140 any GetOwnerModuleFromUdpEntry ExWsock.GetOwnerModuleFromUdpEntry
+forward 141 any GetOwnerModuleFromTcp6Entry ExWsock.GetOwnerModuleFromTcp6Entry
+forward 142 any GetOwnerModuleFromUdp6Entry ExWsock.GetOwnerModuleFromUdp6Entry
+forward 143 any GetTcpStatisticsEx ExWsock.GetTcpStatisticsEx
+forward 144 any GetUdpStatisticsEx ExWsock.GetUdpStatisticsEx
+forward 145 any GetIpStatisticsEx ExWsock.GetIpStatisticsEx
+forward 146 any GetIcmpStatisticsEx ExWsock.GetIcmpStatisticsEx
+forward 147 any GetTcpStatsFromStackEx ExWsock.GetTcpStatsFromStackEx
+forward 148 any GetUdpStatsFromStackEx ExWsock.GetUdpStatsFromStackEx
+forward 149 any GetIpStatsFromStackEx ExWsock.GetIpStatsFromStackEx
+forward 150 any GetIcmpStatsFromStackEx ExWsock.GetIcmpStatsFromStackEx
 end
 dll KERNEL32.DLL 5.0.2195.7006
 forward 830 any GetModuleHandleExW ExKernel.GetModuleHandleExW
@@ -268,6 +296,7 @@ forward 879 any QueryMemoryResourceNotification ExKernel.QueryMemoryResourceNoti
 forward 880 any GetSystemTimes ExKernel.GetSystemTimes
 forward 881 any GetProcessHandleCount ExKernel.GetProcessHandleCount
 forward 882 any CheckRemoteDebuggerPresent ExKernel.CheckRemoteDebuggerPresent
+forward 883 any GetGeoInfoA ExKernel.GetGeoInfoA
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW
@@ -342,6 +371,10 @@ redirect LCMapStringA ExNls.LCMapStringA
 redirect LCMapStringW ExNls.LCMapStringW
 redirect VerifyVersionInfoA ExVersion.VerifyVersionInfoA
 redirect VerifyVersionInfoW ExVersion.VerifyVersionInfoW
+end
+dll MSAFD.DLL 5.0.2195.6602
+alias 1100 WSPStartup
+redirect WSPStartup ExWsock.WSPStartup
 end
 dll MSV1_0.DLL 5.0.2195.6926
 alias 1001 LsaApInitializePackage

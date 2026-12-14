@@ -230,3 +230,11 @@ SleepEx@8
     DeleteAtom@4
     lstrcmpW@8
     GetAtomNameW@12
+    WaitForDebugEvent@8
+    ContinueDebugEvent@12
+    RegisterWaitForSingleObject@24
+    UnregisterWait@4
+    CreateIoCompletionPort@16
+    GetQueuedCompletionStatus@20
+    GetOverlappedResult@16
+    CancelIo@4

@@ -63,6 +63,17 @@
 #                      theme, EnableTheming, GetThemeDocumentationProperty
 #   UXTTHEME.MSS       the theme file UXTHEMET.EXE reads documentation from
 #                      (test/uxthemetest_theme.rc; holds no visual style)
+#   CONNEXT.EXE        on-target test of Windows XP's Winsock extension
+#                      functions ConnectEx / DisconnectEx and
+#                      SO_UPDATE_CONNECT_CONTEXT (ExWsock in the augmented
+#                      msafd.dll): events, completion ports, data after the
+#                      connection, refusals, the context update, DisconnectEx
+#   TCPTABT.EXE        on-target test of Windows XP's TCP/UDP owner tables in
+#                      iphlpapi (ExWsock): GetExtendedTcpTable /
+#                      GetExtendedUdpTable in every class, the owning process
+#                      of this program's, a child's and the System process's
+#                      endpoints, GetOwnerModuleFrom*Entry, AllocateAndGet*,
+#                      the statistics functions with a family
 #   D3D9TEST.EXE       on-target test of Direct3D 9 / 8 (Windows XP's d3d9.dll,
 #                      d3d8.dll, d3d8thk.dll) and their kernel road, gdi32's
 #                      DdEntry1..56 (ExGdi): the display's DirectDraw object
@@ -201,6 +212,10 @@ OLEI8_BINARY="$REPO_DIR/build/oleauti8test.exe"
 XP_OLEAUT32_REFERENCE="${EXW_XP_OLEAUT32:-/tmp/claude-0/xpref/OLEAUT32.XPSP3.DLL}"
 IPHLPAPI_TEST_BINARY="$REPO_DIR/build/iphlpapitest.exe"
 [ -f "$IPHLPAPI_TEST_BINARY" ] || fail "missing $IPHLPAPI_TEST_BINARY (run build/build.sh)"
+CONNECTEX_TEST_BINARY="$REPO_DIR/build/connectextest.exe"
+[ -f "$CONNECTEX_TEST_BINARY" ] || fail "missing $CONNECTEX_TEST_BINARY (run build/build.sh)"
+TCPTABLE_TEST_BINARY="$REPO_DIR/build/tcptabletest.exe"
+[ -f "$TCPTABLE_TEST_BINARY" ] || fail "missing $TCPTABLE_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
 [ -f "$CREDUI_TEST_BINARY" ] || fail "missing $CREDUI_TEST_BINARY (run build/build.sh)"
 STGOPTIONS_TEST_BINARY="$REPO_DIR/build/stgoptstest.exe"
@@ -314,6 +329,8 @@ if [ -f "$XP_OLEAUT32_REFERENCE" ]; then
     mcopy -o -i "$FAT_TARGET" "$XP_OLEAUT32_REFERENCE"       "::/XPOLEAUT.DLL"
 fi
 mcopy -o -i "$FAT_TARGET" "$IPHLPAPI_TEST_BINARY"            "::/IPHLPT.EXE"
+mcopy -o -i "$FAT_TARGET" "$CONNECTEX_TEST_BINARY"           "::/CONNEXT.EXE"
+mcopy -o -i "$FAT_TARGET" "$TCPTABLE_TEST_BINARY"            "::/TCPTABT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"

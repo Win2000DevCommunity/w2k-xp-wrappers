@@ -46,3 +46,4 @@ _wcserror
 __wcserror
 _resetstkoflw
 strerror
+qsort

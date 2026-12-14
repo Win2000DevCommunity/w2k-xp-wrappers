@@ -151,6 +151,20 @@ rem     Windows XP's GetBestInterfaceEx through the installed iphlpapi.dll
 rem     (-> ExWsock), which Outlook's MAPI layer delay-imports
 if exist %SRC%\IPHLPT.EXE %SRC%\IPHLPT.EXE
 if exist %SRC%\IPHLPT.EXE echo GAES3-IPHLP-RC=%errorlevel% >COM1
+rem     Windows XP's Winsock extension functions in the TCP/IP provider: the
+rem     installed msafd.dll forwards WSPStartup to ExWsock, which adds
+rem     ConnectEx, DisconnectEx and SO_UPDATE_CONNECT_CONTEXT (Steam's client
+rem     stops at start-up without them); loopback connections through events
+rem     and completion ports, refusals, the context update, DisconnectEx
+if exist %SRC%\CONNEXT.EXE %SRC%\CONNEXT.EXE
+if exist %SRC%\CONNEXT.EXE echo GAES3-CONNEX-RC=%errorlevel% >COM1
+rem     Windows XP's TCP/UDP owner tables through the installed iphlpapi.dll
+rem     (-> ExWsock): GetExtendedTcpTable (Steam's client imports it) and
+rem     GetExtendedUdpTable in every class, which process owns each endpoint
+rem     (this program's, a child process's, the System process's), the
+rem     owner-module, AllocateAndGet and statistics functions
+if exist %SRC%\TCPTABT.EXE %SRC%\TCPTABT.EXE
+if exist %SRC%\TCPTABT.EXE echo GAES3-TCPTAB-RC=%errorlevel% >COM1
 rem     Windows XP's credential prompt (credui.dll, from the xpsys payload)
 rem     and the Credential Manager helpers it imports from the installed
 rem     advapi32.dll (-> ExAdvapi); Outlook and SharePoint Workspace load it

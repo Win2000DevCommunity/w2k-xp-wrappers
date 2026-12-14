@@ -104,3 +104,6 @@ LsaClose@4
 LsaFreeMemory@4
 LsaNtStatusToWinError@4
 RegOpenCurrentUser@8
+ImpersonateSelf@4
+SetThreadToken@8
+LookupPrivilegeValueA@12

@@ -45,6 +45,9 @@ import tables of the Office 2010 Professional Plus binaries:
   ws2_32    CSI.DLL: WSANSPIoctl
   iphlpapi  OLMAPI32.DLL (Outlook's MAPI layer, delay-loaded with Windows
               2000's own connection functions): GetBestInterfaceEx
+            steamclient.dll (Steam): GetExtendedTcpTable, with the rest of
+              Windows XP's TCP/UDP owner tables and statistics functions
+              (modules/exwsock/exwsock_tcptables.c)
   rpcrt4    EMSMDB32.DLL (Exchange transport): RpcErrorStartEnumeration and
               the rest of the extended-error enumeration API
   shell32   ONSYNCPC.DLL, LOBICLI.DLL: SHGetFolderPathAndSubDirW
@@ -176,6 +179,14 @@ The originals stay at the ordinal-only aliases 1100 (StgCreateStorageEx) and
 1101 (StgOpenStorageEx), in the order of OLE32_REDIRECTS below, which the C
 file mirrors as EX_NATIVE_OLE32_ROUTINE.
 
+msafd.dll (MSAFD.DLL 5.0.2195.6602, Windows 2000's TCP/IP service provider)
+joins the set with one REDIRECT: WSPStartup, repointed at ExWsock
+(modules/exwsock/exwsock_extensions.c). ExWsock calls the original -- kept at
+the ordinal-only alias 1100 -- and gives the procedure table the provider
+returns to ws2_32 Windows XP's extension functions ConnectEx and DisconnectEx
+and the option SO_UPDATE_CONNECT_CONTEXT, which Windows 2000's provider lacks
+(WSAIoctl answered WSAEINVAL). Steam's client stops at start-up without them.
+
 comctl32 and shell32 get NAMES (ORDINAL_NAMES below): Windows XP exports by
 name functions that Windows 2000 has too but exports by ordinal only, and
 programs written for XP look them up by name. Office 2010's MSO.DLL calls
@@ -245,14 +256,23 @@ FORWARDERS = {
         "CreateMemoryResourceNotification", "QueryMemoryResourceNotification",
         # For every XP-era program (process monitors, crash reporters, anti-
         # debugging checks): Windows XP SP3's own code, ported (exkernel.c).
-        "GetSystemTimes", "GetProcessHandleCount", "CheckRemoteDebuggerPresent")] + [
+        "GetSystemTimes", "GetProcessHandleCount", "CheckRemoteDebuggerPresent",
+        # ICU's icuuc.dll (Steam; Chromium Embedded): the region code
+        # (exkernel_geo.c, XP's GetGeoInfoA over GetGeoInfoW).
+        "GetGeoInfoA")] + [
         ("RtlCaptureContext", "NTDLL.RtlCaptureContext")],          # as XP's kernel32 does
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
         "CredRenameW", "CredRenameA", "CredMarshalCredentialW", "CredMarshalCredentialA",
         "CredUnmarshalCredentialW", "CredUnmarshalCredentialA", "CredIsMarshaledCredentialW",
         "CredIsMarshaledCredentialA", "CredpConvertCredential", "CredpConvertTargetInfo",
-        "CredpDecodeCredential", "CredpEncodeCredential")],
+        "CredpDecodeCredential", "CredpEncodeCredential",
+        # Windows XP's shorthands for ControlTrace (exadvapi_etw.c): Steam's
+        # steamservice.dll imports StopTraceA; logman/tracelog-style tools the
+        # rest. FlushTrace reaches Windows 2000's ControlTrace with
+        # EVENT_TRACE_CONTROL_FLUSH, which its logger does not have.
+        "QueryTraceW", "QueryTraceA", "StopTraceW", "StopTraceA", "UpdateTraceW", "UpdateTraceA",
+        "FlushTraceW", "FlushTraceA")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     # shlwapi: only functions the machine's shlwapi lacks. Those it has at
@@ -292,7 +312,20 @@ FORWARDERS = {
         (name, "ExWsock." + name) for name in (
             "IcmpCreateFile", "IcmpCloseHandle", "IcmpSendEcho", "IcmpSendEcho2", "IcmpParseReplies",
             "Icmp6CreateFile", "Icmp6SendEcho2", "Icmp6ParseReplies", "register_icmp", "do_echo_req",
-            "do_echo_rep")],
+            "do_echo_rep")] + [
+        # Windows XP's TCP/UDP owner tables and the statistics functions with
+        # an address family (exwsock_tcptables.c): Steam's steamclient.dll
+        # imports GetExtendedTcpTable; netstat-style tools (TCPView, XP's
+        # own netstat -o / -b) the AllocateAndGet*FromStack forms.
+        (name, "ExWsock." + name) for name in (
+            "GetExtendedTcpTable", "GetExtendedUdpTable", "GetTcpExTable2FromStack",
+            "GetUdpExTable2FromStack", "AllocateAndGetTcpExTableFromStack",
+            "AllocateAndGetUdpExTableFromStack", "AllocateAndGetTcpExTable2FromStack",
+            "AllocateAndGetUdpExTable2FromStack", "GetOwnerModuleFromTcpEntry",
+            "GetOwnerModuleFromUdpEntry", "GetOwnerModuleFromTcp6Entry", "GetOwnerModuleFromUdp6Entry",
+            "GetTcpStatisticsEx", "GetUdpStatisticsEx", "GetIpStatisticsEx", "GetIcmpStatisticsEx",
+            "GetTcpStatsFromStackEx", "GetUdpStatsFromStackEx", "GetIpStatsFromStackEx",
+            "GetIcmpStatsFromStackEx")],
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
         "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],
@@ -544,6 +577,18 @@ CRYPT32_REDIRECTS = ("CryptProtectData",)
 OLE32_FIRST_ALIAS = 1100
 OLE32_REDIRECTS = ("StgCreateStorageEx", "StgOpenStorageEx")
 
+# msafd.dll -- Windows 2000's TCP/IP service provider -- has its WSPStartup
+# repointed at ExWsock (modules/exwsock/exwsock_extensions.c), which calls
+# the original and adds Windows XP's ConnectEx and DisconnectEx (and
+# SO_UPDATE_CONNECT_CONTEXT) to the procedure table the provider gives
+# ws2_32, as Windows XP's provider has them: Steam's client refuses to start
+# without them. The ORDER is a contract with EXWS_MSAFD_WSPSTARTUP_ALIAS in
+# that file: the original of entry N stays reachable at ordinal
+# MSAFD_FIRST_ALIAS + N (Windows 2000's msafd exports ordinals 1..5). Never
+# reorder; append only.
+MSAFD_FIRST_ALIAS = 1100
+MSAFD_REDIRECTS = ("WSPStartup",)
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
@@ -553,7 +598,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "CRYPT32.DLL":  [(name, "ExCrypt." + name, CRYPT32_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPT32_REDIRECTS)],
              "OLE32.DLL":    [(name, "ExOle." + name, OLE32_FIRST_ALIAS + index)
-                              for index, name in enumerate(OLE32_REDIRECTS)]}
+                              for index, name in enumerate(OLE32_REDIRECTS)],
+             "MSAFD.DLL":    [(name, "ExWsock." + name, MSAFD_FIRST_ALIAS + index)
+                              for index, name in enumerate(MSAFD_REDIRECTS)]}
 
 
 def exported_names(path):
