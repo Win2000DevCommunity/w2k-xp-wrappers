@@ -36,6 +36,14 @@ PART 2 -- THE SHIPPED ExVersion.dll
       and any module of a program given Windows XP SP3 (its PEB), get exactly
       what Windows XP SP3's own functions give on a Windows XP SP3 machine with
       the same suite and product type;
+    * the Direct3D runtime -- an image whose export directory names it
+      d3d9.dll or D3D8.DLL -- in a program given Windows XP SP3 gets exactly
+      what Windows XP SP3's own functions give on the RUNNING system's numbers
+      (5.0, ntdll's build 2195, the service pack of the CSDVersion value the
+      kernel reads at boot: 4, 3 or none), read once per process and read
+      again after a failed read; an image named d3d9x.dll is not the runtime;
+      in a program that sees Windows 2000 the runtime gets Windows 2000's own
+      answers;
     * every other module, and every module while the policy is absent, names
       no product, is malformed or cannot be read, gets exactly what Windows
       2000's own functions give; an unreadable policy is read again later.
@@ -59,6 +67,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hosttest_common import HERE, ROOT, LineDriver, build_driver, check, report, temporary_path   # noqa: E402
+import pefile                                                                                   # noqa: E402
 from pe_emulator import PeEmulator, RETURN_SENTINEL, TEB_BASE                                   # noqa: E402
 import imageversion_hosttest as images                                                          # noqa: E402
 
@@ -80,7 +89,15 @@ UNTOUCHED_LAST_ERROR = 0xDEADBEEF
 CALLER_OFFICE = 0x40000000          # product 14 (the Office 2010 family)
 CALLER_OTHER = 0x41000000           # product 11
 CALLER_NO_VERSION = 0x42000000      # an image with no version resource
+CALLER_D3D9 = 0x43000000            # export name "d3d9.dll" (Direct3D 9), no version resource
+CALLER_D3D8 = 0x44000000            # export name "D3D8.DLL" (Direct3D 8), product 5
+CALLER_NEAR_D3D = 0x45000000        # export name "d3d9x.dll": not the runtime
 CALLER_PRIVATE = None               # not an image at all
+
+# The keys ExVersion reads (NT paths, compared without case).
+APPCOMPAT_KEY = "\\registry\\machine\\software\\exwrapper\\appcompat"
+WINDOWS_CONTROL_KEY = "\\registry\\machine\\system\\currentcontrolset\\control\\windows"
+APPCOMPAT_KEY_HANDLE, WINDOWS_CONTROL_KEY_HANDLE = 0xABC, 0xCDE
 
 POLICY_VALUE = "5.1.2600.3 product=14"
 ALIAS_FIRST = 1132
@@ -425,11 +442,28 @@ class Policy:
         self.reads = 0
 
 
+class SystemServicePack:
+    """What ntdll's registry routines answer about
+    HKLM\\SYSTEM\\CurrentControlSet\\Control\\Windows, CSDVersion -- the
+    REG_DWORD (major << 8 | minor) the kernel reads at boot. None: no value."""
+
+    def __init__(self, csd_version=0x400, key_status=0, value_type=4):
+        self.csd_version, self.key_status, self.value_type = csd_version, key_status, value_type
+        self.reads = 0
+
+    def machine(self, suite, product_type):
+        """The running system this value describes, as a Windows 2000 SP4 machine's PEB would."""
+        major = (self.csd_version or 0) >> 8 if self.value_type == 4 else 0
+        return w2k_sp4(suite, product_type).with_changes(
+            sp_major=major, sp_minor=0, csd_text="Service Pack %d" % major if major else "")
+
+
 class ExVersionWorld:
     """ExVersion.dll beside Windows 2000's and Windows XP's kernel32/ntdll."""
 
-    def __init__(self, policy, run_dll_main=True, aliases=True):
+    def __init__(self, policy, run_dll_main=True, aliases=True, system=None):
         self.policy = policy
+        self.system = system if system is not None else SystemServicePack()
         self.caller = CALLER_OFFICE
         em = self.em = PeEmulator()
         map_process(em)
@@ -469,6 +503,23 @@ class ExVersionWorld:
             self.em.uc.mem_map(base, size)
             self.em.uc.mem_write(base, image[:images.FILE_ALIGNMENT])
             self.em.uc.mem_write(base + images.SECTION_RVA, resources)
+        # The Direct3D runtime and a near miss, recognised by their export names.
+        product5 = images.resource_section({16: [(1, [(0x409, images.version_block(5, 3))])]})
+        for base, image in ((CALLER_D3D9, images.pe_image_with_exports(b"d3d9.dll\0")),
+                            (CALLER_D3D8, images.pe_image_with_exports(b"D3D8.DLL\0", resources=product5)),
+                            (CALLER_NEAR_D3D, images.pe_image_with_exports(b"d3d9x.dll\0"))):
+            self._map_image_bytes(base, image)
+
+    def _map_image_bytes(self, base, image):
+        """Map a PE image built in memory as the loader would: the headers, and
+        each section's raw data at its RVA, in one view of SizeOfImage."""
+        pe = pefile.PE(data=image)
+        self.em.uc.mem_map(base, (pe.OPTIONAL_HEADER.SizeOfImage + 0xFFF) & ~0xFFF)
+        self.em.uc.mem_write(base, image[:pe.OPTIONAL_HEADER.SizeOfHeaders])
+        for section in pe.sections:
+            data = section.get_data()
+            if data:
+                self.em.uc.mem_write(base + section.VirtualAddress, data)
 
     def _serve(self, qualified_name, argument_count, function):
         stub = self.em._stub_for(qualified_name)
@@ -509,30 +560,40 @@ class ExVersionWorld:
     def _nt_open_key(self, em, key_pointer, access, attributes):
         name = em.read_u32(attributes + 8)
         length = struct.unpack("<H", em.read(name, 2))[0]
-        path = em.read(em.read_u32(name + 4), length).decode("utf-16-le")
-        check(path.lower() == "\\registry\\machine\\software\\exwrapper\\appcompat",
-              "ExVersion opens HKLM\\SOFTWARE\\ExWrapper\\AppCompat", path)
+        path = em.read(em.read_u32(name + 4), length).decode("utf-16-le").lower()
+        check(path in (APPCOMPAT_KEY, WINDOWS_CONTROL_KEY),
+              "ExVersion opens only HKLM\\SOFTWARE\\ExWrapper\\AppCompat and "
+              "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Windows", path)
         check(access == 1, "ExVersion asks only for KEY_QUERY_VALUE", hex(access))
-        self.policy.reads += 1
-        if self.policy.key_status:
-            return self.policy.key_status
-        em.write_u32(key_pointer, 0x00000ABC)
+        source, handle = ((self.policy, APPCOMPAT_KEY_HANDLE) if path == APPCOMPAT_KEY
+                          else (self.system, WINDOWS_CONTROL_KEY_HANDLE))
+        source.reads += 1
+        if source.key_status:
+            return source.key_status
+        em.write_u32(key_pointer, handle)
         return 0
 
     def _nt_query_value_key(self, em, key, value_name, information_class, information, length, result_length):
         name_length = struct.unpack("<H", em.read(value_name, 2))[0]
         name = em.read(em.read_u32(value_name + 4), name_length).decode("utf-16-le")
-        check(key == 0xABC and name == "*" and information_class == 2,
-              "ExVersion reads the value \"*\" as KeyValuePartialInformation", (hex(key), name, information_class))
-        if self.policy.value is None:
-            return STATUS_OBJECT_NAME_NOT_FOUND
-        data = self.policy.value.encode("utf-16-le") + b"\0\0"
+        check(information_class == 2 and ((key == APPCOMPAT_KEY_HANDLE and name == "*") or
+                                          (key == WINDOWS_CONTROL_KEY_HANDLE and name == "CSDVersion")),
+              "ExVersion reads \"*\" or \"CSDVersion\" as KeyValuePartialInformation",
+              (hex(key), name, information_class))
+        if key == APPCOMPAT_KEY_HANDLE:
+            if self.policy.value is None:
+                return STATUS_OBJECT_NAME_NOT_FOUND
+            data, value_type = self.policy.value.encode("utf-16-le") + b"\0\0", self.policy.value_type
+        else:
+            if self.system.csd_version is None:
+                return STATUS_OBJECT_NAME_NOT_FOUND
+            data, value_type = struct.pack("<I", self.system.csd_version), self.system.value_type
         needed = 12 + len(data)
         if result_length:
             em.write_u32(result_length, needed)
         if length < needed:
             return STATUS_BUFFER_OVERFLOW
-        em.uc.mem_write(information, struct.pack("<III", 0, self.policy.value_type, len(data)) + data)
+        em.uc.mem_write(information, struct.pack("<III", 0, value_type, len(data)) + data)
         return 0
 
     # ---- ExVersion's kernel32 imports ------------------------------------
@@ -694,6 +755,20 @@ def exversion_part(arguments):
                 "none" if caller is None else hex(caller), label), given_xp, "xp", xp_machine, rng, count // 2)
         check(world.policy.reads == 1, "the policy is read once per process (%s)" % label, world.policy.reads)
 
+        # The Direct3D runtime: the running system's own version in a program given XP SP3,
+        # Windows 2000's own answers in a program that sees Windows 2000.
+        for caller, caller_label in ((CALLER_D3D9, "d3d9.dll"), (CALLER_D3D8, "D3D8.DLL")):
+            world.caller = caller
+            compare_world(world, "%s in a program given XP SP3 (%s)" % (caller_label, label), given_xp, "xp",
+                          world.system.machine(suite, product_type), rng, count // 2)
+            compare_world(world, "%s in a program that sees Windows 2000 (%s)" % (caller_label, label),
+                          w2k_machine, "w2k", w2k_machine, rng, count // 4)
+        world.caller = CALLER_NEAR_D3D
+        compare_world(world, "d3d9x.dll in a program given XP SP3 (%s)" % label, given_xp, "xp", xp_machine,
+                      rng, count // 4)
+        check(world.system.reads == 1, "the running system's service pack is read once per process (%s)" % label,
+              world.system.reads)
+
     # The policy: absent, not naming a product, malformed, not a string, too long: Windows 2000's answers.
     w2k_machine = w2k_sp4(0, 1)
     for policy, policy_label in ((Policy(value=None), "no \"*\" value"),
@@ -707,6 +782,32 @@ def exversion_part(arguments):
         world.caller = CALLER_OFFICE
         compare_world(world, "policy module, %s" % policy_label, w2k_machine, "w2k", w2k_machine, rng, 20)
         check(policy.reads == 1, "%s: read once, then kept" % policy_label, policy.reads)
+
+    # The running system's service pack as the kernel read it: SP3, none (no value), not a DWORD.
+    given_xp_w2k = xp_sp3(0, 1).with_changes(nt_major=5, nt_minor=0)
+    for system, system_label in ((SystemServicePack(csd_version=0x300), "CSDVersion 0x300"),
+                                 (SystemServicePack(csd_version=None), "no CSDVersion value"),
+                                 (SystemServicePack(csd_version=0x400, value_type=1), "a CSDVersion that is not a DWORD")):
+        world = ExVersionWorld(Policy(), system=system)
+        world.caller = CALLER_D3D9
+        compare_world(world, "d3d9.dll in a program given XP SP3, %s" % system_label, given_xp_w2k, "xp",
+                      system.machine(0, 1), rng, 20)
+        check(system.reads == 1, "%s: read once, then kept" % system_label, system.reads)
+
+    # An unreadable service pack (an impersonating thread) is not kept: that call gets the
+    # program's version, the next reads again and gets the running system's.
+    system = SystemServicePack(key_status=STATUS_ACCESS_DENIED)
+    world = ExVersionWorld(Policy(), system=system)
+    world.caller = CALLER_D3D9
+    apply_machine(world.em, given_xp_w2k)
+    first = world.call(world.functions["GetVersion"])
+    system.key_status = 0
+    second = world.call(world.functions["GetVersion"])
+    third = world.call(world.functions["GetVersion"])
+    check(first[0] == 0x0A280105 and second[0] == third[0] == 0x08930005 and system.reads == 2,
+          "an unreadable service pack gives that call the program's version and is read again; then the "
+          "running system's version applies and is kept", (hex(first[0]), hex(second[0]), hex(third[0]),
+                                                         system.reads))
 
     # An unreadable policy (an impersonating thread) is not kept: read again, then applied.
     policy = Policy(key_status=STATUS_ACCESS_DENIED)
@@ -755,6 +856,18 @@ def exversion_part(arguments):
     check(result == 1 and struct.unpack_from("<IIII", data, 4) == (5, 0, 2195, 2) and
           data[0x14:0x14 + 30].decode("utf-16-le") == "Service Pack 4\0",
           "every other module of the same program sees 5.0.2195, \"Service Pack 4\"")
+    apply_machine(world.em, xp_sp3(0, 1).with_changes(nt_major=5, nt_minor=0))
+    world.caller = CALLER_D3D9
+    buffer = world.em.scratch(struct.pack("<I", 0x9C) + b"\xCC" * 0x200)
+    result, _ = world.call(world.functions["GetVersionExA"], buffer)
+    data = world.em.read(buffer, 0x9C)
+    check(result == 1 and struct.unpack_from("<IIII", data, 4) == (5, 0, 2195, 2) and
+          data[0x14:0x14 + 15] == b"Service Pack 4\0" and struct.unpack_from("<HH", data, 0x94) == (4, 0),
+          "Direct3D 9 in an Office program (given XP SP3) on Windows 2000 SP4 sees 5.0.2195, "
+          "\"Service Pack 4\", SP 4.0 -- the Windows 2000 its kernel is")
+    world.caller = CALLER_OTHER
+    result, _ = world.call(world.functions["GetVersion"])
+    check(result == 0x0A280105, "the program's other modules still see Windows XP SP3", hex(result))
 
 
 def main():

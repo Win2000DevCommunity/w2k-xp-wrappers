@@ -9,3 +9,6 @@ SetViewportOrgEx@16
 GetClipRgn@8
 SelectClipRgn@8
 IntersectClipRect@20
+CreateDCW@16
+DeleteDC@4
+GetDeviceCaps@8

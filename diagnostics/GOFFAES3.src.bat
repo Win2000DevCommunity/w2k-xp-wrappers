@@ -178,6 +178,12 @@ rem     parent background, the system values, EnableTheming (the user's setting
 rem     put back) and a theme file's documentation (UXTTHEME.MSS next to it)
 if exist %SRC%\UXTHEMET.EXE %SRC%\UXTHEMET.EXE
 if exist %SRC%\UXTHEMET.EXE echo GAES3-UXTHEME-RC=%errorlevel% >COM1
+rem     Direct3D 9 / 8 (Windows XP's d3d9.dll, d3d8.dll, d3d8thk.dll) and their
+rem     kernel road, gdi32's DdEntry1..56 (-> ExGdi -> Windows 2000 gdi32's own
+rem     system calls): the display's DirectDraw object through the kernel, the
+rem     adapter, its mode and HAL against the machine's own view
+if exist %SRC%\D3D9TEST.EXE %SRC%\D3D9TEST.EXE
+if exist %SRC%\D3D9TEST.EXE echo GAES3-D3D9-RC=%errorlevel% >COM1
 rem     Windows XP's printer DEVMODE check through the installed winspool.drv
 rem     (-> ExSpool), which Office looks up before it prints a document's
 rem     printer settings

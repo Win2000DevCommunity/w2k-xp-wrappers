@@ -37,26 +37,6 @@ __declspec(dllimport) LONG WINAPI InterlockedExchange(LONG volatile *target, LON
 __declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange,
                                                              LONG comparand);
 
-/* NT registry constants. */
-#define EXV_OBJ_CASE_INSENSITIVE           0x00000040u
-#define EXV_KEY_QUERY_VALUE                0x00000001u
-#define EXV_KEY_VALUE_PARTIAL_INFORMATION_CLASS  2u   /* KeyValuePartialInformation */
-#define EXV_REG_SZ                         1u
-#define EXV_REG_EXPAND_SZ                  2u
-
-#define EXV_STATUS_OBJECT_NAME_NOT_FOUND   ((NTSTATUS)0xC0000034L)  /* no such key or value   */
-#define EXV_STATUS_OBJECT_PATH_NOT_FOUND   ((NTSTATUS)0xC000003AL)  /* a parent key is missing */
-#define EXV_STATUS_BUFFER_OVERFLOW         ((NTSTATUS)0x80000005L)  /* the value is too long  */
-#define EXV_STATUS_BUFFER_TOO_SMALL        ((NTSTATUS)0xC0000023L)
-
-/* KEY_VALUE_PARTIAL_INFORMATION: a fixed header, then the value's bytes. */
-typedef struct _EXV_KEY_VALUE_PARTIAL_INFORMATION {
-    ULONG TitleIndex;
-    ULONG Type;
-    ULONG DataLength;
-    UCHAR Data[1];
-} EXV_KEY_VALUE_PARTIAL_INFORMATION;
-
 /* The longest entry read: ExCompatCfg writes at most 63 characters. */
 #define EXV_POLICY_ENTRY_CHARS  128
 
@@ -67,64 +47,20 @@ static const WCHAR kAppCompatKeyPath[] = {
     'A','p','p','C','o','m','p','a','t', 0 };
 static const WCHAR kModulePolicyValueName[] = { '*', 0 };
 
-/* What one reading of the registry found. */
-typedef enum _EXV_POLICY_READING {
-    ExvPolicyNotRead,       /* the registry could not be asked: keep nothing  */
-    ExvPolicyAbsent,        /* no entry, or one that is not valid             */
-    ExvPolicyFound          /* a valid entry                                  */
-} EXV_POLICY_READING;
-
-/* A counted string over a NUL-terminated constant (RtlInitUnicodeString's work). */
-static void ExvCountedString(EXV_UNICODE_STRING *counted, const WCHAR *text)
-{
-    USHORT characters = 0;
-    while (text[characters] != 0) characters++;
-    counted->Length        = (USHORT)(characters * sizeof(WCHAR));
-    counted->MaximumLength = (USHORT)((characters + 1) * sizeof(WCHAR));
-    counted->Buffer        = (PWSTR)text;
-}
-
 /* Read and parse the entry. */
-static EXV_POLICY_READING ExvReadPolicyEntry(ULONG *productMajor, EXC_VERSION *version)
+static EXV_REGISTRY_READING ExvReadPolicyEntry(ULONG *productMajor, EXC_VERSION *version)
 {
-    const EXV_NTDLL_ROUTINES *ntdll = ExvNtdll();
-    EXV_UNICODE_STRING    keyName, valueName;
-    EXV_OBJECT_ATTRIBUTES attributes;
-    HANDLE                key = NULL;
-    NTSTATUS              status;
     /* ULONG-aligned room for the header and the longest entry read */
-    ULONG                 information[(sizeof(EXV_KEY_VALUE_PARTIAL_INFORMATION) +
-                                       EXV_POLICY_ENTRY_CHARS * sizeof(WCHAR)) / sizeof(ULONG) + 1];
-    const EXV_KEY_VALUE_PARTIAL_INFORMATION *value =
-        (const EXV_KEY_VALUE_PARTIAL_INFORMATION *)information;
-    WCHAR                 entry[EXV_POLICY_ENTRY_CHARS + 1];
-    ULONG                 resultLength = 0, characters, i;
+    ULONG information[(sizeof(EXV_KEY_VALUE_PARTIAL_INFORMATION) +
+                       EXV_POLICY_ENTRY_CHARS * sizeof(WCHAR)) / sizeof(ULONG) + 1];
+    EXV_KEY_VALUE_PARTIAL_INFORMATION *value = (EXV_KEY_VALUE_PARTIAL_INFORMATION *)information;
+    WCHAR                entry[EXV_POLICY_ENTRY_CHARS + 1];
+    ULONG                characters, i;
+    EXV_REGISTRY_READING reading;
 
-    if (ntdll->NtOpenKey == NULL || ntdll->NtQueryValueKey == NULL || ntdll->NtClose == NULL)
-        return ExvPolicyNotRead;
-
-    ExvCountedString(&keyName, kAppCompatKeyPath);
-    ExvCountedString(&valueName, kModulePolicyValueName);
-    attributes.Length                   = sizeof(attributes);
-    attributes.RootDirectory            = NULL;
-    attributes.ObjectName               = &keyName;
-    attributes.Attributes               = EXV_OBJ_CASE_INSENSITIVE;
-    attributes.SecurityDescriptor       = NULL;
-    attributes.SecurityQualityOfService = NULL;
-
-    status = ntdll->NtOpenKey(&key, EXV_KEY_QUERY_VALUE, &attributes);
-    if (status == EXV_STATUS_OBJECT_NAME_NOT_FOUND || status == EXV_STATUS_OBJECT_PATH_NOT_FOUND)
-        return ExvPolicyAbsent;
-    if (status != 0 || key == NULL) return ExvPolicyNotRead;
-
-    status = ntdll->NtQueryValueKey(key, &valueName, EXV_KEY_VALUE_PARTIAL_INFORMATION_CLASS,
-                                    information, sizeof(information), &resultLength);
-    ntdll->NtClose(key);
-    if (status == EXV_STATUS_OBJECT_NAME_NOT_FOUND) return ExvPolicyAbsent;
-    /* longer than any entry ExCompatCfg writes: not a valid entry */
-    if (status == EXV_STATUS_BUFFER_OVERFLOW || status == EXV_STATUS_BUFFER_TOO_SMALL) return ExvPolicyAbsent;
-    if (status != 0) return ExvPolicyNotRead;
-    if (value->Type != EXV_REG_SZ && value->Type != EXV_REG_EXPAND_SZ) return ExvPolicyAbsent;
+    reading = ExvReadRegistryValue(kAppCompatKeyPath, kModulePolicyValueName, value, sizeof(information));
+    if (reading != ExvRegistryFound) return reading;
+    if (value->Type != EXV_REG_SZ && value->Type != EXV_REG_EXPAND_SZ) return ExvRegistryAbsent;
 
     /* The text, bounded by the stored length and terminated. */
     characters = value->DataLength / sizeof(WCHAR);
@@ -135,10 +71,10 @@ static EXV_POLICY_READING ExvReadPolicyEntry(ULONG *productMajor, EXC_VERSION *v
     }
     entry[i] = 0;
 
-    if (!ExcEntryVersion(entry, version)) return ExvPolicyAbsent;
+    if (!ExcEntryVersion(entry, version)) return ExvRegistryAbsent;
     *productMajor = ExcEntryRequiredProduct(entry);
-    if (*productMajor == EXC_PRODUCT_ANY) return ExvPolicyAbsent;     /* a policy must name its product */
-    return ExvPolicyFound;
+    if (*productMajor == EXC_PRODUCT_ANY) return ExvRegistryAbsent;     /* a policy must name its product */
+    return ExvRegistryFound;
 }
 
 #define POLICY_UNREAD   0
@@ -152,9 +88,9 @@ static EXC_VERSION   g_policyVersion;
 
 BOOL ExvModulePolicy(ULONG *productMajor, EXC_VERSION *version)
 {
-    EXV_POLICY_READING reading;
-    ULONG              product = 0;
-    EXC_VERSION        found;
+    EXV_REGISTRY_READING reading;
+    ULONG                product = 0;
+    EXC_VERSION          found;
 
     if (g_policyState == POLICY_STORED) {
         /* the kept copy was complete before the state became STORED; keep the
@@ -169,14 +105,14 @@ BOOL ExvModulePolicy(ULONG *productMajor, EXC_VERSION *version)
     found.major = found.minor = 0;
     found.build = found.servicePack = 0;
     reading = ExvReadPolicyEntry(&product, &found);
-    if (reading != ExvPolicyNotRead &&
+    if (reading != ExvRegistryNotRead &&
         InterlockedCompareExchange(&g_policyState, POLICY_STORING, POLICY_UNREAD) == POLICY_UNREAD) {
-        g_policyPresent = (reading == ExvPolicyFound);
+        g_policyPresent = (reading == ExvRegistryFound);
         g_policyProduct = product;
         g_policyVersion = found;
         InterlockedExchange(&g_policyState, POLICY_STORED);
     }
-    if (reading != ExvPolicyFound) return FALSE;
+    if (reading != ExvRegistryFound) return FALSE;
     *productMajor = product;
     *version      = found;
     return TRUE;

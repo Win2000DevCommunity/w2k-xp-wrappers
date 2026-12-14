@@ -29,7 +29,10 @@
   call is answered according to who asks (exversion_answer.c):
     * a program that was given another version (ExCompat's AppCompat entry
       for it, or ExSpoof's launch) keeps that version for every one of its
-      modules, answered with Windows XP's rules;
+      modules, answered with Windows XP's rules -- except the Direct3D
+      runtime (d3d9.dll, d3d8.dll), which drives the kernel by the version it
+      is told and so is answered the running system's own version
+      (exversion_system.c), with Windows XP's rules;
     * otherwise, a module that the module policy names -- the AppCompat entry
       "*", "5.1.2600.3 product=14" for the Office 2010 family
       (exversion_policy.c) -- sees the policy's version with Windows XP's
@@ -59,9 +62,10 @@
                         its status (exversion_verify.c); the ANSI form copies
                         the members, not the text, and asks the wide form.
   With the module policy, the numbers -- major, minor, build, service pack --
-  are the policy's, and the service-pack text is "Service Pack N", which
-  Windows stores untranslated on every language; the platform id, suite mask
-  and product type remain the machine's own.
+  are the policy's, and for the Direct3D runtime in a program given another
+  version they are the running system's own; the service-pack text is then
+  "Service Pack N", which Windows stores untranslated on every language; the
+  platform id, suite mask and product type remain the machine's own.
 
   SAFETY
   ------
@@ -70,9 +74,9 @@
   controller and nearly every program. It therefore:
     * imports kernel32 alone, and none of the five functions it serves (an
       import of one would call ExVersion itself);
-    * keeps no state but the routine addresses and the policy, each resolved
-      once and published atomically, and does nothing in DllMain but resolve
-      the routines;
+    * keeps no state but the routine addresses, the policy and the running
+      system's version, each resolved once and published atomically, and
+      does nothing in DllMain but resolve the routines;
     * reads a module's version resource only through ranges confirmed
       readable, never allocates, and uses under 2 KB of stack;
     * reads the registry with ntdll's own routines and keeps no answer it
@@ -123,10 +127,11 @@ static void ExvServicePackText(USHORT servicePack, WCHAR text[128])
     text[position] = 0;
 }
 
-/* Give an OSVERSIONINFO(EX)W the module policy's version: its numbers and
-   service-pack text (the platform, suite and product type stay the machine's). */
-static void ExvApplyPolicyVersion(const EXC_VERSION *version, EXV_OSVERSIONINFOEXW *information,
-                                  BOOL extended)
+/* Give an OSVERSIONINFO(EX)W the answer's version -- the module policy's or
+   the running system's: its numbers and service-pack text (the platform,
+   suite and product type stay the machine's). */
+static void ExvApplyGivenVersion(const EXC_VERSION *version, EXV_OSVERSIONINFOEXW *information,
+                                 BOOL extended)
 {
     information->dwMajorVersion = version->major;
     information->dwMinorVersion = version->minor;
@@ -144,6 +149,12 @@ static BOOL ExvXpGetVersionExW(const EXV_ANSWER *answer, EXV_OSVERSIONINFOEXW *i
     EXV_GET_VERSION_EX_W windows2000GetVersionExW;
     DWORD                size = information->dwOSVersionInfoSize;
     BOOL                 extended = (size == EXV_OSVERSIONINFOEXW_SIZE);
+    /* The caller's service-pack text buffer as it came: Windows XP writes only
+       its text and the terminator into it, and the given text must land on
+       these bytes, not on the ones Windows 2000's function copied from the
+       PEB (a shorter text would leave theirs behind its terminator). */
+    WCHAR                callersText[sizeof(information->szCSDVersion) / sizeof(WCHAR)];
+    ULONG                i;
 
     if (size != EXV_OSVERSIONINFOEXW_SIZE && size != EXV_OSVERSIONINFOW_SIZE) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
@@ -154,13 +165,16 @@ static BOOL ExvXpGetVersionExW(const EXV_ANSWER *answer, EXV_OSVERSIONINFOEXW *i
         SetLastError(EXV_ERROR_PROC_NOT_FOUND);
         return FALSE;
     }
+    for (i = 0; i < sizeof(callersText) / sizeof(WCHAR); i++) callersText[i] = information->szCSDVersion[i];
     /* Windows XP writes an empty text when the system has none; Windows 2000
        copies a text only when there is one. */
     information->szCSDVersion[0] = 0;
     if (!windows2000GetVersionExW(information)) return FALSE;
 
-    if (answer->kind == ExvAnswerModulePolicy)
-        ExvApplyPolicyVersion(&answer->policyVersion, information, extended);
+    if (ExvAnswerGivesItsVersion(answer)) {
+        for (i = 0; i < sizeof(callersText) / sizeof(WCHAR); i++) information->szCSDVersion[i] = callersText[i];
+        ExvApplyGivenVersion(&answer->givenVersion, information, extended);
+    }
     if (extended) ExvHideTerminalSuiteOnWorkstation(information);
     return TRUE;
 }
@@ -218,8 +232,8 @@ static NTSTATUS ExvVersionToVerifyAgainst(const EXV_ANSWER *answer, EXV_OSVERSIO
     status = ntdll->RtlGetVersion(current);
     if (status != EXV_STATUS_SUCCESS) return status;
 
-    if (answer->kind == ExvAnswerModulePolicy)
-        ExvApplyPolicyVersion(&answer->policyVersion, current, TRUE);
+    if (ExvAnswerGivesItsVersion(answer))
+        ExvApplyGivenVersion(&answer->givenVersion, current, TRUE);
     ExvHideTerminalSuiteOnWorkstation(current);
     return EXV_STATUS_SUCCESS;
 }
@@ -269,9 +283,9 @@ DWORD WINAPI ExVersionGetVersion(void)
     EXV_GET_VERSION windows2000GetVersion;
 
     ExvDecideAnswer(__builtin_return_address(0), &answer);
-    if (answer.kind == ExvAnswerModulePolicy)
-        return ExvPackVersion(answer.policyVersion.major, answer.policyVersion.minor,
-                              answer.policyVersion.build, ExvProgramPlatformId());
+    if (ExvAnswerGivesItsVersion(&answer))
+        return ExvPackVersion(answer.givenVersion.major, answer.givenVersion.minor,
+                              answer.givenVersion.build, ExvProgramPlatformId());
 
     /* Windows 2000's GetVersion and Windows XP's pack the same PEB fields the
        same way, so a program given another version gets it from either. */

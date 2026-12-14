@@ -60,3 +60,5 @@ CreateWindowExW@48
 DestroyWindow@4
 GetDC@4
 ReleaseDC@8
+EnumDisplaySettingsW@12
+EnumDisplayDevicesW@16

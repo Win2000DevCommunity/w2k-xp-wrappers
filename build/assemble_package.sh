@@ -24,8 +24,9 @@
 #                               <Windows>\WinSxS (optional: user-supplied)
 #       xpsys\                  Windows XP SP3's own system32 files Windows 2000
 #                               does not ship (msvcp60.dll, faultrep.dll, dwwin.exe,
-#                               dumprep.exe) -> system32, as shared files (optional:
-#                               user-supplied)
+#                               dumprep.exe, credui.dll, and the DirectX 9.0c core:
+#                               d3d9.dll, d3d8.dll, d3d8thk.dll) -> system32, as
+#                               shared files (optional: user-supplied)
 #
 # The system-DLL recipe is in git: build/sysdlls.recipe, written by
 # tools/sysdll_recipe.py from the build's augmented Rollup 1 DLLs

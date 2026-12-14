@@ -269,6 +269,14 @@ clang $CFLAGS ../test/xpexportstest.c -o xpexportstest.obj
 lld-link $LDEXE xpexportstest.obj kernel32.lib msvcrt.lib ntdll.lib user32.lib version.lib /out:xpexportstest.exe
 PES="$PES xpexportstest.exe"
 
+echo "== d3d9test.exe (on-target test of Direct3D 9 / 8 and their kernel road: gdi32's DdEntry1..56) =="
+# Run on Windows XP SP3 and on Windows 2000 + ExWrapper: d3d9.dll / d3d8.dll /
+# d3d8thk.dll and gdi32's DdEntry functions against the machine's own view of
+# its display (GDI's mode, the display device, ddraw's hardware caps).
+clang $CFLAGS ../test/d3d9test.c -o d3d9test.obj
+lld-link $LDEXE d3d9test.obj kernel32.lib user32.lib gdi32.lib /out:d3d9test.exe
+PES="$PES d3d9test.exe"
+
 echo "== uxthemetest.exe + uxthemetest_theme.mss (on-target test of uxtheme.dll in the classic state) =="
 # Run on Windows 2000 after installing ExWrapper: asks the installed
 # uxtheme.dll (ExUxTheme) every question a program can ask it with no visual
@@ -318,30 +326,44 @@ lld-link $LDEXE adssdtest.obj kernel32.lib ole32.lib oleaut32.lib advapi32.lib u
          /out:adssdtest.exe
 PES="$PES adssdtest.exe"
 
-echo "== versiontest.exe + verprb14.dll / verprb11.dll (on-target test of ExVersion) =="
+echo "== versiontest.exe + verprb14.dll / verprb11.dll / verprbd3.dll (on-target test of ExVersion) =="
 # Run on Windows 2000 after installing ExWrapper (ExVersion.dll is built by
 # build-excompat.sh): kernel32's version functions answered by the module that
-# asks -- the program itself and VERPRB11.DLL (product 11) get Windows 2000's
-# own answers, VERPRB14.DLL (product 14, the Office 2010 family's) loads past
-# its Windows XP SP3 check and gets Windows XP SP3's -- then MSO.DLL,
-# GROOVEEX.DLL and Simple MAPI in a program that is not Office; with /given
-# (after ExCompatCfg /set VERSIONT.EXE xpsp3) every module gets Windows XP
-# SP3's. The two probes are one source with two version resources; the
-# measurement is compiled into each of the three binaries, since ExVersion
-# decides by the module a call comes from. Same verdicts on Windows XP.
+# asks -- the program itself, VERPRB11.DLL (product 11) and VERPRBD3.DLL get
+# Windows 2000's own answers, VERPRB14.DLL (product 14, the Office 2010
+# family's) loads past its Windows XP SP3 check and gets Windows XP SP3's --
+# then MSO.DLL, GROOVEEX.DLL and Simple MAPI in a program that is not Office;
+# with /given (after ExCompatCfg /set VERSIONT.EXE xpsp3) every module gets
+# Windows XP SP3's but VERPRBD3.DLL, the Direct3D runtime to ExVersion, which
+# gets the running system's own. The three probes are one source with three
+# version resources; the measurement is compiled into each of the four
+# binaries, since ExVersion decides by the module a call comes from. The
+# verify unit is linked into the test as the oracle of Windows XP's verdicts
+# for the running system's numbers. Same verdicts on Windows XP.
 # Console and COM1, "VERSION:" lines. Run by diagnostics/GOFFAES3.src.bat.
 clang $CFLAGS -I../test ../test/versionprobe_measure.c -o versionprobe_measure.obj
 clang $CFLAGS -I../test -DVERSIONPROBE_REQUIRES_XP_SP3 ../test/versionprobe.c -o versionprobe14.obj
 clang $CFLAGS -I../test ../test/versionprobe.c -o versionprobe11.obj
 llvm-rc /D VERSIONPROBE_PRODUCT_MAJOR=14 /FO versionprobe14.res ../test/versionprobe.rc
 llvm-rc /D VERSIONPROBE_PRODUCT_MAJOR=11 /FO versionprobe11.res ../test/versionprobe.rc
+llvm-rc /D VERSIONPROBE_PRODUCT_MAJOR=5  /FO versionprobed3.res ../test/versionprobe.rc
 lld-link $LDDLL /base:0x3A000000 /dll versionprobe14.obj versionprobe_measure.obj versionprobe14.res \
          kernel32.lib /def:../test/versionprobe.def /noimplib /out:verprb14.dll
 lld-link $LDDLL /base:0x3B000000 /dll versionprobe11.obj versionprobe_measure.obj versionprobe11.res \
          kernel32.lib /def:../test/versionprobe.def /noimplib /out:verprb11.dll
-clang $CFLAGS -I../test ../test/versiontest.c -o versiontest.obj
-lld-link $LDEXE versiontest.obj versionprobe_measure.obj kernel32.lib advapi32.lib user32.lib /out:versiontest.exe
-PES="$PES verprb14.dll verprb11.dll versiontest.exe"
+# VERPRBD3.DLL: VERPRB11.DLL's code with the product version of XP's d3d9.dll.
+# lld-link names a DLL's export directory after the file it writes (a .def
+# LIBRARY line does not change that), so the probe is linked as d3d9.dll in a
+# folder of its own and renamed at once: no file named d3d9.dll is left here.
+rm -rf d3d9probe.tmp && mkdir d3d9probe.tmp
+lld-link $LDDLL /base:0x3C000000 /dll versionprobe11.obj versionprobe_measure.obj versionprobed3.res \
+         kernel32.lib /def:../test/versionprobe.def /noimplib /out:d3d9probe.tmp/d3d9.dll
+mv -f d3d9probe.tmp/d3d9.dll verprbd3.dll && rm -rf d3d9probe.tmp
+clang $CFLAGS -I../test ../test/versiontest.c -I../modules/exversion -o versiontest.obj
+clang $CFLAGS -I../modules/exversion ../modules/exversion/exversion_verify.c -o versiontest_verify.obj
+lld-link $LDEXE versiontest.obj versionprobe_measure.obj versiontest_verify.obj kernel32.lib advapi32.lib user32.lib \
+         /out:versiontest.exe
+PES="$PES verprb14.dll verprb11.dll verprbd3.dll versiontest.exe"
 
 echo "== minidumptest.exe (on-target comparison test of Windows XP's minidump writer) =="
 # Run on Windows 2000 after installing ExWrapper, with Windows XP SP3's own

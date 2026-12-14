@@ -130,6 +130,23 @@ static ULONGLONG ConditionMaskOf(const VP_REQUEST *request)
     return mask;
 }
 
+void VpRequest(int request, VP_OSVERSIONINFOEXW *requested, DWORD *typeMask, ULONGLONG *conditionMask)
+{
+    const VP_REQUEST *row = &kRequests[request];
+    Fill(requested, sizeof(*requested), 0);
+    requested->dwOSVersionInfoSize = VP_OSVERSIONINFOEXW_SIZE;
+    requested->dwMajorVersion      = row->major;
+    requested->dwMinorVersion      = row->minor;
+    requested->dwBuildNumber       = row->build;
+    requested->dwPlatformId        = row->platform;
+    requested->wServicePackMajor   = row->servicePackMajor;
+    requested->wServicePackMinor   = row->servicePackMinor;
+    requested->wSuiteMask          = row->suiteMask;
+    requested->wProductType        = row->productType;
+    *typeMask      = row->typeMask;
+    *conditionMask = ConditionMaskOf(row);
+}
+
 void VpMeasure(const VP_FUNCTIONS *functions, VP_REPORT *report)
 {
     VP_OSVERSIONINFOEXW wideScratch;
@@ -172,20 +189,12 @@ void VpMeasure(const VP_FUNCTIONS *functions, VP_REPORT *report)
     /* VerifyVersionInfoW / A, every request */
     for (i = 0; i < VP_REQUEST_COUNT; i++) {
         const VP_REQUEST *request = &kRequests[i];
-        ULONGLONG mask = ConditionMaskOf(request);
+        ULONGLONG mask;
+        DWORD     typeMask;
 
-        Fill(&wideScratch, sizeof(wideScratch), 0);
-        wideScratch.dwOSVersionInfoSize = VP_OSVERSIONINFOEXW_SIZE;
-        wideScratch.dwMajorVersion      = request->major;
-        wideScratch.dwMinorVersion      = request->minor;
-        wideScratch.dwBuildNumber       = request->build;
-        wideScratch.dwPlatformId        = request->platform;
-        wideScratch.wServicePackMajor   = request->servicePackMajor;
-        wideScratch.wServicePackMinor   = request->servicePackMinor;
-        wideScratch.wSuiteMask          = request->suiteMask;
-        wideScratch.wProductType        = request->productType;
+        VpRequest(i, &wideScratch, &typeMask, &mask);
         SetLastError(VP_UNTOUCHED_ERROR);
-        report->verifyWideResult[i] = functions->VerifyVersionInfoW(&wideScratch, request->typeMask, mask);
+        report->verifyWideResult[i] = functions->VerifyVersionInfoW(&wideScratch, typeMask, mask);
         report->verifyWideError[i]  = GetLastError();
 
         Fill(&ansiScratch, sizeof(ansiScratch), 0);

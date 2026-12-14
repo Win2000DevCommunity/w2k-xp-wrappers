@@ -1,7 +1,7 @@
 /*===========================================================================
   exversion_answer.c -- who is asking: how one version call is answered.
 
-  Three answers are possible (EXV_ANSWER_KIND in exversion_private.h):
+  Four answers are possible (EXV_ANSWER_KIND in exversion_private.h):
 
   1. The program was given another Windows version. ExCompat (for a program
      with an AppCompat entry of its own) and ExSpoof (for a program it
@@ -12,6 +12,11 @@
      It is recognised by its PEB's major and minor version differing from the
      running system's, which the kernel keeps in the shared user data
      (KUSER_SHARED_DATA.NtMajorVersion / NtMinorVersion) for every process.
+
+  1a. In such a program, a module that drives the kernel by the version it
+     is told -- the Direct3D runtime, below -- sees the running system's own
+     version instead (exversion_system.c), with Windows XP's rules: it must
+     drive the kernel it runs on, not the one the program was told of.
 
   2. The program sees Windows 2000, and the module the call comes from is
      one the module policy names (exversion_policy.c): the module sees the
@@ -82,14 +87,14 @@ static BOOL ExvProgramSeesAnotherVersion(void)
 }
 
 /*
- * The image reader the product-version parser gets for a module loaded in
- * this process. The parser keeps every read inside the image's SizeOfImage,
- * but a module's pages are only as readable as its sections say -- a section
+ * The image reader the image parsers get for a module loaded in this
+ * process. The parsers keep every read inside the image's SizeOfImage, but a
+ * module's pages are only as readable as its sections say -- a section
  * without the read attribute is mapped PAGE_NOACCESS -- so every range is
- * confirmed readable first: an odd module then gives "no product version",
- * never an exception inside a version call.
+ * confirmed readable first: an odd module then gives "no product version" or
+ * "no export name", never an exception inside a version call.
  */
-static BOOL ExvReadLoadedModule(void *readerContext, const BYTE *address, void *buffer, ULONG size)
+BOOL ExvReadLoadedModule(void *readerContext, const BYTE *address, void *buffer, ULONG size)
 {
     BYTE *destination = (BYTE *)buffer;
     ULONG i;
@@ -100,29 +105,87 @@ static BOOL ExvReadLoadedModule(void *readerContext, const BYTE *address, void *
     return TRUE;
 }
 
-/* The major part of the product version of the module holding `address`;
-   FALSE when the address is not in a mapped image or the image has no
-   readable version resource. */
-static BOOL ExvModuleProductMajor(const void *address, ULONG *productMajor)
+/* The base of the image mapped where `address` lies; NULL when the address
+   is not in a mapped image. */
+static const BYTE *ExvImageHolding(const void *address)
 {
     MEMORY_BASIC_INFORMATION region;
 
-    if (address == NULL) return FALSE;
-    if (VirtualQuery(address, &region, sizeof(region)) != sizeof(region)) return FALSE;
-    if (region.Type != EXV_MEM_IMAGE || region.AllocationBase == NULL) return FALSE;
-    return ExcImageProductMajor(ExvReadLoadedModule, NULL, (const BYTE *)region.AllocationBase, productMajor);
+    if (address == NULL) return NULL;
+    if (VirtualQuery(address, &region, sizeof(region)) != sizeof(region)) return NULL;
+    if (region.Type != EXV_MEM_IMAGE) return NULL;
+    return (const BYTE *)region.AllocationBase;
+}
+
+/*
+ * The modules that drive the kernel by the Windows version they are told,
+ * recognised by the name their export directory gives them (whatever their
+ * file is called): Microsoft's Direct3D runtime. Windows XP's d3d9.dll and
+ * d3d8.dll (5.3.2600.5512, which ExWrapper installs) carry the code for both
+ * Windows 2000's kernel and Windows XP's, and choose by the version they are
+ * told (reverse engineered with XP's own symbol file):
+ *   * when they load, they ask GetVersionEx, and on NT 5.0 stop letting the
+ *     display driver swap vertex buffers through the kernel's DrawPrimitives2
+ *     (d3d9's SetVBSwapStatus: bVBSwapEnabled = 0 -- D3DHALDP2_SWAPVERTEXBUFFER
+ *     cleared in CD3DDDIDX6::FlushStates -- and, with a service pack,
+ *     bVBSwapWorkaround);
+ *   * they ask VerifyVersionInfo whether they run on Windows XP ("Whistler",
+ *     d3d9's IsWhistler) to choose how they query the DirectDraw object
+ *     (D3D9QueryDirectDrawObject), initialise a device and fill its caps.
+ * Told Windows XP's version on Windows 2000's kernel -- inside an Office
+ * program, which ExCompat gives Windows XP SP3 -- they would drive Windows
+ * 2000's win32k as Windows XP's.
+ */
+static const char *const kModulesDrivingTheKernelByVersion[] = { "d3d9.dll", "d3d8.dll" };
+#define EXV_EXPORT_NAME_CAPACITY  32u           /* longer names are not in the list */
+
+/* ASCII comparison, letters in either case. */
+static BOOL ExvSameNameIgnoringCase(const char *first, const char *second)
+{
+    for (;; first++, second++) {
+        char a = *first, b = *second;
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) return FALSE;
+        if (a == 0) return TRUE;
+    }
+}
+
+static BOOL ExvImageDrivesKernelByVersion(const BYTE *image)
+{
+    char  exportName[EXV_EXPORT_NAME_CAPACITY];
+    ULONG i;
+
+    if (!ExcImageExportName(ExvReadLoadedModule, NULL, image, exportName, sizeof(exportName))) return FALSE;
+    for (i = 0; i < sizeof(kModulesDrivingTheKernelByVersion) / sizeof(kModulesDrivingTheKernelByVersion[0]); i++)
+        if (ExvSameNameIgnoringCase(exportName, kModulesDrivingTheKernelByVersion[i])) return TRUE;
+    return FALSE;
 }
 
 void ExvDecideAnswer(const void *callerAddress, EXV_ANSWER *answer)
 {
-    ULONG policyProduct, callerProduct;
+    ULONG       policyProduct, callerProduct;
+    const BYTE *callerImage;
 
     answer->kind = ExvAnswerWindows2000;
     if (ExvProgramSeesAnotherVersion()) {
+        /* The program's version for every module -- but the running system's
+           own for a module that drives the kernel by it (when that can be
+           read now; otherwise this call gets the program's version). */
+        callerImage = ExvImageHolding(callerAddress);
+        if (callerImage != NULL && ExvImageDrivesKernelByVersion(callerImage) &&
+            ExvRunningSystemVersion(&answer->givenVersion)) {
+            answer->kind = ExvAnswerRunningSystem;
+            return;
+        }
         answer->kind = ExvAnswerProgramVersion;
         return;
     }
-    if (!ExvModulePolicy(&policyProduct, &answer->policyVersion)) return;
-    if (!ExvModuleProductMajor(callerAddress, &callerProduct) || callerProduct != policyProduct) return;
+    if (!ExvModulePolicy(&policyProduct, &answer->givenVersion)) return;
+    callerImage = ExvImageHolding(callerAddress);
+    if (callerImage == NULL ||
+        !ExcImageProductMajor(ExvReadLoadedModule, NULL, callerImage, &callerProduct) ||
+        callerProduct != policyProduct)
+        return;
     answer->kind = ExvAnswerModulePolicy;
 }

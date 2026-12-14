@@ -60,8 +60,9 @@
       msi45\     -> the Windows Installer 4.5 binaries, swapped into system32
       winsxs\    -> Windows XP's own side-by-side assemblies (GDI+ and the
                     system default), mirrored into the WinSxS store (optional)
-      xpsys\     -> Windows XP system32 files Windows 2000 lacks (msvcp60.dll),
-                    installed as shared DLLs (optional)
+      xpsys\     -> Windows XP system32 files Windows 2000 lacks (msvcp60.dll,
+                    faultrep.dll, credui.dll, the Direct3D 9 runtime, ...),
+                    installed as shared DLLs (optional; Section 10c)
   The installer processes whatever files it finds in those folders, so the set
   can change without touching this code; it records what it did in the registry
   so the uninstaller can reverse it without the original media.
@@ -444,6 +445,14 @@ static BOOL WSameFileName(const WCHAR *first, const WCHAR *second)
         if (a != b) return FALSE;
         if (a == 0) return TRUE;
     }
+}
+
+/* TRUE when two texts are the same, character for character. */
+static BOOL WSameText(const WCHAR *first, const WCHAR *second)
+{
+    for (; *first == *second; first++, second++)
+        if (*first == 0) return TRUE;
+    return FALSE;
 }
 
 /* Append src to dst at *pos (advancing it); dst must be large enough. */
@@ -2164,7 +2173,14 @@ static void RemoveSideBySideAssemblies(void)
       SharePoint Workspace load for their "Connect to" password dialogs. Its
       advapi32 imports that Windows 2000 lacks (the Credential Manager helpers
       CredpConvertCredential, CredpConvertTargetInfo, CredpDecodeCredential) are
-      ExAdvapi's, through the augmented advapi32.dll (Section 10d).
+      ExAdvapi's, through the augmented advapi32.dll (Section 10d);
+    * d3d9.dll, d3d8.dll and d3d8thk.dll, Windows XP's Direct3D 9 and 8
+      runtime (DirectX 9.0c), which PowerPoint 2010 loads at start-up and
+      DirectX 8/9 programs import. d3d8thk.dll's gdi32 imports, the kernel
+      entry points DdEntry1..56, are ExGdi's, through the augmented gdi32.dll
+      (Section 10d): each enters Windows 2000's own system call of the same
+      DirectDraw / Direct3D kernel service, so Direct3D reaches the display
+      driver through Windows 2000's win32k as XP's does through its own.
   tools/xp_system_payload.py takes such files from the user's own Windows XP
   SP3 media into the media's xpsys\ folder; this step puts each into system32
   under its own name. (Checked against a stock Windows 2000 SP4: none of them
@@ -2188,8 +2204,19 @@ static void RemoveSideBySideAssemblies(void)
       holds), and counts a copy it found there without a count as one more
       user -- its owner;
     * the uninstaller gives the reference back and removes the file only when
-      no other user remains.
-  The names ExWrapper holds a reference for are recorded (XpSysFile<n>).
+      no other user remains -- and only while it is still the version
+      ExWrapper counted: a program that replaced it without counting it in
+      SharedDLLs (a DirectX redistributable does not) made it its own.
+  The names ExWrapper holds a reference for are recorded (XpSysFile<n>),
+  each with the version it counted (XpSysFileVersion<n>).
+
+  The Direct3D runtime is the one exception to "an older copy is updated": a
+  copy of d3d9.dll, d3d8.dll or d3d8thk.dll another program put there (on
+  Windows 2000, Microsoft's DirectX 8.1 or 9.0c redistributable, whose
+  d3d8thk.dll makes the system calls itself) is left exactly as it is, with
+  no reference and no record. Windows XP's copies need ExWrapper's gdi32
+  exports; one left in place of the redistributable's after an uninstall
+  would leave that DirectX unable to load.
 
   faultrep.dll writes its reports to the event log under the sources Windows
   XP registers for it (hivesys.inf): "Application Error" and "Application
@@ -2281,15 +2308,47 @@ static void AppendFileVersion(WCHAR *line, ULONG *position, const WCHAR *path)
     WAppendUInt(line, position, part[3]);
 }
 
-/* Give back ExWrapper's reference to system32\name and remove the file when no
-   other program uses it (at the next restart when it is in use). */
-static void ReleaseXpSystemFile(const WCHAR *name)
+/* "major.minor.build.revision" of the file at path, as the install record
+   keeps it (text holds XPSYS_VERSION_TEXT_CHARS); an empty text when the file
+   has no version resource (or is gone). */
+#define XPSYS_VERSION_TEXT_CHARS 24              /* "65535.65535.65535.65535" + NUL */
+static void FileVersionText(const WCHAR *path, WCHAR *text)
 {
-    static WCHAR path[520];
+    unsigned part[4];
+    ULONG position = 0;
+    text[0] = 0;
+    if (!GetFileVersion4(path, &part[0], &part[1], &part[2], &part[3])) return;
+    WAppendUInt(text, &position, part[0]); WAppendAscii(text, &position, ".");
+    WAppendUInt(text, &position, part[1]); WAppendAscii(text, &position, ".");
+    WAppendUInt(text, &position, part[2]); WAppendAscii(text, &position, ".");
+    WAppendUInt(text, &position, part[3]);
+}
+
+/* Give back ExWrapper's reference to system32\name and remove the file when no
+   other program uses it (at the next restart when it is in use) and it is
+   still the version ExWrapper counted (countedVersion; an empty text -- a
+   record an earlier ExWrapper wrote -- skips that test). A file another
+   program replaced without counting itself in SharedDLLs is that program's
+   now: it stays. */
+static void ReleaseXpSystemFile(const WCHAR *name, const WCHAR *countedVersion)
+{
+    static WCHAR path[520], versionNow[XPSYS_VERSION_TEXT_CHARS];
     PathJoin(path, g_sysDir, name);
     if (!SharedDllReleaseReference(path)) return;          /* another program uses it: kept */
+    if (countedVersion != NULL && countedVersion[0] != 0) {
+        FileVersionText(path, versionNow);
+        if (!WSameText(versionNow, countedVersion)) return;       /* replaced since: kept */
+    }
     SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
     if (!DeleteFileW(path)) ScheduleDelete(path);
+}
+
+/* Windows XP's Direct3D runtime: a copy another program installed is left as it
+   is, whatever its version (see the section's notes). */
+static BOOL IsDirect3DRuntimeFile(const WCHAR *name)
+{
+    return WSameFileName(name, L"d3d9.dll") || WSameFileName(name, L"d3d8.dll") ||
+           WSameFileName(name, L"d3d8thk.dll");
 }
 
 /* The payload's files: the DLLs and programs tools/xp_system_payload.py takes
@@ -2422,6 +2481,8 @@ static void InstallXpSystemFiles(HKEY record)
 {
     static WCHAR mediaFolder[520], search[520], source[520], target[520];
     static WCHAR earlier[XPSYS_MAX_FILES][MAX_PATH];         /* names an earlier install holds */
+    static WCHAR earlierVersion[XPSYS_MAX_FILES][XPSYS_VERSION_TEXT_CHARS];   /* ... and the versions */
+    static WCHAR heldVersion[XPSYS_VERSION_TEXT_CHARS];
     static BOOL  earlierStillShipped[XPSYS_MAX_FILES];
     static WIN32_FIND_DATAW found;
     int earlierCount, i, recorded = 0;
@@ -2441,6 +2502,9 @@ static void InstallXpSystemFiles(HKEY record)
         WCHAR valueName[32]; ULONG p = 0;
         WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)i);
         RegGetExWrapperSz(valueName, earlier[i], MAX_PATH);
+        p = 0;
+        WAppendAscii(valueName, &p, "XpSysFileVersion"); WAppendUInt(valueName, &p, (unsigned)i);
+        RegGetExWrapperSz(valueName, earlierVersion[i], XPSYS_VERSION_TEXT_CHARS);
         earlierStillShipped[i] = FALSE;
     }
 
@@ -2448,7 +2512,7 @@ static void InstallXpSystemFiles(HKEY record)
     find = FindFirstFileW(search, &found);
     if (find != INVALID_HANDLE_VALUE) {
         do {
-            BOOL present, heldBefore = FALSE, kept = FALSE, done;
+            BOOL present, heldBefore = FALSE, kept = FALSE, done, anotherProgramsRuntime;
             ULONG p = 0;
             if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
             if (!IsXpSystemPayloadFile(found.cFileName)) continue;
@@ -2461,9 +2525,12 @@ static void InstallXpSystemFiles(HKEY record)
                 }
 
             present = FileExists(target);
+            /* A Direct3D runtime file ExWrapper did not put there: not touched,
+               not counted, not recorded. */
+            anotherProgramsRuntime = present && !heldBefore && IsDirect3DRuntimeFile(found.cFileName);
             if (!present)
                 done = CopyFileW(source, target, TRUE);
-            else if (CompareFileVersions(source, target) > 0)
+            else if (!anotherProgramsRuntime && CompareFileVersions(source, target) > 0)
                 done = CopyOne(source, target);              /* an older copy: updated */
             else
                 done = kept = TRUE;                           /* the same or a newer one: kept */
@@ -2477,9 +2544,16 @@ static void InstallXpSystemFiles(HKEY record)
             LogAppend(g_line);
 
             if (!done) g_problems++;
+            if (anotherProgramsRuntime) continue;            /* that program's own copy */
             if (done && !heldBefore) SharedDllAddReference(target, present);
-            if ((done || heldBefore) && record && recorded < XPSYS_MAX_FILES)
+            if ((done || heldBefore) && record && recorded < XPSYS_MAX_FILES) {
+                /* the name, and the version ExWrapper's reference counts: the
+                   media's copy when ExWrapper put it there (a swap the file in
+                   use defers to the restart included), else the one found */
+                FileVersionText(done && !kept ? source : target, heldVersion);
+                RegRecordItem(record, "XpSysFileVersion", recorded, heldVersion);
                 RegRecordItem(record, "XpSysFile", recorded++, found.cFileName);
+            }
             if ((done || heldBefore) && WSameFileName(found.cFileName, L"faultrep.dll"))
                 faultrepHeld = TRUE;
         } while (FindNextFileW(find, &found));
@@ -2489,7 +2563,7 @@ static void InstallXpSystemFiles(HKEY record)
     /* A file an earlier installation added that this media no longer carries:
        its reference is given back like at uninstall. */
     for (i = 0; i < earlierCount; i++)
-        if (earlier[i][0] && !earlierStillShipped[i]) ReleaseXpSystemFile(earlier[i]);
+        if (earlier[i][0] && !earlierStillShipped[i]) ReleaseXpSystemFile(earlier[i], earlierVersion[i]);
 
     if (record) RegSetDword(record, L"XpSysFileCount", (DWORD)recorded);
 
@@ -2502,12 +2576,16 @@ static void InstallXpSystemFiles(HKEY record)
    removed only when no other program uses it. */
 static void RemoveXpSystemFiles(void)
 {
-    static WCHAR name[MAX_PATH];
+    static WCHAR name[MAX_PATH], countedVersion[XPSYS_VERSION_TEXT_CHARS];
     int i, count = (int)RegGetExWrapperDword(L"XpSysFileCount");
     for (i = 0; i < count && i < XPSYS_MAX_FILES; i++) {
         WCHAR valueName[32]; ULONG p = 0;
         WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)i);
-        if (RegGetExWrapperSz(valueName, name, MAX_PATH) && name[0]) ReleaseXpSystemFile(name);
+        if (!RegGetExWrapperSz(valueName, name, MAX_PATH) || !name[0]) continue;
+        p = 0;
+        WAppendAscii(valueName, &p, "XpSysFileVersion"); WAppendUInt(valueName, &p, (unsigned)i);
+        RegGetExWrapperSz(valueName, countedVersion, XPSYS_VERSION_TEXT_CHARS);   /* empty when absent */
+        ReleaseXpSystemFile(name, countedVersion);
     }
 }
 
@@ -2545,7 +2623,7 @@ static void RemoveXpSystemFiles(void)
   The staged copies stay in <install dir>\sysaug: they are what was installed
   on this machine (the acceptance test compares system32 with them).
 ===========================================================================*/
-#define SYSAUG_MAX_DLLS       40u             /* the recipe names 18 today           */
+#define SYSAUG_MAX_DLLS       40u             /* the recipe names 23 today           */
 #define SYSAUG_MAX_FILE_BYTES (32u << 20)     /* shell32, the largest, is ~2.3 MB    */
 #define SYSAUG_OUTPUT_SLACK   (1u << 20)      /* room for the appended .exfwd section */
 #define SYSAUG_CATALOG_BYTES  (256u << 10)

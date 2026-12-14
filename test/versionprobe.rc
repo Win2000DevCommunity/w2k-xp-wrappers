@@ -1,9 +1,11 @@
 /*===========================================================================
   versionprobe.rc -- the version resource of the version test's probe DLLs.
-  Built twice, with VERSIONPROBE_PRODUCT_MAJOR 14 (VERPRB14.DLL: the product
-  version of the Office 2010 family, which the module policy names) and 11
-  (VERPRB11.DLL: a product the policy does not name). ExVersion reads only
-  the numeric product version of VS_FIXEDFILEINFO, as ExCompat does.
+  Built three times, with VERSIONPROBE_PRODUCT_MAJOR 14 (VERPRB14.DLL: the
+  product version of the Office 2010 family, which the module policy names),
+  11 (VERPRB11.DLL: a product the policy does not name) and 5 (VERPRBD3.DLL:
+  the product version of Windows XP's own d3d9.dll, 5.3.2600, which the
+  policy does not name either). ExVersion reads only the numeric product
+  version of VS_FIXEDFILEINFO, as ExCompat does.
 ===========================================================================*/
 #ifndef VERSIONPROBE_PRODUCT_MAJOR
 #define VERSIONPROBE_PRODUCT_MAJOR 14

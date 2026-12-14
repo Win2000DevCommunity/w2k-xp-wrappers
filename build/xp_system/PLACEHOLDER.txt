@@ -5,6 +5,9 @@ at all:
     dwwin.exe     the error report dialog faultrep.dll starts (10.0.5815.0)
     dumprep.exe   the queued-report helper faultrep.dll starts (5.1.2600.5512)
     credui.dll    Windows XP's credential prompt (5.1.2600.5512)
+    d3d9.dll      Windows XP's Direct3D 9 runtime, DirectX 9.0c (5.3.2600.5512)
+    d3d8.dll      Windows XP's Direct3D 8 runtime (5.3.2600.5512)
+    d3d8thk.dll   Windows XP's Direct3D kernel thunks (5.3.2600.5512)
 
 Why: Office 2010's ink components -- the Tablet PC ink objects in Common Files\
 Microsoft Shared\INK (INKOBJ.DLL, INKDIV.DLL) and the pen input service
@@ -17,13 +20,21 @@ Windows 2000 lacks are ExNtdll's (through the augmented ntdll.dll). Outlook's
 MAPI layer (OLMAPI32.DLL) and SharePoint Workspace (GROOVE.EXE) load credui.dll
 for their "Connect to <server>" password prompt; the Credential Manager helpers
 it imports from advapi32 and Windows 2000 lacks are ExAdvapi's (through the
-augmented advapi32.dll).
+augmented advapi32.dll). PowerPoint 2010 loads d3d9.dll at start-up (and
+does not start without it), as DirectX 8 and 9 programs load d3d9.dll or
+d3d8.dll; both reach the display driver through d3d8thk.dll, whose gdi32
+imports DdEntry1..56 are ExGdi's (through the augmented gdi32.dll), each
+entering Windows 2000 gdi32's own system call of the same kernel service.
 
 The installer copies this folder's files (its xpsys\ payload) into system32 as
 shared files: a copy of the same or a newer version that another program
-installed is kept (an older one is updated), ExWrapper's use is counted under
+installed is kept (an older one is updated; a Direct3D file another program
+installed -- Microsoft's DirectX redistributable for Windows 2000 -- is always
+kept as it is, uncounted), ExWrapper's use is counted under
 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs, and the uninstaller
-removes a file only when no other program counts on it. With faultrep.dll it
+removes a file only when no other program counts on it and it is still the
+version ExWrapper counted (a program that replaced it without counting itself
+made it its own). With faultrep.dll it
 also registers the event sources Windows XP names it for ("Application Error",
 "Application Hang", "System Error") when the machine has none of that name.
 
@@ -34,6 +45,7 @@ Windows XP SP3 (x86) media with:
 
 The tool checks every file (an x86 image whose fixed file version is the
 expected release). Without them the package still builds and installs; only
-Office's ink components then miss msvcp60.dll and faultrep.dll, and Outlook and
-SharePoint Workspace cannot show their password prompt (install the files from
-another Microsoft package that carries them, or copy XP's into system32).
+Office's ink components then miss msvcp60.dll and faultrep.dll, Outlook and
+SharePoint Workspace cannot show their password prompt, and PowerPoint does not
+start for want of Direct3D 9 (install the files from another Microsoft package
+that carries them, or copy XP's into system32).

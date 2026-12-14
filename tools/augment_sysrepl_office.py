@@ -40,6 +40,8 @@ import tables of the Office 2010 Professional Plus binaries:
               CredpEncodeCredential completing XP's set (ExAdvapi,
               modules/exadvapi/exadvapi_credp.c)
   shlwapi   OLMAPI32.DLL: SHCreateStreamOnFileEx;  GROOVE.EXE: StrCmpLogicalW
+  gdi32     d3d8thk.dll (Windows XP's Direct3D kernel thunks, which d3d9.dll
+              imports -- PowerPoint loads d3d9.dll at start-up): DdEntry1..56
   ws2_32    CSI.DLL: WSANSPIoctl
   iphlpapi  OLMAPI32.DLL (Outlook's MAPI layer, delay-loaded with Windows
               2000's own connection functions): GetBestInterfaceEx
@@ -209,7 +211,7 @@ in /tmp/claude-0/w2kpristine, which assemble_package.sh's recipe check reads
 too): a DLL this script adds to the set, or must rebuild, is copied from there
 under its own name -- OLE32.DLL 5.0.2195.7034, SHLWAPI.DLL 5.0.3900.7032,
 OLEAUT32.DLL 2.40.4522.0, CRYPT32.DLL 5.131.2195.6926, COMCTL32.DLL
-5.81.3502.6601, WINSPOOL.DRV 5.0.2195.6659. The earlier form names the files
+5.81.3502.6601, WINSPOOL.DRV 5.0.2195.6659, GDI32.DLL 5.0.2195.7011. The earlier form names the files
 one by one and still works:
     augment_sysrepl_office.py build/sysrepl_rollup1 <pristine ole32.dll> <pristine shlwapi.dll>
                               [<pristine oleaut32.dll> [<pristine crypt32.dll>
@@ -314,6 +316,15 @@ FORWARDERS = {
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
     "USER32.DLL": [("DisableProcessWindowsGhosting", "ExUser.DisableProcessWindowsGhosting")],
+    # Windows XP's DirectDraw / Direct3D kernel entry points DdEntry1..56, which
+    # Windows XP's d3d8thk.dll imports by name -- the road from Direct3D 9
+    # (d3d9.dll) and Direct3D 8 to the display driver; PowerPoint 2010 loads
+    # d3d9.dll at start-up. Each enters Windows 2000 gdi32's own system-call
+    # stub of the same kernel service (ExGdi, modules/exgdi/exgdi_ddentry.c).
+    # By name, so the next free ordinals serve. DdEntry0 (NtGdiDxgGenericThunk)
+    # is a Windows XP kernel service Windows 2000 does not have, and no one
+    # imports it.
+    "GDI32.DLL": [("DdEntry%d" % number, "ExGdi.DdEntry%d" % number) for number in range(1, 57)],
     # Windows XP's minidump writer and reader (modules/exdbghelp/). Looked up
     # by name (GetProcAddress), so the next free ordinals serve.
     "DBGHELP.DLL": [(name, "ExDbghelp." + name) for name in (

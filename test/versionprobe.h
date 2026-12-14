@@ -1,16 +1,19 @@
 /*===========================================================================
   versionprobe.h -- what the on-target test of ExVersion measures, shared by
-                    VERSIONT.EXE (test/versiontest.c) and its two probe DLLs,
-                    VERPRB14.DLL and VERPRB11.DLL (test/versionprobe.c).
+                    VERSIONT.EXE (test/versiontest.c) and its three probe
+                    DLLs, VERPRB14.DLL, VERPRB11.DLL and VERPRBD3.DLL
+                    (test/versionprobe.c).
 
   ExVersion decides how to answer a version call by the module the call
   comes from, so the same measurement (versionprobe_measure.c) is compiled
-  into each of the three binaries and run there: from the test program
+  into each of the four binaries and run there: from the test program
   (whose image carries no version resource), from a DLL whose version
-  resource gives product version 14 (the Office 2010 family's) and from one
-  giving product version 11. Each measurement calls the five version
-  functions through a table, so the same routine also measures Windows
-  2000's own functions (the augmented kernel32's ordinal-only aliases).
+  resource gives product version 14 (the Office 2010 family's), from one
+  giving product version 11, and from one whose export directory names it
+  d3d9.dll (the Direct3D runtime, to ExVersion). Each measurement calls the
+  five version functions through a table, so the same routine also measures
+  Windows 2000's own functions (the augmented kernel32's ordinal-only
+  aliases).
 ===========================================================================*/
 #ifndef VERSIONPROBE_H
 #define VERSIONPROBE_H
@@ -103,6 +106,10 @@ BOOL VpXpAnswer(int request, BYTE productType, DWORD *error);
 
 /* Measure the five functions of `functions` from the calling module. */
 void VpMeasure(const VP_FUNCTIONS *functions, VP_REPORT *report);
+
+/* Request `request` exactly as the measurement makes it to VerifyVersionInfoW:
+   the structure, its type mask and its condition mask. */
+void VpRequest(int request, VP_OSVERSIONINFOEXW *requested, DWORD *typeMask, ULONGLONG *conditionMask);
 
 /* The probe DLLs' exports (test/versionprobe.def). */
 typedef void (WINAPI *VP_PROBE_VERSION)(VP_REPORT *report);

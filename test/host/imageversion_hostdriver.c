@@ -1,6 +1,6 @@
 /*===========================================================================
-  imageversion_hostdriver.c -- host-side driver for ExCompat's image product-
-  version reader (modules/excompat/exc_imageversion.c), used by
+  imageversion_hostdriver.c -- host-side driver for the image readers shared
+  by ExCompat and ExVersion (modules/excompat/exc_imageversion.c), used by
   imageversion_hosttest.py.
 
   usage:
@@ -11,6 +11,12 @@
         ExcImageProductMajor on it through ExcReadMappedImage and print
         "product=<n>", "none" (no well-formed version resource) or "skip" (the
         file is not a PE image the loader could map).
+    imageversion_hostdriver fixed <pe-file>
+        The same mapping, then ExcImageFixedVersion: "file=<MS>.<LS>
+        product=<MS>.<LS> flags=<flags>" (hex) or "none" / "skip".
+    imageversion_hostdriver exportname <pe-file>
+        The same mapping, then ExcImageExportName with the 32 bytes ExVersion
+        gives it: "name=<text>" or "none" / "skip".
     imageversion_hostdriver entry <text>
         Print "product=<n>" for ExcEntryRequiredProduct(<text>) (0 = none).
     imageversion_hostdriver version <text>
@@ -47,7 +53,12 @@ static void place(unsigned char *image, size_t imageSize, unsigned long rva,
     memcpy(image + rva, file + offset, length);
 }
 
-static int command_image(const char *path)
+#define EXPORT_NAME_CAPACITY  32u      /* what ExVersion gives ExcImageExportName */
+
+/* Map the PE file at `path` as the Windows loader would; 1 when mapped, 0 when
+   the file is not an image the loader could map, -1 on a host error. The
+   caller frees *mapped. */
+static int map_image(const char *path, unsigned char **mapped)
 {
     FILE *in = fopen(path, "rb");
     long fileSize;
@@ -55,32 +66,31 @@ static int command_image(const char *path)
     unsigned long peOffset, sizeOfImage, sizeOfHeaders, sectionTable, i;
     unsigned sectionCount, optionalSize;
     size_t imageSize;
-    ULONG productMajor = 0;
 
-    if (in == NULL) { perror(path); return 2; }
+    if (in == NULL) { perror(path); return -1; }
     fseek(in, 0, SEEK_END);
     fileSize = ftell(in);
     fseek(in, 0, SEEK_SET);
     file = (unsigned char *)malloc(fileSize > 0 ? (size_t)fileSize : 1);
-    if (file == NULL) return 2;
-    if (fileSize > 0 && fread(file, 1, (size_t)fileSize, in) != (size_t)fileSize) return 2;
+    if (file == NULL) return -1;
+    if (fileSize > 0 && fread(file, 1, (size_t)fileSize, in) != (size_t)fileSize) return -1;
     fclose(in);
 
     /* What the loader needs before it can map anything at all. */
-    if (fileSize < 0x40 || load16(file) != 0x5A4D) { puts("skip"); free(file); return 0; }
+    if (fileSize < 0x40 || load16(file) != 0x5A4D) { free(file); return 0; }
     peOffset = load32(file + 0x3C);
     if (peOffset > (unsigned long)fileSize || (unsigned long)fileSize - peOffset < 24 + 96) {
-        puts("skip"); free(file); return 0;
+        free(file); return 0;
     }
     sectionCount  = load16(file + peOffset + 6);
     optionalSize  = load16(file + peOffset + 20);
     sizeOfImage   = load32(file + peOffset + 24 + 56);
     sizeOfHeaders = load32(file + peOffset + 24 + 60);
-    if (sizeOfImage == 0 || sizeOfImage > MAX_IMAGE_BYTES) { puts("skip"); free(file); return 0; }
+    if (sizeOfImage == 0 || sizeOfImage > MAX_IMAGE_BYTES) { free(file); return 0; }
 
     imageSize = ((size_t)sizeOfImage + PAGE_SIZE_BYTES - 1) & ~(size_t)(PAGE_SIZE_BYTES - 1);
     image = (unsigned char *)calloc(1, imageSize);           /* exact size: ASan guards it */
-    if (image == NULL) return 2;
+    if (image == NULL) return -1;
 
     place(image, imageSize, 0, file, (size_t)fileSize, 0, sizeOfHeaders);
     sectionTable = peOffset + 24 + optionalSize;
@@ -91,13 +101,57 @@ static int command_image(const char *path)
               file, (size_t)fileSize, load32(file + header + 20),           /* PointerToRawData */
               load32(file + header + 16));                                  /* SizeOfRawData    */
     }
+    free(file);
+    *mapped = image;
+    return 1;
+}
 
+static int command_image(const char *path)
+{
+    unsigned char *image = NULL;
+    ULONG productMajor = 0;
+    int mapped = map_image(path, &image);
+    if (mapped < 0) return 2;
+    if (mapped == 0) { puts("skip"); return 0; }
     if (ExcImageProductMajor(ExcReadMappedImage, NULL, image, &productMajor))
         printf("product=%lu\n", (unsigned long)productMajor);
     else
         puts("none");
     free(image);
-    free(file);
+    return 0;
+}
+
+static int command_fixed(const char *path)
+{
+    unsigned char *image = NULL;
+    EXC_FIXED_VERSION fixed;
+    int mapped = map_image(path, &image);
+    if (mapped < 0) return 2;
+    if (mapped == 0) { puts("skip"); return 0; }
+    if (ExcImageFixedVersion(ExcReadMappedImage, NULL, image, &fixed))
+        printf("file=%08lx.%08lx product=%08lx.%08lx flags=%lx\n",
+               (unsigned long)fixed.fileVersionMS, (unsigned long)fixed.fileVersionLS,
+               (unsigned long)fixed.productVersionMS, (unsigned long)fixed.productVersionLS,
+               (unsigned long)fixed.fileFlags);
+    else
+        puts("none");
+    free(image);
+    return 0;
+}
+
+static int command_export_name(const char *path)
+{
+    unsigned char *image = NULL;
+    char *name = (char *)malloc(EXPORT_NAME_CAPACITY);               /* exact size: ASan guards it */
+    int mapped = map_image(path, &image);
+    if (mapped < 0 || name == NULL) return 2;
+    if (mapped == 0) { puts("skip"); free(name); return 0; }
+    if (ExcImageExportName(ExcReadMappedImage, NULL, image, name, EXPORT_NAME_CAPACITY))
+        printf("name=%s\n", name);
+    else
+        puts(name[0] == 0 ? "none" : "CRASH name left behind on failure");
+    free(name);
+    free(image);
     return 0;
 }
 
@@ -132,9 +186,11 @@ static int command_version(const char *text)
 
 int main(int argc, char **argv)
 {
-    if (argc == 3 && strcmp(argv[1], "image") == 0)   return command_image(argv[2]);
-    if (argc == 3 && strcmp(argv[1], "entry") == 0)   return command_entry(argv[2]);
-    if (argc == 3 && strcmp(argv[1], "version") == 0) return command_version(argv[2]);
-    fprintf(stderr, "usage: %s image <pe-file> | entry <text> | version <text>\n", argv[0]);
+    if (argc == 3 && strcmp(argv[1], "image") == 0)      return command_image(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "fixed") == 0)      return command_fixed(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "exportname") == 0) return command_export_name(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "entry") == 0)      return command_entry(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "version") == 0)    return command_version(argv[2]);
+    fprintf(stderr, "usage: %s image|fixed|exportname <pe-file> | entry <text> | version <text>\n", argv[0]);
     return 2;
 }

@@ -1,10 +1,15 @@
 /*===========================================================================
   versionprobe.c -- the probe DLLs of the on-target test of ExVersion:
                     VERPRB14.DLL (product version 14, the Office 2010
-                    family's) and VERPRB11.DLL (product version 11).
+                    family's), VERPRB11.DLL (product version 11) and
+                    VERPRBD3.DLL (product version 5, as XP's d3d9.dll).
 
-  Both are built from this file; only their version resources differ
-  (versionprobe.rc, VERSIONPROBE_PRODUCT_MAJOR). Loaded by VERSIONT.EXE
+  All three are built from this file; only their version resources differ
+  (versionprobe.rc, VERSIONPROBE_PRODUCT_MAJOR), and VERPRBD3.DLL is linked
+  under the name d3d9.dll -- the name its export directory then carries,
+  which is how ExVersion recognises the Direct3D runtime -- and renamed
+  afterwards, so no file of that name is ever left next to the test.
+  Loaded by VERSIONT.EXE
   (versiontest.c), each measures the five version functions from its own
   code (ProbeVersion) -- ExVersion answers by the module the call comes from
   -- and keeps what GetVersionExW told its DllMain (ProbeDllMainVersion).

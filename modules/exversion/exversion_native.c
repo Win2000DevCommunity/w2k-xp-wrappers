@@ -8,7 +8,8 @@
   Windows XP's rules goes to that original unchanged. From ntdll it needs
   RtlGetVersion (what VerifyVersionInfo compares against, as on Windows XP),
   the two string routines GetVersionExA converts its text with, and the three
-  registry routines the module policy is read with.
+  registry routines the module policy and the running system's service pack
+  are read with (ExvReadRegistryValue, below).
 
   Resolution happens once per process: in DllMain (DLL_PROCESS_ATTACH runs
   under the loader lock, where GetProcAddress is always safe and kernel32 --
@@ -103,4 +104,64 @@ const EXV_NTDLL_ROUTINES *ExvNtdll(void)
 {
     if (g_resolutionState != RESOLUTION_DONE) ExvResolveNativeRoutines();
     return &g_ntdllRoutines;
+}
+
+/*===========================================================================
+  One registry value, read with ntdll's own routines: ExVersion runs in
+  winlogon and lsass and adds no dependency to them (no advapi32).
+===========================================================================*/
+#define EXV_OBJ_CASE_INSENSITIVE                 0x00000040u
+#define EXV_KEY_QUERY_VALUE                      0x00000001u
+#define EXV_KEY_VALUE_PARTIAL_INFORMATION_CLASS  2u        /* KeyValuePartialInformation */
+
+#define EXV_STATUS_OBJECT_NAME_NOT_FOUND   ((NTSTATUS)0xC0000034L)  /* no such key or value   */
+#define EXV_STATUS_OBJECT_PATH_NOT_FOUND   ((NTSTATUS)0xC000003AL)  /* a parent key is missing */
+#define EXV_STATUS_BUFFER_OVERFLOW         ((NTSTATUS)0x80000005L)  /* the value is too long  */
+#define EXV_STATUS_BUFFER_TOO_SMALL        ((NTSTATUS)0xC0000023L)
+
+/* A counted string over a NUL-terminated constant (RtlInitUnicodeString's work). */
+static void ExvCountedString(EXV_UNICODE_STRING *counted, const WCHAR *text)
+{
+    USHORT characters = 0;
+    while (text[characters] != 0) characters++;
+    counted->Length        = (USHORT)(characters * sizeof(WCHAR));
+    counted->MaximumLength = (USHORT)((characters + 1) * sizeof(WCHAR));
+    counted->Buffer        = (PWSTR)text;
+}
+
+EXV_REGISTRY_READING ExvReadRegistryValue(const WCHAR *keyPath, const WCHAR *valueName,
+                                          EXV_KEY_VALUE_PARTIAL_INFORMATION *value, ULONG valueBytes)
+{
+    const EXV_NTDLL_ROUTINES *ntdll = ExvNtdll();
+    EXV_UNICODE_STRING    keyName, valueNameString;
+    EXV_OBJECT_ATTRIBUTES attributes;
+    HANDLE                key = NULL;
+    NTSTATUS              status;
+    ULONG                 resultLength = 0;
+
+    if (ntdll->NtOpenKey == NULL || ntdll->NtQueryValueKey == NULL || ntdll->NtClose == NULL)
+        return ExvRegistryNotRead;
+
+    ExvCountedString(&keyName, keyPath);
+    ExvCountedString(&valueNameString, valueName);
+    attributes.Length                   = sizeof(attributes);
+    attributes.RootDirectory            = NULL;
+    attributes.ObjectName               = &keyName;
+    attributes.Attributes               = EXV_OBJ_CASE_INSENSITIVE;
+    attributes.SecurityDescriptor       = NULL;
+    attributes.SecurityQualityOfService = NULL;
+
+    status = ntdll->NtOpenKey(&key, EXV_KEY_QUERY_VALUE, &attributes);
+    if (status == EXV_STATUS_OBJECT_NAME_NOT_FOUND || status == EXV_STATUS_OBJECT_PATH_NOT_FOUND)
+        return ExvRegistryAbsent;
+    if (status != 0 || key == NULL) return ExvRegistryNotRead;
+
+    status = ntdll->NtQueryValueKey(key, &valueNameString, EXV_KEY_VALUE_PARTIAL_INFORMATION_CLASS,
+                                    value, valueBytes, &resultLength);
+    ntdll->NtClose(key);
+    if (status == EXV_STATUS_OBJECT_NAME_NOT_FOUND) return ExvRegistryAbsent;
+    /* longer than the caller's buffer: not a value of the kind the caller reads */
+    if (status == EXV_STATUS_BUFFER_OVERFLOW || status == EXV_STATUS_BUFFER_TOO_SMALL) return ExvRegistryAbsent;
+    if (status != 0) return ExvRegistryNotRead;
+    return ExvRegistryFound;
 }

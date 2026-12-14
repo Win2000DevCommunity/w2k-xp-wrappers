@@ -258,9 +258,17 @@ internals (`SaferiIsExecutableFileType` → `FUN_77df98ec`, a policy-list lookup
 marshalling additions, I_Rpc* internals, RpcError* records.
 Foundation: the matching NDR runtime version.
 
-### B8. DirectDraw / GDI device interface
-`gdi32`: DdEntry0 … DdEntry50 (51 DirectDraw HAL thunks), GdiDrawStream.
-Foundation: the DirectDraw kernel interface these thunk into.
+### B8. DirectDraw / GDI device interface — DdEntry1..56 DONE (2026-12-14)
+`gdi32`: DdEntry0 … DdEntry56 (Windows XP SP3's 57 DirectDraw / Direct3D kernel
+entry points), GdiDrawStream.
+
+**Shipped:** DdEntry1..56, the ones Windows XP's d3d8thk.dll imports (and with it
+Direct3D 9 and 8): ExGdi, through the augmented gdi32.dll, enters Windows 2000
+gdi32's own system call of the same kernel service -- Windows 2000's win32k has
+every one of them. See "Direct3D 9 on Windows 2000" below. **Not provided:**
+DdEntry0 (NtGdiDxgGenericThunk, a Windows XP kernel service Windows 2000 does not
+have; no one imports it) and GdiDrawStream (what XP's visual-style engine draws
+with: ExUxTheme never loads a visual style).
 
 ### B9. LSA policy extensions
 `advapi32`: LsaLookupNames2, LsaQueryForestTrustInformation,
@@ -1309,6 +1317,9 @@ disassembled for comparison. Findings and fixes, each implemented from XP's beha
   SetThreadContext EIP = 0x39CB426B -> RaiseException 0xE0000002) takes the main thread
   down. DirectX 9.0c is a Microsoft redistributable installed by the user, so it is a
   documented prerequisite (OFFICE_INSTALL.md), not something ExWrapper reimplements.
+  **Superseded 2026-12-14:** ExWrapper now installs Windows XP SP3's own DirectX 9.0c core
+  runtime from the user's XP SP3 media and gives it the kernel entry points it needs on Windows
+  2000's own kernel; PowerPoint starts (see "Direct3D 9 on Windows 2000" below).
 - Outlook's Social Connector imports urlmon `CoInternetSetFeatureEnabled` (Internet
   Explorer's feature control, which came with Windows XP SP2: neither Windows 2000's IE 5.01
   nor IE 6 SP1 has it), and InfoPath delay-imports it with `CreateURLMonikerEx`: ExUrlmon
@@ -2460,6 +2471,15 @@ Validated:
   every other result is as in run #34 (run #35's one failure, OFFDOC's Access size check, was the
   test's own race -- HANDOFF/STATUS.md; run #36: OFFDOC 24 of 24).
 
+**The Direct3D runtime (2026-12-14).** One exception to answer 1: in a program given another
+version, a module whose export directory names it `d3d9.dll` or `d3d8.dll` -- Windows XP's
+Direct3D runtime, which picks its kernel paths by the version it is told -- is answered the
+running system's own version (`exversion_system.c`: the shared user data's major and minor,
+ntdll.dll's build, the kernel's CSDVersion DWORD), with Windows XP's rules. Without it, `d3d9.dll`
+in PowerPoint (given Windows XP SP3 by ExCompat) would take Windows XP's kernel paths on Windows
+2000's kernel. See "Direct3D 9 on Windows 2000" below; `test/versiontest.c` gained the probe
+VERPRBD3.DLL for it.
+
 ### The test machine that did not power off (2026-12-09)
 
 **Symptom.** Some acceptance runs ended with "guest did not power off" -- runs #39 and #40 among
@@ -2490,7 +2510,8 @@ check boxes. Upgrade acceptance run #41: one report, "cleared check box '&Recove
 restart Microsoft PowerPoint'", PowerPoint gone (exit status 1), no report during the seven
 applications tested after it, and the guest powered itself off three seconds after the power
 button. PowerPoint itself starts once DirectX 9.0c is installed (checked on Windows XP SP3, whose
-own DirectX 9.0c is enough).
+own DirectX 9.0c is enough) -- and, since 2026-12-14, on Windows 2000 with ExWrapper, which
+installs that same runtime (see "Direct3D 9 on Windows 2000" below).
 
 ### Every XP-era program, not only Office: what the system DLLs export by name (2026-12-09)
 
@@ -2781,6 +2802,160 @@ reference): 69/69. Windows 2000 + ExWrapper (upgrade acceptance run #43): 69/69 
 E_FAIL and flat menus FALSE with the last error 0 as explained above, EnableTheming leaving
 ThemeActive at 0 because no visual style is named -- with every earlier on-target test unchanged,
 the start-up test 9 of 10 as before (PowerPoint: DirectX 9.0c) and Office's documents 24/24.
+
+### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
+
+**Why.** PowerPoint 2010's graphics engine (GFX.DLL) calls Direct3D 9 through a delay-load with no
+handler, so without `d3d9.dll` PowerPoint ends at start (0xC06D007E, then MSO's hang detector): the one
+Office application of ten that did not start. On Windows XP SP2 and later the DirectX 9.0c core runtime
+is part of Windows; on Windows 2000 it was a prerequisite the user had to install (the February 2010
+redistributable). Now Windows XP SP3's own core runtime comes with ExWrapper, taken from the user's XP
+SP3 media like ExWrapper's other XP files -- and Windows 2000's own kernel runs it.
+
+**The road from Direct3D to the display driver.** On Windows XP, `d3d9.dll` and `d3d8.dll` call
+`d3d8thk.dll` ("Direct3D kernel thunks"), whose OsThunkDd* / OsThunkD3d* functions pass straight to
+gdi32's `DdEntry1..56`, each a four-instruction system call into win32k.sys (`mov eax, n; mov edx,
+7FFE0300h; call [edx]; ret args`): Direct3DCreate9 -> OsThunkDdCreateDirectDrawObject -> DdEntry15 ->
+NtGdiDdCreateDirectDrawObject -> the driver. Windows 2000's gdi32 exports none of the DdEntry names, so
+XP's `d3d8thk.dll` cannot even load there.
+
+**Windows 2000's kernel has every one of those services.** Its win32k.sys implements all 56 with the
+same argument sizes -- DirectX 7's kernel interface, on which Microsoft's own DirectX 8.1 and 9.0c for
+Windows 2000 ran (their `d3d8thk.dll` made the system calls itself). Windows 2000's gdi32 even holds a
+system-call stub for each one (`mov eax, n; lea edx, [esp+4]; int 2Eh; ret args`), used by its own
+DirectDraw HAL callbacks, but exports none. Only the numbers differ: Windows XP inserted two services
+before the block, so each Windows 2000 number is XP's minus 2 (DdEntry1 = NtGdiD3dContextCreate, 0x102B
+on Windows 2000; DdEntry56 = NtGdiDdWaitForVerticalBlank, 0x1062). The table was derived name by name:
+Windows 2000 SP4's gdi32.dll with its symbol files (each stub's own name, `_NtGdiDdBlt@12`) against
+Windows XP SP3's gdi32.dll and win32k symbols (each DdEntryN's service). Two details came out of it:
+Windows 2000's win32k serves 0x103A (NtGdiDdCreateSurface) and 0x103B (NtGdiDdCreateD3DBuffer) with one
+routine -- the two bodies were identical and its linker folded them -- and a first mapping by position
+had DdEntry16 and 17 the wrong way round, which the stubs' own names corrected. Update Rollup 1's
+win32k.sys (5.0.2195.7034) has SP4's 640 services, entry for entry.
+
+**ExGdi: DdEntry1..56** (`modules/exgdi/exgdi_ddentry.c`). Each DdEntryN jumps to Windows 2000 gdi32's
+own stub for the same service, with the stack as the caller built it: the stub hands the caller's
+arguments to the kernel and returns straight to the caller with the kernel's answer. Nothing is
+converted, emulated or answered by ExGdi -- the display driver, through Windows 2000's win32k, does the
+work. Service numbers belong to a Windows build, so before the first call is passed on, the gdi32 loaded
+in the process is checked once: (1) every one of the 56 services has a stub in gdi32's code with the
+table's number and the table's argument bytes (its `ret n`); (2) fifteen gdi32 exports reach, as the
+first stub they call, the service the table expects -- twelve of Windows 2000's own DirectDraw entry
+points (GdiEntry1..15: GdiEntry11 = DdAttachSurface -> NtGdiDdAttachSurface 0x1033, ...) pin the
+numbering inside the block, CreateRoundRectRgn / GdiConvertEnhMetaFile (0x1028 / 0x1029) and
+DeleteColorSpace (0x1073) both sides of it. If anything differs -- a Windows 2000 build whose numbering
+the table does not describe -- no DdEntry reaches the kernel: each returns 0, the kernel's own "failed"
+(no DirectDraw object, DDHAL_DRIVER_NOTHANDLED), so Direct3D finds no DirectDraw driver instead of
+calling an unknown service, and the reason goes to the debugger once. The check reads only gdi32's
+code, so a thread that finds its result not yet published runs it itself and uses its own answer, and
+the first thread to claim the table publishes it: no thread ever waits for another (a waiting thread of
+higher priority could keep a preempted publisher from running on a single processor). ExGdi imports
+kernel32 alone for it. The augmented gdi32.dll forwards DdEntry1..56 by name to ExGdi (`tools/augment_sysrepl_office.py`;
+every original export, ordinal and byte of code unchanged; the recipe now names 23 system DLLs).
+DdEntry0 (NtGdiDxgGenericThunk) is a Windows XP kernel service Windows 2000 does not have, and
+`d3d8thk.dll` does not import it: not exported. GdiDrawStream (what XP's visual-style engine draws with)
+is not needed: ExUxTheme never loads a visual style.
+
+**The runtime: Windows XP SP3's own, from the user's media.** `tools/xp_system_payload.py` now also
+expands D3D9.DL_, D3D8.DL_ and D3D8THK.DL_ from the XP SP3 CD: `d3d9.dll`, `d3d8.dll` and `d3d8thk.dll`
+5.3.2600.5512, XP's DirectX 9.0c (4.09.00.0904) core -- never in git, never downloaded. The installer
+puts them into system32 with the other XP system files (shared files: a newer copy kept, SharedDLLs
+counted, removed at uninstall when no other program counts them -- and, since this round, only while
+each is still the version ExWrapper counted, recorded as XpSysFileVersion<n>: a program that replaced
+one without counting itself in SharedDLLs, as a DirectX redistributable would, made it its own), with
+one rule of their own: a copy of
+`d3d9.dll`, `d3d8.dll` or `d3d8thk.dll` that ExWrapper did not put there -- Microsoft's DirectX 8.1 or
+9.0c redistributable, whose `d3d8thk.dll` makes the system calls itself -- is that program's runtime and
+is left exactly as it is, with no reference and no record, whatever its version: XP's copies need
+ExWrapper's gdi32 exports, and one left in place of the redistributable's after an uninstall would leave
+that DirectX unable to load.
+
+**XP's d3d9.dll was written for Windows 2000 too -- and decides by the version it is told.** Ghidra 10.4
+with XP's own symbol file (d3d9.dll 5.3.2600.5512, lab only) finds three version tests:
+* `SetVBSwapStatus`, called from `D3DDllMain` (GetVersionExA at 0x4FE526B4): on NT 5.0 it clears
+  bVBSwapEnabled (0x4FF5D7D0, set by default) and, with a service pack, sets bVBSwapWorkaround
+  (0x4FF62A8C); `CD3DDDIDX6::FlushStates` then leaves D3DHALDP2_SWAPVERTEXBUFFER out of the flags of
+  its DrawPrimitives2 calls: the vertex-buffer swapping it asks Windows XP's kernel for is off on
+  Windows 2000's;
+* `_IsWhistler` (VerifyVersionInfoA, 5.1 or later, 0x4FDFE8E2) chooses Windows XP's paths in
+  CBaseDevice::Init, CD3DDDIDX8::CD3DDDIDX8, CEnum::FillInCaps, CEnum::ValidateCreateDevice and
+  D3D9QueryDirectDrawObject;
+* `_IsFileDigitallySigned` (GetVersionExA, 0x4FE0AA19), for GetWHQLLevel.
+`d3d8.dll` has the same SetVBSwapStatus and a VerifyVersionInfoA test of its own. In an ordinary program
+on Windows 2000 they are told Windows 2000 (ExVersion: Windows 2000's own answer) and take the paths
+they have for Windows 2000.
+
+**The catch: Office's programs see Windows XP.** ExCompat's Office 2010 entries give every Office
+program -- POWERPNT.EXE among them -- Windows XP SP3 through the version fields of its PEB, and ExVersion
+answers every module of such a program that version. Inside PowerPoint, `d3d9.dll` would take Windows
+XP's kernel paths on Windows 2000's kernel. **ExVersion now answers the Direct3D runtime the running
+system's own version in a program given another one** (`exversion_answer.c`, `exversion_system.c`): a
+module whose export directory names it `d3d9.dll` or `d3d8.dll` -- the name its linker gave it, whatever
+the file is called -- gets the version of the system it actually runs on, with Windows XP's rules. That
+version is read from what the running system itself keeps, never from the PEB: major and minor from the
+shared user data the kernel fills (KUSER_SHARED_DATA), the build from the file version of the ntdll.dll
+mapped in the process (its third part), the service pack from the DWORD the kernel reads at boot
+(`HKLM\SYSTEM\CurrentControlSet\Control\Windows`, CSDVersion: major << 8 | minor; without such a DWORD,
+no service pack), through ntdll's registry routines. It is read once per process and kept; a read that
+fails for another reason than the value's absence is not kept, and that one call gets the program's
+version. Nothing changes for a program not given another version, or for any other module of one (a
+`d3d9x.dll` included). ExCompat's parser gained the two readers this needed, shared with ExVersion
+(`exc_imageversion.c`: `ExcImageFixedVersion`, the whole VS_FIXEDFILEINFO version block, and
+`ExcImageExportName`, the export directory's name, both read within the image as mapped).
+Found on the way, by the host test on a machine without a service pack: ExVersion's GetVersionExW
+wrote a given text over the one Windows 2000's function had copied from the PEB, so an empty text
+(no service pack) over the program's "Service Pack 3" left "ervice Pack 3" behind its terminator.
+Windows XP's RtlGetVersion writes only its text and terminator into the caller's buffer; ExVersion now
+puts the caller's own bytes back first and writes the given text over those.
+
+**Testing.**
+* host: `test/host/exgdi_ddentry_hosttest.py` loads Windows XP SP3's gdi32.dll (relocated) and the
+  augmented Windows 2000 gdi32.dll with the shipped ExGdi.dll into one emulator, with the kernel played
+  at both doors (XP's KiFastSystemCall through [0x7FFE0300], Windows 2000's `int 2Eh`): each of the 56
+  entries, twice, reaches the same kernel service by name with the same arguments -- through Windows
+  2000 gdi32's own stub -- and comes back with the same answer, stack and callee-saved registers as
+  XP's; gdi32 is checked once per process; a thread that loses the claim to publish the table answers
+  at once from its own check, without waiting and without a second debugger line; six altered gdi32
+  builds are refused (every DdEntry 0, nothing reaches the kernel). 2437 checks, 0 failures; the four
+  mutants tried (DdEntry16 and 17 swapped, DdEntry26's argument bytes, a losing thread that reports
+  too, a losing thread that takes the unpublished table) all caught. `test/host/exversion_hosttest.py`: the Direct3D rule --
+  `d3d9.dll` and `D3D8.DLL` callers in a program given Windows XP SP3 get 5.0.2195 "Service Pack 4"
+  (with a service pack 3, none, a value that is not a DWORD, a registry unreadable once and then
+  readable), while `d3d9x.dll`, the program and every other module keep XP SP3's: 70,181 checks, 0
+  failures; the previous ExVersion fails exactly the new cases. `test/host/imageversion_hosttest.py`:
+  the fixed version block and the export name against pefile on every Windows XP SP3 and Windows 2000
+  system32 image and 400 fuzzed images (ASan): 52 checks, 0 failures.
+* target: `test/d3d9test.c` (D3D9TEST.EXE) walks the road on the installed system and takes every
+  expectation from the machine itself (GDI's mode, the display device, ddraw's own object and caps):
+  gdi32's DdEntry1..56 and the file that answers DdEntry15; the kernel's DirectDraw object made,
+  queried and deleted through DdEntry15 / 41 / 20 and through `d3d8thk.dll`'s OsThunk functions;
+  Direct3DCreate9 and Direct3DCreate8 -- adapters, identifier (PCI vendor and device), display mode,
+  mode list, and the hardware device present exactly when the driver reported Direct3D to the kernel.
+  Windows XP SP3 (the reference): 20/20. Windows 2000 + ExWrapper (upgrade acceptance runs #45 to
+  #47, GOFFAES3): 20/20 -- DdEntry15 answered by ExGdi.dll through the augmented gdi32; the kernel
+  makes the display's DirectDraw object, queries it and deletes it once, directly and through
+  `d3d8thk.dll`; Direct3DCreate9 and Direct3DCreate8 find the adapter (PCI 1013:00B8, "Cirrus Logic
+  5446 Compatible Graphics Adapter", driver vga.dll), its 800x600 mode among 20, and no hardware
+  device (D3DERR_NOTAVAILABLE, as on Windows XP: the driver reports no Direct3D). The test VMs'
+  Cirrus driver has DirectDraw hardware on Windows XP and none on Windows 2000
+  (DDCAPS_NOHARDWARE), and Windows 2000's kernel still makes the object -- describing the display in
+  GDI's bits per pixel, without a size -- which the test first did not expect (run #44: 17/20, the
+  three kernel lines; the test now takes the expectation from ddraw.dll's own DirectDrawCreate).
+  Neither test VM's display driver offers Direct3D, so on the target the road is walked up to the
+  hardware device's absence: the Direct3D services themselves (NtGdiD3dContextCreate,
+  NtGdiD3dDrawPrimitives2, ...) are entered there only by a driver that has them, and their
+  plumbing -- every one of the 56 entries -- is held to Windows XP's by the host test.
+  `test/versiontest.c` gained VERPRBD3.DLL (linked as `d3d9.dll` and renamed, so its export
+  directory carries that name) and the running system read independently of ExVersion (the shared
+  user data, ntdll.dll's version resource through the resource functions, CSDVersion through
+  advapi32), with the shared verify unit as the oracle of Windows XP's verdicts for its numbers:
+  Windows XP SP3 24/24; Windows 2000 + ExWrapper 29/29, and with the program given Windows XP SP3
+  73/73 -- VERPRBD3.DLL, its DllMain included, is answered 5.0.2195 "Service Pack 4" (GetVersion
+  0x08930005; "2000-sp4-or-later" TRUE, "xp-sp3-or-later" FALSE with ERROR_OLD_WIN_VERSION) while
+  every other module of the program gets Windows XP SP3's. **PowerPoint starts** ("Presentation1 -
+  Microsoft PowerPoint" in 4 to 5 seconds, its ribbon, slide pane and notes drawn): the start-up test
+  10 of 10 for the first time (runs #44 to #47), every earlier on-target test unchanged, Office's
+  documents 24/24.
 
 ### InfoPath reads a directory object's security descriptor: Windows XP's activeds #29 / #30 (ExAds) (2026-12-09)
 
@@ -4375,15 +4550,17 @@ by `tools/augment_sysrepl_office.py`.
 
 DEFERRED — the WebGL / Direct3D path (**inert on W2K**, not a blocker). The sweep also reports
 ~20 security-enhanced CRT functions (`sprintf_s`, `wcscpy_s`, `_ftol2`, `__CxxFrameHandler3`, …)
-imported from `msvcrt` **only** by `d3dcompiler_47.dll`, and a missing `d3d9.dll` imported
+imported from `msvcrt` **only** by `d3dcompiler_47.dll`, and `d3d9.dll` imported
 **only** by `libGLESv2.dll`. Both are the ANGLE/WebGL hardware-acceleration path: `libGLESv2`,
 `libEGL` and `d3dcompiler_47` are demand-loaded (not statically imported by `mypal.exe`, `xul`,
-`mozglue` or `plugin-container`), and the whole path needs Direct3D 9, which does not exist on
-Windows 2000. So these imports are never resolved at start-up and never during ordinary
-browsing; Mypal falls back to software rendering exactly as on any machine without a usable
-D3D9. They would only be worth implementing to chase WebGL, which is independently blocked by
-the absent `d3d9.dll`. If ever wanted, the 20 CRT `*_s`/`_ftol2`/C++-EH entry points go in
-ExMsvcrt and forward from the augmented msvcrt, the same pattern as the existing ExMsvcrt work.
+`mozglue` or `plugin-container`), and the whole path needs Direct3D 9. So these imports are
+never resolved at start-up and never during ordinary browsing; Mypal falls back to software
+rendering exactly as on any machine without a usable D3D9. Since 2026-12-14 Windows 2000 with
+ExWrapper and the user's XP SP3 media has Windows XP's own `d3d9.dll` ("Direct3D 9 on Windows
+2000"), which satisfies `libGLESv2.dll`'s import; what still stands between Mypal and WebGL is
+`d3dcompiler_47.dll`'s CRT imports (WebGL on Windows 2000 has not been tried). If ever wanted,
+the 20 CRT `*_s`/`_ftol2`/C++-EH entry points go in ExMsvcrt and forward from the augmented
+msvcrt, the same pattern as the existing ExMsvcrt work.
 
 Also delay-load only (never load-blocking): `api-ms-win-core-winrt-*` (WinRT — absent on W2K,
 guarded by Gecko and never called).

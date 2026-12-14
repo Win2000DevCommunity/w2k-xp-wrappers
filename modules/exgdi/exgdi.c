@@ -10,8 +10,10 @@
       GDI objects have no field for it. The round-trip contract (what you set is
       what you get) is preserved exactly.
 
-  (The 51 DdEntryN DirectDraw thunks and GdiDrawStream require the DirectDraw
-  device interface and are tracked in DEFERRED_LOWLEVEL.md.)
+  DdEntry1 .. DdEntry56, Windows XP's DirectDraw / Direct3D kernel entry points
+  that XP's d3d8thk.dll (and through it Direct3D 9) imports, are in
+  exgdi_ddentry.c. GdiDrawStream, which XP's visual-style engine draws with, is
+  not provided: ExUxTheme never loads a visual style.
 ===========================================================================*/
 #include "excore.h"
 

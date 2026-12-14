@@ -1,7 +1,8 @@
 /*===========================================================================
-  exc_imageversion.c -- the product version of a mapped PE image, and the
-                        version and product qualifier of an AppCompat entry
-                        (see exc_imageversion.h for what and why). Pure
+  exc_imageversion.c -- the version resource and export name of a mapped PE
+                        image, and the version and product qualifier of an
+                        AppCompat entry (see exc_imageversion.h for what and
+                        why). Pure
                         computation: no Win32 calls and no allocation, so the
                         same source builds into ExCompat.dll, ExVersion.dll and
                         the host unit test.
@@ -22,7 +23,12 @@
 #define EXC_OPT_SIZE_OF_IMAGE      56u
 #define EXC_OPT_DIRECTORY_COUNT    92u
 #define EXC_OPT_DIRECTORIES        96u
+#define EXC_DIRECTORY_EXPORT       0u
 #define EXC_DIRECTORY_RESOURCE     2u
+/* IMAGE_EXPORT_DIRECTORY: Characteristics, TimeDateStamp, MajorVersion and
+   MinorVersion (two WORDs), then Name -- the RVA of the DLL's own name. */
+#define EXC_EXPORT_DIRECTORY_BYTES 40u
+#define EXC_EXPORT_NAME_RVA        12u
 /* The NT header must lie in the image's first page, which every mapped image
    has: 248 bytes is the PE32 NT header with its 16 data directories. */
 #define EXC_HEADER_PAGE            0x1000u
@@ -36,8 +42,14 @@
 #define EXC_VERSION_FIXED_BYTES    52u
 #define EXC_VERSION_HEAD_BYTES     (EXC_VERSION_FIXED_OFFSET + EXC_VERSION_FIXED_BYTES)
 /* Within VS_FIXEDFILEINFO: dwSignature, dwStrucVersion, dwFileVersionMS,
-   dwFileVersionLS, then dwProductVersionMS -- the fifth DWORD. */
+   dwFileVersionLS, dwProductVersionMS, dwProductVersionLS, dwFileFlagsMask,
+   dwFileFlags, ... -- each a DWORD, by index. */
+#define EXC_FIXED_FILE_MS_INDEX    2u
+#define EXC_FIXED_FILE_LS_INDEX    3u
 #define EXC_FIXED_PRODUCT_MS_INDEX 4u
+#define EXC_FIXED_PRODUCT_LS_INDEX 5u
+#define EXC_FIXED_FLAGS_MASK_INDEX 6u
+#define EXC_FIXED_FLAGS_INDEX      7u
 
 BOOL ExcReadMappedImage(void *readerContext, const BYTE *address, void *buffer, ULONG size)
 {
@@ -125,43 +137,58 @@ static BOOL ExcDescendResourceTree(const EXC_RESOURCE_TREE *tree, ULONG director
     return TRUE;
 }
 
-BOOL ExcImageProductMajor(EXC_IMAGE_READER read, void *readerContext,
-                          const BYTE *imageBase, ULONG *productMajor)
+/* The PE32 NT header of the image mapped at imageBase, and its SizeOfImage.
+   The NT header is required to lie in the first page -- always mapped -- so it
+   is read before SizeOfImage is known. */
+static BOOL ExcReadNtHeader(EXC_IMAGE_READER read, void *readerContext, const BYTE *imageBase,
+                            BYTE header[EXC_PE32_NT_HEADER_BYTES], ULONG *sizeOfImage)
 {
-    BYTE  header[EXC_PE32_NT_HEADER_BYTES];
-    BYTE  dataEntry[8];                       /* IMAGE_RESOURCE_DATA_ENTRY: RVA, Size */
-    BYTE  versionHead[EXC_VERSION_HEAD_BYTES];
     BYTE  dosField[4];
-    ULONG peOffset, directoryCount, nameLevel, languageLevel, dataEntryOffset;
-    const BYTE *optional;
-    EXC_RESOURCE_TREE tree;
+    ULONG peOffset;
 
-    if (imageBase == NULL || productMajor == NULL) return FALSE;
-
-    /* DOS header: "MZ", then e_lfanew at 0x3C. The NT header is required to lie
-       in the first page -- always mapped -- so it is read before SizeOfImage
-       is known. */
+    if (imageBase == NULL) return FALSE;
+    /* DOS header: "MZ", then e_lfanew at 0x3C. */
     if (!read(readerContext, imageBase, dosField, 2) || ExcLoadU16(dosField) != 0x5A4D) return FALSE;
     if (!read(readerContext, imageBase + 0x3C, dosField, 4)) return FALSE;
     peOffset = ExcLoadU32(dosField);
     if (peOffset > EXC_HEADER_PAGE - EXC_PE32_NT_HEADER_BYTES) return FALSE;
-    if (!read(readerContext, imageBase + peOffset, header, sizeof(header))) return FALSE;
+    if (!read(readerContext, imageBase + peOffset, header, EXC_PE32_NT_HEADER_BYTES)) return FALSE;
     if (ExcLoadU32(header) != 0x00004550) return FALSE;                    /* "PE\0\0" */
+    if (ExcLoadU16(header + EXC_PE_OPTIONAL_HEADER) != EXC_PE32_MAGIC) return FALSE;
+    *sizeOfImage = ExcLoadU32(header + EXC_PE_OPTIONAL_HEADER + EXC_OPT_SIZE_OF_IMAGE);
+    return TRUE;
+}
 
-    optional = header + EXC_PE_OPTIONAL_HEADER;
-    if (ExcLoadU16(optional) != EXC_PE32_MAGIC) return FALSE;
-    directoryCount = ExcLoadU32(optional + EXC_OPT_DIRECTORY_COUNT);
-    if (directoryCount <= EXC_DIRECTORY_RESOURCE) return FALSE;
+/* Data directory `index` of a PE32 NT header: FALSE when the header has fewer
+   directories, or the directory is empty or does not fit in the image. */
+static BOOL ExcDataDirectory(const BYTE header[EXC_PE32_NT_HEADER_BYTES], ULONG sizeOfImage, ULONG index,
+                             ULONG *rva, ULONG *size)
+{
+    const BYTE *optional = header + EXC_PE_OPTIONAL_HEADER;
+    if (ExcLoadU32(optional + EXC_OPT_DIRECTORY_COUNT) <= index) return FALSE;
+    *rva  = ExcLoadU32(optional + EXC_OPT_DIRECTORIES + index * 8);
+    *size = ExcLoadU32(optional + EXC_OPT_DIRECTORIES + index * 8 + 4);
+    return *rva != 0 && *rva <= sizeOfImage && *size <= sizeOfImage - *rva;
+}
 
+BOOL ExcImageFixedVersion(EXC_IMAGE_READER read, void *readerContext,
+                          const BYTE *imageBase, EXC_FIXED_VERSION *fixed)
+{
+    BYTE  header[EXC_PE32_NT_HEADER_BYTES];
+    BYTE  dataEntry[8];                       /* IMAGE_RESOURCE_DATA_ENTRY: RVA, Size */
+    BYTE  versionHead[EXC_VERSION_HEAD_BYTES];
+    const BYTE *fixedInfo;
+    ULONG nameLevel, languageLevel, dataEntryOffset;
+    EXC_RESOURCE_TREE tree;
+
+    if (fixed == NULL) return FALSE;
+    if (!ExcReadNtHeader(read, readerContext, imageBase, header, &tree.sizeOfImage)) return FALSE;
+    if (!ExcDataDirectory(header, tree.sizeOfImage, EXC_DIRECTORY_RESOURCE, &tree.rva, &tree.size) ||
+        tree.size < 16)
+        return FALSE;
     tree.read          = read;
     tree.readerContext = readerContext;
     tree.imageBase     = imageBase;
-    tree.sizeOfImage   = ExcLoadU32(optional + EXC_OPT_SIZE_OF_IMAGE);
-    tree.rva           = ExcLoadU32(optional + EXC_OPT_DIRECTORIES + EXC_DIRECTORY_RESOURCE * 8);
-    tree.size          = ExcLoadU32(optional + EXC_OPT_DIRECTORIES + EXC_DIRECTORY_RESOURCE * 8 + 4);
-    if (tree.rva == 0 || tree.size < 16 || tree.rva > tree.sizeOfImage ||
-        tree.size > tree.sizeOfImage - tree.rva)
-        return FALSE;
 
     /* type RT_VERSION -> its first name -> that name's first language, whose
        entry is a data entry (not a further subdirectory) */
@@ -181,11 +208,57 @@ BOOL ExcImageProductMajor(EXC_IMAGE_READER read, void *readerContext,
                            ExcLoadU32(dataEntry), versionHead, sizeof(versionHead)))
         return FALSE;
     if (ExcLoadU16(versionHead + 2) < EXC_VERSION_FIXED_BYTES) return FALSE;   /* wValueLength */
-    if (ExcLoadU32(versionHead + EXC_VERSION_FIXED_OFFSET) != EXC_VS_FFI_SIGNATURE) return FALSE;
+    fixedInfo = versionHead + EXC_VERSION_FIXED_OFFSET;
+    if (ExcLoadU32(fixedInfo) != EXC_VS_FFI_SIGNATURE) return FALSE;
 
-    *productMajor = ExcLoadU32(versionHead + EXC_VERSION_FIXED_OFFSET +
-                               EXC_FIXED_PRODUCT_MS_INDEX * 4) >> 16;
+    fixed->fileVersionMS    = ExcLoadU32(fixedInfo + EXC_FIXED_FILE_MS_INDEX * 4);
+    fixed->fileVersionLS    = ExcLoadU32(fixedInfo + EXC_FIXED_FILE_LS_INDEX * 4);
+    fixed->productVersionMS = ExcLoadU32(fixedInfo + EXC_FIXED_PRODUCT_MS_INDEX * 4);
+    fixed->productVersionLS = ExcLoadU32(fixedInfo + EXC_FIXED_PRODUCT_LS_INDEX * 4);
+    fixed->fileFlags        = ExcLoadU32(fixedInfo + EXC_FIXED_FLAGS_INDEX * 4) &
+                              ExcLoadU32(fixedInfo + EXC_FIXED_FLAGS_MASK_INDEX * 4);
     return TRUE;
+}
+
+BOOL ExcImageProductMajor(EXC_IMAGE_READER read, void *readerContext,
+                          const BYTE *imageBase, ULONG *productMajor)
+{
+    EXC_FIXED_VERSION fixed;
+    if (productMajor == NULL || !ExcImageFixedVersion(read, readerContext, imageBase, &fixed)) return FALSE;
+    *productMajor = fixed.productVersionMS >> 16;
+    return TRUE;
+}
+
+BOOL ExcImageExportName(EXC_IMAGE_READER read, void *readerContext, const BYTE *imageBase,
+                        char *name, ULONG capacity)
+{
+    BYTE  header[EXC_PE32_NT_HEADER_BYTES];
+    BYTE  exportDirectory[EXC_EXPORT_DIRECTORY_BYTES];
+    ULONG sizeOfImage, directoryRva, directorySize, nameRva, length;
+
+    if (name == NULL || capacity == 0) return FALSE;
+    name[0] = 0;
+    if (!ExcReadNtHeader(read, readerContext, imageBase, header, &sizeOfImage)) return FALSE;
+    if (!ExcDataDirectory(header, sizeOfImage, EXC_DIRECTORY_EXPORT, &directoryRva, &directorySize) ||
+        directorySize < EXC_EXPORT_DIRECTORY_BYTES)
+        return FALSE;
+    if (!ExcReadImageRange(read, readerContext, imageBase, sizeOfImage, directoryRva,
+                           exportDirectory, sizeof(exportDirectory)))
+        return FALSE;
+    nameRva = ExcLoadU32(exportDirectory + EXC_EXPORT_NAME_RVA);
+    /* One character at a time: the name ends where the image may end. */
+    for (length = 0; length < capacity; length++) {
+        char character;
+        if (!ExcReadImageRange(read, readerContext, imageBase, sizeOfImage, nameRva + length, &character, 1))
+            break;                                  /* unreadable: no name */
+        name[length] = character;
+        if (character == 0) {
+            if (length != 0) return TRUE;
+            break;                                  /* an empty name */
+        }
+    }
+    name[0] = 0;                                    /* none, or longer than the caller's room */
+    return FALSE;
 }
 
 /* Parse an unsigned decimal number at *cursor, advancing it past the digits. */

@@ -13,24 +13,41 @@
 
   The same measurement (versionprobe_measure.c: GetVersion, GetVersionExW/A
   for each structure size and a size they refuse, and VerifyVersionInfoW/A
-  for thirteen requests) is made from three modules: this program (no version
-  resource), VERPRB11.DLL (product 11) and VERPRB14.DLL (product 14, whose
+  for thirteen requests) is made from four modules: this program (no version
+  resource), VERPRB11.DLL (product 11), VERPRB14.DLL (product 14, whose
   DllMain -- like SharePoint Workspace's GROOVEEX.DLL -- refuses to load below
-  Windows XP SP3). It is also made, from this program, through Windows 2000's
-  own functions (the aliases): "Windows 2000's answer". Windows XP SP3's
-  answer is derived from it: the version 5.1.2600, "Service Pack 3", service
-  pack 3.0, the machine's suite mask without the Terminal Server suite on a
-  workstation, the machine's product type, and Windows XP's verdict for each
-  request (versionprobe_measure.c).
+  Windows XP SP3) and VERPRBD3.DLL (product 5, whose export directory names it
+  d3d9.dll: to ExVersion it is the Direct3D runtime). It is also made, from
+  this program, through Windows 2000's own functions (the aliases): "Windows
+  2000's answer". Windows XP SP3's answer is derived from it: the version
+  5.1.2600, "Service Pack 3", service pack 3.0, the machine's suite mask
+  without the Terminal Server suite on a workstation, the machine's product
+  type, and Windows XP's verdict for each request (versionprobe_measure.c).
+
+  The running system's own version is read here independently of ExVersion
+  and of the PEB a program can be given another version through: major and
+  minor from the shared user data the kernel fills (KUSER_SHARED_DATA), the
+  same two and the build from the file version of the ntdll.dll mapped in
+  this process (read with the resource functions), the service pack from the
+  DWORD the kernel reads at boot (the value CSDVersion of the key
+  HKLM\SYSTEM\CurrentControlSet\Control\Windows; without such a DWORD the
+  system has no service pack).
 
   The checks:
     * exports (Windows 2000 + ExWrapper only): kernel32's five names lead to
       ExVersion.dll, the five aliases to kernel32's own code;
     * policy (idem): the module entry "*" holds "5.1.2600.3 product=14";
+    * system: the running system's version could be read (ntdll.dll's major
+      and minor are the shared user data's) and -- without /given -- is what
+      Windows answers this program;
     * exe, probe11: everything this program and VERPRB11.DLL are answered is,
       byte for byte, Windows 2000's own answer;
     * probe14-load, probe14-dllmain, probe14-*: VERPRB14.DLL loads, its
       DllMain saw Windows XP SP3, and it gets Windows XP SP3's answers;
+    * probed3-name, probed3-dllmain, probed3-native: VERPRBD3.DLL's export
+      directory names it d3d9.dll, and it is answered -- DllMain included --
+      byte for byte as this program is (a program not given another version
+      raises no question of which version the Direct3D runtime must see);
     * office-mso-load, office-grooveex-load, office-mapi (with /office
       <Office14 folder>, when Office 2010 is installed): MSO.DLL and
       GROOVEEX.DLL load in this program, which is not Office, and Simple MAPI
@@ -44,7 +61,13 @@
   module, the product-11 one and the program itself included, must get Windows
   XP SP3's answers (exe-*, probe11-*, probe14-*), the program must indeed see
   Windows XP SP3 (given-program), and ExCompat must have left kernel32's
-  forwarded VerifyVersionInfoW alone (given-verify-untouched).
+  forwarded VerifyVersionInfoW alone (given-verify-untouched). The one
+  exception is the Direct3D runtime, which drives the kernel by the version
+  it is told: VERPRBD3.DLL -- its DllMain too -- must get the running
+  system's own version with Windows XP's rules (probed3-dllmain, probed3-*),
+  the verdicts being those of the shared verify unit
+  (modules/exversion/exversion_verify.c, which the host test holds to Windows
+  XP's own ntdll.dll) for the running system's numbers.
 
   On Windows XP every module gets Windows XP's answers natively; the verdicts
   are the same, without the Windows 2000-only lines.
@@ -54,6 +77,7 @@
   number of failures.
 ===========================================================================*/
 #include "versionprobe.h"
+#include "exversion_verify.h"
 
 __declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
 __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, PVOID);
@@ -76,6 +100,10 @@ __declspec(dllimport) BOOL    WINAPI CreateProcessW(LPCWSTR, LPWSTR, PVOID, PVOI
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
 __declspec(dllimport) BOOL    WINAPI GetExitCodeProcess(HANDLE, DWORD *);
 __declspec(dllimport) BOOL    WINAPI TerminateProcess(HANDLE, UINT);
+__declspec(dllimport) HANDLE  WINAPI FindResourceW(HMODULE, LPCWSTR, LPCWSTR);
+__declspec(dllimport) HANDLE  WINAPI LoadResource(HMODULE, HANDLE);
+__declspec(dllimport) PVOID   WINAPI LockResource(HANDLE);
+__declspec(dllimport) DWORD   WINAPI SizeofResource(HMODULE, HANDLE);
 
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HANDLE, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *);
@@ -90,6 +118,7 @@ __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
 #define HKEY_LOCAL_MACHINE_       ((HANDLE)(ULONG_PTR)0x80000002UL)
 #define KEY_QUERY_VALUE_          0x0001UL
 #define REG_SZ_                   1UL
+#define REG_DWORD_                4UL
 #define INVALID_FILE_ATTRIBUTES_  0xFFFFFFFFUL
 #define FILE_ATTRIBUTE_DIRECTORY_ 0x10UL
 #define WAIT_OBJECT_0_            0UL
@@ -104,6 +133,20 @@ __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
 #define ORDINAL_NAME(ordinal)     ((LPCSTR)(ULONG_PTR)(WORD)(ordinal))
 #define CHILD_TIMEOUT_MS          120000UL
 #define XP_SP3_PACKED_VERSION     0x0A280105UL
+
+/* KUSER_SHARED_DATA, mapped read-only at the same address in every process:
+   the running system's major and minor version, as the kernel fills them. */
+#define SHARED_NT_MAJOR_VERSION   ((const volatile ULONG *)0x7FFE026CUL)
+#define SHARED_NT_MINOR_VERSION   ((const volatile ULONG *)0x7FFE0270UL)
+
+/* A version resource: RT_VERSION, resource id 1, and the signature that opens
+   its VS_FIXEDFILEINFO. */
+#define RT_VERSION_ID             16
+#define VERSION_RESOURCE_ID       1
+#define VS_FIXEDFILEINFO_SIGNATURE 0xFEEF04BDUL
+
+/* The name the Direct3D probe's export directory must carry. */
+#define DIRECT3D_EXPORT_NAME      "d3d9.dll"
 
 /* Exit codes of the child modes. */
 #define CHILD_MAPI_MSO_LOADED     0x10000UL   /* or-ed into MAPILogon's result */
@@ -416,8 +459,124 @@ static BOOL NativeFunctions(VP_FUNCTIONS *native)
 }
 
 /*===========================================================================
+  The running system's version, read without ExVersion and without the PEB.
+===========================================================================*/
+
+/* A version a module is to be answered with Windows XP's rules: its numbers
+   (the platform, suite mask and product type stay the machine's), and where
+   the verdicts on the thirteen requests come from. */
+typedef struct _GIVEN_VERSION {
+    DWORD major, minor, build;
+    WORD  servicePackMajor;
+    BOOL  verdictsFromXpTable;  /* TRUE: Windows XP SP3's answers, versionprobe_measure.c's
+                                   table (measured on Windows XP itself); FALSE: the shared
+                                   verify unit's verdicts for these numbers */
+} GIVEN_VERSION;
+
+static const GIVEN_VERSION kWindowsXpSp3 = { 5, 1, 2600, 3, TRUE };
+
+/* The file version of a loaded module, through the resource functions:
+   VS_VERSIONINFO's header (three WORDs and the key "VS_VERSION_INFO", 16
+   WCHARs with its terminator) is followed, on the next DWORD boundary, by
+   VS_FIXEDFILEINFO -- its signature, its structure version, then the file
+   version's two DWORDs. */
+static BOOL ModuleFileVersion(HMODULE module, DWORD *versionMS, DWORD *versionLS)
+{
+    enum { HEADER_BYTES = 6, KEY_BYTES = 16 * sizeof(WCHAR), FIXED_INFO_BYTES = 52 };
+    const ULONG fixedOffset = (HEADER_BYTES + KEY_BYTES + 3u) & ~3u;
+    HANDLE       found, loaded;
+    const BYTE  *resource;
+    const DWORD *fixed;
+    DWORD        size;
+
+    found = FindResourceW(module, (LPCWSTR)(ULONG_PTR)VERSION_RESOURCE_ID, (LPCWSTR)(ULONG_PTR)RT_VERSION_ID);
+    if (found == NULL) return FALSE;
+    size   = SizeofResource(module, found);
+    loaded = LoadResource(module, found);
+    resource = loaded != NULL ? (const BYTE *)LockResource(loaded) : NULL;
+    if (resource == NULL || size < fixedOffset + FIXED_INFO_BYTES) return FALSE;
+    if (*(const WORD *)(resource + 2) < FIXED_INFO_BYTES) return FALSE;    /* wValueLength */
+    fixed = (const DWORD *)(resource + fixedOffset);
+    if (fixed[0] != VS_FIXEDFILEINFO_SIGNATURE) return FALSE;
+    *versionMS = fixed[2];
+    *versionLS = fixed[3];
+    return TRUE;
+}
+
+/* The service pack the kernel read at boot: the REG_DWORD CSDVersion
+   ((major << 8) | minor); without such a DWORD the kernel reports none.
+   FALSE when the key cannot be opened. */
+static BOOL KernelServicePack(WORD *servicePackMajor)
+{
+    static const WCHAR key[] = {
+        'S','Y','S','T','E','M','\\','C','u','r','r','e','n','t','C','o','n','t','r','o','l','S','e','t','\\',
+        'C','o','n','t','r','o','l','\\','W','i','n','d','o','w','s', 0 };
+    static const WCHAR name[] = { 'C','S','D','V','e','r','s','i','o','n', 0 };
+    HANDLE handle = NULL;
+    DWORD  type = 0, value = 0, size = sizeof(value);
+
+    *servicePackMajor = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, key, 0, KEY_QUERY_VALUE_, &handle) != 0) return FALSE;
+    if (RegQueryValueExW(handle, name, NULL, &type, (BYTE *)&value, &size) == 0 &&
+        type == REG_DWORD_ && size == sizeof(value))
+        *servicePackMajor = (WORD)((value >> 8) & 0xFF);
+    RegCloseKey(handle);
+    return TRUE;
+}
+
+/* The running system's version: major and minor from the shared user data,
+   which ntdll.dll's file version must repeat; the build from that file
+   version; the service pack from the kernel's DWORD. FALSE when a part
+   cannot be read or the two sources disagree. */
+static BOOL ReadRunningSystem(GIVEN_VERSION *system)
+{
+    static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+    HMODULE ntdll = GetModuleHandleW(ntdllName);
+    DWORD   versionMS = 0, versionLS = 0;
+
+    system->major = *SHARED_NT_MAJOR_VERSION;
+    system->minor = *SHARED_NT_MINOR_VERSION;
+    system->build = 0;
+    system->servicePackMajor = 0;
+    system->verdictsFromXpTable = FALSE;
+    if (ntdll == NULL || !ModuleFileVersion(ntdll, &versionMS, &versionLS)) return FALSE;
+    system->build = versionLS >> 16;
+    if ((versionMS >> 16) != system->major || (versionMS & 0xFFFF) != system->minor) return FALSE;
+    return KernelServicePack(&system->servicePackMajor);
+}
+
+static void EmitVersionNumbers(DWORD major, DWORD minor, DWORD build, WORD servicePackMajor)
+{
+    EmitDecimal(major); Emit("."); EmitDecimal(minor); Emit("."); EmitDecimal(build);
+    Emit(" service pack "); EmitDecimal(servicePackMajor);
+}
+
+/*===========================================================================
   The checks.
 ===========================================================================*/
+
+/* The running system's version could be read; without /given it is also what
+   Windows answers this program (whose PEB then holds the system's own). */
+static void CheckRunningSystem(BOOL read, const GIVEN_VERSION *system, const VP_REPORT *native, BOOL given)
+{
+    BOOL same = native->wideEx.dwMajorVersion == system->major &&
+                native->wideEx.dwMinorVersion == system->minor &&
+                native->wideEx.dwBuildNumber  == system->build &&
+                native->wideEx.wServicePackMajor == system->servicePackMajor;
+    Verdict(read && (given || same), "system", "");
+    if (!read) {
+        Emit(" the running system's version could not be read (ntdll.dll's version resource, the shared"
+             " user data or the CSDVersion key)");
+    } else {
+        Emit(" the running system: "); EmitVersionNumbers(system->major, system->minor, system->build,
+                                                          system->servicePackMajor);
+        if (!given) Emit(same ? ", as Windows answers this program" : ", but Windows answers this program ");
+        if (!given && !same)
+            EmitVersionNumbers(native->wideEx.dwMajorVersion, native->wideEx.dwMinorVersion,
+                               native->wideEx.dwBuildNumber, native->wideEx.wServicePackMajor);
+    }
+    EndLine();
+}
 
 /* kernel32's five names lead to ExVersion.dll; the aliases to kernel32. */
 static void CheckExports(void)
@@ -501,25 +660,110 @@ static BOOL TailUntouched(const void *structure, ULONG from, ULONG to)
     return TRUE;
 }
 
-/* Windows XP SP3's answers, derived from the machine's own. */
-static void CheckXpAnswers(const char *who, const VP_REPORT *report, const VP_REPORT *native)
+/* GetVersion's packed answer on Windows NT: the major version in bits 0-7,
+   the minor in bits 8-15, the build in bits 16-29, and 0 in bits 30-31 (the
+   platform VER_PLATFORM_WIN32_NT). */
+static DWORD PackedVersionOf(const GIVEN_VERSION *version)
+{
+    return (version->major & 0xFF) | ((version->minor & 0xFF) << 8) | ((version->build & 0x3FFF) << 16);
+}
+
+/* The service-pack text Windows reports, untranslated on every language:
+   "Service Pack <n>", or an empty text for none. */
+static void ServicePackText(WORD servicePackMajor, char text[24])
+{
+    static const char prefix[] = "Service Pack ";
+    char  reversed[6];
+    int   position = 0, digits = 0;
+    DWORD value = servicePackMajor;
+
+    text[0] = 0;
+    if (servicePackMajor == 0) return;
+    while (prefix[position] != 0) { text[position] = prefix[position]; position++; }
+    do { reversed[digits++] = (char)('0' + value % 10); value /= 10; } while (value != 0);
+    while (digits > 0) text[position++] = reversed[--digits];
+    text[position] = 0;
+}
+
+/* Windows XP's verdict on request `request` for a machine running `version`:
+   for Windows XP SP3 the measured table, otherwise the shared verify unit
+   (Windows XP's RtlVerifyVersionInfo and kernel32's mapping of its status)
+   judging the request against the numbers of `version`, the machine's suite
+   mask -- without the Terminal Server suite on a workstation, as Windows
+   XP's RtlGetVersion reports it -- and the machine's product type. */
+static BOOL ExpectedVerdict(int request, const GIVEN_VERSION *version, const VP_REPORT *native, DWORD *error)
+{
+    VP_OSVERSIONINFOEXW  measured;
+    EXV_OSVERSIONINFOEXW requested, current;
+    DWORD                typeMask;
+    ULONGLONG            conditionMask;
+    BYTE                *clear;
+    ULONG                i;
+
+    if (version->verdictsFromXpTable) return VpXpAnswer(request, native->wideEx.wProductType, error);
+
+    /* the request exactly as the measurement made it */
+    VpRequest(request, &measured, &typeMask, &conditionMask);
+    clear = (BYTE *)&requested;
+    for (i = 0; i < sizeof(requested); i++) clear[i] = 0;
+    requested.dwOSVersionInfoSize = measured.dwOSVersionInfoSize;
+    requested.dwMajorVersion      = measured.dwMajorVersion;
+    requested.dwMinorVersion      = measured.dwMinorVersion;
+    requested.dwBuildNumber       = measured.dwBuildNumber;
+    requested.dwPlatformId        = measured.dwPlatformId;
+    requested.wServicePackMajor   = measured.wServicePackMajor;
+    requested.wServicePackMinor   = measured.wServicePackMinor;
+    requested.wSuiteMask          = measured.wSuiteMask;
+    requested.wProductType        = measured.wProductType;
+
+    /* the version the request is judged against */
+    clear = (BYTE *)&current;
+    for (i = 0; i < sizeof(current); i++) clear[i] = 0;
+    current.dwOSVersionInfoSize = EXV_OSVERSIONINFOEXW_SIZE;
+    current.dwMajorVersion      = version->major;
+    current.dwMinorVersion      = version->minor;
+    current.dwBuildNumber       = version->build;
+    current.dwPlatformId        = EXV_VER_PLATFORM_WIN32_NT;
+    current.wServicePackMajor   = version->servicePackMajor;
+    current.wServicePackMinor   = 0;
+    current.wSuiteMask          = native->wideEx.wSuiteMask;
+    current.wProductType        = native->wideEx.wProductType;
+    ExvHideTerminalSuiteOnWorkstation(&current);
+
+    return ExvVerifyResult(ExvVerifyVersionInfo(&requested, typeMask, conditionMask, &current), error);
+}
+
+/* The answers of `version` with Windows XP's rules -- the numbers and the
+   service-pack text of `version`, the platform, suite mask (without the
+   Terminal Server suite on a workstation), product type and reserved byte of
+   the machine -- derived from the machine's own answers `native`. */
+static void CheckGivenAnswers(const char *who, const VP_REPORT *report, const VP_REPORT *native,
+                              const GIVEN_VERSION *version)
 {
     const VP_OSVERSIONINFOEXW *w = &report->wideEx, *wb = &report->wideBase;
     const VP_OSVERSIONINFOEXA *a = &report->ansiEx, *ab = &report->ansiBase;
+    char servicePackText[24];
     BOOL ok;
     int  i;
 
-    Verdict(report->packedVersion == XP_SP3_PACKED_VERSION, who, "getversion");
-    Emit(" "); EmitHex(report->packedVersion); EndLine();
+    ServicePackText(version->servicePackMajor, servicePackText);
+
+    Verdict(report->packedVersion == PackedVersionOf(version), who, "getversion");
+    Emit(" "); EmitHex(report->packedVersion);
+    if (report->packedVersion != PackedVersionOf(version)) { Emit(" (expected "); EmitHex(PackedVersionOf(version)); Emit(")"); }
+    EndLine();
 
     ok = report->wideExResult && report->wideExError == VP_UNTOUCHED_ERROR &&
-         w->dwMajorVersion == 5 && w->dwMinorVersion == 1 && w->dwBuildNumber == 2600 && w->dwPlatformId == 2 &&
-         WideEqualsAscii(w->szCSDVersion, "Service Pack 3") &&
-         w->wServicePackMajor == 3 && w->wServicePackMinor == 0 && w->wSuiteMask == XpSuiteMask(native) &&
+         w->dwMajorVersion == version->major && w->dwMinorVersion == version->minor &&
+         w->dwBuildNumber == version->build && w->dwPlatformId == 2 &&
+         WideEqualsAscii(w->szCSDVersion, servicePackText) &&
+         w->wServicePackMajor == version->servicePackMajor && w->wServicePackMinor == 0 &&
+         w->wSuiteMask == XpSuiteMask(native) &&
          w->wProductType == native->wideEx.wProductType && w->wReserved == native->wideEx.wReserved &&
          report->wideBaseResult && report->wideBaseError == VP_UNTOUCHED_ERROR &&
-         wb->dwMajorVersion == 5 && wb->dwMinorVersion == 1 && wb->dwBuildNumber == 2600 &&
-         WideEqualsAscii(wb->szCSDVersion, "Service Pack 3") &&
+         wb->dwMajorVersion == version->major && wb->dwMinorVersion == version->minor &&
+         wb->dwBuildNumber == version->build &&
+         WideEqualsAscii(wb->szCSDVersion, servicePackText) &&
          TailUntouched(wb, VP_OSVERSIONINFOW_SIZE, VP_OSVERSIONINFOEXW_SIZE) &&
          !report->wideBadSizeResult && report->wideBadSizeError == ERROR_INSUFFICIENT_BUFFER_;
     Verdict(ok, who, "getversionexw");
@@ -530,13 +774,16 @@ static void CheckXpAnswers(const char *who, const VP_REPORT *report, const VP_RE
     Emit(" type "); EmitDecimal(w->wProductType); EndLine();
 
     ok = report->ansiExResult && report->ansiExError == VP_UNTOUCHED_ERROR &&
-         a->dwMajorVersion == 5 && a->dwMinorVersion == 1 && a->dwBuildNumber == 2600 && a->dwPlatformId == 2 &&
-         AnsiEqualsAscii(a->szCSDVersion, "Service Pack 3") &&
-         a->wServicePackMajor == 3 && a->wServicePackMinor == 0 && a->wSuiteMask == XpSuiteMask(native) &&
+         a->dwMajorVersion == version->major && a->dwMinorVersion == version->minor &&
+         a->dwBuildNumber == version->build && a->dwPlatformId == 2 &&
+         AnsiEqualsAscii(a->szCSDVersion, servicePackText) &&
+         a->wServicePackMajor == version->servicePackMajor && a->wServicePackMinor == 0 &&
+         a->wSuiteMask == XpSuiteMask(native) &&
          a->wProductType == native->wideEx.wProductType &&
          report->ansiBaseResult && report->ansiBaseError == VP_UNTOUCHED_ERROR &&
-         ab->dwMajorVersion == 5 && ab->dwMinorVersion == 1 && ab->dwBuildNumber == 2600 &&
-         AnsiEqualsAscii(ab->szCSDVersion, "Service Pack 3") &&
+         ab->dwMajorVersion == version->major && ab->dwMinorVersion == version->minor &&
+         ab->dwBuildNumber == version->build &&
+         AnsiEqualsAscii(ab->szCSDVersion, servicePackText) &&
          TailUntouched(ab, VP_OSVERSIONINFOA_SIZE, VP_OSVERSIONINFOEXA_SIZE) &&
          !report->ansiBadSizeResult && report->ansiBadSizeError == ERROR_INSUFFICIENT_BUFFER_;
     Verdict(ok, who, "getversionexa");
@@ -552,8 +799,8 @@ static void CheckXpAnswers(const char *who, const VP_REPORT *report, const VP_RE
     EndLine();
 
     for (i = 0; i < VP_REQUEST_COUNT; i++) {
-        DWORD expectedError;
-        BOOL  expected = VpXpAnswer(i, native->wideEx.wProductType, &expectedError);
+        DWORD expectedError = 0;
+        BOOL  expected = ExpectedVerdict(i, version, native, &expectedError);
         DWORD wantError = expected ? VP_UNTOUCHED_ERROR : expectedError;
         ok = report->verifyWideResult[i] == expected && report->verifyWideError[i] == wantError &&
              report->verifyAnsiResult[i] == expected && report->verifyAnsiError[i] == wantError;
@@ -564,7 +811,7 @@ static void CheckXpAnswers(const char *who, const VP_REPORT *report, const VP_RE
         Emit(" A="); Emit(report->verifyAnsiResult[i] ? "TRUE" : "FALSE");
         if (!report->verifyAnsiResult[i]) { Emit("/"); EmitDecimal(report->verifyAnsiError[i]); }
         if (!ok) {
-            Emit(" (Windows XP: "); Emit(expected ? "TRUE" : "FALSE");
+            Emit(" (Windows XP's rules: "); Emit(expected ? "TRUE" : "FALSE");
             if (!expected) { Emit("/"); EmitDecimal(expectedError); }
             Emit(")");
         }
@@ -591,6 +838,63 @@ static HMODULE LoadProbe(const char *who, const char *fileName, BOOL reportLoad)
         EndLine();
     }
     return probe;
+}
+
+/* The name a loaded module's export directory gives it (ASCII, up to
+   `capacity` - 1 characters); FALSE when it has none. The image is mapped,
+   so its headers and directories are at their RVAs. */
+static BOOL ExportDirectoryName(HMODULE module, char *name, ULONG capacity)
+{
+    const BYTE *image = (const BYTE *)module;
+    const BYTE *ntHeaders = image + *(const LONG *)(image + 0x3C);       /* e_lfanew */
+    DWORD exportRva = *(const DWORD *)(ntHeaders + 0x78);                 /* DataDirectory[0], PE32 */
+    const char *exportName;
+    ULONG i;
+
+    name[0] = 0;
+    if (*(const DWORD *)ntHeaders != 0x00004550UL || exportRva == 0) return FALSE;     /* "PE\0\0" */
+    exportName = (const char *)(image + *(const DWORD *)(image + exportRva + 12));    /* Name */
+    for (i = 0; i + 1 < capacity && exportName[i] != 0; i++) name[i] = exportName[i];
+    name[i] = 0;
+    return exportName[i] == 0;
+}
+
+static BOOL AsciiEqualsIgnoringCase(const char *left, const char *right)
+{
+    for (;; left++, right++) {
+        char x = (*left >= 'A' && *left <= 'Z') ? (char)(*left + 32) : *left;
+        char y = (*right >= 'A' && *right <= 'Z') ? (char)(*right + 32) : *right;
+        if (x != y) return FALSE;
+        if (x == 0) return TRUE;
+    }
+}
+
+/* VERPRBD3.DLL is the Direct3D runtime to ExVersion only through its export
+   directory's name: a build that lost it would test nothing. */
+static void CheckDirect3DProbeName(HMODULE probe)
+{
+    char name[32];
+    BOOL named = ExportDirectoryName(probe, name, sizeof(name)) && AsciiEqualsIgnoringCase(name, DIRECT3D_EXPORT_NAME);
+    Verdict(named, "probed3", "name");
+    Emit(" its export directory names it \""); Emit(name); Emit("\"");
+    EndLine();
+}
+
+/* What GetVersionExW told a probe's DllMain, against `expected`. */
+static void CheckDllMainSaw(const char *who, HMODULE probe, const GIVEN_VERSION *expected)
+{
+    VP_PROBE_DLLMAIN_VERSION dllMainVersion =
+        (VP_PROBE_DLLMAIN_VERSION)GetProcAddress(probe, "ProbeDllMainVersion");
+    const VP_OSVERSIONINFOEXW *seen = dllMainVersion != NULL ? dllMainVersion() : NULL;
+    Verdict(seen != NULL && seen->dwMajorVersion == expected->major && seen->dwMinorVersion == expected->minor &&
+            seen->dwBuildNumber == expected->build && seen->wServicePackMajor == expected->servicePackMajor,
+            who, "dllmain");
+    if (seen != NULL) {
+        Emit(" its DllMain saw "); EmitDecimal(seen->dwMajorVersion); Emit(".");
+        EmitDecimal(seen->dwMinorVersion); Emit("."); EmitDecimal(seen->dwBuildNumber); Emit(" \"");
+        EmitWide(seen->szCSDVersion); Emit("\"");
+    }
+    EndLine();
 }
 
 static BOOL MeasureProbe(HMODULE probe, VP_REPORT *report)
@@ -676,12 +980,13 @@ static void CheckOffice(const WCHAR *office14Folder)
 void __stdcall start(void)
 {
     static const WCHAR kernel32Name[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
-    static VP_REPORT native, exe, probe11Report, probe14Report;
-    VP_FUNCTIONS imported, nativeFunctions;
-    const WCHAR *office14Folder = NULL;
-    BOOL  augmented, given = FALSE;
-    HMODULE probe11, probe14;
-    int   t;
+    static VP_REPORT native, exe, probe11Report, probe14Report, probeD3Report;
+    VP_FUNCTIONS  imported, nativeFunctions;
+    GIVEN_VERSION runningSystem;
+    const WCHAR  *office14Folder = NULL;
+    BOOL    augmented, given = FALSE, systemRead;
+    HMODULE probe11, probe14, probeD3;
+    int     t;
 
     SplitCommandLine();
     if (TokenIs(1, "/child-load") && g_tokenCount == 3) ChildLoad(g_tokens[2]);
@@ -710,11 +1015,16 @@ void __stdcall start(void)
     VpMeasure(&imported, &exe);
     probe11 = LoadProbe("probe11", "VERPRB11.DLL", FALSE);
     probe14 = LoadProbe("probe14", "VERPRB14.DLL", TRUE);
+    probeD3 = LoadProbe("probed3", "VERPRBD3.DLL", FALSE);
+
+    systemRead = ReadRunningSystem(&runningSystem);
+    CheckRunningSystem(systemRead, &runningSystem, &native, given);
 
     if (given) {
-        /* ExCompat gave this program Windows XP SP3: every module sees it, with
-           Windows XP's rules, and kernel32's forwarded VerifyVersionInfoW is
-           ExVersion's own code, untouched */
+        /* ExCompat gave this program Windows XP SP3: every module but the
+           Direct3D runtime (below) sees it, with Windows XP's rules, and
+           kernel32's forwarded VerifyVersionInfoW is ExVersion's own code,
+           untouched */
         FARPROC verify = GetProcAddress(g_kernel32, "VerifyVersionInfoW");
         Verdict(native.packedVersion == XP_SP3_PACKED_VERSION, "given", "program");
         Emit(" the program's own version: "); EmitHex(native.packedVersion); EndLine();
@@ -724,8 +1034,9 @@ void __stdcall start(void)
             Emit(" kernel32's VerifyVersionInfoW is ExVersion's, not redirected again by ExCompat");
             EndLine();
         }
-        CheckXpAnswers("exe", &exe, &native);
-        if (probe11 != NULL && MeasureProbe(probe11, &probe11Report)) CheckXpAnswers("probe11", &probe11Report, &native);
+        CheckGivenAnswers("exe", &exe, &native, &kWindowsXpSp3);
+        if (probe11 != NULL && MeasureProbe(probe11, &probe11Report))
+            CheckGivenAnswers("probe11", &probe11Report, &native, &kWindowsXpSp3);
     } else {
         CheckSameAsNative("exe", &exe, &native);
         if (probe11 != NULL && MeasureProbe(probe11, &probe11Report))
@@ -733,18 +1044,31 @@ void __stdcall start(void)
     }
 
     if (probe14 != NULL) {
-        VP_PROBE_DLLMAIN_VERSION dllMainVersion =
-            (VP_PROBE_DLLMAIN_VERSION)GetProcAddress(probe14, "ProbeDllMainVersion");
-        const VP_OSVERSIONINFOEXW *seen = dllMainVersion != NULL ? dllMainVersion() : NULL;
-        Verdict(seen != NULL && seen->dwMajorVersion == 5 && seen->dwMinorVersion == 1 &&
-                seen->wServicePackMajor == 3, "probe14", "dllmain");
-        if (seen != NULL) {
-            Emit(" its DllMain saw "); EmitDecimal(seen->dwMajorVersion); Emit(".");
-            EmitDecimal(seen->dwMinorVersion); Emit("."); EmitDecimal(seen->dwBuildNumber); Emit(" \"");
-            EmitWide(seen->szCSDVersion); Emit("\"");
+        CheckDllMainSaw("probe14", probe14, &kWindowsXpSp3);
+        if (MeasureProbe(probe14, &probe14Report)) CheckGivenAnswers("probe14", &probe14Report, &native, &kWindowsXpSp3);
+    }
+
+    /* The Direct3D runtime: in a program given another version, the running
+       system's own version with Windows XP's rules; otherwise this program's
+       answers, which are the system's own */
+    if (probeD3 != NULL) {
+        CheckDirect3DProbeName(probeD3);
+        if (given) {
+            if (systemRead) {
+                CheckDllMainSaw("probed3", probeD3, &runningSystem);
+                if (MeasureProbe(probeD3, &probeD3Report))
+                    CheckGivenAnswers("probed3", &probeD3Report, &native, &runningSystem);
+            }
+        } else {
+            GIVEN_VERSION programVersion;
+            programVersion.major            = native.wideEx.dwMajorVersion;
+            programVersion.minor            = native.wideEx.dwMinorVersion;
+            programVersion.build            = native.wideEx.dwBuildNumber;
+            programVersion.servicePackMajor = native.wideEx.wServicePackMajor;
+            programVersion.verdictsFromXpTable = FALSE;
+            CheckDllMainSaw("probed3", probeD3, &programVersion);
+            if (MeasureProbe(probeD3, &probeD3Report)) CheckSameAsNative("probed3", &probeD3Report, &native);
         }
-        EndLine();
-        if (MeasureProbe(probe14, &probe14Report)) CheckXpAnswers("probe14", &probe14Report, &native);
     }
 
     if (!given && office14Folder != NULL) CheckOffice(office14Folder);

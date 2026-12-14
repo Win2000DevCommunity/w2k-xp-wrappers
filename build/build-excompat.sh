@@ -57,7 +57,7 @@ echo "== ExVersion.dll =="
 # 0x2D000000: distinct from every other ExWrapper module, so it is never
 # relocated in the processes it shares with them.
 exversion_objs="exc_imageversion.obj exversion_verify.obj"
-for src in exversion exversion_answer exversion_policy exversion_native; do
+for src in exversion exversion_answer exversion_policy exversion_system exversion_native; do
     clang $CFLAGS ../modules/exversion/$src.c -o $src.obj
     exversion_objs="$exversion_objs $src.obj"
 done

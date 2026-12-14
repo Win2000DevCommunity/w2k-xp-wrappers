@@ -62,6 +62,11 @@
 #                      theme, EnableTheming, GetThemeDocumentationProperty
 #   UXTTHEME.MSS       the theme file UXTHEMET.EXE reads documentation from
 #                      (test/uxthemetest_theme.rc; holds no visual style)
+#   D3D9TEST.EXE       on-target test of Direct3D 9 / 8 (Windows XP's d3d9.dll,
+#                      d3d8.dll, d3d8thk.dll) and their kernel road, gdi32's
+#                      DdEntry1..56 (ExGdi): the display's DirectDraw object
+#                      made, queried and deleted through the kernel, the
+#                      adapter, its mode and HAL against the machine's own view
 #   XPEXPT.EXE         on-target test of the Windows XP functions msvcrt.dll,
 #                      kernel32.dll, ntdll.dll and user32.dll export for every
 #                      program (__iob_func & the locale accessors, _strtoi64,
@@ -77,12 +82,14 @@
 #                      (winspool.drv -> ExSpool): the DEVMODE checks, the name
 #                      fix-up, read-only and unreadable pages
 #   VERSIONT.EXE       on-target test of ExVersion (kernel32's version functions
-#   VERPRB14.DLL       answered by the module that asks): the program and
-#   VERPRB11.DLL       VERPRB11.DLL (product 11) get Windows 2000's answers,
-#                      VERPRB14.DLL (product 14, the Office 2010 family's) loads
-#                      past its Windows XP SP3 check and gets Windows XP SP3's;
-#                      MSO.DLL, GROOVEEX.DLL and Simple MAPI outside Office; run
-#                      again with /given after ExCompatCfg /set VERSIONT.EXE xpsp3
+#   VERPRB14.DLL       answered by the module that asks): the program,
+#   VERPRB11.DLL       VERPRB11.DLL (product 11) and VERPRBD3.DLL get Windows
+#   VERPRBD3.DLL       2000's answers, VERPRB14.DLL (product 14, the Office 2010
+#                      family's) loads past its Windows XP SP3 check and gets
+#                      Windows XP SP3's; MSO.DLL, GROOVEEX.DLL and Simple MAPI
+#                      outside Office; run again with /given after ExCompatCfg
+#                      /set VERSIONT.EXE xpsp3, where VERPRBD3.DLL (whose export
+#                      directory names it d3d9.dll) gets the running system's
 #   MDUMPT.EXE         on-target comparison of Windows XP's minidump writer and
 #                      reader (ExDbghelp, through the system dbghelp.dll) with
 #   XPDBGHL.DLL        Windows XP SP3's own dbghelp.dll, byte for byte; XPDBGHL.DLL
@@ -207,6 +214,8 @@ UXTHEME_TEST_BINARY="$REPO_DIR/build/uxthemetest.exe"
 [ -f "$UXTHEME_TEST_BINARY" ] || fail "missing $UXTHEME_TEST_BINARY (run build/build.sh)"
 UXTHEME_TEST_THEME="$REPO_DIR/build/uxthemetest_theme.mss"
 [ -f "$UXTHEME_TEST_THEME" ] || fail "missing $UXTHEME_TEST_THEME (run build/build.sh)"
+D3D9_TEST_BINARY="$REPO_DIR/build/d3d9test.exe"
+[ -f "$D3D9_TEST_BINARY" ] || fail "missing $D3D9_TEST_BINARY (run build/build.sh)"
 ADSSD_TEST_BINARY="$REPO_DIR/build/adssdtest.exe"
 [ -f "$ADSSD_TEST_BINARY" ] || fail "missing $ADSSD_TEST_BINARY (run build/build.sh)"
 VERSION_TEST_BINARY="$REPO_DIR/build/versiontest.exe"
@@ -215,6 +224,8 @@ VERSION_PROBE14_BINARY="$REPO_DIR/build/verprb14.dll"
 [ -f "$VERSION_PROBE14_BINARY" ] || fail "missing $VERSION_PROBE14_BINARY (run build/build.sh)"
 VERSION_PROBE11_BINARY="$REPO_DIR/build/verprb11.dll"
 [ -f "$VERSION_PROBE11_BINARY" ] || fail "missing $VERSION_PROBE11_BINARY (run build/build.sh)"
+VERSION_PROBED3_BINARY="$REPO_DIR/build/verprbd3.dll"
+[ -f "$VERSION_PROBED3_BINARY" ] || fail "missing $VERSION_PROBED3_BINARY (run build/build.sh)"
 MINIDUMP_TEST_BINARY="$REPO_DIR/build/minidumptest.exe"
 [ -f "$MINIDUMP_TEST_BINARY" ] || fail "missing $MINIDUMP_TEST_BINARY (run build/build.sh)"
 XP_DBGHELP_REFERENCE="${EXW_XP_DBGHELP:-/tmp/claude-0/xpdbghelp/DBGHELP.DLL}"
@@ -310,9 +321,11 @@ mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_BINARY"             "::/UXTHEMET.EXE"
 mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_THEME"              "::/UXTTHEME.MSS"
+mcopy -o -i "$FAT_TARGET" "$D3D9_TEST_BINARY"                "::/D3D9TEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSION_TEST_BINARY"             "::/VERSIONT.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE14_BINARY"          "::/VERPRB14.DLL"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE11_BINARY"          "::/VERPRB11.DLL"
+mcopy -o -i "$FAT_TARGET" "$VERSION_PROBED3_BINARY"          "::/VERPRBD3.DLL"
 mcopy -o -i "$FAT_TARGET" "$MINIDUMP_TEST_BINARY"            "::/MDUMPT.EXE"
 mdel -i "$FAT_TARGET" "::/XPDBGHL.DLL" >/dev/null 2>&1 || true
 mdeltree -i "$FAT_TARGET" "::/MDUMPS" >/dev/null 2>&1 || true

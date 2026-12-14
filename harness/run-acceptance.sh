@@ -172,6 +172,10 @@ if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"
     grep -a 'UXTHEME:\|GAES3-UXTHEME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-D3D9-RC' 300; then
+    log "Direct3D 9 / 8 and their kernel road (gdi32 DdEntry1..56 -> ExGdi) test:"
+    grep -a 'D3D9:\|GAES3-D3D9' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-DEVMODE-RC' 300; then
     log "Windows XP printer DEVMODE check (winspool -> ExSpool) test:"
     grep -a 'DEVMODE:\|GAES3-DEVMODE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

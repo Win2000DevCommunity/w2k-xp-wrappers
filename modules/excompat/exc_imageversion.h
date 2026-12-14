@@ -1,7 +1,7 @@
 /*===========================================================================
-  exc_imageversion.h -- the product version of a mapped PE image, and the
-                        version and product qualifier of an ExCompat
-                        AppCompat entry.
+  exc_imageversion.h -- the version resource and export name of a mapped PE
+                        image, and the version and product qualifier of an
+                        ExCompat AppCompat entry.
 
   An AppCompat entry (HKLM\SOFTWARE\ExWrapper\AppCompat, value = image base
   name) gives the Windows version an image should see, and may name, after the
@@ -58,11 +58,33 @@ typedef BOOL (*EXC_IMAGE_READER)(void *readerContext, const BYTE *address,
    supplies its own.) */
 BOOL ExcReadMappedImage(void *readerContext, const BYTE *address, void *buffer, ULONG size);
 
+/* The numbers of an image's VS_FIXEDFILEINFO. */
+typedef struct _EXC_FIXED_VERSION {
+    ULONG fileVersionMS;       /* major << 16 | minor                     */
+    ULONG fileVersionLS;       /* build << 16 | revision                  */
+    ULONG productVersionMS;
+    ULONG productVersionLS;
+    ULONG fileFlags;           /* dwFileFlags & dwFileFlagsMask (VS_FF_*) */
+} EXC_FIXED_VERSION;
+
+/* The VS_FIXEDFILEINFO numbers in the version resource of the PE image mapped
+   at imageBase. FALSE when the image has no well-formed version resource. */
+BOOL ExcImageFixedVersion(EXC_IMAGE_READER read, void *readerContext,
+                          const BYTE *imageBase, EXC_FIXED_VERSION *fixed);
+
 /* The major part of the product version (HIWORD of dwProductVersionMS) in the
    version resource of the PE image mapped at imageBase. FALSE when the image
    has no well-formed version resource. */
 BOOL ExcImageProductMajor(EXC_IMAGE_READER read, void *readerContext,
                           const BYTE *imageBase, ULONG *productMajor);
+
+/* The name a DLL's export directory gives itself (IMAGE_EXPORT_DIRECTORY.Name,
+   e.g. "d3d9.dll"), NUL-terminated in `name`. FALSE -- and an empty name --
+   when the image has no export directory, or the name is empty, unreadable or
+   needs more than `capacity` bytes with its NUL. The name is the image's own,
+   whatever its file is called. */
+BOOL ExcImageExportName(EXC_IMAGE_READER read, void *readerContext, const BYTE *imageBase,
+                        char *name, ULONG capacity);
 
 /* The version an AppCompat entry gives: "major.minor[.build[.servicepack]]"
    at the start of the entry (anything after it -- a product qualifier -- is

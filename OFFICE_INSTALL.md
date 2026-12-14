@@ -9,7 +9,7 @@ Order matters:
 
 ```
 Rollup 1  ->  Internet Explorer 6 SP1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
-          ->  (for the applications) DirectX 9.0c + XP SP3 GDI+ assemblies, msvcp60.dll, faultrep.dll and credui.dll  ->  run the applications (step 8)
+          ->  (for the applications) XP SP3 GDI+ assemblies, msvcp60.dll, faultrep.dll, credui.dll and DirectX 9.0c core (d3d9.dll)  ->  run the applications (step 8)
 ```
 
 ---
@@ -80,7 +80,8 @@ installer puts it into system32 (transcript: "Installing the Windows XP system f
 2000 does not have... msvcp60.dll 6.2.3104.0 ... Done") as a shared DLL: a copy of the same or
 a newer version that another program installed is kept, an older one is updated, ExWrapper's
 use is counted under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs`, and the
-uninstaller removes the file only when no other program counts on it.
+uninstaller removes the file only when no other program counts on it and it is still the version
+ExWrapper counted (a program that replaced it without counting itself made it its own).
 
 **... and with XP SP3's error reporting** (the same run of `tools/xp_system_payload.py`):
 Office's ink analysis (`Common Files\Microsoft Shared\OFFICE14\IACOM2.DLL`) imports
@@ -105,6 +106,28 @@ media in your Windows language gives the dialog in your language); the installer
 system32 the same way. The advapi32 functions it needs and Windows 2000 lacks (the Credential
 Manager's `CredpConvertCredential`, `CredpConvertTargetInfo`, `CredpDecodeCredential`) come with
 ExWrapper itself (ExAdvapi, through the augmented advapi32.dll).
+
+**... and with XP SP3's DirectX 9.0c core runtime** (the same run of `tools/xp_system_payload.py`):
+PowerPoint's graphics engine (`GFX.DLL`) calls Direct3D 9 through a delay-load with no fallback;
+on Windows XP SP2 and later `d3d9.dll` is part of Windows, on Windows 2000 it is not, and without
+it PowerPoint stops at start-up (exception 0xC06D007E, then Office's hang detector ends the
+process). The tool takes XP SP3's `d3d9.dll`, `d3d8.dll` and `d3d8thk.dll` (5.3.2600.5512,
+expanded from `D3D9.DL_`, `D3D8.DL_` and `D3D8THK.DL_` on the CD) into `xpsys\` as well; the
+installer puts them into system32 the same way. What they need from Windows -- the 56 DirectDraw /
+Direct3D kernel entry points `d3d8thk.dll` imports from gdi32 (`DdEntry1..56`) -- comes with
+ExWrapper itself (ExGdi, through the augmented gdi32.dll), each entering Windows 2000's own kernel
+service of the same name, so Direct3D reaches the display driver through Windows 2000's own
+kernel. PowerPoint needs this core runtime only, not a redistributable's helper libraries (on
+Windows XP SP3 its process loads `d3d9.dll` and `d3d8thk.dll` and no D3DX library). If a DirectX
+8.1 or 9.0c redistributable is already installed, the installer leaves its `d3d9.dll`,
+`d3d8.dll` and `d3d8thk.dll` exactly as they are (transcript: the file "... Done" with the
+version found there) and the uninstaller never touches them. In the other order -- a redistributable
+installed after ExWrapper -- a file the redistributable replaced is its own and stays when
+ExWrapper is uninstalled, but one it left in place (Windows XP's versions are higher than the
+redistributable's) is still ExWrapper's and goes: after uninstalling ExWrapper, run that
+redistributable again to have its own Direct3D back (not tried here). ExWrapper does not change the DirectX version Windows records
+(`HKLM\SOFTWARE\Microsoft\DirectX`, Version): only the Direct3D core comes with it, not the rest of
+DirectX 9.0c.
 
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
@@ -432,8 +455,10 @@ already:
 - installed Windows XP SP3's `msvcp60.dll` into system32 (when the package carries it, step 1),
   which Office's ink components -- OneNote's ink among them -- need, and XP SP3's `faultrep.dll`
   (with `dwwin.exe`, `dumprep.exe` and its event sources), which Office's ink analysis
-  (`IACOM2.DLL`) needs, and XP SP3's `credui.dll`, the password prompt Outlook and SharePoint
-  Workspace open when a server asks for a password.
+  (`IACOM2.DLL`) needs, XP SP3's `credui.dll`, the password prompt Outlook and SharePoint
+  Workspace open when a server asks for a password, and XP SP3's DirectX 9.0c core runtime
+  (`d3d9.dll`, `d3d8.dll`, `d3d8thk.dll`), which PowerPoint's graphics engine calls -- with
+  gdi32's `DdEntry1..56` (ExGdi) on Windows 2000's own kernel services.
 - installed and registered `wbem\wmiutils.dll` -- Windows XP's WMI object path and query parsers
   (`CLSID_WbemDefPath`, `CLSID_WbemQuery`), which Office's licensing WMI provider (`OSPPWMI.DLL`,
   the one `OSPP.VBS` talks to) needs and Windows 2000 never had. Without them every
@@ -441,14 +466,19 @@ already:
 
 **GOTCHA -- DirectX 9.0c for PowerPoint.** PowerPoint's graphics engine (GFX.DLL) calls Direct3D 9
 through a delay-load with no fallback: on Windows XP SP2 and later d3d9.dll is part of Windows.
-On Windows 2000, install Microsoft's **DirectX 9.0c redistributable** (the February 2010 release is
-the last one that installs on Windows 2000) before starting PowerPoint; without it PowerPoint
-stops at start-up (exception 0xC06D007E, then Office's hang detector ends the process).
-PowerPoint needs DirectX 9.0c's **core runtime** only, not a newer redistributable's helper
-libraries: on a Windows XP SP3 with nothing but its own DirectX 9.0c (`d3d9.dll`
-5.3.2600.5512, no `d3dx9_*.dll`) all ten Office 2010 applications start, and PowerPoint's
-process loads `d3d9.dll` and `d3d8thk.dll` and no D3DX library (checked on the XP SP3 reference
-machine, 2026-12-09). What Windows 2000 lacks is that core runtime.
+On Windows 2000 it comes with ExWrapper when the package was built with your XP SP3 media (step 1:
+`tools/xp_system_payload.py`; the installer's transcript lists `d3d9.dll`, `d3d8.dll` and
+`d3d8thk.dll`). A package built without them leaves PowerPoint as before: it stops at start-up
+(exception 0xC06D007E, then Office's hang detector ends the process) unless Microsoft's DirectX
+9.0c redistributable is installed (the February 2010 release is the last one that installs on
+Windows 2000). PowerPoint needs DirectX 9.0c's **core runtime** only: on a Windows XP SP3 with
+nothing but its own DirectX 9.0c (`d3d9.dll` 5.3.2600.5512, no `d3dx9_*.dll`) all ten Office
+2010 applications start, PowerPoint's process loading `d3d9.dll` and `d3d8thk.dll` and no D3DX
+library (checked on the XP SP3 reference machine, 2026-12-09) -- and on Windows 2000 with
+ExWrapper and that same runtime all ten start as well (upgrade acceptance runs #44 to #47).
+Inside PowerPoint, which ExCompat gives Windows XP SP3, ExVersion still answers `d3d9.dll` the
+running system's own version, so the runtime takes the paths it has for Windows 2000's kernel
+(`DEFERRED_LOWLEVEL.md`, "Direct3D 9 on Windows 2000").
 
 **Publisher, and Word's 97-2003 documents.** Publisher creates the scratch file of every
 publication -- and its save file -- with Windows XP's version 2 of the storage options

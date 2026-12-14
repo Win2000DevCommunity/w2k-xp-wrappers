@@ -50,7 +50,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pefile  # noqa: E402
-from pe_emulator import EmulationError, PeEmulator  # noqa: E402
+from pe_emulator import EmulationError, PeEmulator, relocated_copy  # noqa: E402
 from hosttest_common import ROOT, temporary_path  # noqa: E402
 
 XP_UXTHEME = os.environ.get("EXW_XP_UXTHEME", "/tmp/claude-0/uxre/uxtheme.dll")
@@ -811,34 +811,13 @@ def set_up_peb(em):
     return peb
 
 
-def relocated_copy(path, new_base, name):
-    """A copy of the DLL at `path` moved to `new_base` as the Windows loader
-    moves a DLL: every IMAGE_REL_BASED_HIGHLOW entry of its base relocations
-    gets the difference added, and the header names the new base."""
-    image = pefile.PE(path)
-    data = bytearray(open(path, "rb").read())
-    delta = (new_base - image.OPTIONAL_HEADER.ImageBase) & 0xFFFFFFFF
-    for block in getattr(image, "DIRECTORY_ENTRY_BASERELOC", []):
-        for entry in block.entries:
-            if entry.type == 3:                                      # IMAGE_REL_BASED_HIGHLOW
-                offset = image.get_offset_from_rva(entry.rva)
-                value = struct.unpack_from("<I", data, offset)[0]
-                struct.pack_into("<I", data, offset, (value + delta) & 0xFFFFFFFF)
-            elif entry.type != 0:                                    # IMAGE_REL_BASED_ABSOLUTE pads a block
-                raise EmulationError("relocation type %d not handled" % entry.type)
-    struct.pack_into("<I", data, image.OPTIONAL_HEADER.get_file_offset() + 28, new_base)   # ImageBase
-    copy_path = temporary_path(name)
-    with open(copy_path, "wb") as output:
-        output.write(bytes(data))
-    return copy_path
-
-
 class Suite:
     def __init__(self):
         self.em = PeEmulator()
         self.world = World(self.em)
         serve(self.em, self.world)
-        ex_path = relocated_copy(EXUXTHEME, EX_TEST_BASE, "exuxtheme-under-test-%d.dll" % os.getpid())
+        ex_path = relocated_copy(EXUXTHEME, EX_TEST_BASE,
+                                 temporary_path("exuxtheme-under-test-%d.dll" % os.getpid()))
         self.xp_base = self.em.load(XP_UXTHEME)
         self.ex_base = self.em.load(ex_path)
         set_up_xp_globals(self.em)

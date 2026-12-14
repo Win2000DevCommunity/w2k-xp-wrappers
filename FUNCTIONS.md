@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **695 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **751 functions** across **26 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -619,7 +619,7 @@ Windowing additions
 - ✓ `WTSRegisterSessionNotification`
 - ✓ `WTSUnRegisterSessionNotification`
 
-## `exgdi` — GDI32.DLL  (7 exports)
+## `exgdi` — GDI32.DLL  (63 exports)
 
 GDI additions
 
@@ -630,6 +630,76 @@ GDI additions
 - ✓ `GetBrushAttributes`
 - ✓ `SetBitmapAttributes`
 - ✓ `SetBrushAttributes`
+
+Windows XP's DirectDraw / Direct3D kernel entry points (`modules/exgdi/exgdi_ddentry.c`), which
+Windows XP's `d3d8thk.dll` imports -- the road from Windows XP's DirectX 9.0c core (`d3d9.dll`,
+`d3d8.dll`, installed from the user's XP SP3 media) to the display driver. The augmented gdi32
+forwards the 56 names. Each enters Windows 2000 gdi32's own system-call stub of the same win32k
+service (`int 2Eh`), the caller's stack untouched, so the kernel and the display driver answer
+exactly as on Windows XP; Windows 2000's number of each service is Windows XP's minus 2. Before
+the first call the loaded gdi32 is checked once -- all 56 stubs with the table's numbers and
+argument bytes, and fifteen exports that must reach the services the table expects -- and when it
+differs every entry returns 0 (the kernel's "failed") instead of calling an unknown service. Held
+to Windows XP SP3's gdi32 in one emulator by `test/host/exgdi_ddentry_hosttest.py`, and on the
+target by `test/d3d9test.c`. DdEntry0 (NtGdiDxgGenericThunk, a Windows XP kernel service with no
+Windows 2000 counterpart) is not imported by `d3d8thk.dll` and not exported.
+
+- ✓ `DdEntry1` (NtGdiD3dContextCreate, Windows 2000 service 0x102B, 16 argument bytes)
+- ✓ `DdEntry2` (NtGdiD3dContextDestroy, Windows 2000 service 0x102C, 4 argument bytes)
+- ✓ `DdEntry3` (NtGdiD3dContextDestroyAll, Windows 2000 service 0x102D, 4 argument bytes)
+- ✓ `DdEntry4` (NtGdiD3dValidateTextureStageState, Windows 2000 service 0x102E, 4 argument bytes)
+- ✓ `DdEntry5` (NtGdiD3dDrawPrimitives2, Windows 2000 service 0x102F, 28 argument bytes)
+- ✓ `DdEntry6` (NtGdiDdGetDriverState, Windows 2000 service 0x1030, 4 argument bytes)
+- ✓ `DdEntry7` (NtGdiDdAddAttachedSurface, Windows 2000 service 0x1031, 12 argument bytes)
+- ✓ `DdEntry8` (NtGdiDdAlphaBlt, Windows 2000 service 0x1032, 12 argument bytes)
+- ✓ `DdEntry9` (NtGdiDdAttachSurface, Windows 2000 service 0x1033, 8 argument bytes)
+- ✓ `DdEntry10` (NtGdiDdBeginMoCompFrame, Windows 2000 service 0x1034, 8 argument bytes)
+- ✓ `DdEntry11` (NtGdiDdBlt, Windows 2000 service 0x1035, 12 argument bytes)
+- ✓ `DdEntry12` (NtGdiDdCanCreateSurface, Windows 2000 service 0x1036, 8 argument bytes)
+- ✓ `DdEntry13` (NtGdiDdCanCreateD3DBuffer, Windows 2000 service 0x1037, 8 argument bytes)
+- ✓ `DdEntry14` (NtGdiDdColorControl, Windows 2000 service 0x1038, 8 argument bytes)
+- ✓ `DdEntry15` (NtGdiDdCreateDirectDrawObject, Windows 2000 service 0x1039, 4 argument bytes)
+- ✓ `DdEntry16` (NtGdiDdCreateSurface, Windows 2000 service 0x103A, 32 argument bytes)
+- ✓ `DdEntry17` (NtGdiDdCreateD3DBuffer, Windows 2000 service 0x103B, 32 argument bytes)
+- ✓ `DdEntry18` (NtGdiDdCreateMoComp, Windows 2000 service 0x103C, 8 argument bytes)
+- ✓ `DdEntry19` (NtGdiDdCreateSurfaceObject, Windows 2000 service 0x103D, 24 argument bytes)
+- ✓ `DdEntry20` (NtGdiDdDeleteDirectDrawObject, Windows 2000 service 0x103E, 4 argument bytes)
+- ✓ `DdEntry21` (NtGdiDdDeleteSurfaceObject, Windows 2000 service 0x103F, 4 argument bytes)
+- ✓ `DdEntry22` (NtGdiDdDestroyMoComp, Windows 2000 service 0x1040, 8 argument bytes)
+- ✓ `DdEntry23` (NtGdiDdDestroySurface, Windows 2000 service 0x1041, 8 argument bytes)
+- ✓ `DdEntry24` (NtGdiDdDestroyD3DBuffer, Windows 2000 service 0x1042, 4 argument bytes)
+- ✓ `DdEntry25` (NtGdiDdEndMoCompFrame, Windows 2000 service 0x1043, 8 argument bytes)
+- ✓ `DdEntry26` (NtGdiDdFlip, Windows 2000 service 0x1044, 20 argument bytes)
+- ✓ `DdEntry27` (NtGdiDdFlipToGDISurface, Windows 2000 service 0x1045, 8 argument bytes)
+- ✓ `DdEntry28` (NtGdiDdGetAvailDriverMemory, Windows 2000 service 0x1046, 8 argument bytes)
+- ✓ `DdEntry29` (NtGdiDdGetBltStatus, Windows 2000 service 0x1047, 8 argument bytes)
+- ✓ `DdEntry30` (NtGdiDdGetDC, Windows 2000 service 0x1048, 8 argument bytes)
+- ✓ `DdEntry31` (NtGdiDdGetDriverInfo, Windows 2000 service 0x1049, 8 argument bytes)
+- ✓ `DdEntry32` (NtGdiDdGetDxHandle, Windows 2000 service 0x104A, 12 argument bytes)
+- ✓ `DdEntry33` (NtGdiDdGetFlipStatus, Windows 2000 service 0x104B, 8 argument bytes)
+- ✓ `DdEntry34` (NtGdiDdGetInternalMoCompInfo, Windows 2000 service 0x104C, 8 argument bytes)
+- ✓ `DdEntry35` (NtGdiDdGetMoCompBuffInfo, Windows 2000 service 0x104D, 8 argument bytes)
+- ✓ `DdEntry36` (NtGdiDdGetMoCompGuids, Windows 2000 service 0x104E, 8 argument bytes)
+- ✓ `DdEntry37` (NtGdiDdGetMoCompFormats, Windows 2000 service 0x104F, 8 argument bytes)
+- ✓ `DdEntry38` (NtGdiDdGetScanLine, Windows 2000 service 0x1050, 8 argument bytes)
+- ✓ `DdEntry39` (NtGdiDdLock, Windows 2000 service 0x1051, 12 argument bytes)
+- ✓ `DdEntry40` (NtGdiDdLockD3D, Windows 2000 service 0x1052, 8 argument bytes)
+- ✓ `DdEntry41` (NtGdiDdQueryDirectDrawObject, Windows 2000 service 0x1053, 44 argument bytes)
+- ✓ `DdEntry42` (NtGdiDdQueryMoCompStatus, Windows 2000 service 0x1054, 8 argument bytes)
+- ✓ `DdEntry43` (NtGdiDdReenableDirectDrawObject, Windows 2000 service 0x1055, 8 argument bytes)
+- ✓ `DdEntry44` (NtGdiDdReleaseDC, Windows 2000 service 0x1056, 4 argument bytes)
+- ✓ `DdEntry45` (NtGdiDdRenderMoComp, Windows 2000 service 0x1057, 8 argument bytes)
+- ✓ `DdEntry46` (NtGdiDdResetVisrgn, Windows 2000 service 0x1058, 8 argument bytes)
+- ✓ `DdEntry47` (NtGdiDdSetColorKey, Windows 2000 service 0x1059, 8 argument bytes)
+- ✓ `DdEntry48` (NtGdiDdSetExclusiveMode, Windows 2000 service 0x105A, 8 argument bytes)
+- ✓ `DdEntry49` (NtGdiDdSetGammaRamp, Windows 2000 service 0x105B, 12 argument bytes)
+- ✓ `DdEntry50` (NtGdiDdCreateSurfaceEx, Windows 2000 service 0x105C, 12 argument bytes)
+- ✓ `DdEntry51` (NtGdiDdSetOverlayPosition, Windows 2000 service 0x105D, 12 argument bytes)
+- ✓ `DdEntry52` (NtGdiDdUnattachSurface, Windows 2000 service 0x105E, 8 argument bytes)
+- ✓ `DdEntry53` (NtGdiDdUnlock, Windows 2000 service 0x105F, 8 argument bytes)
+- ✓ `DdEntry54` (NtGdiDdUnlockD3D, Windows 2000 service 0x1060, 8 argument bytes)
+- ✓ `DdEntry55` (NtGdiDdUpdateOverlay, Windows 2000 service 0x1061, 12 argument bytes)
+- ✓ `DdEntry56` (NtGdiDdWaitForVerticalBlank, Windows 2000 service 0x1062, 8 argument bytes)
 
 ## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL  (20 exports)
 
@@ -895,14 +965,18 @@ whose version resource gives the product the module entry `*` of
 office2010`: Office 2010's MSO.DLL, GROOVEEX.DLL and the rest) sees that version -- Windows XP SP3
 -- in any program, while the program and its other modules keep Windows 2000's; a program ExCompat
 or ExSpoof gave another version keeps it in every module; everything else is passed to Windows
-2000's own function. Where the answer is not Windows 2000's it is Windows XP SP3's own code,
+2000's own function. The one exception in a program given another version is the Direct3D
+runtime -- a module whose export directory names it `d3d9.dll` or `d3d8.dll` -- which picks its
+kernel paths by the version it is told: it is answered the running system's own version (the
+shared user data's major and minor, ntdll.dll's build, the kernel's CSDVersion DWORD;
+`exversion_system.c`). Where the answer is not Windows 2000's it is Windows XP SP3's own code,
 ported from its kernel32 and ntdll (`modules/exversion/exversion_verify.c`, which ExCompat
 shares). Held to Windows XP's ntdll and, as the shipped DLL, to Windows XP's and Windows 2000's
 kernel32 in one emulator by `test/host/exversion_hosttest.py`; on the target by
 `test/versiontest.c`.
 
 - ✓ `GetVersion` (XP's packing of major, minor, build and platform: 0x0A280105 for Windows XP SP3)
-- ✓ `GetVersionExW` (OSVERSIONINFOW / OSVERSIONINFOEXW, else ERROR_INSUFFICIENT_BUFFER; the policy's version and "Service Pack N"; an empty service-pack text where the system has none; no Terminal Server suite on a workstation; the machine's platform, suite and product type)
+- ✓ `GetVersionExW` (OSVERSIONINFOW / OSVERSIONINFOEXW, else ERROR_INSUFFICIENT_BUFFER; the policy's -- or, for the Direct3D runtime in a program given another version, the running system's -- version and "Service Pack N", written over the caller's own bytes as XP's RtlGetVersion writes; an empty service-pack text where the system has none; no Terminal Server suite on a workstation; the machine's platform, suite and product type)
 - ✓ `GetVersionExA` (OSVERSIONINFOA / OSVERSIONINFOEXA over GetVersionExW, the text through RtlUnicodeStringToAnsiString; TRUE when that conversion succeeds)
 - ✓ `VerifyVersionInfoW` (RtlVerifyVersionInfo: the suite only when the type mask asks, VER_AND / VER_OR; major, minor, service-pack major and minor in order with the condition handed down; the minor version and service-pack minor compared as decimal text; build, platform and product type each on its own; marked and unmarked condition masks; STATUS_INVALID_PARAMETER -> ERROR_BAD_ARGUMENTS, STATUS_REVISION_MISMATCH -> ERROR_OLD_WIN_VERSION)
 - ✓ `VerifyVersionInfoA` (the members -- not the text -- copied into an OSVERSIONINFOEXW for VerifyVersionInfoW)

@@ -58,6 +58,29 @@ class EmulationError(Exception):
     pass
 
 
+def relocated_copy(path, new_base, output_path):
+    """Write to `output_path` a copy of the DLL at `path` moved to `new_base`,
+    as the Windows loader moves a DLL: every IMAGE_REL_BASED_HIGHLOW entry of
+    its base relocations gets the difference added, and the header names the
+    new base. Returns `output_path`. For two DLLs whose preferred ranges overlap
+    (Windows XP's and Windows 2000's gdi32, for one) in one emulated space."""
+    image = pefile.PE(path)
+    data = bytearray(open(path, "rb").read())
+    delta = (new_base - image.OPTIONAL_HEADER.ImageBase) & 0xFFFFFFFF
+    for block in getattr(image, "DIRECTORY_ENTRY_BASERELOC", []):
+        for entry in block.entries:
+            if entry.type == 3:                                      # IMAGE_REL_BASED_HIGHLOW
+                offset = image.get_offset_from_rva(entry.rva)
+                value = struct.unpack_from("<I", data, offset)[0]
+                struct.pack_into("<I", data, offset, (value + delta) & 0xFFFFFFFF)
+            elif entry.type != 0:                                    # IMAGE_REL_BASED_ABSOLUTE pads a block
+                raise EmulationError("relocation type %d not handled" % entry.type)
+    struct.pack_into("<I", data, image.OPTIONAL_HEADER.get_file_offset() + 28, new_base)   # ImageBase
+    with open(output_path, "wb") as output:
+        output.write(bytes(data))
+    return output_path
+
+
 class PeEmulator:
     """One emulated address space holding any number of (non-overlapping) DLLs."""
 
@@ -175,6 +198,13 @@ class PeEmulator:
                     raise EmulationError("%s is a forwarder (%s)" % (name, symbol.forwarder.decode()))
                 return base + symbol.address
         raise EmulationError("%s does not export %s" % (path, name))
+
+    def named_stub(self, qualified_name):
+        """A stub address served like an import of "DLL!Name", for code that
+        reaches a function through a pointer rather than an import (Windows
+        XP's system-call stubs call through SharedUserData->SystemCall, for
+        one). Serve it with handle()."""
+        return self._stub_for(qualified_name)
 
     def _stub_for(self, qualified_name):
         address = self.next_stub

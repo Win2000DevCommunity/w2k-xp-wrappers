@@ -33,6 +33,22 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   CredpDecodeCredential) are ExAdvapi's, through the augmented
                   advapi32.dll. The dialog's resources are in the file itself,
                   so media in the machine's language gives the dialog in it.
+    d3d9.dll      Windows XP's Direct3D 9 runtime (5.3.2600.5512, DirectX 9.0c).
+                  PowerPoint 2010 loads it at start-up (it does not start
+                  without it); DirectX 9 programs import it.
+    d3d8.dll      Windows XP's Direct3D 8 runtime (5.3.2600.5512), for
+                  DirectX 8 programs.
+    d3d8thk.dll   Windows XP's Direct3D kernel thunks (5.3.2600.5512), which
+                  both import: OsThunkDd* / OsThunkD3d*, each passing straight
+                  to gdi32!DdEntryN. Those 56 kernel entry points are ExGdi's
+                  through the augmented gdi32.dll, each entering Windows 2000
+                  gdi32's own system call of the same DirectDraw / Direct3D
+                  kernel service (modules/exgdi/exgdi_ddentry.c). Windows XP's
+                  d3d9.dll keeps its Windows 2000 code paths (it checks for
+                  NT 5.0 and its service pack itself): Microsoft's DirectX 9.0c
+                  for Windows 2000 was the same code. A copy of any of the
+                  three another program installed is left as it is (see the
+                  installer's Section 10c).
 
 The files go into OUTPUT (default build/xp_system, git-ignored except for its
 PLACEHOLDER.txt); build/assemble_package.sh copies them into the package's
@@ -77,6 +93,9 @@ PAYLOAD = (
     ("dwwin.exe", "DWWIN.EX_", (10, 0)),
     ("dumprep.exe", "DUMPREP.EX_", (5, 1, 2600)),
     ("credui.dll", "CREDUI.DL_", (5, 1, 2600)),
+    ("d3d9.dll", "D3D9.DL_", (5, 3, 2600)),
+    ("d3d8.dll", "D3D8.DL_", (5, 3, 2600)),
+    ("d3d8thk.dll", "D3D8THK.DL_", (5, 3, 2600)),
 )
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD

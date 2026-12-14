@@ -26,8 +26,9 @@ machine is not as Windows had it before ExWrapper:
     * the ExWrapper modules (the package's modules\\*.dll in system32,
       wbem\\*.dll in system32\\wbem) are gone;
     * the Windows XP system files the install added (the package's xpsys\\
-      payload: msvcp60.dll, faultrep.dll, dwwin.exe, dumprep.exe, credui.dll) are gone
-      from system32, and so are their SharedDLLs counts;
+      payload: msvcp60.dll, faultrep.dll, dwwin.exe, dumprep.exe, credui.dll,
+      d3d9.dll, d3d8.dll, d3d8thk.dll) are gone from system32, and so are their
+      SharedDLLs counts;
     * no file a replacement leaves beside its target (*.exnew, *.exwold,
       *.exwold1-9, *.new, *.cachenew) remains in system32 or its dllcache;
     * %ProgramFiles%\\ExWrapper is gone (the folder's real name is read from

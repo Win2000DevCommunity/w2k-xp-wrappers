@@ -54,24 +54,32 @@ def build():
 
 
 def run(*arguments):
-    result = subprocess.run([DRIVER] + list(arguments), capture_output=True, text=True)
+    """The driver's answer line. Read as Latin-1, byte for byte: an export name
+    in a corrupted image can hold any byte."""
+    result = subprocess.run([DRIVER] + list(arguments), capture_output=True)
+    stdout = result.stdout.decode("latin-1")
+    stderr = result.stderr.decode("latin-1")
     if result.returncode != 0:
-        return "CRASH rc=%d %s" % (result.returncode, result.stderr.strip().splitlines()[-1:] or "")
-    return result.stdout.strip()
+        return "CRASH rc=%d %s" % (result.returncode, stderr.strip().splitlines()[-1:] or "")
+    return stdout.strip()
 
 
 # --------------------------------------------------------------------------
 # Synthetic PE images
 # --------------------------------------------------------------------------
-def version_block(product_major, product_minor=0, signature=0xFEEF04BD, value_length=52):
-    """A VS_VERSIONINFO block holding only its VS_FIXEDFILEINFO."""
+def version_block(product_major, product_minor=0, signature=0xFEEF04BD, value_length=52,
+                  file_ms=None, file_ls=0x12340000, flags_mask=0x3F, flags=0):
+    """A VS_VERSIONINFO block holding only its VS_FIXEDFILEINFO (the file
+    version defaults to the product's major.minor with build 0x1234)."""
     key = "VS_VERSION_INFO\0".encode("utf-16-le")                       # 32 bytes
     head = struct.pack("<HHH", 0, value_length, 0) + key                 # 38 bytes
     head += b"\0" * (-len(head) % 4)                                     # pad to 40
+    if file_ms is None:
+        file_ms = (product_major << 16) | product_minor
     fixed = struct.pack("<13I", signature, 0x00010000,
-                        (product_major << 16) | product_minor, 0x12340000,      # file version
+                        file_ms, file_ls,                                        # file version
                         (product_major << 16) | product_minor, 0x56780000,      # product version
-                        0x3F, 0, 0x40004, 1, 0, 0, 0)
+                        flags_mask, flags, 0x40004, 1, 0, 0, 0)
     block = head + fixed
     return struct.pack("<H", len(block)) + block[2:]
 
@@ -178,6 +186,118 @@ def pe_image(resources=None, resource_directory=None):
     return headers + resources + b"\0" * (raw_size - len(resources))
 
 
+EXPORT_SECTION_RVA = 0x3000
+
+
+def pe_image_with_exports(export_name, resources=b"", export_directory=None, name_rva=None,
+                          size_of_image=None):
+    """A PE32 DLL with an .edata section at EXPORT_SECTION_RVA holding an
+    IMAGE_EXPORT_DIRECTORY whose Name points at `export_name` (bytes, written
+    with its NUL unless it is None), and optionally .rsrc at SECTION_RVA.
+    export_directory overrides data directory 0 ((rva, size)); name_rva
+    overrides the directory's Name field; size_of_image overrides the image
+    size (to make a name run to the image's last byte)."""
+    name_offset = 40
+    edata = bytearray(40)
+    struct.pack_into("<I", edata, 12, EXPORT_SECTION_RVA + name_offset if name_rva is None else name_rva)
+    if export_name is not None:
+        edata += export_name
+    sections = []
+    if resources:
+        sections.append((b".rsrc", SECTION_RVA, resources, 0x40000040))
+    sections.append((b".edata", EXPORT_SECTION_RVA, bytes(edata), 0x40000040))
+    directories = [(0, 0)] * 16
+    directories[0] = export_directory if export_directory is not None else (EXPORT_SECTION_RVA, len(edata))
+    if resources:
+        directories[2] = (SECTION_RVA, len(resources))
+    last_rva, last_data = sections[-1][1], sections[-1][2]
+    if size_of_image is None:
+        size_of_image = last_rva + (max(len(last_data), 1) + 0xFFF) // 0x1000 * 0x1000
+    pe_offset = 0x80
+    dos = bytearray(pe_offset)
+    dos[0:2] = b"MZ"
+    struct.pack_into("<I", dos, 0x3C, pe_offset)
+    file_header = struct.pack("<HHIIIHH", 0x14C, len(sections), 0, 0, 0, 0xE0, 0x2102)
+    optional = struct.pack("<HBBIIIIIIIIIHHHHHHIIIIHHIIIIII",
+                           0x10B, 9, 0, 0, 0, 0, 0, 0, 0, 0x10000000, 0x1000, FILE_ALIGNMENT,
+                           5, 0, 0, 0, 5, 0, 0, size_of_image, FILE_ALIGNMENT, 0, 2, 0,
+                           0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+    optional += b"".join(struct.pack("<II", rva, size) for rva, size in directories)
+    headers = bytes(dos) + b"PE\0\0" + file_header + optional
+    body, raw_pointer = b"", FILE_ALIGNMENT
+    for name, rva, data, characteristics in sections:
+        raw_size = (len(data) + FILE_ALIGNMENT - 1) // FILE_ALIGNMENT * FILE_ALIGNMENT
+        headers += struct.pack("<8sIIIIIIHHI", name, max(len(data), 1), rva, raw_size, raw_pointer,
+                               0, 0, 0, 0, characteristics)
+        body += data + b"\0" * (raw_size - len(data))
+        raw_pointer += raw_size
+    headers += b"\0" * (FILE_ALIGNMENT - len(headers))
+    return headers + body
+
+
+def driver_answer(command, image_bytes):
+    path = os.path.join(WORK, "image.dll")
+    with open(path, "wb") as handle:
+        handle.write(image_bytes)
+    return run(command, path)
+
+
+def fixed_version_cases():
+    """ExcImageFixedVersion: the whole VS_FIXEDFILEINFO, as ExVersion reads
+    ntdll's build (5.0.2195.x) from it."""
+    ntdll_like = version_block(5, 0, file_ms=0x00050000, file_ls=0x08931B5E)
+    check(driver_answer("fixed", pe_image(resource_section({RT_VERSION: [(1, [(0x409, ntdll_like)])]})))
+          == "file=00050000.08931b5e product=00050000.56780000 flags=0",
+          "the fixed version: file 5.0.2195.7006, product 5.0")
+    checked_build = version_block(5, 0, file_ms=0x00050000, file_ls=0x08930000, flags=1)
+    check(driver_answer("fixed", pe_image(resource_section({RT_VERSION: [(1, [(0x409, checked_build)])]})))
+          .endswith("flags=1"), "VS_FF_DEBUG under its mask is reported")
+    masked_out = version_block(5, 0, flags=1, flags_mask=0)
+    check(driver_answer("fixed", pe_image(resource_section({RT_VERSION: [(1, [(0x409, masked_out)])]})))
+          .endswith("flags=0"), "a flag outside dwFileFlagsMask is not")
+    check(driver_answer("fixed", pe_image()) == "none", "no version resource: none")
+    check(driver_answer("fixed", pe_image(resource_section(
+        {RT_VERSION: [(1, [(0x409, version_block(14, signature=0x1))])]}))) == "none",
+        "a wrong signature: none")
+
+
+def export_name_cases():
+    """ExcImageExportName: the DLL's own name, as ExVersion recognises the
+    Direct3D runtime by it."""
+    check(driver_answer("exportname", pe_image_with_exports(b"d3d9.dll\0")) == "name=d3d9.dll",
+          "the export directory's name: d3d9.dll")
+    check(driver_answer("exportname", pe_image_with_exports(b"D3D8.DLL\0",
+                                                            resources=resource_section(
+                                                                {RT_VERSION: [(1, [(0x409, version_block(5, 3))])]})))
+          == "name=D3D8.DLL", "beside a resource section, the name as written: D3D8.DLL")
+    longest = b"x" * 31
+    check(driver_answer("exportname", pe_image_with_exports(longest + b"\0")) == "name=" + "x" * 31,
+          "31 characters and the NUL fill the 32 bytes")
+    check(driver_answer("exportname", pe_image_with_exports(b"y" * 32 + b"\0")) == "none",
+          "32 characters do not fit: none, and nothing left in the buffer")
+    check(driver_answer("exportname", pe_image_with_exports(b"\0")) == "none", "an empty name: none")
+    check(driver_answer("exportname", pe_image()) == "none", "no export directory: none")
+    check(driver_answer("exportname", pe_image_with_exports(b"d3d9.dll\0", export_directory=(EXPORT_SECTION_RVA, 20)))
+          == "none", "an export directory smaller than IMAGE_EXPORT_DIRECTORY: none")
+    check(driver_answer("exportname", pe_image_with_exports(b"d3d9.dll\0",
+                                                            export_directory=(0x7FFFF000, 40))) == "none",
+          "an export directory outside the image: none")
+    check(driver_answer("exportname", pe_image_with_exports(b"d3d9.dll\0", name_rva=0x7FFFFFF0)) == "none",
+          "a name outside the image: none")
+    # The name runs to the last byte of the image with no NUL: eight letters in
+    # the last eight bytes of .edata, which ends where the image ends. The
+    # reader stops at SizeOfImage (ASan would catch a byte more), and the
+    # letters it had read are not left in the caller's buffer (the driver
+    # reports a name left behind on failure).
+    section_bytes = 0x1000
+    letters_at = section_bytes - 8
+    run_off = pe_image_with_exports(b"\0" * (letters_at - 40) + b"z" * 8,
+                                    name_rva=EXPORT_SECTION_RVA + letters_at,
+                                    size_of_image=EXPORT_SECTION_RVA + section_bytes)
+    check(driver_answer("exportname", run_off) == "none",
+          "a name without a NUL before the image ends: none, no read beyond it, nothing left behind")
+
+
 def answer_for(image_bytes):
     path = os.path.join(WORK, "image.dll")
     with open(path, "wb") as handle:
@@ -233,12 +353,27 @@ def fuzz_cases(seed_image):
             else:
                 position = 0x200 + generator.randrange(0, max(1, len(image) - 0x200))   # resources
             image[position] = generator.randrange(256)
-        result = answer_for(bytes(image))
-        if result.startswith("CRASH"):
-            crashes += 1
-            if crashes <= 3:
-                print("    fuzz round %d: %s" % (round_number, result))
+        for command in ("image", "fixed"):
+            result = driver_answer(command, bytes(image))
+            if result.startswith("CRASH"):
+                crashes += 1
+                if crashes <= 3:
+                    print("    fuzz round %d (%s): %s" % (round_number, command, result))
     check(crashes == 0, "400 corrupted images: no out-of-image read, no undefined behaviour")
+    export_seed = pe_image_with_exports(b"d3d9.dll\0", resources=resource_section(
+        {RT_VERSION: [(1, [(0x409, version_block(5, 3))])]}))
+    crashes = 0
+    for round_number in range(400):
+        image = bytearray(export_seed)
+        for _ in range(generator.randint(1, 12)):
+            image[generator.randrange(0, len(image))] = generator.randrange(256)
+        for command in ("exportname", "fixed", "image"):
+            result = driver_answer(command, bytes(image))
+            if result.startswith("CRASH"):
+                crashes += 1
+                if crashes <= 3:
+                    print("    export fuzz round %d (%s): %s" % (round_number, command, result))
+    check(crashes == 0, "400 corrupted images with exports: no out-of-image read, no undefined behaviour")
 
 
 def entry_cases():
@@ -299,14 +434,26 @@ def sample_cases():
                 mismatches += 1
                 if mismatches <= 10:
                     print("    %s: driver %s, pefile %s" % (path, got, expected))
+            pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]])
+            export = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
+            export_name = export.name if export is not None else None
+            expected_name = ("name=" + export_name.decode("latin-1")
+                             if export_name and len(export_name) < 32 else "none")
+            got_name = run("exportname", path)
+            if got_name != expected_name:
+                mismatches += 1
+                if mismatches <= 10:
+                    print("    %s: driver %s, pefile %s" % (path, got_name, expected_name))
     check(checked > 0 and mismatches == 0,
-          "%d real PE32 images agree with pefile's VS_FIXEDFILEINFO (%d not mappable, skipped)"
+          "%d real PE32 images agree with pefile's VS_FIXEDFILEINFO and export name (%d not mappable, skipped)"
           % (checked, skipped))
 
 
 def main():
     build()
     seed = synthetic_cases()
+    fixed_version_cases()
+    export_name_cases()
     fuzz_cases(pe_image(seed))
     entry_cases()
     sample_cases()

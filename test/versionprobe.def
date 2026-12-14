@@ -1,6 +1,6 @@
 ;============================================================================
 ; versionprobe.def -- exports of the version test's probe DLLs
-; (VERPRB14.DLL, VERPRB11.DLL; test/versionprobe.c)
+; (VERPRB14.DLL, VERPRB11.DLL, VERPRBD3.DLL; test/versionprobe.c)
 ;============================================================================
 EXPORTS
     ProbeVersion
