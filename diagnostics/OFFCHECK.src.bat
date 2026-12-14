@@ -16,7 +16,9 @@ rem      wmiutils.dll) and the Office Software Protection Platform service;
 rem   3. every installed application's start-up (OFFSMOKE.EXE), each started the
 rem      way Explorer starts it, from the user's profile folder; then documents
 rem      created, saved (2010, 97-2003, PDF) and reopened through Word's,
-rem      Excel's, Access's and Publisher's automation (OFFDOC.VBS);
+rem      Excel's, PowerPoint's, Access's and Publisher's automation, and an
+rem      Excel chart and Word WordArt drawn by Office's graphics engine
+rem      (OFFDOC.VBS);
 rem   4. logs: WMI (wbem\Logs), Dr. Watson, and the Application/System event logs.
 rem
 rem Results go to COM1 (OFFCHECK-* markers, the tool's OSMOKE: lines and the
@@ -99,9 +101,10 @@ pushd "%USERPROFILE%"
 echo OFFCHECK-APPS-RC=%errorlevel% >COM1
 popd
 
-rem --- 3b. documents: Word, Excel, Access and Publisher each create a document
-rem         through their own automation interface, save it in the 2010 and the
-rem         97-2003 format and as PDF, and open it again; then an Excel chart
+rem --- 3b. documents: Word, Excel, PowerPoint, Access and Publisher each
+rem         create a document through their own automation interface, save it
+rem         in the 2010 and the 97-2003 format and as PDF, and open it again;
+rem         then an Excel chart and Word WordArt with a 3-D rotation
 rem         (OFFDOC.VBS; the files stay in LOGS\OFFDOC). At most 15 minutes:
 rem         //T ends a script that an unexpected dialog holds. ---
 rem         Excel lays its pages out with the default printer's driver: on a

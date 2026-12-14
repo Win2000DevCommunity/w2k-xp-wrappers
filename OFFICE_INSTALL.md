@@ -478,7 +478,9 @@ library (checked on the XP SP3 reference machine, 2026-12-09) -- and on Windows 
 ExWrapper and that same runtime all ten start as well (upgrade acceptance runs #44 to #47).
 Inside PowerPoint, which ExCompat gives Windows XP SP3, ExVersion still answers `d3d9.dll` the
 running system's own version, so the runtime takes the paths it has for Windows 2000's kernel
-(`DEFERRED_LOWLEVEL.md`, "Direct3D 9 on Windows 2000").
+(`DEFERRED_LOWLEVEL.md`, "Direct3D 9 on Windows 2000"). Word needs the same runtime for its WordArt
+gallery (Insert > WordArt), which draws its style previews through Direct3D 9: without it Word
+ends the moment the gallery opens.
 
 **Publisher, and Word's 97-2003 documents.** Publisher creates the scratch file of every
 publication -- and its save file -- with Windows XP's version 2 of the storage options

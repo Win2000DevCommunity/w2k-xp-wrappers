@@ -572,7 +572,10 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   for each -- Windows 2000's kernel has every one of them. ExVersion answers the Direct3D runtime
   the running system's version even inside a program given Windows XP, so in PowerPoint it takes
   the paths it has for Windows 2000's kernel. A DirectX 8.1 or 9.0c redistributable already
-  installed is left as it is. **All 10 applications start** (upgrade acceptance runs #44 to #47).
+  installed is left as it is. **All 10 applications start** (upgrade acceptance runs #44 to #47),
+  and **Word's WordArt gallery no longer ends Word**: it draws its style previews through
+  Direct3D 9 as well (`harness/run-wordart-gallery-check.sh` picks styles through Word's own
+  interface).
 - **Windows XP's crypt32 behaviour** (ExCrypt): SharePoint Workspace protects its new account's
   secrets with `CryptProtectData` and no description, which Windows 2000 refuses and Windows XP
   allows; with ExCrypt (and the MSXML 3.0 update below) its first-run wizard **creates the account

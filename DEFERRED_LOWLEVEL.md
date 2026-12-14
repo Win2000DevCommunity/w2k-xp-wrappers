@@ -2908,6 +2908,25 @@ wrote a given text over the one Windows 2000's function had copied from the PEB,
 Windows XP's RtlGetVersion writes only its text and terminator into the caller's buffer; ExVersion now
 puts the caller's own bytes back first and writes the given text over those.
 
+**Word's WordArt gallery took the same road.** Word 2010 ended ("Microsoft Word has encountered a
+problem and needs to close") when a user picked a WordArt style. Checked on the run #47 machine
+through Word's own interface (`harness/run-wordart-gallery-check.sh`: Alt, N, W and the gallery's
+cells, a screenshot after each step): with ExWrapper's Direct3D 9 the gallery draws all thirty styles
+-- reflections, glows, bevels -- and the plain, the reflection and the bevel-and-reflection styles
+insert, take typed text and a 3-D perspective rotation from Text Effects, and Word closes cleanly;
+with `d3d9.dll` renamed away on the same machine, Word ends as the gallery opens, its error report
+naming kernel32.dll 5.0.2195.7006 at offset 0x0002BC3F -- RaiseException, from the failed
+delay-load of d3d9.dll; with the file back, the gallery works again. GFX.DLL draws the gallery's
+previews through Direct3D 9; WordArt made through Word's object model draws no previews and does
+not take that road (the same script ran alike with and without `d3d9.dll`), so the acceptance
+run's `OFFDOC.VBS` makes and checks WordArt (`Shapes.AddTextEffect`, a 3-D rotation, PDF, the
+2010 and 97-2003 formats, read back) and PowerPoint's documents (.pptx, .ppt, PDF, both read back)
+-- run #48: OFFDOC 38/38 -- while D3D9TEST.EXE and PowerPoint's start-up guard the Direct3D road,
+and `harness/run-wordart-gallery-check.sh` repeats the gallery check (run #48's machine: the
+gallery, three styles, a 3-D rotation, Word closed cleanly). Word 2010's newer text-effect interface, `Shape.TextFrame2`, answers 0x80004001
+("The specified value is out of range.") for a text box's text -- on Windows XP SP3 with its own
+Office 2010 exactly as on Windows 2000, checked call by call on both.
+
 **Testing.**
 * host: `test/host/exgdi_ddentry_hosttest.py` loads Windows XP SP3's gdi32.dll (relocated) and the
   augmented Windows 2000 gdi32.dll with the shipped ExGdi.dll into one emulator, with the kernel played

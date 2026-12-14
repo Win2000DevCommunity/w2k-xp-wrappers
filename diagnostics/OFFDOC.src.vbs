@@ -3,14 +3,14 @@
 '
 '   cscript //nologo //T:900 OFFDOC.VBS <output folder>
 '
-' Word, Excel, Access and Publisher each create a document the way a user's
-' macro or another program would, save it in the 2010 format, in the 97-2003
-' format and as PDF where the application can, close it, open it again and
-' check its content (the 97-2003 files and the publication are compound
-' files: ole32's structured storage reads them). A chart is added to an Excel workbook last, separately:
-' Office's graphics engine (GFX.DLL) draws it. PowerPoint is left out while
-' DirectX 9.0c is missing (its graphics engine calls Direct3D 9 at start-up).
-' Excel lays its pages out with the default printer's driver, so its PDF
+' Word, Excel, PowerPoint, Access and Publisher each create a document the
+' way a user's macro or another program would, save it in the 2010 format, in
+' the 97-2003 format and as PDF where the application can, close it, open it
+' again and check its content (the 97-2003 files and the publication are
+' compound files: ole32's structured storage reads them). Two documents are
+' made last, each in a session of its own, for Office's graphics engine
+' (GFX.DLL), which draws them: a chart in an Excel workbook, and WordArt with
+' Office 2010's text effects in a Word document. Excel lays its pages out with the default printer's driver, so its PDF
 ' export needs a printer installed (on every Windows); OFFCHECK.BAT gives the
 ' test machine Windows 2000's own "Generic / Text Only" printer first.
 '
@@ -41,6 +41,12 @@ Const xlTypePDF = 0
 Const xlColumnClustered = 51
 Const pbTextOrientationHorizontal = 1
 Const pbFixedFormatTypePDF = 2
+Const ppLayoutText = 2                      ' a title and a body
+Const ppSaveAsPresentation = 1              ' PowerPoint 97-2003 (.ppt)
+Const ppSaveAsOpenXMLPresentation = 24      ' PowerPoint 2010 (.pptx)
+Const ppSaveAsPDF = 32
+Const msoTrue = -1
+Const msoFalse = 0
 
 Sub Verdict(ok, check, detail)
     Dim line
@@ -231,6 +237,169 @@ Sub TestExcelChart()
 End Sub
 
 '---------------------------------------------------------------------------
+' PowerPoint
+'---------------------------------------------------------------------------
+' PowerPoint does not let automation hide its application window, so the
+' window is left as PowerPoint opens it; the presentation is made without one.
+Sub TestPowerPoint()
+    Dim powerPoint, presentation, slide, text
+    On Error Resume Next
+    Set powerPoint = CreateObject("PowerPoint.Application")
+    If Err.Number <> 0 Then
+        Verdict False, "powerpoint-start", ErrorText()
+        Exit Sub
+    End If
+
+    Err.Clear
+    Set presentation = powerPoint.Presentations.Add(msoFalse)          ' without a window
+    Set slide = presentation.Slides.Add(1, ppLayoutText)
+    slide.Shapes(1).TextFrame.TextRange.Text = kText
+    slide.Shapes(2).TextFrame.TextRange.Text = "Direct3D 9 on Windows 2000"
+    Verdict Err.Number = 0, "powerpoint-new", ErrorText()
+
+    RemoveFile outputFolder & "\powerpoint.pptx"
+    Err.Clear
+    presentation.SaveAs outputFolder & "\powerpoint.pptx", ppSaveAsOpenXMLPresentation
+    CheckSave "powerpoint-save-pptx", outputFolder & "\powerpoint.pptx", ErrorText()
+
+    RemoveFile outputFolder & "\powerpoint.ppt"
+    Err.Clear
+    presentation.SaveAs outputFolder & "\powerpoint.ppt", ppSaveAsPresentation
+    CheckSave "powerpoint-save-ppt", outputFolder & "\powerpoint.ppt", ErrorText()
+
+    RemoveFile outputFolder & "\powerpoint.pdf"
+    Err.Clear
+    presentation.SaveAs outputFolder & "\powerpoint.pdf", ppSaveAsPDF
+    CheckSave "powerpoint-save-pdf", outputFolder & "\powerpoint.pdf", ErrorText()
+
+    ' Open the saved presentation again -- read-only, under its own name,
+    ' without a window -- and read the slide's title back.
+    Err.Clear
+    presentation.Close
+    Set presentation = powerPoint.Presentations.Open(outputFolder & "\powerpoint.pptx", msoTrue, msoFalse, msoFalse)
+    text = ""
+    If Err.Number = 0 Then text = presentation.Slides(1).Shapes(1).TextFrame.TextRange.Text
+    Verdict Err.Number = 0 And text = kText, "powerpoint-reopen", ErrorText()
+    presentation.Close
+
+    ' The 97-2003 presentation is a compound file (ole32's structured storage).
+    Err.Clear
+    Set presentation = powerPoint.Presentations.Open(outputFolder & "\powerpoint.ppt", msoTrue, msoFalse, msoFalse)
+    text = ""
+    If Err.Number = 0 Then text = presentation.Slides(1).Shapes(1).TextFrame.TextRange.Text
+    Verdict Err.Number = 0 And text = kText, "powerpoint-reopen-ppt", ErrorText()
+    presentation.Close
+
+    Err.Clear
+    powerPoint.Quit
+    Verdict Err.Number = 0, "powerpoint-quit", ErrorText()
+End Sub
+
+'---------------------------------------------------------------------------
+' WordArt, in its own Word session
+'---------------------------------------------------------------------------
+' WordArt made through Word's object model: Shapes.AddTextEffect with one of
+' the WordArt presets, given a 3-D rotation, exported to PDF (Office's graphics
+' engine, GFX.DLL, draws it), saved in the 2010 and the 97-2003 formats and
+' read back from both: its text and its rotation. A document opened again
+' describes the preset through the effects it is made of, so Word then
+' reports the preset itself as "mixed" (-2) and it is not compared.
+'
+' Word 2010 answers its newer text-effect interface, Shape.TextFrame2, with
+' "not implemented" (0x80004001) -- on Windows XP SP3 exactly as on Windows
+' 2000 -- so the WordArt interface every Word has is used. The WordArt gallery
+' itself, which a script cannot open, draws its previews through Direct3D 9:
+' before ExWrapper brought Windows XP's Direct3D 9, Word ended the moment the
+' gallery opened. That road is guarded by D3D9TEST.EXE and by PowerPoint's
+' start-up, which takes it at once.
+Const kWordArtText = "Windows 2000"
+Const msoTextEffect29 = 28                  ' a WordArt preset (MsoPresetTextEffect)
+Const msoTextEffectShape = 15               ' MsoShapeType of WordArt
+Const kWordArtRotationX = 20                ' degrees, the 3-D rotation given and read back
+Const kWordArtRotationY = 40
+
+' The first WordArt shape of a document (Nothing when it has none).
+Function FirstWordArt(document)
+    Dim index
+    On Error Resume Next
+    Set FirstWordArt = Nothing
+    For index = 1 To document.Shapes.Count
+        If document.Shapes(index).Type = msoTextEffectShape Then
+            Set FirstWordArt = document.Shapes(index)
+            Exit Function
+        End If
+    Next
+End Function
+
+' Open a saved WordArt document and read its WordArt back.
+Sub CheckWordArtReopened(word, path, check)
+    Dim document, wordArt, text, rotationX, rotationY
+    On Error Resume Next                    ' each failure becomes this check's verdict
+    Err.Clear
+    Set document = word.Documents.Open(path)
+    text = ""
+    rotationX = -1
+    rotationY = -1
+    If Err.Number = 0 Then
+        Set wordArt = FirstWordArt(document)
+        If Not wordArt Is Nothing Then
+            text = wordArt.TextEffect.Text
+            rotationX = wordArt.ThreeD.RotationX
+            rotationY = wordArt.ThreeD.RotationY
+        End If
+    End If
+    Verdict Err.Number = 0 And text = kWordArtText And _
+            rotationX = kWordArtRotationX And rotationY = kWordArtRotationY, check, _
+            Trim(ErrorText() & " text='" & text & "' rotation=" & rotationX & "/" & rotationY)
+    document.Close wdDoNotSaveChanges
+End Sub
+
+Sub TestWordArt()
+    Dim word, document, wordArt
+    On Error Resume Next
+    Set word = CreateObject("Word.Application")
+    If Err.Number <> 0 Then
+        Verdict False, "wordart-start", ErrorText()
+        Exit Sub
+    End If
+    word.Visible = False
+    word.DisplayAlerts = wdAlertsNone
+
+    Err.Clear
+    Set document = word.Documents.Add
+    Set wordArt = document.Shapes.AddTextEffect(msoTextEffect29, kWordArtText, "Arial Black", 36, _
+                                                msoTrue, msoFalse, 72, 72)
+    wordArt.ThreeD.RotationX = kWordArtRotationX
+    wordArt.ThreeD.RotationY = kWordArtRotationY
+    Verdict Err.Number = 0, "wordart-new", ErrorText()
+
+    RemoveFile outputFolder & "\wordart.pdf"
+    Err.Clear
+    document.ExportAsFixedFormat outputFolder & "\wordart.pdf", wdExportFormatPDF
+    CheckSave "wordart-save-pdf", outputFolder & "\wordart.pdf", ErrorText()
+
+    RemoveFile outputFolder & "\wordart.docx"
+    Err.Clear
+    document.SaveAs outputFolder & "\wordart.docx", wdFormatDocumentDefault
+    CheckSave "wordart-save-docx", outputFolder & "\wordart.docx", ErrorText()
+
+    RemoveFile outputFolder & "\wordart.doc"
+    Err.Clear
+    document.SaveAs outputFolder & "\wordart.doc", wdFormatDocument
+    CheckSave "wordart-save-doc", outputFolder & "\wordart.doc", ErrorText()
+
+    Err.Clear
+    document.Close wdDoNotSaveChanges
+    CheckWordArtReopened word, outputFolder & "\wordart.docx", "wordart-reopen"
+    ' The 97-2003 document is a compound file (ole32's structured storage).
+    CheckWordArtReopened word, outputFolder & "\wordart.doc", "wordart-reopen-doc"
+
+    Err.Clear
+    word.Quit wdDoNotSaveChanges
+    Verdict Err.Number = 0, "wordart-quit", ErrorText()
+End Sub
+
+'---------------------------------------------------------------------------
 ' Access
 '---------------------------------------------------------------------------
 ' Access writes a database as it goes, and the database engine keeps the file
@@ -354,8 +523,10 @@ End Sub
 
 TestWord
 TestExcel
+TestPowerPoint
 TestAccess
 TestPublisher
 TestExcelChart
+TestWordArt
 WScript.Echo "OFFDOC: RESULT pass=" & passed & " fail=" & failed
 WScript.Quit failed

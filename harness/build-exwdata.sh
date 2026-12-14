@@ -21,8 +21,9 @@
 #   CLEANUP.BAT        removes Office/SPP state of earlier attempts
 #   EVTDUMP.VBS        exports/clears an event log through WMI
 #   OFFDOC.VBS         document round trips through the Office applications'
-#                      automation (OFFCHECK.BAT step 3b): Word, Excel, Access,
-#                      Publisher create, save (2010, 97-2003, PDF) and reopen
+#                      automation (OFFCHECK.BAT step 3b): Word, Excel,
+#                      PowerPoint, Access, Publisher create, save (2010,
+#                      97-2003, PDF) and reopen; an Excel chart and Word WordArt
 #   AESTEST.EXE        on-target known-answer test of the PROV_RSA_AES provider
 #   FILECOPY.EXE       on-target test of Windows XP's CopyFileEx flags (kernel32)
 #   CRYPT32T.EXE       on-target test of Windows XP's crypt32 behaviour (ExCrypt)
