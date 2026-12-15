@@ -341,6 +341,41 @@ clang $CFLAGS ../test/xplookupstest.c -o xplookupstest.obj
 lld-link $LDEXE xplookupstest.obj kernel32.lib advapi32.lib /out:xplookupstest.exe
 PES="$PES xplookupstest.exe"
 
+echo "== compositedtest.exe (on-target test of Windows XP's extended window style WS_EX_COMPOSITED) =="
+# Run on Windows 2000 + ExWrapper (the augmented user32: CreateWindowEx,
+# GetWindowLong, SetWindowLong, GetWindowInfo and SetParent -> ExUser) and on
+# Windows XP SP3 (its own): the style accepted at creation and read back
+# (already in WM_NCCREATE), nesting dropped, CS_CLASSDC / CS_PARENTDC
+# refused, SetWindowLong's rules (descendants turned off, nesting refused),
+# SetParent, another process reading it. "COMPOSITED:" lines, console and
+# COM1.
+clang $CFLAGS ../test/compositedtest.c -o compositedtest.obj
+lld-link $LDEXE compositedtest.obj kernel32.lib user32.lib /out:compositedtest.exe
+PES="$PES compositedtest.exe"
+
+echo "== dropshadowtest.exe (on-target test of Windows XP's class style CS_DROPSHADOW and its drop shadow) =="
+# Run on Windows 2000 + ExWrapper (the augmented user32: RegisterClass(Ex),
+# UnregisterClass, GetClassInfo(Ex), GetClassLong and SetClassLong -> ExUser)
+# and on Windows XP SP3 (its own): the class style registered, read back and
+# changed; with the drop shadow turned on for the test (not saved), the
+# "SysShadow" window under a pop-up -- its place, styles and pixels on the
+# screen, following moves, sizes, the Z order, hiding and destruction, for
+# right-to-left, small and regional windows -- and none for a child, a plain
+# class or the setting off. "DROPSHADOW:" lines, console and COM1.
+clang $CFLAGS ../test/dropshadowtest.c -o dropshadowtest.obj
+lld-link $LDEXE dropshadowtest.obj kernel32.lib user32.lib gdi32.lib /out:dropshadowtest.exe
+PES="$PES dropshadowtest.exe"
+
+echo "== suspendprocesstest.exe (on-target test of Windows XP's NtSuspendProcess / NtResumeProcess) =="
+# Run on Windows 2000 + ExWrapper (the augmented ntdll forwards them to
+# ExNtdll) and on Windows XP SP3 (its kernel's services): found in ntdll;
+# a child process stopped and started again, suspend counts, the Zw names,
+# the handle's access, a handle of another type or none, an ended process.
+# "SUSPENDPROCESS:" lines, console and COM1.
+clang $CFLAGS ../test/suspendprocesstest.c -o suspendprocesstest.obj
+lld-link $LDEXE suspendprocesstest.obj kernel32.lib /out:suspendprocesstest.exe
+PES="$PES suspendprocesstest.exe"
+
 echo "== wmiflagstest.exe (on-target test of WMI's locator and Windows XP's connection flags) =="
 # Run on Windows 2000 + ExWrapper (ExWbem, CLSID_WbemLocator's server, around
 # Windows 2000's wbemprox.dll) and on Windows XP SP3 (its own wbemprox.dll):

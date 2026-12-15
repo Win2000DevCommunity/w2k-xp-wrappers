@@ -164,8 +164,9 @@ static BOOL ExvImageDrivesKernelByVersion(const BYTE *image)
 
 void ExvDecideAnswer(const void *callerAddress, EXV_ANSWER *answer)
 {
-    ULONG       policyProduct, callerProduct;
-    const BYTE *callerImage;
+    EXC_PRODUCT_LIST policyProducts;
+    ULONG            callerProduct;
+    const BYTE      *callerImage;
 
     answer->kind = ExvAnswerWindows2000;
     if (ExvProgramSeesAnotherVersion()) {
@@ -181,11 +182,11 @@ void ExvDecideAnswer(const void *callerAddress, EXV_ANSWER *answer)
         answer->kind = ExvAnswerProgramVersion;
         return;
     }
-    if (!ExvModulePolicy(&policyProduct, &answer->givenVersion)) return;
+    if (!ExvModulePolicy(&policyProducts, &answer->givenVersion)) return;
     callerImage = ExvImageHolding(callerAddress);
     if (callerImage == NULL ||
         !ExcImageProductMajor(ExvReadLoadedModule, NULL, callerImage, &callerProduct) ||
-        callerProduct != policyProduct)
+        !ExcProductListAdmits(&policyProducts, callerProduct))
         return;
     answer->kind = ExvAnswerModulePolicy;
 }

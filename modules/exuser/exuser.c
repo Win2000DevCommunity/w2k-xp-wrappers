@@ -224,22 +224,44 @@ BOOL WINAPI ExUserWTSUnRegisterSessionNotification(HWND hWnd)
 /*===========================================================================
   DllEntry: raw input (exuser_raw*.c) needs its lock at process start, the
   module handle for its hooks, and every thread's end (the raw input posted
-  to a thread dies with its message queue).
+  to a thread dies with its message queue); the composited style
+  (exuser_composited.c) its thread-local slot for the window creations in
+  progress, and every thread's end too; the drop shadow
+  (exuser_dropshadow.c) its lock for the classes and its thread-local slot
+  for each thread's shadows, and every thread's end as well.
 ===========================================================================*/
+#define DLL_PROCESS_DETACH_  0
 #define DLL_PROCESS_ATTACH_  1
 #define DLL_THREAD_DETACH_   3
 
 extern HINSTANCE g_exUserInstance;
 BOOL ExRawProcessAttach(void);
 VOID ExRawProcessThreadDetach(void);
+void ExUserCompositedProcessAttach(void);
+void ExUserCompositedThreadDetach(void);
+void ExUserCompositedProcessDetach(void);
+void ExUserDropShadowProcessAttach(void);
+void ExUserDropShadowThreadDetach(void);
+void ExUserDropShadowProcessDetach(void);
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)reserved;
     if (reason == DLL_PROCESS_ATTACH_) {
         g_exUserInstance = instance;
+        ExUserCompositedProcessAttach();
+        ExUserDropShadowProcessAttach();
         return ExRawProcessAttach();
     }
-    if (reason == DLL_THREAD_DETACH_) ExRawProcessThreadDetach();
+    if (reason == DLL_THREAD_DETACH_) {
+        ExRawProcessThreadDetach();
+        ExUserCompositedThreadDetach();
+        ExUserDropShadowThreadDetach();
+    }
+    /* unloaded by FreeLibrary (reserved NULL): give the slots and the lock
+       back; at the end of the process there is nothing to give back */
+    if (reason == DLL_PROCESS_DETACH_ && reserved == NULL) {
+        ExUserCompositedProcessDetach();
+        ExUserDropShadowProcessDetach();
+    }
     return TRUE;
 }

@@ -5,7 +5,8 @@
     exaugment_hostdriver IMAGE RECIPE DLLNAME OUTPUT
         applies the recipe block DLLNAME to IMAGE and writes OUTPUT; prints
         one line: "status=N added=.. native=.. moved=.. redirects=.. aliases=..
-        names=.. namesnative=.. size=.. message=..." (status 0 = EXA_OK).
+        names=.. namesnative=.. entries=.. entriesnative=.. routines=.. size=..
+        message=..." (status 0 = EXA_OK).
     exaugment_hostdriver --list RECIPE
         prints the DLL names of the recipe's blocks, one per line.
     exaugment_hostdriver --is-augmented IMAGE
@@ -65,9 +66,11 @@ int main(int argc, char **argv)
     output = malloc(capacity);
     status = ExAugmentApply(image, imageSize, (const char *)recipe, recipeSize, argv[3],
                             output, capacity, &outputSize, &report);
-    printf("status=%d added=%u native=%u moved=%u redirects=%u aliases=%u names=%u namesnative=%u size=%u message=%s\n",
+    printf("status=%d added=%u native=%u moved=%u redirects=%u aliases=%u names=%u namesnative=%u "
+           "entries=%u entriesnative=%u routines=%u size=%u message=%s\n",
            (int)status, report.forwardersAdded, report.forwardersNative, report.forwardersMoved,
-           report.redirects, report.aliases, report.namesAdded, report.namesNative, outputSize,
+           report.redirects, report.aliases, report.namesAdded, report.namesNative,
+           report.entriesAdded, report.entriesNative, report.routinesPlaced, outputSize,
            report.message[0] ? report.message : "-");
     if (status == EXA_OK) {
         file = fopen(argv[4], "wb");

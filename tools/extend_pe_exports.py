@@ -44,16 +44,38 @@ their original, still-valid RVAs. The PE checksum is recomputed.
     name-table entry points at the existing slot, whose code and ordinal stay
     the original's -- see extend()'s ordinal_names.
 
+  * An addition can be a ROUTINE instead of a forwarder: machine code from the
+    catalogue in tools/sysdll_routines.py (read its notes for why a few
+    functions must be code inside the system DLL -- in-place interceptors such
+    as Chromium's sandbox patch them). The routine is placed in the same new
+    section, after the export directory's data and OUTSIDE the range the
+    [Export] directory declares (inside it an export would be a forwarder), at
+    a 16-byte boundary; its calls are resolved against this image's own
+    exports; the section is then marked executable. Exports sharing a routine
+    (ntdll's Nt and Zw names) share one copy, as in Windows XP's ntdll.
+
 Usage:
     extend_pe_exports.py <in.dll> <out.dll> name=Target.Func [name=Target.Func ...]
-    (a spec "Name=#410" names the existing ordinal-only export 410)
+    (a spec "Name=#410" names the existing ordinal-only export 410; a spec
+    "Name=routine:OpenProcessTokenEx" exports a routine of the catalogue)
 e.g.
     extend_pe_exports.py kernel32.dll kernel32_ext.dll \\
         GetModuleHandleExW=ExKernel.GetModuleHandleExW \\
         RtlCaptureStackBackTrace=ExNtdll.RtlCaptureStackBackTrace
     extend_pe_exports.py comctl32.dll comctl32_ext.dll SetWindowSubclass=#410
 """
-import sys, struct
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sysdll_routines import CATALOGUE, ROUTINE_ALIGNMENT, Routine      # noqa: E402
+
+# Section characteristics of the appended section: initialised, readable data
+# (export tables and strings only), or -- when it also holds routines --
+# code that may be executed as well.
+SECTION_DATA = 0x40000040            # CNT_INITIALIZED_DATA | MEM_READ
+SECTION_DATA_AND_CODE = 0x60000060   # + CNT_CODE | MEM_EXECUTE
 
 # ---- little-endian field helpers ------------------------------------------
 def u16(b, o): return struct.unpack_from("<H", b, o)[0]
@@ -159,7 +181,11 @@ def recompute_checksum(data):
 
 def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordinal_names=None,
            append_from=None):
-    """additions: list of (export_name, "TargetDll.Func", ordinal) forwarder specs.
+    """additions: list of (export_name, target, ordinal) specs. target is a
+        forwarder string "TargetDll.Func", or a sysdll_routines.Routine: the
+        export is then that routine's code, placed in the new section (see the
+        notes at the top). ordinal None appends the export after the original
+        table; a number pins it there.
 
     ordinal_names: list of (ordinal, name) -- give an export the DLL already has
         BY ORDINAL ONLY the name a later Windows gave the same function (Windows
@@ -237,6 +263,23 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     for nm, _, _ in additions:
         if nm and nm in existing:
             raise ValueError("export already present: %s" % nm)
+
+    def own_code_rva(export_name):
+        """The RVA of this image's own code for an export a routine calls: it
+        must be an original export holding code (not a forwarder, not empty)."""
+        if export_name not in name_to_idx:
+            raise ValueError("a routine calls %s, which this image does not export" % export_name)
+        rva = orig_eat[name_to_idx[export_name]]
+        if rva == 0 or exp_rva <= rva < exp_rva + exp_size:
+            raise ValueError("a routine calls %s, which is not code in this image" % export_name)
+        return rva
+
+    for nm, target, _ in additions:
+        if isinstance(target, Routine):
+            for _, called in target.calls:
+                own_code_rva(called)                 # refuse before anything is written
+        elif not isinstance(target, str):
+            raise ValueError("addition %s: the target is neither a forwarder nor a routine" % nm)
     # Names for ordinal-only exports: the slot must hold the DLL's own code and
     # carry no name yet; the name must be new (and given only once).
     named_slots = set(orig_ords)
@@ -380,8 +423,12 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     merged = []
     for rva, idx in zip(orig_names, orig_ords):
         merged.append((pe.cstr_at_rva(rva), rva, idx))   # (name, name_rva, eat_index)
+    routine_slots = []                     # (eat_index, Routine): set once the code is placed
     for nm, target, idx in planned:
-        new_eat[idx] = add_string(target.encode("latin1"))    # forwarder string
+        if isinstance(target, Routine):
+            routine_slots.append((idx, target))
+        else:
+            new_eat[idx] = add_string(target.encode("latin1"))    # forwarder string
         if nm:
             name_rva = add_string(nm.encode("latin1"))
             merged.append((nm.encode("latin1"), name_rva, idx))
@@ -404,6 +451,23 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     for nm, target in redirects.items():
         new_eat[name_to_idx[nm]] = add_string(target.encode("latin1"))
     merged.sort(key=lambda t: t[0])                # loader binary-searches by name
+
+    # ---- place the routines ----
+    # The export data ends here; the [Export] directory covers exactly it. The
+    # routines follow, each at a 16-byte boundary and outside that range, so
+    # their export entries read as code. Exports sharing a routine share one
+    # copy (ntdll's Nt and Zw names, as in Windows XP's ntdll).
+    export_data_size = tables_sz + len(strings)
+    routine_area = bytearray()                     # padding + routines, after the export data
+    placed_routines = {}                           # routine name -> RVA
+    for idx, routine in routine_slots:
+        if routine.name not in placed_routines:
+            offset = PE.align(export_data_size + len(routine_area), ROUTINE_ALIGNMENT)
+            routine_area += b"\0" * (offset - export_data_size - len(routine_area))
+            routine_rva = new_vaddr + offset
+            routine_area += routine.resolved(routine_rva, own_code_rva)
+            placed_routines[routine.name] = routine_rva
+        new_eat[idx] = placed_routines[routine.name]
 
     # ---- serialize the blob ----
     blob = bytearray(tables_sz) + strings
@@ -428,6 +492,7 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
         blob[off_nptr:off_nptr + 4] = p32(name_rva)
         off_ord = dir_sz + eat_sz + nptr_sz + 2 * i  # parallel ordinal table slot i
         blob[off_ord:off_ord + 2] = p16(eat_index)   # index into EAT (NOT incl. base)
+    blob += routine_area                             # after the export data (see above)
 
     blob_vsize = len(blob)
     blob_raw = PE.align(blob_vsize, pe.file_align)
@@ -469,15 +534,16 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
         + p32(new_raw)                              # PointerToRawData
         + p32(0) + p32(0)                           # relocs / linenums
         + p16(0) + p16(0)                           # counts
-        + p32(0x40000040)                           # CNT_INITIALIZED_DATA | MEM_READ
+        + p32(SECTION_DATA_AND_CODE if routine_area else SECTION_DATA)
     )
     d[pe.fh + 2:pe.fh + 4] = p16(pe.num_sections + 1)
     new_size_of_image = PE.align(new_vaddr + blob_vsize, pe.section_align)
     d[pe.oh + 56:pe.oh + 60] = p32(new_size_of_image)
 
     # Repoint the [Export] data directory at the relocated directory + tables +
-    # strings, so every forwarder RVA (original and new) is inside the range.
-    pe.set_dir_entry(0, new_vaddr, blob_vsize)
+    # strings, so every forwarder RVA (original and new) is inside the range --
+    # and no routine is (an export inside the range is read as a forwarder).
+    pe.set_dir_entry(0, new_vaddr, export_data_size)
 
     # Grow the file and lay the blob at new_raw.
     if len(d) < new_raw:
@@ -516,7 +582,8 @@ def main(argv):
     # Each spec is "Name=Target.Func" or "Name@Ordinal=Target.Func". The optional
     # @Ordinal pins the export to a specific ordinal (the EAT is grown to reach
     # it); Name may be empty for an ordinal-only export ("@264=Target.Func").
-    # "Name=#Ordinal" names an existing ordinal-only export instead.
+    # "Name=#Ordinal" names an existing ordinal-only export instead, and
+    # "Name=routine:RoutineName" exports a routine of tools/sysdll_routines.py.
     additions = []
     ordinal_names = []
     for spec in argv[3:]:
@@ -524,6 +591,11 @@ def main(argv):
         if target.startswith("#"):
             ordinal_names.append((int(target[1:]), lhs))
             continue
+        if target.startswith("routine:"):
+            routine_name = target[len("routine:"):]
+            if routine_name not in CATALOGUE:
+                raise SystemExit("no routine %s in tools/sysdll_routines.py" % routine_name)
+            target = CATALOGUE[routine_name]
         if "@" in lhs:
             name, ordstr = lhs.split("@", 1)
             ordinal = int(ordstr)
@@ -531,8 +603,10 @@ def main(argv):
             name, ordinal = lhs, None
         additions.append((name, target, ordinal))
     nf, nn = extend(in_path, out_path, additions, ordinal_names=ordinal_names)
-    print("wrote %s: %d exports (%d named), added %d forwarder(s), named %d ordinal-only export(s)"
-          % (out_path, nf, nn, len(additions), len(ordinal_names)))
+    routines = sum(1 for _, target, _ in additions if isinstance(target, Routine))
+    print("wrote %s: %d exports (%d named), added %d forwarder(s) and %d routine export(s), "
+          "named %d ordinal-only export(s)"
+          % (out_path, nf, nn, len(additions) - routines, routines, len(ordinal_names)))
     return 0
 
 

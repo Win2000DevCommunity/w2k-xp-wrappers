@@ -12,6 +12,18 @@
  * sandbox (in Steam's web helper, among others) looks the Ex forms up in
  * ntdll at run time.
  *
+ * Where the services live now: the augmented ntdll carries them as its OWN
+ * code -- the routines OpenProcessTokenEx / OpenThreadTokenEx of
+ * tools/sysdll_routines.py, the same rules in a few instructions -- because
+ * Chromium's sandbox, when it runs on Windows XP (Google Chrome 49), patches
+ * them in place in every sandboxed process, and a forwarder into this module
+ * cannot be patched (the sandbox then starts no renderer at all). These two
+ * functions stay exported for a machine whose ntdll an earlier ExWrapper
+ * augmented with forwarders to them: such a machine runs those until the
+ * restart that completes the upgrade installs the new ntdll. Keep the two in
+ * step: test/xplookupstest.c checks the rules on the machine through ntdll,
+ * test/host/sysdll_routines_hosttest.py the routines in the emulator.
+ *
  * What Windows XP's kernel does (ntoskrnl 5.1.2600.5512, with its symbols):
  * the Ex form is the service; the old one calls it with HandleAttributes 0.
  *   - HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else; any other

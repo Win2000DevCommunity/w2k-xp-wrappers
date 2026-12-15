@@ -26,6 +26,20 @@
     token-thread-*     NtOpenThreadTokenEx: no impersonation token:
                        STATUS_NO_TOKEN; impersonating: the token, as self and
                        not; OBJ_INHERIT refused;
+    intercept-*        NtOpenProcessTokenEx / NtOpenThreadTokenEx intercepted
+                       in place the way Chromium's sandbox does when it runs
+                       on Windows XP (Google Chrome 49, Chromium Embedded):
+                       found with a PE reader that refuses forwarders (as
+                       base::win::PEImage::GetProcAddress does), code inside
+                       ntdll's image; the 16 bytes at the entry copied into an
+                       executable thunk (a leading jmp rel32 relocated, as the
+                       sandbox's relaxed service resolver does; Windows XP's
+                       system-service stub copied as it is), a jump to an
+                       interceptor written over the first 5 bytes; called
+                       through the export, the interceptor runs and the
+                       original, through the thunk, answers as before
+                       (the token, STATUS_INVALID_PARAMETER for OBJ_INHERIT);
+                       the 5 bytes restored afterwards;
     iptext             a few of ntdll's IPv4 / IPv6 text routines through
                        ntdll (the host suite exntdll_iptext_hosttest.py holds
                        them to Windows XP's ntdll byte for byte);
@@ -75,6 +89,10 @@ __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
 __declspec(dllimport) BOOL    WINAPI GetOverlappedResult(HANDLE, PVOID, PDWORD, BOOL);
 __declspec(dllimport) PVOID   WINAPI LocalAlloc(UINT, SIZE_T);
 __declspec(dllimport) PVOID   WINAPI LocalFree(PVOID);
+__declspec(dllimport) PVOID   WINAPI VirtualAlloc(PVOID, SIZE_T, DWORD, DWORD);
+__declspec(dllimport) BOOL    WINAPI VirtualFree(PVOID, SIZE_T, DWORD);
+__declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID, SIZE_T, DWORD, PDWORD);
+__declspec(dllimport) BOOL    WINAPI FlushInstructionCache(HANDLE, LPCVOID, SIZE_T);
 
 #define STATUS_ACCESS_VIOLATION_   ((NTSTATUS)0xC0000005)
 #define STATUS_INVALID_PARAMETER_  ((NTSTATUS)0xC000000D)
@@ -308,6 +326,151 @@ static void CheckThreadToken(const char *name, const char *check)
     EmitNamedHex("inherit", (DWORD)inherit); Emit("\r\n");
     if (selfToken != NULL) CloseHandle(selfToken);
     if (threadToken != NULL) CloseHandle(threadToken);
+}
+
+/*---------------------------------------------------------------------------
+  intercept-*: the token services intercepted in place, as Chromium's sandbox
+  intercepts them in each sandboxed process when it runs on Windows XP
+  (sandbox/win/src/interception.cc PatchClientFunctions, service_resolver.cc
+  ResolveTarget, service_resolver_32.cc SaveOriginalFunction/PerformPatch).
+---------------------------------------------------------------------------*/
+#define INTERCEPT_COPY_BYTES      16          /* what the sandbox reads and keeps */
+#define INTERCEPT_PATCH_BYTES      5          /* the jmp rel32 it writes */
+#define JMP_REL32_OPCODE        0xE9
+#define MEM_COMMIT_RESERVE_     0x3000
+#define MEM_RELEASE_            0x8000
+#define PAGE_EXECUTE_READWRITE_ 0x40
+
+/* The export's address as base::win::PEImage::GetProcAddress finds it in the
+   loaded module: NULL when not exported, (FARPROC)-1 for a forwarder (an
+   address inside the export directory) -- which the sandbox cannot patch. */
+static FARPROC PeImageProcAddress(HMODULE module, const char *name, DWORD *imageSize)
+{
+    const BYTE *base = (const BYTE *)module;
+    const BYTE *nt = base + *(const DWORD *)(base + 0x3C);
+    DWORD exportRva = *(const DWORD *)(nt + 0x78), exportSize = *(const DWORD *)(nt + 0x7C);
+    const DWORD *functions, *names;
+    const WORD *ordinals;
+    DWORD count, index, rva;
+    *imageSize = *(const DWORD *)(nt + 0x50);                  /* OptionalHeader.SizeOfImage */
+    if (exportRva == 0) return NULL;
+    count = *(const DWORD *)(base + exportRva + 24);
+    functions = (const DWORD *)(base + *(const DWORD *)(base + exportRva + 28));
+    names = (const DWORD *)(base + *(const DWORD *)(base + exportRva + 32));
+    ordinals = (const WORD *)(base + *(const DWORD *)(base + exportRva + 36));
+    for (index = 0; index < count; index++) {
+        if (!AnsiEqual((const char *)(base + names[index]), name)) continue;
+        rva = functions[ordinals[index]];
+        if (rva >= exportRva && rva < exportRva + exportSize) return (FARPROC)-1;
+        return (FARPROC)(base + rva);
+    }
+    return NULL;
+}
+
+/* The interception in place: the entry's first bytes kept (relocated) in an
+   executable thunk, the entry turned into a jump to `interceptor`. */
+typedef struct {
+    BYTE *entry;
+    BYTE *thunk;                                   /* the original, as the sandbox keeps it */
+    BYTE  saved[INTERCEPT_PATCH_BYTES];
+} INTERCEPTION;
+
+static BOOL InterceptInPlace(INTERCEPTION *interception, BYTE *entry, const void *interceptor)
+{
+    DWORD i, oldProtection;
+    LONG relative;
+    interception->entry = entry;
+    interception->thunk = (BYTE *)VirtualAlloc(NULL, 4096, MEM_COMMIT_RESERVE_, PAGE_EXECUTE_READWRITE_);
+    if (interception->thunk == NULL) return FALSE;
+    for (i = 0; i < INTERCEPT_COPY_BYTES; i++) interception->thunk[i] = entry[i];
+    if (entry[0] == JMP_REL32_OPCODE) {
+        /* "Plain old entry point patch": keep the jump, aimed where it went. */
+        relative = *(const LONG *)(entry + 1) + (LONG)(entry - interception->thunk);
+        *(LONG *)(interception->thunk + 1) = relative;
+    }
+    /* (Otherwise the 16 bytes are kept as they are: a system-service stub --
+       Windows XP's mov eax / mov edx / call [edx] / ret, Windows 2000's
+       mov eax / lea edx / int 2Eh / ret -- runs anywhere.) */
+    if (!VirtualProtect(entry, INTERCEPT_PATCH_BYTES, PAGE_EXECUTE_READWRITE_, &oldProtection)) return FALSE;
+    for (i = 0; i < INTERCEPT_PATCH_BYTES; i++) interception->saved[i] = entry[i];
+    entry[0] = JMP_REL32_OPCODE;
+    *(LONG *)(entry + 1) = (LONG)((const BYTE *)interceptor - (entry + INTERCEPT_PATCH_BYTES));
+    VirtualProtect(entry, INTERCEPT_PATCH_BYTES, oldProtection, &oldProtection);
+    FlushInstructionCache(GetCurrentProcess(), entry, INTERCEPT_PATCH_BYTES);
+    return TRUE;
+}
+
+static void RemoveInterception(INTERCEPTION *interception)
+{
+    DWORD i, oldProtection;
+    if (VirtualProtect(interception->entry, INTERCEPT_PATCH_BYTES, PAGE_EXECUTE_READWRITE_, &oldProtection)) {
+        for (i = 0; i < INTERCEPT_PATCH_BYTES; i++) interception->entry[i] = interception->saved[i];
+        VirtualProtect(interception->entry, INTERCEPT_PATCH_BYTES, oldProtection, &oldProtection);
+        FlushInstructionCache(GetCurrentProcess(), interception->entry, INTERCEPT_PATCH_BYTES);
+    }
+    VirtualFree(interception->thunk, 0, MEM_RELEASE_);
+}
+
+static PFN_NtOpenProcessTokenEx g_originalOpenProcessTokenEx;   /* the thunks */
+static PFN_NtOpenThreadTokenEx  g_originalOpenThreadTokenEx;
+static DWORD g_interceptorCalls;
+
+static NTSTATUS WINAPI InterceptedOpenProcessTokenEx(HANDLE process, ULONG access, ULONG attributes, HANDLE *token)
+{
+    g_interceptorCalls++;
+    return g_originalOpenProcessTokenEx(process, access, attributes, token);
+}
+
+static NTSTATUS WINAPI InterceptedOpenThreadTokenEx(HANDLE thread, ULONG access, BOOLEAN openAsSelf,
+                                                    ULONG attributes, HANDLE *token)
+{
+    g_interceptorCalls++;
+    return g_originalOpenThreadTokenEx(thread, access, openAsSelf, attributes, token);
+}
+
+static void CheckInterception(const char *name, BOOL threadToken, const char *check)
+{
+    HMODULE ntdll = LoadLibraryA("ntdll.dll");
+    DWORD imageSize = 0;
+    FARPROC found = ntdll != NULL ? PeImageProcAddress(ntdll, name, &imageSize) : NULL;
+    INTERCEPTION interception;
+    HANDLE token = NULL, unused = (HANDLE)0x1234;
+    NTSTATUS opened = -1, refused = -1;
+    BOOL impersonating = FALSE, inImage, intercepted = FALSE;
+    BYTE firstByte = 0;
+    inImage = found != NULL && found != (FARPROC)-1 && (const BYTE *)found >= (const BYTE *)ntdll &&
+              (const BYTE *)found < (const BYTE *)ntdll + imageSize;
+    if (inImage) {
+        firstByte = *(const BYTE *)found;
+        g_interceptorCalls = 0;
+        intercepted = InterceptInPlace(&interception, (BYTE *)found,
+                                       threadToken ? (const void *)InterceptedOpenThreadTokenEx
+                                                   : (const void *)InterceptedOpenProcessTokenEx);
+        if (intercepted) {
+            if (threadToken) {
+                PFN_NtOpenThreadTokenEx open = (PFN_NtOpenThreadTokenEx)found;
+                g_originalOpenThreadTokenEx = (PFN_NtOpenThreadTokenEx)interception.thunk;
+                impersonating = ImpersonateSelf(SECURITY_IMPERSONATION_);
+                opened = open(GetCurrentThread(), TOKEN_QUERY_, FALSE, 0, &token);
+                refused = open(GetCurrentThread(), TOKEN_QUERY_, FALSE, OBJ_INHERIT_, &unused);
+                if (impersonating) RevertToSelf();
+            } else {
+                PFN_NtOpenProcessTokenEx open = (PFN_NtOpenProcessTokenEx)found;
+                g_originalOpenProcessTokenEx = (PFN_NtOpenProcessTokenEx)interception.thunk;
+                impersonating = TRUE;
+                opened = open(GetCurrentProcess(), TOKEN_QUERY_, 0, &token);
+                refused = open(GetCurrentProcess(), TOKEN_QUERY_, OBJ_INHERIT_, &unused);
+            }
+            RemoveInterception(&interception);
+        }
+    }
+    Verdict(inImage && intercepted && impersonating && g_interceptorCalls == 2 && opened == 0 && token != NULL &&
+            refused == STATUS_INVALID_PARAMETER_ && unused == (HANDLE)0x1234, check);
+    EmitNamed("code-in-ntdll", inImage); EmitNamed("forwarder", found == (FARPROC)-1);
+    EmitNamedHex("first-byte", firstByte); EmitNamed("intercepted", intercepted);
+    EmitNamed("interceptor-calls", g_interceptorCalls); EmitNamedHex("opened", (DWORD)opened);
+    EmitNamedHex("inherit", (DWORD)refused); Emit("\r\n");
+    if (token != NULL) CloseHandle(token);
 }
 
 /*---------------------------------------------------------------------------
@@ -616,6 +779,8 @@ void start(void)
     CheckProcessToken("ZwOpenProcessTokenEx", "token-process-zw");
     CheckThreadToken("NtOpenThreadTokenEx", "token-thread");
     CheckThreadToken("ZwOpenThreadTokenEx", "token-thread-zw");
+    CheckInterception("NtOpenProcessTokenEx", FALSE, "intercept-process");
+    CheckInterception("NtOpenThreadTokenEx", TRUE, "intercept-thread");
     CheckIpText();
     CheckDep();
     CheckHid();

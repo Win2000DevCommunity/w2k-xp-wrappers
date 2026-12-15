@@ -6,13 +6,15 @@ augmented system DLL differs from the Windows 2000 file it was built from.
 Why: every change ExWrapper makes to a Windows 2000 system DLL (kernel32,
 user32, shell32, ...) is an edit of its export table -- the code, data and
 resources stay byte-for-byte the original's (tools/extend_pe_exports.py
-appends one section holding the rebuilt export directory). A recipe of those
-edits can therefore be applied to ANY copy of the same DLL -- the one on the
-user's machine, in the user's language and at the user's update level --
-instead of shipping the build machine's own file (one language, one update
-level). This tool derives the recipe by comparing each augmented DLL with its
-pristine original, so it captures every augmentation the build pipeline made,
-whichever script made it.
+appends one section holding the rebuilt export directory, and, for the few
+functions an in-place interceptor patches, the ROUTINES of
+tools/sysdll_routines.py: short code calling only the DLL's own exports). A
+recipe of those edits can therefore be applied to ANY copy of the same DLL --
+the one on the user's machine, in the user's language and at the user's update
+level -- instead of shipping the build machine's own file (one language, one
+update level). This tool derives the recipe by comparing each augmented DLL
+with its pristine original, so it captures every augmentation the build
+pipeline made, whichever script made it.
 
 The recipe is plain text, one DLL block per file, one edit per line:
 
@@ -24,6 +26,8 @@ The recipe is plain text, one DLL block per file, one edit per line:
     alias 1100 CopyFileExW            (ordinal-only export of the original code)
     alias 1101 #45                    (the original is named by ordinal)
     name 410 SetWindowSubclass        (a name for an existing ordinal-only export)
+    routine OpenProcessTokenEx E90B00...C21000 call@39=NtOpenProcessToken
+    entry 1199 any NtOpenProcessTokenEx OpenProcessTokenEx
     end
 
   forward   a new export that forwards to an ExWrapper module; "pin" when the
@@ -34,6 +38,13 @@ The recipe is plain text, one DLL block per file, one edit per line:
             ordinal-only export (the ExWrapper module behind a redirect calls the
             genuine routine through it); always pinned.
   name      Windows XP's name for a function Windows 2000 exports by ordinal only.
+  routine   machine code of tools/sysdll_routines.py the installer places in the
+            new section: its bytes (hexadecimal, every call's rel32 field 0)
+            and its calls, "call@OFFSET=Export,..." (the rel32 field at OFFSET
+            calls that export's ORIGINAL code in the machine's DLL) or "-".
+            Written once, before the entries that export it.
+  entry     a new export whose code is a routine ("any" / "pin" as for
+            forward); ntdll's Nt and Zw names share one routine.
 
 Usage:
     sysdll_recipe.py PRISTINE_DIR AUGMENTED_DIR [OUTPUT]
@@ -46,6 +57,9 @@ import os
 import sys
 
 import pefile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sysdll_routines import routine_at  # noqa: E402
 
 
 class RecipeError(Exception):
@@ -122,17 +136,43 @@ def recipe_for(pristine_path, augmented_path, dll):
             appended.add(ordinal)
             next_free += 1
 
+    # New code can only be a routine of tools/sysdll_routines.py, in a section
+    # the build appended; its calls must reach the DLL's ORIGINAL code.
+    appended_sections = [(section.VirtualAddress,
+                          section.VirtualAddress + max(section.Misc_VirtualSize, section.SizeOfRawData))
+                         for section in augmented.sections if section.Name.startswith(b".exfwd")]
+    original_code_by_name = {name: rva for name, rva, forwarder in before.values()
+                             if name and forwarder is None}
+
+    def augmented_bytes_at(rva, length):
+        try:
+            return augmented.get_data(rva, length)
+        except pefile.PEFormatError:
+            return None
+
     lines = ["dll %s %s" % (dll, file_version(pristine))]
+    routine_lines = []                        # definitions, written before the entries
+    defined_routines = set()
     for ordinal in added:
         name, rva, forwarder = after[ordinal]
+        mode = "any" if ordinal in appended else "pin"
         if forwarder is not None:
-            lines.append("forward %d %s %s %s" % (ordinal, "any" if ordinal in appended else "pin",
-                                                 name or "-", forwarder))
+            lines.append("forward %d %s %s %s" % (ordinal, mode, name or "-", forwarder))
+        elif any(start <= rva < end for start, end in appended_sections):
+            routine = routine_at(augmented_bytes_at, rva, original_code_by_name.get)
+            if routine is None:
+                raise RecipeError("%s: export %d (%s) is new code that is not a routine of "
+                                  "tools/sysdll_routines.py" % (dll, ordinal, name))
+            if routine.name not in defined_routines:
+                defined_routines.add(routine.name)
+                routine_lines.append(routine.recipe_line())
+            lines.append("entry %d %s %s %s" % (ordinal, mode, name or "-", routine.name))
         else:
             owner = code_rva_owner.get(rva)
             if owner is None or name:
                 raise RecipeError("%s: export %d (%s) is new code, not an alias" % (dll, ordinal, name))
             lines.append("alias %d %s" % (ordinal, owner))
+    lines[1:1] = routine_lines
     for ordinal in sorted(before):
         old_name, old_rva, old_forwarder = before[ordinal]
         new_name, new_rva, new_forwarder = after[ordinal]

@@ -30,6 +30,7 @@
   GetLayeredWindowAttributes.
 ===========================================================================*/
 #include "excore.h"
+#include "exuser_native.h"
 
 typedef HANDLE HWND;
 typedef DWORD  COLORREF;
@@ -39,8 +40,6 @@ __declspec(dllimport) LONG    WINAPI GetWindowLongW(HWND window, INT index);
 __declspec(dllimport) BOOL    WINAPI SetPropW(HWND window, LPCWSTR name, HANDLE data);
 __declspec(dllimport) HANDLE  WINAPI GetPropW(HWND window, LPCWSTR name);
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD error);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 
 #define GWL_EXSTYLE_                  (-20)
 #define WS_EX_LAYERED_                0x00080000
@@ -57,39 +56,14 @@ static const WCHAR g_alphaProperty[] =
 #define RECORD_PRESENT  0x80000000UL
 
 /*---------------------------------------------------------------------------
-  Windows 2000's own SetLayeredWindowAttributes.
-
-  The augmented user32.dll keeps it at the ordinal-only alias
-  USER32_FIRST_ALIAS + 0 (tools/augment_sysrepl_office.py, USER32_REDIRECTS;
-  append only, in both places). A user32.dll without the alias but whose
-  name is not redirected here is the genuine routine too.
+  Windows 2000's own SetLayeredWindowAttributes: the augmented user32.dll
+  keeps it at its ordinal-only alias (exuser_native.h).
 ---------------------------------------------------------------------------*/
-#define EX_NATIVE_USER32_FIRST_ALIAS_ORDINAL   1100
-#define EX_NATIVE_SET_LAYERED_ATTRIBUTES       0
-
 typedef BOOL (WINAPI *PFN_SetLayeredWindowAttributes)(HWND window, COLORREF colorKey, BYTE alpha, DWORD flags);
-
-BOOL WINAPI ExUserSetLayeredWindowAttributes(HWND hwnd, COLORREF crKey, BYTE bAlpha, DWORD dwFlags);
 
 static PFN_SetLayeredWindowAttributes NativeSetLayeredWindowAttributes(void)
 {
-    static const WCHAR user32Name[] = { 'u','s','e','r','3','2','.','d','l','l', 0 };
-    static PFN_SetLayeredWindowAttributes native;
-    HMODULE user32;
-    PFN_SetLayeredWindowAttributes found;
-
-    if (native != NULL) return native;
-    user32 = GetModuleHandleW(user32Name);
-    if (user32 == NULL) return NULL;
-    found = (PFN_SetLayeredWindowAttributes)GetProcAddress(user32,
-                (LPCSTR)(ULONG_PTR)(EX_NATIVE_USER32_FIRST_ALIAS_ORDINAL + EX_NATIVE_SET_LAYERED_ATTRIBUTES));
-    if (found == NULL) {
-        found = (PFN_SetLayeredWindowAttributes)GetProcAddress(user32, "SetLayeredWindowAttributes");
-        /* the name leads back here: a redirecting user32 without its alias */
-        if (found == (PFN_SetLayeredWindowAttributes)ExUserSetLayeredWindowAttributes) found = NULL;
-    }
-    native = found;          /* the same address in every thread */
-    return native;
+    return (PFN_SetLayeredWindowAttributes)ExUserNativeRoutine(ExNativeSetLayeredWindowAttributes);
 }
 
 /*===========================================================================

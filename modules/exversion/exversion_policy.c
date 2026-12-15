@@ -6,13 +6,15 @@
   ---------
   HKLM\SOFTWARE\ExWrapper\AppCompat -- the store of ExCompat's per-program
   entries -- value "*" (no file can be named "*"), a REG_SZ of the same form:
-      "<major>.<minor>.<build>.<servicepack> product=<N>"
-  e.g. "5.1.2600.3 product=14": every module whose version resource gives
-  product version 14.x -- the Office 2010 family's -- sees Windows XP SP3, in
-  whichever program loads it. ExCompatCfg /preset office2010 writes it (the
-  ExWrapper installer runs that preset) and /unpreset office2010 removes it.
-  An entry that names no product is ignored: it would give every module of
-  every program another version, the system-wide lie ExWrapper never tells.
+      "<major>.<minor>.<build>.<servicepack> product=<N>[,<N>...]"
+  e.g. "5.1.2600.3 product=14,49": every module whose version resource gives
+  product version 14.x -- the Office 2010 family's -- or 49.x -- Google Chrome
+  49's, the last Chrome for Windows XP -- sees Windows XP SP3, in whichever
+  program loads it. ExCompatCfg /preset office2010 and /preset chrome49 each
+  add their product to it (the ExWrapper installer runs both presets), and
+  /unpreset takes it out again. An entry that names no product is ignored: it
+  would give every module of every program another version, the system-wide
+  lie ExWrapper never tells.
 
   READING IT
   ----------
@@ -48,7 +50,7 @@ static const WCHAR kAppCompatKeyPath[] = {
 static const WCHAR kModulePolicyValueName[] = { '*', 0 };
 
 /* Read and parse the entry. */
-static EXV_REGISTRY_READING ExvReadPolicyEntry(ULONG *productMajor, EXC_VERSION *version)
+static EXV_REGISTRY_READING ExvReadPolicyEntry(EXC_PRODUCT_LIST *products, EXC_VERSION *version)
 {
     /* ULONG-aligned room for the header and the longest entry read */
     ULONG information[(sizeof(EXV_KEY_VALUE_PARTIAL_INFORMATION) +
@@ -72,8 +74,8 @@ static EXV_REGISTRY_READING ExvReadPolicyEntry(ULONG *productMajor, EXC_VERSION 
     entry[i] = 0;
 
     if (!ExcEntryVersion(entry, version)) return ExvRegistryAbsent;
-    *productMajor = ExcEntryRequiredProduct(entry);
-    if (*productMajor == EXC_PRODUCT_ANY) return ExvRegistryAbsent;     /* a policy must name its product */
+    ExcEntryProducts(entry, products);
+    if (products->count == 0) return ExvRegistryAbsent;     /* a policy must name its products */
     return ExvRegistryFound;
 }
 
@@ -81,15 +83,15 @@ static EXV_REGISTRY_READING ExvReadPolicyEntry(ULONG *productMajor, EXC_VERSION 
 #define POLICY_STORING  1
 #define POLICY_STORED   2
 
-static LONG volatile g_policyState = POLICY_UNREAD;
-static BOOL          g_policyPresent;
-static ULONG         g_policyProduct;
-static EXC_VERSION   g_policyVersion;
+static LONG volatile    g_policyState = POLICY_UNREAD;
+static BOOL             g_policyPresent;
+static EXC_PRODUCT_LIST g_policyProducts;
+static EXC_VERSION      g_policyVersion;
 
-BOOL ExvModulePolicy(ULONG *productMajor, EXC_VERSION *version)
+BOOL ExvModulePolicy(EXC_PRODUCT_LIST *products, EXC_VERSION *version)
 {
     EXV_REGISTRY_READING reading;
-    ULONG                product = 0;
+    EXC_PRODUCT_LIST     named;
     EXC_VERSION          found;
 
     if (g_policyState == POLICY_STORED) {
@@ -97,23 +99,24 @@ BOOL ExvModulePolicy(ULONG *productMajor, EXC_VERSION *version)
            compiler from reading it before the state */
         __asm__ __volatile__("" : : : "memory");
         if (!g_policyPresent) return FALSE;
-        *productMajor = g_policyProduct;
-        *version      = g_policyVersion;
+        *products = g_policyProducts;
+        *version  = g_policyVersion;
         return TRUE;
     }
 
     found.major = found.minor = 0;
     found.build = found.servicePack = 0;
-    reading = ExvReadPolicyEntry(&product, &found);
+    named.count = 0;
+    reading = ExvReadPolicyEntry(&named, &found);
     if (reading != ExvRegistryNotRead &&
         InterlockedCompareExchange(&g_policyState, POLICY_STORING, POLICY_UNREAD) == POLICY_UNREAD) {
-        g_policyPresent = (reading == ExvRegistryFound);
-        g_policyProduct = product;
-        g_policyVersion = found;
+        g_policyPresent  = (reading == ExvRegistryFound);
+        g_policyProducts = named;
+        g_policyVersion  = found;
         InterlockedExchange(&g_policyState, POLICY_STORED);
     }
     if (reading != ExvRegistryFound) return FALSE;
-    *productMajor = product;
-    *version      = found;
+    *products = named;
+    *version  = found;
     return TRUE;
 }

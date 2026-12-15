@@ -188,6 +188,18 @@ if wait_for_serial 'GAES3-NLATEST-RC' 300; then
     log "Windows XP's Network Location Awareness name space (ExWsock's NS_NLA provider, ws2_32 -> ExWsock, ExSvcHost) test:"
     grep -a 'NLATEST:\|GAES3-NLATEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-DROPSHAD-RC' 300; then
+    log "Windows XP's CS_DROPSHADOW and drop shadow (user32 -> ExUser) test:"
+    grep -a 'DROPSHADOW:\|GAES3-DROPSHAD' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-COMPOSIT-RC' 300; then
+    log "Windows XP's WS_EX_COMPOSITED (user32 -> ExUser) test:"
+    grep -a 'COMPOSITED:\|GAES3-COMPOSIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SUSPPROC-RC' 300; then
+    log "Windows XP's NtSuspendProcess / NtResumeProcess (ntdll -> ExNtdll) test:"
+    grep -a 'SUSPENDPROCESS:\|GAES3-SUSPPROC' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

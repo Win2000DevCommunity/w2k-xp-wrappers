@@ -19,8 +19,8 @@
 
   USAGE
   -----
-      LTRACE [/log <file>] [/minutes <n>] [/here] [/serial all|key|none]
-             <program> [arguments...]
+      LTRACE [/log <file>] [/minutes <n> | /seconds <n>] [/here] [/locks]
+             [/serial all|key|none] <program> [arguments...]
 
     /log <file>    where the full trace goes (default: LTRACE.LOG in the
                    current directory), as UTF-8 text.
@@ -28,9 +28,16 @@
                    process has ended). Windows ends the traced processes
                    together with their debugger, so a time-limited trace
                    ends the program as well.
+    /seconds <n>   the same limit in seconds: to catch a program at a
+                   moment of its start-up.
     /here          start the program in LTRACE's own current directory
                    instead of the program's folder (the folder is what a
                    shortcut's "Start in" normally gives a program).
+    /locks         record the contended critical-section operations of the
+                   traced processes, and every other call made on their
+                   lock events, and print the history of each section a
+                   thread is found waiting for at the time limit (see
+                   "Critical-section hand-off history" below).
     /serial ...    which lines are copied to COM1 as well (default key:
                    process starts and exits, the loader breakpoint, every
                    exception that is not routine, stack reports and the
@@ -61,8 +68,15 @@
       for the first occurrence of the serious first-chance ones;
     * OutputDebugString text;
     * when the time limit ends the run with processes still running, a
-      stack report of every thread of theirs -- what a program that hangs
-      or idles is waiting for (log file only);
+      report of every thread of theirs -- what a program that hangs or
+      idles is waiting for (log file only). Each process is frozen whole
+      for its reports, so they show one moment; each thread comes with the
+      name the program gave it (SetThreadName), its registers, frame chain
+      and stack, the processor time it has used, and what it waits for:
+      the objects of its wait (their type, state and how many threads wait
+      on each), or a critical section -- its owner, counts and lock event,
+      and with /locks the history of its contended operations, interleaved
+      with every other call made on its lock event;
     * a summary per process at the end.
 
   WHAT THE TRACE DOES NOT CHANGE
@@ -77,7 +91,11 @@
   Being traced still differs in two ways Windows itself decides: a process
   started under a debugger gets the stricter checking heap (the PEB's
   NtGlobalFlag gains the debug-heap flags) and IsDebuggerPresent answers
-  TRUE.
+  TRUE. And /locks, when given, changes each traced process's own ntdll in
+  memory: jumps to small recording routines LTRACE puts in the process --
+  three in the critical-section code, one at the start of each system call
+  stub that takes a handle (see "Critical-section hand-off history") --
+  which leave every register and flag as they find them.
 ===========================================================================*/
 #include "excore.h"
 
@@ -111,6 +129,14 @@ __declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE, DWORD, PVOID);
 __declspec(dllimport) BOOL    WINAPI GetVersionExW(PVOID);
 __declspec(dllimport) VOID    WINAPI GetLocalTime(SYSTEMTIME *);
 __declspec(dllimport) int     WINAPI MultiByteToWideChar(UINT, DWORD, LPCSTR, int, LPWSTR, int);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
+__declspec(dllimport) HANDLE  WINAPI OpenProcess(DWORD, BOOL, DWORD);
+__declspec(dllimport) BOOL    WINAPI DuplicateHandle(HANDLE, HANDLE, HANDLE, HANDLE *, DWORD, BOOL, DWORD);
+__declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID, BOOL, BOOL, LPCWSTR);
+__declspec(dllimport) BOOL    WINAPI GetThreadTimes(HANDLE, FILETIME *, FILETIME *, FILETIME *, FILETIME *);
+__declspec(dllimport) PVOID   WINAPI VirtualAllocEx(HANDLE, PVOID, SIZE_T, DWORD, DWORD);
+__declspec(dllimport) BOOL    WINAPI WriteProcessMemory(HANDLE, PVOID, LPCVOID, SIZE_T, SIZE_T *);
+__declspec(dllimport) BOOL    WINAPI FlushInstructionCache(HANDLE, LPCVOID, SIZE_T);
 
 #define GENERIC_WRITE              0x40000000UL
 #define FILE_SHARE_READ            0x00000001UL
@@ -255,6 +281,50 @@ typedef struct {
 #define TEB_STACK_BASE_OFFSET             0x04  /* NT_TIB.StackBase  */
 #define TEB_STACK_LIMIT_OFFSET            0x08  /* NT_TIB.StackLimit */
 
+/* Native object queries, used to describe the kernel object a waiting thread
+   is blocked on (a critical section's lock event, for instance). Both
+   services exist, with these information classes and layouts, on Windows
+   2000 and on Windows XP. */
+#define OBJECT_BASIC_INFORMATION_CLASS  0     /* NtQueryObject: counts and access   */
+#define OBJECT_TYPE_INFORMATION_CLASS   2     /* NtQueryObject: the type's name     */
+#define EVENT_BASIC_INFORMATION_CLASS   0     /* NtQueryEvent: type and state       */
+#define EVENT_TYPE_NOTIFICATION         0     /* manual-reset                       */
+#define EVENT_TYPE_SYNCHRONIZATION      1     /* auto-reset                         */
+#define PROCESS_DUP_HANDLE_             0x0040UL
+#define DUPLICATE_SAME_ACCESS_          0x00000002UL
+#define OBJECT_TYPE_BUFFER_BYTES        256
+
+typedef struct {
+    ULONG Attributes;
+    ULONG GrantedAccess;
+    ULONG HandleCount;                        /* open handles, in every process     */
+    ULONG PointerCount;                       /* handles plus kernel references --
+                                                 a thread blocked on the object
+                                                 holds one for its whole wait       */
+    ULONG PagedPoolUsage;
+    ULONG NonPagedPoolUsage;
+    ULONG Reserved[3];
+    ULONG NameInformationLength;
+    ULONG TypeInformationLength;
+    ULONG SecurityDescriptorLength;
+    LARGE_INTEGER CreateTime;
+} TRACE_OBJECT_BASIC_INFORMATION;
+
+typedef struct {
+    ULONG EventType;                          /* EVENT_TYPE_*                       */
+    LONG  EventState;                         /* nonzero: signaled                  */
+} TRACE_EVENT_BASIC_INFORMATION;
+
+typedef struct {
+    USHORT Length;                            /* bytes, without a terminator        */
+    USHORT MaximumLength;
+    WCHAR *Buffer;
+} TRACE_UNICODE_STRING;                       /* starts OBJECT_TYPE_INFORMATION     */
+
+typedef NTSTATUS (WINAPI *PFN_NtQueryObject)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+typedef NTSTATUS (WINAPI *PFN_NtQuerySystemInformation)(ULONG, PVOID, ULONG, PULONG);
+typedef NTSTATUS (WINAPI *PFN_NtQueryEvent)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
 /* NTSTATUS / exception codes LTRACE names or decodes. */
 #define STATUS_BREAKPOINT_              0x80000003UL
 #define STATUS_SINGLE_STEP_             0x80000004UL
@@ -313,11 +383,29 @@ typedef struct {
     WCHAR     name[MODULE_NAME_CHARS];        /* file name, e.g. "kernel32.dll" */
 } TRACED_MODULE;
 
+#define THREAD_NAME_BYTES           64    /* a name given with SetThreadName    */
+
 typedef struct {
     DWORD     threadId;
     HANDLE    handle;                         /* owned by the debug subsystem */
     ULONG_PTR teb;
+    char      name[THREAD_NAME_BYTES];        /* "" until the program names it */
 } TRACED_THREAD;
+
+/* /locks: where a traced process's critical-section recorder lives (see
+   "Critical-section hand-off history" below). */
+typedef struct {
+    ULONG_PTR ring;                           /* the record ring in the process, or 0 */
+    ULONG_PTR handleRing;                     /* the lock-event handle ring, or 0      */
+    ULONG_PTR code;                           /* the recording routines in the process */
+    struct LockRecordTag *copy;               /* the ring as read for one report, or NULL */
+    ULONG     copyCount;                      /* the record counter read with it       */
+    struct HandleRecordTag *handleCopy;       /* the handle ring as read for one report */
+    ULONG     handleCopyCount;
+    ULONG     sequenceAtStates;               /* the records' sequence counter when the
+                                                 threads' kernel states were read      */
+    BOOL      haveSequenceAtStates;
+} LOCK_RECORDER;
 
 typedef struct {
     DWORD         processId;
@@ -337,6 +425,7 @@ typedef struct {
     TRACED_MODULE modules[MAX_MODULES_PER_PROCESS];
     ULONG         threadCount;
     TRACED_THREAD threads[MAX_THREADS_PER_PROCESS];
+    LOCK_RECORDER lockRecorder;               /* /locks                               */
 } TRACED_PROCESS;
 
 typedef struct {
@@ -362,6 +451,10 @@ static REPEAT_ENTRY    g_repeats[REPEAT_TABLE_SIZE];
 static ULONG           g_repeatCount;
 static ULONG           g_debugStringLines;
 static PFN_NtQueryInformationProcess g_NtQueryInformationProcess;
+static PFN_NtQueryObject             g_NtQueryObject;
+static PFN_NtQuerySystemInformation  g_NtQuerySystemInformation;
+static BOOL                          g_recordLockHistory;   /* /locks */
+static PFN_NtQueryEvent              g_NtQueryEvent;
 
 static char  g_line[LINE_CAPACITY];
 static DWORD g_lineLength;
@@ -700,6 +793,7 @@ static void AddThread(TRACED_PROCESS *process, DWORD threadId, HANDLE handle, UL
         thread->threadId = threadId;
         thread->handle = handle;
         thread->teb = teb;
+        thread->name[0] = 0;                  /* a reused slot keeps no old name */
     }
 }
 
@@ -1092,6 +1186,1227 @@ static BOOL FollowsCallInstruction(HANDLE process, ULONG_PTR returnAddress)
     return FALSE;
 }
 
+/* A thread stopped inside ntdll's critical-section wait (RtlEnterCriticalSection
+   calls RtlpWaitForCriticalSection, a frame-pointer routine): which critical
+   section, and which thread of the process holds it. The routine keeps the
+   critical section in a register while it waits (Windows 2000's in ESI: it
+   reuses its argument slot [ebp+8] for a flag), so the candidates are ESI, EBX,
+   EDI and [ebp+8], and the one taken is the one whose debug block points back
+   at it (RTL_CRITICAL_SECTION_DEBUG.CriticalSection), as every critical
+   section initialized by ntdll has. WriteCriticalSectionWait reports it with
+   its lock event and answers TRUE; FALSE when the thread is not in such a
+   wait. */
+#define CRITICAL_SECTION_LOCK_COUNT_OFFSET     4
+#define CRITICAL_SECTION_RECURSION_OFFSET      8
+#define CRITICAL_SECTION_OWNER_OFFSET          12
+#define CRITICAL_SECTION_SEMAPHORE_OFFSET      16
+#define CRITICAL_SECTION_DEBUG_BACK_POINTER_OFFSET 4
+#define CRITICAL_SECTION_READ_BYTES            20
+
+/* The call to RtlpWaitForCriticalSection lies this close to the start of
+   RtlEnterCriticalSection (offset 0x41 on Windows 2000, about as near on XP). */
+#define ENTER_CRITICAL_SECTION_WAIT_CALL_WINDOW  0x100
+
+/* The RVA of an export of a module of the traced process, found by name; 0
+   when it has none of that name. */
+static ULONG RemoteExportRva(TRACED_PROCESS *process, TRACED_MODULE *module, const char *exportName)
+{
+    ULONG directoryRva, directorySize, found = 0, i;
+    struct {
+        ULONG Characteristics, TimeDateStamp;
+        USHORT MajorVersion, MinorVersion;
+        ULONG Name, Base, NumberOfFunctions, NumberOfNames;
+        ULONG AddressOfFunctions, AddressOfNames, AddressOfNameOrdinals;
+    } directory;
+    char name[96];
+
+    if (!ReadRemoteExportDirectory(process->handle, module->base, &directoryRva, &directorySize) ||
+        !ReadRemote(process->handle, module->base + directoryRva, &directory, sizeof(directory)) ||
+        directory.NumberOfNames > MAX_EXPORTS_SEARCHED)
+        return 0;
+    for (i = 0; i < directory.NumberOfNames && found == 0; i++) {
+        ULONG nameRva = 0, functionRva = 0, j;
+        USHORT ordinalIndex = 0;
+        BOOL same = TRUE;
+        if (!ReadRemote(process->handle, module->base + directory.AddressOfNames + i * sizeof(ULONG), &nameRva,
+                        sizeof(nameRva)) ||
+            ReadRemoteString(process->handle, module->base + nameRva, FALSE, name, sizeof(name)) == 0)
+            continue;
+        for (j = 0; same && (name[j] != 0 || exportName[j] != 0); j++) same = name[j] == exportName[j];
+        if (!same) continue;
+        if (ReadRemote(process->handle, module->base + directory.AddressOfNameOrdinals + i * sizeof(USHORT),
+                       &ordinalIndex, sizeof(ordinalIndex)) &&
+            ReadRemote(process->handle, module->base + directory.AddressOfFunctions + ordinalIndex * sizeof(ULONG),
+                       &functionRva, sizeof(functionRva)))
+            found = functionRva;
+    }
+    return found;
+}
+
+/* A handle of a traced process, duplicated into LTRACE so that the object
+   behind it can be queried: through the debug subsystem's process handle when
+   that grants PROCESS_DUP_HANDLE, otherwise through a process handle opened
+   for just this. NULL when the value is not a valid handle in that process
+   (any more); the caller closes what it gets. */
+static HANDLE DuplicateRemoteHandle(TRACED_PROCESS *process, ULONG_PTR remoteHandle)
+{
+    HANDLE local = NULL, source;
+    if (DuplicateHandle(process->handle, (HANDLE)remoteHandle, GetCurrentProcess(), &local, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS_))
+        return local;
+    source = OpenProcess(PROCESS_DUP_HANDLE_, FALSE, process->processId);
+    if (source == NULL) return NULL;
+    if (!DuplicateHandle(source, (HANDLE)remoteHandle, GetCurrentProcess(), &local, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS_))
+        local = NULL;
+    CloseHandle(source);
+    return local;
+}
+
+/* How many kernel references beyond its handles a quiet object shows to
+   NtQueryObject on this system (the query itself takes one on some versions).
+   Measured once on an event of LTRACE's own that nothing waits on, so that the
+   waiter count below needs no assumption about the kernel's bookkeeping. */
+static LONG QuietObjectExtraReferences(void)
+{
+    static BOOL measured;
+    static LONG extraReferences;
+    if (!measured && g_NtQueryObject != NULL) {
+        HANDLE probe = CreateEventW(NULL, FALSE, FALSE, NULL);
+        TRACE_OBJECT_BASIC_INFORMATION basic;
+        if (probe != NULL) {
+            if (g_NtQueryObject(probe, OBJECT_BASIC_INFORMATION_CLASS, &basic, sizeof(basic), NULL) >= 0)
+                extraReferences = (LONG)basic.PointerCount - (LONG)basic.HandleCount;
+            CloseHandle(probe);
+        }
+        measured = TRUE;
+    }
+    return extraReferences;
+}
+
+/* Describes the kernel object behind a handle of a traced process for a wait
+   report: its type, for an event its kind and state, and how many threads are
+   blocked on it right now. The count comes from the object's own counters:
+   every thread blocked on an object holds one reference to it for the whole
+   wait, so its references minus its handles (minus what a quiet object shows,
+   see above) is the number of waiters. A thread that waits for a critical
+   section although the section's lock event has no waiter at all is blocked
+   on some other object -- the event it began to wait on was closed and its
+   handle value reused. */
+static void AppendWaitObjectDescription(TRACED_PROCESS *process, ULONG_PTR remoteHandle)
+{
+    ULONG typeBuffer[OBJECT_TYPE_BUFFER_BYTES / sizeof(ULONG)];
+    const TRACE_UNICODE_STRING *typeName = (const TRACE_UNICODE_STRING *)typeBuffer;
+    TRACE_OBJECT_BASIC_INFORMATION basic;
+    TRACE_EVENT_BASIC_INFORMATION eventState;
+    HANDLE local;
+
+    if (g_NtQueryObject == NULL) {
+        Append("(object queries unavailable)");
+        return;
+    }
+    local = DuplicateRemoteHandle(process, remoteHandle);
+    if (local == NULL) {
+        Append("not a valid handle in the process (error ");
+        AppendDecimal(GetLastError());
+        AppendChar(')');
+        return;
+    }
+    if (g_NtQueryObject(local, OBJECT_TYPE_INFORMATION_CLASS, typeBuffer, sizeof(typeBuffer), NULL) >= 0 &&
+        typeName->Buffer != NULL && typeName->Length != 0)
+        AppendWide(typeName->Buffer, typeName->Length / sizeof(WCHAR));
+    else
+        Append("object of unknown type");
+    if (g_NtQueryEvent != NULL &&
+        g_NtQueryEvent(local, EVENT_BASIC_INFORMATION_CLASS, &eventState, sizeof(eventState), NULL) >= 0) {
+        Append(eventState.EventType == EVENT_TYPE_SYNCHRONIZATION ? " (auto-reset)" : " (manual-reset)");
+        Append(eventState.EventState != 0 ? ", signaled" : ", not signaled");
+    }
+    if (g_NtQueryObject(local, OBJECT_BASIC_INFORMATION_CLASS, &basic, sizeof(basic), NULL) >= 0) {
+        LONG waiters = (LONG)basic.PointerCount - (LONG)basic.HandleCount - QuietObjectExtraReferences();
+        Append(", threads blocked on it ");
+        AppendDecimal(waiters < 0 ? 0 : (ULONG)waiters);
+        Append(" (handles ");
+        AppendDecimal(basic.HandleCount);
+        Append(" with LTRACE's copy, references ");
+        AppendDecimal(basic.PointerCount);
+        AppendChar(')');
+    }
+    CloseHandle(local);
+}
+
+/* Where the arguments of a wait system call are, for a thread stopped in one
+   of ntdll's wait stubs (exportName, e.g. "NtWaitForSingleObject"): the
+   address of the first argument, or 0 when the thread is not in that stub.
+   Windows 2000's stubs enter the kernel with "int 2e", so the thread stops
+   inside the stub with the caller's return address at [esp] and the first
+   argument at [esp+4]; Windows XP's stubs call KiFastSystemCall, so the
+   thread stops in KiFastSystemCallRet with the stub's own return address at
+   [esp], the caller's at [esp+4] and the first argument at [esp+8]. */
+#define WAIT_STUB_BYTES 0x20                  /* every wait stub is shorter than this */
+static ULONG_PTR WaitStubArguments(TRACED_PROCESS *process, const TRACE_CONTEXT *context, const char *exportName)
+{
+    TRACED_MODULE *module = FindModuleContaining(process, context->Eip);
+    ULONG_PTR stubStart, topOfStack = 0;
+    ULONG stubRva;
+
+    if (module == NULL || process->ntdllBase == 0 || module->base != process->ntdllBase) return 0;
+    stubRva = RemoteExportRva(process, module, exportName);
+    if (stubRva == 0) return 0;
+    stubStart = module->base + stubRva;
+    if (context->Eip > stubStart && context->Eip < stubStart + WAIT_STUB_BYTES)
+        return context->Esp + 4;
+    if (ReadRemote(process->handle, context->Esp, &topOfStack, sizeof(topOfStack)) &&
+        topOfStack > stubStart && topOfStack < stubStart + WAIT_STUB_BYTES)
+        return context->Esp + 8;
+    return 0;
+}
+
+/* The handle a thread stopped in NtWaitForSingleObject waits on: the system
+   call's first argument. */
+static BOOL ReadWaitedHandle(TRACED_PROCESS *process, const TRACE_CONTEXT *context, ULONG_PTR *handle)
+{
+    ULONG_PTR arguments = WaitStubArguments(process, context, "NtWaitForSingleObject");
+    return arguments != 0 && ReadRemote(process->handle, arguments, handle, sizeof(*handle));
+}
+
+/* A thread stopped in NtWaitForMultipleObjects(Count, Handles, WaitType,
+   Alertable, Timeout): one line per handle of its array, each with the object
+   behind it. */
+#define MAXIMUM_WAIT_OBJECTS_       64
+#define WAIT_TYPE_ALL               0         /* WaitAll: every object at once */
+static BOOL WriteMultipleObjectWait(TRACED_PROCESS *process, const TRACE_CONTEXT *context, BOOL isKey)
+{
+    ULONG_PTR arguments = WaitStubArguments(process, context, "NtWaitForMultipleObjects");
+    ULONG_PTR handles[MAXIMUM_WAIT_OBJECTS_];
+    ULONG_PTR call[3];                        /* Count, Handles, WaitType */
+    ULONG index;
+
+    if (arguments == 0 || !ReadRemote(process->handle, arguments, call, sizeof(call)) ||
+        call[0] == 0 || call[0] > MAXIMUM_WAIT_OBJECTS_ ||
+        !ReadRemote(process->handle, call[1], handles, (ULONG)(call[0] * sizeof(ULONG_PTR))))
+        return FALSE;
+    BeginContinuationLine(isKey);
+    Append("waits for ");
+    Append(call[2] == WAIT_TYPE_ALL ? "all of " : "any of ");
+    AppendDecimal((ULONG)call[0]);
+    Append(" handles:");
+    EndLine();
+    for (index = 0; index < call[0]; index++) {
+        BeginContinuationLine(isKey);
+        Append("  handle 0x");
+        AppendHex(handles[index], 8);
+        Append(": ");
+        AppendWaitObjectDescription(process, handles[index]);
+        EndLine();
+    }
+    return TRUE;
+}
+
+/*===========================================================================
+  Critical-section hand-off history (/locks).
+
+  A thread found waiting for a critical section that no thread holds is the
+  mark of a lost wake-up: the section's last owner released it while threads
+  were queued, and none of them was woken. The time-limit report shows the
+  state, not how the section got there. With /locks LTRACE also has every
+  traced process record the contended operations of its critical sections:
+    - a thread starting to wait     (ntdll's RtlpWaitForCriticalSection),
+    - an owner waking a waiter      (RtlpUnWaitCriticalSection, which
+                                     RtlLeaveCriticalSection calls when
+                                     threads are queued),
+    - a waiter coming back as owner (the instruction after the wait call in
+                                     RtlEnterCriticalSection),
+  each with the thread, the time, the section's fields at that moment and the
+  program's own call (the return address of its EnterCriticalSection or
+  LeaveCriticalSection call). A time-limit report of a thread waiting for a
+  critical section then prints that section's latest records. Uncontended
+  EnterCriticalSection / LeaveCriticalSection calls never reach these places.
+
+  HOW. The records are written by the process itself, so the program runs at
+  its own pace (a debugger stop per record would change its timing beyond
+  recognition): at the loader breakpoint -- the process's single thread
+  stopped, ntdll mapped -- LTRACE allocates in the process a ring of
+  LOCK_RECORDS records and three small recording routines, and puts a jump to
+  them over the first instructions of each place (the instructions moved into
+  the routine, which runs them and jumps back). A routine saves every
+  register and the flags, takes the next record number with one locked
+  instruction (so threads record side by side), fills the record and returns
+  to ntdll's code unchanged. The two routines of ntdll are not exported; on
+  Windows 2000 and on Windows XP alike each is the target of the one
+  "push edx; call rel32" of the exported RtlEnterCriticalSection and
+  RtlLeaveCriticalSection. Only short, position-independent instructions are
+  moved (the forms these places begin with on both systems); any other code
+  makes LTRACE leave the process unrecorded, and say so in the log.
+
+  THE LOCK EVENTS' OTHER USERS. A critical section wakes its next owner with
+  its lock event, an auto-reset event: one NtSetEvent releases exactly one
+  waiter. Any other operation on that event -- a wait that takes the signal,
+  a reset that clears it, a close -- by code that is not the critical
+  section's own (a handle closed elsewhere and its value reused, typically)
+  loses that wake-up. So the routines that record a contended operation also
+  mark the section's event handle in a bitmap (handle values below
+  LOCK_EVENT_HANDLE_LIMIT), and the same jumps go over ntdll's system call
+  stubs that take a handle -- NtWaitForSingleObject, NtWaitForMultipleObjects
+  (its first four handles), NtSetEvent, NtResetEvent, NtClearEvent,
+  NtPulseEvent, NtClose, NtSignalAndWaitForSingleObject, NtDuplicateObject --
+  each of whose routines records the call, with the caller's stack, only
+  when its handle is marked: every use of a lock event, by whatever code.
+  The stubs begin with "mov eax, <service number>" on both systems.
+===========================================================================*/
+#define LOCK_ROUTINE_SCAN_BYTES     0x80  /* how far into the exported routine the call is */
+#define CALL_REL32_OPCODE           0xE8
+#define JMP_REL32_OPCODE            0xE9
+#define JMP_REL32_BYTES             5
+#define PUSH_EDX_OPCODE             0x52
+#define NOP_OPCODE                  0x90
+#define LOCK_RECORDS                (1UL << 18)   /* records in a process's ring           */
+#define LOCK_RING_HEADER_BYTES      64            /* the counters, then the records        */
+#define LOCK_RING_SEQUENCE_OFFSET   4             /* the second counter: the records' order
+                                                     across both rings                     */
+#define LOCK_STUB_BYTES             0x100         /* room for one recording routine        */
+#define LOCK_RELOCATED_BYTES_MAX    16
+#define LOCK_HISTORY_EVENTS         32            /* records printed per section           */
+#define LOCK_EVENT_HANDLE_LIMIT     0x10000UL     /* lock-event handles watched: values below */
+#define HANDLE_RECORDS              (1UL << 16)   /* records in a process's handle ring      */
+#define HANDLE_RING_BITMAP_OFFSET   64            /* the record counter, then the bitmap ... */
+#define HANDLE_RING_BITMAP_BYTES    (LOCK_EVENT_HANDLE_LIMIT / 4 / 8)  /* a bit per handle value */
+#define HANDLE_RING_RECORDS_OFFSET  (HANDLE_RING_BITMAP_OFFSET + HANDLE_RING_BITMAP_BYTES)
+#define HANDLE_HISTORY_EVENTS       24            /* handle records printed per lock event    */
+#define MEM_COMMIT_                 0x00001000UL
+#define MEM_RESERVE_                0x00002000UL
+#define PAGE_READWRITE_             0x04UL
+#define PAGE_EXECUTE_READWRITE_     0x40UL
+#define USER_SHARED_TICK_COUNT_LOW  0x7FFE0000UL  /* KUSER_SHARED_DATA.TickCountLow        */
+#define USER_SHARED_TICK_MULTIPLIER 0x7FFE0004UL  /* ... and its TickCountMultiplier       */
+#define FIELD_OFFSET_OF(type, field) ((ULONG)__builtin_offsetof(type, field))
+
+enum LockEventKind {
+    LOCK_EVENT_WAIT = 1,                      /* a thread starts waiting for a section */
+    LOCK_EVENT_WAKE,                          /* its owner releases it to a waiter     */
+    LOCK_EVENT_ACQUIRE                        /* a waiter comes back as its owner      */
+};
+
+/* One record, as the recording routine writes it (40 bytes). */
+typedef struct LockRecordTag {
+    ULONG kind;                               /* enum LockEventKind                     */
+    ULONG threadId;
+    ULONG tick;                               /* TickCountLow at the event              */
+    ULONG section;                            /* the CRITICAL_SECTION                   */
+    ULONG caller;                             /* the program's EnterCriticalSection or
+                                                 LeaveCriticalSection call             */
+    LONG  lockCount;                          /* the section's fields at that moment    */
+    ULONG recursion;
+    ULONG owner;
+    ULONG semaphore;
+    ULONG sequence;                           /* the order among all records (both rings) */
+} LOCK_RECORD;
+
+/* The system calls watched for lock events (see "THE LOCK EVENTS' OTHER
+   USERS"): the ntdll stub, what the call does to an event (for the report)
+   and which of its arguments are handles. */
+enum HandleArguments {
+    HANDLE_ARGUMENT_FIRST,                    /* the first argument is the handle        */
+    HANDLE_ARGUMENT_SECOND,                   /* the second: a source handle, an I/O event */
+    HANDLE_ARGUMENT_FIRST_AND_SECOND,         /* both (signal one, wait for the other)   */
+    HANDLE_ARGUMENT_ARRAY                     /* a count, then an array of handles        */
+};
+typedef struct {
+    const char *exportName;                   /* the system call stub in ntdll            */
+    const char *meaning;                      /* what the call does to the event          */
+    ULONG       arguments;                    /* enum HandleArguments                     */
+} HANDLE_OPERATION;
+static const HANDLE_OPERATION kHandleOperations[] = {
+    /* A wait on an auto-reset event takes its signal. */
+    { "NtWaitForSingleObject",          "waits for its lock event",                    HANDLE_ARGUMENT_FIRST },
+    { "NtWaitForMultipleObjects",       "waits for its lock event among others",       HANDLE_ARGUMENT_ARRAY },
+    { "NtSignalAndWaitForSingleObject", "signals or waits for its lock event",         HANDLE_ARGUMENT_FIRST_AND_SECOND },
+    /* The event's state (NtSetEventBoostPriority is Windows XP's). */
+    { "NtSetEvent",                     "sets its lock event",                         HANDLE_ARGUMENT_FIRST },
+    { "NtSetEventBoostPriority",        "sets its lock event",                         HANDLE_ARGUMENT_FIRST },
+    { "NtResetEvent",                   "resets its lock event",                       HANDLE_ARGUMENT_FIRST },
+    { "NtClearEvent",                   "clears its lock event",                       HANDLE_ARGUMENT_FIRST },
+    { "NtPulseEvent",                   "pulses its lock event",                       HANDLE_ARGUMENT_FIRST },
+    /* The handle itself. */
+    { "NtClose",                        "closes its lock event's handle",              HANDLE_ARGUMENT_FIRST },
+    { "NtDuplicateObject",              "duplicates its lock event's handle",          HANDLE_ARGUMENT_SECOND },
+    /* I/O told to signal the event when it completes: the I/O manager clears
+       the event as the request starts. */
+    { "NtReadFile",                     "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND },
+    { "NtWriteFile",                    "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND },
+    { "NtDeviceIoControlFile",          "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND },
+    { "NtFsControlFile",                "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND },
+    { "NtLockFile",                     "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND },
+    { "NtNotifyChangeDirectoryFile",    "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND },
+    { "NtReadFileScatter",              "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND },
+    { "NtWriteFileGather",              "gives its lock event to an I/O request",      HANDLE_ARGUMENT_SECOND }
+};
+#define HANDLE_OPERATION_COUNT      (sizeof(kHandleOperations) / sizeof(kHandleOperations[0]))
+#define HANDLE_RECORD_KIND_FIRST    0x100     /* a handle record's kind: this + its operation */
+#define LOCK_PLACE_COUNT            3         /* wait, wake, acquire                     */
+#define RECORDING_ROUTINES_MAX      (LOCK_PLACE_COUNT + HANDLE_OPERATION_COUNT)
+#define LOCK_RECORDER_CODE_BYTES    (RECORDING_ROUTINES_MAX * LOCK_STUB_BYTES)
+#define HANDLE_EXCLUDED_CALLERS     2         /* calls of one stub by one ntdll routine   */
+#define CS_WAIT_ROUTINE_SCAN_BYTES  0x200     /* RtlpWaitForCriticalSection's call is in here */
+#define CS_WAKE_ROUTINE_SCAN_BYTES  0x100     /* RtlpUnWaitCriticalSection's, in here     */
+#define MOV_EAX_IMM32_OPCODE        0xB8      /* a system call stub's first instruction   */
+#define MAXIMUM_WAIT_OBJECTS_       64
+
+/* One record of a call naming a lock event (96 bytes), as the routine writes
+   it. */
+#define HANDLE_RECORD_STACK_WORDS   18
+typedef struct HandleRecordTag {
+    ULONG kind;                               /* HANDLE_RECORD_KIND_FIRST + operation    */
+    ULONG threadId;
+    ULONG tick;                               /* TickCountLow at the call                */
+    ULONG handle;                             /* the lock event's handle the call names  */
+    ULONG sequence;                           /* the order among all records (both rings) */
+    ULONG stackWords;                         /* how much of stack[] was copied          */
+    ULONG stack[HANDLE_RECORD_STACK_WORDS];   /* the caller's stack from the stub's return
+                                                 address on: [0] that return address,
+                                                 [1...] the arguments, then the callers'
+                                                 frames                                 */
+} HANDLE_RECORD;
+
+/* One place recorded: where, which kind, and where the program's call is on
+   the stack once the routine has saved the flags and the eight registers
+   (36 bytes): RtlEnterCriticalSection / RtlLeaveCriticalSection pushed the
+   section and called the routine, so at a routine's first instruction the
+   section is at [esp+4] and the program's return address at [esp+8]; after
+   the wait call the section is RtlEnterCriticalSection's own argument at
+   [esp+4], under its return address at [esp]. A system call stub's caller
+   pushed the arguments and called it: its return address is at [esp], the
+   first argument at [esp+4]. */
+#define SAVED_FLAGS_AND_REGISTERS   36
+#define SAVED_RETURN_ADDRESS        SAVED_FLAGS_AND_REGISTERS
+#define SAVED_FIRST_ARGUMENT        (SAVED_FLAGS_AND_REGISTERS + 4)
+#define SAVED_SECOND_ARGUMENT       (SAVED_FLAGS_AND_REGISTERS + 8)
+typedef struct {
+    ULONG_PTR address;
+    ULONG     kind;
+    BYTE      callerOffset;                   /* above the original esp                */
+} LOCK_PLACE;
+
+/* One place in ntdll that gets a jump to its recording routine. */
+typedef struct {
+    ULONG_PTR address;
+    BYTE      original[LOCK_RELOCATED_BYTES_MAX];  /* the code the jump replaces   */
+    ULONG     movedLength;                    /* whole instructions moved: >= 5 bytes  */
+} PATCH_SITE;
+
+/* Conditions of the jumps the routines use ("jcc rel32" is 0F 80+condition). */
+#define JUMP_ALWAYS                 0x00
+#define JUMP_IF_CARRY               0x82      /* jc / jb                               */
+#define JUMP_IF_EQUAL               0x84      /* je / jz                               */
+#define JUMP_IF_ABOVE               0x87      /* ja                                    */
+#define CONDITIONAL_JUMP_REL32_BYTES 6
+
+/* The length of one of the instructions a place may begin with, or 0. */
+static ULONG MovableInstructionLength(const BYTE *code)
+{
+    if (code[0] >= 0x50 && code[0] <= 0x57) return 1;                     /* push r32            */
+    if (code[0] == 0x8B && (code[1] == 0xFF || code[1] == 0xEC)) return 2; /* mov edi,edi / ebp,esp */
+    if (code[0] == 0x83 && code[1] == 0xEC) return 3;                     /* sub esp, imm8       */
+    if (code[0] == 0x8B && code[1] == 0x74 && code[2] == 0x24) return 4;  /* mov esi,[esp+imm8]  */
+    if (code[0] == 0x64 && code[1] == 0x8B && code[2] == 0x0D) return 7;  /* mov ecx, fs:[imm32] */
+    if (code[0] == MOV_EAX_IMM32_OPCODE) return 5;                        /* mov eax, imm32      */
+    return 0;
+}
+
+/* What a jump at address would cover: whole instructions of the known forms,
+   at least the jump's five bytes. FALSE when the code there is another. */
+static BOOL ReadPatchSite(TRACED_PROCESS *process, ULONG_PTR address, PATCH_SITE *site)
+{
+    ULONG length;
+    site->address = address;
+    site->movedLength = 0;
+    if (!ReadRemote(process->handle, address, site->original, LOCK_RELOCATED_BYTES_MAX)) return FALSE;
+    while (site->movedLength < JMP_REL32_BYTES) {
+        length = MovableInstructionLength(site->original + site->movedLength);
+        if (length == 0 || site->movedLength + length > LOCK_RELOCATED_BYTES_MAX - 4) {
+            site->movedLength = 0;
+            return FALSE;
+        }
+        site->movedLength += length;
+    }
+    return TRUE;
+}
+
+/* The target of the first "push edx; call rel32" in an exported routine of
+   ntdll, and where the call returns to; FALSE when there is none. */
+static BOOL FindPushEdxCall(TRACED_PROCESS *process, TRACED_MODULE *ntdll, const char *exportName,
+                            ULONG_PTR *callTarget, ULONG_PTR *returnAddress)
+{
+    BYTE code[LOCK_ROUTINE_SCAN_BYTES];
+    ULONG rva = RemoteExportRva(process, ntdll, exportName), i;
+    if (rva == 0 || !ReadRemote(process->handle, ntdll->base + rva, code, sizeof(code))) return FALSE;
+    for (i = 0; i + 6 <= sizeof(code); i++) {
+        if (code[i] == PUSH_EDX_OPCODE && code[i + 1] == CALL_REL32_OPCODE) {
+            LONG displacement = (LONG)(code[i + 2] | (code[i + 3] << 8) | (code[i + 4] << 16) |
+                                       ((ULONG)code[i + 5] << 24));
+            *returnAddress = ntdll->base + rva + i + 6;
+            *callTarget = *returnAddress + displacement;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* The return addresses of a routine's direct calls ("call rel32") to target
+   among its first scanBytes bytes, at most max of them: how the critical
+   sections' own waits and wake-ups are told from other calls of a stub. */
+static ULONG FindCallsTo(TRACED_PROCESS *process, ULONG_PTR routine, ULONG scanBytes, ULONG_PTR target,
+                         ULONG_PTR *returnAddresses, ULONG max)
+{
+    BYTE code[CS_WAIT_ROUTINE_SCAN_BYTES];
+    ULONG found = 0, i;
+    if (scanBytes > sizeof(code) || !ReadRemote(process->handle, routine, code, scanBytes)) return 0;
+    for (i = 0; i + JMP_REL32_BYTES <= scanBytes && found < max; i++) {
+        if (code[i] == CALL_REL32_OPCODE) {
+            LONG displacement = (LONG)(code[i + 1] | (code[i + 2] << 8) | (code[i + 3] << 16) |
+                                       ((ULONG)code[i + 4] << 24));
+            ULONG_PTR returnAddress = routine + i + JMP_REL32_BYTES;
+            if (returnAddress + displacement == target) returnAddresses[found++] = returnAddress;
+        }
+    }
+    return found;
+}
+
+static ULONG EmitBytes(BYTE *code, ULONG at, const BYTE *bytes, ULONG count)
+{
+    ULONG i;
+    for (i = 0; i < count; i++) code[at + i] = bytes[i];
+    return at + count;
+}
+
+static ULONG EmitDword(BYTE *code, ULONG at, ULONG value)
+{
+    code[at] = (BYTE)value;
+    code[at + 1] = (BYTE)(value >> 8);
+    code[at + 2] = (BYTE)(value >> 16);
+    code[at + 3] = (BYTE)(value >> 24);
+    return at + 4;
+}
+
+/* A jump whose target is placed later: emitted with no displacement, the
+   displacement's position kept in *displacementAt for PatchJump. */
+static ULONG EmitJump(BYTE *code, ULONG at, BYTE condition, ULONG *displacementAt)
+{
+    if (condition == JUMP_ALWAYS) {
+        code[at++] = JMP_REL32_OPCODE;
+    } else {
+        code[at++] = 0x0F;
+        code[at++] = condition;
+    }
+    *displacementAt = at;
+    return EmitDword(code, at, 0);
+}
+
+static void PatchJump(BYTE *code, ULONG displacementAt, ULONG target)
+{
+    EmitDword(code, displacementAt, target - (displacementAt + 4));
+}
+
+/* The routines' common start and end. */
+static const BYTE kSaveFlagsAndRegisters[]    = { 0x9C, 0x60 };            /* pushfd; pushad */
+static const BYTE kRestoreFlagsAndRegisters[] = { 0x61, 0x9D };            /* popad; popfd   */
+
+/* Takes the next global sequence number (the lock ring's second counter,
+   shared by both rings, so that the records of the two rings interleave in
+   the order they were made) into [edi+fieldOffset]. Uses ecx. */
+static ULONG EmitSequenceNumber(BYTE *code, ULONG at, ULONG_PTR ring, BYTE fieldOffset)
+{
+    static const BYTE one[]      = { 0xB9, 0x01, 0x00, 0x00, 0x00 };        /* mov ecx, 1            */
+    static const BYTE lockXadd[] = { 0xF0, 0x0F, 0xC1, 0x0D };              /* lock xadd [abs], ecx  */
+    static const BYTE store[]    = { 0x89, 0x4F };                          /* mov [edi+imm8], ecx   */
+    at = EmitBytes(code, at, one, sizeof(one));
+    at = EmitBytes(code, at, lockXadd, sizeof(lockXadd));
+    at = EmitDword(code, at, (ULONG)(ring + LOCK_RING_SEQUENCE_OFFSET));
+    at = EmitBytes(code, at, store, sizeof(store));
+    return EmitBytes(code, at, &fieldOffset, 1);
+}
+
+/* The recording routine of one critical-section place, built at
+   routineAddress in the process: record, mark the section's lock event in
+   the handle ring's bitmap, then the moved instructions, then back to the
+   place. Returns its length. */
+static ULONG BuildRecordingRoutine(BYTE *code, ULONG_PTR routineAddress, const LOCK_PLACE *place,
+                                   const PATCH_SITE *site, ULONG_PTR ring, ULONG_PTR handleRing)
+{
+    static const BYTE loadSection[]   = { 0x8B, 0x44, 0x24, 0x28 };             /* mov eax, [esp+0x28]     */
+    static const BYTE one[]           = { 0xB9, 0x01, 0x00, 0x00, 0x00 };       /* mov ecx, 1              */
+    static const BYTE lockXadd[]      = { 0xF0, 0x0F, 0xC1, 0x0D };             /* lock xadd [abs], ecx    */
+    static const BYTE andEcx[]        = { 0x81, 0xE1 };                         /* and ecx, imm32          */
+    static const BYTE timesRecord[]   = { 0x6B, 0xC9, (BYTE)sizeof(LOCK_RECORD) }; /* imul ecx, ecx, 40   */
+    static const BYTE leaEdi[]        = { 0x8D, 0xB9 };                         /* lea edi, [ecx+abs]      */
+    static const BYTE storeKind[]     = { 0xC7, 0x07 };                         /* mov dword [edi], imm32  */
+    static const BYTE threadId[]      = { 0x64, 0x8B, 0x15, 0x24, 0x00, 0x00, 0x00, /* mov edx, fs:[0x24]  */
+                                          0x89, 0x57, 0x04 };                   /* mov [edi+4], edx        */
+    static const BYTE tick[]          = { 0x8B, 0x15, 0x00, 0x00, 0xFE, 0x7F,   /* mov edx, [0x7FFE0000]   */
+                                          0x89, 0x57, 0x08,                     /* mov [edi+8], edx        */
+                                          0x89, 0x47, 0x0C };                   /* mov [edi+12], eax       */
+    static const BYTE loadCaller[]    = { 0x8B, 0x54, 0x24 };                   /* mov edx, [esp+imm8]     */
+    static const BYTE fields[]        = { 0x89, 0x57, 0x10,                     /* mov [edi+16], edx       */
+                                          0x8B, 0x50, 0x04, 0x89, 0x57, 0x14,   /* LockCount      -> +20   */
+                                          0x8B, 0x50, 0x08, 0x89, 0x57, 0x18,   /* RecursionCount -> +24   */
+                                          0x8B, 0x50, 0x0C, 0x89, 0x57, 0x1C,   /* OwningThread   -> +28   */
+                                          0x8B, 0x50, 0x10, 0x89, 0x57, 0x20 }; /* LockSemaphore  -> +32,
+                                                                                   and left in edx         */
+    /* The lock event (edx) marked in the bitmap: a bit per handle value
+       below LOCK_EVENT_HANDLE_LIMIT, none for a section without one yet. */
+    static const BYTE skipNoEvent[]   = { 0x85, 0xD2,                           /* test edx, edx           */
+                                          0x74, 6 + 2 + 3 + 8 };                /* jz: past the mark       */
+    static const BYTE belowLimit[]    = { 0x81, 0xFA };                         /* cmp edx, imm32          */
+    static const BYTE skipAbove[]     = { 0x73, 3 + 8 };                        /* jae: past the mark      */
+    static const BYTE markEvent[]     = { 0xC1, 0xEA, 0x02,                     /* shr edx, 2              */
+                                          0xF0, 0x0F, 0xAB, 0x15 };             /* lock bts [abs], edx     */
+    BYTE caller = (BYTE)(SAVED_FLAGS_AND_REGISTERS + place->callerOffset);
+    ULONG at = 0;
+
+    at = EmitBytes(code, at, kSaveFlagsAndRegisters, sizeof(kSaveFlagsAndRegisters));
+    at = EmitBytes(code, at, loadSection, sizeof(loadSection));
+    at = EmitBytes(code, at, one, sizeof(one));
+    at = EmitBytes(code, at, lockXadd, sizeof(lockXadd));
+    at = EmitDword(code, at, (ULONG)ring);                                   /* the record counter */
+    at = EmitBytes(code, at, andEcx, sizeof(andEcx));
+    at = EmitDword(code, at, LOCK_RECORDS - 1);
+    at = EmitBytes(code, at, timesRecord, sizeof(timesRecord));
+    at = EmitBytes(code, at, leaEdi, sizeof(leaEdi));
+    at = EmitDword(code, at, (ULONG)(ring + LOCK_RING_HEADER_BYTES));        /* the records */
+    at = EmitBytes(code, at, storeKind, sizeof(storeKind));
+    at = EmitDword(code, at, place->kind);
+    at = EmitBytes(code, at, threadId, sizeof(threadId));
+    at = EmitBytes(code, at, tick, sizeof(tick));
+    at = EmitBytes(code, at, loadCaller, sizeof(loadCaller));
+    at = EmitBytes(code, at, &caller, 1);
+    at = EmitBytes(code, at, fields, sizeof(fields));
+    at = EmitSequenceNumber(code, at, ring, (BYTE)FIELD_OFFSET_OF(LOCK_RECORD, sequence));
+    if (handleRing != 0) {
+        at = EmitBytes(code, at, skipNoEvent, sizeof(skipNoEvent));
+        at = EmitBytes(code, at, belowLimit, sizeof(belowLimit));
+        at = EmitDword(code, at, LOCK_EVENT_HANDLE_LIMIT);
+        at = EmitBytes(code, at, skipAbove, sizeof(skipAbove));
+        at = EmitBytes(code, at, markEvent, sizeof(markEvent));
+        at = EmitDword(code, at, (ULONG)(handleRing + HANDLE_RING_BITMAP_OFFSET));
+    }
+    at = EmitBytes(code, at, kRestoreFlagsAndRegisters, sizeof(kRestoreFlagsAndRegisters));
+    at = EmitBytes(code, at, site->original, site->movedLength);             /* ntdll's own instructions */
+    code[at] = JMP_REL32_OPCODE;
+    at = EmitDword(code, at + 1, (ULONG)(site->address + site->movedLength - (routineAddress + at + JMP_REL32_BYTES)));
+    return at;
+}
+
+/* mov edx, [esp+offset]: a handle argument of the stub's call. */
+static ULONG EmitLoadHandleArgument(BYTE *code, ULONG at, BYTE offset)
+{
+    static const BYTE loadEdx[] = { 0x8B, 0x54, 0x24 };
+    at = EmitBytes(code, at, loadEdx, sizeof(loadEdx));
+    return EmitBytes(code, at, &offset, 1);
+}
+
+/* Tests the handle in edx against the bitmap of lock events: jumps to the
+   record (the displacement's position kept in *recordJump) when it is one,
+   falls through when not. Uses eax. */
+static ULONG EmitLockEventTest(BYTE *code, ULONG at, ULONG_PTR bitmap, ULONG *recordJump)
+{
+    static const BYTE belowLimit[] = { 0x81, 0xFA };                        /* cmp edx, imm32          */
+    static const BYTE bitIndex[]   = { 0x8B, 0xC2,                          /* mov eax, edx            */
+                                       0xC1, 0xE8, 0x02 };                  /* shr eax, 2: handle values
+                                                                               are multiples of four   */
+    static const BYTE testBit[]    = { 0x0F, 0xA3, 0x05 };                  /* bt [abs], eax           */
+    BYTE skipAbove[2];
+    skipAbove[0] = 0x73;                                                    /* jae: not a watched value */
+    skipAbove[1] = (BYTE)(sizeof(bitIndex) + sizeof(testBit) + 4 + CONDITIONAL_JUMP_REL32_BYTES);
+    at = EmitBytes(code, at, belowLimit, sizeof(belowLimit));
+    at = EmitDword(code, at, LOCK_EVENT_HANDLE_LIMIT);
+    at = EmitBytes(code, at, skipAbove, sizeof(skipAbove));
+    at = EmitBytes(code, at, bitIndex, sizeof(bitIndex));
+    at = EmitBytes(code, at, testBit, sizeof(testBit));
+    at = EmitDword(code, at, (ULONG)bitmap);
+    return EmitJump(code, at, JUMP_IF_CARRY, recordJump);                    /* its bit is set */
+}
+
+/* The record of a call naming a lock event (edx = the handle): numbered with
+   one locked instruction like the lock records, then the thread, the time,
+   the handle, the sequence number and as much of the caller's stack as the
+   record holds -- never reading past the stack's base (the TEB's
+   StackBase). */
+static ULONG EmitHandleRecord(BYTE *code, ULONG at, ULONG_PTR ring, ULONG_PTR handleRing, ULONG kind)
+{
+    static const BYTE one[]         = { 0xB9, 0x01, 0x00, 0x00, 0x00 };     /* mov ecx, 1              */
+    static const BYTE lockXadd[]    = { 0xF0, 0x0F, 0xC1, 0x0D };           /* lock xadd [abs], ecx    */
+    static const BYTE andEcx[]      = { 0x81, 0xE1 };                       /* and ecx, imm32          */
+    static const BYTE timesRecord[] = { 0x6B, 0xC9, (BYTE)sizeof(HANDLE_RECORD) }; /* imul ecx, ecx, 96 */
+    static const BYTE leaEdi[]      = { 0x8D, 0xB9 };                       /* lea edi, [ecx+abs]      */
+    static const BYTE storeKind[]   = { 0xC7, 0x07 };                       /* mov dword [edi], imm32  */
+    static const BYTE identity[]    = { 0x64, 0xA1, 0x24, 0x00, 0x00, 0x00, /* mov eax, fs:[0x24]      */
+                                        0x89, 0x47, 0x04,                   /* mov [edi+4], eax        */
+                                        0xA1, 0x00, 0x00, 0xFE, 0x7F,       /* mov eax, [0x7FFE0000]   */
+                                        0x89, 0x47, 0x08,                   /* mov [edi+8], eax        */
+                                        0x89, 0x57, 0x0C };                 /* mov [edi+12], edx       */
+    static const BYTE stackCopy[]   = { 0x8D, 0x74, 0x24, SAVED_RETURN_ADDRESS, /* lea esi, [esp+36]   */
+                                        0x64, 0x8B, 0x0D, 0x04, 0x00, 0x00, 0x00, /* mov ecx, fs:[4]   */
+                                        0x2B, 0xCE,                         /* sub ecx, esi            */
+                                        0x73, 0x02,                         /* jae: the base is above  */
+                                        0x33, 0xC9,                         /* xor ecx, ecx            */
+                                        0xC1, 0xE9, 0x02,                   /* shr ecx, 2: in dwords   */
+                                        0x83, 0xF9, HANDLE_RECORD_STACK_WORDS, /* cmp ecx, imm8        */
+                                        0x76, 0x05,                         /* jbe: it fits            */
+                                        0xB9, HANDLE_RECORD_STACK_WORDS, 0x00, 0x00, 0x00, /* mov ecx, imm32 */
+                                        0x89, 0x4F, (BYTE)FIELD_OFFSET_OF(HANDLE_RECORD, stackWords), /* mov [edi+20], ecx */
+                                        0x83, 0xC7, (BYTE)FIELD_OFFSET_OF(HANDLE_RECORD, stack), /* add edi, 24 */
+                                        0xFC,                               /* cld                     */
+                                        0xF3, 0xA5 };                       /* rep movsd               */
+    at = EmitBytes(code, at, one, sizeof(one));
+    at = EmitBytes(code, at, lockXadd, sizeof(lockXadd));
+    at = EmitDword(code, at, (ULONG)handleRing);                            /* the record counter */
+    at = EmitBytes(code, at, andEcx, sizeof(andEcx));
+    at = EmitDword(code, at, HANDLE_RECORDS - 1);
+    at = EmitBytes(code, at, timesRecord, sizeof(timesRecord));
+    at = EmitBytes(code, at, leaEdi, sizeof(leaEdi));
+    at = EmitDword(code, at, (ULONG)(handleRing + HANDLE_RING_RECORDS_OFFSET));
+    at = EmitBytes(code, at, storeKind, sizeof(storeKind));
+    at = EmitDword(code, at, kind);
+    at = EmitBytes(code, at, identity, sizeof(identity));
+    at = EmitSequenceNumber(code, at, ring, (BYTE)FIELD_OFFSET_OF(HANDLE_RECORD, sequence));
+    return EmitBytes(code, at, stackCopy, sizeof(stackCopy));
+}
+
+/* The routine over one system call stub: when a handle the call names is a
+   marked lock event and the caller is not a critical section's own wait or
+   wake-up (those are in the lock ring), record the call; then run the
+   stub's moved "mov eax, <service number>" and go on into the stub.
+   Returns its length. */
+static ULONG BuildHandleRoutine(BYTE *code, ULONG_PTR routineAddress, const PATCH_SITE *site,
+                                ULONG operationIndex, ULONG_PTR ring, ULONG_PTR handleRing,
+                                const ULONG_PTR *ownCallers, ULONG ownCallerCount)
+{
+    static const BYTE compareReturn[] = { 0x81, 0x7C, 0x24, SAVED_RETURN_ADDRESS }; /* cmp dword [esp+36], imm32 */
+    const HANDLE_OPERATION *operation = &kHandleOperations[operationIndex];
+    ULONG_PTR bitmap = handleRing + HANDLE_RING_BITMAP_OFFSET;
+    ULONG doneJumps[2 * HANDLE_EXCLUDED_CALLERS + 3], doneJumpCount = 0;
+    ULONG recordJumps[2], recordJumpCount = 0;
+    ULONG at = 0, i;
+
+    at = EmitBytes(code, at, kSaveFlagsAndRegisters, sizeof(kSaveFlagsAndRegisters));
+    for (i = 0; i < ownCallerCount; i++) {
+        at = EmitBytes(code, at, compareReturn, sizeof(compareReturn));
+        at = EmitDword(code, at, (ULONG)ownCallers[i]);
+        at = EmitJump(code, at, JUMP_IF_EQUAL, &doneJumps[doneJumpCount++]);
+    }
+    switch (operation->arguments) {
+    case HANDLE_ARGUMENT_FIRST:
+        at = EmitLoadHandleArgument(code, at, SAVED_FIRST_ARGUMENT);
+        at = EmitLockEventTest(code, at, bitmap, &recordJumps[recordJumpCount++]);
+        break;
+    case HANDLE_ARGUMENT_SECOND:
+        at = EmitLoadHandleArgument(code, at, SAVED_SECOND_ARGUMENT);
+        at = EmitLockEventTest(code, at, bitmap, &recordJumps[recordJumpCount++]);
+        break;
+    case HANDLE_ARGUMENT_FIRST_AND_SECOND:
+        at = EmitLoadHandleArgument(code, at, SAVED_FIRST_ARGUMENT);
+        at = EmitLockEventTest(code, at, bitmap, &recordJumps[recordJumpCount++]);
+        at = EmitLoadHandleArgument(code, at, SAVED_SECOND_ARGUMENT);
+        at = EmitLockEventTest(code, at, bitmap, &recordJumps[recordJumpCount++]);
+        break;
+    case HANDLE_ARGUMENT_ARRAY: {
+        /* NtWaitForMultipleObjects(count, handles, ...): kernel32 and ntdll
+           pass a copy of the handles on their own stack; a count the kernel
+           would refuse is not looked into. */
+        static const BYTE countAndArray[] = { 0x8B, 0x4C, 0x24, SAVED_FIRST_ARGUMENT,  /* mov ecx, [esp+40] */
+                                              0x8B, 0x74, 0x24, SAVED_SECOND_ARGUMENT, /* mov esi, [esp+44] */
+                                              0x83, 0xF9, MAXIMUM_WAIT_OBJECTS_ };     /* cmp ecx, 64       */
+        static const BYTE anyLeft[]       = { 0x85, 0xC9 };                            /* test ecx, ecx     */
+        static const BYTE nextHandle[]    = { 0x8B, 0x16,                              /* mov edx, [esi]    */
+                                              0x83, 0xC6, 0x04,                        /* add esi, 4        */
+                                              0x49 };                                  /* dec ecx           */
+        ULONG loopStart, loopJump;
+        at = EmitBytes(code, at, countAndArray, sizeof(countAndArray));
+        at = EmitJump(code, at, JUMP_IF_ABOVE, &doneJumps[doneJumpCount++]);
+        loopStart = at;
+        at = EmitBytes(code, at, anyLeft, sizeof(anyLeft));
+        at = EmitJump(code, at, JUMP_IF_EQUAL, &doneJumps[doneJumpCount++]);
+        at = EmitBytes(code, at, nextHandle, sizeof(nextHandle));
+        at = EmitLockEventTest(code, at, bitmap, &recordJumps[recordJumpCount++]);
+        at = EmitJump(code, at, JUMP_ALWAYS, &loopJump);
+        PatchJump(code, loopJump, loopStart);
+        break;
+    }
+    }
+    at = EmitJump(code, at, JUMP_ALWAYS, &doneJumps[doneJumpCount++]);     /* no lock event named */
+    for (i = 0; i < recordJumpCount; i++) PatchJump(code, recordJumps[i], at);
+    at = EmitHandleRecord(code, at, ring, handleRing, HANDLE_RECORD_KIND_FIRST + operationIndex);
+    for (i = 0; i < doneJumpCount; i++) PatchJump(code, doneJumps[i], at);
+    at = EmitBytes(code, at, kRestoreFlagsAndRegisters, sizeof(kRestoreFlagsAndRegisters));
+    at = EmitBytes(code, at, site->original, site->movedLength);             /* mov eax, <service> */
+    code[at] = JMP_REL32_OPCODE;
+    at = EmitDword(code, at + 1, (ULONG)(site->address + site->movedLength - (routineAddress + at + JMP_REL32_BYTES)));
+    return at;
+}
+
+/* Sets up the recorder in a process (once, at its loader breakpoint). */
+static void InstallLockRecorder(TRACED_PROCESS *process)
+{
+    TRACED_MODULE *ntdll = FindModuleByBase(process, process->ntdllBase);
+    ULONG_PTR waitRoutine, acquirePoint, wakeRoutine, ignored, ring, handleRing, codeBase;
+    LOCK_PLACE places[LOCK_PLACE_COUNT];
+    PATCH_SITE sites[RECORDING_ROUTINES_MAX];
+    ULONG siteOperation[RECORDING_ROUTINES_MAX];   /* a stub's index in kHandleOperations */
+    ULONG siteCount, site, operation;
+    BYTE *code;
+
+    if (ntdll == NULL ||
+        !FindPushEdxCall(process, ntdll, "RtlEnterCriticalSection", &waitRoutine, &acquirePoint) ||
+        !FindPushEdxCall(process, ntdll, "RtlLeaveCriticalSection", &wakeRoutine, &ignored)) {
+        BeginLine(process->processId, TRUE);
+        Append("/locks: ntdll's critical-section routines are not laid out as expected; nothing recorded");
+        EndLine();
+        return;
+    }
+    places[0].address = waitRoutine;  places[0].kind = LOCK_EVENT_WAIT;    places[0].callerOffset = 8;
+    places[1].address = wakeRoutine;  places[1].kind = LOCK_EVENT_WAKE;    places[1].callerOffset = 8;
+    places[2].address = acquirePoint; places[2].kind = LOCK_EVENT_ACQUIRE; places[2].callerOffset = 0;
+    for (site = 0; site < LOCK_PLACE_COUNT; site++) {
+        if (!ReadPatchSite(process, places[site].address, &sites[site])) {
+            BeginLine(process->processId, TRUE);
+            Append("/locks: unexpected instructions at ");
+            AppendAddress(process, places[site].address, TRUE);
+            Append("; nothing recorded");
+            EndLine();
+            return;
+        }
+        siteOperation[site] = 0;
+    }
+    /* The system call stubs that take handles. One this ntdll lacks
+       (NtSetEventBoostPriority on Windows 2000) is skipped; one that does not
+       begin like a stub is left unwatched, and the log says so. */
+    siteCount = LOCK_PLACE_COUNT;
+    for (operation = 0; operation < HANDLE_OPERATION_COUNT; operation++) {
+        ULONG rva = RemoteExportRva(process, ntdll, kHandleOperations[operation].exportName);
+        if (rva == 0) continue;
+        if (!ReadPatchSite(process, ntdll->base + rva, &sites[siteCount]) ||
+            sites[siteCount].original[0] != MOV_EAX_IMM32_OPCODE) {
+            BeginLine(process->processId, TRUE);
+            Append("/locks: ");
+            Append(kHandleOperations[operation].exportName);
+            Append(" does not begin like a system call stub; its calls are not watched");
+            EndLine();
+            continue;
+        }
+        siteOperation[siteCount++] = operation;
+    }
+
+    /* Fresh committed pages read as zero: both rings start with their
+       counters at 0 and no lock event marked. */
+    ring = (ULONG_PTR)VirtualAllocEx(process->handle, NULL,
+                                     LOCK_RING_HEADER_BYTES + LOCK_RECORDS * sizeof(LOCK_RECORD),
+                                     MEM_COMMIT_ | MEM_RESERVE_, PAGE_READWRITE_);
+    handleRing = (ULONG_PTR)VirtualAllocEx(process->handle, NULL,
+                                           HANDLE_RING_RECORDS_OFFSET + HANDLE_RECORDS * sizeof(HANDLE_RECORD),
+                                           MEM_COMMIT_ | MEM_RESERVE_, PAGE_READWRITE_);
+    codeBase = (ULONG_PTR)VirtualAllocEx(process->handle, NULL, LOCK_RECORDER_CODE_BYTES,
+                                         MEM_COMMIT_ | MEM_RESERVE_, PAGE_EXECUTE_READWRITE_);
+    code = (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, LOCK_RECORDER_CODE_BYTES);
+    if (ring == 0 || handleRing == 0 || codeBase == 0 || code == NULL) {
+        if (code != NULL) HeapFree(GetProcessHeap(), 0, code);
+        BeginLine(process->processId, TRUE);
+        Append("/locks: no memory for the recorder in the process; nothing recorded");
+        EndLine();
+        return;
+    }
+    for (site = 0; site < siteCount; site++) {
+        BYTE *routineCode = code + site * LOCK_STUB_BYTES;
+        ULONG_PTR routineAddress = codeBase + site * LOCK_STUB_BYTES;
+        ULONG length;
+        if (site < LOCK_PLACE_COUNT) {
+            length = BuildRecordingRoutine(routineCode, routineAddress, &places[site], &sites[site],
+                                           ring, handleRing);
+        } else {
+            /* the stub's calls from the critical sections' own wait and
+               wake-up routines are not recorded twice */
+            ULONG_PTR ownCallers[2 * HANDLE_EXCLUDED_CALLERS];
+            ULONG ownCallerCount = FindCallsTo(process, waitRoutine, CS_WAIT_ROUTINE_SCAN_BYTES,
+                                               sites[site].address, ownCallers, HANDLE_EXCLUDED_CALLERS);
+            ownCallerCount += FindCallsTo(process, wakeRoutine, CS_WAKE_ROUTINE_SCAN_BYTES, sites[site].address,
+                                          ownCallers + ownCallerCount, HANDLE_EXCLUDED_CALLERS);
+            length = BuildHandleRoutine(routineCode, routineAddress, &sites[site], siteOperation[site],
+                                        ring, handleRing, ownCallers, ownCallerCount);
+        }
+        if (length > LOCK_STUB_BYTES) {                          /* a programming error: say so */
+            HeapFree(GetProcessHeap(), 0, code);
+            BeginLine(process->processId, TRUE);
+            Append("/locks: a recording routine outgrew its room; nothing recorded");
+            EndLine();
+            return;
+        }
+    }
+    if (!WriteProcessMemory(process->handle, (PVOID)codeBase, code, LOCK_RECORDER_CODE_BYTES, NULL)) {
+        HeapFree(GetProcessHeap(), 0, code);
+        BeginLine(process->processId, TRUE);
+        Append("/locks: could not write the recording routines; nothing recorded");
+        EndLine();
+        return;
+    }
+    FlushInstructionCache(process->handle, (LPCVOID)codeBase, LOCK_RECORDER_CODE_BYTES);
+    HeapFree(GetProcessHeap(), 0, code);
+
+    /* The jumps, last: the process's one thread is stopped at its loader
+       breakpoint, so no thread runs through a place while it changes. */
+    for (site = 0; site < siteCount; site++) {
+        BYTE jump[LOCK_RELOCATED_BYTES_MAX];
+        ULONG_PTR routineAddress = codeBase + site * LOCK_STUB_BYTES;
+        ULONG i;
+        jump[0] = JMP_REL32_OPCODE;
+        EmitDword(jump, 1, (ULONG)(routineAddress - (sites[site].address + JMP_REL32_BYTES)));
+        for (i = JMP_REL32_BYTES; i < sites[site].movedLength; i++) jump[i] = NOP_OPCODE;
+        if (!WriteProcessMemory(process->handle, (PVOID)sites[site].address, jump, sites[site].movedLength, NULL)) {
+            ULONG undo;
+            DWORD error = GetLastError();
+            for (undo = 0; undo < site; undo++) {
+                WriteProcessMemory(process->handle, (PVOID)sites[undo].address, sites[undo].original,
+                                   sites[undo].movedLength, NULL);
+                FlushInstructionCache(process->handle, (LPCVOID)sites[undo].address, sites[undo].movedLength);
+            }
+            BeginLine(process->processId, TRUE);
+            Append("/locks: could not change ntdll's code (error ");
+            AppendDecimal(error);
+            Append("); nothing recorded");
+            EndLine();
+            return;
+        }
+        FlushInstructionCache(process->handle, (LPCVOID)sites[site].address, sites[site].movedLength);
+    }
+    process->lockRecorder.ring = ring;
+    process->lockRecorder.handleRing = handleRing;
+    process->lockRecorder.code = codeBase;
+    BeginLine(process->processId, FALSE);
+    Append("/locks: recording contended critical sections (wait ");
+    AppendAddress(process, waitRoutine, FALSE);
+    Append(", wake ");
+    AppendAddress(process, wakeRoutine, FALSE);
+    Append(", acquire ");
+    AppendAddress(process, acquirePoint, FALSE);
+    Append(") and other code's calls on their lock events (");
+    AppendDecimal(siteCount - LOCK_PLACE_COUNT);
+    Append(" system calls watched)");
+    EndLine();
+}
+
+/* A record's time as LTRACE's elapsed milliseconds: TickCountLow times the
+   multiplier, shifted right by 24, is GetTickCount's value on both systems. */
+static DWORD RecordElapsedMilliseconds(ULONG tick)
+{
+    ULONG multiplier = *(volatile ULONG *)USER_SHARED_TICK_MULTIPLIER;
+    unsigned __int64 product = (unsigned __int64)tick * multiplier;
+    return (DWORD)(product >> 24) - g_startTick;
+}
+
+/* "+123.456" seconds since LTRACE started. */
+static void AppendRecordTime(ULONG tick)
+{
+    DWORD elapsed = RecordElapsedMilliseconds(tick);
+    AppendChar('+');
+    AppendDecimal(elapsed / 1000);
+    AppendChar('.');
+    AppendChar((char)('0' + elapsed / 100 % 10));
+    AppendChar((char)('0' + elapsed / 10 % 10));
+    AppendChar((char)('0' + elapsed % 10));
+}
+
+/* "t1234" and, when the program named the thread, its name. */
+static void AppendThreadReference(TRACED_PROCESS *process, ULONG threadId)
+{
+    TRACED_THREAD *thread = FindThread(process, threadId);
+    AppendChar('t');
+    AppendDecimal(threadId);
+    if (thread != NULL && thread->name[0] != 0) {
+        Append(" \"");
+        AppendAnsi(thread->name, -1);
+        AppendChar('"');
+    }
+}
+
+/* A ring of the process as it is now, read once per report: its record
+   counter and its records. NULL when there is no memory for the copy. */
+static void *ReadRingCopy(TRACED_PROCESS *process, ULONG_PTR ring, ULONG recordsOffset, ULONG recordBytes,
+                          ULONG *recordCount)
+{
+    void *copy = HeapAlloc(GetProcessHeap(), 0, recordBytes);
+    if (copy == NULL) return NULL;
+    if (!ReadRemote(process->handle, ring, recordCount, sizeof(*recordCount)) ||
+        !ReadRemote(process->handle, ring + recordsOffset, copy, recordBytes))
+        *recordCount = 0;
+    return copy;
+}
+
+/* One line of a section's history: a record of either ring. */
+typedef struct {
+    ULONG                sequence;
+    const LOCK_RECORD   *lockRecord;              /* one of the two                     */
+    const HANDLE_RECORD *handleRecord;
+} HISTORY_ENTRY;
+
+static void WriteLockRecordLine(TRACED_PROCESS *process, const LOCK_RECORD *record, ULONG_PTR section,
+                                BOOL isKey)
+{
+    BeginContinuationLine(isKey);
+    Append("  ");
+    AppendRecordTime(record->tick);
+    AppendChar(' ');
+    AppendThreadReference(process, record->threadId);
+    Append(record->kind == LOCK_EVENT_WAIT ? " starts waiting" :
+           record->kind == LOCK_EVENT_WAKE ? " releases it to a waiter" :
+           record->kind == LOCK_EVENT_ACQUIRE ? " gets it after waiting" : " (damaged record)");
+    if (record->section != section) {
+        /* another critical section with the same lock event: a copy of
+           this one, or one used after its deletion */
+        Append(" -- critical section 0x");
+        AppendHex(record->section, 8);
+        Append(", with the same lock event,");
+    }
+    Append(" (lock count ");
+    if (record->lockCount < 0) { AppendChar('-'); AppendDecimal((ULONG)-record->lockCount); }
+    else AppendDecimal((ULONG)record->lockCount);
+    Append(", owner ");
+    if (record->owner != 0) { AppendChar('t'); AppendDecimal(record->owner); } else Append("none");
+    Append(", recursion ");
+    AppendDecimal(record->recursion);
+    Append(", event 0x");
+    AppendHex(record->semaphore, 4);
+    Append(") from ");
+    AppendAddress(process, record->caller, TRUE);
+    EndLine();
+}
+
+/* A call of other code on the lock event: who, what, the stub's caller, and
+   the words of the caller's stack that point into loaded modules (the
+   likely callers above it -- or code pointers passed as arguments). */
+#define HANDLE_RECORD_STACK_MODULES_SHOWN  4
+static void WriteHandleRecordLine(TRACED_PROCESS *process, const HANDLE_RECORD *record, BOOL isKey)
+{
+    ULONG operation = record->kind - HANDLE_RECORD_KIND_FIRST, word, shown = 0;
+    BeginContinuationLine(isKey);
+    Append("  ");
+    AppendRecordTime(record->tick);
+    AppendChar(' ');
+    AppendThreadReference(process, record->threadId);
+    if (operation >= HANDLE_OPERATION_COUNT || record->stackWords > HANDLE_RECORD_STACK_WORDS) {
+        Append(" (damaged record)");
+        EndLine();
+        return;
+    }
+    AppendChar(' ');
+    Append(kHandleOperations[operation].meaning);
+    Append(" (");
+    Append(kHandleOperations[operation].exportName);
+    Append(" of 0x");
+    AppendHex(record->handle, 4);
+    AppendChar(')');
+    if (record->stackWords > 0) {
+        Append(" from ");
+        AppendAddress(process, record->stack[0], TRUE);
+    }
+    for (word = 1; word < record->stackWords && shown < HANDLE_RECORD_STACK_MODULES_SHOWN; word++) {
+        if (FindModuleContaining(process, record->stack[word]) == NULL) continue;
+        Append(shown == 0 ? "; on the stack: " : ", ");
+        AppendAddress(process, record->stack[word], FALSE);
+        shown++;
+    }
+    EndLine();
+}
+
+/* The history of one critical section that keeps a thread waiting: its
+   contended operations, those of any other section with the same lock event,
+   and every other call made on that event -- oldest first, in the order they
+   were recorded. The rings are read once per process report. */
+static void WriteLockHistory(TRACED_PROCESS *process, ULONG_PTR section, ULONG_PTR lockEvent, BOOL isKey)
+{
+    LOCK_RECORDER *recorder = &process->lockRecorder;
+    HISTORY_ENTRY entries[LOCK_HISTORY_EVENTS + HANDLE_HISTORY_EVENTS];
+    ULONG lockFound = 0, handleFound = 0, lockTotal = 0, handleTotal = 0;
+    ULONG lockAvailable, handleAvailable, scan, count, i, j;
+
+    if (recorder->ring == 0) return;
+    if (recorder->copy == NULL) {
+        recorder->copy = (LOCK_RECORD *)ReadRingCopy(process, recorder->ring, LOCK_RING_HEADER_BYTES,
+                                                     LOCK_RECORDS * sizeof(LOCK_RECORD), &recorder->copyCount);
+        if (recorder->copy == NULL) return;
+    }
+    if (recorder->handleRing != 0 && recorder->handleCopy == NULL)
+        recorder->handleCopy = (HANDLE_RECORD *)ReadRingCopy(process, recorder->handleRing,
+                                                             HANDLE_RING_RECORDS_OFFSET,
+                                                             HANDLE_RECORDS * sizeof(HANDLE_RECORD),
+                                                             &recorder->handleCopyCount);
+
+    /* Newest first, as far back as each ring reaches. */
+    lockAvailable = recorder->copyCount < LOCK_RECORDS ? recorder->copyCount : LOCK_RECORDS;
+    for (scan = 0; scan < lockAvailable; scan++) {
+        const LOCK_RECORD *record = &recorder->copy[(recorder->copyCount - 1 - scan) & (LOCK_RECORDS - 1)];
+        if (record->section != section && (lockEvent == 0 || record->semaphore != lockEvent)) continue;
+        lockTotal++;
+        if (lockFound < LOCK_HISTORY_EVENTS) {
+            entries[lockFound].sequence = record->sequence;
+            entries[lockFound].lockRecord = record;
+            entries[lockFound].handleRecord = NULL;
+            lockFound++;
+        }
+    }
+    count = lockFound;
+    handleAvailable = 0;
+    if (recorder->handleCopy != NULL && lockEvent != 0) {
+        handleAvailable = recorder->handleCopyCount < HANDLE_RECORDS ? recorder->handleCopyCount : HANDLE_RECORDS;
+        for (scan = 0; scan < handleAvailable; scan++) {
+            const HANDLE_RECORD *record =
+                &recorder->handleCopy[(recorder->handleCopyCount - 1 - scan) & (HANDLE_RECORDS - 1)];
+            if (record->handle != lockEvent) continue;
+            handleTotal++;
+            if (handleFound < HANDLE_HISTORY_EVENTS) {
+                entries[count].sequence = record->sequence;
+                entries[count].lockRecord = NULL;
+                entries[count].handleRecord = record;
+                count++;
+                handleFound++;
+            }
+        }
+    }
+    if (count == 0) return;
+    /* Oldest first (insertion sort: a few dozen entries). */
+    for (i = 1; i < count; i++) {
+        HISTORY_ENTRY entry = entries[i];
+        for (j = i; j > 0 && entries[j - 1].sequence > entry.sequence; j--) entries[j] = entries[j - 1];
+        entries[j] = entry;
+    }
+    BeginContinuationLine(isKey);
+    Append("its history: the last ");
+    AppendDecimal(lockFound);
+    Append(" of ");
+    AppendDecimal(lockTotal);
+    Append(" contended operations in the process's last ");
+    AppendDecimal(lockAvailable);
+    Append(" records");
+    if (recorder->handleCopy != NULL) {
+        Append(", the last ");
+        AppendDecimal(handleFound);
+        Append(" of ");
+        AppendDecimal(handleTotal);
+        Append(" other calls on its lock event in the last ");
+        AppendDecimal(handleAvailable);
+        Append(" calls on lock events");
+    }
+    AppendChar(':');
+    EndLine();
+    for (i = 0; i < count; i++) {
+        if (recorder->haveSequenceAtStates && entries[i].sequence >= recorder->sequenceAtStates &&
+            (i == 0 || entries[i - 1].sequence < recorder->sequenceAtStates)) {
+            BeginContinuationLine(isKey);
+            Append("  (the threads' kernel states were read here: what follows happened while LTRACE stopped them)");
+            EndLine();
+        }
+        if (entries[i].lockRecord != NULL) WriteLockRecordLine(process, entries[i].lockRecord, section, isKey);
+        else WriteHandleRecordLine(process, entries[i].handleRecord, isKey);
+    }
+}
+
+/* The ring copies of one report are dropped once the report is written: the
+   next report reads the rings as they are then. */
+static void ReleaseLockRingCopy(TRACED_PROCESS *process)
+{
+    if (process->lockRecorder.copy != NULL) {
+        HeapFree(GetProcessHeap(), 0, process->lockRecorder.copy);
+        process->lockRecorder.copy = NULL;
+        process->lockRecorder.copyCount = 0;
+    }
+    if (process->lockRecorder.handleCopy != NULL) {
+        HeapFree(GetProcessHeap(), 0, process->lockRecorder.handleCopy);
+        process->lockRecorder.handleCopy = NULL;
+        process->lockRecorder.handleCopyCount = 0;
+    }
+}
+
+static BOOL WriteCriticalSectionWait(TRACED_PROCESS *process, const TRACE_CONTEXT *context, BOOL isKey)
+{
+    TRACED_MODULE *module = FindModuleContaining(process, context->Eip);
+    ULONG_PTR candidate = 0, returnAddress = 0, waitedHandle = 0;
+    ULONG fields[CRITICAL_SECTION_READ_BYTES / sizeof(ULONG)];
+    ULONG owner, lockCount, recursion, enterRva;
+
+    /* the wait is a system call in ntdll ... */
+    if (module == NULL || process->ntdllBase == 0 || module->base != process->ntdllBase) return FALSE;
+    /* ... made by RtlpWaitForCriticalSection, called from RtlEnterCriticalSection */
+    if (!ReadRemote(process->handle, context->Ebp + 4, &returnAddress, sizeof(returnAddress))) return FALSE;
+    enterRva = RemoteExportRva(process, module, "RtlEnterCriticalSection");
+    if (enterRva == 0 || returnAddress <= module->base + enterRva ||
+        returnAddress >= module->base + enterRva + ENTER_CRITICAL_SECTION_WAIT_CALL_WINDOW)
+        return FALSE;
+    {
+        ULONG_PTR candidates[4];
+        ULONG index;
+        candidates[0] = context->Esi;
+        candidates[1] = context->Ebx;
+        candidates[2] = context->Edi;
+        candidates[3] = 0;
+        ReadRemote(process->handle, context->Ebp + 8, &candidates[3], sizeof(candidates[3]));
+        for (index = 0; index < 4 && candidate == 0; index++) {
+            ULONG_PTR debugInfo = 0, backPointer = 0;
+            if (candidates[index] == 0 ||
+                !ReadRemote(process->handle, candidates[index], &debugInfo, sizeof(debugInfo)) || debugInfo == 0 ||
+                !ReadRemote(process->handle, debugInfo + CRITICAL_SECTION_DEBUG_BACK_POINTER_OFFSET, &backPointer,
+                            sizeof(backPointer)))
+                continue;
+            if (backPointer == candidates[index]) candidate = candidates[index];
+        }
+    }
+    if (candidate == 0 || !ReadRemote(process->handle, candidate, fields, sizeof(fields))) return FALSE;
+    lockCount = fields[CRITICAL_SECTION_LOCK_COUNT_OFFSET / sizeof(ULONG)];
+    recursion = fields[CRITICAL_SECTION_RECURSION_OFFSET / sizeof(ULONG)];
+    owner = fields[CRITICAL_SECTION_OWNER_OFFSET / sizeof(ULONG)];
+    /* a critical section: its lock count says it is taken (-1 when free),
+       its owner is a thread of this process or none at all -- the latter a
+       lock nobody holds that still makes its waiters wait */
+    if ((LONG)lockCount < 0 || (owner != 0 && FindThread(process, owner) == NULL)) return FALSE;
+    BeginContinuationLine(isKey);
+    Append("waits for critical section 0x");
+    AppendHex(candidate, 8);
+    if (owner != 0) {
+        Append(" held by t");
+        AppendDecimal(owner);
+    } else {
+        Append(" held by no thread");
+    }
+    Append(" (lock count ");
+    AppendDecimal(lockCount);
+    Append(", recursion ");
+    AppendDecimal(recursion);
+    Append(", semaphore 0x");
+    AppendHex(fields[CRITICAL_SECTION_SEMAPHORE_OFFSET / sizeof(ULONG)], 8);
+    Append(")");
+    EndLine();
+
+    /* The lock event itself: a section nobody holds keeps its waiters only if
+       the wake-up its last owner gave went elsewhere. */
+    if (fields[CRITICAL_SECTION_SEMAPHORE_OFFSET / sizeof(ULONG)] != 0) {
+        BeginContinuationLine(isKey);
+        Append("lock event 0x");
+        AppendHex(fields[CRITICAL_SECTION_SEMAPHORE_OFFSET / sizeof(ULONG)], 8);
+        Append(": ");
+        AppendWaitObjectDescription(process, fields[CRITICAL_SECTION_SEMAPHORE_OFFSET / sizeof(ULONG)]);
+        EndLine();
+    }
+    /* /locks: how the section got here, and who else used its lock event. */
+    WriteLockHistory(process, candidate, fields[CRITICAL_SECTION_SEMAPHORE_OFFSET / sizeof(ULONG)], isKey);
+    /* The handle the wait system call was given, when it is another. */
+    if (ReadWaitedHandle(process, context, &waitedHandle) &&
+        waitedHandle != fields[CRITICAL_SECTION_SEMAPHORE_OFFSET / sizeof(ULONG)]) {
+        BeginContinuationLine(isKey);
+        Append("the wait itself is on handle 0x");
+        AppendHex(waitedHandle, 8);
+        Append(": ");
+        AppendWaitObjectDescription(process, waitedHandle);
+        EndLine();
+    }
+    return TRUE;
+}
+
 /* Registers, the frame-pointer chain, and the return addresses on the stack. */
 static void WriteStackReport(TRACED_PROCESS *process, DWORD threadId, BOOL isKey)
 {
@@ -1126,6 +2441,21 @@ static void WriteStackReport(TRACED_PROCESS *process, DWORD threadId, BOOL isKey
     Append(" eip at ");
     AppendAddress(process, context.Eip, TRUE);
     EndLine();
+
+    /* What the thread waits for: a critical section (with its lock event),
+       the objects of a multiple-object wait, or the object of a single one. */
+    if (!WriteCriticalSectionWait(process, &context, isKey) &&
+        !WriteMultipleObjectWait(process, &context, isKey)) {
+        ULONG_PTR waitedHandle = 0;
+        if (ReadWaitedHandle(process, &context, &waitedHandle)) {
+            BeginContinuationLine(isKey);
+            Append("waits on handle 0x");
+            AppendHex(waitedHandle, 8);
+            Append(": ");
+            AppendWaitObjectDescription(process, waitedHandle);
+            EndLine();
+        }
+    }
 
     /* The frame-pointer chain: [ebp] = caller's ebp, [ebp+4] = return address. */
     frame = context.Ebp;
@@ -1171,6 +2501,29 @@ static void WriteStackReport(TRACED_PROCESS *process, DWORD threadId, BOOL isKey
     HeapFree(GetProcessHeap(), 0, window);
 }
 
+/* The SetThreadName convention (exception 0x406D1388 carrying a
+   THREADNAME_INFO { dwType = 0x1000, szName, dwThreadID, dwFlags }): keep the
+   name with the thread it names -- the raising thread when dwThreadID is -1 --
+   so that the time-limit reports can say which of a program's threads each
+   one is ("MediaPDecoder #2", "Chrome_ChildThread", ...). Programs name every
+   thread they create, so the exception is raised far more often than it is
+   written to the log; the name is kept every time. */
+static void RecordThreadName(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *event)
+{
+    const TRACE_EXCEPTION_RECORD *record = &event->u.Exception.ExceptionRecord;
+    TRACED_THREAD *thread;
+    DWORD namedThreadId;
+
+    if (record->NumberParameters < 3 || record->ExceptionInformation[0] != 0x1000) return;
+    namedThreadId = record->ExceptionInformation[2] == (ULONG_PTR)-1 ? event->dwThreadId
+                                                                      : (DWORD)record->ExceptionInformation[2];
+    thread = FindThread(process, namedThreadId);
+    if (thread == NULL ||
+        ReadRemoteString(process->handle, record->ExceptionInformation[1], FALSE, thread->name,
+                         sizeof(thread->name)) == 0)
+        return;
+}
+
 /* EXCEPTION_DEBUG_EVENT: record it and decide how the system continues. */
 static DWORD OnException(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *event)
 {
@@ -1192,10 +2545,12 @@ static DWORD OnException(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *event
         AppendDecimal(process->moduleCount);
         Append(" modules)");
         EndLine();
+        if (g_recordLockHistory) InstallLockRecorder(process);
         return DBG_CONTINUE;
     }
 
     if (firstChance) process->firstChanceExceptions++; else process->secondChanceExceptions++;
+    if (record->ExceptionCode == MSVC_THREAD_NAME_EXCEPTION) RecordThreadName(process, event);
     occurrence = CountOccurrence(process->processId, record->ExceptionCode, address);
     if (firstChance && occurrence > REPEATS_WRITTEN_IN_FULL) {
         /* Seen enough of this one; it is counted for the summary. */
@@ -1213,8 +2568,10 @@ static DWORD OnException(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *event
         if (occurrence == REPEATS_WRITTEN_IN_FULL && firstChance)
             Append(" [further repeats only counted]");
         EndLine();
-        if (!firstChance || (occurrence == 1 && DeservesStackReport(record->ExceptionCode)))
+        if (!firstChance || (occurrence == 1 && DeservesStackReport(record->ExceptionCode))) {
             WriteStackReport(process, event->dwThreadId, isKey);
+            ReleaseLockRingCopy(process);
+        }
     }
 
     /* A breakpoint inside ntdll after the loader's: the heap manager (or
@@ -1389,28 +2746,201 @@ static void OnExitProcess(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *even
 
 /*===========================================================================
   At the time limit: where every thread of the processes still running is.
-  Each thread is suspended for its report (its registers, frame chain and the
-  return addresses on its stack) and resumed; the lines go to the log file
-  only, the serial port keeps its short form.
+  All threads of a process are suspended first and resumed only after the
+  last report, so the reports show one consistent moment: a lock that looks
+  free with threads still queued on it really is in that state, not merely
+  being handed from one thread to the next while LTRACE looked. Each report
+  gives the thread's registers, what it waits for, its frame chain, the
+  return addresses on its stack and the processor time it has used (a thread
+  that has used far more than the others is the one that runs or spins). The
+  lines go to the log file only; the serial port keeps its short form.
 ===========================================================================*/
+
+/* Processor time a thread has used, in milliseconds (user, kernel). FILETIME
+   counts 100 ns units; the high part is ignored, which is exact up to about
+   seven minutes of processor time -- far beyond any traced run's threads. */
+#define FILETIME_UNITS_PER_MILLISECOND 10000UL
+static void WriteThreadTimes(HANDLE thread)
+{
+    FILETIME creation, exit, kernel, user;
+    if (!GetThreadTimes(thread, &creation, &exit, &kernel, &user)) return;
+    BeginContinuationLine(FALSE);
+    Append("processor time: user ");
+    AppendDecimal(user.dwLowDateTime / FILETIME_UNITS_PER_MILLISECOND);
+    Append(" ms, kernel ");
+    AppendDecimal(kernel.dwLowDateTime / FILETIME_UNITS_PER_MILLISECOND);
+    Append(" ms");
+    EndLine();
+}
+
+/* What the kernel says of each thread just before LTRACE freezes the
+   process (SystemProcessInformation, class 5, the same layout on Windows
+   2000 and XP): its scheduling state and wait reason, its priority, and how
+   often it has been switched to. A thread that waits for an object is
+   "waiting (UserRequest)"; one that an object has released but that has not
+   run since is "ready" -- or "transition" while its kernel stack is still
+   swapped out -- so a report can tell a lost wake-up from a wake-up still
+   on its way; one suspended by a program shows "waiting (Suspended)". */
+#define SYSTEM_PROCESS_INFORMATION_CLASS   5
+#define STATUS_INFO_LENGTH_MISMATCH_      ((NTSTATUS)0xC0000004L)
+#define PROCESS_ENTRY_NEXT_OFFSET          0x00  /* bytes to the next process entry, 0: last */
+#define PROCESS_ENTRY_THREAD_COUNT_OFFSET  0x04
+#define PROCESS_ENTRY_PROCESS_ID_OFFSET    0x44
+#define PROCESS_ENTRY_THREADS_OFFSET       0xB8  /* the thread entries follow           */
+#define THREAD_ENTRY_BYTES                 0x40
+#define THREAD_ENTRY_THREAD_ID_OFFSET      0x24  /* ClientId.UniqueThread               */
+#define THREAD_ENTRY_PRIORITY_OFFSET       0x28
+#define THREAD_ENTRY_BASE_PRIORITY_OFFSET  0x2C
+#define THREAD_ENTRY_SWITCHES_OFFSET       0x30
+#define THREAD_ENTRY_STATE_OFFSET          0x34
+#define THREAD_ENTRY_WAIT_REASON_OFFSET    0x38
+#define PROCESS_LIST_FIRST_BYTES           0x20000
+#define PROCESS_LIST_MOST_BYTES            0x1000000
+
+typedef struct {
+    DWORD threadId;
+    ULONG state, waitReason, contextSwitches;
+    LONG  priority, basePriority;
+} KERNEL_THREAD_STATE;
+
+/* The kernel's thread entries of one process, copied into states[]; the
+   number copied. */
+static ULONG ReadKernelThreadStates(DWORD processId, KERNEL_THREAD_STATE *states, ULONG capacity)
+{
+    ULONG bytes = PROCESS_LIST_FIRST_BYTES, copied = 0;
+    BYTE *list = NULL;
+    NTSTATUS status;
+
+    if (g_NtQuerySystemInformation == NULL) return 0;
+    for (;;) {
+        list = (BYTE *)HeapAlloc(GetProcessHeap(), 0, bytes);
+        if (list == NULL) return 0;
+        status = g_NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION_CLASS, list, bytes, NULL);
+        if (status != STATUS_INFO_LENGTH_MISMATCH_ || bytes >= PROCESS_LIST_MOST_BYTES) break;
+        HeapFree(GetProcessHeap(), 0, list);
+        bytes *= 2;
+    }
+    if (status >= 0) {
+        BYTE *entry = list;
+        for (;;) {
+            if (*(DWORD *)(entry + PROCESS_ENTRY_PROCESS_ID_OFFSET) == processId) {
+                ULONG threads = *(ULONG *)(entry + PROCESS_ENTRY_THREAD_COUNT_OFFSET), i;
+                for (i = 0; i < threads && copied < capacity; i++) {
+                    BYTE *thread = entry + PROCESS_ENTRY_THREADS_OFFSET + i * THREAD_ENTRY_BYTES;
+                    states[copied].threadId = *(DWORD *)(thread + THREAD_ENTRY_THREAD_ID_OFFSET);
+                    states[copied].priority = *(LONG *)(thread + THREAD_ENTRY_PRIORITY_OFFSET);
+                    states[copied].basePriority = *(LONG *)(thread + THREAD_ENTRY_BASE_PRIORITY_OFFSET);
+                    states[copied].contextSwitches = *(ULONG *)(thread + THREAD_ENTRY_SWITCHES_OFFSET);
+                    states[copied].state = *(ULONG *)(thread + THREAD_ENTRY_STATE_OFFSET);
+                    states[copied].waitReason = *(ULONG *)(thread + THREAD_ENTRY_WAIT_REASON_OFFSET);
+                    copied++;
+                }
+                break;
+            }
+            if (*(ULONG *)(entry + PROCESS_ENTRY_NEXT_OFFSET) == 0) break;
+            entry += *(ULONG *)(entry + PROCESS_ENTRY_NEXT_OFFSET);
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, list);
+    return copied;
+}
+
+/* KTHREAD_STATE and KWAIT_REASON names (the values are the same on Windows
+   2000 and XP for every name printed here). */
+static const char *ThreadStateName(ULONG state)
+{
+    static const char *const names[] = { "initialized", "ready", "running", "standby", "terminated",
+                                         "waiting", "transition" };
+    return state < sizeof(names) / sizeof(names[0]) ? names[state] : "unknown";
+}
+
+static const char *WaitReasonName(ULONG reason)
+{
+    static const char *const names[] = {
+        "Executive", "FreePage", "PageIn", "PoolAllocation", "DelayExecution", "Suspended",
+        "UserRequest", "WrExecutive", "WrFreePage", "WrPageIn", "WrPoolAllocation",
+        "WrDelayExecution", "WrSuspended", "WrUserRequest", "WrEventPair", "WrQueue",
+        "WrLpcReceive", "WrLpcReply", "WrVirtualMemory", "WrPageOut", "WrRendezvous" };
+    return reason < sizeof(names) / sizeof(names[0]) ? names[reason] : "other";
+}
+
+static void WriteKernelThreadState(const KERNEL_THREAD_STATE *states, ULONG count, DWORD threadId,
+                                   DWORD suspendCount)
+{
+    ULONG i;
+    for (i = 0; i < count && states[i].threadId != threadId; i++) { }
+    BeginContinuationLine(FALSE);
+    Append("kernel: ");
+    if (i == count) {
+        Append("(not in the system's process list)");
+    } else {
+        Append(ThreadStateName(states[i].state));
+        if (states[i].state == 5) {                    /* waiting: why */
+            Append(" (");
+            Append(WaitReasonName(states[i].waitReason));
+            AppendChar(')');
+        }
+        Append(", priority ");
+        AppendDecimal((ULONG)states[i].priority);
+        Append(" (base ");
+        AppendDecimal((ULONG)states[i].basePriority);
+        Append("), ");
+        AppendDecimal(states[i].contextSwitches);
+        Append(" context switches");
+    }
+    if (suspendCount != (DWORD)-1 && suspendCount != 0) {
+        Append(", suspended ");
+        AppendDecimal(suspendCount);
+        Append(" time(s) by the program");
+    }
+    EndLine();
+}
+
 static void WriteThreadSnapshots(void)
 {
-    ULONG processIndex, threadIndex;
+    ULONG processIndex, threadIndex, kernelStateCount;
+    DWORD previousSuspendCounts[MAX_THREADS_PER_PROCESS];
+    KERNEL_THREAD_STATE *kernelStates = (KERNEL_THREAD_STATE *)HeapAlloc(
+        GetProcessHeap(), 0, MAX_THREADS_PER_PROCESS * sizeof(KERNEL_THREAD_STATE));
     for (processIndex = 0; processIndex < MAX_TRACED_PROCESSES; processIndex++) {
         TRACED_PROCESS *process = g_processes[processIndex];
         if (process == NULL || !process->running) continue;
+        kernelStateCount = kernelStates != NULL
+                           ? ReadKernelThreadStates(process->processId, kernelStates, MAX_THREADS_PER_PROCESS)
+                           : 0;
+        /* /locks: the threads run on until they are stopped below, so a
+           section's history may go on past the moment of their kernel
+           states; the sequence counter read now marks that moment. */
+        process->lockRecorder.haveSequenceAtStates =
+            process->lockRecorder.ring != 0 &&
+            ReadRemote(process->handle, process->lockRecorder.ring + LOCK_RING_SEQUENCE_OFFSET,
+                       &process->lockRecorder.sequenceAtStates, sizeof(process->lockRecorder.sequenceAtStates));
+        for (threadIndex = 0; threadIndex < process->threadCount; threadIndex++)
+            previousSuspendCounts[threadIndex] = SuspendThread(process->threads[threadIndex].handle);
         for (threadIndex = 0; threadIndex < process->threadCount; threadIndex++) {
             TRACED_THREAD *thread = &process->threads[threadIndex];
-            DWORD previousSuspendCount = SuspendThread(thread->handle);
             BeginLine(process->processId, FALSE);
             AppendChar('t');
             AppendDecimal(thread->threadId);
+            if (thread->name[0] != 0) {
+                Append(" \"");
+                AppendAnsi(thread->name, -1);
+                AppendChar('"');
+            }
             Append(" at the time limit:");
             EndLine();
             WriteStackReport(process, thread->threadId, FALSE);
-            if (previousSuspendCount != (DWORD)-1) ResumeThread(thread->handle);
+            WriteThreadTimes(thread->handle);
+            if (kernelStates != NULL)
+                WriteKernelThreadState(kernelStates, kernelStateCount, thread->threadId,
+                                       previousSuspendCounts[threadIndex]);
         }
+        ReleaseLockRingCopy(process);
+        for (threadIndex = 0; threadIndex < process->threadCount; threadIndex++)
+            if (previousSuspendCounts[threadIndex] != (DWORD)-1)
+                ResumeThread(process->threads[threadIndex].handle);
     }
+    if (kernelStates != NULL) HeapFree(GetProcessHeap(), 0, kernelStates);
 }
 
 /*===========================================================================
@@ -1473,7 +3003,7 @@ static void WriteSummary(BOOL timeLimitReached)
 ===========================================================================*/
 typedef struct {
     WCHAR  logPath[MAX_PATH];
-    ULONG  minutes;
+    ULONG  timeLimitMilliseconds;            /* 0: no limit                        */
     BOOL   startInOwnDirectory;
     LPWSTR programCommandLine;               /* the rest of LTRACE's command line */
 } TRACE_OPTIONS;
@@ -1504,8 +3034,10 @@ static BOOL ParseOptions(TRACE_OPTIONS *options)
     static const WCHAR defaultLog[] = { 'L','T','R','A','C','E','.','L','O','G', 0 };
     static const WCHAR optionLog[] = { '/','l','o','g', 0 };
     static const WCHAR optionMinutes[] = { '/','m','i','n','u','t','e','s', 0 };
+    static const WCHAR optionSeconds[] = { '/','s','e','c','o','n','d','s', 0 };
     static const WCHAR optionHere[] = { '/','h','e','r','e', 0 };
     static const WCHAR optionSerial[] = { '/','s','e','r','i','a','l', 0 };
+    static const WCHAR optionLocks[] = { '/','l','o','c','k','s', 0 };
     static const WCHAR serialAll[] = { 'a','l','l', 0 };
     static const WCHAR serialKey[] = { 'k','e','y', 0 };
     static const WCHAR serialNone[] = { 'n','o','n','e', 0 };
@@ -1515,7 +3047,7 @@ static BOOL ParseOptions(TRACE_OPTIONS *options)
 
     for (i = 0; defaultLog[i] != 0; i++) options->logPath[i] = defaultLog[i];
     options->logPath[i] = 0;
-    options->minutes = 0;
+    options->timeLimitMilliseconds = 0;
     options->startInOwnDirectory = FALSE;
 
     cursor = TakeToken(SkipSpaces(cursor), token, MAX_PATH);      /* LTRACE itself */
@@ -1525,13 +3057,18 @@ static BOOL ParseOptions(TRACE_OPTIONS *options)
         cursor = TakeToken(cursor, token, MAX_PATH);
         if (SameTextIgnoringAsciiCase(token, optionLog)) {
             cursor = TakeToken(SkipSpaces(cursor), options->logPath, MAX_PATH);
-        } else if (SameTextIgnoringAsciiCase(token, optionMinutes)) {
+        } else if (SameTextIgnoringAsciiCase(token, optionMinutes) ||
+                   SameTextIgnoringAsciiCase(token, optionSeconds)) {
+            ULONG unitMilliseconds = SameTextIgnoringAsciiCase(token, optionMinutes) ? 60000UL : 1000UL;
+            ULONG count = 0;
             cursor = TakeToken(SkipSpaces(cursor), token, MAX_PATH);
-            options->minutes = 0;
             for (i = 0; token[i] >= '0' && token[i] <= '9'; i++)
-                options->minutes = options->minutes * 10 + (token[i] - '0');
+                count = count * 10 + (token[i] - '0');
+            options->timeLimitMilliseconds = count * unitMilliseconds;
         } else if (SameTextIgnoringAsciiCase(token, optionHere)) {
             options->startInOwnDirectory = TRUE;
+        } else if (SameTextIgnoringAsciiCase(token, optionLocks)) {
+            g_recordLockHistory = TRUE;
         } else if (SameTextIgnoringAsciiCase(token, optionSerial)) {
             cursor = TakeToken(SkipSpaces(cursor), token, MAX_PATH);
             if (SameTextIgnoringAsciiCase(token, serialAll)) g_serialMode = SERIAL_ALL;
@@ -1594,7 +3131,16 @@ static void WriteHeader(const TRACE_OPTIONS *options)
     BeginLine(0, TRUE);
     Append("program: ");
     AppendWide(options->programCommandLine, -1);
-    if (options->minutes != 0) { Append(" (for "); AppendDecimal(options->minutes); Append(" min)"); }
+    if (options->timeLimitMilliseconds != 0) {
+        Append(" (for ");
+        if (options->timeLimitMilliseconds % 60000UL == 0) {
+            AppendDecimal(options->timeLimitMilliseconds / 60000UL);
+            Append(" min)");
+        } else {
+            AppendDecimal(options->timeLimitMilliseconds / 1000UL);
+            Append(" s)");
+        }
+    }
     EndLine();
 }
 
@@ -1612,7 +3158,7 @@ void __stdcall start(void)
 
     if (!ParseOptions(&options)) {
         static const char usage[] =
-            "usage: LTRACE [/log <file>] [/minutes <n>] [/here] [/serial all|key|none] <program> [arguments]\r\n";
+            "usage: LTRACE [/log <file>] [/minutes <n> | /seconds <n>] [/here] [/locks] [/serial all|key|none] <program> [arguments]\r\n";
         DWORD written;
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), usage, sizeof(usage) - 1, &written, NULL);
         ExitProcess(2);
@@ -1629,6 +3175,10 @@ void __stdcall start(void)
     }
     g_NtQueryInformationProcess = (PFN_NtQueryInformationProcess)
         GetProcAddress(GetModuleHandleW(ntdllName), "NtQueryInformationProcess");
+    g_NtQueryObject = (PFN_NtQueryObject)GetProcAddress(GetModuleHandleW(ntdllName), "NtQueryObject");
+    g_NtQuerySystemInformation = (PFN_NtQuerySystemInformation)
+        GetProcAddress(GetModuleHandleW(ntdllName), "NtQuerySystemInformation");
+    g_NtQueryEvent = (PFN_NtQueryEvent)GetProcAddress(GetModuleHandleW(ntdllName), "NtQueryEvent");
     g_logFile = CreateFileW(options.logPath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL, NULL);
     g_startTick = GetTickCount();
@@ -1659,13 +3209,13 @@ void __stdcall start(void)
         DWORD continueStatus = DBG_CONTINUE;
         TRACED_PROCESS *process;
 
-        if (!WaitForDebugEvent(&event, WAIT_SLICE_MS)) {
-            if (options.minutes != 0 && GetTickCount() - g_startTick >= options.minutes * 60000UL) {
-                timeLimitReached = TRUE;
-                break;
-            }
-            continue;
+        if (options.timeLimitMilliseconds != 0 && GetTickCount() - g_startTick >= options.timeLimitMilliseconds) {
+            timeLimitReached = TRUE;            /* checked on every event too: a steady
+                                                   stream of them would otherwise never let
+                                                   the wait below time out */
+            break;
         }
+        if (!WaitForDebugEvent(&event, WAIT_SLICE_MS)) continue;
         process = FindProcess(event.dwProcessId);
         switch (event.dwDebugEventCode) {
         case CREATE_PROCESS_DEBUG_EVENT:

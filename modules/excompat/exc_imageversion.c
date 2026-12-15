@@ -287,14 +287,15 @@ BOOL ExcEntryVersion(const WCHAR *entry, EXC_VERSION *version)
     return TRUE;
 }
 
-ULONG ExcEntryRequiredProduct(const WCHAR *entry)
+/* Where the "product=" token of an entry starts its numbers, or NULL. A token
+   starts the entry or follows a separator (space, tab, comma, semicolon); the
+   key is matched without regard to case. */
+static const WCHAR *ExcEntryProductNumbers(const WCHAR *entry)
 {
     static const char kProductKey[] = "product=";
     ULONG i, j;
 
-    if (entry == NULL) return EXC_PRODUCT_ANY;
     for (i = 0; entry[i] != 0; i++) {
-        /* a token starts the string or follows a separator */
         if (i > 0 && entry[i - 1] != ' ' && entry[i - 1] != '\t' &&
             entry[i - 1] != ',' && entry[i - 1] != ';')
             continue;
@@ -303,16 +304,41 @@ ULONG ExcEntryRequiredProduct(const WCHAR *entry)
             if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + ('a' - 'A'));
             if (c != (WCHAR)kProductKey[j]) break;
         }
-        if (kProductKey[j] == 0) {
-            ULONG product = 0, digits = 0;
-            const WCHAR *cursor = &entry[i + j];
-            while (*cursor >= '0' && *cursor <= '9' && digits < 5) {     /* a WORD: <= 65535 */
-                product = product * 10 + (ULONG)(*cursor - '0');
-                cursor++;
-                digits++;
-            }
-            return product;
-        }
+        if (kProductKey[j] == 0) return &entry[i + j];
     }
-    return EXC_PRODUCT_ANY;
+    return NULL;
+}
+
+void ExcEntryProducts(const WCHAR *entry, EXC_PRODUCT_LIST *list)
+{
+    const WCHAR *cursor;
+
+    list->count = 0;
+    if (entry == NULL) return;
+    cursor = ExcEntryProductNumbers(entry);
+    if (cursor == NULL) return;
+    for (;;) {
+        ULONG product = 0, digits = 0;
+        /* at most five digits are read: anything longer is above 65535 */
+        while (*cursor >= '0' && *cursor <= '9') {
+            if (digits < 5) product = product * 10 + (ULONG)(*cursor - '0');
+            cursor++;
+            digits++;
+        }
+        if (digits > 0 && digits <= 5 && product <= 0xFFFF && list->count < EXC_ENTRY_PRODUCTS_MAX)
+            list->products[list->count++] = (USHORT)product;
+        /* another number follows a comma */
+        if (*cursor != ',' || cursor[1] < '0' || cursor[1] > '9') break;
+        cursor++;
+    }
+}
+
+BOOL ExcProductListAdmits(const EXC_PRODUCT_LIST *list, ULONG productMajor)
+{
+    ULONG i;
+
+    if (list->count == 0) return TRUE;
+    for (i = 0; i < list->count; i++)
+        if (list->products[i] == productMajor) return TRUE;
+    return FALSE;
 }

@@ -5,16 +5,20 @@
 
   An AppCompat entry (HKLM\SOFTWARE\ExWrapper\AppCompat, value = image base
   name) gives the Windows version an image should see, and may name, after the
-  version, the product it is meant for:
+  version, the product -- or the products -- it is meant for:
       WINWORD.EXE = "5.1.2600.3 product=14"
-  It then applies only to an image whose version resource carries product
-  version 14.x. That is how ExWrapper pre-arms the programs of the Office 2010
-  family (product 14) -- whose shared library MSO.DLL refuses, in its DllMain,
-  every Windows older than XP -- without changing how a same-named program of
-  another release sees Windows: Word 2003's WINWORD.EXE (product 11) runs
-  natively on Windows 2000 and keeps seeing Windows 2000. The entry named "*"
-  is the module policy ExVersion.dll applies (modules/exversion): the version
-  every MODULE of the named product sees, in whichever program it is loaded.
+      *           = "5.1.2600.3 product=14,49"
+  It then applies only to an image whose version resource carries one of those
+  product versions (14.x, 49.x). That is how ExWrapper pre-arms the programs of
+  the Office 2010 family (product 14) -- whose shared library MSO.DLL refuses,
+  in its DllMain, every Windows older than XP -- without changing how a
+  same-named program of another release sees Windows: Word 2003's WINWORD.EXE
+  (product 11) runs natively on Windows 2000 and keeps seeing Windows 2000. The
+  entry named "*" is the module policy ExVersion.dll applies
+  (modules/exversion): the version every MODULE of the named products sees, in
+  whichever program it is loaded -- Office 2010's modules (14) and Google
+  Chrome 49's (49), whose installer refuses anything older than Windows XP
+  SP2.
 
   The product version comes from the numeric VS_FIXEDFILEINFO block of the
   image's version resource, so the test is identical on every Windows 2000
@@ -92,8 +96,24 @@ BOOL ExcImageExportName(EXC_IMAGE_READER read, void *readerContext, const BYTE *
    and a minor number. */
 BOOL ExcEntryVersion(const WCHAR *entry, EXC_VERSION *version);
 
-/* The product an AppCompat entry is restricted to: the number after a
-   "product=" token that follows the version, or EXC_PRODUCT_ANY. */
-ULONG ExcEntryRequiredProduct(const WCHAR *entry);
+/* The most products one AppCompat entry can name. */
+#define EXC_ENTRY_PRODUCTS_MAX  8
+
+/* The products an AppCompat entry is restricted to. */
+typedef struct _EXC_PRODUCT_LIST {
+    ULONG  count;                               /* 0: it names none -- it applies to every image */
+    USHORT products[EXC_ENTRY_PRODUCTS_MAX];    /* product (major) versions, as version resources give them */
+} EXC_PRODUCT_LIST;
+
+/* The products an AppCompat entry is restricted to: the numbers of the
+   "product=" token that follows the version -- one, or several separated by
+   commas ("5.1.2600.3 product=14,49"). A number above 65535 can name no image
+   (a version resource gives a WORD) and is left out, and at most
+   EXC_ENTRY_PRODUCTS_MAX are kept. An entry without the token names none. */
+void ExcEntryProducts(const WCHAR *entry, EXC_PRODUCT_LIST *list);
+
+/* Whether an image of product PRODUCT_MAJOR is one the list names: always, for
+   an entry that names none. */
+BOOL ExcProductListAdmits(const EXC_PRODUCT_LIST *list, ULONG productMajor);
 
 #endif /* EXC_IMAGEVERSION_H */

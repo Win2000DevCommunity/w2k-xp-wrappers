@@ -15,6 +15,20 @@ EXPORTS
     SystemFunction036=ExAdvapiSystemFunction036
     RegSaveKeyExW=ExAdvapiRegSaveKeyExW
     RegSaveKeyExA=ExAdvapiRegSaveKeyExA
+    ; --- wtsapi32.dll's Windows XP addition (exadvapi_wtsusertoken.c) ---
+    ; The primary token of the user logged on to a session, for a SYSTEM caller:
+    ; Windows XP's code over Windows 2000 SP4's winlogon (\pipe\winlogonrpc) and
+    ; winsta.dll. Chrome's chrome.dll and setup.exe import it.
+    WTSQueryUserToken=ExAdvapiWTSQueryUserToken
+    ; --- the registry functions that take an access mask, with Windows XP's
+    ;     rule for KEY_WOW64_64KEY / KEY_WOW64_32KEY (exadvapi_registry.c);
+    ;     the augmented advapi32 repoints its own names here ---
+    RegOpenKeyExW=ExAdvapiRegOpenKeyExW
+    RegOpenKeyExA=ExAdvapiRegOpenKeyExA
+    RegCreateKeyExW=ExAdvapiRegCreateKeyExW
+    RegCreateKeyExA=ExAdvapiRegCreateKeyExA
+    RegOpenCurrentUser=ExAdvapiRegOpenCurrentUser
+    RegOpenUserClassesRoot=ExAdvapiRegOpenUserClassesRoot
     ; --- Credential Manager core cluster (exadvapi_cred.c) ---
     CredWriteW=ExAdvapiCredWriteW
     CredWriteA=ExAdvapiCredWriteA

@@ -3286,6 +3286,15 @@ static void DoInstall(void)
            and it keeps any entry the administrator already saved. Harmless
            before Office is installed, like the osppsvc entries above. */
         RunTool(L"ExCompatCfg.exe", L"/preset office2010", 20000);
+
+        /* Pre-arm Google Chrome 49, the last Chrome for Windows XP. Its
+           installer refuses anything older than Windows XP SP2, and the browser
+           takes its Windows XP paths by the version it reads. The preset adds
+           product 49 to the module entry "*": Chrome's own modules -- the
+           installer's setup.exe, chrome.exe, chrome.dll, ... -- see Windows XP
+           SP3, while the system DLLs loaded with them keep seeing Windows 2000.
+           Harmless before Chrome is installed. */
+        RunTool(L"ExCompatCfg.exe", L"/preset chrome49", 20000);
     }
     ProgressStep();
 

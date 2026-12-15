@@ -6,10 +6,11 @@
   GetVersionExA, GetVersionExW, VerifyVersionInfoA and VerifyVersionInfoW to
   ExVersion.dll and keeps Windows 2000's own at the ordinal-only aliases
   1132..1136. ExVersion answers a module of the product the module policy
-  names (the AppCompat entry "*", "5.1.2600.3 product=14": the Office 2010
-  family) Windows XP SP3 with Windows XP's rules, answers every module of a
-  program that was given another version with Windows XP's rules, and passes
-  every other call to Windows 2000's own function.
+  names (the AppCompat entry "*", "5.1.2600.3 product=14,49": the Office 2010
+  family and Google Chrome 49, the installer's two presets) Windows XP SP3 with
+  Windows XP's rules, answers every module of a program that was given another
+  version with Windows XP's rules, and passes every other call to Windows
+  2000's own function.
 
   The same measurement (versionprobe_measure.c: GetVersion, GetVersionExW/A
   for each structure size and a size they refuse, and VerifyVersionInfoW/A
@@ -36,7 +37,8 @@
   The checks:
     * exports (Windows 2000 + ExWrapper only): kernel32's five names lead to
       ExVersion.dll, the five aliases to kernel32's own code;
-    * policy (idem): the module entry "*" holds "5.1.2600.3 product=14";
+    * policy (idem): the module entry "*" holds "5.1.2600.3 product=14,49"
+      (ExCompatCfg /preset office2010, then /preset chrome49);
     * system: the running system's version could be read (ntdll.dll's major
       and minor are the shared user data's) and -- without /given -- is what
       Windows answers this program;
@@ -599,7 +601,8 @@ static void CheckExports(void)
     EndLine();
 }
 
-/* The module entry the installer's preset writes. */
+/* The module entry the installer's presets write: office2010 puts product
+   14 in it, chrome49 then adds product 49 to the list. */
 static void CheckPolicy(void)
 {
     static const WCHAR key[] = { 'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
@@ -618,7 +621,7 @@ static void CheckPolicy(void)
         }
         RegCloseKey(handle);
     }
-    Verdict(present && WideEqualsAscii(value, "5.1.2600.3 product=14"), "policy", "");
+    Verdict(present && WideEqualsAscii(value, "5.1.2600.3 product=14,49"), "policy", "");
     Emit(" AppCompat * = ");
     if (present) EmitWide(value); else Emit("(none)");
     EndLine();

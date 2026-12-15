@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""
+sysdll_routines_hosttest.py -- hold the machine-code routines ExWrapper places
+inside augmented system DLLs (tools/sysdll_routines.py) to their listings and
+their contracts.
+
+For every routine of the catalogue:
+
+  * the listing is the source: its assembly column, assembled with llvm-mc,
+    gives exactly the routine's bytes (each call field aside, which the
+    placement resolves);
+  * it starts with the entry header (a jmp rel32 to the body, INT3s to 16
+    bytes) and every call field follows a call opcode;
+  * run in the Unicorn CPU emulator, placed at an address with its call
+    resolved to a stand-in for the DLL's own function there (which records its
+    arguments and returns a chosen status):
+      - every HandleAttributes value Windows XP's kernel accepts (0 and
+        OBJ_KERNEL_HANDLE) reaches the old service with the other arguments in
+        their order, and its status comes back unchanged;
+      - every other attribute bit (OBJ_INHERIT included) returns
+        STATUS_INVALID_PARAMETER without calling it;
+      - it pops exactly its arguments (stdcall) and leaves EBX, ESI, EDI, EBP
+        as they were;
+  * intercepted the way Chromium's sandbox intercepts a function that is not a
+    system-service stub (sandbox/win/src/service_resolver_32.cc, relaxed
+    interceptions): the 16 bytes at the entry copied into a thunk with the
+    leading jump relocated, a jump to an interceptor written over the entry's
+    5 bytes, the interceptor calling the original through the thunk -- the
+    results are the same as without the interception.
+
+Requires: the "unicorn" Python package; llvm-mc and llvm-objcopy (the listing
+check is skipped, and said so, without them).
+
+Usage:  python3 test/host/sysdll_routines_hosttest.py     (exit status 0 = all pass)
+"""
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hosttest_common import ROOT, check, report      # noqa: E402
+
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import sysdll_routines                                 # noqa: E402
+from sysdll_routines import Call                       # noqa: E402
+
+import unicorn                                         # noqa: E402
+from unicorn import x86_const as X86                   # noqa: E402
+
+# The emulated address space.
+IMAGE_BASE = 0x10000000          # a pretend DLL: routines and the stand-in service
+IMAGE_SIZE = 0x00010000
+ROUTINE_RVA = 0x00008000         # where the routine is placed
+SERVICE_RVA = 0x00001000         # the stand-in for the DLL's own NtOpen*Token
+THUNK_ADDRESS = 0x20000000       # the interceptor's copy of the entry (as Chromium's)
+INTERCEPTOR_ADDRESS = 0x20000100
+STACK_BASE = 0x30000000
+STACK_SIZE = 0x00010000
+RETURN_SENTINEL = 0x40000000     # a call returns here; the emulation stops there
+
+STATUS_INVALID_PARAMETER = sysdll_routines.STATUS_INVALID_PARAMETER
+OBJ_KERNEL_HANDLE = sysdll_routines.OBJ_KERNEL_HANDLE
+
+# What each routine's old service takes: the argument count it pops (stdcall)
+# and, for building the call, the routine's own argument list.
+CONTRACTS = {
+    "OpenProcessTokenEx": {"service": "NtOpenProcessToken",
+                           "arguments": ("ProcessHandle", "DesiredAccess", "HandleAttributes", "TokenHandle"),
+                           "service_arguments": ("ProcessHandle", "DesiredAccess", "TokenHandle")},
+    "OpenThreadTokenEx": {"service": "NtOpenThreadToken",
+                          "arguments": ("ThreadHandle", "DesiredAccess", "OpenAsSelf", "HandleAttributes",
+                                        "TokenHandle"),
+                          "service_arguments": ("ThreadHandle", "DesiredAccess", "OpenAsSelf", "TokenHandle")},
+}
+
+# Attribute values Windows XP's kernel accepts, and a spread it refuses.
+ACCEPTED_ATTRIBUTES = (0, OBJ_KERNEL_HANDLE)
+REFUSED_ATTRIBUTES = (0x00000002,                     # OBJ_INHERIT
+                      0x00000010, 0x00000020,          # OBJ_PERMANENT, OBJ_EXCLUSIVE
+                      0x00000040,                      # OBJ_CASE_INSENSITIVE
+                      0x00000080, 0x00000100,          # OBJ_OPENIF, OBJ_OPENLINK
+                      0x00000400, 0x00000800,          # OBJ_FORCE_ACCESS_CHECK, beyond
+                      OBJ_KERNEL_HANDLE | 0x00000002,
+                      0x80000000, 0xFFFFFFFF, 0xFFFFFDFF)
+
+# Callee-saved registers the routine must leave alone, with marker values.
+PRESERVED = {X86.UC_X86_REG_EBX: 0x0B0B0B0B, X86.UC_X86_REG_ESI: 0x05050505,
+             X86.UC_X86_REG_EDI: 0x0D0D0D0D, X86.UC_X86_REG_EBP: 0x0E0E0E0E}
+
+
+# ---------------------------------------------------------------------------
+# The listing assembles to the bytes
+# ---------------------------------------------------------------------------
+def assemble_listing(routine, work):
+    """The bytes llvm-mc assembles from the listing's assembly column, or None
+    without llvm-mc. Each called export is defined as a label after the
+    routine, so the object has no relocation; the call fields are compared
+    masked."""
+    lines = [".intel_syntax noprefix", ".code32", ".text"]
+    for label, _, assembly, _ in routine.listing:
+        if label:
+            lines.append("%s:" % label)
+        lines.append("    " + assembly)
+    for export in sorted({export for _, export in routine.calls}):
+        lines.append("%s:" % export)
+    source = os.path.join(work, routine.name + ".s")
+    obj = os.path.join(work, routine.name + ".o")
+    binary = os.path.join(work, routine.name + ".bin")
+    with open(source, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+    subprocess.run(["llvm-mc", "-triple=i686", "-x86-asm-syntax=intel", "-filetype=obj", source, "-o", obj],
+                   check=True)
+    subprocess.run(["llvm-objcopy", "-O", "binary", "--only-section=.text", obj, binary], check=True)
+    return open(binary, "rb").read()
+
+
+def masked(code, calls):
+    data = bytearray(code)
+    for offset, _ in calls:
+        data[offset:offset + 4] = b"\0\0\0\0"
+    return bytes(data)
+
+
+def listing_checks(routine, work):
+    if not (shutil.which("llvm-mc") and shutil.which("llvm-objcopy")):
+        print("(no llvm-mc / llvm-objcopy -- the listing of %s is not assembled)" % routine.name)
+        return
+    assembled = assemble_listing(routine, work)
+    check(len(assembled) == len(routine.code) and masked(assembled, routine.calls) == routine.code,
+          "%s: the listing assembles to the routine's bytes" % routine.name,
+          "%s vs %s" % (assembled.hex(), routine.code.hex()))
+    # each call of the assembled listing reaches its label after the routine
+    for offset, _ in routine.calls:
+        displacement = struct.unpack_from("<i", assembled, offset)[0]
+        check(offset + 4 + displacement == len(routine.code),
+              "%s: the call at %d targets the called function" % (routine.name, offset))
+
+
+def shape_checks(routine):
+    header = routine.code[:sysdll_routines.ENTRY_HEADER_BYTES]
+    body = 5 + struct.unpack_from("<i", header, 1)[0]
+    check(header[0] == 0xE9 and body == sysdll_routines.ENTRY_HEADER_BYTES
+          and header[5:] == b"\xCC" * (sysdll_routines.ENTRY_HEADER_BYTES - 5),
+          "%s: the entry header is a jmp rel32 to the body after 11 INT3s" % routine.name)
+    check(all(routine.code[offset - 1] == sysdll_routines.CALL_REL32_OPCODE
+              and routine.code[offset:offset + 4] == b"\0\0\0\0" for offset, _ in routine.calls),
+          "%s: every call field follows a call opcode and is zero in the template" % routine.name)
+    check(routine.recipe_line().split()[2] == routine.code.hex().upper(),
+          "%s: the recipe line carries the template" % routine.name)
+    for export in routine.exports:
+        check(sysdll_routines.CATALOGUE[routine.name] is routine and export.endswith(routine.name),
+              "%s: exported as %s" % (routine.name, export))
+
+
+# ---------------------------------------------------------------------------
+# The routine in the emulator
+# ---------------------------------------------------------------------------
+class Emulation:
+    """A pretend DLL holding the routine at ROUTINE_RVA and, at SERVICE_RVA, a
+    stand-in for the old service: `mov eax, STATUS; ret POP` whose arguments
+    a hook records when it is reached."""
+
+    def __init__(self, routine, service_status, service_pops):
+        self.routine = routine
+        self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+        self.uc.mem_map(IMAGE_BASE, IMAGE_SIZE)
+        self.uc.mem_map(THUNK_ADDRESS, 0x1000)
+        self.uc.mem_map(STACK_BASE, STACK_SIZE)
+        self.uc.mem_map(RETURN_SENTINEL, 0x1000)
+        placed = routine.resolved(ROUTINE_RVA, lambda name: SERVICE_RVA)
+        self.uc.mem_write(IMAGE_BASE + ROUTINE_RVA, placed)
+        stand_in = b"\xB8" + struct.pack("<I", service_status) + b"\xC2" + struct.pack("<H", 4 * service_pops)
+        self.uc.mem_write(IMAGE_BASE + SERVICE_RVA, stand_in)
+        self.service_calls = []
+        self.service_pops = service_pops
+        self.uc.hook_add(unicorn.UC_HOOK_CODE, self._on_service,
+                         begin=IMAGE_BASE + SERVICE_RVA, end=IMAGE_BASE + SERVICE_RVA)
+
+    def _on_service(self, uc, address, size, user_data):
+        esp = uc.reg_read(X86.UC_X86_REG_ESP)
+        raw = uc.mem_read(esp + 4, 4 * self.service_pops)
+        self.service_calls.append(struct.unpack("<%dI" % self.service_pops, bytes(raw)))
+
+    def call(self, address, arguments):
+        """Call `address` with stdcall `arguments`; (EAX, ESP before the call,
+        ESP after it returned, preserved registers as they ended)."""
+        esp = STACK_BASE + STACK_SIZE - 0x100
+        frame = struct.pack("<I", RETURN_SENTINEL) + b"".join(struct.pack("<I", value) for value in arguments)
+        esp -= len(frame)
+        self.uc.mem_write(esp, frame)
+        self.uc.reg_write(X86.UC_X86_REG_ESP, esp)
+        self.uc.reg_write(X86.UC_X86_REG_EAX, 0x12345678)
+        for register, value in PRESERVED.items():
+            self.uc.reg_write(register, value)
+        self.uc.emu_start(address, RETURN_SENTINEL, count=1000)
+        after = self.uc.reg_read(X86.UC_X86_REG_ESP)
+        preserved = {register: self.uc.reg_read(register) for register in PRESERVED}
+        return self.uc.reg_read(X86.UC_X86_REG_EAX), esp, after, preserved
+
+    def intercept_like_chromium(self):
+        """Chromium's relaxed service-call interception of a non-stub entry:
+        the 16 entry bytes copied to a thunk, a leading jmp rel32 relocated
+        there; the entry's first 5 bytes replaced by a jump to an interceptor;
+        the interceptor here just continues into the thunk (the original).
+        Returns the address to call (the entry, now intercepted)."""
+        entry = IMAGE_BASE + ROUTINE_RVA
+        original = bytearray(self.uc.mem_read(entry, 16))
+        if original[0] != 0xE9:
+            raise AssertionError("not the shape Chromium relocates")
+        relative = struct.unpack_from("<i", original, 1)[0] + entry - THUNK_ADDRESS
+        struct.pack_into("<i", original, 1, relative)
+        self.uc.mem_write(THUNK_ADDRESS, bytes(original))
+        jump_to_thunk = b"\xE9" + struct.pack("<i", THUNK_ADDRESS - (INTERCEPTOR_ADDRESS + 5))
+        self.uc.mem_write(INTERCEPTOR_ADDRESS, jump_to_thunk)
+        patch = b"\xE9" + struct.pack("<i", INTERCEPTOR_ADDRESS - (entry + 5))
+        self.uc.mem_write(entry, patch)
+        return entry
+
+
+def contract_checks(routine, intercepted):
+    contract = CONTRACTS[routine.name]
+    names = contract["arguments"]
+    service_names = contract["service_arguments"]
+    how = "intercepted like Chromium" if intercepted else "called"
+    sample = {"ProcessHandle": 0xFFFFFFFF, "ThreadHandle": 0xFFFFFFFE, "DesiredAccess": 0x000F01FF,
+              "OpenAsSelf": 0xABCDEF01,       # a BOOLEAN with garbage above: passed on as the caller pushed it
+              "TokenHandle": 0x0012FF40}
+    for status in (0x00000000, 0xC0000022, 0xC000007C):     # success, access denied, no token
+        for attributes in ACCEPTED_ATTRIBUTES:
+            emulation = Emulation(routine, status, len(service_names))
+            address = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+            values = dict(sample, HandleAttributes=attributes)
+            eax, before, after, preserved = emulation.call(address, [values[name] for name in names])
+            expected = tuple(values[name] for name in service_names)
+            check(emulation.service_calls == [expected],
+                  "%s %s, attributes %#x: %s gets %s" % (routine.name, how, attributes, contract["service"],
+                                                         ", ".join(service_names)),
+                  "%r" % emulation.service_calls)
+            check(eax == status, "%s %s, attributes %#x: its status %#x comes back" % (
+                routine.name, how, attributes, status), "%#x" % eax)
+            check(after == before + 4 + 4 * len(names), "%s %s: pops its %d arguments" % (
+                routine.name, how, len(names)))
+            check(preserved == PRESERVED, "%s %s: EBX ESI EDI EBP preserved" % (routine.name, how))
+    for attributes in REFUSED_ATTRIBUTES:
+        emulation = Emulation(routine, 0, len(service_names))
+        address = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+        values = dict(sample, HandleAttributes=attributes)
+        eax, before, after, preserved = emulation.call(address, [values[name] for name in names])
+        check(eax == STATUS_INVALID_PARAMETER and not emulation.service_calls,
+              "%s %s, attributes %#x: STATUS_INVALID_PARAMETER, %s not called" % (
+                  routine.name, how, attributes, contract["service"]), "%#x %r" % (eax, emulation.service_calls))
+        check(after == before + 4 + 4 * len(names) and preserved == PRESERVED,
+              "%s %s, attributes %#x: pops its arguments, registers preserved" % (routine.name, how, attributes))
+
+
+def main():
+    work = tempfile.mkdtemp(prefix="sysdll_routines_", dir=os.environ.get("TMPDIR"))
+    check(set(CONTRACTS) == set(sysdll_routines.CATALOGUE), "every routine of the catalogue has a contract here")
+    for routine in sysdll_routines.CATALOGUE.values():
+        if routine.name not in CONTRACTS:
+            continue
+        shape_checks(routine)
+        listing_checks(routine, work)
+        check(all(isinstance(entry[1], (str, Call)) for entry in routine.listing),
+              "%s: every listing entry is bytes or a call" % routine.name)
+        contract_checks(routine, intercepted=False)
+        contract_checks(routine, intercepted=True)
+    shutil.rmtree(work, ignore_errors=True)
+    return report()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

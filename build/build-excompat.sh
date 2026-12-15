@@ -66,7 +66,7 @@ lld-link $LDDLL /base:0x2D000000 /dll $exversion_objs kernel32.lib \
 
 echo "== ExCompatCfg.exe =="
 clang $CFLAGS ../modules/excompat/excompatcfg.c -o excompatcfg.obj
-lld-link $LDEXE excompatcfg.obj kernel32.lib advapi32.lib /out:ExCompatCfg.exe
+lld-link $LDEXE excompatcfg.obj exc_imageversion.obj kernel32.lib advapi32.lib /out:ExCompatCfg.exe
 
 python3 ../tools/fix_w2k_bss.py    ExCompat.dll ExCompatCfg.exe ExVersion.dll
 python3 ../tools/fix_forwarders.py ExCompat.dll ExCompatCfg.exe ExVersion.dll

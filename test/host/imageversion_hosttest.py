@@ -378,13 +378,20 @@ def fuzz_cases(seed_image):
 
 def entry_cases():
     expectations = [
-        ("5.1.2600.3 product=14", 14), ("5.1.2600.3", 0), ("5.1.2600.3 PRODUCT=11", 11),
-        ("5.1.2600.3;product=9", 9), ("5.1.2600.3,product=12", 12), ("5.1.2600.3\tproduct=6", 6),
-        ("5.1.2600.3 xproduct=14", 0), ("5.1.2600.3 product=", 0), ("product=14", 14),
-        ("5.1.2600.3 product=99999999", 99999), ("", 0),
+        ("5.1.2600.3 product=14", "14"), ("5.1.2600.3", "none"), ("5.1.2600.3 PRODUCT=11", "11"),
+        ("5.1.2600.3;product=9", "9"), ("5.1.2600.3,product=12", "12"), ("5.1.2600.3\tproduct=6", "6"),
+        ("5.1.2600.3 xproduct=14", "none"), ("5.1.2600.3 product=", "none"), ("product=14", "14"),
+        # a number above 65535 names no image and is left out
+        ("5.1.2600.3 product=99999999", "none"), ("5.1.2600.3 product=65536", "none"),
+        ("5.1.2600.3 product=65535", "65535"), ("", "none"),
+        # several products, separated by commas
+        ("5.1.2600.3 product=14,49", "14,49"), ("5.1.2600.3 product=14,49,78", "14,49,78"),
+        ("5.1.2600.3 product=14,99999,49", "14,49"), ("5.1.2600.3 product=14, 49", "14"),
+        ("5.1.2600.3 product=14,", "14"), ("5.1.2600.3 product=14,,49", "14"),
+        ("5.1.2600.3 product=1,2,3,4,5,6,7,8,9,10", "1,2,3,4,5,6,7,8"),     # at most eight are kept
     ]
     for text, expected in expectations:
-        check(run("entry", text) == "product=%d" % expected, "qualifier %r -> %d" % (text, expected))
+        check(run("entry", text) == "products=%s" % expected, "qualifier %r -> %s" % (text, expected))
     versions = [
         ("5.1.2600.3 product=14", "version=5.1.2600.3"), ("5.1.2600.3", "version=5.1.2600.3"),
         ("5.1", "version=5.1.0.0"), ("5.1.2600", "version=5.1.2600.0"), ("6.0.6002.2", "version=6.0.6002.2"),

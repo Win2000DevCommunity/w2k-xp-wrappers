@@ -18,7 +18,8 @@
         The same mapping, then ExcImageExportName with the 32 bytes ExVersion
         gives it: "name=<text>" or "none" / "skip".
     imageversion_hostdriver entry <text>
-        Print "product=<n>" for ExcEntryRequiredProduct(<text>) (0 = none).
+        Print "products=<n>[,<n>...]" for ExcEntryProducts(<text>), or
+        "products=none" when the entry names none.
     imageversion_hostdriver version <text>
         Print "version=<major>.<minor>.<build>.<servicepack>" for
         ExcEntryVersion(<text>), or "none" when it refuses the text.
@@ -162,7 +163,15 @@ static int command_entry(const char *text)
     if (wide == NULL) return 2;
     for (i = 0; i < length; i++) wide[i] = (WCHAR)(unsigned char)text[i];
     wide[length] = 0;
-    printf("product=%lu\n", (unsigned long)ExcEntryRequiredProduct(wide));
+    {
+        EXC_PRODUCT_LIST list;
+        ULONG            k;
+        ExcEntryProducts(wide, &list);
+        printf("products=");
+        if (list.count == 0) printf("none");
+        for (k = 0; k < list.count; k++) printf(k ? ",%u" : "%u", (unsigned)list.products[k]);
+        printf("\n");
+    }
     free(wide);
     return 0;
 }

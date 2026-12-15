@@ -22,7 +22,42 @@ EXPORTS
     GetRawInputData=ExUserGetRawInputData
     GetRawInputBuffer=ExUserGetRawInputBuffer
     DefRawInputProc=ExUserDefRawInputProc
+    ; --- imm32.dll's Windows XP switch for the Text Services Framework
+    ;     (exuser_textservices.c; Google Chrome calls it at start-up) ---
+    ImmDisableTextFrameService=ExUserImmDisableTextFrameService
     ; --- layered windows: Windows XP's getter, and the setter that records
     ;     what it reports (exuser_layered.c; Chromium Embedded) ---
     GetLayeredWindowAttributes=ExUserGetLayeredWindowAttributes
     SetLayeredWindowAttributes=ExUserSetLayeredWindowAttributes
+    ; --- Windows XP's extended window style WS_EX_COMPOSITED
+    ;     (exuser_composited.c; Google Chrome 49 creates its translucent
+    ;     pop-ups with it). The augmented user32.dll repoints these names
+    ;     here and keeps Windows 2000's routines at ordinal-only aliases
+    ;     (exuser_native.h) ---
+    CreateWindowExW=ExUserCreateWindowExW
+    CreateWindowExA=ExUserCreateWindowExA
+    GetWindowLongW=ExUserGetWindowLongW
+    GetWindowLongA=ExUserGetWindowLongA
+    SetWindowLongW=ExUserSetWindowLongW
+    SetWindowLongA=ExUserSetWindowLongA
+    GetWindowInfo=ExUserGetWindowInfo
+    SetParent=ExUserSetParent
+    ; --- Windows XP's window class style CS_DROPSHADOW and the drop shadow
+    ;     win32k draws for it (exuser_dropshadow.c; Google Chrome 49
+    ;     registers the class of its menus with it). Repointed here by the
+    ;     augmented user32.dll, Windows 2000's routines kept at ordinal-only
+    ;     aliases (exuser_native.h) ---
+    RegisterClassW=ExUserRegisterClassW
+    RegisterClassA=ExUserRegisterClassA
+    RegisterClassExW=ExUserRegisterClassExW
+    RegisterClassExA=ExUserRegisterClassExA
+    UnregisterClassW=ExUserUnregisterClassW
+    UnregisterClassA=ExUserUnregisterClassA
+    GetClassInfoW=ExUserGetClassInfoW
+    GetClassInfoA=ExUserGetClassInfoA
+    GetClassInfoExW=ExUserGetClassInfoExW
+    GetClassInfoExA=ExUserGetClassInfoExA
+    GetClassLongW=ExUserGetClassLongW
+    GetClassLongA=ExUserGetClassLongA
+    SetClassLongW=ExUserSetClassLongW
+    SetClassLongA=ExUserSetClassLongA

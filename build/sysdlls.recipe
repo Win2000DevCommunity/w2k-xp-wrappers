@@ -74,6 +74,12 @@ forward 1129 pin CredpConvertCredential ExAdvapi.CredpConvertCredential
 forward 1130 pin CredpConvertTargetInfo ExAdvapi.CredpConvertTargetInfo
 forward 1131 pin CredpDecodeCredential ExAdvapi.CredpDecodeCredential
 forward 1132 pin CredpEncodeCredential ExAdvapi.CredpEncodeCredential
+alias 1140 RegOpenKeyExW
+alias 1141 RegOpenKeyExA
+alias 1142 RegCreateKeyExW
+alias 1143 RegCreateKeyExA
+alias 1144 RegOpenCurrentUser
+alias 1145 RegOpenUserClassesRoot
 redirect CryptAcquireContextA ExAdvapi.CryptAcquireContextA
 redirect CryptAcquireContextW ExAdvapi.CryptAcquireContextW
 redirect CryptContextAddRef ExAdvapi.CryptContextAddRef
@@ -105,6 +111,12 @@ redirect CryptVerifySignatureA ExAdvapi.CryptVerifySignatureA
 redirect CryptVerifySignatureW ExAdvapi.CryptVerifySignatureW
 redirect GetTokenInformation ExAdvapi.GetTokenInformation
 redirect LsaLookupNames ExAdvapi.LsaLookupNames
+redirect RegCreateKeyExA ExAdvapi.RegCreateKeyExA
+redirect RegCreateKeyExW ExAdvapi.RegCreateKeyExW
+redirect RegOpenCurrentUser ExAdvapi.RegOpenCurrentUser
+redirect RegOpenKeyExA ExAdvapi.RegOpenKeyExA
+redirect RegOpenKeyExW ExAdvapi.RegOpenKeyExW
+redirect RegOpenUserClassesRoot ExAdvapi.RegOpenUserClassesRoot
 end
 dll COMCTL32.DLL 5.81.3502.6601
 name 152 FreeMRUList
@@ -211,6 +223,9 @@ dll HID.DLL 5.0.2195.6655
 forward 43 any HidD_GetInputReport ExHid.HidD_GetInputReport
 forward 44 any HidD_SetOutputReport ExHid.HidD_SetOutputReport
 forward 45 any HidD_GetMsGenreDescriptor ExHid.HidD_GetMsGenreDescriptor
+end
+dll IMM32.DLL 5.0.2195.6655
+forward 112 any ImmDisableTextFrameService ExUser.ImmDisableTextFrameService
 end
 dll IPHLPAPI.DLL 5.0.2195.6602
 forward 118 any GetAdaptersAddresses ExWsock.GetAdaptersAddresses
@@ -423,6 +438,8 @@ forward 803 any __wcserror ExMsvcrt.__wcserror
 forward 804 any _resetstkoflw ExMsvcrt._resetstkoflw
 end
 dll NTDLL.DLL 5.0.2195.7006
+routine OpenProcessTokenEx E90B000000CCCCCCCCCCCCCCCCCCCCCCF744240CFFFDFFFF7514FF742410FF74240CFF74240CE800000000C21000B80D0000C0C21000 call@39=NtOpenProcessToken
+routine OpenThreadTokenEx E90B000000CCCCCCCCCCCCCCCCCCCCCCF7442410FFFDFFFF7518FF742414FF742410FF742410FF742410E800000000C21400B80D0000C0C21400 call@43=NtOpenThreadToken
 forward 1190 any NtReleaseKeyedEvent ExNtdll.NtReleaseKeyedEvent
 forward 1191 any NtWaitForKeyedEvent ExNtdll.NtWaitForKeyedEvent
 forward 1192 any RtlCaptureContext ExNtdll.RtlCaptureContext
@@ -432,10 +449,10 @@ forward 1195 any LdrUnlockLoaderLock ExNtdll.LdrUnlockLoaderLock
 forward 1196 any _vsnwprintf ExNtdll._vsnwprintf
 forward 1197 any bsearch ExNtdll.bsearch
 forward 1198 any RtlGetNtVersionNumbers ExNtdll.RtlGetNtVersionNumbers
-forward 1199 any NtOpenProcessTokenEx ExNtdll.NtOpenProcessTokenEx
-forward 1200 any ZwOpenProcessTokenEx ExNtdll.ZwOpenProcessTokenEx
-forward 1201 any NtOpenThreadTokenEx ExNtdll.NtOpenThreadTokenEx
-forward 1202 any ZwOpenThreadTokenEx ExNtdll.ZwOpenThreadTokenEx
+entry 1199 any NtOpenProcessTokenEx OpenProcessTokenEx
+entry 1200 any ZwOpenProcessTokenEx OpenProcessTokenEx
+entry 1201 any NtOpenThreadTokenEx OpenThreadTokenEx
+entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx
 forward 1203 any RtlIpv4StringToAddressA ExNtdll.RtlIpv4StringToAddressA
 forward 1204 any RtlIpv4StringToAddressW ExNtdll.RtlIpv4StringToAddressW
 forward 1205 any RtlIpv4StringToAddressExA ExNtdll.RtlIpv4StringToAddressExA
@@ -452,6 +469,10 @@ forward 1215 any RtlIpv6AddressToStringA ExNtdll.RtlIpv6AddressToStringA
 forward 1216 any RtlIpv6AddressToStringW ExNtdll.RtlIpv6AddressToStringW
 forward 1217 any RtlIpv6AddressToStringExA ExNtdll.RtlIpv6AddressToStringExA
 forward 1218 any RtlIpv6AddressToStringExW ExNtdll.RtlIpv6AddressToStringExW
+forward 1219 any NtSuspendProcess ExNtdll.NtSuspendProcess
+forward 1220 any NtResumeProcess ExNtdll.NtResumeProcess
+forward 1221 any ZwSuspendProcess ExNtdll.ZwSuspendProcess
+forward 1222 any ZwResumeProcess ExNtdll.ZwResumeProcess
 end
 dll OLE32.DLL 5.0.2195.7034
 forward 306 any CoRegisterInitializeSpy ExOle.CoRegisterInitializeSpy
@@ -753,7 +774,51 @@ forward 706 any GetRawInputBuffer ExUser.GetRawInputBuffer
 forward 707 any DefRawInputProc ExUser.DefRawInputProc
 forward 708 any GetLayeredWindowAttributes ExUser.GetLayeredWindowAttributes
 alias 1100 SetLayeredWindowAttributes
+alias 1101 CreateWindowExW
+alias 1102 CreateWindowExA
+alias 1103 GetWindowLongW
+alias 1104 GetWindowLongA
+alias 1105 SetWindowLongW
+alias 1106 SetWindowLongA
+alias 1107 GetWindowInfo
+alias 1108 SetParent
+alias 1109 RegisterClassW
+alias 1110 RegisterClassA
+alias 1111 RegisterClassExW
+alias 1112 RegisterClassExA
+alias 1113 UnregisterClassW
+alias 1114 UnregisterClassA
+alias 1115 GetClassInfoW
+alias 1116 GetClassInfoA
+alias 1117 GetClassInfoExW
+alias 1118 GetClassInfoExA
+alias 1119 GetClassLongW
+alias 1120 GetClassLongA
+alias 1121 SetClassLongW
+alias 1122 SetClassLongA
+redirect CreateWindowExA ExUser.CreateWindowExA
+redirect CreateWindowExW ExUser.CreateWindowExW
+redirect GetClassInfoA ExUser.GetClassInfoA
+redirect GetClassInfoExA ExUser.GetClassInfoExA
+redirect GetClassInfoExW ExUser.GetClassInfoExW
+redirect GetClassInfoW ExUser.GetClassInfoW
+redirect GetClassLongA ExUser.GetClassLongA
+redirect GetClassLongW ExUser.GetClassLongW
+redirect GetWindowInfo ExUser.GetWindowInfo
+redirect GetWindowLongA ExUser.GetWindowLongA
+redirect GetWindowLongW ExUser.GetWindowLongW
+redirect RegisterClassA ExUser.RegisterClassA
+redirect RegisterClassExA ExUser.RegisterClassExA
+redirect RegisterClassExW ExUser.RegisterClassExW
+redirect RegisterClassW ExUser.RegisterClassW
+redirect SetClassLongA ExUser.SetClassLongA
+redirect SetClassLongW ExUser.SetClassLongW
 redirect SetLayeredWindowAttributes ExUser.SetLayeredWindowAttributes
+redirect SetParent ExUser.SetParent
+redirect SetWindowLongA ExUser.SetWindowLongA
+redirect SetWindowLongW ExUser.SetWindowLongW
+redirect UnregisterClassA ExUser.UnregisterClassA
+redirect UnregisterClassW ExUser.UnregisterClassW
 end
 dll WINSPOOL.DRV 5.0.2195.6659
 forward 285 any IsValidDevmodeW ExSpool.IsValidDevmodeW
@@ -771,4 +836,5 @@ end
 dll WTSAPI32.DLL 5.0.2134.1
 forward 33 any WTSRegisterSessionNotification ExUser.WTSRegisterSessionNotification
 forward 34 any WTSUnRegisterSessionNotification ExUser.WTSUnRegisterSessionNotification
+forward 35 any WTSQueryUserToken ExAdvapi.WTSQueryUserToken
 end

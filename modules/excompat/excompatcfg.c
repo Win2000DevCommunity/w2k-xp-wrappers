@@ -38,14 +38,27 @@
  *   ExCompatCfg /preset office2010
  *       Save, in one step, an XP SP3 entry restricted to product 14 for every
  *       program of the Office 2010 family that loads the suite's MSO.DLL --
- *       which refuses, in its DllMain, any Windows older than XP -- and the
- *       module entry "*" for product 14, for Office's modules in programs that
- *       are not Office. A name that already has an entry keeps it (an
+ *       which refuses, in its DllMain, any Windows older than XP -- and add
+ *       product 14 to the module entry "*", for Office's modules in programs
+ *       that are not Office. A name that already has an entry keeps it (an
  *       administrator's choice is never overwritten).
  *
- *   ExCompatCfg /unpreset office2010
+ *   ExCompatCfg /preset chrome49
+ *       Add product 49 -- Google Chrome 49, the last Chrome for Windows XP --
+ *       to the module entry "*": Chrome's modules (its installer's setup.exe,
+ *       chrome.exe, chrome.dll, ...) see Windows XP SP3 in every program, so
+ *       the installer, which refuses anything older than Windows XP SP2,
+ *       installs, and the browser takes Windows XP's paths throughout.
+ *
+ *   The module entry is shared: each preset adds its product to the entry's
+ *   list ("5.1.2600.3 product=14,49") and keeps the products already there; a
+ *   module entry giving another version is the administrator's own and is
+ *   left alone.
+ *
+ *   ExCompatCfg /unpreset office2010 | chrome49
  *       Remove the preset's entries -- only those still holding exactly the
- *       value the preset writes.
+ *       value the preset writes -- and take its product out of the module
+ *       entry (which goes when no product is left).
  *
  *   ExCompatCfg /del <image.exe>
  *       Remove one saved entry.
@@ -83,6 +96,7 @@
  *============================================================================*/
 #include "excore.h"
 #include "exverpresets.h"   /* the shared friendly-name -> version-number table */
+#include "exc_imageversion.h"   /* the entries' version and product list (shared with ExCompat) */
 
 /*---------------------------------------------------------------------------
   kernel32 + advapi32 primitives.
@@ -572,40 +586,147 @@ static const char *const kOffice2010Programs[] = {
     "SETLANG.EXE", "VPREVIEW.EXE", "XL12CNV.EXE",
     /* maintenance: the setup controller and the Office Source Engine */
     "SETUP.EXE", "OSE.EXE",
-    /* every Office 2010 module, in every program (ExVersion.dll) */
-    "*",
 };
-#define OFFICE2010_PRODUCT_ARG  L"14"
+
+/*---------------------------------------------------------------------------
+  chrome49 -- Google Chrome 49 (product version 49), the last Chrome for
+  Windows XP. Its installer (setup.exe, InstallUtil::IsOSSupported) refuses
+  anything older than Windows XP SP2 and exits with OS_NOT_SUPPORTED; the
+  browser itself decides by base::win::GetVersion() everywhere it treats
+  Windows XP specially (its sandbox among them). Chrome's version checks run
+  in its own modules -- setup.exe, chrome.exe, chrome.dll, chrome_child.dll,
+  chrome_elf.dll, all of product 49 -- so the module entry alone gives them
+  Windows XP SP3, in whichever process they run, while the system DLLs in the
+  same processes keep seeing Windows 2000. No per-program entry is needed.
+---------------------------------------------------------------------------*/
+
+/* One preset: its name, the product it is for, the programs that get an
+   entry of their own (none for a preset that relies on the module entry
+   alone), and whether it puts its product in the module entry "*". */
+typedef struct _EXCC_PRESET {
+    const char        *name;
+    const WCHAR       *productArg;
+    const char *const *programs;
+    ULONG              programCount;
+    BOOL               moduleEntry;
+} EXCC_PRESET;
+
+static const WCHAR kOffice2010Product[] = { '1','4', 0 };
+static const WCHAR kChrome49Product[]   = { '4','9', 0 };
+
+static const EXCC_PRESET kPresets[] = {
+    { "office2010", kOffice2010Product, kOffice2010Programs,
+      sizeof(kOffice2010Programs) / sizeof(kOffice2010Programs[0]), TRUE },
+    { "chrome49",   kChrome49Product,   NULL, 0, TRUE },
+};
+#define EXCC_PRESET_COUNT (sizeof(kPresets) / sizeof(kPresets[0]))
 
 /* The value a preset writes for each of its programs: XP SP3, restricted to
    the product. FALSE only if the shared preset table lost its XP SP3 row. */
-static BOOL PresetValue(WCHAR *stored, DWORD storedChars)
+static BOOL PresetValue(const EXCC_PRESET *preset, WCHAR *stored, DWORD storedChars)
 {
     static const WCHAR kXpSp3[] = { 'x','p','s','p','3', 0 };
     return ResolveVersion(kXpSp3, stored, storedChars) &&
-           AppendProductQualifier(stored, storedChars, OFFICE2010_PRODUCT_ARG);
+           AppendProductQualifier(stored, storedChars, preset->productArg);
+}
+
+/* Write "<version> product=<p1>,<p2>,..." into stored, from the version text
+   at the start of versionText (up to its first blank) and the list. */
+static BOOL FormatModuleEntry(const WCHAR *versionText, const EXC_PRODUCT_LIST *products,
+                              WCHAR *stored, DWORD storedChars)
+{
+    static const char kQualifier[] = " product=";
+    ULONG pos = 0, i;
+
+    for (i = 0; versionText[i] != 0 && versionText[i] != ' ' && versionText[i] != '\t'; i++) {
+        if (pos + 1 >= storedChars) return FALSE;
+        stored[pos++] = versionText[i];
+    }
+    if (pos + AsciiLen(kQualifier) + products->count * 6 + 1 > storedChars) return FALSE;
+    for (i = 0; kQualifier[i] != 0; i++) stored[pos++] = (WCHAR)kQualifier[i];
+    for (i = 0; i < products->count; i++) {
+        if (i > 0) stored[pos++] = ',';
+        WAppendUInt(stored, &pos, products->products[i]);
+    }
+    stored[pos] = 0;
+    return TRUE;
+}
+
+/* Two entries giving the same Windows version. */
+static BOOL SameEntryVersion(const WCHAR *a, const WCHAR *b)
+{
+    EXC_VERSION first, second;
+    return ExcEntryVersion(a, &first) && ExcEntryVersion(b, &second) &&
+           first.major == second.major && first.minor == second.minor &&
+           first.build == second.build && first.servicePack == second.servicePack;
+}
+
+/* Put the preset's product in the module entry "*" (remove == FALSE) or take
+   it out (remove == TRUE). The entry is shared by the presets: the products
+   other presets put there stay. An entry that gives another version than the
+   preset's is the administrator's own and is left alone. Counts what changed
+   and what was kept. */
+static void UpdateModuleEntry(HANDLE key, const EXCC_PRESET *preset, const WCHAR *presetValue, BOOL remove,
+                              ULONG *changed, ULONG *kept)
+{
+    WCHAR            existing[128], updated[128];
+    EXC_PRODUCT_LIST products, presetProducts;
+    ULONG            i, at;
+
+    ExcEntryProducts(presetValue, &presetProducts);         /* the preset's own product, one */
+    if (!ReadSz(key, kModuleEntryName, existing, 128)) {
+        if (!remove && WriteSz(key, kModuleEntryName, presetValue)) (*changed)++;
+        return;
+    }
+    if (!SameEntryVersion(existing, presetValue)) {
+        (*kept)++;                                          /* the administrator's own module entry */
+        return;
+    }
+    ExcEntryProducts(existing, &products);
+    for (at = 0; at < products.count; at++)
+        if (products.products[at] == presetProducts.products[0]) break;
+
+    if (!remove) {
+        if (at < products.count) return;                    /* the product is there already */
+        if (products.count >= EXC_ENTRY_PRODUCTS_MAX) { (*kept)++; return; }
+        products.products[products.count++] = presetProducts.products[0];
+    } else {
+        if (at == products.count) return;                   /* not there: nothing to take out */
+        for (i = at; i + 1 < products.count; i++) products.products[i] = products.products[i + 1];
+        products.count--;
+        if (products.count == 0) {
+            if (RegDeleteValueW(key, kModuleEntryName) == 0) (*changed)++;
+            return;
+        }
+    }
+    if (FormatModuleEntry(existing, &products, updated, 128) && WriteSz(key, kModuleEntryName, updated))
+        (*changed)++;
+    (void)preset;
 }
 
 /* /preset <name> (remove == FALSE) or /unpreset <name> (remove == TRUE). */
 static int CmdPreset(const WCHAR *presetName, BOOL remove)
 {
+    const EXCC_PRESET *preset = NULL;
     HANDLE key;
-    WCHAR  value[64], existing[64], name[64];
+    WCHAR  value[64], existing[64], name[64], moduleEntry[128];
     ULONG  changed = 0, kept = 0, i, k;
 
-    if (presetName == NULL || !WEqualAsciiI(presetName, "office2010")) {
-        PrintA("ExCompatCfg: unknown preset (known: office2010).\r\n");
+    for (i = 0; presetName != NULL && i < EXCC_PRESET_COUNT; i++)
+        if (WEqualAsciiI(presetName, kPresets[i].name)) preset = &kPresets[i];
+    if (preset == NULL) {
+        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49).\r\n");
         return 1;
     }
-    if (!PresetValue(value, 64)) { PrintA("ExCompatCfg: internal error (preset value).\r\n"); return 1; }
+    if (!PresetValue(preset, value, 64)) { PrintA("ExCompatCfg: internal error (preset value).\r\n"); return 1; }
     key = OpenHklm(kAppCompatKey, !remove);
     if (key == NULL) {
         if (remove) { PrintA("ExCompatCfg: no saved entries.\r\n"); return 0; }
         PrintA("ExCompatCfg: cannot open the AppCompat key.\r\n");
         return 1;
     }
-    for (i = 0; i < sizeof(kOffice2010Programs) / sizeof(kOffice2010Programs[0]); i++) {
-        for (k = 0; kOffice2010Programs[i][k] != 0 && k < 63; k++) name[k] = (WCHAR)kOffice2010Programs[i][k];
+    for (i = 0; i < preset->programCount; i++) {
+        for (k = 0; preset->programs[i][k] != 0 && k < 63; k++) name[k] = (WCHAR)preset->programs[i][k];
         name[k] = 0;
         if (remove) {
             /* only an entry the preset wrote, unchanged since */
@@ -618,9 +739,14 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
             changed++;
         }
     }
+    if (preset->moduleEntry) UpdateModuleEntry(key, preset, value, remove, &changed, &kept);
+    if (!ReadSz(key, kModuleEntryName, moduleEntry, 128)) moduleEntry[0] = 0;
     RegCloseKey(key);
-    /* e.g. "preset office2010: 36 entries saved as 5.1.2600.3 product=14, 2 existing kept." */
-    PrintA("ExCompatCfg: preset office2010: ");
+    /* e.g. "preset office2010: 37 entries saved as 5.1.2600.3 product=14, 2 existing kept;
+       module entry * = 5.1.2600.3 product=14,49." */
+    PrintA("ExCompatCfg: preset ");
+    PrintA(preset->name);
+    PrintA(": ");
     PrintU(changed);
     PrintA(changed == 1 ? " entry " : " entries ");
     if (remove) {
@@ -629,6 +755,11 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
         PrintA("saved as ");
         PrintW(value);
         if (kept != 0) { PrintA(", "); PrintU(kept); PrintA(" existing kept"); }
+    }
+    if (preset->moduleEntry) {
+        PrintA("; module entry * ");
+        if (moduleEntry[0] != 0) { PrintA("= "); PrintW(moduleEntry); }
+        else                     PrintA("absent");
     }
     PrintA(".\r\n");
     return 0;
@@ -766,7 +897,8 @@ static void Usage(void)
            "  /set * <ver> /product N   every module of product N sees ver (in any program)\r\n"
            "  /preset office2010        save the Office 2010 programs and modules (XP SP3,\r\n"
            "                            product 14)\r\n"
-           "  /unpreset office2010      remove those preset entries\r\n"
+           "  /preset chrome49          Google Chrome 49's modules see XP SP3 (product 49)\r\n"
+           "  /unpreset <preset>        remove that preset's entries\r\n"
            "  /del <image.exe>          remove one saved entry\r\n"
            "  /clear                    remove all saved entries\r\n"
            "  /relax <image.exe>        allow it to launch XP-era (subsystem>5.0) children\r\n"

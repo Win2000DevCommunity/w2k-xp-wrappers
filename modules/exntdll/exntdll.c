@@ -5,42 +5,12 @@
   on Windows 2000 (no new kernel service required):
 
     * RtlComputeCrc32        -- the standard reflected CRC-32 checksum.
-    * NtSuspendProcess       -- suspend every thread of a process.
-    * NtResumeProcess        -- resume every thread of a process.
 
-  The process-wide suspend/resume are built from primitives Windows 2000 does
-  export (the ToolHelp thread snapshot plus OpenThread/SuspendThread/
-  ResumeThread), and the target process's id is obtained from its handle via
-  NtQueryInformationProcess. These are genuine implementations, not stubs; the
-  ntdll functions that truly need a new kernel service are tracked separately
-  in DEFERRED_LOWLEVEL.md.
+  Windows XP's NtSuspendProcess / NtResumeProcess are in
+  exntdll_suspendprocess.c. The ntdll functions that truly need a new kernel
+  service are tracked separately in DEFERRED_LOWLEVEL.md.
 ===========================================================================*/
 #include "excore.h"
-
-/*---------------------------------------------------------------------------
-  kernel32 primitives (all present on Windows 2000).
----------------------------------------------------------------------------*/
-#define TH32CS_SNAPTHREAD      0x00000004
-#define THREAD_SUSPEND_RESUME  0x0002
-#define INVALID_SNAPSHOT       ((HANDLE)(LONG_PTR)-1)
-
-typedef struct tagTHREADENTRY32 {
-    DWORD dwSize;
-    DWORD cntUsage;
-    DWORD th32ThreadID;
-    DWORD th32OwnerProcessID;
-    LONG  tpBasePri;
-    LONG  tpDeltaPri;
-    DWORD dwFlags;
-} THREADENTRY32;
-
-__declspec(dllimport) HANDLE WINAPI CreateToolhelp32Snapshot(DWORD dwFlags, DWORD th32ProcessID);
-__declspec(dllimport) BOOL   WINAPI Thread32First(HANDLE hSnapshot, THREADENTRY32 *lpte);
-__declspec(dllimport) BOOL   WINAPI Thread32Next(HANDLE hSnapshot, THREADENTRY32 *lpte);
-__declspec(dllimport) HANDLE WINAPI OpenThread(DWORD dwDesiredAccess, BOOL bInheritHandle, DWORD dwThreadId);
-__declspec(dllimport) DWORD  WINAPI SuspendThread(HANDLE hThread);
-__declspec(dllimport) DWORD  WINAPI ResumeThread(HANDLE hThread);
-__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE hObject);
 
 #define STATUS_SUCCESS            ((NTSTATUS)0x00000000)
 #define STATUS_INVALID_HANDLE     ((NTSTATUS)0xC0000008)
@@ -149,69 +119,6 @@ ULONG WINAPI ExNtdllRtlComputeCrc32(ULONG initialCrc, const void *buffer, INT le
     return crc ^ 0xFFFFFFFFu;
 }
 
-/*===========================================================================
-  Process id of a process handle, via NtQueryInformationProcess (resolved
-  through ExCore). Returns 0 on failure.
-===========================================================================*/
-static DWORD ProcessIdFromHandle(HANDLE process)
-{
-    PFN_NtQueryInformationProcess query =
-        (PFN_NtQueryInformationProcess)ExCoreGetNtRoutine("NtQueryInformationProcess");
-    PROCESS_BASIC_INFORMATION info;
-    ULONG returnLength = 0;
-    if (query == NULL)
-        return 0;
-    if (query(process, ProcessBasicInformation, &info, sizeof(info), &returnLength) < 0)
-        return 0;
-    return (DWORD)info.UniqueProcessId;
-}
-
-/*
- * Apply SuspendThread or ResumeThread to every thread of a process. 'resume'
- * selects which. Returns an NTSTATUS.
- */
-static NTSTATUS SuspendOrResumeProcess(HANDLE process, BOOL resume)
-{
-    DWORD  processId = ProcessIdFromHandle(process);
-    HANDLE snapshot;
-    THREADENTRY32 entry;
-    BOOL   touchedAny = FALSE;
-
-    if (processId == 0)
-        return STATUS_INVALID_HANDLE;
-
-    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snapshot == INVALID_SNAPSHOT)
-        return STATUS_UNSUCCESSFUL;
-
-    entry.dwSize = sizeof(entry);
-    if (Thread32First(snapshot, &entry)) {
-        do {
-            if (entry.th32OwnerProcessID == processId) {
-                HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, entry.th32ThreadID);
-                if (thread != NULL) {
-                    if (resume) ResumeThread(thread);
-                    else        SuspendThread(thread);
-                    CloseHandle(thread);
-                    touchedAny = TRUE;
-                }
-            }
-            entry.dwSize = sizeof(entry);
-        } while (Thread32Next(snapshot, &entry));
-    }
-
-    CloseHandle(snapshot);
-    return touchedAny ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
-}
-
-NTSTATUS WINAPI ExNtdllNtSuspendProcess(HANDLE ProcessHandle)
-{
-    return SuspendOrResumeProcess(ProcessHandle, FALSE);
-}
-NTSTATUS WINAPI ExNtdllNtResumeProcess(HANDLE ProcessHandle)
-{
-    return SuspendOrResumeProcess(ProcessHandle, TRUE);
-}
 
 /* The IPv4 / IPv6 text routines (RtlIpv4StringToAddress & co.) are Windows
    XP's own, in exntdll_iptext.c. */

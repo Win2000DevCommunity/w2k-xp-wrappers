@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **791 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **816 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -648,14 +648,22 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `LsaApLogonTerminated`
 - ✓ `LsaApLogonUser`
 
-## `exuser` — USER32.DLL  (18 exports)
+## `exuser` — USER32.DLL  (43 exports)
 
-Windowing additions, Windows XP's raw input and layered-window getter
+Windowing additions, Windows XP's raw input and layered-window getter, and
+Windows XP's window styles WS_EX_COMPOSITED and CS_DROPSHADOW (with the drop
+shadow XP's win32k draws). The functions marked "repointed" are Windows 2000's
+own user32 exports: the augmented user32.dll points their names to ExUser and
+keeps Windows 2000's routines at ordinal-only aliases (`exuser_native.h`), so
+every program gets Windows XP's rules for these styles.
 
 - ✓ `BroadcastSystemMessageExA`
 - ✓ `BroadcastSystemMessageExW`
+- ✓ `CreateWindowExA`, `CreateWindowExW` (repointed: WS_EX_COMPOSITED accepted and kept as XP keeps it, `exuser_composited.c`)
 - ✓ `DefRawInputProc`
 - ✓ `DisableProcessWindowsGhosting`
+- ✓ `GetClassInfoA`, `GetClassInfoW`, `GetClassInfoExA`, `GetClassInfoExW` (repointed: CS_DROPSHADOW reported where XP reports it, `exuser_dropshadow.c`)
+- ✓ `GetClassLongA`, `GetClassLongW`, `SetClassLongA`, `SetClassLongW` (repointed: GCL_STYLE with CS_DROPSHADOW)
 - ✓ `GetLayeredWindowAttributes`
 - ✓ `GetRawInputBuffer`
 - ✓ `GetRawInputData`
@@ -663,11 +671,17 @@ Windowing additions, Windows XP's raw input and layered-window getter
 - ✓ `GetRawInputDeviceInfoW`
 - ✓ `GetRawInputDeviceList`
 - ✓ `GetRegisteredRawInputDevices`
+- ✓ `GetWindowInfo` (repointed: dwExStyle with WS_EX_COMPOSITED)
+- ✓ `GetWindowLongA`, `GetWindowLongW`, `SetWindowLongA`, `SetWindowLongW` (repointed: GWL_EXSTYLE with WS_EX_COMPOSITED, XP's rules for setting it)
 - ✓ `GetWindowRgnBox`
+- ✓ `ImmDisableTextFrameService` (imm32's Windows XP switch for the Text Services Framework, `exuser_textservices.c`)
 - ✓ `IsWinEventHookInstalled`
 - ✓ `PrintWindow`
+- ✓ `RegisterClassA`, `RegisterClassW`, `RegisterClassExA`, `RegisterClassExW` (repointed: CS_DROPSHADOW accepted, the class's top-level windows get XP's drop shadow)
 - ✓ `RegisterRawInputDevices`
 - ✓ `SetLayeredWindowAttributes` (user32's own export, redirected: Windows 2000's routine, plus the record `GetLayeredWindowAttributes` reads)
+- ✓ `SetParent` (repointed: XP's rule for WS_EX_COMPOSITED when a window becomes a child)
+- ✓ `UnregisterClassA`, `UnregisterClassW` (repointed: the class's CS_DROPSHADOW record is dropped)
 - ✓ `WTSRegisterSessionNotification`
 - ✓ `WTSUnRegisterSessionNotification`
 

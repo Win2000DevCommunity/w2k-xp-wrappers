@@ -5,7 +5,11 @@
   Every change ExWrapper makes to a system DLL (kernel32, user32, shell32, ...)
   is an edit of its export table: forwarders to the ExWrapper modules, a few
   existing exports redirected to them (each original kept at an ordinal-only
-  alias), names Windows XP gave functions Windows 2000 exports by ordinal only.
+  alias), names Windows XP gave functions Windows 2000 exports by ordinal only
+  -- and, for the few functions an in-place interceptor patches (Chromium's
+  sandbox: ntdll's NtOpenProcessTokenEx / NtOpenThreadTokenEx), ROUTINES:
+  short machine code exported from the DLL itself, which calls only the DLL's
+  own exports (tools/sysdll_routines.py has each one's listing and the reason).
   The code, data and resources of the DLL stay byte-for-byte its own. So the
   installer applies those edits to the DLL it finds ON THE MACHINE -- in the
   machine's language, at the machine's update level -- instead of shipping the
@@ -17,6 +21,11 @@
       the export address table (original entries, original forwarder strings
       copied along, the additions), the name table re-sorted (the loader
       binary-searches it), the parallel ordinal table, the new strings;
+    * the routines follow the export data in that section, each at a 16-byte
+      boundary and outside the range the [Export] directory declares (inside
+      it an export reads as a forwarder); each call in a routine is resolved
+      to the ORIGINAL code of the export it names in this very DLL; the
+      section is then marked executable;
     * the image's own sections are not touched;
     * a bound-import table in the header slack the new section header needs is
       dropped (it is an optimisation only; the loader then snaps normally);
@@ -28,8 +37,10 @@
   edit is checked first: a forwarder whose name the DLL already exports
   natively is left out (the native function wins); a forwarder whose recorded
   ordinal is taken goes to a free one, unless the ordinal itself matters
-  ("pin", or an alias), which makes the whole DLL fail. A failed DLL is not
-  augmented at all -- the machine keeps its own file.
+  ("pin", or an alias), which makes the whole DLL fail; the same holds for a
+  routine's entry, and a routine calling a function the DLL does not export as
+  code fails the DLL. A failed DLL is not augmented at all -- the machine keeps
+  its own file.
 
   Portable C without a C runtime: no allocation (the working tables are static,
   sized below), no library calls, so the installer and the host test
@@ -63,6 +74,9 @@ typedef struct _EXA_REPORT {
     EXA_UINT32 aliases;              /* originals kept at ordinal-only aliases    */
     EXA_UINT32 namesAdded;           /* names given to ordinal-only exports       */
     EXA_UINT32 namesNative;          /* left out: the name is exported already    */
+    EXA_UINT32 entriesAdded;         /* new exports whose code is a routine       */
+    EXA_UINT32 entriesNative;        /* left out: the DLL exports the name itself */
+    EXA_UINT32 routinesPlaced;       /* routines written into the new section     */
     char       message[160];         /* the first problem, in plain ASCII         */
 } EXA_REPORT;
 
@@ -70,6 +84,9 @@ typedef struct _EXA_REPORT {
    (ntdll has about 1200 exports) with room for every addition. */
 #define EXA_MAX_EXPORTS      8192u    /* export address table entries           */
 #define EXA_MAX_STRING_BYTES 262144u  /* new forwarder strings and names        */
+#define EXA_MAX_ROUTINES        16u   /* routines one DLL's block defines        */
+#define EXA_MAX_ROUTINE_BYTES  256u   /* machine code of one routine             */
+#define EXA_MAX_ROUTINE_CALLS    8u   /* calls of one routine to the DLL's code  */
 
 /* Apply the recipe block for dllName (case-insensitive, e.g. "KERNEL32.DLL")
    to image[0..imageSize). On EXA_OK the augmented image is in

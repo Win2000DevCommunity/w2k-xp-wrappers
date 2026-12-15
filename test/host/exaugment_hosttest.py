@@ -14,10 +14,19 @@ section byte-for-byte. This suite:
     Sanitizer, 32-bit) on each pristine DLL and compares the result with the
     build's augmented DLL as pefile reads them (exports, sections, headers),
     and checks the image checksum and that the result loads in pefile cleanly;
+  * checks every ROUTINE the result exports (tools/sysdll_routines.py): the
+    bytes at its entry are the catalogue's, each call resolved to the original
+    code the routine names in that very DLL, the same bytes as the build's;
+    the new section is executable exactly when it holds routines, and the
+    [Export] directory's range ends before them (inside it an export would be
+    a forwarder);
   * checks the install-time rules on edited copies: a forwarder whose name the
     DLL already exports is left out (native wins), a recorded ordinal that is
     taken moves an "any" forwarder and fails a "pin" or alias, a missing
-    redirect target fails the DLL, a malformed recipe is refused;
+    redirect target fails the DLL, a malformed recipe is refused; the same for
+    routines and their entries (NTDLL.DLL's block): an entry whose name the DLL
+    exports is left out, an entry of an undefined routine, a routine calling a
+    function the DLL lacks, malformed routine code or calls are refused;
   * runs it on corrupted images (truncations, random byte flips): it must never
     read or write out of bounds (the sanitizers) and never crash;
   * applies the committed recipe (build/sysdlls.recipe) to Internet Explorer 6
@@ -50,6 +59,7 @@ import pefile                                                         # noqa: E4
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import sysdll_recipe                                                  # noqa: E402
+import sysdll_routines                                                # noqa: E402
 
 PRISTINE = os.environ.get("EXW_PRISTINE_DLLS", "/tmp/claude-0/w2kpristine")
 IE6SP1 = os.environ.get("EXW_IE6SP1_DLLS", "/tmp/claude-0/ie6sp1/w2kfiles")
@@ -113,6 +123,65 @@ def checksum_ok(path):
     return pe.OPTIONAL_HEADER.CheckSum == image_checksum(data, pe.OPTIONAL_HEADER.get_file_offset() + 64)
 
 
+def exfwd_sections(pe):
+    return [section for section in pe.sections if section.Name.startswith(b".exfwd")]
+
+
+def routine_exports(pe, pristine_pe):
+    """{ordinal: Routine} for every export of `pe` whose code is a catalogue
+    routine, each call resolved to the original code of `pristine_pe` (the
+    DLL the routine was placed in, before augmentation). An export in an
+    appended section that is no routine maps to None."""
+    original_code = {symbol.name.decode(): symbol.address
+                     for symbol in pristine_pe.DIRECTORY_ENTRY_EXPORT.symbols
+                     if symbol.name and not symbol.forwarder}
+    ranges = [(s.VirtualAddress, s.VirtualAddress + max(s.Misc_VirtualSize, s.SizeOfRawData))
+              for s in exfwd_sections(pe)]
+    found = {}
+    for symbol in pe.DIRECTORY_ENTRY_EXPORT.symbols:
+        if symbol.forwarder or not any(start <= symbol.address < end for start, end in ranges):
+            continue
+
+        def bytes_at(rva, length):
+            try:
+                return pe.get_data(rva, length)
+            except pefile.PEFormatError:
+                return None
+        found[symbol.ordinal] = sysdll_routines.routine_at(bytes_at, symbol.address, original_code.get)
+    return found
+
+
+def routine_checks(dll, pristine_pe, build_pe, result_pe):
+    """The routines the installer placed: the catalogue's code, as the build's."""
+    ours = routine_exports(result_pe, pristine_pe)
+    builds = routine_exports(build_pe, pristine_pe)
+    check(all(routine is not None for routine in ours.values()),
+          "%s: every export in the new section is a catalogue routine" % dll)
+    check({o: r.name for o, r in ours.items() if r} == {o: r.name for o, r in builds.items() if r},
+          "%s: the same routines at the same ordinals as the build's (%d)" % (dll, len(ours)))
+    for ordinal, routine in sorted(ours.items()):
+        if routine is None:
+            continue
+        address = [s.address for s in result_pe.DIRECTORY_ENTRY_EXPORT.symbols if s.ordinal == ordinal][0]
+        build_address = [s.address for s in build_pe.DIRECTORY_ENTRY_EXPORT.symbols if s.ordinal == ordinal][0]
+        # routine_at() above already proved the code is the catalogue's with
+        # every call resolved to this DLL's original code; where the build put
+        # the routine at the same address, the bytes are the build's too.
+        if address == build_address:
+            check(result_pe.get_data(address, len(routine.code)) == build_pe.get_data(address, len(routine.code)),
+                  "%s @%d: routine %s, the build's bytes" % (dll, ordinal, routine.name))
+        check(address % sysdll_routines.ROUTINE_ALIGNMENT == 0,
+              "%s @%d: routine %s at a 16-byte boundary" % (dll, ordinal, routine.name))
+    sections = exfwd_sections(result_pe)
+    executable = bool(sections) and bool(sections[-1].Characteristics & 0x20000000)
+    check(executable == bool(ours), "%s: the new section is executable exactly when it holds routines" % dll)
+    directory = result_pe.OPTIONAL_HEADER.DATA_DIRECTORY[0]
+    check(all(not directory.VirtualAddress <= s.address < directory.VirtualAddress + directory.Size
+              for s in result_pe.DIRECTORY_ENTRY_EXPORT.symbols if s.ordinal in ours),
+          "%s: the [Export] range ends before the routines" % dll)
+    return len(ours)
+
+
 def real_dlls():
     if not (os.path.isdir(PRISTINE) and os.path.isdir(AUGMENTED)):
         print("(no DLL folders: %s / %s -- real-DLL checks skipped)" % (PRISTINE, AUGMENTED))
@@ -135,6 +204,17 @@ def real_dlls():
               "%s: on its own original nothing is native or moved" % dll)
         build_pe, build_exports = exports(os.path.join(AUGMENTED, dll))
         result_pe, result_exports = exports(output_path)
+        pristine_pe = pefile.PE(pristine_path)
+        # A catalogue routine is the same export wherever a layout put it: the
+        # installer applies the whole recipe to the original in one pass, while
+        # the build's DLL may have grown over several runs (each appending an
+        # .exfwd section), which places the routines elsewhere. Such an export
+        # is compared by the routine it is (routine_checks below proves its
+        # code); every other export by its address or forwarder.
+        for table, pe in ((build_exports, build_pe), (result_exports, result_pe)):
+            for ordinal, routine in routine_exports(pe, pristine_pe).items():
+                if routine is not None and ordinal in table:
+                    table[ordinal] = (table[ordinal][0], "routine " + routine.name, None)
         same = build_exports == result_exports
         if not same:
             differing = [o for o in set(build_exports) | set(result_exports)
@@ -143,8 +223,11 @@ def real_dlls():
                 print("   %s @%d build=%s ours=%s" % (dll, ordinal, build_exports.get(ordinal),
                                                      result_exports.get(ordinal)))
         check(same, "%s: exports identical to the build's (%d)" % (dll, len(result_exports)))
-        pristine_pe = pefile.PE(pristine_path)
         check(sections_unchanged(pristine_pe, result_pe), "%s: original sections byte-identical" % dll)
+        placed = routine_checks(dll, pristine_pe, build_pe, result_pe)
+        check(int(result["entries"]) == placed and (int(result["routines"]) > 0) == (placed > 0),
+              "%s: the report counts the routine entries (%s) and routines (%s)" % (
+                  dll, result["entries"], result["routines"]))
         check(checksum_ok(output_path), "%s: image checksum" % dll)
         check(result_pe.FILE_HEADER.TimeDateStamp == pristine_pe.FILE_HEADER.TimeDateStamp + 1,
               "%s: time stamp bumped" % dll)
@@ -217,6 +300,63 @@ def edited_recipe_checks(recipe_path):
     original_one = exports(pristine)[1][1]
     expected = "1" if original_one[0] is None else "0"
     check(result["status"] == "0" and result["names"] == expected, "name for an ordinal-only export")
+
+
+def edited_routine_checks(recipe_path):
+    """Install-time rules for routines, on NTDLL.DLL's block."""
+    text = open(recipe_path).read()
+    start = text.index("dll NTDLL.DLL")
+    block = text[start:text.index("end\n", start) + 4]
+    pristine = os.path.join(PRISTINE, "NTDLL.DLL")
+    out = os.path.join(WORK, "edited_ntdll.dll")
+
+    def apply(block_text):
+        path = os.path.join(WORK, "edited_ntdll.txt")
+        with open(path, "w") as handle:
+            handle.write(block_text)
+        return run(pristine, path, "NTDLL.DLL", out)
+
+    process_routine = sysdll_routines.CATALOGUE["OpenProcessTokenEx"]
+    result = apply(block)
+    check(result["status"] == "0" and result["entries"] == "4" and result["routines"] == "2",
+          "ntdll: 4 entries, 2 routines (Nt and Zw names share one copy)")
+    # An entry whose name the DLL exports natively (as XP's ntdll would): left out.
+    native = block.replace("end\n", "entry 2000 any NtOpenProcessToken OpenProcessTokenEx\nend\n")
+    result = apply(native)
+    check(result["status"] == "0" and result["entriesnative"] == "1", "native name wins over an entry")
+    _, table = exports(out)
+    _, original = exports(pristine)
+    native_entry = [entry for entry in original.values() if entry[0] == b"NtOpenProcessToken"]
+    check(native_entry and native_entry[0] in table.values() and 2000 not in table,
+          "the native export is untouched, no slot taken")
+    # A routine nobody exports is not placed.
+    unused = block.replace(
+        "entry 1201 any NtOpenThreadTokenEx OpenThreadTokenEx\n", "").replace(
+        "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx\n", "")
+    result = apply(unused)
+    check(result["status"] == "0" and result["routines"] == "1" and result["entries"] == "2",
+          "a routine no entry exports is not placed")
+    # Refusals.
+    result = apply(block.replace("OpenThreadTokenEx\nend", "NoSuchRoutine\nend").replace(
+        "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx", "entry 1202 any ZwOpenThreadTokenEx NoSuchRoutine"))
+    check(result["status"] == "3", "an entry of an undefined routine is refused (%s)" % result["message"])
+    result = apply(block.replace("call@39=NtOpenProcessToken", "call@39=NoSuchFunction"))
+    check(result["status"] == "4", "a routine calling a missing function fails the DLL (%s)" % result["message"])
+    result = apply(block.replace("call@39=NtOpenProcessToken", "call@38=NtOpenProcessToken"))
+    check(result["status"] == "3", "a call field not after a call opcode is refused")
+    result = apply(block.replace("call@39=NtOpenProcessToken", "call@39=NtOpenProcessToken,"))
+    check(result["status"] == "3", "a trailing comma in the calls is refused")
+    result = apply(block.replace(process_routine.code.hex().upper(), process_routine.code.hex().upper()[2:]))
+    check(result["status"] == "3", "routine code that does not start with the entry jump is refused")
+    result = apply(block.replace(process_routine.code.hex().upper(), process_routine.code.hex().upper() + "C"))
+    check(result["status"] == "3", "routine code with half a byte is refused")
+    duplicate = block.replace("forward 1190", process_routine.recipe_line() + "\nforward 1190")
+    result = apply(duplicate)
+    check(result["status"] == "3", "a routine defined twice is refused")
+    result = apply(block.replace("entry 1199 any", "entry 1199 sometimes"))
+    check(result["status"] == "3", "an entry with a bad mode is refused")
+    result = apply(block.replace("entry 1199 any", "entry 1 pin"))
+    check(result["status"] == "4", "a pinned entry on a taken ordinal fails the DLL")
 
 
 def corrupted_image_checks(recipe_path):
@@ -335,6 +475,7 @@ def main():
     recipe_path = real_dlls()
     if recipe_path:
         edited_recipe_checks(recipe_path)
+        edited_routine_checks(recipe_path)
         corrupted_image_checks(recipe_path)
     internet_explorer_6_dlls()
     return report()

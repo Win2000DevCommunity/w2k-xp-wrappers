@@ -106,9 +106,9 @@ BOOL ExvRunningSystemVersion(EXC_VERSION *version);
 /*---------------------------------------------------------------------------
   The module policy (exversion_policy.c).
 ---------------------------------------------------------------------------*/
-/* The AppCompat entry "*": TRUE, with the product it names and the version
+/* The AppCompat entry "*": TRUE, with the products it names and the version
    it gives, when there is a valid one. Read once per process. */
-BOOL ExvModulePolicy(ULONG *productMajor, EXC_VERSION *version);
+BOOL ExvModulePolicy(EXC_PRODUCT_LIST *products, EXC_VERSION *version);
 
 /*---------------------------------------------------------------------------
   The Windows 2000 routines (exversion_native.c).

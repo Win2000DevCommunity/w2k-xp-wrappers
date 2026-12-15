@@ -93,13 +93,37 @@ tools/xp_program_import_audit.py --xp-system32 over Steam's folder:
               two report functions, HidD_GetInputReport and
               HidD_GetMsGenreDescriptor (ExHid; hid.dll joins the set)
   ntdll     libcef.dll, steamwebhelper.exe: NtOpenProcessTokenEx,
-              NtOpenThreadTokenEx (and the Zw names) for Chromium's sandbox;
+              NtOpenThreadTokenEx (and the Zw names) for Chromium's sandbox --
+              ROUTINES, code inside ntdll (tools/sysdll_routines.py), since
+              the sandbox intercepts them in place when it runs on Windows XP;
               the IPv4 / IPv6 text routines Windows XP added, now Windows XP's
               own code (ExNtdll)
   kernel32  libcef.dll, steamwebhelper.exe: SetProcessDEPPolicy, with
               GetProcessDEPPolicy and GetSystemDEPPolicy (ExKernel)
   psapi     libcef.dll: GetPerformanceInfo (ExKernel)
   iphlpapi  steamclient.dll, libcef.dll: CancelIPChangeNotify (ExWsock)
+
+Functions Google Chrome 49 (the last Chrome for Windows XP) and its installer
+import -- found by tools/xp_program_import_audit.py over Chrome's files:
+  wtsapi32  chrome.dll, setup.exe (static imports: neither loads without it):
+              WTSQueryUserToken (ExAdvapi: Windows XP's code over Windows 2000
+              SP4's own winlogon RPC server, the pipe winlogonrpc)
+  imm32     chrome.dll (delay-loaded, called when the browser starts on every
+              Windows before Vista): ImmDisableTextFrameService (ExUser;
+              imm32.dll joins the set)
+  ntdll     chrome.exe, the sandbox broker: when Chrome runs on Windows XP its
+              sandbox intercepts NtOpenProcessTokenEx / NtOpenThreadTokenEx in
+              place in every sandboxed process, and a forwarder cannot be
+              intercepted -- no renderer, GPU or utility process started. They
+              are routines, code inside ntdll as on Windows XP
+              (tools/sysdll_routines.py).
+
+An addition is a FORWARDER into an ExWrapper module -- (name, "Module.Function")
+-- or, for the few functions an in-place interceptor patches, a ROUTINE of
+tools/sysdll_routines.py -- (name, Routine) --; either may carry a third item,
+the ordinal, when programs import it by number. A DLL an earlier build
+augmented with an addition in its other form is rebuilt from its pristine file
+(the export-table edits only ever add).
 
 Families are completed where ExWrapper implements the rest (the whole Credential
 Manager cluster, the A forms, the rest of ExOle's and ExShlwap's surface), so a
@@ -279,6 +303,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
+from sysdll_routines import OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, Routine, routine_at  # noqa: E402
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -388,6 +413,13 @@ FORWARDERS = {
     # and gives the support up -- unloading hid.dll -- when one is missing.
     "HID.DLL": [(name, "ExHid." + name) for name in (
         "HidD_GetInputReport", "HidD_SetOutputReport", "HidD_GetMsGenreDescriptor")],
+    # wtsapi32: Windows XP's WTSQueryUserToken, which Google Chrome 49's
+    # chrome.dll and setup.exe import statically (exadvapi_wtsusertoken.c).
+    "WTSAPI32.DLL": [("WTSQueryUserToken", "ExAdvapi.WTSQueryUserToken")],
+    # imm32: Windows XP's ImmDisableTextFrameService, which Google Chrome 49
+    # calls at start-up before Vista (exuser_textservices.c). imm32.dll joins
+    # the set.
+    "IMM32.DLL": [("ImmDisableTextFrameService", "ExUser.ImmDisableTextFrameService")],
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
         "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],
@@ -406,11 +438,17 @@ FORWARDERS = {
     # XP's own algorithm and answers (modules/exntdll/exntdll.c).
     "NTDLL.DLL": [(name, "ExNtdll." + name) for name in (
         "NtReleaseKeyedEvent", "NtWaitForKeyedEvent", "RtlCaptureContext", "RtlRandomEx",
-        "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf", "bsearch", "RtlGetNtVersionNumbers",
-        # Chromium's sandbox (Steam's web helper) looks these up: Windows XP's
-        # token-opening services, whose attribute rules exntdll_tokenex.c
-        # follows over Windows 2000's NtOpenProcessToken / NtOpenThreadToken.
-        "NtOpenProcessTokenEx", "ZwOpenProcessTokenEx", "NtOpenThreadTokenEx", "ZwOpenThreadTokenEx",
+        "LdrLockLoaderLock", "LdrUnlockLoaderLock", "_vsnwprintf", "bsearch", "RtlGetNtVersionNumbers")] + [
+        # Windows XP's token-opening services, which Chromium's sandbox (Google
+        # Chrome 49, Steam's web helper) looks up and, when it runs on Windows
+        # XP, intercepts IN PLACE in every sandboxed process -- so they are
+        # routines, code inside ntdll as on Windows XP, not forwarders (see
+        # tools/sysdll_routines.py): Windows XP's attribute rules over Windows
+        # 2000's own NtOpenProcessToken / NtOpenThreadToken. The Nt and Zw
+        # names share one copy, as in Windows XP's ntdll.
+        ("NtOpenProcessTokenEx", OPEN_PROCESS_TOKEN_EX), ("ZwOpenProcessTokenEx", OPEN_PROCESS_TOKEN_EX),
+        ("NtOpenThreadTokenEx", OPEN_THREAD_TOKEN_EX), ("ZwOpenThreadTokenEx", OPEN_THREAD_TOKEN_EX)] + [
+        (name, "ExNtdll." + name) for name in (
         # Windows XP's IPv4 / IPv6 text routines, Windows XP's own code
         # (exntdll_iptext.c, held to XP's ntdll byte for byte in the emulator).
         "RtlIpv4StringToAddressA", "RtlIpv4StringToAddressW", "RtlIpv4StringToAddressExA",
@@ -418,7 +456,14 @@ FORWARDERS = {
         "RtlIpv6StringToAddressExA", "RtlIpv6StringToAddressExW", "RtlIpv4AddressToStringA",
         "RtlIpv4AddressToStringW", "RtlIpv4AddressToStringExA", "RtlIpv4AddressToStringExW",
         "RtlIpv6AddressToStringA", "RtlIpv6AddressToStringW", "RtlIpv6AddressToStringExA",
-        "RtlIpv6AddressToStringExW")],
+        "RtlIpv6AddressToStringExW",
+        # Windows XP's process-wide suspend and resume, kernel services on
+        # Windows XP (modules/exntdll/exntdll_suspendprocess.c: Windows XP's
+        # handle checks and thread walk over Windows 2000's own services).
+        # Google Chrome 49's crash handler (Crashpad) takes NtSuspendProcess
+        # from ntdll with GetProcAddress and calls it unchecked to hold a
+        # crashed process still while it writes the dump.
+        "NtSuspendProcess", "NtResumeProcess", "ZwSuspendProcess", "ZwResumeProcess")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -709,19 +754,53 @@ SELF_CHECKED_EXPORTS = {"WS2_32.DLL": (
     "WSCUnInstallNameSpace", "WSCEnableNSProvider", "WPUCompleteOverlappedRequest", "WSAProviderConfigChange",
     "WSCWriteProviderOrder", "WSCWriteNameSpaceOrder")}
 
-# user32.dll has SetLayeredWindowAttributes repointed at ExUser
-# (modules/exuser/exuser_layered.c), which calls the original and records the
-# attributes it accepts, so that Windows XP's GetLayeredWindowAttributes
-# (Chromium Embedded delay-loads it) can report them: Windows 2000's win32k
-# keeps them but offers no way to read them. The ORDER is a contract with
-# EX_NATIVE_USER32_FIRST_ALIAS_ORDINAL in that file: the original of entry N
-# stays reachable at ordinal USER32_FIRST_ALIAS + N. Never reorder; append
-# only.
+# user32.dll has these exports repointed at ExUser, each original kept at an
+# ordinal-only alias:
+#  * SetLayeredWindowAttributes (modules/exuser/exuser_layered.c), which calls
+#    the original and records the attributes it accepts, so that Windows XP's
+#    GetLayeredWindowAttributes (Chromium Embedded delay-loads it) can report
+#    them: Windows 2000's win32k keeps them but offers no way to read them;
+#  * CreateWindowExW/A, GetWindowLongW/A, SetWindowLongW/A, GetWindowInfo and
+#    SetParent (modules/exuser/exuser_composited.c): Windows XP's extended
+#    window style WS_EX_COMPOSITED, which Windows 2000's user32 refuses in
+#    CreateWindowEx -- Google Chrome 49 creates its translucent pop-ups with
+#    it and stopped on its check that the window was created -- and its
+#    rules for reading, setting and nesting the style;
+#  * RegisterClass(Ex)W/A, UnregisterClassW/A, GetClassInfo(Ex)W/A,
+#    GetClassLongW/A and SetClassLongW/A (modules/exuser/exuser_dropshadow.c):
+#    Windows XP's window class style CS_DROPSHADOW, which Windows 2000's
+#    user32 refuses in RegisterClass -- Google Chrome 49 registers the class
+#    of its menus with it and stopped on its check that the class was
+#    registered -- and the drop shadow Windows XP draws for it.
+# The ORDER is a contract with EX_NATIVE_USER32_ROUTINE in
+# modules/exuser/exuser_native.h: the original of entry N stays reachable at
+# ordinal USER32_FIRST_ALIAS + N. Never reorder; append only.
 USER32_FIRST_ALIAS = 1100
-USER32_REDIRECTS = ("SetLayeredWindowAttributes",)
+USER32_REDIRECTS = ("SetLayeredWindowAttributes",
+                    "CreateWindowExW", "CreateWindowExA", "GetWindowLongW", "GetWindowLongA",
+                    "SetWindowLongW", "SetWindowLongA", "GetWindowInfo", "SetParent",
+                    "RegisterClassW", "RegisterClassA", "RegisterClassExW", "RegisterClassExA",
+                    "UnregisterClassW", "UnregisterClassA", "GetClassInfoW", "GetClassInfoA",
+                    "GetClassInfoExW", "GetClassInfoExA", "GetClassLongW", "GetClassLongA",
+                    "SetClassLongW", "SetClassLongA")
+
+# advapi32's registry functions that take an access mask, repointed at
+# ExAdvapi (modules/exadvapi/exadvapi_registry.c), which takes Windows XP's
+# registry-view bits KEY_WOW64_64KEY / KEY_WOW64_32KEY out of the mask as
+# Windows XP's kernel does (NtOpenKey / NtCreateKey) and calls the original:
+# Windows 2000's kernel refuses the bits as undefined rights, and Google
+# Chrome 49's installer, which opens Google Update's keys with
+# KEY_WOW64_32KEY, rolled back. The ORDER is a contract with
+# EXA_REGISTRY_ROUTINE in that file: the original of entry N stays reachable
+# at ordinal ADVAPI32_REGISTRY_FIRST_ALIAS + N. Never reorder; append only.
+ADVAPI32_REGISTRY_FIRST_ALIAS = 1140
+ADVAPI32_REGISTRY_REDIRECTS = ("RegOpenKeyExW", "RegOpenKeyExA", "RegCreateKeyExW", "RegCreateKeyExA",
+                               "RegOpenCurrentUser", "RegOpenUserClassesRoot")
 
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
-                              for index, name in enumerate(CRYPTOAPI_REDIRECTS)],
+                              for index, name in enumerate(CRYPTOAPI_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_REGISTRY_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_REGISTRY_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
                               for index, (name, module) in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
@@ -787,6 +866,48 @@ def forwarder_at_ordinal(path, ordinal):
     return pe.cstr_at_rva(rva)
 
 
+def exfwd_section_ranges(pe):
+    """The RVA ranges of the sections ExWrapper's builds appended (".exfwd")."""
+    return [(section["vaddr"], section["vaddr"] + max(section["vsize"], section["rawsize"]))
+            for section in pe.sections() if section["name"].startswith(b".exfwd")]
+
+
+def outdated_additions(target, additions):
+    """The names of `additions` that `target` -- an earlier build's DLL --
+    exports in another form than the table gives them now: a forwarder where a
+    routine is wanted, another routine's code, or a routine where a forwarder
+    is wanted. Export-table edits only ever add, so such a DLL is rebuilt from
+    its pristine file."""
+    table, (low, high) = export_table(target)
+    pe = PE(open(target, "rb").read())
+    appended = exfwd_section_ranges(pe)
+
+    def bytes_at(rva, length):
+        try:
+            offset = pe.rva_to_off(rva)
+        except ValueError:
+            return None
+        return bytes(pe.data[offset:offset + length])
+
+    def own_code(name):
+        if name not in table or low <= table[name][1] < high:
+            return None
+        return table[name][1]
+
+    outdated = []
+    for spec in additions:
+        name, wanted = spec[0], spec[1]
+        if name not in table:
+            continue
+        rva = table[name][1]
+        if isinstance(wanted, Routine):
+            if low <= rva < high or routine_at(bytes_at, rva, own_code) is not wanted:
+                outdated.append(name)
+        elif not low <= rva < high and any(start <= rva < end for start, end in appended):
+            outdated.append(name)            # a routine where a forwarder is wanted now
+    return outdated
+
+
 def refuse_self_checked(dll, names):
     """Stop the run when an addition or a redirect would replace one of the
     exports `dll` checks are its own (SELF_CHECKED_EXPORTS)."""
@@ -805,16 +926,16 @@ def carries_self_checked_forwarder(target, dll):
 
 
 def augment_one(target, dll, additions, pristine_path=None):
-    """Add the missing forwarders of `additions` to `target` in place, after
-    the run the build appended to the original export table (pristine_path:
-    the DLL's original, whose table size starts that run). Returns the names
-    added."""
+    """Add the missing additions (forwarders and routines) of `additions` to
+    `target` in place, after the run the build appended to the original export
+    table (pristine_path: the DLL's original, whose table size starts that
+    run). Returns the names added."""
     present = exported_names(target)
     for name in NEVER_EXPORTED.get(dll, ()):
         if name in present:
             raise SystemExit("%s exports %s, which must stay unexported (see the notes)" % (dll, name))
-    # an addition is (name, "Module.Function") or, when programs import it by
-    # number, (name, "Module.Function", ordinal)
+    # an addition is (name, "Module.Function") or (name, Routine) or, when
+    # programs import it by number, either with the ordinal as a third item
     missing = [(spec[0], spec[1], spec[2] if len(spec) > 2 else None)
                for spec in additions if spec[0] not in present]
     if not missing:
@@ -969,6 +1090,15 @@ def main(argv):
             shutil.copyfile(pristine[dll], target)
             print("%-13s carried the obsolete ordinal-%d forwarder: rebuilt from %s" % (
                 dll, obsolete[0], pristine[dll]))
+        if os.path.exists(target):
+            outdated = outdated_additions(target, additions)
+            if outdated:
+                if dll not in pristine:
+                    raise SystemExit("%s exports %s in an earlier form: give the pristine %s to rebuild it"
+                                     % (dll, ", ".join(outdated), dll.lower()))
+                shutil.copyfile(pristine[dll], target)
+                print("%-13s exported %s in an earlier form: rebuilt from %s" % (
+                    dll, ", ".join(outdated), pristine[dll]))
         if not os.path.exists(target):
             if dll not in pristine:
                 raise SystemExit("%s is not in %s" % (dll, sysrepl))

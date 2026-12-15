@@ -459,9 +459,10 @@ static BOOL ExcParseLayerToken(const WCHAR *text, EXC_VERSION *ver)
 /*===========================================================================
   The product qualifier of an AppCompat entry.
 
-  An entry may name, after its version, the product it is meant for
-  ("5.1.2600.3 product=14"); it then applies only to an image whose version
-  resource carries that product version. The parser lives in
+  An entry may name, after its version, the product -- or the products -- it
+  is meant for ("5.1.2600.3 product=14", "5.1.2600.3 product=14,49"); it then
+  applies only to an image whose version resource carries one of those product
+  versions. The parser lives in
   exc_imageversion.c (pure computation, host-tested); this module asks it about
   its own process image here, and about a freshly created child's image in the
   CreateProcessW hook below (ExcChildImageIsProduct).
@@ -472,11 +473,12 @@ static BOOL ExcParseLayerToken(const WCHAR *text, EXC_VERSION *ver)
  */
 static BOOL ExcEntryAppliesToThisImage(const WCHAR *entry)
 {
-    static BOOL  productKnown = FALSE, productReadable = FALSE;
-    static ULONG productMajor = 0;
-    ULONG required = ExcEntryRequiredProduct(entry);
+    static BOOL      productKnown = FALSE, productReadable = FALSE;
+    static ULONG     productMajor = 0;
+    EXC_PRODUCT_LIST required;
 
-    if (required == EXC_PRODUCT_ANY) return TRUE;
+    ExcEntryProducts(entry, &required);
+    if (required.count == 0) return TRUE;
     if (!productKnown) {
         /* GetModuleHandleW(NULL) is the process's own image. DllEntry runs under
            the loader lock, so this one-time initialisation is not raced. */
@@ -484,7 +486,7 @@ static BOOL ExcEntryAppliesToThisImage(const WCHAR *entry)
                                                (const BYTE *)GetModuleHandleW(NULL), &productMajor);
         productKnown = TRUE;
     }
-    return productReadable && productMajor == required;
+    return productReadable && ExcProductListAdmits(&required, productMajor);
 }
 
 /*===========================================================================
@@ -1086,26 +1088,26 @@ static BOOL ExcChildNeedsShim(LPCWSTR appName, LPCWSTR cmdLine)
  * if any -- the same AppCompat lookups ExcDecideVersion performs for the current
  * process (the child's base name, then its numbered-self-copy stem), but keyed
  * from a CreateProcess call. Returns TRUE and fills *ver when an explicit version
- * is saved for the child, and *requiredProduct with the product the entry is
- * restricted to (EXC_PRODUCT_ANY when it names none): the child does not exist
+ * is saved for the child, and *requiredProducts with the products the entry is
+ * restricted to (none when it names none): the child does not exist
  * yet, so that qualifier is checked against its image once it is created
  * (ExcChildImageIsProduct). Used to spoof the child's PEB synchronously, below.
  */
 static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *ver,
-                                 ULONG *requiredProduct)
+                                 EXC_PRODUCT_LIST *requiredProducts)
 {
     WCHAR name[MAX_PATH];
     WCHAR stem[MAX_PATH];
     WCHAR value[128];
 
-    *requiredProduct = EXC_PRODUCT_ANY;
+    requiredProducts->count = 0;
     if (!g_ctx.valid) return FALSE;
     if (!ExcExtractChildBaseName(appName, cmdLine, name, MAX_PATH)) return FALSE;
 
     if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, name, value, 128) &&
         ExcEntryVersion(value, ver)) {
-        *requiredProduct = ExcEntryRequiredProduct(value);
+        ExcEntryProducts(value, requiredProducts);
         return TRUE;
     }
 
@@ -1113,7 +1115,7 @@ static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *
         ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
         ExcEntryVersion(value, ver)) {
-        *requiredProduct = ExcEntryRequiredProduct(value);
+        ExcEntryProducts(value, requiredProducts);
         return TRUE;
     }
 
@@ -1293,21 +1295,21 @@ static BOOL ExcReadChildImage(void *readerContext, const BYTE *address, void *bu
 }
 
 /*
- * Whether a freshly created child's image is of the product an AppCompat entry
+ * Whether a freshly created child's image is of a product an AppCompat entry
  * is restricted to (always, when the entry names no product). This is the
  * child-side counterpart of ExcEntryAppliesToThisImage, used before the
  * child's PEB is spoofed synchronously.
  */
-static BOOL ExcChildImageIsProduct(HANDLE hProcess, ULONG requiredProduct)
+static BOOL ExcChildImageIsProduct(HANDLE hProcess, const EXC_PRODUCT_LIST *requiredProducts)
 {
     BYTE *imageBase;
     ULONG productMajor = 0;
 
-    if (requiredProduct == EXC_PRODUCT_ANY) return TRUE;
+    if (requiredProducts->count == 0) return TRUE;
     imageBase = ExcChildImageBase(hProcess);
     return imageBase != NULL &&
            ExcImageProductMajor(ExcReadChildImage, (void *)hProcess, imageBase, &productMajor) &&
-           productMajor == requiredProduct;
+           ExcProductListAdmits(requiredProducts, productMajor);
 }
 
 static BOOL ExcInjectExCompatReliable(HANDLE hProcess)
@@ -1445,7 +1447,7 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
 {
     BOOL        callerWantsResume, created, childSpoofed;
     EXC_VERSION childVer;
-    ULONG       childRequiredProduct = EXC_PRODUCT_ANY;
+    EXC_PRODUCT_LIST childRequiredProducts;
 
     if (g_realCreateProcessW == NULL)                    /* cannot happen; be safe  */
         return FALSE;
@@ -1466,7 +1468,8 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
 
     /* Whether this child has a saved version to impersonate, decided before the
        launch so its PEB can be spoofed synchronously the instant it exists. */
-    childSpoofed = ExcChildSpoofVersion(appName, cmdLine, &childVer, &childRequiredProduct);
+    childRequiredProducts.count = 0;
+    childSpoofed = ExcChildSpoofVersion(appName, cmdLine, &childVer, &childRequiredProducts);
 
     callerWantsResume = ((flags & EXC_CREATE_SUSPENDED) == 0);
     created = g_realCreateProcessW(appName, cmdLine, procAttrs, threadAttrs,
@@ -1487,7 +1490,7 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
             /* An entry restricted to a product spoofs only a child whose image
                is of that product (checked now that the image is mapped). */
             if (childSpoofed &&
-                ExcChildImageIsProduct(processInfo->hProcess, childRequiredProduct))
+                ExcChildImageIsProduct(processInfo->hProcess, &childRequiredProducts))
                 ExcPatchRemoteChildPeb(processInfo->hProcess, &childVer);
             if (!ExcInjectExCompatReliable(processInfo->hProcess))
                 ExcInjectExCompat(processInfo->hProcess, processInfo->hThread);

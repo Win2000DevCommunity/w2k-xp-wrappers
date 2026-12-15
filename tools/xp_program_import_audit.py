@@ -14,7 +14,7 @@ program before its first instruction ("The procedure entry point ... could not
 be located"); a delay-loaded one fails when that code runs.
 
 What Windows 2000 + ExWrapper provides is read from, in this order (a later
-folder's file replaces an earlier one's):
+folder's file replaces an earlier one's, except in step 4):
   1. the Windows 2000 machine's system32 folder, extracted (--system32);
   2. the Windows XP files the installer adds (build/xp_system) and the GDI+
      assembly it puts in WinSxS (build/xp_winsxs) -- reachable through XP's
@@ -22,7 +22,12 @@ folder's file replaces an earlier one's):
   3. ExWrapper's own new DLLs (dist/ExWrapperSetup/modules: uxtheme.dll,
      bcrypt.dll, ...);
   4. the augmented system DLLs (--augmented, by default build/sysrepl_rollup1)
-     -- the original exports plus the recipe's forwarders and names.
+     -- the original exports plus the recipe's forwarders and names. These are
+     ADDED to the machine's own DLL of the same name rather than replacing it:
+     the installer applies the recipe to the DLL it finds on the machine, which
+     keeps its own exports -- Internet Explorer 6 SP1's urlmon.dll (which
+     ExWrapper's setup requires) exports CreateURLMonikerEx, which the
+     Windows 2000 urlmon.dll the augmented set was built from does not.
 A program's own DLLs export to its other images, and the redistributable
 runtimes programs bring or install themselves (the Visual C++ runtimes,
 MinGW's, Python's) are listed apart, not as gaps.
@@ -90,13 +95,23 @@ def pe_files(folder):
 def provider_table(system32, augmented):
     table = {}
     for folder in (system32, os.path.join(ROOT, "build", "xp_system"), os.path.join(ROOT, "build", "xp_winsxs"),
-                   os.path.join(ROOT, "dist", "ExWrapperSetup", "modules"), augmented):
+                   os.path.join(ROOT, "dist", "ExWrapperSetup", "modules")):
         if not os.path.isdir(folder):
             continue
         for name, path in pe_files(folder):
             result = exports(path)
             if result is not None:
                 table[name.upper()] = result
+    # The recipe's additions join the machine's own exports (see the module notes).
+    if os.path.isdir(augmented):
+        for name, path in pe_files(augmented):
+            result = exports(path)
+            if result is None:
+                continue
+            machine = table.get(name.upper())
+            if machine is not None:
+                result = (machine[0] | result[0], machine[1] | result[1])
+            table[name.upper()] = result
     return table
 
 

@@ -113,7 +113,10 @@ EXPORTS
     RtlGetFrame=ExNtdllRtlGetFrame
     RtlPushFrame=ExNtdllRtlPushFrame
     RtlPopFrame=ExNtdllRtlPopFrame
-    ; --- token-open Ex services (exntdll_tokenex.c) ---
+    ; --- token-open Ex services (exntdll_tokenex.c): the augmented ntdll now
+    ;     carries them as its own code (tools/sysdll_routines.py); these stay
+    ;     for a machine whose ntdll an earlier ExWrapper forwarded here, until
+    ;     the restart that completes the upgrade ---
     NtOpenProcessTokenEx=ExNtdllNtOpenProcessTokenEx
     ZwOpenProcessTokenEx=ExNtdllNtOpenProcessTokenEx
     NtOpenThreadTokenEx=ExNtdllNtOpenThreadTokenEx

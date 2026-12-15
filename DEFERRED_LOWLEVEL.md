@@ -107,6 +107,41 @@ without a driver, as A1 was: kernel32's SetInformationJobObject / QueryInformati
 holds a handle to each such job and ends its processes when that handle is the only one left. See
 "Steam on Windows 2000, step 7" (Chromium's sandbox needs it for every sandboxed process).
 
+### A8. SystemExtendedProcessInformation (NtQuerySystemInformation class 57) -- OPEN (found 2026-12-15)
+Windows XP's class 57 is class 5 (SystemProcessInformation) with each thread entry grown from
+0x40 to 0x60 bytes: the thread's kernel stack base and limit (Tcb.StackBase / Tcb.StackLimit) at
++0x40 / +0x44, its Win32 start address at +0x48 (0 when LpcReceivedMsgIdValid), the rest zero;
+and each process entry's page-directory frame at +0x54. Windows 2000's kernel has no class 57
+(STATUS_INFO_LENGTH_MISMATCH, 0xC0000004, for every length). Chrome 49's crash handler
+(Crashpad's ProcessReaderWin) reads a crashed process's threads with it and writes no dump without
+it (see "Google Chrome 49 ... on Windows 2000"). The kernel stack fields are kernel data: an XP
+class 57 needs a kernel-mode supplier (a small ExWrapper driver answering ExNtdll's
+NtQuerySystemInformation foundation, which already supplies classes 0x37, 0x3C and 0x49).
+
+### A9. SharedUserData ProcessorFeatures[PF_XMMI64_INSTRUCTIONS_AVAILABLE] (SSE2) -- OPEN (found 2026-12-15)
+Windows XP's KiInitializeKernel sets KUSER_SHARED_DATA.ProcessorFeatures[10] when the processor
+has FXSR and SSE2 (KeFeatureBits 0x800 and 0x10000, from CPUID); Windows 2000's kernel sets
+entries 2, 3, 6, 7 and 8 the same way but never 10. So IsProcessorFeaturePresent(10) is FALSE on
+Windows 2000 on every SSE2 processor (PFPROBE on the lab machines: XP 00110010101..., Windows 2000
+00110010100...), and programs built with Visual C++ 2015 or later (`__isa_available`) and others
+that ask this way take their non-SSE2 code paths. Windows 2000 itself saves and restores the XMM
+registers (FXSAVE, as for SSE), so SSE2 code runs; only the flag is missing. The flag lives in the
+kernel's view of the shared page (0xFFDF027E; user mode sees it read-only at 0x7FFE027E): setting
+it as XP does takes a kernel-mode step at boot (a small ExWrapper driver reading CPUID).
+
+### A10. Fast system calls (SYSENTER / SYSEXIT, ntdll!KiFastSystemCall) -- DEFERRED: performance only (found 2026-12-15)
+Windows XP enters the kernel with SYSENTER when the processor has it: its ntdll stubs call
+through SharedUserData's SystemCall pointer (KiFastSystemCall) to KiFastCallEntry. Windows 2000's
+stubs use `int 2Eh` to KiSystemService and return with `iretd`. Both reach the same system
+services with the same results, so no program sees a difference -- only the cost differs, and
+under a CPU emulator (the lab's QEMU TCG) it differs a lot: in the Mypal media profile
+("Mypal 78 media on Windows 2000") the interrupt-gate entry alone took 9.5% of the busy time on
+Windows 2000 against 2.4% for XP's SYSENTER path. On hardware the difference is a fraction of a
+microsecond per call. Giving Windows 2000 XP's path would take a kernel-mode component (the
+SYSENTER MSRs and an entry routine building KiSystemService's trap frame) plus new ntdll stubs:
+a change to every system call of the machine, for speed alone -- not taken without a need beyond
+performance.
+
 ---
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
@@ -463,7 +498,10 @@ Not blocked on a missing primitive, just larger:
 ## Candidates that turned out to be user-mode-implementable (moved OUT of this list)
 
 On review these need no new foundation and will be implemented with the easy set:
-`ntdll` NtResumeProcess / NtSuspendProcess (enumerate threads + NtSuspend/ResumeThread),
+`ntdll` NtResumeProcess / NtSuspendProcess (enumerate threads + NtSuspend/ResumeThread; since
+2026-12-15 Windows XP's exact services -- the handle's PROCESS_SUSPEND_RESUME, the ending-process
+refusal, every thread's own result ignored -- forwarded by the augmented ntdll for Chrome 49's
+crash handler: `exntdll_suspendprocess.c`),
 LdrAddRefDll (LoadLibrary refcount), LdrEnumerateLoadedModules / LdrGetDllHandleEx
 (walk the PEB loader data), LdrFindResourceEx_U (resource directory walk),
 RtlComputeCrc32 (pure algorithm), RtlCaptureContext / RtlCaptureStackBackTrace
@@ -3864,6 +3902,124 @@ where the machines before step 9 showed -105; and the web helper's log has the l
 (dns_config_service_win.cc and proxy_config_service_win.cc), the
 `network_change_notifier_win.cc(170)] WSALookupServiceBegin failed with: 10108` of every run before
 gone.
+
+### Google Chrome 49 (the last Chrome for Windows XP) on Windows 2000 (2026-12-15)
+
+GOAL (the user's): Chrome 49.0.2623.75 and Mypal 78.1.2 (SSE2 and SSE builds) work on
+Windows 2000 + ExWrapper as on Windows XP -- Chrome with its sandbox on, no command-line flags.
+Lab: the browser lab's two QEMU machines (Windows XP SP3 and Windows 2000 SP4 + Rollup 1 +
+ExWrapper, Pentium III with SSE2, 1 GB), the same lab web site over HTTP and HTTPS
+(`browsertest.lab`: pages for layout, scripts, workers, storage, downloads, media).
+
+**Chrome's menus: Windows XP's class style CS_DROPSHADOW.** Chrome opened, browsed, and
+crashed as soon as a menu (the main menu, a context menu, a submenu) was opened. Under LTRACE
+and gdb the menu host registered its window class with `RegisterClassExW`, style
+`CS_DROPSHADOW | CS_DBLCLKS` (0x00020008, class "Chrome_WidgetWin_2"), and got atom 0 with
+ERROR_INVALID_PARAMETER: Windows 2000's user32 refuses the bit (its invalid-style mask is
+0xF7FE0114, Windows XP's 0xF7FC0114), and Chrome's CHECK on the class atom ended the browser.
+Windows XP's user32 and win32k (5.1.2600.5512, with their symbols) were reverse-engineered:
+user32 only lets the bit through; win32k keeps it in the class and, in `xxxSendChangedMsgs`,
+gives every top-level window of such a class a shadow while it is shown -- a "SysShadow"
+layered window (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW, topmost with a topmost
+owner) placed right under its owner, 5 pixels larger to the right and the bottom, whose alpha
+image `GenerateWindowShadow` draws: the rounded-rectangle corner and edge tables for a plain
+window (the values read from win32k's data), gray rings of the window's region for a region
+window, mirrored for a right-to-left window; moved, resized, re-ordered and removed with the
+owner, never for a child window, and only when the user's "Show shadows under menus" is on
+(SPI_GETDROPSHADOW within SPI_GETUIEFFECTS -- both of which Windows 2000's user32 already
+stores) and the display can blend (no palette display).
+ExUser now does that (`modules/exuser/exuser_dropshadow.c`): the augmented user32 repoints
+RegisterClass(Ex)W/A, UnregisterClassW/A, GetClassInfo(Ex)W/A, GetClassLongW/A and
+SetClassLongW/A to ExUser (the originals at ordinal-only aliases 1109-1122); the class is
+registered without the bit and recorded, the bit is reported back where XP reports it, and a
+per-thread hook pair (an in-context WinEvent hook for EVENT_OBJECT_SHOW, a WH_CALLWNDPROC hook
+for WM_WINDOWPOSCHANGED and WM_NCDESTROY) applies XP's shadow rules. Differences, as the file
+header says: the record is per process (another process's GetClassLong does not see the bit),
+and Windows 2000's own menus and common controls keep Windows 2000's look. `test/dropshadowtest.c`
+(DROPSHAD.EXE): 23 of 23 on XP SP3 and on Windows 2000 -- registration in all four forms,
+the refused styles, class-long round trips, the shadow's pixels against XP's (alpha edge
+142,170,211,239,251,255 on Windows 2000 at 16 bits per pixel; XP 142,170,215,243,255,255),
+click-through, move, resize, Z order, hide, destroy, topmost, right-to-left, small windows,
+region windows, none for a child or a plain class or with the setting off. Chrome's menus open,
+with XP's shadow when the setting is on (screenshots in the deliverables).
+
+**Chrome's translucent windows: Windows XP's WS_EX_COMPOSITED.** Chrome 49 creates its bubbles
+and pop-ups with the extended style WS_EX_COMPOSITED, which Windows 2000's user32 refuses in
+CreateWindowEx (Chrome stopped on its CHECK that the window was created). Windows XP's rules
+(reverse-engineered: user32's extended-style set 0x0A5F77FF, win32k's xxxCreateWindowEx,
+xxxSetWindowStyle, SetParent) are in `modules/exuser/exuser_composited.c`; see its header for
+what differs (Windows 2000 has no composited paint pass; Chrome turns these windows into
+layered windows before it paints them, which Windows 2000 has). `test/compositedtest.c`
+(COMPOSIT.EXE): 16 of 16 on XP SP3 and on Windows 2000.
+
+**Chrome's crash handler: Windows XP's NtSuspendProcess / NtResumeProcess.** `chrome://crash`
+showed "Aw, Snap!" on both systems, but on Windows 2000 the crash handler (Crashpad, a second
+chrome.exe) died with an access violation at chrome.exe+0x2CA95: its ScopedProcessSuspend calls
+`GetProcAddress(ntdll, "NtSuspendProcess")` and the result without a test; Windows 2000's ntdll
+has no such export. Windows XP's services (ntoskrnl 5.1.2600.5512: PsSuspendProcess /
+PsResumeProcess) take the handle with PROCESS_SUSPEND_RESUME, refuse an ending process with
+STATUS_PROCESS_IS_TERMINATING, and suspend or resume every thread, ignoring each thread's own
+result. ExNtdll's routines are now that (`modules/exntdll/exntdll_suspendprocess.c`, over
+Windows 2000's own NtSuspendThread / NtResumeThread, the caller's own thread last), and the
+augmented ntdll forwards NtSuspendProcess / NtResumeProcess / ZwSuspendProcess /
+ZwResumeProcess to them (ordinals 1219-1222). `test/suspendprocesstest.c` (SUSPPROC.EXE): 10 of
+10 on XP SP3 and on Windows 2000, the same statuses (0, 0xC0000022, 0xC0000024, 0xC0000008,
+0xC000010A). The crash handler now stays alive.
+
+**Still different, kernel-dependent (see A8 and A9):**
+- Crashpad writes no dump on Windows 2000 (on XP: `Crashpad\reports\*.dmp`, about 200 KB). Its
+  ProcessReaderWin reads the crashed process's threads with NtQuerySystemInformation class 57,
+  SystemExtendedProcessInformation, which Windows 2000's kernel does not have (0xC0000004,
+  "thread ID not found", "ProcessSnapshotWin::InitializeException failed"). Windows XP's class
+  57 gives each thread's kernel stack base and limit and its Win32 start address -- kernel data.
+- `IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)` (SSE2) is FALSE on Windows 2000
+  on an SSE2 processor: Windows XP's KiInitializeKernel sets SharedUserData's
+  ProcessorFeatures[10] from CPUID (FXSR and SSE2), Windows 2000's never does. Programs built
+  with Visual C++ 2015 and later choose their SSE2 code paths from it.
+
+### Mypal 78 media on Windows 2000: no deadlock -- the lab machine's processor, and the audio path (2026-12-15)
+
+SYMPTOM. The lab's media page (`media.html`: a WebM VP8/Vorbis and an MP4 H.264/AAC video,
+an Ogg and an MP3 audio, all muted, judged after 10 seconds) reported nothing played on
+Windows 2000 (v1 0.00, v2 0.00 to 1.5 s) where Windows XP played both videos (3.5 to 5 s);
+both Mypal builds (SSE2 and SSE), with and without LTRACE. At LTRACE's time limit some media
+threads waited for critical sections that no thread held -- the look of a lost wake-up.
+
+WHAT WAS CHECKED, AND HOW.
+- Windows 2000's critical sections (ntdll 5.0.2195.7006): RtlEnterCriticalSection,
+  RtlpWaitForCriticalSection, RtlpUnWaitCriticalSection and the lazy creation of the lock event
+  (an auto-reset event, NtCreateEvent + an interlocked install, the loser closing its own) read
+  instruction by instruction: correct, and the same protocol as XP's (XP wakes with
+  NtSetEventBoostPriority instead of NtSetEvent).
+- LTRACE /locks (test/launchtrace.c, "Critical-section hand-off history"): the traced processes
+  record their own contended waits, wake-ups and hand-offs, and every call any other code makes
+  on a lock event (17 system calls watched at their ntdll stubs: waits, set/reset/clear/pulse,
+  close, duplicate, I/O requests given the event). Over 7,578 and 11,117 contended operations of
+  the busiest sections: no other code ever touched a lock event (0 calls), and every section
+  "held by no thread" at the time limit was a hand-off in progress -- its last record a wake-up,
+  the woken thread "ready" in the kernel, simply not yet given the processor.
+- A whole-machine sampling profile (lab tool, through QEMU's gdbstub: 1,300 samples a minute of
+  the current thread, privilege level, EIP and frame chain). Both machines were saturated by
+  Mypal's media pipeline (XP: no idle sample at all). Busy time, Windows 2000 / Windows XP:
+  user mode 61% / 66%; QEMU's TPR patch ROM ("kvmvapic": the APIC HAL's IRQL routines rewritten
+  to an `out 0x7E` the emulator cannot remove under TCG) 20.5% / 21.6% on both; the system-call
+  entry 9.5% + 3.0% (Windows 2000's `int 2Eh` to KiSystemService) against 2.4% (XP's SYSENTER).
+  The user-mode work was the same on both (xul.dll, mozavcodec.dll, mozglue.dll in the same
+  proportions; no ExWrapper module among the hot spots).
+- A timeline page (`media2.html`, the same media, positions at 5 to 60 s): both systems play
+  both videos and loop them, the audio elements end at 4.00 s with MEDIA_ERR_DECODE on both
+  (neither lab machine has a sound device). With copies of the videos that have no audio track
+  (`media3.html`) Windows 2000 started at least as fast as XP (at +10 s: 4.9 s played against
+  1.9 s); with the audio tracks Windows 2000 started later (v2 at +10 s: 0.9 to 1.9 s against
+  2.7 to 4.1 s on XP).
+
+RESULT. No ExWrapper or Windows 2000 defect: media plays on Windows 2000 as on XP. The 10-second
+verdict measured the emulated processor -- where Windows 2000's interrupt-gate system calls cost
+the emulator several times XP's SYSENTER (see A10) -- not a stall.
+STILL OPEN (lab): (1) the later start of videos with an audio track when no sound device exists
+(cubeb finds no WinMM device on either system; where Windows 2000 loses the seconds is not yet
+known); (2) audio output itself, untested in the lab because neither machine has a sound device:
+it needs an emulated sound card with drivers on both systems.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 

@@ -212,6 +212,21 @@ rem     Steam's browser asks it whether there is a network; notifications,
 rem     friendly names for all users and for the user
 if exist %SRC%\NLATEST.EXE %SRC%\NLATEST.EXE
 if exist %SRC%\NLATEST.EXE echo GAES3-NLATEST-RC=%errorlevel% >COM1
+rem     Windows XP's class style CS_DROPSHADOW and its drop shadow through the
+rem     installed user32.dll (-> ExUser): Google Chrome 49's menus register
+rem     their class with it; registration, the bit read back, the shadow
+rem     window's shape, pixels, position, Z order and life with its owner
+if exist %SRC%\DROPSHAD.EXE %SRC%\DROPSHAD.EXE
+if exist %SRC%\DROPSHAD.EXE echo GAES3-DROPSHAD-RC=%errorlevel% >COM1
+rem     Windows XP's WS_EX_COMPOSITED through the installed user32.dll
+rem     (-> ExUser): Chrome 49's bubbles and pop-ups are created with it
+if exist %SRC%\COMPOSIT.EXE %SRC%\COMPOSIT.EXE
+if exist %SRC%\COMPOSIT.EXE echo GAES3-COMPOSIT-RC=%errorlevel% >COM1
+rem     Windows XP's NtSuspendProcess / NtResumeProcess through the installed
+rem     ntdll.dll (-> ExNtdll): Chrome 49's crash handler suspends a crashed
+rem     process with them
+if exist %SRC%\SUSPPROC.EXE %SRC%\SUSPPROC.EXE
+if exist %SRC%\SUSPPROC.EXE echo GAES3-SUSPPROC-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

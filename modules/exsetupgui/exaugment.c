@@ -6,9 +6,11 @@
     Section 1 -- byte, string and PE-header helpers;
     Section 2 -- the recipe: finding a DLL's block, splitting its lines;
     Section 3 -- the export model: the DLL's own export table, read into
-                 static tables, then edited line by line;
-    Section 4 -- writing the augmented image: the new ".exfwd" section, the
-                 header updates, the checksum;
+                 static tables, then edited line by line; the routines the
+                 block defines (tools/sysdll_routines.py);
+    Section 4 -- writing the augmented image: the new ".exfwd" section (the
+                 export data, then the routines), the header updates, the
+                 checksum;
     Section 5 -- ExAugmentApply / ExAugmentRecipeDll.
   The PE mechanics follow tools/extend_pe_exports.py line for line (its
   comments explain each loader requirement); this is the same edit, made on the
@@ -57,6 +59,14 @@ static int TokenEquals(EXA_TOKEN token, const char *literal)
     for (i = 0; i < token.length; i++)
         if (literal[i] == 0 || token.text[i] != literal[i]) return 0;
     return literal[token.length] == 0;
+}
+static int TokensEqual(EXA_TOKEN first, EXA_TOKEN second)
+{
+    EXA_UINT32 i;
+    if (first.length != second.length) return 0;
+    for (i = 0; i < first.length; i++)
+        if (first.text[i] != second.text[i]) return 0;
+    return 1;
 }
 static int TokenEqualsNoCase(EXA_TOKEN token, const char *literal)
 {
@@ -253,10 +263,10 @@ static int FindBlock(EXA_LINE_READER *reader, const char *recipe, EXA_UINT32 rec
 /*===========================================================================
   Section 3 -- the export model.
 ===========================================================================*/
-enum { SLOT_EMPTY = 0, SLOT_CODE = 1, SLOT_FORWARDER = 2 };
+enum { SLOT_EMPTY = 0, SLOT_CODE = 1, SLOT_FORWARDER = 2, SLOT_ROUTINE = 3 };
 
-/* Export address table: per slot, what it holds -- a code RVA, or the pool
-   offset of a forwarder string. */
+/* Export address table: per slot, what it holds -- a code RVA, the pool
+   offset of a forwarder string, or the index of a routine (g_routines). */
 static EXA_BYTE   g_slotKind[EXA_MAX_EXPORTS];
 static EXA_UINT32 g_slotValue[EXA_MAX_EXPORTS];
 static EXA_BYTE   g_slotClaimed[EXA_MAX_EXPORTS];  /* taken by this recipe's pins */
@@ -276,6 +286,29 @@ static char       g_pool[EXA_MAX_STRING_BYTES];
 static EXA_UINT32 g_poolUsed;
 
 static EXA_UINT32 g_ordinalBase;
+
+/* Routines (tools/sysdll_routines.py has each one's listing and the reason):
+   machine code the block defines with a "routine" line and exports with
+   "entry" lines. WriteImage places each exported one after the export data,
+   at a 16-byte boundary, and resolves its calls there. */
+#define EXA_ROUTINE_ALIGNMENT     16u
+#define EXA_ROUTINE_HEADER_BYTES  16u     /* the entry header: jmp rel32 + INT3s */
+#define EXA_JMP_REL32_OPCODE    0xE9u
+#define EXA_CALL_REL32_OPCODE   0xE8u
+
+typedef struct _EXA_ROUTINE {
+    EXA_TOKEN  name;                                  /* as the recipe names it        */
+    EXA_BYTE   code[EXA_MAX_ROUTINE_BYTES];           /* every call field 0            */
+    EXA_UINT32 length;
+    EXA_UINT32 callCount;
+    EXA_UINT32 callField[EXA_MAX_ROUTINE_CALLS];      /* offset of each rel32 field    */
+    EXA_UINT32 callTarget[EXA_MAX_ROUTINE_CALLS];     /* RVA of the original code      */
+    EXA_UINT32 exported;                              /* an entry of this DLL uses it  */
+    EXA_UINT32 sectionOffset;                         /* where WriteImage placed it    */
+} EXA_ROUTINE;
+
+static EXA_ROUTINE g_routines[EXA_MAX_ROUTINES];
+static EXA_UINT32  g_routineCount;
 
 /* Copy a string into the pool; returns its offset, or ~0 when full. */
 static EXA_UINT32 PoolAdd(const char *text, EXA_UINT32 length)
@@ -370,6 +403,7 @@ static EXA_STATUS LoadExports(const EXA_PE *pe, EXA_UINT32 *exportRva, EXA_UINT3
                    !RvaToOffset(pe, ordinalTable, &ordinalOffset) || ordinalOffset + 2 * names > pe->size)))
         return EXA_BAD_IMAGE;
     g_poolUsed = 0;
+    g_routineCount = 0;
     for (i = 0; i < EXA_MAX_EXPORTS; i++) g_slotClaimed[i] = 0;
     for (i = 0; i < functions; i++) {
         EXA_UINT32 rva = Read32(pe->image + functionOffset + 4 * i);
@@ -417,9 +451,85 @@ static EXA_UINT32 OriginalCode(EXA_TOKEN which)
     return g_slotValue[slot];
 }
 
+/* Index of the routine the block defines under this name, or -1. */
+static int FindRoutine(EXA_TOKEN name)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < g_routineCount; i++)
+        if (TokensEqual(g_routines[i].name, name)) return (int)i;
+    return -1;
+}
+
+static int HexDigitValue(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+/* A routine's machine code from the recipe's hexadecimal text: whole bytes,
+   at most EXA_MAX_ROUTINE_BYTES, starting with the entry header (a jmp rel32
+   and INT3s: tools/sysdll_routines.py, "The entry shape"). 0 on success. */
+static int ParseRoutineCode(EXA_TOKEN hex, EXA_ROUTINE *routine)
+{
+    EXA_UINT32 i;
+    if (hex.length == 0 || (hex.length & 1) || hex.length / 2 > EXA_MAX_ROUTINE_BYTES) return 1;
+    for (i = 0; i < hex.length; i += 2) {
+        int high = HexDigitValue(hex.text[i]), low = HexDigitValue(hex.text[i + 1]);
+        if (high < 0 || low < 0) return 1;
+        routine->code[i / 2] = (EXA_BYTE)(high * 16 + low);
+    }
+    routine->length = hex.length / 2;
+    if (routine->length < EXA_ROUTINE_HEADER_BYTES || routine->code[0] != EXA_JMP_REL32_OPCODE) return 1;
+    return 0;
+}
+
+/* A routine's calls: "-" (none) or "call@OFFSET=Export" items separated by
+   commas. OFFSET is a rel32 field of the routine -- right after a call opcode,
+   zero in the recipe -- and Export must name ORIGINAL code of this DLL (the
+   routine calls the machine's own function). EXA_OK, EXA_BAD_RECIPE for a
+   malformed item, EXA_CONFLICT when this DLL lacks the export. */
+static EXA_STATUS ParseRoutineCalls(EXA_TOKEN calls, EXA_ROUTINE *routine, EXA_REPORT *report)
+{
+    static const char kCallPrefix[] = "call@";
+    const EXA_UINT32 prefixLength = sizeof(kCallPrefix) - 1;
+    EXA_UINT32 position = 0;
+    routine->callCount = 0;
+    if (TokenEquals(calls, "-")) return EXA_OK;
+    for (;;) {
+        EXA_TOKEN item, number, exportName;
+        EXA_UINT32 end = position, equals, field, target, i;
+        while (end < calls.length && calls.text[end] != ',') end++;
+        item.text = calls.text + position; item.length = end - position;
+        for (i = 0; i < prefixLength; i++)
+            if (i >= item.length || item.text[i] != kCallPrefix[i]) return EXA_BAD_RECIPE;
+        for (equals = prefixLength; equals < item.length && item.text[equals] != '='; equals++) { }
+        if (equals == prefixLength || equals + 1 >= item.length) return EXA_BAD_RECIPE;
+        number.text = item.text + prefixLength; number.length = equals - prefixLength;
+        exportName.text = item.text + equals + 1; exportName.length = item.length - equals - 1;
+        if (TokenNumber(number, &field) || field < 1 || routine->length < 4 || field > routine->length - 4 ||
+            routine->code[field - 1] != EXA_CALL_REL32_OPCODE || Read32(routine->code + field) != 0 ||
+            routine->callCount >= EXA_MAX_ROUTINE_CALLS)
+            return EXA_BAD_RECIPE;
+        target = OriginalCode(exportName);
+        if (target == 0) {
+            ReportProblem(report, "a routine calls a function this DLL does not have", exportName);
+            return EXA_CONFLICT;
+        }
+        routine->callField[routine->callCount] = field;
+        routine->callTarget[routine->callCount] = target;
+        routine->callCount++;
+        if (end == calls.length) return EXA_OK;
+        position = end + 1;
+    }
+}
+
 /* Apply the block's edits, in the order the build applied them: names for
-   ordinal-only exports, aliases (capturing original code before any redirect),
-   pinned forwarders, the other forwarders, redirects. */
+   ordinal-only exports, aliases (capturing original code before any redirect)
+   and routine definitions (their calls resolved to original code the same
+   way), pinned forwarders and entries, the other forwarders and entries,
+   redirects. */
 static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
 {
     EXA_TOKEN tokens[6];
@@ -452,6 +562,45 @@ static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
                 if (!SlotFree(slot)) { ReportProblem(report, "alias ordinal already used", tokens[1]); return EXA_CONFLICT; }
                 UseSlot(slot, SLOT_CODE, code);
                 report->aliases++;
+            } else if (TokenEquals(tokens[0], "routine") && count == 4) {
+                EXA_ROUTINE *routine;
+                EXA_STATUS callsStatus;
+                if (pass != 1) continue;
+                if (FindRoutine(tokens[1]) >= 0) { ReportProblem(report, "routine defined twice", tokens[1]); return EXA_BAD_RECIPE; }
+                if (g_routineCount >= EXA_MAX_ROUTINES) return EXA_TOO_LARGE;
+                routine = &g_routines[g_routineCount];
+                routine->name = tokens[1];
+                routine->exported = 0;
+                routine->sectionOffset = 0;
+                if (ParseRoutineCode(tokens[2], routine)) { ReportProblem(report, "bad routine code", tokens[1]); return EXA_BAD_RECIPE; }
+                callsStatus = ParseRoutineCalls(tokens[3], routine, report);
+                if (callsStatus != EXA_OK) {
+                    if (callsStatus == EXA_BAD_RECIPE) ReportProblem(report, "bad routine calls", tokens[1]);
+                    return callsStatus;
+                }
+                g_routineCount++;
+            } else if (TokenEquals(tokens[0], "entry") && count == 5) {
+                int pinned = TokenEquals(tokens[2], "pin"), named = !TokenEquals(tokens[3], "-"), routineIndex;
+                if (!pinned && !TokenEquals(tokens[2], "any")) { ReportProblem(report, "bad entry mode", tokens[2]); return EXA_BAD_RECIPE; }
+                if (pass != (pinned ? 2 : 3)) continue;
+                if (TokenNumber(tokens[1], &ordinal) || ordinal < g_ordinalBase) {
+                    ReportProblem(report, "bad ordinal", tokens[1]); return EXA_BAD_RECIPE;
+                }
+                routineIndex = FindRoutine(tokens[4]);
+                if (routineIndex < 0) { ReportProblem(report, "entry of an undefined routine", tokens[4]); return EXA_BAD_RECIPE; }
+                if (named && FindName(tokens[3]) >= 0) { report->entriesNative++; continue; }
+                slot = ordinal - g_ordinalBase;
+                if (!SlotFree(slot)) {
+                    if (pinned) { ReportProblem(report, "pinned ordinal already used", tokens[1]); return EXA_CONFLICT; }
+                    slot = g_originalSlotCount;            /* first free slot after the DLL's own */
+                    while (slot < EXA_MAX_EXPORTS && !SlotFree(slot)) slot++;
+                    if (slot >= EXA_MAX_EXPORTS) return EXA_TOO_LARGE;
+                    report->forwardersMoved++;
+                }
+                UseSlot(slot, SLOT_ROUTINE, (EXA_UINT32)routineIndex);
+                g_routines[routineIndex].exported = 1;
+                if (named && !AddName(tokens[3], slot)) return EXA_TOO_LARGE;
+                report->entriesAdded++;
             } else if (TokenEquals(tokens[0], "forward") && count == 5) {
                 int pinned = TokenEquals(tokens[2], "pin"), named = !TokenEquals(tokens[3], "-");
                 if (!pinned && !TokenEquals(tokens[2], "any")) { ReportProblem(report, "bad forward mode", tokens[2]); return EXA_BAD_RECIPE; }
@@ -495,6 +644,10 @@ static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
 /*===========================================================================
   Section 4 -- writing the augmented image.
 ===========================================================================*/
+/* Characteristics of the new section: initialised, readable data; with
+   routines also code that may be executed. */
+#define EXA_SECTION_DATA          0x40000040u   /* CNT_INITIALIZED_DATA | MEM_READ */
+#define EXA_SECTION_DATA_AND_CODE 0x60000060u   /* + CNT_CODE | MEM_EXECUTE        */
 /* The standard PE image checksum (CheckSumMappedFile): 16-bit one's-complement
    style sum with the CheckSum field taken as zero, plus the file length. */
 static EXA_UINT32 ImageChecksum(const EXA_BYTE *image, EXA_UINT32 size, EXA_UINT32 checksumOffset)
@@ -518,7 +671,7 @@ static EXA_STATUS WriteImage(const EXA_PE *pe, EXA_UINT32 directoryOffset, EXA_B
                              EXA_UINT32 outputCapacity, EXA_UINT32 *outputSize, EXA_REPORT *report)
 {
     EXA_UINT32 i, sectionEnd = 0, rawEnd = 0, firstRaw = 0xFFFFFFFFu;
-    EXA_UINT32 newVirtualAddress, newRaw, tablesSize, blobSize, blobRaw, totalSize;
+    EXA_UINT32 newVirtualAddress, newRaw, tablesSize, exportDataSize, blobSize, blobRaw, totalSize;
     EXA_UINT32 functionTable, nameTable, ordinalTable, stringsRva, newHeader, timeStamp;
     EXA_BYTE *blob;
     EXA_TOKEN none = { 0, 0 };
@@ -537,8 +690,18 @@ static EXA_STATUS WriteImage(const EXA_PE *pe, EXA_UINT32 directoryOffset, EXA_B
        section that the Debug directory addresses by file offset. */
     newRaw = AlignUp(rawEnd > pe->size ? rawEnd : pe->size, pe->fileAlignment);
 
+    /* The export data ([Export] covers exactly it), then each exported
+       routine at a 16-byte boundary -- outside that range, so its entry reads
+       as code. */
     tablesSize = 40 + 4 * g_slotCount + 4 * g_nameCount + 2 * g_nameCount;
-    blobSize = tablesSize + g_poolUsed;
+    exportDataSize = tablesSize + g_poolUsed;
+    blobSize = exportDataSize;
+    for (i = 0; i < g_routineCount; i++) {
+        if (!g_routines[i].exported) continue;
+        g_routines[i].sectionOffset = AlignUp(blobSize, EXA_ROUTINE_ALIGNMENT);
+        blobSize = g_routines[i].sectionOffset + g_routines[i].length;
+        report->routinesPlaced++;
+    }
     blobRaw = AlignUp(blobSize, pe->fileAlignment);
     totalSize = newRaw + blobRaw;
     *outputSize = totalSize;
@@ -578,7 +741,9 @@ static EXA_STATUS WriteImage(const EXA_PE *pe, EXA_UINT32 directoryOffset, EXA_B
     Write32(blob + 36, ordinalTable);
     for (i = 0; i < g_slotCount; i++) {
         EXA_UINT32 value = g_slotKind[i] == SLOT_FORWARDER ? stringsRva + g_slotValue[i]
-                         : g_slotKind[i] == SLOT_CODE ? g_slotValue[i] : 0;
+                         : g_slotKind[i] == SLOT_CODE ? g_slotValue[i]
+                         : g_slotKind[i] == SLOT_ROUTINE ? newVirtualAddress + g_routines[g_slotValue[i]].sectionOffset
+                         : 0;
         Write32(blob + 40 + 4 * i, value);
     }
     for (i = 0; i < g_nameCount; i++) {
@@ -587,18 +752,31 @@ static EXA_STATUS WriteImage(const EXA_PE *pe, EXA_UINT32 directoryOffset, EXA_B
     }
     CopyBytes(blob + tablesSize, (const EXA_BYTE *)g_pool, g_poolUsed);
 
-    /* Section header ".exfwd": initialised, readable data. */
+    /* The routines, each call resolved to the original code it names:
+       rel32 = target - (address of the next instruction). */
+    for (i = 0; i < g_routineCount; i++) {
+        const EXA_ROUTINE *routine = &g_routines[i];
+        EXA_UINT32 routineRva = newVirtualAddress + routine->sectionOffset, call;
+        if (!routine->exported) continue;
+        CopyBytes(blob + routine->sectionOffset, routine->code, routine->length);
+        for (call = 0; call < routine->callCount; call++)
+            Write32(blob + routine->sectionOffset + routine->callField[call],
+                    routine->callTarget[call] - (routineRva + routine->callField[call] + 4));
+    }
+
+    /* Section header ".exfwd": initialised, readable data -- and code when
+       it holds routines. */
     ZeroBytes(output + newHeader, 40);
     CopyBytes(output + newHeader, (const EXA_BYTE *)kExportSectionName, EXA_EXPORT_SECTION_NAME_LENGTH);
     Write32(output + newHeader + 8, blobSize);
     Write32(output + newHeader + 12, newVirtualAddress);
     Write32(output + newHeader + 16, blobRaw);
     Write32(output + newHeader + 20, newRaw);
-    Write32(output + newHeader + 36, 0x40000040u);
+    Write32(output + newHeader + 36, report->routinesPlaced ? EXA_SECTION_DATA_AND_CODE : EXA_SECTION_DATA);
     Write16(output + pe->fileHeader + 2, pe->sectionCount + 1);
     Write32(output + pe->optionalHeader + 56, AlignUp(newVirtualAddress + blobSize, pe->sectionAlignment));
     Write32(output + pe->directories, newVirtualAddress);           /* [Export] */
-    Write32(output + pe->directories + 4, blobSize);
+    Write32(output + pe->directories + 4, exportDataSize);
 
     /* Invalidate bindings to the original (see the header) and checksum. */
     timeStamp = Read32(output + pe->fileHeader + 4);
