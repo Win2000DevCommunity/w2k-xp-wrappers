@@ -3660,7 +3660,13 @@ WMIFLAG 8, XPLOOKUP 14, ADDRINFO 22, ADAPTADDR 19, CONNECTEX 33, TCPTABLE 34, RA
 STGOPT 25, CRYPT32 26, AESPROV 20, XPNAMES 185, XPEXP 93, UXTHEME 69, D3D9 20, DEVMODE 27, ADSSD 32, MDUMP
 29, VERSION 29 and 73, all 10 Office applications, OFFDOC 38 of 38. The uninstall check after it:
 "the machine is as Windows had it" -- the ten entries gone, crypt32's registered entries the ones the
-clean Windows 2000 image has, and the 25 system DLLs Windows' own originals.
+clean Windows 2000 image has, and the 25 system DLLs Windows' own originals. Steam on the run #58 machine (the
+lab CPU given SSE2; an RTL8139 card on QEMU's user network with no way out but one forwarded port; the
+guest's hosts file pointing store.steampowered.com at the lab's HTTPS server, whose chain is built as a
+web site's is -- root signed with SHA-256, intermediate signed with SHA-384, server certificate signed
+with SHA-256 -- and whose root was put in the machine's root store), "CREATE NEW ACCOUNT" pressed:
+Steam's browser opens https://store.steampowered.com/join/ with its padlock and draws the page; the
+lab server logged the request.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
