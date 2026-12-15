@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **789 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **791 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -177,7 +177,7 @@ HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 - ✓ `_vsnwprintf`
 - ✓ `bsearch`
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (91 exports)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (93 exports)
 
 Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
 `GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
@@ -185,7 +185,16 @@ Windows XP SP3's code with Windows 2000's answers -- the AlwaysOff policy read
 from the shared user data, execution allowed and permanent, a change refused
 with ERROR_ACCESS_DENIED after XP's own flag checks (exkernel_dep.c);
 `GetPerformanceInfo` is Windows XP's psapi function over the same four system
-information classes, forwarded by the augmented psapi.dll (exkernel_psapi.c)
+information classes, forwarded by the augmented psapi.dll (exkernel_psapi.c);
+`SetInformationJobObject` and `QueryInformationJobObject` carry Windows XP's
+**JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE** (the augmented kernel32 forwards both
+here; the genuine routines, kept at kernel32 ordinals 1137/1138, keep every
+other limit): the flag set, reported and cleared as XP's kernel does it, XP's
+refusals, and -- kept by the ExSvcHost service -- every process of the job
+ended with exit code 0 when its last handle is closed. Chromium's sandbox
+(Steam's web helper) sets it on every sandboxed process's job; Windows 2000's
+kernel refuses it (exkernel_jobclose.c, exsvchost_jobclose.c,
+include/exjobclose.h; `test/jobclosetest.c`)
 
 - ✓ `ActivateActCtx`
 - ✓ `AddRefActCtx`
@@ -265,6 +274,7 @@ information classes, forwarded by the augmented psapi.dll (exkernel_psapi.c)
 - ✓ `NumaVirtualQueryNode`
 - ✓ `QueryActCtxW`
 - ✓ `QueryDepthSList`
+- ✓ `QueryInformationJobObject`
 - ✓ `ReleaseActCtx`
 - ✓ `RemoveVectoredExceptionHandler`
 - ✓ `RestoreLastError`
@@ -272,6 +282,7 @@ information classes, forwarded by the augmented psapi.dll (exkernel_psapi.c)
 - ✓ `SetDllDirectoryW`
 - ✓ `SetFirmwareEnvironmentVariableA`
 - ✓ `SetFirmwareEnvironmentVariableW`
+- ✓ `SetInformationJobObject`
 - ✓ `SetProcessDEPPolicy`
 - ✓ `SetUserGeoID`
 - ✓ `TzSpecificLocalTimeToSystemTime`

@@ -176,6 +176,10 @@ if wait_for_serial 'GAES3-WMIFLAG-RC' 300; then
     log "WMI's locator with Windows XP's connection flags (CLSID_WbemLocator -> ExWbem) test:"
     grep -a 'WMIFLAG:\|GAES3-WMIFLAG' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-JOBCLOSE-RC' 300; then
+    log "Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (kernel32 -> ExKernel, ExSvcHost) test:"
+    grep -a 'JOBCLOSE:\|GAES3-JOBCLOSE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

@@ -353,6 +353,18 @@ clang $CFLAGS ../test/wmiflagstest.c -o wmiflagstest.obj
 lld-link $LDEXE wmiflagstest.obj kernel32.lib ole32.lib oleaut32.lib advapi32.lib /out:wmiflagstest.exe
 PES="$PES wmiflagstest.exe"
 
+echo "== jobclosetest.exe (on-target test of Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) =="
+# Run on Windows 2000 + ExWrapper (ExKernel's SetInformationJobObject /
+# QueryInformationJobObject and the ExSvcHost service) and on Windows XP SP3
+# (its own kernel): the flag set, reported and cleared as XP does, XP's
+# refusals (basic class, unknown flag, wrong object, missing access), and the
+# job's processes ended with exit code 0 when its last handle is closed --
+# also when the process holding it is ended. Starts copies of itself.
+# "JOBCLOSE:" lines, console and COM1.
+clang $CFLAGS ../test/jobclosetest.c -o jobclosetest.obj
+lld-link $LDEXE jobclosetest.obj kernel32.lib /out:jobclosetest.exe
+PES="$PES jobclosetest.exe"
+
 echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
 # Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and
 # on Windows XP SP3 (user32 + win32k's own): the device list, names and
@@ -497,10 +509,14 @@ PES="$PES wmiutilstest.exe"
 echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # A standalone service EXE (not a shim DLL): the SCM starts it as LocalSystem and
 # it launches the configured LocalService/NetworkService targets via ExAdvapi.
-# exsvchost_memcond.c keeps Windows XP's memory-resource condition events.
+# exsvchost_memcond.c keeps Windows XP's memory-resource condition events;
+# exsvchost_jobclose.c ends the processes of a job whose limits include XP's
+# JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE when its last handle is closed.
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_memcond.c -o exsvchost_memcond.obj
-lld-link $LDEXE exsvchost.obj exsvchost_memcond.obj kernel32.lib advapi32.lib /out:ExSvcHost.exe
+clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
+lld-link $LDEXE exsvchost.obj exsvchost_memcond.obj exsvchost_jobclose.obj kernel32.lib advapi32.lib \
+    /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
 
 echo "== ExSvcAcctd.exe (service-account prep + ObjectName '.\\' watcher) =="

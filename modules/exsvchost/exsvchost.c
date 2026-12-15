@@ -20,8 +20,11 @@
  * library and degrades to a clean error if ExAdvapi.dll is absent.
  *
  * As the one ExWrapper component that runs for the life of the system, it also
- * keeps Windows XP's memory-resource condition events, which the Windows 2000
- * kernel lacks (exsvchost_memcond.c).
+ * keeps two things Windows XP's kernel does and the Windows 2000 kernel lacks:
+ * the memory-resource condition events (exsvchost_memcond.c), and ending a
+ * job's processes when the job's last handle is closed, for the jobs whose
+ * limits include JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (exsvchost_jobclose.c --
+ * Chromium's sandbox, Steam's web helper).
  *
  * Usage:
  *     ExSvcHost.exe /install     register as a LocalSystem auto-start service,
@@ -108,6 +111,9 @@ typedef HANDLE (WINAPI *PFN_CreateThread)(void *sa, DWORD stack, void *startAddr
 
 /* The memory-resource condition events (exsvchost_memcond.c). */
 void ExsStartMemoryConditionMonitor(HANDLE stopEvent);
+
+/* Windows XP's kill-on-job-close (exsvchost_jobclose.c). */
+void ExsStartJobCloseGuardian(HANDLE stopEvent);
 
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
@@ -237,6 +243,12 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        Windows 2000 kernel lacks, for CreateMemoryResourceNotification
        (exsvchost_memcond.c, include/exmemcond.h). */
     ExsStartMemoryConditionMonitor(g_stopEvent);
+
+    /* End the processes of a job whose limits include Windows XP's
+       JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE when its last handle is closed, which
+       the Windows 2000 kernel cannot do; ExKernel's SetInformationJobObject
+       asks over a named pipe (exsvchost_jobclose.c, include/exjobclose.h). */
+    ExsStartJobCloseGuardian(g_stopEvent);
 
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;

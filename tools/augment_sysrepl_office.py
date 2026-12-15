@@ -147,6 +147,13 @@ passes every other call to the originals, kept at the aliases 1132..1136:
 Office's MSO.DLL and SharePoint Workspace's GROOVEEX.DLL refuse Windows 2000 in
 their DllMain, also in programs that are not Office (Explorer, a program that
 sends mail through Simple MAPI).
+SetInformationJobObject and QueryInformationJobObject are repointed at ExKernel
+(modules/exkernel/exkernel_jobclose.c), which adds Windows XP's
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE -- Windows 2000's kernel refuses it, and
+Chromium's sandbox sets it on the job of every sandboxed process, so Steam's
+web helper could start no page renderer; the ExSvcHost service ends a guarded
+job's processes when its last handle is closed. The originals stay at the
+aliases 1137 and 1138.
 
 oleaut32 gets Windows XP's OLE Automation additions (ExOleaut.dll,
 modules/exoleaut/):
@@ -578,13 +585,19 @@ CRYPTOAPI_REDIRECTS = (
 #    their DllMain, also in Explorer and in programs sending mail through Simple
 #    MAPI -- and a program given another version with Windows XP's rules, and
 #    pass every other call to the original. advapi32 and msvcrt import these
-#    functions, so ExVersion too imports kernel32 alone.
-# The ORDER is a contract with EX_NATIVE_KERNEL32_ROUTINE in exkernel_filecopy.c
-# (entries 0-1), EXNLS_NATIVE_ROUTINE in modules/exnls/exnls_private.h
-# (entries 2..31, EXNLS_FIRST_ALIAS_ORDINAL 1102) and EXV_NATIVE_ROUTINE in
-# modules/exversion/exversion_private.h (entries 32..36, EXV_FIRST_ALIAS_ORDINAL
-# 1132): the original of entry N stays reachable at ordinal
-# KERNEL32_FIRST_ALIAS + N. Never reorder; append only.
+#    functions, so ExVersion too imports kernel32 alone;
+#  * ExKernel (modules/exkernel/exkernel_jobclose.c): SetInformationJobObject
+#    and QueryInformationJobObject with Windows XP's
+#    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, which Windows 2000's kernel refuses
+#    and Chromium's sandbox sets on every sandboxed process's job (Steam's web
+#    helper could start no page renderer); the ExSvcHost service ends a
+#    guarded job's processes when its last handle is closed.
+# The ORDER is a contract with the table of modules/exkernel/exkernel_native.c
+# (entries 0-1 and 37-38, exkernel_native.h), EXNLS_NATIVE_ROUTINE in
+# modules/exnls/exnls_private.h (entries 2..31, EXNLS_FIRST_ALIAS_ORDINAL 1102)
+# and EXV_NATIVE_ROUTINE in modules/exversion/exversion_private.h (entries
+# 32..36, EXV_FIRST_ALIAS_ORDINAL 1132): the original of entry N stays
+# reachable at ordinal KERNEL32_FIRST_ALIAS + N. Never reorder; append only.
 KERNEL32_FIRST_ALIAS = 1100
 KERNEL32_REDIRECTS = (
     ("CopyFileExW", "ExKernel"), ("CopyFileExA", "ExKernel"),
@@ -600,7 +613,8 @@ KERNEL32_REDIRECTS = (
     ("EnumCalendarInfoExW", "ExNls"), ("EnumCalendarInfoExA", "ExNls"),
     ("GetStringTypeExW", "ExNls"),
     ("GetVersion", "ExVersion"), ("GetVersionExA", "ExVersion"), ("GetVersionExW", "ExVersion"),
-    ("VerifyVersionInfoA", "ExVersion"), ("VerifyVersionInfoW", "ExVersion"))
+    ("VerifyVersionInfoA", "ExVersion"), ("VerifyVersionInfoW", "ExVersion"),
+    ("SetInformationJobObject", "ExKernel"), ("QueryInformationJobObject", "ExKernel"))
 
 # oleaut32 exports repointed at ExOleaut (modules/exoleaut/): the Variant and
 # SafeArray routines whose Windows 2000 code refuses VT_I8/VT_UI8, the BSTR

@@ -242,3 +242,14 @@ SleepEx@8
     DeviceIoControl@32
     ReadFileEx@20
     SetThreadPriority@8
+    CreateNamedPipeW@32
+    ConnectNamedPipe@8
+    DisconnectNamedPipe@4
+    TerminateJobObject@8
+    TransactNamedPipe@28
+    WaitNamedPipeW@8
+    SetNamedPipeHandleState@16
+    CreateJobObjectW@8
+    SetInformationJobObject@16
+    AssignProcessToJobObject@8
+    CreatePipe@16

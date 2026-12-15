@@ -191,6 +191,12 @@ rem     WBEM_FLAG_CONNECT_USE_MAX_WAIT, Steam's own BIOS read, the argument
 rem     checks, the other flags against the system's own wbemprox.dll
 if exist %SRC%\WMIFLAGT.EXE %SRC%\WMIFLAGT.EXE
 if exist %SRC%\WMIFLAGT.EXE echo GAES3-WMIFLAG-RC=%errorlevel% >COM1
+rem     Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE through the installed
+rem     kernel32.dll (-> ExKernel, and the ExSvcHost service, which ends a
+rem     job's processes when its last handle is closed): Chromium's sandbox
+rem     (Steam's web helper) sets it on every sandboxed process's job
+if exist %SRC%\JOBCLOSE.EXE %SRC%\JOBCLOSE.EXE
+if exist %SRC%\JOBCLOSE.EXE echo GAES3-JOBCLOSE-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

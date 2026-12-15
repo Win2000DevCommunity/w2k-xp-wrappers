@@ -99,6 +99,14 @@ NtMakePermanentObject, NtCompareTokens, NtCreateProcessEx (extended create).
 W2K-absent processor-topology class, is now shipped via the ExNtdll
 NtQuerySystemInformation foundation — see the NUMA-family section below.)
 
+### A7. Job objects: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE -- DONE (user mode + the ExSvcHost service, 2026-12-15)
+Windows XP's kernel ends every process of a job whose limits include the flag when the job's last
+handle is closed (PspJobClose); Windows 2000's kernel refuses the flag and has no such step. Built
+without a driver, as A1 was: kernel32's SetInformationJobObject / QueryInformationJobObject
+(ExKernel, forwarded by the augmented kernel32) keep the flag's contract, and the ExSvcHost service
+holds a handle to each such job and ends its processes when that handle is the only one left. See
+"Steam on Windows 2000, step 7" (Chromium's sandbox needs it for every sandboxed process).
+
 ---
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
@@ -3439,6 +3447,118 @@ is as Windows had it", CLSID_WbemLocator's registration Windows' own again and E
 on the run #56 machine, under LTRACE: ExWbem.dll, wbemprox.dll, wbemcomn.dll, then wbemsvc.dll and
 fastprox.dll -- the BIOS connection and its results, the WMI DLLs Windows XP's Steam.exe loads --, 99
 DLL loads, no unhandled exception.
+
+### Steam on Windows 2000, step 7: Steam's web browser -- Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (ExKernel, ExSvcHost) (2026-12-15)
+
+**How it was found.** Steam's store, community and sign-up pages are drawn by its web helper
+(`bin\cef\cef.winxp\steamwebhelper.exe` with `libcef.dll`: Chromium Embedded 3.2623, Chromium 49, the
+last Chromium for Windows XP). Steam starts it at once when its browser is enabled -- and it enables
+it only on a processor with SSE2: `bin\chromehtml.dll` (reverse-engineered, the check next to the
+"-no-browser ... unconditionally disables CEF" switch) reads tier0's CPUInformation and leaves the
+browser off without SSE2, which Chromium 49 requires. The lab's virtual machines emulate a Pentium III
+(no SSE2), so in every run before this one the browser was off on Windows XP and Windows 2000 alike
+("The Steam Browser is disabled" for the "CREATE NEW ACCOUNT" page) and the web helper never ran. Any
+machine a user runs Steam on has SSE2. With the lab CPU given SSE2 (QEMU `-cpu pentium3,+sse2`), Steam
+under LTRACE, "CREATE NEW ACCOUNT" pressed:
+* Windows XP SP3: the web helper starts with Steam, its page renderer (`--type=renderer`, sandboxed)
+  when the page opens, and the page shows Steam's own error page "Error Code: -106" (the lab machine has
+  no network: net::ERR_INTERNET_DISCONNECTED).
+* Windows 2000 + ExWrapper: the web helper starts the same way, but at the click its log says
+  `child_process_launcher.cc(443)] Failed to launch child process`, no renderer process appears, and
+  the page stays black.
+
+Chromium's sandbox puts every sandboxed process in a job object of its own (sandbox::Job::Init,
+JOB_LOCKDOWN): JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, LimitFlags 0x2408, so that the sandboxed processes end with the
+browser that started them. On Windows 2000 that SetInformationJobObject fails, and with it the launch.
+Confirmed live with gdb on QEMU's stub: a breakpoint at Windows 2000's kernel32!SetInformationJobObject
+taking 0x2000 out of that one call, and the sandboxed renderer started -- the rest of the sandbox's
+set-up succeeded on Windows 2000's kernel -- and the page was drawn.
+
+**The two kernels** (reverse-engineered, ntoskrnl 5.0.2195 of SP4 and 5.1.2600.5512):
+* NtSetInformationJobObject: the valid LimitFlags are `~(((class != 2) - 1) & 0xFFFFC100) + 0x3FFF`
+  on XP -- 0x3FFF for JobObjectExtendedLimitInformation, 0xFF for the basic class -- and the same
+  expression with 0xE100 + 0x1FFF on Windows 2000: 0x1FFF and 0xFF. KILL_ON_JOB_CLOSE (0x2000) is the
+  one difference, refused with STATUS_INVALID_PARAMETER. On both, the handle is referenced
+  (JOB_OBJECT_SET_ATTRIBUTES, PsJobType) before the flags are validated, a basic-class set keeps the
+  job's extended flags, and an extended-class set replaces all of them.
+* NtQueryInformationJobObject: the basic and the extended class both return the job's whole
+  LimitFlags.
+* PspJobClose, the job type's close procedure: when the LAST handle is closed and the flag is set,
+  PspTerminateAllProcessesInJob(job, STATUS_SUCCESS, FALSE) -- every process of the job ends with exit
+  code 0 -- before the completion port is let go. Windows 2000's PspJobClose only lets the port go.
+
+**What ExWrapper does.** The flag's validation and report are the job's API; the kill is a kernel
+event Windows 2000 has no hook for. So the work is split as ExWrapper already splits XP's memory
+condition events:
+* The augmented kernel32 forwards SetInformationJobObject and QueryInformationJobObject to ExKernel
+  (`modules/exkernel/exkernel_jobclose.c`; KERNEL32_REDIRECTS, the originals kept at the ordinal-only
+  aliases 1137 and 1138; `exkernel_native.c` now finds every ExKernel original, CopyFileEx's too). For
+  the extended class with the flag, ExKernel first asks the ExSvcHost service to GUARD the job, then
+  Windows 2000's routine sets the other limits from a copy without the flag; if that fails, the job is
+  put back as it was and Windows 2000's error returned -- the call changes nothing, as on XP. An
+  extended set without the flag stops the guard (UNGUARD). A basic or extended limit query adds the
+  flag when the service guards the job (a NULL handle: the caller's own job). Every other class goes to
+  Windows 2000's routine untouched.
+* ExSvcHost (`modules/exsvchost/exsvchost_jobclose.c`, the protocol in `include/exjobclose.h`), the
+  LocalSystem service that runs for the life of the system, takes its own handle to each guarded job.
+  Its handle is counted in the job's handle count: when that count is down to 1, every program handle
+  is gone -- the moment XP's PspJobClose runs -- and it ends the job's processes,
+  TerminateJobObject(job, 0), and closes its handle. It looks at once when a process that asked for a
+  guard ends (the usual end of a job's last handle: the browser ended or crashed) and every 200 ms
+  while it guards any job. Jobs are told apart by the object's kernel address in the system handle
+  table (NtQuerySystemInformation class 16, the service's own handle's entry).
+* The request goes over a named pipe. The service opens the requesting process while impersonating
+  the pipe client -- so a client names only a process it could open for PROCESS_DUP_HANDLE itself --
+  and takes the job handle from it, requiring what the kernel requires: a job handle
+  (ERROR_INVALID_HANDLE otherwise, the kernel's answer for a wrong type), JOB_OBJECT_SET_ATTRIBUTES to
+  guard or unguard (ERROR_ACCESS_DENIED), JOB_OBJECT_QUERY to ask. The service's own handle gets
+  JOB_OBJECT_TERMINATE from the service's rights, because XP's kernel needs no access to end the
+  processes. NETWORK is denied the pipe. A calling thread's impersonation is set aside for the request
+  and put back after it.
+
+Where it differs from Windows XP, each noted in the sources: a handle closed by a program that keeps
+running ends the job's processes up to 200 ms later (on XP during the CloseHandle itself; a program's
+end is seen at once); a NAMED job's name stays reachable until the service lets the job go (on XP it
+goes with the last program handle); a program calling ntdll's NtSetInformationJobObject itself still
+meets Windows 2000's kernel (kernel32's callers -- Chromium's sandbox among them -- do not); and with
+the service stopped the flag is refused with ERROR_SERVICE_NOT_ACTIVE rather than accepted without the
+behaviour it asks for. Windows 2000's own users of the two functions (winlogon.exe, rpcss.dll,
+appwiz.cpl, perfproc.dll) set and query other limits and are passed through.
+
+**Not taken yet: network location awareness.** On Windows 2000 the web helper's log also says
+`network_change_notifier_win.cc(170)] WSALookupServiceBegin failed with: 10108`: Chromium asks
+Windows XP's Network Location Awareness namespace (NS_NLA, served by XP's mswsock.dll and its NLA
+service) whether any network is connected; Windows 2000 has no such namespace provider
+(WSASERVICE_NOT_FOUND), so Chromium takes the connection type as unknown -- that is, online. With a
+network nothing changes; without one Steam's page says "Error Code: -105" (the name lookup failed)
+where Windows XP says "-106" (no connection), and pages see navigator.onLine as true. Windows XP's NLA
+(a namespace provider and a service) is one of the next pieces for Steam's browser.
+
+**Found for the next step: SHA-2 certificate signatures.** Chromium has the operating system verify a
+server's certificate chain (crypt32's CertGetCertificateChain). Windows 2000's crypt32 knows no SHA-2
+signature algorithm: its OID table ends at sha1RSA (1.2.840.113549.1.1.5), where Windows XP SP3's has
+sha256RSA, sha384RSA and sha512RSA (1.2.840.113549.1.1.11 to .13) and the SHA-2 hashes
+(2.16.840.1.101.3.4.2.1 to .3), verified with the PROV_RSA_AES provider. Steam's HTTPS pages (and any
+site whose certificate is signed with SHA-256) need Windows XP SP3's SHA-2 support in crypt32.
+
+**Verified.** `test/jobclosetest.c` (JOBCLOSE.EXE, in GOFFAES3 after WMIFLAGT; it starts copies of
+itself as job members and as a job's owner): the flag set, reported by the extended and the basic
+query, kept by a basic set, cleared by an extended set; the basic class's refusal and an unknown flag's
+(ERROR_INVALID_PARAMETER, the job left as it was -- unmarked, or still marked); an event handle and a
+closed handle value (ERROR_INVALID_HANDLE); a handle without JOB_OBJECT_SET_ATTRIBUTES
+(ERROR_ACCESS_DENIED); a member and the process it started ended with exit code 0 when the job's only
+handle is closed; a member running on while a second handle is open and ended when that one is closed;
+a member running on without the flag; a member ended, exit code 0, when the process holding the job's
+only handle is ended with TerminateProcess; a member asking about its own job (a NULL handle) told the
+flag. Windows XP SP3: 16 of 16, the members ended within the CloseHandle (0 ms). Upgrade acceptance run
+#57 (Windows 2000 + the package; the augmented kernel32's two new forwarders in place, 25 system DLLs
+augmented): JOBCLOSE 16 of 16, the same answers -- the members ended 141 ms after an explicit close (the
+service's look every 200 ms) and 16 ms after their owner was ended (the service waits on it) -- and
+every other test as before: XPLOOKUP 14, WMIFLAG 8, RAWINPUT 25, ADDRINFO 22, CONNECTEX 33, CREDUI 21,
+STGOPT 25, XPNAMES 185, XPEXP 93, UXTHEME 69, D3D9 20, DEVMODE 27, ADSSD 32, MDUMP 29, VERSION 29 and
+73, all 10 Office applications, OFFDOC 38 of 38. The uninstall check after it: "the machine is as Windows
+had it". Steam on the run #57 machine, the lab CPU given SSE2, under LTRACE, "CREATE NEW ACCOUNT" pressed: the web helper starts with Steam, the sandboxed renderer at the click (as on Windows XP), and the page shows Steam's error page, "Error Code: -105" -- Windows XP's says -106, the network location difference above.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 

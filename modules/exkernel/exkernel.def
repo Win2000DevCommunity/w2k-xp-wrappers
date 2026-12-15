@@ -142,3 +142,12 @@ EXPORTS
     ;     kept at kernel32 ordinals 1100/1101 -- do the copy ---
     CopyFileExW=ExKernelCopyFileExW
     CopyFileExA=ExKernelCopyFileExA
+    ; --- Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (exkernel_jobclose.c):
+    ;     the augmented kernel32 forwards SetInformationJobObject and
+    ;     QueryInformationJobObject here (KERNEL32_REDIRECTS); the genuine
+    ;     routines -- kept at kernel32 ordinals 1137/1138 -- keep every other
+    ;     limit, and the ExSvcHost service ends a guarded job's processes when
+    ;     its last handle is closed (exsvchost_jobclose.c, include/exjobclose.h).
+    ;     Chromium's sandbox (Steam's web helper) needs it for every renderer ---
+    SetInformationJobObject=ExKernelSetInformationJobObject
+    QueryInformationJobObject=ExKernelQueryInformationJobObject

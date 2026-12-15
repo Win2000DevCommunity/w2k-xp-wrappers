@@ -344,6 +344,8 @@ alias 1133 GetVersionExA
 alias 1134 GetVersionExW
 alias 1135 VerifyVersionInfoA
 alias 1136 VerifyVersionInfoW
+alias 1137 SetInformationJobObject
+alias 1138 QueryInformationJobObject
 redirect CompareStringA ExNls.CompareStringA
 redirect CompareStringW ExNls.CompareStringW
 redirect CopyFileExA ExKernel.CopyFileExA
@@ -379,6 +381,8 @@ redirect GetVersionExW ExVersion.GetVersionExW
 redirect IsValidLocale ExNls.IsValidLocale
 redirect LCMapStringA ExNls.LCMapStringA
 redirect LCMapStringW ExNls.LCMapStringW
+redirect QueryInformationJobObject ExKernel.QueryInformationJobObject
+redirect SetInformationJobObject ExKernel.SetInformationJobObject
 redirect VerifyVersionInfoA ExVersion.VerifyVersionInfoA
 redirect VerifyVersionInfoW ExVersion.VerifyVersionInfoW
 end

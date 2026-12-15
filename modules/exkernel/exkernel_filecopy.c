@@ -90,12 +90,11 @@
  * directly, and MoveFile* and PrivCopyFileExW call the worker directly, so
  * none of them is affected (none of them passes the XP flag; CopyFileExA is
  * redirected for its own callers). The genuine routines stay at
- * ordinal-only aliases of kernel32 (ordinals 1100 and 1101, in the order of
- * EX_NATIVE_KERNEL32_ROUTINE below -- a contract with that tool), which add
- * no name to kernel32's export table. On a kernel32 that does not forward
- * these names (a plain Windows 2000), the names themselves are the genuine
- * routines. A forwarding kernel32 without its aliases is detected (the name
- * leads back here) and refused instead of recursing.
+ * ordinal-only aliases of kernel32 (ordinals 1100 and 1101 -- a contract with
+ * that tool), which add no name to kernel32's export table;
+ * exkernel_native.c finds them (on a plain Windows 2000 kernel32 the names
+ * themselves are the genuine routines, and a forwarding kernel32 without its
+ * aliases is detected and refused instead of recursing).
  *
  * The ANSI form converts nothing itself: the genuine CopyFileExA converts
  * the names with the code page the process's file APIs use (ANSI or OEM,
@@ -103,6 +102,7 @@
  * and no module file name is involved anywhere.
  *============================================================================*/
 #include "excore.h"
+#include "exkernel_native.h"
 
 /*---------------------------------------------------------------------------
   The COPY_FILE_* flags of Windows XP (winbase.h).
@@ -133,11 +133,6 @@ typedef BOOL (WINAPI *PFN_CopyFileExA)(LPCSTR existingFileName, LPCSTR newFileNa
                                        BOOL *cancel, DWORD copyFlags);
 
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD error);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR moduleName);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR procedureName);
-__declspec(dllimport) LONG    WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange,
-                                                                LONG comparand);
-__declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *target, LONG value);
 
 BOOL WINAPI ExKernelCopyFileExW(LPCWSTR existingFileName, LPCWSTR newFileName,
                                 LPPROGRESS_ROUTINE progressRoutine, LPVOID progressData,
@@ -145,94 +140,6 @@ BOOL WINAPI ExKernelCopyFileExW(LPCWSTR existingFileName, LPCWSTR newFileName,
 BOOL WINAPI ExKernelCopyFileExA(LPCSTR existingFileName, LPCSTR newFileName,
                                 LPPROGRESS_ROUTINE progressRoutine, LPVOID progressData,
                                 BOOL *cancel, DWORD copyFlags);
-
-/*===========================================================================
-  The genuine Windows 2000 routines behind the redirected kernel32 exports.
-
-  The ORDER of EX_NATIVE_KERNEL32_ROUTINE is a contract with
-  tools/augment_sysrepl_office.py (KERNEL32_REDIRECTS): the original of
-  entry N stays reachable at kernel32 ordinal
-  EX_NATIVE_KERNEL32_FIRST_ALIAS_ORDINAL + N. Never reorder; append only,
-  in both places.
-===========================================================================*/
-#define EX_NATIVE_KERNEL32_FIRST_ALIAS_ORDINAL 1100
-
-typedef enum _EX_NATIVE_KERNEL32_ROUTINE {
-    ExNativeCopyFileExW = 0,
-    ExNativeCopyFileExA = 1,
-    ExNativeKernel32RoutineCount
-} EX_NATIVE_KERNEL32_ROUTINE;
-
-/* Per routine: its kernel32 name (used only where kernel32 does not forward
-   it) and our own entry point of the same name -- the address the name
-   resolves to when kernel32 DOES forward it, which must never be taken for
-   the native routine. */
-typedef struct _EX_NATIVE_KERNEL32_ENTRY {
-    const char *name;
-    const void *ownEntryPoint;
-} EX_NATIVE_KERNEL32_ENTRY;
-
-static const EX_NATIVE_KERNEL32_ENTRY NativeKernel32Entries[ExNativeKernel32RoutineCount] = {
-    { "CopyFileExW", (const void *)ExKernelCopyFileExW },
-    { "CopyFileExA", (const void *)ExKernelCopyFileExA },
-};
-
-/* Resolution state per routine. A routine resolves to the same address in
-   every thread, so concurrent first calls may each look it up; one of them
-   (elected by an interlocked compare-exchange) records the result, and the
-   interlocked store of the final state publishes the address with it, so a
-   thread that reads RESOLVED also reads the address. */
-#define NATIVE_UNRESOLVED   0
-#define NATIVE_RECORDING    1
-#define NATIVE_RESOLVED     2
-#define NATIVE_UNREACHABLE  3
-
-static LONG volatile g_nativeKernel32State[ExNativeKernel32RoutineCount];
-static void         *g_nativeKernel32Address[ExNativeKernel32RoutineCount];
-
-/* Look the routine up in kernel32 (always loaded: every process that can
-   call us has it). Returns the genuine routine, or NULL when it cannot be
-   reached safely. */
-static void *LookUpNativeKernel32Routine(EX_NATIVE_KERNEL32_ROUTINE routine)
-{
-    static const WCHAR kernel32Name[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
-    HMODULE kernel32 = GetModuleHandleW(kernel32Name);
-    DWORD aliasOrdinal = EX_NATIVE_KERNEL32_FIRST_ALIAS_ORDINAL + (DWORD)routine;
-    void *found;
-
-    if (kernel32 == NULL) return NULL;
-
-    /* 1. The ordinal-only alias of the untouched original (augmented kernel32). */
-    found = (void *)GetProcAddress(kernel32, (LPCSTR)(ULONG_PTR)aliasOrdinal);
-
-    /* 2. No alias: a kernel32 that does not forward the name, whose name IS
-          the genuine routine -- unless the name leads back here, which means
-          a forwarding kernel32 without its aliases (never call that). */
-    if (found == NULL) {
-        found = (void *)GetProcAddress(kernel32, NativeKernel32Entries[routine].name);
-        if (found == NativeKernel32Entries[routine].ownEntryPoint) found = NULL;
-    }
-    return found;
-}
-
-static void *NativeKernel32Routine(EX_NATIVE_KERNEL32_ROUTINE routine)
-{
-    LONG state = InterlockedCompareExchange(&g_nativeKernel32State[routine], NATIVE_UNRESOLVED,
-                                            NATIVE_UNRESOLVED);
-    void *address;
-
-    if (state == NATIVE_RESOLVED)    return g_nativeKernel32Address[routine];
-    if (state == NATIVE_UNREACHABLE) return NULL;
-
-    address = LookUpNativeKernel32Routine(routine);
-    if (InterlockedCompareExchange(&g_nativeKernel32State[routine], NATIVE_RECORDING, NATIVE_UNRESOLVED) ==
-        NATIVE_UNRESOLVED) {
-        g_nativeKernel32Address[routine] = address;
-        InterlockedExchange(&g_nativeKernel32State[routine],
-                            address != NULL ? NATIVE_RESOLVED : NATIVE_UNREACHABLE);
-    }
-    return address;
-}
 
 /*---------------------------------------------------------------------------
   Windows XP's flag check, then the flags the Windows 2000 engine is given.
@@ -261,7 +168,7 @@ BOOL WINAPI ExKernelCopyFileExW(LPCWSTR existingFileName, LPCWSTR newFileName,
     DWORD engineCopyFlags;
 
     if (!TranslateXpCopyFlags(copyFlags, &engineCopyFlags)) return FALSE;
-    nativeCopyFileExW = (PFN_CopyFileExW)NativeKernel32Routine(ExNativeCopyFileExW);
+    nativeCopyFileExW = (PFN_CopyFileExW)ExKernelNativeKernel32Routine(ExNativeCopyFileExW);
     if (nativeCopyFileExW == NULL) {
         SetLastError(ERROR_PROC_NOT_FOUND);
         return FALSE;
@@ -278,7 +185,7 @@ BOOL WINAPI ExKernelCopyFileExA(LPCSTR existingFileName, LPCSTR newFileName,
     DWORD engineCopyFlags;
 
     if (!TranslateXpCopyFlags(copyFlags, &engineCopyFlags)) return FALSE;
-    nativeCopyFileExA = (PFN_CopyFileExA)NativeKernel32Routine(ExNativeCopyFileExA);
+    nativeCopyFileExA = (PFN_CopyFileExA)ExKernelNativeKernel32Routine(ExNativeCopyFileExA);
     if (nativeCopyFileExA == NULL) {
         SetLastError(ERROR_PROC_NOT_FOUND);
         return FALSE;
