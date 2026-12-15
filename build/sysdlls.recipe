@@ -767,10 +767,6 @@ forward 504 any WSANSPIoctl ExWsock.WSANSPIoctl
 forward 505 any GetAddrInfoW ExWsock.GetAddrInfoW
 forward 506 any FreeAddrInfoW ExWsock.FreeAddrInfoW
 forward 507 any GetNameInfoW ExWsock.GetNameInfoW
-alias 1100 WSALookupServiceNextW
-alias 1101 WSALookupServiceNextA
-redirect WSALookupServiceNextA ExWsock.WSALookupServiceNextA
-redirect WSALookupServiceNextW ExWsock.WSALookupServiceNextW
 end
 dll WTSAPI32.DLL 5.0.2134.1
 forward 33 any WTSRegisterSessionNotification ExUser.WTSRegisterSessionNotification

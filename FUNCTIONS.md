@@ -753,7 +753,7 @@ Windows 2000 counterpart) is not imported by `d3d8thk.dll` and not exported.
 - ✓ `DdEntry55` (NtGdiDdUpdateOverlay, Windows 2000 service 0x1061, 12 argument bytes)
 - ✓ `DdEntry56` (NtGdiDdWaitForVerticalBlank, Windows 2000 service 0x1062, 8 argument bytes)
 
-## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL, MSAFD.DLL  (46 exports)
+## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL, MSAFD.DLL  (44 exports)
 
 Winsock and IP Helper additions; the ICMP echo functions are Windows XP SP3's
 iphlpapi code (exwsock_icmp.c); the TCP/UDP owner tables and the statistics
@@ -785,10 +785,11 @@ ExSvcHost (exsvchost_nla.c) over XP's LPC protocol (include/exnla.h), what
 changed since the last enumeration, friendly names for the user and for all
 users (exwsock_nla.c); `WSANSPIoctl` is Windows XP's ws2_32 function over
 Windows 2000's own name space queries -- its argument checks, the one provider
-with an NSPIoctl, the query marked so that a lookup notified of a change goes
-back to that provider (exwsock_nsquery.c) -- and the augmented ws2_32
-redirects `WSALookupServiceNextW` / `WSALookupServiceNextA` here for that
-(the originals at ordinals 1100/1101, called after); `test/nlatest.c`
+with an NSPIoctl, and XP's mark on the lookup, after which a lookup that
+reported everything goes back to that provider: kept on Windows 2000's own
+lookup object by the provider (exwsock_nsquery.c), since ws2_32's own exports
+may not be repointed (WSAStartup checks that 106 of them, the
+WSALookupService functions among them, are its own); `test/nlatest.c`
 
 - ✓ `AllocateAndGetTcpExTable2FromStack`
 - ✓ `AllocateAndGetTcpExTableFromStack`
@@ -826,8 +827,6 @@ redirects `WSALookupServiceNextW` / `WSALookupServiceNextA` here for that
 - ✓ `IcmpSendEcho2`
 - ✓ `NSPStartup` (the NLA name space provider's entry point)
 - ✓ `NhGetInterfaceNameFromDeviceGuid`
-- ✓ `WSALookupServiceNextA` (ws2_32's, wrapped: back to the provider after a change notification)
-- ✓ `WSALookupServiceNextW` (ws2_32's, wrapped: back to the provider after a change notification)
 - ✓ `WSANSPIoctl`
 - ✓ `WSPStartup` (msafd.dll's, wrapped: ConnectEx, DisconnectEx, SO_UPDATE_CONNECT_CONTEXT)
 - ✓ `do_echo_rep`

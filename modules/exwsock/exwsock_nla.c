@@ -62,6 +62,13 @@
     after it with the provider identifier afterwards): NSPStartup fills only
     what the caller's table holds, as XP's providers do. WSANSPIoctl
     (exwsock_nsquery.c) reaches NSPIoctl directly.
+  * Windows XP's ws2_32 marks its lookup object when a change notification
+    was asked for and goes back to this provider when the lookup reported
+    everything; Windows 2000's has no such mark and its WSALookupServiceNext
+    may not be replaced. The provider's lookup keeps the mark and its link to
+    the Windows 2000 lookup (exwsock_nsquery.h), and whenever its Next fails
+    it keeps the Windows 2000 lookup on itself (NlaFailNext,
+    exwsock_nsquery.c).
   * The service is ExSvcHost's (EXNLA_HOST_SERVICE_NAME): when the port
     cannot be reached, that service is started, as XP starts "Nla".
   * The module is pinned in memory the first time the provider starts: the
@@ -77,6 +84,7 @@
 ===========================================================================*/
 #include "excore.h"
 #include "exnla.h"
+#include "exwsock_nsquery.h"
 
 /*---------------------------------------------------------------------------
   Windows definitions (winsock2.h, ws2spi.h, nspapi.h, winbase.h, winreg.h,
@@ -408,8 +416,11 @@ typedef struct _NLA_LOOKUP {
     FILETIME              UserKeyWriteTime;
     NLA_NETWORK_SET       Previous;               /* what was reported before the change */
     NLA_NETWORK_SET       Current;
-    BOOL                  ChangeNotificationRequested;  /* set by WSANSPIoctl, see
-                                                           exwsock_nsquery.c       */
+    BOOL                  ChangeNotificationRequested;  /* XP's mark on its own lookup
+                                                           object: set by WSANSPIoctl */
+    EXWS_NSQUERY_BINDING  OwnerQuery;             /* the Windows 2000 lookup that owns
+                                                     this one, once marked
+                                                     (exwsock_nsquery.h)            */
 } NLA_LOOKUP;
 
 static LONG volatile         g_startupCount = -1;  /* -1: not started, 0: starting */
@@ -920,6 +931,7 @@ static ULONG NlaChangeDiscernable(NLA_LOOKUP *lookup)
 static void NlaEndLookup(NLA_LOOKUP *lookup)
 {
     EXNLA_MESSAGE message;
+    ExWsockNsQueryRelease(&lookup->OwnerQuery);   /* nothing of this lookup stays current */
     NlaPrepareMessage(&message, EXNLA_REQUEST_CANCEL_NOTIFY);
     message.QueryIdentifier = (ULONG)(ULONG_PTR)lookup;
     g_ntdll.NtRequestWaitReplyPort(g_servicePort, &message.Header, &message.Header);
@@ -1596,6 +1608,21 @@ static DWORD NlaRefreshLookup(NLA_LOOKUP *lookup)
     return 0;
 }
 
+/* Next fails (WSA_E_NO_MORE or an error; never WSAEFAULT, after which
+   Winsock stays on the provider anyway). Windows XP's ws2_32 comes back to
+   this provider at the lookup's next call once a change notification was
+   asked for; on Windows 2000 the provider keeps the lookup on itself now
+   (exwsock_nsquery.c). Unlocks the lookup and ends the call. */
+static INT NlaFailNext(NLA_LOOKUP *lookup, DWORD error)
+{
+    if (lookup->ChangeNotificationRequested)
+        ExWsockNsQueryKeepProvider(&lookup->OwnerQuery);
+    LeaveCriticalSection(&lookup->Lock);
+    NlaLeaveCall();
+    SetLastError(error);
+    return -1;
+}
+
 /* NSPLookupServiceNext: one network per call. After the enumeration ended,
    a later call reports what changed since -- the networks gone
    (RESULT_IS_DELETED), changed (RESULT_IS_CHANGED) and new
@@ -1629,12 +1656,8 @@ INT WINAPI ExWsockNlaLookupServiceNext(HANDLE lookupHandle, DWORD controlFlags, 
     }
     if ((controlFlags & EXWS_LUP_RETURN_ALL) == EXWS_LUP_RETURN_ALL)
         controlFlags = (controlFlags & ~EXWS_LUP_RETURN_ALL) | EXWS_NLA_RETURN_PARTS;
-    if (controlFlags & ~EXWS_NLA_RETURN_PARTS) {
-        LeaveCriticalSection(&lookup->Lock);
-        NlaLeaveCall();
-        SetLastError(EXWS_WSAEINVAL);
-        return -1;
-    }
+    if (controlFlags & ~EXWS_NLA_RETURN_PARTS)
+        return NlaFailNext(lookup, EXWS_WSAEINVAL);
     effective = lookup->ControlFlags;
     if (controlFlags != 0)
         effective &= controlFlags;
@@ -1656,18 +1679,11 @@ INT WINAPI ExWsockNlaLookupServiceNext(HANDLE lookupHandle, DWORD controlFlags, 
         lookup->Previous.UserNetworkIndex = 0;
         if (!lookup->EnumerationEnded || NlaChangeDiscernable(lookup) == 0) {
             lookup->EnumerationEnded = TRUE;
-            LeaveCriticalSection(&lookup->Lock);
-            NlaLeaveCall();
-            SetLastError(EXWS_WSA_E_NO_MORE);
-            return -1;
+            return NlaFailNext(lookup, EXWS_WSA_E_NO_MORE);
         }
         error = NlaRefreshLookup(lookup);
-        if (error != 0) {
-            LeaveCriticalSection(&lookup->Lock);
-            NlaLeaveCall();
-            SetLastError(error);
-            return -1;
-        }
+        if (error != 0)
+            return NlaFailNext(lookup, error);
         lookup->EnumerationEnded = FALSE;
     }
 
@@ -1769,17 +1785,10 @@ INT WINAPI ExWsockNlaLookupServiceNext(HANDLE lookupHandle, DWORD controlFlags, 
         return NlaReportUserNetwork(lookup, chosen, flags, resultFlags, bufferLength, results);
 
     lookup->EnumerationEnded = TRUE;
-    LeaveCriticalSection(&lookup->Lock);
-    NlaLeaveCall();
-    SetLastError(EXWS_WSA_E_NO_MORE);
-    return -1;
+    return NlaFailNext(lookup, EXWS_WSA_E_NO_MORE);
 
 failed:
-    error = GetLastError();
-    LeaveCriticalSection(&lookup->Lock);
-    NlaLeaveCall();
-    SetLastError(error);
-    return -1;
+    return NlaFailNext(lookup, GetLastError());
 }
 
 /* NSPLookupServiceEnd. */
@@ -2026,23 +2035,23 @@ INT WINAPI ExWsockNlaIoctl(HANDLE lookupHandle, DWORD controlCode, PVOID inputBu
     return -1;
 }
 
-/* For WSANSPIoctl and WSALookupServiceNext (exwsock_nsquery.c): Windows
-   XP's ws2_32 remembers on its own lookup object that a change notification
-   was asked for (and then keeps the lookup on this provider after
-   WSA_E_NO_MORE, so that the next call reports the changes). Windows 2000's
-   lookup object has no room for it; the provider's lookup, which lives as
-   long, keeps it instead. */
-void ExWsockNlaNoteChangeNotification(HANDLE lookupHandle)
+/* For WSANSPIoctl (exwsock_nsquery.c): Windows XP's ws2_32 marks its own
+   lookup object when a change notification was asked for, and then keeps the
+   lookup on this provider after it reported everything, so that the next
+   WSALookupServiceNext reports the changes. Windows 2000's lookup object has
+   no room for the mark; the provider's lookup, which lives as long, keeps it,
+   with its link to the Windows 2000 lookup (NlaFailNext uses it). */
+void ExWsockNlaNoteChangeNotification(HANDLE lookupHandle, PVOID query, PVOID providerState)
 {
     NLA_LOOKUP *lookup = (NLA_LOOKUP *)lookupHandle;
-    if (lookup != NULL && lookup->Signature == EXNLA_MESSAGE_SIGNATURE)
+    DWORD error = GetLastError();
+    if (NlaAcquireLookup(lookup)) {
         lookup->ChangeNotificationRequested = TRUE;
-}
-
-BOOL ExWsockNlaChangeNotificationNoted(HANDLE lookupHandle)
-{
-    NLA_LOOKUP *lookup = (NLA_LOOKUP *)lookupHandle;
-    return lookup != NULL && lookup->Signature == EXNLA_MESSAGE_SIGNATURE && lookup->ChangeNotificationRequested;
+        lookup->OwnerQuery.Query = query;
+        lookup->OwnerQuery.ProviderState = providerState;
+        LeaveCriticalSection(&lookup->Lock);
+    }
+    SetLastError(error);
 }
 
 /*---------------------------------------------------------------------------

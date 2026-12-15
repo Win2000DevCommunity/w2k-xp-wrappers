@@ -203,14 +203,18 @@ The originals stay at the ordinal-only aliases 1100 (StgCreateStorageEx) and
 1101 (StgOpenStorageEx), in the order of OLE32_REDIRECTS below, which the C
 file mirrors as EX_NATIVE_OLE32_ROUTINE.
 
-ws2_32 gets REDIRECTS: WSALookupServiceNextW and WSALookupServiceNextA are
-repointed at ExWsock (modules/exwsock/exwsock_nsquery.c), which adds Windows
-XP's step of NSQUERY::LookupServiceNext: once every provider of a lookup said
-WSA_E_NO_MORE, a provider that was asked for a change notification
-(WSANSPIoctl, SIO_NSP_NOTIFY_CHANGE) is asked again, so the program learns
-what changed -- Windows XP's Network Location Awareness reports added,
-changed and deleted networks that way. The originals stay at the
-ordinal-only aliases 1100 and 1101, in the order of WS2_32_REDIRECTS below.
+ws2_32 gets NO redirects, and never may: WSAStartup -- Windows 2000's and
+XP's alike (CheckForHookersOrChainers) -- asks GetProcAddress for 106 of
+ws2_32's own exports (SELF_CHECKED_EXPORTS below: accept ... WSALookupService*
+... WSCWriteNameSpaceOrder) and fails with WSASYSNOTREADY, in every program,
+when one of them is not ws2_32's own function. Acceptance run #59 had
+WSALookupServiceNextW/A repointed at ExWsock: no program could start Winsock.
+Windows XP's step of its lookup object -- a lookup whose name space provider
+was asked for a change notification goes back to that provider after
+WSA_E_NO_MORE -- is done inside ExWsock instead (modules/exwsock/
+exwsock_nsquery.c, on Windows 2000's own lookup object). An earlier build's
+ws2_32.dll that carries a forwarder for one of those exports is rebuilt from
+the pristine copy.
 
 msafd.dll (MSAFD.DLL 5.0.2195.6602, Windows 2000's TCP/IP service provider)
 joins the set with one REDIRECT: WSPStartup, repointed at ExWsock
@@ -338,8 +342,13 @@ FORWARDERS = {
         "StrToInt64ExW", "StrToInt64ExA", "StrCmpLogicalW", "SHLoadIndirectString",
         "SHRegGetValueW", "SHRegGetValueA", "SHCreateStreamOnFileEx", "StrRetToBSTR",
         "SHCreateThreadRef", "SHReleaseThreadRef")],
+    # ws2_32: Windows XP's protocol-independent name functions (getaddrinfo,
+    # freeaddrinfo, getnameinfo and the Unicode forms, ExWsock's
+    # exwsock_addrinfo.c) and WSANSPIoctl (exwsock_nsquery.c), in the order
+    # that gives them ordinals 501..507 as every earlier build did.
     "WS2_32.DLL": [(name, "ExWsock." + name) for name in (
-        "WSANSPIoctl", "GetAddrInfoW", "FreeAddrInfoW", "GetNameInfoW")],
+        "getaddrinfo", "freeaddrinfo", "getnameinfo", "WSANSPIoctl", "GetAddrInfoW", "FreeAddrInfoW",
+        "GetNameInfoW")],
     # iphlpapi: Windows XP moved the ICMP echo functions here from icmp.dll
     # (XP's icmp.dll only forwards to iphlpapi) and added the IPv6 forms;
     # programs written for XP import them from iphlpapi -- network monitors,
@@ -671,18 +680,34 @@ OLE32_REDIRECTS = ("StgCreateStorageEx", "StgOpenStorageEx")
 MSAFD_FIRST_ALIAS = 1100
 MSAFD_REDIRECTS = ("WSPStartup",)
 
-# ws2_32.dll has WSALookupServiceNextW and WSALookupServiceNextA repointed at
-# ExWsock (modules/exwsock/exwsock_nsquery.c), which adds Windows XP's step
-# that keeps a lookup on its name space provider after a change notification
-# (WSANSPIoctl with SIO_NSP_NOTIFY_CHANGE) and then calls the original:
-# Windows XP's Network Location Awareness reports the networks that changed
-# through it. The ORDER is a contract with EXWS_NATIVE_LOOKUP_NEXT_W_ORDINAL
-# and EXWS_NATIVE_LOOKUP_NEXT_A_ORDINAL in that file: the original of entry
-# N stays reachable at ordinal WS2_32_FIRST_ALIAS + N (Windows 2000's ws2_32
-# exports ordinals 1..500, ExWrapper's forwarders 501..507). Never reorder;
-# append only.
-WS2_32_FIRST_ALIAS = 1100
-WS2_32_REDIRECTS = ("WSALookupServiceNextW", "WSALookupServiceNextA")
+# The exports a DLL checks are its own: WSAStartup (ws2_32 5.0.2195.6601,
+# CheckForHookersOrChainers, the same list in XP SP3's ws2_32 plus XP's own
+# additions) compares GetProcAddress of each of these names with the function
+# it compiled in, and fails with WSASYSNOTREADY -- in every program -- when
+# one differs. None of them may be forwarded or redirected; the run refuses
+# to, and rebuilds a DLL an earlier build left with such a forwarder.
+SELF_CHECKED_EXPORTS = {"WS2_32.DLL": (
+    "accept", "bind", "closesocket", "connect", "getpeername", "getsockname", "getsockopt", "htonl", "htons",
+    "ioctlsocket", "inet_addr", "inet_ntoa", "listen", "ntohl", "ntohs", "recv", "recvfrom", "select", "send",
+    "sendto", "setsockopt", "shutdown", "socket", "gethostbyaddr", "gethostbyname", "getprotobyname",
+    "getprotobynumber", "getservbyname", "getservbyport", "gethostname", "WSAAsyncSelect",
+    "WSAAsyncGetHostByAddr", "WSAAsyncGetHostByName", "WSAAsyncGetProtoByNumber", "WSAAsyncGetProtoByName",
+    "WSAAsyncGetServByPort", "WSAAsyncGetServByName", "WSACancelAsyncRequest", "WSASetBlockingHook",
+    "WSAUnhookBlockingHook", "WSAGetLastError", "WSASetLastError", "WSACancelBlockingCall", "WSAIsBlocking",
+    "WSAStartup", "WSACleanup", "WSAAccept", "WSACloseEvent", "WSAConnect", "WSACreateEvent",
+    "WSADuplicateSocketA", "WSADuplicateSocketW", "WSAEnumNetworkEvents", "WSAEnumProtocolsA",
+    "WSAEnumProtocolsW", "WSAEventSelect", "WSAGetOverlappedResult", "WSAGetQOSByName", "WSAHtonl", "WSAHtons",
+    "WSAIoctl", "WSAJoinLeaf", "WSANtohl", "WSANtohs", "WSARecv", "WSARecvDisconnect", "WSARecvFrom",
+    "WSAResetEvent", "WSASend", "WSASendDisconnect", "WSASendTo", "WSASetEvent", "WSASocketA", "WSASocketW",
+    "WSAWaitForMultipleEvents", "WSAAddressToStringA", "WSAAddressToStringW", "WSAStringToAddressA",
+    "WSAStringToAddressW", "WSALookupServiceBeginA", "WSALookupServiceBeginW", "WSALookupServiceNextA",
+    "WSALookupServiceNextW", "WSALookupServiceEnd", "WSAInstallServiceClassA", "WSAInstallServiceClassW",
+    "WSARemoveServiceClass", "WSAGetServiceClassInfoA", "WSAGetServiceClassInfoW",
+    "WSAEnumNameSpaceProvidersA", "WSAEnumNameSpaceProvidersW", "WSAGetServiceClassNameByClassIdA",
+    "WSAGetServiceClassNameByClassIdW", "WSASetServiceA", "WSASetServiceW", "WSCDeinstallProvider",
+    "WSCInstallProvider", "WSCEnumProtocols", "WSCGetProviderPath", "WSCInstallNameSpace",
+    "WSCUnInstallNameSpace", "WSCEnableNSProvider", "WPUCompleteOverlappedRequest", "WSAProviderConfigChange",
+    "WSCWriteProviderOrder", "WSCWriteNameSpaceOrder")}
 
 # user32.dll has SetLayeredWindowAttributes repointed at ExUser
 # (modules/exuser/exuser_layered.c), which calls the original and records the
@@ -708,9 +733,7 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "MSAFD.DLL":    [(name, "ExWsock." + name, MSAFD_FIRST_ALIAS + index)
                               for index, name in enumerate(MSAFD_REDIRECTS)],
              "USER32.DLL":   [(name, "ExUser." + name, USER32_FIRST_ALIAS + index)
-                              for index, name in enumerate(USER32_REDIRECTS)],
-             "WS2_32.DLL":   [(name, "ExWsock." + name, WS2_32_FIRST_ALIAS + index)
-                              for index, name in enumerate(WS2_32_REDIRECTS)]}
+                              for index, name in enumerate(USER32_REDIRECTS)]}
 
 
 def exported_names(path):
@@ -762,6 +785,23 @@ def forwarder_at_ordinal(path, ordinal):
     if rva == 0 or not export_rva <= rva < export_rva + export_size:
         return None
     return pe.cstr_at_rva(rva)
+
+
+def refuse_self_checked(dll, names):
+    """Stop the run when an addition or a redirect would replace one of the
+    exports `dll` checks are its own (SELF_CHECKED_EXPORTS)."""
+    checked = set(SELF_CHECKED_EXPORTS.get(dll, ()))
+    offending = sorted(name for name in names if name in checked)
+    if offending:
+        raise SystemExit("%s checks %s are its own functions (SELF_CHECKED_EXPORTS): they must not be "
+                         "forwarded or redirected" % (dll, ", ".join(offending)))
+
+
+def carries_self_checked_forwarder(target, dll):
+    """Does `target` (an earlier build's) forward one of the exports `dll`
+    checks are its own?"""
+    table, (low, high) = export_table(target)
+    return any(name in table and low <= table[name][1] < high for name in SELF_CHECKED_EXPORTS.get(dll, ()))
 
 
 def augment_one(target, dll, additions, pristine_path=None):
@@ -906,6 +946,18 @@ def main(argv):
     else:
         sys.stderr.write(__doc__)
         return 2
+    for dll, additions in FORWARDERS.items():
+        refuse_self_checked(dll, [spec[0] for spec in additions])
+    for dll, redirects in REDIRECTS.items():
+        refuse_self_checked(dll, [name for name, _, _ in redirects])
+    for dll in SELF_CHECKED_EXPORTS:
+        target = os.path.join(sysrepl, dll)
+        if os.path.exists(target) and carries_self_checked_forwarder(target, dll):
+            if dll not in pristine:
+                raise SystemExit("%s forwards an export it checks is its own: give the pristine %s to rebuild it"
+                                 % (dll, dll.lower()))
+            shutil.copyfile(pristine[dll], target)
+            print("%-13s forwarded an export it checks is its own: rebuilt from %s" % (dll, pristine[dll]))
     for dll, additions in FORWARDERS.items():
         target = os.path.join(sysrepl, dll)
         obsolete = OBSOLETE_FORWARDERS.get(dll)

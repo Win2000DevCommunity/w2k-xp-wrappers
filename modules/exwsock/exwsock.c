@@ -12,9 +12,9 @@
     exwsock_notify.c      CancelIPChangeNotify
     exwsock_nla.c         Windows XP's Network Location Awareness name space
                           provider (NS_NLA): NSPStartup and its routines
-    exwsock_nsquery.c     WSANSPIoctl, and WSALookupServiceNextW/A keeping a
-                          lookup on its provider after a change notification
-                          (Windows XP's ws2_32 over Windows 2000's lookups)
+    exwsock_nsquery.c     WSANSPIoctl, and a lookup kept on its provider
+                          after a change notification (Windows XP's ws2_32
+                          over Windows 2000's lookup objects)
     exwsock_extensions.c  ConnectEx, DisconnectEx, SO_UPDATE_CONNECT_CONTEXT
                           (msafd.dll's WSPStartup, forwarded here)
     exwsock_tcptables.c, exwsock_tcpstack.c, exwsock_tcpowner.c

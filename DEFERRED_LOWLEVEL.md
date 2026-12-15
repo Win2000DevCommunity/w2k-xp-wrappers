@@ -3723,10 +3723,19 @@ NotifyAddrChange; ws2_32's catalog takes name space providers (WSCInstallNameSpa
 * `modules/exwsock/exwsock_nsquery.c`: WSANSPIoctl -- XP's argument checks over Windows 2000's own
   NSQUERY (the layouts of 5.0.2195.6601's query and provider objects, checked by their signature):
   the one provider whose routines are ExWsock's NLA provider, the query's call counter kept as
-  Windows 2000's ws2_32 keeps it, a query ended meanwhile deleted as it deletes one -- and
-  WSALookupServiceNextW / A, which the augmented ws2_32 forwards here (the originals kept at ordinals
-  1100 / 1101 and called after): a query notified of a change goes back to the NLA provider first, as
-  XP's ws2_32 does.
+  Windows 2000's ws2_32 keeps it, a query ended meanwhile deleted as it deletes one -- and XP's mark:
+  a lookup notified of a change goes back to the NLA provider once it reported everything. Windows
+  2000's lookup object has no room for the mark and its WSALookupServiceNext may not be replaced
+  (below), so the provider's lookup keeps the mark and a link to the Windows 2000 lookup
+  (`exwsock_nsquery.h`): WSANSPIoctl makes the provider current again when the lookup has none, and
+  whenever the marked provider's NSPLookupServiceNext fails while it is the lookup's last provider --
+  the moment Windows 2000 is about to leave the lookup without one -- it makes current a second
+  provider state for the same provider lookup, kept in its own lookup and never on the list (its
+  successor is the list's end): Windows 2000 keeps a current provider changed during the call, ends
+  the call with the provider's answer, and the next call reaches the provider again, as on XP; the
+  two states alternate, and the provider puts the lookup's own state back before its lookup ends.
+  (Not XP's: an NS_ALL lookup in which NLA is not the last provider and the notification was asked
+  for before the providers after it were done.)
 * `modules/exsvchost/exsvchost_nla.c`: the service, in ExSvcHost (`ExsStartNetworkLocationAwareness`,
   `ExsStopNetworkLocationAwareness`): XP's ports, messages, sections, work items and notifications.
   The provider starts ExSvcHost when the port cannot be reached, as XP's starts "Nla".
@@ -3735,8 +3744,8 @@ NotifyAddrChange; ws2_32's catalog takes name space providers (WSCInstallNameSpa
   (`modules/exsetupgui/exnlareg.c`: WSCInstallNameSpace, XP's display name, GUID and name space;
   LibraryPath %SystemRoot%\System32\ExWsock.dll) and creates the all-users friendly names key, unless
   the machine has them; the install record keeps what it did and the uninstall removes it (the
-  provider with WSCUnInstallNameSpace, the key when it made it and it is empty, the uninstalling
-  user's empty key). The setup log says "Windows XP Network Location Awareness (NLA)", in the
+  provider with WSCUnInstallNameSpace, the all-users key when ExWrapper created it, the uninstalling
+  user's key when it holds no name). The setup log says "Windows XP Network Location Awareness (NLA)", in the
   Windows language (15 languages).
 
 Where it differs from Windows XP:
@@ -3755,6 +3764,35 @@ Where it differs from Windows XP:
   path, handles it duplicated and never closed, a non-REG_SZ friendly name taken for a name, only
   the last DNS server of an adapter asked.
 
+**Found by acceptance run #59: ws2_32 checks its own exports.** The first version had the augmented
+ws2_32 repoint WSALookupServiceNextW / A at ExWsock to take XP's step there. In run #59 every
+program's WSAStartup failed (ADDRINFO, CONNECTEX, TCPTABLE, NLATEST: "wsastartup"): WSAStartup --
+Windows 2000's and XP's alike -- first calls CheckForHookersOrChainers, which asks GetProcAddress for
+106 of ws2_32's own exports (accept ... the WSALookupService functions ... WSCWriteNameSpaceOrder; XP
+adds its new ones) and answers WSASYSNOTREADY when one of them is not the function ws2_32 compiled
+in. Nothing of ws2_32's own may be forwarded, so the step moved into the provider (above), and
+`tools/augment_sysrepl_office.py` now refuses to forward or redirect any of those 106 exports
+(SELF_CHECKED_EXPORTS) and rebuilds a ws2_32.dll an earlier build left with such a forwarder from the
+pristine copy -- with its complete list of XP's functions (getaddrinfo, freeaddrinfo, getnameinfo,
+WSANSPIoctl and the Unicode forms, ordinals 501..507 as before: the recipe's ws2_32 block is again
+the one of step 8).
+
+**Found by acceptance run #60: Windows 2000 sends no reply through a waitable port.** With WSAStartup
+working again, NLATEST stopped at its first lookup that reached the service: WSALookupServiceBegin
+waited for ever. Minidumps of both processes, taken in the lab while it waited (ExDbghelp's
+MiniDumpWriteDump; the stacks read against the build's map file), showed the program in
+NtRequestWaitReplyPort waiting for the answer to its first request, and the service idle: it had
+received the request and answered it with NtReplyPort on \NLAPublicPort, as XP's service does. Windows
+2000's NtReplyPort takes only an ordinary port: a port made by NtCreateWaitablePort is refused with
+STATUS_OBJECT_TYPE_MISMATCH, where Windows XP takes both. `test/lpcwaitprobe.c` (LPCWAIT.EXE, a lab
+probe) shows each step on Windows 2000: the thread pool's wait on a waitable port fires for a connection
+request and for a request (and now and then with nothing to take, which NtReplyWaitReceivePortEx with a
+zero timeout answers with STATUS_TIMEOUT), the receive takes either message, NtAcceptConnectPort works,
+NtReplyPort on the waitable port fails; work items queued with every flag run. The service now answers
+every request through the connection's own communication port -- the server's end of that very
+connection, an ordinary port -- which carries the same reply on every Windows version
+(`NlaReplyPort` in exsvchost_nla.c).
+
 **Found on the way: RAS AutoDial and a name lookup without a class.** When a lookup for a service
 instance name finds nothing, ws2_32 (Windows 2000's and XP's alike) asks RAS AutoDial with the query
 (NSQUERY::LookupServiceNext -> WSAttemptAutodialName -> rasadhlp.dll), and rasadhlp.dll's
@@ -3764,9 +3802,17 @@ Windows XP SP3 (the test's first version did) as on Windows 2000. Windows' own b
 test gives the class (NLA's) whenever it looks a name up.
 
 **Verified.** `test/nlatest.c` (NLATEST.EXE, in GOFFAES3 after CERTSHA2), every expectation Windows XP's
-answer: Windows XP SP3 87 of 87 without a network card and 123 of 123 with one (an RTL8139 on QEMU's
-restricted user network: the network "10.0.2.0", ad hoc, the Internet not reachable). Windows 2000:
-acceptance run #59 in progress.
+answer: the errors for wrong arguments and flags, Chromium's question, the listing with XP's sizes and
+blobs, LUP_DEEP's connectivity, the parts asked for, a buffer too small, notifications by event, APC,
+completion port and window message (pending, a second request refused, IMMEDIATELY, cancelled by
+WSALookupServiceEnd), an all-users friendly name for a network that is not connected (added, listed
+last, deleted), a user's (added with XP's double-counted size, renamed: changed; the last one deleted:
+not reported, as XP), with a network card the connected network named and unnamed (changed, with and
+without its friendly name), and a lookup that stays on the provider (asked before listing, asked again
+while nothing changes, a later change reported without a second request). Windows XP SP3: 102 of 102
+without a network card, 138 of 138 with one (an RTL8139 on QEMU's restricted user network: the network
+"10.0.2.0", ad hoc, the Internet not reachable). Windows 2000 + ExWrapper, the run #60 machine with the
+fixed service in place (lab): 102 of 102 and 138 of 138, every line the same as XP's.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 

@@ -17,36 +17,63 @@
       SIO_NSP_NOTIFY_CHANGE and it succeeded or is pending, the lookup
       object records that a change notification was asked for.
     * NSQUERY::LookupServiceNext: once every provider of a lookup reported
-      WSA_E_NO_MORE the lookup has no current provider. If a change
-      notification was asked for, the next WSALookupServiceNext takes the
-      last provider that implements NSPIoctl back, puts it at the end of the
-      lookup's provider list and asks it again -- that is how a program
-      learns what changed after its notification fired (Network Location
-      Awareness: RESULT_IS_ADDED / _CHANGED / _DELETED).
+      WSA_E_NO_MORE (or failed) the lookup has no current provider. If a
+      change notification was asked for, every later WSALookupServiceNext
+      takes the last provider that implements NSPIoctl back, puts it at the
+      end of the lookup's provider list and asks it again -- that is how a
+      program learns what changed after its notification fired (Network
+      Location Awareness: RESULT_IS_ADDED / _CHANGED / _DELETED).
 
   WINDOWS 2000
   ------------
   Windows 2000's ws2_32 has neither. Its lookup object (NSQUERY, 0x40 bytes)
   and its name space provider objects are reverse-engineered from ws2_32
-  5.0.2195.6601 -- the version the augmented ws2_32.dll is built from --
-  below. Its NSPROVIDER keeps a routine table of 0x2C bytes, without
-  NSPIoctl; the one name space provider on Windows 2000 that implements
-  NSPIoctl is ExWsock's own NS_NLA provider (exwsock_nla.c), recognised by
-  its NSPLookupServiceNext routine. So:
-    * WSANSPIoctl here is XP's, provider counting included, calling the NLA
-      provider's NSPIoctl directly;
-    * the augmented ws2_32.dll repoints WSALookupServiceNextW and
-      WSALookupServiceNextA here (the originals stay at the ordinal-only
-      aliases 1100 and 1101): when the lookup has no current provider and
-      its NLA provider was asked for a change notification, the provider is
-      made current again at the end of the list, exactly XP's step; then
-      Windows 2000's own WSALookupServiceNext runs. Windows 2000's lookup
-      object has no room for XP's "notification asked for" flag; the NLA
-      provider's lookup, which lives exactly as long, keeps it.
+  5.0.2195.6601 below. Its NSPROVIDER keeps a routine table of 0x2C bytes,
+  without NSPIoctl; the one name space provider on Windows 2000 that
+  implements NSPIoctl is ExWsock's own NS_NLA provider (exwsock_nla.c),
+  recognised by its NSPLookupServiceNext routine. WSANSPIoctl here is XP's,
+  provider counting included, calling that provider's NSPIoctl directly.
+
+  XP's second step cannot be put where XP has it. WSAStartup -- Windows
+  2000's as XP's (CheckForHookersOrChainers) -- asks GetProcAddress for 106
+  of ws2_32's own exports, WSALookupServiceNextW and WSALookupServiceNextA
+  among them, and fails with WSASYSNOTREADY when one is not the function
+  ws2_32 compiled in: an augmented ws2_32 that repointed them at ExWsock
+  left every program without Winsock (acceptance run #59). So the step is
+  taken on Windows 2000's lookup object, at the two moments ExWsock code
+  runs, with the same effect:
+    * when WSANSPIoctl's notification request succeeds or is pending, the
+      NLA provider's lookup is marked (Windows 2000's lookup object has no
+      room for XP's mark; the provider's lookup lives exactly as long) and,
+      if the lookup has no current provider any more, the provider is put
+      at the end of the list and made current -- XP's step, taken when the
+      program asks instead of at its next WSALookupServiceNext, the first
+      call that could tell the difference;
+    * when the marked provider's NSPLookupServiceNext fails, it is the
+      lookup's last provider and Windows 2000's WSALookupServiceNext is about
+      to leave the lookup without a current provider: the provider then
+      makes current a second provider state for the same provider lookup,
+      kept in its lookup and never on the list (its successor is the list's
+      end), so the call still ends with the provider's answer while the
+      lookup keeps a current provider for the next call -- in effect XP's
+      step for that next call. Called through that state, it makes the
+      lookup's own state current again; the two alternate.
+  Windows 2000 reads a lookup's current provider only in
+  WSALookupServiceNext; WSALookupServiceEnd and the lookup's deletion walk
+  the list alone, and the provider's lookup puts the lookup's own state back
+  before it ends (ExWsockNsQueryRelease).
+
+  One case differs from XP: a lookup over several name spaces (NS_ALL) in
+  which the NLA provider is not the last provider, asked for a notification
+  before the providers after it reported everything -- Windows 2000 then
+  leaves the lookup when the last of them is done, where XP goes back to the
+  NLA provider at the next call. Programs ask NS_NLA for its notifications.
+
   A handle that is not a Windows 2000 lookup object, or one being ended, is
   left to Windows 2000's own code, which answers as before.
 ===========================================================================*/
 #include "excore.h"
+#include "exwsock_nsquery.h"
 
 /*---------------------------------------------------------------------------
   Windows 2000's ws2_32 objects (ws2_32 5.0.2195.6601).
@@ -77,7 +104,9 @@ typedef struct _W2K_NSPROVIDER {
     BYTE    ProviderId[16];          /* 0x38 */
 } W2K_NSPROVIDER;
 
-/* NSPROVIDERSTATE: one provider of one lookup. */
+/* NSPROVIDERSTATE: one provider of one lookup. WSALookupServiceNext calls
+   Provider->NSPLookupServiceNext(ProviderLookup, ...) for the current one;
+   its successor is the next entry of the lookup's list (none at the end). */
 typedef struct _W2K_NSPROVIDERSTATE {
     W2K_LIST_ENTRY  Links;           /* 0x00 in W2K_NSQUERY.Providers */
     W2K_NSPROVIDER *Provider;        /* 0x08 */
@@ -101,13 +130,10 @@ typedef struct _W2K_NSQUERY {
 } W2K_NSQUERY;
 
 _Static_assert(sizeof(W2K_NSPROVIDER) == 0x48, "Windows 2000 NSPROVIDER prefix is 0x48 bytes");
+_Static_assert(sizeof(W2K_NSPROVIDERSTATE) == 0x10, "Windows 2000 NSPROVIDERSTATE is 0x10 bytes");
 _Static_assert(sizeof(W2K_NSQUERY) == 0x40, "Windows 2000 NSQUERY is 0x40 bytes");
-
-/* The augmented ws2_32.dll keeps the original WSALookupServiceNextW and
-   WSALookupServiceNextA at these ordinal-only aliases, in the order of
-   WS2_32_REDIRECTS in tools/augment_sysrepl_office.py. */
-#define EXWS_NATIVE_LOOKUP_NEXT_W_ORDINAL  1100
-#define EXWS_NATIVE_LOOKUP_NEXT_A_ORDINAL  1101
+_Static_assert(sizeof(((EXWS_NSQUERY_BINDING *)0)->ResumeState) >= sizeof(W2K_NSPROVIDERSTATE),
+               "the binding holds a whole provider state");
 
 #define EXWS_SOCKET_ERROR             (-1)
 #define EXWS_WSA_INVALID_HANDLE       6u
@@ -129,6 +155,8 @@ typedef struct _EXWS_THREAD_ID {
 __declspec(dllimport) int    WINAPI gethostname(char *name, int length);
 __declspec(dllimport) int    WINAPI WSAGetLastError(void);
 __declspec(dllimport) void   WINAPI WSASetLastError(int error);
+__declspec(dllimport) int    WINAPI WSALookupServiceNextW(HANDLE lookup, DWORD controlFlags, DWORD *bufferLength,
+                                                          PVOID results);
 __declspec(dllimport) BOOL   WINAPI IsBadReadPtr(const void *pointer, ULONG_PTR bytes);
 __declspec(dllimport) BOOL   WINAPI IsBadWritePtr(void *pointer, ULONG_PTR bytes);
 __declspec(dllimport) VOID   WINAPI EnterCriticalSection(W2K_CRITICAL_SECTION *section);
@@ -142,31 +170,12 @@ __declspec(dllimport) BOOL   WINAPI DuplicateHandle(HANDLE sourceProcess, HANDLE
                                                     HANDLE *target, DWORD access, BOOL inherit, DWORD options);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE handle);
 __declspec(dllimport) DWORD  WINAPI GetLastError(void);
-__declspec(dllimport) VOID   WINAPI SetLastError(DWORD error);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 
 /* The NS_NLA provider (exwsock_nla.c). */
-INT  WINAPI ExWsockNlaLookupServiceNext(HANDLE lookup, DWORD controlFlags, DWORD *bufferLength, PVOID results);
-INT  WINAPI ExWsockNlaIoctl(HANDLE lookup, DWORD controlCode, PVOID inputBuffer, DWORD inputLength,
-                            PVOID outputBuffer, DWORD outputLength, DWORD *bytesReturned, PVOID completion,
-                            EXWS_THREAD_ID *threadId);
-void ExWsockNlaNoteChangeNotification(HANDLE lookup);
-BOOL ExWsockNlaChangeNotificationNoted(HANDLE lookup);
-
-typedef INT (WINAPI *PFN_LookupServiceNext)(HANDLE lookup, DWORD controlFlags, DWORD *bufferLength, PVOID results);
-
-/* Windows 2000's own WSALookupServiceNextW / A, kept in the augmented
-   ws2_32 at their aliases. */
-static PFN_LookupServiceNext NativeLookupServiceNext(BOOL unicode)
-{
-    static const WCHAR ws2Name[] = { 'w','s','2','_','3','2','.','d','l','l', 0 };
-    HMODULE ws2 = GetModuleHandleW(ws2Name);
-    if (ws2 == NULL)
-        return NULL;
-    return (PFN_LookupServiceNext)GetProcAddress(ws2, (LPCSTR)(ULONG_PTR)(unicode ? EXWS_NATIVE_LOOKUP_NEXT_W_ORDINAL
-                                                                                  : EXWS_NATIVE_LOOKUP_NEXT_A_ORDINAL));
-}
+INT WINAPI ExWsockNlaLookupServiceNext(HANDLE lookup, DWORD controlFlags, DWORD *bufferLength, PVOID results);
+INT WINAPI ExWsockNlaIoctl(HANDLE lookup, DWORD controlCode, PVOID inputBuffer, DWORD inputLength,
+                           PVOID outputBuffer, DWORD outputLength, DWORD *bytesReturned, PVOID completion,
+                           EXWS_THREAD_ID *threadId);
 
 /* Is this a Windows 2000 lookup object? Windows 2000 checks the signature
    under an exception handler; the memory is checked first here. */
@@ -186,12 +195,33 @@ static BOOL NlaProviderHasIoctl(const W2K_NSPROVIDER *provider)
            provider->NSPLookupServiceNext == (PVOID)ExWsockNlaLookupServiceNext;
 }
 
+/* Is the provider state the last of the lookup's list (no successor)? */
+static BOOL NlaLastProvider(const W2K_NSQUERY *query, const W2K_NSPROVIDERSTATE *state)
+{
+    return state->Links.Flink == &query->Providers;
+}
+
 /* Winsock started? gethostname into a zero-length buffer fails with
    WSAEFAULT when it is and WSANOTINITIALISED when it is not. */
 static BOOL NlaWinsockStarted(void)
 {
     char probe;
     return !(gethostname(&probe, 0) == EXWS_SOCKET_ERROR && WSAGetLastError() == EXWS_WSANOTINITIALISED);
+}
+
+/* XP's step for a lookup with no current provider: the provider goes to the
+   end of the lookup's list and is current again. Called with the lookup
+   object locked. */
+static void NlaMakeCurrentAtEnd(W2K_NSQUERY *query, W2K_NSPROVIDERSTATE *state)
+{
+    W2K_LIST_ENTRY *link = &state->Links;
+    link->Blink->Flink = link->Flink;
+    link->Flink->Blink = link->Blink;
+    link->Flink = &query->Providers;
+    link->Blink = query->Providers.Blink;
+    query->Providers.Blink->Flink = link;
+    query->Providers.Blink = link;
+    query->CurrentProvider = state;
 }
 
 /*===========================================================================
@@ -266,18 +296,24 @@ INT WINAPI ExWsockWSANSPIoctl(HANDLE hLookup, DWORD dwControlCode, LPVOID lpvInB
                                  cbOutBuffer, lpcbBytesReturned, lpCompletion, &threadId);
         error = (result == 0) ? 0 : GetLastError();
         CloseHandle(threadId.ThreadHandle);
-        if (dwControlCode == EXWS_SIO_NSP_NOTIFY_CHANGE && (result == 0 || error == EXWS_ERROR_IO_PENDING))
-            ExWsockNlaNoteChangeNotification(target->ProviderLookup);
+        if (dwControlCode == EXWS_SIO_NSP_NOTIFY_CHANGE && (result == 0 || error == EXWS_ERROR_IO_PENDING)) {
+            /* XP marks the lookup; here the provider's lookup keeps the mark
+               and its link to this lookup (exwsock_nsquery.h). A lookup that
+               reported everything gets its provider back now. */
+            ExWsockNlaNoteChangeNotification(target->ProviderLookup, query, target);
+            EnterCriticalSection(&query->Lock);
+            if (!query->ShuttingDown && query->CurrentProvider == NULL)
+                NlaMakeCurrentAtEnd(query, target);
+            LeaveCriticalSection(&query->Lock);
+        }
     }
 
     /* Done with the lookup. If it was ended meanwhile, Windows 2000's own
        WSALookupServiceNext deletes it, as it does after its own provider
        calls: it finds the lookup ended (WSAECANCELLED) and no call left. */
     if (InterlockedDecrement(&query->CallsInProgress) == 0 && query->ShuttingDown) {
-        PFN_LookupServiceNext nativeNext = NativeLookupServiceNext(TRUE);
         DWORD noBuffer = 0;
-        if (nativeNext != NULL)
-            nativeNext(hLookup, 0, &noBuffer, NULL);
+        WSALookupServiceNextW(hLookup, 0, &noBuffer, NULL);
     }
     if (result != 0)
         WSASetLastError((int)error);
@@ -285,60 +321,51 @@ INT WINAPI ExWsockWSANSPIoctl(HANDLE hLookup, DWORD dwControlCode, LPVOID lpvInB
 }
 
 /*===========================================================================
-  WSALookupServiceNextW / A: Windows XP's step that keeps a lookup on its
-  name space provider after a change notification, then Windows 2000's own.
+  The provider's side of XP's step (see the file header).
 ===========================================================================*/
-static void NlaResumeProviderAfterNotification(HANDLE handle)
-{
-    W2K_NSQUERY *query = NlaWindows2000Query(handle);
-    W2K_LIST_ENTRY *link;
 
-    if (query == NULL || query->ShuttingDown)
+/* The marked provider's NSPLookupServiceNext is failing (WSA_E_NO_MORE or an
+   error other than WSAEFAULT): when Windows 2000 is about to leave the
+   lookup without a current provider -- the state it called through is the
+   last one -- the other of the provider's two states becomes current.
+   Windows 2000 then finds the current provider changed during the call,
+   keeps it, and ends the call with the provider's answer: its successor is
+   the list's end. */
+void ExWsockNsQueryKeepProvider(EXWS_NSQUERY_BINDING *binding)
+{
+    W2K_NSQUERY *query = NlaWindows2000Query(binding->Query);
+    W2K_NSPROVIDERSTATE *state = (W2K_NSPROVIDERSTATE *)binding->ProviderState;
+    W2K_NSPROVIDERSTATE *resume = (W2K_NSPROVIDERSTATE *)binding->ResumeState;
+
+    if (query == NULL || state == NULL)
         return;
     EnterCriticalSection(&query->Lock);
-    if (!query->ShuttingDown && query->CurrentProvider == NULL) {
-        /* From the last provider backwards, the first that implements
-           NSPIoctl: if its lookup asked for a change notification, it goes
-           to the end of the list and is asked again. */
-        for (link = query->Providers.Blink; link != &query->Providers; link = link->Blink) {
-            W2K_NSPROVIDERSTATE *state = (W2K_NSPROVIDERSTATE *)link;
-            if (!NlaProviderHasIoctl(state->Provider))
-                continue;
-            if (ExWsockNlaChangeNotificationNoted(state->ProviderLookup)) {
-                link->Blink->Flink = link->Flink;
-                link->Flink->Blink = link->Blink;
-                link->Flink = &query->Providers;
-                link->Blink = query->Providers.Blink;
-                query->Providers.Blink->Flink = link;
-                query->Providers.Blink = link;
-                query->CurrentProvider = state;
-            }
-            break;
+    if (!query->ShuttingDown && NlaLastProvider(query, state)) {
+        if (query->CurrentProvider == state) {
+            resume->Links.Flink = &query->Providers;     /* no successor            */
+            resume->Links.Blink = query->Providers.Blink;
+            resume->Provider = state->Provider;
+            resume->ProviderLookup = state->ProviderLookup;
+            query->CurrentProvider = resume;
+        } else if (query->CurrentProvider == resume) {
+            query->CurrentProvider = state;
         }
     }
     LeaveCriticalSection(&query->Lock);
 }
 
-INT WINAPI ExWsockWSALookupServiceNextW(HANDLE hLookup, DWORD dwControlFlags, LPDWORD lpdwBufferLength,
-                                        LPVOID lpqsResults)
+/* The provider's lookup is ending (WSALookupServiceEnd, or the provider's
+   cleanup): the lookup object's own state is current again if the second
+   one was, so that nothing of the provider's lookup stays in use. */
+void ExWsockNsQueryRelease(EXWS_NSQUERY_BINDING *binding)
 {
-    PFN_LookupServiceNext nativeNext = NativeLookupServiceNext(TRUE);
-    if (nativeNext == NULL) {
-        WSASetLastError(EXWS_WSASYSCALLFAILURE);
-        return EXWS_SOCKET_ERROR;
+    W2K_NSQUERY *query = NlaWindows2000Query(binding->Query);
+    if (query != NULL && binding->ProviderState != NULL) {
+        EnterCriticalSection(&query->Lock);
+        if (query->CurrentProvider == (W2K_NSPROVIDERSTATE *)binding->ResumeState)
+            query->CurrentProvider = (W2K_NSPROVIDERSTATE *)binding->ProviderState;
+        LeaveCriticalSection(&query->Lock);
     }
-    NlaResumeProviderAfterNotification(hLookup);
-    return nativeNext(hLookup, dwControlFlags, lpdwBufferLength, lpqsResults);
-}
-
-INT WINAPI ExWsockWSALookupServiceNextA(HANDLE hLookup, DWORD dwControlFlags, LPDWORD lpdwBufferLength,
-                                        LPVOID lpqsResults)
-{
-    PFN_LookupServiceNext nativeNext = NativeLookupServiceNext(FALSE);
-    if (nativeNext == NULL) {
-        WSASetLastError(EXWS_WSASYSCALLFAILURE);
-        return EXWS_SOCKET_ERROR;
-    }
-    NlaResumeProviderAfterNotification(hLookup);
-    return nativeNext(hLookup, dwControlFlags, lpdwBufferLength, lpqsResults);
+    binding->Query = NULL;
+    binding->ProviderState = NULL;
 }

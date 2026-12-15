@@ -13,13 +13,11 @@ EXPORTS
     ;     falls back on, in iphlpapi (exwsock_adapters.c) ---
     GetAdaptersAddresses=ExWsockGetAdaptersAddresses
     NhGetInterfaceNameFromDeviceGuid=ExWsockNhGetInterfaceNameFromDeviceGuid
-    ; --- Windows XP's WSANSPIoctl (Office 2010's CSI.DLL, NLA programs) and
-    ;     WSALookupServiceNextW/A, which the augmented ws2_32.dll repoints
-    ;     here to keep a lookup on its provider after a change notification
-    ;     (exwsock_nsquery.c) ---
+    ; --- Windows XP's WSANSPIoctl (Office 2010's CSI.DLL, NLA programs;
+    ;     exwsock_nsquery.c). ws2_32's own exports -- WSALookupServiceNextW/A
+    ;     among them -- are never repointed here: WSAStartup checks that they
+    ;     are ws2_32's own functions (see exwsock_nsquery.c) ---
     WSANSPIoctl=ExWsockWSANSPIoctl
-    WSALookupServiceNextW=ExWsockWSALookupServiceNextW
-    WSALookupServiceNextA=ExWsockWSALookupServiceNextA
     ; --- Windows XP's Network Location Awareness name space provider
     ;     (NS_NLA): ws2_32 loads the DLL the catalog names and calls this
     ;     (exwsock_nla.c) ---

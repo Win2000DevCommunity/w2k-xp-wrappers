@@ -1833,21 +1833,34 @@ static void NlaRejectConnection(EXNLA_PORT_MESSAGE_HEADER *request)
     g_api.NtAcceptConnectPort(&unused, 0, request, FALSE, 0, 0);
 }
 
-/* Reply on a port and let the message go. */
-static void NlaReply(HANDLE port, NLA_WORK_ITEM *item)
+/* The port a request is answered through. XP replies through the port it
+   received the request on -- \NLAPublicPort or \NLAPrivatePort, both made
+   by NtCreateWaitablePort. Windows 2000's NtReplyPort takes only an ordinary
+   port and answers a waitable one with STATUS_OBJECT_TYPE_MISMATCH, so the
+   program would wait for its answer for ever (test/lpcwaitprobe.c); the
+   connection's own communication port -- the server's end of that very
+   connection, an ordinary port -- carries the same reply on every Windows
+   version. */
+static HANDLE NlaReplyPort(NLA_CONNECTION *connection, HANDLE receivedOn)
+{
+    return (connection != 0 && connection->CommunicationPort != 0) ? connection->CommunicationPort : receivedOn;
+}
+
+/* Reply to a request of the public port and let the message go. */
+static void NlaReply(NLA_WORK_ITEM *item)
 {
     item->Message.Header.DataLength = EXNLA_MESSAGE_DATA_LENGTH;
     item->Message.Header.TotalLength = EXNLA_MAX_MESSAGE_LENGTH;
-    g_api.NtReplyPort(port, &item->Message.Header);
+    g_api.NtReplyPort(NlaReplyPort(item->Connection, g_nla.publicPort), &item->Message.Header);
     NlaFree(item);
 }
 
-/* Reply on the public port with a status and no handle. */
+/* Reply with a status and no handle. */
 static void NlaReplyStatus(NLA_WORK_ITEM *item, NTSTATUS status)
 {
     item->Message.ReturnedHandle = 0;
     item->Message.Status = status;
-    NlaReply(g_nla.publicPort, item);
+    NlaReply(item);
 }
 
 /* LpcHandleTaskAllocationFailure: the message could not be queued (or not
@@ -1886,7 +1899,7 @@ static void NlaHandleReceiveFailure(HANDLE port, NLA_WORK_ITEM *item)
         if (message.Header.TotalLength == EXNLA_MAX_MESSAGE_LENGTH &&
             message.Header.DataLength == EXNLA_MESSAGE_DATA_LENGTH)
             message.Status = EXS_STATUS_NO_MEMORY;
-        g_api.NtReplyPort(port, &message.Header);
+        g_api.NtReplyPort(NlaReplyPort(connection, port), &message.Header);
         break;
     default:
         break;
@@ -2127,7 +2140,7 @@ static DWORD WINAPI NlaHandleLengthySectionRequest(PVOID context)
     if (EXS_NT_SUCCESS(status)) {
         item->Message.ReturnedHandle = (ULONG)(ULONG_PTR)sectionInClient;
         item->Message.Status = EXS_STATUS_SUCCESS;
-        NlaReply(g_nla.publicPort, item);
+        NlaReply(item);
     } else {
         NlaReplyStatus(item, status);
     }
@@ -2157,7 +2170,7 @@ static void NlaHandlePublicRequest(NLA_WORK_ITEM *item)
         if (EXS_NT_SUCCESS(status)) {
             item->Message.ReturnedHandle = (ULONG)(ULONG_PTR)sectionInClient;
             item->Message.Status = EXS_STATUS_SUCCESS;
-            NlaReply(g_nla.publicPort, item);
+            NlaReply(item);
         } else {
             NlaReplyStatus(item, status);
         }
@@ -2424,7 +2437,8 @@ static void NlaReceivePrivateMessage(void)
                 handleLater = TRUE;
             }
         }
-        if (!EXS_NT_SUCCESS(g_api.NtReplyPort(g_nla.privatePort, &item->Message.Header)) || !handleLater) {
+        if (!EXS_NT_SUCCESS(g_api.NtReplyPort(NlaReplyPort(item->Connection, g_nla.privatePort),
+                                              &item->Message.Header)) || !handleLater) {
             NlaFree(item->PrivateData);
             NlaFree(item);
             return;

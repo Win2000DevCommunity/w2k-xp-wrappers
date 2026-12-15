@@ -1241,6 +1241,82 @@ static void CheckConnectedNetworkName(void)
     CloseHandle(event);
 }
 
+/* After a change notification was asked for, every WSALookupServiceNext of
+   a lookup that reported everything asks the NLA provider again (Windows
+   XP's ws2_32 marks the lookup): asked before the lookup reported
+   everything, asked again and again while nothing changes, and reporting a
+   later change without a second request. */
+static BOOL NextUntil(HANDLE lookup, const WCHAR *name, DWORD flags, DWORD milliseconds)
+{
+    WSAQUERYSETW_ *set = (WSAQUERYSETW_ *)g_result;
+    DWORD started = GetTickCount(), length;
+    do {
+        length = sizeof(g_result);
+        if (Next(lookup, 0, &length) == 0 && SameWide(set->lpszServiceInstanceName, name) &&
+            set->dwOutputFlags == flags)
+            return TRUE;
+        Sleep(250);
+    } while (GetTickCount() - started < milliseconds);
+    return FALSE;
+}
+
+static void CheckLookupStaysOnProvider(void)
+{
+    WSAQUERYSETW_ *set = (WSAQUERYSETW_ *)g_result;
+    WSAOVERLAPPED_ overlapped;
+    HANDLE lookup, event;
+    DWORD error, length, round, guard;
+
+    event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    error = Begin(sizeof(WSAQUERYSETW_), NULL, NULL, 0, NULL, LUP_RETURN_ALL_, &lookup);
+    Check(error == 0, "stays", "begin", error, 0);
+    if (error != 0) { CloseHandle(event); return; }
+
+    /* Asked for before anything was listed. */
+    error = RequestEventNotification(lookup, event, &overlapped);
+    Check(error == WSA_IO_PENDING_, "stays", "pending-before-listing", error, WSA_IO_PENDING_);
+    for (guard = 0; guard < 64; guard++) {
+        length = sizeof(g_result);
+        if (Next(lookup, 0, &length) != 0) break;
+    }
+    /* Nothing changed: each further call says so (the provider is asked
+       each time). */
+    for (round = 0; round < 3; round++) {
+        length = sizeof(g_result);
+        error = Next(lookup, 0, &length);
+        Check(error == WSA_E_NO_MORE_, "stays", "nothing-changed", error, WSA_E_NO_MORE_);
+    }
+
+    /* A change: notified, then reported. */
+    error = SetService(kMachineNetworkName, kMachineFriendlyName, RNRSERVICE_REGISTER_,
+                       NLA_ALLUSERS_NETWORK_ | NLA_FRIENDLY_NAME_);
+    Check(error == 0, "stays", "register", error, 0);
+    Check(Notified(event, &overlapped), "stays", "notified", (DWORD)overlapped.Internal, 0);
+    length = sizeof(g_result);
+    error = Next(lookup, 0, &length);
+    Check(error == 0 && SameWide(set->lpszServiceInstanceName, kMachineNetworkName) &&
+          set->dwOutputFlags == RESULT_IS_ADDED_, "stays", "added", error ? error : set->dwOutputFlags,
+          RESULT_IS_ADDED_);
+    for (round = 0; round < 2; round++) {
+        length = sizeof(g_result);
+        error = Next(lookup, 0, &length);
+        Check(error == WSA_E_NO_MORE_, "stays", "added-only", error, WSA_E_NO_MORE_);
+    }
+
+    /* The next change, without asking again: reported all the same. */
+    error = SetService(kMachineNetworkName, NULL, RNRSERVICE_DELETE_, NLA_ALLUSERS_NETWORK_);
+    Check(error == 0, "stays", "delete", error, 0);
+    Check(NextUntil(lookup, kMachineNetworkName, RESULT_IS_DELETED_, 15000), "stays", "deleted-without-request",
+          0, 1);
+    length = sizeof(g_result);
+    error = Next(lookup, 0, &length);
+    Check(error == WSA_E_NO_MORE_, "stays", "deleted-only", error, WSA_E_NO_MORE_);
+    error = LastError(g_api.end(lookup));
+    Check(error == 0, "stays", "end", error, 0);
+    Check(WaitForSingleObject(event, 0) == WAIT_OBJECT_0_, "stays", "event-set", 0, 1);
+    CloseHandle(event);
+}
+
 /* Names a run that was interrupted may have left. */
 static void RemoveTestNames(void)
 {
@@ -1303,6 +1379,7 @@ void start(void)
             CheckMachineNameChanges();
             CheckUserNameChanges();
             CheckConnectedNetworkName();
+            CheckLookupStaysOnProvider();
         }
         RemoveTestNames();
     }
