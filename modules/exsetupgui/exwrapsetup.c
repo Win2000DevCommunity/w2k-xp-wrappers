@@ -18,6 +18,11 @@
     * The tools -> %ProgramFiles%\ExWrapper  (ExSpoof, ExSpoofGui, ExCompatCfg,
       ExSvcAcctd, ExSvcHost), and a copy of this program so the uninstaller
       remains available after the source media is gone.
+    * Windows XP SP3's SHA-2 hashes and RSA signatures (and the SERIALNUMBER
+      name attribute) in crypt32's algorithm table, registered through
+      crypt32's own CryptRegisterOIDInfo (Section 10e, exoidinfo.c), so
+      certificates signed with SHA-2 verify -- through the augmented
+      advapi32's PROV_RSA_AES provider -- as they do on Windows XP SP3.
     * The OS-version spoofer's resident (ExCompat via AppInit_DLLs) and the
       Local Service / Network Service account host service (ExSvcHost).
     * Windows XP's side-by-side assemblies, when the media carries them (GDI+
@@ -74,6 +79,7 @@
 #include "exaugment.h"     /* the system-DLL recipe applied to the machine's DLLs  */
 #include "excatalog.h"     /* Authenticode hashes of the augmented DLLs            */
 #include "exlocaltrust.h"  /* this installation's own WFP root + catalog           */
+#include "exoidinfo.h"      /* Windows XP SP3's SHA-2 entries for crypt32's OID table */
 
 /*---------------------------------------------------------------------------
   Handle / window / COM typedefs not already in excore.h.
@@ -2955,6 +2961,113 @@ static void AugmentSystemDlls(HKEY record)
 }
 
 /*===========================================================================
+  Section 10e -- Windows XP SP3's algorithm entries in crypt32's OID table.
+
+  Windows XP SP3's crypt32 knows the SHA-2 hashes and RSA signatures every
+  web site's certificate is signed with today (and the X.500 SERIALNUMBER
+  attribute of Extended Validation certificates); Windows 2000's does not, so
+  there every such certificate has an invalid signature and no secure page
+  opens -- in Steam's browser, or in any program that asks crypt32. The ten
+  entries XP SP3 has and Windows 2000 lacks are registered through crypt32's
+  own CryptRegisterOIDInfo, exactly as XP has them; crypt32's unchanged code
+  then verifies SHA-2 signatures through the PROV_RSA_AES provider of the
+  augmented advapi32 (ExAdvapi). exoidinfo.c says which entries, how they
+  were found and where crypt32 puts them.
+
+  Like the event sources (Section 10c): a registration the machine already
+  has is never touched -- another program's stays that program's, an
+  earlier ExWrapper installation's stays ExWrapper's while it is unchanged;
+  the entries ExWrapper registers are recorded ("XpOidInfo<n>", their
+  "<OID>!<group>" key names), and the uninstall removes each one that is
+  still exactly as registered.
+  Each entry's outcome goes to the trust log (wfptrust.log), and one line to
+  the setup log.
+===========================================================================*/
+#define XP_OID_INFO_RECORD_PREFIX "XpOidInfo"
+
+/* The key names an earlier installation recorded as ExWrapper's. */
+static unsigned int ReadRecordedOidEntries(WCHAR names[EXOID_ENTRY_COUNT][EXOID_KEY_NAME_CAPACITY])
+{
+    unsigned int count = (unsigned int)RegGetExWrapperDword(L"XpOidInfoCount"), i;
+    if (count > EXOID_ENTRY_COUNT) count = EXOID_ENTRY_COUNT;
+    for (i = 0; i < count; i++) {
+        WCHAR valueName[32]; ULONG p = 0;
+        WAppendAscii(valueName, &p, XP_OID_INFO_RECORD_PREFIX); WAppendUInt(valueName, &p, i);
+        RegGetExWrapperSz(valueName, names[i], EXOID_KEY_NAME_CAPACITY);
+    }
+    return count;
+}
+
+/* "oidinfo: <name> (<OID>!<group>): <what>" in the trust log. */
+static void OidInfoLog(unsigned int index, const WCHAR *keyName, const char *what)
+{
+    static char line[160];
+    const char *name = ExOidEntryDisplayName(index), *prefix = "oidinfo: ";
+    unsigned int at = 0, i;
+    for (i = 0; prefix[i] && at < sizeof(line) - 1; i++) line[at++] = prefix[i];
+    for (i = 0; name && name[i] && at < sizeof(line) - 1; i++) line[at++] = name[i];
+    if (at < sizeof(line) - 2) { line[at++] = ' '; line[at++] = '('; }
+    for (i = 0; keyName[i] && at < sizeof(line) - 1; i++) line[at++] = (char)keyName[i];
+    if (at < sizeof(line) - 3) { line[at++] = ')'; line[at++] = ':'; line[at++] = ' '; }
+    for (i = 0; what[i] && at < sizeof(line) - 1; i++) line[at++] = what[i];
+    line[at] = 0;
+    TrustLog(line);
+}
+
+static void InstallXpAlgorithmEntries(HKEY record)
+{
+    static WCHAR earlier[EXOID_ENTRY_COUNT][EXOID_KEY_NAME_CAPACITY];
+    WCHAR keyName[EXOID_KEY_NAME_CAPACITY];
+    unsigned int earlierCount = ReadRecordedOidEntries(earlier), recorded = 0, index, i;
+    BOOL allInPlace = TRUE;
+
+    for (index = 0; index < EXOID_ENTRY_COUNT; index++) {
+        BOOL heldBefore = FALSE, ours = FALSE;
+        if (!ExOidEntryKeyName(index, keyName, EXOID_KEY_NAME_CAPACITY)) { allInPlace = FALSE; continue; }
+        for (i = 0; i < earlierCount; i++)
+            if (WSameText(earlier[i], keyName)) heldBefore = TRUE;
+        if (ExOidEntryIsRegistered(index)) {
+            /* A registration that is there stays as it is: an earlier
+               installation's, unchanged, stays ExWrapper's; anything else
+               belongs to whoever made or changed it. */
+            ours = heldBefore && ExOidEntryIsXps(index);
+            OidInfoLog(index, keyName,
+                       ours ? "registered by an earlier installation, kept" :
+                       heldBefore ? "changed since ExWrapper registered it, left to its owner" :
+                       ExOidEntryIsXps(index) ? "already registered as Windows XP SP3 has it, kept" :
+                                                "registered by another program, kept");
+        } else {
+            ours = ExOidEntryRegister(index);
+            OidInfoLog(index, keyName, ours ? "registered" : "could not be registered");
+            if (!ours) allInPlace = FALSE;
+        }
+        if (ours && record) RegRecordItem(record, XP_OID_INFO_RECORD_PREFIX, (int)recorded++, keyName);
+    }
+    if (record) RegSetDword(record, L"XpOidInfoCount", (DWORD)recorded);
+    LogResult(EX_STR_V_XP_ALGORITHMS, allInPlace);
+    if (!allInPlace) g_problems++;
+}
+
+/* Remove the entries recorded as ExWrapper's, each only while it is still as
+   ExWrapper registered it; the record itself goes with the install record. */
+static void RemoveXpAlgorithmEntries(void)
+{
+    static WCHAR names[EXOID_ENTRY_COUNT][EXOID_KEY_NAME_CAPACITY];
+    WCHAR keyName[EXOID_KEY_NAME_CAPACITY];
+    unsigned int count = ReadRecordedOidEntries(names), recordedIndex, index;
+    for (recordedIndex = 0; recordedIndex < count; recordedIndex++) {
+        for (index = 0; index < EXOID_ENTRY_COUNT; index++) {
+            if (!ExOidEntryKeyName(index, keyName, EXOID_KEY_NAME_CAPACITY) ||
+                !WSameText(names[recordedIndex], keyName)) continue;
+            if (!ExOidEntryIsXps(index))
+                OidInfoLog(index, keyName, "changed since ExWrapper registered it, kept");
+            else
+                OidInfoLog(index, keyName, ExOidEntryUnregister(index) ? "removed" : "could not be removed");
+        }
+    }
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -3048,6 +3161,9 @@ static void DoInstall(void)
        for this session). */
     InstallWfpTrust();
     AugmentSystemDlls(rec);
+    /* ... and Windows XP SP3's SHA-2 algorithms for crypt32, verified through
+       the augmented advapi32's PROV_RSA_AES provider (Section 10e). */
+    InstallXpAlgorithmEntries(rec);
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -3590,11 +3706,13 @@ static void DoUninstall(void)
     if (!DeleteFileW(dst)) ScheduleDelete(dst);
     ProgressStep();
 
-    /* ... the Windows XP side-by-side assemblies and system files, and the
-       event sources registered for faultrep.dll ... */
+    /* ... the Windows XP side-by-side assemblies and system files, the
+       event sources registered for faultrep.dll and Windows XP SP3's
+       algorithm entries for crypt32 (Section 10e) ... */
     RemoveSideBySideAssemblies();
     RemoveXpSystemFiles();
     RemoveFaultrepEventSources(0);
+    RemoveXpAlgorithmEntries();
 
     /* ... the WFP trust (both catalogs, both roots) and the switch earlier
        versions set, the augmented copies made on this machine (<install

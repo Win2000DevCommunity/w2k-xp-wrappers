@@ -676,7 +676,14 @@ installs):
    restart. Only a file that cannot even be renamed is swapped at the restart, with the
    Session Manager's `AllowProtectedRenames` set for that boot (Windows 2000's smss refuses
    -- and deletes -- a restart-time move onto a WFP-protected file without it). A DLL the
-   recipe does not fit keeps its own file.
+   recipe does not fit keeps its own file. It then registers **Windows XP SP3's ten algorithm
+   entries Windows 2000's crypt32 lacks** -- the SHA-2 hashes, the sha256RSA / sha384RSA /
+   sha512RSA signatures with XP's provider type PROV_RSA_AES, the NoSign entries and the X.500
+   SERIALNUMBER attribute -- through crypt32's own `CryptRegisterOIDInfo`
+   (`modules/exsetupgui/exoidinfo.c`), so that crypt32's unchanged code verifies SHA-2
+   certificate signatures through ExAdvapi's PROV_RSA_AES provider as XP SP3's does (every web
+   certificate today; Steam's browser); a registration the machine already has is left as it
+   is, and the uninstaller removes those it made.
 3. Installs the tools (`ExSpoof`, `ExSpoofGui`, `ExCompatCfg`, `ExSvcAcctd`, `ExSvcHost`) into
    `%ProgramFiles%\ExWrapper`, plus a copy of itself so the uninstaller survives the media.
 4. Registers the OS-version-spoof resident (`ExCompatCfg /enable`) and the Local Service /

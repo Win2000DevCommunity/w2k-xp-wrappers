@@ -10,7 +10,8 @@
 #   * nothing of ExWrapper is left: its modules, both catalogs, both roots (the
 #     build's and the one that installation made), %ProgramFiles%\ExWrapper,
 #     the install record and its Add/Remove Programs entry, the service, the
-#     LSA package registration, the resident's AppInit_DLLs entry, the WFP
+#     LSA package registration, the resident's AppInit_DLLs entry, the
+#     Windows XP SP3 algorithm entries it registered with crypt32, the WFP
 #     switch earlier versions wrote, any file a replacement leaves beside its
 #     target, and any restart-time operation still pending.
 #

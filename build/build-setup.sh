@@ -208,10 +208,11 @@ echo "== compile exwrapsetup.c and the install-time augmentation =="
 # excatalog.c and exlocaltrust.c make this installation's WFP root and catalog
 # for them, with the SHA-1/RSA/PKCS#1 primitives of core/crypto (the same
 # sources as excrypto.lib, compiled here: the installer links nothing of the
-# suite it installs).
+# suite it installs); exoidinfo.c registers Windows XP SP3's SHA-2 entries
+# with crypt32's algorithm table.
 clang $CFLAGS "$SRC/exwrapsetup.c" -o "$OUT/exwrapsetup.obj"
 SETUP_OBJECTS="$OUT/exwrapsetup.obj"
-for source in "$SRC/exaugment.c" "$SRC/excatalog.c" "$SRC/exlocaltrust.c" \
+for source in "$SRC/exaugment.c" "$SRC/excatalog.c" "$SRC/exlocaltrust.c" "$SRC/exoidinfo.c" \
               ../core/crypto/excrypto_hash.c ../core/crypto/excrypto_rsa.c \
               ../core/crypto/excrypto_pkcs1.c ../core/crypto/excrypto_util.c; do
     object="$OUT/setup-$(basename "$source" .c).obj"

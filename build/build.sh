@@ -365,6 +365,17 @@ clang $CFLAGS ../test/jobclosetest.c -o jobclosetest.obj
 lld-link $LDEXE jobclosetest.obj kernel32.lib /out:jobclosetest.exe
 PES="$PES jobclosetest.exe"
 
+echo "== certsha2test.exe (on-target test of Windows XP SP3's SHA-2 certificate signatures in crypt32) =="
+# Run on Windows 2000 + ExWrapper and on Windows XP SP3: crypt32's OID table
+# knows sha256RSA/sha384RSA/sha512RSA and sha256/sha384/sha512 with XP's names
+# and ALG_IDs; certificates signed with them verify (and a damaged signature
+# or the wrong key is refused), hash, and build a chain the SSL policy
+# accepts, SHA-1 being the control. Test certificates: test/certsha2_data.h
+# (test/host/make_sha2_test_certs.py). "CERTSHA2:" lines, console and COM1.
+clang $CFLAGS ../test/certsha2test.c -o certsha2test.obj
+lld-link $LDEXE certsha2test.obj kernel32.lib /out:certsha2test.exe
+PES="$PES certsha2test.exe"
+
 echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
 # Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and
 # on Windows XP SP3 (user32 + win32k's own): the device list, names and

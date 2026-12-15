@@ -180,6 +180,10 @@ if wait_for_serial 'GAES3-JOBCLOSE-RC' 300; then
     log "Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (kernel32 -> ExKernel, ExSvcHost) test:"
     grep -a 'JOBCLOSE:\|GAES3-JOBCLOSE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-CERTSHA2-RC' 300; then
+    log "Windows XP SP3's SHA-2 certificate signatures (crypt32's OID entries, advapi32 -> ExAdvapi) test:"
+    grep -a 'CERTSHA2:\|GAES3-CERTSHA2' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

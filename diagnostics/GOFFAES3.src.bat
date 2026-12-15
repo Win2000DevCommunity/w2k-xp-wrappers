@@ -197,6 +197,13 @@ rem     job's processes when its last handle is closed): Chromium's sandbox
 rem     (Steam's web helper) sets it on every sandboxed process's job
 if exist %SRC%\JOBCLOSE.EXE %SRC%\JOBCLOSE.EXE
 if exist %SRC%\JOBCLOSE.EXE echo GAES3-JOBCLOSE-RC=%errorlevel% >COM1
+rem     Windows XP SP3's SHA-2 certificate signatures through the installed
+rem     crypt32.dll (the algorithm entries the installer registers with
+rem     crypt32, verified through advapi32 -> ExAdvapi's PROV_RSA_AES): the
+rem     OID table, signatures, hashes, a chain and the SSL policy -- what
+rem     Steam's browser asks crypt32 of every secure page's certificate
+if exist %SRC%\CERTSHA2.EXE %SRC%\CERTSHA2.EXE
+if exist %SRC%\CERTSHA2.EXE echo GAES3-CERTSHA2-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

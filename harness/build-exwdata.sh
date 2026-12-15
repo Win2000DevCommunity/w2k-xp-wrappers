@@ -98,6 +98,10 @@
 #                      JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (ExKernel and the
 #                      ExSvcHost service): set, query and refusals as XP, the
 #                      job's processes ended when its last handle is closed
+#   CERTSHA2.EXE       on-target test of Windows XP SP3's SHA-2 certificate
+#                      signatures in crypt32 (the OID entries the installer
+#                      registers, ExAdvapi's PROV_RSA_AES): the OID table,
+#                      signatures, hashes, a chain and the SSL policy
 #   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -254,6 +258,8 @@ WMIFLAGS_TEST_BINARY="$REPO_DIR/build/wmiflagstest.exe"
 [ -f "$WMIFLAGS_TEST_BINARY" ] || fail "missing $WMIFLAGS_TEST_BINARY (run build/build.sh)"
 JOBCLOSE_TEST_BINARY="$REPO_DIR/build/jobclosetest.exe"
 [ -f "$JOBCLOSE_TEST_BINARY" ] || fail "missing $JOBCLOSE_TEST_BINARY (run build/build.sh)"
+CERTSHA2_TEST_BINARY="$REPO_DIR/build/certsha2test.exe"
+[ -f "$CERTSHA2_TEST_BINARY" ] || fail "missing $CERTSHA2_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -376,6 +382,7 @@ mcopy -o -i "$FAT_TARGET" "$ADDRINFO_TEST_BINARY"            "::/ADDRINFT.EXE"
 mcopy -o -i "$FAT_TARGET" "$LOOKUPS_TEST_BINARY"             "::/XPLOOKT.EXE"
 mcopy -o -i "$FAT_TARGET" "$WMIFLAGS_TEST_BINARY"            "::/WMIFLAGT.EXE"
 mcopy -o -i "$FAT_TARGET" "$JOBCLOSE_TEST_BINARY"            "::/JOBCLOSE.EXE"
+mcopy -o -i "$FAT_TARGET" "$CERTSHA2_TEST_BINARY"            "::/CERTSHA2.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

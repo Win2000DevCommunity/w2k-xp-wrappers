@@ -971,6 +971,13 @@ Redirected (the genuine routine at the ordinal-only alias 1100):
 
 - ✓ `CryptProtectData` (the description is optional, as on XP: a NULL one is stored empty)
 
+Windows XP SP3's SHA-2 certificate signatures need no crypt32 function: Windows 2000's crypt32
+verifies a signature with the same code as XP SP3's, and what XP SP3 added is ten entries of its
+algorithm table (sha256 / sha384 / sha512, their NoSign and RSA signatures with the provider type
+PROV_RSA_AES, and the SERIALNUMBER attribute). The installer registers exactly those through
+crypt32's own `CryptRegisterOIDInfo` (`modules/exsetupgui/exoidinfo.c`), and crypt32 then verifies
+through ExAdvapi's PROV_RSA_AES provider -- `test/certsha2test.c`, the same answers as XP SP3.
+
 ## `exnls` — KERNEL32.DLL locale functions  (30 exports)
 
 Windows XP's invariant locale (`LOCALE_INVARIANT`, LCID 0x007F). The augmented kernel32

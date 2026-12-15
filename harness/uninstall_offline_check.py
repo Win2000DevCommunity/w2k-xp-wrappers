@@ -18,6 +18,9 @@ machine is not as Windows had it before ExWrapper:
       has none of them) are gone;
   registry, SOFTWARE hive:
     * SOFTWARE\\ExWrapper and the Add/Remove Programs entry are gone;
+    * none of the ten algorithm entries of Windows XP SP3 the install
+      registers with crypt32 (CryptDllFindOIDInfo: the SHA-2 hashes and
+      signatures, SERIALNUMBER) is left;
     * Winlogon\\SFCDisable is not the 0xFFFFFF9D earlier versions wrote;
     * AppInit_DLLs no longer names ExCompat.dll;
     * neither root (the build's, nor the one the installation made) is left
@@ -43,7 +46,9 @@ machine is not as Windows had it before ExWrapper:
   registry, SOFTWARE hive, against --reference-image:
     * WMI's locator class (CLSID_WbemLocator) is registered to the server
       Windows had (ExWbem's DllUnregisterServer puts it back), with no value
-      of ExWrapper's left in its InprocServer32 key.
+      of ExWrapper's left in its InprocServer32 key;
+    * crypt32's registered algorithm entries (CryptDllFindOIDInfo) are the
+      ones Windows had.
 
 Nothing about the image is assumed: the Windows folder is found by looking for
 system32\\config\\SYSTEM (WINNT, Windows, or any other name), the NTFS partition
@@ -77,6 +82,16 @@ SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # the one it adds.
 WINDOWS_INSTALLER_FILES = ("msi.dll", "msiexec.exe", "msihnd.dll", "msimsg.dll", "msisip.dll")
 WINDOWS_INSTALLER_ADDED = "MSIMSG.DLL.MUI"
+# Where crypt32 keeps the algorithm entries registered on the machine, and the
+# key names of the ten of Windows XP SP3's the install registers there
+# (modules/exsetupgui/exoidinfo.c): "<OID>!<group>".
+CRYPT32_OID_INFO_KEY = "Microsoft\\Cryptography\\OID\\EncodingType 0\\CryptDllFindOIDInfo"
+XP_OID_INFO_ENTRIES = (
+    "2.16.840.1.101.3.4.2.1!1", "2.16.840.1.101.3.4.2.2!1", "2.16.840.1.101.3.4.2.3!1",
+    "2.16.840.1.101.3.4.2.1!4", "2.16.840.1.101.3.4.2.2!4", "2.16.840.1.101.3.4.2.3!4",
+    "1.2.840.113549.1.1.11!4", "1.2.840.113549.1.1.12!4", "1.2.840.113549.1.1.13!4",
+    "2.5.4.5!5",
+)
 # WMI's locator class, whose server ExWbem.dll is while ExWrapper is installed.
 WBEM_LOCATOR_SERVER_KEY = "Classes\\CLSID\\{4590F811-1D3A-11D0-891F-00AA004B2E24}\\InprocServer32"
 # The event sources the install registers for Windows XP's faultrep.dll.
@@ -244,6 +259,11 @@ def main():
         for thumbprint in arguments.root:
             if open_key(software_hive, "Microsoft\\SystemCertificates\\ROOT\\Certificates\\" + thumbprint):
                 finding("LEFT: root certificate %s in the ROOT store" % thumbprint)
+        oid_info = open_key(software_hive, CRYPT32_OID_INFO_KEY)
+        registered_oid_entries = sorted(key.name() for key in oid_info.subkeys()) if oid_info else []
+        for entry in XP_OID_INFO_ENTRIES:
+            if entry in registered_oid_entries:
+                finding("LEFT: crypt32 algorithm entry %s (CryptDllFindOIDInfo)" % entry)
 
         # ---- files ----
         system32 = (windows, "system32")
@@ -325,8 +345,16 @@ def main():
                 if present_values != expected_values:
                     finding("DIFFERS: CLSID_WbemLocator InprocServer32 %r (Windows had %r)" % (present_values,
                                                                                              expected_values))
-            print("NOTE: Windows Installer files and CLSID_WbemLocator's registration compared with %s" %
-                  os.path.basename(arguments.reference_image))
+
+                # ---- crypt32's registered algorithm entries, against the clean image ----
+                reference_oid_info = open_key(reference_hive, CRYPT32_OID_INFO_KEY)
+                reference_oid_entries = (sorted(key.name() for key in reference_oid_info.subkeys())
+                                         if reference_oid_info else [])
+                if registered_oid_entries != reference_oid_entries:
+                    finding("DIFFERS: crypt32's registered algorithm entries %r (Windows had %r)" % (
+                        registered_oid_entries, reference_oid_entries))
+            print("NOTE: Windows Installer files, CLSID_WbemLocator's registration and crypt32's registered "
+                  "algorithm entries compared with %s" % os.path.basename(arguments.reference_image))
 
     image_handle.close()
     if findings:

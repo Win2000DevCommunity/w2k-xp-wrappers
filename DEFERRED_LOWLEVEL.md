@@ -3540,7 +3540,8 @@ server's certificate chain (crypt32's CertGetCertificateChain). Windows 2000's c
 signature algorithm: its OID table ends at sha1RSA (1.2.840.113549.1.1.5), where Windows XP SP3's has
 sha256RSA, sha384RSA and sha512RSA (1.2.840.113549.1.1.11 to .13) and the SHA-2 hashes
 (2.16.840.1.101.3.4.2.1 to .3), verified with the PROV_RSA_AES provider. Steam's HTTPS pages (and any
-site whose certificate is signed with SHA-256) need Windows XP SP3's SHA-2 support in crypt32.
+site whose certificate is signed with SHA-256) need Windows XP SP3's SHA-2 support in crypt32 -- done in
+step 8, below.
 
 **Verified.** `test/jobclosetest.c` (JOBCLOSE.EXE, in GOFFAES3 after WMIFLAGT; it starts copies of
 itself as job members and as a job's owner): the flag set, reported by the extended and the basic
@@ -3559,6 +3560,107 @@ every other test as before: XPLOOKUP 14, WMIFLAG 8, RAWINPUT 25, ADDRINFO 22, CO
 STGOPT 25, XPNAMES 185, XPEXP 93, UXTHEME 69, D3D9 20, DEVMODE 27, ADSSD 32, MDUMP 29, VERSION 29 and
 73, all 10 Office applications, OFFDOC 38 of 38. The uninstall check after it: "the machine is as Windows
 had it". Steam on the run #57 machine, the lab CPU given SSE2, under LTRACE, "CREATE NEW ACCOUNT" pressed: the web helper starts with Steam, the sandboxed renderer at the click (as on Windows XP), and the page shows Steam's error page, "Error Code: -105" -- Windows XP's says -106, the network location difference above.
+
+### Steam on Windows 2000, step 8: Steam's secure pages -- Windows XP SP3's SHA-2 certificate signatures in crypt32 (the installer registers XP's algorithm entries; ExAdvapi's PROV_RSA_AES verifies) (2026-12-15)
+
+**How it was found.** Chromium -- Steam's web helper -- has Windows judge every secure page's certificate:
+crypt32's CertGetCertificateChain builds the chain and CertVerifyCertificateChainPolicy with
+CERT_CHAIN_POLICY_SSL accepts or refuses it. Today every web site's certificate, and the intermediate
+certificates above it, are signed with SHA-256 (sha256RSA), some with SHA-384. `test/certsha2test.c`
+(CERTSHA2.EXE, new) asks crypt32 those questions for test certificates -- a root and a server
+certificate for each of SHA-1 (the control), SHA-256, SHA-384 and SHA-512, made by
+`test/host/make_sha2_test_certs.py` (public data only, the keys never stored):
+* Windows XP SP3: the OID table has sha256RSA / sha384RSA / sha512RSA and the sha256 / sha384 / sha512
+  hashes; every signature verifies, a damaged signature and the wrong key are refused with
+  NTE_BAD_SIGNATURE; the chain's only error is the untrusted test root (CERT_TRUST_IS_UNTRUSTED_ROOT);
+  the SSL policy accepts it when an unknown root is allowed, refuses it with CERT_E_UNTRUSTEDROOT
+  otherwise and with CERT_E_CN_NO_MATCH for another server name. CryptHashCertificate and
+  CryptHashToBeSigned give the SHA-2 digests through a PROV_RSA_AES context -- and with no context
+  refuse SHA-2 with NTE_BAD_ALGID: their default context is PROV_RSA_FULL, which has no SHA-2, on XP too.
+* Windows 2000 + ExWrapper (the run #57 machine): no SHA-2 entry in the OID table; every SHA-2 signature
+  refused with NTE_BAD_ALGID; the chain marked CERT_TRUST_IS_NOT_SIGNATURE_VALID (0x8 on the server
+  certificate, 0x28 for the chain) and the SSL policy's answer TRUST_E_CERT_SIGNATURE (0x80096004) --
+  for Chromium net::ERR_CERT_INVALID, on every secure page. SHA-1 the same as on XP.
+
+**The two crypt32s** (reverse-engineered, 5.131.2195.6926 of Windows 2000 SP4 Rollup 1 and
+5.131.2600.5512 of XP SP3):
+* CryptVerifyCertificateSignatureEx is the same code in both. The signature algorithm's OID entry gives
+  the hash ALG_ID, and its ExtraInfo the public key ALG_ID, flags and -- the third DWORD -- the CryptoAPI
+  provider type to verify with. With no provider given, crypt32 first looks for a default context a
+  program installed (CryptInstallDefaultContext), then acquires a CRYPT_VERIFYCONTEXT of that provider
+  type, and only without one falls back to I_CryptGetDefaultCryptProv; it imports the issuer's key,
+  hashes and verifies there. The chain engine calls it with no provider for every certificate it links.
+* CryptHashCertificate, CryptHashToBeSigned and I_CryptGetDefaultCryptProv are the same code in both.
+* The OID tables, compared entry by entry (every CRYPT_OID_INFO of the two DLLs, 218 and 228): XP SP3
+  has exactly ten more, and nothing else differs --
+
+  | group | OID | name | ALG_ID | ExtraInfo |
+  |---|---|---|---|---|
+  | hash (1) | 2.16.840.1.101.3.4.2.1 / .2 / .3 | sha256 / sha384 / sha512 | CALG_SHA_256 / 384 / 512 | -- |
+  | signature (4) | 2.16.840.1.101.3.4.2.1 / .2 / .3 | sha256NoSign / sha384NoSign / sha512NoSign | the same | CALG_NO_SIGN |
+  | signature (4) | 1.2.840.113549.1.1.11 / .12 / .13 | sha256RSA / sha384RSA / sha512RSA | the same | CALG_RSA_SIGN, 0, PROV_RSA_AES |
+  | RDN attribute (5) | 2.5.4.5 | SERIALNUMBER | -- | CERT_RDN_PRINTABLE_STRING, 0 |
+
+  (SERIALNUMBER is the subject attribute of every Extended Validation certificate; with it
+  CertNameToStr / CertStrToName know it by that name.)
+* CryptFindOIDInfo on Windows 2000 also reads the entries registered on the machine with
+  CryptRegisterOIDInfo (HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptDllFindOIDInfo\
+  `<OID>!<group>`: Name, Algid, ExtraInfo, Flags), which every process loads the first time it looks an
+  OID up: those flagged CRYPT_INSTALL_OID_INFO_BEFORE_FLAG are searched before the compiled-in table,
+  the others after it, each list in registry order (the key names sorted).
+
+So what Windows XP SP3 added for SHA-2 certificates is data -- the ten table entries -- and a
+PROV_RSA_AES provider that has SHA-2, which ExAdvapi already is (`modules/exadvapi/exadvapi_aesprov.c`:
+SHA-256/384/512, RSA public key import, PKCS #1 v1.5 verification with each hash's DigestInfo).
+
+**What ExWrapper does.** The installer registers Windows XP SP3's ten entries through crypt32's own
+CryptRegisterOIDInfo (`modules/exsetupgui/exoidinfo.c`, Section 10e of exwrapsetup.c): the same names,
+ALG_IDs and ExtraInfo bytes. No key of the ten can match a Windows 2000 entry, so only their order among
+themselves matters, and XP's answers are kept where several share a key by registering the hashes and
+the NoSign entries before the table and the RSA signatures and SERIALNUMBER after it: a search by
+CALG_SHA_256 across all groups (CryptFindOIDInfo with group 0) finds the hash, as on XP, where the hash
+group is searched first; in the signature group it finds sha256NoSign (it precedes sha256RSA in XP's
+table); and a search for the OID 2.16.840.1.101.3.4.2.1 across all groups finds the hash.
+(CertAlgIdToOID and CertOIDToAlgId search group by group and give XP's answers either way.) Windows 2000's crypt32, unchanged, then verifies a
+SHA-2 signature exactly as XP's does: through a PROV_RSA_AES verification context, which the augmented
+advapi32 gives to ExAdvapi's provider -- in every program, the chain engine included. A registration
+the machine already has is never touched (another program's stays its own, an earlier ExWrapper
+installation's stays ExWrapper's while unchanged); the entries ExWrapper registers are recorded in the
+install record, and the uninstall removes each one still as ExWrapper registered it. The setup log says
+"Windows XP SP3 certificate algorithms (SHA-2)" (in the Windows language, 15 languages), each entry's
+outcome goes to wfptrust.log.
+
+Where it differs from Windows XP: the entries are registered values, not compiled in, so
+CryptEnumOIDInfo lists them where crypt32 lists registered entries, and a program that unregisters OID
+information could remove them (as it could any registration); and in the time between the install and
+its restart the entries are there while the augmented advapi32 is not yet: crypt32 then finds no
+PROV_RSA_AES provider, falls back to its default one, and SHA-2 is refused with NTE_BAD_ALGID as before
+the install.
+
+Root certificates need nothing new: Windows 2000 SP4's crypt32 already has Windows XP's automatic
+root update (the AuthRoot store, authrootstl.cab from the same Windows Update address), the same code
+as XP SP3's.
+
+**Verified.** CERTSHA2 (in GOFFAES3 after JOBCLOSE), 103 checks. For each of SHA-1, SHA-256, SHA-384
+and SHA-512: the OID table -- the signature algorithm by OID and by its two ALG_IDs, the hash by OID,
+ALG_ID and name, and where entries share a key the one XP finds (by ALG_ID across all groups, by ALG_ID
+in the signature group, by the hash OID across all groups; CertAlgIdToOID, CertOIDToAlgId) --, both
+signature functions on the server certificate and the self-signed root, a damaged signature and the
+wrong key refused, the four hash checks, the chain and the three SSL policy answers; and SERIALNUMBER's
+entry, with a name holding it encoded (CertStrToNameW) and written back (CertNameToStrW). Windows XP
+SP3: 103 of 103. (The test's first version expected the SHA-2 hashes through crypt32's default context
+to work; XP SP3 refuses them with NTE_BAD_ALGID, and the test now expects XP's answer.) Windows 2000 +
+ExWrapper before this step (the run #57 machine, the first version's 72 checks): 21 passed -- every
+SHA-1 check and the decoding of the SHA-2 certificates -- and every other SHA-2 check failed (51). The
+ten entries put on the run #57 machine by hand (regedit, the values CryptRegisterOIDInfo writes; the
+test's 80-check version): 80 of 80. Upgrade acceptance run #58 (Windows 2000 + the package, the
+installer registering the entries -- its log: "Windows XP SP3 certificate algorithms (SHA-2) ... Done"):
+CERTSHA2 103 of 103, the same answers as Windows XP SP3, and every other suite as before -- JOBCLOSE 16,
+WMIFLAG 8, XPLOOKUP 14, ADDRINFO 22, ADAPTADDR 19, CONNECTEX 33, TCPTABLE 34, RAWINPUT 25, CREDUI 21,
+STGOPT 25, CRYPT32 26, AESPROV 20, XPNAMES 185, XPEXP 93, UXTHEME 69, D3D9 20, DEVMODE 27, ADSSD 32, MDUMP
+29, VERSION 29 and 73, all 10 Office applications, OFFDOC 38 of 38. The uninstall check after it:
+"the machine is as Windows had it" -- the ten entries gone, crypt32's registered entries the ones the
+clean Windows 2000 image has, and the 25 system DLLs Windows' own originals.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
