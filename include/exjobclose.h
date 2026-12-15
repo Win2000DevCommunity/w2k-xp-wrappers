@@ -85,7 +85,10 @@
 #define EXJOBCLOSE_POLL_MILLISECONDS 200u
 
 /* How long a client waits for a free pipe instance, and how long the service
-   waits for a connected client to send its request or to read its reply. */
+   waits for a connected client to send its request or to read its reply.
+   The service then drops the client, so that one slow client cannot hold the
+   single pipe instance; a client dropped before its request reached the pipe
+   sends it again on a new connection (ExKernel, ExkAskJobGuardian). */
 #define EXJOBCLOSE_CLIENT_WAIT_MILLISECONDS 5000u
 #define EXJOBCLOSE_SERVER_IO_MILLISECONDS   2000u
 

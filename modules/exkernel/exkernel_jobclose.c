@@ -91,7 +91,10 @@
 #define EXK_ERROR_FILE_NOT_FOUND           2u
 #define EXK_ERROR_PATH_NOT_FOUND           3u
 #define EXK_ERROR_PROC_NOT_FOUND           127u
+#define EXK_ERROR_BROKEN_PIPE              109u
 #define EXK_ERROR_PIPE_BUSY                231u
+#define EXK_ERROR_NO_DATA                  232u
+#define EXK_ERROR_PIPE_NOT_CONNECTED       233u
 #define EXK_ERROR_INVALID_DATA             13u
 #define EXK_ERROR_NO_TOKEN                 1008u
 #define EXK_ERROR_SERVICE_NOT_ACTIVE       1062u
@@ -105,7 +108,8 @@
 #define EXK_SECURITY_IMPERSONATION         0x00020000u   /* SecurityImpersonation << 16 */
 #define EXK_PIPE_READMODE_MESSAGE          0x00000002u
 #define EXK_TOKEN_IMPERSONATE              0x0004u
-#define EXK_PIPE_OPEN_ATTEMPTS             3
+#define EXK_PIPE_OPEN_ATTEMPTS             3     /* connecting while the pipe is busy    */
+#define EXK_GUARDIAN_EXCHANGE_ATTEMPTS     3     /* sending a request the service dropped */
 
 /* JOBOBJECT_BASIC_LIMIT_INFORMATION and JOBOBJECT_EXTENDED_LIMIT_INFORMATION
    as the 32-bit Windows lays them out (48 and 112 bytes; LimitFlags at 16). */
@@ -158,9 +162,9 @@ __declspec(dllimport) HANDLE WINAPI CreateFileW(const WCHAR *name, DWORD access,
 __declspec(dllimport) BOOL   WINAPI WaitNamedPipeW(const WCHAR *name, DWORD timeout);
 __declspec(dllimport) BOOL   WINAPI SetNamedPipeHandleState(HANDLE pipe, DWORD *mode, DWORD *maxCollection,
                                                             DWORD *collectTimeout);
-__declspec(dllimport) BOOL   WINAPI TransactNamedPipe(HANDLE pipe, void *inBuffer, DWORD inSize,
-                                                      void *outBuffer, DWORD outSize, DWORD *bytesRead,
-                                                      void *overlapped);
+__declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE file, const void *buffer, DWORD size, DWORD *written,
+                                              void *overlapped);
+__declspec(dllimport) BOOL   WINAPI ReadFile(HANDLE file, void *buffer, DWORD size, DWORD *read, void *overlapped);
 __declspec(dllimport) BOOL   WINAPI OpenThreadToken(HANDLE thread, DWORD access, BOOL openAsSelf,
                                                     HANDLE *token);
 __declspec(dllimport) BOOL   WINAPI RevertToSelf(void);
@@ -206,28 +210,31 @@ static void ExkPutImpersonationBack(EXK_SET_ASIDE_IMPERSONATION *setAside)
 }
 
 /*---------------------------------------------------------------------------
-  One request to the ExSvcHost service. Returns the service's Win32 answer
-  (ERROR_SUCCESS with *reply filled in), or ERROR_SERVICE_NOT_ACTIVE when the
-  service cannot be reached, or the transport's error.
+  One exchange with the ExSvcHost service: connect, send the request, read
+  the answer. Returns the service's Win32 answer (ERROR_SUCCESS with *reply
+  filled in), or ERROR_SERVICE_NOT_ACTIVE when the service cannot be
+  reached, or the transport's error. *requestSent tells whether the request
+  reached the pipe at all.
+
+  The request and the answer are written and read separately (not with
+  TransactNamedPipe) for that one fact: the service drops a client that has
+  not sent its request within its time limit (EXJOBCLOSE_SERVER_IO_
+  MILLISECONDS -- one slow client must not hold the guardian's single pipe
+  instance), and a client held up that long between connecting and writing
+  (paged out on a machine short of memory, say) finds its write refused with
+  the pipe disconnected. Such a request never reached the service, which has
+  not acted on it, so it can be sent again on a new connection.
 ---------------------------------------------------------------------------*/
-static DWORD ExkAskJobGuardian(DWORD operation, HANDLE job, EXJOBCLOSE_REPLY *reply)
+static DWORD ExkExchangeWithGuardian(const EXJOBCLOSE_REQUEST *request, EXJOBCLOSE_REPLY *reply,
+                                     BOOL *requestSent)
 {
-    EXJOBCLOSE_REQUEST request;
-    EXK_SET_ASIDE_IMPERSONATION setAside;
     HANDLE pipe = INVALID_HANDLE_VALUE;
     DWORD readMode = EXK_PIPE_READMODE_MESSAGE;
-    DWORD bytesRead = 0;
+    DWORD bytes = 0;
     DWORD result;
     int attempt;
 
-    request.Version   = EXJOBCLOSE_PROTOCOL_VERSION;
-    request.Operation = operation;
-    request.ProcessId = GetCurrentProcessId();
-    request.JobHandle = (unsigned long)(ULONG_PTR)job;
-    reply->Version = 0; reply->Error = 0; reply->WasGuarded = 0; reply->IsGuarded = 0;
-
-    ExkSetImpersonationAside(&setAside);
-
+    *requestSent = FALSE;
     for (attempt = 0; attempt < EXK_PIPE_OPEN_ATTEMPTS; attempt++) {
         pipe = CreateFileW(EXJOBCLOSE_PIPE_NAME,
                            EXK_FILE_READ_DATA | EXK_FILE_WRITE_DATA | EXK_FILE_WRITE_ATTRIBUTES | EXK_SYNCHRONIZE,
@@ -237,21 +244,58 @@ static DWORD ExkAskJobGuardian(DWORD operation, HANDLE job, EXJOBCLOSE_REPLY *re
         if (GetLastError() != EXK_ERROR_PIPE_BUSY) break;          /* no service listening */
         if (!WaitNamedPipeW(EXJOBCLOSE_PIPE_NAME, EXJOBCLOSE_CLIENT_WAIT_MILLISECONDS)) break;
     }
-
     if (pipe == INVALID_HANDLE_VALUE) {
         DWORD openError = GetLastError();
-        result = (openError == EXK_ERROR_FILE_NOT_FOUND || openError == EXK_ERROR_PATH_NOT_FOUND ||
-                  openError == EXK_ERROR_PIPE_BUSY) ? EXK_ERROR_SERVICE_NOT_ACTIVE : openError;
-    } else if (!SetNamedPipeHandleState(pipe, &readMode, NULL, NULL) ||
-               !TransactNamedPipe(pipe, &request, sizeof(request), reply, sizeof(*reply), &bytesRead, NULL)) {
-        result = GetLastError();
-    } else if (bytesRead != sizeof(*reply) || reply->Version != EXJOBCLOSE_PROTOCOL_VERSION) {
-        result = EXK_ERROR_INVALID_DATA;                          /* not our service's answer */
-    } else {
-        result = reply->Error;
+        return (openError == EXK_ERROR_FILE_NOT_FOUND || openError == EXK_ERROR_PATH_NOT_FOUND ||
+                openError == EXK_ERROR_PIPE_BUSY) ? EXK_ERROR_SERVICE_NOT_ACTIVE : openError;
     }
 
-    if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+    if (!SetNamedPipeHandleState(pipe, &readMode, NULL, NULL)) {
+        result = GetLastError();
+    } else if (!WriteFile(pipe, request, sizeof(*request), &bytes, NULL)) {
+        result = GetLastError();                                  /* the request was not sent */
+    } else {
+        *requestSent = TRUE;
+        if (!ReadFile(pipe, reply, sizeof(*reply), &bytes, NULL))
+            result = GetLastError();
+        else if (bytes != sizeof(*reply) || reply->Version != EXJOBCLOSE_PROTOCOL_VERSION)
+            result = EXK_ERROR_INVALID_DATA;                      /* not our service's answer */
+        else
+            result = reply->Error;
+    }
+    CloseHandle(pipe);
+    return result;
+}
+
+/*---------------------------------------------------------------------------
+  One request to the ExSvcHost service, sent again (at most
+  EXK_GUARDIAN_EXCHANGE_ATTEMPTS times in all) when the service dropped the
+  connection before the request reached it. Every request is answered from
+  the job's state when the service acts on it, so a request the service has
+  seen is never sent twice.
+---------------------------------------------------------------------------*/
+static DWORD ExkAskJobGuardian(DWORD operation, HANDLE job, EXJOBCLOSE_REPLY *reply)
+{
+    EXJOBCLOSE_REQUEST request;
+    EXK_SET_ASIDE_IMPERSONATION setAside;
+    DWORD result = EXK_ERROR_SERVICE_NOT_ACTIVE;
+    BOOL requestSent = FALSE;
+    int exchange;
+
+    request.Version   = EXJOBCLOSE_PROTOCOL_VERSION;
+    request.Operation = operation;
+    request.ProcessId = GetCurrentProcessId();
+    request.JobHandle = (unsigned long)(ULONG_PTR)job;
+    reply->Version = 0; reply->Error = 0; reply->WasGuarded = 0; reply->IsGuarded = 0;
+
+    ExkSetImpersonationAside(&setAside);
+    for (exchange = 0; exchange < EXK_GUARDIAN_EXCHANGE_ATTEMPTS; exchange++) {
+        result = ExkExchangeWithGuardian(&request, reply, &requestSent);
+        if (requestSent ||
+            (result != EXK_ERROR_PIPE_NOT_CONNECTED && result != EXK_ERROR_BROKEN_PIPE &&
+             result != EXK_ERROR_NO_DATA))
+            break;
+    }
     ExkPutImpersonationBack(&setAside);
     return result;
 }

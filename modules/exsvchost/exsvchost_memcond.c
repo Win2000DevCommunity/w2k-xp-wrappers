@@ -82,6 +82,7 @@ __declspec(dllimport) PVOID  WINAPI FreeSid(PVOID sid);
 #define EXS_SECURITY_BUILTIN_DOMAIN_RID 32u
 #define EXS_DOMAIN_ALIAS_RID_ADMINS   544u
 #define EXS_REEVALUATE_MILLISECONDS   1000u
+#define EXS_WAIT_TIMEOUT              258u        /* WAIT_TIMEOUT */
 
 /* Thresholds in 4 KB pages (XP SP3, MiInitializeMemoryEvents). */
 #define EXS_PAGE_SHIFT                12
@@ -91,7 +92,10 @@ __declspec(dllimport) PVOID  WINAPI FreeSid(PVOID sid);
 #define EXS_LOW_PAGES_AT_1GB          0x2000u
 #define EXS_LOW_PAGES_CEILING         0x4000u     /* 64 MB                      */
 
+#define EXS_STOP_WAIT_MILLISECONDS    5000u       /* the thread wakes at least once a second */
+
 static HANDLE g_lowCondition, g_highCondition;
+static HANDLE g_conditionThread;                  /* keeps the two events current            */
 static ULONGLONG g_lowThresholdBytes, g_highThresholdBytes;
 
 /* A megabyte override from Session Manager\Memory Management (0 = none). */
@@ -148,8 +152,9 @@ static void ExsEvaluateConditions(void)
 
 static DWORD WINAPI ExsMemoryConditionThread(void *stopEvent)
 {
-    /* Wakes once a second, or ends when the service stops. */
-    while (WaitForSingleObject((HANDLE)stopEvent, EXS_REEVALUATE_MILLISECONDS) != 0)
+    /* Wakes once a second, or ends when the service stops -- or if the wait
+       itself fails, rather than evaluating in a loop that never sleeps. */
+    while (WaitForSingleObject((HANDLE)stopEvent, EXS_REEVALUATE_MILLISECONDS) == EXS_WAIT_TIMEOUT)
         ExsEvaluateConditions();
     return 0;
 }
@@ -178,7 +183,6 @@ void ExsStartMemoryConditionMonitor(HANDLE stopEvent)
     DWORD  descriptor[16];                    /* SECURITY_DESCRIPTOR (20 bytes), aligned */
     DWORD  acl[64];                           /* room for the three ACEs        */
     EXS_MEMORYSTATUSEX status;
-    HANDLE thread;
 
     status.dwLength = sizeof(status);
     if (!GlobalMemoryStatusEx(&status)) return;
@@ -202,11 +206,27 @@ void ExsStartMemoryConditionMonitor(HANDLE stopEvent)
     g_highCondition = ExsCreateConditionEvent(EXMEMCOND_HIGH_EVENT_NAME, descriptor);
     if (g_lowCondition == NULL || g_highCondition == NULL) goto release;
     ExsEvaluateConditions();
-    thread = CreateThread(NULL, 0, (void *)ExsMemoryConditionThread, (void *)stopEvent, 0, NULL);
-    if (thread != NULL) CloseHandle(thread);   /* ends with the service's stop event */
+    /* Ends with the service's stop event; ExsStopMemoryConditionMonitor
+       waits for it. */
+    g_conditionThread = CreateThread(NULL, 0, (void *)ExsMemoryConditionThread, (void *)stopEvent, 0, NULL);
 
 release:
     if (everyone != NULL)       FreeSid(everyone);
     if (localSystem != NULL)    FreeSid(localSystem);
     if (administrators != NULL) FreeSid(administrators);
+}
+
+/*
+ * The service stops (its stop event is set): wait for the monitor's thread to
+ * end, so that the stop event the thread waits on outlives that wait (the
+ * service closes it next), and release the thread. The two condition events
+ * stay until the process ends: programs may hold handles to them, and a named
+ * event lives as long as any handle does.
+ */
+void ExsStopMemoryConditionMonitor(void)
+{
+    if (g_conditionThread == NULL) return;
+    WaitForSingleObject(g_conditionThread, EXS_STOP_WAIT_MILLISECONDS);
+    CloseHandle(g_conditionThread);
+    g_conditionThread = NULL;
 }

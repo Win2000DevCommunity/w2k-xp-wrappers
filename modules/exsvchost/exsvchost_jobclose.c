@@ -37,7 +37,13 @@
  * microseconds of work); the watch thread waits and ends jobs. The table is
  * shared under a critical section, and only the watch thread ever closes a
  * handle the table holds -- the handles it waits on cannot be closed under it:
- * the pipe thread marks an entry retired and wakes it instead.
+ * the pipe thread marks an entry retired and wakes it instead. Both end with
+ * the service's stop event, and the service waits for them
+ * (ExsStopJobCloseGuardian) before it closes that event.
+ *
+ * The pipe thread's OVERLAPPED is made ready before every operation, offset
+ * zero included (ExsPrepareOverlapped explains acceptance run #61, where an
+ * offset left as the stack had it made the guardian drop every client).
  *
  * Security (also in exjobclose.h): the client's process is opened while
  * impersonating the client, so a request can only name a process the client
@@ -77,6 +83,8 @@ typedef struct _EXS_CRITICAL_SECTION { DWORD opaque[6]; } EXS_CRITICAL_SECTION;
 
 #define EXS_WAIT_OBJECT_0              0u
 #define EXS_WAIT_TIMEOUT               258u
+#define EXS_WAIT_FAILED                0xFFFFFFFFu
+#define EXS_STOP_WAIT_MILLISECONDS     5000u   /* both threads end at once on the stop event */
 #define EXS_INFINITE                   0xFFFFFFFFu
 #define EXS_MAXIMUM_WAIT_OBJECTS       64u
 
@@ -86,6 +94,7 @@ typedef struct _EXS_CRITICAL_SECTION { DWORD opaque[6]; } EXS_CRITICAL_SECTION;
 #define EXS_ERROR_INVALID_HANDLE       6u
 #define EXS_ERROR_NOT_ENOUGH_MEMORY    8u
 #define EXS_ERROR_INVALID_DATA         13u
+#define EXS_ERROR_NO_DATA              232u    /* a client connected and left before ConnectNamedPipe */
 #define EXS_ERROR_MORE_DATA            234u
 #define EXS_ERROR_IO_PENDING           997u
 #define EXS_ERROR_PIPE_CONNECTED       535u
@@ -108,7 +117,8 @@ typedef struct _EXS_CRITICAL_SECTION { DWORD opaque[6]; } EXS_CRITICAL_SECTION;
 #define EXS_PIPE_READMODE_MESSAGE      0x00000002u
 #define EXS_PIPE_WAIT                  0x00000000u
 #define EXS_PIPE_UNLIMITED_INSTANCES   255u
-#define EXS_PIPE_RETRY_MILLISECONDS    5000u   /* the pipe could not be created: try again */
+#define EXS_PIPE_RETRY_MILLISECONDS    5000u   /* the pipe could not be created, or could not
+                                                  listen: try again after this pause        */
 
 /* Pipe access for clients: read and write messages, set the read mode,
    wait -- but never create a pipe instance (FILE_CREATE_PIPE_INSTANCE, 0x4). */
@@ -181,6 +191,7 @@ __declspec(dllimport) DWORD   WINAPI WaitForMultipleObjects(DWORD count, const H
                                                             DWORD milliseconds);
 __declspec(dllimport) HANDLE  WINAPI CreateThread(void *sa, SIZE_T stack, void *start, void *parameter,
                                                   DWORD flags, DWORD *threadId);
+__declspec(dllimport) VOID    WINAPI Sleep(DWORD milliseconds);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
@@ -521,6 +532,30 @@ static void ExsAnswerRequest(HANDLE pipe, const EXJOBCLOSE_REQUEST *request, EXJ
   The pipe thread.
 ---------------------------------------------------------------------------*/
 
+/* Make the OVERLAPPED ready for the next operation on the pipe: no status, no
+   byte count, an offset of zero -- what Win32 requires for a device that does
+   not seek, such as a pipe -- and its event not signalled.
+
+   The offset is not a formality. ReadFile and WriteFile hand it to
+   NtReadFile / NtWriteFile, which refuse a negative one with
+   ERROR_INVALID_PARAMETER before the pipe file system sees the request;
+   ConnectNamedPipe takes none. Left as the stack had it, this thread's
+   offset depended on what the DLL_THREAD_ATTACH calls run at the thread's
+   start had written there, which changes with the order in which the
+   service's threads and its DLL loads happen. In one boot of seven
+   (acceptance run #61) it was negative: the guardian accepted every client
+   and failed every first read, and each client saw ERROR_PIPE_NOT_CONNECTED.
+   test/pipeoffsetprobe.c shows the refusal on Windows 2000 and Windows XP
+   alike. */
+static void ExsPrepareOverlapped(EXS_OVERLAPPED *overlapped)
+{
+    overlapped->Internal     = 0;
+    overlapped->InternalHigh = 0;
+    overlapped->Offset       = 0;
+    overlapped->OffsetHigh   = 0;
+    ResetEvent(overlapped->hEvent);
+}
+
 /* Wait for one overlapped operation, the service's stop, or the time limit.
    Returns TRUE when the operation completed (its byte count in *bytes). */
 static BOOL ExsAwaitPipeIo(HANDLE pipe, EXS_OVERLAPPED *overlapped, DWORD milliseconds, DWORD *bytes)
@@ -542,7 +577,7 @@ static BOOL ExsPipeTransfer(HANDLE pipe, BOOL write, void *buffer, DWORD size, E
                             DWORD *bytes)
 {
     BOOL started;
-    ResetEvent(overlapped->hEvent);
+    ExsPrepareOverlapped(overlapped);
     *bytes = 0;
     started = write ? WriteFile(pipe, buffer, size, NULL, overlapped)
                     : ReadFile(pipe, buffer, size, NULL, overlapped);
@@ -596,6 +631,7 @@ static DWORD WINAPI ExsJobGuardianPipeThread(void *unused)
     attributes.bInheritHandle = FALSE;
     overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (overlapped.hEvent == NULL) return 1;
+    ExsPrepareOverlapped(&overlapped);           /* every field defined from the start */
 
     while (WaitForSingleObject(g_serviceStop, 0) != EXS_WAIT_OBJECT_0) {
         EXJOBCLOSE_REQUEST request;
@@ -618,13 +654,20 @@ static DWORD WINAPI ExsJobGuardianPipeThread(void *unused)
         }
 
         /* Wait for a client. */
-        ResetEvent(overlapped.hEvent);
+        ExsPrepareOverlapped(&overlapped);
         connected = ConnectNamedPipe(pipe, &overlapped);
         if (!connected) {
             DWORD error = GetLastError();
-            if (error == EXS_ERROR_PIPE_CONNECTED) connected = TRUE;
-            else if (error == EXS_ERROR_IO_PENDING)
+            if (error == EXS_ERROR_PIPE_CONNECTED) {
+                connected = TRUE;                  /* the client came first       */
+            } else if (error == EXS_ERROR_IO_PENDING) {
                 connected = ExsAwaitPipeIo(pipe, &overlapped, EXS_INFINITE, &bytes);
+            } else if (error != EXS_ERROR_NO_DATA) {
+                /* Not an answer this service's own instance should give (a
+                   client that came and went is ERROR_NO_DATA): ask again after
+                   a pause, never in a loop that would hold the processor. */
+                WaitForSingleObject(g_serviceStop, EXS_PIPE_RETRY_MILLISECONDS);
+            }
         }
         if (!connected) {
             DisconnectNamedPipe(pipe);
@@ -711,7 +754,7 @@ static DWORD WINAPI ExsJobGuardianWatchThread(void *unused)
     (void)unused;
 
     for (;;) {
-        DWORD waitCount = 0, timeout;
+        DWORD waitCount = 0, timeout, result;
         waits[waitCount++] = g_serviceStop;
         waits[waitCount++] = g_tableChanged;
 
@@ -722,7 +765,14 @@ static DWORD WINAPI ExsJobGuardianWatchThread(void *unused)
         timeout = (g_guardedJobCount != 0) ? EXJOBCLOSE_POLL_MILLISECONDS : EXS_INFINITE;
         LeaveCriticalSection(&g_tableLock);
 
-        if (WaitForMultipleObjects(waitCount, waits, FALSE, timeout) == EXS_WAIT_OBJECT_0) break;
+        result = WaitForMultipleObjects(waitCount, waits, FALSE, timeout);
+        if (result == EXS_WAIT_OBJECT_0) break;
+        if (result == EXS_WAIT_FAILED) {
+            /* Only a handle closed under this thread makes the wait fail;
+               keep watching by the poll alone, never in a loop that does not
+               sleep. */
+            Sleep(EXJOBCLOSE_POLL_MILLISECONDS);
+        }
         ExsEndJobsWhoseLastHandleClosed();
     }
 
@@ -737,6 +787,10 @@ static DWORD WINAPI ExsJobGuardianWatchThread(void *unused)
     return 0;
 }
 
+/* The two threads, kept so that the service's stop can wait for them. */
+static HANDLE g_watchThread;
+static HANDLE g_pipeThread;
+
 /*
  * Start the job guardian: the pipe thread and the watch thread, both ending
  * with the service's stop event. Best effort, like the memory conditions:
@@ -747,7 +801,6 @@ void ExsStartJobCloseGuardian(HANDLE stopEvent)
 {
     static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
     HMODULE ntdll = GetModuleHandleW(ntdllName);
-    HANDLE thread;
 
     if (ntdll == NULL) return;
     g_NtQuerySystemInformation = (PFN_NtQuerySystemInformation)GetProcAddress(ntdll, "NtQuerySystemInformation");
@@ -759,9 +812,26 @@ void ExsStartJobCloseGuardian(HANDLE stopEvent)
     g_tableChanged = CreateEventW(NULL, FALSE /* auto-reset */, FALSE, NULL);
     if (g_tableChanged == NULL) return;
 
-    thread = CreateThread(NULL, 0, (void *)ExsJobGuardianWatchThread, NULL, 0, NULL);
-    if (thread == NULL) return;
-    CloseHandle(thread);
-    thread = CreateThread(NULL, 0, (void *)ExsJobGuardianPipeThread, NULL, 0, NULL);
-    if (thread != NULL) CloseHandle(thread);
+    g_watchThread = CreateThread(NULL, 0, (void *)ExsJobGuardianWatchThread, NULL, 0, NULL);
+    if (g_watchThread == NULL) return;
+    g_pipeThread = CreateThread(NULL, 0, (void *)ExsJobGuardianPipeThread, NULL, 0, NULL);
+}
+
+/*
+ * The service stops (its stop event is set): wait for both threads to end --
+ * the pipe thread cancels what it waits for and closes the pipe, the watch
+ * thread lets every job go -- so that the stop event they wait on outlives
+ * those waits (the service closes it next), and release them.
+ */
+void ExsStopJobCloseGuardian(void)
+{
+    HANDLE threads[2];
+    DWORD count = 0;
+
+    if (g_pipeThread != NULL)  threads[count++] = g_pipeThread;
+    if (g_watchThread != NULL) threads[count++] = g_watchThread;
+    if (count != 0)
+        WaitForMultipleObjects(count, threads, TRUE, EXS_STOP_WAIT_MILLISECONDS);
+    if (g_pipeThread != NULL)  { CloseHandle(g_pipeThread);  g_pipeThread = NULL; }
+    if (g_watchThread != NULL) { CloseHandle(g_watchThread); g_watchThread = NULL; }
 }

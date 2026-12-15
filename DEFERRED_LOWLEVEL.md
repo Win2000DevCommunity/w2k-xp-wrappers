@@ -3515,7 +3515,10 @@ condition events:
   guard or unguard (ERROR_ACCESS_DENIED), JOB_OBJECT_QUERY to ask. The service's own handle gets
   JOB_OBJECT_TERMINATE from the service's rights, because XP's kernel needs no access to end the
   processes. NETWORK is denied the pipe. A calling thread's impersonation is set aside for the request
-  and put back after it.
+  and put back after it. The service has one pipe instance and drops a client that has not sent its
+  request within 2 seconds, so that one slow client cannot hold it; ExKernel writes the request and
+  reads the answer separately, and sends a request that never reached the pipe again on a new
+  connection, at most three times (added after acceptance run #61, step 9 below).
 
 Where it differs from Windows XP, each noted in the sources: a handle closed by a program that keeps
 running ends the job's processes up to 200 ms later (on XP during the CloseHandle itself; a program's
@@ -3793,6 +3796,39 @@ every request through the connection's own communication port -- the server's en
 connection, an ordinary port -- which carries the same reply on every Windows version
 (`NlaReplyPort` in exsvchost_nla.c).
 
+**Found by acceptance run #61: the job guardian's OVERLAPPED offset (step 7's code).** Run #61 passed
+NLATEST (102 of 102) and everything else, but JOBCLOSE failed 14 of its 16 checks: every request to
+ExSvcHost's job guardian ended with ERROR_PIPE_NOT_CONNECTED -- the service accepted each connection
+and dropped it -- in that one boot. The same machine booted again passed, as did sixty service
+restarts in a row and runs #57 to #60, and nothing in the service burnt the processor (the later tests
+and Office's start-up times were those of earlier runs). A trace of every close in the guest -- a
+breakpoint on ntdll's NtClose over QEMU's gdb stub, about 53,000 closes through boot, logon, JOBCLOSE,
+NLATEST and a service restart -- found no close of a handle not owned, so nothing had closed a handle
+under the guardian. The cause was in the guardian's pipe thread: its OVERLAPPED got an event and
+nothing else, so Offset and OffsetHigh held what the thread's start had left on its stack -- the
+DLL_THREAD_ATTACH calls of the DLLs loaded at that moment, which differ from boot to boot with the
+order of the service's threads and its DLL loads (the NLA service, started right after the guardian,
+loads ws2_32, iphlpapi and dnsapi and some forty DLLs with them). ConnectNamedPipe takes no offset;
+ReadFile and WriteFile hand it to NtReadFile / NtWriteFile, which refuse a negative one with
+ERROR_INVALID_PARAMETER before the pipe file system sees the request (Win32: for a device that does not
+seek, Offset and OffsetHigh "must be zero"). `test/pipeoffsetprobe.c` (PIPEOFS.EXE, a lab probe) shows
+it on Windows 2000 and Windows XP SP3 alike: an overlapped read or write on a named pipe with
+OffsetHigh 0xFFFFFFFF or 0x80000000 fails at once with 87 (a write at FILE_WRITE_TO_END_OF_FILE
+excepted); a positive offset is ignored. Writing 0xFFFFFFFF into OffsetHigh of the running guardian of
+the run #61 package (over the gdb stub, at the top of the pipe thread's loop) and nothing else gives
+run #61's JOBCLOSE output line for line: pass 2, fail 14, error 233. The pipe thread now makes its
+OVERLAPPED ready before every operation -- status, byte count and offset zero, the event reset
+(`ExsPrepareOverlapped`); every other OVERLAPPED in ExWrapper was already zeroed.
+
+Two more things were put right on the way. When the service stopped, it closed its stop event while
+the guardian's and the memory monitor's threads were still waiting on it: their next wait failed
+instead of ending, and a failed wait looped until the process ended. The service now waits for those
+threads (`ExsStopJobCloseGuardian`, `ExsStopMemoryConditionMonitor`) before it closes the event, and no
+loop runs on after a failed wait (the monitor ends; the guardian's watch keeps watching by its poll,
+sleeping between looks; a pipe instance that cannot listen is asked again after a pause). And ExKernel
+sends a request again when the service dropped it before it reached the pipe (step 7, above), tested
+in the lab against a stand-in guardian that drops the first client.
+
 **Found on the way: RAS AutoDial and a name lookup without a class.** When a lookup for a service
 instance name finds nothing, ws2_32 (Windows 2000's and XP's alike) asks RAS AutoDial with the query
 (NSQUERY::LookupServiceNext -> WSAttemptAutodialName -> rasadhlp.dll), and rasadhlp.dll's
@@ -3812,7 +3848,16 @@ without its friendly name), and a lookup that stays on the provider (asked befor
 while nothing changes, a later change reported without a second request). Windows XP SP3: 102 of 102
 without a network card, 138 of 138 with one (an RTL8139 on QEMU's restricted user network: the network
 "10.0.2.0", ad hoc, the Internet not reachable). Windows 2000 + ExWrapper, the run #60 machine with the
-fixed service in place (lab): 102 of 102 and 138 of 138, every line the same as XP's.
+fixed service in place (lab): 102 of 102 and 138 of 138, every line the same as XP's. Upgrade
+acceptance run #62 (the package with every fix above): NLATEST 102 of 102, JOBCLOSE 16 of 16, and every
+other test as before -- AESPROV 20, FILECOPY 15, CRYPT32 26, FAULTREP 8, NLSINV 6, OLEAUTI8 6384 cases
+the same, IPHLP 22, CONNECTEX 33, TCPTABLE 34, ADAPTADDR 19, ADDRINFO 22, XPLOOKUP 14, WMIFLAG 8,
+CERTSHA2 103, RAWINPUT 25, CREDUI 21, STGOPT 25, XPNAMES 185, XPEXP 93, UXTHEME 69, D3D9 20, DEVMODE
+27, ADSSD 32, MDUMP 29, VERSION 29 and 73 --, all 10 Office applications started, OFFDOC 38 of 38. The
+uninstall check after it: "the machine is as Windows had it", Winsock's name space catalog and the
+friendly names key compared with the reference machine's. In the lab, the fixed job guardian and
+ExKernel on the run #61 machine: JOBCLOSE 16 of 16 twice, NLATEST 102 of 102, five service stops and
+starts each followed by a guarded job.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
