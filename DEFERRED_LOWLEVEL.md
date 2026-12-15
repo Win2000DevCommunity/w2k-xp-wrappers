@@ -3857,7 +3857,10 @@ CERTSHA2 103, RAWINPUT 25, CREDUI 21, STGOPT 25, XPNAMES 185, XPEXP 93, UXTHEME 
 uninstall check after it: "the machine is as Windows had it", Winsock's name space catalog and the
 friendly names key compared with the reference machine's. In the lab, the fixed job guardian and
 ExKernel on the run #61 machine: JOBCLOSE 16 of 16 twice, NLATEST 102 of 102, five service stops and
-starts each followed by a guarded job.
+starts each followed by a guarded job. Steam on the run #62 machine (the lab CPU given SSE2, no network), "CREATE
+NEW ACCOUNT" pressed: Steam's page says "Error Code: -106 -- Unable to connect to server. Server may be
+offline or you may not be connected to the internet.", Windows XP's page (net::ERR_INTERNET_DISCONNECTED),
+where the machines before step 9 showed -105.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
