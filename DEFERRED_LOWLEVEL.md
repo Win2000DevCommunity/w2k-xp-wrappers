@@ -3860,7 +3860,10 @@ ExKernel on the run #61 machine: JOBCLOSE 16 of 16 twice, NLATEST 102 of 102, fi
 starts each followed by a guarded job. Steam on the run #62 machine (the lab CPU given SSE2, no network), "CREATE
 NEW ACCOUNT" pressed: Steam's page says "Error Code: -106 -- Unable to connect to server. Server may be
 offline or you may not be connected to the internet.", Windows XP's page (net::ERR_INTERNET_DISCONNECTED),
-where the machines before step 9 showed -105.
+where the machines before step 9 showed -105; and the web helper's log has the lines Windows XP's has
+(dns_config_service_win.cc and proxy_config_service_win.cc), the
+`network_change_notifier_win.cc(170)] WSALookupServiceBegin failed with: 10108` of every run before
+gone.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 
