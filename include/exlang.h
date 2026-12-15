@@ -90,6 +90,8 @@ typedef enum {
     EX_STR_KEPT_NEWER,       /* uninstall log: Windows updated this file since; it stays */
     EX_STR_V_XP_ALGORITHMS,  /* verify label: Windows XP SP3's SHA-2 entries registered
                                 with crypt32 (exoidinfo.c) */
+    EX_STR_V_NLA,            /* verify label: Windows XP's Network Location Awareness
+                                name space provider registered */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -186,6 +188,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"The installation of ExWrapper has not been completed by a restart yet. Please restart the computer, then run the uninstall again.",
     [EX_STR_KEPT_NEWER] = L"kept (Windows has updated it since)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 certificate algorithms (SHA-2)",
+    [EX_STR_V_NLA] = L"Windows XP Network Location Awareness (NLA)",
 };
 
 /* French. */
@@ -269,6 +272,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"L'installation d'ExWrapper n'a pas encore \u00e9t\u00e9 termin\u00e9e par un red\u00e9marrage. Veuillez red\u00e9marrer l'ordinateur, puis relancer la d\u00e9sinstallation.",
     [EX_STR_KEPT_NEWER] = L"conserv\u00e9 (Windows l'a mis \u00e0 jour depuis)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algorithmes de certificats de Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"Connaissance des emplacements r\u00e9seau de Windows XP (NLA)",
 };
 
 /* German. */
@@ -352,6 +356,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"Die Installation von ExWrapper wurde noch nicht durch einen Neustart abgeschlossen. Bitte starten Sie den Computer neu und f\u00fchren Sie die Deinstallation dann erneut aus.",
     [EX_STR_KEPT_NEWER] = L"beibehalten (Windows hat die Datei inzwischen aktualisiert)",
     [EX_STR_V_XP_ALGORITHMS] = L"Zertifikatalgorithmen von Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"Netzwerkspeicherorterkennung von Windows XP (NLA)",
 };
 
 /* Spanish. */
@@ -433,6 +438,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"La instalaci\u00f3n de ExWrapper a\u00fan no se ha completado con un reinicio. Reinicie el equipo y vuelva a ejecutar la desinstalaci\u00f3n.",
     [EX_STR_KEPT_NEWER] = L"conservado (Windows lo ha actualizado desde entonces)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algoritmos de certificados de Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"Reconocimiento de ubicaci\u00f3n de red de Windows XP (NLA)",
 };
 
 /* Italian. */
@@ -514,6 +520,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"L'installazione di ExWrapper non \u00e8 ancora stata completata con un riavvio. Riavviare il computer, quindi eseguire di nuovo la disinstallazione.",
     [EX_STR_KEPT_NEWER] = L"mantenuto (Windows lo ha aggiornato nel frattempo)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algoritmi dei certificati di Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"Riconoscimento posizione di rete di Windows XP (NLA)",
 };
 
 /* Portuguese. */
@@ -595,6 +602,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"A instala\u00e7\u00e3o do ExWrapper ainda n\u00e3o foi conclu\u00edda com uma reinicializa\u00e7\u00e3o. Reinicie o computador e execute a desinstala\u00e7\u00e3o novamente.",
     [EX_STR_KEPT_NEWER] = L"mantido (o Windows o atualizou desde ent\u00e3o)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algoritmos de certificados do Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"Reconhecimento de local de rede do Windows XP (NLA)",
 };
 
 /* Dutch. */
@@ -676,6 +684,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"De installatie van ExWrapper is nog niet voltooid met een herstart. Start de computer opnieuw op en voer de verwijdering daarna opnieuw uit.",
     [EX_STR_KEPT_NEWER] = L"behouden (Windows heeft het bestand sindsdien bijgewerkt)",
     [EX_STR_V_XP_ALGORITHMS] = L"Certificaatalgoritmen van Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"Netwerklocatieherkenning van Windows XP (NLA)",
 };
 
 /* Russian. */
@@ -757,6 +766,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 ExWrapper \u0435\u0449\u0451 \u043d\u0435 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043d\u0430 \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u043e\u0439. \u041f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u0435 \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440, \u0430 \u0437\u0430\u0442\u0435\u043c \u0441\u043d\u043e\u0432\u0430 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0435 \u0443\u0434\u0430\u043b\u0435\u043d\u0438\u0435.",
     [EX_STR_KEPT_NEWER] = L"\u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d (\u0441 \u0442\u0435\u0445 \u043f\u043e\u0440 Windows \u043e\u0431\u043d\u043e\u0432\u0438\u043b\u0430 \u0444\u0430\u0439\u043b)",
     [EX_STR_V_XP_ALGORITHMS] = L"\u0410\u043b\u0433\u043e\u0440\u0438\u0442\u043c\u044b \u0441\u0435\u0440\u0442\u0438\u0444\u0438\u043a\u0430\u0442\u043e\u0432 Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"\u041e\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u0438\u0435 \u0441\u0435\u0442\u0435\u0432\u043e\u0433\u043e \u0440\u0430\u0441\u043f\u043e\u043b\u043e\u0436\u0435\u043d\u0438\u044f Windows XP (NLA)",
 };
 
 /* Polish. */
@@ -838,6 +848,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"Instalacja programu ExWrapper nie zosta\u0142a jeszcze doko\u0144czona ponownym uruchomieniem. Uruchom ponownie komputer, a nast\u0119pnie jeszcze raz przeprowad\u017a dezinstalacj\u0119.",
     [EX_STR_KEPT_NEWER] = L"zachowano (system Windows od tego czasu go zaktualizowa\u0142)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algorytmy certyfikat\u00f3w systemu Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"Rozpoznawanie lokalizacji sieci systemu Windows XP (NLA)",
 };
 
 /* Turkish. */
@@ -919,6 +930,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper kurulumu hen\u00fcz bir yeniden ba\u015flatma ile tamamlanmad\u0131. L\u00fctfen bilgisayar\u0131 yeniden ba\u015flat\u0131n ve ard\u0131ndan kald\u0131rma i\u015flemini yeniden \u00e7al\u0131\u015ft\u0131r\u0131n.",
     [EX_STR_KEPT_NEWER] = L"korundu (Windows o zamandan beri dosyay\u0131 g\u00fcncelledi)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 sertifika algoritmalar\u0131 (SHA-2)",
+    [EX_STR_V_NLA] = L"Windows XP A\u011f Konumu Tan\u0131ma (NLA)",
 };
 
 /* Japanese. */
@@ -1000,6 +1012,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \u306e\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u306f\u3001\u307e\u3060\u518d\u8d77\u52d5\u306b\u3088\u3063\u3066\u5b8c\u4e86\u3057\u3066\u3044\u307e\u305b\u3093\u3002\u30b3\u30f3\u30d4\u30e5\u30fc\u30bf\u30fc\u3092\u518d\u8d77\u52d5\u3057\u3066\u304b\u3089\u3001\u30a2\u30f3\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3092\u3082\u3046\u4e00\u5ea6\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
     [EX_STR_KEPT_NEWER] = L"\u4fdd\u6301 (\u305d\u306e\u5f8c Windows \u306b\u3088\u3063\u3066\u66f4\u65b0\u3055\u308c\u3066\u3044\u307e\u3059)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \u306e\u8a3c\u660e\u66f8\u30a2\u30eb\u30b4\u30ea\u30ba\u30e0 (SHA-2)",
+    [EX_STR_V_NLA] = L"Windows XP \u306e\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u4f4d\u7f6e\u8a8d\u8b58 (NLA)",
 };
 
 /* Korean. */
@@ -1081,6 +1094,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \uc124\uce58\uac00 \uc544\uc9c1 \ub2e4\uc2dc \uc2dc\uc791\uc73c\ub85c \uc644\ub8cc\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4. \ucef4\ud4e8\ud130\ub97c \ub2e4\uc2dc \uc2dc\uc791\ud55c \ub2e4\uc74c \uc81c\uac70\ub97c \ub2e4\uc2dc \uc2e4\ud589\ud558\uc2ed\uc2dc\uc624.",
     [EX_STR_KEPT_NEWER] = L"\uc720\uc9c0\ub428 (\uadf8 \uc774\ud6c4 Windows\uc5d0\uc11c \uc5c5\ub370\uc774\ud2b8\ub428)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \uc778\uc99d\uc11c \uc54c\uace0\ub9ac\uc998 (SHA-2)",
+    [EX_STR_V_NLA] = L"Windows XP \ub124\ud2b8\uc6cc\ud06c \uc704\uce58 \uc778\uc2dd (NLA)",
 };
 
 /* Chinese (Simplified). */
@@ -1162,6 +1176,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \u7684\u5b89\u88c5\u5c1a\u672a\u901a\u8fc7\u91cd\u65b0\u542f\u52a8\u5b8c\u6210\u3002\u8bf7\u91cd\u65b0\u542f\u52a8\u8ba1\u7b97\u673a\uff0c\u7136\u540e\u518d\u6b21\u8fd0\u884c\u5378\u8f7d\u3002",
     [EX_STR_KEPT_NEWER] = L"\u5df2\u4fdd\u7559\uff08Windows \u6b64\u540e\u5df2\u66f4\u65b0\u8be5\u6587\u4ef6\uff09",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \u8bc1\u4e66\u7b97\u6cd5 (SHA-2)",
+    [EX_STR_V_NLA] = L"Windows XP \u7f51\u7edc\u4f4d\u7f6e\u611f\u77e5 (NLA)",
 };
 
 /* Chinese (Traditional). */
@@ -1243,6 +1258,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"ExWrapper \u7684\u5b89\u88dd\u5c1a\u672a\u900f\u904e\u91cd\u65b0\u555f\u52d5\u5b8c\u6210\u3002\u8acb\u91cd\u65b0\u555f\u52d5\u96fb\u8166\uff0c\u7136\u5f8c\u518d\u6b21\u57f7\u884c\u89e3\u9664\u5b89\u88dd\u3002",
     [EX_STR_KEPT_NEWER] = L"\u5df2\u4fdd\u7559\uff08Windows \u4e4b\u5f8c\u5df2\u66f4\u65b0\u6b64\u6a94\u6848\uff09",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \u6191\u8b49\u6f14\u7b97\u6cd5 (SHA-2)",
+    [EX_STR_V_NLA] = L"Windows XP \u7db2\u8def\u4f4d\u7f6e\u611f\u77e5 (NLA)",
 };
 
 /* Arabic. */
@@ -1324,6 +1340,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_UNINST_RESTART_FIRST] = L"\u0644\u0645 \u064a\u0643\u062a\u0645\u0644 \u062a\u062b\u0628\u064a\u062a ExWrapper \u0628\u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644 \u0628\u0639\u062f. \u0627\u0644\u0631\u062c\u0627\u0621 \u0625\u0639\u0627\u062f\u0629 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631\u060c \u062b\u0645 \u062a\u0634\u063a\u064a\u0644 \u0625\u0644\u063a\u0627\u0621 \u0627\u0644\u062a\u062b\u0628\u064a\u062a \u0645\u0631\u0629 \u0623\u062e\u0631\u0649.",
     [EX_STR_KEPT_NEWER] = L"\u062a\u0645 \u0627\u0644\u0627\u062d\u062a\u0641\u0627\u0638 \u0628\u0647 (\u0642\u0627\u0645 Windows \u0628\u062a\u062d\u062f\u064a\u062b\u0647 \u0645\u0646\u0630 \u0630\u0644\u0643 \u0627\u0644\u062d\u064a\u0646)",
     [EX_STR_V_XP_ALGORITHMS] = L"\u062e\u0648\u0627\u0631\u0632\u0645\u064a\u0627\u062a \u0627\u0644\u0634\u0647\u0627\u062f\u0627\u062a \u0641\u064a Windows XP SP3 (SHA-2)",
+    [EX_STR_V_NLA] = L"\u0627\u0644\u062a\u0639\u0631\u0641 \u0639\u0644\u0649 \u0645\u0648\u0642\u0639 \u0627\u0644\u0634\u0628\u0643\u0629 \u0641\u064a Windows XP (NLA)",
 };
 
 /* Table of tables, indexed by EX_LANG. */

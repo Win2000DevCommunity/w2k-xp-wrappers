@@ -13,8 +13,17 @@ EXPORTS
     ;     falls back on, in iphlpapi (exwsock_adapters.c) ---
     GetAdaptersAddresses=ExWsockGetAdaptersAddresses
     NhGetInterfaceNameFromDeviceGuid=ExWsockNhGetInterfaceNameFromDeviceGuid
-    ; --- additions for Office 2010 (CSI.DLL) ---
+    ; --- Windows XP's WSANSPIoctl (Office 2010's CSI.DLL, NLA programs) and
+    ;     WSALookupServiceNextW/A, which the augmented ws2_32.dll repoints
+    ;     here to keep a lookup on its provider after a change notification
+    ;     (exwsock_nsquery.c) ---
     WSANSPIoctl=ExWsockWSANSPIoctl
+    WSALookupServiceNextW=ExWsockWSALookupServiceNextW
+    WSALookupServiceNextA=ExWsockWSALookupServiceNextA
+    ; --- Windows XP's Network Location Awareness name space provider
+    ;     (NS_NLA): ws2_32 loads the DLL the catalog names and calls this
+    ;     (exwsock_nla.c) ---
+    NSPStartup=ExWsockNSPStartup
     ; --- additions for Office 2010 (Outlook's OLMAPI32.DLL, iphlpapi) ---
     GetBestInterfaceEx=ExWsockGetBestInterfaceEx
     ; --- Windows XP's ICMP echo functions in iphlpapi (exwsock_icmp.c) ---

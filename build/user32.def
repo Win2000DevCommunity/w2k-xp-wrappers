@@ -87,3 +87,4 @@ WindowFromPoint@8
 ClientToScreen@8
 GetAsyncKeyState@4
 SetWindowPos@28
+PostMessageA@16

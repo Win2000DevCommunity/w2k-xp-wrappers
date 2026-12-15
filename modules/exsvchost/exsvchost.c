@@ -24,7 +24,10 @@
  * the memory-resource condition events (exsvchost_memcond.c), and ending a
  * job's processes when the job's last handle is closed, for the jobs whose
  * limits include JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (exsvchost_jobclose.c --
- * Chromium's sandbox, Steam's web helper).
+ * Chromium's sandbox, Steam's web helper); and it runs what Windows XP's
+ * "Nla" service runs: Network Location Awareness, the service half of the
+ * NS_NLA name space (exsvchost_nla.c -- Chromium asks it whether the machine
+ * is connected to a network).
  *
  * Usage:
  *     ExSvcHost.exe /install     register as a LocalSystem auto-start service,
@@ -114,6 +117,10 @@ void ExsStartMemoryConditionMonitor(HANDLE stopEvent);
 
 /* Windows XP's kill-on-job-close (exsvchost_jobclose.c). */
 void ExsStartJobCloseGuardian(HANDLE stopEvent);
+
+/* Windows XP's Network Location Awareness service (exsvchost_nla.c). */
+BOOL ExsStartNetworkLocationAwareness(void);
+void ExsStopNetworkLocationAwareness(void);
 
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
@@ -250,6 +257,12 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        asks over a named pipe (exsvchost_jobclose.c, include/exjobclose.h). */
     ExsStartJobCloseGuardian(g_stopEvent);
 
+    /* Serve Windows XP's Network Location Awareness: the LPC ports
+       \NLAPublicPort and \NLAPrivatePort that the NS_NLA name space provider
+       (ExWsock's NSPStartup) asks which networks the machine is connected to
+       and when that changes (exsvchost_nla.c, include/exnla.h). */
+    ExsStartNetworkLocationAwareness();
+
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;
        the service still runs so it can be managed and retried. */
@@ -263,8 +276,11 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
     /* Run until the SCM asks us to stop. */
     WaitForSingleObject(g_stopEvent, EXS_INFINITE);
 
-    /* Orderly shutdown: stop the children we launched, then report stopped. */
+    /* Orderly shutdown: complete the programs' NLA notifications (they learn
+       the service is gone), stop the children we launched, then report
+       stopped. */
     ExsReport(EXS_SERVICE_STOP_PENDING, 2, 3000);
+    ExsStopNetworkLocationAwareness();
     for (i = 0; i < g_childCount; i++) {
         if (g_children[i] != (HANDLE)0) {
             TerminateProcess(g_children[i], 0);

@@ -3533,7 +3533,8 @@ service) whether any network is connected; Windows 2000 has no such namespace pr
 (WSASERVICE_NOT_FOUND), so Chromium takes the connection type as unknown -- that is, online. With a
 network nothing changes; without one Steam's page says "Error Code: -105" (the name lookup failed)
 where Windows XP says "-106" (no connection), and pages see navigator.onLine as true. Windows XP's NLA
-(a namespace provider and a service) is one of the next pieces for Steam's browser.
+(a namespace provider and a service) is one of the next pieces for Steam's browser -- done in step 9,
+below.
 
 **Found for the next step: SHA-2 certificate signatures.** Chromium has the operating system verify a
 server's certificate chain (crypt32's CertGetCertificateChain). Windows 2000's crypt32 knows no SHA-2
@@ -3667,6 +3668,105 @@ web site's is -- root signed with SHA-256, intermediate signed with SHA-384, ser
 with SHA-256 -- and whose root was put in the machine's root store), "CREATE NEW ACCOUNT" pressed:
 Steam's browser opens https://store.steampowered.com/join/ with its padlock and draws the page; the
 lab server logged the request.
+
+### Steam on Windows 2000, step 9: Windows XP's Network Location Awareness -- the NS_NLA name space provider (ExWsock), WSANSPIoctl over Windows 2000's name space queries, the NLA service (ExSvcHost) (2026-12-15)
+
+**How it was found.** After step 7, Steam's web helper writes one line on Windows 2000 that it does not
+write on Windows XP: `network_change_notifier_win.cc(170)] WSALookupServiceBegin failed with: 10108`.
+Chromium asks Windows XP's Network Location Awareness name space (NS_NLA) whether any network is
+connected -- WSALookupServiceBeginW with dwNameSpace NS_NLA and LUP_RETURN_ALL, then one
+WSALookupServiceNextW for a name -- and keeps a lookup open with WSANSPIoctl(SIO_NSP_NOTIFY_CHANGE) to
+hear of every change. Windows 2000 has no NS_NLA provider (WSASERVICE_NOT_FOUND), so Chromium takes
+the connection type as unknown, that is online: without a network Steam's pages said "Error Code: -105"
+(the name lookup failed) where Windows XP says "-106" (no connection: ERR_INTERNET_DISCONNECTED), and
+navigator.onLine stayed true.
+
+**Windows XP's NLA** is two halves of one DLL, mswsock.dll 5.1.2600.5512, reverse-engineered routine by
+routine with its public symbols (the names are in the files' headers):
+* the **name space provider** every program loads (NSPStartup, provider {6642243A-3BA8-4AA6-BAA5-
+  2E0BD71FDD83}, name space 15, "Network Location Awareness (NLA) Namespace" in Winsock's catalog). It
+  keeps no network data: it connects once per process to the service's LPC port \NLAPublicPort
+  (starting the service when it cannot), maps the section the service hands over with the connection --
+  one serial number, the version of the current data -- and, for a lookup, the networks data section
+  (fast) or, with LUP_DEEP, the lengthy one; it reads the user's friendly names
+  (HKCU\Software\Microsoft\Windows NT\CurrentVersion\Network\Location Awareness: network name ->
+  friendly name) itself. Each lookup keeps a copy of what it enumerates and of what it reported
+  before, so that after a change WSALookupServiceNext reports what changed: networks gone
+  (RESULT_IS_DELETED), changed (RESULT_IS_CHANGED: another friendly name) and new (RESULT_IS_ADDED).
+  Its NSPIoctl asks the service, over the port, to complete a notification -- by event, APC,
+  completion port or window message -- when the data's serial number or the user's key changes.
+* the **NLA service** ("Nla", svchost -k netsvcs, manual start): the waitable LPC ports \NLAPublicPort
+  (everyone) and \NLAPrivatePort (administrators and the system accounts: 802.1X locations, the DHCP
+  client's address datagrams), 0x48-byte messages ('WsMb'); UpdateAddrsFast builds the networks: one
+  per adapter with an address, named after its DNS suffix (Tcpip\Parameters\Interfaces\{adapter}\Domain,
+  else DhcpDomain) or its subnet (address AND mask), with an NLA_INTERFACE blob (the interface type,
+  speed and adapter name) and the 802.1X location when there is one; the all-users friendly names
+  (HKLM, same path) that name no connected network are networks of their own. UpdateAddrsSlow, for
+  LUP_DEEP, adds NLA_CONNECTIVITY to each adapter's network: ad hoc (no gateway, a link-local address,
+  a DNS server 0.0.0.0 or 127.0.0.1), managed (WINS, or the domain's _ldap._tcp SRV record found through
+  the adapter's DNS servers) or unknown; the Internet reachable (time.windows.com, or the
+  InternetDNSLookup name under Nla\Parameters, resolves -- on the network GetBestInterface routes it
+  through), not reachable (it does not resolve) or unknown; and the ICS beacon's blob.
+* ws2_32's half: WSANSPIoctl (XP's: argument checks, the query's one provider with an NSPIoctl), and
+  NSQUERY::LookupServiceNext, which after a notification goes back to that provider -- an enumeration
+  that ended moves on to the next provider and would never hear what changed.
+
+Every primitive this uses is in Windows 2000: NtCreateWaitablePort, NtConnectPort,
+NtRequestWaitReplyPort, NtReplyWaitReceivePort, NtAcceptConnectPort, sections, RegisterWaitForSingleObject,
+RegNotifyChangeKeyValue, GetAdaptersInfo, GetIfEntry, GetPerAdapterInfo, GetBestInterface, DnsQuery,
+NotifyAddrChange; ws2_32's catalog takes name space providers (WSCInstallNameSpace).
+
+**What ExWrapper does.**
+* `modules/exwsock/exwsock_nla.c`: the provider -- ExWsock's NSPStartup and its routines, XP's code
+  with XP's checks, sizes and errors. Windows 2000's ws2_32 hands a provider a routine table without
+  XP's NSPIoctl member (0x2C bytes), so NSPStartup fills what the table holds, as XP's providers do.
+* `modules/exwsock/exwsock_nsquery.c`: WSANSPIoctl -- XP's argument checks over Windows 2000's own
+  NSQUERY (the layouts of 5.0.2195.6601's query and provider objects, checked by their signature):
+  the one provider whose routines are ExWsock's NLA provider, the query's call counter kept as
+  Windows 2000's ws2_32 keeps it, a query ended meanwhile deleted as it deletes one -- and
+  WSALookupServiceNextW / A, which the augmented ws2_32 forwards here (the originals kept at ordinals
+  1100 / 1101 and called after): a query notified of a change goes back to the NLA provider first, as
+  XP's ws2_32 does.
+* `modules/exsvchost/exsvchost_nla.c`: the service, in ExSvcHost (`ExsStartNetworkLocationAwareness`,
+  `ExsStopNetworkLocationAwareness`): XP's ports, messages, sections, work items and notifications.
+  The provider starts ExSvcHost when the port cannot be reached, as XP's starts "Nla".
+* `include/exnla.h`: the protocol the two halves share -- XP's.
+* The installer registers the provider in Winsock's catalog as Windows XP has it
+  (`modules/exsetupgui/exnlareg.c`: WSCInstallNameSpace, XP's display name, GUID and name space;
+  LibraryPath %SystemRoot%\System32\ExWsock.dll) and creates the all-users friendly names key, unless
+  the machine has them; the install record keeps what it did and the uninstall removes it (the
+  provider with WSCUnInstallNameSpace, the key when it made it and it is empty, the uninstalling
+  user's empty key). The setup log says "Windows XP Network Location Awareness (NLA)", in the
+  Windows language (15 languages).
+
+Where it differs from Windows XP:
+* Windows XP's DHCP client and Wireless Zero Configuration send the service a datagram on
+  \NLAPrivatePort for every address change; Windows 2000's know nothing of NLA. The service asks the
+  IP driver for every address change itself (NotifyAddrChange) and handles each one as XP handles
+  that datagram.
+* The ICS beacon (CLSID_InternetConnectionBeaconService) is Windows XP's; Windows 2000 registers none,
+  so no network gets an NLA_ICS blob -- what XP does when its beacon is not there.
+* XP's public requests run on pool threads, and the user-key notification one of them arms ends with
+  its thread (it then fired once for nothing); they run on the pool's persistent thread here.
+* Where XP's code has a defect that can only hurt, the correct thing is done and said at the place:
+  the provider's infinite re-read when the user's key is written during the read, its unterminated
+  copy of a lookup's service instance name, a two-byte write past the result buffer, a call counter
+  left raised, a read past the previous enumeration's user names; the service's lock left held on one
+  path, handles it duplicated and never closed, a non-REG_SZ friendly name taken for a name, only
+  the last DNS server of an adapter asked.
+
+**Found on the way: RAS AutoDial and a name lookup without a class.** When a lookup for a service
+instance name finds nothing, ws2_32 (Windows 2000's and XP's alike) asks RAS AutoDial with the query
+(NSQUERY::LookupServiceNext -> WSAttemptAutodialName -> rasadhlp.dll), and rasadhlp.dll's
+WSAttemptAutodialName compares the query's service class GUID without checking for none: a program
+that looks a name up with lpServiceClassId NULL and finds nothing crashes inside rasadhlp.dll -- on
+Windows XP SP3 (the test's first version did) as on Windows 2000. Windows' own behaviour, kept; the
+test gives the class (NLA's) whenever it looks a name up.
+
+**Verified.** `test/nlatest.c` (NLATEST.EXE, in GOFFAES3 after CERTSHA2), every expectation Windows XP's
+answer: Windows XP SP3 87 of 87 without a network card and 123 of 123 with one (an RTL8139 on QEMU's
+restricted user network: the network "10.0.2.0", ad hoc, the Internet not reachable). Windows 2000:
+acceptance run #59 in progress.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 

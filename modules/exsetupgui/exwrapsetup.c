@@ -23,6 +23,9 @@
       crypt32's own CryptRegisterOIDInfo (Section 10e, exoidinfo.c), so
       certificates signed with SHA-2 verify -- through the augmented
       advapi32's PROV_RSA_AES provider -- as they do on Windows XP SP3.
+    * Windows XP's Network Location Awareness name space provider (ExWsock)
+      in the Winsock name space catalog, as XP lists its own (Section 10f,
+      exnlareg.c); the service half runs in ExSvcHost.
     * The OS-version spoofer's resident (ExCompat via AppInit_DLLs) and the
       Local Service / Network Service account host service (ExSvcHost).
     * Windows XP's side-by-side assemblies, when the media carries them (GDI+
@@ -79,7 +82,8 @@
 #include "exaugment.h"     /* the system-DLL recipe applied to the machine's DLLs  */
 #include "excatalog.h"     /* Authenticode hashes of the augmented DLLs            */
 #include "exlocaltrust.h"  /* this installation's own WFP root + catalog           */
-#include "exoidinfo.h"      /* Windows XP SP3's SHA-2 entries for crypt32's OID table */
+#include "exoidinfo.h"     /* Windows XP SP3's SHA-2 entries for crypt32's OID table */
+#include "exnlareg.h"      /* Windows XP's NLA name space provider in Winsock's catalog */
 
 /*---------------------------------------------------------------------------
   Handle / window / COM typedefs not already in excore.h.
@@ -3068,6 +3072,67 @@ static void RemoveXpAlgorithmEntries(void)
 }
 
 /*===========================================================================
+  Section 10f -- Windows XP's Network Location Awareness (NLA).
+
+  Windows XP's NS_NLA name space tells a program which networks the machine
+  is connected to and when that changes (Chromium -- Steam's web browser --
+  asks it whether there is any network at all; Office 2010's document cache
+  waits for its change notification). On Windows 2000 the name space
+  provider is ExWsock's NSPStartup and the service behind it runs in
+  ExSvcHost (include/exnla.h). The install lists the provider in the Winsock
+  name space catalog as Windows XP lists its own (exnlareg.c, through ws2_32's
+  WSCInstallNameSpace) and creates the all-users friendly-names key the
+  service watches.
+
+  Like the other registrations: a catalog entry the machine already has for
+  XP's provider identifier is kept -- an earlier installation's (it names
+  ExWsock.dll) stays ExWrapper's, another program's stays that program's --
+  and the friendly-names key counts as ExWrapper's only when this or an
+  earlier installation created it ("NlaNameSpace", "NlaFriendlyNamesKey" in
+  the install record). The uninstall removes ExWrapper's entry (one that
+  names ExWsock.dll, which goes) and its key, and the current user's key
+  when it holds no name.
+===========================================================================*/
+static void InstallNetworkLocationAwareness(HKEY record)
+{
+    static WCHAR libraryPath[EXNLAREG_PATH_CAPACITY];
+    BOOL providerOurs, inPlace;
+    BOOL keyOurs = RegGetExWrapperDword(L"NlaFriendlyNamesKey") == 1;
+
+    if (ExNlaFindNameSpace(libraryPath, EXNLAREG_PATH_CAPACITY)) {
+        providerOurs = ExNlaIsExWrapperProvider(libraryPath);
+        TrustLog(providerOurs ? "nla: name space provider registered by an earlier installation, kept"
+                              : "nla: name space provider registered by another program, kept");
+        inPlace = TRUE;
+    } else {
+        providerOurs = ExNlaInstallNameSpace();
+        TrustLog(providerOurs ? "nla: name space provider registered"
+                              : "nla: name space provider could not be registered");
+        inPlace = providerOurs;
+    }
+    if (!ExNlaFriendlyNamesKeyExists())
+        keyOurs = ExNlaCreateFriendlyNamesKey();
+    if (record) {
+        RegSetDword(record, L"NlaNameSpace", providerOurs ? 1u : 0u);
+        RegSetDword(record, L"NlaFriendlyNamesKey", keyOurs ? 1u : 0u);
+    }
+    LogResult(EX_STR_V_NLA, inPlace);
+    if (!inPlace) g_problems++;
+}
+
+static void RemoveNetworkLocationAwareness(void)
+{
+    static WCHAR libraryPath[EXNLAREG_PATH_CAPACITY];
+    if (ExNlaFindNameSpace(libraryPath, EXNLAREG_PATH_CAPACITY) && ExNlaIsExWrapperProvider(libraryPath))
+        TrustLog(ExNlaUninstallNameSpace() ? "nla: name space provider removed"
+                                           : "nla: name space provider could not be removed");
+    if (RegGetExWrapperDword(L"NlaFriendlyNamesKey") == 1 && ExNlaFriendlyNamesKeyExists())
+        TrustLog(ExNlaRemoveFriendlyNamesKey() ? "nla: friendly-names key removed"
+                                               : "nla: friendly-names key could not be removed");
+    ExNlaRemoveEmptyUserFriendlyNamesKey();
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -3164,6 +3229,9 @@ static void DoInstall(void)
     /* ... and Windows XP SP3's SHA-2 algorithms for crypt32, verified through
        the augmented advapi32's PROV_RSA_AES provider (Section 10e). */
     InstallXpAlgorithmEntries(rec);
+    /* ... and Windows XP's Network Location Awareness: the NS_NLA name space
+       provider (ExWsock) in the Winsock catalog (Section 10f). */
+    InstallNetworkLocationAwareness(rec);
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -3707,12 +3775,14 @@ static void DoUninstall(void)
     ProgressStep();
 
     /* ... the Windows XP side-by-side assemblies and system files, the
-       event sources registered for faultrep.dll and Windows XP SP3's
-       algorithm entries for crypt32 (Section 10e) ... */
+       event sources registered for faultrep.dll, Windows XP SP3's
+       algorithm entries for crypt32 (Section 10e) and the Network Location
+       Awareness name space provider and key (Section 10f) ... */
     RemoveSideBySideAssemblies();
     RemoveXpSystemFiles();
     RemoveFaultrepEventSources(0);
     RemoveXpAlgorithmEntries();
+    RemoveNetworkLocationAwareness();
 
     /* ... the WFP trust (both catalogs, both roots) and the switch earlier
        versions set, the augmented copies made on this machine (<install

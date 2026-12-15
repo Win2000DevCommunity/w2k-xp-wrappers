@@ -16,6 +16,8 @@ machine is not as Windows had it before ExWrapper:
     * the event sources the install registers for Windows XP's faultrep.dll
       ("Application Error", "Application Hang", "System Error"; Windows 2000
       has none of them) are gone;
+    * Winsock's name space catalog holds no provider of ExWrapper's (Windows
+      XP's Network Location Awareness name space, ExWsock.dll);
   registry, SOFTWARE hive:
     * SOFTWARE\\ExWrapper and the Add/Remove Programs entry are gone;
     * none of the ten algorithm entries of Windows XP SP3 the install
@@ -48,7 +50,13 @@ machine is not as Windows had it before ExWrapper:
       Windows had (ExWbem's DllUnregisterServer puts it back), with no value
       of ExWrapper's left in its InprocServer32 key;
     * crypt32's registered algorithm entries (CryptDllFindOIDInfo) are the
-      ones Windows had.
+      ones Windows had;
+    * the all-users friendly names key of Windows XP's Network Location
+      Awareness (SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Network\\
+      Location Awareness) is gone where Windows had none;
+  registry, SYSTEM hive, against --reference-image:
+    * Winsock's name space catalog lists the providers Windows had, as it
+      had them.
 
 Nothing about the image is assumed: the Windows folder is found by looking for
 system32\\config\\SYSTEM (WINNT, Windows, or any other name), the NTFS partition
@@ -97,6 +105,16 @@ WBEM_LOCATOR_SERVER_KEY = "Classes\\CLSID\\{4590F811-1D3A-11D0-891F-00AA004B2E24
 # The event sources the install registers for Windows XP's faultrep.dll.
 FAULTREP_EVENT_SOURCES = ("Application\\Application Error", "Application\\Application Hang",
                           "System\\System Error")
+# Winsock's catalogs (under the control set's Services key) and the name space
+# provider the install registers there: Windows XP's Network Location
+# Awareness name space (include/exnla.h), served by ExWsock.dll.
+WINSOCK_PARAMETERS_KEY = "Services\\WinSock2\\Parameters"
+NLA_PROVIDER_ID = bytes.fromhex("3a244266a83ba64abaa52e0bd71fdd83")
+NLA_PROVIDER_LIBRARY = "\\exwsock.dll"
+NAME_SPACE_ENTRY_VALUES = ("LibraryPath", "DisplayString", "ProviderId", "SupportedNameSpace", "Enabled",
+                           "Version", "StoresServiceClassInfo")
+# Where Windows XP's NLA keeps the all-users friendly names of networks.
+NLA_FRIENDLY_NAMES_KEY = "Microsoft\\Windows NT\\CurrentVersion\\Network\\Location Awareness"
 
 
 class OffsetFile:
@@ -200,6 +218,20 @@ def value_of(key, name):
         return None
 
 
+def name_space_entries(system_hive, control_set):
+    """Winsock's name space catalog as a list of its entries' values, in
+    catalog order (each a tuple of NAME_SPACE_ENTRY_VALUES)."""
+    parameters_path = control_set + "\\" + WINSOCK_PARAMETERS_KEY
+    catalog_name = value_of(open_key(system_hive, parameters_path), "Current_NameSpace_Catalog")
+    if not catalog_name:
+        return []
+    entries = open_key(system_hive, parameters_path + "\\" + catalog_name + "\\Catalog_Entries")
+    if entries is None:
+        return []
+    return [tuple(value_of(entry, name) for name in NAME_SPACE_ENTRY_VALUES)
+            for entry in sorted(entries.subkeys(), key=lambda key: key.name())]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("image")
@@ -243,6 +275,11 @@ def main():
         for source in FAULTREP_EVENT_SOURCES:
             if open_key(system_hive, control_set + "\\Services\\EventLog\\" + source) is not None:
                 finding("LEFT: event source %s" % source)
+        name_spaces = name_space_entries(system_hive, control_set)
+        for entry in name_spaces:
+            library = (entry[0] or "").lower()
+            if entry[2] == NLA_PROVIDER_ID or library.endswith(NLA_PROVIDER_LIBRARY):
+                finding("LEFT: Winsock name space provider %r (%s)" % (entry[1], entry[0]))
 
         # ---- SOFTWARE ----
         for path in ("ExWrapper", "Microsoft\\Windows\\CurrentVersion\\Uninstall\\ExWrapper"):
@@ -353,8 +390,23 @@ def main():
                 if registered_oid_entries != reference_oid_entries:
                     finding("DIFFERS: crypt32's registered algorithm entries %r (Windows had %r)" % (
                         registered_oid_entries, reference_oid_entries))
-            print("NOTE: Windows Installer files, CLSID_WbemLocator's registration and crypt32's registered "
-                  "algorithm entries compared with %s" % os.path.basename(arguments.reference_image))
+
+                # ---- NLA's all-users friendly names, against the clean image ----
+                if (open_key(software_hive, NLA_FRIENDLY_NAMES_KEY) is not None and
+                        open_key(reference_hive, NLA_FRIENDLY_NAMES_KEY) is None):
+                    finding("LEFT: registry key SOFTWARE\\%s" % NLA_FRIENDLY_NAMES_KEY)
+
+                # ---- Winsock's name space catalog, against the clean image ----
+                reference_system_hive = open_hive(reference, reference_windows, "SYSTEM", reference_scratch)
+                reference_current = value_of(open_key(reference_system_hive, "Select"), "Current")
+                reference_name_spaces = name_space_entries(reference_system_hive,
+                                                           "ControlSet%03d" % reference_current)
+                if name_spaces != reference_name_spaces:
+                    finding("DIFFERS: Winsock's name space catalog %r (Windows had %r)" % (
+                        [entry[1] for entry in name_spaces], [entry[1] for entry in reference_name_spaces]))
+            print("NOTE: Windows Installer files, CLSID_WbemLocator's registration, crypt32's registered "
+                  "algorithm entries, NLA's friendly names key and Winsock's name space catalog compared with %s"
+                  % os.path.basename(arguments.reference_image))
 
     image_handle.close()
     if findings:

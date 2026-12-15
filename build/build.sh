@@ -376,6 +376,19 @@ clang $CFLAGS ../test/certsha2test.c -o certsha2test.obj
 lld-link $LDEXE certsha2test.obj kernel32.lib /out:certsha2test.exe
 PES="$PES certsha2test.exe"
 
+echo "== nlatest.exe (on-target test of Windows XP's Network Location Awareness name space) =="
+# Run on Windows 2000 + ExWrapper (ExWsock's NS_NLA provider, WSANSPIoctl
+# behind the augmented ws2_32.dll, the service in ExSvcHost) and on Windows XP
+# SP3, with and without a network card: Begin/Next/End/WSANSPIoctl/
+# WSASetService answer XP's errors; the networks are listed as XP's service
+# names them (DNS suffix or subnet) with XP's sizes and blobs; Chromium's
+# "is there a network" question; notifications by event, APC, completion port
+# and window message, cancelled by End; friendly names for all users and for
+# the user reported added/changed/deleted. "NLATEST:" lines, console and COM1.
+clang $CFLAGS ../test/nlatest.c -o nlatest.obj
+lld-link $LDEXE nlatest.obj kernel32.lib advapi32.lib user32.lib /out:nlatest.exe
+PES="$PES nlatest.exe"
+
 echo "== rawinputtest.exe (on-target test of Windows XP's raw input in user32) =="
 # Run on Windows 2000 + ExWrapper (ExUser behind the augmented user32.dll) and
 # on Windows XP SP3 (user32 + win32k's own): the device list, names and
@@ -522,11 +535,15 @@ echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # it launches the configured LocalService/NetworkService targets via ExAdvapi.
 # exsvchost_memcond.c keeps Windows XP's memory-resource condition events;
 # exsvchost_jobclose.c ends the processes of a job whose limits include XP's
-# JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE when its last handle is closed.
+# JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE when its last handle is closed;
+# exsvchost_nla.c is Windows XP's Network Location Awareness service (the LPC
+# ports \NLAPublicPort and \NLAPrivatePort, include/exnla.h).
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_memcond.c -o exsvchost_memcond.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
-lld-link $LDEXE exsvchost.obj exsvchost_memcond.obj exsvchost_jobclose.obj kernel32.lib advapi32.lib \
+clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
+lld-link $LDEXE exsvchost.obj exsvchost_memcond.obj exsvchost_jobclose.obj exsvchost_nla.obj \
+    kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
 

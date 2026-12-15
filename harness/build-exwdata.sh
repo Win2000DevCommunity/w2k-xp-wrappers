@@ -102,6 +102,10 @@
 #                      signatures in crypt32 (the OID entries the installer
 #                      registers, ExAdvapi's PROV_RSA_AES): the OID table,
 #                      signatures, hashes, a chain and the SSL policy
+#   NLATEST.EXE        on-target test of Windows XP's Network Location
+#                      Awareness name space through Winsock 2 (ExWsock's
+#                      provider, WSANSPIoctl, the ExSvcHost service): lookups,
+#                      notifications and friendly names as XP answers them
 #   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -260,6 +264,8 @@ JOBCLOSE_TEST_BINARY="$REPO_DIR/build/jobclosetest.exe"
 [ -f "$JOBCLOSE_TEST_BINARY" ] || fail "missing $JOBCLOSE_TEST_BINARY (run build/build.sh)"
 CERTSHA2_TEST_BINARY="$REPO_DIR/build/certsha2test.exe"
 [ -f "$CERTSHA2_TEST_BINARY" ] || fail "missing $CERTSHA2_TEST_BINARY (run build/build.sh)"
+NLA_TEST_BINARY="$REPO_DIR/build/nlatest.exe"
+[ -f "$NLA_TEST_BINARY" ] || fail "missing $NLA_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -383,6 +389,7 @@ mcopy -o -i "$FAT_TARGET" "$LOOKUPS_TEST_BINARY"             "::/XPLOOKT.EXE"
 mcopy -o -i "$FAT_TARGET" "$WMIFLAGS_TEST_BINARY"            "::/WMIFLAGT.EXE"
 mcopy -o -i "$FAT_TARGET" "$JOBCLOSE_TEST_BINARY"            "::/JOBCLOSE.EXE"
 mcopy -o -i "$FAT_TARGET" "$CERTSHA2_TEST_BINARY"            "::/CERTSHA2.EXE"
+mcopy -o -i "$FAT_TARGET" "$NLA_TEST_BINARY"                 "::/NLATEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

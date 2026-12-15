@@ -253,3 +253,10 @@ SleepEx@8
     SetInformationJobObject@16
     AssignProcessToJobObject@8
     CreatePipe@16
+    UnregisterWaitEx@8
+    QueueUserWorkItem@12
+    GetComputerNameExA@12
+    HeapCreate@12
+    HeapDestroy@4
+    SwitchToThread@0
+    IsBadCodePtr@4

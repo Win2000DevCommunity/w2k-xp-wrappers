@@ -42,7 +42,8 @@ import tables of the Office 2010 Professional Plus binaries:
   shlwapi   OLMAPI32.DLL: SHCreateStreamOnFileEx;  GROOVE.EXE: StrCmpLogicalW
   gdi32     d3d8thk.dll (Windows XP's Direct3D kernel thunks, which d3d9.dll
               imports -- PowerPoint loads d3d9.dll at start-up): DdEntry1..56
-  ws2_32    CSI.DLL: WSANSPIoctl
+  ws2_32    CSI.DLL: WSANSPIoctl (Windows XP's, exwsock_nsquery.c: it reaches the
+              NS_NLA provider's NSPIoctl -- Network Location Awareness)
   iphlpapi  OLMAPI32.DLL (Outlook's MAPI layer, delay-loaded with Windows
               2000's own connection functions): GetBestInterfaceEx
             steamclient.dll (Steam): GetExtendedTcpTable, with the rest of
@@ -201,6 +202,15 @@ once (CreateObject("Publisher.Application") failed with RPC_E_DISCONNECTED).
 The originals stay at the ordinal-only aliases 1100 (StgCreateStorageEx) and
 1101 (StgOpenStorageEx), in the order of OLE32_REDIRECTS below, which the C
 file mirrors as EX_NATIVE_OLE32_ROUTINE.
+
+ws2_32 gets REDIRECTS: WSALookupServiceNextW and WSALookupServiceNextA are
+repointed at ExWsock (modules/exwsock/exwsock_nsquery.c), which adds Windows
+XP's step of NSQUERY::LookupServiceNext: once every provider of a lookup said
+WSA_E_NO_MORE, a provider that was asked for a change notification
+(WSANSPIoctl, SIO_NSP_NOTIFY_CHANGE) is asked again, so the program learns
+what changed -- Windows XP's Network Location Awareness reports added,
+changed and deleted networks that way. The originals stay at the
+ordinal-only aliases 1100 and 1101, in the order of WS2_32_REDIRECTS below.
 
 msafd.dll (MSAFD.DLL 5.0.2195.6602, Windows 2000's TCP/IP service provider)
 joins the set with one REDIRECT: WSPStartup, repointed at ExWsock
@@ -661,6 +671,19 @@ OLE32_REDIRECTS = ("StgCreateStorageEx", "StgOpenStorageEx")
 MSAFD_FIRST_ALIAS = 1100
 MSAFD_REDIRECTS = ("WSPStartup",)
 
+# ws2_32.dll has WSALookupServiceNextW and WSALookupServiceNextA repointed at
+# ExWsock (modules/exwsock/exwsock_nsquery.c), which adds Windows XP's step
+# that keeps a lookup on its name space provider after a change notification
+# (WSANSPIoctl with SIO_NSP_NOTIFY_CHANGE) and then calls the original:
+# Windows XP's Network Location Awareness reports the networks that changed
+# through it. The ORDER is a contract with EXWS_NATIVE_LOOKUP_NEXT_W_ORDINAL
+# and EXWS_NATIVE_LOOKUP_NEXT_A_ORDINAL in that file: the original of entry
+# N stays reachable at ordinal WS2_32_FIRST_ALIAS + N (Windows 2000's ws2_32
+# exports ordinals 1..500, ExWrapper's forwarders 501..507). Never reorder;
+# append only.
+WS2_32_FIRST_ALIAS = 1100
+WS2_32_REDIRECTS = ("WSALookupServiceNextW", "WSALookupServiceNextA")
+
 # user32.dll has SetLayeredWindowAttributes repointed at ExUser
 # (modules/exuser/exuser_layered.c), which calls the original and records the
 # attributes it accepts, so that Windows XP's GetLayeredWindowAttributes
@@ -685,7 +708,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "MSAFD.DLL":    [(name, "ExWsock." + name, MSAFD_FIRST_ALIAS + index)
                               for index, name in enumerate(MSAFD_REDIRECTS)],
              "USER32.DLL":   [(name, "ExUser." + name, USER32_FIRST_ALIAS + index)
-                              for index, name in enumerate(USER32_REDIRECTS)]}
+                              for index, name in enumerate(USER32_REDIRECTS)],
+             "WS2_32.DLL":   [(name, "ExWsock." + name, WS2_32_FIRST_ALIAS + index)
+                              for index, name in enumerate(WS2_32_REDIRECTS)]}
 
 
 def exported_names(path):

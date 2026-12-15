@@ -184,6 +184,10 @@ if wait_for_serial 'GAES3-CERTSHA2-RC' 300; then
     log "Windows XP SP3's SHA-2 certificate signatures (crypt32's OID entries, advapi32 -> ExAdvapi) test:"
     grep -a 'CERTSHA2:\|GAES3-CERTSHA2' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-NLATEST-RC' 300; then
+    log "Windows XP's Network Location Awareness name space (ExWsock's NS_NLA provider, ws2_32 -> ExWsock, ExSvcHost) test:"
+    grep -a 'NLATEST:\|GAES3-NLATEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

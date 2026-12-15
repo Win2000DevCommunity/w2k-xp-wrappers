@@ -204,6 +204,14 @@ rem     OID table, signatures, hashes, a chain and the SSL policy -- what
 rem     Steam's browser asks crypt32 of every secure page's certificate
 if exist %SRC%\CERTSHA2.EXE %SRC%\CERTSHA2.EXE
 if exist %SRC%\CERTSHA2.EXE echo GAES3-CERTSHA2-RC=%errorlevel% >COM1
+rem     Windows XP's Network Location Awareness name space (NS_NLA) through
+rem     Winsock 2: the provider the installer registers (ExWsock),
+rem     WSANSPIoctl and the lookup that stays on it after a notification
+rem     (the installed ws2_32.dll -> ExWsock), the service in ExSvcHost --
+rem     Steam's browser asks it whether there is a network; notifications,
+rem     friendly names for all users and for the user
+if exist %SRC%\NLATEST.EXE %SRC%\NLATEST.EXE
+if exist %SRC%\NLATEST.EXE echo GAES3-NLATEST-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

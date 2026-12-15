@@ -110,3 +110,7 @@ LookupPrivilegeValueA@12
 QueryServiceStatusEx@20
 ImpersonateNamedPipeClient@4
 AddAccessDeniedAce@16
+RegCreateKeyExA@36
+RegQueryInfoKeyA@48
+StartServiceW@12
+QueryServiceStatus@8
