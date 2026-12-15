@@ -22,7 +22,9 @@
                             WAIT_OBJECT_0 -- the case Windows 2000 answered
                             WAIT_OBJECT_0 + n
     auto-reset-acquired     after such a wait every auto-reset event is
-                            reset again (the wait acquired all of them)
+                            reset again (the wait acquired all of them; the
+                            same on both kernels -- shown is the number of
+                            events still set)
     abandoned-before        a mutex abandoned (its owner ended) and an event
                             set before the wait: WAIT_ABANDONED_0, the mutex
                             owned afterwards
@@ -268,11 +270,13 @@ static void CheckBlocked(void)
         if (CreateEvents(events, TEST_EVENTS, FALSE, FALSE))
             answer = WaitAllWhileSignalled(events, TEST_EVENTS, lastIndices[i]);
         Verdict(answer == WAIT_OBJECT_0_, names[i], answer, WAIT_OBJECT_0_);
-        /* The satisfied wait acquired every auto-reset event: none is set. */
+        /* The satisfied wait (whatever index Windows 2000 adds to its answer)
+           acquired every auto-reset event: none is set any more. Both
+           kernels do this alike; the answer is the check above. */
         if (i == sizeof(lastIndices) / sizeof(lastIndices[0]) - 1) {
             for (k = 0; k < TEST_EVENTS; k++)
                 if (events[k] != NULL && WaitForSingleObject(events[k], 0) != WAIT_TIMEOUT_) stillSet++;
-            Verdict(answer == WAIT_OBJECT_0_ && stillSet == 0, "auto-reset-acquired", stillSet, 0);
+            Verdict(answer < WAIT_OBJECT_0_ + TEST_EVENTS && stillSet == 0, "auto-reset-acquired", stillSet, 0);
         }
         CloseAll(events, TEST_EVENTS);
     }

@@ -225,7 +225,14 @@ an abandoned mutex before and while blocked, WaitAny, timeout, WAIT_IO_COMPLETIO
 handle, the native call with WaitAll and WaitAny, MsgWaitForMultipleObjects with fWaitAll -- and
 15 of 15 on Windows 2000 + ExWrapper in upgrade acceptance run #66 (the rerouted ntdll in every
 process from the boot on; every other test as before, all 10 Office applications, OFFDOC 38 of
-38); the uninstall check after it clean (ntdll back to Windows' own, byte for byte).
+38); the uninstall check after it clean (ntdll back to Windows' own, byte for byte). On the
+browser lab's Windows 2000 machine (SSE2 processor) before and after upgrading ExWrapper through
+its installer: before, 10 of 15 -- blocked-last-1 answered 1, blocked-last-3 3, abandoned-blocked
+0x81, the native WaitAll 1 and msgwait-all 2 (WAIT_OBJECT_0 + nCount: "input arrived"); after,
+15 of 15, with PROCFEAT 8 of 8 (entry 10 set at boot by the installed driver, SSE2 code running,
+XMM state kept) and Chrome 49's and Mypal 78's page checks as before (Chrome 32 passed, 0 failed
+over HTTP and 34, 0 over HTTPS, its sandbox on; Mypal 31 passed, the one failure its absent
+geolocation, as on XP), Mypal's four media playing.
 
 ---
 
