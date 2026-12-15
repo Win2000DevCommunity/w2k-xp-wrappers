@@ -225,9 +225,10 @@ def real_dlls():
         check(same, "%s: exports identical to the build's (%d)" % (dll, len(result_exports)))
         check(sections_unchanged(pristine_pe, result_pe), "%s: original sections byte-identical" % dll)
         placed = routine_checks(dll, pristine_pe, build_pe, result_pe)
-        check(int(result["entries"]) == placed and (int(result["routines"]) > 0) == (placed > 0),
-              "%s: the report counts the routine entries (%s) and routines (%s)" % (
-                  dll, result["entries"], result["routines"]))
+        check(int(result["entries"]) + int(result["reroutes"]) == placed and
+              (int(result["routines"]) > 0) == (placed > 0),
+              "%s: the report counts the routine entries (%s), reroutes (%s) and routines (%s)" % (
+                  dll, result["entries"], result["reroutes"], result["routines"]))
         check(checksum_ok(output_path), "%s: image checksum" % dll)
         check(result_pe.FILE_HEADER.TimeDateStamp == pristine_pe.FILE_HEADER.TimeDateStamp + 1,
               "%s: time stamp bumped" % dll)
@@ -317,9 +318,50 @@ def edited_routine_checks(recipe_path):
         return run(pristine, path, "NTDLL.DLL", out)
 
     process_routine = sysdll_routines.CATALOGUE["OpenProcessTokenEx"]
+    wait_routine = sysdll_routines.CATALOGUE["WaitForMultipleObjects"]
     result = apply(block)
-    check(result["status"] == "0" and result["entries"] == "4" and result["routines"] == "2",
-          "ntdll: 4 entries, 2 routines (Nt and Zw names share one copy)")
+    check(result["status"] == "0" and result["entries"] == "4" and result["reroutes"] == "2" and
+          result["routines"] == "3",
+          "ntdll: 4 entries, 2 reroutes, 3 routines (Nt and Zw names share one copy)")
+    # The rerouted exports keep their names and ordinals; their address is the
+    # routine's, whose call reaches the code the export had.
+    pristine_pe, original = exports(pristine)
+    result_pe, table = exports(out)
+    original_wait = {ordinal: entry for ordinal, entry in original.items()
+                     if entry[0] in (b"NtWaitForMultipleObjects", b"ZwWaitForMultipleObjects")}
+    rerouted = {ordinal: table.get(ordinal) for ordinal in original_wait}
+    addresses = {entry[1] for entry in rerouted.values() if entry}
+    check(len(original_wait) == 2 and all(entry and entry[0] == original_wait[ordinal][0]
+                                          for ordinal, entry in rerouted.items()) and len(addresses) == 1,
+          "the rerouted Nt and Zw names keep their ordinals and share one routine")
+    routines_found = routine_exports(result_pe, pristine_pe)
+    check(all(routines_found.get(ordinal) is wait_routine for ordinal in original_wait),
+          "the rerouted exports are the routine, its call resolved to the original stub")
+    stub = list(original_wait.values())[0][1]
+    address = addresses.pop() if addresses else 0
+    call_field = wait_routine.calls[0][0]
+    displacement = int.from_bytes(result_pe.get_data(address + call_field, 4), "little", signed=True)
+    check(address + call_field + 4 + displacement == stub,
+          "the routine calls the stub the export had (RVA %#x)" % stub)
+    # Reroute rules.
+    result = apply(block.replace("reroute ZwWaitForMultipleObjects", "reroute NoSuchExport"))
+    check(result["status"] == "4", "a reroute of a name the DLL lacks fails the DLL (%s)" % result["message"])
+    result = apply(block.replace("reroute ZwWaitForMultipleObjects", "reroute NtReleaseKeyedEvent"))
+    check(result["status"] == "4", "a reroute of an export that is not the DLL's code fails the DLL (%s)" %
+          result["message"])
+    result = apply(block.replace("reroute ZwWaitForMultipleObjects WaitForMultipleObjects",
+                                 "reroute ZwWaitForMultipleObjects NoSuchRoutine"))
+    check(result["status"] == "3", "a reroute to an undefined routine is refused (%s)" % result["message"])
+    result = apply(block.replace("reroute ZwWaitForMultipleObjects WaitForMultipleObjects",
+                                 "reroute ZwWaitForMultipleObjects"))
+    check(result["status"] == "3", "a reroute line without its routine is refused")
+    result = apply(block.replace("call@37=NtWaitForMultipleObjects", "call@37=NoSuchFunction"))
+    check(result["status"] == "4", "a rerouted routine calling a missing function fails the DLL")
+    only_entries = block.replace("reroute NtWaitForMultipleObjects WaitForMultipleObjects\n", "").replace(
+        "reroute ZwWaitForMultipleObjects WaitForMultipleObjects\n", "")
+    result = apply(only_entries)
+    check(result["status"] == "0" and result["reroutes"] == "0" and result["routines"] == "2",
+          "a routine no entry and no reroute exports is not placed")
     # An entry whose name the DLL exports natively (as XP's ntdll would): left out.
     native = block.replace("end\n", "entry 2000 any NtOpenProcessToken OpenProcessTokenEx\nend\n")
     result = apply(native)
@@ -334,8 +376,9 @@ def edited_routine_checks(recipe_path):
         "entry 1201 any NtOpenThreadTokenEx OpenThreadTokenEx\n", "").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx\n", "")
     result = apply(unused)
-    check(result["status"] == "0" and result["routines"] == "1" and result["entries"] == "2",
-          "a routine no entry exports is not placed")
+    check(result["status"] == "0" and result["routines"] == "2" and result["entries"] == "2" and
+          result["reroutes"] == "2",
+          "a routine no entry exports is not placed (the token one left and the rerouted wait)")
     # Refusals.
     result = apply(block.replace("OpenThreadTokenEx\nend", "NoSuchRoutine\nend").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx", "entry 1202 any ZwOpenThreadTokenEx NoSuchRoutine"))

@@ -1335,6 +1335,39 @@ static void AppendWaitObjectDescription(TRACED_PROCESS *process, ULONG_PTR remot
     CloseHandle(local);
 }
 
+/* The RVA of ntdll's system-call stub for a service export: the export
+   itself, or -- where the augmented ntdll reroutes the export to a routine
+   (tools/sysdll_routines.py: NtWaitForMultipleObjects answering as Windows
+   XP's kernel does) -- the stub the routine calls. A routine begins with the
+   16-byte entry header (jmp rel32 to its body, INT3s), pushes the caller's
+   arguments again ("push dword [esp+disp8]" each) and calls the stub. 0 when
+   the module has no such export. */
+#define CALL_REL32_OPCODE           0xE8
+#define JMP_REL32_OPCODE            0xE9
+#define JMP_REL32_BYTES             5
+#define INT3_OPCODE                 0xCC
+#define ROUTINE_ENTRY_HEADER_BYTES  16
+#define ROUTINE_SCAN_BYTES          64        /* header, pushes and the call fit in here */
+static ULONG SystemCallStubRva(TRACED_PROCESS *process, TRACED_MODULE *module, const char *exportName)
+{
+    BYTE code[ROUTINE_SCAN_BYTES];
+    ULONG rva = RemoteExportRva(process, module, exportName), at, i;
+    LONG displacement;
+
+    if (rva == 0 || !ReadRemote(process->handle, module->base + rva, code, sizeof(code))) return rva;
+    if (code[0] != JMP_REL32_OPCODE || code[1] != ROUTINE_ENTRY_HEADER_BYTES - JMP_REL32_BYTES ||
+        code[2] != 0 || code[3] != 0 || code[4] != 0)
+        return rva;                           /* a stub (or other code): the export itself */
+    for (i = JMP_REL32_BYTES; i < ROUTINE_ENTRY_HEADER_BYTES; i++)
+        if (code[i] != INT3_OPCODE) return rva;
+    at = ROUTINE_ENTRY_HEADER_BYTES;
+    while (at + 4 <= sizeof(code) && code[at] == 0xFF && code[at + 1] == 0x74 && code[at + 2] == 0x24)
+        at += 4;                              /* push dword ptr [esp+disp8] */
+    if (at + JMP_REL32_BYTES > sizeof(code) || code[at] != CALL_REL32_OPCODE) return rva;
+    displacement = (LONG)(code[at + 1] | (code[at + 2] << 8) | (code[at + 3] << 16) | ((ULONG)code[at + 4] << 24));
+    return (ULONG)((LONG)(rva + at + JMP_REL32_BYTES) + displacement);
+}
+
 /* Where the arguments of a wait system call are, for a thread stopped in one
    of ntdll's wait stubs (exportName, e.g. "NtWaitForSingleObject"): the
    address of the first argument, or 0 when the thread is not in that stub.
@@ -1351,7 +1384,7 @@ static ULONG_PTR WaitStubArguments(TRACED_PROCESS *process, const TRACE_CONTEXT 
     ULONG stubRva;
 
     if (module == NULL || process->ntdllBase == 0 || module->base != process->ntdllBase) return 0;
-    stubRva = RemoteExportRva(process, module, exportName);
+    stubRva = SystemCallStubRva(process, module, exportName);
     if (stubRva == 0) return 0;
     stubStart = module->base + stubRva;
     if (context->Eip > stubStart && context->Eip < stubStart + WAIT_STUB_BYTES)
@@ -1452,12 +1485,11 @@ static BOOL WriteMultipleObjectWait(TRACED_PROCESS *process, const TRACE_CONTEXT
   NtPulseEvent, NtClose, NtSignalAndWaitForSingleObject, NtDuplicateObject --
   each of whose routines records the call, with the caller's stack, only
   when its handle is marked: every use of a lock event, by whatever code.
-  The stubs begin with "mov eax, <service number>" on both systems.
+  The stubs begin with "mov eax, <service number>" on both systems; where
+  the augmented ntdll reroutes an export to a routine (NtWaitForMultipleObjects),
+  the stub the routine calls is watched (SystemCallStubRva).
 ===========================================================================*/
 #define LOCK_ROUTINE_SCAN_BYTES     0x80  /* how far into the exported routine the call is */
-#define CALL_REL32_OPCODE           0xE8
-#define JMP_REL32_OPCODE            0xE9
-#define JMP_REL32_BYTES             5
 #define PUSH_EDX_OPCODE             0x52
 #define NOP_OPCODE                  0x90
 #define LOCK_RECORDS                (1UL << 18)   /* records in a process's ring           */
@@ -1977,12 +2009,13 @@ static void InstallLockRecorder(TRACED_PROCESS *process)
         }
         siteOperation[site] = 0;
     }
-    /* The system call stubs that take handles. One this ntdll lacks
+    /* The system call stubs that take handles (behind a rerouted export, the
+       stub its routine calls: SystemCallStubRva). One this ntdll lacks
        (NtSetEventBoostPriority on Windows 2000) is skipped; one that does not
        begin like a stub is left unwatched, and the log says so. */
     siteCount = LOCK_PLACE_COUNT;
     for (operation = 0; operation < HANDLE_OPERATION_COUNT; operation++) {
-        ULONG rva = RemoteExportRva(process, ntdll, kHandleOperations[operation].exportName);
+        ULONG rva = SystemCallStubRva(process, ntdll, kHandleOperations[operation].exportName);
         if (rva == 0) continue;
         if (!ReadPatchSite(process, ntdll->base + rva, &sites[siteCount]) ||
             sites[siteCount].original[0] != MOV_EAX_IMM32_OPCODE) {

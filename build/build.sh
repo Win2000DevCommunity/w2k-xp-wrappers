@@ -82,7 +82,7 @@ echo "== import libraries =="
 # code does (ExAds compares account names with _wcsicmp, as XP's activeds);
 # adsldpc: ADSI's memory and directory helpers (ExAds, as XP's activeds);
 # ntdll: the Windows XP functions the augmented ntdll exports, for the tests.
-for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll; do
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -590,6 +590,38 @@ echo "== ExSvcAcctd.exe (service-account prep + ObjectName '.\\' watcher) =="
 clang $CFLAGS ../modules/exsvcacctd/exsvcacctd.c -o exsvcacctd.obj
 lld-link $LDEXE exsvcacctd.obj kernel32.lib /out:ExSvcAcctd.exe
 PES="$PES ExSvcAcctd.exe"
+
+echo "== procfeaturetest.exe (on-target test of the processor features programs are told: Windows XP's SSE2) =="
+# PROCFEAT.EXE: IsProcessorFeaturePresent against Windows XP's rule worked out
+# from CPUID (ExNtos.sys sets the SSE2 entry Windows 2000's kernel never sets),
+# SSE2 instructions at work and the XMM registers kept across thread switches.
+# "PROCFEAT:" lines, console and COM1.
+clang $CFLAGS ../test/procfeaturetest.c -o procfeaturetest.obj
+lld-link $LDEXE procfeaturetest.obj kernel32.lib /out:procfeaturetest.exe
+PES="$PES procfeaturetest.exe"
+
+echo "== waitalltest.exe (on-target test of a satisfied wait for all objects: Windows XP's answers) =="
+# WAITALLT.EXE: WaitForMultipleObjects / MsgWaitForMultipleObjects /
+# NtWaitForMultipleObjects waiting for ALL objects answer WAIT_OBJECT_0 /
+# WAIT_ABANDONED_0 as Windows XP's kernel does (the augmented ntdll's
+# NtWaitForMultipleObjects routine, tools/sysdll_routines.py), and every other
+# answer as before. "WAITALL:" lines, console and COM1.
+clang $CFLAGS ../test/waitalltest.c -o waitalltest.obj
+lld-link $LDEXE waitalltest.obj kernel32.lib user32.lib /out:waitalltest.exe
+PES="$PES waitalltest.exe"
+
+echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2) =="
+# A system-start kernel driver (modules/exntos/exntos.c): what Windows XP's
+# kernel does for every program that no user-mode code can do in its place.
+# Kernel code must leave the floating-point / MMX / SSE state alone, so no
+# such instructions are generated (-mno-mmx -mno-sse); the image carries a
+# checksum (/release), which the loader fix-ups below keep right.
+clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
+      -fno-stack-protector -fno-builtin -fms-extensions -Wall -I../modules/exntos \
+      ../modules/exntos/exntos.c -o exntos.obj
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 exntos.obj ntoskrnl.lib /out:ExNtos.sys
+PES="$PES ExNtos.sys"
 
 echo "== apply Windows 2000 loader fix-ups =="
 python3 "$TOOLS/fix_w2k_bss.py" $PES

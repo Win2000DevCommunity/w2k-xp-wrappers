@@ -115,19 +115,59 @@ and each process entry's page-directory frame at +0x54. Windows 2000's kernel ha
 (STATUS_INFO_LENGTH_MISMATCH, 0xC0000004, for every length). Chrome 49's crash handler
 (Crashpad's ProcessReaderWin) reads a crashed process's threads with it and writes no dump without
 it (see "Google Chrome 49 ... on Windows 2000"). The kernel stack fields are kernel data: an XP
-class 57 needs a kernel-mode supplier (a small ExWrapper driver answering ExNtdll's
-NtQuerySystemInformation foundation, which already supplies classes 0x37, 0x3C and 0x49).
+class 57 needs a kernel-mode supplier. ExWrapper's kernel driver now exists (ExNtos.sys, A9),
+so the plan is: the driver answers class 57 the way XP's ExpGetProcessInformation /
+ExpCopyThreadInfo lay it out (the process and thread entries Windows 2000's own class 5 gives,
+each thread entry grown with the KTHREAD / ETHREAD fields read at Windows 2000's offsets), and
+ntdll's own NtQuerySystemInformation export -- what Crashpad looks up -- is rerouted to a routine
+(as A11's NtWaitForMultipleObjects) that hands class 57 to the driver and every other class to
+the original stub. Not a forwarder into ExNtdll: kernel32 imports NtQuerySystemInformation, and
+ExNtdll imports kernel32, which native processes must not load. Still to do: XP's exact rules
+for a short buffer (ReturnLength) and for a thread whose LpcReceivedMsgIdValid is set, and
+Windows 2000's offsets of the stack base (Windows 2000's KTHREAD has no StackBase field).
 
-### A9. SharedUserData ProcessorFeatures[PF_XMMI64_INSTRUCTIONS_AVAILABLE] (SSE2) -- OPEN (found 2026-12-15)
+### A9. SharedUserData ProcessorFeatures[PF_XMMI64_INSTRUCTIONS_AVAILABLE] (SSE2) -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-15)
 Windows XP's KiInitializeKernel sets KUSER_SHARED_DATA.ProcessorFeatures[10] when the processor
 has FXSR and SSE2 (KeFeatureBits 0x800 and 0x10000, from CPUID); Windows 2000's kernel sets
-entries 2, 3, 6, 7 and 8 the same way but never 10. So IsProcessorFeaturePresent(10) is FALSE on
-Windows 2000 on every SSE2 processor (PFPROBE on the lab machines: XP 00110010101..., Windows 2000
-00110010100...), and programs built with Visual C++ 2015 or later (`__isa_available`) and others
-that ask this way take their non-SSE2 code paths. Windows 2000 itself saves and restores the XMM
-registers (FXSAVE, as for SSE), so SSE2 code runs; only the flag is missing. The flag lives in the
-kernel's view of the shared page (0xFFDF027E; user mode sees it read-only at 0x7FFE027E): setting
-it as XP does takes a kernel-mode step at boot (a small ExWrapper driver reading CPUID).
+entries 2, 3, 6, 7 and 8 the same way but never 10 -- its KiGetFeatureBits never reads CPUID's
+SSE2 bit. So IsProcessorFeaturePresent(10) was FALSE on Windows 2000 on every SSE2 processor
+(PFPROBE on the lab machines: XP 00110010101..., Windows 2000 00110010100...), and programs built
+with Visual C++ 2015 or later (`__isa_available`) -- Mypal among them -- and others that ask this
+way took their non-SSE2 code paths. Windows 2000 itself saves and restores the XMM registers
+(FXSAVE, as for SSE) once it has enabled FXSR, so SSE2 code runs; only the flag was missing, and
+the flag lives in the kernel's view of the shared page (0xFFDF027E; user mode sees it read-only
+at 0x7FFE027E).
+
+**Now:** ExWrapper's kernel-mode part, `ExNtos.sys` (`modules/exntos/exntos.c`), a system-start
+kernel driver (service "ExNtos", SERVICE_KERNEL_DRIVER / SERVICE_SYSTEM_START: loaded during
+kernel initialisation, before the session manager starts the first program -- so every program
+sees the entry from its first instruction, as XP's kernel sets it while it starts). It sets
+entry 10 by Windows XP's rule, read from the processors themselves: on every active processor
+(KeSetSystemAffinityThread over KeQueryActiveProcessors) CR4.OSFXSR -- Windows 2000's own FXSR
+decision, never made without a floating-point unit, which is XP's KF_FXSR -- and CPUID leaf 1's
+FXSR and SSE2 bits (XP's KF_XMMI64). Unloaded, it puts the entry back as it found it. Entries
+Windows 2000 already sets, and those XP SP3 does not set either (SSE3, entry 13, came later),
+are left alone. Built with clang for i686 without MMX/SSE code generation (kernel code must not
+touch an FPU state it does not own) and lld-link /driver against `build/ntoskrnl.lib` (the three
+kernel exports it uses); `tools/fix_w2k_bss.py` now recomputes a driver's checksum after its
+repair (the kernel's loader checks a driver's checksum).
+The installer (`exwrapsetup.c`, Section 10g) copies it to system32\drivers (from the package's
+`drivers\`), registers and starts the service -- an ExNtos service another program owns is left
+alone -- and records it; an upgrade stops the running driver first (which puts the entry back)
+and starts it again; the uninstall stops it, deletes the service and the file (at the restart
+should Windows still hold it). The uninstall check (`harness/uninstall_offline_check.py`) looks
+for the service and the file.
+`test/procfeaturetest.c` (PROCFEAT.EXE) checks entries 2, 3, 6, 7, 8 and 10 against XP's rule
+worked out from CPUID (3DNow! on AMD processors, whose bit XP reads), SSE2 code at work (PADDQ,
+PSHUFD) and the eight XMM registers kept by four threads across hundreds of thread switches:
+8 of 8 on XP SP3 and on Windows 2000 with the driver loaded (the lab's DRVLOAD before the
+installer had it: PF string 0011001010000000 -> 0011001010100000, put back on stop). Mypal 78's
+media timeline with the entry set: the C runtime takes its SSE2 paths, both videos further along
+at +30 s (4.24 s / 5.50 s against 1.87 s / 2.72 s at +20 s before). Upgrade acceptance run #66
+(installed through the installer; the acceptance machine's Pentium III has no SSE2, so the driver
+rightly leaves the entry 0): PROCFEAT 6 of 6, the installer's log "kernel driver: ExNtos
+started", every other test as before (all 10 Office applications, OFFDOC 38 of 38); the uninstall
+check after it clean, the service and the file gone.
 
 ### A10. Fast system calls (SYSENTER / SYSEXIT, ntdll!KiFastSystemCall) -- DEFERRED: performance only (found 2026-12-15)
 Windows XP enters the kernel with SYSENTER when the processor has it: its ntdll stubs call
@@ -141,6 +181,51 @@ microsecond per call. Giving Windows 2000 XP's path would take a kernel-mode com
 SYSENTER MSRs and an entry routine building KiSystemService's trap frame) plus new ntdll stubs:
 a change to every system call of the machine, for speed alone -- not taken without a need beyond
 performance.
+
+### A11. A satisfied wait for ALL objects: the wait status (KiWaitTest) -- DONE at the system-service boundary (ntdll routine, 2026-12-15)
+Found while testing A9 (PROCFEAT's wait for its four threads answered WAIT_OBJECT_0 + 3 on
+Windows 2000). Both kernels satisfy a WaitAll wait the same way -- every object signalled at
+once, each acquired -- but report it differently once the waiting thread had to block
+(ntoskrnl 5.0.2195.7045 and 5.1.2600.5512 reverse-engineered, XP's with its symbols):
+- Windows 2000's KiWaitTest, run by the thread whose signal completes the wait, satisfies it
+  there (KiWaitSatisfyAll) and wakes the waiter through KiUnwaitThread, which ORs that wait
+  block's WaitKey -- the object's index -- into the thread's WaitStatus: WAIT_OBJECT_0 + n, or
+  WAIT_ABANDONED_0 + n when a mutex was abandoned, n the index of the object signalled last;
+- Windows XP's KiWaitTest wakes a WaitAll waiter with STATUS_KERNEL_APC only; the waiter's own
+  KeWaitForMultipleObjects loop finds every object signalled, satisfies the wait and returns its
+  WaitStatus: WAIT_OBJECT_0, or WAIT_ABANDONED_0 (KiWaitSatisfyAll sets it) -- never an index.
+A wait satisfied at once answers WAIT_OBJECT_0 / WAIT_ABANDONED_0 on both. The documentation
+allows any index for a wait-all, but programs written for XP test `== WAIT_OBJECT_0`; on Windows
+2000 such a test failed whenever the last object signalled was not the first of the array. User32's
+MsgWaitForMultipleObjects(Ex) with fWaitAll / MWMO_WAITALL appends the thread's input event to
+the array: when a posted message completed the wait, Windows 2000 answered WAIT_OBJECT_0 + nCount,
+the value that otherwise means "input arrived" -- XP answers WAIT_OBJECT_0.
+
+**Now:** XP's answer at the system-service boundary, without a kernel change: the augmented
+ntdll REROUTES its own NtWaitForMultipleObjects and ZwWaitForMultipleObjects exports (same names,
+same ordinals) to a routine inside ntdll itself (`tools/sysdll_routines.py`,
+WAIT_FOR_MULTIPLE_OBJECTS): Windows 2000's own stub, then, for a WaitAll wait (WaitType 0)
+reported satisfied, STATUS_WAIT_1..63 -> STATUS_WAIT_0 and STATUS_ABANDONED_WAIT_1..63 ->
+STATUS_ABANDONED_WAIT_0; every other answer (a WaitAny index, STATUS_TIMEOUT, STATUS_ALERTED,
+STATUS_USER_APC, errors) as it is. Code inside ntdll, not a forwarder: ntdll's imports reach
+every process, the native ones among them, which must load nothing but ntdll -- the routine
+calls only ntdll's own stub and loads nothing. kernel32's WaitForMultipleObjects(Ex), user32's
+MsgWaitForMultipleObjects(Ex) and ole32's CoWaitForMultipleHandles all reach it through
+ntdll's export (the augmented ntdll's bumped time stamp makes every binding to the original
+re-snap). The recipe has a new edit for it, `reroute NAME ROUTINE` (tools/sysdll_recipe.py,
+tools/extend_pe_exports.py's `reroutes`, the installer's exaugment.c): the export keeps its name
+and ordinal, the routine's call reaches the code the export had. LTRACE's /locks and wait
+reports follow the routine to the stub it calls.
+Tests: `test/host/sysdll_routines_hosttest.py` runs the routine in the CPU emulator for six wait
+types x 24 statuses, called and intercepted the way Chromium's sandbox intercepts a non-stub
+entry (229 checks); `test/host/exaugment_hosttest.py` holds the installer's reroute to the
+build's and checks its rules (1604 checks); `test/waitalltest.c` (WAITALLT.EXE): 15 of 15 on XP
+SP3 -- before the wait, blocked with the last object 0, 1 or 3, the auto-reset events acquired,
+an abandoned mutex before and while blocked, WaitAny, timeout, WAIT_IO_COMPLETION, an invalid
+handle, the native call with WaitAll and WaitAny, MsgWaitForMultipleObjects with fWaitAll -- and
+15 of 15 on Windows 2000 + ExWrapper in upgrade acceptance run #66 (the rerouted ntdll in every
+process from the boot on; every other test as before, all 10 Office applications, OFFDOC 38 of
+38); the uninstall check after it clean (ntdll back to Windows' own, byte for byte).
 
 ---
 
@@ -3966,18 +4051,23 @@ ZwResumeProcess to them (ordinals 1219-1222). `test/suspendprocesstest.c` (SUSPP
 10 on XP SP3 and on Windows 2000, the same statuses (0, 0xC0000022, 0xC0000024, 0xC0000008,
 0xC000010A). The crash handler now stays alive.
 
-**Still different, kernel-dependent (see A8 and A9):**
+**Still different, kernel-dependent (see A8):**
 - Crashpad writes no dump on Windows 2000 (on XP: `Crashpad\reports\*.dmp`, about 200 KB). Its
   ProcessReaderWin reads the crashed process's threads with NtQuerySystemInformation class 57,
   SystemExtendedProcessInformation, which Windows 2000's kernel does not have (0xC0000004,
   "thread ID not found", "ProcessSnapshotWin::InitializeException failed"). Windows XP's class
   57 gives each thread's kernel stack base and limit and its Win32 start address -- kernel data.
-- `IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)` (SSE2) is FALSE on Windows 2000
+
+**Done since (A9, A11):**
+- `IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)` (SSE2) was FALSE on Windows 2000
   on an SSE2 processor: Windows XP's KiInitializeKernel sets SharedUserData's
   ProcessorFeatures[10] from CPUID (FXSR and SSE2), Windows 2000's never does. Programs built
-  with Visual C++ 2015 and later choose their SSE2 code paths from it.
+  with Visual C++ 2015 and later choose their SSE2 code paths from it. ExWrapper's kernel driver
+  ExNtos.sys now sets it by XP's rule at boot (A9).
+- A satisfied wait for all of several objects answers as on Windows XP, WAIT_OBJECT_0 /
+  WAIT_ABANDONED_0, never the index Windows 2000's kernel adds once the waiter blocked (A11).
 
-### Mypal 78 media on Windows 2000: no deadlock -- the lab machine's processor, and the audio path (2026-12-15)
+### Mypal 78 media on Windows 2000: no deadlock -- the lab machine's processor; sound as on XP (2026-12-15)
 
 SYMPTOM. The lab's media page (`media.html`: a WebM VP8/Vorbis and an MP4 H.264/AAC video,
 an Ogg and an MP3 audio, all muted, judged after 10 seconds) reported nothing played on
@@ -4013,13 +4103,21 @@ WHAT WAS CHECKED, AND HOW.
   1.9 s); with the audio tracks Windows 2000 started later (v2 at +10 s: 0.9 to 1.9 s against
   2.7 to 4.1 s on XP).
 
-RESULT. No ExWrapper or Windows 2000 defect: media plays on Windows 2000 as on XP. The 10-second
-verdict measured the emulated processor -- where Windows 2000's interrupt-gate system calls cost
-the emulator several times XP's SYSENTER (see A10) -- not a stall.
-STILL OPEN (lab): (1) the later start of videos with an audio track when no sound device exists
-(cubeb finds no WinMM device on either system; where Windows 2000 loses the seconds is not yet
-known); (2) audio output itself, untested in the lab because neither machine has a sound device:
-it needs an emulated sound card with drivers on both systems.
+- With a sound device (both lab machines given QEMU's USB audio device; Windows 2000 and
+  Windows XP install their own USB audio drivers by Plug and Play; AUDPROBE, a lab probe: one
+  "USB Audio Device", the wave mapper opened in 172 ms on Windows 2000 and 78 ms on XP, one
+  second of sound played to the byte on both): all four media of the timeline page play on both
+  systems, the audio elements to their ends without an error. One muted MP3 element alone
+  (`media4.html`): playback starts about 7 seconds after the page on both (7.2-8.3 s on Windows
+  2000, 6.6-7.6 s on XP) and then runs at real time on both. Without a sound device XP's
+  waveOutOpen took 3.2 s to fail (MMSYSERR_BADDEVICEID).
+
+RESULT. No ExWrapper or Windows 2000 defect: media plays on Windows 2000 as on XP, with and
+without a sound device. The 10-second verdict measured the emulated processor -- where Windows
+2000's interrupt-gate system calls cost the emulator several times XP's SYSENTER (see A10), and
+with sound the IRQL changes of the audio stack (QEMU's TPR patch, 32-36% of the busy time on
+both, and on XP its kernel mixer's resampling, 18%) -- not a stall. With all four media at once
+both systems fall behind real time in the lab, Windows 2000 more than XP.
 
 ### Direct3D 9 on Windows 2000: Windows XP's DirectX 9.0c core on Windows 2000's own kernel (ExGdi DdEntry1..56, ExVersion) (2026-12-14)
 

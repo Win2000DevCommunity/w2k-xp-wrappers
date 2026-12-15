@@ -67,10 +67,10 @@ int main(int argc, char **argv)
     status = ExAugmentApply(image, imageSize, (const char *)recipe, recipeSize, argv[3],
                             output, capacity, &outputSize, &report);
     printf("status=%d added=%u native=%u moved=%u redirects=%u aliases=%u names=%u namesnative=%u "
-           "entries=%u entriesnative=%u routines=%u size=%u message=%s\n",
+           "entries=%u entriesnative=%u reroutes=%u routines=%u size=%u message=%s\n",
            (int)status, report.forwardersAdded, report.forwardersNative, report.forwardersMoved,
            report.redirects, report.aliases, report.namesAdded, report.namesNative,
-           report.entriesAdded, report.entriesNative, report.routinesPlaced, outputSize,
+           report.entriesAdded, report.entriesNative, report.reroutes, report.routinesPlaced, outputSize,
            report.message[0] ? report.message : "-");
     if (status == EXA_OK) {
         file = fopen(argv[4], "wb");

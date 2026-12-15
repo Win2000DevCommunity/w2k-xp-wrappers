@@ -262,3 +262,8 @@ SleepEx@8
     SwitchToThread@0
     IsBadCodePtr@4
     GlobalAddAtomW@4
+    IsProcessorFeaturePresent@4
+    CreateMutexW@12
+    ReleaseMutex@4
+    WaitForMultipleObjectsEx@20
+    QueueUserAPC@12

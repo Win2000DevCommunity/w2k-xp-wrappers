@@ -1,0 +1,9 @@
+;============================================================================
+; ntoskrnl.def -- the Windows 2000 kernel exports ExNtos.sys imports
+; (modules/exntos/). Import library: llvm-dlltool -m i386 -k -d ntoskrnl.def -l ntoskrnl.lib
+;============================================================================
+LIBRARY ntoskrnl.exe
+EXPORTS
+KeQueryActiveProcessors@0
+KeSetSystemAffinityThread@4
+KeRevertToUserAffinityThread@0

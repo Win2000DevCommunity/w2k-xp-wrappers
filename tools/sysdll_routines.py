@@ -27,6 +27,15 @@ Chrome 49: TerminateProcess from SpawnTarget, the child ended "before the
 loader breakpoint"). On Windows XP both names are system-service stubs inside
 ntdll, i.e. real code at an RVA of ntdll.
 
+The second case is an export the DLL ALREADY HAS whose answer Windows XP's
+kernel gives differently -- ntdll's NtWaitForMultipleObjects (see its routine
+below). A redirect to an ExWrapper module would make every process that
+imports the name load that module; ntdll's imports reach every process, the
+native ones (smss, csrss, autochk) among them, which must load nothing but
+ntdll. A routine REROUTES the existing export instead: the export points at
+the routine, the routine calls the DLL's original code, and nothing else is
+loaded anywhere.
+
 A routine is that code: a short, self-contained x86 function placed in the
 DLL's appended section (".exfwd", which is then marked executable), exported
 at an RVA of the DLL like any of its own functions. It may call the DLL's OWN
@@ -59,9 +68,16 @@ in the CPU emulator (Unicorn) against its contract. A Call(...) instruction is
 a rel32 call to one of the DLL's own exports, by name; its four displacement
 bytes are zero in the template and resolved where the routine is placed.
 
+Exporting a routine: as a NEW export ("entry" in the recipe: the names
+Windows XP added, NtOpenProcessTokenEx & co.), or by REROUTING existing
+exports ("reroute": the export's name and ordinal stay, its address becomes the
+routine's; the original code stays where it is, and the routine's own calls
+reach it).
+
 Adding a routine: only for a function that must be code inside the system DLL
-(an in-place interceptor patches it). Everything else stays a forwarder into
-an ExWrapper module, where it can be written in C.
+(an in-place interceptor patches it, or the export already exists in a DLL
+every process loads). Everything else stays a forwarder into an ExWrapper
+module, where it can be written in C.
 """
 import struct
 
@@ -230,8 +246,101 @@ OPEN_THREAD_TOKEN_EX = Routine(
         ("",          "C2 14 00", "ret 0x14", "pop the 5 arguments"),
     ))
 
+# ---------------------------------------------------------------------------
+# ntdll: NtWaitForMultipleObjects (and ZwWaitForMultipleObjects) answering a
+# satisfied WaitAll wait as Windows XP's kernel answers it.
+#
+# Both kernels satisfy a WaitAll wait the same way -- every object signalled
+# at once, each acquired -- but they report it differently once the waiting
+# thread had to block (ntoskrnl 5.0.2195.7045 and 5.1.2600.5512,
+# reverse-engineered; XP's with its symbols):
+#   - Windows 2000's KiWaitTest, run by the thread whose signal completes the
+#     wait, satisfies it there (KiWaitSatisfyAll) and wakes the waiter with
+#     that object's WaitKey ORed into its WaitStatus (KiUnwaitThread):
+#     STATUS_WAIT_0 + n, or STATUS_ABANDONED_WAIT_0 + n when a mutant was
+#     abandoned, where n is the index of the object signalled last;
+#   - Windows XP's KiWaitTest wakes a WaitAll waiter with STATUS_KERNEL_APC
+#     only; the waiter's own KeWaitForMultipleObjects loop finds every object
+#     signalled, satisfies the wait and returns its WaitStatus: STATUS_WAIT_0,
+#     or STATUS_ABANDONED_WAIT_0 (KiWaitSatisfyAll sets it for an abandoned
+#     mutant) -- never an index.
+# A wait satisfied at once, without blocking, gives STATUS_WAIT_0 /
+# STATUS_ABANDONED_WAIT_0 on both. So a program written for Windows XP that
+# tests WaitForMultipleObjects(..., TRUE, ...) == WAIT_OBJECT_0 works on XP
+# every time and on Windows 2000 only when the last object signalled was the
+# first of the array (observed: WAIT_OBJECT_0 + 3 for four threads waited
+# for, the last one ending last).
+#
+# The routine is XP's answer at the system-service boundary: Windows 2000's
+# own service, then, for a WaitAll wait (WaitType 0, WaitAll in WAIT_TYPE)
+# that it reports satisfied, the index taken out -- STATUS_WAIT_1..63 become
+# STATUS_WAIT_0, STATUS_ABANDONED_WAIT_1..63 become STATUS_ABANDONED_WAIT_0.
+# Every other answer (a WaitAny wait's index, STATUS_TIMEOUT, STATUS_ALERTED,
+# STATUS_USER_APC, every error) is passed on unchanged. kernel32's
+# WaitForMultipleObjects(Ex) -- and so user32's MsgWaitForMultipleObjects(Ex)
+# and ole32's CoWaitForMultipleHandles -- reach it through ntdll's export.
+# ---------------------------------------------------------------------------
+
+# The wait results the routine normalises (ntstatus.h): a satisfied wait's
+# object index lies in 0..MAXIMUM_WAIT_OBJECTS-1 above each base.
+STATUS_WAIT_0 = 0x00000000
+STATUS_ABANDONED_WAIT_0 = 0x00000080
+MAXIMUM_WAIT_OBJECTS = 64
+WAIT_TYPE_WAIT_ALL = 0             # WAIT_TYPE: WaitAll = 0, WaitAny = 1
+
+WAIT_FOR_MULTIPLE_OBJECTS = Routine(
+    "WaitForMultipleObjects",
+    ("NtWaitForMultipleObjects", "ZwWaitForMultipleObjects"),
+    "NTSTATUS NtWaitForMultipleObjects(Count, Handles, WaitType, Alertable, Timeout): "
+    "ntdll's own service, then a satisfied WaitAll wait answered as Windows XP's kernel answers it "
+    "(STATUS_WAIT_0 / STATUS_ABANDONED_WAIT_0, no object index)",
+    (
+        # entry header
+        ("",          "E9 0B 00 00 00", "{disp32} jmp body",
+         "entry: to the body (the shape in-place interceptors relocate)"),
+        ("",          "CC CC CC CC CC CC CC CC CC CC CC", ".fill 11, 1, 0xCC",
+         "11 x INT3, never executed: the rest of the 16 bytes interceptors read"),
+        # body -- stdcall, on entry: [esp+4] Count, [esp+8] Handles,
+        # [esp+0Ch] WaitType, [esp+10h] Alertable, [esp+14h] Timeout
+        ("body",      "FF 74 24 14", "push dword ptr [esp+0x14]",
+         "Timeout (ESP-relative operands use ESP before the push)"),
+        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
+         "Alertable (one push down: [esp+10h] is now [esp+14h])"),
+        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
+         "WaitType (two pushes down: [esp+0Ch] is now [esp+14h])"),
+        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
+         "Handles (three pushes down: [esp+8] is now [esp+14h])"),
+        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
+         "Count (four pushes down: [esp+4] is now [esp+14h])"),
+        ("",          Call("NtWaitForMultipleObjects"), "call NtWaitForMultipleObjects",
+         "Windows 2000's own service (the stub ntdll had at this name); pops its 5 arguments"),
+        ("",          "83 7C 24 0C 00", "cmp dword ptr [esp+0x0C], 0",
+         "the caller's WaitType: WaitAll (0)?"),
+        ("",          "75 17", "jne done",
+         "a WaitAny wait (or an invalid type, refused already): its status as it is"),
+        ("",          "83 F8 3F", "cmp eax, 0x3F",
+         "STATUS_WAIT_0 + n, n an object index (0..63)?"),
+        ("",          "77 05", "ja not_wait_index",
+         "-> the abandoned range, or any other status"),
+        ("",          "31 C0", "xor eax, eax",
+         "STATUS_WAIT_0: all objects signalled, no index (Windows XP's answer)"),
+        ("",          "C2 14 00", "ret 0x14",
+         "pop the 5 arguments (stdcall)"),
+        ("not_wait_index", "8D 48 80", "lea ecx, [eax-0x80]",
+         "ECX = status - STATUS_ABANDONED_WAIT_0 (ECX is the caller's scratch register)"),
+        ("",          "83 F9 3F", "cmp ecx, 0x3F",
+         "STATUS_ABANDONED_WAIT_0 + n, n an object index (0..63)?"),
+        ("",          "77 05", "ja done",
+         "no: STATUS_TIMEOUT, STATUS_ALERTED, STATUS_USER_APC or an error, as it is"),
+        ("",          "B8 80 00 00 00", "mov eax, 0x80",
+         "STATUS_ABANDONED_WAIT_0: all signalled, a mutant abandoned, no index"),
+        ("done",      "C2 14 00", "ret 0x14",
+         "the status in EAX; pop the 5 arguments (stdcall)"),
+    ))
+
 # Every routine, by name.
-CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX)}
+CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX,
+                                                   WAIT_FOR_MULTIPLE_OBJECTS)}
 
 
 def routine_at(image_bytes_at, rva, export_code_rva):

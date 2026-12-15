@@ -13,6 +13,8 @@ machine is not as Windows had it before ExWrapper:
     * Session Manager holds no AllowProtectedRenames and no pending
       PendingFileRenameOperations / PendingFileRenameOperations2;
     * the ExW2kServiceAccountHost service is gone;
+    * the ExNtos kernel driver's service (Windows XP's processor features,
+      modules/exntos/exntos.c) is gone;
     * the event sources the install registers for Windows XP's faultrep.dll
       ("Application Error", "Application Hang", "System Error"; Windows 2000
       has none of them) are gone;
@@ -30,6 +32,8 @@ machine is not as Windows had it before ExWrapper:
   files:
     * the ExWrapper modules (the package's modules\\*.dll in system32,
       wbem\\*.dll in system32\\wbem) are gone;
+    * the kernel driver the install added (the package's drivers\\*.sys:
+      ExNtos.sys) is gone from system32\\drivers;
     * the Windows XP system files the install added (the package's xpsys\\
       payload: msvcp60.dll, faultrep.dll, dwwin.exe, dumprep.exe, credui.dll,
       d3d9.dll, d3d8.dll, d3d8thk.dll) are gone from system32, and so are their
@@ -84,6 +88,9 @@ REPLACEMENT_SUFFIXES = (".exnew", ".new", ".cachenew", ".exwold") + tuple(".exwo
 CATALOG_STORE = ("system32", "CatRoot", "{F750E6C3-38EE-11D1-85E5-00C04FC295EE}")
 CATALOG_NAMES = ("exwrap.cat", "exwrapsys.cat")
 SERVICE_NAME = "ExW2kServiceAccountHost"
+# The kernel driver the install registers as a system-start service
+# (modules/exsetupgui/exwrapsetup.c, Section 10g).
+KERNEL_DRIVER_SERVICE_NAME = "ExNtos"
 LSA_PACKAGE = "exw2ksvc"
 SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # The Windows Installer files the install replaces (backing up Windows' own), and
@@ -272,6 +279,8 @@ def main():
                 finding("LEFT: Session Manager value %s = %r" % (name, value_of(session_manager, name)))
         if open_key(system_hive, control_set + "\\Services\\" + SERVICE_NAME) is not None:
             finding("LEFT: service %s" % SERVICE_NAME)
+        if open_key(system_hive, control_set + "\\Services\\" + KERNEL_DRIVER_SERVICE_NAME) is not None:
+            finding("LEFT: kernel driver service %s" % KERNEL_DRIVER_SERVICE_NAME)
         for source in FAULTREP_EVENT_SOURCES:
             if open_key(system_hive, control_set + "\\Services\\EventLog\\" + source) is not None:
                 finding("LEFT: event source %s" % source)
@@ -311,6 +320,10 @@ def main():
         for module in sorted(os.listdir(wbem_dir)) if os.path.isdir(wbem_dir) else []:
             if module.lower().endswith(".dll") and volume.exists(*system32, "wbem", module):
                 finding("LEFT: system32\\wbem\\%s" % module)
+        drivers_dir = os.path.join(arguments.package, "drivers")
+        for driver in sorted(os.listdir(drivers_dir)) if os.path.isdir(drivers_dir) else []:
+            if driver.lower().endswith(".sys") and volume.exists(*system32, "drivers", driver):
+                finding("LEFT: system32\\drivers\\%s" % driver)
         xpsys_dir = os.path.join(arguments.package, "xpsys")
         shared_dlls = open_key(software_hive, "Microsoft\\Windows\\CurrentVersion\\SharedDLLs")
         shared_entries = [value.name().lower() for value in shared_dlls.values()] if shared_dlls else []

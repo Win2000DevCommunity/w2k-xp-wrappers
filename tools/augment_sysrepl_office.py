@@ -118,6 +118,19 @@ import -- found by tools/xp_program_import_audit.py over Chrome's files:
               are routines, code inside ntdll as on Windows XP
               (tools/sysdll_routines.py).
 
+ntdll gets REROUTES (REROUTES below): exports it already has, repointed at a
+ROUTINE of tools/sysdll_routines.py that calls the export's original code --
+code inside ntdll, so nothing is loaded into any process, native ones
+included:
+  ntdll     NtWaitForMultipleObjects and ZwWaitForMultipleObjects answer a
+              satisfied WaitAll wait as Windows XP's kernel does --
+              STATUS_WAIT_0 / STATUS_ABANDONED_WAIT_0, never the index of the
+              object signalled last, which Windows 2000's kernel ORs in once
+              the waiter had to block; kernel32's WaitForMultipleObjects(Ex),
+              user32's MsgWaitForMultipleObjects(Ex) and ole32's
+              CoWaitForMultipleHandles all reach it. Programs written for XP
+              test WaitForMultipleObjects(..., TRUE, ...) == WAIT_OBJECT_0.
+
 An addition is a FORWARDER into an ExWrapper module -- (name, "Module.Function")
 -- or, for the few functions an in-place interceptor patches, a ROUTINE of
 tools/sysdll_routines.py -- (name, Routine) --; either may carry a third item,
@@ -303,7 +316,8 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
-from sysdll_routines import OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, Routine, routine_at  # noqa: E402
+from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
+                             Routine, routine_at)
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -815,6 +829,13 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                               for index, name in enumerate(USER32_REDIRECTS)]}
 
 
+# Exports a DLL already has, repointed at a routine of tools/sysdll_routines.py
+# (the routine calls the export's original code; see the notes at the top).
+# The Nt and Zw names share one copy of the routine, as they share the stub.
+REROUTES = {"NTDLL.DLL": [("NtWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS),
+                          ("ZwWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS)]}
+
+
 def exported_names(path):
     """Every name in a PE's export name table."""
     pe = PE(open(path, "rb").read())
@@ -983,6 +1004,71 @@ def apply_redirects(target, redirects):
     return [name for name, _, _ in pending]
 
 
+def rerouted_state(target, pristine_path, reroutes):
+    """For each (name, routine) of `reroutes`: "pending" when `target` still
+    exports the name as its original code (the pristine file's), "done" when
+    the name already points at that routine calling exactly that original
+    code, "other" for anything else (another routine, a forwarder, other code
+    -- an earlier build's form: the DLL is then rebuilt from its pristine
+    file)."""
+    table, (low, high) = export_table(target)
+    original, _ = export_table(pristine_path)
+    pe = PE(open(target, "rb").read())
+    appended = exfwd_section_ranges(pe)
+
+    def bytes_at(rva, length):
+        try:
+            offset = pe.rva_to_off(rva)
+        except ValueError:
+            return None
+        return bytes(pe.data[offset:offset + length])
+
+    def original_code(name):
+        return original[name][1] if name in original else None
+
+    states = {}
+    for name, routine in reroutes:
+        if name not in table or name not in original:
+            raise SystemExit("%s does not export %s" % (os.path.basename(target), name))
+        rva = table[name][1]
+        if rva == original[name][1]:
+            states[name] = "pending"
+        elif (any(start <= rva < end for start, end in appended) and not low <= rva < high and
+              routine_at(bytes_at, rva, original_code) is routine):
+            states[name] = "done"
+        else:
+            states[name] = "other"
+    return states
+
+
+def apply_reroutes(target, reroutes):
+    """Repoint the existing exports of `reroutes` [(name, Routine)] at their
+    routines, in place. Idempotent: a name already rerouted is left alone.
+    Returns the names rerouted by this run."""
+    table, (low, high) = export_table(target)
+    appended = exfwd_section_ranges(PE(open(target, "rb").read()))
+    pending = {}
+    for name, routine in reroutes:
+        if name not in table:
+            raise SystemExit("%s does not export %s" % (os.path.basename(target), name))
+        rva = table[name][1]
+        if low <= rva < high or any(start <= rva < end for start, end in appended):
+            continue                                   # not its own code any more: rerouted already
+        pending[name] = routine
+    if not pending:
+        return []
+    handle, temporary = tempfile.mkstemp(suffix=".dll")
+    os.close(handle)
+    try:
+        extend(target, temporary, [], reroutes=pending)
+        shutil.copymode(target, temporary)
+        shutil.move(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    return sorted(pending)
+
+
 def name_ordinals(target, names):
     """Give the ordinal-only exports of `names` [(ordinal, name)] their names
     in `target`, in place. Idempotent: a name the DLL exports already must be
@@ -1071,6 +1157,8 @@ def main(argv):
         refuse_self_checked(dll, [spec[0] for spec in additions])
     for dll, redirects in REDIRECTS.items():
         refuse_self_checked(dll, [name for name, _, _ in redirects])
+    for dll, reroutes in REROUTES.items():
+        refuse_self_checked(dll, [name for name, _ in reroutes])
     for dll in SELF_CHECKED_EXPORTS:
         target = os.path.join(sysrepl, dll)
         if os.path.exists(target) and carries_self_checked_forwarder(target, dll):
@@ -1118,6 +1206,25 @@ def main(argv):
             shutil.copyfile(pristine[dll], target)
             print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
         report_redirects(dll, target, redirects)
+    for dll, reroutes in REROUTES.items():
+        target = os.path.join(sysrepl, dll)
+        if dll not in pristine:
+            raise SystemExit("%s: give the pristine %s (see the usage) -- a reroute is checked against "
+                             "the original code" % (dll, dll.lower()))
+        if not os.path.exists(target):
+            shutil.copyfile(pristine[dll], target)
+            print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
+        states = rerouted_state(target, pristine[dll], reroutes)
+        if "other" in states.values():
+            raise SystemExit("%s exports %s in another form than its reroute: rebuild the set from the "
+                             "pristine DLLs" % (dll, ", ".join(sorted(name for name, state in states.items()
+                                                                      if state == "other"))))
+        rerouted = apply_reroutes(target, [(name, routine) for name, routine in reroutes
+                                           if states[name] == "pending"])
+        if rerouted:
+            print("%-13s %d exports rerouted to routines: %s" % (dll, len(rerouted), ", ".join(rerouted)))
+        else:
+            print("%-13s reroutes up to date" % dll)
     for dll, names in ORDINAL_NAMES.items():
         target = os.path.join(sysrepl, dll)
         if not os.path.exists(target):

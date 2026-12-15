@@ -7,7 +7,7 @@
 # need by scanning drive letters, so ONE data disk carries all of it:
 #
 #   \ExWrapperSetup\   the installer package exactly as build/assemble_package.sh
-#                      lays it out (ExWrapperSetup.exe + modules\ wbem\ sysaug\
+#                      lays it out (ExWrapperSetup.exe + modules\ drivers\ wbem\ sysaug\
 #                      tools\ msi45\ winsxs\ xpsys\); GINST.BAT runs it /silent /reboot
 #   \OFF\              the Office 2010 ProPlus source (setup.exe at its root)
 #   GINST.BAT          phase A: arm phase B, run the installer, restart
@@ -117,6 +117,16 @@
 #                      NtResumeProcess (ntdll -> ExNtdll): suspension of every
 #                      thread, nesting, the access and handle checks, an ending
 #                      process
+#   PROCFEAT.EXE       on-target test of the processor features Windows XP's
+#                      kernel reports (IsProcessorFeaturePresent; SSE2 from the
+#                      ExNtos.sys kernel driver): every entry against XP's rule
+#                      from CPUID, SSE2 code running and its XMM state kept
+#                      across thread switches
+#   WAITALLT.EXE       on-target test of what a satisfied wait for ALL of
+#                      several objects answers (ntdll's NtWaitForMultipleObjects
+#                      routine): WAIT_OBJECT_0 / WAIT_ABANDONED_0 as on XP for
+#                      kernel32, user32's MsgWait and the native call; every
+#                      other answer unchanged
 #   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -283,6 +293,10 @@ COMPOSITED_TEST_BINARY="$REPO_DIR/build/compositedtest.exe"
 [ -f "$COMPOSITED_TEST_BINARY" ] || fail "missing $COMPOSITED_TEST_BINARY (run build/build.sh)"
 SUSPEND_TEST_BINARY="$REPO_DIR/build/suspendprocesstest.exe"
 [ -f "$SUSPEND_TEST_BINARY" ] || fail "missing $SUSPEND_TEST_BINARY (run build/build.sh)"
+PROCESSOR_FEATURE_TEST_BINARY="$REPO_DIR/build/procfeaturetest.exe"
+[ -f "$PROCESSOR_FEATURE_TEST_BINARY" ] || fail "missing $PROCESSOR_FEATURE_TEST_BINARY (run build/build.sh)"
+WAIT_ALL_TEST_BINARY="$REPO_DIR/build/waitalltest.exe"
+[ -f "$WAIT_ALL_TEST_BINARY" ] || fail "missing $WAIT_ALL_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -410,6 +424,8 @@ mcopy -o -i "$FAT_TARGET" "$NLA_TEST_BINARY"                 "::/NLATEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$DROPSHADOW_TEST_BINARY"          "::/DROPSHAD.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
+mcopy -o -i "$FAT_TARGET" "$PROCESSOR_FEATURE_TEST_BINARY"   "::/PROCFEAT.EXE"
+mcopy -o -i "$FAT_TARGET" "$WAIT_ALL_TEST_BINARY"            "::/WAITALLT.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

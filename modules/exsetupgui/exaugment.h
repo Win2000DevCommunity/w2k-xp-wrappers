@@ -10,6 +10,10 @@
   sandbox: ntdll's NtOpenProcessTokenEx / NtOpenThreadTokenEx), ROUTINES:
   short machine code exported from the DLL itself, which calls only the DLL's
   own exports (tools/sysdll_routines.py has each one's listing and the reason).
+  A routine can also take over an export the DLL already has ("reroute":
+  ntdll's NtWaitForMultipleObjects, answering as Windows XP's kernel does);
+  the export keeps its name and ordinal, and the routine calls the code the
+  export had.
   The code, data and resources of the DLL stay byte-for-byte its own. So the
   installer applies those edits to the DLL it finds ON THE MACHINE -- in the
   machine's language, at the machine's update level -- instead of shipping the
@@ -39,7 +43,8 @@
   ordinal is taken goes to a free one, unless the ordinal itself matters
   ("pin", or an alias), which makes the whole DLL fail; the same holds for a
   routine's entry, and a routine calling a function the DLL does not export as
-  code fails the DLL. A failed DLL is not augmented at all -- the machine keeps
+  code fails the DLL, as does a reroute of a name the DLL does not export as
+  its own code. A failed DLL is not augmented at all -- the machine keeps
   its own file.
 
   Portable C without a C runtime: no allocation (the working tables are static,
@@ -76,6 +81,7 @@ typedef struct _EXA_REPORT {
     EXA_UINT32 namesNative;          /* left out: the name is exported already    */
     EXA_UINT32 entriesAdded;         /* new exports whose code is a routine       */
     EXA_UINT32 entriesNative;        /* left out: the DLL exports the name itself */
+    EXA_UINT32 reroutes;             /* existing exports repointed at routines    */
     EXA_UINT32 routinesPlaced;       /* routines written into the new section     */
     char       message[160];         /* the first problem, in plain ASCII         */
 } EXA_REPORT;

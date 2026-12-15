@@ -14,11 +14,18 @@ For every routine of the catalogue:
   * run in the Unicorn CPU emulator, placed at an address with its call
     resolved to a stand-in for the DLL's own function there (which records its
     arguments and returns a chosen status):
-      - every HandleAttributes value Windows XP's kernel accepts (0 and
+      - the token-opening routines (NtOpenProcessTokenEx, NtOpenThreadTokenEx):
+        every HandleAttributes value Windows XP's kernel accepts (0 and
         OBJ_KERNEL_HANDLE) reaches the old service with the other arguments in
-        their order, and its status comes back unchanged;
-      - every other attribute bit (OBJ_INHERIT included) returns
-        STATUS_INVALID_PARAMETER without calling it;
+        their order, and its status comes back unchanged; every other
+        attribute bit (OBJ_INHERIT included) returns STATUS_INVALID_PARAMETER
+        without calling it;
+      - the wait routine (NtWaitForMultipleObjects): every call reaches
+        ntdll's own service with all five arguments in their order; for a
+        WaitAll wait STATUS_WAIT_0..63 come back as STATUS_WAIT_0 and
+        STATUS_ABANDONED_WAIT_0..63 as STATUS_ABANDONED_WAIT_0 (Windows XP's
+        answers), every other status -- and every status of a WaitAny wait or
+        of any other wait type -- unchanged;
       - it pops exactly its arguments (stdcall) and leaves EBX, ESI, EDI, EBP
         as they were;
   * intercepted the way Chromium's sandbox intercepts a function that is not a
@@ -65,16 +72,34 @@ STATUS_INVALID_PARAMETER = sysdll_routines.STATUS_INVALID_PARAMETER
 OBJ_KERNEL_HANDLE = sysdll_routines.OBJ_KERNEL_HANDLE
 
 # What each routine's old service takes: the argument count it pops (stdcall)
-# and, for building the call, the routine's own argument list.
+# and, for building the call, the routine's own argument list; "kind" names
+# the contract it is held to (token_contract_checks / wait_contract_checks).
 CONTRACTS = {
-    "OpenProcessTokenEx": {"service": "NtOpenProcessToken",
+    "OpenProcessTokenEx": {"kind": "token", "service": "NtOpenProcessToken",
                            "arguments": ("ProcessHandle", "DesiredAccess", "HandleAttributes", "TokenHandle"),
                            "service_arguments": ("ProcessHandle", "DesiredAccess", "TokenHandle")},
-    "OpenThreadTokenEx": {"service": "NtOpenThreadToken",
+    "OpenThreadTokenEx": {"kind": "token", "service": "NtOpenThreadToken",
                           "arguments": ("ThreadHandle", "DesiredAccess", "OpenAsSelf", "HandleAttributes",
                                         "TokenHandle"),
                           "service_arguments": ("ThreadHandle", "DesiredAccess", "OpenAsSelf", "TokenHandle")},
+    "WaitForMultipleObjects": {"kind": "wait", "service": "NtWaitForMultipleObjects",
+                               "arguments": ("Count", "Handles", "WaitType", "Alertable", "Timeout"),
+                               "service_arguments": ("Count", "Handles", "WaitType", "Alertable", "Timeout")},
 }
+
+# The wait routine's statuses: every satisfied-wait value (each index of both
+# ranges' ends and middles), the values next to the ranges, the other wait
+# results and a spread of errors.
+WAIT_STATUSES = (0x00000000, 0x00000001, 0x00000002, 0x0000001F, 0x0000003E, 0x0000003F,   # STATUS_WAIT_n
+                 0x00000040, 0x0000007F,                                                   # outside both ranges
+                 0x00000080, 0x00000081, 0x0000009F, 0x000000BE, 0x000000BF,               # STATUS_ABANDONED_WAIT_n
+                 0x000000C0,                                                               # STATUS_USER_APC
+                 0x00000101, 0x00000102, 0x00000103,                # STATUS_ALERTED, STATUS_TIMEOUT, STATUS_PENDING
+                 0x80000000, 0xC0000005, 0xC0000008, 0xC000000D,    # errors: access violation, invalid handle, ...
+                 0xC00000F1, 0xC00000F2, 0xFFFFFFFF)                # ... STATUS_INVALID_PARAMETER_3 / _4, -1
+# WaitType values: WaitAll (0), WaitAny (1) and invalid ones the kernel refuses
+# (only 0, the whole DWORD, is a WaitAll wait -- as the kernel reads it).
+WAIT_TYPES = (sysdll_routines.WAIT_TYPE_WAIT_ALL, 1, 2, 0x00000100, 0xFFFFFF00, 0xFFFFFFFF)
 
 # Attribute values Windows XP's kernel accepts, and a spread it refuses.
 ACCEPTED_ATTRIBUTES = (0, OBJ_KERNEL_HANDLE)
@@ -220,7 +245,7 @@ class Emulation:
         return entry
 
 
-def contract_checks(routine, intercepted):
+def token_contract_checks(routine, intercepted):
     contract = CONTRACTS[routine.name]
     names = contract["arguments"]
     service_names = contract["service_arguments"]
@@ -256,6 +281,49 @@ def contract_checks(routine, intercepted):
               "%s %s, attributes %#x: pops its arguments, registers preserved" % (routine.name, how, attributes))
 
 
+def windows_xp_wait_status(status, wait_type):
+    """What Windows XP's NtWaitForMultipleObjects answers where Windows 2000's
+    answered `status`: a satisfied WaitAll wait carries no object index."""
+    if wait_type == sysdll_routines.WAIT_TYPE_WAIT_ALL:
+        if sysdll_routines.STATUS_WAIT_0 <= status < sysdll_routines.MAXIMUM_WAIT_OBJECTS:
+            return sysdll_routines.STATUS_WAIT_0
+        abandoned = sysdll_routines.STATUS_ABANDONED_WAIT_0
+        if abandoned <= status < abandoned + sysdll_routines.MAXIMUM_WAIT_OBJECTS:
+            return abandoned
+    return status
+
+
+def wait_contract_checks(routine, intercepted):
+    contract = CONTRACTS[routine.name]
+    names = contract["arguments"]
+    how = "intercepted like Chromium" if intercepted else "called"
+    sample = {"Count": 4, "Handles": 0x0012FE00,
+              "Alertable": 0xABCDEF01,        # a BOOLEAN with garbage above: passed on as the caller pushed it
+              "Timeout": 0x0012FF40}
+    for wait_type in WAIT_TYPES:
+        wrong = []
+        for status in WAIT_STATUSES:
+            emulation = Emulation(routine, status, len(names))
+            address = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+            values = dict(sample, WaitType=wait_type)
+            eax, before, after, preserved = emulation.call(address, [values[name] for name in names])
+            if emulation.service_calls != [tuple(values[name] for name in names)]:
+                wrong.append("status %#x: the service got %r" % (status, emulation.service_calls))
+            if eax != windows_xp_wait_status(status, wait_type):
+                wrong.append("status %#x came back as %#x" % (status, eax))
+            if after != before + 4 + 4 * len(names) or preserved != PRESERVED:
+                wrong.append("status %#x: the stack or EBX ESI EDI EBP not as the caller left them" % status)
+        check(not wrong, "%s %s, WaitType %#x: the service gets all five arguments; %d statuses answered "
+                         "as Windows XP answers them%s" % (
+                             routine.name, how, wait_type, len(WAIT_STATUSES),
+                             " (indices of a satisfied wait taken out)"
+                             if wait_type == sysdll_routines.WAIT_TYPE_WAIT_ALL else " (all unchanged)"),
+              "; ".join(wrong[:4]))
+
+
+CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks}
+
+
 def main():
     work = tempfile.mkdtemp(prefix="sysdll_routines_", dir=os.environ.get("TMPDIR"))
     check(set(CONTRACTS) == set(sysdll_routines.CATALOGUE), "every routine of the catalogue has a contract here")
@@ -266,6 +334,7 @@ def main():
         listing_checks(routine, work)
         check(all(isinstance(entry[1], (str, Call)) for entry in routine.listing),
               "%s: every listing entry is bytes or a call" % routine.name)
+        contract_checks = CONTRACT_CHECKS[CONTRACTS[routine.name]["kind"]]
         contract_checks(routine, intercepted=False)
         contract_checks(routine, intercepted=True)
     shutil.rmtree(work, ignore_errors=True)

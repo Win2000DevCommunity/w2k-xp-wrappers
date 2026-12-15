@@ -39,6 +39,14 @@ itself. COM classes are reached through their registration instead: WMI's
 locator (CLSID_WbemLocator) is ExWbem's while ExWrapper is installed (the
 last section; it exports no functions of its own).
 
+Two of Windows XP's behaviours live outside the modules' exports: ntdll's own
+`NtWaitForMultipleObjects` / `ZwWaitForMultipleObjects` are rerouted to a
+routine inside the augmented ntdll (`tools/sysdll_routines.py`) that answers a
+satisfied wait for all objects as Windows XP's kernel does, and ExWrapper's
+kernel driver `ExNtos.sys` sets the processor feature SSE2
+(`IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)`) by Windows
+XP's rule (DEFERRED_LOWLEVEL.md, A9 and A11). Neither adds an export.
+
 ## `exntdll` — NTDLL.DLL  (124 exports)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text

@@ -35,8 +35,11 @@
 # mapping decisions.
 #
 # This transformation is idempotent and safe to run on any of our W2K PE
-# outputs (EXE or DLL). It does not move file data, so RVAs, the entry point,
-# imports, exports and base relocations are all left untouched.
+# outputs (EXE, DLL or kernel driver). It does not move file data, so RVAs,
+# the entry point, imports, exports and base relocations are all left
+# untouched. An image that carries a checksum (the linker's /release -- a
+# kernel driver's must be right) gets it recomputed after the repair; one
+# without (CheckSum 0) keeps none.
 #
 # Usage:   python3 fix_w2k_bss.py <pe-file> [<pe-file> ...]
 # ---------------------------------------------------------------------------
@@ -114,8 +117,27 @@ def repair_pe(path):
         repaired += 1
 
     if repaired:
+        checksum_off = opt_hdr_off + 64
+        if struct.unpack_from('<I', data, checksum_off)[0] != 0:
+            struct.pack_into('<I', data, checksum_off, image_checksum(data, checksum_off))
         open(path, 'wb').write(data)
     return repaired
+
+
+def image_checksum(data, checksum_off):
+    """The PE image checksum as CheckSumMappedFile computes it: a folded
+    16-bit sum of the file with the CheckSum field taken as zero, plus the
+    file's length."""
+    total = 0
+    for i in range(0, len(data) & ~1, 2):
+        word = 0 if checksum_off <= i < checksum_off + 4 else data[i] | (data[i + 1] << 8)
+        total += word
+        total = (total & 0xFFFF) + (total >> 16)
+    if len(data) & 1:
+        total += data[-1]
+        total = (total & 0xFFFF) + (total >> 16)
+    total = (total & 0xFFFF) + (total >> 16)
+    return (total + len(data)) & 0xFFFFFFFF
 
 
 def main(argv):

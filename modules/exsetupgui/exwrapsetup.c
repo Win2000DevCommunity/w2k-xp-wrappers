@@ -26,6 +26,10 @@
     * Windows XP's Network Location Awareness name space provider (ExWsock)
       in the Winsock name space catalog, as XP lists its own (Section 10f,
       exnlareg.c); the service half runs in ExSvcHost.
+    * ExWrapper's kernel-mode part, ExNtos.sys -> system32\drivers, the
+      system-start kernel driver service "ExNtos": what Windows XP's kernel
+      does for every program that no user-mode code can do (Windows XP's
+      processor feature SSE2 in the shared user data; Section 10g).
     * The OS-version spoofer's resident (ExCompat via AppInit_DLLs) and the
       Local Service / Network Service account host service (ExSvcHost).
     * Windows XP's side-by-side assemblies, when the media carries them (GDI+
@@ -64,6 +68,8 @@
                     functions to the machine's OWN system DLLs (kernel32, user32,
                     shell32, ...), applied here, on this machine, in its language
                     and at its update level (Section 10d); no system DLL is shipped
+      drivers\   -> ExNtos.sys, copied into system32\drivers and registered as
+                    a kernel driver service (Section 10g)
       tools\     -> copied into %ProgramFiles%\ExWrapper
       msi45\     -> the Windows Installer 4.5 binaries, swapped into system32
       winsxs\    -> Windows XP's own side-by-side assemblies (GDI+ and the
@@ -421,6 +427,17 @@ __declspec(dllimport) LONG WINAPI RegCloseKey(HKEY key);
 __declspec(dllimport) BOOL WINAPI OpenProcessToken(HANDLE proc, DWORD access, HANDLE *token);
 __declspec(dllimport) BOOL WINAPI LookupPrivilegeValueW(LPCWSTR sys, LPCWSTR name, LUID *luid);
 __declspec(dllimport) BOOL WINAPI AdjustTokenPrivileges(HANDLE token, BOOL disableAll, TOKEN_PRIVILEGES *newState, DWORD bufLen, TOKEN_PRIVILEGES *prev, DWORD *retLen);
+__declspec(dllimport) HANDLE WINAPI OpenSCManagerW(LPCWSTR machine, LPCWSTR database, DWORD access);
+__declspec(dllimport) HANDLE WINAPI OpenServiceW(HANDLE manager, LPCWSTR name, DWORD access);
+__declspec(dllimport) HANDLE WINAPI CreateServiceW(HANDLE manager, LPCWSTR name, LPCWSTR displayName, DWORD access,
+                                                   DWORD serviceType, DWORD startType, DWORD errorControl,
+                                                   LPCWSTR imagePath, LPCWSTR loadOrderGroup, DWORD *tagId,
+                                                   LPCWSTR dependencies, LPCWSTR account, LPCWSTR password);
+__declspec(dllimport) BOOL   WINAPI StartServiceW(HANDLE service, DWORD argumentCount, LPCWSTR *arguments);
+__declspec(dllimport) BOOL   WINAPI ControlService(HANDLE service, DWORD control, void *status);
+__declspec(dllimport) BOOL   WINAPI QueryServiceStatus(HANDLE service, void *status);
+__declspec(dllimport) BOOL   WINAPI DeleteService(HANDLE service);
+__declspec(dllimport) BOOL   WINAPI CloseServiceHandle(HANDLE handle);
 
 /* ole32 + shell32 (Start Menu shortcuts, special folders) */
 __declspec(dllimport) HRESULT WINAPI CoInitialize(void *reserved);
@@ -3133,6 +3150,127 @@ static void RemoveNetworkLocationAwareness(void)
 }
 
 /*===========================================================================
+  Section 10g -- ExWrapper's kernel-mode part: ExNtos.sys.
+
+  What Windows XP's kernel does for every program and no user-mode code can
+  do in its place (modules/exntos/exntos.c): today Windows XP's processor
+  feature SSE2 in the shared user data (DEFERRED_LOWLEVEL.md, A9). The
+  driver goes to system32\drivers and is registered as the kernel driver
+  service "ExNtos", started by the system (SERVICE_SYSTEM_START: loaded during
+  every boot, before the first program starts), and started at once so this
+  session has it too. On an upgrade the running driver is stopped first -- it
+  then puts back what it set -- so the new file replaces the old one, and
+  started again.
+
+  A service of that name counts as ExWrapper's only when an earlier
+  installation recorded it ("KernelDriver" in the install record); another
+  program's is left alone. The uninstall stops ExWrapper's driver, deletes
+  its service and removes the file (at the restart, should Windows still hold
+  it).
+===========================================================================*/
+#define EXNTOS_SERVICE_NAME         L"ExNtos"
+#define EXNTOS_DISPLAY_NAME         L"ExWrapper kernel additions"
+#define EXNTOS_FILE_NAME            L"ExNtos.sys"
+/* ImagePath as Windows writes it for its own kernel drivers: relative to the
+   Windows folder, whatever its name and drive. */
+#define EXNTOS_IMAGE_PATH           L"System32\\drivers\\ExNtos.sys"
+
+#define SC_MANAGER_ALL_ACCESS_      0x000F003FUL
+#define SERVICE_ALL_ACCESS_         0x000F01FFUL
+#define SERVICE_KERNEL_DRIVER_      0x00000001UL
+#define SERVICE_SYSTEM_START_       0x00000001UL
+#define SERVICE_ERROR_NORMAL_       0x00000001UL
+#define SERVICE_CONTROL_STOP_       0x00000001UL
+#define SERVICE_STOPPED_            0x00000001UL
+#define SERVICE_RUNNING_            0x00000004UL
+#define ERROR_SERVICE_ALREADY_RUNNING_  1056UL
+
+/* SERVICE_STATUS: dwServiceType, dwCurrentState, ... (seven DWORDs). */
+typedef struct { DWORD serviceType, currentState, controlsAccepted, win32ExitCode,
+                 serviceSpecificExitCode, checkPoint, waitHint; } SERVICE_STATUS_;
+
+static void KernelDriverPath(WCHAR *path)
+{
+    static WCHAR driversDir[520];
+    PathJoin(driversDir, g_sysDir, L"drivers");
+    PathJoin(path, driversDir, EXNTOS_FILE_NAME);
+}
+
+/* Stop the driver and wait (briefly) until the service reports it stopped. */
+static void StopKernelDriver(HANDLE service)
+{
+    SERVICE_STATUS_ status;
+    int wait;
+    if (!ControlService(service, SERVICE_CONTROL_STOP_, &status)) return;
+    for (wait = 0; wait < 50; wait++) {
+        if (QueryServiceStatus(service, &status) && status.currentState == SERVICE_STOPPED_) return;
+        Sleep(100);
+    }
+}
+
+static void InstallKernelDriver(HKEY record)
+{
+    static WCHAR source[520], mediaDrivers[520], target[520];
+    BOOL ours = RegGetExWrapperDword(L"KernelDriver") == 1;
+    BOOL copied, running = FALSE;
+    HANDLE manager, service;
+
+    PathJoin(mediaDrivers, g_mediaDir, L"drivers");
+    PathJoin(source, mediaDrivers, EXNTOS_FILE_NAME);
+    if (!FileExists(source)) return;                       /* a package without it */
+    KernelDriverPath(target);
+
+    manager = OpenSCManagerW(0, 0, SC_MANAGER_ALL_ACCESS_);
+    if (manager == 0) { LogResult(EX_STR_V_KERNEL_FEATURES, FALSE); return; }
+    service = OpenServiceW(manager, EXNTOS_SERVICE_NAME, SERVICE_ALL_ACCESS_);
+    if (service != 0 && !ours) {
+        TrustLog("kernel driver: a service named ExNtos belongs to another program; kept");
+        CloseServiceHandle(service);
+        CloseServiceHandle(manager);
+        LogResult(EX_STR_V_KERNEL_FEATURES, FALSE);
+        return;
+    }
+    if (service != 0) StopKernelDriver(service);           /* an upgrade: free the file */
+
+    copied = CopyOne(source, target);
+    if (copied && service == 0)
+        service = CreateServiceW(manager, EXNTOS_SERVICE_NAME, EXNTOS_DISPLAY_NAME, SERVICE_ALL_ACCESS_,
+                                 SERVICE_KERNEL_DRIVER_, SERVICE_SYSTEM_START_, SERVICE_ERROR_NORMAL_,
+                                 EXNTOS_IMAGE_PATH, 0, 0, 0, 0, 0);
+    if (service != 0) {
+        /* Started (again) also when an upgrade could not copy the new file:
+           the machine then keeps the driver it had. */
+        ours = TRUE;
+        running = StartServiceW(service, 0, 0) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING_;
+        TrustLog(running ? "kernel driver: ExNtos started" : "kernel driver: ExNtos could not be started");
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+    if (record) RegSetDword(record, L"KernelDriver", ours ? 1u : 0u);
+    LogResult(EX_STR_V_KERNEL_FEATURES, copied && running);
+}
+
+static void RemoveKernelDriver(void)
+{
+    static WCHAR target[520];
+    HANDLE manager, service;
+    if (RegGetExWrapperDword(L"KernelDriver") != 1) return;
+    manager = OpenSCManagerW(0, 0, SC_MANAGER_ALL_ACCESS_);
+    if (manager != 0) {
+        service = OpenServiceW(manager, EXNTOS_SERVICE_NAME, SERVICE_ALL_ACCESS_);
+        if (service != 0) {
+            StopKernelDriver(service);                     /* the driver puts back what it set */
+            TrustLog(DeleteService(service) ? "kernel driver: ExNtos removed"
+                                            : "kernel driver: ExNtos could not be removed");
+            CloseServiceHandle(service);
+        }
+        CloseServiceHandle(manager);
+    }
+    KernelDriverPath(target);
+    if (FileExists(target) && !DeleteFileW(target)) ScheduleDelete(target);
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -3232,6 +3370,8 @@ static void DoInstall(void)
     /* ... and Windows XP's Network Location Awareness: the NS_NLA name space
        provider (ExWsock) in the Winsock catalog (Section 10f). */
     InstallNetworkLocationAwareness(rec);
+    /* ... and the kernel-mode part, ExNtos.sys (Section 10g). */
+    InstallKernelDriver(rec);
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -3739,6 +3879,7 @@ static void DoUninstall(void)
     }
     RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
+    RemoveKernelDriver();                                  /* Section 10g */
     ProgressStep();
 
     /* ---- 3. Put Windows' own files back: the augmented system DLLs and the

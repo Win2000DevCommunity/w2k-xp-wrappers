@@ -16,6 +16,8 @@
 #                               the installer applies it to the machine's OWN DLLs
 #                               (its language, its update level) and swaps the results
 #                               into system32 -- no system DLL is shipped
+#       drivers\                ExNtos.sys, ExWrapper's kernel-mode part -> system32\drivers,
+#                               registered as the system-start kernel driver "ExNtos"
 #       tools\                  ExSpoof / ExSpoofGui / ExCompatCfg / ExSvcAcctd /
 #                               ExSvcHost -> %ProgramFiles%\ExWrapper
 #       msi45\                  the Windows Installer 4.5 binaries (+ per-language
@@ -127,7 +129,7 @@ fi
 
 echo "== clean + create layout under $DIST =="
 rm -rf "$DIST"
-mkdir -p "$DIST/modules" "$DIST/wbem" "$DIST/sysaug" "$DIST/tools" "$DIST/msi45"
+mkdir -p "$DIST/modules" "$DIST/wbem" "$DIST/sysaug" "$DIST/drivers" "$DIST/tools" "$DIST/msi45"
 
 echo "== the installer itself =="
 cp -f "$B/ExWrapperSetup.exe" "$DIST/ExWrapperSetup.exe"
@@ -186,6 +188,12 @@ echo "== sysaug\\  (the system-DLL recipe, applied on the user's machine) =="
 # $SYSREPL_RU1, then regenerate build/sysdlls.recipe with tools/sysdll_recipe.py.
 cp -f "$SYSDLL_RECIPE" "$DIST/sysaug/sysdlls.recipe"
 echo "   sysaug: sysdlls.recipe ($(grep -c '^dll ' "$SYSDLL_RECIPE") DLLs)"
+
+echo "== drivers\\  (ExNtos.sys -> system32\\drivers, the kernel driver service \"ExNtos\") =="
+# What Windows XP's kernel does for every program that no user-mode code can
+# do (modules/exntos/exntos.c): Windows XP's processor feature SSE2.
+cp -f "$B/ExNtos.sys" "$DIST/drivers/ExNtos.sys"
+echo "   drivers: $(ls "$DIST/drivers" | wc -l) files"
 
 echo "== tools\\  (-> %ProgramFiles%\\ExWrapper) =="
 for t in ExSpoof.exe ExSpoofGui.exe ExCompatCfg.exe ExSvcAcctd.exe ExSvcHost.exe; do

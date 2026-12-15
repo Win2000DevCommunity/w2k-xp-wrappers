@@ -289,8 +289,11 @@ static EXA_UINT32 g_ordinalBase;
 
 /* Routines (tools/sysdll_routines.py has each one's listing and the reason):
    machine code the block defines with a "routine" line and exports with
-   "entry" lines. WriteImage places each exported one after the export data,
-   at a 16-byte boundary, and resolves its calls there. */
+   "entry" lines (new exports) or "reroute" lines (existing exports repointed
+   at it). WriteImage places each exported one after the export data, at a
+   16-byte boundary, and resolves its calls there -- to the ORIGINAL code
+   they name, captured before any edit, so a rerouted export's routine calls
+   the code the export had. */
 #define EXA_ROUTINE_ALIGNMENT     16u
 #define EXA_ROUTINE_HEADER_BYTES  16u     /* the entry header: jmp rel32 + INT3s */
 #define EXA_JMP_REL32_OPCODE    0xE9u
@@ -529,7 +532,7 @@ static EXA_STATUS ParseRoutineCalls(EXA_TOKEN calls, EXA_ROUTINE *routine, EXA_R
    ordinal-only exports, aliases (capturing original code before any redirect)
    and routine definitions (their calls resolved to original code the same
    way), pinned forwarders and entries, the other forwarders and entries,
-   redirects. */
+   redirects and reroutes. */
 static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
 {
     EXA_TOKEN tokens[6];
@@ -632,6 +635,23 @@ static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
                 g_slotKind[g_nameSlot[index]] = SLOT_FORWARDER;
                 g_slotValue[g_nameSlot[index]] = offset;
                 report->redirects++;
+            } else if (TokenEquals(tokens[0], "reroute") && count == 3) {
+                /* An existing export of the DLL's own code, repointed at a
+                   routine: its name and ordinal stay. */
+                int index, routineIndex;
+                if (pass != 4) continue;
+                index = FindName(tokens[1]);
+                if (index < 0 || g_nameIsNew[index] || g_nameSlot[index] >= g_originalSlotCount ||
+                    g_slotKind[g_nameSlot[index]] != SLOT_CODE) {
+                    ReportProblem(report, "rerouted export missing or not code", tokens[1]);
+                    return EXA_CONFLICT;
+                }
+                routineIndex = FindRoutine(tokens[2]);
+                if (routineIndex < 0) { ReportProblem(report, "reroute to an undefined routine", tokens[2]); return EXA_BAD_RECIPE; }
+                g_slotKind[g_nameSlot[index]] = SLOT_ROUTINE;
+                g_slotValue[g_nameSlot[index]] = (EXA_UINT32)routineIndex;
+                g_routines[routineIndex].exported = 1;
+                report->reroutes++;
             } else {
                 ReportProblem(report, "unknown recipe line", tokens[0]);
                 return EXA_BAD_RECIPE;

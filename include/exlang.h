@@ -92,6 +92,8 @@ typedef enum {
                                 with crypt32 (exoidinfo.c) */
     EX_STR_V_NLA,            /* verify label: Windows XP's Network Location Awareness
                                 name space provider registered */
+    EX_STR_V_KERNEL_FEATURES, /* verify label: ExNtos.sys, the kernel-mode part, running
+                                (Windows XP's processor features: SSE2) */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -189,6 +191,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"kept (Windows has updated it since)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 certificate algorithms (SHA-2)",
     [EX_STR_V_NLA] = L"Windows XP Network Location Awareness (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Windows XP processor features (SSE2)",
 };
 
 /* French. */
@@ -273,6 +276,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"conserv\u00e9 (Windows l'a mis \u00e0 jour depuis)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algorithmes de certificats de Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"Connaissance des emplacements r\u00e9seau de Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Fonctionnalit\u00e9s du processeur de Windows XP (SSE2)",
 };
 
 /* German. */
@@ -357,6 +361,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"beibehalten (Windows hat die Datei inzwischen aktualisiert)",
     [EX_STR_V_XP_ALGORITHMS] = L"Zertifikatalgorithmen von Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"Netzwerkspeicherorterkennung von Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Prozessorfunktionen von Windows XP (SSE2)",
 };
 
 /* Spanish. */
@@ -439,6 +444,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"conservado (Windows lo ha actualizado desde entonces)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algoritmos de certificados de Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"Reconocimiento de ubicaci\u00f3n de red de Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Funciones del procesador de Windows XP (SSE2)",
 };
 
 /* Italian. */
@@ -521,6 +527,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"mantenuto (Windows lo ha aggiornato nel frattempo)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algoritmi dei certificati di Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"Riconoscimento posizione di rete di Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Funzionalit\u00e0 del processore di Windows XP (SSE2)",
 };
 
 /* Portuguese. */
@@ -603,6 +610,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"mantido (o Windows o atualizou desde ent\u00e3o)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algoritmos de certificados do Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"Reconhecimento de local de rede do Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Recursos do processador do Windows XP (SSE2)",
 };
 
 /* Dutch. */
@@ -685,6 +693,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"behouden (Windows heeft het bestand sindsdien bijgewerkt)",
     [EX_STR_V_XP_ALGORITHMS] = L"Certificaatalgoritmen van Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"Netwerklocatieherkenning van Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Processorfuncties van Windows XP (SSE2)",
 };
 
 /* Russian. */
@@ -767,6 +776,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"\u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d (\u0441 \u0442\u0435\u0445 \u043f\u043e\u0440 Windows \u043e\u0431\u043d\u043e\u0432\u0438\u043b\u0430 \u0444\u0430\u0439\u043b)",
     [EX_STR_V_XP_ALGORITHMS] = L"\u0410\u043b\u0433\u043e\u0440\u0438\u0442\u043c\u044b \u0441\u0435\u0440\u0442\u0438\u0444\u0438\u043a\u0430\u0442\u043e\u0432 Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"\u041e\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u0438\u0435 \u0441\u0435\u0442\u0435\u0432\u043e\u0433\u043e \u0440\u0430\u0441\u043f\u043e\u043b\u043e\u0436\u0435\u043d\u0438\u044f Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"\u0424\u0443\u043d\u043a\u0446\u0438\u0438 \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u0440\u0430 Windows XP (SSE2)",
 };
 
 /* Polish. */
@@ -849,6 +859,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"zachowano (system Windows od tego czasu go zaktualizowa\u0142)",
     [EX_STR_V_XP_ALGORITHMS] = L"Algorytmy certyfikat\u00f3w systemu Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"Rozpoznawanie lokalizacji sieci systemu Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Funkcje procesora systemu Windows XP (SSE2)",
 };
 
 /* Turkish. */
@@ -931,6 +942,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"korundu (Windows o zamandan beri dosyay\u0131 g\u00fcncelledi)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 sertifika algoritmalar\u0131 (SHA-2)",
     [EX_STR_V_NLA] = L"Windows XP A\u011f Konumu Tan\u0131ma (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Windows XP i\u015flemci \u00f6zellikleri (SSE2)",
 };
 
 /* Japanese. */
@@ -1013,6 +1025,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"\u4fdd\u6301 (\u305d\u306e\u5f8c Windows \u306b\u3088\u3063\u3066\u66f4\u65b0\u3055\u308c\u3066\u3044\u307e\u3059)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \u306e\u8a3c\u660e\u66f8\u30a2\u30eb\u30b4\u30ea\u30ba\u30e0 (SHA-2)",
     [EX_STR_V_NLA] = L"Windows XP \u306e\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u4f4d\u7f6e\u8a8d\u8b58 (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \u306e\u30d7\u30ed\u30bb\u30c3\u30b5\u6a5f\u80fd (SSE2)",
 };
 
 /* Korean. */
@@ -1095,6 +1108,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"\uc720\uc9c0\ub428 (\uadf8 \uc774\ud6c4 Windows\uc5d0\uc11c \uc5c5\ub370\uc774\ud2b8\ub428)",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \uc778\uc99d\uc11c \uc54c\uace0\ub9ac\uc998 (SHA-2)",
     [EX_STR_V_NLA] = L"Windows XP \ub124\ud2b8\uc6cc\ud06c \uc704\uce58 \uc778\uc2dd (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \ud504\ub85c\uc138\uc11c \uae30\ub2a5 (SSE2)",
 };
 
 /* Chinese (Simplified). */
@@ -1177,6 +1191,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"\u5df2\u4fdd\u7559\uff08Windows \u6b64\u540e\u5df2\u66f4\u65b0\u8be5\u6587\u4ef6\uff09",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \u8bc1\u4e66\u7b97\u6cd5 (SHA-2)",
     [EX_STR_V_NLA] = L"Windows XP \u7f51\u7edc\u4f4d\u7f6e\u611f\u77e5 (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \u5904\u7406\u5668\u529f\u80fd (SSE2)",
 };
 
 /* Chinese (Traditional). */
@@ -1259,6 +1274,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"\u5df2\u4fdd\u7559\uff08Windows \u4e4b\u5f8c\u5df2\u66f4\u65b0\u6b64\u6a94\u6848\uff09",
     [EX_STR_V_XP_ALGORITHMS] = L"Windows XP SP3 \u6191\u8b49\u6f14\u7b97\u6cd5 (SHA-2)",
     [EX_STR_V_NLA] = L"Windows XP \u7db2\u8def\u4f4d\u7f6e\u611f\u77e5 (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \u8655\u7406\u5668\u529f\u80fd (SSE2)",
 };
 
 /* Arabic. */
@@ -1341,6 +1357,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_KEPT_NEWER] = L"\u062a\u0645 \u0627\u0644\u0627\u062d\u062a\u0641\u0627\u0638 \u0628\u0647 (\u0642\u0627\u0645 Windows \u0628\u062a\u062d\u062f\u064a\u062b\u0647 \u0645\u0646\u0630 \u0630\u0644\u0643 \u0627\u0644\u062d\u064a\u0646)",
     [EX_STR_V_XP_ALGORITHMS] = L"\u062e\u0648\u0627\u0631\u0632\u0645\u064a\u0627\u062a \u0627\u0644\u0634\u0647\u0627\u062f\u0627\u062a \u0641\u064a Windows XP SP3 (SHA-2)",
     [EX_STR_V_NLA] = L"\u0627\u0644\u062a\u0639\u0631\u0641 \u0639\u0644\u0649 \u0645\u0648\u0642\u0639 \u0627\u0644\u0634\u0628\u0643\u0629 \u0641\u064a Windows XP (NLA)",
+    [EX_STR_V_KERNEL_FEATURES] = L"\u0645\u064a\u0632\u0627\u062a \u0627\u0644\u0645\u0639\u0627\u0644\u062c \u0641\u064a Windows XP (SSE2)",
 };
 
 /* Table of tables, indexed by EX_LANG. */

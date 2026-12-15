@@ -54,6 +54,12 @@ their original, still-valid RVAs. The PE checksum is recomputed.
     exports; the section is then marked executable. Exports sharing a routine
     (ntdll's Nt and Zw names) share one copy, as in Windows XP's ntdll.
 
+  * An EXISTING export can be rerouted to a routine of the catalogue (ntdll's
+    NtWaitForMultipleObjects, answered as Windows XP's kernel answers it): its
+    name and ordinal stay, its export address becomes the routine's, and the
+    routine's calls reach the export's original code -- see extend()'s
+    reroutes.
+
 Usage:
     extend_pe_exports.py <in.dll> <out.dll> name=Target.Func [name=Target.Func ...]
     (a spec "Name=#410" names the existing ordinal-only export 410; a spec
@@ -180,7 +186,7 @@ def recompute_checksum(data):
 
 
 def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordinal_names=None,
-           append_from=None):
+           append_from=None, reroutes=None):
     """additions: list of (export_name, target, ordinal) specs. target is a
         forwarder string "TargetDll.Func", or a sysdll_routines.Routine: the
         export is then that routine's code, placed in the new section (see the
@@ -219,8 +225,21 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
         affected import (observed: services.exe's whole advapi32 Lsa* block). An
         ordinal-only alias leaves the name table byte-for-byte unchanged, so every
         hint stays valid. Pin it to a fixed `ordinal` safely above the DLL's real
-        ordinal range so the wrapper can resolve it by number on every language/SP."""
+        ordinal range so the wrapper can resolve it by number on every language/SP.
+
+    reroutes: dict {existing_export_name: sysdll_routines.Routine} -- repoint an
+        export that ALREADY exists in this image, as the image's own code, at a
+        routine of the catalogue (placed in the new section like an addition's).
+        The export keeps its name and ordinal; only its address changes. The
+        routine's calls are resolved to the ORIGINAL code of the exports they
+        name -- for the rerouted export itself, the code it had -- so the
+        routine wraps the DLL's own function without loading anything. Exports
+        sharing a routine (ntdll's Nt and Zw names) share one copy. An export
+        whose code already lies in an appended section (an earlier
+        augmentation's routine) is refused: rerouting it again would wrap the
+        routine in itself."""
     redirects = redirects or {}
+    reroutes = reroutes or {}
     code_aliases = code_aliases or []
     ordinal_names = ordinal_names or []
     # append_from: the size of the ORIGINAL DLL's export address table (the
@@ -264,14 +283,23 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
         if nm and nm in existing:
             raise ValueError("export already present: %s" % nm)
 
+    # The sections earlier augmentations appended (".exfwd"): code there is an
+    # ExWrapper routine, never the DLL's own.
+    appended_ranges = [(section["vaddr"], section["vaddr"] + max(section["vsize"], section["rawsize"]))
+                       for section in pe.sections() if section["name"].startswith(b".exfwd")]
+
+    def in_appended_section(rva):
+        return any(start <= rva < end for start, end in appended_ranges)
+
     def own_code_rva(export_name):
         """The RVA of this image's own code for an export a routine calls: it
-        must be an original export holding code (not a forwarder, not empty)."""
+        must be an original export holding code (not a forwarder, not empty,
+        not an earlier augmentation's routine)."""
         if export_name not in name_to_idx:
             raise ValueError("a routine calls %s, which this image does not export" % export_name)
         rva = orig_eat[name_to_idx[export_name]]
-        if rva == 0 or exp_rva <= rva < exp_rva + exp_size:
-            raise ValueError("a routine calls %s, which is not code in this image" % export_name)
+        if rva == 0 or exp_rva <= rva < exp_rva + exp_size or in_appended_section(rva):
+            raise ValueError("a routine calls %s, which is not the image's own code" % export_name)
         return rva
 
     for nm, target, _ in additions:
@@ -300,6 +328,14 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     for nm in redirects:
         if nm not in name_to_idx:
             raise ValueError("redirect target is not an existing export: %s" % nm)
+    for nm, routine in reroutes.items():
+        if not isinstance(routine, Routine):
+            raise ValueError("reroute of %s: the target is not a routine" % nm)
+        if nm in redirects:
+            raise ValueError("%s is both redirected and rerouted" % nm)
+        own_code_rva(nm)                             # the export must be the image's own code
+        for _, called in routine.calls:
+            own_code_rva(called)                     # refuse before anything is written
     # Capture each code-alias's ORIGINAL RVA now, before any redirect rewrites the
     # EAT, so the alias keeps pointing at the untouched original function.
     alias_specs = []                       # (new_name_or_None, original_rva, ordinal_or_None)
@@ -450,6 +486,11 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     # the forwarder target. Done last so it overrides the original RVA copied above.
     for nm, target in redirects.items():
         new_eat[name_to_idx[nm]] = add_string(target.encode("latin1"))
+    # Reroutes: repoint an EXISTING code export's slot at a routine, placed with
+    # the additions' routines below (its calls were resolved against orig_eat,
+    # the code the export had).
+    for nm, routine in reroutes.items():
+        routine_slots.append((name_to_idx[nm], routine))
     merged.sort(key=lambda t: t[0])                # loader binary-searches by name
 
     # ---- place the routines ----

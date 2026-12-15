@@ -227,6 +227,20 @@ rem     ntdll.dll (-> ExNtdll): Chrome 49's crash handler suspends a crashed
 rem     process with them
 if exist %SRC%\SUSPPROC.EXE %SRC%\SUSPPROC.EXE
 if exist %SRC%\SUSPPROC.EXE echo GAES3-SUSPPROC-RC=%errorlevel% >COM1
+rem     The processor features Windows XP's kernel reports to every program
+rem     (IsProcessorFeaturePresent): the SSE2 entry Windows 2000's kernel
+rem     never sets comes from the ExNtos.sys kernel driver the installer
+rem     adds -- Mypal 78 and Chrome 49 choose their SSE2 code with it; every
+rem     entry against XP's rule, SSE2 code running, XMM state kept
+if exist %SRC%\PROCFEAT.EXE %SRC%\PROCFEAT.EXE
+if exist %SRC%\PROCFEAT.EXE echo GAES3-PROCFEAT-RC=%errorlevel% >COM1
+rem     A satisfied wait for ALL of several objects answers as on Windows XP
+rem     (WAIT_OBJECT_0 / WAIT_ABANDONED_0, never an object's index) through
+rem     the installed ntdll.dll's NtWaitForMultipleObjects routine:
+rem     kernel32's WaitForMultipleObjects, user32's MsgWaitForMultipleObjects,
+rem     the native call; every other answer as before
+if exist %SRC%\WAITALLT.EXE %SRC%\WAITALLT.EXE
+if exist %SRC%\WAITALLT.EXE echo GAES3-WAITALL-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

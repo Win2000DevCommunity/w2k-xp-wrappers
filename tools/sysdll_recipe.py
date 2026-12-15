@@ -28,6 +28,7 @@ The recipe is plain text, one DLL block per file, one edit per line:
     name 410 SetWindowSubclass        (a name for an existing ordinal-only export)
     routine OpenProcessTokenEx E90B00...C21000 call@39=NtOpenProcessToken
     entry 1199 any NtOpenProcessTokenEx OpenProcessTokenEx
+    reroute NtWaitForMultipleObjects WaitForMultipleObjects
     end
 
   forward   a new export that forwards to an ExWrapper module; "pin" when the
@@ -45,6 +46,10 @@ The recipe is plain text, one DLL block per file, one edit per line:
             Written once, before the entries that export it.
   entry     a new export whose code is a routine ("any" / "pin" as for
             forward); ntdll's Nt and Zw names share one routine.
+  reroute   an existing export (by name) repointed at a routine; its name and
+            ordinal stay, and the routine's calls reach the export's original
+            code (ntdll's NtWaitForMultipleObjects answering as Windows XP's
+            kernel does).
 
 Usage:
     sysdll_recipe.py PRISTINE_DIR AUGMENTED_DIR [OUTPUT]
@@ -172,7 +177,6 @@ def recipe_for(pristine_path, augmented_path, dll):
             if owner is None or name:
                 raise RecipeError("%s: export %d (%s) is new code, not an alias" % (dll, ordinal, name))
             lines.append("alias %d %s" % (ordinal, owner))
-    lines[1:1] = routine_lines
     for ordinal in sorted(before):
         old_name, old_rva, old_forwarder = before[ordinal]
         new_name, new_rva, new_forwarder = after[ordinal]
@@ -189,7 +193,21 @@ def recipe_for(pristine_path, augmented_path, dll):
                 raise RecipeError("%s: ordinal-only export %d redirected" % (dll, ordinal))
             lines.append("redirect %s %s" % (new_name, new_forwarder))
         elif old_forwarder is None and old_rva != new_rva:
-            raise RecipeError("%s: export %d moved to new code" % (dll, ordinal))
+            # Existing code repointed: only at a routine of the catalogue, in a
+            # section the build appended, calling the DLL's original code.
+            if not any(start <= new_rva < end for start, end in appended_sections):
+                raise RecipeError("%s: export %d moved to new code" % (dll, ordinal))
+            routine = routine_at(augmented_bytes_at, new_rva, original_code_by_name.get)
+            if routine is None:
+                raise RecipeError("%s: export %d (%s) was repointed at code that is not a routine of "
+                                  "tools/sysdll_routines.py" % (dll, ordinal, new_name))
+            if not new_name:
+                raise RecipeError("%s: ordinal-only export %d rerouted" % (dll, ordinal))
+            if routine.name not in defined_routines:
+                defined_routines.add(routine.name)
+                routine_lines.append(routine.recipe_line())
+            lines.append("reroute %s %s" % (new_name, routine.name))
+    lines[1:1] = routine_lines                # every routine defined before its first use
     lines.append("end")
     return lines
 

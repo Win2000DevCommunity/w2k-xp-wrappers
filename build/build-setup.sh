@@ -129,6 +129,14 @@ EXPORTS
     CryptSignHashW@24
     CryptDestroyHash@4
     CryptGenRandom@12
+    OpenSCManagerW@12
+    OpenServiceW@12
+    CreateServiceW@52
+    StartServiceW@12
+    ControlService@12
+    QueryServiceStatus@8
+    DeleteService@4
+    CloseServiceHandle@4
 EOF
 
 cat > "$DEFDIR/ole32.def" <<'EOF'
