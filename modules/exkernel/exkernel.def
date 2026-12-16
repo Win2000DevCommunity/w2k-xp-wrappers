@@ -125,7 +125,9 @@ EXPORTS
     GetGeoInfoA=ExKernelGetGeoInfoA
     HeapQueryInformation=ExKernelHeapQueryInformation
     AttachConsole=ExKernelAttachConsole
+    ; Windows XP's GetProcessImageFileNameW / A, in psapi (exkernel_psapi.c)
     GetProcessImageFileNameW=ExKernelGetProcessImageFileNameW
+    GetProcessImageFileNameA=ExKernelGetProcessImageFileNameA
     ; Windows XP's GetPerformanceInfo, in psapi (exkernel_psapi.c)
     GetPerformanceInfo=ExKernelGetPerformanceInfo
     ; --- additions for Office 2010 (MSO.DLL's table of optional kernel32 entry

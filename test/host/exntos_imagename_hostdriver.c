@@ -515,7 +515,10 @@ int main(void)
     {
         SNAPSHOT_PROCESS none[1] = { { 0, 0 } };
         UCHAR *s = NewSnapshot(none, 1);
+        EXNTOS_IMAGE_NAME whole;
         Check(ExnLocateImageNames(s) == NULL, "before-start-no-list", "a list before ExnStartImageNames");
+        Check(ExnHoldProcessImageFileName(g_systemProcess, &whole) == STATUS_INVALID_INFO_CLASS,
+              "before-start-class-27-not-served", "class 27 served before ExnStartImageNames");
         free(s);
     }
     /* Start checks: refused while the System process is not named "System". */
@@ -723,6 +726,61 @@ int main(void)
         ExnFreeImageNames(third);
         free(outerSnapshot);
         free(g_nestedSnapshot);
+    }
+
+    /* Class 27 (ExnHoldProcessImageFileName): the whole name, the kept name
+       shared with class 5, XP's statuses where there is none. */
+    {
+        SNAPSHOT_PROCESS list[] = { { 0, 0 }, { 8, 0 }, { 100, 1000 } };
+        UCHAR *s = NewSnapshot(list, 3);
+        EXNTOS_IMAGE_NAMES *names = ExnLocateImageNames(s);    /* keeps process 100's name */
+        EXNTOS_IMAGE_NAME whole, again;
+        FAKE_PROCESS *fresh = NewImageProcess(500, 5000, u"\\T\\WholeNameProbe.exe",
+                                              u"\\Device\\HarddiskVolume1\\T\\WholeNameProbe.exe",
+                                              FILE_SYSTEM_ANSWERS);
+        NTSTATUS status;
+        status = ExnHoldProcessImageFileName(processLong->Body, &whole);
+        Check(status == STATUS_SUCCESS && whole.Length == WideLength(fullLong) * 2 &&
+              memcmp(whole.Buffer, fullLong, whole.Length) == 0, "class-27-whole-name",
+              "not the whole name ObQueryNameString gave");
+        Check(names != NULL && whole.Holder == names->Names[2].Holder &&
+              names->Names[2].Buffer == whole.Buffer + (whole.Length - names->Names[2].Length) / 2,
+              "class-27-shares-class-5-kept-name", "class 27 did not use the name class 5 kept");
+        ExnReleaseImageName(&whole);
+        Check(whole.Holder == NULL && whole.Buffer == NULL, "class-27-release-clears", "the released name still set");
+        ExnFreeImageNames(names);
+
+        /* A process no class 5 query has seen: asked once, then kept. */
+        nameQueriesBefore = g_nameQueries;
+        status = ExnHoldProcessImageFileName(fresh->Body, &whole);
+        ExnReleaseImageName(&whole);
+        status |= ExnHoldProcessImageFileName(fresh->Body, &again);
+        Check(status == STATUS_SUCCESS && g_nameQueries == nameQueriesBefore + 1 &&
+              again.Length == WideLength(u"\\Device\\HarddiskVolume1\\T\\WholeNameProbe.exe") * 2,
+              "class-27-asked-once-then-kept", "the file system asked again, or a wrong name");
+        ExnReleaseImageName(&again);
+
+        Check(ExnHoldProcessImageFileName(g_systemProcess, &whole) == STATUS_UNSUCCESSFUL && whole.Holder == NULL,
+              "class-27-system-unsuccessful", "System (no section) did not answer STATUS_UNSUCCESSFUL");
+        Check(ExnHoldProcessImageFileName(processFails->Body, &whole) == STATUS_OBJECT_PATH_NOT_FOUND_,
+              "class-27-file-system-status", "the file system's status not passed on");
+        Check(ExnHoldProcessImageFileName(processReuse->Body, &whole) == STATUS_UNSUCCESSFUL,
+              "class-27-reused-handle-unsuccessful", "a reused section handle named another file");
+        Check(ExnHoldProcessImageFileName(processEvent->Body, &whole) == STATUS_UNSUCCESSFUL,
+              "class-27-other-object-unsuccessful", "a section handle naming an event gave a name");
+
+        /* Kept by class 27, its process ended: the next class 5 query lets it go. */
+        allocationsBefore = g_liveAllocations;
+        fresh->Alive = 0;
+        names = ExnLocateImageNames(s);                   /* the snapshot no longer has process 500 */
+        ExnFreeImageNames(names);
+        {
+            char detail[64];
+            snprintf(detail, sizeof(detail), "live %ld, before %ld", g_liveAllocations, allocationsBefore);
+            Check(g_liveAllocations == allocationsBefore - 1, "class-27-kept-name-let-go-by-class-5", detail);
+        }
+        free(s);
+        Check(g_lockDepth == 0, "class-27-lock-released", "the lock is still held");
     }
 
     /* Every allocation failing in turn: never a crash, never a leak, never a

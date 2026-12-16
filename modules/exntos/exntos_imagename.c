@@ -2,8 +2,10 @@
  * exntos_imagename.c -- Windows XP's process image names on Windows 2000:
  *                       the ImageName of every entry of
  *                       SystemProcessInformation (NtQuerySystemInformation
- *                       class 5) and of class 57, for ExNtos.sys
- *                       (DEFERRED_LOWLEVEL.md, A13).
+ *                       class 5) and of class 57 (DEFERRED_LOWLEVEL.md, A13),
+ *                       and the whole image file name NtQueryInformationProcess
+ *                       class 27 (ProcessImageFileName) gives (A14), for
+ *                       ExNtos.sys.
  *
  * WHAT WINDOWS XP GIVES
  * ---------------------
@@ -15,13 +17,18 @@
  *     EPROCESS.SectionObject -> SECTION.Segment -> SEGMENT.ControlArea
  *       -> CONTROL_AREA.FilePointer,
  * whose name ObQueryNameString gives -- "\Device\HarddiskVolume1\WINNT\
- * system32\notepad.exe". The entry carries that name's last component,
- * whole, in UTF-16: Length its bytes, MaximumLength (Length + 8) & ~7 (room
- * for a NUL, to the entries' 8-byte alignment), the NUL after it. XP works
- * the name out once per process and keeps it
- * (EPROCESS.SeAuditProcessCreationInfo). A process whose name cannot be had
- * -- System, which has no section -- gets EPROCESS.ImageFileName instead,
- * each byte widened; the idle process has no name.
+ * system32\notepad.exe". XP works that whole name out once per process and
+ * keeps it (EPROCESS.SeAuditProcessCreationInfo):
+ *   - a class 5 entry carries its last component, whole, in UTF-16: Length
+ *     its bytes, MaximumLength (Length + 8) & ~7 (room for a NUL, to the
+ *     entries' 8-byte alignment), the NUL after it; a process whose name
+ *     cannot be had -- System, which has no section -- gets
+ *     EPROCESS.ImageFileName instead, each byte widened; the idle process has
+ *     no name;
+ *   - NtQueryInformationProcess class 27 gives the whole name (a copy of the
+ *     kept one: MaximumLength the characters and their NUL), or the reason
+ *     there is none: STATUS_UNSUCCESSFUL for a process without a section,
+ *     the file system's status when it cannot name the file.
  *
  * WHAT WINDOWS 2000 GIVES
  * -----------------------
@@ -68,7 +75,8 @@
  * Like XP, a name is worked out once per process and kept for as long as the
  * process is alive -- asking the file system for every process at every query
  * made a query cost more than ten times what it costs on XP. XP keeps it in the
- * EPROCESS; Windows 2000's has no room for it, so the names are kept here,
+ * EPROCESS; Windows 2000's has no room for it, so the names are kept here --
+ * the whole name, class 5 taking its last component, class 27 all of it --,
  * each under the process's id and creation time (the same pair names one
  * process only), in a small table of buckets by process id:
  *   - a query takes the names it finds there, and works out the others
@@ -81,7 +89,10 @@
  *     (all of it under g_keptNamesLock, a kernel mutex never held while the
  *     file system, the kill mutant or another lock is asked for);
  *   - names that could not be had are not kept (XP keeps only the names it
- *     found too): the next query tries again.
+ *     found too): the next query tries again;
+ *   - a class 27 query keeps the name it works out too, marked with the
+ *     newest class 5 query's generation: the next class 5 query lets it go if
+ *     its process has ended.
  * The table holds at most KEPT_NAMES_MAXIMUM names; past that, names are
  * worked out per query and not kept.
  *
@@ -143,9 +154,10 @@
 #define KEPT_NAMES_MAXIMUM                  4096    /* far more processes than a machine runs */
 #define EXECUTIVE_WAIT_REASON               0       /* KWAIT_REASON Executive */
 
-/* One process's image name, as the first query that found it worked it out.
-   ProcessId, CreateTime, Length and Name are set once; Next, References, Kept
-   and Generation change only under g_keptNamesLock. */
+/* One process's whole image name, as the first query that found it worked
+   it out. ProcessId, CreateTime, Length, ComponentOffset and Name are set
+   once; Next, References, Kept and Generation change only under
+   g_keptNamesLock. */
 typedef struct _KEPT_IMAGE_NAME {
     struct _KEPT_IMAGE_NAME *Next;      /* in its bucket, while kept           */
     ULONG    References;                /* the table's (while kept) + one per query */
@@ -153,7 +165,8 @@ typedef struct _KEPT_IMAGE_NAME {
     ULONG    ProcessId;
     LONGLONG CreateTime;                /* with the id: the process            */
     LONGLONG Generation;                /* the newest query that saw the process */
-    USHORT   Length;                    /* bytes of Name                       */
+    USHORT   Length;                    /* bytes of Name, the whole name       */
+    USHORT   ComponentOffset;           /* bytes of Name before its last component */
     WCHAR    Name[1];
 } KEPT_IMAGE_NAME;
 
@@ -218,40 +231,48 @@ static BOOLEAN FileNameGivesImageFileName(const UCHAR *fileObject, const UCHAR *
     return imageFileName[characters] == 0;
 }
 
-/* The last component of `fullName` -- the characters after its last
-   backslash -- as a new kept name of the process (paged pool, no references
-   yet). NULL when there is no such component or no memory for it. */
-static KEPT_IMAGE_NAME *NewKeptName(const UNICODE_STRING *fullName, ULONG processId, LONGLONG createTime)
+/* `fullName` as a new kept name of the process (paged pool, no references
+   yet), with where its last component -- the characters after its last
+   backslash -- begins. NULL with *status when the name has no such
+   component (STATUS_UNSUCCESSFUL) or there is no memory for it. */
+static KEPT_IMAGE_NAME *NewKeptName(const UNICODE_STRING *fullName, ULONG processId, LONGLONG createTime,
+                                    NTSTATUS *status)
 {
     const WCHAR *componentStart, *componentEnd;
     KEPT_IMAGE_NAME *kept;
-    ULONG bytes;
-    if (fullName->Buffer == NULL || fullName->Length < sizeof(WCHAR)) return NULL;
+    *status = STATUS_UNSUCCESSFUL;
+    if (fullName->Buffer == NULL || fullName->Length < sizeof(WCHAR) || fullName->Length > MAXIMUM_IMAGE_NAME_BYTES)
+        return NULL;
     componentEnd = fullName->Buffer + fullName->Length / sizeof(WCHAR);
     componentStart = componentEnd;
     while (componentStart > fullName->Buffer && componentStart[-1] != PATH_SEPARATOR)
         componentStart--;
-    bytes = (ULONG)(componentEnd - componentStart) * sizeof(WCHAR);
-    if (bytes == 0 || bytes > MAXIMUM_IMAGE_NAME_BYTES) return NULL;
-    kept = (KEPT_IMAGE_NAME *)ExAllocatePoolWithTag(PAGED_POOL, sizeof(KEPT_IMAGE_NAME) + bytes,
+    if (componentStart == componentEnd) return NULL;      /* the name ends in a backslash */
+    kept = (KEPT_IMAGE_NAME *)ExAllocatePoolWithTag(PAGED_POOL, sizeof(KEPT_IMAGE_NAME) + fullName->Length,
                                                     EXNTOS_IMAGE_NAME_POOL_TAG);
-    if (kept == NULL) return NULL;
+    if (kept == NULL) {
+        *status = STATUS_INSUFFICIENT_RESOURCES;
+        return NULL;
+    }
     kept->Next = NULL;
     kept->References = 0;
     kept->Kept = FALSE;
     kept->ProcessId = processId;
     kept->CreateTime = createTime;
     kept->Generation = 0;
-    kept->Length = (USHORT)bytes;
-    memcpy(kept->Name, componentStart, bytes);
+    kept->Length = fullName->Length;
+    kept->ComponentOffset = (USHORT)((componentStart - fullName->Buffer) * sizeof(WCHAR));
+    memcpy(kept->Name, fullName->Buffer, fullName->Length);
+    *status = STATUS_SUCCESS;
     return kept;
 }
 
 /* The file's name as ObQueryNameString gives it -- as XP's
-   SeInitializeProcessAuditName asks for it --, its last component as a new
-   kept name. A name longer than the first buffer is asked for once more
-   with the size the file system reported. NULL when it cannot be had. */
-static KEPT_IMAGE_NAME *QueryImageName(PVOID fileObject, ULONG processId, LONGLONG createTime)
+   SeInitializeProcessAuditName asks for it -- as a new kept name. A name
+   longer than the first buffer is asked for once more with the size the file
+   system reported. NULL with *status (the file system's) when it cannot be
+   had. */
+static KEPT_IMAGE_NAME *QueryImageName(PVOID fileObject, ULONG processId, LONGLONG createTime, NTSTATUS *status)
 {
     ULONG size = NAME_QUERY_FIRST_BYTES;
     int attempt;
@@ -260,17 +281,19 @@ static KEPT_IMAGE_NAME *QueryImageName(PVOID fileObject, ULONG processId, LONGLO
             (OBJECT_NAME_INFORMATION *)ExAllocatePoolWithTag(PAGED_POOL, size, EXNTOS_IMAGE_NAME_POOL_TAG);
         KEPT_IMAGE_NAME *kept;
         ULONG returned = 0;
-        NTSTATUS status;
-        if (nameInformation == NULL) return NULL;
-        status = ObQueryNameString(fileObject, nameInformation, size, &returned);
-        if (NT_SUCCESS(status)) {
-            kept = NewKeptName(&nameInformation->Name, processId, createTime);
+        if (nameInformation == NULL) {
+            *status = STATUS_INSUFFICIENT_RESOURCES;
+            return NULL;
+        }
+        *status = ObQueryNameString(fileObject, nameInformation, size, &returned);
+        if (NT_SUCCESS(*status)) {
+            kept = NewKeptName(&nameInformation->Name, processId, createTime, status);
             ExFreePool(nameInformation);
             return kept;
         }
         ExFreePool(nameInformation);
-        if ((status != STATUS_INFO_LENGTH_MISMATCH && status != STATUS_BUFFER_OVERFLOW &&
-             status != STATUS_BUFFER_TOO_SMALL) ||
+        if ((*status != STATUS_INFO_LENGTH_MISMATCH && *status != STATUS_BUFFER_OVERFLOW &&
+             *status != STATUS_BUFFER_TOO_SMALL) ||
             returned <= size || returned > NAME_QUERY_MAXIMUM_BYTES)
             return NULL;
         size = returned;
@@ -281,40 +304,53 @@ static KEPT_IMAGE_NAME *QueryImageName(PVOID fileObject, ULONG processId, LONGLO
 /*----------------------------------------------------------------------------
  * One process's name.
  *--------------------------------------------------------------------------*/
-/* The image name of the snapshot's process `entry`, worked out as a new
-   kept name (no references yet) -- NULL where the entry keeps the name
-   Windows 2000 gave it. Called with no lock held. */
-static KEPT_IMAGE_NAME *LocateImageName(const UCHAR *entry)
+/* The whole image name of `process` (an EPROCESS the caller references),
+   worked out from its image section as a new kept name (no references yet)
+   -- NULL with *status when it has none: STATUS_UNSUCCESSFUL for a process
+   without an image section (XP's PsReferenceProcessFilePointer) or whose
+   section handle no longer names its image, the file system's status when it
+   cannot name the file. Called with no lock held. */
+static KEPT_IMAGE_NAME *LocateProcessImageName(PVOID process, NTSTATUS *status)
 {
-    ULONG processId = ReadUlong(entry, PROCESS_UNIQUE_PROCESS_ID);
-    LONGLONG createTime = ReadLonglong(entry, PROCESS_CREATE_TIME);
+    const UCHAR *processBody = (const UCHAR *)process;
+    ULONG processId = ReadUlong(processBody, EPROCESS_UNIQUE_PROCESS_ID);
+    LONGLONG createTime = ReadLonglong(processBody, EPROCESS_CREATE_TIME);
+    HANDLE sectionHandle = *(HANDLE const *)(processBody + EPROCESS_SECTION_HANDLE);
     UCHAR imageFileName[IMAGE_FILE_NAME_BYTES];
-    PVOID object = NULL, section = NULL, fileObject;
+    PVOID section, fileObject;
     KEPT_IMAGE_NAME *kept = NULL;
-    HANDLE sectionHandle;
 
-    /* The process, found again by its id: the snapshot's own (the same
-       creation time), or it has ended. */
-    if (!NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)processId, &object))) return NULL;
-    {
-        const UCHAR *process = (const UCHAR *)object;
-        if (ReadUlong(process, EPROCESS_UNIQUE_PROCESS_ID) == processId &&
-            ReadLonglong(process, EPROCESS_CREATE_TIME) == createTime) {
-            sectionHandle = *(HANDLE const *)(process + EPROCESS_SECTION_HANDLE);
-            memcpy(imageFileName, process + EPROCESS_IMAGE_FILE_NAME, IMAGE_FILE_NAME_BYTES);
-            if (sectionHandle != NULL)                    /* System has no section */
-                section = ExnReferenceProcessHandleObject(object, sectionHandle, MmSectionObjectType);
-        }
-    }
-    ObfDereferenceObject(object);
+    *status = STATUS_UNSUCCESSFUL;
+    memcpy(imageFileName, processBody + EPROCESS_IMAGE_FILE_NAME, IMAGE_FILE_NAME_BYTES);
+    if (sectionHandle == NULL) return NULL;               /* System has no section */
+    section = ExnReferenceProcessHandleObject(process, sectionHandle, MmSectionObjectType);
     if (section == NULL) return NULL;
-
     fileObject = ReferenceImageFileObject((const UCHAR *)section);
     ObfDereferenceObject(section);
     if (fileObject == NULL) return NULL;
     if (FileNameGivesImageFileName((const UCHAR *)fileObject, imageFileName))
-        kept = QueryImageName(fileObject, processId, createTime);
+        kept = QueryImageName(fileObject, processId, createTime, status);
     ObfDereferenceObject(fileObject);
+    return kept;
+}
+
+/* The image name of the snapshot's process `entry`, worked out as a new
+   kept name (no references yet) -- NULL where the entry keeps the name
+   Windows 2000 gave it. The process is found again by its id: the
+   snapshot's own (the same creation time), or it has ended. Called with no
+   lock held. */
+static KEPT_IMAGE_NAME *LocateImageName(const UCHAR *entry)
+{
+    ULONG processId = ReadUlong(entry, PROCESS_UNIQUE_PROCESS_ID);
+    PVOID object = NULL;
+    KEPT_IMAGE_NAME *kept = NULL;
+    NTSTATUS status;
+
+    if (!NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)processId, &object))) return NULL;
+    if (ReadUlong((const UCHAR *)object, EPROCESS_UNIQUE_PROCESS_ID) == processId &&
+        ReadLonglong((const UCHAR *)object, EPROCESS_CREATE_TIME) == ReadLonglong(entry, PROCESS_CREATE_TIME))
+        kept = LocateProcessImageName(object, &status);
+    ObfDereferenceObject(object);
     return kept;
 }
 
@@ -352,14 +388,16 @@ static void ReleaseKeptName(KEPT_IMAGE_NAME *kept)
     if (--kept->References == 0) ExFreePool(kept);
 }
 
-/* `name` holds `kept` for a query (one reference more); its process was seen
+/* `name` holds `kept` for a query (one reference more): its last component
+   (class 5) or the whole name (class 27, `wholeName`). Its process was seen
    by the query of `generation`. */
-static void HoldKeptName(EXNTOS_IMAGE_NAME *name, KEPT_IMAGE_NAME *kept, LONGLONG generation)
+static void HoldKeptName(EXNTOS_IMAGE_NAME *name, KEPT_IMAGE_NAME *kept, LONGLONG generation, BOOLEAN wholeName)
 {
+    ULONG offset = wholeName ? 0 : kept->ComponentOffset;
     kept->References++;
     if (kept->Generation < generation) kept->Generation = generation;
-    name->Length = kept->Length;
-    name->Buffer = kept->Name;
+    name->Length = (USHORT)(kept->Length - offset);
+    name->Buffer = kept->Name + offset / sizeof(WCHAR);
     name->Holder = kept;
 }
 
@@ -426,7 +464,7 @@ EXNTOS_IMAGE_NAMES *ExnLocateImageNames(const UCHAR *snapshot)
         const UCHAR *entry = snapshot + offset;
         KEPT_IMAGE_NAME *kept = FindKeptName(ReadUlong(entry, PROCESS_UNIQUE_PROCESS_ID),
                                              ReadLonglong(entry, PROCESS_CREATE_TIME));
-        if (kept != NULL) HoldKeptName(&names->Names[index], kept, generation);
+        if (kept != NULL) HoldKeptName(&names->Names[index], kept, generation, FALSE);
         offset += ReadUlong(entry, PROCESS_NEXT_ENTRY_OFFSET);
     }
     UnlockKeptNames();
@@ -443,7 +481,7 @@ EXNTOS_IMAGE_NAMES *ExnLocateImageNames(const UCHAR *snapshot)
             /* Kept by another query since the first look? */
             LockKeptNames();
             kept = FindKeptName(processId, ReadLonglong(entry, PROCESS_CREATE_TIME));
-            if (kept != NULL) HoldKeptName(&names->Names[index], kept, generation);
+            if (kept != NULL) HoldKeptName(&names->Names[index], kept, generation, FALSE);
             UnlockKeptNames();
             if (kept != NULL) continue;
             found = LocateImageName(entry);
@@ -456,7 +494,7 @@ EXNTOS_IMAGE_NAMES *ExnLocateImageNames(const UCHAR *snapshot)
             } else {
                 ExFreePool(found);
             }
-            HoldKeptName(&names->Names[index], kept, generation);
+            HoldKeptName(&names->Names[index], kept, generation, FALSE);
             UnlockKeptNames();
         }
     }
@@ -476,6 +514,54 @@ void ExnFreeImageNames(EXNTOS_IMAGE_NAMES *names)
         if (names->Names[index].Holder != NULL) ReleaseKeptName((KEPT_IMAGE_NAME *)names->Names[index].Holder);
     UnlockKeptNames();
     ExFreePool(names);
+}
+
+NTSTATUS ExnHoldProcessImageFileName(PVOID process, EXNTOS_IMAGE_NAME *fileName)
+{
+    ULONG processId = ReadUlong((const UCHAR *)process, EPROCESS_UNIQUE_PROCESS_ID);
+    LONGLONG createTime = ReadLonglong((const UCHAR *)process, EPROCESS_CREATE_TIME);
+    KEPT_IMAGE_NAME *kept, *found;
+    NTSTATUS status;
+
+    fileName->Length = 0;
+    fileName->Buffer = NULL;
+    fileName->Holder = NULL;
+    if (!g_imageNamesAvailable) return STATUS_INVALID_INFO_CLASS;
+
+    /* Kept already (by a class 5 query or an earlier class 27 one)? Marked
+       with the newest class 5 query's generation: the next one lets it go
+       if the process has ended. */
+    LockKeptNames();
+    kept = FindKeptName(processId, createTime);
+    if (kept != NULL) HoldKeptName(fileName, kept, g_queryGeneration, TRUE);
+    UnlockKeptNames();
+    if (kept != NULL) return STATUS_SUCCESS;
+
+    /* Worked out with no lock held, then kept as a class 5 query keeps it. */
+    found = LocateProcessImageName(process, &status);
+    if (found == NULL) return status;
+    LockKeptNames();
+    kept = FindKeptName(processId, createTime);
+    if (kept == NULL) {
+        kept = found;
+        KeepName(kept);
+    } else {
+        ExFreePool(found);
+    }
+    HoldKeptName(fileName, kept, g_queryGeneration, TRUE);
+    UnlockKeptNames();
+    return STATUS_SUCCESS;
+}
+
+void ExnReleaseImageName(EXNTOS_IMAGE_NAME *name)
+{
+    if (name->Holder == NULL) return;
+    LockKeptNames();
+    ReleaseKeptName((KEPT_IMAGE_NAME *)name->Holder);
+    UnlockKeptNames();
+    name->Holder = NULL;
+    name->Buffer = NULL;
+    name->Length = 0;
 }
 
 void ExnStartImageNames(void)

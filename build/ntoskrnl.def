@@ -15,6 +15,7 @@ PsGetVersion@16
 PsLookupProcessByProcessId@8
 PsLookupThreadByThreadId@8
 @ObfReferenceObject@4
+ObReferenceObjectByHandle@24
 @ObfDereferenceObject@4
 ObQueryNameString@16
 ZwQuerySystemInformation@16

@@ -100,7 +100,9 @@ tools/xp_program_import_audit.py --xp-system32 over Steam's folder:
               own code (ExNtdll)
   kernel32  libcef.dll, steamwebhelper.exe: SetProcessDEPPolicy, with
               GetProcessDEPPolicy and GetSystemDEPPolicy (ExKernel)
-  psapi     libcef.dll: GetPerformanceInfo (ExKernel)
+  psapi     libcef.dll: GetPerformanceInfo (ExKernel); GetProcessImageFileNameA
+              (ExKernel, beside the W form: XP's psapi code over
+              NtQueryInformationProcess class 27)
   iphlpapi  steamclient.dll, libcef.dll: CancelIPChangeNotify (ExWsock)
 
 Functions Google Chrome 49 (the last Chrome for Windows XP) and its installer
@@ -141,6 +143,11 @@ included:
               SystemExtendedProcessInformation (class 57) and
               SystemExtendedHandleInformation (class 64, the dump's handle
               list); every other class through Windows 2000's own service.
+            NtQueryInformationProcess and ZwQueryInformationProcess give
+              Windows XP's ProcessImageFileName (class 27: the process's whole
+              image file name, "\\Device\\HarddiskVolume1\\...") from the same
+              driver -- psapi's GetProcessImageFileNameW/A are built on it;
+              every other class through Windows 2000's own service.
 
 An addition is a FORWARDER into an ExWrapper module -- (name, "Module.Function")
 -- or, for the few functions an in-place interceptor patches, a ROUTINE of
@@ -328,7 +335,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
 from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
-                             QUERY_SYSTEM_INFORMATION, Routine, routine_at)
+                             QUERY_SYSTEM_INFORMATION, QUERY_INFORMATION_PROCESS, Routine, routine_at)
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -431,8 +438,12 @@ FORWARDERS = {
         # look it up (exwsock_notify.c).
         ("CancelIPChangeNotify", "ExWsock.CancelIPChangeNotify")],
     # psapi: Windows XP's GetPerformanceInfo, which Chromium Embedded looks up
-    # for its memory statistics (exkernel_psapi.c).
-    "PSAPI.DLL": [("GetPerformanceInfo", "ExKernel.GetPerformanceInfo")],
+    # for its memory statistics, and GetProcessImageFileNameA beside the W
+    # form the augmented psapi already forwards (Mypal imports the W form;
+    # both are XP's psapi code over NtQueryInformationProcess class 27,
+    # exkernel_psapi.c).
+    "PSAPI.DLL": [("GetPerformanceInfo", "ExKernel.GetPerformanceInfo"),
+                  ("GetProcessImageFileNameA", "ExKernel.GetProcessImageFileNameA")],
     # hid: Windows XP's three report functions (ExHid). SDL2's HID support
     # looks up every HidD_ function it uses, HidD_SetOutputReport among them,
     # and gives the support up -- unloading hid.dll -- when one is missing.
@@ -846,7 +857,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
 REROUTES = {"NTDLL.DLL": [("NtWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS),
                           ("ZwWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS),
                           ("NtQuerySystemInformation", QUERY_SYSTEM_INFORMATION),
-                          ("ZwQuerySystemInformation", QUERY_SYSTEM_INFORMATION)]}
+                          ("ZwQuerySystemInformation", QUERY_SYSTEM_INFORMATION),
+                          ("NtQueryInformationProcess", QUERY_INFORMATION_PROCESS),
+                          ("ZwQueryInformationProcess", QUERY_INFORMATION_PROCESS)]}
 
 
 def exported_names(path):

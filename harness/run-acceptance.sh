@@ -220,6 +220,10 @@ if wait_for_serial 'GAES3-PNAMES-RC' 300; then
     log "Windows XP's process image names (classes 5 and 57: ntdll's routine -> ExNtos.sys) test:"
     grep -a 'PNAMES:\|GAES3-PNAMES' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-PIMAGE-RC' 300; then
+    log "Windows XP's ProcessImageFileName (class 27: ntdll's routine -> ExNtos.sys) and psapi's GetProcessImageFileNameW/A test:"
+    grep -a 'PIMAGE:\|GAES3-PIMAGE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

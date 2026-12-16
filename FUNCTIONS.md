@@ -1,6 +1,6 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **816 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
+The augmented W2K shim layer exports **817 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
 augmented build of the corresponding Windows 2000 system DLL: it provides the
 XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
 from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
@@ -49,10 +49,15 @@ answers only the kernel has -- SystemProcessInformation (class 5) as XP
 gives it (the size its answer needs when the caller's buffer is too small,
 and every process's image name whole, as the file system names the image
 file), SystemExtendedProcessInformation (class 57) and
-SystemExtendedHandleInformation (class 64); and the driver sets the
-processor feature SSE2 (`IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)`)
-by Windows XP's rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12 and A13). None
-adds an export.
+SystemExtendedHandleInformation (class 64); ntdll's own
+`NtQueryInformationProcess` / `ZwQueryInformationProcess` are rerouted to a
+routine that asks the same driver for Windows XP's ProcessImageFileName
+(class 27: the whole "\Device\HarddiskVolume1\..." name of a process's image
+file) and leaves every other class to Windows 2000's own service; and the
+driver sets the processor feature SSE2
+(`IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)`) by Windows XP's
+rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12, A13 and A14). None adds an
+export.
 
 ## `exntdll` — NTDLL.DLL  (124 exports)
 
@@ -192,7 +197,7 @@ HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 - ✓ `_vsnwprintf`
 - ✓ `bsearch`
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (93 exports)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (94 exports)
 
 Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
 `GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
@@ -201,6 +206,10 @@ from the shared user data, execution allowed and permanent, a change refused
 with ERROR_ACCESS_DENIED after XP's own flag checks (exkernel_dep.c);
 `GetPerformanceInfo` is Windows XP's psapi function over the same four system
 information classes, forwarded by the augmented psapi.dll (exkernel_psapi.c);
+`GetProcessImageFileNameW` / `GetProcessImageFileNameA` are Windows XP's psapi
+functions over NtQueryInformationProcess class 27 (ExNtos.sys, A14): the
+"\Device\HarddiskVolume1\..." name, XP's buffer and error rules, the ANSI
+form converted and counted exactly as XP's psapi does (exkernel_psapi.c);
 `SetInformationJobObject` and `QueryInformationJobObject` carry Windows XP's
 **JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE** (the augmented kernel32 forwards both
 here; the genuine routines, kept at kernel32 ordinals 1137/1138, keep every
@@ -255,6 +264,7 @@ include/exjobclose.h; `test/jobclosetest.c`)
 - ✓ `GetProcessDEPPolicy`
 - ✓ `GetProcessHandleCount`
 - ✓ `GetProcessId`
+- ✓ `GetProcessImageFileNameA`
 - ✓ `GetProcessImageFileNameW`
 - ✓ `GetSystemDEPPolicy`
 - ✓ `GetSystemRegistryQuota`

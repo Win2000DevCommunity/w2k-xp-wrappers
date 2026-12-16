@@ -21,6 +21,11 @@ What is held to account:
     flight keeps its names when a newer query lets them go; two queries
     overlapping in the unlocked window ask once and keep one name per
     process; an ended process's name is let go; unload frees everything;
+  * class 27 (ExnHoldProcessImageFileName, A14): the whole name, the kept
+    name shared with class 5, asked of the file system once and then kept,
+    XP's statuses where there is none (System, a file system that fails, a
+    reused section handle), a name kept by class 27 let go by the next class
+    5 query once its process has ended;
   * the rules: the kept names' lock never taken twice and never held while
     the file system or a handle table is asked; every object reference and
     every pool allocation balanced -- also with each allocation failing in

@@ -261,6 +261,13 @@ rem     as the file system names it (Task Manager, Toolhelp32's
 rem     szExeFile): copies of itself with long and non-Latin names
 if exist %SRC%\PNAMES.EXE %SRC%\PNAMES.EXE
 if exist %SRC%\PNAMES.EXE echo GAES3-PNAMES-RC=%errorlevel% >COM1
+rem     Windows XP's ProcessImageFileName (NtQueryInformationProcess class
+rem     27) through ntdll's routine and the same driver, and psapi's
+rem     GetProcessImageFileNameW/A built on it as XP's psapi builds them --
+rem     Mypal imports GetProcessImageFileNameW: the "\Device\..." name, the
+rem     size and access rules, the buffer-too-small answers
+if exist %SRC%\PIMAGE.EXE %SRC%\PIMAGE.EXE
+if exist %SRC%\PIMAGE.EXE echo GAES3-PIMAGE-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

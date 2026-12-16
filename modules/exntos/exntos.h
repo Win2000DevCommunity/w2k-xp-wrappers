@@ -17,7 +17,8 @@
  *                     (SystemProcessInformation) as XP gives it, and class
  *                     57 (SystemExtendedProcessInformation)
  *   exntos_imagename.c Windows XP's process image names (the whole file
- *                     name) for both process classes
+ *                     name) for both process classes, and the image file
+ *                     name of NtQueryInformationProcess class 27
  *   exntos_handleinfo.c Windows XP's SystemExtendedHandleInformation
  *                     (class 64), served through the same device, and the
  *                     lookup of one handle in a process's table
@@ -44,6 +45,7 @@ typedef ULONG               KAFFINITY;
 #define NULL                ((void *)0)
 
 #define STATUS_SUCCESS                  ((NTSTATUS)0x00000000L)
+#define STATUS_UNSUCCESSFUL             ((NTSTATUS)0xC0000001L)
 #define STATUS_INVALID_INFO_CLASS       ((NTSTATUS)0xC0000003L)
 #define STATUS_INFO_LENGTH_MISMATCH     ((NTSTATUS)0xC0000004L)
 #define STATUS_INVALID_PARAMETER        ((NTSTATUS)0xC000000DL)
@@ -124,6 +126,9 @@ __declspec(dllimport) BOOLEAN   __stdcall PsGetVersion(ULONG *majorVersion, ULON
 __declspec(dllimport) NTSTATUS  __stdcall PsLookupProcessByProcessId(HANDLE processId, PVOID *process);
 __declspec(dllimport) NTSTATUS  __stdcall PsLookupThreadByThreadId(HANDLE threadId, PVOID *thread);
 __declspec(dllimport) LONG      __fastcall ObfReferenceObject(PVOID object);
+__declspec(dllimport) NTSTATUS  __stdcall ObReferenceObjectByHandle(HANDLE handle, ULONG desiredAccess, PVOID objectType,
+                                                                    CHAR accessMode, PVOID *object,
+                                                                    PVOID handleInformation);
 __declspec(dllimport) void      __fastcall ObfDereferenceObject(PVOID object);
 __declspec(dllimport) NTSTATUS  __stdcall ObQueryNameString(PVOID object, OBJECT_NAME_INFORMATION *objectNameInfo,
                                                             ULONG length, ULONG *returnLength);
@@ -184,6 +189,16 @@ typedef struct _EXNTOS_QUERY_REQUEST {
     ULONG  *ReturnLength;               /* optional                 */
 } EXNTOS_QUERY_REQUEST;
 
+/* A request to \Device\ExNtos (IOCTL_EXNTOS_QUERY_INFORMATION_PROCESS): the
+   caller's five arguments of NtQueryInformationProcess, in their order. */
+typedef struct _EXNTOS_PROCESS_QUERY_REQUEST {
+    HANDLE  ProcessHandle;
+    ULONG   ProcessInformationClass;    /* 27                       */
+    PVOID   ProcessInformation;
+    ULONG   ProcessInformationLength;
+    ULONG  *ReturnLength;               /* optional                 */
+} EXNTOS_PROCESS_QUERY_REQUEST;
+
 /* Who asks, for the answers: the caller's mode and process, and the file
    object of the handle the ntdll routine opened to the device for this very
    query -- a handle a caller on Windows XP never has, so no answer counts
@@ -235,6 +250,16 @@ typedef struct _EXNTOS_IMAGE_NAMES {
     ULONG             Count;            /* the snapshot's processes          */
     EXNTOS_IMAGE_NAME Names[1];         /* Count of them                     */
 } EXNTOS_IMAGE_NAMES;
+
+/* exntos_imagename.c: the whole image file name of one process (a
+   referenced EPROCESS) as Windows XP's SeLocateProcessImageName gives it
+   ("\Device\HarddiskVolume1\WINNT\explorer.exe"), held in `fileName` until
+   ExnReleaseImageName -- or the status XP answers when it has none
+   (STATUS_UNSUCCESSFUL for a process without an image section, the file
+   system's status when it cannot name the file). STATUS_INVALID_INFO_CLASS
+   when the names cannot be had on this kernel. */
+NTSTATUS            ExnHoldProcessImageFileName(PVOID process, EXNTOS_IMAGE_NAME *fileName);
+void                ExnReleaseImageName(EXNTOS_IMAGE_NAME *name);
 
 /* Checked at start (after ExnStartHandleInformation); the names kept
    between queries let go at unload. The list is NULL when the names cannot

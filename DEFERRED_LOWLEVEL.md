@@ -403,6 +403,101 @@ crash dump on Windows 2000 still has XP's nine streams; Mypal 78 (both builds) s
 
 ---
 
+### A14. ProcessImageFileName (NtQueryInformationProcess class 27) and psapi's GetProcessImageFileNameW / A -- DONE in KERNEL MODE (ExNtos.sys + ntdll routine + ExKernel, 2026-12-16)
+Found with Mypal 78: its xul.dll imports `PSAPI!GetProcessImageFileNameW` statically and calls it
+for the process that owns a window (a check whether that process is `explorer.exe`, by the name's
+last 12 characters) and for each process about:performance lists (with GetProcessTimes and
+GetProcessMemoryInfo); it looks up QueryFullProcessImageNameW at run time and goes on without it,
+as on XP, which does not have it. Windows 2000's psapi.dll has neither GetProcessImageFileNameW nor
+GetProcessImageFileNameA, and its kernel has no class 27 (STATUS_INVALID_INFO_CLASS). ExWrapper
+forwarded the W form to a function that answered with the DOS path from GetModuleFileNameExW
+(`E:\PIMAGE.EXE`), a buffer too small with part of it and no error, and had no A form at all.
+Windows XP (ntoskrnl 5.1.2600.5512 and psapi 5.1.2600.5512 reverse-engineered, the kernel with its
+symbols):
+- NtQueryInformationProcess class 27 probes the buffer (4-byte aligned) and ReturnLength (any
+  alignment) for a user-mode caller, references the process by handle for
+  PROCESS_QUERY_INFORMATION (ObReferenceObjectByHandle with PsProcessType and the caller's mode:
+  STATUS_ACCESS_DENIED, STATUS_INVALID_HANDLE...), and takes its name from
+  SeLocateProcessImageName -- the whole name of the image file, the same one class 5 takes its
+  last component from (A13), STATUS_UNSUCCESSFUL for a process without a section (System);
+- the answer is a UNICODE_STRING followed by the characters and a NUL, its Buffer pointing just
+  after it (the caller's buffer + 8), MaximumLength the characters' bytes plus the NUL's;
+  ReturnLength is 8 + MaximumLength whatever the buffer, and a buffer shorter than that gives
+  STATUS_INFO_LENGTH_MISMATCH with nothing written to it;
+- psapi's GetProcessImageFileNameW allocates nSize * 2 + 8 bytes, asks class 27 with exactly that
+  size, turns STATUS_INFO_LENGTH_MISMATCH into STATUS_BUFFER_TOO_SMALL and every failure into
+  SetLastError(RtlNtStatusToDosError(status)) and 0 (a buffer too small: ERROR_INSUFFICIENT_BUFFER,
+  122); otherwise it copies Length bytes, adds a NUL when the characters are fewer than nSize and
+  returns the characters;
+- GetProcessImageFileNameA asks the same way and converts with WideCharToMultiByte(CP_ACP, 0,
+  Buffer, **Length** -- the byte count, as the character count --, lpImageFileName, nSize, NULL,
+  NULL), returning what it wrote less one, 0 when the conversion fails: the string is the name
+  and its NUL, the count twice the characters less one in a single-byte code page (XP SP3 returned
+  131 for a 66-character name), and a name longer than half of nSize does not fit. That is XP's
+  contract, kept as it is.
+
+**Now:** ExNtos.sys answers class 27 through its device (`modules/exntos/exntos_procinfo.c`, a
+second request, IOCTL 0x222004: the caller's five arguments as they lie on the stack). The probes
+and the reference are XP's -- the buffer and ReturnLength probed for a user-mode caller,
+ObReferenceObjectByHandle(handle, PROCESS_QUERY_INFORMATION, PsProcessType, the requestor's mode)
+-- and the name is the one A13 finds and keeps (`modules/exntos/exntos_imagename.c`,
+ExnHoldProcessImageFileName): the kept names now hold the whole name (class 5 takes its last
+component, class 27 all of it), so a process named by either class is asked of the file system
+once; a process not yet named is looked up from the referenced process itself (its section handle,
+verified as for class 5) and kept, marked with the newest class 5 query's generation so that the
+next class 5 query lets it go once its process has ended. What has no name answers as XP:
+STATUS_UNSUCCESSFUL for System and for a process whose image file cannot be verified, the file
+system's own status when it cannot name the file. The augmented ntdll REROUTES its own
+NtQueryInformationProcess and ZwQueryInformationProcess exports to a routine
+(`tools/sysdll_routines.py`, QUERY_INFORMATION_PROCESS, 193 bytes): class 27 goes to the device,
+every other class -- and class 27 when the device is absent or does not serve it (a kernel it did
+not verify: it answers STATUS_INVALID_INFO_CLASS) -- to Windows 2000's own service, unchanged.
+psapi's two functions are XP's code over it (`modules/exkernel/exkernel_psapi.c`, forwarded by
+the augmented psapi.dll): the allocation, the query, the status mapping, the copy, the NUL and the
+ANSI conversion are XP's step for step (nSize * 2 + 8 worked out in 32 bits, as XP does); the one
+difference is invisible -- XP's A conversion reads past the name into the rest of its allocation
+(as far as twice the name, past the allocation's end for a long name), so ExKernel's allocation
+is zeroed and has room past the size asked of the kernel for as many bytes again as a name can
+have, keeping that read inside its own memory. Without
+the driver (an unverified kernel) the two functions fall back to the DOS path Windows 2000 can
+give (GetModuleFileNameExW), the only name there is then.
+Two differences remain. A process that ended before anything named it (its handle still open)
+has lost its handle table, so its section handle cannot be looked up any more: class 27 answers
+STATUS_UNSUCCESSFUL where XP, which keeps the section object until the process object goes, still
+names it (a process named while it ran keeps its name until a class 5 query no longer lists it).
+And a process whose token cannot open `\Device\ExNtos` -- a locked-down sandbox token, every group
+of which is deny-only, opens nothing that has a DACL -- gets Windows 2000's own answers, for this
+class as for classes 5, 57 and 64 (A8, A12, A13); XP's kernel answers such a process too.
+Tests: `test/host/sysdll_routines_hosttest.py` runs both query routines in the CPU emulator --
+every class the routine leaves alone, the driver's classes with and without the device, the request
+and its size, the alignment of everything probed, called directly and intercepted the way
+Chromium's sandbox intercepts ntdll (1287 checks; a wrong class compare, a wrong IOCTL and a wrong
+request size each caught); `test/host/exntos_imagename_hosttest.py` adds class 27 to the stand-in
+kernel -- the whole name, one kept name shared with class 5, asked once, released, System, a
+failing file system's status, a reused or non-section handle, a name kept by class 27 let go by
+class 5 once its process ended, the lock released -- 64 checks under AddressSanitizer and
+UndefinedBehaviorSanitizer. `test/procimagetest.c` (PIMAGE.EXE): 12 of 12 on XP SP3 and 12 of 12 on
+Windows 2000 + ExWrapper (browser lab, after upgrading through the installer; 0 of 9 before): class
+27 for itself (`\Device\HarddiskVolume2\PIMAGE.EXE`, Length 68, MaximumLength 70, ReturnLength 78)
+and the shell (`\Device\HarddiskVolume1\WINNT\explorer.exe`), the size query, a buffer too small, a
+handle without PROCESS_QUERY_INFORMATION (0xC0000022), a bad handle (0xC0000008),
+GetProcessImageFileNameW (34 characters), too small (0, error 122), exactly the characters and
+their NUL (the name), exactly the characters (0, error 122: XP asks the kernel with that size, and
+class 27 needs room for the NUL), GetProcessImageFileNameA (the same string; 67 returned for 34
+characters, XP's count -- 133 for 67 on XP), and a buffer the string fits but XP's conversion does
+not (0, error 122, as on XP); 12 of 12 in upgrade acceptance run #70 on its own Windows 2000
+install (every other test as before: PNAMES 11 of 11, EXTPROC 20 of 20, HANDLEX 13 of 13, all 10
+Office applications started, OFFDOC 38 of 38; the uninstall check after it clean, ntdll and psapi
+back to Windows' own). A lab stress run -- a thread asking class 27 for every process of a class 5
+answer while two others queried classes 5, 57 and 64 and 462 processes started and ended --
+answered 480,468 names in 528,418 queries, the rest STATUS_UNSUCCESSFUL (System, and processes that
+had ended between the list and the query), and no malformed answer; read with gdb afterwards, the
+kernel's table held one whole name per running process, each with the table's reference alone, and
+the next class 5 query let the ended ones go. Mypal 78 (both builds) shows about:performance's task
+list; Chrome 49 starts with its sandbox and writes its crash dump as before.
+
+---
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
@@ -4237,6 +4332,12 @@ what programs look for their own processes by) named a process by the first 15 c
 file name, each cut to its low byte: Steam's `steamwebhelper.exe` was `steamwebhelper.`, and a
 program named in a non-Latin script showed other characters. ExNtos.sys gives Windows XP's
 names -- the whole file name as the file system names it, in any script.
+
+**Done since (A14): a process's image file name.** psapi's GetProcessImageFileNameW (Mypal 78's
+xul.dll imports it) answered with a DOS path and GetProcessImageFileNameA did not exist: Windows
+2000's kernel has no ProcessImageFileName (NtQueryInformationProcess class 27). ExNtos.sys now
+answers class 27 with XP's `\Device\HarddiskVolume1\...` name through ntdll's rerouted
+NtQueryInformationProcess, and both psapi functions are XP's own over it.
 
 **Done since (A9, A11):**
 - `IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)` (SSE2) was FALSE on Windows 2000

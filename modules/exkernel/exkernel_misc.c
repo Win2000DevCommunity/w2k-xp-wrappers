@@ -272,50 +272,5 @@ BOOL WINAPI ExKernelAttachConsole(DWORD dwProcessId)
     return FALSE;
 }
 
-/*--------------------------------------------------------------------------
- * GetProcessImageFileNameW
- *
- * Windows XP added this (exported from psapi.dll) to return the image file name
- * of a process given its handle. Windows 2000's psapi does not export it, but it
- * does export GetModuleFileNameExW, which returns the full path of a process's
- * main module (its executable) when the module handle is NULL -- the same image
- * path, in the ordinary Win32 drive-letter form. We build the XP entry point on
- * that genuine Windows 2000 service.
- *
- * (The native GetProcessImageFileNameW yields the NT device form, e.g.
- * "\Device\HarddiskVolume1\...", whereas GetModuleFileNameExW yields the DOS
- * form "C:\...". For every observed caller the path is used for display,
- * logging or comparison where the DOS form is equally serviceable; we document
- * the difference here rather than reconstruct the device form, which would need
- * a drive-to-device mapping with no behavioural benefit.)
- *
- * psapi is not a KnownDLL and is not part of ExKernel's own import set, so
- * GetModuleFileNameExW is resolved on demand (and cached) to avoid adding a
- * load-time psapi dependency to every process that loads ExKernel.
- *--------------------------------------------------------------------------*/
-__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR lpLibFileName);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE hModule, LPCSTR lpProcName);
-
-typedef DWORD (WINAPI *PFN_GetModuleFileNameExW)(HANDLE hProcess, HMODULE hModule,
-                                                 LPWSTR lpFilename, DWORD nSize);
-
-DWORD WINAPI ExKernelGetProcessImageFileNameW(HANDLE hProcess, LPWSTR lpImageFileName, DWORD nSize)
-{
-    static PFN_GetModuleFileNameExW pGetModuleFileNameExW = NULL;
-
-    if (pGetModuleFileNameExW == NULL) {
-        static const WCHAR kPsapi[] = L"psapi.dll";
-        HMODULE psapi = LoadLibraryW(kPsapi);   /* ref-counted; psapi stays resident */
-        if (psapi != NULL)
-            pGetModuleFileNameExW =
-                (PFN_GetModuleFileNameExW)GetProcAddress(psapi, "GetModuleFileNameExW");
-    }
-    if (pGetModuleFileNameExW == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER_);
-        return 0;
-    }
-    /* Module handle NULL => the process's own executable image path. The return
-       value is the character count written, exactly as GetProcessImageFileNameW
-       specifies. */
-    return pGetModuleFileNameExW(hProcess, NULL, lpImageFileName, nSize);
-}
+/* GetProcessImageFileNameW / GetProcessImageFileNameA: Windows XP's psapi code,
+   exkernel_psapi.c. */

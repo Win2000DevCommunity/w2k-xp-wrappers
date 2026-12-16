@@ -7,7 +7,10 @@
  *                        * SystemProcessInformation (class 5) as XP gives it:
  *                          ReturnLength filled in when the buffer is too
  *                          small, every image name whole
- *                          (exntos_imagename.c).
+ *                          (exntos_imagename.c);
+ *                      and NtQueryInformationProcess's ProcessImageFileName
+ *                      (class 27, A14), which Windows 2000's kernel does not
+ *                      have.
  *
  * WHAT WINDOWS XP ANSWERS
  * -----------------------
@@ -105,8 +108,18 @@
  * routine; EXNTOS_QUERY_REQUEST is in exntos.h).
  *--------------------------------------------------------------------------*/
 #define EXNTOS_DEVICE_NAME          L"\\Device\\ExNtos"
-/* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS) */
+/* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS):
+   NtQuerySystemInformation's four arguments (EXNTOS_QUERY_REQUEST). */
 #define IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION  0x00222000UL
+/* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS):
+   NtQueryInformationProcess's five (EXNTOS_PROCESS_QUERY_REQUEST, A14). */
+#define IOCTL_EXNTOS_QUERY_INFORMATION_PROCESS 0x00222004UL
+
+/* NtQueryInformationProcess class 27 (ProcessImageFileName, A14): a
+   UNICODE_STRING, then the characters and their NUL. */
+#define PROCESS_IMAGE_FILE_NAME_CLASS       27
+#define PROCESS_QUERY_INFORMATION           0x00000400UL
+#define UNICODE_STRING_BYTES                8
 
 #define SYSTEM_PROCESS_INFORMATION_CLASS            5
 #define SYSTEM_EXTENDED_PROCESS_INFORMATION_CLASS  57
@@ -566,7 +579,67 @@ static NTSTATUS QueryProcessInformation(const EXNTOS_QUERY_REQUEST *request, con
 }
 
 /*----------------------------------------------------------------------------
- * The device: open, close, and the one request.
+ * NtQueryInformationProcess class 27, ProcessImageFileName (A14), as Windows
+ * XP answers it (ntoskrnl 5.1.2600.5512): the buffer and ReturnLength probed
+ * first (as for every class); the process referenced by its handle for
+ * PROCESS_QUERY_INFORMATION, in the caller's mode; its whole image file name
+ * (SeLocateProcessImageName -- exntos_imagename.c) copied out as a
+ * UNICODE_STRING whose Buffer points right after it, MaximumLength the
+ * characters and their NUL; ReturnLength MaximumLength + 8, written also when
+ * the buffer is too small (STATUS_INFO_LENGTH_MISMATCH). A process without a
+ * name answers XP's status (STATUS_UNSUCCESSFUL, or the file system's).
+ *--------------------------------------------------------------------------*/
+static NTSTATUS QueryProcessImageFileName(const EXNTOS_PROCESS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller)
+{
+    UCHAR *answer = (UCHAR *)request->ProcessInformation;
+    EXNTOS_IMAGE_NAME fileName;
+    PVOID process = NULL;
+    ULONG maximumLength, required;
+    NTSTATUS status;
+
+    /* A kernel whose offsets were not verified: Windows 2000's own answer
+       (it has no class 27). */
+    if (!g_processLayoutVerified) return EXNTOS_NOT_SERVED_HERE;
+    if (caller->RequestorMode != KERNEL_MODE) {
+        __try {
+            ProbeForWrite(answer, request->ProcessInformationLength, sizeof(ULONG));
+            if (request->ReturnLength != NULL) ProbeForWrite(request->ReturnLength, sizeof(ULONG), sizeof(UCHAR));
+        } __except (1 /* EXCEPTION_EXECUTE_HANDLER */) {
+            return (NTSTATUS)_exception_code();
+        }
+    }
+    status = ObReferenceObjectByHandle(request->ProcessHandle, PROCESS_QUERY_INFORMATION, PsProcessType,
+                                       caller->RequestorMode, &process, NULL);
+    if (!NT_SUCCESS(status)) return status;
+    status = ExnHoldProcessImageFileName(process, &fileName);
+    ObfDereferenceObject(process);
+    if (status == STATUS_INVALID_INFO_CLASS) return EXNTOS_NOT_SERVED_HERE;
+    if (!NT_SUCCESS(status)) return status;
+
+    maximumLength = fileName.Length + sizeof(WCHAR);
+    required = UNICODE_STRING_BYTES + maximumLength;
+    __try {
+        if (request->ReturnLength != NULL) *request->ReturnLength = required;
+        if (request->ProcessInformationLength < required) {
+            status = STATUS_INFO_LENGTH_MISMATCH;
+        } else {
+            UNICODE_STRING *string = (UNICODE_STRING *)answer;
+            string->Length = fileName.Length;
+            string->MaximumLength = (USHORT)maximumLength;
+            string->Buffer = (WCHAR *)(answer + UNICODE_STRING_BYTES);
+            memcpy(answer + UNICODE_STRING_BYTES, fileName.Buffer, fileName.Length);
+            *(WCHAR *)(answer + UNICODE_STRING_BYTES + fileName.Length) = 0;
+            status = STATUS_SUCCESS;
+        }
+    } __except (1 /* EXCEPTION_EXECUTE_HANDLER */) {
+        status = (NTSTATUS)_exception_code();
+    }
+    ExnReleaseImageName(&fileName);
+    return status;
+}
+
+/*----------------------------------------------------------------------------
+ * The device: open, close, and the two requests.
  *--------------------------------------------------------------------------*/
 static NTSTATUS CompleteRequest(PVOID irp, NTSTATUS status)
 {
@@ -585,21 +658,36 @@ static NTSTATUS __stdcall DispatchCreateClose(PVOID deviceObject, PVOID irp)
 static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
 {
     const UCHAR *stack = *(const UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION);
-    EXNTOS_QUERY_REQUEST request;
+    const PVOID systemBuffer = *(PVOID *)((UCHAR *)irp + IRP_SYSTEM_BUFFER);
+    ULONG inputLength = ReadUlong(stack, STACK_INPUT_BUFFER_LENGTH);
     EXNTOS_CALLER caller;
     (void)deviceObject;
     caller.RequestorMode = *((CHAR *)irp + IRP_REQUESTOR_MODE);
     caller.ProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();      /* the caller's context */
     caller.DeviceFileObject = *(PVOID *)(stack + STACK_FILE_OBJECT);
-    if (ReadUlong(stack, STACK_IO_CONTROL_CODE) != IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION)
+
+    /* METHOD_BUFFERED: the I/O manager copied the caller's request into the
+       system buffer. */
+    switch (ReadUlong(stack, STACK_IO_CONTROL_CODE)) {
+    case IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION: {
+        EXNTOS_QUERY_REQUEST request;
+        if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
+        memcpy(&request, systemBuffer, sizeof(request));
+        if (request.SystemInformationClass == SYSTEM_EXTENDED_HANDLE_INFORMATION_CLASS)
+            return CompleteRequest(irp, ExnQueryExtendedHandleInformation(&request, &caller));
+        return CompleteRequest(irp, QueryProcessInformation(&request, &caller));
+    }
+    case IOCTL_EXNTOS_QUERY_INFORMATION_PROCESS: {
+        EXNTOS_PROCESS_QUERY_REQUEST request;
+        if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
+        memcpy(&request, systemBuffer, sizeof(request));
+        if (request.ProcessInformationClass != PROCESS_IMAGE_FILE_NAME_CLASS)
+            return CompleteRequest(irp, EXNTOS_NOT_SERVED_HERE);
+        return CompleteRequest(irp, QueryProcessImageFileName(&request, &caller));
+    }
+    default:
         return CompleteRequest(irp, STATUS_INVALID_DEVICE_REQUEST);
-    if (ReadUlong(stack, STACK_INPUT_BUFFER_LENGTH) != sizeof(request))
-        return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
-    /* METHOD_BUFFERED: the I/O manager copied the caller's request here. */
-    memcpy(&request, *(PVOID *)((UCHAR *)irp + IRP_SYSTEM_BUFFER), sizeof(request));
-    if (request.SystemInformationClass == SYSTEM_EXTENDED_HANDLE_INFORMATION_CLASS)
-        return CompleteRequest(irp, ExnQueryExtendedHandleInformation(&request, &caller));
-    return CompleteRequest(irp, QueryProcessInformation(&request, &caller));
+    }
 }
 
 void ExnStartInformationDevice(PVOID driverObject)

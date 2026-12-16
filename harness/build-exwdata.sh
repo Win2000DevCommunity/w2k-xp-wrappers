@@ -142,7 +142,12 @@
 #                      copies of itself named past 15 characters, in other
 #                      scripts, with characters whose low byte is 0, started
 #                      under another case; the name layout; Toolhelp32
-#   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
+#   PIMAGE.EXE         on-target test of Windows XP's ProcessImageFileName
+#                      (NtQueryInformationProcess class 27: ntdll's routine
+#                      -> ExNtos.sys) and psapi's GetProcessImageFileNameW/A
+#                      built on it: the whole "\Device\..." name, the size
+#                      and access rules, Windows XP's buffer-too-small answers
+#   RAWINPT.EXE       on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
 #                      life of an HRAWINPUT, RIDEV_NOLEGACY
@@ -318,6 +323,8 @@ EXTENDED_HANDLE_TEST_BINARY="$REPO_DIR/build/exthandletest.exe"
 [ -f "$EXTENDED_HANDLE_TEST_BINARY" ] || fail "missing $EXTENDED_HANDLE_TEST_BINARY (run build/build.sh)"
 PROCESS_NAME_TEST_BINARY="$REPO_DIR/build/procnametest.exe"
 [ -f "$PROCESS_NAME_TEST_BINARY" ] || fail "missing $PROCESS_NAME_TEST_BINARY (run build/build.sh)"
+PROCESS_IMAGE_TEST_BINARY="$REPO_DIR/build/procimagetest.exe"
+[ -f "$PROCESS_IMAGE_TEST_BINARY" ] || fail "missing $PROCESS_IMAGE_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -450,6 +457,7 @@ mcopy -o -i "$FAT_TARGET" "$WAIT_ALL_TEST_BINARY"            "::/WAITALLT.EXE"
 mcopy -o -i "$FAT_TARGET" "$EXTENDED_PROCESS_TEST_BINARY"    "::/EXTPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$EXTENDED_HANDLE_TEST_BINARY"     "::/HANDLEX.EXE"
 mcopy -o -i "$FAT_TARGET" "$PROCESS_NAME_TEST_BINARY"        "::/PNAMES.EXE"
+mcopy -o -i "$FAT_TARGET" "$PROCESS_IMAGE_TEST_BINARY"       "::/PIMAGE.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

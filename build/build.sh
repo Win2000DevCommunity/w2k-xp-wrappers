@@ -640,6 +640,15 @@ clang $CFLAGS ../test/procnametest.c -o procnametest.obj
 lld-link $LDEXE procnametest.obj kernel32.lib /out:procnametest.exe
 PES="$PES procnametest.exe"
 
+echo "== procimagetest.exe (on-target test of Windows XP's process image file name, class 27 and psapi) =="
+# PIMAGE.EXE: NtQueryInformationProcess class 27 (ProcessImageFileName: the
+# augmented ntdll's routine -> ExNtos.sys) for this process and the shell's,
+# its length, access and handle rules; psapi's GetProcessImageFileNameW / A
+# against it (looked up at run time). "PIMAGE:" lines, console and COM1.
+clang $CFLAGS ../test/procimagetest.c -o procimagetest.obj
+lld-link $LDEXE procimagetest.obj kernel32.lib /out:procimagetest.exe
+PES="$PES procimagetest.exe"
+
 echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.
