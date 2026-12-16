@@ -5,6 +5,8 @@ LIBRARY ExUser.dll
 EXPORTS
     GetWindowRgnBox=ExUserGetWindowRgnBox
     DisableProcessWindowsGhosting=ExUserDisableProcessWindowsGhosting
+    ; --- Windows XP's IsGUIThread (exuser.c; AnyDesk imports it) ---
+    IsGUIThread=ExUserIsGUIThread
     BroadcastSystemMessageExW=ExUserBroadcastSystemMessageExW
     BroadcastSystemMessageExA=ExUserBroadcastSystemMessageExA
     IsWinEventHookInstalled=ExUserIsWinEventHookInstalled

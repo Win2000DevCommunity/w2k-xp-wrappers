@@ -7,9 +7,10 @@
  * kernel32's own exports into forwarders to an ExWrapper module and keeps
  * each original reachable at an ORDINAL-ONLY alias: the original of
  * KERNEL32_REDIRECTS entry N is kernel32 ordinal
- * EX_NATIVE_KERNEL32_FIRST_ALIAS_ORDINAL + N. The entries 0..1 and 37..38
+ * EX_NATIVE_KERNEL32_FIRST_ALIAS_ORDINAL + N. The entries 0..1 and 37..40
  * are ExKernel's (the others belong to ExNls and ExVersion, which resolve
- * their own). exkernel_native.c finds the originals; the redirected entry
+ * their own). Entry 40, DeleteFiber, has no row here: ExKernel's DeleteFiber
+ * is Windows XP's code whole and never calls the Windows 2000 original. exkernel_native.c finds the originals; the redirected entry
  * points call them through ExKernelNativeKernel32Routine.
  *
  * The list in that tool is the contract: never reorder it, append only, and
@@ -28,6 +29,7 @@ typedef enum _EX_NATIVE_KERNEL32_ROUTINE {
     ExNativeCopyFileExA,                   /* KERNEL32_REDIRECTS index 1  */
     ExNativeSetInformationJobObject,       /* KERNEL32_REDIRECTS index 37 */
     ExNativeQueryInformationJobObject,     /* KERNEL32_REDIRECTS index 38 */
+    ExNativeConvertThreadToFiber,          /* KERNEL32_REDIRECTS index 39 */
     ExNativeKernel32RoutineCount
 } EX_NATIVE_KERNEL32_ROUTINE;
 

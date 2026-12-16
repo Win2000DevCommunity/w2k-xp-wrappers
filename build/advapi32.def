@@ -115,3 +115,4 @@ RegCreateKeyExA@36
 RegQueryInfoKeyA@48
 StartServiceW@12
 QueryServiceStatus@8
+RegisterServiceCtrlHandlerExW@12

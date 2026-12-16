@@ -1,0 +1,12 @@
+;============================================================================
+; exwinlogon.def -- export table for ExWinlogon.dll, ExWrapper's winlogon
+; notification package (exwinlogon.c). The installer names these handlers
+; under HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\
+; ExWrapper (values Logon, Logoff, Lock, Unlock).
+;============================================================================
+LIBRARY ExWinlogon.dll
+EXPORTS
+    ExWinlogonLogon
+    ExWinlogonLogoff
+    ExWinlogonLock
+    ExWinlogonUnlock

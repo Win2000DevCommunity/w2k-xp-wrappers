@@ -85,7 +85,6 @@ EXPORTS
     GetDllDirectoryW=ExKernelGetDllDirectoryW
     GetDllDirectoryA=ExKernelGetDllDirectoryA
     ; --- misc kernel32 additions (exkernel_misc.c) ---
-    ConvertFiberToThread=ExKernelConvertFiberToThread
     GetCPFileNameFromRegistry=ExKernelGetCPFileNameFromRegistry
     ; --- NUMA topology (exkernel_numa.c): single-node reality computed from
     ;     GetSystemInfo/GlobalMemoryStatus (W2K kernel lacks the NUMA info classes) ---
@@ -153,3 +152,12 @@ EXPORTS
     ;     Chromium's sandbox (Steam's web helper) needs it for every renderer ---
     SetInformationJobObject=ExKernelSetInformationJobObject
     QueryInformationJobObject=ExKernelQueryInformationJobObject
+    ; --- Windows XP's fiber conversion (exkernel_fiber.c): the augmented
+    ;     kernel32 forwards ConvertFiberToThread here, and repoints
+    ;     ConvertThreadToFiber and DeleteFiber here (KERNEL32_REDIRECTS; the
+    ;     originals stay at kernel32 ordinals 1139/1140), so the TEB's
+    ;     HasFiberData byte is kept as Windows XP keeps it. AnyDesk imports
+    ;     ConvertFiberToThread ---
+    ConvertThreadToFiber=ExKernelConvertThreadToFiber
+    ConvertFiberToThread=ExKernelConvertFiberToThread
+    DeleteFiber=ExKernelDeleteFiber

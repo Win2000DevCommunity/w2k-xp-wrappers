@@ -286,6 +286,26 @@ rem     installer -- gdi32 reached ntdll) and ExWrapper's modules (one block
 rem     at 0x5C000000, clear of chrome.dll and the other big application DLLs)
 if exist %SRC%\IMGBASE.EXE %SRC%\IMGBASE.EXE
 if exist %SRC%\IMGBASE.EXE echo GAES3-IMGBASE-RC=%errorlevel% >COM1
+rem     A program whose image imports nothing starts with kernel32 loaded,
+rem     as Windows XP's loader loads it for every GUI or console image (the
+rem     augmented ntdll's LdrInitializeThunk); AnyDesk's packer stub is one.
+rem     Without it the process dies at its first instruction (0xC0000005).
+if exist %SRC%\NOIMPORT.EXE %SRC%\NOIMPORT.EXE
+if exist %SRC%\NOIMPORT.EXE echo GAES3-NOIMPORT-RC=%errorlevel% >COM1
+rem     Windows XP's fiber conversion: ConvertFiberToThread (-> ExKernel)
+rem     with the TEB byte HasFiberData that ConvertThreadToFiber and
+rem     DeleteFiber keep as XP's do, and user32's IsGUIThread (-> ExUser);
+rem     AnyDesk imports both. The same answers as on Windows XP SP3.
+if exist %SRC%\FIBERS.EXE %SRC%\FIBERS.EXE
+if exist %SRC%\FIBERS.EXE echo GAES3-FIBERS-RC=%errorlevel% >COM1
+rem     Windows XP's session-change notifications: a service that accepts
+rem     SERVICE_ACCEPT_SESSIONCHANGE starts (Windows 2000's controller refuses
+rem     the bit) and gets WTS_SESSION_LOCK / UNLOCK, and so does a window
+rem     registered with WTSRegisterSessionNotification -- recorded by
+rem     ExWinlogon, ExWrapper's winlogon package. The test locks the
+rem     workstation; the harness unlocks it ("SVCSESS: LOCKED").
+if exist %SRC%\SVCSESS.EXE %SRC%\SVCSESS.EXE
+if exist %SRC%\SVCSESS.EXE echo GAES3-SVCSESS-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

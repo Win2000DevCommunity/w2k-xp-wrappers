@@ -51,6 +51,11 @@ CreateFileA@28
 WriteFile@20
 CloseHandle@4
 ExitProcess@4
+ExitThread@4
+CreateFiber@12
+SwitchToFiber@4
+DeleteFiber@4
+ProcessIdToSessionId@8
 MultiByteToWideChar@24
 WideCharToMultiByte@32
 GetACP@0

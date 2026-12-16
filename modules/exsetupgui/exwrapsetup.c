@@ -3570,6 +3570,104 @@ static void RemoveKernelDriver(void)
 }
 
 /*===========================================================================
+  Section 10h -- Windows XP's session-change notifications: ExWinlogon.dll,
+  ExWrapper's winlogon notification package (include/exsession.h).
+
+  Windows XP tells services (SERVICE_CONTROL_SESSIONCHANGE) and windows
+  (WM_WTSSESSION_CHANGE) when a user logs on, logs off, locks or unlocks the
+  workstation; Windows 2000's winlogon tells only its notification packages.
+  ExWinlogon.dll -- copied to system32 with the other modules -- is
+  registered as one: winlogon loads it at the next start and calls its
+  handlers on a thread of their own (Asynchronous = 1), as the LocalSystem
+  account (Impersonate = 0). Each handler records its event under
+  SOFTWARE\ExWrapper\SessionChange, which the install creates so that the
+  services that start before the first logon find it; ExAdvapi and ExUser
+  tell the services and windows of every process.
+
+  The package key is ExWrapper's when an earlier installation recorded it
+  ("SessionNotify" in the install record) or when it names ExWinlogon.dll;
+  another program's key of that name is left alone. The uninstall removes
+  ExWrapper's key before the restart, so the next winlogon no longer looks
+  for the DLL (removed at that restart when winlogon still holds it); the
+  record key goes with the install record.
+===========================================================================*/
+#define EXWINLOGON_NOTIFY_KEY     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify\\ExWrapper"
+#define EXWINLOGON_DLL_NAME       L"ExWinlogon.dll"
+
+/* TRUE when the package key names ExWrapper's DLL. */
+static BOOL SessionNotifyKeyIsOurs(void)
+{
+    WCHAR dllName[64];
+    DWORD type = 0, size = sizeof(dllName) - sizeof(WCHAR);
+    HKEY key;
+    BOOL ours = FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, EXWINLOGON_NOTIFY_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return FALSE;
+    if (RegQueryValueExW(key, L"DllName", 0, &type, (BYTE *)dllName, &size) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ)) {
+        dllName[size / sizeof(WCHAR)] = 0;
+        ours = WSameFileName(dllName, EXWINLOGON_DLL_NAME);
+    }
+    RegCloseKey(key);
+    return ours;
+}
+
+static BOOL SessionNotifyKeyExists(void)
+{
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, EXWINLOGON_NOTIFY_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(key);
+    return TRUE;
+}
+
+static void InstallSessionNotifications(HKEY record)
+{
+    static const struct { const WCHAR *event; const WCHAR *handler; } kHandlers[] = {
+        { L"Logon",  L"ExWinlogonLogon"  },
+        { L"Logoff", L"ExWinlogonLogoff" },
+        { L"Lock",   L"ExWinlogonLock"   },
+        { L"Unlock", L"ExWinlogonUnlock" },
+    };
+    static WCHAR dllPath[520];
+    BOOL ours = RegGetExWrapperDword(L"SessionNotify") == 1 || SessionNotifyKeyIsOurs();
+    BOOL registered = FALSE;
+    HKEY key, recordKey;
+    unsigned i;
+
+    PathJoin(dllPath, g_sysDir, EXWINLOGON_DLL_NAME);
+    if (!FileExists(dllPath)) return;                       /* a package without it */
+
+    /* The record the handlers write, so that every service finds it. */
+    if (OpenHklmWrite(L"SOFTWARE\\ExWrapper\\SessionChange", &recordKey)) RegCloseKey(recordKey);
+
+    if (SessionNotifyKeyExists() && !ours) {
+        TrustLog("session notifications: a winlogon package named ExWrapper belongs to another program; kept");
+    } else if (OpenHklmWrite(EXWINLOGON_NOTIFY_KEY, &key)) {
+        RegSetValueExW(key, L"DllName", 0, REG_EXPAND_SZ, (const BYTE *)EXWINLOGON_DLL_NAME,
+                       sizeof(EXWINLOGON_DLL_NAME));
+        for (i = 0; i < sizeof(kHandlers) / sizeof(kHandlers[0]); i++)
+            RegSetSz(key, kHandlers[i].event, kHandlers[i].handler);
+        RegSetDword(key, L"Asynchronous", 1);
+        RegSetDword(key, L"Impersonate", 0);
+        RegCloseKey(key);
+        ours = registered = TRUE;
+        TrustLog("session notifications: ExWinlogon registered with winlogon");
+    }
+    if (record) RegSetDword(record, L"SessionNotify", ours ? 1u : 0u);
+    LogResult(EX_STR_V_SESSION_NOTIFY, registered);
+    if (!registered) g_problems++;
+}
+
+static void RemoveSessionNotifications(void)
+{
+    if (RegGetExWrapperDword(L"SessionNotify") != 1 && !SessionNotifyKeyIsOurs()) return;
+    TrustLog(RegDeleteKeyW(HKEY_LOCAL_MACHINE, EXWINLOGON_NOTIFY_KEY) == ERROR_SUCCESS
+                 ? "session notifications: ExWinlogon unregistered from winlogon"
+                 : "session notifications: the winlogon package key could not be removed");
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -3671,6 +3769,9 @@ static void DoInstall(void)
     InstallNetworkLocationAwareness(rec);
     /* ... and the kernel-mode part, ExNtos.sys (Section 10g). */
     InstallKernelDriver(rec);
+    /* ... and Windows XP's session-change notifications: ExWinlogon.dll as a
+       winlogon notification package (Section 10h). */
+    InstallSessionNotifications(rec);
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -4179,6 +4280,7 @@ static void DoUninstall(void)
     RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
     RemoveKernelDriver();                                  /* Section 10g */
+    RemoveSessionNotifications();                          /* Section 10h */
     ProgressStep();
 
     /* ---- 3. Put Windows' own files back: the augmented system DLLs and the

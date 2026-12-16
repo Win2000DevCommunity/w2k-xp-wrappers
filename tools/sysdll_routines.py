@@ -642,10 +642,153 @@ QUERY_INFORMATION_PROCESS = Routine(
         ("",          "E9 56 FF FF FF", "jmp native", "the caller's own arguments to ntdll's own service"),
     ))
 
+# ---------------------------------------------------------------------------
+# ntdll: LdrInitializeThunk -- every Windows program gets kernel32, as Windows
+# XP's loader gives it.
+#
+# How a thread starts (the same on both systems): the kernel delivers each new
+# thread's loader initialisation as a user APC through KiUserApcDispatcher,
+# which calls LdrInitializeThunk with the thread's CONTEXT record 16 bytes
+# above its return address (and in EDI), then NtContinue(CONTEXT). For a
+# process's first thread that CONTEXT starts at kernel32!BaseProcessStartThunk
+# -- an address CreateProcess took from the PARENT's kernel32 -- with the
+# image's entry point in EAX.
+#
+# What Windows XP does (ntdll 5.1.2600.5512, LdrpInitializeProcess, read with
+# its symbols): for an image of the Windows GUI or console subsystem
+# (OptionalHeader.Subsystem 2 or 3) it loads kernel32.dll itself, before it
+# walks the image's imports (LdrpLoadDll; a failure fails the process's
+# initialisation: STATUS_APP_INIT_FAILURE, then the process ends). Windows
+# 2000's LdrpInitializeProcess has no such step: kernel32 is loaded only when
+# the image's imports reach it. An image without imports -- a packer's stub
+# that finds everything at run time, as AnyDesk's does -- then starts at an
+# address where nothing is mapped and dies at its first instruction (observed:
+# AnyDesk 9.8.5 on Windows 2000, an access violation executing
+# kernel32!BaseProcessStartThunk, 0x7C57B70C, with the entry point in EAX).
+#
+# The routine reroutes ntdll's LdrInitializeThunk (the kernel finds the loader
+# entry by this export's name when it maps ntdll at boot):
+#   * it notes whether this is the process's first thread -- PEB->Ldr is NULL
+#     until LdrpInitializeProcess has set it -- in EBX;
+#   * it runs Windows 2000's own LdrInitializeThunk on exactly the stack that
+#     code expects: KiUserApcDispatcher's return address is kept in ESI and
+#     replaced by the routine's own continuation, so the three arguments and
+#     the CONTEXT 16 bytes above stay where they were; LdrpInitialize returns
+#     there with ESP at the CONTEXT;
+#   * on the first thread of a GUI or console image it loads kernel32.dll
+#     (LdrLoadDll with the default search path; for every image that imports
+#     kernel32 -- nearly all -- that only finds the copy already loaded). A
+#     failure ends the process as Windows XP ends it: the hard error
+#     STATUS_APP_INIT_FAILURE with the status, then NtTerminateProcess;
+#   * it jumps back into KiUserApcDispatcher with ESP at the CONTEXT and EDI
+#     unchanged, which then calls NtContinue exactly as before.
+# Native images (smss, csrss, autochk: subsystem 1) and every later thread
+# pass through untouched. The one difference from XP is the moment: XP loads
+# kernel32 before the image's imports, the routine after the process's
+# initialisation -- for an image whose imports do not reach kernel32 there
+# are no other DLLs whose order could differ.
+# ---------------------------------------------------------------------------
+
+IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
+IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
+# ntstatus.h: what Windows XP's loader reports when a process cannot be
+# initialised (its hard error, with the failing status as the one parameter).
+STATUS_APP_INIT_FAILURE = 0xC0000145
+# The DLL every Windows program gets, as the routine builds its name on the
+# stack (UTF-16, 24 bytes, no terminating NUL: a UNICODE_STRING needs none).
+KERNEL32_NAME = "kernel32.dll"
+
+LOADER_INITIALIZE_THUNK = Routine(
+    "InitializeThunk",
+    ("LdrInitializeThunk",),
+    "VOID LdrInitializeThunk(NormalContext, SystemArgument1, SystemArgument2), called by KiUserApcDispatcher "
+    "with the thread's CONTEXT 16 bytes up: ntdll's own loader initialisation, then -- on the first thread of a "
+    "Windows GUI or console image -- kernel32.dll loaded as Windows XP's loader loads it for every such image",
+    (
+        # entry header
+        ("",          "E9 0B 00 00 00", "{disp32} jmp body",
+         "entry: to the body (the shape in-place interceptors relocate)"),
+        ("",          "CC CC CC CC CC CC CC CC CC CC CC", ".fill 11, 1, 0xCC",
+         "11 x INT3, never executed: the rest of the 16 bytes interceptors read"),
+        # body -- on entry from KiUserApcDispatcher: [esp] its return address,
+        # [esp+4] NormalContext, [esp+8] SystemArgument1, [esp+0Ch]
+        # SystemArgument2, [esp+10h] the thread's CONTEXT record (EDI = its
+        # address; KiUserApcDispatcher needs EDI back unchanged)
+        ("body",      "64 A1 30 00 00 00", "mov eax, dword ptr fs:[0x30]", "EAX = the PEB"),
+        ("",          "31 DB", "xor ebx, ebx", ""),
+        ("",          "83 78 0C 00", "cmp dword ptr [eax+0x0C], 0",
+         "PEB->Ldr still NULL: the process's first thread, its loader not initialised yet"),
+        ("",          "0F 94 C3", "sete bl",
+         "EBX = 1 on the first thread (EBX survives the call below: stdcall callee-saved)"),
+        ("",          "5E", "pop esi",
+         "ESI = KiUserApcDispatcher's return address (callee-saved as well)"),
+        ("",          Call("LdrInitializeThunk"), "call LdrInitializeThunk",
+         "Windows 2000's own code on the very stack it expects -- our continuation in place of the return "
+         "address, the arguments and the CONTEXT where they were; its LdrpInitialize returns here with "
+         "\"ret 0Ch\", ESP at the CONTEXT"),
+        ("",          "85 DB", "test ebx, ebx", ""),
+        ("",          "74 5E", "je done", "a later thread: nothing more to do"),
+        ("",          "64 A1 30 00 00 00", "mov eax, dword ptr fs:[0x30]", "EAX = the PEB"),
+        ("",          "FF 70 08", "push dword ptr [eax+0x08]", "PEB->ImageBaseAddress"),
+        ("",          Call("RtlImageNtHeader"), "call RtlImageNtHeader", "EAX = the image's IMAGE_NT_HEADERS"),
+        ("",          "85 C0", "test eax, eax", ""),
+        ("",          "74 4C", "je done", "no NT headers: leave the process as Windows 2000 has it"),
+        ("",          "0F B7 40 5C", "movzx eax, word ptr [eax+0x5C]", "OptionalHeader.Subsystem"),
+        ("",          "83 F8 02", "cmp eax, 2", "IMAGE_SUBSYSTEM_WINDOWS_GUI?"),
+        ("",          "74 05", "je load_kernel32", ""),
+        ("",          "83 F8 03", "cmp eax, 3", "IMAGE_SUBSYSTEM_WINDOWS_CUI?"),
+        ("",          "75 3E", "jne done", "native (smss, csrss, autochk) or another subsystem: no kernel32"),
+        # LdrLoadDll(DllPath NULL, DllCharacteristics NULL, &L"kernel32.dll",
+        # &DllHandle): the name pushed as data, two UTF-16 characters a push
+        ("load_kernel32", "68 6C 00 6C 00", "push 0x006C006C", "L\"ll\" (the name's last two characters)"),
+        ("",          "68 2E 00 64 00", "push 0x0064002E", "L\".d\""),
+        ("",          "68 33 00 32 00", "push 0x00320033", "L\"32\""),
+        ("",          "68 65 00 6C 00", "push 0x006C0065", "L\"el\""),
+        ("",          "68 72 00 6E 00", "push 0x006E0072", "L\"rn\""),
+        ("",          "68 6B 00 65 00", "push 0x0065006B", "L\"ke\": ESP now points at L\"kernel32.dll\""),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the name's 24 bytes (4-byte aligned, as the stack is)"),
+        ("",          "51", "push ecx", "UNICODE_STRING.Buffer"),
+        ("",          "68 18 00 18 00", "push 0x00180018", "UNICODE_STRING.Length and .MaximumLength: 24 bytes"),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the UNICODE_STRING"),
+        ("",          "6A 00", "push 0", "the DLL handle LdrLoadDll writes"),
+        ("",          "89 E2", "mov edx, esp", "EDX = its address"),
+        ("",          "52", "push edx", "DllHandle"),
+        ("",          "51", "push ecx", "DllName"),
+        ("",          "6A 00", "push 0", "DllCharacteristics: none"),
+        ("",          "6A 00", "push 0", "DllPath: NULL, the process's default search path"),
+        ("",          Call("LdrLoadDll"), "call LdrLoadDll",
+         "load kernel32 (or find the copy the image's imports loaded); pops its 4 arguments"),
+        ("",          "83 C4 24", "add esp, 0x24", "drop the handle (4), the UNICODE_STRING (8) and the name (24)"),
+        ("",          "85 C0", "test eax, eax", ""),
+        ("",          "7C 02", "jl load_failed", "Windows XP fails the process's initialisation then"),
+        ("done",      "FF E6", "jmp esi",
+         "back into KiUserApcDispatcher, ESP at the CONTEXT and EDI as it was: it calls NtContinue(CONTEXT)"),
+        # NtRaiseHardError(STATUS_APP_INIT_FAILURE, 1, 0, &status, OptionOk,
+        # &response), then NtTerminateProcess(NtCurrentProcess(), status)
+        ("load_failed", "89 C3", "mov ebx, eax", "EBX = LdrLoadDll's status"),
+        ("",          "53", "push ebx", "the hard error's one parameter: the status"),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the parameter array"),
+        ("",          "6A 00", "push 0", "the response NtRaiseHardError writes"),
+        ("",          "89 E2", "mov edx, esp", "EDX = its address"),
+        ("",          "52", "push edx", "Response"),
+        ("",          "6A 01", "push 1", "ValidResponseOptions: OptionOk"),
+        ("",          "51", "push ecx", "Parameters"),
+        ("",          "6A 00", "push 0", "UnicodeStringParameterMask: none"),
+        ("",          "6A 01", "push 1", "NumberOfParameters"),
+        ("",          "68 45 01 00 C0", "push 0xC0000145", "ErrorStatus: STATUS_APP_INIT_FAILURE"),
+        ("",          Call("NtRaiseHardError"), "call NtRaiseHardError",
+         "\"The application failed to initialize properly\", as Windows XP reports it"),
+        ("",          "53", "push ebx", "ExitStatus: the status"),
+        ("",          "6A FF", "push -1", "ProcessHandle: NtCurrentProcess()"),
+        ("",          Call("NtTerminateProcess"), "call NtTerminateProcess", "end the process (does not return)"),
+        ("",          "83 C4 08", "add esp, 8", "(not reached) drop the parameter and the response"),
+        ("",          "FF E6", "jmp esi", "(not reached) the stack as KiUserApcDispatcher expects it"),
+    ))
+
 # Every routine, by name.
 CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX,
                                                    WAIT_FOR_MULTIPLE_OBJECTS, QUERY_SYSTEM_INFORMATION,
-                                                   QUERY_INFORMATION_PROCESS)}
+                                                   QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK)}
 
 
 def routine_at(image_bytes_at, rva, export_code_rva):

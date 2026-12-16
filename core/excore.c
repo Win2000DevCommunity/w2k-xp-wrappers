@@ -14,6 +14,9 @@
                                                           ExCoreRedirectImport)
       * the running executable's path, lock-free        (ExCoreGetProcess-
                                                           ImagePath)
+      * the record of session changes (logon, logoff,
+        lock, unlock) between winlogon and the modules
+        that tell programs about them                   (exsession.c)
       * the printf-style formatting engine              (exformat.c)
 
   Keeping these here means the suite's locale handling and native-call

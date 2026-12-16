@@ -18,3 +18,5 @@ EXPORTS
     ExCoreFindImportSlot
     ExCoreRedirectImport
     ExCoreGetProcessImagePath
+    ExCoreReportSessionChange
+    ExCoreWatchSessionChanges

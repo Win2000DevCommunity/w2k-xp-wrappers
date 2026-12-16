@@ -3,83 +3,14 @@
  *
  * Small, self-contained kernel32 entry points that Windows XP added and
  * Windows 2000 lacks, each implemented genuinely on primitives Windows 2000
- * already provides. Begins with the fiber teardown call; NUMA topology queries
- * follow once their shape is confirmed.
+ * already provides. (Windows XP's fiber conversion -- ConvertFiberToThread
+ * and the thread state it relies on -- lives in exkernel_fiber.c.)
  *============================================================================*/
 #include "excore.h"
 
 #define ERROR_INVALID_PARAMETER_ 87
 
-/* Windows 2000 kernel32 primitives this module builds on. */
-__declspec(dllimport) HANDLE WINAPI GetProcessHeap(void);
-__declspec(dllimport) BOOL   WINAPI HeapFree(HANDLE hHeap, DWORD dwFlags, PVOID lpMem);
-__declspec(dllimport) BOOL   WINAPI HeapValidate(HANDLE hHeap, DWORD dwFlags, const void *lpMem);
-__declspec(dllimport) VOID   WINAPI SetLastError(DWORD dwErrCode);
-
-/*--------------------------------------------------------------------------
- * ConvertFiberToThread
- *
- * Undoes ConvertThreadToFiber: releases the fiber state the current thread was
- * given and returns the thread to being an ordinary (non-fiber) thread. Windows
- * XP added this; Windows 2000 ships only ConvertThreadToFiber.
- *
- * ConvertThreadToFiber on Windows 2000 (confirmed by RE) allocates a 0x2E4-byte
- * fiber record from the process heap and stores its pointer in the TEB at
- * NtTib.FiberData (offset 0x10 on x86); unlike Windows XP it sets no separate
- * "has fiber data" TEB flag. The faithful inverse on Windows 2000 is therefore:
- * if FiberData is set, free that record and clear the slot; otherwise the thread
- * was never converted, which is ERROR_INVALID_PARAMETER -- exactly what the
- * native call reports for that case. The fiber record was allocated from the
- * process heap, so GetProcessHeap()+HeapFree releases it (HeapFree is the
- * documented wrapper over the same RtlFreeHeap the allocation used).
- *
- * fs: is based at the TEB on x86, so a fixed fs-relative displacement reaches
- * the TEB field directly (the same technique the rest of the suite uses).
- *--------------------------------------------------------------------------*/
-BOOL WINAPI ExKernelConvertFiberToThread(void)
-{
-    PVOID  fiber;
-    HANDLE heap;
-
-    __asm__ volatile ("movl %%fs:0x10, %0" : "=r"(fiber));   /* TEB->NtTib.FiberData */
-
-    /*
-     * Decide whether this thread is really a fiber.
-     *
-     * Windows XP records fiber state in a dedicated TEB flag
-     * (SameTebFlags.HasFiberData) and its ConvertFiberToThread simply tests that
-     * bit. Windows 2000's ConvertThreadToFiber sets no such flag (confirmed by
-     * RE of the W2K kernel32); it only stores the FIBER record pointer in
-     * NtTib.FiberData. We therefore cannot mirror XP's flag test and must recover
-     * the state from the pointer slot alone.
-     *
-     * That slot is NOT reliably zero on a thread that was never converted: it
-     * aliases NtTib.Version (the two overlap in a union at NtTib offset 0x10), so
-     * an ordinary thread can present a small non-pointer value there. On Windows
-     * 2000 a never-converted thread was measured to carry NtTib.Version == 0x1E00
-     * in that slot (confirmed by a live diagnostic run), so a bare NULL test
-     * wrongly classifies a normal thread as a fiber. Instead we accept the thread
-     * as a fiber only when the slot
-     * points at a live allocation in the process heap, which is exactly what
-     * ConvertThreadToFiber leaves behind (it allocates the ~0x2E4-byte FIBER
-     * record from the process heap). A NULL slot, or a non-heap Version value, is
-     * rejected with ERROR_INVALID_PARAMETER -- the native result for a non-fiber
-     * thread.
-     *
-     * HeapValidate must not be handed a NULL block: with lpMem == NULL it
-     * validates the entire heap and returns TRUE, so the explicit NULL guard
-     * below has to precede the heap check.
-     */
-    heap = GetProcessHeap();
-    if (fiber == NULL || !HeapValidate(heap, 0, fiber)) {
-        SetLastError(ERROR_INVALID_PARAMETER_);
-        return FALSE;
-    }
-
-    __asm__ volatile ("movl $0, %%fs:0x10" ::: "memory");    /* clear FiberData */
-    HeapFree(heap, 0, fiber);
-    return TRUE;
-}
+__declspec(dllimport) VOID WINAPI SetLastError(DWORD dwErrCode);
 
 /*--------------------------------------------------------------------------
  * GetCPFileNameFromRegistry

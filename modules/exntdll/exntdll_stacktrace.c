@@ -64,15 +64,23 @@
  * when it loaded it. The look takes the loader lock only if it is free
  * (RtlTryEnterCriticalSection): a thread that takes a stack trace may hold a
  * lock the loader's owner is waiting for, and must not wait for the loader in
- * turn. When the lock is busy, the address is looked up in the memory map
- * instead (NtQueryVirtualMemory): an address inside an image mapping marks
- * that image's megabytes -- all of the image, its regions found in the map --
- * as the loader would have. (A return address in a megabyte that only an image
- * never looked up shares, past that image's end, therefore counts only once
- * the image is marked: a trace taken in that window, while another thread
- * loads a module, is shorter than XP's.) The marks are bytes, set to 1 and
- * never cleared, so that threads marking at once cannot undo each other's
- * marks.
+ * turn. When the lock is busy, the megabyte the address names (XP's index:
+ * the low 2 GB, so an address past 2 GB names the megabyte 2 GB below it) is
+ * looked up in the memory map instead (NtQueryVirtualMemory, region by
+ * region): every image mapping found in that megabyte -- one the address lies
+ * in, or one that merely touches the megabyte, before or past the address --
+ * marks that image's megabytes, all of the image, as the loader marked them
+ * when it mapped it. The answer is then XP's for every address. The marks are
+ * bytes, set to 1 and never cleared, so that threads marking at once cannot
+ * undo each other's marks.
+ *
+ * Two departures remain, both about modules XP's loader saw and this code
+ * cannot: a module loaded and unloaded again between two looks (XP's mark
+ * stays after FreeLibrary; this code never saw the module), and, while the
+ * loader lock is busy, an image mapped by other means than the loader
+ * (NtMapViewOfSection of an image section), which XP's loader never marked
+ * and the memory map shows like any other. A return address into either is
+ * not a frame a running thread can return to.
  *
  * Every read of the walk lies between this function's own frame and the
  * thread's StackBase -- stack the thread has already used, so committed
@@ -95,6 +103,7 @@
 #define FRAME_RECORD_BYTES                8             /* saved frame pointer + return address */
 #define MAXIMUM_MODULES_WALKED            4096          /* far more than a process loads */
 #define MAXIMUM_IMAGE_REGIONS             256           /* far more than an image's sections */
+#define MAXIMUM_MEGABYTE_REGIONS          256           /* a megabyte's pages: a region is a page or more */
 
 /* TEB and PEB fields (x86, the same on Windows 2000 and XP). */
 #define TEB_STACK_BASE_OFFSET             0x04          /* NtTib.StackBase  */
@@ -200,30 +209,60 @@ static BOOL MarkLoadedModules(void)
     return TRUE;
 }
 
-/* For the loader lock busy on another thread: is the address inside an image
-   mapping? Then its module has been loaded, and its whole image -- the
-   regions from its allocation base on that share that base -- is marked, as
-   the loader would have marked it when it mapped it. Only the memory map is
-   read (NtQueryVirtualMemory), never the image itself. */
-static BOOL MarkImageContaining(ULONG_PTR address)
+/* Marks the whole image one of whose regions the memory map has just shown:
+   every region from the image's allocation base on that shares that base,
+   as the loader marked the module when it mapped it. Returns the address
+   just past the image's last region. */
+static ULONG_PTR MarkWholeImage(const EXNT_MEMORY_BASIC_INFORMATION *imageRegion)
 {
     EXNT_MEMORY_BASIC_INFORMATION region;
-    ULONG_PTR imageBase, imageEnd;
+    ULONG_PTR imageBase = (ULONG_PTR)imageRegion->AllocationBase;
+    ULONG_PTR imageEnd = (ULONG_PTR)imageRegion->BaseAddress + imageRegion->RegionSize;
     ULONG regionsWalked = 0;
 
-    if (g_queryVirtualMemory(CURRENT_PROCESS_HANDLE, (PVOID)address, MEMORY_BASIC_INFORMATION_CLASS,
-                             &region, sizeof(region), NULL) < 0 ||
-        region.Type != MEMORY_TYPE_IMAGE)
-        return FALSE;
-    imageBase = (ULONG_PTR)region.AllocationBase;
-    imageEnd = (ULONG_PTR)region.BaseAddress + region.RegionSize;
     while (regionsWalked++ < MAXIMUM_IMAGE_REGIONS &&
            g_queryVirtualMemory(CURRENT_PROCESS_HANDLE, (PVOID)imageEnd, MEMORY_BASIC_INFORMATION_CLASS,
                                 &region, sizeof(region), NULL) >= 0 &&
            (ULONG_PTR)region.AllocationBase == imageBase && region.RegionSize != 0)
         imageEnd = (ULONG_PTR)region.BaseAddress + region.RegionSize;
     MarkModuleMegabytes(imageBase, imageEnd - imageBase);
-    return TRUE;
+    return imageEnd;
+}
+
+/* For the loader lock busy on another thread: does a module's image touch
+   the megabyte XP's index names? (The index keeps 11 bits, so it always
+   names a megabyte of the low 2 GB: an address past 2 GB names the one 2 GB
+   below it, as on XP.) XP's loader marked every megabyte an image touches
+   when it mapped the module, and the memory map shows the same thing: the
+   megabyte's regions, read one after the other with NtQueryVirtualMemory
+   (the map only, never the memory), include an image mapping exactly when a
+   mapped image touches the megabyte -- whether the address itself lies in the
+   image, in the megabyte past its end, or in the megabyte before its start.
+   Every image found there is marked whole. */
+static BOOL MarkImagesInMegabyte(ULONG regionIndex)
+{
+    EXNT_MEMORY_BASIC_INFORMATION region;
+    ULONG_PTR megabyteStart = (ULONG_PTR)regionIndex << MEGABYTE_SHIFT;
+    ULONG_PTR megabyteEnd = megabyteStart + ((ULONG_PTR)1 << MEGABYTE_SHIFT);
+    ULONG_PTR queriedAddress = megabyteStart;
+    ULONG regionsWalked = 0;
+
+    while (queriedAddress < megabyteEnd && regionsWalked++ < MAXIMUM_MEGABYTE_REGIONS) {
+        ULONG_PTR regionEnd;
+
+        /* Past the highest user address (the last megabyte of 2 GB holds the
+           system's no-access pages) the query fails: nothing more to find. */
+        if (g_queryVirtualMemory(CURRENT_PROCESS_HANDLE, (PVOID)queriedAddress, MEMORY_BASIC_INFORMATION_CLASS,
+                                 &region, sizeof(region), NULL) < 0 || region.RegionSize == 0)
+            break;
+        regionEnd = (ULONG_PTR)region.BaseAddress + region.RegionSize;
+        if (region.Type == MEMORY_TYPE_IMAGE)
+            regionEnd = MarkWholeImage(&region);
+        if (regionEnd <= queriedAddress)                    /* a map that does not move on */
+            break;
+        queriedAddress = regionEnd;
+    }
+    return g_moduleMegabytes[regionIndex] != 0;
 }
 
 /* XP's RtlpStkIsPointerInDllRange, with the marks made as described above. */
@@ -237,7 +276,7 @@ static BOOL IsAddressInModuleMegabytes(ULONG_PTR address)
         return FALSE;
     if (MarkLoadedModules())
         return g_moduleMegabytes[regionIndex] != 0;
-    return MarkImageContaining(address);
+    return MarkImagesInMegabyte(regionIndex);
 }
 
 /*----------------------------------------------------------------------------

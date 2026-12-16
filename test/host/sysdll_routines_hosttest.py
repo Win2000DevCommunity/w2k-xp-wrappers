@@ -37,8 +37,23 @@ For every routine of the catalogue:
         driver's "not served here" (STATUS_INVALID_INFO_CLASS), after which
         ntdll's own service answers with the caller's four arguments; when
         the device cannot be opened, ntdll's own service answers all three;
+      - the loader routine (LdrInitializeThunk), called the way
+        KiUserApcDispatcher calls it (its return address, three arguments,
+        the thread's CONTEXT 16 bytes up, EDI pointing at it): ntdll's own
+        LdrInitializeThunk is reached once with that very layout -- the
+        arguments in place, the CONTEXT 16 bytes above its return address --
+        and control comes back to the dispatcher with ESP at the CONTEXT and
+        EDI unchanged; on a process's first thread (PEB->Ldr NULL on entry)
+        of a Windows GUI or console image, and only then, kernel32.dll is
+        loaded (LdrLoadDll: default path, no characteristics, a
+        UNICODE_STRING of 24 bytes, WCHAR-aligned, holding "kernel32.dll");
+        native images, other subsystems, images without NT headers and later
+        threads load nothing; a failed load ends the process as Windows XP's
+        loader does (the hard error STATUS_APP_INIT_FAILURE with the status,
+        then NtTerminateProcess of the current process with it);
       - it pops exactly its arguments (stdcall) and leaves EBX, ESI, EDI, EBP
-        as they were;
+        as they were (the loader routine: EDI, the one register the
+        dispatcher reads afterwards);
   * intercepted the way Chromium's sandbox intercepts a function that is not a
     system-service stub (sandbox/win/src/service_resolver_32.cc, relaxed
     interceptions): the 16 bytes at the entry copied into a thunk with the
@@ -109,6 +124,7 @@ CONTRACTS = {
                                "request_bytes": sysdll_routines.EXNTOS_QUERY_REQUEST_BYTES,
                                "sample": {"SystemInformation": 0x00340000, "Length": 0x00010000,
                                           "ReturnLength": 0x0012FF40}},
+    "InitializeThunk": {"kind": "loader_thunk"},
     "QueryInformationProcess": {"kind": "query", "service": "NtQueryInformationProcess",
                                 "arguments": ("ProcessHandle", "ProcessInformationClass", "ProcessInformation",
                                               "Length", "ReturnLength"),
@@ -532,7 +548,182 @@ def query_contract_checks(routine, intercepted):
                       routine.name, how, information_class, status), "%r %#x" % (calls, eax))
 
 
-CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks, "query": query_contract_checks}
+# ---------------------------------------------------------------------------
+# The loader routine (LdrInitializeThunk)
+# ---------------------------------------------------------------------------
+GDT_BASE = 0x0C000000
+TEB_BASE = 0x0D000000
+PEB_BASE = 0x0D001000
+IMAGE_HEADERS = 0x0E000000           # the "program": its IMAGE_NT_HEADERS live here
+DISPATCHER_CONTINUATION = 0x41000000 # KiUserApcDispatcher's instruction after its call
+CONTEXT_MARKER = bytes(range(0x40))  # the CONTEXT record's first bytes, as a marker
+LOADER_DATA = 0x0D002000             # what LdrpInitializeProcess puts in PEB->Ldr
+KERNEL32_HANDLE = 0x7C570000
+STATUS_DLL_NOT_FOUND = 0xC0000135
+STATUS_IMAGE_NOT_AT_BASE = 0x40000003
+# Each ntdll export the routine calls gets its own stand-in in the pretend DLL.
+LOADER_STAND_INS = {"LdrInitializeThunk": 0x1000, "RtlImageNtHeader": 0x1100, "LdrLoadDll": 0x1200,
+                    "NtRaiseHardError": 0x1300, "NtTerminateProcess": 0x1400}
+
+
+class LoaderThunkEmulation:
+    """The routine in a pretend ntdll with a stand-in for each export it calls
+    and a thread to start: a TEB/PEB (FS through a GDT, as Windows gives it),
+    a program image whose NT headers carry a chosen subsystem, and the stack
+    KiUserApcDispatcher builds -- its return address, three arguments and the
+    thread's CONTEXT record above them."""
+
+    def __init__(self, routine, first_thread, subsystem, has_nt_headers=True, load_status=0):
+        self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+        uc = self.uc
+        for base, size in ((IMAGE_BASE, IMAGE_SIZE), (THUNK_ADDRESS, 0x1000), (STACK_BASE, STACK_SIZE),
+                           (DISPATCHER_CONTINUATION, 0x1000), (TEB_BASE, 0x3000), (IMAGE_HEADERS, 0x1000)):
+            uc.mem_map(base, size)
+        self._point_fs_at(TEB_BASE)
+        uc.mem_write(TEB_BASE + 0x18, struct.pack("<I", TEB_BASE))            # NT_TIB.Self
+        uc.mem_write(TEB_BASE + 0x30, struct.pack("<I", PEB_BASE))            # TEB.ProcessEnvironmentBlock
+        uc.mem_write(PEB_BASE + 0x08, struct.pack("<I", IMAGE_HEADERS - 0x80))  # PEB.ImageBaseAddress
+        uc.mem_write(PEB_BASE + 0x0C, struct.pack("<I", 0 if first_thread else LOADER_DATA))  # PEB.Ldr
+        uc.mem_write(IMAGE_HEADERS + 0x5C, struct.pack("<H", subsystem))       # OptionalHeader.Subsystem
+        placed = routine.resolved(ROUTINE_RVA, LOADER_STAND_INS.__getitem__)
+        uc.mem_write(IMAGE_BASE + ROUTINE_RVA, placed)
+        # Stand-ins: the original thunk returns as LdrpInitialize does (ret 0Ch);
+        # RtlImageNtHeader answers the headers (or NULL); LdrLoadDll answers
+        # load_status; NtRaiseHardError answers 0; NtTerminateProcess ends the
+        # emulation (it does not return for the current process).
+        nt_headers = IMAGE_HEADERS if has_nt_headers else 0
+        code = {"LdrInitializeThunk": b"\xC2\x0C\x00",
+                "RtlImageNtHeader": b"\xB8" + struct.pack("<I", nt_headers) + b"\xC2\x04\x00",
+                "LdrLoadDll": b"\xB8" + struct.pack("<I", load_status) + b"\xC2\x10\x00",
+                "NtRaiseHardError": b"\x31\xC0\xC2\x18\x00",
+                "NtTerminateProcess": b"\x31\xC0\xC2\x08\x00"}
+        for name, rva in LOADER_STAND_INS.items():
+            uc.mem_write(IMAGE_BASE + rva, code[name])
+            uc.hook_add(unicorn.UC_HOOK_CODE, self._on_stand_in, user_data=name,
+                        begin=IMAGE_BASE + rva, end=IMAGE_BASE + rva)
+        self.calls = []                  # (export name, details)
+        self.first_thread = first_thread
+        self.terminated = False
+
+    _point_fs_at = None                  # bound below to the shared GDT helper
+
+    def _on_stand_in(self, uc, address, size, name):
+        esp = uc.reg_read(X86.UC_X86_REG_ESP)
+        def dword(at):
+            return struct.unpack("<I", bytes(uc.mem_read(at, 4)))[0]
+        if name == "LdrInitializeThunk":
+            context_at = esp + 0x10
+            details = {"arguments": (dword(esp + 4), dword(esp + 8), dword(esp + 12)),
+                       "context_in_place": bytes(uc.mem_read(context_at, len(CONTEXT_MARKER))) == CONTEXT_MARKER,
+                       "context_address": context_at}
+            if self.first_thread:                                      # LdrpInitializeProcess sets PEB->Ldr
+                uc.mem_write(PEB_BASE + 0x0C, struct.pack("<I", LOADER_DATA))
+        elif name == "RtlImageNtHeader":
+            details = {"base": dword(esp + 4)}
+        elif name == "LdrLoadDll":
+            path, characteristics, unicode_string, handle_out = (dword(esp + 4 * i) for i in range(1, 5))
+            length, maximum = struct.unpack("<HH", bytes(uc.mem_read(unicode_string, 4)))
+            buffer = dword(unicode_string + 4)
+            text = bytes(uc.mem_read(buffer, length)).decode("utf-16-le", errors="replace")
+            uc.mem_write(handle_out, struct.pack("<I", KERNEL32_HANDLE))
+            details = {"path": path, "characteristics": characteristics, "length": length, "maximum": maximum,
+                       "aligned": buffer % 2 == 0 and buffer % 4 == 0, "name": text}
+        elif name == "NtRaiseHardError":
+            status, count, mask, parameters, options, response = (dword(esp + 4 * i) for i in range(1, 7))
+            details = {"status": status, "count": count, "mask": mask, "parameter": dword(parameters),
+                       "options": options, "response_writable": response != 0}
+        else:                                                          # NtTerminateProcess
+            details = {"process": dword(esp + 4), "exit_status": dword(esp + 8)}
+            self.terminated = True
+            uc.emu_stop()
+        self.calls.append((name, details))
+
+    def start_thread(self, entry):
+        """Call the routine as KiUserApcDispatcher does; returns (reached the
+        dispatcher's continuation, ESP there, the CONTEXT's address, EDI there)."""
+        esp = STACK_BASE + STACK_SIZE - 0x1000
+        context_at = esp + 0x10
+        frame = struct.pack("<IIII", DISPATCHER_CONTINUATION, 0x00000000, 0x77F80000, 0x00000000)
+        self.uc.mem_write(esp, frame + CONTEXT_MARKER)
+        self.uc.reg_write(X86.UC_X86_REG_ESP, esp)
+        self.uc.reg_write(X86.UC_X86_REG_EDI, context_at)            # the dispatcher's own EDI
+        self.uc.reg_write(X86.UC_X86_REG_EBP, 0x0E0E0E0E)
+        self.uc.emu_start(entry, DISPATCHER_CONTINUATION, count=2000)
+        eip = self.uc.reg_read(X86.UC_X86_REG_EIP)
+        return (eip == DISPATCHER_CONTINUATION and not self.terminated, self.uc.reg_read(X86.UC_X86_REG_ESP),
+                context_at, self.uc.reg_read(X86.UC_X86_REG_EDI))
+
+    def intercept_like_chromium(self):
+        return Emulation.intercept_like_chromium(self)
+
+
+def _bind_gdt_helper():
+    """Reuse the PE emulator's GDT set-up (FS based at the TEB) for the
+    loader routine's emulation."""
+    import pe_emulator
+    LoaderThunkEmulation._point_fs_at = pe_emulator.PeEmulator._point_fs_at
+
+
+def loader_thunk_contract_checks(routine, intercepted):
+    _bind_gdt_helper()
+    how = "intercepted like Chromium" if intercepted else "called"
+    cases = []
+    for subsystem, name in ((2, "GUI"), (3, "console")):
+        cases.append(("first thread, %s image" % name, dict(first_thread=True, subsystem=subsystem), True))
+    for subsystem in (0, 1, 5, 7, 9, 10, 0xFFFF):
+        cases.append(("first thread, subsystem %d" % subsystem, dict(first_thread=True, subsystem=subsystem), False))
+    cases.append(("first thread, no NT headers", dict(first_thread=True, subsystem=2, has_nt_headers=False), False))
+    for subsystem in (1, 2, 3):
+        cases.append(("later thread, subsystem %d" % subsystem, dict(first_thread=False, subsystem=subsystem), False))
+    cases.append(("first thread, GUI image, a status above 0",
+                  dict(first_thread=True, subsystem=2, load_status=STATUS_IMAGE_NOT_AT_BASE), True))
+    for description, settings, loads in cases:
+        emulation = LoaderThunkEmulation(routine, **settings)
+        entry = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+        returned, esp, context_at, edi = emulation.start_thread(entry)
+        names = [name for name, _ in emulation.calls]
+        thunk = [details for name, details in emulation.calls if name == "LdrInitializeThunk"]
+        check(len(thunk) == 1 and thunk[0]["context_in_place"] and thunk[0]["context_address"] == context_at and
+              thunk[0]["arguments"] == (0x00000000, 0x77F80000, 0x00000000),
+              "%s (%s): ntdll's own LdrInitializeThunk once, on the dispatcher's very stack (%s)" % (
+                  routine.name, how, description), str(thunk))
+        check(returned and esp == context_at and edi == context_at,
+              "%s (%s): back into the dispatcher with ESP at the CONTEXT and EDI unchanged (%s)" % (
+                  routine.name, how, description), "returned=%s esp=%08X context=%08X edi=%08X" % (
+                  returned, esp, context_at, edi))
+        loads_seen = [details for name, details in emulation.calls if name == "LdrLoadDll"]
+        if loads:
+            check(len(loads_seen) == 1 and loads_seen[0] == {"path": 0, "characteristics": 0, "length": 24,
+                                                             "maximum": 24, "aligned": True,
+                                                             "name": sysdll_routines.KERNEL32_NAME},
+                  "%s (%s): kernel32.dll loaded as Windows XP's loader loads it (%s)" % (routine.name, how,
+                                                                                         description),
+                  str(loads_seen))
+            check(names[:3] == ["LdrInitializeThunk", "RtlImageNtHeader", "LdrLoadDll"] and len(names) == 3,
+                  "%s (%s): the loader first, then the image's headers, then kernel32 (%s)" % (
+                      routine.name, how, description), str(names))
+        else:
+            check(not loads_seen and "NtRaiseHardError" not in names and "NtTerminateProcess" not in names,
+                  "%s (%s): nothing loaded (%s)" % (routine.name, how, description), str(names))
+    # A failed load ends the process as Windows XP ends it.
+    for status in (STATUS_DLL_NOT_FOUND, 0xC0000017, 0x80000000, 0xFFFFFFFF):
+        emulation = LoaderThunkEmulation(routine, first_thread=True, subsystem=2, load_status=status)
+        entry = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+        returned, _, _, _ = emulation.start_thread(entry)
+        names = [name for name, _ in emulation.calls]
+        details = dict(emulation.calls)
+        check(not returned and names == ["LdrInitializeThunk", "RtlImageNtHeader", "LdrLoadDll",
+                                         "NtRaiseHardError", "NtTerminateProcess"] and
+              details["NtRaiseHardError"] == {"status": sysdll_routines.STATUS_APP_INIT_FAILURE, "count": 1,
+                                              "mask": 0, "parameter": status, "options": 1,
+                                              "response_writable": True} and
+              details["NtTerminateProcess"] == {"process": 0xFFFFFFFF, "exit_status": status},
+              "%s (%s): kernel32 failing to load (0x%08X) ends the process as Windows XP does" % (
+                  routine.name, how, status), str(emulation.calls))
+
+
+CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks, "query": query_contract_checks,
+                   "loader_thunk": loader_thunk_contract_checks}
 
 
 def main():

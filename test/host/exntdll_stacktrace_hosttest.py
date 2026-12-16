@@ -36,7 +36,9 @@ it reached every one:
     module's megabyte (so "on the stack" alone ends a walk); no module where
     the walk's first return address lies; modules loaded after the first
     walks; the loader lock held by another thread from the start (ExNtdll then
-    asks NtQueryVirtualMemory, served here from the module table).
+    asks NtQueryVirtualMemory about the megabyte's regions, served here from
+    the module table as Windows answers: an image's regions, free memory up
+    to the next allocation).
 
 ExNtdll's two documented departures are checked on their own: a walk whose
 own frame lies below the TEB's StackLimit answers 0 (XP reads no StackLimit;
@@ -240,7 +242,12 @@ class World:
                 elif STACK_BASE <= queried < STACK_BASE + STACK_SIZE:
                     answer = (queried & ~0xFFF, STACK_BASE, 0x04, 0x1000, MEM_COMMIT, 0x04, MEM_PRIVATE)
                 else:
-                    answer = (queried & ~0xFFF, 0, 0, 0x1000, MEM_FREE, 0x01, 0)
+                    # Free memory, as Windows answers it: from the queried
+                    # page up to the next allocation (a module or the stack).
+                    page = queried & ~0xFFF
+                    next_allocation = min([m.base & ~0xFFF for m in em.world_modules if (m.base & ~0xFFF) > page] +
+                                          ([STACK_BASE] if STACK_BASE > page else []) + [0x80000000])
+                    answer = (page, 0, 0, next_allocation - page, MEM_FREE, 0x01, 0)
                 em.uc.mem_write(information, struct.pack("<7I", *answer))
                 if return_length:
                     em.write_u32(return_length, 28)
@@ -610,6 +617,37 @@ def busy_loader_marks_whole_image():
           "(XP %r, ExNtdll %r)" % (xp[:1], ex[:1]))
 
 
+def busy_loader_answers_by_megabyte():
+    """With the loader lock busy, each address's megabyte -- XP's index, so
+    the low 2 GB -- is looked up in the memory map: the first look at it
+    answers as XP's loader marks do, wherever in the megabyte the address
+    lies. Each address is the first return address after the caller's, in a
+    world of its own (no megabyte marked by an earlier look)."""
+    bravo = next(m for m in SYNTHETIC_MODULES if m.name == "bravo.dll")
+    delta = next(m for m in SYNTHETIC_MODULES if m.name == "delta.dll")
+    addresses = {
+        "inside an image": delta.base + 0x1234,
+        "past an image, in its last megabyte": delta.base + delta.size + 0x100,
+        "before an image, in its first megabyte": (bravo.base & ~(MEGABYTE - 1)) + 0x100,
+        "past 2 GB, an image's megabyte 2 GB below": 0x80000000 + delta.base + 0x10,
+        "0xFFFFFFFF (index 0x7FF, foxtrot's megabyte)": 0xFFFFFFFF,
+        "past 2 GB, no image's megabyte 2 GB below": 0x80000000 + 0x40000000,
+        "no image's megabyte": 0x40000000,
+    }
+    for label, address in addresses.items():
+        world = World("loader lock busy, " + label, SYNTHETIC_MODULES, loader_lock_busy=True)
+        image = bytearray(RECORDS_IMAGE_END - CALL_ESP)
+        struct.pack_into("<IIII", image, RECORDS_START - CALL_ESP, RECORDS_START + 8, address & 0xFFFFFFFF,
+                         0, delta.base + 0x10)
+        case = Case(image, STACK_END_HIGHEST, RECORDS_START)
+        marked = world.marked_megabytes()
+        expected, _ = model_walk(case, 10, WALKER_FRAME, lambda a: ((a >> 20) & 0x7FF) in marked)
+        xp, ex = run_walk(world.xp, case, 10), run_walk(world.ex, case, 10)
+        check(xp[0] == len(expected) and ex == xp,
+              "loader lock busy, %s (%#x): XP %r, ExNtdll %r, the stated algorithm %d" % (
+                  label, address, xp[:1], ex[:1], len(expected)))
+
+
 def departures(rng, reasons):
     """ExNtdll's documented departures from XP, checked on their own."""
     world = World("departures", SYNTHETIC_MODULES)
@@ -671,17 +709,18 @@ def main():
         late.load(module)
         run_world(late, rng, options.cases // 8, reasons)
 
-    # The loader lock held by another thread throughout: ExNtdll looks
-    # addresses up with NtQueryVirtualMemory. Addresses past an image but in
-    # its megabyte, and past 2 GB, are XP's "in a module" by the megabyte
-    # alone; they are compared once their megabyte has been marked (below).
+    # The loader lock held by another thread throughout: ExNtdll looks the
+    # megabyte XP's index names up in the memory map (NtQueryVirtualMemory) --
+    # for addresses inside images, past or before an image in its megabyte,
+    # and past 2 GB (the index wraps) alike.
     busy = World("loader lock busy", SYNTHETIC_MODULES, loader_lock_busy=True)
-    run_world(busy, rng, options.cases // 2, reasons, Generator(rng, busy, allow_slack=False, allow_wrapping=False))
+    run_world(busy, rng, options.cases // 2, reasons)
     check(busy.ex.em.query_count > 0, "loader lock busy: ExNtdll asked NtQueryVirtualMemory (%d times)" %
           busy.ex.em.query_count)
-    run_world(busy, rng, options.cases // 4, reasons, Generator(rng, busy, allow_slack=False, allow_wrapping=False))
+    run_world(busy, rng, options.cases // 4, reasons)
 
     busy_loader_marks_whole_image()
+    busy_loader_answers_by_megabyte()
     departures(rng, reasons)
 
     # Every way a walk ends was reached.

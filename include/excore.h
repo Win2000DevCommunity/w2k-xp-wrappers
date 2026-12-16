@@ -353,6 +353,25 @@ EXCORE_API BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllNa
  */
 EXCORE_API LPCWSTR WINAPI ExCoreGetProcessImagePath(DWORD *lengthInCharacters);
 
+/*
+ * ExCoreReportSessionChange / ExCoreWatchSessionChanges
+ *   The record of Windows XP's session-change events -- logon, logoff, lock,
+ *   unlock -- on Windows 2000 (include/exsession.h, core/exsession.c).
+ *
+ *   ExCoreReportSessionChange records one event (eventType: WTS_SESSION_LOGON
+ *   and the other WTS_* codes; sessionId: the session it happened in). Only
+ *   ExWinlogon, ExWrapper's winlogon notification package, reports. Returns
+ *   TRUE once the event is recorded.
+ *
+ *   ExCoreWatchSessionChanges calls `callback` for every event recorded after
+ *   the call, in order, on one watcher thread per process (started by the
+ *   first call; every subscriber is called from it). Up to eight subscribers
+ *   per process. Returns FALSE when the subscription could not be made.
+ */
+typedef VOID (WINAPI *EXCORE_SESSION_CHANGE_CALLBACK)(DWORD eventType, DWORD sessionId, PVOID context);
+EXCORE_API BOOL WINAPI ExCoreReportSessionChange(DWORD eventType, DWORD sessionId);
+EXCORE_API BOOL WINAPI ExCoreWatchSessionChanges(EXCORE_SESSION_CHANGE_CALLBACK callback, PVOID context);
+
 #ifdef __cplusplus
 }
 #endif

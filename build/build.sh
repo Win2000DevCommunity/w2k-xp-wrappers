@@ -93,6 +93,7 @@ exspool:ExSpool:0x5C680000
 exads:ExAds:0x5C700000:oleaut32.lib,msvcrt.lib,adsldpc.lib
 exhid:ExHid:0x5C740000
 exwbem:ExWbem:0x5C780000
+exwinlogon:ExWinlogon:0x5C7C0000
 "
 
 echo "== import libraries =="
@@ -107,7 +108,8 @@ done
 echo "== ExCore.dll (shared runtime) =="
 clang $CFLAGS ../core/excore.c    -o excore.obj
 clang $CFLAGS ../core/exformat.c  -o exformat.obj
-lld-link $LDDLL /base:0x5C000000 /dll excore.obj exformat.obj kernel32.lib \
+clang $CFLAGS ../core/exsession.c -o exsession.obj
+lld-link $LDDLL /base:0x5C000000 /dll excore.obj exformat.obj exsession.obj kernel32.lib \
          /def:../core/excore.def /implib:excore.lib /out:ExCore.dll
 
 echo "== excrypto.lib (shared cryptographic primitives, static library) =="
@@ -701,6 +703,48 @@ echo "== imagebasetest.exe (on-target test: every loaded DLL at the address it i
 clang $CFLAGS ../test/imagebasetest.c -o imagebasetest.obj
 lld-link $LDEXE imagebasetest.obj kernel32.lib /out:imagebasetest.exe
 PES="$PES imagebasetest.exe"
+
+echo "== noimporttest.exe (on-target test: an image that imports nothing starts with kernel32 loaded, as on Windows XP) =="
+# NOIMPORT.EXE is linked with NO import library: its image has no import
+# directory, the case of a packer stub such as AnyDesk's. Windows XP's loader
+# loads kernel32 for every GUI or console image; Windows 2000's did not, and
+# such a process died at kernel32!BaseProcessStartThunk. The augmented
+# ntdll's LdrInitializeThunk routine (tools/sysdll_routines.py) loads it.
+clang $CFLAGS ../test/noimporttest.c -o noimporttest.obj
+lld-link $LDEXE noimporttest.obj /out:noimporttest.exe
+PES="$PES noimporttest.exe"
+
+echo "== fibertest.exe (on-target test: Windows XP's fiber conversion and IsGUIThread) =="
+# FIBERS.EXE checks ConvertFiberToThread (forwarded to ExKernel) with the TEB
+# byte HasFiberData that ExKernel's ConvertThreadToFiber and DeleteFiber keep
+# as Windows XP does (exkernel_fiber.c), and user32's IsGUIThread (ExUser):
+# every check gives the same answer on Windows XP SP3. AnyDesk imports both.
+clang $CFLAGS ../test/fibertest.c -o fibertest.obj
+lld-link $LDEXE fibertest.obj kernel32.lib /out:fibertest.exe
+PES="$PES fibertest.exe"
+
+echo "== svcsessiontest.exe (on-target test: Windows XP's session-change notifications to a service and a window) =="
+# SVCSESS.EXE creates a service of its own that accepts SERVICE_ACCEPT_SESSIONCHANGE
+# (Windows 2000's service controller refuses the bit; ExAdvapi passes the
+# status on without it, exadvapi_svcsession.c), registers a window with
+# WTSRegisterSessionNotification (ExUser), locks the workstation and waits for
+# WTS_SESSION_LOCK and, once unlocked, WTS_SESSION_UNLOCK at both -- recorded by
+# ExWinlogon, ExWrapper's winlogon notification package. Windows XP gives the
+# same answers natively.
+clang $CFLAGS ../test/svcsessiontest.c -o svcsessiontest.obj
+lld-link $LDEXE svcsessiontest.obj kernel32.lib user32.lib advapi32.lib /out:svcsessiontest.exe
+PES="$PES svcsessiontest.exe"
+
+echo "== powerbuttontest.exe (on-target test: the power button asks the programs first, as on Windows XP) =="
+# PWRBTN.EXE (a Windows program: a console one would be ended by its console's
+# CTRL_SHUTDOWN_EVENT) waits with a window; the acceptance harness presses the
+# ACPI power button and the window refuses WM_QUERYENDSESSION, so Windows must
+# stay up (modules/exwinlogon/exwinlogon_power.c). Windows 2000 alone powered
+# off at once.
+clang $CFLAGS ../test/powerbuttontest.c -o powerbuttontest.obj
+lld-link $(echo "$LDEXE" | sed 's/subsystem:console/subsystem:windows/') powerbuttontest.obj kernel32.lib user32.lib \
+         /out:powerbuttontest.exe
+PES="$PES powerbuttontest.exe"
 
 echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel

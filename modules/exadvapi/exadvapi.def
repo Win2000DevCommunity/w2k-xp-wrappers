@@ -34,6 +34,13 @@ EXPORTS
     ;     form; the augmented advapi32 repoints its own names here ---
     ConvertStringSidToSidW=ExAdvapiConvertStringSidToSidW
     ConvertStringSidToSidA=ExAdvapiConvertStringSidToSidA
+    ; --- Windows XP's SERVICE_ACCEPT_SESSIONCHANGE (exadvapi_svcsession.c):
+    ;     the augmented advapi32 repoints these here (ADVAPI32_SERVICE_
+    ;     REDIRECTS; the originals stay at advapi32 ordinals 1160..1162).
+    ;     AnyDesk's service accepts the control ---
+    SetServiceStatus=ExAdvapiSetServiceStatus
+    RegisterServiceCtrlHandlerExW=ExAdvapiRegisterServiceCtrlHandlerExW
+    RegisterServiceCtrlHandlerExA=ExAdvapiRegisterServiceCtrlHandlerExA
     ; --- Credential Manager core cluster (exadvapi_cred.c) ---
     CredWriteW=ExAdvapiCredWriteW
     CredWriteA=ExAdvapiCredWriteA

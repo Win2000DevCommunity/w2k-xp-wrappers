@@ -120,6 +120,13 @@ import -- found by tools/xp_program_import_audit.py over Chrome's files:
               are routines, code inside ntdll as on Windows XP
               (tools/sysdll_routines.py).
 
+Functions AnyDesk (9.8.5) imports -- read from the import table its packer
+stub unpacks in memory, dumped on Windows XP:
+  kernel32  ConvertFiberToThread (ExKernel: Windows XP's, with the TEB byte
+              HasFiberData kept by ExKernel's ConvertThreadToFiber and
+              DeleteFiber, KERNEL32_REDIRECTS)
+  user32    IsGUIThread (ExUser: Windows XP's answer)
+
 ntdll gets REROUTES (REROUTES below): exports it already has, repointed at a
 ROUTINE of tools/sysdll_routines.py that calls the export's original code --
 code inside ntdll, so nothing is loaded into any process, native ones
@@ -148,6 +155,12 @@ included:
               image file name, "\\Device\\HarddiskVolume1\\...") from the same
               driver -- psapi's GetProcessImageFileNameW/A are built on it;
               every other class through Windows 2000's own service.
+            LdrInitializeThunk -- the loader entry the kernel calls for every
+              new thread -- runs Windows 2000's own and then, on the first
+              thread of a Windows GUI or console image, loads kernel32.dll, as
+              Windows XP's loader does for every such image: an image without
+              imports (AnyDesk's packer stub) otherwise starts at
+              kernel32!BaseProcessStartThunk with no kernel32 mapped.
 
 An addition is a FORWARDER into an ExWrapper module -- (name, "Module.Function")
 -- or, for the few functions an in-place interceptor patches, a ROUTINE of
@@ -181,7 +194,12 @@ functions that take an access mask (ADVAPI32_REGISTRY_REDIRECTS, aliases
 1140..) and ConvertStringSidToSidW/A (ADVAPI32_SIDSTRING_REDIRECTS, aliases
 1150..: Windows XP's SDDL two-letter SID strings, "WD", "BA", "SY", ...,
 which Windows 2000's conversion refuses -- Supermium 150 stopped on its check
-that "WD" converted) are repointed the same way.
+that "WD" converted) are repointed the same way, and so are SetServiceStatus and
+RegisterServiceCtrlHandlerExW/A (ADVAPI32_SERVICE_REDIRECTS, aliases 1160..:
+Windows XP's SERVICE_ACCEPT_SESSIONCHANGE, which Windows 2000's service
+controller refuses -- AnyDesk's service never left SERVICE_START_PENDING --
+and the SERVICE_CONTROL_SESSIONCHANGE the services that accept it get, from
+the session events ExWinlogon records; modules/exadvapi/exadvapi_svcsession.c).
 
 kernel32 gets REDIRECTS the same way: CopyFileExW and CopyFileExA are
 repointed at ExKernel (modules/exkernel/exkernel_filecopy.c), which accepts
@@ -214,7 +232,12 @@ JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE -- Windows 2000's kernel refuses it, and
 Chromium's sandbox sets it on the job of every sandboxed process, so Steam's
 web helper could start no page renderer; the ExSvcHost service ends a guarded
 job's processes when its last handle is closed. The originals stay at the
-aliases 1137 and 1138.
+aliases 1137 and 1138. ConvertThreadToFiber and DeleteFiber are repointed at
+ExKernel (modules/exkernel/exkernel_fiber.c), the originals kept at the aliases
+1139 and 1140: Windows XP marks a converted thread with the TEB byte
+HasFiberData, which its ConvertFiberToThread -- forwarded to ExKernel, AnyDesk
+imports it -- and DeleteFiber read; ExKernel's ConvertThreadToFiber calls
+Windows 2000's (XP's code without that byte) and sets it.
 
 oleaut32 gets Windows XP's OLE Automation additions (ExOleaut.dll,
 modules/exoleaut/):
@@ -351,7 +374,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
 from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
-                             QUERY_SYSTEM_INFORMATION, QUERY_INFORMATION_PROCESS, Routine, routine_at)
+                             QUERY_SYSTEM_INFORMATION, QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
+                             Routine, routine_at)
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -373,7 +397,11 @@ FORWARDERS = {
         # Chromium's sandbox (Steam's web helper): Windows XP SP3's DEP policy
         # functions over a kernel without DEP -- the AlwaysOff answers
         # (exkernel_dep.c).
-        "GetSystemDEPPolicy", "GetProcessDEPPolicy", "SetProcessDEPPolicy")] + [
+        "GetSystemDEPPolicy", "GetProcessDEPPolicy", "SetProcessDEPPolicy",
+        # AnyDesk imports it: Windows XP's ConvertFiberToThread, over the TEB
+        # byte HasFiberData that ExKernel's ConvertThreadToFiber keeps as
+        # Windows XP does (KERNEL32_REDIRECTS; exkernel_fiber.c).
+        "ConvertFiberToThread")] + [
         ("RtlCaptureContext", "NTDLL.RtlCaptureContext")],          # as XP's kernel32 does
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
@@ -525,11 +553,12 @@ FORWARDERS = {
     # four of them; Chromium Embedded delay-loads more, and Windows XP's
     # GetLayeredWindowAttributes (modules/exuser/exuser_layered.c). By name,
     # so the next free ordinals serve.
+    # AnyDesk imports IsGUIThread (Windows XP's answer, exuser.c).
     "USER32.DLL": [("DisableProcessWindowsGhosting", "ExUser.DisableProcessWindowsGhosting")] + [
         (name, "ExUser." + name) for name in (
             "GetRawInputDeviceList", "GetRawInputDeviceInfoW", "GetRawInputDeviceInfoA",
             "RegisterRawInputDevices", "GetRegisteredRawInputDevices", "GetRawInputData",
-            "GetRawInputBuffer", "DefRawInputProc", "GetLayeredWindowAttributes")],
+            "GetRawInputBuffer", "DefRawInputProc", "GetLayeredWindowAttributes", "IsGUIThread")],
     # Windows XP's DirectDraw / Direct3D kernel entry points DdEntry1..56, which
     # Windows XP's d3d8thk.dll imports by name -- the road from Direct3D 9
     # (d3d9.dll) and Direct3D 8 to the display driver; PowerPoint 2010 loads
@@ -707,9 +736,15 @@ CRYPTOAPI_REDIRECTS = (
 #    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, which Windows 2000's kernel refuses
 #    and Chromium's sandbox sets on every sandboxed process's job (Steam's web
 #    helper could start no page renderer); the ExSvcHost service ends a
-#    guarded job's processes when its last handle is closed.
+#    guarded job's processes when its last handle is closed;
+#  * ExKernel (modules/exkernel/exkernel_fiber.c): ConvertThreadToFiber and
+#    DeleteFiber as Windows XP's -- XP marks a converted thread with the TEB
+#    byte HasFiberData, which its ConvertFiberToThread (forwarded to ExKernel,
+#    FORWARDERS above; AnyDesk imports it) and DeleteFiber read. Windows
+#    2000's ConvertThreadToFiber is XP's code without that byte, so ExKernel
+#    calls it and sets the byte; DeleteFiber is XP's code whole.
 # The ORDER is a contract with the table of modules/exkernel/exkernel_native.c
-# (entries 0-1 and 37-38, exkernel_native.h), EXNLS_NATIVE_ROUTINE in
+# (entries 0-1 and 37-40, exkernel_native.h), EXNLS_NATIVE_ROUTINE in
 # modules/exnls/exnls_private.h (entries 2..31, EXNLS_FIRST_ALIAS_ORDINAL 1102)
 # and EXV_NATIVE_ROUTINE in modules/exversion/exversion_private.h (entries
 # 32..36, EXV_FIRST_ALIAS_ORDINAL 1132): the original of entry N stays
@@ -730,7 +765,8 @@ KERNEL32_REDIRECTS = (
     ("GetStringTypeExW", "ExNls"),
     ("GetVersion", "ExVersion"), ("GetVersionExA", "ExVersion"), ("GetVersionExW", "ExVersion"),
     ("VerifyVersionInfoA", "ExVersion"), ("VerifyVersionInfoW", "ExVersion"),
-    ("SetInformationJobObject", "ExKernel"), ("QueryInformationJobObject", "ExKernel"))
+    ("SetInformationJobObject", "ExKernel"), ("QueryInformationJobObject", "ExKernel"),
+    ("ConvertThreadToFiber", "ExKernel"), ("DeleteFiber", "ExKernel"))
 
 # oleaut32 exports repointed at ExOleaut (modules/exoleaut/): the Variant and
 # SafeArray routines whose Windows 2000 code refuses VT_I8/VT_UI8, the BSTR
@@ -869,12 +905,29 @@ ADVAPI32_REGISTRY_REDIRECTS = ("RegOpenKeyExW", "RegOpenKeyExA", "RegCreateKeyEx
 ADVAPI32_SIDSTRING_FIRST_ALIAS = 1150
 ADVAPI32_SIDSTRING_REDIRECTS = ("ConvertStringSidToSidW", "ConvertStringSidToSidA")
 
+# advapi32's service status and control-handler registration, repointed at
+# ExAdvapi (modules/exadvapi/exadvapi_svcsession.c): Windows XP's
+# SERVICE_ACCEPT_SESSIONCHANGE. Windows 2000's service controller refuses
+# that bit in SetServiceStatus (services.exe RSetServiceStatus: accepted
+# controls above 0x7F -> ERROR_INVALID_DATA), so AnyDesk's service never left
+# SERVICE_START_PENDING; ExAdvapi passes the status on without it and gives
+# the service SERVICE_CONTROL_SESSIONCHANGE for the logons, logoffs, locks and
+# unlocks ExWinlogon records (include/exsession.h). The ORDER is a contract
+# with EXSVC_FIRST_ALIAS_ORDINAL in that file: the original of entry N stays
+# reachable at ordinal ADVAPI32_SERVICE_FIRST_ALIAS + N. Never reorder;
+# append only.
+ADVAPI32_SERVICE_FIRST_ALIAS = 1160
+ADVAPI32_SERVICE_REDIRECTS = ("SetServiceStatus", "RegisterServiceCtrlHandlerExW",
+                              "RegisterServiceCtrlHandlerExA")
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_REGISTRY_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_REGISTRY_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_SIDSTRING_FIRST_ALIAS + index)
-                              for index, name in enumerate(ADVAPI32_SIDSTRING_REDIRECTS)],
+                              for index, name in enumerate(ADVAPI32_SIDSTRING_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_SERVICE_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_SERVICE_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
                               for index, (name, module) in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
@@ -899,7 +952,8 @@ REROUTES = {"NTDLL.DLL": [("NtWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS
                           ("NtQuerySystemInformation", QUERY_SYSTEM_INFORMATION),
                           ("ZwQuerySystemInformation", QUERY_SYSTEM_INFORMATION),
                           ("NtQueryInformationProcess", QUERY_INFORMATION_PROCESS),
-                          ("ZwQueryInformationProcess", QUERY_INFORMATION_PROCESS)]}
+                          ("ZwQueryInformationProcess", QUERY_INFORMATION_PROCESS),
+                          ("LdrInitializeThunk", LOADER_INITIALIZE_THUNK)]}
 
 
 def exported_names(path):

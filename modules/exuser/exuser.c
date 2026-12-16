@@ -65,6 +65,39 @@ VOID WINAPI ExUserDisableProcessWindowsGhosting(void)
 }
 
 /*===========================================================================
+  IsGUIThread -- whether the calling thread is a GUI thread, optionally
+  converting it to one.
+
+  Windows XP added it; AnyDesk (9.8.5) imports it statically, so on Windows
+  2000 the program stopped at start-up with its "Unresolved Symbol" box.
+
+  WHAT WINDOWS XP DOES (user32 5.1.2600.5512, IsGUIThread @ 0x7e46a19f):
+
+      mov  eax, fs:[0x18]          ; the TEB
+      lea  esi, [eax + 0x6CC]      ; the ADDRESS of TEB->Win32ClientInfo
+      neg  esi / sbb esi, esi / neg esi     ; esi = (that address != 0)
+      jne  return_esi              ; always taken
+      ... bConvert: NtUserGetThreadState(0x12), and SetLastError(
+          ERROR_NOT_ENOUGH_MEMORY) when that fails -- never reached ...
+
+  The test is made on the address of the thread's client information, not
+  on a value stored there, and an address inside the TEB is never NULL, so
+  Windows XP answers TRUE for every thread and every bConvert, and never
+  converts a thread here. A thread that goes on to use the window manager is
+  converted by win32k at its first window-manager system call -- on Windows
+  2000 exactly as on Windows XP -- so a caller that asked for the conversion
+  gets it at the moment it needs it.
+
+  ExUser gives the answer Windows XP gives, so a program sees on Windows 2000
+  exactly what it was tested against on Windows XP.
+===========================================================================*/
+BOOL WINAPI ExUserIsGUIThread(BOOL convertToGuiThread)
+{
+    (void)convertToGuiThread;   /* Windows XP never reaches its conversion (see above) */
+    return TRUE;
+}
+
+/*===========================================================================
   BroadcastSystemMessageEx -- broadcast a message, with an extended recipient
   parameter.
 
@@ -177,49 +210,8 @@ BOOL WINAPI ExUserPrintWindow(HWND hwnd, HDC hdcBlt, UINT nFlags)
     return TRUE;
 }
 
-/*===========================================================================
-  WTSRegisterSessionNotification / WTSUnRegisterSessionNotification -- ask for
-  WM_WTSSESSION_CHANGE messages when a Terminal Services session changes state.
-
-  Windows XP added these (exported from wtsapi32.dll) so a window can learn about
-  session connect/disconnect, remote/console hand-off and the fast-user-switching
-  lock/unlock. Windows 2000 has none of those transitions: it is single-session,
-  with no Terminal Services session switching and no fast user switching, so a
-  window registered for WM_WTSSESSION_CHANGE would correctly never receive one --
-  there are no such events on this OS to deliver. Registration is therefore a
-  faithful no-op that succeeds: the postcondition ("this window is now registered
-  for session-change notifications") holds, and the complete, correct set of
-  notifications on Windows 2000 is the empty set. This mirrors how a genuine
-  machine with no session transitions behaves; it is not a stub hiding a missing
-  event source, because the event source genuinely does not exist here.
-
-  The documented flags (NOTIFY_FOR_THIS_SESSION / NOTIFY_FOR_ALL_SESSIONS) and the
-  window handle are validated exactly as the real API validates them.
-===========================================================================*/
-#define NOTIFY_FOR_THIS_SESSION 0
-#define NOTIFY_FOR_ALL_SESSIONS 1
-
-BOOL WINAPI ExUserWTSRegisterSessionNotification(HWND hWnd, DWORD dwFlags)
-{
-    if (!IsWindow(hWnd)) {
-        SetLastError(ERROR_INVALID_PARAMETER_U);
-        return FALSE;
-    }
-    if (dwFlags != NOTIFY_FOR_THIS_SESSION && dwFlags != NOTIFY_FOR_ALL_SESSIONS) {
-        SetLastError(ERROR_INVALID_PARAMETER_U);
-        return FALSE;
-    }
-    return TRUE;   /* no session transitions exist on W2K -> nothing to subscribe */
-}
-
-BOOL WINAPI ExUserWTSUnRegisterSessionNotification(HWND hWnd)
-{
-    if (!IsWindow(hWnd)) {
-        SetLastError(ERROR_INVALID_PARAMETER_U);
-        return FALSE;
-    }
-    return TRUE;   /* symmetric no-op: there was never a live subscription to drop */
-}
+/* WTSRegisterSessionNotification / WTSUnRegisterSessionNotification live in
+   exuser_session.c. */
 
 /*===========================================================================
   DllEntry: raw input (exuser_raw*.c) needs its lock at process start, the

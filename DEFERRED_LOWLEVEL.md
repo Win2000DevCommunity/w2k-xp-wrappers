@@ -496,7 +496,7 @@ kernel's table held one whole name per running process, each with the table's re
 the next class 5 query let the ended ones go. Mypal 78 (both builds) shows about:performance's task
 list; Chrome 49 starts with its sandbox and writes its crash dump as before.
 
-### A15. The power button: Windows XP's orderly shutdown (POWER_USER_NOTIFY_SHUTDOWN) -- FOUND, USER-MODE SIDE REVERSE-ENGINEERED, NOT BUILT (2026-12-16)
+### A15. The power button: Windows XP's orderly shutdown -- DONE (ExWinlogon, validated W2K == XP, 2026-12-16)
 Found while comparing Chrome 49's shutdown on the two systems: after Windows shut down with Chrome
 running, Chrome on Windows 2000 opened with "Restore pages? Chrome didn't shut down correctly", on
 XP it did not. Chrome itself behaves the same on both: shut down from the Start menu, Windows 2000
@@ -545,6 +545,43 @@ reaches winlogon), not guessed: a mistake there runs in winlogon, at every shutd
 machine. The power policy needs the same care: Windows 2000's Power Options writes
 PowerActionShutdownOff for "power off", so the policy would be translated to XP's (None + the
 event) whenever it is written.
+
+*Built (2026-12-16): `modules/exwinlogon/exwinlogon_power.c`.* Taken from Windows 2000's own
+code and the running machine, nothing guessed:
+  * what the press does on Windows 2000 (hardware breakpoints on the kernel's
+    NtInitiatePowerAction, NtSetSystemPowerState and NtShutdownSystem, found through
+    KeServiceDescriptorTable; ntoskrnl 5.0.2195.7045): win32k hands the policy's request to
+    winlogon's SAS window as WM_LOGONNOTIFY wParam 4, lParam the request {action, minimum
+    system state, flags}; winlogon's case 4 (5.0.2195.6997 @ 0x01016395) shows "shutting
+    down" and calls NtSetSystemPowerState(6, 1, 0x20000003) -- PowerActionShutdownOff,
+    POWER_ACTION_QUERY_ALLOWED | UI_ALLOWED | LOCK_CONSOLE -- within the second; the machine
+    was off three seconds after the press and Notepad's unsaved text was gone;
+  * what XP does with the same press (the same breakpoints in XP's kernel): no
+    NtSetSystemPowerState, NtInitiatePowerAction or NtShutdownSystem for as long as Notepad
+    waits on its "Save changes?" -- the session is being ended first, every program asked;
+  * the request Start > Shut Down makes of Windows 2000's winlogon (a breakpoint on win32k
+    5.0.2195.7034's _PostMessage, WM_LOGONNOTIFY only): csrss posts wParam 0 (LOGON_LOGOFF)
+    with lParam 9 -- EWX_SHUTDOWN | EWX_POWEROFF, nothing else.
+ExWinlogon, ExWrapper's winlogon notification package (the documented extension point; the
+same package records the session changes, see "Session-change notifications" below), puts a
+window procedure in front of the SAS window (class "SAS window class", the same in every
+language) at the first logon. While a user is logged on, a request of the power policy to shut
+down that allows queries and is not critical becomes the Start menu's own request, posted to
+the same window: PowerActionShutdown -> EWX_SHUTDOWN, PowerActionShutdownReset ->
+EWX_SHUTDOWN | EWX_REBOOT, PowerActionShutdownOff -> EWX_SHUTDOWN | EWX_POWEROFF. Winlogon
+then ends the session as for Start > Shut Down -- every program gets WM_QUERYENDSESSION, may
+refuse, and the user may cancel -- and powers off when it has ended. Standby, hibernation, a
+critical request (a battery running out) and a request with no one logged on go to winlogon's
+own handler as before. Windows 2000's Power Options and its stored policy stay as they are
+("Power off" is still what the button does, now with the programs asked), so nothing is
+translated when the policy is written.
+
+Validated on the lab machines (`test/powerbuttontest.c`, PWRBTN.EXE, pressed by the acceptance
+harness): a window that refuses WM_QUERYENDSESSION keeps Windows running on XP SP3 and now on
+Windows 2000 (both: "asked before shutdown", "shutdown cancelled when refused"); a second press
+works the same (the kernel keeps no half-done action); Notepad with unsaved text gets its
+"Do you want to save the changes?" on both; with nothing to save Windows 2000 is off nine
+seconds after the press, the session ended in order.
 
 ---
 
@@ -905,6 +942,60 @@ attach request to consrv's dispatch table -- code that works on winsrv's interna
 structures, in the process whose failure stops the machine. Deferred until a program needs
 it more than a console window of its own.
 
+### B15. Session-change notifications: SERVICE_ACCEPT_SESSIONCHANGE and WM_WTSSESSION_CHANGE -- DONE (ExWinlogon + ExCore + ExAdvapi + ExUser, validated W2K == XP, 2026-12-16)
+AnyDesk's service (9.8.5) reports SERVICE_RUNNING accepting 0xC5 -- STOP, SHUTDOWN, POWEREVENT and
+Windows XP's SESSIONCHANGE (seen live in services.exe). Windows 2000's service controller
+(5.0.2195.7035, RSetServiceStatus @ 0x01004227) refuses every accepted-controls bit above 0x7F with
+ERROR_INVALID_DATA; XP's (@ 0x01005e90) above 0xFF -- every other check of the status is the same
+(read side by side). The service stayed in SERVICE_START_PENDING ("Could not update the service
+status") and AnyDesk's installer gave up waiting ("The service was not started (2)").
+What XP does with the bit: for each logon and logoff of session 0 its winlogon calls
+I_ScSendTSMessage(SERVICE_CONTROL_SESSIONCHANGE, event, { 8, session }) from the place it tells
+its notification packages (WlWalkNotifyList -> WlNotifyServices); termsrv does the same for the
+other events (lock, unlock, connect, disconnect -- and not for session 0's logon and logoff);
+services.exe's RI_ScSendTSMessage sends the control to every Win32 service that accepts it and is
+neither stopped nor stopping, and the service's HandlerEx gets it on its dispatcher thread, never
+during another control. termsrv also posts WM_WTSSESSION_CHANGE to the windows registered with
+WTSRegisterSessionNotification (XP's checks: not a window -> ERROR_INVALID_PARAMETER, a window of
+another process -> ERROR_WINDOW_OF_OTHER_THREAD, bad flags -> ERROR_INVALID_PARAMETER).
+How it is done on Windows 2000 (include/exsession.h): Windows 2000's winlogon tells its
+notification packages about the same four events, so ExWinlogon.dll -- registered by the installer
+under Winlogon\Notify\ExWrapper -- records each one with its session in
+HKLM\SOFTWARE\ExWrapper\SessionChange (a sequence number and sixteen slots; ExCore's
+ExCoreReportSessionChange, through ntdll's registry services so ExCore still imports kernel32
+alone). ExCore's ExCoreWatchSessionChanges gives a module the events recorded after it asked, on
+one watcher thread per process (registry change notification). The augmented advapi32 repoints
+SetServiceStatus and RegisterServiceCtrlHandlerExW/A at ExAdvapi (originals at ordinals
+1160..1162): the status goes to Windows 2000's controller without SESSIONCHANGE; a service that
+accepts it gets a HandlerEx of ExAdvapi's in front of its own (registered again under its name),
+which calls its HandlerEx under a lock that the delivery of the events takes too -- so its
+HandlerEx is never entered twice at a time, as on XP -- and SERVICE_CONTROL_SESSIONCHANGE with
+XP's event code and WTSSESSION_NOTIFICATION while it is neither stopped nor stopping. ExUser's
+WTSRegisterSessionNotification has XP's checks and posts WM_WTSSESSION_CHANGE to the registered
+windows (the earlier version registered nothing and said Windows 2000 had no such events: it has
+logon, logoff, lock and unlock). A service that never accepts SESSIONCHANGE runs as before.
+Validated by `test/svcsessiontest.c` (SVCSESS.EXE): a service of its own and a window, the
+workstation locked and unlocked -- 12 of 12 on XP SP3 and on Windows 2000. One difference stays:
+another process's QueryServiceStatus shows the accepted controls without SESSIONCHANGE (0x01 for
+the test's service, 0x81 on XP), since Windows 2000's controller keeps the status it accepted.
+AnyDesk now installs on Windows 2000: its service reports RUNNING, and at the next logon it
+starts its control process in the user's session, as on XP.
+
+### B16. An image without imports starts with kernel32 loaded -- DONE (ntdll routine, validated W2K == XP, 2026-12-16)
+AnyDesk.exe is a packer stub with no import directory at all. Windows XP's loader
+(LdrpInitializeProcess, ntdll 5.1.2600.5512 @ 0x7c921571) loads kernel32.dll for every image of
+the Windows GUI or console subsystem whether it imports it or not (then looks up
+BaseProcessInitPostImport and BaseQueryModuleData, a missing one tolerated); Windows 2000's loader
+loads only what the import table names, so the process started at kernel32!BaseProcessStartThunk
+with no kernel32 mapped and died there (an access violation at its first instruction). The
+augmented ntdll reroutes LdrInitializeThunk -- the entry the kernel calls for every new thread --
+to a routine inside ntdll (tools/sysdll_routines.py, LOADER_INITIALIZE_THUNK): Windows 2000's own
+LdrInitializeThunk first, then, on the process's first thread and only for subsystem 2 or 3,
+LdrLoadDll("kernel32.dll"); a failure is reported as XP reports it (STATUS_APP_INIT_FAILURE hard
+error, then the process ends). Code inside ntdll, so nothing is loaded into any other process.
+Validated by `test/noimporttest.c` (NOIMPORT.EXE, linked with no import library at all): 6 of 6 on
+XP SP3 and on Windows 2000; before, the process died silently.
+
 ---
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
@@ -940,7 +1031,7 @@ exports it: the recipe adds forwarders as programs need them (Office, Steam, Chr
 Windows Installer...), and 194 functions the modules implement are not exported by their
 system DLL yet -- most of them Windows XP ntdll's Rtl* families (activation contexts,
 SLists, AVL tables, memory streams, vectored exception handlers: 87), kernel32's (36:
-CheckNameLegalDOS8Dot3, ConvertFiberToThread, DebugBreakProcess, Encode/DecodeSystemPointer,
+CheckNameLegalDOS8Dot3, DebugBreakProcess, Encode/DecodeSystemPointer,
 the NUMA, LZ and firmware-variable functions, ...), setupapi's pSetup helpers (27),
 msvcrt's (14) and advapi32's (17). Two are left out on purpose: kernel32's
 FindActCtxSectionStringA/W (the Visual C++ 2005/2008 runtimes would refuse to load from
@@ -1161,43 +1252,35 @@ low-risk compatibility win. And confirm a function's A/W identity from the binar
 
 ### Resolved after investigation (first looked unshimmable, now shipped)
 
-- **`kernel32` ConvertFiberToThread** — DONE (shipped in `exkernel_misc.c`;
-  validated W2K == XP). A genuine XP gap (Windows 2000 ships ConvertThreadToFiber
-  / CreateFiber / SwitchToFiber / DeleteFiber but not this one). Reverse
-  engineering + comparative testing first made it look unshimmable, then showed
-  the faithful mechanism:
+- **`kernel32` ConvertFiberToThread** — DONE, as Windows XP's own code over the
+  thread state Windows XP keeps (`modules/exkernel/exkernel_fiber.c`; exported
+  by the augmented kernel32; validated W2K == XP by `test/fibertest.c`,
+  FIBERS.EXE, 11 checks). AnyDesk 9.8.5 imports it statically and stopped at
+  start-up on Windows 2000 with "Unresolved Symbol: ConvertFiberToThread".
 
-    * **XP** tracks "this thread is a fiber" with a `HasFiberData` flag byte in
-      the TEB; its ConvertFiberToThread tests that flag, and only then frees
-      `NT_TIB.FiberData` (TEB+0x10) via `RtlFreeHeap(PEB->ProcessHeap, …)` and
-      `SetLastError(ERROR_INVALID_PARAMETER)` when the flag is clear.
-      (Decompiled from XP kernel32.)
-    * **Windows 2000's** ConvertThreadToFiber allocates the FIBER from the
-      process heap (size 0x2E4 — so XP's free *is* allocator-compatible) but
-      **never sets any such flag**; the only record it leaves is the FIBER
-      pointer in `NT_TIB.FiberData` at TEB+0x10. (Decompiled from W2K kernel32.)
-    * That field is a **union with `NtTib.Version`**, and a *non-fiber* thread
-      leaves a non-zero Version there — measured as `0x1E00` on both the W2K and
-      XP test VMs (confirmed by a live diagnostic run). So a naive
-      `fs:[0x10] != NULL` test misfires: a first cut keyed off that was built and
-      run, and the comparative harness caught it at once — on a non-fiber thread
-      native XP returned `FALSE` while the shim returned `TRUE` and tried to
-      `HeapFree(0x1E00)`.
+    * **XP** (kernel32 5.1.2600.5512) marks a converted thread with the TEB
+      byte `HasFiberData` (TEB+0xF76). ConvertThreadToFiber (@0x7c82ff06) fills
+      the 0x2E4-byte FIBER record from the process heap, points
+      `NT_TIB.FiberData` (TEB+0x10) at it and sets the byte. ConvertFiberToThread
+      (@0x7c82fec7) tests the byte: clear -> `ERROR_INVALID_PARAMETER`, FALSE;
+      set -> clears it and FiberData and frees the record to the process heap.
+      DeleteFiber (@0x7c82fe74) of another fiber releases its stack
+      (NtFreeVirtualMemory of DeallocationStack) and record; of the thread's
+      own fiber it frees the record when the byte is set, then ExitThread(1).
+    * **Windows 2000's** ConvertThreadToFiber is the same code without the
+      byte, and its DeleteFiber of the own fiber ends the thread without
+      freeing. Windows 2000's TEB has the byte (zero, unused by ntoskrnl, ntdll
+      and kernel32), and `NT_TIB.FiberData` alone cannot tell: it is a union
+      with `NtTib.Version`, 0x1E00 on every new thread of both systems.
+    * **So the augmented kernel32 repoints ConvertThreadToFiber and DeleteFiber
+      at ExKernel** (KERNEL32_REDIRECTS, originals at ordinals 1139/1140):
+      ExKernel's ConvertThreadToFiber calls Windows 2000's and sets the byte;
+      DeleteFiber and ConvertFiberToThread are XP's code. No Windows 2000
+      system binary imports a fiber function, so only programs reach ExKernel.
 
-  **The faithful mechanism W2K does support:** since W2K's own
-  ConvertThreadToFiber records fiber state *only* as a live process-heap FIBER
-  block in that slot, "is this thread a fiber?" is answered authoritatively by
-  asking whether the slot points at a live process-heap allocation —
-  `HeapValidate(GetProcessHeap(), 0, fs:[0x10])` after an explicit NULL guard.
-  This is not a heuristic stand-in for the missing flag: it reads exactly the
-  state W2K maintains, and the non-fiber sentinel (`0x1E00`, a small integer, not
-  a heap address) is rejected cleanly. The comparative harness now shows W2K-shim
-  == XP-native across all three sub-cases — non-fiber → FALSE + ERROR_INVALID_
-  PARAMETER, convert-to-fiber-then-back → TRUE, and a second teardown → FALSE.
-  Lesson: when XP semantics depend on per-thread state W2K does not maintain,
-  look for the *equivalent* state W2K does maintain and verify the mechanism end
-  to end against native — which here turned an apparent dead end into a shipped,
-  validated function.
+  An earlier version (2026-12) decided "is this thread a fiber?" with
+  `HeapValidate(GetProcessHeap(), 0, FiberData)` and was never exported: a
+  guess at XP's state rather than XP's state. It is gone.
 
 ### `ntdll` RtlRandomEx — DONE (exact table extracted; validated W2K == XP)
 
@@ -3087,8 +3170,11 @@ same treatment.
 buffer of the call's own (the version before shared a static buffer between threads) and treats an
 answer of another length as STATUS_INTERNAL_ERROR; GetProcessHandleCount writes through the result
 pointer without testing it, as XP; CheckRemoteDebuggerPresent refuses a NULL process handle or result
-pointer with ERROR_INVALID_PARAMETER before asking the kernel. The other implemented kernel32 names
-(DEP policy, DebugBreakProcess, SetUserGeoID, CheckNameLegalDOS8Dot3, ConvertFiberToThread, NUMA,
+pointer with ERROR_INVALID_PARAMETER before asking the kernel. Since ported and exported the same
+way: the DEP policy functions (`exkernel_dep.c`) and the fiber conversion (`exkernel_fiber.c`:
+ConvertFiberToThread, with ConvertThreadToFiber and DeleteFiber repointed so the TEB byte
+HasFiberData is kept as XP keeps it). The other implemented kernel32 names
+(DebugBreakProcess, SetUserGeoID, CheckNameLegalDOS8Dot3, NUMA,
 firmware variables, LZ) are approximations of XP and stay unexported until each is ported: e.g.
 XP's CheckNameLegalDOS8Dot3W is ntdll's RtlIsNameLegalDOS8Dot3, XP's SetUserGeoID validates the id
 against the GEO table, XP's DebugBreakProcess is ntdll's DbgUiIssueRemoteBreakin.

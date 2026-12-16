@@ -236,6 +236,27 @@ if wait_for_serial 'GAES3-IMGBASE-RC' 300; then
     log "Every loaded DLL at the address it is linked for (augmented system DLLs placed by the installer; the module block) test:"
     grep -a 'IMGBASE:\|GAES3-IMGBASE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-NOIMPORT-RC' 300; then
+    log "An image that imports nothing starts with kernel32 (the augmented ntdll's LdrInitializeThunk) test:"
+    grep -a 'NOIMPORT:\|GAES3-NOIMPORT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-FIBERS-RC' 300; then
+    log "Windows XP's fiber conversion (kernel32 -> ExKernel) and IsGUIThread (user32 -> ExUser) test:"
+    grep -a 'FIBERS:\|GAES3-FIBERS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+# SVCSESS.EXE locks the workstation to see WTS_SESSION_LOCK arrive, then asks
+# for it to be unlocked (Ctrl+Alt+Del and the empty password, as at logon) to
+# see WTS_SESSION_UNLOCK; the tests after it need the desktop again.
+if wait_for_serial 'SVCSESS: LOCKED' 300; then
+    log "unlocking the workstation for SVCSESS.EXE"
+    sleep 5
+    drive_guest key ctrl+alt+delete; sleep 6
+    drive_guest key ret
+fi
+if wait_for_serial 'GAES3-SVCSESS-RC' 400; then
+    log "Windows XP's session-change notifications (service -> ExAdvapi, window -> ExUser, source ExWinlogon) test:"
+    grep -a 'SVCSESS:\|GAES3-SVCSESS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
@@ -327,7 +348,26 @@ log "document round trips through the applications' automation (OFFDOC; files: d
 grep -a 'OFFDOC: \|OFFCHECK-DOCS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 drive_guest shot "$SCREENSHOT_NAME"
 
+#--- the power button asks the programs first (PWRBTN.EXE) -------------------
+# Windows XP ends the session -- every program gets WM_QUERYENDSESSION and may
+# refuse -- when the ACPI power button is pressed; Windows 2000 alone powered
+# off at once (ExWinlogon, exwinlogon_power.c). PWRBTN.EXE refuses, so the
+# machine must still be running afterwards.
+log "power button test: PWRBTN.EXE, then the ACPI power button"
+run_from_start_menu "cmd /c for %d in (D E F G H I) do @if exist %d:\\PWRBTN.EXE start %d:\\PWRBTN.EXE"
+if wait_for_serial 'PWRBTN: READY' 120; then
+    sleep 5
+    python3 -I "$QMP_HELPER" powerdown >/dev/null 2>&1
+    wait_for_serial 'PWRBTN: RESULT' 180
+    if qemu_alive; then log "    the machine is still running after the power button (a program refused)"
+    else log "    ERROR: the machine powered off without asking the programs"; fi
+    grep -a 'PWRBTN:' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+    sleep 20      # the cancelled shutdown's dialogs settle
+else
+    log "WARNING: PWRBTN.EXE did not start"
+fi
+
 #--- graceful power-down (the FAT32 data disk is then readable offline) -------
 log "graceful power-down (+$(elapsed_minutes) min)"
-power_down_guest
+qemu_alive && power_down_guest
 log "done (+$(elapsed_minutes) min)"

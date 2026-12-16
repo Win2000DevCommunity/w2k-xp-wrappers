@@ -162,6 +162,19 @@
 #                      (the installer moves one whose grown image reaches a
 #                      neighbour) and ExWrapper's modules (the 0x5C000000
 #                      block) -- as on Windows XP
+#   NOIMPORT.EXE       on-target test: an image that imports nothing (no
+#                      import directory, as a packer stub) starts with
+#                      kernel32 loaded and initialised, as on Windows XP
+#   FIBERS.EXE         on-target test of Windows XP's fiber conversion
+#                      (ConvertFiberToThread, HasFiberData, DeleteFiber;
+#                      ExKernel) and IsGUIThread (ExUser) -- AnyDesk's
+#   SVCSESS.EXE        on-target test of Windows XP's session-change
+#                      notifications: a service accepting SESSIONCHANGE
+#                      (ExAdvapi) and a registered window (ExUser) get the
+#                      lock and unlock ExWinlogon records -- AnyDesk's service
+#   PWRBTN.EXE         on-target test: the power button asks the programs
+#                      (WM_QUERYENDSESSION) before Windows shuts down, as on
+#                      Windows XP (ExWinlogon); the harness presses the button
 #   RAWINPT.EXE       on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -346,6 +359,14 @@ SID_STRING_TEST_BINARY="$REPO_DIR/build/sidstringtest.exe"
 [ -f "$SID_STRING_TEST_BINARY" ] || fail "missing $SID_STRING_TEST_BINARY (run build/build.sh)"
 IMAGE_BASE_TEST_BINARY="$REPO_DIR/build/imagebasetest.exe"
 [ -f "$IMAGE_BASE_TEST_BINARY" ] || fail "missing $IMAGE_BASE_TEST_BINARY (run build/build.sh)"
+NO_IMPORT_TEST_BINARY="$REPO_DIR/build/noimporttest.exe"
+[ -f "$NO_IMPORT_TEST_BINARY" ] || fail "missing $NO_IMPORT_TEST_BINARY (run build/build.sh)"
+FIBER_TEST_BINARY="$REPO_DIR/build/fibertest.exe"
+[ -f "$FIBER_TEST_BINARY" ] || fail "missing $FIBER_TEST_BINARY (run build/build.sh)"
+SESSION_CHANGE_TEST_BINARY="$REPO_DIR/build/svcsessiontest.exe"
+[ -f "$SESSION_CHANGE_TEST_BINARY" ] || fail "missing $SESSION_CHANGE_TEST_BINARY (run build/build.sh)"
+POWER_BUTTON_TEST_BINARY="$REPO_DIR/build/powerbuttontest.exe"
+[ -f "$POWER_BUTTON_TEST_BINARY" ] || fail "missing $POWER_BUTTON_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -482,6 +503,10 @@ mcopy -o -i "$FAT_TARGET" "$PROCESS_IMAGE_TEST_BINARY"       "::/PIMAGE.EXE"
 mcopy -o -i "$FAT_TARGET" "$STACK_TRACE_TEST_BINARY"         "::/STACKBT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SID_STRING_TEST_BINARY"          "::/SIDSTR.EXE"
 mcopy -o -i "$FAT_TARGET" "$IMAGE_BASE_TEST_BINARY"          "::/IMGBASE.EXE"
+mcopy -o -i "$FAT_TARGET" "$NO_IMPORT_TEST_BINARY"           "::/NOIMPORT.EXE"
+mcopy -o -i "$FAT_TARGET" "$FIBER_TEST_BINARY"               "::/FIBERS.EXE"
+mcopy -o -i "$FAT_TARGET" "$SESSION_CHANGE_TEST_BINARY"      "::/SVCSESS.EXE"
+mcopy -o -i "$FAT_TARGET" "$POWER_BUTTON_TEST_BINARY"        "::/PWRBTN.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

@@ -10,8 +10,9 @@
  * would lead back to ExKernel's own entry point: that is detected and refused
  * instead of recursing.
  *
- * Shared by exkernel_filecopy.c (CopyFileExW/A) and exkernel_jobclose.c
- * (SetInformationJobObject, QueryInformationJobObject).
+ * Shared by exkernel_filecopy.c (CopyFileExW/A), exkernel_jobclose.c
+ * (SetInformationJobObject, QueryInformationJobObject) and exkernel_fiber.c
+ * (ConvertThreadToFiber).
  *============================================================================*/
 #include "excore.h"
 #include "exkernel_native.h"
@@ -32,6 +33,7 @@ BOOL WINAPI ExKernelSetInformationJobObject(HANDLE job, int informationClass, PV
                                             DWORD informationLength);
 BOOL WINAPI ExKernelQueryInformationJobObject(HANDLE job, int informationClass, PVOID information,
                                               DWORD informationLength, DWORD *returnLength);
+PVOID WINAPI ExKernelConvertThreadToFiber(PVOID parameter);
 
 /* Per routine: its kernel32 name, ExKernel's own entry point of that name (the
    address the name resolves to when kernel32 forwards it -- never to be taken
@@ -47,6 +49,7 @@ static const EX_NATIVE_KERNEL32_ENTRY NativeKernel32Entries[ExNativeKernel32Rout
     { "CopyFileExA",               (const void *)ExKernelCopyFileExA,               1 },
     { "SetInformationJobObject",   (const void *)ExKernelSetInformationJobObject,   37 },
     { "QueryInformationJobObject", (const void *)ExKernelQueryInformationJobObject, 38 },
+    { "ConvertThreadToFiber",      (const void *)ExKernelConvertThreadToFiber,      39 },
 };
 
 /* Resolution state per routine. A routine resolves to the same address in

@@ -1097,20 +1097,13 @@ VOID WINAPI ExKernelRestoreLastError(DWORD dwErrCode)
     SetLastError(dwErrCode);
 }
 
-/* NOTE: ConvertFiberToThread (Windows XP) was investigated here and
-   deliberately NOT shipped. Reverse engineering showed it cannot be faithfully
-   reimplemented on Windows 2000 as a standalone function -- see the detailed
-   finding under "Investigated and deferred" in DEFERRED_LOWLEVEL.md. In short:
-   Windows XP tracks "this thread is a fiber" with a HasFiberData flag byte in
-   the TEB (offset 0xF76) that Windows 2000's ConvertThreadToFiber never sets;
-   the only Windows 2000 record is NT_TIB.FiberData (fs:[0x10]), which is
-   ambiguous because a non-fiber thread leaves NtTib.Version (observed 0x1E00)
-   in that same union. A comparative test confirmed the hazard -- keying off
-   fs:[0x10] made the shim treat a normal thread as a fiber and attempt to free
-   a bogus pointer -- so a correct implementation would require also overriding
-   the (non-gap) ConvertThreadToFiber to record state, which the drop-in gap
-   model does not do. Shipping a HeapValidate-style guess instead would be a
-   workaround, not a genuine implementation, so the function is left out. */
+/* NOTE: ConvertFiberToThread (Windows XP) lives in exkernel_fiber.c, with
+   the thread state it relies on. Windows XP marks a converted thread with
+   the TEB byte HasFiberData (offset 0xF76), which its ConvertThreadToFiber
+   sets; NT_TIB.FiberData alone cannot tell, because a thread that was never
+   converted holds NtTib.Version (0x1E00) in that union slot. The augmented
+   kernel32 therefore repoints ConvertThreadToFiber (and DeleteFiber) at
+   ExKernel as well, so the byte is kept exactly as Windows XP keeps it. */
 
 /*===========================================================================
   DllEntry -- module entry point. No per-load work is required; ExCore does
