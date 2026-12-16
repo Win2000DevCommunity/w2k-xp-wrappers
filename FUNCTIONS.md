@@ -1,14 +1,91 @@
 # Implemented function inventory
 
-The augmented W2K shim layer exports **817 functions** across **27 system-DLL replacements**. Each `Ex*` module is an
-augmented build of the corresponding Windows 2000 system DLL: it provides the
-XP-era surface Office 2010 (and other XP-targeted software) needs, implementing
-from scratch what Windows 2000 lacks and forwarding the rest to the genuine OS
-export so behaviour stays correct. All strings/locale data are derived from the
-running system so the wrappers work on **every localized Windows 2000**.
+ExWrapper gives Windows 2000 the functions Windows XP added, in Windows 2000's
+own system DLLs: the installer applies the recipe (`build/sysdlls.recipe`) to the
+machine's DLLs -- new exports forwarded to ExWrapper's modules (`Ex*.dll`) or
+served by routines inside the DLL, Windows XP's names for functions Windows 2000
+exports by ordinal only, and existing exports repointed to Windows XP's
+behaviour -- and installs the DLLs Windows XP has and Windows 2000 lacks
+(uxtheme.dll, bcrypt.dll, WMI's wmiutils.dll). All strings and locale data come
+from the running system, so it works on **every localized Windows 2000**.
 
-Status key:  **✓ provided** — the export is served by the shim layer on W2K
-(either a new W2K-correct implementation or a verified pass-through forward).
+The counts below are taken from what the installer package ships, by
+`tools/function_inventory.py` (run it with `--update` after a change; `--check`
+says whether this file, README.md and ARCHITECTURE.md are up to date):
+
+<!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
+**724 functions programs reach on Windows 2000 with ExWrapper**: 374 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 136 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 26 system DLLs. The 31 module DLLs export 923 functions in all: 570 reached by programs, 61 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
+
+| System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
+|---|---|---|---|
+| activeds.dll | 2 | 0 | 0 |
+| advapi32.dll | 34 | 0 | 37 |
+| comctl32.dll | 0 | 25 | 0 |
+| crypt32.dll | 4 | 0 | 1 |
+| dbghelp.dll | 3 | 0 | 0 |
+| dnsapi.dll | 1 | 0 | 0 |
+| gdi32.dll | 56 | 0 | 0 |
+| hid.dll | 3 | 0 | 0 |
+| imm32.dll | 1 | 0 | 0 |
+| iphlpapi.dll | 35 | 0 | 0 |
+| kernel32.dll | 57 | 0 | 39 |
+| msafd.dll | 0 | 0 | 1 |
+| msv1_0.dll | 0 | 0 | 2 |
+| msvcrt.dll | 24 | 0 | 0 |
+| ntdll.dll | 33 | 0 | 6 |
+| ole32.dll | 3 | 0 | 2 |
+| oleaut32.dll | 56 | 0 | 23 |
+| psapi.dll | 3 | 0 | 0 |
+| rpcrt4.dll | 8 | 0 | 2 |
+| shell32.dll | 6 | 111 | 0 |
+| shlwapi.dll | 16 | 11 | 0 |
+| urlmon.dll | 4 | 0 | 0 |
+| user32.dll | 13 | 0 | 23 |
+| winspool.drv | 2 | 0 | 0 |
+| ws2_32.dll | 7 | 0 | 0 |
+| wtsapi32.dll | 3 | 0 | 0 |
+
+| Module DLL | Exports | Reached by programs | ExWrapper interfaces | Entry points Windows calls | Superseded | Not yet exported by the system DLL |
+|---|---|---|---|---|---|---|
+| Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
+| ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
+| ExAdvapi.dll | 138 | 72 | 41 | 0 | 8 | 17 |
+| ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
+| ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
+| ExCore.dll | 10 | 0 | 10 | 0 | 0 | 0 |
+| ExCrypt.dll | 5 | 5 | 0 | 0 | 0 | 0 |
+| ExDbghelp.dll | 2 | 2 | 0 | 0 | 0 | 0 |
+| ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
+| ExGdi.dll | 63 | 56 | 0 | 0 | 0 | 7 |
+| ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
+| ExKernel.dll | 103 | 62 | 1 | 0 | 4 | 36 |
+| ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
+| ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
+| ExNls.dll | 30 | 30 | 0 | 0 | 0 | 0 |
+| ExNtdll.dll | 129 | 31 | 5 | 0 | 6 | 87 |
+| ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
+| ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
+| ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
+| ExSetup.dll | 27 | 0 | 0 | 0 | 0 | 27 |
+| ExShell.dll | 41 | 6 | 0 | 0 | 34 | 1 |
+| ExShlwap.dll | 27 | 16 | 0 | 0 | 11 | 0 |
+| ExSpool.dll | 2 | 2 | 0 | 0 | 0 | 0 |
+| ExUrlmon.dll | 4 | 4 | 0 | 0 | 0 | 0 |
+| ExUser.dll | 41 | 39 | 0 | 0 | 0 | 2 |
+| ExVersion.dll | 5 | 5 | 0 | 0 | 0 | 0 |
+| ExW2kSvc.dll | 10 | 2 | 4 | 4 | 0 | 0 |
+| ExWbem.dll | 4 | 0 | 0 | 4 | 0 | 0 |
+| ExWsock.dll | 44 | 43 | 0 | 1 | 0 | 0 |
+| uxtheme.dll | 53 | 53 | 0 | 0 | 0 | 0 |
+| wmiutils.dll | 4 | 4 | 0 | 0 | 0 | 0 |
+<!-- function-inventory:summary:end -->
+
+Below, module by module, every export the module implements (**✓**), and, in
+‹ ›, how programs reach it: the system DLL that exports it -- new, or repointed
+to Windows XP's behaviour --, or that it is one of ExWrapper's own interfaces,
+an entry point Windows itself calls, superseded (the system DLL now serves the
+function itself), or implemented but not yet exported by its system DLL (listed
+so that none is mistaken for a function programs already have).
 
 A program reaches a module's function by importing it from the system DLL, so
 what every program can import by name is what the augmented system DLLs export
@@ -59,7 +136,7 @@ driver sets the processor feature SSE2
 rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12, A13 and A14). None adds an
 export.
 
-## `exntdll` — NTDLL.DLL  (124 exports)
+## `exntdll` — NTDLL.DLL  (129 exports: 31 reached by programs; 5 ExWrapper interfaces; 6 superseded; 87 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -72,132 +149,137 @@ HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 (STATUS_INVALID_PARAMETER first), then the old service opens the token
 (exntdll_tokenex.c)
 
-- ✓ `LdrLockLoaderLock`
-- ✓ `LdrUnlockLoaderLock`
-- ✓ `NtCreateKeyedEvent`
-- ✓ `NtOpenKeyedEvent`
-- ✓ `NtOpenProcessTokenEx`
-- ✓ `NtOpenThreadTokenEx`
-- ✓ `NtQuerySystemInformation`
-- ✓ `NtReleaseKeyedEvent`
-- ✓ `NtResumeProcess`
-- ✓ `NtSuspendProcess`
-- ✓ `NtWaitForKeyedEvent`
-- ✓ `RtlActivateActivationContext`
-- ✓ `RtlAddRefActivationContext`
-- ✓ `RtlAddRefMemoryStream`
-- ✓ `RtlAddVectoredExceptionHandler`
-- ✓ `RtlAddressInSectionTable`
-- ✓ `RtlCaptureContext`
-- ✓ `RtlCaptureStackBackTrace`
-- ✓ `RtlCloneMemoryStream`
-- ✓ `RtlCommitMemoryStream`
-- ✓ `RtlComputeCrc32`
-- ✓ `RtlComputePrivatizedDllName_U`
-- ✓ `RtlCopyMemoryStreamTo`
-- ✓ `RtlCopyOutOfProcessMemoryStreamTo`
-- ✓ `RtlCreateActivationContext`
-- ✓ `RtlDeactivateActivationContext`
-- ✓ `RtlDecodePointer`
-- ✓ `RtlDecodeSystemPointer`
-- ✓ `RtlDeleteElementGenericTableAvl`
-- ✓ `RtlDllShutdownInProgress`
-- ✓ `RtlDowncaseUnicodeChar`
-- ✓ `RtlDuplicateUnicodeString`
-- ✓ `RtlEncodePointer`
-- ✓ `RtlEncodeSystemPointer`
-- ✓ `RtlEnumerateGenericTableAvl`
-- ✓ `RtlEnumerateGenericTableLikeADirectory`
-- ✓ `RtlEnumerateGenericTableWithoutSplayingAvl`
-- ✓ `RtlFindActivationContextSectionGuid`
-- ✓ `RtlFindActivationContextSectionString`
-- ✓ `RtlFindCharInUnicodeString`
-- ✓ `RtlFirstEntrySList`
-- ✓ `RtlGetActiveActivationContext`
-- ✓ `RtlGetCurrentPeb`
-- ✓ `RtlGetElementGenericTableAvl`
-- ✓ `RtlGetFrame`
-- ✓ `RtlGetLastNtStatus`
-- ✓ `RtlGetLastWin32Error`
-- ✓ `RtlGetLengthWithoutTrailingPathSeperators`
-- ✓ `RtlGetNativeSystemInformation`
-- ✓ `RtlGetNtVersionNumbers`
-- ✓ `RtlHashUnicodeString`
-- ✓ `RtlInitMemoryStream`
-- ✓ `RtlInitUnicodeStringEx`
-- ✓ `RtlInitializeGenericTableAvl`
-- ✓ `RtlInitializeSListHead`
-- ✓ `RtlInsertElementGenericTableAvl`
-- ✓ `RtlInterlockedFlushSList`
-- ✓ `RtlInterlockedPopEntrySList`
-- ✓ `RtlInterlockedPushEntrySList`
-- ✓ `RtlInterlockedPushListSList`
-- ✓ `RtlIpv4AddressToStringA`
-- ✓ `RtlIpv4AddressToStringExA`
-- ✓ `RtlIpv4AddressToStringExW`
-- ✓ `RtlIpv4AddressToStringW`
-- ✓ `RtlIpv4StringToAddressA`
-- ✓ `RtlIpv4StringToAddressExA`
-- ✓ `RtlIpv4StringToAddressExW`
-- ✓ `RtlIpv4StringToAddressW`
-- ✓ `RtlIpv6AddressToStringA`
-- ✓ `RtlIpv6AddressToStringExA`
-- ✓ `RtlIpv6AddressToStringExW`
-- ✓ `RtlIpv6AddressToStringW`
-- ✓ `RtlIpv6StringToAddressA`
-- ✓ `RtlIpv6StringToAddressExA`
-- ✓ `RtlIpv6StringToAddressExW`
-- ✓ `RtlIpv6StringToAddressW`
-- ✓ `RtlIsActivationContextActive`
-- ✓ `RtlIsGenericTableEmptyAvl`
-- ✓ `RtlLockMemoryStreamRegion`
-- ✓ `RtlLookupElementGenericTableAvl`
-- ✓ `RtlMapSecurityErrorToNtStatus`
-- ✓ `RtlMultiAppendUnicodeStringBuffer`
-- ✓ `RtlNtStatusToDosErrorNoTeb`
-- ✓ `RtlNumberGenericTableElementsAvl`
-- ✓ `RtlPopFrame`
-- ✓ `RtlPushFrame`
-- ✓ `RtlQueryDepthSList`
-- ✓ `RtlQueryInformationActivationContext`
-- ✓ `RtlQueryInterfaceMemoryStream`
-- ✓ `RtlRandomEx`
-- ✓ `RtlReadMemoryStream`
-- ✓ `RtlReleaseActivationContext`
-- ✓ `RtlReleaseMemoryStream`
-- ✓ `RtlRemoveVectoredExceptionHandler`
-- ✓ `RtlRestoreLastWin32Error`
-- ✓ `RtlRevertMemoryStream`
-- ✓ `RtlSeekMemoryStream`
-- ✓ `RtlSetLastWin32Error`
-- ✓ `RtlSetLastWin32ErrorAndNtStatusFromNtStatus`
-- ✓ `RtlSetMemoryStreamSize`
-- ✓ `RtlStatMemoryStream`
-- ✓ `RtlUnlockMemoryStreamRegion`
-- ✓ `RtlValidateUnicodeString`
-- ✓ `RtlWriteMemoryStream`
-- ✓ `RtlZombifyActivationContext`
-- ✓ `RtlpEnsureBufferSize`
-- ✓ `SymFromAddr`
-- ✓ `ZwCreateKeyedEvent`
-- ✓ `ZwOpenKeyedEvent`
-- ✓ `ZwOpenProcessTokenEx`
-- ✓ `ZwOpenThreadTokenEx`
-- ✓ `ZwQuerySystemInformation`
-- ✓ `ZwReleaseKeyedEvent`
-- ✓ `ZwResumeProcess`
-- ✓ `ZwSuspendProcess`
-- ✓ `ZwWaitForKeyedEvent`
-- ✓ `_CIcos`
-- ✓ `_CIlog`
-- ✓ `_CIsin`
-- ✓ `_CIsqrt`
-- ✓ `_lfind`
-- ✓ `_ui64tow`
-- ✓ `_vsnwprintf`
-- ✓ `bsearch`
+- ✓ `LdrLockLoaderLock` ‹ntdll.dll (new)›
+- ✓ `LdrUnlockLoaderLock` ‹ntdll.dll (new)›
+- ✓ `NtCreateKeyedEvent` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `NtOpenKeyedEvent` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `NtOpenProcessTokenEx` ‹superseded: a routine inside ntdll.dll serves it›
+- ✓ `NtOpenThreadTokenEx` ‹superseded: a routine inside ntdll.dll serves it›
+- ✓ `NtQuerySystemInformation` ‹superseded: a routine inside ntdll.dll serves it›
+- ✓ `NtReleaseKeyedEvent` ‹ntdll.dll (new)›
+- ✓ `NtResumeProcess` ‹ntdll.dll (new)›
+- ✓ `NtSuspendProcess` ‹ntdll.dll (new)›
+- ✓ `NtWaitForKeyedEvent` ‹ntdll.dll (new)›
+- ✓ `RtlActivateActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlAddRefActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlAddRefMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlAddVectoredExceptionHandler` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlAddressInSectionTable` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlCaptureContext` ‹ntdll.dll (new)›
+- ✓ `RtlCaptureStackBackTrace` ‹kernel32.dll (new)›
+- ✓ `RtlCloneMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlCommitMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlComputeCrc32` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlComputePrivatizedDllName_U` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlCopyMemoryStreamTo` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlCopyOutOfProcessMemoryStreamTo` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlCreateActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDeactivateActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDecodePointer` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDecodeSystemPointer` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDeleteElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDllShutdownInProgress` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDowncaseUnicodeChar` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDuplicateUnicodeString` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlEncodePointer` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlEncodeSystemPointer` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlEnumerateGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlEnumerateGenericTableLikeADirectory` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlEnumerateGenericTableWithoutSplayingAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlFindActivationContextSectionGuid` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlFindActivationContextSectionString` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlFindCharInUnicodeString` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlFirstEntrySList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetActiveActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetCurrentPeb` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetFrame` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetLastNtStatus` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetLastWin32Error` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetLengthWithoutTrailingPathSeperators` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetNativeSystemInformation` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetNtVersionNumbers` ‹ntdll.dll (new)›
+- ✓ `RtlHashUnicodeString` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInitMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInitUnicodeStringEx` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInitializeGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInitializeSListHead` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInsertElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInterlockedFlushSList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInterlockedPopEntrySList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInterlockedPushEntrySList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInterlockedPushListSList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlIpv4AddressToStringA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv4AddressToStringExA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv4AddressToStringExW` ‹ntdll.dll (new)›
+- ✓ `RtlIpv4AddressToStringW` ‹ntdll.dll (new)›
+- ✓ `RtlIpv4StringToAddressA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv4StringToAddressExA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv4StringToAddressExW` ‹ntdll.dll (new)›
+- ✓ `RtlIpv4StringToAddressW` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6AddressToStringA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6AddressToStringExA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6AddressToStringExW` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6AddressToStringW` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6StringToAddressA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6StringToAddressExA` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6StringToAddressExW` ‹ntdll.dll (new)›
+- ✓ `RtlIpv6StringToAddressW` ‹ntdll.dll (new)›
+- ✓ `RtlIsActivationContextActive` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlIsGenericTableEmptyAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlLockMemoryStreamRegion` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlLookupElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlMapSecurityErrorToNtStatus` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlMultiAppendUnicodeStringBuffer` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlNtStatusToDosErrorNoTeb` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlNumberGenericTableElementsAvl` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlPopFrame` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlPushFrame` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlQueryDepthSList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlQueryInformationActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlQueryInterfaceMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlRandomEx` ‹ntdll.dll (new)›
+- ✓ `RtlReadMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlReleaseActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlReleaseMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlRemoveVectoredExceptionHandler` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlRestoreLastWin32Error` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlRevertMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlSeekMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlSetLastWin32Error` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlSetLastWin32ErrorAndNtStatusFromNtStatus` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlSetMemoryStreamSize` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlStatMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlUnlockMemoryStreamRegion` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlValidateUnicodeString` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlWriteMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlZombifyActivationContext` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlpEnsureBufferSize` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `SymFromAddr` ‹dbghelp.dll (new)›
+- ✓ `ZwCreateKeyedEvent` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `ZwOpenKeyedEvent` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `ZwOpenProcessTokenEx` ‹superseded: a routine inside ntdll.dll serves it›
+- ✓ `ZwOpenThreadTokenEx` ‹superseded: a routine inside ntdll.dll serves it›
+- ✓ `ZwQuerySystemInformation` ‹superseded: a routine inside ntdll.dll serves it›
+- ✓ `ZwReleaseKeyedEvent` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `ZwResumeProcess` ‹ntdll.dll (new)›
+- ✓ `ZwSuspendProcess` ‹ntdll.dll (new)›
+- ✓ `ZwWaitForKeyedEvent` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `_CIcos` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `_CIlog` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `_CIsin` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `_CIsqrt` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `_lfind` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `_ui64tow` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `_vsnwprintf` ‹ntdll.dll (new)›
+- ✓ `bsearch` ‹ntdll.dll (new)›
+- ✓ `ExNtdllGetProcessDefaultActivationContext` ‹ExWrapper interface›
+- ✓ `ExNtdllGetSystemDefaultActivationContext` ‹ExWrapper interface›
+- ✓ `ExNtdllNoteLoaderShutdown` ‹ExWrapper interface›
+- ✓ `ExNtdllSetProcessDefaultActivationContext` ‹ExWrapper interface›
+- ✓ `ExNtdllSetSystemDefaultActivationContext` ‹ExWrapper interface›
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (94 exports)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (103 exports: 62 reached by programs; 1 ExWrapper interface; 4 superseded; 36 not yet exported by the system DLL)
 
 Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
 `GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
@@ -220,389 +302,468 @@ ended with exit code 0 when its last handle is closed. Chromium's sandbox
 kernel refuses it (exkernel_jobclose.c, exsvchost_jobclose.c,
 include/exjobclose.h; `test/jobclosetest.c`)
 
-- ✓ `ActivateActCtx`
-- ✓ `AddRefActCtx`
-- ✓ `AddVectoredExceptionHandler`
-- ✓ `AttachConsole`
-- ✓ `CheckNameLegalDOS8Dot3A`
-- ✓ `CheckNameLegalDOS8Dot3W`
-- ✓ `CheckRemoteDebuggerPresent`
-- ✓ `ConvertFiberToThread`
-- ✓ `CopyLZFile`
-- ✓ `CreateActCtxA`
-- ✓ `CreateActCtxW`
-- ✓ `DeactivateActCtx`
-- ✓ `DebugBreakProcess`
-- ✓ `DecodePointer`
-- ✓ `DecodeSystemPointer`
-- ✓ `EncodePointer`
-- ✓ `EncodeSystemPointer`
-- ✓ `FindActCtxSectionGuid`
-- ✓ `FindActCtxSectionStringA`
-- ✓ `FindActCtxSectionStringW`
-- ✓ `GetCPFileNameFromRegistry`
-- ✓ `GetCurrentActCtx`
-- ✓ `GetDllDirectoryA`
-- ✓ `GetDllDirectoryW`
-- ✓ `GetExpandedNameA`
-- ✓ `GetExpandedNameW`
-- ✓ `GetFirmwareEnvironmentVariableA`
-- ✓ `GetFirmwareEnvironmentVariableW`
-- ✓ `GetGeoInfoA`
-- ✓ `GetGeoInfoW`
-- ✓ `GetLogicalProcessorInformation`
-- ✓ `GetModuleHandleExA`
-- ✓ `GetModuleHandleExW`
-- ✓ `GetNativeSystemInfo`
-- ✓ `GetNumaAvailableMemory`
-- ✓ `GetNumaAvailableMemoryNode`
-- ✓ `GetNumaHighestNodeNumber`
-- ✓ `GetNumaNodeProcessorMask`
-- ✓ `GetNumaProcessorMap`
-- ✓ `GetNumaProcessorNode`
-- ✓ `GetPerformanceInfo` (psapi.dll's: STATUS_INFO_LENGTH_MISMATCH -> ERROR_BAD_LENGTH below 56 bytes; the page size and physical pages, the available, committed, commit-limit and peak-commit pages, the paged and nonpaged pool, the system cache with its transition pages, and the processes, threads and handles counted with Windows XP's walk of the process list)
-- ✓ `GetProcessDEPPolicy`
-- ✓ `GetProcessHandleCount`
-- ✓ `GetProcessId`
-- ✓ `GetProcessImageFileNameA`
-- ✓ `GetProcessImageFileNameW`
-- ✓ `GetSystemDEPPolicy`
-- ✓ `GetSystemRegistryQuota`
-- ✓ `GetSystemTimes`
-- ✓ `GetSystemWindowsDirectoryA`
-- ✓ `GetSystemWindowsDirectoryW`
-- ✓ `GetSystemWow64DirectoryA`
-- ✓ `GetSystemWow64DirectoryW`
-- ✓ `GetThreadIOPendingFlag`
-- ✓ `GetUserGeoID`
-- ✓ `GetVersion`
-- ✓ `GetVersionExA`
-- ✓ `GetVersionExW`
-- ✓ `HeapQueryInformation`
-- ✓ `HeapSetInformation`
-- ✓ `InitializeSListHead`
-- ✓ `InterlockedFlushSList`
-- ✓ `InterlockedPopEntrySList`
-- ✓ `InterlockedPushEntrySList`
-- ✓ `IsWow64Process`
-- ✓ `LZClose`
-- ✓ `LZCloseFile`
-- ✓ `LZCopy`
-- ✓ `LZCreateFileW`
-- ✓ `LZDone`
-- ✓ `LZInit`
-- ✓ `LZOpenFileA`
-- ✓ `LZOpenFileW`
-- ✓ `LZRead`
-- ✓ `LZSeek`
-- ✓ `LZStart`
-- ✓ `NumaVirtualQueryNode`
-- ✓ `QueryActCtxW`
-- ✓ `QueryDepthSList`
-- ✓ `QueryInformationJobObject`
-- ✓ `ReleaseActCtx`
-- ✓ `RemoveVectoredExceptionHandler`
-- ✓ `RestoreLastError`
-- ✓ `SetDllDirectoryA`
-- ✓ `SetDllDirectoryW`
-- ✓ `SetFirmwareEnvironmentVariableA`
-- ✓ `SetFirmwareEnvironmentVariableW`
-- ✓ `SetInformationJobObject`
-- ✓ `SetProcessDEPPolicy`
-- ✓ `SetUserGeoID`
-- ✓ `TzSpecificLocalTimeToSystemTime`
-- ✓ `VerifyVersionInfoW`
-- ✓ `WTSGetActiveConsoleSessionId`
-- ✓ `ZombifyActCtx`
+- ✓ `ActivateActCtx` ‹kernel32.dll (new)›
+- ✓ `AddRefActCtx` ‹kernel32.dll (new)›
+- ✓ `AddVectoredExceptionHandler` ‹kernel32.dll (new)›
+- ✓ `AttachConsole` ‹kernel32.dll (new)›
+- ✓ `CheckNameLegalDOS8Dot3A` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `CheckNameLegalDOS8Dot3W` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `CheckRemoteDebuggerPresent` ‹kernel32.dll (new)›
+- ✓ `ConvertFiberToThread` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `CopyLZFile` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `CreateActCtxA` ‹kernel32.dll (new)›
+- ✓ `CreateActCtxW` ‹kernel32.dll (new)›
+- ✓ `DeactivateActCtx` ‹kernel32.dll (new)›
+- ✓ `DebugBreakProcess` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `DecodePointer` ‹kernel32.dll (new)›
+- ✓ `DecodeSystemPointer` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `EncodePointer` ‹kernel32.dll (new)›
+- ✓ `EncodeSystemPointer` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `FindActCtxSectionGuid` ‹kernel32.dll (new)›
+- ✓ `FindActCtxSectionStringA` ‹deliberately not exported by kernel32: the Visual C++ 2005/2008 runtimes would refuse to load from system32 (tools/augment_sysrepl_office.py)›
+- ✓ `FindActCtxSectionStringW` ‹deliberately not exported by kernel32: the Visual C++ 2005/2008 runtimes would refuse to load from system32 (tools/augment_sysrepl_office.py)›
+- ✓ `GetCPFileNameFromRegistry` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetCurrentActCtx` ‹kernel32.dll (new)›
+- ✓ `GetDllDirectoryA` ‹kernel32.dll (new)›
+- ✓ `GetDllDirectoryW` ‹kernel32.dll (new)›
+- ✓ `GetExpandedNameA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetExpandedNameW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetFirmwareEnvironmentVariableA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetFirmwareEnvironmentVariableW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetGeoInfoA` ‹kernel32.dll (new)›
+- ✓ `GetGeoInfoW` ‹kernel32.dll (new)›
+- ✓ `GetLogicalProcessorInformation` ‹kernel32.dll (new)›
+- ✓ `GetModuleHandleExA` ‹kernel32.dll (new)›
+- ✓ `GetModuleHandleExW` ‹kernel32.dll (new)›
+- ✓ `GetNativeSystemInfo` ‹kernel32.dll (new)›
+- ✓ `GetNumaAvailableMemory` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetNumaAvailableMemoryNode` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetNumaHighestNodeNumber` ‹kernel32.dll (new)›
+- ✓ `GetNumaNodeProcessorMask` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetNumaProcessorMap` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetNumaProcessorNode` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetPerformanceInfo` (psapi.dll's: STATUS_INFO_LENGTH_MISMATCH -> ERROR_BAD_LENGTH below 56 bytes; the page size and physical pages, the available, committed, commit-limit and peak-commit pages, the paged and nonpaged pool, the system cache with its transition pages, and the processes, threads and handles counted with Windows XP's walk of the process list) ‹psapi.dll (new)›
+- ✓ `GetProcessDEPPolicy` ‹kernel32.dll (new)›
+- ✓ `GetProcessHandleCount` ‹kernel32.dll (new)›
+- ✓ `GetProcessId` ‹kernel32.dll (new)›
+- ✓ `GetProcessImageFileNameA` ‹psapi.dll (new)›
+- ✓ `GetProcessImageFileNameW` ‹psapi.dll (new)›
+- ✓ `GetSystemDEPPolicy` ‹kernel32.dll (new)›
+- ✓ `GetSystemRegistryQuota` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetSystemTimes` ‹kernel32.dll (new)›
+- ✓ `GetSystemWindowsDirectoryA` ‹superseded: Windows 2000's own kernel32.dll exports it›
+- ✓ `GetSystemWindowsDirectoryW` ‹superseded: Windows 2000's own kernel32.dll exports it›
+- ✓ `GetSystemWow64DirectoryA` ‹kernel32.dll (new)›
+- ✓ `GetSystemWow64DirectoryW` ‹kernel32.dll (new)›
+- ✓ `GetThreadIOPendingFlag` ‹kernel32.dll (new)›
+- ✓ `GetUserGeoID` ‹kernel32.dll (new)›
+- ✓ `GetVersion` ‹kernel32.dll (new)›
+- ✓ `GetVersionExA` ‹kernel32.dll (new)›
+- ✓ `GetVersionExW` ‹kernel32.dll (new)›
+- ✓ `HeapQueryInformation` ‹superseded: Windows 2000's own kernel32.dll exports it›
+- ✓ `HeapSetInformation` ‹superseded: Windows 2000's own kernel32.dll exports it›
+- ✓ `InitializeSListHead` ‹kernel32.dll (new)›
+- ✓ `InterlockedFlushSList` ‹kernel32.dll (new)›
+- ✓ `InterlockedPopEntrySList` ‹kernel32.dll (new)›
+- ✓ `InterlockedPushEntrySList` ‹kernel32.dll (new)›
+- ✓ `IsWow64Process` ‹kernel32.dll (new)›
+- ✓ `LZClose` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZCloseFile` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZCopy` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZCreateFileW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZDone` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZInit` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZOpenFileA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZOpenFileW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZRead` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZSeek` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `LZStart` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `NumaVirtualQueryNode` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `QueryActCtxW` ‹kernel32.dll (new)›
+- ✓ `QueryDepthSList` ‹kernel32.dll (new)›
+- ✓ `QueryInformationJobObject` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `ReleaseActCtx` ‹kernel32.dll (new)›
+- ✓ `RemoveVectoredExceptionHandler` ‹kernel32.dll (new)›
+- ✓ `RestoreLastError` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `SetDllDirectoryA` ‹kernel32.dll (new)›
+- ✓ `SetDllDirectoryW` ‹kernel32.dll (new)›
+- ✓ `SetFirmwareEnvironmentVariableA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `SetFirmwareEnvironmentVariableW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `SetInformationJobObject` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SetProcessDEPPolicy` ‹kernel32.dll (new)›
+- ✓ `SetUserGeoID` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `TzSpecificLocalTimeToSystemTime` ‹kernel32.dll (new)›
+- ✓ `VerifyVersionInfoW` ‹kernel32.dll (new)›
+- ✓ `WTSGetActiveConsoleSessionId` ‹kernel32.dll (new)›
+- ✓ `ZombifyActCtx` ‹kernel32.dll (new)›
+- ✓ `CopyFileExA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CopyFileExW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CreateMemoryResourceNotification` ‹kernel32.dll (new)›
+- ✓ `ExKernelSxsInitializeProcess` ‹ExWrapper interface›
+- ✓ `GetVolumePathNamesForVolumeNameA` ‹kernel32.dll (new)›
+- ✓ `GetVolumePathNamesForVolumeNameW` ‹kernel32.dll (new)›
+- ✓ `IsProcessInJob` ‹kernel32.dll (new)›
+- ✓ `QueryMemoryResourceNotification` ‹kernel32.dll (new)›
+- ✓ `SetThreadUILanguage` ‹kernel32.dll (new)›
 
-## `exadvapi` — ADVAPI32.DLL  (73 exports)
+## `exadvapi` — ADVAPI32.DLL  (138 exports: 72 reached by programs; 41 ExWrapper interfaces; 8 superseded; 17 not yet exported by the system DLL)
 
 Security, services (SCM), registry, token, LSA, crypto
 
-- ✓ `A_SHAFinal`
-- ✓ `A_SHAInit`
-- ✓ `A_SHAUpdate`
-- ✓ `CloseCodeAuthzLevel`
-- ✓ `CreateCodeAuthzLevel`
-- ✓ `CreateWellKnownSid`
-- ✓ `CredDeleteA`
-- ✓ `CredDeleteW`
-- ✓ `CredEnumerateA`
-- ✓ `CredEnumerateW`
-- ✓ `CredFree`
-- ✓ `CredIsMarshaledCredentialA`
-- ✓ `CredIsMarshaledCredentialW`
-- ✓ `CredMarshalCredentialA`
-- ✓ `CredMarshalCredentialW`
-- ✓ `CredReadA`
-- ✓ `CredReadW`
-- ✓ `CredRenameA`
-- ✓ `CredRenameW`
-- ✓ `CredUnmarshalCredentialA`
-- ✓ `CredUnmarshalCredentialW`
-- ✓ `CredWriteA`
-- ✓ `CredWriteW`
-- ✓ `CredpConvertCredential`
-- ✓ `CredpConvertTargetInfo`
-- ✓ `CredpDecodeCredential`
-- ✓ `CredpEncodeCredential`
-- ✓ `ExCreateServiceAccountToken`
-- ✓ `ExInstallServiceAccountHostW`
-- ✓ `ExIsServiceAccountNameW`
-- ✓ `ExMountServiceAccountHives`
-- ✓ `ExQueryServiceAccountTokenLayout`
-- ✓ `ExRegisterServiceAccounts`
-- ✓ `ExRewriteAccountServicesToDotForm`
-- ✓ `ExServiceAccountHostEnumEntryW`
-- ✓ `ExServiceAccountHostLaunchAll`
-- ✓ `ExServiceAccountHostServiceName`
-- ✓ `ExUninstallServiceAccountHost`
-- ✓ `ExWatchServiceAccountNames`
-- ✓ `FlushTraceA`
-- ✓ `FlushTraceW`
-- ✓ `GetInformationCodeAuthzLevelW`
-- ✓ `GetTokenInformation`
-- ✓ `IsTokenUntrusted`
-- ✓ `IsWellKnownSid`
-- ✓ `LogonUserA`
-- ✓ `LogonUserExA`
-- ✓ `LogonUserExW`
-- ✓ `LogonUserW`
-- ✓ `LookupAccountNameA`
-- ✓ `LookupAccountNameW`
-- ✓ `LookupAccountSidA`
-- ✓ `LookupAccountSidW`
-- ✓ `LsaLookupNames`
-- ✓ `MD4Final`
-- ✓ `MD4Init`
-- ✓ `MD4Update`
-- ✓ `MD5Final`
-- ✓ `MD5Init`
-- ✓ `MD5Update`
-- ✓ `QueryTraceA`
-- ✓ `QueryTraceW`
-- ✓ `RegSaveKeyExA`
-- ✓ `RegSaveKeyExW`
-- ✓ `SaferCloseLevel`
-- ✓ `SaferCreateLevel`
-- ✓ `SaferGetLevelInformation`
-- ✓ `StopTraceA`
-- ✓ `StopTraceW`
-- ✓ `SystemFunction036`
-- ✓ `TraceMessage`
-- ✓ `UpdateTraceA`
-- ✓ `UpdateTraceW`
+- ✓ `A_SHAFinal` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `A_SHAInit` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `A_SHAUpdate` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `CloseCodeAuthzLevel` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `CreateCodeAuthzLevel` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `CreateWellKnownSid` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `CredDeleteA` ‹advapi32.dll (new)›
+- ✓ `CredDeleteW` ‹advapi32.dll (new)›
+- ✓ `CredEnumerateA` ‹advapi32.dll (new)›
+- ✓ `CredEnumerateW` ‹advapi32.dll (new)›
+- ✓ `CredFree` ‹advapi32.dll (new)›
+- ✓ `CredIsMarshaledCredentialA` ‹advapi32.dll (new)›
+- ✓ `CredIsMarshaledCredentialW` ‹advapi32.dll (new)›
+- ✓ `CredMarshalCredentialA` ‹advapi32.dll (new)›
+- ✓ `CredMarshalCredentialW` ‹advapi32.dll (new)›
+- ✓ `CredReadA` ‹advapi32.dll (new)›
+- ✓ `CredReadW` ‹advapi32.dll (new)›
+- ✓ `CredRenameA` ‹advapi32.dll (new)›
+- ✓ `CredRenameW` ‹advapi32.dll (new)›
+- ✓ `CredUnmarshalCredentialA` ‹advapi32.dll (new)›
+- ✓ `CredUnmarshalCredentialW` ‹advapi32.dll (new)›
+- ✓ `CredWriteA` ‹advapi32.dll (new)›
+- ✓ `CredWriteW` ‹advapi32.dll (new)›
+- ✓ `CredpConvertCredential` ‹advapi32.dll (new)›
+- ✓ `CredpConvertTargetInfo` ‹advapi32.dll (new)›
+- ✓ `CredpDecodeCredential` ‹advapi32.dll (new)›
+- ✓ `CredpEncodeCredential` ‹advapi32.dll (new)›
+- ✓ `ExCreateServiceAccountToken` ‹ExWrapper interface›
+- ✓ `ExInstallServiceAccountHostW` ‹ExWrapper interface›
+- ✓ `ExIsServiceAccountNameW` ‹ExWrapper interface›
+- ✓ `ExMountServiceAccountHives` ‹ExWrapper interface›
+- ✓ `ExQueryServiceAccountTokenLayout` ‹ExWrapper interface›
+- ✓ `ExRegisterServiceAccounts` ‹ExWrapper interface›
+- ✓ `ExRewriteAccountServicesToDotForm` ‹ExWrapper interface›
+- ✓ `ExServiceAccountHostEnumEntryW` ‹ExWrapper interface›
+- ✓ `ExServiceAccountHostLaunchAll` ‹ExWrapper interface›
+- ✓ `ExServiceAccountHostServiceName` ‹ExWrapper interface›
+- ✓ `ExUninstallServiceAccountHost` ‹ExWrapper interface›
+- ✓ `ExWatchServiceAccountNames` ‹ExWrapper interface›
+- ✓ `FlushTraceA` ‹advapi32.dll (new)›
+- ✓ `FlushTraceW` ‹advapi32.dll (new)›
+- ✓ `GetInformationCodeAuthzLevelW` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `GetTokenInformation` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `IsTokenUntrusted` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `IsWellKnownSid` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LogonUserA` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LogonUserExA` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `LogonUserExW` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `LogonUserW` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LookupAccountNameA` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LookupAccountNameW` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LookupAccountSidA` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LookupAccountSidW` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LsaLookupNames` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `MD4Final` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `MD4Init` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `MD4Update` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `MD5Final` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `MD5Init` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `MD5Update` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `QueryTraceA` ‹advapi32.dll (new)›
+- ✓ `QueryTraceW` ‹advapi32.dll (new)›
+- ✓ `RegSaveKeyExA` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `RegSaveKeyExW` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `SaferCloseLevel` ‹advapi32.dll (new)›
+- ✓ `SaferCreateLevel` ‹advapi32.dll (new)›
+- ✓ `SaferGetLevelInformation` ‹advapi32.dll (new)›
+- ✓ `StopTraceA` ‹advapi32.dll (new)›
+- ✓ `StopTraceW` ‹advapi32.dll (new)›
+- ✓ `SystemFunction036` ‹advapi32.dll (new)›
+- ✓ `TraceMessage` ‹advapi32.dll (new)›
+- ✓ `UpdateTraceA` ‹advapi32.dll (new)›
+- ✓ `UpdateTraceW` ‹advapi32.dll (new)›
+- ✓ `CryptAcquireContextA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptAcquireContextW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptContextAddRef` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptCreateHash` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptDecrypt` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptDeriveKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptDestroyHash` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptDestroyKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptDuplicateHash` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptDuplicateKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptEncrypt` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptExportKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptGenKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptGenRandom` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptGetHashParam` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptGetKeyParam` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptGetProvParam` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptGetUserKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptHashData` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptHashSessionKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptImportKey` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptReleaseContext` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptSetHashParam` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptSetKeyParam` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptSetProvParam` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptSignHashA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptSignHashW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptVerifySignatureA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CryptVerifySignatureW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `ExAdvapiCryptAcquireContextA` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptAcquireContextW` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptContextAddRef` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptCreateHash` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptDecrypt` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptDeriveKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptDestroyHash` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptDestroyKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptDuplicateHash` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptDuplicateKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptEncrypt` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptExportKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptGenKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptGenRandom` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptGetHashParam` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptGetKeyParam` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptGetProvParam` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptGetUserKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptHashData` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptHashSessionKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptImportKey` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptReleaseContext` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptSetHashParam` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptSetKeyParam` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptSetProvParam` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptSignHashA` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptSignHashW` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptVerifySignatureA` ‹ExWrapper interface›
+- ✓ `ExAdvapiCryptVerifySignatureW` ‹ExWrapper interface›
+- ✓ `RegCreateKeyExA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RegCreateKeyExW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RegOpenCurrentUser` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RegOpenKeyExA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RegOpenKeyExW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RegOpenUserClassesRoot` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `WTSQueryUserToken` ‹wtsapi32.dll (new)›
 
-## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only)
+## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only; 53 reached by programs)
 
 Windows XP SP3's uxtheme as it runs with the Windows Classic style (no visual style loaded) --
 Windows 2000's look stays the default. Every export at XP's ordinal; XP's own code on that path
 (`modules/exuxtheme/exuxtheme.c`), held to XP's uxtheme.dll by `test/host/exuxtheme_hosttest.py`
 and on the target by `test/uxthemetest.c`.
 
-- ✓ `CloseThemeData`
-- ✓ `DrawThemeBackground`
-- ✓ `DrawThemeBackgroundEx`
-- ✓ `DrawThemeEdge`
-- ✓ `DrawThemeIcon`
-- ✓ `DrawThemeParentBackground`
-- ✓ `DrawThemeText`
-- ✓ `EnableThemeDialogTexture`
-- ✓ `EnableTheming`
-- ✓ `GetCurrentThemeName`
-- ✓ `GetThemeAppProperties`
-- ✓ `GetThemeBackgroundContentRect`
-- ✓ `GetThemeBackgroundExtent`
-- ✓ `GetThemeBackgroundRegion`
-- ✓ `GetThemeBool`
-- ✓ `GetThemeColor`
-- ✓ `GetThemeDocumentationProperty`
-- ✓ `GetThemeEnumValue`
-- ✓ `GetThemeFilename`
-- ✓ `GetThemeFont`
-- ✓ `GetThemeInt`
-- ✓ `GetThemeIntList`
-- ✓ `GetThemeMargins`
-- ✓ `GetThemeMetric`
-- ✓ `GetThemePartSize`
-- ✓ `GetThemePosition`
-- ✓ `GetThemePropertyOrigin`
-- ✓ `GetThemeRect`
-- ✓ `GetThemeString`
-- ✓ `GetThemeSysBool`
-- ✓ `GetThemeSysColor`
-- ✓ `GetThemeSysColorBrush`
-- ✓ `GetThemeSysFont`
-- ✓ `GetThemeSysInt`
-- ✓ `GetThemeSysSize`
-- ✓ `GetThemeSysString`
-- ✓ `GetThemeTextExtent`
-- ✓ `GetThemeTextMetrics`
-- ✓ `GetWindowTheme`
-- ✓ `HitTestThemeBackground`
-- ✓ `IsAppThemed`
-- ✓ `IsThemeActive`
-- ✓ `IsThemeBackgroundPartiallyTransparent`
-- ✓ `IsThemeDialogTextureEnabled`
-- ✓ `IsThemePartDefined`
-- ✓ `OpenThemeData`
-- ✓ `SetThemeAppProperties`
-- ✓ `SetWindowTheme`
-- ✓ `#43` ClassicGetSystemMetrics (ordinal only)
-- ✓ `#44` ClassicSystemParametersInfoA (ordinal only)
-- ✓ `#45` ClassicSystemParametersInfoW (ordinal only)
-- ✓ `#46` ClassicAdjustWindowRectEx (ordinal only)
-- ✓ `#61` OpenThemeDataEx (ordinal only, as in XP)
+- ✓ `CloseThemeData` ‹uxtheme.dll itself›
+- ✓ `DrawThemeBackground` ‹uxtheme.dll itself›
+- ✓ `DrawThemeBackgroundEx` ‹uxtheme.dll itself›
+- ✓ `DrawThemeEdge` ‹uxtheme.dll itself›
+- ✓ `DrawThemeIcon` ‹uxtheme.dll itself›
+- ✓ `DrawThemeParentBackground` ‹uxtheme.dll itself›
+- ✓ `DrawThemeText` ‹uxtheme.dll itself›
+- ✓ `EnableThemeDialogTexture` ‹uxtheme.dll itself›
+- ✓ `EnableTheming` ‹uxtheme.dll itself›
+- ✓ `GetCurrentThemeName` ‹uxtheme.dll itself›
+- ✓ `GetThemeAppProperties` ‹uxtheme.dll itself›
+- ✓ `GetThemeBackgroundContentRect` ‹uxtheme.dll itself›
+- ✓ `GetThemeBackgroundExtent` ‹uxtheme.dll itself›
+- ✓ `GetThemeBackgroundRegion` ‹uxtheme.dll itself›
+- ✓ `GetThemeBool` ‹uxtheme.dll itself›
+- ✓ `GetThemeColor` ‹uxtheme.dll itself›
+- ✓ `GetThemeDocumentationProperty` ‹uxtheme.dll itself›
+- ✓ `GetThemeEnumValue` ‹uxtheme.dll itself›
+- ✓ `GetThemeFilename` ‹uxtheme.dll itself›
+- ✓ `GetThemeFont` ‹uxtheme.dll itself›
+- ✓ `GetThemeInt` ‹uxtheme.dll itself›
+- ✓ `GetThemeIntList` ‹uxtheme.dll itself›
+- ✓ `GetThemeMargins` ‹uxtheme.dll itself›
+- ✓ `GetThemeMetric` ‹uxtheme.dll itself›
+- ✓ `GetThemePartSize` ‹uxtheme.dll itself›
+- ✓ `GetThemePosition` ‹uxtheme.dll itself›
+- ✓ `GetThemePropertyOrigin` ‹uxtheme.dll itself›
+- ✓ `GetThemeRect` ‹uxtheme.dll itself›
+- ✓ `GetThemeString` ‹uxtheme.dll itself›
+- ✓ `GetThemeSysBool` ‹uxtheme.dll itself›
+- ✓ `GetThemeSysColor` ‹uxtheme.dll itself›
+- ✓ `GetThemeSysColorBrush` ‹uxtheme.dll itself›
+- ✓ `GetThemeSysFont` ‹uxtheme.dll itself›
+- ✓ `GetThemeSysInt` ‹uxtheme.dll itself›
+- ✓ `GetThemeSysSize` ‹uxtheme.dll itself›
+- ✓ `GetThemeSysString` ‹uxtheme.dll itself›
+- ✓ `GetThemeTextExtent` ‹uxtheme.dll itself›
+- ✓ `GetThemeTextMetrics` ‹uxtheme.dll itself›
+- ✓ `GetWindowTheme` ‹uxtheme.dll itself›
+- ✓ `HitTestThemeBackground` ‹uxtheme.dll itself›
+- ✓ `IsAppThemed` ‹uxtheme.dll itself›
+- ✓ `IsThemeActive` ‹uxtheme.dll itself›
+- ✓ `IsThemeBackgroundPartiallyTransparent` ‹uxtheme.dll itself›
+- ✓ `IsThemeDialogTextureEnabled` ‹uxtheme.dll itself›
+- ✓ `IsThemePartDefined` ‹uxtheme.dll itself›
+- ✓ `OpenThemeData` ‹uxtheme.dll itself›
+- ✓ `SetThemeAppProperties` ‹uxtheme.dll itself›
+- ✓ `SetWindowTheme` ‹uxtheme.dll itself›
+- ✓ `#43` ClassicGetSystemMetrics (ordinal only) ‹uxtheme.dll itself, by ordinal›
+- ✓ `#44` ClassicSystemParametersInfoA (ordinal only) ‹uxtheme.dll itself, by ordinal›
+- ✓ `#45` ClassicSystemParametersInfoW (ordinal only) ‹uxtheme.dll itself, by ordinal›
+- ✓ `#46` ClassicAdjustWindowRectEx (ordinal only) ‹uxtheme.dll itself, by ordinal›
+- ✓ `#61` OpenThemeDataEx (ordinal only, as in XP) ‹uxtheme.dll itself, by ordinal›
 
-## `exmsvcrt` — MSVCRT.DLL  (37 exports)
+## `exmsvcrt` — MSVCRT.DLL  (38 exports: 24 reached by programs; 14 not yet exported by the system DLL)
 
 C runtime additions
 
-- ✓ `___lc_codepage_func`
-- ✓ `___lc_handle_func`
-- ✓ `___mb_cur_max_func`
-- ✓ `___setlc_active_func`
-- ✓ `___unguarded_readlc_active_add_func`
-- ✓ `__crtCompareStringW`
-- ✓ `__crtGetStringTypeW`
-- ✓ `__crtLCMapStringW`
-- ✓ `__iob_func`
-- ✓ `__pctype_func`
-- ✓ `__wcserror`
-- ✓ `_aligned_free`
-- ✓ `_aligned_malloc`
-- ✓ `_aligned_offset_malloc`
-- ✓ `_aligned_offset_realloc`
-- ✓ `_aligned_realloc`
-- ✓ `_cgetws`
-- ✓ `_cputws`
-- ✓ `_cwprintf`
-- ✓ `_cwscanf`
-- ✓ `_getwch`
-- ✓ `_getwche`
-- ✓ `_putwch`
-- ✓ `_scprintf`
-- ✓ `_scwprintf`
-- ✓ `_set_SSE2_enable`
-- ✓ `_snscanf`
-- ✓ `_snwscanf`
-- ✓ `_strtoi64`
-- ✓ `_strtoui64`
-- ✓ `_ungetwch`
-- ✓ `_vscprintf`
-- ✓ `_vscwprintf`
-- ✓ `_wcserror`
-- ✓ `_wcstoi64`
-- ✓ `_wcstoui64`
-- ✓ `_wtof`
+- ✓ `___lc_codepage_func` ‹msvcrt.dll (new)›
+- ✓ `___lc_handle_func` ‹msvcrt.dll (new)›
+- ✓ `___mb_cur_max_func` ‹msvcrt.dll (new)›
+- ✓ `___setlc_active_func` ‹msvcrt.dll (new)›
+- ✓ `___unguarded_readlc_active_add_func` ‹msvcrt.dll (new)›
+- ✓ `__crtCompareStringW` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `__crtGetStringTypeW` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `__crtLCMapStringW` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `__iob_func` ‹msvcrt.dll (new)›
+- ✓ `__pctype_func` ‹msvcrt.dll (new)›
+- ✓ `__wcserror` ‹msvcrt.dll (new)›
+- ✓ `_aligned_free` ‹msvcrt.dll (new)›
+- ✓ `_aligned_malloc` ‹msvcrt.dll (new)›
+- ✓ `_aligned_offset_malloc` ‹msvcrt.dll (new)›
+- ✓ `_aligned_offset_realloc` ‹msvcrt.dll (new)›
+- ✓ `_aligned_realloc` ‹msvcrt.dll (new)›
+- ✓ `_cgetws` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_cputws` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_cwprintf` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_cwscanf` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_getwch` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_getwche` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_putwch` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_scprintf` ‹msvcrt.dll (new)›
+- ✓ `_scwprintf` ‹msvcrt.dll (new)›
+- ✓ `_set_SSE2_enable` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_snscanf` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_snwscanf` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_strtoi64` ‹msvcrt.dll (new)›
+- ✓ `_strtoui64` ‹msvcrt.dll (new)›
+- ✓ `_ungetwch` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_vscprintf` ‹msvcrt.dll (new)›
+- ✓ `_vscwprintf` ‹msvcrt.dll (new)›
+- ✓ `_wcserror` ‹msvcrt.dll (new)›
+- ✓ `_wcstoi64` ‹msvcrt.dll (new)›
+- ✓ `_wcstoui64` ‹msvcrt.dll (new)›
+- ✓ `_wtof` ‹msvcrt.dll (new)›
+- ✓ `_resetstkoflw` ‹msvcrt.dll (new)›
 
-## `exshell` — SHELL32.DLL  (37 exports)
+## `exshell` — SHELL32.DLL  (41 exports: 6 reached by programs; 34 superseded; 1 not yet exported by the system DLL)
 
 Shell: SHGetFolderPath and friends
 
-- ✓ `DriveType`
-- ✓ `ILAppendID`
-- ✓ `ILClone`
-- ✓ `ILCloneFirst`
-- ✓ `ILCombine`
-- ✓ `ILCreateFromPath`
-- ✓ `ILCreateFromPathA`
-- ✓ `ILCreateFromPathW`
-- ✓ `ILFindChild`
-- ✓ `ILFindLastID`
-- ✓ `ILFree`
-- ✓ `ILGetNext`
-- ✓ `ILGetSize`
-- ✓ `ILIsEqual`
-- ✓ `ILIsParent`
-- ✓ `ILLoadFromStream`
-- ✓ `ILRemoveLastID`
-- ✓ `ILSaveToStream`
-- ✓ `IsLFNDriveA`
-- ✓ `IsLFNDriveW`
-- ✓ `IsNetDrive`
-- ✓ `IsUserAnAdmin`
-- ✓ `OpenRegStream`
-- ✓ `PathIsExe`
-- ✓ `RealDriveType`
-- ✓ `SHAlloc`
-- ✓ `SHAllocShared`
-- ✓ `SHCLSIDFromString`
-- ✓ `SHCreateDirectory`
-- ✓ `SHFree`
-- ✓ `SHFreeShared`
-- ✓ `SHLockShared`
-- ✓ `SHOpenFolderAndSelectItems`
-- ✓ `SHParseDisplayName`
-- ✓ `SHTestTokenMembership`
-- ✓ `SHUnlockShared`
-- ✓ `Win32DeleteFile`
+- ✓ `DriveType` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILAppendID` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILClone` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILCloneFirst` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILCombine` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILCreateFromPath` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILCreateFromPathA` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILCreateFromPathW` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILFindChild` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILFindLastID` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILFree` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILGetNext` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILGetSize` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILIsEqual` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILIsParent` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILLoadFromStream` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILRemoveLastID` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `ILSaveToStream` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `IsLFNDriveA` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `IsLFNDriveW` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `IsNetDrive` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `IsUserAnAdmin` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `OpenRegStream` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `PathIsExe` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `RealDriveType` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHAlloc` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHAllocShared` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHCLSIDFromString` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHCreateDirectory` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHFree` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHFreeShared` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHLockShared` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHOpenFolderAndSelectItems` ‹shell32.dll (new)›
+- ✓ `SHParseDisplayName` ‹shell32.dll (new)›
+- ✓ `SHTestTokenMembership` ‹implemented here, not yet exported by shell32.dll›
+- ✓ `SHUnlockShared` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `Win32DeleteFile` ‹superseded: shell32.dll exports Windows XP's name for its own function›
+- ✓ `SHCreateFileExtractIconW` ‹shell32.dll (new)›
+- ✓ `SHCreateShellItem` ‹shell32.dll (new)›
+- ✓ `SHGetFolderPathAndSubDirA` ‹shell32.dll (new)›
+- ✓ `SHGetFolderPathAndSubDirW` ‹shell32.dll (new)›
 
-## `exsetup` — SETUPAPI.DLL  (27 exports)
+## `exsetup` — SETUPAPI.DLL  (27 exports: 27 not yet exported by the system DLL)
 
 Setup/install device & INF APIs
 
-- ✓ `SetupGetNonInteractiveMode`
-- ✓ `SetupSetNonInteractiveMode`
-- ✓ `pSetupConcatenatePaths`
-- ✓ `pSetupDoesUserHavePrivilege`
-- ✓ `pSetupDuplicateString`
-- ✓ `pSetupEnablePrivilege`
-- ✓ `pSetupFree`
-- ✓ `pSetupFreeStringArray`
-- ✓ `pSetupGetFileTitle`
-- ✓ `pSetupGetRealSystemTime`
-- ✓ `pSetupIsUserAdmin`
-- ✓ `pSetupMalloc`
-- ✓ `pSetupMultiByteToUnicode`
-- ✓ `pSetupRealloc`
-- ✓ `pSetupStringTableAddString`
-- ✓ `pSetupStringTableAddStringEx`
-- ✓ `pSetupStringTableDestroy`
-- ✓ `pSetupStringTableDuplicate`
-- ✓ `pSetupStringTableGetExtraData`
-- ✓ `pSetupStringTableInitialize`
-- ✓ `pSetupStringTableInitializeEx`
-- ✓ `pSetupStringTableLookUpString`
-- ✓ `pSetupStringTableLookUpStringEx`
-- ✓ `pSetupStringTableSetExtraData`
-- ✓ `pSetupStringTableStringFromId`
-- ✓ `pSetupStringTableStringFromIdEx`
-- ✓ `pSetupUnicodeToMultiByte`
+- ✓ `SetupGetNonInteractiveMode` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `SetupSetNonInteractiveMode` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupConcatenatePaths` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupDoesUserHavePrivilege` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupDuplicateString` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupEnablePrivilege` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupFree` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupFreeStringArray` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupGetFileTitle` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupGetRealSystemTime` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupIsUserAdmin` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupMalloc` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupMultiByteToUnicode` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupRealloc` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableAddString` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableAddStringEx` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableDestroy` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableDuplicate` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableGetExtraData` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableInitialize` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableInitializeEx` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableLookUpString` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableLookUpStringEx` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableSetExtraData` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableStringFromId` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupStringTableStringFromIdEx` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `pSetupUnicodeToMultiByte` ‹implemented here, not yet exported by setupapi.dll›
 
-## `exshlwap` — SHLWAPI.DLL  (27 exports)
+## `exshlwap` — SHLWAPI.DLL  (27 exports: 16 reached by programs; 11 superseded)
 
 Shell lightweight utility / path APIs
 
-- ✓ `GetAcceptLanguagesA`
-- ✓ `GetAcceptLanguagesW`
-- ✓ `IsCharSpaceA`
-- ✓ `IsCharSpaceW`
-- ✓ `SHAllocShared`
-- ✓ `SHCreateStreamOnFileEx`
-- ✓ `SHCreateThreadRef`
-- ✓ `SHFreeShared`
-- ✓ `SHLoadIndirectString`
-- ✓ `SHLockShared`
-- ✓ `SHRegGetValueA` (Windows XP SP3's algorithm, `exshlwap_regget.c`; held to XP's shlwapi.dll by `test/host/exshlwap_hosttest.py`)
-- ✓ `SHRegGetValueW` (likewise)
-- ✓ `SHReleaseThreadRef`
-- ✓ `SHUnlockShared`
-- ✓ `StrCatChainW`
-- ✓ `StrChrNIW`
-- ✓ `StrChrNW`
-- ✓ `StrCmpCA`
-- ✓ `StrCmpCW`
-- ✓ `StrCmpICA`
-- ✓ `StrCmpICW`
-- ✓ `StrCmpLogicalW`
-- ✓ `StrRetToBSTR`
-- ✓ `StrStrNIW`
-- ✓ `StrStrNW`
-- ✓ `StrToInt64ExA`
-- ✓ `StrToInt64ExW`
+- ✓ `GetAcceptLanguagesA` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `GetAcceptLanguagesW` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `IsCharSpaceA` ‹shlwapi.dll (new)›
+- ✓ `IsCharSpaceW` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `SHAllocShared` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `SHCreateStreamOnFileEx` ‹shlwapi.dll (new)›
+- ✓ `SHCreateThreadRef` ‹shlwapi.dll (new)›
+- ✓ `SHFreeShared` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `SHLoadIndirectString` ‹shlwapi.dll (new)›
+- ✓ `SHLockShared` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `SHRegGetValueA` (Windows XP SP3's algorithm, `exshlwap_regget.c`; held to XP's shlwapi.dll by `test/host/exshlwap_hosttest.py`) ‹shlwapi.dll (new)›
+- ✓ `SHRegGetValueW` (likewise) ‹shlwapi.dll (new)›
+- ✓ `SHReleaseThreadRef` ‹shlwapi.dll (new)›
+- ✓ `SHUnlockShared` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `StrCatChainW` ‹shlwapi.dll (new)›
+- ✓ `StrChrNIW` ‹shlwapi.dll (new)›
+- ✓ `StrChrNW` ‹shlwapi.dll (new)›
+- ✓ `StrCmpCA` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `StrCmpCW` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `StrCmpICA` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `StrCmpICW` ‹superseded: shlwapi.dll exports Windows XP's name for its own function›
+- ✓ `StrCmpLogicalW` ‹shlwapi.dll (new)›
+- ✓ `StrRetToBSTR` ‹shlwapi.dll (new)›
+- ✓ `StrStrNIW` ‹shlwapi.dll (new)›
+- ✓ `StrStrNW` ‹shlwapi.dll (new)›
+- ✓ `StrToInt64ExA` ‹shlwapi.dll (new)›
+- ✓ `StrToInt64ExW` ‹shlwapi.dll (new)›
 
-## `excomctl` — COMCTL32.DLL  (26 exports)
+## `excomctl` — COMCTL32.DLL  (26 exports: 25 superseded; 1 not yet exported by the system DLL)
 
 Common controls: **forwarders to Windows 2000's own comctl32.dll**, by the ordinals comctl32 has
 always exported these functions under. Windows 2000's comctl32 5.81 contains every one of them;
@@ -612,68 +773,68 @@ pointing at its own code (`tools/augment_sysrepl_office.py` ORDINAL_NAMES; `test
 ExComctl's earlier implementations of the same functions are gone, so a process has one of
 each (see `modules/excomctl/excomctl.c`).
 
-- ✓ `AddMRUStringW`
-- ✓ `CreateMRUListW`
-- ✓ `DPA_Create`
-- ✓ `DPA_DeleteAllPtrs`
-- ✓ `DPA_DeletePtr`
-- ✓ `DPA_Destroy`
-- ✓ `DPA_DestroyCallback`
-- ✓ `DPA_EnumCallback`
-- ✓ `DPA_GetPtr`
-- ✓ `DPA_InsertPtr`
-- ✓ `DPA_Search`
-- ✓ `DPA_SetPtr`
-- ✓ `DPA_Sort`
-- ✓ `DSA_Create`
-- ✓ `DSA_DeleteAllItems`
-- ✓ `DSA_Destroy`
-- ✓ `DSA_DestroyCallback`
-- ✓ `DSA_GetItemPtr`
-- ✓ `DSA_InsertItem`
-- ✓ `DefSubclassProc`
-- ✓ `EnumMRUListW`
-- ✓ `FreeMRUList`
-- ✓ `GetWindowSubclass`
-- ✓ `RemoveWindowSubclass`
-- ✓ `SetWindowSubclass`
-- ✓ `Str_SetPtrW`
+- ✓ `AddMRUStringW` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `CreateMRUListW` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_Create` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_DeleteAllPtrs` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_DeletePtr` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_Destroy` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_DestroyCallback` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_EnumCallback` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_GetPtr` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_InsertPtr` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_Search` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_SetPtr` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DPA_Sort` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DSA_Create` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DSA_DeleteAllItems` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DSA_Destroy` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DSA_DestroyCallback` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DSA_GetItemPtr` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DSA_InsertItem` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `DefSubclassProc` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `EnumMRUListW` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `FreeMRUList` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `GetWindowSubclass` ‹implemented here, not yet exported by comctl32.dll›
+- ✓ `RemoveWindowSubclass` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `SetWindowSubclass` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
+- ✓ `Str_SetPtrW` ‹superseded: comctl32.dll exports Windows XP's name for its own function›
 
-## `exbcrypt` — BCRYPT.DLL  (14 exports)
+## `exbcrypt` — BCRYPT.DLL  (14 exports: 14 reached by programs)
 
 CNG cryptography primitives
 
-- ✓ `BCryptCloseAlgorithmProvider`
-- ✓ `BCryptCreateHash`
-- ✓ `BCryptDestroyHash`
-- ✓ `BCryptDestroyKey`
-- ✓ `BCryptDuplicateHash`
-- ✓ `BCryptFinishHash`
-- ✓ `BCryptFreeBuffer`
-- ✓ `BCryptGenRandom`
-- ✓ `BCryptGetProperty`
-- ✓ `BCryptHash`
-- ✓ `BCryptHashData`
-- ✓ `BCryptOpenAlgorithmProvider`
-- ✓ `BCryptVerifySignature`
-- ✓ `ExRsaImportPublicKeyInfoEx2`
+- ✓ `BCryptCloseAlgorithmProvider` ‹bcrypt.dll itself›
+- ✓ `BCryptCreateHash` ‹bcrypt.dll itself›
+- ✓ `BCryptDestroyHash` ‹bcrypt.dll itself›
+- ✓ `BCryptDestroyKey` ‹bcrypt.dll itself›
+- ✓ `BCryptDuplicateHash` ‹bcrypt.dll itself›
+- ✓ `BCryptFinishHash` ‹bcrypt.dll itself›
+- ✓ `BCryptFreeBuffer` ‹bcrypt.dll itself›
+- ✓ `BCryptGenRandom` ‹bcrypt.dll itself›
+- ✓ `BCryptGetProperty` ‹bcrypt.dll itself›
+- ✓ `BCryptHash` ‹bcrypt.dll itself›
+- ✓ `BCryptHashData` ‹bcrypt.dll itself›
+- ✓ `BCryptOpenAlgorithmProvider` ‹bcrypt.dll itself›
+- ✓ `BCryptVerifySignature` ‹bcrypt.dll itself›
+- ✓ `ExRsaImportPublicKeyInfoEx2` ‹bcrypt.dll itself›
 
-## `exsvcauth` — MSV1_0 / LSA  (10 exports)
+## `exsvcauth` — MSV1_0 / LSA  (10 exports: 2 reached by programs; 4 ExWrapper interfaces; 4 entry points Windows calls)
 
 Service-account token minting (NetworkService/LocalService)
 
-- ✓ `ExLogonServiceAccount`
-- ✓ `ExMsvInitializePackage`
-- ✓ `ExMsvLogonUserEx2`
-- ✓ `ExRegisterServiceAuthPackage`
-- ✓ `ExRunAsServiceAccount`
-- ✓ `ExUnregisterServiceAuthPackage`
-- ✓ `LsaApCallPackage`
-- ✓ `LsaApInitializePackage`
-- ✓ `LsaApLogonTerminated`
-- ✓ `LsaApLogonUser`
+- ✓ `ExLogonServiceAccount` ‹ExWrapper interface›
+- ✓ `ExMsvInitializePackage` ‹msv1_0.dll (Windows XP's behaviour, repointed)›
+- ✓ `ExMsvLogonUserEx2` ‹msv1_0.dll (Windows XP's behaviour, repointed)›
+- ✓ `ExRegisterServiceAuthPackage` ‹ExWrapper interface›
+- ✓ `ExRunAsServiceAccount` ‹ExWrapper interface›
+- ✓ `ExUnregisterServiceAuthPackage` ‹ExWrapper interface›
+- ✓ `LsaApCallPackage` ‹LSA authentication package entry point (lsass calls it)›
+- ✓ `LsaApInitializePackage` ‹LSA authentication package entry point (lsass calls it)›
+- ✓ `LsaApLogonTerminated` ‹LSA authentication package entry point (lsass calls it)›
+- ✓ `LsaApLogonUser` ‹LSA authentication package entry point (lsass calls it)›
 
-## `exuser` — USER32.DLL  (43 exports)
+## `exuser` — USER32.DLL  (41 exports: 39 reached by programs; 2 not yet exported by the system DLL)
 
 Windowing additions, Windows XP's raw input and layered-window getter, and
 Windows XP's window styles WS_EX_COMPOSITED and CS_DROPSHADOW (with the drop
@@ -682,45 +843,45 @@ own user32 exports: the augmented user32.dll points their names to ExUser and
 keeps Windows 2000's routines at ordinal-only aliases (`exuser_native.h`), so
 every program gets Windows XP's rules for these styles.
 
-- ✓ `BroadcastSystemMessageExA`
-- ✓ `BroadcastSystemMessageExW`
-- ✓ `CreateWindowExA`, `CreateWindowExW` (repointed: WS_EX_COMPOSITED accepted and kept as XP keeps it, `exuser_composited.c`)
-- ✓ `DefRawInputProc`
-- ✓ `DisableProcessWindowsGhosting`
-- ✓ `GetClassInfoA`, `GetClassInfoW`, `GetClassInfoExA`, `GetClassInfoExW` (repointed: CS_DROPSHADOW reported where XP reports it, `exuser_dropshadow.c`)
-- ✓ `GetClassLongA`, `GetClassLongW`, `SetClassLongA`, `SetClassLongW` (repointed: GCL_STYLE with CS_DROPSHADOW)
-- ✓ `GetLayeredWindowAttributes`
-- ✓ `GetRawInputBuffer`
-- ✓ `GetRawInputData`
-- ✓ `GetRawInputDeviceInfoA`
-- ✓ `GetRawInputDeviceInfoW`
-- ✓ `GetRawInputDeviceList`
-- ✓ `GetRegisteredRawInputDevices`
-- ✓ `GetWindowInfo` (repointed: dwExStyle with WS_EX_COMPOSITED)
-- ✓ `GetWindowLongA`, `GetWindowLongW`, `SetWindowLongA`, `SetWindowLongW` (repointed: GWL_EXSTYLE with WS_EX_COMPOSITED, XP's rules for setting it)
-- ✓ `GetWindowRgnBox`
-- ✓ `ImmDisableTextFrameService` (imm32's Windows XP switch for the Text Services Framework, `exuser_textservices.c`)
-- ✓ `IsWinEventHookInstalled`
-- ✓ `PrintWindow`
-- ✓ `RegisterClassA`, `RegisterClassW`, `RegisterClassExA`, `RegisterClassExW` (repointed: CS_DROPSHADOW accepted, the class's top-level windows get XP's drop shadow)
-- ✓ `RegisterRawInputDevices`
-- ✓ `SetLayeredWindowAttributes` (user32's own export, redirected: Windows 2000's routine, plus the record `GetLayeredWindowAttributes` reads)
-- ✓ `SetParent` (repointed: XP's rule for WS_EX_COMPOSITED when a window becomes a child)
-- ✓ `UnregisterClassA`, `UnregisterClassW` (repointed: the class's CS_DROPSHADOW record is dropped)
-- ✓ `WTSRegisterSessionNotification`
-- ✓ `WTSUnRegisterSessionNotification`
+- ✓ `BroadcastSystemMessageExA` ‹implemented here, not yet exported by user32.dll/imm32.dll›
+- ✓ `BroadcastSystemMessageExW` ‹implemented here, not yet exported by user32.dll/imm32.dll›
+- ✓ `CreateWindowExA`, `CreateWindowExW` (repointed: WS_EX_COMPOSITED accepted and kept as XP keeps it, `exuser_composited.c`) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `DefRawInputProc` ‹user32.dll (new)›
+- ✓ `DisableProcessWindowsGhosting` ‹user32.dll (new)›
+- ✓ `GetClassInfoA`, `GetClassInfoW`, `GetClassInfoExA`, `GetClassInfoExW` (repointed: CS_DROPSHADOW reported where XP reports it, `exuser_dropshadow.c`) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetClassLongA`, `GetClassLongW`, `SetClassLongA`, `SetClassLongW` (repointed: GCL_STYLE with CS_DROPSHADOW) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetLayeredWindowAttributes` ‹user32.dll (new)›
+- ✓ `GetRawInputBuffer` ‹user32.dll (new)›
+- ✓ `GetRawInputData` ‹user32.dll (new)›
+- ✓ `GetRawInputDeviceInfoA` ‹user32.dll (new)›
+- ✓ `GetRawInputDeviceInfoW` ‹user32.dll (new)›
+- ✓ `GetRawInputDeviceList` ‹user32.dll (new)›
+- ✓ `GetRegisteredRawInputDevices` ‹user32.dll (new)›
+- ✓ `GetWindowInfo` (repointed: dwExStyle with WS_EX_COMPOSITED) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetWindowLongA`, `GetWindowLongW`, `SetWindowLongA`, `SetWindowLongW` (repointed: GWL_EXSTYLE with WS_EX_COMPOSITED, XP's rules for setting it) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetWindowRgnBox` ‹user32.dll (new)›
+- ✓ `ImmDisableTextFrameService` (imm32's Windows XP switch for the Text Services Framework, `exuser_textservices.c`) ‹imm32.dll (new)›
+- ✓ `IsWinEventHookInstalled` ‹user32.dll (new)›
+- ✓ `PrintWindow` ‹user32.dll (new)›
+- ✓ `RegisterClassA`, `RegisterClassW`, `RegisterClassExA`, `RegisterClassExW` (repointed: CS_DROPSHADOW accepted, the class's top-level windows get XP's drop shadow) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RegisterRawInputDevices` ‹user32.dll (new)›
+- ✓ `SetLayeredWindowAttributes` (user32's own export, redirected: Windows 2000's routine, plus the record `GetLayeredWindowAttributes` reads) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SetParent` (repointed: XP's rule for WS_EX_COMPOSITED when a window becomes a child) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `UnregisterClassA`, `UnregisterClassW` (repointed: the class's CS_DROPSHADOW record is dropped) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `WTSRegisterSessionNotification` ‹wtsapi32.dll (new)›
+- ✓ `WTSUnRegisterSessionNotification` ‹wtsapi32.dll (new)›
 
-## `exgdi` — GDI32.DLL  (63 exports)
+## `exgdi` — GDI32.DLL  (63 exports: 56 reached by programs; 7 not yet exported by the system DLL)
 
 GDI additions
 
-- ✓ `ClearBitmapAttributes`
-- ✓ `ClearBrushAttributes`
-- ✓ `GdiGetBitmapBitsSize`
-- ✓ `GetBitmapAttributes`
-- ✓ `GetBrushAttributes`
-- ✓ `SetBitmapAttributes`
-- ✓ `SetBrushAttributes`
+- ✓ `ClearBitmapAttributes` ‹implemented here, not yet exported by gdi32.dll›
+- ✓ `ClearBrushAttributes` ‹implemented here, not yet exported by gdi32.dll›
+- ✓ `GdiGetBitmapBitsSize` ‹implemented here, not yet exported by gdi32.dll›
+- ✓ `GetBitmapAttributes` ‹implemented here, not yet exported by gdi32.dll›
+- ✓ `GetBrushAttributes` ‹implemented here, not yet exported by gdi32.dll›
+- ✓ `SetBitmapAttributes` ‹implemented here, not yet exported by gdi32.dll›
+- ✓ `SetBrushAttributes` ‹implemented here, not yet exported by gdi32.dll›
 
 Windows XP's DirectDraw / Direct3D kernel entry points (`modules/exgdi/exgdi_ddentry.c`), which
 Windows XP's `d3d8thk.dll` imports -- the road from Windows XP's DirectX 9.0c core (`d3d9.dll`,
@@ -735,64 +896,64 @@ to Windows XP SP3's gdi32 in one emulator by `test/host/exgdi_ddentry_hosttest.p
 target by `test/d3d9test.c`. DdEntry0 (NtGdiDxgGenericThunk, a Windows XP kernel service with no
 Windows 2000 counterpart) is not imported by `d3d8thk.dll` and not exported.
 
-- ✓ `DdEntry1` (NtGdiD3dContextCreate, Windows 2000 service 0x102B, 16 argument bytes)
-- ✓ `DdEntry2` (NtGdiD3dContextDestroy, Windows 2000 service 0x102C, 4 argument bytes)
-- ✓ `DdEntry3` (NtGdiD3dContextDestroyAll, Windows 2000 service 0x102D, 4 argument bytes)
-- ✓ `DdEntry4` (NtGdiD3dValidateTextureStageState, Windows 2000 service 0x102E, 4 argument bytes)
-- ✓ `DdEntry5` (NtGdiD3dDrawPrimitives2, Windows 2000 service 0x102F, 28 argument bytes)
-- ✓ `DdEntry6` (NtGdiDdGetDriverState, Windows 2000 service 0x1030, 4 argument bytes)
-- ✓ `DdEntry7` (NtGdiDdAddAttachedSurface, Windows 2000 service 0x1031, 12 argument bytes)
-- ✓ `DdEntry8` (NtGdiDdAlphaBlt, Windows 2000 service 0x1032, 12 argument bytes)
-- ✓ `DdEntry9` (NtGdiDdAttachSurface, Windows 2000 service 0x1033, 8 argument bytes)
-- ✓ `DdEntry10` (NtGdiDdBeginMoCompFrame, Windows 2000 service 0x1034, 8 argument bytes)
-- ✓ `DdEntry11` (NtGdiDdBlt, Windows 2000 service 0x1035, 12 argument bytes)
-- ✓ `DdEntry12` (NtGdiDdCanCreateSurface, Windows 2000 service 0x1036, 8 argument bytes)
-- ✓ `DdEntry13` (NtGdiDdCanCreateD3DBuffer, Windows 2000 service 0x1037, 8 argument bytes)
-- ✓ `DdEntry14` (NtGdiDdColorControl, Windows 2000 service 0x1038, 8 argument bytes)
-- ✓ `DdEntry15` (NtGdiDdCreateDirectDrawObject, Windows 2000 service 0x1039, 4 argument bytes)
-- ✓ `DdEntry16` (NtGdiDdCreateSurface, Windows 2000 service 0x103A, 32 argument bytes)
-- ✓ `DdEntry17` (NtGdiDdCreateD3DBuffer, Windows 2000 service 0x103B, 32 argument bytes)
-- ✓ `DdEntry18` (NtGdiDdCreateMoComp, Windows 2000 service 0x103C, 8 argument bytes)
-- ✓ `DdEntry19` (NtGdiDdCreateSurfaceObject, Windows 2000 service 0x103D, 24 argument bytes)
-- ✓ `DdEntry20` (NtGdiDdDeleteDirectDrawObject, Windows 2000 service 0x103E, 4 argument bytes)
-- ✓ `DdEntry21` (NtGdiDdDeleteSurfaceObject, Windows 2000 service 0x103F, 4 argument bytes)
-- ✓ `DdEntry22` (NtGdiDdDestroyMoComp, Windows 2000 service 0x1040, 8 argument bytes)
-- ✓ `DdEntry23` (NtGdiDdDestroySurface, Windows 2000 service 0x1041, 8 argument bytes)
-- ✓ `DdEntry24` (NtGdiDdDestroyD3DBuffer, Windows 2000 service 0x1042, 4 argument bytes)
-- ✓ `DdEntry25` (NtGdiDdEndMoCompFrame, Windows 2000 service 0x1043, 8 argument bytes)
-- ✓ `DdEntry26` (NtGdiDdFlip, Windows 2000 service 0x1044, 20 argument bytes)
-- ✓ `DdEntry27` (NtGdiDdFlipToGDISurface, Windows 2000 service 0x1045, 8 argument bytes)
-- ✓ `DdEntry28` (NtGdiDdGetAvailDriverMemory, Windows 2000 service 0x1046, 8 argument bytes)
-- ✓ `DdEntry29` (NtGdiDdGetBltStatus, Windows 2000 service 0x1047, 8 argument bytes)
-- ✓ `DdEntry30` (NtGdiDdGetDC, Windows 2000 service 0x1048, 8 argument bytes)
-- ✓ `DdEntry31` (NtGdiDdGetDriverInfo, Windows 2000 service 0x1049, 8 argument bytes)
-- ✓ `DdEntry32` (NtGdiDdGetDxHandle, Windows 2000 service 0x104A, 12 argument bytes)
-- ✓ `DdEntry33` (NtGdiDdGetFlipStatus, Windows 2000 service 0x104B, 8 argument bytes)
-- ✓ `DdEntry34` (NtGdiDdGetInternalMoCompInfo, Windows 2000 service 0x104C, 8 argument bytes)
-- ✓ `DdEntry35` (NtGdiDdGetMoCompBuffInfo, Windows 2000 service 0x104D, 8 argument bytes)
-- ✓ `DdEntry36` (NtGdiDdGetMoCompGuids, Windows 2000 service 0x104E, 8 argument bytes)
-- ✓ `DdEntry37` (NtGdiDdGetMoCompFormats, Windows 2000 service 0x104F, 8 argument bytes)
-- ✓ `DdEntry38` (NtGdiDdGetScanLine, Windows 2000 service 0x1050, 8 argument bytes)
-- ✓ `DdEntry39` (NtGdiDdLock, Windows 2000 service 0x1051, 12 argument bytes)
-- ✓ `DdEntry40` (NtGdiDdLockD3D, Windows 2000 service 0x1052, 8 argument bytes)
-- ✓ `DdEntry41` (NtGdiDdQueryDirectDrawObject, Windows 2000 service 0x1053, 44 argument bytes)
-- ✓ `DdEntry42` (NtGdiDdQueryMoCompStatus, Windows 2000 service 0x1054, 8 argument bytes)
-- ✓ `DdEntry43` (NtGdiDdReenableDirectDrawObject, Windows 2000 service 0x1055, 8 argument bytes)
-- ✓ `DdEntry44` (NtGdiDdReleaseDC, Windows 2000 service 0x1056, 4 argument bytes)
-- ✓ `DdEntry45` (NtGdiDdRenderMoComp, Windows 2000 service 0x1057, 8 argument bytes)
-- ✓ `DdEntry46` (NtGdiDdResetVisrgn, Windows 2000 service 0x1058, 8 argument bytes)
-- ✓ `DdEntry47` (NtGdiDdSetColorKey, Windows 2000 service 0x1059, 8 argument bytes)
-- ✓ `DdEntry48` (NtGdiDdSetExclusiveMode, Windows 2000 service 0x105A, 8 argument bytes)
-- ✓ `DdEntry49` (NtGdiDdSetGammaRamp, Windows 2000 service 0x105B, 12 argument bytes)
-- ✓ `DdEntry50` (NtGdiDdCreateSurfaceEx, Windows 2000 service 0x105C, 12 argument bytes)
-- ✓ `DdEntry51` (NtGdiDdSetOverlayPosition, Windows 2000 service 0x105D, 12 argument bytes)
-- ✓ `DdEntry52` (NtGdiDdUnattachSurface, Windows 2000 service 0x105E, 8 argument bytes)
-- ✓ `DdEntry53` (NtGdiDdUnlock, Windows 2000 service 0x105F, 8 argument bytes)
-- ✓ `DdEntry54` (NtGdiDdUnlockD3D, Windows 2000 service 0x1060, 8 argument bytes)
-- ✓ `DdEntry55` (NtGdiDdUpdateOverlay, Windows 2000 service 0x1061, 12 argument bytes)
-- ✓ `DdEntry56` (NtGdiDdWaitForVerticalBlank, Windows 2000 service 0x1062, 8 argument bytes)
+- ✓ `DdEntry1` (NtGdiD3dContextCreate, Windows 2000 service 0x102B, 16 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry2` (NtGdiD3dContextDestroy, Windows 2000 service 0x102C, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry3` (NtGdiD3dContextDestroyAll, Windows 2000 service 0x102D, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry4` (NtGdiD3dValidateTextureStageState, Windows 2000 service 0x102E, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry5` (NtGdiD3dDrawPrimitives2, Windows 2000 service 0x102F, 28 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry6` (NtGdiDdGetDriverState, Windows 2000 service 0x1030, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry7` (NtGdiDdAddAttachedSurface, Windows 2000 service 0x1031, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry8` (NtGdiDdAlphaBlt, Windows 2000 service 0x1032, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry9` (NtGdiDdAttachSurface, Windows 2000 service 0x1033, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry10` (NtGdiDdBeginMoCompFrame, Windows 2000 service 0x1034, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry11` (NtGdiDdBlt, Windows 2000 service 0x1035, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry12` (NtGdiDdCanCreateSurface, Windows 2000 service 0x1036, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry13` (NtGdiDdCanCreateD3DBuffer, Windows 2000 service 0x1037, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry14` (NtGdiDdColorControl, Windows 2000 service 0x1038, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry15` (NtGdiDdCreateDirectDrawObject, Windows 2000 service 0x1039, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry16` (NtGdiDdCreateSurface, Windows 2000 service 0x103A, 32 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry17` (NtGdiDdCreateD3DBuffer, Windows 2000 service 0x103B, 32 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry18` (NtGdiDdCreateMoComp, Windows 2000 service 0x103C, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry19` (NtGdiDdCreateSurfaceObject, Windows 2000 service 0x103D, 24 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry20` (NtGdiDdDeleteDirectDrawObject, Windows 2000 service 0x103E, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry21` (NtGdiDdDeleteSurfaceObject, Windows 2000 service 0x103F, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry22` (NtGdiDdDestroyMoComp, Windows 2000 service 0x1040, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry23` (NtGdiDdDestroySurface, Windows 2000 service 0x1041, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry24` (NtGdiDdDestroyD3DBuffer, Windows 2000 service 0x1042, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry25` (NtGdiDdEndMoCompFrame, Windows 2000 service 0x1043, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry26` (NtGdiDdFlip, Windows 2000 service 0x1044, 20 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry27` (NtGdiDdFlipToGDISurface, Windows 2000 service 0x1045, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry28` (NtGdiDdGetAvailDriverMemory, Windows 2000 service 0x1046, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry29` (NtGdiDdGetBltStatus, Windows 2000 service 0x1047, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry30` (NtGdiDdGetDC, Windows 2000 service 0x1048, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry31` (NtGdiDdGetDriverInfo, Windows 2000 service 0x1049, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry32` (NtGdiDdGetDxHandle, Windows 2000 service 0x104A, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry33` (NtGdiDdGetFlipStatus, Windows 2000 service 0x104B, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry34` (NtGdiDdGetInternalMoCompInfo, Windows 2000 service 0x104C, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry35` (NtGdiDdGetMoCompBuffInfo, Windows 2000 service 0x104D, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry36` (NtGdiDdGetMoCompGuids, Windows 2000 service 0x104E, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry37` (NtGdiDdGetMoCompFormats, Windows 2000 service 0x104F, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry38` (NtGdiDdGetScanLine, Windows 2000 service 0x1050, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry39` (NtGdiDdLock, Windows 2000 service 0x1051, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry40` (NtGdiDdLockD3D, Windows 2000 service 0x1052, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry41` (NtGdiDdQueryDirectDrawObject, Windows 2000 service 0x1053, 44 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry42` (NtGdiDdQueryMoCompStatus, Windows 2000 service 0x1054, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry43` (NtGdiDdReenableDirectDrawObject, Windows 2000 service 0x1055, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry44` (NtGdiDdReleaseDC, Windows 2000 service 0x1056, 4 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry45` (NtGdiDdRenderMoComp, Windows 2000 service 0x1057, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry46` (NtGdiDdResetVisrgn, Windows 2000 service 0x1058, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry47` (NtGdiDdSetColorKey, Windows 2000 service 0x1059, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry48` (NtGdiDdSetExclusiveMode, Windows 2000 service 0x105A, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry49` (NtGdiDdSetGammaRamp, Windows 2000 service 0x105B, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry50` (NtGdiDdCreateSurfaceEx, Windows 2000 service 0x105C, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry51` (NtGdiDdSetOverlayPosition, Windows 2000 service 0x105D, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry52` (NtGdiDdUnattachSurface, Windows 2000 service 0x105E, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry53` (NtGdiDdUnlock, Windows 2000 service 0x105F, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry54` (NtGdiDdUnlockD3D, Windows 2000 service 0x1060, 8 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry55` (NtGdiDdUpdateOverlay, Windows 2000 service 0x1061, 12 argument bytes) ‹gdi32.dll (new)›
+- ✓ `DdEntry56` (NtGdiDdWaitForVerticalBlank, Windows 2000 service 0x1062, 8 argument bytes) ‹gdi32.dll (new)›
 
-## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL, MSAFD.DLL  (44 exports)
+## `exwsock` — WS2_32.DLL, IPHLPAPI.DLL, MSAFD.DLL  (44 exports: 43 reached by programs; 1 entry point Windows calls)
 
 Winsock and IP Helper additions; the ICMP echo functions are Windows XP SP3's
 iphlpapi code (exwsock_icmp.c); the TCP/UDP owner tables and the statistics
@@ -830,92 +991,97 @@ lookup object by the provider (exwsock_nsquery.c), since ws2_32's own exports
 may not be repointed (WSAStartup checks that 106 of them, the
 WSALookupService functions among them, are its own); `test/nlatest.c`
 
-- ✓ `AllocateAndGetTcpExTable2FromStack`
-- ✓ `AllocateAndGetTcpExTableFromStack`
-- ✓ `AllocateAndGetUdpExTable2FromStack`
-- ✓ `AllocateAndGetUdpExTableFromStack`
-- ✓ `CancelIPChangeNotify`
-- ✓ `FreeAddrInfoW`
-- ✓ `GetAdaptersAddresses`
-- ✓ `GetAddrInfoW`
-- ✓ `GetBestInterfaceEx`
-- ✓ `GetExtendedTcpTable`
-- ✓ `GetExtendedUdpTable`
-- ✓ `GetIcmpStatisticsEx`
-- ✓ `GetIcmpStatsFromStackEx`
-- ✓ `GetIpStatisticsEx`
-- ✓ `GetIpStatsFromStackEx`
-- ✓ `GetNameInfoW`
-- ✓ `GetOwnerModuleFromTcp6Entry`
-- ✓ `GetOwnerModuleFromTcpEntry`
-- ✓ `GetOwnerModuleFromUdp6Entry`
-- ✓ `GetOwnerModuleFromUdpEntry`
-- ✓ `GetTcpExTable2FromStack`
-- ✓ `GetTcpStatisticsEx`
-- ✓ `GetTcpStatsFromStackEx`
-- ✓ `GetUdpExTable2FromStack`
-- ✓ `GetUdpStatisticsEx`
-- ✓ `GetUdpStatsFromStackEx`
-- ✓ `Icmp6CreateFile`
-- ✓ `Icmp6ParseReplies`
-- ✓ `Icmp6SendEcho2`
-- ✓ `IcmpCloseHandle`
-- ✓ `IcmpCreateFile`
-- ✓ `IcmpParseReplies`
-- ✓ `IcmpSendEcho`
-- ✓ `IcmpSendEcho2`
-- ✓ `NSPStartup` (the NLA name space provider's entry point)
-- ✓ `NhGetInterfaceNameFromDeviceGuid`
-- ✓ `WSANSPIoctl`
-- ✓ `WSPStartup` (msafd.dll's, wrapped: ConnectEx, DisconnectEx, SO_UPDATE_CONNECT_CONTEXT)
-- ✓ `do_echo_rep`
-- ✓ `do_echo_req`
-- ✓ `freeaddrinfo`
-- ✓ `getaddrinfo`
-- ✓ `getnameinfo`
-- ✓ `register_icmp`
+- ✓ `AllocateAndGetTcpExTable2FromStack` ‹iphlpapi.dll (new)›
+- ✓ `AllocateAndGetTcpExTableFromStack` ‹iphlpapi.dll (new)›
+- ✓ `AllocateAndGetUdpExTable2FromStack` ‹iphlpapi.dll (new)›
+- ✓ `AllocateAndGetUdpExTableFromStack` ‹iphlpapi.dll (new)›
+- ✓ `CancelIPChangeNotify` ‹iphlpapi.dll (new)›
+- ✓ `FreeAddrInfoW` ‹ws2_32.dll (new)›
+- ✓ `GetAdaptersAddresses` ‹iphlpapi.dll (new)›
+- ✓ `GetAddrInfoW` ‹ws2_32.dll (new)›
+- ✓ `GetBestInterfaceEx` ‹iphlpapi.dll (new)›
+- ✓ `GetExtendedTcpTable` ‹iphlpapi.dll (new)›
+- ✓ `GetExtendedUdpTable` ‹iphlpapi.dll (new)›
+- ✓ `GetIcmpStatisticsEx` ‹iphlpapi.dll (new)›
+- ✓ `GetIcmpStatsFromStackEx` ‹iphlpapi.dll (new)›
+- ✓ `GetIpStatisticsEx` ‹iphlpapi.dll (new)›
+- ✓ `GetIpStatsFromStackEx` ‹iphlpapi.dll (new)›
+- ✓ `GetNameInfoW` ‹ws2_32.dll (new)›
+- ✓ `GetOwnerModuleFromTcp6Entry` ‹iphlpapi.dll (new)›
+- ✓ `GetOwnerModuleFromTcpEntry` ‹iphlpapi.dll (new)›
+- ✓ `GetOwnerModuleFromUdp6Entry` ‹iphlpapi.dll (new)›
+- ✓ `GetOwnerModuleFromUdpEntry` ‹iphlpapi.dll (new)›
+- ✓ `GetTcpExTable2FromStack` ‹iphlpapi.dll (new)›
+- ✓ `GetTcpStatisticsEx` ‹iphlpapi.dll (new)›
+- ✓ `GetTcpStatsFromStackEx` ‹iphlpapi.dll (new)›
+- ✓ `GetUdpExTable2FromStack` ‹iphlpapi.dll (new)›
+- ✓ `GetUdpStatisticsEx` ‹iphlpapi.dll (new)›
+- ✓ `GetUdpStatsFromStackEx` ‹iphlpapi.dll (new)›
+- ✓ `Icmp6CreateFile` ‹iphlpapi.dll (new)›
+- ✓ `Icmp6ParseReplies` ‹iphlpapi.dll (new)›
+- ✓ `Icmp6SendEcho2` ‹iphlpapi.dll (new)›
+- ✓ `IcmpCloseHandle` ‹iphlpapi.dll (new)›
+- ✓ `IcmpCreateFile` ‹iphlpapi.dll (new)›
+- ✓ `IcmpParseReplies` ‹iphlpapi.dll (new)›
+- ✓ `IcmpSendEcho` ‹iphlpapi.dll (new)›
+- ✓ `IcmpSendEcho2` ‹iphlpapi.dll (new)›
+- ✓ `NSPStartup` (the NLA name space provider's entry point) ‹Winsock name space provider entry point (the NS_NLA provider the installer registers)›
+- ✓ `NhGetInterfaceNameFromDeviceGuid` ‹iphlpapi.dll (new)›
+- ✓ `WSANSPIoctl` ‹ws2_32.dll (new)›
+- ✓ `WSPStartup` (msafd.dll's, wrapped: ConnectEx, DisconnectEx, SO_UPDATE_CONNECT_CONTEXT) ‹msafd.dll (Windows XP's behaviour, repointed)›
+- ✓ `do_echo_rep` ‹iphlpapi.dll (new)›
+- ✓ `do_echo_req` ‹iphlpapi.dll (new)›
+- ✓ `freeaddrinfo` ‹ws2_32.dll (new)›
+- ✓ `getaddrinfo` ‹ws2_32.dll (new)›
+- ✓ `getnameinfo` ‹ws2_32.dll (new)›
+- ✓ `register_icmp` ‹iphlpapi.dll (new)›
 
-## `exrpcrt4` — RPCRT4.DLL  (5 exports)
+## `exrpcrt4` — RPCRT4.DLL  (10 exports: 10 reached by programs)
 
 RPC runtime additions
 
-- ✓ `I_RpcBindingInqLocalClientPID`
-- ✓ `I_RpcExceptionFilter`
-- ✓ `RpcBindingSetAuthInfoExW`
-- ✓ `RpcServerInqCallAttributesW`
-- ✓ `RpcServerRegisterIfEx`
+- ✓ `I_RpcBindingInqLocalClientPID` ‹rpcrt4.dll (new)›
+- ✓ `I_RpcExceptionFilter` ‹rpcrt4.dll (new)›
+- ✓ `RpcBindingSetAuthInfoExW` ‹rpcrt4.dll (Windows XP's behaviour, repointed)›
+- ✓ `RpcServerInqCallAttributesW` ‹rpcrt4.dll (new)›
+- ✓ `RpcServerRegisterIfEx` ‹rpcrt4.dll (Windows XP's behaviour, repointed)›
+- ✓ `RpcErrorEndEnumeration` ‹rpcrt4.dll (new)›
+- ✓ `RpcErrorGetNextRecord` ‹rpcrt4.dll (new)›
+- ✓ `RpcErrorLoadErrorInfo` ‹rpcrt4.dll (new)›
+- ✓ `RpcErrorSaveErrorInfo` ‹rpcrt4.dll (new)›
+- ✓ `RpcErrorStartEnumeration` ‹rpcrt4.dll (new)›
 
-## `exmsi` — MSI.DLL  (2 exports)
+## `exmsi` — MSI.DLL  (2 exports: 2 not yet exported by the system DLL)
 
 Windows Installer additions
 
-- ✓ `MsiMessageBoxExW`
-- ✓ `MsiSourceListEnumSourcesW`
+- ✓ `MsiMessageBoxExW` ‹implemented here, not yet exported by msi.dll›
+- ✓ `MsiSourceListEnumSourcesW` ‹implemented here, not yet exported by msi.dll›
 
-## `exole` — OLE32.DLL  (6 exports)
+## `exole` — OLE32.DLL  (6 exports: 5 reached by programs; 1 superseded)
 
 COM/OLE additions. The augmented ole32 forwards the new names here; the redirected exports are
 existing ole32 exports that lead here and call the genuine Windows 2000 routine (kept at the
 ordinal-only aliases 1100 / 1101).
 
-- ✓ `CoFreeUnusedLibrariesEx`
-- ✓ `CoGetProcessIdentifier`
-- ✓ `CoRegisterInitializeSpy` (XP's per-thread IInitializeSpy chain)
-- ✓ `CoRevokeInitializeSpy`
+- ✓ `CoFreeUnusedLibrariesEx` ‹superseded: Windows 2000's own ole32.dll exports it›
+- ✓ `CoGetProcessIdentifier` ‹ole32.dll (new)›
+- ✓ `CoRegisterInitializeSpy` (XP's per-thread IInitializeSpy chain) ‹ole32.dll (new)›
+- ✓ `CoRevokeInitializeSpy` ‹ole32.dll (new)›
 
 Redirected (the genuine routines at the ordinal-only aliases 1100 / 1101):
 
-- ✓ `StgCreateStorageEx` (Windows XP's STGOPTIONS version 2: checked in XP's order, then the
+- ✓ `StgCreateStorageEx` (Windows XP's STGOPTIONS version 2: checked in XP's order, then the ‹ole32.dll (Windows XP's behaviour, repointed)›
   genuine routine with the version-1 equivalent; a template file's EFS encryption carried over)
-- ✓ `StgOpenStorageEx` (STGOPTIONS version 2; the sector size reported back into the block)
+- ✓ `StgOpenStorageEx` (STGOPTIONS version 2; the sector size reported back into the block) ‹ole32.dll (Windows XP's behaviour, repointed)›
 
-## `exdnsapi` — DNSAPI.DLL  (1 exports)
+## `exdnsapi` — DNSAPI.DLL  (1 exports: 1 reached by programs)
 
 DNS resolver additions
 
-- ✓ `DnsFree`
+- ✓ `DnsFree` ‹dnsapi.dll (new)›
 
-## `exoleaut` — OLEAUT32.DLL  (79 exports)
+## `exoleaut` — OLEAUT32.DLL  (79 exports: 79 reached by programs)
 
 OLE Automation additions of Windows XP: the 64-bit integer VARIANT types VT_I8 / VT_UI8
 and SetOaNoCache. The augmented oleaut32 forwards the XP-only entry points here by name
@@ -924,105 +1090,105 @@ here and hand every request without a 64-bit integer to the genuine Windows 2000
 (SafeArrayCreateVector then records the vector's element type, as XP's does for every
 vector).
 
-- ✓ `SetOaNoCache` (ordinal 327)
-- ✓ `VarCyMulI8`
-- ✓ `VarI8FromUI1`
-- ✓ `VarI8FromI2`
-- ✓ `VarI8FromR4`
-- ✓ `VarI8FromR8`
-- ✓ `VarI8FromCy`
-- ✓ `VarI8FromDate`
-- ✓ `VarI8FromStr`
-- ✓ `VarI8FromDisp`
-- ✓ `VarI8FromBool`
-- ✓ `VarI8FromI1`
-- ✓ `VarI8FromUI2`
-- ✓ `VarI8FromUI4`
-- ✓ `VarI8FromDec`
-- ✓ `VarI8FromUI8`
-- ✓ `VarI2FromI8`
-- ✓ `VarI2FromUI8`
-- ✓ `VarI4FromI8`
-- ✓ `VarI4FromUI8`
-- ✓ `VarR4FromI8`
-- ✓ `VarR4FromUI8`
-- ✓ `VarR8FromI8`
-- ✓ `VarR8FromUI8`
-- ✓ `VarDateFromI8`
-- ✓ `VarDateFromUI8`
-- ✓ `VarCyFromI8`
-- ✓ `VarCyFromUI8`
-- ✓ `VarBstrFromI8`
-- ✓ `VarBstrFromUI8`
-- ✓ `VarBoolFromI8`
-- ✓ `VarBoolFromUI8`
-- ✓ `VarUI1FromI8`
-- ✓ `VarUI1FromUI8`
-- ✓ `VarDecFromI8`
-- ✓ `VarDecFromUI8`
-- ✓ `VarI1FromI8`
-- ✓ `VarI1FromUI8`
-- ✓ `VarUI2FromI8`
-- ✓ `VarUI2FromUI8`
-- ✓ `VarUI4FromI8`
-- ✓ `VarUI4FromUI8`
-- ✓ `VarUI8FromI8`
-- ✓ `VarUI8FromUI1`
-- ✓ `VarUI8FromI2`
-- ✓ `VarUI8FromR4`
-- ✓ `VarUI8FromR8`
-- ✓ `VarUI8FromCy`
-- ✓ `VarUI8FromDate`
-- ✓ `VarUI8FromStr`
-- ✓ `VarUI8FromDisp`
-- ✓ `VarUI8FromBool`
-- ✓ `VarUI8FromI1`
-- ✓ `VarUI8FromUI2`
-- ✓ `VarUI8FromUI4`
-- ✓ `VarUI8FromDec`
+- ✓ `SetOaNoCache` (ordinal 327) ‹oleaut32.dll (new)›
+- ✓ `VarCyMulI8` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromUI1` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromI2` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromR4` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromR8` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromCy` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromDate` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromStr` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromDisp` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromBool` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromI1` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromUI2` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromUI4` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromDec` ‹oleaut32.dll (new)›
+- ✓ `VarI8FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarI2FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarI2FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarI4FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarI4FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarR4FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarR4FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarR8FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarR8FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarDateFromI8` ‹oleaut32.dll (new)›
+- ✓ `VarDateFromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarCyFromI8` ‹oleaut32.dll (new)›
+- ✓ `VarCyFromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarBstrFromI8` ‹oleaut32.dll (new)›
+- ✓ `VarBstrFromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarBoolFromI8` ‹oleaut32.dll (new)›
+- ✓ `VarBoolFromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI1FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI1FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarDecFromI8` ‹oleaut32.dll (new)›
+- ✓ `VarDecFromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarI1FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarI1FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI2FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI2FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI4FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI4FromUI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromI8` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromUI1` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromI2` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromR4` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromR8` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromCy` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromDate` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromStr` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromDisp` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromBool` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromI1` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromUI2` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromUI4` ‹oleaut32.dll (new)›
+- ✓ `VarUI8FromDec` ‹oleaut32.dll (new)›
 
 Redirected (Windows XP's handling of VT_I8 / VT_UI8; the genuine routines at the
 ordinal-only aliases 1100..1122):
 
-- ✓ `VariantClear`
-- ✓ `VariantCopy`
-- ✓ `VariantCopyInd`
-- ✓ `VariantChangeType`
-- ✓ `VariantChangeTypeEx`
-- ✓ `SafeArrayCreate`
-- ✓ `SafeArrayCreateEx`
-- ✓ `SafeArrayCreateVector` (every vector records its element type, as on XP)
-- ✓ `SafeArrayCreateVectorEx`
-- ✓ `SafeArrayDestroy`
-- ✓ `SafeArrayDestroyData`
-- ✓ `SafeArrayCopy`
-- ✓ `SafeArrayCopyData`
-- ✓ `SafeArrayPutElement`
-- ✓ `SafeArrayGetElement`
-- ✓ `SafeArrayRedim`
-- ✓ `SysAllocString`
-- ✓ `SysAllocStringLen`
-- ✓ `SysAllocStringByteLen`
-- ✓ `SysReAllocString`
-- ✓ `SysReAllocStringLen`
-- ✓ `SysFreeString`
-- ✓ `DispCallFunc` (64-bit integer arguments and results, as on XP)
+- ✓ `VariantClear` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `VariantCopy` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `VariantCopyInd` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `VariantChangeType` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `VariantChangeTypeEx` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayCreate` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayCreateEx` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayCreateVector` (every vector records its element type, as on XP) ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayCreateVectorEx` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayDestroy` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayDestroyData` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayCopy` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayCopyData` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayPutElement` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayGetElement` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SafeArrayRedim` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SysAllocString` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SysAllocStringLen` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SysAllocStringByteLen` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SysReAllocString` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SysReAllocStringLen` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SysFreeString` ‹oleaut32.dll (Windows XP's behaviour, repointed)›
+- ✓ `DispCallFunc` (64-bit integer arguments and results, as on XP) ‹oleaut32.dll (Windows XP's behaviour, repointed)›
 
-## `excrypt` — CRYPT32.DLL  (5 exports)
+## `excrypt` — CRYPT32.DLL  (5 exports: 5 reached by programs)
 
 Windows XP's crypt32 behaviour (reverse-engineered from XP SP3's crypt32 5.131.2600.5512). The
 augmented crypt32 forwards the conversions XP added here by name and at XP's own ordinals; the
 redirected export is an existing crypt32 export that leads here and calls the genuine Windows
 2000 routine (kept at the ordinal-only alias 1100) the way XP's does.
 
-- ✓ `CryptBinaryToStringA` (ordinal 1131; Base64 with or without PEM headers, hex dumps)
-- ✓ `CryptBinaryToStringW` (ordinal 1132)
-- ✓ `CryptStringToBinaryA` (ordinal 1218; Base64 / PEM / hex dump / binary, the "any" formats)
-- ✓ `CryptStringToBinaryW` (ordinal 1219)
+- ✓ `CryptBinaryToStringA` (ordinal 1131; Base64 with or without PEM headers, hex dumps) ‹crypt32.dll (new)›
+- ✓ `CryptBinaryToStringW` (ordinal 1132) ‹crypt32.dll (new)›
+- ✓ `CryptStringToBinaryA` (ordinal 1218; Base64 / PEM / hex dump / binary, the "any" formats) ‹crypt32.dll (new)›
+- ✓ `CryptStringToBinaryW` (ordinal 1219) ‹crypt32.dll (new)›
 
 Redirected (the genuine routine at the ordinal-only alias 1100):
 
-- ✓ `CryptProtectData` (the description is optional, as on XP: a NULL one is stored empty)
+- ✓ `CryptProtectData` (the description is optional, as on XP: a NULL one is stored empty) ‹crypt32.dll (Windows XP's behaviour, repointed)›
 
 Windows XP SP3's SHA-2 certificate signatures need no crypt32 function: Windows 2000's crypt32
 verifies a signature with the same code as XP SP3's, and what XP SP3 added is ten entries of its
@@ -1031,44 +1197,44 @@ PROV_RSA_AES, and the SERIALNUMBER attribute). The installer registers exactly t
 crypt32's own `CryptRegisterOIDInfo` (`modules/exsetupgui/exoidinfo.c`), and crypt32 then verifies
 through ExAdvapi's PROV_RSA_AES provider -- `test/certsha2test.c`, the same answers as XP SP3.
 
-## `exnls` — KERNEL32.DLL locale functions  (30 exports)
+## `exnls` — KERNEL32.DLL locale functions  (30 exports: 30 reached by programs)
 
 Windows XP's invariant locale (`LOCALE_INVARIANT`, LCID 0x007F). The augmented kernel32
 redirects these existing exports here (originals at its ordinal-only aliases 1102..1131);
 every locale but the invariant one passes through to the genuine Windows 2000 routine.
 
-- ✓ `CompareStringA`
-- ✓ `CompareStringW`
-- ✓ `EnumCalendarInfoA`
-- ✓ `EnumCalendarInfoExA`
-- ✓ `EnumCalendarInfoExW`
-- ✓ `EnumCalendarInfoW`
-- ✓ `EnumDateFormatsA`
-- ✓ `EnumDateFormatsExA`
-- ✓ `EnumDateFormatsExW`
-- ✓ `EnumDateFormatsW`
-- ✓ `EnumTimeFormatsA`
-- ✓ `EnumTimeFormatsW`
-- ✓ `GetCalendarInfoA`
-- ✓ `GetCalendarInfoW`
-- ✓ `GetCurrencyFormatA`
-- ✓ `GetCurrencyFormatW`
-- ✓ `GetDateFormatA`
-- ✓ `GetDateFormatW`
-- ✓ `GetLocaleInfoA`
-- ✓ `GetLocaleInfoW`
-- ✓ `GetNumberFormatA`
-- ✓ `GetNumberFormatW`
-- ✓ `GetStringTypeA`
-- ✓ `GetStringTypeExA`
-- ✓ `GetStringTypeExW` (Windows 2000's validates its locale, unlike GetStringTypeW, and refused 0x007F)
-- ✓ `GetTimeFormatA`
-- ✓ `GetTimeFormatW`
-- ✓ `IsValidLocale`
-- ✓ `LCMapStringA` (flags untouched, `LCMAP_LINGUISTIC_CASING` included: Windows 2000 implements it as XP does)
-- ✓ `LCMapStringW` (likewise)
+- ✓ `CompareStringA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CompareStringW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumCalendarInfoA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumCalendarInfoExA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumCalendarInfoExW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumCalendarInfoW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumDateFormatsA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumDateFormatsExA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumDateFormatsExW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumDateFormatsW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumTimeFormatsA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumTimeFormatsW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetCalendarInfoA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetCalendarInfoW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetCurrencyFormatA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetCurrencyFormatW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetDateFormatA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetDateFormatW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetLocaleInfoA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetLocaleInfoW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetNumberFormatA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetNumberFormatW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetStringTypeA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetStringTypeExA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetStringTypeExW` (Windows 2000's validates its locale, unlike GetStringTypeW, and refused 0x007F) ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetTimeFormatA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetTimeFormatW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `IsValidLocale` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `LCMapStringA` (flags untouched, `LCMAP_LINGUISTIC_CASING` included: Windows 2000 implements it as XP does) ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `LCMapStringW` (likewise) ‹kernel32.dll (Windows XP's behaviour, repointed)›
 
-## `exurlmon` — URLMON.DLL  (4 exports)
+## `exurlmon` — URLMON.DLL  (4 exports: 4 reached by programs)
 
 Internet Explorer's feature control, which came with Windows XP SP2 (Internet Explorer 6 SP2)
 and which no Internet Explorer for Windows 2000 has -- not even 6 SP1, the last one, which
@@ -1076,14 +1242,14 @@ ExWrapper's setup requires. Reverse engineered from XP SP3's urlmon.dll 6.0.2900
 to it in an emulator (`test/host/exurlmon_hosttest.py`); the augmented urlmon forwards the names
 here by name. Outlook's Social Connector imports `CoInternetSetFeatureEnabled` statically.
 
-- ✓ `CoInternetSetFeatureEnabled` (per process, per thread, per zone; E_FAIL for features 19 and later, as XP SP3)
-- ✓ `CoInternetIsFeatureEnabled` (the four FeatureControl registry keys in XP's order, Security_HKLM_only)
-- ✓ `CoInternetIsFeatureEnabledForUrl` (the feature's URL action asked of the machine's own security manager)
-- ✓ `CoInternetFeatureSettingsChanged` (the next call reloads the registry settings)
+- ✓ `CoInternetSetFeatureEnabled` (per process, per thread, per zone; E_FAIL for features 19 and later, as XP SP3) ‹urlmon.dll (new)›
+- ✓ `CoInternetIsFeatureEnabled` (the four FeatureControl registry keys in XP's order, Security_HKLM_only) ‹urlmon.dll (new)›
+- ✓ `CoInternetIsFeatureEnabledForUrl` (the feature's URL action asked of the machine's own security manager) ‹urlmon.dll (new)›
+- ✓ `CoInternetFeatureSettingsChanged` (the next call reloads the registry settings) ‹urlmon.dll (new)›
 
 (`CreateURLMonikerEx`, which InfoPath imports, is Internet Explorer 6 SP1's own.)
 
-## `exdbghelp` — DBGHELP.DLL minidumps  (2 exports)
+## `exdbghelp` — DBGHELP.DLL minidumps  (2 exports: 2 reached by programs)
 
 Windows XP's minidump writer and reader, which Windows 2000's dbghelp.dll (5.0.2195) lacks:
 Windows XP's error reporting (`faultrep.dll`) and Office 2010's crash reporter (`DW20.EXE`) look
@@ -1095,10 +1261,10 @@ writes the same file, byte for byte, as Windows XP's dbghelp.dll on Windows 2000
 (`test/minidumptest.c` compares the two on the target; `test/host/exdbghelp_hosttest.py` holds
 every dump type, the callbacks and the failure paths to a model of XP's rules).
 
-- ✓ `MiniDumpWriteDump` (every MINIDUMP_TYPE XP's writer knows, 0x7FF; exceptions from the caller or the target; user streams; the include, module, thread and memory callbacks)
-- ✓ `MiniDumpReadDumpStream`
+- ✓ `MiniDumpWriteDump` (every MINIDUMP_TYPE XP's writer knows, 0x7FF; exceptions from the caller or the target; user streams; the include, module, thread and memory callbacks) ‹dbghelp.dll (new)›
+- ✓ `MiniDumpReadDumpStream` ‹dbghelp.dll (new)›
 
-## `exspool` — WINSPOOL.DRV  (2 exports)
+## `exspool` — WINSPOOL.DRV  (2 exports: 2 reached by programs)
 
 Windows XP's printer DEVMODE check, which Windows 2000's winspool.drv lacks: Office 2010's
 MSO.DLL looks `IsValidDevmodeW` up in winspool.drv (Word, Excel, PowerPoint, Publisher) and checks
@@ -1108,10 +1274,10 @@ forwards both names here. Held to XP's own functions by `test/host/exspool_hostt
 last error and the whole buffer, in one emulator) and on Windows XP and Windows 2000 by
 `test/devmodetest.c`.
 
-- ✓ `IsValidDevmodeW` (the fixed header, dmSize + dmDriverExtra inside the buffer, a DWORD-aligned public part before driver data, every field in dmFields inside dmSize -- else FALSE, ERROR_INVALID_DATA; a device or form name without a NUL gets one in its last character; unreadable or read-only names: FALSE, STATUS_ACCESS_VIOLATION, as XP's exception handler answers)
-- ✓ `IsValidDevmodeA` (the same over DEVMODEA)
+- ✓ `IsValidDevmodeW` (the fixed header, dmSize + dmDriverExtra inside the buffer, a DWORD-aligned public part before driver data, every field in dmFields inside dmSize -- else FALSE, ERROR_INVALID_DATA; a device or form name without a NUL gets one in its last character; unreadable or read-only names: FALSE, STATUS_ACCESS_VIOLATION, as XP's exception handler answers) ‹winspool.drv (new)›
+- ✓ `IsValidDevmodeA` (the same over DEVMODEA) ‹winspool.drv (new)›
 
-## `exversion` — KERNEL32.DLL version functions  (5 exports)
+## `exversion` — KERNEL32.DLL version functions  (5 exports: 5 reached by programs)
 
 kernel32's version functions, answered by the module that asks. The augmented kernel32 forwards
 the five names here and keeps Windows 2000's own at the ordinal-only aliases 1132..1136. A module
@@ -1130,13 +1296,13 @@ shares). Held to Windows XP's ntdll and, as the shipped DLL, to Windows XP's and
 kernel32 in one emulator by `test/host/exversion_hosttest.py`; on the target by
 `test/versiontest.c`.
 
-- ✓ `GetVersion` (XP's packing of major, minor, build and platform: 0x0A280105 for Windows XP SP3)
-- ✓ `GetVersionExW` (OSVERSIONINFOW / OSVERSIONINFOEXW, else ERROR_INSUFFICIENT_BUFFER; the policy's -- or, for the Direct3D runtime in a program given another version, the running system's -- version and "Service Pack N", written over the caller's own bytes as XP's RtlGetVersion writes; an empty service-pack text where the system has none; no Terminal Server suite on a workstation; the machine's platform, suite and product type)
-- ✓ `GetVersionExA` (OSVERSIONINFOA / OSVERSIONINFOEXA over GetVersionExW, the text through RtlUnicodeStringToAnsiString; TRUE when that conversion succeeds)
-- ✓ `VerifyVersionInfoW` (RtlVerifyVersionInfo: the suite only when the type mask asks, VER_AND / VER_OR; major, minor, service-pack major and minor in order with the condition handed down; the minor version and service-pack minor compared as decimal text; build, platform and product type each on its own; marked and unmarked condition masks; STATUS_INVALID_PARAMETER -> ERROR_BAD_ARGUMENTS, STATUS_REVISION_MISMATCH -> ERROR_OLD_WIN_VERSION)
-- ✓ `VerifyVersionInfoA` (the members -- not the text -- copied into an OSVERSIONINFOEXW for VerifyVersionInfoW)
+- ✓ `GetVersion` (XP's packing of major, minor, build and platform: 0x0A280105 for Windows XP SP3) ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetVersionExW` (OSVERSIONINFOW / OSVERSIONINFOEXW, else ERROR_INSUFFICIENT_BUFFER; the policy's -- or, for the Direct3D runtime in a program given another version, the running system's -- version and "Service Pack N", written over the caller's own bytes as XP's RtlGetVersion writes; an empty service-pack text where the system has none; no Terminal Server suite on a workstation; the machine's platform, suite and product type) ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetVersionExA` (OSVERSIONINFOA / OSVERSIONINFOEXA over GetVersionExW, the text through RtlUnicodeStringToAnsiString; TRUE when that conversion succeeds) ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `VerifyVersionInfoW` (RtlVerifyVersionInfo: the suite only when the type mask asks, VER_AND / VER_OR; major, minor, service-pack major and minor in order with the condition handed down; the minor version and service-pack minor compared as decimal text; build, platform and product type each on its own; marked and unmarked condition masks; STATUS_INVALID_PARAMETER -> ERROR_BAD_ARGUMENTS, STATUS_REVISION_MISMATCH -> ERROR_OLD_WIN_VERSION) ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `VerifyVersionInfoA` (the members -- not the text -- copied into an OSVERSIONINFOEXW for VerifyVersionInfoW) ‹kernel32.dll (Windows XP's behaviour, repointed)›
 
-## `exads` — ACTIVEDS.DLL  (2 exports)
+## `exads` — ACTIVEDS.DLL  (2 exports: 2 reached by programs)
 
 Windows XP's conversions between a binary security descriptor and ADSI's security-descriptor
 object, which Windows 2000's activeds.dll does not have; the augmented activeds.dll forwards both,
@@ -1151,10 +1317,10 @@ order, and the ACEs of an ACL named in one LsaLookupSids. The objects are ADSI's
 to Windows XP SP3's own activeds on the target by `test/adssdtest.c` (31 conversions, the hashes in
 `test/adssd_xp.h`).
 
-- ✓ `BinarySDToSecurityDescriptor` (#29: a binary SD -- self-relative or absolute -- as a new SecurityDescriptor in a VT_DISPATCH VARIANT: owner and group named with LookupAccountSidW, "DOMAIN\name" or the name alone, else the SID's text; Revision, Control; the DACL and SACL as AccessControlLists of AccessControlEntries in the ACL's order, named together, an unnamed SID as its text; E_FAIL for no SD or an ACL with a compound ACE)
-- ✓ `SecurityDescriptorToBinarySD` (#30: an IADsSecurityDescriptor in a VT_DISPATCH VARIANT as a self-relative SD from AllocADsMem: the object's revision and settable control bits, owner and group (none when empty, the defaulted flag when "defaulted"), the DACL -- an empty one for DaclDefaulted without a list -- and the SACL in canonical order; E_INVALIDARG for alarm and compound ACEs, ERROR_INVALID_ACL for unknown types, ERROR_INVALID_SID for a trustee that is neither a known name nor a SID, E_FAIL for anything but an object)
+- ✓ `BinarySDToSecurityDescriptor` (#29: a binary SD -- self-relative or absolute -- as a new SecurityDescriptor in a VT_DISPATCH VARIANT: owner and group named with LookupAccountSidW, "DOMAIN\name" or the name alone, else the SID's text; Revision, Control; the DACL and SACL as AccessControlLists of AccessControlEntries in the ACL's order, named together, an unnamed SID as its text; E_FAIL for no SD or an ACL with a compound ACE) ‹activeds.dll (new)›
+- ✓ `SecurityDescriptorToBinarySD` (#30: an IADsSecurityDescriptor in a VT_DISPATCH VARIANT as a self-relative SD from AllocADsMem: the object's revision and settable control bits, owner and group (none when empty, the defaulted flag when "defaulted"), the DACL -- an empty one for DaclDefaulted without a list -- and the SACL in canonical order; E_INVALIDARG for alarm and compound ACEs, ERROR_INVALID_ACL for unknown types, ERROR_INVALID_SID for a trustee that is neither a known name nor a SID, E_FAIL for anything but an object) ‹activeds.dll (new)›
 
-## `exhid` — HID.DLL  (3 exports)
+## `exhid` — HID.DLL  (3 exports: 3 reached by programs)
 
 Windows XP's three HID report functions, which Windows 2000's hid.dll does not
 have; the augmented hid.dll forwards them by name. SDL (Steam's controller
@@ -1165,11 +1331,11 @@ one synchronous request to the HID class driver on the caller's handle, 1 or
 driver does not know the three requests and answers ERROR_INVALID_FUNCTION, as
 Windows XP's answers for a device without such reports (exhid.c).
 
-- ✓ `HidD_GetInputReport` (IOCTL_HID_GET_INPUT_REPORT, 0xB01A2: the report into the caller's buffer)
-- ✓ `HidD_SetOutputReport` (IOCTL_HID_SET_OUTPUT_REPORT, 0xB0195: the caller's report to the device)
-- ✓ `HidD_GetMsGenreDescriptor` (IOCTL_HID_GET_MS_GENRE_DESCRIPTOR, 0xB01E6: the descriptor into the caller's buffer)
+- ✓ `HidD_GetInputReport` (IOCTL_HID_GET_INPUT_REPORT, 0xB01A2: the report into the caller's buffer) ‹hid.dll (new)›
+- ✓ `HidD_SetOutputReport` (IOCTL_HID_SET_OUTPUT_REPORT, 0xB0195: the caller's report to the device) ‹hid.dll (new)›
+- ✓ `HidD_GetMsGenreDescriptor` (IOCTL_HID_GET_MS_GENRE_DESCRIPTOR, 0xB01E6: the descriptor into the caller's buffer) ‹hid.dll (new)›
 
-## `exwbem` — WMI's locator class (CLSID_WbemLocator), a COM server in system32\wbem
+## `exwbem` — WMI's locator class (CLSID_WbemLocator), a COM server in system32\wbem  (4 exports: 4 entry points Windows calls)
 
 No exported API functions: programs reach it through COM (`CoCreateInstance`
 of CLSID_WbemLocator, or WbemScripting's SWbemLocator, which creates it).
@@ -1178,3 +1344,29 @@ wraps Windows 2000's own locator (the wbemprox.dll registered before).
 
 - ✓ `IWbemLocator::ConnectServer` with Windows XP SP3's CLocator::ConnectServer around Windows 2000's: WBEM_E_INVALID_PARAMETER for a missing namespace or result pointer; one retry 5 s after RPC_S_CALL_FAILED; **WBEM_FLAG_CONNECT_USE_MAX_WAIT** (0x80) -- refused by Windows 2000's locator -- accepted as on XP: the connection's outstanding call cancelled after 60 s (CoEnableCallCancellation, a timeout thread, CoGetCancelObject / ICancelMethodCalls::Cancel), the flag not passed on; WBEM_FLAG_CONNECT_REPOSITORY_ONLY / WBEM_FLAG_CONNECT_PROVIDERS answered by Windows 2000's locator (its WMI service has no such modes)
 - ✓ `QueryInterface` (IUnknown, IWbemLocator), the class factory (CLASS_E_NOAGGREGATION, LockServer), `DllCanUnloadNow`, `DllRegisterServer` / `DllUnregisterServer` (the class's previous server kept in `ExWrapperPreviousServer` and put back)
+- ✓ `DllCanUnloadNow` ‹COM server entry point›
+- ✓ `DllGetClassObject` ‹COM server entry point›
+- ✓ `DllRegisterServer` ‹COM server entry point›
+- ✓ `DllUnregisterServer` ‹COM server entry point›
+## `exwmiutils` — wbem\wmiutils.dll, Windows XP's WMI path and WQL parsers (a COM server)  (4 exports: 4 reached by programs)
+
+Windows XP's WMI utility classes -- the object path parser (WbemDefPath) and the WQL query parser -- that Windows 2000's WMI lacks; Office's OSPP.VBS uses them. Programs reach them through COM (the installer registers the classes); the DLL's own exports are the COM server's entry points.
+
+- ✓ `DllCanUnloadNow` ‹wbem\wmiutils.dll itself›
+- ✓ `DllGetClassObject` ‹wbem\wmiutils.dll itself›
+- ✓ `DllRegisterServer` ‹wbem\wmiutils.dll itself›
+- ✓ `DllUnregisterServer` ‹wbem\wmiutils.dll itself›
+## `excore` — ExCore.dll, the modules' shared core (ExWrapper's own interface)  (10 exports: 10 ExWrapper interfaces)
+
+The helpers every module shares -- the ANSI/UTF-16 conversions in the system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the process heap -- imported by the other modules, never by programs.
+
+- ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExMsvcrt.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
+- ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll)›
+- ✓ `ExCoreFormatA` ‹ExWrapper interface›
+- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExMsvcrt.dll, ExNtdll.dll)›
+- ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExWsock.dll)›
+- ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
+- ✓ `ExCoreInitialize` ‹ExWrapper interface›
+- ✓ `ExCoreRedirectImport` ‹ExWrapper interface (imported by Bcrypt.dll, ExKernel.dll)›
+- ✓ `ExCoreSetLastErrorFromNtStatus` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll)›
+- ✓ `ExCoreWideToAnsi` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExMsvcrt.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›

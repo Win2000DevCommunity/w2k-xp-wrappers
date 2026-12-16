@@ -885,6 +885,29 @@ LdrAddRefDll (LoadLibrary refcount), LdrEnumerateLoadedModules / LdrGetDllHandle
 RtlComputeCrc32 (pure algorithm), RtlCaptureContext / RtlCaptureStackBackTrace
 (a short assembly stub).
 
+## E. Implemented, not yet exported by their system DLL -- the counted inventory (2026-12-16)
+
+`tools/function_inventory.py` now counts, from what the installer package ships, every
+export of every module and how programs reach it (README.md, "How many functions, and
+which"; FUNCTIONS.md marks each export). It found that the old totals counted module
+exports, and that a module export is a function programs have only when its system DLL
+exports it: the recipe adds forwarders as programs need them (Office, Steam, Chrome, the
+Windows Installer...), and 194 functions the modules implement are not exported by their
+system DLL yet -- most of them Windows XP ntdll's Rtl* families (activation contexts,
+SLists, AVL tables, memory streams, vectored exception handlers: 87), kernel32's (36:
+CheckNameLegalDOS8Dot3, ConvertFiberToThread, DebugBreakProcess, Encode/DecodeSystemPointer,
+the NUMA, LZ and firmware-variable functions, ...), setupapi's pSetup helpers (27),
+msvcrt's (14) and advapi32's (17). Two are left out on purpose: kernel32's
+FindActCtxSectionStringA/W (the Visual C++ 2005/2008 runtimes would refuse to load from
+system32 -- tools/augment_sysrepl_office.py). Publishing the others is the next step for
+"every XP-era program": each through the recipe, with the test that the system DLL's export
+gives XP's answer, the same way every published function was brought in. 89 more module
+exports are superseded -- the system DLL now serves the function itself (Windows XP's name
+on its own export, a routine inside it, or Windows 2000's own export) -- and are kept only
+for what imports the module directly.
+
+---
+
 ## D. Medium-size user-mode work (no missing primitive; sequenced after the easy set)
 
 Fully implementable on Windows 2000, just larger or needing a careful exact-match
