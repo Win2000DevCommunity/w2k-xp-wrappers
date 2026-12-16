@@ -26,6 +26,17 @@ For every routine of the catalogue:
         STATUS_ABANDONED_WAIT_0..63 as STATUS_ABANDONED_WAIT_0 (Windows XP's
         answers), every other status -- and every status of a WaitAny wait or
         of any other wait type -- unchanged;
+      - the system information routine (NtQuerySystemInformation): every
+        class but 57 and 64 reaches ntdll's own service with all four
+        arguments and its status comes back -- class 5 too, unless that
+        service found the buffer too small and the caller gave a
+        ReturnLength; classes 57 and 64, and class 5 in that case, open
+        \\Device\\ExNtos exactly as the driver expects it (SYNCHRONIZE,
+        synchronous I/O, the name in the routine's bytes, every structure
+        aligned as Windows 2000's probes require), send the caller's four
+        arguments as the request, close the handle and return the request's
+        status; when the device cannot be opened, ntdll's own service answers
+        classes 57 and 64, and class 5 keeps the answer that service gave;
       - it pops exactly its arguments (stdcall) and leaves EBX, ESI, EDI, EBP
         as they were;
   * intercepted the way Chromium's sandbox intercepts a function that is not a
@@ -85,6 +96,11 @@ CONTRACTS = {
     "WaitForMultipleObjects": {"kind": "wait", "service": "NtWaitForMultipleObjects",
                                "arguments": ("Count", "Handles", "WaitType", "Alertable", "Timeout"),
                                "service_arguments": ("Count", "Handles", "WaitType", "Alertable", "Timeout")},
+    "QuerySystemInformation": {"kind": "query", "service": "NtQuerySystemInformation",
+                               "arguments": ("SystemInformationClass", "SystemInformation", "Length",
+                                             "ReturnLength"),
+                               "service_arguments": ("SystemInformationClass", "SystemInformation", "Length",
+                                                     "ReturnLength")},
 }
 
 # The wait routine's statuses: every satisfied-wait value (each index of both
@@ -321,7 +337,187 @@ def wait_contract_checks(routine, intercepted):
               "; ".join(wrong[:4]))
 
 
-CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks}
+# ---------------------------------------------------------------------------
+# The system information routine: several services, each a stand-in at its
+# own address
+# ---------------------------------------------------------------------------
+# ntdll's services the routine calls: stand-in RVA and the arguments each pops.
+QUERY_SERVICES = {"NtQuerySystemInformation": (0x1000, 4), "NtOpenFile": (0x1100, 6),
+                  "NtDeviceIoControlFile": (0x1200, 10), "NtClose": (0x1300, 1)}
+OPENED_HANDLE = 0x00001234            # what the stand-in NtOpenFile opens
+STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
+
+
+class ServicesEmulation(Emulation):
+    """The routine at ROUTINE_RVA with each service it calls at its own
+    stand-in -- `mov eax, STATUS; ret POP` -- whose arguments a hook records
+    (with what they point to: NtOpenFile's object name and attributes,
+    NtDeviceIoControlFile's input) and where NtOpenFile stores the handle it
+    opened."""
+
+    def __init__(self, routine, statuses):
+        self.routine = routine
+        self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+        self.uc.mem_map(IMAGE_BASE, IMAGE_SIZE)
+        self.uc.mem_map(THUNK_ADDRESS, 0x1000)
+        self.uc.mem_map(STACK_BASE, STACK_SIZE)
+        self.uc.mem_map(RETURN_SENTINEL, 0x1000)
+        self.uc.mem_write(IMAGE_BASE + ROUTINE_RVA,
+                          routine.resolved(ROUTINE_RVA, lambda name: QUERY_SERVICES[name][0]))
+        self.calls = []
+        for name, (rva, pops) in QUERY_SERVICES.items():
+            stand_in = b"\xB8" + struct.pack("<I", statuses.get(name, 0)) + b"\xC2" + struct.pack("<H", 4 * pops)
+            self.uc.mem_write(IMAGE_BASE + rva, stand_in)
+            self.uc.hook_add(unicorn.UC_HOOK_CODE, self._on_service, user_data=name,
+                             begin=IMAGE_BASE + rva, end=IMAGE_BASE + rva)
+
+    def _read(self, address, size):
+        return bytes(self.uc.mem_read(address, size))
+
+    def _on_service(self, uc, address, size, name):
+        esp = uc.reg_read(X86.UC_X86_REG_ESP)
+        pops = QUERY_SERVICES[name][1]
+        arguments = struct.unpack("<%dI" % pops, self._read(esp + 4, 4 * pops))
+        seen = {}
+        if name == "NtOpenFile":
+            attributes = struct.unpack("<6I", self._read(arguments[2], 24))
+            length, maximum, buffer = struct.unpack("<HHI", self._read(attributes[2], 8))
+            # Windows 2000's own probes (IoCreateFile, ObCaptureObjectAttributes):
+            # the handle, the attributes, the I/O status block and the name's
+            # UNICODE_STRING 4-byte aligned, its buffer WCHAR-aligned -- the
+            # service refuses anything else (STATUS_DATATYPE_MISALIGNMENT).
+            aligned = (arguments[0] % 4 == 0 and arguments[2] % 4 == 0 and arguments[3] % 4 == 0 and
+                       attributes[2] % 4 == 0 and buffer % 2 == 0)
+            seen = {"attributes": attributes, "name_lengths": (length, maximum), "aligned": aligned,
+                    "name": self._read(buffer, length).decode("utf-16-le")}
+            self.uc.mem_write(arguments[0], struct.pack("<I", OPENED_HANDLE))
+        elif name == "NtDeviceIoControlFile":
+            request_bytes = sysdll_routines.EXNTOS_QUERY_REQUEST_BYTES
+            seen = {"input": struct.unpack("<4I", self._read(arguments[6], request_bytes))
+                    if arguments[7] == request_bytes else None,
+                    "aligned": arguments[4] % 4 == 0}               # the I/O status block
+        self.calls.append((name, arguments, seen))
+
+
+def query_contract_checks(routine, intercepted):
+    names = CONTRACTS[routine.name]["arguments"]
+    how = "intercepted like Chromium" if intercepted else "called"
+    sample = {"SystemInformation": 0x00340000, "Length": 0x00010000, "ReturnLength": 0x0012FF40}
+    mismatch = sysdll_routines.STATUS_INFO_LENGTH_MISMATCH
+    process_class = sysdll_routines.SYSTEM_PROCESS_INFORMATION
+    driver_classes = (sysdll_routines.SYSTEM_EXTENDED_PROCESS_INFORMATION,
+                      sysdll_routines.SYSTEM_EXTENDED_HANDLE_INFORMATION)
+    driver_calls = ["NtOpenFile", "NtDeviceIoControlFile", "NtClose"]
+
+    def run(statuses, information_class, **overrides):
+        emulation = ServicesEmulation(routine, statuses)
+        address = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+        values = dict(sample, SystemInformationClass=information_class, **overrides)
+        eax, before, after, preserved = emulation.call(address, [values[name] for name in names])
+        balanced = after == before + 4 + 4 * len(names) and preserved == PRESERVED
+        return emulation.calls, eax, balanced, tuple(values[name] for name in names)
+
+    def driver_checks(calls, arguments, label):
+        """The device opened as the driver expects it, the request the
+        caller's four arguments, the handle closed."""
+        open_args, open_seen = calls[0][1], calls[0][2]
+        control_args, control_seen = calls[1][1], calls[1][2]
+        check(open_args[1] == sysdll_routines.SYNCHRONIZE and open_args[4] == sysdll_routines.FILE_SHARE_READ_WRITE
+              and open_args[5] == sysdll_routines.FILE_SYNCHRONOUS_IO_NONALERT and open_args[3] != 0
+              and open_seen["attributes"][0] == 24 and open_seen["attributes"][1] == 0
+              and open_seen["attributes"][3] == sysdll_routines.OBJ_CASE_INSENSITIVE
+              and open_seen["attributes"][4] == 0 and open_seen["attributes"][5] == 0
+              and open_seen["name"] == sysdll_routines.EXNTOS_DEVICE_NAME
+              and open_seen["name_lengths"] == (28, 28),
+              "%s %s, %s: NtOpenFile(SYNCHRONIZE, %s, share read/write, synchronous I/O)" % (
+                  routine.name, how, label, open_seen.get("name")), "%r %r" % (open_args, open_seen))
+        check(open_seen["aligned"] and control_seen["aligned"],
+              "%s %s, %s: every structure the services probe aligned as Windows 2000 requires "
+              "(the name's buffer WCHAR-aligned)" % (routine.name, how, label), "%r %r" % (open_args, open_seen))
+        check(control_args[0] == OPENED_HANDLE and control_args[1:4] == (0, 0, 0) and control_args[4] != 0
+              and control_args[5] == sysdll_routines.IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION
+              and control_args[7] == sysdll_routines.EXNTOS_QUERY_REQUEST_BYTES and control_args[8:10] == (0, 0)
+              and control_seen["input"] == arguments,
+              "%s %s, %s: the request is the caller's four arguments" % (routine.name, how, label),
+              "%r %r" % (control_args, control_seen))
+        check(calls[2][1] == (OPENED_HANDLE,),
+              "%s %s, %s: the device's handle closed" % (routine.name, how, label), "%r" % (calls[2],))
+
+    # Every class but 57 and 64: Windows 2000's own service, its status
+    # unchanged (class 5 found too small is the case below).
+    wrong = []
+    for information_class in (0, process_class, 16, 56, 58, 63, 65, 57 + 0x100, 64 + 0x100, 0xFFFFFFFF):
+        for status in (0x00000000, mismatch, 0xC0000003, 0x80000005, 0xC0000005):
+            if information_class == process_class and status == mismatch:
+                continue
+            calls, eax, balanced, arguments = run({"NtQuerySystemInformation": status}, information_class)
+            if [(name, args) for name, args, _ in calls] != [("NtQuerySystemInformation", arguments)]:
+                wrong.append("class %d: calls %r" % (information_class, calls))
+            if eax != status or not balanced:
+                wrong.append("class %d status %#x: answered %#x, stack/registers %s" % (
+                    information_class, status, eax, "kept" if balanced else "changed"))
+    check(not wrong, "%s %s: every class but 57 and 64 goes to ntdll's own service, its status unchanged" % (
+        routine.name, how), "; ".join(wrong[:3]))
+
+    # Class 5 found too small, with a ReturnLength: the driver asked again.
+    for status in (0x00000000, mismatch, 0xC0000005, 0xC000009A):
+        calls, eax, balanced, arguments = run({"NtQuerySystemInformation": mismatch,
+                                               "NtDeviceIoControlFile": status}, process_class)
+        names_called = [name for name, _, _ in calls]
+        label = "class 5 too small (request status %#x)" % status
+        check(names_called == ["NtQuerySystemInformation"] + driver_calls and calls[0][1] == arguments,
+              "%s %s, %s: ntdll's own service, then the device for the size" % (routine.name, how, label),
+              "%r" % names_called)
+        if names_called != ["NtQuerySystemInformation"] + driver_calls:
+            continue
+        driver_checks(calls[1:], arguments, label)
+        check(eax == status and balanced,
+              "%s %s, %s: the request's status returned, stack and registers as left" % (routine.name, how, label),
+              "%#x" % eax)
+
+    # Class 5 found too small, no ReturnLength: nothing to report the size in.
+    calls, eax, balanced, arguments = run({"NtQuerySystemInformation": mismatch}, process_class, ReturnLength=0)
+    check([(name, args) for name, args, _ in calls] == [("NtQuerySystemInformation", arguments)] and
+          eax == mismatch and balanced,
+          "%s %s, class 5 too small without ReturnLength: ntdll's own answer alone" % (routine.name, how),
+          "%r %#x" % (calls, eax))
+
+    # Class 5 found too small, no device: ntdll's own answer stands.
+    calls, eax, balanced, arguments = run({"NtQuerySystemInformation": mismatch,
+                                           "NtOpenFile": STATUS_OBJECT_NAME_NOT_FOUND}, process_class)
+    check([name for name, _, _ in calls] == ["NtQuerySystemInformation", "NtOpenFile"] and
+          eax == mismatch and balanced,
+          "%s %s, class 5 too small without the device: ntdll's own answer stands" % (routine.name, how),
+          "%r %#x" % (calls, eax))
+
+    # Classes 57 and 64 with the device there: open, the request, close; its status.
+    for information_class in driver_classes:
+        for status in (0x00000000, mismatch, 0xC0000005, 0xC000009A):
+            calls, eax, balanced, arguments = run({"NtDeviceIoControlFile": status}, information_class)
+            names_called = [name for name, _, _ in calls]
+            label = "class %d (request status %#x)" % (information_class, status)
+            check(names_called == driver_calls,
+                  "%s %s, %s: opens the device, sends the request, closes it" % (routine.name, how, label),
+                  "%r" % names_called)
+            if names_called != driver_calls:
+                continue
+            driver_checks(calls, arguments, label)
+            check(eax == status and balanced,
+                  "%s %s, %s: the request's status returned, stack and registers as left" % (
+                      routine.name, how, label), "%#x" % eax)
+
+    # Classes 57 and 64 without the device: Windows 2000's own service answers them.
+    for information_class in driver_classes:
+        for status in (0xC0000003, mismatch):
+            calls, eax, balanced, arguments = run({"NtOpenFile": STATUS_OBJECT_NAME_NOT_FOUND,
+                                                   "NtQuerySystemInformation": status}, information_class)
+            check([name for name, _, _ in calls] == ["NtOpenFile", "NtQuerySystemInformation"] and
+                  calls[1][1] == arguments and eax == status and balanced,
+                  "%s %s, class %d without the device: ntdll's own service answers it (%#x)" % (
+                      routine.name, how, information_class, status), "%r %#x" % (calls, eax))
+
+
+CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks, "query": query_contract_checks}
 
 
 def main():

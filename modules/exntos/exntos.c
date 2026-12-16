@@ -49,11 +49,23 @@
  * Entries Windows XP SP3 does not set either (SSE3, entry 13, came later) are
  * left alone, as are those Windows 2000 already sets.
  *
+ * SYSTEM INFORMATION (DEFERRED_LOWLEVEL.md, A8 and A12)
+ * -----------------------------------------------------
+ * Windows XP's NtQuerySystemInformation answers that need the kernel, through
+ * the device \Device\ExNtos (exntos_procinfo.c): for processes,
+ * SystemExtendedProcessInformation (class 57) and the size a
+ * SystemProcessInformation (class 5) answer needs when the caller's buffer is
+ * too small; for handles, SystemExtendedHandleInformation (class 64,
+ * exntos_handleinfo.c).
+ *
  * BUILD
  * -----
  * build/build.sh: clang for i686 with no MMX/SSE code generation (kernel code
- * must not touch the FPU state it does not own), linked with lld-link /driver
- * against build/ntoskrnl.lib (the few kernel exports this file uses).
+ * must not touch the FPU state it does not own) and with the kernel's
+ * structured exception handling (-fasync-exceptions: __try / __except through
+ * ntoskrnl's _except_handler3, for the caller's buffers), linked with
+ * lld-link /driver against build/ntoskrnl.lib (the kernel exports the driver
+ * uses).
  *============================================================================*/
 #include "exntos.h"
 
@@ -71,10 +83,6 @@
 #define CPUID_FEATURES_LEAF                 1
 #define CPUID_EDX_FXSR                      0x01000000UL  /* bit 24                  */
 #define CPUID_EDX_SSE2                      0x04000000UL  /* bit 26                  */
-
-/* The DRIVER_OBJECT field this driver sets: DriverUnload (stable since
-   Windows NT 4.0; x86). */
-#define DRIVER_OBJECT_DRIVER_UNLOAD         0x34
 
 /* What DriverEntry changed, for the unload to put back. */
 static BOOLEAN g_xmmi64EntryChanged;
@@ -176,6 +184,7 @@ static void RestoreProcessorFeatures(void)
 static void __stdcall ExnUnload(PVOID driverObject)
 {
     (void)driverObject;
+    ExnStopInformationDevice();
     RestoreProcessorFeatures();
 }
 
@@ -183,6 +192,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
 {
     (void)registryPath;
     ApplyProcessorFeatures();
+    ExnStartInformationDevice(driverObject);
     *(PVOID *)((UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_UNLOAD) = (PVOID)ExnUnload;
     return STATUS_SUCCESS;
 }

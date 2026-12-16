@@ -107,24 +107,73 @@ without a driver, as A1 was: kernel32's SetInformationJobObject / QueryInformati
 holds a handle to each such job and ends its processes when that handle is the only one left. See
 "Steam on Windows 2000, step 7" (Chromium's sandbox needs it for every sandboxed process).
 
-### A8. SystemExtendedProcessInformation (NtQuerySystemInformation class 57) -- OPEN (found 2026-12-15)
-Windows XP's class 57 is class 5 (SystemProcessInformation) with each thread entry grown from
-0x40 to 0x60 bytes: the thread's kernel stack base and limit (Tcb.StackBase / Tcb.StackLimit) at
-+0x40 / +0x44, its Win32 start address at +0x48 (0 when LpcReceivedMsgIdValid), the rest zero;
-and each process entry's page-directory frame at +0x54. Windows 2000's kernel has no class 57
-(STATUS_INFO_LENGTH_MISMATCH, 0xC0000004, for every length). Chrome 49's crash handler
-(Crashpad's ProcessReaderWin) reads a crashed process's threads with it and writes no dump without
-it (see "Google Chrome 49 ... on Windows 2000"). The kernel stack fields are kernel data: an XP
-class 57 needs a kernel-mode supplier. ExWrapper's kernel driver now exists (ExNtos.sys, A9),
-so the plan is: the driver answers class 57 the way XP's ExpGetProcessInformation /
-ExpCopyThreadInfo lay it out (the process and thread entries Windows 2000's own class 5 gives,
-each thread entry grown with the KTHREAD / ETHREAD fields read at Windows 2000's offsets), and
-ntdll's own NtQuerySystemInformation export -- what Crashpad looks up -- is rerouted to a routine
-(as A11's NtWaitForMultipleObjects) that hands class 57 to the driver and every other class to
-the original stub. Not a forwarder into ExNtdll: kernel32 imports NtQuerySystemInformation, and
-ExNtdll imports kernel32, which native processes must not load. Still to do: XP's exact rules
-for a short buffer (ReturnLength) and for a thread whose LpcReceivedMsgIdValid is set, and
-Windows 2000's offsets of the stack base (Windows 2000's KTHREAD has no StackBase field).
+### A8. Process information: SystemProcessInformation's size report and SystemExtendedProcessInformation (NtQuerySystemInformation classes 5 and 57) -- DONE in KERNEL MODE (ExNtos.sys + ntdll routine, 2026-12-16)
+Found with Chrome 49's crash handler, which wrote no dump on Windows 2000 (`chrome://crash`: "Aw,
+Snap!" on both systems, `Crashpad\reports\*.dmp` on XP only; its log: `process_reader_win.cc:
+NtQuerySystemInformation ... (0xc0000004)`, "thread ID ... not found in process",
+"ProcessSnapshotWin::InitializeException failed"). Followed live with gdb on the Windows 2000
+machine (breakpoints on Crashpad's call site in chrome.exe, 0x4806E6, and in ntdll's routine):
+Chrome 49's Crashpad does NOT ask for class 57 -- its ProcessReaderWin reads every process with
+**class 5, SystemProcessInformation**, sizing its buffer from ReturnLength: 16 KB first, then the
+size reported plus 4 KB, twenty tries. Both kernels answer a buffer too small with
+STATUS_INFO_LENGTH_MISMATCH, but (ntoskrnl 5.0.2195.7045 and 5.1.2600.5512 reverse-engineered,
+XP's with its symbols):
+- Windows XP's ExpGetProcessInformation copies the entries that fit and keeps counting the rest:
+  ReturnLength is the size the whole answer needs;
+- Windows 2000's stops at the first entry that does not fit and reports 0 (and its
+  NtQuerySystemInformation answers a length below 0xB8 without looking at all): Crashpad's
+  buffer stayed at 0 + 4 KB for all twenty tries.
+
+Windows XP also has class 57, **SystemExtendedProcessInformation**: class 5 with each thread entry
+grown from 0x40 to 0x60 bytes -- the thread's kernel stack base and limit (Tcb.StackBase /
+Tcb.StackLimit) at +0x40 / +0x44, its Win32 start address at +0x48 (0 while
+LpcReceivedMsgIdValid), the rest zero -- and each process entry's page-directory frame at +0x54;
+Windows 2000's kernel has none (STATUS_INVALID_INFO_CLASS).
+
+**Now:** both from the kernel's own data, in kernel mode. ExWrapper's driver ExNtos.sys (A9)
+serves them through its device `\Device\ExNtos` (`modules/exntos/exntos_procinfo.c`), and the
+augmented ntdll REROUTES its own NtQuerySystemInformation and ZwQuerySystemInformation exports
+(same names, same ordinals -- what Crashpad's GetProcAddress finds) to a routine
+(`tools/sysdll_routines.py`, QUERY_SYSTEM_INFORMATION):
+- class 5 goes to Windows 2000's own service first, as every other class does; only when that
+  answers STATUS_INFO_LENGTH_MISMATCH and the caller gave a ReturnLength is the device asked the
+  same question: it takes Windows 2000's own class 5 into a kernel buffer that grows until the
+  answer fits, and answers from it -- the answer itself when it fits the caller's buffer now
+  (image name pointers moved into it), otherwise STATUS_INFO_LENGTH_MISMATCH with, in
+  ReturnLength, the size Windows 2000's own answer took (checked to be the sum of its entries);
+- class 57 goes to the device: the same snapshot laid out as XP's class 57, the kernel fields
+  read from each thread and process found again by id with the snapshot's creation time
+  (KTHREAD.StackBase +0x15C on Windows 2000 -- found in KeInitializeThread and MmGrowKernelStack
+  --, StackLimit +0x1C, ETHREAD.Win32StartAddress +0x234 and LpcReceivedMsgIdValid +0x23A,
+  KPROCESS.DirectoryTableBase +0x18), the idle process's threads each processor's
+  KPRCB.IdleThread; the offsets checked against the running thread and process before the device
+  is created (on any other kernel classes 5 and 57 keep Windows 2000's answers);
+- the request is the caller's four arguments as they lie on the stack (the device is opened for
+  the call, SYNCHRONIZE and synchronous I/O, and closed again); the buffer is probed 4-byte
+  aligned and ReturnLength at any alignment, as XP does; without the device class 57 goes to
+  Windows 2000's own service and class 5 keeps the answer it gave;
+- the handle the routine opens to the device is one a caller on XP never has: the caller's own
+  HandleCount in both answers leaves it out (and class 64's list, A12, does not show it).
+Code inside ntdll, not a forwarder into ExNtdll: kernel32 imports NtQuerySystemInformation and
+ExNtdll imports kernel32, which native processes must not load. A first build put the device's
+name in the routine at an odd address: NtOpenFile refused it (STATUS_DATATYPE_MISALIGNMENT,
+seen with gdb), so the routine's host test now holds every structure the services probe to
+Windows 2000's alignment rules, and the name lies at a 4-byte boundary.
+What stays Windows 2000's: class 5's image names (the first 15 characters of the image file
+name, where XP gives the whole file name); a buffer too small is left as it is.
+Tests: `test/host/sysdll_routines_hosttest.py` runs the routine in the CPU emulator -- every other
+class unchanged, class 5 found too small with and without ReturnLength and without the device,
+classes 57 and 64 with and without the device, the request, the alignment of everything probed,
+called and intercepted the way Chromium's sandbox intercepts it (398 checks); `test/extprocinfotest.c`
+(EXTPROC.EXE): 20 of 20 on XP SP3 and 20 of 20 on Windows 2000 + ExWrapper (browser lab, after
+upgrading through the installer: class 57's layout, kernel stacks, start addresses, page
+directory frames, the caller's own handle count, length and probe rules; class 5's size query,
+too-small buffer, no ReturnLength, and Crashpad's own loop -- 16 KB, then the size plus 4 KB: on
+Windows 2000 it ended at 4 KB with 0xC0000004 before, now STATUS_SUCCESS at the second try as on
+XP); 19 of 19 (before the handle-count check existed) in upgrade acceptance run #67 and 20 of 20
+in run #68 on its Pentium III, every other test as before (all 10 Office applications, OFFDOC 38
+of 38). Chrome 49's `chrome://crash` on Windows 2000 now writes its dump (`Crashpad\reports\*.dmp`)
+and the crash handler logs no process-reading error.
 
 ### A9. SharedUserData ProcessorFeatures[PF_XMMI64_INSTRUCTIONS_AVAILABLE] (SSE2) -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-15)
 Windows XP's KiInitializeKernel sets KUSER_SHARED_DATA.ProcessorFeatures[10] when the processor
@@ -233,6 +282,56 @@ its installer: before, 10 of 15 -- blocked-last-1 answered 1, blocked-last-3 3, 
 XMM state kept) and Chrome 49's and Mypal 78's page checks as before (Chrome 32 passed, 0 failed
 over HTTP and 34, 0 over HTTPS, its sandbox on; Mypal 31 passed, the one failure its absent
 geolocation, as on XP), Mypal's four media playing.
+
+### A12. SystemExtendedHandleInformation (NtQuerySystemInformation class 64) -- DONE in KERNEL MODE (ExNtos.sys + ntdll routine, 2026-12-16)
+Found once A8 let Chrome 49's crash handler write its dump: its log then said
+`process_info.cc: NtQuerySystemInformation SystemExtendedHandleInformation: {Invalid Parameter}`
+-- Crashpad's ProcessInfo::Handles reads the crashed process's handles with class 64 (2 MB, then
+twice the size, five tries) for the dump's handle list, and Windows 2000's kernel has only class
+16 (SystemHandleInformation): the same handles with 16-bit process ids, handle values and type
+indexes. Windows XP's class 64 (ntoskrnl 5.1.2600.5512 with its symbols: ExpGetHandleInformationEx,
+ObGetHandleInformationEx, ExSnapShotHandleTablesEx, ObpCaptureHandleInformationEx): NumberOfHandles
+and a Reserved field it does not write, then 28 bytes per handle of every handle table -- Object
+(the body), UniqueProcessId and HandleValue at full width, GrantedAccess, CreatorBackTraceIndex
+(0 unless the kernel keeps creation traces), ObjectTypeIndex (16 bits), HandleAttributes and a
+Reserved field it does not write; a buffer shorter than the 8-byte header gives
+STATUS_INFO_LENGTH_MISMATCH and ReturnLength 0; otherwise every handle is counted and those that
+fit are written, ReturnLength the size of the whole answer.
+
+**Now:** ExNtos.sys answers it (`modules/exntos/exntos_handleinfo.c`) through the same device and
+ntdll routine as A8, walking each process's handle table the way Windows 2000's own
+ObFindHandleForObject does: holding the kernel's kill mutant (ObpInitKillMutant -- ObKillProcess
+holds it while a dying process destroys its table; NtDuplicateObject and NtQueryInformationProcess
+take it too), the table from EPROCESS.ObjectTable (+0x128) while it is still on the kernel's list
+of handle tables, enumerated with the kernel's ExEnumHandleTable (which locks the table and each
+entry). Each entry gives what Windows 2000's own class 16 capture (ObpCaptureHandleInformation)
+reads, at full width: the object header (its low three bits are the handle attributes; the body
+is 0x18 further), OBJECT_TYPE.Index (+0x4C) of the header's type, the granted access, the table's
+UniqueProcessId (+0x10), the handle value. The processes are those of one class 5 snapshot,
+referenced before the mutant is taken, in the order XP walks its tables (creation order). The
+mutant is not exported: its address is read from ObFindHandleForObject's own code (the object it
+waits for with KeWaitForSingleObject) and accepted only as a mutant inside the kernel's image; at
+start the whole walk is checked end to end -- a handle opened to the running process must be found
+once, with its object, access, attributes and the process type's index -- and on any other kernel
+class 64 keeps Windows 2000's answer (STATUS_INVALID_INFO_CLASS).
+The handle the routine opened to the device for the query is not listed (XP's caller has none).
+Found on the way: a data import declared `__declspec(dllimport) PVOID *PsProcessType` reads the
+first ULONG of the object type, not the type (the name of a dllimport variable is the variable;
+the DDK's `*PsProcessType` goes through the import slot) -- the start check refused class 64
+until the declaration was the variable itself; gdb on the running kernel showed the structures
+were as expected.
+Tests: `test/exthandletest.c` (HANDLEX.EXE): 13 of 13 on XP SP3 and 13 of 13 on Windows 2000 +
+ExWrapper (browser lab, after upgrading through the installer) -- the header-only and too-small
+rules, the Reserved fields left alone, this process's own handles (an inheritable event, a mutex
+protected from closing, a SYNCHRONIZE-only duplicate) with their values, objects, access,
+attributes and type indexes, the same handles as class 16 lists them (the device's handle left
+out), the probe rules and Crashpad's loop (STATUS_SUCCESS at the first try on both); 13 of 13 in
+upgrade acceptance run #68 (every other test as before; the uninstall check after it clean: the
+service, the driver and ntdll back to Windows' own). Chrome 49's
+crash dump on Windows 2000 now has the nine streams XP's has -- system, misc, the crashed
+renderer's 7 threads, the exception (0xC0000005), modules, Crashpad's info, memory regions, the
+HandleData stream (162 handles, by type; 141 on XP, whose renderer loads fewer modules) and
+memory -- where it had eight, no handle list, before; its log has no error.
 
 ---
 
@@ -4058,12 +4157,12 @@ ZwResumeProcess to them (ordinals 1219-1222). `test/suspendprocesstest.c` (SUSPP
 10 on XP SP3 and on Windows 2000, the same statuses (0, 0xC0000022, 0xC0000024, 0xC0000008,
 0xC000010A). The crash handler now stays alive.
 
-**Still different, kernel-dependent (see A8):**
-- Crashpad writes no dump on Windows 2000 (on XP: `Crashpad\reports\*.dmp`, about 200 KB). Its
-  ProcessReaderWin reads the crashed process's threads with NtQuerySystemInformation class 57,
-  SystemExtendedProcessInformation, which Windows 2000's kernel does not have (0xC0000004,
-  "thread ID not found", "ProcessSnapshotWin::InitializeException failed"). Windows XP's class
-  57 gives each thread's kernel stack base and limit and its Win32 start address -- kernel data.
+**Done since (A8, A12): Crashpad's dumps.** Crashpad wrote no dump on Windows 2000. Its
+ProcessReaderWin reads every process with NtQuerySystemInformation class 5 and sizes its buffer
+from the length the kernel reports -- Windows XP reports what the answer needs, Windows 2000
+reports 0 -- and its handle list comes from class 64, SystemExtendedHandleInformation, which
+Windows 2000's kernel does not have. Both answers now come from ExNtos.sys through ntdll's
+rerouted NtQuerySystemInformation; `chrome://crash` writes its dump on Windows 2000 as on XP.
 
 **Done since (A9, A11):**
 - `IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)` (SSE2) was FALSE on Windows 2000

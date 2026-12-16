@@ -610,17 +610,41 @@ clang $CFLAGS ../test/waitalltest.c -o waitalltest.obj
 lld-link $LDEXE waitalltest.obj kernel32.lib user32.lib /out:waitalltest.exe
 PES="$PES waitalltest.exe"
 
-echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2) =="
-# A system-start kernel driver (modules/exntos/exntos.c): what Windows XP's
-# kernel does for every program that no user-mode code can do in its place.
+echo "== extprocinfotest.exe (on-target test of Windows XP's process information answers, classes 57 and 5) =="
+# EXTPROC.EXE: NtQuerySystemInformation through ntdll's own export (the
+# augmented ntdll's routine -> ExNtos.sys): class 57's layout, each thread's
+# kernel stack and Win32 start address, the page directory frames, the
+# length and probe rules; class 5 given a buffer too small reporting the size
+# it needs, and Crashpad's sizing loop. "EXTPROC:" lines, console and COM1.
+clang $CFLAGS ../test/extprocinfotest.c -o extprocinfotest.obj
+lld-link $LDEXE extprocinfotest.obj kernel32.lib /out:extprocinfotest.exe
+PES="$PES extprocinfotest.exe"
+
+echo "== exthandletest.exe (on-target test of Windows XP's SystemExtendedHandleInformation, class 64) =="
+# HANDLEX.EXE: NtQuerySystemInformation class 64 through ntdll's own export
+# (the augmented ntdll's routine -> ExNtos.sys): the answer's layout and
+# length rules, this process's own handles (values, objects, access,
+# attributes, type indexes) against class 16, the probe rules and Crashpad's
+# loop. "HANDLEX:" lines, console and COM1.
+clang $CFLAGS ../test/exthandletest.c -o exthandletest.obj
+lld-link $LDEXE exthandletest.obj kernel32.lib /out:exthandletest.exe
+PES="$PES exthandletest.exe"
+
+echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
+# A system-start kernel driver (modules/exntos/): what Windows XP's kernel
+# does for every program that no user-mode code can do in its place.
 # Kernel code must leave the floating-point / MMX / SSE state alone, so no
-# such instructions are generated (-mno-mmx -mno-sse); the image carries a
+# such instructions are generated (-mno-mmx -mno-sse); a caller's buffers are
+# written under the kernel's structured exception handling (__try / __except,
+# -fasync-exceptions: ntoskrnl's _except_handler3); the image carries a
 # checksum (/release), which the loader fix-ups below keep right.
-clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
-      -fno-stack-protector -fno-builtin -fms-extensions -Wall -I../modules/exntos \
-      ../modules/exntos/exntos.c -o exntos.obj
+for driver_source in exntos exntos_procinfo exntos_handleinfo; do
+    clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
+          -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos \
+          ../modules/exntos/$driver_source.c -o $driver_source.obj
+done
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
-         /base:0x10000 exntos.obj ntoskrnl.lib /out:ExNtos.sys
+         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_handleinfo.obj ntoskrnl.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 
 echo "== apply Windows 2000 loader fix-ups =="

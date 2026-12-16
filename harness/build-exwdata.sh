@@ -127,6 +127,16 @@
 #                      routine): WAIT_OBJECT_0 / WAIT_ABANDONED_0 as on XP for
 #                      kernel32, user32's MsgWait and the native call; every
 #                      other answer unchanged
+#   EXTPROC.EXE        on-target test of Windows XP's process information
+#                      answers (NtQuerySystemInformation: ntdll's routine ->
+#                      ExNtos.sys): class 57's layout, each thread's kernel
+#                      stack and Win32 start address, the page directory
+#                      frames, the length and probe rules; class 5 given a
+#                      buffer too small reporting the size it needs
+#   HANDLEX.EXE        on-target test of Windows XP's SystemExtendedHandle-
+#                      Information (class 64: ntdll's routine -> ExNtos.sys):
+#                      the layout and length rules, this process's handles
+#                      against class 16, the probe rules
 #   RAWINPT.EXE        on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -297,6 +307,10 @@ PROCESSOR_FEATURE_TEST_BINARY="$REPO_DIR/build/procfeaturetest.exe"
 [ -f "$PROCESSOR_FEATURE_TEST_BINARY" ] || fail "missing $PROCESSOR_FEATURE_TEST_BINARY (run build/build.sh)"
 WAIT_ALL_TEST_BINARY="$REPO_DIR/build/waitalltest.exe"
 [ -f "$WAIT_ALL_TEST_BINARY" ] || fail "missing $WAIT_ALL_TEST_BINARY (run build/build.sh)"
+EXTENDED_PROCESS_TEST_BINARY="$REPO_DIR/build/extprocinfotest.exe"
+[ -f "$EXTENDED_PROCESS_TEST_BINARY" ] || fail "missing $EXTENDED_PROCESS_TEST_BINARY (run build/build.sh)"
+EXTENDED_HANDLE_TEST_BINARY="$REPO_DIR/build/exthandletest.exe"
+[ -f "$EXTENDED_HANDLE_TEST_BINARY" ] || fail "missing $EXTENDED_HANDLE_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -426,6 +440,8 @@ mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$PROCESSOR_FEATURE_TEST_BINARY"   "::/PROCFEAT.EXE"
 mcopy -o -i "$FAT_TARGET" "$WAIT_ALL_TEST_BINARY"            "::/WAITALLT.EXE"
+mcopy -o -i "$FAT_TARGET" "$EXTENDED_PROCESS_TEST_BINARY"    "::/EXTPROC.EXE"
+mcopy -o -i "$FAT_TARGET" "$EXTENDED_HANDLE_TEST_BINARY"     "::/HANDLEX.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

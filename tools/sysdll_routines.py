@@ -41,8 +41,8 @@ DLL's appended section (".exfwd", which is then marked executable), exported
 at an RVA of the DLL like any of its own functions. It may call the DLL's OWN
 exported functions -- each rel32 call is resolved against the very DLL being
 augmented, so it reaches the machine's own copy of them, in the machine's
-language and at its update level -- and nothing else: no imports, no data, no
-absolute addresses. It therefore needs no base relocation and runs at whatever
+language and at its update level -- and nothing else: no imports, no data
+outside its own bytes, no absolute addresses. It therefore needs no base relocation and runs at whatever
 address the DLL is loaded.
 
 The entry shape
@@ -338,9 +338,197 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
          "the status in EAX; pop the 5 arguments (stdcall)"),
     ))
 
+# ---------------------------------------------------------------------------
+# ntdll: NtQuerySystemInformation (and ZwQuerySystemInformation) giving
+# Windows XP's answers that need the kernel (DEFERRED_LOWLEVEL.md, A8, A12).
+#
+# Windows XP's kernel answers both process classes from one routine,
+# ExpGetProcessInformation, which keeps counting when an entry does not fit:
+# a buffer too small gives STATUS_INFO_LENGTH_MISMATCH and, in ReturnLength,
+# the whole size the answer needs. Windows 2000's kernel differs:
+#   * SystemProcessInformation (class 5) given a buffer too small reports 0 --
+#     a caller that sizes its buffer from ReturnLength never gets the answer.
+#     Chrome 49's crash handler (Crashpad's ProcessReaderWin: 16 KB first,
+#     then the size reported plus 4 KB, twenty tries) stays at 4 KB, never
+#     finds the crashed process's threads and writes no dump;
+#   * SystemExtendedProcessInformation (class 57) -- class 5 with each
+#     thread's kernel stack and Win32 start address and each process's page
+#     directory -- does not exist;
+#   * SystemExtendedHandleInformation (class 64) -- every handle with
+#     full-width process ids and handle values -- does not exist either (class
+#     16 keeps 16 bits of each). Crashpad reads the crashed process's handles
+#     with it for the dump's handle list.
+# All three need kernel mode: ExWrapper's driver ExNtos.sys answers them
+# through its device \Device\ExNtos (modules/exntos/exntos_procinfo.c,
+# exntos_handleinfo.c), from Windows 2000's own process list and handle
+# tables.
+#
+# The routine is the way there:
+#   * classes 57 and 64 are sent to the device;
+#   * class 5 goes to Windows 2000's own service first, as every other class
+#     does; only when that finds the buffer too small, and the caller gave a
+#     ReturnLength to report the size in, is the device asked the same
+#     question -- it answers from a fresh snapshot: the answer when it fits
+#     now, otherwise STATUS_INFO_LENGTH_MISMATCH with the size it needs;
+#   * the request (IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION) is the caller's four
+#     arguments as they lie on the stack; the device is opened for the call
+#     (SYNCHRONIZE, synchronous I/O) and closed again, and the request's status
+#     is the answer;
+#   * when the device cannot be opened (no driver, or a kernel whose layout it
+#     does not know), classes 57 and 64 go to Windows 2000's own service, and
+#     class 5 keeps the answer that service gave.
+# The device's name is in the routine's own bytes (a call over it pushes its
+# address), so the routine stays free of data and absolute addresses. It lies
+# at a 4-byte boundary of the routine (routines are placed 16-byte aligned):
+# NtOpenFile probes a UNICODE_STRING's buffer for WCHAR alignment and refuses
+# an odd one with STATUS_DATATYPE_MISALIGNMENT.
+# ---------------------------------------------------------------------------
+
+SYSTEM_PROCESS_INFORMATION = 5
+SYSTEM_EXTENDED_PROCESS_INFORMATION = 57
+SYSTEM_EXTENDED_HANDLE_INFORMATION = 64
+STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+EXNTOS_DEVICE_NAME = "\\Device\\ExNtos"
+# CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION = 0x00222000
+# The request: the caller's four arguments (class, buffer, length, ReturnLength).
+EXNTOS_QUERY_REQUEST_BYTES = 16
+# The values the routine passes to NtOpenFile.
+SYNCHRONIZE = 0x00100000
+FILE_SHARE_READ_WRITE = 0x00000003
+FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020
+OBJ_CASE_INSENSITIVE = 0x00000040
+
+
+def _utf16_words(text):
+    """The `.short` operands of a UTF-16 string, for the listing."""
+    return ", ".join("0x%02X" % ord(character) for character in text)
+
+
+def _utf16_bytes(text):
+    return " ".join("%02X 00" % ord(character) for character in text)
+
+
+QUERY_SYSTEM_INFORMATION = Routine(
+    "QuerySystemInformation",
+    ("NtQuerySystemInformation", "ZwQuerySystemInformation"),
+    "NTSTATUS NtQuerySystemInformation(SystemInformationClass, SystemInformation, Length, ReturnLength): "
+    "classes 57 and 64 (Windows XP's SystemExtendedProcessInformation and SystemExtendedHandleInformation) "
+    "answered by ExNtos.sys through \\Device\\ExNtos; class 5 given a buffer too small asked there again for "
+    "Windows XP's ReturnLength; every other class -- and all three without the device -- by ntdll's own service",
+    (
+        # entry header
+        ("",          "E9 0B 00 00 00", "{disp32} jmp body",
+         "entry: to the body (the shape in-place interceptors relocate)"),
+        ("",          "CC CC CC CC CC CC CC CC CC CC CC", ".fill 11, 1, 0xCC",
+         "11 x INT3, never executed: the rest of the 16 bytes interceptors read"),
+        # body -- stdcall, on entry: [esp+4] SystemInformationClass,
+        # [esp+8] SystemInformation, [esp+0Ch] Length, [esp+10h] ReturnLength
+        ("body",      "83 7C 24 04 39", "cmp dword ptr [esp+0x04], 57",
+         "SystemExtendedProcessInformation?"),
+        ("",          "74 34", "je ask_driver",
+         "-> the driver answers it"),
+        ("",          "83 7C 24 04 40", "cmp dword ptr [esp+0x04], 64",
+         "SystemExtendedHandleInformation?"),
+        ("",          "74 2D", "je ask_driver",
+         "-> the driver answers it"),
+        ("native",    "FF 74 24 10", "push dword ptr [esp+0x10]",
+         "ReturnLength (ESP-relative operands use ESP before the push)"),
+        ("",          "FF 74 24 10", "push dword ptr [esp+0x10]",
+         "Length (one push down: [esp+0Ch] is now [esp+10h])"),
+        ("",          "FF 74 24 10", "push dword ptr [esp+0x10]",
+         "SystemInformation (two pushes down)"),
+        ("",          "FF 74 24 10", "push dword ptr [esp+0x10]",
+         "SystemInformationClass (three pushes down)"),
+        ("",          Call("NtQuerySystemInformation"), "call NtQuerySystemInformation",
+         "Windows 2000's own service (the stub ntdll had at this name); pops its 4 arguments"),
+        ("",          "3D 04 00 00 C0", "cmp eax, 0xC0000004",
+         "STATUS_INFO_LENGTH_MISMATCH: the buffer too small?"),
+        ("",          "75 0E", "jne native_done",
+         "no: Windows 2000's answer is Windows XP's"),
+        ("",          "83 7C 24 04 05", "cmp dword ptr [esp+0x04], 5",
+         "SystemProcessInformation? (the caller's arguments are back at [esp+4])"),
+        ("",          "75 07", "jne native_done",
+         "another class: its answer as it is"),
+        ("",          "83 7C 24 10 00", "cmp dword ptr [esp+0x10], 0",
+         "a ReturnLength to report the size in?"),
+        ("",          "75 03", "jne ask_driver",
+         "yes: Windows XP reports the size the answer needs -- the driver knows it"),
+        ("native_done", "C2 10 00", "ret 0x10",
+         "the status in EAX; pop the 4 arguments (stdcall)"),
+        # the driver: a frame -- [ebp+8] the caller's four arguments, which
+        # are the request; locals pushed in turn: [ebp-4] the device handle,
+        # [ebp-0Ch] IO_STATUS_BLOCK, [ebp-14h] UNICODE_STRING (the name),
+        # [ebp-2Ch] OBJECT_ATTRIBUTES
+        ("ask_driver", "55", "push ebp", "a frame for the locals"),
+        ("",          "89 E5", "mov ebp, esp", ""),
+        ("",          "31 C0", "xor eax, eax", "EAX = 0 for the fields below"),
+        ("",          "50", "push eax", "[ebp-4]: the device handle, 0 until opened"),
+        ("",          "50", "push eax", "[ebp-8]: IO_STATUS_BLOCK.Information"),
+        ("",          "50", "push eax",
+         "[ebp-0Ch]: IO_STATUS_BLOCK.Status (these sizes put the name at a 4-byte boundary: the kernel "
+         "refuses a UNICODE_STRING whose buffer is not WCHAR-aligned)"),
+        ("",          "E8 1C 00 00 00", "call after_name",
+         "pushes the device name's address -- [ebp-10h], UNICODE_STRING.Buffer -- and goes on past it"),
+        ("device_name", _utf16_bytes(EXNTOS_DEVICE_NAME[0:7]), ".short " + _utf16_words(EXNTOS_DEVICE_NAME[0:7]),
+         "L\"\\Device\"  (UTF-16, never executed)"),
+        ("",          _utf16_bytes(EXNTOS_DEVICE_NAME[7:]), ".short " + _utf16_words(EXNTOS_DEVICE_NAME[7:]),
+         "L\"\\ExNtos\"  (28 bytes in all, no terminating NUL)"),
+        ("after_name", "68 1C 00 1C 00", "push 0x001C001C",
+         "[ebp-14h]: UNICODE_STRING.Length and .MaximumLength, 28 bytes each"),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the UNICODE_STRING"),
+        ("",          "50", "push eax", "OBJECT_ATTRIBUTES.SecurityQualityOfService: none"),
+        ("",          "50", "push eax", "SecurityDescriptor: none"),
+        ("",          "6A 40", "push 0x40", "Attributes: OBJ_CASE_INSENSITIVE"),
+        ("",          "51", "push ecx", "ObjectName: the UNICODE_STRING"),
+        ("",          "50", "push eax", "RootDirectory: none"),
+        ("",          "6A 18", "push 24", "[ebp-2Ch]: OBJECT_ATTRIBUTES.Length"),
+        ("",          "89 E2", "mov edx, esp", "EDX = the OBJECT_ATTRIBUTES"),
+        ("",          "6A 20", "push 0x20", "OpenOptions: FILE_SYNCHRONOUS_IO_NONALERT"),
+        ("",          "6A 03", "push 3", "ShareAccess: FILE_SHARE_READ | FILE_SHARE_WRITE"),
+        ("",          "8D 4D F4", "lea ecx, [ebp-0x0C]", ""),
+        ("",          "51", "push ecx", "IoStatusBlock"),
+        ("",          "52", "push edx", "ObjectAttributes"),
+        ("",          "68 00 00 10 00", "push 0x00100000", "DesiredAccess: SYNCHRONIZE"),
+        ("",          "8D 4D FC", "lea ecx, [ebp-0x04]", ""),
+        ("",          "51", "push ecx", "FileHandle"),
+        ("",          Call("NtOpenFile"), "call NtOpenFile", "open \\Device\\ExNtos"),
+        ("",          "85 C0", "test eax, eax", ""),
+        ("",          "7C 2C", "jl no_driver", "not there: Windows 2000's own answer"),
+        ("",          "31 C0", "xor eax, eax", ""),
+        ("",          "50", "push eax", "OutputBufferLength: 0"),
+        ("",          "50", "push eax", "OutputBuffer: none (the driver writes the caller's buffer)"),
+        ("",          "6A 10", "push 16", "InputBufferLength: the request, the caller's four arguments"),
+        ("",          "8D 4D 08", "lea ecx, [ebp+0x08]", ""),
+        ("",          "51", "push ecx", "InputBuffer: the request -- the arguments where the caller pushed them"),
+        ("",          "68 00 20 22 00", "push 0x00222000",
+         "IoControlCode: IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION"),
+        ("",          "8D 4D F4", "lea ecx, [ebp-0x0C]", ""),
+        ("",          "51", "push ecx", "IoStatusBlock"),
+        ("",          "50", "push eax", "ApcContext: none"),
+        ("",          "50", "push eax", "ApcRoutine: none"),
+        ("",          "50", "push eax", "Event: none (synchronous I/O)"),
+        ("",          "FF 75 FC", "push dword ptr [ebp-0x04]", "FileHandle"),
+        ("",          Call("NtDeviceIoControlFile"), "call NtDeviceIoControlFile",
+         "the driver answers; its status is the query's"),
+        ("",          "50", "push eax", "keep it"),
+        ("",          "FF 75 FC", "push dword ptr [ebp-0x04]", ""),
+        ("",          Call("NtClose"), "call NtClose", "close the device"),
+        ("",          "58", "pop eax", "the query's status"),
+        ("",          "C9", "leave", ""),
+        ("",          "C2 10 00", "ret 0x10", "pop the 4 arguments (stdcall)"),
+        ("no_driver", "C9", "leave", "the frame gone: ESP at the caller's return address again"),
+        ("",          "B8 04 00 00 C0", "mov eax, 0xC0000004",
+         "class 5: STATUS_INFO_LENGTH_MISMATCH, Windows 2000's own service's answer"),
+        ("",          "83 7C 24 04 05", "cmp dword ptr [esp+0x04], 5", "class 5?"),
+        ("",          "74 05", "je no_driver_done", ""),
+        ("",          "E9 40 FF FF FF", "jmp native", "classes 57 and 64: Windows 2000's own service answers them"),
+        ("no_driver_done", "C2 10 00", "ret 0x10", "pop the 4 arguments (stdcall)"),
+    ))
+
 # Every routine, by name.
 CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX,
-                                                   WAIT_FOR_MULTIPLE_OBJECTS)}
+                                                   WAIT_FOR_MULTIPLE_OBJECTS, QUERY_SYSTEM_INFORMATION)}
 
 
 def routine_at(image_bytes_at, rva, export_code_rva):

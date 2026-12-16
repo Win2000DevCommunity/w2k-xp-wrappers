@@ -208,6 +208,14 @@ if wait_for_serial 'GAES3-WAITALL-RC' 300; then
     log "Windows XP's answer to a satisfied wait for all objects (ntdll's NtWaitForMultipleObjects routine) test:"
     grep -a 'WAITALL:\|GAES3-WAITALL' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-EXTPROC-RC' 300; then
+    log "Windows XP's process information answers (classes 57 and 5: ntdll's routine -> ExNtos.sys) test:"
+    grep -a 'EXTPROC:\|GAES3-EXTPROC' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-HANDLEX-RC' 300; then
+    log "Windows XP's SystemExtendedHandleInformation (class 64: ntdll's routine -> ExNtos.sys) test:"
+    grep -a 'HANDLEX:\|GAES3-HANDLEX' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

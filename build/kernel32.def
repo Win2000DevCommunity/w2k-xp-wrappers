@@ -267,3 +267,4 @@ SleepEx@8
     ReleaseMutex@4
     WaitForMultipleObjectsEx@20
     QueueUserAPC@12
+    SetHandleInformation@12

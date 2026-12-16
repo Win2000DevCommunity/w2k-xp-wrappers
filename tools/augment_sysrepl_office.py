@@ -130,6 +130,15 @@ included:
               user32's MsgWaitForMultipleObjects(Ex) and ole32's
               CoWaitForMultipleHandles all reach it. Programs written for XP
               test WaitForMultipleObjects(..., TRUE, ...) == WAIT_OBJECT_0.
+            NtQuerySystemInformation and ZwQuerySystemInformation give
+              Windows XP's answers only the kernel has, through ExWrapper's
+              driver ExNtos.sys (\\Device\\ExNtos): the size a
+              SystemProcessInformation (class 5) answer needs when the
+              caller's buffer is too small (Windows 2000 reports 0 -- Chrome
+              49's crash handler sizes its buffer from it and wrote no dump),
+              SystemExtendedProcessInformation (class 57) and
+              SystemExtendedHandleInformation (class 64, the dump's handle
+              list); every other class through Windows 2000's own service.
 
 An addition is a FORWARDER into an ExWrapper module -- (name, "Module.Function")
 -- or, for the few functions an in-place interceptor patches, a ROUTINE of
@@ -317,7 +326,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
 from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
-                             Routine, routine_at)
+                             QUERY_SYSTEM_INFORMATION, Routine, routine_at)
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -833,7 +842,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
 # (the routine calls the export's original code; see the notes at the top).
 # The Nt and Zw names share one copy of the routine, as they share the stub.
 REROUTES = {"NTDLL.DLL": [("NtWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS),
-                          ("ZwWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS)]}
+                          ("ZwWaitForMultipleObjects", WAIT_FOR_MULTIPLE_OBJECTS),
+                          ("NtQuerySystemInformation", QUERY_SYSTEM_INFORMATION),
+                          ("ZwQuerySystemInformation", QUERY_SYSTEM_INFORMATION)]}
 
 
 def exported_names(path):

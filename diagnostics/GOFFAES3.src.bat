@@ -241,6 +241,20 @@ rem     kernel32's WaitForMultipleObjects, user32's MsgWaitForMultipleObjects,
 rem     the native call; every other answer as before
 if exist %SRC%\WAITALLT.EXE %SRC%\WAITALLT.EXE
 if exist %SRC%\WAITALLT.EXE echo GAES3-WAITALL-RC=%errorlevel% >COM1
+rem     Windows XP's process information answers (NtQuerySystemInformation)
+rem     through the installed ntdll.dll's routine and the ExNtos.sys kernel
+rem     driver: class 57 -- layout, kernel stacks, start addresses, page
+rem     directory frames, length and probe rules -- and class 5 given a
+rem     buffer too small reporting the size it needs, which Chrome 49's
+rem     crash handler sizes its buffer from
+if exist %SRC%\EXTPROC.EXE %SRC%\EXTPROC.EXE
+if exist %SRC%\EXTPROC.EXE echo GAES3-EXTPROC-RC=%errorlevel% >COM1
+rem     Windows XP's SystemExtendedHandleInformation (class 64) through the
+rem     same routine and driver -- Chrome 49's crash handler reads the
+rem     crashed process's handles with it: layout, length rules, own
+rem     handles against class 16, probe rules
+if exist %SRC%\HANDLEX.EXE %SRC%\HANDLEX.EXE
+if exist %SRC%\HANDLEX.EXE echo GAES3-HANDLEX-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as
