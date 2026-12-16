@@ -127,6 +127,15 @@ stub unpacks in memory, dumped on Windows XP:
               DeleteFiber, KERNEL32_REDIRECTS)
   user32    IsGUIThread (ExUser: Windows XP's answer)
 
+Windows XP's AttachConsole (include/exconsole.h) needs the console server in
+csrss to attach a running process to a console, which Windows 2000's cannot:
+  winsrv    ConServerDllInitialization (a REDIRECT, original at ordinal
+              1100) forwards to the augmented ntdll, where
+  ntdll     ExConServerDllInitialization, a routine, loads ExConsrv.dll --
+              the console server's extension -- and calls its initialisation,
+              or winsrv's own when ExConsrv cannot be loaded, so csrss always
+              starts (tools/sysdll_routines.py, CONSOLE_SERVER_INITIALIZATION)
+
 ntdll gets REROUTES (REROUTES below): exports it already has, repointed at a
 ROUTINE of tools/sysdll_routines.py that calls the export's original code --
 code inside ntdll, so nothing is loaded into any process, native ones
@@ -375,7 +384,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
 from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
                              QUERY_SYSTEM_INFORMATION, QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
-                             Routine, routine_at)
+                             CONSOLE_SERVER_INITIALIZATION, WINSRV_ORIGINAL_INIT_ORDINAL, Routine, routine_at)
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -543,7 +552,13 @@ FORWARDERS = {
         # Google Chrome 49's crash handler (Crashpad) takes NtSuspendProcess
         # from ntdll with GetProcAddress and calls it unchecked to hold a
         # crashed process still while it writes the dump.
-        "NtSuspendProcess", "NtResumeProcess", "ZwSuspendProcess", "ZwResumeProcess")],
+        "NtSuspendProcess", "NtResumeProcess", "ZwSuspendProcess", "ZwResumeProcess")] + [
+        # The console server's initialisation in csrss, through ExConsrv.dll
+        # when it can be loaded and winsrv's own otherwise -- a routine, code
+        # inside ntdll, so csrss starts even without the module (see
+        # tools/sysdll_routines.py, CONSOLE_SERVER_INITIALIZATION). winsrv's
+        # ConServerDllInitialization forwards here (WINSRV_REDIRECTS).
+        ("ExConServerDllInitialization", CONSOLE_SERVER_INITIALIZATION)],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -920,6 +935,16 @@ ADVAPI32_SERVICE_FIRST_ALIAS = 1160
 ADVAPI32_SERVICE_REDIRECTS = ("SetServiceStatus", "RegisterServiceCtrlHandlerExW",
                               "RegisterServiceCtrlHandlerExA")
 
+# winsrv.dll's console server initialisation, which csrss calls when it
+# starts: forwarded to the augmented ntdll's routine (above), which loads
+# ExConsrv.dll -- Windows XP's AttachConsole in the console server
+# (include/exconsole.h) -- and calls its initialisation, or winsrv's own when
+# ExConsrv cannot be loaded. The original stays reachable at ordinal
+# WINSRV_ORIGINAL_INIT_ORDINAL (1100): ExConsrv and the routine call it there.
+# A contract with EXCONSOLE_WINSRV_ORIGINAL_INIT_ORDINAL in include/exconsole.h.
+WINSRV_FIRST_ALIAS = WINSRV_ORIGINAL_INIT_ORDINAL
+WINSRV_REDIRECTS = ("ConServerDllInitialization",)
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_REGISTRY_FIRST_ALIAS + index)
@@ -941,7 +966,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "NTDLL.DLL":    [(name, "ExNtdll." + name, NTDLL_FIRST_ALIAS + index)
                               for index, name in enumerate(NTDLL_REDIRECTS)],
              "USER32.DLL":   [(name, "ExUser." + name, USER32_FIRST_ALIAS + index)
-                              for index, name in enumerate(USER32_REDIRECTS)]}
+                              for index, name in enumerate(USER32_REDIRECTS)],
+             "WINSRV.DLL":   [(name, "NTDLL.Ex" + name, WINSRV_FIRST_ALIAS + index)
+                              for index, name in enumerate(WINSRV_REDIRECTS)]}
 
 
 # Exports a DLL already has, repointed at a routine of tools/sysdll_routines.py

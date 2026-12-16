@@ -1,6 +1,18 @@
-; ntdll.dll imports of the on-target tests (xpexportstest: the Windows XP
-; functions ExWrapper's augmented ntdll exports by name).
+; ntdll.dll imports:
+;   * the on-target tests (xpexportstest: the Windows XP functions ExWrapper's
+;     augmented ntdll exports by name);
+;   * ExConsrv.dll, which runs inside csrss and imports ntdll (and csrsrv)
+;     only: Windows 2000's own native services.
 LIBRARY ntdll.dll
 EXPORTS
 bsearch
 RtlGetNtVersionNumbers@12
+RtlInitializeCriticalSection@4
+RtlEnterCriticalSection@4
+RtlLeaveCriticalSection@4
+RtlAllocateHeap@12
+RtlFreeHeap@12
+NtOpenProcess@16
+NtClose@4
+NtQueryInformationProcess@20
+LdrGetProcedureAddress@16

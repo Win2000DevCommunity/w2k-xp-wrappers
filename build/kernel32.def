@@ -276,3 +276,11 @@ SleepEx@8
     Process32FirstW@8
     Process32NextW@8
     CopyFileW@12
+    AllocConsole@0
+    FreeConsole@0
+    AttachConsole@4
+    GetConsoleWindow@0
+    SetConsoleCtrlHandler@8
+    GenerateConsoleCtrlEvent@8
+    GetConsoleScreenBufferInfo@8
+    ReadConsoleOutputCharacterW@20

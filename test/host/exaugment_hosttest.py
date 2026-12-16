@@ -330,10 +330,10 @@ def edited_routine_checks(recipe_path):
     process_routine = sysdll_routines.CATALOGUE["OpenProcessTokenEx"]
     wait_routine = sysdll_routines.CATALOGUE["WaitForMultipleObjects"]
     result = apply(block)
-    check(result["status"] == "0" and result["entries"] == "4" and result["reroutes"] == "7" and
-          result["routines"] == "6",
-          "ntdll: 4 entries, 7 reroutes, 6 routines (Nt and Zw names share one copy; LdrInitializeThunk its own)",
-          "%r" % (result,))
+    check(result["status"] == "0" and result["entries"] == "5" and result["reroutes"] == "7" and
+          result["routines"] == "7",
+          "ntdll: 5 entries, 7 reroutes, 7 routines (Nt and Zw names share one copy; LdrInitializeThunk and "
+          "ExConServerDllInitialization their own)", "%r" % (result,))
     # The rerouted exports keep their names and ordinals; their address is the
     # routine's, whose call reaches the code the export had.
     pristine_pe, original = exports(pristine)
@@ -376,8 +376,9 @@ def edited_routine_checks(recipe_path):
         "reroute ZwQueryInformationProcess QueryInformationProcess\n", "").replace(
         "reroute LdrInitializeThunk InitializeThunk\n", "")
     result = apply(only_entries)
-    check(result["status"] == "0" and result["reroutes"] == "0" and result["routines"] == "2",
-          "a routine no entry and no reroute exports is not placed")
+    check(result["status"] == "0" and result["reroutes"] == "0" and result["routines"] == "3",
+          "a routine no entry and no reroute exports is not placed (the two token ones and the console "
+          "server's are)", "%r" % (result,))
     # An entry whose name the DLL exports natively (as XP's ntdll would): left out.
     native = block.replace("end\n", "entry 2000 any NtOpenProcessToken OpenProcessTokenEx\nend\n")
     result = apply(native)
@@ -392,10 +393,10 @@ def edited_routine_checks(recipe_path):
         "entry 1201 any NtOpenThreadTokenEx OpenThreadTokenEx\n", "").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx\n", "")
     result = apply(unused)
-    check(result["status"] == "0" and result["routines"] == "5" and result["entries"] == "2" and
+    check(result["status"] == "0" and result["routines"] == "6" and result["entries"] == "3" and
           result["reroutes"] == "7",
-          "a routine no entry exports is not placed (the token one left and the four rerouted ones)",
-          "%r" % (result,))
+          "a routine no entry exports is not placed (the token one left, the console server's and the four "
+          "rerouted ones)", "%r" % (result,))
     # Refusals.
     result = apply(block.replace("OpenThreadTokenEx\nend", "NoSuchRoutine\nend").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx", "entry 1202 any ZwOpenThreadTokenEx NoSuchRoutine"))

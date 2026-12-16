@@ -1,0 +1,10 @@
+;============================================================================
+; exconsrv.def -- export table for ExConsrv.dll, ExWrapper's extension of
+; Windows 2000's console server in csrss (exconsrv.c). The augmented ntdll's
+; routine ExConServerDllInitialization (tools/sysdll_routines.py) loads this
+; module when csrss initialises the console server and calls this export in
+; place of winsrv's own ConServerDllInitialization (include/exconsole.h).
+;============================================================================
+LIBRARY ExConsrv.dll
+EXPORTS
+    ConServerDllInitialization=ExConsrvServerDllInitialization

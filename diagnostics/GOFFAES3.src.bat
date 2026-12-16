@@ -298,6 +298,14 @@ rem     DeleteFiber keep as XP's do, and user32's IsGUIThread (-> ExUser);
 rem     AnyDesk imports both. The same answers as on Windows XP SP3.
 if exist %SRC%\FIBERS.EXE %SRC%\FIBERS.EXE
 if exist %SRC%\FIBERS.EXE echo GAES3-FIBERS-RC=%errorlevel% >COM1
+rem     Windows XP's AttachConsole: a copy of the test started without a
+rem     console (as a GUI program is) joins this batch's console with
+rem     AttachConsole(ATTACH_PARENT_PROCESS) -- ExKernel naming the target,
+rem     ExConsrv attaching it inside csrss -- writes there, gets a Ctrl+Break
+rem     of its own group, frees the console and attaches again. The same
+rem     answers as on Windows XP SP3.
+if exist %SRC%\ATTACHC.EXE %SRC%\ATTACHC.EXE
+if exist %SRC%\ATTACHC.EXE echo GAES3-ATTACHC-RC=%errorlevel% >COM1
 rem     Windows XP's session-change notifications: a service that accepts
 rem     SERVICE_ACCEPT_SESSIONCHANGE starts (Windows 2000's controller refuses
 rem     the bit) and gets WTS_SESSION_LOCK / UNLOCK, and so does a window

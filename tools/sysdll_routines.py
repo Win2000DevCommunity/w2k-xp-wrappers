@@ -74,10 +74,17 @@ exports ("reroute": the export's name and ordinal stay, its address becomes the
 routine's; the original code stays where it is, and the routine's own calls
 reach it).
 
+The third case is a process that must start even when an ExWrapper module is
+missing: csrss. The augmented winsrv's ConServerDllInitialization forwards to
+a routine in ntdll that loads ExConsrv.dll and falls back to winsrv's own code
+when it cannot (CONSOLE_SERVER_INITIALIZATION below) -- a forwarder straight
+to ExConsrv would stop the machine at boot if the file were ever missing.
+
 Adding a routine: only for a function that must be code inside the system DLL
-(an in-place interceptor patches it, or the export already exists in a DLL
-every process loads). Everything else stays a forwarder into an ExWrapper
-module, where it can be written in C.
+(an in-place interceptor patches it, the export already exists in a DLL every
+process loads, or a process that may not depend on an ExWrapper module calls
+it). Everything else stays a forwarder into an ExWrapper module, where it can
+be written in C.
 """
 import struct
 
@@ -785,10 +792,117 @@ LOADER_INITIALIZE_THUNK = Routine(
         ("",          "FF E6", "jmp esi", "(not reached) the stack as KiUserApcDispatcher expects it"),
     ))
 
+# ---------------------------------------------------------------------------
+# ntdll: the console server's initialisation in csrss, through ExConsrv.dll
+# when it is there (include/exconsole.h).
+#
+# csrss loads the console server -- winsrv.dll's ConServerDllInitialization,
+# CSR server DLL 2 -- while it starts, and stops the machine when that fails.
+# ExWrapper's ExConsrv.dll extends the console server (Windows XP's
+# AttachConsole, modules/exconsrv/), so the augmented winsrv forwards
+# ConServerDllInitialization here, to code in ntdll -- the one DLL csrss is
+# sure to have: the routine loads ExConsrv.dll and calls its
+# ConServerDllInitialization, which runs winsrv's own initialisation and then
+# extends the console server; and when ExConsrv.dll cannot be loaded or lacks
+# that export (a damaged or partial installation, a file an antivirus took
+# away), the routine calls winsrv's own initialisation itself -- kept at
+# ordinal EXCONSOLE_WINSRV_ORIGINAL_INIT_ORDINAL (1100) of the augmented
+# winsrv, whose module handle csrss has put in the CSR_SERVER_DLL record
+# before calling (CsrLoadServerDll: ModuleHandle at offset 0x10). Either way
+# csrss starts, and the status it sees is the console server's.
+# ---------------------------------------------------------------------------
+CONSOLE_SERVER_MODULE_NAME = "ExConsrv.dll"
+CONSOLE_SERVER_INIT_EXPORT = "ConServerDllInitialization"
+WINSRV_ORIGINAL_INIT_ORDINAL = 1100
+CSR_SERVER_DLL_MODULE_HANDLE = 0x10
+
+CONSOLE_SERVER_INITIALIZATION = Routine(
+    "ConServerDllInitialization",
+    ("ExConServerDllInitialization",),
+    "NTSTATUS ExConServerDllInitialization(PCSR_SERVER_DLL LoadedServerDll), what winsrv's "
+    "ConServerDllInitialization forwards to: ExConsrv.dll's ConServerDllInitialization when ExConsrv.dll loads "
+    "and has it, otherwise winsrv's own (its ordinal 1100); the status is that initialisation's",
+    (
+        # entry header
+        ("",          "E9 0B 00 00 00", "{disp32} jmp body",
+         "entry: to the body (the shape in-place interceptors relocate)"),
+        ("",          "CC CC CC CC CC CC CC CC CC CC CC", ".fill 11, 1, 0xCC",
+         "11 x INT3, never executed: the rest of the 16 bytes interceptors read"),
+        # body -- [ebp+8] LoadedServerDll; locals [ebp-4] the DLL handle,
+        # [ebp-8] the procedure found
+        ("body",      "55", "push ebp", ""),
+        ("",          "89 E5", "mov ebp, esp", ""),
+        ("",          "6A 00", "push 0", "[ebp-4]: the module handle LdrLoadDll writes"),
+        ("",          "6A 00", "push 0", "[ebp-8]: the procedure LdrGetProcedureAddress writes"),
+        # LdrLoadDll(DllPath NULL, DllCharacteristics NULL, &L"ExConsrv.dll",
+        # &DllHandle): the name pushed as data, two UTF-16 characters a push
+        ("",          "68 6C 00 6C 00", "push 0x006C006C", "L\"ll\" (the name's last two characters)"),
+        ("",          "68 2E 00 64 00", "push 0x0064002E", "L\".d\""),
+        ("",          "68 72 00 76 00", "push 0x00760072", "L\"rv\""),
+        ("",          "68 6E 00 73 00", "push 0x0073006E", "L\"ns\""),
+        ("",          "68 43 00 6F 00", "push 0x006F0043", "L\"Co\""),
+        ("",          "68 45 00 78 00", "push 0x00780045", "L\"Ex\": ESP now points at L\"ExConsrv.dll\""),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the name's 24 bytes"),
+        ("",          "51", "push ecx", "UNICODE_STRING.Buffer"),
+        ("",          "68 18 00 18 00", "push 0x00180018", "UNICODE_STRING.Length and .MaximumLength: 24 bytes"),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the UNICODE_STRING"),
+        ("",          "8D 55 FC", "lea edx, [ebp-4]", "EDX = where the module handle goes"),
+        ("",          "52", "push edx", "DllHandle"),
+        ("",          "51", "push ecx", "DllName"),
+        ("",          "6A 00", "push 0", "DllCharacteristics: none"),
+        ("",          "6A 00", "push 0", "DllPath: NULL, the process's default search path (system32)"),
+        ("",          Call("LdrLoadDll"), "call LdrLoadDll", "load ExConsrv.dll; pops its 4 arguments"),
+        ("",          "83 C4 20", "add esp, 0x20", "drop the UNICODE_STRING (8) and the name (24)"),
+        ("",          "85 C0", "test eax, eax", ""),
+        ("",          "7C 43", "jl windows2000", "ExConsrv.dll not loaded: winsrv's own initialisation"),
+        # LdrGetProcedureAddress(DllHandle, &"ConServerDllInitialization", 0,
+        # &Procedure): the ANSI name pushed as data, four characters a push
+        ("",          "68 6F 6E 00 00", "push 0x00006E6F", "\"on\" and two NULs (the name's end)"),
+        ("",          "68 7A 61 74 69", "push 0x6974617A", "\"zati\""),
+        ("",          "68 69 61 6C 69", "push 0x696C6169", "\"iali\""),
+        ("",          "68 49 6E 69 74", "push 0x74696E49", "\"Init\""),
+        ("",          "68 72 44 6C 6C", "push 0x6C6C4472", "\"rDll\""),
+        ("",          "68 65 72 76 65", "push 0x65767265", "\"erve\""),
+        ("",          "68 43 6F 6E 53", "push 0x536E6F43",
+         "\"ConS\": ESP now points at \"ConServerDllInitialization\""),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the name's 28 bytes"),
+        ("",          "51", "push ecx", "ANSI_STRING.Buffer"),
+        ("",          "68 1A 00 1B 00", "push 0x001B001A", "ANSI_STRING.Length 26, .MaximumLength 27"),
+        ("",          "89 E1", "mov ecx, esp", "ECX = the ANSI_STRING"),
+        ("",          "8D 55 F8", "lea edx, [ebp-8]", "EDX = where the procedure goes"),
+        ("",          "52", "push edx", "ProcedureAddress"),
+        ("",          "6A 00", "push 0", "ProcedureNumber: none (by name)"),
+        ("",          "51", "push ecx", "ProcedureName"),
+        ("",          "FF 75 FC", "push dword ptr [ebp-4]", "DllHandle: ExConsrv.dll"),
+        ("",          Call("LdrGetProcedureAddress"), "call LdrGetProcedureAddress",
+         "find ExConsrv's ConServerDllInitialization; pops its 4 arguments"),
+        ("",          "83 C4 24", "add esp, 0x24", "drop the ANSI_STRING (8) and the name (28)"),
+        ("",          "85 C0", "test eax, eax", ""),
+        ("",          "7D 1A", "jge initialize", "found: ExConsrv's initialisation (it runs winsrv's first)"),
+        # winsrv's own ConServerDllInitialization: ordinal 1100 of the module
+        # csrss loaded the console server from
+        ("windows2000", "8B 45 08", "mov eax, dword ptr [ebp+8]", "EAX = LoadedServerDll"),
+        ("",          "8D 55 F8", "lea edx, [ebp-8]", "EDX = where the procedure goes"),
+        ("",          "52", "push edx", "ProcedureAddress"),
+        ("",          "68 4C 04 00 00", "push 0x44C", "ProcedureNumber: 1100, winsrv's own initialisation"),
+        ("",          "6A 00", "push 0", "ProcedureName: none (by ordinal)"),
+        ("",          "FF 70 10", "push dword ptr [eax+0x10]", "DllHandle: LoadedServerDll->ModuleHandle (winsrv)"),
+        ("",          Call("LdrGetProcedureAddress"), "call LdrGetProcedureAddress", "pops its 4 arguments"),
+        ("",          "85 C0", "test eax, eax", ""),
+        ("",          "7C 06", "jl done", "(not with the augmented winsrv) csrss gets the status"),
+        ("initialize", "FF 75 08", "push dword ptr [ebp+8]", "LoadedServerDll"),
+        ("",          "FF 55 F8", "call dword ptr [ebp-8]", "the initialisation (stdcall, pops its argument); "
+         "EAX = its status"),
+        ("done",      "89 EC", "mov esp, ebp", ""),
+        ("",          "5D", "pop ebp", ""),
+        ("",          "C2 04 00", "ret 4", "csrss's call returns with the initialisation's status"),
+    ))
+
 # Every routine, by name.
 CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX,
                                                    WAIT_FOR_MULTIPLE_OBJECTS, QUERY_SYSTEM_INFORMATION,
-                                                   QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK)}
+                                                   QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
+                                                   CONSOLE_SERVER_INITIALIZATION)}
 
 
 def routine_at(image_bytes_at, rva, export_code_rva):

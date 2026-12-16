@@ -125,6 +125,7 @@ CONTRACTS = {
                                "sample": {"SystemInformation": 0x00340000, "Length": 0x00010000,
                                           "ReturnLength": 0x0012FF40}},
     "InitializeThunk": {"kind": "loader_thunk"},
+    "ConServerDllInitialization": {"kind": "console_server"},
     "QueryInformationProcess": {"kind": "query", "service": "NtQueryInformationProcess",
                                 "arguments": ("ProcessHandle", "ProcessInformationClass", "ProcessInformation",
                                               "Length", "ReturnLength"),
@@ -722,8 +723,149 @@ def loader_thunk_contract_checks(routine, intercepted):
                   routine.name, how, status), str(emulation.calls))
 
 
+# ---------------------------------------------------------------------------
+# The console server's initialisation (ExConServerDllInitialization)
+# ---------------------------------------------------------------------------
+SERVER_DLL_RECORD = 0x0D000000        # csrss's CSR_SERVER_DLL record for the console server
+WINSRV_HANDLE = 0x7CC30000            # LoadedServerDll->ModuleHandle: the augmented winsrv
+EXCONSRV_HANDLE = 0x5C800000          # what LdrLoadDll answers for ExConsrv.dll
+INITIALIZATIONS = 0x0F000000          # the two initialisations' stand-ins live here
+EXCONSRV_INITIALIZATION = INITIALIZATIONS + 0x000
+WINSRV_INITIALIZATION = INITIALIZATIONS + 0x100
+STATUS_PROCEDURE_NOT_FOUND = 0xC000007A
+STATUS_ORDINAL_NOT_FOUND = 0xC0000138
+CONSOLE_STAND_INS = {"LdrLoadDll": 0x1200, "LdrGetProcedureAddress": 0x1300}
+
+
+class ConsoleServerEmulation:
+    """The routine in a pretend ntdll with stand-ins for LdrLoadDll and
+    LdrGetProcedureAddress (each records its arguments and answers as the
+    case says), the CSR_SERVER_DLL record csrss passes, and stand-ins for
+    ExConsrv's and winsrv's initialisations (each records the record it got
+    and returns the case's status)."""
+
+    def __init__(self, routine, load_status, exconsrv_has_export, ordinal_found, exconsrv_status, winsrv_status):
+        self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+        uc = self.uc
+        for base, size in ((IMAGE_BASE, IMAGE_SIZE), (THUNK_ADDRESS, 0x1000), (STACK_BASE, STACK_SIZE),
+                           (RETURN_SENTINEL, 0x1000), (SERVER_DLL_RECORD, 0x1000), (INITIALIZATIONS, 0x1000)):
+            uc.mem_map(base, size)
+        uc.mem_write(SERVER_DLL_RECORD + sysdll_routines.CSR_SERVER_DLL_MODULE_HANDLE, struct.pack("<I", WINSRV_HANDLE))
+        uc.mem_write(IMAGE_BASE + ROUTINE_RVA, routine.resolved(ROUTINE_RVA, CONSOLE_STAND_INS.__getitem__))
+        uc.mem_write(IMAGE_BASE + CONSOLE_STAND_INS["LdrLoadDll"], b"\xC2\x10\x00")              # ret 10h
+        uc.mem_write(IMAGE_BASE + CONSOLE_STAND_INS["LdrGetProcedureAddress"], b"\xC2\x10\x00")  # ret 10h
+        uc.mem_write(EXCONSRV_INITIALIZATION, b"\xC2\x04\x00")                                  # ret 4
+        uc.mem_write(WINSRV_INITIALIZATION, b"\xC2\x04\x00")
+        for name, rva in CONSOLE_STAND_INS.items():
+            uc.hook_add(unicorn.UC_HOOK_CODE, self._on_stand_in, user_data=name,
+                        begin=IMAGE_BASE + rva, end=IMAGE_BASE + rva)
+        for name, address in (("ExConsrv", EXCONSRV_INITIALIZATION), ("winsrv", WINSRV_INITIALIZATION)):
+            uc.hook_add(unicorn.UC_HOOK_CODE, self._on_initialization, user_data=name, begin=address, end=address)
+        self.load_status = load_status
+        self.exconsrv_has_export = exconsrv_has_export
+        self.ordinal_found = ordinal_found
+        self.statuses = {"ExConsrv": exconsrv_status, "winsrv": winsrv_status}
+        self.calls = []
+
+    def _dword(self, at):
+        return struct.unpack("<I", bytes(self.uc.mem_read(at, 4)))[0]
+
+    def _on_stand_in(self, uc, address, size, name):
+        esp = uc.reg_read(X86.UC_X86_REG_ESP)
+        arguments = [self._dword(esp + 4 * index) for index in range(1, 5)]
+        if name == "LdrLoadDll":
+            path, characteristics, unicode_string, handle_out = arguments
+            length, maximum = struct.unpack("<HH", bytes(uc.mem_read(unicode_string, 4)))
+            text = bytes(uc.mem_read(self._dword(unicode_string + 4), length)).decode("utf-16-le", "replace")
+            if self.load_status < 0x80000000:
+                uc.mem_write(handle_out, struct.pack("<I", EXCONSRV_HANDLE))
+            uc.reg_write(X86.UC_X86_REG_EAX, self.load_status)
+            self.calls.append((name, {"path": path, "characteristics": characteristics, "name": text,
+                                      "length": length, "maximum": maximum}))
+            return
+        handle, name_pointer, number, procedure_out = arguments
+        procedure_name = None
+        if name_pointer:
+            length, maximum = struct.unpack("<HH", bytes(uc.mem_read(name_pointer, 4)))
+            procedure_name = bytes(uc.mem_read(self._dword(name_pointer + 4), maximum)).decode("ascii", "replace")
+            procedure_name = (procedure_name[:length], procedure_name[length:])   # the name, what follows it
+        status = 0xC000000D
+        if handle == EXCONSRV_HANDLE and procedure_name and number == 0:
+            if self.exconsrv_has_export and procedure_name[0] == sysdll_routines.CONSOLE_SERVER_INIT_EXPORT:
+                uc.mem_write(procedure_out, struct.pack("<I", EXCONSRV_INITIALIZATION))
+                status = 0
+            else:
+                status = STATUS_PROCEDURE_NOT_FOUND
+        elif handle == WINSRV_HANDLE and procedure_name is None and \
+                number == sysdll_routines.WINSRV_ORIGINAL_INIT_ORDINAL:
+            if self.ordinal_found:
+                uc.mem_write(procedure_out, struct.pack("<I", WINSRV_INITIALIZATION))
+                status = 0
+            else:
+                status = STATUS_ORDINAL_NOT_FOUND
+        uc.reg_write(X86.UC_X86_REG_EAX, status)
+        self.calls.append((name, {"handle": handle, "name": procedure_name, "number": number}))
+
+    def _on_initialization(self, uc, address, size, name):
+        esp = uc.reg_read(X86.UC_X86_REG_ESP)
+        uc.reg_write(X86.UC_X86_REG_EAX, self.statuses[name])
+        self.calls.append((name, {"record": self._dword(esp + 4)}))
+
+    def call(self, entry):
+        return Emulation.call(self, entry, [SERVER_DLL_RECORD])
+
+    def intercept_like_chromium(self):
+        return Emulation.intercept_like_chromium(self)
+
+
+def console_server_contract_checks(routine, intercepted):
+    how = "intercepted like Chromium" if intercepted else "called"
+    expected_load = ("LdrLoadDll", {"path": 0, "characteristics": 0, "name": sysdll_routines.CONSOLE_SERVER_MODULE_NAME,
+                                    "length": 24, "maximum": 24})
+    by_name = ("LdrGetProcedureAddress", {"handle": EXCONSRV_HANDLE, "number": 0,
+                                          "name": (sysdll_routines.CONSOLE_SERVER_INIT_EXPORT, "\0")})
+    by_ordinal = ("LdrGetProcedureAddress", {"handle": WINSRV_HANDLE, "name": None,
+                                             "number": sysdll_routines.WINSRV_ORIGINAL_INIT_ORDINAL})
+    cases = []
+    # ExConsrv.dll loads and exports its initialisation: it runs, its status is the answer.
+    for load_status in (0x00000000, 0x40000003):          # STATUS_SUCCESS, STATUS_IMAGE_NOT_AT_BASE
+        for status in (0x00000000, 0xC0000017, 0x00000103):
+            cases.append(("ExConsrv loads (0x%08X), its initialisation returns 0x%08X" % (load_status, status),
+                          dict(load_status=load_status, exconsrv_has_export=True, ordinal_found=True,
+                               exconsrv_status=status, winsrv_status=0x0BADBAD0),
+                          [expected_load, by_name, ("ExConsrv", {"record": SERVER_DLL_RECORD})], status))
+    # ExConsrv.dll cannot be loaded: winsrv's own initialisation, at its ordinal.
+    for load_status in (0xC0000135, 0xC0000142, 0xC000007B, 0x80000000, 0xFFFFFFFF):
+        for status in (0x00000000, 0xC0000017):
+            cases.append(("ExConsrv missing (0x%08X), winsrv's returns 0x%08X" % (load_status, status),
+                          dict(load_status=load_status, exconsrv_has_export=True, ordinal_found=True,
+                               exconsrv_status=0x0BADBAD0, winsrv_status=status),
+                          [expected_load, by_ordinal, ("winsrv", {"record": SERVER_DLL_RECORD})], status))
+    # ExConsrv.dll loads without the export: winsrv's own initialisation.
+    cases.append(("ExConsrv without the export",
+                  dict(load_status=0, exconsrv_has_export=False, ordinal_found=True,
+                       exconsrv_status=0x0BADBAD0, winsrv_status=0),
+                  [expected_load, by_name, by_ordinal, ("winsrv", {"record": SERVER_DLL_RECORD})], 0))
+    # Neither (a winsrv without the ordinal): the lookup's status, nothing called.
+    cases.append(("neither ExConsrv nor winsrv's ordinal",
+                  dict(load_status=0xC0000135, exconsrv_has_export=True, ordinal_found=False,
+                       exconsrv_status=0x0BADBAD0, winsrv_status=0x0BADBAD0),
+                  [expected_load, by_ordinal], STATUS_ORDINAL_NOT_FOUND))
+    for description, settings, expected_calls, expected_status in cases:
+        emulation = ConsoleServerEmulation(routine, **settings)
+        entry = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+        status, esp_before, esp_after, preserved = emulation.call(entry)
+        check(emulation.calls == expected_calls,
+              "%s (%s): %s -- the calls" % (routine.name, how, description), str(emulation.calls))
+        check(status == expected_status,
+              "%s (%s): %s -- the status" % (routine.name, how, description), "0x%08X" % status)
+        check(esp_after == esp_before + 8 and preserved == PRESERVED,
+              "%s (%s): %s -- ret 4, EBX ESI EDI EBP preserved" % (routine.name, how, description),
+              "esp %08X -> %08X, %r" % (esp_before, esp_after, preserved))
+
+
 CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks, "query": query_contract_checks,
-                   "loader_thunk": loader_thunk_contract_checks}
+                   "loader_thunk": loader_thunk_contract_checks, "console_server": console_server_contract_checks}
 
 
 def main():

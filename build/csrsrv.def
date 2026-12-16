@@ -1,0 +1,10 @@
+; csrsrv.dll imports of ExConsrv.dll (modules/exconsrv): the CSR server's own
+; services, which every CSR server DLL in csrss uses (Windows 2000's winsrv
+; imports these same functions).
+LIBRARY csrsrv.dll
+EXPORTS
+CsrLockProcessByClientId@8
+CsrUnlockProcess@4
+CsrImpersonateClient@4
+CsrRevertToSelf@0
+CsrValidateMessageBuffer@16

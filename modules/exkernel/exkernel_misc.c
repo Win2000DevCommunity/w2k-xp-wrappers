@@ -172,36 +172,7 @@ BOOL WINAPI ExKernelHeapQueryInformation(HANDLE HeapHandle, int HeapInformationC
     return TRUE;
 }
 
-/*--------------------------------------------------------------------------
- * AttachConsole
- *
- * Windows XP added AttachConsole so a process can attach to the console of
- * another process -- most often ATTACH_PARENT_PROCESS ((DWORD)-1), letting a GUI
- * program write to the console of the command prompt that launched it.
- *
- * Windows 2000's console subsystem (csrss) has no notion of one process
- * attaching to a console another process already owns: a console belongs to the
- * process group that created it and cannot be re-shared on demand, and Windows
- * 2000 exposes no primitive to do so. The honest, Windows-2000-correct result is
- * therefore to fail -- which is also exactly what AttachConsole returns on a
- * genuine Windows machine when the target has no attachable console. The failure
- * is reported with ERROR_INVALID_HANDLE, the documented error for that case.
- *
- * This is deliberately NOT AllocConsole: AttachConsole means "join an existing
- * console," and silently creating a brand-new console window instead would be
- * wrong (and would pop an unwanted window under a GUI browser). Callers treat
- * AttachConsole as best-effort for optional console output and fall back cleanly
- * when it fails, so reporting the true "no attachable console" state is the
- * faithful behaviour, not a stub masking a missing feature.
- *--------------------------------------------------------------------------*/
-#define ERROR_INVALID_HANDLE_ 6
-
-BOOL WINAPI ExKernelAttachConsole(DWORD dwProcessId)
-{
-    (void)dwProcessId;
-    SetLastError(ERROR_INVALID_HANDLE_);
-    return FALSE;
-}
+/* AttachConsole: Windows XP's, exkernel_console.c (with ExConsrv in csrss). */
 
 /* GetProcessImageFileNameW / GetProcessImageFileNameA: Windows XP's psapi code,
    exkernel_psapi.c. */

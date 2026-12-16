@@ -168,6 +168,10 @@
 #   FIBERS.EXE         on-target test of Windows XP's fiber conversion
 #                      (ConvertFiberToThread, HasFiberData, DeleteFiber;
 #                      ExKernel) and IsGUIThread (ExUser) -- AnyDesk's
+#   ATTACHC.EXE        on-target test of Windows XP's AttachConsole: a copy
+#                      of itself without a console joins the batch's console
+#                      (ExKernel, ExConsrv in csrss), writes there, takes a
+#                      Ctrl+Break, frees it and attaches again
 #   SVCSESS.EXE        on-target test of Windows XP's session-change
 #                      notifications: a service accepting SESSIONCHANGE
 #                      (ExAdvapi) and a registered window (ExUser) get the
@@ -363,6 +367,8 @@ NO_IMPORT_TEST_BINARY="$REPO_DIR/build/noimporttest.exe"
 [ -f "$NO_IMPORT_TEST_BINARY" ] || fail "missing $NO_IMPORT_TEST_BINARY (run build/build.sh)"
 FIBER_TEST_BINARY="$REPO_DIR/build/fibertest.exe"
 [ -f "$FIBER_TEST_BINARY" ] || fail "missing $FIBER_TEST_BINARY (run build/build.sh)"
+ATTACH_CONSOLE_TEST_BINARY="$REPO_DIR/build/attachconsoletest.exe"
+[ -f "$ATTACH_CONSOLE_TEST_BINARY" ] || fail "missing $ATTACH_CONSOLE_TEST_BINARY (run build/build.sh)"
 SESSION_CHANGE_TEST_BINARY="$REPO_DIR/build/svcsessiontest.exe"
 [ -f "$SESSION_CHANGE_TEST_BINARY" ] || fail "missing $SESSION_CHANGE_TEST_BINARY (run build/build.sh)"
 POWER_BUTTON_TEST_BINARY="$REPO_DIR/build/powerbuttontest.exe"
@@ -505,6 +511,7 @@ mcopy -o -i "$FAT_TARGET" "$SID_STRING_TEST_BINARY"          "::/SIDSTR.EXE"
 mcopy -o -i "$FAT_TARGET" "$IMAGE_BASE_TEST_BINARY"          "::/IMGBASE.EXE"
 mcopy -o -i "$FAT_TARGET" "$NO_IMPORT_TEST_BINARY"           "::/NOIMPORT.EXE"
 mcopy -o -i "$FAT_TARGET" "$FIBER_TEST_BINARY"               "::/FIBERS.EXE"
+mcopy -o -i "$FAT_TARGET" "$ATTACH_CONSOLE_TEST_BINARY"      "::/ATTACHC.EXE"
 mcopy -o -i "$FAT_TARGET" "$SESSION_CHANGE_TEST_BINARY"      "::/SVCSESS.EXE"
 mcopy -o -i "$FAT_TARGET" "$POWER_BUTTON_TEST_BINARY"        "::/PWRBTN.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"

@@ -94,14 +94,17 @@ exads:ExAds:0x5C700000:oleaut32.lib,msvcrt.lib,adsldpc.lib
 exhid:ExHid:0x5C740000
 exwbem:ExWbem:0x5C780000
 exwinlogon:ExWinlogon:0x5C7C0000
+exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
 "
 
 echo "== import libraries =="
 # msvcrt: the C runtime's string routines a module uses as Windows XP's own
 # code does (ExAds compares account names with _wcsicmp, as XP's activeds);
 # adsldpc: ADSI's memory and directory helpers (ExAds, as XP's activeds);
-# ntdll: the Windows XP functions the augmented ntdll exports, for the tests.
-for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl; do
+# ntdll: the Windows XP functions the augmented ntdll exports, for the tests,
+# and the native services ExConsrv uses inside csrss; csrsrv: the CSR server's
+# own services, for ExConsrv (a CSR server DLL's imports).
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -745,6 +748,17 @@ clang $CFLAGS ../test/powerbuttontest.c -o powerbuttontest.obj
 lld-link $(echo "$LDEXE" | sed 's/subsystem:console/subsystem:windows/') powerbuttontest.obj kernel32.lib user32.lib \
          /out:powerbuttontest.exe
 PES="$PES powerbuttontest.exe"
+
+echo "== attachconsoletest.exe (on-target test: Windows XP's AttachConsole) =="
+# ATTACHC.EXE, run from a console, starts a copy of itself without a console
+# (DETACHED_PROCESS, a new process group), which attaches to the parent's
+# console with AttachConsole -- ExKernel naming the target, ExConsrv attaching
+# it inside csrss (include/exconsole.h) -- writes there, takes a Ctrl+Break of
+# its own group, frees the console and attaches again: every answer as on
+# Windows XP SP3.
+clang $CFLAGS ../test/attachconsoletest.c -o attachconsoletest.obj
+lld-link $LDEXE attachconsoletest.obj kernel32.lib /out:attachconsoletest.exe
+PES="$PES attachconsoletest.exe"
 
 echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel

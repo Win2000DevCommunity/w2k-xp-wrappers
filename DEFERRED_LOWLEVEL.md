@@ -923,24 +923,64 @@ provider is system-wide, a trace build logs from every process that uses CryptoA
   native `PROV_RSA_FULL` providers already offer those); with them, the `CRYPT_IPSEC_HMAC_KEY`
   form of an HMAC key (an RC2 `PLAINTEXTKEYBLOB` of any length).
 
-### B14. AttachConsole: joining another process's console -- DEFERRED: needs a new operation in Windows 2000's console server (found 2026-12-16)
+### B14. AttachConsole: joining another process's console -- DONE (ExConsrv in csrss + ExKernel, validated W2K == XP, 2026-12-16)
 Windows XP added AttachConsole(dwProcessId): a process without a console joins the console of
 another process, most often its parent's (ATTACH_PARENT_PROCESS), so that a GUI program started
-from a command prompt can write there. XP's kernel32 sends the console server a new request
-(ConsolepAttach); XP's consrv looks the target process up, takes its console, adds the caller to
-the console's process list and gives it the console's input and output handles. Windows 2000's
-console server (winsrv.dll in csrss) attaches a process to a console only when the process is
-created (ConsoleAddProcessRoutine, from the creator's console) and has no request that attaches
-a running one; nothing outside csrss can add a process to a console. ExKernel's AttachConsole
-therefore answers as XP does when there is no console to join -- FALSE, ERROR_INVALID_HANDLE --
-which callers treat as "not started from a console": Chromium (`--enable-logging`) then opens a
-console of its own with AllocConsole, as it does on XP when started from Explorer.
-Building it means a console-server extension running in csrss: CSR's four server-DLL slots are
-all taken (csrsrv, basesrv, consrv, usersrv), so the extension would take consrv's place in the
-Windows subsystem's ServerDll list, call winsrv's own ConServerDllInitialization, and add an
-attach request to consrv's dispatch table -- code that works on winsrv's internal console
-structures, in the process whose failure stops the machine. Deferred until a program needs
-it more than a console window of its own.
+from a command prompt can write there (Chromium's `--enable-logging`, command-line tools built as
+GUI programs). Read with symbols (kernel32, winsrv, csrsrv 5.1.2600.5512): XP's kernel32 sends the
+console server request 0x20252 (ConsolepAttach) with { dwProcessId, CONSOLE_INFO, CtrlRoutine,
+PropRoutine } and then sets the process up exactly as AllocConsole does after its own request
+(SetUpHandles, the Ctrl handler list, the input wait handle, the thread's console language);
+XP's SrvAttachConsole refuses a caller already in a console (STATUS_ACCESS_DENIED), takes
+ATTACH_PARENT_PROCESS as the creator, locks the target (CsrLockProcessByClientId:
+STATUS_UNSUCCESSFUL -> ERROR_GEN_FAILURE when there is no such process), opens it as the caller for
+PROCESS_ALL_ACCESS, then does what csrsrv does when a process is created inside a console --
+CSR_PROCESS_CONSOLEAPP, the target's console data (0x58 bytes) copied over the caller's, the console
+server's AddProcessRoutine -- answers STATUS_INVALID_HANDLE when the target has no console, maps the
+console's events into the caller, records its Ctrl and properties routines and gives the console's
+first three handles (3, 7, 11) as the standard handles.
+Windows 2000's console server (winsrv 5.0.2195.7029) has every one of those building blocks -- the
+same CSR process record, the same 0x58 bytes of console data, the same AddProcessRoutine and
+ConnectRoutine, the same CONSOLE_INFO and 0x638-byte connection information -- but no request that
+runs them for a running process (its requests end at 0x251).
+How it is done (include/exconsole.h):
+* **ExConsrv.dll**, inside csrss. The augmented winsrv forwards ConServerDllInitialization to a
+  routine of the augmented ntdll (ExConServerDllInitialization, tools/sysdll_routines.py) that loads
+  ExConsrv.dll and calls its initialisation -- or winsrv's own, kept at ordinal 1100, when ExConsrv
+  cannot be loaded, so csrss starts whatever happens to the file. ExConsrv runs winsrv's
+  initialisation, then, only for a console server that is exactly Windows 2000's (requests
+  0x200..0x251, 0x58 bytes of data, the routines present), adds request 0x252 -- XP's
+  ConsolepAttach number -- by which a thread names the process whose console it will join, puts a
+  handler in front of SrvAllocConsole (request 0x224) and wraps the DisconnectRoutine so a process
+  that ends takes its names with it. A thread's AllocConsole request after it named a target is the
+  attach, step for step as XP's SrvAttachConsole, made of the console server's own public routines:
+  CsrLockProcessByClientId, the access check as the caller, CSR_PROCESS_CONSOLEAPP, the console data
+  copied, AddProcessRoutine (inherits the console and its handles, adds the process to the console),
+  then ConnectRoutine for the inherited console (maps the input wait event and initialisation events
+  into the caller, records the Ctrl and properties routines -- the two steps XP does inline), and
+  the answer in AllocConsole's CONSOLE_INFO with XP's standard handles. A failure leaves the caller as
+  it was (the console server's routines take it out of the console; its flags and console data are
+  put back).
+* **ExKernel's AttachConsole** names the target (request 0x252), then calls Windows 2000's own
+  AllocConsole -- whose client side is XP's AttachConsole's, and whose console state (the Ctrl
+  handler list, the input wait handle) only kernel32 can set -- and takes the name back afterwards.
+  Names are kept per thread, so threads attaching and allocating at once cannot take each other's.
+  Before the first boot with ExConsrv the console server answers request 0x252 with
+  STATUS_ILLEGAL_FUNCTION and AttachConsole fails (ERROR_INVALID_FUNCTION) without creating a
+  console.
+Validated by `test/attachconsoletest.c` (ATTACHC.EXE, in the acceptance run's batch console): a copy
+started with DETACHED_PROCESS attaches to the parent's console (same console window, handles 3 / 7 /
+11, its text in the parent's screen buffer), a second attach gives ERROR_ACCESS_DENIED, a missing
+process ERROR_GEN_FAILURE, its own id ERROR_INVALID_HANDLE, a Ctrl+Break of its own process group
+reaches its SetConsoleCtrlHandler handler, FreeConsole and attaching again work -- 16 of 16 with the
+same values on Windows XP SP3 and on Windows 2000.
+Two differences stay, both about what the attached process has, not what it is told: the console
+server's ConnectRoutine gives it a command history of its own (as a process started in the console
+has; XP's attach gives none) and tells USER it is a console process (ConsoleNotifyConsoleApplication)
+and which window station the console uses -- XP's SrvAttachConsole skips those three steps. And XP
+leaves the copied console data and the console-application flag behind when an attach fails (a
+target without a console), which makes its next AttachConsole fail with ERROR_ACCESS_DENIED; here a
+failed attach leaves the process as it was.
 
 ### B15. Session-change notifications: SERVICE_ACCEPT_SESSIONCHANGE and WM_WTSSESSION_CHANGE -- DONE (ExWinlogon + ExCore + ExAdvapi + ExUser, validated W2K == XP, 2026-12-16)
 AnyDesk's service (9.8.5) reports SERVICE_RUNNING accepting 0xC5 -- STOP, SHUTDOWN, POWEREVENT and
@@ -4636,9 +4676,9 @@ their first frame and report "0 of 4 played" on both systems (the virtual machin
 device); the first navigation after the machine starts takes the better part of a minute or more
 on both.
 
-**Left (deferred):** a console window opens when Supermium is started with `--enable-logging`
-from a command prompt: Chromium calls AttachConsole(ATTACH_PARENT_PROCESS), which Windows 2000's
-console server cannot do (B14), and Chromium then opens a console of its own. Windows 2000's
+**Left (deferred):** ~~a console window opens when Supermium is started with `--enable-logging`
+from a command prompt~~ -- done since: Chromium's AttachConsole(ATTACH_PARENT_PROCESS) now joins the
+command prompt's console as on XP (B14, ExConsrv). Windows 2000's
 security-descriptor parser knows four SDDL SID strings fewer than XP's (LS, NS, RD, NO); no
 program seen so far uses them in a security descriptor string.
 

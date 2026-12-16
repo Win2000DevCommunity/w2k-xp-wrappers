@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**736 functions programs reach on Windows 2000 with ExWrapper**: 376 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 146 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 26 system DLLs. The 32 module DLLs export 938 functions in all: 580 reached by programs, 67 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 193 implemented but not exported by their system DLL.
+**738 functions programs reach on Windows 2000 with ExWrapper**: 377 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 147 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 939 functions in all: 580 reached by programs, 67 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 76 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 207 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -32,7 +32,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
-| ntdll.dll | 33 | 0 | 9 |
+| ntdll.dll | 34 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -42,6 +42,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | urlmon.dll | 4 | 0 | 0 |
 | user32.dll | 14 | 0 | 23 |
 | winspool.drv | 2 | 0 | 0 |
+| winsrv.dll | 0 | 0 | 1 |
 | ws2_32.dll | 7 | 0 | 0 |
 | wtsapi32.dll | 3 | 0 | 0 |
 
@@ -49,21 +50,22 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 143 | 77 | 41 | 0 | 8 | 17 |
+| ExAdvapi.dll | 143 | 77 | 41 | 0 | 0 | 25 |
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
+| ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
 | ExCore.dll | 12 | 0 | 12 | 0 | 0 | 0 |
 | ExCrypt.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExDbghelp.dll | 2 | 2 | 0 | 0 | 0 | 0 |
 | ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 56 | 0 | 0 | 0 | 7 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
-| ExKernel.dll | 105 | 65 | 1 | 0 | 4 | 35 |
+| ExKernel.dll | 105 | 65 | 1 | 0 | 0 | 39 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
 | ExNls.dll | 30 | 30 | 0 | 0 | 0 | 0 |
 | ExNtdll.dll | 130 | 32 | 5 | 0 | 6 | 87 |
-| ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
+| ExOle.dll | 6 | 5 | 0 | 0 | 0 | 1 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
 | ExSetup.dll | 27 | 0 | 0 | 0 | 0 | 27 |
@@ -281,7 +283,7 @@ HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 - ✓ `ExNtdllSetSystemDefaultActivationContext` ‹ExWrapper interface›
 - ✓ `RtlWalkFrameChain` ‹ntdll.dll (Windows XP's behaviour, repointed)›
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (105 exports: 65 reached by programs; 1 ExWrapper interface; 4 superseded; 35 not yet exported by the system DLL)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (105 exports: 65 reached by programs; 1 ExWrapper interface; 39 not yet exported by the system DLL)
 
 Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
 `GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
@@ -353,8 +355,8 @@ include/exjobclose.h; `test/jobclosetest.c`)
 - ✓ `GetSystemDEPPolicy` ‹kernel32.dll (new)›
 - ✓ `GetSystemRegistryQuota` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
 - ✓ `GetSystemTimes` ‹kernel32.dll (new)›
-- ✓ `GetSystemWindowsDirectoryA` ‹superseded: Windows 2000's own kernel32.dll exports it›
-- ✓ `GetSystemWindowsDirectoryW` ‹superseded: Windows 2000's own kernel32.dll exports it›
+- ✓ `GetSystemWindowsDirectoryA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetSystemWindowsDirectoryW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
 - ✓ `GetSystemWow64DirectoryA` ‹kernel32.dll (new)›
 - ✓ `GetSystemWow64DirectoryW` ‹kernel32.dll (new)›
 - ✓ `GetThreadIOPendingFlag` ‹kernel32.dll (new)›
@@ -362,8 +364,8 @@ include/exjobclose.h; `test/jobclosetest.c`)
 - ✓ `GetVersion` ‹kernel32.dll (new)›
 - ✓ `GetVersionExA` ‹kernel32.dll (new)›
 - ✓ `GetVersionExW` ‹kernel32.dll (new)›
-- ✓ `HeapQueryInformation` ‹superseded: Windows 2000's own kernel32.dll exports it›
-- ✓ `HeapSetInformation` ‹superseded: Windows 2000's own kernel32.dll exports it›
+- ✓ `HeapQueryInformation` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `HeapSetInformation` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
 - ✓ `InitializeSListHead` ‹kernel32.dll (new)›
 - ✓ `InterlockedFlushSList` ‹kernel32.dll (new)›
 - ✓ `InterlockedPopEntrySList` ‹kernel32.dll (new)›
@@ -410,7 +412,7 @@ include/exjobclose.h; `test/jobclosetest.c`)
 - ✓ `ConvertThreadToFiber` ‹kernel32.dll (Windows XP's behaviour, repointed)›
 - ✓ `DeleteFiber` ‹kernel32.dll (Windows XP's behaviour, repointed)›
 
-## `exadvapi` — ADVAPI32.DLL  (143 exports: 77 reached by programs; 41 ExWrapper interfaces; 8 superseded; 17 not yet exported by the system DLL)
+## `exadvapi` — ADVAPI32.DLL  (143 exports: 77 reached by programs; 41 ExWrapper interfaces; 25 not yet exported by the system DLL)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -419,7 +421,7 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `A_SHAUpdate` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `CloseCodeAuthzLevel` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `CreateCodeAuthzLevel` ‹implemented here, not yet exported by advapi32.dll›
-- ✓ `CreateWellKnownSid` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `CreateWellKnownSid` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `CredDeleteA` ‹advapi32.dll (new)›
 - ✓ `CredDeleteW` ‹advapi32.dll (new)›
 - ✓ `CredEnumerateA` ‹advapi32.dll (new)›
@@ -458,15 +460,15 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `GetInformationCodeAuthzLevelW` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `GetTokenInformation` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `IsTokenUntrusted` ‹implemented here, not yet exported by advapi32.dll›
-- ✓ `IsWellKnownSid` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LogonUserA` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `IsWellKnownSid` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `LogonUserA` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `LogonUserExA` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `LogonUserExW` ‹implemented here, not yet exported by advapi32.dll›
-- ✓ `LogonUserW` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountNameA` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountNameW` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountSidA` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountSidW` ‹superseded: Windows 2000's own advapi32.dll exports it›
+- ✓ `LogonUserW` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `LookupAccountNameA` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `LookupAccountNameW` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `LookupAccountSidA` ‹implemented here, not yet exported by advapi32.dll›
+- ✓ `LookupAccountSidW` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `LsaLookupNames` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `MD4Final` ‹implemented here, not yet exported by advapi32.dll›
 - ✓ `MD4Init` ‹implemented here, not yet exported by advapi32.dll›
@@ -1068,13 +1070,13 @@ Windows Installer additions
 - ✓ `MsiMessageBoxExW` ‹implemented here, not yet exported by msi.dll›
 - ✓ `MsiSourceListEnumSourcesW` ‹implemented here, not yet exported by msi.dll›
 
-## `exole` — OLE32.DLL  (6 exports: 5 reached by programs; 1 superseded)
+## `exole` — OLE32.DLL  (6 exports: 5 reached by programs; 1 not yet exported by the system DLL)
 
 COM/OLE additions. The augmented ole32 forwards the new names here; the redirected exports are
 existing ole32 exports that lead here and call the genuine Windows 2000 routine (kept at the
 ordinal-only aliases 1100 / 1101).
 
-- ✓ `CoFreeUnusedLibrariesEx` ‹superseded: Windows 2000's own ole32.dll exports it›
+- ✓ `CoFreeUnusedLibrariesEx` ‹implemented here, not yet exported by ole32.dll›
 - ✓ `CoGetProcessIdentifier` ‹ole32.dll (new)›
 - ✓ `CoRegisterInitializeSpy` (XP's per-thread IInitializeSpy chain) ‹ole32.dll (new)›
 - ✓ `CoRevokeInitializeSpy` ‹ole32.dll (new)›
