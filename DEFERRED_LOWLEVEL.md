@@ -496,6 +496,30 @@ kernel's table held one whole name per running process, each with the table's re
 the next class 5 query let the ended ones go. Mypal 78 (both builds) shows about:performance's task
 list; Chrome 49 starts with its sandbox and writes its crash dump as before.
 
+### A15. The power button: Windows XP's orderly shutdown (POWER_USER_NOTIFY_SHUTDOWN) -- FOUND, NOT BUILT (2026-12-16)
+Found while comparing Chrome 49's shutdown on the two systems: after Windows shut down with Chrome
+running, Chrome on Windows 2000 opened with "Restore pages? Chrome didn't shut down correctly", on
+XP it did not. Chrome itself behaves the same on both: shut down from the Start menu, Windows 2000
+sends WM_QUERYENDSESSION and WM_ENDSESSION to every program as XP does, and Chrome writes its state
+(its Local State then reads execution phase 700, exited cleanly -- XP's values) and opens without
+the bubble. The difference is the power button. A probe program (WM_QUERYENDSESSION /
+WM_ENDSESSION logged to COM1, with and without Chrome's SetProcessShutdownParameters(0x27F,
+SHUTDOWN_NORETRY)) got both messages on XP when the ACPI power button was pressed, and none on
+Windows 2000, whose programs are simply ended. The two systems' power policies differ
+(NtPowerInformation SystemPowerPolicyCurrent): Windows 2000's power button is Action
+PowerActionShutdownOff (6), Flags 3, EventCode 0 -- the kernel asks winlogon for the action and
+winlogon calls NtSetSystemPowerState(PowerActionShutdownOff, ...) itself (seen with gdb on the
+running machine), a shutdown no program is told about; Windows XP's is Action PowerActionNone,
+Flags 3, EventCode POWER_USER_NOTIFY_SHUTDOWN (0x10) -- the kernel only passes the event on
+(ntoskrnl 5.1.2600.5512 with its symbols: PopTriggerSwitch -> PopSetPowerAction stores the event
+code and sets the notification work, PopPolicyWorkerNotify hands it to win32k's power callout),
+and user mode shuts down the way the Start menu does. Windows 2000 accepts XP's policy, but then
+nothing answers the event: the button does nothing. Building it means a handler for that event
+on Windows 2000 (win32k and winlogon there have none) that starts XP's orderly shutdown, with
+Windows 2000's own action kept as the fallback -- a change to how the whole machine shuts down,
+for every program, not taken without the user's go-ahead. Until then: shut down from the Start
+menu, which every program on Windows 2000 is told about as on XP.
+
 ---
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
@@ -4338,6 +4362,15 @@ xul.dll imports it) answered with a DOS path and GetProcessImageFileNameA did no
 2000's kernel has no ProcessImageFileName (NtQueryInformationProcess class 27). ExNtos.sys now
 answers class 27 with XP's `\Device\HarddiskVolume1\...` name through ntdll's rerouted
 NtQueryInformationProcess, and both psapi functions are XP's own over it.
+
+**Compared since (2026-12-16): chrome://gpu, Mypal's about:support, the end of a session.** On the
+two lab machines (the same virtual hardware) chrome://gpu shows the same page -- every feature
+software-only, the GPU process unable to boot, the same blocklist entries and workarounds, the
+same adapter (VENDOR 0x1013, DEVICE 0x00b8) -- but for the display driver's own version and date
+(each system's own Cirrus driver); Mypal's about:support text is the same but for the OS version,
+the display driver, the sound device the machine has and cache sizes. Chrome ends its session as on
+XP when Windows is shut down from the Start menu (it opens without "Restore pages?"); the power
+button is the one difference (A15).
 
 **Done since (A9, A11):**
 - `IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)` (SSE2) was FALSE on Windows 2000
