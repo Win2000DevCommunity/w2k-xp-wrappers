@@ -62,6 +62,14 @@
  * to the device for this very query -- one a caller on Windows XP never has --
  * is not listed.
  *
+ * ONE HANDLE OF ANOTHER PROCESS
+ * -----------------------------
+ * ExnReferenceProcessHandleObject looks one handle up the same way, the walk
+ * stopping at it: what ObReferenceObjectByHandle does in the current
+ * process's table, in any process's table, without attaching to the process.
+ * exntos_imagename.c finds a process's image section by it
+ * (EPROCESS.SectionHandle, a handle in the process's own table).
+ *
  * The kill mutant is not exported: its address is read from
  * ObFindHandleForObject's own code -- the object it waits for with
  * KeWaitForSingleObject -- and accepted only as a mutant inside the kernel's
@@ -97,10 +105,8 @@
 #define HANDLE_ENTRY_OBJECT                 0       /* the header | attributes    */
 #define HANDLE_ENTRY_GRANTED_ACCESS         1       /* (ULONG index)              */
 #define HANDLE_ENTRY_ATTRIBUTES_MASK        0x7UL   /* OBJ_PROTECT_CLOSE | OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE */
-#define OBJECT_HEADER_TYPE                  0x08
-#define OBJECT_HEADER_BODY                  0x18
-#define OBJECT_TYPE_NAME                    0x40    /* UNICODE_STRING             */
-#define OBJECT_TYPE_INDEX                   0x4C
+#define HANDLE_VALUE_TAG_BITS               0x3UL   /* the two low bits of a handle value, which the
+                                                       kernel ignores (EXHANDLE.TagBits) */
 
 /* The kill mutant: a KMUTANT's DISPATCHER_HEADER (Type, Size in ULONGs). */
 #define DISPATCHER_TYPE_MUTANT              2
@@ -210,6 +216,61 @@ static void ReleaseKillMutant(void)
 }
 
 /*----------------------------------------------------------------------------
+ * One handle of another process -- what Windows 2000's own
+ * ObReferenceObjectByHandle finds in the current process's table, found in
+ * any process's table without attaching to it (exntos_imagename.c looks up
+ * a process's EPROCESS.SectionHandle this way).
+ *--------------------------------------------------------------------------*/
+/* What ExEnumHandleTable's callback looks for. */
+typedef struct _HANDLE_LOOKUP_CONTEXT {
+    ULONG   HandleValue;                  /* the handle sought, without tag bits */
+    PVOID   ObjectType;                   /* the type its object must have       */
+    PVOID   Object;                       /* found: its body, referenced; or NULL */
+} HANDLE_LOOKUP_CONTEXT;
+
+/* EX_ENUMERATE_HANDLE_ROUTINE: called with the table and the entry locked,
+   handle values in increasing order. TRUE stops the walk -- at the handle
+   sought, or past it when the process has no such handle. */
+static BOOLEAN __stdcall LookUpHandle(PVOID handleTableEntry, HANDLE handle, PVOID parameter)
+{
+    HANDLE_LOOKUP_CONTEXT *context = (HANDLE_LOOKUP_CONTEXT *)parameter;
+    ULONG handleValue = (ULONG)(ULONG_PTR)handle;
+    if (handleValue < context->HandleValue) return FALSE;
+    if (handleValue == context->HandleValue) {
+        const UCHAR *header = (const UCHAR *)(((const ULONG *)handleTableEntry)[HANDLE_ENTRY_OBJECT] &
+                                              ~HANDLE_ENTRY_ATTRIBUTES_MASK);
+        if (*(PVOID const *)(header + OBJECT_HEADER_TYPE) == context->ObjectType) {
+            context->Object = (PVOID)(header + OBJECT_HEADER_BODY);
+            ObfReferenceObject(context->Object);            /* while the locked entry still holds it */
+        }
+    }
+    return TRUE;
+}
+
+PVOID ExnReferenceProcessHandleObject(PVOID process, HANDLE handle, PVOID objectType)
+{
+    HANDLE_LOOKUP_CONTEXT context;
+    const UCHAR *table, *list;
+    if (g_killMutant == NULL || objectType == NULL ||
+        ((ULONG)(ULONG_PTR)handle & ~HANDLE_VALUE_TAG_BITS) == 0)
+        return NULL;
+    context.HandleValue = (ULONG)(ULONG_PTR)handle & ~HANDLE_VALUE_TAG_BITS;
+    context.ObjectType = objectType;
+    context.Object = NULL;
+    /* As CaptureProcessHandles reaches a table: under the kill mutant, so
+       that a dying process cannot destroy it meanwhile. */
+    AcquireKillMutant();
+    table = *(const UCHAR *const *)((const UCHAR *)process + EPROCESS_OBJECT_TABLE);
+    if (table != NULL) {
+        list = table + HANDLE_TABLE_LIST;
+        if (*(const UCHAR *const *)list != list)
+            ExEnumHandleTable((PVOID)table, LookUpHandle, &context, NULL);
+    }
+    ReleaseKillMutant();
+    return context.Object;
+}
+
+/*----------------------------------------------------------------------------
  * Finding and checking the kill mutant.
  *--------------------------------------------------------------------------*/
 /* Is `address` inside the kernel's own image (the first module of
@@ -271,10 +332,12 @@ static BOOLEAN IsKernelMutant(const UCHAR *candidate)
 }
 
 /* The object type `type` named `name` (a NUL-terminated wide string)? */
-static BOOLEAN ObjectTypeNamed(const UCHAR *type, const WCHAR *name)
+BOOLEAN ExnObjectTypeNamed(const UCHAR *type, const WCHAR *name)
 {
-    const UNICODE_STRING *typeName = (const UNICODE_STRING *)(type + OBJECT_TYPE_NAME);
+    const UNICODE_STRING *typeName;
     ULONG index, length = 0;
+    if (type == NULL) return FALSE;
+    typeName = (const UNICODE_STRING *)(type + OBJECT_TYPE_NAME);
     while (name[length] != 0) length++;
     if (typeName->Buffer == NULL || typeName->Length != length * sizeof(WCHAR)) return FALSE;
     for (index = 0; index < length; index++)
@@ -297,8 +360,8 @@ static BOOLEAN HandleWalkVerified(void)
     ULONG index, found = 0, capacity;
     BOOLEAN verified = FALSE;
 
-    if (table == NULL || !ObjectTypeNamed(processType, processTypeName) ||
-        *(const UCHAR *const *)(process - OBJECT_HEADER_BODY + OBJECT_HEADER_TYPE) != processType ||
+    if (table == NULL || !ExnObjectTypeNamed(processType, processTypeName) ||
+        ExnObjectTypeOf(process) != (PVOID)processType ||
         ReadUlong(table, HANDLE_TABLE_UNIQUE_PROCESS_ID) != (ULONG)(ULONG_PTR)PsGetCurrentProcessId())
         return FALSE;
     if (!NT_SUCCESS(ObOpenObjectByPointer(process, 0, NULL, PROCESS_QUERY_INFORMATION, (PVOID)processType,

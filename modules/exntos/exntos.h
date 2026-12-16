@@ -13,11 +13,14 @@
  *                     data)
  *   exntos_procinfo.c the device \Device\ExNtos, through which ntdll's
  *                     NtQuerySystemInformation routine asks for Windows XP's
- *                     answers, and the process information ones: class 57
- *                     (SystemExtendedProcessInformation), and class 5's
- *                     ReturnLength when the buffer is too small
+ *                     answers, and the process information ones: class 5
+ *                     (SystemProcessInformation) as XP gives it, and class
+ *                     57 (SystemExtendedProcessInformation)
+ *   exntos_imagename.c Windows XP's process image names (the whole file
+ *                     name) for both process classes
  *   exntos_handleinfo.c Windows XP's SystemExtendedHandleInformation
- *                     (class 64), served through the same device
+ *                     (class 64), served through the same device, and the
+ *                     lookup of one handle in a process's table
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -55,6 +58,11 @@ typedef struct _UNICODE_STRING {
     WCHAR  *Buffer;
 } UNICODE_STRING;
 
+/* What ObQueryNameString fills: the name, its characters right after it. */
+typedef struct _OBJECT_NAME_INFORMATION {
+    UNICODE_STRING Name;
+} OBJECT_NAME_INFORMATION;
+
 /*----------------------------------------------------------------------------
  * I/O manager objects, at their x86 offsets (identical on Windows 2000 and
  * Windows XP). Only the fields the driver touches are named.
@@ -82,6 +90,21 @@ typedef struct _UNICODE_STRING {
 #define FILE_DEVICE_UNKNOWN             0x00000022UL
 #define PAGED_POOL                      1       /* POOL_TYPE PagedPool              */
 
+/*----------------------------------------------------------------------------
+ * The object manager's header in front of every object's body (x86,
+ * identical on Windows 2000 and Windows XP).
+ *--------------------------------------------------------------------------*/
+#define OBJECT_HEADER_TYPE              0x08    /* POBJECT_TYPE                     */
+#define OBJECT_HEADER_BODY              0x18    /* where the body begins            */
+#define OBJECT_TYPE_NAME                0x40    /* OBJECT_TYPE.Name, UNICODE_STRING */
+#define OBJECT_TYPE_INDEX               0x4C    /* OBJECT_TYPE.Index                */
+
+/* The object type of an object, from its header. */
+static __inline PVOID ExnObjectTypeOf(const void *body)
+{
+    return *(PVOID const *)((const UCHAR *)body - OBJECT_HEADER_BODY + OBJECT_HEADER_TYPE);
+}
+
 typedef NTSTATUS (__stdcall *DRIVER_DISPATCH)(PVOID deviceObject, PVOID irp);
 
 /*----------------------------------------------------------------------------
@@ -100,7 +123,10 @@ __declspec(dllimport) BOOLEAN   __stdcall PsGetVersion(ULONG *majorVersion, ULON
                                                        ULONG *buildNumber, UNICODE_STRING *csdVersion);
 __declspec(dllimport) NTSTATUS  __stdcall PsLookupProcessByProcessId(HANDLE processId, PVOID *process);
 __declspec(dllimport) NTSTATUS  __stdcall PsLookupThreadByThreadId(HANDLE threadId, PVOID *thread);
+__declspec(dllimport) LONG      __fastcall ObfReferenceObject(PVOID object);
 __declspec(dllimport) void      __fastcall ObfDereferenceObject(PVOID object);
+__declspec(dllimport) NTSTATUS  __stdcall ObQueryNameString(PVOID object, OBJECT_NAME_INFORMATION *objectNameInfo,
+                                                            ULONG length, ULONG *returnLength);
 __declspec(dllimport) NTSTATUS  __stdcall ZwQuerySystemInformation(ULONG informationClass, PVOID information,
                                                                    ULONG informationLength, ULONG *returnLength);
 __declspec(dllimport) PVOID     __stdcall ExAllocatePoolWithTag(int poolType, ULONG numberOfBytes, ULONG tag);
@@ -129,10 +155,18 @@ __declspec(dllimport) LONG      __stdcall KeReleaseMutant(PVOID mutant, LONG inc
                                                           BOOLEAN wait);
 __declspec(dllimport) void      __stdcall KeEnterCriticalRegion(void);
 __declspec(dllimport) void      __stdcall KeLeaveCriticalRegion(void);
-/* The kernel's variable POBJECT_TYPE PsProcessType itself (dllimport data: the
-   name is the variable, its value the process object type -- the DDK's
-   "*PsProcessType" goes through the import slot instead). */
+/* A kernel mutex (KMUTEX: 32 bytes on x86, used only through these routines;
+   owning one keeps normal kernel APCs off). */
+typedef struct _KMUTEX { ULONG Opaque[8]; } KMUTEX;
+__declspec(dllimport) void      __stdcall KeInitializeMutex(KMUTEX *mutex, ULONG level);
+__declspec(dllimport) LONG      __stdcall KeReleaseMutex(KMUTEX *mutex, BOOLEAN wait);
+/* The kernel's variables POBJECT_TYPE PsProcessType, MmSectionObjectType and
+   IoFileObjectType themselves (dllimport data: the name is the variable, its
+   value the object type -- the DDK's "*PsProcessType" goes through the import
+   slot instead). */
 __declspec(dllimport) extern PVOID PsProcessType;
+__declspec(dllimport) extern PVOID MmSectionObjectType;
+__declspec(dllimport) extern PVOID IoFileObjectType;
 /* The C runtime routines ntoskrnl.exe exports for drivers (cdecl). */
 void *memcpy(void *destination, const void *source, unsigned int count);
 void *memset(void *destination, int value, unsigned int count);
@@ -178,5 +212,36 @@ BOOLEAN ExnProcessSnapshotReadable(const UCHAR *snapshot, ULONG snapshotBytes);
 void     ExnStartHandleInformation(void);
 BOOLEAN  ExnHandleInformationAvailable(void);
 NTSTATUS ExnQueryExtendedHandleInformation(const EXNTOS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller);
+
+/* exntos_handleinfo.c: the object one handle of `process` (a referenced
+   EPROCESS) refers to, referenced for the caller -- NULL when the process has
+   no such handle (any more), its object is not of `objectType`, or handle
+   tables cannot be walked on this kernel. And whether an object type has the
+   name `name` (a NUL-terminated wide string). */
+PVOID    ExnReferenceProcessHandleObject(PVOID process, HANDLE handle, PVOID objectType);
+BOOLEAN  ExnObjectTypeNamed(const UCHAR *objectType, const WCHAR *name);
+
+/* exntos_imagename.c: Windows XP's image name of every process of one
+   SystemProcessInformation snapshot, in the snapshot's order. An entry whose
+   Length is 0 keeps the name Windows 2000 gave it (XP's own fallback: the
+   idle process, System, a process that has ended). */
+typedef struct _EXNTOS_IMAGE_NAME {
+    USHORT  Length;                     /* bytes, without a NUL; 0: none     */
+    WCHAR  *Buffer;                     /* the characters, held for the list */
+    PVOID   Holder;                     /* what keeps them (exntos_imagename.c) */
+} EXNTOS_IMAGE_NAME;
+
+typedef struct _EXNTOS_IMAGE_NAMES {
+    ULONG             Count;            /* the snapshot's processes          */
+    EXNTOS_IMAGE_NAME Names[1];         /* Count of them                     */
+} EXNTOS_IMAGE_NAMES;
+
+/* Checked at start (after ExnStartHandleInformation); the names kept
+   between queries let go at unload. The list is NULL when the names cannot
+   be had at all -- every entry then keeps Windows 2000's. */
+void                ExnStartImageNames(void);
+void                ExnStopImageNames(void);
+EXNTOS_IMAGE_NAMES *ExnLocateImageNames(const UCHAR *snapshot);
+void                ExnFreeImageNames(EXNTOS_IMAGE_NAMES *names);
 
 #endif /* EXNTOS_H */

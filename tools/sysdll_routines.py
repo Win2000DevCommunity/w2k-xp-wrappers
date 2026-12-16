@@ -340,17 +340,22 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
 
 # ---------------------------------------------------------------------------
 # ntdll: NtQuerySystemInformation (and ZwQuerySystemInformation) giving
-# Windows XP's answers that need the kernel (DEFERRED_LOWLEVEL.md, A8, A12).
+# Windows XP's answers that need the kernel (DEFERRED_LOWLEVEL.md, A8, A12,
+# A13).
 #
 # Windows XP's kernel answers both process classes from one routine,
-# ExpGetProcessInformation, which keeps counting when an entry does not fit:
-# a buffer too small gives STATUS_INFO_LENGTH_MISMATCH and, in ReturnLength,
-# the whole size the answer needs. Windows 2000's kernel differs:
-#   * SystemProcessInformation (class 5) given a buffer too small reports 0 --
-#     a caller that sizes its buffer from ReturnLength never gets the answer.
-#     Chrome 49's crash handler (Crashpad's ProcessReaderWin: 16 KB first,
-#     then the size reported plus 4 KB, twenty tries) stays at 4 KB, never
-#     finds the crashed process's threads and writes no dump;
+# ExpGetProcessInformation, which keeps counting when an entry does not fit
+# and names every process after its whole image file name. Windows 2000's
+# kernel differs:
+#   * SystemProcessInformation (class 5) given a buffer too small reports 0 in
+#     ReturnLength -- a caller that sizes its buffer from it never gets the
+#     answer. Chrome 49's crash handler (Crashpad's ProcessReaderWin: 16 KB
+#     first, then the size reported plus 4 KB, twenty tries) stays at 4 KB,
+#     never finds the crashed process's threads and writes no dump;
+#   * class 5's image names are the first 15 characters of the image file
+#     name, each cut to its low byte ("steamwebhelper.exe" is
+#     "steamwebhelper.", and names in Cyrillic, Greek, Chinese... come out
+#     unreadable) -- in every task list and in Toolhelp's szExeFile;
 #   * SystemExtendedProcessInformation (class 57) -- class 5 with each
 #     thread's kernel stack and Win32 start address and each process's page
 #     directory -- does not exist;
@@ -358,25 +363,24 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
 #     full-width process ids and handle values -- does not exist either (class
 #     16 keeps 16 bits of each). Crashpad reads the crashed process's handles
 #     with it for the dump's handle list.
-# All three need kernel mode: ExWrapper's driver ExNtos.sys answers them
-# through its device \Device\ExNtos (modules/exntos/exntos_procinfo.c,
-# exntos_handleinfo.c), from Windows 2000's own process list and handle
-# tables.
+# All of it needs kernel mode: ExWrapper's driver ExNtos.sys answers the three
+# classes through its device \Device\ExNtos (modules/exntos/exntos_procinfo.c,
+# exntos_imagename.c, exntos_handleinfo.c), from Windows 2000's own process
+# list, sections and handle tables.
 #
 # The routine is the way there:
-#   * classes 57 and 64 are sent to the device;
-#   * class 5 goes to Windows 2000's own service first, as every other class
-#     does; only when that finds the buffer too small, and the caller gave a
-#     ReturnLength to report the size in, is the device asked the same
-#     question -- it answers from a fresh snapshot: the answer when it fits
-#     now, otherwise STATUS_INFO_LENGTH_MISMATCH with the size it needs;
+#   * classes 5, 57 and 64 are sent to the device; every other class goes to
+#     Windows 2000's own service, untouched;
 #   * the request (IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION) is the caller's four
 #     arguments as they lie on the stack; the device is opened for the call
 #     (SYNCHRONIZE, synchronous I/O) and closed again, and the request's status
 #     is the answer;
-#   * when the device cannot be opened (no driver, or a kernel whose layout it
-#     does not know), classes 57 and 64 go to Windows 2000's own service, and
-#     class 5 keeps the answer that service gave.
+#   * a request the driver answers STATUS_INVALID_INFO_CLASS -- its "not
+#     served here", for a kernel it did not verify or without memory for its
+#     snapshot -- goes to Windows 2000's own service, and so does every one
+#     when the device cannot be opened (no driver): the caller then gets
+#     Windows 2000's own answer (class 5 as it always gave it; classes 57 and
+#     64 unknown).
 # The device's name is in the routine's own bytes (a call over it pushes its
 # address), so the routine stays free of data and absolute addresses. It lies
 # at a 4-byte boundary of the routine (routines are placed 16-byte aligned):
@@ -387,7 +391,13 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
 SYSTEM_PROCESS_INFORMATION = 5
 SYSTEM_EXTENDED_PROCESS_INFORMATION = 57
 SYSTEM_EXTENDED_HANDLE_INFORMATION = 64
+# The classes the routine sends to the driver.
+DRIVER_INFORMATION_CLASSES = (SYSTEM_PROCESS_INFORMATION, SYSTEM_EXTENDED_PROCESS_INFORMATION,
+                              SYSTEM_EXTENDED_HANDLE_INFORMATION)
 STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+# The driver's "not served here" (modules/exntos/exntos_procinfo.c,
+# EXNTOS_NOT_SERVED_HERE): Windows 2000's own service answers instead.
+STATUS_INVALID_INFO_CLASS = 0xC0000003
 EXNTOS_DEVICE_NAME = "\\Device\\ExNtos"
 # CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
 IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION = 0x00222000
@@ -413,9 +423,9 @@ QUERY_SYSTEM_INFORMATION = Routine(
     "QuerySystemInformation",
     ("NtQuerySystemInformation", "ZwQuerySystemInformation"),
     "NTSTATUS NtQuerySystemInformation(SystemInformationClass, SystemInformation, Length, ReturnLength): "
-    "classes 57 and 64 (Windows XP's SystemExtendedProcessInformation and SystemExtendedHandleInformation) "
-    "answered by ExNtos.sys through \\Device\\ExNtos; class 5 given a buffer too small asked there again for "
-    "Windows XP's ReturnLength; every other class -- and all three without the device -- by ntdll's own service",
+    "classes 5, 57 and 64 (Windows XP's SystemProcessInformation, SystemExtendedProcessInformation and "
+    "SystemExtendedHandleInformation) answered by ExNtos.sys through \\Device\\ExNtos; every other class -- "
+    "and these three when the device is not there or does not serve them -- by ntdll's own service",
     (
         # entry header
         ("",          "E9 0B 00 00 00", "{disp32} jmp body",
@@ -424,14 +434,13 @@ QUERY_SYSTEM_INFORMATION = Routine(
          "11 x INT3, never executed: the rest of the 16 bytes interceptors read"),
         # body -- stdcall, on entry: [esp+4] SystemInformationClass,
         # [esp+8] SystemInformation, [esp+0Ch] Length, [esp+10h] ReturnLength
-        ("body",      "83 7C 24 04 39", "cmp dword ptr [esp+0x04], 57",
-         "SystemExtendedProcessInformation?"),
-        ("",          "74 34", "je ask_driver",
-         "-> the driver answers it"),
-        ("",          "83 7C 24 04 40", "cmp dword ptr [esp+0x04], 64",
-         "SystemExtendedHandleInformation?"),
-        ("",          "74 2D", "je ask_driver",
-         "-> the driver answers it"),
+        ("body",      "8B 44 24 04", "mov eax, dword ptr [esp+0x04]", "EAX = SystemInformationClass"),
+        ("",          "83 F8 05", "cmp eax, 5", "SystemProcessInformation?"),
+        ("",          "74 22", "je ask_driver", "-> the driver answers it"),
+        ("",          "83 F8 39", "cmp eax, 57", "SystemExtendedProcessInformation?"),
+        ("",          "74 1D", "je ask_driver", "-> the driver answers it"),
+        ("",          "83 F8 40", "cmp eax, 64", "SystemExtendedHandleInformation?"),
+        ("",          "74 18", "je ask_driver", "-> the driver answers it"),
         ("native",    "FF 74 24 10", "push dword ptr [esp+0x10]",
          "ReturnLength (ESP-relative operands use ESP before the push)"),
         ("",          "FF 74 24 10", "push dword ptr [esp+0x10]",
@@ -442,20 +451,7 @@ QUERY_SYSTEM_INFORMATION = Routine(
          "SystemInformationClass (three pushes down)"),
         ("",          Call("NtQuerySystemInformation"), "call NtQuerySystemInformation",
          "Windows 2000's own service (the stub ntdll had at this name); pops its 4 arguments"),
-        ("",          "3D 04 00 00 C0", "cmp eax, 0xC0000004",
-         "STATUS_INFO_LENGTH_MISMATCH: the buffer too small?"),
-        ("",          "75 0E", "jne native_done",
-         "no: Windows 2000's answer is Windows XP's"),
-        ("",          "83 7C 24 04 05", "cmp dword ptr [esp+0x04], 5",
-         "SystemProcessInformation? (the caller's arguments are back at [esp+4])"),
-        ("",          "75 07", "jne native_done",
-         "another class: its answer as it is"),
-        ("",          "83 7C 24 10 00", "cmp dword ptr [esp+0x10], 0",
-         "a ReturnLength to report the size in?"),
-        ("",          "75 03", "jne ask_driver",
-         "yes: Windows XP reports the size the answer needs -- the driver knows it"),
-        ("native_done", "C2 10 00", "ret 0x10",
-         "the status in EAX; pop the 4 arguments (stdcall)"),
+        ("",          "C2 10 00", "ret 0x10", "its status in EAX; pop the 4 arguments (stdcall)"),
         # the driver: a frame -- [ebp+8] the caller's four arguments, which
         # are the request; locals pushed in turn: [ebp-4] the device handle,
         # [ebp-0Ch] IO_STATUS_BLOCK, [ebp-14h] UNICODE_STRING (the name),
@@ -494,7 +490,7 @@ QUERY_SYSTEM_INFORMATION = Routine(
         ("",          "51", "push ecx", "FileHandle"),
         ("",          Call("NtOpenFile"), "call NtOpenFile", "open \\Device\\ExNtos"),
         ("",          "85 C0", "test eax, eax", ""),
-        ("",          "7C 2C", "jl no_driver", "not there: Windows 2000's own answer"),
+        ("",          "7C 33", "jl not_served", "not there: Windows 2000's own service answers"),
         ("",          "31 C0", "xor eax, eax", ""),
         ("",          "50", "push eax", "OutputBufferLength: 0"),
         ("",          "50", "push eax", "OutputBuffer: none (the driver writes the caller's buffer)"),
@@ -515,15 +511,13 @@ QUERY_SYSTEM_INFORMATION = Routine(
         ("",          "FF 75 FC", "push dword ptr [ebp-0x04]", ""),
         ("",          Call("NtClose"), "call NtClose", "close the device"),
         ("",          "58", "pop eax", "the query's status"),
+        ("",          "3D 03 00 00 C0", "cmp eax, 0xC0000003",
+         "STATUS_INVALID_INFO_CLASS: the driver's \"not served here\"?"),
+        ("",          "74 04", "je not_served", "yes: Windows 2000's own service answers"),
         ("",          "C9", "leave", ""),
-        ("",          "C2 10 00", "ret 0x10", "pop the 4 arguments (stdcall)"),
-        ("no_driver", "C9", "leave", "the frame gone: ESP at the caller's return address again"),
-        ("",          "B8 04 00 00 C0", "mov eax, 0xC0000004",
-         "class 5: STATUS_INFO_LENGTH_MISMATCH, Windows 2000's own service's answer"),
-        ("",          "83 7C 24 04 05", "cmp dword ptr [esp+0x04], 5", "class 5?"),
-        ("",          "74 05", "je no_driver_done", ""),
-        ("",          "E9 40 FF FF FF", "jmp native", "classes 57 and 64: Windows 2000's own service answers them"),
-        ("no_driver_done", "C2 10 00", "ret 0x10", "pop the 4 arguments (stdcall)"),
+        ("",          "C2 10 00", "ret 0x10", "the driver's answer; pop the 4 arguments (stdcall)"),
+        ("not_served", "C9", "leave", "the frame gone: ESP at the caller's return address again"),
+        ("",          "E9 5A FF FF FF", "jmp native", "the caller's own arguments to ntdll's own service"),
     ))
 
 # Every routine, by name.

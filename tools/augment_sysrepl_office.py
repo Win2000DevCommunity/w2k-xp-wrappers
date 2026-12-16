@@ -132,10 +132,12 @@ included:
               test WaitForMultipleObjects(..., TRUE, ...) == WAIT_OBJECT_0.
             NtQuerySystemInformation and ZwQuerySystemInformation give
               Windows XP's answers only the kernel has, through ExWrapper's
-              driver ExNtos.sys (\\Device\\ExNtos): the size a
-              SystemProcessInformation (class 5) answer needs when the
+              driver ExNtos.sys (\\Device\\ExNtos): SystemProcessInformation
+              (class 5) as XP gives it -- the size its answer needs when the
               caller's buffer is too small (Windows 2000 reports 0 -- Chrome
-              49's crash handler sizes its buffer from it and wrote no dump),
+              49's crash handler sizes its buffer from it and wrote no dump)
+              and every image name whole (Windows 2000 cuts them to 15
+              characters, each to its low byte) --,
               SystemExtendedProcessInformation (class 57) and
               SystemExtendedHandleInformation (class 64, the dump's handle
               list); every other class through Windows 2000's own service.

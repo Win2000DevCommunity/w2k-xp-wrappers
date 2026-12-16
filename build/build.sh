@@ -630,6 +630,16 @@ clang $CFLAGS ../test/exthandletest.c -o exthandletest.obj
 lld-link $LDEXE exthandletest.obj kernel32.lib /out:exthandletest.exe
 PES="$PES exthandletest.exe"
 
+echo "== procnametest.exe (on-target test of Windows XP's process image names, classes 5 and 57) =="
+# PNAMES.EXE: the names class 5 gives (the augmented ntdll's routine ->
+# ExNtos.sys) for copies of itself named past 15 characters, in Cyrillic,
+# Chinese and Greek letters, with characters whose low byte is 0, and started
+# under another case of the name; the name layout; class 57's names against
+# class 5's; Toolhelp32's szExeFile. "PNAMES:" lines, console and COM1.
+clang $CFLAGS ../test/procnametest.c -o procnametest.obj
+lld-link $LDEXE procnametest.obj kernel32.lib /out:procnametest.exe
+PES="$PES procnametest.exe"
+
 echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.
@@ -638,13 +648,13 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 # written under the kernel's structured exception handling (__try / __except,
 # -fasync-exceptions: ntoskrnl's _except_handler3); the image carries a
 # checksum (/release), which the loader fix-ups below keep right.
-for driver_source in exntos exntos_procinfo exntos_handleinfo; do
+for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo; do
     clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
           -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos \
           ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
-         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_handleinfo.obj ntoskrnl.lib /out:ExNtos.sys
+         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj ntoskrnl.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 
 echo "== apply Windows 2000 loader fix-ups =="

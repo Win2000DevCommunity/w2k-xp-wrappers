@@ -1,11 +1,13 @@
 /*============================================================================
  * exntos_procinfo.c -- Windows XP's process information answers of
  *                      NtQuerySystemInformation on Windows 2000, served by
- *                      ExNtos.sys (DEFERRED_LOWLEVEL.md, A8):
+ *                      ExNtos.sys (DEFERRED_LOWLEVEL.md, A8, A13):
  *                        * SystemExtendedProcessInformation (class 57), which
  *                          Windows 2000's kernel does not have;
- *                        * SystemProcessInformation (class 5) given a buffer
- *                          too small, whose ReturnLength Windows XP fills in.
+ *                        * SystemProcessInformation (class 5) as XP gives it:
+ *                          ReturnLength filled in when the buffer is too
+ *                          small, every image name whole
+ *                          (exntos_imagename.c).
  *
  * WHAT WINDOWS XP ANSWERS
  * -----------------------
@@ -37,32 +39,41 @@
  * Windows 2000's kernel has no class 57 (STATUS_INVALID_INFO_CLASS, or
  * STATUS_INFO_LENGTH_MISMATCH with a length too small for class 5).
  *
+ * Windows 2000's image names are the first 15 characters of the image file
+ * name, each cut to its low byte; XP's are the whole file name
+ * (exntos_imagename.c tells both stories).
+ *
  * HOW IT IS ANSWERED HERE
  * -----------------------
  * The augmented ntdll reroutes NtQuerySystemInformation and
  * ZwQuerySystemInformation to a routine (tools/sysdll_routines.py,
- * QUERY_SYSTEM_INFORMATION). Class 57 goes to this driver through the device
- * \Device\ExNtos (and so does class 64, which exntos_handleinfo.c answers);
- * class 5 goes to Windows 2000's own service first, and only when that finds
- * the buffer too small -- and the caller gave a ReturnLength to report the
- * size in -- is it asked again here; every other class is Windows 2000's
- * alone. The request (IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION) is the caller's
- * four arguments as they are; it runs in the caller's thread and process (the
- * device has no driver above it), so the caller's addresses are the ones the
- * driver writes to, probed and guarded as the kernel's own services guard
- * them. The handle the routine opened to the device for the query -- one a
- * caller on Windows XP never has -- is not counted in the caller's own
- * HandleCount.
+ * QUERY_SYSTEM_INFORMATION). Classes 5 and 57 go to this driver through the
+ * device \Device\ExNtos (and so does class 64, which exntos_handleinfo.c
+ * answers); every other class is Windows 2000's alone. The request
+ * (IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION) is the caller's four arguments as
+ * they are; it runs in the caller's thread and process (the device has no
+ * driver above it), so the caller's addresses are the ones the driver writes
+ * to, probed and guarded as the kernel's own services guard them. The handle
+ * the routine opened to the device for the query -- one a caller on Windows
+ * XP never has -- is not counted in the caller's own HandleCount.
+ *
+ * A query the driver cannot answer here -- a kernel it did not verify, no
+ * memory for the snapshot -- it hands back with STATUS_INVALID_INFO_CLASS
+ * (EXNTOS_NOT_SERVED_HERE): the routine then asks Windows 2000's own service,
+ * which answers as Windows 2000 always did (class 5 with its own names and no
+ * ReturnLength; classes 57 and 64 unknown). Windows 2000 knows class 5, so
+ * that status is never one of its class 5 answers.
  *
  * Both answers are built FROM WINDOWS 2000'S OWN CLASS 5: one snapshot
  * (ZwQuerySystemInformation into a kernel buffer that grows until the answer
  * fits, taken under the kernel's process list mutex) gives every process and
- * thread with every field Windows 2000 computes, and the whole size its
- * answer needs. Class 5 is that snapshot as it is, its image name pointers
- * moved into the caller's buffer -- with that size in ReturnLength when the
- * caller's buffer is too small. Class 57 lays it out as XP's class 57 and adds
- * the kernel fields class 5 does not carry, read from each thread and process
- * object:
+ * thread with every field Windows 2000 computes. Class 5 is that snapshot
+ * with each process's image name as XP gives it (exntos_imagename.c; an
+ * entry whose XP name cannot be had keeps Windows 2000's, as on XP), name
+ * pointers moved into the caller's buffer -- and the whole size the answer
+ * needs in ReturnLength, also when the caller's buffer is too small. Class 57
+ * lays it out as XP's class 57, with the same names, and adds the kernel
+ * fields class 5 does not carry, read from each thread and process object:
  *   KTHREAD.StackBase   +0x15C (Windows 2000; XP's is at +0x168)
  *   KTHREAD.StackLimit  +0x1C
  *   ETHREAD.Win32StartAddress +0x234, LpcReceivedMsgIdValid +0x23A
@@ -78,16 +89,14 @@
  *
  * The offsets are Windows 2000's, the same in every build of 5.0.2195
  * (uniprocessor or multiprocessor, with or without PAE). Before the device
- * is created they are checked against the running thread and process
- * themselves (ExnKernelLayoutVerified); on any other kernel the device is not
- * created and both classes keep Windows 2000's answers.
+ * serves classes 5 and 57 they are checked against the running thread and
+ * process themselves (ExnKernelLayoutVerified); on any other kernel both
+ * classes keep Windows 2000's answers.
  *
  * WHAT STAYS WINDOWS 2000'S
  * -------------------------
- * The image names are class 5's on Windows 2000 (the first 15 characters of
- * the image file name, where XP gives the whole file name); a buffer too small
- * is left as it is (XP fills the entries that fit before it stops -- an answer
- * no caller can use with that status).
+ * A buffer too small is left as it is (XP fills the entries that fit before
+ * it stops -- an answer no caller can use with that status).
  *============================================================================*/
 #include "exntos.h"
 
@@ -102,6 +111,10 @@
 #define SYSTEM_PROCESS_INFORMATION_CLASS            5
 #define SYSTEM_EXTENDED_PROCESS_INFORMATION_CLASS  57
 #define SYSTEM_EXTENDED_HANDLE_INFORMATION_CLASS   64
+
+/* The request's status that hands a query back to the routine, which then
+   asks Windows 2000's own service (see HOW IT IS ANSWERED HERE). */
+#define EXNTOS_NOT_SERVED_HERE              STATUS_INVALID_INFO_CLASS
 
 /*----------------------------------------------------------------------------
  * Class 5's and class 57's layouts (x86; the same on Windows 2000 and XP).
@@ -244,25 +257,49 @@ static ULONG ThreadEntryBytes(BOOLEAN extended)
     return extended ? EXTENDED_THREAD_ENTRY_BYTES : THREAD_ENTRY_BYTES;
 }
 
+/* XP's MaximumLength of an image name of `length` bytes (always even): room
+   for its NUL, rounded up to the entries' alignment -- (Length + 8) & ~7, as
+   XP's ExpGetProcessInformation computes it (Windows 2000's names follow the
+   same rule). The name takes that many bytes of the entry. */
+static ULONG ImageNameMaximumLength(ULONG length)
+{
+    return (length + ENTRY_ALIGNMENT) & ~(ENTRY_ALIGNMENT - 1);
+}
+
+/* The XP name of the snapshot's entry number `index`, or NULL where the
+   entry keeps the name Windows 2000 gave it. */
+static const EXNTOS_IMAGE_NAME *XpImageName(const EXNTOS_IMAGE_NAMES *names, ULONG index)
+{
+    if (names == NULL || index >= names->Count || names->Names[index].Length == 0) return NULL;
+    return &names->Names[index];
+}
+
 /* The bytes `entry` (whose own class-5 bytes have been checked to lie in the
    snapshot) takes in an answer with `threadEntryBytes` per thread: the
-   entry, its threads, its image name. For class 5 this is the very size
+   entry, its threads, its image name -- `xpName`, or else the one Windows
+   2000 gave it. For class 5 with Windows 2000's name this is the very size
    Windows 2000 gave the entry. */
-static ULONG EntryBytes(const UCHAR *entry, ULONG threadEntryBytes)
+static ULONG EntryBytes(const UCHAR *entry, ULONG threadEntryBytes, const EXNTOS_IMAGE_NAME *xpName)
 {
     const UNICODE_STRING *name = (const UNICODE_STRING *)(entry + PROCESS_IMAGE_NAME);
-    ULONG nameBytes = name->Buffer != NULL ? AlignUp(name->MaximumLength, ENTRY_ALIGNMENT) : 0;
+    ULONG nameBytes;
+    if (xpName != NULL)
+        nameBytes = ImageNameMaximumLength(xpName->Length);
+    else
+        nameBytes = name->Buffer != NULL ? AlignUp(name->MaximumLength, ENTRY_ALIGNMENT) : 0;
     return PROCESS_ENTRY_BYTES + ReadUlong(entry, PROCESS_NUMBER_OF_THREADS) * threadEntryBytes + nameBytes;
 }
 
 /* Walk the snapshot's entries, checking each lies within it (the snapshot
    is Windows 2000's own answer; the checks keep a damaged one from being
    read beyond its end). Returns the bytes the answer with `threadEntryBytes`
-   per thread needs, or 0 when an entry does not fit. */
-static ULONG AnswerBytesNeeded(const UCHAR *snapshot, ULONG snapshotBytes, ULONG threadEntryBytes)
+   per thread and the image names `names` (NULL: Windows 2000's) needs, or 0
+   when an entry does not fit. */
+static ULONG AnswerBytesNeeded(const UCHAR *snapshot, ULONG snapshotBytes, ULONG threadEntryBytes,
+                               const EXNTOS_IMAGE_NAMES *names)
 {
-    ULONG offset = 0, needed = 0;
-    for (;;) {
+    ULONG offset = 0, needed = 0, index;
+    for (index = 0;; index++) {
         const UCHAR *entry = snapshot + offset;
         const UNICODE_STRING *name;
         ULONG threads, next, nameStart;
@@ -276,7 +313,7 @@ static ULONG AnswerBytesNeeded(const UCHAR *snapshot, ULONG snapshotBytes, ULONG
                 name->MaximumLength > snapshotBytes - nameStart || name->Length > name->MaximumLength)
                 return 0;
         }
-        needed += EntryBytes(entry, threadEntryBytes);
+        needed += EntryBytes(entry, threadEntryBytes, XpImageName(names, index));
         next = ReadUlong(entry, PROCESS_NEXT_ENTRY_OFFSET);
         if (next == 0) return needed;
         if (next < PROCESS_ENTRY_BYTES + threads * THREAD_ENTRY_BYTES || next > snapshotBytes - offset) return 0;
@@ -288,7 +325,7 @@ static ULONG AnswerBytesNeeded(const UCHAR *snapshot, ULONG snapshotBytes, ULONG
    out as this file reads it). */
 BOOLEAN ExnProcessSnapshotReadable(const UCHAR *snapshot, ULONG snapshotBytes)
 {
-    return AnswerBytesNeeded(snapshot, snapshotBytes, THREAD_ENTRY_BYTES) == snapshotBytes;
+    return AnswerBytesNeeded(snapshot, snapshotBytes, THREAD_ENTRY_BYTES, NULL) == snapshotBytes;
 }
 
 /*----------------------------------------------------------------------------
@@ -366,28 +403,31 @@ static ULONG CollectIdleThreads(const UCHAR **idleThreads)
 
 /*----------------------------------------------------------------------------
  * The answer from the snapshot, into `output` (`needed` bytes, from
- * AnswerBytesNeeded): class 5 as Windows 2000 laid it out, or class 57
- * (`extended`) with its larger thread entries and kernel fields. Image name
+ * AnswerBytesNeeded with the same `names`): class 5, or class 57
+ * (`extended`) with its larger thread entries and kernel fields, each image
+ * name XP's where `names` has it and Windows 2000's otherwise. Image name
  * pointers are made to point where the names will be in the caller's buffer,
  * `callerBuffer`; the caller's own entry does not count the handle the
  * routine opened to this device for the query.
  *--------------------------------------------------------------------------*/
 static void BuildAnswer(const UCHAR *snapshot, UCHAR *output, ULONG needed, ULONG_PTR callerBuffer,
-                        BOOLEAN extended, ULONG callerProcessId)
+                        BOOLEAN extended, ULONG callerProcessId, const EXNTOS_IMAGE_NAMES *names)
 {
     const UCHAR *idleThreads[MAXIMUM_PROCESSORS];
     ULONG idleCount = extended ? CollectIdleThreads(idleThreads) : 0;
     ULONG threadEntryBytes = ThreadEntryBytes(extended);
-    ULONG inputOffset = 0, outputOffset = 0;
+    ULONG inputOffset = 0, outputOffset = 0, entryIndex;
 
-    memset(output, 0, needed);
-    for (;;) {
+    memset(output, 0, needed);                            /* the NULs and padding after the names too */
+    for (entryIndex = 0;; entryIndex++) {
         const UCHAR *entry = snapshot + inputOffset;
         UCHAR *answerEntry = output + outputOffset;
         const UNICODE_STRING *name = (const UNICODE_STRING *)(entry + PROCESS_IMAGE_NAME);
         UNICODE_STRING *answerName = (UNICODE_STRING *)(answerEntry + PROCESS_IMAGE_NAME);
+        const EXNTOS_IMAGE_NAME *xpName = XpImageName(names, entryIndex);
         ULONG threads = ReadUlong(entry, PROCESS_NUMBER_OF_THREADS);
-        ULONG entryBytes = EntryBytes(entry, threadEntryBytes);
+        ULONG entryBytes = EntryBytes(entry, threadEntryBytes, xpName);
+        ULONG nameOffset = outputOffset + PROCESS_ENTRY_BYTES + threads * threadEntryBytes;
         ULONG next = ReadUlong(entry, PROCESS_NEXT_ENTRY_OFFSET);
         BOOLEAN isIdleProcess = ReadUlong(entry, PROCESS_UNIQUE_PROCESS_ID) == 0;
         ULONG index;
@@ -408,8 +448,16 @@ static void BuildAnswer(const UCHAR *snapshot, UCHAR *output, ULONG needed, ULON
             else if (index < idleCount)
                 CopyThreadKernelFields(answerThread, idleThreads[index]);
         }
-        if (name->Buffer != NULL) {
-            ULONG nameOffset = outputOffset + PROCESS_ENTRY_BYTES + threads * threadEntryBytes;
+        if (xpName != NULL) {
+            /* XP's name: Length, MaximumLength (Length + 8) & ~7, the NUL
+               after the characters (the output is zeroed). */
+            memcpy(output + nameOffset, xpName->Buffer, xpName->Length);
+            answerName->Length = xpName->Length;
+            answerName->MaximumLength = (USHORT)ImageNameMaximumLength(xpName->Length);
+            answerName->Buffer = (WCHAR *)(callerBuffer + nameOffset);
+        } else if (name->Buffer != NULL) {
+            /* Windows 2000's name as it gave it (Length, MaximumLength, the
+               characters and their NUL). */
             memcpy(output + nameOffset, name->Buffer, name->MaximumLength);
             answerName->Buffer = (WCHAR *)(callerBuffer + nameOffset);
         }
@@ -432,27 +480,29 @@ static NTSTATUS QueryProcessInformation(const EXNTOS_QUERY_REQUEST *request, con
     UCHAR *snapshot, *output;
     ULONG snapshotBytes = 0, needed;
     NTSTATUS status = STATUS_SUCCESS, unavailable;
+    EXNTOS_IMAGE_NAMES *names;
     BOOLEAN extended;
 
-    /* When no answer can be built (no memory for the snapshot): class 5 keeps
-       what Windows 2000's own service told the caller already -- the buffer
-       is too small --, class 57 has no answer of Windows 2000's to keep. */
+    /* When no answer can be built here (no memory for the snapshot): class 5
+       goes back to Windows 2000's own service, which can still answer it
+       straight into the caller's buffer; class 57 fails as XP's does without
+       memory. */
     switch (request->SystemInformationClass) {
     case SYSTEM_PROCESS_INFORMATION_CLASS:
         extended = FALSE;
-        unavailable = STATUS_INFO_LENGTH_MISMATCH;
+        unavailable = EXNTOS_NOT_SERVED_HERE;
         break;
     case SYSTEM_EXTENDED_PROCESS_INFORMATION_CLASS:
         extended = TRUE;
         unavailable = STATUS_INSUFFICIENT_RESOURCES;
         break;
     default:
-        return STATUS_INVALID_INFO_CLASS;
+        return EXNTOS_NOT_SERVED_HERE;
     }
     /* A kernel whose thread and process offsets were not verified: Windows
-       2000's own answers (class 5's too small, class 57 unknown). */
+       2000's own answers (class 5 as it gives it, class 57 unknown). */
     if (!g_processLayoutVerified)
-        return extended ? STATUS_INVALID_INFO_CLASS : STATUS_INFO_LENGTH_MISMATCH;
+        return EXNTOS_NOT_SERVED_HERE;
 
     /* The caller's buffer and ReturnLength, probed for writing first: the
        buffer 4-byte aligned, ReturnLength at any address (Windows XP's
@@ -468,10 +518,18 @@ static NTSTATUS QueryProcessInformation(const EXNTOS_QUERY_REQUEST *request, con
 
     snapshot = ExnTakeProcessSnapshot(&snapshotBytes);
     if (snapshot == NULL) return unavailable;
-    needed = AnswerBytesNeeded(snapshot, snapshotBytes, ThreadEntryBytes(extended));
-    /* Not a snapshot this file can read -- or, for class 5, one whose entries
-       do not add up to the size Windows 2000 itself gave it. */
-    if (needed == 0 || (!extended && needed != snapshotBytes)) {
+    /* Not a snapshot this file can read: its entries must lie within it and
+       add up to the size Windows 2000 itself gave it. */
+    if (!ExnProcessSnapshotReadable(snapshot, snapshotBytes)) {
+        ExFreePool(snapshot);
+        return unavailable;
+    }
+    /* XP's image names (NULL: none could be had -- Windows 2000's stay, as
+       XP's own fallback), then the size of the whole answer with them. */
+    names = ExnLocateImageNames(snapshot);
+    needed = AnswerBytesNeeded(snapshot, snapshotBytes, ThreadEntryBytes(extended), names);
+    if (needed == 0) {
+        ExnFreeImageNames(names);
         ExFreePool(snapshot);
         return unavailable;
     }
@@ -484,7 +542,7 @@ static NTSTATUS QueryProcessInformation(const EXNTOS_QUERY_REQUEST *request, con
             status = unavailable;
         } else {
             BuildAnswer(snapshot, output, needed, (ULONG_PTR)request->SystemInformation, extended,
-                        caller->ProcessId);
+                        caller->ProcessId, names);
             __try {
                 memcpy(request->SystemInformation, output, needed);
             } __except (1 /* EXCEPTION_EXECUTE_HANDLER */) {
@@ -493,6 +551,7 @@ static NTSTATUS QueryProcessInformation(const EXNTOS_QUERY_REQUEST *request, con
             ExFreePool(output);
         }
     }
+    ExnFreeImageNames(names);
     ExFreePool(snapshot);
 
     /* ReturnLength: the size the whole answer needs, also when it did not fit. */
@@ -550,9 +609,11 @@ void ExnStartInformationDevice(PVOID driverObject)
     UNICODE_STRING name;
 
     /* What this kernel lets the device serve; nothing: no device, every class
-       keeps Windows 2000's answer. */
+       keeps Windows 2000's answer. XP's image names need both a verified
+       kernel and class 64's handle walk. */
     g_processLayoutVerified = ExnKernelLayoutVerified();
     ExnStartHandleInformation();
+    if (g_processLayoutVerified) ExnStartImageNames();
     if (!g_processLayoutVerified && !ExnHandleInformationAvailable()) return;
     name.Buffer = (WCHAR *)deviceName;
     name.Length = (USHORT)(sizeof(deviceName) - sizeof(WCHAR));
@@ -572,4 +633,5 @@ void ExnStopInformationDevice(void)
         IoDeleteDevice(g_device);
         g_device = NULL;
     }
+    ExnStopImageNames();                                  /* no query is left: the device is gone */
 }

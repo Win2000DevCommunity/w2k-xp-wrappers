@@ -14,7 +14,9 @@ PsGetCurrentThreadId@0
 PsGetVersion@16
 PsLookupProcessByProcessId@8
 PsLookupThreadByThreadId@8
+@ObfReferenceObject@4
 @ObfDereferenceObject@4
+ObQueryNameString@16
 ZwQuerySystemInformation@16
 ExAllocatePoolWithTag@12
 ExFreePool@4
@@ -33,4 +35,8 @@ KeWaitForSingleObject@20
 KeReleaseMutant@16
 KeEnterCriticalRegion@0
 KeLeaveCriticalRegion@0
+KeInitializeMutex@8
+KeReleaseMutex@8
 PsProcessType DATA
+MmSectionObjectType DATA
+IoFileObjectType DATA

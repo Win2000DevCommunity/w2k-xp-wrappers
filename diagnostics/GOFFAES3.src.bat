@@ -255,6 +255,12 @@ rem     crashed process's handles with it: layout, length rules, own
 rem     handles against class 16, probe rules
 if exist %SRC%\HANDLEX.EXE %SRC%\HANDLEX.EXE
 if exist %SRC%\HANDLEX.EXE echo GAES3-HANDLEX-RC=%errorlevel% >COM1
+rem     Windows XP's process image names (classes 5 and 57) through the
+rem     same routine and driver -- the whole file name, in any script,
+rem     as the file system names it (Task Manager, Toolhelp32's
+rem     szExeFile): copies of itself with long and non-Latin names
+if exist %SRC%\PNAMES.EXE %SRC%\PNAMES.EXE
+if exist %SRC%\PNAMES.EXE echo GAES3-PNAMES-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

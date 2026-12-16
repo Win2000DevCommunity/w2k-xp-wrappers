@@ -268,3 +268,6 @@ SleepEx@8
     WaitForMultipleObjectsEx@20
     QueueUserAPC@12
     SetHandleInformation@12
+    Process32FirstW@8
+    Process32NextW@8
+    CopyFileW@12

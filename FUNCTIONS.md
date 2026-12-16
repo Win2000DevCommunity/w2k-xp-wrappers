@@ -45,12 +45,14 @@ routine inside the augmented ntdll (`tools/sysdll_routines.py`) that answers a
 satisfied wait for all objects as Windows XP's kernel does; ntdll's own
 `NtQuerySystemInformation` / `ZwQuerySystemInformation` are rerouted to a
 routine that asks ExWrapper's kernel driver `ExNtos.sys` for Windows XP's
-answers only the kernel has -- the size a SystemProcessInformation answer
-needs when the caller's buffer is too small, SystemExtendedProcessInformation
-(class 57) and SystemExtendedHandleInformation (class 64); and the driver
-sets the processor feature SSE2
-(`IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)`) by Windows
-XP's rule (DEFERRED_LOWLEVEL.md, A8, A9, A11 and A12). None adds an export.
+answers only the kernel has -- SystemProcessInformation (class 5) as XP
+gives it (the size its answer needs when the caller's buffer is too small,
+and every process's image name whole, as the file system names the image
+file), SystemExtendedProcessInformation (class 57) and
+SystemExtendedHandleInformation (class 64); and the driver sets the
+processor feature SSE2 (`IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)`)
+by Windows XP's rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12 and A13). None
+adds an export.
 
 ## `exntdll` — NTDLL.DLL  (124 exports)
 

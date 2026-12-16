@@ -135,12 +135,12 @@ serves them through its device `\Device\ExNtos` (`modules/exntos/exntos_procinfo
 augmented ntdll REROUTES its own NtQuerySystemInformation and ZwQuerySystemInformation exports
 (same names, same ordinals -- what Crashpad's GetProcAddress finds) to a routine
 (`tools/sysdll_routines.py`, QUERY_SYSTEM_INFORMATION):
-- class 5 goes to Windows 2000's own service first, as every other class does; only when that
-  answers STATUS_INFO_LENGTH_MISMATCH and the caller gave a ReturnLength is the device asked the
-  same question: it takes Windows 2000's own class 5 into a kernel buffer that grows until the
-  answer fits, and answers from it -- the answer itself when it fits the caller's buffer now
-  (image name pointers moved into it), otherwise STATUS_INFO_LENGTH_MISMATCH with, in
-  ReturnLength, the size Windows 2000's own answer took (checked to be the sum of its entries);
+- class 5 goes to the device (first only when Windows 2000's own service found the buffer too
+  small; since A13 every class 5 query, for XP's image names): it takes Windows 2000's own class
+  5 into a kernel buffer that grows until the answer fits (checked to be the sum of its
+  entries), and answers from it -- the answer itself when it fits the caller's buffer (image
+  name pointers moved into it), otherwise STATUS_INFO_LENGTH_MISMATCH with, in ReturnLength,
+  the size the whole answer needs;
 - class 57 goes to the device: the same snapshot laid out as XP's class 57, the kernel fields
   read from each thread and process found again by id with the snapshot's creation time
   (KTHREAD.StackBase +0x15C on Windows 2000 -- found in KeInitializeThread and MmGrowKernelStack
@@ -150,8 +150,10 @@ augmented ntdll REROUTES its own NtQuerySystemInformation and ZwQuerySystemInfor
   is created (on any other kernel classes 5 and 57 keep Windows 2000's answers);
 - the request is the caller's four arguments as they lie on the stack (the device is opened for
   the call, SYNCHRONIZE and synchronous I/O, and closed again); the buffer is probed 4-byte
-  aligned and ReturnLength at any alignment, as XP does; without the device class 57 goes to
-  Windows 2000's own service and class 5 keeps the answer it gave;
+  aligned and ReturnLength at any alignment, as XP does; a query the device does not serve (a
+  kernel it did not verify, no memory for its snapshot: it answers STATUS_INVALID_INFO_CLASS,
+  never a class 5 answer of Windows 2000's) and every query without the device go to Windows
+  2000's own service -- the caller gets Windows 2000's own answer;
 - the handle the routine opens to the device is one a caller on XP never has: the caller's own
   HandleCount in both answers leaves it out (and class 64's list, A12, does not show it).
 Code inside ntdll, not a forwarder into ExNtdll: kernel32 imports NtQuerySystemInformation and
@@ -159,8 +161,9 @@ ExNtdll imports kernel32, which native processes must not load. A first build pu
 name in the routine at an odd address: NtOpenFile refused it (STATUS_DATATYPE_MISALIGNMENT,
 seen with gdb), so the routine's host test now holds every structure the services probe to
 Windows 2000's alignment rules, and the name lies at a 4-byte boundary.
-What stays Windows 2000's: class 5's image names (the first 15 characters of the image file
-name, where XP gives the whole file name); a buffer too small is left as it is.
+What stays Windows 2000's: a buffer too small is left as it is (XP fills the entries that fit
+before it stops -- an answer no caller can use with that status). The image names are XP's since
+A13.
 Tests: `test/host/sysdll_routines_hosttest.py` runs the routine in the CPU emulator -- every other
 class unchanged, class 5 found too small with and without ReturnLength and without the device,
 classes 57 and 64 with and without the device, the request, the alignment of everything probed,
@@ -332,6 +335,71 @@ crash dump on Windows 2000 now has the nine streams XP's has -- system, misc, th
 renderer's 7 threads, the exception (0xC0000005), modules, Crashpad's info, memory regions, the
 HandleData stream (162 handles, by type; 141 on XP, whose renderer loads fewer modules) and
 memory -- where it had eight, no handle list, before; its log has no error.
+
+---
+
+### A13. Process image names: the whole file name, in any script (SystemProcessInformation's ImageName, classes 5 and 57) -- DONE in KERNEL MODE (ExNtos.sys + ntdll routine, 2026-12-16)
+Seen in every process list: Windows 2000 names a process by EPROCESS.ImageFileName, 16 bytes
+MmInitializeProcessAddressSpace fills when the process is created -- the last component of its
+image file's name, the first **15 characters**, each **cut to its low byte**. On Windows 2000
+`steamwebhelper.exe` is `steamwebhelper.`, `ProcessImageNameProbeChild.exe` is
+`ProcessImageNam`; a program named in Cyrillic, Greek, Arabic, Hebrew, Chinese, Japanese or Korean
+letters shows other characters (`Пример-例子-Παράδειγμα.exe` came out as
+`\u001F@8<5@-\u008BP-\u00A0\u00B1\u00C1\u00AC\u00B4`), and one whose first character's low byte is 0
+(U+0100, U+0400, U+4E00...) has no name at all. Class 5 (Task Manager, Toolhelp32's szExeFile,
+every process list) and class 57 give these names. Windows XP (ntoskrnl 5.1.2600.5512 with its
+symbols: ExpGetProcessInformation, SeLocateProcessImageName, PsReferenceProcessFilePointer,
+SeInitializeProcessAuditName) names every process but the idle process after the file its image
+section was made from -- EPROCESS.SectionObject -> SECTION.Segment -> ControlArea -> FilePointer,
+whose name ObQueryNameString asks the file system for -- the last component, whole, in UTF-16
+(Length its bytes, MaximumLength (Length + 8) & ~7, a NUL after it); it works each name out once
+per process and keeps it (EPROCESS.SeAuditProcessCreationInfo); System, which has no section,
+gets ImageFileName widened. The name is the file system's: a file started as
+`caseprobechild.exe` is listed as `CaseProbeChild.exe` (seen on XP's NTFS).
+
+**Now:** the same from Windows 2000's own foundations (`modules/exntos/exntos_imagename.c`).
+Windows 2000's EPROCESS has no SectionObject: it keeps the image section as a handle in the
+process's own handle table (EPROCESS.SectionHandle, +0x1AC, which PspCreateProcess duplicates
+there -- value 4 in every process seen), and its own MmGetFileNameForSection, through which the
+debugger support opens a debugged process's image file, reaches the file from that handle:
+ObReferenceObjectByHandle(SectionHandle, MmSectionObjectType) -> u.Flags.Image (+0x20, bit 0x20)
+-> Segment (+0x14) -> ControlArea (+0x00) -> FilePointer (+0x24) -> ObQueryNameString. ExNtos.sys
+does the same: the handle looked up in the process's table without attaching to it (under the
+kernel's kill mutant, as Windows 2000's NtDuplicateObject reaches another process's table --
+`ExnReferenceProcessHandleObject`, exntos_handleinfo.c), then XP's steps: the file object
+referenced, its name asked of ObQueryNameString (a second time with the size it reports when the
+path passes 1 KB), the last component kept. The handle is the process's, which may have closed
+it, and the value may name something else by then: the object must be a section, an image
+section, whose file pointer is a file object (each by its object header's type), and the file
+object must be the one the process was created from -- its FileName must give ImageFileName
+exactly as Windows 2000 derived it (the first 15 characters' low bytes). Otherwise -- and for the
+idle process, System, a process that has ended, a name the file system cannot give -- the entry
+keeps Windows 2000's name, which is XP's own fallback.
+Like XP, each name is worked out once per process and kept, under the process's id and creation
+time, shared by reference between the table and the queries using it, and let go once no query
+has seen its process (the first build asked the file system for every process at every query:
+4.5 ms a class 5 query in the emulator against XP's 0.37 ms; kept, 0.7-0.9 ms, most of the rest
+the device's open and close). The routine now sends every class 5 query to the device (A8); the
+device answers class 5 and 57 with these names and the sizes they make.
+Tests: `test/host/exntos_imagename_hosttest.py` -- the module itself, built 32-bit under
+AddressSanitizer and UndefinedBehaviorSanitizer against a stand-in kernel (processes with handle
+tables, image and data sections, file objects, a file system that answers, fails, cannot report a
+size or needs a second buffer): every name above, every fallback, the kept names shared, asked
+once, kept by a query in flight when a newer query lets them go, two overlapping queries asking
+once and keeping one name per process, every allocation failing in turn without a leak or a wrong
+name, the lock never held while the file system or a handle table is asked (53 checks; seven
+deliberate bugs in the module, each caught). `test/procnametest.c` (PNAMES.EXE): 11 of 11 on XP
+SP3 and 11 of 11 on Windows 2000 + ExWrapper (browser lab, after upgrading through the
+installer; 5 of 11 before): copies of itself named past 15 characters, in Cyrillic, Chinese and
+Greek letters, with characters whose low byte is 0, started under another case of the name (the
+file system's name, as on XP), the name layout, class 57's names against class 5's, Toolhelp32's
+szExeFile; 11 of 11 in upgrade acceptance run #69 on its own Windows 2000 install (every other
+test as before: EXTPROC 20 of 20, HANDLEX 13 of 13, all 10 Office applications started, OFFDOC 38
+of 38; the uninstall check after it clean). A lab stress run (several threads querying classes 5, 57 and 64 while 585 processes
+with such names started and ended, a third of them closing every handle they had, the section
+handle among them) gave no error and no malformed answer; read with gdb afterwards, the kernel's
+table held one name per running process, each with the table's reference alone. Chrome 49's
+crash dump on Windows 2000 still has XP's nine streams; Mypal 78 (both builds) starts as before.
 
 ---
 
@@ -4163,6 +4231,12 @@ from the length the kernel reports -- Windows XP reports what the answer needs, 
 reports 0 -- and its handle list comes from class 64, SystemExtendedHandleInformation, which
 Windows 2000's kernel does not have. Both answers now come from ExNtos.sys through ntdll's
 rerouted NtQuerySystemInformation; `chrome://crash` writes its dump on Windows 2000 as on XP.
+
+**Done since (A13): process names.** Every process list (Task Manager, Toolhelp32's szExeFile,
+what programs look for their own processes by) named a process by the first 15 characters of its
+file name, each cut to its low byte: Steam's `steamwebhelper.exe` was `steamwebhelper.`, and a
+program named in a non-Latin script showed other characters. ExNtos.sys gives Windows XP's
+names -- the whole file name as the file system names it, in any script.
 
 **Done since (A9, A11):**
 - `IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)` (SSE2) was FALSE on Windows 2000

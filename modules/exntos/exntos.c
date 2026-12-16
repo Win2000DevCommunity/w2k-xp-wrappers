@@ -49,13 +49,14 @@
  * Entries Windows XP SP3 does not set either (SSE3, entry 13, came later) are
  * left alone, as are those Windows 2000 already sets.
  *
- * SYSTEM INFORMATION (DEFERRED_LOWLEVEL.md, A8 and A12)
- * -----------------------------------------------------
+ * SYSTEM INFORMATION (DEFERRED_LOWLEVEL.md, A8, A12 and A13)
+ * ----------------------------------------------------------
  * Windows XP's NtQuerySystemInformation answers that need the kernel, through
  * the device \Device\ExNtos (exntos_procinfo.c): for processes,
- * SystemExtendedProcessInformation (class 57) and the size a
- * SystemProcessInformation (class 5) answer needs when the caller's buffer is
- * too small; for handles, SystemExtendedHandleInformation (class 64,
+ * SystemProcessInformation (class 5) as XP gives it -- the size its answer
+ * needs when the caller's buffer is too small, every image name whole
+ * (exntos_imagename.c) -- and SystemExtendedProcessInformation (class 57);
+ * for handles, SystemExtendedHandleInformation (class 64,
  * exntos_handleinfo.c).
  *
  * BUILD
