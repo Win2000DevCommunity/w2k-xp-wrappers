@@ -33,8 +33,8 @@ below). A redirect to an ExWrapper module would make every process that
 imports the name load that module; ntdll's imports reach every process, the
 native ones (smss, csrss, autochk) among them, which must load nothing but
 ntdll. A routine REROUTES the existing export instead: the export points at
-the routine, the routine calls the DLL's original code, and nothing else is
-loaded anywhere.
+the routine, the routine reaches the DLL's original service, and nothing else
+is loaded anywhere.
 
 A routine is that code: a short, self-contained x86 function placed in the
 DLL's appended section (".exfwd", which is then marked executable), exported
@@ -43,7 +43,10 @@ exported functions -- each rel32 call is resolved against the very DLL being
 augmented, so it reaches the machine's own copy of them, in the machine's
 language and at its update level -- and nothing else: no imports, no data
 outside its own bytes, no absolute addresses. It therefore needs no base relocation and runs at whatever
-address the DLL is loaded.
+address the DLL is loaded. A routine that wraps a system service which may
+BLOCK (a wait) enters the kernel itself, as the service's stub does, instead
+of calling the stub: its stack below the caller's return address must stay
+empty while the thread waits (WAIT_FOR_MULTIPLE_OBJECTS says why).
 
 The entry shape
 ---------------
@@ -66,7 +69,11 @@ routine: test/host/sysdll_routines_hosttest.py assembles the assembly column
 with llvm-mc and checks it gives exactly these bytes, then runs every routine
 in the CPU emulator (Unicorn) against its contract. A Call(...) instruction is
 a rel32 call to one of the DLL's own exports, by name; its four displacement
-bytes are zero in the template and resolved where the routine is placed.
+bytes are zero in the template and resolved where the routine is placed. A
+ServiceNumber(...) instruction is `mov eax, imm32` loading the system-service
+number of one of the DLL's own exports, by name -- an export that must be a
+Windows 2000 system-service stub, whose number is read from the machine's own
+copy where the routine is placed (zero in the template).
 
 Exporting a routine: as a NEW export ("entry" in the recipe: the names
 Windows XP added, NtOpenProcessTokenEx & co.), or by REROUTING existing
@@ -113,6 +120,50 @@ class Call:
         self.export = export
 
 
+# x86 opcode of `mov eax, imm32`: the byte before each service-number field.
+MOV_EAX_IMM32_OPCODE = 0xB8
+
+# Windows 2000's system-service stub, as ntdll (and every user-mode DLL that
+# enters the kernel) has one per service:
+#     B8 nn nn nn nn    mov eax, <service number>
+#     8D 54 24 04       lea edx, [esp+4]      ; the caller's arguments
+#     CD 2E             int 2Eh               ; KiSystemService
+#     C2 xx xx | C3     ret <argument bytes> | ret
+# Windows XP enters through SharedUserData's SystemCall pointer instead
+# (sysenter); the augmented DLLs are Windows 2000's, so only this shape is
+# read -- and anything else is refused, never guessed at.
+SYSTEM_SERVICE_ARGUMENTS = bytes.fromhex("8D 54 24 04")     # lea edx, [esp+4]
+SYSTEM_SERVICE_TRAP = bytes.fromhex("CD 2E")                # int 2Eh
+SYSTEM_SERVICE_STUB_BYTES = 14                              # the longest form, ret imm16 included
+
+
+class ServiceNumber:
+    """`mov eax, imm32` loading the system-service number of one of the
+    augmented DLL's own exports (by name). That export must be a Windows 2000
+    system-service stub (see system_service_number); its number is read from
+    the machine's own copy where the routine is placed, so the routine enters
+    the kernel exactly as that stub does, on whatever service pack the
+    machine runs."""
+
+    def __init__(self, export):
+        self.export = export
+
+
+def system_service_number(stub):
+    """The service number a Windows 2000 system-service stub loads, or None
+    when `stub` (the bytes at the export, at least SYSTEM_SERVICE_STUB_BYTES
+    when it ends in ret imm16) is not exactly that stub."""
+    if stub is None or len(stub) < 12 or stub[0] != MOV_EAX_IMM32_OPCODE:
+        return None
+    if stub[5:9] != SYSTEM_SERVICE_ARGUMENTS or stub[9:11] != SYSTEM_SERVICE_TRAP:
+        return None
+    if stub[11] == 0xC3:                                    # ret (a service without arguments)
+        return struct.unpack_from("<I", stub, 1)[0]
+    if stub[11] == 0xC2 and len(stub) >= SYSTEM_SERVICE_STUB_BYTES:
+        return struct.unpack_from("<I", stub, 1)[0]
+    return None
+
+
 class RoutineError(Exception):
     pass
 
@@ -125,8 +176,8 @@ class Routine:
                 as in Windows XP's ntdll)
     summary     what it does, for the reader of the recipe and the tests
     listing     [(label, encoding, assembly, comment)]: encoding is a hex
-                string of the instruction's bytes, or a Call; label names the
-                instruction for branches ("" for none)
+                string of the instruction's bytes, a Call or a ServiceNumber;
+                label names the instruction for branches ("" for none)
     """
 
     def __init__(self, name, exports, summary, listing):
@@ -136,32 +187,49 @@ class Routine:
         self.listing = tuple(listing)
         code = bytearray()
         calls = []
+        services = []
         for _label, encoding, _assembly, _comment in self.listing:
             if isinstance(encoding, Call):
                 code.append(CALL_REL32_OPCODE)
                 calls.append((len(code), encoding.export))     # offset of the rel32 field
                 code += b"\0\0\0\0"
+            elif isinstance(encoding, ServiceNumber):
+                code.append(MOV_EAX_IMM32_OPCODE)
+                services.append((len(code), encoding.export))  # offset of the imm32 field
+                code += b"\0\0\0\0"
             else:
                 code += bytes.fromhex(encoding)
         self.code = bytes(code)
         self.calls = tuple(calls)
+        self.services = tuple(services)
         if len(self.code) < ENTRY_HEADER_BYTES or self.code[0] != 0xE9:
             raise RoutineError("%s: a routine starts with the 16-byte entry header" % name)
 
-    def resolved(self, routine_rva, export_code_rva):
-        """The routine's bytes as placed at `routine_rva` of a DLL, each call
-        resolved with export_code_rva(name) -> the RVA of that export's code."""
+    def resolved(self, routine_rva, export_code_rva, export_service_number=None):
+        """The routine's bytes as placed at `routine_rva` of a DLL: each call
+        resolved with export_code_rva(name) -> the RVA of that export's code,
+        each service-number field filled with export_service_number(name) ->
+        the number that export's system-service stub loads."""
         code = bytearray(self.code)
         for offset, export in self.calls:
             target = export_code_rva(export)
             struct.pack_into("<i", code, offset, target - (routine_rva + offset + 4))
+        for offset, export in self.services:
+            number = export_service_number(export) if export_service_number else None
+            if number is None:
+                raise RoutineError("%s: %s is not a Windows 2000 system-service stub here" % (self.name, export))
+            struct.pack_into("<I", code, offset, number)
         return bytes(code)
 
     def recipe_calls(self):
-        """The calls as the recipe writes them: "call@36=NtOpenProcessToken,..." or "-"."""
-        if not self.calls:
+        """The fields as the recipe writes them, in the order they occur:
+        "call@36=NtOpenProcessToken,service@17=NtWaitForMultipleObjects,..."
+        or "-" for none."""
+        fields = sorted([(offset, "call", export) for offset, export in self.calls] +
+                        [(offset, "service", export) for offset, export in self.services])
+        if not fields:
             return "-"
-        return ",".join("call@%d=%s" % (offset, export) for offset, export in self.calls)
+        return ",".join("%s@%d=%s" % (kind, offset, export) for offset, kind, export in fields)
 
     def recipe_line(self):
         """The recipe's definition line of this routine."""
@@ -286,6 +354,26 @@ OPEN_THREAD_TOKEN_EX = Routine(
 # STATUS_USER_APC, every error) is passed on unchanged. kernel32's
 # WaitForMultipleObjects(Ex) -- and so user32's MsgWaitForMultipleObjects(Ex)
 # and ole32's CoWaitForMultipleHandles -- reach it through ntdll's export.
+#
+# The routine enters the kernel ITSELF, exactly as ntdll's stub does (the
+# service number read from the machine's own stub, EDX at the caller's
+# arguments, int 2Eh), instead of calling that stub: while the thread waits --
+# seconds, minutes, forever -- nothing of the routine may lie on the stack
+# below the caller's return address, because Windows 2000's own components
+# write there. Observed on Windows 2000 SP4 + Rollup 1 on a network:
+# lmhsvc.dll (the TCP/IP NetBIOS Helper, inside services.exe) sends NetBT an
+# asynchronous IOCTL whose I/O status block lies in a function's frame that
+# has returned by the time the request completes; it then waits in
+# NtWaitForMultipleObjects. When a name query arrives, the I/O manager writes
+# the status block 0x18..0x1C bytes below the waiter's return address. With
+# the stub there the bytes are dead; a routine that had pushed five arguments
+# and a return address had its return address replaced by
+# IoStatus.Information (0): the wait returned to address 0, services.exe's
+# exception filter broke into a debugger that was not there until the stack
+# ran out, csrss ended services.exe (STATUS_ABANDONED) and winlogon restarted
+# the machine every few minutes. With the trap taken here the stack during
+# the wait is the stub's own -- the caller's return address and nothing below
+# it -- on every machine.
 # ---------------------------------------------------------------------------
 
 # The wait results the routine normalises (ntstatus.h): a satisfied wait's
@@ -299,8 +387,8 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
     "WaitForMultipleObjects",
     ("NtWaitForMultipleObjects", "ZwWaitForMultipleObjects"),
     "NTSTATUS NtWaitForMultipleObjects(Count, Handles, WaitType, Alertable, Timeout): "
-    "ntdll's own service, then a satisfied WaitAll wait answered as Windows XP's kernel answers it "
-    "(STATUS_WAIT_0 / STATUS_ABANDONED_WAIT_0, no object index)",
+    "ntdll's own service, entered as its stub enters it, then a satisfied WaitAll wait answered as "
+    "Windows XP's kernel answers it (STATUS_WAIT_0 / STATUS_ABANDONED_WAIT_0, no object index)",
     (
         # entry header
         ("",          "E9 0B 00 00 00", "{disp32} jmp body",
@@ -309,18 +397,12 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
          "11 x INT3, never executed: the rest of the 16 bytes interceptors read"),
         # body -- stdcall, on entry: [esp+4] Count, [esp+8] Handles,
         # [esp+0Ch] WaitType, [esp+10h] Alertable, [esp+14h] Timeout
-        ("body",      "FF 74 24 14", "push dword ptr [esp+0x14]",
-         "Timeout (ESP-relative operands use ESP before the push)"),
-        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
-         "Alertable (one push down: [esp+10h] is now [esp+14h])"),
-        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
-         "WaitType (two pushes down: [esp+0Ch] is now [esp+14h])"),
-        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
-         "Handles (three pushes down: [esp+8] is now [esp+14h])"),
-        ("",          "FF 74 24 14", "push dword ptr [esp+0x14]",
-         "Count (four pushes down: [esp+4] is now [esp+14h])"),
-        ("",          Call("NtWaitForMultipleObjects"), "call NtWaitForMultipleObjects",
-         "Windows 2000's own service (the stub ntdll had at this name); pops its 5 arguments"),
+        ("body",      ServiceNumber("NtWaitForMultipleObjects"), "mov eax, 0",
+         "EAX = the service number ntdll's own stub loads (filled where the routine is placed)"),
+        ("",          "8D 54 24 04", "lea edx, [esp+0x4]",
+         "EDX = the caller's five arguments, where the stub points the kernel"),
+        ("",          "CD 2E", "int 0x2E",
+         "Windows 2000's own service; ESP still at the caller's return address (see above)"),
         ("",          "83 7C 24 0C 00", "cmp dword ptr [esp+0x0C], 0",
          "the caller's WaitType: WaitAll (0)?"),
         ("",          "75 17", "jne done",
@@ -905,13 +987,25 @@ CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_T
                                                    CONSOLE_SERVER_INITIALIZATION)}
 
 
+def export_service_number(image_bytes_at, export_code_rva, export):
+    """The system-service number of an image's own export: the number its
+    Windows 2000 system-service stub loads, or None when the export has no
+    code or its code is not exactly that stub."""
+    code_rva = export_code_rva(export)
+    if code_rva is None:
+        return None
+    return system_service_number(image_bytes_at(code_rva, SYSTEM_SERVICE_STUB_BYTES)
+                                 or image_bytes_at(code_rva, SYSTEM_SERVICE_STUB_BYTES - 2))
+
+
 def routine_at(image_bytes_at, rva, export_code_rva):
     """The catalogue routine placed at `rva` of an image, or None.
 
     image_bytes_at(rva, length) -> the image's bytes there (None when not
     readable); export_code_rva(name) -> that export's code RVA in the same
     image (None when it has none). A routine matches when the bytes are its
-    template with every call resolved to the image's own export."""
+    template with every call resolved to the image's own export and every
+    service number the one the image's own stub loads."""
     for routine in CATALOGUE.values():
         placed = image_bytes_at(rva, len(routine.code))
         if placed is None:
@@ -919,9 +1013,12 @@ def routine_at(image_bytes_at, rva, export_code_rva):
         targets = {}
         for _, export in routine.calls:
             targets[export] = export_code_rva(export)
-        if any(target is None for target in targets.values()):
+        numbers = {}
+        for _, export in routine.services:
+            numbers[export] = export_service_number(image_bytes_at, export_code_rva, export)
+        if any(value is None for value in list(targets.values()) + list(numbers.values())):
             continue
-        if placed == routine.resolved(rva, targets.__getitem__):
+        if placed == routine.resolved(rva, targets.__getitem__, numbers.__getitem__):
             return routine
     return None
 
@@ -931,7 +1028,7 @@ def listing_text(routine):
     lines = ["%s -- %s" % (routine.name, routine.summary)]
     offset = 0
     for label, encoding, assembly, comment in routine.listing:
-        size = 5 if isinstance(encoding, Call) else len(bytes.fromhex(encoding))
+        size = 5 if isinstance(encoding, (Call, ServiceNumber)) else len(bytes.fromhex(encoding))
         shown = routine.code[offset:offset + size].hex(" ").upper()
         if label:
             lines.append("%s:" % label)

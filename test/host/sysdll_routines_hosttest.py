@@ -12,8 +12,9 @@ For every routine of the catalogue:
   * it starts with the entry header (a jmp rel32 to the body, INT3s to 16
     bytes) and every call field follows a call opcode;
   * run in the Unicorn CPU emulator, placed at an address with its call
-    resolved to a stand-in for the DLL's own function there (which records its
-    arguments and returns a chosen status):
+    resolved to a stand-in for the DLL's own function there -- a Windows 2000
+    system-service stub whose int 2Eh an emulated kernel answers, recording
+    its arguments and returning a chosen status:
       - the token-opening routines (NtOpenProcessTokenEx, NtOpenThreadTokenEx):
         every HandleAttributes value Windows XP's kernel accepts (0 and
         OBJ_KERNEL_HANDLE) reaches the old service with the other arguments in
@@ -25,7 +26,15 @@ For every routine of the catalogue:
         WaitAll wait STATUS_WAIT_0..63 come back as STATUS_WAIT_0 and
         STATUS_ABANDONED_WAIT_0..63 as STATUS_ABANDONED_WAIT_0 (Windows XP's
         answers), every other status -- and every status of a WaitAny wait or
-        of any other wait type -- unchanged;
+        of any other wait type -- unchanged; it enters the kernel exactly as
+        ntdll's stub does (EAX the stub's own service number, EDX at the
+        caller's arguments) with nothing of its own below the caller's return
+        address, so a late write into that dead stack while the thread waits
+        (the I/O status block of an asynchronous request whose frame has
+        returned, seen with Windows 2000's lmhsvc.dll) cannot touch it --
+        checked by making that write in every wait, and shown to matter by a
+        control: the earlier shape of the routine, which called the stub,
+        does not survive it;
       - the system information routine (NtQuerySystemInformation): every
         class but 5, 57 and 64 reaches ntdll's own service with all four
         arguments and its status comes back; classes 5, 57 and 64 open
@@ -78,7 +87,7 @@ from hosttest_common import ROOT, check, report      # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import sysdll_routines                                 # noqa: E402
-from sysdll_routines import Call                       # noqa: E402
+from sysdll_routines import Call, ServiceNumber        # noqa: E402
 
 import unicorn                                         # noqa: E402
 from unicorn import x86_const as X86                   # noqa: E402
@@ -96,6 +105,20 @@ RETURN_SENTINEL = 0x40000000     # a call returns here; the emulation stops ther
 
 STATUS_INVALID_PARAMETER = sysdll_routines.STATUS_INVALID_PARAMETER
 OBJ_KERNEL_HANDLE = sysdll_routines.OBJ_KERNEL_HANDLE
+
+# The emulated kernel: the stand-in stubs enter it with int 2Eh, each loading
+# its service's number (any numbers; distinct, so a routine that loaded the
+# wrong one is seen).
+SYSTEM_SERVICE_INTERRUPT = 0x2E
+STAND_IN_SERVICE_NUMBERS = {"NtOpenProcessToken": 0x006F, "NtOpenThreadToken": 0x0070,
+                            "NtWaitForMultipleObjects": 0x00E9}
+
+# A late write into the dead stack below the caller's return address while
+# the thread is in the kernel: what the I/O manager does when an asynchronous
+# request completes whose I/O status block lay in a frame that has returned
+# (Windows 2000's lmhsvc.dll: 0x18..0x1C bytes below its waiter's return
+# address). The wait checks make it in every wait, over this many bytes.
+DEAD_STACK_WRITE_BYTES = 0x80
 
 # What each routine's old service takes: the argument count it pops (stdcall)
 # and, for building the call, the routine's own argument list; "kind" names
@@ -195,9 +218,10 @@ def assemble_listing(routine, work):
     return open(binary, "rb").read()
 
 
-def masked(code, calls):
+def masked(code, fields):
+    """The code with each 4-byte field (call rel32s, service numbers) zeroed."""
     data = bytearray(code)
-    for offset, _ in calls:
+    for offset, _ in fields:
         data[offset:offset + 4] = b"\0\0\0\0"
     return bytes(data)
 
@@ -207,7 +231,8 @@ def listing_checks(routine, work):
         print("(no llvm-mc / llvm-objcopy -- the listing of %s is not assembled)" % routine.name)
         return
     assembled = assemble_listing(routine, work)
-    check(len(assembled) == len(routine.code) and masked(assembled, routine.calls) == routine.code,
+    check(len(assembled) == len(routine.code)
+          and masked(assembled, routine.calls + routine.services) == routine.code,
           "%s: the listing assembles to the routine's bytes" % routine.name,
           "%s vs %s" % (assembled.hex(), routine.code.hex()))
     # each call of the assembled listing reaches its label after the routine
@@ -226,6 +251,12 @@ def shape_checks(routine):
     check(all(routine.code[offset - 1] == sysdll_routines.CALL_REL32_OPCODE
               and routine.code[offset:offset + 4] == b"\0\0\0\0" for offset, _ in routine.calls),
           "%s: every call field follows a call opcode and is zero in the template" % routine.name)
+    check(all(routine.code[offset - 1] == sysdll_routines.MOV_EAX_IMM32_OPCODE
+              and routine.code[offset:offset + 4] == b"\0\0\0\0" for offset, _ in routine.services),
+          "%s: every service-number field is the imm32 of a mov eax and zero in the template" % routine.name)
+    fields = sorted(routine.calls + routine.services)
+    check(all(later[0] >= earlier[0] + 4 for earlier, later in zip(fields, fields[1:])),
+          "%s: no two fields overlap" % routine.name)
     check(routine.recipe_line().split()[2] == routine.code.hex().upper(),
           "%s: the recipe line carries the template" % routine.name)
     for export in routine.exports:
@@ -236,31 +267,57 @@ def shape_checks(routine):
 # ---------------------------------------------------------------------------
 # The routine in the emulator
 # ---------------------------------------------------------------------------
+def system_service_stub(number, argument_bytes):
+    """Windows 2000's system-service stub for a service: mov eax, number;
+    lea edx, [esp+4]; int 2Eh; ret argument_bytes."""
+    return (b"\xB8" + struct.pack("<I", number) + sysdll_routines.SYSTEM_SERVICE_ARGUMENTS +
+            sysdll_routines.SYSTEM_SERVICE_TRAP + b"\xC2" + struct.pack("<H", argument_bytes))
+
+
 class Emulation:
     """A pretend DLL holding the routine at ROUTINE_RVA and, at SERVICE_RVA, a
-    stand-in for the old service: `mov eax, STATUS; ret POP` whose arguments
-    a hook records when it is reached."""
+    stand-in for the DLL's own service: a Windows 2000 system-service stub
+    (`mov eax, NUMBER; lea edx, [esp+4]; int 2Eh; ret POP`). The emulated
+    kernel answers its int 2Eh -- and a routine's own -- recording the
+    arguments EDX points at and returning the chosen status; with
+    write_dead_stack it also writes over the DEAD_STACK_WRITE_BYTES below the
+    caller's return address first, as a late I/O completion does."""
 
-    def __init__(self, routine, service_status, service_pops):
+    def __init__(self, routine, service_status, service_pops, write_dead_stack=False):
         self.routine = routine
         self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
         self.uc.mem_map(IMAGE_BASE, IMAGE_SIZE)
         self.uc.mem_map(THUNK_ADDRESS, 0x1000)
         self.uc.mem_map(STACK_BASE, STACK_SIZE)
         self.uc.mem_map(RETURN_SENTINEL, 0x1000)
-        placed = routine.resolved(ROUTINE_RVA, lambda name: SERVICE_RVA)
-        self.uc.mem_write(IMAGE_BASE + ROUTINE_RVA, placed)
-        stand_in = b"\xB8" + struct.pack("<I", service_status) + b"\xC2" + struct.pack("<H", 4 * service_pops)
+        service = CONTRACTS.get(routine.name, {}).get("service", "NtWaitForMultipleObjects")
+        self.service_number = STAND_IN_SERVICE_NUMBERS[service]
+        stand_in = system_service_stub(self.service_number, 4 * service_pops)
         self.uc.mem_write(IMAGE_BASE + SERVICE_RVA, stand_in)
+        # Placed as the installer places it: calls to the stand-in, service
+        # numbers read from the stand-in stub itself.
+        placed = routine.resolved(ROUTINE_RVA, lambda name: SERVICE_RVA,
+                                  lambda name: sysdll_routines.system_service_number(stand_in))
+        self.uc.mem_write(IMAGE_BASE + ROUTINE_RVA, placed)
+        self.service_status = service_status
         self.service_calls = []
+        self.traps = []                   # (EAX, EDX, ESP) at each int 2Eh
         self.service_pops = service_pops
-        self.uc.hook_add(unicorn.UC_HOOK_CODE, self._on_service,
-                         begin=IMAGE_BASE + SERVICE_RVA, end=IMAGE_BASE + SERVICE_RVA)
+        self.write_dead_stack = write_dead_stack
+        self.entry_esp = None
+        self.uc.hook_add(unicorn.UC_HOOK_INTR, self._on_trap)
 
-    def _on_service(self, uc, address, size, user_data):
+    def _on_trap(self, uc, interrupt, user_data):
+        if interrupt != SYSTEM_SERVICE_INTERRUPT:
+            raise AssertionError("interrupt %#x" % interrupt)
+        eax, edx = uc.reg_read(X86.UC_X86_REG_EAX), uc.reg_read(X86.UC_X86_REG_EDX)
         esp = uc.reg_read(X86.UC_X86_REG_ESP)
-        raw = uc.mem_read(esp + 4, 4 * self.service_pops)
+        self.traps.append((eax, edx, esp))
+        raw = uc.mem_read(edx, 4 * self.service_pops)
         self.service_calls.append(struct.unpack("<%dI" % self.service_pops, bytes(raw)))
+        if self.write_dead_stack and self.entry_esp is not None:
+            uc.mem_write(self.entry_esp - DEAD_STACK_WRITE_BYTES, b"\0" * DEAD_STACK_WRITE_BYTES)
+        uc.reg_write(X86.UC_X86_REG_EAX, self.service_status)
 
     def call(self, address, arguments):
         """Call `address` with stdcall `arguments`; (EAX, ESP before the call,
@@ -269,6 +326,7 @@ class Emulation:
         frame = struct.pack("<I", RETURN_SENTINEL) + b"".join(struct.pack("<I", value) for value in arguments)
         esp -= len(frame)
         self.uc.mem_write(esp, frame)
+        self.entry_esp = esp              # ESP at the caller's return address
         self.uc.reg_write(X86.UC_X86_REG_ESP, esp)
         self.uc.reg_write(X86.UC_X86_REG_EAX, 0x12345678)
         for register, value in PRESERVED.items():
@@ -346,32 +404,118 @@ def windows_xp_wait_status(status, wait_type):
     return status
 
 
+WAIT_SAMPLE = {"Count": 4, "Handles": 0x0012FE00,
+               "Alertable": 0xABCDEF01,       # a BOOLEAN with garbage above: passed on as the caller pushed it
+               "Timeout": 0x0012FF40}
+
+
 def wait_contract_checks(routine, intercepted):
     contract = CONTRACTS[routine.name]
     names = contract["arguments"]
     how = "intercepted like Chromium" if intercepted else "called"
-    sample = {"Count": 4, "Handles": 0x0012FE00,
-              "Alertable": 0xABCDEF01,        # a BOOLEAN with garbage above: passed on as the caller pushed it
-              "Timeout": 0x0012FF40}
     for wait_type in WAIT_TYPES:
         wrong = []
+        footprint = []
         for status in WAIT_STATUSES:
-            emulation = Emulation(routine, status, len(names))
+            # Every wait also has the dead stack below the caller's return
+            # address written while the thread is in the kernel.
+            emulation = Emulation(routine, status, len(names), write_dead_stack=True)
             address = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
-            values = dict(sample, WaitType=wait_type)
-            eax, before, after, preserved = emulation.call(address, [values[name] for name in names])
+            values = dict(WAIT_SAMPLE, WaitType=wait_type)
+            try:
+                eax, before, after, preserved = emulation.call(address, [values[name] for name in names])
+            except unicorn.UcError as error:
+                wrong.append("status %#x: the routine did not come back to its caller (%s)" % (status, error))
+                continue
             if emulation.service_calls != [tuple(values[name] for name in names)]:
                 wrong.append("status %#x: the service got %r" % (status, emulation.service_calls))
             if eax != windows_xp_wait_status(status, wait_type):
                 wrong.append("status %#x came back as %#x" % (status, eax))
             if after != before + 4 + 4 * len(names) or preserved != PRESERVED:
                 wrong.append("status %#x: the stack or EBX ESI EDI EBP not as the caller left them" % status)
+            # One trap, taken as ntdll's stub takes it: its own service number,
+            # EDX at the caller's arguments, ESP at the caller's return address.
+            expected_trap = (emulation.service_number, emulation.entry_esp + 4, emulation.entry_esp)
+            if emulation.traps != [expected_trap]:
+                footprint.append("status %#x: traps %s, expected %s" % (
+                    status, ["(%#x, %#x, %#x)" % trap for trap in emulation.traps], "(%#x, %#x, %#x)" % expected_trap))
         check(not wrong, "%s %s, WaitType %#x: the service gets all five arguments; %d statuses answered "
-                         "as Windows XP answers them%s" % (
+                         "as Windows XP answers them%s, the dead stack below the caller written during "
+                         "every wait" % (
                              routine.name, how, wait_type, len(WAIT_STATUSES),
                              " (indices of a satisfied wait taken out)"
                              if wait_type == sysdll_routines.WAIT_TYPE_WAIT_ALL else " (all unchanged)"),
               "; ".join(wrong[:4]))
+        check(not footprint, "%s %s, WaitType %#x: the kernel is entered as ntdll's stub enters it -- the stub's "
+                             "service number, EDX at the caller's arguments, nothing below the caller's return "
+                             "address" % (routine.name, how, wait_type), "; ".join(footprint[:3]))
+
+
+# The routine's earlier shape, which called ntdll's stub with a copy of the
+# five arguments (and so had its return address and that copy below the
+# caller's return address while the thread waited). Kept here as a control:
+# the dead-stack write of the wait checks must defeat it, or those checks
+# would prove nothing.
+STUB_CALLING_WAIT_ROUTINE = sysdll_routines.Routine(
+    "WaitForMultipleObjectsCallingTheStub", ("NtWaitForMultipleObjectsCallingTheStub",),
+    "the wait routine as it was before it entered the kernel itself",
+    (
+        ("",     "E9 0B 00 00 00", "{disp32} jmp body", ""),
+        ("",     "CC CC CC CC CC CC CC CC CC CC CC", ".fill 11, 1, 0xCC", ""),
+        ("body", "FF 74 24 14", "push dword ptr [esp+0x14]", "Timeout"),
+        ("",     "FF 74 24 14", "push dword ptr [esp+0x14]", "Alertable"),
+        ("",     "FF 74 24 14", "push dword ptr [esp+0x14]", "WaitType"),
+        ("",     "FF 74 24 14", "push dword ptr [esp+0x14]", "Handles"),
+        ("",     "FF 74 24 14", "push dword ptr [esp+0x14]", "Count"),
+        ("",     Call("NtWaitForMultipleObjects"), "call NtWaitForMultipleObjects", "the stub"),
+        ("",     "C2 14 00", "ret 0x14", ""),
+    ))
+
+
+def service_number_reading_checks():
+    """system_service_number reads exactly Windows 2000's stub and refuses
+    everything else (the installer refuses the DLL then, never guesses)."""
+    read = sysdll_routines.system_service_number
+    check(read(system_service_stub(0xE9, 0x14)) == 0xE9, "service number: ret imm16 stub read")
+    check(read(system_service_stub(0x1234, 0)[:11] + b"\xC3") == 0x1234, "service number: ret stub read")
+    refused = {
+        "a forwarder-like jmp": b"\xE9" + b"\0" * 13,
+        "Windows XP's sysenter stub": bytes.fromhex("B8E9000000BA0003FE7FFF12C21400"),
+        "a different argument register": bytes.fromhex("B8E90000008D4C2404CD2EC21400"),
+        "another interrupt": bytes.fromhex("B8E90000008D542404CD2DC21400"),
+        "a truncated ret imm16": system_service_stub(0xE9, 0x14)[:12],
+        "no ret": bytes.fromhex("B8E90000008D542404CD2E90"),
+        "too short": b"\xB8\xE9\0\0\0",
+        "nothing": None,
+    }
+    for description, stub in refused.items():
+        check(read(stub) is None, "service number: %s refused" % description)
+    routine = sysdll_routines.WAIT_FOR_MULTIPLE_OBJECTS
+    try:
+        routine.resolved(ROUTINE_RVA, lambda name: SERVICE_RVA, lambda name: None)
+        refused_placement = False
+    except sysdll_routines.RoutineError:
+        refused_placement = True
+    check(refused_placement, "a routine is not placed when its service export is not a stub")
+
+
+def wait_dead_stack_control_checks():
+    """The dead-stack write is a real test: the stub-calling shape loses its
+    return address to it (as it did in services.exe), the routine does not."""
+    names = CONTRACTS["WaitForMultipleObjects"]["arguments"]
+    values = dict(WAIT_SAMPLE, WaitType=1)
+    emulation = Emulation(STUB_CALLING_WAIT_ROUTINE, 0x00000001, len(names), write_dead_stack=True)
+    try:
+        eax, before, after, _ = emulation.call(IMAGE_BASE + ROUTINE_RVA, [values[name] for name in names])
+        survived = eax == 0x00000001 and after == before + 4 + 4 * len(names)
+    except unicorn.UcError:
+        survived = False
+    check(not survived, "control: a routine that waits inside ntdll's stub, below its caller, does not survive "
+                        "the dead-stack write (the services.exe failure the wait routine avoids)")
+    emulation = Emulation(STUB_CALLING_WAIT_ROUTINE, 0x00000001, len(names), write_dead_stack=False)
+    eax, before, after, _ = emulation.call(IMAGE_BASE + ROUTINE_RVA, [values[name] for name in names])
+    check(eax == 0x00000001 and after == before + 4 + 4 * len(names),
+          "control: without the write the same routine works (the write, not the harness, defeats it)")
 
 
 # ---------------------------------------------------------------------------
@@ -876,11 +1020,13 @@ def main():
             continue
         shape_checks(routine)
         listing_checks(routine, work)
-        check(all(isinstance(entry[1], (str, Call)) for entry in routine.listing),
-              "%s: every listing entry is bytes or a call" % routine.name)
+        check(all(isinstance(entry[1], (str, Call, ServiceNumber)) for entry in routine.listing),
+              "%s: every listing entry is bytes, a call or a service number" % routine.name)
         contract_checks = CONTRACT_CHECKS[CONTRACTS[routine.name]["kind"]]
         contract_checks(routine, intercepted=False)
         contract_checks(routine, intercepted=True)
+    wait_dead_stack_control_checks()
+    service_number_reading_checks()
     shutil.rmtree(work, ignore_errors=True)
     return report()
 

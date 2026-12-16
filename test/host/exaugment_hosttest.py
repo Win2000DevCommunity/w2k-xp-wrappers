@@ -16,7 +16,8 @@ section byte-for-byte. This suite:
     and checks the image checksum and that the result loads in pefile cleanly;
   * checks every ROUTINE the result exports (tools/sysdll_routines.py): the
     bytes at its entry are the catalogue's, each call resolved to the original
-    code the routine names in that very DLL, the same bytes as the build's;
+    code the routine names in that very DLL and each service number the one
+    that DLL's original stub loads, the same bytes as the build's;
     the new section is executable exactly when it holds routines, and the
     [Export] directory's range ends before them (inside it an export would be
     a forwarder);
@@ -26,7 +27,10 @@ section byte-for-byte. This suite:
     redirect target fails the DLL, a malformed recipe is refused; the same for
     routines and their entries (NTDLL.DLL's block): an entry whose name the DLL
     exports is left out, an entry of an undefined routine, a routine calling a
-    function the DLL lacks, malformed routine code or calls are refused;
+    function the DLL lacks, a routine whose system service is not a
+    system-service stub in the DLL, malformed routine code or fields are
+    refused; the wait routine carries the service number of the stub the
+    export had;
   * runs it on corrupted images (truncations, random byte flips): it must never
     read or write out of bounds (the sanitizers) and never crash;
   * holds the placement functions the installer keeps each augmented DLL out
@@ -347,13 +351,16 @@ def edited_routine_checks(recipe_path):
           "the rerouted Nt and Zw names keep their ordinals and share one routine")
     routines_found = routine_exports(result_pe, pristine_pe)
     check(all(routines_found.get(ordinal) is wait_routine for ordinal in original_wait),
-          "the rerouted exports are the routine, its call resolved to the original stub")
+          "the rerouted exports are the routine, its service number the original stub's")
     stub = list(original_wait.values())[0][1]
     address = addresses.pop() if addresses else 0
-    call_field = wait_routine.calls[0][0]
-    displacement = int.from_bytes(result_pe.get_data(address + call_field, 4), "little", signed=True)
-    check(address + call_field + 4 + displacement == stub,
-          "the routine calls the stub the export had (RVA %#x)" % stub)
+    service_field = wait_routine.services[0][0]
+    placed_number = int.from_bytes(result_pe.get_data(address + service_field, 4), "little")
+    stub_number = sysdll_routines.system_service_number(
+        pristine_pe.get_data(stub, sysdll_routines.SYSTEM_SERVICE_STUB_BYTES))
+    check(stub_number is not None and placed_number == stub_number and not wait_routine.calls,
+          "the routine enters the kernel with the service number of the stub the export had "
+          "(RVA %#x, service %s)" % (stub, "%#x" % stub_number if stub_number is not None else "?"))
     # Reroute rules.
     result = apply(block.replace("reroute ZwWaitForMultipleObjects", "reroute NoSuchExport"))
     check(result["status"] == "4", "a reroute of a name the DLL lacks fails the DLL (%s)" % result["message"])
@@ -366,8 +373,22 @@ def edited_routine_checks(recipe_path):
     result = apply(block.replace("reroute ZwWaitForMultipleObjects WaitForMultipleObjects",
                                  "reroute ZwWaitForMultipleObjects"))
     check(result["status"] == "3", "a reroute line without its routine is refused")
-    result = apply(block.replace("call@37=NtWaitForMultipleObjects", "call@37=NoSuchFunction"))
-    check(result["status"] == "4", "a rerouted routine calling a missing function fails the DLL")
+    result = apply(block.replace("service@17=NtWaitForMultipleObjects", "service@17=NoSuchFunction"))
+    check(result["status"] == "4", "a rerouted routine whose system service the DLL lacks fails the DLL")
+    result = apply(block.replace("service@17=NtWaitForMultipleObjects", "service@17=RtlInitUnicodeString"))
+    check(result["status"] == "4" and "system-service stub" in result["message"],
+          "a routine whose service export is code but no system-service stub fails the DLL (%s)" %
+          result["message"])
+    result = apply(block.replace("service@17=NtWaitForMultipleObjects", "service@18=NtWaitForMultipleObjects"))
+    check(result["status"] == "3", "a service-number field not after a mov eax opcode is refused")
+    result = apply(block.replace("service@17=NtWaitForMultipleObjects", "service@17"))
+    check(result["status"] == "3", "a service-number field without its export is refused")
+    result = apply(block.replace("service@17=NtWaitForMultipleObjects", "trap@17=NtWaitForMultipleObjects"))
+    check(result["status"] == "3", "a field of an unknown kind is refused")
+    wait_hex = wait_routine.code.hex().upper()
+    nonzero = wait_hex[:2 * 17] + "E9000000" + wait_hex[2 * 21:]
+    result = apply(block.replace(wait_hex, nonzero))
+    check(result["status"] == "3", "a service-number field that is not zero in the recipe is refused")
     only_entries = block.replace("reroute NtWaitForMultipleObjects WaitForMultipleObjects\n", "").replace(
         "reroute ZwWaitForMultipleObjects WaitForMultipleObjects\n", "").replace(
         "reroute NtQuerySystemInformation QuerySystemInformation\n", "").replace(

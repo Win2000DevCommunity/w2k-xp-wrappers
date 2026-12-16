@@ -12,8 +12,11 @@
   own exports (tools/sysdll_routines.py has each one's listing and the reason).
   A routine can also take over an export the DLL already has ("reroute":
   ntdll's NtWaitForMultipleObjects, answering as Windows XP's kernel does);
-  the export keeps its name and ordinal, and the routine calls the code the
-  export had.
+  the export keeps its name and ordinal, and the routine reaches the service
+  the export had -- by calling its code, or, for a service the thread may
+  block in, by entering the kernel itself with the service number read from
+  the machine's own stub (the stack below the caller then stays exactly as
+  the stub leaves it).
   The code, data and resources of the DLL stay byte-for-byte its own. So the
   installer applies those edits to the DLL it finds ON THE MACHINE -- in the
   machine's language, at the machine's update level -- instead of shipping the
@@ -28,8 +31,9 @@
     * the routines follow the export data in that section, each at a 16-byte
       boundary and outside the range the [Export] directory declares (inside
       it an export reads as a forwarder); each call in a routine is resolved
-      to the ORIGINAL code of the export it names in this very DLL; the
-      section is then marked executable;
+      to the ORIGINAL code of the export it names in this very DLL, and each
+      service number is the one that export's original system-service stub
+      loads; the section is then marked executable;
     * the image's own sections are not touched;
     * a bound-import table in the header slack the new section header needs is
       dropped (it is an optimisation only; the loader then snaps normally);
@@ -43,8 +47,9 @@
   ordinal is taken goes to a free one, unless the ordinal itself matters
   ("pin", or an alias), which makes the whole DLL fail; the same holds for a
   routine's entry, and a routine calling a function the DLL does not export as
-  code fails the DLL, as does a reroute of a name the DLL does not export as
-  its own code. A failed DLL is not augmented at all -- the machine keeps
+  code fails the DLL, as does a routine whose service export is not exactly a
+  Windows 2000 system-service stub, and a reroute of a name the DLL does not
+  export as its own code. A failed DLL is not augmented at all -- the machine keeps
   its own file.
 
   Portable C without a C runtime: no allocation (the working tables are static,

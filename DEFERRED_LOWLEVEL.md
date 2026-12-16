@@ -234,7 +234,7 @@ SYSENTER MSRs and an entry routine building KiSystemService's trap frame) plus n
 a change to every system call of the machine, for speed alone -- not taken without a need beyond
 performance.
 
-### A11. A satisfied wait for ALL objects: the wait status (KiWaitTest) -- DONE at the system-service boundary (ntdll routine, 2026-12-15)
+### A11. A satisfied wait for ALL objects: the wait status (KiWaitTest) -- DONE at the system-service boundary (ntdll routine, 2026-12-15; the routine takes the system-call trap itself since 2026-12-16)
 Found while testing A9 (PROCFEAT's wait for its four threads answered WAIT_OBJECT_0 + 3 on
 Windows 2000). Both kernels satisfy a WaitAll wait the same way -- every object signalled at
 once, each acquired -- but report it differently once the waiting thread had to block
@@ -256,22 +256,53 @@ the value that otherwise means "input arrived" -- XP answers WAIT_OBJECT_0.
 **Now:** XP's answer at the system-service boundary, without a kernel change: the augmented
 ntdll REROUTES its own NtWaitForMultipleObjects and ZwWaitForMultipleObjects exports (same names,
 same ordinals) to a routine inside ntdll itself (`tools/sysdll_routines.py`,
-WAIT_FOR_MULTIPLE_OBJECTS): Windows 2000's own stub, then, for a WaitAll wait (WaitType 0)
-reported satisfied, STATUS_WAIT_1..63 -> STATUS_WAIT_0 and STATUS_ABANDONED_WAIT_1..63 ->
-STATUS_ABANDONED_WAIT_0; every other answer (a WaitAny index, STATUS_TIMEOUT, STATUS_ALERTED,
-STATUS_USER_APC, errors) as it is. Code inside ntdll, not a forwarder: ntdll's imports reach
-every process, the native ones among them, which must load nothing but ntdll -- the routine
-calls only ntdll's own stub and loads nothing. kernel32's WaitForMultipleObjects(Ex), user32's
+WAIT_FOR_MULTIPLE_OBJECTS): Windows 2000's own system service, then, for a WaitAll wait
+(WaitType 0) reported satisfied, STATUS_WAIT_1..63 -> STATUS_WAIT_0 and
+STATUS_ABANDONED_WAIT_1..63 -> STATUS_ABANDONED_WAIT_0; every other answer (a WaitAny index,
+STATUS_TIMEOUT, STATUS_ALERTED, STATUS_USER_APC, errors) as it is. Code inside ntdll, not a
+forwarder: ntdll's imports reach every process, the native ones among them, which must load
+nothing but ntdll -- the routine loads nothing. kernel32's WaitForMultipleObjects(Ex), user32's
 MsgWaitForMultipleObjects(Ex) and ole32's CoWaitForMultipleHandles all reach it through
 ntdll's export (the augmented ntdll's bumped time stamp makes every binding to the original
 re-snap). The recipe has a new edit for it, `reroute NAME ROUTINE` (tools/sysdll_recipe.py,
 tools/extend_pe_exports.py's `reroutes`, the installer's exaugment.c): the export keeps its name
-and ordinal, the routine's call reaches the code the export had. LTRACE's /locks and wait
-reports follow the routine to the stub it calls.
+and ordinal, the routine reaches the service the export had.
+
+The routine enters the kernel ITSELF, exactly as ntdll's stub does -- `mov eax, <the service
+number of the machine's own NtWaitForMultipleObjects stub>; lea edx, [esp+4]; int 2Eh` -- and does
+not call the stub (2026-12-16). Its first form called the stub with a copy of the five
+arguments, so while the thread waited 0x18 bytes of the routine (the copy and its return
+address) lay below the caller's return address. Windows 2000's own components write there:
+lmhsvc.dll, the TCP/IP NetBIOS Helper inside services.exe, sends NetBT an asynchronous IOCTL
+whose I/O status block lies in a function's frame that has returned when the request
+completes, then waits in NtWaitForMultipleObjects; when a NetBIOS name query arrives from the
+network, the I/O manager writes the status block 0x18..0x1C bytes below the waiter's return
+address -- dead bytes under the stub, the routine's return address under the first form
+(IoStatus.Information, 0). The wait returned to address 0; services.exe's unhandled-exception
+filter called DebugBreak, which with no debugger raised a breakpoint into the same filter
+until the stack ran out; csrss ended services.exe (STATUS_ABANDONED, 0x80: its LPC_EXCEPTION
+path) and winlogon restarted the machine a minute later ("The system process services.exe
+terminated unexpectedly with status code 128"), every few minutes, on a network with a second
+machine. Found in the browser lab with the kernel debugger: csrss's NtTerminateProcess(services,
+0x80) from csrsrv's LPC_EXCEPTION branch, the access violation at address 0 on lmhsvc's thread
+with lmhsvc.dll+0x143e (after `call [NtWaitForMultipleObjects]`) at [esp], a write watchpoint
+on lmhsvc's import slot (only the loader wrote it, with the routine's address), the IOCTL with
+its stack status block (lmhsvc.dll+0x14ec). With the trap taken in the routine the stack during
+the wait is the stub's own on every machine. The recipe gained the field for it,
+`service@OFFSET=Export` (the imm32 of the routine's `mov eax` takes the service number the
+machine's own stub of that export loads; the installer refuses the DLL when that export is not
+exactly a Windows 2000 system-service stub -- nothing is guessed). LTRACE's /locks and wait
+reports find the wait's arguments in the routine as in a stub (the trap is 0x1B bytes in), and
+still follow an older installation's routine to the stub it calls.
 Tests: `test/host/sysdll_routines_hosttest.py` runs the routine in the CPU emulator for six wait
 types x 24 statuses, called and intercepted the way Chromium's sandbox intercepts a non-stub
-entry (229 checks); `test/host/exaugment_hosttest.py` holds the installer's reroute to the
-build's and checks its rules (1604 checks); `test/waitalltest.c` (WAITALLT.EXE): 15 of 15 on XP
+entry, against an emulated kernel answering its int 2Eh: the stub's service number in EAX, EDX
+at the caller's arguments, nothing below the caller's return address during the trap, and the
+dead stack below the caller overwritten during every wait (lmhsvc's late status block) -- with
+a control showing the first, stub-calling form loses its return address to that write;
+`test/host/exaugment_hosttest.py` holds the installer's reroute to the build's and checks its
+rules, the service number among them (a service export that is no stub, a field not after a
+`mov eax`, a non-zero template: refused); `test/waitalltest.c` (WAITALLT.EXE): 15 of 15 on XP
 SP3 -- before the wait, blocked with the last object 0, 1 or 3, the auto-reset events acquired,
 an abandoned mutex before and while blocked, WaitAny, timeout, WAIT_IO_COMPLETION, an invalid
 handle, the native call with WaitAll and WaitAny, MsgWaitForMultipleObjects with fWaitAll -- and

@@ -295,11 +295,15 @@ static EXA_UINT32 g_ordinalBase;
    at it). WriteImage places each exported one after the export data, at a
    16-byte boundary, and resolves its calls there -- to the ORIGINAL code
    they name, captured before any edit, so a rerouted export's routine calls
-   the code the export had. */
+   the code the export had. A routine that enters the kernel itself (one that
+   wraps a service which may block: its stack below the caller must stay as
+   the stub leaves it) carries the machine's own service number instead,
+   read from the original stub when the routine line is parsed. */
 #define EXA_ROUTINE_ALIGNMENT     16u
 #define EXA_ROUTINE_HEADER_BYTES  16u     /* the entry header: jmp rel32 + INT3s */
 #define EXA_JMP_REL32_OPCODE    0xE9u
 #define EXA_CALL_REL32_OPCODE   0xE8u
+#define EXA_MOV_EAX_IMM32_OPCODE 0xB8u    /* before each service-number field */
 
 typedef struct _EXA_ROUTINE {
     EXA_TOKEN  name;                                  /* as the recipe names it        */
@@ -490,41 +494,115 @@ static int ParseRoutineCode(EXA_TOKEN hex, EXA_ROUTINE *routine)
     return 0;
 }
 
-/* A routine's calls: "-" (none) or "call@OFFSET=Export" items separated by
-   commas. OFFSET is a rel32 field of the routine -- right after a call opcode,
-   zero in the recipe -- and Export must name ORIGINAL code of this DLL (the
-   routine calls the machine's own function). EXA_OK, EXA_BAD_RECIPE for a
-   malformed item, EXA_CONFLICT when this DLL lacks the export. */
-static EXA_STATUS ParseRoutineCalls(EXA_TOKEN calls, EXA_ROUTINE *routine, EXA_REPORT *report)
+/* Does the item start with this prefix ("call@", "service@")? */
+static int ItemHasPrefix(EXA_TOKEN item, const char *prefix, EXA_UINT32 prefixLength)
+{
+    EXA_UINT32 i;
+    if (item.length < prefixLength) return 0;
+    for (i = 0; i < prefixLength; i++)
+        if (item.text[i] != prefix[i]) return 0;
+    return 1;
+}
+
+/* Windows 2000's system-service stub, the shape every user-mode entry into
+   the kernel has (tools/sysdll_routines.py, system_service_number):
+       B8 nn nn nn nn    mov eax, <service number>
+       8D 54 24 04       lea edx, [esp+4]
+       CD 2E             int 2Eh
+       C2 xx xx | C3     ret <argument bytes> | ret
+   Reads the service number of the export whose ORIGINAL code is at codeRva;
+   0 when that code is not exactly this stub (nothing is guessed). */
+#define EXA_STUB_ARGUMENTS_OFFSET      5u   /* after mov eax, imm32               */
+#define EXA_STUB_TRAP_OFFSET           9u   /* after lea edx, [esp+4]             */
+#define EXA_STUB_RETURN_OFFSET        11u   /* after int 2Eh                      */
+#define EXA_STUB_SHORTEST_BYTES       12u   /* ending in ret (no arguments)       */
+#define EXA_SYSTEM_SERVICE_STUB_BYTES 14u   /* ending in ret imm16                */
+#define EXA_RET_OPCODE              0xC3u
+#define EXA_RET_IMM16_OPCODE        0xC2u
+static const EXA_BYTE kStubArgumentsInstruction[4] = { 0x8D, 0x54, 0x24, 0x04 };   /* lea edx, [esp+4] */
+static const EXA_BYTE kStubTrapInstruction[2]      = { 0xCD, 0x2E };               /* int 2Eh          */
+
+static int SystemServiceNumber(const EXA_PE *pe, EXA_UINT32 codeRva, EXA_UINT32 *serviceNumber)
+{
+    EXA_UINT32 offset, available, i;
+    const EXA_BYTE *stub;
+    if (!RvaToOffset(pe, codeRva, &offset) || offset > pe->size) return 0;
+    available = pe->size - offset;
+    if (available < EXA_STUB_SHORTEST_BYTES) return 0;
+    stub = pe->image + offset;
+    if (stub[0] != EXA_MOV_EAX_IMM32_OPCODE) return 0;
+    for (i = 0; i < sizeof(kStubArgumentsInstruction); i++)
+        if (stub[EXA_STUB_ARGUMENTS_OFFSET + i] != kStubArgumentsInstruction[i]) return 0;
+    for (i = 0; i < sizeof(kStubTrapInstruction); i++)
+        if (stub[EXA_STUB_TRAP_OFFSET + i] != kStubTrapInstruction[i]) return 0;
+    if (stub[EXA_STUB_RETURN_OFFSET] != EXA_RET_OPCODE &&
+        (stub[EXA_STUB_RETURN_OFFSET] != EXA_RET_IMM16_OPCODE || available < EXA_SYSTEM_SERVICE_STUB_BYTES))
+        return 0;
+    *serviceNumber = Read32(stub + 1);
+    return 1;
+}
+
+/* A routine's fields: "-" (none) or items separated by commas, each
+     call@OFFSET=Export     OFFSET is a rel32 field of the routine -- right
+                            after a call opcode, zero in the recipe -- and
+                            Export must name ORIGINAL code of this DLL (the
+                            routine calls the machine's own function);
+     service@OFFSET=Export  OFFSET is the imm32 of a `mov eax, imm32` of the
+                            routine, zero in the recipe, and Export must be
+                            ORIGINAL code of this DLL that is exactly a
+                            Windows 2000 system-service stub: the field takes
+                            the service number that stub loads, so the
+                            routine enters the kernel as the machine's own
+                            stub does (it is written into the routine here --
+                            it does not depend on where the routine is placed).
+   EXA_OK, EXA_BAD_RECIPE for a malformed item, EXA_CONFLICT when this DLL
+   lacks the export or its code is not a system-service stub. */
+static EXA_STATUS ParseRoutineCalls(const EXA_PE *pe, EXA_TOKEN calls, EXA_ROUTINE *routine, EXA_REPORT *report)
 {
     static const char kCallPrefix[] = "call@";
-    const EXA_UINT32 prefixLength = sizeof(kCallPrefix) - 1;
+    static const char kServicePrefix[] = "service@";
     EXA_UINT32 position = 0;
     routine->callCount = 0;
     if (TokenEquals(calls, "-")) return EXA_OK;
     for (;;) {
         EXA_TOKEN item, number, exportName;
-        EXA_UINT32 end = position, equals, field, target, i;
+        EXA_UINT32 end = position, equals, field, target, prefixLength;
+        int isService;
         while (end < calls.length && calls.text[end] != ',') end++;
         item.text = calls.text + position; item.length = end - position;
-        for (i = 0; i < prefixLength; i++)
-            if (i >= item.length || item.text[i] != kCallPrefix[i]) return EXA_BAD_RECIPE;
+        if (ItemHasPrefix(item, kCallPrefix, sizeof(kCallPrefix) - 1)) {
+            isService = 0; prefixLength = sizeof(kCallPrefix) - 1;
+        } else if (ItemHasPrefix(item, kServicePrefix, sizeof(kServicePrefix) - 1)) {
+            isService = 1; prefixLength = sizeof(kServicePrefix) - 1;
+        } else {
+            return EXA_BAD_RECIPE;
+        }
         for (equals = prefixLength; equals < item.length && item.text[equals] != '='; equals++) { }
         if (equals == prefixLength || equals + 1 >= item.length) return EXA_BAD_RECIPE;
         number.text = item.text + prefixLength; number.length = equals - prefixLength;
         exportName.text = item.text + equals + 1; exportName.length = item.length - equals - 1;
         if (TokenNumber(number, &field) || field < 1 || routine->length < 4 || field > routine->length - 4 ||
-            routine->code[field - 1] != EXA_CALL_REL32_OPCODE || Read32(routine->code + field) != 0 ||
-            routine->callCount >= EXA_MAX_ROUTINE_CALLS)
+            routine->code[field - 1] != (isService ? EXA_MOV_EAX_IMM32_OPCODE : EXA_CALL_REL32_OPCODE) ||
+            Read32(routine->code + field) != 0 ||
+            (!isService && routine->callCount >= EXA_MAX_ROUTINE_CALLS))
             return EXA_BAD_RECIPE;
         target = OriginalCode(exportName);
         if (target == 0) {
             ReportProblem(report, "a routine calls a function this DLL does not have", exportName);
             return EXA_CONFLICT;
         }
-        routine->callField[routine->callCount] = field;
-        routine->callTarget[routine->callCount] = target;
-        routine->callCount++;
+        if (isService) {
+            EXA_UINT32 serviceNumber;
+            if (!SystemServiceNumber(pe, target, &serviceNumber)) {
+                ReportProblem(report, "a routine's system service is not a system-service stub here", exportName);
+                return EXA_CONFLICT;
+            }
+            Write32(routine->code + field, serviceNumber);
+        } else {
+            routine->callField[routine->callCount] = field;
+            routine->callTarget[routine->callCount] = target;
+            routine->callCount++;
+        }
         if (end == calls.length) return EXA_OK;
         position = end + 1;
     }
@@ -535,7 +613,7 @@ static EXA_STATUS ParseRoutineCalls(EXA_TOKEN calls, EXA_ROUTINE *routine, EXA_R
    and routine definitions (their calls resolved to original code the same
    way), pinned forwarders and entries, the other forwarders and entries,
    redirects and reroutes. */
-static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
+static EXA_STATUS ApplyEdits(const EXA_PE *pe, EXA_LINE_READER blockStart, EXA_REPORT *report)
 {
     EXA_TOKEN tokens[6];
     int count, pass;
@@ -578,9 +656,9 @@ static EXA_STATUS ApplyEdits(EXA_LINE_READER blockStart, EXA_REPORT *report)
                 routine->exported = 0;
                 routine->sectionOffset = 0;
                 if (ParseRoutineCode(tokens[2], routine)) { ReportProblem(report, "bad routine code", tokens[1]); return EXA_BAD_RECIPE; }
-                callsStatus = ParseRoutineCalls(tokens[3], routine, report);
+                callsStatus = ParseRoutineCalls(pe, tokens[3], routine, report);
                 if (callsStatus != EXA_OK) {
-                    if (callsStatus == EXA_BAD_RECIPE) ReportProblem(report, "bad routine calls", tokens[1]);
+                    if (callsStatus == EXA_BAD_RECIPE) ReportProblem(report, "bad routine fields", tokens[1]);
                     return callsStatus;
                 }
                 g_routineCount++;
@@ -829,7 +907,7 @@ EXA_STATUS ExAugmentApply(const EXA_BYTE *image, EXA_UINT32 imageSize,
     if (HasExportSection(&pe)) return EXA_ALREADY_AUGMENTED;   /* never augment twice */
     status = LoadExports(&pe, &exportRva, &exportSize, &directoryOffset);
     if (status != EXA_OK) return status;
-    status = ApplyEdits(block, report);
+    status = ApplyEdits(&pe, block, report);
     if (status != EXA_OK) return status;
     return WriteImage(&pe, directoryOffset, output, outputCapacity, outputSize, report);
 }

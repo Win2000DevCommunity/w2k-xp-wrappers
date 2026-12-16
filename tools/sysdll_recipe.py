@@ -27,6 +27,7 @@ The recipe is plain text, one DLL block per file, one edit per line:
     alias 1101 #45                    (the original is named by ordinal)
     name 410 SetWindowSubclass        (a name for an existing ordinal-only export)
     routine OpenProcessTokenEx E90B00...C21000 call@39=NtOpenProcessToken
+    routine WaitForMultipleObjects E90B00...C21400 service@17=NtWaitForMultipleObjects
     entry 1199 any NtOpenProcessTokenEx OpenProcessTokenEx
     reroute NtWaitForMultipleObjects WaitForMultipleObjects
     end
@@ -40,15 +41,21 @@ The recipe is plain text, one DLL block per file, one edit per line:
             genuine routine through it); always pinned.
   name      Windows XP's name for a function Windows 2000 exports by ordinal only.
   routine   machine code of tools/sysdll_routines.py the installer places in the
-            new section: its bytes (hexadecimal, every call's rel32 field 0)
-            and its calls, "call@OFFSET=Export,..." (the rel32 field at OFFSET
-            calls that export's ORIGINAL code in the machine's DLL) or "-".
+            new section: its bytes (hexadecimal, every call's rel32 field and
+            every service-number field 0) and its fields, in order, or "-":
+              call@OFFSET=Export     the rel32 field at OFFSET calls that
+                                     export's ORIGINAL code in the machine's DLL;
+              service@OFFSET=Export  the imm32 of the `mov eax` before OFFSET
+                                     takes the system-service number the
+                                     machine's own stub of that export loads
+                                     (the export must be exactly a Windows 2000
+                                     system-service stub).
             Written once, before the entries that export it.
   entry     a new export whose code is a routine ("any" / "pin" as for
             forward); ntdll's Nt and Zw names share one routine.
   reroute   an existing export (by name) repointed at a routine; its name and
-            ordinal stay, and the routine's calls reach the export's original
-            code (ntdll's NtWaitForMultipleObjects answering as Windows XP's
+            ordinal stay, and the routine reaches the export's original
+            service (ntdll's NtWaitForMultipleObjects answering as Windows XP's
             kernel does).
 
 Usage:

@@ -75,7 +75,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sysdll_routines import CATALOGUE, ROUTINE_ALIGNMENT, Routine      # noqa: E402
+from sysdll_routines import (CATALOGUE, ROUTINE_ALIGNMENT, SYSTEM_SERVICE_STUB_BYTES,   # noqa: E402
+                             Routine, system_service_number)
 
 # Section characteristics of the appended section: initialised, readable data
 # (export tables and strings only), or -- when it also holds routines --
@@ -302,10 +303,29 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
             raise ValueError("a routine calls %s, which is not the image's own code" % export_name)
         return rva
 
+    def own_service_number(export_name):
+        """The system-service number this image's own stub for an export loads
+        (a routine that enters the kernel itself uses it): the export must be
+        the image's own code and exactly a Windows 2000 system-service stub."""
+        rva = own_code_rva(export_name)
+        offset = pe.rva_to_off(rva)
+        number = system_service_number(bytes(d[offset:offset + SYSTEM_SERVICE_STUB_BYTES]))
+        if number is None:
+            raise ValueError("a routine enters the kernel as %s does, which is not a Windows 2000 "
+                             "system-service stub in this image" % export_name)
+        return number
+
+    def refuse_unresolvable(routine):
+        """Every call and service number of a routine must resolve here --
+        checked before anything is written."""
+        for _, called in routine.calls:
+            own_code_rva(called)
+        for _, service in routine.services:
+            own_service_number(service)
+
     for nm, target, _ in additions:
         if isinstance(target, Routine):
-            for _, called in target.calls:
-                own_code_rva(called)                 # refuse before anything is written
+            refuse_unresolvable(target)
         elif not isinstance(target, str):
             raise ValueError("addition %s: the target is neither a forwarder nor a routine" % nm)
     # Names for ordinal-only exports: the slot must hold the DLL's own code and
@@ -334,8 +354,7 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
         if nm in redirects:
             raise ValueError("%s is both redirected and rerouted" % nm)
         own_code_rva(nm)                             # the export must be the image's own code
-        for _, called in routine.calls:
-            own_code_rva(called)                     # refuse before anything is written
+        refuse_unresolvable(routine)
     # Capture each code-alias's ORIGINAL RVA now, before any redirect rewrites the
     # EAT, so the alias keeps pointing at the untouched original function.
     alias_specs = []                       # (new_name_or_None, original_rva, ordinal_or_None)
@@ -506,7 +525,7 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
             offset = PE.align(export_data_size + len(routine_area), ROUTINE_ALIGNMENT)
             routine_area += b"\0" * (offset - export_data_size - len(routine_area))
             routine_rva = new_vaddr + offset
-            routine_area += routine.resolved(routine_rva, own_code_rva)
+            routine_area += routine.resolved(routine_rva, own_code_rva, own_service_number)
             placed_routines[routine.name] = routine_rva
         new_eat[idx] = placed_routines[routine.name]
 

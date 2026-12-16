@@ -1345,12 +1345,15 @@ static void AppendWaitObjectDescription(TRACED_PROCESS *process, ULONG_PTR remot
 }
 
 /* The RVA of ntdll's system-call stub for a service export: the export
-   itself, or -- where the augmented ntdll reroutes the export to a routine
-   (tools/sysdll_routines.py: NtWaitForMultipleObjects answering as Windows
-   XP's kernel does) -- the stub the routine calls. A routine begins with the
-   16-byte entry header (jmp rel32 to its body, INT3s), pushes the caller's
-   arguments again ("push dword [esp+disp8]" each) and calls the stub. 0 when
-   the module has no such export. */
+   itself -- a stub, or a routine of the augmented ntdll that enters the
+   kernel itself (tools/sysdll_routines.py: NtWaitForMultipleObjects answering
+   as Windows XP's kernel does; after its 16-byte entry header it loads the
+   service number, points EDX at the caller's arguments and executes int 2Eh,
+   so a thread waiting there stops 0x1B bytes into it, inside WAIT_STUB_BYTES,
+   with the caller's return address at [esp] exactly as in a stub) -- or, for
+   the routine's earlier form on an older installation, which pushed the
+   caller's arguments again ("push dword [esp+disp8]" each) and called the
+   stub, that stub. 0 when the module has no such export. */
 #define CALL_REL32_OPCODE           0xE8
 #define JMP_REL32_OPCODE            0xE9
 #define JMP_REL32_BYTES             5
