@@ -280,6 +280,12 @@ rem     read the SDDL two-letter SID strings ("WD", "BA", "LA", ...) as XP's
 rem     do; Supermium 150 converts "WD" at start-up
 if exist %SRC%\SIDSTR.EXE %SRC%\SIDSTR.EXE
 if exist %SRC%\SIDSTR.EXE echo GAES3-SIDSTR-RC=%errorlevel% >COM1
+rem     Every loaded DLL at the address it is linked for, as on Windows XP:
+rem     the augmented system DLLs (one grown into a neighbour is moved by the
+rem     installer -- gdi32 reached ntdll) and ExWrapper's modules (one block
+rem     at 0x5C000000, clear of chrome.dll and the other big application DLLs)
+if exist %SRC%\IMGBASE.EXE %SRC%\IMGBASE.EXE
+if exist %SRC%\IMGBASE.EXE echo GAES3-IMGBASE-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

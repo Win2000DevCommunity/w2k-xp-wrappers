@@ -157,6 +157,11 @@
 #                      ConvertStringSidToSidW / A (-> ExAdvapi) with the
 #                      SDDL two-letter SID strings, the numeric form, the
 #                      last-error and memory contract, four threads at once
+#   IMGBASE.EXE        on-target test: every DLL a program loads at the
+#                      address it is linked for -- the augmented system DLLs
+#                      (the installer moves one whose grown image reaches a
+#                      neighbour) and ExWrapper's modules (the 0x5C000000
+#                      block) -- as on Windows XP
 #   RAWINPT.EXE       on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -339,6 +344,8 @@ STACK_TRACE_TEST_BINARY="$REPO_DIR/build/stacktracetest.exe"
 [ -f "$STACK_TRACE_TEST_BINARY" ] || fail "missing $STACK_TRACE_TEST_BINARY (run build/build.sh)"
 SID_STRING_TEST_BINARY="$REPO_DIR/build/sidstringtest.exe"
 [ -f "$SID_STRING_TEST_BINARY" ] || fail "missing $SID_STRING_TEST_BINARY (run build/build.sh)"
+IMAGE_BASE_TEST_BINARY="$REPO_DIR/build/imagebasetest.exe"
+[ -f "$IMAGE_BASE_TEST_BINARY" ] || fail "missing $IMAGE_BASE_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -474,6 +481,7 @@ mcopy -o -i "$FAT_TARGET" "$PROCESS_NAME_TEST_BINARY"        "::/PNAMES.EXE"
 mcopy -o -i "$FAT_TARGET" "$PROCESS_IMAGE_TEST_BINARY"       "::/PIMAGE.EXE"
 mcopy -o -i "$FAT_TARGET" "$STACK_TRACE_TEST_BINARY"         "::/STACKBT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SID_STRING_TEST_BINARY"          "::/SIDSTR.EXE"
+mcopy -o -i "$FAT_TARGET" "$IMAGE_BASE_TEST_BINARY"          "::/IMGBASE.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

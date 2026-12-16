@@ -692,6 +692,16 @@ clang $CFLAGS ../test/sidstringtest.c -o sidstringtest.obj
 lld-link $LDEXE sidstringtest.obj kernel32.lib advapi32.lib /out:sidstringtest.exe
 PES="$PES sidstringtest.exe"
 
+echo "== imagebasetest.exe (on-target test: every loaded DLL at the address it is linked for, as on Windows XP) =="
+# IMGBASE.EXE loads the system DLLs the installer augments (by name) and the
+# ExWrapper modules some XP functions forward to, then compares each loaded
+# module's address with its file's ImageBase: a relocated system DLL (an
+# augmented image grown into a neighbour, Section 10d step 1b of the
+# installer) or module (outside its slot of the 0x5C000000 block) fails.
+clang $CFLAGS ../test/imagebasetest.c -o imagebasetest.obj
+lld-link $LDEXE imagebasetest.obj kernel32.lib /out:imagebasetest.exe
+PES="$PES imagebasetest.exe"
+
 echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.

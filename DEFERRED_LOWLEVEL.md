@@ -4430,7 +4430,8 @@ Windows 2000 + ExWrapper as on Windows XP -- it used to close within a minute of
 Lab: the browser lab's two QEMU machines (Windows XP SP3; Windows 2000 SP4 + Rollup 1 +
 ExWrapper), 1 GB each, processor model Penryn (Supermium's code needs SSE3/SSSE3, which the
 lab's earlier Pentium III model lacked), the lab web site over HTTPS. Three causes, found in
-turn with LTRACE, gdb and the processes' memory maps, each fixed at its root.
+turn with LTRACE, gdb and the processes' memory maps, each fixed at its root; a fourth layout
+problem, found on the way, affected every Windows program.
 
 **1. An access violation 14 seconds after start: Windows XP's stack walk (ExNtdll).** Chromium
 takes stack traces all the time (base::debug::StackTrace, the allocator's and the task runners'
@@ -4480,6 +4481,30 @@ at 0x5C000000 to 0x5D000000 (`build/build.sh`, "WHERE THE MODULES LIVE IN A PROC
 what applications ask for; `tools/check_module_slots.py` holds every build and package to it.
 After the upgrade: Supermium's processes 17 to 52 MB each, 172 MB in all (XP 178 MB); 741 MB of
 physical memory free; the low-memory notification off; no "Discarding" lines.
+
+**4. gdi32 relocated in every Windows program: where the augmented system DLLs sit.** Looking
+for every relocated image in a process turned up one more, in every program, not only
+Supermium: gdi32. The installer's augmentation appends the new export section to each system
+DLL, and on Windows 2000 SP4 + Rollup 1 gdi32 (linked at 0x77F40000, 0x3F000 bytes) became
+0x41000 bytes long -- one page into ntdll, linked at 0x77F80000. ntdll is always mapped first, so
+gdi32 was relocated in every process that loads it (the image-base test found it at 0x002F0000,
+its fixed-up pages private copies). The installer now keeps each augmented DLL out of the other
+system DLLs' way (`modules/exsetupgui/exwrapsetup.c`, Section 10d, step 1b): it reads the
+preferred range of every DLL in the system directory from its header -- on the machine, so every
+language and update level is measured, nothing assumed -- and a staged DLL whose additions reach
+another's range is moved to the nearest free place in the system DLLs' area
+(`exaugment.c`: ExAugmentChooseBase, then ExAugmentRebase, which applies the image's own base
+relocations as the loader would and sets ImageBase -- what Microsoft's build does when it places
+its DLLs). ntdll, kernel32 and user32 are never moved (Windows keeps them at one address in every
+process); when one of them collides, the DLL in its way moves instead, when the installer writes
+it. A range two of Windows' own DLLs already shared is left as Windows laid it out. On the lab
+machine: "GDI32.DLL: moved -- its additions reached the range of NTDLL.DLL; from 0x77F40000 to
+0x77F30000"; Windows starts, and every program loads gdi32 at its own address. The host suite
+holds the placement to a model (1,500 random layouts) and the rebase to pefile's own relocation
+of every augmented DLL at two new bases (byte-identical when moved back; refusals leave the
+image untouched). `test/imagebasetest.c` (IMGBASE.EXE) loads the augmented system DLLs and the
+modules XP functions forward to, and compares every loaded module's address with its file's
+ImageBase: 63 of 63 on Windows 2000 (62 of 63 before -- gdi32), 36 of 36 on XP SP3.
 
 **Results.** Supermium starts, renders the lab pages (layout, columns, web fonts, images, canvas,
 SVG, video, workers, WebSocket, storage), runs LTRACE sessions of four minutes and more with no

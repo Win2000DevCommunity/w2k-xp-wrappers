@@ -232,6 +232,10 @@ if wait_for_serial 'GAES3-SIDSTR-RC' 300; then
     log "Windows XP's SID strings (ConvertStringSidToSidW / A -> ExAdvapi) test:"
     grep -a 'SIDSTR:\|GAES3-SIDSTR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-IMGBASE-RC' 300; then
+    log "Every loaded DLL at the address it is linked for (augmented system DLLs placed by the installer; the module block) test:"
+    grep -a 'IMGBASE:\|GAES3-IMGBASE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

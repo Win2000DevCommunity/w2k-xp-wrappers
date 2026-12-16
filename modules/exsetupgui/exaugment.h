@@ -119,4 +119,60 @@ int ExAugmentRecipeDll(const char *recipe, EXA_UINT32 recipeSize, EXA_UINT32 ind
    ExAugmentApply refuses an augmented image with EXA_ALREADY_AUGMENTED. */
 int ExAugmentIsAugmented(const EXA_BYTE *image, EXA_UINT32 imageSize);
 
+/*---------------------------------------------------------------------------
+  Where an augmented DLL sits in the address space.
+
+  The new section makes a DLL longer. Windows 2000's system DLLs are linked
+  for addresses packed close together, and a DLL whose image grew into the
+  range another system DLL is linked for cannot be loaded at its own address
+  wherever both are loaded: the loader relocates it, and every page it fixes
+  up becomes a private copy in that process (on Windows 2000 SP4 + Rollup 1,
+  gdi32's export section ends one page past ntdll's base, so gdi32 was
+  relocated in every Windows program). The installer therefore checks each
+  augmented DLL's range against the ranges of every DLL in the system
+  directory, and moves one that collides to the nearest free place -- what
+  Microsoft's own build does when it places its system DLLs (rebase):
+  ExAugmentChooseBase finds the place, ExAugmentRebase moves the image there.
+---------------------------------------------------------------------------*/
+
+/* An address range [start, end). */
+typedef struct _EXA_RANGE {
+    EXA_UINT32 start;
+    EXA_UINT32 end;
+} EXA_RANGE;
+
+/* The loader maps images at multiples of the allocation granularity. */
+#define EXA_ALLOCATION_GRANULARITY 0x10000u
+
+/* The image's preferred range: returns 1 with *base and *size (ImageBase and
+   SizeOfImage), or 0 when image[0..imageSize) is not a PE32 image. */
+int ExAugmentImageRange(const EXA_BYTE *image, EXA_UINT32 imageSize,
+                        EXA_UINT32 *base, EXA_UINT32 *size);
+
+/* Whether [start, start + size) overlaps any of occupied[0..count). */
+int ExAugmentRangeTaken(const EXA_RANGE *occupied, EXA_UINT32 count,
+                        EXA_UINT32 start, EXA_UINT32 size);
+
+/* The base nearest `preferred` at which an image of `size` bytes overlaps none
+   of occupied[0..count): on an allocation-granularity boundary, the whole
+   image inside [lowest, highest). At the same distance a place below is
+   chosen before one above. Returns 1 with *base, or 0 when there is none. */
+int ExAugmentChooseBase(const EXA_RANGE *occupied, EXA_UINT32 count, EXA_UINT32 size,
+                        EXA_UINT32 preferred, EXA_UINT32 lowest, EXA_UINT32 highest,
+                        EXA_UINT32 *base);
+
+/* Move image[0..imageSize) to newBase, in place, as the loader would relocate
+   it when mapping it there: every base relocation applied (the types a 32-bit
+   image carries -- HIGHLOW, and HIGH / LOW; ABSOLUTE entries are padding),
+   ImageBase set to newBase, the checksum recomputed. The time stamp stays as
+   ExAugmentApply left it -- one second past the original's, so no binding made
+   against the original is trusted. Returns EXA_OK; EXA_BAD_IMAGE for an image
+   that is not PE32 or a newBase off the allocation granularity; EXA_CONFLICT
+   (see report->message) for an image without relocations, with a relocation
+   block or entry this function does not apply (HIGHADJ, a type it does not
+   know, a fix-up outside the file's data), in which case the image is left
+   exactly as it was. */
+EXA_STATUS ExAugmentRebase(EXA_BYTE *image, EXA_UINT32 imageSize, EXA_UINT32 newBase,
+                           EXA_REPORT *report);
+
 #endif /* EXAUGMENT_H */

@@ -11,7 +11,9 @@
     Section 4 -- writing the augmented image: the new ".exfwd" section (the
                  export data, then the routines), the header updates, the
                  checksum;
-    Section 5 -- ExAugmentApply / ExAugmentRecipeDll.
+    Section 5 -- ExAugmentApply / ExAugmentRecipeDll;
+    Section 6 -- where the augmented image sits: its range, the nearest free
+                 place for it, moving it there (ExAugmentRebase).
   The PE mechanics follow tools/extend_pe_exports.py line for line (its
   comments explain each loader requirement); this is the same edit, made on the
   user's machine.
@@ -856,4 +858,182 @@ int ExAugmentRecipeDll(const char *recipe, EXA_UINT32 recipeSize, EXA_UINT32 ind
         return 1;
     }
     return 0;
+}
+
+/*===========================================================================
+  Section 6 -- where the augmented image sits (see exaugment.h).
+===========================================================================*/
+#define EXA_OPTIONAL_HEADER_IMAGE_BASE      28u    /* IMAGE_OPTIONAL_HEADER32.ImageBase   */
+#define EXA_OPTIONAL_HEADER_SIZE_OF_IMAGE   56u    /* ...SizeOfImage                      */
+#define EXA_OPTIONAL_HEADER_CHECKSUM        64u    /* ...CheckSum                         */
+#define EXA_FILE_HEADER_CHARACTERISTICS     18u    /* IMAGE_FILE_HEADER.Characteristics   */
+#define EXA_FILE_RELOCS_STRIPPED            0x0001u
+#define EXA_DIRECTORY_BASE_RELOCATION       5u     /* IMAGE_DIRECTORY_ENTRY_BASERELOC     */
+#define EXA_RELOCATION_BLOCK_HEADER_BYTES   8u     /* VirtualAddress, SizeOfBlock         */
+#define EXA_RELOCATION_OFFSET_MASK          0x0FFFu
+#define EXA_RELOCATION_TYPE_SHIFT           12u
+#define EXA_REL_BASED_ABSOLUTE              0u     /* padding: no fix-up                  */
+#define EXA_REL_BASED_HIGH                  1u     /* 16 bits += high 16 bits of the move */
+#define EXA_REL_BASED_LOW                   2u     /* 16 bits += low 16 bits of the move  */
+#define EXA_REL_BASED_HIGHLOW               3u     /* 32 bits += the move                 */
+
+int ExAugmentImageRange(const EXA_BYTE *image, EXA_UINT32 imageSize,
+                        EXA_UINT32 *base, EXA_UINT32 *size)
+{
+    EXA_PE pe;
+    if (!PeParse(&pe, image, imageSize)) return 0;
+    *base = Read32(image + pe.optionalHeader + EXA_OPTIONAL_HEADER_IMAGE_BASE);
+    *size = Read32(image + pe.optionalHeader + EXA_OPTIONAL_HEADER_SIZE_OF_IMAGE);
+    return 1;
+}
+
+int ExAugmentRangeTaken(const EXA_RANGE *occupied, EXA_UINT32 count,
+                        EXA_UINT32 start, EXA_UINT32 size)
+{
+    EXA_UINT32 end = start + size, i;
+    if (end < start) return 1;                       /* past the top of the address space */
+    for (i = 0; i < count; i++)
+        if (occupied[i].start < end && start < occupied[i].end) return 1;
+    return 0;
+}
+
+/* A candidate base fits when the whole image lies inside [lowest, highest)
+   and overlaps nothing occupied. */
+static int BaseFits(const EXA_RANGE *occupied, EXA_UINT32 count, EXA_UINT32 size,
+                    EXA_UINT32 candidate, EXA_UINT32 lowest, EXA_UINT32 highest)
+{
+    if (candidate < lowest || candidate > highest - size) return 0;
+    return !ExAugmentRangeTaken(occupied, count, candidate, size);
+}
+
+int ExAugmentChooseBase(const EXA_RANGE *occupied, EXA_UINT32 count, EXA_UINT32 size,
+                        EXA_UINT32 preferred, EXA_UINT32 lowest, EXA_UINT32 highest,
+                        EXA_UINT32 *base)
+{
+    const EXA_UINT32 granularity = EXA_ALLOCATION_GRANULARITY;
+    EXA_UINT32 origin = preferred & ~(granularity - 1u), distance;
+
+    if ((lowest & (granularity - 1u)) != 0) {                   /* the first boundary at or above */
+        if (lowest > 0xFFFFFFFFu - granularity) return 0;
+        lowest = (lowest + granularity - 1u) & ~(granularity - 1u);
+    }
+    if (size == 0 || highest <= lowest || size > highest - lowest) return 0;
+    for (distance = 0; ; distance += granularity) {
+        /* Below: origin - distance, while it does not fall under lowest. */
+        int belowExists = origin >= lowest && origin - lowest >= distance;
+        /* Above: origin + distance, while the image still ends by highest. */
+        int aboveExists = origin + distance >= origin && origin + distance <= highest - size;
+        if (!belowExists && !aboveExists) return 0;
+        if (belowExists && BaseFits(occupied, count, size, origin - distance, lowest, highest)) {
+            *base = origin - distance;
+            return 1;
+        }
+        if (distance != 0 && aboveExists &&
+            BaseFits(occupied, count, size, origin + distance, lowest, highest)) {
+            *base = origin + distance;
+            return 1;
+        }
+        if (distance > 0xFFFFFFFFu - granularity) return 0;
+    }
+}
+
+/* The file offset of `length` bytes at an RVA, when all of them lie inside one
+   section's raw data (and so inside the file); 0 otherwise. */
+static int RvaSpanToOffset(const EXA_PE *pe, EXA_UINT32 rva, EXA_UINT32 length, EXA_UINT32 *offset)
+{
+    EXA_UINT32 i;
+    for (i = 0; i < pe->sectionCount; i++) {
+        const EXA_BYTE *header = SectionHeader(pe, i);
+        EXA_UINT32 virtualAddress = Read32(header + 12);
+        EXA_UINT32 rawSize = Read32(header + 16), rawPointer = Read32(header + 20);
+        if (rva < virtualAddress || rva - virtualAddress >= rawSize) continue;
+        if (length > rawSize - (rva - virtualAddress)) return 0;   /* runs past the raw data */
+        *offset = rawPointer + (rva - virtualAddress);
+        return *offset <= pe->size && length <= pe->size - *offset;
+    }
+    return 0;
+}
+
+EXA_STATUS ExAugmentRebase(EXA_BYTE *image, EXA_UINT32 imageSize, EXA_UINT32 newBase,
+                           EXA_REPORT *report)
+{
+    EXA_PE pe;
+    EXA_UINT32 oldBase, delta, directoryRva, directorySize, directoryOffset, position, pass;
+    EXA_TOKEN none = { 0, 0 };
+
+    ZeroBytes((EXA_BYTE *)report, sizeof(*report));
+    if (!PeParse(&pe, image, imageSize) || (newBase & (EXA_ALLOCATION_GRANULARITY - 1u)) != 0)
+        return EXA_BAD_IMAGE;
+    oldBase = Read32(image + pe.optionalHeader + EXA_OPTIONAL_HEADER_IMAGE_BASE);
+    if (newBase == oldBase) return EXA_OK;
+    if (Read16(image + pe.fileHeader + EXA_FILE_HEADER_CHARACTERISTICS) & EXA_FILE_RELOCS_STRIPPED) {
+        ReportProblem(report, "the image has no relocations", none);
+        return EXA_CONFLICT;
+    }
+    if (pe.directoryCount <= EXA_DIRECTORY_BASE_RELOCATION) {
+        ReportProblem(report, "the image has no relocation directory", none);
+        return EXA_CONFLICT;
+    }
+    directoryRva = Read32(image + pe.directories + 8 * EXA_DIRECTORY_BASE_RELOCATION);
+    directorySize = Read32(image + pe.directories + 8 * EXA_DIRECTORY_BASE_RELOCATION + 4);
+    if (directoryRva == 0 || directorySize == 0) {
+        ReportProblem(report, "the image has no relocations", none);
+        return EXA_CONFLICT;
+    }
+    if (!RvaSpanToOffset(&pe, directoryRva, directorySize, &directoryOffset)) {
+        ReportProblem(report, "the relocation directory lies outside the file's data", none);
+        return EXA_CONFLICT;
+    }
+    delta = newBase - oldBase;                   /* modulo 2^32, as the loader adds it */
+
+    /* Pass 0 checks every block and every entry, pass 1 applies them: an image
+       this function cannot move is left exactly as it was. */
+    for (pass = 0; pass < 2; pass++) {
+        for (position = 0; position < directorySize; ) {
+            const EXA_BYTE *block = image + directoryOffset + position;
+            EXA_UINT32 pageRva, blockSize, entryCount, entry;
+            if (directorySize - position < EXA_RELOCATION_BLOCK_HEADER_BYTES) {
+                ReportProblem(report, "a relocation block is cut short", none);
+                return EXA_CONFLICT;
+            }
+            pageRva = Read32(block);
+            blockSize = Read32(block + 4);
+            if (blockSize < EXA_RELOCATION_BLOCK_HEADER_BYTES || blockSize > directorySize - position ||
+                (blockSize & 1u) != 0) {
+                ReportProblem(report, "a relocation block has an impossible size", none);
+                return EXA_CONFLICT;
+            }
+            entryCount = (blockSize - EXA_RELOCATION_BLOCK_HEADER_BYTES) / 2;
+            for (entry = 0; entry < entryCount; entry++) {
+                EXA_UINT32 value = Read16(block + EXA_RELOCATION_BLOCK_HEADER_BYTES + 2 * entry);
+                EXA_UINT32 type = value >> EXA_RELOCATION_TYPE_SHIFT;
+                EXA_UINT32 fixupRva = pageRva + (value & EXA_RELOCATION_OFFSET_MASK);
+                EXA_UINT32 width, fixupOffset;
+                EXA_BYTE *fixup;
+                if (type == EXA_REL_BASED_ABSOLUTE) continue;
+                width = type == EXA_REL_BASED_HIGHLOW ? 4u
+                      : (type == EXA_REL_BASED_HIGH || type == EXA_REL_BASED_LOW) ? 2u : 0u;
+                if (width == 0) {
+                    ReportProblem(report, "a relocation of a type ExAugmentRebase does not apply", none);
+                    return EXA_CONFLICT;
+                }
+                if (fixupRva < pageRva || !RvaSpanToOffset(&pe, fixupRva, width, &fixupOffset)) {
+                    ReportProblem(report, "a fix-up lies outside the file's data", none);
+                    return EXA_CONFLICT;
+                }
+                if (pass == 0) continue;
+                fixup = image + fixupOffset;
+                if (type == EXA_REL_BASED_HIGHLOW)   Write32(fixup, Read32(fixup) + delta);
+                else if (type == EXA_REL_BASED_HIGH) Write16(fixup, (Read16(fixup) + (delta >> 16)) & 0xFFFFu);
+                else                                 Write16(fixup, (Read16(fixup) + delta) & 0xFFFFu);
+            }
+            position += blockSize;
+        }
+    }
+
+    Write32(image + pe.optionalHeader + EXA_OPTIONAL_HEADER_IMAGE_BASE, newBase);
+    Write32(image + pe.optionalHeader + EXA_OPTIONAL_HEADER_CHECKSUM, 0);
+    Write32(image + pe.optionalHeader + EXA_OPTIONAL_HEADER_CHECKSUM,
+            ImageChecksum(image, imageSize, pe.optionalHeader + EXA_OPTIONAL_HEADER_CHECKSUM));
+    return EXA_OK;
 }

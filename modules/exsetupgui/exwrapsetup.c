@@ -229,6 +229,8 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define GENERIC_READ          0x80000000u
 #define GENERIC_WRITE         0x40000000u
 #define FILE_SHARE_READ       0x00000001u
+#define FILE_SHARE_WRITE      0x00000002u
+#define FILE_SHARE_DELETE     0x00000004u
 #define OPEN_EXISTING         3u
 #define CREATE_ALWAYS         2u
 #define OPEN_ALWAYS           4u
@@ -2638,6 +2640,17 @@ static void RemoveXpSystemFiles(void)
        original becomes (or stays) the backup the uninstaller restores. A DLL
        the recipe does not fit is left as Windows installed it (an earlier
        augmentation of it is undone), and the log says why;
+       1b. each staged DLL is kept out of the other system DLLs' way: the new
+       section makes a DLL longer, and one whose image now reaches the range
+       another system DLL is linked for would be relocated -- copied into
+       private memory -- in every process that loads both (on Windows 2000
+       SP4 + Rollup 1, gdi32 reaches ntdll). The ranges of every DLL in the
+       system directory are read from their headers, and a staged DLL that
+       collides is moved to the nearest free place in the system DLLs' area
+       (exaugment.c: ExAugmentChooseBase, ExAugmentRebase). ntdll, kernel32
+       and user32 never move -- Windows keeps them at one address in every
+       process -- so when one of them collides, the DLL in its way moves,
+       provided it is one this installer writes;
     2. Windows File Protection is made to trust the results: a catalog of
        their hashes, signed under a root made for this one installation, whose
        private keys are destroyed as soon as the catalog is signed
@@ -2659,10 +2672,37 @@ typedef struct _SYSAUG_DLL {
     WCHAR name[64];          /* as the recipe names it, e.g. KERNEL32.DLL        */
     BOOL  staged;            /* the augmented copy is in <install dir>\sysaug      */
     BOOL  wasAugmented;      /* system32 holds an earlier ExWrapper augmentation   */
+    EXA_UINT32 base;         /* the staged image's ImageBase (step 1b may move it) */
+    EXA_UINT32 size;         /* ...and its SizeOfImage                             */
+    EXA_UINT32 originalSize; /* the original's SizeOfImage: what Windows laid out  */
 } SYSAUG_DLL;
+
+/* Step 1b: the preferred ranges of the system directory's DLL images. */
+#define SYSAUG_MAX_SYSTEM_IMAGES   4096u
+#define SYSAUG_IMAGE_NAME_CHARS    40u        /* enough to name a DLL in the log    */
+#define SYSAUG_HEADER_BYTES        4096u      /* the PE headers fit the first page  */
+#define SYSAUG_IMAGE_FILE_DLL      0x2000u    /* IMAGE_FILE_DLL                     */
+#define SYSAUG_USER_SPACE_END      0x80000000u
+/* Where a system DLL may be moved: the area Windows 2000's own system DLLs are
+   linked in, clear of ExWrapper's module block (0x5C000000, build/build.sh)
+   and of what Windows maps near the top of the user address space (the CSRSS
+   shared section, the NLS tables, the PEB and TEBs, KUSER_SHARED_DATA). */
+#define SYSAUG_SYSTEM_DLL_AREA_START 0x60000000u
+#define SYSAUG_SYSTEM_DLL_AREA_END   0x7F000000u
+/* ExWrapper's module block: every module has a slot there (build/build.sh,
+   "WHERE THE MODULES LIVE IN A PROCESS"; tools/check_module_slots.py). */
+#define EXW_MODULE_BLOCK_START       0x5C000000u
+#define EXW_MODULE_BLOCK_END         0x5D000000u
+
+typedef struct _SYSAUG_IMAGE {
+    WCHAR name[SYSAUG_IMAGE_NAME_CHARS];     /* file name (cut short for the log) */
+    BOOL  fullName;                          /* name holds the whole file name    */
+} SYSAUG_IMAGE;
 
 static SYSAUG_DLL g_sysAugDlls[SYSAUG_MAX_DLLS];
 static BYTE       g_sysAugHashes[SYSAUG_MAX_DLLS * EXCAT_SHA1_BYTES];
+static SYSAUG_IMAGE g_systemImages[SYSAUG_MAX_SYSTEM_IMAGES];
+static EXA_RANGE    g_systemImageRanges[SYSAUG_MAX_SYSTEM_IMAGES + 1];   /* + ExWrapper's block */
 static BOOL       g_sysAugComplete;   /* every recipe DLL augmented and trusted (verify line) */
 
 /* Read a whole file into memory from VirtualAlloc (FreeFileData releases it). */
@@ -2794,9 +2834,9 @@ static void ThumbprintText(const BYTE *thumbprint, WCHAR *text)
 }
 
 /* Step 1 for one DLL: augment the machine's original into the staging folder,
-   recording its Authenticode hash. TRUE when staged. */
+   recording the staged image's range. TRUE when staged. */
 static BOOL StageAugmentedDll(SYSAUG_DLL *dll, const char *recipeName, const BYTE *recipe, DWORD recipeSize,
-                              const WCHAR *stageDir, BYTE *hash)
+                              const WCHAR *stageDir)
 {
     static WCHAR systemPath[520], backupPath[520], stagePath[520];
     static EXA_REPORT report;
@@ -2840,6 +2880,10 @@ static BOOL StageAugmentedDll(SYSAUG_DLL *dll, const char *recipeName, const BYT
         return FALSE;
     }
 
+    {
+        EXA_UINT32 originalBase;
+        if (!ExAugmentImageRange(image, imageSize, &originalBase, &dll->originalSize)) dll->originalSize = 0;
+    }
     capacity = imageSize + SYSAUG_OUTPUT_SLACK;
     output = (BYTE *)VirtualAlloc(0, capacity, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (output == 0) {
@@ -2850,8 +2894,8 @@ static BOOL StageAugmentedDll(SYSAUG_DLL *dll, const char *recipeName, const BYT
     status = ExAugmentApply(image, imageSize, (const char *)recipe, recipeSize, recipeName,
                             output, capacity, &outputSize, &report);
     if (status == EXA_OK) {
-        if (WriteWholeFile(stagePath, output, outputSize) &&
-            ExCatAuthenticodeSha1(output, outputSize, hash)) {
+        if (ExAugmentImageRange(output, outputSize, &dll->base, &dll->size) &&
+            WriteWholeFile(stagePath, output, outputSize)) {
             staged = TRUE;
             SysAugLog(dll->name, "augmented", 0);
         } else {
@@ -2869,6 +2913,246 @@ static BOOL StageAugmentedDll(SYSAUG_DLL *dll, const char *recipeName, const BYT
     VirtualFree(output, 0, MEM_RELEASE);
     FreeFileData(image);
     return staged;
+}
+
+/* "0x" and eight upper-case hex digits, NUL-terminated, into text[11]. */
+static void HexAddressText(EXA_UINT32 value, char *text)
+{
+    static const char kDigits[] = "0123456789ABCDEF";
+    int i;
+    text[0] = '0'; text[1] = 'x';
+    for (i = 0; i < 8; i++) text[2 + i] = kDigits[(value >> (28 - 4 * i)) & 15];
+    text[10] = 0;
+}
+
+/* An ASCII detail for the log: "<prefix><name><suffix>", names cut to fit. */
+static void DetailWithName(char *detail, unsigned int capacity, const char *prefix,
+                           const WCHAR *name, const char *suffix)
+{
+    unsigned int at = 0, i;
+    for (i = 0; prefix[i] && at + 1 < capacity; i++) detail[at++] = prefix[i];
+    for (i = 0; name[i] && at + 1 < capacity; i++) detail[at++] = (char)(name[i] < 0x80 ? name[i] : '?');
+    for (i = 0; suffix[i] && at + 1 < capacity; i++) detail[at++] = suffix[i];
+    detail[at] = 0;
+}
+
+/* Windows keeps these at one address in every process (the kernel maps ntdll
+   at its base; kernel32's process and thread start routines and user32's
+   client routines are addresses shared across processes), so step 1b never
+   moves them. */
+static BOOL MustStayAtItsBase(const WCHAR *name)
+{
+    return WSameFileName(name, L"NTDLL.DLL") || WSameFileName(name, L"KERNEL32.DLL") ||
+           WSameFileName(name, L"USER32.DLL");
+}
+
+/* The preferred range of one PE32 DLL image from its headers; FALSE for
+   anything else (EXEs, drivers, files that are not images). */
+static BOOL ReadDllImageRange(const WCHAR *path, EXA_RANGE *range)
+{
+    static BYTE header[SYSAUG_HEADER_BYTES];
+    HANDLE file;
+    DWORD read = 0, peOffset;
+    EXA_UINT32 base, size;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (!ReadFile(file, header, sizeof(header), &read, 0)) read = 0;
+    CloseHandle(file);
+    if (!ExAugmentImageRange(header, read, &base, &size)) return FALSE;
+    peOffset = (DWORD)header[0x3C] | ((DWORD)header[0x3D] << 8) | ((DWORD)header[0x3E] << 16) |
+               ((DWORD)header[0x3F] << 24);                    /* checked by ExAugmentImageRange */
+    if (!((header[peOffset + 4 + 18] | (header[peOffset + 4 + 19] << 8)) & SYSAUG_IMAGE_FILE_DLL))
+        return FALSE;
+    if (size == 0 || base >= SYSAUG_USER_SPACE_END || size > SYSAUG_USER_SPACE_END - base) return FALSE;
+    range->start = base;
+    range->end = base + size;
+    return TRUE;
+}
+
+/* Every DLL image in the system directory, with its preferred range; the
+   staged DLLs count with their augmented ranges. Returns the number found. */
+static unsigned int CollectSystemImageRanges(unsigned int dllCount)
+{
+    static WCHAR pattern[520], path[520];
+    WIN32_FIND_DATAW found;
+    HANDLE search;
+    unsigned int count = 0, i, k;
+
+    PathJoin(pattern, g_sysDir, L"*.*");
+    search = FindFirstFileW(pattern, &found);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            if (count >= SYSAUG_MAX_SYSTEM_IMAGES) break;
+            PathJoin(path, g_sysDir, found.cFileName);
+            if (!ReadDllImageRange(path, &g_systemImageRanges[count])) continue;
+            for (k = 0; found.cFileName[k] && k + 1 < SYSAUG_IMAGE_NAME_CHARS; k++)
+                g_systemImages[count].name[k] = found.cFileName[k];
+            g_systemImages[count].name[k] = 0;
+            g_systemImages[count].fullName = found.cFileName[k] == 0;
+            count++;
+        } while (FindNextFileW(search, &found));
+        FindClose(search);
+    }
+    for (i = 0; i < dllCount; i++) {
+        SYSAUG_DLL *dll = &g_sysAugDlls[i];
+        if (!dll->staged) continue;
+        for (k = 0; k < count; k++)
+            if (g_systemImages[k].fullName && WSameFileName(g_systemImages[k].name, dll->name)) break;
+        if (k == count) {
+            if (count >= SYSAUG_MAX_SYSTEM_IMAGES) continue;
+            WCopy(g_systemImages[count].name, dll->name);
+            g_systemImages[count].fullName = TRUE;
+            count++;
+        }
+        g_systemImageRanges[k].start = dll->base;
+        g_systemImageRanges[k].end = dll->base + dll->size;
+    }
+    return count;
+}
+
+/* The staged DLL a system image is, or 0. */
+static SYSAUG_DLL *StagedDllForImage(unsigned int image, unsigned int dllCount)
+{
+    unsigned int i;
+    if (!g_systemImages[image].fullName) return 0;
+    for (i = 0; i < dllCount; i++)
+        if (g_sysAugDlls[i].staged && WSameFileName(g_sysAugDlls[i].name, g_systemImages[image].name))
+            return &g_sysAugDlls[i];
+    return 0;
+}
+
+/* The image index of a staged DLL (CollectSystemImageRanges put each there). */
+static unsigned int ImageForStagedDll(const SYSAUG_DLL *dll, unsigned int imageCount)
+{
+    unsigned int k;
+    for (k = 0; k < imageCount; k++)
+        if (g_systemImages[k].fullName && WSameFileName(g_systemImages[k].name, dll->name)) return k;
+    return imageCount;
+}
+
+/* Move one staged DLL to the nearest free place; TRUE when moved. The image
+   table (with ExWrapper's module block after its last entry) is updated. */
+static BOOL MoveStagedDll(SYSAUG_DLL *dll, unsigned int image, unsigned int imageCount,
+                          const WCHAR *stageDir, const WCHAR *reachedName)
+{
+    static WCHAR stagePath[520];
+    static EXA_REPORT report;
+    static char detail[160];
+    char from[11], to[11];
+    EXA_RANGE own = g_systemImageRanges[image];
+    EXA_UINT32 newBase;
+    BYTE *data = 0;
+    DWORD size = 0;
+    EXA_STATUS status;
+    BOOL moved = FALSE;
+    unsigned int at;
+
+    /* The DLL's own entry does not count while its new place is chosen. */
+    g_systemImageRanges[image].start = g_systemImageRanges[image].end = 0;
+    if (!ExAugmentChooseBase(g_systemImageRanges, imageCount + 1, dll->size, dll->base,
+                             SYSAUG_SYSTEM_DLL_AREA_START, SYSAUG_SYSTEM_DLL_AREA_END, &newBase)) {
+        g_systemImageRanges[image] = own;
+        SysAugLog(dll->name, "no free place to move it to; it is relocated where it collides", 0);
+        return FALSE;
+    }
+    PathJoin(stagePath, stageDir, dll->name);
+    if (!ReadFileData(stagePath, &data, &size)) {
+        g_systemImageRanges[image] = own;
+        SysAugLog(dll->name, "cannot read the staged copy to move it", 0);
+        return FALSE;
+    }
+    status = ExAugmentRebase(data, size, newBase, &report);
+    if (status == EXA_OK && WriteWholeFile(stagePath, data, size)) {
+        HexAddressText(dll->base, from);
+        HexAddressText(newBase, to);
+        DetailWithName(detail, sizeof(detail), "its additions reached the range of ", reachedName, "");
+        at = 0;
+        while (detail[at]) at++;
+        if (at + 30 < sizeof(detail)) {
+            const char *middle = "; from ";
+            unsigned int i;
+            for (i = 0; middle[i]; i++) detail[at++] = middle[i];
+            for (i = 0; from[i]; i++) detail[at++] = from[i];
+            detail[at++] = ' '; detail[at++] = 't'; detail[at++] = 'o'; detail[at++] = ' ';
+            for (i = 0; to[i]; i++) detail[at++] = to[i];
+            detail[at] = 0;
+        }
+        SysAugLog(dll->name, "moved", detail);
+        dll->base = newBase;
+        g_systemImageRanges[image].start = newBase;
+        g_systemImageRanges[image].end = newBase + dll->size;
+        moved = TRUE;
+    } else {
+        g_systemImageRanges[image] = own;
+        SysAugLog(dll->name, status == EXA_OK ? "cannot write the moved copy" : "cannot be moved",
+                  status == EXA_OK ? 0 : report.message);
+    }
+    FreeFileData(data);
+    return moved;
+}
+
+/* Step 1b (see the section header). */
+static void PlaceAugmentedDlls(const WCHAR *stageDir, unsigned int dllCount)
+{
+    static char detail[160];
+    unsigned int imageCount = CollectSystemImageRanges(dllCount), i;
+
+    /* ExWrapper's own module block, after the last image: nothing moves there. */
+    g_systemImageRanges[imageCount].start = EXW_MODULE_BLOCK_START;
+    g_systemImageRanges[imageCount].end = EXW_MODULE_BLOCK_END;
+
+    for (i = 0; i < dllCount; i++) {
+        SYSAUG_DLL *dll = &g_sysAugDlls[i], *mover;
+        unsigned int image, other, moverImage;
+        if (!dll->staged) continue;
+        image = ImageForStagedDll(dll, imageCount);
+        if (image == imageCount) continue;
+        /* Only what the additions reach counts: [base + original size, base +
+           size). A range two of Windows' own DLLs already shared (DLLs never
+           loaded together) is Windows' layout, not ExWrapper's to change. */
+        for (other = 0; other < imageCount; other++) {
+            EXA_RANGE grown;
+            if (other == image) continue;
+            grown.start = g_systemImageRanges[image].start + dll->originalSize;
+            grown.end = g_systemImageRanges[image].end;
+            if (grown.start < grown.end &&
+                g_systemImageRanges[other].start < grown.end && grown.start < g_systemImageRanges[other].end)
+                break;
+        }
+        if (other == imageCount) continue;                         /* out of everyone's way */
+        mover = dll;
+        moverImage = image;
+        if (MustStayAtItsBase(dll->name)) {
+            mover = StagedDllForImage(other, dllCount);
+            if (mover == 0 || MustStayAtItsBase(mover->name)) {
+                DetailWithName(detail, sizeof(detail), "its additions reach the range of ",
+                               g_systemImages[other].name, ", which is relocated where both load");
+                SysAugLog(dll->name, "kept at its base", detail);
+                continue;
+            }
+            moverImage = ImageForStagedDll(mover, imageCount);
+            MoveStagedDll(mover, moverImage, imageCount, stageDir, dll->name);
+        } else {
+            MoveStagedDll(mover, moverImage, imageCount, stageDir, g_systemImages[other].name);
+        }
+    }
+}
+
+/* Step 1c: the Authenticode hash of one staged DLL, for this installation's
+   catalog. TRUE when computed. */
+static BOOL HashStagedDll(const SYSAUG_DLL *dll, const WCHAR *stageDir, BYTE *hash)
+{
+    static WCHAR stagePath[520];
+    BYTE *data = 0;
+    DWORD size = 0;
+    BOOL ok;
+    PathJoin(stagePath, stageDir, dll->name);
+    if (!ReadFileData(stagePath, &data, &size)) return FALSE;
+    ok = ExCatAuthenticodeSha1(data, size, hash) != 0;
+    FreeFileData(data);
+    return ok;
 }
 
 /* Step 2: this installation's root and catalog for the staged DLLs, installed.
@@ -2929,12 +3213,27 @@ static void AugmentSystemDlls(HKEY record)
         for (i = 0; recipeName[i] && i < 63; i++) dll->name[i] = (WCHAR)(BYTE)recipeName[i];
         dll->name[i] = 0;
         dll->staged = dll->wasAugmented = FALSE;
-        dll->staged = StageAugmentedDll(dll, recipeName, recipe, recipeSize, stageDir,
-                                        g_sysAugHashes + EXCAT_SHA1_BYTES * stagedCount);
-        if (dll->staged) stagedCount++;
+        dll->base = dll->size = 0;
+        dll->staged = StageAugmentedDll(dll, recipeName, recipe, recipeSize, stageDir);
         Pump();                                   /* keep the window responsive */
     }
     FreeFileData(recipe);
+
+    /* 1b. Keep each of them out of the other system DLLs' way. */
+    PlaceAugmentedDlls(stageDir, dllCount);
+    Pump();
+
+    /* 1c. Their hashes, as they will be installed. */
+    for (i = 0; i < dllCount; i++) {
+        SYSAUG_DLL *dll = &g_sysAugDlls[i];
+        if (!dll->staged) continue;
+        if (HashStagedDll(dll, stageDir, g_sysAugHashes + EXCAT_SHA1_BYTES * stagedCount)) {
+            stagedCount++;
+        } else {
+            dll->staged = FALSE;
+            SysAugLog(dll->name, "cannot read the staged copy back", 0);
+        }
+    }
 
     /* 2. Make Windows File Protection trust exactly those files. */
     trusted = stagedCount > 0 && InstallMachineTrust(record, stagedCount);

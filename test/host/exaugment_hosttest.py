@@ -29,6 +29,16 @@ section byte-for-byte. This suite:
     function the DLL lacks, malformed routine code or calls are refused;
   * runs it on corrupted images (truncations, random byte flips): it must never
     read or write out of bounds (the sanitizers) and never crash;
+  * holds the placement functions the installer keeps each augmented DLL out
+    of the other system DLLs' way with to a model: ExAugmentChooseBase over
+    random layouts (the nearest free base, below before above, inside the
+    window, on the allocation granularity), ExAugmentRebase on every
+    augmented DLL against pefile's own relocation of the same image (moved
+    down one granule and far away; moved back it is byte-identical), its
+    refusals leaving the image untouched (no relocations, a malformed block,
+    an unknown relocation type, a base off the granularity), and the
+    Windows 2000 case that needs it: gdi32's additions reach ntdll, and the
+    nearest free place below is chosen;
   * applies the committed recipe (build/sysdlls.recipe) to Internet Explorer 6
     SP1's shlwapi.dll, urlmon.dll and comctl32.dll -- the files ExWrapper's
     setup requires and augments on the user's machine -- and checks that every
@@ -519,10 +529,210 @@ def internet_explorer_6_dlls():
             file_name, result["added"], result["native"], result["moved"], result["names"]))
 
 
+# ---------------------------------------------------------------------------
+# Placement: ExAugmentImageRange, ExAugmentChooseBase, ExAugmentRebase.
+# ---------------------------------------------------------------------------
+GRANULARITY = 0x10000
+
+
+def choose(size, preferred, lowest, highest, occupied):
+    arguments = [DRIVER, "--choose", "%x" % size, "%x" % preferred, "%x" % lowest, "%x" % highest]
+    arguments += ["%x-%x" % (start, end) for start, end in occupied]
+    line = subprocess.run(arguments, check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+    if line == "found=0":
+        return None
+    return int(line.split("base=")[1], 16)
+
+
+def choose_model(size, preferred, lowest, highest, occupied):
+    """The contract of ExAugmentChooseBase, written out plainly."""
+    if lowest % GRANULARITY:
+        lowest += GRANULARITY - lowest % GRANULARITY
+    if size == 0 or highest <= lowest or size > highest - lowest:
+        return None
+    origin = preferred - preferred % GRANULARITY
+
+    def fits(base):
+        return (lowest <= base and base + size <= highest and
+                not any(start < base + size and base < end for start, end in occupied))
+
+    distance = 0
+    while True:
+        below, above = origin - distance, origin + distance
+        below_exists = origin >= lowest and origin - lowest >= distance
+        above_exists = above <= 0xFFFFFFFF and above <= highest - size
+        if not below_exists and not above_exists:
+            return None
+        if below_exists and fits(below):
+            return below
+        if distance and above_exists and fits(above):
+            return above
+        distance += GRANULARITY
+
+
+def choose_base_checks():
+    # Hand-made cases.
+    check(choose(0x41000, 0x77F40000, 0x60000000, 0x7F000000, []) == 0x77F40000,
+          "choose: a free preferred base is kept")
+    check(choose(0x41000, 0x77F40000, 0x60000000, 0x7F000000,
+                 [(0x77E10000, 0x77E7C000), (0x77F80000, 0x78000000)])
+          == 0x77F30000, "choose: gdi32 grown into ntdll goes one granule down")
+    check(choose(0x10000, 0x10000000, 0x0F000000, 0x11000000,
+                 [(0x10000000, 0x10010000)]) == 0x0FFF0000,
+          "choose: equal distances prefer below")
+    check(choose(0x20000, 0x10000000, 0x0F000000, 0x11000000,
+                 [(0x0FFF0000, 0x10020000)]) == 0x10020000,
+          "choose: the nearest place wins, above when it is nearer")
+    check(choose(0x20000, 0x10000000, 0x10000000, 0x11000000,
+                 [(0x10000000, 0x10010000)]) == 0x10010000,
+          "choose: above when nothing below fits")
+    check(choose(0x20000, 0x10000000, 0x10000000, 0x10030000,
+                 [(0x10000000, 0x10030000)]) is None, "choose: none when the window is full")
+    check(choose(0x30000, 0x10000000, 0x10000000, 0x10020000, []) is None,
+          "choose: none when the image is larger than the window")
+    check(choose(0x10000, 0x10008000, 0x10000000, 0x10100000, []) == 0x10000000,
+          "choose: an unaligned preferred base counts from the granule below")
+    check(choose(0x10000, 0x10000000, 0x10000001, 0x10100000, []) == 0x10010000,
+          "choose: an unaligned window start counts from the granule above")
+    check(choose(0x10000, 0xFFFF0000, 0xFFF00000, 0xFFFFFFFF, []) == 0xFFFE0000,
+          "choose: the top of the address space is no overflow")
+    check(choose(0x10000, 0, 0, 0x30000, [(0, 0x20000)]) == 0x20000,
+          "choose: the bottom of the address space is no underflow")
+    # Random layouts against the model.
+    generator = random.Random(1527)
+    agreed = 0
+    for case in range(1500):
+        lowest = generator.randrange(0, 0x100) * GRANULARITY + generator.choice([0, 0, 0x123])
+        highest = lowest + generator.randrange(1, 0x60) * GRANULARITY + generator.choice([0, 0x800])
+        size = generator.choice([0x1000, 0x10000, 0x41000, 0x80000, generator.randrange(1, 0x300000)])
+        preferred = generator.randrange(max(0, lowest - 0x100000), highest + 0x100000)
+        occupied = []
+        for _ in range(generator.randrange(0, 12)):
+            start = generator.randrange(max(0, lowest - 0x80000), highest + 0x80000)
+            occupied.append((start, start + generator.randrange(1, 0x200000)))
+        ours, model = choose(size, preferred, lowest, highest, occupied), choose_model(size, preferred, lowest, highest, occupied)
+        if ours == model:
+            agreed += 1
+        elif agreed + 20 > case:
+            print("   choose(%x, %x, %x, %x, %s): ours %s model %s" % (size, preferred, lowest, highest, occupied, ours, model))
+    check(agreed == 1500, "choose: 1500 random layouts agree with the model (%d)" % agreed)
+
+
+def image_range(path):
+    line = subprocess.run([DRIVER, "--range", path], check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+    if line == "found=0":
+        return None
+    fields = dict(item.split("=", 1) for item in line.split())
+    return int(fields["base"], 16), int(fields["size"], 16)
+
+
+def rebase(path, new_base, output):
+    line = subprocess.run([DRIVER, "--rebase", path, "%x" % new_base, output], check=True,
+                          stdout=subprocess.PIPE).stdout.decode().strip()
+    fields = dict(item.split("=", 1) for item in line.split(" ") if "=" in item)
+    return fields
+
+
+def relocated_by_pefile(path, new_base):
+    """pefile's own relocation of the image, as section data by name."""
+    pe = pefile.PE(path)
+    pe.relocate_image(new_base)
+    return {section.Name: section.get_data() for section in pe.sections}
+
+
+def rebase_checks(augmented_paths):
+    for dll, path in augmented_paths:
+        original = open(path, "rb").read()
+        found = image_range(path)
+        check(found is not None, "%s: its range is read" % dll)
+        if not found:
+            continue
+        base, size = found
+        pe = pefile.PE(path, fast_load=True)
+        check((base, size) == (pe.OPTIONAL_HEADER.ImageBase, pe.OPTIONAL_HEADER.SizeOfImage),
+              "%s: ExAugmentImageRange reads ImageBase and SizeOfImage" % dll)
+        for new_base in (base - GRANULARITY, 0x60000000 if base != 0x60000000 else 0x61000000):
+            moved_path = os.path.join(WORK, "%s.%08x" % (dll, new_base))
+            result = rebase(path, new_base, moved_path)
+            check(result.get("status") == "0", "%s: moved to 0x%08X (%s)" % (dll, new_base, result.get("message")))
+            if result.get("status") != "0":
+                continue
+            moved = pefile.PE(moved_path)
+            expected = relocated_by_pefile(path, new_base)
+            same_sections = all(section.get_data() == expected.get(section.Name) for section in moved.sections)
+            check(same_sections, "%s: every section at 0x%08X is pefile's relocation of it" % (dll, new_base))
+            check(moved.OPTIONAL_HEADER.ImageBase == new_base, "%s: ImageBase 0x%08X" % (dll, new_base))
+            check(checksum_ok(moved_path), "%s: checksum at 0x%08X" % (dll, new_base))
+            check(moved.FILE_HEADER.TimeDateStamp == pe.FILE_HEADER.TimeDateStamp,
+                  "%s: time stamp left as the augmentation set it" % dll)
+            _, moved_exports = exports(moved_path)
+            _, original_exports = exports(path)
+            check(moved_exports == original_exports, "%s: exports unchanged at 0x%08X" % (dll, new_base))
+            back_path = moved_path + ".back"
+            back = rebase(moved_path, base, back_path)
+            check(back.get("status") == "0" and open(back_path, "rb").read() == original,
+                  "%s: moved back it is byte-identical" % dll)
+        # Refusals leave the image exactly as it was.
+        odd = rebase(path, base + 0x1000, "-")
+        check(odd.get("status") == "2" and odd.get("unchanged") == "1",
+              "%s: a base off the allocation granularity is refused, image untouched" % dll)
+        refused_cases = []
+        stripped = bytearray(original)
+        characteristics = pe.FILE_HEADER.get_field_absolute_offset("Characteristics")
+        stripped[characteristics] |= 0x01
+        refused_cases.append(("relocations stripped", stripped))
+        directory = pe.OPTIONAL_HEADER.DATA_DIRECTORY[5]
+        if directory.Size >= 8:
+            reloc_offset = pe.get_offset_from_rva(directory.VirtualAddress)
+            malformed = bytearray(original)
+            malformed[reloc_offset + 4:reloc_offset + 8] = (0x7FFFFFF0).to_bytes(4, "little")
+            refused_cases.append(("a relocation block of impossible size", malformed))
+            unknown = bytearray(original)
+            unknown[reloc_offset + 8:reloc_offset + 10] = (0x9000 | 0x10).to_bytes(2, "little")
+            refused_cases.append(("a relocation type it does not apply", unknown))
+            outside = bytearray(original)
+            outside[reloc_offset:reloc_offset + 4] = (0x7FFF0000).to_bytes(4, "little")
+            refused_cases.append(("a fix-up outside the file's data", outside))
+        for what, data in refused_cases:
+            case_path = os.path.join(WORK, dll + ".refused")
+            open(case_path, "wb").write(bytes(data))
+            result = rebase(case_path, base - GRANULARITY, "-")
+            check(result.get("status") == "4" and result.get("unchanged") == "1",
+                  "%s: %s is refused, image untouched (%s)" % (dll, what, result))
+
+
+def windows_2000_placement_checks(augmented_paths):
+    """The case the installer's step 1b exists for: on Windows 2000 SP4 +
+    Rollup 1 gdi32's additions reach ntdll's base; among the augmented set,
+    the nearest free place below is one granule down."""
+    ranges = {}
+    for dll, path in augmented_paths:
+        found = image_range(path)
+        if found:
+            ranges[dll.upper()] = (found[0], found[0] + found[1])
+    if "GDI32.DLL" not in ranges or "NTDLL.DLL" not in ranges:
+        return
+    gdi, ntdll = ranges["GDI32.DLL"], ranges["NTDLL.DLL"]
+    grows_into_ntdll = gdi[0] < ntdll[1] and ntdll[0] < gdi[1]
+    print("   gdi32 augmented: 0x%08X-0x%08X, ntdll 0x%08X-0x%08X%s" % (
+        gdi[0], gdi[1], ntdll[0], ntdll[1], " (they overlap)" if grows_into_ntdll else ""))
+    if not grows_into_ntdll:
+        return
+    others = [r for name, r in ranges.items() if name != "GDI32.DLL"]
+    chosen = choose(gdi[1] - gdi[0], gdi[0], 0x60000000, 0x7F000000, others + [(0x5C000000, 0x5D000000)])
+    check(chosen == gdi[0] - GRANULARITY, "gdi32: the nearest free place is one granule below (%s)" %
+          (hex(chosen) if chosen is not None else None))
+
+
 def main():
     build()
+    choose_base_checks()
     recipe_path = real_dlls()
     if recipe_path:
+        augmented_paths = [(dll, os.path.join(WORK, dll)) for dll in sorted(os.listdir(PRISTINE))
+                           if os.path.exists(os.path.join(WORK, dll))]
+        rebase_checks(augmented_paths)
+        windows_2000_placement_checks(augmented_paths)
         edited_recipe_checks(recipe_path)
         edited_routine_checks(recipe_path)
         corrupted_image_checks(recipe_path)

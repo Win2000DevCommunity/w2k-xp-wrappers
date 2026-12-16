@@ -130,7 +130,14 @@ their old bases (0x10000000 to 0x30000000) each Supermium process carried
 about 220 MB of private copies of chrome.dll, and a machine with 1 GB ran out
 of memory within a minute. `tools/check_module_slots.py` checks the layout on
 every build and when the package is assembled (no module outside the block,
-off its slot boundary, larger than its slot or overlapping another).
+off its slot boundary, larger than its slot or overlapping another). The same
+holds for the system DLLs the installer augments: the new export section makes
+each one longer, and one whose image would reach another system DLL's range
+(on Windows 2000 SP4 + Rollup 1, gdi32 reached ntdll) is moved by the
+installer to the nearest free place in the system DLLs' area, after reading
+every system DLL's range on the machine itself (`exwrapsetup.c` Section 10d,
+step 1b; `exaugment.c`). `test/imagebasetest.c` (IMGBASE.EXE) checks on the
+target that every module a program loads sits at the address it is linked for.
 
 ### Modules implemented so far (all validated W2K-shim == XP-native)
 
