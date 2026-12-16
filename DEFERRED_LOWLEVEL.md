@@ -496,7 +496,7 @@ kernel's table held one whole name per running process, each with the table's re
 the next class 5 query let the ended ones go. Mypal 78 (both builds) shows about:performance's task
 list; Chrome 49 starts with its sandbox and writes its crash dump as before.
 
-### A15. The power button: Windows XP's orderly shutdown (POWER_USER_NOTIFY_SHUTDOWN) -- FOUND, NOT BUILT (2026-12-16)
+### A15. The power button: Windows XP's orderly shutdown (POWER_USER_NOTIFY_SHUTDOWN) -- FOUND, USER-MODE SIDE REVERSE-ENGINEERED, NOT BUILT (2026-12-16)
 Found while comparing Chrome 49's shutdown on the two systems: after Windows shut down with Chrome
 running, Chrome on Windows 2000 opened with "Restore pages? Chrome didn't shut down correctly", on
 XP it did not. Chrome itself behaves the same on both: shut down from the Start menu, Windows 2000
@@ -519,6 +519,32 @@ on Windows 2000 (win32k and winlogon there have none) that starts XP's orderly s
 Windows 2000's own action kept as the fallback -- a change to how the whole machine shuts down,
 for every program, not taken without the user's go-ahead. Until then: shut down from the Start
 menu, which every program on Windows 2000 is told about as on XP.
+
+*Go-ahead given (2026-12-16); the user-mode side reverse-engineered, not built yet.* Both
+systems' win32k hand the event to winlogon the same way: XP's xxxUserPowerEventCalloutWorker
+(win32k 5.1.2600.5512 with its symbols), for PsW32EventCode, posts WM_LOGONNOTIFY (0x4C) with
+wParam 10 and the event code as lParam to winlogon's SAS window (gspwndLogonNotify). The
+difference is winlogon. Windows 2000's winlogon (5.0.2195.6997, the Rollup 1 file) routes
+wParam 10 through its jump table to its power-event handler, which knows three bits of the code
+-- 2 (play the power event's sound, else Beep), 1 (a hard-error message box) and 4 (a COM
+notification) -- and ignores POWER_USER_NOTIFY_BUTTON (0x08) and POWER_USER_NOTIFY_SHUTDOWN
+(0x10). XP's winlogon (5.1.2600.5512 with its symbols; SasPowerEvent, its code interleaved with
+the activation code's indirect jumps) tests 0x18 as well: unless a shutdown is already under
+way or winlogon is in a state that excludes it, it changes state for the SAS, calls
+ShellACPIPowerButtonPressed (the "ask" dialog for 0x08, the answer "shut down" for 0x10), and
+takes the answer down its own logoff/shutdown path -- the one the Start menu's ExitWindowsEx
+reaches, every program asked with WM_QUERYENDSESSION. What building it takes on Windows 2000:
+code inside winlogon that answers wParam 10 / 0x10 by starting that same path. Winlogon's
+documented extension point for such code is a notification package (Winlogon\Notify, loaded
+by winlogon at start-up), which could subclass the SAS window in winlogon's own process; the
+request it would then make is the one Windows 2000's winlogon already serves -- its LOGON_LOGOFF
+handler stores the request's flags as the terminal's logoff flags and routes
+WLX_SAS_TYPE_USER_LOGOFF -- but the exact flags the system passes with a Start-menu shutdown
+must be taken from Windows 2000's own code first (they are set where ExitWindowsEx's request
+reaches winlogon), not guessed: a mistake there runs in winlogon, at every shutdown, on every
+machine. The power policy needs the same care: Windows 2000's Power Options writes
+PowerActionShutdownOff for "power off", so the policy would be translated to XP's (None + the
+event) whenever it is written.
 
 ---
 
@@ -4504,15 +4530,25 @@ holds the placement to a model (1,500 random layouts) and the rebase to pefile's
 of every augmented DLL at two new bases (byte-identical when moved back; refusals leave the
 image untouched). `test/imagebasetest.c` (IMGBASE.EXE) loads the augmented system DLLs and the
 modules XP functions forward to, and compares every loaded module's address with its file's
-ImageBase: 63 of 63 on Windows 2000 (62 of 63 before -- gdi32), 36 of 36 on XP SP3.
+ImageBase: 63 of 63 on Windows 2000 (62 of 63 before -- gdi32), 36 of 36 on XP SP3. Upgrade
+acceptance run #71 (its own Windows 2000 install with Office 2010): IMGBASE 63 of 63, STACKBT 11
+of 11, SIDSTR 91 of 91, every earlier test as before, all 10 Office applications started, OFFDOC
+38 of 38; the uninstall check after it clean (26 originals back, gdi32 among them at its own
+address).
 
 **Results.** Supermium starts, renders the lab pages (layout, columns, web fonts, images, canvas,
 SVG, video, workers, WebSocket, storage), runs LTRACE sessions of four minutes and more with no
-unhandled exception, and browses for well over the minute that used to end it. The lab page's
+unhandled exception, and browses for well over the minute that used to end it: a session of more
+than 50 minutes with five tabs open at once (the lab page, a long article in two columns with a
+web font, text in fifteen scripts including Arabic, Hebrew, Thai, Devanagari and CJK, the media
+page, a PDF in Chromium's own viewer) ended only when the browser was closed. The lab page's
 failures are timeouts that XP's run shows too (the emulated processor is slow: requests leave the
 page more than 30 seconds after it started). As on XP: the GPU process gives up on ANGLE in the
-virtual machine and Chromium falls back to software drawing, and the network service process
-sometimes exits after about 37 seconds and is started again.
+virtual machine and Chromium falls back to software drawing; the network service process
+sometimes exits after about 37 seconds and is started again; the media page's four clips show
+their first frame and report "0 of 4 played" on both systems (the virtual machines' sound
+device); the first navigation after the machine starts takes the better part of a minute or more
+on both.
 
 **Left (deferred):** a console window opens when Supermium is started with `--enable-logging`
 from a command prompt: Chromium calls AttachConsole(ATTACH_PARENT_PROCESS), which Windows 2000's
