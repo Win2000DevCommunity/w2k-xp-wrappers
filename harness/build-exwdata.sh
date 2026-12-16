@@ -147,6 +147,16 @@
 #                      -> ExNtos.sys) and psapi's GetProcessImageFileNameW/A
 #                      built on it: the whole "\Device\..." name, the size
 #                      and access rules, Windows XP's buffer-too-small answers
+#   STACKBT.EXE        on-target test of Windows XP's stack traces: kernel32's
+#                      and ntdll's RtlCaptureStackBackTrace and ntdll's
+#                      RtlWalkFrameChain (-> ExNtdll), each check in a child
+#                      process: a known chain, a NULL hash, the 64-frame
+#                      limit, the walk's stops at a broken chain, a return
+#                      address on the stack and one outside every module
+#   SIDSTR.EXE         on-target test of Windows XP's SID strings:
+#                      ConvertStringSidToSidW / A (-> ExAdvapi) with the
+#                      SDDL two-letter SID strings, the numeric form, the
+#                      last-error and memory contract, four threads at once
 #   RAWINPT.EXE       on-target test of Windows XP's raw input in user32
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
@@ -325,6 +335,10 @@ PROCESS_NAME_TEST_BINARY="$REPO_DIR/build/procnametest.exe"
 [ -f "$PROCESS_NAME_TEST_BINARY" ] || fail "missing $PROCESS_NAME_TEST_BINARY (run build/build.sh)"
 PROCESS_IMAGE_TEST_BINARY="$REPO_DIR/build/procimagetest.exe"
 [ -f "$PROCESS_IMAGE_TEST_BINARY" ] || fail "missing $PROCESS_IMAGE_TEST_BINARY (run build/build.sh)"
+STACK_TRACE_TEST_BINARY="$REPO_DIR/build/stacktracetest.exe"
+[ -f "$STACK_TRACE_TEST_BINARY" ] || fail "missing $STACK_TRACE_TEST_BINARY (run build/build.sh)"
+SID_STRING_TEST_BINARY="$REPO_DIR/build/sidstringtest.exe"
+[ -f "$SID_STRING_TEST_BINARY" ] || fail "missing $SID_STRING_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
@@ -458,6 +472,8 @@ mcopy -o -i "$FAT_TARGET" "$EXTENDED_PROCESS_TEST_BINARY"    "::/EXTPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$EXTENDED_HANDLE_TEST_BINARY"     "::/HANDLEX.EXE"
 mcopy -o -i "$FAT_TARGET" "$PROCESS_NAME_TEST_BINARY"        "::/PNAMES.EXE"
 mcopy -o -i "$FAT_TARGET" "$PROCESS_IMAGE_TEST_BINARY"       "::/PIMAGE.EXE"
+mcopy -o -i "$FAT_TARGET" "$STACK_TRACE_TEST_BINARY"         "::/STACKBT.EXE"
+mcopy -o -i "$FAT_TARGET" "$SID_STRING_TEST_BINARY"          "::/SIDSTR.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"

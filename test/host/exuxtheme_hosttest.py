@@ -50,17 +50,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pefile  # noqa: E402
-from pe_emulator import EmulationError, PeEmulator, relocated_copy  # noqa: E402
-from hosttest_common import ROOT, temporary_path  # noqa: E402
+from pe_emulator import EmulationError, PeEmulator  # noqa: E402
+from hosttest_common import ROOT  # noqa: E402
 
 XP_UXTHEME = os.environ.get("EXW_XP_UXTHEME", "/tmp/claude-0/uxre/uxtheme.dll")
 EXUXTHEME = os.environ.get("EXW_EXUXTHEME", os.path.join(ROOT, "build", "uxtheme.dll"))
 
-# ExUxTheme's preferred base (0x21000000) lies inside the emulator's heap, so
-# the suite runs a copy of the shipped file relocated to this base -- the same
-# code, its relocations applied as the Windows loader applies them when it has
-# to move a DLL.
-EX_TEST_BASE = 0x41000000
+# The suite runs the shipped file at its own preferred base (0x5C3C0000, its
+# slot in the module block described in build/build.sh): nothing the emulator
+# maps lies there, and XP's uxtheme.dll keeps its own base (0x5AD70000).
 
 # uxtheme.dll 6.0.2900.5512's globals DllMain (GlobalsStartup) sets.
 XP_GLOBAL_APP_INFO = 0x5ADA1000             # CAppInfo *g_pAppInfo
@@ -816,8 +814,7 @@ class Suite:
         self.em = PeEmulator()
         self.world = World(self.em)
         serve(self.em, self.world)
-        ex_path = relocated_copy(EXUXTHEME, EX_TEST_BASE,
-                                 temporary_path("exuxtheme-under-test-%d.dll" % os.getpid()))
+        ex_path = EXUXTHEME
         self.xp_base = self.em.load(XP_UXTHEME)
         self.ex_base = self.em.load(ex_path)
         set_up_xp_globals(self.em)

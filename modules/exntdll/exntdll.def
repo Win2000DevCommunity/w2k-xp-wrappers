@@ -30,7 +30,9 @@ EXPORTS
     _CIsqrt=ExNtdll_CIsqrt
     _CIlog=ExNtdll_CIlog
     RtlCaptureContext=ExNtdllRtlCaptureContext
+    ; --- stack traces, Windows XP's (exntdll_stacktrace.c) ---
     RtlCaptureStackBackTrace=ExNtdllRtlCaptureStackBackTrace
+    RtlWalkFrameChain=ExNtdllRtlWalkFrameChain
     _vsnwprintf=ExNtdll_vsnwprintf
     NtSuspendProcess=ExNtdllNtSuspendProcess
     NtResumeProcess=ExNtdllNtResumeProcess

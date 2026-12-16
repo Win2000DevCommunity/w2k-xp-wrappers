@@ -268,6 +268,18 @@ rem     Mypal imports GetProcessImageFileNameW: the "\Device\..." name, the
 rem     size and access rules, the buffer-too-small answers
 if exist %SRC%\PIMAGE.EXE %SRC%\PIMAGE.EXE
 if exist %SRC%\PIMAGE.EXE echo GAES3-PIMAGE-RC=%errorlevel% >COM1
+rem     Windows XP's stack traces: kernel32's and ntdll's
+rem     RtlCaptureStackBackTrace and ntdll's RtlWalkFrameChain (-> ExNtdll),
+rem     which every Chromium-based browser calls all the time -- a known
+rem     chain, a NULL hash, the 64-frame limit, and the walk's stops at a
+rem     broken chain (Supermium 150 died in the walk ExWrapper had before)
+if exist %SRC%\STACKBT.EXE %SRC%\STACKBT.EXE
+if exist %SRC%\STACKBT.EXE echo GAES3-STACKBT-RC=%errorlevel% >COM1
+rem     Windows XP's SID strings: ConvertStringSidToSidW / A (-> ExAdvapi)
+rem     read the SDDL two-letter SID strings ("WD", "BA", "LA", ...) as XP's
+rem     do; Supermium 150 converts "WD" at start-up
+if exist %SRC%\SIDSTR.EXE %SRC%\SIDSTR.EXE
+if exist %SRC%\SIDSTR.EXE echo GAES3-SIDSTR-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

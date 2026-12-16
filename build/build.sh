@@ -13,10 +13,28 @@
 # and the file carries no post-W2K header flags.
 #
 # Every module is a directory under ../modules/<dir> holding <dir>.c and
-# <dir>.def. The MODULES list maps each to its published DLL name and a
-# distinct preferred image base (so nothing is relocated when several are
-# loaded into one process), plus, optionally, the extra import libraries
-# only that module links against (comma-separated).
+# <dir>.def. The MODULES list maps each to its published DLL name and its
+# preferred image base, plus, optionally, the extra import libraries only that
+# module links against (comma-separated).
+#
+# WHERE THE MODULES LIVE IN A PROCESS
+# Every module has a slot of its own in one block, 0x5C000000-0x5CFFFFFF:
+# ExCore at 0x5C000000 and each module 256 KB (0x40000) after the one before,
+# in the order of the list (check_module_slots below fails the build when a
+# module outgrows its slot). Windows 2000 places none of its own DLLs there
+# (its system32 leaves 0x50150000-0x5D300000 free), and the block lies in
+# what Windows XP keeps for its system DLLs, which programs written for XP
+# avoid. Programs place their own DLLs from 0x10000000 up -- the linker's
+# default for a DLL -- and big ones across the low gigabyte: Supermium's
+# chrome.dll at 0x1A000000-0x27DD3000 (221 MB), Chrome 49's chrome_child.dll
+# and Steam's libcef.dll at 0x10000000, Office 2010's at 0x10000000-
+# 0x4A000000. A module of ours inside such a DLL's range made Windows load
+# that DLL elsewhere and apply its relocations, which turns every page with
+# an address in it into a private copy in every process: Supermium's
+# chrome.dll then took 220 MB of private memory in each of its processes, a
+# 1 GB machine ran out of memory within a minute, and Supermium discarded its
+# tabs and failed. ExCore at 0x10000000 alone moved the first 0x10000000 DLL
+# of every program.
 #============================================================================
 set -e
 cd "$(dirname "$0")"
@@ -47,34 +65,34 @@ LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /node
 
 # dir : published DLL name : preferred image base [: extra import libraries]
 MODULES="
-exkernel:ExKernel:0x11000000
-exadvapi:ExAdvapi:0x12000000
-exshlwap:ExShlwap:0x17000000
-excomctl:ExComctl:0x1C000000
-exmsvcrt:ExMsvcrt:0x1A000000:msvcrt.lib
-exshell:ExShell:0x16000000
-exntdll:ExNtdll:0x13000000
-exgdi:ExGdi:0x15000000
-exwsock:ExWsock:0x1D000000:msvcrt.lib
-exsetup:ExSetup:0x19000000
-exuser:ExUser:0x1E000000
-exole:ExOle:0x1F000000
-exoleaut:ExOleaut:0x27000000
-exsvcauth:ExW2kSvc:0x20000000
-exuxtheme:uxtheme:0x21000000
-exmsi:ExMsi:0x22000000
-exrpcrt4:ExRpcrt4:0x23000000
-exdnsapi:ExDnsapi:0x24000000
-exbcrypt:Bcrypt:0x25000000
-exwmiutils:wmiutils:0x28000000:oleaut32.lib
-excrypt:ExCrypt:0x29000000
-exurlmon:ExUrlmon:0x2A000000:exshlwap.lib
-exnls:ExNls:0x14000000
-exdbghelp:ExDbghelp:0x2B000000:version.lib
-exspool:ExSpool:0x2C000000
-exads:ExAds:0x2E000000:oleaut32.lib,msvcrt.lib,adsldpc.lib
-exhid:ExHid:0x2F000000
-exwbem:ExWbem:0x30000000
+exkernel:ExKernel:0x5C040000
+exadvapi:ExAdvapi:0x5C080000
+exntdll:ExNtdll:0x5C0C0000
+exnls:ExNls:0x5C100000
+exgdi:ExGdi:0x5C140000
+exshell:ExShell:0x5C180000
+exshlwap:ExShlwap:0x5C1C0000
+exsetup:ExSetup:0x5C200000
+exmsvcrt:ExMsvcrt:0x5C240000:msvcrt.lib
+excomctl:ExComctl:0x5C280000
+exwsock:ExWsock:0x5C2C0000:msvcrt.lib
+exuser:ExUser:0x5C300000
+exole:ExOle:0x5C340000
+exsvcauth:ExW2kSvc:0x5C380000
+exuxtheme:uxtheme:0x5C3C0000
+exmsi:ExMsi:0x5C400000
+exrpcrt4:ExRpcrt4:0x5C440000
+exdnsapi:ExDnsapi:0x5C480000
+exbcrypt:Bcrypt:0x5C4C0000
+exoleaut:ExOleaut:0x5C540000
+exwmiutils:wmiutils:0x5C580000:oleaut32.lib
+excrypt:ExCrypt:0x5C5C0000
+exurlmon:ExUrlmon:0x5C600000:exshlwap.lib
+exdbghelp:ExDbghelp:0x5C640000:version.lib
+exspool:ExSpool:0x5C680000
+exads:ExAds:0x5C700000:oleaut32.lib,msvcrt.lib,adsldpc.lib
+exhid:ExHid:0x5C740000
+exwbem:ExWbem:0x5C780000
 "
 
 echo "== import libraries =="
@@ -89,7 +107,7 @@ done
 echo "== ExCore.dll (shared runtime) =="
 clang $CFLAGS ../core/excore.c    -o excore.obj
 clang $CFLAGS ../core/exformat.c  -o exformat.obj
-lld-link $LDDLL /base:0x10000000 /dll excore.obj exformat.obj kernel32.lib \
+lld-link $LDDLL /base:0x5C000000 /dll excore.obj exformat.obj kernel32.lib \
          /def:../core/excore.def /implib:excore.lib /out:ExCore.dll
 
 echo "== excrypto.lib (shared cryptographic primitives, static library) =="
@@ -649,6 +667,31 @@ clang $CFLAGS ../test/procimagetest.c -o procimagetest.obj
 lld-link $LDEXE procimagetest.obj kernel32.lib /out:procimagetest.exe
 PES="$PES procimagetest.exe"
 
+echo "== stacktracetest.exe (on-target test of Windows XP's stack traces, RtlCaptureStackBackTrace and RtlWalkFrameChain) =="
+# STACKBT.EXE: kernel32's and ntdll's RtlCaptureStackBackTrace and ntdll's
+# RtlWalkFrameChain as Windows XP's ntdll gives them (ExNtdll's
+# exntdll_stacktrace.c through the augmented ntdll): a known chain of frames,
+# a NULL BackTraceHash, the hash, FramesToSkip, the 64-frame limit, and the
+# walk's stops at a broken frame chain, a return address on the stack and one
+# outside every module. Each check runs in a child process, so a fault is a
+# failure reported with its exit code. Its own functions keep frame pointers
+# (-fno-omit-frame-pointer): the frame chain is what it tests. "STACKBT:"
+# lines, console and COM1.
+clang $CFLAGS -fno-omit-frame-pointer ../test/stacktracetest.c -o stacktracetest.obj
+lld-link $LDEXE stacktracetest.obj kernel32.lib /out:stacktracetest.exe
+PES="$PES stacktracetest.exe"
+
+echo "== sidstringtest.exe (on-target test of Windows XP's SID strings, ConvertStringSidToSidW / A) =="
+# SIDSTR.EXE: ConvertStringSidToSidW and ConvertStringSidToSidA as Windows XP
+# answers them (ExAdvapi's exadvapi_sidstring.c through the augmented
+# advapi32): the SDDL two-letter SID strings -- well-known, machine-relative
+# (LA, LG), domain-relative -- in any case, the strings XP refuses, the
+# numeric form with its quirks, the last-error and memory contract, the A
+# form and four threads at once. "SIDSTR:" lines, console and COM1.
+clang $CFLAGS ../test/sidstringtest.c -o sidstringtest.obj
+lld-link $LDEXE sidstringtest.obj kernel32.lib advapi32.lib /out:sidstringtest.exe
+PES="$PES sidstringtest.exe"
+
 echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.
@@ -669,6 +712,14 @@ PES="$PES ExNtos.sys"
 echo "== apply Windows 2000 loader fix-ups =="
 python3 "$TOOLS/fix_w2k_bss.py" $PES
 python3 "$TOOLS/fix_forwarders.py" $PES
+
+echo "== the modules' slots in their address block (see the top of this file) =="
+# ExCore and every module of the MODULES list; ExCompat and ExVersion
+# (build-excompat.sh) are checked with them when they are there.
+slot_checked="ExCore.dll"
+for entry in $MODULES; do slot_checked="$slot_checked $(echo "$entry" | cut -d: -f2).dll"; done
+for extra in ExCompat.dll ExVersion.dll; do [ -f "$extra" ] && slot_checked="$slot_checked $extra"; done
+python3 "$TOOLS/check_module_slots.py" $slot_checked
 
 echo
 echo "== build complete =="

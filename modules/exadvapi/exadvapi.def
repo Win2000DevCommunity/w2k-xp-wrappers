@@ -29,6 +29,11 @@ EXPORTS
     RegCreateKeyExA=ExAdvapiRegCreateKeyExA
     RegOpenCurrentUser=ExAdvapiRegOpenCurrentUser
     RegOpenUserClassesRoot=ExAdvapiRegOpenUserClassesRoot
+    ; --- SID strings as Windows XP converts them (exadvapi_sidstring.c): the
+    ;     SDDL two-letter SID strings ("WD", "BA", "SY", ...) besides the numeric
+    ;     form; the augmented advapi32 repoints its own names here ---
+    ConvertStringSidToSidW=ExAdvapiConvertStringSidToSidW
+    ConvertStringSidToSidA=ExAdvapiConvertStringSidToSidA
     ; --- Credential Manager core cluster (exadvapi_cred.c) ---
     CredWriteW=ExAdvapiCredWriteW
     CredWriteA=ExAdvapiCredWriteA

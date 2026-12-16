@@ -260,6 +260,12 @@ fi
 [ -f "$XP_SYSTEM/PLACEHOLDER.txt" ] && cp -f "$XP_SYSTEM/PLACEHOLDER.txt" "$DIST/xpsys/"
 
 echo
+echo "== the modules' slots in their address block (build/build.sh) =="
+# Every module the package installs keeps to its slot: none in the address
+# range programs give their own DLLs, none overlapping another.
+python3 ../tools/check_module_slots.py "$DIST"/modules/*.dll "$DIST"/wbem/*.dll
+
+echo
 echo "== package assembled =="
 du -sh "$DIST"
 find "$DIST" -maxdepth 2 -type f | sed "s#$DIST/##" | sort

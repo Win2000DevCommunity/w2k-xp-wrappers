@@ -429,6 +429,7 @@ typedef struct {
 } TRACED_PROCESS;
 
 typedef struct {
+    const TRACED_PROCESS *process;         /* the process instance (ids are reused) */
     DWORD     processId;
     DWORD     code;
     ULONG_PTR address;
@@ -758,11 +759,16 @@ static BOOL ReadRemoteExportName(HANDLE process, ULONG_PTR base, WCHAR *buffer, 
 /*===========================================================================
   The process, thread and module tables.
 ===========================================================================*/
+/* The running process with this id. Windows gives an ended process's id to a
+   new process, and an ended process stays in the table for the summary: an
+   event is always about the running one (before this rule, a new process
+   with a reused id had its events -- its loader breakpoint among them --
+   recorded against the ended one). */
 static TRACED_PROCESS *FindProcess(DWORD processId)
 {
     ULONG i;
     for (i = 0; i < MAX_TRACED_PROCESSES; i++)
-        if (g_processes[i] != NULL && g_processes[i]->processId == processId)
+        if (g_processes[i] != NULL && g_processes[i]->processId == processId && g_processes[i]->running)
             return g_processes[i];
     return NULL;
 }
@@ -1046,17 +1052,20 @@ static BOOL DeservesStackReport(DWORD code)
 }
 
 /* How many times this (process, code, address) has been seen, counting this
-   one. A full table counts every new key as a first sighting. */
-static ULONG CountOccurrence(DWORD processId, DWORD code, ULONG_PTR address)
+   one: per process instance, as ids are reused. A full table counts every
+   new key as a first sighting. */
+static ULONG CountOccurrence(const TRACED_PROCESS *process, DWORD code, ULONG_PTR address)
 {
     ULONG i;
     for (i = 0; i < g_repeatCount; i++) {
         REPEAT_ENTRY *entry = &g_repeats[i];
-        if (entry->processId == processId && entry->code == code && entry->address == address)
+        if (entry->process == process && entry->code == code &&
+            entry->address == address)
             return ++entry->count;
     }
     if (g_repeatCount < REPEAT_TABLE_SIZE) {
-        g_repeats[g_repeatCount].processId = processId;
+        g_repeats[g_repeatCount].process = process;
+        g_repeats[g_repeatCount].processId = process->processId;
         g_repeats[g_repeatCount].code = code;
         g_repeats[g_repeatCount].address = address;
         g_repeats[g_repeatCount].count = 1;
@@ -2584,7 +2593,7 @@ static DWORD OnException(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *event
 
     if (firstChance) process->firstChanceExceptions++; else process->secondChanceExceptions++;
     if (record->ExceptionCode == MSVC_THREAD_NAME_EXCEPTION) RecordThreadName(process, event);
-    occurrence = CountOccurrence(process->processId, record->ExceptionCode, address);
+    occurrence = CountOccurrence(process, record->ExceptionCode, address);
     if (firstChance && occurrence > REPEATS_WRITTEN_IN_FULL) {
         /* Seen enough of this one; it is counted for the summary. */
     } else {
@@ -2681,7 +2690,7 @@ static void OnLoadDll(TRACED_PROCESS *process, const TRACE_DEBUG_EVENT *event)
     Append("load 0x");
     AppendHex(base, 8);
     Append(" size 0x");
-    AppendHex(size, 6);
+    AppendHex(size, size > 0x00FFFFFFUL ? 8 : 6);     /* six digits, eight for an image past 16 MB */
     AppendChar(' ');
     AppendWide(path, -1);
     EndLine();
@@ -3014,7 +3023,7 @@ static void WriteSummary(BOOL timeLimitReached)
     }
     for (i = 0; i < g_repeatCount; i++) {
         if (g_repeats[i].count > REPEATS_WRITTEN_IN_FULL) {
-            TRACED_PROCESS *process = FindProcess(g_repeats[i].processId);
+            TRACED_PROCESS *process = (TRACED_PROCESS *)g_repeats[i].process;
             BeginContinuationLine(FALSE);
             AppendChar('p');
             AppendDecimal(g_repeats[i].processId);

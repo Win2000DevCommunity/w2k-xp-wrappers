@@ -14,12 +14,12 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**724 functions programs reach on Windows 2000 with ExWrapper**: 374 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 136 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 26 system DLLs. The 31 module DLLs export 923 functions in all: 570 reached by programs, 61 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
+**728 functions programs reach on Windows 2000 with ExWrapper**: 374 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 140 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 26 system DLLs. The 31 module DLLs export 926 functions in all: 573 reached by programs, 61 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
 | activeds.dll | 2 | 0 | 0 |
-| advapi32.dll | 34 | 0 | 37 |
+| advapi32.dll | 34 | 0 | 39 |
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 4 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
@@ -32,7 +32,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
-| ntdll.dll | 33 | 0 | 6 |
+| ntdll.dll | 33 | 0 | 8 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -49,7 +49,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 138 | 72 | 41 | 0 | 8 | 17 |
+| ExAdvapi.dll | 140 | 74 | 41 | 0 | 8 | 17 |
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExCore.dll | 10 | 0 | 10 | 0 | 0 | 0 |
@@ -62,7 +62,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
 | ExNls.dll | 30 | 30 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 129 | 31 | 5 | 0 | 6 | 87 |
+| ExNtdll.dll | 130 | 32 | 5 | 0 | 6 | 87 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
@@ -136,7 +136,7 @@ driver sets the processor feature SSE2
 rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12, A13 and A14). None adds an
 export.
 
-## `exntdll` — NTDLL.DLL  (129 exports: 31 reached by programs; 5 ExWrapper interfaces; 6 superseded; 87 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (130 exports: 32 reached by programs; 5 ExWrapper interfaces; 6 superseded; 87 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -166,7 +166,7 @@ HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 - ✓ `RtlAddVectoredExceptionHandler` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlAddressInSectionTable` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlCaptureContext` ‹ntdll.dll (new)›
-- ✓ `RtlCaptureStackBackTrace` ‹kernel32.dll (new)›
+- ✓ `RtlCaptureStackBackTrace` ‹kernel32.dll (new), ntdll.dll (Windows XP's behaviour, repointed)›
 - ✓ `RtlCloneMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlCommitMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlComputeCrc32` ‹implemented here, not yet exported by ntdll.dll›
@@ -278,6 +278,7 @@ HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 - ✓ `ExNtdllNoteLoaderShutdown` ‹ExWrapper interface›
 - ✓ `ExNtdllSetProcessDefaultActivationContext` ‹ExWrapper interface›
 - ✓ `ExNtdllSetSystemDefaultActivationContext` ‹ExWrapper interface›
+- ✓ `RtlWalkFrameChain` ‹ntdll.dll (Windows XP's behaviour, repointed)›
 
 ## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (103 exports: 62 reached by programs; 1 ExWrapper interface; 4 superseded; 36 not yet exported by the system DLL)
 
@@ -406,7 +407,7 @@ include/exjobclose.h; `test/jobclosetest.c`)
 - ✓ `QueryMemoryResourceNotification` ‹kernel32.dll (new)›
 - ✓ `SetThreadUILanguage` ‹kernel32.dll (new)›
 
-## `exadvapi` — ADVAPI32.DLL  (138 exports: 72 reached by programs; 41 ExWrapper interfaces; 8 superseded; 17 not yet exported by the system DLL)
+## `exadvapi` — ADVAPI32.DLL  (140 exports: 74 reached by programs; 41 ExWrapper interfaces; 8 superseded; 17 not yet exported by the system DLL)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -548,6 +549,8 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `RegOpenKeyExW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `RegOpenUserClassesRoot` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `WTSQueryUserToken` ‹wtsapi32.dll (new)›
+- ✓ `ConvertStringSidToSidA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `ConvertStringSidToSidW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 
 ## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only; 53 reached by programs)
 

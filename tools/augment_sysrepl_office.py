@@ -176,7 +176,12 @@ order of CRYPTOAPI_REDIRECTS below, which modules/exadvapi/exadvapi_crypto.h
 mirrors as EX_NATIVE_CRYPTO_ROUTINE): the dispatcher calls the genuine Windows
 2000 routines through those aliases. An ordinal-only alias adds no name, so
 advapi32's export name table -- and every import hint compiled into the
-system's binaries -- stays as it was (see extend_pe_exports.py).
+system's binaries -- stays as it was (see extend_pe_exports.py). The registry
+functions that take an access mask (ADVAPI32_REGISTRY_REDIRECTS, aliases
+1140..) and ConvertStringSidToSidW/A (ADVAPI32_SIDSTRING_REDIRECTS, aliases
+1150..: Windows XP's SDDL two-letter SID strings, "WD", "BA", "SY", ...,
+which Windows 2000's conversion refuses -- Supermium 150 stopped on its check
+that "WD" converted) are repointed the same way.
 
 kernel32 gets REDIRECTS the same way: CopyFileExW and CopyFileExA are
 repointed at ExKernel (modules/exkernel/exkernel_filecopy.c), which accepts
@@ -257,6 +262,17 @@ once (CreateObject("Publisher.Application") failed with RPC_E_DISCONNECTED).
 The originals stay at the ordinal-only aliases 1100 (StgCreateStorageEx) and
 1101 (StgOpenStorageEx), in the order of OLE32_REDIRECTS below, which the C
 file mirrors as EX_NATIVE_OLE32_ROUTINE.
+
+ntdll gets REDIRECTS too: RtlCaptureStackBackTrace and RtlWalkFrameChain are
+repointed at ExNtdll (modules/exntdll/exntdll_stacktrace.c), Windows XP's
+two: Windows 2000's RtlCaptureStackBackTrace writes the hash through
+BackTraceHash without testing it for NULL -- every caller that passes NULL
+faults -- and its walk takes any address above 64 KB for a return address
+where XP's stops at the first that is not in a loaded module. The originals
+stay at the ordinal-only aliases 1300 and 1301, in the order of
+NTDLL_REDIRECTS below; ExNtdll does not call them. No program Windows 2000
+starts before the Win32 subsystem (smss, csrss, autochk) imports either
+name, so no native process loads ExNtdll through them.
 
 ws2_32 gets NO redirects, and never may: WSAStartup -- Windows 2000's and
 XP's alike (CheckForHookersOrChainers) -- asks GetProcAddress for 106 of
@@ -761,6 +777,14 @@ OLE32_REDIRECTS = ("StgCreateStorageEx", "StgOpenStorageEx")
 MSAFD_FIRST_ALIAS = 1100
 MSAFD_REDIRECTS = ("WSPStartup",)
 
+# ntdll exports repointed at ExNtdll (modules/exntdll/exntdll_stacktrace.c):
+# Windows XP's RtlCaptureStackBackTrace and RtlWalkFrameChain. The original of
+# entry N stays reachable at ordinal NTDLL_FIRST_ALIAS + N (Windows 2000's
+# ntdll exports 1..1189, ExWrapper's additions follow it). Never reorder;
+# append only.
+NTDLL_FIRST_ALIAS = 1300
+NTDLL_REDIRECTS = ("RtlCaptureStackBackTrace", "RtlWalkFrameChain")
+
 # The exports a DLL checks are its own: WSAStartup (ws2_32 5.0.2195.6601,
 # CheckForHookersOrChainers, the same list in XP SP3's ws2_32 plus XP's own
 # additions) compares GetProcAddress of each of these names with the function
@@ -833,10 +857,24 @@ ADVAPI32_REGISTRY_FIRST_ALIAS = 1140
 ADVAPI32_REGISTRY_REDIRECTS = ("RegOpenKeyExW", "RegOpenKeyExA", "RegCreateKeyExW", "RegCreateKeyExA",
                                "RegOpenCurrentUser", "RegOpenUserClassesRoot")
 
+# advapi32's SID-string conversion, repointed at ExAdvapi
+# (modules/exadvapi/exadvapi_sidstring.c): Windows XP's ConvertStringSidToSid
+# reads the SDDL two-letter SID strings ("WD", "BA", "SY", ...) as well as the
+# numeric form; Windows 2000's reads the numeric form only, and Supermium 150
+# stopped on its check that "WD" (Everyone) converted. ExAdvapi parses the
+# numeric form with the original, which is XP's parser. The ORDER is a
+# contract with EXS_SIDSTRING_FIRST_ALIAS_ORDINAL in that file: the original
+# of entry N stays reachable at ordinal ADVAPI32_SIDSTRING_FIRST_ALIAS + N.
+# Never reorder; append only.
+ADVAPI32_SIDSTRING_FIRST_ALIAS = 1150
+ADVAPI32_SIDSTRING_REDIRECTS = ("ConvertStringSidToSidW", "ConvertStringSidToSidA")
+
 REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(CRYPTOAPI_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_REGISTRY_FIRST_ALIAS + index)
-                              for index, name in enumerate(ADVAPI32_REGISTRY_REDIRECTS)],
+                              for index, name in enumerate(ADVAPI32_REGISTRY_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_SIDSTRING_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_SIDSTRING_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
                               for index, (name, module) in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
@@ -847,6 +885,8 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                               for index, name in enumerate(OLE32_REDIRECTS)],
              "MSAFD.DLL":    [(name, "ExWsock." + name, MSAFD_FIRST_ALIAS + index)
                               for index, name in enumerate(MSAFD_REDIRECTS)],
+             "NTDLL.DLL":    [(name, "ExNtdll." + name, NTDLL_FIRST_ALIAS + index)
+                              for index, name in enumerate(NTDLL_REDIRECTS)],
              "USER32.DLL":   [(name, "ExUser." + name, USER32_FIRST_ALIAS + index)
                               for index, name in enumerate(USER32_REDIRECTS)]}
 

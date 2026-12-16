@@ -755,47 +755,9 @@ __attribute__((naked)) void WINAPI ExNtdllRtlCaptureContext(PVOID ContextRecord)
 }
 
 /*===========================================================================
-  RtlCaptureStackBackTrace -- collect return addresses from the call stack.
-
-  Walks the standard EBP frame-pointer chain: each frame stores the previous
-  frame's base at [ebp] and its return address at [ebp+4]. It fills BackTrace
-  with up to FramesToCapture addresses, after skipping FramesToSkip frames above
-  the caller, and returns the number captured. BackTraceHash, when requested,
-  receives the additive sum of those addresses (the documented hash). The
-  function is kept un-optimized so it always establishes its own frame pointer,
-  which anchors the walk correctly.
+  RtlCaptureStackBackTrace and RtlWalkFrameChain are Windows XP's, in
+  exntdll_stacktrace.c.
 ===========================================================================*/
-__attribute__((optnone)) WORD WINAPI ExNtdllRtlCaptureStackBackTrace(ULONG FramesToSkip,
-                               ULONG FramesToCapture, PVOID *BackTrace, PULONG BackTraceHash)
-{
-    DWORD *frame;
-    ULONG captured = 0, hash = 0, i;
-
-    if (BackTrace == NULL)
-        return 0;
-
-    __asm__ __volatile__("movl %%ebp, %0" : "=r"(frame));   /* this frame's base */
-
-    for (i = 0; i < FramesToSkip && frame != NULL; i++)
-        frame = (DWORD *)frame[0];
-
-    while (frame != NULL && captured < FramesToCapture) {
-        DWORD returnAddress = frame[1];
-        DWORD *nextFrame;
-        if (returnAddress == 0)
-            break;
-        BackTrace[captured++] = (PVOID)returnAddress;
-        hash += returnAddress;
-        nextFrame = (DWORD *)frame[0];
-        if (nextFrame <= frame)      /* frames must ascend; stop on anything else */
-            break;
-        frame = nextFrame;
-    }
-
-    if (BackTraceHash != NULL)
-        *BackTraceHash = hash;
-    return (WORD)captured;
-}
 
 /*===========================================================================
   _vsnwprintf -- bounded wide formatted output (the ntdll CRT export).

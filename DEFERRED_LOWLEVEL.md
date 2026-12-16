@@ -860,6 +860,25 @@ provider is system-wide, a trace build logs from every process that uses CryptoA
   native `PROV_RSA_FULL` providers already offer those); with them, the `CRYPT_IPSEC_HMAC_KEY`
   form of an HMAC key (an RC2 `PLAINTEXTKEYBLOB` of any length).
 
+### B14. AttachConsole: joining another process's console -- DEFERRED: needs a new operation in Windows 2000's console server (found 2026-12-16)
+Windows XP added AttachConsole(dwProcessId): a process without a console joins the console of
+another process, most often its parent's (ATTACH_PARENT_PROCESS), so that a GUI program started
+from a command prompt can write there. XP's kernel32 sends the console server a new request
+(ConsolepAttach); XP's consrv looks the target process up, takes its console, adds the caller to
+the console's process list and gives it the console's input and output handles. Windows 2000's
+console server (winsrv.dll in csrss) attaches a process to a console only when the process is
+created (ConsoleAddProcessRoutine, from the creator's console) and has no request that attaches
+a running one; nothing outside csrss can add a process to a console. ExKernel's AttachConsole
+therefore answers as XP does when there is no console to join -- FALSE, ERROR_INVALID_HANDLE --
+which callers treat as "not started from a console": Chromium (`--enable-logging`) then opens a
+console of its own with AllocConsole, as it does on XP when started from Explorer.
+Building it means a console-server extension running in csrss: CSR's four server-DLL slots are
+all taken (csrsrv, basesrv, consrv, usersrv), so the extension would take consrv's place in the
+Windows subsystem's ServerDll list, call winsrv's own ConServerDllInitialization, and add an
+attach request to consrv's dispatch table -- code that works on winsrv's internal console
+structures, in the process whose failure stops the machine. Deferred until a program needs
+it more than a console window of its own.
+
 ---
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
@@ -4403,6 +4422,78 @@ button is the one difference (A15).
   ExNtos.sys now sets it by XP's rule at boot (A9).
 - A satisfied wait for all of several objects answers as on Windows XP, WAIT_OBJECT_0 /
   WAIT_ABANDONED_0, never the index Windows 2000's kernel adds once the waiter blocked (A11).
+
+### Supermium 150 (Chromium 150 for Windows XP) on Windows 2000: no crash, and memory as on XP (2026-12-16)
+
+GOAL (the user's): Supermium 150.0 (32-bit), a Chromium 150 build for Windows XP, runs on
+Windows 2000 + ExWrapper as on Windows XP -- it used to close within a minute of use.
+Lab: the browser lab's two QEMU machines (Windows XP SP3; Windows 2000 SP4 + Rollup 1 +
+ExWrapper), 1 GB each, processor model Penryn (Supermium's code needs SSE3/SSSE3, which the
+lab's earlier Pentium III model lacked), the lab web site over HTTPS. Three causes, found in
+turn with LTRACE, gdb and the processes' memory maps, each fixed at its root.
+
+**1. An access violation 14 seconds after start: Windows XP's stack walk (ExNtdll).** Chromium
+takes stack traces all the time (base::debug::StackTrace, the allocator's and the task runners'
+traces) through kernel32's CaptureStackBackTrace. ExWrapper's old RtlCaptureStackBackTrace
+followed the frame-pointer chain wherever it led, and the first trace through code built
+without frame pointers read 0xBAADF011 and faulted. Windows XP's RtlWalkFrameChain (ntdll
+5.1.2600.5512 with its symbols) follows a frame only while it lies on the thread's own stack,
+above the previous one, and stores a return address only when it lies inside a loaded module
+(a bit per megabyte the loader sets for every module it maps). ExNtdll now has XP's
+RtlCaptureStackBackTrace and RtlWalkFrameChain (`modules/exntdll/exntdll_stacktrace.c`; the
+megabytes are marked from the loader's own module list, or from the memory map while another
+thread holds the loader lock), and the augmented ntdll repoints both of its own names to them
+(the originals at ordinal-only aliases 1300-1301): Windows 2000's ntdll writes the hash
+through a NULL BackTraceHash, which most callers pass. `test/stacktracetest.c` (STACKBT.EXE):
+11 of 11 on XP SP3 (its own ntdll) and on Windows 2000; `test/host/exntdll_stacktrace_hosttest.py`
+runs XP's ntdll and ExNtdll side by side in the emulator over generated stacks (broken chains,
+return addresses outside every module, modules loaded late, the loader lock held): 24,495
+checks, 0 failures (and about 122,000 per seed over eight more seeds).
+
+**2. An illegal-instruction trap 22 seconds after start: Windows XP's SDDL SID strings
+(ExAdvapi).** Supermium converts the SID string "WD" (Everyone) with ConvertStringSidToSidW to
+grant access to a folder at start-up, and stops on its check that the conversion worked (ud2 at
+chrome.dll+0x9417D4). Windows 2000's ConvertStringSidToSidW knows the numeric form only and
+answers ERROR_INVALID_SID for every two-letter string. Windows XP's (advapi32 5.1.2600.5512
+with its symbols) looks the string up in the SDDL SID table -- 38 entries, the domain-relative
+ones from LSA's primary and account domains, SA and EA from the forest root over LDAP -- after
+the numeric parse. ExAdvapi now has XP's ConvertStringSidToSidW / A
+(`modules/exadvapi/exadvapi_sidstring.c`; the numeric form stays Windows 2000's own parser,
+whose answers are XP's, through the original kept at ordinal-only alias 1150), and the
+augmented advapi32 repoints both names. `test/sidstringtest.c` (SIDSTR.EXE): 91 of 91 on XP
+SP3 and on Windows 2000 (57 of 91 before) -- every alias, the case rules, the domain-relative
+entries in and out of a domain, the refused strings, the numeric quirks, the A form, four
+threads at once.
+
+**3. The machine out of memory within a minute: where ExWrapper's modules load.** With the two
+crashes gone Supermium ran, but Windows 2000 became unusable within a minute: 20 MB of physical
+memory free, 1.2 GB committed, Chromium's memory-pressure monitor at CRITICAL ("Discarding
+multiple pages" every 5 seconds), and every chrome.exe process at about 220 MB of private memory
+-- on XP the same session used 14 to 40 MB per process. A memory map of the processes (a lab
+tool listing each allocation and its mapped file) showed why: chrome.dll, 221 MB long and linked
+for 0x1A000000, was loaded at 0x01D50000 in every process, because ExWrapper's modules sat at
+0x10000000 to 0x30000000 -- inside its range. A DLL that cannot load at its own address is
+relocated, and every page the loader fixes up becomes a private copy in that process: chrome.dll's
+whole code, once per process. The same overlap moved Steam's libcef, Chrome 49's chrome_child and
+Office's own DLLs linked at 0x10000000. Every ExWrapper module now has a 256 KB slot in one block
+at 0x5C000000 to 0x5D000000 (`build/build.sh`, "WHERE THE MODULES LIVE IN A PROCESS"), clear of
+what applications ask for; `tools/check_module_slots.py` holds every build and package to it.
+After the upgrade: Supermium's processes 17 to 52 MB each, 172 MB in all (XP 178 MB); 741 MB of
+physical memory free; the low-memory notification off; no "Discarding" lines.
+
+**Results.** Supermium starts, renders the lab pages (layout, columns, web fonts, images, canvas,
+SVG, video, workers, WebSocket, storage), runs LTRACE sessions of four minutes and more with no
+unhandled exception, and browses for well over the minute that used to end it. The lab page's
+failures are timeouts that XP's run shows too (the emulated processor is slow: requests leave the
+page more than 30 seconds after it started). As on XP: the GPU process gives up on ANGLE in the
+virtual machine and Chromium falls back to software drawing, and the network service process
+sometimes exits after about 37 seconds and is started again.
+
+**Left (deferred):** a console window opens when Supermium is started with `--enable-logging`
+from a command prompt: Chromium calls AttachConsole(ATTACH_PARENT_PROCESS), which Windows 2000's
+console server cannot do (B14), and Chromium then opens a console of its own. Windows 2000's
+security-descriptor parser knows four SDDL SID strings fewer than XP's (LS, NS, RD, NO); no
+program seen so far uses them in a security descriptor string.
 
 ### Mypal 78 media on Windows 2000: no deadlock -- the lab machine's processor; sound as on XP (2026-12-15)
 

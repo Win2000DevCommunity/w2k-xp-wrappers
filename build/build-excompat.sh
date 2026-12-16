@@ -49,19 +49,19 @@ clang $CFLAGS ../modules/excompat/excompat.c -o excompat.obj
 clang $CFLAGS ../modules/excompat/exc_mofrender.c -o exc_mofrender.obj
 clang $CFLAGS ../modules/excompat/exc_imageversion.c -o exc_imageversion.obj
 clang $CFLAGS ../modules/exversion/exversion_verify.c -o exversion_verify.obj
-lld-link $LDDLL /base:0x26000000 /dll excompat.obj exc_mofrender.obj exc_imageversion.obj \
+lld-link $LDDLL /base:0x5C500000 /dll excompat.obj exc_mofrender.obj exc_imageversion.obj \
          exversion_verify.obj kernel32.lib /out:ExCompat.dll
 
 echo "== ExVersion.dll =="
 # Its own units, the two shared pure units above, kernel32 only. Preferred base
-# 0x2D000000: distinct from every other ExWrapper module, so it is never
-# relocated in the processes it shares with them.
+# 0x5C6C0000: its slot in the modules' block (build.sh, "Where the modules
+# live in a process"), like ExCompat's 0x5C500000.
 exversion_objs="exc_imageversion.obj exversion_verify.obj"
 for src in exversion exversion_answer exversion_policy exversion_system exversion_native; do
     clang $CFLAGS ../modules/exversion/$src.c -o $src.obj
     exversion_objs="$exversion_objs $src.obj"
 done
-lld-link $LDDLL /base:0x2D000000 /dll $exversion_objs kernel32.lib \
+lld-link $LDDLL /base:0x5C6C0000 /dll $exversion_objs kernel32.lib \
          /def:../modules/exversion/exversion.def /implib:exversion.lib /out:ExVersion.dll
 
 echo "== ExCompatCfg.exe =="

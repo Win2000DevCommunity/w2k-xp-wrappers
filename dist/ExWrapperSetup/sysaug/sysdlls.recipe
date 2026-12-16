@@ -80,6 +80,10 @@ alias 1142 RegCreateKeyExW
 alias 1143 RegCreateKeyExA
 alias 1144 RegOpenCurrentUser
 alias 1145 RegOpenUserClassesRoot
+alias 1150 ConvertStringSidToSidW
+alias 1151 ConvertStringSidToSidA
+redirect ConvertStringSidToSidA ExAdvapi.ConvertStringSidToSidA
+redirect ConvertStringSidToSidW ExAdvapi.ConvertStringSidToSidW
 redirect CryptAcquireContextA ExAdvapi.CryptAcquireContextA
 redirect CryptAcquireContextW ExAdvapi.CryptAcquireContextW
 redirect CryptContextAddRef ExAdvapi.CryptContextAddRef
@@ -476,9 +480,13 @@ forward 1219 any NtSuspendProcess ExNtdll.NtSuspendProcess
 forward 1220 any NtResumeProcess ExNtdll.NtResumeProcess
 forward 1221 any ZwSuspendProcess ExNtdll.ZwSuspendProcess
 forward 1222 any ZwResumeProcess ExNtdll.ZwResumeProcess
+alias 1300 RtlCaptureStackBackTrace
+alias 1301 RtlWalkFrameChain
 reroute NtQueryInformationProcess QueryInformationProcess
 reroute NtQuerySystemInformation QuerySystemInformation
 reroute NtWaitForMultipleObjects WaitForMultipleObjects
+redirect RtlCaptureStackBackTrace ExNtdll.RtlCaptureStackBackTrace
+redirect RtlWalkFrameChain ExNtdll.RtlWalkFrameChain
 reroute ZwQueryInformationProcess QueryInformationProcess
 reroute ZwQuerySystemInformation QuerySystemInformation
 reroute ZwWaitForMultipleObjects WaitForMultipleObjects
