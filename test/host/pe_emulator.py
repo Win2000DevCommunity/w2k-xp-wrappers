@@ -25,7 +25,12 @@ What is emulated, and how:
     accident (LocalFree records the release and verifies the block);
   * the thread's last error is a Python value (SetLastError / GetLastError);
   * FS points at a small TEB whose SEH chain is empty (fs:[0] = -1), enough
-    for the frame-setup helpers compilers emit; exceptions are not emulated.
+    for the frame-setup helpers compilers emit; exceptions are not emulated;
+  * a function a DLL calls inside itself (Windows Vista's ntdll calls its own
+    NtWaitForKeyedEvent) can be served the same way as an import, by its
+    address (intercept()); a handler may end the call where it is
+    (stop_run(): call() then raises EmulationStopped, and the state at that
+    moment stays in the emulator to be looked at).
 
 Requires the "unicorn" Python package (pip install unicorn).
 """
@@ -56,6 +61,10 @@ def _round_up(value, unit=PAGE):
 
 class EmulationError(Exception):
     pass
+
+
+class EmulationStopped(Exception):
+    """A handler ended the call on purpose (PeEmulator.stop_run)."""
 
 
 def relocated_copy(path, new_base, output_path):
@@ -104,6 +113,8 @@ class PeEmulator:
         self.last_error = 0
         self.scratch_next = SCRATCH_BASE
         self.modules = {}               # lower-case module name -> (base, pefile.PE)
+        self.intercepts = {}            # code address -> (callable, argument count, stdcall)
+        self.stop_requested = False
         self.uc.hook_add(unicorn.UC_HOOK_CODE, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_AREA - 1)
         self._register_default_handlers()
 
@@ -224,6 +235,28 @@ class PeEmulator:
             return function
         return register
 
+    def intercept(self, address, argument_count, stdcall=True):
+        """Decorator: serve the code at `address` -- a function of a loaded
+        image, reached by a call -- with a Python function, as handle() serves
+        an import: it takes the emulator and the arguments, returns EAX, and
+        the emulated function returns to its caller without running."""
+        def register(function):
+            if address not in self.intercepts:
+                self.uc.hook_add(unicorn.UC_HOOK_CODE, self._on_intercept, begin=address, end=address)
+            self.intercepts[address] = (function, argument_count, stdcall)
+            return function
+        return register
+
+    def stop_run(self):
+        """From a handler: end the current call here (call() raises
+        EmulationStopped; memory and registers stay as they are)."""
+        self.stop_requested = True
+
+    def _on_intercept(self, uc, address, size, user_data):
+        entry = self.intercepts.get(address)
+        if entry is not None:
+            self._serve(uc, entry)
+
     def _on_stub(self, uc, address, size, user_data):
         if address == RETURN_SENTINEL:
             uc.emu_stop()
@@ -236,11 +269,19 @@ class PeEmulator:
             self.unhandled = name
             uc.emu_stop()
             return
+        self._serve(uc, handler)
+
+    def _serve(self, uc, handler):
+        """Run a Python handler for the call the CPU is entering, then return
+        to the caller as the calling convention says (or stop the run)."""
         function, argument_count, stdcall = handler
         esp = uc.reg_read(X86.UC_X86_REG_ESP)
         return_address = self.read_u32(esp)
         arguments = [self.read_u32(esp + 4 + 4 * index) for index in range(argument_count)]
         result = function(self, *arguments)
+        if self.stop_requested:
+            uc.emu_stop()
+            return
         uc.reg_write(X86.UC_X86_REG_EAX, (result or 0) & 0xFFFFFFFF)
         uc.reg_write(X86.UC_X86_REG_ESP, esp + 4 + (4 * argument_count if stdcall else 0))
         uc.reg_write(X86.UC_X86_REG_EIP, return_address)
@@ -362,6 +403,7 @@ class PeEmulator:
         to `last_error` first, so a routine that leaves it alone is seen to."""
         self.last_error = last_error
         self.unhandled = None
+        self.stop_requested = False
         esp = STACK_BASE + STACK_SIZE - 0x100
         frame = struct.pack("<I", RETURN_SENTINEL) + b"".join(struct.pack("<I", a & 0xFFFFFFFF) for a in arguments)
         esp -= len(frame)
@@ -377,6 +419,8 @@ class PeEmulator:
             raise EmulationError("CPU fault at 0x%08x: %s" % (self.uc.reg_read(X86.UC_X86_REG_EIP), error))
         if self.unhandled:
             raise EmulationError("the code called %s, which this suite does not serve" % self.unhandled)
+        if self.stop_requested:
+            raise EmulationStopped()
         if self.uc.reg_read(X86.UC_X86_REG_EIP) != RETURN_SENTINEL:
             raise EmulationError("the call did not return (stopped at 0x%08x)"
                                  % self.uc.reg_read(X86.UC_X86_REG_EIP))

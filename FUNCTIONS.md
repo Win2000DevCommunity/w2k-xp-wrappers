@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**745 functions programs reach on Windows 2000 with ExWrapper**: 380 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 945 functions in all: 584 reached by programs, 69 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
+**786 functions programs reach on Windows 2000 with ExWrapper**: 421 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 978 functions in all: 614 reached by programs, 72 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -28,11 +28,11 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
 | iphlpapi.dll | 35 | 0 | 0 |
-| kernel32.dll | 58 | 0 | 41 |
+| kernel32.dll | 82 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
-| ntdll.dll | 37 | 0 | 9 |
+| ntdll.dll | 54 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -54,17 +54,17 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
-| ExCore.dll | 14 | 0 | 14 | 0 | 0 | 0 |
+| ExCore.dll | 15 | 0 | 15 | 0 | 0 | 0 |
 | ExCrypt.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExDbghelp.dll | 2 | 2 | 0 | 0 | 0 | 0 |
 | ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 56 | 0 | 0 | 0 | 7 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
-| ExKernel.dll | 105 | 65 | 1 | 0 | 4 | 35 |
+| ExKernel.dll | 118 | 78 | 1 | 0 | 4 | 35 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
 | ExNls.dll | 30 | 30 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 130 | 32 | 5 | 0 | 6 | 87 |
+| ExNtdll.dll | 149 | 49 | 7 | 0 | 6 | 87 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
@@ -139,7 +139,7 @@ driver sets the processor feature SSE2
 rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12, A13 and A14). None adds an
 export.
 
-## `exntdll` — NTDLL.DLL  (130 exports: 32 reached by programs; 5 ExWrapper interfaces; 6 superseded; 87 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (149 exports: 49 reached by programs; 7 ExWrapper interfaces; 6 superseded; 87 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -150,7 +150,20 @@ code, held to XP's ntdll byte for byte in the CPU emulator
 forwarded) are Windows XP's services as a user-mode caller meets them:
 HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 (STATUS_INVALID_PARAMETER first), then the old service opens the token
-(exntdll_tokenex.c)
+(exntdll_tokenex.c); **Windows Vista's slim reader/writer locks, condition
+variables and one-time initialization** (`RtlInitializeSRWLock`,
+`RtlAcquire/ReleaseSRWLockExclusive/Shared`, Windows 7's
+`RtlTryAcquireSRWLockExclusive/Shared`, `RtlUpdateClonedSRWLock`,
+`RtlInitializeConditionVariable`, `RtlWake(All)ConditionVariable`,
+`RtlSleepConditionVariableCS/SRW`, `RtlRunOnceInitialize/BeginInitialize/
+Complete/ExecuteOnce`) are Windows Vista SP2's own algorithms, read from its
+ntdll with Microsoft's symbols -- the same words, wait blocks on the waiters'
+stacks, spinning before parking (none on one processor) -- parked on the
+process's keyed event (exntdll_vistasync.c over exntdll_keyedevent.c); held
+to Vista's ntdll in the CPU emulator over 10,900 states (every word, wait
+block and keyed-event call the same) and stressed from many threads on the
+host (ThreadSanitizer, AddressSanitizer) and on Windows 2000 with one and two
+processors (`test/vistasynctest.c`)
 
 - ✓ `LdrLockLoaderLock` ‹ntdll.dll (new)›
 - ✓ `LdrUnlockLoaderLock` ‹ntdll.dll (new)›
@@ -282,8 +295,27 @@ HandleAttributes may hold OBJ_KERNEL_HANDLE and nothing else
 - ✓ `ExNtdllSetProcessDefaultActivationContext` ‹ExWrapper interface›
 - ✓ `ExNtdllSetSystemDefaultActivationContext` ‹ExWrapper interface›
 - ✓ `RtlWalkFrameChain` ‹ntdll.dll (Windows XP's behaviour, repointed)›
+- ✓ `ExNtdllReleaseProcessKeyedEvent` ‹ExWrapper interface›
+- ✓ `ExNtdllWaitForProcessKeyedEvent` ‹ExWrapper interface›
+- ✓ `RtlAcquireSRWLockExclusive` ‹ntdll.dll (new)›
+- ✓ `RtlAcquireSRWLockShared` ‹ntdll.dll (new)›
+- ✓ `RtlInitializeConditionVariable` ‹ntdll.dll (new)›
+- ✓ `RtlInitializeSRWLock` ‹ntdll.dll (new)›
+- ✓ `RtlReleaseSRWLockExclusive` ‹ntdll.dll (new)›
+- ✓ `RtlReleaseSRWLockShared` ‹ntdll.dll (new)›
+- ✓ `RtlRunOnceBeginInitialize` ‹ntdll.dll (new)›
+- ✓ `RtlRunOnceComplete` ‹ntdll.dll (new)›
+- ✓ `RtlRunOnceExecuteOnce` ‹ntdll.dll (new)›
+- ✓ `RtlRunOnceInitialize` ‹ntdll.dll (new)›
+- ✓ `RtlSleepConditionVariableCS` ‹ntdll.dll (new)›
+- ✓ `RtlSleepConditionVariableSRW` ‹ntdll.dll (new)›
+- ✓ `RtlTryAcquireSRWLockExclusive` ‹ntdll.dll (new)›
+- ✓ `RtlTryAcquireSRWLockShared` ‹ntdll.dll (new)›
+- ✓ `RtlUpdateClonedSRWLock` ‹ntdll.dll (new)›
+- ✓ `RtlWakeAllConditionVariable` ‹ntdll.dll (new)›
+- ✓ `RtlWakeConditionVariable` ‹ntdll.dll (new)›
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (105 exports: 65 reached by programs; 1 ExWrapper interface; 4 superseded; 35 not yet exported by the system DLL)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (118 exports: 78 reached by programs; 1 ExWrapper interface; 4 superseded; 35 not yet exported by the system DLL)
 
 Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
 `GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
@@ -304,7 +336,28 @@ refusals, and -- kept by the ExSvcHost service -- every process of the job
 ended with exit code 0 when its last handle is closed. Chromium's sandbox
 (Steam's web helper) sets it on every sandboxed process's job; Windows 2000's
 kernel refuses it (exkernel_jobclose.c, exsvchost_jobclose.c,
-include/exjobclose.h; `test/jobclosetest.c`)
+include/exjobclose.h; `test/jobclosetest.c`); `SleepConditionVariableCS` /
+`SleepConditionVariableSRW` and `InitOnceBeginInitialize` / `InitOnceComplete`
+/ `InitOnceExecuteOnce` are Windows Vista SP2's kernel32 code -- a timeout in
+milliseconds, a BOOL and the last error (ERROR_TIMEOUT after a timeout, 0 after
+a wake) around ExNtdll's Rtl* routines, which ExKernel imports from
+ExNtdll.dll as Vista's kernel32 imports them from ntdll (exkernel_vistasync.c);
+kernel32's other Vista names (`InitializeSRWLock`, `Acquire/ReleaseSRWLock*`,
+`TryAcquireSRWLock*`, `InitializeConditionVariable`,
+`Wake(All)ConditionVariable`, `InitOnceInitialize`) forward to ntdll's, as
+Vista's kernel32 does; `CreateEventExW/A`, `CreateMutexExW/A`,
+`CreateSemaphoreExW/A` and `CreateWaitableTimerExW/A` are Windows Vista SP2's
+kernel32 code: Vista's flag checks first (CREATE_EVENT_MANUAL_RESET,
+CREATE_EVENT_INITIAL_SET, CREATE_MUTEX_INITIAL_OWNER,
+CREATE_WAITABLE_TIMER_MANUAL_RESET; anything else is ERROR_INVALID_PARAMETER),
+the caller's access mask passed to NtCreateEvent / NtCreateMutant /
+NtCreateSemaphore / NtCreateTimer unchanged, a name placed in the session's
+named-object directory exactly as Windows 2000's own CreateEventW places it
+(the BaseNamedObjects directory opened under the PEB lock, "Restricted"
+for restricted tokens, Terminal Services' per-session name through
+tsappcmp's TermsrvFormatObjectName when kernel32 loaded it) and
+ERROR_ALREADY_EXISTS for an existing object; the ANSI forms convert through
+the thread's static Unicode buffer as Vista's do (exkernel_createex.c)
 
 - ✓ `ActivateActCtx` ‹kernel32.dll (new)›
 - ✓ `AddRefActCtx` ‹kernel32.dll (new)›
@@ -411,6 +464,19 @@ include/exjobclose.h; `test/jobclosetest.c`)
 - ✓ `SetThreadUILanguage` ‹kernel32.dll (new)›
 - ✓ `ConvertThreadToFiber` ‹kernel32.dll (Windows XP's behaviour, repointed)›
 - ✓ `DeleteFiber` ‹kernel32.dll (Windows XP's behaviour, repointed)›
+- ✓ `InitOnceBeginInitialize` ‹kernel32.dll (new)›
+- ✓ `InitOnceComplete` ‹kernel32.dll (new)›
+- ✓ `InitOnceExecuteOnce` ‹kernel32.dll (new)›
+- ✓ `SleepConditionVariableCS` ‹kernel32.dll (new)›
+- ✓ `SleepConditionVariableSRW` ‹kernel32.dll (new)›
+- ✓ `CreateEventExA` ‹kernel32.dll (new)›
+- ✓ `CreateEventExW` ‹kernel32.dll (new)›
+- ✓ `CreateMutexExA` ‹kernel32.dll (new)›
+- ✓ `CreateMutexExW` ‹kernel32.dll (new)›
+- ✓ `CreateSemaphoreExA` ‹kernel32.dll (new)›
+- ✓ `CreateSemaphoreExW` ‹kernel32.dll (new)›
+- ✓ `CreateWaitableTimerExA` ‹kernel32.dll (new)›
+- ✓ `CreateWaitableTimerExW` ‹kernel32.dll (new)›
 
 ## `exadvapi` — ADVAPI32.DLL  (147 exports: 81 reached by programs; 41 ExWrapper interfaces; 8 superseded; 17 not yet exported by the system DLL)
 
@@ -1372,7 +1438,7 @@ Windows XP's WMI utility classes -- the object path parser (WbemDefPath) and the
 - ✓ `DllGetClassObject` ‹wbem\wmiutils.dll itself›
 - ✓ `DllRegisterServer` ‹wbem\wmiutils.dll itself›
 - ✓ `DllUnregisterServer` ‹wbem\wmiutils.dll itself›
-## `excore` — ExCore.dll, the modules' shared core (ExWrapper's own interface)  (14 exports: 14 ExWrapper interfaces)
+## `excore` — ExCore.dll, the modules' shared core (ExWrapper's own interface)  (15 exports: 15 ExWrapper interfaces)
 
 The helpers every module shares -- the ANSI/UTF-16 conversions in the system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the process heap -- imported by the other modules, never by programs.
 
@@ -1390,3 +1456,4 @@ The helpers every module shares -- the ANSI/UTF-16 conversions in the system's o
 - ✓ `ExCoreWatchSessionChanges` ‹ExWrapper interface (imported by ExAdvapi.dll, ExUser.dll)›
 - ✓ `ExCoreReadSessionUser` ‹ExWrapper interface (imported by ExAdvapi.dll)›
 - ✓ `ExCoreRecordSessionUser` ‹ExWrapper interface (imported by ExWinlogon.dll)›
+- ✓ `ExCorePinModuleForProcessLifetime` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›

@@ -477,19 +477,69 @@ EXCORE_API LPCWSTR WINAPI ExCoreGetProcessImagePath(DWORD *lengthInCharacters)
 }
 
 /*===========================================================================
+  ExCorePinModuleForProcessLifetime -- keep a module mapped until the process
+  ends.
+
+  ExCore, ExNtdll and ExKernel hold state for the whole process and hand out
+  their routines to the rest of it: the vectored exception handlers, the
+  activation contexts and the keyed events threads are parked on live in
+  ExNtdll, the loader calls kernel32 makes go through ExKernel, other modules
+  and system DLLs keep pointers into all three. Like ntdll and kernel32 they
+  must not be unmapped while the process runs. Windows 2000's loader can
+  unload one of them anyway: a module that came in as the import of another
+  loaded from a DllMain during process start-up (ExKernel, loaded by the
+  ExCompat resident from user32's start-up, with ExNtdll as its import) does
+  not always get its count raised for that import, and a later
+  LoadLibrary / FreeLibrary pair on the importer then takes the import down to
+  zero while the importer stays -- Windows 2000's Synchronization Manager,
+  mobsync.exe, found ExNtdll gone at its exit that way.
+
+  Windows XP's loader pins a module with LdrAddRefDll(LDR_ADDREF_DLL_PIN),
+  which sets the module's LoadCount to 0xFFFF -- the count Windows 2000's
+  loader gives an executable's static imports and never lowers. Windows 2000
+  has no LdrAddRefDll, so this sets that count on the module's own loader
+  entry. Called from a DllMain at process attach, where the loader holds the
+  loader lock around the call, so the module list is stable while it is read.
+===========================================================================*/
+#define EXCORE_LOADER_ENTRY_OFFSET_LOAD_COUNT  0x38   /* LDR_DATA_TABLE_ENTRY.LoadCount (USHORT) */
+#define EXCORE_LOAD_COUNT_PINNED               0xFFFF
+
+EXCORE_API VOID WINAPI ExCorePinModuleForProcessLifetime(HMODULE module)
+{
+#ifndef EXCORE_HOSTED
+    const BYTE *peb, *loaderData;
+    const EXCORE_LIST_LINK *head, *link;
+    __asm__ __volatile__("movl %%fs:0x30, %0" : "=r"(peb));
+    loaderData = *(const BYTE * const *)(peb + PEB_OFFSET_LOADER_DATA);
+    if (loaderData == NULL) return;
+    head = (const EXCORE_LIST_LINK *)(loaderData + LOADER_DATA_OFFSET_LOAD_ORDER);
+    for (link = head->Flink; link != NULL && link != head; link = link->Flink) {
+        BYTE *entry = (BYTE *)link;                 /* InLoadOrderLinks is the entry's first field */
+        if (*(HMODULE *)(entry + LOADER_ENTRY_OFFSET_DLL_BASE) == module) {
+            *(USHORT *)(entry + EXCORE_LOADER_ENTRY_OFFSET_LOAD_COUNT) = EXCORE_LOAD_COUNT_PINNED;
+            return;
+        }
+    }
+#else
+    (void)module;
+#endif
+}
+
+/*===========================================================================
   DllEntry -- module entry point.
 
-  All real setup is lazy (ExCoreInitialize), so the entry point does nothing
-  but succeed. Doing work here would run under the loader lock and risk
-  deadlocks; we deliberately avoid that. (A host unit-test build links ExCore
-  statically into a test program, which has no DLL entry point of its own.)
+  All real setup is lazy (ExCoreInitialize). The one thing done at process
+  attach is pinning ExCore for the life of the process (see above) -- a store
+  into the loader's own entry, nothing that can wait. (A host unit-test build
+  links ExCore statically into a test program, which has no DLL entry point
+  of its own.)
 ===========================================================================*/
 #ifndef EXCORE_HOSTED
+#define EXCORE_DLL_PROCESS_ATTACH 1
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance;
-    (void)reason;
     (void)reserved;
+    if (reason == EXCORE_DLL_PROCESS_ATTACH) ExCorePinModuleForProcessLifetime((HMODULE)instance);
     return TRUE;
 }
 #endif

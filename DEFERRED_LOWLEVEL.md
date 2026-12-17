@@ -47,7 +47,9 @@ shim) NULL is simply an invalid handle. Out of scope (documented, not stubbed):
 cross-process sharing of a *named* keyed event, which no XP-targeted application
 uses and which alone would require a real kernel object. Lesson: a gap filed
 under "needs a kernel foundation" can be not just solvable but *best* solved in
-user mode, because by-name imports resolve there.
+user mode, because by-name imports resolve there. (Windows Vista's SRW locks,
+condition variables and one-time initialization park on the same engine, through
+the process's own keyed event -- A16.)
 
 ### A2. Debug objects (the XP-era debugging subsystem)
 `ntdll`: NtCreateDebugObject, NtDebugActiveProcess, NtDebugContinue,
@@ -794,6 +796,106 @@ works the same (the kernel keeps no half-done action); Notepad with unsaved text
 "Do you want to save the changes?" on both; with nothing to save Windows 2000 is off nine
 seconds after the press, the session ended in order.
 
+### A16. Windows Vista's slim reader/writer locks, condition variables and one-time initialization -- DONE (Vista SP2's own code over the keyed events of A1, 2026-12-17)
+`ntdll`: RtlInitializeSRWLock, RtlAcquireSRWLockExclusive / Shared, RtlReleaseSRWLockExclusive /
+Shared, RtlTryAcquireSRWLockExclusive / Shared (Windows 7's exports), RtlUpdateClonedSRWLock,
+RtlInitializeConditionVariable, RtlWakeConditionVariable, RtlWakeAllConditionVariable,
+RtlSleepConditionVariableCS / SRW, RtlRunOnceInitialize / BeginInitialize / Complete /
+ExecuteOnce (`modules/exntdll/exntdll_vistasync.c`). `kernel32`: SleepConditionVariableCS /
+SRW, InitOnceBeginInitialize / Complete / ExecuteOnce (`modules/exkernel/exkernel_vistasync.c`)
+and, as forwarders to ntdll's exactly as Vista's kernel32 has them, InitializeSRWLock,
+AcquireSRWLockExclusive / Shared, ReleaseSRWLockExclusive / Shared, TryAcquireSRWLockExclusive /
+Shared, InitializeConditionVariable, WakeConditionVariable, WakeAllConditionVariable and
+InitOnceInitialize. Programs built for Vista and later import them from kernel32 -- Visual C++
+2012+'s runtime and std::mutex, Chromium, every program using std::call_once -- and did not start
+on Windows 2000.
+
+**Where the code comes from.** Windows Vista SP2's ntdll.dll and kernel32.dll 6.0.6002.18005,
+read instruction by instruction with Microsoft's symbols (downloaded from the symbol server):
+RtlAcquireSRWLockExclusive 77F11122, RtlpWakeSRWLock 77EDA5EC, RtlpOptimizeSRWLockList 77F3B7D0,
+RtlBackoff 77F05DA3, RtlpQueueWaitBlockToSRWLock 77F635DC, RtlpWakeConditionVariable 77F63068,
+RtlpOptimizeConditionVariableWaitList 77F63190, RtlpWakeSingle 77F632BC, RtlRunOnce* 77EFB001..,
+kernel32's SleepConditionVariableCS 77E867B9 and the InitOnce* wrappers. Every word keeps
+Vista's layout bit for bit (an SRW lock: owned 1, waiters 2, waking 4, several shared owners 8,
+the shared count or the newest wait block above; a condition variable: a pending-wake count of
+0..7, the list lock 8, the newest wait block above; a run-once word: four states and the
+context), and the protocol is Vista's: a thread that must wait builds a 16-byte-aligned wait
+block on its own stack, links it into the word, tidies the list when it is the one that set the
+"waking" bit, spins a little while another processor may hand it the lock -- 1024 rounds, none
+when the PEB reports one processor (Vista's RtlpInitSRWLock) -- and otherwise parks on the keyed
+event, keyed by its block's address. A condition variable's waiter bound to an SRW lock that is
+held is moved straight onto that lock's list instead of being woken only to block again. A
+release of a lock nobody holds raises STATUS_RESOURCE_NOT_OWNED as Vista does, and a misused
+run-once word ends the process with its status (Vista's RtlReportCriticalFailure: an attached
+debugger first gets "Critical error detected"; Windows 2000 has no error reporting service).
+
+**The one difference: which keyed event.** Vista parks with NtWaitForKeyedEvent(NULL, ...):
+its kernel takes a NULL handle as its one global keyed event. Windows XP's semantics -- A1,
+ExNtdll's exports -- have no such handle (NULL is STATUS_INVALID_HANDLE, as XP answers), so
+ExNtdll gives the Vista code the same rendezvous through two internal entry points,
+ExNtdllWaitForProcessKeyedEvent / ExNtdllReleaseProcessKeyedEvent: one keyed event per process
+that nothing names or closes -- the scope Vista's global keyed event has for one process. Two
+improvements to A1's engine came with it: the spinlock over its queues now gives the processor
+away after a short spin (a waiter of higher priority no longer spins while a preempted holder
+cannot run on one processor), and a thread that cannot create its park event (no handle or TLS
+slot left) still waits -- it stays queued and looks each millisecond whether it was paired --
+instead of failing a wait that Vista's kernel never fails and its callers cannot take back.
+
+**Layering.** ExKernel imports the five Rtl* routines it wraps from ExNtdll.dll by name, as
+Vista's kernel32 imports them from ntdll: no lookup at the time of a call, so a first wait never
+takes the loader lock (a thread waiting on a condition variable while another holds the loader
+lock in a DllMain would otherwise deadlock). ExNtdll is built before ExKernel for this
+(build/build.sh).
+
+**Found on the way: Windows 2000's loader can unmap ExNtdll under a running ExKernel.** With
+that import, every logoff on the test machine stopped at "mobsync.exe - Application Error: the
+instruction at 0x5C0C47D8 referenced memory at 0x5C0C47D8" -- ExKernel's process-exit hook
+calling ExNtdll's ExNtdllNoteLoaderShutdown in a Synchronization Manager whose ExNtdll was no
+longer mapped. `test/pintest.c` (PINTEST.EXE, a user32 program, so the ExCompat resident loads
+ExKernel from user32's start-up as in every Windows program) showed why: ExKernel's loader count
+was 2 and ExNtdll's **0** -- Windows 2000's loader does not count the import of a DLL loaded from
+a DllMain during process start-up -- so the next LoadLibrary / FreeLibrary pair on ExKernel or
+ExNtdll unmapped ExNtdll while ExKernel stayed. (Before, ExKernel had loaded ExNtdll with
+LoadLibraryW on first use, a reference it never released.) ExCore, ExNtdll and ExKernel hold
+process-wide state and hand out routines the rest of the process keeps -- the vectored exception
+handlers, the activation contexts, the keyed events threads are parked on, kernel32's loader
+calls -- so each now pins itself at process attach, as Windows XP's
+LdrAddRefDll(LDR_ADDREF_DLL_PIN) pins a module: its loader count becomes 0xFFFF, the count
+Windows 2000's loader gives an executable's static imports and never lowers
+(`ExCorePinModuleForProcessLifetime`, core/excore.c). PINTEST checks the three counts and that a
+LoadLibrary / FreeLibrary pair leaves all three mapped and working.
+
+**Validation.**
+- *Against Vista's own ntdll, in the CPU emulator* (`test/host/exntdll_vistasync_vista_hosttest.py`):
+  Vista SP2's ntdll.dll (the user's own file) and the shipped ExNtdll.dll side by side, 10,938
+  states laid out in memory -- SRW locks with 0..4 waiters (tidied or not, exclusive or shared,
+  spinning or parked, a woken head), condition variables with 0..5 waiters bound to SRW locks in
+  every state, list locked or not, pending wakes 0..7, sleepers whose wait times out while other
+  threads queue after them, wake them or hold the list, every run-once state with 0..3 waiters
+  and every flag -- and each call compared: every byte of every word and wait block, every
+  keyed-event call in order, the result, where it stopped; on one processor and on two. All
+  identical. (The suite's mutation check: a changed wake rule, a wrong wake count, a wrong
+  answer from the timed-out waiter's removal -- each is caught.)
+- *Under many threads on the host* (`test/host/exntdll_vistasync_hosttest.py`): the real
+  exntdll_keyedevent.c under a threaded Windows shim (32-bit, optimized, and under
+  AddressSanitizer with stack-use-after-return: a waiter's block lives on its stack) and under
+  ThreadSanitizer (over a pthread keyed event); exclusive owners never overlap, shared ones only
+  with each other, producers and consumers lose no item, shared waiters follow a writer's
+  generations, short timeouts race wakes, initializers race (one runs; two when the first
+  fails), threads without a park event; with one processor's spin counts (pinned to one CPU) and
+  with several. No failure, no sanitizer report.
+- *On Windows 2000* (`test/vistasynctest.c`, VISTASYN.EXE): the names imported from kernel32 as a
+  Vista program imports them, the words, results and last errors Vista gives, every InitOnce
+  state, and threads racing every primitive. Installed by the setup as an upgrade, then on a new
+  boot: 20 of 20 on two processors and 20 of 20 on one, alone and as three copies at once (every
+  processor busy, three processes' keyed events); eight threads through 50,000 SRW sections each
+  in 0.16 s on one processor, 1.5 to 10.8 s on two under TCG; no handle left behind. (The first
+  run on two processors failed four checks with error 317 after a timeout: Windows 2000's
+  RtlNtStatusToDosError has no entry for STATUS_TIMEOUT, which Vista's maps to ERROR_TIMEOUT;
+  ExKernel sets ERROR_TIMEOUT itself, as Vista's kernel32 ends with it.) PINTEST.EXE: all three
+  counts 0xFFFF before and after a LoadLibrary / FreeLibrary pair, the modules mapped and working;
+  every power-down after it graceful, mobsync.exe no longer crashing at logoff.
+
 ---
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
@@ -1358,6 +1460,44 @@ Windows file):
   Device Manager (boot.ini /KERNEL= /HAL=) must leave a machine that starts in every case.
 
 ---
+
+### B19. Windows Vista's CreateEventEx / CreateMutexEx / CreateSemaphoreEx / CreateWaitableTimerEx -- DONE (Vista SP2's code over Windows 2000's object namespace, 2026-12-17)
+`kernel32`: CreateEventExW / A, CreateMutexExW / A, CreateSemaphoreExW / A,
+CreateWaitableTimerExW / A (`modules/exkernel/exkernel_createex.c`; the augmented kernel32
+forwards the names to ExKernel). Vista's way to create or open a synchronization object with the
+access the caller asks for -- CreateEvent and its siblings always ask for all access, which fails
+on an existing object whose security grants less -- and with the kind and initial state as flags.
+
+From Windows Vista SP2's kernel32 with Microsoft's symbols (CreateEventExW 77E3B5DB,
+CreateMutexExW 77E3B769, CreateSemaphoreExW 77E0C059, CreateWaitableTimerExW 77DFA10C, the A
+forms, BaseFormatObjectAttributes 77E3B1E9): an unknown flag fails first with
+STATUS_INVALID_PARAMETER_3 (CreateSemaphoreEx, whose flags are reserved, with
+STATUS_INVALID_PARAMETER_5); the object attributes name the session's named-object directory
+with OBJ_OPENIF and take OBJ_INHERIT and the security descriptor from the security attributes,
+and a failure to open that directory is the call's failure; NtCreateEvent / NtCreateMutant /
+NtCreateSemaphore / NtCreateTimer get the caller's access (a NotificationEvent for
+CREATE_EVENT_MANUAL_RESET, signaled for CREATE_EVENT_INITIAL_SET; owned for
+CREATE_MUTEX_INITIAL_OWNER; a NotificationTimer for CREATE_WAITABLE_TIMER_MANUAL_RESET); the
+last error is ERROR_ALREADY_EXISTS when the name existed, else 0; the A forms convert the name in
+the thread's static Unicode string through the ANSI code page (ERROR_FILENAME_EXCED_RANGE when it
+does not fit) -- right in every language's code page.
+
+The namespace itself is the machine's, reached exactly as Windows 2000's CreateEventW reaches it
+(kernel32 5.0.2195.7006: BaseGetNamedObjectDirectory 7C58EEBA, BaseFormatObjectAttributes
+7C5988AF): the directory the base server names for the session (BASE_STATIC_SERVER_DATA's
+NamedObjectDirectory -- \BaseNamedObjects, \Sessions\<n>\BaseNamedObjects under Terminal
+Services), opened once under the PEB lock with READ_CONTROL and the four directory rights, its
+"Restricted" subdirectory for a process that may not open it so; and under Terminal Services in
+application mode, every event, mutex and semaphore name passed through tsappcmp.dll's
+TermsrvFormatObjectName, which kernel32 loads at start-up (ExKernel looks it up at process
+attach). So an object made by CreateEventExA is the one Windows 2000's CreateEventW / OpenEventA
+find by the same name. Vista's own additions to the namespace -- private namespaces, the
+session-0 isolation of services -- do not exist on Windows 2000.
+
+Validated on Windows 2000 by VISTASYN.EXE's `createex` check (one and two processors): each
+flag's object, Vista's flag checks, a SYNCHRONIZE-only handle that SetEvent refuses with
+ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, one namespace with CreateEventW / OpenEventA / W, the
+semaphore's count checks, both kinds of timer, an ANSI name too long.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

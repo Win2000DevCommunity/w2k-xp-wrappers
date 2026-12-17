@@ -333,6 +333,30 @@ forward 884 any GetSystemDEPPolicy ExKernel.GetSystemDEPPolicy
 forward 885 any GetProcessDEPPolicy ExKernel.GetProcessDEPPolicy
 forward 886 any SetProcessDEPPolicy ExKernel.SetProcessDEPPolicy
 forward 887 any ConvertFiberToThread ExKernel.ConvertFiberToThread
+forward 888 any InitializeSRWLock NTDLL.RtlInitializeSRWLock
+forward 889 any AcquireSRWLockExclusive NTDLL.RtlAcquireSRWLockExclusive
+forward 890 any AcquireSRWLockShared NTDLL.RtlAcquireSRWLockShared
+forward 891 any ReleaseSRWLockExclusive NTDLL.RtlReleaseSRWLockExclusive
+forward 892 any ReleaseSRWLockShared NTDLL.RtlReleaseSRWLockShared
+forward 893 any TryAcquireSRWLockExclusive NTDLL.RtlTryAcquireSRWLockExclusive
+forward 894 any TryAcquireSRWLockShared NTDLL.RtlTryAcquireSRWLockShared
+forward 895 any InitializeConditionVariable NTDLL.RtlInitializeConditionVariable
+forward 896 any WakeConditionVariable NTDLL.RtlWakeConditionVariable
+forward 897 any WakeAllConditionVariable NTDLL.RtlWakeAllConditionVariable
+forward 898 any InitOnceInitialize NTDLL.RtlRunOnceInitialize
+forward 899 any SleepConditionVariableCS ExKernel.SleepConditionVariableCS
+forward 900 any SleepConditionVariableSRW ExKernel.SleepConditionVariableSRW
+forward 901 any InitOnceBeginInitialize ExKernel.InitOnceBeginInitialize
+forward 902 any InitOnceComplete ExKernel.InitOnceComplete
+forward 903 any InitOnceExecuteOnce ExKernel.InitOnceExecuteOnce
+forward 904 any CreateEventExW ExKernel.CreateEventExW
+forward 905 any CreateEventExA ExKernel.CreateEventExA
+forward 906 any CreateMutexExW ExKernel.CreateMutexExW
+forward 907 any CreateMutexExA ExKernel.CreateMutexExA
+forward 908 any CreateSemaphoreExW ExKernel.CreateSemaphoreExW
+forward 909 any CreateSemaphoreExA ExKernel.CreateSemaphoreExA
+forward 910 any CreateWaitableTimerExW ExKernel.CreateWaitableTimerExW
+forward 911 any CreateWaitableTimerExA ExKernel.CreateWaitableTimerExA
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW
@@ -498,6 +522,23 @@ entry 1223 any ExConServerDllInitialization ConServerDllInitialization
 entry 1224 any KiFastSystemCall FastSystemCall
 entry 1225 any KiFastSystemCallRet FastSystemCall+4
 entry 1226 any KiIntSystemCall FastSystemCall+16
+forward 1227 any RtlInitializeSRWLock ExNtdll.RtlInitializeSRWLock
+forward 1228 any RtlAcquireSRWLockExclusive ExNtdll.RtlAcquireSRWLockExclusive
+forward 1229 any RtlAcquireSRWLockShared ExNtdll.RtlAcquireSRWLockShared
+forward 1230 any RtlReleaseSRWLockExclusive ExNtdll.RtlReleaseSRWLockExclusive
+forward 1231 any RtlReleaseSRWLockShared ExNtdll.RtlReleaseSRWLockShared
+forward 1232 any RtlTryAcquireSRWLockExclusive ExNtdll.RtlTryAcquireSRWLockExclusive
+forward 1233 any RtlTryAcquireSRWLockShared ExNtdll.RtlTryAcquireSRWLockShared
+forward 1234 any RtlUpdateClonedSRWLock ExNtdll.RtlUpdateClonedSRWLock
+forward 1235 any RtlInitializeConditionVariable ExNtdll.RtlInitializeConditionVariable
+forward 1236 any RtlWakeConditionVariable ExNtdll.RtlWakeConditionVariable
+forward 1237 any RtlWakeAllConditionVariable ExNtdll.RtlWakeAllConditionVariable
+forward 1238 any RtlSleepConditionVariableCS ExNtdll.RtlSleepConditionVariableCS
+forward 1239 any RtlSleepConditionVariableSRW ExNtdll.RtlSleepConditionVariableSRW
+forward 1240 any RtlRunOnceInitialize ExNtdll.RtlRunOnceInitialize
+forward 1241 any RtlRunOnceBeginInitialize ExNtdll.RtlRunOnceBeginInitialize
+forward 1242 any RtlRunOnceComplete ExNtdll.RtlRunOnceComplete
+forward 1243 any RtlRunOnceExecuteOnce ExNtdll.RtlRunOnceExecuteOnce
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk

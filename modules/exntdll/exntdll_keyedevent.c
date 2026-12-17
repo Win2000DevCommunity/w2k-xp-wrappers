@@ -123,6 +123,10 @@ __declspec(dllimport) DWORD   WINAPI TlsAlloc(void);
 __declspec(dllimport) PVOID   WINAPI TlsGetValue(DWORD index);
 __declspec(dllimport) BOOL    WINAPI TlsSetValue(DWORD index, PVOID value);
 
+__declspec(dllimport) BOOL    WINAPI SwitchToThread(void);
+__declspec(dllimport) VOID    WINAPI Sleep(DWORD milliseconds);
+__declspec(dllimport) DWORD   WINAPI SleepEx(DWORD milliseconds, BOOL alertable);
+__declspec(dllimport) DWORD   WINAPI GetTickCount(void);
 __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *target, LONG value);
 __declspec(dllimport) LONG    WINAPI InterlockedCompareExchange(LONG volatile *dest,
                                                                 LONG exchange, LONG comparand);
@@ -219,9 +223,45 @@ static LONG volatile g_parkTlsIndexPlus1 = 0;
  * SECTION 3 -- small helpers
  *==========================================================================*/
 
-/* Short-duration spinlock, matching the convention used elsewhere in ExNtdll
-   (g_vehLock, g_rtlSListLock). Only ever held across a bounded list walk. */
-static void KeLock(LONG volatile *lock)   { while (InterlockedExchange(lock, 1) != 0) { } }
+/*
+ * Short-duration spinlock over a keyed event's queues (and the registry).
+ * Only ever held across a bounded list walk, never across a wait -- but the
+ * holder runs in user mode, so the scheduler can preempt it inside that
+ * window. A waiter that only spun would then burn its whole time slice, and
+ * on one processor a waiter of HIGHER priority than the preempted holder
+ * would spin until Windows' balance-set manager boosted the starved holder
+ * seconds later. Since Windows Vista's slim reader/writer locks, condition
+ * variables and one-time initialization park on this engine
+ * (exntdll_vistasync.c), contended locks come through here often. So:
+ *   - spin briefly while another processor may be finishing the walk
+ *     (KE_LOCK_SPINS_BEFORE_YIELD rounds, each with the processor's pause
+ *     hint), then
+ *   - give the processor away (SwitchToThread runs any ready thread of this
+ *     processor), and every KE_LOCK_YIELDS_BEFORE_SLEEP yields
+ *   - sleep a millisecond, which lets a holder of LOWER priority run.
+ */
+#define KE_LOCK_SPINS_BEFORE_YIELD   64
+#define KE_LOCK_YIELDS_BEFORE_SLEEP  16
+
+/* How often a thread without a park event looks whether it was paired
+   (KeWaitWithoutEvent), in milliseconds. */
+#define KE_EVENTLESS_POLL_MS         1
+
+static void KeLock(LONG volatile *lock)
+{
+    ULONG attempts = 0;
+    while (InterlockedExchange(lock, 1) != 0) {
+        attempts++;
+        if (attempts < KE_LOCK_SPINS_BEFORE_YIELD) {
+            __asm__ __volatile__("pause");          /* YieldProcessor: a spin-wait hint */
+        } else if ((attempts - KE_LOCK_SPINS_BEFORE_YIELD) % KE_LOCK_YIELDS_BEFORE_SLEEP ==
+                   KE_LOCK_YIELDS_BEFORE_SLEEP - 1) {
+            Sleep(1);
+        } else {
+            SwitchToThread();
+        }
+    }
+}
 static void KeUnlock(LONG volatile *lock) { InterlockedExchange(lock, 0); }
 
 /*
@@ -230,7 +270,7 @@ static void KeUnlock(LONG volatile *lock) { InterlockedExchange(lock, 0); }
  * most one keyed-event wait at a time (it is blocked for the duration), so one
  * reusable event per thread is sufficient and matches how the NT kernel reuses
  * the thread's built-in event object. Returns NULL only if TLS or the event
- * cannot be allocated.
+ * cannot be allocated (the thread then waits by KeWaitWithoutEvent).
  */
 static HANDLE ParkEventForThisThread(void)
 {
@@ -392,6 +432,49 @@ static BOOL QueueRemove(KE_QUEUE *q, KE_WAIT_BLOCK *block)
     return FALSE;
 }
 
+/* Is the block still queued? (The caller holds the owning object's lock.) */
+static BOOL QueueContains(const KE_QUEUE *q, const KE_WAIT_BLOCK *block)
+{
+    const KE_WAIT_BLOCK *cur;
+    for (cur = q->head; cur != NULL; cur = cur->next)
+        if (cur == block) return TRUE;
+    return FALSE;
+}
+
+/*
+ * KeWaitWithoutEvent -- the wait of a thread that could not get its park
+ * event (no TLS slot, or no handle left for the event). A kernel keyed event
+ * never fails a wait for that reason, and its callers cannot take a failure:
+ * Windows Vista's slim reader/writer locks and condition variables
+ * (exntdll_vistasync.c) have linked the waiter's block into a lock before
+ * they wait, and a releaser has unlinked its waiter before it releases. So
+ * such a thread stays queued, and looks each millisecond whether a partner has
+ * taken it off its queue -- pairing it -- until then, or until the timeout or
+ * (alertable) an APC. Slow, but never wrong; an ordinary thread never comes
+ * here. `self` is already on `myQueue`; the object's lock is not held.
+ */
+static NTSTATUS KeWaitWithoutEvent(KE_OBJECT *obj, KE_WAIT_BLOCK *self, KE_QUEUE *myQueue,
+                                   BOOLEAN alertable, DWORD timeoutMs)
+{
+    DWORD started = GetTickCount();
+    for (;;) {
+        BOOL  stillQueued;
+        DWORD slept = SleepEx(KE_EVENTLESS_POLL_MS, alertable ? TRUE : FALSE);
+
+        KeLock(&obj->lock);
+        stillQueued = QueueContains(myQueue, self);
+        if (stillQueued &&
+            (slept == WAIT_IO_COMPLETION_ ||
+             (timeoutMs != INFINITE && GetTickCount() - started >= timeoutMs))) {
+            QueueRemove(myQueue, self);
+            KeUnlock(&obj->lock);
+            return slept == WAIT_IO_COMPLETION_ ? STATUS_USER_APC : STATUS_TIMEOUT;
+        }
+        KeUnlock(&obj->lock);
+        if (!stillQueued) return STATUS_SUCCESS;     /* a partner paired us */
+    }
+}
+
 /*============================================================================
  * SECTION 4 -- object registry and handle resolution
  *==========================================================================*/
@@ -521,18 +604,15 @@ static NTSTATUS KeTransact(KE_OBJECT *obj, PVOID key, BOOLEAN alertable,
     if (partner != NULL) {
         HANDLE partnerPark = partner->park;
         KeUnlock(&obj->lock);
-        SetEvent(partnerPark);          /* release the partner */
+        /* Release the partner. One waiting without an event (park NULL) needs
+           no signal: leaving its queue is what it watches for. */
+        if (partnerPark != NULL) SetEvent(partnerPark);
         return STATUS_SUCCESS;          /* our side completes immediately */
     }
 
     /* Slow path: no partner yet. Park ourselves and block until a partner
-       arrives (or the timeout / an APC intervenes). The park event is obtained
-       before enqueuing so a failure cannot leave a block with a NULL event. */
+       arrives (or the timeout / an APC intervenes). */
     park = ParkEventForThisThread();
-    if (park == NULL) {
-        KeUnlock(&obj->lock);
-        return STATUS_NO_MEMORY;
-    }
     self.key  = key;
     self.park = park;
     QueuePushTail(myQueue, &self);
@@ -540,6 +620,8 @@ static NTSTATUS KeTransact(KE_OBJECT *obj, PVOID key, BOOLEAN alertable,
     KeUnlock(&obj->lock);
 
     ms = NtTimeoutToMillis(timeout);
+    if (park == NULL)                   /* no event for this thread: see KeWaitWithoutEvent */
+        return KeWaitWithoutEvent(obj, &self, myQueue, alertable, ms);
     wr = WaitForSingleObjectEx(park, ms, alertable ? TRUE : FALSE);
 
     if (wr == WAIT_OBJECT_0_) {
@@ -695,6 +777,40 @@ NTSTATUS WINAPI ExNtdllNtReleaseKeyedEvent(HANDLE keyedEventHandle, PVOID key,
     KE_OBJECT *obj = ResolveHandle(keyedEventHandle, &status);
     if (obj == NULL) return status;
     return KeTransact(obj, key, alertable, timeout, &obj->releasers, &obj->waiters);
+}
+
+/*============================================================================
+ * SECTION 6b -- the process's own keyed event, for Windows Vista's primitives
+ *
+ * Windows Vista's slim reader/writer locks, condition variables and one-time
+ * initialization park a contending thread with NtWaitForKeyedEvent(NULL, ...)
+ * and wake it with NtReleaseKeyedEvent(NULL, ...): Vista's kernel takes a NULL
+ * handle as its single global keyed event (ExpCritSecOutOfMemoryEvent) and
+ * pairs a waiter only with a releaser of the same process, the key being the
+ * address of the waiter's wait block. Windows XP has no such convenience (a
+ * NULL handle is STATUS_INVALID_HANDLE there, and so in this module's
+ * exports, above), so ExNtdll's Vista primitives (exntdll_vistasync.c) reach
+ * the same rendezvous through these two internal entry points instead: one
+ * keyed event per process that no handle names and nothing can close --
+ * exactly the scope of Vista's global keyed event as one process sees it.
+ * ExNtdll exports both, by these names, for ExWrapper's own use (the host
+ * test that runs Vista's ntdll beside ExNtdll serves them as it serves
+ * Vista's NtWaitForKeyedEvent / NtReleaseKeyedEvent).
+ *==========================================================================*/
+
+/* Zero-initialized: both queues empty, the lock free, no handle, no name. */
+static KE_OBJECT g_processKeyedEvent;
+
+NTSTATUS WINAPI ExNtdllWaitForProcessKeyedEvent(PVOID key, BOOLEAN alertable, LARGE_INTEGER *timeout)
+{
+    return KeTransact(&g_processKeyedEvent, key, alertable, timeout,
+                      &g_processKeyedEvent.waiters, &g_processKeyedEvent.releasers);
+}
+
+NTSTATUS WINAPI ExNtdllReleaseProcessKeyedEvent(PVOID key, BOOLEAN alertable, LARGE_INTEGER *timeout)
+{
+    return KeTransact(&g_processKeyedEvent, key, alertable, timeout,
+                      &g_processKeyedEvent.releasers, &g_processKeyedEvent.waiters);
 }
 
 /*============================================================================

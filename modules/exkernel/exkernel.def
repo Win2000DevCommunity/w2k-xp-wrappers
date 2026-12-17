@@ -161,3 +161,24 @@ EXPORTS
     ConvertThreadToFiber=ExKernelConvertThreadToFiber
     ConvertFiberToThread=ExKernelConvertFiberToThread
     DeleteFiber=ExKernelDeleteFiber
+    ; --- Windows Vista's condition variables and one-time initialization,
+    ;     kernel32's halves (exkernel_vistasync.c): a timeout in
+    ;     milliseconds, a BOOL and the last error around ExNtdll's Rtl*
+    ;     routines (exntdll_vistasync.c), which ExKernel imports from
+    ;     ExNtdll.dll as Vista's kernel32 imports them from ntdll ---
+    SleepConditionVariableCS=ExKernelSleepConditionVariableCS
+    SleepConditionVariableSRW=ExKernelSleepConditionVariableSRW
+    InitOnceBeginInitialize=ExKernelInitOnceBeginInitialize
+    InitOnceComplete=ExKernelInitOnceComplete
+    InitOnceExecuteOnce=ExKernelInitOnceExecuteOnce
+    ; --- Windows Vista's CreateEventEx / CreateMutexEx / CreateSemaphoreEx /
+    ;     CreateWaitableTimerEx (exkernel_createex.c): the caller's access and
+    ;     Vista's flags over Windows 2000's named-object directory ---
+    CreateEventExW=ExKernelCreateEventExW
+    CreateEventExA=ExKernelCreateEventExA
+    CreateMutexExW=ExKernelCreateMutexExW
+    CreateMutexExA=ExKernelCreateMutexExA
+    CreateSemaphoreExW=ExKernelCreateSemaphoreExW
+    CreateSemaphoreExA=ExKernelCreateSemaphoreExA
+    CreateWaitableTimerExW=ExKernelCreateWaitableTimerExW
+    CreateWaitableTimerExA=ExKernelCreateWaitableTimerExA

@@ -15,13 +15,15 @@
 # Every module is a directory under ../modules/<dir> holding <dir>.c and
 # <dir>.def. The MODULES list maps each to its published DLL name and its
 # preferred image base, plus, optionally, the extra import libraries only that
-# module links against (comma-separated).
+# module links against (comma-separated). The list is also the build order: a
+# module that imports from another (ExKernel from ExNtdll, ExUrlmon from
+# ExShlwap) comes after it.
 #
 # WHERE THE MODULES LIVE IN A PROCESS
 # Every module has a slot of its own in one block, 0x5C000000-0x5CFFFFFF:
-# ExCore at 0x5C000000 and each module 256 KB (0x40000) after the one before,
-# in the order of the list (check_module_slots below fails the build when a
-# module outgrows its slot). Windows 2000 places none of its own DLLs there
+# ExCore at 0x5C000000 and each module 256 KB (0x40000) after another -- the
+# bases in the list (check_module_slots below fails the build when a module
+# outgrows its slot or two overlap). Windows 2000 places none of its own DLLs there
 # (its system32 leaves 0x50150000-0x5D300000 free), and the block lies in
 # what Windows XP keeps for its system DLLs, which programs written for XP
 # avoid. Programs place their own DLLs from 0x10000000 up -- the linker's
@@ -65,9 +67,9 @@ LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /node
 
 # dir : published DLL name : preferred image base [: extra import libraries]
 MODULES="
-exkernel:ExKernel:0x5C040000
-exadvapi:ExAdvapi:0x5C080000
 exntdll:ExNtdll:0x5C0C0000
+exkernel:ExKernel:0x5C040000:exntdll.lib
+exadvapi:ExAdvapi:0x5C080000
 exnls:ExNls:0x5C100000
 exgdi:ExGdi:0x5C140000
 exshell:ExShell:0x5C180000
@@ -624,6 +626,25 @@ echo "== fastcalltest.exe (on-target test of Windows XP's fast system calls: SYS
 clang $CFLAGS ../test/fastcalltest.c -o fastcalltest.obj
 lld-link $LDEXE fastcalltest.obj kernel32.lib /out:fastcalltest.exe
 PES="$PES fastcalltest.exe"
+
+echo "== vistasynctest.exe (on-target test of Windows Vista's SRW locks, condition variables and one-time initialization) =="
+# VISTASYN.EXE: kernel32's Vista names imported as a program built for Vista
+# imports them (through the augmented kernel32's forwarders to ntdll and on to
+# ExNtdll; ExKernel's Sleep* / InitOnce*): the words Vista's code leaves, the
+# results and last errors, every InitOnce state, and threads racing every
+# primitive on all processors. "VISTASYN:" lines, console and COM1.
+clang $CFLAGS ../test/vistasynctest.c -o vistasynctest.obj
+lld-link $LDEXE vistasynctest.obj kernel32.lib /out:vistasynctest.exe
+PES="$PES vistasynctest.exe"
+
+echo "== pintest.exe (on-target test that ExCore, ExNtdll and ExKernel stay mapped for the life of a process) =="
+# PINTEST.EXE: a user32 program (so the ExCompat resident loads ExKernel from
+# user32's start-up, as in every Windows program): the three foundation
+# modules' loader counts pinned, and a LoadLibrary / FreeLibrary pair that
+# leaves them mapped and working. "PINTEST:" lines, console and COM1.
+clang $CFLAGS ../test/pintest.c -o pintest.obj
+lld-link $LDEXE pintest.obj kernel32.lib user32.lib /out:pintest.exe
+PES="$PES pintest.exe"
 
 echo "== procfeaturetest.exe (on-target test of the processor features programs are told: Windows XP's SSE2) =="
 # PROCFEAT.EXE: IsProcessorFeaturePresent against Windows XP's rule worked out

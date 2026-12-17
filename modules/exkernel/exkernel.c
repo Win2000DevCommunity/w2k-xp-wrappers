@@ -1106,13 +1106,24 @@ VOID WINAPI ExKernelRestoreLastError(DWORD dwErrCode)
    ExKernel as well, so the byte is kept exactly as Windows XP keeps it. */
 
 /*===========================================================================
-  DllEntry -- module entry point. No per-load work is required; ExCore does
-  its own lazy initialisation on first use.
+  DllEntry -- module entry point. ExCore does its own lazy initialisation on
+  first use; at process attach, under the loader lock, ExKernel pins itself
+  for the life of the process and looks up Terminal Services' object-name
+  formatting (exkernel_createex.c), which Windows 2000's kernel32 resolves at
+  start-up too.
 ===========================================================================*/
+#define EXKERNEL_DLL_PROCESS_ATTACH 1
+extern void ExKernelCreateExProcessAttach(void);
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance;
-    (void)reason;
     (void)reserved;
+    if (reason == EXKERNEL_DLL_PROCESS_ATTACH) {
+        /* kernel32's loader calls go through ExKernel once the Side-by-Side
+           layer has started: mapped until the process ends
+           (core/excore.c, ExCorePinModuleForProcessLifetime). */
+        ExCorePinModuleForProcessLifetime((HMODULE)instance);
+        ExKernelCreateExProcessAttach();
+    }
     return TRUE;
 }

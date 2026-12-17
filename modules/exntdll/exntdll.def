@@ -161,3 +161,31 @@ EXPORTS
     ;     modules. The lock itself is Windows 2000's (PEB->LoaderLock). ---
     LdrLockLoaderLock=ExNtdllLdrLockLoaderLock
     LdrUnlockLoaderLock=ExNtdllLdrUnlockLoaderLock
+    ; --- Windows Vista's slim reader/writer locks, condition variables and
+    ;     one-time initialization (exntdll_vistasync.c): Vista SP2's own
+    ;     algorithms over the process's keyed event. The augmented ntdll
+    ;     forwards these names here, and the augmented kernel32 forwards
+    ;     its own names to ntdll's, as Vista's kernel32 does. The two Try
+    ;     functions are Windows 7's exports ---
+    RtlInitializeSRWLock=ExNtdllRtlInitializeSRWLock
+    RtlAcquireSRWLockExclusive=ExNtdllRtlAcquireSRWLockExclusive
+    RtlAcquireSRWLockShared=ExNtdllRtlAcquireSRWLockShared
+    RtlReleaseSRWLockExclusive=ExNtdllRtlReleaseSRWLockExclusive
+    RtlReleaseSRWLockShared=ExNtdllRtlReleaseSRWLockShared
+    RtlTryAcquireSRWLockExclusive=ExNtdllRtlTryAcquireSRWLockExclusive
+    RtlTryAcquireSRWLockShared=ExNtdllRtlTryAcquireSRWLockShared
+    RtlUpdateClonedSRWLock=ExNtdllRtlUpdateClonedSRWLock
+    RtlInitializeConditionVariable=ExNtdllRtlInitializeConditionVariable
+    RtlWakeConditionVariable=ExNtdllRtlWakeConditionVariable
+    RtlWakeAllConditionVariable=ExNtdllRtlWakeAllConditionVariable
+    RtlSleepConditionVariableCS=ExNtdllRtlSleepConditionVariableCS
+    RtlSleepConditionVariableSRW=ExNtdllRtlSleepConditionVariableSRW
+    RtlRunOnceInitialize=ExNtdllRtlRunOnceInitialize
+    RtlRunOnceBeginInitialize=ExNtdllRtlRunOnceBeginInitialize
+    RtlRunOnceComplete=ExNtdllRtlRunOnceComplete
+    RtlRunOnceExecuteOnce=ExNtdllRtlRunOnceExecuteOnce
+    ; The process's keyed event they park on (exntdll_keyedevent.c, SECTION
+    ; 6b) -- Vista's NtWaitForKeyedEvent / NtReleaseKeyedEvent with a NULL
+    ; handle; ExWrapper-internal.
+    ExNtdllWaitForProcessKeyedEvent
+    ExNtdllReleaseProcessKeyedEvent

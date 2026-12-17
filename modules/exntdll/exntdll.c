@@ -1685,9 +1685,13 @@ extern volatile LONG g_exNtdllShutdownInProgress;
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance;
     if (reason == DLL_PROCESS_ATTACH) {
-        ULONG seed = GetTickCount();
+        ULONG seed;
+        /* Process-wide state lives here (vectored exception handlers,
+           activation contexts, keyed events): mapped until the process ends
+           (core/excore.c, ExCorePinModuleForProcessLifetime). */
+        ExCorePinModuleForProcessLifetime((HMODULE)instance);
+        seed = GetTickCount();
         seed ^= GetCurrentProcessId() * 0x9E3779B1u;         /* golden-ratio mix */
         seed ^= (ULONG)(ULONG_PTR)&g_pointerCookie;
         g_pointerCookie = seed ? seed : 0xA5A5A5A5u;

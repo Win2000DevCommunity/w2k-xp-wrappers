@@ -407,6 +407,35 @@ ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "Creat
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
                        "QueryActCtxW", "ReleaseActCtx", "ZombifyActCtx")
 
+# Windows Vista's slim reader/writer locks, condition variables and one-time
+# initialization (Windows 7's for the two Try functions). As in Vista's
+# kernel32, most kernel32 names are forwarders to ntdll's, and the augmented
+# ntdll forwards those to ExNtdll's port of Vista SP2's code
+# (modules/exntdll/exntdll_vistasync.c); the five with kernel32 code of their
+# own -- a timeout in milliseconds, a BOOL, the last error -- are ExKernel's
+# (modules/exkernel/exkernel_vistasync.c), which imports ExNtdll's routines.
+VISTA_SYNC_KERNEL32_TO_NTDLL = (
+    ("InitializeSRWLock", "RtlInitializeSRWLock"),
+    ("AcquireSRWLockExclusive", "RtlAcquireSRWLockExclusive"),
+    ("AcquireSRWLockShared", "RtlAcquireSRWLockShared"),
+    ("ReleaseSRWLockExclusive", "RtlReleaseSRWLockExclusive"),
+    ("ReleaseSRWLockShared", "RtlReleaseSRWLockShared"),
+    ("TryAcquireSRWLockExclusive", "RtlTryAcquireSRWLockExclusive"),
+    ("TryAcquireSRWLockShared", "RtlTryAcquireSRWLockShared"),
+    ("InitializeConditionVariable", "RtlInitializeConditionVariable"),
+    ("WakeConditionVariable", "RtlWakeConditionVariable"),
+    ("WakeAllConditionVariable", "RtlWakeAllConditionVariable"),
+    ("InitOnceInitialize", "RtlRunOnceInitialize"))
+VISTA_SYNC_KERNEL32_OWN = ("SleepConditionVariableCS", "SleepConditionVariableSRW",
+                           "InitOnceBeginInitialize", "InitOnceComplete", "InitOnceExecuteOnce")
+VISTA_SYNC_NTDLL = (
+    "RtlInitializeSRWLock", "RtlAcquireSRWLockExclusive", "RtlAcquireSRWLockShared",
+    "RtlReleaseSRWLockExclusive", "RtlReleaseSRWLockShared", "RtlTryAcquireSRWLockExclusive",
+    "RtlTryAcquireSRWLockShared", "RtlUpdateClonedSRWLock", "RtlInitializeConditionVariable",
+    "RtlWakeConditionVariable", "RtlWakeAllConditionVariable", "RtlSleepConditionVariableCS",
+    "RtlSleepConditionVariableSRW", "RtlRunOnceInitialize", "RtlRunOnceBeginInitialize",
+    "RtlRunOnceComplete", "RtlRunOnceExecuteOnce")
+
 FORWARDERS = {
     "KERNEL32.DLL": [(name, "ExKernel." + name) for name in ACTIVATION_CONTEXTS + (
         "GetDllDirectoryA", "GetDllDirectoryW", "GetThreadIOPendingFlag", "IsProcessInJob",
@@ -428,7 +457,14 @@ FORWARDERS = {
         # byte HasFiberData that ExKernel's ConvertThreadToFiber keeps as
         # Windows XP does (KERNEL32_REDIRECTS; exkernel_fiber.c).
         "ConvertFiberToThread")] + [
-        ("RtlCaptureContext", "NTDLL.RtlCaptureContext")],          # as XP's kernel32 does
+        ("RtlCaptureContext", "NTDLL.RtlCaptureContext")] + [       # as XP's kernel32 does
+        (name, "NTDLL." + target) for name, target in VISTA_SYNC_KERNEL32_TO_NTDLL] + [
+        (name, "ExKernel." + name) for name in VISTA_SYNC_KERNEL32_OWN] + [
+        # Windows Vista's Create*Ex: the caller's access and Vista's flags over
+        # Windows 2000's named-object directory (exkernel_createex.c).
+        (name, "ExKernel." + name) for name in (
+            "CreateEventExW", "CreateEventExA", "CreateMutexExW", "CreateMutexExA",
+            "CreateSemaphoreExW", "CreateSemaphoreExA", "CreateWaitableTimerExW", "CreateWaitableTimerExA")],
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
         "CredRenameW", "CredRenameA", "CredMarshalCredentialW", "CredMarshalCredentialA",
@@ -580,7 +616,9 @@ FORWARDERS = {
         # byte (tools/sysdll_routines.py, FAST_SYSTEM_CALL): ExNtos.sys points
         # SharedUserData->SystemCall / SystemCallReturn at them.
         (name, RoutineEntry(FAST_SYSTEM_CALL, FAST_SYSTEM_CALL.entry_offset(name)))
-        for name in ("KiFastSystemCall", "KiFastSystemCallRet", "KiIntSystemCall")],
+        for name in ("KiFastSystemCall", "KiFastSystemCallRet", "KiIntSystemCall")] + [
+        # Windows Vista's synchronization primitives (VISTA_SYNC_NTDLL, above).
+        (name, "ExNtdll." + name) for name in VISTA_SYNC_NTDLL],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).

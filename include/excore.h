@@ -354,6 +354,15 @@ EXCORE_API BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllNa
 EXCORE_API LPCWSTR WINAPI ExCoreGetProcessImagePath(DWORD *lengthInCharacters);
 
 /*
+ * ExCorePinModuleForProcessLifetime
+ *   Keeps a module mapped until the process ends (its loader entry's count
+ *   becomes 0xFFFF, as Windows XP's LdrAddRefDll(LDR_ADDREF_DLL_PIN) sets
+ *   it). For the modules that hold process-wide state -- ExCore, ExNtdll,
+ *   ExKernel -- from their DllMain at process attach (see core/excore.c).
+ */
+EXCORE_API VOID WINAPI ExCorePinModuleForProcessLifetime(HMODULE module);
+
+/*
  * ExCoreReportSessionChange / ExCoreWatchSessionChanges
  *   The record of Windows XP's session-change events -- logon, logoff, lock,
  *   unlock -- on Windows 2000 (include/exsession.h, core/exsession.c).

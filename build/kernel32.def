@@ -287,3 +287,33 @@ SleepEx@8
     GenerateConsoleCtrlEvent@8
     GetConsoleScreenBufferInfo@8
     ReadConsoleOutputCharacterW@20
+    ; Windows Vista's slim reader/writer locks, condition variables and
+    ; one-time initialization (the augmented kernel32: forwarders to ntdll /
+    ; ExKernel), for test/vistasynctest.c
+    InitializeSRWLock@4
+    AcquireSRWLockExclusive@4
+    AcquireSRWLockShared@4
+    ReleaseSRWLockExclusive@4
+    ReleaseSRWLockShared@4
+    InitializeConditionVariable@4
+    WakeConditionVariable@4
+    WakeAllConditionVariable@4
+    SleepConditionVariableCS@12
+    SleepConditionVariableSRW@16
+    InitOnceInitialize@4
+    InitOnceBeginInitialize@16
+    InitOnceComplete@12
+    InitOnceExecuteOnce@16
+    ; Windows Vista's Create*Ex (the augmented kernel32: forwarders to
+    ; ExKernel), and Windows 2000's own the test checks them against
+    CreateEventExW@16
+    CreateEventExA@16
+    CreateMutexExW@16
+    CreateMutexExA@16
+    CreateSemaphoreExW@24
+    CreateSemaphoreExA@24
+    CreateWaitableTimerExW@16
+    CreateWaitableTimerExA@16
+    ReleaseSemaphore@12
+    SetWaitableTimer@24
+    OpenEventA@12
