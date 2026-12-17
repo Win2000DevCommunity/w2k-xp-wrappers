@@ -8,8 +8,11 @@
 # Sourced (not run) by harness/run-acceptance.sh and harness/run-guest-batch.sh.
 # The sourcing script sets, before sourcing:
 #     REPO_DIR, SERIAL_LOG, RUN_LOG, QEMU_PID_FILE, QEMU_STDERR_LOG
-# and may override QMP_SOCKET / QEMU_BINARY. QEMU_EXTRA_ARGS, when set, is
-# added to the QEMU command line -- e.g. "-nic user,model=rtl8139,restrict=on"
+# and may override QMP_SOCKET / QEMU_BINARY. EXW_PROCESSORS (default 1) is
+# the number of processors the guest gets: more than one only for a system
+# image whose computer type was switched to "ACPI Multiprocessor PC" in Device
+# Manager (the masters are uniprocessor installations). QEMU_EXTRA_ARGS, when
+# set, is added to the QEMU command line -- e.g. "-nic user,model=rtl8139,restrict=on"
 # gives the guest a network card Windows 2000 and Windows XP both have a
 # driver for (QEMU's default card has none on either), on an isolated
 # user-mode network. The guest is driven over QMP with
@@ -49,24 +52,34 @@ system_disk_read_mib() {
         awk '/ide0-hd0/{for(j=1;j<=NF;j++)if($j~/rd=/){sub("rd=","",$j);sub("MB","",$j);print int($j)}}'
 }
 
-# start_guest SYSTEM_IMAGE DATA_IMAGE -- boot the two raw disks in QEMU, in its
-# own session (setsid), so a monitoring script can stop and restart without
-# taking the VM down; then wait until the boot settles (C: reads stop growing
-# once the logon screen is idle). Single CPU: the masters were installed with
-# the uniprocessor HAL. A gdb stub listens on :1234 (-s) for live debugging.
+# The format of a disk image: qcow2 when the file starts with QEMU's qcow2
+# signature ("QFI" 0xFB) -- a copy-on-write overlay over a raw master, such as
+# a master switched to the multiprocessor computer type kept beside the
+# uniprocessor one -- raw otherwise.
+disk_image_format() {
+    if [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = "514649fb" ]; then echo qcow2; else echo raw; fi
+}
+
+# start_guest SYSTEM_IMAGE DATA_IMAGE -- boot the two disks in QEMU (the data
+# disk raw, the system disk raw or a qcow2 overlay), in its own session
+# (setsid), so a monitoring script can stop and restart without taking the VM
+# down; then wait until the boot settles (C: reads stop growing once the logon
+# screen is idle). EXW_PROCESSORS processors (default 1: the masters were
+# installed with the uniprocessor HAL). A gdb stub listens on :1234 (-s) for
+# live debugging.
 start_guest() {
     local system_image="$1" data_image="$2" previous_read=-1 stable_samples=0 sample current_read
     : > "$SERIAL_LOG"; rm -f "$QMP_SOCKET"
-    setsid "$QEMU_BINARY" -machine pc -accel tcg -m 1024 -cpu pentium3 -smp 1 \
+    setsid "$QEMU_BINARY" -machine pc -accel tcg -m 1024 -cpu pentium3 -smp "${EXW_PROCESSORS:-1}" \
         -global PIIX4_PM.disable_s3=1 -global PIIX4_PM.disable_s4=1 \
-        -drive file="$system_image",if=ide,index=0,media=disk,format=raw \
+        -drive file="$system_image",if=ide,index=0,media=disk,format="$(disk_image_format "$system_image")" \
         -drive file="$data_image",if=ide,index=1,media=disk,format=raw \
         -boot order=c -vga cirrus -display none -rtc base=localtime \
         -usb -device usb-tablet -s ${QEMU_EXTRA_ARGS:-} \
         -qmp unix:"$QMP_SOCKET",server,nowait \
         -serial file:"$SERIAL_LOG" > "$QEMU_STDERR_LOG" 2>&1 < /dev/null &
     echo $! > "$QEMU_PID_FILE"
-    log "qemu pid $(cat "$QEMU_PID_FILE"); waiting for the QMP socket"
+    log "qemu pid $(cat "$QEMU_PID_FILE") (${EXW_PROCESSORS:-1} processor(s)); waiting for the QMP socket"
     for _ in $(seq 1 30); do [ -S "$QMP_SOCKET" ] && break; sleep 1; done
     for sample in $(seq 1 70); do
         sleep 12

@@ -32,14 +32,25 @@
                      VirtualQuery, NtYieldExecution without arguments,
                      NtClose's STATUS_INVALID_HANDLE), pop exactly their
                      arguments and keep EBX, ESI and EDI;
+    processor        on every processor the process may run on, one after
+                     the other (the thread pinned there): every service
+                     through every entry, then a run of calls -- each
+                     processor has its own SYSENTER registers, SYSENTER
+                     stack and interrupt table, set up on each by
+                     ExNtos.sys (one line per processor; the initial APIC ID
+                     CPUID reports there is shown, so the lines show the
+                     thread really moved);
     threads          four threads at once, each thousands of calls through
                      both entries, every answer right (on a machine with
-                     several processors: each one's SYSENTER stack);
+                     several processors the threads are spread over them,
+                     so the processors enter the kernel at the same time);
     step-<path>      a debugger single-stepping a child process through a
                      call (TF set across SYSENTER / int 2Eh): the step after
                      the kernel entry lands where Windows XP's lands -- at
                      the stub's `ret`, past KiFastSystemCallRet -- the
-                     child's call gets its answer, the child ends normally.
+                     child's call gets its answer, the child ends normally;
+                     once per processor, the child pinned there (each
+                     processor's interrupt table has its own debug trap).
   Timing lines ("INFO timing") give the cycles of one call each way.
   One "FASTCALL: PASS|FAIL <check> ..." line per check (console and COM1) and
   "FASTCALL: RESULT pass=<n> fail=<m>" at the end; the exit code is the
@@ -129,6 +140,10 @@ __declspec(dllimport) BOOL    WINAPI ContinueDebugEvent(DWORD, DWORD, DWORD);
 __declspec(dllimport) BOOL    WINAPI GetThreadContext(HANDLE, CONTEXT_ *);
 __declspec(dllimport) BOOL    WINAPI SetThreadContext(HANDLE, const CONTEXT_ *);
 __declspec(dllimport) BOOL    WINAPI ReadProcessMemory(HANDLE, LPCVOID, PVOID, SIZE_T, SIZE_T *);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentThread(void);
+__declspec(dllimport) BOOL    WINAPI GetProcessAffinityMask(HANDLE, ULONG_PTR *, ULONG_PTR *);
+__declspec(dllimport) ULONG_PTR WINAPI SetThreadAffinityMask(HANDLE, ULONG_PTR);
 
 /*---------------------------------------------------------------------------
   The numbers this test depends on.
@@ -163,6 +178,13 @@ static const BYTE kXpFastSystemCallBlock[24] = {
 #define FILE_TIME_UNITS_PER_SECOND       10000000UL
 #define TIME_TOLERANCE_SECONDS           10
 #define MEMORY_BASIC_INFORMATION_CLASS   0
+
+/* The processors check: a mask bit per processor (32 on x86), the calls made
+   through each entry on each processor after every service once, the initial
+   APIC ID's place in CPUID leaf 1's EBX. */
+#define MAXIMUM_PROCESSORS               32
+#define CALLS_PER_PROCESSOR              2000
+#define CPUID_INITIAL_APIC_ID_SHIFT      24
 
 /* The threads check and the timing. */
 #define CALLING_THREADS                  4
@@ -365,6 +387,11 @@ static DWORD       g_entryWord[PATH_COUNT];              /* what each stub's [ed
 static BYTE       *g_stubs;                              /* [PATH][SERVICE] stubs, 16 bytes each */
 static BOOL        g_processorHasXpSysenter;
 
+/* The processors this process may run on (GetProcessAffinityMask), and how
+   many they are. */
+static ULONG_PTR   g_processorMask;
+static DWORD       g_processorCount;
+
 /* The stepped child's stub, read by the debugging parent (the same image is
    at the same address in both processes). */
 volatile DWORD g_childStubAddress;
@@ -433,6 +460,43 @@ static BOOL SameBytes(const BYTE *a, const BYTE *b, DWORD count)
     return TRUE;
 }
 
+/* The processors this process may run on: g_processorMask and
+   g_processorCount (one processor, the first, when Windows does not say). */
+static void LearnProcessors(void)
+{
+    ULONG_PTR systemMask = 0;
+    DWORD processor;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &g_processorMask, &systemMask) || g_processorMask == 0)
+        g_processorMask = 1;
+    g_processorCount = 0;
+    for (processor = 0; processor < MAXIMUM_PROCESSORS; processor++)
+        if (g_processorMask & ((ULONG_PTR)1 << processor)) g_processorCount++;
+}
+
+/* The affinity mask of the index-th processor in g_processorMask (counting
+   from 0, wrapping around), for spreading threads over the processors. */
+static ULONG_PTR NthProcessorMask(DWORD index)
+{
+    DWORD processor, seen = 0;
+    index %= g_processorCount;
+    for (processor = 0; processor < MAXIMUM_PROCESSORS; processor++) {
+        ULONG_PTR mask = (ULONG_PTR)1 << processor;
+        if ((g_processorMask & mask) == 0) continue;
+        if (seen++ == index) return mask;
+    }
+    return g_processorMask;
+}
+
+/* The initial APIC ID of the processor running this code (CPUID leaf 1, EBX
+   bits 24-31): which processor a pinned thread is on, for the report only --
+   processors before the Pentium 4 may report 0 on every processor. */
+static DWORD InitialApicId(void)
+{
+    DWORD signature, brandAndApic, features, extendedFeatures;
+    Cpuid(1, &signature, &brandAndApic, &extendedFeatures, &features);
+    return brandAndApic >> CPUID_INITIAL_APIC_ID_SHIFT;
+}
+
 /* Find the entries and the services; build every stub. FALSE when ntdll
    lacks what the test needs (reported). */
 static BOOL Prepare(void)
@@ -445,6 +509,7 @@ static BOOL Prepare(void)
     g_kiFastSystemCallRet = (const BYTE *)GetProcAddress(ntdll, "KiFastSystemCallRet");
     g_kiIntSystemCall = (const BYTE *)GetProcAddress(ntdll, "KiIntSystemCall");
     g_processorHasXpSysenter = ProcessorHasXpSysenter();
+    LearnProcessors();
     for (service = 0; service < SERVICE_COUNT; service++) {
         DWORD argumentBytes = 0;
         g_services[service].found =
@@ -518,6 +583,27 @@ static BOOL CloseRight(const BYTE *stub)
     return kept && status == STATUS_INVALID_HANDLE_;
 }
 
+/* Can calls go in this way here? Not through KiFastSystemCall on a processor
+   without SYSENTER by XP's rule, not through SharedUserData's word while it
+   is empty (both reported elsewhere). */
+static BOOL PathUsable(int path)
+{
+    if (path == PATH_FAST && !g_processorHasXpSysenter) return FALSE;
+    if (path == PATH_SHARED && g_entryWord[PATH_SHARED] == 0) return FALSE;
+    return TRUE;
+}
+
+/* One call of `service` entered through `path`, checked against kernel32. */
+static BOOL ServiceAnswersRight(int path, int service)
+{
+    ULONGLONG time = 0;
+    const BYTE *stub = StubFor(path, service);
+    return service == SERVICE_QUERY_SYSTEM_TIME ? QuerySystemTimeRight(stub, &time)
+         : service == SERVICE_QUERY_VIRTUAL_MEMORY ? QueryVirtualMemoryRight(stub)
+         : service == SERVICE_YIELD_EXECUTION ? YieldExecutionRight(stub)
+         : CloseRight(stub);
+}
+
 static void CheckCalls(void)
 {
     static char check[64];
@@ -527,16 +613,11 @@ static void CheckCalls(void)
             Emit("FASTCALL: INFO the processor has no SYSENTER by Windows XP's rule: KiFastSystemCall not called\r\n");
             continue;
         }
-        if (path == PATH_SHARED && g_entryWord[PATH_SHARED] == 0) continue;     /* reported by shared-call */
+        if (!PathUsable(path)) continue;                    /* an empty SystemCall: reported by shared-call */
         for (service = 0; service < SERVICE_COUNT; service++) {
-            ULONGLONG time = 0;
-            const BYTE *stub = StubFor(path, service);
             BOOL right;
             if (!g_services[service].found) continue;
-            right = service == SERVICE_QUERY_SYSTEM_TIME ? QuerySystemTimeRight(stub, &time)
-                  : service == SERVICE_QUERY_VIRTUAL_MEMORY ? QueryVirtualMemoryRight(stub)
-                  : service == SERVICE_YIELD_EXECUTION ? YieldExecutionRight(stub)
-                  : CloseRight(stub);
+            right = ServiceAnswersRight(path, service);
             {
                 const char *parts[4];
                 int p, at = 0, k;
@@ -552,12 +633,62 @@ static void CheckCalls(void)
 }
 
 /*---------------------------------------------------------------------------
+  Every processor, one after the other.
+---------------------------------------------------------------------------*/
+/* The thread is pinned to each processor in turn (SetThreadAffinityMask moves
+   it there before it returns): every service through every usable entry,
+   then CALLS_PER_PROCESSOR calls through each. Each processor has its own
+   SYSENTER registers, SYSENTER stack and interrupt table -- ExNtos.sys sets
+   them up on every processor -- so each must give the same answers. The
+   initial APIC ID read before and after the calls must not change while the
+   thread is pinned. The thread may run anywhere again afterwards. */
+static void CheckProcessors(void)
+{
+    DWORD processor;
+    for (processor = 0; processor < MAXIMUM_PROCESSORS; processor++) {
+        ULONG_PTR mask = (ULONG_PTR)1 << processor;
+        DWORD apicIdBefore, apicIdAfter, call, calls = 0, wrong = 0;
+        BOOL pinned;
+        int path, service;
+        if ((g_processorMask & mask) == 0) continue;
+        pinned = SetThreadAffinityMask(GetCurrentThread(), mask) != 0;
+        apicIdBefore = InitialApicId();
+        for (path = 0; path < PATH_COUNT; path++) {
+            if (!PathUsable(path)) continue;
+            for (service = 0; service < SERVICE_COUNT; service++) {
+                if (!g_services[service].found) continue;
+                calls++;
+                if (!ServiceAnswersRight(path, service)) wrong++;
+            }
+            for (call = 0; call < CALLS_PER_PROCESSOR; call++) {
+                calls++;
+                if (!ServiceAnswersRight(path, SERVICE_QUERY_SYSTEM_TIME)) wrong++;
+            }
+        }
+        apicIdAfter = InitialApicId();
+        Verdict(pinned && wrong == 0 && apicIdBefore == apicIdAfter, "processor");
+        Emit(" number="); EmitDecimal(processor);
+        Emit(" of="); EmitDecimal(g_processorCount);
+        Emit(" apic-id="); EmitDecimal(apicIdBefore);
+        Emit(" calls="); EmitDecimal(calls);
+        Emit(" wrong="); EmitDecimal(wrong);
+        if (!pinned) Emit(" (could not be pinned)");
+        Emit("\r\n");
+    }
+    SetThreadAffinityMask(GetCurrentThread(), g_processorMask);
+}
+
+/*---------------------------------------------------------------------------
   Threads at once.
 ---------------------------------------------------------------------------*/
+/* Each thread first pins itself to a processor of its own (spread over all of
+   them, so on a machine with several the processors enter the kernel at the
+   same time), then calls through every entry. */
 static DWORD WINAPI CallingThread(PVOID parameter)
 {
     DWORD index = (DWORD)parameter, call, wrong = 0;
     ULONGLONG previous = 0;
+    if (SetThreadAffinityMask(GetCurrentThread(), NthProcessorMask(index)) == 0) wrong++;
     for (call = 0; call < CALLS_PER_THREAD; call++) {
         int path = ((call + index) & 1) ? PATH_INT : (g_processorHasXpSysenter ? PATH_FAST : PATH_INT);
         ULONGLONG time = 0;
@@ -592,6 +723,7 @@ static void CheckThreads(void)
         if (threads[i] != NULL) CloseHandle(threads[i]);
     Verdict(created == CALLING_THREADS && wrong == 0, "threads");
     Emit(" threads="); EmitDecimal(created);
+    Emit(" processors="); EmitDecimal(g_processorCount);
     Emit(" calls-each="); EmitDecimal(CALLS_PER_THREAD);
     Emit(" wrong="); EmitDecimal(wrong);
     Emit("\r\n");
@@ -637,10 +769,13 @@ static void ShowTiming(void)
 /*---------------------------------------------------------------------------
   Single-stepping through a call: the child.
 ---------------------------------------------------------------------------*/
-static void RunSteppedChild(int path)
+/* The child runs on `processor` only (pinned before the debugger starts
+   stepping), so the step through the kernel entry is that processor's. */
+static void RunSteppedChild(int path, DWORD processor)
 {
     ULONGLONG time = 0;
     BOOL right;
+    if (processor < MAXIMUM_PROCESSORS) SetThreadAffinityMask(GetCurrentThread(), (ULONG_PTR)1 << processor);
     if (!Prepare()) ExitProcess(2);
     g_childStubAddress = (DWORD)StubFor(path, SERVICE_QUERY_SYSTEM_TIME);
     Breakpoint();                                /* the debugger sets TF from here */
@@ -661,10 +796,11 @@ typedef struct {
     BOOL  completed;               /* both breakpoints seen, the child ended      */
 } STEP_RESULT;
 
-/* Step the child's thread from its first breakpoint of ours to its second,
+/* Step the child's thread -- started as "--child <path> <processor>", so it
+   runs on that processor -- from its first breakpoint of ours to its second,
    recording the step after `enteringInstruction` (the SYSENTER of
    KiFastSystemCall, the int 2Eh of KiIntSystemCall). */
-static void StepChild(int path, DWORD enteringInstruction, STEP_RESULT *result)
+static void StepChild(int path, DWORD processor, DWORD enteringInstruction, STEP_RESULT *result)
 {
     static WCHAR commandLine[600];
     static WCHAR imagePath[520];
@@ -673,7 +809,7 @@ static void StepChild(int path, DWORD enteringInstruction, STEP_RESULT *result)
     PROCESS_INFORMATION_ process;
     DEBUG_EVENT_ event;
     HANDLE thread = NULL;
-    DWORD breakpoints = 0, at = 0, i, previousEip = 0;
+    DWORD breakpoints = 0, at = 0, i, previousEip = 0, digits = 1, divisor;
     SIZE_T read = 0;
     BOOL stepping = FALSE, running = TRUE;
 
@@ -685,6 +821,9 @@ static void StepChild(int path, DWORD enteringInstruction, STEP_RESULT *result)
     commandLine[at++] = '"';
     for (i = 0; childFlag[i] != 0; i++) commandLine[at++] = (WCHAR)childFlag[i];
     for (i = 0; kPathNames[path][i] != 0; i++) commandLine[at++] = (WCHAR)kPathNames[path][i];
+    commandLine[at++] = ' ';
+    for (divisor = 1; processor / divisor >= 10; divisor *= 10) digits++;
+    for (; digits > 0; digits--, divisor /= 10) commandLine[at++] = (WCHAR)('0' + processor / divisor % 10);
     commandLine[at] = 0;
     for (i = 0; i < sizeof(startup); i++) ((BYTE *)&startup)[i] = 0;
     startup.cb = sizeof(startup);
@@ -757,25 +896,30 @@ static void StepChild(int path, DWORD enteringInstruction, STEP_RESULT *result)
 
 static void CheckStepping(void)
 {
+    DWORD processor;
     int path;
-    for (path = PATH_FAST; path <= PATH_INT; path++) {
-        STEP_RESULT result;
-        DWORD enteringInstruction;
-        if (path == PATH_FAST && !g_processorHasXpSysenter) continue;
-        /* ntdll is at the same address in every process: the child's entries
-           are this process's */
-        enteringInstruction = path == PATH_FAST ? (DWORD)g_kiFastSystemCall + 2       /* sysenter */
-                                                : (DWORD)g_kiIntSystemCall + 4;       /* int 2Eh  */
-        StepChild(path, enteringInstruction, &result);
-        Verdict(result.completed && result.childExitCode == 0 && result.sawEntry && result.childStub != 0 &&
-                result.afterEntry == result.childStub + STUB_RETURN_OFFSET,
-                path == PATH_FAST ? "step-fast" : "step-int");
-        Emit(" steps="); EmitDecimal(result.steps);
-        Emit(" entering="); EmitHex(enteringInstruction);
-        Emit(" after-entry="); EmitHex(result.afterEntry);
-        Emit(" expected="); EmitHex(result.childStub + STUB_RETURN_OFFSET);
-        Emit(" child-exit="); EmitHex(result.childExitCode);
-        Emit("\r\n");
+    for (processor = 0; processor < MAXIMUM_PROCESSORS; processor++) {
+        if ((g_processorMask & ((ULONG_PTR)1 << processor)) == 0) continue;
+        for (path = PATH_FAST; path <= PATH_INT; path++) {
+            STEP_RESULT result;
+            DWORD enteringInstruction;
+            if (path == PATH_FAST && !g_processorHasXpSysenter) continue;
+            /* ntdll is at the same address in every process: the child's
+               entries are this process's */
+            enteringInstruction = path == PATH_FAST ? (DWORD)g_kiFastSystemCall + 2       /* sysenter */
+                                                    : (DWORD)g_kiIntSystemCall + 4;       /* int 2Eh  */
+            StepChild(path, processor, enteringInstruction, &result);
+            Verdict(result.completed && result.childExitCode == 0 && result.sawEntry && result.childStub != 0 &&
+                    result.afterEntry == result.childStub + STUB_RETURN_OFFSET,
+                    path == PATH_FAST ? "step-fast" : "step-int");
+            Emit(" processor="); EmitDecimal(processor);
+            Emit(" steps="); EmitDecimal(result.steps);
+            Emit(" entering="); EmitHex(enteringInstruction);
+            Emit(" after-entry="); EmitHex(result.afterEntry);
+            Emit(" expected="); EmitHex(result.childStub + STUB_RETURN_OFFSET);
+            Emit(" child-exit="); EmitHex(result.childExitCode);
+            Emit("\r\n");
+        }
     }
 }
 
@@ -805,6 +949,21 @@ static BOOL WideEquals(const WCHAR *text, const char *literal)
     return text[i] == 0 || text[i] == ' ';
 }
 
+/* The number in the word after the first one of `text` ("fast 1" -> 1);
+   MAXIMUM_PROCESSORS when there is none. */
+static DWORD SecondWordNumber(const WCHAR *text)
+{
+    DWORD i = 0, number = 0;
+    BOOL digits = FALSE;
+    while (text[i] != 0 && text[i] != ' ') i++;
+    while (text[i] == ' ') i++;
+    for (; text[i] >= '0' && text[i] <= '9' && number < MAXIMUM_PROCESSORS; i++) {
+        number = number * 10 + (DWORD)(text[i] - '0');
+        digits = TRUE;
+    }
+    return digits ? number : MAXIMUM_PROCESSORS;
+}
+
 void __stdcall start(void)
 {
     const WCHAR *rest;
@@ -812,7 +971,7 @@ void __stdcall start(void)
     BOOL prepared;
 
     if (ArgumentIs(GetCommandLineW(), "--child", &rest)) {
-        RunSteppedChild(WideEquals(rest, "int") ? PATH_INT : PATH_FAST);
+        RunSteppedChild(WideEquals(rest, "int") ? PATH_INT : PATH_FAST, SecondWordNumber(rest));
         ExitProcess(4);
     }
 
@@ -844,6 +1003,7 @@ void __stdcall start(void)
 
     if (prepared) {
         CheckCalls();
+        CheckProcessors();
         CheckThreads();
         CheckStepping();
         ShowTiming();

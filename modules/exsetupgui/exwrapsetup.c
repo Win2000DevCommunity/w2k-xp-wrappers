@@ -4050,11 +4050,12 @@ static void DoInstall(void)
        (InstallRestartPending): the swaps it queued would undo the uninstall;
     1. stage Windows' own copy of every file the install replaced beside its
        target (StageWindowsFiles) -- of every file system32 still holds
-       ExWrapper's version of (BackupStillApplies): a file Windows updated
-       since, such as shlwapi.dll or urlmon.dll from an Internet Explorer
-       update, is newer than the backup and stays. This is the only step that
-       needs disk space; when it fails, the uninstall stops having changed
-       nothing;
+       ExWrapper's version of (BackupStillApplies): a file Windows put there
+       since stays -- shlwapi.dll or urlmon.dll from an Internet Explorer
+       update, or the multiprocessor ntdll.dll, kernel32.dll and winsrv.dll a
+       change to "ACPI Multiprocessor PC" in Device Manager copies in. This is
+       the only step that needs disk space; when it fails, the uninstall stops
+       having changed nothing;
     2. remove the Start Menu shortcuts, the resident and the services (with
        the ExW2kSvc LSA package registration, see ExUninstallServiceAccountHost);
     3. put Windows' files in place -- WFP's cache first, then system32 itself,
@@ -4100,22 +4101,40 @@ static void LogFileResult(const WCHAR *fileName, BOOL ok)
      * a Windows Installer binary: the very file the install copied in, by the
        fingerprint the install recorded (an install by an older ExWrapper,
        which recorded none, put Windows Installer 4.5 there: back it goes);
-     * any other file is one Windows put there (or that was there all along):
-       it stays when it is NEWER than the backup -- shlwapi.dll or urlmon.dll
-       from an Internet Explorer update installed after ExWrapper, say, which
-       an older backup must not replace -- and otherwise the backup goes back
-       (the same file, or the original of an augmentation that failed).
-   A stale backup is discarded (CommitWindowsFiles). */
+     * any other file is Windows' own, put there after the install -- or there
+       all along, when an augmentation failed and system32 kept the original
+       the backup copies. It stays, whatever its version: Windows put it there
+       for this machine as it is now, and the backup may no longer suit it.
+       Two cases this protects:
+         - an update installed after ExWrapper: shlwapi.dll or urlmon.dll from
+           an Internet Explorer update, newer than the backup;
+         - a change of the computer type in Device Manager -- from "ACPI
+           Uniprocessor PC" to "ACPI Multiprocessor PC", say: hal.inf's
+           MP.CopyFiles puts the multiprocessor builds of ntdll.dll,
+           kernel32.dll and winsrv.dll (and win32k.sys) in system32, the SAME
+           version as the uniprocessor builds the install backed up, whose
+           LOCK prefixes are NOPs (the "uniproc" builds Setup and the updates
+           install on one processor). Windows 2000 refuses those on several
+           processors: ntdll's loader reads every image's LockPrefixTable
+           (LdrpValidateImageForMp; ntdll 5.0.2195.7006 at 77F8B46E) and,
+           finding a NOP where a LOCK belongs, raises
+           STATUS_IMAGE_MP_UP_MISMATCH -- for ntdll.dll itself in smss.exe,
+           the first process, that is "STOP: c0000249 {UP/MP Image Mismatch}"
+           at every start. Putting the backups back there leaves a Windows
+           that no longer starts (seen in the test lab with the uninstaller
+           that compared versions).
+   A stale backup is discarded, and WFP's cache copy of the file is made
+   Windows' file in system32 when it is still ExWrapper's augmentation
+   (CommitWindowsFiles). */
 static BOOL BackupStillApplies(const WCHAR *fileName)
 {
-    static WCHAR systemPath[520], backupPath[520];
+    static WCHAR systemPath[520];
     BYTE recorded[EXCAT_SHA1_BYTES], current[EXCAT_SHA1_BYTES];
     BYTE *image = 0;
     DWORD size = 0;
     BOOL applies;
 
     PathJoin(systemPath, g_sysDir, fileName);
-    PathJoin(backupPath, g_backupDir, fileName);
     if (!ReadFileData(systemPath, &image, &size)) return TRUE;  /* nothing readable there: Windows' copy back */
     if (ExAugmentIsAugmented(image, size) == 1) {
         applies = TRUE;
@@ -4123,10 +4142,35 @@ static BOOL BackupStillApplies(const WCHAR *fileName)
         applies = !RecordedFingerprint(fileName, recorded) ||
                   (ExCatAuthenticodeSha1(image, size, current) && SameBytes(current, recorded, EXCAT_SHA1_BYTES));
     } else {
-        applies = CompareFileVersions(systemPath, backupPath) <= 0;
+        applies = FALSE;                                        /* Windows' own file: it stays */
     }
     FreeFileData(image);
     return applies;
+}
+
+/* WFP's cache copy of a file whose backup is stale (BackupStillApplies):
+   Windows replaced the file in system32 since the install, but not always
+   its cache copy -- hal.inf's copy queue, for one, replaces system32's
+   ntdll.dll, kernel32.dll and winsrv.dll and leaves dllcache as it was. A
+   cache copy that is still ExWrapper's augmentation becomes a copy of
+   Windows' file in system32, so WFP can never "restore" an augmentation
+   forwarding into modules this uninstall removes (now, or -- for the two
+   cache copies WFP holds open -- at the restart, staged in restoreDir). Any
+   other cache copy is Windows' own business and stays. */
+static void ReplaceAugmentedCacheCopy(const WCHAR *fileName, const WCHAR *restoreDir)
+{
+    static WCHAR cacheDir[520], cachePath[520], systemPath[520];
+    BYTE *image = 0;
+    DWORD size = 0;
+    BOOL augmented;
+
+    PathJoin(cacheDir, g_sysDir, L"dllcache");
+    PathJoin(cachePath, cacheDir, fileName);
+    PathJoin(systemPath, g_sysDir, fileName);
+    if (!ReadFileData(cachePath, &image, &size)) return;       /* not cached (or unreadable): nothing to do */
+    augmented = ExAugmentIsAugmented(image, size) == 1;
+    FreeFileData(image);
+    if (augmented) UpdateDllCacheStagedIn(systemPath, fileName, restoreDir);
 }
 
 /* Step 1: stage Windows' own copy of every replaced file beside its system32
@@ -4218,9 +4262,12 @@ static unsigned int CommitWindowsFiles(void)
         LogFileResult(g_windowsFileNames[i], ok);
     }
 
-    /* The stale backups go: Windows' newer file stays where it is. */
+    /* The stale backups go: the file Windows put in system32 since stays
+       where it is, and becomes WFP's cache copy too where that copy is still
+       ExWrapper's augmentation. */
     for (i = 0; i < g_staleBackupCount; i++) {
         ULONG p = 0;
+        ReplaceAugmentedCacheCopy(g_staleBackupNames[i], restoreDir);
         PathJoin(backup, g_backupDir, g_staleBackupNames[i]);
         SetFileAttributesW(backup, FILE_ATTRIBUTE_NORMAL);
         if (!DeleteFileW(backup)) ScheduleDelete(backup);

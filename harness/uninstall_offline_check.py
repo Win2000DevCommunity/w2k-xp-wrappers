@@ -64,7 +64,9 @@ machine is not as Windows had it before ExWrapper:
 
 Nothing about the image is assumed: the Windows folder is found by looking for
 system32\\config\\SYSTEM (WINNT, Windows, or any other name), the NTFS partition
-from the partition table.
+from the partition table. IMAGE (and CLEAN_IMAGE) may be a raw disk image or a
+qcow2 overlay over one (a master switched to the multiprocessor computer type;
+read through dissect.hypervisor).
 
 Usage:
   uninstall_offline_check.py IMAGE --package DIR --pristine DIR [--root THUMBPRINT]...
@@ -84,6 +86,8 @@ from Registry import Registry
 
 SECTOR = 512
 NTFS_PARTITION_TYPES = (0x07,)
+# The first bytes of a qcow2 image: "QFI" 0xFB.
+QCOW2_SIGNATURE = b"QFI\xfb"
 REPLACEMENT_SUFFIXES = (".exnew", ".new", ".cachenew", ".exwold") + tuple(".exwold%d" % i for i in range(1, 10))
 CATALOG_STORE = ("system32", "CatRoot", "{F750E6C3-38EE-11D1-85E5-00C04FC295EE}")
 CATALOG_NAMES = ("exwrap.cat", "exwrapsys.cat")
@@ -239,6 +243,26 @@ def name_space_entries(system_hive, control_set):
             for entry in sorted(entries.subkeys(), key=lambda key: key.name())]
 
 
+def open_disk_image(path):
+    """A readable, seekable handle on the disk an image file holds: a raw image
+    as it is; a qcow2 overlay -- a master switched to the multiprocessor
+    computer type kept beside the uniprocessor one (harness/run-acceptance.sh),
+    or a run's copy of it -- as the disk it describes over its backing file
+    (through dissect.hypervisor, needed for such images only). A backing file
+    named without a folder is looked for beside the overlay, as QEMU does."""
+    handle = open(path, "rb")
+    if handle.read(len(QCOW2_SIGNATURE)) != QCOW2_SIGNATURE:
+        handle.seek(0)
+        return handle
+    from dissect.hypervisor.disk.qcow2 import QCow2
+    backing_name = QCow2(handle, allow_no_backing_file=True).auto_backing_file
+    if not backing_name:
+        return QCow2(handle).open()
+    if not os.path.isabs(backing_name):
+        backing_name = os.path.join(os.path.dirname(os.path.abspath(path)), backing_name)
+    return QCow2(handle, backing_file=open(backing_name, "rb")).open()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("image")
@@ -255,7 +279,7 @@ def main():
         print(text)
 
     try:
-        image_handle = open(arguments.image, "rb")
+        image_handle = open_disk_image(arguments.image)
         volume = Volume(image_handle)
         windows = volume.windows_folder()
     except Exception as error:                                   # noqa: BLE001
@@ -369,7 +393,7 @@ def main():
 
         # ---- the Windows Installer files, against the clean image ----
         if arguments.reference_image:
-            with open(arguments.reference_image, "rb") as reference_handle:
+            with open_disk_image(arguments.reference_image) as reference_handle:
                 reference = Volume(reference_handle)
                 reference_windows = reference.windows_folder()
                 for name in WINDOWS_INSTALLER_FILES:

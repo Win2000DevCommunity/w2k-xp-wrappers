@@ -330,7 +330,11 @@ child through SYSENTER and through `int 2Eh` -- the step after the kernel entry 
 stub's `ret`, past KiFastSystemCallRet: 18 of 18 on Windows XP SP3, 18 of 18 on Windows 2000 +
 ExWrapper after the upgrade's restart (0 of 1 before: no exports), and again after a second
 upgrade over the running driver (which refused to stop: "ExNtos stays until the restart", the
-new file in place, the old one gone after the restart). Read with gdb on Windows 2000:
+new file in place, the old one gone after the restart). Since the multiprocessor work below the
+test also goes through every processor in turn ("processor": the thread pinned there, every
+service through every entry, then 2,000 calls through each; the initial APIC ID CPUID reports
+there is shown), spreads its four threads over the processors and steps the debugged child on
+each processor: 19 checks on one processor, 22 on two. Read with gdb on Windows 2000:
 interrupt descriptors 1 and 0Dh at ExNtos.sys's filters (interrupt gates), 06h and 2Eh Windows
 2000's own; SharedUserData SystemCall = KiFastSystemCall's address, SystemCallReturn its +4.
 Cycles per call under the lab's emulator (QEMU TCG, Pentium III): SYSENTER 1,247, `int 2Eh`
@@ -340,17 +344,72 @@ reserved as Power Options does, SetSuspendState) and resumed on a powered-off pr
 SYSENTER registers were 0 -- the session unlocked, FASTCALL 18 of 18 afterwards. (Windows 2000's
 power manager notifies \Callback\PowerState with PO_CB_SYSTEM_STATE_LOCK before sleeping and
 after waking: 5.0.2195.6717, the two ExNotifyCallback(ExCbPowerState, 3, ...) calls around the
-sleep.) Several processors: the lab's Windows 2000 machines are uniprocessor installations --
-their ntdll, kernel32, win32k and winsrv are Windows 2000's uniprocessor builds (ntdll's seven
-lock prefixes are NOPs), which the multiprocessor kernel refuses (STOP C0000249, with or without
-ExWrapper) -- so the per-processor paths are held by the host test (processors 0 and 3) until a
-multiprocessor installation is in the lab.
+sleep.)
+
+Several processors (2026-12-17). The lab's Windows 2000 machines were installed as uniprocessor
+machines: their ntdll, kernel32, win32k and winsrv are Windows 2000's uniprocessor builds (the
+"uniproc" files Setup and the updates install on one processor; ntdll's seven and kernel32's five
+LOCK prefixes are NOPs). The lab machine was switched the way a user does it -- Device Manager,
+Computer, "ACPI Uniprocessor PC", Update Driver, "ACPI Multiprocessor PC". hal.inf's
+ACPIAPIC_MP_HAL puts halmacpi.dll in as hal.dll, ntkrnlmp.exe / ntkrpamp.exe as the kernels and
+the multiprocessor builds of ntdll.dll, kernel32.dll, win32k.sys and winsrv.dll, all from the
+driver cache, where Rollup 1 left its own (5.0.2195.7045 kernels, 7006 HAL, ntdll and kernel32,
+7034 win32k, 7029 winsrv: the same versions as the uniprocessor builds, with their LOCK prefixes);
+the files in use are renamed aside and replaced at once, WFP told beforehand; WFP's cache keeps
+what it had. Booted with two processors, the machine runs Windows' plain ntdll, kernel32 and
+winsrv: FASTCALL 0 of 1 (no exports), and nothing of the rest of ExWrapper fails to load -- no
+module of the package and none of the 24 other augmented DLLs imports anything that only the
+augmented ntdll or kernel32 exports. Running ExWrapper's setup again (as after any update that
+replaces those files) augments the multiprocessor builds and keeps them as the originals; after
+its restart FASTCALL 22 of 22 on two processors: each processor's calls through every entry with
+the thread pinned there (initial APIC IDs 0 and 1), four threads spread over both, the debugger
+stepping its child through SYSENTER and through `int 2Eh` on each processor (shared 1,994 /
+SYSENTER 2,245 / `int 2Eh` 6,779 cycles per call under the emulator's multiprocessor kernel).
+The QEMU monitor shows both processors' interrupt tables (80036400h and the second processor's
+own) with descriptors 1 and 0Dh at ExNtos.sys's filters (interrupt gates), 06h and 2Eh the
+multiprocessor kernel's own. Three FASTCALL.EXE at once -- both processors busy, three debuggers
+stepping -- 22 of 22 each; hibernated with both processors and resumed: 22 of 22, the gates still
+in place on both. Uninstalling then puts the multiprocessor originals back in system32 and WFP's
+cache, and Windows starts on two processors.
+
+What the switch showed about the uninstaller. Windows 2000 refuses the uniprocessor builds on
+several processors -- not in the kernel, whose MmVerifyImageIsOkForMpUse (5.0.2195.7045,
+4D3C72h) looks only at IMAGE_FILE_UP_SYSTEM_ONLY, which these files do not carry, but in ntdll's
+own loader: LdrpValidateImageForMp (5.0.2195.7006, 77F8B46Eh) reads each image's LockPrefixTable
+and, for a NOP where a LOCK belongs on a machine with more than one processor, raises
+STATUS_IMAGE_MP_UP_MISMATCH -- for ntdll itself in smss.exe, the first process, that is "STOP:
+c0000249 {UP/MP Image Mismatch} The image ntdll.dll has been modified for use on a uniprocessor
+system" at every start. The uninstaller put a backup back whenever Windows' file in system32 was
+not newer than it; after the switch the multiprocessor builds have the backups' very versions, so
+uninstalling right after the switch put the uniprocessor ntdll, kernel32 and winsrv back, and
+Windows stopped with c0000249 at the next start (reproduced in the lab with the previous
+installer). Now a file Windows put in system32 since the install stays, whatever its version, and
+WFP's cache copy of it -- still ExWrapper's uniprocessor augmentation, which hal.inf does not
+touch -- becomes Windows' file too (exwrapsetup.c: BackupStillApplies, ReplaceAugmentedCacheCopy;
+the two cache copies WFP holds open at the restart): uninstalling right after the switch leaves
+the multiprocessor builds in both places, "kept (Windows has updated it since)" in the log, and
+Windows starts on two processors.
 Upgrade acceptance run #75 on its own Windows 2000 install (2026-12-17): FASTCALL 18 of 18,
 every other test as before (WAITALL 15, PROCFEAT 6, IMGBASE 63, WTSSESS 27, ...), all 10 Office
 applications started, OFFDOC 38 of 38, PWRBTN 2 of 2; the uninstall check after it clean -- the
 driver could not be stopped there (its fast system calls in service), so the uninstaller
 disabled and deleted its service: after the restart the machine was as Windows had it, 26
 originals back, no ExNtos.sys and no service.
+Upgrade acceptance run #76 with two processors (2026-12-17): the Office master of the upgrade
+runs (ExWrapper and Office installed on a uniprocessor machine) switched to "ACPI Multiprocessor
+PC" in Device Manager as above and kept as a qcow2 overlay over the uniprocessor master;
+`EXW_PROCESSORS=2 harness/run-acceptance.sh --upgrade` boots it with two processors (the harness
+boots a qcow2 system image as such), runs ExWrapper's setup again -- the user's path after the
+switch -- and checks everything: every test passed, FASTCALL 22 of 22 (each processor's entries,
+APIC IDs 0 and 1; threads over both; the child stepped on each), WAITALL 15, PROCFEAT 6, IMGBASE
+63, WTSSESS 27, SVCSESS 12, NOIMPORT 6, FIBERS 11, ..., all 10 Office applications started,
+OFFDOC 38 of 38, PWRBTN 2 of 2, no FAIL line. The uninstall check after it, with two processors
+and the multiprocessor builds as the originals (`harness/uninstall_offline_check.py` reads qcow2
+images too): clean -- Windows started again on two processors, the 26 originals back byte for
+byte in system32 and WFP's cache, nothing of ExWrapper left. Upgrade acceptance run #77 with the
+same build on the uniprocessor Office master, one processor: every test passed, FASTCALL 19 of
+19 (19 of 19 on Windows XP SP3 too), all 10 Office applications, OFFDOC 38 of 38, PWRBTN 2 of 2;
+the uninstall check after it clean, 26 originals back.
 
 ### A11. A satisfied wait for ALL objects: the wait status (KiWaitTest) -- DONE at the system-service boundary (ntdll routine, 2026-12-15; the routine takes the system-call trap itself since 2026-12-16)
 Found while testing A9 (PROCFEAT's wait for its four threads answered WAIT_OBJECT_0 + 3 on

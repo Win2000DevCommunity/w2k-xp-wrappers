@@ -185,9 +185,12 @@ Add/Remove Programs → "ExWrapper", or `"%ProgramFiles%\ExWrapper\ExWrapperSetu
 into the `Ex*` modules, so the uninstaller works in the one safe order: it stages Windows' own
 original of every file the install replaced (if that fails -- a full disk -- it stops having
 changed nothing, says so, and Windows keeps starting) -- of every file `system32` still holds
-ExWrapper's version of: a file Windows updated since ExWrapper was installed (`shlwapi.dll` or
-`urlmon.dll` from an Internet Explorer update) is newer than the backup and stays, and the
-stale backup is discarded -- removes the shortcuts, the resident, the
+ExWrapper's version of: a file Windows put there since ExWrapper was installed stays, whatever
+its version (`shlwapi.dll` or `urlmon.dll` from an Internet Explorer update; the multiprocessor
+`ntdll.dll`, `kernel32.dll` and `winsrv.dll` a switch to "ACPI Multiprocessor PC" in Device
+Manager copies in -- the uniprocessor builds backed up would stop Windows with STOP `c0000249`
+{UP/MP Image Mismatch} at every start), the stale backup is discarded and WFP's cache copy becomes Windows' file
+where it was still ExWrapper's augmentation -- removes the shortcuts, the resident, the
 services and the LSA package registration, puts the originals back live into `system32` and
 Windows File Protection's cache (`dllcache`), and only then removes the modules, the WFP trust,
 the install record and `%ProgramFiles%\ExWrapper` (what is in use, at the restart). After the

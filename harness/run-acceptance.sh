@@ -32,6 +32,18 @@
 # quick way to re-test the Office applications after a change and the upgrade
 # path users take.
 #
+# SEVERAL PROCESSORS (EXW_PROCESSORS=N): the guest gets N processors. The
+# masters are uniprocessor installations, so the master must first be switched
+# the way a user does it -- Device Manager, Computer, "ACPI Uniprocessor PC",
+# Update Driver, "ACPI Multiprocessor PC" -- which replaces the kernel, the HAL
+# and the uniprocessor builds of ntdll.dll, kernel32.dll, winsrv.dll and
+# win32k.sys (ExWrapper's augmented ones among them) with the multiprocessor
+# builds from the driver cache. Keep such a master as a qcow2 overlay over the
+# uniprocessor one (qemu-img create -f qcow2 -b MASTER -F raw ...): the run
+# copies the overlay, and start_guest boots a qcow2 system image as such. An
+# --upgrade run on it is the user's path after the switch: run ExWrapper's
+# setup again, which augments the multiprocessor builds.
+#
 # QEMU runs in its own session (setsid), so this monitoring script can be
 # stopped and restarted (--resume) without touching the VM: an interrupted or
 # timed-out monitor must never take a two-hour Office install down with it.

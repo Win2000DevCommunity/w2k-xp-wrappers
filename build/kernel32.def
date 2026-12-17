@@ -62,6 +62,8 @@ GetACP@0
 GetTickCount@0
 InterlockedExchange@8
 GetCurrentThread@0
+GetProcessAffinityMask@12
+SetThreadAffinityMask@8
 SystemTimeToFileTime@8
 FileTimeToSystemTime@8
 GetTimeZoneInformation@4
