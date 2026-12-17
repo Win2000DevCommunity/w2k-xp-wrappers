@@ -58,8 +58,9 @@ backup over a file Windows put in `system32` since (an update, or a change of th
 in Device Manager). The same after switching a machine from "ACPI Uniprocessor PC" to "ACPI
 Multiprocessor PC" in Device Manager (a second processor, say): Windows then puts its
 multiprocessor `ntdll.dll`, `kernel32.dll` and `winsrv.dll` in place of the augmented ones, so
-restart, then run Setup again -- it augments the multiprocessor builds, and everything works on
-every processor (tested with two).
+for now restart, then run Setup again -- it augments the multiprocessor builds, and everything
+works on every processor (tested with two). Making ExWrapper follow such a switch by itself, with
+no step for the user, is an open item for a later stage (`DEFERRED_LOWLEVEL.md` B18).
 
 ## Modular architecture
 

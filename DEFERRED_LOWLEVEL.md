@@ -360,7 +360,8 @@ what it had. Booted with two processors, the machine runs Windows' plain ntdll, 
 winsrv: FASTCALL 0 of 1 (no exports), and nothing of the rest of ExWrapper fails to load -- no
 module of the package and none of the 24 other augmented DLLs imports anything that only the
 augmented ntdll or kernel32 exports. Running ExWrapper's setup again (as after any update that
-replaces those files) augments the multiprocessor builds and keeps them as the originals; after
+replaces those files; a step the user must take for now -- making it automatic is B18, open)
+augments the multiprocessor builds and keeps them as the originals; after
 its restart FASTCALL 22 of 22 on two processors: each processor's calls through every entry with
 the thread pinned there (initial APIC IDs 0 and 1), four threads spread over both, the debugger
 stepping its child through SYSENTER and through `int 2Eh` on each processor (shared 1,994 /
@@ -1326,6 +1327,35 @@ RemoteLogoff -> WM_LOGONNOTIFY(8, EWX_FORCE) to winlogon's SAS window; with bWai
 120 s for the console's logoff (ConsoleLogoffEvent, set by winlogon's logoff notification; the
 timeout answers ERROR_GEN_FAILURE). Windows 2000's winlogon (5.0.2195.6997) handles that same
 request -- its WM_LOGONNOTIFY case 8 is XP's -- so the function can be built on it.
+
+### B18. After a change of the computer type, the augmentation must follow by itself -- OPEN (a later stage)
+**Today.** Switching the computer type in Device Manager -- "ACPI Uniprocessor PC" to "ACPI
+Multiprocessor PC" for a second processor, or any other pair (Standard PC, MPS Uniprocessor /
+Multiprocessor PC, Advanced Configuration and Power Interface (ACPI) PC) -- makes hal.inf copy
+Windows' builds of `ntdll.dll`, `kernel32.dll`, `winsrv.dll` and `win32k.sys` for that type over
+the augmented ones (A10, "Several processors"). Windows keeps working, ExWrapper's other modules
+keep loading, but the Windows XP functions that live in the augmented ntdll, kernel32 and winsrv
+are gone until the user restarts and **runs ExWrapper's setup again**, which augments the new
+builds and keeps them as the originals (README: "Several processors"). The uninstaller already
+handles the switch (a file Windows put in system32 since the install stays, whatever its
+version). Running setup by hand is a step a user can miss: a program that needs those functions
+then fails to start with no hint why.
+
+**Wanted: no step for the user.** The augmentation should follow the switch within the same
+restart. Directions to weigh, all on Windows 2000's own mechanisms (no patch of hal.inf or of any
+Windows file):
+- *A class co-installer for the Computer device class* (`{4D36E966-E325-11CE-BFC1-08002BE10318}`,
+  registered under `HKLM\SYSTEM\CurrentControlSet\Control\CoDeviceInstallers`): setupapi calls it
+  around DIF_INSTALLDEVICE for the HAL change, after hal.inf's copy queue has put the new builds in
+  place. Its post-processing would augment those builds from the recipe (the setup's own engine,
+  `exaugment.c`), keep them as the new originals in the backups folder and in WFP's cache, and
+  stage the augmented files for the restart the HAL change asks for anyway.
+- *A check at every start* (ExNtos.sys's early setup turn, or a service): finding Windows' own
+  ntdll / kernel32 / winsrv where the install left augmentations, augment them and replace them
+  at the next restart -- simpler, but it needs a second restart, so only as a safety net under the
+  co-installer (it also catches a file a hotfix replaced).
+- The reverse switch, a hotfix that replaces the same files, and a HAL change made without
+  Device Manager (boot.ini /KERNEL= /HAL=) must leave a machine that starts in every case.
 
 ---
 
