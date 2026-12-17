@@ -179,7 +179,7 @@ Counted from what the installer package ships by `tools/function_inventory.py`
 column above; `--check` tells whether they are current):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**742 functions programs reach on Windows 2000 with ExWrapper**: 377 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 945 functions in all: 584 reached by programs, 69 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 76 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 207 implemented but not exported by their system DLL.
+**742 functions programs reach on Windows 2000 with ExWrapper**: 377 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 945 functions in all: 584 reached by programs, 69 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -215,7 +215,7 @@ column above; `--check` tells whether they are current):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 147 | 81 | 41 | 0 | 0 | 25 |
+| ExAdvapi.dll | 147 | 81 | 41 | 0 | 8 | 17 |
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
@@ -225,12 +225,12 @@ column above; `--check` tells whether they are current):
 | ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 56 | 0 | 0 | 0 | 7 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
-| ExKernel.dll | 105 | 65 | 1 | 0 | 0 | 39 |
+| ExKernel.dll | 105 | 65 | 1 | 0 | 4 | 35 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
 | ExNls.dll | 30 | 30 | 0 | 0 | 0 | 0 |
 | ExNtdll.dll | 130 | 32 | 5 | 0 | 6 | 87 |
-| ExOle.dll | 6 | 5 | 0 | 0 | 0 | 1 |
+| ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
 | ExSetup.dll | 27 | 0 | 0 | 0 | 0 | 27 |
