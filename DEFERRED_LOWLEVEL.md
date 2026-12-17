@@ -1131,11 +1131,24 @@ run as SYSTEM by `at`) the console is WTSConnected with no user, as on XP. AnyDe
 longer logs "Could not enumerate sessions" (an XP -> Windows 2000 session with the mirror driver).
 Upgrade acceptance run #74: WTSSESS 27 of 27 (in GOFFAES3, after ATTACHC), every other test as
 before, and the uninstall check after it clean (2026-12-17).
-Still Windows 2000's own (not yet XP's): WTSLogoffSession and WTSDisconnectSession, which AnyDesk
-also looks up (its remote "log off" and "disconnect" actions) -- without a terminal server they
-answer ERROR_APP_WRONG_OS. Logging the console user off from a service is a request to winlogon
-(XP's termsrv asks it over its own port); disconnecting the console is Fast User Switching, which
-Windows 2000 does not have. Neither is used in an ordinary AnyDesk session.
+Still Windows 2000's own: WTSLogoffSession and WTSDisconnectSession (without a terminal server
+they answer ERROR_APP_WRONG_OS). AnyDesk looks them up but calls neither for its session actions --
+measured with the kernel debugger on both systems (hardware breakpoints on both functions,
+ExitWindowsEx, LockWorkStation and InitiateSystemShutdown(Ex)W; 2026-12-17): "Sign out user" is
+ExitWindowsEx(EWX_LOGOFF) in AnyDesk's process in the user's session -- on Windows 2000 winlogon
+logged the user off, AnyDesk restored the session at the logon prompt and kept it after the next
+logon, as on XP; "Lock device" is LockWorkStation (the workstation locked on both); "Switch user",
+offered only when the remote system has Fast User Switching, is LockWorkStation as well, which on
+XP shows the Welcome screen -- Windows 2000 has neither, so AnyDesk lists it as "not supported"
+there. "Restart remote device" and TCP tunnels were "not supported" with XP as the remote too.
+For a program that does call WTSLogoffSession, XP SP3's way for the console (termsrv.dll
+5.1.2600.5512 read with its symbols): WinStationResetWorker checks WINSTATION_RESET against the
+session's security descriptor (SYSTEM and Administrators, plus the logged-on user, AddUserAce
+0x3BF), then LogoffWinStation(EWX_FORCE) -> csrss's W32WinStationExitWindows -> win32k's
+RemoteLogoff -> WM_LOGONNOTIFY(8, EWX_FORCE) to winlogon's SAS window; with bWait it waits up to
+120 s for the console's logoff (ConsoleLogoffEvent, set by winlogon's logoff notification; the
+timeout answers ERROR_GEN_FAILURE). Windows 2000's winlogon (5.0.2195.6997) handles that same
+request -- its WM_LOGONNOTIFY case 8 is XP's -- so the function can be built on it.
 
 ---
 
