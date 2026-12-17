@@ -221,18 +221,136 @@ rightly leaves the entry 0): PROCFEAT 6 of 6, the installer's log "kernel driver
 started", every other test as before (all 10 Office applications, OFFDOC 38 of 38); the uninstall
 check after it clean, the service and the file gone.
 
-### A10. Fast system calls (SYSENTER / SYSEXIT, ntdll!KiFastSystemCall) -- DEFERRED: performance only (found 2026-12-15)
-Windows XP enters the kernel with SYSENTER when the processor has it: its ntdll stubs call
-through SharedUserData's SystemCall pointer (KiFastSystemCall) to KiFastCallEntry. Windows 2000's
-stubs use `int 2Eh` to KiSystemService and return with `iretd`. Both reach the same system
-services with the same results, so no program sees a difference -- only the cost differs, and
-under a CPU emulator (the lab's QEMU TCG) it differs a lot: in the Mypal media profile
-("Mypal 78 media on Windows 2000") the interrupt-gate entry alone took 9.5% of the busy time on
-Windows 2000 against 2.4% for XP's SYSENTER path. On hardware the difference is a fraction of a
-microsecond per call. Giving Windows 2000 XP's path would take a kernel-mode component (the
-SYSENTER MSRs and an entry routine building KiSystemService's trap frame) plus new ntdll stubs:
-a change to every system call of the machine, for speed alone -- not taken without a need beyond
-performance.
+### A10. Fast system calls (SYSENTER, ntdll!KiFastSystemCall, SharedUserData->SystemCall) -- DONE (2026-12-17: ExNtos.sys and the augmented ntdll)
+Windows XP enters the kernel with SYSENTER when the processor has it (ntoskrnl and ntdll
+5.1.2600.5512 read with their symbols in Ghidra):
+- every ntdll stub is `mov eax, <service>; mov edx, 7FFE0300h; call [edx]; ret <arguments>`;
+  SharedUserData->SystemCall (7FFE0300h) holds KiFastSystemCall (`mov edx, esp; sysenter`) when
+  every processor has SYSENTER by KiGetFeatureBits' rule (CPUID's SEP bit, not on an Intel
+  family-6 processor whose (model << 8) | stepping is below 0303h), KiIntSystemCall
+  (`lea edx, [esp+8]; int 2Eh; ret`) otherwise; SystemCallReturn (7FFE0304h) holds
+  KiFastSystemCallRet (`ret`). The three are one 24-byte block at 7C90E4F0 (+4, +10h), which
+  PspLookupKernelUserEntryPoints looks up by name when PsInitSystem phase 1 maps ntdll;
+- KiLoadFastSyscallMachineSpecificRegisters loads SYSENTER_CS = 8, SYSENTER_EIP = KiFastCallEntry,
+  SYSENTER_ESP = the processor's DPC stack on every processor, again after every sleep state
+  (KeRestoreProcessorSpecificFeatures);
+- KiFastCallEntry switches to the thread's kernel stack (TSS.Esp0) and builds the frame an
+  `int 2Eh` would have built (SS 23h, ESP = EDX, EFLAGS with IF, CS 1Bh, EIP = SystemCallReturn;
+  the arguments at EDX + 8), checks the thread is not a virtual-8086 one (on a mismatch, an
+  invalid opcode in V86 mode to KiTrap06) and dispatches; KiTrap01 recognises a single-step trap
+  at KiFastCallEntry's first instruction (a debugger stepping into SYSENTER) and resumes at
+  KiFastCallEntry2, which builds the same frame with TF set, so the step completes after the
+  return; the exit uses SYSEXIT unless TF is set (then `iretd`).
+Windows 2000 (5.0.2195.7045) has none of it in use: its stubs `int 2Eh` to KiSystemService, which
+returns with `iretd`; its kernel never loads the SYSENTER registers and never sets
+KF_FAST_SYSCALL (KeFeatureBits 2FFEh); its SharedUserData ends before 300h (both words 0); its
+dormant KiFastCallEntry has another register convention. Programs written for XP that enter the
+kernel through [7FFE0300h], call or read KiFastSystemCall / KiFastSystemCallRet, or look these
+exports up, failed on Windows 2000 (call to address 0, missing exports).
+
+**Now -- the kernel's part, ExNtos.sys (`modules/exntos/exntos_fastcall.c`):** Windows XP's
+KiFastCallEntry on Windows 2000's own dispatcher.
+- On every processor (each checked first: XP's SEP rule, SYSENTER_CS 0 -- nobody else's
+  SYSENTER --, the same four handlers in its interrupt table): SYSENTER_ESP = a 12 KB stack of
+  its own, SYSENTER_EIP = the entry, SYSENTER_CS = 8 (last);
+- the entry builds the frame an `int 2Eh` from user mode leaves at TSS.Esp0 and jumps to the
+  handler of the machine's own interrupt descriptor 2Eh -- Windows 2000's KiSystemService, which
+  dispatches the service, delivers APCs and user-mode callbacks and returns with `iretd`.
+  KF_FAST_SYSCALL stays clear, so Windows 2000's exit never takes its own SYSEXIT (which restores
+  neither EFLAGS nor TF); `iretd` restores everything the frame holds -- the caller's flags come
+  back as XP's exit brings them back;
+- XP's single-step case: a filter in front of interrupt descriptor 1 resumes the entry without
+  TF when the debug trap came at its first instruction and builds the frame with TF (XP's
+  KiFastCallEntry2); every other debug trap goes to Windows 2000's KiTrap01 untouched;
+- XP's virtual-8086 case: the same comparison (Esp0 = InitialStack - 220h for a protected-mode
+  thread, measured on AnyDesk, ExSvcHost and svchost threads), the same frame to Windows 2000's
+  KiTrap06;
+- sleep states, which lose the registers: a filter in front of interrupt descriptor 0Dh reloads
+  them on the processor where a user-mode #GP(0) came while that processor's SYSENTER_CS is 0,
+  and runs the instruction again (every other fault goes to KiTrap0D untouched); the
+  \Callback\PowerState callback reloads every processor once the machine is back in S0. Both
+  filters need interrupt gates (Windows 2000's are) -- the #GP filter must read the very
+  processor that faulted;
+- SharedUserData->SystemCallReturn = KiFastSystemCallRet, then SystemCall = KiFastSystemCall
+  (KiIntSystemCall on processors without SYSENTER, as on XP) from the machine's own ntdll, its
+  three exports checked to be exactly XP's bytes; both words must still be Windows 2000's 0.
+- When: the kernel maps ntdll only after it has started the system-start drivers (PsInitSystem
+  phase 1 follows IoInitSystem), so at boot DriverEntry registers a process-creation callback
+  and the setup runs when the first process, smss, is created -- in the initialisation thread,
+  before smss runs one instruction, as XP's lookup runs in that phase -- then the callback
+  removes itself; started later (the installer), the driver sets up at once. Only Windows 2000's
+  kernel (PsGetVersion 5.0) is taken: the entry depends on its thread, processor-block and stack
+  layouts.
+- Stopping: once in service the entries stay until the restart, as XP's kernel keeps its own --
+  the driver takes its unload routine away. A thread may have read SystemCall and be on its way
+  to SYSENTER (between the two instructions of KiFastSystemCall, suspended there by its program
+  or a debugger, or waiting to run on a busy machine) for any length of time; nothing tells when
+  the last one has passed, and a SYSENTER after the registers were cleared would fault in the
+  program. A driver that has not put the entries in service (an older ntdll, no SYSENTER) stops
+  as before. The installer (`exwrapsetup.c`, Section 10g): an upgrade over a driver that refuses
+  to stop puts the new file in place as for any file in use (renamed aside, deleted at the
+  restart) and logs "kernel driver: ExNtos stays until the restart"; the uninstall sets a driver
+  it cannot stop to SERVICE_DISABLED before deleting its service -- the kernel starts
+  system-start drivers before the service control manager deletes a service marked for deletion,
+  so the restart would otherwise load it once more and keep its file.
+
+**Now -- ntdll's part:** Windows XP's 24-byte block, byte for byte, as a header-less routine of
+`tools/sysdll_routines.py` (FAST_SYSTEM_CALL) exporting KiFastSystemCall, KiFastSystemCallRet
+(+4) and KiIntSystemCall (+10h) -- the recipe's `entry ... FastSystemCall+4` (an entry inside a
+routine: tools/extend_pe_exports.py's RoutineEntry, tools/sysdll_recipe.py, the installer's
+exaugment.c; a routine starting with a jmp must start with the whole entry header, any other is
+an interface's exact bytes). ntdll's augmented image still ends at 78000000h, msvcrt's base.
+Windows 2000's own system-service stubs keep entering with `int 2Eh`: its components were written
+against them, and with them nothing of ntdll lies on the stack below the caller's return address
+while the thread is in the kernel -- the very bytes lmhsvc's late I/O completion wrote (A11).
+Rerouting every stub to XP's shape would put a return address there for every call, would grow
+ntdll past msvcrt's base, and would still not reach the calls ntdll, user32 and gdi32 make from
+their own code. The kernel's SYSENTER path serves every program that uses Windows XP's interface.
+
+Verified: `test/host/exntos_fastcall_hosttest.py` -- the driver compiled with the production
+flags, its entries run in Unicorn on a pretend Windows 2000 (GDT, KPCR, TSS, a thread's kernel
+stack): the round trip through SYSENTER into a stand-in KiSystemService and back with `iretd`
+(the frame, the registers, the caller's flags), the single-step case, every other debug trap
+untouched (kernel and user), the virtual-8086 frame, the #GP reload on processors 0 and 3 and
+its five pass-through cases, and 11 source mutations each caught (71 checks); it found the
+first draft's comparison clobbering the caller's flags before `pushfd`.
+`test/host/sysdll_routines_hosttest.py`: the block is XP SP3's 24 bytes, its listing assembles
+to them, and called from Windows XP's own stub the SYSENTER sees EAX the service and EDX the
+stack (the return into the stub, the caller's return, the arguments), the `int 2Eh` sees EDX at
+the arguments, and the caller gets the status with its arguments popped -- in place and copied
+elsewhere (1628 checks). `test/host/exaugment_hosttest.py`: the installer's augmenter places the
+block once with its three entries at XP's offsets, refuses entries outside a routine and broken
+entry headers (2222 checks).
+`test/fastcalltest.c` (FASTCALL.EXE): the exports at XP's offsets with XP's bytes,
+SharedUserData's two words by XP's rule, NtQuerySystemTime / NtQueryVirtualMemory (six
+arguments) / NtYieldExecution / NtClose entered with XP's stub through SystemCall, through
+KiFastSystemCall and through KiIntSystemCall (the kernel's answers, the arguments popped, EBX
+ESI EDI kept), four threads at once with 20,000 calls each, and a debugger single-stepping a
+child through SYSENTER and through `int 2Eh` -- the step after the kernel entry lands at the
+stub's `ret`, past KiFastSystemCallRet: 18 of 18 on Windows XP SP3, 18 of 18 on Windows 2000 +
+ExWrapper after the upgrade's restart (0 of 1 before: no exports), and again after a second
+upgrade over the running driver (which refused to stop: "ExNtos stays until the restart", the
+new file in place, the old one gone after the restart). Read with gdb on Windows 2000:
+interrupt descriptors 1 and 0Dh at ExNtos.sys's filters (interrupt gates), 06h and 2Eh Windows
+2000's own; SharedUserData SystemCall = KiFastSystemCall's address, SystemCallReturn its +4.
+Cycles per call under the lab's emulator (QEMU TCG, Pentium III): SYSENTER 1,247, `int 2Eh`
+1,390, Windows 2000's own stub 1,413 (XP SP3: 1,131 / 1,300 / 1,105).
+Sleep states: the lab machine hibernated with the entries in service (the hibernation file
+reserved as Power Options does, SetSuspendState) and resumed on a powered-off processor whose
+SYSENTER registers were 0 -- the session unlocked, FASTCALL 18 of 18 afterwards. (Windows 2000's
+power manager notifies \Callback\PowerState with PO_CB_SYSTEM_STATE_LOCK before sleeping and
+after waking: 5.0.2195.6717, the two ExNotifyCallback(ExCbPowerState, 3, ...) calls around the
+sleep.) Several processors: the lab's Windows 2000 machines are uniprocessor installations --
+their ntdll, kernel32, win32k and winsrv are Windows 2000's uniprocessor builds (ntdll's seven
+lock prefixes are NOPs), which the multiprocessor kernel refuses (STOP C0000249, with or without
+ExWrapper) -- so the per-processor paths are held by the host test (processors 0 and 3) until a
+multiprocessor installation is in the lab.
+Upgrade acceptance run #75 on its own Windows 2000 install (2026-12-17): FASTCALL 18 of 18,
+every other test as before (WAITALL 15, PROCFEAT 6, IMGBASE 63, WTSSESS 27, ...), all 10 Office
+applications started, OFFDOC 38 of 38, PWRBTN 2 of 2; the uninstall check after it clean -- the
+driver could not be stopped there (its fast system calls in service), so the uninstaller
+disabled and deleted its service: after the restart the machine was as Windows had it, 26
+originals back, no ExNtos.sys and no service.
 
 ### A11. A satisfied wait for ALL objects: the wait status (KiWaitTest) -- DONE at the system-service boundary (ntdll routine, 2026-12-15; the routine takes the system-call trap itself since 2026-12-16)
 Found while testing A9 (PROCFEAT's wait for its four threads answered WAIT_OBJECT_0 + 3 on

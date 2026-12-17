@@ -965,8 +965,9 @@ static void UnregisterProcessCreated(void);
    the kernel's initialisation thread right after it has mapped ntdll into
    the System process, and before smss runs a single instruction: the setup
    runs then, once, and the callback takes itself away (it does nothing for
-   later creations; Windows 2000 calls the callbacks without a lock, so one
-   may remove itself). */
+   later creations). Windows 2000 keeps the callbacks in an array of eight
+   it walks without a lock (PsSetCreateProcessNotifyRoutine and its two
+   callers, 5.0.2195.6717 read with Ghidra), so one may remove itself. */
 static void __stdcall ProcessCreated(HANDLE parentProcessId, HANDLE processId, BOOLEAN create)
 {
     (void)parentProcessId;
@@ -996,8 +997,12 @@ void ExnStartFastSystemCalls(void)
         if (TakeSetUpTurn()) RunSetUp();
         return;
     }
-    if (NT_SUCCESS(PsSetCreateProcessNotifyRoutine(ProcessCreated, FALSE)))
-        ExchangeLong(&g_processNotifyRegistered, 1);
+    /* The flag first: the callback may run -- and take itself away -- as
+       soon as it is registered. Windows 2000 keeps eight such callbacks; with
+       none free the machine keeps Windows 2000's way. */
+    ExchangeLong(&g_processNotifyRegistered, 1);
+    if (!NT_SUCCESS(PsSetCreateProcessNotifyRoutine(ProcessCreated, FALSE)))
+        ExchangeLong(&g_processNotifyRegistered, 0);
 }
 
 /* The unload routine -- reached only while the entries are not in service
@@ -1026,11 +1031,4 @@ void ExnStopFastSystemCalls(void)
     UnregisterForPowerStates();
     OnEveryProcessor(RemoveStep, &processors);
     FreeSysenterStacks();
-}
-
-/* For the information device's diagnostics and the tests: whether the
-   entries are installed. */
-BOOLEAN ExnFastSystemCallsInstalled(void)
-{
-    return g_fastSystemCallsInstalled != 0;
 }

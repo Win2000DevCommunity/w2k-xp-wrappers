@@ -327,7 +327,6 @@ void                ExnFreeImageNames(EXNTOS_IMAGE_NAMES *names);
    anything it needs is not there. */
 void     ExnStartFastSystemCalls(void);
 void     ExnStopFastSystemCalls(void);
-BOOLEAN  ExnFastSystemCallsInstalled(void);
 
 /* exntos.c: from now on the driver cannot be stopped -- until the restart,
    which unloads nothing (exntos_fastcall.c calls it once Windows XP's fast
