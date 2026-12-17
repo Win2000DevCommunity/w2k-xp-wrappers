@@ -315,7 +315,9 @@ its installer: before, 10 of 15 -- blocked-last-1 answered 1, blocked-last-3 3, 
 15 of 15, with PROCFEAT 8 of 8 (entry 10 set at boot by the installed driver, SSE2 code running,
 XMM state kept) and Chrome 49's and Mypal 78's page checks as before (Chrome 32 passed, 0 failed
 over HTTP and 34, 0 over HTTPS, its sandbox on; Mypal 31 passed, the one failure its absent
-geolocation, as on XP), Mypal's four media playing.
+geolocation, as on XP), Mypal's four media playing. With the trap-taking routine: upgrade
+acceptance run #74 (WAITALL 15 of 15, every other test, all 10 Office applications, OFFDOC 38
+of 38) and the uninstall check after it clean (2026-12-17).
 
 ### A12. SystemExtendedHandleInformation (NtQuerySystemInformation class 64) -- DONE in KERNEL MODE (ExNtos.sys + ntdll routine, 2026-12-16)
 Found once A8 let Chrome 49's crash handler write its dump: its log then said
@@ -1127,6 +1129,13 @@ through the installer (3 of 16 before), every one of the 113 dumped answers byte
 the machine names and XP's unwritten address bytes; at the logon prompt after a logoff (the test
 run as SYSTEM by `at`) the console is WTSConnected with no user, as on XP. AnyDesk's service no
 longer logs "Could not enumerate sessions" (an XP -> Windows 2000 session with the mirror driver).
+Upgrade acceptance run #74: WTSSESS 27 of 27 (in GOFFAES3, after ATTACHC), every other test as
+before, and the uninstall check after it clean (2026-12-17).
+Still Windows 2000's own (not yet XP's): WTSLogoffSession and WTSDisconnectSession, which AnyDesk
+also looks up (its remote "log off" and "disconnect" actions) -- without a terminal server they
+answer ERROR_APP_WRONG_OS. Logging the console user off from a service is a request to winlogon
+(XP's termsrv asks it over its own port); disconnecting the console is Fast User Switching, which
+Windows 2000 does not have. Neither is used in an ordinary AnyDesk session.
 
 ---
 
