@@ -33,7 +33,12 @@
       it an export reads as a forwarder); each call in a routine is resolved
       to the ORIGINAL code of the export it names in this very DLL, and each
       service number is the one that export's original system-service stub
-      loads; the section is then marked executable;
+      loads; the section is then marked executable. A routine is either
+      led by the 16-byte entry header (a jmp to its body and INT3s) or an
+      interface's exact bytes -- Windows XP's fast system call block, whose
+      three exports (KiFastSystemCall, KiFastSystemCallRet at +4,
+      KiIntSystemCall at +10h) enter it at their offsets ("entry ...
+      ROUTINE+N");
     * the image's own sections are not touched;
     * a bound-import table in the header slack the new section header needs is
       dropped (it is an optimisation only; the loader then snaps normally);

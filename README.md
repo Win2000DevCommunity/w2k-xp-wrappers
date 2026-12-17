@@ -179,7 +179,7 @@ Counted from what the installer package ships by `tools/function_inventory.py`
 column above; `--check` tells whether they are current):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**742 functions programs reach on Windows 2000 with ExWrapper**: 377 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 945 functions in all: 584 reached by programs, 69 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
+**745 functions programs reach on Windows 2000 with ExWrapper**: 380 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 945 functions in all: 584 reached by programs, 69 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -197,7 +197,7 @@ column above; `--check` tells whether they are current):
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
-| ntdll.dll | 34 | 0 | 9 |
+| ntdll.dll | 37 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -324,9 +324,9 @@ Windows XP's behaviour: `LsaApInitializePackage`, `LsaApLogonUserEx2`
 New: `___lc_codepage_func`, `___lc_handle_func`, `___mb_cur_max_func`, `___setlc_active_func`, `___unguarded_readlc_active_add_func`, `__iob_func`, `__pctype_func`, `__wcserror`, `_aligned_free`, `_aligned_malloc`, `_aligned_offset_malloc`, `_aligned_offset_realloc`, `_aligned_realloc`, `_resetstkoflw`, `_scprintf`, `_scwprintf`, `_strtoi64`, `_strtoui64`, `_vscprintf`, `_vscwprintf`, `_wcserror`, `_wcstoi64`, `_wcstoui64`, `_wtof`
 
 </details>
-<details><summary><b>ntdll.dll</b> -- 34 new, 9 repointed</summary>
+<details><summary><b>ntdll.dll</b> -- 37 new, 9 repointed</summary>
 
-New: `ExConServerDllInitialization`, `LdrLockLoaderLock`, `LdrUnlockLoaderLock`, `NtOpenProcessTokenEx`, `NtOpenThreadTokenEx`, `NtReleaseKeyedEvent`, `NtResumeProcess`, `NtSuspendProcess`, `NtWaitForKeyedEvent`, `RtlCaptureContext`, `RtlGetNtVersionNumbers`, `RtlIpv4AddressToStringA`, `RtlIpv4AddressToStringExA`, `RtlIpv4AddressToStringExW`, `RtlIpv4AddressToStringW`, `RtlIpv4StringToAddressA`, `RtlIpv4StringToAddressExA`, `RtlIpv4StringToAddressExW`, `RtlIpv4StringToAddressW`, `RtlIpv6AddressToStringA`, `RtlIpv6AddressToStringExA`, `RtlIpv6AddressToStringExW`, `RtlIpv6AddressToStringW`, `RtlIpv6StringToAddressA`, `RtlIpv6StringToAddressExA`, `RtlIpv6StringToAddressExW`, `RtlIpv6StringToAddressW`, `RtlRandomEx`, `ZwOpenProcessTokenEx`, `ZwOpenThreadTokenEx`, `ZwResumeProcess`, `ZwSuspendProcess`, `_vsnwprintf`, `bsearch`
+New: `ExConServerDllInitialization`, `KiFastSystemCall`, `KiFastSystemCallRet`, `KiIntSystemCall`, `LdrLockLoaderLock`, `LdrUnlockLoaderLock`, `NtOpenProcessTokenEx`, `NtOpenThreadTokenEx`, `NtReleaseKeyedEvent`, `NtResumeProcess`, `NtSuspendProcess`, `NtWaitForKeyedEvent`, `RtlCaptureContext`, `RtlGetNtVersionNumbers`, `RtlIpv4AddressToStringA`, `RtlIpv4AddressToStringExA`, `RtlIpv4AddressToStringExW`, `RtlIpv4AddressToStringW`, `RtlIpv4StringToAddressA`, `RtlIpv4StringToAddressExA`, `RtlIpv4StringToAddressExW`, `RtlIpv4StringToAddressW`, `RtlIpv6AddressToStringA`, `RtlIpv6AddressToStringExA`, `RtlIpv6AddressToStringExW`, `RtlIpv6AddressToStringW`, `RtlIpv6StringToAddressA`, `RtlIpv6StringToAddressExA`, `RtlIpv6StringToAddressExW`, `RtlIpv6StringToAddressW`, `RtlRandomEx`, `ZwOpenProcessTokenEx`, `ZwOpenThreadTokenEx`, `ZwResumeProcess`, `ZwSuspendProcess`, `_vsnwprintf`, `bsearch`
 
 Windows XP's behaviour: `LdrInitializeThunk`, `NtQueryInformationProcess`, `NtQuerySystemInformation`, `NtWaitForMultipleObjects`, `RtlCaptureStackBackTrace`, `RtlWalkFrameChain`, `ZwQueryInformationProcess`, `ZwQuerySystemInformation`, `ZwWaitForMultipleObjects`
 

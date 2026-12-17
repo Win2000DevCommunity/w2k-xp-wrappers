@@ -29,6 +29,7 @@ The recipe is plain text, one DLL block per file, one edit per line:
     routine OpenProcessTokenEx E90B00...C21000 call@39=NtOpenProcessToken
     routine WaitForMultipleObjects E90B00...C21400 service@17=NtWaitForMultipleObjects
     entry 1199 any NtOpenProcessTokenEx OpenProcessTokenEx
+    entry 1226 any KiFastSystemCallRet FastSystemCall+4
     reroute NtWaitForMultipleObjects WaitForMultipleObjects
     end
 
@@ -50,9 +51,13 @@ The recipe is plain text, one DLL block per file, one edit per line:
                                      machine's own stub of that export loads
                                      (the export must be exactly a Windows 2000
                                      system-service stub).
-            Written once, before the entries that export it.
+            Written once, before the entries that export it. A routine
+            whose code does not start with the 16-byte entry header is an
+            interface's exact bytes (Windows XP's fast system call block).
   entry     a new export whose code is a routine ("any" / "pin" as for
-            forward); ntdll's Nt and Zw names share one routine.
+            forward); ntdll's Nt and Zw names share one routine. ROUTINE+N
+            enters the routine N bytes in (decimal): Windows XP's
+            KiFastSystemCallRet and KiIntSystemCall lie inside its block.
   reroute   an existing export (by name) repointed at a routine; its name and
             ordinal stay, and the routine reaches the export's original
             service (ntdll's NtWaitForMultipleObjects answering as Windows XP's
@@ -71,7 +76,7 @@ import sys
 import pefile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sysdll_routines import routine_at  # noqa: E402
+from sysdll_routines import routine_at, routine_entry_at  # noqa: E402
 
 
 class RecipeError(Exception):
@@ -171,14 +176,14 @@ def recipe_for(pristine_path, augmented_path, dll):
         if forwarder is not None:
             lines.append("forward %d %s %s %s" % (ordinal, mode, name or "-", forwarder))
         elif any(start <= rva < end for start, end in appended_sections):
-            routine = routine_at(augmented_bytes_at, rva, original_code_by_name.get)
+            routine, entry_offset = routine_entry_at(augmented_bytes_at, rva, original_code_by_name.get, name)
             if routine is None:
                 raise RecipeError("%s: export %d (%s) is new code that is not a routine of "
                                   "tools/sysdll_routines.py" % (dll, ordinal, name))
             if routine.name not in defined_routines:
                 defined_routines.add(routine.name)
                 routine_lines.append(routine.recipe_line())
-            lines.append("entry %d %s %s %s" % (ordinal, mode, name or "-", routine.name))
+            lines.append("entry %d %s %s %s" % (ordinal, mode, name or "-", routine.recipe_entry(entry_offset)))
         else:
             owner = code_rva_owner.get(rva)
             if owner is None or name:

@@ -439,6 +439,10 @@ __declspec(dllimport) BOOL   WINAPI StartServiceW(HANDLE service, DWORD argument
 __declspec(dllimport) BOOL   WINAPI ControlService(HANDLE service, DWORD control, void *status);
 __declspec(dllimport) BOOL   WINAPI QueryServiceStatus(HANDLE service, void *status);
 __declspec(dllimport) BOOL   WINAPI DeleteService(HANDLE service);
+__declspec(dllimport) BOOL   WINAPI ChangeServiceConfigW(HANDLE service, DWORD serviceType, DWORD startType,
+                                                        DWORD errorControl, LPCWSTR imagePath, LPCWSTR loadOrderGroup,
+                                                        DWORD *tagId, LPCWSTR dependencies, LPCWSTR account,
+                                                        LPCWSTR password, LPCWSTR displayName);
 __declspec(dllimport) BOOL   WINAPI CloseServiceHandle(HANDLE handle);
 
 /* ole32 + shell32 (Start Menu shortcuts, special folders) */
@@ -3461,11 +3465,20 @@ static void RemoveNetworkLocationAwareness(void)
   then puts back what it set -- so the new file replaces the old one, and
   started again.
 
+  Once the driver has put Windows XP's fast system calls in service it cannot
+  be stopped until the restart, as Windows XP's kernel keeps its own
+  (modules/exntos/exntos_fastcall.c, STOPPING): an upgrade then puts the new
+  file in place as for any file in use -- the running one renamed aside and
+  deleted at the restart -- and the new driver runs from the restart.
+
   A service of that name counts as ExWrapper's only when an earlier
   installation recorded it ("KernelDriver" in the install record); another
   program's is left alone. The uninstall stops ExWrapper's driver, deletes
   its service and removes the file (at the restart, should Windows still hold
-  it).
+  it). A driver that cannot be stopped is first set to SERVICE_DISABLED: the
+  kernel starts system-start drivers itself, before the service control
+  manager deletes a service marked for deletion, so without that the restart
+  would load it once more and keep its file from being deleted.
 ===========================================================================*/
 #define EXNTOS_SERVICE_NAME         L"ExNtos"
 #define EXNTOS_DISPLAY_NAME         L"ExWrapper kernel additions"
@@ -3478,6 +3491,8 @@ static void RemoveNetworkLocationAwareness(void)
 #define SERVICE_ALL_ACCESS_         0x000F01FFUL
 #define SERVICE_KERNEL_DRIVER_      0x00000001UL
 #define SERVICE_SYSTEM_START_       0x00000001UL
+#define SERVICE_DISABLED_           0x00000004UL
+#define SERVICE_NO_CHANGE_          0xFFFFFFFFUL
 #define SERVICE_ERROR_NORMAL_       0x00000001UL
 #define SERVICE_CONTROL_STOP_       0x00000001UL
 #define SERVICE_STOPPED_            0x00000001UL
@@ -3495,16 +3510,23 @@ static void KernelDriverPath(WCHAR *path)
     PathJoin(path, driversDir, EXNTOS_FILE_NAME);
 }
 
-/* Stop the driver and wait (briefly) until the service reports it stopped. */
-static void StopKernelDriver(HANDLE service)
+/* Stop the driver and wait (briefly) until the service reports it stopped.
+   TRUE once it is not running; FALSE while it still runs -- a driver whose
+   fast system calls are in service refuses the stop (see above). */
+static BOOL StopKernelDriver(HANDLE service)
 {
     SERVICE_STATUS_ status;
     int wait;
-    if (!ControlService(service, SERVICE_CONTROL_STOP_, &status)) return;
+    if (QueryServiceStatus(service, &status) && status.currentState == SERVICE_STOPPED_) return TRUE;
+    if (!ControlService(service, SERVICE_CONTROL_STOP_, &status)) {
+        TrustLog("kernel driver: ExNtos stays until the restart");
+        return FALSE;
+    }
     for (wait = 0; wait < 50; wait++) {
-        if (QueryServiceStatus(service, &status) && status.currentState == SERVICE_STOPPED_) return;
+        if (QueryServiceStatus(service, &status) && status.currentState == SERVICE_STOPPED_) return TRUE;
         Sleep(100);
     }
+    return FALSE;
 }
 
 static void InstallKernelDriver(HKEY record)
@@ -3558,7 +3580,12 @@ static void RemoveKernelDriver(void)
     if (manager != 0) {
         service = OpenServiceW(manager, EXNTOS_SERVICE_NAME, SERVICE_ALL_ACCESS_);
         if (service != 0) {
-            StopKernelDriver(service);                     /* the driver puts back what it set */
+            /* The driver puts back what it set as it stops; one that stays
+               until the restart must not start again then. */
+            if (!StopKernelDriver(service) &&
+                !ChangeServiceConfigW(service, SERVICE_NO_CHANGE_, SERVICE_DISABLED_, SERVICE_NO_CHANGE_,
+                                      0, 0, 0, 0, 0, 0, 0))
+                TrustLog("kernel driver: ExNtos could not be disabled");
             TrustLog(DeleteService(service) ? "kernel driver: ExNtos removed"
                                             : "kernel driver: ExNtos could not be removed");
             CloseServiceHandle(service);

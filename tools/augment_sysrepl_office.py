@@ -133,6 +133,16 @@ stub unpacks in memory, dumped on Windows XP:
               server does (Windows 2000 Professional's winsta.dll refuses with
               ERROR_APP_WRONG_OS: "Could not enumerate sessions (1151)")
 
+Windows XP's fast system calls (DEFERRED_LOWLEVEL.md, A10) -- the kernel's
+part is ExWrapper's driver ExNtos.sys (modules/exntos/exntos_fastcall.c):
+  ntdll     KiFastSystemCall, KiFastSystemCallRet and KiIntSystemCall, Windows
+              XP's 24-byte block byte for byte (a header-less routine,
+              tools/sysdll_routines.py, FAST_SYSTEM_CALL): what the driver
+              points SharedUserData->SystemCall and SystemCallReturn at, so
+              programs written for XP that enter the kernel through
+              [7FFE0300h] -- or call, read or intercept these entries -- find
+              exactly XP's
+
 Windows XP's AttachConsole (include/exconsole.h) needs the console server in
 csrss to attach a running process to a console, which Windows 2000's cannot:
   winsrv    ConServerDllInitialization (a REDIRECT, original at ordinal
@@ -390,7 +400,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
 from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
                              QUERY_SYSTEM_INFORMATION, QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
-                             CONSOLE_SERVER_INITIALIZATION, WINSRV_ORIGINAL_INIT_ORDINAL, Routine, routine_at)
+                             CONSOLE_SERVER_INITIALIZATION, WINSRV_ORIGINAL_INIT_ORDINAL, FAST_SYSTEM_CALL,
+                             Routine, RoutineEntry, routine_at, routine_entry_at)
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -564,7 +575,12 @@ FORWARDERS = {
         # inside ntdll, so csrss starts even without the module (see
         # tools/sysdll_routines.py, CONSOLE_SERVER_INITIALIZATION). winsrv's
         # ConServerDllInitialization forwards here (WINSRV_REDIRECTS).
-        ("ExConServerDllInitialization", CONSOLE_SERVER_INITIALIZATION)],
+        ("ExConServerDllInitialization", CONSOLE_SERVER_INITIALIZATION)] + [
+        # Windows XP's fast system call entries, its 24-byte block byte for
+        # byte (tools/sysdll_routines.py, FAST_SYSTEM_CALL): ExNtos.sys points
+        # SharedUserData->SystemCall / SystemCallReturn at them.
+        (name, RoutineEntry(FAST_SYSTEM_CALL, FAST_SYSTEM_CALL.entry_offset(name)))
+        for name in ("KiFastSystemCall", "KiFastSystemCallRet", "KiIntSystemCall")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -1090,7 +1106,11 @@ def outdated_additions(target, additions):
         if name not in table:
             continue
         rva = table[name][1]
-        if isinstance(wanted, Routine):
+        if isinstance(wanted, RoutineEntry):
+            found = (None, None) if low <= rva < high else routine_entry_at(bytes_at, rva, own_code, name)
+            if found != (wanted.routine, wanted.offset):
+                outdated.append(name)
+        elif isinstance(wanted, Routine):
             if low <= rva < high or routine_at(bytes_at, rva, own_code) is not wanted:
                 outdated.append(name)
         elif not low <= rva < high and any(start <= rva < end for start, end in appended):

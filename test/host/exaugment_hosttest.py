@@ -141,11 +141,14 @@ def exfwd_sections(pe):
     return [section for section in pe.sections if section.Name.startswith(b".exfwd")]
 
 
-def routine_exports(pe, pristine_pe):
+def routine_exports(pe, pristine_pe, with_offsets=False):
     """{ordinal: Routine} for every export of `pe` whose code is a catalogue
     routine, each call resolved to the original code of `pristine_pe` (the
-    DLL the routine was placed in, before augmentation). An export in an
-    appended section that is no routine maps to None."""
+    DLL the routine was placed in, before augmentation) -- an export may enter
+    a routine inside it, at an entry the routine lists (Windows XP's
+    KiFastSystemCallRet: its fast system call block at +4). An export in an
+    appended section that is no routine maps to None. with_offsets: the
+    values are (Routine, entry offset) pairs instead."""
     original_code = {symbol.name.decode(): symbol.address
                      for symbol in pristine_pe.DIRECTORY_ENTRY_EXPORT.symbols
                      if symbol.name and not symbol.forwarder}
@@ -161,31 +164,35 @@ def routine_exports(pe, pristine_pe):
                 return pe.get_data(rva, length)
             except pefile.PEFormatError:
                 return None
-        found[symbol.ordinal] = sysdll_routines.routine_at(bytes_at, symbol.address, original_code.get)
+        routine, offset = sysdll_routines.routine_entry_at(bytes_at, symbol.address, original_code.get,
+                                                           symbol.name.decode() if symbol.name else None)
+        found[symbol.ordinal] = (routine, offset) if with_offsets else routine
     return found
 
 
 def routine_checks(dll, pristine_pe, build_pe, result_pe):
     """The routines the installer placed: the catalogue's code, as the build's."""
-    ours = routine_exports(result_pe, pristine_pe)
-    builds = routine_exports(build_pe, pristine_pe)
-    check(all(routine is not None for routine in ours.values()),
+    ours = routine_exports(result_pe, pristine_pe, with_offsets=True)
+    builds = routine_exports(build_pe, pristine_pe, with_offsets=True)
+    check(all(routine is not None for routine, _ in ours.values()),
           "%s: every export in the new section is a catalogue routine" % dll)
-    check({o: r.name for o, r in ours.items() if r} == {o: r.name for o, r in builds.items() if r},
-          "%s: the same routines at the same ordinals as the build's (%d)" % (dll, len(ours)))
-    for ordinal, routine in sorted(ours.items()):
+    check({o: (r.name, k) for o, (r, k) in ours.items() if r} ==
+          {o: (r.name, k) for o, (r, k) in builds.items() if r},
+          "%s: the same routines and entries at the same ordinals as the build's (%d)" % (dll, len(ours)))
+    for ordinal, (routine, entry_offset) in sorted(ours.items()):
         if routine is None:
             continue
         address = [s.address for s in result_pe.DIRECTORY_ENTRY_EXPORT.symbols if s.ordinal == ordinal][0]
         build_address = [s.address for s in build_pe.DIRECTORY_ENTRY_EXPORT.symbols if s.ordinal == ordinal][0]
-        # routine_at() above already proved the code is the catalogue's with
-        # every call resolved to this DLL's original code; where the build put
-        # the routine at the same address, the bytes are the build's too.
-        if address == build_address:
-            check(result_pe.get_data(address, len(routine.code)) == build_pe.get_data(address, len(routine.code)),
+        start, build_start = address - entry_offset, build_address - entry_offset
+        # routine_entry_at() above already proved the code is the catalogue's
+        # with every call resolved to this DLL's original code; where the build
+        # put the routine at the same address, the bytes are the build's too.
+        if start == build_start:
+            check(result_pe.get_data(start, len(routine.code)) == build_pe.get_data(start, len(routine.code)),
                   "%s @%d: routine %s, the build's bytes" % (dll, ordinal, routine.name))
-        check(address % sysdll_routines.ROUTINE_ALIGNMENT == 0,
-              "%s @%d: routine %s at a 16-byte boundary" % (dll, ordinal, routine.name))
+        check(start % sysdll_routines.ROUTINE_ALIGNMENT == 0,
+              "%s @%d: routine %s at a 16-byte boundary (entry +%d)" % (dll, ordinal, routine.name, entry_offset))
     sections = exfwd_sections(result_pe)
     executable = bool(sections) and bool(sections[-1].Characteristics & 0x20000000)
     check(executable == bool(ours), "%s: the new section is executable exactly when it holds routines" % dll)
@@ -334,10 +341,21 @@ def edited_routine_checks(recipe_path):
     process_routine = sysdll_routines.CATALOGUE["OpenProcessTokenEx"]
     wait_routine = sysdll_routines.CATALOGUE["WaitForMultipleObjects"]
     result = apply(block)
-    check(result["status"] == "0" and result["entries"] == "5" and result["reroutes"] == "7" and
-          result["routines"] == "7",
-          "ntdll: 5 entries, 7 reroutes, 7 routines (Nt and Zw names share one copy; LdrInitializeThunk and "
-          "ExConServerDllInitialization their own)", "%r" % (result,))
+    check(result["status"] == "0" and result["entries"] == "8" and result["reroutes"] == "7" and
+          result["routines"] == "8",
+          "ntdll: 8 entries, 7 reroutes, 8 routines (Nt and Zw names share one copy; LdrInitializeThunk and "
+          "ExConServerDllInitialization their own; Windows XP's three fast system call entries one block)",
+          "%r" % (result,))
+    # Windows XP's fast system call entries: one block, XP's bytes, XP's offsets.
+    fast = sysdll_routines.FAST_SYSTEM_CALL
+    result_pe, table = exports(out)
+    by_name = {entry[0]: entry[1] for entry in table.values() if entry[0]}
+    starts = {by_name.get(name.encode(), -1) - offset for name, offset in fast.entries.items()}
+    start = starts.pop() if len(starts) == 1 else -1
+    check(start > 0 and start % sysdll_routines.ROUTINE_ALIGNMENT == 0 and
+          result_pe.get_data(start, len(fast.code)) == fast.code,
+          "KiFastSystemCall, KiFastSystemCallRet (+4) and KiIntSystemCall (+10h) enter one copy of Windows XP's "
+          "block, at a 16-byte boundary")
     # The rerouted exports keep their names and ordinals; their address is the
     # routine's, whose call reaches the code the export had.
     pristine_pe, original = exports(pristine)
@@ -397,9 +415,9 @@ def edited_routine_checks(recipe_path):
         "reroute ZwQueryInformationProcess QueryInformationProcess\n", "").replace(
         "reroute LdrInitializeThunk InitializeThunk\n", "")
     result = apply(only_entries)
-    check(result["status"] == "0" and result["reroutes"] == "0" and result["routines"] == "3",
-          "a routine no entry and no reroute exports is not placed (the two token ones and the console "
-          "server's are)", "%r" % (result,))
+    check(result["status"] == "0" and result["reroutes"] == "0" and result["routines"] == "4",
+          "a routine no entry and no reroute exports is not placed (the two token ones, the console "
+          "server's and the fast system call block are)", "%r" % (result,))
     # An entry whose name the DLL exports natively (as XP's ntdll would): left out.
     native = block.replace("end\n", "entry 2000 any NtOpenProcessToken OpenProcessTokenEx\nend\n")
     result = apply(native)
@@ -414,10 +432,10 @@ def edited_routine_checks(recipe_path):
         "entry 1201 any NtOpenThreadTokenEx OpenThreadTokenEx\n", "").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx\n", "")
     result = apply(unused)
-    check(result["status"] == "0" and result["routines"] == "6" and result["entries"] == "3" and
+    check(result["status"] == "0" and result["routines"] == "7" and result["entries"] == "6" and
           result["reroutes"] == "7",
-          "a routine no entry exports is not placed (the token one left, the console server's and the four "
-          "rerouted ones)", "%r" % (result,))
+          "a routine no entry exports is not placed (the token one left, the console server's, the fast "
+          "system call block and the four rerouted ones)", "%r" % (result,))
     # Refusals.
     result = apply(block.replace("OpenThreadTokenEx\nend", "NoSuchRoutine\nend").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx", "entry 1202 any ZwOpenThreadTokenEx NoSuchRoutine"))
@@ -429,7 +447,30 @@ def edited_routine_checks(recipe_path):
     result = apply(block.replace("call@39=NtOpenProcessToken", "call@39=NtOpenProcessToken,"))
     check(result["status"] == "3", "a trailing comma in the calls is refused")
     result = apply(block.replace(process_routine.code.hex().upper(), process_routine.code.hex().upper()[2:]))
-    check(result["status"] == "3", "routine code that does not start with the entry jump is refused")
+    check(result["status"] == "3", "routine code that lost its entry jump (its fields no longer fit) is refused")
+    broken_header = "E90C" + process_routine.code.hex().upper()[4:]
+    result = apply(block.replace(process_routine.code.hex().upper(), broken_header))
+    check(result["status"] == "3", "a routine starting with a jmp that is not the whole entry header is refused")
+    broken_header = process_routine.code.hex().upper()[:20] + "90" + process_routine.code.hex().upper()[22:]
+    result = apply(block.replace(process_routine.code.hex().upper(), broken_header))
+    check(result["status"] == "3", "an entry header whose INT3s are not all INT3 is refused")
+    # Entries inside a routine: only where the routine has bytes.
+    fast_entry = "KiIntSystemCall FastSystemCall+16"
+    result = apply(block.replace(fast_entry, "KiIntSystemCall FastSystemCall+%d" % len(fast.code)))
+    check(result["status"] == "3", "an entry at or past a routine's end is refused (%s)" % result["message"])
+    result = apply(block.replace(fast_entry, "KiIntSystemCall FastSystemCall+"))
+    check(result["status"] == "3", "an entry offset without its number is refused")
+    result = apply(block.replace(fast_entry, "KiIntSystemCall FastSystemCall+1x"))
+    check(result["status"] == "3", "an entry offset that is not a number is refused")
+    result = apply(block.replace(fast_entry, "KiIntSystemCall NoSuchRoutine+16"))
+    check(result["status"] == "3" and "undefined" in result["message"],
+          "an entry inside an undefined routine is refused (%s)" % result["message"])
+    result = apply(block.replace(fast_entry, "KiIntSystemCall FastSystemCall+2"))
+    check(result["status"] == "0", "an entry at another offset inside the routine is placed there")
+    _, table = exports(out)
+    by_name = {entry[0]: entry[1] for entry in table.values() if entry[0]}
+    check(by_name.get(b"KiIntSystemCall") == by_name.get(b"KiFastSystemCall", -100) + 2,
+          "... 2 bytes past the routine's start")
     result = apply(block.replace(process_routine.code.hex().upper(), process_routine.code.hex().upper() + "C"))
     check(result["status"] == "3", "routine code with half a byte is refused")
     duplicate = block.replace("forward 1190", process_routine.recipe_line() + "\nforward 1190")

@@ -10,7 +10,9 @@
  * as on Windows XP, where the kernel sets the same things while it starts.
  * The installer also starts it at once, so a running machine gets it without
  * a restart; stopping it (the uninstaller does) puts back exactly what it
- * changed.
+ * changed -- except once Windows XP's fast system calls are in service: they
+ * stay until the restart, as XP's kernel keeps them, and the driver with them
+ * (exntos_fastcall.c, STOPPING; the uninstaller then disables the service).
  *
  * PROCESSOR FEATURES (DEFERRED_LOWLEVEL.md, A9)
  * -------------------------------------------
@@ -48,6 +50,15 @@
  *
  * Entries Windows XP SP3 does not set either (SSE3, entry 13, came later) are
  * left alone, as are those Windows 2000 already sets.
+ *
+ * FAST SYSTEM CALLS (DEFERRED_LOWLEVEL.md, A10)
+ * ---------------------------------------------
+ * Windows XP's SYSENTER path into the kernel, on every processor that has it
+ * (exntos_fastcall.c): the processor's SYSENTER registers, an entry that
+ * builds the frame Windows 2000's own KiSystemService starts from, XP's
+ * single-step and virtual-8086 cases, the registers loaded again after a
+ * sleep state, and SharedUserData's SystemCall / SystemCallReturn pointing at
+ * the machine's ntdll!KiFastSystemCall / KiFastSystemCallRet.
  *
  * SYSTEM INFORMATION (DEFERRED_LOWLEVEL.md, A8, A12 and A13)
  * ----------------------------------------------------------
@@ -182,18 +193,35 @@ static void RestoreProcessorFeatures(void)
 /*----------------------------------------------------------------------------
  * Load and unload.
  *--------------------------------------------------------------------------*/
+static PVOID g_driverObject;            /* this driver's DRIVER_OBJECT */
+
 static void __stdcall ExnUnload(PVOID driverObject)
 {
     (void)driverObject;
+    ExnStopFastSystemCalls();
     ExnStopInformationDevice();
     RestoreProcessorFeatures();
+}
+
+/* The I/O manager stops a driver only through its unload routine (a stop
+   request for a driver without one fails: STATUS_INVALID_DEVICE_REQUEST, which
+   the service control manager reports as ERROR_INVALID_SERVICE_CONTROL). */
+void ExnKeepLoadedUntilRestart(void)
+{
+    PVOID volatile *unloadRoutine;
+    if (g_driverObject == NULL) return;
+    unloadRoutine = (PVOID volatile *)((UCHAR *)g_driverObject + DRIVER_OBJECT_DRIVER_UNLOAD);
+    *unloadRoutine = NULL;
 }
 
 NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
 {
     (void)registryPath;
+    g_driverObject = driverObject;
+    /* The unload routine first: the fast system calls may take it away again. */
+    *(PVOID *)((UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_UNLOAD) = (PVOID)ExnUnload;
     ApplyProcessorFeatures();
     ExnStartInformationDevice(driverObject);
-    *(PVOID *)((UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_UNLOAD) = (PVOID)ExnUnload;
+    ExnStartFastSystemCalls();
     return STATUS_SUCCESS;
 }

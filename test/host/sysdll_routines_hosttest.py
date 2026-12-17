@@ -63,6 +63,18 @@ For every routine of the catalogue:
       - it pops exactly its arguments (stdcall) and leaves EBX, ESI, EDI, EBP
         as they were (the loader routine: EDI, the one register the
         dispatcher reads afterwards);
+  * FastSystemCall (Windows XP's fast system call entries) is Windows XP's
+    24-byte block byte for byte (as read from Windows XP SP3's ntdll,
+    5.1.2600.5512, at 7C90E4F0), its exports at XP's offsets; called the way
+    Windows XP's own system-service stub calls it -- mov eax, number;
+    mov edx, <SharedUserData->SystemCall>; call [edx]; ret N -- through
+    KiFastSystemCall the SYSENTER sees EAX the service number and EDX the
+    stack with the return into the stub on top, the caller's return above and
+    the arguments past both, and returning to KiFastSystemCallRet (the
+    instruction after SYSENTER, ESP = EDX) brings the caller back with its
+    arguments popped and the kernel's status; through KiIntSystemCall the
+    int 2Eh sees EDX at the arguments, and the same comes back; the block
+    works the same copied elsewhere (it holds no address);
   * intercepted the way Chromium's sandbox intercepts a function that is not a
     system-service stub (sandbox/win/src/service_resolver_32.cc, relaxed
     interceptions): the 16 bytes at the entry copied into a thunk with the
@@ -148,6 +160,7 @@ CONTRACTS = {
                                "sample": {"SystemInformation": 0x00340000, "Length": 0x00010000,
                                           "ReturnLength": 0x0012FF40}},
     "InitializeThunk": {"kind": "loader_thunk"},
+    "FastSystemCall": {"kind": "fast_system_call"},
     "ConServerDllInitialization": {"kind": "console_server"},
     "QueryInformationProcess": {"kind": "query", "service": "NtQueryInformationProcess",
                                 "arguments": ("ProcessHandle", "ProcessInformationClass", "ProcessInformation",
@@ -243,11 +256,15 @@ def listing_checks(routine, work):
 
 
 def shape_checks(routine):
-    header = routine.code[:sysdll_routines.ENTRY_HEADER_BYTES]
-    body = 5 + struct.unpack_from("<i", header, 1)[0]
-    check(header[0] == 0xE9 and body == sysdll_routines.ENTRY_HEADER_BYTES
-          and header[5:] == b"\xCC" * (sysdll_routines.ENTRY_HEADER_BYTES - 5),
-          "%s: the entry header is a jmp rel32 to the body after 11 INT3s" % routine.name)
+    if routine.entry_header:
+        header = routine.code[:sysdll_routines.ENTRY_HEADER_BYTES]
+        body = 5 + struct.unpack_from("<i", header, 1)[0]
+        check(header[0] == 0xE9 and body == sysdll_routines.ENTRY_HEADER_BYTES
+              and header[5:] == b"\xCC" * (sysdll_routines.ENTRY_HEADER_BYTES - 5),
+              "%s: the entry header is a jmp rel32 to the body after 11 INT3s" % routine.name)
+    else:
+        check(routine.code[0] != 0xE9 and not routine.calls and not routine.services,
+              "%s: header-less -- an interface's exact bytes, no jmp first, no fields" % routine.name)
     check(all(routine.code[offset - 1] == sysdll_routines.CALL_REL32_OPCODE
               and routine.code[offset:offset + 4] == b"\0\0\0\0" for offset, _ in routine.calls),
           "%s: every call field follows a call opcode and is zero in the template" % routine.name)
@@ -260,8 +277,9 @@ def shape_checks(routine):
     check(routine.recipe_line().split()[2] == routine.code.hex().upper(),
           "%s: the recipe line carries the template" % routine.name)
     for export in routine.exports:
-        check(sysdll_routines.CATALOGUE[routine.name] is routine and export.endswith(routine.name),
-              "%s: exported as %s" % (routine.name, export))
+        check(sysdll_routines.CATALOGUE[routine.name] is routine and
+              (export.endswith(routine.name) or export in routine.entries),
+              "%s: exported as %s (entry +%d)" % (routine.name, export, routine.entry_offset(export)))
 
 
 # ---------------------------------------------------------------------------
@@ -1008,8 +1026,133 @@ def console_server_contract_checks(routine, intercepted):
               "esp %08X -> %08X, %r" % (esp_before, esp_after, preserved))
 
 
+# ---------------------------------------------------------------------------
+# FastSystemCall: Windows XP's fast system call entries
+# ---------------------------------------------------------------------------
+# Windows XP SP3's ntdll (5.1.2600.5512), 24 bytes at 7C90E4F0: KiFastSystemCall,
+# KiFastSystemCallRet at 7C90E4F4, KiIntSystemCall at 7C90E500.
+XP_FAST_SYSTEM_CALL_BLOCK = bytes.fromhex("8BD40F34C38DA424000000008D6424008D542408CD2EC390")
+XP_FAST_SYSTEM_CALL_ENTRIES = {"KiFastSystemCall": 0x00, "KiFastSystemCallRet": 0x04, "KiIntSystemCall": 0x10}
+# The pretend SharedUserData (7FFE0000h in every process) and an XP-style
+# system-service stub calling through its SystemCall word (+300h).
+SHARED_USER_DATA = 0x7FFE0000
+SHARED_DATA_SYSTEM_CALL = SHARED_USER_DATA + 0x300
+SHARED_DATA_SYSTEM_CALL_RETURN = SHARED_USER_DATA + 0x304
+XP_STUB_RVA = 0x00002000
+FAST_CALL_SERVICE_NUMBER = 0x00AB
+FAST_CALL_STATUS = 0xC0000008                    # what the emulated kernel answers
+
+
+def xp_system_service_stub(number, argument_bytes):
+    """Windows XP's system-service stub: mov eax, number; mov edx, 7FFE0300h;
+    call [edx]; ret argument_bytes; nop."""
+    return (b"\xB8" + struct.pack("<I", number) + b"\xBA" + struct.pack("<I", SHARED_DATA_SYSTEM_CALL) +
+            b"\xFF\x12" + b"\xC2" + struct.pack("<H", argument_bytes) + b"\x90")
+
+
+def fast_system_call_run(block_address, entry, arguments):
+    """Place the block at block_address, point SharedUserData->SystemCall at
+    its `entry` (and SystemCallReturn at KiFastSystemCallRet), call an XP-style
+    stub with `arguments` and answer the kernel entry the block makes.
+    Returns what the kernel saw and what the caller got back."""
+    uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+    for base, size in ((IMAGE_BASE, IMAGE_SIZE), (THUNK_ADDRESS, 0x1000), (STACK_BASE, STACK_SIZE),
+                       (RETURN_SENTINEL, 0x1000), (SHARED_USER_DATA, 0x1000)):
+        uc.mem_map(base, size)
+    block = sysdll_routines.FAST_SYSTEM_CALL.code
+    uc.mem_write(block_address, block)
+    offsets = sysdll_routines.FAST_SYSTEM_CALL.entries
+    uc.mem_write(SHARED_DATA_SYSTEM_CALL, struct.pack("<I", block_address + offsets[entry]))
+    uc.mem_write(SHARED_DATA_SYSTEM_CALL_RETURN, struct.pack("<I", block_address + offsets["KiFastSystemCallRet"]))
+    stub = IMAGE_BASE + XP_STUB_RVA
+    uc.mem_write(stub, xp_system_service_stub(FAST_CALL_SERVICE_NUMBER, 4 * len(arguments)))
+    esp = STACK_BASE + STACK_SIZE - 0x100
+    frame = struct.pack("<I", RETURN_SENTINEL) + b"".join(struct.pack("<I", value) for value in arguments)
+    esp -= len(frame)
+    uc.mem_write(esp, frame)
+    caller_esp = esp
+    seen = []
+
+    def on_trap(uc_, interrupt, _user):
+        # the int 2Eh of KiIntSystemCall: EDX at the arguments
+        edx = uc_.reg_read(X86.UC_X86_REG_EDX)
+        seen.append(("int 0x%02X" % interrupt, uc_.reg_read(X86.UC_X86_REG_EAX), edx,
+                     struct.unpack("<%dI" % len(arguments), bytes(uc_.mem_read(edx, 4 * len(arguments)))), None))
+        uc_.reg_write(X86.UC_X86_REG_EAX, FAST_CALL_STATUS)
+
+    def on_sysenter(uc_, _user):
+        # SYSENTER of KiFastSystemCall: EDX = ESP, the return into the stub on
+        # top, the caller's return above it, the arguments past both. The
+        # kernel returns to SystemCallReturn with ESP = EDX -- the instruction
+        # after SYSENTER here, where the emulation goes on.
+        edx, esp_now = uc_.reg_read(X86.UC_X86_REG_EDX), uc_.reg_read(X86.UC_X86_REG_ESP)
+        top = struct.unpack("<II", bytes(uc_.mem_read(edx, 8)))
+        seen.append(("sysenter", uc_.reg_read(X86.UC_X86_REG_EAX), edx,
+                     struct.unpack("<%dI" % len(arguments), bytes(uc_.mem_read(edx + 8, 4 * len(arguments)))),
+                     (esp_now, top)))
+        uc_.reg_write(X86.UC_X86_REG_EAX, FAST_CALL_STATUS)
+
+    uc.hook_add(unicorn.UC_HOOK_INTR, on_trap)
+    uc.hook_add(unicorn.UC_HOOK_INSN, on_sysenter, None, 1, 0, X86.UC_X86_INS_SYSENTER)
+    uc.reg_write(X86.UC_X86_REG_ESP, esp)
+    for register, value in PRESERVED.items():
+        uc.reg_write(register, value)
+    fault = None
+    try:
+        uc.emu_start(stub, RETURN_SENTINEL, count=200)
+    except unicorn.UcError as error:          # a wrong block: reported as a failed check, not a crash
+        fault = "%s at %#x" % (error, uc.reg_read(X86.UC_X86_REG_EIP))
+    return {"seen": seen, "status": uc.reg_read(X86.UC_X86_REG_EAX), "caller_esp": caller_esp,
+            "esp_after": uc.reg_read(X86.UC_X86_REG_ESP), "stub": stub, "fault": fault,
+            "preserved": {register: uc.reg_read(register) for register in PRESERVED}}
+
+
+def fast_system_call_contract_checks(routine, intercepted):
+    """Windows XP's block, byte for byte, and both of its ways into the kernel
+    as Windows XP's stubs use them. `intercepted`: the block copied to another
+    address and run there (it holds no address, so it works anywhere)."""
+    block_address = THUNK_ADDRESS if intercepted else IMAGE_BASE + ROUTINE_RVA
+    how = "copied elsewhere" if intercepted else "in place"
+    if not intercepted:
+        check(routine.code == XP_FAST_SYSTEM_CALL_BLOCK,
+              "%s: Windows XP SP3's 24 bytes at 7C90E4F0, byte for byte" % routine.name, routine.code.hex())
+        check(routine.entries == XP_FAST_SYSTEM_CALL_ENTRIES and set(routine.exports) == set(routine.entries),
+              "%s: KiFastSystemCall +0, KiFastSystemCallRet +4, KiIntSystemCall +10h, as in Windows XP's ntdll"
+              % routine.name)
+        check(routine.entries["KiIntSystemCall"] % sysdll_routines.ROUTINE_ALIGNMENT == 0,
+              "%s: KiIntSystemCall at a 16-byte boundary of the routine (placed at one)" % routine.name)
+    for arguments in ((), (0x11111111,), (0x11111111, 0x22222222, 0x33333333, 0x44444444, 0x55555555),
+                      tuple(0x01010101 * (index + 1) for index in range(17))):
+        for entry, trap in (("KiFastSystemCall", "sysenter"), ("KiIntSystemCall", "int 0x2E")):
+            run = fast_system_call_run(block_address, entry, arguments)
+            description = "%s (%s): an XP stub through %s, %d argument(s)" % (routine.name, how, entry,
+                                                                            len(arguments))
+            check(run["fault"] is None, "%s -- runs without a fault" % description, str(run["fault"]))
+            check(len(run["seen"]) == 1 and run["seen"][0][0] == trap,
+                  "%s -- one %s" % (description, trap), str(run["seen"]))
+            if len(run["seen"]) != 1:
+                continue
+            _, eax, edx, seen_arguments, stack = run["seen"][0]
+            check(eax == FAST_CALL_SERVICE_NUMBER and seen_arguments == arguments,
+                  "%s -- the kernel sees the service number and the caller's arguments" % description,
+                  "eax %#x, %r" % (eax, seen_arguments))
+            if trap == "sysenter":
+                esp_now, (into_stub, callers_return) = stack
+                check(edx == esp_now and into_stub == run["stub"] + 12 and callers_return == RETURN_SENTINEL,
+                      "%s -- EDX = ESP at SYSENTER: the return into the stub, then the caller's" % description,
+                      "edx %#x esp %#x top %#x %#x" % (edx, esp_now, into_stub, callers_return))
+            else:
+                check(edx == run["caller_esp"] + 4,
+                      "%s -- EDX at the caller's arguments, past both return addresses" % description)
+            check(run["status"] == FAST_CALL_STATUS and run["esp_after"] == run["caller_esp"] + 4 + 4 * len(arguments)
+                  and run["preserved"] == PRESERVED,
+                  "%s -- back to the caller: the kernel's status, its arguments popped, EBX ESI EDI EBP kept"
+                  % description, "eax %#x esp %#x -> %#x" % (run["status"], run["caller_esp"], run["esp_after"]))
+
+
 CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks, "query": query_contract_checks,
-                   "loader_thunk": loader_thunk_contract_checks, "console_server": console_server_contract_checks}
+                   "loader_thunk": loader_thunk_contract_checks, "console_server": console_server_contract_checks,
+                   "fast_system_call": fast_system_call_contract_checks}
 
 
 def main():

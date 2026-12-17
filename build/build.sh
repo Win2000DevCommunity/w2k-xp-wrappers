@@ -614,6 +614,17 @@ clang $CFLAGS ../modules/exsvcacctd/exsvcacctd.c -o exsvcacctd.obj
 lld-link $LDEXE exsvcacctd.obj kernel32.lib /out:ExSvcAcctd.exe
 PES="$PES ExSvcAcctd.exe"
 
+echo "== fastcalltest.exe (on-target test of Windows XP's fast system calls: SYSENTER, KiFastSystemCall, SharedUserData) =="
+# FASTCALL.EXE: ntdll's KiFastSystemCall / KiFastSystemCallRet / KiIntSystemCall
+# (Windows XP's bytes, the augmented ntdll's routine), SharedUserData's
+# SystemCall / SystemCallReturn (set by ExNtos.sys), services entered with XP's
+# stub through each entry, threads at once, a debugger stepping through
+# SYSENTER (Windows XP's single-step case); the same answers on Windows XP SP3.
+# "FASTCALL:" lines, console and COM1.
+clang $CFLAGS ../test/fastcalltest.c -o fastcalltest.obj
+lld-link $LDEXE fastcalltest.obj kernel32.lib /out:fastcalltest.exe
+PES="$PES fastcalltest.exe"
+
 echo "== procfeaturetest.exe (on-target test of the processor features programs are told: Windows XP's SSE2) =="
 # PROCFEAT.EXE: IsProcessorFeaturePresent against Windows XP's rule worked out
 # from CPUID (ExNtos.sys sets the SSE2 entry Windows 2000's kernel never sets),
@@ -772,7 +783,7 @@ clang $CFLAGS ../test/attachconsoletest.c -o attachconsoletest.obj
 lld-link $LDEXE attachconsoletest.obj kernel32.lib /out:attachconsoletest.exe
 PES="$PES attachconsoletest.exe"
 
-echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, process and handle information) =="
+echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process and handle information) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.
 # Kernel code must leave the floating-point / MMX / SSE state alone, so no
@@ -780,13 +791,14 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 # written under the kernel's structured exception handling (__try / __except,
 # -fasync-exceptions: ntoskrnl's _except_handler3); the image carries a
 # checksum (/release), which the loader fix-ups below keep right.
-for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo; do
+for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_fastcall; do
     clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
           -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos \
           ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
-         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj ntoskrnl.lib /out:ExNtos.sys
+         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj exntos_fastcall.obj \
+         ntoskrnl.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 
 echo "== apply Windows 2000 loader fix-ups =="

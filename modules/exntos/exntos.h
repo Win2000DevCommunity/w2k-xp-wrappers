@@ -22,6 +22,10 @@
  *   exntos_handleinfo.c Windows XP's SystemExtendedHandleInformation
  *                     (class 64), served through the same device, and the
  *                     lookup of one handle in a process's table
+ *   exntos_fastcall.c Windows XP's fast system calls: the SYSENTER entry on
+ *                     every processor, its single-step, virtual-8086 and
+ *                     sleep-state cases, and SharedUserData's SystemCall and
+ *                     SystemCallReturn from the machine's ntdll
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -90,7 +94,35 @@ typedef struct _OBJECT_NAME_INFORMATION {
 #define USER_MODE                       1
 #define IO_NO_INCREMENT                 0
 #define FILE_DEVICE_UNKNOWN             0x00000022UL
+#define NONPAGED_POOL                   0       /* POOL_TYPE NonPagedPool           */
 #define PAGED_POOL                      1       /* POOL_TYPE PagedPool              */
+
+/* Opening a file or a named object (exntos_fastcall.c reads ntdll's header
+   and opens the power-state callback). */
+typedef struct _OBJECT_ATTRIBUTES {
+    ULONG           Length;
+    HANDLE          RootDirectory;
+    UNICODE_STRING *ObjectName;
+    ULONG           Attributes;
+    PVOID           SecurityDescriptor;
+    PVOID           SecurityQualityOfService;
+} OBJECT_ATTRIBUTES;
+
+typedef struct _IO_STATUS_BLOCK {
+    NTSTATUS  Status;
+    ULONG_PTR Information;
+} IO_STATUS_BLOCK;
+
+#define OBJ_CASE_INSENSITIVE            0x00000040UL
+#define OBJ_KERNEL_HANDLE               0x00000200UL
+#define GENERIC_READ                    0x80000000UL
+#define SYNCHRONIZE                     0x00100000UL
+#define FILE_SHARE_READ                 0x00000001UL
+#define FILE_SHARE_WRITE                0x00000002UL
+#define FILE_SHARE_DELETE               0x00000004UL
+#define FILE_OPEN                       0x00000001UL
+#define FILE_SYNCHRONOUS_IO_NONALERT    0x00000020UL
+#define FILE_NON_DIRECTORY_FILE         0x00000040UL
 
 /*----------------------------------------------------------------------------
  * The object manager's header in front of every object's body (x86,
@@ -165,6 +197,26 @@ __declspec(dllimport) void      __stdcall KeLeaveCriticalRegion(void);
 typedef struct _KMUTEX { ULONG Opaque[8]; } KMUTEX;
 __declspec(dllimport) void      __stdcall KeInitializeMutex(KMUTEX *mutex, ULONG level);
 __declspec(dllimport) LONG      __stdcall KeReleaseMutex(KMUTEX *mutex, BOOLEAN wait);
+/* Files, callbacks and delays (exntos_fastcall.c). */
+__declspec(dllimport) void      __stdcall RtlInitUnicodeString(UNICODE_STRING *destination, const WCHAR *source);
+__declspec(dllimport) NTSTATUS  __stdcall ZwCreateFile(HANDLE *fileHandle, ULONG desiredAccess,
+                                                       OBJECT_ATTRIBUTES *objectAttributes, IO_STATUS_BLOCK *ioStatus,
+                                                       LONGLONG *allocationSize, ULONG fileAttributes,
+                                                       ULONG shareAccess, ULONG createDisposition,
+                                                       ULONG createOptions, PVOID eaBuffer, ULONG eaLength);
+__declspec(dllimport) NTSTATUS  __stdcall ZwReadFile(HANDLE fileHandle, HANDLE event, PVOID apcRoutine,
+                                                     PVOID apcContext, IO_STATUS_BLOCK *ioStatus, PVOID buffer,
+                                                     ULONG length, LONGLONG *byteOffset, ULONG *key);
+typedef void (__stdcall *CALLBACK_FUNCTION)(PVOID callbackContext, PVOID argument1, PVOID argument2);
+__declspec(dllimport) NTSTATUS  __stdcall ExCreateCallback(PVOID *callbackObject, OBJECT_ATTRIBUTES *objectAttributes,
+                                                           BOOLEAN create, BOOLEAN allowMultipleCallbacks);
+__declspec(dllimport) PVOID     __stdcall ExRegisterCallback(PVOID callbackObject, CALLBACK_FUNCTION callbackFunction,
+                                                             PVOID callbackContext);
+__declspec(dllimport) void      __stdcall ExUnregisterCallback(PVOID callbackRegistration);
+__declspec(dllimport) NTSTATUS  __stdcall KeDelayExecutionThread(CHAR waitMode, BOOLEAN alertable, LONGLONG *interval);
+typedef void (__stdcall *CREATE_PROCESS_NOTIFY_ROUTINE)(HANDLE parentId, HANDLE processId, BOOLEAN create);
+__declspec(dllimport) NTSTATUS  __stdcall PsSetCreateProcessNotifyRoutine(CREATE_PROCESS_NOTIFY_ROUTINE routine,
+                                                                          BOOLEAN remove);
 /* The kernel's variables POBJECT_TYPE PsProcessType, MmSectionObjectType and
    IoFileObjectType themselves (dllimport data: the name is the variable, its
    value the object type -- the DDK's "*PsProcessType" goes through the import
@@ -268,5 +320,18 @@ void                ExnStartImageNames(void);
 void                ExnStopImageNames(void);
 EXNTOS_IMAGE_NAMES *ExnLocateImageNames(const UCHAR *snapshot);
 void                ExnFreeImageNames(EXNTOS_IMAGE_NAMES *names);
+
+/* exntos_fastcall.c: Windows XP's fast system calls -- started last in
+   DriverEntry (the setup itself may wait for the first process creation),
+   stopped first at unload. The start keeps Windows 2000's way whenever
+   anything it needs is not there. */
+void     ExnStartFastSystemCalls(void);
+void     ExnStopFastSystemCalls(void);
+BOOLEAN  ExnFastSystemCallsInstalled(void);
+
+/* exntos.c: from now on the driver cannot be stopped -- until the restart,
+   which unloads nothing (exntos_fastcall.c calls it once Windows XP's fast
+   system calls are in service; see STOPPING there). */
+void     ExnKeepLoadedUntilRestart(void);
 
 #endif /* EXNTOS_H */

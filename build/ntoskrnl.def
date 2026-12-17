@@ -38,6 +38,14 @@ KeEnterCriticalRegion@0
 KeLeaveCriticalRegion@0
 KeInitializeMutex@8
 KeReleaseMutex@8
+RtlInitUnicodeString@8
+ZwCreateFile@44
+ZwReadFile@36
+ExCreateCallback@16
+ExRegisterCallback@12
+ExUnregisterCallback@4
+KeDelayExecutionThread@12
+PsSetCreateProcessNotifyRoutine@8
 PsProcessType DATA
 MmSectionObjectType DATA
 IoFileObjectType DATA

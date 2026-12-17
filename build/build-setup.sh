@@ -136,6 +136,7 @@ EXPORTS
     ControlService@12
     QueryServiceStatus@8
     DeleteService@4
+    ChangeServiceConfigW@44
     CloseServiceHandle@4
 EOF
 

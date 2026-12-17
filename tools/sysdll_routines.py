@@ -87,11 +87,19 @@ a routine in ntdll that loads ExConsrv.dll and falls back to winsrv's own code
 when it cannot (CONSOLE_SERVER_INITIALIZATION below) -- a forwarder straight
 to ExConsrv would stop the machine at boot if the file were ever missing.
 
+The fourth case is code whose very bytes are an interface: Windows XP's
+fast system call entries, KiFastSystemCall, KiFastSystemCallRet and
+KiIntSystemCall (FAST_SYSTEM_CALL below). The kernel publishes their addresses
+in SharedUserData and enters user mode at one of them, and programs written for
+XP call [7FFE0300h] or read the code itself; such a routine is HEADER-LESS --
+exactly XP's bytes -- and exports several entries inside it, each at its offset
+(the recipe's "entry ... ROUTINE+OFFSET").
+
 Adding a routine: only for a function that must be code inside the system DLL
 (an in-place interceptor patches it, the export already exists in a DLL every
-process loads, or a process that may not depend on an ExWrapper module calls
-it). Everything else stays a forwarder into an ExWrapper module, where it can
-be written in C.
+process loads, a process that may not depend on an ExWrapper module calls it,
+or its bytes are Windows XP's interface). Everything else stays a forwarder
+into an ExWrapper module, where it can be written in C.
 """
 import struct
 
@@ -173,18 +181,26 @@ class Routine:
 
     name        the routine's name in the recipe ("routine NAME ...") and here
     exports     the export names that point at it (Nt and Zw names share code,
-                as in Windows XP's ntdll)
+                as in Windows XP's ntdll), each at its entry offset (see
+                entries)
     summary     what it does, for the reader of the recipe and the tests
     listing     [(label, encoding, assembly, comment)]: encoding is a hex
                 string of the instruction's bytes, a Call or a ServiceNumber;
                 label names the instruction for branches ("" for none)
+    entry_header  True (every routine but an interface's): the code starts
+                with the 16-byte entry header (see "The entry shape"); False:
+                the code is exactly the given bytes (FAST_SYSTEM_CALL)
+    entries     {export name: offset of its entry in the code}; an export not
+                listed enters at offset 0
     """
 
-    def __init__(self, name, exports, summary, listing):
+    def __init__(self, name, exports, summary, listing, entry_header=True, entries=None):
         self.name = name
         self.exports = tuple(exports)
         self.summary = summary
         self.listing = tuple(listing)
+        self.entry_header = entry_header
+        self.entries = dict(entries or {})
         code = bytearray()
         calls = []
         services = []
@@ -202,8 +218,14 @@ class Routine:
         self.code = bytes(code)
         self.calls = tuple(calls)
         self.services = tuple(services)
-        if len(self.code) < ENTRY_HEADER_BYTES or self.code[0] != 0xE9:
+        if entry_header and (len(self.code) < ENTRY_HEADER_BYTES or self.code[0] != 0xE9):
             raise RoutineError("%s: a routine starts with the 16-byte entry header" % name)
+        if any(not 0 <= offset < len(self.code) for offset in self.entries.values()):
+            raise RoutineError("%s: an entry lies outside the routine" % name)
+
+    def entry_offset(self, export):
+        """Where the export `export` enters the routine (0 unless listed)."""
+        return self.entries.get(export, 0)
 
     def resolved(self, routine_rva, export_code_rva, export_service_number=None):
         """The routine's bytes as placed at `routine_rva` of a DLL: each call
@@ -234,6 +256,21 @@ class Routine:
     def recipe_line(self):
         """The recipe's definition line of this routine."""
         return "routine %s %s %s" % (self.name, self.code.hex().upper(), self.recipe_calls())
+
+    def recipe_entry(self, offset):
+        """How the recipe names the entry at `offset`: "NAME" or "NAME+OFFSET"."""
+        return self.name if offset == 0 else "%s+%d" % (self.name, offset)
+
+
+class RoutineEntry:
+    """An export at an entry INSIDE a routine (the build's additions:
+    KiFastSystemCallRet is FAST_SYSTEM_CALL at offset 4)."""
+
+    def __init__(self, routine, offset):
+        if not 0 <= offset < len(routine.code):
+            raise RoutineError("%s: entry %d lies outside the routine" % (routine.name, offset))
+        self.routine = routine
+        self.offset = offset
 
 
 # ---------------------------------------------------------------------------
@@ -980,11 +1017,83 @@ CONSOLE_SERVER_INITIALIZATION = Routine(
         ("",          "C2 04 00", "ret 4", "csrss's call returns with the initialisation's status"),
     ))
 
+# ---------------------------------------------------------------------------
+# ntdll: Windows XP's fast system call entries (DEFERRED_LOWLEVEL.md, A10).
+#
+# What Windows XP has (ntdll and ntoskrnl 5.1.2600.5512, read with their
+# symbols): every system-service stub is
+#     mov eax, <service>; mov edx, 7FFE0300h; call [edx]; ret <arguments>
+# and SharedUserData->SystemCall (7FFE0300h) holds one of two entries of a
+# 24-byte block of ntdll, which the kernel looks up by name when it maps
+# ntdll (PspLookupKernelUserEntryPoints):
+#     KiFastSystemCall      mov edx, esp; sysenter   (every processor has SYSENTER)
+#     KiFastSystemCallRet   ret                      (SharedUserData->SystemCallReturn:
+#                                                     where the kernel returns to)
+#     KiIntSystemCall       lea edx, [esp+8]; int 2Eh; ret   (no SYSENTER)
+# The kernel's SYSENTER entry finds the caller's arguments 8 bytes above EDX,
+# past the two return addresses (into the stub, into its caller), and returns
+# to KiFastSystemCallRet with ESP = EDX.
+#
+# The routine is that block, byte for byte -- the address XP gives each entry
+# relative to the others included (KiFastSystemCallRet at +4, KiIntSystemCall
+# at +10h, both 16-byte boundaries as the routine is placed at one) -- and its
+# three exports are XP's names. ExWrapper's driver ExNtos.sys
+# (modules/exntos/exntos_fastcall.c) is Windows XP's kernel part: it checks
+# these bytes at the exports, loads the processors' SYSENTER registers with an
+# entry that builds the frame Windows 2000's own KiSystemService starts from,
+# and points SharedUserData->SystemCallReturn at KiFastSystemCallRet and
+# SystemCall at KiFastSystemCall (KiIntSystemCall on a machine without
+# SYSENTER). Every program written for Windows XP that enters the kernel
+# through SharedUserData -- or calls, reads or intercepts these entries --
+# then finds exactly XP's.
+#
+# Windows 2000's own system-service stubs keep entering with `int 2Eh`: its
+# components were written against them, and with them nothing of ntdll lies
+# on the stack below the caller's return address while the thread is in the
+# kernel (WAIT_FOR_MULTIPLE_OBJECTS says why that matters on Windows 2000:
+# a late I/O completion writing into that dead stack). Rerouting every stub
+# to XP's shape would put a return address there for every call -- and
+# Windows 2000's ntdll and user32 / gdi32 enter the kernel from their own code
+# besides, which no export edit reaches.
+# ---------------------------------------------------------------------------
+FAST_SYSTEM_CALL_ENTRY = 0x00          # KiFastSystemCall
+FAST_SYSTEM_CALL_RETURN_ENTRY = 0x04   # KiFastSystemCallRet (SharedUserData->SystemCallReturn)
+INTERRUPT_SYSTEM_CALL_ENTRY = 0x10     # KiIntSystemCall
+
+FAST_SYSTEM_CALL = Routine(
+    "FastSystemCall",
+    ("KiFastSystemCall", "KiFastSystemCallRet", "KiIntSystemCall"),
+    "Windows XP's fast system call entries, byte for byte: KiFastSystemCall (mov edx, esp; sysenter), "
+    "KiFastSystemCallRet (ret) and KiIntSystemCall (lea edx, [esp+8]; int 2Eh; ret), what "
+    "SharedUserData->SystemCall and SystemCallReturn point at once ExNtos.sys has set them",
+    (
+        # no entry header: the block is an interface, exactly XP's bytes
+        ("KiFastSystemCall", "8B D4", ".byte 0x8B, 0xD4",
+         "KiFastSystemCall: mov edx, esp in Windows XP's encoding (8B /r; an assembler picks 89 E2) -- EDX = "
+         "the stack, the return into the stub on top, its caller's return and the arguments above"),
+        ("",          "0F 34", "sysenter",
+         "the processor's SYSENTER registers: ExNtos.sys's entry, Windows 2000's KiSystemService"),
+        ("KiFastSystemCallRet", "C3", "ret",
+         "KiFastSystemCallRet: the kernel returns here with ESP = EDX -- back into the stub"),
+        ("",          "8D A4 24 00 00 00 00", "{disp32} lea esp, [esp]",
+         "Windows XP's filler (a 7-byte no-op), never executed"),
+        ("",          "8D 64 24 00", "{disp8} lea esp, [esp]",
+         "Windows XP's filler (a 4-byte no-op), never executed: KiIntSystemCall at +10h"),
+        ("KiIntSystemCall", "8D 54 24 08", "lea edx, [esp + 0x8]",
+         "KiIntSystemCall: EDX = the arguments, past the return into the stub and its caller's"),
+        ("",          "CD 2E", "int 0x2E", "Windows 2000's KiSystemService, as every Windows 2000 stub enters it"),
+        ("",          "C3", "ret", "back into the stub"),
+        ("",          "90", "nop", "Windows XP's last byte of the block, never executed"),
+    ),
+    entry_header=False,
+    entries={"KiFastSystemCall": FAST_SYSTEM_CALL_ENTRY, "KiFastSystemCallRet": FAST_SYSTEM_CALL_RETURN_ENTRY,
+             "KiIntSystemCall": INTERRUPT_SYSTEM_CALL_ENTRY})
+
 # Every routine, by name.
 CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX,
                                                    WAIT_FOR_MULTIPLE_OBJECTS, QUERY_SYSTEM_INFORMATION,
                                                    QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
-                                                   CONSOLE_SERVER_INITIALIZATION)}
+                                                   CONSOLE_SERVER_INITIALIZATION, FAST_SYSTEM_CALL)}
 
 
 def export_service_number(image_bytes_at, export_code_rva, export):
@@ -1021,6 +1130,23 @@ def routine_at(image_bytes_at, rva, export_code_rva):
         if placed == routine.resolved(rva, targets.__getitem__, numbers.__getitem__):
             return routine
     return None
+
+
+def routine_entry_at(image_bytes_at, rva, export_code_rva, export=None):
+    """(routine, entry offset) for the catalogue routine an export at `rva`
+    enters, or (None, None): the routine placed at `rva` itself (entry 0), or
+    -- for `export`, one of the names a routine lists with an entry inside it
+    -- the routine placed at rva - that offset."""
+    routine = routine_at(image_bytes_at, rva, export_code_rva)
+    if routine is not None:
+        return routine, 0
+    for candidate in CATALOGUE.values():
+        offset = candidate.entries.get(export) if export else None
+        if not offset or rva < offset:
+            continue
+        if routine_at(image_bytes_at, rva - offset, export_code_rva) is candidate:
+            return candidate, offset
+    return None, None
 
 
 def listing_text(routine):

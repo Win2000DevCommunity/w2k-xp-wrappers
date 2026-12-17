@@ -234,6 +234,14 @@ rem     adds -- Mypal 78 and Chrome 49 choose their SSE2 code with it; every
 rem     entry against XP's rule, SSE2 code running, XMM state kept
 if exist %SRC%\PROCFEAT.EXE %SRC%\PROCFEAT.EXE
 if exist %SRC%\PROCFEAT.EXE echo GAES3-PROCFEAT-RC=%errorlevel% >COM1
+rem     Windows XP's fast system calls: the installed ntdll.dll's
+rem     KiFastSystemCall, KiFastSystemCallRet and KiIntSystemCall (XP's bytes)
+rem     and SharedUserData's SystemCall / SystemCallReturn, which the ExNtos.sys
+rem     kernel driver sets with the processor's SYSENTER entry; services
+rem     entered with XP's stub through each entry, threads at once, a debugger
+rem     single-stepping through SYSENTER -- the answers Windows XP SP3 gives
+if exist %SRC%\FASTCALL.EXE %SRC%\FASTCALL.EXE
+if exist %SRC%\FASTCALL.EXE echo GAES3-FASTCALL-RC=%errorlevel% >COM1
 rem     A satisfied wait for ALL of several objects answers as on Windows XP
 rem     (WAIT_OBJECT_0 / WAIT_ABANDONED_0, never an object's index) through
 rem     the installed ntdll.dll's NtWaitForMultipleObjects routine:

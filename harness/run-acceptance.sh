@@ -204,6 +204,10 @@ if wait_for_serial 'GAES3-PROCFEAT-RC' 300; then
     log "Windows XP's processor features (IsProcessorFeaturePresent; SSE2 from ExNtos.sys) test:"
     grep -a 'PROCFEAT:\|GAES3-PROCFEAT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-FASTCALL-RC' 600; then
+    log "Windows XP's fast system calls (ntdll's KiFastSystemCall block; SYSENTER from ExNtos.sys) test:"
+    grep -a 'FASTCALL:\|GAES3-FASTCALL' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-WAITALL-RC' 300; then
     log "Windows XP's answer to a satisfied wait for all objects (ntdll's NtWaitForMultipleObjects routine) test:"
     grep -a 'WAITALL:\|GAES3-WAITALL' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

@@ -117,6 +117,12 @@
 #                      NtResumeProcess (ntdll -> ExNtdll): suspension of every
 #                      thread, nesting, the access and handle checks, an ending
 #                      process
+#   FASTCALL.EXE       on-target test of Windows XP's fast system calls
+#                      (ExNtos.sys's SYSENTER entry, the augmented ntdll's
+#                      KiFastSystemCall block): the exports and SharedUserData's
+#                      SystemCall / SystemCallReturn, services entered with XP's
+#                      stub through each entry, threads at once, a debugger
+#                      stepping through SYSENTER -- Windows XP's answers
 #   PROCFEAT.EXE       on-target test of the processor features Windows XP's
 #                      kernel reports (IsProcessorFeaturePresent; SSE2 from the
 #                      ExNtos.sys kernel driver): every entry against XP's rule
@@ -350,6 +356,8 @@ COMPOSITED_TEST_BINARY="$REPO_DIR/build/compositedtest.exe"
 [ -f "$COMPOSITED_TEST_BINARY" ] || fail "missing $COMPOSITED_TEST_BINARY (run build/build.sh)"
 SUSPEND_TEST_BINARY="$REPO_DIR/build/suspendprocesstest.exe"
 [ -f "$SUSPEND_TEST_BINARY" ] || fail "missing $SUSPEND_TEST_BINARY (run build/build.sh)"
+FAST_CALL_TEST_BINARY="$REPO_DIR/build/fastcalltest.exe"
+[ -f "$FAST_CALL_TEST_BINARY" ] || fail "missing $FAST_CALL_TEST_BINARY (run build/build.sh)"
 PROCESSOR_FEATURE_TEST_BINARY="$REPO_DIR/build/procfeaturetest.exe"
 [ -f "$PROCESSOR_FEATURE_TEST_BINARY" ] || fail "missing $PROCESSOR_FEATURE_TEST_BINARY (run build/build.sh)"
 WAIT_ALL_TEST_BINARY="$REPO_DIR/build/waitalltest.exe"
@@ -507,6 +515,7 @@ mcopy -o -i "$FAT_TARGET" "$NLA_TEST_BINARY"                 "::/NLATEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$DROPSHADOW_TEST_BINARY"          "::/DROPSHAD.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
+mcopy -o -i "$FAT_TARGET" "$FAST_CALL_TEST_BINARY"           "::/FASTCALL.EXE"
 mcopy -o -i "$FAT_TARGET" "$PROCESSOR_FEATURE_TEST_BINARY"   "::/PROCFEAT.EXE"
 mcopy -o -i "$FAT_TARGET" "$WAIT_ALL_TEST_BINARY"            "::/WAITALLT.EXE"
 mcopy -o -i "$FAT_TARGET" "$EXTENDED_PROCESS_TEST_BINARY"    "::/EXTPROC.EXE"

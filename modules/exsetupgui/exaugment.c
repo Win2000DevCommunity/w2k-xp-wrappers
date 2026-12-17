@@ -268,9 +268,12 @@ static int FindBlock(EXA_LINE_READER *reader, const char *recipe, EXA_UINT32 rec
 enum { SLOT_EMPTY = 0, SLOT_CODE = 1, SLOT_FORWARDER = 2, SLOT_ROUTINE = 3 };
 
 /* Export address table: per slot, what it holds -- a code RVA, the pool
-   offset of a forwarder string, or the index of a routine (g_routines). */
+   offset of a forwarder string, or the index of a routine (g_routines) with
+   the offset of the slot's entry inside it (0 but for an interface's entries:
+   Windows XP's KiFastSystemCallRet is its fast system call block at +4). */
 static EXA_BYTE   g_slotKind[EXA_MAX_EXPORTS];
 static EXA_UINT32 g_slotValue[EXA_MAX_EXPORTS];
+static EXA_UINT32 g_slotEntryOffset[EXA_MAX_EXPORTS];
 static EXA_BYTE   g_slotClaimed[EXA_MAX_EXPORTS];  /* taken by this recipe's pins */
 static EXA_UINT32 g_slotCount;                     /* slots in use (max index + 1) */
 static EXA_UINT32 g_originalSlotCount;
@@ -291,8 +294,8 @@ static EXA_UINT32 g_ordinalBase;
 
 /* Routines (tools/sysdll_routines.py has each one's listing and the reason):
    machine code the block defines with a "routine" line and exports with
-   "entry" lines (new exports) or "reroute" lines (existing exports repointed
-   at it). WriteImage places each exported one after the export data, at a
+   "entry" lines (new exports, each at the routine's start or, "ROUTINE+N", N
+   bytes in) or "reroute" lines (existing exports repointed at it). WriteImage places each exported one after the export data, at a
    16-byte boundary, and resolves its calls there -- to the ORIGINAL code
    they name, captured before any edit, so a rerouted export's routine calls
    the code the export had. A routine that enters the kernel itself (one that
@@ -383,9 +386,9 @@ static int SlotFree(EXA_UINT32 slot)
 static void UseSlot(EXA_UINT32 slot, EXA_BYTE kind, EXA_UINT32 value)
 {
     EXA_UINT32 i;
-    for (i = g_slotCount; i < slot; i++) { g_slotKind[i] = SLOT_EMPTY; g_slotValue[i] = 0; }
+    for (i = g_slotCount; i < slot; i++) { g_slotKind[i] = SLOT_EMPTY; g_slotValue[i] = 0; g_slotEntryOffset[i] = 0; }
     if (slot >= g_slotCount) g_slotCount = slot + 1;
-    g_slotKind[slot] = kind; g_slotValue[slot] = value;
+    g_slotKind[slot] = kind; g_slotValue[slot] = value; g_slotEntryOffset[slot] = 0;
     g_slotClaimed[slot] = 1;
 }
 
@@ -413,7 +416,7 @@ static EXA_STATUS LoadExports(const EXA_PE *pe, EXA_UINT32 *exportRva, EXA_UINT3
         return EXA_BAD_IMAGE;
     g_poolUsed = 0;
     g_routineCount = 0;
-    for (i = 0; i < EXA_MAX_EXPORTS; i++) g_slotClaimed[i] = 0;
+    for (i = 0; i < EXA_MAX_EXPORTS; i++) { g_slotClaimed[i] = 0; g_slotEntryOffset[i] = 0; }
     for (i = 0; i < functions; i++) {
         EXA_UINT32 rva = Read32(pe->image + functionOffset + 4 * i);
         if (rva == 0) { g_slotKind[i] = SLOT_EMPTY; g_slotValue[i] = 0; continue; }
@@ -478,8 +481,12 @@ static int HexDigitValue(char c)
 }
 
 /* A routine's machine code from the recipe's hexadecimal text: whole bytes,
-   at most EXA_MAX_ROUTINE_BYTES, starting with the entry header (a jmp rel32
-   and INT3s: tools/sysdll_routines.py, "The entry shape"). 0 on success. */
+   at most EXA_MAX_ROUTINE_BYTES. A routine starting with a jmp rel32 must
+   start with the whole entry header -- the jmp to the byte after it and 11
+   INT3s (tools/sysdll_routines.py, "The entry shape"); any other routine is
+   an interface's exact bytes, header-less (Windows XP's fast system call
+   block). 0 on success. */
+#define EXA_INT3_OPCODE         0xCCu
 static int ParseRoutineCode(EXA_TOKEN hex, EXA_ROUTINE *routine)
 {
     EXA_UINT32 i;
@@ -490,7 +497,32 @@ static int ParseRoutineCode(EXA_TOKEN hex, EXA_ROUTINE *routine)
         routine->code[i / 2] = (EXA_BYTE)(high * 16 + low);
     }
     routine->length = hex.length / 2;
-    if (routine->length < EXA_ROUTINE_HEADER_BYTES || routine->code[0] != EXA_JMP_REL32_OPCODE) return 1;
+    if (routine->code[0] == EXA_JMP_REL32_OPCODE) {
+        if (routine->length < EXA_ROUTINE_HEADER_BYTES ||
+            Read32(routine->code + 1) != EXA_ROUTINE_HEADER_BYTES - 5) return 1;
+        for (i = 5; i < EXA_ROUTINE_HEADER_BYTES; i++)
+            if (routine->code[i] != EXA_INT3_OPCODE) return 1;
+    }
+    return 0;
+}
+
+/* "ROUTINE" or "ROUTINE+N" (N decimal, inside the routine): the routine's
+   index and the entry's offset. 0 on success, 1 for a malformed offset, 2
+   for a routine the block does not define (*routineIndex -1). */
+static int ParseRoutineEntry(EXA_TOKEN text, int *routineIndex, EXA_UINT32 *entryOffset)
+{
+    EXA_TOKEN name = text, number;
+    EXA_UINT32 plus;
+    *entryOffset = 0;
+    for (plus = 0; plus < text.length && text.text[plus] != '+'; plus++) { }
+    name.length = plus;
+    *routineIndex = FindRoutine(name);
+    if (plus < text.length) {
+        number.text = text.text + plus + 1; number.length = text.length - plus - 1;
+        if (number.length == 0 || TokenNumber(number, entryOffset)) return 1;
+    }
+    if (*routineIndex < 0) return 2;
+    if (*entryOffset >= g_routines[*routineIndex].length) return 1;
     return 0;
 }
 
@@ -664,13 +696,16 @@ static EXA_STATUS ApplyEdits(const EXA_PE *pe, EXA_LINE_READER blockStart, EXA_R
                 g_routineCount++;
             } else if (TokenEquals(tokens[0], "entry") && count == 5) {
                 int pinned = TokenEquals(tokens[2], "pin"), named = !TokenEquals(tokens[3], "-"), routineIndex;
+                int entryStatus;
+                EXA_UINT32 entryOffset;
                 if (!pinned && !TokenEquals(tokens[2], "any")) { ReportProblem(report, "bad entry mode", tokens[2]); return EXA_BAD_RECIPE; }
                 if (pass != (pinned ? 2 : 3)) continue;
                 if (TokenNumber(tokens[1], &ordinal) || ordinal < g_ordinalBase) {
                     ReportProblem(report, "bad ordinal", tokens[1]); return EXA_BAD_RECIPE;
                 }
-                routineIndex = FindRoutine(tokens[4]);
-                if (routineIndex < 0) { ReportProblem(report, "entry of an undefined routine", tokens[4]); return EXA_BAD_RECIPE; }
+                entryStatus = ParseRoutineEntry(tokens[4], &routineIndex, &entryOffset);
+                if (entryStatus == 2) { ReportProblem(report, "entry of an undefined routine", tokens[4]); return EXA_BAD_RECIPE; }
+                if (entryStatus != 0) { ReportProblem(report, "entry outside its routine", tokens[4]); return EXA_BAD_RECIPE; }
                 if (named && FindName(tokens[3]) >= 0) { report->entriesNative++; continue; }
                 slot = ordinal - g_ordinalBase;
                 if (!SlotFree(slot)) {
@@ -681,6 +716,7 @@ static EXA_STATUS ApplyEdits(const EXA_PE *pe, EXA_LINE_READER blockStart, EXA_R
                     report->forwardersMoved++;
                 }
                 UseSlot(slot, SLOT_ROUTINE, (EXA_UINT32)routineIndex);
+                g_slotEntryOffset[slot] = entryOffset;
                 g_routines[routineIndex].exported = 1;
                 if (named && !AddName(tokens[3], slot)) return EXA_TOO_LARGE;
                 report->entriesAdded++;
@@ -730,6 +766,7 @@ static EXA_STATUS ApplyEdits(const EXA_PE *pe, EXA_LINE_READER blockStart, EXA_R
                 if (routineIndex < 0) { ReportProblem(report, "reroute to an undefined routine", tokens[2]); return EXA_BAD_RECIPE; }
                 g_slotKind[g_nameSlot[index]] = SLOT_ROUTINE;
                 g_slotValue[g_nameSlot[index]] = (EXA_UINT32)routineIndex;
+                g_slotEntryOffset[g_nameSlot[index]] = 0;
                 g_routines[routineIndex].exported = 1;
                 report->reroutes++;
             } else {
@@ -842,7 +879,8 @@ static EXA_STATUS WriteImage(const EXA_PE *pe, EXA_UINT32 directoryOffset, EXA_B
     for (i = 0; i < g_slotCount; i++) {
         EXA_UINT32 value = g_slotKind[i] == SLOT_FORWARDER ? stringsRva + g_slotValue[i]
                          : g_slotKind[i] == SLOT_CODE ? g_slotValue[i]
-                         : g_slotKind[i] == SLOT_ROUTINE ? newVirtualAddress + g_routines[g_slotValue[i]].sectionOffset
+                         : g_slotKind[i] == SLOT_ROUTINE ? newVirtualAddress + g_routines[g_slotValue[i]].sectionOffset +
+                                                            g_slotEntryOffset[i]
                          : 0;
         Write32(blob + 40 + 4 * i, value);
     }

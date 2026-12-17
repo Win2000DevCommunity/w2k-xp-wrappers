@@ -212,6 +212,7 @@ GetLocalTime@4
 CreateFileMappingA@24
 VirtualQueryEx@16
 GetThreadContext@8
+SetThreadContext@8
 GetThreadTimes@20
 OpenFileMappingW@12
 OpenEventW@12

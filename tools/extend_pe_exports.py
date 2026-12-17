@@ -52,7 +52,10 @@ their original, still-valid RVAs. The PE checksum is recomputed.
     [Export] directory declares (inside it an export would be a forwarder), at
     a 16-byte boundary; its calls are resolved against this image's own
     exports; the section is then marked executable. Exports sharing a routine
-    (ntdll's Nt and Zw names) share one copy, as in Windows XP's ntdll.
+    (ntdll's Nt and Zw names) share one copy, as in Windows XP's ntdll. An
+    addition may also enter a routine at an offset inside it (a
+    sysdll_routines.RoutineEntry: ntdll's KiFastSystemCallRet is Windows XP's
+    fast system call block at +4).
 
   * An EXISTING export can be rerouted to a routine of the catalogue (ntdll's
     NtWaitForMultipleObjects, answered as Windows XP's kernel answers it): its
@@ -63,7 +66,8 @@ their original, still-valid RVAs. The PE checksum is recomputed.
 Usage:
     extend_pe_exports.py <in.dll> <out.dll> name=Target.Func [name=Target.Func ...]
     (a spec "Name=#410" names the existing ordinal-only export 410; a spec
-    "Name=routine:OpenProcessTokenEx" exports a routine of the catalogue)
+    "Name=routine:OpenProcessTokenEx" exports a routine of the catalogue, and
+    "Name=routine:FastSystemCall+4" the entry 4 bytes into one)
 e.g.
     extend_pe_exports.py kernel32.dll kernel32_ext.dll \\
         GetModuleHandleExW=ExKernel.GetModuleHandleExW \\
@@ -76,7 +80,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sysdll_routines import (CATALOGUE, ROUTINE_ALIGNMENT, SYSTEM_SERVICE_STUB_BYTES,   # noqa: E402
-                             Routine, system_service_number)
+                             Routine, RoutineEntry, system_service_number)
 
 # Section characteristics of the appended section: initialised, readable data
 # (export tables and strings only), or -- when it also holds routines --
@@ -191,8 +195,9 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     """additions: list of (export_name, target, ordinal) specs. target is a
         forwarder string "TargetDll.Func", or a sysdll_routines.Routine: the
         export is then that routine's code, placed in the new section (see the
-        notes at the top). ordinal None appends the export after the original
-        table; a number pins it there.
+        notes at the top) -- or a sysdll_routines.RoutineEntry: the export
+        enters that routine at the entry's offset. ordinal None appends the
+        export after the original table; a number pins it there.
 
     ordinal_names: list of (ordinal, name) -- give an export the DLL already has
         BY ORDINAL ONLY the name a later Windows gave the same function (Windows
@@ -326,6 +331,8 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     for nm, target, _ in additions:
         if isinstance(target, Routine):
             refuse_unresolvable(target)
+        elif isinstance(target, RoutineEntry):
+            refuse_unresolvable(target.routine)
         elif not isinstance(target, str):
             raise ValueError("addition %s: the target is neither a forwarder nor a routine" % nm)
     # Names for ordinal-only exports: the slot must hold the DLL's own code and
@@ -478,10 +485,12 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     merged = []
     for rva, idx in zip(orig_names, orig_ords):
         merged.append((pe.cstr_at_rva(rva), rva, idx))   # (name, name_rva, eat_index)
-    routine_slots = []                     # (eat_index, Routine): set once the code is placed
+    routine_slots = []                     # (eat_index, Routine, entry offset): set once the code is placed
     for nm, target, idx in planned:
         if isinstance(target, Routine):
-            routine_slots.append((idx, target))
+            routine_slots.append((idx, target, 0))
+        elif isinstance(target, RoutineEntry):
+            routine_slots.append((idx, target.routine, target.offset))
         else:
             new_eat[idx] = add_string(target.encode("latin1"))    # forwarder string
         if nm:
@@ -509,7 +518,7 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     # the additions' routines below (its calls were resolved against orig_eat,
     # the code the export had).
     for nm, routine in reroutes.items():
-        routine_slots.append((name_to_idx[nm], routine))
+        routine_slots.append((name_to_idx[nm], routine, 0))
     merged.sort(key=lambda t: t[0])                # loader binary-searches by name
 
     # ---- place the routines ----
@@ -520,14 +529,14 @@ def extend(in_path, out_path, additions, redirects=None, code_aliases=None, ordi
     export_data_size = tables_sz + len(strings)
     routine_area = bytearray()                     # padding + routines, after the export data
     placed_routines = {}                           # routine name -> RVA
-    for idx, routine in routine_slots:
+    for idx, routine, entry_offset in routine_slots:
         if routine.name not in placed_routines:
             offset = PE.align(export_data_size + len(routine_area), ROUTINE_ALIGNMENT)
             routine_area += b"\0" * (offset - export_data_size - len(routine_area))
             routine_rva = new_vaddr + offset
             routine_area += routine.resolved(routine_rva, own_code_rva, own_service_number)
             placed_routines[routine.name] = routine_rva
-        new_eat[idx] = placed_routines[routine.name]
+        new_eat[idx] = placed_routines[routine.name] + entry_offset
 
     # ---- serialize the blob ----
     blob = bytearray(tables_sz) + strings
@@ -652,10 +661,12 @@ def main(argv):
             ordinal_names.append((int(target[1:]), lhs))
             continue
         if target.startswith("routine:"):
-            routine_name = target[len("routine:"):]
+            routine_name, _, entry_offset = target[len("routine:"):].partition("+")
             if routine_name not in CATALOGUE:
                 raise SystemExit("no routine %s in tools/sysdll_routines.py" % routine_name)
             target = CATALOGUE[routine_name]
+            if entry_offset:
+                target = RoutineEntry(target, int(entry_offset, 0))
         if "@" in lhs:
             name, ordstr = lhs.split("@", 1)
             ordinal = int(ordstr)
@@ -663,7 +674,7 @@ def main(argv):
             name, ordinal = lhs, None
         additions.append((name, target, ordinal))
     nf, nn = extend(in_path, out_path, additions, ordinal_names=ordinal_names)
-    routines = sum(1 for _, target, _ in additions if isinstance(target, Routine))
+    routines = sum(1 for _, target, _ in additions if isinstance(target, (Routine, RoutineEntry)))
     print("wrote %s: %d exports (%d named), added %d forwarder(s) and %d routine export(s), "
           "named %d ordinal-only export(s)"
           % (out_path, nf, nn, len(additions) - routines, routines, len(ordinal_names)))
