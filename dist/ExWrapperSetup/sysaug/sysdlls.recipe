@@ -875,4 +875,12 @@ dll WTSAPI32.DLL 5.0.2134.1
 forward 33 any WTSRegisterSessionNotification ExUser.WTSRegisterSessionNotification
 forward 34 any WTSUnRegisterSessionNotification ExUser.WTSUnRegisterSessionNotification
 forward 35 any WTSQueryUserToken ExAdvapi.WTSQueryUserToken
+alias 1100 WTSEnumerateSessionsW
+alias 1101 WTSEnumerateSessionsA
+alias 1102 WTSQuerySessionInformationW
+alias 1103 WTSQuerySessionInformationA
+redirect WTSEnumerateSessionsA ExAdvapi.WTSEnumerateSessionsA
+redirect WTSEnumerateSessionsW ExAdvapi.WTSEnumerateSessionsW
+redirect WTSQuerySessionInformationA ExAdvapi.WTSQuerySessionInformationA
+redirect WTSQuerySessionInformationW ExAdvapi.WTSQuerySessionInformationW
 end

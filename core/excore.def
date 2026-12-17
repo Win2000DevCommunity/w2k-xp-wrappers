@@ -20,3 +20,5 @@ EXPORTS
     ExCoreGetProcessImagePath
     ExCoreReportSessionChange
     ExCoreWatchSessionChanges
+    ExCoreRecordSessionUser
+    ExCoreReadSessionUser

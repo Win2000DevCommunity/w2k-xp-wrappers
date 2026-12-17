@@ -20,6 +20,17 @@ EXPORTS
     ; Windows XP's code over Windows 2000 SP4's winlogon (\pipe\winlogonrpc) and
     ; winsta.dll. Chrome's chrome.dll and setup.exe import it.
     WTSQueryUserToken=ExAdvapiWTSQueryUserToken
+    ; --- wtsapi32.dll's session list and session information on a machine
+    ;     without a terminal server (exadvapi_wtssession.c): the console
+    ;     session as Windows XP's terminal server reports it, its user from
+    ;     ExWinlogon's record. The augmented wtsapi32 repoints these here
+    ;     (WTSAPI32_REDIRECTS; the originals stay at wtsapi32 ordinals
+    ;     1100..1103 and answer for other servers and for a Windows 2000
+    ;     server running Terminal Services). AnyDesk's service lists them ---
+    WTSEnumerateSessionsW=ExAdvapiWTSEnumerateSessionsW
+    WTSEnumerateSessionsA=ExAdvapiWTSEnumerateSessionsA
+    WTSQuerySessionInformationW=ExAdvapiWTSQuerySessionInformationW
+    WTSQuerySessionInformationA=ExAdvapiWTSQuerySessionInformationA
     ; --- the registry functions that take an access mask, with Windows XP's
     ;     rule for KEY_WOW64_64KEY / KEY_WOW64_32KEY (exadvapi_registry.c);
     ;     the augmented advapi32 repoints its own names here ---

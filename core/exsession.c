@@ -10,6 +10,9 @@
       ExCoreReportSessionChange   records one event (ExWinlogon)
       ExCoreWatchSessionChanges   calls a module back for every event recorded
                                   after it asked (ExAdvapi, ExUser)
+      ExCoreRecordSessionUser     records who logged on to a session, or the
+                                  logoff (ExWinlogon)
+      ExCoreReadSessionUser       reads it (ExAdvapi's WTS functions)
 
   Everything here goes through ntdll's registry services (NtOpenKey,
   NtQueryValueKey, NtSetValueKey, NtNotifyChangeKey), reached with
@@ -368,5 +371,182 @@ EXCORE_API BOOL WINAPI ExCoreWatchSessionChanges(EXCORE_SESSION_CHANGE_CALLBACK 
         }
         CloseHandle(thread);
     }
+    return TRUE;
+}
+
+/*===========================================================================
+  The user of each session (include/exsession.h, "THE USER OF EACH SESSION"):
+  who is logged on, as Windows XP's terminal server keeps it from winlogon.
+
+  Write order, so that a reader never sees a state with the wrong user
+  without taking the writer mutex: a logon writes the names first and
+  ConnectState (WTSActive) last; a logoff writes ConnectState (WTSConnected)
+  alone and leaves the names, which a reader ignores unless the state is
+  WTSActive. The next logon overwrites them before it makes the session
+  active again.
+===========================================================================*/
+#define EXS_REG_OPTION_VOLATILE  0x00000001UL
+#define EXS_REG_SZ               1UL
+
+/* KEY_VALUE_PARTIAL_INFORMATION with room for a name of the longest kind. */
+typedef struct {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataLength;
+    BYTE  Data[(EXSESSION_MAXIMUM_USER_NAME + 1) * sizeof(WCHAR)];
+} EXS_PARTIAL_TEXT_VALUE;
+
+/* "Session<id>": the name of a session's key under the record's key. */
+static void SessionUserKeyName(DWORD sessionId, WCHAR *name)
+{
+    static const WCHAR prefix[] = EXSESSION_USER_KEY_PREFIX;
+    WCHAR digits[11];
+    int i, digitCount = 0;
+    for (i = 0; prefix[i] != 0; i++) name[i] = prefix[i];
+    do { digits[digitCount++] = (WCHAR)(L'0' + sessionId % 10); sessionId /= 10; } while (sessionId != 0);
+    while (digitCount > 0) name[i++] = digits[--digitCount];
+    name[i] = 0;
+}
+
+/* Opens a session's key under the record's key, or -- for the writer --
+   creates it (volatile: gone at the next restart) and the record's key with
+   it when that is missing. */
+static HANDLE OpenSessionUserKey(const EXS_REGISTRY_SERVICES *services, DWORD sessionId, DWORD access,
+                                 BOOL createWhenMissing)
+{
+    WCHAR keyNameText[32];
+    EXS_COUNTED_STRING keyName;
+    EXS_OBJECT_ATTRIBUTES attributes;
+    HANDLE recordKey, key = NULL;
+    ULONG disposition;
+    NTSTATUS status;
+
+    recordKey = OpenRecordKey(services, createWhenMissing ? (EXS_KEY_QUERY_VALUE | EXS_KEY_SET_VALUE)
+                                                          : EXS_KEY_QUERY_VALUE, createWhenMissing);
+    if (recordKey == NULL) return NULL;
+    SessionUserKeyName(sessionId, keyNameText);
+    SetCountedString(&keyName, keyNameText);
+    attributes.Length = sizeof(attributes);
+    attributes.RootDirectory = recordKey;
+    attributes.ObjectName = &keyName;
+    attributes.Attributes = EXS_OBJ_CASE_INSENSITIVE;
+    attributes.SecurityDescriptor = NULL;          /* the record key's inheritable rights: everyone reads */
+    attributes.SecurityQualityOfService = NULL;
+    if (createWhenMissing)
+        status = services->CreateKey(&key, access, &attributes, 0, NULL, EXS_REG_OPTION_VOLATILE, &disposition);
+    else
+        status = services->OpenKey(&key, access, &attributes);
+    services->Close(recordKey);
+    return EXS_NT_SUCCESS(status) ? key : NULL;
+}
+
+/* Writes a REG_SZ value, the terminating NUL included (as Windows stores one). */
+static BOOL SetTextValue(const EXS_REGISTRY_SERVICES *services, HANDLE key, WCHAR *valueNameText,
+                         LPCWSTR text, DWORD maximumCharacters)
+{
+    WCHAR copy[EXSESSION_MAXIMUM_USER_NAME + 1];
+    EXS_COUNTED_STRING valueName;
+    DWORD length = 0;
+    if (text != NULL)
+        while (length < maximumCharacters && text[length] != 0) { copy[length] = text[length]; length++; }
+    copy[length] = 0;
+    SetCountedString(&valueName, valueNameText);
+    return EXS_NT_SUCCESS(services->SetValueKey(key, &valueName, 0, EXS_REG_SZ, copy,
+                                                (length + 1) * sizeof(WCHAR)));
+}
+
+/* Reads a REG_SZ value into text (capacity characters, NUL included); ""
+   when it is missing, of another type or too long. */
+static void ReadTextValue(const EXS_REGISTRY_SERVICES *services, HANDLE key, WCHAR *valueNameText,
+                          WCHAR *text, DWORD capacity)
+{
+    EXS_COUNTED_STRING valueName;
+    EXS_PARTIAL_TEXT_VALUE value;
+    ULONG resultLength = 0;
+    DWORD characters, i;
+
+    text[0] = 0;
+    SetCountedString(&valueName, valueNameText);
+    if (!EXS_NT_SUCCESS(services->QueryValueKey(key, &valueName, EXS_KEY_VALUE_PARTIAL_INFORMATION, &value,
+                                                sizeof(value), &resultLength)) ||
+        value.Type != EXS_REG_SZ || value.DataLength > sizeof(value.Data))
+        return;
+    characters = value.DataLength / sizeof(WCHAR);
+    for (i = 0; i < characters && i + 1 < capacity; i++) {
+        WCHAR character = ((const WCHAR *)value.Data)[i];
+        if (character == 0) break;
+        text[i] = character;
+    }
+    text[i] = 0;
+}
+
+EXCORE_API BOOL WINAPI ExCoreRecordSessionUser(DWORD sessionId, LPCWSTR userName, LPCWSTR domainName)
+{
+    static WCHAR connectStateName[] = EXSESSION_CONNECT_STATE_VALUE;
+    static WCHAR userNameValue[] = EXSESSION_USER_NAME_VALUE;
+    static WCHAR domainNameValue[] = EXSESSION_DOMAIN_NAME_VALUE;
+    EXS_REGISTRY_SERVICES services;
+    EXS_COUNTED_STRING valueName;
+    HANDLE writerMutex, key;
+    DWORD waitResult, connectState;
+    BOOL recorded = FALSE;
+
+    if (!GetRegistryServices(&services)) return FALSE;
+    writerMutex = CreateMutexW(NULL, FALSE, EXSESSION_WRITER_MUTEX_NAME);
+    if (writerMutex == NULL) return FALSE;
+    waitResult = WaitForSingleObject(writerMutex, EXS_WRITER_WAIT_MILLISECONDS);
+    if (waitResult == WAIT_OBJECT_0_ || waitResult == WAIT_ABANDONED_) {
+        key = OpenSessionUserKey(&services, sessionId, EXS_KEY_QUERY_VALUE | EXS_KEY_SET_VALUE, TRUE);
+        if (key != NULL) {
+            BOOL namesWritten = TRUE;
+            if (userName != NULL) {                 /* a logon: the names first */
+                namesWritten = SetTextValue(&services, key, userNameValue, userName, EXSESSION_MAXIMUM_USER_NAME) &&
+                               SetTextValue(&services, key, domainNameValue, domainName,
+                                            EXSESSION_MAXIMUM_DOMAIN_NAME);
+                connectState = WTSActive_;
+            } else {                                /* the logoff: the state alone */
+                connectState = WTSConnected_;
+            }
+            if (namesWritten) {
+                SetCountedString(&valueName, connectStateName);
+                recorded = EXS_NT_SUCCESS(services.SetValueKey(key, &valueName, 0, EXS_REG_DWORD, &connectState,
+                                                               sizeof(connectState)));
+            }
+            services.Close(key);
+        }
+        ReleaseMutex(writerMutex);
+    }
+    CloseHandle(writerMutex);
+    return recorded;
+}
+
+EXCORE_API BOOL WINAPI ExCoreReadSessionUser(DWORD sessionId, struct _EXSESSION_USER *user)
+{
+    static WCHAR connectStateName[] = EXSESSION_CONNECT_STATE_VALUE;
+    static WCHAR userNameValue[] = EXSESSION_USER_NAME_VALUE;
+    static WCHAR domainNameValue[] = EXSESSION_DOMAIN_NAME_VALUE;
+    EXS_REGISTRY_SERVICES services;
+    EXS_COUNTED_STRING valueName;
+    EXS_PARTIAL_VALUE value;
+    ULONG resultLength = 0;
+    HANDLE key;
+
+    /* The logon prompt, until the record says otherwise. */
+    user->ConnectState = WTSConnected_;
+    user->UserName[0] = 0;
+    user->DomainName[0] = 0;
+    if (!GetRegistryServices(&services)) return FALSE;
+    key = OpenSessionUserKey(&services, sessionId, EXS_KEY_QUERY_VALUE, FALSE);
+    if (key == NULL) return TRUE;                   /* nobody has logged on since the start */
+    SetCountedString(&valueName, connectStateName);
+    if (EXS_NT_SUCCESS(services.QueryValueKey(key, &valueName, EXS_KEY_VALUE_PARTIAL_INFORMATION, &value,
+                                              sizeof(value), &resultLength)) &&
+        value.Type == EXS_REG_DWORD && value.DataLength == sizeof(DWORD) &&
+        *(DWORD *)value.Data == WTSActive_) {
+        ReadTextValue(&services, key, userNameValue, user->UserName, EXSESSION_MAXIMUM_USER_NAME + 1);
+        ReadTextValue(&services, key, domainNameValue, user->DomainName, EXSESSION_MAXIMUM_DOMAIN_NAME + 1);
+        user->ConnectState = WTSActive_;
+    }
+    services.Close(key);
     return TRUE;
 }

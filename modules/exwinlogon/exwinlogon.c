@@ -31,6 +31,16 @@
       Lock    -> WTS_SESSION_LOCK     (XP: termsrv)
       Unlock  -> WTS_SESSION_UNLOCK   (XP: termsrv)
 
+  The logon and logoff handlers also record who is logged on to the session
+  (ExCoreRecordSessionUser): what Windows XP's winlogon tells its terminal
+  server (winsta!WinStationNotifyLogon / WinStationNotifyLogoff) and
+  wtsapi32's WTSEnumerateSessions and WTSQuerySessionInformation answer from
+  -- ExAdvapi answers them from this record on a machine without a terminal
+  server (modules/exadvapi/exadvapi_wtssession.c). The user is recorded
+  before the logon event, so a service told of the logon finds them; the
+  logoff is recorded after the logoff event, as Windows XP's winlogon tells
+  termsrv only once the user's session has ended.
+
   The package runs inside winlogon, where a fault ends the system: each
   handler only records a few registry values, through ExCore, and takes no
   lock other than the record's writer mutex (with a time limit); the logon
@@ -46,8 +56,9 @@
 __declspec(dllimport) DWORD WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) BOOL  WINAPI ProcessIdToSessionId(DWORD processId, DWORD *sessionId);
 
-/* What winlogon passes every notification handler (winwlx.h). Only the
-   structure's size is used here; the event itself is the handler called. */
+/* What winlogon passes every notification handler (winwlx.h): the event
+   itself is the handler called; the logon handler reads the user's name and
+   domain from it. */
 typedef struct _WLX_NOTIFICATION_INFO_ {
     ULONG  Size;
     ULONG  Flags;
@@ -73,10 +84,21 @@ static void Report(DWORD eventType)
     ExCoreReportSessionChange(eventType, ThisWinlogonSession());
 }
 
+/* The end of WLX_NOTIFICATION_INFO's Domain field: a structure at least this
+   long carries the user's name and domain. */
+#define WLX_NOTIFICATION_INFO_NAMES_SIZE \
+    ((ULONG)(__builtin_offsetof(WLX_NOTIFICATION_INFO_, Domain) + sizeof(PWSTR)))
+
 VOID WINAPI ExWinlogonLogon(WLX_NOTIFICATION_INFO_ *information)
 {
-    (void)information;
     ExWinlogonPowerUserLoggedOn();          /* exwinlogon_power.c */
+    /* Who logged on, as winlogon names them (Windows XP's winlogon passes the
+       same two strings to WinStationNotifyLogon). A missing structure or
+       name leaves the record as it is rather than recording a nameless user. */
+    if (information != NULL && information->Size >= WLX_NOTIFICATION_INFO_NAMES_SIZE &&
+        information->UserName != NULL && information->UserName[0] != 0)
+        ExCoreRecordSessionUser(ThisWinlogonSession(), information->UserName,
+                                information->Domain != NULL ? information->Domain : L"");
     Report(WTS_SESSION_LOGON_);
 }
 
@@ -85,6 +107,7 @@ VOID WINAPI ExWinlogonLogoff(WLX_NOTIFICATION_INFO_ *information)
     (void)information;
     ExWinlogonPowerUserLoggedOff();
     Report(WTS_SESSION_LOGOFF_);
+    ExCoreRecordSessionUser(ThisWinlogonSession(), NULL, NULL);   /* back at the logon prompt */
 }
 
 VOID WINAPI ExWinlogonLock(WLX_NOTIFICATION_INFO_ *information)

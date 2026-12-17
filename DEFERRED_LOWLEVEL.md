@@ -1067,6 +1067,67 @@ error, then the process ends). Code inside ntdll, so nothing is loaded into any 
 Validated by `test/noimporttest.c` (NOIMPORT.EXE, linked with no import library at all): 6 of 6 on
 XP SP3 and on Windows 2000; before, the process died silently.
 
+### B17. The machine's sessions through wtsapi32 on a machine without a terminal server -- DONE (ExWinlogon + ExCore + ExAdvapi, validated W2K == XP, 2026-12-17)
+Windows XP always runs its terminal server (Fast User Switching and Remote Desktop share it), so
+wtsapi32's WTSEnumerateSessions and WTSQuerySessionInformation describe the console session there.
+Windows 2000 Professional has none: its winsta.dll (5.0.2195, read with its symbols) refuses every
+WinStation call with ERROR_APP_WRONG_OS (1151) when SharedUserData's suite mask lacks
+VER_SUITE_TERMINAL (WinStationEnumerateW: the local-server binding is "not a terminal server",
+-3 -> 0x47F), and wtsapi32 passes it on. AnyDesk's service logged "Could not enumerate sessions
+(1151)" at every session; any program that lists the sessions or asks who is logged on found
+nothing (WTSSESS 3 of 16 before).
+
+**Windows XP's answers** -- wtsapi32.dll 5.1.2600.5512 read with its symbols, the console's data
+measured on XP SP3 with `test/wtssessiontest.c` (WTSSESS.EXE dumps every answer, 113 of them):
+- WTSEnumerateSessionsW / A: Reserved other than 0 or Version other than 1 ->
+  ERROR_INVALID_PARAMETER; a missing output -> ERROR_INVALID_USER_BUFFER (the outputs present
+  zeroed); else one LocalAlloc block (LMEM_ZEROINIT): the WTS_SESSION_INFO array, then the names.
+  The console: session 0, "Console", WTSActive with a user logged on, WTSConnected at the logon
+  prompt. The W form leaves the last error 0, the A form untouched.
+- WTSQuerySessionInformationW: no output pointer -> ERROR_INVALID_USER_BUFFER; WTSSessionId is the
+  session asked for (the caller's for WTS_CURRENT_SESSION), never looked up; a class above
+  WTSClientProtocolType -> FALSE, the last error untouched; a session that does not exist ->
+  ERROR_CTX_WINSTATION_NOT_FOUND. The console: WTSInitialProgram and WTSApplicationName refused for
+  a session NAMED 0 (XP's code tests the argument itself; the last error untouched) and "" for
+  WTS_CURRENT_SESSION; working directory, OEM id, client name and directory ""; user and domain as
+  winlogon named them ("" at the logon prompt); "Console"; the state as a DWORD; client build and
+  hardware id DWORD 0; product id and protocol type USHORT 0 (WTS_PROTOCOL_TYPE_CONSOLE); the
+  client address family 0 (XP leaves Address[1..19] unwritten -- its stack's bytes; zero here); the
+  client display 640 x 480, ColorDepth 2, whatever the screen (an 800 x 600 x 32-bit console
+  answered it; neither XP's termsrv code nor its WinStation configuration in the registry holds
+  these as constants, so they are the measured answer).
+- WTSQuerySessionInformationA: the W answer, strings converted to the ANSI code page. XP sizes that
+  copy as wcslen + 1 bytes, which cuts short a name in a double-byte code page (Japanese, Chinese,
+  Korean); here it is sized by the conversion, so such a name arrives whole -- the same bytes as
+  XP's in every single-byte code page.
+
+**Now:** XP's design on Windows 2000's own events. XP's winlogon tells its terminal server who
+logged on (winsta!WinStationNotifyLogon, the user's name and domain) and when they log off; the
+WTS functions answer from what termsrv keeps. ExWinlogon -- ExWrapper's winlogon notification
+package, which already records the session-change events (B15) -- records the same knowledge from
+the same notifications: at logon (before the WTS_SESSION_LOGON event, so a service told of it finds
+the user) the WLX_NOTIFICATION_INFO's UserName and Domain with the state WTSActive; at logoff (after
+the event, as XP tells termsrv once the session has ended) the state WTSConnected. ExCore keeps it
+(ExCoreRecordSessionUser / ExCoreReadSessionUser, core/exsession.c) in a VOLATILE key,
+HKLM\SOFTWARE\ExWrapper\SessionChange\Session<id> (ConnectState, UserName, DomainName), gone at
+the next restart as a terminal server's memory is; no key means the logon prompt. A logon writes
+the names before the state and a logoff only the state, so a reader never pairs a state with the
+wrong user without a lock. The augmented wtsapi32 REDIRECTS WTSEnumerateSessionsW / A and
+WTSQuerySessionInformationW / A to ExAdvapi (exadvapi_wtssession.c; Windows 2000's own functions
+at ordinal-only aliases 1100..1103), which answers a call about this machine
+(WTS_CURRENT_SERVER_HANDLE) when it has no terminal server -- the test winsta.dll makes -- and
+passes every other call (another server, a Windows 2000 server running Terminal Services) to the
+original. Without a terminal server the console is the only session, 0.
+Tests: `test/host/exadvapi_wtssession_hosttest.py` (the module under ASan/UBSan against a model of
+XP's answers: every class 0..20 for sessions 0, 1, 77 and WTS_CURRENT_SESSION, callers in two
+sessions, five records, both forms, single- and double-byte code pages, the pass-through and its
+refusal without the alias, out of memory, no leak; 73 checks, two mutations of the module caught);
+`test/wtssessiontest.c` (WTSSESS.EXE): 27 of 27 on XP SP3 and on Windows 2000 after upgrading
+through the installer (3 of 16 before), every one of the 113 dumped answers byte for byte XP's but
+the machine names and XP's unwritten address bytes; at the logon prompt after a logoff (the test
+run as SYSTEM by `at`) the console is WTSConnected with no user, as on XP. AnyDesk's service no
+longer logs "Could not enumerate sessions" (an XP -> Windows 2000 session with the mirror driver).
+
 ---
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)

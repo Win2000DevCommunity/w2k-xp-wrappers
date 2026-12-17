@@ -738,6 +738,18 @@ clang $CFLAGS ../test/svcsessiontest.c -o svcsessiontest.obj
 lld-link $LDEXE svcsessiontest.obj kernel32.lib user32.lib advapi32.lib /out:svcsessiontest.exe
 PES="$PES svcsessiontest.exe"
 
+echo "== wtssessiontest.exe (on-target test: the local sessions through wtsapi32's WTSEnumerateSessions / WTSQuerySessionInformation) =="
+# WTSSESS.EXE dumps every answer of WTSEnumerateSessionsW/A and
+# WTSQuerySessionInformationW/A (classes 0..17, every session listed and
+# WTS_CURRENT_SESSION) and checks the console session against what the
+# program knows of itself (its token's user and domain, its session id) and
+# against Windows XP's refusals. Windows 2000 Professional has no terminal
+# server, so its winsta.dll refuses every WinStation call (ERROR_APP_WRONG_OS);
+# Windows XP's answers are the reference.
+clang $CFLAGS ../test/wtssessiontest.c -o wtssessiontest.obj
+lld-link $LDEXE wtssessiontest.obj kernel32.lib advapi32.lib /out:wtssessiontest.exe
+PES="$PES wtssessiontest.exe"
+
 echo "== powerbuttontest.exe (on-target test: the power button asks the programs first, as on Windows XP) =="
 # PWRBTN.EXE (a Windows program: a console one would be ended by its console's
 # CTRL_SHUTDOWN_EVENT) waits with a window; the acceptance harness presses the

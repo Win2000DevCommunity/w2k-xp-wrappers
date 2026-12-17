@@ -248,6 +248,13 @@ if wait_for_serial 'GAES3-ATTACHC-RC' 300; then
     log "Windows XP's AttachConsole (kernel32 -> ExKernel, the console server -> ExConsrv) test:"
     grep -a 'ATTACHC:\|GAES3-ATTACHC' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+# WTSSESS.EXE also dumps every raw answer ("WTSSESS: DUMP ..."), the reference
+# for a comparison with Windows XP; the run log keeps the checks.
+if wait_for_serial 'GAES3-WTSSESS-RC' 300; then
+    log "The machine's sessions through wtsapi32 (WTSEnumerateSessions / WTSQuerySessionInformation -> ExAdvapi) test:"
+    grep -a 'WTSSESS: PASS\|WTSSESS: FAIL\|WTSSESS: RESULT\|GAES3-WTSSESS' "$SERIAL_LOG" | tr -d '\r' |
+        sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 # SVCSESS.EXE locks the workstation to see WTS_SESSION_LOCK arrive, then asks
 # for it to be unlocked (Ctrl+Alt+Del and the empty password, as at logon) to
 # see WTS_SESSION_UNLOCK; the tests after it need the desktop again.

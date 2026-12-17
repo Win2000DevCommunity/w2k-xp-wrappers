@@ -54,6 +54,31 @@
  * listener lagged by more than EXSESSION_EVENT_SLOTS events) and is skipped.
  * Listeners start at the Sequence they find when they start: as on XP, an
  * event is delivered to the listeners there are when it happens.
+ *
+ * THE USER OF EACH SESSION
+ * ------------------------
+ * Windows XP's winlogon also tells its terminal server who logged on to a
+ * session (winsta!WinStationNotifyLogon: the user name and domain as the user
+ * logged on, which termsrv keeps in the session's WINSTATIONINFORMATION) and
+ * when that user logs off; wtsapi32's WTSEnumerateSessions and
+ * WTSQuerySessionInformation answer from it (the session's state, WTSUserName,
+ * WTSDomainName). Windows 2000 Professional has no terminal server, so
+ * ExWinlogon keeps that knowledge the same way, from the same winlogon events:
+ *   HKLM\SOFTWARE\ExWrapper\SessionChange\Session<id>   (a VOLATILE key: gone
+ *                                                        at the next restart,
+ *                                                        as a terminal
+ *                                                        server's memory is)
+ *     ConnectState  REG_DWORD  WTSActive after a logon, WTSConnected after the
+ *                              logoff (the logon prompt)
+ *     UserName      REG_SZ     the user, as winlogon names them; "" after the
+ *                              logoff
+ *     DomainName    REG_SZ     the user's domain (the machine for a local
+ *                              account); "" after the logoff
+ * No key: nobody has logged on to the session since the machine started --
+ * it waits at the logon prompt (WTSConnected, no user), as on Windows XP.
+ * Written with ExCoreRecordSessionUser, read with ExCoreReadSessionUser
+ * (core/exsession.c); ExAdvapi's WTS functions answer from it
+ * (modules/exadvapi/exadvapi_wtssession.c).
  *============================================================================*/
 #ifndef EXSESSION_H
 #define EXSESSION_H
@@ -103,5 +128,28 @@ typedef struct _WTSSESSION_NOTIFICATION_ {
     DWORD cbSize;
     DWORD dwSessionId;
 } WTSSESSION_NOTIFICATION_;
+
+/* The user of each session (see "THE USER OF EACH SESSION" above). */
+#define EXSESSION_USER_KEY_PREFIX     L"Session"          /* followed by the session id in decimal */
+#define EXSESSION_CONNECT_STATE_VALUE L"ConnectState"
+#define EXSESSION_USER_NAME_VALUE     L"UserName"
+#define EXSESSION_DOMAIN_NAME_VALUE   L"DomainName"
+
+/* WTS_CONNECTSTATE_CLASS (wtsapi32.h): the two states a session of a machine
+   without a terminal server has -- someone logged on, or the logon prompt. */
+#define WTSActive_                    0
+#define WTSConnected_                 1
+
+/* What a session's record holds. The lengths are Windows' own limits: an
+   account name has at most 256 characters (UNLEN, lmcons.h), a domain name
+   at most 255 (DNLEN is 15 for a NetBIOS name; a DNS domain name is longer). */
+#define EXSESSION_MAXIMUM_USER_NAME   256
+#define EXSESSION_MAXIMUM_DOMAIN_NAME 255
+
+typedef struct _EXSESSION_USER {
+    DWORD ConnectState;                                /* WTSActive_ or WTSConnected_ */
+    WCHAR UserName[EXSESSION_MAXIMUM_USER_NAME + 1];   /* "" at the logon prompt      */
+    WCHAR DomainName[EXSESSION_MAXIMUM_DOMAIN_NAME + 1];
+} EXSESSION_USER;
 
 #endif /* EXSESSION_H */

@@ -126,6 +126,12 @@ stub unpacks in memory, dumped on Windows XP:
               HasFiberData kept by ExKernel's ConvertThreadToFiber and
               DeleteFiber, KERNEL32_REDIRECTS)
   user32    IsGUIThread (ExUser: Windows XP's answer)
+  wtsapi32  WTSEnumerateSessionsW / A and WTSQuerySessionInformationW / A,
+              looked up at run time: REDIRECTS (originals at ordinals
+              1100..1103) to ExAdvapi, which answers for the console session
+              on a machine without a terminal server as Windows XP's terminal
+              server does (Windows 2000 Professional's winsta.dll refuses with
+              ERROR_APP_WRONG_OS: "Could not enumerate sessions (1151)")
 
 Windows XP's AttachConsole (include/exconsole.h) needs the console server in
 csrss to attach a running process to a console, which Windows 2000's cannot:
@@ -935,6 +941,20 @@ ADVAPI32_SERVICE_FIRST_ALIAS = 1160
 ADVAPI32_SERVICE_REDIRECTS = ("SetServiceStatus", "RegisterServiceCtrlHandlerExW",
                               "RegisterServiceCtrlHandlerExA")
 
+# wtsapi32.dll's session list and session information, answered by ExAdvapi
+# when the machine has no terminal server -- Windows 2000 Professional, whose
+# winsta.dll refuses every WinStation call with ERROR_APP_WRONG_OS (1151), so
+# AnyDesk's service "Could not enumerate sessions" -- as Windows XP's terminal
+# server answers for the console session, the user from ExWinlogon's record
+# (modules/exadvapi/exadvapi_wtssession.c). Calls about another server, or on
+# a Windows 2000 server running Terminal Services, go to the originals. The
+# ORDER is a contract with EXWTS_FIRST_ALIAS_ORDINAL in that file: the
+# original of entry N stays reachable at ordinal WTSAPI32_FIRST_ALIAS + N.
+# Never reorder; append only.
+WTSAPI32_FIRST_ALIAS = 1100
+WTSAPI32_REDIRECTS = ("WTSEnumerateSessionsW", "WTSEnumerateSessionsA",
+                      "WTSQuerySessionInformationW", "WTSQuerySessionInformationA")
+
 # winsrv.dll's console server initialisation, which csrss calls when it
 # starts: forwarded to the augmented ntdll's routine (above), which loads
 # ExConsrv.dll -- Windows XP's AttachConsole in the console server
@@ -968,7 +988,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "USER32.DLL":   [(name, "ExUser." + name, USER32_FIRST_ALIAS + index)
                               for index, name in enumerate(USER32_REDIRECTS)],
              "WINSRV.DLL":   [(name, "NTDLL.Ex" + name, WINSRV_FIRST_ALIAS + index)
-                              for index, name in enumerate(WINSRV_REDIRECTS)]}
+                              for index, name in enumerate(WINSRV_REDIRECTS)],
+             "WTSAPI32.DLL": [(name, "ExAdvapi." + name, WTSAPI32_FIRST_ALIAS + index)
+                              for index, name in enumerate(WTSAPI32_REDIRECTS)]}
 
 
 # Exports a DLL already has, repointed at a routine of tools/sysdll_routines.py

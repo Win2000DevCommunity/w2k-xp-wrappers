@@ -372,6 +372,29 @@ typedef VOID (WINAPI *EXCORE_SESSION_CHANGE_CALLBACK)(DWORD eventType, DWORD ses
 EXCORE_API BOOL WINAPI ExCoreReportSessionChange(DWORD eventType, DWORD sessionId);
 EXCORE_API BOOL WINAPI ExCoreWatchSessionChanges(EXCORE_SESSION_CHANGE_CALLBACK callback, PVOID context);
 
+/*
+ * ExCoreRecordSessionUser / ExCoreReadSessionUser
+ *   Who is logged on to a session, as Windows XP's terminal server keeps it
+ *   from winlogon's logon and logoff (include/exsession.h, "THE USER OF EACH
+ *   SESSION").
+ *
+ *   ExCoreRecordSessionUser records a logon (userName and domainName: the
+ *   user as winlogon names them; the session becomes WTSActive) or, with
+ *   userName NULL, the logoff (the session is back at the logon prompt:
+ *   WTSConnected, no user). Only ExWinlogon records. Returns TRUE once
+ *   recorded.
+ *
+ *   ExCoreReadSessionUser fills *user with the session's record; with no
+ *   record -- nobody has logged on to the session since the machine started
+ *   -- the session waits at the logon prompt (WTSConnected, empty names).
+ *   Returns FALSE only when the record could not be read at all (the
+ *   registry services missing); *user then holds the logon-prompt answer too.
+ *   The type is EXSESSION_USER (include/exsession.h).
+ */
+struct _EXSESSION_USER;
+EXCORE_API BOOL WINAPI ExCoreRecordSessionUser(DWORD sessionId, LPCWSTR userName, LPCWSTR domainName);
+EXCORE_API BOOL WINAPI ExCoreReadSessionUser(DWORD sessionId, struct _EXSESSION_USER *user);
+
 #ifdef __cplusplus
 }
 #endif

@@ -306,6 +306,13 @@ rem     of its own group, frees the console and attaches again. The same
 rem     answers as on Windows XP SP3.
 if exist %SRC%\ATTACHC.EXE %SRC%\ATTACHC.EXE
 if exist %SRC%\ATTACHC.EXE echo GAES3-ATTACHC-RC=%errorlevel% >COM1
+rem     The machine's sessions through wtsapi32: WTSEnumerateSessions and
+rem     WTSQuerySessionInformation (-> ExAdvapi on a machine without a
+rem     terminal server) describe the console session -- "Console", active,
+rem     this user and domain from ExWinlogon's record -- with Windows XP's
+rem     answers to every class and refusal. AnyDesk's service lists them.
+if exist %SRC%\WTSSESS.EXE %SRC%\WTSSESS.EXE
+if exist %SRC%\WTSSESS.EXE echo GAES3-WTSSESS-RC=%errorlevel% >COM1
 rem     Windows XP's session-change notifications: a service that accepts
 rem     SERVICE_ACCEPT_SESSIONCHANGE starts (Windows 2000's controller refuses
 rem     the bit) and gets WTS_SESSION_LOCK / UNLOCK, and so does a window
