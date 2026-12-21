@@ -33,7 +33,9 @@
                                         followed by its three-character ones
                                         { WCHAR[3], WCHAR 0, DWORD weight };
                                then the language exceptions, which this module
-                               does not need (see below).
+                               does not need (see below), and last the
+                               scripts with more than one script member:
+                               WORD n, n { BYTE first, BYTE count }.
     \NLS\NlsSectionSortkeyLLLLLLLL
                              a locale with language exceptions or ideograph
                              weights of its own (German phone book 0x10407,
@@ -56,6 +58,19 @@
   locale whose ideograph file is not installed: GetSortkeyFileInfo then falls
   back to the default table too). Compressions and doubling come from
   sorttbls.nls by exact LCID, as GetSortTablesFileInfo (7C4E8776) finds them.
+
+  Windows Vista's sort keys and comparisons (exnls_sortkey.c, exnls_compare.c)
+  need two things more, both as Windows 2000's kernel32 derives them:
+    * whether the locale's diacritics weigh from the end of the string
+      (French and its variants): the LCID is in sorttbls.nls's first list
+      (GetSortTablesFileInfo 7C4E8776);
+    * Korean's script order: Windows 2000 sorts Hangul before every other
+      script in a Korean locale (0x0412 by its language, whatever the sort
+      ID), by giving each script member a place in a 256-entry order that
+      InitKoreanWeights (7C4F1248) builds from the multiple-weight table:
+      members 1-13 keep their places, Hangul's first member (0x80) and the
+      rest of its members (the table's entry for 0x80 says how many) come
+      next, then every other member in order.
 
   Each locale's description is built once and kept for the life of the
   process (Windows 2000 keeps its sorting nodes the same way); concurrent
@@ -85,6 +100,15 @@ __declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *targ
 /* sorttbls.nls record sizes. */
 #define IDEOGRAPH_LOCALE_BYTES    32UL         /* LCID + WCHAR file name[14] */
 #define COMPRESSION_LOCALE_BYTES  12UL         /* LCID, offset, two, three    */
+#define EXCEPTION_LOCALE_BYTES    12UL         /* LCID, offset, entries       */
+#define EXCEPTION_ENTRY_BYTES     6UL          /* WCHAR, WORD weight, two BYTEs */
+#define MULTIPLE_WEIGHT_BYTES     2UL          /* BYTE first member, BYTE count */
+
+/* Korean's script order (InitKoreanWeights 7C4F1248). */
+#define KOREAN_LANGUAGE           0x0412U
+#define SCRIPT_MEMBER_COUNT       256U
+#define LAST_SHARED_MEMBER        13U          /* 1..13 keep their places      */
+#define HANGUL_FIRST_MEMBER       0x80U        /* its first member comes next  */
 
 static const WCHAR g_defaultSortkeySectionName[] = L"\\NLS\\NlsSectionSortkey";
 static const WCHAR g_sortTablesSectionName[]     = L"\\NLS\\NlsSectionSortTbls";
@@ -111,6 +135,9 @@ typedef struct _DEFAULT_SORT_TABLES {
     DWORD                              compressionLocaleCount;
     const WORD                        *compressionData;      /* where the entries' offsets count from */
     SIZE_T                             compressionDataWords; /* WORDs from there to the end of the view */
+    const DWORD                       *reverseDiacriticLocales;
+    DWORD                              reverseDiacriticCount;
+    BYTE                               koreanScriptWeights[SCRIPT_MEMBER_COUNT];
 } DEFAULT_SORT_TABLES;
 
 /* A locale's description, kept for the life of the process. */
@@ -179,16 +206,87 @@ static BOOL SkipViewRecords(SIZE_T size, SIZE_T *offset, DWORD count, SIZE_T rec
     return TRUE;
 }
 
-/* Parse sorttbls.nls up to the compressions, as GetDefaultSortTablesFileInfo
-   walks it. FALSE when the view is too short for what it announces. */
+/* The multiple-weight table, the last of sorttbls.nls, found as
+   GetDefaultSortTablesFileInfo (7C4E857D) finds it: past the last
+   compression locale's entries lie the language exceptions, and past the
+   last exception locale's entries the table. `offset` is the end of the
+   compression locales' headers. NULL (no table) when anything on the way
+   does not fit the view. */
+static const BYTE *FindMultipleWeights(const BYTE *view, SIZE_T size, SIZE_T offset,
+                                       const DEFAULT_SORT_TABLES *tables, DWORD *entryCount)
+{
+    const SORTTBLS_COMPRESSION_LOCALE *lastCompression;
+    const DWORD *lastException;
+    SIZE_T exceptionsAt, exceptionDataAt, tableAt, words;
+    DWORD exceptionCount;
+
+    *entryCount = 0;
+    if (tables->compressionLocaleCount == 0) return NULL;
+    lastCompression = &tables->compressionLocales[tables->compressionLocaleCount - 1];
+    words = (SIZE_T)lastCompression->offsetInWords +
+            (SIZE_T)lastCompression->twoCharacterCount * (sizeof(EXNLS_COMPRESSION_2) / sizeof(WORD)) +
+            (SIZE_T)lastCompression->threeCharacterCount * (sizeof(EXNLS_COMPRESSION_3) / sizeof(WORD));
+    if (words > (size - offset) / sizeof(WORD)) return NULL;
+    exceptionsAt = offset + words * sizeof(WORD);
+    if (!ReadViewDword(view, size, &exceptionsAt, &exceptionCount) || exceptionCount == 0 ||
+        exceptionCount > (size - exceptionsAt) / EXCEPTION_LOCALE_BYTES)
+        return NULL;
+    exceptionDataAt = exceptionsAt + (SIZE_T)exceptionCount * EXCEPTION_LOCALE_BYTES;
+    lastException = (const DWORD *)(view + exceptionDataAt - EXCEPTION_LOCALE_BYTES);
+    /* lastException[1]: offset in WORDs, [2]: its number of entries. */
+    if (lastException[1] > (size - exceptionDataAt) / sizeof(WORD)) return NULL;
+    tableAt = exceptionDataAt + (SIZE_T)lastException[1] * sizeof(WORD);
+    if (lastException[2] > (size - tableAt) / EXCEPTION_ENTRY_BYTES) return NULL;
+    tableAt += (SIZE_T)lastException[2] * EXCEPTION_ENTRY_BYTES;
+    if (size - tableAt < sizeof(WORD)) return NULL;
+    *entryCount = *(const WORD *)(view + tableAt);
+    tableAt += sizeof(WORD);
+    if (*entryCount > (size - tableAt) / MULTIPLE_WEIGHT_BYTES) {
+        *entryCount = 0;
+        return NULL;
+    }
+    return view + tableAt;
+}
+
+/* Korean's script order, as InitKoreanWeights (7C4F1248) builds it: members
+   1..13 (punctuation, symbols, digits) keep their places; Hangul's members
+   come next, its first (0x80) and then as many more as the multiple-weight
+   table gives it; every other member follows in order. Without that table
+   (a damaged sorttbls.nls) Hangul's first member alone moves up. */
+static void BuildKoreanScriptWeights(const BYTE *view, SIZE_T size, SIZE_T offset, DEFAULT_SORT_TABLES *tables)
+{
+    BYTE *order = tables->koreanScriptWeights;
+    BYTE nextPlace = LAST_SHARED_MEMBER + 2;           /* 14 goes to Hangul's first member */
+    DWORD member, entryCount, entry;
+    const BYTE *multipleWeights = FindMultipleWeights(view, size, offset, tables, &entryCount);
+
+    for (member = 0; member < SCRIPT_MEMBER_COUNT; member++) order[member] = 0;
+    for (member = 1; member <= LAST_SHARED_MEMBER; member++) order[member] = (BYTE)member;
+    order[HANGUL_FIRST_MEMBER] = LAST_SHARED_MEMBER + 1;
+    for (entry = 0; entry < entryCount; entry++) {
+        BYTE first = multipleWeights[entry * MULTIPLE_WEIGHT_BYTES];
+        BYTE count = multipleWeights[entry * MULTIPLE_WEIGHT_BYTES + 1];
+        if (first != HANGUL_FIRST_MEMBER) continue;
+        for (member = 1; member < count && HANGUL_FIRST_MEMBER + member < SCRIPT_MEMBER_COUNT; member++)
+            order[HANGUL_FIRST_MEMBER + member] = nextPlace++;
+        break;
+    }
+    for (member = LAST_SHARED_MEMBER + 1; member < SCRIPT_MEMBER_COUNT; member++)
+        if (order[member] == 0) order[member] = nextPlace++;
+}
+
+/* Parse sorttbls.nls, as GetDefaultSortTablesFileInfo walks it. FALSE when
+   the view is too short for what it announces. */
 static BOOL ParseSortTables(const BYTE *view, SIZE_T size, DEFAULT_SORT_TABLES *tables)
 {
     SIZE_T offset = 0;
     DWORD count;
 
-    /* Locales with reverse diacritics: sorting order only, nothing a search compares. */
-    if (!ReadViewDword(view, size, &offset, &count) || !SkipViewRecords(size, &offset, count, sizeof(DWORD)))
-        return FALSE;
+    /* Locales whose diacritics weigh from the end (French). */
+    if (!ReadViewDword(view, size, &offset, &count)) return FALSE;
+    tables->reverseDiacriticLocales = (const DWORD *)(view + offset);
+    tables->reverseDiacriticCount = count;
+    if (!SkipViewRecords(size, &offset, count, sizeof(DWORD))) return FALSE;
     /* Locales that double compressions. */
     if (!ReadViewDword(view, size, &offset, &count)) return FALSE;
     tables->doubleCompressionLocales = (const DWORD *)(view + offset);
@@ -209,6 +307,7 @@ static BOOL ParseSortTables(const BYTE *view, SIZE_T size, DEFAULT_SORT_TABLES *
     if (!SkipViewRecords(size, &offset, count, COMPRESSION_LOCALE_BYTES)) return FALSE;
     tables->compressionData = (const WORD *)(view + offset);
     tables->compressionDataWords = (size - offset) / sizeof(WORD);
+    BuildKoreanScriptWeights(view, size, offset, tables);
     return TRUE;
 }
 
@@ -318,6 +417,16 @@ static void FindCompressions(const DEFAULT_SORT_TABLES *defaults, LCID locale, E
     }
 }
 
+/* French and its variants: the LCID in sorttbls.nls's first list, by exact
+   LCID (GetSortTablesFileInfo 7C4E8776). */
+static BOOL IsReverseDiacriticLocale(const DEFAULT_SORT_TABLES *defaults, LCID locale)
+{
+    DWORD i;
+    for (i = 0; i < defaults->reverseDiacriticCount; i++)
+        if (defaults->reverseDiacriticLocales[i] == locale) return TRUE;
+    return FALSE;
+}
+
 static const EXNLS_SORT_TABLES *FindPublishedTables(LOCALE_SORT_TABLES *list, LCID locale)
 {
     for (; list != NULL; list = list->next)
@@ -375,6 +484,9 @@ const EXNLS_SORT_TABLES *ExNlsSortTables(LCID locale)
                               ? (const DWORD *)((const BYTE *)created->localeSortkeyView + SORTKEY_HEADER_BYTES)
                               : defaults->weights;
     FindCompressions(defaults, sortLocale, &created->tables);
+    created->tables.reverseDiacritics = IsReverseDiacriticLocale(defaults, sortLocale);
+    created->tables.koreanScriptOrder = (sortLocale & 0xFFFF) == KOREAN_LANGUAGE;
+    created->tables.koreanScriptWeights = defaults->koreanScriptWeights;
 
     /* Publish at the head of the list; if another thread published this
        locale meanwhile, keep its description and release ours. */

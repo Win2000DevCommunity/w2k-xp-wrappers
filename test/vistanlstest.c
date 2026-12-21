@@ -48,6 +48,19 @@
                   whose language group is not installed, such as Hungarian
                   technical on an English system) has its searches refused
                   with ERROR_INVALID_PARAMETER, as Windows 2000 refuses it.
+    linguistic    CompareStringEx / LCMapStringEx with the flags Windows
+                  Vista added (exnls_linguistic.c, exnls_compare.c,
+                  exnls_sortkey.c): the cases of test/linguistic_cases.h --
+                  480 comparisons and 160 sort keys with LINGUISTIC_IGNORECASE
+                  / LINGUISTIC_IGNOREDIACRITIC in 20 locales, with the answers
+                  Windows Vista SP2's own code gives on Windows 2000's sort
+                  tables (test/host/gen_linguistic_target_cases.py), keys
+                  measured and written; NORM_LINGUISTIC_CASING accepted and
+                  sorting as the locale's own sort; Vietnamese thorn sorted as
+                  "th" with the rest of the string compared (where Vista reads
+                  past its expansion buffer); Vista's flag and buffer errors.
+                  A locale this machine does not serve has its requests
+                  refused with ERROR_INVALID_PARAMETER.
   One "VISTANLS: PASS|FAIL <check> ..." line per check (console and COM1),
   "VISTANLS: RESULT pass=<n> fail=<m>" at the end; the exit code is the
   number of failures.
@@ -182,8 +195,12 @@ __declspec(dllimport) BOOL  WINAPI GetExitCodeThread(HANDLE, PDWORD);
 #define NORM_IGNORENONSPACE_        0x00000002UL
 #define LINGUISTIC_IGNORECASE_      0x00000010UL
 #define SORT_STRINGSORT_            0x00001000UL
+#define LINGUISTIC_IGNOREDIACRITIC_ 0x00000020UL
+#define NORM_LINGUISTIC_CASING_     0x08000000UL
+#define LCMAP_LOWERCASE_            0x00000100UL
 
 #include "findnls_cases.h"
+#include "linguistic_cases.h"
 
 /*---------------------------------------------------------------------------
   Output: console + COM1, hand-formatted (no C runtime).
@@ -943,6 +960,171 @@ static void CheckFindNls(void)
     Verdict(g_checkFailures == 0, "findnls", "(FindNLSString, FindNLSStringEx: Vista's answers on Windows 2000's tables)");
 }
 
+/*---------------------------------------------------------------------------
+  linguistic
+---------------------------------------------------------------------------*/
+static BOOL SameBytes(const BYTE *a, const BYTE *b, int count)
+{
+    int i;
+    for (i = 0; i < count; i++) if (a[i] != b[i]) return FALSE;
+    return TRUE;
+}
+
+/* One comparison against Vista's answer, or against the refusal of a locale
+   this machine does not serve. */
+static void ExpectComparison(const LINGUISTIC_COMPARE_CASE *expected, BOOL served, int caseIndex)
+{
+    int result;
+    DWORD error;
+    SetLastError(LINGUISTIC_ERROR_LEFT_ALONE);
+    result = CompareStringEx(expected->name, expected->flags, expected->first, expected->firstCount,
+                             expected->second, expected->secondCount, NULL, NULL, 0);
+    error = GetLastError();
+    if (served ? (result != expected->result || error != expected->lastError)
+               : (result != 0 || error != ERROR_INVALID_PARAMETER_)) {
+        Problem("comparison, case", expected->first, (DWORD)caseIndex);
+        Problem("   second / result", expected->second, (DWORD)result);
+        Problem("   error", NULL, error);
+    }
+}
+
+/* One sort key against Vista's: measured, then written. */
+static void ExpectSortKey(const LINGUISTIC_SORTKEY_CASE *expected, BOOL served, int caseIndex)
+{
+    static BYTE key[LINGUISTIC_SORT_KEY_ROOM];
+    int measured, written;
+    DWORD error;
+    SetLastError(LINGUISTIC_ERROR_LEFT_ALONE);
+    measured = LCMapStringEx(expected->name, expected->flags, expected->source, expected->sourceCount, NULL, 0,
+                             NULL, NULL, 0);
+    error = GetLastError();
+    if (!served) {
+        if (measured != 0 || error != ERROR_INVALID_PARAMETER_) Problem("unserved sort key, case", NULL, (DWORD)caseIndex);
+        return;
+    }
+    written = LCMapStringEx(expected->name, expected->flags, expected->source, expected->sourceCount,
+                            (LPWSTR)key, LINGUISTIC_SORT_KEY_ROOM, NULL, NULL, 0);
+    if (measured != expected->keyLength || written != expected->keyLength ||
+        error != LINGUISTIC_ERROR_LEFT_ALONE || !SameBytes(key, expected->key, expected->keyLength)) {
+        Problem("sort key, case", expected->source, (DWORD)caseIndex);
+        Problem("   measured", NULL, (DWORD)measured);
+        Problem("   written", NULL, (DWORD)written);
+    }
+}
+
+/* NORM_LINGUISTIC_CASING chooses Vista's variant sort for Turkish and Azeri
+   only; Windows 2000 has none, so the request sorts as the locale's own
+   sort does -- as Windows 2000's CompareStringW / LCMapStringW sort it. */
+static void ExpectLinguisticCasingAccepted(const WCHAR *name, LCID_ locale)
+{
+    static const WCHAR first[] = { 'S','t','r','a','s','s','e', 0 };
+    static const WCHAR second[] = { 'S','T','R','A', 0x00DF, 'E', 0 };
+    static const WCHAR dotted[] = { 'i', 0 }, capital[] = { 'I', 0 };
+    BYTE a[200], b[200];
+    int x, y;
+    x = CompareStringEx(name, NORM_LINGUISTIC_CASING_ | NORM_IGNORECASE_, first, -1, second, -1, NULL, NULL, 0);
+    y = CompareStringW(locale, NORM_IGNORECASE_, first, -1, second, -1);
+    if (x != y || x == 0) Problem("NORM_LINGUISTIC_CASING comparison", name, (DWORD)x);
+    x = CompareStringEx(name, NORM_LINGUISTIC_CASING_ | NORM_IGNORECASE_, dotted, 1, capital, 1, NULL, NULL, 0);
+    y = CompareStringW(locale, NORM_IGNORECASE_, dotted, 1, capital, 1);
+    if (x != y || x == 0) Problem("NORM_LINGUISTIC_CASING i/I", name, (DWORD)x);
+    x = LCMapStringEx(name, NORM_LINGUISTIC_CASING_ | LCMAP_SORTKEY_, first, -1, (LPWSTR)a, 200, NULL, NULL, 0);
+    y = LCMapStringW(locale, LCMAP_SORTKEY_, first, -1, (LPWSTR)b, 200);
+    if (x != y || x == 0 || !SameBytes(a, b, x)) Problem("NORM_LINGUISTIC_CASING sort key", name, (DWORD)x);
+}
+
+static void CheckLinguistic(void)
+{
+    /* Vietnamese: U+00FE "thorn" sorts as "th", a letter of its own there. */
+    static const WCHAR thornA[] = { 0x00FE, 'a', 0 }, thornB[] = { 0x00FE, 'b', 0 };
+    static const WCHAR tha[] = { 't', 'h', 'a', 0 };
+    static const WCHAR abc[] = { 'a','b','c', 0 }, upperAbc[] = { 'A','B','C', 0 };
+    static const WCHAR resume[] = { 'r','e','s','u','m','e', 0 };
+    static const WCHAR accentedResume[] = { 'R', 0x00E9, 's','u','m', 0x00E9, 0 };
+    int i, compareCases = (int)(sizeof(g_linguisticCompareCases) / sizeof(g_linguisticCompareCases[0]));
+    int keyCases = (int)(sizeof(g_linguisticSortKeyCases) / sizeof(g_linguisticSortKeyCases[0]));
+    int unserved = 0;
+    BYTE a[200], b[200];
+    DWORD lastLocale = 0;
+    BOOL served = FALSE;
+    int x, y;
+
+    g_checkFailures = 0;
+    for (i = 0; i < compareCases; i++) {
+        const LINGUISTIC_COMPARE_CASE *expected = &g_linguisticCompareCases[i];
+        if (expected->locale != lastLocale) {
+            lastLocale = expected->locale;
+            served = WindowsServesLocale(expected->locale);
+            if (!served) {
+                Emit("VISTANLS: INFO locale "); EmitHex(expected->locale);
+                Emit(" is not served by this Windows 2000: its comparisons and keys must be refused\n");
+            }
+        }
+        if (!served) unserved++;
+        ExpectComparison(expected, served, i);
+    }
+    lastLocale = 0;
+    for (i = 0; i < keyCases; i++) {
+        const LINGUISTIC_SORTKEY_CASE *expected = &g_linguisticSortKeyCases[i];
+        if (expected->locale != lastLocale) {
+            lastLocale = expected->locale;
+            served = WindowsServesLocale(expected->locale);
+        }
+        if (!served) unserved++;
+        ExpectSortKey(expected, served, i);
+    }
+
+    /* The flags themselves, in English. */
+    if (CompareStringEx(L"en-US", LINGUISTIC_IGNORECASE_, abc, -1, upperAbc, -1, NULL, NULL, 0) != 2)
+        Problem("LINGUISTIC_IGNORECASE abc/ABC", NULL, 0);
+    if (CompareStringEx(L"en-US", LINGUISTIC_IGNOREDIACRITIC_, accentedResume, -1, resume, -1, NULL, NULL, 0) != 3)
+        Problem("LINGUISTIC_IGNOREDIACRITIC keeps case", NULL, 0);
+    if (CompareStringEx(L"en-US", LINGUISTIC_IGNORECASE_ | LINGUISTIC_IGNOREDIACRITIC_, accentedResume, -1, resume, -1,
+                        NULL, NULL, 0) != 2)
+        Problem("both linguistic flags", NULL, 0);
+    x = LCMapStringEx(L"en-US", LCMAP_SORTKEY_ | LINGUISTIC_IGNORECASE_ | LINGUISTIC_IGNOREDIACRITIC_, accentedResume,
+                      -1, (LPWSTR)a, 200, NULL, NULL, 0);
+    y = LCMapStringEx(L"en-US", LCMAP_SORTKEY_ | LINGUISTIC_IGNORECASE_ | LINGUISTIC_IGNOREDIACRITIC_, resume, -1,
+                      (LPWSTR)b, 200, NULL, NULL, 0);
+    if (x == 0 || x != y || !SameBytes(a, b, x)) Problem("linguistic sort keys", NULL, (DWORD)x);
+
+    /* Vietnamese thorn (exnls_compare.c's header). */
+    if (WindowsServesLocale(0x042A)) {
+        if (CompareStringEx(L"vi-VN", LINGUISTIC_IGNORECASE_, thornA, -1, tha, -1, NULL, NULL, 0) != 2)
+            Problem("vi-VN thorn-a / tha", NULL, 0);
+        if (CompareStringEx(L"vi-VN", LINGUISTIC_IGNORECASE_, thornA, -1, thornA, -1, NULL, NULL, 0) != 2)
+            Problem("vi-VN thorn-a / itself", NULL, 0);
+        if (CompareStringEx(L"vi-VN", LINGUISTIC_IGNORECASE_, thornA, -1, thornB, -1, NULL, NULL, 0) != 1 ||
+            CompareStringEx(L"vi-VN", LINGUISTIC_IGNORECASE_, thornB, -1, thornA, -1, NULL, NULL, 0) != 3)
+            Problem("vi-VN thorn-a / thorn-b", NULL, 0);
+    }
+
+    /* NORM_LINGUISTIC_CASING, as .NET Framework 4 passes it everywhere. */
+    ExpectLinguisticCasingAccepted(L"en-US", 0x0409);
+    ExpectLinguisticCasingAccepted(L"de-DE", 0x0407);
+    if (WindowsServesLocale(0x041F)) ExpectLinguisticCasingAccepted(L"tr-TR", 0x041F);
+
+    /* Vista's errors: the flags (1004), then the room for a key (122). */
+    SetLastError(0);
+    if (CompareStringEx(L"en-US", NORM_IGNORECASE_ | LINGUISTIC_IGNORECASE_, abc, -1, abc, -1, NULL, NULL, 0) != 0 ||
+        GetLastError() != ERROR_INVALID_FLAGS_) Problem("both case flags", NULL, GetLastError());
+    SetLastError(0);
+    if (CompareStringEx(L"en-US", NORM_IGNORENONSPACE_ | LINGUISTIC_IGNOREDIACRITIC_, abc, -1, abc, -1, NULL, NULL, 0)
+        != 0 || GetLastError() != ERROR_INVALID_FLAGS_) Problem("both diacritic flags", NULL, GetLastError());
+    SetLastError(0);
+    if (LCMapStringEx(L"en-US", LCMAP_LOWERCASE_ | LINGUISTIC_IGNORECASE_, abc, -1, (LPWSTR)a, 100, NULL, NULL, 0) != 0 ||
+        GetLastError() != ERROR_INVALID_FLAGS_) Problem("linguistic flag without a key", NULL, GetLastError());
+    SetLastError(0);
+    if (LCMapStringEx(L"en-US", LCMAP_SORTKEY_ | LINGUISTIC_IGNORECASE_, abc, -1, (LPWSTR)a, 3, NULL, NULL, 0) != 0 ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER_) Problem("key room", NULL, GetLastError());
+
+    Emit("VISTANLS: INFO "); EmitDecimal((DWORD)(compareCases + keyCases - unserved));
+    Emit(" linguistic comparisons and sort keys checked, "); EmitDecimal((DWORD)unserved);
+    Emit(" refused with their unserved locale\n");
+    Verdict(g_checkFailures == 0, "linguistic",
+            "(CompareStringEx / LCMapStringEx with Vista's linguistic flags: Vista's answers on Windows 2000's tables)");
+}
+
 void start(void)
 {
     Emit("VISTANLS: START\n");
@@ -957,6 +1139,7 @@ void start(void)
     CheckNlsVersion();
     CheckUiLanguages();
     CheckFindNls();
+    CheckLinguistic();
     Emit("VISTANLS: RESULT pass="); EmitDecimal((DWORD)g_passed);
     Emit(" fail="); EmitDecimal((DWORD)g_failed); Emit("\n");
     ExitProcess((UINT)g_failed);

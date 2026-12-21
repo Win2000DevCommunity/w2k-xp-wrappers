@@ -1361,8 +1361,8 @@ Vista name, and a name is offered only for a locale the machine serves.
 - ✓ `EnumSystemLocalesEx` (Vista's reading of Nls\Locale, its Alternate Sorts and Language Groups: Windows locales whose language group is installed, then the alternate sorts) ‹kernel32.dll (new)›
 - ✓ `GetLocaleInfoEx` (Vista's checks, then Windows 2000's GetLocaleInfoW for the locale) ‹kernel32.dll (new)›
 - ✓ `GetCalendarInfoEx` ‹kernel32.dll (new)›
-- ✓ `CompareStringEx` (the Vista-only flags LINGUISTIC_IGNORECASE / LINGUISTIC_IGNOREDIACRITIC / NORM_LINGUISTIC_CASING not yet: B20) ‹kernel32.dll (new)›
-- ✓ `LCMapStringEx` (case and width mappings without a name from the invariant locale, as on Vista) ‹kernel32.dll (new)›
+- ✓ `CompareStringEx` (Vista's flag checks; LINGUISTIC_IGNORECASE / LINGUISTIC_IGNOREDIACRITIC through Vista's LongCompareStringW, ported; NORM_LINGUISTIC_CASING sorts with the locale's own sort: B20) ‹kernel32.dll (new)›
+- ✓ `LCMapStringEx` (case and width mappings without a name from the invariant locale, as on Vista; LCMapStringWorker's argument and flag checks; sort keys with LINGUISTIC_IGNORECASE / LINGUISTIC_IGNOREDIACRITIC through Vista's MapSortKey, ported) ‹kernel32.dll (new)›
 - ✓ `GetDateFormatEx` (Vista's 255-character picture limit and its Hijri calendar override) ‹kernel32.dll (new)›
 - ✓ `GetTimeFormatEx` ‹kernel32.dll (new)›
 - ✓ `GetNumberFormatEx` (a value that is its own output buffer refused, as on Vista) ‹kernel32.dll (new)›
@@ -1383,6 +1383,16 @@ code in the CPU emulator on Windows 2000's tables: 77,953 searches in 27 locales
 
 - ✓ `FindNLSString` (FIND_FROMSTART / FROMEND / STARTSWITH / ENDSWITH with every comparison flag; Vista's argument, flag and locale errors and its quirks; an expansion is its own entry under NORM_IGNORENONSPACE, as Windows 2000 sorts it) ‹kernel32.dll (new)›
 - ✓ `FindNLSStringEx` (by locale name; the version information, reserved and sort handle unused, as on Vista) ‹kernel32.dll (new)›
+
+Windows Vista's linguistic comparison flags (`modules/exnls/exnls_linguistic.c`, `exnls_compare.c`,
+`exnls_sortkey.c`; DEFERRED_LOWLEVEL.md B20): CompareStringEx and LCMapStringEx check every request's
+flags as Vista SP2's CompareStringWorker / LCMapStringWorker do; LINGUISTIC_IGNORECASE and
+LINGUISTIC_IGNOREDIACRITIC run Vista SP2's own comparison (LongCompareStringW) and sort-key
+(MapSortKey) engines, ported, over the weights Windows 2000's CompareStringW uses for the locale;
+NORM_LINGUISTIC_CASING, which .NET Framework 4 passes with every comparison, sorts with the locale's
+own sort (Windows 2000 has no Turkish / Azeri variant). Compared with Vista's code in the CPU
+emulator on Windows 2000's tables: every comparison, sort key and flag check in 28 locales identical,
+but for the Vietnamese expansions where Vista reads past its buffer (held to consistency instead).
 
 ## `exurlmon` — URLMON.DLL  (4 exports: 4 reached by programs)
 

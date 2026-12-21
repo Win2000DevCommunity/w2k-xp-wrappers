@@ -140,6 +140,15 @@ reaches ExWerFault, which hands it to the debugger that was set before the insta
 Dr. Watson on most machines) -- for Office nothing changes. The installer's transcript shows the
 step as "Windows Vista application recovery and restart ... Done".
 
+**... and with Windows Vista's locale functions**, which come with ExWrapper too (ExNls, through the
+augmented kernel32.dll: the named-locale functions, FindNLSString / FindNLSStringEx, and
+CompareStringEx / LCMapStringEx with Vista's linguistic flags -- see `DEFERRED_LOWLEVEL.md`, B20).
+MSO.DLL has a table of them (FindNLSStringEx, CompareStringOrdinal, CompareStringEx,
+GetLocaleInfoEx, LocaleNameToLCID, ...) that it fills only on Windows Vista and later (it checks
+that the major version is 6 or more first); with the Windows XP version ExCompat shows Office it
+keeps using the LCID functions, as on Windows XP -- for Office nothing changes. Programs built for
+Windows Vista and later are the ones that use them.
+
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
 `InstallOSppMof` 1603 (ExCompat) included; an older `ExWrapperSetup.exe` has neither. Installing

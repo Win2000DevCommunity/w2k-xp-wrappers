@@ -174,7 +174,9 @@ int WINAPI ExNlsCompareStringEx(LPCWSTR localeName, DWORD flags, LPCWSTR first, 
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    return ExNlsCompareStringW(locale, flags, first, firstCount, second, secondCount);
+    /* Vista's flags -- NORM_LINGUISTIC_CASING, LINGUISTIC_IGNORECASE,
+       LINGUISTIC_IGNOREDIACRITIC -- and its checks (exnls_linguistic.c). */
+    return ExNlsVistaCompareString(locale, flags, first, firstCount, second, secondCount);
 }
 
 int WINAPI ExNlsLCMapStringEx(LPCWSTR localeName, DWORD flags, LPCWSTR source, int sourceCount,
@@ -187,7 +189,8 @@ int WINAPI ExNlsLCMapStringEx(LPCWSTR localeName, DWORD flags, LPCWSTR source, i
     if (localeName == NULL && (flags & ~EXNLS_LOCALE_FREE_MAP_FLAGS) == 0) locale = EXNLS_LOCALE_INVARIANT;
     else locale = ExNlsLocaleFromName(localeName);
     if (locale == 0) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-    return ExNlsLCMapStringW(locale, flags, source, sourceCount, destination, destinationCount);
+    /* LCMapStringWorker's checks and Vista's flags (exnls_linguistic.c). */
+    return ExNlsVistaMapString(locale, flags, source, sourceCount, destination, destinationCount);
 }
 
 /*---------------------------------------------------------------------------

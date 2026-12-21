@@ -504,6 +504,9 @@ typedef struct _EXNLS_SORT_TABLES {
     DWORD                      threeCharacterCount;
     WCHAR                      lowestCompressionCharacter;   /* every character of every compression */
     WCHAR                      highestCompressionCharacter;  /* lies in this range                   */
+    BOOL                       reverseDiacritics;      /* French: diacritics weigh from the end    */
+    BOOL                       koreanScriptOrder;      /* Korean: Hangul sorts before other letters */
+    const BYTE                *koreanScriptWeights;    /* script member -> its place in that order */
 } EXNLS_SORT_TABLES;
 
 /* The tables Windows 2000's CompareStringW sorts `locale` with (an LCID
@@ -513,5 +516,20 @@ const EXNLS_SORT_TABLES *ExNlsSortTables(LCID locale);
 
 /* Unmap every sort table (DLL_PROCESS_DETACH by FreeLibrary). */
 void ExNlsReleaseSortTables(void);
+
+/* Windows Vista's comparison flags (exnls_linguistic.c): CompareStringEx and
+   LCMapStringEx after their locale checks -- Vista's flag checks,
+   NORM_LINGUISTIC_CASING, and LINGUISTIC_IGNORECASE /
+   LINGUISTIC_IGNOREDIACRITIC served by Vista's own sorting code ported over
+   Windows 2000's tables: LongCompareStringW (exnls_compare.c) and MapSortKey
+   (exnls_sortkey.c). */
+int ExNlsVistaCompareString(LCID locale, DWORD flags, LPCWSTR first, int firstCount,
+                            LPCWSTR second, int secondCount);
+int ExNlsVistaMapString(LCID locale, DWORD flags, LPCWSTR source, int sourceCount,
+                        LPWSTR destination, int destinationCount);
+int ExNlsLinguisticCompareString(LCID locale, DWORD flags, LPCWSTR first, int firstCount,
+                                 LPCWSTR second, int secondCount);
+int ExNlsLinguisticSortKey(LCID locale, DWORD flags, LPCWSTR source, int sourceCount,
+                           BYTE *sortKey, int sortKeyBytes);
 
 #endif /* EXWRAPPER_EXNLS_PRIVATE_H */

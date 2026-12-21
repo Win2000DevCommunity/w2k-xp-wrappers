@@ -1656,11 +1656,62 @@ it on Vista and later.
   on an English Windows 2000 without the Central Europe group is ERROR_INVALID_PARAMETER for
   FindNLSString, has no name, and Windows 2000's own CompareStringW refuses it too.
 
-**Not yet:** the Vista-only comparison flags LINGUISTIC_IGNORECASE, LINGUISTIC_IGNOREDIACRITIC and
-NORM_LINGUISTIC_CASING for CompareStringEx / LCMapStringEx, which Windows 2000's CompareStringW /
-LCMapStringW still refuse with ERROR_INVALID_FLAGS: the same port of Vista's comparison engine
-(LongCompareStringW 77E378AF, MapSortKey 77E3D85D) over the tables `exnls_sorttables.c` already
-maps is the next step.
+**CompareStringEx / LCMapStringEx with Vista's linguistic flags -- DONE (2026-12-21): Vista SP2's
+comparison and sort-key engines, ported, over Windows 2000's own sorting weights**
+(`modules/exnls/exnls_linguistic.c`, `exnls_compare.c`, `exnls_sortkey.c`, with the tables of
+`exnls_sorttables.c`). Vista added three comparison flags Windows 2000's CompareStringW /
+LCMapStringW refuse with ERROR_INVALID_FLAGS: NORM_LINGUISTIC_CASING (.NET Framework 4 passes it
+with every comparison, sort key and search it asks Windows for: CompareInfo.GetNativeCompareFlags),
+LINGUISTIC_IGNORECASE and LINGUISTIC_IGNOREDIACRITIC (case and diacritics ignored only where the
+script has them as linguistic properties: script members up to 0x14 -- Latin, Greek, Cyrillic,
+Armenian, Hebrew, Arabic, Devanagari ...).
+* *Vista's checks, in Vista's order.* CompareStringEx (77E401D3): the locale and both strings
+  (ERROR_INVALID_PARAMETER), LOCALE_USE_CP_ACP dropped (CompareStringWorker 77E39C52), then
+  LongCompareStringW's flag rules (any of 0xA7FCEFC8, NORM_IGNORECASE with LINGUISTIC_IGNORECASE,
+  NORM_IGNORENONSPACE with LINGUISTIC_IGNOREDIACRITIC: ERROR_INVALID_FLAGS); a negative count is a
+  NUL-terminated string. LCMapStringEx: LCMapStringWorker's (77E3B42D) argument checks (no source,
+  a source count of 0, a negative destination count, no destination for a non-zero count, a mapping
+  in place other than a pure case mapping) and its flag rules (0xB008E0C8 refused; comparison flags
+  never beside a string mapping and, all but NORM_IGNORENONSPACE / NORM_IGNORESYMBOLS, only with
+  LCMAP_SORTKEY; one of lower case / upper case / sort key; kana, width and Chinese mappings never
+  two of a kind nor beside a key; the linguistic flags only with LCMAP_SORTKEY; LCMAP_LINGUISTIC_CASING
+  only with a case mapping), Vista's own bit test for "two of a group" kept as Vista computes it.
+* *NORM_LINGUISTIC_CASING chooses Vista's locale, nothing more:* CompareStringEx and LCMapStringEx
+  pass it to GetNamedLocaleHashNode, which picks a variant sort for Turkish and Azeri (sort ID 9,
+  their "i" and "I" not a case pair); LongCompareStringW and MapSortKey never read it again.
+  Windows 2000 has no such variant, so the request sorts with the locale's own sort -- as
+  FindNLSString does -- and the flag is removed before Windows 2000's routine sees it. Every request
+  without a linguistic flag goes, unchanged, to the routine Windows 2000 has for it (ExNls's LCID
+  entry points: the invariant locale, then Windows 2000's own CompareStringW / LCMapStringW), so what
+  Windows 2000 sorted before, it sorts the same way now.
+* *LINGUISTIC_IGNORECASE / LINGUISTIC_IGNOREDIACRITIC are Vista's engines.* They change the
+  weights a comparison looks at, so Windows 2000's routines cannot serve them: a comparison runs
+  the port of LongCompareStringW (77E378AF; `exnls_compare.c`: the two strings walked one sorting
+  element at a time -- a character's weight, a compression of two or three characters (Hungarian's
+  doubled ones included), one character of an expansion -- the first Unicode-weight difference
+  deciding, diacritic (French: the last one), case, kana and punctuation differences remembered and
+  deciding in Vista's order, combining marks adding their weight to the element before them,
+  Japanese repeat and length marks taking the kana before them, the identical-prefix shortcut of
+  locales without compressions), a sort key the port of MapSortKey (77E3D85D; `exnls_sortkey.c`:
+  Vista's five sections -- Unicode weights, diacritics (trailing ones trimmed, French reversed),
+  case, the kana rows, the word sort's special weights for punctuation -- the stack buffer for up
+  to 0x40 characters, the process heap beyond, LCMAP_BYTEREV, ERROR_INSUFFICIENT_BUFFER as Vista
+  measures). Korean sorts in Windows 2000's script order (Hangul before the other scripts: the order
+  Windows 2000's InitKoreanWeights 7C4F1248 builds from sorttbls.nls's multiple-weights table, the
+  same as Vista's InitKoreanWeights 77E14A9C), for every Korean locale (LANGID 0x0412), as Windows
+  2000 applies it.
+* *Deviations, by design.* (1) Vista's comparison does not stop at the end of its two-character
+  expansion buffer: its stack holds the second side's buffer right before the first side's, then
+  the two expansion counters, and a side that reads past its buffer reads those. With Windows 2000's
+  tables that happens in Vietnamese, where U+00FE "thorn" expands to "th" and "th" is a compression
+  (a letter of its own): the compression uses up the buffer, and Vista then compares the other
+  side's counter or buffer instead of the rest of the string -- it finds thorn-"a" less than itself,
+  which no sort can work with (.NET's Array.Sort reports such a comparer as inconsistent). The port
+  sorts the expansion as Vista means it to: the compression uses up the expansion's characters and
+  the comparison goes on with the rest of the string (thorn-"a" equals "tha" under
+  LINGUISTIC_IGNORECASE). (2) No character of Windows 2000's tables has the script members of old
+  Hangul jamo (4) and CJK Extension A (5), so those paths of Vista's are not part of the port.
+  (3) The Turkish / Azeri linguistic-casing sort, above.
 
 **Validation.** `test/host/exnls_hosttest.py` (2064 checks: Windows XP's invariant-locale record,
 now with Vista's answers for the types Vista added, and every named function, resolution,
@@ -1692,6 +1743,33 @@ LCID and by name plus Vista's error cases. On the Windows 2000 SP4 + Rollup 1 VM
 through ExWrapperSetup, 2026-12-21: one processor and two processors, VISTANLS pass=11 fail=0
 (570 cases checked by LCID and by name, the 30 of Hungarian technical refused with their locale,
 which an English Windows 2000 does not serve), PINTEST pass=2, VISTASYN pass=20.
+
+The linguistic flags of CompareStringEx / LCMapStringEx (2026-12-21) were compared the same way
+with **Vista SP2's own CompareStringWorker and LCMapStringWorker** (`test/host/exnls_linguistic_vista_hosttest.py`:
+Vista's code reaching LongCompareStringW and MapSortKey with its fast paths, its argument and flag
+checks and its byte reversal; Vista's locale node given the locale's reverse-diacritic flag and,
+for Korean, the Korean sort flag; its table block the Korean script order built by Vista's own
+InitKoreanWeights, which on Windows 2000's data is the order Windows 2000 builds; a process heap
+for keys of more than 0x40 characters): in 28 locales -- every sort Windows 2000 treats apart,
+the six CJK ideograph tables included -- 140,000 comparisons, 504,344 sort keys (each with room to
+spare, exactly the room, a byte short and none) and 140,000 checks of LCMapStringEx's flags and
+arguments identical, the strings drawn from each locale's compressions, expansions, kana with
+their marks, combining marks, symbols, long strings (the heap path), NULs inside counted strings,
+and letters whose twin differs only in diacritic or case on either side of the flags' reach
+(Arabic, Devanagari; Bengali, Gurmukhi, Georgian; Hangul jamo); 653 comparisons of the Vietnamese
+deviation (1) set aside and held to consistency instead (each string equal to itself, the two
+orders opposite), and the deviation's own answers checked. Mutation testing: fourteen mutants
+(the order of the remembered differences, the flags' reach, the Korean order in comparisons and
+in the table, the remainder's symbols, the compression lengths' order, the expansion-compression
+rule, a case mask, a kana row, French keys, the byte reversal, the refused flags, a group check,
+the in-place check) -- each caught. `test/host/gen_linguistic_target_cases.py` writes 480
+comparisons and 160 sort keys with Vista's answers into `test/linguistic_cases.h` for VISTANLS's
+twelfth check, `linguistic`, which also checks NORM_LINGUISTIC_CASING against Windows 2000's own
+CompareStringW / LCMapStringW (English, German, Turkish), the Vietnamese thorn, and Vista's flag
+and buffer errors. On the Windows 2000 SP4 + Rollup 1 VM after an upgrade through ExWrapperSetup,
+2026-12-21: one processor and two processors, VISTANLS pass=12 fail=0 (608 linguistic comparisons
+and keys checked, the 32 of Hungarian technical refused with their locale), PINTEST pass=2,
+VISTASYN pass=20; the machines start, run and power down as before.
 
 ### B21. Windows Vista's application recovery and restart -- DONE (Vista SP2's registration in ExKernel, its crash-time recovery and restart in ExWerFault, the AeDebug crash handler; 2026-12-21)
 `kernel32`: RegisterApplicationRecoveryCallback, UnregisterApplicationRecoveryCallback,
