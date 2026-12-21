@@ -13,11 +13,12 @@
   Windows 2000 has no such locale: every one of those calls fails there with
   ERROR_INVALID_PARAMETER, so a comparison never matches.
 
-  ExWrapper's kernel32 redirects the locale functions to ExKernel, which
+  ExWrapper's kernel32 redirects the locale functions to ExNls, which
   implements the invariant locale the way Windows XP defines it
-  (modules/exkernel/exkernel_invariant.c). This program checks, on the
-  installed system, that every locale function answers for LOCALE_INVARIANT
-  exactly as Windows XP SP3 does:
+  (modules/exnls: exnls_localeinfo.c, exnls_sorting.c, exnls_formats.c,
+  exnls_enum.c, with Windows XP's data in exnls_invariant_data.c). This
+  program checks, on the installed system, that every locale function
+  answers for LOCALE_INVARIANT exactly as Windows XP SP3 does:
 
     * locale-info:   GetLocaleInfoW/A for every locale type Windows XP knows
                      (strings, LOCALE_RETURN_NUMBER, LOCALE_USE_CP_ACP, the
@@ -40,8 +41,14 @@
   The expected values are Windows XP SP3's own answers, recorded by running
   this program in its "dump" mode on Windows XP (see test/nlsinvariant_xp.h
   and tools/nlsinvariant_reference.py, which turns such a dump into that
-  header). Run with the argument "dump" it prints every observation as
-  "NLSINV: <key>=<value>" instead of judging it.
+  header) -- but for the types Windows Vista added (LOCALE_SNAME ..
+  LOCALE_SLANGDISPLAYNAME, CAL_SSHORTESTDAYNAME1), which Windows XP refuses
+  with ERROR_INVALID_FLAGS and ExWrapper answers for every locale with
+  Windows Vista SP2's data (DEFERRED_LOWLEVEL.md B20): for those the
+  expected values are Vista's answers for the invariant locale
+  (g_vistaInvariantAnswers, the same values test/host/exnls_hosttest.py
+  holds ExNls to). Run with the argument "dump" it prints every observation
+  as "NLSINV: <key>=<value>" instead of judging it.
 
   Results go to the console and to COM1: "NLSINV: PASS|FAIL <group> ..."
   lines, then "NLSINV: RESULT pass=<n> fail=<m>"; the exit code is the number
@@ -343,9 +350,133 @@ static BOOL TextEqual(const char *a, const char *b)
     return *a == *b;
 }
 
+/* Windows Vista SP2's answers for the invariant locale's types Vista added
+   (see the file header): they replace Windows XP's ERROR_INVALID_FLAGS. */
+static const struct { const char *key; const char *value; } g_vistaInvariantAnswers[] = {
+    { "gliw:005C", "ret=1 val=" },
+    { "gliw-nouser:005C", "ret=1 len=1" },
+    { "gliw-size:005C", "ret=1" },
+    { "gliw-num:005C", "ret=0 err=1004" },
+    { "glia:005C", "ret=1 val=" },
+    { "glia-acp:005C", "ret=1 len=1" },
+    { "gliw:005D", "ret=9 val=HH:mm:ss" },
+    { "gliw-nouser:005D", "ret=9 len=9" },
+    { "gliw-size:005D", "ret=9" },
+    { "gliw-num:005D", "ret=0 err=1004" },
+    { "glia:005D", "ret=9 val=HH:mm:ss" },
+    { "glia-acp:005D", "ret=9 len=9" },
+    { "gliw:005E", "ret=14 val=0409:00000409" },
+    { "gliw-nouser:005E", "ret=14 len=14" },
+    { "gliw-size:005E", "ret=14" },
+    { "gliw-num:005E", "ret=0 err=1004" },
+    { "glia:005E", "ret=14 val=0409:00000409" },
+    { "glia-acp:005E", "ret=14 len=14" },
+    { "gliw:0060", "ret=3 val=Mo" },
+    { "gliw-nouser:0060", "ret=3 len=3" },
+    { "gliw-size:0060", "ret=3" },
+    { "gliw-num:0060", "ret=0 err=1004" },
+    { "glia:0060", "ret=3 val=Mo" },
+    { "glia-acp:0060", "ret=3 len=3" },
+    { "gliw:0061", "ret=3 val=Tu" },
+    { "gliw-nouser:0061", "ret=3 len=3" },
+    { "gliw-size:0061", "ret=3" },
+    { "gliw-num:0061", "ret=0 err=1004" },
+    { "glia:0061", "ret=3 val=Tu" },
+    { "glia-acp:0061", "ret=3 len=3" },
+    { "gliw:0062", "ret=3 val=We" },
+    { "gliw-nouser:0062", "ret=3 len=3" },
+    { "gliw-size:0062", "ret=3" },
+    { "gliw-num:0062", "ret=0 err=1004" },
+    { "glia:0062", "ret=3 val=We" },
+    { "glia-acp:0062", "ret=3 len=3" },
+    { "gliw:0063", "ret=3 val=Th" },
+    { "gliw-nouser:0063", "ret=3 len=3" },
+    { "gliw-size:0063", "ret=3" },
+    { "gliw-num:0063", "ret=0 err=1004" },
+    { "glia:0063", "ret=3 val=Th" },
+    { "glia-acp:0063", "ret=3 len=3" },
+    { "gliw:0064", "ret=3 val=Fr" },
+    { "gliw-nouser:0064", "ret=3 len=3" },
+    { "gliw-size:0064", "ret=3" },
+    { "gliw-num:0064", "ret=0 err=1004" },
+    { "glia:0064", "ret=3 val=Fr" },
+    { "glia-acp:0064", "ret=3 len=3" },
+    { "gliw:0065", "ret=3 val=Sa" },
+    { "gliw-nouser:0065", "ret=3 len=3" },
+    { "gliw-size:0065", "ret=3" },
+    { "gliw-num:0065", "ret=0 err=1004" },
+    { "glia:0065", "ret=3 val=Sa" },
+    { "glia-acp:0065", "ret=3 len=3" },
+    { "gliw:0066", "ret=3 val=Su" },
+    { "gliw-nouser:0066", "ret=3 len=3" },
+    { "gliw-size:0066", "ret=3" },
+    { "gliw-num:0066", "ret=0 err=1004" },
+    { "glia:0066", "ret=3 val=Su" },
+    { "glia-acp:0066", "ret=3 len=3" },
+    { "gliw:0067", "ret=4 val=ivl" },
+    { "gliw-nouser:0067", "ret=4 len=4" },
+    { "gliw-size:0067", "ret=4" },
+    { "gliw-num:0067", "ret=0 err=1004" },
+    { "glia:0067", "ret=4 val=ivl" },
+    { "glia-acp:0067", "ret=4 len=4" },
+    { "gliw:0068", "ret=1 val=" },
+    { "gliw-nouser:0068", "ret=1 len=1" },
+    { "gliw-size:0068", "ret=1" },
+    { "gliw-num:0068", "ret=0 err=1004" },
+    { "glia:0068", "ret=1 val=" },
+    { "glia-acp:0068", "ret=1 len=1" },
+    { "gliw:0069", "ret=4 val=NaN" },
+    { "gliw-nouser:0069", "ret=4 len=4" },
+    { "gliw-size:0069", "ret=4" },
+    { "gliw-num:0069", "ret=0 err=1004" },
+    { "glia:0069", "ret=4 val=NaN" },
+    { "glia-acp:0069", "ret=4 len=4" },
+    { "gliw:006A", "ret=9 val=Infinity" },
+    { "gliw-nouser:006A", "ret=9 len=9" },
+    { "gliw-size:006A", "ret=9" },
+    { "gliw-num:006A", "ret=0 err=1004" },
+    { "glia:006A", "ret=9 val=Infinity" },
+    { "glia-acp:006A", "ret=9 len=9" },
+    { "gliw:006B", "ret=10 val=-Infinity" },
+    { "gliw-nouser:006B", "ret=10 len=10" },
+    { "gliw-size:006B", "ret=10" },
+    { "gliw-num:006B", "ret=0 err=1004" },
+    { "glia:006B", "ret=10 val=-Infinity" },
+    { "glia-acp:006B", "ret=10 len=10" },
+    { "gliw:006C", "ret=6 val=Latn;" },
+    { "gliw-nouser:006C", "ret=6 len=6" },
+    { "gliw-size:006C", "ret=6" },
+    { "gliw-num:006C", "ret=0 err=1004" },
+    { "glia:006C", "ret=6 val=Latn;" },
+    { "glia-acp:006C", "ret=6 len=6" },
+    { "gliw:006D", "ret=1 val=" },
+    { "gliw-nouser:006D", "ret=1 len=1" },
+    { "gliw-size:006D", "ret=1" },
+    { "gliw-num:006D", "ret=0 err=1004" },
+    { "glia:006D", "ret=1 val=" },
+    { "glia-acp:006D", "ret=1 len=1" },
+    { "gliw:006E", "ret=1 val=" },
+    { "gliw-nouser:006E", "ret=1 len=1" },
+    { "gliw-size:006E", "ret=1" },
+    { "gliw-num:006E", "ret=0 err=1004" },
+    { "glia:006E", "ret=1 val=" },
+    { "glia-acp:006E", "ret=1 len=1" },
+    { "gliw:006F", "ret=19 val=Invariant Language" },
+    { "gliw-nouser:006F", "ret=19 len=19" },
+    { "gliw-size:006F", "ret=19" },
+    { "gliw-num:006F", "ret=0 err=1004" },
+    { "glia:006F", "ret=19 val=Invariant Language" },
+    { "glia-acp:006F", "ret=19 len=19" },
+    { "glia-badtype:005C", "ret=1" },          /* the result alone: this probe records no value */
+    { "calw:31", "ret=3 val=Mo" },
+    { "cala:31", "ret=3 val=Mo" },
+};
+
 static const char *ExpectedValue(const char *key)
 {
     DWORD i;
+    for (i = 0; i < sizeof(g_vistaInvariantAnswers) / sizeof(g_vistaInvariantAnswers[0]); i++)
+        if (TextEqual(g_vistaInvariantAnswers[i].key, key)) return g_vistaInvariantAnswers[i].value;
     for (i = 0; i < sizeof(g_xpReference) / sizeof(g_xpReference[0]); i++)
         if (TextEqual(g_xpReference[i].key, key)) return g_xpReference[i].value;
     return NULL;
@@ -382,7 +513,7 @@ static void Observe(const char *key)
     g_groupFailed++;
     g_failed++;
     Put("NLSINV: FAIL "); Put(g_group); Put(" "); Put(key);
-    Put(" expected=["); Put(expected ? expected : "(no XP reference)"); Put("] got=["); Put(g_value); Put("]");
+    Put(" expected=["); Put(expected ? expected : "(no reference)"); Put("] got=["); Put(g_value); Put("]");
     EndLine();
 }
 

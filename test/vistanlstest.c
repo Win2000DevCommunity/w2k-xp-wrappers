@@ -76,6 +76,12 @@
                   as GetCalendarInfoEx answers them; a procedure's FALSE
                   stops; an enumeration inside a procedure keeps both lParams
                   apart; Vista's errors.
+    duration      GetDurationFormat / GetDurationFormatEx (exnls_duration.c):
+                  pictures of every unit with the values Vista's code gives
+                  (the largest unit unbounded, the smaller ones bounded, the
+                  fraction cut or padded, quoted text), a SYSTEMTIME, the
+                  locale's own picture (LOCALE_SDURATION) by name and by
+                  LCID, the size needed, Vista's errors.
   One "VISTANLS: PASS|FAIL <check> ..." line per check (console and COM1),
   "VISTANLS: RESULT pass=<n> fail=<m>" at the end; the exit code is the
   number of failures.
@@ -143,6 +149,10 @@ __declspec(dllimport) BOOL  WINAPI EnumTimeFormatsEx(TIMEFMT_ENUMPROCEX_ proc, L
                                                      LPARAM parameter);
 __declspec(dllimport) BOOL  WINAPI EnumCalendarInfoExEx(CALINFO_ENUMPROCEXEX_ proc, LPCWSTR name, DWORD calendar,
                                                         LPCWSTR reserved, DWORD type, LPARAM parameter);
+__declspec(dllimport) int   WINAPI GetDurationFormat(LCID_ locale, DWORD flags, const SYSTEMTIME *time,
+                                                     ULONGLONG ticks, LPCWSTR picture, LPWSTR out, int size);
+__declspec(dllimport) int   WINAPI GetDurationFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *time,
+                                                       ULONGLONG ticks, LPCWSTR picture, LPWSTR out, int size);
 
 /* Windows 2000's own. */
 typedef BOOL (CALLBACK *DATEFMT_ENUMPROCEXW_)(LPWSTR format, DWORD calendar);
@@ -1453,6 +1463,86 @@ static void CheckEnumEx(void)
             "(EnumDateFormatsExEx, EnumTimeFormatsEx, EnumCalendarInfoExEx: the LCID forms' values with the lParam)");
 }
 
+/*---------------------------------------------------------------------------
+  duration
+---------------------------------------------------------------------------*/
+/* 1 day, 2 hours, 3 minutes, 4.5678 seconds, in 100-nanosecond ticks. */
+#define SAMPLE_DURATION_TICKS 937845678000ULL
+
+static void ExpectDuration(const WCHAR *picture, const WCHAR *expected)
+{
+    WCHAR out[100];
+    int result = GetDurationFormatEx(L"en-US", 0, NULL, SAMPLE_DURATION_TICKS, picture, out, 100);
+    if (result != TextLength(expected) + 1 || !SameText(out, expected)) Problem("GetDurationFormatEx", picture, (DWORD)result);
+    if (GetDurationFormatEx(L"en-US", 0, NULL, SAMPLE_DURATION_TICKS, picture, NULL, 0) != result)
+        Problem("GetDurationFormatEx size", picture, (DWORD)result);
+}
+
+static void CheckDuration(void)
+{
+    static const SYSTEMTIME sample = { 0, 0, 0, 1, 2, 3, 4, 567 };   /* wDay 1, 02:03:04.567 */
+    WCHAR out[100], other[100], picture[100];
+    int result;
+
+    g_checkFailures = 0;
+    ExpectDuration(L"d hh:mm:ss.fff", L"1 02:03:04.567");
+    ExpectDuration(L"h:mm", L"26:03");
+    ExpectDuration(L"HH:mm:ss", L"26:03:04");
+    ExpectDuration(L"m", L"1563");
+    ExpectDuration(L"s.ff", L"93784.56");
+    ExpectDuration(L"ss.fffffffff", L"93784.567800000");    /* no minutes: the seconds are not bounded */
+    ExpectDuration(L"fffffffff", L"93784567800000");
+    ExpectDuration(L"'Time: 'hh'h'", L"Time: 26h");
+    ExpectDuration(L"''h' o''clock'", L"26 o'clock");
+    ExpectDuration(L"dd", L"01");
+    ExpectDuration(L"", L"");
+    /* A SYSTEMTIME, by LCID and by name. */
+    result = GetDurationFormat(0x0409, 0, &sample, 0, L"d hh:mm:ss.fff", out, 100);
+    if (result != 15 || !SameText(out, L"1 02:03:04.567")) Problem("GetDurationFormat SYSTEMTIME", out, (DWORD)result);
+    /* The locale's own picture (LOCALE_SDURATION), for a few locales. */
+    {
+        static const struct { const WCHAR *name; LCID_ locale; } locales[] = {
+            { L"en-US", 0x0409 }, { L"de-DE", 0x0407 }, { L"ja-JP", 0x0411 }, { L"", 0x007F },
+        };
+        int i;
+        for (i = 0; i < (int)(sizeof(locales) / sizeof(locales[0])); i++) {
+            if (GetLocaleInfoEx(locales[i].name, LOCALE_SDURATION_, picture, 100) == 0) {
+                Problem("LOCALE_SDURATION", locales[i].name, GetLastError());
+                continue;
+            }
+            result = GetDurationFormatEx(locales[i].name, 0, NULL, SAMPLE_DURATION_TICKS, NULL, out, 100);
+            if (result == 0 || GetDurationFormatEx(locales[i].name, 0, NULL, SAMPLE_DURATION_TICKS, picture, other, 100)
+                != result || !SameText(out, other))
+                Problem("the locale's picture", locales[i].name, (DWORD)result);
+            if (GetDurationFormat(locales[i].locale, 0, NULL, SAMPLE_DURATION_TICKS, NULL, other, 100) != result ||
+                !SameText(out, other))
+                Problem("GetDurationFormat by LCID", locales[i].name, (DWORD)result);
+        }
+    }
+    /* Vista's errors. */
+    SetLastError(0);
+    if (GetDurationFormatEx(L"en-US", 0, &sample, 5, NULL, out, 100) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("both durations", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDurationFormatEx(L"en-US", 0, NULL, 5, NULL, out, -1) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("negative size", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDurationFormatEx(L"en-US", 0, NULL, 5, NULL, NULL, 10) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("no buffer", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDurationFormatEx(L"xx-YY", 0, NULL, 5, NULL, out, 100) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("unknown name", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDurationFormatEx(L"en-US", 0x80000000UL, NULL, 5, NULL, out, 100) != 0 ||
+        GetLastError() != ERROR_INVALID_FLAGS_) Problem("LOCALE_NOUSEROVERRIDE", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDurationFormatEx(L"en-US", 0, NULL, SAMPLE_DURATION_TICKS, L"hh:mm", out, 5) != 0 ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER_) Problem("short buffer", NULL, GetLastError());
+    if (GetDurationFormatEx(L"en-US", 0x40000000UL, NULL, SAMPLE_DURATION_TICKS, L"hh:mm", out, 6) != 6 ||
+        !SameText(out, L"26:03")) Problem("LOCALE_USE_CP_ACP, exact size", out, 0);
+    Verdict(g_checkFailures == 0, "duration", "(GetDurationFormat, GetDurationFormatEx: Vista's pictures and errors)");
+}
+
 void start(void)
 {
     Emit("VISTANLS: START\n");
@@ -1470,6 +1560,7 @@ void start(void)
     CheckLinguistic();
     CheckOrdinal();
     CheckEnumEx();
+    CheckDuration();
     Emit("VISTANLS: RESULT pass="); EmitDecimal((DWORD)g_passed);
     Emit(" fail="); EmitDecimal((DWORD)g_failed); Emit("\n");
     ExitProcess((UINT)g_failed);

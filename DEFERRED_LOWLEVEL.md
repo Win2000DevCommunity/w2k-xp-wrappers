@@ -1760,10 +1760,45 @@ functions); programs built for Vista call them directly.
   rule below 'a', the order of the lengths, the bIgnoreCase check and the counts each caught (the
   one survivor, 'z' upper-cased through the table, is equivalent: the table maps 'z' to 'Z').
 
+**GetDurationFormat / GetDurationFormatEx -- DONE (2026-12-21)** (`modules/exnls/exnls_duration.c`;
+the augmented kernel32 forwards both names to ExNls). A duration -- 100-nanosecond ticks, or a
+SYSTEMTIME read as days, hours, minutes, seconds and milliseconds -- written with a picture ("h:mm:ss",
+"d' days 'hh:mm", "ss.fff") or the locale's own (LOCALE_SDURATION, Vista's data). The port of Vista
+SP2's code: GetDurationFormat (77EA1D58) / GetDurationFormatEx (77EA1DD9) check the locale, the
+buffer, that the duration is given once (ERROR_INVALID_PARAMETER) and that no flag but
+LOCALE_USE_CP_ACP is set (ERROR_INVALID_FLAGS); GetDurationFormatWorker (77EA1C85) turns a SYSTEMTIME
+into ticks; ParseDuration (77EA1916) notes in a first pass which units the picture holds (a 'd' ends
+the pass) and writes it in a second -- quoted text as it is, a run of a unit letter as that unit's
+count with at least as many digits as the run, a unit kept below the next unit's size only when a
+larger unit is in the picture, "f" the fraction of a second (its run the decimals, at most 9: the 7
+of a tick, then zeros) -- through NlsPadInt64ToUnicodeStr (77EA16D8). Two deviations, both where
+Vista writes past a buffer: a picture ending in literal text that exactly fills the caller's buffer
+(Vista writes the NUL one character past it and returns one more than the buffer's size; here the
+NUL must fit: ERROR_INSUFFICIENT_BUFFER), and unit runs of 44 to 64 letters (Vista's 64-character
+stack buffer overflows and its cookie check ends the process; here the zero-padded number). The
+64-bit divisions run in shifts and subtractions (the freestanding build has no __aulldiv).
+`test/host/exnls_duration_vista_hosttest.py` runs Vista's GetDurationFormatWorker (its 64-bit
+arithmetic and _ui64tow bound to Vista's ntdll) and the shipped ExNls.dll in the CPU emulator:
+20,000 pictures (every unit letter in runs up to 43, separators, quoted text with doubled and
+unclosed quotes, letters that are not units), tick counts of every size and SYSTEMTIMEs, buffers
+measured, exact, short and large -- 86,347 calls identical (result, error, buffer), the 7,875 calls
+of the first deviation answered with ERROR_INSUFFICIENT_BUFFER, the long runs zero-padded. VISTANLS's
+check `duration`: the pictures of every unit with Vista's values, a SYSTEMTIME, the locale's own
+picture by name and by LCID, Vista's errors -- on the Windows 2000 SP4 + Rollup 1 VM after an upgrade
+through ExWrapperSetup, 2026-12-21: one processor and two processors, VISTANLS pass=15 fail=0.
+
+The on-target test of Windows XP's invariant locale (`test/nlsinvarianttest.c`, NLSINV) expected
+Windows XP's ERROR_INVALID_FLAGS for the locale and calendar types Windows Vista added, which ExNls
+answers for every locale since these Vista functions came (above); upgrade acceptance run #78 showed
+it (NLSINV pass=4 fail=98, every failure one of those types). It now expects Vista's answers for the
+invariant locale there, the values `test/host/exnls_hosttest.py` holds ExNls to: NLSINV pass=6
+fail=0 on one and two processors.
+
 **Not yet** (Vista's locale functions no program in this project's test set has asked for):
-GetUILanguageInfo, GetDurationFormat / GetDurationFormatEx, GetStringScripts / VerifyScripts,
-the IDN and normalization functions (IdnToAscii, IdnToUnicode, NormalizeString, IsNormalizedString)
-and Vista's calendar arithmetic (GetCalendarDaysInMonth, ConvertSystemTimeToCalDateTime, ...).
+GetUILanguageInfo (Vista's MUI registry records, which Windows 2000's MUI lays out otherwise),
+GetStringScripts / VerifyScripts, the IDN and normalization functions (IdnToAscii, IdnToUnicode,
+NormalizeString, IsNormalizedString: Vista's Unicode tables, which Windows 2000 lacks) and Vista's
+calendar arithmetic (GetCalendarDaysInMonth, ConvertSystemTimeToCalDateTime, ...).
 
 **Validation.** `test/host/exnls_hosttest.py` (2064 checks: Windows XP's invariant-locale record,
 now with Vista's answers for the types Vista added, and every named function, resolution,

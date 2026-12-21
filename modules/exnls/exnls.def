@@ -72,3 +72,6 @@ EXPORTS
     EnumDateFormatsExEx=ExNlsEnumDateFormatsExEx
     EnumTimeFormatsEx=ExNlsEnumTimeFormatsEx
     EnumCalendarInfoExEx=ExNlsEnumCalendarInfoExEx
+    ; Windows Vista's duration formatting (exnls_duration.c).
+    GetDurationFormat=ExNlsGetDurationFormat
+    GetDurationFormatEx=ExNlsGetDurationFormatEx
