@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**828 functions programs reach on Windows 2000 with ExWrapper**: 463 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1017 functions in all: 656 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 190 implemented but not exported by their system DLL.
+**871 functions programs reach on Windows 2000 with ExWrapper**: 506 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1006 functions in all: 681 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 154 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -28,11 +28,11 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
 | iphlpapi.dll | 35 | 0 | 0 |
-| kernel32.dll | 120 | 0 | 41 |
+| kernel32.dll | 154 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
-| ntdll.dll | 58 | 0 | 9 |
+| ntdll.dll | 67 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -60,11 +60,11 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 56 | 0 | 0 | 0 | 7 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
-| ExKernel.dll | 128 | 87 | 2 | 0 | 4 | 35 |
+| ExKernel.dll | 112 | 104 | 2 | 0 | 4 | 2 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
 | ExNls.dll | 59 | 59 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 149 | 53 | 7 | 0 | 6 | 83 |
+| ExNtdll.dll | 154 | 61 | 7 | 0 | 6 | 80 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
@@ -128,18 +128,22 @@ routine that asks ExWrapper's kernel driver `ExNtos.sys` for Windows XP's
 answers only the kernel has -- SystemProcessInformation (class 5) as XP
 gives it (the size its answer needs when the caller's buffer is too small,
 and every process's image name whole, as the file system names the image
-file), SystemExtendedProcessInformation (class 57) and
-SystemExtendedHandleInformation (class 64); ntdll's own
+file), SystemExtendedProcessInformation (class 57),
+SystemExtendedHandleInformation (class 64) and the NUMA classes
+SystemNumaProcessorMap (55) and SystemNumaAvailableMemory (60), which
+Windows XP's kernel32 NUMA functions read; ntdll's own
 `NtQueryInformationProcess` / `ZwQueryInformationProcess` are rerouted to a
 routine that asks the same driver for Windows XP's ProcessImageFileName
 (class 27: the whole "\Device\HarddiskVolume1\..." name of a process's image
 file) and leaves every other class to Windows 2000's own service; and the
 driver sets the processor feature SSE2
 (`IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE)`) by Windows XP's
-rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12, A13 and A14). None adds an
-export.
+rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12, A13, A14 and A18). None adds an
+export. One routine is an export of its own: ntdll's `DbgUiRemoteBreakin`,
+the thread Windows XP's DebugBreakProcess starts in another process, which may
+have no ExWrapper module (A2).
 
-## `exntdll` — NTDLL.DLL  (149 exports: 53 reached by programs; 7 ExWrapper interfaces; 6 superseded; 83 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (154 exports: 61 reached by programs; 7 ExWrapper interfaces; 6 superseded; 80 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -211,7 +215,7 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlGetElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlGetFrame` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlGetLastNtStatus` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlGetLastWin32Error` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlGetLastWin32Error` ‹ntdll.dll (new)›
 - ✓ `RtlGetLengthWithoutTrailingPathSeperators` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlGetNativeSystemInformation` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlGetNtVersionNumbers` ‹ntdll.dll (new)›
@@ -259,10 +263,10 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlReleaseActivationContext` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlReleaseMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlRemoveVectoredExceptionHandler` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlRestoreLastWin32Error` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlRestoreLastWin32Error` ‹ntdll.dll (new)›
 - ✓ `RtlRevertMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlSeekMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlSetLastWin32Error` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlSetLastWin32Error` ‹ntdll.dll (new)›
 - ✓ `RtlSetLastWin32ErrorAndNtStatusFromNtStatus` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlSetMemoryStreamSize` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlStatMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
@@ -314,10 +318,18 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlUpdateClonedSRWLock` ‹ntdll.dll (new)›
 - ✓ `RtlWakeAllConditionVariable` ‹ntdll.dll (new)›
 - ✓ `RtlWakeConditionVariable` ‹ntdll.dll (new)›
+- ✓ `DbgUiIssueRemoteBreakin` ‹ntdll.dll (new)›
+- ✓ `NtQuerySystemEnvironmentValueEx` ‹ntdll.dll (new)›
+- ✓ `NtSetSystemEnvironmentValueEx` ‹ntdll.dll (new)›
+- ✓ `ZwQuerySystemEnvironmentValueEx` ‹ntdll.dll (new)›
+- ✓ `ZwSetSystemEnvironmentValueEx` ‹ntdll.dll (new)›
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (128 exports: 87 reached by programs; 2 ExWrapper interfaces; 4 superseded; 35 not yet exported by the system DLL)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (112 exports: 104 reached by programs; 2 ExWrapper interfaces; 4 superseded; 2 not yet exported by the system DLL)
 
-Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
+Core Win32: version spoof, geo (Windows XP's GetGeoInfo, GetUserGeoID, SetUserGeoID and
+EnumSystemGeoID over Windows XP's geo.nls table, exkernel_geo.c), Wow64, etc. -- kernel32's
+EncodePointer / DecodePointer forward on to ntdll as on Windows XP (one cookie with
+RtlEncodePointer), and Windows XP's kernel32 LZ names forward to the machine's lz32.dll;
 `GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
 Windows XP SP3's code with Windows 2000's answers -- the AlwaysOff policy read
 from the shared user data, execution allowed and permanent, a change refused
@@ -363,42 +375,37 @@ the thread's static Unicode buffer as Vista's do (exkernel_createex.c)
 - ✓ `AddRefActCtx` ‹kernel32.dll (new)›
 - ✓ `AddVectoredExceptionHandler` ‹kernel32.dll (new)›
 - ✓ `AttachConsole` ‹kernel32.dll (new)›
-- ✓ `CheckNameLegalDOS8Dot3A` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `CheckNameLegalDOS8Dot3W` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `CheckNameLegalDOS8Dot3A` ‹kernel32.dll (new)›
+- ✓ `CheckNameLegalDOS8Dot3W` ‹kernel32.dll (new)›
 - ✓ `CheckRemoteDebuggerPresent` ‹kernel32.dll (new)›
 - ✓ `ConvertFiberToThread` ‹kernel32.dll (new)›
-- ✓ `CopyLZFile` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
 - ✓ `CreateActCtxA` ‹kernel32.dll (new)›
 - ✓ `CreateActCtxW` ‹kernel32.dll (new)›
 - ✓ `DeactivateActCtx` ‹kernel32.dll (new)›
-- ✓ `DebugBreakProcess` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `DebugBreakProcess` ‹kernel32.dll (new)›
 - ✓ `DecodePointer` ‹kernel32.dll (new)›
-- ✓ `DecodeSystemPointer` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
 - ✓ `EncodePointer` ‹kernel32.dll (new)›
-- ✓ `EncodeSystemPointer` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
 - ✓ `FindActCtxSectionGuid` ‹kernel32.dll (new)›
 - ✓ `FindActCtxSectionStringA` ‹deliberately not exported by kernel32: the Visual C++ 2005/2008 runtimes would refuse to load from system32 (tools/augment_sysrepl_office.py)›
 - ✓ `FindActCtxSectionStringW` ‹deliberately not exported by kernel32: the Visual C++ 2005/2008 runtimes would refuse to load from system32 (tools/augment_sysrepl_office.py)›
-- ✓ `GetCPFileNameFromRegistry` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetCPFileNameFromRegistry` ‹kernel32.dll (new)›
 - ✓ `GetCurrentActCtx` ‹kernel32.dll (new)›
 - ✓ `GetDllDirectoryA` ‹kernel32.dll (new)›
 - ✓ `GetDllDirectoryW` ‹kernel32.dll (new)›
-- ✓ `GetExpandedNameA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `GetExpandedNameW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `GetFirmwareEnvironmentVariableA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `GetFirmwareEnvironmentVariableW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetFirmwareEnvironmentVariableA` ‹kernel32.dll (new)›
+- ✓ `GetFirmwareEnvironmentVariableW` ‹kernel32.dll (new)›
 - ✓ `GetGeoInfoA` ‹kernel32.dll (new)›
 - ✓ `GetGeoInfoW` ‹kernel32.dll (new)›
 - ✓ `GetLogicalProcessorInformation` ‹kernel32.dll (new)›
 - ✓ `GetModuleHandleExA` ‹kernel32.dll (new)›
 - ✓ `GetModuleHandleExW` ‹kernel32.dll (new)›
 - ✓ `GetNativeSystemInfo` ‹kernel32.dll (new)›
-- ✓ `GetNumaAvailableMemory` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `GetNumaAvailableMemoryNode` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetNumaAvailableMemory` ‹kernel32.dll (new)›
+- ✓ `GetNumaAvailableMemoryNode` ‹kernel32.dll (new)›
 - ✓ `GetNumaHighestNodeNumber` ‹kernel32.dll (new)›
-- ✓ `GetNumaNodeProcessorMask` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `GetNumaProcessorMap` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `GetNumaProcessorNode` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetNumaNodeProcessorMask` ‹kernel32.dll (new)›
+- ✓ `GetNumaProcessorMap` ‹kernel32.dll (new)›
+- ✓ `GetNumaProcessorNode` ‹kernel32.dll (new)›
 - ✓ `GetPerformanceInfo` (psapi.dll's: STATUS_INFO_LENGTH_MISMATCH -> ERROR_BAD_LENGTH below 56 bytes; the page size and physical pages, the available, committed, commit-limit and peak-commit pages, the paged and nonpaged pool, the system cache with its transition pages, and the processes, threads and handles counted with Windows XP's walk of the process list) ‹psapi.dll (new)›
 - ✓ `GetProcessDEPPolicy` ‹kernel32.dll (new)›
 - ✓ `GetProcessHandleCount` ‹kernel32.dll (new)›
@@ -406,7 +413,7 @@ the thread's static Unicode buffer as Vista's do (exkernel_createex.c)
 - ✓ `GetProcessImageFileNameA` ‹psapi.dll (new)›
 - ✓ `GetProcessImageFileNameW` ‹psapi.dll (new)›
 - ✓ `GetSystemDEPPolicy` ‹kernel32.dll (new)›
-- ✓ `GetSystemRegistryQuota` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `GetSystemRegistryQuota` ‹kernel32.dll (new)›
 - ✓ `GetSystemTimes` ‹kernel32.dll (new)›
 - ✓ `GetSystemWindowsDirectoryA` ‹superseded: Windows 2000's own kernel32.dll exports it›
 - ✓ `GetSystemWindowsDirectoryW` ‹superseded: Windows 2000's own kernel32.dll exports it›
@@ -424,31 +431,19 @@ the thread's static Unicode buffer as Vista's do (exkernel_createex.c)
 - ✓ `InterlockedPopEntrySList` ‹kernel32.dll (new)›
 - ✓ `InterlockedPushEntrySList` ‹kernel32.dll (new)›
 - ✓ `IsWow64Process` ‹kernel32.dll (new)›
-- ✓ `LZClose` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZCloseFile` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZCopy` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZCreateFileW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZDone` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZInit` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZOpenFileA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZOpenFileW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZRead` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZSeek` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `LZStart` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `NumaVirtualQueryNode` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `NumaVirtualQueryNode` ‹kernel32.dll (new)›
 - ✓ `QueryActCtxW` ‹kernel32.dll (new)›
 - ✓ `QueryDepthSList` ‹kernel32.dll (new)›
 - ✓ `QueryInformationJobObject` ‹kernel32.dll (Windows XP's behaviour, repointed)›
 - ✓ `ReleaseActCtx` ‹kernel32.dll (new)›
 - ✓ `RemoveVectoredExceptionHandler` ‹kernel32.dll (new)›
-- ✓ `RestoreLastError` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
 - ✓ `SetDllDirectoryA` ‹kernel32.dll (new)›
 - ✓ `SetDllDirectoryW` ‹kernel32.dll (new)›
-- ✓ `SetFirmwareEnvironmentVariableA` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
-- ✓ `SetFirmwareEnvironmentVariableW` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `SetFirmwareEnvironmentVariableA` ‹kernel32.dll (new)›
+- ✓ `SetFirmwareEnvironmentVariableW` ‹kernel32.dll (new)›
 - ✓ `SetInformationJobObject` ‹kernel32.dll (Windows XP's behaviour, repointed)›
 - ✓ `SetProcessDEPPolicy` ‹kernel32.dll (new)›
-- ✓ `SetUserGeoID` ‹implemented here, not yet exported by kernel32.dll/psapi.dll›
+- ✓ `SetUserGeoID` ‹kernel32.dll (new)›
 - ✓ `TzSpecificLocalTimeToSystemTime` ‹kernel32.dll (new)›
 - ✓ `VerifyVersionInfoW` ‹kernel32.dll (new)›
 - ✓ `WTSGetActiveConsoleSessionId` ‹kernel32.dll (new)›
@@ -498,6 +493,7 @@ the callback run in the program, the crash handed to the debugger that was set b
 - ✓ `GetApplicationRestartSettings` (this or another process; Vista's size and buffer rules) ‹kernel32.dll (new)›
 - ✓ `WerpInitiateRemoteRecovery` (the thread the crash handler starts in a crashed program to run its callback, as Vista's kernel32 exports it) ‹kernel32.dll (new)›
 - ✓ `ExKernelWerpGetRecoveryRoutine` (Vista's WerpGetRecoveryRoutine: a crashed program's registration with its events, for ExWerFault) ‹ExWrapper interface (imported by ExWerFault.exe)›
+- ✓ `EnumSystemGeoID` ‹kernel32.dll (new)›
 
 ## `exadvapi` — ADVAPI32.DLL  (147 exports: 81 reached by programs; 41 ExWrapper interfaces; 8 superseded; 17 not yet exported by the system DLL)
 

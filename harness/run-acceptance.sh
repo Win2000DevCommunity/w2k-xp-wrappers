@@ -304,6 +304,11 @@ if wait_for_serial 'GAES3-XPEXP-RC' 300; then
     log "Windows XP's msvcrt/kernel32 functions for every program test:"
     grep -a 'XPEXP:\|GAES3-XPEXP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPK32-RC' 300; then
+    log "Windows XP's kernel32 functions published as XP SP3's code (8.3 names, pointers, NUMA, geo, LZ, DebugBreakProcess) test:"
+    # 161 checks: the failures, the facts reported and the result
+    grep -a 'XPK32: FAIL\|XPK32: INFO\|XPK32: RESULT\|GAES3-XPK32' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"
     grep -a 'UXTHEME:\|GAES3-UXTHEME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

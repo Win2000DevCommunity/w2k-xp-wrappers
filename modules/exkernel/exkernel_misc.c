@@ -13,64 +13,165 @@
 __declspec(dllimport) VOID WINAPI SetLastError(DWORD dwErrCode);
 
 /*--------------------------------------------------------------------------
- * GetCPFileNameFromRegistry
+ * GetCPFileNameFromRegistry -- the .nls file a code page is served from, as
+ * the registry names it.
  *
- * Returns the .nls data-file name a code page is served by, as recorded in the
- * registry. Windows XP exposes this helper from kernel32; Windows 2000 keeps
- * the identical table but does not export the accessor.
+ * Windows XP SP3's kernel32 (5.1.2600.5512, 7C8384F3) -- Windows 2000 keeps
+ * the same table and does not export the function:
+ *   * the code page as a decimal string (NlsConvertIntegerToString) is the
+ *     value name;
+ *   * the key \Registry\Machine\System\CurrentControlSet\Control\Nls\Codepage
+ *     is opened once (KEY_READ, case-insensitive) and kept for the life of the
+ *     process; when it cannot be opened: FALSE, ERROR_BADDB;
+ *   * the value is read whole (KeyValueFullInformation into a 0x214-byte
+ *     buffer); a value that cannot be read -- absent, or too long for that
+ *     buffer -- is FALSE, the last error left as it was;
+ *   * its data, a string, empty: FALSE;
+ *   * FileName NULL or Size 0: TRUE, nothing copied; otherwise the string is
+ *     copied to FileName.
+ * Windows XP copies with NlsStrCpyW, as long as the string is, whatever Size
+ * says; Windows Vista's same function (kernel32 6.0.6002.18005, 77E46F05)
+ * copies with StringCchCopyW(FileName, Size, data) instead and answers TRUE
+ * only when the whole name fitted -- a shorter buffer gets the name cut to
+ * Size - 1 characters and its NUL, and FALSE. ExWrapper copies as Vista does,
+ * so no caller's buffer is ever written past its Size; for a buffer the name
+ * fits in, XP's and Vista's answers are the same. The data is read up to its
+ * own length (a value stored without its NUL is not read past).
  *
- * The mapping lives, on every localized Windows build alike, under
- *   HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage
- * as one REG_SZ value per code page whose NAME is the code-page number in
- * decimal and whose DATA is the file name (e.g. value "1252" -> "c_1252.nls").
- * Reading it by number keeps this correct for every code page on every
- * language edition, with no hard-coded table. On success FileName receives the
- * NUL-terminated file name and the function returns TRUE; on any failure it
- * writes an empty string (when there is room) and returns FALSE.
+ * The table is the machine's, read through Windows 2000's own registry
+ * services: correct for every code page on every language edition.
  *--------------------------------------------------------------------------*/
-#define HKEY_LOCAL_MACHINE_      ((HANDLE)(ULONG_PTR)0x80000002u)
-#define KEY_QUERY_VALUE_         0x0001
-#define REG_SZ_                  1
+#define EXK_CODEPAGE_KEY_ACCESS          0x00020019u   /* KEY_READ                    */
+#define EXK_OBJ_CASE_INSENSITIVE         0x00000040u
+#define EXK_KEY_VALUE_FULL_INFORMATION_CLASS 1         /* KeyValueFullInformation      */
+#define EXK_CODEPAGE_VALUE_BUFFER_BYTES  0x214         /* Windows XP's buffer          */
+#define EXK_STRSAFE_MAX_CCH              2147483647u   /* StringCchCopyW's limit       */
+#define ERROR_BADDB_                     1009
 
-__declspec(dllimport) LONG WINAPI RegOpenKeyExW(HANDLE,LPCWSTR,DWORD,DWORD,HANDLE*);
-__declspec(dllimport) LONG WINAPI RegQueryValueExW(HANDLE,LPCWSTR,PDWORD,PDWORD,BYTE*,PDWORD);
-__declspec(dllimport) LONG WINAPI RegCloseKey(HANDLE);
+typedef struct _EXK_REGISTRY_STRING {     /* UNICODE_STRING */
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR  Buffer;
+} EXK_REGISTRY_STRING;
 
-/* Format an unsigned value as a decimal wide string (no CRT on the target). */
-static void ExUIntToWide(UINT value, WCHAR *out)
+typedef struct _EXK_OBJECT_ATTRIBUTES {
+    ULONG                Length;
+    HANDLE               RootDirectory;
+    EXK_REGISTRY_STRING *ObjectName;
+    ULONG                Attributes;
+    PVOID                SecurityDescriptor;
+    PVOID                SecurityQualityOfService;
+} EXK_OBJECT_ATTRIBUTES;
+
+/* KEY_VALUE_FULL_INFORMATION's fixed part; the name and the data follow. */
+typedef struct _EXK_KEY_VALUE_FULL_INFORMATION {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataOffset;
+    ULONG DataLength;
+    ULONG NameLength;
+} EXK_KEY_VALUE_FULL_INFORMATION;
+
+typedef NTSTATUS (WINAPI *PFN_NtOpenKey)(HANDLE *key, ULONG desiredAccess, EXK_OBJECT_ATTRIBUTES *attributes);
+typedef NTSTATUS (WINAPI *PFN_NtQueryValueKey)(HANDLE key, EXK_REGISTRY_STRING *valueName, ULONG informationClass,
+                                               PVOID information, ULONG length, ULONG *resultLength);
+typedef NTSTATUS (WINAPI *PFN_NtClose)(HANDLE handle);
+
+__declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *destination, LONG exchange,
+                                                             LONG comparand);
+
+/* The Codepage key, opened by the first call that needs it and kept, as
+   Windows XP keeps it. Two threads opening it at once: the first handle
+   published is kept, the other closed. */
+static HANDLE volatile g_codePageKey;
+
+static HANDLE OpenCodePageKey(void)
 {
-    WCHAR tmp[16];
-    int   n = 0, i;
-    if (value == 0) tmp[n++] = L'0';
-    while (value != 0) { tmp[n++] = (WCHAR)(L'0' + (value % 10)); value /= 10; }
-    for (i = 0; i < n; i++) out[i] = tmp[n - 1 - i];   /* reverse */
-    out[n] = 0;
+    static const WCHAR keyPath[] =
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Nls\\Codepage";
+    PFN_NtOpenKey openKey = (PFN_NtOpenKey)ExCoreGetNtRoutine("NtOpenKey");
+    PFN_NtClose closeHandle = (PFN_NtClose)ExCoreGetNtRoutine("NtClose");
+    EXK_REGISTRY_STRING name;
+    EXK_OBJECT_ATTRIBUTES attributes;
+    HANDLE opened = NULL;
+
+    if (g_codePageKey != NULL) return g_codePageKey;
+    if (openKey == NULL || closeHandle == NULL) return NULL;
+    name.Buffer = (PWSTR)keyPath;
+    name.Length = (USHORT)(sizeof(keyPath) - sizeof(WCHAR));
+    name.MaximumLength = (USHORT)sizeof(keyPath);
+    attributes.Length = sizeof(attributes);
+    attributes.RootDirectory = NULL;
+    attributes.ObjectName = &name;
+    attributes.Attributes = EXK_OBJ_CASE_INSENSITIVE;
+    attributes.SecurityDescriptor = NULL;
+    attributes.SecurityQualityOfService = NULL;
+    if (openKey(&opened, EXK_CODEPAGE_KEY_ACCESS, &attributes) < 0) return NULL;
+    if (InterlockedCompareExchange((LONG volatile *)&g_codePageKey, (LONG)(ULONG_PTR)opened, 0) != 0)
+        closeHandle(opened);                  /* another thread's handle is the one kept */
+    return g_codePageKey;
 }
 
-BOOL WINAPI ExKernelGetCPFileNameFromRegistry(UINT CodePage, LPWSTR FileName, DWORD cchFileName)
+/* A code page's number as Windows XP's NlsConvertIntegerToString writes it in
+   base 10: the digits, no sign, no padding. */
+static USHORT FormatCodePageNumber(UINT value, WCHAR *text)
 {
-    static const WCHAR kNlsCodePageKey[] =
-        L"SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage";
+    WCHAR reversed[12];
+    USHORT count = 0, i;
+    do {
+        reversed[count++] = (WCHAR)(L'0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    for (i = 0; i < count; i++) text[i] = reversed[count - 1 - i];
+    text[count] = 0;
+    return count;
+}
+
+BOOL WINAPI ExKernelGetCPFileNameFromRegistry(UINT CodePage, LPWSTR FileName, DWORD Size)
+{
+    PFN_NtQueryValueKey queryValue = (PFN_NtQueryValueKey)ExCoreGetNtRoutine("NtQueryValueKey");
+    ULONG valueBuffer[EXK_CODEPAGE_VALUE_BUFFER_BYTES / sizeof(ULONG)];
+    EXK_KEY_VALUE_FULL_INFORMATION *value = (EXK_KEY_VALUE_FULL_INFORMATION *)valueBuffer;
+    WCHAR valueText[12];
+    EXK_REGISTRY_STRING valueName;
+    const WCHAR *data;
+    ULONG dataCharacters, copied, resultLength = 0, i;
     HANDLE key;
-    WCHAR  valueName[16];
-    DWORD  type = 0, cb;
-    LONG   rc;
 
-    if (FileName != NULL && cchFileName != 0)
-        FileName[0] = 0;
+    valueName.Length = (USHORT)(FormatCodePageNumber(CodePage, valueText) * sizeof(WCHAR));
+    valueName.MaximumLength = (USHORT)(valueName.Length + sizeof(WCHAR));
+    valueName.Buffer = valueText;
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kNlsCodePageKey, 0, KEY_QUERY_VALUE_, &key) != 0)
+    key = OpenCodePageKey();
+    if (key == NULL) {
+        SetLastError(ERROR_BADDB_);
         return FALSE;
+    }
+    for (i = 0; i < sizeof(valueBuffer) / sizeof(valueBuffer[0]); i++) valueBuffer[i] = 0;
+    if (queryValue == NULL ||
+        queryValue(key, &valueName, EXK_KEY_VALUE_FULL_INFORMATION_CLASS, value, sizeof(valueBuffer),
+                   &resultLength) < 0)
+        return FALSE;                         /* not there, or too long: the last error as it was */
+    if (value->DataOffset > sizeof(valueBuffer) ||
+        value->DataLength > sizeof(valueBuffer) - value->DataOffset)
+        return FALSE;                         /* (the service keeps the data inside the buffer) */
 
-    ExUIntToWide(CodePage, valueName);
-    cb = cchFileName * (DWORD)sizeof(WCHAR);
-    rc = RegQueryValueExW(key, valueName, NULL, &type, (BYTE *)FileName, &cb);
-    RegCloseKey(key);
+    data = (const WCHAR *)((const BYTE *)valueBuffer + value->DataOffset);
+    dataCharacters = value->DataLength / sizeof(WCHAR);
+    if (dataCharacters == 0 || data[0] == 0)
+        return FALSE;                         /* no file name */
+    if (FileName == NULL || Size == 0)
+        return TRUE;                          /* found; nothing asked for */
 
-    /* A code page present in the table carries a non-empty REG_SZ file name. */
-    if (rc != 0 || type != REG_SZ_ || FileName == NULL || FileName[0] == 0)
+    /* Windows Vista's StringCchCopyW(FileName, Size, data). */
+    if (Size > EXK_STRSAFE_MAX_CCH) {
+        FileName[0] = 0;                      /* STRSAFE_E_INVALID_PARAMETER */
         return FALSE;
-    return TRUE;
+    }
+    for (copied = 0; copied + 1 < Size && copied < dataCharacters && data[copied] != 0; copied++)
+        FileName[copied] = data[copied];
+    FileName[copied] = 0;
+    return copied == dataCharacters || data[copied] == 0;   /* the whole name fitted */
 }
 
 /*--------------------------------------------------------------------------

@@ -34,6 +34,14 @@ EXPORTS
     RtlCaptureStackBackTrace=ExNtdllRtlCaptureStackBackTrace
     RtlWalkFrameChain=ExNtdllRtlWalkFrameChain
     _vsnwprintf=ExNtdll_vsnwprintf
+    ; --- Windows XP's remote break-in (exntdll_debugbreak.c): the thread it
+    ; --- starts, DbgUiRemoteBreakin, is a routine inside the augmented ntdll ---
+    DbgUiIssueRemoteBreakin=ExNtdllDbgUiIssueRemoteBreakin
+    ; --- firmware variables, Windows XP's x86 kernel's answer (exntdll_sysenv.c) ---
+    NtQuerySystemEnvironmentValueEx=ExNtdllNtQuerySystemEnvironmentValueEx
+    NtSetSystemEnvironmentValueEx=ExNtdllNtSetSystemEnvironmentValueEx
+    ZwQuerySystemEnvironmentValueEx=ExNtdllNtQuerySystemEnvironmentValueEx
+    ZwSetSystemEnvironmentValueEx=ExNtdllNtSetSystemEnvironmentValueEx
     NtSuspendProcess=ExNtdllNtSuspendProcess
     NtResumeProcess=ExNtdllNtResumeProcess
     ZwSuspendProcess=ExNtdllNtSuspendProcess
@@ -128,9 +136,10 @@ EXPORTS
     RtlMultiAppendUnicodeStringBuffer=ExNtdllRtlMultiAppendUnicodeStringBuffer
     ; --- SxS .local privatized DLL name (exntdll_privdll.c) ---
     RtlComputePrivatizedDllName_U=ExNtdllRtlComputePrivatizedDllName_U
-    ; --- NtQuerySystemInformation foundation (exntdll_sysinfo.c): supplies the
-    ;     W2K-absent NUMA / logical-processor classes and passes the rest straight
-    ;     through to the genuine Windows 2000 ntdll. Zw* aliases the same impl. ---
+    ; --- ExNtdll's own NtQuerySystemInformation (exntdll_sysinfo.c), which
+    ;     ExKernel's GetLogicalProcessorInformation reaches: the logical-processor
+    ;     class (0x49), every other class passed to the machine's ntdll (whose
+    ;     export answers the NUMA classes through ExNtos.sys). Zw* aliases it. ---
     NtQuerySystemInformation=ExNtdllNtQuerySystemInformation
     ZwQuerySystemInformation=ExNtdllNtQuerySystemInformation
     ; --- SxS activation-context engine (exntdll_sxs.c): the Rtl* family XP's

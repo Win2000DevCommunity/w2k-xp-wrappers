@@ -1,239 +1,483 @@
 /*============================================================================
- * exkernel_geo.c -- GetGeoInfoW for Windows 2000
+ * exkernel_geo.c -- Windows XP's geographical-location functions for
+ *                   Windows 2000: GetGeoInfoW / GetGeoInfoA, GetUserGeoID,
+ *                   SetUserGeoID and EnumSystemGeoID.
  *
- * Windows XP added GetGeoInfo/GetGeoInfoW (exported from kernel32) to translate a
- * geographical-location id (GEOID -- the value GetUserGeoID returns, stored under
- * HKCU\Control Panel\International\Geo\Nation) into pieces of information about
- * that nation: its ISO 3166-1 two- and three-letter codes, its numeric UN code,
- * and so on. Windows 2000 has GetUserGeoID's registry value but no GetGeoInfo to
- * interpret it.
+ * WHAT WINDOWS XP DOES (kernel32 5.1.2600.5512, read with its symbols):
+ * the functions read Windows XP's geo.nls -- 260 nations and their locales
+ * (GetGeoFileInfo 7C87DAC9 maps it through csrss's NLS section 12) -- and the
+ * user's choice under HKCU\Control Panel\International\Geo:
  *
- * This implements the GEOID -> nation mapping for the data a program actually
- * reads off a GEOID: the nation id itself (GEO_NATION), the ISO two-letter and
- * three-letter country codes (GEO_ISO2 / GEO_ISO3) and the UN M.49 numeric code
- * (GEO_ISO_UN_NUMBER). These values are universal -- the same on every localized
- * Windows -- so the table below is language-independent static reference data,
- * not a locale-specific string, which keeps the result identical on every
- * Windows 2000 edition.
+ *   GetGeoInfoW(Location, GeoType, lpGeoData, cchData, LangId)   7C879867
+ *     * LangId must name a locale: the system's, LOCALE_INVARIANT (7Fh) or
+ *       LOCALE_SYSTEM_DEFAULT (800h) as they are, 0 or LOCALE_USER_DEFAULT
+ *       (400h) the user's default locale, a primary language alone its
+ *       default sublanguage; anything that is not a locale Windows has (the
+ *       sort-ID bits above 0xFFFFF set included) is ERROR_INVALID_PARAMETER --
+ *       as is cchData < 0, or lpGeoData NULL with cchData > 0;
+ *     * Location GEOID_NOT_AVAILABLE (-1): 0, no error set; a GEOID not in
+ *       the table (binary search over its order): ERROR_INVALID_PARAMETER;
+ *     * GEO_NATION: the GEOID in decimal, for a nation only (anything else:
+ *       0, no error set); GEO_LATITUDE / GEO_LONGITUDE / GEO_ISO2 / GEO_ISO3:
+ *       the location's strings; GEO_RFC1766: the locale's ISO 639 language
+ *       name, "-", the ISO 3166 code, in lower case ("en-us"); GEO_LCID: the
+ *       locale the location has for the language (GetGeoLCID), else the
+ *       language's own, as 8 hexadecimal digits; GEO_FRIENDLYNAME /
+ *       GEO_OFFICIALNAME: kernel32's string resources of the location (see
+ *       below); GEO_TIMEZONES / GEO_OFFICIALLANGUAGES (10, 11): 0, no error
+ *       set; any other type: ERROR_INVALID_FLAGS;
+ *     * the answer is the string with its NUL: its length when cchData is 0,
+ *       ERROR_INSUFFICIENT_BUFFER when it does not fit.
+ *   GetGeoInfoA                                                    7C876862
+ *     GetGeoInfoW into an 80-character buffer, then WideCharToMultiByte
+ *     (CP_ACP) into the caller's buffer.
+ *   GetUserGeoID(GeoClass)                                         7C8379A6
+ *     GEOCLASS_NATION (16) reads the value "Nation", GEOCLASS_REGION (14)
+ *     "Region", of HKCU\Control Panel\International\Geo (opened under the
+ *     calling thread's user: RtlOpenCurrentUser), as a number (ntdll's
+ *     _wtol); another class, or a value that is not there:
+ *     GEOID_NOT_AVAILABLE; a key that cannot be opened: GEOID_NOT_AVAILABLE
+ *     and ERROR_BADDB.
+ *   SetUserGeoID(GeoId)                                            7C879C7C
+ *     the GEOID looked up in the table (the same binary search); a nation is
+ *     written as "Nation", a region as "Region" (the key created when
+ *     needed), the GEOID in decimal as a REG_SZ; a GEOID not in the table, of
+ *     another class, or a key or value that cannot be written: FALSE, the last
+ *     error left as it was.
+ *   EnumSystemGeoID(GeoClass, ParentGeoId, lpGeoEnumProc)          7C879BF9
+ *     lpGeoEnumProc NULL: ERROR_INVALID_PARAMETER; GeoClass other than
+ *     GEOCLASS_NATION: ERROR_INVALID_FLAGS; otherwise the procedure is called
+ *     with each nation's GEOID in the table's order (ParentGeoId is not
+ *     looked at) until it returns FALSE; TRUE.
  *
- * The table covers the nations a desktop user is realistically configured as;
- * each row is {GEOID, "ISO2", "ISO3", UN-number}. A GEOID not in the table, or a
- * GeoType whose data Windows 2000 cannot supply (the localized friendly/official
- * names and the latitude/longitude strings), is reported with the documented
- * failure rather than a fabricated value -- the same ERROR_INVALID_PARAMETER /
- * ERROR_INSUFFICIENT_BUFFER a caller would see from the real API for an
- * unsupported request. Callers (Mypal's region detection among them) fall back
- * to a default locale when a lookup fails, so an honest miss is safe. The table
- * is a plain data array and is trivially extended with more rows.
+ * WHAT IS WINDOWS 2000'S HERE: Windows 2000 has neither the functions nor
+ * geo.nls. The table is Windows XP SP3's own, every record and in its order
+ * (exkernel_geo_data.c, generated from the user's XP SP3 geo.nls by
+ * tools/gen_exkernel_geo.py); the locales, the user's default locale and the
+ * registry are the machine's own (GetLocaleInfoW, IsValidLocale,
+ * GetUserDefaultLCID, Windows 2000's ntdll registry services), so the answers
+ * follow the machine's language like XP's.
+ *
+ * Not yet: GEO_FRIENDLYNAME and GEO_OFFICIALNAME. On Windows XP the location
+ * names are string resources of kernel32.dll itself, translated in every
+ * language edition (GetStringTableEntry, strings 4 and 5 of the location's
+ * block). Windows 2000's kernel32 carries no such strings, so there is no name
+ * to give: the answer is Windows XP's own for a location without one,
+ * ERROR_INVALID_PARAMETER (DEFERRED_LOWLEVEL.md, "Geographical locations").
  *============================================================================*/
 #include "excore.h"
+#include "exkernel_geo.h"
 
-#define ERROR_INVALID_PARAMETER_   87
-#define ERROR_INSUFFICIENT_BUFFER_ 122
+typedef USHORT LANGID;                    /* a language: primary | sublanguage << 10 */
+typedef DWORD  LCID;                      /* a locale: LANGID | sort ID << 16        */
 
 __declspec(dllimport) VOID WINAPI SetLastError(DWORD dwErrCode);
-
-/* GEOTYPE values GetGeoInfo understands (wingdi/winnls). Only the ones whose data
- * is universal (not a localized string) are serviceable on Windows 2000. */
-#define GEO_NATION          0x0001
-#define GEO_LATITUDE        0x0002   /* localized decimal string -- not supplied   */
-#define GEO_LONGITUDE       0x0003   /* localized decimal string -- not supplied   */
-#define GEO_ISO2            0x0004
-#define GEO_ISO3            0x0005
-#define GEO_RFC1766         0x0006   /* locale-name form -- not supplied here       */
-#define GEO_LCID            0x0007   /* not stored per-nation here -- not supplied   */
-#define GEO_FRIENDLYNAME    0x0008   /* localized -- not supplied                    */
-#define GEO_OFFICIALNAME    0x0009   /* localized -- not supplied                    */
-#define GEO_ISO_UN_NUMBER   0x000A
-
-typedef struct _EXC_GEO_ENTRY {
-    INT         geoId;
-    const char *iso2;      /* ISO 3166-1 alpha-2 (ASCII, universal) */
-    const char *iso3;      /* ISO 3166-1 alpha-3 (ASCII, universal) */
-    INT         unNumber;  /* UN M.49 numeric country code          */
-} EXC_GEO_ENTRY;
-
-/* Microsoft GEONATIONID -> ISO 3166-1 codes. Universal, language-neutral data.
- * Ordered roughly by prevalence; lookup is a linear scan (the table is short and
- * this is called rarely, at locale/region detection time). */
-static const EXC_GEO_ENTRY kGeoTable[] = {
-    {  2, "AG", "ATG",  28}, {  3, "AF", "AFG",   4}, {  4, "DZ", "DZA",  12},
-    {  5, "AZ", "AZE",  31}, {  6, "AL", "ALB",   8}, {  7, "AM", "ARM",  51},
-    {  8, "AD", "AND",  20}, {  9, "AO", "AGO",  24}, { 10, "AS", "ASM",  16},
-    { 11, "AR", "ARG",  32}, { 12, "AU", "AUS",  36}, { 14, "AT", "AUT",  40},
-    { 17, "BH", "BHR",  48}, { 18, "BB", "BRB",  52}, { 19, "BW", "BWA",  72},
-    { 20, "BM", "BMU",  60}, { 21, "BE", "BEL",  56}, { 22, "BS", "BHS",  44},
-    { 23, "BD", "BGD",  50}, { 25, "BA", "BIH",  70}, { 26, "BO", "BOL",  68},
-    { 27, "MM", "MMR", 104}, { 28, "BJ", "BEN", 204}, { 29, "BY", "BLR", 112},
-    { 30, "SB", "SLB",  90}, { 32, "BR", "BRA",  76}, { 34, "BT", "BTN",  64},
-    { 35, "BG", "BGR", 100}, { 37, "BN", "BRN",  96}, { 38, "BI", "BDI", 108},
-    { 39, "CA", "CAN", 124}, { 40, "KH", "KHM", 116}, { 41, "TD", "TCD", 148},
-    { 42, "LK", "LKA", 144}, { 43, "CG", "COG", 178}, { 44, "CD", "COD", 180},
-    { 45, "CN", "CHN", 156}, { 46, "CL", "CHL", 152}, { 49, "CM", "CMR", 120},
-    { 50, "KM", "COM", 174}, { 51, "CO", "COL", 170}, { 54, "CR", "CRI", 188},
-    { 55, "CF", "CAF", 140}, { 56, "CU", "CUB", 192}, { 57, "CV", "CPV", 132},
-    { 59, "CY", "CYP", 196}, { 61, "DK", "DNK", 208}, { 62, "DJ", "DJI", 262},
-    { 63, "DM", "DMA", 212}, { 65, "DO", "DOM", 214}, { 66, "EC", "ECU", 218},
-    { 67, "EG", "EGY", 818}, { 68, "IE", "IRL", 372}, { 69, "GQ", "GNQ", 226},
-    { 70, "EE", "EST", 233}, { 71, "ER", "ERI", 232}, { 72, "SV", "SLV", 222},
-    { 73, "ET", "ETH", 231}, { 75, "CZ", "CZE", 203}, { 77, "FI", "FIN", 246},
-    { 78, "FJ", "FJI", 242}, { 80, "FM", "FSM", 583}, { 81, "FO", "FRO", 234},
-    { 84, "FR", "FRA", 250}, { 86, "GM", "GMB", 270}, { 87, "GA", "GAB", 266},
-    { 88, "GE", "GEO", 268}, { 89, "GH", "GHA", 288}, { 90, "GI", "GIB", 292},
-    { 91, "GD", "GRD", 308}, { 93, "GL", "GRL", 304}, { 94, "DE", "DEU", 276},
-    { 98, "GR", "GRC", 300}, { 99, "GT", "GTM", 320}, {100, "GN", "GIN", 324},
-    {101, "GY", "GUY", 328}, {103, "HT", "HTI", 332}, {104, "HK", "HKG", 344},
-    {106, "HN", "HND", 340}, {108, "HR", "HRV", 191}, {109, "HU", "HUN", 348},
-    {110, "IS", "ISL", 352}, {111, "ID", "IDN", 360}, {113, "IN", "IND", 356},
-    {114, "IO", "IOT",  86}, {116, "IR", "IRN", 364}, {117, "IL", "ISR", 376},
-    {118, "IT", "ITA", 380}, {119, "CI", "CIV", 384}, {121, "IQ", "IRQ", 368},
-    {122, "JP", "JPN", 392}, {124, "JM", "JAM", 388}, {125, "SJ", "SJM", 744},
-    {126, "JO", "JOR", 400}, {127, "KE", "KEN", 404}, {129, "KG", "KGZ", 417},
-    {130, "KP", "PRK", 408}, {131, "KI", "KIR", 296}, {133, "KR", "KOR", 410},
-    {134, "KW", "KWT", 414}, {135, "KZ", "KAZ", 398}, {136, "LA", "LAO", 418},
-    {137, "LB", "LBN", 422}, {138, "LV", "LVA", 428}, {139, "LT", "LTU", 440},
-    {140, "LR", "LBR", 430}, {141, "SK", "SVK", 703}, {142, "LI", "LIE", 438},
-    {143, "LS", "LSO", 426}, {145, "LU", "LUX", 442}, {146, "LY", "LBY", 434},
-    {147, "MG", "MDG", 450}, {148, "MO", "MAC", 446}, {149, "MD", "MDA", 498},
-    {151, "MN", "MNG", 496}, {152, "MW", "MWI", 454}, {153, "ML", "MLI", 466},
-    {154, "MC", "MCO", 492}, {155, "MA", "MAR", 504}, {156, "MU", "MUS", 480},
-    {157, "MR", "MRT", 478}, {158, "MT", "MLT", 470}, {159, "OM", "OMN", 512},
-    {160, "MV", "MDV", 462}, {161, "MX", "MEX", 484}, {162, "MY", "MYS", 458},
-    {163, "MZ", "MOZ", 508}, {166, "NE", "NER", 562}, {167, "VU", "VUT", 548},
-    {168, "NG", "NGA", 566}, {169, "NL", "NLD", 528}, {170, "NO", "NOR", 578},
-    {171, "NP", "NPL", 524}, {174, "NR", "NRU", 520}, {175, "SR", "SUR", 740},
-    {176, "NI", "NIC", 558}, {177, "NZ", "NZL", 554}, {178, "PS", "PSE", 275},
-    {179, "PY", "PRY", 600}, {180, "PE", "PER", 604}, {181, "PK", "PAK", 586},
-    {183, "PL", "POL", 616}, {184, "PA", "PAN", 591}, {185, "PT", "PRT", 620},
-    {186, "PG", "PNG", 598}, {187, "PW", "PLW", 585}, {190, "GW", "GNB", 624},
-    {191, "QA", "QAT", 634}, {192, "RE", "REU", 638}, {193, "MH", "MHL", 584},
-    {194, "RO", "ROU", 642}, {195, "PH", "PHL", 608}, {203, "RU", "RUS", 643},
-    {204, "RW", "RWA", 646}, {205, "SA", "SAU", 682}, {207, "PM", "SPM", 666},
-    {208, "KN", "KNA", 659}, {209, "SC", "SYC", 690}, {210, "ZA", "ZAF", 710},
-    {211, "SN", "SEN", 686}, {212, "SI", "SVN", 705}, {213, "SL", "SLE", 694},
-    {214, "SM", "SMR", 674}, {215, "SG", "SGP", 702}, {216, "SO", "SOM", 706},
-    {217, "ES", "ESP", 724}, {218, "LC", "LCA", 662}, {219, "SD", "SDN", 729},
-    {220, "SE", "SWE", 752}, {221, "SY", "SYR", 760}, {222, "CH", "CHE", 756},
-    {223, "AE", "ARE", 784}, {224, "TT", "TTO", 780}, {225, "TH", "THA", 764},
-    {227, "TJ", "TJK", 762}, {228, "TO", "TON", 776}, {231, "TG", "TGO", 768},
-    {232, "ST", "STP", 678}, {233, "TN", "TUN", 788}, {234, "TR", "TUR", 792},
-    {235, "TV", "TUV", 798}, {236, "TW", "TWN", 158}, {237, "TM", "TKM", 795},
-    {238, "TZ", "TZA", 834}, {239, "UG", "UGA", 800}, {240, "UA", "UKR", 804},
-    {241, "GB", "GBR", 826}, {242, "GB", "GBR", 826}, {244, "US", "USA", 840},
-    {245, "BF", "BFA", 854}, {246, "UY", "URY", 858}, {247, "UZ", "UZB", 860},
-    {248, "VC", "VCT", 670}, {249, "VE", "VEN", 862}, {251, "VN", "VNM", 704},
-    {252, "VI", "VIR", 850}, {253, "VA", "VAT", 336}, {254, "NA", "NAM", 516},
-    {257, "WS", "WSM", 882}, {258, "SZ", "SWZ", 748}, {259, "YE", "YEM", 887},
-    {260, "ZM", "ZMB", 894}, {261, "ZW", "ZWE", 716},
-};
-#define EXC_GEO_COUNT (sizeof(kGeoTable) / sizeof(kGeoTable[0]))
-
-/* Copy an ASCII string into a wide buffer, returning the number of WCHARs the
- * full value needs (including the terminating NUL) -- the count GetGeoInfo
- * returns. When cchData is 0 the needed size is returned and nothing is written
- * (the documented "ask for the required length" behaviour). */
-static INT ExGeoEmitAscii(const char *s, LPWSTR out, INT cchData)
-{
-    INT need = 0;
-    while (s[need] != 0) need++;
-    need += 1;                                /* terminating NUL */
-    if (cchData == 0) return need;            /* size query */
-    if (cchData < need) {                     /* caller's buffer too small */
-        SetLastError(ERROR_INSUFFICIENT_BUFFER_);
-        return 0;
-    }
-    { INT i; for (i = 0; s[i] != 0; i++) out[i] = (WCHAR)(unsigned char)s[i]; out[i] = 0; }
-    return need;
-}
-
-/* Emit a signed decimal number into a wide buffer with the same size contract. */
-static INT ExGeoEmitInt(INT value, LPWSTR out, INT cchData)
-{
-    char tmp[16]; int n = 0; INT v = value; BOOL neg = (v < 0);
-    if (neg) v = -v;
-    if (v == 0) tmp[n++] = '0';
-    while (v != 0) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; }
-    if (neg) tmp[n++] = '-';
-    { char rev[16]; int i; for (i = 0; i < n; i++) rev[i] = tmp[n - 1 - i]; rev[n] = 0;
-      return ExGeoEmitAscii(rev, out, cchData); }
-}
-
-static const EXC_GEO_ENTRY *ExGeoFind(INT geoId)
-{
-    ULONG i;
-    for (i = 0; i < EXC_GEO_COUNT; i++)
-        if (kGeoTable[i].geoId == geoId) return &kGeoTable[i];
-    return NULL;
-}
-
-/*
- * GetGeoInfoW(Location, GeoType, lpGeoData, cchData, LangId)
- *   Location : a GEOID (as from GetUserGeoID).
- *   GeoType  : which piece of information to return.
- *   lpGeoData/cchData : output wide buffer and its size in WCHARs (0 = size query).
- *   LangId   : requested language for localized strings; this build supplies only
- *              language-neutral data, so LangId is accepted and ignored.
- * Returns the number of WCHARs written (or needed, for a size query), or 0 on
- * failure with the last error set -- exactly the real API's contract.
- */
-INT WINAPI ExKernelGetGeoInfoW(INT Location, DWORD GeoType, LPWSTR lpGeoData,
-                               INT cchData, SHORT LangId)
-{
-    const EXC_GEO_ENTRY *e;
-    (void)LangId;
-
-    if (cchData < 0 || (cchData > 0 && lpGeoData == NULL)) {
-        SetLastError(ERROR_INVALID_PARAMETER_);
-        return 0;
-    }
-    e = ExGeoFind(Location);
-    if (e == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER_);   /* unknown GEOID -> as native does */
-        return 0;
-    }
-    switch (GeoType) {
-    case GEO_NATION:        return ExGeoEmitInt(e->geoId, lpGeoData, cchData);
-    case GEO_ISO2:          return ExGeoEmitAscii(e->iso2, lpGeoData, cchData);
-    case GEO_ISO3:          return ExGeoEmitAscii(e->iso3, lpGeoData, cchData);
-    case GEO_ISO_UN_NUMBER: return ExGeoEmitInt(e->unNumber, lpGeoData, cchData);
-    default:
-        /* Latitude/longitude and the localized friendly/official names are not
-         * supplied on this build; report the native "unsupported" failure rather
-         * than inventing a value, so callers take their documented fallback. */
-        SetLastError(ERROR_INVALID_PARAMETER_);
-        return 0;
-    }
-}
-
-/*
- * GetGeoInfoA(Location, GeoType, lpGeoData, cchData, LangId)
- *
- * Windows XP SP3's own (kernel32 5.1.2600.5512, GetGeoInfoA at 0x7c876862):
- * GetGeoInfoW into an 80-character buffer on the stack, then the answer --
- * terminator included -- through WideCharToMultiByte with the ANSI code page
- * (CP_ACP) into the caller's buffer, whose size in bytes is cchData (0: the
- * size needed). A NULL buffer with a non-zero size is ERROR_INVALID_PARAMETER;
- * a value longer than 80 characters fails in GetGeoInfoW
- * (ERROR_INSUFFICIENT_BUFFER), as on XP. ICU's icuuc.dll (Steam, Chromium
- * Embedded) imports it to read the user's region code (GEO_ISO2).
- */
-__declspec(dllimport) INT WINAPI WideCharToMultiByte(UINT codePage, DWORD flags, LPCWSTR wide, INT wideCount,
+__declspec(dllimport) LCID WINAPI GetUserDefaultLCID(void);
+__declspec(dllimport) LCID WINAPI GetSystemDefaultLCID(void);
+__declspec(dllimport) BOOL WINAPI IsValidLocale(LCID locale, DWORD flags);
+__declspec(dllimport) INT  WINAPI GetLocaleInfoW(LCID locale, DWORD type, LPWSTR data, INT cchData);
+__declspec(dllimport) INT  WINAPI WideCharToMultiByte(UINT codePage, DWORD flags, LPCWSTR wide, INT wideCount,
                                                      LPSTR narrow, INT narrowCount, LPCSTR defaultChar,
                                                      PBOOL usedDefaultChar);
 
-#define GEO_INFO_A_WIDE_CHARS   0x50
-#define CP_ACP_                 0
+#define ERROR_INVALID_FLAGS_         1004
+#define ERROR_INSUFFICIENT_BUFFER_   122
+#define ERROR_BADDB_                 1009
 
-INT WINAPI ExKernelGetGeoInfoA(INT Location, DWORD GeoType, LPSTR lpGeoData, INT cchData, SHORT LangId)
+/* GEOTYPE (winnls.h). */
+#define GEO_NATION                   1
+#define GEO_LATITUDE                 2
+#define GEO_LONGITUDE                3
+#define GEO_ISO2                     4
+#define GEO_ISO3                     5
+#define GEO_RFC1766                  6
+#define GEO_LCID                     7
+#define GEO_FRIENDLYNAME             8
+#define GEO_OFFICIALNAME             9
+#define GEO_TIMEZONES                10
+#define GEO_OFFICIALLANGUAGES        11
+
+/* GEOCLASS (winnls.h), and GEOID_NOT_AVAILABLE. */
+#define GEOCLASS_NATION              16
+#define GEOCLASS_REGION              14
+#define GEOID_NOT_AVAILABLE          (-1)
+
+#define LOCALE_INVARIANT_            0x007F
+#define LOCALE_SYSTEM_DEFAULT_       0x0800
+#define LOCALE_USER_DEFAULT_         0x0400
+#define SUBLANG_DEFAULT_BITS         0x0400   /* SUBLANG_DEFAULT << 10                     */
+#define PRIMARY_LANGUAGE_MASK        0x03FF
+#define SUBLANGUAGE_MASK             0xFC00
+#define LCID_BEYOND_SORT_ID          0xFFF00000u
+#define LCID_SUPPORTED_              0x00000002
+#define LOCALE_SISO639LANGNAME_      0x00000059
+#define CP_ACP_                      0
+
+/* Windows XP's work buffer: 80 characters ([ebp-0A4h] in both functions). */
+#define GEO_TEXT_CHARACTERS          0x50
+
+/*----------------------------------------------------------------------------
+ * The table.
+ *--------------------------------------------------------------------------*/
+
+/* Windows XP's binary search over the location records, in the table's
+ * order and with its signed comparisons: the record of `geoId`, or NULL. */
+static const EXK_GEO_LOCATION *FindLocation(LONG geoId)
 {
-    WCHAR wide[GEO_INFO_A_WIDE_CHARS + 2];
-    INT count, i;
-    for (i = 0; i < GEO_INFO_A_WIDE_CHARS + 2; i++) wide[i] = 0;
-    if (lpGeoData == NULL && cchData > 0) {
-        SetLastError(ERROR_INVALID_PARAMETER_);
+    LONG low = 0, high = (LONG)g_exkGeoLocationCount - 1, middle = high >> 1;
+    while (low <= high) {
+        LONG candidate = g_exkGeoLocations[middle].GeoId;
+        if (geoId == candidate) return &g_exkGeoLocations[middle];
+        if (geoId > candidate) low = middle + 1;
+        else high = middle - 1;
+        middle = (low + high) >> 1;
+    }
+    return NULL;
+}
+
+/* Windows XP's GetGeoLCID (7C8797E0): the first LCID record of the location,
+ * then the run of its records that follows, for the language's. 0: none. */
+static LCID GeoLocaleForLanguage(LONG geoId, LANGID langId)
+{
+    ULONG index = 0;
+    while (index < g_exkGeoLcidCount && g_exkGeoLcids[index].GeoId != geoId) index++;
+    for (; index < g_exkGeoLcidCount && g_exkGeoLcids[index].GeoId == geoId; index++)
+        if (g_exkGeoLcids[index].LangId == langId) return g_exkGeoLcids[index].Lcid;
+    return 0;
+}
+
+/* Does LangId name a locale, as GetGeoInfoW's opening checks decide? */
+static BOOL GeoLanguageIsValid(LANGID langId)
+{
+    LCID systemLocale = GetSystemDefaultLCID(), locale;
+    if ((LCID)langId == systemLocale || langId == LOCALE_INVARIANT_ || langId == LOCALE_SYSTEM_DEFAULT_)
+        return TRUE;
+    if (langId == 0 || langId == LOCALE_USER_DEFAULT_) locale = GetUserDefaultLCID();
+    else if (langId & SUBLANGUAGE_MASK) locale = langId;
+    else locale = (LCID)(langId & PRIMARY_LANGUAGE_MASK) | SUBLANG_DEFAULT_BITS;
+    if (locale == systemLocale) return TRUE;
+    if (locale & LCID_BEYOND_SORT_ID) return FALSE;
+    return IsValidLocale(locale, LCID_SUPPORTED_);
+}
+
+/* `value` in `base` (10 or 16) into `text`, at least `minimumDigits` digits
+ * (zero-padded), upper-case hexadecimal: Windows XP's NlsConvertIntegerToString
+ * over RtlIntegerToUnicodeString. */
+static void FormatUnsigned(ULONG value, ULONG base, ULONG minimumDigits, WCHAR *text)
+{
+    static const WCHAR digits[] = L"0123456789ABCDEF";
+    WCHAR reversed[16];
+    ULONG count = 0, i;
+    do {
+        reversed[count++] = digits[value % base];
+        value /= base;
+    } while (value != 0);
+    while (count < minimumDigits) reversed[count++] = L'0';
+    for (i = 0; i < count; i++) text[i] = reversed[count - 1 - i];
+    text[count] = 0;
+}
+
+static ULONG WideLength(LPCWSTR text)
+{
+    ULONG length = 0;
+    while (text[length] != 0) length++;
+    return length;
+}
+
+/* GetGeoInfoW's common end: the string with its NUL, or its size. */
+static INT ReturnGeoString(LPCWSTR text, LPWSTR lpGeoData, INT cchData)
+{
+    INT needed = (INT)WideLength(text) + 1, i;
+    if (cchData == 0) return needed;
+    if (cchData < needed) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER_);
         return 0;
     }
-    count = ExKernelGetGeoInfoW(Location, GeoType, wide, GEO_INFO_A_WIDE_CHARS, LangId);
+    for (i = 0; i < needed - 1; i++) lpGeoData[i] = text[i];
+    lpGeoData[needed - 1] = 0;
+    return needed;
+}
+
+/*----------------------------------------------------------------------------
+ * GetGeoInfoW / GetGeoInfoA
+ *--------------------------------------------------------------------------*/
+INT WINAPI ExKernelGetGeoInfoW(INT Location, DWORD GeoType, LPWSTR lpGeoData,
+                               INT cchData, LANGID LangId)
+{
+    const EXK_GEO_LOCATION *location;
+    WCHAR text[GEO_TEXT_CHARACTERS];
+    ULONG i;
+
+    for (i = 0; i < GEO_TEXT_CHARACTERS; i++) text[i] = 0;
+    if (cchData < 0 || (lpGeoData == NULL && cchData > 0) || !GeoLanguageIsValid(LangId)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (Location == GEOID_NOT_AVAILABLE)
+        return 0;                                 /* no location: no answer, no error */
+    location = FindLocation(Location);
+    if (location == NULL) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    switch (GeoType) {
+    case GEO_NATION:
+        if (location->GeoClass != GEOCLASS_NATION) return 0;   /* not a nation: no answer, no error */
+        FormatUnsigned((ULONG)location->GeoId, 10, 0, text);
+        return ReturnGeoString(text, lpGeoData, cchData);
+    case GEO_LATITUDE:  return ReturnGeoString(location->Latitude, lpGeoData, cchData);
+    case GEO_LONGITUDE: return ReturnGeoString(location->Longitude, lpGeoData, cchData);
+    case GEO_ISO2:      return ReturnGeoString(location->Iso2, lpGeoData, cchData);
+    case GEO_ISO3:      return ReturnGeoString(location->Iso3, lpGeoData, cchData);
+
+    case GEO_RFC1766: {
+        /* the language's ISO 639 name, its default sublanguage's when the
+           locale has none, then "-" and the ISO 3166 code, lower-cased */
+        LCID language = (LangId != 0) ? (LCID)LangId : GetUserDefaultLCID();
+        ULONG length;
+        if (GetLocaleInfoW((LANGID)language, LOCALE_SISO639LANGNAME_, text, GEO_TEXT_CHARACTERS) == 0) {
+            LANGID defaultSublanguage = (LANGID)((language & PRIMARY_LANGUAGE_MASK) | SUBLANG_DEFAULT_BITS);
+            if (defaultSublanguage != (LANGID)language)
+                GetLocaleInfoW(defaultSublanguage, LOCALE_SISO639LANGNAME_, text, GEO_TEXT_CHARACTERS);
+        }
+        if (text[0] == 0) return 0;               /* no language name: no answer */
+        length = WideLength(text);
+        text[length++] = L'-';
+        for (i = 0; location->Iso2[i] != 0 && length + 1 < GEO_TEXT_CHARACTERS; i++)
+            text[length++] = location->Iso2[i];
+        text[length] = 0;
+        for (i = 0; i < length; i++)              /* _wcslwr: the ASCII letters these names are made of */
+            if (text[i] >= L'A' && text[i] <= L'Z') text[i] = (WCHAR)(text[i] + (L'a' - L'A'));
+        return ReturnGeoString(text, lpGeoData, cchData);
+    }
+
+    case GEO_LCID: {
+        /* the location's locale for the language (or its default
+           sublanguage), else the language itself as a locale */
+        LCID language = (LangId != 0) ? (LCID)LangId : GetUserDefaultLCID();
+        LANGID asLanguage = (LANGID)language;
+        LANGID defaultSublanguage = (LANGID)((asLanguage & PRIMARY_LANGUAGE_MASK) | SUBLANG_DEFAULT_BITS);
+        LCID locale = GeoLocaleForLanguage(location->GeoId, asLanguage);
+        if (locale == 0 && defaultSublanguage != asLanguage)
+            locale = GeoLocaleForLanguage(location->GeoId, defaultSublanguage);
+        if (locale == 0)
+            locale = (asLanguage & SUBLANGUAGE_MASK) ? (LCID)asLanguage : (LCID)(asLanguage | SUBLANG_DEFAULT_BITS);
+        if (locale == 0) return 0;
+        FormatUnsigned(locale, 16, 8, text);
+        return ReturnGeoString(text, lpGeoData, cchData);
+    }
+
+    case GEO_FRIENDLYNAME:
+    case GEO_OFFICIALNAME:
+        /* kernel32's own string resources on Windows XP; Windows 2000's
+           kernel32 has none (see the file's notes): no name, as XP answers
+           for a location without one */
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+
+    case GEO_TIMEZONES:
+    case GEO_OFFICIALLANGUAGES:
+        return 0;                                 /* Windows XP gives no answer and sets no error */
+
+    default:
+        SetLastError(ERROR_INVALID_FLAGS_);
+        return 0;
+    }
+}
+
+/*
+ * GetGeoInfoA: Windows XP SP3's own (7C876862) -- GetGeoInfoW into an
+ * 80-character buffer on the stack, then the answer, terminator included,
+ * through WideCharToMultiByte with the ANSI code page into the caller's
+ * buffer, whose size in bytes is cchData (0: the size needed). A NULL buffer
+ * with a non-zero size is ERROR_INVALID_PARAMETER; a value longer than 80
+ * characters fails in GetGeoInfoW (ERROR_INSUFFICIENT_BUFFER), as on XP.
+ * ICU's icuuc.dll (Steam, Chromium Embedded) imports it to read the user's
+ * region code (GEO_ISO2).
+ */
+INT WINAPI ExKernelGetGeoInfoA(INT Location, DWORD GeoType, LPSTR lpGeoData, INT cchData, LANGID LangId)
+{
+    WCHAR wide[GEO_TEXT_CHARACTERS];
+    INT count, i;
+    for (i = 0; i < GEO_TEXT_CHARACTERS; i++) wide[i] = 0;
+    if (lpGeoData == NULL && cchData > 0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    count = ExKernelGetGeoInfoW(Location, GeoType, wide, GEO_TEXT_CHARACTERS, LangId);
     if (count == 0) return 0;
     return WideCharToMultiByte(CP_ACP_, 0, wide, count, lpGeoData, cchData, NULL, NULL);
+}
+
+/*----------------------------------------------------------------------------
+ * The user's choice: HKCU\Control Panel\International\Geo, values "Nation" and
+ * "Region", opened as Windows XP's kernel32 opens it (OpenRegKey /
+ * CreateRegKey with no base: the calling thread's user, RtlOpenCurrentUser).
+ *--------------------------------------------------------------------------*/
+#define EXK_GEO_KEY_READ             0x00020019u   /* KEY_READ                */
+#define EXK_GEO_KEY_READ_WRITE       0x0002001Fu   /* KEY_READ | KEY_WRITE    */
+#define EXK_MAXIMUM_ALLOWED          0x02000000u
+#define EXK_GEO_OBJ_CASE_INSENSITIVE 0x00000040u
+#define EXK_GEO_REG_SZ               1
+#define EXK_GEO_KEY_VALUE_FULL       1             /* KeyValueFullInformation */
+#define EXK_GEO_VALUE_BUFFER_BYTES   0x214         /* Windows XP's buffer      */
+
+typedef struct _EXK_GEO_STRING {          /* UNICODE_STRING */
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR  Buffer;
+} EXK_GEO_STRING;
+
+typedef struct _EXK_GEO_OBJECT_ATTRIBUTES {
+    ULONG           Length;
+    HANDLE          RootDirectory;
+    EXK_GEO_STRING *ObjectName;
+    ULONG           Attributes;
+    PVOID           SecurityDescriptor;
+    PVOID           SecurityQualityOfService;
+} EXK_GEO_OBJECT_ATTRIBUTES;
+
+typedef struct _EXK_GEO_VALUE_FULL {      /* KEY_VALUE_FULL_INFORMATION's fixed part */
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataOffset;
+    ULONG DataLength;
+    ULONG NameLength;
+} EXK_GEO_VALUE_FULL;
+
+typedef NTSTATUS (WINAPI *PFN_RtlOpenCurrentUser)(ULONG desiredAccess, HANDLE *currentUserKey);
+typedef NTSTATUS (WINAPI *PFN_NtOpenKey)(HANDLE *key, ULONG desiredAccess, EXK_GEO_OBJECT_ATTRIBUTES *attributes);
+typedef NTSTATUS (WINAPI *PFN_NtCreateKey)(HANDLE *key, ULONG desiredAccess, EXK_GEO_OBJECT_ATTRIBUTES *attributes,
+                                           ULONG titleIndex, EXK_GEO_STRING *keyClass, ULONG createOptions,
+                                           ULONG *disposition);
+typedef NTSTATUS (WINAPI *PFN_NtQueryValueKey)(HANDLE key, EXK_GEO_STRING *valueName, ULONG informationClass,
+                                               PVOID information, ULONG length, ULONG *resultLength);
+typedef NTSTATUS (WINAPI *PFN_NtSetValueKey)(HANDLE key, EXK_GEO_STRING *valueName, ULONG titleIndex, ULONG type,
+                                             PVOID data, ULONG dataSize);
+typedef NTSTATUS (WINAPI *PFN_NtClose)(HANDLE handle);
+typedef LONG     (__cdecl *PFN_wtol)(LPCWSTR text);
+
+static const WCHAR g_geoKeyName[] = L"Control Panel\\International\\Geo";
+static const WCHAR g_nationValue[] = L"Nation";
+static const WCHAR g_regionValue[] = L"Region";
+
+static void InitGeoString(EXK_GEO_STRING *string, LPCWSTR text)
+{
+    string->Buffer = (PWSTR)text;
+    string->Length = (USHORT)(WideLength(text) * sizeof(WCHAR));
+    string->MaximumLength = (USHORT)(string->Length + sizeof(WCHAR));
+}
+
+/* Open (create = FALSE) or create the Geo key under the calling thread's
+   user, as Windows XP's OpenRegKey / CreateRegKey do with no base name. */
+static NTSTATUS OpenGeoKey(BOOL create, ULONG access, HANDLE *key)
+{
+    PFN_RtlOpenCurrentUser openCurrentUser = (PFN_RtlOpenCurrentUser)ExCoreGetNtRoutine("RtlOpenCurrentUser");
+    PFN_NtOpenKey openKey = (PFN_NtOpenKey)ExCoreGetNtRoutine("NtOpenKey");
+    PFN_NtCreateKey createKey = (PFN_NtCreateKey)ExCoreGetNtRoutine("NtCreateKey");
+    PFN_NtClose closeHandle = (PFN_NtClose)ExCoreGetNtRoutine("NtClose");
+    EXK_GEO_OBJECT_ATTRIBUTES attributes;
+    EXK_GEO_STRING keyName;
+    HANDLE userKey = NULL;
+    NTSTATUS status;
+
+    *key = NULL;
+    if (openCurrentUser == NULL || openKey == NULL || createKey == NULL || closeHandle == NULL)
+        return (NTSTATUS)0xC000007AL;             /* STATUS_PROCEDURE_NOT_FOUND */
+    status = openCurrentUser(EXK_MAXIMUM_ALLOWED, &userKey);
+    if (status < 0) return status;
+    InitGeoString(&keyName, g_geoKeyName);
+    attributes.Length = sizeof(attributes);
+    attributes.RootDirectory = userKey;
+    attributes.ObjectName = &keyName;
+    attributes.Attributes = EXK_GEO_OBJ_CASE_INSENSITIVE;
+    attributes.SecurityDescriptor = NULL;
+    attributes.SecurityQualityOfService = NULL;
+    status = create ? createKey(key, access, &attributes, 0, NULL, 0, NULL)
+                    : openKey(key, access, &attributes);
+    closeHandle(userKey);
+    if (status < 0) *key = NULL;
+    return status;
+}
+
+INT WINAPI ExKernelGetUserGeoID(DWORD GeoClass)
+{
+    PFN_NtQueryValueKey queryValue = (PFN_NtQueryValueKey)ExCoreGetNtRoutine("NtQueryValueKey");
+    PFN_NtClose closeHandle = (PFN_NtClose)ExCoreGetNtRoutine("NtClose");
+    PFN_wtol textToLong = (PFN_wtol)ExCoreGetNtRoutine("_wtol");
+    ULONG valueBuffer[EXK_GEO_VALUE_BUFFER_BYTES / sizeof(ULONG)];
+    EXK_GEO_VALUE_FULL *value = (EXK_GEO_VALUE_FULL *)valueBuffer;
+    EXK_GEO_STRING valueName;
+    ULONG resultLength = 0, i;
+    INT geoId = GEOID_NOT_AVAILABLE;
+    HANDLE key;
+
+    if (GeoClass == GEOCLASS_NATION) InitGeoString(&valueName, g_nationValue);
+    else if (GeoClass == GEOCLASS_REGION) InitGeoString(&valueName, g_regionValue);
+    else return GEOID_NOT_AVAILABLE;
+
+    if (OpenGeoKey(FALSE, EXK_GEO_KEY_READ, &key) < 0) {
+        SetLastError(ERROR_BADDB_);
+        return GEOID_NOT_AVAILABLE;
+    }
+    for (i = 0; i < sizeof(valueBuffer) / sizeof(valueBuffer[0]); i++) valueBuffer[i] = 0;
+    if (queryValue != NULL && textToLong != NULL &&
+        queryValue(key, &valueName, EXK_GEO_KEY_VALUE_FULL, value, sizeof(valueBuffer), &resultLength) >= 0 &&
+        value->DataOffset < sizeof(valueBuffer)) {
+        /* the data as a number, read as Windows XP reads it (ntdll's _wtol);
+           the zeroed buffer ends it even when the value carries no NUL */
+        geoId = (INT)textToLong((LPCWSTR)((const BYTE *)valueBuffer + value->DataOffset));
+    }
+    closeHandle(key);
+    return geoId;
+}
+
+BOOL WINAPI ExKernelSetUserGeoID(INT GeoId)
+{
+    PFN_NtSetValueKey setValue = (PFN_NtSetValueKey)ExCoreGetNtRoutine("NtSetValueKey");
+    PFN_NtClose closeHandle = (PFN_NtClose)ExCoreGetNtRoutine("NtClose");
+    const EXK_GEO_LOCATION *location = FindLocation(GeoId);
+    EXK_GEO_STRING valueName;
+    WCHAR text[GEO_TEXT_CHARACTERS];
+    BOOL written = FALSE;
+    HANDLE key;
+
+    if (location == NULL) return FALSE;           /* not a location Windows XP knows */
+    if (location->GeoClass == GEOCLASS_REGION) InitGeoString(&valueName, g_regionValue);
+    else if (location->GeoClass == GEOCLASS_NATION) InitGeoString(&valueName, g_nationValue);
+    else return FALSE;
+    if (setValue == NULL || closeHandle == NULL) return FALSE;
+
+    if (OpenGeoKey(TRUE, EXK_GEO_KEY_READ_WRITE, &key) < 0) return FALSE;
+    FormatUnsigned((ULONG)GeoId, 10, 0, text);
+    if (setValue(key, &valueName, 0, EXK_GEO_REG_SZ, text,
+                 (WideLength(text) + 1) * (ULONG)sizeof(WCHAR)) >= 0)
+        written = TRUE;
+    closeHandle(key);
+    return written;
+}
+
+/*----------------------------------------------------------------------------
+ * EnumSystemGeoID
+ *--------------------------------------------------------------------------*/
+typedef BOOL (CALLBACK *GEO_ENUMPROC_)(LONG geoId);
+
+BOOL WINAPI ExKernelEnumSystemGeoID(DWORD GeoClass, LONG ParentGeoId, GEO_ENUMPROC_ lpGeoEnumProc)
+{
+    ULONG index;
+    (void)ParentGeoId;                            /* Windows XP does not look at it */
+    if (lpGeoEnumProc == NULL) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (GeoClass != GEOCLASS_NATION) {
+        SetLastError(ERROR_INVALID_FLAGS_);
+        return FALSE;
+    }
+    for (index = 0; index < g_exkGeoLocationCount; index++) {
+        if (g_exkGeoLocations[index].GeoClass != GEOCLASS_NATION) continue;
+        if (!lpGeoEnumProc(g_exkGeoLocations[index].GeoId)) break;   /* the procedure asked to stop */
+    }
+    return TRUE;
 }

@@ -488,15 +488,18 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
 #   * SystemExtendedHandleInformation (class 64) -- every handle with
 #     full-width process ids and handle values -- does not exist either (class
 #     16 keeps 16 bits of each). Crashpad reads the crashed process's handles
-#     with it for the dump's handle list.
-# All of it needs kernel mode: ExWrapper's driver ExNtos.sys answers the three
+#     with it for the dump's handle list;
+#   * SystemNumaProcessorMap (55) and SystemNumaAvailableMemory (60) -- each
+#     node's processors and free memory, which Windows XP's kernel32 NUMA
+#     functions read -- do not exist either.
+# All of it needs kernel mode: ExWrapper's driver ExNtos.sys answers the five
 # classes through its device \Device\ExNtos (modules/exntos/exntos_procinfo.c,
-# exntos_imagename.c, exntos_handleinfo.c), from Windows 2000's own process
-# list, sections and handle tables.
+# exntos_imagename.c, exntos_handleinfo.c, exntos_numa.c), from Windows 2000's
+# own process list, sections, handle tables, processors and free pages.
 #
 # The routine is the way there:
-#   * classes 5, 57 and 64 are sent to the device; every other class goes to
-#     Windows 2000's own service, untouched;
+#   * classes 5, 55, 57, 60 and 64 are sent to the device; every other class
+#     goes to Windows 2000's own service, untouched;
 #   * the request (IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION) is the caller's four
 #     arguments as they lie on the stack; the device is opened for the call
 #     (SYNCHRONIZE, synchronous I/O) and closed again, and the request's status
@@ -515,10 +518,13 @@ WAIT_FOR_MULTIPLE_OBJECTS = Routine(
 # ---------------------------------------------------------------------------
 
 SYSTEM_PROCESS_INFORMATION = 5
+SYSTEM_NUMA_PROCESSOR_MAP = 55
 SYSTEM_EXTENDED_PROCESS_INFORMATION = 57
+SYSTEM_NUMA_AVAILABLE_MEMORY = 60
 SYSTEM_EXTENDED_HANDLE_INFORMATION = 64
 # The classes the routine sends to the driver.
-DRIVER_INFORMATION_CLASSES = (SYSTEM_PROCESS_INFORMATION, SYSTEM_EXTENDED_PROCESS_INFORMATION,
+DRIVER_INFORMATION_CLASSES = (SYSTEM_PROCESS_INFORMATION, SYSTEM_NUMA_PROCESSOR_MAP,
+                              SYSTEM_EXTENDED_PROCESS_INFORMATION, SYSTEM_NUMA_AVAILABLE_MEMORY,
                               SYSTEM_EXTENDED_HANDLE_INFORMATION)
 STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
 # The driver's "not served here" (modules/exntos/exntos_procinfo.c,
@@ -549,9 +555,10 @@ QUERY_SYSTEM_INFORMATION = Routine(
     "QuerySystemInformation",
     ("NtQuerySystemInformation", "ZwQuerySystemInformation"),
     "NTSTATUS NtQuerySystemInformation(SystemInformationClass, SystemInformation, Length, ReturnLength): "
-    "classes 5, 57 and 64 (Windows XP's SystemProcessInformation, SystemExtendedProcessInformation and "
-    "SystemExtendedHandleInformation) answered by ExNtos.sys through \\Device\\ExNtos; every other class -- "
-    "and these three when the device is not there or does not serve them -- by ntdll's own service",
+    "classes 5, 55, 57, 60 and 64 (Windows XP's SystemProcessInformation, SystemNumaProcessorMap, "
+    "SystemExtendedProcessInformation, SystemNumaAvailableMemory and SystemExtendedHandleInformation) answered "
+    "by ExNtos.sys through \\Device\\ExNtos; every other class -- and these five when the device is not there "
+    "or does not serve them -- by ntdll's own service",
     (
         # entry header
         ("",          "E9 0B 00 00 00", "{disp32} jmp body",
@@ -562,8 +569,12 @@ QUERY_SYSTEM_INFORMATION = Routine(
         # [esp+8] SystemInformation, [esp+0Ch] Length, [esp+10h] ReturnLength
         ("body",      "8B 44 24 04", "mov eax, dword ptr [esp+0x04]", "EAX = SystemInformationClass"),
         ("",          "83 F8 05", "cmp eax, 5", "SystemProcessInformation?"),
-        ("",          "74 22", "je ask_driver", "-> the driver answers it"),
+        ("",          "74 2C", "je ask_driver", "-> the driver answers it"),
+        ("",          "83 F8 37", "cmp eax, 55", "SystemNumaProcessorMap?"),
+        ("",          "74 27", "je ask_driver", "-> the driver answers it"),
         ("",          "83 F8 39", "cmp eax, 57", "SystemExtendedProcessInformation?"),
+        ("",          "74 22", "je ask_driver", "-> the driver answers it"),
+        ("",          "83 F8 3C", "cmp eax, 60", "SystemNumaAvailableMemory?"),
         ("",          "74 1D", "je ask_driver", "-> the driver answers it"),
         ("",          "83 F8 40", "cmp eax, 64", "SystemExtendedHandleInformation?"),
         ("",          "74 18", "je ask_driver", "-> the driver answers it"),
@@ -1089,11 +1100,165 @@ FAST_SYSTEM_CALL = Routine(
     entries={"KiFastSystemCall": FAST_SYSTEM_CALL_ENTRY, "KiFastSystemCallRet": FAST_SYSTEM_CALL_RETURN_ENTRY,
              "KiIntSystemCall": INTERRUPT_SYSTEM_CALL_ENTRY})
 
+# ---------------------------------------------------------------------------
+# ntdll: DbgUiRemoteBreakin, the thread Windows XP's DebugBreakProcess starts
+# in another process to break into its debugger.
+#
+# What Windows XP does (ntdll and kernel32 5.1.2600.5512, read with their
+# symbols): kernel32!DebugBreakProcess(Process) is ntdll!DbgUiIssueRemoteBreakin
+# (7C950041), which creates a thread in that process with RtlCreateUserThread
+# -- default stack sizes, no parameter -- starting at ntdll!DbgUiRemoteBreakin
+# (7C94FFE3), and closes the thread's handle. The thread:
+#   * calls DbgBreakPoint when the process is being debugged
+#     (PEB.BeingDebugged) or a kernel debugger is connected (bit 1 of
+#     KUSER_SHARED_DATA.KdDebuggerEnabled, 7FFE02D4h), inside a
+#     __try / __except (EXCEPTION_EXECUTE_HANDLER): the breakpoint goes to the
+#     debugger, and when none takes it after all (a debugger that detached in
+#     between) the exception is swallowed instead of ending the process;
+#   * then ends itself with RtlExitUserThread(STATUS_SUCCESS) (7C96149B):
+#     LdrShutdownThread (DLL_THREAD_DETACH to every DLL), TEB.
+#     FreeStackOnTermination = TRUE, NtTerminateThread(NtCurrentThread(), 0)
+#     -- Windows XP's kernel frees the thread's stack when that byte is set
+#     (PspExitThread, ntoskrnl 004A4836).
+#
+# Why a routine: the thread runs in ANOTHER process, which may have no
+# ExWrapper module loaded at all; ntdll is the one DLL every process has, at
+# the same address in every process, so the start address the caller computes
+# in its own process is valid in the target. The routine calls only the
+# machine's own ntdll: DbgBreakPoint, RtlUnwind, LdrShutdownThread,
+# NtFreeVirtualMemory and NtTerminateThread (Windows 2000's ntdll exports
+# them all; it has neither _except_handler3 nor RtlExitUserThread).
+#
+# What is Windows 2000's here:
+#   * KdDebuggerEnabled has the same meaning on Windows 2000: its kernel
+#     (ntoskrnl 5.0.2195.7045) writes 1 when a kernel debugger is enabled and
+#     sets / clears bit 1 as one connects and goes away (00530214, 005305EC,
+#     005309A9);
+#   * the __except is the frame Windows XP's compiler builds around
+#     DbgBreakPoint, without _except_handler3 (Windows 2000's ntdll does not
+#     export it): an exception record whose handler, for an exception, does
+#     what _except_handler3 does for EXCEPTION_EXECUTE_HANDLER -- the global
+#     unwind (RtlUnwind to this frame, every record above it told and
+#     unlinked) -- and goes on after the try with ESP at the frame; an unwind
+#     merely passing through gets ExceptionContinueSearch. Its address is
+#     taken from the stack, not written into the routine (the call over the
+#     handler pushes it). RtlUnwind does not return like a function: it ends
+#     with NtContinue on the context RtlpCaptureContext took at its start
+#     (Windows 2000's ntdll, 77FACD21 and 77FBB314), which restores ESP
+#     (past its four arguments) and EBP, sets EAX to ReturnValue and leaves
+#     EBX, ECX, EDX, ESI and EDI ZERO -- Windows XP's __global_unwind2 saves
+#     EBX, ESI, EDI and EBP around the call for that reason. So no register
+#     carries the frame across the call: the handler reads EstablisherFrame
+#     again from its own arguments, which are still on the stack above it;
+#   * the thread's end: Windows 2000's kernel does not free a thread's stack
+#     for it (ntoskrnl 5.0.2195.7045 never reads TEB.FreeStackOnTermination,
+#     TEB+0F75h); Windows 2000's own ExitThread frees the stack itself after
+#     LdrShutdownThread, from a stack inside the TEB (kernel32 5.0.2195.7006,
+#     BaseSwitchStackThenTerminate at 7C57B718: ESP = TEB+0ACh, in
+#     User32Reserved, then NtFreeVirtualMemory of the stack and
+#     NtTerminateThread). The routine ends the same way: LdrShutdownThread,
+#     its exception record unlinked (it lies on the stack about to go),
+#     ESP = TEB+0ACh, NtFreeVirtualMemory(NtCurrentProcess(),
+#     &TEB.DeallocationStack -- the stack's whole reservation, what XP's kernel
+#     frees -- , &0, MEM_RELEASE), NtTerminateThread(NtCurrentThread(),
+#     STATUS_SUCCESS).
+# ntdll's DbgUiIssueRemoteBreakin (the thread's creation) is Windows XP's
+# code in ExNtdll (modules/exntdll/exntdll_debugbreak.c).
+# ---------------------------------------------------------------------------
+KUSER_SHARED_DATA_KD_DEBUGGER_ENABLED = 0x7FFE02D4   # BOOLEAN KdDebuggerEnabled
+KD_DEBUGGER_CONNECTED = 0x02                         # its bit 1: a kernel debugger is there
+EXCEPTION_UNWIND_FLAGS = 0x06                        # EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND
+EXCEPTION_CONTINUE_SEARCH = 1                        # EXCEPTION_DISPOSITION ExceptionContinueSearch
+TEB_DEALLOCATION_STACK = 0xE0C                       # PVOID DeallocationStack (Windows 2000 and XP)
+TEB_EXIT_STACK_TOP = 0xAC                            # Windows 2000 kernel32's exit stack: TEB+0ACh
+MEM_RELEASE = 0x8000
+
+REMOTE_BREAKIN = Routine(
+    "RemoteBreakin",
+    ("DbgUiRemoteBreakin",),
+    "VOID DbgUiRemoteBreakin(Context): Windows XP's break-in thread -- DbgBreakPoint when the process is being "
+    "debugged or a kernel debugger is connected, an exception there swallowed, then the thread's end as "
+    "RtlExitUserThread(STATUS_SUCCESS): LdrShutdownThread, the stack freed as Windows 2000's ExitThread frees "
+    "it, NtTerminateThread",
+    (
+        # entry header
+        ("",          "E9 0B 00 00 00", "{disp32} jmp body",
+         "entry: to the body (the shape in-place interceptors relocate)"),
+        ("",          "CC CC CC CC CC CC CC CC CC CC CC", ".fill 11, 1, 0xCC",
+         "11 x INT3, never executed: the rest of the 16 bytes interceptors read"),
+        # body -- the thread's first instruction after the loader's thread
+        # initialisation; [esp+4] Context (NULL), never returns
+        ("body",      "E8 26 00 00 00", "call install",
+         "pushes the handler's address -- EXCEPTION_REGISTRATION_RECORD.Handler -- and goes on past it"),
+        # the exception handler: EXCEPTION_DISPOSITION handler(ExceptionRecord,
+        # EstablisherFrame, ContextRecord, DispatcherContext), called by the
+        # exception dispatcher (which restores ESP itself afterwards)
+        ("handler",   "8B 44 24 04", "mov eax, dword ptr [esp+0x4]", "EAX = ExceptionRecord"),
+        ("",          "F6 40 04 06", "test byte ptr [eax+0x4], 0x6",
+         "ExceptionFlags: EXCEPTION_UNWINDING or EXCEPTION_EXIT_UNWIND?"),
+        ("",          "74 06", "je execute_handler", "no: an exception in the try -- handle it"),
+        ("",          "B8 01 00 00 00", "mov eax, 1", "an unwind passing through: ExceptionContinueSearch"),
+        ("",          "C3", "ret", ""),
+        ("execute_handler", "8B 44 24 08", "mov eax, dword ptr [esp+0x8]",
+         "EAX = EstablisherFrame: this routine's exception record"),
+        ("",          "6A 00", "push 0", "ReturnValue"),
+        ("",          "6A 00", "push 0", "ExceptionRecord: NULL (RtlUnwind makes its STATUS_UNWIND record)"),
+        ("",          "6A 00", "push 0", "TargetIp (not used by the x86 unwind)"),
+        ("",          "50", "push eax", "TargetFrame: this routine's record"),
+        ("",          Call("RtlUnwind"), "call RtlUnwind",
+         "the global unwind, as _except_handler3 does for EXCEPTION_EXECUTE_HANDLER: every record above this "
+         "one told and unlinked; back here through NtContinue -- ESP past the arguments, EBX ECX EDX ESI EDI zero"),
+        ("",          "8B 64 24 08", "mov esp, dword ptr [esp+0x8]",
+         "ESP = EstablisherFrame, read again from the handler's arguments: the record, as after the try's "
+         "normal end"),
+        ("",          "EB 2B", "jmp after_try", "on after the __except"),
+        # install the record and break in when a debugger will see it
+        ("install",   "64 FF 35 00 00 00 00", "push dword ptr fs:[0]",
+         "EXCEPTION_REGISTRATION_RECORD.Next: the thread's chain as it is"),
+        ("",          "64 89 25 00 00 00 00", "mov dword ptr fs:[0], esp", "the record heads the chain"),
+        ("",          "64 A1 18 00 00 00", "mov eax, dword ptr fs:[0x18]", "EAX = the TEB"),
+        ("",          "8B 40 30", "mov eax, dword ptr [eax+0x30]", "EAX = the PEB"),
+        ("",          "80 78 02 00", "cmp byte ptr [eax+0x2], 0", "PEB.BeingDebugged?"),
+        ("",          "75 09", "jne break_in", "yes: break in"),
+        ("",          "F6 05 D4 02 FE 7F 02", "test byte ptr [0x7FFE02D4], 0x2",
+         "KUSER_SHARED_DATA.KdDebuggerEnabled, bit 1: a kernel debugger connected?"),
+        ("",          "74 05", "je after_try", "no debugger at all: no breakpoint"),
+        ("break_in",  Call("DbgBreakPoint"), "call DbgBreakPoint",
+         "int 3: the debugger stops the process here (an exception no one takes: to the handler above)"),
+        # the end of the __try / __except; ESP at the exception record
+        ("after_try", "64 8F 05 00 00 00 00", "pop dword ptr fs:[0]",
+         "unlink the record: the chain as the thread had it (the record lies on the stack about to go)"),
+        ("",          "58", "pop eax", "drop the handler's address"),
+        # Windows XP's RtlExitUserThread(STATUS_SUCCESS), the stack freed as
+        # Windows 2000's ExitThread frees it
+        ("",          Call("LdrShutdownThread"), "call LdrShutdownThread", "DLL_THREAD_DETACH to every DLL"),
+        ("",          "64 A1 18 00 00 00", "mov eax, dword ptr fs:[0x18]", "EAX = the TEB"),
+        ("",          "8B 88 0C 0E 00 00", "mov ecx, dword ptr [eax+0xE0C]",
+         "ECX = TEB.DeallocationStack: the base of the thread's whole stack reservation"),
+        ("",          "8D A0 AC 00 00 00", "lea esp, [eax+0xAC]",
+         "ESP = TEB+0ACh, Windows 2000 kernel32's exit stack (BaseSwitchStackThenTerminate): off the stack "
+         "about to be freed"),
+        ("",          "6A 00", "push 0", "RegionSize = 0: the whole reservation"),
+        ("",          "51", "push ecx", "BaseAddress = the stack's base"),
+        ("",          "89 E1", "mov ecx, esp", "ECX = &BaseAddress"),
+        ("",          "8D 51 04", "lea edx, [ecx+0x4]", "EDX = &RegionSize"),
+        ("",          "68 00 80 00 00", "push 0x8000", "FreeType: MEM_RELEASE"),
+        ("",          "52", "push edx", "RegionSize"),
+        ("",          "51", "push ecx", "BaseAddress"),
+        ("",          "6A FF", "push -1", "ProcessHandle: NtCurrentProcess()"),
+        ("",          Call("NtFreeVirtualMemory"), "call NtFreeVirtualMemory", "free the thread's stack"),
+        ("",          "6A 00", "push 0", "ExitStatus: STATUS_SUCCESS (RtlExitUserThread(0))"),
+        ("",          "6A FE", "push -2", "ThreadHandle: NtCurrentThread()"),
+        ("",          Call("NtTerminateThread"), "call NtTerminateThread", "the thread ends (does not return)"),
+        ("",          "CC", "int3", "(not reached)"),
+    ))
+
 # Every routine, by name.
 CATALOGUE = {routine.name: routine for routine in (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX,
                                                    WAIT_FOR_MULTIPLE_OBJECTS, QUERY_SYSTEM_INFORMATION,
                                                    QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
-                                                   CONSOLE_SERVER_INITIALIZATION, FAST_SYSTEM_CALL)}
+                                                   CONSOLE_SERVER_INITIALIZATION, FAST_SYSTEM_CALL,
+                                                   REMOTE_BREAKIN)}
 
 
 def export_service_number(image_bytes_at, export_code_rva, export):

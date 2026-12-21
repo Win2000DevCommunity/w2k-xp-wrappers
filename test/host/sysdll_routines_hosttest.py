@@ -36,16 +36,17 @@ For every routine of the catalogue:
         control: the earlier shape of the routine, which called the stub,
         does not survive it;
       - the system information routine (NtQuerySystemInformation): every
-        class but 5, 57 and 64 reaches ntdll's own service with all four
-        arguments and its status comes back; classes 5, 57 and 64 open
-        \\Device\\ExNtos exactly as the driver expects it (SYNCHRONIZE,
-        synchronous I/O, the name in the routine's bytes, every structure
-        aligned as Windows 2000's probes require), send the caller's four
-        arguments as the request, close the handle and return the request's
-        status -- whatever the buffer and ReturnLength --, except the
-        driver's "not served here" (STATUS_INVALID_INFO_CLASS), after which
-        ntdll's own service answers with the caller's four arguments; when
-        the device cannot be opened, ntdll's own service answers all three;
+        class but 5, 55, 57, 60 and 64 reaches ntdll's own service with all
+        four arguments and its status comes back; classes 5, 55, 57, 60 and
+        64 open \\Device\\ExNtos exactly as the driver expects it
+        (SYNCHRONIZE, synchronous I/O, the name in the routine's bytes, every
+        structure aligned as Windows 2000's probes require), send the
+        caller's four arguments as the request, close the handle and return
+        the request's status -- whatever the buffer and ReturnLength --,
+        except the driver's "not served here" (STATUS_INVALID_INFO_CLASS),
+        after which ntdll's own service answers with the caller's four
+        arguments; when the device cannot be opened, ntdll's own service
+        answers all five;
       - the loader routine (LdrInitializeThunk), called the way
         KiUserApcDispatcher calls it (its return address, three arguments,
         the thread's CONTEXT 16 bytes up, EDI pointing at it): ntdll's own
@@ -161,6 +162,7 @@ CONTRACTS = {
                                           "ReturnLength": 0x0012FF40}},
     "InitializeThunk": {"kind": "loader_thunk"},
     "FastSystemCall": {"kind": "fast_system_call"},
+    "RemoteBreakin": {"kind": "remote_breakin"},
     "ConServerDllInitialization": {"kind": "console_server"},
     "QueryInformationProcess": {"kind": "query", "service": "NtQueryInformationProcess",
                                 "arguments": ("ProcessHandle", "ProcessInformationClass", "ProcessInformation",
@@ -1150,9 +1152,242 @@ def fast_system_call_contract_checks(routine, intercepted):
                   % description, "eax %#x esp %#x -> %#x" % (run["status"], run["caller_esp"], run["esp_after"]))
 
 
+# ---------------------------------------------------------------------------
+# The break-in thread (DbgUiRemoteBreakin)
+# ---------------------------------------------------------------------------
+SHARED_USER_DATA = 0x7FFE0000            # KUSER_SHARED_DATA, as user mode sees it
+BREAKIN_STACK_BASE = 0x00300000          # the thread's stack reservation: TEB.DeallocationStack
+BREAKIN_STACK_SIZE = 0x00010000
+BREAKIN_CHAIN_HEAD = 0xFFFFFFFF          # the thread's exception chain before the routine (its end)
+DISPATCHER_RETURN = 0x42000000           # where a handler that returns goes back to (the dispatcher)
+NESTED_RECORD_HANDLER = 0x42000100       # the dispatcher's own exception record's handler
+STATUS_BREAKPOINT = 0x80000003
+EXCEPTION_UNWINDING = 0x2
+EXCEPTION_EXIT_UNWIND = 0x4
+BREAKIN_STAND_INS = {"DbgBreakPoint": 0x1000, "RtlUnwind": 0x1100, "LdrShutdownThread": 0x1200,
+                     "NtFreeVirtualMemory": 0x1300, "NtTerminateThread": 0x1400}
+
+
+class RemoteBreakinEmulation:
+    """The routine in a pretend ntdll, started as the thread
+    DbgUiIssueRemoteBreakin creates: a TEB (FS through a GDT, as Windows gives
+    it) with its exception chain, its stack reservation in DeallocationStack and
+    a PEB, KUSER_SHARED_DATA, and a stack holding the Context argument (NULL)
+    under a zero return address, as RtlCreateUserThread builds it. Each export
+    the routine calls is a stand-in that records the call: DbgBreakPoint either
+    returns (a debugger took the breakpoint and continued) or raises -- the
+    exception dispatcher's call of the routine's handler, its own record heading
+    the chain as RtlpExecuteHandler2 puts it there; RtlUnwind unlinks every
+    record above its target frame and comes back as Windows 2000's does,
+    through NtContinue on the context RtlpCaptureContext took (ntdll 77FBB314):
+    ESP past its arguments, EBP the caller's, EAX = ReturnValue and EBX, ECX,
+    EDX, ESI and EDI zero; NtFreeVirtualMemory takes the
+    stack away (unmapped: the routine must not touch it afterwards);
+    NtTerminateThread ends the emulation."""
+
+    def __init__(self, routine, being_debugged, kd_debugger_enabled, breakpoint_raises=False):
+        self.uc = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+        uc = self.uc
+        for base, size in ((IMAGE_BASE, IMAGE_SIZE), (THUNK_ADDRESS, 0x1000),
+                           (BREAKIN_STACK_BASE, BREAKIN_STACK_SIZE), (TEB_BASE, 0x3000),
+                           (SHARED_USER_DATA, 0x1000), (DISPATCHER_RETURN, 0x1000)):
+            uc.mem_map(base, size)
+        self._point_fs_at(TEB_BASE)
+        uc.mem_write(TEB_BASE + 0x00, struct.pack("<I", BREAKIN_CHAIN_HEAD))     # NT_TIB.ExceptionList
+        uc.mem_write(TEB_BASE + 0x18, struct.pack("<I", TEB_BASE))               # NT_TIB.Self
+        uc.mem_write(TEB_BASE + 0x30, struct.pack("<I", PEB_BASE))               # TEB.ProcessEnvironmentBlock
+        uc.mem_write(TEB_BASE + sysdll_routines.TEB_DEALLOCATION_STACK, struct.pack("<I", BREAKIN_STACK_BASE))
+        uc.mem_write(PEB_BASE + 0x02, bytes([1 if being_debugged else 0]))       # PEB.BeingDebugged
+        uc.mem_write(sysdll_routines.KUSER_SHARED_DATA_KD_DEBUGGER_ENABLED, bytes([kd_debugger_enabled]))
+        placed = routine.resolved(ROUTINE_RVA, BREAKIN_STAND_INS.__getitem__)
+        uc.mem_write(IMAGE_BASE + ROUTINE_RVA, placed)
+        code = {"DbgBreakPoint": b"\xC3", "RtlUnwind": b"\xC2\x10\x00", "LdrShutdownThread": b"\xC3",
+                "NtFreeVirtualMemory": b"\x31\xC0\xC2\x10\x00", "NtTerminateThread": b"\x31\xC0\xC2\x08\x00"}
+        for name, rva in BREAKIN_STAND_INS.items():
+            uc.mem_write(IMAGE_BASE + rva, code[name])
+            uc.hook_add(unicorn.UC_HOOK_CODE, self._on_stand_in, user_data=name,
+                        begin=IMAGE_BASE + rva, end=IMAGE_BASE + rva)
+        uc.hook_add(unicorn.UC_HOOK_CODE, self._on_dispatcher_return,
+                    begin=DISPATCHER_RETURN, end=DISPATCHER_RETURN)
+        self.breakpoint_raises = breakpoint_raises
+        self.calls = []                  # (export name, details)
+        self.handler_returned = None     # EAX when a handler went back to the dispatcher
+        self.terminated = False
+        self.stack_freed = False
+
+    _point_fs_at = None                  # bound to the shared GDT helper (_bind_gdt_helper)
+
+    def _dword(self, at):
+        return struct.unpack("<I", bytes(self.uc.mem_read(at, 4)))[0]
+
+    def _chain_head(self):
+        return self._dword(TEB_BASE)
+
+    def _on_stand_in(self, uc, address, size, name):
+        esp = uc.reg_read(X86.UC_X86_REG_ESP)
+        details = {"esp": esp, "chain": self._chain_head()}
+        if name == "DbgBreakPoint":                                     # the record's link, while it exists
+            details["next"] = self._dword(details["chain"]) if details["chain"] != BREAKIN_CHAIN_HEAD else None
+        if name == "DbgBreakPoint" and self.breakpoint_raises:
+            self.calls.append((name, details))
+            self._dispatch_breakpoint(esp)
+            return
+        if name == "RtlUnwind":
+            target, target_ip, record, value = (self._dword(esp + 4 * i) for i in range(1, 5))
+            details.update(target=target, record=record, value=value)
+            head = self._chain_head()
+            while head != target and head != BREAKIN_CHAIN_HEAD:        # unlink every record above the target
+                head = self._dword(head)
+            uc.mem_write(TEB_BASE, struct.pack("<I", head))
+            # back through NtContinue with RtlpCaptureContext's context: the
+            # stand-in's `ret 10h` restores EIP and ESP, EBP is the caller's,
+            # EAX = ReturnValue, every other general register zero
+            uc.reg_write(X86.UC_X86_REG_EAX, value)
+            for register in (X86.UC_X86_REG_EBX, X86.UC_X86_REG_ECX, X86.UC_X86_REG_EDX,
+                             X86.UC_X86_REG_ESI, X86.UC_X86_REG_EDI):
+                uc.reg_write(register, 0)
+        elif name == "NtFreeVirtualMemory":
+            process, base_at, size_at, free_type = (self._dword(esp + 4 * i) for i in range(1, 5))
+            details.update(process=process, base=self._dword(base_at), size=self._dword(size_at),
+                           free_type=free_type, base_at=base_at, size_at=size_at)
+            uc.mem_unmap(BREAKIN_STACK_BASE, BREAKIN_STACK_SIZE)        # the stack is gone
+            self.stack_freed = True
+        elif name == "NtTerminateThread":
+            details.update(thread=self._dword(esp + 4), exit_status=self._dword(esp + 8))
+            self.terminated = True
+            uc.emu_stop()
+        self.calls.append((name, details))
+
+    def _dispatch_breakpoint(self, esp):
+        """The exception dispatcher's call of the handler of the record heading
+        the chain: an EXCEPTION_RECORD for the breakpoint and a CONTEXT below
+        the stack, the dispatcher's own record pushed at the head of the chain
+        (RtlpExecuteHandler2), then handler(ExceptionRecord, EstablisherFrame,
+        ContextRecord, DispatcherContext) returning to the dispatcher."""
+        uc = self.uc
+        established = self._chain_head()
+        handler = self._dword(established + 4)
+        exception_record = esp - 0x300
+        uc.mem_write(exception_record, struct.pack("<IIIII", STATUS_BREAKPOINT, 0, 0, self._dword(esp), 0))
+        context = esp - 0x600
+        uc.mem_write(context, b"\0" * 0x2CC)
+        nested = esp - 0x700
+        uc.mem_write(nested, struct.pack("<II", established, NESTED_RECORD_HANDLER))
+        uc.mem_write(TEB_BASE, struct.pack("<I", nested))
+        frame = nested - 0x20
+        uc.mem_write(frame, struct.pack("<IIIII", DISPATCHER_RETURN, exception_record, established, context, 0))
+        uc.reg_write(X86.UC_X86_REG_ESP, frame)
+        uc.reg_write(X86.UC_X86_REG_EIP, handler)
+
+    def _on_dispatcher_return(self, uc, address, size, user_data):
+        self.handler_returned = uc.reg_read(X86.UC_X86_REG_EAX)
+        uc.emu_stop()
+
+    def start_thread(self, entry):
+        """Start the thread at `entry`; returns the fault (None when the run
+        ended in NtTerminateThread without one)."""
+        esp = BREAKIN_STACK_BASE + BREAKIN_STACK_SIZE - 0x100
+        self.entry_esp = esp
+        self.uc.mem_write(esp, struct.pack("<II", 0, 0))                  # return address 0, Context NULL
+        self.uc.reg_write(X86.UC_X86_REG_ESP, esp)
+        self.uc.reg_write(X86.UC_X86_REG_EBX, 0x0B0B0B0B)
+        self.uc.reg_write(X86.UC_X86_REG_EBP, 0)
+        try:
+            self.uc.emu_start(entry, 0, count=1000)
+        except unicorn.UcError as error:
+            return str(error)
+        return None
+
+    def call_handler(self, handler, exception_flags):
+        """Call the routine's handler as the dispatcher calls it during an
+        unwind (ExceptionFlags as given); returns (EAX, calls made)."""
+        uc = self.uc
+        esp = BREAKIN_STACK_BASE + BREAKIN_STACK_SIZE - 0x400
+        record = esp + 0x100
+        uc.mem_write(record, struct.pack("<II", 0xC0000027, exception_flags))   # STATUS_UNWIND
+        uc.mem_write(esp, struct.pack("<IIIII", DISPATCHER_RETURN, record, esp + 0x200, esp + 0x300, 0))
+        uc.reg_write(X86.UC_X86_REG_ESP, esp)
+        uc.emu_start(handler, 0, count=200)
+        return self.handler_returned, list(self.calls)
+
+    def intercept_like_chromium(self):
+        return Emulation.intercept_like_chromium(self)
+
+
+def remote_breakin_contract_checks(routine, intercepted):
+    """Windows XP's break-in thread: DbgBreakPoint exactly when the process is
+    being debugged or a kernel debugger is connected, an exception there
+    swallowed through the global unwind, then the thread's end -- the loader
+    told, the exception chain as it was, the stack's whole reservation released
+    from a stack in the TEB, NtTerminateThread(NtCurrentThread(), 0)."""
+    _bind_gdt_helper()
+    RemoteBreakinEmulation._point_fs_at = LoaderThunkEmulation._point_fs_at
+    how = "intercepted like Chromium" if intercepted else "started"
+    exit_stack_low = TEB_BASE + 0x44                                     # TEB.User32Reserved
+    exit_stack_top = TEB_BASE + sysdll_routines.TEB_EXIT_STACK_TOP
+    for being_debugged in (False, True):
+        for kd in (0x00, 0x01, 0x02, 0x03, 0xFD, 0xFF):
+            for raises in ((False, True) if being_debugged or kd & 2 else (False,)):
+                emulation = RemoteBreakinEmulation(routine, being_debugged, kd, breakpoint_raises=raises)
+                entry = emulation.intercept_like_chromium() if intercepted else IMAGE_BASE + ROUTINE_RVA
+                fault = emulation.start_thread(entry)
+                description = "%s (%s): BeingDebugged %d, KdDebuggerEnabled %02X%s" % (
+                    routine.name, how, being_debugged, kd, ", the breakpoint raised" if raises else "")
+                names = [name for name, _ in emulation.calls]
+                details = {name: info for name, info in emulation.calls}
+                breaks = being_debugged or bool(kd & sysdll_routines.KD_DEBUGGER_CONNECTED)
+                expected = (["DbgBreakPoint"] if breaks else []) + (["RtlUnwind"] if raises else []) + [
+                    "LdrShutdownThread", "NtFreeVirtualMemory", "NtTerminateThread"]
+                check(fault is None and emulation.terminated and emulation.handler_returned is None,
+                      "%s -- runs to NtTerminateThread without a fault" % description, str(fault))
+                check(names == expected, "%s -- the calls: %s" % (description, ", ".join(expected)), str(names))
+                if names != expected:
+                    continue
+                if breaks:
+                    installed = details["DbgBreakPoint"]["chain"]
+                    check(installed != BREAKIN_CHAIN_HEAD and BREAKIN_STACK_BASE <= installed < BREAKIN_STACK_BASE +
+                          BREAKIN_STACK_SIZE and details["DbgBreakPoint"]["next"] == BREAKIN_CHAIN_HEAD,
+                          "%s -- DbgBreakPoint inside the routine's exception record (on the stack, chained to "
+                          "the thread's)" % description, "%#x" % installed)
+                if raises:
+                    unwind = details["RtlUnwind"]
+                    check(unwind["target"] == details["DbgBreakPoint"]["chain"] and unwind["record"] == 0 and
+                          unwind["value"] == 0,
+                          "%s -- the global unwind to the routine's own record" % description, str(unwind))
+                shutdown = details["LdrShutdownThread"]
+                check(shutdown["chain"] == BREAKIN_CHAIN_HEAD and shutdown["esp"] == emulation.entry_esp - 4,
+                      "%s -- LdrShutdownThread with the thread's stack as it started (the record popped), the "
+                      "exception chain as the thread had it" % description, str(shutdown))
+                free = details["NtFreeVirtualMemory"]
+                check(free["process"] == 0xFFFFFFFF and free["base"] == BREAKIN_STACK_BASE and free["size"] == 0 and
+                      free["free_type"] == sysdll_routines.MEM_RELEASE and
+                      exit_stack_low <= free["esp"] < exit_stack_top and
+                      exit_stack_low <= free["base_at"] < exit_stack_top and
+                      exit_stack_low <= free["size_at"] < exit_stack_top,
+                      "%s -- the stack's whole reservation (TEB.DeallocationStack) released, from the stack "
+                      "in the TEB" % description, str(free))
+                terminate = details["NtTerminateThread"]
+                check(terminate["thread"] == 0xFFFFFFFE and terminate["exit_status"] == 0 and
+                      terminate["chain"] == BREAKIN_CHAIN_HEAD and exit_stack_low <= terminate["esp"] < exit_stack_top
+                      and emulation.stack_freed,
+                      "%s -- NtTerminateThread(NtCurrentThread(), STATUS_SUCCESS) after it, nothing on the freed "
+                      "stack" % description, str(terminate))
+    # An unwind passing through the routine's record: ExceptionContinueSearch,
+    # nothing else done.
+    handler = IMAGE_BASE + ROUTINE_RVA + sysdll_routines.ENTRY_HEADER_BYTES + 5
+    for flags in (EXCEPTION_UNWINDING, EXCEPTION_EXIT_UNWIND, EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND,
+                  EXCEPTION_UNWINDING | 0x1):
+        emulation = RemoteBreakinEmulation(routine, False, 0)
+        returned, calls = emulation.call_handler(handler, flags)
+        check(returned == sysdll_routines.EXCEPTION_CONTINUE_SEARCH and not calls,
+              "%s (%s): its handler lets an unwind pass (flags %#x): ExceptionContinueSearch, nothing called"
+              % (routine.name, how, flags), "%r %r" % (returned, calls))
+
+
 CONTRACT_CHECKS = {"token": token_contract_checks, "wait": wait_contract_checks, "query": query_contract_checks,
                    "loader_thunk": loader_thunk_contract_checks, "console_server": console_server_contract_checks,
-                   "fast_system_call": fast_system_call_contract_checks}
+                   "fast_system_call": fast_system_call_contract_checks,
+                   "remote_breakin": remote_breakin_contract_checks}
 
 
 def main():

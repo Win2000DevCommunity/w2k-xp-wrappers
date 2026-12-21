@@ -17,10 +17,12 @@ EXPORTS
     IsWow64Process=ExKernelIsWow64Process
     GetSystemWindowsDirectoryW=ExKernelGetSystemWindowsDirectoryW
     GetSystemWindowsDirectoryA=ExKernelGetSystemWindowsDirectoryA
-    EncodePointer=ExKernelEncodePointer
-    DecodePointer=ExKernelDecodePointer
-    EncodeSystemPointer=ExKernelEncodeSystemPointer
-    DecodeSystemPointer=ExKernelDecodeSystemPointer
+    ; --- pointer encoding is ntdll's, as Windows XP's kernel32 forwards it: an
+    ; --- earlier augmented kernel32 points EncodePointer / DecodePointer here,
+    ; --- so they go on to ntdll (ExNtdll's, one cookie per process); the
+    ; --- System forms the augmented kernel32 forwards to ntdll itself ---
+    EncodePointer=ntdll.RtlEncodePointer
+    DecodePointer=ntdll.RtlDecodePointer
     GetSystemTimes=ExKernelGetSystemTimes
     GetSystemRegistryQuota=ExKernelGetSystemRegistryQuota
     WTSGetActiveConsoleSessionId=ExKernelWTSGetActiveConsoleSessionId
@@ -38,30 +40,17 @@ EXPORTS
     CheckNameLegalDOS8Dot3W=ExKernelCheckNameLegalDOS8Dot3W
     CheckNameLegalDOS8Dot3A=ExKernelCheckNameLegalDOS8Dot3A
     TzSpecificLocalTimeToSystemTime=ExKernelTzSpecificLocalTimeToSystemTime
-    ; --- LZ (de)compression: Windows XP forwards these from kernel32, Windows
-    ; --- 2000 does not. The real implementation lives in W2K's lz32.dll, so we
-    ; --- forward to it rather than reimplement -- a genuine routing fix.
-    LZCopy=lz32.LZCopy
-    LZOpenFileA=lz32.LZOpenFileA
-    LZOpenFileW=lz32.LZOpenFileW
-    LZRead=lz32.LZRead
-    LZSeek=lz32.LZSeek
-    LZClose=lz32.LZClose
-    LZInit=lz32.LZInit
-    LZStart=lz32.LZStart
-    LZDone=lz32.LZDone
-    LZCloseFile=lz32.LZCloseFile
-    LZCreateFileW=lz32.LZCreateFileW
-    CopyLZFile=lz32.CopyLZFile
-    GetExpandedNameA=lz32.GetExpandedNameA
-    GetExpandedNameW=lz32.GetExpandedNameW
+    ; --- LZ (de)compression is not ExKernel's: the augmented kernel32 forwards
+    ; --- Windows XP's kernel32 LZ names to the machine's own lz32.dll, the code
+    ; --- every program that imports lz32 runs (tools/augment_sysrepl_office.py) ---
     GetProcessDEPPolicy=ExKernelGetProcessDEPPolicy
     GetSystemDEPPolicy=ExKernelGetSystemDEPPolicy
     SetProcessDEPPolicy=ExKernelSetProcessDEPPolicy
     DebugBreakProcess=ExKernelDebugBreakProcess
-    RestoreLastError=ExKernelRestoreLastError
+    ; --- geographical locations, Windows XP's (exkernel_geo.c) ---
     GetUserGeoID=ExKernelGetUserGeoID
     SetUserGeoID=ExKernelSetUserGeoID
+    EnumSystemGeoID=ExKernelEnumSystemGeoID
     AddVectoredExceptionHandler=ExNtdll.RtlAddVectoredExceptionHandler
     RemoveVectoredExceptionHandler=ExNtdll.RtlRemoveVectoredExceptionHandler
     CreateActCtxW=ExKernelCreateActCtxW
@@ -86,8 +75,9 @@ EXPORTS
     GetDllDirectoryA=ExKernelGetDllDirectoryA
     ; --- misc kernel32 additions (exkernel_misc.c) ---
     GetCPFileNameFromRegistry=ExKernelGetCPFileNameFromRegistry
-    ; --- NUMA topology (exkernel_numa.c): single-node reality computed from
-    ;     GetSystemInfo/GlobalMemoryStatus (W2K kernel lacks the NUMA info classes) ---
+    ; --- NUMA topology (exkernel_numa.c): Windows XP's kernel32 code over ntdll's
+    ;     NtQuerySystemInformation classes 55 and 60, which ExNtos.sys answers as
+    ;     Windows XP's kernel does ---
     GetNumaHighestNodeNumber=ExKernelGetNumaHighestNodeNumber
     GetNumaNodeProcessorMask=ExKernelGetNumaNodeProcessorMask
     GetNumaProcessorNode=ExKernelGetNumaProcessorNode
@@ -100,8 +90,8 @@ EXPORTS
     ;     process working set via NtQueryVirtualMemory (a W2K-native service) ---
     GetLogicalProcessorInformation=ExKernelGetLogicalProcessorInformation
     NumaVirtualQueryNode=ExKernelNumaVirtualQueryNode
-    ; --- firmware-environment variables (exkernel_firmware.c): BIOS firmware has
-    ;     none, so these fail exactly as native XP does on a legacy-BIOS machine ---
+    ; --- firmware-environment variables (exkernel_firmware.c): Windows XP's
+    ;     kernel32 code over ntdll's Nt{Query,Set}SystemEnvironmentValueEx ---
     GetFirmwareEnvironmentVariableW=ExKernelGetFirmwareEnvironmentVariableW
     GetFirmwareEnvironmentVariableA=ExKernelGetFirmwareEnvironmentVariableA
     SetFirmwareEnvironmentVariableW=ExKernelSetFirmwareEnvironmentVariableW

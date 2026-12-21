@@ -341,11 +341,11 @@ def edited_routine_checks(recipe_path):
     process_routine = sysdll_routines.CATALOGUE["OpenProcessTokenEx"]
     wait_routine = sysdll_routines.CATALOGUE["WaitForMultipleObjects"]
     result = apply(block)
-    check(result["status"] == "0" and result["entries"] == "8" and result["reroutes"] == "7" and
-          result["routines"] == "8",
-          "ntdll: 8 entries, 7 reroutes, 8 routines (Nt and Zw names share one copy; LdrInitializeThunk and "
-          "ExConServerDllInitialization their own; Windows XP's three fast system call entries one block)",
-          "%r" % (result,))
+    check(result["status"] == "0" and result["entries"] == "9" and result["reroutes"] == "7" and
+          result["routines"] == "9",
+          "ntdll: 9 entries, 7 reroutes, 9 routines (Nt and Zw names share one copy; LdrInitializeThunk, "
+          "ExConServerDllInitialization and DbgUiRemoteBreakin their own; Windows XP's three fast system call "
+          "entries one block)", "%r" % (result,))
     # Windows XP's fast system call entries: one block, XP's bytes, XP's offsets.
     fast = sysdll_routines.FAST_SYSTEM_CALL
     result_pe, table = exports(out)
@@ -415,9 +415,9 @@ def edited_routine_checks(recipe_path):
         "reroute ZwQueryInformationProcess QueryInformationProcess\n", "").replace(
         "reroute LdrInitializeThunk InitializeThunk\n", "")
     result = apply(only_entries)
-    check(result["status"] == "0" and result["reroutes"] == "0" and result["routines"] == "4",
+    check(result["status"] == "0" and result["reroutes"] == "0" and result["routines"] == "5",
           "a routine no entry and no reroute exports is not placed (the two token ones, the console "
-          "server's and the fast system call block are)", "%r" % (result,))
+          "server's, the fast system call block and the break-in thread are)", "%r" % (result,))
     # An entry whose name the DLL exports natively (as XP's ntdll would): left out.
     native = block.replace("end\n", "entry 2000 any NtOpenProcessToken OpenProcessTokenEx\nend\n")
     result = apply(native)
@@ -432,10 +432,10 @@ def edited_routine_checks(recipe_path):
         "entry 1201 any NtOpenThreadTokenEx OpenThreadTokenEx\n", "").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx\n", "")
     result = apply(unused)
-    check(result["status"] == "0" and result["routines"] == "7" and result["entries"] == "6" and
+    check(result["status"] == "0" and result["routines"] == "8" and result["entries"] == "7" and
           result["reroutes"] == "7",
           "a routine no entry exports is not placed (the token one left, the console server's, the fast "
-          "system call block and the four rerouted ones)", "%r" % (result,))
+          "system call block, the break-in thread and the four rerouted ones)", "%r" % (result,))
     # Refusals.
     result = apply(block.replace("OpenThreadTokenEx\nend", "NoSuchRoutine\nend").replace(
         "entry 1202 any ZwOpenThreadTokenEx OpenThreadTokenEx", "entry 1202 any ZwOpenThreadTokenEx NoSuchRoutine"))

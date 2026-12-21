@@ -401,7 +401,7 @@ from extend_pe_exports import PE, extend  # noqa: E402
 from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
                              QUERY_SYSTEM_INFORMATION, QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
                              CONSOLE_SERVER_INITIALIZATION, WINSRV_ORIGINAL_INIT_ORDINAL, FAST_SYSTEM_CALL,
-                             Routine, RoutineEntry, routine_at, routine_entry_at)
+                             REMOTE_BREAKIN, Routine, RoutineEntry, routine_at, routine_entry_at)
 
 ACTIVATION_CONTEXTS = ("ActivateActCtx", "AddRefActCtx", "CreateActCtxA", "CreateActCtxW",
                        "DeactivateActCtx", "FindActCtxSectionGuid", "GetCurrentActCtx",
@@ -471,6 +471,40 @@ VISTA_RECOVERY_KERNEL32 = (
     "RegisterApplicationRestart", "UnregisterApplicationRestart", "GetApplicationRestartSettings",
     "WerpInitiateRemoteRecovery")
 
+# Windows XP's kernel32 functions ExKernel had implemented without kernel32
+# exporting them (DEFERRED_LOWLEVEL.md, E), each brought to Windows XP SP3's
+# own code before it was published (kernel32 5.1.2600.5512, read with its
+# symbols): the 8.3 name check over ntdll's RtlIsNameLegalDOS8Dot3, the remote
+# break-in over ntdll's DbgUiIssueRemoteBreakin, the code page's file name,
+# the registry quota, the firmware variables over ntdll's
+# Nt{Query,Set}SystemEnvironmentValueEx, the NUMA functions over ntdll's
+# NtQuerySystemInformation classes 55 and 60 (answered by ExNtos.sys), and
+# the user's geographical location over Windows XP's geo.nls table.
+XP_KERNEL32_EXKERNEL = (
+    "CheckNameLegalDOS8Dot3W", "CheckNameLegalDOS8Dot3A", "DebugBreakProcess", "GetCPFileNameFromRegistry",
+    "GetSystemRegistryQuota", "GetFirmwareEnvironmentVariableW", "GetFirmwareEnvironmentVariableA",
+    "SetFirmwareEnvironmentVariableW", "SetFirmwareEnvironmentVariableA", "GetNumaProcessorNode",
+    "GetNumaNodeProcessorMask", "GetNumaAvailableMemoryNode", "GetNumaProcessorMap", "GetNumaAvailableMemory",
+    "NumaVirtualQueryNode", "SetUserGeoID", "EnumSystemGeoID")
+
+# What Windows XP's kernel32 forwards to ntdll itself, forwarded the same way:
+# the pointer encoding with the machine's cookie and RestoreLastError (ExNtdll,
+# through the augmented ntdll).
+XP_KERNEL32_TO_NTDLL = (("EncodeSystemPointer", "RtlEncodeSystemPointer"),
+                        ("DecodeSystemPointer", "RtlDecodeSystemPointer"),
+                        ("RestoreLastError", "RtlRestoreLastWin32Error"))
+
+# Windows XP's LZ functions, which Windows XP moved from lz32.dll into
+# kernel32 (its lz32 forwards them there). Windows 2000's own lz32.dll has
+# them, the code every program that imports lz32 runs; kernel32's names
+# forward to it, so an LZ handle opened through one DLL's name is read
+# through the other's, as on Windows XP where both names are one function.
+# (Windows 2000's lz32 imports three user32 functions for its file-name
+# case tests, which Windows XP's kernel32 does with its own: a program that
+# reaches the LZ functions through kernel32 has user32 loaded with them.)
+XP_KERNEL32_LZ = ("CopyLZFile", "GetExpandedNameA", "GetExpandedNameW", "LZClose", "LZCloseFile", "LZCopy",
+                  "LZCreateFileW", "LZDone", "LZInit", "LZOpenFileA", "LZOpenFileW", "LZRead", "LZSeek", "LZStart")
+
 FORWARDERS = {
     "KERNEL32.DLL": [(name, "ExKernel." + name) for name in ACTIVATION_CONTEXTS + (
         "GetDllDirectoryA", "GetDllDirectoryW", "GetThreadIOPendingFlag", "IsProcessInJob",
@@ -501,7 +535,10 @@ FORWARDERS = {
             "CreateEventExW", "CreateEventExA", "CreateMutexExW", "CreateMutexExA",
             "CreateSemaphoreExW", "CreateSemaphoreExA", "CreateWaitableTimerExW", "CreateWaitableTimerExA")] + [
         (name, "ExNls." + name) for name in VISTA_NLS_KERNEL32] + [
-        (name, "ExKernel." + name) for name in VISTA_RECOVERY_KERNEL32],
+        (name, "ExKernel." + name) for name in VISTA_RECOVERY_KERNEL32] + [
+        (name, "ExKernel." + name) for name in XP_KERNEL32_EXKERNEL] + [
+        (name, "NTDLL." + target) for name, target in XP_KERNEL32_TO_NTDLL] + [
+        (name, "LZ32." + name) for name in XP_KERNEL32_LZ],
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
         "CredRenameW", "CredRenameA", "CredMarshalCredentialW", "CredMarshalCredentialA",
@@ -662,7 +699,23 @@ FORWARDERS = {
         # ExNtos.sys sets as XP SP2's and Vista's kernels set it
         # (modules/exntdll/exntdll.c, modules/exntos/exntos_cookie.c).
         (name, "ExNtdll." + name) for name in (
-            "RtlEncodePointer", "RtlDecodePointer", "RtlEncodeSystemPointer", "RtlDecodeSystemPointer")],
+            "RtlEncodePointer", "RtlDecodePointer", "RtlEncodeSystemPointer", "RtlDecodeSystemPointer")] + [
+        # Windows XP's remote break-in (kernel32's DebugBreakProcess): the
+        # thread it starts in the target process, DbgUiRemoteBreakin, is a
+        # routine -- code inside ntdll, at the same address in every process,
+        # needing no ExWrapper module in the target (tools/sysdll_routines.py,
+        # REMOTE_BREAKIN); DbgUiIssueRemoteBreakin, which starts it, is
+        # Windows XP's code in ExNtdll (exntdll_debugbreak.c).
+        ("DbgUiRemoteBreakin", REMOTE_BREAKIN)] + [
+        (name, "ExNtdll." + name) for name in (
+            "DbgUiIssueRemoteBreakin",
+            # the thread's last error, Windows XP's (kernel32's RestoreLastError
+            # forwards to the Restore name; one body for Set and Restore)
+            "RtlGetLastWin32Error", "RtlSetLastWin32Error", "RtlRestoreLastWin32Error",
+            # firmware variables: Windows XP's x86 kernel's answer
+            # (exntdll_sysenv.c), which kernel32's firmware functions call
+            "NtQuerySystemEnvironmentValueEx", "NtSetSystemEnvironmentValueEx",
+            "ZwQuerySystemEnvironmentValueEx", "ZwSetSystemEnvironmentValueEx")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).

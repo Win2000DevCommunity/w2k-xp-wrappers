@@ -675,6 +675,9 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         memcpy(&request, systemBuffer, sizeof(request));
         if (request.SystemInformationClass == SYSTEM_EXTENDED_HANDLE_INFORMATION_CLASS)
             return CompleteRequest(irp, ExnQueryExtendedHandleInformation(&request, &caller));
+        if (request.SystemInformationClass == SYSTEM_NUMA_PROCESSOR_MAP_CLASS ||
+            request.SystemInformationClass == SYSTEM_NUMA_AVAILABLE_MEMORY_CLASS)
+            return CompleteRequest(irp, ExnQueryNumaInformation(&request, &caller));
         return CompleteRequest(irp, QueryProcessInformation(&request, &caller));
     }
     case IOCTL_EXNTOS_QUERY_INFORMATION_PROCESS: {
@@ -696,13 +699,15 @@ void ExnStartInformationDevice(PVOID driverObject)
     DRIVER_DISPATCH *majorFunctions = (DRIVER_DISPATCH *)((UCHAR *)driverObject + DRIVER_OBJECT_MAJOR_FUNCTION);
     UNICODE_STRING name;
 
-    /* What this kernel lets the device serve; nothing: no device, every class
-       keeps Windows 2000's answer. XP's image names need both a verified
-       kernel and class 64's handle walk. */
+    /* What this kernel lets the device serve. The NUMA classes always (they
+       need nothing of the kernel's private structures); the process classes
+       on a verified kernel, class 64 when its handle walk is possible --
+       otherwise those answer "not served here" and Windows 2000's own service
+       answers them. XP's image names need both a verified kernel and class
+       64's handle walk. */
     g_processLayoutVerified = ExnKernelLayoutVerified();
     ExnStartHandleInformation();
     if (g_processLayoutVerified) ExnStartImageNames();
-    if (!g_processLayoutVerified && !ExnHandleInformationAvailable()) return;
     name.Buffer = (WCHAR *)deviceName;
     name.Length = (USHORT)(sizeof(deviceName) - sizeof(WCHAR));
     name.MaximumLength = (USHORT)sizeof(deviceName);

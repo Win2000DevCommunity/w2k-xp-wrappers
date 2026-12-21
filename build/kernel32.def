@@ -362,3 +362,52 @@ SleepEx@8
     GetProcessTimes@20
     DebugActiveProcess@4
     FormatMessageW@28
+    ; --- Windows XP's kernel32 functions ExKernel had implemented without kernel32
+    ; --- exporting them, published by the augmented kernel32 (xpkernel32test, and
+    ; --- the helpers it and ExKernel's file-name conversion use) ---
+    CheckNameLegalDOS8Dot3W@20
+    CheckNameLegalDOS8Dot3A@20
+    DebugBreakProcess@4
+    GetCPFileNameFromRegistry@12
+    GetSystemRegistryQuota@8
+    GetFirmwareEnvironmentVariableW@16
+    GetFirmwareEnvironmentVariableA@16
+    SetFirmwareEnvironmentVariableW@16
+    SetFirmwareEnvironmentVariableA@16
+    GetNumaHighestNodeNumber@4
+    GetNumaProcessorNode@8
+    GetNumaNodeProcessorMask@8
+    GetNumaAvailableMemoryNode@8
+    GetNumaProcessorMap@12
+    GetNumaAvailableMemory@12
+    NumaVirtualQueryNode@16
+    GetUserGeoID@4
+    SetUserGeoID@4
+    EnumSystemGeoID@12
+    GetGeoInfoW@20
+    GetGeoInfoA@20
+    EncodePointer@4
+    DecodePointer@4
+    EncodeSystemPointer@4
+    DecodeSystemPointer@4
+    RestoreLastError@4
+    CopyLZFile@8
+    GetExpandedNameA@8
+    GetExpandedNameW@8
+    LZClose@4
+    LZCloseFile@4
+    LZCopy@8
+    LZCreateFileW@20
+    LZDone@0
+    LZInit@4
+    LZOpenFileA@12
+    LZOpenFileW@12
+    LZRead@12
+    LZSeek@12
+    LZStart@0
+    OpenFile@12
+    _lclose@4
+    SetFileApisToOEM@0
+    SetFileApisToANSI@0
+    AreFileApisANSI@0
+    lstrcmpA@8

@@ -356,6 +356,13 @@ rem     export for every program (MinGW programs need __iob_func): imported
 rem     by name, so the test does not start if one is missing
 if exist %SRC%\XPEXPT.EXE %SRC%\XPEXPT.EXE
 if exist %SRC%\XPEXPT.EXE echo GAES3-XPEXP-RC=%errorlevel% >COM1
+rem     the Windows XP kernel32 functions ExKernel had implemented before the
+rem     installed kernel32.dll exported them, now Windows XP SP3's code: 8.3
+rem     names, pointer encoding, the code page file name, firmware variables,
+rem     NUMA (the kernel's classes through ExNtos.sys), the geographical
+rem     locations, the LZ family, DebugBreakProcess with a debugged child
+if exist %SRC%\XPK32T.EXE %SRC%\XPK32T.EXE
+if exist %SRC%\XPK32T.EXE echo GAES3-XPK32-RC=%errorlevel% >COM1
 rem     uxtheme.dll (ExUxTheme) as Windows XP's uxtheme answers with no visual
 rem     style: the export table, OpenThemeData, the window properties, the
 rem     parent background, the system values, EnableTheming (the user's setting

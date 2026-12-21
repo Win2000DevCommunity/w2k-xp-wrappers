@@ -330,6 +330,19 @@ clang $CFLAGS ../test/xpexportstest.c -o xpexportstest.obj
 lld-link $LDEXE xpexportstest.obj kernel32.lib msvcrt.lib ntdll.lib user32.lib version.lib /out:xpexportstest.exe
 PES="$PES xpexportstest.exe"
 
+echo "== xpkernel32test.exe (on-target test of Windows XP's kernel32 functions published from ExKernel, ntdll and lz32) =="
+# XPK32T.EXE imports every function by name -- it does not start where one is
+# missing -- and gives the same verdicts on Windows XP SP3 and on Windows 2000
+# + ExWrapper: the 8.3 name check, DebugBreakProcess (a debugged and an
+# undebugged child), the pointer encoding and last error through kernel32's
+# and ntdll's names, the code page's file name, the registry quota, the
+# firmware variables, the NUMA functions and classes 55 / 60, the geographical
+# locations, the LZ functions over a compressed file (test/lz_cases.h, from
+# test/host/gen_lz_cases.py).
+clang $CFLAGS ../test/xpkernel32test.c -o xpkernel32test.obj
+lld-link $LDEXE xpkernel32test.obj kernel32.lib ntdll.lib advapi32.lib /out:xpkernel32test.exe
+PES="$PES xpkernel32test.exe"
+
 echo "== d3d9test.exe (on-target test of Direct3D 9 / 8 and their kernel road: gdi32's DdEntry1..56) =="
 # Run on Windows XP SP3 and on Windows 2000 + ExWrapper: d3d9.dll / d3d8.dll /
 # d3d8thk.dll and gdi32's DdEntry functions against the machine's own view of
@@ -852,7 +865,7 @@ clang $CFLAGS ../test/attachconsoletest.c -o attachconsoletest.obj
 lld-link $LDEXE attachconsoletest.obj kernel32.lib /out:attachconsoletest.exe
 PES="$PES attachconsoletest.exe"
 
-echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process and handle information, the shared pointer cookie) =="
+echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process, handle and NUMA information, the shared pointer cookie) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.
 # Kernel code must leave the floating-point / MMX / SSE state alone, so no
@@ -860,14 +873,14 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 # written under the kernel's structured exception handling (__try / __except,
 # -fasync-exceptions: ntoskrnl's _except_handler3); the image carries a
 # checksum (/release), which the loader fix-ups below keep right.
-for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_fastcall exntos_cookie; do
+for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie; do
     clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
           -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos \
           ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
-         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj exntos_fastcall.obj \
-         exntos_cookie.obj \
+         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj exntos_numa.obj \
+         exntos_fastcall.obj exntos_cookie.obj \
          ntoskrnl.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 

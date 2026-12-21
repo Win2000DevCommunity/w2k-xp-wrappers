@@ -51,17 +51,63 @@ user mode, because by-name imports resolve there. (Windows Vista's SRW locks,
 condition variables and one-time initialization park on the same engine, through
 the process's own keyed event -- A16.)
 
-### A2. Debug objects (the XP-era debugging subsystem)
+### A2. Debug objects (the XP-era debugging subsystem) -- the remote break-in DONE (2026-12-21); the debug object OPEN
 `ntdll`: NtCreateDebugObject, NtDebugActiveProcess, NtDebugContinue,
 NtRemoveProcessDebug, NtSetInformationDebugObject, NtWaitForDebugEvent,
 DbgUiConnectToDbg-family (DbgUiDebugActiveProcess, DbgUiGetThreadDebugObject,
-DbgUiIssueRemoteBreakin, DbgUiRemoteBreakin, DbgUiSetThreadDebugObject,
-DbgUiStopDebugging, DbgUiConvertStateChangeStructure).
-`kernel32`: DebugActiveProcessStop, DebugBreakProcess, DebugSetProcessKillOnExit
+DbgUiSetThreadDebugObject, DbgUiStopDebugging, DbgUiConvertStateChangeStructure).
+`kernel32`: DebugActiveProcessStop, DebugSetProcessKillOnExit
 (these wrap the above). Git for Windows 2.10's ldd.exe imports DebugSetProcessKillOnExit
 (the import audit).
 Foundation: the debug-object kernel service. (W2K has the older
 DbgkCreateThread-based debugging, so a translation layer is feasible.)
+
+**The remote break-in needs no debug object, and is DONE** (kernel32's DebugBreakProcess, ntdll's
+DbgUiIssueRemoteBreakin and DbgUiRemoteBreakin). Windows XP SP3's code (kernel32 5.1.2600.5512 and its
+ntdll, from their symbols): DebugBreakProcess (7C85B07E) calls DbgUiIssueRemoteBreakin (ntdll
+7C950041), which starts a thread in the target with RtlCreateUserThread(Process, no security
+descriptor, not suspended, default stack, DbgUiRemoteBreakin, no argument) and closes its handle; that
+thread (7C94FFE3) breaks in -- DbgBreakPoint inside a `__try` whose `__except` takes everything -- only
+when somebody will see it: the target's PEB says a debugger is attached, or KUSER_SHARED_DATA's
+KdDebuggerEnabled has bit 1 (a kernel debugger connected; Windows 2000's kernel sets and clears that bit
+with the same meaning); then it ends with RtlExitUserThread(0). So a process no debugger watches runs
+on, and a breakpoint a debugger hands back (DBG_EXCEPTION_NOT_HANDLED) is swallowed, not fatal.
+Windows 2000 has every service the code needs -- RtlCreateUserThread, the debug port that delivers
+the breakpoint (the older model), LdrShutdownThread, NtTerminateThread.
+
+- **DbgUiIssueRemoteBreakin** (`modules/exntdll/exntdll_debugbreak.c`, forwarded by the augmented
+  ntdll) is XP's, over Windows 2000's RtlCreateUserThread; kernel32's **DebugBreakProcess**
+  (`exkernel.c`) is XP's over it, the status turned into the last error as XP's BaseSetLastNTError
+  does.
+- **DbgUiRemoteBreakin is code inside the augmented ntdll** (a routine, `tools/sysdll_routines.py`
+  REMOTE_BREAKIN), because it runs in ANOTHER process, which may have no ExWrapper module loaded --
+  a native program, or one started before ExWrapper was installed -- and the thread's start address
+  must be valid there; ntdll is mapped at the same address in every process. Windows 2000's ntdll has
+  neither `_except_handler3` nor RtlExitUserThread, so the routine carries both halves itself: a
+  frame-based handler of its own on `fs:[0]` (an exception that is not an unwind is handled: RtlUnwind
+  to its frame, execution resumes after the `__try`; RtlUnwind comes back through NtContinue on the
+  context Windows 2000's RtlpCaptureContext took, 77FBB314 -- ESP past its arguments and EBP restored,
+  EAX the return value, EBX, ECX, EDX, ESI and EDI ZERO, which is why Windows XP's __global_unwind2
+  saves EBX, ESI, EDI and EBP around the call -- so the handler reads its frame again from its own
+  arguments; the first build kept it in EBX, and the Windows 2000 machine showed it: after a breakpoint
+  the debugger handed back, the thread faulted with ESP 0 and never ended; the host test's RtlUnwind
+  now comes back as Windows 2000's does, and catches that build), and the thread's end as Windows 2000's own
+  kernel32 ExitThread does it -- LdrShutdownThread, then the thread's stack released from the TEB's
+  spare area (ESP moved to TEB+0xAC, as BaseSwitchStackThenTerminate at 7C57B718 does,
+  NtFreeVirtualMemory of DeallocationStack, TEB+0xE0C, MEM_RELEASE) and NtTerminateThread(current
+  thread, 0). XP's RtlExitUserThread asks the kernel to free the stack through the TEB flag
+  FreeStackOnTermination (TEB+0xF75), which Windows 2000's kernel never reads.
+- **Validation.** The routine's listing is assembled with llvm-mc and held to its contract in the CPU
+  emulator (`test/host/sysdll_routines_hosttest.py`: no debugger -- no breakpoint, the stack freed, the
+  thread ended with 0; a debugger -- the breakpoint raised once; handed back -- the handler unwinds and
+  the thread still ends with 0; a kernel debugger bit; the four mutants of the listing caught).
+  `test/xpkernel32test.c` (XPK32T.EXE), its `break-*` checks: a child no debugger watches keeps
+  running; a handle without PROCESS_CREATE_THREAD gives ERROR_ACCESS_DENIED, a NULL handle
+  ERROR_INVALID_HANDLE; DebugBreakProcess on itself; a child under the test's debugger reports one
+  first-chance breakpoint at DbgBreakPoint from a thread that started at DbgUiRemoteBreakin, both when
+  the debugger takes it and when it hands it back, and keeps running; the same through ntdll's
+  DbgUiIssueRemoteBreakin. Windows XP SP3 gives these answers on the reference machine, and Windows 2000
+  with ExWrapper the same (see E).
 
 ### A3. Job-membership query -- kernel32 IsProcessInJob DONE in user mode (2026-12-08)
 `ntdll`: NtIsProcessInJob; `kernel32`: CreateJobSet; `ntdll`: NtCreateJobSet.
@@ -86,6 +132,16 @@ NtQuerySystemEnvironmentValueEx, NtSetSystemEnvironmentValueEx.
 `kernel32`: GetFirmwareEnvironmentVariableA/W, SetFirmwareEnvironmentVariableA/W.
 Foundation: EFI/NVRAM access. On a BIOS machine these correctly report "not
 supported"; a real implementation only applies on EFI hardware.
+
+**DONE as Windows XP's x86 system does them (2026-12-21):** NtQuerySystemEnvironmentValueEx and
+NtSetSystemEnvironmentValueEx (+Zw), forwarded by the augmented ntdll to ExNtdll
+(`exntdll_sysenv.c`), give the answer of Windows XP SP3's x86 kernel -- one body for both services at
+ntoskrnl 00571AC0, `mov eax, STATUS_NOT_IMPLEMENTED; ret 14h`: the x86 kernel has no EFI firmware to
+ask -- and kernel32's Get/SetFirmwareEnvironmentVariableW / A are XP's code over them
+(`exkernel_firmware.c`, from 7C85F325 / 7C85F3B4 / 7C85F43C / 7C85F4CF: a NULL name
+ERROR_INVALID_PARAMETER, the GUID text parsed by RtlGUIDFromString, the A forms converted with
+RtlAnsiStringToUnicodeString, the status turned into ERROR_INVALID_FUNCTION). The boot-entry services
+stay out: on x86 Windows XP they too only fail, and no program calls them.
 
 ### A5. Registry service extensions
 `ntdll`: NtRenameKey, NtSaveKeyEx, NtCompactKeys, NtCompressKey, NtLockRegistryKey,
@@ -936,6 +992,41 @@ System forms fall back to a second cookie of that process.
 formula over it, the round trip) and `crossprocess` (another process's recovery callback decoded
 here) on the Windows 2000 VM after an upgrade through ExWrapperSetup; the ExNtdll host tests
 (12,848 / 10,948 / 2,032 / 24,742 / 123,086 checks) and the ExNtos host tests unchanged.
+
+### A18. The NUMA classes of NtQuerySystemInformation (SystemNumaProcessorMap 55, SystemNumaAvailableMemory 60) -- DONE in KERNEL MODE (ExNtos.sys + ntdll routine, 2026-12-21)
+Windows XP's kernel32 NUMA functions (GetNumaHighestNodeNumber, GetNumaProcessorNode,
+GetNumaNodeProcessorMask, GetNumaAvailableMemoryNode, GetNumaProcessorMap, GetNumaAvailableMemory) are
+thin wrappers over two classes of NtQuerySystemInformation that Windows 2000's kernel does not have
+(STATUS_INVALID_INFO_CLASS). ExWrapper answered them in user mode -- first in ExKernel from
+GetSystemInfo / GlobalMemoryStatus, then in ExNtdll's own NtQuerySystemInformation -- so only programs
+that called ExWrapper's modules saw them; a program asking ntdll directly did not.
+
+**What Windows XP's kernel does** (ntoskrnl 5.1.2600.5512: NtQuerySystemInformation 004A4C36,
+ExpQueryNumaProcessorMap 0056F3A8, ExpQueryNumaAvailableMemory 0056F419): the buffer is probed for
+writing, aligned to 4, and ReturnLength too; *ReturnLength is set to 0 first, then to the length the
+helper reports, also when it fails, all inside the service's exception handler. Each helper answers
+STATUS_INFO_LENGTH_MISMATCH below 4 bytes; writes HighestNodeNumber = KeNumberNodes - 1; and, when at
+least 8 bytes were given, one 8-byte value per node for as many nodes as fit (`(Length - 8) / 8`, at
+most KeNumberNodes) -- the node's active-processor mask (the uniprocessor kernel's constant 1), or its
+free memory in bytes (MmAvailablePages shifted by the page size) -- reporting `8 + 8 * nodes`, or 4
+when no node fit. The word at offset 4 is never written.
+
+**What ExWrapper does.** ExNtos.sys answers both classes through its device (`exntos_numa.c`, served
+by the same NtQuerySystemInformation routine of the augmented ntdll as classes 5, 57 and 64 -- A8, A12):
+the same probes, lengths and statuses, for the one node of every Windows 2000 machine (Windows 2000's
+kernel has no NUMA nodes): KeQueryActiveProcessors() and Windows 2000's own count of available pages
+(SystemPerformanceInformation). kernel32's NUMA functions are Windows XP SP3's code over ntdll's
+export (`exkernel_numa.c`: GetNumaHighestNodeNumber 7C860D49, GetNumaProcessorNode 7C860D94 --
+a processor of 32 or more ERROR_INVALID_PARAMETER, the node's bit read sign-extended as XP's `cdq`
+does --, GetNumaNodeProcessorMask 7C860E21, GetNumaAvailableMemoryNode 7C860F12, GetNumaProcessorMap
+7C860E86 and GetNumaAvailableMemory 7C860ECC, which clear the caller's buffer first). ExNtdll's own
+NtQuerySystemInformation keeps only class 0x49 for GetLogicalProcessorInformation.
+
+**Validation.** XPK32T.EXE's `numa-*` checks: both classes with lengths 0, 3, 4, 7, 8, 15, 16, 17 and
+0x88 (ReturnLength 0, 0, 4, 4, 4, 4, 16, 16, 16, the statuses and the words written), a misaligned
+buffer (STATUS_DATATYPE_MISALIGNMENT), every kernel32 function and its refusals, NumaVirtualQueryNode
+over four pages -- the same answers on Windows XP SP3 and on Windows 2000 with ExWrapper, on one
+processor and on two.
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
@@ -1971,9 +2062,11 @@ that Windows 2000 does not make (the block's bytes for them stay zero).
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
-- **NLS/Geo tables** — `kernel32` GetGeoInfoA/W, EnumSystemGeoID, GetUserGeoID,
-  SetUserGeoID (GetUser/SetUser are a quick registry pair; GetGeoInfo/EnumSystemGeoID
-  need a built-in country-data table).
+- **NLS/Geo tables** — DONE (2026-12-21, see E): `kernel32` GetGeoInfoA/W, EnumSystemGeoID,
+  GetUserGeoID, SetUserGeoID are Windows XP SP3's code over Windows XP SP3's geo.nls table. Still
+  OPEN: GEO_FRIENDLYNAME and GEO_OFFICIALNAME, the nations' names in the system's language, which
+  Windows XP keeps as string resources of its own kernel32.dll -- translated into every language of
+  Windows XP; Windows 2000's kernel32 has none of them, and they must not be invented.
 - **Shell UI dialogs** — `shell32` PickIconDlg, RestartDialog, SHObjectProperties,
   etc. (need shell UI).
 
@@ -2012,6 +2105,74 @@ exports are superseded -- the system DLL now serves the function itself (Windows
 on its own export, a routine inside it, or Windows 2000's own export) -- and are kept only
 for what imports the module directly.
 
+### E1. kernel32's set published, each function brought to Windows XP SP3's own code (2026-12-21)
+Before kernel32 exported them, every one of its 33 functions was compared with Windows XP SP3's code
+(kernel32 5.1.2600.5512 and ntdll, from their symbols) and, where ExKernel's did something else, written
+again as XP's. Now the augmented kernel32 exports them all, with EnumSystemGeoID, which ExKernel did not
+have (34 new exports, forwarders 950-983 in the recipe); GetGeoInfoW / A, GetUserGeoID and
+GetNumaHighestNodeNumber, exported before, were brought to XP's code with them. ExKernel's count of
+implemented-but-unexported functions is now 2 (FindActCtxSectionStringA/W, left out on purpose). In all, 154 functions remain implemented but unexported (ExNtdll 80, setupapi's ExSetup 27,
+ExAdvapi 17, ExMsvcrt 14, ExGdi 7, ExKernel 2, ExMsi 2, ExUser 2, ExComctl, ExConsrv and ExShell 1
+each).
+
+- **DebugBreakProcess** -- was a CreateRemoteThread of the target's own DebugBreak, which, with no
+  debugger attached, killed the process with an unhandled breakpoint. Now XP's (A2).
+- **CheckNameLegalDOS8Dot3W / A** -- XP's (7C861719 / 7C861959): a NULL name or result, a NULL OEM buffer
+  with a size, or a size above 0xFFFF, ERROR_INVALID_PARAMETER; an OEM buffer too small for the short
+  name, ERROR_INSUFFICIENT_BUFFER; the A form converted as every file function converts (ANSI or OEM,
+  as SetFileApisToOEM chose; too long ERROR_FILENAME_EXCED_RANGE, as XP's
+  Basep8BitStringToStaticUnicodeString); ntdll's RtlIsNameLegalDOS8Dot3 decides, in the machine's OEM
+  code page -- the file systems' rule on every localized Windows 2000.
+- **GetCPFileNameFromRegistry** -- XP's (7C8384F3: the machine's
+  `\Registry\Machine\System\CurrentControlSet\Control\Nls\Codepage` key, opened once and kept,
+  ERROR_BADDB when it cannot be opened, an empty value FALSE), with Windows Vista's bounded copy
+  (77E46F05, StringCchCopyW: FALSE when the name does not fit) instead of XP's unbounded one.
+- **GetSystemRegistryQuota** -- XP's single call (NtQuerySystemInformation class 37 with no return
+  length).
+- **Get/SetFirmwareEnvironmentVariableW / A** -- XP's over ntdll's new Nt*SystemEnvironmentValueEx (A4).
+- **The NUMA functions** -- XP's over the new kernel classes (A18). NumaVirtualQueryNode (7C860FDA) was
+  compared and kept: it answers as XP's (the working set walked, the pages sorted, the node in bits
+  9-11).
+- **EncodeSystemPointer / DecodeSystemPointer / RestoreLastError** -- forwarded to ntdll as XP's
+  kernel32 forwards them (RtlEncodeSystemPointer, RtlDecodeSystemPointer, RtlRestoreLastWin32Error,
+  which the augmented ntdll now exports); EncodePointer / DecodePointer forward on to ntdll's, so one
+  process has one pointer cookie whichever DLL a program asks (ExKernel's own pointer encoding is
+  gone).
+- **GetGeoInfoW / A, GetUserGeoID, SetUserGeoID, EnumSystemGeoID** -- ExKernel's table of nations was
+  WRONG from GeoId 127 on (the ISO codes shifted by one row: Korea answered KW, Kenya KG) and its
+  GEO_ISO_UN_NUMBER was 10, which is GEO_TIMEZONES. Now the table is Windows XP SP3's geo.nls itself
+  (`exkernel_geo_data.c`, generated by `tools/gen_exkernel_geo.py` from the user's own copy of the
+  file: 261 locations -- 260 nations and XP's GeoId 0 entry -- with latitude, longitude and ISO
+  codes, and 322 LCID records), and the functions are XP's code: GetGeoInfoW (7C879867) for
+  GEO_NATION, GEO_LATITUDE, GEO_LONGITUDE, GEO_ISO2, GEO_ISO3, GEO_RFC1766 and GEO_LCID (the LANGID
+  checks as XP makes them), GEO_TIMEZONES and GEO_OFFICIALLANGUAGES answered as XP answers them (no
+  value, no error), and every later type -- Vista's GEO_ISO_UN_NUMBER, GEO_PARENT... --
+  ERROR_INVALID_FLAGS, as on XP; GetUserGeoID (7C8379A6) and SetUserGeoID
+  (7C879C7C) over HKEY_CURRENT_USER\Control Panel\International\Geo, read and written as XP does
+  (RtlOpenCurrentUser, ERROR_BADDB); EnumSystemGeoID (7C879BF9) in XP's order. (Windows 2000's setup
+  and Regional Options have no location, so until a program calls SetUserGeoID, GetUserGeoID answers
+  GEOID_NOT_AVAILABLE -- Windows XP's answer for a user without the value; Windows XP's setup writes
+  it.) GEO_FRIENDLYNAME and
+  GEO_OFFICIALNAME are OPEN: XP reads them from its own kernel32.dll's translated string resources,
+  which no Windows 2000 file holds; they answer ERROR_INVALID_PARAMETER until the names can come from
+  a source in the system's own language.
+- **The LZ family** (CopyLZFile, GetExpandedNameA/W, LZClose, LZCloseFile, LZCopy, LZCreateFileW,
+  LZDone, LZInit, LZOpenFileA/W, LZRead, LZSeek, LZStart) -- Windows XP moved the LZ code into kernel32
+  and made lz32.dll forward to it, so an LZ handle is one table whichever name a program calls.
+  Windows 2000's own lz32.dll holds the same code; the augmented kernel32 forwards the fourteen names
+  to it ("LZ32.<name>"), which keeps that one table. The difference that remains: a program calling
+  kernel32's LZ names on Windows 2000 loads lz32.dll and, with it, user32.dll (Windows 2000's lz32
+  imports IsCharLowerA, IsCharUpperA and CharNextA).
+
+**Validation.** `test/xpkernel32test.c` (XPK32T.EXE, every function through kernel32's and ntdll's
+exports, on the console and COM1): Windows XP SP3 on the reference machine -- RESULT pass=161 fail=0;
+Windows 2000 SP4 with Update Rollup 1 and ExWrapper, after an upgrade through ExWrapperSetup, on one
+processor and on two -- the same 161 answers; and in upgrade acceptance run #79 on the Office master,
+where XPK32T.EXE is now part of the suite (every other test and all ten Office applications as before,
+the uninstall check after it clean). The host tests of the routines and the augmentation
+(sysdll_routines 2,445 checks, exaugment 2,223, excore_ntroutine 2,594, the ExNtdll and ExNtos suites)
+pass unchanged.
+
 ---
 
 ## D. Medium-size user-mode work (no missing primitive; sequenced after the easy set)
@@ -2022,8 +2183,7 @@ to a native data layout. Not blocked — queued behind the small functions.
 - **gdi32 enhanced-metafile record validation** — IsValidEnhMetaRecord,
   IsValidEnhMetaRecordOffExt (bounds/type checks over EMR records). Held pending
   a confirmed parameter signature (the internal validators are undocumented).
-- **kernel32 geo tables** — GetGeoInfoA/W and EnumSystemGeoID need a built-in
-  country-data table (see C). (GetUserGeoID / SetUserGeoID are done — registry.)
+- **kernel32 geo tables** — DONE (2026-12-21): Windows XP SP3's geo.nls table and code (see E).
 - **ntdll Rtl SList variants** — DONE: RtlInitializeSListHead, RtlInterlockedPush/Pop/
   Flush EntrySList, RtlInterlockedPushListSList, RtlFirstEntrySList, RtlQueryDepthSList
   are implemented and exported by ExNtdll, unified with ExKernel's Interlocked*SList
@@ -2319,6 +2479,11 @@ and comparatively validated" rule holds.
   flag bit, WERE shipped and validated.)
 
 ### Kernel-dependent, NUMA family (session: kernel-dependent push)
+
+**Superseded on 2026-12-21:** the NUMA classes 0x37 / 0x3C are now answered by Windows 2000's own
+NtQuerySystemInformation through ExNtos.sys, as Windows XP's kernel answers them, and the kernel32
+functions are XP's code over it (A18); ExNtdll's own NtQuerySystemInformation keeps class 0x49 only.
+The history below is kept for the record.
 
 **Shipped** (`exkernel_numa.c`, validated W2K == XP): the single-node NUMA
 topology — `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMask`,
@@ -2760,10 +2925,11 @@ NETWORK SERVICE and answers SPP RPC. The ExSvcHost bridge remains useful for lau
 
 **Shipped** (`exkernel_firmware.c`, validated W2K == XP on both VMs):
 `Get/SetFirmwareEnvironmentVariableW/A`. XP wraps `Nt{Query,Set}System-
-EnvironmentValueEx` (XP-only UEFI syscalls W2K lacks); on legacy BIOS -- every
-W2K machine, and both test VMs -- native XP fails these with
-ERROR_INVALID_FUNCTION (observed `leGet=0x1` on XP-native), which the shim
-reproduces, plus ERROR_INVALID_PARAMETER for a NULL name.
+EnvironmentValueEx`, which Windows XP's x86 kernel answers STATUS_NOT_IMPLEMENTED
+(ntoskrnl 00571AC0) -- so native XP fails these with ERROR_INVALID_FUNCTION
+(observed `leGet=0x1` on XP-native). Since 2026-12-21 the augmented ntdll exports
+both services with that answer and kernel32's four functions are XP's code over
+them (A4), published by kernel32 (E1).
 
 **Genuinely blocked (no faithful standalone form):**
 - **Raw Input** (`GetRawInputData`, `GetRawInputDeviceList`,
@@ -4438,7 +4604,8 @@ and UDP socket, the SMB listeners' System owner, TIME_WAIT's 0, sorting, refusal
 then WideCharToMultiByte with the ANSI code page. ICU (icuuc.dll) reads the user's region code with
 it. GetGeoInfoW itself still answers from ExKernel's table of nations (ISO codes and UN numbers): the
 latitude, longitude, RFC 1766, LCID and the localized names, which Windows XP reads from geo.nls and
-kernel32's string resources, are a separate step (see the backlog below).
+kernel32's string resources, are a separate step (see the backlog below). (2026-12-21: done, apart from
+the localized names -- GetGeoInfoW is XP's code over XP's geo.nls table, E1.)
 
 **StopTraceA and the other ControlTrace shorthands (ExAdvapi, `exadvapi_etw.c`)** existed in ExAdvapi;
 the augmented advapi32 now exports QueryTrace, StopTrace, UpdateTrace and FlushTrace (A and W).

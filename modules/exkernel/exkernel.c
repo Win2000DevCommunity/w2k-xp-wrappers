@@ -38,18 +38,12 @@ __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR lpLibFileName);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE hModule, LPWSTR lpFilename, DWORD nSize);
 __declspec(dllimport) SIZE_T  WINAPI VirtualQuery(LPCVOID lpAddress, PMEMORY_BASIC_INFORMATION lpBuffer, SIZE_T dwLength);
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD dwErrCode);
-__declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
-__declspec(dllimport) DWORD   WINAPI GetTickCount(void);
 __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *Target, LONG Value);
 __declspec(dllimport) HANDLE  WINAPI GetCurrentThread(void);
 __declspec(dllimport) BOOL    WINAPI SystemTimeToFileTime(const SYSTEMTIME *lpSystemTime, LPFILETIME lpFileTime);
 __declspec(dllimport) BOOL    WINAPI FileTimeToSystemTime(const FILETIME *lpFileTime, LPSYSTEMTIME lpSystemTime);
 __declspec(dllimport) DWORD   WINAPI GetTimeZoneInformation(LPTIME_ZONE_INFORMATION lpTimeZoneInformation);
 __declspec(dllimport) VOID    WINAPI GlobalMemoryStatus(PVOID lpBuffer);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleA(LPCSTR lpModuleName);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE hModule, LPCSTR lpProcName);
-__declspec(dllimport) HANDLE  WINAPI CreateRemoteThread(HANDLE hProcess, PVOID lpThreadAttributes, SIZE_T dwStackSize, PVOID lpStartAddress, PVOID lpParameter, DWORD dwCreationFlags, PDWORD lpThreadId);
-__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE hObject);
 
 #define ERROR_NOT_SUPPORTED 50
 
@@ -341,77 +335,18 @@ UINT WINAPI ExKernelGetSystemWindowsDirectoryA(LPSTR Buffer, UINT Size)
 ===========================================================================*/
 
 /*---------------------------------------------------------------------------
-  Pointer encoding (EncodePointer / DecodePointer and their System variants).
-
-  These obfuscate a pointer so that, for example, a function pointer stored in
-  writable memory cannot be trivially overwritten with a useful value by an
-  attacker. The only behavioural contract is:
-     DecodePointer(EncodePointer(p)) == p
-  together with the encoded form not being equal to the plain pointer. Native
-  Windows XOR-rotates the pointer with a secret "cookie"; we reproduce exactly
-  that algorithm.
-
-  The per-process cookie is generated once from values that vary between
-  process instances. The system cookie is a fixed constant so that every
-  ExWrapper process agrees on it -- which is what lets EncodeSystemPointer in
-  one process round-trip through DecodeSystemPointer in another. (Native
-  Windows keeps the system cookie in SharedUserData, which Windows 2000 does
-  not expose, so a shared constant is the faithful stand-in here.)
+  Pointer encoding: EncodePointer / DecodePointer and EncodeSystemPointer /
+  DecodeSystemPointer are not ExKernel's. Windows XP's kernel32 forwards all
+  four to ntdll (RtlEncodePointer, RtlDecodePointer, RtlEncodeSystemPointer,
+  RtlDecodeSystemPointer), so a pointer encoded through either DLL's name
+  decodes through the other's; ExWrapper keeps that: the augmented kernel32
+  forwards the System names to ntdll, ExKernel's EncodePointer /
+  DecodePointer exports (where an earlier augmented kernel32 points) forward
+  to ntdll as well (exkernel.def), and the augmented ntdll forwards the four
+  to ExNtdll -- one cookie per process, and the machine's cookie
+  (SharedUserData->Cookie, set by ExNtos.sys) for the System forms
+  (modules/exntdll/exntdll.c, "Pointer obfuscation").
 ---------------------------------------------------------------------------*/
-#define EXW_SYSTEM_COOKIE  0x5A3C96E1UL
-
-static ULONG g_processCookie    = 0;
-static BOOL  g_processCookieSet  = FALSE;
-
-/* 32-bit rotates. The shift count is taken modulo 32; a count of 0 is returned
-   unchanged (shifting a 32-bit value by 32 is undefined in C). */
-static ULONG RotateRight32(ULONG value, ULONG count)
-{
-    count &= 31u;
-    if (count == 0) return value;
-    return (value >> count) | (value << (32 - count));
-}
-static ULONG RotateLeft32(ULONG value, ULONG count)
-{
-    count &= 31u;
-    if (count == 0) return value;
-    return (value << count) | (value >> (32 - count));
-}
-
-/* Build (once) a non-zero per-process cookie from process-specific values. */
-static ULONG GetProcessCookie(void)
-{
-    if (!g_processCookieSet) {
-        ULONG cookie = GetCurrentProcessId();
-        cookie ^= GetTickCount();
-        cookie = RotateLeft32(cookie, 13) ^ 0x9E3779B9UL;  /* golden-ratio mix */
-        if (cookie == 0) cookie = 0xA5A5A5A5UL;            /* never zero       */
-        g_processCookie = cookie;
-        g_processCookieSet = TRUE;
-    }
-    return g_processCookie;
-}
-
-PVOID WINAPI ExKernelEncodePointer(PVOID pointer)
-{
-    ULONG cookie = GetProcessCookie();
-    return (PVOID)(ULONG_PTR)RotateRight32(cookie ^ (ULONG)(ULONG_PTR)pointer, cookie);
-}
-PVOID WINAPI ExKernelDecodePointer(PVOID pointer)
-{
-    ULONG cookie = GetProcessCookie();
-    return (PVOID)(ULONG_PTR)(RotateLeft32((ULONG)(ULONG_PTR)pointer, cookie) ^ cookie);
-}
-PVOID WINAPI ExKernelEncodeSystemPointer(PVOID pointer)
-{
-    return (PVOID)(ULONG_PTR)RotateRight32(
-        EXW_SYSTEM_COOKIE ^ (ULONG)(ULONG_PTR)pointer, EXW_SYSTEM_COOKIE);
-}
-PVOID WINAPI ExKernelDecodeSystemPointer(PVOID pointer)
-{
-    return (PVOID)(ULONG_PTR)(
-        RotateLeft32((ULONG)(ULONG_PTR)pointer, EXW_SYSTEM_COOKIE) ^ EXW_SYSTEM_COOKIE);
-}
 
 /*---------------------------------------------------------------------------
   GetSystemTimes -- total idle, kernel and user time across all processors.
@@ -502,10 +437,12 @@ BOOL WINAPI ExKernelGetSystemTimes(LPFILETIME lpIdleTime,
   GetSystemRegistryQuota -- report the registry quota (the cap on the total
   size of the registry hives, and how much of it is currently used).
 
-  The figures come straight from the kernel through
-  NtQuerySystemInformation(SystemRegistryQuotaInformation); the registry quota
-  is a genuine kernel concept on Windows 2000, so this is a faithful pass-through
-  rather than an approximation. Either output pointer may be NULL.
+  Windows XP SP3's kernel32 (5.1.2600.5512, 7C862200), exactly:
+  NtQuerySystemInformation(SystemRegistryQuotaInformation, &quota, 12, NULL);
+  a failure is the status's Win32 error; on success each output whose pointer
+  is not NULL gets its figure, and the answer is TRUE. The registry quota is
+  Windows 2000's own kernel concept (class 37 is Windows 2000's too), so the
+  figures are the machine's.
 ---------------------------------------------------------------------------*/
 #define SystemRegistryQuotaInformation 37
 
@@ -515,28 +452,24 @@ typedef struct _SYSTEM_REGISTRY_QUOTA_INFORMATION {
     ULONG_PTR PagedPoolSize;          /* paged-pool size backing the hives   */
 } SYSTEM_REGISTRY_QUOTA_INFORMATION;
 
+#define EXK_STATUS_PROCEDURE_NOT_FOUND ((NTSTATUS)0xC000007AL)
+
 BOOL WINAPI ExKernelGetSystemRegistryQuota(PDWORD pdwQuotaAllowed, PDWORD pdwQuotaUsed)
 {
     PFN_NtQuerySystemInformation query =
         (PFN_NtQuerySystemInformation)ExCoreGetNtRoutine("NtQuerySystemInformation");
     SYSTEM_REGISTRY_QUOTA_INFORMATION quota;
-    ULONG returnLength = 0;
     NTSTATUS status;
 
-    if (query == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER);
+    if (query == NULL) {                      /* no ntdll service at all (cannot happen on Windows 2000) */
+        ExCoreSetLastErrorFromNtStatus(EXK_STATUS_PROCEDURE_NOT_FOUND);
         return FALSE;
     }
-
-    quota.RegistryQuotaAllowed = 0;
-    quota.RegistryQuotaUsed    = 0;
-    quota.PagedPoolSize        = 0;
-    status = query(SystemRegistryQuotaInformation, &quota, sizeof(quota), &returnLength);
+    status = query(SystemRegistryQuotaInformation, &quota, sizeof(quota), NULL);
     if (status < 0) {
         ExCoreSetLastErrorFromNtStatus(status);
         return FALSE;
     }
-
     if (pdwQuotaAllowed != NULL) *pdwQuotaAllowed = quota.RegistryQuotaAllowed;
     if (pdwQuotaUsed    != NULL) *pdwQuotaUsed    = quota.RegistryQuotaUsed;
     return TRUE;
@@ -718,26 +651,87 @@ UINT WINAPI ExKernelGetSystemWow64DirectoryA(LPSTR lpBuffer, UINT uSize)
 }
 
 /*---------------------------------------------------------------------------
-  CheckNameLegalDOS8Dot3W / ...A -- is a name a valid classic 8.3 filename?
+  CheckNameLegalDOS8Dot3W / ...A -- is a name a legal MS-DOS 8.3 name, and
+  what is its OEM form?
 
-  A legal 8.3 name has a 1-8 character base, an optional '.' plus a 0-3
-  character extension, and none of the characters DOS reserves. The function
-  itself succeeds (returns TRUE) for any well-formed arguments; whether the
-  name is legal is reported through pbNameLegal, and whether it contains
-  spaces through pbNameContainsSpaces.
+  Windows XP SP3's kernel32 (5.1.2600.5512, CheckNameLegalDOS8Dot3W 7C861719,
+  CheckNameLegalDOS8Dot3A 7C861959), exactly:
+    * lpName or pbNameLegal NULL, lpOemName NULL with a non-zero OemNameSize,
+      or OemNameSize above 0xFFFF: FALSE, ERROR_INVALID_PARAMETER;
+    * the judgement is ntdll's: RtlIsNameLegalDOS8Dot3(name, the OEM form into
+      a 12-byte buffer when lpOemName is given, &spacesFound) -- the file
+      systems' own rule, in the machine's OEM code page;
+    * a legal name: its OEM form (when asked for) copied to lpOemName with a
+      NUL -- a buffer of fewer than Length + 1 bytes is FALSE with
+      ERROR_INSUFFICIENT_BUFFER, before anything else is written -- and
+      *pbNameContainsSpaces (when given) set;
+    * *pbNameLegal set (TRUE or FALSE) and TRUE returned; for a name that is
+      not legal *pbNameContainsSpaces is left as it was;
+    * the A form converts the name as every kernel32 file function does --
+      through the code page of the file functions (ANSI, or OEM after
+      SetFileApisToOEM) into the thread's static Unicode string, a name too
+      long for it failing with ERROR_FILENAME_EXCED_RANGE -- after the same
+      argument checks, then is the W form.
+  RtlIsNameLegalDOS8Dot3 is Windows 2000's own ntdll function: the rule is
+  the machine's, in every language's OEM code page.
 ---------------------------------------------------------------------------*/
-static BOOL IsIllegalDos83Char(WCHAR c)
+#define EXK_DOS83_OEM_BUFFER_BYTES   12          /* "FILENAME.EXT": 8 + 1 + 3     */
+#define EXK_MAXIMUM_OEM_NAME_SIZE    0xFFFFu     /* a counted string's limit      */
+#define EXK_TEB_STATIC_UNICODE       0xBF8       /* TEB.StaticUnicodeString       */
+#define EXK_STATUS_BUFFER_OVERFLOW   ((NTSTATUS)0x80000005L)
+#define ERROR_INSUFFICIENT_BUFFER_   122
+#define ERROR_FILENAME_EXCED_RANGE_  206
+
+typedef struct _EXK_COUNTED_STRING {             /* UNICODE_STRING / OEM_STRING / ANSI_STRING */
+    USHORT Length;
+    USHORT MaximumLength;
+    PVOID  Buffer;
+} EXK_COUNTED_STRING;
+
+typedef VOID    (WINAPI *PFN_RtlInitCountedString)(EXK_COUNTED_STRING *destination, LPCVOID source);
+typedef BOOLEAN (WINAPI *PFN_RtlIsNameLegalDOS8Dot3)(EXK_COUNTED_STRING *name, EXK_COUNTED_STRING *oemName,
+                                                     BOOLEAN *nameContainsSpaces);
+typedef NTSTATUS (WINAPI *PFN_Rtl8BitStringToUnicodeString)(EXK_COUNTED_STRING *destination,
+                                                            EXK_COUNTED_STRING *source, BOOLEAN allocate);
+
+__declspec(dllimport) BOOL WINAPI AreFileApisANSI(void);
+
+/* Windows XP's Basep8BitStringToStaticUnicodeString (kernel32 7C80E104): a
+   file name through the file functions' code page (ANSI, or OEM after
+   SetFileApisToOEM) into the thread's static Unicode string. NULL, with the
+   last error set, when it does not fit (ERROR_FILENAME_EXCED_RANGE) or cannot
+   be converted. */
+static EXK_COUNTED_STRING *ConvertFileNameToStaticUnicode(LPCSTR name)
 {
-    if (c < 0x20)                     /* control characters */
-        return TRUE;
-    switch (c) {
-        case '"': case '*': case '+': case ',': case '/': case ':':
-        case ';': case '<': case '=': case '>': case '?': case '[':
-        case '\\': case ']': case '|':
-            return TRUE;
-        default:
-            return FALSE;
+    PFN_RtlInitCountedString initAnsi = (PFN_RtlInitCountedString)ExCoreGetNtRoutine("RtlInitAnsiString");
+    PFN_Rtl8BitStringToUnicodeString toUnicode = (PFN_Rtl8BitStringToUnicodeString)ExCoreGetNtRoutine(
+        AreFileApisANSI() ? "RtlAnsiStringToUnicodeString" : "RtlOemStringToUnicodeString");
+    EXK_COUNTED_STRING narrow, *staticUnicode;
+    NTSTATUS status;
+    BYTE *teb;
+
+    if (initAnsi == NULL || toUnicode == NULL) {
+        ExCoreSetLastErrorFromNtStatus(EXK_STATUS_PROCEDURE_NOT_FOUND);
+        return NULL;
     }
+    __asm__ volatile ("movl %%fs:0x18, %0" : "=r"(teb));
+    staticUnicode = (EXK_COUNTED_STRING *)(teb + EXK_TEB_STATIC_UNICODE);
+    initAnsi(&narrow, name);
+    status = toUnicode(staticUnicode, &narrow, FALSE);
+    if (status < 0) {
+        if (status == EXK_STATUS_BUFFER_OVERFLOW) SetLastError(ERROR_FILENAME_EXCED_RANGE_);
+        else ExCoreSetLastErrorFromNtStatus(status);
+        return NULL;
+    }
+    return staticUnicode;
+}
+
+/* The argument checks both forms make first. */
+static BOOL CheckNameLegalArgumentsValid(LPCVOID name, LPSTR oemName, DWORD oemNameSize, PBOOL nameLegal)
+{
+    if (name == NULL || nameLegal == NULL) return FALSE;
+    if (oemName == NULL && oemNameSize != 0) return FALSE;
+    return oemNameSize <= EXK_MAXIMUM_OEM_NAME_SIZE;
 }
 
 BOOL WINAPI ExKernelCheckNameLegalDOS8Dot3W(LPCWSTR lpName, LPSTR lpOemName,
@@ -745,47 +739,41 @@ BOOL WINAPI ExKernelCheckNameLegalDOS8Dot3W(LPCWSTR lpName, LPSTR lpOemName,
                                             PBOOL pbNameContainsSpaces,
                                             PBOOL pbNameLegal)
 {
-    const WCHAR *p;
-    int baseLength = 0, extLength = 0;
-    BOOL inExtension = FALSE, containsSpaces = FALSE, legal = TRUE;
+    PFN_RtlInitCountedString initUnicode = (PFN_RtlInitCountedString)ExCoreGetNtRoutine("RtlInitUnicodeString");
+    PFN_RtlIsNameLegalDOS8Dot3 isNameLegal = (PFN_RtlIsNameLegalDOS8Dot3)ExCoreGetNtRoutine("RtlIsNameLegalDOS8Dot3");
+    EXK_COUNTED_STRING unicodeName, oemForm, *oemFormWanted = NULL;
+    CHAR oemBuffer[EXK_DOS83_OEM_BUFFER_BYTES];
+    BOOLEAN spacesFound = FALSE, legal;
 
-    if (pbNameLegal == NULL || lpName == NULL) {
+    if (!CheckNameLegalArgumentsValid(lpName, lpOemName, OemNameSize, pbNameLegal)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    *pbNameLegal = FALSE;
-    if (pbNameContainsSpaces != NULL)
-        *pbNameContainsSpaces = FALSE;
-
-    if (lpName[0] == 0)               /* empty name: well-formed call, not legal */
-        return TRUE;
-
-    for (p = lpName; *p != 0; p++) {
-        WCHAR c = *p;
-        if (IsIllegalDos83Char(c)) { legal = FALSE; break; }
-        if (c == ' ') containsSpaces = TRUE;
-        if (c == '.') {
-            if (inExtension) { legal = FALSE; break; }   /* a second '.' */
-            inExtension = TRUE;
-            continue;
-        }
-        if (!inExtension) {
-            if (++baseLength > 8) { legal = FALSE; break; }
-        } else {
-            if (++extLength > 3) { legal = FALSE; break; }
-        }
+    if (initUnicode == NULL || isNameLegal == NULL) {
+        ExCoreSetLastErrorFromNtStatus(EXK_STATUS_PROCEDURE_NOT_FOUND);
+        return FALSE;
     }
-    if (legal && baseLength == 0)      /* e.g. a leading '.', no base */
-        legal = FALSE;
-
-    if (pbNameContainsSpaces != NULL)
-        *pbNameContainsSpaces = containsSpaces;
+    if (lpOemName != NULL) {                  /* the OEM form only when it is wanted */
+        oemForm.Length = 0;
+        oemForm.MaximumLength = EXK_DOS83_OEM_BUFFER_BYTES;
+        oemForm.Buffer = oemBuffer;
+        oemFormWanted = &oemForm;
+    }
+    initUnicode(&unicodeName, lpName);
+    legal = isNameLegal(&unicodeName, oemFormWanted, &spacesFound);
+    if (legal) {
+        if (oemFormWanted != NULL) {
+            USHORT length = oemForm.Length, i;
+            if (OemNameSize < (DWORD)length + 1) {   /* room for the name and its NUL */
+                SetLastError(ERROR_INSUFFICIENT_BUFFER_);
+                return FALSE;
+            }
+            for (i = 0; i < length; i++) lpOemName[i] = oemBuffer[i];
+            lpOemName[length] = 0;
+        }
+        if (pbNameContainsSpaces != NULL) *pbNameContainsSpaces = spacesFound;
+    }
     *pbNameLegal = legal;
-
-    /* Optionally hand back the OEM (ANSI) form of a legal name. */
-    if (lpOemName != NULL && OemNameSize > 0 && legal)
-        ExCoreWideToAnsi(lpName, -1, lpOemName, (INT)OemNameSize);
-
     return TRUE;
 }
 
@@ -794,22 +782,15 @@ BOOL WINAPI ExKernelCheckNameLegalDOS8Dot3A(LPCSTR lpName, LPSTR lpOemName,
                                             PBOOL pbNameContainsSpaces,
                                             PBOOL pbNameLegal)
 {
-    WCHAR wideName[16];               /* a legal 8.3 name needs at most 13 */
+    EXK_COUNTED_STRING *unicodeName;
 
-    if (pbNameLegal == NULL || lpName == NULL) {
+    if (!CheckNameLegalArgumentsValid(lpName, lpOemName, OemNameSize, pbNameLegal)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    /* A name too long to be 8.3 cannot be legal; convert only what fits and
-       let the W validator reject anything oversized. */
-    if (ExCoreAnsiToWide(lpName, -1, wideName, 16) == 0) {
-        /* Conversion overflow means the name is longer than any legal 8.3
-           name, so it is simply not legal (the call still succeeds). */
-        *pbNameLegal = FALSE;
-        if (pbNameContainsSpaces != NULL) *pbNameContainsSpaces = FALSE;
-        return TRUE;
-    }
-    return ExKernelCheckNameLegalDOS8Dot3W(wideName, lpOemName, OemNameSize,
+    unicodeName = ConvertFileNameToStaticUnicode(lpName);
+    if (unicodeName == NULL) return FALSE;    /* the last error says why */
+    return ExKernelCheckNameLegalDOS8Dot3W((LPCWSTR)unicodeName->Buffer, lpOemName, OemNameSize,
                                            pbNameContainsSpaces, pbNameLegal);
 }
 
@@ -979,123 +960,38 @@ BOOL WINAPI ExKernelTzSpecificLocalTimeToSystemTime(
 /* Data Execution Prevention: Windows XP SP3's functions in exkernel_dep.c. */
 
 /*---------------------------------------------------------------------------
-  DebugBreakProcess -- raise a breakpoint inside another process.
+  DebugBreakProcess -- break into the debugger of another process.
 
-  Implemented by running kernel32!DebugBreak as a remote thread in the target,
-  which is exactly the effect the native function produces, using only the
-  CreateRemoteThread primitive Windows 2000 already provides. (This needs no
-  debug-object kernel service, unlike DebugActiveProcessStop, which is deferred.)
+  Windows XP SP3's kernel32 (5.1.2600.5512, 7C85B07E), exactly: ntdll's
+  DbgUiIssueRemoteBreakin(Process); a failure is the status's Win32 error and
+  FALSE, success TRUE. DbgUiIssueRemoteBreakin starts ntdll's
+  DbgUiRemoteBreakin as a thread in the process (RtlCreateUserThread): it
+  breaks into the debugger only when the process is being debugged or a
+  kernel debugger is connected -- a process no debugger watches is left
+  running, unharmed -- swallows the breakpoint when no debugger takes it after
+  all, and ends itself (modules/exntdll/exntdll_debugbreak.c and
+  tools/sysdll_routines.py, REMOTE_BREAKIN). Reached through the machine's
+  ntdll, which the augmented ntdll gives both names.
 ---------------------------------------------------------------------------*/
+typedef NTSTATUS (WINAPI *PFN_DbgUiIssueRemoteBreakin)(HANDLE Process);
+
 BOOL WINAPI ExKernelDebugBreakProcess(HANDLE Process)
 {
-    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
-    FARPROC debugBreak = (kernel32 != NULL) ? GetProcAddress(kernel32, "DebugBreak") : NULL;
-    HANDLE remoteThread;
-
-    if (debugBreak == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER);
+    PFN_DbgUiIssueRemoteBreakin issueRemoteBreakin =
+        (PFN_DbgUiIssueRemoteBreakin)ExCoreGetNtRoutine("DbgUiIssueRemoteBreakin");
+    NTSTATUS status = (issueRemoteBreakin != NULL) ? issueRemoteBreakin(Process)
+                                                   : EXK_STATUS_PROCEDURE_NOT_FOUND;
+    if (status < 0) {
+        ExCoreSetLastErrorFromNtStatus(status);
         return FALSE;
     }
-    remoteThread = CreateRemoteThread(Process, NULL, 0, (PVOID)debugBreak, NULL, 0, NULL);
-    if (remoteThread == NULL)
-        return FALSE;                           /* CreateRemoteThread set the error */
-    CloseHandle(remoteThread);
     return TRUE;
 }
 
-/*===========================================================================
-  GetUserGeoID / SetUserGeoID -- the user's geographical-location (nation) id.
-
-  Windows XP added these; the value lives in the registry at
-  HKCU\Control Panel\International\Geo\Nation as a decimal string. Reading and
-  writing that value is all these functions do, so they are built directly on
-  the registry API Windows 2000 already provides.
-===========================================================================*/
-typedef HANDLE HKEY;
-
-__declspec(dllimport) LONG WINAPI RegOpenKeyExW(HKEY hKey, LPCWSTR subKey, DWORD options,
-                               DWORD samDesired, HKEY *result);
-__declspec(dllimport) LONG WINAPI RegCreateKeyExW(HKEY hKey, LPCWSTR subKey, DWORD reserved,
-                               LPWSTR cls, DWORD options, DWORD samDesired, PVOID securityAttrs,
-                               HKEY *result, PDWORD disposition);
-__declspec(dllimport) LONG WINAPI RegQueryValueExW(HKEY hKey, LPCWSTR valueName, PDWORD reserved,
-                               PDWORD type, BYTE *data, PDWORD dataSize);
-__declspec(dllimport) LONG WINAPI RegSetValueExW(HKEY hKey, LPCWSTR valueName, DWORD reserved,
-                               DWORD type, const BYTE *data, DWORD dataSize);
-__declspec(dllimport) LONG WINAPI RegCloseKey(HKEY hKey);
-
-#define HKEY_CURRENT_USER   ((HKEY)(ULONG_PTR)0x80000001)
-#define KEY_QUERY_VALUE     0x0001
-#define KEY_SET_VALUE       0x0002
-#define REG_SZ              1
-#define GEOCLASS_NATION     16
-#define GEOID_NOT_AVAILABLE (-1)
-
-/* HKCU subkey path and value name, assembled without wide string literals. */
-static const WCHAR kGeoPath[] =
-    {'C','o','n','t','r','o','l',' ','P','a','n','e','l','\\',
-     'I','n','t','e','r','n','a','t','i','o','n','a','l','\\','G','e','o',0};
-static const WCHAR kGeoValue[] = {'N','a','t','i','o','n',0};
-
-INT WINAPI ExKernelGetUserGeoID(DWORD GeoClass)
-{
-    HKEY key;
-    WCHAR data[32];
-    DWORD type = 0, size = sizeof(data);
-    INT value = GEOID_NOT_AVAILABLE;
-
-    if (GeoClass != GEOCLASS_NATION)        /* only the nation class is stored here */
-        return GEOID_NOT_AVAILABLE;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kGeoPath, 0, KEY_QUERY_VALUE, &key) != 0)
-        return GEOID_NOT_AVAILABLE;
-
-    if (RegQueryValueExW(key, kGeoValue, NULL, &type, (BYTE *)data, &size) == 0 && type == REG_SZ) {
-        INT i = 0, parsed = 0;
-        BOOL any = FALSE;
-        while (data[i] >= L'0' && data[i] <= L'9') { parsed = parsed * 10 + (data[i] - L'0'); i++; any = TRUE; }
-        if (any) value = parsed;
-    }
-    RegCloseKey(key);
-    return value;
-}
-
-BOOL WINAPI ExKernelSetUserGeoID(INT GeoId)
-{
-    HKEY key;
-    DWORD disposition;
-    WCHAR text[16], reversed[16];
-    INT n = 0, i;
-    unsigned magnitude = (GeoId < 0) ? (unsigned)(-GeoId) : (unsigned)GeoId;
-
-    /* Format the id as a decimal string. */
-    if (magnitude == 0) reversed[n++] = L'0';
-    else while (magnitude) { reversed[n++] = (WCHAR)(L'0' + magnitude % 10); magnitude /= 10; }
-    if (GeoId < 0) reversed[n++] = L'-';
-    for (i = 0; i < n; i++) text[i] = reversed[n - 1 - i];
-    text[n] = 0;
-
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kGeoPath, 0, NULL, 0,
-                        KEY_SET_VALUE, NULL, &key, &disposition) != 0)
-        return FALSE;
-    {
-        LONG status = RegSetValueExW(key, kGeoValue, 0, REG_SZ,
-                                     (const BYTE *)text, (DWORD)((n + 1) * sizeof(WCHAR)));
-        RegCloseKey(key);
-        return status == 0;
-    }
-}
-
-/*===========================================================================
-  RestoreLastError -- set the calling thread's last-error code.
-
-  Windows XP added this kernel32 alias of SetLastError so that a function which
-  wants to leave the last-error value untouched can save and restore it cheaply
-  and expressively. On Windows 2000 it is simply SetLastError.
-===========================================================================*/
-VOID WINAPI ExKernelRestoreLastError(DWORD dwErrCode)
-{
-    SetLastError(dwErrCode);
-}
+/* GetUserGeoID / SetUserGeoID (Windows XP's, over its geographical data) live
+   in exkernel_geo.c with the rest of the geographical-location functions.
+   RestoreLastError is not ExKernel's: Windows XP's kernel32 forwards it to
+   ntdll's RtlRestoreLastWin32Error, and so does the augmented kernel32. */
 
 /* NOTE: ConvertFiberToThread (Windows XP) lives in exkernel_fiber.c, with
    the thread state it relies on. Windows XP marks a converted thread with

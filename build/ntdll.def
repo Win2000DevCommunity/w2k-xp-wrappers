@@ -20,3 +20,18 @@ LdrGetProcedureAddress@16
 RtlEncodeSystemPointer@4
 RtlDecodeSystemPointer@4
 RtlCompareUnicodeString@12
+; Windows XP's ntdll functions the augmented ntdll exports for kernel32's
+; DebugBreakProcess, RestoreLastError, firmware variables and NUMA functions
+; (xpkernel32test checks them by name).
+RtlGetLastWin32Error@0
+RtlSetLastWin32Error@4
+RtlRestoreLastWin32Error@4
+DbgUiIssueRemoteBreakin@4
+DbgUiRemoteBreakin@4
+NtQuerySystemEnvironmentValueEx@20
+NtSetSystemEnvironmentValueEx@20
+NtQuerySystemInformation@16
+NtQueryInformationThread@20
+RtlEncodePointer@4
+RtlDecodePointer@4
+DbgBreakPoint@0

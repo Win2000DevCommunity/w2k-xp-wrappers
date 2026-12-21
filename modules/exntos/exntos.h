@@ -40,6 +40,7 @@ typedef unsigned short      WCHAR;
 typedef unsigned long       ULONG;
 typedef long                LONG;
 typedef long long           LONGLONG;
+typedef unsigned long long  ULONGLONG;
 typedef unsigned long       ULONG_PTR;
 typedef long                NTSTATUS;
 typedef void               *PVOID;
@@ -237,7 +238,7 @@ void *memset(void *destination, int value, unsigned int count);
    caller's four arguments of NtQuerySystemInformation, in their order -- the
    ntdll routine hands over its own argument block. */
 typedef struct _EXNTOS_QUERY_REQUEST {
-    ULONG   SystemInformationClass;     /* 5, 57 or 64              */
+    ULONG   SystemInformationClass;     /* 5, 55, 57, 60 or 64      */
     PVOID   SystemInformation;
     ULONG   SystemInformationLength;
     ULONG  *ReturnLength;               /* optional                 */
@@ -264,8 +265,10 @@ typedef struct _EXNTOS_CALLER {
 } EXNTOS_CALLER;
 
 /* exntos_procinfo.c: create / delete \Device\ExNtos. Starting it fails
-   quietly -- on a kernel whose structures it cannot verify, or when the
-   device cannot be created, every class keeps Windows 2000's answer. */
+   quietly -- when the device cannot be created every class keeps Windows
+   2000's answer; on a kernel whose structures it cannot verify the device
+   serves the NUMA classes and leaves the process and handle classes to
+   Windows 2000. */
 void ExnStartInformationDevice(PVOID driverObject);
 void ExnStopInformationDevice(void);
 
@@ -281,6 +284,13 @@ BOOLEAN ExnProcessSnapshotReadable(const UCHAR *snapshot, ULONG snapshotBytes);
 void     ExnStartHandleInformation(void);
 BOOLEAN  ExnHandleInformationAvailable(void);
 NTSTATUS ExnQueryExtendedHandleInformation(const EXNTOS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller);
+
+/* exntos_numa.c: Windows XP's NUMA classes -- SystemNumaProcessorMap (55) and
+   SystemNumaAvailableMemory (60) -- for the one node of a Windows 2000
+   machine, as Windows XP's kernel answers them. */
+#define SYSTEM_NUMA_PROCESSOR_MAP_CLASS     55
+#define SYSTEM_NUMA_AVAILABLE_MEMORY_CLASS  60
+NTSTATUS ExnQueryNumaInformation(const EXNTOS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller);
 
 /* exntos_handleinfo.c: the object one handle of `process` (a referenced
    EPROCESS) refers to, referenced for the caller -- NULL when the process has

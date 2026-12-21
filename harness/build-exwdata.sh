@@ -206,6 +206,15 @@
 #                      GetProcessHandleCount, CheckRemoteDebuggerPresent, bsearch,
 #                      RtlGetNtVersionNumbers, DisableProcessWindowsGhosting):
 #                      imported by name, XP's answers
+#   XPK32T.EXE         on-target test of the Windows XP kernel32 functions
+#                      ExKernel implemented before kernel32 exported them, now
+#                      exported as Windows XP SP3's code (8.3 names, the last
+#                      error and pointer encoding, the code page file name,
+#                      the registry quota, firmware variables, NUMA with the
+#                      kernel's classes 55 / 60, the geographical locations,
+#                      the LZ family, DebugBreakProcess and ntdll's remote
+#                      break-in with a debugged child): the same 161 answers
+#                      as Windows XP SP3
 #   ADSSDT.EXE         on-target test of Windows XP's activeds #29 / #30
 #                      (activeds.dll -> ExAds): security descriptors between
 #                      their binary form and ADSI's objects, each result's
@@ -398,6 +407,8 @@ XPNAMES_TEST_BINARY="$REPO_DIR/build/xpnamestest.exe"
 [ -f "$XPNAMES_TEST_BINARY" ] || fail "missing $XPNAMES_TEST_BINARY (run build/build.sh)"
 XPEXPORTS_TEST_BINARY="$REPO_DIR/build/xpexportstest.exe"
 [ -f "$XPEXPORTS_TEST_BINARY" ] || fail "missing $XPEXPORTS_TEST_BINARY (run build/build.sh)"
+XP_KERNEL32_TEST_BINARY="$REPO_DIR/build/xpkernel32test.exe"
+[ -f "$XP_KERNEL32_TEST_BINARY" ] || fail "missing $XP_KERNEL32_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
 UXTHEME_TEST_BINARY="$REPO_DIR/build/uxthemetest.exe"
@@ -536,6 +547,7 @@ mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPEXPORTS_TEST_BINARY"           "::/XPEXPT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_KERNEL32_TEST_BINARY"         "::/XPK32T.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_BINARY"             "::/UXTHEMET.EXE"

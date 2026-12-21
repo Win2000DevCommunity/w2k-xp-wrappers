@@ -425,8 +425,18 @@ VOID WINAPI ExNtdllRtlGetNtVersionNumbers(PULONG Major, PULONG Minor, PULONG Bui
   bits; decoding is the exact inverse -- Windows Vista SP2's ntdll
   (RtlEncodeSystemPointer 77EF8B18, RtlDecodeSystemPointer 77F09BA6).
 
-  The plain forms use a cookie of this process, generated once at load: a
-  value they encode is only ever decoded in the same process.
+  The plain forms use a cookie of this process, generated once: a value they
+  encode is only ever decoded in the same process. kernel32's EncodePointer /
+  DecodePointer are these very functions, as on Windows XP (whose kernel32
+  forwards them to ntdll): ExKernel's exports forward to ntdll's names, which
+  the augmented ntdll forwards here -- one cookie whichever name a program
+  calls.
+
+  The cookies are made the first time either is needed -- at the latest when
+  ExNtdll loads into the process (DllEntry), earlier when some module's
+  initialisation encodes a pointer before ExNtdll's own has run -- and never
+  change afterwards (ExNtdllEnsurePointerCookies, a compare-and-swap from 0:
+  the first value made is the one every thread keeps).
 
   The System forms use the machine's cookie, KUSER_SHARED_DATA.Cookie
   (0x7FFE0330): the same in every process, so a value encoded in one process
@@ -443,8 +453,32 @@ VOID WINAPI ExNtdllRtlGetNtVersionNumbers(PULONG Major, PULONG Minor, PULONG Bui
 ===========================================================================*/
 #define EXN_SHARED_DATA_COOKIE  ((const volatile ULONG *)0x7FFE0330)   /* KUSER_SHARED_DATA.Cookie */
 
-static ULONG g_pointerCookie;
-static ULONG g_systemCookie;
+static ULONG volatile g_pointerCookie;   /* 0 until made; never 0 afterwards */
+static ULONG volatile g_systemCookie;
+
+__declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *destination, LONG exchange,
+                                                             LONG comparand);
+
+/* Make the two cookies once (see above): the process's own from values that
+   differ between processes, the machine's from SharedUserData->Cookie when
+   ExNtos.sys has set it, else a second one of this process. */
+static void ExNtdllEnsurePointerCookies(void)
+{
+    if (g_pointerCookie == 0) {
+        ULONG seed = GetTickCount();
+        seed ^= GetCurrentProcessId() * 0x9E3779B1u;          /* golden-ratio mix */
+        seed ^= (ULONG)(ULONG_PTR)&g_pointerCookie;
+        if (seed == 0) seed = 0xA5A5A5A5u;
+        InterlockedCompareExchange((LONG volatile *)&g_pointerCookie, (LONG)seed, 0);
+    }
+    if (g_systemCookie == 0) {
+        ULONG machine = *EXN_SHARED_DATA_COOKIE;
+        if (machine == 0)
+            machine = g_pointerCookie * 0x85EBCA6Bu + 0xC2B2AE35u;
+        if (machine == 0) machine = 0x5A5A5A5Au;
+        InterlockedCompareExchange((LONG volatile *)&g_systemCookie, (LONG)machine, 0);
+    }
+}
 
 static PVOID EncodeWithCookie(PVOID p, ULONG cookie)
 {
@@ -461,10 +495,26 @@ static PVOID DecodeWithCookie(PVOID p, ULONG cookie)
     return (PVOID)(ULONG_PTR)(v ^ cookie);
 }
 
-PVOID WINAPI ExNtdllRtlEncodePointer(PVOID Ptr)       { return EncodeWithCookie(Ptr, g_pointerCookie); }
-PVOID WINAPI ExNtdllRtlDecodePointer(PVOID Ptr)       { return DecodeWithCookie(Ptr, g_pointerCookie); }
-PVOID WINAPI ExNtdllRtlEncodeSystemPointer(PVOID Ptr) { return EncodeWithCookie(Ptr, g_systemCookie); }
-PVOID WINAPI ExNtdllRtlDecodeSystemPointer(PVOID Ptr) { return DecodeWithCookie(Ptr, g_systemCookie); }
+PVOID WINAPI ExNtdllRtlEncodePointer(PVOID Ptr)
+{
+    ExNtdllEnsurePointerCookies();
+    return EncodeWithCookie(Ptr, g_pointerCookie);
+}
+PVOID WINAPI ExNtdllRtlDecodePointer(PVOID Ptr)
+{
+    ExNtdllEnsurePointerCookies();
+    return DecodeWithCookie(Ptr, g_pointerCookie);
+}
+PVOID WINAPI ExNtdllRtlEncodeSystemPointer(PVOID Ptr)
+{
+    ExNtdllEnsurePointerCookies();
+    return EncodeWithCookie(Ptr, g_systemCookie);
+}
+PVOID WINAPI ExNtdllRtlDecodeSystemPointer(PVOID Ptr)
+{
+    ExNtdllEnsurePointerCookies();
+    return DecodeWithCookie(Ptr, g_systemCookie);
+}
 
 /*===========================================================================
   C runtime helpers that ntdll also exports (__cdecl, matching the CRT).
@@ -1700,20 +1750,13 @@ extern volatile LONG g_exNtdllShutdownInProgress;
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     if (reason == DLL_PROCESS_ATTACH) {
-        ULONG seed;
         /* Process-wide state lives here (vectored exception handlers,
            activation contexts, keyed events): mapped until the process ends
            (core/excore.c, ExCorePinModuleForProcessLifetime). */
         ExCorePinModuleForProcessLifetime((HMODULE)instance);
-        seed = GetTickCount();
-        seed ^= GetCurrentProcessId() * 0x9E3779B1u;         /* golden-ratio mix */
-        seed ^= (ULONG)(ULONG_PTR)&g_pointerCookie;
-        g_pointerCookie = seed ? seed : 0xA5A5A5A5u;
-        /* The machine's cookie when ExNtos.sys has set it (see "Pointer
-           obfuscation" above), else one more of this process. */
-        g_systemCookie  = *EXN_SHARED_DATA_COOKIE;
-        if (g_systemCookie == 0)
-            g_systemCookie = g_pointerCookie * 0x85EBCA6Bu + 0xC2B2AE35u;
+        /* The pointer cookies, unless a module encoded a pointer before this
+           ran (see "Pointer obfuscation" above). */
+        ExNtdllEnsurePointerCookies();
     } else if (reason == DLL_THREAD_DETACH) {
         ExNtdllKeyedEventThreadDetach();           /* close this thread's park event */
     } else if (reason == DLL_PROCESS_DETACH) {
