@@ -4,7 +4,8 @@
 ; The kernel32 locale functions the augmented kernel32 forwards here, under
 ; their exact Win32 names (kernel32's forwarders read "ExNls.<name>"). Each
 ; answers Windows XP's invariant locale (LOCALE_INVARIANT) itself and passes
-; every other locale to the genuine Windows 2000 routine.
+; every other locale to the genuine Windows 2000 routine; the named-locale
+; functions of Windows Vista turn a name into its LCID and do the same.
 ;============================================================================
 LIBRARY ExNls.dll
 EXPORTS
@@ -38,3 +39,26 @@ EXPORTS
     EnumCalendarInfoExW=ExNlsEnumCalendarInfoExW
     EnumCalendarInfoExA=ExNlsEnumCalendarInfoExA
     GetStringTypeExW=ExNlsGetStringTypeExW
+    ; Windows Vista's locale names and named-locale functions (exnls_names.c,
+    ; exnls_namedex.c), new kernel32 names forwarded here.
+    LocaleNameToLCID=ExNlsLocaleNameToLCID
+    LCIDToLocaleName=ExNlsLCIDToLocaleName
+    IsValidLocaleName=ExNlsIsValidLocaleName
+    GetUserDefaultLocaleName=ExNlsGetUserDefaultLocaleName
+    GetSystemDefaultLocaleName=ExNlsGetSystemDefaultLocaleName
+    ResolveLocaleName=ExNlsResolveLocaleName
+    EnumSystemLocalesEx=ExNlsEnumSystemLocalesEx
+    GetLocaleInfoEx=ExNlsGetLocaleInfoEx
+    GetCalendarInfoEx=ExNlsGetCalendarInfoEx
+    CompareStringEx=ExNlsCompareStringEx
+    LCMapStringEx=ExNlsLCMapStringEx
+    GetDateFormatEx=ExNlsGetDateFormatEx
+    GetTimeFormatEx=ExNlsGetTimeFormatEx
+    GetNumberFormatEx=ExNlsGetNumberFormatEx
+    GetCurrencyFormatEx=ExNlsGetCurrencyFormatEx
+    GetNLSVersion=ExNlsGetNLSVersion
+    GetNLSVersionEx=ExNlsGetNLSVersionEx
+    GetUserPreferredUILanguages=ExNlsGetUserPreferredUILanguages
+    GetSystemPreferredUILanguages=ExNlsGetSystemPreferredUILanguages
+    GetThreadPreferredUILanguages=ExNlsGetThreadPreferredUILanguages
+    SetThreadPreferredUILanguages=ExNlsSetThreadPreferredUILanguages

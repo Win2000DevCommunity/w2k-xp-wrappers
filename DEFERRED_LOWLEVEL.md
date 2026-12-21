@@ -1499,6 +1499,102 @@ flag's object, Vista's flag checks, a SYNCHRONIZE-only handle that SetEvent refu
 ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, one namespace with CreateEventW / OpenEventA / W, the
 semaphore's count checks, both kinds of timer, an ANSI name too long.
 
+### B20. Windows Vista's locale names, named-locale functions and preferred UI languages -- DONE (Vista SP2's code and data over Windows 2000's locale engine and MUI, 2026-12-17)
+`kernel32`: LocaleNameToLCID, LCIDToLocaleName, IsValidLocaleName, GetUserDefaultLocaleName,
+GetSystemDefaultLocaleName, ResolveLocaleName (Windows 7), EnumSystemLocalesEx, GetLocaleInfoEx,
+GetCalendarInfoEx, CompareStringEx, LCMapStringEx, GetDateFormatEx, GetTimeFormatEx,
+GetNumberFormatEx, GetCurrencyFormatEx, GetNLSVersion, GetNLSVersionEx,
+Get{User,System,Thread}PreferredUILanguages, SetThreadPreferredUILanguages; and, for every locale
+through GetLocaleInfoW / A, the locale types Windows XP and Vista added (LOCALE_IGEOID,
+LOCALE_SNAME .. LOCALE_SLANGDISPLAYNAME), through GetCalendarInfoW / A the calendar types Vista
+added (CAL_SSHORTESTDAYNAME1..7) (`modules/exnls/exnls_names.c`, `exnls_namedex.c`,
+`exnls_uilang.c`; the augmented kernel32 forwards the new names to ExNls). Programs built for
+Vista and later name their locales ("en-US", "de-DE_phoneb") and ask for the user's interface
+languages by name.
+
+**The foundation is Windows 2000's own locale engine.** Windows Vista's kernel32 (6.0.6002.18005,
+read with Microsoft's symbols) keeps a record per locale in its locale.nls, looks a name up in its
+name index (GetNamedLocaleHashNode 77E3A32F, GetWindowsLocaleDataByName 77E1AAB1) and then runs,
+for GetLocaleInfoEx, CompareStringEx, the Get*FormatEx, exactly the worker its LCID twin runs.
+Windows 2000's kernel32 has those workers, by LCID, for every locale it knows. So ExNls turns a
+name into the LCID Vista gives it and calls Windows 2000's own function (through ExNls's LCID entry
+point, which also answers Windows XP's invariant locale, the name ""), with Vista's own argument
+checks in Vista's order before it -- GetDateFormatEx's 255-character picture limit and its
+reading-order rule, GetNumberFormatEx refusing a value that is its own output buffer, LCMapStringEx
+serving case and width mappings without a name from the invariant locale, and the rest. A name is
+offered only for a locale Windows 2000 itself serves (ExNlsResolveLocale asks Windows 2000's
+GetLocaleInfoW, after resolving LOCALE_USER_DEFAULT, LOCALE_SYSTEM_DEFAULT and a language-only
+LCID as Windows 2000's own GetLocaleInfoW does, 7C5B1245): a Vista locale Windows 2000 lacks
+("ps-AF") is an unknown name, as on a Vista without that locale -- nothing is made up. Every value
+Windows 2000 has, the user's own settings included, is Windows 2000's: GetLocaleInfoEx(L"de-DE",
+...) and GetLocaleInfoW(0x0407, ...) always agree on one machine.
+
+**What Windows 2000 has no field for comes from Windows Vista SP2's data.** The locale names,
+Vista's neutral-language table (LANGID <-> "en", "zh-Hant") and the locale types Windows 2000's
+locale.nls has no field for -- LOCALE_SNAME, LOCALE_SDURATION, LOCALE_SKEYBOARDSTOINSTALL,
+LOCALE_SSHORTESTDAYNAME1..7, LOCALE_SISO639LANGNAME2, LOCALE_SISO3166CTRYNAME2, LOCALE_SNAN,
+LOCALE_SPOSINFINITY, LOCALE_SNEGINFINITY, LOCALE_SSCRIPTS, LOCALE_SPARENT,
+LOCALE_SCONSOLEFALLBACKNAME, Windows XP's LOCALE_IGEOID, the calendars' CAL_SSHORTESTDAYNAME and
+the locale whose sort a locale uses -- are in `modules/exnls/exnls_vista_locales.c`, which
+`tools/gen_exnls_vista_locales.py` writes from the user's own Vista SP2 locale.nls (221 locales
+with their sorts, 210 records, 117 neutral languages, 24 calendars), read at the record offsets
+Vista's GetLocaleInfoHelper (77E3195B) reads them from. LOCALE_SLANGDISPLAYNAME is Vista's
+fallback (GetFallbackLanguageName 77E9CF94: the English language name under an English user
+interface, the native one under any other), from Windows 2000's own names -- Vista reads a
+display name from its MUI string table first, which Windows 2000's kernel32 does not carry.
+
+**The rest, as Vista has it.** LocaleNameToLCID / LCIDToLocaleName / IsValidLocaleName: Vista's
+name rules (letters, digits, '-' and '_', at most 84; case ignored), its special names (NULL the
+user's locale, "" the invariant, "!x-sys-default-locale" the system's) and errors.
+GetUserDefaultLocaleName / GetSystemDefaultLocaleName name GetUserDefaultLCID /
+GetSystemDefaultLCID with Vista's buffer errors (the user's: ERROR_CANNOT_COPY for a short buffer
+from the session cache, ERROR_INSUFFICIENT_BUFFER when impersonating; the system's: no size query).
+EnumSystemLocalesEx reads the Nls registry keys Windows 2000 has (Nls\Locale, its Alternate Sorts,
+Language Groups) exactly as Vista reads them (Internal_EnumSystemLocales 77DF7039): the Windows
+locales whose language group is installed, then the alternate sorts, by name, with
+LOCALE_WINDOWS / LOCALE_ALTERNATE_SORTS, 0x040A counted as the sort es-ES_tradnl; Windows 2000 has
+no custom locales for LOCALE_SUPPLEMENTAL. ResolveLocaleName is Windows 7's documented contract
+over the same data: the longest prefix of the name that is a locale, or a neutral language taken to
+its default locale as Vista's CheckSpecialLocales takes a language-only LCID (77E39ACC), else "".
+GetNLSVersion(Ex): Vista's structure and flag checks; the version numbers are Windows 2000's sort
+tables' (0x00050000: NT 5.0's tables, which carry no version of their own), and dwEffectiveId the
+locale whose sort is used.
+
+**Preferred UI languages over Windows 2000's MUI.** Vista's kernel32 checks the flags and calls
+ntdll's RtlGet/SetXxxPreferredUILanguages, which build language lists from the kernel's MUI
+registry information (ntdll 77F3E21F, 77F6ED7C, 77EFAABD, 77F04A58) and write them as a
+multi-string (LdrpConvertLangFallbackListToMultiSz 77EFAD3D). Windows 2000's MUI has the same
+sources: the installation's language (GetSystemDefaultUILanguage) and the user's
+(GetUserDefaultUILanguage). The system's list is the former, the user's the latter; a thread's own
+list is what SetThreadPreferredUILanguages gave it (up to five, any locale this machine serves,
+kept in a TLS slot that ExNls frees when the thread ends); GetThreadPreferredUILanguages merges
+thread, user and system lists without repeats and follows a language with its neutral parent as
+Vista's RtlpAddNeutralToMergedList does (every language with MUI_MERGE_SYSTEM_FALLBACK, the
+system's alone otherwise), and Vista's console filters replace a language a console cannot show by
+its LOCALE_SCONSOLEFALLBACKNAME. Names or four upper-case hexadecimal digits, Vista's flag checks,
+the size always returned, ERROR_INSUFFICIENT_BUFFER leaving an empty list behind.
+
+**Not yet:** FindNLSString / FindNLSStringEx (a linguistic search needs the sorting engine's own
+character weights; it is the next step, over Windows 2000's sort tables) and the Vista-only
+comparison flags LINGUISTIC_IGNORECASE, LINGUISTIC_IGNOREDIACRITIC and NORM_LINGUISTIC_CASING,
+which Windows 2000's CompareStringW / LCMapStringW still refuse with ERROR_INVALID_FLAGS (the same
+step).
+
+**Validation.** `test/host/exnls_hosttest.py` (2064 checks: Windows XP's invariant-locale record,
+now with Vista's answers for the types Vista added, and every named function, resolution,
+enumeration over a fake Nls registry, the UI-language lists, the thread list's life, no leak);
+on Windows 2000, `test/vistanlstest.c` (VISTANLS.EXE: names; every locale Windows 2000 supports,
+round trip and GetLocaleInfoEx == GetLocaleInfoW; Vista's types in W and A; the default names;
+ResolveLocaleName; EnumSystemLocalesEx; the Ex formats against their LCID twins; the shortest day
+names; GetNLSVersion(Ex); the UI-language lists) after installing through ExWrapperSetup, on the
+Windows 2000 SP4 + Rollup 1 VM, 2026-12-17: one processor, pass=10 fail=0 (all 126 locales of
+Windows 2000 named, 0 without a Vista name; 64 Windows locales, 3 alternate sorts); two processors,
+pass=9 fail=1, the one failure the test's own expectation, since corrected (the one-processor run
+above used the corrected test): with LOCALE_ALL, Vista applies LOCALE_WINDOWS's installed-group
+test to the alternate sorts as well -- 77DF7039 keeps the flag for the whole call -- so LOCALE_ALL
+lists only the sorts of installed language groups, which is what ExNls does. Run together with
+PINTEST (pass=2) and VISTASYN (pass=20); the machines start, run and power down as before.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:

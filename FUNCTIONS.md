@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**786 functions programs reach on Windows 2000 with ExWrapper**: 421 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 978 functions in all: 614 reached by programs, 72 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
+**807 functions programs reach on Windows 2000 with ExWrapper**: 442 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 999 functions in all: 635 reached by programs, 72 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -28,7 +28,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
 | iphlpapi.dll | 35 | 0 | 0 |
-| kernel32.dll | 82 | 0 | 41 |
+| kernel32.dll | 103 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
@@ -63,7 +63,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExKernel.dll | 118 | 78 | 1 | 0 | 4 | 35 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
-| ExNls.dll | 30 | 30 | 0 | 0 | 0 | 0 |
+| ExNls.dll | 51 | 51 | 0 | 0 | 0 | 0 |
 | ExNtdll.dll | 149 | 49 | 7 | 0 | 6 | 87 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
@@ -1279,11 +1279,15 @@ PROV_RSA_AES, and the SERIALNUMBER attribute). The installer registers exactly t
 crypt32's own `CryptRegisterOIDInfo` (`modules/exsetupgui/exoidinfo.c`), and crypt32 then verifies
 through ExAdvapi's PROV_RSA_AES provider -- `test/certsha2test.c`, the same answers as XP SP3.
 
-## `exnls` — KERNEL32.DLL locale functions  (30 exports: 30 reached by programs)
+## `exnls` — KERNEL32.DLL locale functions  (51 exports: 51 reached by programs)
 
 Windows XP's invariant locale (`LOCALE_INVARIANT`, LCID 0x007F). The augmented kernel32
 redirects these existing exports here (originals at its ordinal-only aliases 1102..1131);
-every locale but the invariant one passes through to the genuine Windows 2000 routine.
+every locale but the invariant one passes through to the genuine Windows 2000 routine --
+except for the locale types Windows 2000's locale.nls has no field for, which every locale
+now answers: through `GetLocaleInfoW` / `GetLocaleInfoA` Windows XP's `LOCALE_IGEOID` and
+Windows Vista's `LOCALE_SNAME` .. `LOCALE_SLANGDISPLAYNAME`, through `GetCalendarInfoW` /
+`GetCalendarInfoA` Vista's `CAL_SSHORTESTDAYNAME1..7` (Vista SP2's own values, see below).
 
 - ✓ `CompareStringA` ‹kernel32.dll (Windows XP's behaviour, repointed)›
 - ✓ `CompareStringW` ‹kernel32.dll (Windows XP's behaviour, repointed)›
@@ -1315,6 +1319,39 @@ every locale but the invariant one passes through to the genuine Windows 2000 ro
 - ✓ `IsValidLocale` ‹kernel32.dll (Windows XP's behaviour, repointed)›
 - ✓ `LCMapStringA` (flags untouched, `LCMAP_LINGUISTIC_CASING` included: Windows 2000 implements it as XP does) ‹kernel32.dll (Windows XP's behaviour, repointed)›
 - ✓ `LCMapStringW` (likewise) ‹kernel32.dll (Windows XP's behaviour, repointed)›
+
+Windows Vista's locale names, named-locale functions and preferred UI languages
+(`modules/exnls/exnls_names.c`, `exnls_namedex.c`, `exnls_uilang.c`; DEFERRED_LOWLEVEL.md B20).
+Reverse engineered from Vista SP2's kernel32 6.0.6002.18005 and ntdll with Microsoft's symbols.
+A name becomes the LCID Vista gives it, and Windows 2000's own locale engine answers: every
+value Windows 2000 has, the user's settings included, is Windows 2000's -- `GetLocaleInfoEx(L"de-DE", ...)`
+and `GetLocaleInfoW(0x0407, ...)` always agree. What Windows 2000 has no field for (the names,
+Vista's neutral languages, the types Vista added) is Vista SP2's own data
+(`exnls_vista_locales.c`, written by `tools/gen_exnls_vista_locales.py` from Vista's locale.nls:
+221 locales with their sorts, 117 neutral languages); all 126 locales of Windows 2000 have a
+Vista name, and a name is offered only for a locale the machine serves.
+
+- ✓ `LocaleNameToLCID` (Vista's name rules: letters, digits, '-' and '_', at most 84, case ignored; NULL the user's locale, "" the invariant one, "!x-sys-default-locale" the system's) ‹kernel32.dll (new)›
+- ✓ `LCIDToLocaleName` (Vista's: `LOCALE_SNAME` of any locale Windows 2000 serves; flags must be 0) ‹kernel32.dll (new)›
+- ✓ `IsValidLocaleName` (a locale this machine serves; the special names are not names) ‹kernel32.dll (new)›
+- ✓ `GetUserDefaultLocaleName` (Vista's buffer errors: ERROR_CANNOT_COPY from the session cache, ERROR_INSUFFICIENT_BUFFER when impersonating) ‹kernel32.dll (new)›
+- ✓ `GetSystemDefaultLocaleName` (no size query, as on Vista) ‹kernel32.dll (new)›
+- ✓ `ResolveLocaleName` (Windows 7's: the longest prefix that is a locale, a neutral language taken to its default locale) ‹kernel32.dll (new)›
+- ✓ `EnumSystemLocalesEx` (Vista's reading of Nls\Locale, its Alternate Sorts and Language Groups: Windows locales whose language group is installed, then the alternate sorts) ‹kernel32.dll (new)›
+- ✓ `GetLocaleInfoEx` (Vista's checks, then Windows 2000's GetLocaleInfoW for the locale) ‹kernel32.dll (new)›
+- ✓ `GetCalendarInfoEx` ‹kernel32.dll (new)›
+- ✓ `CompareStringEx` (the Vista-only flags LINGUISTIC_IGNORECASE / LINGUISTIC_IGNOREDIACRITIC / NORM_LINGUISTIC_CASING not yet: B20) ‹kernel32.dll (new)›
+- ✓ `LCMapStringEx` (case and width mappings without a name from the invariant locale, as on Vista) ‹kernel32.dll (new)›
+- ✓ `GetDateFormatEx` (Vista's 255-character picture limit and its Hijri calendar override) ‹kernel32.dll (new)›
+- ✓ `GetTimeFormatEx` ‹kernel32.dll (new)›
+- ✓ `GetNumberFormatEx` (a value that is its own output buffer refused, as on Vista) ‹kernel32.dll (new)›
+- ✓ `GetCurrencyFormatEx` (likewise) ‹kernel32.dll (new)›
+- ✓ `GetNLSVersion` (Vista's structure and flag checks; NT 5.0's sort-table version) ‹kernel32.dll (new)›
+- ✓ `GetNLSVersionEx` (and `dwEffectiveId`, the locale whose sort is used) ‹kernel32.dll (new)›
+- ✓ `GetSystemPreferredUILanguages` (the installation's language, by name or as four hexadecimal digits; Vista's flag checks) ‹kernel32.dll (new)›
+- ✓ `GetUserPreferredUILanguages` (the user's MUI language) ‹kernel32.dll (new)›
+- ✓ `GetThreadPreferredUILanguages` (thread, user and system lists merged without repeats, neutral parents and console fallbacks as Vista's ntdll adds them) ‹kernel32.dll (new)›
+- ✓ `SetThreadPreferredUILanguages` (up to five per thread, kept in a TLS slot ExNls frees when the thread ends) ‹kernel32.dll (new)›
 
 ## `exurlmon` — URLMON.DLL  (4 exports: 4 reached by programs)
 

@@ -1,6 +1,9 @@
 /*===========================================================================
   exnls_localeinfo.c -- GetLocaleInfoW/A, IsValidLocale and
-                        GetCalendarInfoW/A for Windows XP's invariant locale.
+                        GetCalendarInfoW/A for Windows XP's invariant locale
+                        (and, for every locale, the types Windows XP and
+                        Vista added after Windows 2000: exnls_names.c,
+                        exnls_namedex.c).
 
   Each function passes every locale but LOCALE_INVARIANT (0x007F) to the
   genuine Windows 2000 routine unchanged. For the invariant locale it answers
@@ -168,9 +171,24 @@ static int InvariantGetLocaleInfoA(LCTYPE localeType, LPSTR data, int size)
     return ExNlsReturnAnsiString(item->text, ExNlsAnsiCodePage(localeType), data, size);
 }
 
+/* TRUE when Windows XP's invariant locale data answers this type itself
+   (the invariant locale keeps Windows XP's answers wherever XP has one --
+   LOCALE_IGEOID included; the types Vista added come from exnls_names.c). */
+static BOOL InvariantKnowsType(LCTYPE localeType)
+{
+    DWORD baseType = localeType & ~EXNLS_LOCALE_TYPE_FLAGS;
+    return baseType == EXNLS_LOCALE_FONTSIGNATURE || ExNlsInvariantLocaleItem(baseType) != NULL;
+}
+
 int WINAPI ExNlsGetLocaleInfoW(LCID locale, LCTYPE localeType, LPWSTR data, int size)
 {
     PFN_GetLocaleInfoW native;
+    int result;
+    if (locale == EXNLS_LOCALE_INVARIANT && InvariantKnowsType(localeType))
+        return InvariantGetLocaleInfoW(localeType, data, size);
+    /* The types Windows XP and Vista added (LOCALE_IGEOID, LOCALE_SNAME ..
+       LOCALE_SLANGDISPLAYNAME), for every locale. */
+    if (ExNlsVistaLocaleInfoW(locale, localeType, data, size, &result)) return result;
     if (locale == EXNLS_LOCALE_INVARIANT) return InvariantGetLocaleInfoW(localeType, data, size);
     native = (PFN_GetLocaleInfoW)ExNlsNative(ExNlsNativeGetLocaleInfoW);
     return native ? native(locale, localeType, data, size) : 0;
@@ -179,6 +197,10 @@ int WINAPI ExNlsGetLocaleInfoW(LCID locale, LCTYPE localeType, LPWSTR data, int 
 int WINAPI ExNlsGetLocaleInfoA(LCID locale, LCTYPE localeType, LPSTR data, int size)
 {
     PFN_GetLocaleInfoA native;
+    int result;
+    if (locale == EXNLS_LOCALE_INVARIANT && InvariantKnowsType(localeType))
+        return InvariantGetLocaleInfoA(localeType, data, size);
+    if (ExNlsVistaLocaleInfoA(locale, localeType, data, size, &result)) return result;
     if (locale == EXNLS_LOCALE_INVARIANT) return InvariantGetLocaleInfoA(localeType, data, size);
     native = (PFN_GetLocaleInfoA)ExNlsNative(ExNlsNativeGetLocaleInfoA);
     return native ? native(locale, localeType, data, size) : 0;
@@ -348,7 +370,11 @@ int WINAPI ExNlsGetCalendarInfoW(LCID locale, CALID calendar, CALTYPE calendarTy
     PFN_GetCalendarInfoW native;
     const EXNLS_ITEM *item;
     BOOL readSetting;
+    int result;
 
+    /* The calendar types Windows Vista added (CAL_SSHORTESTDAYNAME1..7),
+       for every locale. */
+    if (ExNlsVistaCalendarInfoW(locale, calendar, calendarType, data, size, value, &result)) return result;
     if (locale != EXNLS_LOCALE_INVARIANT) {
         native = (PFN_GetCalendarInfoW)ExNlsNative(ExNlsNativeGetCalendarInfoW);
         return native ? native(locale, calendar, calendarType, data, size, value) : 0;
@@ -374,7 +400,9 @@ int WINAPI ExNlsGetCalendarInfoA(LCID locale, CALID calendar, CALTYPE calendarTy
     PFN_GetCalendarInfoA native;
     const EXNLS_ITEM *item;
     BOOL readSetting;
+    int result;
 
+    if (ExNlsVistaCalendarInfoA(locale, calendar, calendarType, data, size, value, &result)) return result;
     if (locale != EXNLS_LOCALE_INVARIANT) {
         native = (PFN_GetCalendarInfoA)ExNlsNative(ExNlsNativeGetCalendarInfoA);
         return native ? native(locale, calendar, calendarType, data, size, value) : 0;

@@ -1,0 +1,806 @@
+/*===========================================================================
+  vistanlstest.c -- VISTANLS.EXE: on-target test of Windows Vista's locale
+                    names and named-locale functions on Windows 2000 +
+                    ExWrapper (the augmented kernel32's forwarders to ExNls:
+                    modules/exnls/exnls_names.c, exnls_namedex.c, and the
+                    data of exnls_vista_locales.c).
+
+  It imports the functions from kernel32 by name, as a program built for
+  Vista does (Windows 7's ResolveLocaleName included), so the loader's way
+  through the augmented kernel32 is part of the test. The checks:
+    names         LocaleNameToLCID / LCIDToLocaleName / IsValidLocaleName on
+                  known names and LCIDs (sorts, the invariant "", the system
+                  locale's special name), Vista's errors and buffer rules;
+    every-locale  every locale Windows 2000 supports (EnumSystemLocalesW):
+                  its name turns back into its LCID, and GetLocaleInfoEx by
+                  name answers what GetLocaleInfoW answers by LCID, for a set
+                  of types, the user's overrides included (a locale Windows
+                  Vista has no name for is reported, not failed);
+    vista-types   the types Windows Vista added, for en-US, fr-FR and ja-JP
+                  (Vista SP2's values), LOCALE_RETURN_NUMBER, the gap 0x5F,
+                  and the ANSI form in the locale's code page;
+    defaults      GetUserDefaultLocaleName / GetSystemDefaultLocaleName name
+                  GetUserDefaultLCID / GetSystemDefaultLCID, with Vista's
+                  buffer errors;
+    resolve       ResolveLocaleName (Windows 7): specific names, neutrals,
+                  unknown subtags, nothing found, size queries;
+    enum          EnumSystemLocalesEx: each flag, the callback's flags, an
+                  early stop, Vista's flag and parameter errors;
+    formats       Get{Date,Time,Number,Currency}FormatEx and
+                  CompareStringEx / LCMapStringEx give what their LCID forms
+                  give; Vista's argument checks;
+    calendar      CAL_SSHORTESTDAYNAME1..7 through GetCalendarInfoEx and
+                  GetCalendarInfoW (the Gregorian and the Japanese calendar);
+    nlsversion    GetNLSVersion / GetNLSVersionEx: both structure sizes,
+                  Vista's errors;
+    uilanguages   Get{User,System,Thread}PreferredUILanguages and
+                  SetThreadPreferredUILanguages: names and IDs, the merged
+                  thread list with its neutral parents, a thread's own list
+                  (and another thread not seeing it), the buffer rules and
+                  Vista's errors.
+  One "VISTANLS: PASS|FAIL <check> ..." line per check (console and COM1),
+  "VISTANLS: RESULT pass=<n> fail=<m>" at the end; the exit code is the
+  number of failures.
+===========================================================================*/
+#include "excore.h"
+
+typedef DWORD LCID_;
+typedef BOOL (CALLBACK *LOCALE_ENUMPROCW_)(LPWSTR lcidString);
+typedef BOOL (CALLBACK *LOCALE_ENUMPROCEX_)(LPWSTR name, DWORD flags, LPARAM parameter);
+
+typedef struct _NUMBERFMTW_ {
+    UINT NumDigits, LeadingZero, Grouping; LPWSTR lpDecimalSep, lpThousandSep; UINT NegativeOrder;
+} NUMBERFMTW_;
+
+typedef struct _NLSVERSIONINFOEX_ {
+    DWORD dwNLSVersionInfoSize, dwNLSVersion, dwDefinedVersion, dwEffectiveId;
+    BYTE  guidCustomVersion[16];
+} NLSVERSIONINFOEX_;
+
+/* Windows Vista's kernel32 functions, by name. */
+__declspec(dllimport) LCID_ WINAPI LocaleNameToLCID(LPCWSTR name, DWORD flags);
+__declspec(dllimport) int   WINAPI LCIDToLocaleName(LCID_ locale, LPWSTR name, int size, DWORD flags);
+__declspec(dllimport) BOOL  WINAPI IsValidLocaleName(LPCWSTR name);
+__declspec(dllimport) int   WINAPI GetUserDefaultLocaleName(LPWSTR name, int size);
+__declspec(dllimport) int   WINAPI GetSystemDefaultLocaleName(LPWSTR name, int size);
+__declspec(dllimport) int   WINAPI ResolveLocaleName(LPCWSTR nameToResolve, LPWSTR name, int size);
+__declspec(dllimport) BOOL  WINAPI EnumSystemLocalesEx(LOCALE_ENUMPROCEX_ proc, DWORD flags, LPARAM parameter,
+                                                       LPVOID reserved);
+__declspec(dllimport) int   WINAPI GetLocaleInfoEx(LPCWSTR name, DWORD type, LPWSTR data, int size);
+__declspec(dllimport) int   WINAPI GetCalendarInfoEx(LPCWSTR name, DWORD calendar, LPCWSTR reserved, DWORD type,
+                                                     LPWSTR data, int size, LPDWORD value);
+__declspec(dllimport) int   WINAPI CompareStringEx(LPCWSTR name, DWORD flags, LPCWSTR a, int aCount, LPCWSTR b,
+                                                   int bCount, PVOID version, PVOID reserved, LPARAM handle);
+__declspec(dllimport) int   WINAPI LCMapStringEx(LPCWSTR name, DWORD flags, LPCWSTR source, int sourceCount,
+                                                 LPWSTR destination, int destinationCount, PVOID version,
+                                                 PVOID reserved, LPARAM handle);
+__declspec(dllimport) int   WINAPI GetDateFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *date,
+                                                   LPCWSTR format, LPWSTR out, int size, LPCWSTR calendar);
+__declspec(dllimport) int   WINAPI GetTimeFormatEx(LPCWSTR name, DWORD flags, const SYSTEMTIME *time,
+                                                   LPCWSTR format, LPWSTR out, int size);
+__declspec(dllimport) int   WINAPI GetNumberFormatEx(LPCWSTR name, DWORD flags, LPCWSTR value,
+                                                     const NUMBERFMTW_ *format, LPWSTR out, int size);
+__declspec(dllimport) int   WINAPI GetCurrencyFormatEx(LPCWSTR name, DWORD flags, LPCWSTR value, PVOID format,
+                                                       LPWSTR out, int size);
+__declspec(dllimport) BOOL  WINAPI GetNLSVersion(DWORD function, LCID_ locale, PVOID information);
+__declspec(dllimport) BOOL  WINAPI GetNLSVersionEx(DWORD function, LPCWSTR name, PVOID information);
+__declspec(dllimport) BOOL  WINAPI GetUserPreferredUILanguages(DWORD flags, PULONG count, LPWSTR buffer, PULONG size);
+__declspec(dllimport) BOOL  WINAPI GetSystemPreferredUILanguages(DWORD flags, PULONG count, LPWSTR buffer, PULONG size);
+__declspec(dllimport) BOOL  WINAPI GetThreadPreferredUILanguages(DWORD flags, PULONG count, LPWSTR buffer, PULONG size);
+__declspec(dllimport) BOOL  WINAPI SetThreadPreferredUILanguages(DWORD flags, LPCWSTR buffer, PULONG count);
+
+/* Windows 2000's own. */
+__declspec(dllimport) int   WINAPI GetLocaleInfoW(LCID_, DWORD, LPWSTR, int);
+__declspec(dllimport) int   WINAPI GetLocaleInfoA(LCID_, DWORD, LPSTR, int);
+__declspec(dllimport) int   WINAPI GetCalendarInfoW(LCID_, DWORD, DWORD, LPWSTR, int, LPDWORD);
+__declspec(dllimport) int   WINAPI CompareStringW(LCID_, DWORD, LPCWSTR, int, LPCWSTR, int);
+__declspec(dllimport) int   WINAPI LCMapStringW(LCID_, DWORD, LPCWSTR, int, LPWSTR, int);
+__declspec(dllimport) int   WINAPI GetDateFormatW(LCID_, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int);
+__declspec(dllimport) int   WINAPI GetTimeFormatW(LCID_, DWORD, const SYSTEMTIME *, LPCWSTR, LPWSTR, int);
+__declspec(dllimport) int   WINAPI GetNumberFormatW(LCID_, DWORD, LPCWSTR, const NUMBERFMTW_ *, LPWSTR, int);
+__declspec(dllimport) int   WINAPI GetCurrencyFormatW(LCID_, DWORD, LPCWSTR, PVOID, LPWSTR, int);
+__declspec(dllimport) BOOL  WINAPI EnumSystemLocalesW(LOCALE_ENUMPROCW_ proc, DWORD flags);
+__declspec(dllimport) LCID_ WINAPI GetUserDefaultLCID(void);
+__declspec(dllimport) LCID_ WINAPI GetSystemDefaultLCID(void);
+__declspec(dllimport) DWORD WINAPI GetLastError(void);
+__declspec(dllimport) VOID  WINAPI SetLastError(DWORD);
+__declspec(dllimport) VOID  WINAPI Sleep(DWORD);
+__declspec(dllimport) HANDLE WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
+__declspec(dllimport) BOOL  WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, PVOID);
+__declspec(dllimport) BOOL  WINAPI CloseHandle(HANDLE);
+__declspec(dllimport) HANDLE WINAPI GetStdHandle(DWORD);
+__declspec(dllimport) VOID  WINAPI ExitProcess(UINT);
+__declspec(dllimport) WORD  WINAPI GetUserDefaultUILanguage(void);
+__declspec(dllimport) WORD  WINAPI GetSystemDefaultUILanguage(void);
+__declspec(dllimport) HANDLE WINAPI CreateThread(PVOID, SIZE_T, DWORD (WINAPI *)(PVOID), PVOID, DWORD, PDWORD);
+__declspec(dllimport) DWORD WINAPI WaitForSingleObject(HANDLE, DWORD);
+__declspec(dllimport) BOOL  WINAPI GetExitCodeThread(HANDLE, PDWORD);
+
+#define ERROR_INVALID_PARAMETER_    87UL
+#define ERROR_INSUFFICIENT_BUFFER_  122UL
+#define ERROR_INVALID_FLAGS_        1004UL
+#define ERROR_CANNOT_COPY_          266UL
+#define LOCALE_RETURN_NUMBER_       0x20000000UL
+#define LOCALE_NOUSEROVERRIDE_      0x80000000UL
+#define LCID_SUPPORTED_             2UL
+#define LOCALE_ALL_                 0UL
+#define LOCALE_WINDOWS_             1UL
+#define LOCALE_ALTERNATE_SORTS_     4UL
+#define NORM_IGNORECASE_            1UL
+#define LCMAP_UPPERCASE_            0x200UL
+#define LCMAP_SORTKEY_              0x400UL
+#define COMPARE_STRING_             1UL
+#define CAL_GREGORIAN_              1UL
+#define CAL_JAPAN_                  3UL
+#define CAL_SSHORTESTDAYNAME1_      0x31UL
+#define CAL_SSHORTESTDAYNAME7_      0x37UL
+#define CAL_RETURN_NUMBER_          0x20000000UL
+
+#define LOCALE_ILANGUAGE_           0x0001UL
+#define LOCALE_SENGLANGUAGE_        0x1001UL
+#define LOCALE_SENGCOUNTRY_         0x1002UL
+#define LOCALE_SDECIMAL_            0x000EUL
+#define LOCALE_SSHORTDATE_          0x001FUL
+#define LOCALE_SCURRENCY_           0x0014UL
+#define LOCALE_IDEFAULTANSICODEPAGE_ 0x1004UL
+#define LOCALE_SISO639LANGNAME_     0x0059UL
+#define LOCALE_IGEOID_              0x005BUL
+#define LOCALE_SNAME_               0x005CUL
+#define LOCALE_SDURATION_           0x005DUL
+#define LOCALE_SKEYBOARDSTOINSTALL_ 0x005EUL
+#define LOCALE_SSHORTESTDAYNAME1_   0x0060UL
+#define LOCALE_SSHORTESTDAYNAME7_   0x0066UL
+#define LOCALE_SISO639LANGNAME2_    0x0067UL
+#define LOCALE_SISO3166CTRYNAME2_   0x0068UL
+#define LOCALE_SNAN_                0x0069UL
+#define LOCALE_SPOSINFINITY_        0x006AUL
+#define LOCALE_SNEGINFINITY_        0x006BUL
+#define LOCALE_SSCRIPTS_            0x006CUL
+#define LOCALE_SPARENT_             0x006DUL
+#define LOCALE_SCONSOLEFALLBACKNAME_ 0x006EUL
+#define LOCALE_SLANGDISPLAYNAME_    0x006FUL
+
+/*---------------------------------------------------------------------------
+  Output: console + COM1, hand-formatted (no C runtime).
+---------------------------------------------------------------------------*/
+#define SERIAL_LINE_CAPACITY 240
+static char  g_serialLine[SERIAL_LINE_CAPACITY];
+static DWORD g_serialLineLength;
+static int   g_passed, g_failed;
+
+static void WriteSerialLine(void)
+{
+    static const WCHAR serialPort[] = { 'C','O','M','1', 0 };
+    HANDLE port = INVALID_HANDLE_VALUE;
+    DWORD written;
+    int attempt;
+    for (attempt = 0; attempt < 25; attempt++) {
+        port = CreateFileW(serialPort, 0x40000000UL /* GENERIC_WRITE */, 0, NULL, 3 /* OPEN_EXISTING */, 0, NULL);
+        if (port != INVALID_HANDLE_VALUE) break;
+        Sleep(4);
+    }
+    if (port != INVALID_HANDLE_VALUE) { WriteFile(port, g_serialLine, g_serialLineLength, &written, NULL); CloseHandle(port); }
+    g_serialLineLength = 0;
+}
+
+static void Emit(const char *text)
+{
+    DWORD length = 0, written, i;
+    while (text[length] != 0) length++;
+    WriteFile(GetStdHandle((DWORD)-11), text, length, &written, NULL);
+    for (i = 0; i < length; i++) {
+        g_serialLine[g_serialLineLength++] = text[i];
+        if (text[i] == '\n' || g_serialLineLength == SERIAL_LINE_CAPACITY) WriteSerialLine();
+    }
+}
+
+static void EmitHex(DWORD value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char text[11];
+    int i;
+    text[0] = '0'; text[1] = 'x';
+    for (i = 0; i < 8; i++) text[2 + i] = digits[(value >> (28 - 4 * i)) & 0xF];
+    text[10] = 0;
+    Emit(text);
+}
+
+static void EmitDecimal(DWORD value)
+{
+    char text[12];
+    int i = 11;
+    text[i] = 0;
+    do { text[--i] = (char)('0' + value % 10); value /= 10; } while (value != 0);
+    Emit(text + i);
+}
+
+/* A wide string: ASCII as is, anything else as \uXXXX. */
+static void EmitWide(const WCHAR *text)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char unit[7];
+    int i;
+    for (i = 0; text[i] != 0 && i < 60; i++) {
+        WCHAR c = text[i];
+        if (c >= 0x20 && c < 0x7F) { unit[0] = (char)c; unit[1] = 0; }
+        else {
+            unit[0] = '\\'; unit[1] = 'u';
+            unit[2] = digits[(c >> 12) & 0xF]; unit[3] = digits[(c >> 8) & 0xF];
+            unit[4] = digits[(c >> 4) & 0xF];  unit[5] = digits[c & 0xF]; unit[6] = 0;
+        }
+        Emit(unit);
+    }
+}
+
+static void Verdict(BOOL ok, const char *check, const char *detail)
+{
+    if (ok) g_passed++; else g_failed++;
+    Emit(ok ? "VISTANLS: PASS " : "VISTANLS: FAIL ");
+    Emit(check);
+    if (detail != NULL) { Emit(" "); Emit(detail); }
+    Emit("\n");
+}
+
+/* Detail of the first failure inside a check: "what (got X)". */
+static int  g_checkFailures;
+static void Problem(const char *what, const WCHAR *got, DWORD number)
+{
+    g_checkFailures++;
+    if (g_checkFailures > 12) return;
+    Emit("VISTANLS: INFO   "); Emit(what);
+    if (got != NULL) { Emit(" got \""); EmitWide(got); Emit("\""); }
+    Emit(" "); EmitHex(number); Emit("\n");
+}
+
+static BOOL SameText(const WCHAR *a, const WCHAR *b)
+{
+    int i;
+    for (i = 0; a[i] == b[i]; i++) if (a[i] == 0) return TRUE;
+    return FALSE;
+}
+
+static int TextLength(const WCHAR *a)
+{
+    int i = 0;
+    while (a[i] != 0) i++;
+    return i;
+}
+
+/* GetLocaleInfoEx(name, type) == expected, with its length. */
+static void ExpectInfo(const WCHAR *name, DWORD type, const WCHAR *expected)
+{
+    WCHAR buffer[400];
+    int got = GetLocaleInfoEx(name, type, buffer, 400);
+    if (got != TextLength(expected) + 1 || !SameText(buffer, expected)) Problem("GetLocaleInfoEx", got ? buffer : NULL, type);
+}
+
+/*---------------------------------------------------------------------------
+  names
+---------------------------------------------------------------------------*/
+static void CheckNames(void)
+{
+    WCHAR buffer[100];
+    int got;
+    g_checkFailures = 0;
+
+    if (LocaleNameToLCID(L"en-US", 0) != 0x0409) Problem("en-US", NULL, LocaleNameToLCID(L"en-US", 0));
+    if (LocaleNameToLCID(L"EN-us", 0) != 0x0409) Problem("EN-us", NULL, 0);
+    if (LocaleNameToLCID(L"de-DE_phoneb", 0) != 0x10407) Problem("de-DE_phoneb", NULL, LocaleNameToLCID(L"de-DE_phoneb", 0));
+    if (LocaleNameToLCID(L"", 0) != 0x007F) Problem("\"\"", NULL, LocaleNameToLCID(L"", 0));
+    if (LocaleNameToLCID(L"!x-sys-default-locale", 0) != GetSystemDefaultLCID()) Problem("sys-default", NULL, 0);
+    SetLastError(0);
+    if (LocaleNameToLCID(L"xx-YY", 0) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("xx-YY", NULL, GetLastError());
+    SetLastError(0);
+    if (LocaleNameToLCID(L"en-US", 1) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("flags", NULL, GetLastError());
+    SetLastError(0);
+    if (LocaleNameToLCID(NULL, 0) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("NULL", NULL, GetLastError());
+    if (LocaleNameToLCID(L"en US", 0) != 0) Problem("en US", NULL, 0);
+
+    got = LCIDToLocaleName(0x0409, buffer, 100, 0);
+    if (got != 6 || !SameText(buffer, L"en-US")) Problem("LCIDToLocaleName 0409", buffer, (DWORD)got);
+    got = LCIDToLocaleName(0x10407, buffer, 100, 0);
+    if (got != 13 || !SameText(buffer, L"de-DE_phoneb")) Problem("LCIDToLocaleName 10407", buffer, (DWORD)got);
+    got = LCIDToLocaleName(0x007F, buffer, 100, 0);
+    if (got != 1 || buffer[0] != 0) Problem("LCIDToLocaleName 007F", buffer, (DWORD)got);
+    got = LCIDToLocaleName(0x0C0A, buffer, 100, 0);
+    if (got != 6 || !SameText(buffer, L"es-ES")) Problem("LCIDToLocaleName 0C0A", buffer, (DWORD)got);
+    got = LCIDToLocaleName(0x040A, buffer, 100, 0);
+    if (got != 13 || !SameText(buffer, L"es-ES_tradnl")) Problem("LCIDToLocaleName 040A", buffer, (DWORD)got);
+    got = LCIDToLocaleName(0x0400 /* LOCALE_USER_DEFAULT */, buffer, 100, 0);
+    { WCHAR user[100]; LCIDToLocaleName(GetUserDefaultLCID(), user, 100, 0);
+      if (got == 0 || !SameText(buffer, user)) Problem("LCIDToLocaleName 0400", buffer, (DWORD)got); }
+    if (LCIDToLocaleName(0x0409, NULL, 0, 0) != 6) Problem("size query", NULL, 0);
+    SetLastError(0);
+    if (LCIDToLocaleName(0x0409, buffer, 5, 0) != 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER_) Problem("short", NULL, GetLastError());
+    SetLastError(0);
+    if (LCIDToLocaleName(0x0409, buffer, 100, 1) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("flag", NULL, GetLastError());
+    SetLastError(0);
+    if (LCIDToLocaleName(0x1234, buffer, 100, 0) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("1234", NULL, GetLastError());
+
+    if (!IsValidLocaleName(L"en-US") || !IsValidLocaleName(L"") || !IsValidLocaleName(L"ja-JP"))
+        Problem("IsValidLocaleName valid", NULL, 0);
+    if (IsValidLocaleName(L"!x-sys-default-locale") || IsValidLocaleName(NULL) || IsValidLocaleName(L"xx-YY") ||
+        IsValidLocaleName(L"en_US") || IsValidLocaleName(L"en"))
+        Problem("IsValidLocaleName invalid", NULL, 0);
+    Verdict(g_checkFailures == 0, "names", "(LocaleNameToLCID, LCIDToLocaleName, IsValidLocaleName)");
+}
+
+/*---------------------------------------------------------------------------
+  every-locale
+---------------------------------------------------------------------------*/
+#define MAXIMUM_LOCALES 600
+static LCID_ g_locales[MAXIMUM_LOCALES];
+static int   g_localeCount;
+
+static BOOL CALLBACK CollectLocale(LPWSTR lcidString)
+{
+    DWORD value = 0;
+    int i;
+    for (i = 0; lcidString[i] != 0; i++) {
+        WCHAR c = lcidString[i];
+        value = (value << 4) | (DWORD)(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+    }
+    if (g_localeCount < MAXIMUM_LOCALES) g_locales[g_localeCount++] = value;
+    return TRUE;
+}
+
+static void CheckEveryLocale(void)
+{
+    static const DWORD types[] = { LOCALE_ILANGUAGE_, LOCALE_SENGLANGUAGE_, LOCALE_SENGCOUNTRY_, LOCALE_SDECIMAL_,
+                                   LOCALE_SSHORTDATE_, LOCALE_SCURRENCY_, LOCALE_SISO639LANGNAME_,
+                                   LOCALE_SDECIMAL_ | LOCALE_NOUSEROVERRIDE_ };
+    int index, t, named = 0, unnamed = 0;
+    g_checkFailures = 0;
+    g_localeCount = 0;
+    EnumSystemLocalesW(CollectLocale, LCID_SUPPORTED_);
+    for (index = 0; index < g_localeCount; index++) {
+        WCHAR name[100], byName[200], byLcid[200];
+        LCID_ locale = g_locales[index];
+        if (LCIDToLocaleName(locale, name, 100, 0) == 0) {
+            unnamed++;
+            Emit("VISTANLS: INFO no Vista name for "); EmitHex(locale); Emit("\n");
+            continue;
+        }
+        named++;
+        if (LocaleNameToLCID(name, 0) != locale) Problem("round trip", name, locale);
+        if (!IsValidLocaleName(name)) Problem("IsValidLocaleName", name, locale);
+        for (t = 0; t < (int)(sizeof(types) / sizeof(types[0])); t++) {
+            int a = GetLocaleInfoEx(name, types[t], byName, 200);
+            int b = GetLocaleInfoW(locale, types[t], byLcid, 200);
+            if (a != b || (a != 0 && !SameText(byName, byLcid))) Problem("GetLocaleInfoEx != GetLocaleInfoW", name, types[t]);
+        }
+    }
+    Emit("VISTANLS: INFO "); EmitDecimal((DWORD)g_localeCount); Emit(" supported locales, ");
+    EmitDecimal((DWORD)named); Emit(" named, "); EmitDecimal((DWORD)unnamed); Emit(" without a Vista name\n");
+    Verdict(g_checkFailures == 0 && named > 50, "every-locale", "(round trip, GetLocaleInfoEx == GetLocaleInfoW)");
+}
+
+/*---------------------------------------------------------------------------
+  vista-types
+---------------------------------------------------------------------------*/
+static void CheckVistaTypes(void)
+{
+    WCHAR buffer[100];
+    char ansi[100];
+    DWORD number = 0;
+    int got;
+    g_checkFailures = 0;
+
+    ExpectInfo(L"en-US", LOCALE_SNAME_, L"en-US");
+    ExpectInfo(L"en-US", LOCALE_SDURATION_, L"h:mm:ss");
+    ExpectInfo(L"en-US", LOCALE_SKEYBOARDSTOINSTALL_, L"0409:00000409");
+    ExpectInfo(L"en-US", LOCALE_SSHORTESTDAYNAME1_, L"Mo");
+    ExpectInfo(L"en-US", LOCALE_SSHORTESTDAYNAME7_, L"Su");
+    ExpectInfo(L"en-US", LOCALE_SISO639LANGNAME2_, L"eng");
+    ExpectInfo(L"en-US", LOCALE_SISO3166CTRYNAME2_, L"USA");
+    ExpectInfo(L"en-US", LOCALE_SNAN_, L"NaN");
+    ExpectInfo(L"en-US", LOCALE_SPOSINFINITY_, L"Infinity");
+    ExpectInfo(L"en-US", LOCALE_SNEGINFINITY_, L"-Infinity");
+    ExpectInfo(L"en-US", LOCALE_SSCRIPTS_, L"Latn;");
+    ExpectInfo(L"en-US", LOCALE_SPARENT_, L"en");
+    ExpectInfo(L"en-US", LOCALE_SCONSOLEFALLBACKNAME_, L"en-US");
+    ExpectInfo(L"en-US", LOCALE_IGEOID_, L"244");
+    ExpectInfo(L"fr-FR", LOCALE_SNAN_, L"Non Num\x00e9rique");
+    ExpectInfo(L"fr-FR", LOCALE_SSHORTESTDAYNAME1_, L"lu");
+    ExpectInfo(L"de-DE_phoneb", LOCALE_SNAME_, L"de-DE_phoneb");
+    ExpectInfo(L"", LOCALE_SNAME_, L"");
+    ExpectInfo(L"", LOCALE_SISO639LANGNAME2_, L"ivl");
+    ExpectInfo(L"ja-JP", LOCALE_SSCRIPTS_, L"Hani;Hira;Kana;");
+    ExpectInfo(L"ja-JP", LOCALE_SSHORTESTDAYNAME7_, L"\x65e5");
+
+    /* LOCALE_IGEOID as a number; LOCALE_RETURN_NUMBER on a string; 0x5F. */
+    got = GetLocaleInfoW(0x0409, LOCALE_IGEOID_ | LOCALE_RETURN_NUMBER_, (LPWSTR)&number, 2);
+    if (got != 2 || number != 244) Problem("IGEOID number", NULL, number);
+    SetLastError(0);
+    if (GetLocaleInfoW(0x0409, LOCALE_SNAME_ | LOCALE_RETURN_NUMBER_, buffer, 100) != 0 ||
+        GetLastError() != ERROR_INVALID_FLAGS_) Problem("SNAME number", NULL, GetLastError());
+    SetLastError(0);
+    if (GetLocaleInfoW(0x0409, 0x5F, buffer, 100) != 0 || GetLastError() != ERROR_INVALID_FLAGS_) Problem("0x5F", NULL, GetLastError());
+    if (GetLocaleInfoW(0x0409, LOCALE_SNAME_, NULL, 0) != 6) Problem("size query", NULL, 0);
+    SetLastError(0);
+    if (GetLocaleInfoW(0x0409, LOCALE_SNAME_, buffer, 3) != 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER_)
+        Problem("short buffer", NULL, GetLastError());
+    /* LOCALE_SLANGDISPLAYNAME: Vista's fallback, the English or the native name. */
+    got = GetLocaleInfoW(0x0409, LOCALE_SLANGDISPLAYNAME_, buffer, 100);
+    if (got != 8 || !SameText(buffer, L"English")) Problem("SLANGDISPLAYNAME", buffer, (DWORD)got);
+
+    /* The ANSI form: fr-FR's code page 1252. */
+    got = GetLocaleInfoA(0x040C, LOCALE_SNAN_, ansi, 100);
+    if (got != 14 || (unsigned char)ansi[7] != 0xE9) Problem("GetLocaleInfoA SNAN", NULL, (DWORD)got);
+    got = GetLocaleInfoA(0x0409, LOCALE_IGEOID_ | LOCALE_RETURN_NUMBER_, ansi, 100);
+    if (got != 4 || *(DWORD *)ansi != 244) Problem("GetLocaleInfoA IGEOID", NULL, (DWORD)got);
+    if (GetLocaleInfoA(0x0409, LOCALE_SNAME_, NULL, 0) != 6) Problem("GetLocaleInfoA size", NULL, 0);
+    Verdict(g_checkFailures == 0, "vista-types", "(LOCALE_SNAME .. LOCALE_SLANGDISPLAYNAME, LOCALE_IGEOID; W and A)");
+}
+
+/*---------------------------------------------------------------------------
+  defaults
+---------------------------------------------------------------------------*/
+static void CheckDefaults(void)
+{
+    WCHAR buffer[100], expected[100];
+    int got, length;
+    g_checkFailures = 0;
+
+    length = LCIDToLocaleName(GetUserDefaultLCID(), expected, 100, 0);
+    got = GetUserDefaultLocaleName(buffer, 100);
+    if (length == 0 || got != length || !SameText(buffer, expected)) Problem("user", buffer, (DWORD)got);
+    SetLastError(0);
+    if (GetUserDefaultLocaleName(buffer, 0) != 0 || GetLastError() != ERROR_CANNOT_COPY_) Problem("user size 0", NULL, GetLastError());
+    SetLastError(0);
+    if (GetUserDefaultLocaleName(buffer, -1) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("user -1", NULL, GetLastError());
+
+    length = LCIDToLocaleName(GetSystemDefaultLCID(), expected, 100, 0);
+    got = GetSystemDefaultLocaleName(buffer, 100);
+    if (length == 0 || got != length || !SameText(buffer, expected)) Problem("system", buffer, (DWORD)got);
+    SetLastError(0);
+    if (GetSystemDefaultLocaleName(buffer, 0) != 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER_) Problem("system size 0", NULL, GetLastError());
+    SetLastError(0);
+    if (GetSystemDefaultLocaleName(buffer, -1) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("system -1", NULL, GetLastError());
+    Emit("VISTANLS: INFO user locale \""); EmitWide(buffer); Emit("\"\n");
+    Verdict(g_checkFailures == 0, "defaults", "(GetUserDefaultLocaleName, GetSystemDefaultLocaleName)");
+}
+
+/*---------------------------------------------------------------------------
+  resolve
+---------------------------------------------------------------------------*/
+static void ExpectResolve(const WCHAR *input, const WCHAR *expected)
+{
+    WCHAR buffer[100];
+    int got = ResolveLocaleName(input, buffer, 100);
+    if (got != TextLength(expected) + 1 || !SameText(buffer, expected)) Problem("ResolveLocaleName", got ? buffer : NULL, (DWORD)got);
+}
+
+static void CheckResolve(void)
+{
+    WCHAR buffer[100], user[100];
+    g_checkFailures = 0;
+    ExpectResolve(L"en-US", L"en-US");
+    ExpectResolve(L"en", L"en-US");
+    ExpectResolve(L"en-XX", L"en-US");
+    ExpectResolve(L"en-Latn-RU", L"en-US");
+    ExpectResolve(L"EN-ru-foo", L"en-US");
+    ExpectResolve(L"de", L"de-DE");
+    ExpectResolve(L"es", L"es-ES");
+    ExpectResolve(L"es-ES_tradnl", L"es-ES_tradnl");
+    ExpectResolve(L"fr-XX", L"fr-FR");
+    ExpectResolve(L"zz", L"");
+    ExpectResolve(L"", L"");
+    LCIDToLocaleName(GetUserDefaultLCID(), user, 100, 0);
+    ExpectResolve(NULL, user);
+    if (ResolveLocaleName(L"en", NULL, 0) != 6) Problem("size query", NULL, 0);
+    SetLastError(0);
+    if (ResolveLocaleName(L"en", buffer, 3) != 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER_) Problem("short", NULL, GetLastError());
+    SetLastError(0);
+    if (ResolveLocaleName(L"en US", buffer, 100) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("bad name", NULL, GetLastError());
+    Verdict(g_checkFailures == 0, "resolve", "(ResolveLocaleName)");
+}
+
+/*---------------------------------------------------------------------------
+  enum
+---------------------------------------------------------------------------*/
+typedef struct _ENUM_STATE { int count, withWindowsFlag, withSortFlag, invalid, stopAfter; } ENUM_STATE;
+
+static BOOL CALLBACK EnumLocaleNames(LPWSTR name, DWORD flags, LPARAM parameter)
+{
+    ENUM_STATE *state = (ENUM_STATE *)parameter;
+    state->count++;
+    if (flags == LOCALE_WINDOWS_) state->withWindowsFlag++;
+    else if (flags == LOCALE_ALTERNATE_SORTS_) state->withSortFlag++;
+    else state->invalid++;
+    if (!IsValidLocaleName(name)) state->invalid++;
+    return state->stopAfter == 0 || state->count < state->stopAfter;
+}
+
+static void CheckEnum(void)
+{
+    ENUM_STATE all = { 0 }, windows = { 0 }, sorts = { 0 }, stop = { 0 };
+    g_checkFailures = 0;
+    if (!EnumSystemLocalesEx(EnumLocaleNames, LOCALE_ALL_, (LPARAM)&all, NULL)) Problem("all", NULL, GetLastError());
+    if (!EnumSystemLocalesEx(EnumLocaleNames, LOCALE_WINDOWS_, (LPARAM)&windows, NULL)) Problem("windows", NULL, GetLastError());
+    if (!EnumSystemLocalesEx(EnumLocaleNames, LOCALE_ALTERNATE_SORTS_, (LPARAM)&sorts, NULL)) Problem("sorts", NULL, GetLastError());
+    if (all.invalid || windows.invalid || sorts.invalid) Problem("callback flags or names", NULL, (DWORD)(all.invalid + windows.invalid));
+    /* Windows Vista (Internal_EnumSystemLocales 77DF7039) applies
+       LOCALE_WINDOWS's "language group installed" test to the alternate
+       sorts as well when both flags are given, so LOCALE_ALL reports every
+       Windows locale and only the alternate sorts of installed language
+       groups, while LOCALE_ALTERNATE_SORTS alone reports them all. */
+    if (windows.count < 20 || windows.withSortFlag != 0 || sorts.withWindowsFlag != 0 ||
+        all.withWindowsFlag != windows.count || all.withSortFlag > sorts.count ||
+        all.count != all.withWindowsFlag + all.withSortFlag)
+        Problem("counts", NULL, (DWORD)all.count);
+    stop.stopAfter = 3;
+    if (!EnumSystemLocalesEx(EnumLocaleNames, LOCALE_ALL_, (LPARAM)&stop, NULL) || stop.count != 3) Problem("stop", NULL, (DWORD)stop.count);
+    SetLastError(0);
+    if (EnumSystemLocalesEx(EnumLocaleNames, 0x100, (LPARAM)&stop, NULL) || GetLastError() != ERROR_INVALID_FLAGS_) Problem("flag", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumSystemLocalesEx(EnumLocaleNames, 0, (LPARAM)&stop, (LPVOID)1) || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("reserved", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumSystemLocalesEx(NULL, 0, 0, NULL) || GetLastError() != ERROR_INVALID_PARAMETER_) Problem("NULL proc", NULL, GetLastError());
+    Emit("VISTANLS: INFO EnumSystemLocalesEx: "); EmitDecimal((DWORD)windows.count); Emit(" Windows locales, ");
+    EmitDecimal((DWORD)sorts.count); Emit(" alternate sorts\n");
+    Verdict(g_checkFailures == 0, "enum", "(EnumSystemLocalesEx)");
+}
+
+/*---------------------------------------------------------------------------
+  formats
+---------------------------------------------------------------------------*/
+static void CompareFormats(const WCHAR *name, LCID_ locale)
+{
+    static const SYSTEMTIME moment = { 2026, 12, 4, 17, 21, 5, 9, 0 };
+    WCHAR a[200], b[200];
+    int x, y;
+    x = GetDateFormatEx(name, 2 /* DATE_LONGDATE */, &moment, NULL, a, 200, NULL);
+    y = GetDateFormatW(locale, 2, &moment, NULL, b, 200);
+    if (x != y || !SameText(a, b)) Problem("GetDateFormatEx", a, locale);
+    x = GetDateFormatEx(name, 0, &moment, L"yyyy MMMM dddd", a, 200, NULL);
+    y = GetDateFormatW(locale, 0, &moment, L"yyyy MMMM dddd", b, 200);
+    if (x != y || !SameText(a, b)) Problem("GetDateFormatEx picture", a, locale);
+    x = GetTimeFormatEx(name, 0, &moment, NULL, a, 200);
+    y = GetTimeFormatW(locale, 0, &moment, NULL, b, 200);
+    if (x != y || !SameText(a, b)) Problem("GetTimeFormatEx", a, locale);
+    x = GetNumberFormatEx(name, 0, L"-1234567.891", NULL, a, 200);
+    y = GetNumberFormatW(locale, 0, L"-1234567.891", NULL, b, 200);
+    if (x != y || !SameText(a, b)) Problem("GetNumberFormatEx", a, locale);
+    x = GetCurrencyFormatEx(name, 0, L"-1234567.891", NULL, a, 200);
+    y = GetCurrencyFormatW(locale, 0, L"-1234567.891", NULL, b, 200);
+    if (x != y || !SameText(a, b)) Problem("GetCurrencyFormatEx", a, locale);
+    x = CompareStringEx(name, NORM_IGNORECASE_, L"Strasse", -1, L"STRASSE", -1, NULL, NULL, 0);
+    y = CompareStringW(locale, NORM_IGNORECASE_, L"Strasse", -1, L"STRASSE", -1);
+    if (x != y || x == 0) Problem("CompareStringEx", NULL, (DWORD)x);
+    x = LCMapStringEx(name, LCMAP_SORTKEY_, L"Locale", -1, (LPWSTR)a, 400, NULL, NULL, 0);
+    y = LCMapStringW(locale, LCMAP_SORTKEY_, L"Locale", -1, (LPWSTR)b, 400);
+    if (x != y || x == 0) Problem("LCMapStringEx", NULL, (DWORD)x);
+    else { int i; for (i = 0; i < x; i++) if (((BYTE *)a)[i] != ((BYTE *)b)[i]) { Problem("LCMapStringEx key", NULL, (DWORD)i); break; } }
+}
+
+static void CheckFormats(void)
+{
+    static const SYSTEMTIME moment = { 2026, 12, 4, 17, 21, 5, 9, 0 };
+    WCHAR buffer[200];
+    g_checkFailures = 0;
+    CompareFormats(L"en-US", 0x0409);
+    CompareFormats(L"de-DE", 0x0407);
+    CompareFormats(L"fr-FR", 0x040C);
+    CompareFormats(L"ja-JP", 0x0411);
+    CompareFormats(L"", 0x007F);
+    CompareFormats(NULL, GetUserDefaultLCID());
+    /* Vista's checks. */
+    SetLastError(0);
+    if (GetDateFormatEx(L"en-US", 0, &moment, NULL, buffer, 200, L"1") != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("lpCalendar", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDateFormatEx(L"en-US", 0x30, &moment, NULL, buffer, 200, NULL) != 0 || GetLastError() != ERROR_INVALID_FLAGS_)
+        Problem("LTR+RTL", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDateFormatEx(L"en-US", 1, &moment, L"yyyy", buffer, 200, NULL) != 0 || GetLastError() != ERROR_INVALID_FLAGS_)
+        Problem("format + DATE_SHORTDATE", NULL, GetLastError());
+    SetLastError(0);
+    if (GetDateFormatEx(L"xx-YY", 0, &moment, NULL, buffer, 200, NULL) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("unknown name", NULL, GetLastError());
+    buffer[0] = '1'; buffer[1] = 0;
+    SetLastError(0);
+    if (GetNumberFormatEx(L"en-US", 0, buffer, NULL, buffer, 200) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("value == out", NULL, GetLastError());
+    SetLastError(0);
+    if (CompareStringEx(L"en-US", 0, NULL, -1, L"a", -1, NULL, NULL, 0) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("CompareStringEx NULL", NULL, GetLastError());
+    if (LCMapStringEx(NULL, LCMAP_UPPERCASE_, L"abc", -1, buffer, 200, NULL, NULL, 0) != 4 || !SameText(buffer, L"ABC"))
+        Problem("LCMapStringEx NULL name", buffer, 0);
+    Verdict(g_checkFailures == 0, "formats", "(the Ex forms give what the LCID forms give; Vista's checks)");
+}
+
+/*---------------------------------------------------------------------------
+  calendar
+---------------------------------------------------------------------------*/
+static void CheckCalendar(void)
+{
+    WCHAR buffer[50];
+    DWORD value = 0;
+    int got;
+    g_checkFailures = 0;
+    got = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN_, NULL, CAL_SSHORTESTDAYNAME1_, buffer, 50, NULL);
+    if (got != 3 || !SameText(buffer, L"Mo")) Problem("en-US 1", buffer, (DWORD)got);
+    got = GetCalendarInfoW(0x0409, CAL_GREGORIAN_, CAL_SSHORTESTDAYNAME7_, buffer, 50, NULL);
+    if (got != 3 || !SameText(buffer, L"Su")) Problem("en-US 7", buffer, (DWORD)got);
+    got = GetCalendarInfoEx(L"ja-JP", CAL_JAPAN_, NULL, CAL_SSHORTESTDAYNAME1_, buffer, 50, NULL);
+    if (got != 2 || buffer[0] != 0x6708) Problem("ja-JP Japanese", buffer, (DWORD)got);
+    SetLastError(0);
+    if (GetCalendarInfoEx(L"en-US", CAL_JAPAN_, NULL, CAL_SSHORTESTDAYNAME1_, buffer, 50, NULL) != 0 ||
+        GetLastError() != ERROR_INVALID_PARAMETER_) Problem("en-US has no Japanese calendar", NULL, GetLastError());
+    SetLastError(0);
+    if (GetCalendarInfoW(0x0409, CAL_GREGORIAN_, CAL_SSHORTESTDAYNAME1_ | CAL_RETURN_NUMBER_, NULL, 0, &value) != 0 ||
+        GetLastError() != ERROR_INVALID_FLAGS_) Problem("number", NULL, GetLastError());
+    /* A type Windows 2000 has still comes from Windows 2000: CAL_ICALINTVALUE. */
+    if (GetCalendarInfoEx(L"ja-JP", CAL_JAPAN_, NULL, 1 | CAL_RETURN_NUMBER_, NULL, 0, &value) != 2 || value != 3)
+        Problem("CAL_ICALINTVALUE", NULL, value);
+    Verdict(g_checkFailures == 0, "calendar", "(CAL_SSHORTESTDAYNAME1..7, GetCalendarInfoEx)");
+}
+
+/*---------------------------------------------------------------------------
+  nlsversion
+---------------------------------------------------------------------------*/
+static void CheckNlsVersion(void)
+{
+    NLSVERSIONINFOEX_ information;
+    int i;
+    g_checkFailures = 0;
+    for (i = 0; i < (int)sizeof(information); i++) ((BYTE *)&information)[i] = 0xCC;
+    information.dwNLSVersionInfoSize = 12;
+    if (!GetNLSVersion(COMPARE_STRING_, 0x0409, &information) || information.dwNLSVersion != 0x00050000UL ||
+        information.dwDefinedVersion != 0x00050000UL || information.dwEffectiveId != 0xCCCCCCCCUL)
+        Problem("GetNLSVersion 12", NULL, information.dwNLSVersion);
+    information.dwNLSVersionInfoSize = 32;
+    if (!GetNLSVersionEx(COMPARE_STRING_, L"de-DE_phoneb", &information) || information.dwEffectiveId != 0x10407UL ||
+        information.guidCustomVersion[0] != 0)
+        Problem("GetNLSVersionEx 32", NULL, information.dwEffectiveId);
+    if (!GetNLSVersionEx(COMPARE_STRING_, L"en-US", &information) || information.dwEffectiveId != 0x0409UL)
+        Problem("GetNLSVersionEx en-US", NULL, information.dwEffectiveId);
+    information.dwNLSVersionInfoSize = 16;
+    SetLastError(0);
+    if (GetNLSVersion(COMPARE_STRING_, 0x0409, &information) || GetLastError() != ERROR_INSUFFICIENT_BUFFER_)
+        Problem("size 16", NULL, GetLastError());
+    information.dwNLSVersionInfoSize = 12;
+    SetLastError(0);
+    if (GetNLSVersion(2, 0x0409, &information) || GetLastError() != ERROR_INVALID_FLAGS_) Problem("function 2", NULL, GetLastError());
+    SetLastError(0);
+    if (GetNLSVersionEx(COMPARE_STRING_, L"xx-YY", &information) || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("unknown name", NULL, GetLastError());
+    Verdict(g_checkFailures == 0, "nlsversion", "(GetNLSVersion, GetNLSVersionEx)");
+}
+
+/*---------------------------------------------------------------------------
+  uilanguages
+---------------------------------------------------------------------------*/
+#define MUI_LANGUAGE_ID_            0x04UL
+#define MUI_LANGUAGE_NAME_          0x08UL
+#define MUI_MERGE_SYSTEM_FALLBACK_  0x10UL
+#define MUI_THREAD_LANGUAGES_       0x40UL
+#define ERROR_GEN_FAILURE_          31UL
+
+/* A multi-string equals the strings given (NULL-ended array). */
+static BOOL SameList(const WCHAR *list, ULONG size, const WCHAR *const *expected)
+{
+    ULONG position = 0;
+    int i;
+    for (i = 0; expected[i] != NULL; i++) {
+        if (!SameText(list + position, expected[i])) return FALSE;
+        position += (ULONG)TextLength(expected[i]) + 1;
+    }
+    if (i == 0) return size == 2 && list[0] == 0 && list[1] == 0;
+    return list[position] == 0 && size == position + 1;
+}
+
+static DWORD WINAPI ReadOtherThreadList(PVOID parameter)
+{
+    WCHAR buffer[64];
+    ULONG count = 99, size = 64;
+    (void)parameter;
+    if (!GetThreadPreferredUILanguages(MUI_THREAD_LANGUAGES_, &count, buffer, &size)) return 2;
+    return count == 0 ? 0 : 1;
+}
+
+static void CheckUiLanguages(void)
+{
+    WCHAR buffer[200], user[100], system[100], neutral[100], idText[8];
+    const WCHAR *expected[8];
+    ULONG count = 0, size = 0;
+    HANDLE thread;
+    DWORD exitCode = 3;
+    static const char hexDigits[] = "0123456789ABCDEF";
+    int i;
+    g_checkFailures = 0;
+
+    LCIDToLocaleName(GetUserDefaultUILanguage(), user, 100, 0);
+    LCIDToLocaleName(GetSystemDefaultUILanguage(), system, 100, 0);
+    if (GetLocaleInfoEx(system, LOCALE_SPARENT_, neutral, 100) == 0) neutral[0] = 0;
+    Emit("VISTANLS: INFO user UI \""); EmitWide(user); Emit("\", system UI \""); EmitWide(system);
+    Emit("\", its neutral \""); EmitWide(neutral); Emit("\"\n");
+
+    /* The user's and the system's lists, by name and by ID; size queries. */
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME_, &count, NULL, &size) || count != 1 ||
+        size != (ULONG)TextLength(user) + 2) Problem("user size query", NULL, size);
+    size = 200;
+    expected[0] = user; expected[1] = NULL;
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME_, &count, buffer, &size) || !SameList(buffer, size, expected))
+        Problem("user list", buffer, size);
+    size = 200;
+    for (i = 0; i < 4; i++) idText[i] = (WCHAR)hexDigits[(GetUserDefaultUILanguage() >> (12 - 4 * i)) & 0xF];
+    idText[4] = 0; expected[0] = idText;
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_ID_, &count, buffer, &size) || !SameList(buffer, size, expected))
+        Problem("user list by ID", buffer, size);
+    size = 200; expected[0] = system;
+    if (!GetSystemPreferredUILanguages(0, &count, buffer, &size) || !SameList(buffer, size, expected))
+        Problem("system list", buffer, size);
+
+    /* The thread's merged list: no own languages yet. */
+    size = 200;
+    expected[0] = user; i = 1;
+    if (!SameText(system, user)) expected[i++] = system;
+    if (neutral[0] != 0) expected[i++] = neutral;
+    expected[i] = NULL;
+    if (!GetThreadPreferredUILanguages(0, &count, buffer, &size) || !SameList(buffer, size, expected))
+        Problem("thread merged list", buffer, size);
+    size = 200; expected[0] = NULL;
+    if (!GetThreadPreferredUILanguages(MUI_THREAD_LANGUAGES_, &count, buffer, &size) || count != 0 ||
+        !SameList(buffer, size, expected)) Problem("no thread languages", buffer, size);
+
+    /* The thread's own languages. */
+    count = 0;
+    if (!SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME_, L"fr-FR\0xx-YY\0de-DE\0", &count) || count != 2)
+        Problem("SetThreadPreferredUILanguages", NULL, count);
+    size = 200; expected[0] = L"fr-FR"; expected[1] = L"de-DE"; expected[2] = NULL;
+    if (!GetThreadPreferredUILanguages(MUI_THREAD_LANGUAGES_, &count, buffer, &size) || count != 2 ||
+        !SameList(buffer, size, expected)) Problem("thread languages", buffer, size);
+    size = 200; expected[0] = L"fr-FR"; expected[1] = L"fr"; expected[2] = L"de-DE"; expected[3] = L"de";
+    expected[4] = user; i = 5;
+    if (!SameText(user, L"fr-FR") && !SameText(user, L"de-DE")) {
+        if (neutral[0] != 0 && SameText(user, system)) expected[i++] = neutral;
+    }
+    expected[i] = NULL;
+    if (!GetThreadPreferredUILanguages(MUI_MERGE_SYSTEM_FALLBACK_, &count, buffer, &size) || !SameList(buffer, size, expected))
+        Problem("thread languages with every neutral", buffer, size);
+    thread = CreateThread(NULL, 0, ReadOtherThreadList, NULL, 0, NULL);
+    if (thread != NULL) { WaitForSingleObject(thread, 0xFFFFFFFFUL); GetExitCodeThread(thread, &exitCode); CloseHandle(thread); }
+    if (exitCode != 0) Problem("another thread sees the list", NULL, exitCode);
+    if (!SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME_, NULL, &count)) Problem("clear", NULL, GetLastError());
+    size = 200;
+    if (!GetThreadPreferredUILanguages(MUI_THREAD_LANGUAGES_, &count, buffer, &size) || count != 0)
+        Problem("cleared", buffer, count);
+
+    /* Vista's errors. */
+    SetLastError(0);
+    if (SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME_, L"xx-YY\0", &count) || GetLastError() != ERROR_GEN_FAILURE_)
+        Problem("no language", NULL, GetLastError());
+    SetLastError(0); size = 200;
+    if (GetUserPreferredUILanguages(MUI_LANGUAGE_ID_ | MUI_LANGUAGE_NAME_, &count, buffer, &size) ||
+        GetLastError() != ERROR_INVALID_PARAMETER_) Problem("ID and name", NULL, GetLastError());
+    SetLastError(0); size = 5;
+    if (GetThreadPreferredUILanguages(0, &count, NULL, &size) || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("size without buffer", NULL, GetLastError());
+    SetLastError(0); size = 3; buffer[0] = 'x';
+    if (GetSystemPreferredUILanguages(0, &count, buffer, &size) || GetLastError() != ERROR_INSUFFICIENT_BUFFER_ ||
+        size != (ULONG)TextLength(system) + 2 || buffer[0] != 0) Problem("short buffer", NULL, GetLastError());
+    SetLastError(0); size = 200;
+    if (GetThreadPreferredUILanguages(MUI_THREAD_LANGUAGES_ | MUI_MERGE_SYSTEM_FALLBACK_, &count, buffer, &size) ||
+        GetLastError() != ERROR_INVALID_PARAMETER_) Problem("thread + merge", NULL, GetLastError());
+    Verdict(g_checkFailures == 0, "uilanguages", "(Get/SetThreadPreferredUILanguages, user and system lists)");
+}
+
+void start(void)
+{
+    Emit("VISTANLS: START\n");
+    CheckNames();
+    CheckEveryLocale();
+    CheckVistaTypes();
+    CheckDefaults();
+    CheckResolve();
+    CheckEnum();
+    CheckFormats();
+    CheckCalendar();
+    CheckNlsVersion();
+    CheckUiLanguages();
+    Emit("VISTANLS: RESULT pass="); EmitDecimal((DWORD)g_passed);
+    Emit(" fail="); EmitDecimal((DWORD)g_failed); Emit("\n");
+    ExitProcess((UINT)g_failed);
+}

@@ -317,3 +317,28 @@ SleepEx@8
     ReleaseSemaphore@12
     SetWaitableTimer@24
     OpenEventA@12
+    ; Windows Vista's locale names and named-locale functions (ExNls), for
+    ; test/vistanlstest.c; and the Windows 2000 names it compares them with.
+    LocaleNameToLCID@8
+    LCIDToLocaleName@16
+    IsValidLocaleName@4
+    GetUserDefaultLocaleName@8
+    GetSystemDefaultLocaleName@8
+    ResolveLocaleName@12
+    EnumSystemLocalesEx@16
+    GetLocaleInfoEx@16
+    GetCalendarInfoEx@28
+    CompareStringEx@36
+    LCMapStringEx@36
+    GetDateFormatEx@28
+    GetTimeFormatEx@24
+    GetNumberFormatEx@24
+    GetCurrencyFormatEx@24
+    GetNLSVersion@12
+    GetNLSVersionEx@12
+    GetSystemDefaultUILanguage@0
+    GetUserPreferredUILanguages@16
+    GetSystemPreferredUILanguages@16
+    GetThreadPreferredUILanguages@16
+    SetThreadPreferredUILanguages@12
+    EnumSystemLocalesW@8

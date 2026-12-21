@@ -124,6 +124,37 @@ def locale_types():
     return list(range(1, 0x80)) + list(range(0x1000, 0x1020))
 
 
+# The types Windows Vista added after Windows XP: for the invariant locale ExNls
+# answers them as Windows Vista SP2 does (its locale.nls record of the
+# invariant locale; LOCALE_SLANGDISPLAYNAME is Vista's fallback, the English
+# language name under an English user interface). Windows XP's record says
+# ERROR_INVALID_FLAGS for them, so they are checked against these values.
+VISTA_INVARIANT_TYPES = {
+    0x5C: "", 0x5D: "HH:mm:ss", 0x5E: "0409:00000409", 0x60: "Mo", 0x61: "Tu", 0x62: "We", 0x63: "Th",
+    0x64: "Fr", 0x65: "Sa", 0x66: "Su", 0x67: "ivl", 0x68: "", 0x69: "NaN", 0x6A: "Infinity",
+    0x6B: "-Infinity", 0x6C: "Latn;", 0x6D: "", 0x6E: "", 0x6F: "Invariant Language"}
+VISTA_INVARIANT_CALENDAR_TYPES = {0x31: "Mo"}
+
+
+def vista_reference(xp):
+    """Windows XP's record with Vista's answers for the types Vista added."""
+    reference = dict(xp)
+    for t, text in VISTA_INVARIANT_TYPES.items():
+        key, units = "%04X" % t, len(text) + 1
+        reference["gliw:" + key] = "ret=%d val=%s" % (units, text)
+        reference["gliw-nouser:" + key] = "ret=%d len=%d" % (units, units)
+        reference["gliw-size:" + key] = "ret=%d" % units
+        reference["gliw-num:" + key] = "ret=0 err=%d" % ERROR_INVALID_FLAGS
+        reference["glia:" + key] = "ret=%d val=%s" % (units, text)
+        reference["glia-acp:" + key] = "ret=%d len=%d" % (units, units)
+    reference["glia-badtype:005C"] = "ret=1 val="
+    for t, text in VISTA_INVARIANT_CALENDAR_TYPES.items():
+        key = "%02X" % t
+        reference["calw:" + key] = "ret=%d val=%s" % (len(text) + 1, text)
+        reference["cala:" + key] = "ret=%d val=%s" % (len(text) + 1, text)
+    return reference
+
+
 # ---------------------------------------------------------------------------
 # Answers from ExNls's own data, against Windows XP's record.
 # ---------------------------------------------------------------------------
@@ -554,19 +585,144 @@ def check_resolution():
     driver.close()
 
 
+# ---------------------------------------------------------------------------
+# Windows Vista's locale names, named functions and UI languages
+# (exnls_names.c, exnls_namedex.c, exnls_uilang.c) over a fake Windows 2000
+# that serves every LCID but the ones marked "unserved".
+# ---------------------------------------------------------------------------
+def name_arg(text):
+    return "-" if text is None else wide_hex(text)
+
+
+def check_vista_names(driver):
+    driver("unserved", "463")              # ps-AF: a Vista locale this Windows 2000 lacks
+    driver("defaults", "407", "409", "407", "409")
+
+    def lcid_of(name, flags="0"):
+        return driver("ln2l", name_arg(name), flags)
+    for name, expected in (("en-US", "ret=409"), ("EN-us", "ret=409"), ("de-DE_phoneb", "ret=10407"),
+                           ("es-ES_tradnl", "ret=40a"), ("", "ret=7f"), ("!x-sys-default-locale", "ret=409"),
+                           ("xx-YY", "ret=0 err=87"), ("ps-AF", "ret=0 err=87"), ("en US", "ret=0 err=87"),
+                           ("en", "ret=0 err=87"), (None, "ret=0 err=87")):
+        check(lcid_of(name) == expected, "LocaleNameToLCID(%r)" % name, lcid_of(name))
+    check(lcid_of("en-US", "1") == "ret=0 err=87", "LocaleNameToLCID refuses a flag")
+
+    for lcid, expected in (("409", "ret=6 val=en-US"), ("10407", "ret=13 val=de-DE_phoneb"), ("7f", "ret=1 val="),
+                           ("400", "ret=6 val=de-DE"), ("800", "ret=6 val=en-US"), ("9", "ret=6 val=en-US"),
+                           ("463", "ret=0 err=87"), ("1234", "ret=0 err=87")):
+        reply = driver("l2ln", lcid, 85, 0)
+        check(observation(reply) == expected, "LCIDToLocaleName(0x%s)" % lcid, reply)
+    check(observation(driver("l2ln", "409", 0, 0, "null")) == "ret=6", "LCIDToLocaleName size query")
+    check(observation(driver("l2ln", "409", 5, 0)) == "ret=0 err=122", "LCIDToLocaleName short buffer")
+    check(observation(driver("l2ln", "409", 85, 1)) == "ret=0 err=87", "LCIDToLocaleName refuses a flag")
+
+    for name, expected in (("en-US", "1"), ("", "1"), ("!x-sys-default-locale", "0"), (None, "0"), ("xx-YY", "0"),
+                           ("ps-AF", "0"), ("en_US", "0")):
+        check(driver("ivln", name_arg(name)) == "ret=" + expected, "IsValidLocaleName(%r)" % name)
+
+    check(observation(driver("udln", 85)) == "ret=6 val=de-DE", "GetUserDefaultLocaleName")
+    check(observation(driver("udln", 3)) == "ret=0 err=266", "GetUserDefaultLocaleName short: ERROR_CANNOT_COPY")
+    driver("impersonate", 1)
+    check(observation(driver("udln", 3)) == "ret=0 err=122", "GetUserDefaultLocaleName short, impersonating")
+    driver("impersonate", 0)
+    check(observation(driver("udln", -1)) == "ret=0 err=87", "GetUserDefaultLocaleName negative size")
+    check(observation(driver("sdln", 85)) == "ret=6 val=en-US", "GetSystemDefaultLocaleName")
+    check(observation(driver("sdln", 0)) == "ret=0 err=122", "GetSystemDefaultLocaleName size 0 is no query")
+
+    for name, expected in (("en", "en-US"), ("en-XX", "en-US"), ("en-Latn-RU", "en-US"), ("EN-ru-foo", "en-US"),
+                           ("es", "es-ES"), ("es-ES_tradnl", "es-ES_tradnl"), ("zh-Hant", "zh-TW"),
+                           ("zh-Hans", "zh-CN"), ("sr", "sr-Latn-CS"), ("ga", "ga-IE"), ("tzm", "tzm-Latn-DZ"),
+                           ("ps", ""), ("zz", ""), ("", ""), (None, "de-DE")):
+        reply = driver("rln", name_arg(name), 85)
+        check(observation(reply) == "ret=%d val=%s" % (len(expected) + 1, expected), "ResolveLocaleName(%r)" % name, reply)
+    check(observation(driver("rln", name_arg("en"), 0)) == "ret=6", "ResolveLocaleName size query")
+    check(observation(driver("rln", name_arg("en"), 3)) == "ret=0 err=122", "ResolveLocaleName short buffer")
+    check(observation(driver("rln", name_arg("en US"), 85)) == "ret=0 err=87", "ResolveLocaleName bad name")
+
+    # Vista's types: by name, for a locale's record; LOCALE_IGEOID; the gap.
+    for name, ltype, expected in (("fr-FR", "69", "ret=14 val=Non Num\\u00E9rique"), ("fr-FR", "60", "ret=3 val=lu"),
+                                  ("ja-JP", "6c", "ret=16 val=Hani;Hira;Kana;"), ("en-US", "5b", "ret=4 val=244"),
+                                  ("en-US", "2000005b", "ret=2 num=244"), ("en-US", "2000005c", "ret=0 err=1004"),
+                                  ("en-US", "5f", "ret=0 err=1004"), ("de-DE", "6d", "ret=3 val=de"),
+                                  ("de-DE", "6f", "ret=7 val=Native"), ("ar-SA", "6e", "ret=3 val=en"),
+                                  ("ps-AF", "5c", "ret=0 err=87"), (None, "5c", "ret=6 val=de-DE")):
+        reply = driver("glex", name_arg(name), ltype, 100)
+        check(observation(reply) == expected.replace("\\\\", "\\"), "GetLocaleInfoEx(%r, 0x%s)" % (name, ltype), reply)
+    driver("defaults", "407", "409", "409", "409")
+    check(observation(driver("glex", name_arg("de-DE"), "6f", 100)) == "ret=5 val=Lang",
+          "LOCALE_SLANGDISPLAYNAME: the English name under an English user interface")
+    driver("defaults", "407", "409", "407", "409")
+
+    # EnumSystemLocalesEx over a fake Nls registry: group 1 installed, group 7 not.
+    driver("regclear")
+    for key, name, data in (("locale", "00000409", "1"), ("locale", "00000407", "1"), ("locale", "0000040a", "1"),
+                            ("locale", "00000463", "1"), ("locale", "00000411", "7"),
+                            ("alternate", "00010407", "1"), ("alternate", "0000040a", "1"),
+                            ("alternate", "00040411", "7"), ("groups", "1", "1"), ("groups", "7", "=")):
+        driver("regset", key, name, 1, data)
+    reply = driver("enumex", "0")
+    check(observation(reply) == "ret=1 values=en-US@1|de-DE@1|de-DE_phoneb@4|es-ES_tradnl@4",
+          "EnumSystemLocalesEx(LOCALE_ALL): installed locales, then alternate sorts", reply)
+    reply = driver("enumex", "4")
+    check(observation(reply) == "ret=1 values=de-DE_phoneb@4|es-ES_tradnl@4|ja-JP_radstr@4",
+          "EnumSystemLocalesEx(LOCALE_ALTERNATE_SORTS): every alternate sort", reply)
+    driver("stopfirst", 1)
+    check(observation(driver("enumex", "1")) == "ret=1 values=en-US@1", "EnumSystemLocalesEx stops when the callback says so")
+    driver("stopfirst", 0)
+    check(observation(driver("enumex", "8")) == "ret=0 err=1004 values=", "EnumSystemLocalesEx refuses Windows 7's flags")
+    driver("regclear")
+
+    # UI languages: user 0x0407 (German MUI), system 0x0409.
+    for which, flags, expected in (("user", "0", "ret=1 count=1 size=7 list=de-DE"),
+                                   ("user", "4", "ret=1 count=1 size=6 list=0407"),
+                                   ("system", "8", "ret=1 count=1 size=7 list=en-US"),
+                                   ("system", "400", "ret=1 count=1 size=7 list=en-US"),
+                                   ("thread", "0", "ret=1 count=3 size=16 list=de-DE,en-US,en"),
+                                   ("thread", "10", "ret=1 count=4 size=19 list=de-DE,de,en-US,en"),
+                                   ("thread", "40", "ret=1 count=0 size=2 list="),
+                                   ("thread", "14", "ret=1 count=4 size=21 list=0407,0007,0409,0009"),
+                                   ("user", "c", "ret=0 err=87 count=61166 size=100"),
+                                   ("thread", "50", "ret=0 err=87 count=61166 size=100"),
+                                   ("user", "1", "ret=0 err=87 count=61166 size=100")):
+        reply = driver("uil", which, flags, 100)
+        check(reply == expected, "Get%sPreferredUILanguages(0x%s)" % (which.capitalize(), flags), reply)
+    check(driver("uil", "user", "0", 0) == "ret=1 count=1 size=7", "user list size query")
+    check(driver("uil", "system", "0", 3) == "ret=0 err=122 count=1 size=7", "system list short buffer")
+    check(driver("stl", "8", "fr-FR,xx-YY,ja-JP,fr-FR") == "ret=1 count=2", "SetThreadPreferredUILanguages")
+    check(driver("uil", "thread", "40", 100) == "ret=1 count=2 size=13 list=fr-FR,ja-JP", "the thread's own list")
+    check(driver("uil", "thread", "0", 100) == "ret=1 count=5 size=28 list=fr-FR,ja-JP,de-DE,en-US,en",
+          "the thread's merged list")
+    check(driver("stl", "4", "040c,0400") == "ret=0 err=50", "a default-locale ID is not supported")
+    check(driver("stl", "8", "xx-YY") == "ret=0 err=31", "no language at all: ERROR_GEN_FAILURE")
+    check(driver("stl", "100", "-") == "ret=1 count=61166", "MUI_CONSOLE_FILTER")
+    driver("defaults", "407", "409", "401", "409")
+    check(driver("uil", "thread", "0", 100) == "ret=1 count=4 size=22 list=fr-FR,ja-JP,en,en-US",
+          "the console filter shows Arabic's console language", driver("uil", "thread", "0", 100))
+    driver("defaults", "407", "409", "407", "409")
+    check(driver("stl", "1", "-") == "ret=1 count=61166", "MUI_RESET_FILTERS")
+    check(driver("stl", "8", "-") == "ret=1 count=61166", "a NULL list clears the thread's languages")
+    check(driver("uil", "thread", "40", 100) == "ret=1 count=0 size=2 list=", "cleared")
+    check(driver("stl", "8", "en-US") == "ret=1 count=1", "set again")
+    driver("threadexit")
+    check(driver("uil", "thread", "40", 100) == "ret=1 count=0 size=2 list=", "a thread's list ends with the thread")
+    driver("defaults", "409", "409", "409", "409")
+
+
 def main():
     build()
     xp = load_reference()
     check(len(xp) > 1900, "Windows XP reference loaded", len(xp))
     driver = Driver("aliases")
-    check(int(field(driver("state"), "lookups")) == 30 + 3, "DllMain looks up the 30 routines and 3 ntdll routines once")
-    check_locale_info(driver, xp)
-    check_calendar_info(driver, xp)
+    check(int(field(driver("state"), "lookups")) == 30 + 5, "DllMain looks up the 30 routines and 5 ntdll routines once")
+    reference = vista_reference(xp)
+    check_locale_info(driver, reference)
+    check_calendar_info(driver, reference)
     check_validity(driver, xp)
     check_enumerations(driver, xp)
     check_sorting(driver)
     check_formats(driver)
     check_pass_through(driver)
+    check_vista_names(driver)
     state = driver("state")
     check(field(state, "allocations") == "0" and field(state, "openkeys") == "0", "nothing leaked", state)
     driver.close()

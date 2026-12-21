@@ -637,6 +637,17 @@ clang $CFLAGS ../test/vistasynctest.c -o vistasynctest.obj
 lld-link $LDEXE vistasynctest.obj kernel32.lib /out:vistasynctest.exe
 PES="$PES vistasynctest.exe"
 
+echo "== vistanlstest.exe (on-target test of Windows Vista's locale names and named-locale functions) =="
+# VISNLS.EXE: kernel32's Vista locale names imported as a program built for
+# Vista imports them (through the augmented kernel32's forwarders to ExNls):
+# every locale Windows 2000 supports by name and by LCID, the types Vista
+# added, the default locale names, ResolveLocaleName, EnumSystemLocalesEx, the
+# Ex formatting / comparison functions against their LCID forms, the calendar
+# types, GetNLSVersion(Ex). "VISTANLS:" lines, console and COM1.
+clang $CFLAGS ../test/vistanlstest.c -o vistanlstest.obj
+lld-link $LDEXE vistanlstest.obj kernel32.lib /out:vistanlstest.exe
+PES="$PES vistanlstest.exe"
+
 echo "== pintest.exe (on-target test that ExCore, ExNtdll and ExKernel stay mapped for the life of a process) =="
 # PINTEST.EXE: a user32 program (so the ExCompat resident loads ExKernel from
 # user32's start-up, as in every Windows program): the three foundation

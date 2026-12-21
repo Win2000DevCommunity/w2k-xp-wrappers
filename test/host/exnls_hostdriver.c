@@ -54,6 +54,20 @@ LPVOID HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes)
     return malloc(bytes ? bytes : 1);
 }
 BOOL HeapFree(HANDLE heap, DWORD flags, LPVOID block) { (void)heap; (void)flags; g_allocations--; free(block); return TRUE; }
+/* The user's / the system's locale and UI language (the suite sets them). */
+static LCID g_userLocale = 0x0409, g_systemLocale = 0x0409;
+static WORD g_userUiLanguage = 0x0409, g_systemUiLanguage = 0x0409;
+LCID GetUserDefaultLCID(void) { return g_userLocale; }
+LCID GetSystemDefaultLCID(void) { return g_systemLocale; }
+WORD GetUserDefaultUILanguage(void) { return g_userUiLanguage; }
+WORD GetSystemDefaultUILanguage(void) { return g_systemUiLanguage; }
+/* TLS: one thread, a handful of slots. */
+static LPVOID g_tlsValues[8];
+static int g_tlsSlotsUsed;
+DWORD TlsAlloc(void) { return g_tlsSlotsUsed < 8 ? (DWORD)g_tlsSlotsUsed++ : 0xFFFFFFFFUL; }
+LPVOID TlsGetValue(DWORD slot) { return slot < 8 ? g_tlsValues[slot] : NULL; }
+BOOL TlsSetValue(DWORD slot, LPVOID value) { if (slot >= 8) return FALSE; g_tlsValues[slot] = value; return TRUE; }
+BOOL TlsFree(DWORD slot) { (void)slot; return TRUE; }
 static int g_localTimeCalls;
 VOID GetLocalTime(LPSYSTEMTIME time)
 {
@@ -109,6 +123,8 @@ int WideCharToMultiByte(UINT codePage, DWORD flags, LPCWSTR text, int units, LPS
     for (i = 0; i < units; i++) out[i] = (char)WideToByte(codePage, text[i]);
     return units;
 }
+
+static int WideLen(const WCHAR *text);
 
 /*---------------------------------------------------------------------------
   The genuine routines: recording fakes.
@@ -192,10 +208,31 @@ static int WINAPI FakeLCMapStringW(LCID locale, DWORD flags, LPCWSTR s, int n, L
 static int WINAPI FakeLCMapStringA(LCID locale, DWORD flags, LPCSTR s, int n, LPSTR out, int size)
 { Record(ExNlsNativeLCMapStringA, locale, flags); CopyAnsi(g_call.ansi1, 300, s, n); g_call.size1 = n;
   g_call.size2 = size; g_call.buffer = out; if (FailIfAsked()) return 0; return 8; }
+/* LCIDs the fake Windows 2000 does not serve (a Vista locale it lacks). */
+static DWORD g_unservedLocales[16];
+static int   g_unservedCount;
+static BOOL IsUnserved(LCID locale)
+{
+    int i;
+    for (i = 0; i < g_unservedCount; i++) if (g_unservedLocales[i] == locale) return TRUE;
+    return FALSE;
+}
 static int WINAPI FakeGetLocaleInfoW(LCID locale, LCTYPE type, LPWSTR out, int size)
 {
     Record(ExNlsNativeGetLocaleInfoW, locale, type); g_call.size1 = size; g_call.buffer = out;
     if (FailIfAsked()) return 0;
+    if (IsUnserved(locale)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    /* The English and native language names ExNls reads for
+       LOCALE_SLANGDISPLAYNAME, and the ANSI code page of a locale. */
+    if (type == 0x1001 || type == 0x0004) {
+        static const WCHAR english[] = { 'L','a','n','g',0 }, native[] = { 'N','a','t','i','v','e',0 };
+        const WCHAR *text = type == 0x1001 ? english : native;
+        int n = WideLen(text) + 1, i;
+        if (size == 0) return n;
+        for (i = 0; i < n; i++) out[i] = text[i];
+        return n;
+    }
+    if (type == (0x1004 | 0x20000000)) { *(DWORD *)out = 1252; return 2; }
     return 11;
 }
 static int WINAPI FakeGetLocaleInfoA(LCID locale, LCTYPE type, LPSTR out, int size)
@@ -400,6 +437,40 @@ static NTSTATUS WINAPI FakeNtQueryValueKey(HANDLE key, void *valueName, DWORD in
     return (NTSTATUS)0xC0000034;
 }
 static NTSTATUS WINAPI FakeNtClose(HANDLE handle) { free(handle); g_openKeys--; return 0; }
+/* KeyValueFullInformation over the same fake registry, in table order. */
+static NTSTATUS WINAPI FakeNtEnumerateValueKey(HANDLE key, ULONG index, DWORD informationClass, void *information,
+                                               ULONG length, ULONG *resultLength)
+{
+    ULONG *full = (ULONG *)information;   /* TitleIndex, Type, DataOffset, DataLength, NameLength, Name */
+    int i, j, seen = 0;
+    if (informationClass != 1) return (NTSTATUS)0xC000000D;
+    for (i = 0; i < g_registryCount; i++) {
+        int nameUnits, dataUnits;
+        ULONG needed;
+        if (strcmp(g_registry[i].key, (const char *)key)) continue;
+        if (seen++ != (int)index) continue;
+        nameUnits = (int)strlen(g_registry[i].name);
+        dataUnits = (int)strlen(g_registry[i].data) + 1;
+        needed = 20 + (ULONG)nameUnits * 2 + (ULONG)dataUnits * 2;
+        if (needed > length) return (NTSTATUS)0x80000005;
+        full[0] = 0; full[1] = g_registry[i].type; full[2] = 20 + (ULONG)nameUnits * 2;
+        full[3] = (ULONG)dataUnits * 2; full[4] = (ULONG)nameUnits * 2;
+        for (j = 0; j < nameUnits; j++) ((WCHAR *)(full + 5))[j] = (WCHAR)(unsigned char)g_registry[i].name[j];
+        for (j = 0; j < dataUnits; j++)
+            ((WCHAR *)((char *)information + full[2]))[j] = (WCHAR)(unsigned char)g_registry[i].data[j];
+        *resultLength = needed;
+        return 0;
+    }
+    return (NTSTATUS)0x8000001A;   /* STATUS_NO_MORE_ENTRIES */
+}
+static int g_impersonating;
+static NTSTATUS WINAPI FakeNtOpenThreadToken(HANDLE thread, DWORD access, BOOLEAN openAsSelf, HANDLE *token)
+{
+    (void)thread; (void)access; (void)openAsSelf;
+    if (!g_impersonating) return (NTSTATUS)0xC000007C;   /* STATUS_NO_TOKEN */
+    *token = malloc(1); g_openKeys++;
+    return 0;
+}
 
 /*---------------------------------------------------------------------------
   Module lookup.
@@ -431,6 +502,8 @@ FARPROC GetProcAddress(HMODULE module, LPCSTR name)
         if (!strcmp(name, "NtOpenKey")) return (FARPROC)FakeNtOpenKey;
         if (!strcmp(name, "NtQueryValueKey")) return (FARPROC)FakeNtQueryValueKey;
         if (!strcmp(name, "NtClose")) return (FARPROC)FakeNtClose;
+        if (!strcmp(name, "NtEnumerateValueKey")) return (FARPROC)FakeNtEnumerateValueKey;
+        if (!strcmp(name, "NtOpenThreadToken")) return (FARPROC)FakeNtOpenThreadToken;
         return NULL;
     }
     if (module != FAKE_KERNEL32) return NULL;
@@ -453,6 +526,20 @@ FARPROC GetProcAddress(HMODULE module, LPCSTR name)
   The exports under test.
 ---------------------------------------------------------------------------*/
 BOOL WINAPI DllEntry(HINSTANCE, DWORD, LPVOID);
+/* Windows Vista's named-locale functions and UI languages (exnls_names.c,
+   exnls_namedex.c, exnls_uilang.c). */
+LCID WINAPI ExNlsLocaleNameToLCID(LPCWSTR, DWORD);
+int  WINAPI ExNlsLCIDToLocaleName(LCID, LPWSTR, int, DWORD);
+BOOL WINAPI ExNlsIsValidLocaleName(LPCWSTR);
+int  WINAPI ExNlsGetUserDefaultLocaleName(LPWSTR, int);
+int  WINAPI ExNlsGetSystemDefaultLocaleName(LPWSTR, int);
+int  WINAPI ExNlsResolveLocaleName(LPCWSTR, LPWSTR, int);
+BOOL WINAPI ExNlsEnumSystemLocalesEx(BOOL (CALLBACK *)(LPWSTR, DWORD, LPARAM), DWORD, LPARAM, LPVOID);
+int  WINAPI ExNlsGetLocaleInfoEx(LPCWSTR, LCTYPE, LPWSTR, int);
+BOOL WINAPI ExNlsGetUserPreferredUILanguages(DWORD, PULONG, LPWSTR, PULONG);
+BOOL WINAPI ExNlsGetSystemPreferredUILanguages(DWORD, PULONG, LPWSTR, PULONG);
+BOOL WINAPI ExNlsGetThreadPreferredUILanguages(DWORD, PULONG, LPWSTR, PULONG);
+BOOL WINAPI ExNlsSetThreadPreferredUILanguages(DWORD, LPCWSTR, PULONG);
 int  WINAPI ExNlsCompareStringW(LCID, DWORD, LPCWSTR, int, LPCWSTR, int);
 int  WINAPI ExNlsCompareStringA(LCID, DWORD, LPCSTR, int, LPCSTR, int);
 int  WINAPI ExNlsLCMapStringW(LCID, DWORD, LPCWSTR, int, LPWSTR, int);
@@ -571,6 +658,12 @@ static void EnumAddAnsi(const char *text, long calendar)
     EnumAppend(escaped, calendar);
 }
 static BOOL CALLBACK CollectW(LPWSTR text) { EnumAddWide(text, -1); text[0] = 'Z'; return !g_stopAfterFirst; }
+/* EnumSystemLocalesEx: "name@flags"; a wrong lParam is marked. */
+static BOOL CALLBACK CollectLocaleEx(LPWSTR name, DWORD flags, LPARAM parameter)
+{
+    EnumAddWide(name, parameter == 0x1234 ? (long)flags : 999);
+    return !g_stopAfterFirst;
+}
 static BOOL CALLBACK CollectA(LPSTR text) { EnumAddAnsi(text, -1); text[0] = 'Z'; return !g_stopAfterFirst; }
 static BOOL CALLBACK CollectExW(LPWSTR text, CALID calendar) { EnumAddWide(text, (long)calendar); return !g_stopAfterFirst; }
 static BOOL CALLBACK CollectExA(LPSTR text, CALID calendar) { EnumAddAnsi(text, (long)calendar); return !g_stopAfterFirst; }
@@ -634,6 +727,89 @@ static void Dispatch(char *line)
         value->type = (ULONG)atoi(argv[3]);
         snprintf(value->data, sizeof(value->data), "%s", strcmp(argv[4], "=") ? argv[4] : "");
         Out("ok"); return;
+    }
+    /* Windows Vista's names and UI languages. Names travel as hex UTF-16LE
+       ("-" NULL, "=" empty), as the other wide arguments. */
+    if (!strcmp(argv[0], "unserved") && argc == 2) { g_unservedLocales[g_unservedCount++] = Hex(argv[1]); Out("ok"); return; }
+    if (!strcmp(argv[0], "defaults") && argc == 5) {   /* defaults <user lcid> <system lcid> <user ui> <system ui> */
+        g_userLocale = Hex(argv[1]); g_systemLocale = Hex(argv[2]);
+        g_userUiLanguage = (WORD)Hex(argv[3]); g_systemUiLanguage = (WORD)Hex(argv[4]);
+        Out("ok"); return;
+    }
+    if (!strcmp(argv[0], "impersonate") && argc == 2) { g_impersonating = atoi(argv[1]); Out("ok"); return; }
+    if (!strcmp(argv[0], "threadexit")) { DllEntry((HINSTANCE)__ImageBase, 3, NULL); Out("ok"); return; }
+    if (!strcmp(argv[0], "ln2l") && argc == 3) {
+        LCID locale = ExNlsLocaleNameToLCID(WideArgument(argv[1], wide1, 2048), Hex(argv[2]));
+        OutF("ret=%lx", (long)locale); if (locale == 0) OutF(" err=%ld", (long)g_lastError);
+        return;
+    }
+    if (!strcmp(argv[0], "l2ln") && argc >= 4) {   /* l2ln <lcid> <size> <flags> [null] */
+        WCHAR *buffer = (argc == 5 && !strcmp(argv[4], "null")) ? NULL : out;
+        result = ExNlsLCIDToLocaleName(Hex(argv[1]), buffer, atoi(argv[2]), Hex(argv[3]));
+        OutResult(result, g_lastError);
+        if (result && buffer) { Out(" val="); OutWide(out, WideLen(out)); }
+        return;
+    }
+    if (!strcmp(argv[0], "ivln") && argc == 2) { OutF("ret=%ld", (long)ExNlsIsValidLocaleName(WideArgument(argv[1], wide1, 2048))); return; }
+    if ((!strcmp(argv[0], "udln") || !strcmp(argv[0], "sdln")) && argc == 2) {
+        result = argv[0][0] == 'u' ? ExNlsGetUserDefaultLocaleName(out, atoi(argv[1]))
+                                   : ExNlsGetSystemDefaultLocaleName(out, atoi(argv[1]));
+        OutResult(result, g_lastError);
+        if (result) { Out(" val="); OutWide(out, WideLen(out)); }
+        return;
+    }
+    if (!strcmp(argv[0], "rln") && argc == 3) {
+        result = ExNlsResolveLocaleName(WideArgument(argv[1], wide1, 2048), out, atoi(argv[2]));
+        OutResult(result, g_lastError);
+        if (result && atoi(argv[2]) != 0) { Out(" val="); OutWide(out, WideLen(out)); }
+        return;
+    }
+    if (!strcmp(argv[0], "glex") && argc == 4) {   /* glex <name> <type> <size> */
+        result = ExNlsGetLocaleInfoEx(WideArgument(argv[1], wide1, 2048), Hex(argv[2]), out, atoi(argv[3]));
+        OutResult(result, g_lastError);
+        if (result && (Hex(argv[2]) & 0x20000000)) OutF(" num=%lu", (unsigned long)*(DWORD *)out);
+        else if (result && atoi(argv[3]) != 0) { Out(" val="); OutWide(out, WideLen(out)); }
+        return;
+    }
+    if (!strcmp(argv[0], "uil") && argc == 4) {   /* uil <user|system|thread> <flags> <size> */
+        ULONG count = 0xEEEE, size = (ULONG)atoi(argv[3]);
+        BOOL ok;
+        WCHAR *buffer = size ? out : NULL;
+        if (argv[1][0] == 'u') ok = ExNlsGetUserPreferredUILanguages(Hex(argv[2]), &count, buffer, &size);
+        else if (argv[1][0] == 's') ok = ExNlsGetSystemPreferredUILanguages(Hex(argv[2]), &count, buffer, &size);
+        else ok = ExNlsGetThreadPreferredUILanguages(Hex(argv[2]), &count, buffer, &size);
+        OutF("ret=%ld", (long)ok);
+        if (!ok) OutF(" err=%ld", (long)g_lastError);
+        OutF(" count=%lu", (long)count); OutF(" size=%lu", (long)size);
+        if (ok && buffer) {
+            WCHAR *item = out;
+            Out(" list=");
+            while (*item) { OutWide(item, WideLen(item)); item += WideLen(item) + 1; if (*item) Out(","); }
+        }
+        return;
+    }
+    if (!strcmp(argv[0], "stl") && argc == 3) {   /* stl <flags> <name,name,...|-|=> */
+        ULONG count = 0xEEEE;
+        WCHAR *list = NULL;
+        BOOL ok;
+        if (strcmp(argv[2], "-")) {
+            int n = 0;
+            const char *c = strcmp(argv[2], "=") ? argv[2] : "";
+            for (; *c; c++) wide1[n++] = (WCHAR)(*c == ',' ? 0 : *c);
+            wide1[n++] = 0; wide1[n++] = 0;
+            list = wide1;
+        }
+        ok = ExNlsSetThreadPreferredUILanguages(Hex(argv[1]), list, &count);
+        OutF("ret=%ld", (long)ok);
+        if (!ok) OutF(" err=%ld", (long)g_lastError); else OutF(" count=%lu", (unsigned long)count);
+        return;
+    }
+    if (!strcmp(argv[0], "enumex") && argc == 2) {
+        g_enumerated[0] = 0; g_enumeratedCount = 0;
+        result = ExNlsEnumSystemLocalesEx(CollectLocaleEx, Hex(argv[1]), 0x1234, NULL);
+        OutResult(result, g_lastError);
+        Out(" values="); Out(g_enumerated);
+        return;
     }
     if (!strcmp(argv[0], "state")) {   /* leaks / open keys / local time calls / lookups */
         OutF("allocations=%ld", g_allocations); OutF(" openkeys=%ld", g_openKeys);

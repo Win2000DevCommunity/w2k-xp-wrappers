@@ -85,6 +85,8 @@ void ExNlsResolveNativeRoutines(void)
     if (ntdll != NULL) {
         *(FARPROC *)&g_ntdllRegistry.NtOpenKey       = GetProcAddress(ntdll, "NtOpenKey");
         *(FARPROC *)&g_ntdllRegistry.NtQueryValueKey = GetProcAddress(ntdll, "NtQueryValueKey");
+        *(FARPROC *)&g_ntdllRegistry.NtEnumerateValueKey = GetProcAddress(ntdll, "NtEnumerateValueKey");
+        *(FARPROC *)&g_ntdllRegistry.NtOpenThreadToken   = GetProcAddress(ntdll, "NtOpenThreadToken");
         *(FARPROC *)&g_ntdllRegistry.NtClose         = GetProcAddress(ntdll, "NtClose");
     }
 

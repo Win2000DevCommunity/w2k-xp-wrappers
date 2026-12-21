@@ -35,22 +35,48 @@
   test/nlsinvarianttest.c checks every one of those answers against the
   record of Windows XP SP3's (test/nlsinvariant_xp.h).
 
+  Windows Vista's locale names and named-locale functions and its preferred
+  user interface languages are here too (exnls_names.c, exnls_namedex.c,
+  exnls_uilang.c, with Vista's data in exnls_vista_locales.c): kernel32's new
+  names forward to them, and each turns a name into the LCID Windows 2000's
+  own functions serve.
+
   CONSTRAINTS
   user32.dll and gdi32.dll import these functions and csrss.exe loads both
   at boot, so this module runs in csrss.exe, winlogon.exe and lsass.exe as
   well as in every program. It imports kernel32.dll only, keeps no state but
-  the routine addresses it looks up once, and does nothing else in DllMain.
+  the routine addresses it looks up once and one TLS slot (a thread's
+  preferred UI languages, freed at its DLL_THREAD_DETACH), and does nothing
+  else in DllMain.
 ===========================================================================*/
 #include "exnls_private.h"
 
+#define DLL_PROCESS_DETACH_REASON 0
 #define DLL_PROCESS_ATTACH_REASON 1
+#define DLL_THREAD_DETACH_REASON  3
+
+/* exnls_uilang.c: the TLS slot of each thread's preferred UI languages. */
+void ExNlsUiLanguagesProcessAttach(void);
+void ExNlsUiLanguagesThreadDetach(void);
+void ExNlsUiLanguagesProcessDetach(void);
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH_REASON) {
-        DisableThreadLibraryCalls((HMODULE)instance);   /* no per-thread work */
+    (void)instance;
+    switch (reason) {
+    case DLL_PROCESS_ATTACH_REASON:
         ExNlsResolveNativeRoutines();
+        ExNlsUiLanguagesProcessAttach();
+        break;
+    case DLL_THREAD_DETACH_REASON:
+        /* A thread that set its preferred UI languages leaves no block behind. */
+        ExNlsUiLanguagesThreadDetach();
+        break;
+    case DLL_PROCESS_DETACH_REASON:
+        /* Unloaded by FreeLibrary (not at process exit, where every thread is
+           gone and the heap goes with the process): give the slot back. */
+        if (reserved == NULL) ExNlsUiLanguagesProcessDetach();
+        break;
     }
     return TRUE;
 }

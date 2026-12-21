@@ -436,6 +436,21 @@ VISTA_SYNC_NTDLL = (
     "RtlSleepConditionVariableSRW", "RtlRunOnceInitialize", "RtlRunOnceBeginInitialize",
     "RtlRunOnceComplete", "RtlRunOnceExecuteOnce")
 
+# Windows Vista's locale names and named-locale functions (Windows 7's
+# ResolveLocaleName): ExNls turns a name into the LCID Vista gives it and runs
+# Windows 2000's own LCID function (modules/exnls/exnls_names.c,
+# exnls_namedex.c); the data Windows 2000 lacks is Windows Vista SP2's
+# (exnls_vista_locales.c).
+VISTA_NLS_KERNEL32 = (
+    "LocaleNameToLCID", "LCIDToLocaleName", "IsValidLocaleName", "GetUserDefaultLocaleName",
+    "GetSystemDefaultLocaleName", "ResolveLocaleName", "EnumSystemLocalesEx", "GetLocaleInfoEx",
+    "GetCalendarInfoEx", "CompareStringEx", "LCMapStringEx", "GetDateFormatEx", "GetTimeFormatEx",
+    "GetNumberFormatEx", "GetCurrencyFormatEx", "GetNLSVersion", "GetNLSVersionEx",
+    # Windows Vista's preferred user interface languages over Windows 2000's
+    # MUI (modules/exnls/exnls_uilang.c).
+    "GetUserPreferredUILanguages", "GetSystemPreferredUILanguages", "GetThreadPreferredUILanguages",
+    "SetThreadPreferredUILanguages")
+
 FORWARDERS = {
     "KERNEL32.DLL": [(name, "ExKernel." + name) for name in ACTIVATION_CONTEXTS + (
         "GetDllDirectoryA", "GetDllDirectoryW", "GetThreadIOPendingFlag", "IsProcessInJob",
@@ -464,7 +479,8 @@ FORWARDERS = {
         # Windows 2000's named-object directory (exkernel_createex.c).
         (name, "ExKernel." + name) for name in (
             "CreateEventExW", "CreateEventExA", "CreateMutexExW", "CreateMutexExA",
-            "CreateSemaphoreExW", "CreateSemaphoreExA", "CreateWaitableTimerExW", "CreateWaitableTimerExA")],
+            "CreateSemaphoreExW", "CreateSemaphoreExA", "CreateWaitableTimerExW", "CreateWaitableTimerExA")] + [
+        (name, "ExNls." + name) for name in VISTA_NLS_KERNEL32],
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
         "CredRenameW", "CredRenameA", "CredMarshalCredentialW", "CredMarshalCredentialA",

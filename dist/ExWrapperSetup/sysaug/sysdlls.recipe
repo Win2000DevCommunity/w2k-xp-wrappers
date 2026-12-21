@@ -357,6 +357,27 @@ forward 908 any CreateSemaphoreExW ExKernel.CreateSemaphoreExW
 forward 909 any CreateSemaphoreExA ExKernel.CreateSemaphoreExA
 forward 910 any CreateWaitableTimerExW ExKernel.CreateWaitableTimerExW
 forward 911 any CreateWaitableTimerExA ExKernel.CreateWaitableTimerExA
+forward 912 any LocaleNameToLCID ExNls.LocaleNameToLCID
+forward 913 any LCIDToLocaleName ExNls.LCIDToLocaleName
+forward 914 any IsValidLocaleName ExNls.IsValidLocaleName
+forward 915 any GetUserDefaultLocaleName ExNls.GetUserDefaultLocaleName
+forward 916 any GetSystemDefaultLocaleName ExNls.GetSystemDefaultLocaleName
+forward 917 any ResolveLocaleName ExNls.ResolveLocaleName
+forward 918 any EnumSystemLocalesEx ExNls.EnumSystemLocalesEx
+forward 919 any GetLocaleInfoEx ExNls.GetLocaleInfoEx
+forward 920 any GetCalendarInfoEx ExNls.GetCalendarInfoEx
+forward 921 any CompareStringEx ExNls.CompareStringEx
+forward 922 any LCMapStringEx ExNls.LCMapStringEx
+forward 923 any GetDateFormatEx ExNls.GetDateFormatEx
+forward 924 any GetTimeFormatEx ExNls.GetTimeFormatEx
+forward 925 any GetNumberFormatEx ExNls.GetNumberFormatEx
+forward 926 any GetCurrencyFormatEx ExNls.GetCurrencyFormatEx
+forward 927 any GetNLSVersion ExNls.GetNLSVersion
+forward 928 any GetNLSVersionEx ExNls.GetNLSVersionEx
+forward 929 any GetUserPreferredUILanguages ExNls.GetUserPreferredUILanguages
+forward 930 any GetSystemPreferredUILanguages ExNls.GetSystemPreferredUILanguages
+forward 931 any GetThreadPreferredUILanguages ExNls.GetThreadPreferredUILanguages
+forward 932 any SetThreadPreferredUILanguages ExNls.SetThreadPreferredUILanguages
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW
