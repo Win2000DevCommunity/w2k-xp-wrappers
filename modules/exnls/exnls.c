@@ -39,15 +39,18 @@
   user interface languages are here too (exnls_names.c, exnls_namedex.c,
   exnls_uilang.c, with Vista's data in exnls_vista_locales.c): kernel32's new
   names forward to them, and each turns a name into the LCID Windows 2000's
-  own functions serve.
+  own functions serve. So is Vista's linguistic search, FindNLSString(Ex)
+  (exnls_findnls.c), walking the very sort tables Windows 2000's
+  CompareStringW reads (exnls_sorttables.c).
 
   CONSTRAINTS
   user32.dll and gdi32.dll import these functions and csrss.exe loads both
   at boot, so this module runs in csrss.exe, winlogon.exe and lsass.exe as
   well as in every program. It imports kernel32.dll only, keeps no state but
-  the routine addresses it looks up once and one TLS slot (a thread's
-  preferred UI languages, freed at its DLL_THREAD_DETACH), and does nothing
-  else in DllMain.
+  the routine addresses it looks up once, one TLS slot (a thread's preferred
+  UI languages, freed at its DLL_THREAD_DETACH) and, once a search has asked
+  for them, read-only views of Windows 2000's sort-table sections; it does
+  nothing else in DllMain.
 ===========================================================================*/
 #include "exnls_private.h"
 
@@ -75,7 +78,10 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     case DLL_PROCESS_DETACH_REASON:
         /* Unloaded by FreeLibrary (not at process exit, where every thread is
            gone and the heap goes with the process): give the slot back. */
-        if (reserved == NULL) ExNlsUiLanguagesProcessDetach();
+        if (reserved == NULL) {
+            ExNlsUiLanguagesProcessDetach();
+            ExNlsReleaseSortTables();
+        }
         break;
     }
     return TRUE;

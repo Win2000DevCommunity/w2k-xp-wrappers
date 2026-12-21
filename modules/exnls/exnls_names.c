@@ -479,7 +479,7 @@ int WINAPI ExNlsGetSystemDefaultLocaleName(LPWSTR name, int size)
    TEB->IsImpersonating; Windows 2000 answers through the thread's token). */
 static BOOL ThreadIsImpersonating(void)
 {
-    const EXNLS_NTDLL_REGISTRY *ntdll = ExNlsNtdllRegistry();
+    const EXNLS_NTDLL_ROUTINES *ntdll = ExNlsNtdllRoutines();
     HANDLE token = NULL;
     const HANDLE currentThread = (HANDLE)(LONG_PTR)-2;
     const DWORD tokenQuery = 0x0008UL;   /* TOKEN_QUERY */
@@ -613,21 +613,6 @@ int WINAPI ExNlsResolveLocaleName(LPCWSTR nameToResolve, LPWSTR localeName, int 
 ---------------------------------------------------------------------------*/
 typedef BOOL (CALLBACK *LOCALE_ENUMPROCEX)(LPWSTR name, DWORD flags, LPARAM parameter);
 
-typedef struct _NLS_UNICODE_STRING {
-    USHORT Length;
-    USHORT MaximumLength;
-    PWSTR  Buffer;
-} NLS_UNICODE_STRING;
-
-typedef struct _NLS_OBJECT_ATTRIBUTES {
-    ULONG               Length;
-    HANDLE              RootDirectory;
-    NLS_UNICODE_STRING *ObjectName;
-    ULONG               Attributes;
-    PVOID               SecurityDescriptor;
-    PVOID               SecurityQualityOfService;
-} NLS_OBJECT_ATTRIBUTES;
-
 /* KEY_VALUE_FULL_INFORMATION (KeyValueFullInformation, class 1). */
 typedef struct _NLS_KEY_VALUE_FULL_INFORMATION {
     ULONG TitleIndex;
@@ -638,7 +623,6 @@ typedef struct _NLS_KEY_VALUE_FULL_INFORMATION {
     WCHAR Name[1];
 } NLS_KEY_VALUE_FULL_INFORMATION;
 
-#define NLS_OBJ_CASE_INSENSITIVE     0x00000040UL
 #define NLS_KEY_READ                 0x00020019UL
 #define NLS_KEY_VALUE_FULL_CLASS     1UL
 #define NLS_REG_SZ                   1UL
@@ -655,21 +639,12 @@ static const WCHAR g_nlsLanguageGroupsKey[] =
 
 static HANDLE OpenMachineKey(const WCHAR *path)
 {
-    const EXNLS_NTDLL_REGISTRY *ntdll = ExNlsNtdllRegistry();
+    const EXNLS_NTDLL_ROUTINES *ntdll = ExNlsNtdllRoutines();
     NLS_UNICODE_STRING keyName;
     NLS_OBJECT_ATTRIBUTES attributes;
     HANDLE key = NULL;
-    int length = ExNlsWideLength(path);
     if (ntdll->NtOpenKey == NULL) return NULL;
-    keyName.Buffer = (PWSTR)path;
-    keyName.Length = (USHORT)(length * sizeof(WCHAR));
-    keyName.MaximumLength = (USHORT)((length + 1) * sizeof(WCHAR));
-    attributes.Length = sizeof(attributes);
-    attributes.RootDirectory = NULL;
-    attributes.ObjectName = &keyName;
-    attributes.Attributes = NLS_OBJ_CASE_INSENSITIVE;
-    attributes.SecurityDescriptor = NULL;
-    attributes.SecurityQualityOfService = NULL;
+    ExNlsInitObjectAttributes(&attributes, &keyName, path);
     return ntdll->NtOpenKey(&key, NLS_KEY_READ, &attributes) >= 0 ? key : NULL;
 }
 
@@ -695,7 +670,7 @@ static BOOL ParseHexadecimal(const WCHAR *text, int count, DWORD *value)
    (hexadecimal) whose value under Nls\Language Groups is "1". */
 static BOOL LanguageGroupInstalled(HANDLE languageGroupsKey, const WCHAR *group, ULONG groupBytes)
 {
-    const EXNLS_NTDLL_REGISTRY *ntdll = ExNlsNtdllRegistry();
+    const EXNLS_NTDLL_ROUTINES *ntdll = ExNlsNtdllRoutines();
     NLS_UNICODE_STRING valueName;
     ULONG information[64];
     ULONG returned = 0;
@@ -722,7 +697,7 @@ static BOOL LanguageGroupInstalled(HANDLE languageGroupsKey, const WCHAR *group,
 
 BOOL WINAPI ExNlsEnumSystemLocalesEx(LOCALE_ENUMPROCEX enumProc, DWORD flags, LPARAM parameter, LPVOID reserved)
 {
-    const EXNLS_NTDLL_REGISTRY *ntdll = ExNlsNtdllRegistry();
+    const EXNLS_NTDLL_ROUTINES *ntdll = ExNlsNtdllRoutines();
     HANDLE localeKey, alternateSortsKey, languageGroupsKey;
     HANDLE passKeys[2];
     int passCount = 0, pass;

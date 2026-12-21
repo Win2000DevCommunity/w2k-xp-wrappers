@@ -209,21 +209,6 @@ int WINAPI ExNlsGetLocaleInfoA(LCID locale, LCTYPE localeType, LPSTR data, int s
 /*---------------------------------------------------------------------------
   IsValidLocale
 ---------------------------------------------------------------------------*/
-typedef struct _NLS_UNICODE_STRING {
-    USHORT Length;
-    USHORT MaximumLength;
-    PWSTR  Buffer;
-} NLS_UNICODE_STRING;
-
-typedef struct _NLS_OBJECT_ATTRIBUTES {
-    ULONG               Length;
-    HANDLE              RootDirectory;
-    NLS_UNICODE_STRING *ObjectName;
-    ULONG               Attributes;
-    PVOID               SecurityDescriptor;
-    PVOID               SecurityQualityOfService;
-} NLS_OBJECT_ATTRIBUTES;
-
 typedef struct _NLS_KEY_VALUE_PARTIAL_INFORMATION {
     ULONG TitleIndex;
     ULONG Type;
@@ -231,26 +216,17 @@ typedef struct _NLS_KEY_VALUE_PARTIAL_INFORMATION {
     BYTE  Data[1];
 } NLS_KEY_VALUE_PARTIAL_INFORMATION;
 
-#define NLS_OBJ_CASE_INSENSITIVE           0x00000040UL
 #define NLS_KEY_READ                       0x00020019UL
 #define NLS_KEY_VALUE_PARTIAL_INFORMATION_CLASS 2UL   /* KeyValuePartialInformation */
 #define NLS_REG_SZ                         1UL
 #define NLS_VALUE_BUFFER_BYTES             128
-
-static void InitCountedString(NLS_UNICODE_STRING *target, const WCHAR *text)
-{
-    int length = ExNlsWideLength(text);
-    target->Buffer = (PWSTR)text;
-    target->Length = (USHORT)(length * sizeof(WCHAR));
-    target->MaximumLength = (USHORT)((length + 1) * sizeof(WCHAR));
-}
 
 /* Read a REG_SZ value of an HKLM key through ntdll (no advapi32 here: this
    module is loaded into csrss.exe). Returns its length in WCHARs (0 when
    missing, empty or not a string), the text NUL-terminated in value. */
 static int ReadMachineString(const WCHAR *keyPath, const WCHAR *valueName, WCHAR *value, int valueCapacity)
 {
-    const EXNLS_NTDLL_REGISTRY *ntdll = ExNlsNtdllRegistry();
+    const EXNLS_NTDLL_ROUTINES *ntdll = ExNlsNtdllRoutines();
     NLS_UNICODE_STRING keyName, name;
     NLS_OBJECT_ATTRIBUTES attributes;
     ULONG information[NLS_VALUE_BUFFER_BYTES / sizeof(ULONG)];
@@ -260,15 +236,9 @@ static int ReadMachineString(const WCHAR *keyPath, const WCHAR *valueName, WCHAR
     int units = 0, i;
 
     if (ntdll->NtOpenKey == NULL || ntdll->NtQueryValueKey == NULL || ntdll->NtClose == NULL) return 0;
-    InitCountedString(&keyName, keyPath);
-    attributes.Length = sizeof(attributes);
-    attributes.RootDirectory = NULL;
-    attributes.ObjectName = &keyName;
-    attributes.Attributes = NLS_OBJ_CASE_INSENSITIVE;
-    attributes.SecurityDescriptor = NULL;
-    attributes.SecurityQualityOfService = NULL;
+    ExNlsInitObjectAttributes(&attributes, &keyName, keyPath);
     if (ntdll->NtOpenKey(&key, NLS_KEY_READ, &attributes) < 0) return 0;
-    InitCountedString(&name, valueName);
+    ExNlsInitCountedString(&name, valueName);
     if (ntdll->NtQueryValueKey(key, &name, NLS_KEY_VALUE_PARTIAL_INFORMATION_CLASS, partial,
                                sizeof(information), &returned) >= 0 &&
         partial->Type == NLS_REG_SZ) {

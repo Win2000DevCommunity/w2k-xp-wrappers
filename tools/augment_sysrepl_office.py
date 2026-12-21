@@ -449,7 +449,10 @@ VISTA_NLS_KERNEL32 = (
     # Windows Vista's preferred user interface languages over Windows 2000's
     # MUI (modules/exnls/exnls_uilang.c).
     "GetUserPreferredUILanguages", "GetSystemPreferredUILanguages", "GetThreadPreferredUILanguages",
-    "SetThreadPreferredUILanguages")
+    "SetThreadPreferredUILanguages",
+    # Windows Vista's linguistic search over Windows 2000's own sort tables
+    # (modules/exnls/exnls_findnls.c, exnls_sorttables.c).
+    "FindNLSString", "FindNLSStringEx")
 
 FORWARDERS = {
     "KERNEL32.DLL": [(name, "ExKernel." + name) for name in ACTIVATION_CONTEXTS + (

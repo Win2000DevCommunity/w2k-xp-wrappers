@@ -1574,11 +1574,54 @@ system's alone otherwise), and Vista's console filters replace a language a cons
 its LOCALE_SCONSOLEFALLBACKNAME. Names or four upper-case hexadecimal digits, Vista's flag checks,
 the size always returned, ERROR_INSUFFICIENT_BUFFER leaving an empty list behind.
 
-**Not yet:** FindNLSString / FindNLSStringEx (a linguistic search needs the sorting engine's own
-character weights; it is the next step, over Windows 2000's sort tables) and the Vista-only
-comparison flags LINGUISTIC_IGNORECASE, LINGUISTIC_IGNOREDIACRITIC and NORM_LINGUISTIC_CASING,
-which Windows 2000's CompareStringW / LCMapStringW still refuse with ERROR_INVALID_FLAGS (the same
-step).
+**FindNLSString / FindNLSStringEx -- DONE (2026-12-21): Vista SP2's linguistic search, ported, over
+Windows 2000's own sorting weights** (`modules/exnls/exnls_findnls.c`, `exnls_sorttables.c`; the
+augmented kernel32 forwards both names to ExNls). The search finds a string inside another the way
+the locale's sorting sees text ("e" + U+0301 where U+00E9 is, "ae" where U+00E6 is, and whatever the
+comparison flags make equal); .NET 4's CompareInfo.IndexOf / LastIndexOf / IsPrefix / IsSuffix call
+it on Vista and later.
+* *The code is Vista's.* FindNLSString (77E3FB9B) and FindNLSStringEx (77E40233) check the locale,
+  then the arguments (ERROR_INVALID_PARAMETER); FindNLSStringWorker (77E3FC15) checks the flags
+  (ERROR_INVALID_FLAGS: SORT_STRINGSORT, two directions, NORM_IGNORECASE with LINGUISTIC_IGNORECASE,
+  NORM_IGNORENONSPACE with LINGUISTIC_IGNOREDIACRITIC) and runs one of four searches,
+  FindFirstIndexOfString (77E3FE63), FindLastIndexOfString (77E3E0D7), FindIfIsPrefix (77E400A0)
+  and FindIfIsSuffix (77E3E38C), which walk source and value one sorting element at a time:
+  a character's weight, a compression of two or three characters, one character of an expansion;
+  ignorable characters skipped, combining marks adding their diacritic weight to the character
+  before them, Japanese repeat and length marks taking the weight of the kana before them.
+  LINGUISTIC_IGNORECASE / LINGUISTIC_IGNOREDIACRITIC apply to the script members up to 0x14, as in
+  Vista. Vista's own quirks are kept: compressions are looked up at a cursor of their own (the
+  candidate's start plus what earlier compressions took), FIND_ENDSWITH counts trailing ignorable
+  characters into the position and the length, a match ending inside an expansion ends the whole
+  search with -1.
+* *The weights are Windows 2000's.* Every table is the one Windows 2000's own CompareStringW reads
+  for the locale in this process: `exnls_sorttables.c` lets the genuine CompareStringW create the
+  locale's sort section first, then maps the same named sections read-only ("\NLS\NlsSectionSortkey",
+  "\NLS\NlsSectionSortTbls", and the per-locale "\NLS\NlsSectionSortkey%08X" csrss builds for a
+  locale with exceptions or ideographs: Windows 2000's kernel32 5.0.2195.6688, GetNlsSectionName
+  7C4F1191, CopyExceptionInfo 7C53652A). So FindNLSString finds exactly what CompareStringW calls
+  equal, on every locale and every language edition. Vista's tables have the same layout with three
+  differences the port follows (compressions marked by the case weight's two high bits, unsorted
+  compression tables searched from the start, an expansion's entry number in the alphanumeric
+  weight); Windows 2000 has no character of the script members Vista uses for old Hangul jamo (4)
+  and CJK Extension A (5), so those two paths of Vista's do not apply.
+* *Deviations, both by design.* Under NORM_IGNORENONSPACE Vista reads an expansion's entry number
+  from the masked diacritic weight -- every expansion becomes entry 0, "AE" -- while Windows 2000
+  keeps it in the alphanumeric weight, so here a character always expands to its own entry, as
+  Windows 2000's CompareStringW expands it ("Straße" contains "ss" at 4, length 1). Vista searches
+  Turkish and Azeri under NORM_LINGUISTIC_CASING in a sort of its own (sort ID 9); Windows 2000 has
+  no such sort, so the locale's sort is used, and an LCID with sort ID 9 is refused as on Vista.
+* *A locale this machine does not serve is refused,* as Windows 2000 refuses it: an alternate sort
+  is served only while the registry's Nls\Locale\Alternate Sorts key lists it (Windows 2000's
+  IsValidSortId, 7C536055), which the language group's setup does -- Hungarian technical (0x1040E)
+  on an English Windows 2000 without the Central Europe group is ERROR_INVALID_PARAMETER for
+  FindNLSString, has no name, and Windows 2000's own CompareStringW refuses it too.
+
+**Not yet:** the Vista-only comparison flags LINGUISTIC_IGNORECASE, LINGUISTIC_IGNOREDIACRITIC and
+NORM_LINGUISTIC_CASING for CompareStringEx / LCMapStringEx, which Windows 2000's CompareStringW /
+LCMapStringW still refuse with ERROR_INVALID_FLAGS: the same port of Vista's comparison engine
+(LongCompareStringW 77E378AF, MapSortKey 77E3D85D) over the tables `exnls_sorttables.c` already
+maps is the next step.
 
 **Validation.** `test/host/exnls_hosttest.py` (2064 checks: Windows XP's invariant-locale record,
 now with Vista's answers for the types Vista added, and every named function, resolution,
@@ -1594,6 +1637,22 @@ above used the corrected test): with LOCALE_ALL, Vista applies LOCALE_WINDOWS's 
 test to the alternate sorts as well -- 77DF7039 keeps the flag for the whole call -- so LOCALE_ALL
 lists only the sorts of installed language groups, which is what ExNls does. Run together with
 PINTEST (pass=2) and VISTASYN (pass=20); the machines start, run and power down as before.
+
+FindNLSString (2026-12-21) was compared with **Vista SP2's own search code** run in the CPU
+emulator (`test/host/exnls_findnls_vista_hosttest.py`: Vista's kernel32 6.0.6002.18005 loaded with
+ExNls.dll, Windows 2000's sort tables given to both -- to Vista's code as its locale node expects
+them, to ExNls as csrss builds the sections): 77,953 searches in 27 locales (3,000 each: every
+direction, every comparison flag, case, width, kana, ignorable characters, decomposed accents,
+written-out expansions, the six CJK ideograph tables) identical, the shipped ExNls.dll 25,946 of
+25,946 identical, 3,047 cases set aside by rule (NORM_IGNORENONSPACE with an expansion: the
+deviation above) and the two by-design answers checked; mutation testing (the compression cursor,
+the count of a match, the kana marks, the suffix's trailing characters, the kana vowel) -- each
+mutant caught. `test/host/gen_findnls_target_cases.py` writes 600 of those cases with Vista's
+answers into `test/findnls_cases.h` for VISTANLS's eleventh check, `findnls`, which runs each by
+LCID and by name plus Vista's error cases. On the Windows 2000 SP4 + Rollup 1 VM after an upgrade
+through ExWrapperSetup, 2026-12-21: one processor and two processors, VISTANLS pass=11 fail=0
+(570 cases checked by LCID and by name, the 30 of Hungarian technical refused with their locale,
+which an English Windows 2000 does not serve), PINTEST pass=2, VISTASYN pass=20.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

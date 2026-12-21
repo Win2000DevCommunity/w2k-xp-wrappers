@@ -44,6 +44,10 @@ DWORD GetLastError(void) { return g_lastError; }
 VOID SetLastError(DWORD error) { g_lastError = error; }
 BOOL DisableThreadLibraryCalls(HMODULE module) { (void)module; return TRUE; }
 LONG InterlockedExchange(LONG volatile *target, LONG value) { return __sync_lock_test_and_set(target, value); }
+LONG InterlockedCompareExchange(LONG volatile *target, LONG exchange, LONG comparand)
+{
+    return __sync_val_compare_and_swap(target, comparand, exchange);
+}
 HANDLE GetProcessHeap(void) { return (HANDLE)0x5EAB; }
 static int g_allocations, g_failNextAllocation;
 LPVOID HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes)

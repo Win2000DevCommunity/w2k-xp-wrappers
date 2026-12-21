@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**807 functions programs reach on Windows 2000 with ExWrapper**: 442 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 999 functions in all: 635 reached by programs, 72 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
+**809 functions programs reach on Windows 2000 with ExWrapper**: 444 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1001 functions in all: 637 reached by programs, 72 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -28,7 +28,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
 | iphlpapi.dll | 35 | 0 | 0 |
-| kernel32.dll | 103 | 0 | 41 |
+| kernel32.dll | 105 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
@@ -63,7 +63,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExKernel.dll | 118 | 78 | 1 | 0 | 4 | 35 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
-| ExNls.dll | 51 | 51 | 0 | 0 | 0 | 0 |
+| ExNls.dll | 53 | 53 | 0 | 0 | 0 | 0 |
 | ExNtdll.dll | 149 | 49 | 7 | 0 | 6 | 87 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
@@ -1279,7 +1279,7 @@ PROV_RSA_AES, and the SERIALNUMBER attribute). The installer registers exactly t
 crypt32's own `CryptRegisterOIDInfo` (`modules/exsetupgui/exoidinfo.c`), and crypt32 then verifies
 through ExAdvapi's PROV_RSA_AES provider -- `test/certsha2test.c`, the same answers as XP SP3.
 
-## `exnls` — KERNEL32.DLL locale functions  (51 exports: 51 reached by programs)
+## `exnls` — KERNEL32.DLL locale functions  (53 exports: 53 reached by programs)
 
 Windows XP's invariant locale (`LOCALE_INVARIANT`, LCID 0x007F). The augmented kernel32
 redirects these existing exports here (originals at its ordinal-only aliases 1102..1131);
@@ -1352,6 +1352,16 @@ Vista name, and a name is offered only for a locale the machine serves.
 - ✓ `GetUserPreferredUILanguages` (the user's MUI language) ‹kernel32.dll (new)›
 - ✓ `GetThreadPreferredUILanguages` (thread, user and system lists merged without repeats, neutral parents and console fallbacks as Vista's ntdll adds them) ‹kernel32.dll (new)›
 - ✓ `SetThreadPreferredUILanguages` (up to five per thread, kept in a TLS slot ExNls frees when the thread ends) ‹kernel32.dll (new)›
+
+Windows Vista's linguistic string search (`modules/exnls/exnls_findnls.c`, `exnls_sorttables.c`;
+DEFERRED_LOWLEVEL.md B20): Vista SP2's own search code (FindNLSStringWorker and its four searches,
+77E3FC15..), ported, over the sorting weights Windows 2000's own CompareStringW uses for the locale
+in this process -- the named sort sections it maps, the per-locale exception and ideograph tables
+csrss builds included -- so it finds exactly what CompareStringW calls equal. Compared with Vista's
+code in the CPU emulator on Windows 2000's tables: 77,953 searches in 27 locales identical.
+
+- ✓ `FindNLSString` (FIND_FROMSTART / FROMEND / STARTSWITH / ENDSWITH with every comparison flag; Vista's argument, flag and locale errors and its quirks; an expansion is its own entry under NORM_IGNORENONSPACE, as Windows 2000 sorts it) ‹kernel32.dll (new)›
+- ✓ `FindNLSStringEx` (by locale name; the version information, reserved and sort handle unused, as on Vista) ‹kernel32.dll (new)›
 
 ## `exurlmon` — URLMON.DLL  (4 exports: 4 reached by programs)
 

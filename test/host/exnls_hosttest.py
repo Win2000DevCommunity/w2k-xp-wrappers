@@ -713,7 +713,7 @@ def main():
     xp = load_reference()
     check(len(xp) > 1900, "Windows XP reference loaded", len(xp))
     driver = Driver("aliases")
-    check(int(field(driver("state"), "lookups")) == 30 + 5, "DllMain looks up the 30 routines and 5 ntdll routines once")
+    check(int(field(driver("state"), "lookups")) == 30 + 8, "DllMain looks up the 30 routines and 8 ntdll routines once")
     reference = vista_reference(xp)
     check_locale_info(driver, reference)
     check_calendar_info(driver, reference)

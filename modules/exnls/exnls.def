@@ -62,3 +62,7 @@ EXPORTS
     GetSystemPreferredUILanguages=ExNlsGetSystemPreferredUILanguages
     GetThreadPreferredUILanguages=ExNlsGetThreadPreferredUILanguages
     SetThreadPreferredUILanguages=ExNlsSetThreadPreferredUILanguages
+    ; Windows Vista's linguistic search over Windows 2000's sort tables
+    ; (exnls_findnls.c, exnls_sorttables.c).
+    FindNLSString=ExNlsFindNLSString
+    FindNLSStringEx=ExNlsFindNLSStringEx

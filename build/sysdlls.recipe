@@ -378,6 +378,8 @@ forward 929 any GetUserPreferredUILanguages ExNls.GetUserPreferredUILanguages
 forward 930 any GetSystemPreferredUILanguages ExNls.GetSystemPreferredUILanguages
 forward 931 any GetThreadPreferredUILanguages ExNls.GetThreadPreferredUILanguages
 forward 932 any SetThreadPreferredUILanguages ExNls.SetThreadPreferredUILanguages
+forward 933 any FindNLSString ExNls.FindNLSString
+forward 934 any FindNLSStringEx ExNls.FindNLSStringEx
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW

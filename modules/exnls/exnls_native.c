@@ -41,7 +41,7 @@ static const char *const g_nativeRoutineNames[ExNlsNativeRoutineCount] = {
 #define RESOLUTION_DONE    2
 
 static void *g_nativeRoutine[ExNlsNativeRoutineCount];
-static EXNLS_NTDLL_REGISTRY g_ntdllRegistry;
+static EXNLS_NTDLL_ROUTINES g_ntdllRoutines;
 static LONG volatile g_resolutionState = RESOLUTION_PENDING;
 
 __declspec(dllimport) LONG WINAPI InterlockedExchange(LONG volatile *target, LONG value);
@@ -83,11 +83,14 @@ void ExNlsResolveNativeRoutines(void)
 
     ntdll = GetModuleHandleW(ntdllName);
     if (ntdll != NULL) {
-        *(FARPROC *)&g_ntdllRegistry.NtOpenKey       = GetProcAddress(ntdll, "NtOpenKey");
-        *(FARPROC *)&g_ntdllRegistry.NtQueryValueKey = GetProcAddress(ntdll, "NtQueryValueKey");
-        *(FARPROC *)&g_ntdllRegistry.NtEnumerateValueKey = GetProcAddress(ntdll, "NtEnumerateValueKey");
-        *(FARPROC *)&g_ntdllRegistry.NtOpenThreadToken   = GetProcAddress(ntdll, "NtOpenThreadToken");
-        *(FARPROC *)&g_ntdllRegistry.NtClose         = GetProcAddress(ntdll, "NtClose");
+        *(FARPROC *)&g_ntdllRoutines.NtOpenKey            = GetProcAddress(ntdll, "NtOpenKey");
+        *(FARPROC *)&g_ntdllRoutines.NtQueryValueKey      = GetProcAddress(ntdll, "NtQueryValueKey");
+        *(FARPROC *)&g_ntdllRoutines.NtEnumerateValueKey  = GetProcAddress(ntdll, "NtEnumerateValueKey");
+        *(FARPROC *)&g_ntdllRoutines.NtOpenThreadToken    = GetProcAddress(ntdll, "NtOpenThreadToken");
+        *(FARPROC *)&g_ntdllRoutines.NtOpenSection        = GetProcAddress(ntdll, "NtOpenSection");
+        *(FARPROC *)&g_ntdllRoutines.NtMapViewOfSection   = GetProcAddress(ntdll, "NtMapViewOfSection");
+        *(FARPROC *)&g_ntdllRoutines.NtUnmapViewOfSection = GetProcAddress(ntdll, "NtUnmapViewOfSection");
+        *(FARPROC *)&g_ntdllRoutines.NtClose              = GetProcAddress(ntdll, "NtClose");
     }
 
     InterlockedExchange(&g_resolutionState, RESOLUTION_DONE);
@@ -102,8 +105,28 @@ void *ExNlsNative(EXNLS_NATIVE_ROUTINE routine)
     return address;
 }
 
-const EXNLS_NTDLL_REGISTRY *ExNlsNtdllRegistry(void)
+const EXNLS_NTDLL_ROUTINES *ExNlsNtdllRoutines(void)
 {
     if (g_resolutionState != RESOLUTION_DONE) ExNlsResolveNativeRoutines();
-    return &g_ntdllRegistry;
+    return &g_ntdllRoutines;
+}
+
+void ExNlsInitCountedString(NLS_UNICODE_STRING *name, const WCHAR *text)
+{
+    int length = ExNlsWideLength(text);
+    name->Buffer = (PWSTR)text;
+    name->Length = (USHORT)(length * sizeof(WCHAR));
+    name->MaximumLength = (USHORT)((length + 1) * sizeof(WCHAR));
+}
+
+void ExNlsInitObjectAttributes(NLS_OBJECT_ATTRIBUTES *attributes, NLS_UNICODE_STRING *name,
+                               const WCHAR *path)
+{
+    ExNlsInitCountedString(name, path);
+    attributes->Length = sizeof(*attributes);
+    attributes->RootDirectory = NULL;
+    attributes->ObjectName = name;
+    attributes->Attributes = NLS_OBJ_CASE_INSENSITIVE;
+    attributes->SecurityDescriptor = NULL;
+    attributes->SecurityQualityOfService = NULL;
 }

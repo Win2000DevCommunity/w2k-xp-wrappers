@@ -38,6 +38,16 @@
                   thread list with its neutral parents, a thread's own list
                   (and another thread not seeing it), the buffer rules and
                   Vista's errors.
+    findnls       FindNLSString / FindNLSStringEx (exnls_findnls.c): the
+                  cases of test/findnls_cases.h -- 600 searches in 20 locales,
+                  every search direction and comparison flag, with the answers
+                  Windows Vista SP2's own search code gives on Windows 2000's
+                  sort tables (test/host/gen_findnls_target_cases.py) -- by
+                  LCID and by name; Vista's argument, flag and locale errors.
+                  A locale this machine does not serve (an alternate sort
+                  whose language group is not installed, such as Hungarian
+                  technical on an English system) has its searches refused
+                  with ERROR_INVALID_PARAMETER, as Windows 2000 refuses it.
   One "VISTANLS: PASS|FAIL <check> ..." line per check (console and COM1),
   "VISTANLS: RESULT pass=<n> fail=<m>" at the end; the exit code is the
   number of failures.
@@ -88,6 +98,11 @@ __declspec(dllimport) BOOL  WINAPI GetUserPreferredUILanguages(DWORD flags, PULO
 __declspec(dllimport) BOOL  WINAPI GetSystemPreferredUILanguages(DWORD flags, PULONG count, LPWSTR buffer, PULONG size);
 __declspec(dllimport) BOOL  WINAPI GetThreadPreferredUILanguages(DWORD flags, PULONG count, LPWSTR buffer, PULONG size);
 __declspec(dllimport) BOOL  WINAPI SetThreadPreferredUILanguages(DWORD flags, LPCWSTR buffer, PULONG count);
+__declspec(dllimport) int   WINAPI FindNLSString(LCID_ locale, DWORD flags, LPCWSTR source, int sourceCount,
+                                                 LPCWSTR value, int valueCount, int *found);
+__declspec(dllimport) int   WINAPI FindNLSStringEx(LPCWSTR name, DWORD flags, LPCWSTR source, int sourceCount,
+                                                   LPCWSTR value, int valueCount, int *found, PVOID version,
+                                                   PVOID reserved, LPARAM handle);
 
 /* Windows 2000's own. */
 __declspec(dllimport) int   WINAPI GetLocaleInfoW(LCID_, DWORD, LPWSTR, int);
@@ -159,6 +174,16 @@ __declspec(dllimport) BOOL  WINAPI GetExitCodeThread(HANDLE, PDWORD);
 #define LOCALE_SPARENT_             0x006DUL
 #define LOCALE_SCONSOLEFALLBACKNAME_ 0x006EUL
 #define LOCALE_SLANGDISPLAYNAME_    0x006FUL
+
+#define FIND_STARTSWITH_            0x00100000UL
+#define FIND_ENDSWITH_              0x00200000UL
+#define FIND_FROMSTART_             0x00400000UL
+#define FIND_FROMEND_               0x00800000UL
+#define NORM_IGNORENONSPACE_        0x00000002UL
+#define LINGUISTIC_IGNORECASE_      0x00000010UL
+#define SORT_STRINGSORT_            0x00001000UL
+
+#include "findnls_cases.h"
 
 /*---------------------------------------------------------------------------
   Output: console + COM1, hand-formatted (no C runtime).
@@ -787,6 +812,137 @@ static void CheckUiLanguages(void)
     Verdict(g_checkFailures == 0, "uilanguages", "(Get/SetThreadPreferredUILanguages, user and system lists)");
 }
 
+/*---------------------------------------------------------------------------
+  findnls
+---------------------------------------------------------------------------*/
+#define FOUND_UNTOUCHED 0x55555555
+
+/* One search by LCID or by name against the expected answer. */
+static void ExpectFind(const FINDNLS_CASE *expected, const WCHAR *name, int caseIndex)
+{
+    int found = FOUND_UNTOUCHED, result;
+    DWORD error;
+    SetLastError(FINDNLS_ERROR_LEFT_ALONE);
+    if (name == NULL)
+        result = FindNLSString(expected->locale, expected->flags, expected->source, expected->sourceCount,
+                               expected->value, expected->valueCount, &found);
+    else
+        result = FindNLSStringEx(name, expected->flags, expected->source, expected->sourceCount,
+                                 expected->value, expected->valueCount, &found, NULL, NULL, 0);
+    error = GetLastError();
+    if (result != expected->result ||
+        (expected->found == -1 ? found != FOUND_UNTOUCHED : found != expected->found) ||
+        error != expected->lastError) {
+        Problem(name == NULL ? "case (by LCID)" : "case (by name)", expected->source, (DWORD)caseIndex);
+        Problem("   value / result / found / error", expected->value, (DWORD)result);
+        Problem("   found", NULL, (DWORD)found);
+        Problem("   error", NULL, error);
+    }
+}
+
+/* TRUE when Windows 2000 itself serves the locale on this machine: its own
+   CompareStringW accepts it. A locale with a sort ID is served only while the
+   registry's Nls\Locale\Alternate Sorts key lists it (Windows 2000's
+   IsValidSortId, kernel32 5.0.2195.6688 7C536055), and the language group's
+   setup is what adds it there: Hungarian technical (0x1040E) needs the
+   Central Europe group, which an English Windows 2000 does not install. */
+static BOOL WindowsServesLocale(LCID_ locale)
+{
+    static const WCHAR letter[] = { 'a', 0 };
+    return CompareStringW(locale, 0, letter, 1, letter, 1) == 2 /* CSTR_EQUAL */;
+}
+
+/* A case whose locale this machine does not serve: ExNls refuses the search
+   the way Windows 2000 refuses the locale (exnls_names.c: a locale is served
+   only when Windows 2000 serves it), and the locale has no name here. */
+static void ExpectRefusedLocale(const FINDNLS_CASE *expected, int caseIndex)
+{
+    int found = FOUND_UNTOUCHED, result;
+    WCHAR name[100];
+    SetLastError(FINDNLS_ERROR_LEFT_ALONE);
+    result = FindNLSString(expected->locale, expected->flags, expected->source, expected->sourceCount,
+                           expected->value, expected->valueCount, &found);
+    if (result != -1 || found != FOUND_UNTOUCHED || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("unserved locale searched anyway, case", NULL, (DWORD)caseIndex);
+    if (LCIDToLocaleName(expected->locale, name, 100, 0) != 0)
+        Problem("unserved locale has a name", name, expected->locale);
+}
+
+static void CheckFindNls(void)
+{
+    static const WCHAR strasse[] = { 'S','t','r','a', 0x00DF, 'e', 0 };
+    static const WCHAR ss[] = { 's','s', 0 };
+    static const WCHAR abc[] = { 'a','b','c', 0 };
+    static const WCHAR empty[] = { 0 };
+    static const WCHAR unknownName[] = { 'x','x','-','X','X', 0 };
+    WCHAR name[100];
+    int i, found, result, cases = (int)(sizeof(g_findNlsCases) / sizeof(g_findNlsCases[0]));
+    int unservedCases = 0;
+    DWORD lastLocale = 0;
+    BOOL localeServed = FALSE;
+
+    g_checkFailures = 0;
+    for (i = 0; i < cases; i++) {
+        const FINDNLS_CASE *expected = &g_findNlsCases[i];
+        if (expected->locale != lastLocale) {
+            lastLocale = expected->locale;
+            localeServed = WindowsServesLocale(expected->locale);
+            if (!localeServed) {
+                Emit("VISTANLS: INFO locale "); EmitHex(expected->locale);
+                Emit(" is not served by this Windows 2000 (its own CompareStringW refuses it):"
+                     " its searches must be refused too\n");
+            } else if (LCIDToLocaleName(expected->locale, name, 100, 0) == 0) {
+                Problem("no name for", NULL, expected->locale);
+            }
+        }
+        if (!localeServed) {
+            ExpectRefusedLocale(expected, i);
+            unservedCases++;
+            continue;
+        }
+        ExpectFind(expected, NULL, i);
+        ExpectFind(expected, name, i);
+    }
+
+    /* Vista's errors: the locale, then the arguments (87), then the flags (1004). */
+    SetLastError(0);
+    if (FindNLSString(0x0009041FUL, FIND_FROMSTART_, abc, 3, abc, 1, &found) != -1 ||
+        GetLastError() != ERROR_INVALID_PARAMETER_) Problem("sort ID 9", NULL, GetLastError());
+    SetLastError(0);
+    if (FindNLSStringEx(unknownName, 0, abc, 3, abc, 1, &found, NULL, NULL, 0) != -1 ||
+        GetLastError() != ERROR_INVALID_PARAMETER_) Problem("unknown name", NULL, GetLastError());
+    SetLastError(0);
+    if (FindNLSString(0x0409, 0, NULL, 0, abc, 1, &found) != -1 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("NULL source", NULL, GetLastError());
+    SetLastError(0);
+    if (FindNLSString(0x0409, 0, abc, -2, abc, 1, &found) != -1 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("count -2", NULL, GetLastError());
+    SetLastError(0);
+    if (FindNLSString(0x0409, SORT_STRINGSORT_, abc, 3, abc, 1, &found) != -1 || GetLastError() != ERROR_INVALID_FLAGS_)
+        Problem("SORT_STRINGSORT", NULL, GetLastError());
+    SetLastError(0);
+    if (FindNLSString(0x0409, FIND_FROMSTART_ | FIND_FROMEND_, abc, 3, abc, 1, &found) != -1 ||
+        GetLastError() != ERROR_INVALID_FLAGS_) Problem("two directions", NULL, GetLastError());
+    SetLastError(0);
+    if (FindNLSString(0x0409, NORM_IGNORECASE_ | LINGUISTIC_IGNORECASE_, abc, 3, abc, 1, &found) != -1 ||
+        GetLastError() != ERROR_INVALID_FLAGS_) Problem("both case flags", NULL, GetLastError());
+    SetLastError(5); found = FOUND_UNTOUCHED;
+    if (FindNLSString(0x0409, 0, empty, 0, empty, 0, &found) != 0 || found != 0 || GetLastError() != 0)
+        Problem("both empty", NULL, GetLastError());
+    found = FOUND_UNTOUCHED;
+    if (FindNLSString(0x0409, FIND_ENDSWITH_, abc, 3, empty, 0, &found) != 3 || found != 0)
+        Problem("ENDSWITH empty", NULL, (DWORD)found);
+    /* By design (exnls_findnls.c): U+00DF expands to its own entry under
+       NORM_IGNORENONSPACE, as Windows 2000's CompareStringW expands it. */
+    found = FOUND_UNTOUCHED;
+    result = FindNLSString(0x0409, FIND_FROMSTART_ | NORM_IGNORENONSPACE_, strasse, -1, ss, -1, &found);
+    if (result != 4 || found != 1) Problem("U+00DF under NORM_IGNORENONSPACE", NULL, (DWORD)result);
+    Emit("VISTANLS: INFO "); EmitDecimal((DWORD)(cases - unservedCases));
+    Emit(" FindNLSString cases checked by LCID and by name, ");
+    EmitDecimal((DWORD)unservedCases); Emit(" refused with their unserved locale\n");
+    Verdict(g_checkFailures == 0, "findnls", "(FindNLSString, FindNLSStringEx: Vista's answers on Windows 2000's tables)");
+}
+
 void start(void)
 {
     Emit("VISTANLS: START\n");
@@ -800,6 +956,7 @@ void start(void)
     CheckCalendar();
     CheckNlsVersion();
     CheckUiLanguages();
+    CheckFindNls();
     Emit("VISTANLS: RESULT pass="); EmitDecimal((DWORD)g_passed);
     Emit(" fail="); EmitDecimal((DWORD)g_failed); Emit("\n");
     ExitProcess((UINT)g_failed);

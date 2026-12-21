@@ -219,21 +219,56 @@ void ExNlsResolveNativeRoutines(void);
    has been called): kernel32 forwards the name here but has no alias. */
 void *ExNlsNative(EXNLS_NATIVE_ROUTINE routine);
 
-/* The ntdll routines ExNls reads the registry and the caller's token with
-   (no advapi32 here: this module runs in csrss.exe), looked up alongside the
-   kernel32 routines (each NULL if absent). IsValidLocale(LCID_INSTALLED) and
-   EnumSystemLocalesEx read the Nls keys; GetUserDefaultLocaleName looks at
-   the calling thread's token. */
-typedef struct _EXNLS_NTDLL_REGISTRY {
+/* The ntdll routines ExNls uses (no advapi32 here: this module runs in
+   csrss.exe), looked up alongside the kernel32 routines (each NULL if
+   absent): IsValidLocale(LCID_INSTALLED) and EnumSystemLocalesEx read the Nls
+   registry keys, GetUserDefaultLocaleName looks at the calling thread's
+   token, and the sorting engine maps the sort-table sections Windows 2000's
+   own kernel32 maps (exnls_sorttables.c). */
+typedef struct _EXNLS_NTDLL_ROUTINES {
     NTSTATUS (WINAPI *NtOpenKey)(HANDLE *key, DWORD access, void *attributes);
     NTSTATUS (WINAPI *NtQueryValueKey)(HANDLE key, void *valueName, DWORD informationClass,
                                        void *information, ULONG length, ULONG *resultLength);
     NTSTATUS (WINAPI *NtEnumerateValueKey)(HANDLE key, ULONG index, DWORD informationClass,
                                            void *information, ULONG length, ULONG *resultLength);
     NTSTATUS (WINAPI *NtOpenThreadToken)(HANDLE thread, DWORD access, BOOLEAN openAsSelf, HANDLE *token);
+    NTSTATUS (WINAPI *NtOpenSection)(HANDLE *section, DWORD access, void *attributes);
+    NTSTATUS (WINAPI *NtMapViewOfSection)(HANDLE section, HANDLE process, void **baseAddress,
+                                          ULONG_PTR zeroBits, SIZE_T commitSize, LARGE_INTEGER *sectionOffset,
+                                          SIZE_T *viewSize, DWORD inheritDisposition, ULONG allocationType,
+                                          ULONG pageProtection);
+    NTSTATUS (WINAPI *NtUnmapViewOfSection)(HANDLE process, void *baseAddress);
     NTSTATUS (WINAPI *NtClose)(HANDLE handle);
-} EXNLS_NTDLL_REGISTRY;
-const EXNLS_NTDLL_REGISTRY *ExNlsNtdllRegistry(void);
+} EXNLS_NTDLL_ROUTINES;
+const EXNLS_NTDLL_ROUTINES *ExNlsNtdllRoutines(void);
+
+/* A native object name (UNICODE_STRING) and the OBJECT_ATTRIBUTES that name
+   an object by it, as ntdll's Nt* routines take them. */
+typedef struct _NLS_UNICODE_STRING {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR  Buffer;
+} NLS_UNICODE_STRING;
+
+typedef struct _NLS_OBJECT_ATTRIBUTES {
+    ULONG               Length;
+    HANDLE              RootDirectory;
+    NLS_UNICODE_STRING *ObjectName;
+    ULONG               Attributes;
+    PVOID               SecurityDescriptor;
+    PVOID               SecurityQualityOfService;
+} NLS_OBJECT_ATTRIBUTES;
+
+#define NLS_OBJ_CASE_INSENSITIVE      0x00000040UL
+
+/* `name` counts the NUL-terminated `text` (which it points at). */
+void ExNlsInitCountedString(NLS_UNICODE_STRING *name, const WCHAR *text);
+
+/* Fill `attributes` to name the object at the full native path `path`
+   (case-insensitive, no root directory); `name` receives the counted string
+   and must outlive every use of `attributes`. */
+void ExNlsInitObjectAttributes(NLS_OBJECT_ATTRIBUTES *attributes, NLS_UNICODE_STRING *name,
+                               const WCHAR *path);
 
 /*---------------------------------------------------------------------------
   Windows XP's invariant locale data (exnls_invariant_data.c).
@@ -412,5 +447,71 @@ int  WINAPI ExNlsGetTimeFormatW(LCID locale, DWORD flags, const SYSTEMTIME *time
 int  WINAPI ExNlsGetCalendarInfoW(LCID locale, CALID calendar, CALTYPE calendarType, LPWSTR data, int size,
                                   LPDWORD value);
 int  WINAPI ExNlsLCIDToLocaleName(LCID locale, LPWSTR name, int size, DWORD flags);
+
+/*---------------------------------------------------------------------------
+  Windows 2000's sorting weights (exnls_sorttables.c), for the searches
+  Windows Vista added (exnls_findnls.c).
+
+  A sorting weight is one DWORD of sortkey.nls: bits 0-7 the alphanumeric
+  weight, 8-15 the script member, 16-23 the diacritic weight and 24-31 the
+  case weight, whose two high bits mark a character that begins a
+  compression (0x80: two-character compressions begin with it, 0xC0:
+  three-character ones as well).
+---------------------------------------------------------------------------*/
+#define EXNLS_WEIGHT_ALPHANUMERIC(weight) ((BYTE)(weight))
+#define EXNLS_WEIGHT_SCRIPT(weight)       ((BYTE)((weight) >> 8))
+#define EXNLS_WEIGHT_DIACRITIC(weight)    ((BYTE)((weight) >> 16))
+#define EXNLS_WEIGHT_CASE(weight)         ((BYTE)((weight) >> 24))
+#define EXNLS_CASE_COMPRESSION_MARKS      0xC0
+
+/* Script members with a meaning of their own (the rest name scripts:
+   punctuation and symbols 6..12, digits 13, letters from 14 on). */
+#define EXNLS_SCRIPT_UNSORTABLE           0    /* sorts as nothing (control characters...) */
+#define EXNLS_SCRIPT_NONSPACE             1    /* a combining mark: adds to the diacritic  */
+#define EXNLS_SCRIPT_EXPANSION            2    /* sorts as the two characters of an entry  */
+#define EXNLS_SCRIPT_EASTASIA_SPECIAL     3    /* kana and the marks that repeat or lengthen it */
+#define EXNLS_SCRIPT_FIRST_SYMBOL         6
+#define EXNLS_SCRIPT_LAST_SYMBOL          12
+#define EXNLS_SCRIPT_FIRST_LETTER         14
+
+typedef struct _EXNLS_EXPANSION {        /* sorttbls.nls: what an expansion character sorts as */
+    WCHAR first;
+    WCHAR second;
+} EXNLS_EXPANSION;
+
+typedef struct _EXNLS_COMPRESSION_2 {    /* two characters that sort as one weight */
+    WCHAR characters[2];
+    DWORD weight;
+} EXNLS_COMPRESSION_2;
+
+typedef struct _EXNLS_COMPRESSION_3 {    /* three characters that sort as one weight */
+    WCHAR characters[3];
+    WCHAR padding;
+    DWORD weight;
+} EXNLS_COMPRESSION_3;
+
+/* What one locale sorts with, for the life of the process. */
+typedef struct _EXNLS_SORT_TABLES {
+    LCID                       locale;                 /* its LCID, sort ID included              */
+    const DWORD               *weights;                /* the weight of each of the 65536 units   */
+    const EXNLS_EXPANSION     *expansions;             /* indexed by an expansion's alphanumeric weight */
+    DWORD                      expansionCount;
+    BOOL                       hasCompressions;
+    BOOL                       hasDoubleCompressions;  /* Hungarian: "ccs" sorts as "cscs"        */
+    const EXNLS_COMPRESSION_2 *twoCharacterCompressions;
+    DWORD                      twoCharacterCount;
+    const EXNLS_COMPRESSION_3 *threeCharacterCompressions;
+    DWORD                      threeCharacterCount;
+    WCHAR                      lowestCompressionCharacter;   /* every character of every compression */
+    WCHAR                      highestCompressionCharacter;  /* lies in this range                   */
+} EXNLS_SORT_TABLES;
+
+/* The tables Windows 2000's CompareStringW sorts `locale` with (an LCID
+   ExNlsResolveLocale has resolved; the invariant locale sorts as 0x0409),
+   or NULL with the error set when Windows 2000 cannot sort in it. */
+const EXNLS_SORT_TABLES *ExNlsSortTables(LCID locale);
+
+/* Unmap every sort table (DLL_PROCESS_DETACH by FreeLibrary). */
+void ExNlsReleaseSortTables(void);
 
 #endif /* EXWRAPPER_EXNLS_PRIVATE_H */

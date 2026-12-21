@@ -341,4 +341,6 @@ SleepEx@8
     GetSystemPreferredUILanguages@16
     GetThreadPreferredUILanguages@16
     SetThreadPreferredUILanguages@12
+    FindNLSString@28
+    FindNLSStringEx@40
     EnumSystemLocalesW@8
