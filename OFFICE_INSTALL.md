@@ -129,6 +129,17 @@ redistributable again to have its own Direct3D back (not tried here). ExWrapper 
 (`HKLM\SOFTWARE\Microsoft\DirectX`, Version): only the Direct3D core comes with it, not the rest of
 DirectX 9.0c.
 
+**... and with Windows Vista's application recovery and restart**, which come with ExWrapper itself
+(ExKernel, through the augmented kernel32.dll, and the crash handler `ExWerFault.exe`, which the
+installer makes the AeDebug debugger -- see `DEFERRED_LOWLEVEL.md`, B21). Office 2010 registers
+with them only on Windows Vista and later: MSO.DLL checks that the major version is 6 or more
+before it calls RegisterApplicationRecoveryCallback / RegisterApplicationRestart (with the
+Windows XP version ExCompat shows Office, it does not). So on Windows 2000 Office keeps its own
+crash reporting, `DW20.EXE`, exactly as on Windows XP, and a crash its own handler passes on
+reaches ExWerFault, which hands it to the debugger that was set before the install (Windows 2000's
+Dr. Watson on most machines) -- for Office nothing changes. The installer's transcript shows the
+step as "Windows Vista application recovery and restart ... Done".
+
 **Always use the current installer.** Every Office fix ships inside it — the PROV_RSA_AES
 CryptoAPI provider that fixes 25004 (ExAdvapi) and the mofcomp rendering that fixes the
 `InstallOSppMof` 1603 (ExCompat) included; an older `ExWrapperSetup.exe` has neither. Installing

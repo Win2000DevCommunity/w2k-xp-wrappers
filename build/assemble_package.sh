@@ -19,7 +19,9 @@
 #       drivers\                ExNtos.sys, ExWrapper's kernel-mode part -> system32\drivers,
 #                               registered as the system-start kernel driver "ExNtos"
 #       tools\                  ExSpoof / ExSpoofGui / ExCompatCfg / ExSvcAcctd /
-#                               ExSvcHost -> %ProgramFiles%\ExWrapper
+#                               ExSvcHost / ExWerFault (the AeDebug crash handler:
+#                               Vista's application recovery and restart)
+#                               -> %ProgramFiles%\ExWrapper
 #       msi45\                  the Windows Installer 4.5 binaries (+ per-language
 #                               message resources), swapped into system32 on reboot
 #       winsxs\                 Windows XP SP3's own side-by-side assemblies (GDI+
@@ -196,7 +198,7 @@ cp -f "$B/ExNtos.sys" "$DIST/drivers/ExNtos.sys"
 echo "   drivers: $(ls "$DIST/drivers" | wc -l) files"
 
 echo "== tools\\  (-> %ProgramFiles%\\ExWrapper) =="
-for t in ExSpoof.exe ExSpoofGui.exe ExCompatCfg.exe ExSvcAcctd.exe ExSvcHost.exe; do
+for t in ExSpoof.exe ExSpoofGui.exe ExCompatCfg.exe ExSvcAcctd.exe ExSvcHost.exe ExWerFault.exe; do
     cp -f "$B/$t" "$DIST/tools/$t"
 done
 echo "   tools: $(ls "$DIST/tools" | wc -l) files"

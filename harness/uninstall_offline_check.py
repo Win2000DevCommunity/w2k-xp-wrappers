@@ -27,6 +27,9 @@ machine is not as Windows had it before ExWrapper:
       signatures, SERIALNUMBER) is left;
     * Winlogon\\SFCDisable is not the 0xFFFFFF9D earlier versions wrote;
     * AppInit_DLLs no longer names ExCompat.dll;
+    * the AeDebug key (Windows' crash handler, which the install points at
+      ExWerFault.exe -- Windows Vista's application recovery and restart)
+      no longer names ExWerFault;
     * neither root (the build's, nor the one the installation made) is left
       in the machine's ROOT store;
   files:
@@ -50,6 +53,8 @@ machine is not as Windows had it before ExWrapper:
       byte, in system32 and dllcache, and the message resource the install
       added (MSIMSG.DLL.MUI) is gone;
   registry, SOFTWARE hive, against --reference-image:
+    * the AeDebug key's Debugger and Auto are the values Windows had (the
+      uninstall puts back what the install recorded);
     * WMI's locator class (CLSID_WbemLocator) is registered to the server
       Windows had (ExWbem's DllUnregisterServer puts it back), with no value
       of ExWrapper's left in its InprocServer32 key;
@@ -111,6 +116,11 @@ XP_OID_INFO_ENTRIES = (
     "1.2.840.113549.1.1.11!4", "1.2.840.113549.1.1.12!4", "1.2.840.113549.1.1.13!4",
     "2.5.4.5!5",
 )
+# Windows' crash handler (UnhandledExceptionFilter reads it); while ExWrapper is
+# installed its Debugger is ExWrapper's ExWerFault.exe (exwrapsetup.c, Section 10i).
+AEDEBUG_KEY = "Microsoft\\Windows NT\\CurrentVersion\\AeDebug"
+AEDEBUG_VALUES = ("Debugger", "Auto")
+CRASH_HANDLER_PROGRAM = "exwerfault.exe"
 # WMI's locator class, whose server ExWbem.dll is while ExWrapper is installed.
 WBEM_LOCATOR_SERVER_KEY = "Classes\\CLSID\\{4590F811-1D3A-11D0-891F-00AA004B2E24}\\InprocServer32"
 # The event sources the install registers for Windows XP's faultrep.dll.
@@ -326,6 +336,10 @@ def main():
                             "AppInit_DLLs") or ""
         if "excompat" in app_init.lower():
             finding("LEFT: AppInit_DLLs = %r" % app_init)
+        ae_debug = open_key(software_hive, AEDEBUG_KEY)
+        ae_debug_values = {name: value_of(ae_debug, name) for name in AEDEBUG_VALUES}
+        if CRASH_HANDLER_PROGRAM in (ae_debug_values["Debugger"] or "").lower():
+            finding("LEFT: AeDebug Debugger = %r" % ae_debug_values["Debugger"])
         for thumbprint in arguments.root:
             if open_key(software_hive, "Microsoft\\SystemCertificates\\ROOT\\Certificates\\" + thumbprint):
                 finding("LEFT: root certificate %s in the ROOT store" % thumbprint)
@@ -428,6 +442,12 @@ def main():
                     finding("DIFFERS: crypt32's registered algorithm entries %r (Windows had %r)" % (
                         registered_oid_entries, reference_oid_entries))
 
+                # ---- Windows' crash handler, against the clean image ----
+                reference_ae_debug = open_key(reference_hive, AEDEBUG_KEY)
+                reference_ae_debug_values = {name: value_of(reference_ae_debug, name) for name in AEDEBUG_VALUES}
+                if ae_debug_values != reference_ae_debug_values:
+                    finding("DIFFERS: AeDebug %r (Windows had %r)" % (ae_debug_values, reference_ae_debug_values))
+
                 # ---- NLA's all-users friendly names, against the clean image ----
                 if (open_key(software_hive, NLA_FRIENDLY_NAMES_KEY) is not None and
                         open_key(reference_hive, NLA_FRIENDLY_NAMES_KEY) is None):
@@ -442,8 +462,8 @@ def main():
                     finding("DIFFERS: Winsock's name space catalog %r (Windows had %r)" % (
                         [entry[1] for entry in name_spaces], [entry[1] for entry in reference_name_spaces]))
             print("NOTE: Windows Installer files, CLSID_WbemLocator's registration, crypt32's registered "
-                  "algorithm entries, NLA's friendly names key and Winsock's name space catalog compared with %s"
-                  % os.path.basename(arguments.reference_image))
+                  "algorithm entries, the AeDebug crash handler, NLA's friendly names key and Winsock's name "
+                  "space catalog compared with %s" % os.path.basename(arguments.reference_image))
 
     image_handle.close()
     if findings:

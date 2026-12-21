@@ -1,0 +1,61 @@
+/*===========================================================================
+  exwerfault.rc -- ExWerFault's progress window and version information.
+
+  The window Windows Vista shows while a crashed program's recovery callback
+  runs: the program's icon, "<program> is attempting to recover your
+  information...", a progress bar and a Cancel button. Every text is set at
+  run time in the running Windows' language (exwerfault_recovery.c): the
+  message from exlang.h, the button's name from user32, the title the
+  program's own name. "MS Shell Dlg" is the font every localized Windows 2000
+  maps to its own dialog font (MS UI Gothic on Japanese, SimSun on Simplified
+  Chinese, ...). The freestanding build has no <windows.h>, so the style
+  constants are defined here as their documented values.
+===========================================================================*/
+#include "resource.h"
+
+#define WS_POPUP            0x80000000L
+#define WS_CAPTION          0x00C00000L
+#define WS_SYSMENU          0x00080000L
+#define WS_BORDER           0x00800000L
+#define WS_TABSTOP          0x00010000L
+#define DS_MODALFRAME       0x00000080L
+#define DS_SETFONT          0x00000040L
+#define DS_SETFOREGROUND    0x00000200L
+#define DS_CENTER           0x00000800L
+#define SS_ICON             0x00000003L
+
+IDD_RECOVERY DIALOGEX 0, 0, 270, 78
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION ""
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL         "", IDC_RECOVERY_ICON, "Static", SS_ICON, 10, 10, 21, 20
+    LTEXT           "", IDC_RECOVERY_TEXT, 40, 10, 222, 24
+    CONTROL         "", IDC_RECOVERY_PROGRESS, "msctls_progress32", WS_BORDER, 40, 38, 222, 10
+    PUSHBUTTON      "", IDCANCEL, 207, 56, 55, 14, WS_TABSTOP
+END
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEOS          0x40004
+FILETYPE        0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Win2000DevCommunity"
+            VALUE "FileDescription",  "ExWrapper crash recovery and restart"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "ExWerFault"
+            VALUE "OriginalFilename", "ExWerFault.exe"
+            VALUE "ProductName",      "ExWrapper for Windows 2000"
+            VALUE "ProductVersion",   "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

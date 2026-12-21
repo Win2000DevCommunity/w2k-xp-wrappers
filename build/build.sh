@@ -161,6 +161,40 @@ for entry in $MODULES; do
     PES="$PES $name.dll"
 done
 
+echo "== ExWerFault.exe (Windows Vista's crash-time recovery and restart: the AeDebug crash handler) =="
+# A GUI program (no console window) that Windows 2000's UnhandledExceptionFilter
+# starts as the AeDebug debugger (the installer sets it, keeping what was there
+# for the hand-over): it runs a crashed program's recovery callback in the
+# program, hands the crash on to the previous debugger (Dr. Watson) or shows
+# Windows 2000's own "Application Error" message, and restarts the program
+# (modules/exwerfault/). It imports ExKernel's ExKernelWerpGetRecoveryRoutine
+# (exkernel.lib, from the module build above) and the kernel32 functions
+# ExWrapper adds (kernel32.lib); psapi, userenv, comctl32 and shell32 are loaded
+# when needed. Installed with the tools (%ProgramFiles%\ExWrapper).
+werfault_objects=""
+for werfault_source in exwerfault exwerfault_recovery exwerfault_handover exwerfault_restart; do
+    clang $CFLAGS -I../modules/exwerfault ../modules/exwerfault/$werfault_source.c -o $werfault_source.obj
+    werfault_objects="$werfault_objects $werfault_source.obj"
+done
+llvm-rc /I ../modules/exwerfault /FO exwerfault.res ../modules/exwerfault/exwerfault.rc
+lld-link $(echo "$LDEXE" | sed 's/subsystem:console/subsystem:windows/') $werfault_objects exwerfault.res \
+         kernel32.lib user32.lib advapi32.lib version.lib exkernel.lib /out:ExWerFault.exe
+PES="$PES ExWerFault.exe"
+
+echo "== werrecoverytest.exe (on-target test of Windows Vista's application recovery and restart) =="
+# WERTEST.EXE: kernel32's Vista names imported as a program built for Vista
+# imports them (the augmented kernel32's forwarders to ExKernel), ExNtdll's
+# system pointers through the augmented ntdll, ExKernel's interface to the crash
+# handler: Vista's block behind the PEB, its results and limits, the machine's
+# cookie, another process's registration, a recovery started remotely, and two
+# real crashes handled by ExWerFault (Dr. Watson as before; Windows 2000's own
+# "Application Error" message with no previous debugger), each restarted.
+# "WERTEST:" lines, console and COM1.
+clang $CFLAGS ../test/werrecoverytest.c -o werrecoverytest.obj
+lld-link $LDEXE werrecoverytest.obj kernel32.lib user32.lib advapi32.lib ntdll.lib exkernel.lib \
+         /out:werrecoverytest.exe
+PES="$PES werrecoverytest.exe"
+
 echo "== comptest.exe (comparative harness) =="
 clang $CFLAGS ../test/comptest.c -o comptest.obj
 lld-link $LDEXE comptest.obj kernel32.lib /out:comptest.exe
@@ -815,7 +849,7 @@ clang $CFLAGS ../test/attachconsoletest.c -o attachconsoletest.obj
 lld-link $LDEXE attachconsoletest.obj kernel32.lib /out:attachconsoletest.exe
 PES="$PES attachconsoletest.exe"
 
-echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process and handle information) =="
+echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process and handle information, the shared pointer cookie) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.
 # Kernel code must leave the floating-point / MMX / SSE state alone, so no
@@ -823,13 +857,14 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 # written under the kernel's structured exception handling (__try / __except,
 # -fasync-exceptions: ntoskrnl's _except_handler3); the image carries a
 # checksum (/release), which the loader fix-ups below keep right.
-for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_fastcall; do
+for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_fastcall exntos_cookie; do
     clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
           -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos \
           ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
          /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj exntos_fastcall.obj \
+         exntos_cookie.obj \
          ntoskrnl.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 

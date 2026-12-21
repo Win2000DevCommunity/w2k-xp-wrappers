@@ -380,6 +380,15 @@ forward 931 any GetThreadPreferredUILanguages ExNls.GetThreadPreferredUILanguage
 forward 932 any SetThreadPreferredUILanguages ExNls.SetThreadPreferredUILanguages
 forward 933 any FindNLSString ExNls.FindNLSString
 forward 934 any FindNLSStringEx ExNls.FindNLSStringEx
+forward 935 any RegisterApplicationRecoveryCallback ExKernel.RegisterApplicationRecoveryCallback
+forward 936 any UnregisterApplicationRecoveryCallback ExKernel.UnregisterApplicationRecoveryCallback
+forward 937 any GetApplicationRecoveryCallback ExKernel.GetApplicationRecoveryCallback
+forward 938 any ApplicationRecoveryInProgress ExKernel.ApplicationRecoveryInProgress
+forward 939 any ApplicationRecoveryFinished ExKernel.ApplicationRecoveryFinished
+forward 940 any RegisterApplicationRestart ExKernel.RegisterApplicationRestart
+forward 941 any UnregisterApplicationRestart ExKernel.UnregisterApplicationRestart
+forward 942 any GetApplicationRestartSettings ExKernel.GetApplicationRestartSettings
+forward 943 any WerpInitiateRemoteRecovery ExKernel.WerpInitiateRemoteRecovery
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW
@@ -562,6 +571,10 @@ forward 1240 any RtlRunOnceInitialize ExNtdll.RtlRunOnceInitialize
 forward 1241 any RtlRunOnceBeginInitialize ExNtdll.RtlRunOnceBeginInitialize
 forward 1242 any RtlRunOnceComplete ExNtdll.RtlRunOnceComplete
 forward 1243 any RtlRunOnceExecuteOnce ExNtdll.RtlRunOnceExecuteOnce
+forward 1244 any RtlEncodePointer ExNtdll.RtlEncodePointer
+forward 1245 any RtlDecodePointer ExNtdll.RtlDecodePointer
+forward 1246 any RtlEncodeSystemPointer ExNtdll.RtlEncodeSystemPointer
+forward 1247 any RtlDecodeSystemPointer ExNtdll.RtlDecodeSystemPointer
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk

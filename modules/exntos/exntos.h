@@ -26,6 +26,8 @@
  *                     every processor, its single-step, virtual-8086 and
  *                     sleep-state cases, and SharedUserData's SystemCall and
  *                     SystemCallReturn from the machine's ntdll
+ *   exntos_cookie.c   SharedUserData's Cookie, the machine-wide cookie of
+ *                     ntdll's RtlEncodeSystemPointer (Windows XP SP2, Vista)
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -332,5 +334,9 @@ void     ExnStopFastSystemCalls(void);
    which unloads nothing (exntos_fastcall.c calls it once Windows XP's fast
    system calls are in service; see STOPPING there). */
 void     ExnKeepLoadedUntilRestart(void);
+
+/* exntos_cookie.c: SharedUserData->Cookie, set once at load as Windows XP SP2's
+   and Vista's kernels set it (kept when the driver stops). */
+void     ExnInitializeSystemCookie(void);
 
 #endif /* EXNTOS_H */

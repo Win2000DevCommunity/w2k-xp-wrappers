@@ -98,6 +98,11 @@ typedef enum {
                                 NtQuerySystemInformation) */
     EX_STR_V_SESSION_NOTIFY, /* verify label: ExWinlogon.dll registered with winlogon
                                 (Windows XP's session-change notifications) */
+    EX_STR_WER_RECOVERING,   /* ExWerFault: Windows Vista's recovery window, "%s" the
+                                crashed program's name ("... is attempting to recover
+                                your information...") */
+    EX_STR_V_CRASH_RECOVERY, /* verify label: ExWerFault.exe registered as the AeDebug
+                                crash handler (Vista's application recovery and restart) */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -197,6 +202,8 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Windows XP Network Location Awareness (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Windows XP kernel features (SSE2, fast system calls, process information)",
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP session-change notifications",
+    [EX_STR_WER_RECOVERING] = L"%s is attempting to recover your information...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista application recovery and restart",
 };
 
 /* French. */
@@ -283,6 +290,8 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Connaissance des emplacements r\u00e9seau de Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Fonctionnalit\u00e9s du noyau de Windows XP (SSE2, appels syst\u00e8me rapides, informations sur les processus)",
     [EX_STR_V_SESSION_NOTIFY] = L"Notifications de changement de session de Windows XP",
+    [EX_STR_WER_RECOVERING] = L"%s tente de r\u00e9cup\u00e9rer vos informations...",
+    [EX_STR_V_CRASH_RECOVERY] = L"R\u00e9cup\u00e9ration et red\u00e9marrage des applications de Windows Vista",
 };
 
 /* German. */
@@ -369,6 +378,8 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Netzwerkspeicherorterkennung von Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Kernelfunktionen von Windows XP (SSE2, schnelle Systemaufrufe, Prozessinformationen)",
     [EX_STR_V_SESSION_NOTIFY] = L"Sitzungs\u00e4nderungsbenachrichtigungen von Windows XP",
+    [EX_STR_WER_RECOVERING] = L"%s versucht, Ihre Informationen wiederherzustellen...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Anwendungswiederherstellung und -neustart von Windows Vista",
 };
 
 /* Spanish. */
@@ -453,6 +464,8 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Reconocimiento de ubicaci\u00f3n de red de Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Funciones del n\u00facleo de Windows XP (SSE2, llamadas r\u00e1pidas al sistema, informaci\u00f3n de procesos)",
     [EX_STR_V_SESSION_NOTIFY] = L"Notificaciones de cambio de sesi\u00f3n de Windows XP",
+    [EX_STR_WER_RECOVERING] = L"%s est\u00e1 intentando recuperar su informaci\u00f3n...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Recuperaci\u00f3n y reinicio de aplicaciones de Windows Vista",
 };
 
 /* Italian. */
@@ -537,6 +550,8 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Riconoscimento posizione di rete di Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Funzionalit\u00e0 del kernel di Windows XP (SSE2, chiamate di sistema rapide, informazioni sui processi)",
     [EX_STR_V_SESSION_NOTIFY] = L"Notifiche di modifica della sessione di Windows XP",
+    [EX_STR_WER_RECOVERING] = L"%s sta tentando di recuperare le informazioni...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Ripristino e riavvio delle applicazioni di Windows Vista",
 };
 
 /* Portuguese. */
@@ -621,6 +636,8 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Reconhecimento de local de rede do Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Recursos do kernel do Windows XP (SSE2, chamadas r\u00e1pidas ao sistema, informa\u00e7\u00f5es de processos)",
     [EX_STR_V_SESSION_NOTIFY] = L"Notifica\u00e7\u00f5es de altera\u00e7\u00e3o de sess\u00e3o do Windows XP",
+    [EX_STR_WER_RECOVERING] = L"%s est\u00e1 tentando recuperar suas informa\u00e7\u00f5es...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Recupera\u00e7\u00e3o e reinicializa\u00e7\u00e3o de aplicativos do Windows Vista",
 };
 
 /* Dutch. */
@@ -705,6 +722,8 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Netwerklocatieherkenning van Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Kernelfuncties van Windows XP (SSE2, snelle systeemaanroepen, procesgegevens)",
     [EX_STR_V_SESSION_NOTIFY] = L"Meldingen van sessiewijzigingen van Windows XP",
+    [EX_STR_WER_RECOVERING] = L"%s probeert uw gegevens te herstellen...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Herstel en opnieuw starten van toepassingen van Windows Vista",
 };
 
 /* Russian. */
@@ -789,6 +808,8 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"\u041e\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u0438\u0435 \u0441\u0435\u0442\u0435\u0432\u043e\u0433\u043e \u0440\u0430\u0441\u043f\u043e\u043b\u043e\u0436\u0435\u043d\u0438\u044f Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"\u0424\u0443\u043d\u043a\u0446\u0438\u0438 \u044f\u0434\u0440\u0430 Windows XP (SSE2, \u0431\u044b\u0441\u0442\u0440\u044b\u0435 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0435 \u0432\u044b\u0437\u043e\u0432\u044b, \u0441\u0432\u0435\u0434\u0435\u043d\u0438\u044f \u043e \u043f\u0440\u043e\u0446\u0435\u0441\u0441\u0430\u0445)",
     [EX_STR_V_SESSION_NOTIFY] = L"\u0423\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u044f Windows XP \u043e\u0431 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0438 \u0441\u0435\u0430\u043d\u0441\u0430",
+    [EX_STR_WER_RECOVERING] = L"%s \u043f\u044b\u0442\u0430\u0435\u0442\u0441\u044f \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0432\u0430\u0448\u0438 \u0434\u0430\u043d\u043d\u044b\u0435...",
+    [EX_STR_V_CRASH_RECOVERY] = L"\u0412\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0438 \u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u043a \u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0439 Windows Vista",
 };
 
 /* Polish. */
@@ -873,6 +894,8 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Rozpoznawanie lokalizacji sieci systemu Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Funkcje j\u0105dra systemu Windows XP (SSE2, szybkie wywo\u0142ania systemowe, informacje o procesach)",
     [EX_STR_V_SESSION_NOTIFY] = L"Powiadomienia o zmianie sesji systemu Windows XP",
+    [EX_STR_WER_RECOVERING] = L"%s pr\u00f3buje odzyska\u0107 informacje...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Odzyskiwanie i ponowne uruchamianie aplikacji systemu Windows Vista",
 };
 
 /* Turkish. */
@@ -957,6 +980,8 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Windows XP A\u011f Konumu Tan\u0131ma (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \u00e7ekirdek \u00f6zellikleri (SSE2, h\u0131zl\u0131 sistem \u00e7a\u011fr\u0131lar\u0131, i\u015flem bilgileri)",
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP oturum de\u011fi\u015fikli\u011fi bildirimleri",
+    [EX_STR_WER_RECOVERING] = L"%s bilgilerinizi kurtarmaya \u00e7al\u0131\u015f\u0131yor...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista uygulama kurtarma ve yeniden ba\u015flatma",
 };
 
 /* Japanese. */
@@ -1041,6 +1066,8 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Windows XP \u306e\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u4f4d\u7f6e\u8a8d\u8b58 (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \u306e\u30ab\u30fc\u30cd\u30eb\u6a5f\u80fd (SSE2\u3001\u9ad8\u901f\u30b7\u30b9\u30c6\u30e0 \u30b3\u30fc\u30eb\u3001\u30d7\u30ed\u30bb\u30b9\u60c5\u5831)",
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \u306e\u30bb\u30c3\u30b7\u30e7\u30f3\u5909\u66f4\u901a\u77e5",
+    [EX_STR_WER_RECOVERING] = L"%s \u306f\u60c5\u5831\u3092\u56de\u5fa9\u3057\u3088\u3046\u3068\u3057\u3066\u3044\u307e\u3059...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u306e\u30a2\u30d7\u30ea\u30b1\u30fc\u30b7\u30e7\u30f3\u306e\u56de\u5fa9\u3068\u518d\u8d77\u52d5",
 };
 
 /* Korean. */
@@ -1125,6 +1152,8 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Windows XP \ub124\ud2b8\uc6cc\ud06c \uc704\uce58 \uc778\uc2dd (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \ucee4\ub110 \uae30\ub2a5 (SSE2, \ube60\ub978 \uc2dc\uc2a4\ud15c \ud638\ucd9c, \ud504\ub85c\uc138\uc2a4 \uc815\ubcf4)",
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \uc138\uc158 \ubcc0\uacbd \uc54c\ub9bc",
+    [EX_STR_WER_RECOVERING] = L"%s\uc5d0\uc11c \uc815\ubcf4\ub97c \ubcf5\uad6c\ud558\ub294 \uc911\uc785\ub2c8\ub2e4...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \uc751\uc6a9 \ud504\ub85c\uadf8\ub7a8 \ubcf5\uad6c \ubc0f \ub2e4\uc2dc \uc2dc\uc791",
 };
 
 /* Chinese (Simplified). */
@@ -1209,6 +1238,8 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Windows XP \u7f51\u7edc\u4f4d\u7f6e\u611f\u77e5 (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \u5185\u6838\u529f\u80fd (SSE2\u3001\u5feb\u901f\u7cfb\u7edf\u8c03\u7528\u3001\u8fdb\u7a0b\u4fe1\u606f)",
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \u4f1a\u8bdd\u66f4\u6539\u901a\u77e5",
+    [EX_STR_WER_RECOVERING] = L"%s \u6b63\u5728\u5c1d\u8bd5\u6062\u590d\u60a8\u7684\u4fe1\u606f...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u5e94\u7528\u7a0b\u5e8f\u6062\u590d\u548c\u91cd\u65b0\u542f\u52a8",
 };
 
 /* Chinese (Traditional). */
@@ -1293,6 +1324,8 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"Windows XP \u7db2\u8def\u4f4d\u7f6e\u611f\u77e5 (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"Windows XP \u6838\u5fc3\u529f\u80fd (SSE2\u3001\u5feb\u901f\u7cfb\u7d71\u547c\u53eb\u3001\u8655\u7406\u7a0b\u5e8f\u8cc7\u8a0a)",
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \u5de5\u4f5c\u968e\u6bb5\u8b8a\u66f4\u901a\u77e5",
+    [EX_STR_WER_RECOVERING] = L"%s \u6b63\u5728\u5617\u8a66\u5fa9\u539f\u60a8\u7684\u8cc7\u8a0a...",
+    [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u61c9\u7528\u7a0b\u5f0f\u5fa9\u539f\u8207\u91cd\u65b0\u555f\u52d5",
 };
 
 /* Arabic. */
@@ -1377,6 +1410,8 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_V_NLA] = L"\u0627\u0644\u062a\u0639\u0631\u0641 \u0639\u0644\u0649 \u0645\u0648\u0642\u0639 \u0627\u0644\u0634\u0628\u0643\u0629 \u0641\u064a Windows XP (NLA)",
     [EX_STR_V_KERNEL_FEATURES] = L"\u0645\u064a\u0632\u0627\u062a \u0646\u0648\u0627\u0629 Windows XP (SSE2\u060c \u0627\u0633\u062a\u062f\u0639\u0627\u0621\u0627\u062a \u0627\u0644\u0646\u0638\u0627\u0645 \u0627\u0644\u0633\u0631\u064a\u0639\u0629\u060c \u0645\u0639\u0644\u0648\u0645\u0627\u062a \u0627\u0644\u0639\u0645\u0644\u064a\u0627\u062a)",
     [EX_STR_V_SESSION_NOTIFY] = L"\u0625\u0634\u0639\u0627\u0631\u0627\u062a \u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u062c\u0644\u0633\u0629 \u0641\u064a Windows XP",
+    [EX_STR_WER_RECOVERING] = L"\u064a\u062d\u0627\u0648\u0644 %s \u0627\u0633\u062a\u0631\u062f\u0627\u062f \u0645\u0639\u0644\u0648\u0645\u0627\u062a\u0643...",
+    [EX_STR_V_CRASH_RECOVERY] = L"\u0627\u0633\u062a\u0631\u062f\u0627\u062f \u062a\u0637\u0628\u064a\u0642\u0627\u062a Windows Vista \u0648\u0625\u0639\u0627\u062f\u0629 \u062a\u0634\u063a\u064a\u0644\u0647\u0627",
 };
 
 /* Table of tables, indexed by EX_LANG. */

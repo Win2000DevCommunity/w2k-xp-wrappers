@@ -45,6 +45,9 @@ ExCreateCallback@16
 ExRegisterCallback@12
 ExUnregisterCallback@4
 KeDelayExecutionThread@12
+KeQuerySystemTime@4
+KeQueryInterruptTime@0
+KeQueryTickCount@4
 PsSetCreateProcessNotifyRoutine@8
 PsProcessType DATA
 MmSectionObjectType DATA

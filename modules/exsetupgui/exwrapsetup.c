@@ -16,7 +16,7 @@
       because they are KnownDLLs and cannot be swapped while Windows is running;
       the originals are backed up first so the uninstaller can restore them.
     * The tools -> %ProgramFiles%\ExWrapper  (ExSpoof, ExSpoofGui, ExCompatCfg,
-      ExSvcAcctd, ExSvcHost), and a copy of this program so the uninstaller
+      ExSvcAcctd, ExSvcHost, ExWerFault), and a copy of this program so the uninstaller
       remains available after the source media is gone.
     * Windows XP SP3's SHA-2 hashes and RSA signatures (and the SERIALNUMBER
       name attribute) in crypt32's algorithm table, registered through
@@ -38,6 +38,9 @@
     * Windows Installer 4.5: the installer LAUNCHES the separate Microsoft
       redistributable (shipped alongside, not merged into our files) under the
       version spoof and waits for it, then verifies msi.dll really became 4.5.
+    * Windows Vista's application recovery and restart: the crash handler
+      ExWerFault (a tool) as the AeDebug debugger, the debugger that was set
+      before recorded and handed every crash on (Section 10i).
     * Start Menu shortcuts: the spoofer (ExSpoofGui) and an uninstall entry.
     * Add/Remove Programs registration, so it appears and uninstalls normally.
 
@@ -3695,6 +3698,162 @@ static void RemoveSessionNotifications(void)
 }
 
 /*===========================================================================
+  Section 10i -- Windows Vista's application recovery and restart: ExWerFault
+  as the AeDebug crash handler (modules/exwerfault/).
+
+  A program built for Windows Vista registers a recovery callback and a
+  restart command line (ExKernel keeps them, exkernel_apprecovery.c); when it
+  crashes, Vista runs the callback, ends the program and starts it again.
+  Windows 2000's UnhandledExceptionFilter starts the debugger of the AeDebug
+  key (HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug) -- without
+  asking when "Auto" is "1", from the Cancel button of its "Application
+  Error" message otherwise -- with "Debugger" formatted with the process ID
+  and an event. ExWerFault.exe, among the tools, becomes that debugger:
+      Debugger = "<install dir>\ExWerFault.exe" -p %ld -e %ld
+  and hands each crash on, after the recovery, to what was there before
+  (exwerfault_handover.c), which this install records under
+  SOFTWARE\ExWrapper\AeDebug: PreviousDebugger / PreviousAuto and whether each
+  value existed (PreviousDebuggerPresent / PreviousAutoPresent).
+    * "Auto" becomes "1" when the previous debugger started without asking
+      (Windows 2000's Dr. Watson, the usual case) or when there was none
+      (ExWerFault then shows Windows 2000's own "Application Error" message);
+    * a previous debugger that asked first keeps its "Auto": Windows 2000
+      still asks, and the Cancel button reaches that debugger through
+      ExWerFault.
+  An upgrade finds ExWerFault already there and keeps the record of the first
+  installation. The uninstall puts the recorded values back -- a value that
+  did not exist is removed -- while the key still names ExWerFault; a
+  debugger another program set since is left alone. The command is at most
+  255 characters, as Windows 2000 reads it (GetProfileStringA).
+===========================================================================*/
+#define AEDEBUG_KEY               L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug"
+#define CRASH_HANDLER_RECORD_KEY  L"SOFTWARE\\ExWrapper\\AeDebug"
+#define CRASH_HANDLER_FILE        L"ExWerFault.exe"
+#define AEDEBUG_COMMAND_LIMIT     255
+
+/* A REG_SZ / REG_EXPAND_SZ value of an HKLM key; FALSE when it is absent. */
+static BOOL ReadHklmText(const WCHAR *subKey, const WCHAR *name, WCHAR *value, DWORD capacity)
+{
+    HKEY key;
+    DWORD type = 0, size = (capacity - 1) * sizeof(WCHAR);
+    LONG status;
+    value[0] = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return FALSE;
+    status = RegQueryValueExW(key, name, 0, &type, (BYTE *)value, &size);
+    RegCloseKey(key);
+    if (status != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) { value[0] = 0; return FALSE; }
+    value[size / sizeof(WCHAR)] = 0;
+    return TRUE;
+}
+
+/* A REG_DWORD value of an HKLM key, 0 when it is absent. */
+static DWORD ReadHklmDword(const WCHAR *subKey, const WCHAR *name)
+{
+    HKEY key;
+    DWORD type = 0, value = 0, size = sizeof(value);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return 0;
+    if (RegQueryValueExW(key, name, 0, &type, (BYTE *)&value, &size) != ERROR_SUCCESS || type != REG_DWORD)
+        value = 0;
+    RegCloseKey(key);
+    return value;
+}
+
+/* TRUE when an AeDebug command starts ExWerFault (its first word's file name). */
+static BOOL AeDebugCommandIsOurs(const WCHAR *command)
+{
+    static WCHAR program[520];
+    const WCHAR *start = command, *end, *position;
+    ULONG length, i;
+    while (*start == L' ' || *start == L'\t') start++;
+    if (*start == L'"') { start++; for (end = start; *end && *end != L'"'; end++) { } }
+    else { for (end = start; *end && *end != L' ' && *end != L'\t'; end++) { } }
+    for (position = start; position < end; position++)
+        if (*position == L'\\' || *position == L'/' || *position == L':') start = position + 1;
+    length = (ULONG)(end - start);
+    if (length >= 520) return FALSE;
+    for (i = 0; i < length; i++) program[i] = start[i];
+    program[length] = 0;
+    return WSameFileName(program, CRASH_HANDLER_FILE);
+}
+
+static void InstallCrashHandler(HKEY record)
+{
+    static WCHAR handlerPath[520], command[600], currentDebugger[600], currentAuto[16];
+    BOOL debuggerPresent, autoPresent, registered = FALSE;
+    ULONG p = 0;
+    HKEY aeDebug, recordKey;
+
+    PathJoin(handlerPath, g_installDir, CRASH_HANDLER_FILE);
+    if (!FileExists(handlerPath)) return;                    /* a package without it */
+    command[p++] = L'"'; WAppend(command, &p, handlerPath); command[p++] = L'"';
+    WAppendAscii(command, &p, " -p %ld -e %ld");
+    command[p] = 0;
+    if (WLen(command) > AEDEBUG_COMMAND_LIMIT) {
+        TrustLog("crash handler: the AeDebug command would be longer than Windows 2000 reads; not registered");
+        LogResult(EX_STR_V_CRASH_RECOVERY, FALSE);
+        g_problems++;
+        return;
+    }
+
+    debuggerPresent = ReadHklmText(AEDEBUG_KEY, L"Debugger", currentDebugger, 600);
+    autoPresent = ReadHklmText(AEDEBUG_KEY, L"Auto", currentAuto, 16);
+    if (!OpenHklmWrite(AEDEBUG_KEY, &aeDebug)) {
+        LogResult(EX_STR_V_CRASH_RECOVERY, FALSE);
+        g_problems++;
+        return;
+    }
+    if (debuggerPresent && AeDebugCommandIsOurs(currentDebugger)) {
+        /* An upgrade: the record of the first installation stays; only the
+           command is written again (the install folder may differ). */
+        TrustLog("crash handler: ExWerFault already the AeDebug debugger (record kept)");
+    } else if (OpenHklmWrite(CRASH_HANDLER_RECORD_KEY, &recordKey)) {
+        RegSetDword(recordKey, L"PreviousDebuggerPresent", debuggerPresent ? 1u : 0u);
+        RegSetDword(recordKey, L"PreviousAutoPresent", autoPresent ? 1u : 0u);
+        if (debuggerPresent) RegSetSz(recordKey, L"PreviousDebugger", currentDebugger);
+        else RegDeleteValueW(recordKey, L"PreviousDebugger");
+        if (autoPresent) RegSetSz(recordKey, L"PreviousAuto", currentAuto);
+        else RegDeleteValueW(recordKey, L"PreviousAuto");
+        RegCloseKey(recordKey);
+        /* Windows 2000 asks first only for a debugger that asked before
+           ("Auto" not "1": a missing "Auto" reads as "0"). */
+        if (!debuggerPresent || (autoPresent && currentAuto[0] == L'1' && currentAuto[1] == 0))
+            RegSetSz(aeDebug, L"Auto", L"1");
+        TrustLog(debuggerPresent ? "crash handler: the previous AeDebug debugger recorded"
+                                 : "crash handler: no previous AeDebug debugger");
+    }
+    registered = RegSetValueExW(aeDebug, L"Debugger", 0, REG_SZ, (const BYTE *)command,
+                                (WLen(command) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+    RegCloseKey(aeDebug);
+    if (record) RegSetDword(record, L"CrashHandler", registered ? 1u : 0u);
+    TrustLog(registered ? "crash handler: ExWerFault registered as the AeDebug debugger"
+                        : "crash handler: the AeDebug debugger could not be set");
+    LogResult(EX_STR_V_CRASH_RECOVERY, registered);
+    if (!registered) g_problems++;
+}
+
+static void RemoveCrashHandler(void)
+{
+    static WCHAR currentDebugger[600], previous[600];
+    HKEY aeDebug;
+
+    if (!ReadHklmText(AEDEBUG_KEY, L"Debugger", currentDebugger, 600) || !AeDebugCommandIsOurs(currentDebugger))
+        return;                                              /* not ExWerFault's (any more) */
+    if (!OpenHklmWrite(AEDEBUG_KEY, &aeDebug)) return;
+    if (ReadHklmDword(CRASH_HANDLER_RECORD_KEY, L"PreviousDebuggerPresent") == 1 &&
+        ReadHklmText(CRASH_HANDLER_RECORD_KEY, L"PreviousDebugger", previous, 600))
+        RegSetSz(aeDebug, L"Debugger", previous);
+    else
+        RegDeleteValueW(aeDebug, L"Debugger");
+    if (ReadHklmDword(CRASH_HANDLER_RECORD_KEY, L"PreviousAutoPresent") == 1 &&
+        ReadHklmText(CRASH_HANDLER_RECORD_KEY, L"PreviousAuto", previous, 16))
+        RegSetSz(aeDebug, L"Auto", previous);
+    else
+        RegDeleteValueW(aeDebug, L"Auto");
+    RegCloseKey(aeDebug);
+    TrustLog("crash handler: the previous AeDebug settings put back");
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -3810,6 +3969,9 @@ static void DoInstall(void)
         PathJoin(dstSelf, g_installDir, L"ExWrapperSetup.exe");
         CopyOne(g_selfPath, dstSelf);
     }
+    /* ... and the crash handler among them made the AeDebug debugger: Windows
+       Vista's application recovery and restart (Section 10i). */
+    InstallCrashHandler(rec);
     ProgressStep();
 
     /* ---- Step 4: register the compatibility resident (ExCompat/AppInit) ---- */
@@ -4355,6 +4517,7 @@ static void DoUninstall(void)
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
     RemoveKernelDriver();                                  /* Section 10g */
     RemoveSessionNotifications();                          /* Section 10h */
+    RemoveCrashHandler();                                  /* Section 10i */
     ProgressStep();
 
     /* ---- 3. Put Windows' own files back: the augmented system DLLs and the

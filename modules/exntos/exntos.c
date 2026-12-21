@@ -70,6 +70,14 @@
  * for handles, SystemExtendedHandleInformation (class 64,
  * exntos_handleinfo.c).
  *
+ * THE SHARED POINTER COOKIE (DEFERRED_LOWLEVEL.md, A17)
+ * ----------------------------------------------------
+ * KUSER_SHARED_DATA.Cookie (0x7FFE0330), the cookie of ntdll's
+ * RtlEncodeSystemPointer that is the same in every process -- what lets
+ * Windows Vista's kernel32 decode another process's application-recovery
+ * callback -- set once, at load, as Windows XP SP2's and Vista's kernels set
+ * it (exntos_cookie.c). It stays set when the driver stops.
+ *
  * BUILD
  * -----
  * build/build.sh: clang for i686 with no MMX/SSE code generation (kernel code
@@ -220,6 +228,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     g_driverObject = driverObject;
     /* The unload routine first: the fast system calls may take it away again. */
     *(PVOID *)((UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_UNLOAD) = (PVOID)ExnUnload;
+    ExnInitializeSystemCookie();            /* before the first user-mode program */
     ApplyProcessorFeatures();
     ExnStartInformationDevice(driverObject);
     ExnStartFastSystemCalls();

@@ -118,3 +118,7 @@ UpdateWindow@4
 SetWindowRgn@12
 MsgWaitForMultipleObjects@20
 LockWorkStation@0
+SetTimer@16
+KillTimer@8
+LoadIconW@8
+MB_GetString@4

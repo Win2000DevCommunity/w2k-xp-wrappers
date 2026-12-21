@@ -421,14 +421,28 @@ VOID WINAPI ExNtdllRtlGetNtVersionNumbers(PULONG Major, PULONG Minor, PULONG Bui
   Pointer obfuscation (RtlEncodePointer / RtlDecodePointer and the System
   variants).
 
-  A pointer is XORed with a per-process cookie and bit-rotated; decoding is the
-  exact inverse. The cookie is generated once at load time, which is all the
-  contract requires: a value produced by Encode is only ever consumed by Decode
-  in the same process. (The native "System" variants share a machine-wide
-  cookie so a value can cross processes; that is not reproducible from user
-  mode on Windows 2000, so the System forms here round-trip within one process
-  only -- correct for the overwhelmingly common same-process use.)
+  A pointer is XORed with a cookie and rotated right by the cookie's low five
+  bits; decoding is the exact inverse -- Windows Vista SP2's ntdll
+  (RtlEncodeSystemPointer 77EF8B18, RtlDecodeSystemPointer 77F09BA6).
+
+  The plain forms use a cookie of this process, generated once at load: a
+  value they encode is only ever decoded in the same process.
+
+  The System forms use the machine's cookie, KUSER_SHARED_DATA.Cookie
+  (0x7FFE0330): the same in every process, so a value encoded in one process
+  decodes in another -- what Windows Vista's GetApplicationRecoveryCallback
+  does with another process's recovery callback. Windows 2000's kernel has no
+  such word; ExNtos.sys sets it at system start as Windows XP SP2's and Vista's
+  kernels do (modules/exntos/exntos_cookie.c), and it never changes before the
+  next restart. ExNtdll takes it once, when it loads into the process, so that
+  every value the process encodes and decodes uses one cookie for its whole
+  life. Where the word is still zero -- ExNtos.sys not running, or a process
+  started before the driver was first started without a restart -- the System
+  forms fall back to a second cookie of this process (values then round-trip
+  within the process only).
 ===========================================================================*/
+#define EXN_SHARED_DATA_COOKIE  ((const volatile ULONG *)0x7FFE0330)   /* KUSER_SHARED_DATA.Cookie */
+
 static ULONG g_pointerCookie;
 static ULONG g_systemCookie;
 
@@ -1695,7 +1709,11 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         seed ^= GetCurrentProcessId() * 0x9E3779B1u;         /* golden-ratio mix */
         seed ^= (ULONG)(ULONG_PTR)&g_pointerCookie;
         g_pointerCookie = seed ? seed : 0xA5A5A5A5u;
-        g_systemCookie  = g_pointerCookie * 0x85EBCA6Bu + 0xC2B2AE35u;
+        /* The machine's cookie when ExNtos.sys has set it (see "Pointer
+           obfuscation" above), else one more of this process. */
+        g_systemCookie  = *EXN_SHARED_DATA_COOKIE;
+        if (g_systemCookie == 0)
+            g_systemCookie = g_pointerCookie * 0x85EBCA6Bu + 0xC2B2AE35u;
     } else if (reason == DLL_THREAD_DETACH) {
         ExNtdllKeyedEventThreadDetach();           /* close this thread's park event */
     } else if (reason == DLL_PROCESS_DETACH) {

@@ -454,6 +454,17 @@ VISTA_NLS_KERNEL32 = (
     # (modules/exnls/exnls_findnls.c, exnls_sorttables.c).
     "FindNLSString", "FindNLSStringEx")
 
+# Windows Vista's application recovery and restart registration: Vista's
+# block behind the PEB (offset 0x230), kept by ExKernel as Vista's kernel32
+# keeps it (modules/exkernel/exkernel_apprecovery.c), and the thread entry the
+# crash handler (ExWerFault.exe) starts in a crashed program to run its
+# recovery callback, which Vista's kernel32 exports for its WerFault.
+VISTA_RECOVERY_KERNEL32 = (
+    "RegisterApplicationRecoveryCallback", "UnregisterApplicationRecoveryCallback",
+    "GetApplicationRecoveryCallback", "ApplicationRecoveryInProgress", "ApplicationRecoveryFinished",
+    "RegisterApplicationRestart", "UnregisterApplicationRestart", "GetApplicationRestartSettings",
+    "WerpInitiateRemoteRecovery")
+
 FORWARDERS = {
     "KERNEL32.DLL": [(name, "ExKernel." + name) for name in ACTIVATION_CONTEXTS + (
         "GetDllDirectoryA", "GetDllDirectoryW", "GetThreadIOPendingFlag", "IsProcessInJob",
@@ -483,7 +494,8 @@ FORWARDERS = {
         (name, "ExKernel." + name) for name in (
             "CreateEventExW", "CreateEventExA", "CreateMutexExW", "CreateMutexExA",
             "CreateSemaphoreExW", "CreateSemaphoreExA", "CreateWaitableTimerExW", "CreateWaitableTimerExA")] + [
-        (name, "ExNls." + name) for name in VISTA_NLS_KERNEL32],
+        (name, "ExNls." + name) for name in VISTA_NLS_KERNEL32] + [
+        (name, "ExKernel." + name) for name in VISTA_RECOVERY_KERNEL32],
     "ADVAPI32.DLL": [(name, "ExAdvapi." + name) for name in (
         "CredWriteW", "CredReadW", "CredEnumerateW", "CredEnumerateA", "CredDeleteW",
         "CredRenameW", "CredRenameA", "CredMarshalCredentialW", "CredMarshalCredentialA",
@@ -637,7 +649,14 @@ FORWARDERS = {
         (name, RoutineEntry(FAST_SYSTEM_CALL, FAST_SYSTEM_CALL.entry_offset(name)))
         for name in ("KiFastSystemCall", "KiFastSystemCallRet", "KiIntSystemCall")] + [
         # Windows Vista's synchronization primitives (VISTA_SYNC_NTDLL, above).
-        (name, "ExNtdll." + name) for name in VISTA_SYNC_NTDLL],
+        (name, "ExNtdll." + name) for name in VISTA_SYNC_NTDLL] + [
+        # Windows XP SP2's pointer encoding, which XP's and Vista's ntdll
+        # export by name (kernel32's EncodePointer is ExKernel's): the System
+        # forms over the machine's cookie, SharedUserData->Cookie, which
+        # ExNtos.sys sets as XP SP2's and Vista's kernels set it
+        # (modules/exntdll/exntdll.c, modules/exntos/exntos_cookie.c).
+        (name, "ExNtdll." + name) for name in (
+            "RtlEncodePointer", "RtlDecodePointer", "RtlEncodeSystemPointer", "RtlDecodeSystemPointer")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).

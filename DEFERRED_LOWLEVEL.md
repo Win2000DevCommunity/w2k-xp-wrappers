@@ -898,6 +898,45 @@ LoadLibrary / FreeLibrary pair leaves all three mapped and working.
 
 ---
 
+### A17. SharedUserData->Cookie: the machine's pointer-encoding cookie -- DONE in KERNEL MODE (ExNtos.sys + ExNtdll, 2026-12-21)
+`ntdll`: RtlEncodeSystemPointer / RtlDecodeSystemPointer over a cookie that is the same in every
+process (`modules/exntos/exntos_cookie.c`, `modules/exntdll/exntdll.c`), and the augmented ntdll
+now exports Windows XP SP2's four pointer routines by name (RtlEncodePointer, RtlDecodePointer,
+RtlEncodeSystemPointer, RtlDecodeSystemPointer -> ExNtdll).
+
+**Why it needs the kernel.** Windows XP SP2 added pointer encoding: RtlEncodePointer mixes a pointer
+with its own process's cookie, RtlEncodeSystemPointer with KUSER_SHARED_DATA.Cookie -- read-only at
+0x7FFE0330 in every process, written by the kernel at 0xFFDF0330 -- so that a pointer encoded in one
+process decodes in another. Windows Vista's kernel32 relies on that: it stores a program's
+application-recovery callback encoded with RtlEncodeSystemPointer in the program's own memory, and
+GetApplicationRecoveryCallback, given another process's handle, decodes it with its own view of the
+same cookie (B21). Windows 2000's kernel has no such word -- its KUSER_SHARED_DATA ends before 0x330,
+and none of its kernels (uniprocessor and multiprocessor, SP4 and Update Rollup 1), win32k, ntdll or
+kernel32 reads or writes it -- and user mode cannot write that page. ExNtdll used a second cookie of
+its own process for the System forms, so values round-tripped within one process only.
+
+**What the kernels do, and what ExNtos.sys does.** Windows XP SP3's ntoskrnl (5.1.2600.5512, the
+ProcessCookie path of NtQueryInformationProcess, 0x4E7AB8) and Windows Vista SP2's (6.0.6002.18005,
+0x617AFF) set the word once, from KeQuerySystemTime, per-processor KPRCB counters, a stack address
+and (Vista) the time-stamp counter, XORed, stored with a LOCK CMPXCHG from zero and, in Vista,
+repeated while it is still zero; it never changes before the next restart. ExNtos.sys does the same
+at load -- system start, before the first user-mode program -- from the system time, the interrupt
+time, the tick count, RDTSC where Windows 2000's own kernel reports it (ProcessorFeatures[8]), the
+current thread and process and a stack address. A word already set is kept; stopping the driver
+leaves it (values encoded with it live on in the running processes). Vista's encoding is kept:
+`ROR(pointer XOR cookie, cookie & 31)` (ntdll 77EF8B18 / 77F09BA6; Windows XP's is a plain XOR, and
+both sides of every value on this machine use the same one).
+
+**ExNtdll takes the word when it loads into a process** and keeps it for the process's life, so
+everything one process encodes and decodes uses one cookie; where the word is still zero (the driver
+not running, or a process that started before the driver was first started without a restart) the
+System forms fall back to a second cookie of that process.
+
+**Validation.** WERTEST's `cookie` check (the word set, RtlEncodeSystemPointer equal to Vista's
+formula over it, the round trip) and `crossprocess` (another process's recovery callback decoded
+here) on the Windows 2000 VM after an upgrade through ExWrapperSetup; the ExNtdll host tests
+(12,848 / 10,948 / 2,032 / 24,742 / 123,086 checks) and the ExNtos host tests unchanged.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
@@ -1653,6 +1692,116 @@ LCID and by name plus Vista's error cases. On the Windows 2000 SP4 + Rollup 1 VM
 through ExWrapperSetup, 2026-12-21: one processor and two processors, VISTANLS pass=11 fail=0
 (570 cases checked by LCID and by name, the 30 of Hungarian technical refused with their locale,
 which an English Windows 2000 does not serve), PINTEST pass=2, VISTASYN pass=20.
+
+### B21. Windows Vista's application recovery and restart -- DONE (Vista SP2's registration in ExKernel, its crash-time recovery and restart in ExWerFault, the AeDebug crash handler; 2026-12-21)
+`kernel32`: RegisterApplicationRecoveryCallback, UnregisterApplicationRecoveryCallback,
+GetApplicationRecoveryCallback, ApplicationRecoveryInProgress, ApplicationRecoveryFinished,
+RegisterApplicationRestart, UnregisterApplicationRestart, GetApplicationRestartSettings and
+WerpInitiateRemoteRecovery (`modules/exkernel/exkernel_apprecovery.c`; the augmented kernel32
+forwards all nine to ExKernel), and the crash handler **ExWerFault.exe** (`modules/exwerfault/`),
+which the installer makes the AeDebug debugger (`exwrapsetup.c` Section 10i). A program built for
+Vista tells Windows how to save the user's work and how to start it again after a crash; a program
+that imports these functions did not even start on Windows 2000.
+
+**The registration is Vista's own** (kernel32 6.0.6002.18005, read with Microsoft's symbols:
+RegisterApplicationRecoveryCallback 77E8F492, WerpRegisterRecovery 77EAF45C, WerpRegisterRestart
+77E0BD88, WerpInitPEBStore 77E0B7AC, WerpGetHeaderFromProcess 77EAF9C2, WerpGetRestartCommandLine
+77EAFC29, WerpGetRecoveryRoutine 77EAFD7B, WerpRecoveryInProgress 77EAFF49, WerpRecoveryFinished
+77EAFFFF, WerpInitiateRecovery 77EB0169, ...). Everything lives in one 0x10C8-byte block of the
+program's own memory that the PEB points to (PEB.WerRegistrationData, offset 0x230;
+`include/exwer.h`): the restart command line (up to 2047 characters, Vista SP2's limit) and flags,
+the callback encoded with RtlEncodeSystemPointer, its parameter, ping interval (0 = 5 s, more than
+5 minutes refused) and flags, and three events -- "alive" (auto-reset, ApplicationRecoveryInProgress),
+"finished" (ApplicationRecoveryFinished), "cancel" -- all changed under the PEB lock, taken in four
+tries a quarter second apart. Vista's results are kept (E_INVALIDARG, HRESULT_FROM_WIN32
+(ERROR_NOT_FOUND) with nothing registered, the size query that answers S_OK without a buffer and
+ERROR_INSUFFICIENT_BUFFER with a short one, S_FALSE from GetApplicationRecoveryCallback without a
+callback, ERROR_INVALID_STATE for a registration during a recovery, E_FAIL from
+ApplicationRecoveryInProgress outside one). **Windows 2000's PEB** is 0x1E8 bytes long, but its
+kernel commits the PEB as a whole zero-filled page and nothing in Windows 2000 touches offset 0x230,
+so the block is kept exactly where Vista's readers look for it; the PEB lock is Windows 2000's own
+FastPebLock (Vista's RtlTryAcquirePebLock is RtlTryEnterCriticalSection on it); the encoded callback
+decodes in another process through the machine's cookie (A17).
+
+**The crash handler.** Windows 2000's UnhandledExceptionFilter (kernel32 5.0.2195.6688, 7C51BD2B)
+starts the AeDebug "Debugger" -- at once when "Auto" is "1", from the Cancel button of its
+"Application Error" message otherwise -- formatted with the process ID and an inheritable event, on
+"Winsta0\Default", and leaves the crashed thread waiting on the event. The installer makes
+ExWerFault that debugger (`"<install dir>\ExWerFault.exe" -p %ld -e %ld`) and records what was there
+(SOFTWARE\ExWrapper\AeDebug; an upgrade keeps the first record; the uninstall puts it back while
+the key still names ExWerFault). ExWerFault does what Windows Vista's error reporting does, in
+Vista's order (Vista's UnhandledExceptionFilter 77E8FD89 reports first and turns to the AeDebug
+debugger only for "Debug"):
+* *Recovery* (wer.dll's CWatson::DefaultDocRecoveryHandler 71453666, WerpDoRecovery 7149BB37,
+  DuplicateRecoveryHandles 7149BA3B, InitiateRecovery 7149B95E): the program's events duplicated, a
+  thread started in the program at WerpInitiateRemoteRecovery (found in the crashed program's own
+  module list, not assumed at this process's address), then one ping interval at a time: "alive"
+  waits another, "finished" or the program's end is done, the window's Cancel sets the program's
+  "cancel" and allows one more interval (ERROR_CANCELLED), an interval without a sign of life ends
+  it (ERROR_TIMEOUT). The window is Vista's: "<program> is attempting to recover your
+  information..." (`include/exlang.h`, 15 languages) with the program's FileDescription and icon,
+  a stepped progress bar (Windows 2000's has no marquee) and a Cancel button named by user32's own
+  MB_GetString.
+* *The restart registration* read after the recovery (which may change it) and before the program
+  ends, as Vista reads it (CWatson::SaveRestartCmdLine, WerpRestartApplication); the token and DACL
+  taken while it runs.
+* *The hand-over* to what Windows 2000 was set to do: the previous debugger started as
+  UnhandledExceptionFilter starts it (same process ID and event -- the event is inherited with the
+  same value), so Dr. Watson attaches, logs and ends the program as always; with no debugger before,
+  Windows 2000's "Application Error" message, worded as winsrv words it from the same localized
+  message tables (ntdll's status messages, winsrv's "Click on OK to terminate the program"), with
+  the program's name in the title -- ExWerFault attaches as the debugger for that (Windows 2000's
+  DebugActiveProcess, 7C50DDFB, returns before the attach is done: the crashed thread is let go at
+  the attach breakpoint, as Dr. Watson does, or a few seconds after the "create process" event)
+  and ends the program with the exception's code. When Windows 2000 asked the user and the user
+  chose to debug, the previous debugger gets the program untouched.
+* *The restart* (UtilOkToRestartForFlagsAndType 7149D007, UtilCheckProcessExecutionTimeForRestart
+  7149DC46, WerpRestartApplication 7143CDE3) once the program has ended without a debugger session
+  (Dr. Watson counts as none): not with RESTART_NO_CRASH, only after it ran longer than
+  RestartRunTime (HKLM, else HKCU "Software\Microsoft\Windows\Windows Error Reporting", 60 s by
+  default, unless the flags carry 0x80000000), with `"<program>" <arguments>`, its folder as the
+  current directory, the user's environment block and the program's DACL. ExWerFault runs with the
+  crashed program's own token, so CreateProcessW gives the new process what Vista's
+  CreateProcessAsUserW gives it, without the privilege that call needs; the new process gets the
+  default error mode, not ExWerFault's SEM_NOGPFAULTERRORBOX (which makes a crash of the handler
+  itself start no second handler).
+
+**Where this port differs, and why.** WerpRegisterRecovery keeps the PEB lock when allocating the
+block fails; this port releases it. GetApplicationRecoveryCallback without a callback hands back
+RtlDecodeSystemPointer(0) on Vista -- the machine's cookie itself; this port gives NULL.
+WerpInitiateRecovery calls whatever the encoded pointer decodes to (NULL after an unregistration);
+this port does not call NULL. Vista waits for "alive"/"finished" only and waits out the ping
+interval after a callback that returns without ApplicationRecoveryFinished; once the callback has
+returned neither event can be set any more, so this port also waits for the recovery thread.
+
+**Validation.** WERTEST (`test/werrecoverytest.c`, eight checks; `WERTEST.EXE report` runs one) on
+the Windows 2000 VM after an upgrade through ExWrapperSetup, on one processor and on two: Vista's
+block (PEB offset 0x230 free before the first registration, the 0x10C8-byte block with
+PEB_SIGNATURE after it); the registration functions' results and limits as Vista SP2's code gives
+them; the machine's cookie (A17); another process's registration read and its callback decoded; a
+recovery started remotely at WerpInitiateRemoteRecovery (the parameter, "alive", the cancel,
+ApplicationRecoveryFinished); and two real crashes handled by ExWerFault -- with Dr. Watson as the
+previous debugger (the callback ran in the crashed program, Dr. Watson ended it with the
+exception's code, 0xC0000005, and the program was started again with its registered command line,
+`"<program>" /restarted <folder>`), and with no previous debugger (Windows 2000's own message,
+"WERTEST.EXE - Application Error", 'The instruction at "0x00401116" referenced memory at
+"0x00000000". The memory could not be "written".' and "Click on OK to terminate the program", its
+button clicked as a user clicks it -- Windows 2000 gives the button of an MB_OK message box the ID
+IDCANCEL, so that Esc and the close box press it -- then the end with 0xC0000005 and the restart).
+While the box was up, ExWerFault was also read live over QEMU's gdb stub: one thread, waiting in
+win32k for its next message (WrUserRequest) under user32's dialog loop, and answering sent messages. The installer's transcript shows "Windows
+Vista application recovery and restart ... Done"; after it AeDebug's Debugger is
+`"C:\Program Files\ExWrapper\ExWerFault.exe" -p %ld -e %ld` and the record holds Windows 2000's
+`drwtsn32 -p %ld -e %ld -g`. The uninstall check compares AeDebug's Debugger and Auto with the
+clean image's (`harness/uninstall_offline_check.py`).
+
+**Not yet (OPEN):** recovery and restart after a *hang* (RESTART_NO_HANG): Windows 2000 ends a
+program that does not respond in csrss (winsrv's "This program is not responding" / End Task), with
+no AeDebug-like hook -- it needs a winsrv-side change (the console server extension of B14 shows
+the way); restarts after a patch or a reboot (RESTART_NO_PATCH / RESTART_NO_REBOOT) belong to
+Vista's Restart Manager (rstrtmgr.dll), which Windows 2000 does not have; WerRegisterFile,
+WerRegisterMemoryBlock, WerSetFlags, WerGetFlags and the Unregister forms add to an error report
+that Windows 2000 does not make (the block's bytes for them stay zero).
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

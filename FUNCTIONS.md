@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**809 functions programs reach on Windows 2000 with ExWrapper**: 444 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1001 functions in all: 637 reached by programs, 72 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 194 implemented but not exported by their system DLL.
+**822 functions programs reach on Windows 2000 with ExWrapper**: 457 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1011 functions in all: 650 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 190 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -28,11 +28,11 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
 | iphlpapi.dll | 35 | 0 | 0 |
-| kernel32.dll | 105 | 0 | 41 |
+| kernel32.dll | 114 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
-| ntdll.dll | 54 | 0 | 9 |
+| ntdll.dll | 58 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -60,11 +60,11 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 56 | 0 | 0 | 0 | 7 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
-| ExKernel.dll | 118 | 78 | 1 | 0 | 4 | 35 |
+| ExKernel.dll | 128 | 87 | 2 | 0 | 4 | 35 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
 | ExNls.dll | 53 | 53 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 149 | 49 | 7 | 0 | 6 | 87 |
+| ExNtdll.dll | 149 | 53 | 7 | 0 | 6 | 83 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
@@ -139,7 +139,7 @@ driver sets the processor feature SSE2
 rule (DEFERRED_LOWLEVEL.md, A8, A9, A11, A12, A13 and A14). None adds an
 export.
 
-## `exntdll` — NTDLL.DLL  (149 exports: 49 reached by programs; 7 ExWrapper interfaces; 6 superseded; 87 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (149 exports: 53 reached by programs; 7 ExWrapper interfaces; 6 superseded; 83 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -191,14 +191,14 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlCopyOutOfProcessMemoryStreamTo` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlCreateActivationContext` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlDeactivateActivationContext` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlDecodePointer` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlDecodeSystemPointer` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDecodePointer` ‹ntdll.dll (new)›
+- ✓ `RtlDecodeSystemPointer` ‹ntdll.dll (new)›
 - ✓ `RtlDeleteElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlDllShutdownInProgress` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlDowncaseUnicodeChar` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlDuplicateUnicodeString` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlEncodePointer` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlEncodeSystemPointer` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlEncodePointer` ‹ntdll.dll (new)›
+- ✓ `RtlEncodeSystemPointer` ‹ntdll.dll (new)›
 - ✓ `RtlEnumerateGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlEnumerateGenericTableLikeADirectory` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlEnumerateGenericTableWithoutSplayingAvl` ‹implemented here, not yet exported by ntdll.dll›
@@ -315,7 +315,7 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlWakeAllConditionVariable` ‹ntdll.dll (new)›
 - ✓ `RtlWakeConditionVariable` ‹ntdll.dll (new)›
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (118 exports: 78 reached by programs; 1 ExWrapper interface; 4 superseded; 35 not yet exported by the system DLL)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (128 exports: 87 reached by programs; 2 ExWrapper interfaces; 4 superseded; 35 not yet exported by the system DLL)
 
 Core Win32: version spoof, Decode/EncodePointer, geo, Wow64, etc.;
 `GetSystemDEPPolicy`, `GetProcessDEPPolicy` and `SetProcessDEPPolicy` are
@@ -477,6 +477,27 @@ the thread's static Unicode buffer as Vista's do (exkernel_createex.c)
 - ✓ `CreateSemaphoreExW` ‹kernel32.dll (new)›
 - ✓ `CreateWaitableTimerExA` ‹kernel32.dll (new)›
 - ✓ `CreateWaitableTimerExW` ‹kernel32.dll (new)›
+
+Windows Vista's application recovery and restart registration
+(`modules/exkernel/exkernel_apprecovery.c`; DEFERRED_LOWLEVEL.md B21): Vista SP2's
+kernel32 code, read with Microsoft's symbols -- the 0x10C8-byte block behind PEB
+offset 0x230 (free on Windows 2000, whose kernel commits the PEB as a whole page),
+changed under Windows 2000's own PEB lock, the callback encoded with the machine's
+cookie (ExNtos.sys, A17) so another process decodes it, Vista's results and limits.
+A crash is handled by ExWerFault.exe, which the installer makes the AeDebug debugger:
+the callback run in the program, the crash handed to the debugger that was set before
+(Dr. Watson) or Windows 2000's own "Application Error" message, the program restarted.
+
+- ✓ `RegisterApplicationRecoveryCallback` (ping 0 = 5 s, more than 5 minutes E_INVALIDARG; ERROR_INVALID_STATE during a recovery) ‹kernel32.dll (new)›
+- ✓ `UnregisterApplicationRecoveryCallback` (an encoded NULL, as Vista stores it) ‹kernel32.dll (new)›
+- ✓ `GetApplicationRecoveryCallback` (this or another process; S_FALSE and NULL without a callback) ‹kernel32.dll (new)›
+- ✓ `ApplicationRecoveryInProgress` (sets "alive", reports the user's cancel; E_FAIL outside a recovery) ‹kernel32.dll (new)›
+- ✓ `ApplicationRecoveryFinished` ‹kernel32.dll (new)›
+- ✓ `RegisterApplicationRestart` (up to 2047 characters, Vista SP2's limit; NULL is an empty command line) ‹kernel32.dll (new)›
+- ✓ `UnregisterApplicationRestart` ‹kernel32.dll (new)›
+- ✓ `GetApplicationRestartSettings` (this or another process; Vista's size and buffer rules) ‹kernel32.dll (new)›
+- ✓ `WerpInitiateRemoteRecovery` (the thread the crash handler starts in a crashed program to run its callback, as Vista's kernel32 exports it) ‹kernel32.dll (new)›
+- ✓ `ExKernelWerpGetRecoveryRoutine` (Vista's WerpGetRecoveryRoutine: a crashed program's registration with its events, for ExWerFault) ‹ExWrapper interface (imported by ExWerFault.exe)›
 
 ## `exadvapi` — ADVAPI32.DLL  (147 exports: 81 reached by programs; 41 ExWrapper interfaces; 8 superseded; 17 not yet exported by the system DLL)
 

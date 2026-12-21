@@ -182,3 +182,18 @@ EXPORTS
     CreateSemaphoreExA=ExKernelCreateSemaphoreExA
     CreateWaitableTimerExW=ExKernelCreateWaitableTimerExW
     CreateWaitableTimerExA=ExKernelCreateWaitableTimerExA
+    ; --- Windows Vista's application recovery and restart registration
+    ;     (exkernel_apprecovery.c): Vista's block behind PEB offset 0x230,
+    ;     read by the crash handler ExWerFault.exe ---
+    RegisterApplicationRecoveryCallback=ExKernelRegisterApplicationRecoveryCallback
+    UnregisterApplicationRecoveryCallback=ExKernelUnregisterApplicationRecoveryCallback
+    GetApplicationRecoveryCallback=ExKernelGetApplicationRecoveryCallback
+    ApplicationRecoveryInProgress=ExKernelApplicationRecoveryInProgress
+    ApplicationRecoveryFinished=ExKernelApplicationRecoveryFinished
+    RegisterApplicationRestart=ExKernelRegisterApplicationRestart
+    UnregisterApplicationRestart=ExKernelUnregisterApplicationRestart
+    GetApplicationRestartSettings=ExKernelGetApplicationRestartSettings
+    WerpInitiateRemoteRecovery=ExKernelWerpInitiateRemoteRecovery
+    ;     ExWrapper's own interface: ExWerFault reads a crashed program's
+    ;     recovery registration (include/exwer.h)
+    ExKernelWerpGetRecoveryRoutine

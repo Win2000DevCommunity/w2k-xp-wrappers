@@ -16,3 +16,5 @@ NtOpenProcess@16
 NtClose@4
 NtQueryInformationProcess@20
 LdrGetProcedureAddress@16
+RtlEncodeSystemPointer@4
+RtlDecodeSystemPointer@4
