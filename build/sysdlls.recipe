@@ -389,6 +389,10 @@ forward 940 any RegisterApplicationRestart ExKernel.RegisterApplicationRestart
 forward 941 any UnregisterApplicationRestart ExKernel.UnregisterApplicationRestart
 forward 942 any GetApplicationRestartSettings ExKernel.GetApplicationRestartSettings
 forward 943 any WerpInitiateRemoteRecovery ExKernel.WerpInitiateRemoteRecovery
+forward 944 any CompareStringOrdinal ExNls.CompareStringOrdinal
+forward 945 any EnumDateFormatsExEx ExNls.EnumDateFormatsExEx
+forward 946 any EnumTimeFormatsEx ExNls.EnumTimeFormatsEx
+forward 947 any EnumCalendarInfoExEx ExNls.EnumCalendarInfoExEx
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW

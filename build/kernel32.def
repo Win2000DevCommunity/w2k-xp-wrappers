@@ -343,6 +343,10 @@ SleepEx@8
     SetThreadPreferredUILanguages@12
     FindNLSString@28
     FindNLSStringEx@40
+    CompareStringOrdinal@20
+    EnumDateFormatsExEx@16
+    EnumTimeFormatsEx@16
+    EnumCalendarInfoExEx@24
     RegisterApplicationRecoveryCallback@16
     UnregisterApplicationRecoveryCallback@0
     GetApplicationRecoveryCallback@20

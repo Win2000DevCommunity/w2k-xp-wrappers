@@ -1713,6 +1713,58 @@ Armenian, Hebrew, Arabic, Devanagari ...).
   Hangul jamo (4) and CJK Extension A (5), so those paths of Vista's are not part of the port.
   (3) The Turkish / Azeri linguistic-casing sort, above.
 
+**CompareStringOrdinal, EnumDateFormatsExEx, EnumTimeFormatsEx, EnumCalendarInfoExEx -- DONE
+(2026-12-21)** (`modules/exnls/exnls_ordinal.c`, `exnls_enumex.c`; the augmented kernel32 forwards
+the four names to ExNls). Office 2010's MSO.DLL keeps a table of Vista's locale functions --
+FindNLSStringEx, CompareStringOrdinal, CompareStringEx, EnumCalendarInfoExEx, EnumDateFormatsExEx,
+EnumTimeFormatsEx, GetCalendarInfoEx, GetLocaleInfoEx, IsValidLocaleName, LocaleNameToLCID -- which
+it fills on Vista and later (with the Windows XP version ExCompat shows it, it keeps the LCID
+functions); programs built for Vista call them directly.
+* *CompareStringOrdinal* is Vista SP2's code: kernel32's (77E37C30: bIgnoreCase FALSE or TRUE,
+  neither string NULL, a count of -1 measured to the NUL, any other negative count refused -- all
+  ERROR_INVALID_PARAMETER) over ntdll's RtlCompareUnicodeStrings (77F0BEF2: code units compared in
+  order; at the first pair that differs, when ignoring case, both upper-cased -- 'a'..'z' minus
+  0x20, everything above 'z' through the operating system's three-level upper-case table, everything
+  below 'a' kept -- and compared again; else the lengths decide). The upper case is Windows 2000's
+  own: ntdll's RtlUpcaseUnicodeChar (5.0.2195, 77F9DA38) applies exactly that rule to this machine's
+  l_intl.nls table, the one its file system and registry compare names with.
+* *The enumerations with an lParam* are Vista's workers (Internal_EnumDateFormats 77E43808,
+  Internal_EnumTimeFormats 77E434E3, Internal_EnumCalendarInfo 77E43351) with the lParam passed
+  along; Windows 2000 has the same workers over its own locale data -- the same checks, the same
+  values in the same order, the same "only TRUE goes on" -- without the lParam. So ExNls checks a
+  request as Vista does (an unknown name or no procedure, and for EnumCalendarInfoExEx a non-NULL
+  lpReserved: ERROR_INVALID_PARAMETER; Vista's flag rules: ERROR_INVALID_FLAGS), turns the name into
+  its LCID and runs Windows 2000's enumeration (ExNls's LCID entry points: the invariant locale too)
+  with a procedure of its own that calls the caller's with the lParam. The lParam travels in a
+  per-thread chain of contexts on the callers' stacks (a procedure may enumerate again), the
+  innermost in a TLS slot ExNls takes the first time a program enumerates this way; the last error
+  is left as the enumeration leaves it. Vista's calendar types CAL_SSHORTESTDAYNAME1..7, which
+  Windows 2000's worker does not know, walk the locale's calendars with Windows 2000's own
+  enumeration (CAL_ICALINTVALUE: the same calendars, order and calendar checks) and give each
+  calendar's shortest day name as GetCalendarInfoEx does (Vista's data).
+* *Validation.* `test/host/exnls_ordinal_vista_hosttest.py` runs Vista's CompareStringOrdinal and
+  RtlCompareUnicodeStrings (Vista's ntdll loaded beside its kernel32, its upper-case table pointer
+  given Windows 2000's l_intl.nls table) and the shipped ExNls.dll in the CPU emulator: 20,000
+  cases -- ASCII, Latin-1, Greek, Cyrillic, Armenian, Georgian, the Turkish i's, full-width
+  letters, no-case letters, surrogates, NULs; counts of -1, exact, shorter, 0 and invalid ones;
+  bIgnoreCase FALSE, TRUE and other values; NULL strings -- identical, results and errors. On
+  Windows 2000, VISTANLS's checks `ordinal` (CompareStringOrdinal against Windows 2000's own
+  RtlCompareUnicodeString for every pair of 45 strings, with and without case, by count and by -1)
+  and `enumex` (each enumeration by name against its LCID form in nine locales and the user's --
+  values, calendars, order, the lParam with every call; CAL_SSHORTESTDAYNAME1..7 against
+  GetCalendarInfoEx; a procedure's FALSE; an enumeration inside a procedure; Vista's errors). On the
+  Windows 2000 SP4 + Rollup 1 VM after an upgrade through ExWrapperSetup, 2026-12-21: one processor
+  and two processors, VISTANLS pass=14 fail=0 (4,995 ordinal comparisons; nine locales -- English,
+  German, Japanese, Korean, Chinese (Taiwan), Thai, Arabic, Hebrew, the invariant -- and the user's
+  enumerated), PINTEST pass=2, VISTASYN pass=20. Mutation testing of the ordinal comparison: the
+  rule below 'a', the order of the lengths, the bIgnoreCase check and the counts each caught (the
+  one survivor, 'z' upper-cased through the table, is equivalent: the table maps 'z' to 'Z').
+
+**Not yet** (Vista's locale functions no program in this project's test set has asked for):
+GetUILanguageInfo, GetDurationFormat / GetDurationFormatEx, GetStringScripts / VerifyScripts,
+the IDN and normalization functions (IdnToAscii, IdnToUnicode, NormalizeString, IsNormalizedString)
+and Vista's calendar arithmetic (GetCalendarDaysInMonth, ConvertSystemTimeToCalDateTime, ...).
+
 **Validation.** `test/host/exnls_hosttest.py` (2064 checks: Windows XP's invariant-locale record,
 now with Vista's answers for the types Vista added, and every named function, resolution,
 enumeration over a fake Nls registry, the UI-language lists, the thread list's life, no leak);

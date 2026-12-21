@@ -61,6 +61,21 @@
                   past its expansion buffer); Vista's flag and buffer errors.
                   A locale this machine does not serve has its requests
                   refused with ERROR_INVALID_PARAMETER.
+    ordinal       CompareStringOrdinal (exnls_ordinal.c): every pair of a
+                  set of strings (ASCII, Latin-1, Greek, Cyrillic, Armenian,
+                  Georgian, the Turkish i's, full-width letters, no-case
+                  letters), with and without case, by -1 and by count,
+                  against Windows 2000's own RtlCompareUnicodeString -- the
+                  operating system's upper case, as the file system compares
+                  names; Vista's errors.
+    enumex        EnumDateFormatsExEx, EnumTimeFormatsEx, EnumCalendarInfoExEx
+                  (exnls_enumex.c): each enumeration by name gives what its
+                  LCID form gives (the same values, calendars and order), the
+                  caller's lParam with every value; Vista's calendar types
+                  CAL_SSHORTESTDAYNAME1..7 for every calendar of the locale,
+                  as GetCalendarInfoEx answers them; a procedure's FALSE
+                  stops; an enumeration inside a procedure keeps both lParams
+                  apart; Vista's errors.
   One "VISTANLS: PASS|FAIL <check> ..." line per check (console and COM1),
   "VISTANLS: RESULT pass=<n> fail=<m>" at the end; the exit code is the
   number of failures.
@@ -117,7 +132,29 @@ __declspec(dllimport) int   WINAPI FindNLSStringEx(LPCWSTR name, DWORD flags, LP
                                                    LPCWSTR value, int valueCount, int *found, PVOID version,
                                                    PVOID reserved, LPARAM handle);
 
+/* Windows Vista's ordinal comparison and its enumerations with an lParam. */
+typedef BOOL (CALLBACK *DATEFMT_ENUMPROCEXEX_)(LPWSTR format, DWORD calendar, LPARAM parameter);
+typedef BOOL (CALLBACK *TIMEFMT_ENUMPROCEX_)(LPWSTR format, LPARAM parameter);
+typedef BOOL (CALLBACK *CALINFO_ENUMPROCEXEX_)(LPWSTR value, DWORD calendar, LPWSTR reserved, LPARAM parameter);
+__declspec(dllimport) int   WINAPI CompareStringOrdinal(LPCWSTR a, int aCount, LPCWSTR b, int bCount, BOOL ignoreCase);
+__declspec(dllimport) BOOL  WINAPI EnumDateFormatsExEx(DATEFMT_ENUMPROCEXEX_ proc, LPCWSTR name, DWORD flags,
+                                                       LPARAM parameter);
+__declspec(dllimport) BOOL  WINAPI EnumTimeFormatsEx(TIMEFMT_ENUMPROCEX_ proc, LPCWSTR name, DWORD flags,
+                                                     LPARAM parameter);
+__declspec(dllimport) BOOL  WINAPI EnumCalendarInfoExEx(CALINFO_ENUMPROCEXEX_ proc, LPCWSTR name, DWORD calendar,
+                                                        LPCWSTR reserved, DWORD type, LPARAM parameter);
+
 /* Windows 2000's own. */
+typedef BOOL (CALLBACK *DATEFMT_ENUMPROCEXW_)(LPWSTR format, DWORD calendar);
+typedef BOOL (CALLBACK *TIMEFMT_ENUMPROCW_)(LPWSTR format);
+typedef BOOL (CALLBACK *CALINFO_ENUMPROCEXW_)(LPWSTR value, DWORD calendar);
+typedef struct _UNICODE_STRING_ { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING_;
+__declspec(dllimport) BOOL  WINAPI EnumDateFormatsExW(DATEFMT_ENUMPROCEXW_ proc, LCID_ locale, DWORD flags);
+__declspec(dllimport) BOOL  WINAPI EnumTimeFormatsW(TIMEFMT_ENUMPROCW_ proc, LCID_ locale, DWORD flags);
+__declspec(dllimport) BOOL  WINAPI EnumCalendarInfoExW(CALINFO_ENUMPROCEXW_ proc, LCID_ locale, DWORD calendar,
+                                                       DWORD type);
+__declspec(dllimport) LONG  WINAPI RtlCompareUnicodeString(const UNICODE_STRING_ *a, const UNICODE_STRING_ *b,
+                                                           BOOLEAN caseInsensitive);
 __declspec(dllimport) int   WINAPI GetLocaleInfoW(LCID_, DWORD, LPWSTR, int);
 __declspec(dllimport) int   WINAPI GetLocaleInfoA(LCID_, DWORD, LPSTR, int);
 __declspec(dllimport) int   WINAPI GetCalendarInfoW(LCID_, DWORD, DWORD, LPWSTR, int, LPDWORD);
@@ -1125,6 +1162,297 @@ static void CheckLinguistic(void)
             "(CompareStringEx / LCMapStringEx with Vista's linguistic flags: Vista's answers on Windows 2000's tables)");
 }
 
+/*---------------------------------------------------------------------------
+  ordinal
+---------------------------------------------------------------------------*/
+/* CompareStringOrdinal against Windows 2000's RtlCompareUnicodeString, which
+   upper-cases every code unit with the same RtlUpcaseUnicodeChar: the same
+   order, so the same sign. */
+static void ExpectOrdinal(const WCHAR *a, int aCount, const WCHAR *b, int bCount, BOOL ignoreCase)
+{
+    UNICODE_STRING_ first, second;
+    LONG reference;
+    int expected, result;
+    first.Buffer = (PWSTR)a;  first.Length = first.MaximumLength = (USHORT)(aCount * sizeof(WCHAR));
+    second.Buffer = (PWSTR)b; second.Length = second.MaximumLength = (USHORT)(bCount * sizeof(WCHAR));
+    reference = RtlCompareUnicodeString(&first, &second, (BOOLEAN)ignoreCase);
+    expected = reference < 0 ? 1 : reference > 0 ? 3 : 2;
+    result = CompareStringOrdinal(a, aCount, b, bCount, ignoreCase);
+    if (result != expected) {
+        Problem("CompareStringOrdinal", a, (DWORD)result);
+        Problem("   against", b, (DWORD)expected);
+    }
+    if (aCount == TextLength(a) && bCount == TextLength(b) &&
+        CompareStringOrdinal(a, -1, b, -1, ignoreCase) != expected)
+        Problem("CompareStringOrdinal by -1", a, (DWORD)ignoreCase);
+}
+
+static void CheckOrdinal(void)
+{
+    static const WCHAR *const strings[] = {
+        L"", L"a", L"A", L"abc", L"ABC", L"abd", L"ab", L"Abc", L"file.txt", L"FILE.TXT", L"file_1", L"File-1",
+        L"\x00E9t\x00E9", L"\x00C9T\x00C9", L"\x00DF", L"SS", L"ss", L"\x00FF", L"\x0178",
+        L"\x03C3\x03B1", L"\x03A3\x0391", L"\x03C2", L"\x0439\x0451", L"\x0419\x0401",
+        L"\x0561", L"\x0531", L"\x10D0", L"\x10A0", L"\x0131", L"\x0130", L"i", L"I",
+        L"\xFF41\xFF42", L"\xFF21\xFF22", L"\x3042", L"\x4E00", L"\xAC00", L"\x2170", L"\x2160",
+        L"\x24D0", L"\x24B6", L"z{", L"Z[", L"`", L"@",
+    };
+    static const WCHAR abc[] = { 'a','b','c', 0 }, upperAbc[] = { 'A','B','C', 0 };
+    int count = (int)(sizeof(strings) / sizeof(strings[0])), i, j, compared = 0;
+
+    g_checkFailures = 0;
+    for (i = 0; i < count; i++) {
+        for (j = 0; j < count; j++) {
+            int aLength = TextLength(strings[i]), bLength = TextLength(strings[j]);
+            ExpectOrdinal(strings[i], aLength, strings[j], bLength, FALSE);
+            ExpectOrdinal(strings[i], aLength, strings[j], bLength, TRUE);
+            if (aLength > 1) ExpectOrdinal(strings[i], aLength - 1, strings[j], bLength, TRUE);
+            compared += aLength > 1 ? 3 : 2;
+        }
+    }
+    /* Vista's errors (ERROR_INVALID_PARAMETER). */
+    SetLastError(0);
+    if (CompareStringOrdinal(abc, -1, upperAbc, -1, 2) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("bIgnoreCase 2", NULL, GetLastError());
+    SetLastError(0);
+    if (CompareStringOrdinal(NULL, -1, abc, -1, TRUE) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("NULL string", NULL, GetLastError());
+    SetLastError(0);
+    if (CompareStringOrdinal(abc, -2, abc, 3, TRUE) != 0 || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("count -2", NULL, GetLastError());
+    if (CompareStringOrdinal(abc, 0, upperAbc, 0, FALSE) != 2) Problem("two empty counts", NULL, 0);
+    Emit("VISTANLS: INFO "); EmitDecimal((DWORD)compared);
+    Emit(" ordinal comparisons checked against Windows 2000's RtlCompareUnicodeString\n");
+    Verdict(g_checkFailures == 0, "ordinal", "(CompareStringOrdinal: the operating system's upper case; Vista's errors)");
+}
+
+/*---------------------------------------------------------------------------
+  enumex
+---------------------------------------------------------------------------*/
+#define ENUM_LIST_UNITS     6000
+#define ENUM_LIST_VALUES    200
+#define ENUM_ALL_CALENDARS_ 0xFFFFFFFFUL
+#define CAL_ICALINTVALUE_   0x01UL
+#define CAL_SCALNAME_       0x02UL
+#define CAL_SERASTRING_     0x04UL
+#define CAL_SSHORTDATE_     0x05UL
+#define CAL_SLONGDATE_      0x06UL
+#define CAL_SDAYNAME1_      0x07UL
+#define CAL_SABBREVMONTHNAME3_ 0x24UL
+#define CAL_SYEARMONTH_     0x2FUL
+#define CAL_ITWODIGITYEARMAX_ 0x30UL
+#define DATE_SHORTDATE_     0x01UL
+#define DATE_LONGDATE_      0x02UL
+#define DATE_YEARMONTH_     0x08UL
+
+/* What an enumeration delivered: the values, each with its NUL, and their
+   calendars; whether every call carried the list's own address as lParam. */
+typedef struct _ENUM_LIST {
+    WCHAR  text[ENUM_LIST_UNITS];
+    int    used;
+    DWORD  calendars[ENUM_LIST_VALUES];
+    int    count;
+    BOOL   wrongParameter;
+    BOOL   overflow;
+    int    stopAfter;              /* answer FALSE at this value (0: never) */
+} ENUM_LIST;
+
+static ENUM_LIST g_byName, g_byLcid, g_nested;
+static ENUM_LIST *g_lcidList;      /* where the LCID forms' procedures write */
+
+static void ResetList(ENUM_LIST *list, int stopAfter)
+{
+    list->used = 0;
+    list->count = 0;
+    list->wrongParameter = FALSE;
+    list->overflow = FALSE;
+    list->stopAfter = stopAfter;
+}
+
+static BOOL AddValue(ENUM_LIST *list, const WCHAR *value, DWORD calendar)
+{
+    int length = TextLength(value), i;
+    if (list->count >= ENUM_LIST_VALUES || list->used + length + 1 > ENUM_LIST_UNITS) {
+        list->overflow = TRUE;
+        return FALSE;
+    }
+    for (i = 0; i <= length; i++) list->text[list->used + i] = value[i];
+    list->used += length + 1;
+    list->calendars[list->count++] = calendar;
+    return list->stopAfter == 0 || list->count < list->stopAfter;
+}
+
+static BOOL SameLists(const ENUM_LIST *a, const ENUM_LIST *b)
+{
+    int i;
+    if (a->count != b->count || a->used != b->used || a->overflow || b->overflow) return FALSE;
+    for (i = 0; i < a->used; i++) if (a->text[i] != b->text[i]) return FALSE;
+    for (i = 0; i < a->count; i++) if (a->calendars[i] != b->calendars[i]) return FALSE;
+    return TRUE;
+}
+
+static BOOL CALLBACK DateByName(LPWSTR format, DWORD calendar, LPARAM parameter)
+{
+    ENUM_LIST *list = (ENUM_LIST *)parameter;
+    if (list != &g_byName) { g_byName.wrongParameter = TRUE; return FALSE; }
+    return AddValue(list, format, calendar);
+}
+
+static BOOL CALLBACK DateByLcid(LPWSTR format, DWORD calendar) { return AddValue(g_lcidList, format, calendar); }
+
+static BOOL CALLBACK TimeByName(LPWSTR format, LPARAM parameter)
+{
+    ENUM_LIST *list = (ENUM_LIST *)parameter;
+    if (list != &g_byName && list != &g_nested) { g_byName.wrongParameter = TRUE; return FALSE; }
+    return AddValue(list, format, 0);
+}
+
+static BOOL CALLBACK TimeByLcid(LPWSTR format) { return AddValue(g_lcidList, format, 0); }
+
+static BOOL CALLBACK CalendarByName(LPWSTR value, DWORD calendar, LPWSTR reserved, LPARAM parameter)
+{
+    ENUM_LIST *list = (ENUM_LIST *)parameter;
+    if (list != &g_byName || reserved != NULL) { g_byName.wrongParameter = TRUE; return FALSE; }
+    return AddValue(list, value, calendar);
+}
+
+static BOOL CALLBACK CalendarByLcid(LPWSTR value, DWORD calendar) { return AddValue(g_lcidList, value, calendar); }
+
+/* A date-format procedure that enumerates the time formats by name inside
+   itself, with another lParam: both lists must come out right. */
+static BOOL CALLBACK DateWithNestedTimes(LPWSTR format, DWORD calendar, LPARAM parameter)
+{
+    ENUM_LIST *list = (ENUM_LIST *)parameter;
+    if (list != &g_byName) { g_byName.wrongParameter = TRUE; return FALSE; }
+    ResetList(&g_nested, 0);
+    if (!EnumTimeFormatsEx(TimeByName, L"en-US", 0, (LPARAM)&g_nested) || g_nested.count == 0)
+        g_byName.wrongParameter = TRUE;
+    return AddValue(list, format, calendar);
+}
+
+static void CompareEnumerations(const WCHAR *what, const WCHAR *name, BOOL byName, BOOL byLcid)
+{
+    if (!byName || !byLcid || !SameLists(&g_byName, &g_byLcid) || g_byName.wrongParameter || g_byName.count == 0) {
+        Problem("enumeration by name differs from the LCID form:", what, (DWORD)g_byName.count);
+        Problem("   locale / values by LCID", name, (DWORD)g_byLcid.count);
+    }
+}
+
+static void CheckEnumerationsOf(const WCHAR *name, LCID_ locale)
+{
+    static const DWORD dateFlags[] = { 0, DATE_SHORTDATE_, DATE_LONGDATE_, DATE_YEARMONTH_ };
+    static const DWORD calendarTypes[] = { CAL_ICALINTVALUE_, CAL_SCALNAME_, CAL_SERASTRING_, CAL_SSHORTDATE_,
+                                           CAL_SLONGDATE_, CAL_SDAYNAME1_, CAL_SABBREVMONTHNAME3_,
+                                           CAL_SYEARMONTH_, CAL_ITWODIGITYEARMAX_ };
+    static const DWORD calendars[] = { ENUM_ALL_CALENDARS_, 1 };
+    WCHAR expected[80];
+    int i, j, k, offset;
+    BOOL x, y;
+
+    g_lcidList = &g_byLcid;
+    for (i = 0; i < (int)(sizeof(dateFlags) / sizeof(dateFlags[0])); i++) {
+        ResetList(&g_byName, 0); ResetList(&g_byLcid, 0);
+        x = EnumDateFormatsExEx(DateByName, name, dateFlags[i], (LPARAM)&g_byName);
+        y = EnumDateFormatsExW(DateByLcid, locale, dateFlags[i]);
+        CompareEnumerations(L"date formats", name, x, y);
+    }
+    ResetList(&g_byName, 0); ResetList(&g_byLcid, 0);
+    x = EnumTimeFormatsEx(TimeByName, name, 0, (LPARAM)&g_byName);
+    y = EnumTimeFormatsW(TimeByLcid, locale, 0);
+    CompareEnumerations(L"time formats", name, x, y);
+    for (j = 0; j < (int)(sizeof(calendars) / sizeof(calendars[0])); j++) {
+        for (i = 0; i < (int)(sizeof(calendarTypes) / sizeof(calendarTypes[0])); i++) {
+            ResetList(&g_byName, 0); ResetList(&g_byLcid, 0);
+            x = EnumCalendarInfoExEx(CalendarByName, name, calendars[j], NULL, calendarTypes[i], (LPARAM)&g_byName);
+            y = EnumCalendarInfoExW(CalendarByLcid, locale, calendars[j], calendarTypes[i]);
+            /* An era string enumerates nothing in a calendar without eras. */
+            if (calendarTypes[i] == CAL_SERASTRING_ && g_byLcid.count == 0 && x && y) continue;
+            CompareEnumerations(L"calendar information", name, x, y);
+        }
+    }
+    /* Vista's types: every calendar of the locale, the name GetCalendarInfoEx gives. */
+    for (k = 0; k < 7; k++) {
+        ResetList(&g_byName, 0); ResetList(&g_byLcid, 0);
+        x = EnumCalendarInfoExEx(CalendarByName, name, ENUM_ALL_CALENDARS_, NULL, 0x31 + (DWORD)k, (LPARAM)&g_byName);
+        y = EnumCalendarInfoExW(CalendarByLcid, locale, ENUM_ALL_CALENDARS_, CAL_ICALINTVALUE_);
+        if (!x || !y || g_byName.count != g_byLcid.count || g_byName.count == 0 || g_byName.wrongParameter) {
+            Problem("CAL_SSHORTESTDAYNAMEn: calendars", name, (DWORD)g_byName.count);
+            continue;
+        }
+        for (i = 0, offset = 0; i < g_byName.count; i++) {
+            if (g_byName.calendars[i] != g_byLcid.calendars[i] ||
+                GetCalendarInfoEx(name, g_byName.calendars[i], NULL, 0x31 + (DWORD)k, expected, 80, NULL) == 0 ||
+                !SameText(&g_byName.text[offset], expected))
+                Problem("CAL_SSHORTESTDAYNAMEn: name", &g_byName.text[offset], g_byName.calendars[i]);
+            offset += TextLength(&g_byName.text[offset]) + 1;
+        }
+    }
+}
+
+static void CheckEnumEx(void)
+{
+    static const struct { const WCHAR *name; LCID_ locale; } locales[] = {
+        { L"en-US", 0x0409 }, { L"de-DE", 0x0407 }, { L"ja-JP", 0x0411 }, { L"ko-KR", 0x0412 },
+        { L"zh-TW", 0x0404 }, { L"th-TH", 0x041E }, { L"ar-SA", 0x0401 }, { L"he-IL", 0x040D },
+        { L"", 0x007F },
+    };
+    int i, checked = 0;
+
+    g_checkFailures = 0;
+    for (i = 0; i < (int)(sizeof(locales) / sizeof(locales[0])); i++) {
+        if (locales[i].locale != 0x007F && !WindowsServesLocale(locales[i].locale)) {
+            Emit("VISTANLS: INFO locale "); EmitHex(locales[i].locale);
+            Emit(" is not served by this Windows 2000: its enumerations are not compared\n");
+            continue;
+        }
+        CheckEnumerationsOf(locales[i].name, locales[i].locale);
+        checked++;
+    }
+    CheckEnumerationsOf(NULL, GetUserDefaultLCID());
+
+    /* A procedure's FALSE stops the enumeration. */
+    ResetList(&g_byName, 1);
+    if (!EnumCalendarInfoExEx(CalendarByName, L"en-US", ENUM_ALL_CALENDARS_, NULL, CAL_SDAYNAME1_ + 1,
+                              (LPARAM)&g_byName) && GetLastError() != 0)
+        Problem("stopped enumeration failed", NULL, GetLastError());
+    if (g_byName.count != 1) Problem("FALSE did not stop", NULL, (DWORD)g_byName.count);
+    /* An enumeration inside a procedure, with its own lParam. */
+    ResetList(&g_byName, 0);
+    if (!EnumDateFormatsExEx(DateWithNestedTimes, L"en-US", DATE_LONGDATE_, (LPARAM)&g_byName) ||
+        g_byName.wrongParameter || g_byName.count == 0)
+        Problem("nested enumeration", NULL, (DWORD)g_byName.count);
+
+    /* Vista's errors. */
+    SetLastError(0);
+    if (EnumDateFormatsExEx(NULL, L"en-US", 0, 0) || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("date: NULL procedure", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumDateFormatsExEx(DateByName, L"xx-YY", 0, 0) || GetLastError() != ERROR_INVALID_PARAMETER_)
+        Problem("date: unknown name", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumDateFormatsExEx(DateByName, L"en-US", 4, 0) || GetLastError() != ERROR_INVALID_FLAGS_)
+        Problem("date: DATE_USE_ALT_CALENDAR", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumTimeFormatsEx(TimeByName, L"en-US", 2, 0) || GetLastError() != ERROR_INVALID_FLAGS_)
+        Problem("time: a flag", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumCalendarInfoExEx(CalendarByName, L"en-US", 1, L"x", CAL_SCALNAME_, 0) ||
+        GetLastError() != ERROR_INVALID_PARAMETER_) Problem("calendar: lpReserved", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumCalendarInfoExEx(CalendarByName, L"en-US", 3, NULL, CAL_SCALNAME_, 0) ||
+        GetLastError() != ERROR_INVALID_PARAMETER_) Problem("calendar: Japanese in English", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumCalendarInfoExEx(CalendarByName, L"en-US", 1, NULL, 0, 0) || GetLastError() != ERROR_INVALID_FLAGS_)
+        Problem("calendar: type 0", NULL, GetLastError());
+    SetLastError(0);
+    if (EnumCalendarInfoExEx(CalendarByName, L"en-US", 1, NULL, 0x38, 0) || GetLastError() != ERROR_INVALID_FLAGS_)
+        Problem("calendar: type 0x38", NULL, GetLastError());
+    Emit("VISTANLS: INFO "); EmitDecimal((DWORD)checked);
+    Emit(" locales and the user's enumerated by name and by LCID\n");
+    Verdict(g_checkFailures == 0, "enumex",
+            "(EnumDateFormatsExEx, EnumTimeFormatsEx, EnumCalendarInfoExEx: the LCID forms' values with the lParam)");
+}
+
 void start(void)
 {
     Emit("VISTANLS: START\n");
@@ -1140,6 +1468,8 @@ void start(void)
     CheckUiLanguages();
     CheckFindNls();
     CheckLinguistic();
+    CheckOrdinal();
+    CheckEnumEx();
     Emit("VISTANLS: RESULT pass="); EmitDecimal((DWORD)g_passed);
     Emit(" fail="); EmitDecimal((DWORD)g_failed); Emit("\n");
     ExitProcess((UINT)g_failed);

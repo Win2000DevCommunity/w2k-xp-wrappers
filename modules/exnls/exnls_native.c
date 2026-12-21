@@ -91,6 +91,7 @@ void ExNlsResolveNativeRoutines(void)
         *(FARPROC *)&g_ntdllRoutines.NtMapViewOfSection   = GetProcAddress(ntdll, "NtMapViewOfSection");
         *(FARPROC *)&g_ntdllRoutines.NtUnmapViewOfSection = GetProcAddress(ntdll, "NtUnmapViewOfSection");
         *(FARPROC *)&g_ntdllRoutines.NtClose              = GetProcAddress(ntdll, "NtClose");
+        *(FARPROC *)&g_ntdllRoutines.RtlUpcaseUnicodeChar = GetProcAddress(ntdll, "RtlUpcaseUnicodeChar");
     }
 
     InterlockedExchange(&g_resolutionState, RESOLUTION_DONE);

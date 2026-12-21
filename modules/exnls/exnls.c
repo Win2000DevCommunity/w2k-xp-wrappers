@@ -48,9 +48,11 @@
   at boot, so this module runs in csrss.exe, winlogon.exe and lsass.exe as
   well as in every program. It imports kernel32.dll only, keeps no state but
   the routine addresses it looks up once, one TLS slot (a thread's preferred
-  UI languages, freed at its DLL_THREAD_DETACH) and, once a search has asked
-  for them, read-only views of Windows 2000's sort-table sections; it does
-  nothing else in DllMain.
+  UI languages, freed at its DLL_THREAD_DETACH), a second one once a program
+  enumerates with Vista's lParam forms (exnls_enumex.c: the enumerations in
+  progress, on their callers' stacks) and, once a search or a linguistic
+  comparison has asked for them, read-only views of Windows 2000's sort-table
+  sections; it does nothing else in DllMain.
 ===========================================================================*/
 #include "exnls_private.h"
 
@@ -80,6 +82,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
            gone and the heap goes with the process): give the slot back. */
         if (reserved == NULL) {
             ExNlsUiLanguagesProcessDetach();
+            ExNlsEnumExProcessDetach();
             ExNlsReleaseSortTables();
         }
         break;

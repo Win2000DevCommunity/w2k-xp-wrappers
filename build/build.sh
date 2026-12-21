@@ -677,9 +677,12 @@ echo "== vistanlstest.exe (on-target test of Windows Vista's locale names and na
 # every locale Windows 2000 supports by name and by LCID, the types Vista
 # added, the default locale names, ResolveLocaleName, EnumSystemLocalesEx, the
 # Ex formatting / comparison functions against their LCID forms, the calendar
-# types, GetNLSVersion(Ex). "VISTANLS:" lines, console and COM1.
+# types, GetNLSVersion(Ex), FindNLSString(Ex), the linguistic comparison flags,
+# CompareStringOrdinal (against Windows 2000's own RtlCompareUnicodeString,
+# hence ntdll.lib) and the enumerations with an lParam. "VISTANLS:" lines,
+# console and COM1.
 clang $CFLAGS ../test/vistanlstest.c -o vistanlstest.obj
-lld-link $LDEXE vistanlstest.obj kernel32.lib /out:vistanlstest.exe
+lld-link $LDEXE vistanlstest.obj kernel32.lib ntdll.lib /out:vistanlstest.exe
 PES="$PES vistanlstest.exe"
 
 echo "== pintest.exe (on-target test that ExCore, ExNtdll and ExKernel stay mapped for the life of a process) =="

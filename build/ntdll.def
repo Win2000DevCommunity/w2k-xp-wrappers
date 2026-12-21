@@ -1,6 +1,7 @@
 ; ntdll.dll imports:
 ;   * the on-target tests (xpexportstest: the Windows XP functions ExWrapper's
-;     augmented ntdll exports by name);
+;     augmented ntdll exports by name; vistanlstest: Windows 2000's own
+;     RtlCompareUnicodeString, which CompareStringOrdinal is checked against);
 ;   * ExConsrv.dll, which runs inside csrss and imports ntdll (and csrsrv)
 ;     only: Windows 2000's own native services.
 LIBRARY ntdll.dll
@@ -18,3 +19,4 @@ NtQueryInformationProcess@20
 LdrGetProcedureAddress@16
 RtlEncodeSystemPointer@4
 RtlDecodeSystemPointer@4
+RtlCompareUnicodeString@12

@@ -66,3 +66,9 @@ EXPORTS
     ; (exnls_findnls.c, exnls_sorttables.c).
     FindNLSString=ExNlsFindNLSString
     FindNLSStringEx=ExNlsFindNLSStringEx
+    ; Windows Vista's ordinal comparison (exnls_ordinal.c) and its
+    ; enumerations by locale name with the caller's lParam (exnls_enumex.c).
+    CompareStringOrdinal=ExNlsCompareStringOrdinal
+    EnumDateFormatsExEx=ExNlsEnumDateFormatsExEx
+    EnumTimeFormatsEx=ExNlsEnumTimeFormatsEx
+    EnumCalendarInfoExEx=ExNlsEnumCalendarInfoExEx

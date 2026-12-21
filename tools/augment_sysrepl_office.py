@@ -452,7 +452,11 @@ VISTA_NLS_KERNEL32 = (
     "SetThreadPreferredUILanguages",
     # Windows Vista's linguistic search over Windows 2000's own sort tables
     # (modules/exnls/exnls_findnls.c, exnls_sorttables.c).
-    "FindNLSString", "FindNLSStringEx")
+    "FindNLSString", "FindNLSStringEx",
+    # Windows Vista's ordinal comparison with the operating system's upper
+    # case (modules/exnls/exnls_ordinal.c), and its enumerations by locale
+    # name that hand the caller's lParam to its procedure (exnls_enumex.c).
+    "CompareStringOrdinal", "EnumDateFormatsExEx", "EnumTimeFormatsEx", "EnumCalendarInfoExEx")
 
 # Windows Vista's application recovery and restart registration: Vista's
 # block behind the PEB (offset 0x230), kept by ExKernel as Vista's kernel32

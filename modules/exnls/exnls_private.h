@@ -239,6 +239,9 @@ typedef struct _EXNLS_NTDLL_ROUTINES {
                                           ULONG pageProtection);
     NTSTATUS (WINAPI *NtUnmapViewOfSection)(HANDLE process, void *baseAddress);
     NTSTATUS (WINAPI *NtClose)(HANDLE handle);
+    /* The operating system's upper case of one code unit (l_intl.nls's
+       table), as the file system compares names: CompareStringOrdinal. */
+    WCHAR    (WINAPI *RtlUpcaseUnicodeChar)(WCHAR character);
 } EXNLS_NTDLL_ROUTINES;
 const EXNLS_NTDLL_ROUTINES *ExNlsNtdllRoutines(void);
 
@@ -447,6 +450,14 @@ int  WINAPI ExNlsGetTimeFormatW(LCID locale, DWORD flags, const SYSTEMTIME *time
 int  WINAPI ExNlsGetCalendarInfoW(LCID locale, CALID calendar, CALTYPE calendarType, LPWSTR data, int size,
                                   LPDWORD value);
 int  WINAPI ExNlsLCIDToLocaleName(LCID locale, LPWSTR name, int size, DWORD flags);
+BOOL WINAPI ExNlsEnumDateFormatsExW(DATEFMT_ENUMPROCEXW procedure, LCID locale, DWORD flags);
+BOOL WINAPI ExNlsEnumTimeFormatsW(TIMEFMT_ENUMPROCW procedure, LCID locale, DWORD flags);
+BOOL WINAPI ExNlsEnumCalendarInfoExW(CALINFO_ENUMPROCEXW procedure, LCID locale, CALID calendar,
+                                     CALTYPE calendarType);
+
+/* exnls_enumex.c: the TLS slot of Vista's lParam enumerations, given back
+   when ExNls is unloaded. */
+void ExNlsEnumExProcessDetach(void);
 
 /*---------------------------------------------------------------------------
   Windows 2000's sorting weights (exnls_sorttables.c), for the searches

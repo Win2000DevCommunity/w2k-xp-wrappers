@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**822 functions programs reach on Windows 2000 with ExWrapper**: 457 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1011 functions in all: 650 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 190 implemented but not exported by their system DLL.
+**826 functions programs reach on Windows 2000 with ExWrapper**: 461 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1015 functions in all: 654 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 190 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -28,7 +28,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
 | iphlpapi.dll | 35 | 0 | 0 |
-| kernel32.dll | 114 | 0 | 41 |
+| kernel32.dll | 118 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 24 | 0 | 0 |
@@ -63,7 +63,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExKernel.dll | 128 | 87 | 2 | 0 | 4 | 35 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
-| ExNls.dll | 53 | 53 | 0 | 0 | 0 | 0 |
+| ExNls.dll | 57 | 57 | 0 | 0 | 0 | 0 |
 | ExNtdll.dll | 149 | 53 | 7 | 0 | 6 | 83 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
@@ -1300,7 +1300,7 @@ PROV_RSA_AES, and the SERIALNUMBER attribute). The installer registers exactly t
 crypt32's own `CryptRegisterOIDInfo` (`modules/exsetupgui/exoidinfo.c`), and crypt32 then verifies
 through ExAdvapi's PROV_RSA_AES provider -- `test/certsha2test.c`, the same answers as XP SP3.
 
-## `exnls` — KERNEL32.DLL locale functions  (53 exports: 53 reached by programs)
+## `exnls` — KERNEL32.DLL locale functions  (57 exports: 57 reached by programs)
 
 Windows XP's invariant locale (`LOCALE_INVARIANT`, LCID 0x007F). The augmented kernel32
 redirects these existing exports here (originals at its ordinal-only aliases 1102..1131);
@@ -1393,6 +1393,16 @@ NORM_LINGUISTIC_CASING, which .NET Framework 4 passes with every comparison, sor
 own sort (Windows 2000 has no Turkish / Azeri variant). Compared with Vista's code in the CPU
 emulator on Windows 2000's tables: every comparison, sort key and flag check in 28 locales identical,
 but for the Vietnamese expansions where Vista reads past its buffer (held to consistency instead).
+
+Windows Vista's ordinal comparison and its enumerations with the caller's lParam
+(`modules/exnls/exnls_ordinal.c`, `exnls_enumex.c`; DEFERRED_LOWLEVEL.md B20). Compared with Vista's
+code in the CPU emulator (CompareStringOrdinal: 20,000 cases identical) and, on Windows 2000, with
+Windows 2000's own RtlCompareUnicodeString and LCID enumerations.
+
+- ✓ `CompareStringOrdinal` (Vista SP2's kernel32 and ntdll code -- RtlCompareUnicodeStrings -- with Windows 2000's own upper case, ntdll's RtlUpcaseUnicodeChar: the file system's comparison of names; Vista's errors) ‹kernel32.dll (new)›
+- ✓ `EnumDateFormatsExEx` (by locale name; Windows 2000's EnumDateFormatsExW values, the caller's lParam with each; Vista's flag checks) ‹kernel32.dll (new)›
+- ✓ `EnumTimeFormatsEx` (likewise, Windows 2000's EnumTimeFormatsW values) ‹kernel32.dll (new)›
+- ✓ `EnumCalendarInfoExEx` (likewise, Windows 2000's EnumCalendarInfoExW values; Vista's CAL_SSHORTESTDAYNAME1..7 for every calendar of the locale; a non-NULL lpReserved refused) ‹kernel32.dll (new)›
 
 ## `exurlmon` — URLMON.DLL  (4 exports: 4 reached by programs)
 
