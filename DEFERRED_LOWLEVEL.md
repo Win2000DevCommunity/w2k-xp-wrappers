@@ -2232,11 +2232,11 @@ passed every test (all ten Office applications, OFFDOC 38 of 38), the uninstall 
 
 **Not published, and why (OPEN):**
 - **msvcrt (14): _snscanf, _snwscanf, _cwscanf, _cgetws, _getwch, _getwche, _ungetwch, _putwch, _cputws,
-  _cwprintf, __crtCompareStringW, __crtGetStringTypeW, __crtLCMapStringW, _set_SSE2_enable.** The scanning
-  and printing ones run ExWrapper's own engines (ExMsvcrtScanCore, ExCoreFormatW: B10), not msvcrt's _input /
-  _woutput, so field edge cases (scansets, floating point, widths) are not guaranteed to be XP's; they
-  should run Windows 2000 msvcrt's own engines (the same CRT code as XP's) through a string or console stream
-  before they are published. _set_SSE2_enable: Windows XP's (77C50285) sets __use_sse2_mathfcns to
+  _cwprintf, __crtCompareStringW, __crtGetStringTypeW, __crtLCMapStringW, _set_SSE2_enable.** (The first
+  thirteen are now Windows XP's code and published: E3.) The scanning
+  and printing ones ran ExWrapper's own engines (ExMsvcrtScanCore, ExCoreFormatW: B10), not msvcrt's _input /
+  _woutput, so field edge cases (scansets, floating point, widths) were not guaranteed to be XP's.
+  _set_SSE2_enable: Windows XP's (77C50285) sets __use_sse2_mathfcns to
   `flag ? __sse2_available : 0` and returns it, and eight of XP's math routines (ceil, floor, modf, atan, exp,
   log, log10, pow and their _CI forms, msvcrt 77C502F0..77C51ED9) then take SSE2 paths; Windows 2000's msvcrt
   has none of them, so the function cannot answer 1 honestly until those routines are ported -- and
@@ -2254,6 +2254,139 @@ passed every test (all ten Office applications, OFFDOC 38 of 38), the uninstall 
   none of them. To be ported from XP's code.
 - comctl32's GetWindowSubclass is in comctl32 version 6 only (Windows XP's system32 comctl32 5.82 does not
   export it): not a gap of Windows XP's system DLLs.
+
+### E3. msvcrt and ntdll: the third round -- Windows XP SP3's own code, and what .NET Framework 3.0 imports from ntdll (2026-12-21)
+Thirteen of E2's fourteen msvcrt functions were ported from Windows XP SP3's msvcrt (5.1.2600.5512, read with its
+symbols) and published. ntdll's SList names and Windows XP's filtered debug output -- which .NET Framework 3.0's
+WPF (milcore.dll, wpfgfx_v0300.dll, PresentationNative_v0300.dll) and the Windows Imaging Component
+(windowscodecs.dll) import from ntdll, so neither could load on Windows 2000 -- were brought in as XP's code and
+published too, the kernel's half of the debug filter in ExNtos.sys. 117 functions remain implemented but
+unexported (ExNtdll 73, ExSetup 27, ExGdi 6, ExAdvapi 2, ExKernel 2, ExMsi 2, ExUser 2, ExMsvcrt 1, ExComctl 1,
+ExConsrv 1); 917 functions are reached by programs in all (README.md, "How many functions, and which").
+
+**msvcrt (13)** -- forwarders 13 more in the augmented msvcrt.dll:
+- **_snscanf / _snwscanf / _cwscanf** (`modules/exmsvcrt/exmsvcrt_input.c`). Windows XP's formatted-input
+  engines, ported whole: `_input` (77C43C8F) for a narrow string, `_winput` (77C44ACD) for a wide one, the
+  console engine (77C3DBC3) for _cwscanf; _snscanf (77C3FAD4) reads at most `count` bytes, _snwscanf (77C3FB0C)
+  `count` characters, _cwscanf (77C3E94F) takes no lock, as XP's. Every conversion (d i u o x X c C s S [ e E f g
+  G p n), widths, `*`, the h / l / L / I64 sizes, the scanset table (8 KB for a wide one), the digits and the
+  decimal point of the C runtime's locale, and XP's own rules where a textbook scanf differs: the wide engines
+  never answer EOF (XP compares the zero-extended character with -1), any size letter but none takes a double,
+  %I64n stores 0, a failed wctomb in a narrow field steps back. Floating-point fields are converted by
+  Windows 2000 msvcrt's own code -- `_atodbl` for a double, its own scanf for a float -- the same conversion
+  routines XP's _fassign (77C4C171) reaches through _cfltcvt_tab. White space in a wide field is XP's table:
+  Windows 2000 msvcrt's `_pwctype` is older than XP's (181 entries differ -- the no-break space A0h, Latin-1
+  letters, the C1 controls), so the engine classifies with XP's rule (9..13, 20h, A0h below 100h, iswctype
+  above). One deviation, on purpose: a scanset with no closing bracket ends the scan where XP's reads on past
+  the format's end.
+- **_putwch, _cputws, _cwprintf, _getwch, _getwche, _ungetwch, _cgetws** (`exmsvcrt_conio.c`, rewritten as
+  XP's). _putwch (77C2D29D): CONOUT$ opened once and kept, WriteConsoleW; where the console has no wide
+  output (Windows 95's), WideCharToMultiByte in the console's output code page and _putch. _getwch (77C2EB0A):
+  CONIN$, raw mode for the read, ReadConsoleInputW, key-up and non-key events skipped, the extended keys
+  translated by XP's tables (EnhancedKeys, 12 entries; NormalKeys, 89 -- F1 gives 0 then 59, an arrow E0h
+  then its code); the Windows 95 path ReadConsoleInputA and the console's input code page. _getwche echoes,
+  except a character _ungetwch pushed back; _ungetwch keeps the low byte, as XP's; _cgetws (77C2CB91): line
+  mode, XP's CR / LF stripping, the Windows 95 path with its 64-byte buffer and leftover flags; _cwprintf:
+  formatted by Windows 2000 msvcrt's own `_vsnwprintf` and written character by character, -1 at the first
+  failure. The console lock is Windows 2000 msvcrt's own (its lock 8; XP's is 3), so ExWrapper's console
+  functions and msvcrt's exclude each other.
+- **__crtCompareStringW, __crtGetStringTypeW, __crtLCMapStringW** (`exmsvcrt_locale.c`). XP's (77C34157,
+  77C344E3, 77C34AE6): the first call probes whether the wide API works and remembers the answer; positive
+  counts cut at the terminating NUL; CompareString's empty-string shortcut (2 / 1 / 3); the narrow path in the
+  caller's code page or, when that is 0, the C runtime's, replaced by the locale's own ANSI code page
+  (GetLocaleInfoA LOCALE_IDEFAULTANSICODEPAGE) when they differ -- so the wrappers convert in the right code
+  page on every localized Windows 2000; GetStringType's guard words around the result.
+- **_set_SSE2_enable stays OPEN** (E2: Windows XP's eight SSE2 math routines are not ported).
+
+**ntdll: the lock-free SList (7)** (`modules/exntdll/exntdll.c`). Windows XP's code: RtlInitializeSListHead
+(7C934F93), the push (7C902AB0), the pop (7C902A8C), the flush (7C902A6C), RtlInterlockedPushListSList
+(7C902AD0, exported as XP exports it: the fastcall routine itself), RtlFirstEntrySList (7C902AF8),
+RtlQueryDepthSList (7C933CF0) and the stdcall RtlInterlockedPushEntrySList / RtlInterlockedPopEntrySList
+(7C933C83) / RtlInterlockedFlushSList (7C962EB5). XP's header -- Next, then the depth (WORD at 4) and the
+sequence (WORD at 6) -- changed by one cmpxchg8b each: a push adds one to both, a push of a list adds its count
+to the depth and one to the sequence, a pop takes one from the depth, a flush clears Next and the depth. A pop
+reads the first entry's Next while another thread may pop and free that entry: XP resumes the pop when that
+read faults (ExpInterlockedPopEntrySListFault / Resume); ExNtdll's pop does the same through an exception
+handler around it. kernel32's InterlockedPushEntrySList / Pop / Flush / QueryDepthSList (ExKernel) call this
+code, so a list is one list whichever DLL a program uses -- before, ExNtdll and ExKernel each guarded the lists
+with a spin lock of its own (two locks for the same list: a push through kernel32 and a pop through ntdll were
+not serialized), and neither lock backed off (see "Start-up and logon timing" below).
+
+**ntdll: Windows XP's filtered debug output (9)** -- DbgPrintEx, vDbgPrintEx, vDbgPrintExWithPrefix,
+DbgQueryDebugFilterState, DbgSetDebugFilterState, NtQueryDebugFilterState, NtSetDebugFilterState and the two
+Zw names (`modules/exntdll/exntdll_dbgprint.c`, `modules/exntos/exntos_debugfilter.c`). Windows XP's kernel keeps
+a debug-print filter: a mask for each of its 95 components (KdComponentTable, Kd_SYSTEM_Mask ..
+Kd_ENDOFTABLE_Mask) and Kd_WIN2000_Mask, which every component shares, loaded at boot from
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Debug Print Filter` (WIN2000 = 1 -- the error level
+for everyone -- when its value is missing, every component 0). NtQueryDebugFilterState (ntoskrnl 00420E4D): a
+Level above 31 is itself the bit mask, otherwise 1 << Level; TRUE when the WIN2000 mask or the component's has
+the bit; ComponentId -1 asks the WIN2000 mask; past the table STATUS_INVALID_PARAMETER_1.
+NtSetDebugFilterState (00585DEC): SeDebugPrivilege first (STATUS_ACCESS_DENIED), then the bit set or cleared.
+Windows 2000's kernel has no filter: ExNtos.sys keeps XP's -- the same table, loaded from the same values under
+XP's 95 value names when it starts -- and answers the two services through `\Device\ExNtos` (requests
+0x00222008 / 0x0022200C, the privilege checked in the caller's own context), so every process sees one filter
+and a change holds for all of them, as on XP. Without the driver (safe mode, an incomplete installation)
+ExNtdll answers from its own copy of the masks, read from the same values, with the same privilege check.
+vDbgPrintExWithPrefix is XP's (7C91EA5B): unless ComponentId is -1 the filter decides (0 for a filtered
+message); the TEB's InDbgPrint byte (+F74h, the one Windows 2000's DbgPrint uses) stops recursion; the prefix
+and the message are formatted into 512 bytes with _vsnprintf under an exception handler (the exception's code is
+the answer), a message that does not fit ends in a line feed at the 512th byte; with a user-mode debugger
+attached the text goes to it as DBG_PRINTEXCEPTION_C, as OutputDebugString's does, otherwise to the kernel
+debugger with the DebugService request Windows 2000's DbgPrint makes (int 2Dh, BREAKPOINT_PRINT, with the
+component and level), STATUS_BREAKPOINT from it breaking in with DbgBreakPointWithStatus.
+
+**Validation.** Host: `test/host/exmsvcrt_xpcode_hosttest.py` runs Windows XP SP3's msvcrt, Windows 2000's msvcrt
+and the shipped ExMsvcrt.dll in one CPU emulator -- random formats and inputs for the three scanners, scripted
+keyboards for the console functions (extended keys, Windows 95-style consoles, every _cgetws buffer size,
+_cwscanf, _cwprintf with %n), the __crt* wrappers over a simulated NLS in a wide and a narrow world: 35,109
+checks, every answer, buffer byte and console call XP's (two differences found on the way and fixed: the wide
+engine's EOF and the no-break space). On target: `test/xpmsvcrt3test.c` (XPMSV3T.EXE: forty _snscanf /
+_snwscanf cases with every result and buffer byte hashed -- the expected values computed from XP's msvcrt in the
+emulator --, the __crt* wrappers, and the console functions on the program's own console through
+WriteConsoleInputW / ReadConsoleOutputCharacterW) and `test/xpntdll3test.c` (XPNTD3T.EXE: every SList answer
+and all eight header bytes after each step, kernel32's push with ntdll's pop on one list, four threads pushing
+and popping 50,000 times each with nothing lost or doubled; the default filter -- levels 0..3, a Level above 31,
+ComponentId -1, the last component and one past the table --, a change without and with SeDebugPrivilege,
+DbgPrintEx's answers). Windows XP SP3 on the reference machine: XPMSV3 57 of 57, XPNTD3 26 of 26. Both are part
+of the acceptance suite (GOFFAES3.BAT).
+
+### Start-up and logon time, with and without ExWrapper -- measured; the spin locks that could starve a thread replaced (2026-12-21)
+A slow Windows 2000 start or logon with ExWrapper was reported. It was measured on the same machines with and
+without ExWrapper (`harness/measure-logon.sh`: "boot" is the time until the system disk stays still at the logon
+screen, "logon" the time from Enter to the first program of the Run key; `test/logontimeline.c`, LOGONTL.EXE in
+the Run key, lists every process since the start with its creation time and processor time;
+`test/procstartbench.c`, PROCBNCH.EXE, times starting a program that loads only kernel32 and one that loads
+user32, and names the modules the second carries). All numbers are from QEMU's emulator (TCG), where code runs
+10 to 20 times slower than on a real processor: they compare, they do not predict real seconds.
+
+- **One processor, no network card:** boot 44-46 s without ExWrapper, 31.9 s with it (Windows XP's fast system
+  calls, A10); logon 4-5 s both.
+- **Two processors, a network card** (the machine switched to "ACPI Multiprocessor PC"): logon the same (median
+  10.6 s both; single runs vary by up to 12 s in the emulator); boot about 8 s longer with ExWrapper. The
+  difference is AnyDesk, installed on that machine: its service starts only with ExWrapper (it needs Windows
+  XP's functions), used 11.6 s of processor time while the system started, and the service controller started
+  the services after it 10.7 s later. (Windows 2000 has no `sc.exe`: the first attempt to set the service to
+  manual start did nothing; the lab now sets its Start value with regedit.)
+- **Starting a program:** one that loads only kernel32 starts as fast with ExWrapper (11.0 ms against 11.7 ms);
+  one that loads user32 costs about 16 ms more (32.1 ms against 16.5 ms: 15 modules instead of 5). The ten more
+  are ExNls and ExVersion (user32 and gdi32 import GetLocaleInfoW, CompareStringW, LCMapStringW, IsValidLocale,
+  GetStringTypeA and GetVersionExA / W, which the augmented kernel32 forwards to them), ExCompat (AppInit_DLLs)
+  with ExKernel for the process's activation context, and through them ExCore, ExNtdll, advapi32, rpcrt4,
+  ExAdvapi and ExRpcrt4. OPEN, to be weighed against compatibility: ExCompat could load ExKernel only for an
+  image that has a manifest (as Windows XP creates a default activation context only then), and the NLS and
+  version forwarders could be served by routines inside the augmented kernel32 for the cases user32 asks.
+
+**Fixed: locks that could starve a thread.** A sampling of the processors (QEMU's monitor, every few
+milliseconds) found them mostly idle; the code review behind it found test-and-set spin locks that never backed
+off: ExNtdll's and ExKernel's SList locks (two different locks for the same lists), the vectored-exception
+handler list, the DLL directory, GDI's attribute table, the Side-by-Side cache and the session-change
+subscribers. A thread waiting for such a lock called Sleep(0), which gives the processor only to threads of the
+same priority: on one processor, a waiter of higher priority than the holder (a boosted foreground thread, a
+service at another priority class) kept the holder from running until the balance-set manager raised the
+starved thread's priority -- about four seconds; on two processors the waiter burned a processor. The SLists are
+now Windows XP's lock-free code (E3); every other lock goes through `ExSpinLockAcquire` (`include/excore.h`):
+64 spins with the processor's pause hint, then SwitchToThread, which yields to any ready thread of the
+processor, and on every 16th round Sleep(1), which lets a lower-priority holder run.
 
 ---
 

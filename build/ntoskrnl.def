@@ -52,3 +52,6 @@ PsSetCreateProcessNotifyRoutine@8
 PsProcessType DATA
 MmSectionObjectType DATA
 IoFileObjectType DATA
+ZwOpenKey@12
+ZwQueryValueKey@24
+SeSinglePrivilegeCheck@12

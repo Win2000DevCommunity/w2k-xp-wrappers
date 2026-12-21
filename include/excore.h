@@ -404,6 +404,51 @@ struct _EXSESSION_USER;
 EXCORE_API BOOL WINAPI ExCoreRecordSessionUser(DWORD sessionId, LPCWSTR userName, LPCWSTR domainName);
 EXCORE_API BOOL WINAPI ExCoreReadSessionUser(DWORD sessionId, struct _EXSESSION_USER *user);
 
+/*---------------------------------------------------------------------------
+  ExSpinLockAcquire / ExSpinLockRelease -- a lock word for a few instructions
+  of shared state, that cannot starve the thread holding it.
+
+  A bare test-and-set loop ("while (InterlockedExchange(&lock, 1)) {}") is
+  wrong on Windows 2000: on a one-processor machine a waiter of higher
+  priority than the holder spins away its whole time slice while the holder
+  cannot run, and Sleep(0) does not help (it yields only to threads of equal
+  or higher priority) -- the waiter can spin until the balance-set manager
+  boosts the starved holder, about four seconds later. This lock spins a few
+  times with the processor's spin-wait hint (pause), which is all a contended
+  lock ever needs on a multiprocessor; then gives its processor to any ready
+  thread (SwitchToThread); and every sixteenth round sleeps one millisecond,
+  which lets a holder of lower priority run.
+---------------------------------------------------------------------------*/
+#ifndef EXWRAPPER_KERNEL_MODE
+__declspec(dllimport) LONG __stdcall InterlockedExchange(LONG volatile *target, LONG value);
+__declspec(dllimport) BOOL __stdcall SwitchToThread(void);
+__declspec(dllimport) VOID __stdcall Sleep(DWORD milliseconds);
+
+#define EX_SPIN_LOCK_SPINS_BEFORE_YIELD  64
+#define EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP 16
+
+static __inline void ExSpinLockAcquire(LONG volatile *lock)
+{
+    ULONG attempts = 0;
+    while (InterlockedExchange(lock, 1) != 0) {
+        attempts++;
+        if (attempts < EX_SPIN_LOCK_SPINS_BEFORE_YIELD) {
+            __asm__ __volatile__("pause");
+        } else if ((attempts - EX_SPIN_LOCK_SPINS_BEFORE_YIELD) % EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP ==
+                   EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP - 1) {
+            Sleep(1);
+        } else {
+            SwitchToThread();
+        }
+    }
+}
+
+static __inline void ExSpinLockRelease(LONG volatile *lock)
+{
+    InterlockedExchange(lock, 0);
+}
+#endif /* !EXWRAPPER_KERNEL_MODE */
+
 #ifdef __cplusplus
 }
 #endif

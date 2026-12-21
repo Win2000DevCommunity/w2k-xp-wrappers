@@ -490,7 +490,7 @@ static LONG volatile            g_resolvedAssembliesLock;
 
 static void ExSxsCacheLock(void)
 {
-    while (InterlockedExchange(&g_resolvedAssembliesLock, 1) != 0) Sleep(0);
+    ExSpinLockAcquire(&g_resolvedAssembliesLock);       /* excore.h: never starves the holder */
 }
 static void ExSxsCacheUnlock(void)
 {

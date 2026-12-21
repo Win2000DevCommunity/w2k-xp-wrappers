@@ -653,89 +653,206 @@ void * __cdecl ExNtdllbsearch(const void *key, const void *base, SIZE_T num,
 }
 
 /*===========================================================================
-  Interlocked SList -- the ntdll Rtl* names for the thread-safe LIFO stack.
+  Interlocked SList -- Windows XP's lock-free LIFO stack (ntdll 7C902A6C..
+  7C902AFE and its Rtl* wrappers, 7C933C41 on), the routines kernel32's
+  Interlocked*SList names forward to on Windows XP (ExKernel's call these).
 
-  These are the routines the kernel32 Interlocked*SList functions forward to on
-  real Windows. They operate on the same eight-byte SLIST_HEADER layout, made
-  thread-safe here with a lightweight global spinlock (see the kernel32 copy in
-  ExKernel for the rationale). A given list should be driven through one API
-  family; that is the normal usage and keeps every operation on it consistent.
+  SLIST_HEADER is eight bytes: the first entry (Next, at 0), the depth (a
+  WORD at 4) and a sequence number (a WORD at 6). Every change replaces all
+  eight bytes at once with `lock cmpxchg8b`, so no lock is ever held and two
+  threads that touch a list -- through ntdll's names or kernel32's, from any
+  module -- see one consistent list, as on XP:
+
+    push       entry->Next = Next; Next = entry, depth + 1, sequence + 1
+               (the sequence makes a pop that read a stale Next fail its
+               exchange: no ABA);
+    push list  last->Next = Next; Next = first, depth + count, sequence + 1;
+    pop        Next = Next->Next, depth - 1 (the sequence is kept);
+    flush      Next = NULL, depth 0 (the sequence is kept).
+
+  The one read a lock-free pop makes outside the exchange -- the first
+  entry's own Next -- can fault when another thread popped that entry and
+  freed its memory in between. Windows XP's kernel recognises the faulting
+  instruction (ExpInterlockedPopEntrySListFault) and restarts the pop at its
+  resume point. Windows 2000's kernel knows nothing of it, so the pop runs
+  under an exception registration whose handler does exactly that: an access
+  violation at the read sends the thread back to reload the header and try
+  again; every other exception passes on.
+
+  As on XP nothing is checked: a NULL header faults in the caller's thread.
 ===========================================================================*/
-static LONG volatile g_rtlSListLock = 0;
 
-static void RtlSListAcquire(void) { while (InterlockedExchange(&g_rtlSListLock, 1) != 0) { } }
-static void RtlSListRelease(void) { InterlockedExchange(&g_rtlSListLock, 0); }
+/* The pop's two addresses the fault handler knows (inside the routine below). */
+extern char ExNtdllpPopEntrySListResume[];
+extern char ExNtdllpPopEntrySListFault[];
 
+/* RtlpInterlockedPopEntrySList (7C902A8C), fastcall: ECX = the header. */
+__attribute__((naked)) static PSLIST_ENTRY __fastcall ExNtdllpInterlockedPopEntrySList(PSLIST_HEADER listHead)
+{
+    __asm__ volatile (
+        "pushl %ebx\n\t"
+        "pushl %ebp\n\t"
+        "movl %ecx, %ebp\n"
+        ".globl _ExNtdllpPopEntrySListResume\n"
+        "_ExNtdllpPopEntrySListResume:\n\t"
+        "movl 4(%ebp), %edx\n\t"            /* depth and sequence            */
+        "movl (%ebp), %eax\n"               /* the first entry               */
+        "1:\n\t"
+        "orl %eax, %eax\n\t"
+        "je 2f\n\t"                         /* empty: NULL                   */
+        "leal -1(%edx), %ecx\n"             /* depth - 1, sequence kept      */
+        ".globl _ExNtdllpPopEntrySListFault\n"
+        "_ExNtdllpPopEntrySListFault:\n\t"
+        "movl (%eax), %ebx\n\t"             /* its Next: may fault           */
+        "lock cmpxchg8b (%ebp)\n\t"
+        "jne 1b\n"                          /* changed meanwhile: again      */
+        "2:\n\t"
+        "popl %ebp\n\t"
+        "popl %ebx\n\t"
+        "ret\n");
+}
+
+/* RtlpInterlockedPushEntrySList (7C902AB0), fastcall: ECX = the header,
+   EDX = the entry; returns the previous first entry. */
+__attribute__((naked)) static PSLIST_ENTRY __fastcall ExNtdllpInterlockedPushEntrySList(PSLIST_HEADER listHead,
+                                                                                         PSLIST_ENTRY listEntry)
+{
+    __asm__ volatile (
+        "pushl %ebx\n\t"
+        "pushl %ebp\n\t"
+        "movl %ecx, %ebp\n\t"
+        "movl %edx, %ebx\n\t"
+        "movl 4(%ebp), %edx\n\t"
+        "movl (%ebp), %eax\n"
+        "1:\n\t"
+        "movl %eax, (%ebx)\n\t"             /* entry->Next = the first entry */
+        "leal 0x10001(%edx), %ecx\n\t"      /* depth + 1, sequence + 1       */
+        "lock cmpxchg8b (%ebp)\n\t"
+        "jne 1b\n\t"
+        "popl %ebp\n\t"
+        "popl %ebx\n\t"
+        "ret\n");
+}
+
+/* RtlInterlockedPushListSList (7C902AD0, InterlockedPushListSList): Windows XP
+   exports this fastcall routine itself under the Rtl name -- ECX = the header,
+   EDX = the chain's first entry, then on the stack its last entry and their
+   count; it returns the previous first entry and pops its two stack
+   arguments. */
+__attribute__((naked)) void ExNtdllRtlInterlockedPushListSList(void)
+{
+    __asm__ volatile (
+        "pushl %ebx\n\t"
+        "pushl %ebp\n\t"
+        "movl %ecx, %ebp\n\t"
+        "movl %edx, %ebx\n\t"
+        "movl 4(%ebp), %edx\n\t"
+        "movl (%ebp), %eax\n"
+        "1:\n\t"
+        "movl 0xc(%esp), %ecx\n\t"          /* the last entry                */
+        "movl %eax, (%ecx)\n\t"             /* last->Next = the first entry  */
+        "leal 0x10000(%edx), %ecx\n\t"      /* sequence + 1 ...              */
+        "addl 0x10(%esp), %ecx\n\t"         /* ... depth + count             */
+        "lock cmpxchg8b (%ebp)\n\t"
+        "jne 1b\n\t"
+        "popl %ebp\n\t"
+        "popl %ebx\n\t"
+        "ret $8\n");
+}
+
+/* RtlpInterlockedFlushSList (7C902A6C), fastcall: ECX = the header. */
+__attribute__((naked)) static PSLIST_ENTRY __fastcall ExNtdllpInterlockedFlushSList(PSLIST_HEADER listHead)
+{
+    __asm__ volatile (
+        "pushl %ebx\n\t"
+        "pushl %ebp\n\t"
+        "xorl %ebx, %ebx\n\t"               /* new first entry: NULL         */
+        "movl %ecx, %ebp\n\t"
+        "movl 4(%ebp), %edx\n\t"
+        "movl (%ebp), %eax\n"
+        "1:\n\t"
+        "orl %eax, %eax\n\t"
+        "je 2f\n\t"                         /* already empty                 */
+        "movl %edx, %ecx\n\t"
+        "movw %bx, %cx\n\t"                 /* depth 0, sequence kept        */
+        "lock cmpxchg8b (%ebp)\n\t"
+        "jne 1b\n"
+        "2:\n\t"
+        "popl %ebp\n\t"
+        "popl %ebx\n\t"
+        "ret\n");
+}
+
+/* The exception registration the pop runs under (an x86 SEH record on the
+   stack, linked at fs:[0]) and its handler: an access violation at the pop's
+   read of the first entry's Next restarts the pop (what XP's kernel does for
+   ExpInterlockedPopEntrySListFault); everything else is passed on. */
+typedef struct EXNTDLL_SLIST_REGISTRATION {
+    struct EXNTDLL_SLIST_REGISTRATION *next;
+    PVOID handler;
+} EXNTDLL_SLIST_REGISTRATION;
+
+#define SLIST_EXCEPTION_UNWINDING     0x6          /* EXCEPTION_UNWINDING | EXIT_UNWIND */
+#define SLIST_STATUS_ACCESS_VIOLATION 0xC0000005UL
+#define SLIST_CONTEXT_EIP_OFFSET      0xB8         /* CONTEXT.Eip, x86 */
+#define SLIST_CONTINUE_EXECUTION      0
+#define SLIST_CONTINUE_SEARCH         1
+
+static int __cdecl ExNtdllSListPopFaultHandler(const DWORD *exceptionRecord, PVOID establisherFrame,
+                                              BYTE *context, PVOID dispatcherContext)
+{
+    DWORD *instructionPointer = (DWORD *)(context + SLIST_CONTEXT_EIP_OFFSET);
+    (void)establisherFrame; (void)dispatcherContext;
+    if ((exceptionRecord[1] & SLIST_EXCEPTION_UNWINDING) != 0) return SLIST_CONTINUE_SEARCH;
+    if (exceptionRecord[0] == SLIST_STATUS_ACCESS_VIOLATION &&
+        *instructionPointer == (DWORD)(ULONG_PTR)ExNtdllpPopEntrySListFault) {
+        *instructionPointer = (DWORD)(ULONG_PTR)ExNtdllpPopEntrySListResume;
+        return SLIST_CONTINUE_EXECUTION;
+    }
+    return SLIST_CONTINUE_SEARCH;
+}
+
+/* RtlInitializeSListHead: an empty list, sequence 0. */
 VOID WINAPI ExNtdllRtlInitializeSListHead(PSLIST_HEADER ListHead)
 {
-    if (ListHead != NULL) ListHead->Alignment = 0;
+    ListHead->Alignment = 0;
 }
 
+/* RtlInterlockedPushEntrySList (7C933C41): the previous first entry. */
 PSLIST_ENTRY WINAPI ExNtdllRtlInterlockedPushEntrySList(PSLIST_HEADER ListHead, PSLIST_ENTRY ListEntry)
 {
-    PSLIST_ENTRY previousFirst;
-    if (ListHead == NULL || ListEntry == NULL) return NULL;
-    RtlSListAcquire();
-    previousFirst        = ListHead->s.Next;
-    ListEntry->Next      = previousFirst;
-    ListHead->s.Next     = ListEntry;
-    ListHead->s.Depth    = (WORD)(ListHead->s.Depth + 1);
-    ListHead->s.Sequence = (WORD)(ListHead->s.Sequence + 1);
-    RtlSListRelease();
-    return previousFirst;
+    return ExNtdllpInterlockedPushEntrySList(ListHead, ListEntry);
 }
 
+/* RtlInterlockedPopEntrySList (7C933C83): the first entry, or NULL. */
 PSLIST_ENTRY WINAPI ExNtdllRtlInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 {
+    EXNTDLL_SLIST_REGISTRATION registration;
     PSLIST_ENTRY first;
-    if (ListHead == NULL) return NULL;
-    RtlSListAcquire();
-    first = ListHead->s.Next;
-    if (first != NULL) {
-        ListHead->s.Next  = first->Next;
-        ListHead->s.Depth = (WORD)(ListHead->s.Depth - 1);
-    }
-    RtlSListRelease();
+    registration.handler = (PVOID)ExNtdllSListPopFaultHandler;
+    __asm__ volatile ("movl %%fs:0, %0" : "=r"(registration.next));
+    __asm__ volatile ("movl %0, %%fs:0" : : "r"(&registration) : "memory");
+    first = ExNtdllpInterlockedPopEntrySList(ListHead);
+    __asm__ volatile ("movl %0, %%fs:0" : : "r"(registration.next) : "memory");
     return first;
 }
 
+/* RtlInterlockedFlushSList: the former first entry; the list is empty. */
 PSLIST_ENTRY WINAPI ExNtdllRtlInterlockedFlushSList(PSLIST_HEADER ListHead)
 {
-    PSLIST_ENTRY first;
-    if (ListHead == NULL) return NULL;
-    RtlSListAcquire();
-    first             = ListHead->s.Next;
-    ListHead->s.Next  = NULL;
-    ListHead->s.Depth = 0;
-    RtlSListRelease();
-    return first;
+    return ExNtdllpInterlockedFlushSList(ListHead);
 }
 
-/* Return the first element without removing it. */
+/* RtlFirstEntrySList (7C902AF8): the first entry, not removed. */
 PSLIST_ENTRY WINAPI ExNtdllRtlFirstEntrySList(const SLIST_HEADER *ListHead)
 {
-    return ListHead ? ((PSLIST_HEADER)ListHead)->s.Next : NULL;
+    return ListHead->s.Next;
 }
 
+/* RtlQueryDepthSList (7C933CF0): the depth word. */
 WORD WINAPI ExNtdllRtlQueryDepthSList(PSLIST_HEADER ListHead)
 {
-    return ListHead ? ListHead->s.Depth : 0;
-}
-
-/* Push an already-linked chain [List .. ListEnd] of 'count' entries at once. */
-PSLIST_ENTRY WINAPI ExNtdllRtlInterlockedPushListSList(PSLIST_HEADER ListHead, PSLIST_ENTRY List,
-                                                       PSLIST_ENTRY ListEnd, DWORD count)
-{
-    PSLIST_ENTRY previousFirst;
-    if (ListHead == NULL || List == NULL || ListEnd == NULL) return NULL;
-    RtlSListAcquire();
-    previousFirst        = ListHead->s.Next;
-    ListEnd->Next        = previousFirst;
-    ListHead->s.Next     = List;
-    ListHead->s.Depth    = (WORD)(ListHead->s.Depth + count);
-    ListHead->s.Sequence = (WORD)(ListHead->s.Sequence + 1);
-    RtlSListRelease();
-    return previousFirst;
+    return ListHead->s.Depth;
 }
 
 /*===========================================================================
@@ -1489,8 +1606,8 @@ static PFN_NtContinue           g_pNtContinue           = NULL;
 static PFN_NtRaiseException     g_pNtRaiseException      = NULL;
 
 /* Brief spin lock protecting the handler list and the one-time hook install. */
-static void VehLock(void)   { while (InterlockedExchange(&g_vehLock, 1) != 0) { } }
-static void VehUnlock(void) { InterlockedExchange(&g_vehLock, 0); }
+static void VehLock(void)   { ExSpinLockAcquire(&g_vehLock); }   /* excore.h: never starves the holder */
+static void VehUnlock(void) { ExSpinLockRelease(&g_vehLock); }
 
 /* Forward declaration: the naked dispatcher the hook jumps to. */
 void ExNtdllVehDispatcherStub(void);

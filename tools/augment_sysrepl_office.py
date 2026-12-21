@@ -584,7 +584,13 @@ FORWARDERS = {
         "___lc_handle_func", "___setlc_active_func", "___unguarded_readlc_active_add_func",
         "_strtoi64", "_strtoui64", "_aligned_malloc", "_aligned_free", "_aligned_realloc",
         "_aligned_offset_malloc", "_aligned_offset_realloc", "_vscprintf", "_vscwprintf",
-        "_scprintf", "_scwprintf", "_wcserror", "__wcserror", "_resetstkoflw")],
+        "_scprintf", "_scwprintf", "_wcserror", "__wcserror", "_resetstkoflw",
+        # Round 3 (DEFERRED_LOWLEVEL.md E3): Windows XP's scanf engine
+        # (exmsvcrt_input.c), its console functions (exmsvcrt_conio.c) and
+        # its NLS wrappers (exmsvcrt_locale.c), each ported from XP's code.
+        "_snscanf", "_snwscanf", "_cwscanf", "_cgetws", "_getwch", "_getwche", "_ungetwch",
+        "_putwch", "_cputws", "_cwprintf", "__crtCompareStringW", "__crtGetStringTypeW",
+        "__crtLCMapStringW")],
     "SHLWAPI.DLL": [(name, "ExShlwap." + name) for name in (
         "StrChrNW", "StrChrNIW", "StrStrNW", "StrStrNIW", "StrCatChainW", "IsCharSpaceA",
         "StrToInt64ExW", "StrToInt64ExA", "StrCmpLogicalW", "SHLoadIndirectString",
@@ -729,7 +735,22 @@ FORWARDERS = {
             # firmware variables: Windows XP's x86 kernel's answer
             # (exntdll_sysenv.c), which kernel32's firmware functions call
             "NtQuerySystemEnvironmentValueEx", "NtSetSystemEnvironmentValueEx",
-            "ZwQuerySystemEnvironmentValueEx", "ZwSetSystemEnvironmentValueEx")],
+            "ZwQuerySystemEnvironmentValueEx", "ZwSetSystemEnvironmentValueEx",
+            # Windows XP's lock-free SList, ntdll's names of it (kernel32's
+            # forward to the same code): WPF's milcore and wpfgfx (.NET
+            # Framework 3.0 and 4) import RtlInterlockedFlushSList.
+            # RtlInterlockedPushListSList is the fastcall routine itself, as XP
+            # exports it (modules/exntdll/exntdll.c).
+            "RtlInitializeSListHead", "RtlInterlockedPushEntrySList", "RtlInterlockedPopEntrySList",
+            "RtlInterlockedFlushSList", "RtlFirstEntrySList", "RtlQueryDepthSList",
+            "RtlInterlockedPushListSList",
+            # Windows XP's filtered debug output; the filter is ExNtos.sys's,
+            # as Windows XP's kernel's (exntdll_dbgprint.c): windowscodecs,
+            # milcore, PresentationNative and wpfgfx (.NET 3.0 and 4) import
+            # DbgPrintEx.
+            "DbgPrintEx", "vDbgPrintEx", "vDbgPrintExWithPrefix", "DbgQueryDebugFilterState",
+            "DbgSetDebugFilterState", "NtQueryDebugFilterState", "NtSetDebugFilterState",
+            "ZwQueryDebugFilterState", "ZwSetDebugFilterState")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).

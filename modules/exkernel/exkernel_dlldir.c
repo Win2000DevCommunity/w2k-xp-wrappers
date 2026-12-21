@@ -40,8 +40,8 @@ static WCHAR        g_dllDir[DD_MAX];
 static DWORD        g_dllDirLen = 0;               /* characters, excluding NUL */
 static LONG volatile g_dllDirLock = 0;
 
-static void DdLock(void)   { while (InterlockedExchange(&g_dllDirLock, 1) != 0) { } }
-static void DdUnlock(void) { InterlockedExchange(&g_dllDirLock, 0); }
+static void DdLock(void)   { ExSpinLockAcquire(&g_dllDirLock); }   /* excore.h: never starves the holder */
+static void DdUnlock(void) { ExSpinLockRelease(&g_dllDirLock); }
 
 static DWORD WideLen(LPCWSTR s) { DWORD n = 0; if (s) while (s[n]) n++; return n; }
 

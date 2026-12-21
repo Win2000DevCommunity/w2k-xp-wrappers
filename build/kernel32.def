@@ -411,3 +411,6 @@ SleepEx@8
     SetFileApisToANSI@0
     AreFileApisANSI@0
     lstrcmpA@8
+    IsDBCSLeadByteEx@8
+    ReadConsoleA@20
+    ReadConsoleInputA@16

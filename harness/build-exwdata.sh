@@ -222,6 +222,11 @@
 #                      IsTokenUntrusted, the CodeAuthz names of the Safer
 #                      level functions; shell32's SHTestTokenMembership;
 #                      gdi32's GdiGetBitmapBitsSize -- Windows XP SP3's answers
+#   XPMSV3T.EXE        on-target test of the third round: msvcrt's _snscanf /
+#                      _snwscanf / _cwscanf (Windows XP's scanf engine), the
+#                      wide console functions and the __crt* NLS wrappers
+#   XPNTD3T.EXE        on-target test of the third round: ntdll's lock-free
+#                      SList names and the debug-print filter / DbgPrintEx
 #   ADSSDT.EXE         on-target test of Windows XP's activeds #29 / #30
 #                      (activeds.dll -> ExAds): security descriptors between
 #                      their binary form and ADSI's objects, each result's
@@ -418,6 +423,10 @@ XP_KERNEL32_TEST_BINARY="$REPO_DIR/build/xpkernel32test.exe"
 [ -f "$XP_KERNEL32_TEST_BINARY" ] || fail "missing $XP_KERNEL32_TEST_BINARY (run build/build.sh)"
 XP_EXPORTS2_TEST_BINARY="$REPO_DIR/build/xpexports2test.exe"
 [ -f "$XP_EXPORTS2_TEST_BINARY" ] || fail "missing $XP_EXPORTS2_TEST_BINARY (run build/build.sh)"
+XP_MSVCRT3_TEST_BINARY="$REPO_DIR/build/xpmsvcrt3test.exe"
+[ -f "$XP_MSVCRT3_TEST_BINARY" ] || fail "missing $XP_MSVCRT3_TEST_BINARY (run build/build.sh)"
+XP_NTDLL3_TEST_BINARY="$REPO_DIR/build/xpntdll3test.exe"
+[ -f "$XP_NTDLL3_TEST_BINARY" ] || fail "missing $XP_NTDLL3_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
 UXTHEME_TEST_BINARY="$REPO_DIR/build/uxthemetest.exe"
@@ -558,6 +567,8 @@ mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPEXPORTS_TEST_BINARY"           "::/XPEXPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL32_TEST_BINARY"         "::/XPK32T.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_EXPORTS2_TEST_BINARY"         "::/XPEXP2T.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_MSVCRT3_TEST_BINARY"          "::/XPMSV3T.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_NTDLL3_TEST_BINARY"           "::/XPNTD3T.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_BINARY"             "::/UXTHEMET.EXE"

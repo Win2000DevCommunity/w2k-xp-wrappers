@@ -267,7 +267,7 @@ static DWORD          g_lastDelivered;          /* the watcher thread's alone on
 
 static void LockSubscribers(void)
 {
-    while (InterlockedCompareExchange(&g_subscriberLock, 1, 0) != 0) Sleep(0);
+    ExSpinLockAcquire(&g_subscriberLock);               /* excore.h: never starves the holder */
 }
 
 static void UnlockSubscribers(void)

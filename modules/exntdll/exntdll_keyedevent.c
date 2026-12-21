@@ -227,42 +227,22 @@ static LONG volatile g_parkTlsIndexPlus1 = 0;
  * Short-duration spinlock over a keyed event's queues (and the registry).
  * Only ever held across a bounded list walk, never across a wait -- but the
  * holder runs in user mode, so the scheduler can preempt it inside that
- * window. A waiter that only spun would then burn its whole time slice, and
- * on one processor a waiter of HIGHER priority than the preempted holder
- * would spin until Windows' balance-set manager boosted the starved holder
- * seconds later. Since Windows Vista's slim reader/writer locks, condition
- * variables and one-time initialization park on this engine
- * (exntdll_vistasync.c), contended locks come through here often. So:
- *   - spin briefly while another processor may be finishing the walk
- *     (KE_LOCK_SPINS_BEFORE_YIELD rounds, each with the processor's pause
- *     hint), then
- *   - give the processor away (SwitchToThread runs any ready thread of this
- *     processor), and every KE_LOCK_YIELDS_BEFORE_SLEEP yields
- *   - sleep a millisecond, which lets a holder of LOWER priority run.
+ * window; Windows Vista's slim reader/writer locks, condition variables and
+ * one-time initialization park on this engine (exntdll_vistasync.c), so
+ * contended locks come through here often. ExSpinLockAcquire (excore.h)
+ * spins briefly with the pause hint, then gives the processor away, and now
+ * and then sleeps a millisecond, so a preempted holder -- even one of lower
+ * priority -- always gets to run.
  */
-#define KE_LOCK_SPINS_BEFORE_YIELD   64
-#define KE_LOCK_YIELDS_BEFORE_SLEEP  16
+static void KeLock(LONG volatile *lock)
+{
+    ExSpinLockAcquire(lock);
+}
 
 /* How often a thread without a park event looks whether it was paired
    (KeWaitWithoutEvent), in milliseconds. */
 #define KE_EVENTLESS_POLL_MS         1
-
-static void KeLock(LONG volatile *lock)
-{
-    ULONG attempts = 0;
-    while (InterlockedExchange(lock, 1) != 0) {
-        attempts++;
-        if (attempts < KE_LOCK_SPINS_BEFORE_YIELD) {
-            __asm__ __volatile__("pause");          /* YieldProcessor: a spin-wait hint */
-        } else if ((attempts - KE_LOCK_SPINS_BEFORE_YIELD) % KE_LOCK_YIELDS_BEFORE_SLEEP ==
-                   KE_LOCK_YIELDS_BEFORE_SLEEP - 1) {
-            Sleep(1);
-        } else {
-            SwitchToThread();
-        }
-    }
-}
-static void KeUnlock(LONG volatile *lock) { InterlockedExchange(lock, 0); }
+static void KeUnlock(LONG volatile *lock) { ExSpinLockRelease(lock); }
 
 /*
  * ParkEventForThisThread -- return the calling thread's auto-reset park event,

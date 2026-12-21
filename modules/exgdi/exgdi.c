@@ -116,7 +116,7 @@ static AttributeSlot g_bitmapAttrs[EXGDI_ATTR_SLOTS];
 static AttributeSlot g_brushAttrs[EXGDI_ATTR_SLOTS];
 static LONG volatile g_attrLock = 0;
 
-static void AttrLock(void)   { while (InterlockedExchange(&g_attrLock, 1) != 0) { } }
+static void AttrLock(void)   { ExSpinLockAcquire(&g_attrLock); }   /* excore.h: never starves the holder */
 static void AttrUnlock(void) { InterlockedExchange(&g_attrLock, 0); }
 
 /* Find the slot holding 'handle', or the first free slot if 'allocate'. */

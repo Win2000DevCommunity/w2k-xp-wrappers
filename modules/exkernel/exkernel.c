@@ -490,97 +490,46 @@ DWORD WINAPI ExKernelWTSGetActiveConsoleSessionId(void)
 /*===========================================================================
   BATCH 3 -- the interlocked singly-linked list (SList).
 
-  SList is a thread-safe LIFO stack whose head fits in eight bytes. Native
-  Windows keeps it lock-free with a 64-bit compare-and-swap plus a kernel-
-  assisted handler that absorbs the rare fault of a pop racing a free.
+  On Windows XP kernel32's InitializeSListHead, InterlockedPushEntrySList,
+  InterlockedPopEntrySList, InterlockedFlushSList and QueryDepthSList are
+  forwarders to ntdll's RtlInitializeSListHead, RtlInterlockedPushEntrySList,
+  RtlInterlockedPopEntrySList, RtlInterlockedFlushSList and
+  RtlQueryDepthSList: one lock-free implementation (lock cmpxchg8b on the
+  eight-byte header) serves both names. Here they are ExNtdll's port of those
+  ntdll routines (exntdll.c), so a list a program drives through kernel32 and
+  a library drives through ntdll -- or through code of its own that exchanges
+  the header with cmpxchg8b, as XP-era code may -- is one list, exactly as on
+  Windows XP, and no thread ever waits on another to change one.
+===========================================================================*/
+__declspec(dllimport) VOID         WINAPI RtlInitializeSListHead(PSLIST_HEADER ListHead);
+__declspec(dllimport) PSLIST_ENTRY WINAPI RtlInterlockedPushEntrySList(PSLIST_HEADER ListHead, PSLIST_ENTRY ListEntry);
+__declspec(dllimport) PSLIST_ENTRY WINAPI RtlInterlockedPopEntrySList(PSLIST_HEADER ListHead);
+__declspec(dllimport) PSLIST_ENTRY WINAPI RtlInterlockedFlushSList(PSLIST_HEADER ListHead);
+__declspec(dllimport) WORD         WINAPI RtlQueryDepthSList(PSLIST_HEADER ListHead);
 
-  Here we make the operations thread-safe with a lightweight global spinlock
-  instead. The result is fully correct and, because the list is never read
-  while another thread could be freeing a node, it has none of the lock-free
-  design's pop-time fault window -- a good trade for a compatibility shim,
-  where robustness matters more than lock-free throughput. Each operation holds
-  the lock only for a few non-blocking instructions.
----------------------------------------------------------------------------*/
-static LONG volatile g_slistSpinLock = 0;
-
-/* Acquire/release a simple test-and-set spinlock. InterlockedExchange returns
-   the previous value, so a returned 0 means we won ownership. */
-static void SListAcquire(void)
-{
-    while (InterlockedExchange(&g_slistSpinLock, 1) != 0) {
-        /* Spin. The lock is only ever held across a handful of instructions,
-           none of which block, so the wait is always brief. */
-    }
-}
-static void SListRelease(void)
-{
-    InterlockedExchange(&g_slistSpinLock, 0);
-}
-
-/* Reset a list head to empty. */
 VOID WINAPI ExKernelInitializeSListHead(PSLIST_HEADER ListHead)
 {
-    if (ListHead != NULL)
-        ListHead->Alignment = 0;          /* Next=NULL, Depth=0, Sequence=0 */
+    RtlInitializeSListHead(ListHead);
 }
 
-/* Push one element onto the front. Returns the previous first element (NULL if
-   the list was empty), as documented. */
-PSLIST_ENTRY WINAPI ExKernelInterlockedPushEntrySList(PSLIST_HEADER ListHead,
-                                                      PSLIST_ENTRY ListEntry)
+PSLIST_ENTRY WINAPI ExKernelInterlockedPushEntrySList(PSLIST_HEADER ListHead, PSLIST_ENTRY ListEntry)
 {
-    PSLIST_ENTRY previousFirst;
-    if (ListHead == NULL || ListEntry == NULL)
-        return NULL;
-
-    SListAcquire();
-    previousFirst       = ListHead->s.Next;
-    ListEntry->Next     = previousFirst;
-    ListHead->s.Next    = ListEntry;
-    ListHead->s.Depth   = (WORD)(ListHead->s.Depth + 1);
-    ListHead->s.Sequence = (WORD)(ListHead->s.Sequence + 1);
-    SListRelease();
-    return previousFirst;
+    return RtlInterlockedPushEntrySList(ListHead, ListEntry);
 }
 
-/* Pop the front element. Returns NULL when the list is empty. */
 PSLIST_ENTRY WINAPI ExKernelInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 {
-    PSLIST_ENTRY first;
-    if (ListHead == NULL)
-        return NULL;
-
-    SListAcquire();
-    first = ListHead->s.Next;
-    if (first != NULL) {
-        ListHead->s.Next  = first->Next;
-        ListHead->s.Depth = (WORD)(ListHead->s.Depth - 1);
-    }
-    SListRelease();
-    return first;
+    return RtlInterlockedPopEntrySList(ListHead);
 }
 
-/* Remove every element at once and return the former head of the chain. */
 PSLIST_ENTRY WINAPI ExKernelInterlockedFlushSList(PSLIST_HEADER ListHead)
 {
-    PSLIST_ENTRY first;
-    if (ListHead == NULL)
-        return NULL;
-
-    SListAcquire();
-    first             = ListHead->s.Next;
-    ListHead->s.Next  = NULL;
-    ListHead->s.Depth = 0;
-    SListRelease();
-    return first;
+    return RtlInterlockedFlushSList(ListHead);
 }
 
-/* Current element count. */
 WORD WINAPI ExKernelQueryDepthSList(PSLIST_HEADER ListHead)
 {
-    if (ListHead == NULL)
-        return 0;
-    return ListHead->s.Depth;
+    return RtlQueryDepthSList(ListHead);
 }
 
 /*===========================================================================

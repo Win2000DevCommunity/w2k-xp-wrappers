@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**888 functions programs reach on Windows 2000 with ExWrapper**: 523 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1006 functions in all: 698 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 137 implemented but not exported by their system DLL.
+**917 functions programs reach on Windows 2000 with ExWrapper**: 552 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1015 functions in all: 727 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 117 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -31,8 +31,8 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | kernel32.dll | 154 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
-| msvcrt.dll | 24 | 0 | 0 |
-| ntdll.dll | 67 | 0 | 9 |
+| msvcrt.dll | 37 | 0 | 0 |
+| ntdll.dll | 83 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -62,9 +62,9 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExKernel.dll | 112 | 104 | 2 | 0 | 4 | 2 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
-| ExMsvcrt.dll | 38 | 24 | 0 | 0 | 0 | 14 |
+| ExMsvcrt.dll | 38 | 37 | 0 | 0 | 0 | 1 |
 | ExNls.dll | 59 | 59 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 154 | 61 | 7 | 0 | 6 | 80 |
+| ExNtdll.dll | 163 | 77 | 7 | 0 | 6 | 73 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
@@ -143,7 +143,7 @@ export. One routine is an export of its own: ntdll's `DbgUiRemoteBreakin`,
 the thread Windows XP's DebugBreakProcess starts in another process, which may
 have no ExWrapper module (A2).
 
-## `exntdll` — NTDLL.DLL  (154 exports: 61 reached by programs; 7 ExWrapper interfaces; 6 superseded; 80 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (163 exports: 77 reached by programs; 7 ExWrapper interfaces; 6 superseded; 73 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -209,7 +209,7 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlFindActivationContextSectionGuid` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlFindActivationContextSectionString` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlFindCharInUnicodeString` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlFirstEntrySList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlFirstEntrySList` ‹ntdll.dll (new)›
 - ✓ `RtlGetActiveActivationContext` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlGetCurrentPeb` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlGetElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
@@ -223,12 +223,12 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlInitMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlInitUnicodeStringEx` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlInitializeGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlInitializeSListHead` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInitializeSListHead` ‹ntdll.dll (new)›
 - ✓ `RtlInsertElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlInterlockedFlushSList` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlInterlockedPopEntrySList` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlInterlockedPushEntrySList` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlInterlockedPushListSList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlInterlockedFlushSList` ‹ntdll.dll (new)›
+- ✓ `RtlInterlockedPopEntrySList` ‹ntdll.dll (new)›
+- ✓ `RtlInterlockedPushEntrySList` ‹ntdll.dll (new)›
+- ✓ `RtlInterlockedPushListSList` ‹ntdll.dll (new)›
 - ✓ `RtlIpv4AddressToStringA` ‹ntdll.dll (new)›
 - ✓ `RtlIpv4AddressToStringExA` ‹ntdll.dll (new)›
 - ✓ `RtlIpv4AddressToStringExW` ‹ntdll.dll (new)›
@@ -255,7 +255,7 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlNumberGenericTableElementsAvl` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlPopFrame` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlPushFrame` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlQueryDepthSList` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlQueryDepthSList` ‹ntdll.dll (new)›
 - ✓ `RtlQueryInformationActivationContext` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlQueryInterfaceMemoryStream` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlRandomEx` ‹ntdll.dll (new)›
@@ -323,6 +323,15 @@ processors (`test/vistasynctest.c`)
 - ✓ `NtSetSystemEnvironmentValueEx` ‹ntdll.dll (new)›
 - ✓ `ZwQuerySystemEnvironmentValueEx` ‹ntdll.dll (new)›
 - ✓ `ZwSetSystemEnvironmentValueEx` ‹ntdll.dll (new)›
+- ✓ `DbgPrintEx` ‹ntdll.dll (new)›
+- ✓ `DbgQueryDebugFilterState` ‹ntdll.dll (new)›
+- ✓ `DbgSetDebugFilterState` ‹ntdll.dll (new)›
+- ✓ `NtQueryDebugFilterState` ‹ntdll.dll (new)›
+- ✓ `NtSetDebugFilterState` ‹ntdll.dll (new)›
+- ✓ `vDbgPrintEx` ‹ntdll.dll (new)›
+- ✓ `vDbgPrintExWithPrefix` ‹ntdll.dll (new)›
+- ✓ `ZwQueryDebugFilterState` ‹ntdll.dll (new)›
+- ✓ `ZwSetDebugFilterState` ‹ntdll.dll (new)›
 
 ## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (112 exports: 104 reached by programs; 2 ExWrapper interfaces; 4 superseded; 2 not yet exported by the system DLL)
 
@@ -708,7 +717,7 @@ and on the target by `test/uxthemetest.c`.
 - ✓ `#46` ClassicAdjustWindowRectEx (ordinal only) ‹uxtheme.dll itself, by ordinal›
 - ✓ `#61` OpenThemeDataEx (ordinal only, as in XP) ‹uxtheme.dll itself, by ordinal›
 
-## `exmsvcrt` — MSVCRT.DLL  (38 exports: 24 reached by programs; 14 not yet exported by the system DLL)
+## `exmsvcrt` — MSVCRT.DLL  (38 exports: 37 reached by programs; 1 not yet exported by the system DLL)
 
 C runtime additions
 
@@ -717,9 +726,9 @@ C runtime additions
 - ✓ `___mb_cur_max_func` ‹msvcrt.dll (new)›
 - ✓ `___setlc_active_func` ‹msvcrt.dll (new)›
 - ✓ `___unguarded_readlc_active_add_func` ‹msvcrt.dll (new)›
-- ✓ `__crtCompareStringW` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `__crtGetStringTypeW` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `__crtLCMapStringW` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `__crtCompareStringW` ‹msvcrt.dll (new)›
+- ✓ `__crtGetStringTypeW` ‹msvcrt.dll (new)›
+- ✓ `__crtLCMapStringW` ‹msvcrt.dll (new)›
 - ✓ `__iob_func` ‹msvcrt.dll (new)›
 - ✓ `__pctype_func` ‹msvcrt.dll (new)›
 - ✓ `__wcserror` ‹msvcrt.dll (new)›
@@ -728,21 +737,21 @@ C runtime additions
 - ✓ `_aligned_offset_malloc` ‹msvcrt.dll (new)›
 - ✓ `_aligned_offset_realloc` ‹msvcrt.dll (new)›
 - ✓ `_aligned_realloc` ‹msvcrt.dll (new)›
-- ✓ `_cgetws` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_cputws` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_cwprintf` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_cwscanf` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_getwch` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_getwche` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_putwch` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_cgetws` ‹msvcrt.dll (new)›
+- ✓ `_cputws` ‹msvcrt.dll (new)›
+- ✓ `_cwprintf` ‹msvcrt.dll (new)›
+- ✓ `_cwscanf` ‹msvcrt.dll (new)›
+- ✓ `_getwch` ‹msvcrt.dll (new)›
+- ✓ `_getwche` ‹msvcrt.dll (new)›
+- ✓ `_putwch` ‹msvcrt.dll (new)›
 - ✓ `_scprintf` ‹msvcrt.dll (new)›
 - ✓ `_scwprintf` ‹msvcrt.dll (new)›
 - ✓ `_set_SSE2_enable` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_snscanf` ‹implemented here, not yet exported by msvcrt.dll›
-- ✓ `_snwscanf` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_snscanf` ‹msvcrt.dll (new)›
+- ✓ `_snwscanf` ‹msvcrt.dll (new)›
 - ✓ `_strtoi64` ‹msvcrt.dll (new)›
 - ✓ `_strtoui64` ‹msvcrt.dll (new)›
-- ✓ `_ungetwch` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_ungetwch` ‹msvcrt.dll (new)›
 - ✓ `_vscprintf` ‹msvcrt.dll (new)›
 - ✓ `_vscwprintf` ‹msvcrt.dll (new)›
 - ✓ `_wcserror` ‹msvcrt.dll (new)›
@@ -1528,16 +1537,16 @@ Windows XP's WMI utility classes -- the object path parser (WbemDefPath) and the
 
 The helpers every module shares -- the ANSI/UTF-16 conversions in the system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the process heap -- imported by the other modules, never by programs.
 
-- ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExMsvcrt.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
+- ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
 - ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll)›
 - ✓ `ExCoreFormatA` ‹ExWrapper interface›
-- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExMsvcrt.dll, ExNtdll.dll)›
+- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll)›
 - ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExWsock.dll)›
 - ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
 - ✓ `ExCoreInitialize` ‹ExWrapper interface›
 - ✓ `ExCoreRedirectImport` ‹ExWrapper interface (imported by Bcrypt.dll, ExKernel.dll)›
 - ✓ `ExCoreSetLastErrorFromNtStatus` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll)›
-- ✓ `ExCoreWideToAnsi` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExMsvcrt.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
+- ✓ `ExCoreWideToAnsi` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
 - ✓ `ExCoreReportSessionChange` ‹ExWrapper interface (imported by ExWinlogon.dll)›
 - ✓ `ExCoreWatchSessionChanges` ‹ExWrapper interface (imported by ExAdvapi.dll, ExUser.dll)›
 - ✓ `ExCoreReadSessionUser` ‹ExWrapper interface (imported by ExAdvapi.dll)›

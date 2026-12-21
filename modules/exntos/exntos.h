@@ -89,6 +89,7 @@ typedef struct _OBJECT_NAME_INFORMATION {
 #define IRP_REQUESTOR_MODE              0x20    /* KPROCESSOR_MODE (CHAR)           */
 #define IRP_CURRENT_STACK_LOCATION      0x60    /* Tail.Overlay.CurrentStackLocation */
 
+#define STACK_OUTPUT_BUFFER_LENGTH      0x04    /* Parameters.DeviceIoControl.OutputBufferLength */
 #define STACK_INPUT_BUFFER_LENGTH       0x08    /* Parameters.DeviceIoControl.InputBufferLength */
 #define STACK_IO_CONTROL_CODE           0x0C    /* Parameters.DeviceIoControl.IoControlCode     */
 #define STACK_FILE_OBJECT               0x18    /* FileObject: the caller's open device          */
@@ -348,5 +349,10 @@ void     ExnKeepLoadedUntilRestart(void);
 /* exntos_cookie.c: SharedUserData->Cookie, set once at load as Windows XP SP2's
    and Vista's kernels set it (kept when the driver stops). */
 void     ExnInitializeSystemCookie(void);
+
+/* Windows XP's debug-print filter (exntos_debugfilter.c). */
+void     ExnLoadDebugFilter(void);
+NTSTATUS ExnQueryDebugFilterState(ULONG componentId, ULONG level, ULONG *answer);
+NTSTATUS ExnSetDebugFilterState(ULONG componentId, ULONG level, ULONG state, CHAR requestorMode);
 
 #endif /* EXNTOS_H */

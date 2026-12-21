@@ -368,6 +368,12 @@ rem     context byte), RegSaveKeyExW / A, IsTokenUntrusted, the CodeAuthz names;
 rem     shell32's SHTestTokenMembership; gdi32's GdiGetBitmapBitsSize
 if exist %SRC%\XPEXP2T.EXE %SRC%\XPEXP2T.EXE
 if exist %SRC%\XPEXP2T.EXE echo GAES3-XPEXP2-RC=%errorlevel% >COM1
+rem     the third round: msvcrt's scanf engine, wide console functions and
+rem     __crt* wrappers; ntdll's lock-free SList and the debug-print filter
+if exist %SRC%\XPMSV3T.EXE %SRC%\XPMSV3T.EXE
+if exist %SRC%\XPMSV3T.EXE echo GAES3-XPMSV3-RC=%errorlevel% >COM1
+if exist %SRC%\XPNTD3T.EXE %SRC%\XPNTD3T.EXE
+if exist %SRC%\XPNTD3T.EXE echo GAES3-XPNTD3-RC=%errorlevel% >COM1
 rem     uxtheme.dll (ExUxTheme) as Windows XP's uxtheme answers with no visual
 rem     style: the export table, OpenThemeData, the window properties, the
 rem     parent background, the system values, EnableTheming (the user's setting

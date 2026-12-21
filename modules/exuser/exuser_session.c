@@ -62,7 +62,7 @@ static LONG volatile     g_watching;
 
 static void LockRegistrations(void)
 {
-    while (InterlockedCompareExchange(&g_registrationLock, 1, 0) != 0) Sleep(0);
+    ExSpinLockAcquire(&g_registrationLock);             /* excore.h: never starves the holder */
 }
 
 static void UnlockRegistrations(void)

@@ -39,11 +39,9 @@
       and Windows 2000's atof.
 
     * __crtCompareStringW / __crtGetStringTypeW / __crtLCMapStringW -- the CRT's
-      internal NLS wrappers. On an NT system (which Windows 2000 is) the wide
-      Win32 NLS call always exists, so they forward straight to it; the ANSI
-      fallback that the real CRT keeps for Windows 9x is reproduced for fidelity
-      but is never taken here (it triggers only on ERROR_CALL_NOT_IMPLEMENTED,
-      which the NT NLS functions never return).
+      NLS wrappers, Windows XP's own code: the counts cut at the first NUL and
+      the empty-string answers before the wide Win32 call, and Windows XP's
+      narrow (Windows 9x) path in its code page, never taken on Windows 2000.
 
   Everything is locale-correct (all ANSI<->Unicode goes through CP_ACP via
   ExCore) and builds for the i586 instruction set, like the rest of ExWrapper.
@@ -374,102 +372,252 @@ WCHAR * __cdecl ExMsvcrt_wcserror_prefixed(const WCHAR *prefix)
 }
 
 /*===========================================================================
-  __crtCompareStringW / __crtGetStringTypeW / __crtLCMapStringW.
+  __crtCompareStringW / __crtGetStringTypeW / __crtLCMapStringW -- Windows
+  XP's own (msvcrt 77C34157, 77C344E3, 77C34AE6; the C runtime's aw_cmp.c,
+  aw_str.c, a_map.c).
 
-  The CRT's internal NLS wrappers. On Windows 2000 (an NT system) the wide Win32
-  NLS call always succeeds, so each forwards straight to it. The Windows 9x path
-  -- convert to the system ANSI code page and call the "A" function -- is kept
-  for fidelity to the real CRT, and is entered only if the wide call reports
-  ERROR_CALL_NOT_IMPLEMENTED, which never happens on NT.
+  Each tries the wide NLS call once (on an empty string) and remembers the
+  answer: "wide" when it works, "narrow" when it fails with
+  ERROR_CALL_NOT_IMPLEMENTED (Windows 9x), "unknown" otherwise (which also
+  takes the narrow path). On Windows 2000 the wide call always works, so the
+  narrow paths are never taken here; they are Windows XP's all the same.
+
+  * __crtCompareStringW: a positive count is cut at the string's first NUL
+    (wcsncnt -- CompareString would compare past it); when either count is
+    then 0 the answer is the counts' comparison, CSTR_EQUAL (2) /
+    CSTR_LESS_THAN (1) / CSTR_GREATER_THAN (3), without calling Windows.
+  * __crtLCMapStringW: a positive source count is cut at the first NUL.
+  * __crtGetStringTypeW: straight to GetStringTypeW.
+
+  The narrow paths convert in the code page Windows XP picks: the caller's
+  (the C runtime's current one when 0), replaced by the locale's default ANSI
+  code page (__ansicp) when that differs and is known; the locale is the
+  caller's, else the C runtime's LC_CTYPE one. Windows XP takes the buffers
+  from the stack (falling back to the heap); here they come from the C
+  runtime's heap.
 ===========================================================================*/
+typedef int (__cdecl *PFN_atol)(const char *);
+typedef void *(__cdecl *PFN_crt_malloc)(SIZE_T);
+typedef void *(__cdecl *PFN_crt_calloc)(SIZE_T, SIZE_T);
+typedef void (__cdecl *PFN_crt_free)(void *);
+typedef char *(__cdecl *PFN_strncpy)(char *, const char *, SIZE_T);
 
-/* Convert a (possibly -1 terminated) wide run to a heap ANSI buffer over CP_ACP.
-   Returns the buffer (caller frees) and writes the ANSI length to *outLen; the
-   buffer is NUL-terminated when 'count' is -1. Only reached on the 9x path. */
-static char *WideRunToAnsi(const WCHAR *src, int count, int *outLen)
+/* Windows XP keeps one flag per function: not yet tested (0), wide (1) or
+   narrow (2); a test that neither works nor reports "not implemented" leaves
+   it untested, and untested takes the narrow path too. */
+#define CRT_NOT_YET_TESTED          0
+#define CRT_USE_WIDE                1
+#define CRT_USE_NARROW              2
+#define CRT_LC_CTYPE                2           /* locale.h */
+#define CRT_LOCALE_IDEFAULTANSICODEPAGE 0x1004
+#define CRT_LCMAP_SORTKEY           0x00000400
+#define CRT_MB_PRECOMPOSED          0x00000001
+#define CRT_CT_CTYPE1               0x00000001
+#define CRT_CSTR_LESS_THAN          1
+#define CRT_CSTR_EQUAL              2
+#define CRT_CSTR_GREATER_THAN       3
+
+static LONG g_compareStringUse = CRT_NOT_YET_TESTED;     /* 77C61874 */
+static LONG g_lcMapStringUse   = CRT_NOT_YET_TESTED;     /* 77C61884 */
+static LONG g_getStringTypeUse = CRT_NOT_YET_TESTED;     /* 77C6187C */
+
+__declspec(dllimport) INT  WINAPI GetLocaleInfoA(LCID, DWORD, LPSTR, INT);
+__declspec(dllimport) INT  WINAPI MultiByteToWideChar(UINT, DWORD, LPCSTR, INT, LPWSTR, INT);
+__declspec(dllimport) INT  WINAPI WideCharToMultiByte(UINT, DWORD, LPCWSTR, INT, LPSTR, INT, LPCSTR, PBOOL);
+
+/* The C runtime's current locale for LC_CTYPE, and its code page. */
+static LCID CrtCurrentCtypeLocale(void)
 {
-    int   need = ExCoreWideToAnsi(src, count, (LPSTR)0, 0);
-    char *buffer;
-    if (need <= 0) { *outLen = 0; return (char *)0; }
-    buffer = (char *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)need);
-    if (buffer == (char *)0) { *outLen = 0; return (char *)0; }
-    *outLen = ExCoreWideToAnsi(src, count, buffer, need);
-    return buffer;
+    ResolveState();
+    return g_state.lc_handle ? ((const LCID *)g_state.lc_handle)[CRT_LC_CTYPE] : 0;
+}
+
+static int CrtCurrentCodePage(void)
+{
+    ResolveState();
+    return g_state.lc_codepage ? *(const int *)g_state.lc_codepage : 0;
+}
+
+/* __ansicp (77C38FD1): the locale's default ANSI code page, or -1. */
+static int CrtLocaleAnsiCodePage(LCID locale)
+{
+    char text[7];
+    PFN_atol toLong = (PFN_atol)MsvcrtExport("atol");
+    text[6] = 0;
+    if (!GetLocaleInfoA(locale, CRT_LOCALE_IDEFAULTANSICODEPAGE, text, 6)) return -1;
+    return toLong != NULL ? toLong(text) : -1;
+}
+
+/* The narrow paths' locale and code page, as Windows XP picks them. */
+static void CrtNarrowPathLocaleAndCodePage(LCID *locale, int *codePage)
+{
+    int ansiCodePage;
+    if (*locale == 0)   *locale = CrtCurrentCtypeLocale();
+    if (*codePage == 0) *codePage = CrtCurrentCodePage();
+    ansiCodePage = CrtLocaleAnsiCodePage(*locale);
+    if (*codePage != ansiCodePage && ansiCodePage != -1) *codePage = ansiCodePage;
+}
+
+/* The C runtime's heap. */
+static void *CrtMalloc(SIZE_T bytes)
+{
+    PFN_crt_malloc allocate = (PFN_crt_malloc)MsvcrtExport("malloc");
+    return allocate != NULL ? allocate(bytes) : NULL;
+}
+
+static void CrtFree(void *block)
+{
+    PFN_crt_free release = (PFN_crt_free)MsvcrtExport("free");
+    if (release != NULL && block != NULL) release(block);
+}
+
+/* wcsncnt (77C34130): the characters before the first NUL within 'count'. */
+static int CrtWideCountToNul(const WCHAR *string, int count)
+{
+    int length = 0;
+    while (length < count && string[length] != 0) length++;
+    return length;
+}
+
+/* Test the wide call once, as Windows XP does, and remember the answer. */
+static void CrtRememberWideSupport(LONG *use, BOOL wideCallWorked)
+{
+    if (*use != CRT_NOT_YET_TESTED) return;
+    if (wideCallWorked)                                   *use = CRT_USE_WIDE;
+    else if (GetLastError() == ERROR_CALL_NOT_IMPLEMENTED) *use = CRT_USE_NARROW;
 }
 
 int __cdecl ExMsvcrt_crtCompareStringW(LCID locale, DWORD flags,
                                        const WCHAR *string1, int count1,
-                                       const WCHAR *string2, int count2)
+                                       const WCHAR *string2, int count2, int codePage)
 {
-    int result = CompareStringW(locale, flags, string1, count1, string2, count2);
-    if (result != 0 || GetLastError() != ERROR_CALL_NOT_IMPLEMENTED)
-        return result;                               /* the NT path (always) */
+    static const WCHAR kEmpty[2] = { 0, 0 };
+    if (g_compareStringUse == CRT_NOT_YET_TESTED)
+        CrtRememberWideSupport(&g_compareStringUse, CompareStringW(0, 0, kEmpty, 1, kEmpty, 1) != 0);
 
-    /* Windows 9x fallback: compare the CP_ACP ANSI projections. */
+    if (count1 > 0) count1 = CrtWideCountToNul(string1, count1);
+    if (count2 > 0) count2 = CrtWideCountToNul(string2, count2);
+    if (count1 == 0 || count2 == 0)
+        return count1 == count2 ? CRT_CSTR_EQUAL : (count1 - count2 < 0 ? CRT_CSTR_LESS_THAN : CRT_CSTR_GREATER_THAN);
+
+    if (g_compareStringUse == CRT_USE_WIDE)
+        return CompareStringW(locale, flags, string1, count1, string2, count2);
+
+    /* the narrow path */
     {
-        int   len1 = 0, len2 = 0;
-        char *ansi1 = WideRunToAnsi(string1, count1, &len1);
-        char *ansi2 = WideRunToAnsi(string2, count2, &len2);
-        if (ansi1 != (char *)0 && ansi2 != (char *)0)
-            result = CompareStringA(locale, flags, ansi1, (count1 < 0) ? -1 : len1,
-                                                  ansi2, (count2 < 0) ? -1 : len2);
-        if (ansi1) HeapFree(GetProcessHeap(), 0, ansi1);
-        if (ansi2) HeapFree(GetProcessHeap(), 0, ansi2);
+        int result = 0, size1, size2;
+        char *narrow1, *narrow2;
+        CrtNarrowPathLocaleAndCodePage(&locale, &codePage);
+        size1 = WideCharToMultiByte((UINT)codePage, 0, string1, count1, NULL, 0, NULL, NULL);
+        if (size1 == 0) return 0;
+        narrow1 = (char *)CrtMalloc((SIZE_T)size1);
+        if (narrow1 == NULL) return 0;
+        if (WideCharToMultiByte((UINT)codePage, 0, string1, count1, narrow1, size1, NULL, NULL) != 0) {
+            size2 = WideCharToMultiByte((UINT)codePage, 0, string2, count2, NULL, 0, NULL, NULL);
+            if (size2 != 0) {
+                narrow2 = (char *)CrtMalloc((SIZE_T)size2);
+                if (narrow2 != NULL) {
+                    if (WideCharToMultiByte((UINT)codePage, 0, string2, count2, narrow2, size2, NULL, NULL) != 0)
+                        result = CompareStringA(locale, flags, narrow1, size1, narrow2, size2);
+                    CrtFree(narrow2);
+                }
+            }
+        }
+        CrtFree(narrow1);
         return result;
     }
 }
 
-BOOL __cdecl ExMsvcrt_crtGetStringTypeW(DWORD infoType, const WCHAR *source,
-                                        int count, LPWORD charType)
+BOOL __cdecl ExMsvcrt_crtGetStringTypeW(DWORD infoType, const WCHAR *source, int count,
+                                        LPWORD charType, int codePage, LCID locale)
 {
-    BOOL ok = GetStringTypeW(infoType, source, count, charType);
-    if (ok || GetLastError() != ERROR_CALL_NOT_IMPLEMENTED)
-        return ok;                                   /* the NT path (always) */
+    static const WCHAR kEmpty[2] = { 0, 0 };
+    if (g_getStringTypeUse == CRT_NOT_YET_TESTED) {
+        WORD probeType;
+        CrtRememberWideSupport(&g_getStringTypeUse, GetStringTypeW(CRT_CT_CTYPE1, kEmpty, 1, &probeType));
+    }
+    if (g_getStringTypeUse == CRT_USE_WIDE)
+        return GetStringTypeW(infoType, source, count, charType);
 
-    /* Windows 9x fallback: classify the CP_ACP ANSI projection. (GetStringTypeA
-       takes a leading LCID that the W form omits; the user default suffices for
-       this never-on-NT path.) */
+    /* the narrow path: the types of the narrow text, two guard words after
+       the expected count to see that GetStringTypeA wrote exactly 'count' */
     {
-        int   len = 0;
-        char *ansi = WideRunToAnsi(source, count, &len);
-        if (ansi != (char *)0) {
-            ok = GetStringTypeA(LOCALE_USER_DEFAULT, infoType, ansi,
-                                (count < 0) ? -1 : len, charType);
-            HeapFree(GetProcessHeap(), 0, ansi);
+        BOOL result = FALSE;
+        int narrowSize;
+        char *narrow;
+        WORD *types;
+        PFN_crt_calloc allocateZeroed = (PFN_crt_calloc)MsvcrtExport("calloc");
+        CrtNarrowPathLocaleAndCodePage(&locale, &codePage);
+        narrowSize = WideCharToMultiByte((UINT)codePage, 0, source, count, NULL, 0, NULL, NULL);
+        if (narrowSize == 0) return FALSE;
+        narrow = allocateZeroed != NULL ? (char *)allocateZeroed(1, (SIZE_T)narrowSize) : NULL;
+        if (narrow == NULL) return FALSE;
+        if (WideCharToMultiByte((UINT)codePage, 0, source, count, narrow, narrowSize, NULL, NULL) != 0) {
+            /* two words in front: Windows XP writes types[count - 1] and
+               types[count] as guards, which for a count of -1 lie before
+               its buffer */
+            WORD *block = (WORD *)CrtMalloc((SIZE_T)narrowSize * 2 + 2 + 2 * sizeof(WORD));
+            if (block != NULL) {
+                types = block + 2;
+                if (locale == 0) locale = CrtCurrentCtypeLocale();
+                types[count] = 0xFFFF;
+                types[count - 1] = 0xFFFF;
+                result = GetStringTypeA(locale, infoType, narrow, narrowSize, types);
+                if (types[count - 1] == 0xFFFF || types[count] != 0xFFFF)
+                    result = FALSE;
+                else
+                    __builtin_memmove(charType, types, (SIZE_T)count * sizeof(WORD));
+                CrtFree(block);
+            }
         }
-        return ok;
+        CrtFree(narrow);
+        return result;
     }
 }
 
-int __cdecl ExMsvcrt_crtLCMapStringW(LCID locale, DWORD mapFlags,
-                                     const WCHAR *source, int count,
-                                     WCHAR *dest, int destCount)
+int __cdecl ExMsvcrt_crtLCMapStringW(LCID locale, DWORD mapFlags, const WCHAR *source, int count,
+                                     WCHAR *destination, int destinationCount, int codePage)
 {
-    int result = LCMapStringW(locale, mapFlags, source, count, dest, destCount);
-    if (result != 0 || GetLastError() != ERROR_CALL_NOT_IMPLEMENTED)
-        return result;                               /* the NT path (always) */
+    static const WCHAR kEmpty[2] = { 0, 0 };
+    if (g_lcMapStringUse == CRT_NOT_YET_TESTED)
+        CrtRememberWideSupport(&g_lcMapStringUse, LCMapStringW(0, 0x100 /* LCMAP_LOWERCASE */, kEmpty, 1, NULL, 0) != 0);
 
-    /* Windows 9x fallback: map the CP_ACP ANSI projection, then widen the
-       result back (unless the caller asked for the raw sort key, LCMAP_SORTKEY,
-       which is already byte data). */
+    if (count > 0) count = CrtWideCountToNul(source, count);
+    if (g_lcMapStringUse == CRT_USE_WIDE)
+        return LCMapStringW(locale, mapFlags, source, count, destination, destinationCount);
+
+    /* the narrow path */
     {
-        int   len = 0, mapped;
-        char *ansiSrc = WideRunToAnsi(source, count, &len);
-        char *ansiDst;
-        if (ansiSrc == (char *)0)
-            return 0;
-        /* First ask the A function for the required size, then map. */
-        mapped = LCMapStringA(locale, mapFlags, ansiSrc, (count < 0) ? -1 : len, (LPSTR)0, 0);
-        ansiDst = (mapped > 0) ? (char *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)mapped) : (char *)0;
-        if (ansiDst != (char *)0) {
-            mapped = LCMapStringA(locale, mapFlags, ansiSrc, (count < 0) ? -1 : len, ansiDst, mapped);
-            if (destCount == 0)
-                result = ExCoreAnsiToWide(ansiDst, (count < 0) ? -1 : mapped, (LPWSTR)0, 0);
-            else
-                result = ExCoreAnsiToWide(ansiDst, (count < 0) ? -1 : mapped, dest, destCount);
-            HeapFree(GetProcessHeap(), 0, ansiDst);
+        int result = 0, inputSize, outputSize;
+        char *input, *output;
+        CrtNarrowPathLocaleAndCodePage(&locale, &codePage);
+        inputSize = WideCharToMultiByte((UINT)codePage, 0, source, count, NULL, 0, NULL, NULL);
+        if (inputSize == 0) return 0;
+        input = (char *)CrtMalloc((SIZE_T)inputSize);
+        if (input == NULL) return 0;
+        if (WideCharToMultiByte((UINT)codePage, 0, source, count, input, inputSize, NULL, NULL) != 0 &&
+            (outputSize = LCMapStringA(locale, mapFlags, input, inputSize, NULL, 0)) != 0 &&
+            (output = (char *)CrtMalloc((SIZE_T)outputSize)) != NULL) {
+            if (LCMapStringA(locale, mapFlags, input, inputSize, output, outputSize) != 0) {
+                if (mapFlags & CRT_LCMAP_SORTKEY) {
+                    /* a sort key is bytes: copied as they are */
+                    result = outputSize;
+                    if (destinationCount != 0) {
+                        PFN_strncpy copy = (PFN_strncpy)MsvcrtExport("strncpy");
+                        if (copy != NULL)
+                            copy((char *)destination, output,
+                                 (SIZE_T)(destinationCount < outputSize ? destinationCount : outputSize));
+                    }
+                } else if (destinationCount == 0) {
+                    result = MultiByteToWideChar((UINT)codePage, CRT_MB_PRECOMPOSED, output, outputSize, NULL, 0);
+                } else {
+                    result = MultiByteToWideChar((UINT)codePage, CRT_MB_PRECOMPOSED, output, outputSize,
+                                                 destination, destinationCount);
+                }
+            }
+            CrtFree(output);
         }
-        HeapFree(GetProcessHeap(), 0, ansiSrc);
+        CrtFree(input);
         return result;
     }
 }

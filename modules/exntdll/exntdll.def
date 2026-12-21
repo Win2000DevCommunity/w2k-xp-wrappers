@@ -198,3 +198,14 @@ EXPORTS
     ; handle; ExWrapper-internal.
     ExNtdllWaitForProcessKeyedEvent
     ExNtdllReleaseProcessKeyedEvent
+    ; --- Windows XP's filtered debug output (exntdll_dbgprint.c): the filter
+    ;     state is ExNtos.sys's (\Device\ExNtos), as Windows XP's kernel's ---
+    DbgPrintEx=ExNtdllDbgPrintEx
+    vDbgPrintEx=ExNtdllvDbgPrintEx
+    vDbgPrintExWithPrefix=ExNtdllvDbgPrintExWithPrefix
+    DbgQueryDebugFilterState=ExNtdllDbgQueryDebugFilterState
+    DbgSetDebugFilterState=ExNtdllDbgSetDebugFilterState
+    NtQueryDebugFilterState=ExNtdllNtQueryDebugFilterState
+    NtSetDebugFilterState=ExNtdllNtSetDebugFilterState
+    ZwQueryDebugFilterState=ExNtdllNtQueryDebugFilterState
+    ZwSetDebugFilterState=ExNtdllNtSetDebugFilterState

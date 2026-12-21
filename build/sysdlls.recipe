@@ -563,6 +563,19 @@ forward 801 any _scwprintf ExMsvcrt._scwprintf
 forward 802 any _wcserror ExMsvcrt._wcserror
 forward 803 any __wcserror ExMsvcrt.__wcserror
 forward 804 any _resetstkoflw ExMsvcrt._resetstkoflw
+forward 805 any _snscanf ExMsvcrt._snscanf
+forward 806 any _snwscanf ExMsvcrt._snwscanf
+forward 807 any _cwscanf ExMsvcrt._cwscanf
+forward 808 any _cgetws ExMsvcrt._cgetws
+forward 809 any _getwch ExMsvcrt._getwch
+forward 810 any _getwche ExMsvcrt._getwche
+forward 811 any _ungetwch ExMsvcrt._ungetwch
+forward 812 any _putwch ExMsvcrt._putwch
+forward 813 any _cputws ExMsvcrt._cputws
+forward 814 any _cwprintf ExMsvcrt._cwprintf
+forward 815 any __crtCompareStringW ExMsvcrt.__crtCompareStringW
+forward 816 any __crtGetStringTypeW ExMsvcrt.__crtGetStringTypeW
+forward 817 any __crtLCMapStringW ExMsvcrt.__crtLCMapStringW
 end
 dll NTDLL.DLL 5.0.2195.7006
 routine OpenProcessTokenEx E90B000000CCCCCCCCCCCCCCCCCCCCCCF744240CFFFDFFFF7514FF742410FF74240CFF74240CE800000000C21000B80D0000C0C21000 call@39=NtOpenProcessToken
@@ -641,6 +654,22 @@ forward 1253 any NtQuerySystemEnvironmentValueEx ExNtdll.NtQuerySystemEnvironmen
 forward 1254 any NtSetSystemEnvironmentValueEx ExNtdll.NtSetSystemEnvironmentValueEx
 forward 1255 any ZwQuerySystemEnvironmentValueEx ExNtdll.ZwQuerySystemEnvironmentValueEx
 forward 1256 any ZwSetSystemEnvironmentValueEx ExNtdll.ZwSetSystemEnvironmentValueEx
+forward 1257 any RtlInitializeSListHead ExNtdll.RtlInitializeSListHead
+forward 1258 any RtlInterlockedPushEntrySList ExNtdll.RtlInterlockedPushEntrySList
+forward 1259 any RtlInterlockedPopEntrySList ExNtdll.RtlInterlockedPopEntrySList
+forward 1260 any RtlInterlockedFlushSList ExNtdll.RtlInterlockedFlushSList
+forward 1261 any RtlFirstEntrySList ExNtdll.RtlFirstEntrySList
+forward 1262 any RtlQueryDepthSList ExNtdll.RtlQueryDepthSList
+forward 1263 any RtlInterlockedPushListSList ExNtdll.RtlInterlockedPushListSList
+forward 1264 any DbgPrintEx ExNtdll.DbgPrintEx
+forward 1265 any vDbgPrintEx ExNtdll.vDbgPrintEx
+forward 1266 any vDbgPrintExWithPrefix ExNtdll.vDbgPrintExWithPrefix
+forward 1267 any DbgQueryDebugFilterState ExNtdll.DbgQueryDebugFilterState
+forward 1268 any DbgSetDebugFilterState ExNtdll.DbgSetDebugFilterState
+forward 1269 any NtQueryDebugFilterState ExNtdll.NtQueryDebugFilterState
+forward 1270 any NtSetDebugFilterState ExNtdll.NtSetDebugFilterState
+forward 1271 any ZwQueryDebugFilterState ExNtdll.ZwQueryDebugFilterState
+forward 1272 any ZwSetDebugFilterState ExNtdll.ZwSetDebugFilterState
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk

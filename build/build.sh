@@ -355,6 +355,34 @@ clang $CFLAGS ../test/xpexports2test.c -o xpexports2test.obj
 lld-link $LDEXE xpexports2test.obj kernel32.lib advapi32.lib gdi32.lib /out:xpexports2test.exe
 PES="$PES xpexports2test.exe"
 
+echo "== logontimeline.exe / procstartbench.exe (the start-up and logon timeline, the cost of starting a program) =="
+# LOGONTL.EXE, run from the Run key by harness/measure-logon.sh, reports when
+# each process of the start-up and the logon was created and the processor
+# time each used; PROCBNCH.EXE times starting a program that loads only
+# kernel32 and one that loads user32 (and with it AppInit_DLLs), and names the
+# modules the second carries -- the comparison of a machine with and without
+# ExWrapper (HANDOFF/STATUS.md, "Start-up and logon timing").
+clang $CFLAGS ../test/logontimeline.c -o logontimeline.obj
+lld-link $LDEXE logontimeline.obj kernel32.lib ntdll.lib /out:logontimeline.exe
+PES="$PES logontimeline.exe"
+clang $CFLAGS ../test/procstartbench.c -o procstartbench.obj
+lld-link $LDEXE procstartbench.obj kernel32.lib /out:procstartbench.exe
+PES="$PES procstartbench.exe"
+
+echo "== xpmsvcrt3test.exe / xpntdll3test.exe (on-target tests of the msvcrt and ntdll functions published in round 3) =="
+# XPMSV3T.EXE imports msvcrt's thirteen by name: Windows XP's scanf engine
+# (_snscanf / _snwscanf against Windows XP SP3's msvcrt run in the CPU
+# emulator), the console functions on the program's own console, the __crt*
+# NLS wrappers. XPNTD3T.EXE looks ntdll's up: the lock-free SList (every
+# header byte, kernel32's and ntdll's names on one list, four threads) and the
+# debug-print filter and DbgPrintEx (DEFERRED_LOWLEVEL.md E3).
+clang $CFLAGS ../test/xpmsvcrt3test.c -o xpmsvcrt3test.obj
+lld-link $LDEXE xpmsvcrt3test.obj kernel32.lib msvcrt.lib /out:xpmsvcrt3test.exe
+PES="$PES xpmsvcrt3test.exe"
+clang $CFLAGS ../test/xpntdll3test.c -o xpntdll3test.obj
+lld-link $LDEXE xpntdll3test.obj kernel32.lib advapi32.lib /out:xpntdll3test.exe
+PES="$PES xpntdll3test.exe"
+
 echo "== d3d9test.exe (on-target test of Direct3D 9 / 8 and their kernel road: gdi32's DdEntry1..56) =="
 # Run on Windows XP SP3 and on Windows 2000 + ExWrapper: d3d9.dll / d3d8.dll /
 # d3d8thk.dll and gdi32's DdEntry functions against the machine's own view of
@@ -885,14 +913,14 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 # written under the kernel's structured exception handling (__try / __except,
 # -fasync-exceptions: ntoskrnl's _except_handler3); the image carries a
 # checksum (/release), which the loader fix-ups below keep right.
-for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie; do
+for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie exntos_debugfilter; do
     clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
           -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos \
           ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
          /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj exntos_numa.obj \
-         exntos_fastcall.obj exntos_cookie.obj \
+         exntos_fastcall.obj exntos_cookie.obj exntos_debugfilter.obj \
          ntoskrnl.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 

@@ -114,6 +114,13 @@
 /* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS):
    NtQueryInformationProcess's five (EXNTOS_PROCESS_QUERY_REQUEST, A14). */
 #define IOCTL_EXNTOS_QUERY_INFORMATION_PROCESS 0x00222004UL
+/* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802 / 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS):
+   NtQueryDebugFilterState's and NtSetDebugFilterState's arguments
+   (EXNTOS_DEBUG_FILTER_REQUEST; exntos_debugfilter.c, ExNtdll's
+   exntdll_dbgprint.c). */
+#define IOCTL_EXNTOS_QUERY_DEBUG_FILTER_STATE  0x00222008UL
+#define IOCTL_EXNTOS_SET_DEBUG_FILTER_STATE    0x0022200CUL
+typedef struct _EXNTOS_DEBUG_FILTER_REQUEST { ULONG ComponentId; ULONG Level; ULONG State; } EXNTOS_DEBUG_FILTER_REQUEST;
 
 /* NtQueryInformationProcess class 27 (ProcessImageFileName, A14): a
    UNICODE_STRING, then the characters and their NUL. */
@@ -639,12 +646,21 @@ static NTSTATUS QueryProcessImageFileName(const EXNTOS_PROCESS_QUERY_REQUEST *re
 }
 
 /*----------------------------------------------------------------------------
- * The device: open, close, and the two requests.
+ * The device: open, close, and the requests.
  *--------------------------------------------------------------------------*/
 static NTSTATUS CompleteRequest(PVOID irp, NTSTATUS status)
 {
     WriteUlong((UCHAR *)irp, IRP_IO_STATUS_STATUS, (ULONG)status);
     WriteUlong((UCHAR *)irp, IRP_IO_STATUS_INFORMATION, 0);
+    IofCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+/* The same, with the number of bytes returned in the output buffer. */
+static NTSTATUS CompleteRequestWithInformation(PVOID irp, NTSTATUS status, ULONG information)
+{
+    WriteUlong((UCHAR *)irp, IRP_IO_STATUS_STATUS, (ULONG)status);
+    WriteUlong((UCHAR *)irp, IRP_IO_STATUS_INFORMATION, information);
     IofCompleteRequest(irp, IO_NO_INCREMENT);
     return status;
 }
@@ -687,6 +703,25 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         if (request.ProcessInformationClass != PROCESS_IMAGE_FILE_NAME_CLASS)
             return CompleteRequest(irp, EXNTOS_NOT_SERVED_HERE);
         return CompleteRequest(irp, QueryProcessImageFileName(&request, &caller));
+    }
+    case IOCTL_EXNTOS_QUERY_DEBUG_FILTER_STATE: {
+        EXNTOS_DEBUG_FILTER_REQUEST request;
+        ULONG answer = 0;
+        NTSTATUS status;
+        if (inputLength != sizeof(request) || ReadUlong(stack, STACK_OUTPUT_BUFFER_LENGTH) < sizeof(answer))
+            return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
+        memcpy(&request, systemBuffer, sizeof(request));
+        status = ExnQueryDebugFilterState(request.ComponentId, request.Level, &answer);
+        if (!NT_SUCCESS(status)) return CompleteRequest(irp, status);
+        memcpy(systemBuffer, &answer, sizeof(answer));
+        return CompleteRequestWithInformation(irp, STATUS_SUCCESS, sizeof(answer));
+    }
+    case IOCTL_EXNTOS_SET_DEBUG_FILTER_STATE: {
+        EXNTOS_DEBUG_FILTER_REQUEST request;
+        if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
+        memcpy(&request, systemBuffer, sizeof(request));
+        return CompleteRequest(irp, ExnSetDebugFilterState(request.ComponentId, request.Level, request.State,
+                                                           caller.RequestorMode));
     }
     default:
         return CompleteRequest(irp, STATUS_INVALID_DEVICE_REQUEST);

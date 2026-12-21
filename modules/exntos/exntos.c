@@ -229,6 +229,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     /* The unload routine first: the fast system calls may take it away again. */
     *(PVOID *)((UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_UNLOAD) = (PVOID)ExnUnload;
     ExnInitializeSystemCookie();            /* before the first user-mode program */
+    ExnLoadDebugFilter();                   /* Windows XP's debug-print filter, from the registry */
     ApplyProcessorFeatures();
     ExnStartInformationDevice(driverObject);
     ExnStartFastSystemCalls();
