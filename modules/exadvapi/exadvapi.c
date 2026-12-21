@@ -7,8 +7,12 @@
   algorithm -- no delegation, no stubs. The algorithms are pure computation,
   so they are identical on every CPU and every language of Windows.
 
-  The context structures match the sizes advapi32 uses, so a caller that
-  allocates one with the real sizeof() always has room.
+  The context structures and what each function leaves in them are Windows XP
+  SP3's (advapi32 5.1.2600.5512, read with its symbols): a caller that looks
+  into a context, reuses one after the Final call or copies one in the middle
+  of a hash finds what it finds on XP. MD5_CTX keeps the bit count first,
+  MD4_CTX the state first; MD5Final and MD4Final clear the input block;
+  A_SHAUpdate counts bytes and A_SHAFinal starts the context again.
 ===========================================================================*/
 #include "excore.h"
 
@@ -24,6 +28,42 @@ void *memset(void *dst, int v, unsigned int n)
 static ULONG Rotl32(ULONG value, int count)
 {
     return (value << count) | (value >> (32 - count));
+}
+
+/* One algorithm's compression of a 64-byte block into its running state. */
+typedef void (*EXA_BLOCK_TRANSFORM)(ULONG *state, const BYTE block[64]);
+
+/*
+ * Windows XP's update loop -- its MD4Update, MD5Update and A_SHAUpdate
+ * (77DD8CF4, 77DE7132, 77DFB1A1) share it -- with the same effect on the
+ * context: a partly filled block is completed from the input and hashed;
+ * then the whole blocks are hashed straight from the caller's buffer when it
+ * is DWORD-aligned, or each copied into the context's block and hashed there
+ * when it is not; the rest is copied into the block after the bytes already
+ * in it. (What the block holds beyond its fill therefore depends on the
+ * caller's buffer, as on XP; the hash does not.) `index` is the number of
+ * bytes already in the block; the count was advanced by the caller.
+ */
+static void ExaUpdateBlocks(ULONG *state, BYTE block[64], unsigned int index, const BYTE *data,
+                            unsigned int length, EXA_BLOCK_TRANSFORM transform)
+{
+    if (index > 0 && index + length >= 64) {
+        memcpy(&block[index], data, 64 - index);
+        transform(state, block);
+        data += 64 - index;
+        length -= 64 - index;
+        index = 0;
+    }
+    if (((ULONG_PTR)data & 3) == 0) {
+        for (; length >= 64; data += 64, length -= 64)
+            transform(state, data);
+    } else {
+        for (; length >= 64; data += 64, length -= 64) {
+            memcpy(block, data, 64);
+            transform(state, block);
+        }
+    }
+    memcpy(&block[index], data, length);
 }
 
 /*===========================================================================
@@ -98,24 +138,16 @@ VOID WINAPI ExAdvapiMD5Init(MD5_CTX *ctx)
     ctx->buf[0]=0x67452301; ctx->buf[1]=0xefcdab89;
     ctx->buf[2]=0x98badcfe; ctx->buf[3]=0x10325476;
 }
+/* Windows XP's MD5Update (77DE7132): the bit count advanced (a carry out of
+   the low word into the high word, plus the bits of len above 2^29), then
+   XP's update loop. */
 VOID WINAPI ExAdvapiMD5Update(MD5_CTX *ctx, const BYTE *data, unsigned int len)
 {
     unsigned int index = (ctx->i[0] >> 3) & 0x3F;
-    unsigned int i, partLen;
     ctx->i[0] += (ULONG)(len << 3);
     if (ctx->i[0] < (len << 3)) ctx->i[1]++;
     ctx->i[1] += (ULONG)(len >> 29);
-    partLen = 64 - index;
-    if (len >= partLen) {
-        memcpy(&ctx->in[index], data, partLen);
-        Md5Transform(ctx->buf, ctx->in);
-        for (i = partLen; i + 63 < len; i += 64)
-            Md5Transform(ctx->buf, &data[i]);
-        index = 0;
-    } else {
-        i = 0;
-    }
-    memcpy(&ctx->in[index], &data[i], len - i);
+    ExaUpdateBlocks(ctx->buf, ctx->in, index, data, len, Md5Transform);
 }
 VOID WINAPI ExAdvapiMD5Final(MD5_CTX *ctx)
 {
@@ -130,16 +162,25 @@ VOID WINAPI ExAdvapiMD5Final(MD5_CTX *ctx)
     ExAdvapiMD5Update(ctx, bits, 8);
     for (j = 0; j < 16; j++)
         ctx->digest[j] = (BYTE)(ctx->buf[j >> 2] >> ((j & 3) * 8));
+    /* Windows XP's MD5Final (77DE7092) clears the input block last; the bit
+       count and the state stay as the hash left them */
+    for (j = 0; j < sizeof(ctx->in); j++)
+        ctx->in[j] = 0;
 }
 
 /*===========================================================================
   MD4 (RFC 1320). Little-endian, three rounds.
+
+  Windows XP's MD4_CTX puts the state FIRST and the bit count after it (MD4Init,
+  77DD875B, writes the four constants at offsets 0-0Ch and clears 10h-14h) --
+  the opposite order to MD5_CTX's; the input block and the digest are at the
+  same offsets as in MD5_CTX (18h and 58h).
 ===========================================================================*/
 typedef struct {
-    ULONG i[2];
-    ULONG buf[4];
-    BYTE  in[64];
-    BYTE  digest[16];
+    ULONG buf[4];        /* running state A,B,C,D          */
+    ULONG i[2];          /* 64-bit message length in bits  */
+    BYTE  in[64];        /* current 64-byte block          */
+    BYTE  digest[16];    /* final digest                   */
 } MD4_CTX;
 
 #define MD4_F(x,y,z) (((x)&(y)) | (~(x)&(z)))
@@ -184,22 +225,14 @@ VOID WINAPI ExAdvapiMD4Init(MD4_CTX *ctx)
     ctx->buf[0]=0x67452301; ctx->buf[1]=0xefcdab89;
     ctx->buf[2]=0x98badcfe; ctx->buf[3]=0x10325476;
 }
+/* Windows XP's MD4Update (77DD8CF4): as MD5Update. */
 VOID WINAPI ExAdvapiMD4Update(MD4_CTX *ctx, const BYTE *data, unsigned int len)
 {
     unsigned int index = (ctx->i[0] >> 3) & 0x3F;
-    unsigned int i, partLen;
     ctx->i[0] += (ULONG)(len << 3);
     if (ctx->i[0] < (len << 3)) ctx->i[1]++;
     ctx->i[1] += (ULONG)(len >> 29);
-    partLen = 64 - index;
-    if (len >= partLen) {
-        memcpy(&ctx->in[index], data, partLen);
-        Md4Transform(ctx->buf, ctx->in);
-        for (i = partLen; i + 63 < len; i += 64)
-            Md4Transform(ctx->buf, &data[i]);
-        index = 0;
-    } else { i = 0; }
-    memcpy(&ctx->in[index], &data[i], len - i);
+    ExaUpdateBlocks(ctx->buf, ctx->in, index, data, len, Md4Transform);
 }
 VOID WINAPI ExAdvapiMD4Final(MD4_CTX *ctx)
 {
@@ -214,6 +247,9 @@ VOID WINAPI ExAdvapiMD4Final(MD4_CTX *ctx)
     ExAdvapiMD4Update(ctx, bits, 8);
     for (j = 0; j < 16; j++)
         ctx->digest[j] = (BYTE)(ctx->buf[j >> 2] >> ((j & 3) * 8));
+    /* Windows XP's MD4Final (77DD878F) clears the input block last */
+    for (j = 0; j < sizeof(ctx->in); j++)
+        ctx->in[j] = 0;
 }
 
 /*===========================================================================
@@ -221,10 +257,13 @@ VOID WINAPI ExAdvapiMD4Final(MD4_CTX *ctx)
   A_SHAInit / A_SHAUpdate / A_SHAFinal.
 ===========================================================================*/
 typedef struct {
-    ULONG Unknown[6];    /* reserved padding to match advapi32's size */
-    ULONG State[5];      /* H0..H4 */
-    ULONG Count[2];      /* 64-bit message length in bits (hi, lo)    */
-    BYTE  Buffer[64];    /* current block                             */
+    ULONG Reserved[6];   /* offsets 0-17h: never read or written by the
+                            three functions (Windows XP's A_SHAInit,
+                            A_SHAUpdate and A_SHAFinal leave them alone)     */
+    ULONG State[5];      /* 18h: H0..H4                                       */
+    ULONG Count[2];      /* 2Ch: the message length in BYTES, high word first:
+                            Count[0] = high 32 bits, Count[1] = low 32 bits   */
+    BYTE  Buffer[64];    /* 34h: the current block                            */
 } A_SHA_CTX;
 
 static void ShaTransform(ULONG state[5], const BYTE block[64])
@@ -250,43 +289,60 @@ static void ShaTransform(ULONG state[5], const BYTE block[64])
     state[0]+=a; state[1]+=b; state[2]+=c; state[3]+=d; state[4]+=e;
 }
 
+/*
+ * Windows XP's A_SHAInit (77DFB14D): the five initial words and a zero byte
+ * count. (XP also picks its SHA-1 block routine here, once per process, from
+ * CPUID -- a Pentium III / 4 form or the generic one; both compute the same
+ * words, as ShaTransform does.)
+ */
 VOID WINAPI ExAdvapiA_SHAInit(A_SHA_CTX *ctx)
 {
     ctx->State[0]=0x67452301; ctx->State[1]=0xefcdab89; ctx->State[2]=0x98badcfe;
     ctx->State[3]=0x10325476; ctx->State[4]=0xc3d2e1f0;
     ctx->Count[0]=ctx->Count[1]=0;
 }
+/*
+ * Windows XP's A_SHAUpdate (77DFB1A1): the byte count grows by len (a carry
+ * out of the low word goes to the high word), the block is filled and every
+ * whole block hashed.
+ */
 VOID WINAPI ExAdvapiA_SHAUpdate(A_SHA_CTX *ctx, const BYTE *data, unsigned int len)
 {
-    unsigned int index = (ctx->Count[1] >> 3) & 0x3F;
-    unsigned int i, partLen;
-    ctx->Count[1] += (ULONG)(len << 3);
-    if (ctx->Count[1] < (len << 3)) ctx->Count[0]++;
-    ctx->Count[0] += (ULONG)(len >> 29);
-    partLen = 64 - index;
-    if (len >= partLen) {
-        memcpy(&ctx->Buffer[index], data, partLen);
-        ShaTransform(ctx->State, ctx->Buffer);
-        for (i = partLen; i + 63 < len; i += 64)
-            ShaTransform(ctx->State, &data[i]);
-        index = 0;
-    } else { i = 0; }
-    memcpy(&ctx->Buffer[index], &data[i], len - i);
+    unsigned int index = ctx->Count[1] & 0x3F;          /* bytes already in the block */
+    ctx->Count[1] += (ULONG)len;
+    if (ctx->Count[1] < (ULONG)len) ctx->Count[0]++;
+    ExaUpdateBlocks(ctx->State, ctx->Buffer, index, data, len, ShaTransform);
 }
+/*
+ * Windows XP's A_SHAFinal (77DFB1FD): one update with the padding -- 80h,
+ * zeros, and the length in BITS as a big-endian 64-bit number, so that the
+ * message ends on a block boundary (64 - index bytes, 64 more when that
+ * leaves no room for the length) --, the five words big-endian into the
+ * caller's 20 bytes, the block cleared, and the context started again
+ * (A_SHAInit), so it can hash the next message at once.
+ */
 VOID WINAPI ExAdvapiA_SHAFinal(A_SHA_CTX *ctx, BYTE *digest)
 {
-    BYTE bits[8];
-    unsigned int index, padLen, j;
-    static const BYTE PADDING[64] = { 0x80 };
-    /* Length is big-endian: high word then low word. */
-    for (j = 0; j < 8; j++)
-        bits[j] = (BYTE)(ctx->Count[j < 4 ? 0 : 1] >> ((3 - (j & 3)) * 8));
-    index = (ctx->Count[1] >> 3) & 0x3F;
-    padLen = (index < 56) ? (56 - index) : (120 - index);
-    ExAdvapiA_SHAUpdate(ctx, PADDING, padLen);
-    ExAdvapiA_SHAUpdate(ctx, bits, 8);
+    BYTE padding[64 + 8];
+    unsigned int index = ctx->Count[1] & 0x3F;
+    unsigned int padLength = 64 - index;                /* padding + the 8 length bytes */
+    ULONG bitsHigh = (ctx->Count[0] << 3) | (ctx->Count[1] >> 29);
+    ULONG bitsLow  = ctx->Count[1] << 3;
+    unsigned int j;
+
+    if (padLength <= 8) padLength += 64;
+    for (j = 0; j < padLength - 8; j++) padding[j] = 0;
+    padding[0] = 0x80;
+    for (j = 0; j < 4; j++) {
+        padding[padLength - 8 + j] = (BYTE)(bitsHigh >> ((3 - j) * 8));
+        padding[padLength - 4 + j] = (BYTE)(bitsLow  >> ((3 - j) * 8));
+    }
+    ExAdvapiA_SHAUpdate(ctx, padding, padLength);
     for (j = 0; j < 20; j++)
         digest[j] = (BYTE)(ctx->State[j >> 2] >> ((3 - (j & 3)) * 8));
+    for (j = 0; j < sizeof(ctx->Buffer); j++)
+        ctx->Buffer[j] = 0;
+    ExAdvapiA_SHAInit(ctx);
 }
 
 /*===========================================================================
@@ -315,8 +371,6 @@ BOOL WINAPI ExAdvapiCryptAcquireContextW(HCRYPTPROV *providerHandle, LPCWSTR con
                                          DWORD providerType, DWORD flags);
 BOOL WINAPI ExAdvapiCryptGenRandom(HCRYPTPROV providerHandle, DWORD length, BYTE *buffer);
 BOOL WINAPI ExAdvapiCryptReleaseContext(HCRYPTPROV providerHandle, DWORD flags);
-__declspec(dllimport) LONG  WINAPI RegSaveKeyW(HKEY hKey, LPCWSTR file, PVOID securityAttrs);
-__declspec(dllimport) DWORD WINAPI GetLastError(void);
 
 __declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange,
                                                             LONG comparand);
@@ -347,29 +401,6 @@ BOOLEAN WINAPI ExAdvapiSystemFunction036(PVOID buffer, ULONG length)
     if (!EnsureRandomProvider())
         return 0;
     return ExAdvapiCryptGenRandom(g_randomProvider, length, (BYTE *)buffer) ? 1 : 0;
-}
-
-/*===========================================================================
-  RegSaveKeyEx -- save a registry key to a file. Windows 2000 has RegSaveKey(W)
-  but not the "Ex" form that also takes a hive-format flag. Since Windows 2000
-  writes only the standard (version 1.3) hive format, the flag has no effect
-  here and the call delegates to RegSaveKeyW. The ANSI form converts its file
-  name through ExCore's CP_ACP helper so it is correct in every language.
-===========================================================================*/
-LONG WINAPI ExAdvapiRegSaveKeyExW(HKEY hKey, LPCWSTR file, PVOID securityAttrs, DWORD flags)
-{
-    (void)flags;
-    return RegSaveKeyW(hKey, file, securityAttrs);
-}
-
-LONG WINAPI ExAdvapiRegSaveKeyExA(HKEY hKey, LPCSTR file, PVOID securityAttrs, DWORD flags)
-{
-    WCHAR wide[MAX_PATH];
-    (void)flags;
-    if (file == NULL) return 87 /*ERROR_INVALID_PARAMETER*/;
-    if (ExCoreAnsiToWide(file, -1, wide, MAX_PATH) == 0)
-        return (LONG)GetLastError();
-    return RegSaveKeyW(hKey, wide, securityAttrs);
 }
 
 /*===========================================================================

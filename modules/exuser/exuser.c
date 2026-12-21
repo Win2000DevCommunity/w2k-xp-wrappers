@@ -107,6 +107,11 @@ BOOL WINAPI ExUserIsGUIThread(BOOL convertToGuiThread)
   BroadcastSystemMessage, so every ordinary broadcast behaves identically; the
   denying-recipient detail is left to the caller's pre-initialized structure
   (it is consulted only on the rare BSF_QUERY denial path).
+
+  NOT Windows XP's, and so not exported by the augmented user32
+  (DEFERRED_LOWLEVEL.md E2, OPEN): Windows XP's fill BSMINFO with the window
+  and desktop that denied a BSF_QUERY broadcast and know BSF_RETURNHDESK and
+  BSF_LUID -- win32k's broadcast does it.
 ===========================================================================*/
 typedef ULONG_PTR WPARAM;
 

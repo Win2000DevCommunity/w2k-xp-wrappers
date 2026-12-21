@@ -4,11 +4,13 @@
   First batch: the bitmap-bits size calculator and the bitmap/brush attribute
   accessors that gdi32 gained after Windows 2000.
 
-    * GdiGetBitmapBitsSize    -- byte size of a DIB's pixel data.
+    * GdiGetBitmapBitsSize    -- byte size of a DIB's pixel data (Windows XP
+      SP3's code; the augmented gdi32 exports it).
     * Get/Set/ClearBitmapAttributes and the matching Brush functions -- a small
-      per-handle attribute word, stored in a side table because Windows 2000's
-      GDI objects have no field for it. The round-trip contract (what you set is
-      what you get) is preserved exactly.
+      per-handle attribute word in a side table. NOT Windows XP's, and so not
+      exported by the augmented gdi32: XP's SetBitmapAttributes(hbm,
+      SC_BITMAP_STOCK) makes the object a stock object in win32k and returns
+      the new handle (DEFERRED_LOWLEVEL.md E2, OPEN).
 
   DdEntry1 .. DdEntry56, Windows XP's DirectDraw / Direct3D kernel entry points
   that XP's d3d8thk.dll (and through it Direct3D 9) imports, are in
@@ -20,11 +22,23 @@
 __declspec(dllimport) LONG WINAPI InterlockedExchange(LONG volatile *Target, LONG Value);
 
 /*===========================================================================
-  GdiGetBitmapBitsSize -- number of bytes occupied by a DIB's pixel data.
+  GdiGetBitmapBitsSize -- the number of bytes a DIB's pixel data occupies.
 
-  If the header already records an image size (as compressed formats do), that
-  is authoritative. Otherwise the size is rows * stride, where each row is
-  padded up to a 4-byte boundary -- the standard DIB layout.
+  Windows XP SP3's own code (gdi32 5.1.2600.5512, 77F3D0C9), the arithmetic as
+  XP's compiler emitted it (signed 32-bit products, a signed division by 8):
+
+    * a BITMAPCOREHEADER (biSize == 12): one scan line is
+      bcBitCount * bcPlanes * bcWidth bits rounded up to 32, in bytes, times
+      bcHeight;
+    * a BITMAPINFOHEADER (any other size) whose compression is not BI_RGB,
+      BI_BITFIELDS or 10 (an internal GDI format XP treats as uncompressed):
+      biSizeImage, whatever it holds -- the size of compressed bits is only
+      known to the header;
+    * otherwise: biBitCount * biPlanes * biWidth bits per line rounded up to
+      32, in bytes, times |biHeight| (a top-down DIB has a negative height).
+
+  Nothing is validated: a NULL pointer faults as it does on XP, a zero plane
+  count gives 0. The header is read, never written.
 ===========================================================================*/
 typedef struct _BITMAPINFOHEADER {
     DWORD biSize;
@@ -40,27 +54,48 @@ typedef struct _BITMAPINFOHEADER {
     DWORD biClrImportant;
 } BITMAPINFOHEADER;
 
-#define BI_RGB 0
+/* the OS/2-style header of a "core" DIB (wingdi.h) */
+typedef struct _BITMAPCOREHEADER {
+    DWORD bcSize;
+    WORD  bcWidth;
+    WORD  bcHeight;
+    WORD  bcPlanes;
+    WORD  bcBitCount;
+} BITMAPCOREHEADER;
+
+#define BITMAPCOREHEADER_SIZE       12      /* sizeof(BITMAPCOREHEADER)            */
+#define BI_RGB                      0
+#define BI_BITFIELDS                3
+#define BI_UNCOMPRESSED_INTERNAL    10      /* the third value XP computes for     */
+
+/* The size of the bits of `rows` scan lines of `bitsPerLine` bits each, as
+   XP's 32-bit registers compute it: the line rounded up to a DWORD boundary,
+   divided by 8 with a SIGNED division (cdq / idiv), times the rows -- every
+   product wrapping at 32 bits (unsigned arithmetic here, so C keeps the
+   wrap-around XP's imul has). */
+static DWORD DibBitsSize(ULONG bitsPerLine, ULONG rows)
+{
+    LONG roundedBits = (LONG)((bitsPerLine + 31u) & ~31u);
+    LONG lineBytes = roundedBits / 8;                    /* truncates toward zero, as idiv */
+    return (DWORD)((ULONG)lineBytes * rows);
+}
 
 DWORD WINAPI ExGdiGdiGetBitmapBitsSize(BITMAPINFOHEADER *pbmi)
 {
-    LONG  width, height;
-    DWORD bitsPerPixel, strideBytes;
-
-    if (pbmi == NULL)
-        return 0;
-
-    /* A pre-recorded image size wins (required for compressed DIBs). */
-    if (pbmi->biSizeImage != 0 && pbmi->biCompression != BI_RGB)
+    if (pbmi->biSize == BITMAPCOREHEADER_SIZE) {
+        const BITMAPCOREHEADER *core = (const BITMAPCOREHEADER *)pbmi;
+        ULONG bitsPerLine = (ULONG)core->bcBitCount * core->bcPlanes * core->bcWidth;
+        return DibBitsSize(bitsPerLine, core->bcHeight);
+    }
+    if (pbmi->biCompression != BI_RGB && pbmi->biCompression != BI_BITFIELDS &&
+        pbmi->biCompression != BI_UNCOMPRESSED_INTERNAL)
         return pbmi->biSizeImage;
-
-    width  = pbmi->biWidth;
-    height = (pbmi->biHeight < 0) ? -pbmi->biHeight : pbmi->biHeight; /* top-down */
-    bitsPerPixel = (DWORD)pbmi->biBitCount * (pbmi->biPlanes ? pbmi->biPlanes : 1);
-
-    /* Each scan line is padded to a multiple of 4 bytes. */
-    strideBytes = (((DWORD)width * bitsPerPixel + 31) / 32) * 4;
-    return strideBytes * (DWORD)height;
+    {
+        /* |biHeight| with XP's neg: 0x80000000 stays 0x80000000 */
+        ULONG rows = (pbmi->biHeight < 0) ? 0u - (ULONG)pbmi->biHeight : (ULONG)pbmi->biHeight;
+        ULONG bitsPerLine = (ULONG)pbmi->biBitCount * pbmi->biPlanes * (ULONG)pbmi->biWidth;
+        return DibBitsSize(bitsPerLine, rows);
+    }
 }
 
 /*===========================================================================

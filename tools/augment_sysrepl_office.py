@@ -550,7 +550,18 @@ FORWARDERS = {
         # rest. FlushTrace reaches Windows 2000's ControlTrace with
         # EVENT_TRACE_CONTROL_FLUSH, which its logger does not have.
         "QueryTraceW", "QueryTraceA", "StopTraceW", "StopTraceA", "UpdateTraceW", "UpdateTraceA",
-        "FlushTraceW", "FlushTraceA")],
+        "FlushTraceW", "FlushTraceA",
+        # Windows XP advapi32 functions ExAdvapi implemented before advapi32
+        # exported them, each brought to Windows XP SP3's code first
+        # (DEFERRED_LOWLEVEL.md E2): the MD4 / MD5 / SHA-1 primitives with XP's
+        # context layouts and update loop (exadvapi.c; held to XP's advapi32 in
+        # the CPU emulator, test/host/exadvapi_hash_hosttest.py), RegSaveKeyEx
+        # (exadvapi_savekey.c), IsTokenUntrusted (exadvapi_tokentrust.c) and
+        # Windows XP's second names of SaferCreateLevel / SaferCloseLevel /
+        # SaferGetLevelInformation -- the same functions, as in XP's advapi32.
+        "MD4Init", "MD4Update", "MD4Final", "MD5Init", "MD5Update", "MD5Final",
+        "A_SHAInit", "A_SHAUpdate", "A_SHAFinal", "RegSaveKeyExW", "RegSaveKeyExA", "IsTokenUntrusted",
+        "CreateCodeAuthzLevel", "CloseCodeAuthzLevel", "GetInformationCodeAuthzLevelW")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     # shlwapi: only functions the machine's shlwapi lacks. Those it has at
@@ -639,8 +650,11 @@ FORWARDERS = {
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
         "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],
+    # SHTestTokenMembership: Windows XP's (exshell.c), by name -- XP exports it
+    # at ordinal 245, which Windows 2000's shell32 uses for another function.
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
-        "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem")] + [
+        "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem",
+        "SHTestTokenMembership")] + [
         ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743)],   # XP's ordinal
     "URLMON.DLL": [(name, "ExUrlmon." + name) for name in (
         "CoInternetSetFeatureEnabled", "CoInternetIsFeatureEnabled", "CoInternetIsFeatureEnabledForUrl",
@@ -739,7 +753,10 @@ FORWARDERS = {
     # By name, so the next free ordinals serve. DdEntry0 (NtGdiDxgGenericThunk)
     # is a Windows XP kernel service Windows 2000 does not have, and no one
     # imports it.
-    "GDI32.DLL": [("DdEntry%d" % number, "ExGdi.DdEntry%d" % number) for number in range(1, 57)],
+    # GdiGetBitmapBitsSize: Windows XP's (exgdi.c; held to XP's gdi32 in the CPU
+    # emulator, test/host/exgdi_bitssize_hosttest.py).
+    "GDI32.DLL": [("DdEntry%d" % number, "ExGdi.DdEntry%d" % number) for number in range(1, 57)] + [
+        ("GdiGetBitmapBitsSize", "ExGdi.GdiGetBitmapBitsSize")],
     # Windows XP's minidump writer and reader (modules/exdbghelp/). Looked up
     # by name (GetProcAddress), so the next free ordinals serve.
     "DBGHELP.DLL": [(name, "ExDbghelp." + name) for name in (

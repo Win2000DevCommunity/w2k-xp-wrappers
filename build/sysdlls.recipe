@@ -22,6 +22,21 @@ forward 576 any UpdateTraceW ExAdvapi.UpdateTraceW
 forward 577 any UpdateTraceA ExAdvapi.UpdateTraceA
 forward 578 any FlushTraceW ExAdvapi.FlushTraceW
 forward 579 any FlushTraceA ExAdvapi.FlushTraceA
+forward 580 any MD4Init ExAdvapi.MD4Init
+forward 581 any MD4Update ExAdvapi.MD4Update
+forward 582 any MD4Final ExAdvapi.MD4Final
+forward 583 any MD5Init ExAdvapi.MD5Init
+forward 584 any MD5Update ExAdvapi.MD5Update
+forward 585 any MD5Final ExAdvapi.MD5Final
+forward 586 any A_SHAInit ExAdvapi.A_SHAInit
+forward 587 any A_SHAUpdate ExAdvapi.A_SHAUpdate
+forward 588 any A_SHAFinal ExAdvapi.A_SHAFinal
+forward 589 any RegSaveKeyExW ExAdvapi.RegSaveKeyExW
+forward 590 any RegSaveKeyExA ExAdvapi.RegSaveKeyExA
+forward 591 any IsTokenUntrusted ExAdvapi.IsTokenUntrusted
+forward 592 any CreateCodeAuthzLevel ExAdvapi.CreateCodeAuthzLevel
+forward 593 any CloseCodeAuthzLevel ExAdvapi.CloseCodeAuthzLevel
+forward 594 any GetInformationCodeAuthzLevelW ExAdvapi.GetInformationCodeAuthzLevelW
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -228,6 +243,7 @@ forward 598 any DdEntry53 ExGdi.DdEntry53
 forward 599 any DdEntry54 ExGdi.DdEntry54
 forward 600 any DdEntry55 ExGdi.DdEntry55
 forward 601 any DdEntry56 ExGdi.DdEntry56
+forward 602 any GdiGetBitmapBitsSize ExGdi.GdiGetBitmapBitsSize
 end
 dll HID.DLL 5.0.2195.6655
 forward 43 any HidD_GetInputReport ExHid.HidD_GetInputReport
@@ -775,6 +791,7 @@ forward 718 any SHOpenFolderAndSelectItems ExShell.SHOpenFolderAndSelectItems
 forward 719 any SHGetFolderPathAndSubDirW ExShell.SHGetFolderPathAndSubDirW
 forward 720 any SHGetFolderPathAndSubDirA ExShell.SHGetFolderPathAndSubDirA
 forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
+forward 722 any SHTestTokenMembership ExShell.SHTestTokenMembership
 forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
 name 2 SHChangeNotifyRegister
 name 3 SHDefExtractIconA

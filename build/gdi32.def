@@ -27,3 +27,4 @@ GdiFlush@0
 BitBlt@36
 GetPixel@12
 CreateEllipticRgn@16
+GdiGetBitmapBitsSize@4

@@ -442,13 +442,15 @@ PVOID __cdecl ExMsvcrt_aligned_realloc(PVOID memblock, SIZE_T size, SIZE_T align
 }
 
 /*===========================================================================
-  _set_SSE2_enable: toggle the C runtime's use of SSE2 in its math routines
-  and return the previous setting.
+  _set_SSE2_enable: toggle the C runtime's use of SSE2 in its math routines.
 
-  Windows 2000's msvcrt predates SSE2 math, so there is no alternate code path
-  to switch; the honest behaviour on this platform is to remember the requested
-  flag and report the prior value, which is exactly what callers observe. The
-  flag is stored per process.
+  NOT Windows XP's, and so not exported by the augmented msvcrt
+  (DEFERRED_LOWLEVEL.md E2, OPEN). Windows XP's (msvcrt 77C50285) sets
+  __use_sse2_mathfcns to `flag ? __sse2_available : 0` and returns that new
+  setting, and eight of XP's math routines (ceil, floor, modf, atan, exp, log,
+  log10, pow and their _CI forms) then take SSE2 paths. Windows 2000's msvcrt
+  has no such routines, so this function can only answer as XP does once they
+  are ported; until then it remembers the flag and returns the previous one.
 ===========================================================================*/
 static int g_sse2Enabled = 0;
 

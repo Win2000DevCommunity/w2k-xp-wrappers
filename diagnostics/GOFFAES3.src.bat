@@ -363,6 +363,11 @@ rem     NUMA (the kernel's classes through ExNtos.sys), the geographical
 rem     locations, the LZ family, DebugBreakProcess with a debugged child
 if exist %SRC%\XPK32T.EXE %SRC%\XPK32T.EXE
 if exist %SRC%\XPK32T.EXE echo GAES3-XPK32-RC=%errorlevel% >COM1
+rem     the second round: advapi32's MD4 / MD5 / SHA-1 primitives (every
+rem     context byte), RegSaveKeyExW / A, IsTokenUntrusted, the CodeAuthz names;
+rem     shell32's SHTestTokenMembership; gdi32's GdiGetBitmapBitsSize
+if exist %SRC%\XPEXP2T.EXE %SRC%\XPEXP2T.EXE
+if exist %SRC%\XPEXP2T.EXE echo GAES3-XPEXP2-RC=%errorlevel% >COM1
 rem     uxtheme.dll (ExUxTheme) as Windows XP's uxtheme answers with no visual
 rem     style: the export table, OpenThemeData, the window properties, the
 rem     parent background, the system values, EnableTheming (the user's setting

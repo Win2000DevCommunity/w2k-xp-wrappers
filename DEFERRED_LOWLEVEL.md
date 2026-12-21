@@ -2173,6 +2173,88 @@ the uninstall check after it clean). The host tests of the routines and the augm
 (sysdll_routines 2,445 checks, exaugment 2,223, excore_ntroutine 2,594, the ExNtdll and ExNtos suites)
 pass unchanged.
 
+### E2. advapi32, gdi32 and shell32: the second round, each function brought to Windows XP SP3's code (2026-12-21)
+The functions the modules implemented for advapi32 (17), msvcrt (14), user32 (2), gdi32 (7) and shell32 (1)
+were compared with Windows XP SP3's code (advapi32, msvcrt, user32 and gdi32 5.1.2600.5512 read with their
+symbols from Microsoft's symbol server; shell32 by its exports). 17 are now Windows XP's and exported, 137
+functions in all remain implemented but unexported (ExNtdll 80, ExSetup 27, ExMsvcrt 14, ExGdi 6, ExAdvapi 2,
+ExKernel 2, ExMsi 2, ExUser 2, ExComctl 1, ExConsrv 1).
+
+**Published** (forwarders added by `tools/augment_sysrepl_office.py`; `test/xpexports2test.c`, XPEXP2T.EXE):
+- **MD4Init / MD4Update / MD4Final, MD5Init / MD5Update / MD5Final, A_SHAInit / A_SHAUpdate / A_SHAFinal**
+  (`exadvapi.c`). The digests were right; the contexts were not Windows XP's, and a program sees the
+  context -- it allocates it, may copy it in the middle of a hash, or reuse it after Final. Windows XP's
+  (77DD875B.., 77DE7058.., 77DFB14D..): MD4_CTX holds the state FIRST and its bit count after it (MD5_CTX the
+  other way round; ExAdvapi had MD4's as MD5's); MD5Final and MD4Final clear the 64-byte block at the end;
+  A_SHA_CTX counts BYTES (high word at 2Ch, low at 30h), and A_SHAFinal clears the block and calls A_SHAInit,
+  so the context is ready for the next message; the first 24 bytes of A_SHA_CTX are never touched. And the
+  three share one update loop: a partly filled block is completed and hashed, then whole blocks are hashed
+  straight from the caller's buffer when it is DWORD-aligned, or copied into the context's block and hashed
+  there when it is not -- so what the block holds after an update depends on the buffer's alignment. All of
+  it is ported; `test/host/exadvapi_hash_hosttest.py` runs Windows XP SP3's advapi32 and the shipped
+  ExAdvapi.dll side by side in the CPU emulator over messages of every length from 0 to 200 bytes and
+  longer ones, cut into random pieces from aligned and misaligned buffers, an update and a second Final
+  after Final: every context byte after every step identical (5,725 checks; 1,513 checks / 618 failures
+  against the old code, which the test was first run on).
+- **RegSaveKeyExW / RegSaveKeyExA** (`exadvapi_savekey.c`). ExAdvapi's ignored the format. Windows XP's
+  (advapi32 77E3601E, 77E35F29, LocalBaseRegSaveKeyEx 77E3C6F3; ntoskrnl NtSaveKeyEx 00577E7D, CmDumpKey
+  0057E625): HKEY_PERFORMANCE_DATA refused first, the file CREATED (it stays when the save then fails), a
+  merged HKEY_CLASSES_ROOT view refused with ERROR_INVALID_PARAMETER, then the kernel: SeBackupPrivilege,
+  the format (1, 2 or 4), and for REG_NO_COMPRESSION the master hive (ERROR_ACCESS_DENIED) and keys that are
+  not the root of their hive (ERROR_INVALID_PARAMETER). On Windows 2000: REG_STANDARD_FORMAT and
+  REG_LATEST_FORMAT go through Windows 2000's own RegSaveKey (the same client and file creation, NtSaveKey:
+  hive version 1.3 -- Windows XP writes REG_LATEST_FORMAT as 1.5, which Windows 2000's kernel can neither write
+  nor load); the merged class key, REG_NO_COMPRESSION and every other format follow Windows XP's path with
+  the kernel's checks made in its order (the key's full name, read from the key, against the kernel's own
+  hive list for the root / master-hive test), and a hive root is then saved with NtSaveKey -- compacted, the
+  same keys and values (Windows 2000 has no uncompressed save). A key of another machine goes to its server
+  through Windows 2000's remote call (BaseRegSaveKey); a format XP's server would refuse is refused here.
+- **IsTokenUntrusted** (`exadvapi_tokentrust.c`, compared with 77E1EC76: the same self-access check, the
+  same descriptor, mapping and access) and **CreateCodeAuthzLevel / CloseCodeAuthzLevel /
+  GetInformationCodeAuthzLevelW** -- Windows XP's second names of SaferCreateLevel / SaferCloseLevel /
+  SaferGetLevelInformation, the same functions at one address (77E1E99D, 77DDAF88, 77DEFCD0), as ExAdvapi
+  already had them.
+- **SHTestTokenMembership** (`exshell.c`, compared with shell32 7CA0555F: the BUILTIN SID of the RID,
+  CheckTokenMembership, FALSE when it fails), exported by name -- Windows XP's ordinal 245 is another function
+  in Windows 2000's shell32.
+- **GdiGetBitmapBitsSize** (`exgdi.c`). ExGdi's had its own rules (no BITMAPCOREHEADER,
+  biSizeImage only when non-zero, a zero plane count taken as one, unsigned arithmetic). Windows XP's
+  (77F3D0C9): a core header computed from its WORD fields; for an info header, biSizeImage whatever it holds
+  unless the compression is BI_RGB, BI_BITFIELDS or 10; otherwise bit count * planes * width rounded up to 32
+  bits, divided by 8 with a SIGNED division, times |height|, every product wrapping at 32 bits. Ported;
+  `test/host/exgdi_bitssize_hosttest.py`, 51,160 checks identical to XP's gdi32 in the CPU emulator.
+
+**Validation.** XPEXP2T.EXE: Windows XP SP3 on the reference machine RESULT pass=60 fail=0 (REG_LATEST_FORMAT
+hive version 1.5, the user's hive uncompressed 446,464 bytes); Windows 2000 SP4 with Update Rollup 1 and
+ExWrapper after an upgrade through ExWrapperSetup, one processor and two -- the same 60 answers (the hive
+version 1.3 and a compacted file reported as INFO). Part of the acceptance suite: upgrade acceptance run #80
+passed every test (all ten Office applications, OFFDOC 38 of 38), the uninstall check after it clean.
+
+**Not published, and why (OPEN):**
+- **msvcrt (14): _snscanf, _snwscanf, _cwscanf, _cgetws, _getwch, _getwche, _ungetwch, _putwch, _cputws,
+  _cwprintf, __crtCompareStringW, __crtGetStringTypeW, __crtLCMapStringW, _set_SSE2_enable.** The scanning
+  and printing ones run ExWrapper's own engines (ExMsvcrtScanCore, ExCoreFormatW: B10), not msvcrt's _input /
+  _woutput, so field edge cases (scansets, floating point, widths) are not guaranteed to be XP's; they
+  should run Windows 2000 msvcrt's own engines (the same CRT code as XP's) through a string or console stream
+  before they are published. _set_SSE2_enable: Windows XP's (77C50285) sets __use_sse2_mathfcns to
+  `flag ? __sse2_available : 0` and returns it, and eight of XP's math routines (ceil, floor, modf, atan, exp,
+  log, log10, pow and their _CI forms, msvcrt 77C502F0..77C51ED9) then take SSE2 paths; Windows 2000's msvcrt
+  has none of them, so the function cannot answer 1 honestly until those routines are ported -- and
+  ExMsvcrt's current one (which remembers the flag and returns the previous value) is not XP's.
+- **user32: BroadcastSystemMessageExA / W.** Windows XP's return the window and desktop that denied a
+  BSF_QUERY broadcast in BSMINFO and know BSF_RETURNHDESK and BSF_LUID -- win32k's broadcast does it; ExUser's
+  ignore BSMINFO.
+- **gdi32: Get / Set / ClearBitmapAttributes, Get / Set / ClearBrushAttributes.** Windows XP's
+  SetBitmapAttributes(hbm, SC_BITMAP_STOCK) makes the object a stock object in win32k and returns the new
+  handle; ExGdi's keep a flag word per handle in a table and return DWORDs -- not XP's, never to be
+  published as they are.
+- **advapi32: LogonUserExW / LogonUserExA.** Windows XP's are LogonUserCommonW (77DF45B6) / L32pLogonUser:
+  LsaLogonUser's profile buffer, the logon SID (S-1-5-5-x-y, from the logon's LUID) and the quota limits go
+  back to the caller; ExAdvapi's Windows 2000 path (outside the service accounts) calls LogonUserW and returns
+  none of them. To be ported from XP's code.
+- comctl32's GetWindowSubclass is in comctl32 version 6 only (Windows XP's system32 comctl32 5.82 does not
+  export it): not a gap of Windows XP's system DLLs.
+
 ---
 
 ## D. Medium-size user-mode work (no missing primitive; sequenced after the easy set)

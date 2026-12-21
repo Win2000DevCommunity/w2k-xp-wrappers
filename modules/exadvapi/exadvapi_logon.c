@@ -267,6 +267,14 @@ forward:
     return LogonUserW(user, domain, password, logonType, logonProvider, token);
 }
 
+/* LogonUserExW / LogonUserExA: NOT Windows XP's yet, and so not exported by
+   the augmented advapi32 (DEFERRED_LOWLEVEL.md E2, OPEN). Windows XP's
+   (LogonUserCommonW, advapi32 77DF45B6, and L32pLogonUser) give the caller
+   LsaLogonUser's profile buffer, the logon SID (S-1-5-5-x-y, from the logon's
+   LUID) and the quota limits; on Windows 2000 the account path below calls
+   LogonUserW and returns none of them. XP's code is to be ported before the
+   names are published; ExAdvapi's service-account logons use these entry
+   points internally meanwhile. */
 BOOL WINAPI ExAdvapiLogonUserExW(const WCHAR *user, const WCHAR *domain, const WCHAR *password,
                                  DWORD logonType, DWORD logonProvider, HANDLE *token,
                                  PSID *logonSid, PVOID *profileBuffer, DWORD *profileLength,

@@ -309,6 +309,10 @@ if wait_for_serial 'GAES3-XPK32-RC' 300; then
     # 161 checks: the failures, the facts reported and the result
     grep -a 'XPK32: FAIL\|XPK32: INFO\|XPK32: RESULT\|GAES3-XPK32' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPEXP2-RC' 300; then
+    log "Windows XP's advapi32 / shell32 / gdi32 functions published in round 2 (hashes, RegSaveKeyEx, ...) test:"
+    grep -a 'XPEXP2: FAIL\|XPEXP2: INFO\|XPEXP2: RESULT\|GAES3-XPEXP2' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"
     grep -a 'UXTHEME:\|GAES3-UXTHEME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

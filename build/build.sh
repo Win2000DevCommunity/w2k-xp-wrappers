@@ -343,6 +343,18 @@ clang $CFLAGS ../test/xpkernel32test.c -o xpkernel32test.obj
 lld-link $LDEXE xpkernel32test.obj kernel32.lib ntdll.lib advapi32.lib /out:xpkernel32test.exe
 PES="$PES xpkernel32test.exe"
 
+echo "== xpexports2test.exe (on-target test of the advapi32, gdi32 and shell32 functions published in round 2) =="
+# XPEXP2T.EXE imports the advapi32 and gdi32 functions by name -- it does not
+# start where one is missing -- and looks shell32's up, with the same verdicts
+# on Windows XP SP3 and on Windows 2000 + ExWrapper: the MD4 / MD5 / SHA-1
+# primitives (every context byte, against Windows XP SP3's advapi32 run in the
+# CPU emulator), RegSaveKeyExW / A in every format and refusal,
+# IsTokenUntrusted, the CodeAuthz names of the Safer level functions,
+# SHTestTokenMembership, GdiGetBitmapBitsSize (DEFERRED_LOWLEVEL.md E2).
+clang $CFLAGS ../test/xpexports2test.c -o xpexports2test.obj
+lld-link $LDEXE xpexports2test.obj kernel32.lib advapi32.lib gdi32.lib /out:xpexports2test.exe
+PES="$PES xpexports2test.exe"
+
 echo "== d3d9test.exe (on-target test of Direct3D 9 / 8 and their kernel road: gdi32's DdEntry1..56) =="
 # Run on Windows XP SP3 and on Windows 2000 + ExWrapper: d3d9.dll / d3d8.dll /
 # d3d8thk.dll and gdi32's DdEntry functions against the machine's own view of
