@@ -1005,6 +1005,30 @@ clang $CFLAGS ../test/kernelversiontest.c -o kernelversiontest.obj
 lld-link $LDEXE kernelversiontest.obj kernel32.lib user32.lib version.lib /out:kernelversiontest.exe
 PES="$PES kernelversiontest.exe"
 
+# MSIUI.EXE (test/msiuitest.c): Windows Installer's external user interface --
+# the messages an installation run in the Windows Installer service sends back
+# to the program's handler (MsiSetExternalUIRecord / MsiSetExternalUI), and the
+# restart question a handler answers "No" (ERROR_SUCCESS_REBOOT_REQUIRED, not a
+# restart). Its two packages, MSIUI1.MSI and MSIUI2.MSI (one registry value;
+# the second asks for a restart), are built from test/msiui/ with msitools'
+# msibuild when it is installed; the built packages are kept beside the
+# program otherwise. Links user32 so AppInit_DLLs loads ExCompat into it.
+clang $CFLAGS ../test/msiuitest.c -o msiuitest.obj
+lld-link $LDEXE msiuitest.obj kernel32.lib user32.lib /out:msiuitest.exe
+PES="$PES msiuitest.exe"
+if command -v msibuild >/dev/null 2>&1; then
+    bash ../test/msiui/build-msi.sh .
+fi
+
+# PRNDRV.EXE (test/printdrivertest.c): Windows XP SP2's AddPrinterDriverEx flag
+# APD_COPY_FROM_DIRECTORY (ExSpool) -- an installed driver's files installed
+# from a folder of their own, wide and ANSI, the printer driver directory left
+# as it was, and Windows XP's refusals. Links user32 so AppInit_DLLs loads
+# ExCompat into it.
+clang $CFLAGS ../test/printdrivertest.c -o printdrivertest.obj
+lld-link $LDEXE printdrivertest.obj kernel32.lib user32.lib /out:printdrivertest.exe
+PES="$PES printdrivertest.exe"
+
 echo "== apply Windows 2000 loader fix-ups =="
 python3 "$TOOLS/fix_w2k_bss.py" $PES
 python3 "$TOOLS/fix_forwarders.py" $PES

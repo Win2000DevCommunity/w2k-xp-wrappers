@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**967 functions programs reach on Windows 2000 with ExWrapper**: 566 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 153 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1003 functions in all: 743 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 87 implemented but not exported by their system DLL.
+**969 functions programs reach on Windows 2000 with ExWrapper**: 566 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 155 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1005 functions in all: 745 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 87 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -42,7 +42,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
 | user32.dll | 14 | 0 | 23 |
-| winspool.drv | 2 | 0 | 0 |
+| winspool.drv | 2 | 0 | 2 |
 | winsrv.dll | 0 | 0 | 1 |
 | wintrust.dll | 2 | 0 | 1 |
 | ws2_32.dll | 7 | 0 | 0 |
@@ -73,7 +73,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExSetup.dll | 8 | 8 | 0 | 0 | 0 | 0 |
 | ExShell.dll | 41 | 7 | 0 | 0 | 34 | 0 |
 | ExShlwap.dll | 27 | 16 | 0 | 0 | 11 | 0 |
-| ExSpool.dll | 2 | 2 | 0 | 0 | 0 | 0 |
+| ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExTrust.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExUrlmon.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExUser.dll | 42 | 40 | 0 | 0 | 0 | 2 |
@@ -1432,7 +1432,7 @@ every dump type, the callbacks and the failure paths to a model of XP's rules).
 - ✓ `MiniDumpWriteDump` (every MINIDUMP_TYPE XP's writer knows, 0x7FF; exceptions from the caller or the target; user streams; the include, module, thread and memory callbacks) ‹dbghelp.dll (new)›
 - ✓ `MiniDumpReadDumpStream` ‹dbghelp.dll (new)›
 
-## `exspool` — WINSPOOL.DRV  (2 exports: 2 reached by programs)
+## `exspool` — WINSPOOL.DRV  (4 exports: 4 reached by programs)
 
 Windows XP's printer DEVMODE check, which Windows 2000's winspool.drv lacks: Office 2010's
 MSO.DLL looks `IsValidDevmodeW` up in winspool.drv (Word, Excel, PowerPoint, Publisher) and checks
@@ -1442,8 +1442,19 @@ forwards both names here. Held to XP's own functions by `test/host/exspool_hostt
 last error and the whole buffer, in one emulator) and on Windows XP and Windows 2000 by
 `test/devmodetest.c`.
 
+Windows XP SP2's `APD_COPY_FROM_DIRECTORY` for AddPrinterDriverEx: a printer driver's files taken
+from the folders its DRIVER_INFO names, where Windows 2000's spooler reads them only from the
+printer driver directory. Read from XP SP3's localspl.dll with its symbols (LocalAddPrinterDriverEx,
+ValidateDriverInfo, IsLocalFile, CreateInternalDriverFileArray); ExSpool stages the files where
+Windows 2000's spooler reads them, as the caller, calls Windows 2000's own function (kept at
+winspool.drv's ordinal-only aliases 1100 / 1101) and leaves the printer driver directory as it was.
+The XPS Document Writer of .NET Framework 3.0's XML Paper Specification pack installs this way.
+Tested on Windows XP and Windows 2000 by `test/printdrivertest.c`.
+
 - ✓ `IsValidDevmodeW` (the fixed header, dmSize + dmDriverExtra inside the buffer, a DWORD-aligned public part before driver data, every field in dmFields inside dmSize -- else FALSE, ERROR_INVALID_DATA; a device or form name without a NUL gets one in its last character; unreadable or read-only names: FALSE, STATUS_ACCESS_VIOLATION, as XP's exception handler answers) ‹winspool.drv (new)›
 - ✓ `IsValidDevmodeA` (the same over DEVMODEA) ‹winspool.drv (new)›
+- ✓ `AddPrinterDriverExA` (with APD_COPY_FROM_DIRECTORY: the server name and the DRIVER_INFO's strings made wide in the ANSI code page, then the wide function; without it, Windows 2000's own) ‹winspool.drv (Windows XP's behaviour, repointed)›
+- ✓ `AddPrinterDriverExW` (with APD_COPY_FROM_DIRECTORY for the local spooler: levels 2, 3, 4 and 6 (else ERROR_INVALID_LEVEL), driver and configuration files local -- a UNC path naming another machine than this one by NetBIOS name, DNS name or address: ERROR_INVALID_PARAMETER --, every named file copied as the caller into the printer driver directory (a name met twice once; a file already there set aside and put back), Windows 2000's own function without the flag, the copies removed, its result and last error returned; without the flag or for a remote spooler, Windows 2000's own) ‹winspool.drv (Windows XP's behaviour, repointed)›
 
 ## `exversion` — KERNEL32.DLL version functions  (5 exports: 5 reached by programs)
 

@@ -5,3 +5,5 @@ LIBRARY ExSpool.dll
 EXPORTS
     IsValidDevmodeW=ExSpoolIsValidDevmodeW
     IsValidDevmodeA=ExSpoolIsValidDevmodeA
+    AddPrinterDriverExW=ExSpoolAddPrinterDriverExW
+    AddPrinterDriverExA=ExSpoolAddPrinterDriverExA

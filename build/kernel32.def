@@ -419,3 +419,4 @@ SleepEx@8
     GetFileInformationByHandle@8
     GetShortPathNameW@12
     RemoveDirectoryW@4
+    GetComputerNameExW@12

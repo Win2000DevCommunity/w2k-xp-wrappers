@@ -249,6 +249,13 @@
 #                      file's own), then given Windows XP SP3 through
 #                      ExCompatCfg and through ExSpoof (5.1.2600.5512 by every
 #                      name of the file; copies and other files untouched)
+#   MSIUI.EXE          on-target test of Windows Installer's external user
+#   MSIUI1.MSI         interface: the service's messages reach a record and a
+#   MSIUI2.MSI         string handler, and the restart question is answered
+#                      "No" (3010, no restart); its two packages beside it
+#   PRNDRV.EXE         on-target test of Windows XP SP2's AddPrinterDriverEx flag
+#                      APD_COPY_FROM_DIRECTORY (winspool -> ExSpool): an
+#                      installed driver's files installed from their own folder
 #   XPKTEST.EXE        on-target test of Windows XP's kernel exports, which
 #   XPKTEST.SYS        ExNtos.sys publishes (push locks, in-stack queued spin
 #                      locks, KeFlushQueuedDpcs, the WMI consumer routines over
@@ -469,6 +476,14 @@ LOGON_USER_EX_TEST_BINARY="$REPO_DIR/build/logonuserextest.exe"
 [ -f "$LOGON_USER_EX_TEST_BINARY" ] || fail "missing $LOGON_USER_EX_TEST_BINARY (run build/build.sh)"
 KERNEL_VERSION_TEST_BINARY="$REPO_DIR/build/kernelversiontest.exe"
 [ -f "$KERNEL_VERSION_TEST_BINARY" ] || fail "missing $KERNEL_VERSION_TEST_BINARY (run build/build.sh)"
+MSI_UI_TEST_BINARY="$REPO_DIR/build/msiuitest.exe"
+[ -f "$MSI_UI_TEST_BINARY" ] || fail "missing $MSI_UI_TEST_BINARY (run build/build.sh)"
+MSI_UI_TEST_PACKAGE1="$REPO_DIR/build/msiui1.msi"
+[ -f "$MSI_UI_TEST_PACKAGE1" ] || fail "missing $MSI_UI_TEST_PACKAGE1 (run build/build.sh)"
+MSI_UI_TEST_PACKAGE2="$REPO_DIR/build/msiui2.msi"
+[ -f "$MSI_UI_TEST_PACKAGE2" ] || fail "missing $MSI_UI_TEST_PACKAGE2 (run build/build.sh)"
+PRINT_DRIVER_TEST_BINARY="$REPO_DIR/build/printdrivertest.exe"
+[ -f "$PRINT_DRIVER_TEST_BINARY" ] || fail "missing $PRINT_DRIVER_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_BINARY="$REPO_DIR/build/xpkexportstest.exe"
 [ -f "$XP_KERNEL_EXPORTS_TEST_BINARY" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_DRIVER="$REPO_DIR/build/xpkexportstest.sys"
@@ -623,6 +638,10 @@ mcopy -o -i "$FAT_TARGET" "$CATALOG_REMOVE_TEST_BINARY"      "::/CATRMT.EXE"
 mcopy -o -i "$FAT_TARGET" "$RPC_UNREGISTER_TEST_BINARY"      "::/RPCUNRT.EXE"
 mcopy -o -i "$FAT_TARGET" "$LOGON_USER_EX_TEST_BINARY"       "::/LOGONEXT.EXE"
 mcopy -o -i "$FAT_TARGET" "$KERNEL_VERSION_TEST_BINARY"      "::/KRNLVER.EXE"
+mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_BINARY"              "::/MSIUI.EXE"
+mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE1"            "::/MSIUI1.MSI"
+mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE2"            "::/MSIUI2.MSI"
+mcopy -o -i "$FAT_TARGET" "$PRINT_DRIVER_TEST_BINARY"        "::/PRNDRV.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
 mcopy -o -i "$FAT_TARGET" "$HTTP_API_TEST_BINARY"            "::/HTTPAPIT.EXE"

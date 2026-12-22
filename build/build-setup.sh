@@ -34,6 +34,7 @@ EXPORTS
     GetModuleFileNameW@12
     GetCommandLineW@0
     GetUserDefaultUILanguage@0
+    GetSystemDefaultUILanguage@0
     GetUserDefaultLangID@0
     GetSystemDefaultLangID@0
     GetSystemDirectoryW@8

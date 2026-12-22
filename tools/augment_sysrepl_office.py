@@ -1127,6 +1127,20 @@ CRYPT32_REDIRECTS = ("CryptProtectData",)
 WINTRUST_FIRST_ALIAS = 1100
 WINTRUST_REDIRECTS = ("CryptCATAdminEnumCatalogFromHash",)
 
+# winspool.drv's AddPrinterDriverExW and AddPrinterDriverExA, repointed at
+# ExSpool (modules/exspool/exspool_driver.c): Windows XP SP2's
+# APD_COPY_FROM_DIRECTORY -- the driver's files taken from the folders the
+# DRIVER_INFO names, not from the printer driver directory -- which
+# Windows 2000's spooler does not know (the XPS Document Writer of .NET 3.0's
+# XML Paper Specification pack, and driver packages written for XP SP2 and
+# later, install with it). Without the flag, and for a remote spooler, ExSpool
+# calls the original. The ORDER is a contract with
+# EXS_ALIAS_ADD_PRINTER_DRIVER_EX_W/A in that file: the original of entry N
+# stays reachable at ordinal WINSPOOL_FIRST_ALIAS + N (Windows 2000's
+# winspool.drv uses ordinals 100..284). Never reorder; append only.
+WINSPOOL_FIRST_ALIAS = 1100
+WINSPOOL_REDIRECTS = ("AddPrinterDriverExW", "AddPrinterDriverExA")
+
 # ole32 exports repointed at ExOle (modules/exole/exole_storage.c):
 # StgCreateStorageEx and StgOpenStorageEx with Windows XP's STGOPTIONS
 # version 2. The ORDER is a contract with EX_NATIVE_OLE32_ROUTINE in that file:
@@ -1322,7 +1336,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "SETUPAPI.DLL": [(name, "ExSetup." + name, SETUPAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(SETUPAPI_REDIRECTS)],
              "WINTRUST.DLL": [(name, "ExTrust." + name, WINTRUST_FIRST_ALIAS + index)
-                              for index, name in enumerate(WINTRUST_REDIRECTS)]}
+                              for index, name in enumerate(WINTRUST_REDIRECTS)],
+             "WINSPOOL.DRV": [(name, "ExSpool." + name, WINSPOOL_FIRST_ALIAS + index)
+                              for index, name in enumerate(WINSPOOL_REDIRECTS)]}
 
 
 # Exports a DLL already has, repointed at a routine of tools/sysdll_routines.py

@@ -1084,6 +1084,10 @@ end
 dll WINSPOOL.DRV 5.0.2195.6659
 forward 285 any IsValidDevmodeW ExSpool.IsValidDevmodeW
 forward 286 any IsValidDevmodeA ExSpool.IsValidDevmodeA
+alias 1100 AddPrinterDriverExW
+alias 1101 AddPrinterDriverExA
+redirect AddPrinterDriverExA ExSpool.AddPrinterDriverExA
+redirect AddPrinterDriverExW ExSpool.AddPrinterDriverExW
 end
 dll WINSRV.DLL 5.0.2195.7029
 alias 1100 ConServerDllInitialization

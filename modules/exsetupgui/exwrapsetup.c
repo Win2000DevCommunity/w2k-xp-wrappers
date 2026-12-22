@@ -34,6 +34,9 @@
     * Windows XP's HTTP Server API, when the media carries it: httpapi.dll and
       http.sys (Section 10c) and the demand-start kernel driver service
       "HTTP" as Windows XP has it (Section 10j).
+    * Windows XP's print environment for x64 machines, "Windows x64", in the
+      spooler's environment list (Section 10k), so drivers and print
+      processors for x64 clients can be added as on Windows XP SP2 and later.
     * The OS-version spoofer's resident (ExCompat via AppInit_DLLs) and the
       Local Service / Network Service account host service (ExSvcHost).
     * Windows XP's side-by-side assemblies, when the media carries them (GDI+
@@ -434,6 +437,10 @@ __declspec(dllimport) LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, DWORD
 __declspec(dllimport) LONG WINAPI RegDeleteValueW(HKEY key, LPCWSTR name);
 __declspec(dllimport) LONG WINAPI RegDeleteKeyW(HKEY key, LPCWSTR sub);
 __declspec(dllimport) LONG WINAPI RegEnumKeyExW(HKEY key, DWORD index, LPWSTR name, DWORD *cchName, DWORD *res, LPWSTR cls, DWORD *cchCls, void *lastWrite);
+__declspec(dllimport) LONG WINAPI RegQueryInfoKeyW(HKEY key, LPWSTR cls, DWORD *cchCls, DWORD *res, DWORD *subKeys,
+                                                  DWORD *maxSubKeyLength, DWORD *maxClassLength, DWORD *values,
+                                                  DWORD *maxValueNameLength, DWORD *maxValueLength,
+                                                  DWORD *securityDescriptorLength, void *lastWrite);
 __declspec(dllimport) LONG WINAPI RegCloseKey(HKEY key);
 __declspec(dllimport) BOOL WINAPI OpenProcessToken(HANDLE proc, DWORD access, HANDLE *token);
 __declspec(dllimport) BOOL WINAPI LookupPrivilegeValueW(LPCWSTR sys, LPCWSTR name, LUID *luid);
@@ -4037,14 +4044,151 @@ static void RemoveHttpService(void)
 }
 
 /*===========================================================================
+  Section 10k -- Windows XP's print environment for x64 machines.
+
+  The spooler knows the processor architectures it can hold printer drivers
+  and print processors for from its environment list in the registry,
+  SYSTEM\CurrentControlSet\Control\Print\Environments: one key per
+  environment, its "Directory" value naming the environment's folder under
+  spool\drivers and spool\prtprocs, and its "Drivers" and "Print Processors"
+  subkeys (read when the spooler starts; Windows 2000's localspl.dll keeps no
+  list of its own -- the folder of even its own "Windows NT x86" comes from
+  there). Windows 2000's setup lists Windows 4.0, Windows NT x86, Alpha,
+  MIPS, PowerPC and IA64; Windows XP SP2 and later list "Windows x64" too
+  (Directory "x64"), for the drivers and print processors a print server
+  hands to x64 clients.
+
+  Programs written for Windows XP SP2 and later install their x64 files
+  there as a matter of course: the XML Paper Specification pack of .NET
+  Framework 3.0 (printfilterpipelinesvc.exe /RegServer) copies its x64 print
+  processor into GetPrintProcessorDirectory(NULL, "Windows x64") and stops
+  with an error when the spooler does not know the environment -- after its
+  x86 steps, but before it reports success.
+
+  Installed here as Windows XP SP3's registry has it: the key with
+  Directory "x64" and the empty Drivers and Print Processors subkeys, when no
+  "Windows x64" environment is listed (another program's is kept). The
+  spooler reads it from the next start (the installation ends in a restart).
+  It counts as ExWrapper's only when this step created it
+  ("PrintEnvironmentX64" in the install record). The uninstall removes it
+  only while it is as created -- no driver, print processor or other value
+  added since: drivers and print processors installed for x64 machines keep
+  their environment.
+===========================================================================*/
+#define PRINT_ENVIRONMENT_X64_KEY \
+    L"SYSTEM\\CurrentControlSet\\Control\\Print\\Environments\\Windows x64"
+#define PRINT_ENVIRONMENT_X64_DIRECTORY  L"x64"
+static const WCHAR *const kPrintEnvironmentSubkeys[] = { L"Drivers", L"Print Processors" };
+
+static BOOL PrintEnvironmentX64Listed(void)
+{
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, PRINT_ENVIRONMENT_X64_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(key);
+    return TRUE;
+}
+
+static void InstallPrintEnvironmentX64(HKEY record)
+{
+    BOOL ours = RegGetExWrapperDword(L"PrintEnvironmentX64") == 1;
+
+    if (PrintEnvironmentX64Listed()) {
+        TrustLog(ours ? "print environment Windows x64: kept"
+                      : "print environment Windows x64: listed by Windows or another program; kept");
+    } else {
+        HKEY key;
+        unsigned i;
+        ours = OpenHklmWrite(PRINT_ENVIRONMENT_X64_KEY, &key);
+        if (ours) {
+            RegSetSz(key, L"Directory", PRINT_ENVIRONMENT_X64_DIRECTORY);
+            RegCloseKey(key);
+            for (i = 0; i < sizeof(kPrintEnvironmentSubkeys) / sizeof(kPrintEnvironmentSubkeys[0]); i++) {
+                static WCHAR subkey[160];
+                HKEY child;
+                ULONG p = 0;
+                WAppend(subkey, &p, PRINT_ENVIRONMENT_X64_KEY);
+                WAppend(subkey, &p, L"\\");
+                WAppend(subkey, &p, kPrintEnvironmentSubkeys[i]);
+                if (OpenHklmWrite(subkey, &child)) RegCloseKey(child);
+                else ours = FALSE;
+            }
+        }
+        TrustLog(ours ? "print environment Windows x64: listed"
+                      : "print environment Windows x64: could not be listed");
+        if (!ours) g_problems++;
+    }
+    if (record) RegSetDword(record, L"PrintEnvironmentX64", ours ? 1u : 0u);
+}
+
+/* Whether the key still holds only what Section 10k created: the Directory
+   value and the two subkeys, each without subkeys or values of its own. */
+static BOOL PrintEnvironmentX64AsCreated(void)
+{
+    HKEY key;
+    DWORD subkeys = 0, values = 0, i;
+    BOOL asCreated;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, PRINT_ENVIRONMENT_X64_KEY, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return FALSE;
+    asCreated = RegQueryInfoKeyW(key, 0, 0, 0, &subkeys, 0, 0, &values, 0, 0, 0, 0) == ERROR_SUCCESS &&
+                values <= 1 && subkeys <= 2;
+    for (i = 0; asCreated && i < sizeof(kPrintEnvironmentSubkeys) / sizeof(kPrintEnvironmentSubkeys[0]); i++) {
+        HKEY child;
+        DWORD childSubkeys = 0, childValues = 0;
+        if (RegOpenKeyExW(key, kPrintEnvironmentSubkeys[i], 0, KEY_READ, &child) != ERROR_SUCCESS) continue;
+        asCreated = RegQueryInfoKeyW(child, 0, 0, 0, &childSubkeys, 0, 0, &childValues, 0, 0, 0, 0) ==
+                    ERROR_SUCCESS && childSubkeys == 0 && childValues == 0;
+        RegCloseKey(child);
+    }
+    RegCloseKey(key);
+    return asCreated;
+}
+
+static void RemovePrintEnvironmentX64(void)
+{
+    if (RegGetExWrapperDword(L"PrintEnvironmentX64") != 1 || !PrintEnvironmentX64Listed()) return;
+    if (!PrintEnvironmentX64AsCreated()) {
+        TrustLog("print environment Windows x64: holds drivers or print processors installed since; kept");
+        return;
+    }
+    TrustLog(RegDeleteKeyTree(HKEY_LOCAL_MACHINE, PRINT_ENVIRONMENT_X64_KEY) == ERROR_SUCCESS
+                 ? "print environment Windows x64: removed"
+                 : "print environment Windows x64: could not be removed");
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
-  Windows Installer 4.5's dialog/message strings live in per-language resource
-  DLLs (msimsg.dll.<locale>.mui). Windows 2000 has no MUI redirection, so the
-  installer deploys the one matching the running Windows' UI language directly as
-  system32\MSIMSG.DLL.MUI, which msi.dll loads for its text -- reusing Microsoft's
-  own localized resources, so MSI speaks the user's language on every W2K edition.
+  Windows Installer 4.5's message strings -- every message it formats from its
+  own resources: the action texts, the errors, "The installer must restart
+  your system ..." -- live in per-language resource files
+  (msimsg.dll.<locale>.mui) beside a resource-less msimsg.dll. msi.dll loads
+  them with the downlevel MUI loader it carries for Windows XP and Windows
+  2000 (its own LoadMUILibraryW), which looks, for a language, at
+
+      system32\MUI\<language id, four lower-case hex digits>\msimsg.dll.mui
+
+  -- the layout of Windows 2000's and Windows XP's own MUI files -- and, for
+  the neutral language only, beside msimsg.dll. msi.dll asks in turn for the
+  package's language, the user's UI language, the system's default language,
+  English (0009) and the neutral language (MsiSwitchLanguage); the service
+  that runs the installations asks with the system's UI language. Read live
+  (gdb on the Windows 2000 machine): with the file only beside msimsg.dll, no
+  message had a text, and msi.dll then strips a question's buttons and takes
+  no answer -- the restart question of an installation run with an external
+  user interface (the .NET Framework 4 setup with /norestart, test/msiuitest.c)
+  went unanswered, and Windows Installer restarted the machine itself.
+
+  So the resource for the running Windows' language (English when the package
+  carries none for it) goes into system32\MUI\<the system's default UI
+  language>, and -- for a user whose own UI language differs (a Windows 2000
+  MUI installation) -- into that language's folder too when the package has
+  the language; the copy beside msimsg.dll, system32\MSIMSG.DLL.MUI, stays as
+  the neutral language's. Folders the install creates are recorded
+  ("MsiMuiFolderN"), and the uninstall removes the files and those folders.
 ===========================================================================*/
+
 static const WCHAR *MsiMuiFor(int lang)
 {
     switch (lang) {
@@ -4063,6 +4207,106 @@ static const WCHAR *MsiMuiFor(int lang)
         case EX_LANG_ZH_TW: return L"msimsg.dll.zh-tw.mui";
         case EX_LANG_AR:    return L"msimsg.dll.ar-sa.mui";
         default:            return L"msimsg.dll.en-us.mui";   /* EN + fallback    */
+    }
+}
+
+#define MSI_MUI_FILE_NAME           L"msimsg.dll.mui"
+#define MSI_MUI_MAX_LANGUAGES       2
+
+__declspec(dllimport) WORD WINAPI GetSystemDefaultUILanguage(void);
+
+/* system32\MUI\<language id in four lower-case hex digits>, as msi.dll's
+   loader builds it ("MUI\%04hx"). */
+static void MsiMuiLanguageFolder(WCHAR *folder, WORD language)
+{
+    static const char kHex[] = "0123456789abcdef";
+    ULONG p = 0;
+    int shift;
+    WAppend(folder, &p, g_sysDir);
+    WAppendAscii(folder, &p, "\\MUI\\");
+    for (shift = 12; shift >= 0; shift -= 4) folder[p++] = (WCHAR)kHex[(language >> shift) & 0xF];
+    folder[p] = 0;
+}
+
+/* The package's resource file for a language (English when it has none). */
+static void MsiMuiSource(WCHAR *source, const WCHAR *msiFolder, WORD language)
+{
+    PathJoin(source, msiFolder, MsiMuiFor(ExLangIndexFor(language)));
+    if (!FileExists(source)) PathJoin(source, msiFolder, L"msimsg.dll.en-us.mui");
+}
+
+/* Put the resource where msi.dll's loader looks for each language Windows
+   Installer's processes use: the system's UI language (the service), and the
+   installing user's when it differs and the package has that language. */
+static void InstallMsiLanguageResources(HKEY record, const WCHAR *msiFolder)
+{
+    static WCHAR muiRoot[MAX_PATH], folder[MAX_PATH], source[520], target[520];
+    WORD languages[MSI_MUI_MAX_LANGUAGES];
+    DWORD count = 0, folderIndex = 0, i;
+    BOOL rootCreated;
+
+    languages[count++] = GetSystemDefaultUILanguage();
+    if (GetUserDefaultUILanguage() != languages[0]) {
+        WORD user = GetUserDefaultUILanguage();
+        if (ExLangIndexFor(user) != EX_LANG_EN || (user & 0x3FF) == 0x09) languages[count++] = user;
+    }
+
+    PathJoin(muiRoot, g_sysDir, L"MUI");
+    rootCreated = !DirExists(muiRoot) && CreateDirectoryW(muiRoot, 0);
+    if (rootCreated && record) {
+        WCHAR name[32]; ULONG p = 0;
+        WAppendAscii(name, &p, "MsiMuiFolder"); WAppendUInt(name, &p, (unsigned)folderIndex++);
+        RegSetSz(record, name, muiRoot);
+    }
+    for (i = 0; i < count; i++) {
+        BOOL ok;
+        MsiMuiLanguageFolder(folder, languages[i]);
+        if (!DirExists(folder) && CreateDirectoryW(folder, 0) && record) {
+            WCHAR name[32]; ULONG p = 0;
+            WAppendAscii(name, &p, "MsiMuiFolder"); WAppendUInt(name, &p, (unsigned)folderIndex++);
+            RegSetSz(record, name, folder);
+        }
+        MsiMuiSource(source, msiFolder, languages[i]);
+        PathJoin(target, folder, MSI_MUI_FILE_NAME);
+        ok = CopyOne(source, target);
+        if (record) {
+            WCHAR name[32]; ULONG p = 0;
+            WAppendAscii(name, &p, "MsiMuiFile"); WAppendUInt(name, &p, (unsigned)i);
+            RegSetSz(record, name, target);
+        }
+        {
+            ULONG p = 0;
+            WAppendAscii(g_line, &p, "   ");
+            WAppend(g_line, &p, target);
+            WAppendAscii(g_line, &p, " ... ");
+            WAppend(g_line, &p, ExLangGet(ok ? EX_STR_DONE : EX_STR_FAILED));
+            LogAppend(g_line);
+        }
+        if (!ok) g_problems++;
+    }
+    if (record) {
+        RegSetDword(record, L"MsiMuiFileCount", count);
+        RegSetDword(record, L"MsiMuiFolderCount", folderIndex);
+    }
+}
+
+/* The uninstall: the language files, then the folders the install created
+   (deepest first; a folder that holds anything else -- Windows 2000's own MUI
+   files -- stays). */
+static void RemoveMsiLanguageResources(void)
+{
+    static WCHAR path[520];
+    int i, count = (int)RegGetExWrapperDword(L"MsiMuiFileCount");
+    for (i = 0; i < count && i < MSI_MUI_MAX_LANGUAGES; i++) {
+        WCHAR name[32]; ULONG p = 0;
+        WAppendAscii(name, &p, "MsiMuiFile"); WAppendUInt(name, &p, (unsigned)i);
+        if (RegGetExWrapperSz(name, path, 520) && path[0] && !DeleteFileW(path)) ScheduleDelete(path);
+    }
+    count = (int)RegGetExWrapperDword(L"MsiMuiFolderCount");
+    for (i = count - 1; i >= 0; i--) {
+        WCHAR name[32]; ULONG p = 0;
+        WAppendAscii(name, &p, "MsiMuiFolder"); WAppendUInt(name, &p, (unsigned)i);
+        if (RegGetExWrapperSz(name, path, 520) && path[0]) RemoveDirectoryW(path);
     }
 }
 
@@ -4141,6 +4385,9 @@ static void DoInstall(void)
     /* ... and the HTTP Server API's driver service, "HTTP", for the http.sys
        of Step 1c (Section 10j). */
     InstallHttpService(rec);
+    /* ... and Windows XP's print environment for x64 machines, "Windows x64",
+       in the spooler's environment list (Section 10k). */
+    InstallPrintEnvironmentX64(rec);
     /* ... and Windows XP's session-change notifications: ExWinlogon.dll as a
        winlogon notification package (Section 10h). */
     InstallSessionNotifications(rec);
@@ -4277,13 +4524,17 @@ static void DoInstall(void)
 
         if (anyMsi) {
             /* Deploy the message resource for the running Windows' language as
-               system32\MSIMSG.DLL.MUI (English if the matched one is absent). */
+               system32\MSIMSG.DLL.MUI (English if the matched one is absent):
+               the neutral language's, beside msimsg.dll ... */
             PathJoin(src, msiFolder, MsiMuiFor(g_exLang));
             if (!FileExists(src)) PathJoin(src, msiFolder, L"msimsg.dll.en-us.mui");
             if (FileExists(src)) {
                 PathJoin(dstMui, g_sysDir, L"MSIMSG.DLL.MUI");
                 CopyOne(src, dstMui);
             }
+            /* ... and where msi.dll's MUI loader looks for each language
+               (Section 10b): system32\MUI\<language id>\msimsg.dll.mui. */
+            InstallMsiLanguageResources(rec, msiFolder);
             /* Register the 4.5 MSIServer after the restart that makes the engine
                (and the system DLLs it needs) active; the resident spoofs msiexec. */
             {
@@ -4702,6 +4953,7 @@ static void DoUninstall(void)
     RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
     RemoveHttpService();                                   /* Section 10j */
+    RemovePrintEnvironmentX64();                           /* Section 10k */
     RemoveKernelDriver();                                  /* Section 10g */
     RemoveSessionNotifications();                          /* Section 10h */
     RemoveCrashHandler();                                  /* Section 10i */
@@ -4747,6 +4999,7 @@ static void DoUninstall(void)
        in-box file) ... */
     PathJoin(dst, g_sysDir, L"MSIMSG.DLL.MUI");
     if (!DeleteFileW(dst)) ScheduleDelete(dst);
+    RemoveMsiLanguageResources();                          /* Section 10b */
     ProgressStep();
 
     /* ... the Windows XP side-by-side assemblies and system files, the

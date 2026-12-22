@@ -13,7 +13,19 @@
   every DEVMODE it takes from a document. The augmented system winspool.drv
   forwards both names here (exspool_devmode.c has the reverse engineering).
 
-  ExSpool imports kernel32 alone.
+  Windows XP SP2's AddPrinterDriverExW / AddPrinterDriverExA flag
+  APD_COPY_FROM_DIRECTORY: the driver's files taken from the folders the
+  DRIVER_INFO names rather than from the printer driver directory, which
+  Windows 2000's spooler requires. The augmented winspool.drv points both
+  names here and keeps Windows 2000's own functions at its ordinal-only
+  aliases 1100 / 1101; ExSpool stages the files where Windows 2000's spooler
+  reads them and calls those (exspool_driver.c has XP's rules, read from its
+  localspl.dll). The XPS Document Writer of .NET Framework 3.0's XML Paper
+  Specification pack installs this way.
+
+  ExSpool imports kernel32 alone (winspool.drv, which is in the process
+  whenever a call reaches ExSpool, and iphlpapi -- for a UNC path naming
+  this machine by address -- are found at run time).
 ===========================================================================*/
 #ifndef EXSPOOL_PRIVATE_H
 #define EXSPOOL_PRIVATE_H

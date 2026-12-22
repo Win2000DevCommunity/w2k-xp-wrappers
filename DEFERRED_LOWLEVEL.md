@@ -2226,6 +2226,84 @@ without a token pointer, through the ANSI function, and XP's refusals (wrong pas
 unknown provider, an empty user, a profile pointer without its length: 87); the administrator's own attempt is
 reported (XP: success; Windows 2000: ERROR_ACCESS_DENIED). Windows XP SP3: 16 of 16 in the service.
 
+### B26. Windows Installer 4.5's own messages: the resource where msi.dll's MUI loader looks -- DONE (installer, 2026-12-22)
+**Symptom:** the .NET Framework 4 setup (`/q /norestart`) restarted the machine in the middle of its chain: its
+Client Profile MSI replaced a file in use (mscoree.dll, held by the .NET 2.0 optimisation service after the 3.0
+setup) and ended with "MainEngineThread is returning 1641" (Windows Installer initiated the restart, events 1038
+and 1005), the Extended part never installed. The chainer runs every MSI with its own user interface
+(MsiSetExternalUIRecord, the installer's own interface set to none) and answers the installer's Yes/No restart
+question "No" (its MsiExternalUiHandler::UiHandler returns IDNO for INSTALLMESSAGE_USER), so on Windows XP the MSI
+returns 3010 and the chainer reports it.
+**What happened, read live** (gdb on the Windows 2000 machine; msi.dll 4.5.6001.22159 with its symbols):
+CMsiEngine::Terminate posts message 1703 with imtUser | imtYesNo (0x03000004) -- but CMsiEngine::Message takes a
+message's buttons away when it has no text for it (`imt &= 0xFF000000` and the answer forced to 0 when neither the
+package's Error table nor msi.dll's resources give the message's template), so the chainer's handler got
+0x03000000, a question without buttons, and the installer took "no answer" as yes. msi.dll had no text for any of
+its own messages: its strings are in msimsg.dll.<locale>.mui beside a resource-less msimsg.dll, loaded by the
+downlevel MUI loader msi.dll carries for Windows XP and 2000 (LoadMUILibraryW -> LoadMUIFile / MapMUIFile), which
+for a language looks only at `system32\MUI\<language id, %04hx>\MsiMsg.dll.mui` -- traced: MUI\0409, MUI\0009, then
+msimsg.dll itself -- and beside msimsg.dll only for the neutral language; ExWrapper's installer had put the resource
+beside msimsg.dll alone. msi.dll asks in turn for the package's language, the user's UI language, the system's
+default language, English (0009) and the neutral language (MsiSwitchLanguage); the service that runs the
+installations asks with the system's UI language. (The 2026-12-01 bring-up had seen these MUI\0409|0009 misses in a
+trace of object names and taken them for harmless.) Every message Windows Installer formats from its own resources
+was without text: the logs show raw "1: 1703 2: <product>" lines, a string-based external handler got empty action
+texts, an error dialog of a full-UI installation would have been blank.
+**Fix (ExWrapperSetup, Section 10b):** the resource for the running Windows' language -- English when the package
+has none for it -- goes into `system32\MUI\<the system's default UI language>\msimsg.dll.mui`, and into the
+installing user's UI language's folder too when that differs (a Windows 2000 MUI installation) and the package has
+the language; the copy beside msimsg.dll stays as the neutral language's. Folders the install creates are recorded
+and removed at uninstall with the files. Windows 2000's own MUI layout is the same folder scheme.
+`test/msiuitest.c` (MSIUI.EXE, with MSIUI1.MSI and MSIUI2.MSI built from `test/msiui/` by msitools' msibuild):
+installs, with the installer's own interface set to none, through a record handler and a string handler -- the
+service's ActionStart of WriteRegistryValues / RemoveRegistryValues and its progress reach the handler -- and a
+package with ScheduleReboot whose restart question the handler answers No: message 1703 received with its Yes/No
+buttons and the result 3010. Windows XP SP3 (MSI 3.1): 12 of 12. Windows 2000 with ExWrapper before the fix: the
+restart question arrived as 0x03000000 and the machine restarted; with the resource in MUI\0409, and with the
+installer placing it: 12 of 12.
+
+### B27. Windows XP SP2's AddPrinterDriverEx flag APD_COPY_FROM_DIRECTORY, and Windows XP's x64 print environment -- DONE (ExSpool, installer, 2026-12-22)
+The .NET Framework 3.0 XPS pack's `printfilterpipelinesvc.exe /RegServer <source>` (DownLevelSupport, read with its
+imports) installs the XPS Document Writer in six steps: the port XPSPort: (OpenPrinter ",XcvMonitor Local Port",
+XcvDataW AddPort); the driver -- AddPrinterDriverExW(NULL, 3, {"Microsoft XPS Document Writer", mxdwdrv.dll,
+mxdwdui.gpd, unidrvui.dll, unidrv.hlp, its dependent files -- every one "<source>\..\<name>"}, APD_COPY_NEW_FILES |
+APD_COPY_FROM_DIRECTORY); the printer (AddPrinterW, WinPrint, RAW; ERROR_PRINTER_ALREADY_EXISTS is fine); the pack's
+files into spool\XPSEP\<arch>; msxpsdrv.inf into inf and SetupCopyOEMInf; then for "Windows NT x86" and "Windows x64"
+the filter pipeline print processor -- GetPrintProcessorDirectory, the spooler (and the cluster service) stopped
+for the copy and started again, AddPrintProcessorW("MS_XPS"), whose ERROR_PRINT_PROCESSOR_ALREADY_INSTALLED and
+ERROR_INVALID_ENVIRONMENT it accepts. On Windows 2000 it stopped at the second step and answered 2.
+* **APD_COPY_FROM_DIRECTORY (0x10)**, Windows XP SP2's: the files taken from where the DRIVER_INFO names them.
+  XP's localspl.dll (5.1.2600.5512, with its symbols): LocalAddPrinterDriverEx passes `bUseScratchDir =
+  !(flags & 0x10)` to SplAddPrinterDriverEx; ValidateDriverInfo accepts levels 2, 3, 4 and 6 and, with the flag,
+  the driver and configuration files only when local (IsLocalFile: not "\\server\..." or the server is this
+  machine, CheckMyName -- its NetBIOS name, DNS names and addresses), else ERROR_INVALID_PARAMETER;
+  CreateInternalDriverFileArray opens each file in the scratch directory by its name (GetFileNameInScratchDir)
+  or, with the flag, at its own path as the caller; the rest is the same. Windows 2000's spooler always reads the
+  scratch directory, so ExSpool (`exspool_driver.c`; the augmented winspool.drv repoints AddPrinterDriverExW / A,
+  Windows 2000's own kept at aliases 1100 / 1101) applies XP's checks, copies every file the DRIVER_INFO names
+  with a folder into the scratch directory as the caller (a name met twice once; the scratch directory's own file,
+  by file identity, left; a file of that name already there set aside and put back), calls Windows 2000's own
+  function without the flag, removes the copies, and answers with Windows 2000's result and last error. Without
+  the flag, and for a remote spooler (whose flag it is), Windows 2000's own function. The ANSI function makes the
+  strings wide in the ANSI code page first, as winspool's own does before its call to the spooler.
+* **"Windows x64"**: the spooler's environments are its registry list (Control\Print\Environments, read at start;
+  Windows 2000's localspl.dll has no list of its own -- even "Windows NT x86"'s folder W32X86 comes from there).
+  Windows 2000's setup lists Windows 4.0, NT x86, Alpha, MIPS, PowerPC and IA64; Windows XP SP3's lists "Windows
+  x64" (Directory x64) too, and the XPS pack's last step asks GetPrintProcessorDirectory for it. The installer lists
+  it as XP's registry has it (Section 10k). Windows 2000's own LoadPrintProcessor checks a foreign environment's
+  print processor file (CheckFilePlatform: an AMD64 image is accepted for an environment it does not know) and
+  registers it without loading it, where Windows XP's SplAddPrintProcessor refuses every environment but its own
+  (ERROR_INVALID_ENVIRONMENT, which the XPS pack accepts) -- Windows 2000's own behaviour, kept.
+`test/printdrivertest.c` (PRNDRV.EXE): Windows' own "Generic / Text Only" driver's files installed under a test
+name from a folder of their own with APD_COPY_NEW_FILES | APD_COPY_FROM_DIRECTORY, through the wide and the ANSI
+function (the driver listed, the test's own dependent file in the version directory, the scratch directory and a
+file another installation left there unchanged), removed again; a driver file on another machine's share
+(ERROR_INVALID_PARAMETER) and level 5 (ERROR_INVALID_LEVEL); the same files without the flag are reported
+(ERROR_FILE_NOT_FOUND on both). Windows XP SP3: 15 of 15; Windows 2000 with ExWrapper: 15 of 15, the same answers.
+(Removing a driver with DPD_DELETE_UNUSED_FILES takes a same-named file out of the scratch directory too -- Windows
+XP SP3's spooler and Windows 2000's alike -- so the test puts the other installation's file back before the ANSI
+call.)
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -7656,6 +7734,9 @@ stub yields empty text. Fix under test: deploy the locale-matched .mui AS
 system32\MSIMSG.DLL so msi.dll loads the strings directly -- reuses Microsoft's
 own per-language resources, so it satisfies the all-W2K-languages rule by
 selecting the .mui for the running system's UI language at deploy time.
+(Superseded 2026-12-22, B26: msi.dll 4.5 carries its own downlevel MUI loader and finds the resource at
+system32\MUI\<language id>\msimsg.dll.mui; the copy beside msimsg.dll serves only the neutral language. The
+installer now puts it where the loader looks.)
 
 ### /qn server-handoff 1603 -- gdb investigation, four hypotheses RULED OUT (2026-12-01, cont.)
 A live gdb session against the VM2 qemu gdbstub (software/finish breakpoints via a

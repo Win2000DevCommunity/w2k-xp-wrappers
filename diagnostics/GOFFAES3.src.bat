@@ -404,6 +404,18 @@ if exist %SRC%\KRNLVER.EXE echo GAES3-KRNLVERGIVEN-RC=%errorlevel% >COM1
 if exist %SRC%\KRNLVER.EXE "%EXW%\ExCompatCfg.exe" /del KRNLVER.EXE >nul 2>&1
 if exist %SRC%\KRNLVER.EXE "%EXW%\ExSpoof.exe" %SRC%\KRNLVER.EXE /given
 if exist %SRC%\KRNLVER.EXE echo GAES3-KRNLVERSPOOF-RC=%errorlevel% >COM1
+rem     Windows Installer's external user interface: the service's messages reach
+rem     a program's record and string handlers (with their text), and the
+rem     restart question is answered "No" -- 3010, no restart (MSIUI1/2.MSI
+rem     beside it); Windows Installer's verbose log goes to MSIUI.LOG
+if exist %SRC%\MSIUI.EXE %SRC%\MSIUI.EXE
+if exist %SRC%\MSIUI.EXE echo GAES3-MSIUI-RC=%errorlevel% >COM1
+rem     winspool's Windows XP SP2 APD_COPY_FROM_DIRECTORY (-> ExSpool): the files
+rem     of Windows' own "Generic / Text Only" driver (installed first from
+rem     ntprint.inf) installed under a test name from a folder of their own
+if exist %SRC%\PRNDRV.EXE rundll32 printui.dll,PrintUIEntry /ia /m "Generic / Text Only" /f %windir%\inf\ntprint.inf /q
+if exist %SRC%\PRNDRV.EXE %SRC%\PRNDRV.EXE
+if exist %SRC%\PRNDRV.EXE echo GAES3-PRNDRV-RC=%errorlevel% >COM1
 rem     Windows XP's kernel exports (ExNtos.sys): XPKTEST.SYS imports XP's names
 rem     and is loaded as a demand-start driver; the WMI checks go through
 rem     ExSvcHost's WMI bridge
