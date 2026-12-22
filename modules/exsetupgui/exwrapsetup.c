@@ -2229,7 +2229,15 @@ static void RemoveSideBySideAssemblies(void)
       entry points DdEntry1..56, are ExGdi's, through the augmented gdi32.dll
       (Section 10d): each enters Windows 2000's own system call of the same
       DirectDraw / Direct3D kernel service, so Direct3D reaches the display
-      driver through Windows 2000's win32k as XP's does through its own.
+      driver through Windows 2000's win32k as XP's does through its own;
+    * msctf.dll, Windows XP's Text Services Framework, which WPF (.NET
+      Framework 3.0 and 4) loads on every WPF thread once a text service is
+      registered (Office 2010 registers one). Its imports Windows 2000 lacks
+      are ExNtdll's RtlUnhandledExceptionFilter and ExUser's
+      IsWindowInDestroy, through the augmented ntdll.dll and user32.dll
+      (Section 10d); it is registered as Windows XP's setup registers it (its
+      own DllRegisterServer: at once, or after the restart that makes those
+      exports active) and unregistered before ExWrapper removes it.
   tools/xp_system_payload.py takes such files from the user's own Windows XP
   SP3 media into the media's xpsys\ folder; this step puts each into system32
   under its own name. (Checked against a stock Windows 2000 SP4: none of them
@@ -2373,12 +2381,112 @@ static void FileVersionText(const WCHAR *path, WCHAR *text)
     WAppendUInt(text, &position, part[3]);
 }
 
+/*---------------------------------------------------------------------------
+  Payload files that are COM servers Windows XP's setup registers
+  (syssetup.inf's RegisterDlls: their own DllRegisterServer): msctf.dll, the
+  Text Services Framework -- its classes (the thread manager, the input
+  processor profiles, the category and display-attribute managers, the
+  language bar managers) and its text-service categories under
+  HKLM\SOFTWARE\Microsoft\CTF.
+
+  The DLL needs exports Windows 2000 gets from the augmented system DLLs,
+  which become active at the restart the installation ends with; until then
+  it cannot load. So the registration is made at once when the DLL loads
+  (an upgrade whose augmented DLLs already carry them), and otherwise once
+  after the restart, by regsvr32 from RunOnce -- as Windows Installer 4.5's
+  service is registered (Section 9). Its DllRegisterServer is idempotent: a
+  copy another program installed and registered is registered again with the
+  same entries. Before ExWrapper removes the file, its own
+  DllUnregisterServer takes those entries away again (the text services
+  other programs registered under the same key stay: it removes only its
+  own classes and categories).
+---------------------------------------------------------------------------*/
+static const WCHAR *const kXpComServerFiles[] = { L"msctf.dll" };
+#define XP_COM_SERVER_FILE_COUNT (sizeof(kXpComServerFiles) / sizeof(kXpComServerFiles[0]))
+#define XP_COM_SERVER_RUNONCE_PREFIX "ExWrapperRegister_"
+
+typedef LONG (WINAPI *PFN_DllRegisterServer)(void);
+
+static BOOL IsXpComServerFile(const WCHAR *name)
+{
+    unsigned i;
+    for (i = 0; i < XP_COM_SERVER_FILE_COUNT; i++)
+        if (WSameFileName(name, kXpComServerFiles[i])) return TRUE;
+    return FALSE;
+}
+
+/* The RunOnce value that registers system32\name after the restart. */
+static void XpComServerRunOnceName(WCHAR *valueName, const WCHAR *name)
+{
+    ULONG p = 0;
+    WAppendAscii(valueName, &p, XP_COM_SERVER_RUNONCE_PREFIX);
+    WAppend(valueName, &p, name);
+    valueName[p] = 0;
+}
+
+/* Call DllRegisterServer (TRUE) or DllUnregisterServer (FALSE) of the DLL at
+   path in this process. FALSE when it cannot be loaded or the call fails. */
+static BOOL CallComServerRegistration(const WCHAR *path, BOOL registerServer)
+{
+    HANDLE module = LoadLibraryW(path);
+    PFN_DllRegisterServer entry;
+    BOOL succeeded = FALSE;
+    if (module == NULL) return FALSE;
+    entry = (PFN_DllRegisterServer)GetProcAddress(module, registerServer ? "DllRegisterServer"
+                                                                       : "DllUnregisterServer");
+    if (entry != NULL) succeeded = entry() >= 0;
+    FreeLibrary(module);
+    return succeeded;
+}
+
+/* While ExWrapper holds system32\name: register it now, or after the restart. */
+static void RegisterXpComServer(const WCHAR *name)
+{
+    static WCHAR path[520], command[1200], valueName[MAX_PATH];
+    HKEY runOnce;
+    ULONG p = 0;
+    PathJoin(path, g_sysDir, name);
+    XpComServerRunOnceName(valueName, name);
+    if (CallComServerRegistration(path, TRUE)) {
+        if (OpenHklmWrite(kRunOnceKey, &runOnce)) {          /* an earlier one is not needed now */
+            RegDeleteValueW(runOnce, valueName);
+            RegCloseKey(runOnce);
+        }
+        return;
+    }
+    /* "<system32>\regsvr32.exe /s "<system32>\msctf.dll"" */
+    WAppend(command, &p, g_sysDir);
+    WAppendAscii(command, &p, "\\regsvr32.exe /s \"");
+    WAppend(command, &p, path);
+    WAppendAscii(command, &p, "\"");
+    command[p] = 0;
+    if (OpenHklmWrite(kRunOnceKey, &runOnce)) {
+        RegSetSz(runOnce, valueName, command);
+        RegCloseKey(runOnce);
+    }
+}
+
+/* Before ExWrapper removes system32\name: its registration goes, and a
+   registration still waiting for the restart is withdrawn. */
+static void UnregisterXpComServer(const WCHAR *name)
+{
+    static WCHAR path[520], valueName[MAX_PATH];
+    HKEY runOnce;
+    PathJoin(path, g_sysDir, name);
+    XpComServerRunOnceName(valueName, name);
+    if (OpenHklmWrite(kRunOnceKey, &runOnce)) {
+        RegDeleteValueW(runOnce, valueName);
+        RegCloseKey(runOnce);
+    }
+    CallComServerRegistration(path, FALSE);
+}
+
 /* Give back ExWrapper's reference to system32\name and remove the file when no
    other program uses it (at the next restart when it is in use) and it is
    still the version ExWrapper counted (countedVersion; an empty text -- a
    record an earlier ExWrapper wrote -- skips that test). A file another
    program replaced without counting itself in SharedDLLs is that program's
-   now: it stays. */
+   now: it stays. A COM server is unregistered before it goes. */
 static void ReleaseXpSystemFile(const WCHAR *name, const WCHAR *countedVersion)
 {
     static WCHAR path[520], versionNow[XPSYS_VERSION_TEXT_CHARS];
@@ -2388,6 +2496,7 @@ static void ReleaseXpSystemFile(const WCHAR *name, const WCHAR *countedVersion)
         FileVersionText(path, versionNow);
         if (!WSameText(versionNow, countedVersion)) return;       /* replaced since: kept */
     }
+    if (IsXpComServerFile(name)) UnregisterXpComServer(name);
     SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
     if (!DeleteFileW(path)) ScheduleDelete(path);
 }
@@ -2592,6 +2701,7 @@ static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sour
         RegRecordItem(state->Record, "XpSysFile", state->Recorded++, relativeName);
     }
     if ((done || heldBefore) && WSameFileName(relativeName, L"faultrep.dll")) state->FaultrepHeld = TRUE;
+    if ((done || heldBefore) && IsXpComServerFile(relativeName)) RegisterXpComServer(relativeName);
 }
 
 /* Every payload file of one media folder: the DLLs and programs of xpsys\,

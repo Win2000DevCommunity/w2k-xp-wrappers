@@ -46,3 +46,19 @@ EXPORTS
     __crtCompareStringW=ExMsvcrt_crtCompareStringW
     __crtGetStringTypeW=ExMsvcrt_crtGetStringTypeW
     __crtLCMapStringW=ExMsvcrt_crtLCMapStringW
+    ; --- Windows XP's SSE2 math routines and their dispatchers (exmsvcrt_sse2math.c / .S):
+    ; the augmented msvcrt.dll repoints these exports here, the originals at alias ordinals ---
+    ceil=ExMsvcrt_ceil
+    floor=ExMsvcrt_floor
+    modf=ExMsvcrt_modf
+    atan=ExMsvcrt_atan
+    _CIatan=ExMsvcrt_CIatan
+    exp=ExMsvcrt_exp
+    _CIexp=ExMsvcrt_CIexp
+    log=ExMsvcrt_log
+    _CIlog=ExMsvcrt_CIlog
+    log10=ExMsvcrt_log10
+    _CIlog10=ExMsvcrt_CIlog10
+    pow=ExMsvcrt_pow
+    _CIpow=ExMsvcrt_CIpow
+    __setusermatherr=ExMsvcrt__setusermatherr

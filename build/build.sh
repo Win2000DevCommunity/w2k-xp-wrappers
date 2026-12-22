@@ -151,6 +151,16 @@ for entry in $MODULES; do
         clang $CFLAGS "$src" -o "$obj"
         objs="$objs $obj"
     done
+    # Hand-written assembly (modules/<dir>/*.S, Intel syntax, through the C
+    # preprocessor): routines that must be instruction for instruction what
+    # Windows XP runs -- ExMsvcrt's SSE2 math routines. Assembled for the
+    # target alone (no -march: the file names its instructions itself).
+    for src in ../modules/$dir/*.S; do
+        [ -e "$src" ] || continue
+        obj="$dir-$(basename "$src" .S)-asm.obj"
+        clang --target=i686-windows-msvc -c -x assembler-with-cpp -I$INC "$src" -o "$obj"
+        objs="$objs $obj"
+    done
     # A module's resources, when it has any: modules/<dir>/<dir>.rc (e.g. the
     # manifest ExUxTheme creates its activation context from), compiled to
     # <dir>.res and linked into the DLL. Files the .rc names are found next
@@ -1028,6 +1038,48 @@ fi
 clang $CFLAGS ../test/printdrivertest.c -o printdrivertest.obj
 lld-link $LDEXE printdrivertest.obj kernel32.lib user32.lib /out:printdrivertest.exe
 PES="$PES printdrivertest.exe"
+# SSE2MATH.EXE (test/sse2mathtest.c): Windows XP's SSE2 math routines in
+# msvcrt.dll -- _set_SSE2_enable and, once it is on, ceil / floor / modf /
+# atan / exp / log / log10 / pow and _CIpow / _CIexp answering bit for bit as
+# Windows XP SP3's msvcrt (its answers, from the CPU emulator, are the expected
+# values), errno and the program's _matherr in the special cases
+# (modules/exmsvcrt/exmsvcrt_sse2math.c / .S on Windows 2000).
+clang $CFLAGS ../test/sse2mathtest.c -o sse2mathtest.obj
+lld-link $LDEXE sse2mathtest.obj kernel32.lib msvcrt.lib /out:sse2mathtest.exe
+PES="$PES sse2mathtest.exe"
+
+# ACCTNAME.EXE (test/acctnametest.c): Windows XP's service accounts
+# LocalService / NetworkService by name and by SID through LookupAccountName,
+# LookupAccountSid, LsaLookupNames, LsaLookupSids and the RPC runtime's
+# mutual-authentication lookup (modules/exadvapi/exadvapi_sid.c on Windows
+# 2000; Windows XP SP3's own LSA gives the expected answers).
+clang $CFLAGS ../test/acctnametest.c -o acctnametest.obj
+lld-link $LDEXE acctnametest.obj kernel32.lib /out:acctnametest.exe
+PES="$PES acctnametest.exe"
+
+# SYSPARAM.EXE (test/sysparamtest.c): Windows XP's six per-user DWORD system
+# parameters through SystemParametersInfo (the ClearType settings WPF 4 reads,
+# the focus border, ClickLockTime) and IsWindowInDestroy
+# (modules/exuser/exuser_sysparams.c and exuser_windowstate.c on Windows 2000).
+clang $CFLAGS ../test/sysparamtest.c -o sysparamtest.obj
+lld-link $LDEXE sysparamtest.obj kernel32.lib advapi32.lib /out:sysparamtest.exe
+PES="$PES sysparamtest.exe"
+
+# TSFTEST.EXE (test/tsftest.c): Windows XP's Text Services Framework
+# (msctf.dll, from the user's Windows XP media) as WPF uses it, and ntdll's
+# RtlUnhandledExceptionFilter it imports (ExNtdll on Windows 2000).
+clang $CFLAGS ../test/tsftest.c -o tsftest.obj
+lld-link $LDEXE tsftest.obj kernel32.lib advapi32.lib /out:tsftest.exe
+PES="$PES tsftest.exe"
+
+# XPSPRINT.EXE (test/xpsprinttest.c): a page printed to the "Microsoft XPS
+# Document Writer" that the .NET Framework 3.0 XPS pack installs (the output
+# file named in the DOCINFO), and the XPS package it becomes. For a machine
+# with .NET 3.0 (the lab's .NET batches run it). Links user32 so AppInit_DLLs
+# loads ExCompat into it.
+clang $CFLAGS ../test/xpsprinttest.c -o xpsprinttest.obj
+lld-link $LDEXE xpsprinttest.obj kernel32.lib user32.lib gdi32.lib /out:xpsprinttest.exe
+PES="$PES xpsprinttest.exe"
 
 echo "== apply Windows 2000 loader fix-ups =="
 python3 "$TOOLS/fix_w2k_bss.py" $PES

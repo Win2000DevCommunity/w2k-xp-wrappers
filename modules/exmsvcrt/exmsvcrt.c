@@ -29,8 +29,10 @@
     __crt* NLS wrappers: in exmsvcrt_input.c, exmsvcrt_conio.c and
     exmsvcrt_locale.c.
 
-  _set_SSE2_enable is ExWrapper's own and is not forwarded by msvcrt.dll
-  (DEFERRED_LOWLEVEL.md E2).
+    _set_SSE2_enable and Windows XP's SSE2 math routines -- ceil, floor,
+    modf, atan, exp, log, log10, pow and the _CI forms, each choosing
+    between Windows 2000's own x87 code and XP's SSE2 code as XP's
+    msvcrt does -- in exmsvcrt_sse2math.c and exmsvcrt_sse2math.S.
 ===========================================================================*/
 #include "excore.h"
 
@@ -446,26 +448,6 @@ PVOID __cdecl ExMsvcrt_aligned_realloc(PVOID memblock, SIZE_T size, SIZE_T align
 }
 
 /*===========================================================================
-  _set_SSE2_enable: toggle the C runtime's use of SSE2 in its math routines.
-
-  NOT Windows XP's, and so not exported by the augmented msvcrt
-  (DEFERRED_LOWLEVEL.md E2, OPEN). Windows XP's (msvcrt 77C50285) sets
-  __use_sse2_mathfcns to `flag ? __sse2_available : 0` and returns that new
-  setting, and eight of XP's math routines (ceil, floor, modf, atan, exp, log,
-  log10, pow and their _CI forms) then take SSE2 paths. Windows 2000's msvcrt
-  has no such routines, so this function can only answer as XP does once they
-  are ported; until then it remembers the flag and returns the previous one.
-===========================================================================*/
-static int g_sse2Enabled = 0;
-
-int __cdecl ExMsvcrt_set_SSE2_enable(int flag)
-{
-    int previous = g_sse2Enabled;
-    g_sse2Enabled = flag ? 1 : 0;
-    return previous;
-}
-
-/*===========================================================================
   Formatted-length queries: _vscprintf / _vscwprintf / _scprintf / _scwprintf.
 
   Windows XP's (msvcrt 0x77C3FEA7, 0x77C3F990, 0x77C3FF53, 0x77C3FA3E) run the
@@ -594,7 +576,9 @@ int __cdecl ExMsvcrt_resetstkoflw(void)
   The locale/state cluster (exmsvcrt_locale.c) keeps a per-thread buffer for the
   wide strerror family, so DllEntry drives its TLS lifecycle: allocate the slot
   on process attach, free each thread's buffer on thread detach, and release
-  everything on process detach.
+  everything on process detach. On process attach the SSE2 math routines
+  (exmsvcrt_sse2math.c) also detect SSE2 and find Windows 2000's own math
+  routines behind the redirected exports.
 ===========================================================================*/
 #define EX_DLL_PROCESS_DETACH 0
 #define EX_DLL_PROCESS_ATTACH 1
@@ -604,6 +588,11 @@ void ExMsvcrtLocaleProcessAttach(void);
 void ExMsvcrtLocaleThreadDetach(void);
 void ExMsvcrtLocaleProcessDetach(void);
 
+/* Windows XP's SSE2 math routines (exmsvcrt_sse2math.c): the SSE2 detection
+   and Windows 2000's own routines behind the redirected math exports, found
+   on process attach. */
+void ExMsvcrtSse2MathProcessAttach(void);
+
 /* The wide console functions (exmsvcrt_conio.c) close the console handles
    they opened when the module is unloaded. */
 void ExMsvcrtConioProcessDetach(void);
@@ -612,7 +601,10 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     (void)instance; (void)reserved;
     switch (reason) {
-        case EX_DLL_PROCESS_ATTACH: ExMsvcrtLocaleProcessAttach(); break;
+        case EX_DLL_PROCESS_ATTACH:
+            ExMsvcrtLocaleProcessAttach();
+            ExMsvcrtSse2MathProcessAttach();
+            break;
         case EX_DLL_THREAD_DETACH:  ExMsvcrtLocaleThreadDetach();  break;
         case EX_DLL_PROCESS_DETACH: ExMsvcrtConioProcessDetach();  ExMsvcrtLocaleProcessDetach(); break;
         default: break;

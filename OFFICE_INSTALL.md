@@ -9,7 +9,7 @@ Order matters:
 
 ```
 Rollup 1  ->  Internet Explorer 6 SP1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
-          ->  (for the applications) XP SP3 GDI+ assemblies, msvcp60.dll, faultrep.dll, credui.dll and DirectX 9.0c core (d3d9.dll)  ->  run the applications (step 8)
+          ->  (for the applications) XP SP3 GDI+ assemblies, msvcp60.dll, faultrep.dll, credui.dll, DirectX 9.0c core (d3d9.dll) and the Text Services Framework (msctf.dll)  ->  run the applications (step 8)
 ```
 
 ---
@@ -128,6 +128,18 @@ redistributable's) is still ExWrapper's and goes: after uninstalling ExWrapper, 
 redistributable again to have its own Direct3D back (not tried here). ExWrapper does not change the DirectX version Windows records
 (`HKLM\SOFTWARE\Microsoft\DirectX`, Version): only the Direct3D core comes with it, not the rest of
 DirectX 9.0c.
+
+**... and with XP SP3's Text Services Framework** (the same run of `tools/xp_system_payload.py`):
+Office 2010 registers a text service of its own (its ink input, under
+`HKLM\SOFTWARE\Microsoft\CTF\TIP`), and from then on WPF programs (.NET Framework 3.0 and 4.0) load
+the Text Services Framework, `msctf.dll`, on every WPF thread -- on Windows 2000, which has none, every
+WPF program stopped with "Unable to load DLL 'msctf.dll'". The tool takes XP SP3's `msctf.dll`
+(5.1.2600.5512, from `MSCTF.DL_`) into `xpsys\`; the installer puts it into system32 as a shared
+DLL and registers it as Windows XP's setup does (its own DllRegisterServer, after the restart that
+activates the two functions it needs from Windows -- ntdll's RtlUnhandledExceptionFilter and
+user32's IsWindowInDestroy, ExNtdll's and ExUser's through the augmented DLLs), and unregisters it
+before it removes it. Office's own text service then runs in the Office applications and in WPF
+programs as on Windows XP.
 
 **... and with Windows Vista's application recovery and restart**, which come with ExWrapper itself
 (ExKernel, through the augmented kernel32.dll, and the crash handler `ExWerFault.exe`, which the

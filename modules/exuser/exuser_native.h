@@ -47,6 +47,8 @@ typedef enum _EX_NATIVE_USER32_ROUTINE {
     ExNativeGetClassLongA,
     ExNativeSetClassLongW,
     ExNativeSetClassLongA,
+    ExNativeSystemParametersInfoW,            /* exuser_sysparams.c  */
+    ExNativeSystemParametersInfoA,
     ExNativeUser32RoutineCount
 } EX_NATIVE_USER32_ROUTINE;
 

@@ -2485,7 +2485,8 @@ passed every test (all ten Office applications, OFFDOC 38 of 38), the uninstall 
   `flag ? __sse2_available : 0` and returns it, and eight of XP's math routines (ceil, floor, modf, atan, exp,
   log, log10, pow and their _CI forms, msvcrt 77C502F0..77C51ED9) then take SSE2 paths; Windows 2000's msvcrt
   has none of them, so the function cannot answer 1 honestly until those routines are ported -- and
-  ExMsvcrt's current one (which remembers the flag and returns the previous value) is not XP's.
+  ExMsvcrt's current one (which remembers the flag and returns the previous value) is not XP's. **DONE since
+  (E4): the routines are ported and _set_SSE2_enable is Windows XP's, published.**
 - **user32: BroadcastSystemMessageExA / W.** Windows XP's return the window and desktop that denied a
   BSF_QUERY broadcast in BSMINFO and know BSF_RETURNHDESK and BSF_LUID -- win32k's broadcast does it; ExUser's
   ignore BSMINFO. Read with both systems' symbols (2026-12-22): Windows 2000's BroadcastSystemMessageWorker
@@ -2546,7 +2547,7 @@ ExConsrv 1); 917 functions are reached by programs in all (README.md, "How many 
   caller's code page or, when that is 0, the C runtime's, replaced by the locale's own ANSI code page
   (GetLocaleInfoA LOCALE_IDEFAULTANSICODEPAGE) when they differ -- so the wrappers convert in the right code
   page on every localized Windows 2000; GetStringType's guard words around the result.
-- **_set_SSE2_enable stays OPEN** (E2: Windows XP's eight SSE2 math routines are not ported).
+- **_set_SSE2_enable -- DONE since (E4):** Windows XP's eight SSE2 math routines ported, the function published.
 
 **ntdll: the lock-free SList (7)** (`modules/exntdll/exntdll.c`). Windows XP's code: RtlInitializeSListHead
 (7C934F93), the push (7C902AB0), the pop (7C902A8C), the flush (7C902A6C), RtlInterlockedPushListSList
@@ -2600,6 +2601,131 @@ ComponentId -1, the last component and one past the table --, a change without a
 DbgPrintEx's answers). Windows XP SP3 on the reference machine: XPMSV3 57 of 57, XPNTD3 26 of 26. Both are part
 of the acceptance suite (GOFFAES3.BAT).
 
+### E4. msvcrt: _set_SSE2_enable and Windows XP's SSE2 math routines (2026-12-22)
+The last of E2's msvcrt functions. Windows XP SP3's msvcrt.dll (7.0.2600.5512, read with its symbols) has two
+implementations of ceil, floor, modf, atan, exp, log, log10 and pow: the x87 routines every msvcrt has and SSE2
+ones (__ceil_pentium4 77C502F0 ... __pow_pentium4 77C51ED9, about 1,400 instructions with their tables). Each of
+the thirteen exports -- the eight names and _CIatan, _CIexp, _CIlog, _CIlog10, _CIpow, whose arguments are on the
+x87 stack -- is a small dispatcher (_ceil 77C502B0, _CIatan 77C4CC40, ...) that runs the SSE2 routine only when
+`__use_sse2_mathfcns` is set, MXCSR masks every SSE exception (MXCSR & 0x1F80 == 0x1F80) and the x87 control word
+masks every x87 exception (CW & 0x7F == 0x7F, bit 6 included), and the x87 routine otherwise. XP's start-up only
+records whether SSE2 runs (___sse2_available_init 77C5022A: CPUID function 1, EDX bit 26, and MOVAPD executed
+under an exception handler); a program turns the routines on with `_set_SSE2_enable(1)` (77C50285), which answers
+the new setting. Special cases go to `__libm_error_support` (77C54A65): a struct _exception for the program's
+_matherr, errno (EDOM / ERANGE) when _matherr declines, the result _matherr leaves.
+
+**What ExWrapper does** (`modules/exmsvcrt/exmsvcrt_sse2math.c` and `.S`, the first module source in assembly; the
+build assembles a module's *.S files):
+- the augmented msvcrt.dll repoints the thirteen math exports and `__setusermatherr` at ExMsvcrt
+  (`MSVCRT_REDIRECTS`, the originals at ordinals 1100..1113) and exports `_set_SSE2_enable` from it;
+- the dispatchers are XP's, with Windows 2000's own routine where XP has its x87 one: a program that never calls
+  _set_SSE2_enable runs exactly the code it always ran on Windows 2000 (three instructions more);
+- the SSE2 routines are Windows XP's, instruction for instruction (each label carries the address of XP's
+  instruction it stands for), with their constants and tables -- the polynomial coefficients, 2^(j/64) and
+  2^(j/128), log(1/r_j), log10(1/r_j), the three reciprocal stages of pow and atan's 257-entry table -- named and
+  described; the routines that raise exceptions on purpose (1/0 for log(0), 0/0 for log(-1), a tiny constant
+  squared on the x87 unit for atan's tiny arguments, exp's two-step x87 scaling at 64-bit precision) do so as XP's;
+- `_set_SSE2_enable` and the SSE2 detection are XP's; `__libm_error_support` is XP's in C
+  (`ExMsvcrtLibmErrorSupport`: XP's table of 24 codes -- type, function name, errno, whether the proposed result
+  becomes the argument first --, the doubles copied through the x87 unit as XP's code copies them, so a
+  signalling NaN comes back quiet); errno is the program's (Windows 2000 msvcrt's `_errno`) and the _matherr is
+  the one the program registered through `__setusermatherr`, which ExMsvcrt records and hands on to Windows
+  2000's own (whose x87 routines report to it as before).
+
+Because nearly every program's start-up code calls `__setusermatherr` (winlogon.exe and services.exe among
+them), ExMsvcrt.dll is now loaded into most processes. Its start is therefore light and cannot fail: the SSE2
+check, fourteen ordinal lookups and nothing else -- the TLS slot of the wide `_wcserror` buffers, which it
+allocated in every process before, is now taken by the first thread that asks for an error text.
+
+**Validation.** Host: `test/host/exmsvcrt_sse2math_hosttest.py` runs Windows XP SP3's msvcrt, Windows 2000's
+msvcrt and the shipped ExMsvcrt.dll in one CPU emulator: every routine and every _CI form through its exported
+dispatcher, the SSE2 routines on, over every class of double (zeros, subnormals, normals across the whole
+exponent range, integers and halves, each routine's edges, infinities, quiet and signalling NaNs with payloads)
+and random bit patterns, pow over special and random pairs; with no _matherr, one that declines, one that claims
+and one that changes the result; under all four rounding modes. Compared: all 80 bits of st(0), the x87 status
+word, MXCSR's flags, modf's integer part, errno and every _matherr call bit for bit -- 798,204 checks, no
+difference (40,000 random arguments; the default run, 3,000, takes ten seconds). Also: _set_SSE2_enable's answers, Windows 2000's own routine with the routines off and with an
+exception unmasked in MXCSR or the x87 control word, and a Pentium III (no SSE2): 0 and the x87 routines.
+On target: `test/sse2mathtest.c` (SSE2MATH.EXE): a hundred arguments, modf's integer part, _CIpow / _CIexp, sixteen
+special cases with errno and the struct _exception _matherr receives, a claiming _matherr, an unmasked exception --
+the expected values Windows XP SP3's msvcrt's answers from the emulator. Windows XP SP3 on the reference machine
+(QEMU, Core 2): 185 of 185. One thing the run showed: QEMU's emulated x87 unit returns the control word's
+reserved bit 6 as stored (a thread starts with 0x023F there) where a real processor always reads it as 1
+(0x027F), so under QEMU Windows XP's own dispatchers take the x87 routines; the test loads 0x027F first.
+
+### E5. WPF on Windows 2000: the service accounts by name, Windows XP's per-user system parameters, Windows XP's Text Services Framework (2026-12-22)
+With .NET Framework 3.0 and 4.0 installed by their own setups (below), every console and Windows Forms check passed
+but no WPF window could be shown. Three pieces of Windows XP were missing underneath, each found with the debugger
+on the lab machine and Windows XP SP3's binaries read with their symbols; with the three, NETWPF passes on the 3.0
+and on the 4.0 runtime (3 of 3 each: layout, composition, RenderTargetBitmap).
+
+**1. The service accounts by name** (`modules/exadvapi/exadvapi_sid.c`). WPF 4 stopped with COMException
+0x80070534 ("No mapping between account names and security IDs was done") in MediaSystem.ConnectTransport:
+wpfgfx_v0400's glyph cache asks its DirectWrite (wpftxt_v0400.dll) for a shared factory, whose font cache client
+binds to the WPF font cache service over ncalrpc with mutual authentication, naming the server's account:
+`RpcBindingSetAuthInfoExW(binding, L"LocalService", RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_AUTHN_WINNT, NULL, 0,
+{1, MUTUAL_AUTH, DYNAMIC, IDENTIFY})`. Windows 2000's RPC runtime does what Windows XP's does with such a binding
+when it connects (rpcrt4 77D42723 / XP 77E8FCBE): `LookupAccountNameW(NULL, name)` for the SID the kernel must find
+in the server's token, then NtSecureConnectPort with it as RequiredServerSid. Windows XP's LSA resolves the name --
+its hard-coded list (lsasrv!LsapHardcodedNameLookupList: "LocalService", "NetworkService", "SYSTEM", checked by
+LsapDbLookupIndexWellKnownName before the well-known SID table, which holds the display names "LOCAL SERVICE" /
+"NETWORK SERVICE") -- and Windows 2000's knows neither. ExAdvapi had the answers since the service accounts came
+(above) but only its own exports gave them; the augmented advapi32 now repoints LookupAccountNameW/A,
+LookupAccountSidW/A and LsaLookupSids at ExAdvapi (`ADVAPI32_ACCOUNT_REDIRECTS`, the originals at ordinals
+1170..1174), so every caller reaches them, the RPC runtime included. Measured on Windows XP SP3 and matched
+(`test/acctnametest.c`, ACCTNAME.EXE, 56 checks): the display and short names, alone or after the authority,
+case-insensitively; the system's own spelling of "NT AUTHORITY"; the caller's SID buffer size left as it was on
+success (XP does not write it), the sizes with their terminators on ERROR_INSUFFICIENT_BUFFER; LsaLookupNames and
+LsaLookupSids on batches that mix the service accounts with SYSTEM, BUILTIN\Administrators and an unknown name --
+now Windows 2000's own answer with the service accounts filled in and "NT AUTHORITY" added to the referenced
+domains when missing (the earlier wrapper left the other names of such a batch unresolved); and the RPC runtime:
+a binding naming "LocalService" or "NetworkService" reaches the connection (RPC_S_NOT_LISTENING for a missing
+endpoint, as on XP), an unknown account stops at ERROR_NONE_MAPPED as on XP. Windows XP SP3 56 of 56, Windows 2000
+56 of 56.
+
+**2. Windows XP's per-user DWORD system parameters** (`modules/exuser/exuser_sysparams.c`). The next stop was
+COMException 0x88980406 (WGXERR_UCE_RENDERTHREADFAILURE) in DUCE.Channel.SyncFlush: the composition's display set
+(CDisplaySet::Init -> ReadDefaultDisplaySettings) asks DirectWrite for its rendering parameters, and
+DWriteRenderingParams' constructor reads SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGTYPE and
+SPI_GETFONTSMOOTHINGCONTRAST -- a failed contrast query becomes HRESULT_FROM_WIN32(GetLastError()), E_INVALIDARG on
+Windows 2000. Windows 2000's win32k keeps four per-user DWORDs (actions 0x2000..0x2007) in a table it fills from
+HKCU\Control Panel\Desktop at logon; Windows XP's (LoadCPUserPreferences, win32k 0xBF899FA3) has six more:
+ClickLockTime 1200, FontSmoothingType 1, FontSmoothingGamma 0 (GDI's own contrast, 1400, answered behind a 0),
+FocusBorderWidth 1, FocusBorderHeight 1, FontSmoothingOrientation 1. Their rules, measured on Windows XP SP3: a
+GET needs uiParam 0 (else ERROR_INVALID_PARAMETER) and a place for the value (else ERROR_NOACCESS), fWinIni does
+not matter; a SET takes the value in pvParam with uiParam 0, SPI_SETFONTSMOOTHINGTYPE only the bits 1 and 2,
+SPI_SETFONTSMOOTHINGORIENTATION only 0 and 1, the others any value; SPIF_UPDATEINIFILE stores a REG_DWORD under
+Control Panel\Desktop, and with SPIF_SENDCHANGE as well WM_SETTINGCHANGE goes to the top-level windows (wParam the
+action, lParam an empty section name, 100 ms each: xxxSendMessageTimeout(PWND_BROADCAST, ..., SMTO_NORMAL, 100)).
+The augmented user32 repoints SystemParametersInfoW / A at ExUser (aliases 1123 / 1124); every other action goes to
+Windows 2000's own. A change made without SPIF_UPDATEINIFILE lives, as XP's win32k copy does, until logoff: in a
+volatile key of the user's hive, `HKEY_CURRENT_USER\ExWrapper Session`, which the registry drops with the hive --
+nothing is left in the profile. Windows 2000's GDI draws no ClearType whatever the setting says; programs that draw
+their own text (WPF) follow it as on XP. `test/sysparamtest.c` (SYSPARAM.EXE, 63 checks, every value and registry
+entry put back): Windows XP SP3 63 of 63, Windows 2000 63 of 63.
+
+**3. Windows XP's Text Services Framework.** WPF 3.0 stopped with DllNotFoundException "Unable to load DLL
+'msctf.dll'" in TextServicesLoader.Load (Dispatcher.GetMessagePump): WPF loads the Text Services Framework on every
+WPF thread once a text service is registered under HKLM\SOFTWARE\Microsoft\CTF\TIP -- Office 2010 registers one
+(its "Loki CPenIMX" ink service) -- and Windows 2000 has no msctf.dll. msctf.dll is a whole Microsoft component (Office
+XP brought it to Windows 2000), so it comes, like credui.dll and d3d9.dll, from the user's own Windows XP SP3 media
+(`tools/xp_system_payload.py`, 5.1.2600.5512) and the installer puts it into system32 as a shared file. Its imports
+Windows 2000 lacks are two: ntdll's **RtlUnhandledExceptionFilter** (`modules/exntdll/exntdll_unhandled.c`, Windows
+XP's code: RtlUnhandledExceptionFilter2 with an empty description -- a present debugger told what happened word for
+word as XP tells it and entered, EXCEPTION_CONTINUE_EXECUTION for STATUS_POSSIBLE_DEADLOCK, a /GS failure handed to
+kernel32's UnhandledExceptionFilter first) and user32's **IsWindowInDestroy** (`modules/exuser/exuser_windowstate.c`:
+XP's ValidateHwnd(hwnd)->state2 & 0x80; Windows 2000's win32k sets the same WFINDESTROY bit at the same place of
+xxxDestroyWindow as XP's, and Windows 2000's own GetWindowLong(GWL_WOWWORDS) answers the window structure's state
+word as XP's does). The Cicero hooks it looks up at run time in imm32 and user32 (CtfImm*, RegisterSystemThread) it
+goes without, as XP's code allows. The installer registers it as Windows XP's setup does -- its own
+DllRegisterServer: the thread manager's and the other classes, the text-service categories -- at once when it can
+load, otherwise after the restart that makes the two exports active (regsvr32 from RunOnce), and unregisters it
+before it ever removes the file. `test/tsftest.c` (TSFTEST.EXE): the filter's answers, msctf.dll loading, a thread
+manager that activates, creates a document manager, has no focus document (S_FALSE) and deactivates, the input
+processor profiles' language, and the class reached through COM. Windows XP SP3 9 of 9 (with no text service of a
+user, XP's msctf refuses the thread manager itself, E_FAIL -- CThreadInputMgr::VerifyCreateInstance ->
+NoTipsInstalled -- and WPF then goes on without it); Windows 2000 with Office 2010's text service 13 of 13.
+
 ### Start-up and logon time, with and without ExWrapper -- measured; the spin locks that could starve a thread replaced (2026-12-21)
 A slow Windows 2000 start or logon with ExWrapper was reported. It was measured on the same machines with and
 without ExWrapper (`harness/measure-logon.sh`: "boot" is the time until the system disk stays still at the logon
@@ -2638,7 +2764,13 @@ now Windows XP's lock-free code (E3); every other lock goes through `ExSpinLockA
 64 spins with the processor's pause hint, then SwitchToThread, which yields to any ready thread of the
 processor, and on every 16th round Sleep(1), which lets a lower-priority holder run.
 
-### .NET Framework on Windows 2000: what the real installers need (2026-12-22, in progress)
+### .NET Framework on Windows 2000: what the real installers need (2026-12-22)
+**Where it stands (run of 2026-12-22, a copy of an acceptance machine with Office 2010):** 2.0 SP1, 3.0 and 4.0
+install with their own setups (4.0: 3010, no forced restart); NETHELLO and NETFORMS pass on the 2.0 and 4.0 runtimes,
+NETWPF on the 3.0 and 4.0 runtimes since E5 (above). OPEN: WCF's WMI decoupled provider (below), the XPS Document
+Writer printer (CreateDC answers error 119 -- under investigation), and .NET 3.5, which needs the full
+`dotnetfx35.exe` (its 3.0 SP1) the archive does not hold.
+
 The .NET Framework installers the user supplied (`dotnetfx.exe` 2.0, `NetFx20SP1_x86.exe`, `dotnetfx3.exe` 3.0,
 `dotNetFx40_Full_x86_ia64.exe` 4.0) were run silently on a copy of an acceptance machine (Windows 2000 SP4 + Update
 Rollup 1 + ExWrapper + Office 2010), the 3.0 and 4.0 setups through ExWrapper's Windows XP SP3 presentation
@@ -3368,7 +3500,9 @@ Windows 2000 does not present: LocalService (S-1-5-19) and NetworkService
   confirms it -- the check runs `[SHIM]` on W2K, `[NATIVE]` on XP). ExAdvapi's
   `LookupAccountSid{W,A}` / `LookupAccountName{W,A}` answer the two accounts
   (NT AUTHORITY\LOCAL SERVICE / NETWORK SERVICE, SidTypeWellKnownGroup) and forward
-  every other account to the real advapi32.
+  every other account to the real advapi32. **(2026-12-22:** until then only callers of
+  ExAdvapi's own exports reached them; the augmented advapi32 now repoints the four names
+  and LsaLookupSids at them, with Windows XP's short names and buffer sizes -- E5.)
 - **The registry footprint WAS missing**: a fresh W2K `ProfileList` has only
   S-1-5-18. `ExRegisterServiceAccounts` writes the S-1-5-19/20 keys with a
   REG_EXPAND_SZ `ProfileImagePath` of XP's form -- the system's own

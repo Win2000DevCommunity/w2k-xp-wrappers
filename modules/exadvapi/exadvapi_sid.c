@@ -256,265 +256,72 @@ BOOL WINAPI ExAdvapiIsWellKnownSid(PSID pSid, int type)
 }
 
 /*===========================================================================
-  Account name <-> SID resolution for the XP service accounts.
+  Account name <-> SID resolution for the Windows XP service accounts.
 
-  Windows 2000's LSA does not know S-1-5-19 / S-1-5-20, so its LookupAccountSid
-  / LookupAccountName return "no mapping" for them. These wrappers answer the
-  two well-known service accounts directly -- with the same names, domain and
-  SID_NAME_USE that native XP returns -- and forward every other account to the
-  real advapi32, so ordinary lookups are unaffected.
+  Windows XP's LSA knows LocalService (S-1-5-19) and NetworkService
+  (S-1-5-20). Their names are entries of its well-known SID table
+  (lsasrv!WellKnownSids: the display names "LOCAL SERVICE" and "NETWORK
+  SERVICE" in the domain "NT AUTHORITY", SidTypeWellKnownGroup), and the
+  isolated short names "LocalService", "NetworkService" and "SYSTEM" are
+  found through a hard-coded list it checks before that table
+  (lsasrv!LsapDbLookupIndexWellKnownName -> LsapHardcodedNameLookupList,
+  5.1.2600.5512). Windows 2000's LSA has neither, so every road from a name
+  to these SIDs, and back, answered "no mapping".
+
+  The augmented advapi32 hands its exported LookupAccountNameW/A,
+  LookupAccountSidW/A, LsaLookupNames and LsaLookupSids to this module (the
+  originals stay reachable at ordinal-only aliases, below), so every caller
+  in a process reaches the functions here -- Windows 2000's RPC runtime among
+  them: a client that asks for mutual authentication of a local (ncalrpc)
+  server names the server's account in RpcBindingSetAuthInfoEx, and rpcrt4
+  turns the name into the SID the kernel must find in the server's token
+  with LookupAccountNameW (then NtSecureConnectPort with RequiredServerSid --
+  Windows 2000's runtime does exactly what Windows XP's does). WPF 4's font
+  cache client (wpftxt_v0400.dll) names "LocalService" this way; with the
+  name unknown its connection failed with ERROR_NONE_MAPPED and every WPF 4
+  program stopped with COMException 0x80070534 in
+  MediaSystem.ConnectTransport.
+
+  The two accounts are answered here as Windows XP answers them -- names,
+  domain, SID_NAME_USE, the buffer sizes in and out and the error codes,
+  measured on Windows XP SP3 by test/acctnametest.c -- and every other name
+  and SID goes to Windows 2000's own routine unchanged.
+
+  Language: the authority's name is the running system's own, the domain
+  Windows 2000 gives S-1-5-18 (e.g. "NT-AUTORITÄT" on German Windows 2000),
+  in Unicode and, for the ANSI functions, in the system's ANSI code page. The
+  account display names exist only as localized resources of Windows XP's
+  lsasrv.dll, which Windows 2000 does not have, so they are answered in
+  English on every language edition.
 ===========================================================================*/
-#define EX_SidTypeWellKnownGroup   5          /* SID_NAME_USE value              */
-#define EX_ERROR_NONE_MAPPED       1332u      /* ERROR_NONE_MAPPED               */
+#define EX_SidTypeWellKnownGroup   5          /* SID_NAME_USE values            */
+#define EX_SidTypeInvalid          7
+#define EX_SidTypeUnknown          8
+#define EX_ERROR_PROC_NOT_FOUND    127u       /* ERROR_PROC_NOT_FOUND           */
+#define EX_CP_ACP                  0u         /* the system's ANSI code page    */
 
-/* Native advapi32 forms, used for every account other than the two service SIDs. */
-__declspec(dllimport) BOOL WINAPI LookupAccountSidW(const WCHAR *sys, PSID sid, WCHAR *name,
-                                                    DWORD *cchName, WCHAR *dom, DWORD *cchDom, DWORD *use);
-__declspec(dllimport) BOOL WINAPI LookupAccountSidA(const char *sys, PSID sid, char *name,
-                                                    DWORD *cchName, char *dom, DWORD *cchDom, DWORD *use);
-__declspec(dllimport) BOOL WINAPI LookupAccountNameW(const WCHAR *sys, const WCHAR *name, PSID sid,
-                                                     DWORD *cbSid, WCHAR *dom, DWORD *cchDom, DWORD *use);
-__declspec(dllimport) BOOL WINAPI LookupAccountNameA(const char *sys, const char *name, PSID sid,
-                                                     DWORD *cbSid, char *dom, DWORD *cchDom, DWORD *use);
+/* Relative identifiers of the service accounts under S-1-5. */
+#define EX_RID_LOCAL_SYSTEM        18u
+#define EX_RID_LOCAL_SERVICE       19u
+#define EX_RID_NETWORK_SERVICE     20u
+#define EX_SERVICE_SID_BYTES       12u        /* S-1-5-x: one sub-authority     */
 
-static const WCHAR kLocalServiceW[]   = { 'L','O','C','A','L',' ','S','E','R','V','I','C','E', 0 };
-static const WCHAR kNetworkServiceW[] = { 'N','E','T','W','O','R','K',' ','S','E','R','V','I','C','E', 0 };
-static const WCHAR kNtAuthorityW[]    = { 'N','T',' ','A','U','T','H','O','R','I','T','Y', 0 };
-static const char  kLocalServiceA[]   = "LOCAL SERVICE";
-static const char  kNetworkServiceA[] = "NETWORK SERVICE";
-static const char  kNtAuthorityA[]    = "NT AUTHORITY";
+/* The longest account name the service-account matcher needs to look at:
+   the authority (at most 63 characters in any language) and a separator
+   before the longest display name. A longer name is none of them. */
+#define EX_ACCOUNT_NAME_LIMIT      128u
 
-/* Which service account is this SID -- 19, 20, or 0 for "not one of them". */
-static int ExServiceSidKind(PSID sid)
-{
-    unsigned char s19[12], s20[12];
-    ULONG only19[1], only20[1];
-    only19[0] = 19; only20[0] = 20;
-    if (sid == NULL) return 0;
-    ExWriteFixedSid(s19, EX_AUTH_NT, 1, only19);
-    ExWriteFixedSid(s20, EX_AUTH_NT, 1, only20);
-    if (EqualSid(sid, (PSID)s19)) return 19;
-    if (EqualSid(sid, (PSID)s20)) return 20;
-    return 0;
-}
-
-static ULONG ExAsciiLen(const char *s) { ULONG n = 0; while (s[n]) n++; return n; }
-
-/* Case-insensitive compare of a candidate account name against a bare name
-   ("LOCAL SERVICE") or its "NT AUTHORITY\<name>" qualified form (ASCII). */
-static int ExAccountNameMatchesA(const char *cand, const char *bare)
-{
-    const char *p = cand;
-    ULONG i;
-    /* Skip an optional "NT AUTHORITY\" prefix. */
-    for (i = 0; kNtAuthorityA[i]; i++) {
-        char a = p[i], b = kNtAuthorityA[i];
-        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
-        if (a != b) { i = 0; break; }
-    }
-    if (i != 0 && p[i] == '\\') p += i + 1;
-    for (i = 0; bare[i]; i++) {
-        char a = p[i], b = bare[i];
-        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
-        if (a != b) return 0;
-    }
-    return p[i] == '\0';
-}
-
-/*
- * The "NT AUTHORITY" domain name as the running system spells it. Derived once
- * from a SID Windows 2000 already resolves -- S-1-5-18 (SYSTEM) lives in the
- * same authority -- so the domain comes back in the OS's own language (e.g.
- * "NT-AUTORITÄT" on German), making the result correct on every W2K language.
- * Falls back to the English literal if the lookup fails.
- *
- * (The account display names "LOCAL SERVICE" / "NETWORK SERVICE" are localized
- * resources that live only in XP's lsasrv.dll, which W2K lacks; with no
- * on-system source for the translated forms they are returned in English. The
- * table is structured so per-language strings can be dropped in later.)
- */
-/* Non-static: also used by the LogonUser foundation in exadvapi_logon.c to
-   recognize the service accounts when named with the localized authority. */
-const WCHAR *ExNtAuthorityDomainW(void)
-{
-    static WCHAR cached[64];
-    static int   resolved = 0;
-    if (!resolved) {
-        unsigned char systemSid[12];
-        ULONG rid[1];
-        WCHAR  nameTmp[64];
-        DWORD  cchName = 64, cchDom = 64, use = 0;
-        rid[0] = 18;
-        ExWriteFixedSid(systemSid, EX_AUTH_NT, 1, rid);          /* S-1-5-18 */
-        if (!LookupAccountSidW(NULL, (PSID)systemSid, nameTmp, &cchName,
-                               cached, &cchDom, &use) || cached[0] == 0) {
-            ULONG i;
-            for (i = 0; i <= 12; i++) cached[i] = kNtAuthorityW[i];  /* fallback */
-        }
-        resolved = 1;
-    }
-    return cached;
-}
-
-/* Fill name/domain output buffers for a resolved service account (wide). */
-static BOOL ExReturnServiceName(const WCHAR *name, WCHAR *outName, DWORD *cchName,
-                                WCHAR *outDom, DWORD *cchDom, DWORD *use)
-{
-    const WCHAR *domain = ExNtAuthorityDomainW();
-    ULONG nameLen = 0, domLen = 0, i;
-    while (name[nameLen]) nameLen++;
-    while (domain[domLen]) domLen++;
-
-    if (cchName == NULL || cchDom == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
-    if (*cchName <= nameLen || *cchDom <= domLen) {
-        *cchName = nameLen + 1;
-        *cchDom  = domLen + 1;
-        SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
-    }
-    for (i = 0; i <= nameLen; i++) outName[i] = name[i];
-    for (i = 0; i <= domLen; i++)  outDom[i]  = domain[i];
-    *cchName = nameLen;
-    *cchDom  = domLen;
-    if (use) *use = EX_SidTypeWellKnownGroup;
-    return TRUE;
-}
-
-BOOL WINAPI ExAdvapiLookupAccountSidW(const WCHAR *sys, PSID sid, WCHAR *name, DWORD *cchName,
-                                      WCHAR *dom, DWORD *cchDom, DWORD *use)
-{
-    int kind = ExServiceSidKind(sid);
-    if (kind == 0)
-        return LookupAccountSidW(sys, sid, name, cchName, dom, cchDom, use);
-    return ExReturnServiceName(kind == 19 ? kLocalServiceW : kNetworkServiceW,
-                               name, cchName, dom, cchDom, use);
-}
-
-BOOL WINAPI ExAdvapiLookupAccountSidA(const char *sys, PSID sid, char *name, DWORD *cchName,
-                                      char *dom, DWORD *cchDom, DWORD *use)
-{
-    int kind = ExServiceSidKind(sid);
-    const char *nm;
-    ULONG nameLen, domLen, i;
-
-    if (kind == 0)
-        return LookupAccountSidA(sys, sid, name, cchName, dom, cchDom, use);
-
-    nm = (kind == 19) ? kLocalServiceA : kNetworkServiceA;
-    nameLen = ExAsciiLen(nm);
-    domLen  = ExAsciiLen(kNtAuthorityA);
-    if (cchName == NULL || cchDom == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
-    if (*cchName <= nameLen || *cchDom <= domLen) {
-        *cchName = nameLen + 1;
-        *cchDom  = domLen + 1;
-        SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
-    }
-    for (i = 0; i <= nameLen; i++) name[i] = nm[i];
-    for (i = 0; i <= domLen; i++)  dom[i]  = kNtAuthorityA[i];
-    *cchName = nameLen;
-    *cchDom  = domLen;
-    if (use) *use = EX_SidTypeWellKnownGroup;
-    return TRUE;
-}
-
-/* Build the SID for a resolved service account into the caller's buffer. */
-static BOOL ExReturnServiceSidA(int kind, PSID sid, DWORD *cbSid, char *dom, DWORD *cchDom, DWORD *use)
-{
-    ULONG domLen = ExAsciiLen(kNtAuthorityA), i;
-    unsigned char built[12];
-    ULONG rid[1];
-    rid[0] = (kind == 19) ? 19 : 20;
-    ExWriteFixedSid(built, EX_AUTH_NT, 1, rid);
-
-    if (cbSid == NULL || cchDom == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
-    if (*cbSid < 12 || *cchDom <= domLen) {
-        *cbSid  = 12;
-        *cchDom = domLen + 1;
-        SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
-    }
-    for (i = 0; i < 12; i++) ((unsigned char *)sid)[i] = built[i];
-    for (i = 0; i <= domLen; i++) dom[i] = kNtAuthorityA[i];
-    *cbSid  = 12;
-    *cchDom = domLen;
-    if (use) *use = EX_SidTypeWellKnownGroup;
-    return TRUE;
-}
-
-BOOL WINAPI ExAdvapiLookupAccountNameA(const char *sys, const char *name, PSID sid, DWORD *cbSid,
-                                       char *dom, DWORD *cchDom, DWORD *use)
-{
-    if (name != NULL) {
-        if (ExAccountNameMatchesA(name, kLocalServiceA))   return ExReturnServiceSidA(19, sid, cbSid, dom, cchDom, use);
-        if (ExAccountNameMatchesA(name, kNetworkServiceA)) return ExReturnServiceSidA(20, sid, cbSid, dom, cchDom, use);
-    }
-    return LookupAccountNameA(sys, name, sid, cbSid, dom, cchDom, use);
-}
-
-BOOL WINAPI ExAdvapiLookupAccountNameW(const WCHAR *sys, const WCHAR *name, PSID sid, DWORD *cbSid,
-                                       WCHAR *dom, DWORD *cchDom, DWORD *use)
-{
-    /* Narrow the (short, ASCII) account name and reuse the ANSI matcher. */
-    char narrow[128];
-    ULONG i = 0;
-    if (name != NULL) {
-        while (name[i] && i + 1 < sizeof(narrow)) { narrow[i] = (char)name[i]; i++; }
-        narrow[i] = 0;
-        if (ExAccountNameMatchesA(narrow, kLocalServiceA) ||
-            ExAccountNameMatchesA(narrow, kNetworkServiceA)) {
-            int kind = ExAccountNameMatchesA(narrow, kLocalServiceA) ? 19 : 20;
-            ULONG domLen = 0, j;
-            unsigned char built[12];
-            ULONG rid[1];
-            while (kNtAuthorityW[domLen]) domLen++;
-            rid[0] = (kind == 19) ? 19 : 20;
-            ExWriteFixedSid(built, EX_AUTH_NT, 1, rid);
-            if (cbSid == NULL || cchDom == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
-            if (*cbSid < 12 || *cchDom <= domLen) {
-                *cbSid = 12; *cchDom = domLen + 1;
-                SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
-                return FALSE;
-            }
-            for (j = 0; j < 12; j++) ((unsigned char *)sid)[j] = built[j];
-            for (j = 0; j <= domLen; j++) dom[j] = kNtAuthorityW[j];
-            *cbSid = 12; *cchDom = domLen;
-            if (use) *use = EX_SidTypeWellKnownGroup;
-            return TRUE;
-        }
-    }
-    return LookupAccountNameW(sys, name, sid, cbSid, dom, cchDom, use);
-}
-
-/*===========================================================================
-  LSA policy name/SID resolution for the XP service accounts.
-
-  The functions above (LookupAccountName/Sid) are the high-level Win32 account
-  resolvers. The Windows 2000 Service Control Manager (services.exe), however,
-  resolves a service's start-name account with the *lower-level* LSA policy call
-  LsaLookupNames -- reverse-engineered: ScLookupServiceAccount calls
-  advapi32!LsaLookupNames, and a "no mapping" result makes CreateService fail
-  with ERROR_INVALID_SERVICE_ACCOUNT (0x421), which an MSI reports as error 1923.
-  Because Windows 2000's LSA does not know S-1-5-19 / S-1-5-20, installing any
-  service that runs as LocalService / NetworkService (e.g. Office's osppsvc)
-  fails there.
-
-  These wrappers answer the two service accounts at exactly that LSA layer -- so
-  the stock, unmodified services.exe recognizes the real accounts -- and forward
-  every other name/SID to the genuine advapi32 implementation. They are surfaced
-  by redirecting advapi32's LsaLookupNames / LsaLookupSids exports to this module
-  (the "ExReal_*" aliases below reach the untouched originals, so the forward
-  does not recurse). Everything is keyed on the fixed SIDs and the invariant
-  "NT AUTHORITY" authority, so the behaviour is identical on all 25 Windows 2000
-  languages.
-
-  The result buffers follow the LSA contract exactly: LsaLookupNames /
-  LsaLookupSids return a LSA_REFERENCED_DOMAIN_LIST and a translated array that
-  the caller releases with LsaFreeMemory. On Windows 2000 LsaFreeMemory is a
-  thin wrapper over LocalFree (reverse-engineered), so each returned block is a
-  single LocalAlloc allocation with its internal pointers aimed inside itself --
-  one LocalFree releases the whole block, exactly as the genuine LSA returns it.
-===========================================================================*/
+__declspec(dllimport) HANDLE  WINAPI GetModuleHandleW(const WCHAR *name);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HANDLE module, const char *name);
+__declspec(dllimport) PVOID   WINAPI LocalAlloc(UINT flags, SIZE_T bytes);
+__declspec(dllimport) PVOID   WINAPI LocalFree(PVOID memory);
+__declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *target, LONG value);
+__declspec(dllimport) int     WINAPI MultiByteToWideChar(UINT codePage, DWORD flags, const char *multiByte,
+                                                         int multiByteLength, WCHAR *wide, int wideLength);
+__declspec(dllimport) int     WINAPI WideCharToMultiByte(UINT codePage, DWORD flags, const WCHAR *wide,
+                                                         int wideLength, char *multiByte, int multiByteLength,
+                                                         const char *defaultChar, BOOL *usedDefaultChar);
+#define EX_LPTR 0x0040   /* LMEM_FIXED | LMEM_ZEROINIT */
 
 /* --- LSA policy lookup structures (ntsecapi.h layout) ------------------- */
 typedef struct _EX_LSA_UNICODE_STRING {
@@ -550,279 +357,734 @@ typedef struct _EX_LSA_TRANSLATED_NAME {
 typedef PVOID EX_LSA_HANDLE;
 
 /* NTSTATUS results these functions return (ntstatus.h). */
-#define EX_STATUS_SUCCESS          ((NTSTATUS)0x00000000L)
-#define EX_STATUS_SOME_NOT_MAPPED  ((NTSTATUS)0x00000107L)   /* warning (>= 0) */
-#define EX_STATUS_NONE_MAPPED      ((NTSTATUS)0xC0000073L)    /* error   (< 0)  */
+#define EX_STATUS_SUCCESS            ((NTSTATUS)0x00000000L)
+#define EX_STATUS_SOME_NOT_MAPPED    ((NTSTATUS)0x00000107L)   /* warning (>= 0) */
+#define EX_STATUS_NONE_MAPPED        ((NTSTATUS)0xC0000073L)   /* error   (< 0)  */
+#define EX_STATUS_NO_MEMORY          ((NTSTATUS)0xC0000017L)
+#define EX_STATUS_PROCEDURE_NOT_FOUND ((NTSTATUS)0xC000007AL)
 
-/* SID_NAME_USE values used here. */
-#define EX_SidTypeUnknown          8
-
-/* --- primitives (all present on Windows 2000) -------------------------- */
-__declspec(dllimport) HANDLE  WINAPI GetModuleHandleW(const WCHAR *name);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HANDLE mod, const char *name);
-__declspec(dllimport) PVOID   WINAPI LocalAlloc(UINT flags, SIZE_T bytes);
-__declspec(dllimport) PVOID   WINAPI LocalFree(PVOID mem);
 __declspec(dllimport) NTSTATUS WINAPI LsaFreeMemory(PVOID buffer);
-#define EX_LPTR 0x0040   /* LMEM_FIXED | LMEM_ZEROINIT */
 
-typedef NTSTATUS (WINAPI *PFN_LsaLookupNames)(EX_LSA_HANDLE, ULONG, EX_LSA_UNICODE_STRING *,
-                                              EX_LSA_REFERENCED_DOMAIN_LIST **, EX_LSA_TRANSLATED_SID **);
-typedef NTSTATUS (WINAPI *PFN_LsaLookupSids)(EX_LSA_HANDLE, ULONG, PSID *,
-                                             EX_LSA_REFERENCED_DOMAIN_LIST **, EX_LSA_TRANSLATED_NAME **);
+/*---------------------------------------------------------------------------
+  Windows 2000's own routines.
 
-/*
- * Fixed ordinal under which the augmented advapi32 republishes the UNTOUCHED
- * original LsaLookupNames (see tools/augment_advapi32.py). The alias is ordinal-
- * only -- it adds no export-name-table entry -- precisely so that augmenting
- * advapi32 does not shift the name-table index of any existing export and thus
- * does not invalidate the compiled-in import hints that the Windows 2000 loader
- * trusts when it snaps services.exe's advapi32 imports. The value must match
- * REAL_LSALOOKUPNAMES_ORDINAL in tools/augment_advapi32.py and is identical on
- * every W2K language and service pack.
- */
-#define EX_ADVAPI_REAL_LSALOOKUPNAMES_ORDINAL  1000
+  The augmented advapi32 repoints the exported names at this module and keeps
+  each original at an ordinal-only alias: LsaLookupNames at
+  EX_ADVAPI_REAL_LSALOOKUPNAMES_ORDINAL (tools/augment_advapi32.py), the
+  others at EX_ADVAPI_ACCOUNT_FIRST_ALIAS_ORDINAL + N, N being the position in
+  ADVAPI32_ACCOUNT_REDIRECTS (tools/augment_sysrepl_office.py) -- the ORDER
+  of EX_NATIVE_ACCOUNT_ROUTINE is that contract: never reorder, append only.
+  The aliases add no export names, so augmenting advapi32 shifts no name-table
+  index and no compiled-in import hint of a Windows 2000 program.
 
-/*
- * Resolve the genuine advapi32 LsaLookupNames. The augmented advapi32 keeps the
- * untouched original reachable at the ordinal above, so forwarding a non-service
- * lookup back to Windows 2000's own LSA never recurses into this module. If the
- * ordinal alias is absent (this module loaded over an un-augmented advapi32), the
- * plain name is used -- correct, because without the export redirect this wrapper
- * is not in the call path and so cannot recurse.
- */
-static PFN_LsaLookupNames ExRealLsaLookupNames(void)
+  Over an advapi32 without the aliases (this module loaded on a system whose
+  advapi32 is not augmented) the plain name is the original -- unless it
+  resolves back into this module, in which case the original is unreachable
+  and the routine reports it rather than recurse.
+---------------------------------------------------------------------------*/
+#define EX_ADVAPI_REAL_LSALOOKUPNAMES_ORDINAL   1000
+#define EX_ADVAPI_ACCOUNT_FIRST_ALIAS_ORDINAL   1170
+
+typedef enum {
+    ExNativeLookupAccountNameW = 0,     /* ADVAPI32_ACCOUNT_REDIRECTS index 0 */
+    ExNativeLookupAccountNameA,         /* index 1 */
+    ExNativeLookupAccountSidW,          /* index 2 */
+    ExNativeLookupAccountSidA,          /* index 3 */
+    ExNativeLsaLookupSids,              /* index 4 */
+    ExNativeLsaLookupNames,             /* the separate alias of augment_advapi32.py */
+    ExNativeAccountRoutineCount
+} EX_NATIVE_ACCOUNT_ROUTINE;
+
+typedef BOOL (WINAPI *EX_PFN_LookupAccountNameW)(const WCHAR *, const WCHAR *, PSID, DWORD *, WCHAR *,
+                                                 DWORD *, DWORD *);
+typedef BOOL (WINAPI *EX_PFN_LookupAccountNameA)(const char *, const char *, PSID, DWORD *, char *,
+                                                 DWORD *, DWORD *);
+typedef BOOL (WINAPI *EX_PFN_LookupAccountSidW)(const WCHAR *, PSID, WCHAR *, DWORD *, WCHAR *, DWORD *,
+                                                DWORD *);
+typedef BOOL (WINAPI *EX_PFN_LookupAccountSidA)(const char *, PSID, char *, DWORD *, char *, DWORD *,
+                                                DWORD *);
+typedef NTSTATUS (WINAPI *EX_PFN_LsaLookupNames)(EX_LSA_HANDLE, ULONG, EX_LSA_UNICODE_STRING *,
+                                                 EX_LSA_REFERENCED_DOMAIN_LIST **, EX_LSA_TRANSLATED_SID **);
+typedef NTSTATUS (WINAPI *EX_PFN_LsaLookupSids)(EX_LSA_HANDLE, ULONG, PSID *,
+                                                EX_LSA_REFERENCED_DOMAIN_LIST **, EX_LSA_TRANSLATED_NAME **);
+
+BOOL WINAPI ExAdvapiLookupAccountNameW(const WCHAR *systemName, const WCHAR *accountName, PSID sid,
+                                       DWORD *sidLength, WCHAR *domainName, DWORD *domainLength,
+                                       DWORD *use);
+BOOL WINAPI ExAdvapiLookupAccountNameA(const char *systemName, const char *accountName, PSID sid,
+                                       DWORD *sidLength, char *domainName, DWORD *domainLength,
+                                       DWORD *use);
+BOOL WINAPI ExAdvapiLookupAccountSidW(const WCHAR *systemName, PSID sid, WCHAR *name, DWORD *nameLength,
+                                      WCHAR *domainName, DWORD *domainLength, DWORD *use);
+BOOL WINAPI ExAdvapiLookupAccountSidA(const char *systemName, PSID sid, char *name, DWORD *nameLength,
+                                      char *domainName, DWORD *domainLength, DWORD *use);
+NTSTATUS WINAPI ExAdvapiLsaLookupSids(EX_LSA_HANDLE policy, ULONG count, PSID *sids,
+                                      EX_LSA_REFERENCED_DOMAIN_LIST **domains,
+                                      EX_LSA_TRANSLATED_NAME **names);
+NTSTATUS WINAPI ExAdvapiLsaLookupNames(EX_LSA_HANDLE policy, ULONG count, EX_LSA_UNICODE_STRING *names,
+                                       EX_LSA_REFERENCED_DOMAIN_LIST **domains,
+                                       EX_LSA_TRANSLATED_SID **sids);
+
+static const struct {
+    ULONG       AliasOrdinal;      /* where the augmented advapi32 keeps the original */
+    const char *Name;              /* the exported name                               */
+    const void *OwnEntryPoint;     /* what that name resolves to when it is repointed  */
+} kExNativeAccountRoutines[ExNativeAccountRoutineCount] = {
+    { EX_ADVAPI_ACCOUNT_FIRST_ALIAS_ORDINAL + 0, "LookupAccountNameW", (const void *)ExAdvapiLookupAccountNameW },
+    { EX_ADVAPI_ACCOUNT_FIRST_ALIAS_ORDINAL + 1, "LookupAccountNameA", (const void *)ExAdvapiLookupAccountNameA },
+    { EX_ADVAPI_ACCOUNT_FIRST_ALIAS_ORDINAL + 2, "LookupAccountSidW",  (const void *)ExAdvapiLookupAccountSidW },
+    { EX_ADVAPI_ACCOUNT_FIRST_ALIAS_ORDINAL + 3, "LookupAccountSidA",  (const void *)ExAdvapiLookupAccountSidA },
+    { EX_ADVAPI_ACCOUNT_FIRST_ALIAS_ORDINAL + 4, "LsaLookupSids",      (const void *)ExAdvapiLsaLookupSids },
+    { EX_ADVAPI_REAL_LSALOOKUPNAMES_ORDINAL,     "LsaLookupNames",     (const void *)ExAdvapiLsaLookupNames },
+};
+
+static void *volatile g_exNativeAccountRoutines[ExNativeAccountRoutineCount];
+
+/* Windows 2000's routine, or NULL when it cannot be reached safely. */
+static void *ExNativeAccountRoutine(EX_NATIVE_ACCOUNT_ROUTINE routine)
 {
-    static PFN_LsaLookupNames cached = NULL;
-    if (cached == NULL) {
-        HANDLE adv = GetModuleHandleW(L"advapi32.dll");
-        if (adv != NULL) {
-            /* Resolve by ordinal: GetProcAddress takes the ordinal in the low
-               WORD of the name pointer (MAKEINTRESOURCE) for a by-ordinal lookup. */
-            FARPROC fn = GetProcAddress(adv, (const char *)(ULONG_PTR)EX_ADVAPI_REAL_LSALOOKUPNAMES_ORDINAL);
-            if (fn == NULL) fn = GetProcAddress(adv, "LsaLookupNames");   /* un-augmented fallback */
-            cached = (PFN_LsaLookupNames)fn;
-        }
+    static const WCHAR advapiName[] = { 'a','d','v','a','p','i','3','2','.','d','l','l', 0 };
+    void  *found = g_exNativeAccountRoutines[routine];
+    HANDLE advapi;
+    if (found != NULL) return found;
+    advapi = GetModuleHandleW(advapiName);
+    if (advapi == NULL) return NULL;
+    /* GetProcAddress takes an ordinal in the low WORD of the name pointer. */
+    found = (void *)GetProcAddress(advapi, (const char *)(ULONG_PTR)kExNativeAccountRoutines[routine].AliasOrdinal);
+    if (found == NULL) {
+        found = (void *)GetProcAddress(advapi, kExNativeAccountRoutines[routine].Name);
+        if (found == kExNativeAccountRoutines[routine].OwnEntryPoint) found = NULL;
     }
-    return cached;
+    if (found != NULL)
+        InterlockedExchange((LONG volatile *)&g_exNativeAccountRoutines[routine], (LONG)(ULONG_PTR)found);
+    return found;
 }
+
+/*---------------------------------------------------------------------------
+  Counted-string comparison as the LSA compares names: ntdll's
+  RtlEqualUnicodeString, case-insensitive (the system's upper-case table,
+  the same on every language), resolved at run time from ntdll (always
+  loaded). Without it -- which cannot happen on a working system -- an
+  ASCII case-insensitive comparison stands in.
+---------------------------------------------------------------------------*/
+typedef BOOLEAN (WINAPI *EX_PFN_RtlEqualUnicodeString)(const EX_LSA_UNICODE_STRING *,
+                                                       const EX_LSA_UNICODE_STRING *, BOOLEAN);
+
+static BOOL ExNamesEqualNoCase(const WCHAR *left, ULONG leftLength, const WCHAR *right, ULONG rightLength)
+{
+    static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+    static EX_PFN_RtlEqualUnicodeString equalUnicodeString;
+    ULONG i;
+    if (equalUnicodeString == NULL) {
+        HANDLE ntdll = GetModuleHandleW(ntdllName);
+        if (ntdll != NULL)
+            equalUnicodeString = (EX_PFN_RtlEqualUnicodeString)GetProcAddress(ntdll, "RtlEqualUnicodeString");
+    }
+    if (equalUnicodeString != NULL) {
+        EX_LSA_UNICODE_STRING leftString, rightString;
+        if (leftLength > 0x7FFF || rightLength > 0x7FFF) return FALSE;
+        leftString.Buffer = (WCHAR *)left;   leftString.Length = (USHORT)(leftLength * sizeof(WCHAR));
+        rightString.Buffer = (WCHAR *)right; rightString.Length = (USHORT)(rightLength * sizeof(WCHAR));
+        leftString.MaximumLength = leftString.Length;
+        rightString.MaximumLength = rightString.Length;
+        return equalUnicodeString(&leftString, &rightString, TRUE) ? TRUE : FALSE;
+    }
+    if (leftLength != rightLength) return FALSE;
+    for (i = 0; i < leftLength; i++) {
+        WCHAR a = left[i], b = right[i];
+        if (a >= L'a' && a <= L'z') a = (WCHAR)(a - L'a' + L'A');
+        if (b >= L'a' && b <= L'z') b = (WCHAR)(b - L'a' + L'A');
+        if (a != b) return FALSE;
+    }
+    return TRUE;
+}
+
+static ULONG ExWideLength(const WCHAR *text) { ULONG n = 0; while (text[n] != 0) n++; return n; }
+
+/*---------------------------------------------------------------------------
+  The service accounts' names and SIDs.
+---------------------------------------------------------------------------*/
+static const WCHAR kLocalServiceDisplayName[]   = { 'L','O','C','A','L',' ','S','E','R','V','I','C','E', 0 };
+static const WCHAR kNetworkServiceDisplayName[] = { 'N','E','T','W','O','R','K',' ','S','E','R','V','I','C','E', 0 };
+static const WCHAR kLocalServiceShortName[]     = { 'L','o','c','a','l','S','e','r','v','i','c','e', 0 };
+static const WCHAR kNetworkServiceShortName[]   = { 'N','e','t','w','o','r','k','S','e','r','v','i','c','e', 0 };
+static const WCHAR kNtAuthorityInvariantName[]  = { 'N','T',' ','A','U','T','H','O','R','I','T','Y', 0 };
+
+/* The display name of a service account by its relative identifier. */
+static const WCHAR *ExServiceDisplayName(ULONG relativeId)
+{
+    return (relativeId == EX_RID_LOCAL_SERVICE) ? kLocalServiceDisplayName : kNetworkServiceDisplayName;
+}
+
+/* Which service account is this SID: 19, 20, or 0 for neither (and for a
+   pointer that is no valid SID, which Windows 2000's routine then judges). */
+static ULONG ExServiceSidKind(PSID sid)
+{
+    const unsigned char *bytes = (const unsigned char *)sid;
+    ULONG relativeId;
+    if (sid == NULL || !IsValidSid(sid)) return 0;
+    if (bytes[0] != EX_SID_REVISION || bytes[1] != 1) return 0;
+    if (bytes[2] | bytes[3] | bytes[4] | bytes[5] | bytes[6]) return 0;
+    if (bytes[7] != EX_AUTH_NT) return 0;
+    relativeId = *(const ULONG *)(bytes + EX_SID_HEADER_BYTES);
+    return (relativeId == EX_RID_LOCAL_SERVICE || relativeId == EX_RID_NETWORK_SERVICE) ? relativeId : 0;
+}
+
+/*
+ * The "NT AUTHORITY" domain name as the running system spells it. Derived once
+ * from a SID Windows 2000 already resolves -- S-1-5-18 (SYSTEM) lives in the
+ * same authority -- so the domain comes back in the system's own language (e.g.
+ * "NT-AUTORITÄT" on German), which makes the answers right on every Windows
+ * 2000 language. Falls back to the invariant spelling if the lookup fails.
+ * Non-static: the LogonUser foundation (exadvapi_logon.c) recognizes the service
+ * accounts by it too.
+ */
+const WCHAR *ExNtAuthorityDomainW(void)
+{
+    static WCHAR resolvedName[64];
+    static LONG volatile resolved;
+    if (!resolved) {
+        EX_PFN_LookupAccountSidW lookupSid =
+            (EX_PFN_LookupAccountSidW)ExNativeAccountRoutine(ExNativeLookupAccountSidW);
+        unsigned char systemSid[EX_SERVICE_SID_BYTES];
+        WCHAR  systemName[64];
+        WCHAR  domainName[64];
+        DWORD  nameLength = 64, domainLength = 64, use = 0;
+        ULONG  relativeId = EX_RID_LOCAL_SYSTEM, i;
+        ExWriteFixedSid(systemSid, EX_AUTH_NT, 1, &relativeId);              /* S-1-5-18 */
+        if (lookupSid == NULL ||
+            !lookupSid(NULL, (PSID)systemSid, systemName, &nameLength, domainName, &domainLength, &use) ||
+            domainName[0] == 0) {
+            for (i = 0; i <= 12; i++) domainName[i] = kNtAuthorityInvariantName[i];
+        }
+        for (i = 0; i < 63 && domainName[i] != 0; i++) resolvedName[i] = domainName[i];
+        resolvedName[i] = 0;
+        InterlockedExchange(&resolved, 1);
+    }
+    return resolvedName;
+}
+
+/* The same name in the system's ANSI code page, as Windows XP's ANSI lookup
+   functions convert it (RtlUnicodeStringToAnsiString: CP_ACP). */
+static const char *ExNtAuthorityDomainA(void)
+{
+    static char resolvedName[128];
+    static LONG volatile resolved;
+    if (!resolved) {
+        int bytes = WideCharToMultiByte(EX_CP_ACP, 0, ExNtAuthorityDomainW(), -1, resolvedName,
+                                        (int)sizeof(resolvedName), NULL, NULL);
+        if (bytes <= 0) {
+            ULONG i;
+            for (i = 0; i <= 12; i++) resolvedName[i] = (char)kNtAuthorityInvariantName[i];
+        }
+        InterlockedExchange(&resolved, 1);
+    }
+    return resolvedName;
+}
+
+static ULONG ExAnsiLength(const char *text) { ULONG n = 0; while (text[n] != 0) n++; return n; }
+
+/* Is the counted string the service accounts' authority: "NT AUTHORITY" in
+   its invariant spelling or in the running system's own? */
+static BOOL ExIsNtAuthorityName(const WCHAR *name, ULONG length)
+{
+    const WCHAR *systemAuthority;
+    if (ExNamesEqualNoCase(name, length, kNtAuthorityInvariantName, 12)) return TRUE;
+    systemAuthority = ExNtAuthorityDomainW();
+    return ExNamesEqualNoCase(name, length, systemAuthority, ExWideLength(systemAuthority));
+}
+
+/*
+ * Which service account an account name given to LookupAccountName denotes:
+ * 19 (LocalService), 20 (NetworkService) or 0 (neither).
+ *
+ * Windows XP's LSA accepts, compared case-insensitively, the display names
+ * "LOCAL SERVICE" / "NETWORK SERVICE" (its well-known SID table) and the short
+ * names "LocalService" / "NetworkService" (its hard-coded list), each alone
+ * or after the authority and a backslash ("NT AUTHORITY\LocalService") --
+ * measured on Windows XP SP3. Any other domain, an empty one ("\LocalService")
+ * or surrounding quotes make it no service account; Windows 2000's routine
+ * then answers as it always has.
+ */
+static ULONG ExLookupNameServiceKind(const WCHAR *accountName)
+{
+    const WCHAR *account = accountName;
+    ULONG length = 0, separator = 0, accountLength;
+    BOOL  qualified = FALSE;
+    if (accountName == NULL) return 0;
+    while (accountName[length] != 0) {
+        if (accountName[length] == L'\\' && !qualified) { qualified = TRUE; separator = length; }
+        if (++length > EX_ACCOUNT_NAME_LIMIT) return 0;
+    }
+    if (qualified) {
+        account = accountName + separator + 1;
+        accountLength = length - separator - 1;
+    } else {
+        accountLength = length;
+    }
+    /* The account part first: it decides cheaply for almost every name. */
+    if (ExNamesEqualNoCase(account, accountLength, kLocalServiceShortName, 12) ||
+        ExNamesEqualNoCase(account, accountLength, kLocalServiceDisplayName, 13)) {
+        if (qualified && (separator == 0 || !ExIsNtAuthorityName(accountName, separator))) return 0;
+        return EX_RID_LOCAL_SERVICE;
+    }
+    if (ExNamesEqualNoCase(account, accountLength, kNetworkServiceShortName, 14) ||
+        ExNamesEqualNoCase(account, accountLength, kNetworkServiceDisplayName, 15)) {
+        if (qualified && (separator == 0 || !ExIsNtAuthorityName(accountName, separator))) return 0;
+        return EX_RID_NETWORK_SERVICE;
+    }
+    return 0;
+}
+
+/*---------------------------------------------------------------------------
+  LookupAccountNameW / LookupAccountNameA.
+
+  Windows XP's answer for a service account: the SID S-1-5-19 / S-1-5-20, the
+  authority as the domain (its length without the terminator in
+  *domainLength) and SidTypeWellKnownGroup -- the caller's *sidLength left as
+  it was. Buffers too small for either: ERROR_INSUFFICIENT_BUFFER with the
+  SID's 12 bytes and the domain's length plus its terminator. Measured on
+  Windows XP SP3 (test/acctnametest.c).
+---------------------------------------------------------------------------*/
+static BOOL ExReturnServiceSidW(ULONG relativeId, PSID sid, DWORD *sidLength, WCHAR *domainName,
+                                DWORD *domainLength, DWORD *use)
+{
+    const WCHAR *authority = ExNtAuthorityDomainW();
+    ULONG authorityLength = ExWideLength(authority), i;
+    if (sidLength == NULL || domainLength == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    if (*sidLength < EX_SERVICE_SID_BYTES || *domainLength <= authorityLength) {
+        *sidLength    = EX_SERVICE_SID_BYTES;
+        *domainLength = authorityLength + 1;
+        SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (sid == NULL || domainName == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    ExWriteFixedSid((unsigned char *)sid, EX_AUTH_NT, 1, &relativeId);
+    for (i = 0; i <= authorityLength; i++) domainName[i] = authority[i];
+    *domainLength = authorityLength;
+    if (use != NULL) *use = EX_SidTypeWellKnownGroup;
+    return TRUE;
+}
+
+static BOOL ExReturnServiceSidA(ULONG relativeId, PSID sid, DWORD *sidLength, char *domainName,
+                                DWORD *domainLength, DWORD *use)
+{
+    const char *authority = ExNtAuthorityDomainA();
+    ULONG authorityLength = ExAnsiLength(authority), i;
+    if (sidLength == NULL || domainLength == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    if (*sidLength < EX_SERVICE_SID_BYTES || *domainLength <= authorityLength) {
+        *sidLength    = EX_SERVICE_SID_BYTES;
+        *domainLength = authorityLength + 1;
+        SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (sid == NULL || domainName == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    ExWriteFixedSid((unsigned char *)sid, EX_AUTH_NT, 1, &relativeId);
+    for (i = 0; i <= authorityLength; i++) domainName[i] = authority[i];
+    *domainLength = authorityLength;
+    if (use != NULL) *use = EX_SidTypeWellKnownGroup;
+    return TRUE;
+}
+
+BOOL WINAPI ExAdvapiLookupAccountNameW(const WCHAR *systemName, const WCHAR *accountName, PSID sid,
+                                       DWORD *sidLength, WCHAR *domainName, DWORD *domainLength,
+                                       DWORD *use)
+{
+    ULONG relativeId = ExLookupNameServiceKind(accountName);
+    if (relativeId == 0) {
+        EX_PFN_LookupAccountNameW native =
+            (EX_PFN_LookupAccountNameW)ExNativeAccountRoutine(ExNativeLookupAccountNameW);
+        if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+        return native(systemName, accountName, sid, sidLength, domainName, domainLength, use);
+    }
+    return ExReturnServiceSidW(relativeId, sid, sidLength, domainName, domainLength, use);
+}
+
+BOOL WINAPI ExAdvapiLookupAccountNameA(const char *systemName, const char *accountName, PSID sid,
+                                       DWORD *sidLength, char *domainName, DWORD *domainLength,
+                                       DWORD *use)
+{
+    /* Windows XP's ANSI function converts the name with the system's ANSI code
+       page and looks it up as Unicode; the matcher sees the same text here. */
+    WCHAR wideName[EX_ACCOUNT_NAME_LIMIT + 2];
+    ULONG relativeId = 0;
+    if (accountName != NULL) {
+        int characters = MultiByteToWideChar(EX_CP_ACP, 0, accountName, -1, wideName,
+                                             (int)(sizeof(wideName) / sizeof(wideName[0])));
+        if (characters > 0) relativeId = ExLookupNameServiceKind(wideName);
+    }
+    if (relativeId == 0) {
+        EX_PFN_LookupAccountNameA native =
+            (EX_PFN_LookupAccountNameA)ExNativeAccountRoutine(ExNativeLookupAccountNameA);
+        if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+        return native(systemName, accountName, sid, sidLength, domainName, domainLength, use);
+    }
+    return ExReturnServiceSidA(relativeId, sid, sidLength, domainName, domainLength, use);
+}
+
+/*---------------------------------------------------------------------------
+  LookupAccountSidW / LookupAccountSidA.
+
+  Windows XP's answer for S-1-5-19 / S-1-5-20: "LOCAL SERVICE" / "NETWORK
+  SERVICE" in the authority, SidTypeWellKnownGroup, both lengths without the
+  terminator; buffers too small for either: ERROR_INSUFFICIENT_BUFFER with
+  both lengths plus their terminators.
+---------------------------------------------------------------------------*/
+BOOL WINAPI ExAdvapiLookupAccountSidW(const WCHAR *systemName, PSID sid, WCHAR *name, DWORD *nameLength,
+                                      WCHAR *domainName, DWORD *domainLength, DWORD *use)
+{
+    ULONG relativeId = ExServiceSidKind(sid);
+    const WCHAR *accountName, *authority;
+    ULONG accountLength, authorityLength, i;
+    if (relativeId == 0) {
+        EX_PFN_LookupAccountSidW native =
+            (EX_PFN_LookupAccountSidW)ExNativeAccountRoutine(ExNativeLookupAccountSidW);
+        if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+        return native(systemName, sid, name, nameLength, domainName, domainLength, use);
+    }
+    accountName = ExServiceDisplayName(relativeId);
+    authority = ExNtAuthorityDomainW();
+    accountLength = ExWideLength(accountName);
+    authorityLength = ExWideLength(authority);
+    if (nameLength == NULL || domainLength == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    if (*nameLength <= accountLength || *domainLength <= authorityLength) {
+        *nameLength   = accountLength + 1;
+        *domainLength = authorityLength + 1;
+        SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (name == NULL || domainName == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    for (i = 0; i <= accountLength; i++)   name[i] = accountName[i];
+    for (i = 0; i <= authorityLength; i++) domainName[i] = authority[i];
+    *nameLength   = accountLength;
+    *domainLength = authorityLength;
+    if (use != NULL) *use = EX_SidTypeWellKnownGroup;
+    return TRUE;
+}
+
+BOOL WINAPI ExAdvapiLookupAccountSidA(const char *systemName, PSID sid, char *name, DWORD *nameLength,
+                                      char *domainName, DWORD *domainLength, DWORD *use)
+{
+    ULONG relativeId = ExServiceSidKind(sid);
+    const WCHAR *accountName;
+    const char *authority;
+    ULONG accountLength, authorityLength, i;
+    if (relativeId == 0) {
+        EX_PFN_LookupAccountSidA native =
+            (EX_PFN_LookupAccountSidA)ExNativeAccountRoutine(ExNativeLookupAccountSidA);
+        if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+        return native(systemName, sid, name, nameLength, domainName, domainLength, use);
+    }
+    accountName = ExServiceDisplayName(relativeId);     /* ASCII: the same in every code page */
+    authority = ExNtAuthorityDomainA();
+    accountLength = ExWideLength(accountName);
+    authorityLength = ExAnsiLength(authority);
+    if (nameLength == NULL || domainLength == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    if (*nameLength <= accountLength || *domainLength <= authorityLength) {
+        *nameLength   = accountLength + 1;
+        *domainLength = authorityLength + 1;
+        SetLastError(EX_ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (name == NULL || domainName == NULL) { SetLastError(EX_ERROR_INVALID_PARAMETER); return FALSE; }
+    for (i = 0; i <= accountLength; i++)   name[i] = (char)accountName[i];
+    for (i = 0; i <= authorityLength; i++) domainName[i] = authority[i];
+    *nameLength   = accountLength;
+    *domainLength = authorityLength;
+    if (use != NULL) *use = EX_SidTypeWellKnownGroup;
+    return TRUE;
+}
+
+/*===========================================================================
+  LSA policy name/SID resolution for the service accounts.
+
+  LookupAccountName/Sid above are the high-level resolvers; LsaLookupNames and
+  LsaLookupSids are the LSA policy interface under them, which programs call
+  too. The Windows 2000 Service Control Manager (services.exe) resolves a
+  service's start-name account with LsaLookupNames -- reverse-engineered:
+  ScLookupServiceAccount calls advapi32!LsaLookupNames, and a "no mapping"
+  result makes CreateService fail with ERROR_INVALID_SERVICE_ACCOUNT (0x421),
+  which an MSI reports as error 1923 -- so installing any service that runs as
+  LocalService / NetworkService (Office's osppsvc, WPF's font cache) needs it.
+
+  A batch is looked up by Windows 2000's own LSA first, unchanged; the service
+  accounts in it are then given their translations, and the "NT AUTHORITY"
+  domain (S-1-5) they refer to is added to the referenced-domain list if the
+  LSA's answer does not already hold it -- so a batch mixing service accounts
+  with other accounts gets every account resolved, and the status counts
+  them all (STATUS_SUCCESS, STATUS_SOME_NOT_MAPPED), as Windows XP's LSA
+  answers. A batch without a service account goes to Windows 2000's routine
+  untouched. A failure of the lookup itself (an invalid policy handle, access
+  denied) is returned as it is.
+
+  The result buffers follow the LSA contract: the caller releases each with
+  LsaFreeMemory, which on Windows 2000 is LocalFree (reverse-engineered), so a
+  block built here is a single LocalAlloc allocation with its internal
+  pointers aimed inside itself -- one LsaFreeMemory releases it whole, as the
+  genuine LSA's [allocate(all_nodes)] answers are released.
+===========================================================================*/
 
 /*
  * Classify one LSA name string as LocalService (RID 19), NetworkService (RID 20)
  * or neither (0).
  *
  * The recognition is delegated to ExAdvapiIsServiceAccountNameW (exadvapi_logon.c,
- * same module), the project's single, locale-aware account recognizer. It is the
- * right matcher here because the Service Control Manager passes the account by its
- * ObjectName *moniker* -- "NT AUTHORITY\NetworkService", with no space and mixed
- * case -- whereas the plain display form is "NETWORK SERVICE"; that recognizer
- * accepts the moniker, the display form, the "NT AUTHORITY\" prefix (invariant or
- * the running system's localized authority) and an optional surrounding quote,
- * so this wrapper matches exactly what services.exe asks to resolve, on every
- * Windows 2000 language. Its return values are EX_SERVICE_ACCOUNT_LOCAL (1) and
- * EX_SERVICE_ACCOUNT_NETWORK (2); we map them to the SID relative ids 19 / 20.
- *
- * The LSA_UNICODE_STRING is counted (not necessarily NUL-terminated), so it is
- * copied into a bounded, terminated wide buffer first; a name too long to be one
- * of the (short) service monikers cannot be one of them.
+ * same module), the project's locale-aware account recognizer, which accepts
+ * everything ExLookupNameServiceKind accepts and also the forms Windows 2000's
+ * Service Control Manager passes for a service's account: its ObjectName
+ * moniker ("NT AUTHORITY\NetworkService") possibly within quotes, and the
+ * local-machine domain ".". The LSA_UNICODE_STRING is counted (not necessarily
+ * NUL-terminated), so it is copied into a bounded, terminated buffer first; a
+ * name too long to be one of the (short) service monikers cannot be one.
  */
 int WINAPI ExAdvapiIsServiceAccountNameW(const WCHAR *user, const WCHAR *domain);
 #define EX_LSA_ACCOUNT_LOCAL    1    /* == EX_SERVICE_ACCOUNT_LOCAL   */
 #define EX_LSA_ACCOUNT_NETWORK  2    /* == EX_SERVICE_ACCOUNT_NETWORK */
 
-static int ExLsaNameKind(const EX_LSA_UNICODE_STRING *s)
+static ULONG ExLsaNameKind(const EX_LSA_UNICODE_STRING *name)
 {
-    WCHAR buf[160];
-    ULONG chars = (s->Buffer && s->Length) ? (ULONG)(s->Length / sizeof(WCHAR)) : 0;
+    WCHAR buffer[160];
+    ULONG characters = (name->Buffer && name->Length) ? (ULONG)(name->Length / sizeof(WCHAR)) : 0;
     ULONG i;
     int which;
-    if (chars == 0 || chars >= (ULONG)(sizeof(buf) / sizeof(buf[0]))) return 0;
-    for (i = 0; i < chars; i++) buf[i] = s->Buffer[i];
-    buf[chars] = 0;
-    which = ExAdvapiIsServiceAccountNameW(buf, NULL);
-    return (which == EX_LSA_ACCOUNT_LOCAL)   ? 19
-         : (which == EX_LSA_ACCOUNT_NETWORK) ? 20 : 0;
+    if (characters == 0 || characters >= (ULONG)(sizeof(buffer) / sizeof(buffer[0]))) return 0;
+    for (i = 0; i < characters; i++) buffer[i] = name->Buffer[i];
+    buffer[characters] = 0;
+    which = ExAdvapiIsServiceAccountNameW(buffer, NULL);
+    return (which == EX_LSA_ACCOUNT_LOCAL)   ? EX_RID_LOCAL_SERVICE
+         : (which == EX_LSA_ACCOUNT_NETWORK) ? EX_RID_NETWORK_SERVICE : 0;
 }
 
-/* Length in bytes of a fixed well-known SID (header + subCount*4). */
-static ULONG ExFixedSidLen(BYTE subCount) { return EX_SID_HEADER_BYTES + (ULONG)subCount * 4u; }
+/* Round a block offset up to the next multiple of four (SIDs hold DWORDs). */
+static ULONG ExAlignUp4(ULONG offset) { return (offset + 3u) & ~3u; }
 
 /*
- * Build a one-allocation LSA_REFERENCED_DOMAIN_LIST holding exactly one domain,
- * "NT AUTHORITY" (S-1-5), which is the referenced domain for both service
- * accounts. Layout inside the single LocalAlloc block:
- *     [LSA_REFERENCED_DOMAIN_LIST][LSA_TRUST_INFORMATION][domain SID][name WCHARs]
- * with Domains, the trust entry's Sid and Name.Buffer all pointing inside it, so
- * one LsaFreeMemory (LocalFree) releases the whole block -- the genuine LSA
- * return shape. Returns NULL on allocation failure.
+ * The referenced-domain list of a merged answer: the genuine list itself when
+ * it already holds the "NT AUTHORITY" domain (S-1-5) -- an answer for SYSTEM
+ * in the same batch names it --, else a copy of it with that domain appended,
+ * as one LocalAlloc block. *ntAuthorityIndex receives the domain's index.
+ * Returns NULL when the block cannot be allocated.
  */
-static EX_LSA_REFERENCED_DOMAIN_LIST *ExBuildNtAuthorityDomainList(void)
+static EX_LSA_REFERENCED_DOMAIN_LIST *ExMergeNtAuthorityDomain(EX_LSA_REFERENCED_DOMAIN_LIST *genuine,
+                                                               LONG *ntAuthorityIndex)
 {
-    const WCHAR *domName = ExNtAuthorityDomainW();
-    ULONG nameChars = 0;
-    ULONG sidLen = ExFixedSidLen(0);               /* S-1-5: no sub-authorities */
-    ULONG hdr, trust, nameBytes, off, i;
-    unsigned char *blk;
-    EX_LSA_REFERENCED_DOMAIN_LIST *list;
+    const WCHAR *authority = ExNtAuthorityDomainW();
+    ULONG authorityLength = ExWideLength(authority);
+    ULONG existing = (genuine != NULL) ? genuine->Entries : 0;
+    ULONG index, size, offset;
+    unsigned char ntAuthoritySid[EX_SID_HEADER_BYTES];
+    unsigned char *block;
+    EX_LSA_REFERENCED_DOMAIN_LIST *merged;
 
-    while (domName[nameChars]) nameChars++;
-    nameBytes = (nameChars + 1) * sizeof(WCHAR);   /* include the terminator   */
-
-    hdr   = sizeof(EX_LSA_REFERENCED_DOMAIN_LIST);
-    trust = sizeof(EX_LSA_TRUST_INFORMATION);
-    blk = (unsigned char *)LocalAlloc(EX_LPTR, hdr + trust + sidLen + nameBytes);
-    if (blk == NULL) return NULL;
-
-    list = (EX_LSA_REFERENCED_DOMAIN_LIST *)blk;
-    list->Entries = 1;
-    list->Domains = (EX_LSA_TRUST_INFORMATION *)(blk + hdr);
-
-    off = hdr + trust;                             /* domain SID goes here      */
-    ExWriteFixedSid(blk + off, EX_AUTH_NT, 0, NULL);   /* S-1-5                 */
-    list->Domains[0].Sid = (PSID)(blk + off);
-    off += sidLen;
-
-    for (i = 0; i <= nameChars; i++)               /* copy name + terminator    */
-        *(WCHAR *)(blk + off + i * sizeof(WCHAR)) = domName[i];
-    list->Domains[0].Name.Buffer        = (WCHAR *)(blk + off);
-    list->Domains[0].Name.Length        = (USHORT)(nameChars * sizeof(WCHAR));
-    list->Domains[0].Name.MaximumLength = (USHORT)nameBytes;
-    return list;
-}
-
-#ifdef EX_LSA_DEBUG
-/*---------------------------------------------------------------------------
-  Temporary diagnostic trace (compiled only with -DEX_LSA_DEBUG; never in a
-  production build). Appends one line per LsaLookupNames call to ExLsaHit.log
-  in the calling process's temporary folder (GetTempPathA: the user's TEMP, or
-  the Windows folder's TEMP for services running as SYSTEM -- never a fixed
-  drive): the calling process id, the requested-name count, the first name's text, how
-  this wrapper classified it, and the status returned. This proves whether the
-  stock Windows 2000 services.exe actually routes its service-account lookup
-  through the augmented advapi32 and into this wrapper, and -- if it does --
-  exactly what name it passes and what it gets back.
----------------------------------------------------------------------------*/
-__declspec(dllimport) HANDLE WINAPI CreateFileA(const char *, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
-__declspec(dllimport) BOOL   WINAPI WriteFile(HANDLE, const void *, DWORD, DWORD *, PVOID);
-__declspec(dllimport) DWORD  WINAPI SetFilePointer(HANDLE, LONG, LONG *, DWORD);
-__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE);
-__declspec(dllimport) DWORD  WINAPI GetCurrentProcessId(void);
-__declspec(dllimport) DWORD  WINAPI GetTempPathA(DWORD, char *);
-
-static char *ExDbgStr(char *d, const char *s) { while (*s) *d++ = *s++; return d; }
-static char *ExDbgHex(char *d, ULONG v)
-{
-    static const char H[] = "0123456789abcdef";
-    int i; *d++ = '0'; *d++ = 'x';
-    for (i = 28; i >= 0; i -= 4) *d++ = H[(v >> i) & 0xF];
-    return d;
-}
-static void ExLsaTrace(const EX_LSA_UNICODE_STRING *name0, ULONG count, int which, NTSTATUS st)
-{
-    char line[320], *p = line;
-    HANDLE h; DWORD w; ULONG i, nchars;
-    p = ExDbgStr(p, "pid=");    p = ExDbgHex(p, GetCurrentProcessId());
-    p = ExDbgStr(p, " count="); p = ExDbgHex(p, count);
-    p = ExDbgStr(p, " name0='");
-    nchars = (name0 && name0->Buffer && name0->Length) ? (ULONG)(name0->Length / sizeof(WCHAR)) : 0;
-    for (i = 0; i < nchars && (ULONG)(p - line) < 260; i++) {
-        WCHAR c = name0->Buffer[i];
-        *p++ = (c >= 32 && c < 127) ? (char)c : '?';
-    }
-    p = ExDbgStr(p, "' which="); p = ExDbgHex(p, (ULONG)which);
-    p = ExDbgStr(p, " st=");     p = ExDbgHex(p, (ULONG)st);
-    p = ExDbgStr(p, "\r\n");
-    {
-        char  logPath[300];
-        DWORD folderLength = GetTempPathA(sizeof(logPath) - 16, logPath);
-        if (folderLength == 0 || folderLength >= sizeof(logPath) - 16)
-            return;
-        ExDbgStr(logPath + folderLength, "ExLsaHit.log")[0] = '\0';
-        h = CreateFileA(logPath, 0x40000000u, 0x3u, 0, 4u /*OPEN_ALWAYS*/, 0x80u, 0);
-    }
-    if (h != (HANDLE)(ULONG_PTR)-1) {
-        SetFilePointer(h, 0, 0, 2u /*FILE_END*/);
-        WriteFile(h, line, (DWORD)(p - line), &w, 0);
-        CloseHandle(h);
-    }
-}
-#else
-#define ExLsaTrace(n, c, w, s) ((void)0)
-#endif
-
-/*
- * LsaLookupNames replacement.
- *
- * Fast path: if none of the requested names is a service account, forward the
- * whole call to the genuine advapi32 LsaLookupNames unchanged -- zero added work
- * for the overwhelmingly common case, so ordinary lookups are unaffected.
- *
- * Otherwise answer the service-account names directly: the referenced-domain
- * list is "NT AUTHORITY" (index 0), and each service name translates to that
- * domain with RID 19 (LocalService) or 20 (NetworkService) and
- * SidTypeWellKnownGroup -- i.e. S-1-5-19 / S-1-5-20. Any non-service names in
- * the same batch are left marked unknown (DomainIndex -1), and the status is
- * SOME_NOT_MAPPED in that mixed case, exactly as the real LSA reports a partial
- * result. The common Service Control Manager path looks up a single account, so
- * it takes the all-mapped STATUS_SUCCESS result.
- */
-NTSTATUS WINAPI ExAdvapiLsaLookupNames(EX_LSA_HANDLE Policy, ULONG Count,
-                                       EX_LSA_UNICODE_STRING *Names,
-                                       EX_LSA_REFERENCED_DOMAIN_LIST **Domains,
-                                       EX_LSA_TRANSLATED_SID **Sids)
-{
-    PFN_LsaLookupNames real = ExRealLsaLookupNames();
-    ULONG i, svc = 0, mapped = 0;
-    EX_LSA_REFERENCED_DOMAIN_LIST *domList;
-    EX_LSA_TRANSLATED_SID *sidArr;
-
-    if (Domains) *Domains = NULL;
-    if (Sids)    *Sids    = NULL;
-    if (Count == 0 || Names == NULL || Domains == NULL || Sids == NULL) {
-        NTSTATUS st = real ? real(Policy, Count, Names, Domains, Sids) : EX_STATUS_NONE_MAPPED;
-        ExLsaTrace((Count && Names) ? &Names[0] : NULL, Count, -1, st);
-        return st;
-    }
-
-    for (i = 0; i < Count; i++)
-        if (ExLsaNameKind(&Names[i])) svc++;
-
-    if (svc == 0) {                                 /* no service account: forward */
-        NTSTATUS st = real ? real(Policy, Count, Names, Domains, Sids) : EX_STATUS_NONE_MAPPED;
-        ExLsaTrace(&Names[0], Count, ExLsaNameKind(&Names[0]), st);
-        return st;
-    }
-
-    /* At least one service account -- answer directly. The referenced domain is
-       the single "NT AUTHORITY" entry; the translated-SID array is one entry per
-       requested name. Both are single LocalAlloc blocks freed by LsaFreeMemory. */
-    domList = ExBuildNtAuthorityDomainList();
-    sidArr  = (EX_LSA_TRANSLATED_SID *)LocalAlloc(EX_LPTR, Count * sizeof(EX_LSA_TRANSLATED_SID));
-    if (domList == NULL || sidArr == NULL) {
-        if (domList) LocalFree(domList);
-        if (sidArr)  LocalFree(sidArr);
-        ExLsaTrace(&Names[0], Count, ExLsaNameKind(&Names[0]), EX_STATUS_NONE_MAPPED);
-        return EX_STATUS_NONE_MAPPED;
-    }
-
-    for (i = 0; i < Count; i++) {
-        int kind = ExLsaNameKind(&Names[i]);
-        if (kind) {
-            sidArr[i].Use        = EX_SidTypeWellKnownGroup;
-            sidArr[i].RelativeId = (ULONG)kind;     /* 19 or 20 under S-1-5     */
-            sidArr[i].DomainIndex = 0;              /* the NT AUTHORITY entry   */
-            mapped++;
-        } else {
-            sidArr[i].Use        = EX_SidTypeUnknown;
-            sidArr[i].RelativeId = 0;
-            sidArr[i].DomainIndex = -1;             /* not resolved here        */
+    ExWriteFixedSid(ntAuthoritySid, EX_AUTH_NT, 0, NULL);                     /* S-1-5 */
+    for (index = 0; index < existing; index++) {
+        PSID domainSid = genuine->Domains[index].Sid;
+        if (domainSid != NULL && IsValidSid(domainSid) && EqualSid(domainSid, (PSID)ntAuthoritySid)) {
+            *ntAuthorityIndex = (LONG)index;
+            return genuine;
         }
     }
 
-    *Domains = domList;
-    *Sids    = sidArr;
-    {
-        NTSTATUS st = (mapped == Count) ? EX_STATUS_SUCCESS : EX_STATUS_SOME_NOT_MAPPED;
-        ExLsaTrace(&Names[0], Count, ExLsaNameKind(&Names[0]), st);
-        return st;
+    /* Size: the list, the trust entries, then each domain's SID and name. */
+    size = sizeof(EX_LSA_REFERENCED_DOMAIN_LIST) + (existing + 1) * sizeof(EX_LSA_TRUST_INFORMATION);
+    for (index = 0; index < existing; index++) {
+        const EX_LSA_TRUST_INFORMATION *domain = &genuine->Domains[index];
+        if (domain->Sid != NULL) size = ExAlignUp4(size) + GetLengthSid(domain->Sid);
+        size = ExAlignUp4(size) + domain->Name.Length + sizeof(WCHAR);
     }
+    size = ExAlignUp4(size) + sizeof(ntAuthoritySid);
+    size = ExAlignUp4(size) + (authorityLength + 1) * sizeof(WCHAR);
+
+    block = (unsigned char *)LocalAlloc(EX_LPTR, size);
+    if (block == NULL) return NULL;
+    merged = (EX_LSA_REFERENCED_DOMAIN_LIST *)block;
+    merged->Entries = existing + 1;
+    merged->Domains = (EX_LSA_TRUST_INFORMATION *)(block + sizeof(EX_LSA_REFERENCED_DOMAIN_LIST));
+    offset = sizeof(EX_LSA_REFERENCED_DOMAIN_LIST) + (existing + 1) * sizeof(EX_LSA_TRUST_INFORMATION);
+
+    for (index = 0; index < existing; index++) {
+        const EX_LSA_TRUST_INFORMATION *source = &genuine->Domains[index];
+        EX_LSA_TRUST_INFORMATION *target = &merged->Domains[index];
+        ULONG characters = source->Name.Length / sizeof(WCHAR), k;
+        if (source->Sid != NULL) {
+            DWORD sidBytes = GetLengthSid(source->Sid);
+            offset = ExAlignUp4(offset);
+            CopySid(sidBytes, (PSID)(block + offset), source->Sid);
+            target->Sid = (PSID)(block + offset);
+            offset += sidBytes;
+        }
+        offset = ExAlignUp4(offset);
+        target->Name.Buffer = (WCHAR *)(block + offset);
+        for (k = 0; k < characters; k++) target->Name.Buffer[k] = source->Name.Buffer[k];
+        target->Name.Buffer[characters] = 0;
+        target->Name.Length = (USHORT)(characters * sizeof(WCHAR));
+        target->Name.MaximumLength = (USHORT)((characters + 1) * sizeof(WCHAR));
+        offset += (characters + 1) * sizeof(WCHAR);
+    }
+
+    offset = ExAlignUp4(offset);
+    for (index = 0; index < sizeof(ntAuthoritySid); index++) block[offset + index] = ntAuthoritySid[index];
+    merged->Domains[existing].Sid = (PSID)(block + offset);
+    offset += sizeof(ntAuthoritySid);
+    offset = ExAlignUp4(offset);
+    merged->Domains[existing].Name.Buffer = (WCHAR *)(block + offset);
+    for (index = 0; index <= authorityLength; index++) merged->Domains[existing].Name.Buffer[index] = authority[index];
+    merged->Domains[existing].Name.Length = (USHORT)(authorityLength * sizeof(WCHAR));
+    merged->Domains[existing].Name.MaximumLength = (USHORT)((authorityLength + 1) * sizeof(WCHAR));
+
+    *ntAuthorityIndex = (LONG)existing;
+    return merged;
+}
+
+/* An entry the LSA resolved: anything but SidTypeInvalid / SidTypeUnknown. */
+static BOOL ExUseIsMapped(DWORD use) { return use != EX_SidTypeInvalid && use != EX_SidTypeUnknown; }
+
+/*
+ * LsaLookupNames: Windows 2000's own answer with the service accounts filled in.
+ */
+NTSTATUS WINAPI ExAdvapiLsaLookupNames(EX_LSA_HANDLE policy, ULONG count, EX_LSA_UNICODE_STRING *names,
+                                       EX_LSA_REFERENCED_DOMAIN_LIST **domains,
+                                       EX_LSA_TRANSLATED_SID **sids)
+{
+    EX_PFN_LsaLookupNames native = (EX_PFN_LsaLookupNames)ExNativeAccountRoutine(ExNativeLsaLookupNames);
+    EX_LSA_REFERENCED_DOMAIN_LIST *genuineDomains = NULL, *mergedDomains;
+    EX_LSA_TRANSLATED_SID *translated = NULL;
+    ULONG index, serviceNames = 0, mapped = 0;
+    LONG ntAuthorityIndex = -1;
+    NTSTATUS status;
+
+    if (native == NULL) return EX_STATUS_PROCEDURE_NOT_FOUND;
+    if (count != 0 && names != NULL && domains != NULL && sids != NULL)
+        for (index = 0; index < count; index++)
+            if (ExLsaNameKind(&names[index]) != 0) serviceNames++;
+    if (serviceNames == 0)                       /* no service account: Windows 2000's answer */
+        return native(policy, count, names, domains, sids);
+
+    status = native(policy, count, names, &genuineDomains, &translated);
+    if (status < 0 && status != EX_STATUS_NONE_MAPPED) {     /* the lookup itself failed */
+        *domains = genuineDomains;
+        *sids = translated;
+        return status;
+    }
+
+    mergedDomains = ExMergeNtAuthorityDomain(genuineDomains, &ntAuthorityIndex);
+    if (translated == NULL) {
+        /* No per-name answer came back: every name starts out unknown. */
+        translated = (EX_LSA_TRANSLATED_SID *)LocalAlloc(EX_LPTR, count * sizeof(EX_LSA_TRANSLATED_SID));
+        if (translated != NULL)
+            for (index = 0; index < count; index++) {
+                translated[index].Use = EX_SidTypeUnknown;
+                translated[index].DomainIndex = -1;
+            }
+    }
+    if (mergedDomains == NULL || translated == NULL) {
+        if (translated != NULL) LsaFreeMemory(translated);
+        if (genuineDomains != NULL) LsaFreeMemory(genuineDomains);
+        if (mergedDomains != NULL && mergedDomains != genuineDomains) LocalFree(mergedDomains);
+        *domains = NULL;
+        *sids = NULL;
+        return EX_STATUS_NO_MEMORY;
+    }
+    if (mergedDomains != genuineDomains && genuineDomains != NULL) LsaFreeMemory(genuineDomains);
+
+    /* The translated array holds no pointers: the service accounts are
+       answered in place. */
+    for (index = 0; index < count; index++) {
+        ULONG relativeId = ExLsaNameKind(&names[index]);
+        if (relativeId != 0) {
+            translated[index].Use         = EX_SidTypeWellKnownGroup;
+            translated[index].RelativeId  = relativeId;
+            translated[index].DomainIndex = ntAuthorityIndex;
+        }
+        if (ExUseIsMapped(translated[index].Use)) mapped++;
+    }
+    *domains = mergedDomains;
+    *sids = translated;
+    return (mapped == count) ? EX_STATUS_SUCCESS : EX_STATUS_SOME_NOT_MAPPED;
+}
+
+/*
+ * LsaLookupSids: Windows 2000's own answer with the service accounts' names
+ * filled in. The translated names point at their text, so the answer is
+ * rebuilt as one block: the entries, then every name with its terminator.
+ */
+NTSTATUS WINAPI ExAdvapiLsaLookupSids(EX_LSA_HANDLE policy, ULONG count, PSID *sids,
+                                      EX_LSA_REFERENCED_DOMAIN_LIST **domains,
+                                      EX_LSA_TRANSLATED_NAME **names)
+{
+    EX_PFN_LsaLookupSids native = (EX_PFN_LsaLookupSids)ExNativeAccountRoutine(ExNativeLsaLookupSids);
+    EX_LSA_REFERENCED_DOMAIN_LIST *genuineDomains = NULL, *mergedDomains;
+    EX_LSA_TRANSLATED_NAME *genuineNames = NULL, *rebuilt;
+    ULONG index, serviceSids = 0, mapped = 0, size, offset;
+    LONG ntAuthorityIndex = -1;
+    NTSTATUS status;
+
+    if (native == NULL) return EX_STATUS_PROCEDURE_NOT_FOUND;
+    if (count != 0 && sids != NULL && domains != NULL && names != NULL)
+        for (index = 0; index < count; index++)
+            if (ExServiceSidKind(sids[index]) != 0) serviceSids++;
+    if (serviceSids == 0)                        /* no service account: Windows 2000's answer */
+        return native(policy, count, sids, domains, names);
+
+    status = native(policy, count, sids, &genuineDomains, &genuineNames);
+    if (status < 0 && status != EX_STATUS_NONE_MAPPED) {     /* the lookup itself failed */
+        *domains = genuineDomains;
+        *names = genuineNames;
+        return status;
+    }
+
+    /* One block: the entries, then each name's text and terminator. */
+    size = count * sizeof(EX_LSA_TRANSLATED_NAME);
+    for (index = 0; index < count; index++) {
+        ULONG relativeId = ExServiceSidKind(sids[index]);
+        ULONG characters = (relativeId != 0) ? ExWideLength(ExServiceDisplayName(relativeId))
+                         : (genuineNames != NULL) ? (ULONG)(genuineNames[index].Name.Length / sizeof(WCHAR)) : 0;
+        size += (characters + 1) * sizeof(WCHAR);
+    }
+    rebuilt = (EX_LSA_TRANSLATED_NAME *)LocalAlloc(EX_LPTR, size);
+    mergedDomains = ExMergeNtAuthorityDomain(genuineDomains, &ntAuthorityIndex);
+    if (rebuilt == NULL || mergedDomains == NULL) {
+        if (rebuilt != NULL) LocalFree(rebuilt);
+        if (mergedDomains != NULL && mergedDomains != genuineDomains) LocalFree(mergedDomains);
+        if (genuineDomains != NULL) LsaFreeMemory(genuineDomains);
+        if (genuineNames != NULL) LsaFreeMemory(genuineNames);
+        *domains = NULL;
+        *names = NULL;
+        return EX_STATUS_NO_MEMORY;
+    }
+
+    offset = count * sizeof(EX_LSA_TRANSLATED_NAME);
+    for (index = 0; index < count; index++) {
+        ULONG relativeId = ExServiceSidKind(sids[index]);
+        const WCHAR *text;
+        ULONG characters, k;
+        if (relativeId != 0) {
+            text = ExServiceDisplayName(relativeId);
+            characters = ExWideLength(text);
+            rebuilt[index].Use         = EX_SidTypeWellKnownGroup;
+            rebuilt[index].DomainIndex = ntAuthorityIndex;
+        } else if (genuineNames != NULL) {
+            text = genuineNames[index].Name.Buffer;
+            characters = genuineNames[index].Name.Length / sizeof(WCHAR);
+            rebuilt[index].Use         = genuineNames[index].Use;
+            rebuilt[index].DomainIndex = genuineNames[index].DomainIndex;
+        } else {
+            text = NULL;
+            characters = 0;
+            rebuilt[index].Use         = EX_SidTypeUnknown;
+            rebuilt[index].DomainIndex = -1;
+        }
+        rebuilt[index].Name.Buffer = (WCHAR *)((unsigned char *)rebuilt + offset);
+        for (k = 0; k < characters; k++) rebuilt[index].Name.Buffer[k] = text[k];
+        rebuilt[index].Name.Buffer[characters] = 0;
+        rebuilt[index].Name.Length = (USHORT)(characters * sizeof(WCHAR));
+        rebuilt[index].Name.MaximumLength = (USHORT)((characters + 1) * sizeof(WCHAR));
+        offset += (characters + 1) * sizeof(WCHAR);
+        if (ExUseIsMapped(rebuilt[index].Use)) mapped++;
+    }
+    if (genuineNames != NULL) LsaFreeMemory(genuineNames);
+    if (mergedDomains != genuineDomains && genuineDomains != NULL) LsaFreeMemory(genuineDomains);
+    *domains = mergedDomains;
+    *names = rebuilt;
+    return (mapped == count) ? EX_STATUS_SUCCESS : EX_STATUS_SOME_NOT_MAPPED;
 }

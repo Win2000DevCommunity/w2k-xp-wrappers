@@ -205,3 +205,7 @@ EXPORTS
     NtSetDebugFilterState=ExNtdllNtSetDebugFilterState
     ZwQueryDebugFilterState=ExNtdllNtQueryDebugFilterState
     ZwSetDebugFilterState=ExNtdllNtSetDebugFilterState
+    ; Windows XP's exception filter for system components' __except blocks
+    ; (exntdll_unhandled.c; Windows XP's Text Services Framework, msctf.dll, imports it)
+    RtlUnhandledExceptionFilter=ExNtdllRtlUnhandledExceptionFilter
+    RtlUnhandledExceptionFilter2=ExNtdllRtlUnhandledExceptionFilter2

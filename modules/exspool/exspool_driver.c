@@ -87,6 +87,7 @@ __declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR existingFile, LPCWSTR new
 __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR fileName);
 __declspec(dllimport) BOOL    WINAPI MoveFileExW(LPCWSTR existingFile, LPCWSTR newFile, DWORD flags);
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR fileName);
+__declspec(dllimport) BOOL    WINAPI SetFileAttributesW(LPCWSTR fileName, DWORD attributes);
 __declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR fileName, DWORD access, DWORD shareMode, PVOID security,
                                                  DWORD disposition, DWORD flags, HANDLE templateFile);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
@@ -112,6 +113,7 @@ __declspec(dllimport) BOOL WINAPI GetFileInformationByHandle(HANDLE file, EXS_FI
 
 #define EXS_APD_COPY_FROM_DIRECTORY      0x00000010UL
 #define EXS_INVALID_FILE_ATTRIBUTES      0xFFFFFFFFUL
+#define EXS_FILE_ATTRIBUTE_NORMAL        0x00000080UL
 #define EXS_MOVEFILE_REPLACE_EXISTING    0x00000001UL
 #define EXS_LMEM_ZEROINIT                0x0040        /* LMEM_FIXED (0) | zero-filled   */
 #define EXS_FILE_SHARE_ALL               0x00000007UL  /* read | write | delete          */
@@ -460,7 +462,11 @@ static void ExsUnstage(EXS_STAGING *staging)
     ULONG i;
     for (i = staging->count; i > 0; i--) {
         EXS_STAGED_FILE *file = &staging->files[i - 1];
-        DeleteFileW(file->copy);                /* already gone if the spooler moved it */
+        /* A copy keeps its source's attributes (CopyFile), so one copied from
+           read-only media is read-only: made deletable first. Already gone if
+           the spooler moved it. */
+        SetFileAttributesW(file->copy, EXS_FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(file->copy);
         if (file->setAside[0] != 0)
             MoveFileExW(file->setAside, file->copy, EXS_MOVEFILE_REPLACE_EXISTING);
     }
@@ -486,8 +492,13 @@ static BOOL ExsStageFile(EXS_STAGING *staging, LPCWSTR source, WCHAR *copyPath)
         SetLastError(EXS_ERROR_FILENAME_EXCED_RANGE);
         return FALSE;
     }
+    /* A name met before -- the same file to the file system, so letters the
+       file system takes as one in any case too -- gives the copy made then. */
     for (i = 0; i < staging->count; i++) {
-        if (ExsSameName(staging->files[i].copy, copyPath)) return TRUE;   /* met before: its copy */
+        if (ExsSameName(staging->files[i].copy, copyPath) || ExsSameFile(staging->files[i].copy, copyPath)) {
+            ExsJoin(copyPath, staging->scratch, ExsFileName(staging->files[i].copy));
+            return TRUE;
+        }
     }
     if (ExsSameFile(source, copyPath)) {                                    /* in place already */
         copyPath[0] = 0;

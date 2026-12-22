@@ -14,12 +14,12 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**969 functions programs reach on Windows 2000 with ExWrapper**: 566 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 155 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1005 functions in all: 745 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 87 implemented but not exported by their system DLL.
+**994 functions programs reach on Windows 2000 with ExWrapper**: 570 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 176 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1025 functions in all: 770 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 86 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
 | activeds.dll | 2 | 0 | 0 |
-| advapi32.dll | 52 | 0 | 42 |
+| advapi32.dll | 52 | 0 | 47 |
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 4 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
@@ -31,8 +31,8 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | kernel32.dll | 154 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
-| msvcrt.dll | 37 | 0 | 0 |
-| ntdll.dll | 84 | 0 | 9 |
+| msvcrt.dll | 38 | 0 | 14 |
+| ntdll.dll | 86 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
@@ -41,7 +41,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | shell32.dll | 7 | 111 | 0 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
-| user32.dll | 14 | 0 | 23 |
+| user32.dll | 15 | 0 | 25 |
 | winspool.drv | 2 | 0 | 2 |
 | winsrv.dll | 0 | 0 | 1 |
 | wintrust.dll | 2 | 0 | 1 |
@@ -52,7 +52,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 148 | 99 | 41 | 0 | 8 | 0 |
+| ExAdvapi.dll | 149 | 104 | 41 | 0 | 4 | 0 |
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
@@ -64,9 +64,9 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExKernel.dll | 112 | 104 | 2 | 0 | 4 | 2 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
-| ExMsvcrt.dll | 38 | 37 | 0 | 0 | 0 | 1 |
+| ExMsvcrt.dll | 52 | 52 | 0 | 0 | 0 | 0 |
 | ExNls.dll | 59 | 59 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 163 | 78 | 7 | 0 | 6 | 72 |
+| ExNtdll.dll | 165 | 80 | 7 | 0 | 6 | 72 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 11 | 11 | 0 | 0 | 0 | 0 |
@@ -76,7 +76,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExTrust.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExUrlmon.dll | 4 | 4 | 0 | 0 | 0 | 0 |
-| ExUser.dll | 42 | 40 | 0 | 0 | 0 | 2 |
+| ExUser.dll | 45 | 43 | 0 | 0 | 0 | 2 |
 | ExVersion.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExW2kSvc.dll | 10 | 2 | 4 | 4 | 0 | 0 |
 | ExWbem.dll | 4 | 0 | 0 | 4 | 0 | 0 |
@@ -146,7 +146,7 @@ export. One routine is an export of its own: ntdll's `DbgUiRemoteBreakin`,
 the thread Windows XP's DebugBreakProcess starts in another process, which may
 have no ExWrapper module (A2).
 
-## `exntdll` — NTDLL.DLL  (163 exports: 78 reached by programs; 7 ExWrapper interfaces; 6 superseded; 72 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (165 exports: 80 reached by programs; 7 ExWrapper interfaces; 6 superseded; 72 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -335,6 +335,8 @@ processors (`test/vistasynctest.c`)
 - ✓ `vDbgPrintExWithPrefix` ‹ntdll.dll (new)›
 - ✓ `ZwQueryDebugFilterState` ‹ntdll.dll (new)›
 - ✓ `ZwSetDebugFilterState` ‹ntdll.dll (new)›
+- ✓ `RtlUnhandledExceptionFilter` (Windows XP's: RtlUnhandledExceptionFilter2 with an empty description -- the exception filter XP's system components put on their own __except blocks; Windows XP's Text Services Framework, msctf.dll, imports it) ‹ntdll.dll (new)›
+- ✓ `RtlUnhandledExceptionFilter2` (Windows XP's: with a debugger present -- the process's or the kernel's -- the exception described word for word as XP describes it and the debugger entered; EXCEPTION_CONTINUE_EXECUTION for STATUS_POSSIBLE_DEADLOCK, EXCEPTION_CONTINUE_SEARCH otherwise, a /GS failure handed to kernel32's UnhandledExceptionFilter first) ‹ntdll.dll (new)›
 
 ## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (112 exports: 104 reached by programs; 2 ExWrapper interfaces; 4 superseded; 2 not yet exported by the system DLL)
 
@@ -507,7 +509,7 @@ the callback run in the program, the crash handed to the debugger that was set b
 - ✓ `ExKernelWerpGetRecoveryRoutine` (Vista's WerpGetRecoveryRoutine: a crashed program's registration with its events, for ExWerFault) ‹ExWrapper interface (imported by ExWerFault.exe)›
 - ✓ `EnumSystemGeoID` ‹kernel32.dll (new)›
 
-## `exadvapi` — ADVAPI32.DLL  (148 exports: 99 reached by programs; 41 ExWrapper interfaces; 8 superseded)
+## `exadvapi` — ADVAPI32.DLL  (149 exports: 104 reached by programs; 41 ExWrapper interfaces; 4 superseded)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -560,11 +562,11 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `LogonUserExA` ‹advapi32.dll (new)›
 - ✓ `LogonUserExW` ‹advapi32.dll (new)›
 - ✓ `LogonUserW` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountNameA` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountNameW` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountSidA` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LookupAccountSidW` ‹superseded: Windows 2000's own advapi32.dll exports it›
-- ✓ `LsaLookupNames` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `LookupAccountNameA` (as LookupAccountNameW, the name converted with the system's ANSI code page and the authority's name returned in it) ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `LookupAccountNameW` (Windows XP's LSA's names of the service accounts -- "LocalService" / "NetworkService" (its hard-coded list) and "LOCAL SERVICE" / "NETWORK SERVICE", alone or after the authority, case-insensitive -- to S-1-5-19 / S-1-5-20, the system's own spelling of "NT AUTHORITY", SidTypeWellKnownGroup and XP's buffer sizes; every other name to Windows 2000's own. The RPC runtime's mutual-authentication lookup reaches it: WPF 4's font cache) ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `LookupAccountSidA` (as LookupAccountSidW, the authority's name in the system's ANSI code page) ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `LookupAccountSidW` (S-1-5-19 / S-1-5-20 to "LOCAL SERVICE" / "NETWORK SERVICE" in the system's own "NT AUTHORITY", SidTypeWellKnownGroup, with XP's buffer sizes; every other SID to Windows 2000's own) ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `LsaLookupNames` (Windows 2000's own answer with the service accounts filled in: a batch mixing them with other accounts gets every account resolved, the status counting them all, "NT AUTHORITY" added to the referenced domains when the answer lacks it -- Windows 2000's Service Control Manager resolves a service's account here) ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `MD4Final` ‹advapi32.dll (new)›
 - ✓ `MD4Init` ‹advapi32.dll (new)›
 - ✓ `MD4Update` ‹advapi32.dll (new)›
@@ -659,6 +661,7 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `WTSQuerySessionInformationA` ‹wtsapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `WTSQuerySessionInformationW` ‹wtsapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `EnumerateTraceGuids` ‹advapi32.dll (new)›
+- ✓ `LsaLookupSids` (Windows 2000's own answer with S-1-5-19 / S-1-5-20 named "LOCAL SERVICE" / "NETWORK SERVICE", rebuilt as one block LsaFreeMemory releases whole) ‹advapi32.dll (Windows XP's behaviour, repointed)›
 
 ## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only; 53 reached by programs)
 
@@ -721,7 +724,7 @@ and on the target by `test/uxthemetest.c`.
 - ✓ `#46` ClassicAdjustWindowRectEx (ordinal only) ‹uxtheme.dll itself, by ordinal›
 - ✓ `#61` OpenThemeDataEx (ordinal only, as in XP) ‹uxtheme.dll itself, by ordinal›
 
-## `exmsvcrt` — MSVCRT.DLL  (38 exports: 37 reached by programs; 1 not yet exported by the system DLL)
+## `exmsvcrt` — MSVCRT.DLL  (52 exports: 52 reached by programs)
 
 C runtime additions
 
@@ -750,7 +753,7 @@ C runtime additions
 - ✓ `_putwch` ‹msvcrt.dll (new)›
 - ✓ `_scprintf` ‹msvcrt.dll (new)›
 - ✓ `_scwprintf` ‹msvcrt.dll (new)›
-- ✓ `_set_SSE2_enable` ‹implemented here, not yet exported by msvcrt.dll›
+- ✓ `_set_SSE2_enable` (Windows XP's: turns XP's SSE2 math routines on -- `flag ? SSE2 available : 0`, SSE2 available when CPUID reports it and an SSE2 instruction runs -- and returns the new setting) ‹msvcrt.dll (new)›
 - ✓ `_snscanf` ‹msvcrt.dll (new)›
 - ✓ `_snwscanf` ‹msvcrt.dll (new)›
 - ✓ `_strtoi64` ‹msvcrt.dll (new)›
@@ -763,6 +766,20 @@ C runtime additions
 - ✓ `_wcstoui64` ‹msvcrt.dll (new)›
 - ✓ `_wtof` ‹msvcrt.dll (new)›
 - ✓ `_resetstkoflw` ‹msvcrt.dll (new)›
+- ✓ `__setusermatherr` (the program's _matherr recorded for the SSE2 routines' error reports -- Windows XP's __libm_error_support -- and handed on to Windows 2000's own, whose x87 routines report to it as before) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `_CIatan` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `_CIexp` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `_CIlog` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `_CIlog10` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `_CIpow` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `atan` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `ceil` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `exp` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `floor` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `log` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `log10` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `modf` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `pow` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
 
 ## `exshell` — SHELL32.DLL  (41 exports: 7 reached by programs; 34 superseded)
 
@@ -931,7 +948,7 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `LsaApLogonTerminated` ‹LSA authentication package entry point (lsass calls it)›
 - ✓ `LsaApLogonUser` ‹LSA authentication package entry point (lsass calls it)›
 
-## `exuser` — USER32.DLL  (42 exports: 40 reached by programs; 2 not yet exported by the system DLL)
+## `exuser` — USER32.DLL  (45 exports: 43 reached by programs; 2 not yet exported by the system DLL)
 
 Windowing additions, Windows XP's raw input and layered-window getter, and
 Windows XP's window styles WS_EX_COMPOSITED and CS_DROPSHADOW (with the drop
@@ -968,6 +985,9 @@ every program gets Windows XP's rules for these styles.
 - ✓ `WTSRegisterSessionNotification` ‹wtsapi32.dll (new)›
 - ✓ `WTSUnRegisterSessionNotification` ‹wtsapi32.dll (new)›
 - ✓ `IsGUIThread` ‹user32.dll (new)›
+- ✓ `IsWindowInDestroy` (Windows XP's: the window's WFINDESTROY bit -- state2 & 0x80, which Windows 2000's win32k sets at the start of DestroyWindow exactly as XP's -- read through Windows 2000's own GetWindowLong(GWL_WOWWORDS); 0 with ERROR_INVALID_WINDOW_HANDLE for no window. Windows XP's msctf.dll imports it) ‹user32.dll (new)›
+- ✓ `SystemParametersInfoA` (as SystemParametersInfoW: the six parameters carry no text) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SystemParametersInfoW` (Windows XP's six per-user DWORD parameters, actions 0x2008..0x2013 -- ClickLockTime, the ClearType font-smoothing type, contrast (GDI's 1400 behind a 0) and orientation, the focus border width and height -- with XP's GET and SET rules, its values under Control Panel\Desktop and WM_SETTINGCHANGE; a change without SPIF_UPDATEINIFILE lasts until logoff; every other action to Windows 2000's own. WPF 4 reads the ClearType settings) ‹user32.dll (Windows XP's behaviour, repointed)›
 
 ## `exgdi` — GDI32.DLL  (63 exports: 57 reached by programs; 6 not yet exported by the system DLL)
 

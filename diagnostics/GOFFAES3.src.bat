@@ -416,6 +416,24 @@ rem     ntprint.inf) installed under a test name from a folder of their own
 if exist %SRC%\PRNDRV.EXE rundll32 printui.dll,PrintUIEntry /ia /m "Generic / Text Only" /f %windir%\inf\ntprint.inf /q
 if exist %SRC%\PRNDRV.EXE %SRC%\PRNDRV.EXE
 if exist %SRC%\PRNDRV.EXE echo GAES3-PRNDRV-RC=%errorlevel% >COM1
+rem     msvcrt's Windows XP SSE2 math routines (-> ExMsvcrt): _set_SSE2_enable,
+rem     then ceil / floor / modf / atan / exp / log / log10 / pow and _CIpow /
+rem     _CIexp bit for bit Windows XP's, errno and _matherr in the special
+rem     cases; on a processor without SSE2 the x87 routines answer (INFO)
+if exist %SRC%\SSE2MATH.EXE %SRC%\SSE2MATH.EXE
+if exist %SRC%\SSE2MATH.EXE echo GAES3-SSE2MATH-RC=%errorlevel% >COM1
+rem     Windows XP's service accounts by name and by SID (advapi32 -> ExAdvapi),
+rem     the RPC runtime's mutual-authentication lookup of "LocalService" among them
+if exist %SRC%\ACCTNAME.EXE %SRC%\ACCTNAME.EXE
+if exist %SRC%\ACCTNAME.EXE echo GAES3-ACCTNAME-RC=%errorlevel% >COM1
+rem     Windows XP's per-user DWORD system parameters and IsWindowInDestroy
+rem     (user32 -> ExUser)
+if exist %SRC%\SYSPARAM.EXE %SRC%\SYSPARAM.EXE
+if exist %SRC%\SYSPARAM.EXE echo GAES3-SYSPARAM-RC=%errorlevel% >COM1
+rem     Windows XP's Text Services Framework (msctf.dll from the XP media) and
+rem     ntdll's RtlUnhandledExceptionFilter (-> ExNtdll)
+if exist %SRC%\TSFTEST.EXE %SRC%\TSFTEST.EXE
+if exist %SRC%\TSFTEST.EXE echo GAES3-TSFTEST-RC=%errorlevel% >COM1
 rem     Windows XP's kernel exports (ExNtos.sys): XPKTEST.SYS imports XP's names
 rem     and is loaded as a demand-start driver; the WMI checks go through
 rem     ExSvcHost's WMI bridge

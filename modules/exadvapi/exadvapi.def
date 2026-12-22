@@ -238,3 +238,6 @@ EXPORTS
     ; Windows XP's EnumerateTraceGuids over Windows 2000's WMI service
     ; (exadvapi_traceguids.c; .NET Framework 4's setup engine imports it)
     EnumerateTraceGuids=ExAdvapiEnumerateTraceGuids
+    ; the LSA policy SID lookup with Windows XP's service accounts (exadvapi_sid.c;
+    ; the augmented advapi32 repoints LsaLookupSids here, its original at ordinal 1174)
+    LsaLookupSids=ExAdvapiLsaLookupSids

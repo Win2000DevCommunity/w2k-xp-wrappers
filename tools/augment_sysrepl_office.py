@@ -234,7 +234,13 @@ RegisterServiceCtrlHandlerExW/A (ADVAPI32_SERVICE_REDIRECTS, aliases 1160..:
 Windows XP's SERVICE_ACCEPT_SESSIONCHANGE, which Windows 2000's service
 controller refuses -- AnyDesk's service never left SERVICE_START_PENDING --
 and the SERVICE_CONTROL_SESSIONCHANGE the services that accept it get, from
-the session events ExWinlogon records; modules/exadvapi/exadvapi_svcsession.c).
+the session events ExWinlogon records; modules/exadvapi/exadvapi_svcsession.c),
+and so are LookupAccountNameW/A, LookupAccountSidW/A and LsaLookupSids
+(ADVAPI32_ACCOUNT_REDIRECTS, aliases 1170..: Windows XP's service accounts
+LocalService and NetworkService by name and by SID, which Windows 2000's LSA
+does not know -- the RPC runtime could not resolve the "LocalService" WPF 4's
+font cache client names for mutual authentication, and every WPF 4 program
+stopped with COMException 0x80070534; modules/exadvapi/exadvapi_sid.c).
 
 kernel32 gets REDIRECTS the same way: CopyFileExW and CopyFileExA are
 repointed at ExKernel (modules/exkernel/exkernel_filecopy.c), which accepts
@@ -610,7 +616,10 @@ FORWARDERS = {
         # its NLS wrappers (exmsvcrt_locale.c), each ported from XP's code.
         "_snscanf", "_snwscanf", "_cwscanf", "_cgetws", "_getwch", "_getwche", "_ungetwch",
         "_putwch", "_cputws", "_cwprintf", "__crtCompareStringW", "__crtGetStringTypeW",
-        "__crtLCMapStringW")],
+        "__crtLCMapStringW",
+        # Windows XP's _set_SSE2_enable (exmsvcrt_sse2math.c): it turns on the
+        # SSE2 math routines MSVCRT_REDIRECTS below choose between.
+        "_set_SSE2_enable")],
     "SHLWAPI.DLL": [(name, "ExShlwap." + name) for name in (
         "StrChrNW", "StrChrNIW", "StrStrNW", "StrStrNIW", "StrCatChainW", "IsCharSpaceA",
         "StrToInt64ExW", "StrToInt64ExA", "StrCmpLogicalW", "SHLoadIndirectString",
@@ -788,7 +797,12 @@ FORWARDERS = {
             # Windows XP's RtlInitUnicodeStringEx (exntdll.c): Windows XP's
             # httpapi.dll -- the HTTP Server API the .NET Framework 3.0's WCF
             # registers its URLs with -- imports it.
-            "RtlInitUnicodeStringEx")],
+            "RtlInitUnicodeStringEx",
+            # Windows XP's exception filter for its system components' own
+            # __except blocks (exntdll_unhandled.c): Windows XP's Text
+            # Services Framework, msctf.dll -- which WPF loads on every WPF
+            # thread once a text service is registered -- imports it.
+            "RtlUnhandledExceptionFilter", "RtlUnhandledExceptionFilter2")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -803,7 +817,10 @@ FORWARDERS = {
         (name, "ExUser." + name) for name in (
             "GetRawInputDeviceList", "GetRawInputDeviceInfoW", "GetRawInputDeviceInfoA",
             "RegisterRawInputDevices", "GetRegisteredRawInputDevices", "GetRawInputData",
-            "GetRawInputBuffer", "DefRawInputProc", "GetLayeredWindowAttributes", "IsGUIThread")],
+            "GetRawInputBuffer", "DefRawInputProc", "GetLayeredWindowAttributes", "IsGUIThread",
+            # Windows XP's IsWindowInDestroy (exuser_windowstate.c): Windows
+            # XP's Text Services Framework, msctf.dll, imports it.
+            "IsWindowInDestroy")],
     # Windows XP's DirectDraw / Direct3D kernel entry points DdEntry1..56, which
     # Windows XP's d3d8thk.dll imports by name -- the road from Direct3D 9
     # (d3d9.dll) and Direct3D 8 to the display driver; PowerPoint 2010 loads
@@ -1162,6 +1179,20 @@ OLE32_REDIRECTS = ("StgCreateStorageEx", "StgOpenStorageEx")
 MSAFD_FIRST_ALIAS = 1100
 MSAFD_REDIRECTS = ("WSPStartup",)
 
+# msvcrt exports repointed at ExMsvcrt (modules/exmsvcrt/exmsvcrt_sse2math.c
+# and .S): Windows XP's dispatchers for its eight math routines that have an
+# SSE2 implementation -- each runs Windows XP's SSE2 routine once a program
+# has called _set_SSE2_enable(1) (and MXCSR and the x87 control word mask
+# every exception), and Windows 2000's own x87 routine otherwise -- and
+# __setusermatherr, which ExMsvcrt records for the SSE2 routines' error
+# reports before handing it on. The ORDER is a contract with
+# EX_MSVCRT_REDIRECT in that file: the original of entry N stays reachable at
+# ordinal MSVCRT_FIRST_ALIAS + N (Windows 2000's msvcrt uses ordinals
+# 1..780, ExWrapper's forwarders follow). Never reorder; append only.
+MSVCRT_FIRST_ALIAS = 1100
+MSVCRT_REDIRECTS = ("ceil", "floor", "modf", "atan", "_CIatan", "exp", "_CIexp", "log", "_CIlog", "log10",
+                    "_CIlog10", "pow", "_CIpow", "__setusermatherr")
+
 # ntdll exports repointed at ExNtdll (modules/exntdll/exntdll_stacktrace.c):
 # Windows XP's RtlCaptureStackBackTrace and RtlWalkFrameChain. The original of
 # entry N stays reachable at ordinal NTDLL_FIRST_ALIAS + N (Windows 2000's
@@ -1216,7 +1247,13 @@ SELF_CHECKED_EXPORTS = {"WS2_32.DLL": (
 #    Windows XP's window class style CS_DROPSHADOW, which Windows 2000's
 #    user32 refuses in RegisterClass -- Google Chrome 49 registers the class
 #    of its menus with it and stopped on its check that the class was
-#    registered -- and the drop shadow Windows XP draws for it.
+#    registered -- and the drop shadow Windows XP draws for it;
+#  * SystemParametersInfoW/A (modules/exuser/exuser_sysparams.c): the six
+#    per-user DWORD parameters Windows XP added (actions 0x2008..0x2013:
+#    ClickLockTime, the ClearType font-smoothing type, contrast and
+#    orientation, the focus-rectangle border width and height), which
+#    Windows 2000's refuses -- WPF 4's DirectWrite reads the contrast and
+#    could build no rendering parameters, so no WPF 4 window could render.
 # The ORDER is a contract with EX_NATIVE_USER32_ROUTINE in
 # modules/exuser/exuser_native.h: the original of entry N stays reachable at
 # ordinal USER32_FIRST_ALIAS + N. Never reorder; append only.
@@ -1227,7 +1264,8 @@ USER32_REDIRECTS = ("SetLayeredWindowAttributes",
                     "RegisterClassW", "RegisterClassA", "RegisterClassExW", "RegisterClassExA",
                     "UnregisterClassW", "UnregisterClassA", "GetClassInfoW", "GetClassInfoA",
                     "GetClassInfoExW", "GetClassInfoExA", "GetClassLongW", "GetClassLongA",
-                    "SetClassLongW", "SetClassLongA")
+                    "SetClassLongW", "SetClassLongA",
+                    "SystemParametersInfoW", "SystemParametersInfoA")
 
 # advapi32's registry functions that take an access mask, repointed at
 # ExAdvapi (modules/exadvapi/exadvapi_registry.c), which takes Windows XP's
@@ -1268,6 +1306,25 @@ ADVAPI32_SIDSTRING_REDIRECTS = ("ConvertStringSidToSidW", "ConvertStringSidToSid
 ADVAPI32_SERVICE_FIRST_ALIAS = 1160
 ADVAPI32_SERVICE_REDIRECTS = ("SetServiceStatus", "RegisterServiceCtrlHandlerExW",
                               "RegisterServiceCtrlHandlerExA")
+
+# advapi32's account name <-> SID resolution, repointed at ExAdvapi
+# (modules/exadvapi/exadvapi_sid.c): Windows XP's LSA knows the service
+# accounts LocalService (S-1-5-19) and NetworkService (S-1-5-20) -- their
+# display names in its well-known SID table, the short names "LocalService"
+# and "NetworkService" in a hard-coded list it checks first -- and Windows
+# 2000's LSA knows neither. Windows 2000's RPC runtime resolves the account a
+# client names for mutual authentication of a local server with
+# LookupAccountNameW, so WPF 4's font cache client, which names
+# "LocalService", failed with ERROR_NONE_MAPPED and every WPF 4 program
+# stopped with COMException 0x80070534. ExAdvapi answers the two accounts as
+# Windows XP does and passes every other name and SID to the original
+# (LsaLookupNames is repointed by tools/augment_advapi32.py, its original at
+# ordinal 1000). The ORDER is a contract with EX_NATIVE_ACCOUNT_ROUTINE in that
+# file: the original of entry N stays reachable at ordinal
+# ADVAPI32_ACCOUNT_FIRST_ALIAS + N. Never reorder; append only.
+ADVAPI32_ACCOUNT_FIRST_ALIAS = 1170
+ADVAPI32_ACCOUNT_REDIRECTS = ("LookupAccountNameW", "LookupAccountNameA", "LookupAccountSidW",
+                              "LookupAccountSidA", "LsaLookupSids")
 
 # wtsapi32.dll's session list and session information, answered by ExAdvapi
 # when the machine has no terminal server -- Windows 2000 Professional, whose
@@ -1314,7 +1371,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                              [(name, "ExAdvapi." + name, ADVAPI32_SIDSTRING_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_SIDSTRING_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_SERVICE_FIRST_ALIAS + index)
-                              for index, name in enumerate(ADVAPI32_SERVICE_REDIRECTS)],
+                              for index, name in enumerate(ADVAPI32_SERVICE_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_ACCOUNT_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_ACCOUNT_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
                               for index, (name, module) in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)
@@ -1338,7 +1397,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "WINTRUST.DLL": [(name, "ExTrust." + name, WINTRUST_FIRST_ALIAS + index)
                               for index, name in enumerate(WINTRUST_REDIRECTS)],
              "WINSPOOL.DRV": [(name, "ExSpool." + name, WINSPOOL_FIRST_ALIAS + index)
-                              for index, name in enumerate(WINSPOOL_REDIRECTS)]}
+                              for index, name in enumerate(WINSPOOL_REDIRECTS)],
+             "MSVCRT.DLL":   [(name, "ExMsvcrt." + name, MSVCRT_FIRST_ALIAS + index)
+                              for index, name in enumerate(MSVCRT_REDIRECTS)]}
 
 
 # Exports a DLL already has, repointed at a routine of tools/sysdll_routines.py

@@ -103,6 +103,11 @@ alias 1151 ConvertStringSidToSidA
 alias 1160 SetServiceStatus
 alias 1161 RegisterServiceCtrlHandlerExW
 alias 1162 RegisterServiceCtrlHandlerExA
+alias 1170 LookupAccountNameW
+alias 1171 LookupAccountNameA
+alias 1172 LookupAccountSidW
+alias 1173 LookupAccountSidA
+alias 1174 LsaLookupSids
 redirect ConvertStringSidToSidA ExAdvapi.ConvertStringSidToSidA
 redirect ConvertStringSidToSidW ExAdvapi.ConvertStringSidToSidW
 redirect CryptAcquireContextA ExAdvapi.CryptAcquireContextA
@@ -135,7 +140,12 @@ redirect CryptSignHashW ExAdvapi.CryptSignHashW
 redirect CryptVerifySignatureA ExAdvapi.CryptVerifySignatureA
 redirect CryptVerifySignatureW ExAdvapi.CryptVerifySignatureW
 redirect GetTokenInformation ExAdvapi.GetTokenInformation
+redirect LookupAccountNameA ExAdvapi.LookupAccountNameA
+redirect LookupAccountNameW ExAdvapi.LookupAccountNameW
+redirect LookupAccountSidA ExAdvapi.LookupAccountSidA
+redirect LookupAccountSidW ExAdvapi.LookupAccountSidW
 redirect LsaLookupNames ExAdvapi.LsaLookupNames
+redirect LsaLookupSids ExAdvapi.LsaLookupSids
 redirect RegCreateKeyExA ExAdvapi.RegCreateKeyExA
 redirect RegCreateKeyExW ExAdvapi.RegCreateKeyExW
 redirect RegOpenCurrentUser ExAdvapi.RegOpenCurrentUser
@@ -579,6 +589,35 @@ forward 814 any _cwprintf ExMsvcrt._cwprintf
 forward 815 any __crtCompareStringW ExMsvcrt.__crtCompareStringW
 forward 816 any __crtGetStringTypeW ExMsvcrt.__crtGetStringTypeW
 forward 817 any __crtLCMapStringW ExMsvcrt.__crtLCMapStringW
+forward 818 any _set_SSE2_enable ExMsvcrt._set_SSE2_enable
+alias 1100 ceil
+alias 1101 floor
+alias 1102 modf
+alias 1103 atan
+alias 1104 _CIatan
+alias 1105 exp
+alias 1106 _CIexp
+alias 1107 log
+alias 1108 _CIlog
+alias 1109 log10
+alias 1110 _CIlog10
+alias 1111 pow
+alias 1112 _CIpow
+alias 1113 __setusermatherr
+redirect _CIatan ExMsvcrt._CIatan
+redirect _CIexp ExMsvcrt._CIexp
+redirect _CIlog ExMsvcrt._CIlog
+redirect _CIlog10 ExMsvcrt._CIlog10
+redirect _CIpow ExMsvcrt._CIpow
+redirect __setusermatherr ExMsvcrt.__setusermatherr
+redirect atan ExMsvcrt.atan
+redirect ceil ExMsvcrt.ceil
+redirect exp ExMsvcrt.exp
+redirect floor ExMsvcrt.floor
+redirect log ExMsvcrt.log
+redirect log10 ExMsvcrt.log10
+redirect modf ExMsvcrt.modf
+redirect pow ExMsvcrt.pow
 end
 dll NTDLL.DLL 5.0.2195.7006
 routine OpenProcessTokenEx E90B000000CCCCCCCCCCCCCCCCCCCCCCF744240CFFFDFFFF7514FF742410FF74240CFF74240CE800000000C21000B80D0000C0C21000 call@39=NtOpenProcessToken
@@ -674,6 +713,8 @@ forward 1270 any NtSetDebugFilterState ExNtdll.NtSetDebugFilterState
 forward 1271 any ZwQueryDebugFilterState ExNtdll.ZwQueryDebugFilterState
 forward 1272 any ZwSetDebugFilterState ExNtdll.ZwSetDebugFilterState
 forward 1273 any RtlInitUnicodeStringEx ExNtdll.RtlInitUnicodeStringEx
+forward 1274 any RtlUnhandledExceptionFilter ExNtdll.RtlUnhandledExceptionFilter
+forward 1275 any RtlUnhandledExceptionFilter2 ExNtdll.RtlUnhandledExceptionFilter2
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk
@@ -1034,6 +1075,7 @@ forward 706 any GetRawInputBuffer ExUser.GetRawInputBuffer
 forward 707 any DefRawInputProc ExUser.DefRawInputProc
 forward 708 any GetLayeredWindowAttributes ExUser.GetLayeredWindowAttributes
 forward 709 any IsGUIThread ExUser.IsGUIThread
+forward 710 any IsWindowInDestroy ExUser.IsWindowInDestroy
 alias 1100 SetLayeredWindowAttributes
 alias 1101 CreateWindowExW
 alias 1102 CreateWindowExA
@@ -1057,6 +1099,8 @@ alias 1119 GetClassLongW
 alias 1120 GetClassLongA
 alias 1121 SetClassLongW
 alias 1122 SetClassLongA
+alias 1123 SystemParametersInfoW
+alias 1124 SystemParametersInfoA
 redirect CreateWindowExA ExUser.CreateWindowExA
 redirect CreateWindowExW ExUser.CreateWindowExW
 redirect GetClassInfoA ExUser.GetClassInfoA
@@ -1078,6 +1122,8 @@ redirect SetLayeredWindowAttributes ExUser.SetLayeredWindowAttributes
 redirect SetParent ExUser.SetParent
 redirect SetWindowLongA ExUser.SetWindowLongA
 redirect SetWindowLongW ExUser.SetWindowLongW
+redirect SystemParametersInfoA ExUser.SystemParametersInfoA
+redirect SystemParametersInfoW ExUser.SystemParametersInfoW
 redirect UnregisterClassA ExUser.UnregisterClassA
 redirect UnregisterClassW ExUser.UnregisterClassW
 end

@@ -28,3 +28,8 @@ BitBlt@36
 GetPixel@12
 CreateEllipticRgn@16
 GdiGetBitmapBitsSize@4
+    StartDocW@8
+    EndDoc@4
+    StartPage@4
+    EndPage@4
+    TextOutW@20

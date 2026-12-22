@@ -256,6 +256,21 @@
 #   PRNDRV.EXE         on-target test of Windows XP SP2's AddPrinterDriverEx flag
 #                      APD_COPY_FROM_DIRECTORY (winspool -> ExSpool): an
 #                      installed driver's files installed from their own folder
+#   SSE2MATH.EXE       on-target test of Windows XP's SSE2 math routines in
+#                      msvcrt (-> ExMsvcrt): _set_SSE2_enable, then ceil, floor,
+#                      modf, atan, exp, log, log10, pow and _CIpow / _CIexp bit
+#                      for bit Windows XP's, errno and _matherr in the special
+#                      cases (on a processor with SSE2: EXW_CPU)
+#   ACCTNAME.EXE       on-target test of Windows XP's service accounts by name
+#                      and by SID (advapi32 -> ExAdvapi): LookupAccountName /
+#                      Sid, LsaLookupNames / Sids, and the RPC runtime's
+#                      mutual-authentication lookup of "LocalService"
+#   SYSPARAM.EXE       on-target test of Windows XP's six per-user DWORD system
+#                      parameters (user32 -> ExUser: the ClearType settings,
+#                      the focus border, ClickLockTime) and IsWindowInDestroy
+#   TSFTEST.EXE        on-target test of Windows XP's Text Services Framework
+#                      (msctf.dll from the XP media) and ntdll's
+#                      RtlUnhandledExceptionFilter (-> ExNtdll)
 #   XPKTEST.EXE        on-target test of Windows XP's kernel exports, which
 #   XPKTEST.SYS        ExNtos.sys publishes (push locks, in-stack queued spin
 #                      locks, KeFlushQueuedDpcs, the WMI consumer routines over
@@ -484,6 +499,14 @@ MSI_UI_TEST_PACKAGE2="$REPO_DIR/build/msiui2.msi"
 [ -f "$MSI_UI_TEST_PACKAGE2" ] || fail "missing $MSI_UI_TEST_PACKAGE2 (run build/build.sh)"
 PRINT_DRIVER_TEST_BINARY="$REPO_DIR/build/printdrivertest.exe"
 [ -f "$PRINT_DRIVER_TEST_BINARY" ] || fail "missing $PRINT_DRIVER_TEST_BINARY (run build/build.sh)"
+SSE2_MATH_TEST_BINARY="$REPO_DIR/build/sse2mathtest.exe"
+[ -f "$SSE2_MATH_TEST_BINARY" ] || fail "missing $SSE2_MATH_TEST_BINARY (run build/build.sh)"
+ACCOUNT_NAME_TEST_BINARY="$REPO_DIR/build/acctnametest.exe"
+[ -f "$ACCOUNT_NAME_TEST_BINARY" ] || fail "missing $ACCOUNT_NAME_TEST_BINARY (run build/build.sh)"
+SYSTEM_PARAMETERS_TEST_BINARY="$REPO_DIR/build/sysparamtest.exe"
+[ -f "$SYSTEM_PARAMETERS_TEST_BINARY" ] || fail "missing $SYSTEM_PARAMETERS_TEST_BINARY (run build/build.sh)"
+TEXT_SERVICES_TEST_BINARY="$REPO_DIR/build/tsftest.exe"
+[ -f "$TEXT_SERVICES_TEST_BINARY" ] || fail "missing $TEXT_SERVICES_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_BINARY="$REPO_DIR/build/xpkexportstest.exe"
 [ -f "$XP_KERNEL_EXPORTS_TEST_BINARY" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_DRIVER="$REPO_DIR/build/xpkexportstest.sys"
@@ -642,6 +665,10 @@ mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_BINARY"              "::/MSIUI.EXE"
 mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE1"            "::/MSIUI1.MSI"
 mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE2"            "::/MSIUI2.MSI"
 mcopy -o -i "$FAT_TARGET" "$PRINT_DRIVER_TEST_BINARY"        "::/PRNDRV.EXE"
+mcopy -o -i "$FAT_TARGET" "$SSE2_MATH_TEST_BINARY"           "::/SSE2MATH.EXE"
+mcopy -o -i "$FAT_TARGET" "$ACCOUNT_NAME_TEST_BINARY"        "::/ACCTNAME.EXE"
+mcopy -o -i "$FAT_TARGET" "$SYSTEM_PARAMETERS_TEST_BINARY"   "::/SYSPARAM.EXE"
+mcopy -o -i "$FAT_TARGET" "$TEXT_SERVICES_TEST_BINARY"       "::/TSFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
 mcopy -o -i "$FAT_TARGET" "$HTTP_API_TEST_BINARY"            "::/HTTPAPIT.EXE"

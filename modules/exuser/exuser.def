@@ -63,3 +63,10 @@ EXPORTS
     GetClassLongA=ExUserGetClassLongA
     SetClassLongW=ExUserSetClassLongW
     SetClassLongA=ExUserSetClassLongA
+    ; Windows XP's question "is this window being destroyed?" (exuser_windowstate.c;
+    ;     Windows XP's Text Services Framework, msctf.dll, imports it)
+    IsWindowInDestroy=ExUserIsWindowInDestroy
+    ; Windows XP's per-user DWORD system parameters (exuser_sysparams.c; the augmented
+    ;     user32 repoints both here, its originals at ordinals 1123 and 1124)
+    SystemParametersInfoW=ExUserSystemParametersInfoW
+    SystemParametersInfoA=ExUserSystemParametersInfoA

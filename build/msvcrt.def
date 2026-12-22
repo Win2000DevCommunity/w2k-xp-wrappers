@@ -75,3 +75,15 @@ _cwprintf
 __crtCompareStringW
 __crtGetStringTypeW
 __crtLCMapStringW
+_set_SSE2_enable
+__setusermatherr
+ceil
+floor
+modf
+atan
+exp
+log
+log10
+pow
+_CIpow
+_CIexp

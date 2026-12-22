@@ -37,6 +37,8 @@ static const char *const kUser32RoutineNames[ExNativeUser32RoutineCount] = {
     "GetClassLongA",
     "SetClassLongW",
     "SetClassLongA",
+    "SystemParametersInfoW",
+    "SystemParametersInfoA",
 };
 
 /* The routines found so far (an address is the same in every thread). */

@@ -62,6 +62,8 @@ __declspec(dllimport) DWORD WINAPI TlsAlloc(void);
 __declspec(dllimport) PVOID WINAPI TlsGetValue(DWORD index);
 __declspec(dllimport) BOOL  WINAPI TlsSetValue(DWORD index, PVOID value);
 __declspec(dllimport) BOOL  WINAPI TlsFree(DWORD index);
+__declspec(dllimport) LONG  WINAPI InterlockedCompareExchange(volatile LONG *destination, LONG exchange,
+                                                             LONG comparand);
 
 __declspec(dllimport) PVOID WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID WINAPI HeapAlloc(PVOID heap, DWORD flags, SIZE_T bytes);
@@ -300,19 +302,39 @@ static SIZE_T WidenErrorText(WCHAR *destination, const char *text, SIZE_T capaci
     return written;
 }
 
-static DWORD g_errTls = TLS_OUT_OF_INDEXES;
+/* The TLS slot of the per-thread buffers: allocated by the first thread that
+   needs one (ExMsvcrt is loaded into nearly every process -- the C runtime's
+   __setusermatherr comes here -- and most never ask for an error text), so a
+   process that never calls _wcserror holds no slot. */
+static volatile LONG g_errTls = (LONG)TLS_OUT_OF_INDEXES;
+
+/* The slot, allocated once; TLS_OUT_OF_INDEXES when none can be had. */
+static DWORD ErrorBufferSlot(void)
+{
+    DWORD slot = (DWORD)g_errTls;
+    if (slot == TLS_OUT_OF_INDEXES) {
+        slot = TlsAlloc();
+        if (slot != TLS_OUT_OF_INDEXES &&
+            InterlockedCompareExchange(&g_errTls, (LONG)slot, (LONG)TLS_OUT_OF_INDEXES) != (LONG)TLS_OUT_OF_INDEXES) {
+            TlsFree(slot);                       /* another thread allocated it first */
+        }
+        slot = (DWORD)g_errTls;
+    }
+    return slot;
+}
 
 /* The calling thread's wide error buffer, allocated on demand. */
 static WCHAR *ThreadErrorBuffer(void)
 {
     WCHAR *buffer;
-    if (g_errTls == TLS_OUT_OF_INDEXES)
+    DWORD slot = ErrorBufferSlot();
+    if (slot == TLS_OUT_OF_INDEXES)
         return (WCHAR *)0;
-    buffer = (WCHAR *)TlsGetValue(g_errTls);
+    buffer = (WCHAR *)TlsGetValue(slot);
     if (buffer == (WCHAR *)0) {
         buffer = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, WCSERROR_UNITS * sizeof(WCHAR));
         if (buffer != (WCHAR *)0)
-            TlsSetValue(g_errTls, buffer);
+            TlsSetValue(slot, buffer);
     }
     return buffer;
 }
@@ -625,7 +647,8 @@ int __cdecl ExMsvcrt_crtLCMapStringW(LCID locale, DWORD mapFlags, const WCHAR *s
 /*===========================================================================
   Per-thread buffer lifecycle, driven from ExMsvcrt's DllEntry.
 
-    ProcessAttach  allocate the TLS slot once for the module.
+    ProcessAttach  nothing: the TLS slot is allocated by the first thread
+                   that needs a buffer (ErrorBufferSlot).
     ThreadDetach   free the exiting thread's error buffer (if any).
     ProcessDetach  free the current thread's buffer and release the slot.
 
@@ -633,16 +656,16 @@ int __cdecl ExMsvcrt_crtLCMapStringW(LCID locale, DWORD mapFlags, const WCHAR *s
 ===========================================================================*/
 void ExMsvcrtLocaleProcessAttach(void)
 {
-    g_errTls = TlsAlloc();
 }
 
 void ExMsvcrtLocaleThreadDetach(void)
 {
-    if (g_errTls != TLS_OUT_OF_INDEXES) {
-        WCHAR *buffer = (WCHAR *)TlsGetValue(g_errTls);
+    DWORD slot = (DWORD)g_errTls;
+    if (slot != TLS_OUT_OF_INDEXES) {
+        WCHAR *buffer = (WCHAR *)TlsGetValue(slot);
         if (buffer != (WCHAR *)0) {
             HeapFree(GetProcessHeap(), 0, buffer);
-            TlsSetValue(g_errTls, (PVOID)0);
+            TlsSetValue(slot, (PVOID)0);
         }
     }
 }
@@ -650,8 +673,8 @@ void ExMsvcrtLocaleThreadDetach(void)
 void ExMsvcrtLocaleProcessDetach(void)
 {
     ExMsvcrtLocaleThreadDetach();
-    if (g_errTls != TLS_OUT_OF_INDEXES) {
-        TlsFree(g_errTls);
-        g_errTls = TLS_OUT_OF_INDEXES;
+    if ((DWORD)g_errTls != TLS_OUT_OF_INDEXES) {
+        TlsFree((DWORD)g_errTls);
+        g_errTls = (LONG)TLS_OUT_OF_INDEXES;
     }
 }

@@ -66,6 +66,21 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   for Windows 2000 was the same code. A copy of any of the
                   three another program installed is left as it is (see the
                   installer's Section 10c).
+    msctf.dll     Windows XP's Text Services Framework (5.1.2600.5512): the
+                  thread manager TF_CreateThreadMgr creates, its input
+                  processor profiles, categories and display attributes.
+                  WPF (.NET Framework 3.0 and 4) loads it on every WPF thread
+                  once any text service is registered on the machine -- Office
+                  2010 registers one -- and a WPF program stopped with
+                  DllNotFoundException without it. Its imports Windows 2000
+                  lacks are ExWrapper's, through the augmented system DLLs:
+                  ntdll's RtlUnhandledExceptionFilter (ExNtdll) and user32's
+                  IsWindowInDestroy (ExUser); the Cicero hooks of Windows XP's
+                  imm32 and user32 it looks up at run time it goes without, as
+                  on any system without them. The installer registers it as
+                  Windows XP's setup does (its DllRegisterServer, after the
+                  restart that makes those exports active) and unregisters it
+                  before it removes the file.
 
 The files go into OUTPUT (default build/xp_system, git-ignored except for its
 PLACEHOLDER.txt; a driver into its drivers\\ folder); build/assemble_package.sh
@@ -118,6 +133,7 @@ PAYLOAD = (
     ("d3d8thk.dll", "D3D8THK.DL_", (5, 3, 2600)),
     ("httpapi.dll", "HTTPAPI.DL_", (5, 1, 2600)),
     ("drivers/http.sys", "HTTP.SY_", (5, 1, 2600)),
+    ("msctf.dll", "MSCTF.DL_", (5, 1, 2600)),
 )
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD

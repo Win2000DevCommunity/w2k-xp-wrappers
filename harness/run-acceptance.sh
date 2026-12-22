@@ -329,6 +329,30 @@ if wait_for_serial 'GAES3-XPSETUP-RC' 300; then
     log "setupapi's Windows XP names (Windows 2000's renamed functions, ExSetup's Windows XP code) test:"
     grep -a 'XPSETUP: FAIL\|XPSETUP: INFO\|XPSETUP: RESULT\|GAES3-XPSETUP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-MSIUI-RC' 600; then
+    log "Windows Installer's external user interface (message resources in MUI\\<language>) test:"
+    grep -a 'MSIUI: FAIL\|MSIUI: RESULT\|GAES3-MSIUI' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-PRNDRV-RC' 300; then
+    log "AddPrinterDriverEx's APD_COPY_FROM_DIRECTORY (winspool -> ExSpool) test:"
+    grep -a 'PRNDRV: FAIL\|PRNDRV: RESULT\|GAES3-PRNDRV' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SSE2MATH-RC' 300; then
+    log "msvcrt's Windows XP SSE2 math routines (-> ExMsvcrt) test:"
+    grep -a 'SSE2MATH: FAIL\|SSE2MATH: INFO\|SSE2MATH: RESULT\|GAES3-SSE2MATH' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-ACCTNAME-RC' 300; then
+    log "Windows XP's service accounts by name and by SID (advapi32 -> ExAdvapi) test:"
+    grep -a 'ACCTNAME: FAIL\|ACCTNAME: RESULT\|GAES3-ACCTNAME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SYSPARAM-RC' 300; then
+    log "Windows XP's per-user system parameters and IsWindowInDestroy (user32 -> ExUser) test:"
+    grep -a 'SYSPARAM: FAIL\|SYSPARAM: RESULT\|GAES3-SYSPARAM' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-TSFTEST-RC' 300; then
+    log "Windows XP's Text Services Framework (msctf.dll) and RtlUnhandledExceptionFilter test:"
+    grep -a 'TSFTEST: FAIL\|TSFTEST: INFO\|TSFTEST: RESULT\|GAES3-TSFTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"
     grep -a 'UXTHEME:\|GAES3-UXTHEME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

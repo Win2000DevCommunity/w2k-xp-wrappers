@@ -67,12 +67,14 @@ disk_image_format() {
 # (setsid), so a monitoring script can stop and restart without taking the VM
 # down; then wait until the boot settles (C: reads stop growing once the logon
 # screen is idle). EXW_PROCESSORS processors (default 1: the masters were
-# installed with the uniprocessor HAL). A gdb stub listens on :$GDB_PORT
+# installed with the uniprocessor HAL); the processor model is EXW_CPU
+# (default pentium3, as the masters were installed; a model with SSE2 --
+# Conroe, say -- for the tests of Windows XP's SSE2 math routines). A gdb stub listens on :$GDB_PORT
 # (EXW_GDB_PORT, default 1234) for live debugging.
 start_guest() {
     local system_image="$1" data_image="$2" previous_read=-1 stable_samples=0 sample current_read
     : > "$SERIAL_LOG"; rm -f "$QMP_SOCKET"
-    setsid "$QEMU_BINARY" -machine pc -accel tcg -m 1024 -cpu pentium3 -smp "${EXW_PROCESSORS:-1}" \
+    setsid "$QEMU_BINARY" -machine pc -accel tcg -m 1024 -cpu "${EXW_CPU:-pentium3}" -smp "${EXW_PROCESSORS:-1}" \
         -global PIIX4_PM.disable_s3=1 -global PIIX4_PM.disable_s4=1 \
         -drive file="$system_image",if=ide,index=0,media=disk,format="$(disk_image_format "$system_image")" \
         -drive file="$data_image",if=ide,index=1,media=disk,format=raw \
