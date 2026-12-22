@@ -120,6 +120,16 @@ import -- found by tools/xp_program_import_audit.py over Chrome's files:
               are routines, code inside ntdll as on Windows XP
               (tools/sysdll_routines.py).
 
+Functions the .NET Framework 3.0's installers look up at run time (found by
+tracing them on Windows 2000):
+  wintrust  update.exe (Windows XP's package installer, in the Windows Imaging
+              Component): CryptCATAdminRemoveCatalog, which removes the catalog
+              it installed to trust its own INF -- without it the installer
+              takes Windows 2000's way, an "empty.cat" XP packages lack, and
+              fails -- with its sibling CryptCATAdminResolveCatalogPath
+              (ExTrust, over Windows 2000's own catalog store; wintrust.dll
+              joins the set)
+
 Functions AnyDesk (9.8.5) imports -- read from the import table its packer
 stub unpacks in memory, dumped on Windows XP:
   kernel32  ConvertFiberToThread (ExKernel: Windows XP's, with the TEB byte
@@ -397,6 +407,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+REPOSITORY_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from extend_pe_exports import PE, extend  # noqa: E402
 from sysdll_routines import (OPEN_PROCESS_TOKEN_EX, OPEN_THREAD_TOKEN_EX, WAIT_FOR_MULTIPLE_OBJECTS,  # noqa: E402
                              QUERY_SYSTEM_INFORMATION, QUERY_INFORMATION_PROCESS, LOADER_INITIALIZE_THUNK,
@@ -566,7 +577,11 @@ FORWARDERS = {
         # over Windows 2000's WMI service, whose GUID enumeration computes the
         # same per-GUID trace properties as XP's kernel; .NET Framework 4's
         # setup engine (SetupEngine.dll) imports it.
-        "EnumerateTraceGuids")],
+        "EnumerateTraceGuids",
+        # Windows XP's LogonUserExW / LogonUserExA (exadvapi_logon.c): XP's
+        # LogonUserCommonW and L32pLogonUser -- the token with the profile
+        # buffer, the logon SID and the quota limits LsaLogonUser gives back.
+        "LogonUserExW", "LogonUserExA")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     # shlwapi: only functions the machine's shlwapi lacks. Those it has at
@@ -658,9 +673,23 @@ FORWARDERS = {
     # calls at start-up before Vista (exuser_textservices.c). imm32.dll joins
     # the set.
     "IMM32.DLL": [("ImmDisableTextFrameService", "ExUser.ImmDisableTextFrameService")],
+    # wintrust: Windows XP's catalog administrator functions (ExTrust), over
+    # Windows 2000's own catalog store. Windows XP's package installer,
+    # update.exe -- in the Windows Imaging Component the .NET Framework 3.0
+    # installs --, removes the catalog it installed to trust its own INF with
+    # CryptCATAdminRemoveCatalog (extrust_catadmin.c). wintrust.dll joins the
+    # set.
+    "WINTRUST.DLL": [(name, "ExTrust." + name) for name in (
+        "CryptCATAdminRemoveCatalog", "CryptCATAdminResolveCatalogPath")],
+    # rpcrt4: Windows XP's extended error enumeration (Office's Exchange
+    # transport), then Windows XP's RpcServerUnregisterIfEx, which the .NET
+    # Framework's WPF imports statically -- milcore.dll (3.0) and
+    # WPFFontCache_v0400.exe (4.0): the interface unregistered and its strict
+    # context handles destroyed on every association
+    # (exrpcrt4_unregister.c).
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
-        "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo")],
+        "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo", "RpcServerUnregisterIfEx")],
     # SHTestTokenMembership: Windows XP's (exshell.c), by name -- XP exports it
     # at ordinal 245, which Windows 2000's shell32 uses for another function.
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
@@ -755,7 +784,11 @@ FORWARDERS = {
             # DbgPrintEx.
             "DbgPrintEx", "vDbgPrintEx", "vDbgPrintExWithPrefix", "DbgQueryDebugFilterState",
             "DbgSetDebugFilterState", "NtQueryDebugFilterState", "NtSetDebugFilterState",
-            "ZwQueryDebugFilterState", "ZwSetDebugFilterState")],
+            "ZwQueryDebugFilterState", "ZwSetDebugFilterState",
+            # Windows XP's RtlInitUnicodeStringEx (exntdll.c): Windows XP's
+            # httpapi.dll -- the HTTP Server API the .NET Framework 3.0's WCF
+            # registers its URLs with -- imports it.
+            "RtlInitUnicodeStringEx")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -1084,6 +1117,16 @@ OLEAUT32_REDIRECTS = (
 CRYPT32_FIRST_ALIAS = 1100
 CRYPT32_REDIRECTS = ("CryptProtectData",)
 
+# wintrust: Windows 2000's own CryptCATAdminEnumCatalogFromHash answers from its
+# member-hash index alone; Windows XP's opens each catalog its index names and
+# passes over one whose file is gone -- so a catalog that ExTrust's
+# CryptCATAdminRemoveCatalog removed while another process held the index open
+# is never returned (modules/extrust/extrust_catadmin.c). The original of entry
+# N stays reachable at ordinal WINTRUST_FIRST_ALIAS + N (Windows 2000's wintrust
+# uses ordinals 1..121).
+WINTRUST_FIRST_ALIAS = 1100
+WINTRUST_REDIRECTS = ("CryptCATAdminEnumCatalogFromHash",)
+
 # ole32 exports repointed at ExOle (modules/exole/exole_storage.c):
 # StgCreateStorageEx and StgOpenStorageEx with Windows XP's STGOPTIONS
 # version 2. The ORDER is a contract with EX_NATIVE_OLE32_ROUTINE in that file:
@@ -1277,7 +1320,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "WTSAPI32.DLL": [(name, "ExAdvapi." + name, WTSAPI32_FIRST_ALIAS + index)
                               for index, name in enumerate(WTSAPI32_REDIRECTS)],
              "SETUPAPI.DLL": [(name, "ExSetup." + name, SETUPAPI_FIRST_ALIAS + index)
-                              for index, name in enumerate(SETUPAPI_REDIRECTS)]}
+                              for index, name in enumerate(SETUPAPI_REDIRECTS)],
+             "WINTRUST.DLL": [(name, "ExTrust." + name, WINTRUST_FIRST_ALIAS + index)
+                              for index, name in enumerate(WINTRUST_REDIRECTS)]}
 
 
 # Exports a DLL already has, repointed at a routine of tools/sysdll_routines.py
@@ -1406,11 +1451,54 @@ def carries_self_checked_forwarder(target, dll):
     return any(name in table and low <= table[name][1] < high for name in SELF_CHECKED_EXPORTS.get(dll, ()))
 
 
-def augment_one(target, dll, additions, pristine_path=None):
+def compact_from_pristine(target, dll, pristine_path):
+    """Rebuild `target` with every addition it carries in a single section, as
+    the installer would build it: the recipe block of (pristine, target) --
+    sysdll_recipe's, which records every forwarder, redirect, alias and routine
+    whatever tool added it -- applied to the pristine copy by the installer's
+    own augmenter (modules/exsetupgui/exaugment.c, compiled for the build host).
+    The result exports exactly what `target` exported; only the layout of the
+    added data changes. A bare copy of the pristine DLL would lose what the
+    earlier tools added."""
+    import subprocess
+    import sysdll_recipe
+    work = tempfile.mkdtemp(prefix="excompact_")
+    try:
+        driver = os.path.join(work, "exaugment_hostdriver")
+        subprocess.check_call(["gcc", "-O1", "-m32", "-w",
+                               "-I", os.path.join(REPOSITORY_ROOT, "include"),
+                               "-I", os.path.join(REPOSITORY_ROOT, "modules", "exsetupgui"),
+                               os.path.join(REPOSITORY_ROOT, "test", "host", "exaugment_hostdriver.c"),
+                               os.path.join(REPOSITORY_ROOT, "modules", "exsetupgui", "exaugment.c"),
+                               "-o", driver])
+        recipe_path = os.path.join(work, "one.recipe")
+        with open(recipe_path, "w") as recipe:
+            recipe.write(sysdll_recipe.RECIPE_HEADER + "\n".join(
+                sysdll_recipe.recipe_for(pristine_path, target, dll)) + "\n")
+        compacted = os.path.join(work, dll)
+        answer = subprocess.run([driver, pristine_path, recipe_path, dll, compacted], check=True,
+                                stdout=subprocess.PIPE).stdout.decode().strip()
+        if not answer.startswith("status=0 "):
+            raise SystemExit("%s: the installer's augmenter refused to compact it: %s" % (dll, answer))
+        if sysdll_recipe.recipe_for(pristine_path, compacted, dll) != \
+                sysdll_recipe.recipe_for(pristine_path, target, dll):
+            raise SystemExit("%s: the compacted copy does not export what the original did" % dll)
+        shutil.copymode(target, compacted)
+        shutil.move(compacted, target)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def augment_one(target, dll, additions, pristine_path=None, rebuilt=False):
     """Add the missing additions (forwarders and routines) of `additions` to
     `target` in place, after the run the build appended to the original export
     table (pristine_path: the DLL's original, whose table size starts that
-    run). Returns the names added."""
+    run). Returns the names added.
+
+    Every extension of an already augmented DLL adds a section, and a DLL's
+    headers hold only so many section headers: when they are full, the DLL is
+    compacted first (compact_from_pristine) -- everything it carries, whichever
+    tool added it, rebuilt into one section -- and then extended."""
     present = exported_names(target)
     for name in NEVER_EXPORTED.get(dll, ()):
         if name in present:
@@ -1427,7 +1515,14 @@ def augment_one(target, dll, additions, pristine_path=None):
         append_from = None
         if pristine_path is not None:
             append_from = PE(open(pristine_path, "rb").read()).export_table_size()
-        extend(target, temporary, missing, append_from=append_from)
+        try:
+            extend(target, temporary, missing, append_from=append_from)
+        except ValueError as error:
+            if "no header slack" not in str(error) or pristine_path is None or rebuilt:
+                raise
+            compact_from_pristine(target, dll, pristine_path)
+            print("%-13s had no room for another section header: compacted into one section" % dll)
+            return augment_one(target, dll, additions, pristine_path, rebuilt=True)
         shutil.copymode(target, temporary)          # keep the set's file mode
         shutil.move(temporary, target)
     finally:

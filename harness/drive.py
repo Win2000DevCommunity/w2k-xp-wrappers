@@ -7,7 +7,10 @@
 #   type  "STRING"        type literal string (alnum, space, - . : \\ auto-mapped)
 #   key   CHORD [CHORD...] send key chords e.g. ret  tab  alt+n  lwin+r
 import socket, json, sys, time
-SOCK = '/home/claude/vm/mon-fresh.sock'
+import os as _os
+# The QMP socket of the VM to drive: guest_session.sh exports QMP_SOCKET (a second
+# probe instance has its own); the default is the usual single VM's.
+SOCK = _os.environ.get('QMP_SOCKET', '/home/claude/vm/mon-fresh.sock')
 # Installed W2K desktop runs at 800x600 (winnt.sif Display). Text-mode/GUI setup
 # screens were 640x480; override via env W2KW/W2KH if the guest resolution differs.
 import os as _os

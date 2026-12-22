@@ -138,3 +138,4 @@ RegSaveKeyA@12
     StartTraceW@12
     EnableTrace@24
     UnregisterTraceGuids@8
+    LsaQueryInformationPolicy@12

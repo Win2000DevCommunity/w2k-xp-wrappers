@@ -62,6 +62,7 @@ Usage:  python3 test/host/exaugment_hosttest.py      (exit status 0 = all pass)
 """
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -813,6 +814,19 @@ def windows_2000_placement_checks(augmented_paths):
 
 
 def main():
+    """Run every check, then remove the work folder: it holds a full augmented copy of
+    every system DLL (about 30 MB a run), so a kept folder per run fills the disk.
+    EXW_KEEP_HOSTTEST_WORK=1 keeps it for a look at the images a failed check produced."""
+    try:
+        return run_checks()
+    finally:
+        if os.environ.get("EXW_KEEP_HOSTTEST_WORK") == "1":
+            print("work folder kept: %s" % WORK)
+        else:
+            shutil.rmtree(WORK, ignore_errors=True)
+
+
+def run_checks():
     build()
     choose_base_checks()
     recipe_path = real_dlls()

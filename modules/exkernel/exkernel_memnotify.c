@@ -19,12 +19,11 @@
  *     a NULL or INVALID_HANDLE_VALUE handle, or a NULL state, fails with
  *     ERROR_INVALID_PARAMETER; else NtQueryEvent(EventBasicInformation) and
  *     *state = (EventState == 1) -- TRUE, or FALSE with the status's error.
- * On XP the events are the kernel memory manager's (\KernelObjects\
- * LowMemoryCondition / HighMemoryCondition). Windows 2000's kernel has none, so
- * the ExSvcHost service keeps the same two events, with XP's thresholds, at the
- * names in exmemcond.h; this file opens those. Without the service (ExWrapper
- * removed, service stopped) the open fails as a missing object does, with
- * ERROR_FILE_NOT_FOUND.
+ * The events are the kernel's (\KernelObjects\LowMemoryCondition /
+ * HighMemoryCondition): on XP its memory manager's, on Windows 2000 ExNtos.sys's,
+ * which keeps them with XP's names, security and thresholds (exmemcond.h,
+ * modules/exntos/exntos_memevents.c). Without them (ExNtos.sys not running) the
+ * open fails as on any system without the objects: ERROR_PATH_NOT_FOUND.
  *============================================================================*/
 #include "excore.h"
 #include "exmemcond.h"

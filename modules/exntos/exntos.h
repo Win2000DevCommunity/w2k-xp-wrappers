@@ -28,6 +28,12 @@
  *                     SystemCallReturn from the machine's ntdll
  *   exntos_cookie.c   SharedUserData's Cookie, the machine-wide cookie of
  *                     ntdll's RtlEncodeSystemPointer (Windows XP SP2, Vista)
+ *   exntos_exports.c  Windows XP's kernel exports for drivers built for
+ *                     Windows XP, published in the kernel's and the HAL's
+ *                     export tables; their code in exntos_pushlock.c,
+ *                     exntos_queuedlock.c, exntos_xpkernel.c, exntos_wmi.c
+ *                     (with the kernel's end of the WMI bridge to the
+ *                     ExSvcHost service) and modules/exntdll/exntdll_iptext.c
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -81,6 +87,7 @@ typedef struct _OBJECT_NAME_INFORMATION {
 
 #define IRP_MJ_CREATE                   0x00
 #define IRP_MJ_CLOSE                    0x02
+#define IRP_MJ_CLEANUP                  0x12
 #define IRP_MJ_DEVICE_CONTROL           0x0E
 
 #define IRP_SYSTEM_BUFFER               0x0C    /* AssociatedIrp.SystemBuffer       */
@@ -233,6 +240,141 @@ void *memcpy(void *destination, const void *source, unsigned int count);
 void *memset(void *destination, int value, unsigned int count);
 
 /*----------------------------------------------------------------------------
+ * Kernel types and routines of Windows XP's exports (exntos_exports.c and
+ * the files whose code it publishes).
+ *--------------------------------------------------------------------------*/
+typedef UCHAR KIRQL;
+typedef ULONG_PTR KSPIN_LOCK;
+#define DISPATCH_LEVEL                  2
+
+typedef struct _LIST_ENTRY {
+    struct _LIST_ENTRY *Flink;
+    struct _LIST_ENTRY *Blink;
+} LIST_ENTRY;
+
+/* A kernel event (KEVENT: its 16-byte dispatcher header, used only through
+   the kernel's routines). */
+typedef struct _KEVENT { ULONG Opaque[4]; } KEVENT;
+#define NOTIFICATION_EVENT              0       /* EVENT_TYPE NotificationEvent      */
+#define SYNCHRONIZATION_EVENT           1       /* EVENT_TYPE SynchronizationEvent   */
+#define NotificationEvent               NOTIFICATION_EVENT
+#define SynchronizationEvent            SYNCHRONIZATION_EVENT
+#define EXECUTIVE_WAIT_REASON           0       /* KWAIT_REASON Executive            */
+
+/* A push lock: one pointer-sized word (exntos_pushlock.c tells its layout). */
+typedef struct _EX_PUSH_LOCK { volatile ULONG_PTR Value; } EX_PUSH_LOCK;
+
+/* An in-stack queued spin lock's handle (exntos_queuedlock.c). */
+typedef struct _KSPIN_LOCK_QUEUE {
+    struct _KSPIN_LOCK_QUEUE *volatile Next;
+    volatile ULONG_PTR                 Lock;   /* the spin lock, and WAIT / OWNER in bits 0, 1 */
+} KSPIN_LOCK_QUEUE;
+typedef struct _KLOCK_QUEUE_HANDLE {
+    KSPIN_LOCK_QUEUE LockQueue;
+    KIRQL            OldIrql;
+} KLOCK_QUEUE_HANDLE;
+
+/* A system work item (WORK_QUEUE_ITEM, what ExInitializeWorkItem fills). */
+typedef void (__stdcall *WORKER_THREAD_ROUTINE)(PVOID parameter);
+typedef struct _WORK_QUEUE_ITEM {
+    LIST_ENTRY             List;
+    WORKER_THREAD_ROUTINE  WorkerRoutine;
+    PVOID                  Parameter;
+} WORK_QUEUE_ITEM;
+#define DELAYED_WORK_QUEUE              0       /* WORK_QUEUE_TYPE DelayedWorkQueue  */
+
+/* An object type's description for ObCreateObjectType (Windows 2000's
+   OBJECT_TYPE_INITIALIZER, 0x4C bytes -- as Windows 2000's WMI fills it for
+   its WmiGuid type). */
+typedef struct _GENERIC_MAPPING {
+    ULONG GenericRead;
+    ULONG GenericWrite;
+    ULONG GenericExecute;
+    ULONG GenericAll;
+} GENERIC_MAPPING;
+typedef struct _OBJECT_TYPE_INITIALIZER {
+    USHORT          Length;
+    BOOLEAN         UseDefaultObject;
+    BOOLEAN         CaseInsensitive;
+    ULONG           InvalidAttributes;
+    GENERIC_MAPPING GenericMapping;
+    ULONG           ValidAccessMask;
+    BOOLEAN         SecurityRequired;
+    BOOLEAN         MaintainHandleCount;
+    BOOLEAN         MaintainTypeList;
+    int             PoolType;
+    ULONG           DefaultPagedPoolCharge;
+    ULONG           DefaultNonPagedPoolCharge;
+    PVOID           DumpProcedure;
+    PVOID           OpenProcedure;
+    PVOID           CloseProcedure;
+    PVOID           DeleteProcedure;
+    PVOID           ParseProcedure;
+    PVOID           SecurityProcedure;
+    PVOID           QueryNameProcedure;
+    PVOID           OkayToCloseProcedure;
+} OBJECT_TYPE_INITIALIZER;
+#define OBJ_OPENLINK                    0x00000100UL
+/* WMI's access rights and Windows 2000's mapping of them (WmipGenericMapping,
+   the WmiGuid type's valid access mask). */
+#define WMI_GENERIC_READ_MAPPING        0x00020001UL
+#define WMI_GENERIC_WRITE_MAPPING       0x00020002UL
+#define WMI_GENERIC_EXECUTE_MAPPING     0x00020010UL
+#define WMI_GENERIC_ALL_MAPPING         0x000207FFUL
+#define WMI_VALID_ACCESS_MASK           0x001F07FFUL
+
+/* A privilege's LUID, passed by value as SeSinglePrivilegeCheck takes it. */
+typedef struct _EXN_PRIVILEGE_LUID { ULONG LowPart; LONG HighPart; } EXN_PRIVILEGE_LUID;
+__declspec(dllimport) BOOLEAN   __stdcall SeSinglePrivilegeCheck(EXN_PRIVILEGE_LUID privilegeValue, CHAR previousMode);
+
+__declspec(dllimport) void      __stdcall KeInitializeEvent(KEVENT *event, int type, BOOLEAN state);
+__declspec(dllimport) LONG      __stdcall KeSetEvent(KEVENT *event, LONG increment, BOOLEAN wait);
+__declspec(dllimport) void      __stdcall KeSetEventBoostPriority(KEVENT *event, PVOID *thread);
+__declspec(dllimport) LONG      __stdcall KeSetPriorityThread(PVOID thread, LONG priority);
+__declspec(dllimport) void      __stdcall PsChargePoolQuota(PVOID process, int poolType, ULONG_PTR amount);
+__declspec(dllimport) NTSTATUS  __stdcall ObCreateObjectType(UNICODE_STRING *typeName,
+                                                             OBJECT_TYPE_INITIALIZER *initializer,
+                                                             PVOID securityDescriptor, PVOID *objectType);
+__declspec(dllimport) NTSTATUS  __stdcall ObCreateObject(CHAR probeMode, PVOID objectType,
+                                                         OBJECT_ATTRIBUTES *objectAttributes, CHAR ownershipMode,
+                                                         PVOID parseContext, ULONG objectBodySize,
+                                                         ULONG pagedPoolCharge, ULONG nonPagedPoolCharge,
+                                                         PVOID *object);
+__declspec(dllimport) NTSTATUS  __stdcall ObInsertObject(PVOID object, PVOID passedAccessState, ULONG desiredAccess,
+                                                         ULONG objectPointerBias, PVOID *newObject, HANDLE *handle);
+__declspec(dllimport) void      __stdcall ExQueueWorkItem(WORK_QUEUE_ITEM *workItem, int queueType);
+__declspec(dllimport) void      __stdcall IoReleaseCancelSpinLock(KIRQL irql);
+__declspec(dllimport) void      __fastcall KefAcquireSpinLockAtDpcLevel(KSPIN_LOCK *spinLock);
+__declspec(dllimport) void      __fastcall KefReleaseSpinLockFromDpcLevel(KSPIN_LOCK *spinLock);
+/* hal.dll (build/hal.def). */
+/* The registry, read as the kernel reads it at boot (the debug filter, the
+   memory-condition thresholds). */
+#define KEY_QUERY_VALUE_ACCESS              0x0001UL
+#define KEY_VALUE_PARTIAL_INFORMATION_CLASS 2      /* index, type, data length, data */
+#define REG_DWORD_TYPE                      4UL
+__declspec(dllimport) NTSTATUS  __stdcall ZwOpenKey(HANDLE *key, ULONG desiredAccess, OBJECT_ATTRIBUTES *attributes);
+__declspec(dllimport) NTSTATUS  __stdcall ZwQueryValueKey(HANDLE key, UNICODE_STRING *valueName, ULONG informationClass,
+                                                          PVOID information, ULONG length, ULONG *resultLength);
+
+__declspec(dllimport) KIRQL     __fastcall KfRaiseIrql(KIRQL newIrql);
+__declspec(dllimport) void      __fastcall KfLowerIrql(KIRQL newIrql);
+__declspec(dllimport) KIRQL     __fastcall KfAcquireSpinLock(KSPIN_LOCK *spinLock);
+__declspec(dllimport) void      __fastcall KfReleaseSpinLock(KSPIN_LOCK *spinLock, KIRQL newIrql);
+
+/* The interlocked operations, inline (LOCK-prefixed instructions; each is a
+   full barrier on x86). */
+static __inline LONG InterlockedExchange(volatile LONG *target, LONG value)
+{
+    return __atomic_exchange_n(target, value, __ATOMIC_SEQ_CST);
+}
+static __inline LONG InterlockedCompareExchange(volatile LONG *target, LONG exchange, LONG comperand)
+{
+    return __sync_val_compare_and_swap(target, comperand, exchange);
+}
+static __inline LONG InterlockedIncrement(volatile LONG *target) { return __sync_add_and_fetch(target, 1); }
+static __inline LONG InterlockedDecrement(volatile LONG *target) { return __sync_sub_and_fetch(target, 1); }
+
+/*----------------------------------------------------------------------------
  * What the parts share.
  *--------------------------------------------------------------------------*/
 /* A request to \Device\ExNtos (IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION): the
@@ -354,5 +496,71 @@ void     ExnInitializeSystemCookie(void);
 void     ExnLoadDebugFilter(void);
 NTSTATUS ExnQueryDebugFilterState(ULONG componentId, ULONG level, ULONG *answer);
 NTSTATUS ExnSetDebugFilterState(ULONG componentId, ULONG level, ULONG state, CHAR requestorMode);
+
+/*----------------------------------------------------------------------------
+ * Windows XP's kernel exports for drivers built for Windows XP
+ * (exntos_exports.c publishes them in the kernel's and the HAL's export
+ * tables; the routines are in the files named).
+ *--------------------------------------------------------------------------*/
+void  ExnPublishKernelExports(void);            /* DriverEntry, once                     */
+ULONG ExnKernelExportsPublished(void);          /* how many names it added               */
+
+/* exntos_pushlock.c */
+void __fastcall ExnAcquirePushLockExclusive(EX_PUSH_LOCK *pushLock);
+void __fastcall ExnAcquirePushLockShared(EX_PUSH_LOCK *pushLock);
+void __fastcall ExnReleasePushLock(EX_PUSH_LOCK *pushLock);
+
+/* exntos_queuedlock.c */
+void            ExnLearnSpinLockFlavours(void);         /* DriverEntry, once */
+void __fastcall ExnAcquireInStackQueuedSpinLock(KSPIN_LOCK *spinLock, KLOCK_QUEUE_HANDLE *lockHandle);
+void __fastcall ExnReleaseInStackQueuedSpinLock(KLOCK_QUEUE_HANDLE *lockHandle);
+void __fastcall ExnAcquireInStackQueuedSpinLockAtDpcLevel(KSPIN_LOCK *spinLock, KLOCK_QUEUE_HANDLE *lockHandle);
+void __fastcall ExnReleaseInStackQueuedSpinLockFromDpcLevel(KLOCK_QUEUE_HANDLE *lockHandle);
+
+/* exntos_xpkernel.c (the last three are assembly with Windows XP's register
+   conventions; only their addresses are taken here). */
+void      __stdcall ExnFlushQueuedDpcs(void);
+void                ExnLearnLargestCacheLine(void);     /* DriverEntry, once */
+ULONG     __stdcall ExnGetRecommendedSharedDataAlignment(void);
+NTSTATUS  __stdcall ExnChargeProcessPoolQuota(PVOID process, int poolType, ULONG_PTR amount);
+LONGLONG  __fastcall ExnInterlockedCompareExchange64(volatile LONGLONG *destination, LONGLONG *exchange,
+                                                     LONGLONG *comperand);
+PVOID     __fastcall ExnInterlockedPushEntrySList(PVOID listHead, PVOID listEntry);
+void                ExnUnsignedDivideWithRemainder64(void);
+
+/* exntos_wmi.c: the WMI consumer routines and the bridge's end in the
+   kernel (include/exwmibridge.h). */
+void      ExnStartWmiConsumer(void);                    /* DriverEntry, once */
+/* Windows XP's \KernelObjects\LowMemoryCondition / HighMemoryCondition
+   (exntos_memevents.c). */
+void      ExnStartMemoryConditionEvents(void);          /* DriverEntry, once */
+NTSTATUS  __stdcall ExnWmiOpenBlock(const void *guid, ULONG desiredAccess, PVOID *dataBlockObject);
+NTSTATUS  __stdcall ExnWmiQueryAllData(PVOID dataBlockObject, ULONG *inOutBufferSize, PVOID outBuffer);
+NTSTATUS  __stdcall ExnWmiSetNotificationCallback(PVOID object, PVOID callback, PVOID context);
+NTSTATUS  ExnWmiBridgeDeviceControl(PVOID irp, ULONG ioControlCode, PVOID systemBuffer, ULONG inputLength,
+                                    ULONG outputLength, PVOID fileObject, CHAR requestorMode);
+void      ExnWmiBridgeFileClosed(PVOID fileObject);
+
+/* modules/exntdll/exntdll_iptext.c, built into this driver too: Windows XP's
+   sixteen IPv4 / IPv6 text routines, one code for ntdll and the kernel as on
+   Windows XP. */
+NTSTATUS  __stdcall ExNtdllRtlIpv4StringToAddressA(const char *text, BOOLEAN strict, const char **terminator, PVOID address);
+NTSTATUS  __stdcall ExNtdllRtlIpv4StringToAddressW(const WCHAR *text, BOOLEAN strict, const WCHAR **terminator, PVOID address);
+NTSTATUS  __stdcall ExNtdllRtlIpv4StringToAddressExA(const char *text, BOOLEAN strict, PVOID address, USHORT *port);
+NTSTATUS  __stdcall ExNtdllRtlIpv4StringToAddressExW(const WCHAR *text, BOOLEAN strict, PVOID address, USHORT *port);
+NTSTATUS  __stdcall ExNtdllRtlIpv6StringToAddressA(const char *text, const char **terminator, PVOID address);
+NTSTATUS  __stdcall ExNtdllRtlIpv6StringToAddressW(const WCHAR *text, const WCHAR **terminator, PVOID address);
+NTSTATUS  __stdcall ExNtdllRtlIpv6StringToAddressExA(const char *text, PVOID address, ULONG *scopeId, USHORT *port);
+NTSTATUS  __stdcall ExNtdllRtlIpv6StringToAddressExW(const WCHAR *text, PVOID address, ULONG *scopeId, USHORT *port);
+char     *__stdcall ExNtdllRtlIpv4AddressToStringA(const void *address, char *text);
+WCHAR    *__stdcall ExNtdllRtlIpv4AddressToStringW(const void *address, WCHAR *text);
+NTSTATUS  __stdcall ExNtdllRtlIpv4AddressToStringExA(const void *address, USHORT port, char *text, ULONG *size);
+NTSTATUS  __stdcall ExNtdllRtlIpv4AddressToStringExW(const void *address, USHORT port, WCHAR *text, ULONG *size);
+char     *__stdcall ExNtdllRtlIpv6AddressToStringA(const void *address, char *text);
+WCHAR    *__stdcall ExNtdllRtlIpv6AddressToStringW(const void *address, WCHAR *text);
+NTSTATUS  __stdcall ExNtdllRtlIpv6AddressToStringExA(const void *address, ULONG scopeId, USHORT port, char *text,
+                                                     ULONG *size);
+NTSTATUS  __stdcall ExNtdllRtlIpv6AddressToStringExW(const void *address, ULONG scopeId, USHORT port, WCHAR *text,
+                                                     ULONG *size);
 
 #endif /* EXNTOS_H */

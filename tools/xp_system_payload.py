@@ -38,6 +38,23 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   without it); DirectX 9 programs import it.
     d3d8.dll      Windows XP's Direct3D 8 runtime (5.3.2600.5512), for
                   DirectX 8 programs.
+    httpapi.dll   Windows XP's HTTP Server API (5.1.2600.5512): HttpInitialize,
+                  HttpSetServiceConfiguration (URL reservations, SSL bindings),
+                  HttpCreateHttpHandle, HttpAddUrl, HttpReceiveHttpRequest,
+                  HttpSendHttpResponse and the rest. The .NET Framework's WCF
+                  registration (ServiceModelReg.exe, System.ServiceModel) and
+                  every HTTP Server API program need it. Its ntdll import
+                  Windows 2000 lacks (RtlInitUnicodeStringEx) is ExNtdll's,
+                  through the augmented ntdll.dll.
+    http.sys      Windows XP's HTTP driver (5.1.2600.5512), the kernel half of
+                  the HTTP Server API -- system32\\drivers, started on demand by
+                  httpapi.dll as the kernel driver service "HTTP". The kernel
+                  routines it imports that Windows 2000's kernel and HAL lack
+                  (push locks, in-stack queued spin locks, KeFlushQueuedDpcs,
+                  the WMI consumer routines, the IPv4 / IPv6 text routines and
+                  a few more) are ExNtos.sys's, published in the running
+                  kernel's and HAL's export tables
+                  (modules/exntos/exntos_exports.c).
     d3d8thk.dll   Windows XP's Direct3D kernel thunks (5.3.2600.5512), which
                   both import: OsThunkDd* / OsThunkD3d*, each passing straight
                   to gdi32!DdEntryN. Those 56 kernel entry points are ExGdi's
@@ -51,8 +68,10 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   installer's Section 10c).
 
 The files go into OUTPUT (default build/xp_system, git-ignored except for its
-PLACEHOLDER.txt); build/assemble_package.sh copies them into the package's
-xpsys\\ folder, and the installer puts each into system32 as a shared DLL: a
+PLACEHOLDER.txt; a driver into its drivers\\ folder); build/assemble_package.sh
+copies them into the package's xpsys\\ folder (xpsys\\drivers\\ for a driver),
+and the installer puts each into system32 (a driver into system32\\drivers,
+with its service: Section 10j of modules/exsetupgui/exwrapsetup.c) as a shared file: a
 copy of the same or a newer version another program installed is kept (an
 older one is updated), ExWrapper's use is counted under SharedDLLs, and the
 uninstaller removes the file only when no other program counts on it. (The
@@ -85,8 +104,9 @@ from xp_winsxs_payload import (PayloadError, check_file, expand_compressed,  # n
 REPOSITORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUTPUT = os.path.join(REPOSITORY, "build", "xp_system")
 
-# (file name in system32, its compressed name in the CD's I386 folder, the
-#  leading parts its fixed file version must have)
+# (file name in system32 -- "drivers/<name>" for system32\drivers --, its
+#  compressed name in the CD's I386 folder, the leading parts its fixed file
+#  version must have)
 PAYLOAD = (
     ("msvcp60.dll", "MSVCP60.DL_", (6,)),
     ("faultrep.dll", "FAULTREP.DL_", (5, 1, 2600)),
@@ -96,6 +116,8 @@ PAYLOAD = (
     ("d3d9.dll", "D3D9.DL_", (5, 3, 2600)),
     ("d3d8.dll", "D3D8.DL_", (5, 3, 2600)),
     ("d3d8thk.dll", "D3D8THK.DL_", (5, 3, 2600)),
+    ("httpapi.dll", "HTTPAPI.DL_", (5, 1, 2600)),
+    ("drivers/http.sys", "HTTP.SY_", (5, 1, 2600)),
 )
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD
@@ -152,8 +174,13 @@ def collect(source, workspace):
     files = {}
     for name, compressed_name, version_prefix in PAYLOAD:
         data = None
+        base_name = name.split("/")[-1]                 # a driver's file name on the media
         for folder in folders:
-            data = read_from_folder(folder, name, compressed_name)
+            data = read_from_folder(folder, base_name, compressed_name)
+            if data is None and "/" in name:            # an installed system32: its drivers folder
+                drivers = find_case_insensitive(folder, "drivers")
+                if drivers is not None:
+                    data = read_from_folder(drivers, base_name, compressed_name)
             if data is not None:
                 break
         if data is None:
@@ -167,13 +194,19 @@ def collect(source, workspace):
 
 
 def write_payload(files, output):
-    """Replace the payload under OUTPUT (its PLACEHOLDER.txt is kept)."""
+    """Replace the payload under OUTPUT (its PLACEHOLDER.txt is kept); a
+    driver goes into OUTPUT/drivers."""
     os.makedirs(output, exist_ok=True)
     for entry in os.listdir(output):
-        if entry != "PLACEHOLDER.txt":
-            os.remove(os.path.join(output, entry))
+        path = os.path.join(output, entry)
+        if entry == "drivers" and os.path.isdir(path):
+            shutil.rmtree(path)
+        elif entry != "PLACEHOLDER.txt":
+            os.remove(path)
     for name, (data, _) in files.items():
-        with open(os.path.join(output, name), "wb") as handle:
+        target = os.path.join(output, *name.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as handle:
             handle.write(data)
 
 

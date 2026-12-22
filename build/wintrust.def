@@ -10,3 +10,4 @@ EXPORTS
     CryptCATAdminReleaseCatalogContext@12
     CryptCATAdminReleaseContext@8
     CryptCATCatalogInfoFromContext@12
+    CatalogCompactHashDatabase@16

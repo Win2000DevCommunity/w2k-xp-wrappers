@@ -1,0 +1,343 @@
+/*============================================================================
+ * exntos_xpkernel.c -- smaller Windows XP kernel routines for Windows 2000,
+ *                      published in the kernel's export table by
+ *                      exntos_exports.c:
+ *                        KeFlushQueuedDpcs
+ *                        KeGetRecommendedSharedDataAlignment
+ *                        PsChargeProcessPoolQuota
+ *                        ExfInterlockedCompareExchange64
+ *                        InterlockedPushEntrySList
+ *                        _aulldvrm
+ *
+ * Each is Windows XP SP3's (ntoskrnl.exe / ntkrnlmp.exe 5.1.2600.5512,
+ * reverse engineered with their public symbols), over what Windows 2000's
+ * kernel exports.
+ *
+ * KeFlushQueuedDpcs -- returns once every DPC queued on any processor before
+ * the call has run. Windows XP's multiprocessor kernel raises the calling
+ * thread to priority 31 (HIGH_PRIORITY) and makes it run, by its affinity, on
+ * every other active processor in turn: a processor dispatches a thread only
+ * with its DPC queue drained, so having run there proves that processor's
+ * DPCs ran; the caller's own processor drained its queue when the caller's
+ * IRQL went below DISPATCH_LEVEL. Then the affinity and priority are put
+ * back. (Windows XP's uniprocessor kernel exports an empty routine: there is
+ * no other processor. The loop below finds none to visit on such a machine.)
+ *
+ * KeGetRecommendedSharedDataAlignment -- Windows XP's KeLargestCacheLine: 64
+ * bytes unless a processor reports larger lines, worked out by Windows XP's
+ * KiGetCacheInformation on every processor while the kernel starts. Here the
+ * same rules run on every processor when the driver starts:
+ *   - Intel (CPUID leaf 2): a descriptor byte of 0x22..0x29 (third-level
+ *     caches) or 0x79..0x7C (sectored second-level caches) means 128-byte
+ *     lines; the leaf is read as many times as its first byte asks, each
+ *     register only when its bit 31 is clear, its bytes from the lowest
+ *     (the very first byte -- the count -- skipped);
+ *   - AMD (CPUID 0x80000006): the second-level cache's line size (ECX bits
+ *     0..7);
+ *   - other processors: 64.
+ * The largest of the candidates and 64 is the answer.
+ *
+ * PsChargeProcessPoolQuota -- Windows XP's charge of pool quota to a process
+ * that RETURNS its failure (STATUS_QUOTA_EXCEEDED) where PsChargePoolQuota
+ * raises it; Windows XP's PsChargePoolQuota is in fact
+ * "status = PsChargeProcessPoolQuota(...); if it failed, ExRaiseStatus".
+ * Windows 2000's PsChargePoolQuota charges exactly what Windows XP's
+ * PsChargeProcessPoolQuota charges -- the process's quota block (raising its
+ * limit through the memory manager when it may), the process's usage and
+ * peak, nothing for the System process -- and raises the same status, so the
+ * routine is Windows 2000's charge with its exception caught and returned.
+ *
+ * ExfInterlockedCompareExchange64 -- the 64-bit compare-exchange (CMPXCHG8B)
+ * with the exchange and comperand passed by address: fastcall, ECX the
+ * destination, EDX the exchange value's address, the comperand's address on
+ * the stack; the old value in EDX:EAX.
+ *
+ * InterlockedPushEntrySList -- Windows XP's push onto an SLIST_HEADER without
+ * a lock argument: fastcall (ECX the list, EDX the entry), the old first
+ * entry returned. The list header is Windows 2000's own format (Next, Depth,
+ * Sequence), so a list pushed here and popped by Windows 2000's
+ * ExInterlockedPopEntrySList -- which is also Windows XP's
+ * InterlockedPopEntrySList, exntos_exports.c -- is one list. (Windows XP's
+ * ExInterlockedPushEntrySList drops its lock argument and falls into this
+ * very code; Windows 2000's keeps the argument on its stack frame, so the
+ * routine cannot be a second name of it.)
+ *
+ * _aulldvrm -- the C compiler's helper for an unsigned 64-bit division that
+ * needs both the quotient and the remainder: the dividend and the divisor on
+ * the stack (callee pops 16 bytes), the quotient in EDX:EAX, the remainder in
+ * EBX:ECX. Windows XP's kernel exports its copy of the C runtime's routine;
+ * the code below is that routine.
+ *============================================================================*/
+#include "exntos.h"
+
+#define HIGH_PRIORITY               31
+#define DEFAULT_LARGEST_CACHE_LINE  0x40     /* Windows XP's KeLargestCacheLine to start with */
+#define SECTORED_CACHE_LINE         0x80
+
+/*----------------------------------------------------------------------------
+ * KeFlushQueuedDpcs.
+ *--------------------------------------------------------------------------*/
+static ULONG CurrentProcessorNumber(void)
+{
+    UCHAR number;
+    __asm__ __volatile__("movb %%fs:0x51, %0" : "=q"(number));   /* KPCR.Number */
+    return number;
+}
+
+void __stdcall ExnFlushQueuedDpcs(void)
+{
+    PVOID thread = KeGetCurrentThread();
+    LONG oldPriority = KeSetPriorityThread(thread, HIGH_PRIORITY);
+    KAFFINITY othersToVisit = KeQueryActiveProcessors() & ~((KAFFINITY)1 << CurrentProcessorNumber());
+
+    if (othersToVisit != 0) {
+        do {
+            /* The scheduler moves this thread to one of them. */
+            KeSetSystemAffinityThread(othersToVisit);
+            othersToVisit &= ~((KAFFINITY)1 << CurrentProcessorNumber());
+        } while (othersToVisit != 0);
+        KeRevertToUserAffinityThread();
+    }
+    KeSetPriorityThread(thread, oldPriority);
+}
+
+/*----------------------------------------------------------------------------
+ * KeGetRecommendedSharedDataAlignment and the cache line it reports.
+ *--------------------------------------------------------------------------*/
+static ULONG g_largestCacheLine = DEFAULT_LARGEST_CACHE_LINE;
+
+typedef enum _CPU_VENDOR { CPU_VENDOR_OTHER, CPU_VENDOR_INTEL, CPU_VENDOR_AMD } CPU_VENDOR;
+
+typedef struct _CPUID_REGISTERS { ULONG Eax, Ebx, Ecx, Edx; } CPUID_REGISTERS;
+
+static BOOLEAN ProcessorHasCpuidInstruction(void)
+{
+    ULONG before, after;
+    __asm__ __volatile__("pushfl\n\tpopl %0\n\tmovl %0, %1\n\txorl $0x200000, %1\n\t"
+                         "pushl %1\n\tpopfl\n\tpushfl\n\tpopl %1\n\tpushl %0\n\tpopfl"
+                         : "=&r"(before), "=&r"(after));
+    return ((before ^ after) & 0x200000) != 0;          /* EFLAGS.ID can be toggled */
+}
+
+static void Cpuid(ULONG leaf, CPUID_REGISTERS *registers)
+{
+    __asm__ __volatile__("cpuid"
+                         : "=a"(registers->Eax), "=b"(registers->Ebx), "=c"(registers->Ecx), "=d"(registers->Edx)
+                         : "a"(leaf), "c"(0));
+}
+
+/* CPUID leaf 0's vendor string, compared as Windows XP's KiGetCpuVendor
+   compares it. */
+static CPU_VENDOR ThisProcessorsVendor(void)
+{
+    CPUID_REGISTERS registers;
+    if (!ProcessorHasCpuidInstruction()) return CPU_VENDOR_OTHER;
+    Cpuid(0, &registers);
+    /* "GenuineIntel": EBX "Genu", EDX "ineI", ECX "ntel". */
+    if (registers.Ebx == 0x756E6547UL && registers.Edx == 0x49656E69UL && registers.Ecx == 0x6C65746EUL)
+        return CPU_VENDOR_INTEL;
+    /* "AuthenticAMD": EBX "Auth", EDX "enti", ECX "cAMD". */
+    if (registers.Ebx == 0x68747541UL && registers.Edx == 0x69746E65UL && registers.Ecx == 0x444D4163UL)
+        return CPU_VENDOR_AMD;
+    return CPU_VENDOR_OTHER;
+}
+
+/* Does an Intel cache descriptor byte (CPUID leaf 2) stand for 128-byte
+   lines, by Windows XP's table? */
+static BOOLEAN IntelDescriptorHasSectoredLines(UCHAR descriptor)
+{
+    return (descriptor >= 0x22 && descriptor <= 0x29) || (descriptor >= 0x79 && descriptor <= 0x7C);
+}
+
+/* Windows XP's KiGetCacheInformation, the part that decides the largest
+   cache line, for the processor this thread runs on. */
+static ULONG ThisProcessorsLargestCacheLine(void)
+{
+    ULONG largest = DEFAULT_LARGEST_CACHE_LINE;
+    CPUID_REGISTERS registers;
+
+    switch (ThisProcessorsVendor()) {
+    case CPU_VENDOR_INTEL: {
+        ULONG passes = 1, pass, registerIndex;
+        BOOLEAN firstPass = TRUE;
+        Cpuid(0, &registers);
+        if (registers.Eax < 2) break;
+        for (pass = 0; pass < passes; pass++) {
+            ULONG values[4];
+            Cpuid(2, &registers);
+            values[0] = registers.Eax; values[1] = registers.Ebx;
+            values[2] = registers.Ecx; values[3] = registers.Edx;
+            if (firstPass) {
+                passes = values[0] & 0xFF;          /* how many times the leaf is to be read */
+                values[0] &= ~0xFFUL;               /* that byte is no descriptor           */
+                firstPass = FALSE;
+            }
+            for (registerIndex = 0; registerIndex < 4; registerIndex++) {
+                ULONG value = values[registerIndex];
+                if (value & 0x80000000UL) continue;  /* bit 31: the register holds no descriptors */
+                for (; value != 0; value >>= 8)
+                    if (IntelDescriptorHasSectoredLines((UCHAR)(value & 0xFF)) && largest < SECTORED_CACHE_LINE)
+                        largest = SECTORED_CACHE_LINE;
+            }
+        }
+        break;
+    }
+    case CPU_VENDOR_AMD:
+        Cpuid(0x80000000UL, &registers);
+        if (registers.Eax >= 0x80000006UL) {
+            Cpuid(0x80000006UL, &registers);
+            largest = registers.Ecx & 0xFF;     /* the second-level cache's line size */
+        }
+        break;
+    default:
+        break;
+    }
+    return largest;
+}
+
+void ExnLearnLargestCacheLine(void)
+{
+    KAFFINITY active = KeQueryActiveProcessors(), processor;
+    for (processor = 1; processor != 0; processor <<= 1) {
+        ULONG candidate;
+        if ((active & processor) == 0) continue;
+        KeSetSystemAffinityThread(processor);
+        candidate = ThisProcessorsLargestCacheLine();
+        if (candidate > g_largestCacheLine) g_largestCacheLine = candidate;
+    }
+    KeRevertToUserAffinityThread();
+}
+
+ULONG __stdcall ExnGetRecommendedSharedDataAlignment(void)
+{
+    return g_largestCacheLine;
+}
+
+/*----------------------------------------------------------------------------
+ * PsChargeProcessPoolQuota.
+ *--------------------------------------------------------------------------*/
+NTSTATUS __stdcall ExnChargeProcessPoolQuota(PVOID process, int poolType, ULONG_PTR amount)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    __try {
+        PsChargePoolQuota(process, poolType, amount);
+    } __except (1 /* EXCEPTION_EXECUTE_HANDLER */) {
+        status = (NTSTATUS)_exception_code();
+    }
+    return status;
+}
+
+/*----------------------------------------------------------------------------
+ * ExfInterlockedCompareExchange64, InterlockedPushEntrySList, _aulldvrm:
+ * register conventions no C compiler produces, so the routines are written
+ * as Windows XP's are, in assembly.
+ *--------------------------------------------------------------------------*/
+__asm__(
+    ".text\n"
+
+    /* LONGLONG FASTCALL ExfInterlockedCompareExchange64(LONGLONG volatile *Destination,  ECX
+                                                         PLONGLONG Exchange,              EDX
+                                                         PLONGLONG Comperand)             [esp+4] */
+    ".globl @ExnInterlockedCompareExchange64@12\n"
+    "@ExnInterlockedCompareExchange64@12:\n"
+    "    pushl  %ebx\n"
+    "    pushl  %ebp\n"
+    "    movl   %ecx, %ebp\n"               /* the destination                          */
+    "    movl   (%edx), %ebx\n"             /* ECX:EBX = the exchange value             */
+    "    movl   4(%edx), %ecx\n"
+    "    movl   12(%esp), %edx\n"           /* EDX:EAX = the comperand                   */
+    "    movl   (%edx), %eax\n"
+    "    movl   4(%edx), %edx\n"
+    "    lock cmpxchg8b (%ebp)\n"           /* EDX:EAX = the old value either way        */
+    "    popl   %ebp\n"
+    "    popl   %ebx\n"
+    "    ret    $4\n"
+
+    /* PSINGLE_LIST_ENTRY FASTCALL InterlockedPushEntrySList(PSLIST_HEADER ListHead,       ECX
+                                                             PSINGLE_LIST_ENTRY ListEntry)  EDX */
+    ".globl @ExnInterlockedPushEntrySList@8\n"
+    "@ExnInterlockedPushEntrySList@8:\n"
+    "    pushl  %ebx\n"
+    "    pushl  %ebp\n"
+    "    movl   %ecx, %ebp\n"               /* the list header                           */
+    "    movl   %edx, %ebx\n"               /* the new first entry                       */
+    "    movl   4(%ebp), %edx\n"            /* EDX:EAX = the header as it is now         */
+    "    movl   (%ebp), %eax\n"
+    "1:  movl   %eax, (%ebx)\n"             /* the entry points at the old first one     */
+    "    leal   0x10001(%edx), %ecx\n"      /* depth + 1, sequence + 1                   */
+    "    lock cmpxchg8b (%ebp)\n"           /* header = entry, if nobody changed it      */
+    "    jnz    1b\n"                       /* else EDX:EAX is the new header: again     */
+    "    popl   %ebp\n"
+    "    popl   %ebx\n"
+    "    ret\n"                             /* EAX: the old first entry                  */
+
+    /* unsigned __int64 _aulldvrm(unsigned __int64 dividend, unsigned __int64 divisor):
+       quotient in EDX:EAX, remainder in EBX:ECX, 16 bytes of arguments popped.
+       [esp+8] dividend low, [esp+0xC] dividend high, [esp+0x10] divisor low,
+       [esp+0x14] divisor high (after the push of ESI). */
+    ".globl _ExnUnsignedDivideWithRemainder64\n"
+    "_ExnUnsignedDivideWithRemainder64:\n"
+    "    pushl  %esi\n"
+    "    movl   0x14(%esp), %eax\n"         /* divisor high                              */
+    "    orl    %eax, %eax\n"
+    "    jnz    2f\n"
+    /* The divisor fits in 32 bits: two divisions. */
+    "    movl   0x10(%esp), %ecx\n"         /* divisor low                               */
+    "    movl   0xC(%esp), %eax\n"          /* dividend high                             */
+    "    xorl   %edx, %edx\n"
+    "    divl   %ecx\n"                     /* EAX = quotient high, EDX = carry           */
+    "    movl   %eax, %ebx\n"
+    "    movl   8(%esp), %eax\n"            /* dividend low                              */
+    "    divl   %ecx\n"                     /* EAX = quotient low                        */
+    "    movl   %eax, %esi\n"
+    /* The remainder as dividend - quotient * divisor, like the general case. */
+    "    movl   %ebx, %eax\n"
+    "    mull   0x10(%esp)\n"
+    "    movl   %eax, %ecx\n"
+    "    movl   %esi, %eax\n"
+    "    mull   0x10(%esp)\n"
+    "    addl   %ecx, %edx\n"
+    "    jmp    4f\n"
+    /* A 64-bit divisor: shift both until the divisor fits, divide, correct
+       the estimate by one if it was too large. */
+    "2:  movl   %eax, %ecx\n"               /* ECX:EBX = divisor                         */
+    "    movl   0x10(%esp), %ebx\n"
+    "    movl   0xC(%esp), %edx\n"          /* EDX:EAX = dividend                        */
+    "    movl   8(%esp), %eax\n"
+    "3:  shrl   $1, %ecx\n"
+    "    rcrl   $1, %ebx\n"
+    "    shrl   $1, %edx\n"
+    "    rcrl   $1, %eax\n"
+    "    orl    %ecx, %ecx\n"
+    "    jnz    3b\n"
+    "    divl   %ebx\n"
+    "    movl   %eax, %esi\n"               /* the quotient estimate                     */
+    "    mull   0x14(%esp)\n"               /* estimate * divisor high                   */
+    "    movl   %eax, %ecx\n"
+    "    movl   0x10(%esp), %eax\n"
+    "    mull   %esi\n"                     /* estimate * divisor low                    */
+    "    addl   %ecx, %edx\n"               /* EDX:EAX = estimate * divisor              */
+    "    jc     5f\n"                       /* overflowed: the estimate is one too large */
+    "    cmpl   0xC(%esp), %edx\n"
+    "    ja     5f\n"
+    "    jb     6f\n"
+    "    cmpl   8(%esp), %eax\n"
+    "    jbe    6f\n"
+    "5:  decl   %esi\n"
+    "    subl   0x10(%esp), %eax\n"         /* product -= divisor                        */
+    "    sbbl   0x14(%esp), %edx\n"
+    "6:  xorl   %ebx, %ebx\n"               /* the quotient fits in 32 bits              */
+    /* EDX:EAX = quotient * divisor; remainder = dividend - that. */
+    "4:  subl   8(%esp), %eax\n"
+    "    sbbl   0xC(%esp), %edx\n"
+    "    negl   %edx\n"
+    "    negl   %eax\n"
+    "    sbbl   $0, %edx\n"
+    "    movl   %edx, %ecx\n"               /* EBX:ECX = remainder, EDX:EAX = quotient   */
+    "    movl   %ebx, %edx\n"
+    "    movl   %ecx, %ebx\n"
+    "    movl   %eax, %ecx\n"
+    "    movl   %esi, %eax\n"
+    "    popl   %esi\n"
+    "    ret    $16\n"
+);

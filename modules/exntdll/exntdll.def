@@ -94,10 +94,6 @@ EXPORTS
     RtlIpv6StringToAddressW=ExNtdllRtlIpv6StringToAddressW
     RtlIpv6StringToAddressExA=ExNtdllRtlIpv6StringToAddressExA
     RtlIpv6StringToAddressExW=ExNtdllRtlIpv6StringToAddressExW
-    RtlInitUnicodeStringEx=ExNtdllRtlInitUnicodeStringEx
-    RtlValidateUnicodeString=ExNtdllRtlValidateUnicodeString
-    RtlFindCharInUnicodeString=ExNtdllRtlFindCharInUnicodeString
-    RtlDuplicateUnicodeString=ExNtdllRtlDuplicateUnicodeString
     RtlHashUnicodeString=ExNtdllRtlHashUnicodeString
     RtlGetLengthWithoutTrailingPathSeperators=ExNtdllRtlGetLengthWithoutTrailingPathSeperators
     RtlNtStatusToDosErrorNoTeb=ExNtdllRtlNtStatusToDosErrorNoTeb

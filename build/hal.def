@@ -1,0 +1,12 @@
+;============================================================================
+; hal.def -- the Windows 2000 HAL exports ExNtos.sys imports (modules/exntos/:
+; the IRQL and spin lock routines of Windows XP's in-stack queued spin locks
+; and of the WMI bridge). Import library:
+; llvm-dlltool -m i386 -k -d hal.def -l hal.lib
+;============================================================================
+LIBRARY HAL.dll
+EXPORTS
+@KfRaiseIrql@4
+@KfLowerIrql@4
+@KfAcquireSpinLock@4
+@KfReleaseSpinLock@8

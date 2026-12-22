@@ -45,22 +45,14 @@
  *============================================================================*/
 #include "exntos.h"
 
-__declspec(dllimport) NTSTATUS __stdcall ZwOpenKey(HANDLE *key, ULONG desiredAccess, OBJECT_ATTRIBUTES *attributes);
-__declspec(dllimport) NTSTATUS __stdcall ZwQueryValueKey(HANDLE key, UNICODE_STRING *valueName, ULONG informationClass,
-                                                         PVOID information, ULONG length, ULONG *resultLength);
-/* A privilege's LUID, passed by value as SeSinglePrivilegeCheck takes it. */
-typedef struct _EXN_PRIVILEGE_LUID { ULONG LowPart; LONG HighPart; } EXN_PRIVILEGE_LUID;
-__declspec(dllimport) BOOLEAN  __stdcall SeSinglePrivilegeCheck(EXN_PRIVILEGE_LUID privilegeValue, CHAR previousMode);
+/* ZwOpenKey / ZwQueryValueKey and their constants, SeSinglePrivilegeCheck and
+   its EXN_PRIVILEGE_LUID: exntos.h. */
 
 #define DEBUG_FILTER_COMPONENT_COUNT      95           /* XP's KdComponentTableSize */
 #define DEBUG_FILTER_DEFAULT_COMPONENT    0xFFFFFFFFUL /* DPFLTR_DEFAULT_ID         */
 #define DEBUG_FILTER_HIGHEST_SHIFTED      31
 #define DEBUG_FILTER_WIN2000_DEFAULT      1UL          /* Kd_WIN2000_Mask at boot   */
 #define SE_DEBUG_PRIVILEGE_VALUE          20
-#define KEY_QUERY_VALUE_ACCESS            0x0001UL
-#define KEY_VALUE_PARTIAL_INFORMATION_CLASS 2
-#define OBJ_CASE_INSENSITIVE_ATTRIBUTE    0x00000040UL
-#define OBJ_KERNEL_HANDLE_ATTRIBUTE       0x00000200UL
 #define STATUS_INVALID_PARAMETER_1_       ((NTSTATUS)0xC00000EFL)
 #define STATUS_ACCESS_DENIED_             ((NTSTATUS)0xC0000022L)
 
@@ -100,7 +92,7 @@ void ExnLoadDebugFilter(void)
     memset(&attributes, 0, sizeof(attributes));
     attributes.Length = sizeof(attributes);
     attributes.ObjectName = &name;
-    attributes.Attributes = OBJ_CASE_INSENSITIVE_ATTRIBUTE | OBJ_KERNEL_HANDLE_ATTRIBUTE;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
     if (!NT_SUCCESS(ZwOpenKey(&key, KEY_QUERY_VALUE_ACCESS, &attributes))) return;
     for (index = 0; index < VALUE_NAME_COUNT; index++) {
         ULONG information[8];               /* KEY_VALUE_PARTIAL_INFORMATION: index, type, length, data */

@@ -55,3 +55,25 @@ IoFileObjectType DATA
 ZwOpenKey@12
 ZwQueryValueKey@24
 SeSinglePrivilegeCheck@12
+KeInitializeEvent@12
+KeSetEvent@12
+KeSetEventBoostPriority@8
+KeSetPriorityThread@8
+PsChargePoolQuota@12
+ObCreateObjectType@16
+ObCreateObject@36
+ObInsertObject@24
+ExQueueWorkItem@8
+IoReleaseCancelSpinLock@4
+@KefAcquireSpinLockAtDpcLevel@4
+@KefReleaseSpinLockFromDpcLevel@4
+ZwCreateDirectoryObject@12
+ZwCreateEvent@20
+KeReadStateEvent@4
+KeClearEvent@4
+PsCreateSystemThread@28
+RtlCreateSecurityDescriptor@8
+RtlCreateAcl@12
+RtlAddAccessAllowedAce@16
+RtlSetDaclSecurityDescriptor@16
+ExEventObjectType DATA

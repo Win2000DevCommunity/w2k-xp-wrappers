@@ -78,6 +78,18 @@
  * callback -- set once, at load, as Windows XP SP2's and Vista's kernels set
  * it (exntos_cookie.c). It stays set when the driver stops.
  *
+ * WINDOWS XP'S KERNEL EXPORTS
+ * ---------------------------
+ * The names Windows XP's kernel and HAL export and Windows 2000's do not, as
+ * far as the drivers ExWrapper brings need them -- Windows XP's http.sys, the
+ * HTTP Server API's driver: push locks, in-stack queued spin locks,
+ * KeFlushQueuedDpcs, KeGetRecommendedSharedDataAlignment,
+ * PsChargeProcessPoolQuota, the IPv4 / IPv6 text routines, the kernel-mode
+ * WMI consumer routines and a few more -- each with Windows XP's code,
+ * published in the running kernel's and HAL's own export tables
+ * (exntos_exports.c), which the kernel's loader binds drivers against. Once
+ * published they stay, with the driver, until the restart.
+ *
  * BUILD
  * -----
  * build/build.sh: clang for i686 with no MMX/SSE code generation (kernel code
@@ -230,7 +242,16 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     *(PVOID *)((UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_UNLOAD) = (PVOID)ExnUnload;
     ExnInitializeSystemCookie();            /* before the first user-mode program */
     ExnLoadDebugFilter();                   /* Windows XP's debug-print filter, from the registry */
+    ExnStartMemoryConditionEvents();        /* \KernelObjects\{Low,High}MemoryCondition, before any
+                                               demand-start driver (http.sys) or program looks */
     ApplyProcessorFeatures();
+    /* Windows XP's kernel exports for drivers built for Windows XP: what
+       their routines need first, then the names (the service controller
+       starts no demand-start driver before the system-start ones). */
+    ExnLearnLargestCacheLine();
+    ExnLearnSpinLockFlavours();
+    ExnStartWmiConsumer();
+    ExnPublishKernelExports();
     ExnStartInformationDevice(driverObject);
     ExnStartFastSystemCalls();
     return STATUS_SUCCESS;

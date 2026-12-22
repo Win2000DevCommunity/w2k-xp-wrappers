@@ -28,3 +28,7 @@ EXPORTS
     RpcErrorEndEnumeration=ExRpcrt4_RpcErrorEndEnumeration
     RpcErrorSaveErrorInfo=ExRpcrt4_RpcErrorSaveErrorInfo
     RpcErrorLoadErrorInfo=ExRpcrt4_RpcErrorLoadErrorInfo
+    ; Windows XP's RpcServerUnregisterIfEx (exrpcrt4_unregister.c): the
+    ; interface unregistered and its strict context handles destroyed on every
+    ; association (.NET Framework's WPF: milcore.dll 3.0, WPFFontCache 4.0)
+    RpcServerUnregisterIfEx=ExRpcrt4_RpcServerUnregisterIfEx

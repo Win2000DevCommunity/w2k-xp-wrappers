@@ -29,7 +29,11 @@
     * ExWrapper's kernel-mode part, ExNtos.sys -> system32\drivers, the
       system-start kernel driver service "ExNtos": what Windows XP's kernel
       does for every program that no user-mode code can do (Windows XP's
-      processor feature SSE2 in the shared user data; Section 10g).
+      processor feature SSE2 in the shared user data, Windows XP's kernel
+      exports for XP drivers; Section 10g).
+    * Windows XP's HTTP Server API, when the media carries it: httpapi.dll and
+      http.sys (Section 10c) and the demand-start kernel driver service
+      "HTTP" as Windows XP has it (Section 10j).
     * The OS-version spoofer's resident (ExCompat via AppInit_DLLs) and the
       Local Service / Network Service account host service (ExSvcHost).
     * Windows XP's side-by-side assemblies, when the media carries them (GDI+
@@ -78,8 +82,10 @@
       winsxs\    -> Windows XP's own side-by-side assemblies (GDI+ and the
                     system default), mirrored into the WinSxS store (optional)
       xpsys\     -> Windows XP system32 files Windows 2000 lacks (msvcp60.dll,
-                    faultrep.dll, credui.dll, the Direct3D 9 runtime, ...),
-                    installed as shared DLLs (optional; Section 10c)
+                    faultrep.dll, credui.dll, the Direct3D 9 runtime,
+                    httpapi.dll, ...) and, in xpsys\drivers\, drivers
+                    (http.sys) for system32\drivers, installed as shared files
+                    (optional; Sections 10c and 10j)
   The installer processes whatever files it finds in those folders, so the set
   can change without touching this code; it records what it did in the registry
   so the uninstaller can reverse it without the original media.
@@ -2388,12 +2394,19 @@ static BOOL IsDirect3DRuntimeFile(const WCHAR *name)
 }
 
 /* The payload's files: the DLLs and programs tools/xp_system_payload.py takes
-   from the XP media (the folder can also hold its PLACEHOLDER.txt). */
+   from the XP media (the folder can also hold its PLACEHOLDER.txt) -- and, in
+   its drivers\ folder, the drivers. */
 static BOOL IsXpSystemPayloadFile(const WCHAR *name)
 {
     ULONG length = WLen(name);
     return length > 4 && (WSameFileName(name + length - 4, L".dll") ||
                           WSameFileName(name + length - 4, L".exe"));
+}
+
+static BOOL IsXpDriverPayloadFile(const WCHAR *name)
+{
+    ULONG length = WLen(name);
+    return length > 4 && WSameFileName(name + length - 4, L".sys");
 }
 
 /* faultrep.dll's event sources, as Windows XP registers them (hivesys.inf):
@@ -2513,17 +2526,97 @@ static void RemoveFaultrepEventSources(HKEY record)
     if (record) RegSetDword(record, L"XpEventSourceCount", 0);
 }
 
+/* The state of one InstallXpSystemFiles run, shared by its two passes (the
+   system32 files, then the drivers). */
+typedef struct _XPSYS_INSTALL_STATE {
+    HKEY  Record;
+    int   EarlierCount;                                      /* names an earlier install holds */
+    WCHAR Earlier[XPSYS_MAX_FILES][MAX_PATH];
+    WCHAR EarlierVersion[XPSYS_MAX_FILES][XPSYS_VERSION_TEXT_CHARS];
+    BOOL  EarlierStillShipped[XPSYS_MAX_FILES];
+    int   Recorded;                                          /* names this install holds */
+    BOOL  FaultrepHeld;
+} XPSYS_INSTALL_STATE;
+
+/* One payload file: sourcePath on the media, its place under system32
+   (relativeName: "msvcp60.dll", "drivers\http.sys"). */
+static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sourcePath, const WCHAR *relativeName)
+{
+    static WCHAR target[520], heldVersion[XPSYS_VERSION_TEXT_CHARS];
+    BOOL present, heldBefore = FALSE, kept = FALSE, done, anotherProgramsRuntime;
+    ULONG p = 0;
+    int i;
+
+    PathJoin(target, g_sysDir, relativeName);
+    for (i = 0; i < state->EarlierCount; i++)
+        if (state->Earlier[i][0] && WSameFileName(state->Earlier[i], relativeName)) {
+            heldBefore = TRUE;
+            state->EarlierStillShipped[i] = TRUE;
+        }
+
+    present = FileExists(target);
+    /* A Direct3D runtime file ExWrapper did not put there: not touched, not
+       counted, not recorded. */
+    anotherProgramsRuntime = present && !heldBefore && IsDirect3DRuntimeFile(relativeName);
+    if (!present)
+        done = CopyFileW(sourcePath, target, TRUE);
+    else if (!anotherProgramsRuntime && CompareFileVersions(sourcePath, target) > 0)
+        done = CopyOne(sourcePath, target);                  /* an older copy: updated */
+    else
+        done = kept = TRUE;                                   /* the same or a newer one: kept */
+
+    /* "   msvcp60.dll 6.2.3104.0 ... Done" -- the version now serving. */
+    WAppendAscii(g_line, &p, "   ");
+    WAppend(g_line, &p, relativeName);
+    AppendFileVersion(g_line, &p, kept ? target : sourcePath);
+    WAppendAscii(g_line, &p, " ... ");
+    WAppend(g_line, &p, ExLangGet(done ? EX_STR_DONE : EX_STR_FAILED));
+    LogAppend(g_line);
+
+    if (!done) g_problems++;
+    if (anotherProgramsRuntime) return;                      /* that program's own copy */
+    if (done && !heldBefore) SharedDllAddReference(target, present);
+    if ((done || heldBefore) && state->Record && state->Recorded < XPSYS_MAX_FILES) {
+        /* the name, and the version ExWrapper's reference counts: the media's
+           copy when ExWrapper put it there (a swap the file in use defers to
+           the restart included), else the one found */
+        FileVersionText(done && !kept ? sourcePath : target, heldVersion);
+        RegRecordItem(state->Record, "XpSysFileVersion", state->Recorded, heldVersion);
+        RegRecordItem(state->Record, "XpSysFile", state->Recorded++, relativeName);
+    }
+    if ((done || heldBefore) && WSameFileName(relativeName, L"faultrep.dll")) state->FaultrepHeld = TRUE;
+}
+
+/* Every payload file of one media folder: the DLLs and programs of xpsys\,
+   or the drivers of xpsys\drivers\ (relativePrefix "drivers\"). */
+static void InstallXpSystemFolder(XPSYS_INSTALL_STATE *state, const WCHAR *mediaFolder, const WCHAR *relativePrefix,
+                                  BOOL drivers)
+{
+    static WCHAR search[520], source[520], relativeName[MAX_PATH];
+    static WIN32_FIND_DATAW found;
+    HANDLE find;
+
+    PathJoin(search, mediaFolder, L"*.*");
+    find = FindFirstFileW(search, &found);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        ULONG p = 0;
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (drivers ? !IsXpDriverPayloadFile(found.cFileName) : !IsXpSystemPayloadFile(found.cFileName)) continue;
+        PathJoin(source, mediaFolder, found.cFileName);
+        WAppend(relativeName, &p, relativePrefix);
+        WAppend(relativeName, &p, found.cFileName);
+        relativeName[p] = 0;
+        InstallOneXpSystemFile(state, source, relativeName);
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+}
+
 static void InstallXpSystemFiles(HKEY record)
 {
-    static WCHAR mediaFolder[520], search[520], source[520], target[520];
-    static WCHAR earlier[XPSYS_MAX_FILES][MAX_PATH];         /* names an earlier install holds */
-    static WCHAR earlierVersion[XPSYS_MAX_FILES][XPSYS_VERSION_TEXT_CHARS];   /* ... and the versions */
-    static WCHAR heldVersion[XPSYS_VERSION_TEXT_CHARS];
-    static BOOL  earlierStillShipped[XPSYS_MAX_FILES];
-    static WIN32_FIND_DATAW found;
-    int earlierCount, i, recorded = 0;
-    BOOL faultrepHeld = FALSE;
-    HANDLE find;
+    static WCHAR mediaFolder[520], mediaDrivers[520];
+    static XPSYS_INSTALL_STATE state;
+    int i;
 
     PathJoin(mediaFolder, g_mediaDir, L"xpsys");
     /* Media built without the user's XP media carries no xpsys\ folder: what an
@@ -2532,80 +2625,38 @@ static void InstallXpSystemFiles(HKEY record)
 
     /* The names an earlier installation holds a reference for (read before the
        record is rewritten). */
-    earlierCount = (int)RegGetExWrapperDword(L"XpSysFileCount");
-    if (earlierCount > XPSYS_MAX_FILES) earlierCount = XPSYS_MAX_FILES;
-    for (i = 0; i < earlierCount; i++) {
+    state.Record = record;
+    state.Recorded = 0;
+    state.FaultrepHeld = FALSE;
+    state.EarlierCount = (int)RegGetExWrapperDword(L"XpSysFileCount");
+    if (state.EarlierCount > XPSYS_MAX_FILES) state.EarlierCount = XPSYS_MAX_FILES;
+    for (i = 0; i < state.EarlierCount; i++) {
         WCHAR valueName[32]; ULONG p = 0;
         WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)i);
-        RegGetExWrapperSz(valueName, earlier[i], MAX_PATH);
+        RegGetExWrapperSz(valueName, state.Earlier[i], MAX_PATH);
         p = 0;
         WAppendAscii(valueName, &p, "XpSysFileVersion"); WAppendUInt(valueName, &p, (unsigned)i);
-        RegGetExWrapperSz(valueName, earlierVersion[i], XPSYS_VERSION_TEXT_CHARS);
-        earlierStillShipped[i] = FALSE;
+        RegGetExWrapperSz(valueName, state.EarlierVersion[i], XPSYS_VERSION_TEXT_CHARS);
+        state.EarlierStillShipped[i] = FALSE;
     }
 
-    PathJoin(search, mediaFolder, L"*.*");
-    find = FindFirstFileW(search, &found);
-    if (find != INVALID_HANDLE_VALUE) {
-        do {
-            BOOL present, heldBefore = FALSE, kept = FALSE, done, anotherProgramsRuntime;
-            ULONG p = 0;
-            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            if (!IsXpSystemPayloadFile(found.cFileName)) continue;
-            PathJoin(source, mediaFolder, found.cFileName);
-            PathJoin(target, g_sysDir, found.cFileName);
-            for (i = 0; i < earlierCount; i++)
-                if (earlier[i][0] && WSameFileName(earlier[i], found.cFileName)) {
-                    heldBefore = TRUE;
-                    earlierStillShipped[i] = TRUE;
-                }
-
-            present = FileExists(target);
-            /* A Direct3D runtime file ExWrapper did not put there: not touched,
-               not counted, not recorded. */
-            anotherProgramsRuntime = present && !heldBefore && IsDirect3DRuntimeFile(found.cFileName);
-            if (!present)
-                done = CopyFileW(source, target, TRUE);
-            else if (!anotherProgramsRuntime && CompareFileVersions(source, target) > 0)
-                done = CopyOne(source, target);              /* an older copy: updated */
-            else
-                done = kept = TRUE;                           /* the same or a newer one: kept */
-
-            /* "   msvcp60.dll 6.2.3104.0 ... Done" -- the version now serving. */
-            WAppendAscii(g_line, &p, "   ");
-            WAppend(g_line, &p, found.cFileName);
-            AppendFileVersion(g_line, &p, kept ? target : source);
-            WAppendAscii(g_line, &p, " ... ");
-            WAppend(g_line, &p, ExLangGet(done ? EX_STR_DONE : EX_STR_FAILED));
-            LogAppend(g_line);
-
-            if (!done) g_problems++;
-            if (anotherProgramsRuntime) continue;            /* that program's own copy */
-            if (done && !heldBefore) SharedDllAddReference(target, present);
-            if ((done || heldBefore) && record && recorded < XPSYS_MAX_FILES) {
-                /* the name, and the version ExWrapper's reference counts: the
-                   media's copy when ExWrapper put it there (a swap the file in
-                   use defers to the restart included), else the one found */
-                FileVersionText(done && !kept ? source : target, heldVersion);
-                RegRecordItem(record, "XpSysFileVersion", recorded, heldVersion);
-                RegRecordItem(record, "XpSysFile", recorded++, found.cFileName);
-            }
-            if ((done || heldBefore) && WSameFileName(found.cFileName, L"faultrep.dll"))
-                faultrepHeld = TRUE;
-        } while (FindNextFileW(find, &found));
-        FindClose(find);
-    }
+    /* system32's files, then system32\drivers's (Section 10j gives a driver
+       its service). */
+    InstallXpSystemFolder(&state, mediaFolder, L"", FALSE);
+    PathJoin(mediaDrivers, mediaFolder, L"drivers");
+    if (DirExists(mediaDrivers)) InstallXpSystemFolder(&state, mediaDrivers, L"drivers\\", TRUE);
 
     /* A file an earlier installation added that this media no longer carries:
        its reference is given back like at uninstall. */
-    for (i = 0; i < earlierCount; i++)
-        if (earlier[i][0] && !earlierStillShipped[i]) ReleaseXpSystemFile(earlier[i], earlierVersion[i]);
+    for (i = 0; i < state.EarlierCount; i++)
+        if (state.Earlier[i][0] && !state.EarlierStillShipped[i])
+            ReleaseXpSystemFile(state.Earlier[i], state.EarlierVersion[i]);
 
-    if (record) RegSetDword(record, L"XpSysFileCount", (DWORD)recorded);
+    if (record) RegSetDword(record, L"XpSysFileCount", (DWORD)state.Recorded);
 
     /* faultrep.dll's event sources follow ExWrapper's hold on faultrep.dll. */
-    if (faultrepHeld) InstallFaultrepEventSources(record);
-    else              RemoveFaultrepEventSources(record);
+    if (state.FaultrepHeld) InstallFaultrepEventSources(record);
+    else                    RemoveFaultrepEventSources(record);
 }
 
 /* Uninstall: give back every reference InstallXpSystemFiles recorded; a file is
@@ -3854,6 +3905,102 @@ static void RemoveCrashHandler(void)
 }
 
 /*===========================================================================
+  Section 10j -- Windows XP's HTTP Server API: the "HTTP" driver service.
+
+  The HTTP Server API is httpapi.dll (user mode) over http.sys (the kernel
+  HTTP listener), both Windows XP SP3's own, taken from the user's XP media
+  into xpsys\ and xpsys\drivers\ and put into system32 and system32\drivers
+  by Section 10c. httpapi.dll starts the driver on demand (StartService of the
+  service "HTTP" when a program first opens the HTTP Server API), so the
+  service must exist as Windows XP has it:
+      Type 1 (SERVICE_KERNEL_DRIVER), Start 3 (SERVICE_DEMAND_START),
+      ErrorControl 1, ImagePath "System32\Drivers\HTTP.sys",
+      DisplayName "HTTP"
+  -- created here when ExWrapper holds http.sys (Section 10c's record) and no
+  service of that name exists. The kernel routines http.sys imports that
+  Windows 2000 lacks are ExNtos.sys's (Section 10g), which runs from boot,
+  long before any program can start the HTTP service.
+
+  The service counts as ExWrapper's only when this step created it
+  ("HttpService" in the install record); another program's is left alone.
+  The uninstall stops the driver -- it unloads once no program uses the HTTP
+  Server API any more; otherwise it stays until the restart -- and deletes the
+  service; Section 10c's record removes http.sys and httpapi.dll.
+===========================================================================*/
+#define HTTP_SERVICE_NAME           L"HTTP"
+#define HTTP_SERVICE_DISPLAY_NAME   L"HTTP"
+#define HTTP_DRIVER_RELATIVE_NAME   L"drivers\\http.sys"
+/* ImagePath as Windows XP writes it: relative to the Windows folder,
+   whatever its name and drive. */
+#define HTTP_SERVICE_IMAGE_PATH     L"System32\\Drivers\\HTTP.sys"
+#define SERVICE_DEMAND_START_       0x00000003UL
+
+/* Does ExWrapper hold system32\drivers\http.sys (Section 10c recorded it)? */
+static BOOL HoldsHttpDriver(void)
+{
+    static WCHAR name[MAX_PATH];
+    int i, count = (int)RegGetExWrapperDword(L"XpSysFileCount");
+    for (i = 0; i < count && i < XPSYS_MAX_FILES; i++) {
+        WCHAR valueName[32]; ULONG p = 0;
+        WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)i);
+        if (RegGetExWrapperSz(valueName, name, MAX_PATH) && WSameFileName(name, HTTP_DRIVER_RELATIVE_NAME))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void InstallHttpService(HKEY record)
+{
+    BOOL ours = RegGetExWrapperDword(L"HttpService") == 1;
+    HANDLE manager, service;
+
+    if (!HoldsHttpDriver()) return;                         /* a package without the XP media's http.sys */
+    manager = OpenSCManagerW(0, 0, SC_MANAGER_ALL_ACCESS_);
+    if (manager == 0) { TrustLog("http service: no service controller"); return; }
+    service = OpenServiceW(manager, HTTP_SERVICE_NAME, SERVICE_ALL_ACCESS_);
+    if (service != 0) {
+        /* Ours from an earlier installation (kept as it is: httpapi.dll
+           starts it when needed), or another program's (left alone). */
+        TrustLog(ours ? "http service: kept" : "http service: belongs to another program; kept");
+        CloseServiceHandle(service);
+    } else {
+        service = CreateServiceW(manager, HTTP_SERVICE_NAME, HTTP_SERVICE_DISPLAY_NAME, SERVICE_ALL_ACCESS_,
+                                 SERVICE_KERNEL_DRIVER_, SERVICE_DEMAND_START_, SERVICE_ERROR_NORMAL_,
+                                 HTTP_SERVICE_IMAGE_PATH, 0, 0, 0, 0, 0);
+        ours = service != 0;
+        TrustLog(ours ? "http service: created" : "http service: could not be created");
+        if (!ours) g_problems++;
+        if (service != 0) CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+    if (record) RegSetDword(record, L"HttpService", ours ? 1u : 0u);
+}
+
+static void RemoveHttpService(void)
+{
+    HANDLE manager, service;
+    SERVICE_STATUS_ status;
+    int wait;
+
+    if (RegGetExWrapperDword(L"HttpService") != 1) return;
+    manager = OpenSCManagerW(0, 0, SC_MANAGER_ALL_ACCESS_);
+    if (manager == 0) return;
+    service = OpenServiceW(manager, HTTP_SERVICE_NAME, SERVICE_ALL_ACCESS_);
+    if (service != 0) {
+        /* The driver unloads when no program uses it; one still in use stays
+           until the restart (its file goes then: Section 10c). */
+        if (ControlService(service, SERVICE_CONTROL_STOP_, &status))
+            for (wait = 0; wait < 50; wait++) {
+                if (QueryServiceStatus(service, &status) && status.currentState == SERVICE_STOPPED_) break;
+                Sleep(100);
+            }
+        TrustLog(DeleteService(service) ? "http service: removed" : "http service: could not be removed");
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's dialog/message strings live in per-language resource
@@ -3955,6 +4102,9 @@ static void DoInstall(void)
     InstallNetworkLocationAwareness(rec);
     /* ... and the kernel-mode part, ExNtos.sys (Section 10g). */
     InstallKernelDriver(rec);
+    /* ... and the HTTP Server API's driver service, "HTTP", for the http.sys
+       of Step 1c (Section 10j). */
+    InstallHttpService(rec);
     /* ... and Windows XP's session-change notifications: ExWinlogon.dll as a
        winlogon notification package (Section 10h). */
     InstallSessionNotifications(rec);
@@ -4515,6 +4665,7 @@ static void DoUninstall(void)
     }
     RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
+    RemoveHttpService();                                   /* Section 10j */
     RemoveKernelDriver();                                  /* Section 10g */
     RemoveSessionNotifications();                          /* Section 10h */
     RemoveCrashHandler();                                  /* Section 10i */

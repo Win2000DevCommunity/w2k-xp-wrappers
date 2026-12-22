@@ -232,6 +232,26 @@
 #   XPSETUPT.EXE       on-target test of setupapi's Windows XP names: the
 #                      renamed functions (Windows 2000's own) and ExSetup's
 #                      catalog, global-flag, policy-channel and admin code
+#   CATRMT.EXE         on-target test of Windows XP's CryptCATAdminRemoveCatalog
+#                      and CryptCATAdminResolveCatalogPath (wintrust -> ExTrust):
+#                      a genuine catalog added to the driver catalogs under a
+#                      test name, resolved, removed, and XP's edge answers
+#   RPCUNRT.EXE        on-target test of Windows XP's RpcServerUnregisterIfEx
+#                      (rpcrt4 -> ExRpcrt4): an RPC server and its own client on
+#                      ncalrpc and loopback TCP, an interface's strict context
+#                      handles destroyed and the others kept
+#   LOGONEXT.EXE       on-target test of Windows XP's LogonUserExW / LogonUserExA
+#                      (advapi32 -> ExAdvapi), run as LocalSystem by a temporary
+#                      service of its own: logons of a temporary account with
+#                      the profile, the logon SID and the quota limits
+#   XPKTEST.EXE        on-target test of Windows XP's kernel exports, which
+#   XPKTEST.SYS        ExNtos.sys publishes (push locks, in-stack queued spin
+#                      locks, KeFlushQueuedDpcs, the WMI consumer routines over
+#                      ExSvcHost's WMI bridge, ...): the driver imports XP's
+#                      names, so it loads only when the kernel exports them
+#   HTTPAPIT.EXE       on-target test of Windows XP's HTTP Server API
+#                      (httpapi.dll and http.sys from the XP media): a URL
+#                      reservation round trip and one loopback request
 #   ADSSDT.EXE         on-target test of Windows XP's activeds #29 / #30
 #                      (activeds.dll -> ExAds): security descriptors between
 #                      their binary form and ADSI's objects, each result's
@@ -436,6 +456,18 @@ TRACE_GUIDS_TEST_BINARY="$REPO_DIR/build/tracegtest.exe"
 [ -f "$TRACE_GUIDS_TEST_BINARY" ] || fail "missing $TRACE_GUIDS_TEST_BINARY (run build/build.sh)"
 XP_SETUPAPI_TEST_BINARY="$REPO_DIR/build/xpsetupapitest.exe"
 [ -f "$XP_SETUPAPI_TEST_BINARY" ] || fail "missing $XP_SETUPAPI_TEST_BINARY (run build/build.sh)"
+CATALOG_REMOVE_TEST_BINARY="$REPO_DIR/build/catremovetest.exe"
+[ -f "$CATALOG_REMOVE_TEST_BINARY" ] || fail "missing $CATALOG_REMOVE_TEST_BINARY (run build/build.sh)"
+RPC_UNREGISTER_TEST_BINARY="$REPO_DIR/build/rpcunregistertest.exe"
+[ -f "$RPC_UNREGISTER_TEST_BINARY" ] || fail "missing $RPC_UNREGISTER_TEST_BINARY (run build/build.sh)"
+LOGON_USER_EX_TEST_BINARY="$REPO_DIR/build/logonuserextest.exe"
+[ -f "$LOGON_USER_EX_TEST_BINARY" ] || fail "missing $LOGON_USER_EX_TEST_BINARY (run build/build.sh)"
+XP_KERNEL_EXPORTS_TEST_BINARY="$REPO_DIR/build/xpkexportstest.exe"
+[ -f "$XP_KERNEL_EXPORTS_TEST_BINARY" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_BINARY (run build/build.sh)"
+XP_KERNEL_EXPORTS_TEST_DRIVER="$REPO_DIR/build/xpkexportstest.sys"
+[ -f "$XP_KERNEL_EXPORTS_TEST_DRIVER" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_DRIVER (run build/build.sh)"
+HTTP_API_TEST_BINARY="$REPO_DIR/build/httpapitest.exe"
+[ -f "$HTTP_API_TEST_BINARY" ] || fail "missing $HTTP_API_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
 UXTHEME_TEST_BINARY="$REPO_DIR/build/uxthemetest.exe"
@@ -580,6 +612,12 @@ mcopy -o -i "$FAT_TARGET" "$XP_MSVCRT3_TEST_BINARY"          "::/XPMSV3T.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_NTDLL3_TEST_BINARY"           "::/XPNTD3T.EXE"
 mcopy -o -i "$FAT_TARGET" "$TRACE_GUIDS_TEST_BINARY"         "::/TRACEGT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_SETUPAPI_TEST_BINARY"         "::/XPSETUPT.EXE"
+mcopy -o -i "$FAT_TARGET" "$CATALOG_REMOVE_TEST_BINARY"      "::/CATRMT.EXE"
+mcopy -o -i "$FAT_TARGET" "$RPC_UNREGISTER_TEST_BINARY"      "::/RPCUNRT.EXE"
+mcopy -o -i "$FAT_TARGET" "$LOGON_USER_EX_TEST_BINARY"       "::/LOGONEXT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
+mcopy -o -i "$FAT_TARGET" "$HTTP_API_TEST_BINARY"            "::/HTTPAPIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_BINARY"             "::/UXTHEMET.EXE"

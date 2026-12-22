@@ -1,0 +1,70 @@
+;============================================================================
+; xpktest_ntoskrnl.def -- what test/xpkexportstest_driver.c (XPKTEST.SYS)
+; imports from ntoskrnl.exe: Windows XP's kernel exports under test (which
+; Windows 2000's kernel has only once ExNtos.sys published them) and the
+; Windows 2000 routines the test uses besides. Import library:
+; llvm-dlltool -m i386 -k -d xpktest_ntoskrnl.def -l xpktest_ntoskrnl.lib
+;============================================================================
+LIBRARY ntoskrnl.exe
+EXPORTS
+; Windows XP's, under test
+@ExfAcquirePushLockExclusive@4
+@ExfAcquirePushLockShared@4
+@ExfReleasePushLock@4
+@KeAcquireInStackQueuedSpinLockAtDpcLevel@8
+@KeReleaseInStackQueuedSpinLockFromDpcLevel@4
+KeFlushQueuedDpcs@0
+KeGetRecommendedSharedDataAlignment@0
+PsChargeProcessPoolQuota@12
+@ExfInterlockedCompareExchange64@12
+@InterlockedPushEntrySList@8
+@InterlockedPopEntrySList@4
+_aulldvrm
+PsGetCurrentProcess@0
+PsGetCurrentThread@0
+IoWMIOpenBlock@12
+IoWMIQueryAllData@12
+IoWMISetNotificationCallback@12
+RtlIpv4AddressToStringA@8
+RtlIpv4AddressToStringExA@16
+RtlIpv4StringToAddressA@16
+RtlIpv6AddressToStringW@8
+RtlIpv6StringToAddressA@12
+RtlIpv6StringToAddressExW@16
+; Windows 2000's and XP's
+@ExInterlockedPopEntrySList@8
+@IofCompleteRequest@8
+@ObfDereferenceObject@4
+ExAllocatePoolWithTag@12
+ExFreePool@4
+IoCreateDevice@28
+IoCreateSymbolicLink@8
+IoDeleteDevice@4
+IoDeleteSymbolicLink@4
+IoGetCurrentProcess@0
+IoWMIRegistrationControl@8
+IoWMIWriteEvent@4
+KeEnterCriticalRegion@0
+KeGetCurrentThread@0
+KeInitializeDpc@12
+KeInitializeEvent@12
+KeInsertQueueDpc@12
+KeLeaveCriticalRegion@0
+KeQueryActiveProcessors@0
+KeQuerySystemTime@4
+KeSetEvent@12
+KeSetTargetProcessorDpc@8
+KeWaitForSingleObject@20
+ObReferenceObjectByHandle@24
+PsCreateSystemThread@28
+PsInitialSystemProcess DATA
+PsReturnPoolQuota@12
+PsTerminateSystemThread@4
+RtlInitUnicodeString@8
+ZwClose@4
+memcpy
+memset
+_except_handler3
+@KefAcquireSpinLockAtDpcLevel@4
+@KefReleaseSpinLockFromDpcLevel@4
+ZwOpenEvent@12

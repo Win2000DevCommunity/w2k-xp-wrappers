@@ -76,6 +76,9 @@ __declspec(dllimport) BOOL    WINAPI SetConsoleCtrlHandler(CTRL_HANDLER, BOOL);
 __declspec(dllimport) BOOL    WINAPI GenerateConsoleCtrlEvent(DWORD, DWORD);
 __declspec(dllimport) BOOL    WINAPI GetConsoleScreenBufferInfo(HANDLE, CONSOLE_SCREEN_BUFFER_INFO_ *);
 __declspec(dllimport) BOOL    WINAPI ReadConsoleOutputCharacterW(HANDLE, LPWSTR, DWORD, CONSOLE_COORD, PDWORD);
+__declspec(dllimport) BOOL    WINAPI GetConsoleMode(HANDLE, PDWORD);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
+__declspec(dllimport) BOOL    WINAPI DuplicateHandle(HANDLE, HANDLE, HANDLE, HANDLE *, DWORD, BOOL, DWORD);
 
 #define GENERIC_READ_             0x80000000UL
 #define GENERIC_WRITE_            0x40000000UL
@@ -156,6 +159,23 @@ static void Report(const char *prefix, BOOL passed, const char *check)
     Put(check);
 }
 
+/* For the record: the console handles a process holds (3, 7, 11, ... --
+   the console server's handle table, index * 4 + 3), each with its kind:
+   I an input buffer, O a screen buffer (GetConsoleMode answers for both; a
+   screen buffer also answers GetConsoleScreenBufferInfo). A process attached
+   to a console holds what Windows XP's attach gives it. */
+static void PutConsoleHandles(void)
+{
+    DWORD index, mode;
+    for (index = 0; index < 12; index++) {
+        HANDLE handle = (HANDLE)(ULONG_PTR)(index * 4 + 3);
+        CONSOLE_SCREEN_BUFFER_INFO_ info;
+        if (!GetConsoleMode(handle, &mode)) continue;
+        Put(" "); PutDecimal(index * 4 + 3);
+        Put(GetConsoleScreenBufferInfo(handle, &info) ? "O" : "I");
+    }
+}
+
 /*---------------------------------------------------------------------------
   Command-line helpers.
 ---------------------------------------------------------------------------*/
@@ -209,6 +229,8 @@ static BOOL WINAPI CtrlHandler(DWORD controlType)
     return FALSE;
 }
 
+#define DUPLICATE_SAME_ACCESS_  0x00000002UL
+
 static const char kChild[] = "ATTACHC-CHILD:";
 
 static void ReportAttach(const char *check, BOOL expectedResult, DWORD expectedError, BOOL result, DWORD error)
@@ -249,6 +271,7 @@ static int ChildMain(const WCHAR *arguments)
     error = GetLastError();
     ReportAttach("attach-parent", TRUE, 0, result, error);
 
+    Put(kChild); Put(" INFO console-handles"); PutConsoleHandles(); EndLine();
     window = GetConsoleWindow();
     Report(kChild, window != NULL && (DWORD)(ULONG_PTR)window == parentWindow, "console-window");
     Put(" window="); PutHex((DWORD)(ULONG_PTR)window); Put(" parent="); PutHex(parentWindow); EndLine();
@@ -357,6 +380,27 @@ static int ParentMain(void)
     Put("ATTACHC: parent pid "); PutDecimal(GetCurrentProcessId()); Put(" console window ");
     PutHex((DWORD)(ULONG_PTR)window); EndLine();
     Report("ATTACHC:", window != NULL, "parent-has-console"); EndLine();
+    Put("ATTACHC: INFO parent-console-handles"); PutConsoleHandles(); EndLine();
+    /* Windows XP's attach (SrvAttachConsole) gives the child the parent's
+       inheritable console handles, slot for slot, and names 3, 7 and 11 its
+       standard handles -- so 7 must be an output handle in the parent. A
+       command prompt that ran a redirected command before this one keeps
+       standard output elsewhere (cmd saves the handle as a duplicate, 15, and
+       frees 7): Windows XP's child then finds no handle 7 either
+       (WriteConsoleW: ERROR_INVALID_HANDLE, on XP SP3 as on Windows 2000).
+       The parent puts its output back in slot 7 first -- a duplicate takes
+       the console's first free slot -- so the checks see XP's attach, not
+       the history of the command prompt. */
+    {
+        DWORD mode;
+        HANDLE duplicate = NULL;
+        if (!GetConsoleMode((HANDLE)7, &mode) &&
+            DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_OUTPUT_HANDLE_), GetCurrentProcess(), &duplicate,
+                            0, TRUE, DUPLICATE_SAME_ACCESS_)) {
+            Put("ATTACHC: INFO parent-output-duplicated-to "); PutDecimal((DWORD)(ULONG_PTR)duplicate);
+            PutConsoleHandles(); EndLine();
+        }
+    }
 
     GetModuleFileNameW(NULL, program, 519);
     GetTempPathW(400, logPath);

@@ -411,6 +411,77 @@ __attribute__((naked)) EXCORE_API ULONG WINAPI ExCoreGuardedCall(EXCORE_GUARDED_
 }
 
 /*===========================================================================
+  ExCoreGuardedCallFiltered -- routine(argument) under an exception handler
+  that asks a filter first, as __except (filter(GetExceptionCode())) does.
+
+  The registration is ExCoreGuardedCall's with the filter after it:
+
+      +0  next registration               +16 where to resume (after the call)
+      +4  ExCoreGuardedCallFilteredHandler +20 the exception's code (0: none)
+      +8  ESP of the registration          +24 the filter
+      +12 EBP of ExCoreGuardedCallFiltered
+
+  The handler gives an unwind straight back (ExceptionContinueSearch), passes
+  an exception the filter declines on to the next registration
+  (ExceptionContinueSearch), resumes one the filter asks to continue
+  (ExceptionContinueExecution, nothing changed) and otherwise redirects to the
+  resume address exactly as ExCoreGuardedCall's handler does. The filter runs
+  on the faulting thread's stack, as a compiler-generated filter does.
+===========================================================================*/
+typedef struct EXCORE_FILTERED_GUARD_REGISTRATION {
+    EXCORE_GUARD_REGISTRATION Guard;           /* the layout ExCoreGuardedCall uses */
+    EXCORE_EXCEPTION_FILTER   Filter;
+} EXCORE_FILTERED_GUARD_REGISTRATION;
+
+int __cdecl ExCoreGuardedCallFilteredHandler(const DWORD *exceptionRecord,
+                                             EXCORE_FILTERED_GUARD_REGISTRATION *registration,
+                                             BYTE *context, PVOID dispatcherContext)
+{
+    LONG verdict;
+    if ((exceptionRecord[1] & EXCORE_EXCEPTION_UNWINDING) != 0) return 1;
+    verdict = registration->Filter(exceptionRecord[0]);
+    if (verdict == EXCORE_EXCEPTION_CONTINUE_EXECUTION) return 0;   /* resume at the fault         */
+    if (verdict != EXCORE_EXCEPTION_EXECUTE_HANDLER) return 1;      /* not ours: search further out */
+    return ExCoreGuardedCallHandler(exceptionRecord, &registration->Guard, context, dispatcherContext);
+}
+
+__attribute__((naked)) EXCORE_API ULONG WINAPI ExCoreGuardedCallFiltered(EXCORE_GUARDED_ROUTINE routine,
+                                                                        void *argument,
+                                                                        EXCORE_EXCEPTION_FILTER filter)
+{
+    __asm__ volatile (
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "subl $28, %esp\n\t"                    /* EXCORE_FILTERED_GUARD_REGISTRATION */
+        "movl %fs:0, %eax\n\t"
+        "movl %eax, 0(%esp)\n\t"                /* Next                             */
+        "movl $_ExCoreGuardedCallFilteredHandler, 4(%esp)\n\t"
+        "movl %esp, 8(%esp)\n\t"                /* SavedStack                       */
+        "movl %ebp, 12(%esp)\n\t"               /* SavedFrame                       */
+        "movl $1f, 16(%esp)\n\t"                /* ResumeAddress                    */
+        "movl $0, 20(%esp)\n\t"                 /* ExceptionCode                    */
+        "movl 16(%ebp), %eax\n\t"
+        "movl %eax, 24(%esp)\n\t"               /* Filter                           */
+        "movl %esp, %fs:0\n\t"                  /* linked                           */
+        "pushl 12(%ebp)\n\t"                    /* argument                         */
+        "call *8(%ebp)\n\t"                     /* routine (cdecl)                  */
+        "addl $4, %esp\n"
+        "1:\n\t"                                /* here too after an exception      */
+        "movl 0(%esp), %ecx\n\t"
+        "movl %ecx, %fs:0\n\t"                  /* unlinked                         */
+        "movl 20(%esp), %eax\n\t"               /* the exception's code, or 0       */
+        "addl $28, %esp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret $12\n");
+}
+
+/*===========================================================================
   In-memory import redirection.
 
   Several ExWrapper modules route one call site of a loaded image to their own

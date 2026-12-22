@@ -1,0 +1,16 @@
+;============================================================================
+; xpktest_hal.def -- what test/xpkexportstest_driver.c (XPKTEST.SYS) imports
+; from HAL.dll: Windows XP's in-stack queued spin locks under test, and the
+; Windows 2000 routines the test uses besides. Import library:
+; llvm-dlltool -m i386 -k -d xpktest_hal.def -l xpktest_hal.lib
+;============================================================================
+LIBRARY HAL.dll
+EXPORTS
+@KeAcquireInStackQueuedSpinLock@8
+@KeReleaseInStackQueuedSpinLock@4
+@KfRaiseIrql@4
+@KfLowerIrql@4
+KeGetCurrentIrql@0
+KeStallExecutionProcessor@4
+@KfAcquireSpinLock@4
+@KfReleaseSpinLock@8

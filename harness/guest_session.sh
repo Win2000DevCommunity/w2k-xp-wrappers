@@ -23,6 +23,8 @@
 VM_DIR="${VM_DIR:-/home/claude/vm}"
 QEMU_BINARY="${QEMU_BINARY:-qemu-system-i386}"
 QMP_SOCKET="${QMP_SOCKET:-$VM_DIR/mon-fresh.sock}"     # the socket drive.py / qf.py use
+export QMP_SOCKET                                         # drive.py reads it
+GDB_PORT="${EXW_GDB_PORT:-1234}"                          # QEMU's gdb stub (a second instance: another port)
 GUEST_DRIVER="$REPO_DIR/harness/drive.py"
 QMP_HELPER="$REPO_DIR/diagnostics/qf.py"
 
@@ -65,8 +67,8 @@ disk_image_format() {
 # (setsid), so a monitoring script can stop and restart without taking the VM
 # down; then wait until the boot settles (C: reads stop growing once the logon
 # screen is idle). EXW_PROCESSORS processors (default 1: the masters were
-# installed with the uniprocessor HAL). A gdb stub listens on :1234 (-s) for
-# live debugging.
+# installed with the uniprocessor HAL). A gdb stub listens on :$GDB_PORT
+# (EXW_GDB_PORT, default 1234) for live debugging.
 start_guest() {
     local system_image="$1" data_image="$2" previous_read=-1 stable_samples=0 sample current_read
     : > "$SERIAL_LOG"; rm -f "$QMP_SOCKET"
@@ -75,7 +77,7 @@ start_guest() {
         -drive file="$system_image",if=ide,index=0,media=disk,format="$(disk_image_format "$system_image")" \
         -drive file="$data_image",if=ide,index=1,media=disk,format=raw \
         -boot order=c -vga cirrus -display none -rtc base=localtime \
-        -usb -device usb-tablet -s ${QEMU_EXTRA_ARGS:-} \
+        -usb -device usb-tablet -gdb tcp::"$GDB_PORT" ${QEMU_EXTRA_ARGS:-} \
         -qmp unix:"$QMP_SOCKET",server,nowait \
         -serial file:"$SERIAL_LOG" > "$QEMU_STDERR_LOG" 2>&1 < /dev/null &
     echo $! > "$QEMU_PID_FILE"

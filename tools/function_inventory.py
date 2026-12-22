@@ -130,6 +130,7 @@ SECTION_MODULES = {
     'exurlmon': 'ExUrlmon.dll', 'exdbghelp': 'ExDbghelp.dll', 'exspool': 'ExSpool.dll',
     'exversion': 'ExVersion.dll', 'exads': 'ExAds.dll', 'exhid': 'ExHid.dll',
     'exwbem': 'ExWbem.dll', 'exwmiutils': 'wmiutils.dll', 'excore': 'ExCore.dll',
+    'extrust': 'ExTrust.dll',
 }
 
 # Sections appended to FUNCTIONS.md for modules it did not describe yet:
@@ -141,6 +142,13 @@ NEW_SECTIONS = {
                    "OSPP.VBS uses them. Programs reach them through COM (the installer "
                    "registers the classes); the DLL's own exports are the COM server's entry "
                    "points."),
+    'extrust': ("wintrust.dll, Windows XP's catalog administrator functions",
+                "Windows XP's removal of an installed catalog and its path resolution "
+                "(CryptCATAdminRemoveCatalog, CryptCATAdminResolveCatalogPath) over Windows "
+                "2000's own catalog store: Windows XP's package installer, update.exe -- in the "
+                "Windows Imaging Component the .NET Framework 3.0 installs -- removes the "
+                "catalog it installed to trust its own INF with them. The augmented wintrust "
+                "forwards both names."),
     'excore': ("ExCore.dll, the modules' shared core (ExWrapper's own interface)",
                "The helpers every module shares -- the ANSI/UTF-16 conversions in the "
                "system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the "
@@ -157,7 +165,7 @@ TABLE_ROW_MODULES = {
     'ExOleaut': 'ExOleaut.dll', 'ExUrlmon': 'ExUrlmon.dll', 'ExCrypt': 'ExCrypt.dll',
     'ExNls': 'ExNls.dll', 'ExDbghelp': 'ExDbghelp.dll', 'ExSpool': 'ExSpool.dll',
     'ExAds': 'ExAds.dll', 'ExHid': 'ExHid.dll', 'ExVersion': 'ExVersion.dll',
-    'ExW2kSvc': 'ExW2kSvc.dll',
+    'ExW2kSvc': 'ExW2kSvc.dll', 'ExTrust': 'ExTrust.dll',
 }
 
 MARKER_BEGIN = '<!-- function-inventory:%s:begin (written by tools/function_inventory.py) -->'

@@ -19,15 +19,16 @@
  * It resolves the ExAdvapi functions with GetProcAddress so it needs no import
  * library and degrades to a clean error if ExAdvapi.dll is absent.
  *
- * As the one ExWrapper component that runs for the life of the system, it also
- * keeps two things Windows XP's kernel does and the Windows 2000 kernel lacks:
- * the memory-resource condition events (exsvchost_memcond.c), and ending a
- * job's processes when the job's last handle is closed, for the jobs whose
- * limits include JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (exsvchost_jobclose.c --
- * Chromium's sandbox, Steam's web helper); and it runs what Windows XP's
- * "Nla" service runs: Network Location Awareness, the service half of the
- * NS_NLA name space (exsvchost_nla.c -- Chromium asks it whether the machine
- * is connected to a network).
+ * As the one ExWrapper component that runs for the life of the system in user
+ * mode, it also ends a job's processes when the job's last handle is closed,
+ * for the jobs whose limits include JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+ * (exsvchost_jobclose.c -- Chromium's sandbox, Steam's web helper), which the
+ * Windows 2000 kernel cannot do; it runs what Windows XP's "Nla" service runs:
+ * Network Location Awareness, the service half of the NS_NLA name space
+ * (exsvchost_nla.c -- Chromium asks it whether the machine is connected to a
+ * network); and it answers ExNtos.sys's kernel-mode WMI consumer routines from
+ * Windows 2000's WMI service (exsvchost_wmibridge.c). (Windows XP's
+ * memory-resource condition events are ExNtos.sys's, as XP's kernel's.)
  *
  * Usage:
  *     ExSvcHost.exe /install     register as a LocalSystem auto-start service,
@@ -115,11 +116,6 @@ typedef HANDLE (WINAPI *PFN_CreateThread)(void *sa, DWORD stack, void *startAddr
    each Stop function waits at most 5 seconds (they end at once in practice). */
 #define EXS_THREADS_STOP_WAIT_HINT    10000u
 
-/* The memory-resource condition events (exsvchost_memcond.c). Their thread
-   ends with the stop event; the Stop function waits for it. */
-void ExsStartMemoryConditionMonitor(HANDLE stopEvent);
-void ExsStopMemoryConditionMonitor(void);
-
 /* Windows XP's kill-on-job-close (exsvchost_jobclose.c). Its two threads end
    with the stop event; the Stop function waits for them. */
 void ExsStartJobCloseGuardian(HANDLE stopEvent);
@@ -128,6 +124,13 @@ void ExsStopJobCloseGuardian(void);
 /* Windows XP's Network Location Awareness service (exsvchost_nla.c). */
 BOOL ExsStartNetworkLocationAwareness(void);
 void ExsStopNetworkLocationAwareness(void);
+
+/* The WMI bridge: Windows 2000's WMI answers for Windows XP's kernel-mode WMI
+   consumer routines in ExNtos.sys (exsvchost_wmibridge.c,
+   include/exwmibridge.h). Its thread ends with the stop event; the Stop
+   function waits for it. */
+void ExsStartWmiBridge(HANDLE stopEvent);
+void ExsStopWmiBridge(void);
 
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
@@ -253,10 +256,9 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        Office's osppsvc) can always start without a per-install bring-up. */
     ExsEstablishAccountBase();
 
-    /* Keep Windows XP's low/high memory-resource condition events, which the
-       Windows 2000 kernel lacks, for CreateMemoryResourceNotification
-       (exsvchost_memcond.c, include/exmemcond.h). */
-    ExsStartMemoryConditionMonitor(g_stopEvent);
+    /* (Windows XP's low/high memory-resource condition events are the
+       kernel's, as on XP: ExNtos.sys keeps \KernelObjects\LowMemoryCondition
+       and HighMemoryCondition -- modules/exntos/exntos_memevents.c.) */
 
     /* End the processes of a job whose limits include Windows XP's
        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE when its last handle is closed, which
@@ -269,6 +271,12 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        (ExWsock's NSPStartup) asks which networks the machine is connected to
        and when that changes (exsvchost_nla.c, include/exnla.h). */
     ExsStartNetworkLocationAwareness();
+
+    /* Answer the kernel-mode WMI consumers of drivers built for Windows XP
+       (http.sys's traffic control among them) from Windows 2000's WMI
+       service, which holds Windows 2000's WMI registrations
+       (exsvchost_wmibridge.c, include/exwmibridge.h). */
+    ExsStartWmiBridge(g_stopEvent);
 
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;
@@ -284,15 +292,15 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
     WaitForSingleObject(g_stopEvent, EXS_INFINITE);
 
     /* Orderly shutdown: complete the programs' NLA notifications (they learn
-       the service is gone); let the job guardian and the memory-condition
-       monitor finish -- their threads wait on the stop event, which must not
+       the service is gone); let the WMI bridge and the job guardian finish --
+       their threads wait on the stop event, which must not
        be closed while they do, or they would find their wait failing instead
        of ending; stop the children we launched; then report stopped. */
     ExsReport(EXS_SERVICE_STOP_PENDING, 2, 3000);
     ExsStopNetworkLocationAwareness();
     ExsReport(EXS_SERVICE_STOP_PENDING, 3, EXS_THREADS_STOP_WAIT_HINT);
+    ExsStopWmiBridge();
     ExsStopJobCloseGuardian();
-    ExsStopMemoryConditionMonitor();
     for (i = 0; i < g_childCount; i++) {
         if (g_children[i] != (HANDLE)0) {
             TerminateProcess(g_children[i], 0);

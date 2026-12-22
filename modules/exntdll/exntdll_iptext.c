@@ -10,7 +10,9 @@
  * code); Windows 2000 has none of them. ExNtdll exports them, the augmented
  * ntdll forwards the sixteen names here (so a program that imports them from
  * ntdll or looks them up there finds them, as on Windows XP), and ExWsock's
- * getaddrinfo reads numeric host names with them.
+ * getaddrinfo reads numeric host names with them. ExNtos.sys builds this very
+ * file as well (EXNTOS_KERNEL_BUILD) and publishes the sixteen in the
+ * kernel's export table, for drivers built for Windows XP (http.sys).
  *
  * Reverse engineered from Windows XP SP3's ntoskrnl.exe and ntdll.dll
  * (5.1.2600.5512, with their public symbols) and held to Windows XP's ntdll
@@ -82,10 +84,30 @@
  * neither form has a length limit Windows XP does not have. Ports and
  * addresses are in network byte order, as in Winsock.
  *============================================================================*/
+#ifdef EXNTOS_KERNEL_BUILD
+/* ExNtos.sys builds this file too: Windows XP's kernel exports the same
+   sixteen routines (modules/exntos/exntos_exports.c). The few user-mode
+   types the file uses, over the driver's own header. */
+#include "exntos.h"
+typedef UCHAR         BYTE;
+typedef int           BOOL;
+typedef unsigned int  SIZE_T;
+typedef const char   *PCSTR;
+typedef char         *PSTR;
+typedef const WCHAR  *PCWSTR;
+typedef WCHAR        *PWSTR;
+typedef ULONG        *PULONG;
+#define WINAPI        __stdcall
+#else
 #include "excore.h"
+#endif
 
+#ifndef STATUS_SUCCESS
 #define STATUS_SUCCESS            ((NTSTATUS)0x00000000)
+#endif
+#ifndef STATUS_INVALID_PARAMETER
 #define STATUS_INVALID_PARAMETER  ((NTSTATUS)0xC000000D)
+#endif
 
 #define IPV4_ADDRESS_BYTES   4
 #define IPV6_ADDRESS_BYTES   16

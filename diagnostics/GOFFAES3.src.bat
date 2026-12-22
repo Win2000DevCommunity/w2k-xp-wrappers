@@ -380,6 +380,26 @@ if exist %SRC%\TRACEGT.EXE echo GAES3-TRACEG-RC=%errorlevel% >COM1
 rem     setupapi's Windows XP names: the renamed functions and ExSetup's Windows XP code
 if exist %SRC%\XPSETUPT.EXE %SRC%\XPSETUPT.EXE
 if exist %SRC%\XPSETUPT.EXE echo GAES3-XPSETUP-RC=%errorlevel% >COM1
+rem     wintrust's Windows XP catalog administrator functions (-> ExTrust): a
+rem     catalog added to the driver catalogs, resolved and removed again
+if exist %SRC%\CATRMT.EXE %SRC%\CATRMT.EXE
+if exist %SRC%\CATRMT.EXE echo GAES3-CATRMT-RC=%errorlevel% >COM1
+rem     rpcrt4's Windows XP RpcServerUnregisterIfEx (-> ExRpcrt4): an RPC server
+rem     and its own client, an interface's strict context handles destroyed
+if exist %SRC%\RPCUNRT.EXE %SRC%\RPCUNRT.EXE
+if exist %SRC%\RPCUNRT.EXE echo GAES3-RPCUNRT-RC=%errorlevel% >COM1
+rem     advapi32's Windows XP LogonUserExW / LogonUserExA (-> ExAdvapi), as
+rem     LocalSystem through a temporary service of the test's own
+if exist %SRC%\LOGONEXT.EXE %SRC%\LOGONEXT.EXE
+if exist %SRC%\LOGONEXT.EXE echo GAES3-LOGONEXT-RC=%errorlevel% >COM1
+rem     Windows XP's kernel exports (ExNtos.sys): XPKTEST.SYS imports XP's names
+rem     and is loaded as a demand-start driver; the WMI checks go through
+rem     ExSvcHost's WMI bridge
+if exist %SRC%\XPKTEST.EXE %SRC%\XPKTEST.EXE
+if exist %SRC%\XPKTEST.EXE echo GAES3-XPKTEST-RC=%errorlevel% >COM1
+rem     Windows XP's HTTP Server API (httpapi.dll and http.sys from the XP media)
+if exist %SRC%\HTTPAPIT.EXE %SRC%\HTTPAPIT.EXE
+if exist %SRC%\HTTPAPIT.EXE echo GAES3-HTTPAPI-RC=%errorlevel% >COM1
 rem     uxtheme.dll (ExUxTheme) as Windows XP's uxtheme answers with no visual
 rem     style: the export table, OpenThemeData, the window properties, the
 rem     parent background, the system values, EnableTheming (the user's setting

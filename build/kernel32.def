@@ -414,3 +414,5 @@ SleepEx@8
     IsDBCSLeadByteEx@8
     ReadConsoleA@20
     ReadConsoleInputA@16
+    MoveFileW@8
+    MoveFileExW@12

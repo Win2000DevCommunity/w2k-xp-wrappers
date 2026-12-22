@@ -274,6 +274,18 @@ else
     echo "    tools/xp_system_payload.py)"
 fi
 [ -f "$XP_SYSTEM/PLACEHOLDER.txt" ] && cp -f "$XP_SYSTEM/PLACEHOLDER.txt" "$DIST/xpsys/"
+# Windows XP's drivers (xpsys\drivers\ -> system32\drivers, each with its
+# kernel driver service as Windows XP has it: the installer's Section 10e):
+# http.sys, the HTTP Server API's driver.
+rm -rf "$DIST/xpsys/drivers"
+xp_driver_count=0
+for xp_driver_file in "$XP_SYSTEM"/drivers/*.sys; do
+    [ -f "$xp_driver_file" ] || continue
+    mkdir -p "$DIST/xpsys/drivers"
+    cp -f "$xp_driver_file" "$DIST/xpsys/drivers/"
+    xp_driver_count=$((xp_driver_count + 1))
+done
+if [ "$xp_driver_count" -gt 0 ]; then echo "   xpsys\\drivers: $xp_driver_count files"; fi
 
 echo
 echo "== the modules' slots in their address block (build/build.sh) =="

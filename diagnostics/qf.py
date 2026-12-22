@@ -8,7 +8,9 @@
 #   quit                         hard quit the VM
 import socket, json, sys
 
-SOCK = "/home/claude/vm/mon-fresh.sock"
+# guest_session.sh exports QMP_SOCKET (a second probe instance has its own).
+import os as _os
+SOCK = _os.environ.get("QMP_SOCKET", "/home/claude/vm/mon-fresh.sock")
 
 def conn():
     s = socket.socket(socket.AF_UNIX); s.connect(SOCK); s.settimeout(15)

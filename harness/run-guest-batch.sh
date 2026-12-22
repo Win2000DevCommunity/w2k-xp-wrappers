@@ -14,6 +14,10 @@
 # COM1 goes to $VM_DIR/guestbatch-serial.log, the run log to
 # $VM_DIR/guestbatch-run.log; the last screenshot is guestbatch-last.png in the
 # drive.py screenshot folder. The gdb stub listens on :1234 throughout.
+#
+# EXW_INSTANCE=NAME runs a second, independent probe beside the usual one: its
+# files are guestbatch-NAME-*, its QMP socket mon-fresh-NAME.sock, and its gdb
+# stub listens on EXW_GDB_PORT (set one other than 1234).
 #============================================================================
 set -u
 
@@ -22,10 +26,12 @@ SYSTEM_IMAGE="$1"; DATA_IMAGE="$2"; GUEST_COMMAND="$3"; DONE_MARKER="$4"; TIMEOU
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VM_DIR=/home/claude/vm
-SERIAL_LOG="$VM_DIR/guestbatch-serial.log"
-QEMU_STDERR_LOG="$VM_DIR/guestbatch-qemu.log"
-QEMU_PID_FILE="$VM_DIR/guestbatch-qemu.pid"
-RUN_LOG="$VM_DIR/guestbatch-run.log"
+INSTANCE="${EXW_INSTANCE:+-$EXW_INSTANCE}"
+SERIAL_LOG="$VM_DIR/guestbatch$INSTANCE-serial.log"
+QEMU_STDERR_LOG="$VM_DIR/guestbatch$INSTANCE-qemu.log"
+QEMU_PID_FILE="$VM_DIR/guestbatch$INSTANCE-qemu.pid"
+RUN_LOG="$VM_DIR/guestbatch$INSTANCE-run.log"
+[ -n "$INSTANCE" ] && QMP_SOCKET="${QMP_SOCKET:-$VM_DIR/mon-fresh$INSTANCE.sock}"
 # shellcheck source=guest_session.sh
 . "$REPO_DIR/harness/guest_session.sh"
 
@@ -44,14 +50,14 @@ for attempt in 1 2 3; do
     # the command's first COM1 line, whatever it is, shows that it started
     for _ in $(seq 1 18); do [ -s "$SERIAL_LOG" ] && break; sleep 5; done
     [ -s "$SERIAL_LOG" ] && break
-    drive_guest shot guestbatch-last
+    drive_guest shot "guestbatch$INSTANCE-last"
 done
 if wait_for_serial "$DONE_MARKER" "$TIMEOUT_SECONDS"; then
     log "done marker seen (+$(elapsed_minutes) min)"
 else
     log "WARNING: done marker '$DONE_MARKER' not seen (+$(elapsed_minutes) min)"
 fi
-drive_guest shot guestbatch-last
+drive_guest shot "guestbatch$INSTANCE-last"
 tr -d '\r' < "$SERIAL_LOG" | sed 's/^/    /' | tee -a "$RUN_LOG"
 log "graceful power-down"
 power_down_guest

@@ -97,6 +97,7 @@ exhid:ExHid:0x5C740000
 exwbem:ExWbem:0x5C780000
 exwinlogon:ExWinlogon:0x5C7C0000
 exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
+extrust:ExTrust:0x5C840000:wintrust.lib
 "
 
 echo "== import libraries =="
@@ -107,7 +108,8 @@ echo "== import libraries =="
 # and the native services ExConsrv uses inside csrss; csrsrv: the CSR server's
 # own services, for ExConsrv (a CSR server DLL's imports); setupapi and
 # wintrust: Windows 2000's setupapi (its global flags and allocator) and the
-# catalog database, for ExSetup's Windows XP setupapi functions.
+# catalog database, for ExSetup's Windows XP setupapi functions and for ExTrust
+# (Windows XP's catalog removal over Windows 2000's catalog store).
 for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv setupapi wintrust; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
@@ -694,16 +696,19 @@ PES="$PES wmiutilstest.exe"
 echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # A standalone service EXE (not a shim DLL): the SCM starts it as LocalSystem and
 # it launches the configured LocalService/NetworkService targets via ExAdvapi.
-# exsvchost_memcond.c keeps Windows XP's memory-resource condition events;
+# (Windows XP's memory-resource condition events are ExNtos.sys's, as XP's
+# kernel's: modules/exntos/exntos_memevents.c.)
 # exsvchost_jobclose.c ends the processes of a job whose limits include XP's
 # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE when its last handle is closed;
 # exsvchost_nla.c is Windows XP's Network Location Awareness service (the LPC
-# ports \NLAPublicPort and \NLAPrivatePort, include/exnla.h).
+# ports \NLAPublicPort and \NLAPrivatePort, include/exnla.h);
+# exsvchost_wmibridge.c answers ExNtos.sys's kernel-mode WMI consumer routines
+# from Windows 2000's WMI service (include/exwmibridge.h).
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
-clang $CFLAGS ../modules/exsvchost/exsvchost_memcond.c -o exsvchost_memcond.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
-lld-link $LDEXE exsvchost.obj exsvchost_memcond.obj exsvchost_jobclose.obj exsvchost_nla.obj \
+clang $CFLAGS ../modules/exsvchost/exsvchost_wmibridge.c -o exsvchost_wmibridge.obj
+lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj \
     kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
@@ -919,7 +924,7 @@ clang $CFLAGS ../test/attachconsoletest.c -o attachconsoletest.obj
 lld-link $LDEXE attachconsoletest.obj kernel32.lib /out:attachconsoletest.exe
 PES="$PES attachconsoletest.exe"
 
-echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process, handle and NUMA information, the shared pointer cookie) =="
+echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process, handle and NUMA information, the shared pointer cookie, Windows XP's kernel exports for XP drivers) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.
 # Kernel code must leave the floating-point / MMX / SSE state alone, so no
@@ -927,16 +932,67 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 # written under the kernel's structured exception handling (__try / __except,
 # -fasync-exceptions: ntoskrnl's _except_handler3); the image carries a
 # checksum (/release), which the loader fix-ups below keep right.
-for driver_source in exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie exntos_debugfilter; do
-    clang --target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
-          -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos \
-          ../modules/exntos/$driver_source.c -o $driver_source.obj
+# Windows XP's IPv4 / IPv6 text routines come from ExNtdll's source
+# (modules/exntdll/exntdll_iptext.c, EXNTOS_KERNEL_BUILD): one code for ntdll
+# and the kernel, as on Windows XP.
+EXNTOS_CFLAGS="--target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
+               -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos -I../include"
+EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie \
+              exntos_debugfilter exntos_exports exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
+              exntos_memevents"
+for driver_source in $EXNTOS_PARTS; do
+    clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
+clang $EXNTOS_CFLAGS -DEXNTOS_KERNEL_BUILD ../modules/exntdll/exntdll_iptext.c -o exntos_iptext.obj
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
-         /base:0x10000 exntos.obj exntos_procinfo.obj exntos_imagename.obj exntos_handleinfo.obj exntos_numa.obj \
-         exntos_fastcall.obj exntos_cookie.obj exntos_debugfilter.obj \
-         ntoskrnl.lib /out:ExNtos.sys
+         /base:0x10000 $(for part in $EXNTOS_PARTS; do printf '%s.obj ' $part; done) exntos_iptext.obj \
+         ntoskrnl.lib hal.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
+
+# XPKTEST.SYS + XPKTEST.EXE (test/xpkexportstest_driver.c, test/xpkexportstest.c):
+# the test of Windows XP's kernel exports. The driver imports Windows XP's
+# names from ntoskrnl.exe and HAL.dll (build/xpktest_ntoskrnl.def,
+# build/xpktest_hal.def), so on Windows 2000 it loads only once ExNtos.sys has
+# published them; the program installs it, runs its checks, removes it.
+clang $EXNTOS_CFLAGS ../test/xpkexportstest_driver.c -o xpkexportstest_driver.obj
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xpkexportstest_driver.obj xpktest_ntoskrnl.lib xpktest_hal.lib /out:xpkexportstest.sys
+clang $CFLAGS ../test/xpkexportstest.c -o xpkexportstest.obj
+lld-link $LDEXE xpkexportstest.obj kernel32.lib advapi32.lib /out:xpkexportstest.exe
+PES="$PES xpkexportstest.sys xpkexportstest.exe"
+
+# HTTPAPIT.EXE (test/httpapitest.c): Windows XP's HTTP Server API -- httpapi.dll
+# and http.sys from the user's XP media over ExNtos.sys's kernel exports -- a
+# URL reservation round trip and one loopback request and response.
+clang $CFLAGS ../test/httpapitest.c -o httpapitest.obj
+lld-link $LDEXE httpapitest.obj kernel32.lib ws2_32.lib advapi32.lib /out:httpapitest.exe
+PES="$PES httpapitest.exe"
+
+# CATRMT.EXE (test/catremovetest.c): Windows XP's CryptCATAdminRemoveCatalog
+# and CryptCATAdminResolveCatalogPath (ExTrust, through the augmented
+# wintrust) -- a genuine catalog added to the driver catalogs under a test
+# name, resolved, removed, and Windows XP's answers for the edge cases.
+clang $CFLAGS ../test/catremovetest.c -o catremovetest.obj
+lld-link $LDEXE catremovetest.obj kernel32.lib /out:catremovetest.exe
+PES="$PES catremovetest.exe"
+
+# RPCUNRT.EXE (test/rpcunregistertest.c): Windows XP's RpcServerUnregisterIfEx
+# (ExRpcrt4, through the augmented rpcrt4) -- an RPC server and its own client
+# on ncalrpc and loopback TCP: an interface's strict context handles destroyed
+# (run down or not, as asked), the other interface's and the non-strict ones
+# kept, and Windows XP's answers for the argument checks.
+clang $CFLAGS ../test/rpcunregistertest.c -o rpcunregistertest.obj
+lld-link $LDEXE rpcunregistertest.obj kernel32.lib /out:rpcunregistertest.exe
+PES="$PES rpcunregistertest.exe"
+
+# LOGONEXT.EXE (test/logonuserextest.c): Windows XP's LogonUserExW / LogonUserExA
+# (ExAdvapi, through the augmented advapi32) -- run as LocalSystem by a
+# temporary service of its own (Windows 2000's LSA serves TCB holders only):
+# interactive and network logons of a temporary local account with the
+# profile, the logon SID and the quota limits, and Windows XP's refusals.
+clang $CFLAGS ../test/logonuserextest.c -o logonuserextest.obj
+lld-link $LDEXE logonuserextest.obj kernel32.lib /out:logonuserextest.exe
+PES="$PES logonuserextest.exe"
 
 echo "== apply Windows 2000 loader fix-ups =="
 python3 "$TOOLS/fix_w2k_bss.py" $PES

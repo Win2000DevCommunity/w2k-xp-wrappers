@@ -127,23 +127,32 @@ ULONG WINAPI ExNtdllRtlComputeCrc32(ULONG initialCrc, const void *buffer, INT le
   UNICODE_STRING helpers.
 ===========================================================================*/
 
-/* RtlInitUnicodeStringEx: like RtlInitUnicodeString but validates the length
-   fits in a USHORT and reports failure rather than truncating. */
+/* RtlInitUnicodeStringEx -- Windows XP's (ntdll 5.1.2600.5512, 0x7C90FE75),
+   exported by the augmented ntdll: RtlInitUnicodeString's counted string over
+   the caller's characters, but a string too long for a UNICODE_STRING is
+   refused instead of cut short.
+     source NULL      -> Length 0, MaximumLength 0, Buffer NULL; success;
+     over 0x7FFE characters (the string and its NUL past 0xFFFE bytes)
+                      -> STATUS_NAME_TOO_LONG, the target untouched;
+     otherwise        -> Length = 2 * characters, MaximumLength = Length + 2,
+                         Buffer = source; success.
+   XP checks no target: a NULL one faults in the caller's thread, here as
+   there. Windows XP's httpapi.dll (the HTTP Server API) imports it. */
 NTSTATUS WINAPI ExNtdllRtlInitUnicodeStringEx(PUNICODE_STRING target, PCWSTR source)
 {
-    if (target == NULL) return STATUS_INVALID_PARAMETER;
+    SIZE_T characters = 0;
+
     if (source == NULL) {
-        target->Length = 0; target->MaximumLength = 0; target->Buffer = NULL;
+        target->Length = 0;
+        target->MaximumLength = 0;
+        target->Buffer = NULL;
         return STATUS_SUCCESS;
     }
-    {
-        SIZE_T chars = 0;
-        while (source[chars]) chars++;
-        if (chars > 0x7FFE) return STATUS_NAME_TOO_LONG;   /* (0xFFFC bytes) */
-        target->Length        = (USHORT)(chars * sizeof(WCHAR));
-        target->MaximumLength = (USHORT)((chars + 1) * sizeof(WCHAR));
-        target->Buffer        = (PWSTR)source;
-    }
+    while (source[characters] != 0) characters++;
+    if (characters > 0x7FFE) return STATUS_NAME_TOO_LONG;
+    target->Length        = (USHORT)(characters * sizeof(WCHAR));
+    target->MaximumLength = (USHORT)(characters * sizeof(WCHAR) + sizeof(WCHAR));
+    target->Buffer        = (PWSTR)source;
     return STATUS_SUCCESS;
 }
 

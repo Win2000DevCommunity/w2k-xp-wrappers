@@ -1028,6 +1028,68 @@ buffer (STATUS_DATATYPE_MISALIGNMENT), every kernel32 function and its refusals,
 over four pages -- the same answers on Windows XP SP3 and on Windows 2000 with ExWrapper, on one
 processor and on two.
 
+### A19. Windows XP's kernel exports, for drivers built for Windows XP -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-22)
+A kernel driver names the kernel routines it calls in its import table and the loader binds each name when it
+loads the driver (MiResolveImageReferences): one name the kernel does not export and the driver does not load
+(STATUS_DRIVER_ENTRYPOINT_NOT_FOUND). Windows XP's HTTP driver, http.sys -- the kernel half of the HTTP Server API
+the .NET Framework's WCF registration and every HTTP Server API program use -- imports 25 routines Windows 2000
+does not export.
+
+**How** (`modules/exntos/exntos_exports.c`). ExNtos.sys builds, for the kernel and for the HAL, a complete export
+directory in nonpaged pool -- every export the module has, at its own ordinal and address, plus the new names, the
+name table sorted for the loader's binary search -- and points the module's in-memory header at it
+(DataDirectory[EXPORT], one aligned word written with the processor's write protection lifted for that store; a
+loader on another processor sees the old directory or the new one). The loader and MmGetSystemRoutineAddress read
+the directory through the header each time, so drivers loaded afterwards bind to the new names. Nothing on disk
+changes; a name the running module already exports keeps its own ("native wins").
+
+**What, each Windows XP SP3's code** (ntoskrnl / halmacpi 5.1.2600.5512, read with their symbols):
+- **push locks** -- ExfAcquirePushLockExclusive / Shared, ExfReleasePushLock (`exntos_pushlock.c`). The lock word is
+  a contract with the driver's own inline code (XP's layout: waiting bit 0, exclusive bit 1, shared count from bit
+  2; the uncontended paths are one compare-exchange inside the driver): XP's wait block on the waiter's stack, its
+  walk of the waiters at release, its wake rules (the oldest exclusive waiter, or the run of oldest shared ones),
+  KeSetEventBoostPriority.
+- **in-stack queued spin locks** -- KeAcquire/ReleaseInStackQueuedSpinLock (HAL), the AtDpcLevel / FromDpcLevel
+  pair (kernel) (`exntos_queuedlock.c`): XP's multiprocessor queue (exchange onto the lock word, spin on one's own
+  entry, hand-over to the next); on one processor XP's uniprocessor forms (only the IRQL) -- chosen when the driver
+  starts from what the running HAL and kernel do with their own spin locks, so each half follows its own module.
+- KeFlushQueuedDpcs, KeGetRecommendedSharedDataAlignment, PsChargeProcessPoolQuota, ExfInterlockedCompareExchange64,
+  _aulldvrm (`exntos_xpkernel.c`); PsGetCurrentProcess / PsGetCurrentThread and InterlockedPush / PopEntrySList --
+  second names in XP of routines Windows 2000 exports, published as those routines.
+- **the kernel-mode WMI consumer** -- IoWMIOpenBlock, IoWMIQueryAllData, IoWMISetNotificationCallback
+  (`exntos_wmi.c`): XP's data-block object (an object type of its own, "WmiDataBlock"), its argument rules and
+  answers (STATUS_WMI_GUID_NOT_FOUND for a block nobody registered unless opened for events, the 0x48-byte minimum,
+  STATUS_BUFFER_TOO_SMALL with the size needed). Windows 2000's WMI registration lives in its WMI service, not in
+  its kernel, so the kernel asks ExSvcHost (`modules/exsvchost/exsvchost_wmibridge.c`, the "WMI bridge",
+  `include/exwmibridge.h`) and the service asks Windows 2000's WMI with advapi32's WMI calls; events come back the
+  same way to the callback at PASSIVE_LEVEL in a system worker thread.
+- the 16 **IPv4 / IPv6 text routines** (RtlIpv4StringToAddressA/W, ...ToStringA/W, the Ex forms and the IPv6
+  ones): Windows XP's code, the same source (`modules/exntdll/exntdll_iptext.c`) built into ntdll and the kernel as
+  on Windows XP.
+
+**Validation.** `test/xpkexportstest.c` + `test/xpkexportstest_driver.c` (XPKTEST.EXE / XPKTEST.SYS): a driver that
+imports Windows XP's names, loaded as a demand-start service, checks each routine (push-lock contention across
+threads, queued-lock hand-over and the lock word for the running processor count, the WMI routines against a
+WMI provider of its own -- instance names, event delivery, the unregistered block) and the memory condition events
+(A20). Windows XP SP3: 72 of 72; Windows 2000 SP4 + Update Rollup 1 + ExWrapper (upgrade acceptance run #86): the
+same 72 of 72, the same INFO answers.
+
+### A20. The memory condition events (\KernelObjects\LowMemoryCondition, HighMemoryCondition) -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-22)
+Windows XP's memory manager creates them at boot (MiInitializeMemoryEvents) and keeps them current;
+kernel32's CreateMemoryResourceNotification opens them, and so does Windows XP's http.sys in its DriverEntry
+(UlInitializeScavengerThread: ZwOpenEvent of \KernelObjects\LowMemoryCondition) -- without them it refuses to load,
+and "net start HTTP" answered "System error 3" (STATUS_OBJECT_PATH_NOT_FOUND). ExNtos.sys now does what XP's kernel
+does (`modules/exntos/exntos_memevents.c`): the permanent \KernelObjects directory (Administrators and SYSTEM
+DIRECTORY_ALL_ACCESS, Everyone traverse and query), the two notification events (OBJ_PERMANENT, Administrators and
+SYSTEM full access, Everyone SYNCHRONIZE and QUERY_STATE), XP's thresholds -- the low mark from the physical memory
+(400 pages, doubled from 16 MB of RAM, then +1/32 of the pages above 128 MB and +1/128 above 1 GB, at most 64 MB),
+the high mark three times it, both replaceable by LowMemoryThreshold / HighMemoryThreshold (MB) under Memory
+Management --, and XP's rule for them (low signalled while the available pages are at or below the low mark, high
+while at or above the high mark, an event changed only when its state is wrong), kept by a system thread every
+250 ms. ExKernel's CreateMemoryResourceNotification and QueryMemoryResourceNotification open and read XP's names;
+ExSvcHost's earlier user-mode copy of the events is gone. Validation: XPKTEST's memcond checks (the kernel opens
+both, kernel32's functions create, query and wait on them) -- Windows XP SP3 and Windows 2000 alike.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
@@ -2060,6 +2122,98 @@ Vista's Restart Manager (rstrtmgr.dll), which Windows 2000 does not have; WerReg
 WerRegisterMemoryBlock, WerSetFlags, WerGetFlags and the Unregister forms add to an error report
 that Windows 2000 does not make (the block's bytes for them stay zero).
 
+### B22. Windows XP's HTTP Server API (httpapi.dll and http.sys from the user's XP media) -- DONE (2026-12-22)
+The HTTP Server API is Windows XP SP3's own httpapi.dll over its own http.sys, which ExWrapper's installer takes
+from the user's Windows XP media (into `xpsys\` and `xpsys\drivers\`, never shipped) and puts into system32 and
+system32\drivers; it creates the demand-start driver service "HTTP" as Windows XP has it (Type 1, Start 3,
+ImagePath `System32\Drivers\HTTP.sys` -- relative, whatever the Windows folder is called) when ExWrapper holds
+http.sys and no such service exists, and removes it at uninstall (`exwrapsetup.c` Section 10j). httpapi.dll starts
+the driver itself (HttpApiTryToStartDriver: StartService of "HTTP"). What the driver needs of the kernel is A19's
+exports and A20's events; httpapi.dll's one Windows XP import Windows 2000's ntdll lacked, RtlInitUnicodeStringEx,
+is now Windows XP's code (`exntdll.c`: a string too long for a UNICODE_STRING refused with STATUS_NAME_TOO_LONG).
+`test/httpapitest.c` (HTTPAPIT.EXE): the service started as httpapi.dll starts it, HttpInitialize, a URL
+reservation round trip (HttpSetServiceConfiguration with an SDDL, the query, the delete), a request queue, a URL
+added, one loopback HTTP request received and answered (verb, raw URL, cooked path, the response's status line,
+body and content type), the URL removed, HttpTerminate -- Windows XP SP3: 22 of 22; Windows 2000: 22 of 22 on a
+machine upgraded through the installer (diagnostic run of 2026-12-22). In upgrade acceptance run #86 the
+reservation and add-url steps answered ERROR_INVALID_PARAMETER right after the driver's first start in the run
+(XPKTEST had run just before); the next acceptance run tells whether that order matters.
+
+### B23. Windows XP's catalog removal: CryptCATAdminRemoveCatalog, CryptCATAdminResolveCatalogPath (ExTrust) -- DONE (2026-12-22)
+Windows XP's package installer (update.exe 6.3.4.0, which installs the Windows Imaging Component of .NET 3.0 and
+4.0) trusts its INF by installing the INF's catalog (SetupCopyOEMInf) and removes the catalog again with
+CryptCATAdminRemoveCatalog; when wintrust lacks that name it falls back to an `empty.cat` XP packages do not carry
+(IsEmptyCatNeeded), and the install ends in 1603. The new module **ExTrust.dll** (`modules/extrust/`) gives the
+augmented wintrust Windows XP's two functions over Windows 2000's own catalog store (CatRoot and its CB databases:
+SYSMAST, CATMAST, HASHMAST):
+- **CryptCATAdminRemoveCatalog** -- Windows XP's rules (Client_SSCatDBDeleteCatalog / s_SSCatDBDeleteCatalog,
+  cryptsvc): the administrator context checked, a NULL name RPC_X_NULL_REF_POINTER, the flags ignored, the path
+  the subsystem folder plus the name as given; the hash index rewritten without the catalog
+  (CatalogCompactHashDatabase, Windows 2000's own export, which a catalog context still open elsewhere can keep
+  from replacing the files), the file deleted -- or, when it is in use, renamed to a TMP file in CatRoot and deleted
+  at the next restart, as XP moves an in-use catalog aside --; success unless the file stays and the index could
+  not be rewritten.
+- **CryptCATAdminResolveCatalogPath** -- XP's argument checks (87) and its MAX_PATH bound (8).
+- **CryptCATAdminEnumCatalogFromHash**, redirected (the original at alias ordinal 1100): Windows 2000 answers from
+  the hash index alone, so an index entry whose catalog file is gone would still be returned; Windows XP opens each
+  candidate catalog and passes a missing one by -- ExTrust does the same, so a removed catalog no longer vouches for
+  anything whether or not the index could be rewritten.
+`test/catremovetest.c` (CATRMT.EXE): a genuine catalog added to the driver catalogs under a test name, resolved,
+removed (file gone, the hash no longer leading to it, the original catalog still answering) and XP's edge answers --
+Windows XP SP3 25 of 25; Windows 2000 (acceptance run #86) 25 of 25.
+
+### B24. Windows XP's RpcServerUnregisterIfEx -- DONE (ExRpcrt4 over Windows 2000's RPC runtime, 2026-12-22)
+The .NET Framework's WPF imports it statically: milcore.dll (3.0) and WPFFontCache_v0400.exe (4.0) could not
+load without it. Windows XP's (rpcrt4 77EB8FE1): PerformRpcInitialization, a NULL interface refused (87),
+RpcServerUnregisterIf(IfSpec, MgrType, wait for the calls), then on every connection-oriented and local address,
+on every association, the interface's strict context handles (guard &IfSpec->InterfaceId) destroyed
+(DestroyContextHandlesForGuard): one no call holds run down when asked (under RpcTryExcept with
+I_RpcExceptionFilter) and freed, one a call holds run down -- always -- and freed when the last call lets it go;
+datagram addresses are passed by. `modules/exrpcrt4/exrpcrt4_unregister.c` is that walk over Windows 2000 Update
+Rollup 1's runtime (rpcrt4 5.0.2195.7020, the one rpcrt4 the augmented set is built from): GlobalRpcServer's
+address dictionary under the server mutex, an OSF address's eight association buckets and an LRPC address's
+association dictionary under their locks, each association held (its reference count raised) while visited and
+given back through Windows 2000's own release (OSF_ASSOCIATION::RemoveConnection,
+LRPC_ADDRESS::DereferenceAssociation), the NDR's association context (I_RPC_MUTEX and a list of 48h-byte records:
+guard +10h, rundown +0Ch, the serialization lock +28h, the calls holding it +30h) changed under its mutex as the NDR
+changes it, a record freed as the NDR frees one. A record a call still holds keeps its place with its guard
+replaced by a marker of the call (no new call can take it) and is run down and freed as soon as the last holder
+lets go -- the moment XP's FinishUsingContextHandle runs it down. The walk runs only after checking the running
+rpcrt4's version, the first bytes of the runtime routines it calls and each object's vtable; the rundown's
+exception filter is a new ExCore service, ExCoreGuardedCallFiltered (`__except (filter(code))`).
+`test/rpcunregistertest.c` (RPCUNRT.EXE): an RPC server and its own client on ncalrpc and on loopback TCP (NTLM),
+hand-written stubs driving the NDR's context-handle routines: two strict handles and a non-strict one on interface
+A, a strict one on interface B; after RpcServerUnregisterIfEx(A, NULL, TRUE) exactly A's strict handles are run
+down, B's and the non-strict one still answer, A's strict ones are gone (RPC_X_SS_CONTEXT_MISMATCH) once A is
+registered again; with FALSE the handles go without rundown; the argument checks (87, RPC_S_UNKNOWN_IF,
+RPC_S_UNKNOWN_MGR_TYPE). Windows XP SP3: 40 of 40; Windows 2000 (diagnostic run of 2026-12-22): every local check
+passes (an unregistered interface's call is refused with ERROR_ACCESS_DENIED by Windows 2000 SP4's hardened
+runtime, RPC_S_UNKNOWN_IF on XP -- either a refusal); the TCP half, authenticated since, is checked in the next run.
+
+### B25. Windows XP's LogonUserExW / LogonUserExA -- DONE (ExAdvapi, Windows XP's code, 2026-12-22)
+`modules/exadvapi/exadvapi_logon.c` is Windows XP's LogonUserCommonW / LogonUserCommonA and L32pLogonUser
+(advapi32 77DF45B6 / 77E10EB6 / 77DF4762), with L32pInitLsa, L32GetDefaultDomainName, L32FindLogonSid and
+L32pNotifyMpr: the default provider (Negotiate, or MSV1_0 for a name with neither domain nor '@'), the logon types
+XP takes (proxy refused), one untrusted LSA connection for the process, the results cleared first, a profile
+pointer without its length refused, "." as the account domain, the logon SID and LOCAL named to the LSA as Windows
+2000's own LogonUser names them (L32CreateLogonSid: S-1-5-5-x-y from a fresh LUID, and S-1-2-0 -- Windows XP's LSA
+adds both itself, Windows 2000's only what the caller names), MSV1_0's network logon block with the password in
+clear and in upper-case OEM (14 characters at most) or the interactive block, the token source "Advapi  ", the
+origin "LogonUser API", the block wiped after the call, the network providers told of the logon, the profile
+buffer, the logon SID (the token's SE_GROUP_LOGON_ID group, a LocalAlloc copy) and the quota limits given back,
+STATUS_ACCOUNT_RESTRICTION answered with the sub-status. The augmented advapi32 exports both names.
+**Windows 2000's LSA asks more of the caller than Windows XP's**: its LsaLogonUser serves only a client holding
+the TCB privilege (LsapAuApiDispatchLogonUser, lsasrv 5.0.2195: STATUS_ACCESS_DENIED otherwise), Windows XP's
+anyone with valid credentials -- the code is XP's, the LSA's verdict the machine's; giving every caller XP's
+answer means a logon broker in a service holding the privilege (OPEN, a later stage). The service accounts go
+through ExW2kSvc's package as before.
+`test/logonuserextest.c` (LOGONEXT.EXE) runs its checks as LocalSystem from a temporary service of its own: a
+temporary local account logged on interactively (token, S-1-5-5-x-y logon SID equal to the token's, the
+MSV1_0_INTERACTIVE_PROFILE freed by LsaFreeReturnBuffer, quota limits) and on the network (the LM 2.0 profile),
+without a token pointer, through the ANSI function, and XP's refusals (wrong password 1326, the proxy type, an
+unknown provider, an empty user, a profile pointer without its length: 87); the administrator's own attempt is
+reported (XP: success; Windows 2000: ERROR_ACCESS_DENIED). Windows XP SP3: 16 of 16 in the service.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -2249,10 +2403,8 @@ passed every test (all ten Office applications, OFFDOC 38 of 38), the uninstall 
   SetBitmapAttributes(hbm, SC_BITMAP_STOCK) makes the object a stock object in win32k and returns the new
   handle; ExGdi's keep a flag word per handle in a table and return DWORDs -- not XP's, never to be
   published as they are.
-- **advapi32: LogonUserExW / LogonUserExA.** Windows XP's are LogonUserCommonW (77DF45B6) / L32pLogonUser:
-  LsaLogonUser's profile buffer, the logon SID (S-1-5-5-x-y, from the logon's LUID) and the quota limits go
-  back to the caller; ExAdvapi's Windows 2000 path (outside the service accounts) calls LogonUserW and returns
-  none of them. To be ported from XP's code.
+- **advapi32: LogonUserExW / LogonUserExA -- DONE since (B25):** Windows XP's LogonUserCommonW / L32pLogonUser
+  ported and published.
 - comctl32's GetWindowSubclass is in comctl32 version 6 only (Windows XP's system32 comctl32 5.82 does not
   export it): not a gap of Windows XP's system DLLs.
 
@@ -2411,6 +2563,8 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
   user's machine) the setup checks its blockers, verifies every package signature and starts netfx_Core_x86.msi,
   whose launch condition stops it: "You must install the 32-bit Windows Imaging Component (WIC) before you run
   Setup" (CA_Block_WIC_NotPresent_x86, 1603). The .NET 4 package carries no WIC; it is the one .NET 3.0 installs.
+- **The Windows Imaging Component's package installer removes the catalog it installed -- DONE since (B23):**
+  CryptCATAdminRemoveCatalog and Windows XP's enumeration rule in ExTrust.
 - **.NET Framework 3.0: 1603 in the Windows Imaging Component package** (`WIC_X86_ENU.exe`) -- the gate of 3.0 and
   4.0 alike. WIC is installed by Microsoft's Package Installer (update.exe 6.3.4.0), which reads the system's
   version and, on Windows XP or later, resolves setupapi's functions by the names Windows XP gave them
@@ -2418,21 +2572,19 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
   SetupVerifyInfFileW; its LoadFunctions, read with its symbols); Windows 2000's setupapi exports most of the same
   code under its older names, so "InitializeCustomStringTable: Failed to create a custom string table". Now
   **setupapi's Windows XP names** (below); the WIC / 3.0 / 4.0 runs with them are the next result.
-- **WCF's registration needs the HTTP Server API.** `System.ServiceModel.Install` (3.0, managed) and
-  `ServiceModelReg.exe` (4.0, native, a static import of httpapi.dll) reserve `http://+:80/Temporary_Listen_Addresses/`
-  with HttpInitialize(HTTP_INITIALIZE_CONFIG) / HttpSetServiceConfiguration; 4.0's ServiceModelReg stops with an error
-  when that fails (CHttpNamespaceReservationInstaller::Run). Windows 2000 has no httpapi.dll; Windows XP SP2's
-  (reverse-engineered with its symbols) keeps the configuration in the registry
-  (`Services\HTTP\Parameters\{UrlAclInfo,SslBindingInfo,ListenOnlyList}`) but initializes it only with the HTTP
-  driver's control channel open (`\Device\Http\Control`, http.sys started by the service controller). OPEN: Windows
-  XP's HTTP Server API -- the kernel HTTP listener http.sys or a service doing its work -- is a project of its own.
+- **WCF's registration needs the HTTP Server API -- DONE since (A19, A20, B22).** `System.ServiceModel.Install`
+  (3.0, managed) and `ServiceModelReg.exe` (4.0, native, a static import of httpapi.dll) reserve
+  `http://+:80/Temporary_Listen_Addresses/` with HttpInitialize(HTTP_INITIALIZE_CONFIG) / HttpSetServiceConfiguration;
+  4.0's ServiceModelReg stops with an error when that fails (CHttpNamespaceReservationInstaller::Run). Windows XP's
+  own httpapi.dll and http.sys now run on Windows 2000 over ExNtos.sys's kernel exports and memory condition
+  events.
 - **WPF's milcore.dll (3.0) and WPFFontCache_v0400.exe (4.0) import rpcrt4's RpcServerUnregisterIfEx.** Windows XP's
   (rpcrt4 77EB8FE1): RpcServerUnregisterIf(IfSpec, MgrType, wait for calls), then the interface's strict context
   handles destroyed on every address -- run down first when asked (DestroyContextHandlesForGuard with the guard
   &RPC_SERVER_INTERFACE.InterfaceId, the same guard Windows 2000's NDR gives strict context handles). Windows 2000
   keeps a server's context handles per association (the NDR's association context: a mutex and a list of 72-byte
-  records with the guard at +10h and the rundown routine at +0Ch); the walk over the server's addresses and
-  associations is the remaining work. OPEN.
+  records with the guard at +10h and the rundown routine at +0Ch). DONE since (B24): the walk over the server's
+  addresses and associations, as Windows XP walks its own.
 
 **EnumerateTraceGuids** (`modules/exadvapi/exadvapi_traceguids.c`). Windows XP's code (advapi32 77E2AE59): the
 caller's array checked inside an exception handler (ERROR_INVALID_PARAMETER, ERROR_NOACCESS for an unreadable array),

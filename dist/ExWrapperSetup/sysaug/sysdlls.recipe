@@ -38,6 +38,8 @@ forward 592 any CreateCodeAuthzLevel ExAdvapi.CreateCodeAuthzLevel
 forward 593 any CloseCodeAuthzLevel ExAdvapi.CloseCodeAuthzLevel
 forward 594 any GetInformationCodeAuthzLevelW ExAdvapi.GetInformationCodeAuthzLevelW
 forward 595 any EnumerateTraceGuids ExAdvapi.EnumerateTraceGuids
+forward 596 any LogonUserExW ExAdvapi.LogonUserExW
+forward 597 any LogonUserExA ExAdvapi.LogonUserExA
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -671,6 +673,7 @@ forward 1269 any NtQueryDebugFilterState ExNtdll.NtQueryDebugFilterState
 forward 1270 any NtSetDebugFilterState ExNtdll.NtSetDebugFilterState
 forward 1271 any ZwQueryDebugFilterState ExNtdll.ZwQueryDebugFilterState
 forward 1272 any ZwSetDebugFilterState ExNtdll.ZwSetDebugFilterState
+forward 1273 any RtlInitUnicodeStringEx ExNtdll.RtlInitUnicodeStringEx
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk
@@ -805,6 +808,7 @@ dll RPCRT4.DLL 5.0.2195.7020
 forward 476 any I_RpcExceptionFilter ExRpcrt4.I_RpcExceptionFilter
 forward 477 any I_RpcBindingInqLocalClientPID ExRpcrt4.I_RpcBindingInqLocalClientPID
 forward 478 any RpcServerInqCallAttributesW ExRpcrt4.RpcServerInqCallAttributesW
+forward 479 any RpcServerUnregisterIfEx ExRpcrt4.RpcServerUnregisterIfEx
 alias 1100 RpcBindingSetAuthInfoExW
 alias 1102 RpcServerRegisterIfEx
 forward 1103 pin RpcErrorStartEnumeration ExRpcrt4.RpcErrorStartEnumeration
@@ -1084,6 +1088,12 @@ end
 dll WINSRV.DLL 5.0.2195.7029
 alias 1100 ConServerDllInitialization
 redirect ConServerDllInitialization NTDLL.ExConServerDllInitialization
+end
+dll WINTRUST.DLL 5.131.2195.6824
+forward 122 any CryptCATAdminRemoveCatalog ExTrust.CryptCATAdminRemoveCatalog
+forward 123 any CryptCATAdminResolveCatalogPath ExTrust.CryptCATAdminResolveCatalogPath
+alias 1100 CryptCATAdminEnumCatalogFromHash
+redirect CryptCATAdminEnumCatalogFromHash ExTrust.CryptCATAdminEnumCatalogFromHash
 end
 dll WS2_32.DLL 5.0.2195.6601
 forward 501 any getaddrinfo ExWsock.getaddrinfo

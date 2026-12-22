@@ -324,6 +324,28 @@ typedef void (__cdecl *EXCORE_GUARDED_ROUTINE)(void *argument);
 EXCORE_API ULONG WINAPI ExCoreGuardedCall(EXCORE_GUARDED_ROUTINE routine, void *argument);
 
 /*
+ * ExCoreGuardedCallFiltered
+ *   ExCoreGuardedCall with the exception filter of a
+ *   __try { ... } __except (filter(GetExceptionCode())) block: the filter sees
+ *   each exception's code first and answers as a Microsoft compiler's filter
+ *   expression does --
+ *       EXCORE_EXCEPTION_EXECUTE_HANDLER (1)     handled: the routine is
+ *                                                abandoned and the code returned
+ *       EXCORE_EXCEPTION_CONTINUE_SEARCH (0)     not ours: the exception goes on
+ *                                                to the handlers further out
+ *       EXCORE_EXCEPTION_CONTINUE_EXECUTION (-1) resumed where it was raised.
+ *   For Windows XP code guarded by a filter -- the RPC runtime's
+ *   RpcTryExcept (I_RpcExceptionFilter lets the fatal exceptions, an access
+ *   violation or a stack overflow, reach the process's own handlers).
+ */
+#define EXCORE_EXCEPTION_EXECUTE_HANDLER       1
+#define EXCORE_EXCEPTION_CONTINUE_SEARCH       0
+#define EXCORE_EXCEPTION_CONTINUE_EXECUTION  (-1)
+typedef LONG (WINAPI *EXCORE_EXCEPTION_FILTER)(ULONG exceptionCode);
+EXCORE_API ULONG WINAPI ExCoreGuardedCallFiltered(EXCORE_GUARDED_ROUTINE routine, void *argument,
+                                                  EXCORE_EXCEPTION_FILTER filter);
+
+/*
  * ExCoreFormatA / ExCoreFormatW
  *   The shared printf-style formatting engine (see core/exformat.c). Each
  *   formats 'format' with the i386 argument block 'args' (a va_list cursor),

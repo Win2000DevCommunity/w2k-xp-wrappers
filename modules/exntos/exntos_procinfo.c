@@ -102,6 +102,7 @@
  * it stops -- an answer no caller can use with that status).
  *============================================================================*/
 #include "exntos.h"
+#include "exwmibridge.h"
 
 /*----------------------------------------------------------------------------
  * The device and its one request (tools/sysdll_routines.py sends it from the
@@ -671,6 +672,16 @@ static NTSTATUS __stdcall DispatchCreateClose(PVOID deviceObject, PVOID irp)
     return CompleteRequest(irp, STATUS_SUCCESS);
 }
 
+/* The last handle of a file object on the device closed: the WMI bridge
+   (exntos_wmi.c) ends if it was the bridge's. */
+static NTSTATUS __stdcall DispatchCleanup(PVOID deviceObject, PVOID irp)
+{
+    const UCHAR *stack = *(const UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION);
+    (void)deviceObject;
+    ExnWmiBridgeFileClosed(*(PVOID *)(stack + STACK_FILE_OBJECT));
+    return CompleteRequest(irp, STATUS_SUCCESS);
+}
+
 static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
 {
     const UCHAR *stack = *(const UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION);
@@ -685,6 +696,14 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     /* METHOD_BUFFERED: the I/O manager copied the caller's request into the
        system buffer. */
     switch (ReadUlong(stack, STACK_IO_CONTROL_CODE)) {
+    case IOCTL_EXWMIBRIDGE_NEXT:
+    case IOCTL_EXWMIBRIDGE_ANSWER:
+    case IOCTL_EXWMIBRIDGE_EVENT:
+        /* The WMI bridge's requests (exntos_wmi.c completes them, or leaves
+           a NEXT pending). */
+        return ExnWmiBridgeDeviceControl(irp, ReadUlong(stack, STACK_IO_CONTROL_CODE), systemBuffer, inputLength,
+                                         ReadUlong(stack, STACK_OUTPUT_BUFFER_LENGTH), caller.DeviceFileObject,
+                                         caller.RequestorMode);
     case IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION: {
         EXNTOS_QUERY_REQUEST request;
         if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
@@ -751,6 +770,7 @@ void ExnStartInformationDevice(PVOID driverObject)
         return;
     }
     majorFunctions[IRP_MJ_CREATE] = DispatchCreateClose;
+    majorFunctions[IRP_MJ_CLEANUP] = DispatchCleanup;
     majorFunctions[IRP_MJ_CLOSE] = DispatchCreateClose;
     majorFunctions[IRP_MJ_DEVICE_CONTROL] = DispatchDeviceControl;
 }
