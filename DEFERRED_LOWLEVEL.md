@@ -2596,6 +2596,26 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
   code under its older names, so "InitializeCustomStringTable: Failed to create a custom string table". Now
   **setupapi's Windows XP names** (below); with them and the catalog removal (B23) the WIC package installs (exit
   0, run of 2026-12-22).
+- **.NET Framework 3.0: installs (run of 2026-12-22, with the kernel image's version presentation below).**
+  `dotnetfx3.exe /q /norestart` through ExSpoof exits 0: RGB Rast, MSXML 6, WIC and the XPS pack (now its Windows XP
+  payload: "FileVersion of ...\ntoskrnl.exe is Greater or Equal To 5.1.0.0", prntvpt.dll, PrintFilterPipelineSvc.exe and
+  FilterPipelinePrintProc.dll copied, `regsvr32 prntvpt.dll` 0), then Windows Communication Foundation, Windows
+  Presentation Foundation (its NGEN of PresentationCore, PresentationFramework, ...) and Windows Workflow Foundation
+  each 0x0, the Framework's DepCheck_Result 0 and its MSI ERROR_SUCCESS ("SETUP EXIT CODE - 0"). WCF's registration
+  (ServiceModelReg.exe) reserved its HTTP namespace (the HTTP Server API, B22) and installed the Windows CardSpace and
+  Net.Tcp Port Sharing services. What does not yet behave as on Windows XP (OPEN):
+  * **WCF's WMI provider:** ServiceModel.mof registers a decoupled provider (`__Win32Provider { Name = "ServiceModel";
+    HostingModel = "Decoupled:Com"; }`, no CLSID): the service process registers its objects with WMI at run time
+    through IWbemDecoupledRegistrar, Windows XP's decoupled-provider hosting, which Windows 2000's WMI does not have.
+    ExCompat's rendering in mofcomp drops the HostingModel assignment, and a provider without a CLSID is then refused
+    ("0x80041012 Invalid provider registration"); ServiceModelReg reports "WMI classes are not installed" and goes on.
+    WCF itself works without it -- only WMI management of WCF services needs it. Windows XP's decoupled provider
+    support (wbemcore's decoupled registrar and its provider proxy) is the piece to port.
+  * **The XPS Document Writer printer:** the XPS pack's `printfilterpipelinesvc.exe /RegServer <source>` -- which on
+    Windows XP copies the filter pipeline print processor into the print processor folder, registers it, and adds
+    the "Microsoft XPS Document Writer" driver (msxpsdrv.inf), its port XPSPort: and the printer -- answered 2, so
+    the print processor was not copied and `regsvr32 FilterPipelinePrintProc.dll` answered 3; which step answers 2 on
+    Windows 2000 is the next question (the pack and the Framework still report success).
 - **.NET Framework 3.0: its XPS pack took the Windows 2000 payload, so the Framework itself was never attempted --
   DONE since: the kernel image's version, as the presented Windows reports it (below).** After WIC, the XML Paper
   Specification Shared Components Pack (`XPSEPSC-x86-en-US.exe`, update.exe 6.2.29.0) chooses its payload by
@@ -2673,7 +2693,9 @@ resource byte for byte; run /given after `ExCompatCfg /set KRNLVER.EXE xpsp3` an
 image's resource carries 5.1.2600.5512 as file and product version -- read as update.exe reads it (a data view,
 FindResource, LoadResource), as a data-file module, and through GetFileVersionInfoW / A by full path (wide and
 ANSI), upper case, short path and bare name -- every other byte as in the file, while a copy of the file (by its
-view and through version.dll) and kernel32.dll keep their own.
+view and through version.dll) and kernel32.dll keep their own. Windows XP SP3: 12 of 12 (every read the file's own:
+its kernel image is 5.1.2600.5512, what the presentation reports for Windows XP SP3); Windows 2000 (the machine of
+acceptance run #88, upgraded): 12 of 12 plain, given by ExCompatCfg and given by ExSpoof.
 
 **setupapi's Windows XP names** (`modules/exsetup/`, `tools/augment_sysrepl_office.py` SYNONYMS / FORWARDERS /
 REDIRECTS, the recipe's new `synonym` record). Windows XP SP3's setupapi (5.1.2600.5512) exports 87 names Windows
