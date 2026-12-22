@@ -3926,6 +3926,19 @@ static void RemoveCrashHandler(void)
   The uninstall stops the driver -- it unloads once no program uses the HTTP
   Server API any more; otherwise it stays until the restart -- and deletes the
   service; Section 10c's record removes http.sys and httpapi.dll.
+
+  The service's configuration store comes with it, as Windows XP's setup
+  creates it (hivesys.inf): the keys Parameters\SslBindingInfo and
+  Parameters\UrlAclInfo under the service's key. http.sys reads the namespace
+  reservations from UrlAclInfo when the driver starts; when the key is not
+  there it logs event 15009 ("An error occured while initializing namespace
+  reservations", status 0xC0000034) and, until the driver is started again,
+  refuses every reservation and every URL a program registers
+  (ERROR_INVALID_PARAMETER). httpapi.dll's HttpInitialize(HTTP_INITIALIZE_
+  CONFIG) creates the keys too, but only after it has started the driver --
+  so on the first start after the installation, the reservations WCF's
+  registration writes would fail. The keys go with the service when it is
+  deleted.
 ===========================================================================*/
 #define HTTP_SERVICE_NAME           L"HTTP"
 #define HTTP_SERVICE_DISPLAY_NAME   L"HTTP"
@@ -3947,6 +3960,28 @@ static BOOL HoldsHttpDriver(void)
             return TRUE;
     }
     return FALSE;
+}
+
+/* The HTTP service's configuration store, as Windows XP's setup creates it:
+   Parameters\SslBindingInfo (the SSL certificate bindings) and
+   Parameters\UrlAclInfo (the namespace reservations), empty. Existing keys
+   and their reservations are kept. */
+static void CreateHttpConfigurationStore(void)
+{
+    static const WCHAR *const kStoreKeys[] = {
+        L"SYSTEM\\CurrentControlSet\\Services\\HTTP\\Parameters\\SslBindingInfo",
+        L"SYSTEM\\CurrentControlSet\\Services\\HTTP\\Parameters\\UrlAclInfo",
+    };
+    unsigned i;
+    for (i = 0; i < sizeof(kStoreKeys) / sizeof(kStoreKeys[0]); i++) {
+        HKEY key;
+        if (OpenHklmWrite(kStoreKeys[i], &key)) {
+            RegCloseKey(key);
+        } else {
+            TrustLog("http service: its configuration store could not be created");
+            g_problems++;
+        }
+    }
 }
 
 static void InstallHttpService(HKEY record)
@@ -3973,6 +4008,7 @@ static void InstallHttpService(HKEY record)
         if (service != 0) CloseServiceHandle(service);
     }
     CloseServiceHandle(manager);
+    if (ours) CreateHttpConfigurationStore();
     if (record) RegSetDword(record, L"HttpService", ours ? 1u : 0u);
 }
 

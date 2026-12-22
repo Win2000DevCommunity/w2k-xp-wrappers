@@ -42,7 +42,7 @@
 # Phase A (diagnostics/UNINST.src.bat) notes the installation's root, arms phase
 # B through RunOnce and runs the uninstaller with /uninstall /silent /reboot;
 # phase B (diagnostics/UCHECK.src.bat) checks from inside Windows and reports
-# each finding as a UCHECK-* line on COM1 (vm/guestbatch-serial.log). After the
+# each finding as a UCHECK-* line on COM1 (vm/guestbatch[-NAME]-serial.log). After the
 # graceful power-down, harness/uninstall_offline_check.py reads the image itself
 # (registry hives and files). The result is clean when phase B says
 # "UCHECK-VERIFIED" with no -DIFFERS / -LEFT line and the offline check says
@@ -109,10 +109,13 @@ echo "== uninstall, restart, check =="
     'cmd /c for %d in (D E F G H I) do @if exist %d:\UNINST.BAT call %d:\UNINST.BAT' UCHECK-DONE 2700
 
 echo "== findings: inside Windows (phase B) =="
-tr -d '\r' < "$VM_DIR/guestbatch-serial.log" | grep -a 'UNINST-\|UCHECK-\|\.\.\. ' || true
+# The batch's COM1 log: run-guest-batch.sh names it after EXW_INSTANCE when this
+# check runs as a second instance beside another probe (guestbatch-NAME-serial.log).
+GUEST_SERIAL_LOG="$VM_DIR/guestbatch${EXW_INSTANCE:+-$EXW_INSTANCE}-serial.log"
+tr -d '\r' < "$GUEST_SERIAL_LOG" | grep -a 'UNINST-\|UCHECK-\|\.\.\. ' || true
 GUEST_CLEAN=0
-if grep -aq 'UCHECK-VERIFIED' "$VM_DIR/guestbatch-serial.log" &&
-   ! grep -aq 'DIFFERS\|-LEFT\|UCHECK-NO-' "$VM_DIR/guestbatch-serial.log"; then
+if grep -aq 'UCHECK-VERIFIED' "$GUEST_SERIAL_LOG" &&
+   ! grep -aq 'DIFFERS\|-LEFT\|UCHECK-NO-' "$GUEST_SERIAL_LOG"; then
     GUEST_CLEAN=1
 fi
 

@@ -416,3 +416,6 @@ SleepEx@8
     ReadConsoleInputA@16
     MoveFileW@8
     MoveFileExW@12
+    GetFileInformationByHandle@8
+    GetShortPathNameW@12
+    RemoveDirectoryW@4

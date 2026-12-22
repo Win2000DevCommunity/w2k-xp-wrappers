@@ -92,6 +92,7 @@
  *============================================================================*/
 #include "excore.h"
 #include "exc_imageversion.h"   /* product version of a mapped image (AppCompat qualifier) */
+#include "exc_kernelimage.h"    /* the kernel image's version, as the presented Windows reports it */
 #include "../exversion/exversion_verify.h"   /* Windows XP's VerifyVersionInfo rules (shared with ExVersion) */
 
 /*---------------------------------------------------------------------------
@@ -1938,6 +1939,38 @@ static void ExcInitializeSideBySide(const EXC_IMAGE_CONTEXT *ctx)
 }
 
 /*===========================================================================
+  The kernel image's version, as the presented Windows reports it
+  (exc_kernelimage.c, which explains why update.exe-based installers need it).
+
+  A process is presented when its PEB reports a newer Windows than the running
+  system -- KUSER_SHARED_DATA's NtMajorVersion / NtMinorVersion, which the
+  kernel fills and no process can change -- whoever wrote the PEB: ExCompat
+  itself from its store (above), ExSpoof when it launched the program, or a
+  presented parent through the CreateProcess hook, which writes a listed
+  child's PEB before the child runs. By the end of DllEntry the PEB holds its
+  final numbers in every one of these cases.
+===========================================================================*/
+#define EXC_SHARED_NT_MAJOR_VERSION ((const volatile ULONG *)0x7FFE026Cu)
+#define EXC_SHARED_NT_MINOR_VERSION ((const volatile ULONG *)0x7FFE0270u)
+
+/* TRUE, with the presented numbers, when this process is shown a newer Windows
+   than the one running. */
+static BOOL ExcProcessIsPresented(EXC_PRESENTED_WINDOWS *presented)
+{
+    BYTE  *peb = ExcCurrentPeb();
+    ULONG  runningMajor = *EXC_SHARED_NT_MAJOR_VERSION;
+    ULONG  runningMinor = *EXC_SHARED_NT_MINOR_VERSION;
+
+    if (peb == NULL) return FALSE;
+    presented->major       = *(const ULONG  *)(peb + PEB_OFF_OSMAJORVERSION);
+    presented->minor       = *(const ULONG  *)(peb + PEB_OFF_OSMINORVERSION);
+    presented->build       = *(const USHORT *)(peb + PEB_OFF_OSBUILDNUMBER);
+    presented->servicePack = (USHORT)(*(const USHORT *)(peb + PEB_OFF_OSCSDVERSION) >> 8);
+    return presented->major > runningMajor ||
+           (presented->major == runningMajor && presented->minor > runningMinor);
+}
+
+/*===========================================================================
   Module entry point. Loaded into every process by AppInit_DLLs; acts only when
   THIS image is listed, and otherwise leaves the genuine Windows 2000 behaviour
   (both the reported version and the loader gate) completely untouched -- apart
@@ -1984,6 +2017,20 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
             ExcInstallLaunchGate(spoof || relax);
         if (spoof || relax)
             ExcInstallCreateProcessHook();
+
+        /* A presented process also reads the kernel image's version as the
+           presented Windows' kernel image (update.exe's W2K / XP payload
+           choice), in this process only. */
+        {
+            EXC_PRESENTED_WINDOWS presented;
+            if (ExcProcessIsPresented(&presented)) {
+                BOOL armed = ExcPresentKernelImageVersion(&presented);
+                EXC_TRACE(armed ? "attach: kernel image version presented"
+                                : "attach: kernel image version NOT presented", NULL,
+                          (ULONG)presented.build, 1);
+                (void)armed;
+            }
+        }
 
         /* Office 2010's OSPP provider registration MOF sets the Windows XP-only
            HostingModel property, which Windows 2000's immutable WMI schema

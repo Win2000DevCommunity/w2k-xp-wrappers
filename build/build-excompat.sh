@@ -8,7 +8,9 @@
 #                    in-memory redirect where kernel32 does not forward the
 #                    function to ExVersion); gives every
 #                    process Windows XP's subsystem-version launch gate and
-#                    starts ExKernel's Side-by-Side layer. Depends on kernel32
+#                    starts ExKernel's Side-by-Side layer; a presented
+#                    process reads the kernel image's version as the
+#                    presented Windows'. Depends on kernel32
 #                    alone, so it is safe to load into every process.
 #   ExCompatCfg.exe  administrator tool to save/clear entries and register or
 #                    unregister the resident (links kernel32 + advapi32).
@@ -49,8 +51,13 @@ clang $CFLAGS ../modules/excompat/excompat.c -o excompat.obj
 clang $CFLAGS ../modules/excompat/exc_mofrender.c -o exc_mofrender.obj
 clang $CFLAGS ../modules/excompat/exc_imageversion.c -o exc_imageversion.obj
 clang $CFLAGS ../modules/exversion/exversion_verify.c -o exversion_verify.obj
+# exc_kernelimage.c: in a presented process (its PEB newer than the running
+# system), the kernel image's version resource read through version.dll
+# reports the presented Windows' kernel image -- update.exe-based installers
+# choose their payload by it (test/kernelversiontest.c, KRNLVER.EXE).
+clang $CFLAGS ../modules/excompat/exc_kernelimage.c -o exc_kernelimage.obj
 lld-link $LDDLL /base:0x5C500000 /dll excompat.obj exc_mofrender.obj exc_imageversion.obj \
-         exversion_verify.obj kernel32.lib /out:ExCompat.dll
+         exc_kernelimage.obj exversion_verify.obj kernel32.lib /out:ExCompat.dll
 
 echo "== ExVersion.dll =="
 # Its own units, the two shared pure units above, kernel32 only. Preferred base

@@ -244,6 +244,11 @@
 #                      (advapi32 -> ExAdvapi), run as LocalSystem by a temporary
 #                      service of its own: logons of a temporary account with
 #                      the profile, the logon SID and the quota limits
+#   KRNLVER.EXE        on-target test of ExCompat's kernel image version
+#                      presentation: run plain (the kernel image's block is the
+#                      file's own), then given Windows XP SP3 through
+#                      ExCompatCfg and through ExSpoof (5.1.2600.5512 by every
+#                      name of the file; copies and other files untouched)
 #   XPKTEST.EXE        on-target test of Windows XP's kernel exports, which
 #   XPKTEST.SYS        ExNtos.sys publishes (push locks, in-stack queued spin
 #                      locks, KeFlushQueuedDpcs, the WMI consumer routines over
@@ -462,6 +467,8 @@ RPC_UNREGISTER_TEST_BINARY="$REPO_DIR/build/rpcunregistertest.exe"
 [ -f "$RPC_UNREGISTER_TEST_BINARY" ] || fail "missing $RPC_UNREGISTER_TEST_BINARY (run build/build.sh)"
 LOGON_USER_EX_TEST_BINARY="$REPO_DIR/build/logonuserextest.exe"
 [ -f "$LOGON_USER_EX_TEST_BINARY" ] || fail "missing $LOGON_USER_EX_TEST_BINARY (run build/build.sh)"
+KERNEL_VERSION_TEST_BINARY="$REPO_DIR/build/kernelversiontest.exe"
+[ -f "$KERNEL_VERSION_TEST_BINARY" ] || fail "missing $KERNEL_VERSION_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_BINARY="$REPO_DIR/build/xpkexportstest.exe"
 [ -f "$XP_KERNEL_EXPORTS_TEST_BINARY" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_DRIVER="$REPO_DIR/build/xpkexportstest.sys"
@@ -615,6 +622,7 @@ mcopy -o -i "$FAT_TARGET" "$XP_SETUPAPI_TEST_BINARY"         "::/XPSETUPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CATALOG_REMOVE_TEST_BINARY"      "::/CATRMT.EXE"
 mcopy -o -i "$FAT_TARGET" "$RPC_UNREGISTER_TEST_BINARY"      "::/RPCUNRT.EXE"
 mcopy -o -i "$FAT_TARGET" "$LOGON_USER_EX_TEST_BINARY"       "::/LOGONEXT.EXE"
+mcopy -o -i "$FAT_TARGET" "$KERNEL_VERSION_TEST_BINARY"      "::/KRNLVER.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
 mcopy -o -i "$FAT_TARGET" "$HTTP_API_TEST_BINARY"            "::/HTTPAPIT.EXE"

@@ -392,6 +392,18 @@ rem     advapi32's Windows XP LogonUserExW / LogonUserExA (-> ExAdvapi), as
 rem     LocalSystem through a temporary service of the test's own
 if exist %SRC%\LOGONEXT.EXE %SRC%\LOGONEXT.EXE
 if exist %SRC%\LOGONEXT.EXE echo GAES3-LOGONEXT-RC=%errorlevel% >COM1
+rem     ExCompat's kernel image version presentation: the kernel image's
+rem     version block as on disk in a program that is not presented, Windows
+rem     XP SP3's kernel image (5.1.2600.5512) in one given Windows XP SP3 --
+rem     by ExCompat's store, then by ExSpoof at launch
+if exist %SRC%\KRNLVER.EXE %SRC%\KRNLVER.EXE
+if exist %SRC%\KRNLVER.EXE echo GAES3-KRNLVER-RC=%errorlevel% >COM1
+if exist %SRC%\KRNLVER.EXE "%EXW%\ExCompatCfg.exe" /set KRNLVER.EXE xpsp3 >nul 2>&1
+if exist %SRC%\KRNLVER.EXE %SRC%\KRNLVER.EXE /given
+if exist %SRC%\KRNLVER.EXE echo GAES3-KRNLVERGIVEN-RC=%errorlevel% >COM1
+if exist %SRC%\KRNLVER.EXE "%EXW%\ExCompatCfg.exe" /del KRNLVER.EXE >nul 2>&1
+if exist %SRC%\KRNLVER.EXE "%EXW%\ExSpoof.exe" %SRC%\KRNLVER.EXE /given
+if exist %SRC%\KRNLVER.EXE echo GAES3-KRNLVERSPOOF-RC=%errorlevel% >COM1
 rem     Windows XP's kernel exports (ExNtos.sys): XPKTEST.SYS imports XP's names
 rem     and is loaded as a demand-start driver; the WMI checks go through
 rem     ExSvcHost's WMI bridge

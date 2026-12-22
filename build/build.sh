@@ -994,6 +994,17 @@ clang $CFLAGS ../test/logonuserextest.c -o logonuserextest.obj
 lld-link $LDEXE logonuserextest.obj kernel32.lib /out:logonuserextest.exe
 PES="$PES logonuserextest.exe"
 
+# KRNLVER.EXE (test/kernelversiontest.c): ExCompat's kernel image version
+# presentation (modules/excompat/exc_kernelimage.c) -- not presented, the
+# kernel image's version block is the file's own byte for byte; presented as
+# Windows XP SP3 (/given, after ExCompatCfg /set KRNLVER.EXE xpsp3 or through
+# ExSpoof), it carries 5.1.2600.5512 by every name of the file, while a copy
+# of the file and kernel32.dll keep their own. Links user32 so AppInit_DLLs
+# loads ExCompat into it.
+clang $CFLAGS ../test/kernelversiontest.c -o kernelversiontest.obj
+lld-link $LDEXE kernelversiontest.obj kernel32.lib user32.lib version.lib /out:kernelversiontest.exe
+PES="$PES kernelversiontest.exe"
+
 echo "== apply Windows 2000 loader fix-ups =="
 python3 "$TOOLS/fix_w2k_bss.py" $PES
 python3 "$TOOLS/fix_forwarders.py" $PES

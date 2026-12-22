@@ -2135,9 +2135,21 @@ is now Windows XP's code (`exntdll.c`: a string too long for a UNICODE_STRING re
 reservation round trip (HttpSetServiceConfiguration with an SDDL, the query, the delete), a request queue, a URL
 added, one loopback HTTP request received and answered (verb, raw URL, cooked path, the response's status line,
 body and content type), the URL removed, HttpTerminate -- Windows XP SP3: 22 of 22; Windows 2000: 22 of 22 on a
-machine upgraded through the installer (diagnostic run of 2026-12-22). In upgrade acceptance run #86 the
-reservation and add-url steps answered ERROR_INVALID_PARAMETER right after the driver's first start in the run
-(XPKTEST had run just before); the next acceptance run tells whether that order matters.
+machine upgraded through the installer (diagnostic run of 2026-12-22, and upgrade acceptance run #88).
+
+**The service's configuration store comes with the service.** In upgrade acceptance runs #86 and #87 the
+reservation and add-url steps answered ERROR_INVALID_PARAMETER on the driver's first start, and passed on a
+machine where it had started before. The machine's System log had the reason: HTTP event 15009, "An error
+occured while initializing namespace reservations", with status 0xC0000034 (STATUS_OBJECT_NAME_NOT_FOUND) in its
+data -- the message is in xpsp2res.dll, HTTP's EventMessageFile on Windows XP. http.sys reads the namespace
+reservations from `Services\HTTP\Parameters\UrlAclInfo` when it starts, and until it is started again refuses
+every reservation and every URL a program registers when that failed. Windows XP's setup creates the store with the
+service (Parameters\SslBindingInfo and Parameters\UrlAclInfo, see Windows XP SP3's SYSTEM hive); Windows XP's
+httpapi.dll creates the same keys in HttpInitialize(HTTP_INITIALIZE_CONFIG) (InitializeConfigurationGlobals:
+RegCreateKeyExW of SslBindingInfo, of the volatile Synchronize and of UrlAclInfo) -- but only after it has opened,
+and so started, the driver. The installer now creates both keys when it creates the service, and when it keeps the
+service it created in an earlier installation (`CreateHttpConfigurationStore`, Section 10j); they go with the
+service at uninstall. Upgrade acceptance run #88: HTTPAPIT 22 of 22 on the first start.
 
 ### B23. Windows XP's catalog removal: CryptCATAdminRemoveCatalog, CryptCATAdminResolveCatalogPath (ExTrust) -- DONE (2026-12-22)
 Windows XP's package installer (update.exe 6.3.4.0, which installs the Windows Imaging Component of .NET 3.0 and
@@ -2398,11 +2410,18 @@ passed every test (all ten Office applications, OFFDOC 38 of 38), the uninstall 
   ExMsvcrt's current one (which remembers the flag and returns the previous value) is not XP's.
 - **user32: BroadcastSystemMessageExA / W.** Windows XP's return the window and desktop that denied a
   BSF_QUERY broadcast in BSMINFO and know BSF_RETURNHDESK and BSF_LUID -- win32k's broadcast does it; ExUser's
-  ignore BSMINFO.
+  ignore BSMINFO. Read with both systems' symbols (2026-12-22): Windows 2000's BroadcastSystemMessageWorker
+  (user32 77E2D081) hands win32k an 8-byte record (recipients, flags; flags above 0x1FF refused), Windows XP's
+  (7E41E533) a 20-byte one with the LUID going in and the window and desktop coming back (flags up to 0x7FF) --
+  the denier is known only inside win32k's broadcast loop, so XP's answer needs Windows 2000's win32k broadcast
+  extended. Among Windows XP's own files only umpnpmgr.dll (its Plug and Play service) imports the W form.
 - **gdi32: Get / Set / ClearBitmapAttributes, Get / Set / ClearBrushAttributes.** Windows XP's
   SetBitmapAttributes(hbm, SC_BITMAP_STOCK) makes the object a stock object in win32k and returns the new
   handle; ExGdi's keep a flag word per handle in a table and return DWORDs -- not XP's, never to be
-  published as they are.
+  published as they are. XP's answer is win32k's (GreMakeBitmapStock: the handle-table entry's uniqueness and
+  owner changed, the old handle invalid); among Windows XP's own files only its uxtheme.dll imports one of them
+  (ClearBitmapAttributes, for the visual-style engine's cached bitmaps -- ExUxTheme draws the classic style and
+  needs none).
 - **advapi32: LogonUserExW / LogonUserExA -- DONE since (B25):** Windows XP's LogonUserCommonW / L32pLogonUser
   ported and published.
 - comctl32's GetWindowSubclass is in comctl32 version 6 only (Windows XP's system32 comctl32 5.82 does not
@@ -2554,6 +2573,10 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
 
 - **.NET Framework 2.0 SP1: installs and runs.** (2.0 RTM's own `install.exe` answered 4121; the SP1 package installs
   2.0 with SP1 by itself.) csc.exe 2.0.50727.1433 compiles; NETHELLO 7 of 7, NETFORMS 6 of 6.
+- **.NET Framework 4.0: installs and runs (run of 2026-12-22).** With the Windows Imaging Component left installed
+  by the 3.0 setup's attempt, `dotNetFx40_Full_x86_ia64.exe /q` exits 0 (Framework\v4.0.30319); its own csc.exe
+  builds the checks, and on the 4.0 runtime NETHELLO passes 7 of 7 and NETFORMS 6 of 6. The WPF 4 check follows
+  (its first run referenced WindowsBase.dll outside Framework\v4.0.30319\WPF, a mistake of the lab batch). Before:
 - **.NET Framework 4.0: its setup now runs, and stops at its WIC prerequisite.** It first could not start -- "The
   procedure entry point EnumerateTraceGuids could not be located in the dynamic link library ADVAPI32.dll" (its
   SetupEngine.dll imports it): now Windows XP's EnumerateTraceGuids (`exadvapi_traceguids.c`, below; acceptance run
@@ -2571,7 +2594,23 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
   (pSetupStringTable*, pSetupGetFileTitle, pSetupVerifyCatalogFile, pSetupInstallCatalog, pSetupGetRealSystemTime,
   SetupVerifyInfFileW; its LoadFunctions, read with its symbols); Windows 2000's setupapi exports most of the same
   code under its older names, so "InitializeCustomStringTable: Failed to create a custom string table". Now
-  **setupapi's Windows XP names** (below); the WIC / 3.0 / 4.0 runs with them are the next result.
+  **setupapi's Windows XP names** (below); with them and the catalog removal (B23) the WIC package installs (exit
+  0, run of 2026-12-22).
+- **.NET Framework 3.0: its XPS pack took the Windows 2000 payload, so the Framework itself was never attempted --
+  DONE since: the kernel image's version, as the presented Windows reports it (below).** After WIC, the XML Paper
+  Specification Shared Components Pack (`XPSEPSC-x86-en-US.exe`, update.exe 6.2.29.0) chooses its payload by
+  update.inf's W2K.Condition, `GreatOrEqualOp=CheckFilever, System32.files, ntoskrnl.exe, >=, 5.1.0.0`: "FileVersion
+  of C:\WINNT\system32\ntoskrnl.exe is Less Than 5.1.0.0", so it installed only the XPS shell handlers (XpsSvcs.dll,
+  XPSSHHDR.dll) and left out the Print Ticket services (prntvpt.dll) and the print filter pipeline
+  (PrintFilterPipelineSvc.exe, FilterPipelinePrintProc.dll) -- whose registration steps then failed with 2 and 3.
+  The 3.0 setup detects the pack by prntvpt.dll's version (FileVersionCheck, 6.0.5824.16384), found 0.0.0.0 after
+  the pack "succeeded", and its DepCheck stopped the root MSI before MsiInstallProduct ("DepCheck_Result: 1",
+  "bAttemptInstall: 0", 1603) -- WCF, WPF and WF, which the root installs, were never attempted, and everything
+  rolled back. The pack's Windows XP payload runs on Windows 2000 with ExWrapper: tools/xp_program_import_audit.py
+  finds every import of its 13 images there (prntvpt.dll's IsValidDevmodeW is ExSpool's), and prntvpt.dll's one
+  version check asks only for an NT platform of major version 5 or later. The MSI server already answers
+  VersionNT 501 and ServicePackLevel 3 (the .NET 4 core MSI's log), so the launch conditions of wpf.msi ("Windows
+  XP SP2 and Windows Server 2003 SP1") are not the obstacle.
 - **WCF's registration needs the HTTP Server API -- DONE since (A19, A20, B22).** `System.ServiceModel.Install`
   (3.0, managed) and `ServiceModelReg.exe` (4.0, native, a static import of httpapi.dll) reserve
   `http://+:80/Temporary_Listen_Addresses/` with HttpInitialize(HTTP_INITIALIZE_CONFIG) / HttpSetServiceConfiguration;
@@ -2602,6 +2641,33 @@ ExCore's new ExCoreGuardedCall (a __try / __except around a routine). `test/trac
 providers of its own registered, one enabled in a trace session of its own (flags 5, level 4), every record and
 answer checked at each step -- Windows XP SP3: 25 of 25 (the session's logger id 2; XP's kernel keeps a GUID's
 entry listed for a while after its last registration is gone, which the test reports rather than judges).
+
+**The kernel image's version, as the presented Windows reports it** (`modules/excompat/exc_kernelimage.c`,
+ExCompat.dll). ExCompat and ExSpoof present an installer with Windows XP SP3 through its PEB, which GetVersion,
+GetVersionEx, RtlGetVersion and VerifyVersionInfo answer from; update.exe asks a second way, by the version resource
+of the kernel image (its MyGetFileVersion: GetFileVersionInfoA, VerQueryValue "\", VS_FIXEDFILEINFO
+dwFileVersionMS/LS -- read in update.exe 6.3.4.0 with its symbols). In a presented process -- one whose PEB
+reports a newer Windows than KUSER_SHARED_DATA's NtMajorVersion / NtMinorVersion, whoever wrote it: ExCompat from
+its store, ExSpoof at launch, a presented parent through the CreateProcess hook -- ExCompat loads version.dll by
+full path from the system directory (a KnownDLL: the module the program's own import uses), verifies Windows 2000
+SP4's GetFileVersionInfoW prologue (5.0.2195.6623: `55 8B EC 6A FF`, then `68 imm32`) and points the function, in
+this process's copy-on-write page, at a redirect that calls Windows 2000's own function through a trampoline and,
+when the name's last component is "ntoskrnl.exe" and the file is the system directory's ntoskrnl.exe itself (same
+volume serial number and file index: full path, short path, other case, a bare name resolved along the search path
+as LoadLibraryEx resolves it -- a copy elsewhere is another file), writes the presented Windows' kernel image
+version into the block's VS_FIXEDFILEINFO (file and product version; the root checked to be a 32-bit
+"VS_VERSION_INFO" whose fixed information lies inside both the block and the caller's buffer). Windows 2000's
+GetFileVersionInfoA calls GetFileVersionInfoW, so one redirect serves both; the last error the real function left
+is restored; GetFileVersionInfoSize, the StringFileInfo text and the file are untouched. The version is the one
+the presented service pack shipped (a table of the released kernel images: Windows XP 5.1.2600.0 / .1106 / .2180 /
+.5512 for SP0-SP3, Server 2003 .0 / .1830 / .3959, Vista 6.0.6000.16386 / 6001.18000 / 6002.18005, Windows 7
+6.1.7600.16385 / 7601.17514; build.0 otherwise). Programs that are not presented read the genuine Windows 2000
+kernel version. `test/kernelversiontest.c` (KRNLVER.EXE): run plain, every block -- the kernel image by every name,
+a copy of it, kernel32.dll, one cut short by a 64-byte buffer -- is the file's own version resource byte for byte
+(read without version.dll: the file mapped as data, its RT_VERSION resource); run /given after
+`ExCompatCfg /set KRNLVER.EXE xpsp3` and again through ExSpoof, the kernel image's block carries 5.1.2600.5512 as
+file and product version by full path (wide and ANSI), upper case, short path and bare name, every other byte as
+in the file, while the copy, kernel32.dll and the short block keep their own.
 
 **setupapi's Windows XP names** (`modules/exsetup/`, `tools/augment_sysrepl_office.py` SYNONYMS / FORWARDERS /
 REDIRECTS, the recipe's new `synonym` record). Windows XP SP3's setupapi (5.1.2600.5512) exports 87 names Windows
