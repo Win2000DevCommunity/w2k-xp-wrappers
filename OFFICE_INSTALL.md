@@ -306,7 +306,9 @@ in place, and why each matters:
 
 - **The always-up account-host service (`ExW2kServiceAccountHost`, installed by the installer,
   LocalSystem, auto-start).** On every boot it registers the LocalService/NetworkService accounts
-  (ProfileList + `SeServiceLogonRight`), mounts the S-1-5-19/20 hives, and runs a continuous
+  (ProfileList + `SeServiceLogonRight`), mounts the S-1-5-19/20 hives -- the accounts' profiles
+  made and loaded as Windows XP's userenv makes them: the folder and the hive owned by the account,
+  Default User's system folders, the per-user classes hive (DEFERRED_LOWLEVEL.md B30) -- and runs a continuous
   watcher that rewrites any service's `ObjectName` from `NT AUTHORITY\NetworkService` to the `.\`
   form **before it starts** (the `NT AUTHORITY\` form makes the W2K SCM inject an unstartable Net
   Logon dependency; `.\` starts directly). This replaces the old manual `ExSvcAcctd` + `SPPBASE`

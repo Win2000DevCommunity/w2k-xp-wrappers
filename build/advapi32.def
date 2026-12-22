@@ -140,3 +140,12 @@ RegSaveKeyA@12
     UnregisterTraceGuids@8
     LsaQueryInformationPolicy@12
     DuplicateToken@12
+    RegSetKeySecurity@12
+    GetFileSecurityW@20
+    SetNamedSecurityInfoW@28
+    SetSecurityInfo@28
+    RegRestoreKeyW@12
+    RegQueryInfoKeyW@48
+    RegUnLoadKeyW@8
+    RegFlushKey@4
+    RegLoadKeyW@12

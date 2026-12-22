@@ -273,6 +273,11 @@
 #                      five levels, the inert token Windows Installer 4.5 asks
 #                      for, a program started with it) and NtCompareTokens
 #                      (ntdll -> ExNtdll)
+#   SVCPROFT.EXE       on-target test of the service accounts' profiles as
+#                      Windows XP's userenv makes them (advapi32 -> ExAdvapi:
+#                      the folder and hive security, the classes hive and its
+#                      link, and from a service of each account its Local
+#                      AppData, a file and keys written in its own profile)
 #   SYSPARAM.EXE       on-target test of Windows XP's six per-user DWORD system
 #                      parameters (user32 -> ExUser: the ClearType settings,
 #                      the focus border, ClickLockTime) and IsWindowInDestroy
@@ -519,6 +524,8 @@ ACCOUNT_NAME_TEST_BINARY="$REPO_DIR/build/acctnametest.exe"
 [ -f "$ACCOUNT_NAME_TEST_BINARY" ] || fail "missing $ACCOUNT_NAME_TEST_BINARY (run build/build.sh)"
 SAFER_TOKEN_TEST_BINARY="$REPO_DIR/build/safertokentest.exe"
 [ -f "$SAFER_TOKEN_TEST_BINARY" ] || fail "missing $SAFER_TOKEN_TEST_BINARY (run build/build.sh)"
+SERVICE_PROFILE_TEST_BINARY="$REPO_DIR/build/svcprofiletest.exe"
+[ -f "$SERVICE_PROFILE_TEST_BINARY" ] || fail "missing $SERVICE_PROFILE_TEST_BINARY (run build/build.sh)"
 SYSTEM_PARAMETERS_TEST_BINARY="$REPO_DIR/build/sysparamtest.exe"
 [ -f "$SYSTEM_PARAMETERS_TEST_BINARY" ] || fail "missing $SYSTEM_PARAMETERS_TEST_BINARY (run build/build.sh)"
 TEXT_SERVICES_TEST_BINARY="$REPO_DIR/build/tsftest.exe"
@@ -689,6 +696,7 @@ mcopy -o -i "$FAT_TARGET" "$PRINT_DRIVER_TEST_BINARY"        "::/PRNDRV.EXE"
 mcopy -o -i "$FAT_TARGET" "$SSE2_MATH_TEST_BINARY"           "::/SSE2MATH.EXE"
 mcopy -o -i "$FAT_TARGET" "$ACCOUNT_NAME_TEST_BINARY"        "::/ACCTNAME.EXE"
 mcopy -o -i "$FAT_TARGET" "$SAFER_TOKEN_TEST_BINARY"         "::/SAFERTOK.EXE"
+mcopy -o -i "$FAT_TARGET" "$SERVICE_PROFILE_TEST_BINARY"     "::/SVCPROFT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SYSTEM_PARAMETERS_TEST_BINARY"   "::/SYSPARAM.EXE"
 mcopy -o -i "$FAT_TARGET" "$TEXT_SERVICES_TEST_BINARY"       "::/TSFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"

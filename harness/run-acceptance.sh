@@ -349,6 +349,10 @@ if wait_for_serial 'GAES3-SAFERTOK-RC' 300; then
     log "Windows XP's Safer token computation and NtCompareTokens (advapi32 -> ExAdvapi, ntdll -> ExNtdll) test:"
     grep -a 'SAFERTOK: FAIL\|SAFERTOK: RESULT\|GAES3-SAFERTOK' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-SVCPROFT-RC' 400; then
+    log "the service accounts' profiles as Windows XP's userenv makes them (advapi32 -> ExAdvapi) test:"
+    grep -a 'SVCPROFT: FAIL\|SVCPROFT: RESULT\|GAES3-SVCPROFT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-SYSPARAM-RC' 300; then
     log "Windows XP's per-user system parameters and IsWindowInDestroy (user32 -> ExUser) test:"
     grep -a 'SYSPARAM: FAIL\|SYSPARAM: RESULT\|GAES3-SYSPARAM' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

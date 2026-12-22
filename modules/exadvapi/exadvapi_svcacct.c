@@ -14,7 +14,9 @@
  * same form XP uses -- the system's own profiles directory (the ProfileList
  * "ProfilesDirectory" value, unexpanded) followed by the account's folder name --
  * records each account's binary SID and the standard Flags/State values, and
- * creates the profile directories. After it runs, the two accounts are present
+ * mounts the accounts' hives; the profile folders, their security, the hives'
+ * security and the per-user classes hives are made as Windows XP's userenv
+ * makes them (exadvapi_svcprofile.c). After it runs, the two accounts are present
  * in the registry exactly as on XP.
  *
  * The profiles directory is read from the running system, never assumed: its
@@ -43,7 +45,6 @@ __declspec(dllimport) LONG  WINAPI RegSetValueExW(HANDLE hKey, const WCHAR *name
                                                   DWORD type, const BYTE *data, DWORD cbData);
 __declspec(dllimport) LONG  WINAPI RegCloseKey(HANDLE hKey);
 __declspec(dllimport) DWORD WINAPI ExpandEnvironmentStringsW(const WCHAR *src, WCHAR *dst, DWORD n);
-__declspec(dllimport) BOOL  WINAPI CreateDirectoryW(const WCHAR *path, void *sa);
 __declspec(dllimport) HANDLE  WINAPI GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HANDLE module, const char *name);
 __declspec(dllimport) LONG  WINAPI RegOpenKeyExW(HANDLE hKey, const WCHAR *subKey, DWORD options,
@@ -57,6 +58,11 @@ __declspec(dllimport) LONG  WINAPI RegNotifyChangeKeyValue(HANDLE hKey, BOOL wat
 __declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE h);
 __declspec(dllimport) VOID   WINAPI GetSystemTimeAsFileTime(FILETIME *time);
+__declspec(dllimport) DWORD  WINAPI GetFileAttributesW(const WCHAR *path);
+
+#define EX_INVALID_FILE_ATTRIBUTES  0xFFFFFFFFu
+/* A profile folder's path and its files' (MAX_PATH, as userenv's). */
+#define EX_PROFILE_PATH_CHARS       260
 
 #define EX_HKEY_LOCAL_MACHINE  ((HANDLE)(ULONG_PTR)0x80000002u)
 #define EX_KEY_WRITE           0x20006u          /* STANDARD_RIGHTS_WRITE|SET_VALUE|CREATE_SUB_KEY */
@@ -274,13 +280,28 @@ static const WCHAR kSeBackupPriv[] =
 static const WCHAR kSeRestorePriv[] =
     { 'S','e','R','e','s','t','o','r','e','P','r','i','v','i','l','e','g','e', 0 };
 
-/* Append a NUL-terminated wide string onto another (caller ensures capacity). */
-static void ExWideConcat(WCHAR *dst, const WCHAR *src)
+/* The service accounts' profiles as Windows XP's userenv makes and loads them
+   (exadvapi_svcprofile.c): the folder and its system folders before the hive
+   is mounted, the hive's security after, the per-user classes hive last. */
+void ExSvcProfileMakeImage(PVOID accountSid, const WCHAR *profileFolder, const WCHAR *defaultUserFolder);
+void ExSvcProfileSetupHive(PVOID accountSid, const WCHAR *sidString, BOOL newHive);
+void ExSvcProfileLoadClasses(PVOID accountSid, const WCHAR *sidString, const WCHAR *profileFolder,
+                             const WCHAR *defaultUserFolder, BOOL earlierHive);
+
+/* Append a NUL-terminated wide string onto another whose buffer holds `cap`
+   characters (terminator included). Returns FALSE when `src` does not fit,
+   leaving `dst` cut at the buffer's end, still terminated. */
+static BOOL ExWideConcat(WCHAR *dst, const WCHAR *src, ULONG cap)
 {
     ULONG n = 0;
-    while (dst[n] != 0) n++;
-    while (*src != 0) dst[n++] = *src++;
+    while (n < cap && dst[n] != 0) n++;
+    if (n >= cap) return FALSE;                     /* dst not terminated within cap */
+    while (*src != 0) {
+        if (n + 1 >= cap) { dst[n] = 0; return FALSE; }
+        dst[n++] = *src++;
+    }
     dst[n] = 0;
+    return TRUE;
 }
 
 /* Bounded wide copy (always NUL-terminates within cap). */
@@ -331,7 +352,7 @@ static void ExGetDefaultUserFolder(WCHAR *out, ULONG cap)
    profiles directory exactly as ProfileList\ProfilesDirectory holds it (normally
    "%SystemDrive%\<localized folder>", left unexpanded so it follows the system
    drive) + "\" + the account's folder name. */
-static void ExBuildProfileImagePath(const EX_SERVICE_ACCOUNT *account, WCHAR *out, ULONG cap)
+static BOOL ExBuildProfileImagePath(const EX_SERVICE_ACCOUNT *account, WCHAR *out, ULONG cap)
 {
     WCHAR folderW[96];
     ULONG length = 0;
@@ -339,9 +360,10 @@ static void ExBuildProfileImagePath(const EX_SERVICE_ACCOUNT *account, WCHAR *ou
         ExWideCopy(out, kProfilesDirFallback, cap);
     ExWidenAscii(account->profileFolderName, folderW, 96);
     while (out[length] != 0) length++;
-    if (length == 0 || out[length - 1] != '\\')        /* tolerate a trailing separator */
-        ExWideConcat(out, kPathSep);
-    ExWideConcat(out, folderW);
+    if ((length == 0 || out[length - 1] != '\\') &&      /* tolerate a trailing separator */
+        !ExWideConcat(out, kPathSep, cap))
+        return FALSE;
+    return ExWideConcat(out, folderW, cap);
 }
 
 /* Enable one named privilege in this process's token (best effort). */
@@ -420,7 +442,7 @@ BOOL WINAPI ExMountServiceAccountHives(void)
     PFN_LookupPrivilegeValueW lookup;
     PFN_AdjustTokenPrivileges adjust;
     PFN_CopyFileW            copyFile;
-    WCHAR profilesRoot[320], defUser[96], templatePath[352];
+    WCHAR profilesRoot[320], defUser[96], defaultUserPath[EX_PROFILE_PATH_CHARS], templatePath[EX_PROFILE_PATH_CHARS];
     BOOL  allOk = TRUE;
     ULONG i;
 
@@ -441,37 +463,61 @@ BOOL WINAPI ExMountServiceAccountHives(void)
        <profilesRoot>\<DefaultUser>\NTUSER.DAT. */
     ExGetProfilesDir(profilesRoot, 320);
     ExGetDefaultUserFolder(defUser, 96);
-    ExWideCopy(templatePath, profilesRoot, 352);
-    ExWideConcat(templatePath, kPathSep);
-    ExWideConcat(templatePath, defUser);
-    ExWideConcat(templatePath, kNtUserDatSuffix);
+    ExWideCopy(defaultUserPath, profilesRoot, EX_PROFILE_PATH_CHARS);
+    ExWideCopy(templatePath, profilesRoot, EX_PROFILE_PATH_CHARS);
+    if (!ExWideConcat(defaultUserPath, kPathSep, EX_PROFILE_PATH_CHARS) ||
+        !ExWideConcat(defaultUserPath, defUser, EX_PROFILE_PATH_CHARS) ||
+        !ExWideConcat(templatePath, kPathSep, EX_PROFILE_PATH_CHARS) ||
+        !ExWideConcat(templatePath, defUser, EX_PROFILE_PATH_CHARS) ||
+        !ExWideConcat(templatePath, kNtUserDatSuffix, EX_PROFILE_PATH_CHARS)) {
+        /* A Default User path longer than MAX_PATH (userenv's limit too):
+           no template -- the hive is seeded empty below, and no folders are
+           copied (ExSvcProfileMakeImage needs an existing folder). */
+        defaultUserPath[0] = 0;
+        templatePath[0] = 0;
+    }
 
     for (i = 0; i < 2; i++) {
-        WCHAR  folderW[96], hivePath[352];
+        WCHAR  folderW[96], profilePath[EX_PROFILE_PATH_CHARS], hivePath[EX_PROFILE_PATH_CHARS];
         HANDLE existing = NULL, tmpKey = NULL;
+        BOOL   newHive;
 
-        /* Already mounted (a real logon, or a previous call)? Leave it. */
-        if (RegOpenKeyExW(EX_HKEY_USERS, sidStr[i], 0, EX_KEY_READ_MIN, &existing) == EX_ERROR_SUCCESS) {
-            RegCloseKey(existing);
+        /* The account's profile folder is <profilesRoot>\<folder> (the account
+           folder name -- "LocalService"/"NetworkService" -- is locale-invariant),
+           made as Windows XP's userenv makes it before the hive is loaded: its
+           own DACL and Default User's system folders. Its hive is
+           <that>\NTUSER.DAT. */
+        ExWidenAscii(g_serviceAccounts[i].profileFolderName, folderW, 96);
+        ExWideCopy(profilePath, profilesRoot, EX_PROFILE_PATH_CHARS);
+        ExWideCopy(hivePath, profilesRoot, EX_PROFILE_PATH_CHARS);
+        if (!ExWideConcat(profilePath, kPathSep, EX_PROFILE_PATH_CHARS) ||
+            !ExWideConcat(profilePath, folderW, EX_PROFILE_PATH_CHARS) ||
+            !ExWideConcat(hivePath, kPathSep, EX_PROFILE_PATH_CHARS) ||
+            !ExWideConcat(hivePath, folderW, EX_PROFILE_PATH_CHARS) ||
+            !ExWideConcat(hivePath, kNtUserDatSuffix, EX_PROFILE_PATH_CHARS)) {
+            allOk = FALSE;                     /* a profile path past MAX_PATH: not usable */
             continue;
         }
+        ExSvcProfileMakeImage((PVOID)g_serviceAccounts[i].sid, profilePath, defaultUserPath);
 
-        /* The account's profile dir is <profilesRoot>\<folder> (the account
-           folder name -- "LocalService"/"NetworkService" -- is locale-invariant);
-           ensure it exists, then the hive is <that>\NTUSER.DAT. */
-        ExWidenAscii(g_serviceAccounts[i].profileFolderName, folderW, 96);
-        ExWideCopy(hivePath, profilesRoot, 352);
-        ExWideConcat(hivePath, kPathSep);
-        ExWideConcat(hivePath, folderW);
-        CreateDirectoryW(hivePath, NULL);          /* ensure the profile dir exists */
-        ExWideConcat(hivePath, kNtUserDatSuffix);
+        /* Already mounted (a real logon, or a previous call)? Then only what
+           Windows XP's userenv also does for a loaded profile: the hive's
+           security if an earlier ExWrapper mounted it without it, and the
+           per-user classes hive. */
+        if (RegOpenKeyExW(EX_HKEY_USERS, sidStr[i], 0, EX_KEY_READ_MIN, &existing) == EX_ERROR_SUCCESS) {
+            RegCloseKey(existing);
+            ExSvcProfileSetupHive((PVOID)g_serviceAccounts[i].sid, sidStr[i], FALSE);
+            ExSvcProfileLoadClasses((PVOID)g_serviceAccounts[i].sid, sidStr[i], profilePath, defaultUserPath, TRUE);
+            continue;
+        }
 
         /* Seed the hive from the Default User profile template, exactly as a real
            new user profile is created, so it carries the standard per-user
            structure Office licensing and its dependencies require -- an empty
            hive is not sufficient (osppcext stalls on one). CopyFileW with
            bFailIfExists=TRUE leaves any pre-existing hive (carrying real
-           licensing state) untouched. */
+           licensing state) untouched; a hive made here is a new hive. */
+        newHive = GetFileAttributesW(hivePath) == EX_INVALID_FILE_ATTRIBUTES;
         if (copyFile != NULL && templatePath[0] != 0)
             copyFile(templatePath, hivePath, TRUE);
 
@@ -490,6 +536,11 @@ BOOL WINAPI ExMountServiceAccountHives(void)
             }
         }
         ExRecordServiceProfileLoad(&g_serviceAccounts[i]);    /* loaded here: userenv's footprint */
+
+        /* Windows XP's SetupNewHive for a new hive (and the same security for a
+           hive an earlier ExWrapper made), then LoadUserClasses. */
+        ExSvcProfileSetupHive((PVOID)g_serviceAccounts[i].sid, sidStr[i], newHive);
+        ExSvcProfileLoadClasses((PVOID)g_serviceAccounts[i].sid, sidStr[i], profilePath, defaultUserPath, !newHive);
     }
     return allOk;
 }
@@ -513,12 +564,15 @@ BOOL WINAPI ExRegisterServiceAccounts(void)
 
     for (i = 0; i < 2; i++) {
         const EX_SERVICE_ACCOUNT *acct = &g_serviceAccounts[i];
-        WCHAR   subKeyW[256], pathW[320], expandedW[320];
+        WCHAR   subKeyW[256], pathW[320];
         HANDLE  hKey = NULL;
         DWORD   disposition = 0, zero = 0;
 
         ExWidenAscii(acct->profileListSubKey, subKeyW, 256);
-        ExBuildProfileImagePath(acct, pathW, 320);
+        if (!ExBuildProfileImagePath(acct, pathW, 320)) {
+            allOk = FALSE;                     /* a profiles directory too long to name */
+            continue;
+        }
 
         if (RegCreateKeyExW(EX_HKEY_LOCAL_MACHINE, subKeyW, 0, NULL, 0,
                             EX_KEY_WRITE, NULL, &hKey, &disposition) != EX_ERROR_SUCCESS) {
@@ -533,11 +587,8 @@ BOOL WINAPI ExRegisterServiceAccounts(void)
         RegSetValueExW(hKey, kFlags, 0, EX_REG_DWORD, (const BYTE *)&zero, 4);
         RegSetValueExW(hKey, kState, 0, EX_REG_DWORD, (const BYTE *)&zero, 4);
         RegCloseKey(hKey);
-
-        /* The profile directory itself (best effort: the registry footprint does
-           not depend on it, and the hive step below creates it too). */
-        if (ExpandEnvironmentStringsW(pathW, expandedW, 320) != 0)
-            CreateDirectoryW(expandedW, NULL);      /* "already exists" is fine */
+        /* The profile folder itself is made by the hive step below, with the
+           security Windows XP's userenv gives it (ExSvcProfileMakeImage). */
     }
 
     /* Grant the accounts the service-logon right so the SCM will start services
@@ -546,8 +597,9 @@ BOOL WINAPI ExRegisterServiceAccounts(void)
     if (!ExGrantServiceLogonRight())
         allOk = FALSE;
 
-    /* Mount the accounts' user hives under HKEY_USERS. Done last, so the profile
-       directories created above exist to hold the hive files. Without this,
+    /* Mount the accounts' user hives under HKEY_USERS. Done last, after the
+       ProfileList footprint; the hive step makes each profile folder (as
+       Windows XP's userenv does, before the hive is loaded into it). Without this,
        per-user registry writes under HKEY_USERS\<SID> -- which Windows 2000
        permits only for a mounted hive -- fail, and Office 2010's licensing init
        (and thus the whole install) fails with them. */

@@ -2416,6 +2416,85 @@ install to complete could not be run" (type 1634 continues on failure, so the pr
   ("Configuration completed successfully", no 1721), and NETWF on the 3.0 runtime passes 3 of 3 (the runtime
   started, a sequential workflow's total 42, a delay activity).
 
+### B30. The service accounts' profiles as Windows XP's userenv makes and loads them -- DONE (ExAdvapi, 2026-12-22)
+**Symptom:** WPF 3.0's setup logged "Error 2004. Method SHGetFolderPath failed. HRESULT: 0x80070003" in its
+RemoveFontCacheData custom action, and the WPF font cache service (it runs as LocalService) had no font cache data
+file. The custom action (AvalonCustomActions) logs the LocalService account on (LogonUserW, LOGON32_LOGON_SERVICE)
+and asks `SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, token, 0)` for the account's Local AppData: there was none.
+ExAdvapi gave Windows 2000 the two accounts and mounted their hives itself (the service accounts section below), but
+measured against Windows XP SP3 their profiles were not the ones Windows XP makes:
+* **the security:** the profile folder inherited "Documents and Settings"' ACL (LocalSystem and Administrators full,
+  Users, Power Users and Everyone read) -- every user could read the account's profile and the account could not
+  write in it; every key of the hive kept the Default User template's ACL, which lets the account only read its own
+  HKEY_CURRENT_USER;
+* **the folders:** only NTUSER.DAT, where Windows XP has the Default User profile's system folders (Cookies,
+  History, Temporary Internet Files, ...);
+* **the per-user classes hive:** none -- no HKEY_USERS\<SID>_Classes, no Software\Classes in the account's hive, and
+  so no `<Local AppData>\Microsoft\Windows`, which is what makes the account's Local AppData exist.
+
+**Windows XP's code (userenv 5.1.2600.5512, read with its symbols), `modules/exadvapi/exadvapi_svcprofile.c`.**
+Windows XP's Service Control Manager loads the account's profile (LoadUserProfileW, a lite load) whenever it starts a
+service as LocalService or NetworkService; userenv makes the profile the first time and loads it each time
+(CUserProfile::LoadUserProfileP). Its steps, ported:
+* **CreateLocalProfileImage -> CreateSecureDirectory:** the folder is created with a DACL of its own -- the account,
+  LocalSystem and Administrators FILE_ALL_ACCESS on the folder, and the same three GENERIC_ALL inherited by
+  everything below it (OBJECT_INHERIT | CONTAINER_INHERIT | INHERIT_ONLY); none of the profiles directory's ACEs.
+* **IssueDefaultProfile -> CopyProfileDirectoryEx(Default User, profile, CPD_SYSTEMDIRSONLY | ...):** for a lite load
+  only the Default User folders carrying FILE_ATTRIBUTE_SYSTEM are copied, with everything below them
+  (RecurseDirectory: a folder that is not one is searched for system folders, its files left; encrypted folders and
+  reparse points skipped); the hive is Default User's NTUSER.DAT copied.
+* **SetupNewHive:** SetDefaultUserHiveSecurity -- the account, LocalSystem and Administrators KEY_ALL_ACCESS,
+  RESTRICTED KEY_READ, and the four inheritable ones (GENERIC_ALL, RESTRICTED GENERIC_READ) -- set on every key of a
+  new hive (ApplySecurityToRegistryTree), then SecureUserKey on `Software\Microsoft\Windows\CurrentVersion\Policies`
+  and `Software\Policies`: the same with the account limited to KEY_READ / GENERIC_READ.
+* **LoadUserClasses, with every load:** CreateClassesFolder (the account's CSIDL_LOCAL_APPDATA +
+  `\Microsoft\Windows`), MoveUserClassesBeforeMerge (an NT 4 upgrade's Software\Classes\Clsid moved to
+  Explorer\Clsid), CreateClassHive (UsrClass.dat loaded at HKEY_USERS\<SID>_Classes; a new one gets the default hive
+  security and the hidden attribute), MapUserClassesIntoUserHive (Software\Classes made a volatile registry link,
+  REG_LINK `SymbolicLinkValue`, to `\Registry\User\<SID>_Classes`).
+
+**On Windows 2000** the same steps run where ExAdvapi mounts the hives (`ExMountServiceAccountHives`, at every boot
+by the ExSvcHost service, and by ExSvcAcctd when it is run): ExSvcProfileMakeImage before the hive is loaded,
+ExSvcProfileSetupHive and ExSvcProfileLoadClasses after. Every path comes from the running system -- the profiles
+directory and Default User from ProfileList, the account's Local AppData from its own hive's User Shell Folders --
+so every language edition gets its own folder names; a folder the classes folder needs takes the attributes of the
+Default User folder of the same name, as the shell's folders have them on Windows XP. A profile an earlier
+ExWrapper made is brought to the same state once, on the first boot after the upgrade: the folder's DACL set and
+inherited by what is in it, the system folders copied, the hive's root given the hive DACL with the inherited ACEs
+of the keys below recomputed (keys a program gave an ACL of its own, Office's among them, keep it), and a
+Software\Classes key of its own, if it holds anything, carried into the new classes hive (saved and restored onto its
+root) before the link takes its place -- no per-user class registration is lost. Windows XP's PatchLocalAppData
+(an NT 4 profile's missing Local AppData value) is not needed: a hive made from Default User has the value.
+
+**Measured (2026-12-22).** Windows XP SP3: the six folder ACEs, NTUSER.DAT the account's, LocalSystem's and the
+Administrators' alone, HKEY_USERS\S-1-5-19 / S-1-5-20 and every key below them the eight hive ACEs, the two policy
+keys the account's KEY_READ, S-1-5-19_Classes and S-1-5-20_Classes loaded, Software\Classes a REG_LINK to them.
+Windows 2000 with ExWrapper, installed fresh: the same, ACE for ACE (the hive roots' control word too, 0x8004), and
+the same folders (Application Data\Microsoft\Internet Explorer, Cookies, Local Settings\History, Temporary Internet
+Files\Content.IE5, Local Settings\Application Data\Microsoft\Windows\UsrClass.dat, hidden); an upgraded machine the
+same ACEs (the roots marked protected, 0x9404, as SetSecurityInfo marks a DACL it propagates). On the .NET machine
+(upgraded), WPF 3.0 reconfigured (`msiexec /i {BAF78226-3200-4DB4-BE33-4D922A799840} REINSTALL=ALL
+REINSTALLMODE=mus`, 0): "Got the LOCAL_APPDATA folder for LocalService account", "FontCache data file is successfully
+generated" (FontCache3.0.0.0.dat in the account's Local Settings\Application Data), no Error 2004; NETTEST after it:
+every console, Windows Forms, WPF, XPS, WCF and WF check passing on the 2.0, 3.0 and 4.0 runtimes.
+* **Test:** `test/svcprofiletest.c` (SVCPROFT.EXE, in the acceptance run): as the administrator, each account's
+  ProfileImagePath, the folder's and NTUSER.DAT's DACLs, the hive's, the two policy keys' and the classes hive's
+  DACLs ACE for ACE, the Software\Classes link and UsrClass.dat; then, from a service of each account (CreateService
+  with "NT AUTHORITY\LocalService" / "NT AUTHORITY\NetworkService", no password, as a setup registers one), the
+  process's user, SHGetFolderPath(CSIDL_LOCAL_APPDATA) with the account's token (what WPF asks) and without one, a
+  file made and removed in its Local AppData, a key and a value in its HKEY_CURRENT_USER, a class key made under
+  HKEY_CURRENT_USER\Software\Classes found in HKEY_USERS\<SID>_Classes. Windows XP SP3: 32 of 32; Windows 2000 with
+  ExWrapper (the upgraded .NET machine): 32 of 32, every line as Windows XP's. Acceptance runs #93 and #97 (upgraded
+  Office 2010 machines: their NetworkService profile, the licensing service's, brought to Windows XP's state; #97, the
+  final build, with SVCPROFT in the suite: 32 of 32): every suite passing, Office's licensing status as before; both
+  uninstalls clean. NETTEST on the final build: every check passing on the 2.0, 3.0 and 4.0 runtimes. The carry of an earlier Software\Classes key,
+  checked with a lab probe on the .NET machine (NetworkService's classes hive unloaded and its file moved away,
+  the link replaced by a key of its own holding a key and a value, then ExMountServiceAccountHives): the key, its
+  subkey and the value found in the new classes hive with the hive's eight ACEs, Software\Classes the link again
+  and the carried key seen through it, the new UsrClass.dat hidden -- 12 of 12, SVCPROFT 32 of 32 after it. (Its
+  first form restored with a second handle to the new hive's root open, and the registry refused the restore with
+  ERROR_ACCESS_DENIED; the carry now comes before the root is opened for its security.)
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -2913,7 +2992,9 @@ BasicHttpBinding through the HTTP Server API, NetTcpBinding with transport secur
 -- and NetNamedPipeBinding) 5 of 5 on the 3.0 and 4.0 runtimes; and Workflow Foundation: NETWF (`test/dotnet/NetWf.cs`:
 the WorkflowRuntime, a sequential workflow of code activities and a delay activity) 3 of 3 on the 4.0 runtime, and on
 the 3.0 runtime since B29, which lets Windows Installer 4.5 run WF 3.0's performance counter installer (an EXE custom
-action). OPEN: WCF's WMI decoupled provider (below), and .NET 3.5, which needs the full `dotnetfx35.exe` (its 3.0
+action). WPF 3.0's setup builds its font cache data file in the LocalService account's Local AppData since B30 (the
+service accounts' profiles as Windows XP's userenv makes them; before, "Error 2004. Method SHGetFolderPath failed").
+OPEN: WCF's WMI decoupled provider (below), and .NET 3.5, which needs the full `dotnetfx35.exe` (its 3.0
 SP1) the archive does not hold.
 
 The .NET Framework installers the user supplied (`dotnetfx.exe` 2.0, `NetFx20SP1_x86.exe`, `dotnetfx3.exe` 3.0,
@@ -2928,7 +3009,12 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
 3.0 SP1 (in the full `dotnetfx35.exe`), which the archive does not hold.
 
 - **.NET Framework 2.0 SP1: installs and runs.** (2.0 RTM's own `install.exe` answered 4121; the SP1 package installs
-  2.0 with SP1 by itself.) csc.exe 2.0.50727.1433 compiles; NETHELLO 7 of 7, NETFORMS 6 of 6.
+  2.0 with SP1 by itself.) csc.exe 2.0.50727.1433 compiles; NETHELLO 7 of 7, NETFORMS 6 of 6. A repair since B29
+  (`msiexec /i {B508B3F1-A24A-32C0-B310-85786919EF28} REINSTALL=ALL REINSTALLMODE=omus`, 0, "Configuration completed
+  successfully") runs every EXE custom action; its log keeps one Info 1721, the commit action DD_CA_PatchInstall_X86
+  (`netfxsbs20.exe /install`, type 3682: allowed to fail): the package does not carry that program -- its File table
+  has NETFXSBS10.exe, and the machine's Framework folder holds NETFXSBS10.exe and no netfxsbs20.exe -- so the action
+  fails wherever nothing else put the program there, whatever the Windows version: the package's own, not Windows 2000's.
 - **.NET Framework 4.0: installs and runs (run of 2026-12-22).** With the Windows Imaging Component left installed
   by the 3.0 setup's attempt, `dotNetFx40_Full_x86_ia64.exe /q` exits 0 (Framework\v4.0.30319); its own csc.exe
   builds the checks, and on the 4.0 runtime NETHELLO passes 7 of 7 and NETFORMS 6 of 6. The WPF 4 check follows
@@ -3659,6 +3745,8 @@ Windows 2000 does not present: LocalService (S-1-5-19) and NetworkService
   native XP, `%SystemDrive%\Documents and Settings\{LocalService,NetworkService}`
   -- the account SID/Flags/State values, and creates the profile directories, so
   the accounts appear in the W2K registry exactly as on XP. Idempotent.
+  **(2026-12-22:** the profile folders, the hives' security and the per-user classes
+  hives are now made and loaded as Windows XP's userenv makes them -- B30.)
   **(2026-12-07 locale fix:** this path used to be written as the fixed English
   string while the hive was created under the system's real profiles directory --
   on a language edition whose profiles folder is localized, or with a relocated

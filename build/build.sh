@@ -1076,6 +1076,17 @@ clang $CFLAGS ../test/safertokentest.c -o safertokentest.obj
 lld-link $LDEXE safertokentest.obj kernel32.lib /out:safertokentest.exe
 PES="$PES safertokentest.exe"
 
+# SVCPROFT.EXE (test/svcprofiletest.c): the profiles of the service accounts
+# LocalService and NetworkService as Windows XP's userenv makes and loads them
+# (modules/exadvapi/exadvapi_svcprofile.c on Windows 2000): the profile
+# folder's and the hive's security, the policy keys, the per-user classes hive
+# and its link -- and, from a service of each account, its Local AppData
+# through SHGetFolderPath (what WPF's setup asks), a file and registry keys
+# written in its own profile. Windows XP SP3 gives the expected answers.
+clang $CFLAGS ../test/svcprofiletest.c -o svcprofiletest.obj
+lld-link $LDEXE svcprofiletest.obj kernel32.lib advapi32.lib /out:svcprofiletest.exe
+PES="$PES svcprofiletest.exe"
+
 # ACCTNAME.EXE (test/acctnametest.c): Windows XP's service accounts
 # LocalService / NetworkService by name and by SID through LookupAccountName,
 # LookupAccountSid, LsaLookupNames, LsaLookupSids and the RPC runtime's

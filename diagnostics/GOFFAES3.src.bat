@@ -432,6 +432,11 @@ rem     Windows XP's Safer token computation (advapi32 -> ExAdvapi) at the five
 rem     levels and NtCompareTokens (ntdll -> ExNtdll)
 if exist %SRC%\SAFERTOK.EXE %SRC%\SAFERTOK.EXE
 if exist %SRC%\SAFERTOK.EXE echo GAES3-SAFERTOK-RC=%errorlevel% >COM1
+rem     the service accounts' profiles as Windows XP's userenv makes them
+rem     (advapi32 -> ExAdvapi): their security, the classes hives, and from a
+rem     service of each account its Local AppData and its own profile written
+if exist %SRC%\SVCPROFT.EXE %SRC%\SVCPROFT.EXE
+if exist %SRC%\SVCPROFT.EXE echo GAES3-SVCPROFT-RC=%errorlevel% >COM1
 rem     Windows XP's per-user DWORD system parameters and IsWindowInDestroy
 rem     (user32 -> ExUser)
 if exist %SRC%\SYSPARAM.EXE %SRC%\SYSPARAM.EXE
