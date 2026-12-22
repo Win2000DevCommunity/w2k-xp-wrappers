@@ -4567,6 +4567,18 @@ static void DoInstall(void)
            SP3, while the system DLLs loaded with them keep seeing Windows 2000.
            Harmless before Chrome is installed. */
         RunTool(L"ExCompatCfg.exe", L"/preset chrome49", 20000);
+
+        /* Pre-arm the XPS Essentials Pack that the .NET Framework 3.0
+           installs (product version 6.0.5824). Its "Microsoft XPS Document
+           Writer" driver, mxdwdrv.dll, refuses in its DllMain to load below
+           Windows XP SP2; the spooler then takes it for a kernel-mode driver
+           and every CreateDC of the printer fails with ERROR_BAD_DRIVER_LEVEL.
+           The preset adds the pack's product to the module entry "*", so its
+           modules see Windows XP SP3 in the spooler and in every program
+           that prints to the printer, while Internet Explorer 6 (product 6,
+           a different build) and everything else keep seeing Windows 2000.
+           Harmless before the .NET Framework 3.0 is installed. */
+        RunTool(L"ExCompatCfg.exe", L"/preset xpsep", 20000);
     }
     ProgressStep();
 

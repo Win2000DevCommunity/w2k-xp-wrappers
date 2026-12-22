@@ -18,8 +18,16 @@
         The same mapping, then ExcImageExportName with the 32 bytes ExVersion
         gives it: "name=<text>" or "none" / "skip".
     imageversion_hostdriver entry <text>
-        Print "products=<n>[,<n>...]" for ExcEntryProducts(<text>), or
+        Print "products=<p>[,<p>...]" for ExcEntryProducts(<text>), each
+        product as ExcFormatProduct writes it ("14", "6.0.5824"), or
         "products=none" when the entry names none.
+    imageversion_hostdriver product <text>
+        Print "product=<p>" for ExcProductFromText(<text>), or "none" when
+        the text is not exactly one product.
+    imageversion_hostdriver admits <entry text> <productMS> <productLS>
+        Print "yes" or "no": ExcProductListAdmits for the entry's products and
+        an image whose dwProductVersionMS / dwProductVersionLS are the two
+        hexadecimal numbers.
     imageversion_hostdriver version <text>
         Print "version=<major>.<minor>.<build>.<servicepack>" for
         ExcEntryVersion(<text>), or "none" when it refuses the text.
@@ -169,9 +177,57 @@ static int command_entry(const char *text)
         ExcEntryProducts(wide, &list);
         printf("products=");
         if (list.count == 0) printf("none");
-        for (k = 0; k < list.count; k++) printf(k ? ",%u" : "%u", (unsigned)list.products[k]);
+        for (k = 0; k < list.count; k++) {
+            WCHAR text[EXC_PRODUCT_TEXT_CHARS + 1];
+            ULONG length = ExcFormatProduct(&list.products[k], text), c;
+            if (length > EXC_PRODUCT_TEXT_CHARS) { printf("CRASH product text too long"); break; }
+            if (k) printf(",");
+            for (c = 0; c < length; c++) putchar((int)text[c]);
+        }
         printf("\n");
     }
+    free(wide);
+    return 0;
+}
+
+/* A NUL-terminated wide copy of an ASCII argument, allocated at its exact
+   size (AddressSanitizer guards it); NULL when out of memory. */
+static WCHAR *wide_copy(const char *text)
+{
+    size_t length = strlen(text), i;
+    WCHAR *wide = (WCHAR *)malloc((length + 1) * sizeof(WCHAR));
+    if (wide == NULL) return NULL;
+    for (i = 0; i < length; i++) wide[i] = (WCHAR)(unsigned char)text[i];
+    wide[length] = 0;
+    return wide;
+}
+
+static int command_product(const char *text)
+{
+    WCHAR      *wide = wide_copy(text);
+    EXC_PRODUCT product;
+    if (wide == NULL) return 2;
+    if (ExcProductFromText(wide, &product)) {
+        WCHAR rendered[EXC_PRODUCT_TEXT_CHARS + 1];
+        ULONG length = ExcFormatProduct(&product, rendered), c;
+        printf("product=");
+        for (c = 0; c < length; c++) putchar((int)rendered[c]);
+        printf("\n");
+    } else {
+        puts("none");
+    }
+    free(wide);
+    return 0;
+}
+
+static int command_admits(const char *text, const char *productMS, const char *productLS)
+{
+    WCHAR           *wide = wide_copy(text);
+    EXC_PRODUCT_LIST list;
+    if (wide == NULL) return 2;
+    ExcEntryProducts(wide, &list);
+    puts(ExcProductListAdmits(&list, (ULONG)strtoul(productMS, NULL, 16),
+                              (ULONG)strtoul(productLS, NULL, 16)) ? "yes" : "no");
     free(wide);
     return 0;
 }
@@ -200,6 +256,9 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "exportname") == 0) return command_export_name(argv[2]);
     if (argc == 3 && strcmp(argv[1], "entry") == 0)      return command_entry(argv[2]);
     if (argc == 3 && strcmp(argv[1], "version") == 0)    return command_version(argv[2]);
-    fprintf(stderr, "usage: %s image|fixed|exportname <pe-file> | entry <text> | version <text>\n", argv[0]);
+    if (argc == 3 && strcmp(argv[1], "product") == 0)    return command_product(argv[2]);
+    if (argc == 5 && strcmp(argv[1], "admits") == 0)     return command_admits(argv[2], argv[3], argv[4]);
+    fprintf(stderr, "usage: %s image|fixed|exportname <pe-file> | entry <text> | version <text> |"
+                    " product <text> | admits <entry> <productMS> <productLS>\n", argv[0]);
     return 2;
 }

@@ -66,8 +66,10 @@ def build():
                  [os.path.join(HERE, "wmiutils_hostdriver.c"), os.path.join(ROOT, "test", "wmiutilstest.c")]
                  + source_files("modules", "exwmiutils"),
                  include_dirs=[MODULE_DIR], target_32bit=True, windows_sources=False,
-                 # The COM vtables keep the Windows calling convention on the host.
-                 extra_flags=["-D__declspec(x)=", "-D__stdcall=__attribute__((stdcall))", "-pthread"])
+                 # The COM vtables keep the Windows calling convention on the host;
+                 # __cdecl (excore.h's guarded-call routine type) is the host's default.
+                 extra_flags=["-D__declspec(x)=", "-D__stdcall=__attribute__((stdcall))",
+                              "-D__cdecl=__attribute__((cdecl))", "-pthread"])
 
 
 def run_driver(*arguments):

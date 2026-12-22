@@ -389,9 +389,46 @@ def entry_cases():
         ("5.1.2600.3 product=14,99999,49", "14,49"), ("5.1.2600.3 product=14, 49", "14"),
         ("5.1.2600.3 product=14,", "14"), ("5.1.2600.3 product=14,,49", "14"),
         ("5.1.2600.3 product=1,2,3,4,5,6,7,8,9,10", "1,2,3,4,5,6,7,8"),     # at most eight are kept
+        # a product named by its leading numbers: major, minor, build
+        ("5.1.2600.3 product=6.0.5824", "6.0.5824"), ("5.1.2600.3 product=14,49,6.0.5824", "14,49,6.0.5824"),
+        ("5.1.2600.3 product=6.0", "6.0"), ("5.1.2600.3 product=0.3.5824", "0.3.5824"),
+        ("5.1.2600.3 product=65535.65535.65535", "65535.65535.65535"),
+        ("5.1.2600.3 product=006.000.05824", "6.0.5824"),                   # leading zeros are numbers
+        # a product that cannot name one is left out, and the ones after it read
+        ("5.1.2600.3 product=6.0.5824.16384", "none"),                      # the revision names nothing
+        ("5.1.2600.3 product=6.0.5824.16384,14", "14"),
+        ("5.1.2600.3 product=6.,14", "14"), ("5.1.2600.3 product=6..5824,49", "49"),
+        ("5.1.2600.3 product=6.70000.5824,49", "49"), ("5.1.2600.3 product=6.0.123456,49", "49"),
+        ("5.1.2600.3 product=14,6.0.5824.1.2.3.4.5.6.7.8.9", "14"),
+        ("5.1.2600.3 product=6.0.5824, 14", "6.0.5824"), ("5.1.2600.3 product=.5824", "none"),
+        ("5.1.2600.3 product=1.1,2.2,3.3,4.4,5.5,6.6,7.7,8.8,9.9", "1.1,2.2,3.3,4.4,5.5,6.6,7.7,8.8"),
     ]
     for text, expected in expectations:
         check(run("entry", text) == "products=%s" % expected, "qualifier %r -> %s" % (text, expected))
+    products = [
+        ("14", "product=14"), ("6.0.5824", "product=6.0.5824"), ("6.0", "product=6.0"),
+        ("0", "product=0"), ("65535.0.65535", "product=65535.0.65535"),
+        ("", "none"), ("6.", "none"), (".6", "none"), ("6.0.5824.16384", "none"), ("6.0.5824 ", "none"),
+        ("6,0", "none"), ("65536", "none"), ("x", "none"), ("14x", "none"),
+    ]
+    for text, expected in products:
+        check(run("product", text) == expected, "product text %r -> %s" % (text, expected))
+    # Which images an entry's products admit: (entry, dwProductVersionMS, dwProductVersionLS, answer)
+    admissions = [
+        ("5.1.2600.3 product=14", "000e0000", "11a10000", "yes"),           # Office 2010, 14.0.4513.0
+        ("5.1.2600.3 product=14", "000b0000", "0e4e0000", "no"),            # Office 2003, 11.0.3662.0
+        ("5.1.2600.3 product=14,49,6.0.5824", "00060000", "16c04000", "yes"),   # the XPS pack, 6.0.5824.16384
+        ("5.1.2600.3 product=14,49,6.0.5824", "00060000", "16c00000", "yes"),   # 6.0.5824.0
+        ("5.1.2600.3 product=14,49,6.0.5824", "00060000", "0af00452", "no"),    # IE 6, 6.0.2800.1106
+        ("5.1.2600.3 product=14,49,6.0.5824", "00060000", "17704000", "no"),    # 6.0.6000.16384
+        ("5.1.2600.3 product=14,49,6.0.5824", "00060001", "16c04000", "no"),    # 6.1.5824: another minor
+        ("5.1.2600.3 product=14,49,6.0.5824", "00310000", "0a2a006e", "yes"),   # Chrome 49.0.2602.110
+        ("5.1.2600.3 product=6.0", "00060000", "0af00452", "yes"),
+        ("5.1.2600.3 product=6.0", "00060001", "00000000", "no"),
+        ("5.1.2600.3", "00010000", "00000000", "yes"),                          # no product: every image
+    ]
+    for text, ms, ls, expected in admissions:
+        check(run("admits", text, ms, ls) == expected, "admits %r %s.%s -> %s" % (text, ms, ls, expected))
     versions = [
         ("5.1.2600.3 product=14", "version=5.1.2600.3"), ("5.1.2600.3", "version=5.1.2600.3"),
         ("5.1", "version=5.1.0.0"), ("5.1.2600", "version=5.1.2600.0"), ("6.0.6002.2", "version=6.0.6002.2"),

@@ -1,19 +1,32 @@
 /*===========================================================================
   versionprobe.rc -- the version resource of the version test's probe DLLs.
-  Built three times, with VERSIONPROBE_PRODUCT_MAJOR 14 (VERPRB14.DLL: the
+  Built five times, with VERSIONPROBE_PRODUCT_MAJOR 14 (VERPRB14.DLL: the
   product version of the Office 2010 family, which the module policy names),
-  11 (VERPRB11.DLL: a product the policy does not name) and 5 (VERPRBD3.DLL:
+  11 (VERPRB11.DLL: a product the policy does not name), 5 (VERPRBD3.DLL:
   the product version of Windows XP's own d3d9.dll, 5.3.2600, which the
-  policy does not name either). ExVersion reads only the numeric product
-  version of VS_FIXEDFILEINFO, as ExCompat does.
+  policy does not name either), 6.0.5824.16384 (VERPRBXS.DLL: the XPS
+  Essentials Pack's, which the policy names by its build, 6.0.5824) and
+  6.0.2800.1106 (VERPRBI6.DLL: Internet Explorer 6 SP1's -- the same major
+  and minor, another build -- which the policy does not name). ExVersion
+  reads only the numeric product version of VS_FIXEDFILEINFO, as ExCompat
+  does.
 ===========================================================================*/
 #ifndef VERSIONPROBE_PRODUCT_MAJOR
 #define VERSIONPROBE_PRODUCT_MAJOR 14
 #endif
+#ifndef VERSIONPROBE_PRODUCT_MINOR
+#define VERSIONPROBE_PRODUCT_MINOR 0
+#endif
+#ifndef VERSIONPROBE_PRODUCT_BUILD
+#define VERSIONPROBE_PRODUCT_BUILD 0
+#endif
+#ifndef VERSIONPROBE_PRODUCT_REVISION
+#define VERSIONPROBE_PRODUCT_REVISION 1
+#endif
 
 1 VERSIONINFO
-FILEVERSION     VERSIONPROBE_PRODUCT_MAJOR,0,0,1
-PRODUCTVERSION  VERSIONPROBE_PRODUCT_MAJOR,0,0,1
+FILEVERSION     VERSIONPROBE_PRODUCT_MAJOR,VERSIONPROBE_PRODUCT_MINOR,VERSIONPROBE_PRODUCT_BUILD,VERSIONPROBE_PRODUCT_REVISION
+PRODUCTVERSION  VERSIONPROBE_PRODUCT_MAJOR,VERSIONPROBE_PRODUCT_MINOR,VERSIONPROBE_PRODUCT_BUILD,VERSIONPROBE_PRODUCT_REVISION
 FILEFLAGSMASK   0x3F
 FILEFLAGS       0x0
 FILEOS          0x40004

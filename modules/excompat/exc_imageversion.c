@@ -309,6 +309,43 @@ static const WCHAR *ExcEntryProductNumbers(const WCHAR *entry)
     return NULL;
 }
 
+/* The largest number of a version resource (a WORD), and the most digits
+   read of one number: anything longer is above it. */
+#define EXC_PRODUCT_NUMBER_MAX     0xFFFFu
+#define EXC_PRODUCT_NUMBER_DIGITS  5u
+
+/* Read one product at *cursor -- numbers separated by dots -- advancing the
+   cursor past it. TRUE, with *product filled, when it names a product: one to
+   EXC_PRODUCT_FIELDS_MAX numbers, none empty and none above 65535. The whole
+   product is consumed either way, so the caller can go on to the next. */
+static BOOL ExcParseProduct(const WCHAR **cursor, EXC_PRODUCT *product)
+{
+    const WCHAR *text = *cursor;
+    ULONG fieldsSeen = 0;
+    BOOL  valid = TRUE;
+
+    product->fieldCount = 0;
+    product->fields[0] = product->fields[1] = product->fields[2] = 0;
+    for (;;) {
+        ULONG value = 0, digits = 0;
+        while (*text >= '0' && *text <= '9') {
+            if (digits < EXC_PRODUCT_NUMBER_DIGITS) value = value * 10 + (ULONG)(*text - '0');
+            text++;
+            digits++;
+        }
+        if (digits == 0 || digits > EXC_PRODUCT_NUMBER_DIGITS || value > EXC_PRODUCT_NUMBER_MAX)
+            valid = FALSE;                          /* an empty or too large number */
+        if (fieldsSeen < EXC_PRODUCT_FIELDS_MAX) product->fields[fieldsSeen] = (USHORT)value;
+        fieldsSeen++;
+        if (*text != '.') break;
+        text++;                                     /* another number of the same product */
+    }
+    *cursor = text;
+    if (!valid || fieldsSeen > EXC_PRODUCT_FIELDS_MAX) return FALSE;
+    product->fieldCount = (USHORT)fieldsSeen;
+    return TRUE;
+}
+
 void ExcEntryProducts(const WCHAR *entry, EXC_PRODUCT_LIST *list)
 {
     const WCHAR *cursor;
@@ -318,27 +355,67 @@ void ExcEntryProducts(const WCHAR *entry, EXC_PRODUCT_LIST *list)
     cursor = ExcEntryProductNumbers(entry);
     if (cursor == NULL) return;
     for (;;) {
-        ULONG product = 0, digits = 0;
-        /* at most five digits are read: anything longer is above 65535 */
-        while (*cursor >= '0' && *cursor <= '9') {
-            if (digits < 5) product = product * 10 + (ULONG)(*cursor - '0');
-            cursor++;
-            digits++;
-        }
-        if (digits > 0 && digits <= 5 && product <= 0xFFFF && list->count < EXC_ENTRY_PRODUCTS_MAX)
-            list->products[list->count++] = (USHORT)product;
-        /* another number follows a comma */
+        EXC_PRODUCT product;
+        if (ExcParseProduct(&cursor, &product) && list->count < EXC_ENTRY_PRODUCTS_MAX)
+            list->products[list->count++] = product;
+        /* another product follows a comma */
         if (*cursor != ',' || cursor[1] < '0' || cursor[1] > '9') break;
         cursor++;
     }
 }
 
-BOOL ExcProductListAdmits(const EXC_PRODUCT_LIST *list, ULONG productMajor)
+BOOL ExcProductFromText(const WCHAR *text, EXC_PRODUCT *product)
+{
+    const WCHAR *cursor = text;
+
+    if (text == NULL || product == NULL) return FALSE;
+    return ExcParseProduct(&cursor, product) && *cursor == 0;
+}
+
+BOOL ExcProductsEqual(const EXC_PRODUCT *first, const EXC_PRODUCT *second)
 {
     ULONG i;
 
+    if (first->fieldCount != second->fieldCount) return FALSE;
+    for (i = 0; i < first->fieldCount && i < EXC_PRODUCT_FIELDS_MAX; i++)
+        if (first->fields[i] != second->fields[i]) return FALSE;
+    return TRUE;
+}
+
+ULONG ExcFormatProduct(const EXC_PRODUCT *product, WCHAR text[EXC_PRODUCT_TEXT_CHARS + 1])
+{
+    ULONG length = 0, i;
+
+    for (i = 0; i < product->fieldCount && i < EXC_PRODUCT_FIELDS_MAX; i++) {
+        WCHAR reversed[EXC_PRODUCT_NUMBER_DIGITS];
+        ULONG value = product->fields[i], digits = 0;
+        if (i > 0) text[length++] = '.';
+        do {
+            reversed[digits++] = (WCHAR)('0' + value % 10);
+            value /= 10;
+        } while (value != 0);
+        while (digits > 0) text[length++] = reversed[--digits];
+    }
+    text[length] = 0;
+    return length;
+}
+
+BOOL ExcProductListAdmits(const EXC_PRODUCT_LIST *list, ULONG productVersionMS, ULONG productVersionLS)
+{
+    /* the image's major, minor and build, in the order a product names them */
+    USHORT imageFields[EXC_PRODUCT_FIELDS_MAX];
+    ULONG  i, k;
+
     if (list->count == 0) return TRUE;
-    for (i = 0; i < list->count; i++)
-        if (list->products[i] == productMajor) return TRUE;
+    imageFields[0] = (USHORT)(productVersionMS >> 16);
+    imageFields[1] = (USHORT)(productVersionMS & 0xFFFFu);
+    imageFields[2] = (USHORT)(productVersionLS >> 16);
+    for (i = 0; i < list->count && i < EXC_ENTRY_PRODUCTS_MAX; i++) {
+        const EXC_PRODUCT *product = &list->products[i];
+        if (product->fieldCount == 0) continue;     /* names nothing (never parsed so) */
+        for (k = 0; k < product->fieldCount && k < EXC_PRODUCT_FIELDS_MAX; k++)
+            if (product->fields[k] != imageFields[k]) break;
+        if (k == product->fieldCount) return TRUE;  /* every number it gives is the image's */
+    }
     return FALSE;
 }

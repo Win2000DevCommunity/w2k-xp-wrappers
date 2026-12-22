@@ -2304,6 +2304,53 @@ file another installation left there unchanged), removed again; a driver file on
 XP SP3's spooler and Windows 2000's alike -- so the test puts the other installation's file back before the ANSI
 call.)
 
+### B28. The XPS Document Writer prints on Windows 2000: the module policy names a product by its build -- DONE (ExCompat, ExVersion, installer, 2026-12-22)
+With B27 the .NET Framework 3.0 XPS pack installs the "Microsoft XPS Document Writer", but every CreateDC of the
+printer failed with ERROR_BAD_DRIVER_LEVEL (119), so no program could print to it. Traced on the .NET machine:
+* **win32k:** Windows 2000's printer DC code (RU1 win32k.sys, the driver load in its hdcOpenDCW) chooses between a
+  user-mode printer driver (UMPD) and a kernel-mode one, and sets 119 when the load fails. Watched live with two
+  hardware breakpoints (the choice and the failure): UMPD flag 0, driver `...\spool\DRIVERS\W32X86\3\mxdwdrv.dll`
+  -- GDI asked the kernel to load the XPS driver as a kernel-mode printer driver, which a user-mode DLL is not.
+* **The spooler said so.** GetPrinterDriver level 5 gave dwDriverAttributes 1 (DRIVER_KERNELMODE). Windows 2000's
+  localspl.dll (5.0.2195.7036, read with capstone) decides it as Windows XP's does (XP's IsKMPD /
+  CheckDriverAttributes, read with its symbols): LoadLibraryEx(driver, LOAD_WITH_ALTERED_SEARCH_PATH),
+  GetProcAddress "DrvQueryDriverInfo", DrvQueryDriverInfo(DRVQUERY_USERMODE, &value, 4, &size) -- user mode only when
+  it answers 1; a DLL that does not load, or has no such entry, is a kernel-mode driver (the INIDRIVER's attribute
+  1 or 2, kept until the spooler restarts; XP computes it when first asked, IniDriverIsKMPD).
+* **mxdwdrv.dll did not load:** ERROR_DLL_INIT_FAILED (1114), in any process. Its DllMain (6.0.5824.16384, read with
+  its symbols) calls Is_WinXP_SP2_or_Later -- VerifyVersionInfoW({5, 1, service pack 2}, VER_MAJORVERSION |
+  VER_MINORVERSION | VER_SERVICEPACKMAJOR, VerSetConditionMask's VER_GREATER_EQUAL for each) -- and returns FALSE
+  below Windows XP SP2.
+* **Fix: the module policy names a product by its build.** Every module of the pack carries product version
+  6.0.5824.16384 (mxdwdrv, mxdwdui, unidrv, unidrvui, unires, xpssvcs, xpsshhdr, prntvpt, filterpipelineprintproc,
+  printfilterpipelinesvc). The module policy (ExVersion; the AppCompat entry `*`) named products by their major
+  number alone, and 6 is also Internet Explorer 6's (6.0.2800) and MSXML 6's, whose modules must keep seeing
+  Windows 2000. A product is now the leading numbers of a product version -- one, two or three of major, minor and
+  build (`exc_imageversion.c`: ExcEntryProducts, ExcProductFromText, ExcProductsEqual, ExcFormatProduct,
+  ExcProductListAdmits over the whole VS_FIXEDFILEINFO product version; ExCompat's per-program entries take the
+  same form) -- and the installer runs `ExCompatCfg /preset xpsep`, which adds 6.0.5824 to the module entry:
+  `* = 5.1.2600.3 product=14,49,6.0.5824`. The pack's modules see Windows XP SP3 with Windows XP's rules wherever
+  they run -- the spooler (IsKMPD) and every program that prints to the printer (Windows 2000 loads a user-mode
+  printer driver into the printing program) -- as Windows XP SP2 and later give them their own version; nothing on
+  disk is changed. The pack's Unidrv -- which, as on Windows XP, has replaced unidrv.dll in W32X86\3 for every
+  Unidrv-based printer -- then also takes its Windows XP path in DrvEnableSurface (GetVersionExW, 5.1 or later),
+  as on XP; all of its imports resolve with ExWrapper.
+* **Tests.** The .NET machine after the upgrade: the spooler reports the driver as user mode (DRIVER_INFO_5
+  attributes 2), mxdwdrv.dll loads and answers DrvQueryDriverInfo(DRVQUERY_USERMODE) with 1; XPSPRINT.EXE
+  (`test/xpsprinttest.c`) 8 of 8 -- CreateDC, StartDoc, a page of text, EndDoc, the document the spooler writes
+  (29,966 bytes), a ZIP package with `[Content_Types].xml` and a FixedDocumentSequence -- and again after a spooler
+  restart; NETXPS (`test/dotnet/NetXps.cs`) 5 of 5 on the 3.0 and on the 4.0 runtime: WPF's XpsDocument reads the
+  printed document (one page), XpsDocumentWriter writes a visual to an XPS document that reads back with one page,
+  System.Printing lists the printer's queue, and the pack's PrintTicket provider (prntvpt.dll) gives its
+  PrintCapabilities (92 page sizes) and its default PrintTicket (NorthAmericaLetter, 816 x 1056). VERSIONT.EXE
+  gains VERPRBXS.DLL (product 6.0.5824.16384, whose DllMain makes mxdwdrv.dll's VerifyVersionInfoW request: it
+  loads and gets Windows XP SP3's answers) and VERPRBI6.DLL (6.0.2800.1106, Internet Explorer 6 SP1's: Windows
+  2000's own answers, byte for byte); Windows XP SP3: 43 of 43. One thing the XP run showed: the request must be
+  built with VerSetConditionMask, as the driver builds it -- Windows XP's sets the mask's top bit, and its
+  RtlVerifyVersionInfo compares major, minor and service pack together only for a mask carrying it; the same three
+  conditions shifted into place by hand answered FALSE on Windows XP SP3. `test/host/imageversion_hosttest.py`
+  holds the product lists' parser, formatter and matcher (101 checks; IE 6's 6.0.2800 not admitted by 6.0.5824).
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -2652,6 +2699,9 @@ the expected values Windows XP SP3's msvcrt's answers from the emulator. Windows
 (QEMU, Core 2): 185 of 185. One thing the run showed: QEMU's emulated x87 unit returns the control word's
 reserved bit 6 as stored (a thread starts with 0x023F there) where a real processor always reads it as 1
 (0x027F), so under QEMU Windows XP's own dispatchers take the x87 routines; the test loads 0x027F first.
+Windows 2000 with ExWrapper on a Core 2 (acceptance run #90, `EXW_CPU=Conroe`): 185 of 185, the same answers -- the
+SSE2 routines Windows XP's dispatchers choose, through the augmented msvcrt; and on the Pentium III of the other
+acceptance runs the x87 routines, as Windows XP's msvcrt there.
 
 ### E5. WPF on Windows 2000: the service accounts by name, Windows XP's per-user system parameters, Windows XP's Text Services Framework (2026-12-22)
 With .NET Framework 3.0 and 4.0 installed by their own setups (below), every console and Windows Forms check passed
@@ -2726,7 +2776,7 @@ processor profiles' language, and the class reached through COM. Windows XP SP3 
 user, XP's msctf refuses the thread manager itself, E_FAIL -- CThreadInputMgr::VerifyCreateInstance ->
 NoTipsInstalled -- and WPF then goes on without it); Windows 2000 with Office 2010's text service 13 of 13.
 
-### Start-up and logon time, with and without ExWrapper -- measured; the spin locks that could starve a thread replaced (2026-12-21)
+### Start-up and logon time, with and without ExWrapper -- measured; the spin locks that could starve a thread replaced (2026-12-21, measured again 2026-12-22)
 A slow Windows 2000 start or logon with ExWrapper was reported. It was measured on the same machines with and
 without ExWrapper (`harness/measure-logon.sh`: "boot" is the time until the system disk stays still at the logon
 screen, "logon" the time from Enter to the first program of the Run key; `test/logontimeline.c`, LOGONTL.EXE in
@@ -2750,7 +2800,31 @@ user32, and names the modules the second carries). All numbers are from QEMU's e
   with ExKernel for the process's activation context, and through them ExCore, ExNtdll, advapi32, rpcrt4,
   ExAdvapi and ExRpcrt4. OPEN, to be weighed against compatibility: ExCompat could load ExKernel only for an
   image that has a manifest (as Windows XP creates a default activation context only then), and the NLS and
-  version forwarders could be served by routines inside the augmented kernel32 for the cases user32 asks.
+  version forwarders could be served by routines inside the augmented kernel32 for the cases user32 asks. (A
+  process that starts programs -- Explorer, cmd, userinit -- needs ExKernel's CreateProcess interposition for
+  its children's activation contexts whatever its own manifest, and a program that loads advapi32 loads ExAdvapi
+  and ExRpcrt4 anyway: Windows 2000's rpcrt4 imports advapi32's RegOpenCurrentUser and advapi32 rpcrt4's
+  RpcServerRegisterIfEx, both repointed -- so the saving is mostly for programs that start nothing.)
+- **Measured again (2026-12-22, run 19: two processors, a network card, AnyDesk's service set to manual start on
+  both machines, three rounds each, the ExWrapper machine upgraded to this build first).** Boot to a still logon
+  screen: median 81.5 s without ExWrapper, 60.9 s with it. Logon: 7.1, 11.1 and 6.6 s without, 11.1, 7.1 and
+  9.6 s with -- the same spread on both machines: the slow runs, with ExWrapper and without, are those in which
+  Explorer used about 3.5 s more processor time (5.4 s, or 8.6 to 9.1 s). Processor time while the system started
+  (medians, without -> with): winlogon 11.2 -> 12.5 s, services 8.3 -> 8.9 s, spoolsv 1.3 -> 1.5 s, and
+  ExSvcHost (ExWrapper's Local Service / Network Service host) 2.3 s; the rest the same. Starting a program: one
+  that loads only kernel32 28.9 -> 26.6 ms (faster with ExWrapper), one that loads user32 43.8 -> 68.8 ms (5 -> 15
+  modules, the same ten as above).
+- **Where the logon's time goes** (a sampling profile through QEMU's monitor: every processor's EIP and CR3 every
+  10 ms, CR3 named from the kernel's process list, EIP from the modules' fixed bases; two logons with ExWrapper,
+  one without): Explorer is the busiest process on both machines, 87-89% of its samples in the kernel, most of
+  them in the same two short routines in low kernel memory below ntoskrnl (`pushfd; cli; out 0x7E, al`, then the
+  processor's number from its PCR and a per-processor flag) -- Windows 2000's own code, as busy without
+  ExWrapper. ExWrapper's modules appear in a handful of samples (ExCompat
+  and ExKernel one each in userinit and in mobsync). The one sizeable extra on the ExWrapper machine is AnyDesk's
+  own program, which its Run key starts at logon (it runs on Windows 2000 only with ExWrapper): 8 to 11% of every
+  sample during the logon. So ExWrapper does not delay the logon; what it adds is the ten modules each window
+  program loads -- about 25 ms per program in the emulator, a millisecond or two on a real processor -- and the
+  service host's start, and a program that ExWrapper lets run (AnyDesk) costs what it costs.
 
 **Fixed: locks that could starve a thread.** A sampling of the processors (QEMU's monitor, every few
 milliseconds) found them mostly idle; the code review behind it found test-and-set spin locks that never backed
@@ -2767,8 +2841,9 @@ processor, and on every 16th round Sleep(1), which lets a lower-priority holder 
 ### .NET Framework on Windows 2000: what the real installers need (2026-12-22)
 **Where it stands (run of 2026-12-22, a copy of an acceptance machine with Office 2010):** 2.0 SP1, 3.0 and 4.0
 install with their own setups (4.0: 3010, no forced restart); NETHELLO and NETFORMS pass on the 2.0 and 4.0 runtimes,
-NETWPF on the 3.0 and 4.0 runtimes since E5 (above). OPEN: WCF's WMI decoupled provider (below), the XPS Document
-Writer printer (CreateDC answers error 119 -- under investigation), and .NET 3.5, which needs the full
+NETWPF on the 3.0 and 4.0 runtimes since E5 (above), and since B28 the XPS Document Writer prints (XPSPRINT 8 of 8)
+and NETXPS -- WPF reading and writing XPS documents, System.Printing and the PrintTicket provider -- passes 5 of 5 on
+the 3.0 and 4.0 runtimes. OPEN: WCF's WMI decoupled provider (below), and .NET 3.5, which needs the full
 `dotnetfx35.exe` (its 3.0 SP1) the archive does not hold.
 
 The .NET Framework installers the user supplied (`dotnetfx.exe` 2.0, `NetFx20SP1_x86.exe`, `dotnetfx3.exe` 3.0,
@@ -2776,8 +2851,9 @@ The .NET Framework installers the user supplied (`dotnetfx.exe` 2.0, `NetFx20SP1
 Rollup 1 + ExWrapper + Office 2010), the 3.0 and 4.0 setups through ExWrapper's Windows XP SP3 presentation
 (ExCompatCfg / ExSpoof), as a user would; then the Frameworks' own C# compilers built and ran
 `test/dotnet/NetHello.cs` (console: collections, invariant formatting, UTF-8, files, the thread pool, exception
-unwinding, garbage collection), `NetForms.cs` (Windows Forms: controls, painting, GDI+) and `NetWpf.cs` (WPF: layout,
-composition, RenderTargetBitmap). The archive's `5) add NetFx3SP1.reg` -- a registry file that pretends .NET
+unwinding, garbage collection), `NetForms.cs` (Windows Forms: controls, painting, GDI+), `NetWpf.cs` (WPF: layout,
+composition, RenderTargetBitmap) and `NetXps.cs` (XPS documents read and written by WPF, System.Printing, the
+PrintTicket provider; B28). The archive's `5) add NetFx3SP1.reg` -- a registry file that pretends .NET
 Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is not used: .NET 3.5 needs the real
 3.0 SP1 (in the full `dotnetfx35.exe`), which the archive does not hold.
 
@@ -2825,7 +2901,9 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
     Windows XP copies the filter pipeline print processor into the print processor folder, registers it, and adds
     the "Microsoft XPS Document Writer" driver (msxpsdrv.inf), its port XPSPort: and the printer -- answered 2, so
     the print processor was not copied and `regsvr32 FilterPipelinePrintProc.dll` answered 3; which step answers 2 on
-    Windows 2000 is the next question (the pack and the Framework still report success).
+    Windows 2000 is the next question (the pack and the Framework still report success). DONE since: B27 (the
+    driver's APD_COPY_FROM_DIRECTORY and the "Windows x64" environment) installs the printer, and B28 (the driver
+    refused to load below Windows XP SP2) lets it print.
 - **.NET Framework 3.0: its XPS pack took the Windows 2000 payload, so the Framework itself was never attempted --
   DONE since: the kernel image's version, as the presented Windows reports it (below).** After WIC, the XML Paper
   Specification Shared Components Pack (`XPSEPSC-x86-en-US.exe`, update.exe 6.2.29.0) chooses its payload by

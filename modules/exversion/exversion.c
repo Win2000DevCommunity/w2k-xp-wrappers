@@ -34,9 +34,10 @@
       is told and so is answered the running system's own version
       (exversion_system.c), with Windows XP's rules;
     * otherwise, a module that the module policy names -- the AppCompat entry
-      "*", "5.1.2600.3 product=14,49" for the Office 2010 family and Google
-      Chrome 49 (exversion_policy.c) -- sees the policy's version with Windows XP's
-      rules, while every other module of the same program sees Windows 2000;
+      "*", "5.1.2600.3 product=14,49,6.0.5824" for the Office 2010 family,
+      Google Chrome 49 and the XPS Essentials Pack (exversion_policy.c) --
+      sees the policy's version with Windows XP's rules, while every other
+      module of the same program sees Windows 2000;
     * everyone else gets Windows 2000's own functions, unchanged.
   The module asking is the image the call returns to, and the module policy
   decides by that image's own product version, exactly as ExCompat's entries

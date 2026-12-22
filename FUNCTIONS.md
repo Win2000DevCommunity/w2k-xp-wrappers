@@ -1480,9 +1480,12 @@ Tested on Windows XP and Windows 2000 by `test/printdrivertest.c`.
 
 kernel32's version functions, answered by the module that asks. The augmented kernel32 forwards
 the five names here and keeps Windows 2000's own at the ordinal-only aliases 1132..1136. A module
-whose version resource gives the product the module entry `*` of
-`HKLM\SOFTWARE\ExWrapper\AppCompat` names (`5.1.2600.3 product=14`, `ExCompatCfg /preset
-office2010`: Office 2010's MSO.DLL, GROOVEEX.DLL and the rest) sees that version -- Windows XP SP3
+whose version resource gives a product the module entry `*` of
+`HKLM\SOFTWARE\ExWrapper\AppCompat` names (`5.1.2600.3 product=14,49,6.0.5824`, `ExCompatCfg
+/preset office2010`, `/preset chrome49`, `/preset xpsep`: Office 2010's MSO.DLL, GROOVEEX.DLL and
+the rest, Google Chrome 49's modules, and the XPS Essentials Pack's -- its XPS Document Writer
+driver mxdwdrv.dll refuses to load below Windows XP SP2; a product is the leading numbers of a
+product version, `6.0.5824` that build alone) sees that version -- Windows XP SP3
 -- in any program, while the program and its other modules keep Windows 2000's; a program ExCompat
 or ExSpoof gave another version keeps it in every module; everything else is passed to Windows
 2000's own function. The one exception in a program given another version is the Direct3D

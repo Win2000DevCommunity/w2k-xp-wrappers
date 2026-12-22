@@ -290,8 +290,12 @@
 #   VERPRB14.DLL       answered by the module that asks): the program,
 #   VERPRB11.DLL       VERPRB11.DLL (product 11) and VERPRBD3.DLL get Windows
 #   VERPRBD3.DLL       2000's answers, VERPRB14.DLL (product 14, the Office 2010
-#                      family's) loads past its Windows XP SP3 check and gets
-#                      Windows XP SP3's; MSO.DLL, GROOVEEX.DLL and Simple MAPI
+#   VERPRBXS.DLL       family's) loads past its Windows XP SP3 check and gets
+#   VERPRBI6.DLL       Windows XP SP3's, VERPRBXS.DLL (6.0.5824.16384, the XPS
+#                      Essentials Pack's) loads past the XPS Document Writer's
+#                      VerifyVersionInfoW check and gets Windows XP SP3's,
+#                      VERPRBI6.DLL (6.0.2800.1106, IE 6's) gets Windows 2000's;
+#                      MSO.DLL, GROOVEEX.DLL and Simple MAPI
 #                      outside Office; run again with /given after ExCompatCfg
 #                      /set VERSIONT.EXE xpsp3, where VERPRBD3.DLL (whose export
 #                      directory names it d3d9.dll) gets the running system's
@@ -531,6 +535,10 @@ VERSION_PROBE11_BINARY="$REPO_DIR/build/verprb11.dll"
 [ -f "$VERSION_PROBE11_BINARY" ] || fail "missing $VERSION_PROBE11_BINARY (run build/build.sh)"
 VERSION_PROBED3_BINARY="$REPO_DIR/build/verprbd3.dll"
 [ -f "$VERSION_PROBED3_BINARY" ] || fail "missing $VERSION_PROBED3_BINARY (run build/build.sh)"
+VERSION_PROBEXS_BINARY="$REPO_DIR/build/verprbxs.dll"
+[ -f "$VERSION_PROBEXS_BINARY" ] || fail "missing $VERSION_PROBEXS_BINARY (run build/build.sh)"
+VERSION_PROBEI6_BINARY="$REPO_DIR/build/verprbi6.dll"
+[ -f "$VERSION_PROBEI6_BINARY" ] || fail "missing $VERSION_PROBEI6_BINARY (run build/build.sh)"
 MINIDUMP_TEST_BINARY="$REPO_DIR/build/minidumptest.exe"
 [ -f "$MINIDUMP_TEST_BINARY" ] || fail "missing $MINIDUMP_TEST_BINARY (run build/build.sh)"
 XP_DBGHELP_REFERENCE="${EXW_XP_DBGHELP:-/tmp/claude-0/xpdbghelp/DBGHELP.DLL}"
@@ -681,6 +689,8 @@ mcopy -o -i "$FAT_TARGET" "$VERSION_TEST_BINARY"             "::/VERSIONT.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE14_BINARY"          "::/VERPRB14.DLL"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBE11_BINARY"          "::/VERPRB11.DLL"
 mcopy -o -i "$FAT_TARGET" "$VERSION_PROBED3_BINARY"          "::/VERPRBD3.DLL"
+mcopy -o -i "$FAT_TARGET" "$VERSION_PROBEXS_BINARY"          "::/VERPRBXS.DLL"
+mcopy -o -i "$FAT_TARGET" "$VERSION_PROBEI6_BINARY"          "::/VERPRBI6.DLL"
 mcopy -o -i "$FAT_TARGET" "$MINIDUMP_TEST_BINARY"            "::/MDUMPT.EXE"
 mdel -i "$FAT_TARGET" "::/XPDBGHL.DLL" >/dev/null 2>&1 || true
 mdeltree -i "$FAT_TARGET" "::/MDUMPS" >/dev/null 2>&1 || true

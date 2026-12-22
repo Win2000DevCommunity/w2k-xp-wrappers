@@ -461,9 +461,10 @@ static BOOL ExcParseLayerToken(const WCHAR *text, EXC_VERSION *ver)
   The product qualifier of an AppCompat entry.
 
   An entry may name, after its version, the product -- or the products -- it
-  is meant for ("5.1.2600.3 product=14", "5.1.2600.3 product=14,49"); it then
-  applies only to an image whose version resource carries one of those product
-  versions. The parser lives in
+  is meant for ("5.1.2600.3 product=14", "5.1.2600.3 product=14,49,6.0.5824");
+  it then applies only to an image whose version resource carries one of
+  those product versions (a product names the leading numbers of a product
+  version: 14 is every 14.x, 6.0.5824 only 6.0.5824.x). The parser lives in
   exc_imageversion.c (pure computation, host-tested); this module asks it about
   its own process image here, and about a freshly created child's image in the
   CreateProcessW hook below (ExcChildImageIsProduct).
@@ -474,20 +475,21 @@ static BOOL ExcParseLayerToken(const WCHAR *text, EXC_VERSION *ver)
  */
 static BOOL ExcEntryAppliesToThisImage(const WCHAR *entry)
 {
-    static BOOL      productKnown = FALSE, productReadable = FALSE;
-    static ULONG     productMajor = 0;
-    EXC_PRODUCT_LIST required;
+    static BOOL              productKnown = FALSE, productReadable = FALSE;
+    static EXC_FIXED_VERSION imageVersion;
+    EXC_PRODUCT_LIST         required;
 
     ExcEntryProducts(entry, &required);
     if (required.count == 0) return TRUE;
     if (!productKnown) {
         /* GetModuleHandleW(NULL) is the process's own image. DllEntry runs under
            the loader lock, so this one-time initialisation is not raced. */
-        productReadable = ExcImageProductMajor(ExcReadMappedImage, NULL,
-                                               (const BYTE *)GetModuleHandleW(NULL), &productMajor);
+        productReadable = ExcImageFixedVersion(ExcReadMappedImage, NULL,
+                                               (const BYTE *)GetModuleHandleW(NULL), &imageVersion);
         productKnown = TRUE;
     }
-    return productReadable && ExcProductListAdmits(&required, productMajor);
+    return productReadable &&
+           ExcProductListAdmits(&required, imageVersion.productVersionMS, imageVersion.productVersionLS);
 }
 
 /*===========================================================================
@@ -1287,7 +1289,7 @@ static BOOL ExcProcessImportsUser32(HANDLE hProcess)
 }
 
 /* Reader for an image mapped in a freshly created (suspended) child, for the
-   version-resource parser (ExcImageProductMajor). */
+   version-resource parser (ExcImageFixedVersion). */
 static BOOL ExcReadChildImage(void *readerContext, const BYTE *address, void *buffer, ULONG size)
 {
     SIZE_T got = 0;
@@ -1303,14 +1305,14 @@ static BOOL ExcReadChildImage(void *readerContext, const BYTE *address, void *bu
  */
 static BOOL ExcChildImageIsProduct(HANDLE hProcess, const EXC_PRODUCT_LIST *requiredProducts)
 {
-    BYTE *imageBase;
-    ULONG productMajor = 0;
+    BYTE             *imageBase;
+    EXC_FIXED_VERSION childVersion;
 
     if (requiredProducts->count == 0) return TRUE;
     imageBase = ExcChildImageBase(hProcess);
     return imageBase != NULL &&
-           ExcImageProductMajor(ExcReadChildImage, (void *)hProcess, imageBase, &productMajor) &&
-           ExcProductListAdmits(requiredProducts, productMajor);
+           ExcImageFixedVersion(ExcReadChildImage, (void *)hProcess, imageBase, &childVersion) &&
+           ExcProductListAdmits(requiredProducts, childVersion.productVersionMS, childVersion.productVersionLS);
 }
 
 static BOOL ExcInjectExCompatReliable(HANDLE hProcess)

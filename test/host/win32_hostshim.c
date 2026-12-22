@@ -16,6 +16,7 @@
   handled a request.
 ===========================================================================*/
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +55,9 @@ LONG InterlockedExchange(LONG volatile *target, LONG value) { return __atomic_ex
 LONG InterlockedCompareExchange(LONG volatile *target, LONG exchange, LONG comparand)
 { return __sync_val_compare_and_swap(target, comparand, exchange); }
 VOID Sleep(DWORD milliseconds) { (void)milliseconds; }
+/* ExSpinLockAcquire's yield between rounds (include/excore.h): give the
+   processor to any ready thread, as Windows' SwitchToThread does. */
+BOOL SwitchToThread(void) { return sched_yield() == 0; }
 
 /* ---- randomness (RtlGenRandom) ------------------------------------------ */
 BOOLEAN ExAdvapiSystemFunction036(PVOID buffer, ULONG length)

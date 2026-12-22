@@ -6,12 +6,15 @@
   ---------
   HKLM\SOFTWARE\ExWrapper\AppCompat -- the store of ExCompat's per-program
   entries -- value "*" (no file can be named "*"), a REG_SZ of the same form:
-      "<major>.<minor>.<build>.<servicepack> product=<N>[,<N>...]"
-  e.g. "5.1.2600.3 product=14,49": every module whose version resource gives
-  product version 14.x -- the Office 2010 family's -- or 49.x -- Google Chrome
-  49's, the last Chrome for Windows XP -- sees Windows XP SP3, in whichever
-  program loads it. ExCompatCfg /preset office2010 and /preset chrome49 each
-  add their product to it (the ExWrapper installer runs both presets), and
+      "<major>.<minor>.<build>.<servicepack> product=<P>[,<P>...]"
+  where each product P is the leading numbers of a product version (N, or
+  N.minor[.build]) -- e.g. "5.1.2600.3 product=14,49,6.0.5824": every module
+  whose version resource gives product version 14.x -- the Office 2010
+  family's --, 49.x -- Google Chrome 49's, the last Chrome for Windows XP --
+  or 6.0.5824.x -- the XPS Essentials Pack's, which the .NET Framework 3.0
+  installs -- sees Windows XP SP3, in whichever program loads it.
+  ExCompatCfg /preset office2010, /preset chrome49 and /preset xpsep each add
+  their product to it (the ExWrapper installer runs all three), and
   /unpreset takes it out again. An entry that names no product is ignored: it
   would give every module of every program another version, the system-wide
   lie ExWrapper never tells.
@@ -39,7 +42,8 @@ __declspec(dllimport) LONG WINAPI InterlockedExchange(LONG volatile *target, LON
 __declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange,
                                                              LONG comparand);
 
-/* The longest entry read: ExCompatCfg writes at most 63 characters. */
+/* The longest entry read: ExCompatCfg writes the module entry into 128
+   characters with its NUL, so at most 127 characters. */
 #define EXV_POLICY_ENTRY_CHARS  128
 
 /* The key and the value name. */

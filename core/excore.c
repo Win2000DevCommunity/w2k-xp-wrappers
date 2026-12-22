@@ -335,6 +335,31 @@ EXCORE_API DWORD WINAPI ExCoreSetLastErrorFromNtStatus(NTSTATUS status)
     return win32Error;
 }
 
+#ifdef EXCORE_HOSTED
+/*===========================================================================
+  ExCoreGuardedCall / ExCoreGuardedCallFiltered in a host unit-test build.
+
+  The host has no Win32 structured exception handling (fs:[0] is the C
+  library's thread pointer there), so the routine runs unguarded: a fault in
+  it ends the test run -- where AddressSanitizer reports it -- instead of
+  being turned into an exception code. No host suite expects an exception
+  from a guarded routine; each that links ExCore only needs the routines to
+  exist and to run the routine.
+===========================================================================*/
+EXCORE_API ULONG WINAPI ExCoreGuardedCall(EXCORE_GUARDED_ROUTINE routine, void *argument)
+{
+    routine(argument);
+    return 0;                                   /* no exception */
+}
+
+EXCORE_API ULONG WINAPI ExCoreGuardedCallFiltered(EXCORE_GUARDED_ROUTINE routine, void *argument,
+                                                  EXCORE_EXCEPTION_FILTER filter)
+{
+    (void)filter;                               /* asked only about an exception */
+    routine(argument);
+    return 0;                                   /* no exception */
+}
+#else /* !EXCORE_HOSTED */
 /*===========================================================================
   ExCoreGuardedCall -- routine(argument) under an exception handler.
 
@@ -480,6 +505,7 @@ __attribute__((naked)) EXCORE_API ULONG WINAPI ExCoreGuardedCallFiltered(EXCORE_
         "popl %ebp\n\t"
         "ret $12\n");
 }
+#endif /* !EXCORE_HOSTED */
 
 /*===========================================================================
   In-memory import redirection.

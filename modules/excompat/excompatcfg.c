@@ -22,18 +22,20 @@
  *   ExCompatCfg /status
  *       Show whether the resident is registered and list every saved entry.
  *
- *   ExCompatCfg /set <image.exe> [version] [/product N]
+ *   ExCompatCfg /set <image.exe> [version] [/product P]
  *       Save a per-application compatibility. <image.exe> is the program's file
  *       name (e.g. setup.exe, EXCEL.EXE). [version] is either a friendly name
  *       (xp, xpsp3, xpsp2, xpsp1, xprtm, 2003, vista, 2000) or an explicit
  *       "major.minor.build.servicepack" (e.g. 5.1.2600.3). Defaults to xpsp3.
- *       /product N restricts the entry to an image whose version resource
- *       gives product version N.x (stored as "<version> product=N"), so a
- *       same-named program of another product release is left alone.
+ *       /product P restricts the entry to an image whose version resource
+ *       gives that product version (stored as "<version> product=P"), so a
+ *       same-named program of another product release is left alone. P is
+ *       the product version's leading numbers: N (every N.x, e.g. 14) or
+ *       N.minor[.build] (e.g. 6.0.5824: only 6.0.5824.x).
  *
- *   ExCompatCfg /set * <version> /product N
+ *   ExCompatCfg /set * <version> /product P
  *       Save the module entry: every module whose version resource gives
- *       product version N.x sees <version>, in every program.
+ *       product version P sees <version>, in every program.
  *
  *   ExCompatCfg /preset office2010
  *       Save, in one step, an XP SP3 entry restricted to product 14 for every
@@ -50,12 +52,20 @@
  *       the installer, which refuses anything older than Windows XP SP2,
  *       installs, and the browser takes Windows XP's paths throughout.
  *
- *   The module entry is shared: each preset adds its product to the entry's
- *   list ("5.1.2600.3 product=14,49") and keeps the products already there; a
- *   module entry giving another version is the administrator's own and is
- *   left alone.
+ *   ExCompatCfg /preset xpsep
+ *       Add product 6.0.5824 -- the XPS Essentials Pack that the .NET
+ *       Framework 3.0 installs: the XPS Document Writer, its print processor
+ *       and services -- to the module entry "*": the pack's modules see
+ *       Windows XP SP3 in every program, so the XPS Document Writer's driver,
+ *       which refuses to load below Windows XP SP2, loads in the spooler and
+ *       in every program that prints to it.
  *
- *   ExCompatCfg /unpreset office2010 | chrome49
+ *   The module entry is shared: each preset adds its product to the entry's
+ *   list ("5.1.2600.3 product=14,49,6.0.5824") and keeps the products already
+ *   there; a module entry giving another version is the administrator's own
+ *   and is left alone.
+ *
+ *   ExCompatCfg /unpreset office2010 | chrome49 | xpsep
  *       Remove the preset's entries -- only those still holding exactly the
  *       value the preset writes -- and take its product out of the module
  *       entry (which goes when no product is left).
@@ -484,15 +494,16 @@ static int CmdDisable(void)
 static BOOL AppendProductQualifier(WCHAR *stored, DWORD storedChars, const WCHAR *productArg)
 {
     static const char kQualifier[] = " product=";
-    ULONG pos = WLen(stored), value = 0, i;
-    for (i = 0; productArg[i] != 0; i++) {
-        if (productArg[i] < '0' || productArg[i] > '9' || i >= 5) return FALSE;
-        value = value * 10 + (ULONG)(productArg[i] - '0');
-    }
-    if (i == 0 || value == 0 || value > 65535) return FALSE;
-    if (pos + AsciiLen(kQualifier) + i + 1 > storedChars) return FALSE;
+    EXC_PRODUCT product;
+    WCHAR       productText[EXC_PRODUCT_TEXT_CHARS + 1];
+    ULONG       pos = WLen(stored), length, i;
+
+    /* one product -- "14" or "6.0.5824" -- whose major number is not 0 */
+    if (!ExcProductFromText(productArg, &product) || product.fields[0] == 0) return FALSE;
+    length = ExcFormatProduct(&product, productText);
+    if (pos + AsciiLen(kQualifier) + length + 1 > storedChars) return FALSE;
     for (i = 0; kQualifier[i] != 0; i++) stored[pos++] = (WCHAR)kQualifier[i];
-    WAppendUInt(stored, &pos, (unsigned)value);
+    for (i = 0; i < length; i++) stored[pos++] = productText[i];
     stored[pos] = 0;
     return TRUE;
 }
@@ -513,12 +524,13 @@ static int CmdSet(const WCHAR *image, const WCHAR *verArg, const WCHAR *productA
     if (image == NULL || image[0] == 0) { PrintA("ExCompatCfg: /set needs an image name.\r\n"); return 1; }
     if (IsModuleEntryName(image) && productArg == NULL) {
         /* without a product the entry would change every module of every program */
-        PrintA("ExCompatCfg: the module entry * needs /product N (the product its modules belong to).\r\n");
+        PrintA("ExCompatCfg: the module entry * needs /product P (the product its modules belong to).\r\n");
         return 1;
     }
     if (!ResolveVersion(verArg, stored, 64)) { PrintA("ExCompatCfg: unrecognised version.\r\n"); return 1; }
     if (productArg != NULL && !AppendProductQualifier(stored, 64, productArg)) {
-        PrintA("ExCompatCfg: /product needs a number from 1 to 65535.\r\n");
+        PrintA("ExCompatCfg: /product needs a product version's leading numbers: N or N.minor[.build],\r\n"
+               "             each from 0 to 65535, N not 0 (e.g. 14, 6.0.5824).\r\n");
         return 1;
     }
 
@@ -600,6 +612,29 @@ static const char *const kOffice2010Programs[] = {
   same processes keep seeing Windows 2000. No per-program entry is needed.
 ---------------------------------------------------------------------------*/
 
+/*---------------------------------------------------------------------------
+  xpsep -- the XPS Essentials Pack (product version 6.0.5824, the build of
+  Windows Vista's print path that the .NET Framework 3.0 installs on Windows
+  XP SP2 and later): the "Microsoft XPS Document Writer" printer, its print
+  processor (filterpipelineprintproc.dll), its services (printfilterpipelinesvc
+  .exe, xpssvcs.dll), the PrintTicket provider prntvpt.dll and the Unidrv it
+  ships. The printer's rendering DLL, mxdwdrv.dll, refuses in its DllMain to
+  load below Windows XP SP2 -- VerifyVersionInfoW(5.1, Service Pack 2,
+  VER_MAJORVERSION | VER_MINORVERSION | VER_SERVICEPACKMAJOR,
+  VER_GREATER_EQUAL each) -- and fails with ERROR_DLL_INIT_FAILED. The
+  spooler then takes the driver for a kernel-mode one (localspl's IsKMPD: a
+  driver DLL that does not load, or does not answer DrvQueryDriverInfo
+  (DRVQUERY_USERMODE) with 1, runs in kernel mode), so CreateDC of the printer
+  asks win32k to load mxdwdrv.dll as a kernel driver, which it cannot, and
+  fails with ERROR_BAD_DRIVER_LEVEL (119). The pack's modules run in the
+  spooler and in every program that prints to the printer (Windows 2000
+  loads a user-mode printer driver into the printing program), so the module
+  entry gives them Windows XP SP3 wherever they run, as Windows XP gives them
+  its own version. The product is named by its build: the major number alone,
+  6, is also Internet Explorer 6's and MSXML 6's, whose modules must keep
+  seeing Windows 2000. No per-program entry is needed.
+---------------------------------------------------------------------------*/
+
 /* One preset: its name, the product it is for, the programs that get an
    entry of their own (none for a preset that relies on the module entry
    alone), and whether it puts its product in the module entry "*". */
@@ -611,13 +646,15 @@ typedef struct _EXCC_PRESET {
     BOOL               moduleEntry;
 } EXCC_PRESET;
 
-static const WCHAR kOffice2010Product[] = { '1','4', 0 };
-static const WCHAR kChrome49Product[]   = { '4','9', 0 };
+static const WCHAR kOffice2010Product[]          = { '1','4', 0 };
+static const WCHAR kChrome49Product[]            = { '4','9', 0 };
+static const WCHAR kXpsEssentialsPackProduct[]   = { '6','.','0','.','5','8','2','4', 0 };
 
 static const EXCC_PRESET kPresets[] = {
-    { "office2010", kOffice2010Product, kOffice2010Programs,
+    { "office2010", kOffice2010Product,        kOffice2010Programs,
       sizeof(kOffice2010Programs) / sizeof(kOffice2010Programs[0]), TRUE },
-    { "chrome49",   kChrome49Product,   NULL, 0, TRUE },
+    { "chrome49",   kChrome49Product,          NULL, 0, TRUE },
+    { "xpsep",      kXpsEssentialsPackProduct, NULL, 0, TRUE },
 };
 #define EXCC_PRESET_COUNT (sizeof(kPresets) / sizeof(kPresets[0]))
 
@@ -631,22 +668,28 @@ static BOOL PresetValue(const EXCC_PRESET *preset, WCHAR *stored, DWORD storedCh
 }
 
 /* Write "<version> product=<p1>,<p2>,..." into stored, from the version text
-   at the start of versionText (up to its first blank) and the list. */
+   at the start of versionText (up to its first blank) and the list. FALSE,
+   with nothing usable in stored, when the entry needs more than storedChars
+   characters with its NUL. */
 static BOOL FormatModuleEntry(const WCHAR *versionText, const EXC_PRODUCT_LIST *products,
                               WCHAR *stored, DWORD storedChars)
 {
     static const char kQualifier[] = " product=";
-    ULONG pos = 0, i;
+    ULONG pos = 0, i, k;
 
     for (i = 0; versionText[i] != 0 && versionText[i] != ' ' && versionText[i] != '\t'; i++) {
         if (pos + 1 >= storedChars) return FALSE;
         stored[pos++] = versionText[i];
     }
-    if (pos + AsciiLen(kQualifier) + products->count * 6 + 1 > storedChars) return FALSE;
+    if (pos + AsciiLen(kQualifier) + 1 > storedChars) return FALSE;
     for (i = 0; kQualifier[i] != 0; i++) stored[pos++] = (WCHAR)kQualifier[i];
     for (i = 0; i < products->count; i++) {
+        WCHAR productText[EXC_PRODUCT_TEXT_CHARS + 1];
+        ULONG length = ExcFormatProduct(&products->products[i], productText);
+        /* the separating comma, the product and the final NUL must fit */
+        if (pos + (i > 0 ? 1 : 0) + length + 1 > storedChars) return FALSE;
         if (i > 0) stored[pos++] = ',';
-        WAppendUInt(stored, &pos, products->products[i]);
+        for (k = 0; k < length; k++) stored[pos++] = productText[k];
     }
     stored[pos] = 0;
     return TRUE;
@@ -682,9 +725,10 @@ static void UpdateModuleEntry(HANDLE key, const EXCC_PRESET *preset, const WCHAR
         (*kept)++;                                          /* the administrator's own module entry */
         return;
     }
+    if (presetProducts.count == 0) return;                  /* (a preset always names its product) */
     ExcEntryProducts(existing, &products);
     for (at = 0; at < products.count; at++)
-        if (products.products[at] == presetProducts.products[0]) break;
+        if (ExcProductsEqual(&products.products[at], &presetProducts.products[0])) break;
 
     if (!remove) {
         if (at < products.count) return;                    /* the product is there already */
@@ -715,7 +759,7 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
     for (i = 0; presetName != NULL && i < EXCC_PRESET_COUNT; i++)
         if (WEqualAsciiI(presetName, kPresets[i].name)) preset = &kPresets[i];
     if (preset == NULL) {
-        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49).\r\n");
+        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49, xpsep).\r\n");
         return 1;
     }
     if (!PresetValue(preset, value, 64)) { PrintA("ExCompatCfg: internal error (preset value).\r\n"); return 1; }
@@ -743,7 +787,7 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
     if (!ReadSz(key, kModuleEntryName, moduleEntry, 128)) moduleEntry[0] = 0;
     RegCloseKey(key);
     /* e.g. "preset office2010: 37 entries saved as 5.1.2600.3 product=14, 2 existing kept;
-       module entry * = 5.1.2600.3 product=14,49." */
+       module entry * = 5.1.2600.3 product=14,49,6.0.5824." */
     PrintA("ExCompatCfg: preset ");
     PrintA(preset->name);
     PrintA(": ");
@@ -891,13 +935,16 @@ static void Usage(void)
 {
     PrintA("ExCompatCfg -- per-application OS-version compatibility\r\n"
            "  /status                   show registration + saved entries\r\n"
-           "  /set <image.exe> [ver] [/product N]\r\n"
+           "  /set <image.exe> [ver] [/product P]\r\n"
            "                            save compat (ver: xpsp3|xpsp2|.. or 5.1.2600.3);\r\n"
-           "                            /product N: only for product version N.x\r\n"
-           "  /set * <ver> /product N   every module of product N sees ver (in any program)\r\n"
+           "                            /product P: only for product version P (14 = 14.x,\r\n"
+           "                            6.0.5824 = 6.0.5824.x)\r\n"
+           "  /set * <ver> /product P   every module of product P sees ver (in any program)\r\n"
            "  /preset office2010        save the Office 2010 programs and modules (XP SP3,\r\n"
            "                            product 14)\r\n"
            "  /preset chrome49          Google Chrome 49's modules see XP SP3 (product 49)\r\n"
+           "  /preset xpsep             the XPS Essentials Pack's modules see XP SP3\r\n"
+           "                            (product 6.0.5824, installed by the .NET Framework 3.0)\r\n"
            "  /unpreset <preset>        remove that preset's entries\r\n"
            "  /del <image.exe>          remove one saved entry\r\n"
            "  /clear                    remove all saved entries\r\n"

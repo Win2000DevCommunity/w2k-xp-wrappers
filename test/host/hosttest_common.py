@@ -22,8 +22,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 INCLUDE_DIR = os.path.join(ROOT, "include")
 
-# Compiler switches that make Windows-targeted sources build on Linux.
-WINDOWS_ANNOTATIONS_DEFINED_AWAY = ["-D__declspec(x)=", "-D__stdcall="]
+# Compiler switches that make Windows-targeted sources build on Linux. __cdecl
+# (excore.h's guarded-call routine type) is the default convention there.
+WINDOWS_ANNOTATIONS_DEFINED_AWAY = ["-D__declspec(x)=", "-D__stdcall=", "-D__cdecl="]
 
 # The real ExCore runtime, built for the host. Suites whose module calls ExCore
 # link it (with win32_hostshim.c beneath it) rather than imitating it, so they

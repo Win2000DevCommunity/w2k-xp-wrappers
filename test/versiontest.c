@@ -6,19 +6,23 @@
   GetVersionExA, GetVersionExW, VerifyVersionInfoA and VerifyVersionInfoW to
   ExVersion.dll and keeps Windows 2000's own at the ordinal-only aliases
   1132..1136. ExVersion answers a module of the product the module policy
-  names (the AppCompat entry "*", "5.1.2600.3 product=14,49": the Office 2010
-  family and Google Chrome 49, the installer's two presets) Windows XP SP3 with
-  Windows XP's rules, answers every module of a program that was given another
-  version with Windows XP's rules, and passes every other call to Windows
-  2000's own function.
+  names (the AppCompat entry "*", "5.1.2600.3 product=14,49,6.0.5824": the
+  Office 2010 family, Google Chrome 49 and the XPS Essentials Pack, the
+  installer's three presets) Windows XP SP3 with Windows XP's rules, answers
+  every module of a program that was given another version with Windows XP's
+  rules, and passes every other call to Windows 2000's own function.
 
   The same measurement (versionprobe_measure.c: GetVersion, GetVersionExW/A
   for each structure size and a size they refuse, and VerifyVersionInfoW/A
-  for thirteen requests) is made from four modules: this program (no version
+  for thirteen requests) is made from six modules: this program (no version
   resource), VERPRB11.DLL (product 11), VERPRB14.DLL (product 14, whose
   DllMain -- like SharePoint Workspace's GROOVEEX.DLL -- refuses to load below
-  Windows XP SP3) and VERPRBD3.DLL (product 5, whose export directory names it
-  d3d9.dll: to ExVersion it is the Direct3D runtime). It is also made, from
+  Windows XP SP3), VERPRBD3.DLL (product 5, whose export directory names it
+  d3d9.dll: to ExVersion it is the Direct3D runtime), VERPRBXS.DLL (product
+  6.0.5824.16384, whose DllMain -- like the XPS Document Writer's
+  mxdwdrv.dll -- refuses to load unless VerifyVersionInfoW confirms Windows
+  XP SP2) and VERPRBI6.DLL (product 6.0.2800.1106, Internet Explorer 6's:
+  the same major and minor, another build). It is also made, from
   this program, through Windows 2000's own functions (the aliases): "Windows
   2000's answer". Windows XP SP3's answer is derived from it: the version
   5.1.2600, "Service Pack 3", service pack 3.0, the machine's suite mask
@@ -37,8 +41,9 @@
   The checks:
     * exports (Windows 2000 + ExWrapper only): kernel32's five names lead to
       ExVersion.dll, the five aliases to kernel32's own code;
-    * policy (idem): the module entry "*" holds "5.1.2600.3 product=14,49"
-      (ExCompatCfg /preset office2010, then /preset chrome49);
+    * policy (idem): the module entry "*" holds
+      "5.1.2600.3 product=14,49,6.0.5824" (ExCompatCfg /preset office2010,
+      then /preset chrome49, then /preset xpsep);
     * system: the running system's version could be read (ntdll.dll's major
       and minor are the shared user data's) and -- without /given -- is what
       Windows answers this program;
@@ -46,6 +51,13 @@
       byte for byte, Windows 2000's own answer;
     * probe14-load, probe14-dllmain, probe14-*: VERPRB14.DLL loads, its
       DllMain saw Windows XP SP3, and it gets Windows XP SP3's answers;
+    * probexps-load, probexps-dllmain, probexps-*: VERPRBXS.DLL loads past
+      its VerifyVersionInfoW check, its DllMain saw Windows XP SP3, and it
+      gets Windows XP SP3's answers -- the module policy names a product by
+      its build;
+    * probeie6-*: everything VERPRBI6.DLL is answered is, byte for byte,
+      Windows 2000's own answer -- a product of the same major and minor but
+      another build is not the policy's;
     * probed3-name, probed3-dllmain, probed3-native: VERPRBD3.DLL's export
       directory names it d3d9.dll, and it is answered -- DllMain included --
       byte for byte as this program is (a program not given another version
@@ -61,7 +73,8 @@
   ExCompat (loaded through AppInit_DLLs: this program links user32 for that,
   as every Office program does) has given the program Windows XP SP3 -- every
   module, the product-11 one and the program itself included, must get Windows
-  XP SP3's answers (exe-*, probe11-*, probe14-*), the program must indeed see
+  XP SP3's answers (exe-*, probe11-*, probe14-*, probexps-*, probeie6-*),
+  the program must indeed see
   Windows XP SP3 (given-program), and ExCompat must have left kernel32's
   forwarded VerifyVersionInfoW alone (given-verify-untouched). The one
   exception is the Direct3D runtime, which drives the kernel by the version
@@ -602,7 +615,7 @@ static void CheckExports(void)
 }
 
 /* The module entry the installer's presets write: office2010 puts product
-   14 in it, chrome49 then adds product 49 to the list. */
+   14 in it, chrome49 then adds product 49 to the list, xpsep then 6.0.5824. */
 static void CheckPolicy(void)
 {
     static const WCHAR key[] = { 'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
@@ -621,7 +634,7 @@ static void CheckPolicy(void)
         }
         RegCloseKey(handle);
     }
-    Verdict(present && WideEqualsAscii(value, "5.1.2600.3 product=14,49"), "policy", "");
+    Verdict(present && WideEqualsAscii(value, "5.1.2600.3 product=14,49,6.0.5824"), "policy", "");
     Emit(" AppCompat * = ");
     if (present) EmitWide(value); else Emit("(none)");
     EndLine();
@@ -984,11 +997,12 @@ void __stdcall start(void)
 {
     static const WCHAR kernel32Name[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
     static VP_REPORT native, exe, probe11Report, probe14Report, probeD3Report;
+    static VP_REPORT probeXpsReport, probeIe6Report;
     VP_FUNCTIONS  imported, nativeFunctions;
     GIVEN_VERSION runningSystem;
     const WCHAR  *office14Folder = NULL;
     BOOL    augmented, given = FALSE, systemRead;
-    HMODULE probe11, probe14, probeD3;
+    HMODULE probe11, probe14, probeD3, probeXps, probeIe6;
     int     t;
 
     SplitCommandLine();
@@ -1019,6 +1033,8 @@ void __stdcall start(void)
     probe11 = LoadProbe("probe11", "VERPRB11.DLL", FALSE);
     probe14 = LoadProbe("probe14", "VERPRB14.DLL", TRUE);
     probeD3 = LoadProbe("probed3", "VERPRBD3.DLL", FALSE);
+    probeXps = LoadProbe("probexps", "VERPRBXS.DLL", TRUE);
+    probeIe6 = LoadProbe("probeie6", "VERPRBI6.DLL", FALSE);
 
     systemRead = ReadRunningSystem(&runningSystem);
     CheckRunningSystem(systemRead, &runningSystem, &native, given);
@@ -1040,15 +1056,27 @@ void __stdcall start(void)
         CheckGivenAnswers("exe", &exe, &native, &kWindowsXpSp3);
         if (probe11 != NULL && MeasureProbe(probe11, &probe11Report))
             CheckGivenAnswers("probe11", &probe11Report, &native, &kWindowsXpSp3);
+        if (probeIe6 != NULL && MeasureProbe(probeIe6, &probeIe6Report))
+            CheckGivenAnswers("probeie6", &probeIe6Report, &native, &kWindowsXpSp3);
     } else {
         CheckSameAsNative("exe", &exe, &native);
         if (probe11 != NULL && MeasureProbe(probe11, &probe11Report))
             CheckSameAsNative("probe11", &probe11Report, &native);
+        /* Internet Explorer 6's product, 6.0.2800: not the XPS pack's 6.0.5824 */
+        if (probeIe6 != NULL && MeasureProbe(probeIe6, &probeIe6Report))
+            CheckSameAsNative("probeie6", &probeIe6Report, &native);
     }
 
     if (probe14 != NULL) {
         CheckDllMainSaw("probe14", probe14, &kWindowsXpSp3);
         if (MeasureProbe(probe14, &probe14Report)) CheckGivenAnswers("probe14", &probe14Report, &native, &kWindowsXpSp3);
+    }
+
+    /* The XPS Essentials Pack's product, named by its build (6.0.5824) */
+    if (probeXps != NULL) {
+        CheckDllMainSaw("probexps", probeXps, &kWindowsXpSp3);
+        if (MeasureProbe(probeXps, &probeXpsReport))
+            CheckGivenAnswers("probexps", &probeXpsReport, &native, &kWindowsXpSp3);
     }
 
     /* The Direct3D runtime: in a program given another version, the running
