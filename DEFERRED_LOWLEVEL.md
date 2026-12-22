@@ -2645,29 +2645,35 @@ entry listed for a while after its last registration is gone, which the test rep
 **The kernel image's version, as the presented Windows reports it** (`modules/excompat/exc_kernelimage.c`,
 ExCompat.dll). ExCompat and ExSpoof present an installer with Windows XP SP3 through its PEB, which GetVersion,
 GetVersionEx, RtlGetVersion and VerifyVersionInfo answer from; update.exe asks a second way, by the version resource
-of the kernel image (its MyGetFileVersion: GetFileVersionInfoA, VerQueryValue "\", VS_FIXEDFILEINFO
-dwFileVersionMS/LS -- read in update.exe 6.3.4.0 with its symbols). In a presented process -- one whose PEB
-reports a newer Windows than KUSER_SHARED_DATA's NtMajorVersion / NtMinorVersion, whoever wrote it: ExCompat from
-its store, ExSpoof at launch, a presented parent through the CreateProcess hook -- ExCompat loads version.dll by
-full path from the system directory (a KnownDLL: the module the program's own import uses), verifies Windows 2000
-SP4's GetFileVersionInfoW prologue (5.0.2195.6623: `55 8B EC 6A FF`, then `68 imm32`) and points the function, in
-this process's copy-on-write page, at a redirect that calls Windows 2000's own function through a trampoline and,
-when the name's last component is "ntoskrnl.exe" and the file is the system directory's ntoskrnl.exe itself (same
-volume serial number and file index: full path, short path, other case, a bare name resolved along the search path
-as LoadLibraryEx resolves it -- a copy elsewhere is another file), writes the presented Windows' kernel image
-version into the block's VS_FIXEDFILEINFO (file and product version; the root checked to be a 32-bit
-"VS_VERSION_INFO" whose fixed information lies inside both the block and the caller's buffer). Windows 2000's
-GetFileVersionInfoA calls GetFileVersionInfoW, so one redirect serves both; the last error the real function left
-is restored; GetFileVersionInfoSize, the StringFileInfo text and the file are untouched. The version is the one
-the presented service pack shipped (a table of the released kernel images: Windows XP 5.1.2600.0 / .1106 / .2180 /
-.5512 for SP0-SP3, Server 2003 .0 / .1830 / .3959, Vista 6.0.6000.16386 / 6001.18000 / 6002.18005, Windows 7
-6.1.7600.16385 / 7601.17514; build.0 otherwise). Programs that are not presented read the genuine Windows 2000
-kernel version. `test/kernelversiontest.c` (KRNLVER.EXE): run plain, every block -- the kernel image by every name,
-a copy of it, kernel32.dll, one cut short by a 64-byte buffer -- is the file's own version resource byte for byte
-(read without version.dll: the file mapped as data, its RT_VERSION resource); run /given after
-`ExCompatCfg /set KRNLVER.EXE xpsp3` and again through ExSpoof, the kernel image's block carries 5.1.2600.5512 as
-file and product version by full path (wide and ANSI), upper case, short path and bare name, every other byte as
-in the file, while the copy, kernel32.dll and the short block keep their own.
+of the kernel image. update.exe 6.2.29.0, the XPS pack's, reads it itself (its MyGetFileVersionInfo: CreateFileA,
+CreateFileMappingA, MapViewOfFileEx, FindResourceA on the view's base with the low bit set, LoadResource, then
+VerQueryValueA "\" and VS_FIXEDFILEINFO dwFileVersionMS/LS) and asks version.dll's GetFileVersionInfoA only when
+FindResourceA fails; Windows 2000's GetFileVersionInfo does the same through LoadLibraryExW(LOAD_LIBRARY_AS_DATAFILE),
+FindResourceW and LoadResource. (A first version that redirected version.dll's GetFileVersionInfoW passed its own
+test, KRNLVER, and missed update.exe: the .NET run still read "Less Than 5.1.0.0".) So the presentation is made where
+both pass, kernel32's LoadResource. In a presented process -- one whose PEB reports a newer Windows than
+KUSER_SHARED_DATA's NtMajorVersion / NtMinorVersion, whoever wrote it: ExCompat from its store, ExSpoof at launch, a
+presented parent through the CreateProcess hook -- ExCompat maps the system directory's ntoskrnl.exe as data, notes
+the memory manager's name for the mapped file (NtQueryVirtualMemory, MemoryMappedFilenameInformation: its NT path)
+and keeps its version resource twice: as in the file, and with the presented Windows' kernel image version in the
+four version numbers of VS_FIXEDFILEINFO (the root checked to be a 32-bit "VS_VERSION_INFO" whose fixed
+information lies inside the resource). It then verifies Windows 2000 SP4's LoadResource prologue (SP4 and Update
+Rollup 1, 5.0.2195.7006: `55 8B EC 6A FF`, then `68 imm32`) and points the function, in this process's copy-on-write
+page of kernel32, at a redirect that calls Windows 2000's own function through a trampoline and gives the
+presented copy instead of its answer only when the resource is, byte for byte, the kernel image's version resource
+(its size compared first, then its bytes -- every other resource costs one SizeofResource more) and lies in a view
+of the kernel image itself (the region's mapped-file name is the kernel image's: a copy of the file elsewhere is
+another file). The last error the real function left is restored; the file, the StringFileInfo text and every
+other resource are untouched. The version is the one the presented service pack shipped (a table of the released
+kernel images: Windows XP 5.1.2600.0 / .1106 / .2180 / .5512 for SP0-SP3, Server 2003 .0 / .1830 / .3959, Vista
+6.0.6000.16386 / 6001.18000 / 6002.18005, Windows 7 6.1.7600.16385 / 7601.17514; build.0 otherwise). Programs that
+are not presented read the genuine Windows 2000 kernel version. `test/kernelversiontest.c` (KRNLVER.EXE): the
+genuine resource read by walking the file's resource directory by hand; run plain, every read is the file's own
+resource byte for byte; run /given after `ExCompatCfg /set KRNLVER.EXE xpsp3` and again through ExSpoof, the kernel
+image's resource carries 5.1.2600.5512 as file and product version -- read as update.exe reads it (a data view,
+FindResource, LoadResource), as a data-file module, and through GetFileVersionInfoW / A by full path (wide and
+ANSI), upper case, short path and bare name -- every other byte as in the file, while a copy of the file (by its
+view and through version.dll) and kernel32.dll keep their own.
 
 **setupapi's Windows XP names** (`modules/exsetup/`, `tools/augment_sysrepl_office.py` SYNONYMS / FORWARDERS /
 REDIRECTS, the recipe's new `synonym` record). Windows XP SP3's setupapi (5.1.2600.5512) exports 87 names Windows

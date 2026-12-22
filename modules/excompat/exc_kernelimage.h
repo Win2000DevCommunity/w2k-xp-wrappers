@@ -7,8 +7,9 @@
   GetVersion, GetVersionEx, RtlGetVersion and VerifyVersionInfo all answer
   from there. Microsoft's package installer (update.exe) identifies Windows a
   second way as well -- by the version resource of the kernel image,
-  %SystemRoot%\system32\ntoskrnl.exe -- and picks a Windows 2000 payload when
-  that file is older than 5.1. exc_kernelimage.c makes the kernel image's
+  %SystemRoot%\system32\ntoskrnl.exe, which it maps and reads with
+  FindResource / LoadResource -- and picks a Windows 2000 payload when that
+  file is older than 5.1. exc_kernelimage.c makes the kernel image's
   version part of the same presentation, in the presented process only; the
   full story is in its header comment.
 
@@ -36,13 +37,15 @@ typedef struct _EXC_PRESENTED_WINDOWS {
 USHORT ExcKernelImageRevision(const EXC_PRESENTED_WINDOWS *presented);
 
 /*
- * Arm the presentation in this process: from now on, GetFileVersionInfoW and
- * GetFileVersionInfoA (version.dll) report the kernel image's fixed file
- * version as the presented Windows' kernel image. Call once, from DllEntry,
- * and only in a process whose PEB reports a newer Windows than the running
- * system. Returns TRUE when the presentation is armed; FALSE (and the process
- * left exactly as it was) when version.dll is not the verified Windows 2000
- * build, or the kernel image cannot be identified.
+ * Arm the presentation in this process: from now on, kernel32's LoadResource
+ * gives the kernel image's version resource, read from a view of the kernel
+ * image itself, with the presented Windows' kernel image version in its
+ * VS_FIXEDFILEINFO -- so version.dll's GetFileVersionInfo and update.exe's own
+ * reading of the mapped file both see it. Call once, from DllEntry, and only
+ * in a process whose PEB reports a newer Windows than the running system.
+ * Returns TRUE when the presentation is armed; FALSE (and the process left
+ * exactly as it was) when kernel32's LoadResource is not the verified
+ * Windows 2000 build, or the kernel image cannot be read.
  */
 BOOL ExcPresentKernelImageVersion(const EXC_PRESENTED_WINDOWS *presented);
 

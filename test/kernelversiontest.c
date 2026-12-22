@@ -4,12 +4,15 @@
                          (modules/excompat/exc_kernelimage.c).
 
   A process ExCompat or ExSpoof presents with a newer Windows reads the kernel
-  image's version (the system directory's ntoskrnl.exe, through version.dll's
-  GetFileVersionInfoW / GetFileVersionInfoA and VerQueryValue "\") as the
-  presented Windows' kernel image -- update.exe-based installers, such as the
-  XML Paper Specification pack in .NET Framework 3.0, choose their Windows 2000
-  or Windows XP payload by it. Every other process, file and byte keeps its
-  genuine value.
+  image's version resource (the system directory's ntoskrnl.exe) as the
+  presented Windows' kernel image: kernel32's LoadResource gives it with the
+  presented version in VS_FIXEDFILEINFO when the resource is read from a view
+  of the kernel image itself. update.exe-based installers, such as the XML
+  Paper Specification pack in .NET Framework 3.0, choose their Windows 2000 or
+  Windows XP payload by it -- update.exe 6.2.29.0 maps the file and reads the
+  resource with FindResource / LoadResource; version.dll's GetFileVersionInfo
+  does the same through LoadLibraryEx(LOAD_LIBRARY_AS_DATAFILE). Every other
+  process, file and byte keeps its genuine value.
 
   KRNLVER          not presented: the program must see the running system's own
                    version, and every block read must be the file's own
@@ -18,18 +21,19 @@
   KRNLVER /given   run after "ExCompatCfg /set KRNLVER.EXE xpsp3", or launched
                    as "ExSpoof KRNLVER.EXE /given": the program must see
                    Windows XP SP3 (5.1.2600, service pack 3), and the kernel
-                   image's block must carry Windows XP SP3's kernel image
-                   version, 5.1.2600.5512, as file and product version of its
-                   VS_FIXEDFILEINFO -- read by full path (wide and ANSI), in
-                   upper case, by short path and by bare name -- with every
-                   other byte as in the file. A copy of the kernel image in
-                   the temporary folder, kernel32.dll, and a block cut short by
-                   a small buffer keep their genuine bytes (a short block's
-                   first WORD is the length Windows 2000 copied).
+                   image's version resource must carry Windows XP SP3's kernel
+                   image version, 5.1.2600.5512, as file and product version of
+                   its VS_FIXEDFILEINFO -- read as update.exe reads it (a data
+                   view of the file, FindResource and LoadResource), as a
+                   data-file module, and through GetFileVersionInfoW / A by
+                   full path (wide and ANSI), in upper case, by short path and
+                   by bare name -- with every other byte as in the file. A copy
+                   of the kernel image in the temporary folder (read both ways)
+                   and kernel32.dll keep their genuine bytes.
 
-  The genuine resource is read without version.dll: the file mapped as data
-  (LoadLibraryExW, LOAD_LIBRARY_AS_DATAFILE) and its RT_VERSION resource taken
-  with kernel32's resource functions.
+  The genuine resource is read without any of the functions under test: the
+  file mapped as data and its resource directory walked by hand (RT_VERSION,
+  the name 1, its first language).
 
   One "KRNLVER: PASS|FAIL|INFO <check> <value>" line per check (console and
   COM1) and "KRNLVER: RESULT pass=<n> fail=<m>" at the end; the exit code is
@@ -38,6 +42,10 @@
 #include "excore.h"
 
 __declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
+__declspec(dllimport) HANDLE  WINAPI CreateFileMappingW(HANDLE, PVOID, DWORD, DWORD, DWORD, LPCWSTR);
+__declspec(dllimport) PVOID   WINAPI MapViewOfFile(HANDLE, DWORD, DWORD, DWORD, SIZE_T);
+__declspec(dllimport) BOOL    WINAPI UnmapViewOfFile(LPCVOID);
+__declspec(dllimport) DWORD   WINAPI GetFileSize(HANDLE, PDWORD);
 __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, PVOID);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) HANDLE  WINAPI GetStdHandle(DWORD);
@@ -55,7 +63,6 @@ __declspec(dllimport) HMODULE WINAPI LoadLibraryExW(LPCWSTR, HANDLE, DWORD);
 __declspec(dllimport) BOOL    WINAPI FreeLibrary(HMODULE);
 __declspec(dllimport) HANDLE  WINAPI FindResourceW(HMODULE, LPCWSTR, LPCWSTR);
 __declspec(dllimport) HANDLE  WINAPI LoadResource(HMODULE, HANDLE);
-__declspec(dllimport) PVOID   WINAPI LockResource(HANDLE);
 __declspec(dllimport) DWORD   WINAPI SizeofResource(HMODULE, HANDLE);
 __declspec(dllimport) BOOL    WINAPI GetVersionExW(PVOID);
 __declspec(dllimport) INT     WINAPI WideCharToMultiByte(UINT, DWORD, LPCWSTR, INT, LPSTR, INT, LPCSTR, PBOOL);
@@ -71,8 +78,12 @@ __declspec(dllimport) BOOL    WINAPI VerQueryValueA(LPCVOID, LPCSTR, PVOID *, PU
 __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
 
 #define STD_OUTPUT_HANDLE_          ((DWORD)-11)
+#define GENERIC_READ_               0x80000000UL
 #define GENERIC_WRITE_              0x40000000UL
+#define FILE_SHARE_ALL_             0x00000007UL
 #define OPEN_EXISTING_              3UL
+#define PAGE_READONLY_              0x00000002UL
+#define FILE_MAP_READ_              0x00000004UL
 #define INVALID_HANDLE_VALUE_       ((HANDLE)(LONG_PTR)-1)
 #define LOAD_LIBRARY_AS_DATAFILE_   0x00000002UL
 #define RT_VERSION_                 ((LPCWSTR)(ULONG_PTR)16)
@@ -91,14 +102,15 @@ __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
 #define GIVEN_SERVICE_PACK          3
 #define GIVEN_KERNEL_REVISION       5512
 
-/* Where a 32-bit version block keeps its VS_FIXEDFILEINFO, and the offsets of
-   the four version numbers inside it (exc_kernelimage.c has the layout). */
+/* Where a 32-bit version block keeps its VS_FIXEDFILEINFO, and the four version
+   numbers in it (exc_kernelimage.c has the layout). */
 #define FIXED_INFO_OFFSET           40
-#define FIXED_VERSIONS_OFFSET       (FIXED_INFO_OFFSET + 8)   /* FileVersionMS  */
-#define FIXED_VERSIONS_BYTES        16                        /* .. ProductLS   */
+#define FIXED_FILE_VERSION_MS       (FIXED_INFO_OFFSET + 8)
+#define FIXED_FILE_VERSION_LS       (FIXED_INFO_OFFSET + 12)
+#define FIXED_PRODUCT_VERSION_MS    (FIXED_INFO_OFFSET + 16)
+#define FIXED_PRODUCT_VERSION_LS    (FIXED_INFO_OFFSET + 20)
 
 #define BLOCK_CAPACITY              16384
-#define SMALL_BUFFER_BYTES          64
 
 typedef struct {
     DWORD dwOSVersionInfoSize;
@@ -226,33 +238,99 @@ static BOOL CommandLineHasGiven(void)
     return FALSE;
 }
 
-/* The file's own version resource, read without version.dll, into resource
-   (capacity bytes). Returns its size, or 0. */
-static DWORD ReadGenuineVersionResource(LPCWSTR path, BYTE *resource, DWORD capacity)
-{
-    HMODULE module = LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE_);
-    HANDLE  found, loaded;
-    const BYTE *bytes;
-    DWORD   size = 0, i;
+static DWORD ReadDword(const BYTE *at) { return *(const DWORD *)at; }
+static WORD  ReadWord(const BYTE *at)  { return *(const WORD *)at; }
 
-    if (module == NULL) return 0;
-    found = FindResourceW(module, VS_VERSION_INFO_, RT_VERSION_);
-    if (found != NULL) {
-        loaded = LoadResource(module, found);
-        bytes  = (loaded != NULL) ? (const BYTE *)LockResource(loaded) : NULL;
-        size   = SizeofResource(module, found);
-        if (bytes == NULL || size == 0 || size > capacity) {
-            size = 0;
+/*
+ * The data entry (RVA and size) of a file's version resource, found by walking
+ * the resource directory at root by hand: RT_VERSION (16), the name 1, its
+ * first language. Each directory holds its named entries first, then its ID
+ * entries; an entry's offset has its top bit set when it leads to another
+ * directory. Returns FALSE when the file has no such resource.
+ */
+static BOOL FindVersionDataEntry(const BYTE *root, DWORD *dataRva, DWORD *dataSize)
+{
+    static const DWORD kWanted[2] = { 16, 1 };   /* RT_VERSION, then VS_VERSION_INFO */
+    const BYTE *directory = root;
+    DWORD level;
+
+    for (level = 0; level < 3; level++) {
+        WORD named = ReadWord(directory + 12), ids = ReadWord(directory + 14);
+        const BYTE *entry = directory + 16;
+        DWORD e, next = 0xFFFFFFFFUL;
+        for (e = 0; e < (DWORD)(named + ids); e++, entry += 8) {
+            DWORD name = ReadDword(entry), offset = ReadDword(entry + 4);
+            if (level == 2 || (!(name & 0x80000000UL) && name == kWanted[level])) {
+                next = offset;
+                break;
+            }
+        }
+        if (next == 0xFFFFFFFFUL) return FALSE;
+        if (level < 2) {
+            if (!(next & 0x80000000UL)) return FALSE;
+            directory = root + (next & 0x7FFFFFFFUL);
         } else {
-            for (i = 0; i < size; i++) resource[i] = bytes[i];
+            if (next & 0x80000000UL) return FALSE;
+            *dataRva  = ReadDword(root + next);
+            *dataSize = ReadDword(root + next + 4);
         }
     }
-    FreeLibrary(module);
+    return TRUE;
+}
+
+/*
+ * The file's own version resource, without the functions under test: the file
+ * mapped as data, its PE headers read and its resource directory walked by
+ * hand, the data copied to resource (capacity bytes). Returns the size, or 0.
+ */
+static DWORD ReadGenuineVersionResource(LPCWSTR path, BYTE *resource, DWORD capacity)
+{
+    HANDLE file, mapping;
+    const BYTE *view;
+    DWORD fileSize, size = 0;
+
+    file = CreateFileW(path, GENERIC_READ_, FILE_SHARE_ALL_, NULL, OPEN_EXISTING_, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE_) return 0;
+    fileSize = GetFileSize(file, NULL);
+    mapping = CreateFileMappingW(file, NULL, PAGE_READONLY_, 0, 0, NULL);
+    view = (mapping != NULL) ? (const BYTE *)MapViewOfFile(mapping, FILE_MAP_READ_, 0, 0, 0) : NULL;
+    if (view != NULL && fileSize > 0x400) {
+        DWORD peHeader = ReadDword(view + 0x3C);
+        if (peHeader + 0xF8 < fileSize && ReadDword(view + peHeader) == 0x00004550UL) {   /* "PE\0\0" */
+            WORD  sectionCount = ReadWord(view + peHeader + 6);
+            WORD  optionalSize = ReadWord(view + peHeader + 20);
+            DWORD resourceRva  = ReadDword(view + peHeader + 24 + 96 + 2 * 8);   /* data directory 2 */
+            const BYTE *sections = view + peHeader + 24 + optionalSize;
+            DWORD i;
+            for (i = 0; i < sectionCount && resourceRva != 0; i++) {
+                DWORD virtualAddress = ReadDword(sections + 40 * i + 12);
+                DWORD rawSize        = ReadDword(sections + 40 * i + 16);
+                DWORD rawOffset      = ReadDword(sections + 40 * i + 20);
+                if (resourceRva >= virtualAddress && resourceRva < virtualAddress + rawSize &&
+                    rawOffset + rawSize <= fileSize) {
+                    /* In this section a file offset is the RVA minus delta. */
+                    DWORD delta = virtualAddress - rawOffset, dataRva = 0, dataSize = 0;
+                    if (FindVersionDataEntry(view + (resourceRva - delta), &dataRva, &dataSize) &&
+                        dataSize > 0 && dataSize <= capacity &&
+                        dataRva - delta + dataSize <= fileSize) {
+                        DWORD k;
+                        for (k = 0; k < dataSize; k++) resource[k] = view[dataRva - delta + k];
+                        size = dataSize;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    if (view != NULL) UnmapViewOfFile(view);
+    if (mapping != NULL) CloseHandle(mapping);
+    CloseHandle(file);
     return size;
 }
 
-static BYTE g_genuine[BLOCK_CAPACITY];
-static BYTE g_block[BLOCK_CAPACITY];
+static BYTE g_genuine[BLOCK_CAPACITY];     /* the file's own resource            */
+static BYTE g_expected[BLOCK_CAPACITY];    /* what this run must read            */
+static BYTE g_block[BLOCK_CAPACITY];       /* what was read                      */
 
 /* The version a block's VS_FIXEDFILEINFO names (file version). */
 static BOOL FixedVersionOf(const BYTE *block, DWORD *high, DWORD *low)
@@ -264,61 +342,110 @@ static BOOL FixedVersionOf(const BYTE *block, DWORD *high, DWORD *low)
     return TRUE;
 }
 
+/* g_expected: the genuine resource, with expectHigh.expectLow as file and
+   product version. */
+static void BuildExpected(DWORD size, DWORD expectHigh, DWORD expectLow)
+{
+    DWORD i;
+    for (i = 0; i < size; i++) g_expected[i] = g_genuine[i];
+    *(DWORD *)(g_expected + FIXED_FILE_VERSION_MS)    = expectHigh;
+    *(DWORD *)(g_expected + FIXED_FILE_VERSION_LS)    = expectLow;
+    *(DWORD *)(g_expected + FIXED_PRODUCT_VERSION_MS) = expectHigh;
+    *(DWORD *)(g_expected + FIXED_PRODUCT_VERSION_LS) = expectLow;
+}
+
+/* Report bytes [first, count) of block against g_expected, with the version
+   the block names. */
+static void ReportBytes(const char *check, const BYTE *block, DWORD first, DWORD count)
+{
+    DWORD i, differs = 0xFFFFFFFFUL, high = 0, low = 0;
+    for (i = first; i < count; i++) {
+        if (block[i] != g_expected[i]) { differs = i; break; }
+    }
+    Report(differs == 0xFFFFFFFFUL, check);
+    if (count >= FIXED_INFO_OFFSET + sizeof(TEST_VS_FIXEDFILEINFO) && FixedVersionOf(block, &high, &low)) {
+        Emit(" file="); EmitVersion(high, low);
+    }
+    if (differs != 0xFFFFFFFFUL) { Emit(" byte-differs-at="); EmitUnsigned(differs); }
+    Emit("\n");
+}
+
 /*
  * Read path's version block through version.dll (wide, or ANSI when ansi is
- * TRUE) and check it against the genuine resource (genuineSize bytes in
- * g_genuine): VerQueryValue "\" must give expectHigh.expectLow as file AND
- * product version, and every byte of the block -- outside the four version
- * numbers when presented is TRUE -- must be the file's own.
+ * TRUE): VerQueryValue "\" must find the fixed information, and the block's
+ * first size bytes must be g_expected.
  */
-static void CheckBlock(const char *check, LPCWSTR path, BOOL ansi, DWORD genuineSize,
-                       BOOL presented, DWORD expectHigh, DWORD expectLow)
+static void CheckBlock(const char *check, LPCWSTR path, BOOL ansi, DWORD size)
 {
     TEST_VS_FIXEDFILEINFO *fixed = NULL;
     UINT  fixedBytes = 0;
-    DWORD handle = 0, size, i, firstDifference = 0xFFFFFFFFUL;
+    DWORD handle = 0, total, i;
     BOOL  read, queried;
 
-    size = GetFileVersionInfoSizeW(path, &handle);
-    if (size == 0 || size > BLOCK_CAPACITY || size < genuineSize) {
-        Report(FALSE, check); Emit(" size="); EmitUnsigned(size); Emit("\n");
+    total = GetFileVersionInfoSizeW(path, &handle);
+    if (total == 0 || total > BLOCK_CAPACITY || total < size) {
+        Report(FALSE, check); Emit(" size="); EmitUnsigned(total); Emit("\n");
         return;
     }
-    for (i = 0; i < size; i++) g_block[i] = 0;
+    for (i = 0; i < total; i++) g_block[i] = 0;
     if (ansi) {
         static char narrow[MAX_PATH * 2];
         if (WideCharToMultiByte(CP_ACP, 0, path, -1, narrow, sizeof(narrow), NULL, NULL) == 0) {
             Report(FALSE, check); Emit(" path-conversion\n");
             return;
         }
-        read    = GetFileVersionInfoA(narrow, 0, size, g_block);
+        read    = GetFileVersionInfoA(narrow, 0, total, g_block);
         queried = read && VerQueryValueA(g_block, "\\", (PVOID *)&fixed, &fixedBytes);
     } else {
-        read    = GetFileVersionInfoW(path, 0, size, g_block);
+        read    = GetFileVersionInfoW(path, 0, total, g_block);
         queried = read && VerQueryValueW(g_block, L"\\", (PVOID *)&fixed, &fixedBytes);
     }
     if (!queried || fixed == NULL || fixedBytes < sizeof(TEST_VS_FIXEDFILEINFO)) {
         Report(FALSE, check); Emit(" read="); EmitUnsigned((DWORD)read); Emit("\n");
         return;
     }
-    for (i = 0; i < genuineSize; i++) {
-        BOOL versionField = presented && i >= FIXED_VERSIONS_OFFSET &&
-                            i < FIXED_VERSIONS_OFFSET + FIXED_VERSIONS_BYTES;
-        if (!versionField && g_block[i] != g_genuine[i]) { firstDifference = i; break; }
+    ReportBytes(check, g_block, 0, size);
+}
+
+/* The version resource of module (a data view or data-file module), taken with
+   kernel32's FindResourceW / LoadResource / SizeofResource -- update.exe's way
+   and version.dll's -- must be g_expected. */
+static void CheckLoadedResource(const char *check, HMODULE module, DWORD size)
+{
+    HANDLE found = FindResourceW(module, VS_VERSION_INFO_, RT_VERSION_);
+    HANDLE loaded = (found != NULL) ? LoadResource(module, found) : NULL;
+    DWORD  loadedSize = (found != NULL) ? SizeofResource(module, found) : 0;
+    if (loaded == NULL || loadedSize != size) {
+        Report(FALSE, check); Emit(" size="); EmitUnsigned(loadedSize); Emit("\n");
+        return;
     }
-    Report(fixed->dwFileVersionMS == expectHigh && fixed->dwFileVersionLS == expectLow &&
-           fixed->dwProductVersionMS == expectHigh && fixed->dwProductVersionLS == expectLow &&
-           firstDifference == 0xFFFFFFFFUL, check);
-    Emit(" file="); EmitVersion(fixed->dwFileVersionMS, fixed->dwFileVersionLS);
-    Emit(" product="); EmitVersion(fixed->dwProductVersionMS, fixed->dwProductVersionLS);
-    Emit(" expected="); EmitVersion(expectHigh, expectLow);
-    if (firstDifference != 0xFFFFFFFFUL) { Emit(" byte-differs-at="); EmitUnsigned(firstDifference); }
-    Emit("\n");
+    ReportBytes(check, (const BYTE *)loaded, 0, size);
+}
+
+/* update.exe 6.2.29.0's reading of a file's version: the file mapped as data,
+   the view's base with the low bit set as the module, FindResource and
+   LoadResource. */
+static void CheckMappedView(const char *check, LPCWSTR path, DWORD size)
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ_, FILE_SHARE_ALL_, NULL, OPEN_EXISTING_, 0, NULL);
+    HANDLE mapping = NULL;
+    PVOID  view = NULL;
+    if (file != INVALID_HANDLE_VALUE_) mapping = CreateFileMappingW(file, NULL, PAGE_READONLY_, 0, 0, NULL);
+    if (mapping != NULL) view = MapViewOfFile(mapping, FILE_MAP_READ_, 0, 0, 0);
+    if (view != NULL) {
+        CheckLoadedResource(check, (HMODULE)((ULONG_PTR)view | 1), size);
+        UnmapViewOfFile(view);
+    } else {
+        Report(FALSE, check); Emit(" not-mapped\n");
+    }
+    if (mapping != NULL) CloseHandle(mapping);
+    if (file != INVALID_HANDLE_VALUE_) CloseHandle(file);
 }
 
 /*---------------------------------------------------------------------------
   The test.
 ---------------------------------------------------------------------------*/
+
 /* The paths the test works with (static: together they would pass the one
    stack page the freestanding build may use without a stack probe). */
 static WCHAR g_systemDirectory[MAX_PATH], g_kernelPath[MAX_PATH], g_upperPath[MAX_PATH];
@@ -334,7 +461,7 @@ static int TestMain(void)
     BOOL  given = CommandLineHasGiven();
     BOOL  presented;
     DWORD kernelSize, kernel32Size, genuineHigh, genuineLow, expectHigh, expectLow, i;
-    DWORD handle = 0;
+    HMODULE dataModule;
 
     Emit("KRNLVER: INFO mode ");
     Emit(given ? "given" : "plain");
@@ -379,7 +506,7 @@ static int TestMain(void)
     }
     Emit("KRNLVER: INFO kernel-image-on-disk "); EmitVersion(genuineHigh, genuineLow); Emit("\n");
 
-    /* What the kernel image's block must say in this run. */
+    /* What the kernel image's resource must say in this run. */
     if (given && presented) {
         expectHigh = ((DWORD)GIVEN_MAJOR << 16) | GIVEN_MINOR;
         expectLow  = ((DWORD)GIVEN_BUILD << 16) | GIVEN_KERNEL_REVISION;
@@ -387,40 +514,36 @@ static int TestMain(void)
         expectHigh = genuineHigh;
         expectLow  = genuineLow;
     }
+    BuildExpected(kernelSize, expectHigh, expectLow);
+    Emit("KRNLVER: INFO kernel-image-expected "); EmitVersion(expectHigh, expectLow); Emit("\n");
 
-    /* 3. The kernel image, named every way a caller may name it. */
-    CheckBlock("kernel-full-path-wide", kernelPath, FALSE, kernelSize, presented, expectHigh, expectLow);
-    CheckBlock("kernel-full-path-ansi", kernelPath, TRUE, kernelSize, presented, expectHigh, expectLow);
+    /* 3. The kernel image's resource, as update.exe reads it and as a
+          data-file module. */
+    CheckMappedView("kernel-mapped-view", kernelPath, kernelSize);
+    dataModule = LoadLibraryExW(kernelPath, NULL, LOAD_LIBRARY_AS_DATAFILE_);
+    if (dataModule != NULL) {
+        CheckLoadedResource("kernel-datafile-module", dataModule, kernelSize);
+        FreeLibrary(dataModule);
+    } else {
+        Report(FALSE, "kernel-datafile-module"); Emit(" not-loaded\n");
+    }
+
+    /* 4. The kernel image through version.dll, named every way a caller may
+          name it. */
+    CheckBlock("kernel-full-path-wide", kernelPath, FALSE, kernelSize);
+    CheckBlock("kernel-full-path-ansi", kernelPath, TRUE, kernelSize);
     CopyWide(upperPath, kernelPath);
     for (i = 0; upperPath[i] != 0; i++) {
         if (upperPath[i] >= 'a' && upperPath[i] <= 'z') upperPath[i] = (WCHAR)(upperPath[i] - ('a' - 'A'));
     }
-    CheckBlock("kernel-upper-case", upperPath, FALSE, kernelSize, presented, expectHigh, expectLow);
+    CheckBlock("kernel-upper-case", upperPath, FALSE, kernelSize);
     i = GetShortPathNameW(kernelPath, shortPath, MAX_PATH);
     if (i != 0 && i < MAX_PATH) {
-        CheckBlock("kernel-short-path", shortPath, FALSE, kernelSize, presented, expectHigh, expectLow);
+        CheckBlock("kernel-short-path", shortPath, FALSE, kernelSize);
     } else {
         Report(FALSE, "kernel-short-path"); Emit(" no-short-name\n");
     }
-    CheckBlock("kernel-bare-name", L"ntoskrnl.exe", FALSE, kernelSize, presented, expectHigh, expectLow);
-
-    /* 4. A block cut short by a small buffer is left as Windows 2000 copied it:
-          the resource's bytes, the first WORD (the block's length) excepted --
-          Windows 2000's GetFileVersionInfoW writes the length it copied there,
-          presented or not. Bytes 48..63 are the file and product version. */
-    for (i = 0; i < SMALL_BUFFER_BYTES; i++) g_block[i] = 0;
-    if (GetFileVersionInfoW(kernelPath, 0, SMALL_BUFFER_BYTES, g_block)) {
-        DWORD differs = 0xFFFFFFFFUL;
-        for (i = sizeof(WORD); i < SMALL_BUFFER_BYTES && i < kernelSize; i++) {
-            if (g_block[i] != g_genuine[i]) { differs = i; break; }
-        }
-        Report(differs == 0xFFFFFFFFUL, "kernel-small-buffer-genuine");
-        Emit(" length-word="); EmitUnsigned(*(const WORD *)g_block);
-        if (differs != 0xFFFFFFFFUL) { Emit(" byte-differs-at="); EmitUnsigned(differs); }
-        Emit("\n");
-    } else {
-        Emit("KRNLVER: INFO kernel-small-buffer refused\n");
-    }
+    CheckBlock("kernel-bare-name", L"ntoskrnl.exe", FALSE, kernelSize);
 
     /* 5. A copy of the kernel image is another file: genuine, presented or not. */
     copyDirectory[0] = 0;
@@ -432,7 +555,10 @@ static int TestMain(void)
         CopyWide(copyPath, copyDirectory);
         AppendWide(copyPath, L"\\ntoskrnl.exe");
         if (CopyFileW(kernelPath, copyPath, FALSE)) {
-            CheckBlock("kernel-copy-genuine", copyPath, FALSE, kernelSize, FALSE, genuineHigh, genuineLow);
+            DWORD handle = 0;
+            BuildExpected(kernelSize, genuineHigh, genuineLow);
+            CheckMappedView("kernel-copy-mapped-view-genuine", copyPath, kernelSize);
+            CheckBlock("kernel-copy-genuine", copyPath, FALSE, kernelSize);
             Report(GetFileVersionInfoSizeW(copyPath, &handle) == GetFileVersionInfoSizeW(kernelPath, &handle),
                    "kernel-size-unchanged");
             Emit("\n");
@@ -451,7 +577,8 @@ static int TestMain(void)
     kernel32Size = ReadGenuineVersionResource(kernel32Path, g_genuine, BLOCK_CAPACITY);
     if (kernel32Size >= FIXED_INFO_OFFSET + sizeof(TEST_VS_FIXEDFILEINFO) &&
         FixedVersionOf(g_genuine, &genuineHigh, &genuineLow)) {
-        CheckBlock("kernel32-genuine", kernel32Path, FALSE, kernel32Size, FALSE, genuineHigh, genuineLow);
+        BuildExpected(kernel32Size, genuineHigh, genuineLow);
+        CheckBlock("kernel32-genuine", kernel32Path, FALSE, kernel32Size);
     } else {
         Report(FALSE, "kernel32-genuine-resource"); Emit("\n");
     }

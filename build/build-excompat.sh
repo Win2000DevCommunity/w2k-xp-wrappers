@@ -52,9 +52,10 @@ clang $CFLAGS ../modules/excompat/exc_mofrender.c -o exc_mofrender.obj
 clang $CFLAGS ../modules/excompat/exc_imageversion.c -o exc_imageversion.obj
 clang $CFLAGS ../modules/exversion/exversion_verify.c -o exversion_verify.obj
 # exc_kernelimage.c: in a presented process (its PEB newer than the running
-# system), the kernel image's version resource read through version.dll
-# reports the presented Windows' kernel image -- update.exe-based installers
-# choose their payload by it (test/kernelversiontest.c, KRNLVER.EXE).
+# system), kernel32's LoadResource gives the kernel image's version resource,
+# read from a view of the kernel image, with the presented Windows' kernel
+# image version -- update.exe-based installers choose their payload by it
+# (test/kernelversiontest.c, KRNLVER.EXE).
 clang $CFLAGS ../modules/excompat/exc_kernelimage.c -o exc_kernelimage.obj
 lld-link $LDDLL /base:0x5C500000 /dll excompat.obj exc_mofrender.obj exc_imageversion.obj \
          exc_kernelimage.obj exversion_verify.obj kernel32.lib /out:ExCompat.dll

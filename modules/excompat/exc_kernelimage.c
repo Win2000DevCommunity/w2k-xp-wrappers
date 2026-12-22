@@ -18,8 +18,14 @@
       GreatOrEqualOp=CheckFilever, System32.files, ntoskrnl.exe, >=, 5.1.0.0
 
   reads the version resource of the kernel image, the system directory's
-  ntoskrnl.exe (update.exe's MyGetFileVersion: GetFileVersionInfoA, then
-  VerQueryValue(block, "\") and VS_FIXEDFILEINFO.dwFileVersionMS/LS).
+  ntoskrnl.exe. update.exe 6.2.29.0 (its MyGetFileVersionInfo) maps the file
+  itself -- CreateFileA, CreateFileMappingA, MapViewOfFileEx -- and takes the
+  resource with FindResourceA on the view (its base with the low bit set, the
+  data-file convention) and LoadResource, then VerQueryValueA(block, "\") and
+  VS_FIXEDFILEINFO.dwFileVersionMS/LS; only when FindResourceA fails does it
+  ask version.dll's GetFileVersionInfoA, which on Windows 2000 does the same
+  through LoadLibraryExW(LOAD_LIBRARY_AS_DATAFILE), FindResourceW and
+  LoadResource.
 
   The XML Paper Specification Shared Components Pack that .NET Framework 3.0
   installs (XPSEPSC-x86-en-US.exe) decides its payload this way. Its update.inf
@@ -46,25 +52,27 @@
   kernel image's version resource reports the presented Windows' kernel image:
   VS_FIXEDFILEINFO's file and product version become the version that
   Windows' kernel image had when the presented service pack shipped (Windows
-  XP SP3: 5.1.2600.5512). Nothing else changes:
+  XP SP3: 5.1.2600.5512). It is done where every reader of a version resource
+  passes, kernel32's LoadResource:
 
-    * Only GetFileVersionInfoW and GetFileVersionInfoA (version.dll) answer it.
-      Windows 2000's GetFileVersionInfoA converts the name and calls
-      GetFileVersionInfoW directly, so one redirect, on GetFileVersionInfoW,
-      serves both; GetFileVersionInfoSize is unaffected (the block keeps its
-      size).
-    * Only for the file that IS the system directory's ntoskrnl.exe: a name
-      whose last component is "ntoskrnl.exe" (any case) is opened and its
-      volume serial number and file index compared with the kernel image's,
-      so a full path, a short (8.3) path or a bare name (resolved as
-      LoadLibraryEx resolves it, through the search path) all qualify, and a
-      copy of the file elsewhere does not.
-    * Only the four version numbers of the block's VS_FIXEDFILEINFO. The
-      StringFileInfo text, the file on disk and the kernel that runs are
-      untouched.
-    * Only in this process: the redirect is a five-byte jump written into this
-      process's copy-on-write page of version.dll, and is armed only when
-      GetFileVersionInfoW starts with the verified Windows 2000 prologue.
+    * When ExCompat arms the presentation it maps the kernel image as data,
+      notes the name the memory manager gives the mapped file
+      (NtQueryVirtualMemory, MemoryMappedFilenameInformation: the NT path,
+      \Device\HarddiskVolumeN\...\ntoskrnl.exe), and keeps two copies of its
+      version resource: the genuine one, and the presented one -- the same
+      bytes with the four version numbers of VS_FIXEDFILEINFO changed.
+    * LoadResource then runs Windows 2000's own function first. Its answer is
+      replaced by the presented copy only for a resource that is, byte for
+      byte, the kernel image's version resource, read from a mapping of that
+      very file (the region's mapped-file name is the kernel image's). The
+      size is compared first and the bytes next, so for every other resource
+      LoadResource costs one SizeofResource more; only a resource identical
+      to the kernel's asks the memory manager whose mapping it lies in.
+    * Everything else is untouched: a copy of ntoskrnl.exe elsewhere (another
+      file), every other file's resources, the StringFileInfo text, the file
+      on disk and the kernel that runs. The redirect is a five-byte jump in
+      this process's copy-on-write page of kernel32, armed only when
+      LoadResource starts with the verified Windows 2000 SP4 prologue.
 
   Programs that are not presented -- everything on the machine except the
   installers saved in ExCompat's store or launched through ExSpoof -- read the
@@ -74,33 +82,25 @@
 #include "exc_kernelimage.h"
 
 /*---------------------------------------------------------------------------
-  kernel32 imports (ExCompat depends on kernel32 alone; version.dll is loaded
-  at run time, by full path, only in a presented process).
+  kernel32 imports (ExCompat depends on kernel32 alone; ntdll's one routine is
+  resolved at run time from the already loaded ntdll).
 ---------------------------------------------------------------------------*/
-typedef struct _EXK_BY_HANDLE_FILE_INFORMATION {
-    DWORD    dwFileAttributes;
-    FILETIME ftCreationTime;
-    FILETIME ftLastAccessTime;
-    FILETIME ftLastWriteTime;
-    DWORD    dwVolumeSerialNumber;
-    DWORD    nFileSizeHigh;
-    DWORD    nFileSizeLow;
-    DWORD    nNumberOfLinks;
-    DWORD    nFileIndexHigh;
-    DWORD    nFileIndexLow;
-} EXK_BY_HANDLE_FILE_INFORMATION;
-
-__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR fileName);
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR moduleName);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR procName);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
-__declspec(dllimport) DWORD   WINAPI SearchPathW(LPCWSTR path, LPCWSTR fileName, LPCWSTR extension,
-                                                 DWORD bufferLength, LPWSTR buffer, LPWSTR *filePart);
 __declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR fileName, DWORD desiredAccess, DWORD shareMode,
                                                  PVOID securityAttributes, DWORD creationDisposition,
                                                  DWORD flagsAndAttributes, HANDLE templateFile);
-__declspec(dllimport) BOOL    WINAPI GetFileInformationByHandle(HANDLE file,
-                                                 EXK_BY_HANDLE_FILE_INFORMATION *information);
+__declspec(dllimport) HANDLE  WINAPI CreateFileMappingW(HANDLE file, PVOID securityAttributes, DWORD protect,
+                                                        DWORD maximumSizeHigh, DWORD maximumSizeLow,
+                                                        LPCWSTR name);
+__declspec(dllimport) PVOID   WINAPI MapViewOfFile(HANDLE mapping, DWORD desiredAccess, DWORD offsetHigh,
+                                                   DWORD offsetLow, SIZE_T bytesToMap);
+__declspec(dllimport) BOOL    WINAPI UnmapViewOfFile(LPCVOID baseAddress);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) HANDLE  WINAPI FindResourceW(HMODULE module, LPCWSTR name, LPCWSTR type);
+__declspec(dllimport) HANDLE  WINAPI LoadResource(HMODULE module, HANDLE resourceInformation);
+__declspec(dllimport) DWORD   WINAPI SizeofResource(HMODULE module, HANDLE resourceInformation);
 __declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID address, SIZE_T size, DWORD newProtect,
                                                     DWORD *oldProtect);
 __declspec(dllimport) BOOL    WINAPI FlushInstructionCache(HANDLE process, LPCVOID base, SIZE_T size);
@@ -108,10 +108,37 @@ __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) void    WINAPI SetLastError(DWORD errorCode);
 
-#define EXK_FILE_READ_ATTRIBUTES      0x00000080
-#define EXK_FILE_SHARE_ALL            0x00000007  /* read | write | delete      */
-#define EXK_OPEN_EXISTING             3
-#define EXK_PAGE_EXECUTE_READWRITE    0x00000040
+#define EXK_GENERIC_READ              0x80000000UL
+#define EXK_FILE_SHARE_ALL            0x00000007UL  /* read | write | delete    */
+#define EXK_OPEN_EXISTING             3UL
+#define EXK_PAGE_READONLY             0x00000002UL
+#define EXK_FILE_MAP_READ             0x00000004UL
+#define EXK_PAGE_EXECUTE_READWRITE    0x00000040UL
+#define EXK_RT_VERSION                ((LPCWSTR)(ULONG_PTR)16)
+#define EXK_VS_VERSION_INFO           ((LPCWSTR)(ULONG_PTR)1)
+
+/* ntdll!NtQueryVirtualMemory and the one information class used here:
+   the name of the file a region of the address space is a view of, as a
+   UNICODE_STRING followed by its characters (the NT path). */
+typedef struct _EXK_UNICODE_STRING {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR  Buffer;
+} EXK_UNICODE_STRING;
+
+typedef NTSTATUS (WINAPI *EXK_PFN_NtQueryVirtualMemory)(HANDLE process, PVOID baseAddress,
+                                                        ULONG informationClass, PVOID information,
+                                                        SIZE_T length, SIZE_T *returnLength);
+#define EXK_MemoryMappedFilenameInformation  2
+#define EXK_CURRENT_PROCESS                  ((HANDLE)(LONG_PTR)-1)
+
+/* Room for a mapped-file name: the UNICODE_STRING and MAX_PATH characters
+   twice over (an NT device path is longer than the Win32 one). */
+#define EXK_MAPPED_NAME_CHARACTERS    (2 * MAX_PATH)
+typedef struct _EXK_MAPPED_NAME {
+    EXK_UNICODE_STRING name;
+    WCHAR              characters[EXK_MAPPED_NAME_CHARACTERS];
+} EXK_MAPPED_NAME;
 
 /*---------------------------------------------------------------------------
   The kernel image file each presented Windows shipped with its service pack:
@@ -160,105 +187,23 @@ USHORT ExcKernelImageRevision(const EXC_PRESENTED_WINDOWS *presented)
   redirect is armed and only read afterwards.
 ---------------------------------------------------------------------------*/
 
-/* Which file the kernel image is: its volume and its file index on it. */
-typedef struct _EXK_FILE_IDENTITY {
-    DWORD volumeSerialNumber;
-    DWORD fileIndexHigh;
-    DWORD fileIndexLow;
-} EXK_FILE_IDENTITY;
+/* The kernel image's version resource is under a kilobyte on every Windows
+   2000 build; a larger one is not presented. */
+#define EXK_RESOURCE_CAPACITY         4096
 
-static EXK_FILE_IDENTITY g_kernelImageIdentity;
-static DWORD             g_presentedVersionHigh;   /* (major << 16) | minor     */
-static DWORD             g_presentedVersionLow;    /* (build << 16) | revision  */
+static BYTE            g_genuineResource[EXK_RESOURCE_CAPACITY];   /* as in the file      */
+static BYTE            g_presentedResource[EXK_RESOURCE_CAPACITY]; /* what LoadResource gives */
+static DWORD           g_resourceSize;                             /* both copies' size   */
+static EXK_MAPPED_NAME g_kernelImageMappedName;                    /* the file's NT path  */
+static EXK_PFN_NtQueryVirtualMemory g_ntQueryVirtualMemory;
 
-typedef BOOL (WINAPI *EXK_PFN_GetFileVersionInfoW)(LPCWSTR fileName, DWORD handle,
-                                                   DWORD length, LPVOID data);
-static EXK_PFN_GetFileVersionInfoW g_realGetFileVersionInfoW;   /* -> trampoline */
+typedef HANDLE (WINAPI *EXK_PFN_LoadResource)(HMODULE module, HANDLE resourceInformation);
+static EXK_PFN_LoadResource g_realLoadResource;                    /* -> trampoline       */
 
 /* The trampoline: the five stolen prologue bytes, then a jump back into
-   GetFileVersionInfoW after them. Run as code for the life of the process
-   (ExCompat is never unloaded). */
-static BYTE g_getFileVersionInfoTrampoline[16];
-
-/*---------------------------------------------------------------------------
-  Telling whether a file name names the kernel image.
----------------------------------------------------------------------------*/
-
-/* TRUE when the last component of fileName (after the last '\', '/' or ':')
-   is "ntoskrnl.exe" in any case. ASCII comparison: the name is ASCII on every
-   localized Windows, so no locale enters into it. The cheap first test, made
-   before any file is opened. */
-static BOOL ExkLastComponentIsKernelName(LPCWSTR fileName)
-{
-    static const char kKernelName[] = "ntoskrnl.exe";
-    LPCWSTR component = fileName;
-    LPCWSTR scan;
-    ULONG   i;
-
-    for (scan = fileName; *scan != 0; scan++) {
-        if (*scan == '\\' || *scan == '/' || *scan == ':') component = scan + 1;
-    }
-    for (i = 0; kKernelName[i] != 0; i++) {
-        WCHAR c = component[i];
-        if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + ('a' - 'A'));
-        if (c != (WCHAR)(unsigned char)kKernelName[i]) return FALSE;
-    }
-    return component[i] == 0;
-}
-
-/* TRUE when fileName contains a path separator or a drive (so it is opened
-   as written); FALSE for a bare file name (which LoadLibraryEx, and so
-   GetFileVersionInfo, looks for along the search path). */
-static BOOL ExkNameHasPath(LPCWSTR fileName)
-{
-    for (; *fileName != 0; fileName++) {
-        if (*fileName == '\\' || *fileName == '/' || *fileName == ':') return TRUE;
-    }
-    return FALSE;
-}
-
-/* Read the volume serial number and file index of the file at path. Opens it
-   for attributes only, sharing everything, so no other user of the file is
-   disturbed. */
-static BOOL ExkReadFileIdentity(LPCWSTR path, EXK_FILE_IDENTITY *identity)
-{
-    EXK_BY_HANDLE_FILE_INFORMATION information;
-    HANDLE file;
-    BOOL   ok;
-
-    file = CreateFileW(path, EXK_FILE_READ_ATTRIBUTES, EXK_FILE_SHARE_ALL, NULL,
-                       EXK_OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) return FALSE;
-    ok = GetFileInformationByHandle(file, &information);
-    CloseHandle(file);
-    if (!ok) return FALSE;
-    identity->volumeSerialNumber = information.dwVolumeSerialNumber;
-    identity->fileIndexHigh      = information.nFileIndexHigh;
-    identity->fileIndexLow       = information.nFileIndexLow;
-    return TRUE;
-}
-
-/* TRUE when the file GetFileVersionInfo just read for fileName is the kernel
-   image itself (same volume, same file index). A bare name is first resolved
-   along the search path, as LoadLibraryEx resolved it. */
-static BOOL ExkFileIsKernelImage(LPCWSTR fileName)
-{
-    WCHAR             resolved[MAX_PATH];
-    LPWSTR            filePart = NULL;
-    LPCWSTR           path = fileName;
-    EXK_FILE_IDENTITY identity;
-    DWORD             length;
-
-    if (!ExkNameHasPath(fileName)) {
-        length = SearchPathW(NULL, fileName, NULL, MAX_PATH, resolved, &filePart);
-        if (length == 0 || length >= MAX_PATH) return FALSE;
-        path = resolved;
-    }
-    if (!ExkReadFileIdentity(path, &identity)) return FALSE;
-    return identity.volumeSerialNumber == g_kernelImageIdentity.volumeSerialNumber &&
-           identity.fileIndexHigh      == g_kernelImageIdentity.fileIndexHigh &&
-           identity.fileIndexLow       == g_kernelImageIdentity.fileIndexLow;
-}
+   LoadResource after them. Run as code for the life of the process (ExCompat
+   is never unloaded). */
+static BYTE g_loadResourceTrampoline[16];
 
 /*---------------------------------------------------------------------------
   The version block.
@@ -294,11 +239,11 @@ typedef struct _EXK_VS_FIXEDFILEINFO {
 #define EXK_ROOT_KEY_CHARACTERS   16
 #define EXK_ROOT_VALUE_OFFSET     40
 
-/* Write the presented version into the VS_FIXEDFILEINFO of the version block
-   GetFileVersionInfoW stored in data (length bytes). The block is touched
-   only when its root is exactly a 32-bit VS_VERSIONINFO whose fixed file
-   information lies wholly inside both the block and the caller's buffer. */
-static void ExkPresentFixedFileInfo(BYTE *data, DWORD length)
+/* Write the presented version into the VS_FIXEDFILEINFO of the version
+   resource at data (length bytes). Returns FALSE, writing nothing, unless the
+   root is exactly a 32-bit VS_VERSIONINFO whose fixed file information lies
+   wholly inside the resource. */
+static BOOL ExkPresentFixedFileInfo(BYTE *data, DWORD length, DWORD versionHigh, DWORD versionLow)
 {
     static const char kRootKey[EXK_ROOT_KEY_CHARACTERS] = "VS_VERSION_INFO";
     const DWORD           valueEnd = EXK_ROOT_VALUE_OFFSET + sizeof(EXK_VS_FIXEDFILEINFO);
@@ -307,52 +252,107 @@ static void ExkPresentFixedFileInfo(BYTE *data, DWORD length)
     WORD                  blockLength, valueLength;
     ULONG                 i;
 
-    if (length < valueEnd) return;
+    if (length < valueEnd) return FALSE;
     blockLength = *(const WORD *)(data + 0);
     valueLength = *(const WORD *)(data + 2);
-    if (blockLength < valueEnd || valueLength < sizeof(EXK_VS_FIXEDFILEINFO)) return;
+    if (blockLength < valueEnd || blockLength > length || valueLength < sizeof(EXK_VS_FIXEDFILEINFO))
+        return FALSE;
     for (i = 0; i < EXK_ROOT_KEY_CHARACTERS; i++) {      /* terminator included */
-        if (key[i] != (WCHAR)(unsigned char)kRootKey[i]) return;
+        if (key[i] != (WCHAR)(unsigned char)kRootKey[i]) return FALSE;
     }
     fixed = (EXK_VS_FIXEDFILEINFO *)(data + EXK_ROOT_VALUE_OFFSET);
-    if (fixed->dwSignature != EXK_VS_FFI_SIGNATURE) return;
+    if (fixed->dwSignature != EXK_VS_FFI_SIGNATURE) return FALSE;
 
-    fixed->dwFileVersionMS    = g_presentedVersionHigh;
-    fixed->dwFileVersionLS    = g_presentedVersionLow;
-    fixed->dwProductVersionMS = g_presentedVersionHigh;
-    fixed->dwProductVersionLS = g_presentedVersionLow;
+    fixed->dwFileVersionMS    = versionHigh;
+    fixed->dwFileVersionLS    = versionLow;
+    fixed->dwProductVersionMS = versionHigh;
+    fixed->dwProductVersionLS = versionLow;
+    return TRUE;
 }
 
 /*---------------------------------------------------------------------------
-  The redirect target of version.dll!GetFileVersionInfoW in a presented
-  process: Windows 2000's own function, then -- for the kernel image only --
-  the presented version in the block it returned. The last error the real
-  function left is what the caller sees, whatever the identity check did.
+  Telling whether a resource is the kernel image's version resource.
 ---------------------------------------------------------------------------*/
-static BOOL WINAPI ExkGetFileVersionInfoW(LPCWSTR fileName, DWORD handle, DWORD length, LPVOID data)
-{
-    BOOL result = g_realGetFileVersionInfoW(fileName, handle, length, data);
 
-    /* A successful call read fileName and wrote the block into data[0..length). */
-    if (result && fileName != NULL && data != NULL && ExkLastComponentIsKernelName(fileName)) {
-        DWORD lastError = GetLastError();
-        if (ExkFileIsKernelImage(fileName))
-            ExkPresentFixedFileInfo((BYTE *)data, length);
-        SetLastError(lastError);
+/* The NT path of the file the region at address is a view of, or FALSE (not
+   a view of a file, or a name longer than the room for it). */
+static BOOL ExkMappedFileName(PVOID address, EXK_MAPPED_NAME *mappedName)
+{
+    SIZE_T   returned = 0;
+    NTSTATUS status = g_ntQueryVirtualMemory(EXK_CURRENT_PROCESS, address,
+                                             EXK_MemoryMappedFilenameInformation,
+                                             mappedName, sizeof(*mappedName), &returned);
+    return status >= 0 && mappedName->name.Buffer != NULL && mappedName->name.Length != 0;
+}
+
+/* Case-insensitive comparison of two counted NT paths (ASCII letters folded:
+   every name of the kernel image's views comes from the same memory manager,
+   so the folding only guards against a directory written in another case). */
+static BOOL ExkSameName(const EXK_UNICODE_STRING *a, const EXK_UNICODE_STRING *b)
+{
+    ULONG i, count;
+    if (a->Length != b->Length) return FALSE;
+    count = a->Length / sizeof(WCHAR);
+    for (i = 0; i < count; i++) {
+        WCHAR x = a->Buffer[i], y = b->Buffer[i];
+        if (x >= 'A' && x <= 'Z') x = (WCHAR)(x + ('a' - 'A'));
+        if (y >= 'A' && y <= 'Z') y = (WCHAR)(y + ('a' - 'A'));
+        if (x != y) return FALSE;
     }
-    return result;
+    return TRUE;
+}
+
+/* TRUE when the size bytes at data are, byte for byte, the kernel image's
+   genuine version resource. */
+static BOOL ExkIsKernelVersionResource(const BYTE *data, DWORD size)
+{
+    DWORD i;
+    if (size != g_resourceSize) return FALSE;
+    for (i = 0; i < size; i++) {
+        if (data[i] != g_genuineResource[i]) return FALSE;
+    }
+    return TRUE;
+}
+
+/*---------------------------------------------------------------------------
+  The redirect target of kernel32!LoadResource in a presented process: Windows
+  2000's own function, then -- for the kernel image's version resource read
+  from a view of the kernel image itself -- the presented copy. The last error
+  the real function left is what the caller sees.
+---------------------------------------------------------------------------*/
+static HANDLE WINAPI ExkLoadResource(HMODULE module, HANDLE resourceInformation)
+{
+    HANDLE data = g_realLoadResource(module, resourceInformation);
+    DWORD  lastError, size;
+    BOOL   present = FALSE;
+
+    if (data == NULL || module == NULL || resourceInformation == NULL) return data;
+
+    lastError = GetLastError();
+    size = SizeofResource(module, resourceInformation);
+    if (ExkIsKernelVersionResource((const BYTE *)data, size)) {
+        /* The same bytes: is the region a view of the kernel image itself, not
+           of a copy of it elsewhere? The resource data lies inside the view,
+           so its address names the view's file. */
+        EXK_MAPPED_NAME viewName;
+        if (ExkMappedFileName((PVOID)data, &viewName) &&
+            ExkSameName(&viewName.name, &g_kernelImageMappedName.name))
+            present = TRUE;
+    }
+    SetLastError(lastError);
+    return present ? (HANDLE)g_presentedResource : data;
 }
 
 /*---------------------------------------------------------------------------
   Arming the presentation.
 ---------------------------------------------------------------------------*/
 
-/* The verified start of Windows 2000 SP4's version.dll!GetFileVersionInfoW
-   (5.0.2195.6623: an SEH frame set up by hand) -- three whole instructions,
-   five bytes, position independent:
+/* The verified start of Windows 2000 SP4's kernel32!LoadResource (SP4 and
+   Update Rollup 1, 5.0.2195.7006: an SEH frame set up by hand) -- three whole
+   instructions, five bytes, position independent:
        push ebp ; mov ebp,esp ; push -1          (55 8b ec 6a ff)
    followed by 'push offset <scope table>' (68 imm32), checked but not taken. */
-static const BYTE kGetFileVersionInfoWPrologue[] = { 0x55, 0x8B, 0xEC, 0x6A, 0xFF };
+static const BYTE kLoadResourcePrologue[] = { 0x55, 0x8B, 0xEC, 0x6A, 0xFF };
 #define EXK_PROLOGUE_LENGTH   5
 #define EXK_OPCODE_PUSH_IMM32 0x68
 #define EXK_OPCODE_JMP_REL32  0xE9
@@ -363,20 +363,6 @@ static BOOL ExkAddressInsideImage(const BYTE *address, const BYTE *moduleBase)
     DWORD peHeader    = *(const DWORD *)(moduleBase + 0x3C);
     DWORD sizeOfImage = *(const DWORD *)(moduleBase + peHeader + 0x18 + 0x38);
     return address >= moduleBase && address < moduleBase + sizeOfImage;
-}
-
-/* Append the ASCII string source to the wide string destination (capacity
-   in characters, terminator included). FALSE when it does not fit. */
-static BOOL ExkAppend(WCHAR *destination, ULONG capacity, const char *source)
-{
-    ULONG used = 0, i;
-    while (used < capacity && destination[used] != 0) used++;
-    for (i = 0; source[i] != 0; i++) {
-        if (used + i + 1 >= capacity) return FALSE;
-        destination[used + i] = (WCHAR)(unsigned char)source[i];
-    }
-    destination[used + i] = 0;
-    return TRUE;
 }
 
 /* Write a five-byte 'jmp rel32' at 'at' that lands on 'destination'. */
@@ -390,62 +376,103 @@ static void ExkWriteJump(BYTE *at, const void *destination)
     at[4] = (BYTE)((relative >> 24) & 0xFF);
 }
 
+/* Read the kernel image once, as update.exe reads it: the NT name of its
+   mapped file, and its version resource into both copies (the presented one
+   with the presented version). Uses Windows 2000's own LoadResource -- the
+   redirect is not armed yet. */
+static BOOL ExkCaptureKernelImage(DWORD versionHigh, DWORD versionLow)
+{
+    static const char kKernelName[] = "\\ntoskrnl.exe";
+    WCHAR   path[MAX_PATH];
+    UINT    length, i;
+    HANDLE  file, mapping, resource, data = NULL;
+    PVOID   view;
+    HMODULE dataModule;
+    DWORD   size = 0;
+    BOOL    captured = FALSE;
+
+    /* The system directory is asked for, never assumed: WINNT or Windows, on
+       whichever drive. */
+    length = GetSystemDirectoryW(path, MAX_PATH);
+    if (length == 0 || length + sizeof(kKernelName) >= MAX_PATH) return FALSE;
+    for (i = 0; kKernelName[i] != 0; i++) path[length + i] = (WCHAR)(unsigned char)kKernelName[i];
+    path[length + i] = 0;
+
+    file = CreateFileW(path, EXK_GENERIC_READ, EXK_FILE_SHARE_ALL, NULL, EXK_OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    mapping = CreateFileMappingW(file, NULL, EXK_PAGE_READONLY, 0, 0, NULL);
+    view = (mapping != NULL) ? MapViewOfFile(mapping, EXK_FILE_MAP_READ, 0, 0, 0) : NULL;
+    if (view != NULL) {
+        /* A view of the file as data: its base with the low bit set is the
+           data-file module handle FindResource and LoadResource accept. */
+        dataModule = (HMODULE)((ULONG_PTR)view | 1);
+        resource = FindResourceW(dataModule, EXK_VS_VERSION_INFO, EXK_RT_VERSION);
+        if (resource != NULL) data = LoadResource(dataModule, resource);
+        if (data != NULL) size = SizeofResource(dataModule, resource);
+        if (data != NULL && size > 0 && size <= EXK_RESOURCE_CAPACITY &&
+            ExkMappedFileName(view, &g_kernelImageMappedName)) {
+            for (i = 0; i < size; i++) {
+                g_genuineResource[i]   = ((const BYTE *)data)[i];
+                g_presentedResource[i] = ((const BYTE *)data)[i];
+            }
+            g_resourceSize = size;
+            captured = ExkPresentFixedFileInfo(g_presentedResource, size, versionHigh, versionLow);
+        }
+        UnmapViewOfFile(view);
+    }
+    if (mapping != NULL) CloseHandle(mapping);
+    CloseHandle(file);
+    /* g_kernelImageMappedName's counted string points at its own characters
+       (NtQueryVirtualMemory writes the name right after the UNICODE_STRING),
+       so it stays valid after the view is gone. */
+    return captured;
+}
+
 BOOL ExcPresentKernelImageVersion(const EXC_PRESENTED_WINDOWS *presented)
 {
-    WCHAR   systemDirectory[MAX_PATH];
-    WCHAR   path[MAX_PATH];
-    UINT    length;
-    HMODULE versionModule;
+    static const WCHAR kNtdll[]    = { 'n','t','d','l','l','.','d','l','l', 0 };
+    static const WCHAR kKernel32[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+    HMODULE ntdll    = GetModuleHandleW(kNtdll);
+    HMODULE kernel32 = GetModuleHandleW(kKernel32);
+    DWORD   versionHigh, versionLow, oldProtect = 0;
     BYTE   *target;
-    DWORD   oldProtect = 0;
     ULONG   i;
 
-    /* The presented Windows' kernel image version. */
-    g_presentedVersionHigh = ((presented->major & 0xFFFF) << 16) | (presented->minor & 0xFFFF);
-    g_presentedVersionLow  = ((DWORD)presented->build << 16) | ExcKernelImageRevision(presented);
+    if (ntdll == NULL || kernel32 == NULL) return FALSE;
+    g_ntQueryVirtualMemory =
+        (EXK_PFN_NtQueryVirtualMemory)GetProcAddress(ntdll, "NtQueryVirtualMemory");
+    if (g_ntQueryVirtualMemory == NULL) return FALSE;
 
-    /* The kernel image: the system directory's ntoskrnl.exe (the directory is
-       asked for, never assumed: WINNT or Windows, on whichever drive). */
-    length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) return FALSE;
-    for (i = 0; i <= length; i++) path[i] = systemDirectory[i];      /* with its NUL */
-    if (!ExkAppend(path, MAX_PATH, "\\ntoskrnl.exe")) return FALSE;
-    if (!ExkReadFileIdentity(path, &g_kernelImageIdentity)) return FALSE;
+    /* The presented Windows' kernel image version, and the kernel image. */
+    versionHigh = ((presented->major & 0xFFFF) << 16) | (presented->minor & 0xFFFF);
+    versionLow  = ((DWORD)presented->build << 16) | ExcKernelImageRevision(presented);
+    if (!ExkCaptureKernelImage(versionHigh, versionLow)) return FALSE;
 
-    /* version.dll, by full path from the same directory (a KnownDLL on
-       Windows 2000, so this maps the very module the program's own import of
-       VERSION.dll uses). The reference is kept for the life of the process,
-       so the redirected code can never be unloaded under a caller. */
-    for (i = 0; i <= length; i++) path[i] = systemDirectory[i];
-    if (!ExkAppend(path, MAX_PATH, "\\version.dll")) return FALSE;
-    versionModule = LoadLibraryW(path);
-    if (versionModule == NULL) return FALSE;
-
-    target = (BYTE *)GetProcAddress(versionModule, "GetFileVersionInfoW");
-    if (target == NULL || !ExkAddressInsideImage(target, (const BYTE *)versionModule))
-        return FALSE;
+    /* kernel32!LoadResource, verified before anything is written. */
+    target = (BYTE *)GetProcAddress(kernel32, "LoadResource");
+    if (target == NULL || !ExkAddressInsideImage(target, (const BYTE *)kernel32)) return FALSE;
     if (target[0] == EXK_OPCODE_JMP_REL32) return FALSE;     /* someone else's   */
     for (i = 0; i < EXK_PROLOGUE_LENGTH; i++) {
-        if (target[i] != kGetFileVersionInfoWPrologue[i]) return FALSE;
+        if (target[i] != kLoadResourcePrologue[i]) return FALSE;
     }
     if (target[EXK_PROLOGUE_LENGTH] != EXK_OPCODE_PUSH_IMM32) return FALSE;
 
     /* Trampoline: the stolen instructions, then back to the function body. */
-    for (i = 0; i < EXK_PROLOGUE_LENGTH; i++) g_getFileVersionInfoTrampoline[i] = target[i];
-    ExkWriteJump(g_getFileVersionInfoTrampoline + EXK_PROLOGUE_LENGTH, target + EXK_PROLOGUE_LENGTH);
-    if (!VirtualProtect(g_getFileVersionInfoTrampoline, sizeof(g_getFileVersionInfoTrampoline),
+    for (i = 0; i < EXK_PROLOGUE_LENGTH; i++) g_loadResourceTrampoline[i] = target[i];
+    ExkWriteJump(g_loadResourceTrampoline + EXK_PROLOGUE_LENGTH, target + EXK_PROLOGUE_LENGTH);
+    if (!VirtualProtect(g_loadResourceTrampoline, sizeof(g_loadResourceTrampoline),
                         EXK_PAGE_EXECUTE_READWRITE, &oldProtect))
         return FALSE;
-    FlushInstructionCache(GetCurrentProcess(), g_getFileVersionInfoTrampoline,
-                          sizeof(g_getFileVersionInfoTrampoline));
-    g_realGetFileVersionInfoW = (EXK_PFN_GetFileVersionInfoW)(void *)g_getFileVersionInfoTrampoline;
+    FlushInstructionCache(GetCurrentProcess(), g_loadResourceTrampoline,
+                          sizeof(g_loadResourceTrampoline));
+    g_realLoadResource = (EXK_PFN_LoadResource)(void *)g_loadResourceTrampoline;
 
-    /* The redirect, in this process's copy-on-write page of version.dll. */
+    /* The redirect, in this process's copy-on-write page of kernel32. */
     if (!VirtualProtect(target, EXK_PROLOGUE_LENGTH, EXK_PAGE_EXECUTE_READWRITE, &oldProtect)) {
-        g_realGetFileVersionInfoW = NULL;
+        g_realLoadResource = NULL;
         return FALSE;
     }
-    ExkWriteJump(target, (const void *)&ExkGetFileVersionInfoW);
+    ExkWriteJump(target, (const void *)&ExkLoadResource);
     VirtualProtect(target, EXK_PROLOGUE_LENGTH, oldProtect, &oldProtect);
     FlushInstructionCache(GetCurrentProcess(), target, EXK_PROLOGUE_LENGTH);
     return TRUE;
