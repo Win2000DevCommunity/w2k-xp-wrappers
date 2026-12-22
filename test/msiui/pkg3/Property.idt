@@ -1,0 +1,11 @@
+Property	Value
+s72	l0
+Property	Property
+ProductCode	{6E1F4B52-9C1A-4C55-A3C9-2B7E0D5A1103}
+ProductName	ExWrapper MSI UI Test (EXE custom actions)
+ProductVersion	1.0.0
+ProductLanguage	1033
+Manufacturer	ExWrapper test
+ALLUSERS	1
+ARPSYSTEMCOMPONENT	1
+SecureCustomProperties	MARKERDIR

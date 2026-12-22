@@ -21,9 +21,12 @@
  * not consult the registry policy database, so they behave identically on every
  * language edition of Windows 2000. The attributes that DO depend on the absent
  * policy engine (localized friendly name and description, built-in rule sets)
- * and the token-restriction call SaferComputeTokenFromLevel are intentionally
- * not served here; SaferGetLevelInformation reports the unsupported info classes
- * with ERROR_INVALID_PARAMETER rather than inventing data.
+ * are intentionally not served here; SaferGetLevelInformation reports the
+ * unsupported info classes with ERROR_INVALID_PARAMETER rather than inventing
+ * data. The token a level gives -- SaferComputeTokenFromLevel, which Windows
+ * Installer 4.5 calls for every EXE custom action -- is Windows XP's code in
+ * exadvapi_safertoken.c, which reads a handle's level through
+ * ExAdvapiSaferLevelOfHandle below.
  *
  * Level handles are managed in a small fixed table claimed with a lock-free
  * compare-and-exchange, so no DllEntry-time initialization or critical section
@@ -115,6 +118,22 @@ static EX_SAFER_LEVEL *ExSaferResolve(HANDLE handle)
         return NULL;
 
     return &g_exSaferLevels[index];
+}
+
+/*--------------------------------------------------------------------------
+ * ExAdvapiSaferLevelOfHandle -- the SAFER_LEVELID_* a live level handle was
+ * created for, for SaferComputeTokenFromLevel (exadvapi_safertoken.c), which
+ * works from the level's definition as Windows XP's engine looks its level
+ * object up by the handle's level identifier. FALSE for a handle that is not
+ * a live level.
+ *--------------------------------------------------------------------------*/
+BOOL ExAdvapiSaferLevelOfHandle(HANDLE hLevelHandle, DWORD *levelId)
+{
+    EX_SAFER_LEVEL *level = ExSaferResolve(hLevelHandle);
+
+    if (level == NULL) return FALSE;
+    *levelId = level->dwLevelId;
+    return TRUE;
 }
 
 /*--------------------------------------------------------------------------

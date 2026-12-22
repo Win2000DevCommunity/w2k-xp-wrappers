@@ -241,3 +241,7 @@ EXPORTS
     ; the LSA policy SID lookup with Windows XP's service accounts (exadvapi_sid.c;
     ; the augmented advapi32 repoints LsaLookupSids here, its original at ordinal 1174)
     LsaLookupSids=ExAdvapiLsaLookupSids
+    ; Windows XP's Safer token computation: the token a level gives (exadvapi_safertoken.c;
+    ; Windows Installer 4.5 starts every EXE custom action with it)
+    SaferComputeTokenFromLevel=ExAdvapiSaferComputeTokenFromLevel
+    ComputeAccessTokenFromCodeAuthzLevel=ExAdvapiSaferComputeTokenFromLevel

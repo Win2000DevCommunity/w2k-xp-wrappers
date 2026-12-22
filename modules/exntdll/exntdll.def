@@ -209,3 +209,7 @@ EXPORTS
     ; (exntdll_unhandled.c; Windows XP's Text Services Framework, msctf.dll, imports it)
     RtlUnhandledExceptionFilter=ExNtdllRtlUnhandledExceptionFilter
     RtlUnhandledExceptionFilter2=ExNtdllRtlUnhandledExceptionFilter2
+    ; Windows XP's NtCompareTokens (exntdll_comparetokens.c; Windows XP's
+    ; SaferComputeTokenFromLevel calls it for SAFER_TOKEN_NULL_IF_EQUAL)
+    NtCompareTokens=ExNtdllNtCompareTokens
+    ZwCompareTokens=ExNtdllNtCompareTokens

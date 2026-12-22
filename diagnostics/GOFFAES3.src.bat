@@ -407,7 +407,9 @@ if exist %SRC%\KRNLVER.EXE echo GAES3-KRNLVERSPOOF-RC=%errorlevel% >COM1
 rem     Windows Installer's external user interface: the service's messages reach
 rem     a program's record and string handlers (with their text), and the
 rem     restart question is answered "No" -- 3010, no restart (MSIUI1/2.MSI
-rem     beside it); Windows Installer's verbose log goes to MSIUI.LOG
+rem     beside it); and its EXE custom actions run -- immediate, deferred and
+rem     LocalSystem, each started with a token from SaferComputeTokenFromLevel
+rem     (MSIUI3.MSI); Windows Installer's verbose log goes to MSIUI.LOG
 if exist %SRC%\MSIUI.EXE %SRC%\MSIUI.EXE
 if exist %SRC%\MSIUI.EXE echo GAES3-MSIUI-RC=%errorlevel% >COM1
 rem     winspool's Windows XP SP2 APD_COPY_FROM_DIRECTORY (-> ExSpool): the files
@@ -426,6 +428,10 @@ rem     Windows XP's service accounts by name and by SID (advapi32 -> ExAdvapi),
 rem     the RPC runtime's mutual-authentication lookup of "LocalService" among them
 if exist %SRC%\ACCTNAME.EXE %SRC%\ACCTNAME.EXE
 if exist %SRC%\ACCTNAME.EXE echo GAES3-ACCTNAME-RC=%errorlevel% >COM1
+rem     Windows XP's Safer token computation (advapi32 -> ExAdvapi) at the five
+rem     levels and NtCompareTokens (ntdll -> ExNtdll)
+if exist %SRC%\SAFERTOK.EXE %SRC%\SAFERTOK.EXE
+if exist %SRC%\SAFERTOK.EXE echo GAES3-SAFERTOK-RC=%errorlevel% >COM1
 rem     Windows XP's per-user DWORD system parameters and IsWindowInDestroy
 rem     (user32 -> ExUser)
 if exist %SRC%\SYSPARAM.EXE %SRC%\SYSPARAM.EXE

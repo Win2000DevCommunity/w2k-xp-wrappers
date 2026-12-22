@@ -139,3 +139,4 @@ RegSaveKeyA@12
     EnableTrace@24
     UnregisterTraceGuids@8
     LsaQueryInformationPolicy@12
+    DuplicateToken@12

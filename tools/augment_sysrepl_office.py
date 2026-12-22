@@ -587,7 +587,11 @@ FORWARDERS = {
         # Windows XP's LogonUserExW / LogonUserExA (exadvapi_logon.c): XP's
         # LogonUserCommonW and L32pLogonUser -- the token with the profile
         # buffer, the logon SID and the quota limits LsaLogonUser gives back.
-        "LogonUserExW", "LogonUserExA")],
+        "LogonUserExW", "LogonUserExA",
+        # Windows XP's Safer token computation, under both of XP's names
+        # (exadvapi_safertoken.c): Windows Installer 4.5 computes the token of
+        # every EXE custom action with it before it starts the program.
+        "SaferComputeTokenFromLevel", "ComputeAccessTokenFromCodeAuthzLevel")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     # shlwapi: only functions the machine's shlwapi lacks. Those it has at
@@ -802,7 +806,13 @@ FORWARDERS = {
             # __except blocks (exntdll_unhandled.c): Windows XP's Text
             # Services Framework, msctf.dll -- which WPF loads on every WPF
             # thread once a text service is registered -- imports it.
-            "RtlUnhandledExceptionFilter", "RtlUnhandledExceptionFilter2")],
+            "RtlUnhandledExceptionFilter", "RtlUnhandledExceptionFilter2",
+            # Windows XP's comparison of two tokens, a kernel service on
+            # Windows XP (exntdll_comparetokens.c: Windows XP's comparison
+            # rules over Windows 2000's NtQueryInformationToken): advapi32's
+            # Safer token computation (ExAdvapi) asks it whether a restricted
+            # token differs from the one it came from.
+            "NtCompareTokens", "ZwCompareTokens")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).

@@ -20,10 +20,10 @@
 
   WHAT
   ----
-  MSIUI1.MSI and MSIUI2.MSI, next to this program (test/msiui: one registry
-  value each; MSIUI2 also runs ScheduleReboot, so the installer asks for a
-  restart), installed and removed per machine with the installer's own
-  interface set to none:
+  MSIUI1.MSI, MSIUI2.MSI and MSIUI3.MSI, next to this program (test/msiui:
+  one registry value each; MSIUI2 also runs ScheduleReboot, so the installer
+  asks for a restart; MSIUI3 also runs three EXE custom actions), installed
+  and removed per machine with the installer's own interface set to none:
     install-1      MSIUI1 through a record handler: success, the product
                    installed, and the service's messages received -- the
                    start of WriteRegistryValues (an action of the service's
@@ -37,7 +37,19 @@
                    ERROR_SUCCESS_REBOOT_REQUIRED (3010). Run only when
                    install-1 received the service's messages: without them the
                    installer would restart the machine;
-    remove-2       MSIUI2 removed: success, the product gone.
+    remove-2       MSIUI2 removed: success, the product gone;
+    install-3      MSIUI3 with its MARKERDIR property naming this program's
+                   folder: success, the product installed, and each of its
+                   three EXE custom actions run -- the system's cmd.exe
+                   writing a marker file there: one immediate (MSIUI3I.TXT),
+                   one deferred (MSIUI3D.TXT) and one deferred without
+                   impersonation, as LocalSystem (MSIUI3S.TXT). Windows
+                   Installer 4.5 starts each with a token from
+                   SaferComputeTokenFromLevel (SAFER_TOKEN_MAKE_INERT); on
+                   Windows 2000 without it every EXE custom action failed with
+                   error 1721 -- the .NET Framework 3.0 Workflow Foundation's
+                   PerformanceCounterInstaller.exe among them;
+    remove-3       MSIUI3 removed: success, the product gone.
 
   On Windows 2000 the checks found Windows Installer 4.5 without the text of
   its own messages (its resources were not where msi.dll's MUI loader looks,
@@ -62,6 +74,8 @@ __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
+__declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
+__declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR);
 
 /* user32: linked so that AppInit_DLLs loads ExWrapper's resident module into
    this program, as into any program with a window. */
@@ -71,6 +85,7 @@ __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
 #define GENERIC_WRITE_              0x40000000UL
 #define OPEN_EXISTING_              3UL
 #define INVALID_HANDLE_VALUE_       ((HANDLE)(LONG_PTR)-1)
+#define INVALID_FILE_ATTRIBUTES_    0xFFFFFFFFUL
 
 /*---------------------------------------------------------------------------
   Windows Installer's interface (msi.h, msiquery.h), resolved at run time so
@@ -141,6 +156,12 @@ static struct {
 
 static const WCHAR kProduct1[] = L"{6E1F4B52-9C1A-4C55-A3C9-2B7E0D5A1101}";
 static const WCHAR kProduct2[] = L"{6E1F4B52-9C1A-4C55-A3C9-2B7E0D5A1102}";
+static const WCHAR kProduct3[] = L"{6E1F4B52-9C1A-4C55-A3C9-2B7E0D5A1103}";
+
+/* MSIUI3.MSI's custom actions' marker files, in the folder MARKERDIR names. */
+static const WCHAR *const kMarkerFiles[3] = { L"MSIUI3I.TXT", L"MSIUI3D.TXT", L"MSIUI3S.TXT" };
+static const char  *const kMarkerChecks[3] = {
+    "install-3-immediate-exe-action", "install-3-deferred-exe-action", "install-3-system-exe-action" };
 
 /*---------------------------------------------------------------------------
   Output: console + COM1, hand-formatted (as the other on-target tests).
@@ -355,6 +376,40 @@ static BOOL ResolveInstaller(void)
            g_msi.EnableLogW;
 }
 
+/* The MSIUI3 marker files: with `report`, one check per file that its custom
+   action wrote it; then each is deleted (a stale marker from an earlier run
+   is deleted first, before the installation). */
+static void CheckAndDeleteMarkers(BOOL report)
+{
+    DWORD i;
+    for (i = 0; i < 3; i++) {
+        BOOL exists;
+        if (!PackagePath(kMarkerFiles[i])) continue;
+        exists = GetFileAttributesW(g_package) != INVALID_FILE_ATTRIBUTES_;
+        if (report) Report(kMarkerChecks[i], exists, "ran=", exists);
+        DeleteFileW(g_package);
+    }
+}
+
+/* MARKERDIR="<this program's folder>": the command line MSIUI3 is installed
+   with. The folder is written without its last backslash (the custom actions
+   add one), so the root of a drive is "D:". */
+static BOOL MarkerDirCommandLine(WCHAR *commandLine, DWORD capacity)
+{
+    static const WCHAR prefix[] = L"MARKERDIR=\"";
+    DWORD length, slash = 0, i, out = 0;
+    if (!PackagePath(L"X")) return FALSE;
+    length = 0;
+    while (g_package[length] != 0) length++;
+    for (i = 0; i < length; i++) if (g_package[i] == '\\') slash = i;
+    if ((sizeof(prefix) / sizeof(WCHAR)) + slash + 2 > capacity) return FALSE;
+    for (i = 0; prefix[i] != 0; i++) commandLine[out++] = prefix[i];
+    for (i = 0; i < slash; i++) commandLine[out++] = g_package[i];
+    commandLine[out++] = '"';
+    commandLine[out] = 0;
+    return TRUE;
+}
+
 static void UseRecordHandler(void)
 {
     g_msi.SetExternalUIW(NULL, 0, NULL);
@@ -387,6 +442,8 @@ void start(void)
         Info("cleanup-1", "result=", g_msi.ConfigureProductW(kProduct1, INSTALLLEVEL_DEFAULT_, INSTALLSTATE_ABSENT_));
     if (g_msi.QueryProductStateW(kProduct2) == INSTALLSTATE_DEFAULT_)
         Info("cleanup-2", "result=", g_msi.ConfigureProductW(kProduct2, INSTALLLEVEL_DEFAULT_, INSTALLSTATE_ABSENT_));
+    if (g_msi.QueryProductStateW(kProduct3) == INSTALLSTATE_DEFAULT_)
+        Info("cleanup-3", "result=", g_msi.ConfigureProductW(kProduct3, INSTALLLEVEL_DEFAULT_, INSTALLSTATE_ABSENT_));
 
     /* install-1: the service's messages reach a record handler. */
     if (!PackagePath(L"MSIUI1.MSI")) { Report("install-1", FALSE, "package-path=", 0); goto finish; }
@@ -411,28 +468,60 @@ void start(void)
     Report("remove-1-removed", state == INSTALLSTATE_UNKNOWN_, "state=", (DWORD)state);
     Report("remove-1-service-action-start", g_messages.sawServiceAction, "seen=", g_messages.sawServiceAction);
 
-    /* install-2: the restart question reaches the handler, which answers No. */
+    /* install-2: the restart question reaches the handler, which answers No.
+       Run only when install-1 received the service's messages: without them
+       the installer would restart the machine. */
     if (!channel) {
         Info("install-2", "skipped-no-service-messages=", 1);
-        goto finish;
-    }
-    if (!PackagePath(L"MSIUI2.MSI")) { Report("install-2", FALSE, "package-path=", 0); goto finish; }
-    UseRecordHandler();
-    ResetMessages(L"WriteRegistryValues");
-    result = g_msi.InstallProductW(g_package, L"");
-    state = g_msi.QueryProductStateW(kProduct2);
-    ReportMessages("install-2");
-    Report("install-2-restart-question", g_messages.restartPrompt != 0, "message=", g_messages.restartPrompt);
-    Report("install-2-result", result == ERROR_SUCCESS_REBOOT_REQUIRED_, "result=", result);
-    Report("install-2-installed", state == INSTALLSTATE_DEFAULT_, "state=", (DWORD)state);
+    } else if (!PackagePath(L"MSIUI2.MSI")) {
+        Report("install-2", FALSE, "package-path=", 0);
+    } else {
+        UseRecordHandler();
+        ResetMessages(L"WriteRegistryValues");
+        result = g_msi.InstallProductW(g_package, L"");
+        state = g_msi.QueryProductStateW(kProduct2);
+        ReportMessages("install-2");
+        Report("install-2-restart-question", g_messages.restartPrompt != 0, "message=", g_messages.restartPrompt);
+        Report("install-2-result", result == ERROR_SUCCESS_REBOOT_REQUIRED_, "result=", result);
+        Report("install-2-installed", state == INSTALLSTATE_DEFAULT_, "state=", (DWORD)state);
 
-    /* remove-2. */
-    ResetMessages(L"RemoveRegistryValues");
-    result = g_msi.ConfigureProductW(kProduct2, INSTALLLEVEL_DEFAULT_, INSTALLSTATE_ABSENT_);
-    state = g_msi.QueryProductStateW(kProduct2);
-    ReportMessages("remove-2");
-    Report("remove-2-result", result == 0, "result=", result);
-    Report("remove-2-removed", state == INSTALLSTATE_UNKNOWN_, "state=", (DWORD)state);
+        /* remove-2. */
+        ResetMessages(L"RemoveRegistryValues");
+        result = g_msi.ConfigureProductW(kProduct2, INSTALLLEVEL_DEFAULT_, INSTALLSTATE_ABSENT_);
+        state = g_msi.QueryProductStateW(kProduct2);
+        ReportMessages("remove-2");
+        Report("remove-2-result", result == 0, "result=", result);
+        Report("remove-2-removed", state == INSTALLSTATE_UNKNOWN_, "state=", (DWORD)state);
+    }
+
+    /* install-3: the three EXE custom actions run. */
+    {
+        WCHAR commandLine[MAX_PATH + 16];
+        CheckAndDeleteMarkers(FALSE);
+        if (!MarkerDirCommandLine(commandLine, sizeof(commandLine) / sizeof(commandLine[0])) ||
+            !PackagePath(L"MSIUI3.MSI")) {
+            Report("install-3", FALSE, "package-path=", 0);
+            goto finish;
+        }
+        UseRecordHandler();
+        ResetMessages(L"ExwDeferredExe");
+        result = g_msi.InstallProductW(g_package, commandLine);
+        state = g_msi.QueryProductStateW(kProduct3);
+        ReportMessages("install-3");
+        Report("install-3-result", result == 0, "result=", result);
+        Report("install-3-installed", state == INSTALLSTATE_DEFAULT_, "state=", (DWORD)state);
+        CheckAndDeleteMarkers(TRUE);
+    }
+
+    /* remove-3 (when install-3 left the product installed). */
+    if (state == INSTALLSTATE_DEFAULT_) {
+        ResetMessages(L"RemoveRegistryValues");
+        result = g_msi.ConfigureProductW(kProduct3, INSTALLLEVEL_DEFAULT_, INSTALLSTATE_ABSENT_);
+        state = g_msi.QueryProductStateW(kProduct3);
+        ReportMessages("remove-3");
+        Report("remove-3-result", result == 0, "result=", result);
+        Report("remove-3-removed", state == INSTALLSTATE_UNKNOWN_, "state=", (DWORD)state);
+    }
 
 finish:
     Emit("MSIUI: RESULT pass="); EmitUnsigned((DWORD)g_passed);

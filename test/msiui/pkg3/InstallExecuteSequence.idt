@@ -1,0 +1,19 @@
+Action	Condition	Sequence
+s72	S255	I2
+InstallExecuteSequence	Action
+CostInitialize		800
+FileCost		900
+CostFinalize		1000
+InstallValidate		1400
+InstallInitialize		1500
+ExwImmediateExe	NOT REMOVE AND MARKERDIR	1550
+ProcessComponents		1600
+UnpublishFeatures		1800
+RemoveRegistryValues		2600
+WriteRegistryValues		5000
+ExwDeferredExe	NOT REMOVE AND MARKERDIR	5100
+ExwSystemExe	NOT REMOVE AND MARKERDIR	5200
+RegisterProduct		6100
+PublishFeatures		6300
+PublishProduct		6400
+InstallFinalize		6600

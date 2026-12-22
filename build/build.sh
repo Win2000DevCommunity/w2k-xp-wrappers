@@ -1032,10 +1032,13 @@ PES="$PES kernelversiontest.exe"
 # the messages an installation run in the Windows Installer service sends back
 # to the program's handler (MsiSetExternalUIRecord / MsiSetExternalUI), and the
 # restart question a handler answers "No" (ERROR_SUCCESS_REBOOT_REQUIRED, not a
-# restart). Its two packages, MSIUI1.MSI and MSIUI2.MSI (one registry value;
-# the second asks for a restart), are built from test/msiui/ with msitools'
-# msibuild when it is installed; the built packages are kept beside the
-# program otherwise. Links user32 so AppInit_DLLs loads ExCompat into it.
+# restart), and the EXE custom actions Windows Installer 4.5 starts with a
+# token from SaferComputeTokenFromLevel. Its three packages, MSIUI1.MSI,
+# MSIUI2.MSI and MSIUI3.MSI (one registry value; the second asks for a restart;
+# the third runs an immediate, a deferred and a LocalSystem EXE custom action),
+# are built from test/msiui/ with msitools' msibuild when it is installed; the
+# built packages are kept beside the program otherwise. Links user32 so
+# AppInit_DLLs loads ExCompat into it.
 clang $CFLAGS ../test/msiuitest.c -o msiuitest.obj
 lld-link $LDEXE msiuitest.obj kernel32.lib user32.lib /out:msiuitest.exe
 PES="$PES msiuitest.exe"
@@ -1060,6 +1063,18 @@ PES="$PES printdrivertest.exe"
 clang $CFLAGS ../test/sse2mathtest.c -o sse2mathtest.obj
 lld-link $LDEXE sse2mathtest.obj kernel32.lib msvcrt.lib /out:sse2mathtest.exe
 PES="$PES sse2mathtest.exe"
+
+# SAFERTOK.EXE (test/safertokentest.c): Windows XP's Safer token computation,
+# SaferComputeTokenFromLevel (ExAdvapi, modules/exadvapi/exadvapi_safertoken.c
+# on Windows 2000), for the process's own token at each of the five levels --
+# the deny-only groups, privileges, restricting SIDs, owner, default DACL and
+# Safer flags of each, the inert token Windows Installer 4.5 asks for and a
+# program started with it -- and Windows XP's NtCompareTokens (ExNtdll).
+# Everything it calls is looked up at run time, so it reports on a system
+# without the functions instead of failing to load.
+clang $CFLAGS ../test/safertokentest.c -o safertokentest.obj
+lld-link $LDEXE safertokentest.obj kernel32.lib /out:safertokentest.exe
+PES="$PES safertokentest.exe"
 
 # ACCTNAME.EXE (test/acctnametest.c): Windows XP's service accounts
 # LocalService / NetworkService by name and by SID through LookupAccountName,

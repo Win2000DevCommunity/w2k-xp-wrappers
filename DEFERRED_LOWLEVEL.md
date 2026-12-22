@@ -1211,7 +1211,7 @@ session both the shim (W2K) and native XP return ERROR_WMI_INSTANCE_NOT_FOUND
 deferred here: the provider/consumer runtime pieces (TraceMessage, the Wmi*
 event family), which do require a new runtime.
 
-### B6. Software Restriction Policies (SAFER) — LEVEL-OBJECT CORE DONE (validated W2K == XP); policy engine still deferred
+### B6. Software Restriction Policies (SAFER) — LEVEL OBJECTS AND THE TOKEN COMPUTATION DONE (validated W2K == XP); policy engine still deferred
 `advapi32`: SaferCreateLevel, SaferCloseLevel, SaferComputeTokenFromLevel,
 SaferGetLevelInformation, SaferGetPolicyInformation, SaferIdentifyLevel,
 SaferSetLevelInformation/SaferSetPolicyInformation, SaferRecordEventLogEntry and
@@ -1231,14 +1231,19 @@ self-initializes from the always-present default policy on first call; the shim
 needs no engine for these operations because it reads back only what the caller
 supplied at create time.
 
+**Shipped since (2026-12-22, B29):** `SaferComputeTokenFromLevel` and its engine
+name `ComputeAccessTokenFromCodeAuthzLevel` -- Windows XP's code
+(`exadvapi_safertoken.c`): the token each of Windows XP's five levels gives, which
+XP's engine fixes for every level object it loads (SaferpEnforceDefaultLevelDefinitions)
+whatever the policy says, so no rule engine is needed for it. Windows Installer 4.5
+starts every EXE custom action with its token.
+
 **Still deferred** (needs the policy evaluation engine over hashes / paths /
 certificates): the policy-dependent `SaferGetLevelInformation` info classes
 (friendly name, description, built-in definition — localized, so fabricating
 them would also break the "all W2K languages" requirement; the shim returns
 ERROR_INVALID_PARAMETER for them rather than inventing data),
-`SaferComputeTokenFromLevel` (would sit on W2K's CreateRestrictedToken once the
-engine exists — the token math is the easy part; the policy/level rule model is
-the work), `SaferIdentifyLevel`, `SaferGetPolicyInformation` /
+`SaferIdentifyLevel`, `SaferGetPolicyInformation` /
 `SaferSetPolicyInformation`, `SaferSetLevelInformation`, and the `Saferi*`
 internals (`SaferiIsExecutableFileType` → `FUN_77df98ec`, a policy-list lookup).
 
@@ -2351,6 +2356,66 @@ printer failed with ERROR_BAD_DRIVER_LEVEL (119), so no program could print to i
   conditions shifted into place by hand answered FALSE on Windows XP SP3. `test/host/imageversion_hosttest.py`
   holds the product lists' parser, formatter and matcher (101 checks; IE 6's 6.0.2800 not admitted by 6.0.5824).
 
+### B29. Windows Installer 4.5's EXE custom actions: Windows XP's SaferComputeTokenFromLevel and NtCompareTokens -- DONE (ExAdvapi, ExNtdll, 2026-12-22)
+**Symptom:** after the .NET Framework 3.0 installed, its Workflow Foundation runtime failed on Windows 2000 ("The
+requested Performance Counter is not a custom counter, it has to be initialized as ReadOnly"): the "Windows Workflow
+Foundation" performance counter category was never registered. WF_3.0_x86.msi registers it with a deferred commit
+EXE custom action (InstallPerfCounters, type 1634: `PerformanceCounterInstaller.exe install`), and its log said why it
+had not run: "SaferComputeTokenFromLevel failed with last error = 1", then "Info 1721 ... A program required for this
+install to complete could not be run" (type 1634 continues on failure, so the product still installed).
+* **Windows Installer 4.5 starts every EXE custom action with a token from Safer.** msiexec runs as Windows XP SP3
+  (ExCompatCfg's `msiexec.exe xpsp3`, Section 10 of the installer), so msi.dll (4.5, read with capstone) takes its
+  Windows XP path: SaferCreateLevel(SAFER_SCOPEID_MACHINE, SAFER_LEVELID_FULLYTRUSTED, SAFER_LEVEL_OPEN),
+  SaferComputeTokenFromLevel(level, token, &new, SAFER_TOKEN_MAKE_INERT), CreateProcessAsUser with the new token. It
+  looks the function up by name; Windows 2000's advapi32 has none, so every EXE custom action -- immediate,
+  deferred, impersonated or LocalSystem -- failed with 1721, in every package.
+* **Windows XP's code (advapi32 5.1.2600.5512, read with its symbols)**, `modules/exadvapi/exadvapi_safertoken.c`:
+  SaferComputeTokenFromLevel / ComputeAccessTokenFromCodeAuthzLevel (one function, two names, as in XP): no handle
+  ERROR_INVALID_HANDLE; Safer off in Safe Mode (IsSaferDisabled: SafeBoot\Option's OptionValue, read once, the key
+  opened with XP's access); the level by the handle's level id (a closed handle ERROR_INVALID_HANDLE); the DISALLOWED
+  level ERROR_ACCESS_DISABLED_BY_POLICY; SAFER_TOKEN_COMPARE_ONLY (__CodeAuthzpCompareCodeAuthzLevelWithToken);
+  otherwise __CodeAuthzpComputeAccessTokenFromCodeAuthzObject -- the thread's or the process's token when none is
+  given, the system's and services' tokens unrestricted (IsSystemProcessOrService), the deny-only SIDs and the
+  restricting SIDs from the token's groups and the level's lists (CodeAuthzpExpandWildcardList,
+  CodeAuthzpInvertAndAddSids, CodeAuthzpSidInWildcardList, CodeAuthzpCompareWildcardSidWithSid: a domain group
+  matched as S-1-5-21-*-RID, principal self standing for the user), CreateRestrictedToken with DISABLE_MAX_PRIVILEGE
+  and, for an inert token, SANDBOX_INERT, SAFER_TOKEN_NULL_IF_EQUAL through NtCompareTokens, the primary token
+  duplicated with its user as owner (again without, when the kernel refuses that owner), GENERIC_ALL for the user --
+  and for a level below NORMALUSER for RESTRICTED -- added to its default DACL (CodeAuthzpModifyTokenPermissions),
+  the level's owner set (CodeAuthzpModifyTokenOwner), the Safer flags given back with SAFER_TOKEN_WANT_FLAGS. The
+  five levels' token definitions are the ones XP's engine writes into every level object it loads, whatever the
+  policy says (SaferpEnforceDefaultLevelDefinitions): FULLYTRUSTED nothing; NORMALUSER all privileges but
+  SeChangeNotifyPrivilege, Administrators, Power Users and the domain administrative groups deny-only, the user as
+  owner; CONSTRAINED that and restricting SIDs (every group but those, plus RESTRICTED), flags 0x04000000;
+  UNTRUSTED every group but Everyone, INTERACTIVE, Authenticated Users and Users deny-only, restricting SIDs
+  RESTRICTED, Everyone, INTERACTIVE, Authenticated Users, Users, flags 0x03000000; DISALLOWED no token. Every SID is
+  built from fixed numbers, the same on every language of Windows 2000.
+* **Windows XP's NtCompareTokens** (a kernel service on XP, `ntoskrnl` 004B2718; `modules/exntdll/exntdll_comparetokens.c`,
+  the augmented ntdll's NtCompareTokens / ZwCompareTokens): the same handle equal at once; users, restricting SIDs,
+  groups (enabled, deny-only) and privileges (enabled) compared as XP's SepCompareSidAndAttributeArrays /
+  SepComparePrivilegeAndAttributeArrays compare them, over Windows 2000's NtQueryInformationToken, with XP's statuses.
+* **What Windows 2000's kernel does not have:** a token's inert mark (TokenSandBoxInert -- its NtQueryInformationToken
+  answers STATUS_INVALID_INFO_CLASS) and SANDBOX_INERT among NtFilterToken's flags (ignored). The code treats a token
+  as not inert, as XP's treats a failed query; an inert token asked for is the same token without a mark nothing on
+  Windows 2000 reads. (GetTokenInformation's TokenSandBoxInert stays ExAdvapi's answer 1, exadvapi_token.c.) Three
+  faults of XP's code are not copied: a token without a default DACL ends XP's program (here
+  STATUS_UNSUCCESSFUL); XP closes the caller's token handle when no OutAccessToken is given; and leaves a duplicated
+  token behind when its owner cannot be set.
+* **Tests.** `test/safertokentest.c` (SAFERTOK.EXE), with the administrator's own token: both names one function;
+  the argument checks (ERROR_INVALID_HANDLE, ERROR_ACCESS_DISABLED_BY_POLICY, ERROR_GEN_FAILURE); each level's
+  token -- primary, the same user, the deny-only groups worked out from the running token's own groups,
+  privileges, restricting SIDs, owner, the default DACL's added ACEs, the Safer flags; SAFER_TOKEN_NULL_IF_EQUAL,
+  SAFER_TOKEN_MAKE_INERT, SAFER_TOKEN_COMPARE_ONLY (1 and -1); programs started with the inert FULLYTRUSTED token
+  and with the NORMALUSER token (CreateProcessAsUser, cmd.exe's exit code); NtCompareTokens' answers and statuses.
+  Windows XP SP3: 74 of 74; Windows 2000 with ExWrapper: 74 of 74 (the kernel mark, reported, is XP's 0 against
+  Windows 2000's STATUS_INVALID_INFO_CLASS). MSIUI.EXE gains MSIUI3.MSI (`test/msiui/pkg3`): an immediate, a deferred
+  and a deferred LocalSystem EXE custom action, each writing a marker file with the system's cmd.exe -- all three
+  run on Windows XP SP3 and on Windows 2000 (19 of 19 on both; acceptance run #92, an upgraded Office 2010 machine:
+  SAFERTOK 74 of 74, MSIUI 19 of 19, every other suite passing, the uninstall clean). On the .NET machine, Workflow Foundation reconfigured
+  (`msiexec /i {7D1B85BD-AA07-48B8-808D-67A4067FC6BD} REINSTALL=ALL REINSTALLMODE=mus`): InstallPerfCounters ran
+  ("Configuration completed successfully", no 1721), and NETWF on the 3.0 runtime passes 3 of 3 (the runtime
+  started, a sequential workflow's total 42, a delay activity).
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -2843,8 +2908,13 @@ processor, and on every 16th round Sleep(1), which lets a lower-priority holder 
 install with their own setups (4.0: 3010, no forced restart); NETHELLO and NETFORMS pass on the 2.0 and 4.0 runtimes,
 NETWPF on the 3.0 and 4.0 runtimes since E5 (above), and since B28 the XPS Document Writer prints (XPSPRINT 8 of 8)
 and NETXPS -- WPF reading and writing XPS documents, System.Printing and the PrintTicket provider -- passes 5 of 5 on
-the 3.0 and 4.0 runtimes. OPEN: WCF's WMI decoupled provider (below), and .NET 3.5, which needs the full
-`dotnetfx35.exe` (its 3.0 SP1) the archive does not hold.
+the 3.0 and 4.0 runtimes. Windows Communication Foundation runs: NETWCF (`test/dotnet/NetWcf.cs`: a ServiceHost with
+BasicHttpBinding through the HTTP Server API, NetTcpBinding with transport security -- the caller's Windows identity
+-- and NetNamedPipeBinding) 5 of 5 on the 3.0 and 4.0 runtimes; and Workflow Foundation: NETWF (`test/dotnet/NetWf.cs`:
+the WorkflowRuntime, a sequential workflow of code activities and a delay activity) 3 of 3 on the 4.0 runtime, and on
+the 3.0 runtime since B29, which lets Windows Installer 4.5 run WF 3.0's performance counter installer (an EXE custom
+action). OPEN: WCF's WMI decoupled provider (below), and .NET 3.5, which needs the full `dotnetfx35.exe` (its 3.0
+SP1) the archive does not hold.
 
 The .NET Framework installers the user supplied (`dotnetfx.exe` 2.0, `NetFx20SP1_x86.exe`, `dotnetfx3.exe` 3.0,
 `dotNetFx40_Full_x86_ia64.exe` 4.0) were run silently on a copy of an acceptance machine (Windows 2000 SP4 + Update
@@ -8032,7 +8102,9 @@ evaluation W2K cannot natively satisfy. It failed in two layers, both now fixed:
   (tools/augment_advapi32.py additions). The non-inert reload path (SaferiChange-
   RegistryScope + SaferIdentifyLevel + SaferComputeTokenFromLevel) is therefore not
   reached and intentionally not implemented; if a future caller needs it, emulate an
-  empty/unrestricted policy there.
+  empty/unrestricted policy there. (SaferComputeTokenFromLevel itself is served since
+  B29, Windows XP's code: msi.dll calls it for every EXE custom action, outside this
+  trust check.)
   VERIFIED: full-UI install log now reads "permitted to run ... (marked
   SANDBOX_INERT)" and the engine runs to ExecuteAction.
 

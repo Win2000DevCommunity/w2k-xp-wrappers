@@ -40,6 +40,8 @@ forward 594 any GetInformationCodeAuthzLevelW ExAdvapi.GetInformationCodeAuthzLe
 forward 595 any EnumerateTraceGuids ExAdvapi.EnumerateTraceGuids
 forward 596 any LogonUserExW ExAdvapi.LogonUserExW
 forward 597 any LogonUserExA ExAdvapi.LogonUserExA
+forward 598 any SaferComputeTokenFromLevel ExAdvapi.SaferComputeTokenFromLevel
+forward 599 any ComputeAccessTokenFromCodeAuthzLevel ExAdvapi.ComputeAccessTokenFromCodeAuthzLevel
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -715,6 +717,8 @@ forward 1272 any ZwSetDebugFilterState ExNtdll.ZwSetDebugFilterState
 forward 1273 any RtlInitUnicodeStringEx ExNtdll.RtlInitUnicodeStringEx
 forward 1274 any RtlUnhandledExceptionFilter ExNtdll.RtlUnhandledExceptionFilter
 forward 1275 any RtlUnhandledExceptionFilter2 ExNtdll.RtlUnhandledExceptionFilter2
+forward 1276 any NtCompareTokens ExNtdll.NtCompareTokens
+forward 1277 any ZwCompareTokens ExNtdll.ZwCompareTokens
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk
