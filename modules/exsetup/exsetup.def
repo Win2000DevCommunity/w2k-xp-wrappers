@@ -1,36 +1,25 @@
 ;============================================================================
 ; exsetup.def -- export table for ExSetup.dll (setupapi.dll additions)
 ;
-; The published names are the setupapi "pSetup*" helpers that Windows 2000
-; does not provide. Each maps to its ExSetup-prefixed implementation.
+; The setupapi functions of Windows XP SP3 whose code Windows XP changed or
+; added; the augmented setupapi.dll forwards each name here. (The functions
+; Windows XP only renamed -- pSetupStringTable*, pSetupMalloc, pSetupFree,
+; pSetupGetFileTitle, ... -- are second names of Windows 2000's own setupapi
+; functions, exported by setupapi itself: tools/augment_sysrepl_office.py,
+; SYNONYMS.) Each name maps to its ExSetup-prefixed implementation.
 ;============================================================================
 LIBRARY ExSetup.dll
 EXPORTS
-    pSetupMalloc=ExSetuppSetupMalloc
-    pSetupFree=ExSetuppSetupFree
-    pSetupRealloc=ExSetuppSetupRealloc
-    pSetupDuplicateString=ExSetuppSetupDuplicateString
-    pSetupConcatenatePaths=ExSetuppSetupConcatenatePaths
-    pSetupGetRealSystemTime=ExSetuppSetupGetRealSystemTime
-    pSetupGetFileTitle=ExSetuppSetupGetFileTitle
-    pSetupMultiByteToUnicode=ExSetuppSetupMultiByteToUnicode
-    pSetupUnicodeToMultiByte=ExSetuppSetupUnicodeToMultiByte
-    pSetupFreeStringArray=ExSetuppSetupFreeStringArray
-    pSetupIsUserAdmin=ExSetuppSetupIsUserAdmin
-    pSetupDoesUserHavePrivilege=ExSetuppSetupDoesUserHavePrivilege
-    pSetupEnablePrivilege=ExSetuppSetupEnablePrivilege
-    pSetupStringTableInitialize=ExSetuppSetupStringTableInitialize
-    pSetupStringTableInitializeEx=ExSetuppSetupStringTableInitializeEx
-    pSetupStringTableDestroy=ExSetuppSetupStringTableDestroy
-    pSetupStringTableAddString=ExSetuppSetupStringTableAddString
-    pSetupStringTableAddStringEx=ExSetuppSetupStringTableAddStringEx
-    pSetupStringTableLookUpString=ExSetuppSetupStringTableLookUpString
-    pSetupStringTableLookUpStringEx=ExSetuppSetupStringTableLookUpStringEx
-    pSetupStringTableStringFromId=ExSetuppSetupStringTableStringFromId
-    pSetupStringTableStringFromIdEx=ExSetuppSetupStringTableStringFromIdEx
-    pSetupStringTableGetExtraData=ExSetuppSetupStringTableGetExtraData
-    pSetupStringTableSetExtraData=ExSetuppSetupStringTableSetExtraData
-    pSetupStringTableDuplicate=ExSetuppSetupStringTableDuplicate
-    ; --- non-interactive mode switch (exsetup_ninteractive.c) ---
+    ; --- setupapi's global flags and the non-interactive switch (exsetup.c);
+    ;     pSetupSetGlobalFlags is setupapi's own name, repointed here ---
+    pSetupModifyGlobalFlags=ExSetuppSetupModifyGlobalFlags
+    pSetupSetGlobalFlags=ExSetuppSetupSetGlobalFlags
     SetupGetNonInteractiveMode=ExSetupSetupGetNonInteractiveMode
     SetupSetNonInteractiveMode=ExSetupSetupSetNonInteractiveMode
+    ; --- the administrator test by access check (exsetup.c) ---
+    pSetupIsUserAdmin=ExSetuppSetupIsUserAdmin
+    ; --- driver catalogs (exsetup_catalog.c) ---
+    pSetupVerifyCatalogFile=ExSetuppSetupVerifyCatalogFile
+    pSetupInstallCatalog=ExSetuppSetupInstallCatalog
+    ; --- the driver-signing policy channel (exsetup_policy.c) ---
+    pSetupGetRealSystemTime=ExSetuppSetupGetRealSystemTime

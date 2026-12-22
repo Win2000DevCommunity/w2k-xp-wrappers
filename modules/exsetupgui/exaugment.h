@@ -6,6 +6,8 @@
   is an edit of its export table: forwarders to the ExWrapper modules, a few
   existing exports redirected to them (each original kept at an ordinal-only
   alias), names Windows XP gave functions Windows 2000 exports by ordinal only
+  or under another name ("synonym": Windows XP's setupapi exports Windows
+  2000's StringTableInitialize, the same code, as pSetupStringTableInitialize)
   -- and, for the few functions an in-place interceptor patches (Chromium's
   sandbox: ntdll's NtOpenProcessTokenEx / NtOpenThreadTokenEx), ROUTINES:
   short machine code exported from the DLL itself, which calls only the DLL's
@@ -54,8 +56,10 @@
   routine's entry, and a routine calling a function the DLL does not export as
   code fails the DLL, as does a routine whose service export is not exactly a
   Windows 2000 system-service stub, and a reroute of a name the DLL does not
-  export as its own code. A failed DLL is not augmented at all -- the machine keeps
-  its own file.
+  export as its own code. A synonym whose name the DLL exports already is left
+  out like a forwarder; one whose original export the DLL lacks (or exports as
+  a forwarder) fails the DLL. A failed DLL is not augmented at all -- the
+  machine keeps its own file.
 
   Portable C without a C runtime: no allocation (the working tables are static,
   sized below), no library calls, so the installer and the host test
@@ -93,6 +97,8 @@ typedef struct _EXA_REPORT {
     EXA_UINT32 entriesNative;        /* left out: the DLL exports the name itself */
     EXA_UINT32 reroutes;             /* existing exports repointed at routines    */
     EXA_UINT32 routinesPlaced;       /* routines written into the new section     */
+    EXA_UINT32 synonymsAdded;        /* second names for the DLL's own functions  */
+    EXA_UINT32 synonymsNative;       /* left out: the name is exported already    */
     char       message[160];         /* the first problem, in plain ASCII         */
 } EXA_REPORT;
 

@@ -336,6 +336,81 @@ EXCORE_API DWORD WINAPI ExCoreSetLastErrorFromNtStatus(NTSTATUS status)
 }
 
 /*===========================================================================
+  ExCoreGuardedCall -- routine(argument) under an exception handler.
+
+  The handler registration lives on the stack for the call only, linked at
+  fs:[0] as every Win32 exception registration is:
+
+      +0  next registration       +12 EBP of ExCoreGuardedCall
+      +4  ExCoreGuardedCallHandler +16 where to resume (after the call)
+      +8  ESP of the registration  +20 the exception's code (0: none)
+
+  An exception the routine does not handle itself reaches the handler, which
+  records its code and resumes after the call with ESP and EBP as they were;
+  the callee-saved registers are popped from where ExCoreGuardedCall saved
+  them, so the caller sees them unchanged. Unwinds pass through untouched.
+===========================================================================*/
+#define EXCORE_EXCEPTION_UNWINDING   0x00000006u   /* EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND */
+#define EXCORE_CONTEXT_EBP           0xB4u         /* i386 CONTEXT offsets */
+#define EXCORE_CONTEXT_EIP           0xB8u
+#define EXCORE_CONTEXT_ESP           0xC4u
+
+typedef struct EXCORE_GUARD_REGISTRATION {
+    struct EXCORE_GUARD_REGISTRATION *Next;
+    PVOID Handler;
+    ULONG SavedStack;
+    ULONG SavedFrame;
+    ULONG ResumeAddress;
+    ULONG ExceptionCode;
+} EXCORE_GUARD_REGISTRATION;
+
+/* Not static: the naked routine below names it. Returns ExceptionContinueSearch
+   (1) for an unwind, ExceptionContinueExecution (0) after redirecting. */
+int __cdecl ExCoreGuardedCallHandler(const DWORD *exceptionRecord, EXCORE_GUARD_REGISTRATION *registration,
+                                     BYTE *context, PVOID dispatcherContext)
+{
+    (void)dispatcherContext;
+    if ((exceptionRecord[1] & EXCORE_EXCEPTION_UNWINDING) != 0) return 1;
+    registration->ExceptionCode = exceptionRecord[0];
+    *(ULONG *)(context + EXCORE_CONTEXT_ESP) = registration->SavedStack;
+    *(ULONG *)(context + EXCORE_CONTEXT_EBP) = registration->SavedFrame;
+    *(ULONG *)(context + EXCORE_CONTEXT_EIP) = registration->ResumeAddress;
+    return 0;
+}
+
+__attribute__((naked)) EXCORE_API ULONG WINAPI ExCoreGuardedCall(EXCORE_GUARDED_ROUTINE routine, void *argument)
+{
+    __asm__ volatile (
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "subl $24, %esp\n\t"                    /* the EXCORE_GUARD_REGISTRATION    */
+        "movl %fs:0, %eax\n\t"
+        "movl %eax, 0(%esp)\n\t"                /* Next                             */
+        "movl $_ExCoreGuardedCallHandler, 4(%esp)\n\t"
+        "movl %esp, 8(%esp)\n\t"                /* SavedStack                       */
+        "movl %ebp, 12(%esp)\n\t"               /* SavedFrame                       */
+        "movl $1f, 16(%esp)\n\t"                /* ResumeAddress                    */
+        "movl $0, 20(%esp)\n\t"                 /* ExceptionCode                    */
+        "movl %esp, %fs:0\n\t"                  /* linked                           */
+        "pushl 12(%ebp)\n\t"                    /* argument                         */
+        "call *8(%ebp)\n\t"                     /* routine (cdecl)                  */
+        "addl $4, %esp\n"
+        "1:\n\t"                                /* here too after an exception      */
+        "movl 0(%esp), %ecx\n\t"
+        "movl %ecx, %fs:0\n\t"                  /* unlinked                         */
+        "movl 20(%esp), %eax\n\t"               /* the exception's code, or 0       */
+        "addl $24, %esp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret $8\n");
+}
+
+/*===========================================================================
   In-memory import redirection.
 
   Several ExWrapper modules route one call site of a loaded image to their own

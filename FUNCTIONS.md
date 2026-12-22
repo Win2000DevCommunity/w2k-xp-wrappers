@@ -14,12 +14,12 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**917 functions programs reach on Windows 2000 with ExWrapper**: 552 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 147 Windows XP names for functions Windows 2000 exports by ordinal only, 151 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 27 system DLLs. The 33 module DLLs export 1015 functions in all: 727 reached by programs, 73 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 117 implemented but not exported by their system DLL.
+**960 functions programs reach on Windows 2000 with ExWrapper**: 560 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 152 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 28 system DLLs. The 33 module DLLs export 998 functions in all: 736 reached by programs, 74 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 89 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 90 implemented but not exported by their system DLL.
 
-| System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP's behaviour |
+| System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
 | activeds.dll | 2 | 0 | 0 |
-| advapi32.dll | 49 | 0 | 42 |
+| advapi32.dll | 50 | 0 | 42 |
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 4 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
@@ -37,6 +37,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 3 | 0 | 0 |
 | rpcrt4.dll | 8 | 0 | 2 |
+| setupapi.dll | 7 | 34 | 1 |
 | shell32.dll | 7 | 111 | 0 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
@@ -50,11 +51,11 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 147 | 96 | 41 | 0 | 8 | 2 |
+| ExAdvapi.dll | 148 | 97 | 41 | 0 | 8 | 2 |
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
-| ExCore.dll | 15 | 0 | 15 | 0 | 0 | 0 |
+| ExCore.dll | 16 | 0 | 16 | 0 | 0 | 0 |
 | ExCrypt.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExDbghelp.dll | 2 | 2 | 0 | 0 | 0 | 0 |
 | ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
@@ -68,7 +69,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 10 | 10 | 0 | 0 | 0 | 0 |
-| ExSetup.dll | 27 | 0 | 0 | 0 | 0 | 27 |
+| ExSetup.dll | 8 | 8 | 0 | 0 | 0 | 0 |
 | ExShell.dll | 41 | 7 | 0 | 0 | 34 | 0 |
 | ExShlwap.dll | 27 | 16 | 0 | 0 | 11 | 0 |
 | ExSpool.dll | 2 | 2 | 0 | 0 | 0 | 0 |
@@ -504,7 +505,7 @@ the callback run in the program, the crash handed to the debugger that was set b
 - ✓ `ExKernelWerpGetRecoveryRoutine` (Vista's WerpGetRecoveryRoutine: a crashed program's registration with its events, for ExWerFault) ‹ExWrapper interface (imported by ExWerFault.exe)›
 - ✓ `EnumSystemGeoID` ‹kernel32.dll (new)›
 
-## `exadvapi` — ADVAPI32.DLL  (147 exports: 96 reached by programs; 41 ExWrapper interfaces; 8 superseded; 2 not yet exported by the system DLL)
+## `exadvapi` — ADVAPI32.DLL  (148 exports: 97 reached by programs; 41 ExWrapper interfaces; 8 superseded; 2 not yet exported by the system DLL)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -655,6 +656,7 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `WTSEnumerateSessionsW` ‹wtsapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `WTSQuerySessionInformationA` ‹wtsapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `WTSQuerySessionInformationW` ‹wtsapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `EnumerateTraceGuids` ‹advapi32.dll (new)›
 
 ## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only; 53 reached by programs)
 
@@ -806,37 +808,23 @@ Shell: SHGetFolderPath and friends
 - ✓ `SHGetFolderPathAndSubDirA` ‹shell32.dll (new)›
 - ✓ `SHGetFolderPathAndSubDirW` ‹shell32.dll (new)›
 
-## `exsetup` — SETUPAPI.DLL  (27 exports: 27 not yet exported by the system DLL)
+## `exsetup` — SETUPAPI.DLL  (8 exports: 8 reached by programs)
 
-Setup/install device & INF APIs
+Setup/install device & INF APIs: the setupapi functions whose code Windows XP SP3 changed or added
+(`modules/exsetup/`, each read from setupapi 5.1.2600.5512 with its symbols). The functions Windows XP
+only renamed -- the `pSetupStringTable*` family, `pSetupMalloc` / `pSetupFree` / `pSetupRealloc`,
+`pSetupDuplicateString`, `pSetupGetFileTitle`, `pSetupConcatenatePaths`, the privilege helpers and 20
+more (34 in all) -- are second names of Windows 2000's own setupapi functions, exported by setupapi
+itself (the recipe's `synonym`; `tools/augment_sysrepl_office.py`, SYNONYMS).
 
-- ✓ `SetupGetNonInteractiveMode` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `SetupSetNonInteractiveMode` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupConcatenatePaths` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupDoesUserHavePrivilege` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupDuplicateString` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupEnablePrivilege` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupFree` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupFreeStringArray` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupGetFileTitle` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupGetRealSystemTime` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupIsUserAdmin` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupMalloc` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupMultiByteToUnicode` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupRealloc` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableAddString` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableAddStringEx` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableDestroy` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableDuplicate` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableGetExtraData` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableInitialize` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableInitializeEx` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableLookUpString` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableLookUpStringEx` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableSetExtraData` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableStringFromId` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupStringTableStringFromIdEx` ‹implemented here, not yet exported by setupapi.dll›
-- ✓ `pSetupUnicodeToMultiByte` ‹implemented here, not yet exported by setupapi.dll›
+- ✓ `SetupGetNonInteractiveMode` (Windows XP's code: PSPGF_NONINTERACTIVE of setupapi's own global flags, which Windows 2000's setupapi already obeys) ‹setupapi.dll (new)›
+- ✓ `SetupSetNonInteractiveMode` (Windows XP's code: the previous state, then pSetupModifyGlobalFlags) ‹setupapi.dll (new)›
+- ✓ `pSetupGetRealSystemTime` (Windows XP's driver-signing policy channel in a SYSTEMTIME; the machine policy as Windows 2000's setupapi reads and keeps it, `exsetup_policy.c`) ‹setupapi.dll (new)›
+- ✓ `pSetupIsUserAdmin` (Windows XP's administrator test by AccessCheck, deny-only groups not counted) ‹setupapi.dll (new)›
+- ✓ `pSetupInstallCatalog` (Windows XP's code: global flags, CryptCATAdminAddCatalog under the new base name, ERROR_ALREADY_EXISTS is success, the installed path bounded, `exsetup_catalog.c`) ‹setupapi.dll (new)›
+- ✓ `pSetupModifyGlobalFlags` (Windows XP's code: the embedded bits pinned) ‹setupapi.dll (new)›
+- ✓ `pSetupSetGlobalFlags` (Windows XP's: pSetupModifyGlobalFlags over every bit, so the embedded bits stay as setupapi loaded them; the original kept at alias 1100) ‹setupapi.dll (Windows XP's behaviour, repointed)›
+- ✓ `pSetupVerifyCatalogFile` (Windows XP's code: global flags, then WinVerifyTrust under the driver-signing policy with Windows XP's WINTRUST_DATA) ‹setupapi.dll (new)›
 
 ## `exshlwap` — SHLWAPI.DLL  (27 exports: 16 reached by programs; 11 superseded)
 
@@ -1533,7 +1521,7 @@ Windows XP's WMI utility classes -- the object path parser (WbemDefPath) and the
 - ✓ `DllGetClassObject` ‹wbem\wmiutils.dll itself›
 - ✓ `DllRegisterServer` ‹wbem\wmiutils.dll itself›
 - ✓ `DllUnregisterServer` ‹wbem\wmiutils.dll itself›
-## `excore` — ExCore.dll, the modules' shared core (ExWrapper's own interface)  (15 exports: 15 ExWrapper interfaces)
+## `excore` — ExCore.dll, the modules' shared core (ExWrapper's own interface)  (16 exports: 16 ExWrapper interfaces)
 
 The helpers every module shares -- the ANSI/UTF-16 conversions in the system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the process heap -- imported by the other modules, never by programs.
 
@@ -1552,3 +1540,4 @@ The helpers every module shares -- the ANSI/UTF-16 conversions in the system's o
 - ✓ `ExCoreReadSessionUser` ‹ExWrapper interface (imported by ExAdvapi.dll)›
 - ✓ `ExCoreRecordSessionUser` ‹ExWrapper interface (imported by ExWinlogon.dll)›
 - ✓ `ExCorePinModuleForProcessLifetime` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
+- ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll)›

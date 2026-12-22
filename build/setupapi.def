@@ -1,0 +1,13 @@
+; setupapi.def -- import library for setupapi.dll: the functions of Windows
+; 2000's own setupapi that ExSetup builds on (its global flags word and its
+; allocator; Windows XP calls the latter pSetupDuplicateString / pSetupFree /
+; pSetupMalloc). Every name is exported by Windows 2000 SP4's setupapi
+; 5.0.2195.6622. (pSetupSetGlobalFlags is not imported: the augmented setupapi
+; repoints that name at ExSetup itself, which reaches Windows 2000's original
+; at an ordinal-only alias.) Append new names at the end (stdcall names carry @N).
+LIBRARY setupapi.dll
+EXPORTS
+    pSetupGetGlobalFlags@0
+    DuplicateString@4
+    MyFree@4
+    MyMalloc@4

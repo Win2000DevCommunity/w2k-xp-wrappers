@@ -255,8 +255,9 @@ class RecipeEdits:
         self.reached_by = {}             # (module DLL lower, function) -> [(system DLL, kind)]
         self.new_names = {}              # system DLL -> sorted new export names (forward/entry)
         self.repointed = {}              # system DLL -> sorted repointed names (redirect/reroute)
-        self.ordinal_names = {}          # system DLL -> count of XP names for ordinal-only exports
-        self.named_functions = {}        # system DLL -> set of names given to ordinal-only exports
+        self.ordinal_names = {}          # system DLL -> count of XP names for Windows 2000's own functions
+                                         #   (ordinal-only exports named, 'name'; other names, 'synonym')
+        self.named_functions = {}        # system DLL -> set of those names
         self.routine_entries = {}        # system DLL -> set of new names served by routines in the DLL
         system_dll = None
         for line in open(path, encoding='ascii'):
@@ -283,6 +284,11 @@ class RecipeEdits:
             elif kind == 'name':                            # name ORDINAL NAME
                 self.ordinal_names[system_dll] = self.ordinal_names.get(system_dll, 0) + 1
                 self.named_functions.setdefault(system_dll, set()).add(fields[2])
+            elif kind == 'synonym':                         # synonym ORDINAL MODE NAME ORIGINAL
+                # Windows XP's name for a function Windows 2000 exports under
+                # another name: the system DLL's own code, like a 'name'.
+                self.ordinal_names[system_dll] = self.ordinal_names.get(system_dll, 0) + 1
+                self.named_functions.setdefault(system_dll, set()).add(fields[3])
         for table in (self.new_names, self.repointed):
             for key in table:
                 table[key] = sorted(set(table[key]))
@@ -431,7 +437,8 @@ def summary_text(modules, recipe, numbers):
     lines = [
         "**%(total)d functions programs reach on Windows 2000 with ExWrapper**: %(new)d new exports of "
         "Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), "
-        "%(ordinal)d Windows XP names for functions Windows 2000 exports by ordinal only, "
+        "%(ordinal)d Windows XP names for functions Windows 2000 exports by ordinal only or under another "
+        "name, "
         "%(repointed)d existing exports repointed to Windows XP's behaviour, and the %(dll)d exports of "
         "the new DLLs (uxtheme.dll, bcrypt.dll) -- across %(sysdlls)d system DLLs. The %(modules)d module "
         "DLLs export %(exports)d functions in all: %(reached)d reached by programs, %(internal)d ExWrapper's "
@@ -446,7 +453,7 @@ def summary_text(modules, recipe, numbers):
             'internal': numbers['internal'], 'com': numbers['com'],
             'superseded': numbers['superseded'], 'unpublished': numbers['unpublished']},
         '',
-        '| System DLL | New exports | XP names for ordinal-only exports | Repointed to Windows XP\'s behaviour |',
+        '| System DLL | New exports | XP names for Windows 2000\'s own functions | Repointed to Windows XP\'s behaviour |',
         '|---|---|---|---|',
     ]
     for system_dll in sorted(set(recipe.new_names) | set(recipe.repointed) | set(recipe.ordinal_names)):

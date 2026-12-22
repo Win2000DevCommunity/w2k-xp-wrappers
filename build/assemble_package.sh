@@ -129,6 +129,20 @@ else
     echo "   (augmented or pristine DLLs not on this host -- the committed recipe is used as is)"
 fi
 
+echo "== the installer is current? =="
+# build-setup.sh builds the installer; this script only takes it. An installer
+# older than one of its sources (or than the recipe format it must apply) would
+# ship stale code -- e.g. an augmenter that does not know a recipe record the
+# committed recipe now uses, which then leaves that system DLL unaugmented on
+# every machine -- so the order is build.sh, build-setup.sh, then this script.
+for installer_source in ../modules/exsetupgui/*.c ../modules/exsetupgui/*.h ../modules/exsetupgui/*.rc; do
+    if [ "$installer_source" -nt "$B/ExWrapperSetup.exe" ]; then
+        echo "ERROR: $B/ExWrapperSetup.exe is older than $installer_source -- run build/build-setup.sh first" >&2
+        exit 1
+    fi
+done
+echo "   build/ExWrapperSetup.exe is newer than its sources"
+
 echo "== clean + create layout under $DIST =="
 rm -rf "$DIST"
 mkdir -p "$DIST/modules" "$DIST/wbem" "$DIST/sysaug" "$DIST/drivers" "$DIST/tools" "$DIST/msi45"

@@ -322,6 +322,30 @@ def edited_recipe_checks(recipe_path):
     original_one = exports(pristine)[1][1]
     expected = "1" if original_one[0] is None else "0"
     check(result["status"] == "0" and result["names"] == expected, "name for an ordinal-only export")
+    # Synonyms: a second name for code the DLL exports by name (Windows XP's
+    # setupapi names for Windows 2000's functions). Added at the original's
+    # very address; left out when the name is exported already; a missing
+    # original fails the DLL; placed like a forwarder ("any" moves, "pin" fails).
+    original_table = exports(pristine)[1]
+    open_store = [entry for entry in original_table.values() if entry[0] == b"CertOpenStore"][0]
+    result = apply(block.replace("end\n", "synonym 2000 any pCertOpenStoreAgain CertOpenStore\nend\n"))
+    _, table = exports(out)
+    check(result["status"] == "0" and result["synonyms"] == "1" and
+          any(entry[0] == b"pCertOpenStoreAgain" and entry[1] == open_store[1] and entry[2] is None
+              for entry in table.values()),
+          "a synonym is exported at its original's address")
+    result = apply(block.replace("end\n", "synonym 2000 any CertCloseStore CertOpenStore\nend\n"))
+    check(result["status"] == "0" and result["synonymsnative"] == "1" and result["synonyms"] == "0",
+          "a name the DLL exports already wins over a synonym")
+    result = apply(block.replace("end\n", "synonym 2000 any pNoSuch NoSuchFunction\nend\n"))
+    check(result["status"] == "4", "a synonym of a missing original fails (%s)" % result["message"])
+    result = apply(block.replace("end\n", "synonym 1 any pCertOpenStoreAgain CertOpenStore\nend\n"))
+    check(result["status"] == "0" and result["moved"] == "1", "taken ordinal moves an any-synonym")
+    result = apply(block.replace("end\n", "synonym 1 pin pCertOpenStoreAgain CertOpenStore\nend\n"))
+    check(result["status"] == "4", "taken ordinal fails a pinned synonym (%s)" % result["message"])
+    for bad in ("synonym 5 sometimes A B", "synonym x any A B", "synonym 5 any A"):
+        result = apply(block.replace("end\n", bad + "\nend\n"))
+        check(result["status"] == "3", "malformed line refused: %s" % bad)
 
 
 def edited_routine_checks(recipe_path):

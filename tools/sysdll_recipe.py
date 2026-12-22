@@ -26,6 +26,8 @@ The recipe is plain text, one DLL block per file, one edit per line:
     alias 1100 CopyFileExW            (ordinal-only export of the original code)
     alias 1101 #45                    (the original is named by ordinal)
     name 410 SetWindowSubclass        (a name for an existing ordinal-only export)
+    synonym 574 any pSetupStringTableInitialize StringTableInitialize
+                                      (a second name for code the DLL exports by name)
     routine OpenProcessTokenEx E90B00...C21000 call@39=NtOpenProcessToken
     routine WaitForMultipleObjects E90B00...C21400 service@17=NtWaitForMultipleObjects
     entry 1199 any NtOpenProcessTokenEx OpenProcessTokenEx
@@ -41,6 +43,13 @@ The recipe is plain text, one DLL block per file, one edit per line:
             ordinal-only export (the ExWrapper module behind a redirect calls the
             genuine routine through it); always pinned.
   name      Windows XP's name for a function Windows 2000 exports by ordinal only.
+  synonym   Windows XP's name for a function Windows 2000 exports under another
+            name: a new export (named, "any" / "pin" as for forward) whose
+            address is the original code of the export it names last --
+            Windows XP renamed Windows 2000's private setupapi helpers with a
+            "pSetup" prefix (StringTableInitialize became
+            pSetupStringTableInitialize, the same code), so both names reach
+            the one function, as an alias and its original do on Windows XP.
   routine   machine code of tools/sysdll_routines.py the installer places in the
             new section: its bytes (hexadecimal, every call's rel32 field and
             every service-number field 0) and its fields, in order, or "-":
@@ -186,9 +195,14 @@ def recipe_for(pristine_path, augmented_path, dll):
             lines.append("entry %d %s %s %s" % (ordinal, mode, name or "-", routine.recipe_entry(entry_offset)))
         else:
             owner = code_rva_owner.get(rva)
-            if owner is None or name:
+            if owner is None:
                 raise RecipeError("%s: export %d (%s) is new code, not an alias" % (dll, ordinal, name))
-            lines.append("alias %d %s" % (ordinal, owner))
+            if name:
+                # A second name for original code (Windows XP's name for the
+                # same function): placed like a forwarder, "any" or pinned.
+                lines.append("synonym %d %s %s %s" % (ordinal, mode, name, owner))
+            else:
+                lines.append("alias %d %s" % (ordinal, owner))
     for ordinal in sorted(before):
         old_name, old_rva, old_forwarder = before[ordinal]
         new_name, new_rva, new_forwarder = after[ordinal]

@@ -310,6 +310,20 @@ EXCORE_API INT WINAPI ExCoreWideToAnsi(LPCWSTR source, INT sourceLength,
 EXCORE_API DWORD WINAPI ExCoreSetLastErrorFromNtStatus(NTSTATUS status);
 
 /*
+ * ExCoreGuardedCall
+ *   Runs routine(argument) with an exception handler around it, the way a
+ *   __try { ... } __except (EXCEPTION_EXECUTE_HANDLER) block of Microsoft's
+ *   compiler does in the Windows XP code the modules port: returns 0 when the
+ *   routine returned, or the code of the exception that ended it -- the stack,
+ *   EBP and the callee-saved registers are then as they were before the call.
+ *   For code that reads or writes a caller's memory as XP's does inside
+ *   __try (a bad pointer answers with the exception's code, typically turned
+ *   into ERROR_NOACCESS) rather than ending the process.
+ */
+typedef void (__cdecl *EXCORE_GUARDED_ROUTINE)(void *argument);
+EXCORE_API ULONG WINAPI ExCoreGuardedCall(EXCORE_GUARDED_ROUTINE routine, void *argument);
+
+/*
  * ExCoreFormatA / ExCoreFormatW
  *   The shared printf-style formatting engine (see core/exformat.c). Each
  *   formats 'format' with the i386 argument block 'args' (a va_list cursor),

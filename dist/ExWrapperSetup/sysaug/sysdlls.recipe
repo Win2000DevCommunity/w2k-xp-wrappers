@@ -37,6 +37,7 @@ forward 591 any IsTokenUntrusted ExAdvapi.IsTokenUntrusted
 forward 592 any CreateCodeAuthzLevel ExAdvapi.CreateCodeAuthzLevel
 forward 593 any CloseCodeAuthzLevel ExAdvapi.CloseCodeAuthzLevel
 forward 594 any GetInformationCodeAuthzLevelW ExAdvapi.GetInformationCodeAuthzLevelW
+forward 595 any EnumerateTraceGuids ExAdvapi.EnumerateTraceGuids
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -813,6 +814,51 @@ forward 1106 pin RpcErrorSaveErrorInfo ExRpcrt4.RpcErrorSaveErrorInfo
 forward 1107 pin RpcErrorLoadErrorInfo ExRpcrt4.RpcErrorLoadErrorInfo
 redirect RpcBindingSetAuthInfoExW ExRpcrt4.RpcBindingSetAuthInfoExW
 redirect RpcServerRegisterIfEx ExRpcrt4.RpcServerRegisterIfEx
+end
+dll SETUPAPI.DLL 5.0.2195.6622
+forward 574 any pSetupVerifyCatalogFile ExSetup.pSetupVerifyCatalogFile
+forward 575 any pSetupInstallCatalog ExSetup.pSetupInstallCatalog
+forward 576 any pSetupGetRealSystemTime ExSetup.pSetupGetRealSystemTime
+forward 577 any pSetupModifyGlobalFlags ExSetup.pSetupModifyGlobalFlags
+forward 578 any SetupGetNonInteractiveMode ExSetup.SetupGetNonInteractiveMode
+forward 579 any SetupSetNonInteractiveMode ExSetup.SetupSetNonInteractiveMode
+forward 580 any pSetupIsUserAdmin ExSetup.pSetupIsUserAdmin
+synonym 581 any pSetupStringTableAddString StringTableAddString
+synonym 582 any pSetupStringTableAddStringEx StringTableAddStringEx
+synonym 583 any pSetupStringTableDestroy StringTableDestroy
+synonym 584 any pSetupStringTableDuplicate StringTableDuplicate
+synonym 585 any pSetupStringTableEnum StringTableEnum
+synonym 586 any pSetupStringTableGetExtraData StringTableGetExtraData
+synonym 587 any pSetupStringTableInitialize StringTableInitialize
+synonym 588 any pSetupStringTableInitializeEx StringTableInitializeEx
+synonym 589 any pSetupStringTableLookUpString StringTableLookUpString
+synonym 590 any pSetupStringTableLookUpStringEx StringTableLookUpStringEx
+synonym 591 any pSetupStringTableSetExtraData StringTableSetExtraData
+synonym 592 any pSetupStringTableStringFromId StringTableStringFromId
+synonym 593 any pSetupStringTableStringFromIdEx StringTableStringFromIdEx
+synonym 594 any pSetupGetFileTitle MyGetFileTitle
+synonym 595 any pSetupMalloc MyMalloc
+synonym 596 any pSetupFree MyFree
+synonym 597 any pSetupRealloc MyRealloc
+synonym 598 any pSetupDuplicateString DuplicateString
+synonym 599 any pSetupMultiByteToUnicode MultiByteToUnicode
+synonym 600 any pSetupUnicodeToMultiByte UnicodeToMultiByte
+synonym 601 any pSetupCaptureAndConvertAnsiArg CaptureAndConvertAnsiArg
+synonym 602 any pSetupFreeStringArray FreeStringArray
+synonym 603 any pSetupConcatenatePaths ConcatenatePaths
+synonym 604 any pSetupAppendStringToMultiSz AppendStringToMultiSz
+synonym 605 any pSetupDoesUserHavePrivilege DoesUserHavePrivilege
+synonym 606 any pSetupEnablePrivilege EnablePrivilege
+synonym 607 any pSetupOpenAndMapFileForRead OpenAndMapFileForRead
+synonym 608 any pSetupUnmapAndCloseFile UnmapAndCloseFile
+synonym 609 any pSetupGetInfSections SetupGetInfSections
+synonym 610 any pSetupInfIsFromOemLocation InfIsFromOemLocation
+synonym 611 any pSetupCenterWindowRelativeToParent CenterWindowRelativeToParent
+synonym 612 any pSetupOutOfMemory OutOfMemory
+synonym 613 any pSetupAcquireSCMLock AcquireSCMLock
+synonym 614 any pSetupRetrieveServiceConfig RetrieveServiceConfig
+alias 1100 pSetupSetGlobalFlags
+redirect pSetupSetGlobalFlags ExSetup.pSetupSetGlobalFlags
 end
 dll SHELL32.DLL 5.0.3900.7032
 forward 717 any SHParseDisplayName ExShell.SHParseDisplayName

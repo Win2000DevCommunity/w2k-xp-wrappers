@@ -227,6 +227,11 @@
 #                      wide console functions and the __crt* NLS wrappers
 #   XPNTD3T.EXE        on-target test of the third round: ntdll's lock-free
 #                      SList names and the debug-print filter / DbgPrintEx
+#   TRACEGT.EXE        on-target test of Windows XP's EnumerateTraceGuids over
+#                      Windows 2000's WMI service (two providers, a session)
+#   XPSETUPT.EXE       on-target test of setupapi's Windows XP names: the
+#                      renamed functions (Windows 2000's own) and ExSetup's
+#                      catalog, global-flag, policy-channel and admin code
 #   ADSSDT.EXE         on-target test of Windows XP's activeds #29 / #30
 #                      (activeds.dll -> ExAds): security descriptors between
 #                      their binary form and ADSI's objects, each result's
@@ -427,6 +432,10 @@ XP_MSVCRT3_TEST_BINARY="$REPO_DIR/build/xpmsvcrt3test.exe"
 [ -f "$XP_MSVCRT3_TEST_BINARY" ] || fail "missing $XP_MSVCRT3_TEST_BINARY (run build/build.sh)"
 XP_NTDLL3_TEST_BINARY="$REPO_DIR/build/xpntdll3test.exe"
 [ -f "$XP_NTDLL3_TEST_BINARY" ] || fail "missing $XP_NTDLL3_TEST_BINARY (run build/build.sh)"
+TRACE_GUIDS_TEST_BINARY="$REPO_DIR/build/tracegtest.exe"
+[ -f "$TRACE_GUIDS_TEST_BINARY" ] || fail "missing $TRACE_GUIDS_TEST_BINARY (run build/build.sh)"
+XP_SETUPAPI_TEST_BINARY="$REPO_DIR/build/xpsetupapitest.exe"
+[ -f "$XP_SETUPAPI_TEST_BINARY" ] || fail "missing $XP_SETUPAPI_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
 [ -f "$DEVMODE_TEST_BINARY" ] || fail "missing $DEVMODE_TEST_BINARY (run build/build.sh)"
 UXTHEME_TEST_BINARY="$REPO_DIR/build/uxthemetest.exe"
@@ -569,6 +578,8 @@ mcopy -o -i "$FAT_TARGET" "$XP_KERNEL32_TEST_BINARY"         "::/XPK32T.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_EXPORTS2_TEST_BINARY"         "::/XPEXP2T.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_MSVCRT3_TEST_BINARY"          "::/XPMSV3T.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_NTDLL3_TEST_BINARY"           "::/XPNTD3T.EXE"
+mcopy -o -i "$FAT_TARGET" "$TRACE_GUIDS_TEST_BINARY"         "::/TRACEGT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_SETUPAPI_TEST_BINARY"         "::/XPSETUPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$UXTHEME_TEST_BINARY"             "::/UXTHEMET.EXE"

@@ -643,8 +643,8 @@ static EXA_STATUS ParseRoutineCalls(const EXA_PE *pe, EXA_TOKEN calls, EXA_ROUTI
 /* Apply the block's edits, in the order the build applied them: names for
    ordinal-only exports, aliases (capturing original code before any redirect)
    and routine definitions (their calls resolved to original code the same
-   way), pinned forwarders and entries, the other forwarders and entries,
-   redirects and reroutes. */
+   way), pinned forwarders, entries and synonyms, the other forwarders, entries
+   and synonyms, redirects and reroutes. */
 static EXA_STATUS ApplyEdits(const EXA_PE *pe, EXA_LINE_READER blockStart, EXA_REPORT *report)
 {
     EXA_TOKEN tokens[6];
@@ -741,6 +741,36 @@ static EXA_STATUS ApplyEdits(const EXA_PE *pe, EXA_LINE_READER blockStart, EXA_R
                 UseSlot(slot, SLOT_FORWARDER, offset);
                 if (named && !AddName(tokens[3], slot)) return EXA_TOO_LARGE;
                 report->forwardersAdded++;
+            } else if (TokenEquals(tokens[0], "synonym") && count == 5) {
+                /* "synonym ORDINAL MODE NAME ORIGINAL": a second name for code
+                   this DLL already exports -- the name a later Windows gave
+                   the same function (Windows XP's setupapi exports Windows
+                   2000's StringTableInitialize as pSetupStringTableInitialize).
+                   The new export's address is the ORIGINAL export's code, so
+                   both names reach the one function. Placed like a forwarder:
+                   a name the DLL exports already is left out (the DLL's own
+                   wins), an "any" ordinal that is taken moves, a "pin" fails. */
+                int pinned = TokenEquals(tokens[2], "pin");
+                EXA_UINT32 code;
+                if (!pinned && !TokenEquals(tokens[2], "any")) { ReportProblem(report, "bad synonym mode", tokens[2]); return EXA_BAD_RECIPE; }
+                if (pass != (pinned ? 2 : 3)) continue;
+                if (TokenNumber(tokens[1], &ordinal) || ordinal < g_ordinalBase) {
+                    ReportProblem(report, "bad ordinal", tokens[1]); return EXA_BAD_RECIPE;
+                }
+                if (FindName(tokens[3]) >= 0) { report->synonymsNative++; continue; }
+                code = OriginalCode(tokens[4]);
+                if (code == 0) { ReportProblem(report, "no original code for synonym", tokens[4]); return EXA_CONFLICT; }
+                slot = ordinal - g_ordinalBase;
+                if (!SlotFree(slot)) {
+                    if (pinned) { ReportProblem(report, "pinned ordinal already used", tokens[1]); return EXA_CONFLICT; }
+                    slot = g_originalSlotCount;            /* first free slot after the DLL's own */
+                    while (slot < EXA_MAX_EXPORTS && !SlotFree(slot)) slot++;
+                    if (slot >= EXA_MAX_EXPORTS) return EXA_TOO_LARGE;
+                    report->forwardersMoved++;
+                }
+                UseSlot(slot, SLOT_CODE, code);
+                if (!AddName(tokens[3], slot)) return EXA_TOO_LARGE;
+                report->synonymsAdded++;
             } else if (TokenEquals(tokens[0], "redirect") && count == 3) {
                 int index;
                 if (pass != 4) continue;

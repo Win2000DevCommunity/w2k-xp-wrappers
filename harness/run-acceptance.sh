@@ -321,6 +321,14 @@ if wait_for_serial 'GAES3-XPNTD3-RC' 300; then
     log "Windows XP's ntdll functions published in round 3 (lock-free SList, debug-print filter) test:"
     grep -a 'XPNTD3: FAIL\|XPNTD3: INFO\|XPNTD3: RESULT\|GAES3-XPNTD3' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-TRACEG-RC' 300; then
+    log "Windows XP's EnumerateTraceGuids (over Windows 2000's WMI service) test:"
+    grep -a 'TRACEG: FAIL\|TRACEG: INFO\|TRACEG: RESULT\|GAES3-TRACEG' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPSETUP-RC' 300; then
+    log "setupapi's Windows XP names (Windows 2000's renamed functions, ExSetup's Windows XP code) test:"
+    grep -a 'XPSETUP: FAIL\|XPSETUP: INFO\|XPSETUP: RESULT\|GAES3-XPSETUP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"
     grep -a 'UXTHEME:\|GAES3-UXTHEME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

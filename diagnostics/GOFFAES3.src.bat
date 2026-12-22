@@ -374,6 +374,12 @@ if exist %SRC%\XPMSV3T.EXE %SRC%\XPMSV3T.EXE
 if exist %SRC%\XPMSV3T.EXE echo GAES3-XPMSV3-RC=%errorlevel% >COM1
 if exist %SRC%\XPNTD3T.EXE %SRC%\XPNTD3T.EXE
 if exist %SRC%\XPNTD3T.EXE echo GAES3-XPNTD3-RC=%errorlevel% >COM1
+rem     Windows XP's EnumerateTraceGuids over Windows 2000's WMI service
+if exist %SRC%\TRACEGT.EXE %SRC%\TRACEGT.EXE
+if exist %SRC%\TRACEGT.EXE echo GAES3-TRACEG-RC=%errorlevel% >COM1
+rem     setupapi's Windows XP names: the renamed functions and ExSetup's Windows XP code
+if exist %SRC%\XPSETUPT.EXE %SRC%\XPSETUPT.EXE
+if exist %SRC%\XPSETUPT.EXE echo GAES3-XPSETUP-RC=%errorlevel% >COM1
 rem     uxtheme.dll (ExUxTheme) as Windows XP's uxtheme answers with no visual
 rem     style: the export table, OpenThemeData, the window properties, the
 rem     parent background, the system values, EnableTheming (the user's setting

@@ -74,7 +74,7 @@ exnls:ExNls:0x5C100000
 exgdi:ExGdi:0x5C140000
 exshell:ExShell:0x5C180000
 exshlwap:ExShlwap:0x5C1C0000
-exsetup:ExSetup:0x5C200000
+exsetup:ExSetup:0x5C200000:setupapi.lib,wintrust.lib
 exmsvcrt:ExMsvcrt:0x5C240000:msvcrt.lib
 excomctl:ExComctl:0x5C280000
 exwsock:ExWsock:0x5C2C0000:msvcrt.lib
@@ -105,8 +105,10 @@ echo "== import libraries =="
 # adsldpc: ADSI's memory and directory helpers (ExAds, as XP's activeds);
 # ntdll: the Windows XP functions the augmented ntdll exports, for the tests,
 # and the native services ExConsrv uses inside csrss; csrsrv: the CSR server's
-# own services, for ExConsrv (a CSR server DLL's imports).
-for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv; do
+# own services, for ExConsrv (a CSR server DLL's imports); setupapi and
+# wintrust: Windows 2000's setupapi (its global flags and allocator) and the
+# catalog database, for ExSetup's Windows XP setupapi functions.
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv setupapi wintrust; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -382,6 +384,18 @@ PES="$PES xpmsvcrt3test.exe"
 clang $CFLAGS ../test/xpntdll3test.c -o xpntdll3test.obj
 lld-link $LDEXE xpntdll3test.obj kernel32.lib advapi32.lib /out:xpntdll3test.exe
 PES="$PES xpntdll3test.exe"
+# TRACEGT.EXE: Windows XP's EnumerateTraceGuids (ExAdvapi over Windows 2000's
+# WMI service): the caller's array checks, two providers of its own registered,
+# one enabled in a trace session of its own -- XP's records at every step.
+clang $CFLAGS ../test/tracegtest.c -o tracegtest.obj
+lld-link $LDEXE tracegtest.obj kernel32.lib advapi32.lib /out:tracegtest.exe
+PES="$PES tracegtest.exe"
+# XPSETUPT.EXE: setupapi's Windows XP names -- the renamed functions (second
+# names of Windows 2000's own setupapi functions) and ExSetup's Windows XP
+# code (catalogs, global flags, the policy channel, the administrator test).
+clang $CFLAGS ../test/xpsetupapitest.c -o xpsetupapitest.obj
+lld-link $LDEXE xpsetupapitest.obj kernel32.lib advapi32.lib /out:xpsetupapitest.exe
+PES="$PES xpsetupapitest.exe"
 
 echo "== d3d9test.exe (on-target test of Direct3D 9 / 8 and their kernel road: gdi32's DdEntry1..56) =="
 # Run on Windows XP SP3 and on Windows 2000 + ExWrapper: d3d9.dll / d3d8.dll /

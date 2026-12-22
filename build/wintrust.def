@@ -1,0 +1,12 @@
+; wintrust.def -- import library for wintrust.dll: Authenticode policy and the
+; catalog database, as Windows 2000's wintrust 5.131.2195 exports them (used by
+; ExSetup's driver-catalog functions). Append new names at the end (stdcall
+; names carry @N).
+LIBRARY wintrust.dll
+EXPORTS
+    WinVerifyTrust@12
+    CryptCATAdminAcquireContext@12
+    CryptCATAdminAddCatalog@16
+    CryptCATAdminReleaseCatalogContext@12
+    CryptCATAdminReleaseContext@8
+    CryptCATCatalogInfoFromContext@12

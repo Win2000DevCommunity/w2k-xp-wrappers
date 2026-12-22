@@ -1267,10 +1267,11 @@ Setup*FileQueue*, pSetupInstallCatalog, pSetupVerifyFile/pSetupVerifyCatalogFile
 pSetupInfCacheBuild, pSetupGetVersionInfoFromImage, and the privilege helpers
 pSetupDoesUserHavePrivilege / pSetupEnablePrivilege / pSetupIsUserAdmin.
 Foundation: the device-installation, INF-parsing and driver-catalog machinery.
-(The self-contained setupapi helpers — the string table and the memory/path/
-code-page utilities — are already implemented in ExSetup.)
-Contract-unconfirmed (held back pending a confirmed ABI, not a foundation):
-pSetupStringTableEnum (callback signature), pSetupAppendStringToMultiSz.
+(2026-12-22: the string table, the memory/path/code-page utilities, the privilege
+helpers, pSetupStringTableEnum and pSetupAppendStringToMultiSz are Windows 2000's
+own functions under Windows XP's names; pSetupInstallCatalog, pSetupVerifyCatalogFile
+and pSetupIsUserAdmin are ExSetup's Windows XP code -- see "setupapi's Windows XP
+names" in the .NET section below, which lists what stays open.)
 
 ### B13. CryptoAPI provider type PROV_RSA_AES (24) -- SYSTEM-WIDE, EPHEMERAL HALF DONE (2026-12-08); containers deferred
 Windows XP SP3 / Server 2003 added the **"Microsoft Enhanced RSA and AES Cryptographic Provider"**,
@@ -2387,6 +2388,129 @@ starved thread's priority -- about four seconds; on two processors the waiter bu
 now Windows XP's lock-free code (E3); every other lock goes through `ExSpinLockAcquire` (`include/excore.h`):
 64 spins with the processor's pause hint, then SwitchToThread, which yields to any ready thread of the
 processor, and on every 16th round Sleep(1), which lets a lower-priority holder run.
+
+### .NET Framework on Windows 2000: what the real installers need (2026-12-22, in progress)
+The .NET Framework installers the user supplied (`dotnetfx.exe` 2.0, `NetFx20SP1_x86.exe`, `dotnetfx3.exe` 3.0,
+`dotNetFx40_Full_x86_ia64.exe` 4.0) were run silently on a copy of an acceptance machine (Windows 2000 SP4 + Update
+Rollup 1 + ExWrapper + Office 2010), the 3.0 and 4.0 setups through ExWrapper's Windows XP SP3 presentation
+(ExCompatCfg / ExSpoof), as a user would; then the Frameworks' own C# compilers built and ran
+`test/dotnet/NetHello.cs` (console: collections, invariant formatting, UTF-8, files, the thread pool, exception
+unwinding, garbage collection), `NetForms.cs` (Windows Forms: controls, painting, GDI+) and `NetWpf.cs` (WPF: layout,
+composition, RenderTargetBitmap). The archive's `5) add NetFx3SP1.reg` -- a registry file that pretends .NET
+Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is not used: .NET 3.5 needs the real
+3.0 SP1 (in the full `dotnetfx35.exe`), which the archive does not hold.
+
+- **.NET Framework 2.0 SP1: installs and runs.** (2.0 RTM's own `install.exe` answered 4121; the SP1 package installs
+  2.0 with SP1 by itself.) csc.exe 2.0.50727.1433 compiles; NETHELLO 7 of 7, NETFORMS 6 of 6.
+- **.NET Framework 4.0: its setup now runs, and stops at its WIC prerequisite.** It first could not start -- "The
+  procedure entry point EnumerateTraceGuids could not be located in the dynamic link library ADVAPI32.dll" (its
+  SetupEngine.dll imports it): now Windows XP's EnumerateTraceGuids (`exadvapi_traceguids.c`, below; acceptance run
+  #82: TRACEGT 25 of 25 on Windows 2000, as on Windows XP SP3). Its setup then read its package description through
+  MSXML 3's DOMDocument30 -- on the lab machine registered from an earlier test data disk (`\XPMSXML3`,
+  OFFICE_INSTALL.md), so "Class not registered"; with Windows 2000's own msxml3.dll registered again (as on a
+  user's machine) the setup checks its blockers, verifies every package signature and starts netfx_Core_x86.msi,
+  whose launch condition stops it: "You must install the 32-bit Windows Imaging Component (WIC) before you run
+  Setup" (CA_Block_WIC_NotPresent_x86, 1603). The .NET 4 package carries no WIC; it is the one .NET 3.0 installs.
+- **.NET Framework 3.0: 1603 in the Windows Imaging Component package** (`WIC_X86_ENU.exe`) -- the gate of 3.0 and
+  4.0 alike. WIC is installed by Microsoft's Package Installer (update.exe 6.3.4.0), which reads the system's
+  version and, on Windows XP or later, resolves setupapi's functions by the names Windows XP gave them
+  (pSetupStringTable*, pSetupGetFileTitle, pSetupVerifyCatalogFile, pSetupInstallCatalog, pSetupGetRealSystemTime,
+  SetupVerifyInfFileW; its LoadFunctions, read with its symbols); Windows 2000's setupapi exports most of the same
+  code under its older names, so "InitializeCustomStringTable: Failed to create a custom string table". Now
+  **setupapi's Windows XP names** (below); the WIC / 3.0 / 4.0 runs with them are the next result.
+- **WCF's registration needs the HTTP Server API.** `System.ServiceModel.Install` (3.0, managed) and
+  `ServiceModelReg.exe` (4.0, native, a static import of httpapi.dll) reserve `http://+:80/Temporary_Listen_Addresses/`
+  with HttpInitialize(HTTP_INITIALIZE_CONFIG) / HttpSetServiceConfiguration; 4.0's ServiceModelReg stops with an error
+  when that fails (CHttpNamespaceReservationInstaller::Run). Windows 2000 has no httpapi.dll; Windows XP SP2's
+  (reverse-engineered with its symbols) keeps the configuration in the registry
+  (`Services\HTTP\Parameters\{UrlAclInfo,SslBindingInfo,ListenOnlyList}`) but initializes it only with the HTTP
+  driver's control channel open (`\Device\Http\Control`, http.sys started by the service controller). OPEN: Windows
+  XP's HTTP Server API -- the kernel HTTP listener http.sys or a service doing its work -- is a project of its own.
+- **WPF's milcore.dll (3.0) and WPFFontCache_v0400.exe (4.0) import rpcrt4's RpcServerUnregisterIfEx.** Windows XP's
+  (rpcrt4 77EB8FE1): RpcServerUnregisterIf(IfSpec, MgrType, wait for calls), then the interface's strict context
+  handles destroyed on every address -- run down first when asked (DestroyContextHandlesForGuard with the guard
+  &RPC_SERVER_INTERFACE.InterfaceId, the same guard Windows 2000's NDR gives strict context handles). Windows 2000
+  keeps a server's context handles per association (the NDR's association context: a mutex and a list of 72-byte
+  records with the guard at +10h and the rundown routine at +0Ch); the walk over the server's addresses and
+  associations is the remaining work. OPEN.
+
+**EnumerateTraceGuids** (`modules/exadvapi/exadvapi_traceguids.c`). Windows XP's code (advapi32 77E2AE59): the
+caller's array checked inside an exception handler (ERROR_INVALID_PARAMETER, ERROR_NOACCESS for an unreadable array),
+the registered GUIDs and their properties asked for with room for 100 and again with room for all, every
+WMI_GUIDTYPE_TRACECONTROL record copied while there is room (ERROR_MORE_DATA beyond), the count in *GuidCount, the
+answer as the last error. Windows XP asks its kernel (IOCTL 0x224160, WmipEnumerateGuids /
+WmipGetGuidPropertiesFromGuidEntry); Windows 2000's registration authority for WMI and event tracing is the WMI
+service, wmicore.dll in services.exe, and its GUID enumeration (procedure 6 of interface
+3ba0ffc0-93fc-11d0-a4ec-00a0c9062910 on ncacn_np:[\pipe\ntsvcs], the one Windows 2000's WmiEnumerateGuids calls)
+already computes each GUID's record by the same rules as XP's kernel -- Windows 2000's advapi32 merely asks for no
+records. ExAdvapi opens a session (procedure 0), asks for the GUIDs with their records (procedure 6) and closes the
+session (procedure 1), the three requests marshalled by hand in NDR over the RPC runtime's message interface; the
+logger id 0xFFFF, which wmicore writes as 0xFFFFFFFF, is given as Windows XP gives it. The exception guard is
+ExCore's new ExCoreGuardedCall (a __try / __except around a routine). `test/tracegtest.c` (TRACEGT.EXE): two
+providers of its own registered, one enabled in a trace session of its own (flags 5, level 4), every record and
+answer checked at each step -- Windows XP SP3: 25 of 25 (the session's logger id 2; XP's kernel keeps a GUID's
+entry listed for a while after its last registration is gone, which the test reports rather than judges).
+
+**setupapi's Windows XP names** (`modules/exsetup/`, `tools/augment_sysrepl_office.py` SYNONYMS / FORWARDERS /
+REDIRECTS, the recipe's new `synonym` record). Windows XP SP3's setupapi (5.1.2600.5512) exports 87 names Windows
+2000's (5.0.2195.6622) lacks. About fifty are Windows 2000's own private exports renamed with a "pSetup" prefix;
+each pair was compared function by function with Microsoft's symbols for both builds (calls, constants, data
+layouts, argument bytes -- the compiler is what differs: hot-patch prologues, SEH helpers, the string table moved
+into helper functions, its lock taken through LockPrivateResource instead of an inline WaitForMultipleObjects).
+34 of them are now **second names of Windows 2000's own functions** in the augmented setupapi -- a new recipe record,
+`synonym ORDINAL MODE NAME ORIGINAL`, a named export at the original export's code address (the installer's
+augmenter, `exaugment.c`, applies it like a forwarder: a name the DLL has wins, a missing original fails the DLL;
+`test/host/exaugment_hosttest.py` holds it to the build's DLLs and to synthetic cases): the pSetupStringTable*
+family (13), pSetupMalloc / pSetupFree / pSetupRealloc (the private heap: Windows XP's MyMalloc / MyFree are other,
+LocalAlloc-based functions kept for old callers), pSetupDuplicateString, pSetupMultiByteToUnicode /
+UnicodeToMultiByte, pSetupCaptureAndConvertAnsiArg, pSetupFreeStringArray, pSetupConcatenatePaths,
+pSetupAppendStringToMultiSz, pSetupDoesUserHavePrivilege, pSetupEnablePrivilege, pSetupOpenAndMapFileForRead /
+UnmapAndCloseFile, pSetupGetInfSections, pSetupInfIsFromOemLocation, pSetupGetFileTitle,
+pSetupCenterWindowRelativeToParent, pSetupOutOfMemory, pSetupAcquireSCMLock, pSetupRetrieveServiceConfig. So one
+allocator and one string-table implementation serve every name, as on Windows XP. (ExSetup's own string table and
+helpers, which no program could reach, are gone.)
+
+The functions whose code Windows XP changed are **ExSetup's, each Windows XP SP3's code**: pSetupVerifyCatalogFile
+(setupapi's global flags, then WinVerifyTrust under the driver-signing policy with Windows XP's 12-field
+WINTRUST_DATA), pSetupInstallCatalog (the global flags; CryptCATAdminAddCatalog under the new base name through
+setupapi's own allocator; ERROR_ALREADY_EXISTS is success, with the installed path resolved as Windows XP's
+CryptCATAdminResolveCatalogPath joins it -- Windows 2000's wintrust lacks that export but builds the same directory,
+system directory + CatRoot + subsystem GUID; the path copied with a bound), pSetupModifyGlobalFlags and
+pSetupSetGlobalFlags (Windows 2000's own pSetupSetGlobalFlags is repointed at ExSetup, its original kept at alias
+1100: Windows XP pins PSPGF_MINIMAL_EMBEDDED | PSPGF_NO_SCE_EMBEDDED -- its GlobalSetupFlagsOverride starts as
+0xC0 -- so no caller can switch "embedded" on and skip the catalog checks; found when the test showed Windows XP
+refusing the bit), SetupGetNonInteractiveMode / SetupSetNonInteractiveMode (now on Windows 2000 setupapi's own
+PSPGF_NONINTERACTIVE, which its dialogs already obey -- the former ExSetup kept a private flag nothing read),
+pSetupIsUserAdmin (Windows XP's AccessCheck against a descriptor granting only BUILTIN\Administrators, so a
+deny-only group does not count) and **pSetupGetRealSystemTime**, Windows XP's driver-signing policy channel: a
+query returns the time with the policy hidden in wMilliseconds, a request keyed with the machine's seed sets it.
+Windows XP guards the two Policy bytes with an MD5 hash and the seed (PrivateHash) and puts back any value whose
+hash does not match; Windows 2000 keeps the same bytes unguarded -- its own Driver Signing dialog writes them and
+its setupapi reads them directly -- so checking Windows XP's hash would undo every choice made in Windows 2000's
+dialog. ExSetup reports the policy exactly as Windows 2000's setupapi reads it (GetCurrentDriverSigningPolicy's
+machine half) and writes a requested one where that dialog keeps it.
+`test/xpsetupapitest.c` (XPSETUPT.EXE): every name resolved and called through setupapi -- the string table
+(interning, both lookups, the lower-cased text, extra data, the enumeration, a duplicate), the helpers, the mapped
+file, the OEM-location test, a service's configuration, the privileges, the global flags (the embedded bits
+pinned), both catalog functions (a system catalog verified as setupapi's own VerifyCatalogFile answers, the
+autofail flag, a file that is no catalog not installed) and the policy channel against the registry -- Windows XP
+SP3: 93 of 93.
+
+OPEN in setupapi: SetupVerifyInfFileA/W (Windows XP's INF signature check through setupapi's own INF loading and
+VerifyDeviceInfFile, with the signer's name and version; Package Installer uses it only for device INFs); the
+seed of the policy channel (Windows XP's setup writes HKLM\SYSTEM\WPA\PnP "seed"; until ExWrapper's installer
+writes one, set requests are not taken, as on Windows XP Embedded); the renamed functions not yet compared to the
+end (pSetupRegistryDelnode, pSetupGetVersionInfoFromImage, pSetupQueryMultiSzValueToArray,
+pSetupSetArrayToMultiSzValue, pSetupAddTagToGroupOrderListEntry, pSetupAddMiniIconToList,
+pSetupShouldDeviceBeExcluded: Windows XP moved their bodies into new internal functions); the changed ones
+(pSetupVerifyFile, pSetupHandleFailedVerification -- Windows XP's adds logging, the application-compatibility
+database and Windows File Protection checks --, pSetupInstallStopEx, pSetupGetCurrentDriverSigningPolicy); Windows
+XP's new setupapi.log engine (pSetupWriteLogEntry / pSetupWriteLogError, CreateLogContext); and the rest of
+Windows XP's additions (the CM_*_Custom_Property and SetupDi*RegistryProperty families, file-queue flags and
+counts, SetupUninstallOEMInf, SetupEnumInfSections, SetupGetFileCompressionInfoEx, SetupPrepareQueueForRestore,
+SetupDiSetDeviceInterfaceDefault, CMP_GetBlockedDriverInfo, CMP_GetServerSideDeviceInstallFlags,
+CM_Is_Version_Available, pSetupInfCacheBuild, pSetupSetNoDriverPrompts); wintrust's CryptCATAdminResolveCatalogPath
+as an export of its own.
 
 ---
 

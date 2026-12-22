@@ -561,7 +561,12 @@ FORWARDERS = {
         # SaferGetLevelInformation -- the same functions, as in XP's advapi32.
         "MD4Init", "MD4Update", "MD4Final", "MD5Init", "MD5Update", "MD5Final",
         "A_SHAInit", "A_SHAUpdate", "A_SHAFinal", "RegSaveKeyExW", "RegSaveKeyExA", "IsTokenUntrusted",
-        "CreateCodeAuthzLevel", "CloseCodeAuthzLevel", "GetInformationCodeAuthzLevelW")],
+        "CreateCodeAuthzLevel", "CloseCodeAuthzLevel", "GetInformationCodeAuthzLevelW",
+        # Windows XP's EnumerateTraceGuids (exadvapi_traceguids.c): XP's code
+        # over Windows 2000's WMI service, whose GUID enumeration computes the
+        # same per-GUID trace properties as XP's kernel; .NET Framework 4's
+        # setup engine (SetupEngine.dll) imports it.
+        "EnumerateTraceGuids")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     # shlwapi: only functions the machine's shlwapi lacks. Those it has at
@@ -785,6 +790,18 @@ FORWARDERS = {
     # Windows XP's DEVMODE check (modules/exspool/). Looked up by name.
     "WINSPOOL.DRV": [(name, "ExSpool." + name) for name in (
         "IsValidDevmodeW", "IsValidDevmodeA")],
+    # Windows XP SP3's setupapi functions whose code Windows XP changed or
+    # added (modules/exsetup/exsetup.c, each read from setupapi 5.1.2600.5512
+    # with its symbols): the catalog verification and installation that obey
+    # setupapi's global flags, the driver-signing policy channel, the global
+    # flag editor and the non-interactive switch built on it, and the
+    # administrator test by access check. Looked up by name (Microsoft's
+    # Package Installer, update.exe, resolves them with GetProcAddress once it
+    # reads Windows XP's version). The functions Windows XP merely renamed are
+    # SYNONYMS below.
+    "SETUPAPI.DLL": [(name, "ExSetup." + name) for name in (
+        "pSetupVerifyCatalogFile", "pSetupInstallCatalog", "pSetupGetRealSystemTime", "pSetupModifyGlobalFlags",
+        "SetupGetNonInteractiveMode", "SetupSetNonInteractiveMode", "pSetupIsUserAdmin")],
     # Windows XP SP3's own ordinals (activeds 5.1.2600.5512), both free in
     # the Windows 2000 table: InfoPath imports #30 by ordinal.
     "ACTIVEDS.DLL": [(name, "ExAds." + name, ordinal) for ordinal, name in (
@@ -905,6 +922,71 @@ ORDINAL_NAMES = {
         (7, "SHAllocShared"), (8, "SHLockShared"), (9, "SHUnlockShared"), (10, "SHFreeShared"),
         (14, "GetAcceptLanguagesA"), (15, "GetAcceptLanguagesW"), (29, "IsCharSpaceW"),
         (155, "StrCmpCA"), (156, "StrCmpCW"), (157, "StrCmpICA"), (158, "StrCmpICW")],
+}
+
+# Windows XP's names for functions Windows 2000 exports under ANOTHER name, as
+# (Windows XP's name, Windows 2000's name): a second name for the very code
+# (tools/extend_pe_exports.py's named code alias; the recipe's "synonym").
+#  * setupapi -- Windows XP renamed about fifty of Windows 2000's private
+#    setupapi exports with a "pSetup" prefix (setupapi 5.1.2600.5512 against
+#    5.0.2195.6622, both read with Microsoft's symbols): StringTableInitialize
+#    became pSetupStringTableInitialize, MyMalloc pSetupMalloc, MyGetFileTitle
+#    pSetupGetFileTitle, and so on. Each pair below was compared function by
+#    function -- the same calls, constants, data layout and argument bytes;
+#    what differs is the compiler (Windows XP's hot-patch prologues, SEH
+#    helpers, the string-table code moved into helper functions, its lock
+#    taken through a helper instead of an inline WaitForMultipleObjects, its
+#    MessageBox through the fusion wrapper). The names therefore reach
+#    Windows 2000's own functions, as on Windows XP where both are one
+#    function; and the family stays one allocator and one string-table
+#    implementation (a string table made through one name is used through
+#    the others, memory from pSetupDuplicateString is freed by pSetupFree).
+#    The functions whose code Windows XP changed are not here: they are
+#    ExSetup's (FORWARDERS above), or still open (pSetupVerifyFile,
+#    pSetupHandleFailedVerification, pSetupInstallStopEx,
+#    pSetupGetCurrentDriverSigningPolicy: DEFERRED_LOWLEVEL.md); nor are the
+#    renamed ones whose comparison is not finished (pSetupRegistryDelnode,
+#    pSetupGetVersionInfoFromImage, pSetupQueryMultiSzValueToArray,
+#    pSetupSetArrayToMultiSzValue, pSetupAddTagToGroupOrderListEntry,
+#    pSetupAddMiniIconToList, pSetupShouldDeviceBeExcluded: Windows XP moved
+#    their bodies into new internal functions, to be read before they are
+#    named).
+SYNONYMS = {
+    "SETUPAPI.DLL": [
+        ("pSetupStringTableAddString", "StringTableAddString"),
+        ("pSetupStringTableAddStringEx", "StringTableAddStringEx"),
+        ("pSetupStringTableDestroy", "StringTableDestroy"),
+        ("pSetupStringTableDuplicate", "StringTableDuplicate"),
+        ("pSetupStringTableEnum", "StringTableEnum"),
+        ("pSetupStringTableGetExtraData", "StringTableGetExtraData"),
+        ("pSetupStringTableInitialize", "StringTableInitialize"),
+        ("pSetupStringTableInitializeEx", "StringTableInitializeEx"),
+        ("pSetupStringTableLookUpString", "StringTableLookUpString"),
+        ("pSetupStringTableLookUpStringEx", "StringTableLookUpStringEx"),
+        ("pSetupStringTableSetExtraData", "StringTableSetExtraData"),
+        ("pSetupStringTableStringFromId", "StringTableStringFromId"),
+        ("pSetupStringTableStringFromIdEx", "StringTableStringFromIdEx"),
+        ("pSetupGetFileTitle", "MyGetFileTitle"),
+        ("pSetupMalloc", "MyMalloc"),
+        ("pSetupFree", "MyFree"),
+        ("pSetupRealloc", "MyRealloc"),
+        ("pSetupDuplicateString", "DuplicateString"),
+        ("pSetupMultiByteToUnicode", "MultiByteToUnicode"),
+        ("pSetupUnicodeToMultiByte", "UnicodeToMultiByte"),
+        ("pSetupCaptureAndConvertAnsiArg", "CaptureAndConvertAnsiArg"),
+        ("pSetupFreeStringArray", "FreeStringArray"),
+        ("pSetupConcatenatePaths", "ConcatenatePaths"),
+        ("pSetupAppendStringToMultiSz", "AppendStringToMultiSz"),
+        ("pSetupDoesUserHavePrivilege", "DoesUserHavePrivilege"),
+        ("pSetupEnablePrivilege", "EnablePrivilege"),
+        ("pSetupOpenAndMapFileForRead", "OpenAndMapFileForRead"),
+        ("pSetupUnmapAndCloseFile", "UnmapAndCloseFile"),
+        ("pSetupGetInfSections", "SetupGetInfSections"),
+        ("pSetupInfIsFromOemLocation", "InfIsFromOemLocation"),
+        ("pSetupCenterWindowRelativeToParent", "CenterWindowRelativeToParent"),
+        ("pSetupOutOfMemory", "OutOfMemory"),
+        ("pSetupAcquireSCMLock", "AcquireSCMLock"),
+        ("pSetupRetrieveServiceConfig", "RetrieveServiceConfig")],
 }
 
 # advapi32 CryptoAPI exports repointed at ExAdvapi's dispatcher. The ORDER is a
@@ -1144,6 +1226,20 @@ WTSAPI32_FIRST_ALIAS = 1100
 WTSAPI32_REDIRECTS = ("WTSEnumerateSessionsW", "WTSEnumerateSessionsA",
                       "WTSQuerySessionInformationW", "WTSQuerySessionInformationA")
 
+# setupapi's pSetupSetGlobalFlags, repointed at ExSetup: Windows XP's sets the
+# flags through pSetupModifyGlobalFlags, which keeps the bits its process pins
+# -- from the start PSPGF_MINIMAL_EMBEDDED | PSPGF_NO_SCE_EMBEDDED (setupapi
+# 5.1.2600.5512's GlobalSetupFlagsOverride is initialized to 0xC0): only an
+# embedded system turns them on, at load, and no caller can. Windows 2000's
+# stores any value, so a program could switch on "embedded" and with it skip
+# Windows XP's catalog checks (exsetup_catalog.c). ExSetup applies the pins
+# and writes through the original, kept at the ordinal-only alias
+# SETUPAPI_FIRST_ALIAS + N. The ORDER is a contract with
+# EXSETUP_FIRST_ALIAS_ORDINAL in modules/exsetup/exsetup_private.h. Never
+# reorder; append only.
+SETUPAPI_FIRST_ALIAS = 1100
+SETUPAPI_REDIRECTS = ("pSetupSetGlobalFlags",)
+
 # winsrv.dll's console server initialisation, which csrss calls when it
 # starts: forwarded to the augmented ntdll's routine (above), which loads
 # ExConsrv.dll -- Windows XP's AttachConsole in the console server
@@ -1179,7 +1275,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
              "WINSRV.DLL":   [(name, "NTDLL.Ex" + name, WINSRV_FIRST_ALIAS + index)
                               for index, name in enumerate(WINSRV_REDIRECTS)],
              "WTSAPI32.DLL": [(name, "ExAdvapi." + name, WTSAPI32_FIRST_ALIAS + index)
-                              for index, name in enumerate(WTSAPI32_REDIRECTS)]}
+                              for index, name in enumerate(WTSAPI32_REDIRECTS)],
+             "SETUPAPI.DLL": [(name, "ExSetup." + name, SETUPAPI_FIRST_ALIAS + index)
+                              for index, name in enumerate(SETUPAPI_REDIRECTS)]}
 
 
 # Exports a DLL already has, repointed at a routine of tools/sysdll_routines.py
@@ -1461,6 +1559,42 @@ def name_ordinals(target, names):
     return [name for _, name in pending]
 
 
+def add_synonyms(target, synonyms, pristine_path):
+    """Give functions `target` exports under Windows 2000's names the names
+    Windows XP gave them (`synonyms` [(Windows XP's name, Windows 2000's
+    name)]), in place: each a named export at the very code address of the
+    export it renames, appended after the run the build appended to the
+    original table (pristine_path: the DLL's original, whose table size starts
+    that run). Idempotent: a name the DLL exports already must be that
+    synonym -- the original export's address -- and is left alone. Returns the
+    names added."""
+    present = export_table(target)[0]
+    pending = []
+    for new_name, original in synonyms:
+        if original not in present:
+            raise SystemExit("%s does not export %s, which %s renames" % (
+                os.path.basename(target), original, new_name))
+        if new_name in present:
+            if present[new_name][1] != present[original][1]:
+                raise SystemExit("%s exports %s, but not as %s's code" % (
+                    os.path.basename(target), new_name, original))
+            continue
+        pending.append((new_name, original))
+    if not pending:
+        return []
+    handle, temporary = tempfile.mkstemp(suffix=".dll")
+    os.close(handle)
+    try:
+        append_from = PE(open(pristine_path, "rb").read()).export_table_size()
+        extend(target, temporary, [], code_aliases=pending, append_from=append_from)
+        shutil.copymode(target, temporary)
+        shutil.move(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    return [new_name for new_name, _ in pending]
+
+
 def report_redirects(dll, target, redirects):
     redirected = apply_redirects(target, redirects)
     if redirected:
@@ -1600,6 +1734,19 @@ def main(argv):
             print("%-13s +%d names for ordinal-only exports: %s" % (dll, len(named), ", ".join(named)))
         else:
             print("%-13s names up to date" % dll)
+    for dll, synonyms in SYNONYMS.items():
+        target = os.path.join(sysrepl, dll)
+        if dll not in pristine:
+            raise SystemExit("%s: give the pristine %s (see the usage) -- a synonym is placed after the "
+                             "original table" % (dll, dll.lower()))
+        if not os.path.exists(target):
+            shutil.copyfile(pristine[dll], target)
+            print("%-13s joins the set (from %s)" % (dll, pristine[dll]))
+        added = add_synonyms(target, synonyms, pristine[dll])
+        if added:
+            print("%-13s +%d Windows XP names for its own functions: %s" % (dll, len(added), ", ".join(added)))
+        else:
+            print("%-13s synonyms up to date" % dll)
     return 0
 
 

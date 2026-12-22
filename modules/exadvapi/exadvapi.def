@@ -235,3 +235,6 @@ EXPORTS
     ExAdvapiCryptSignHashW=ExAdvapiCryptSignHashW
     ExAdvapiCryptVerifySignatureA=ExAdvapiCryptVerifySignatureA
     ExAdvapiCryptVerifySignatureW=ExAdvapiCryptVerifySignatureW
+    ; Windows XP's EnumerateTraceGuids over Windows 2000's WMI service
+    ; (exadvapi_traceguids.c; .NET Framework 4's setup engine imports it)
+    EnumerateTraceGuids=ExAdvapiEnumerateTraceGuids
