@@ -27,7 +27,7 @@
       in the Winsock name space catalog, as XP lists its own (Section 10f,
       exnlareg.c); the service half runs in ExSvcHost.
     * ExWrapper's kernel-mode part, ExNtos.sys -> system32\drivers, the
-      system-start kernel driver service "ExNtos": what Windows XP's kernel
+      boot-start kernel driver service "ExNtos": what Windows XP's kernel
       does for every program that no user-mode code can do (Windows XP's
       processor feature SSE2 in the shared user data, Windows XP's kernel
       exports for XP drivers; Section 10g).
@@ -3628,22 +3628,31 @@ static void RemoveNetworkLocationAwareness(void)
 
   What Windows XP's kernel does for every program and no user-mode code can
   do in its place (modules/exntos/exntos.c): today Windows XP's processor
-  feature SSE2 in the shared user data (DEFERRED_LOWLEVEL.md, A9). The
+  feature SSE2 in the shared user data (DEFERRED_LOWLEVEL.md, A9), Windows
+  XP's kernel exports for drivers built for Windows XP (A19, A21), ... The
   driver goes to system32\drivers and is registered as the kernel driver
-  service "ExNtos", started by the system (SERVICE_SYSTEM_START: loaded during
-  every boot, before the first program starts), and started at once so this
+  service "ExNtos", a boot-start driver (SERVICE_BOOT_START: the OS loader
+  loads it with the boot drivers, every boot), and started at once so this
   session has it too. On an upgrade the running driver is stopped first -- it
   then puts back what it set -- so the new file replaces the old one, and
   started again.
 
-  The service is placed in the load order group "System Reserved", the first
-  group of Windows 2000's ServiceGroupOrder (and of Windows XP's): the kernel
-  starts the system-start drivers group by group, and a driver built for
-  Windows XP that the system starts in a later group -- Kaspersky
+  Boot start, in the load order group "System Reserved" -- the first group of
+  Windows 2000's ServiceGroupOrder (and of Windows XP's) -- because Windows
+  XP's names must be in the kernel's tables before the kernel loads any
+  driver built for Windows XP: the kernel binds a driver's imports when it
+  loads it, and loads the system-start drivers group by group (Kaspersky
   Anti-Virus's file system filter in "FSFilter Activity Monitor", its hooking
-  driver in "Port" -- binds the Windows XP names ExNtos publishes only if
-  ExNtos ran first. An upgrade moves an earlier installation's service into
-  the group.
+  driver in "Port") and the Plug and Play drivers as it finds their devices
+  -- the class filters among them (Kaspersky's keyboard and mouse filters, a
+  driver that does not load there leaves the keyboard without its stack).
+  The kernel starts the boot drivers before all of these; ExNtos publishes
+  what needs no file in its DriverEntry and the rest in the boot-driver
+  reinitialization, still before them (modules/exntos/exntos.c), and starts
+  the boot drivers built for Windows XP that the OS loader -- which binds
+  boot drivers against the kernel's file -- left out
+  (exntos_bootdrivers.c). An upgrade moves an earlier installation's service
+  to boot start, into the group.
 
   Once the driver has put Windows XP's fast system calls in service it cannot
   be stopped until the restart, as Windows XP's kernel keeps its own
@@ -3656,9 +3665,9 @@ static void RemoveNetworkLocationAwareness(void)
   program's is left alone. The uninstall stops ExWrapper's driver, deletes
   its service and removes the file (at the restart, should Windows still hold
   it). A driver that cannot be stopped is first set to SERVICE_DISABLED: the
-  kernel starts system-start drivers itself, before the service control
-  manager deletes a service marked for deletion, so without that the restart
-  would load it once more and keep its file from being deleted.
+  OS loader starts boot drivers itself, before the service control manager
+  deletes a service marked for deletion, so without that the restart would
+  load it once more and keep its file from being deleted.
 ===========================================================================*/
 #define EXNTOS_SERVICE_NAME         L"ExNtos"
 #define EXNTOS_DISPLAY_NAME         L"ExWrapper kernel additions"
@@ -3673,7 +3682,7 @@ static void RemoveNetworkLocationAwareness(void)
 #define SC_MANAGER_ALL_ACCESS_      0x000F003FUL
 #define SERVICE_ALL_ACCESS_         0x000F01FFUL
 #define SERVICE_KERNEL_DRIVER_      0x00000001UL
-#define SERVICE_SYSTEM_START_       0x00000001UL
+#define SERVICE_BOOT_START_         0x00000000UL
 #define SERVICE_DISABLED_           0x00000004UL
 #define SERVICE_NO_CHANGE_          0xFFFFFFFFUL
 #define SERVICE_ERROR_NORMAL_       0x00000001UL
@@ -3739,12 +3748,12 @@ static void InstallKernelDriver(HKEY record)
     copied = CopyOne(source, target);
     if (copied && service == 0)
         service = CreateServiceW(manager, EXNTOS_SERVICE_NAME, EXNTOS_DISPLAY_NAME, SERVICE_ALL_ACCESS_,
-                                 SERVICE_KERNEL_DRIVER_, SERVICE_SYSTEM_START_, SERVICE_ERROR_NORMAL_,
+                                 SERVICE_KERNEL_DRIVER_, SERVICE_BOOT_START_, SERVICE_ERROR_NORMAL_,
                                  EXNTOS_IMAGE_PATH, EXNTOS_LOAD_ORDER_GROUP, 0, 0, 0, 0);
     else if (service != 0 &&
-             !ChangeServiceConfigW(service, SERVICE_NO_CHANGE_, SERVICE_NO_CHANGE_, SERVICE_NO_CHANGE_, 0,
+             !ChangeServiceConfigW(service, SERVICE_NO_CHANGE_, SERVICE_BOOT_START_, SERVICE_NO_CHANGE_, 0,
                                    EXNTOS_LOAD_ORDER_GROUP, 0, 0, 0, 0, 0))
-        TrustLog("kernel driver: ExNtos could not be moved into its load order group");
+        TrustLog("kernel driver: ExNtos could not be made a boot driver of its load order group");
     if (service != 0) {
         /* Started (again) also when an upgrade could not copy the new file:
            the machine then keeps the driver it had. */

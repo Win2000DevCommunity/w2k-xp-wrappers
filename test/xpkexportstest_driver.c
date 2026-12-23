@@ -968,7 +968,7 @@ __declspec(dllimport) BOOLEAN   __stdcall  KeAreApcsDisabled(void);
 __declspec(dllimport) PVOID     __stdcall  PsReferencePrimaryToken(PVOID process);
 __declspec(dllimport) void      __stdcall  PsDereferencePrimaryToken(PVOID token);
 __declspec(dllimport) void      __stdcall  PsDereferenceImpersonationToken(PVOID token);
-__declspec(dllimport) NTSTATUS  __stdcall  PsSetLoadImageNotifyRoutine(PVOID routine);
+/* PsSetLoadImageNotifyRoutine: exntos.h. */
 __declspec(dllimport) NTSTATUS  __stdcall  PsRemoveLoadImageNotifyRoutine(PVOID routine);
 __declspec(dllimport) NTSTATUS  __stdcall  PsSetCreateThreadNotifyRoutine(PVOID routine);
 __declspec(dllimport) NTSTATUS  __stdcall  PsRemoveCreateThreadNotifyRoutine(PVOID routine);
@@ -1230,7 +1230,7 @@ static void TestRtl(void)
   The process and thread accessors, about the calling program.
 --------------------------------------------------------------------------*/
 static volatile LONG g_imageNotifications, g_threadNotifications;
-static void __stdcall CountImageNotification(PVOID name, HANDLE processId, PVOID info)
+static void __stdcall CountImageNotification(UNICODE_STRING *name, HANDLE processId, EXN_IMAGE_INFO *info)
 {
     (void)name; (void)processId; (void)info;
     InterlockedIncrement(&g_imageNotifications);
@@ -1307,7 +1307,7 @@ static void TestProcessAccessors(void)
     } else {
         Check(FALSE, "ps-thread-notify-set", (ULONG)status);
     }
-    status = PsSetLoadImageNotifyRoutine((PVOID)CountImageNotification);
+    status = PsSetLoadImageNotifyRoutine(CountImageNotification);
     Check(NT_SUCCESS(status), "ps-image-notify-set", (ULONG)status);
     if (NT_SUCCESS(status)) {
         status = PsRemoveLoadImageNotifyRoutine((PVOID)CountImageNotification);

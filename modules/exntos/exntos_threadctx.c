@@ -47,16 +47,21 @@
  * CONTEXT: its PspGetContext / PspSetContext (around KeContextFromKframes /
  * KeContextToKframes, which flush the live floating-point state, handle V86
  * and edited frames, the debug and extended registers). Neither is exported;
- * both are found, when the driver starts, inside Windows 2000's own
- * PspGetSetContextSpecialApc, which is found inside NtGetContextThread (the
- * routine address NtGetContextThread pushes for KeInitializeApc), each step
- * checked against Windows 2000's exact instructions; the size of the base
- * trap frame area comes from the same routine (its "sub eax, 29Ch"), the
- * KTHREAD.TrapFrame offset from the exported KeRaiseUserException. Windows
- * 2000's PspGetSetContextSpecialApc itself always takes the base frame; the
- * routine here takes Windows XP's choice. When anything is not found as
- * expected the two routines are not published (exntos_exports.c lists them
- * in "WithheldExports").
+ * both are found inside Windows 2000's own PspGetSetContextSpecialApc, which
+ * is found inside NtGetContextThread (the routine address NtGetContextThread
+ * pushes for KeInitializeApc), each step checked against Windows 2000's
+ * exact instructions; the size of the base trap frame area comes from the
+ * same routine (its "sub eax, 29Ch"). NtGetContextThread is reached through
+ * its service number, which is read from ntdll.dll on first need
+ * (exntos_services.c: the driver starts before the boot volume can be
+ * read), so the two routines are found on first need too -- by the first
+ * call, at the latest by the driver's reinitialization routine (exntos.c); a
+ * call that comes before they can be found fails with STATUS_UNSUCCESSFUL.
+ * The KTHREAD.TrapFrame offset comes from the exported KeRaiseUserException
+ * when the driver starts; when it is not found as expected the two routines
+ * are not published (exntos_exports.c lists them in "WithheldExports").
+ * Windows 2000's PspGetSetContextSpecialApc itself always takes the base
+ * frame; the routine here takes Windows XP's choice.
  *============================================================================*/
 #include "exntos.h"
 #include "exntos_layout.h"
@@ -103,10 +108,13 @@ typedef void (__stdcall *PSP_GET_CONTEXT)(PVOID trapFrame, PVOID exceptionFrame,
 typedef void (__stdcall *PSP_SET_CONTEXT)(PVOID trapFrame, PVOID exceptionFrame, EXN_THREAD_CONTEXT *context,
                                           CHAR mode);
 
-static PSP_GET_CONTEXT g_pspGetContext;
-static PSP_SET_CONTEXT g_pspSetContext;
-static ULONG           g_baseTrapFrameDistance;     /* InitialStack - this = the base trap frame   */
-static ULONG           g_threadTrapFrameOffset;     /* KTHREAD.TrapFrame                           */
+/* Found on first need (see ON WINDOWS 2000); g_pspGetContext is stored
+   last, so whoever finds it set finds the other two set. */
+static PSP_GET_CONTEXT volatile g_pspGetContext;
+static PSP_SET_CONTEXT volatile g_pspSetContext;
+static ULONG volatile           g_baseTrapFrameDistance;    /* InitialStack - this = the base trap frame */
+static ULONG                    g_threadTrapFrameOffset;    /* KTHREAD.TrapFrame (DriverEntry)           */
+static BOOLEAN                  g_trapFrameOffsetKnown;
 
 /*----------------------------------------------------------------------------
  * Finding Windows 2000's routines.
@@ -153,6 +161,7 @@ static BOOLEAN ReadApcRoutine(const UCHAR *routine)
 {
     const UCHAR *branch = routine + APC_ROUTINE_BRANCH_AT;
     const UCHAR *setCall, *getCall;
+    PSP_GET_CONTEXT getRoutine;
 
     if (!BytesMatch(routine, kApcRoutineHead, sizeof(kApcRoutineHead)) ||
         !BytesMatch(routine + APC_ROUTINE_TEST_AT, kSetOperationTest, sizeof(kSetOperationTest)))
@@ -170,7 +179,8 @@ static BOOLEAN ReadApcRoutine(const UCHAR *routine)
         return FALSE;
     g_baseTrapFrameDistance = *(const ULONG *)(routine + APC_ROUTINE_DISTANCE_AT);
     g_pspSetContext = (PSP_SET_CONTEXT)RelativeCallTarget(setCall + sizeof(kSetCall) - 1);
-    g_pspGetContext = (PSP_GET_CONTEXT)RelativeCallTarget(getCall + sizeof(kGetCall) - 1);
+    getRoutine = (PSP_GET_CONTEXT)RelativeCallTarget(getCall + sizeof(kGetCall) - 1);
+    InterlockedExchange((volatile LONG *)&g_pspGetContext, (LONG)(ULONG_PTR)getRoutine);   /* last */
     return TRUE;
 }
 
@@ -217,18 +227,29 @@ static BOOLEAN FindTrapFrameOffset(void)
     return FALSE;
 }
 
-/* From DriverEntry (after ExnLearnSystemServices). */
+/* From DriverEntry: what memory alone can tell. */
 void ExnStartThreadContexts(void)
 {
-    if (!FindTrapFrameOffset() || !FindContextRoutines()) {
-        g_pspGetContext = NULL;
-        g_pspSetContext = NULL;
-    }
+    g_trapFrameOffsetKnown = FindTrapFrameOffset();
 }
 
+/* Whether the two routines can be published (the rest is found on first
+   need). */
 BOOLEAN ExnThreadContextAvailable(void)
 {
-    return g_pspGetContext != NULL && g_pspSetContext != NULL;
+    return g_trapFrameOffsetKnown;
+}
+
+/* Whether Windows 2000's context routines are known, finding them now if
+   they are not (the search only reads the kernel's code; two threads that
+   search at once find and store the same addresses). FALSE before
+   NtGetContextThread's number can be read, or when the code is not Windows
+   2000's as expected. */
+BOOLEAN ExnEnsureThreadContextRoutines(void)
+{
+    if (g_pspGetContext != NULL) return TRUE;
+    if (!g_trapFrameOffsetKnown) return FALSE;
+    return FindContextRoutines();
 }
 
 /*----------------------------------------------------------------------------
@@ -319,6 +340,7 @@ NTSTATUS __stdcall ExnPsGetContextThread(PVOID thread, EXN_THREAD_CONTEXT *threa
         status = (NTSTATUS)_exception_code();
     }
     if (!NT_SUCCESS(status)) return status;
+    if (!ExnEnsureThreadContextRoutines()) return STATUS_UNSUCCESSFUL;
 
     PrepareOperation(&operation, mode);
     operation.Context.ContextFlags = contextFlags;
@@ -350,5 +372,6 @@ NTSTATUS __stdcall ExnPsSetContextThread(PVOID thread, EXN_THREAD_CONTEXT *threa
         status = (NTSTATUS)_exception_code();
     }
     if (!NT_SUCCESS(status)) return status;
+    if (!ExnEnsureThreadContextRoutines()) return STATUS_UNSUCCESSFUL;
     return RunInThread(thread, &operation, TRUE);
 }

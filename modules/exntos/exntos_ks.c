@@ -26,8 +26,9 @@
  * ON WINDOWS 2000 (ks.sys 5.00.2195)
  * -----------------------------------
  * The same walk; Windows 2000's AVStream objects keep their public part at
- * another place (object + 30h). Both offsets are read, when the driver
- * starts, from Windows 2000's own KsGetPinFromIrp, whose code is exactly
+ * another place (object + 30h). Both offsets are read, before ks.sys's
+ * table is extended, from Windows 2000's own KsGetPinFromIrp, whose code is
+ * exactly
  *       mov eax,[esp+4] / mov eax,[eax+60h] / mov eax,[eax+18h] /
  *       mov eax,[eax+0Ch] / mov eax,[eax] / mov eax,[eax+<object>] /
  *       cmp dword ptr [eax+<type>],3 / jne / add eax,<public>
@@ -35,92 +36,22 @@
  *
  * ks.sys is a library: the kernel loads it when the first driver importing
  * it loads, and binds that driver's imports against ks.sys's export table
- * at once. For the new name to be there in time, ks.sys must already be
- * loaded, and its table extended, before such a driver starts: ExNtos.sys
- * loads it at start, as the kernel's own loader would (ZwLoadDriver through
- * a volatile service key "ExNtosKs" naming \SystemRoot\System32\drivers\
- * ks.sys, removed again at once; ks.sys's DriverEntry does nothing but
- * return success, and it has no unload routine, so it stays as a library
- * must). exntos_exports.c then extends its export table as it extends the
- * kernel's.
+ * at once. The new name must be in that table before the binding:
+ * exntos_exports.c extends ks.sys's table as it extends the kernel's -- at
+ * start when ks.sys is loaded already, otherwise from its load-image
+ * notification routine, which the kernel calls while it loads ks.sys, after
+ * ks.sys is mapped and before the driver that imports it is bound. ks.sys
+ * is thus loaded only when a driver needs it, as on Windows XP.
  *============================================================================*/
 #include "exntos.h"
 
 #define FILE_OBJECT_FS_CONTEXT          0x0C
-
-/* The kernel-streaming library and how it is loaded. */
-static const WCHAR kKsServiceKey[]   = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\ExNtosKs";
-static const WCHAR kKsServiceEnum[]  = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\ExNtosKs\\Enum";
-static const WCHAR kKsImagePath[]    = L"\\SystemRoot\\System32\\drivers\\ks.sys";
-#define SERVICE_KERNEL_DRIVER_TYPE      1
-#define SERVICE_ERROR_IGNORE_CONTROL    0
-#define REG_OPTION_VOLATILE_KEY         1
-#define KEY_ALL_ACCESS_RIGHTS           0x000F003FUL
-#define DELETE_ACCESS_RIGHT             0x00010000UL
 
 /* Where Windows 2000's AVStream objects keep their parts (from its
    KsGetPinFromIrp). */
 static ULONG   g_objectFromHeader;          /* header + this: the AVStream object */
 static ULONG   g_publicFromObject;          /* object + this: its public part     */
 static BOOLEAN g_ksOffsetsKnown;
-
-/*----------------------------------------------------------------------------
- * Loading ks.sys.
- *--------------------------------------------------------------------------*/
-static void InitializeKeyAttributes(OBJECT_ATTRIBUTES *attributes, UNICODE_STRING *name, const WCHAR *path)
-{
-    RtlInitUnicodeString(name, path);
-    attributes->Length = sizeof(*attributes);
-    attributes->RootDirectory = NULL;
-    attributes->ObjectName = name;
-    attributes->Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
-    attributes->SecurityDescriptor = NULL;
-    attributes->SecurityQualityOfService = NULL;
-}
-
-static void DeleteKeyByPath(const WCHAR *path)
-{
-    UNICODE_STRING name;
-    OBJECT_ATTRIBUTES attributes;
-    HANDLE key;
-    InitializeKeyAttributes(&attributes, &name, path);
-    if (NT_SUCCESS(ZwOpenKey(&key, DELETE_ACCESS_RIGHT, &attributes))) {
-        ZwDeleteKey(key);
-        ZwClose(key);
-    }
-}
-
-static NTSTATUS SetDwordValue(HANDLE key, const WCHAR *valueName, ULONG value)
-{
-    UNICODE_STRING name;
-    RtlInitUnicodeString(&name, valueName);
-    return ZwSetValueKey(key, &name, 0, REG_DWORD_TYPE, &value, sizeof(value));
-}
-
-/* ks.sys loaded (or found loaded already): through a volatile service key
-   that is gone again when this returns. */
-void ExnLoadKernelStreamingLibrary(void)
-{
-    UNICODE_STRING name, valueName;
-    OBJECT_ATTRIBUTES attributes;
-    HANDLE key;
-    ULONG disposition = 0;
-    NTSTATUS status;
-
-    InitializeKeyAttributes(&attributes, &name, kKsServiceKey);
-    status = ZwCreateKey(&key, KEY_ALL_ACCESS_RIGHTS, &attributes, 0, NULL, REG_OPTION_VOLATILE_KEY, &disposition);
-    if (!NT_SUCCESS(status)) return;
-    RtlInitUnicodeString(&valueName, L"ImagePath");
-    status = ZwSetValueKey(key, &valueName, 0, REG_SZ_TYPE, (PVOID)kKsImagePath, sizeof(kKsImagePath));
-    if (NT_SUCCESS(status)) status = SetDwordValue(key, L"Type", SERVICE_KERNEL_DRIVER_TYPE);
-    if (NT_SUCCESS(status)) status = SetDwordValue(key, L"ErrorControl", SERVICE_ERROR_IGNORE_CONTROL);
-    ZwClose(key);
-    /* Loaded now, or already loaded by a driver that imports it
-       (STATUS_IMAGE_ALREADY_LOADED): either way it is there. */
-    if (NT_SUCCESS(status)) ZwLoadDriver(&name);
-    DeleteKeyByPath(kKsServiceEnum);
-    DeleteKeyByPath(kKsServiceKey);
-}
 
 /*----------------------------------------------------------------------------
  * The offsets, from Windows 2000's KsGetPinFromIrp.
@@ -135,11 +66,12 @@ static const UCHAR kPinFromIrpHead[] = {
 };
 
 /* `routine` is ks.sys's KsGetPinFromIrp (exntos_exports.c finds it in the
-   loaded image's export table). */
+   loaded image's export table, each time the kernel loads ks.sys). */
 BOOLEAN ExnLearnKernelStreamingLayout(const UCHAR *routine)
 {
     ULONG index;
     const UCHAR *after;
+    g_ksOffsetsKnown = FALSE;                       /* this image's answer replaces any earlier one */
     if (routine == NULL) return FALSE;
     for (index = 0; index < sizeof(kPinFromIrpHead); index++)
         if (routine[index] != kPinFromIrpHead[index]) return FALSE;

@@ -248,10 +248,11 @@ way took their non-SSE2 code paths. Windows 2000 itself saves and restores the X
 the flag lives in the kernel's view of the shared page (0xFFDF027E; user mode sees it read-only
 at 0x7FFE027E).
 
-**Now:** ExWrapper's kernel-mode part, `ExNtos.sys` (`modules/exntos/exntos.c`), a system-start
-kernel driver (service "ExNtos", SERVICE_KERNEL_DRIVER / SERVICE_SYSTEM_START: loaded during
-kernel initialisation, before the session manager starts the first program -- so every program
-sees the entry from its first instruction, as XP's kernel sets it while it starts). It sets
+**Now:** ExWrapper's kernel-mode part, `ExNtos.sys` (`modules/exntos/exntos.c`), a kernel driver
+(service "ExNtos", SERVICE_KERNEL_DRIVER; since A22 a boot-start driver of the load order group
+"System Reserved", before that a system-start one -- either way started during kernel
+initialisation, before the session manager starts the first program, so every program sees the
+entry from its first instruction, as XP's kernel sets it while it starts). It sets
 entry 10 by Windows XP's rule, read from the processors themselves: on every active processor
 (KeSetSystemAffinityThread over KeQueryActiveProcessors) CR4.OSFXSR -- Windows 2000's own FXSR
 decision, never made without a floating-point unit, which is XP's KF_FXSR -- and CPUID leaf 1's
@@ -332,9 +333,10 @@ KiFastCallEntry on Windows 2000's own dispatcher.
 - SharedUserData->SystemCallReturn = KiFastSystemCallRet, then SystemCall = KiFastSystemCall
   (KiIntSystemCall on processors without SYSENTER, as on XP) from the machine's own ntdll, its
   three exports checked to be exactly XP's bytes; both words must still be Windows 2000's 0.
-- When: the kernel maps ntdll only after it has started the system-start drivers (PsInitSystem
-  phase 1 follows IoInitSystem), so at boot DriverEntry registers a process-creation callback
-  and the setup runs when the first process, smss, is created -- in the initialisation thread,
+- When: the kernel maps ntdll into the System process only after its boot drivers have started
+  (PsLocateSystemDll, which IoInitSystem calls between the boot and the system-start drivers;
+  ExNtos.sys is a boot driver since A22), so at boot DriverEntry registers a process-creation
+  callback and the setup runs when the first process, smss, is created -- in the initialisation thread,
   before smss runs one instruction, as XP's lookup runs in that phase -- then the callback
   removes itself; started later (the installer), the driver sets up at once. Only Windows 2000's
   kernel (PsGetVersion 5.0) is taken: the entry depends on its thread, processor-block and stack
@@ -348,9 +350,9 @@ KiFastCallEntry on Windows 2000's own dispatcher.
   as before. The installer (`exwrapsetup.c`, Section 10g): an upgrade over a driver that refuses
   to stop puts the new file in place as for any file in use (renamed aside, deleted at the
   restart) and logs "kernel driver: ExNtos stays until the restart"; the uninstall sets a driver
-  it cannot stop to SERVICE_DISABLED before deleting its service -- the kernel starts
-  system-start drivers before the service control manager deletes a service marked for deletion,
-  so the restart would otherwise load it once more and keep its file.
+  it cannot stop to SERVICE_DISABLED before deleting its service -- the OS loader starts boot
+  drivers (and the kernel system-start ones) before the service control manager deletes a service
+  marked for deletion, so the restart would otherwise load it once more and keep its file.
 
 **Now -- ntdll's part:** Windows XP's 24-byte block, byte for byte, as a header-less routine of
 `tools/sysdll_routines.py` (FAST_SYSTEM_CALL) exporting KiFastSystemCall, KiFastSystemCallRet
@@ -1127,12 +1129,13 @@ or Windows XP's behaviour built on Windows 2000's own:
   never closes or changes a kernel handle; a kernel-mode close of a handle protected from close stops the system
   with INVALID_KERNEL_HANDLE, 0x93, as XP's ObpCloseHandleTableEntry does).
 - **ZwQueryInformationThread** (`exntos_services.c`): the service entered from kernel mode as Windows 2000's own Zw
-  stubs enter services, its number read from ntdll's stub.
+  stubs enter services, its number read from ntdll's stub (on first need since A22).
 - **PsGetContextThread / PsSetContextThread** (`exntos_threadctx.c`): XP's PspGetSetContextSpecialApc (the trap
   frame XP chooses -- the thread's current one for a kernel-mode request, else its base user-mode frame -- the
   calling thread directly at APC_LEVEL, any other through a special kernel APC) over Windows 2000's own
-  PspGetContext / PspSetContext, found inside its NtGetContextThread; Windows 2000's NtGetContextThread itself
-  cannot serve a kernel caller (it probes the CONTEXT as a user address whatever the previous mode).
+  PspGetContext / PspSetContext, found inside its NtGetContextThread (on first need since A22); Windows 2000's
+  NtGetContextThread itself cannot serve a kernel caller (it probes the CONTEXT as a user address whatever the
+  previous mode).
 - **MmProtectMdlSystemAddress, MmAdvanceMdl** (`exntos_xpmemory.c`): XP's PTE edit in Windows 2000's page tables
   (standard and PAE), XP's statuses; the pages MmAdvanceMdl gives up unlocked as MmUnlockPages unlocks them.
 - **MmPrefetchPages** (`exntos_prefetch.c`): the wanted pages of a file's existing data or image section read into
@@ -1149,10 +1152,10 @@ or Windows XP's behaviour built on Windows 2000's own:
   the key object type's parse routine (pre- and post-create / open, with XP's arguments: the complete name, the
   address of the caller's object variable, the status) and its delete routine (RegNtKeyHandleClose).
 - **KsGetObjectFromFileObject** in ks.sys (`exntos_ks.c`): the AVStream object behind a file object, at Windows
-  2000's own offsets (read from its KsGetPinFromIrp); ExNtos.sys loads ks.sys at start (a volatile service key
-  removed again at once) so that the library's table is extended before any driver importing it loads. The new
-  table's relative addresses wrap around below a library loaded high in system space, as the loader's 32-bit
-  additions expect.
+  2000's own offsets (read from its KsGetPinFromIrp); the library's table is extended when the kernel loads it
+  (since A22: a load-image notification routine, see there -- at first ExNtos.sys loaded ks.sys at start through a
+  volatile service key). The new table's relative addresses wrap around below a library loaded high in system
+  space, as the loader's 32-bit additions expect.
 
 **Validation.** XPKTEST (A19) checks every routine above against the same expectations on Windows XP SP3 and on
 Windows 2000: the AVL tables (300 keys, deletions, both enumerations, the indexed walk), the run-down protection
@@ -1167,9 +1170,86 @@ nothing after the unregistration: 181 of 181 on both (2026-12-23).
 
 OPEN for Kaspersky (later stages): its NDIS intermediate driver klim5 registers an NDIS 5.1 miniport
 (characteristics 5.1, 0x7C bytes) and imports NdisIMNotifyPnPEvent, NdisGetPoolFromPacket and
-NdisCancelSendPackets -- Windows 2000's NDIS 5.0 refuses the version, so NDIS 5.1 itself must come first; and its
-boot-start drivers (kl1, cm_km, klbackupdisk) are bound by the OS loader against the kernel's file, before
-ExNtos.sys runs.
+NdisCancelSendPackets -- Windows 2000's NDIS 5.0 refuses the version, so NDIS 5.1 itself must come first. Its
+boot-start drivers (kl1, cm_km, klbackupdisk), which the OS loader binds against the kernel's file, and its keyboard
+and mouse class filters, which the kernel loads before any system-start driver: A22.
+
+### A22. ExNtos.sys as a boot driver, and the boot drivers built for XP the OS loader leaves out -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
+**Why.** The kernel binds a driver's imports when it loads it, so Windows XP's names (A19, A21) must be in its tables
+before the first driver built for Windows XP is loaded. A system-start ExNtos.sys came too late for two kinds:
+
+- **Plug and Play drivers of the devices found at boot.** IoInitSystem's IopInitializeSystemDrivers (5.0.2195.6717
+  and .7045, read with REA's Ghidra) first processes the device tree -- AddDevice for every devnode found so far,
+  loading its function driver and its filters -- and only then loads the system-start drivers group by group
+  (ExNtos.sys in "System Reserved" among them). Kaspersky installs `klkbdflt` and `klmouflt` as the keyboard and
+  mouse class upper filters (its `drvins32` adds them to the classes' UpperFilters); klkbdflt imports its core
+  library `klflt`, which the kernel loads with it, and both import RtlGetVersion. A class filter that does not load
+  fails the whole device stack: no keyboard, no mouse.
+- **Boot-start drivers.** The OS loader (NTLDR) loads them and binds their imports against the kernel's and the
+  HAL's files before the kernel runs; one that imports a name only Windows XP exports is left out (event 7026) --
+  Kaspersky's `kl1` and `cm_km` (RtlGetVersion) and `klbackupdisk` (the AVL tables).
+
+**Now.**
+
+- **Boot start.** The installer registers "ExNtos" as SERVICE_BOOT_START in "System Reserved", the first group of
+  ServiceGroupOrder (`exwrapsetup.c`, Section 10g; an upgrade moves an earlier installation's service with
+  ChangeServiceConfigW): the OS loader loads it with the boot drivers and the kernel starts it first among them. The
+  kernel loads no driver image itself before its boot drivers have started -- every image it loads afterwards
+  (the Plug and Play drivers above, the system-start drivers, the libraries they import) finds the names.
+- **What needs a file comes later.** DriverEntry runs before the boot volume can be read: the disk drivers and the
+  boot file system are boot drivers started after it, and IopInitializeBootDrivers links the ARC names behind
+  \SystemRoot (IopCreateArcNames, then IopMarkBootPartition) only after the boot drivers and their boot-driver
+  reinitialization routines. DriverEntry does all that memory allows and publishes every name; the rest:
+  - the service numbers in ntdll.dll (ZwQueryInformationThread, PsGetContextThread / PsSetContextThread through
+    Windows 2000's NtGetContextThread, the registry callbacks' nine services) are read on first need, at
+    PASSIVE_LEVEL (`exntos_services.c`, ExnEnsureSystemServicesKnown) -- by the first caller, always a driver the
+    kernel loaded once the boot volume was there. What memory tells is still checked at start (the key type and the
+    service table; KTHREAD.TrapFrame) and decides whether the names are published; a call that comes before the
+    numbers can be read (a boot driver that looked the name up with MmGetSystemRoutineAddress) fails as XP's
+    routine fails when it cannot do the work (STATUS_INSUFFICIENT_RESOURCES for CmRegisterCallback,
+    STATUS_UNSUCCESSFUL for the context routines, STATUS_INVALID_SYSTEM_SERVICE for ZwQueryInformationThread);
+  - **ks.sys's name is added when the kernel loads ks.sys** (`exntos_exports.c`): a load-image notification
+    routine (PsSetLoadImageNotifyRoutine), which Windows 2000's MmLoadSystemImage calls for every kernel-mode image
+    -- the libraries a driver imports included, which MiResolveImageReferences loads through MmLoadSystemImage --
+    after the image is mapped and before the importing driver is bound, with the kernel's image loads serialized
+    (MmSystemLoadLock). The routine reads ks.sys's image and writes its header word, nothing else; the names a
+    library's own check withholds then are added to `WithheldExports` by a work item. ks.sys is loaded only when a
+    driver needs it, as on Windows XP (no more volatile "ExNtosKs" service at start);
+  - **the boot drivers built for Windows XP that the OS loader left out are started** (`exntos_bootdrivers.c`)
+    from ExNtos.sys's driver reinitialization routine (IoRegisterDriverReinitialization): the kernel calls it once
+    its system-start drivers are in -- IoInitSystem, after IopInitializeSystemDrivers, the first time it calls a
+    boot driver back with the boot volume there -- and, for a driver started later (the installer), right after
+    DriverEntry (IopLoadUnloadDriver). Every service that is boot-start, a kernel or file system driver, not
+    loaded, whose image imports at least one name ExNtos.sys published in the kernel's or the HAL's table, nothing
+    by ordinal from either, and all of whose kernel and HAL imports are exported now, is started with ZwLoadDriver
+    in ServiceGroupOrder's order (drivers of no listed group last), the image path as the loader takes it (an NT
+    path as it is, a relative one under \SystemRoot, none as \SystemRoot\System32\drivers\<name>.sys). The
+    started services are listed in ExNtos's service key, value "StartedBootDrivers".
+  - **Their boot-driver reinitialization routines run.** The kernel runs the IoRegisterBootDriverReinitialization
+    list once, at the end of its boot drivers, and never again; once all candidates are started their packets are
+    taken off the kernel's own list -- found from the code of Windows 2000's IoRegisterBootDriverReinitialization
+    (`push <lock>`, `or [ecx+8], 20h`, `mov ecx, <list>` / `call ExfInterlockedInsertTailList`; both addresses
+    checked to lie in the kernel's image) -- and run exactly as IopInitializeBootDrivers runs them (the driver's
+    reinitialization count raised, DRVO_BOOTREINIT_REGISTERED cleared, the routine called with the count, the
+    packet freed, until the list is empty); another driver's packets are put back as they were.
+- **One PE file reader** (`exntos_peimage.c`: headers, section table, RVA to file offset, data directories) serves
+  the service numbers and the boot drivers' import tables.
+- `exntos_fastcall.c`'s account of when ntdll is mapped was corrected: PsLocateSystemDll maps it into the System
+  process from IoInitSystem, between the boot and the system-start drivers (the setup still waits for smss's
+  creation, as before).
+- DELAYED_WORK_QUEUE (`exntos.h`) is now WORK_QUEUE_TYPE's DelayedWorkQueue (1); it was 0, CriticalWorkQueue (the
+  WMI bridge's event delivery ran on the critical queue).
+
+**Validation.** `test/xpbootdrivertest.c` (XPBOOTT.EXE with its driver XPBOOTP.SYS, which imports RtlGetVersion and
+IoRegisterBootDriverReinitialization): "install" registers the driver as a boot-start service, the machine restarts,
+"check" reads what the driver recorded in its service key -- its DriverEntry ran, the version RtlGetVersion gave,
+its boot-driver reinitialization routine ran -- and whether ExNtos started it, then removes it. Windows XP SP3: the
+OS loader starts it (version 5.1, the routine called; not listed by ExNtos), 3 of 3. Windows 2000 SP4 with Update
+Rollup 1 and ExNtos.sys as a boot driver: the OS loader leaves it out, ExNtos.sys starts it from its reinitialization
+routine (listed in "StartedBootDrivers"), RtlGetVersion gives 5.0, its boot-driver reinitialization routine is
+called, 3 of 3. XPKTEST (A19, A21) on the same boot -- the registry callbacks, the thread contexts and
+ZwQueryInformationThread with their service numbers read on first need, ks.sys's name added as the kernel loaded
+ks.sys -- 181 of 181, as on Windows XP SP3 (2026-12-23).
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 

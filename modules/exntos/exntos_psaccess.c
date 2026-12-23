@@ -90,9 +90,10 @@
 /* The notify arrays' length on every Windows 2000 and XP kernel. */
 #define NOTIFY_ROUTINE_SLOTS            8
 
-/* Windows 2000's kernel exports this file uses beyond exntos.h's. */
+/* Windows 2000's kernel exports this file uses beyond exntos.h's
+   (PsSetLoadImageNotifyRoutine is declared there: exntos_exports.c
+   registers a routine of its own). */
 __declspec(dllimport) PVOID  __stdcall PsReferencePrimaryToken(PVOID process);
-__declspec(dllimport) NTSTATUS __stdcall PsSetLoadImageNotifyRoutine(PVOID notifyRoutine);
 __declspec(dllimport) NTSTATUS __stdcall PsSetCreateThreadNotifyRoutine(PVOID notifyRoutine);
 
 /*----------------------------------------------------------------------------

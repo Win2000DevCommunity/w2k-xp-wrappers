@@ -71,8 +71,24 @@
  * so the driver stays loaded until the restart (exntos.c,
  * ExnKeepLoadedUntilRestart) -- as the fast system calls already keep it.
  *
- * Runs once, from DriverEntry, at PASSIVE_LEVEL, before the service
- * controller starts any demand-start driver.
+ * WHEN
+ * ----
+ * From DriverEntry, at PASSIVE_LEVEL: ExNtos.sys is a boot driver, and the
+ * kernel loads no driver image of its own before its boot drivers have
+ * started -- the boot drivers themselves are bound by the OS loader against
+ * the kernel's file -- so every driver the kernel loads finds the names
+ * (exntos.c). Every routine's name is published then; what a routine needs
+ * that only a file can tell (a service number in ntdll.dll) it finds on its
+ * first call (exntos_services.c, exntos_threadctx.c, exntos_regcallback.c).
+ *
+ * ks.sys is a library the kernel loads when the first driver importing it
+ * loads: its table is extended at start when it is loaded already, and
+ * otherwise from this file's load-image notification routine, which the
+ * kernel calls while it loads ks.sys -- after ks.sys is mapped, before the
+ * importing driver is bound (MmLoadSystemImage, which loads a driver's
+ * libraries through itself). The kernel serializes its image loads, and so
+ * these calls (MmSystemLoadLock). The routine only reads ks.sys's image and
+ * writes its header; it loads nothing.
  *============================================================================*/
 #include "exntos.h"
 #include "exntos_xpexports.h"
@@ -316,8 +332,11 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
 
 #define XP_KERNEL_EXPORT_COUNT  (sizeof(g_xpKernelExports) / sizeof(g_xpKernelExports[0]))
 
-/* What the start published, for ExnKernelExportsPublished and the test. */
-static ULONG g_publishedExportCount;
+/* How many names were published (the start's and ks.sys's, for
+   ExnKernelExportsPublished and the test), and which entries
+   (exntos_bootdrivers.c asks by name). */
+static volatile LONG g_publishedExportCount;
+static BOOLEAN       g_entryPublished[XP_KERNEL_EXPORT_COUNT];
 
 
 /*----------------------------------------------------------------------------
@@ -345,11 +364,16 @@ static LONG CompareExportNames(const char *left, const char *right)
  * array or a service number not found as Windows 2000 has it), recorded for
  * whoever wonders why a driver built for Windows XP does not load: the
  * service key's value "WithheldExports" (REG_MULTI_SZ), written at every
- * start and deleted when nothing was withheld.
+ * start and deleted when nothing was withheld; a library's names withheld
+ * when the kernel loads it are added by a work item (the load-image
+ * notification runs inside the kernel's image load and writes nothing
+ * there).
  *--------------------------------------------------------------------------*/
 #define WITHHELD_CAPACITY       1024            /* characters, terminators included */
 static WCHAR g_withheldNames[WITHHELD_CAPACITY];
 static ULONG g_withheldLength;                  /* characters used */
+static WORK_QUEUE_ITEM g_recordWorkItem;        /* RecordWithheldExports, from a worker thread */
+static volatile LONG   g_recordQueued;
 
 static void NoteWithheldExport(const char *name)
 {
@@ -509,6 +533,7 @@ void ExnStoreIntoReadOnlyKernelWord(volatile ULONG *word, ULONG value)
 typedef struct _EXN_NEW_EXPORT {
     const char *Name;
     ULONG       FunctionRva;
+    ULONG       EntryIndex;             /* in g_xpKernelExports */
 } EXN_NEW_EXPORT;
 
 /* Publish the entries of g_xpKernelExports that belong to `which` in
@@ -551,6 +576,7 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
         }
         additions[position].Name = entry->Name;
         additions[position].FunctionRva = functionRva;
+        additions[position].EntryIndex = index;
         additionCount++;
         nameBytes += AsciiLength(entry->Name) + 1;
     }
@@ -620,6 +646,7 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
        block is never freed. */
     ExnStoreIntoReadOnlyKernelWord(module->DirectoryAddressWord, BLOCK_RVA(newDirectory));
 #undef BLOCK_RVA
+    for (addIndex = 0; addIndex < additionCount; addIndex++) g_entryPublished[additions[addIndex].EntryIndex] = TRUE;
     return additionCount;
 }
 
@@ -658,14 +685,71 @@ static BOOLEAN IsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileNa
     }
 }
 
-/* Every entry of a module that is not loaded is withheld. */
-static void NoteModuleWithheld(EXN_EXPORT_MODULE which)
+/*----------------------------------------------------------------------------
+ * ks.sys: its names now, or when the kernel loads it.
+ *--------------------------------------------------------------------------*/
+
+/* The library's layout first (from its own KsGetPinFromIrp, exntos_ks.c),
+   then its names. */
+static ULONG PublishKernelStreamingExports(EXN_MODULE_EXPORTS *kernelStreaming)
 {
-    ULONG index;
-    for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++)
-        if (g_xpKernelExports[index].Module == which) NoteWithheldExport(g_xpKernelExports[index].Name);
+    ULONG witness = FindModuleExport(kernelStreaming, KS_LAYOUT_WITNESS);
+    ExnLearnKernelStreamingLayout(witness != 0 ? kernelStreaming->Base + witness : NULL);
+    return PublishModuleExports(kernelStreaming, EXN_EXPORT_FROM_KS);
 }
 
+/* Whether the last component of an NT path is `fileName` (ASCII case
+   ignored; the kernel names the image as it was asked to load it, e.g.
+   "\SystemRoot\System32\Drivers\ks.sys"). */
+static BOOLEAN PathNamesFile(const UNICODE_STRING *path, const char *fileName)
+{
+    ULONG characters = path->Length / sizeof(WCHAR), start = characters, index;
+    ULONG fileLength = AsciiLength(fileName);
+    while (start > 0 && path->Buffer[start - 1] != '\\') start--;
+    if (characters - start != fileLength) return FALSE;
+    for (index = 0; index < fileLength; index++) {
+        WCHAR character = path->Buffer[start + index];
+        if (character >= 'A' && character <= 'Z') character = (WCHAR)(character - 'A' + 'a');
+        if (character != (WCHAR)(UCHAR)fileName[index]) return FALSE;
+    }
+    return TRUE;
+}
+
+static void __stdcall RecordWithheldExportsLater(PVOID parameter)
+{
+    (void)parameter;
+    InterlockedExchange(&g_recordQueued, FALSE);
+    RecordWithheldExports();
+}
+
+/* PsSetLoadImageNotifyRoutine's routine: called for every image mapped into
+   a process (processId the process) and for every kernel-mode image the
+   kernel loads (processId 0, IMAGE_INFO's SystemModeImage set), inside
+   MmLoadSystemImage, after the image is mapped and its own imports bound,
+   before the driver that asked for it is bound -- see WHEN. Only ks.sys is
+   of interest. */
+static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE processId, EXN_IMAGE_INFO *imageInfo)
+{
+    EXN_MODULE_EXPORTS kernelStreaming;
+    ULONG withheldBefore = g_withheldLength;
+
+    if (processId != NULL || imageInfo == NULL || (imageInfo->Properties & IMAGE_INFO_SYSTEM_MODE_IMAGE) == 0)
+        return;
+    if (fullImageName == NULL || fullImageName->Buffer == NULL || !PathNamesFile(fullImageName, KS_MODULE_FILE_NAME))
+        return;
+    if (!OpenModuleExports((UCHAR *)imageInfo->ImageBase, imageInfo->ImageSize, &kernelStreaming)) return;
+    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishKernelStreamingExports(&kernelStreaming));
+    if (g_withheldLength != withheldBefore && InterlockedExchange(&g_recordQueued, TRUE) == FALSE) {
+        g_recordWorkItem.List.Flink = NULL;
+        g_recordWorkItem.WorkerRoutine = RecordWithheldExportsLater;
+        g_recordWorkItem.Parameter = NULL;
+        ExQueueWorkItem(&g_recordWorkItem, DELAYED_WORK_QUEUE);
+    }
+}
+
+/*----------------------------------------------------------------------------
+ * The start.
+ *--------------------------------------------------------------------------*/
 void ExnPublishKernelExports(void)
 {
     EXN_SYSTEM_MODULES *list = TakeModuleList();
@@ -692,22 +776,34 @@ void ExnPublishKernelExports(void)
     /* Both or neither: a driver built for Windows XP that finds only half of
        what it imports still does not load, and nothing would be gained. */
     if (!haveKernel || !haveHal) return;
-    g_publishedExportCount = PublishModuleExports(&kernel, EXN_EXPORT_FROM_KERNEL);
-    g_publishedExportCount += PublishModuleExports(&hal, EXN_EXPORT_FROM_HAL);
+    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishModuleExports(&kernel, EXN_EXPORT_FROM_KERNEL));
+    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishModuleExports(&hal, EXN_EXPORT_FROM_HAL));
 
-    /* ks.sys: its layout first (from its own KsGetPinFromIrp), then its names. */
-    if (haveKernelStreaming) {
-        ULONG witness = FindModuleExport(&kernelStreaming, KS_LAYOUT_WITNESS);
-        if (witness != 0) ExnLearnKernelStreamingLayout(kernelStreaming.Base + witness);
-        g_publishedExportCount += PublishModuleExports(&kernelStreaming, EXN_EXPORT_FROM_KS);
-    } else {
-        NoteModuleWithheld(EXN_EXPORT_FROM_KS);
-    }
+    /* ks.sys now if it is loaded already (the OS loader loads it with a boot
+       driver that imports it), and whenever the kernel loads it. The
+       kernel calls the routine from then on: the driver stays. */
+    if (haveKernelStreaming)
+        InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishKernelStreamingExports(&kernelStreaming));
+    if (NT_SUCCESS(PsSetLoadImageNotifyRoutine(KernelImageLoaded))) ExnKeepLoadedUntilRestart();
+
     RecordWithheldExports();
     if (g_publishedExportCount != 0) ExnKeepLoadedUntilRestart();
 }
 
 ULONG ExnKernelExportsPublished(void)
 {
-    return g_publishedExportCount;
+    return (ULONG)g_publishedExportCount;
+}
+
+/* Whether this driver published `name` in the kernel's or the HAL's table
+   (a name the running kernel exports itself is not one). */
+BOOLEAN ExnIsPublishedKernelExport(const char *name)
+{
+    ULONG index;
+    for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++) {
+        const EXN_XP_EXPORT *entry = &g_xpKernelExports[index];
+        if (!g_entryPublished[index] || entry->Module == EXN_EXPORT_FROM_KS) continue;
+        if (CompareExportNames(entry->Name, name) == 0) return TRUE;
+    }
+    return FALSE;
 }

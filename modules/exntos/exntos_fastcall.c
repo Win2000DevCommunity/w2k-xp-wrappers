@@ -75,12 +75,13 @@
  *   * SharedUserData->SystemCallReturn and SystemCall from the machine's own
  *     ntdll -- the system DLL every process has mapped at the same base --
  *     whose KiFastSystemCall, KiFastSystemCallRet and KiIntSystemCall must
- *     be exactly XP's code. The kernel maps it only after the system-start
- *     drivers have started (PsInitSystem phase 1 follows IoInitSystem), so
- *     at boot the setup runs when the first process, smss, is created --
- *     before any user-mode instruction, as XP's PspLookupKernelUserEntry-
- *     Points runs in that same phase; started later (by the installer), the
- *     driver sets up at once.
+ *     be exactly XP's code. The kernel maps it into the System process only
+ *     after its boot drivers have started (PsLocateSystemDll, which
+ *     IoInitSystem calls between the boot and the system-start drivers), and
+ *     ExNtos.sys is a boot driver, so at boot the setup runs when the first
+ *     process, smss, is created -- before any user-mode instruction, as XP's
+ *     PspLookupKernelUserEntryPoints runs in that same phase; started later
+ *     (by the installer), the driver sets up at once.
  *
  * Nothing in the machine's system binaries is changed: the processor's own
  * registers and interrupt descriptors take the new entries, as on XP the
@@ -743,8 +744,8 @@ static BOOLEAN BytesEqual(const UCHAR *bytes, const UCHAR *wanted, ULONG count)
 }
 
 /* Is ntdll mapped in the current process at `base` yet? The kernel maps the
-   system DLL (PsInitSystem, phase 1) only after it has started the system-
-   start drivers, so at boot DriverEntry finds nothing there. */
+   system DLL into the System process (PsLocateSystemDll) only after its
+   boot drivers have started, so at boot DriverEntry finds nothing there. */
 static BOOLEAN NtdllMappedHere(ULONG base)
 {
     BOOLEAN mapped = FALSE;
@@ -962,8 +963,8 @@ static void UnregisterProcessCreated(void);
 
 /* PsSetCreateProcessNotifyRoutine's callback, at PASSIVE_LEVEL in the thread
    that creates the process. At boot the first process, smss, is created by
-   the kernel's initialisation thread right after it has mapped ntdll into
-   the System process, and before smss runs a single instruction: the setup
+   the kernel's initialisation thread after it has mapped ntdll into the
+   System process, and before smss runs a single instruction: the setup
    runs then, once, and the callback takes itself away (it does nothing for
    later creations). Windows 2000 keeps the callbacks in an array of eight
    it walks without a lock (PsSetCreateProcessNotifyRoutine and its two

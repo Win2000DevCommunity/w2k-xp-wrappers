@@ -963,7 +963,8 @@ EXNTOS_CFLAGS="--target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -
 EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie \
               exntos_debugfilter exntos_exports exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
-              exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch"
+              exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
+              exntos_peimage exntos_bootdrivers"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -996,6 +997,18 @@ lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /node
 clang $CFLAGS ../test/xpkexportstest.c -o xpkexportstest.obj
 lld-link $LDEXE xpkexportstest.obj kernel32.lib advapi32.lib user32.lib /out:xpkexportstest.exe
 PES="$PES xpkexportstest.sys xpkexportstest.exe"
+
+# XPBOOTP.SYS + XPBOOTT.EXE (test/xpbootdrivertest_driver.c, test/xpbootdrivertest.c):
+# a boot-start driver built for Windows XP (it imports RtlGetVersion), which
+# the OS loader leaves out on Windows 2000 and ExNtos.sys starts once the name
+# is published (modules/exntos/exntos_bootdrivers.c); "XPBOOTT install" before a
+# restart, "XPBOOTT check" after it.
+clang $EXNTOS_CFLAGS ../test/xpbootdrivertest_driver.c -o xpbootdrivertest_driver.obj
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xpbootdrivertest_driver.obj xpktest_ntoskrnl.lib /out:xpbootdrivertest.sys
+clang $CFLAGS ../test/xpbootdrivertest.c -o xpbootdrivertest.obj
+lld-link $LDEXE xpbootdrivertest.obj kernel32.lib advapi32.lib /out:xpbootdrivertest.exe
+PES="$PES xpbootdrivertest.sys xpbootdrivertest.exe"
 
 # HTTPAPIT.EXE (test/httpapitest.c): Windows XP's HTTP Server API -- httpapi.dll
 # and http.sys from the user's XP media over ExNtos.sys's kernel exports -- a

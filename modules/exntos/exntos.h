@@ -67,6 +67,7 @@ typedef ULONG               KAFFINITY;
 #define STATUS_ACCESS_VIOLATION         ((NTSTATUS)0xC0000005L)
 #define STATUS_DATATYPE_MISALIGNMENT    ((NTSTATUS)0x80000002L)
 #define STATUS_ACCESS_DENIED            ((NTSTATUS)0xC0000022L)
+#define STATUS_INVALID_IMAGE_FORMAT     ((NTSTATUS)0xC000007BL)
 #define NT_SUCCESS(status)              ((NTSTATUS)(status) >= 0)
 
 /* A counted UTF-16 string (ntdef.h). */
@@ -85,8 +86,13 @@ typedef struct _OBJECT_NAME_INFORMATION {
  * I/O manager objects, at their x86 offsets (identical on Windows 2000 and
  * Windows XP). Only the fields the driver touches are named.
  *--------------------------------------------------------------------------*/
+#define DRIVER_OBJECT_FLAGS             0x08    /* ULONG, DRVO_xxx                  */
+#define DRIVER_OBJECT_DRIVER_EXTENSION  0x18    /* PDRIVER_EXTENSION                */
+#define DRIVER_OBJECT_DRIVER_NAME       0x1C    /* UNICODE_STRING "\Driver\<name>" */
 #define DRIVER_OBJECT_DRIVER_UNLOAD     0x34    /* PDRIVER_UNLOAD                   */
 #define DRIVER_OBJECT_MAJOR_FUNCTION    0x38    /* PDRIVER_DISPATCH[IRP_MJ_MAXIMUM] */
+#define DRIVER_EXTENSION_COUNT          0x08    /* ULONG: reinitialization calls so far */
+#define DRVO_BOOTREINIT_REGISTERED      0x20    /* IoRegisterBootDriverReinitialization */
 
 #define IRP_MJ_CREATE                   0x00
 #define IRP_MJ_CLOSE                    0x02
@@ -292,7 +298,7 @@ typedef struct _WORK_QUEUE_ITEM {
     WORKER_THREAD_ROUTINE  WorkerRoutine;
     PVOID                  Parameter;
 } WORK_QUEUE_ITEM;
-#define DELAYED_WORK_QUEUE              0       /* WORK_QUEUE_TYPE DelayedWorkQueue  */
+#define DELAYED_WORK_QUEUE              1       /* WORK_QUEUE_TYPE DelayedWorkQueue (CriticalWorkQueue is 0) */
 
 /* An object type's description for ObCreateObjectType (Windows 2000's
    OBJECT_TYPE_INITIALIZER, 0x4C bytes -- as Windows 2000's WMI fills it for
@@ -372,12 +378,48 @@ __declspec(dllimport) NTSTATUS  __stdcall ZwCreateKey(HANDLE *key, ULONG desired
                                                       ULONG createOptions, ULONG *disposition);
 __declspec(dllimport) NTSTATUS  __stdcall ZwDeleteKey(HANDLE key);
 __declspec(dllimport) NTSTATUS  __stdcall ZwLoadDriver(UNICODE_STRING *driverServiceName);
+__declspec(dllimport) NTSTATUS  __stdcall ZwEnumerateKey(HANDLE key, ULONG index, ULONG informationClass,
+                                                         PVOID keyInformation, ULONG length, ULONG *resultLength);
+/* A driver's reinitialization routine (DRIVER_REINITIALIZE): the kernel
+   calls the routines IoRegisterDriverReinitialization registers once the
+   system-start drivers are in (or at once after a driver started later),
+   those IoRegisterBootDriverReinitialization registers after the boot
+   drivers. */
+typedef void (__stdcall *DRIVER_REINITIALIZE_ROUTINE)(PVOID driverObject, PVOID context, ULONG count);
+__declspec(dllimport) void      __stdcall IoRegisterDriverReinitialization(PVOID driverObject,
+                                                                         DRIVER_REINITIALIZE_ROUTINE routine,
+                                                                         PVOID context);
+__declspec(dllimport) void      __stdcall IoRegisterBootDriverReinitialization(PVOID driverObject,
+                                                                             DRIVER_REINITIALIZE_ROUTINE routine,
+                                                                             PVOID context);
+/* The kernel's interlocked list routines (the reinitialization queues are
+   kept with them). */
+__declspec(dllimport) LIST_ENTRY *__fastcall ExfInterlockedRemoveHeadList(LIST_ENTRY *listHead, KSPIN_LOCK *spinLock);
+__declspec(dllimport) LIST_ENTRY *__fastcall ExfInterlockedInsertTailList(LIST_ENTRY *listHead, LIST_ENTRY *listEntry,
+                                                                         KSPIN_LOCK *spinLock);
+
+/* A load-image notification (PsSetLoadImageNotifyRoutine): the image's
+   name, the process it is mapped into (0 for a kernel-mode image the kernel
+   loads), and IMAGE_INFO. */
+typedef struct _EXN_IMAGE_INFO {
+    ULONG Properties;                   /* bits 0-7 ImageAddressingMode, bit 8 SystemModeImage */
+    PVOID ImageBase;
+    ULONG ImageSelector;
+    ULONG ImageSize;
+    ULONG ImageSectionNumber;
+} EXN_IMAGE_INFO;
+#define IMAGE_INFO_SYSTEM_MODE_IMAGE    0x00000100UL
+typedef void (__stdcall *LOAD_IMAGE_NOTIFY_ROUTINE)(UNICODE_STRING *fullImageName, HANDLE processId,
+                                                    EXN_IMAGE_INFO *imageInfo);
+__declspec(dllimport) NTSTATUS  __stdcall PsSetLoadImageNotifyRoutine(LOAD_IMAGE_NOTIFY_ROUTINE notifyRoutine);
 __declspec(dllimport) NTSTATUS  __stdcall ZwSetValueKey(HANDLE key, UNICODE_STRING *valueName, ULONG titleIndex,
                                                         ULONG type, PVOID data, ULONG dataSize);
 __declspec(dllimport) NTSTATUS  __stdcall ZwDeleteValueKey(HANDLE key, UNICODE_STRING *valueName);
 __declspec(dllimport) NTSTATUS  __stdcall ZwQueryValueKey(HANDLE key, UNICODE_STRING *valueName, ULONG informationClass,
                                                           PVOID information, ULONG length, ULONG *resultLength);
 
+__declspec(dllimport) KIRQL     __stdcall KeGetCurrentIrql(void);
+#define PASSIVE_IRQL                    0
 __declspec(dllimport) KIRQL     __fastcall KfRaiseIrql(KIRQL newIrql);
 __declspec(dllimport) void      __fastcall KfLowerIrql(KIRQL newIrql);
 __declspec(dllimport) KIRQL     __fastcall KfAcquireSpinLock(KSPIN_LOCK *spinLock);
@@ -533,7 +575,8 @@ NTSTATUS ExnSetDebugFilterState(ULONG componentId, ULONG level, ULONG state, CHA
  * (exntos_exports.c publishes them in the kernel's and the HAL's export
  * tables; the routines are in the files named).
  *--------------------------------------------------------------------------*/
-void  ExnPublishKernelExports(void);            /* DriverEntry, once                     */
+void  ExnPublishKernelExports(void);            /* DriverEntry, once (ks.sys's names as  */
+                                                /* the kernel loads it)                  */
 ULONG ExnKernelExportsPublished(void);          /* how many names it added               */
 
 /* exntos_pushlock.c */
@@ -593,11 +636,14 @@ void      ExnWmiBridgeFileClosed(PVOID fileObject);
    themselves are declared for the export table in exntos_xpexports.h). */
 void    ExnLearnServicePackVersion(void);               /* exntos_xprtl.c, DriverEntry      */
 void    ExnStartProcessAccessors(void);                 /* exntos_psaccess.c, DriverEntry   */
-void    ExnLearnSystemServices(void);                   /* exntos_services.c, DriverEntry   */
+void    ExnStartSystemServices(void);                   /* exntos_services.c, DriverEntry   */
+BOOLEAN ExnEnsureSystemServicesKnown(void);             /* exntos_services.c, on first need */
 void    ExnStartThreadContexts(void);                   /* exntos_threadctx.c, DriverEntry  */
-void    ExnLoadKernelStreamingLibrary(void);            /* exntos_ks.c, DriverEntry         */
+BOOLEAN ExnEnsureThreadContextRoutines(void);           /* exntos_threadctx.c, on first need */
 BOOLEAN ExnLearnKernelStreamingLayout(const UCHAR *ksGetPinFromIrp);   /* exntos_ks.c        */
 BOOLEAN ExnKernelStreamingLayoutKnown(void);
+void    ExnStartXpBootDrivers(void);                    /* exntos_bootdrivers.c, reinitialization */
+BOOLEAN ExnIsPublishedKernelExport(const char *name);  /* exntos_exports.c                 */
 BOOLEAN ExnProcessAccessorsAvailable(void);
 BOOLEAN ExnLoadImageNotifyRemovalAvailable(void);
 BOOLEAN ExnCreateThreadNotifyRemovalAvailable(void);
@@ -631,6 +677,23 @@ typedef enum _EXN_REGISTRY_SERVICE {
    how many, and each service's argument bytes. */
 ULONG   ExnRegistryServiceNumber(EXN_REGISTRY_SERVICE service);
 PVOID  *ExnKernelServiceTable(ULONG *numberOfServices, const UCHAR **argumentBytes);
+
+/* exntos_peimage.c: a PE image file read from disk -- its headers kept, any
+   bytes at an RVA read where a section's raw data holds them. */
+typedef struct _EXN_FILE_IMAGE {
+    HANDLE       File;
+    UCHAR       *Header;                    /* the file's first 4 KB: DOS, NT headers, sections */
+    ULONG        NtHeaders;                 /* offset of the NT headers in Header               */
+    ULONG        SectionCount;
+    const UCHAR *Sections;                  /* the section table, in Header                     */
+} EXN_FILE_IMAGE;
+NTSTATUS ExnOpenFileImage(const WCHAR *ntPath, EXN_FILE_IMAGE *image);
+void     ExnCloseFileImage(EXN_FILE_IMAGE *image);
+ULONG    ExnFileImageOffsetOf(const EXN_FILE_IMAGE *image, ULONG rva, ULONG length);
+BOOLEAN  ExnReadFileImageBytes(EXN_FILE_IMAGE *image, ULONG rva, PVOID buffer, ULONG length);
+BOOLEAN  ExnFileImageDirectory(const EXN_FILE_IMAGE *image, ULONG index, ULONG *rva, ULONG *size);
+#define IMAGE_DIRECTORY_ENTRY_EXPORT_INDEX  0
+#define IMAGE_DIRECTORY_ENTRY_IMPORT_INDEX  1
 
 /* exntos_exports.c: one aligned 32-bit store into kernel memory that may be
    mapped read-only (an image's header or its tables), with interrupts off on

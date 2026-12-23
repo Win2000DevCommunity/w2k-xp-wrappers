@@ -3,16 +3,52 @@
  *             kernel does for every program that Windows 2000's kernel never
  *             does, and that no user-mode code can do in its place.
  *
- * A system-start kernel driver (service "ExNtos", SERVICE_KERNEL_DRIVER,
- * SERVICE_SYSTEM_START): the I/O manager loads it during kernel
- * initialisation, before the session manager starts the first user-mode
- * program, so every program sees what it sets from its first instruction --
- * as on Windows XP, where the kernel sets the same things while it starts.
- * The installer also starts it at once, so a running machine gets it without
- * a restart; stopping it (the uninstaller does) puts back exactly what it
- * changed -- except once Windows XP's fast system calls are in service: they
- * stay until the restart, as XP's kernel keeps them, and the driver with them
- * (exntos_fastcall.c, STOPPING; the uninstaller then disables the service).
+ * A boot-start kernel driver (service "ExNtos", SERVICE_KERNEL_DRIVER,
+ * SERVICE_BOOT_START, load order group "System Reserved"): the OS loader
+ * loads it with the boot drivers and the kernel starts it first among them,
+ * before the session manager starts the first user-mode program -- so every
+ * program sees what it sets from its first instruction, as on Windows XP,
+ * where the kernel sets the same things while it starts -- and before the
+ * kernel loads any driver image itself, so every driver built for Windows XP
+ * finds Windows XP's kernel names (see BOOT START). The installer also
+ * starts it at once, so a running machine gets it without a restart;
+ * stopping it (the uninstaller does) puts back exactly what it changed --
+ * except once Windows XP's fast system calls or kernel names are in service:
+ * they stay until the restart, as XP's kernel keeps them, and the driver with
+ * them (exntos_fastcall.c, STOPPING; the uninstaller then disables the
+ * service).
+ *
+ * BOOT START
+ * ----------
+ * The kernel binds a driver's imports when it loads the driver, so Windows
+ * XP's names must be in its tables before the first driver built for
+ * Windows XP is loaded. The kernel loads driver images itself only once its
+ * boot drivers have started -- the boot drivers come from the OS loader,
+ * which binds them against the kernel's file -- and then first the Plug and
+ * Play drivers of the devices found so far, class filters among them (a
+ * keyboard class filter built for Windows XP that does not load leaves the
+ * keyboard without its stack), then the system-start drivers group by group.
+ * A boot driver is the one place that comes before all of them.
+ *
+ * DriverEntry runs before the boot volume can be read: the disk drivers and
+ * the boot file system are boot drivers started after this one, and the
+ * kernel links the boot volume's name (the ARC names behind \SystemRoot)
+ * only after its boot drivers and their reinitialization routines. So
+ * DriverEntry does everything memory alone allows -- it publishes every
+ * name -- and what needs a file is done later:
+ *   * the service numbers in ntdll.dll, which ZwQueryInformationThread,
+ *     PsGetContextThread / PsSetContextThread and the registry callbacks
+ *     need, are read on first need (exntos_services.c) -- by the first
+ *     caller, always a driver the kernel loaded once the boot volume was
+ *     there;
+ *   * ks.sys's name is added to ks.sys's table when the kernel loads it
+ *     (exntos_exports.c, a load-image notification routine);
+ *   * the boot drivers built for Windows XP that the OS loader left out are
+ *     started from the driver's reinitialization routine
+ *     (ExnFinishStartWithSystemFiles below): the kernel calls it once its
+ *     system-start drivers are in -- the first time it calls a boot driver
+ *     back with the boot volume there -- or, when the driver is started
+ *     later, right after DriverEntry.
  *
  * PROCESSOR FEATURES (DEFERRED_LOWLEVEL.md, A9)
  * -------------------------------------------
@@ -78,17 +114,18 @@
  * callback -- set once, at load, as Windows XP SP2's and Vista's kernels set
  * it (exntos_cookie.c). It stays set when the driver stops.
  *
- * WINDOWS XP'S KERNEL EXPORTS
- * ---------------------------
- * The names Windows XP's kernel and HAL export and Windows 2000's do not, as
- * far as the drivers ExWrapper brings need them -- Windows XP's http.sys, the
- * HTTP Server API's driver: push locks, in-stack queued spin locks,
- * KeFlushQueuedDpcs, KeGetRecommendedSharedDataAlignment,
- * PsChargeProcessPoolQuota, the IPv4 / IPv6 text routines, the kernel-mode
- * WMI consumer routines and a few more -- each with Windows XP's code,
- * published in the running kernel's and HAL's own export tables
- * (exntos_exports.c), which the kernel's loader binds drivers against. Once
- * published they stay, with the driver, until the restart.
+ * WINDOWS XP'S KERNEL EXPORTS (DEFERRED_LOWLEVEL.md, A19 and A21)
+ * ---------------------------------------------------------------
+ * The names Windows XP's kernel, HAL and kernel-streaming library export and
+ * Windows 2000's do not, as far as the drivers built for Windows XP that
+ * ExWrapper serves need them -- Windows XP's http.sys (push locks, in-stack
+ * queued spin locks, KeFlushQueuedDpcs, the IPv4 / IPv6 text routines, the
+ * kernel-mode WMI consumer, ...) and Kaspersky Anti-Virus's drivers (the AVL
+ * tables, run-down protection, RtlGetVersion, the process and thread
+ * accessors, thread contexts, the registry callbacks, ...) -- each with
+ * Windows XP's code or behaviour, published in the running modules' own
+ * export tables (exntos_exports.c), which the kernel's loader binds drivers
+ * against. Once published they stay, with the driver, until the restart.
  *
  * BUILD
  * -----
@@ -234,6 +271,23 @@ void ExnKeepLoadedUntilRestart(void)
     *unloadRoutine = NULL;
 }
 
+/*----------------------------------------------------------------------------
+ * The driver's reinitialization routine: what needs the system's files and
+ * may be done ahead of need (see BOOT START). The kernel calls it with the
+ * boot volume there: at boot once the system-start drivers are in (the
+ * first call back to a boot driver after the boot volume's name is linked),
+ * when the driver is started later right after DriverEntry.
+ *--------------------------------------------------------------------------*/
+static void __stdcall ExnFinishStartWithSystemFiles(PVOID driverObject, PVOID context, ULONG count)
+{
+    (void)driverObject;
+    (void)context;
+    (void)count;
+    ExnEnsureSystemServicesKnown();         /* ntdll's service numbers, if no caller needed them yet */
+    ExnEnsureThreadContextRoutines();       /* so that a first call at APC_LEVEL finds them too */
+    ExnStartXpBootDrivers();                /* the boot drivers built for Windows XP the loader left out */
+}
+
 NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
 {
     (void)registryPath;
@@ -246,19 +300,19 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
                                                demand-start driver (http.sys) or program looks */
     ApplyProcessorFeatures();
     /* Windows XP's kernel exports for drivers built for Windows XP: what
-       their routines need first, then the names (the service controller
-       starts no demand-start driver before the system-start ones). */
+       their routines need that memory can tell, then every name (see BOOT
+       START: the kernel loads no driver image before this returns). */
     ExnLearnLargestCacheLine();
     ExnLearnSpinLockFlavours();
     ExnStartWmiConsumer();
     ExnLearnServicePackVersion();           /* RtlGetVersion's service pack */
     ExnStartProcessAccessors();             /* the layout, notify arrays and token type they need */
-    ExnLearnSystemServices();               /* the service numbers of the Zw / context / registry routines */
-    ExnStartRegistryCallbacks();            /* the key type and the registry services, checked */
-    ExnStartThreadContexts();               /* Windows 2000's own context routines, found */
-    ExnLoadKernelStreamingLibrary();        /* ks.sys loaded, so its table can be extended */
-    ExnPublishKernelExports();
+    ExnStartSystemServices();               /* ntdll's service numbers: read on first need */
+    ExnStartRegistryCallbacks();            /* the key type and the service table, checked */
+    ExnStartThreadContexts();               /* KTHREAD.TrapFrame, checked */
+    ExnPublishKernelExports();              /* every name; ks.sys's when the kernel loads it */
     ExnStartInformationDevice(driverObject);
     ExnStartFastSystemCalls();
+    IoRegisterDriverReinitialization(driverObject, ExnFinishStartWithSystemFiles, NULL);
     return STATUS_SUCCESS;
 }

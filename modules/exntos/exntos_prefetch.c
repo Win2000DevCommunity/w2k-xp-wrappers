@@ -112,11 +112,8 @@ __declspec(dllimport) NTSTATUS __stdcall IoQueryFileInformation(PVOID fileObject
                                                                 ULONG length, PVOID fileInformation,
                                                                 ULONG *returnedLength);
 __declspec(dllimport) PVOID    __stdcall IoGetTopLevelIrp(void);
-__declspec(dllimport) KIRQL    __stdcall KeGetCurrentIrql(void);
 __declspec(dllimport) void     __stdcall KeStackAttachProcess(PVOID process, EXN_APC_STATE *apcState);
 __declspec(dllimport) void     __stdcall KeUnstackDetachProcess(EXN_APC_STATE *apcState);
-
-#define PASSIVE_IRQL                            0
 
 /*----------------------------------------------------------------------------
  * Touching pages.

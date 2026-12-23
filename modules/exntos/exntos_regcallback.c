@@ -86,9 +86,14 @@
  * arguments and previous mode unchanged. A class Windows XP does not notify
  * goes straight to Windows 2000's service, as does everything while no
  * routine is registered. The services' numbers are the running kernel's
- * (exntos_services.c, from ntdll's stubs), each checked against the
- * table's argument bytes for that service; the routines are not offered
- * (CmRegisterCallback is withheld) when any of them is not certain.
+ * (exntos_services.c, from ntdll's stubs, read at the first registration --
+ * the driver starts before the boot volume can be read), each checked
+ * against the table's argument bytes for that service; a registration fails
+ * (STATUS_INSUFFICIENT_RESOURCES, Windows XP's answer when it cannot
+ * register) when any of them is not certain, or before the numbers can be
+ * read. What can be checked without them -- the key type, the service table
+ * -- is checked when the driver starts; the routines are not offered
+ * (CmRegisterCallback is withheld) when it does not hold.
  *
  * The parse and delete notifications come from the key object type itself:
  * its parse routine and its delete routine are pointed at this file's,
@@ -885,7 +890,8 @@ static const PVOID kServiceEntries[EXN_REGISTRY_SERVICE_COUNT] = {
 };
 
 static ULONG            g_serviceNumber[EXN_REGISTRY_SERVICE_COUNT];
-static BOOLEAN          g_registryCallbacksAvailable;   /* everything checked at start */
+static BOOLEAN          g_registryCallbacksAvailable;   /* what start could check holds; cleared when
+                                                           the services' numbers turn out uncertain */
 static volatile BOOLEAN g_notificationsInstalled;
 static KMUTEX           g_installMutex;
 
@@ -930,11 +936,12 @@ static PVOID FindKeyObjectType(void)
     return (objectType != NULL && IsKeyObjectType((const UCHAR *)objectType)) ? objectType : NULL;
 }
 
-/* From DriverEntry, after ExnLearnSystemServices: everything the routines
-   need, checked; nothing is changed yet. */
+/* From DriverEntry: what the routines need that memory alone can tell --
+   the key type (from a key Windows 2000 opens itself, at boot already) and
+   the kernel's service table; nothing is changed yet. */
 void ExnStartRegistryCallbacks(void)
 {
-    ULONG serviceCount = 0, service;
+    ULONG serviceCount = 0;
     const UCHAR *argumentBytes = NULL;
     PVOID *serviceTable;
 
@@ -942,12 +949,7 @@ void ExnStartRegistryCallbacks(void)
     g_keyObjectType = FindKeyObjectType();
     if (g_keyObjectType == NULL) return;
     serviceTable = ExnKernelServiceTable(&serviceCount, &argumentBytes);
-    if (serviceTable == NULL || argumentBytes == NULL) return;
-    for (service = 0; service < EXN_REGISTRY_SERVICE_COUNT; service++) {
-        ULONG number = ExnRegistryServiceNumber((EXN_REGISTRY_SERVICE)service);
-        if (number >= serviceCount || argumentBytes[number] != kServiceArgumentBytes[service]) return;
-        g_serviceNumber[service] = number;
-    }
+    if (serviceTable == NULL || argumentBytes == NULL || serviceCount == 0) return;
     g_registryCallbacksAvailable = TRUE;
 }
 
@@ -956,15 +958,40 @@ BOOLEAN ExnRegistryCallbacksAvailable(void)
     return g_registryCallbacksAvailable;
 }
 
-/* Once, at the first registration: the service-table entries and the key
-   type's two routines pointed at this file's. */
+/* The nine services' numbers, each checked against the bytes of arguments
+   the kernel's table gives it (under g_installMutex). TRUE when all are
+   certain; FALSE -- for good -- when one is not; FALSE for now when ntdll
+   cannot be read yet. */
+static BOOLEAN LearnRegistryServiceNumbers(void)
+{
+    ULONG serviceCount = 0, service;
+    const UCHAR *argumentBytes = NULL;
+    ExnKernelServiceTable(&serviceCount, &argumentBytes);
+    if (!ExnEnsureSystemServicesKnown()) return FALSE;
+    for (service = 0; service < EXN_REGISTRY_SERVICE_COUNT; service++) {
+        ULONG number = ExnRegistryServiceNumber((EXN_REGISTRY_SERVICE)service);
+        if (number >= serviceCount || argumentBytes[number] != kServiceArgumentBytes[service]) {
+            g_registryCallbacksAvailable = FALSE;
+            return FALSE;
+        }
+        g_serviceNumber[service] = number;
+    }
+    return TRUE;
+}
+
+/* Once, at the first registration: the services' numbers, then the
+   service-table entries and the key type's two routines pointed at this
+   file's. KeWaitForSingleObject on the mutex enters a critical region:
+   reading ntdll's file still completes (its I/O completes through special
+   kernel APCs). */
 static BOOLEAN InstallRegistryNotifications(void)
 {
     if (g_notificationsInstalled) return TRUE;
     if (!g_registryCallbacksAvailable) return FALSE;
+    if (KeGetCurrentIrql() != PASSIVE_IRQL) return FALSE;      /* CmRegisterCallback: PASSIVE_LEVEL */
 
     KeWaitForSingleObject(&g_installMutex, EXECUTIVE_WAIT_REASON, KERNEL_MODE, FALSE, NULL);
-    if (!g_notificationsInstalled) {
+    if (!g_notificationsInstalled && g_registryCallbacksAvailable && LearnRegistryServiceNumbers()) {
         ULONG serviceCount = 0, service;
         const UCHAR *argumentBytes = NULL;
         PVOID *serviceTable = ExnKernelServiceTable(&serviceCount, &argumentBytes);
@@ -988,5 +1015,5 @@ static BOOLEAN InstallRegistryNotifications(void)
         g_notificationsInstalled = TRUE;
     }
     KeReleaseMutex(&g_installMutex, FALSE);
-    return TRUE;
+    return g_notificationsInstalled;
 }
