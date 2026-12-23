@@ -1417,7 +1417,8 @@ table whose name the image does not contain stays unwritten; an unrelated value 
 OPEN: klif's system service interceptions (part of Kaspersky's self-defense and activity monitoring) do not run on
 Windows 2000 -- klif refuses them there by its own version test. Having them would mean giving klif Windows XP's
 version answer, which would send it down every path it reserves for Windows XP; not done. A boot-start Kaspersky
-driver (loaded by the OS loader before ExNtos.sys) would not be reached; klif is a system-start driver.
+driver (loaded by the OS loader before ExNtos.sys) would not be reached; klif is a system-start driver. Where the
+product stops for good on Windows 2000, and why: A28.
 
 ### A27. Windows XP's information classes for the kernel's own callers -- NtQuerySystemInformation 55 / 57 / 60 / 64 and NtQueryInformationProcess 27 from kernel mode -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
 ExNtos.sys answered the classes Windows XP's kernel has and Windows 2000's lacks -- SystemNumaProcessorMap (55),
@@ -1440,7 +1441,41 @@ these callers (class 57 is built from Windows 2000's class 5, taken with ZwQuery
 getting Windows XP's class 5 through ntdll's routine. ExNtos service value XpQueryServices (1 in service). Tested by
 XPKTEST.EXE's kernel-mode checks: class 57 sized by ReturnLength and holding the program's own process with its
 threads' kernel stacks, class 27 naming the program's image, class 55 one node with every processor -- the same
-answers as Windows XP SP3's own kernel.
+answers as Windows XP SP3's own kernel. With it klif finds the installer's process; why it still refuses it: A28.
+
+### A28. Kaspersky Anti-Virus 2019 on Windows 2000: Kaspersky's own drivers track no thread there and refuse their system service interception -- NOT POSSIBLE without changing Kaspersky's drivers (2026-12-23)
+With A25, A26 and A27 klif starts and knows every process, and the installer's CheckDriverAvailable custom action
+still could not connect to it ("DriverConnection failed for: \Device\HarddiskVolume1\...\msi_misc.dll", 0x8007201B
+-- klif's 0xC000029A -- and the installation rolled back, 1603). The same package (19.0.0.1088) installs on Windows XP
+SP3 once the .NET Framework 4 is there (setup exit code 0, klif running), so both systems were traced with gdb in
+klif's connection handler (klif+0xAF440) and in what it calls (REA's Ghidra for the code):
+- klif admits a client it trusts: a process of its own list (AVP.EXE, AVPSUS.EXE, AVPUI.EXE, AVPIA.EXE, KLDW.EXE,
+  KAVREMOVER.EXE, KLKLEANER.EXE, KLTOOLS.EXE) started by a trusted parent and holding SeTcbPrivilege -- or, inside a
+  Windows Installer process (msiexec.exe started by msiexec.exe or winlogon.exe, command line "* -EMBEDDING *" or
+  "* /V"), a calling thread whose start address lies in a module signed by Kaspersky.
+- Windows XP: the installer's custom-action process is such a Windows Installer process; the calling thread's start
+  address (0x6A927AC7) lies in msi_misc.dll, klif verifies that module's signature, the connection is admitted.
+- Windows 2000: the process is classified the same way, but klflt.sys knows no thread at all -- PstLookupByTidThread
+  answers STATUS_NOT_FOUND. klflt's thread-creation notification (klflt+0xA274; the kernel calls it, it holds the
+  first of Windows 2000's eight slots) finds the new thread's ETHREAD by walking its process's thread list with each
+  system's structure offsets -- Windows XP's (EPROCESS.ThreadListHead +0x190, ETHREAD.ThreadListEntry +0x22C,
+  Cid.UniqueThread +0x1F0) and Windows Server 2003 SP1's / SP2's -- and reads the start address from Windows XP's
+  ETHREAD (+0x228, +0x224). For any other system both answer "not supported": klflt's own version flags for Windows
+  2000 SP4 are 0x00800001 (read in the running driver), and every thread created during the installation came back
+  0xC00000BB. No thread record, no start address -- the installer is refused.
+- Kaspersky's own processes (avp.exe, the product's service) are judged only from klif's interception of
+  NtCreateProcess and NtCreateProcessEx, which is part of the system service interception klif refuses on Windows 2000
+  by its own version test (A26: "(flags & 0xFE) == 0" -- STATUS_UNSUCCESSFUL). Past the installation, avp.exe could
+  not connect to klif either.
+Both are Kaspersky's decisions inside its drivers: the structure layouts of Windows XP and Windows Server 2003, which
+Windows 2000's kernel does not have (its EPROCESS and ETHREAD are laid out differently), and a refusal written for
+Windows 2000. No kernel routine is missing -- nothing Windows XP has and Windows 2000 lacks would change either; making
+them work means changing Kaspersky's drivers (on disk or in memory), which ExWrapper does not do. Not done. What
+ExWrapper gives Kaspersky Anti-Virus 2019 on Windows 2000 is a clean end: the installer rolls back (1603) and takes
+the product away again (no Kaspersky service running, no product folder left), with no bug check -- A26 keeps klif
+off the failure path that corrupted the pool.
+Kaspersky's products that support Windows 2000 themselves (Kaspersky Anti-Virus 6.0 for Windows Workstations names
+Windows 2000 Professional SP3 or later) are the way to run Kaspersky there.
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
