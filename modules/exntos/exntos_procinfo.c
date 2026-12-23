@@ -628,6 +628,30 @@ static NTSTATUS QueryProcessImageFileName(const EXNTOS_PROCESS_QUERY_REQUEST *re
 }
 
 /*----------------------------------------------------------------------------
+ * The answers, for the device's requests and for the kernel's own service
+ * entries (exntos_queryservices.c): each class Windows XP's kernel answers
+ * that this driver answers; EXNTOS_NOT_SERVED_HERE for the rest.
+ *--------------------------------------------------------------------------*/
+NTSTATUS ExnAnswerSystemInformation(const EXNTOS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller)
+{
+    switch (request->SystemInformationClass) {
+    case SYSTEM_EXTENDED_HANDLE_INFORMATION_CLASS:
+        return ExnQueryExtendedHandleInformation(request, caller);
+    case SYSTEM_NUMA_PROCESSOR_MAP_CLASS:
+    case SYSTEM_NUMA_AVAILABLE_MEMORY_CLASS:
+        return ExnQueryNumaInformation(request, caller);
+    default:
+        return QueryProcessInformation(request, caller);
+    }
+}
+
+NTSTATUS ExnAnswerProcessInformation(const EXNTOS_PROCESS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller)
+{
+    if (request->ProcessInformationClass != PROCESS_IMAGE_FILE_NAME_CLASS) return EXNTOS_NOT_SERVED_HERE;
+    return QueryProcessImageFileName(request, caller);
+}
+
+/*----------------------------------------------------------------------------
  * The device: open, close, and the requests.
  *--------------------------------------------------------------------------*/
 static NTSTATUS CompleteRequest(PVOID irp, NTSTATUS status)
@@ -689,20 +713,13 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         EXNTOS_QUERY_REQUEST request;
         if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
         memcpy(&request, systemBuffer, sizeof(request));
-        if (request.SystemInformationClass == SYSTEM_EXTENDED_HANDLE_INFORMATION_CLASS)
-            return CompleteRequest(irp, ExnQueryExtendedHandleInformation(&request, &caller));
-        if (request.SystemInformationClass == SYSTEM_NUMA_PROCESSOR_MAP_CLASS ||
-            request.SystemInformationClass == SYSTEM_NUMA_AVAILABLE_MEMORY_CLASS)
-            return CompleteRequest(irp, ExnQueryNumaInformation(&request, &caller));
-        return CompleteRequest(irp, QueryProcessInformation(&request, &caller));
+        return CompleteRequest(irp, ExnAnswerSystemInformation(&request, &caller));
     }
     case IOCTL_EXNTOS_QUERY_INFORMATION_PROCESS: {
         EXNTOS_PROCESS_QUERY_REQUEST request;
         if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
         memcpy(&request, systemBuffer, sizeof(request));
-        if (request.ProcessInformationClass != PROCESS_IMAGE_FILE_NAME_CLASS)
-            return CompleteRequest(irp, EXNTOS_NOT_SERVED_HERE);
-        return CompleteRequest(irp, QueryProcessImageFileName(&request, &caller));
+        return CompleteRequest(irp, ExnAnswerProcessInformation(&request, &caller));
     }
     case IOCTL_EXNTOS_QUERY_DEBUG_FILTER_STATE: {
         EXNTOS_DEBUG_FILTER_REQUEST request;

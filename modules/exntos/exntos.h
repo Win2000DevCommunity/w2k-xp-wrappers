@@ -252,6 +252,8 @@ __declspec(dllimport) extern PVOID MmUserProbeAddress;
 /* The System process (EPROCESS), the kernel's variable itself. */
 __declspec(dllimport) extern PVOID PsInitialSystemProcess;
 __declspec(dllimport) CHAR      __stdcall ExGetPreviousMode(void);
+/* The address of a routine the kernel or the HAL exports, by name. */
+__declspec(dllimport) PVOID     __stdcall MmGetSystemRoutineAddress(UNICODE_STRING *systemRoutineName);
 /* The C runtime routines ntoskrnl.exe exports for drivers (cdecl). */
 void *memcpy(void *destination, const void *source, unsigned int count);
 void *memset(void *destination, int value, unsigned int count);
@@ -475,6 +477,19 @@ typedef struct _EXNTOS_CALLER {
     PVOID   DeviceFileObject;
 } EXNTOS_CALLER;
 
+/* EXNTOS_CALLER.ProcessId of a caller that reached the answers through the
+   kernel's service table, not through the device: no process holds a handle
+   to the device for it (no process id is ever odd). */
+#define EXNTOS_CALLER_WITHOUT_DEVICE_HANDLE 0xFFFFFFFFUL
+
+/* exntos_procinfo.c: Windows XP's answers this driver gives -- for
+   NtQuerySystemInformation classes 5, 57 (exntos_procinfo.c), 55, 60
+   (exntos_numa.c) and 64 (exntos_handleinfo.c), for NtQueryInformationProcess
+   class 27 -- or EXNTOS_NOT_SERVED_HERE (STATUS_INVALID_INFO_CLASS) when
+   Windows 2000's own service answers. */
+NTSTATUS ExnAnswerSystemInformation(const EXNTOS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller);
+NTSTATUS ExnAnswerProcessInformation(const EXNTOS_PROCESS_QUERY_REQUEST *request, const EXNTOS_CALLER *caller);
+
 /* exntos_procinfo.c: is the running kernel Windows 2000 (5.0.2195) with the
    thread and process layout exntos_layout.h describes? Checked against the
    calling thread and process (call it from DriverEntry or a system thread). */
@@ -676,6 +691,10 @@ typedef enum _EXN_REGISTRY_SERVICE {
    kernel's own service table (KeServiceDescriptorTable[0]): its entries,
    how many, and each service's argument bytes. */
 ULONG   ExnRegistryServiceNumber(EXN_REGISTRY_SERVICE service);
+/* exntos_services.c: the number of the service an exported Zw stub of the
+   kernel enters, checked against the service table (and against the Nt
+   routine when that is exported too); EXN_SERVICE_NUMBER_UNKNOWN otherwise. */
+ULONG   ExnKernelServiceNumberOf(const WCHAR *zwRoutineName, const WCHAR *ntRoutineName, ULONG argumentBytes);
 PVOID  *ExnKernelServiceTable(ULONG *numberOfServices, const UCHAR **argumentBytes);
 
 /* exntos_peimage.c: a PE image file read from disk -- its headers kept, any
@@ -741,6 +760,15 @@ BOOLEAN ExnImageBuiltForWindowsXp(const UCHAR *imageBase, ULONG imageSize);
    before any device uses it: it stays loaded (exntos_driverload.c).
    DriverEntry, once. */
 void    ExnStartXpDriverLoadRule(void);
+/* Windows XP's rule for stopping such a driver: NtUnloadDriver refuses a
+   Plug and Play driver built for Windows XP (exntos_driverload.c).
+   DriverEntry, once. */
+void    ExnStartXpDriverUnloadRule(void);
+
+/* Windows XP's information classes for every caller of the kernel's
+   services -- drivers built for Windows XP enter them with Zw calls --
+   (exntos_queryservices.c). DriverEntry, after the information device. */
+void    ExnStartXpQueryServices(void);
 
 /* The settings a vendor's driver built for Windows XP offers for Windows
    2000 (Kaspersky's klif: SkipOsVersionChecks, SysPatch), written into its

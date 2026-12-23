@@ -1853,6 +1853,100 @@ static void TestKernelStreaming(void)
   MmPrefetchPages: the first sixteen pages of ntdll.dll, after one cached
   read made sure the file has its data section.
 ---------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------
+  Windows XP's information classes asked from kernel mode, as Kaspersky's
+  klflt and klif ask them (ExNtos.sys answers them from the kernel's own
+  service entries -- modules/exntos/exntos_queryservices.c): the extended
+  process list (57) sized by ReturnLength and holding this program with its
+  threads' kernel stacks, this process's image file name (27), and the NUMA
+  processor map (55).
+--------------------------------------------------------------------------*/
+__declspec(dllimport) NTSTATUS __stdcall ZwQuerySystemInformation(ULONG informationClass, PVOID information,
+                                                                 ULONG informationLength, ULONG *returnLength);
+__declspec(dllimport) NTSTATUS __stdcall ZwQueryInformationProcess(HANDLE process, ULONG informationClass,
+                                                                  PVOID information, ULONG informationLength,
+                                                                  ULONG *returnLength);
+#define SYSTEM_EXTENDED_PROCESS_INFORMATION_CLASS   57
+#define SYSTEM_NUMA_PROCESSOR_MAP_CLASS_            55
+#define PROCESS_IMAGE_FILE_NAME_CLASS_              27
+#define PROCESS_ENTRY_NEXT_OFFSET                   0x00
+#define PROCESS_ENTRY_THREAD_COUNT                  0x04
+#define PROCESS_ENTRY_UNIQUE_PROCESS_ID             0x44
+#define PROCESS_ENTRY_BYTES                         0xB8
+#define EXTENDED_THREAD_ENTRY_STACK_BASE            0x40
+#define EXTENDED_THREAD_ENTRY_STACK_LIMIT           0x44
+#define KERNEL_QUERY_SLACK_BYTES                    0x4000
+#define KERNEL_QUERY_POOL_TAG                       0x714B7458UL     /* "XtKq" */
+#define STATUS_INFO_LENGTH_MISMATCH_                ((NTSTATUS)0xC0000004L)
+
+static void TestKernelQueries(void)
+{
+    ULONG needed = 0, used = 0, offset = 0, currentProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
+    ULONG stackBase = 0, stackLimit = 0;
+    BOOLEAN found = FALSE;
+    UCHAR *buffer;
+    NTSTATUS status;
+    static UCHAR imageName[0x220];
+    static UCHAR numaMap[0x100];
+
+    status = ZwQuerySystemInformation(SYSTEM_EXTENDED_PROCESS_INFORMATION_CLASS, NULL, 0, &needed);
+    Check(status == STATUS_INFO_LENGTH_MISMATCH_ && needed > PROCESS_ENTRY_BYTES, "zw-qsi-57-length", needed);
+    buffer = (UCHAR *)ExAllocatePoolWithTag(0 /* NonPagedPool */, needed + KERNEL_QUERY_SLACK_BYTES,
+                                            KERNEL_QUERY_POOL_TAG);
+    if (buffer == NULL) {
+        Check(FALSE, "zw-qsi-57", 0);
+    } else {
+        status = ZwQuerySystemInformation(SYSTEM_EXTENDED_PROCESS_INFORMATION_CLASS, buffer,
+                                          needed + KERNEL_QUERY_SLACK_BYTES, &used);
+        if (NT_SUCCESS(status)) {
+            for (;;) {
+                const UCHAR *entry = buffer + offset;
+                if (*(const ULONG *)(entry + PROCESS_ENTRY_UNIQUE_PROCESS_ID) == currentProcessId &&
+                    *(const ULONG *)(entry + PROCESS_ENTRY_THREAD_COUNT) != 0) {
+                    stackBase = *(const ULONG *)(entry + PROCESS_ENTRY_BYTES + EXTENDED_THREAD_ENTRY_STACK_BASE);
+                    stackLimit = *(const ULONG *)(entry + PROCESS_ENTRY_BYTES + EXTENDED_THREAD_ENTRY_STACK_LIMIT);
+                    found = TRUE;
+                    break;
+                }
+                if (*(const ULONG *)(entry + PROCESS_ENTRY_NEXT_OFFSET) == 0) break;
+                offset += *(const ULONG *)(entry + PROCESS_ENTRY_NEXT_OFFSET);
+                if (offset >= used) break;
+            }
+        }
+        /* This program's first thread: a kernel stack in system space, its
+           base above its limit. */
+        Check(NT_SUCCESS(status) && found && stackBase >= 0x80000000UL && stackLimit >= 0x80000000UL &&
+              stackBase > stackLimit, "zw-qsi-57", NT_SUCCESS(status) ? stackBase : (ULONG)status);
+        ExFreePool(buffer);
+    }
+
+    memset(imageName, 0, sizeof(imageName));
+    status = ZwQueryInformationProcess((HANDLE)(LONG)-1, PROCESS_IMAGE_FILE_NAME_CLASS_, imageName,
+                                       sizeof(imageName), &used);
+    {
+        /* "\Device\HarddiskVolumeN\...\XPKTEST.EXE": the UNICODE_STRING, its
+           characters right after it. */
+        const UNICODE_STRING *name = (const UNICODE_STRING *)imageName;
+        static const char kProgram[] = "\\XPKTEST.EXE";
+        ULONG characters = NT_SUCCESS(status) ? name->Length / sizeof(WCHAR) : 0, index, programLength = 12;
+        BOOLEAN endsWithProgram = characters > programLength;
+        for (index = 0; endsWithProgram && index < programLength; index++) {
+            WCHAR character = name->Buffer[characters - programLength + index];
+            if (character >= 'a' && character <= 'z') character = (WCHAR)(character - 'a' + 'A');
+            if (character != (WCHAR)kProgram[index]) endsWithProgram = FALSE;
+        }
+        Check(NT_SUCCESS(status) && endsWithProgram && name->Buffer == (WCHAR *)(imageName + sizeof(UNICODE_STRING)),
+              "zw-qip-27", NT_SUCCESS(status) ? characters : (ULONG)status);
+    }
+
+    memset(numaMap, 0, sizeof(numaMap));
+    status = ZwQuerySystemInformation(SYSTEM_NUMA_PROCESSOR_MAP_CLASS_, numaMap, sizeof(numaMap), &used);
+    /* SYSTEM_NUMA_INFORMATION: HighestNodeNumber, then each node's processor
+       mask (ULONGLONG, from +8): one node, every processor in it. */
+    Check(NT_SUCCESS(status) && *(ULONG *)numaMap == 0 && *(ULONG *)(numaMap + 8) != 0, "zw-qsi-55",
+          NT_SUCCESS(status) ? *(ULONG *)(numaMap + 8) : (ULONG)status);
+}
+
 #define PREFETCH_TEST_PAGES         16
 #define FILE_OBJECT_SECTION_POINTERS 0x14
 
@@ -2115,6 +2209,7 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         TestCancelSafeQueues();
         TestKernelStreaming();
         TestPrefetch();
+        TestKernelQueries();
         TestRegistryCallbacks();
         status = STATUS_SUCCESS;
         reported = TRUE;

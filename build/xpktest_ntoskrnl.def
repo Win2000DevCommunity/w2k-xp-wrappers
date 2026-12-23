@@ -160,3 +160,6 @@ ZwCreateFile@44
 MmPrefetchPages@8
 IoFileObjectType DATA
 IoRegisterBootDriverReinitialization@12
+ZwQuerySystemInformation@16
+ZwQueryInformationProcess@20
+PsGetCurrentProcessId@0

@@ -1340,7 +1340,7 @@ that tracefmt decodes, as WPP's Windows 2000 compatibility mode logs, or the log
 WmipTraceMessage reaches its own). Until all of it is there, A23 keeps such providers unknown to Windows 2000's WMI,
 so no session can enable them.
 
-### A25. Windows XP's rule for a Plug and Play driver built for Windows XP started before any device uses it -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
+### A25. Windows XP's rules for a Plug and Play driver built for Windows XP that the service control manager starts before any device uses it, and stops -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
 A driver that sets an AddDevice routine is a Plug and Play driver. When the service control manager starts one with
 NtLoadDriver before any device node names it, the two kernels decide differently once its DriverEntry succeeded
 (read with REA's Ghidra, Windows XP's kernel with its symbols): Windows XP (IopLoadDriver 004CC599 ->
@@ -1363,9 +1363,20 @@ Windows 2000's rule. IopStartDriverDevices has no other effect on that path (it 
 goes on as for any driver that started. The call's operand is in the kernel's pageable code; the store is one 32-bit
 store with the processor's write protection lifted for it, before any other driver loads. Nothing is changed when
 the code is not found as expected; the ExNtos service value XpDriverLoadRule says which (1 in service, 0 not).
-Tested by XPPNPT.EXE with XPPNPP.SYS (built for XP: starts, its DriverEntry ran, running) and XPPNP0.SYS (built for
-2000: refused, 1058) -- on Windows 2000 4/4; on Windows XP SP3 the same starts (XP additionally refuses to stop a Plug
-and Play driver that still has a device object, which the test reports as INFO).
+The stop is Windows XP's too: Windows XP's NtUnloadDriver (IopUnloadDriver 00459F08) refuses a driver that is not a
+legacy driver (IopIsLegacyDriver 004CE2C6: no AddDevice and DRVO_LEGACY_DRIVER) with STATUS_INVALID_DEVICE_REQUEST
+unless the Plug and Play manager unloads it -- a Plug and Play driver goes with its last device or at the restart;
+Windows 2000's NtUnloadDriver (00492C52) has no such test and calls the unload routine. A driver XP never let be
+stopped that way would run an unload path its vendor never ran (Kaspersky's uninstaller asks to stop klif and leaves
+it for the restart when refused). ExNtos.sys points the kernel's service-table entry of NtUnloadDriver -- its number
+read from the kernel's own ZwUnloadDriver stub and checked against the table's 4 bytes of arguments -- at a routine
+that, for a caller with the load-driver privilege, finds the service's driver as Windows 2000 finds it (ObjectName,
+or \Driver\ / \FileSystem\ by Type and the key's name) and answers STATUS_INVALID_DEVICE_REQUEST for a driver built
+for Windows XP that is not a legacy driver; everything else goes to Windows 2000's NtUnloadDriver (ExNtos service
+value XpDriverUnloadRule). The service control manager answers ControlService with ERROR_INVALID_SERVICE_CONTROL
+(1052), as on Windows XP. Tested by XPPNPT.EXE with XPPNPP.SYS (built for XP: starts, its DriverEntry ran, running,
+its stop refused with 1052) and XPPNP0.SYS (built for 2000: refused, 1058) -- 4/4 on Windows 2000, and the same on
+Windows XP SP3.
 
 ### A26. The settings a vendor's driver built for Windows XP offers for Windows 2000 -- Kaspersky's klif: SkipOsVersionChecks = 1, SysPatch = 0 -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23); klif's system service interception on Windows 2000 OPEN (vendor's refusal)
 Kaspersky Anti-Virus 2019's file system filter klif (mklif.sys 15.1.115, built for Windows XP, subsystem 5.2) decides
@@ -1407,6 +1418,29 @@ OPEN: klif's system service interceptions (part of Kaspersky's self-defense and 
 Windows 2000 -- klif refuses them there by its own version test. Having them would mean giving klif Windows XP's
 version answer, which would send it down every path it reserves for Windows XP; not done. A boot-start Kaspersky
 driver (loaded by the OS loader before ExNtos.sys) would not be reached; klif is a system-start driver.
+
+### A27. Windows XP's information classes for the kernel's own callers -- NtQuerySystemInformation 55 / 57 / 60 / 64 and NtQueryInformationProcess 27 from kernel mode -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
+ExNtos.sys answered the classes Windows XP's kernel has and Windows 2000's lacks -- SystemNumaProcessorMap (55),
+SystemExtendedProcessInformation (57), SystemNumaAvailableMemory (60), SystemExtendedHandleInformation (64),
+ProcessImageFileName (27) -- for programs only: the augmented ntdll reroutes its exports to \Device\ExNtos (A8, A13,
+A14). A driver calls the kernel's ZwQuerySystemInformation / ZwQueryInformationProcess, which enter the services
+through the kernel's own service table, where Windows 2000's routines answer STATUS_INVALID_INFO_CLASS. Kaspersky's
+drivers built for XP ask exactly these: klflt.sys learns the processes already running when it starts from class 57,
+klif reads image names with class 27. Without them klif knew none of the processes started before it and refused
+them as clients of its communication port (STATUS_SYSTEM_IMAGE_BAD_SIGNATURE 0xC00002D1, which Windows 2000's ntdll
+does not map: Win32 error 317) -- traced with gdb in klif's connection handler: the client process "not found".
+Kaspersky's installer, whose custom-action process predates klif's start, could not connect to the driver it had just
+started and rolled back (1603, "Can't establish connection to the driver"). ExNtos.sys (exntos_queryservices.c) points
+the kernel's service-table entries of NtQuerySystemInformation and NtQueryInformationProcess -- numbers read from the
+kernel's own exported Zw stubs, each entry checked to be the exported Nt routine -- at routines that answer those
+classes with exntos_procinfo.c's, exntos_numa.c's and exntos_handleinfo.c's code (each Windows XP SP3's) for every
+caller, its mode as the kernel's service has it (no probing for a kernel-mode caller), and pass every other class to
+Windows 2000's routines. In DriverEntry, before the kernel loads its first driver. Class 5 stays Windows 2000's for
+these callers (class 57 is built from Windows 2000's class 5, taken with ZwQuerySystemInformation); programs keep
+getting Windows XP's class 5 through ntdll's routine. ExNtos service value XpQueryServices (1 in service). Tested by
+XPKTEST.EXE's kernel-mode checks: class 57 sized by ReturnLength and holding the program's own process with its
+threads' kernel stacks, class 27 naming the program's image, class 55 one node with every processor -- the same
+answers as Windows XP SP3's own kernel.
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 

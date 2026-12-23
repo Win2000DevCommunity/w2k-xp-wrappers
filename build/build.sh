@@ -964,7 +964,8 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_debugfilter exntos_exports exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
               exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
-              exntos_peimage exntos_bootdrivers exntos_wmiprovider exntos_driverload exntos_drivercompat"
+              exntos_peimage exntos_bootdrivers exntos_wmiprovider exntos_driverload exntos_drivercompat \
+              exntos_queryservices"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done

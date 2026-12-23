@@ -1,8 +1,10 @@
 /*============================================================================
- * exntos_driverload.c -- Windows XP's rule for a Plug and Play driver built
- *                        for Windows XP that is started at run time before
- *                        any device of the Plug and Play manager uses it: it
- *                        stays loaded.
+ * exntos_driverload.c -- Windows XP's rules for a Plug and Play driver built
+ *                        for Windows XP that the service control manager
+ *                        starts and stops: started at run time before any
+ *                        device of the Plug and Play manager uses it, it
+ *                        stays loaded; asked to stop (NtUnloadDriver), it is
+ *                        refused.
  *
  * WHY
  * ---
@@ -58,6 +60,35 @@
  * Windows 2000's IopLoadDriver is still calling ExNtos.sys's own DriverEntry:
  * the operand is read again when that IopLoadDriver reaches the call. Once in
  * service it stays until the restart, and ExNtos.sys with it.
+ *
+ * STOPPING SUCH A DRIVER
+ * ----------------------
+ * The service control manager stops a driver with NtUnloadDriver. Windows
+ * XP's (NtUnloadDriver -> IopUnloadDriver 00459F08) refuses a driver that is
+ * not a legacy driver -- IopIsLegacyDriver 004CE2C6: no AddDevice routine and
+ * DRVO_LEGACY_DRIVER -- with STATUS_INVALID_DEVICE_REQUEST, unless the Plug
+ * and Play manager itself unloads it: a Plug and Play driver goes when its
+ * last device goes, or at the restart. Windows 2000's NtUnloadDriver
+ * (00492C52) has no such test and calls the driver's unload routine. A driver
+ * built for Windows XP that A25 keeps loaded was never stopped that way on
+ * Windows XP -- Kaspersky's klif, for one: its uninstaller asks for the stop
+ * (DelService with SPSVCINST_STOPSERVICE), expects the refusal and leaves
+ * the driver for the restart.
+ *
+ * The kernel's service table entry of NtUnloadDriver (its number read from
+ * the kernel's own ZwUnloadDriver stub, exntos_services.c, and checked
+ * against the table's 4 bytes of arguments) is pointed at
+ * ExnNtUnloadDriverXp in DriverEntry, before the kernel loads another
+ * driver. For a caller with the
+ * load-driver privilege it finds the driver of the named service as Windows
+ * 2000's NtUnloadDriver finds it (the service key's ObjectName, or
+ * \Driver\ or \FileSystem\ by its Type followed by the key's name) and
+ * answers Windows XP's STATUS_INVALID_DEVICE_REQUEST for a driver built for
+ * Windows XP that is not a legacy driver; everything else -- a caller
+ * without the privilege, a driver built for Windows 2000, a legacy driver --
+ * goes to Windows 2000's own NtUnloadDriver with the caller's arguments. The
+ * ExNtos service value XpDriverUnloadRule says whether the rule is in
+ * service (1) or not (0).
  *============================================================================*/
 #include "exntos.h"
 
@@ -65,9 +96,41 @@
 #define DRIVER_LOAD_POOL_TAG            0x6C447845UL    /* "ExDl" */
 #define STATUS_PLUGPLAY_NO_DEVICE_VALUE ((NTSTATUS)0xC000025EL)
 
-/* DRIVER_OBJECT (x86). */
+/* DRIVER_OBJECT (x86) and its extension. */
+#define DRIVER_OBJECT_FLAGS             0x08
 #define DRIVER_OBJECT_DRIVER_START      0x0C
 #define DRIVER_OBJECT_DRIVER_SIZE       0x10
+#define DRIVER_OBJECT_DRIVER_SECTION    0x14
+#define DRIVER_OBJECT_DRIVER_EXTENSION  0x18
+#define DRIVER_OBJECT_DRIVER_UNLOAD     0x34
+#define DRIVER_EXTENSION_ADD_DEVICE     0x04
+#define DRVO_LEGACY_DRIVER_FLAG         0x00000002UL
+
+/* NtUnloadDriver: its arguments' bytes in the service table, Windows XP's
+   refusal, the privilege it asks of a user-mode caller, and the registry
+   values that name a service's driver (Windows 2000's
+   IopGetDriverNameFromKeyNode). */
+#define NT_UNLOAD_DRIVER_ARGUMENT_BYTES 4
+#define STATUS_INVALID_DEVICE_REQUEST_VALUE ((NTSTATUS)0xC0000010L)
+#define SE_LOAD_DRIVER_PRIVILEGE_VALUE  10
+#define KERNEL_MODE_VALUE               0
+#define KEY_READ_ACCESS                 0x00020019UL
+#define KEY_BASIC_INFORMATION_CLASS     0
+#define REG_EXPAND_SZ_TYPE              2UL
+#define SERVICE_FILE_SYSTEM_DRIVER_TYPE 0x00000002UL
+#define SERVICE_RECOGNIZER_DRIVER_TYPE  0x00000008UL
+#define DRIVER_NAME_CHARACTERS          256
+#define SERVICE_PATH_CHARACTERS         512
+#define KEY_QUERY_BYTES                 (16 + DRIVER_NAME_CHARACTERS * 2)
+
+__declspec(dllimport) extern PVOID IoDriverObjectType;
+__declspec(dllimport) NTSTATUS __stdcall ObReferenceObjectByName(UNICODE_STRING *objectName, ULONG attributes,
+                                                                PVOID accessState, ULONG desiredAccess,
+                                                                PVOID objectType, CHAR accessMode,
+                                                                PVOID parseContext, PVOID *object);
+__declspec(dllimport) NTSTATUS __stdcall ZwQueryKey(HANDLE key, ULONG informationClass, PVOID information,
+                                                   ULONG length, ULONG *resultLength);
+__declspec(dllimport) void     __stdcall ProbeForRead(const void *address, ULONG length, ULONG alignment);
 
 /* The PE layout read in the kernel's image in memory (winnt.h). */
 #define DOS_HEADER_LFANEW               0x3C
@@ -135,6 +198,189 @@ NTSTATUS __stdcall ExnStartDriverDevicesXp(PVOID driverObject)
                                   *(ULONG *)((UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_SIZE)))
         status = STATUS_SUCCESS;            /* Windows XP keeps the driver; its devices come later */
     return status;
+}
+
+/*----------------------------------------------------------------------------
+ * Stopping: NtUnloadDriver as the kernel's service table now reaches it.
+ *--------------------------------------------------------------------------*/
+typedef NTSTATUS (__stdcall *EXN_NT_UNLOAD_DRIVER)(UNICODE_STRING *driverServiceName);
+static EXN_NT_UNLOAD_DRIVER g_windowsNtUnloadDriver;       /* Windows 2000's NtUnloadDriver */
+static volatile LONG        g_unloadRuleInstalled;
+
+/* Windows XP's IopIsLegacyDriver: no AddDevice routine and DRVO_LEGACY_DRIVER
+   (set by IopLoadDriver for an image without the WDM flag). */
+static BOOLEAN IsLegacyDriver(const UCHAR *driverObject)
+{
+    const UCHAR *extension = *(const UCHAR *const *)(driverObject + DRIVER_OBJECT_DRIVER_EXTENSION);
+    if (*(PVOID const *)(extension + DRIVER_EXTENSION_ADD_DEVICE) != NULL) return FALSE;
+    return (*(const ULONG *)(driverObject + DRIVER_OBJECT_FLAGS) & DRVO_LEGACY_DRIVER_FLAG) != 0;
+}
+
+static void InitializeKernelAttributes(OBJECT_ATTRIBUTES *attributes, UNICODE_STRING *name)
+{
+    attributes->Length = sizeof(*attributes);
+    attributes->RootDirectory = NULL;
+    attributes->ObjectName = name;
+    attributes->Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
+    attributes->SecurityDescriptor = NULL;
+    attributes->SecurityQualityOfService = NULL;
+}
+
+static BOOLEAN AppendCharacters(WCHAR *buffer, ULONG capacity, ULONG *used, const WCHAR *text, ULONG length)
+{
+    ULONG index;
+    if (*used + length > capacity) return FALSE;
+    for (index = 0; index < length; index++) buffer[*used + index] = text[index];
+    *used += length;
+    return TRUE;
+}
+
+/* The driver object of the service whose key `serviceKeyPath` names, found
+   as Windows 2000's NtUnloadDriver finds it (IopGetDriverNameFromKeyNode):
+   the key's ObjectName value, or "\Driver\" -- "\FileSystem\" for a file
+   system or recognizer driver (Type 2 or 8) -- followed by the key's name.
+   Referenced; NULL when there is none. `work` holds KEY_QUERY_BYTES. */
+static PVOID ReferenceDriverOfService(UNICODE_STRING *serviceKeyPath, UCHAR *work, WCHAR *driverName)
+{
+    OBJECT_ATTRIBUTES attributes;
+    UNICODE_STRING valueName, objectName;
+    HANDLE key;
+    ULONG resultLength = 0, used = 0;
+    PVOID driverObject = NULL;
+    BOOLEAN named = FALSE;
+
+    InitializeKernelAttributes(&attributes, serviceKeyPath);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_READ_ACCESS, &attributes))) return NULL;
+    /* KEY_VALUE_PARTIAL_INFORMATION: Type at +4, DataLength at +8, Data at +12. */
+    RtlInitUnicodeString(&valueName, L"ObjectName");
+    if (NT_SUCCESS(ZwQueryValueKey(key, &valueName, KEY_VALUE_PARTIAL_INFORMATION_CLASS, work, KEY_QUERY_BYTES,
+                                   &resultLength)) &&
+        (*(ULONG *)(work + 4) == REG_SZ_TYPE || *(ULONG *)(work + 4) == REG_EXPAND_SZ_TYPE)) {
+        ULONG characters = *(ULONG *)(work + 8) / sizeof(WCHAR);
+        const WCHAR *text = (const WCHAR *)(work + 12);
+        while (characters > 0 && text[characters - 1] == 0) characters--;
+        named = characters != 0 && AppendCharacters(driverName, DRIVER_NAME_CHARACTERS, &used, text, characters);
+    } else {
+        ULONG type = 0;
+        RtlInitUnicodeString(&valueName, L"Type");
+        if (NT_SUCCESS(ZwQueryValueKey(key, &valueName, KEY_VALUE_PARTIAL_INFORMATION_CLASS, work, KEY_QUERY_BYTES,
+                                       &resultLength)) &&
+            *(ULONG *)(work + 4) == REG_DWORD_TYPE && *(ULONG *)(work + 8) == sizeof(ULONG)) {
+            /* KEY_BASIC_INFORMATION: NameLength at +0x0C, Name at +0x10. */
+            const WCHAR *prefix;
+            type = *(ULONG *)(work + 12);
+            prefix = (type == SERVICE_FILE_SYSTEM_DRIVER_TYPE || type == SERVICE_RECOGNIZER_DRIVER_TYPE)
+                   ? L"\\FileSystem\\" : L"\\Driver\\";
+            if (NT_SUCCESS(ZwQueryKey(key, KEY_BASIC_INFORMATION_CLASS, work, KEY_QUERY_BYTES, &resultLength))) {
+                ULONG prefixLength = 0;
+                while (prefix[prefixLength] != 0) prefixLength++;
+                named = AppendCharacters(driverName, DRIVER_NAME_CHARACTERS, &used, prefix, prefixLength) &&
+                        AppendCharacters(driverName, DRIVER_NAME_CHARACTERS, &used, (const WCHAR *)(work + 0x10),
+                                         *(ULONG *)(work + 0x0C) / sizeof(WCHAR));
+            }
+        }
+    }
+    ZwClose(key);
+    if (!named) return NULL;
+    objectName.Buffer = driverName;
+    objectName.Length = (USHORT)(used * sizeof(WCHAR));
+    objectName.MaximumLength = (USHORT)(DRIVER_NAME_CHARACTERS * sizeof(WCHAR));
+    if (!NT_SUCCESS(ObReferenceObjectByName(&objectName, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType,
+                                            KERNEL_MODE_VALUE, NULL, &driverObject)))
+        return NULL;
+    return driverObject;
+}
+
+/* Whether Windows XP refuses to stop the driver of the service named by
+   `driverServiceName` (the caller's string, read as the caller's mode
+   allows): a driver built for Windows XP that is not a legacy driver. */
+static BOOLEAN XpRefusesUnload(UNICODE_STRING *driverServiceName, CHAR previousMode)
+{
+    UNICODE_STRING captured;
+    UCHAR *work;
+    WCHAR *path, *driverName;
+    PVOID driverObject;
+    BOOLEAN refused = FALSE, copied = FALSE;
+
+    work = (UCHAR *)ExAllocatePoolWithTag(PAGED_POOL, KEY_QUERY_BYTES + (SERVICE_PATH_CHARACTERS +
+                                          DRIVER_NAME_CHARACTERS) * sizeof(WCHAR), DRIVER_LOAD_POOL_TAG);
+    if (work == NULL) return FALSE;
+    path = (WCHAR *)(work + KEY_QUERY_BYTES);
+    driverName = path + SERVICE_PATH_CHARACTERS;
+    /* The caller's UNICODE_STRING and its characters, probed for a user-mode
+       caller as Windows 2000's NtUnloadDriver probes them; a bad one is left
+       to Windows 2000's routine, which answers for it. */
+    __try {
+        if (previousMode != KERNEL_MODE_VALUE) ProbeForRead(driverServiceName, sizeof(*driverServiceName), 1);
+        captured = *driverServiceName;
+        if (captured.Length != 0 && captured.Length <= SERVICE_PATH_CHARACTERS * sizeof(WCHAR) &&
+            (captured.Length & 1) == 0) {
+            if (previousMode != KERNEL_MODE_VALUE) ProbeForRead(captured.Buffer, captured.Length, sizeof(WCHAR));
+            memcpy(path, captured.Buffer, captured.Length);
+            copied = TRUE;
+        }
+    } __except (1 /* EXCEPTION_EXECUTE_HANDLER */) {
+        copied = FALSE;
+    }
+    if (copied) {
+        captured.Buffer = path;
+        captured.MaximumLength = captured.Length;
+        driverObject = ReferenceDriverOfService(&captured, work, driverName);
+        if (driverObject != NULL) {
+            const UCHAR *driver = (const UCHAR *)driverObject;
+            /* Windows 2000 itself refuses a driver without an unload routine
+               or a loaded image, with the same status: left to it. */
+            refused = *(PVOID const *)(driver + DRIVER_OBJECT_DRIVER_UNLOAD) != NULL &&
+                      *(PVOID const *)(driver + DRIVER_OBJECT_DRIVER_SECTION) != NULL &&
+                      ExnImageBuiltForWindowsXp(*(const UCHAR *const *)(driver + DRIVER_OBJECT_DRIVER_START),
+                                                *(const ULONG *)(driver + DRIVER_OBJECT_DRIVER_SIZE)) &&
+                      !IsLegacyDriver(driver);
+            ObfDereferenceObject(driverObject);
+        }
+    }
+    ExFreePool(work);
+    return refused;
+}
+
+NTSTATUS __stdcall ExnNtUnloadDriverXp(UNICODE_STRING *driverServiceName)
+{
+    CHAR previousMode = ExGetPreviousMode();
+    EXN_PRIVILEGE_LUID loadDriverPrivilege;
+
+    loadDriverPrivilege.LowPart = SE_LOAD_DRIVER_PRIVILEGE_VALUE;
+    loadDriverPrivilege.HighPart = 0;
+    /* Windows XP checks the caller's privilege first; without it Windows
+       2000's routine gives the same answer (STATUS_PRIVILEGE_NOT_HELD). */
+    if ((previousMode == KERNEL_MODE_VALUE || SeSinglePrivilegeCheck(loadDriverPrivilege, previousMode)) &&
+        XpRefusesUnload(driverServiceName, previousMode))
+        return STATUS_INVALID_DEVICE_REQUEST_VALUE;
+    return g_windowsNtUnloadDriver(driverServiceName);
+}
+
+/* ExNtos's service key: a rule's value (1 in service, 0 not). */
+static void RecordRuleValue(const WCHAR *valueName, ULONG inService);
+
+/* DriverEntry (exntos.c): NtUnloadDriver's entry of the kernel's service
+   table pointed at ExnNtUnloadDriverXp, once. */
+void ExnStartXpDriverUnloadRule(void)
+{
+    ULONG number, serviceCount = 0;
+    const UCHAR *argumentBytes = NULL;
+    PVOID *serviceTable;
+
+    if (g_unloadRuleInstalled) return;
+    number = ExnKernelServiceNumberOf(L"ZwUnloadDriver", NULL, NT_UNLOAD_DRIVER_ARGUMENT_BYTES);
+    serviceTable = ExnKernelServiceTable(&serviceCount, &argumentBytes);
+    if (serviceTable == NULL || number == EXN_SERVICE_NUMBER_UNKNOWN) {
+        RecordRuleValue(L"XpDriverUnloadRule", 0);
+        return;
+    }
+    if (InterlockedExchange(&g_unloadRuleInstalled, TRUE)) return;
+    g_windowsNtUnloadDriver = (EXN_NT_UNLOAD_DRIVER)serviceTable[number];
+    ExnKeepLoadedUntilRestart();            /* the service dispatcher calls into ExNtos.sys from now on */
+    ExnStoreIntoReadOnlyKernelWord((volatile ULONG *)&serviceTable[number],
+                                   (ULONG)(ULONG_PTR)ExnNtUnloadDriverXp);
+    RecordRuleValue(L"XpDriverUnloadRule", 1);
 }
 
 /*----------------------------------------------------------------------------
@@ -228,12 +474,13 @@ static UCHAR *FindStartDriverDevicesCall(UCHAR *base, ULONG imageSize)
     return found == 1 ? site : NULL;
 }
 
-/* ExNtos's service key, value XpDriverLoadRule: 1 when the rule is in
-   service, 0 when Windows 2000's stays. */
-static void RecordRuleInService(ULONG inService)
+/* ExNtos's service key, value `valueName` (XpDriverLoadRule,
+   XpDriverUnloadRule): 1 when the rule is in service, 0 when Windows 2000's
+   stays. */
+static void RecordRuleValue(const WCHAR *valueName, ULONG inService)
 {
     OBJECT_ATTRIBUTES attributes;
-    UNICODE_STRING keyName, valueName;
+    UNICODE_STRING keyName, name;
     HANDLE key;
     RtlInitUnicodeString(&keyName, EXNTOS_SERVICE_KEY_PATH);
     attributes.Length = sizeof(attributes);
@@ -243,8 +490,8 @@ static void RecordRuleInService(ULONG inService)
     attributes.SecurityDescriptor = NULL;
     attributes.SecurityQualityOfService = NULL;
     if (!NT_SUCCESS(ZwOpenKey(&key, KEY_SET_VALUE_ACCESS, &attributes))) return;
-    RtlInitUnicodeString(&valueName, L"XpDriverLoadRule");
-    ZwSetValueKey(key, &valueName, 0, REG_DWORD_TYPE, &inService, sizeof(inService));
+    RtlInitUnicodeString(&name, valueName);
+    ZwSetValueKey(key, &name, 0, REG_DWORD_TYPE, &inService, sizeof(inService));
     ZwClose(key);
 }
 
@@ -261,7 +508,7 @@ void ExnStartXpDriverLoadRule(void)
         site = FindStartDriverDevicesCall((UCHAR *)list->Modules[0].ImageBase, list->Modules[0].ImageSize);
     if (list != NULL) ExFreePool(list);
     if (site == NULL) {
-        RecordRuleInService(0);
+        RecordRuleValue(L"XpDriverLoadRule", 0);
         return;
     }
     g_windowsStartDriverDevices = (EXN_START_DRIVER_DEVICES)(ULONG_PTR)
@@ -271,5 +518,5 @@ void ExnStartXpDriverLoadRule(void)
                  (ULONG)(ULONG_PTR)(site + CALL_SITE_START_DEVICES_REL32 + 4);
     ExnStoreIntoReadOnlyKernelWord((volatile ULONG *)(site + CALL_SITE_START_DEVICES_REL32), newOperand);
     ExnKeepLoadedUntilRestart();            /* the kernel calls into ExNtos.sys from now on */
-    RecordRuleInService(1);
+    RecordRuleValue(L"XpDriverLoadRule", 1);
 }

@@ -53,9 +53,16 @@
  *
  * The same numbers serve exntos_regcallback.c, which calls Windows XP's
  * registry callbacks from the kernel's entries of the registry services
- * (ExnRegistryServiceNumber, ExnKernelServiceTable), and exntos_threadctx.c,
+ * (ExnRegistryServiceNumber, ExnKernelServiceTable), exntos_threadctx.c,
  * which finds Windows 2000's context routines from NtGetContextThread's entry
  * (ExnNtGetContextThreadEntry).
+ *
+ * A service the kernel enters itself through an exported Zw stub has its
+ * number in that stub, in memory from the start: ExnKernelServiceNumberOf
+ * reads it there (exntos_driverload.c's NtUnloadDriver,
+ * exntos_queryservices.c's NtQuerySystemInformation and
+ * NtQueryInformationProcess), so those entries can be given Windows XP's
+ * rules in DriverEntry, before the kernel loads its first driver.
  *============================================================================*/
 #include "exntos.h"
 
@@ -263,6 +270,41 @@ PVOID ExnNtGetContextThreadEntry(void)
     number = g_serviceNumber[SERVICE_GET_CONTEXT_THREAD];
     if (number == SERVICE_UNKNOWN) return NULL;
     return KeServiceDescriptorTable.ServiceTableBase[number];
+}
+
+/* The number of the service the kernel's exported Zw stub `zwRoutineName`
+   enters -- Windows 2000's stub: mov eax, <number> / lea edx, [esp + 4] /
+   int 2Eh / ret <argument bytes> -- checked against the kernel's service
+   table: the number lies in it, the table gives it `argumentBytes` of
+   arguments, the stub's ret pops as many, and -- when `ntRoutineName` names
+   an export -- the table's entry is that routine. EXN_SERVICE_NUMBER_UNKNOWN
+   when anything differs. At any time from DriverEntry on (PASSIVE_LEVEL). */
+#define STUB_RET_IMM16                       0xC2
+ULONG ExnKernelServiceNumberOf(const WCHAR *zwRoutineName, const WCHAR *ntRoutineName, ULONG argumentBytes)
+{
+    UNICODE_STRING name;
+    const UCHAR *stub;
+    ULONG number, index;
+
+    RtlInitUnicodeString(&name, zwRoutineName);
+    stub = (const UCHAR *)MmGetSystemRoutineAddress(&name);
+    if (stub == NULL || stub[0] != STUB_MOV_EAX_IMM32) return SERVICE_UNKNOWN;
+    for (index = 0; index < sizeof(kStubAfterNumber); index++)
+        if (stub[5 + index] != kStubAfterNumber[index]) return SERVICE_UNKNOWN;
+    if (stub[STUB_BYTES] != STUB_RET_IMM16 || *(const USHORT *)(stub + STUB_BYTES + 1) != argumentBytes)
+        return SERVICE_UNKNOWN;
+    number = *(const ULONG *)(stub + 1);
+    if (KeServiceDescriptorTable.ServiceTableBase == NULL || KeServiceDescriptorTable.ParamTableBase == NULL ||
+        number >= KeServiceDescriptorTable.NumberOfServices ||
+        KeServiceDescriptorTable.ParamTableBase[number] != argumentBytes)
+        return SERVICE_UNKNOWN;
+    if (ntRoutineName != NULL) {
+        PVOID routine;
+        RtlInitUnicodeString(&name, ntRoutineName);
+        routine = MmGetSystemRoutineAddress(&name);
+        if (routine == NULL || KeServiceDescriptorTable.ServiceTableBase[number] != routine) return SERVICE_UNKNOWN;
+    }
+    return number;
 }
 
 /* A registry service's number (exntos_regcallback.c, after

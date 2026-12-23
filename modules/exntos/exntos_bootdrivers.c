@@ -94,7 +94,6 @@ typedef struct _EXN_IMPORT_DESCRIPTOR {
 } EXN_IMPORT_DESCRIPTOR;
 #define IMAGE_ORDINAL_FLAG_32           0x80000000UL
 
-__declspec(dllimport) PVOID __stdcall MmGetSystemRoutineAddress(UNICODE_STRING *systemRoutineName);
 
 /* One service that qualifies. */
 typedef struct _EXN_BOOT_CANDIDATE {

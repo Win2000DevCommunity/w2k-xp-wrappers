@@ -312,10 +312,12 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnStartThreadContexts();               /* KTHREAD.TrapFrame, checked */
     ExnStartXpWmiProviders();               /* XP's WMI callback contract: the drivers loaded so far */
     ExnStartXpDriverLoadRule();             /* XP's rule: a Plug and Play driver started before its devices stays */
+    ExnStartXpDriverUnloadRule();           /* XP's rule: such a driver is not stopped */
     ExnPublishKernelExports();              /* every name; ks.sys's when the kernel loads it --
                                                and, from its load-image notification, the WMI
                                                callback contract for every later driver */
     ExnStartInformationDevice(driverObject);
+    ExnStartXpQueryServices();              /* XP's information classes for the kernel's own callers too */
     ExnStartFastSystemCalls();
     IoRegisterDriverReinitialization(driverObject, ExnFinishStartWithSystemFiles, NULL);
     return STATUS_SUCCESS;

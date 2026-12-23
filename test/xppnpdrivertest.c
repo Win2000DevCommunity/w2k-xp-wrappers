@@ -11,7 +11,10 @@
   by its installer -- stays loaded on Windows XP. Windows 2000's IopLoadDriver
   unloads it again after its DriverEntry succeeded (IopStartDriverDevices,
   STATUS_PLUGPLAY_NO_DEVICE; StartService answers ERROR_SERVICE_DISABLED).
-  ExNtos.sys gives the drivers built for Windows XP Windows XP's rule.
+  Asked to stop it, Windows XP refuses (NtUnloadDriver:
+  STATUS_INVALID_DEVICE_REQUEST); Windows 2000 calls its unload routine.
+  ExNtos.sys gives the drivers built for Windows XP both of Windows XP's
+  rules.
 
   WHAT
   ----
@@ -21,10 +24,13 @@
     pnp-start            StartService succeeds;
     pnp-driver-entry     its DriverEntry ran;
     pnp-running          the service reports SERVICE_RUNNING;
-    pnp-stop             (INFO) the stop's answer: Windows XP does not
-                         unload a Plug and Play driver that still has a
-                         device object (ControlService's error), so the
-                         driver stays until the restart.
+    pnp-stop-refused     the stop is refused (ControlService fails, the
+                         unload routine does not run): Windows XP's
+                         NtUnloadDriver does not unload a Plug and Play
+                         driver -- it goes with its last device or at the
+                         restart --, and ExNtos.sys gives the drivers built
+                         for Windows XP that rule on Windows 2000; the
+                         driver stays loaded until the restart.
   XPPNP0.SYS, the same driver built for Windows 2000 (subsystem 5.00), as
   "XpPnpProbe0" -- each system's own rule: (INFO) pnp-w2k-built-start, the
   start's answer (Windows XP keeps it; Windows 2000 keeps its own rule for
@@ -272,8 +278,8 @@ void __stdcall start(void)
         Verdict(outcome.Started, "pnp-start", outcome.StartError);
         Verdict(outcome.DriverEntryRan, "pnp-driver-entry", 0);
         Verdict(outcome.Running, "pnp-running", 0);
-        Line("INFO", outcome.Stopped && outcome.Unloaded ? "pnp-stop-unloaded" : "pnp-stop-refused",
-             outcome.StopError);
+        Verdict(outcome.Running && !outcome.Stopped && outcome.StopError != 0 && !outcome.Unloaded,
+                "pnp-stop-refused", outcome.StopError);
 
         RunProbe(manager, kW2kService, kW2kFile, kW2kImage, &outcome);
         Line("INFO", outcome.Started ? "pnp-w2k-built-start-kept" : "pnp-w2k-built-start-refused",

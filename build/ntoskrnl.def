@@ -113,3 +113,7 @@ IoRegisterBootDriverReinitialization@12
 IoRegisterDriverReinitialization@12
 @ExfInterlockedRemoveHeadList@8
 @ExfInterlockedInsertTailList@12
+ObReferenceObjectByName@32
+IoDriverObjectType DATA
+ZwQueryKey@20
+ProbeForRead@12
