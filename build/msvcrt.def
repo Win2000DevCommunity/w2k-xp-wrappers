@@ -87,3 +87,33 @@ log10
 pow
 _CIpow
 _CIexp
+memcpy
+memset
+tolower
+$I10_OUTPUT
+_except_handler3
+_amsg_exit
+_CxxThrowException@8
+?terminate@@YAXXZ
+?unexpected@@YAXXZ
+?set_terminate@@YAP6AXXZP6AXXZ@Z
+?set_unexpected@@YAP6AXXZP6AXXZ@Z
+?_set_se_translator@@YAP6AXIPAU_EXCEPTION_POINTERS@@@ZP6AXI0@Z@Z
+??0exception@@QAE@ABQBD@Z
+??0exception@@QAE@ABV0@@Z
+??1exception@@UAE@XZ
+?what@exception@@UBEPBDXZ
+??0bad_typeid@@QAE@PBD@Z
+??1type_info@@UAE@XZ
+??8type_info@@QBEHABV0@@Z
+??3@YAXPAX@Z
+??_7exception@@6B@ DATA
+??_7bad_cast@@6B@ DATA
+__CxxFrameHandler3
+__CxxFrameHandler2
+_except_handler4_common
+__uncaught_exception
+__RTDynamicCast
+sprintf_s
+strcpy_s
+_wsplitpath_s

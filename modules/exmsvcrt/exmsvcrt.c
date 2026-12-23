@@ -35,6 +35,7 @@
     msvcrt does -- in exmsvcrt_sse2math.c and exmsvcrt_sse2math.S.
 ===========================================================================*/
 #include "excore.h"
+#include "exmsvcrt_internal.h"
 
 /* The MSVC floating-point marker: code that handles a float or double makes
    the compiler reference _fltused; a freestanding build with no CRT defines
@@ -112,8 +113,10 @@ __declspec(dllimport) VOID   WINAPI GetSystemInfo(SYSTEM_INFO *information);
 
 /* 64-bit value / a base of 2..36, in 16-bit steps of 32-bit arithmetic: the
    freestanding build links no C runtime, hence no __aulldiv. Each step
-   divides (remainder << 16 | next 16 bits), which stays below 36 << 16. */
-static ULONGLONG DivideByBase(ULONGLONG dividend, unsigned base, unsigned *remainder)
+   divides (remainder << 16 | next 16 bits), which stays below 36 << 16.
+   Shared with the printf engine of exmsvcrt_secureprintf.c (declared in
+   exmsvcrt_internal.h). */
+ULONGLONG ExMsvcrtDivideByBase(ULONGLONG dividend, unsigned base, unsigned *remainder)
 {
     ULONGLONG quotient = 0;
     unsigned rest = 0;
@@ -160,7 +163,7 @@ static ULONGLONG StrToXq(const char *string, char **endPointer, int base, unsign
         c = cursor[1];
         cursor += 2;
     }
-    maximumBeforeMultiply = DivideByBase(0xFFFFFFFFFFFFFFFFULL, (unsigned)base, &maximumLastDigit);
+    maximumBeforeMultiply = ExMsvcrtDivideByBase(0xFFFFFFFFFFFFFFFFULL, (unsigned)base, &maximumLastDigit);
     for (;;) {
         if (isdigit(c))
             digit = (unsigned)(c - '0');
@@ -270,7 +273,7 @@ static ULONGLONG WcsToXq(const WCHAR *string, WCHAR **endPointer, int base, unsi
         c = cursor[1];
         cursor += 2;
     }
-    maximumBeforeMultiply = DivideByBase(0xFFFFFFFFFFFFFFFFULL, (unsigned)base, &maximumLastDigit);
+    maximumBeforeMultiply = ExMsvcrtDivideByBase(0xFFFFFFFFFFFFFFFFULL, (unsigned)base, &maximumLastDigit);
     for (;;) {
         digit = WideCharToDigit(c);
         if (digit == -1) {
@@ -578,7 +581,9 @@ int __cdecl ExMsvcrt_resetstkoflw(void)
   on process attach, free each thread's buffer on thread detach, and release
   everything on process detach. On process attach the SSE2 math routines
   (exmsvcrt_sse2math.c) also detect SSE2 and find Windows 2000's own math
-  routines behind the redirected exports.
+  routines behind the redirected exports, and the exception handlers
+  (exmsvcrt_ehstate.c) make their guard cookie; their per-thread blocks are
+  freed on thread detach and process detach.
 ===========================================================================*/
 #define EX_DLL_PROCESS_DETACH 0
 #define EX_DLL_PROCESS_ATTACH 1
@@ -597,6 +602,13 @@ void ExMsvcrtSse2MathProcessAttach(void);
    they opened when the module is unloaded. */
 void ExMsvcrtConioProcessDetach(void);
 
+/* The exception handlers (exmsvcrt_ehstate.c): the guard cookie is made on
+   process attach; each thread's exception-handling block is freed as the
+   thread ends, the TLS slot when the module is unloaded. */
+void ExMsvcrtEhProcessAttach(void);
+void ExMsvcrtEhThreadDetach(void);
+void ExMsvcrtEhProcessDetach(void);
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     (void)instance; (void)reserved;
@@ -604,9 +616,17 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         case EX_DLL_PROCESS_ATTACH:
             ExMsvcrtLocaleProcessAttach();
             ExMsvcrtSse2MathProcessAttach();
+            ExMsvcrtEhProcessAttach();
             break;
-        case EX_DLL_THREAD_DETACH:  ExMsvcrtLocaleThreadDetach();  break;
-        case EX_DLL_PROCESS_DETACH: ExMsvcrtConioProcessDetach();  ExMsvcrtLocaleProcessDetach(); break;
+        case EX_DLL_THREAD_DETACH:
+            ExMsvcrtLocaleThreadDetach();
+            ExMsvcrtEhThreadDetach();
+            break;
+        case EX_DLL_PROCESS_DETACH:
+            ExMsvcrtConioProcessDetach();
+            ExMsvcrtLocaleProcessDetach();
+            ExMsvcrtEhProcessDetach();
+            break;
         default: break;
     }
     return TRUE;

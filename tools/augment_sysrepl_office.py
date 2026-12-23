@@ -55,6 +55,8 @@ import tables of the Office 2010 Professional Plus binaries:
             GROOVEEX.DLL (the SharePoint Workspace shell extension, loaded by
               any process that shows shell icons -- Word included) and
               OUTLOOK.EXE: SHCreateShellItem
+            Adobe's Creative Suite 4 setup (Setup.exe, looked up by name):
+              SHSetLocalizedName
             MSOXEV.DLL, ONMAIN.DLL (OneNote): ordinal 743, which is
               SHCreateFileExtractIconW on Windows XP -- imported BY NUMBER,
               so the forwarder is pinned to that ordinal (free in the
@@ -156,6 +158,21 @@ stub unpacks in memory, dumped on Windows XP:
               on a machine without a terminal server as Windows XP's terminal
               server does (Windows 2000 Professional's winsta.dll refuses with
               ERROR_APP_WRONG_OS: "Could not enumerate sessions (1151)")
+
+Functions programs built for Windows Vista with the system C runtime import
+from msvcrt.dll -- the Direct3D shader compiler (d3dcompiler_47.dll, which
+browsers and Steam's web helper load) and InkBall (DEFERRED_LOWLEVEL.md B11):
+  msvcrt    Vista's bounds-checked functions (strcpy_s and the rest of the
+              string family, memcpy_s, _wsplitpath_s, _wmakepath_s, the
+              sprintf_s family) with _invalid_parameter; _ftol2,
+              _ftol2_sse(_excpt); __CxxFrameHandler3 / __CxxFrameHandler2 (the
+              C++ exception handler of Visual C++ 2003/2005 code) and
+              _except_handler4_common with _local_unwind4 and
+              _seh_longjmp_unwind4 (the structured exception handler of its
+              EH4 frames) -- Vista's code, ExMsvcrt; with them what Windows XP
+              adds to Windows 2000's C++ support: __DestructExceptionObject,
+              __uncaught_exception, the managed catch helpers (__Cxx*) and the
+              bad_cast / bad_typeid / exception constructors
 
 Windows XP's fast system calls (DEFERRED_LOWLEVEL.md, A10) -- the kernel's
 part is ExWrapper's driver ExNtos.sys (modules/exntos/exntos_fastcall.c):
@@ -643,7 +660,30 @@ FORWARDERS = {
         "__crtLCMapStringW",
         # Windows XP's _set_SSE2_enable (exmsvcrt_sse2math.c): it turns on the
         # SSE2 math routines MSVCRT_REDIRECTS below choose between.
-        "_set_SSE2_enable")],
+        "_set_SSE2_enable",
+        # Windows Vista's (7.0.6002) functions that programs built for Vista
+        # with the system C runtime import -- the Direct3D shader compiler
+        # d3dcompiler_47.dll, InkBall: the bounds-checked string, path and
+        # printf functions with their _invalid_parameter
+        # (exmsvcrt_secure.c, exmsvcrt_secureprintf.c), the float-to-integer
+        # conversions (exmsvcrt_ftol2.S), the C++ exception handler of Visual
+        # C++ 2003/2005 code and the structured exception handler of its EH4
+        # frames (exmsvcrt_cxxeh.c / .S, exmsvcrt_eh4.c / .S).
+        "_invalid_parameter", "strnlen", "memcpy_s", "strcpy_s", "wcscpy_s", "strcat_s", "wcscat_s",
+        "strncpy_s", "wcsncpy_s", "wcsncat_s", "_wsplitpath_s", "_wmakepath_s", "sprintf_s", "vsprintf_s",
+        "swprintf_s", "vswprintf_s", "_snwprintf_s", "_vsnwprintf_s",
+        "_ftol2", "_ftol2_sse", "_ftol2_sse_excpt",
+        "__CxxFrameHandler3", "__CxxFrameHandler2", "_except_handler4_common", "_local_unwind4",
+        "_seh_longjmp_unwind4",
+        # ... and what Windows XP's msvcrt (7.0.2600) adds to Windows 2000's
+        # C++ support: destroying a thrown object, uncaught_exception, the
+        # helpers of managed (C++/CLI) catch blocks -- Vista's two more of
+        # them too -- and the bad_cast / bad_typeid / exception constructors.
+        "__DestructExceptionObject", "__uncaught_exception", "__CxxExceptionFilter",
+        "__CxxRegisterExceptionObject", "__CxxUnregisterExceptionObject", "__CxxDetectRethrow",
+        "__CxxQueryExceptionSize", "__CxxCallUnwindDtor", "__CxxCallUnwindDelDtor", "__CxxCallUnwindVecDtor",
+        "??0bad_cast@@AAE@PBQBD@Z", "??0bad_cast@@QAE@PBD@Z", "??_Fbad_cast@@QAEXXZ", "??_Fbad_typeid@@QAEXXZ",
+        "??0exception@@QAE@ABQBDH@Z")],
     "SHLWAPI.DLL": [(name, "ExShlwap." + name) for name in (
         "StrChrNW", "StrChrNIW", "StrStrNW", "StrStrNIW", "StrCatChainW", "IsCharSpaceA",
         "StrToInt64ExW", "StrToInt64ExA", "StrCmpLogicalW", "SHLoadIndirectString",
@@ -733,9 +773,12 @@ FORWARDERS = {
         "RpcServerInqCallAttributesA")],
     # SHTestTokenMembership: Windows XP's (exshell.c), by name -- XP exports it
     # at ordinal 245, which Windows 2000's shell32 uses for another function.
+    # SHSetLocalizedName: Windows XP's (exshell_localizedname.c), by name --
+    # Adobe's Creative Suite 4 setup looks it up by name; XP's ordinal (334)
+    # is another function's in Windows 2000's shell32.
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
         "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem",
-        "SHTestTokenMembership")] + [
+        "SHTestTokenMembership", "SHSetLocalizedName")] + [
         ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743)],   # XP's ordinal
     "URLMON.DLL": [(name, "ExUrlmon." + name) for name in (
         "CoInternetSetFeatureEnabled", "CoInternetIsFeatureEnabled", "CoInternetIsFeatureEnabledForUrl",

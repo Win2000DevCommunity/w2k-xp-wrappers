@@ -605,6 +605,47 @@ forward 815 any __crtCompareStringW ExMsvcrt.__crtCompareStringW
 forward 816 any __crtGetStringTypeW ExMsvcrt.__crtGetStringTypeW
 forward 817 any __crtLCMapStringW ExMsvcrt.__crtLCMapStringW
 forward 818 any _set_SSE2_enable ExMsvcrt._set_SSE2_enable
+forward 819 any _invalid_parameter ExMsvcrt._invalid_parameter
+forward 820 any strnlen ExMsvcrt.strnlen
+forward 821 any memcpy_s ExMsvcrt.memcpy_s
+forward 822 any strcpy_s ExMsvcrt.strcpy_s
+forward 823 any wcscpy_s ExMsvcrt.wcscpy_s
+forward 824 any strcat_s ExMsvcrt.strcat_s
+forward 825 any wcscat_s ExMsvcrt.wcscat_s
+forward 826 any strncpy_s ExMsvcrt.strncpy_s
+forward 827 any wcsncpy_s ExMsvcrt.wcsncpy_s
+forward 828 any wcsncat_s ExMsvcrt.wcsncat_s
+forward 829 any _wsplitpath_s ExMsvcrt._wsplitpath_s
+forward 830 any _wmakepath_s ExMsvcrt._wmakepath_s
+forward 831 any sprintf_s ExMsvcrt.sprintf_s
+forward 832 any vsprintf_s ExMsvcrt.vsprintf_s
+forward 833 any swprintf_s ExMsvcrt.swprintf_s
+forward 834 any vswprintf_s ExMsvcrt.vswprintf_s
+forward 835 any _snwprintf_s ExMsvcrt._snwprintf_s
+forward 836 any _vsnwprintf_s ExMsvcrt._vsnwprintf_s
+forward 837 any _ftol2 ExMsvcrt._ftol2
+forward 838 any _ftol2_sse ExMsvcrt._ftol2_sse
+forward 839 any _ftol2_sse_excpt ExMsvcrt._ftol2_sse_excpt
+forward 840 any __CxxFrameHandler3 ExMsvcrt.__CxxFrameHandler3
+forward 841 any __CxxFrameHandler2 ExMsvcrt.__CxxFrameHandler2
+forward 842 any _except_handler4_common ExMsvcrt._except_handler4_common
+forward 843 any _local_unwind4 ExMsvcrt._local_unwind4
+forward 844 any _seh_longjmp_unwind4 ExMsvcrt._seh_longjmp_unwind4
+forward 845 any __DestructExceptionObject ExMsvcrt.__DestructExceptionObject
+forward 846 any __uncaught_exception ExMsvcrt.__uncaught_exception
+forward 847 any __CxxExceptionFilter ExMsvcrt.__CxxExceptionFilter
+forward 848 any __CxxRegisterExceptionObject ExMsvcrt.__CxxRegisterExceptionObject
+forward 849 any __CxxUnregisterExceptionObject ExMsvcrt.__CxxUnregisterExceptionObject
+forward 850 any __CxxDetectRethrow ExMsvcrt.__CxxDetectRethrow
+forward 851 any __CxxQueryExceptionSize ExMsvcrt.__CxxQueryExceptionSize
+forward 852 any __CxxCallUnwindDtor ExMsvcrt.__CxxCallUnwindDtor
+forward 853 any __CxxCallUnwindDelDtor ExMsvcrt.__CxxCallUnwindDelDtor
+forward 854 any __CxxCallUnwindVecDtor ExMsvcrt.__CxxCallUnwindVecDtor
+forward 855 any ??0bad_cast@@AAE@PBQBD@Z ExMsvcrt.??0bad_cast@@AAE@PBQBD@Z
+forward 856 any ??0bad_cast@@QAE@PBD@Z ExMsvcrt.??0bad_cast@@QAE@PBD@Z
+forward 857 any ??_Fbad_cast@@QAEXXZ ExMsvcrt.??_Fbad_cast@@QAEXXZ
+forward 858 any ??_Fbad_typeid@@QAEXXZ ExMsvcrt.??_Fbad_typeid@@QAEXXZ
+forward 859 any ??0exception@@QAE@ABQBDH@Z ExMsvcrt.??0exception@@QAE@ABQBDH@Z
 alias 1100 ceil
 alias 1101 floor
 alias 1102 modf
@@ -946,6 +987,7 @@ forward 719 any SHGetFolderPathAndSubDirW ExShell.SHGetFolderPathAndSubDirW
 forward 720 any SHGetFolderPathAndSubDirA ExShell.SHGetFolderPathAndSubDirA
 forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
 forward 722 any SHTestTokenMembership ExShell.SHTestTokenMembership
+forward 723 any SHSetLocalizedName ExShell.SHSetLocalizedName
 forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
 name 2 SHChangeNotifyRegister
 name 3 SHDefExtractIconA

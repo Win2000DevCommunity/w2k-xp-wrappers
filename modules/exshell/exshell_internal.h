@@ -42,6 +42,9 @@ typedef struct _ITEMIDLIST {
 typedef ITEMIDLIST       *LPITEMIDLIST;
 typedef const ITEMIDLIST *LPCITEMIDLIST;
 
+/* The shell task allocator's release (exshell.c, exported as SHFree). */
+VOID         WINAPI ExShellSHFree(PVOID memory);
+
 /* The PIDL helpers (exshell.c, also exported under shell32's names). Memory is
    the OLE task allocator's, as the shell's own. */
 UINT         WINAPI ExShellILGetSize(LPCITEMIDLIST pidl);

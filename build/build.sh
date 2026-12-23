@@ -1050,6 +1050,38 @@ clang $CFLAGS ../test/xpdrvsettingstest.c -o xpdrvsettingstest.obj
 lld-link $LDEXE xpdrvsettingstest.obj kernel32.lib advapi32.lib /out:xpdrvsettingstest.exe
 PES="$PES xpdrvsettingstest.sys xpdrvsettingstest.exe"
 
+# XPLOCNT.EXE (test/xplocalizednametest.c and .rc): Windows XP's
+# SHSetLocalizedName, which the augmented shell32 publishes from ExShell
+# (modules/exshell/exshell_localizedname.c) -- the program's own string table
+# is the resource module of the localized names it sets.
+clang $CFLAGS ../test/xplocalizednametest.c -o xplocalizednametest.obj
+llvm-rc /FO xplocalizednametest.res ../test/xplocalizednametest.rc
+lld-link $LDEXE xplocalizednametest.obj xplocalizednametest.res kernel32.lib advapi32.lib /out:xplocalizednametest.exe
+PES="$PES xplocalizednametest.exe"
+
+# VISTAEHT.EXE (test/vistaehtest*.c / .cpp / .S): Windows Vista's exception
+# handling in msvcrt.dll, which the augmented msvcrt publishes from ExMsvcrt
+# (modules/exmsvcrt/exmsvcrt_cxxeh.c, exmsvcrt_eh4.c), imported as a program
+# built for Vista imports it. The C++ parts are compiled as C++ for the
+# Microsoft ABI -- with synchronous exceptions (/EHs: __CxxFrameHandler3 with
+# the /EHs flag) and with asynchronous ones (/EHa: -fasync-exceptions) --
+# against the runtime's own _CxxThrowException; the structured-exception
+# frames (vistaehtest_seh4.S) are written in Visual C++ 2005's EH4 layout and
+# the exception-specification frames (vistaehtest_es.S) in Visual C++ 2003's
+# /d1ESrt form, which no current compiler emits; vistaehtest_crt.c is what
+# Microsoft's static library would add (type_info's vftable, the security
+# cookie and _except_handler4).
+VISTAEH_CXXFLAGS="-x c++ -std=c++17 -fexceptions -fcxx-exceptions"
+clang $CFLAGS ../test/vistaehtest.c -o vistaehtest.obj
+clang $CFLAGS ../test/vistaehtest_crt.c -o vistaehtest_crt.obj
+clang $CFLAGS $VISTAEH_CXXFLAGS ../test/vistaehtest_cxx.cpp -o vistaehtest_cxx.obj
+clang $CFLAGS $VISTAEH_CXXFLAGS -fasync-exceptions ../test/vistaehtest_async.cpp -o vistaehtest_async.obj
+clang --target=i686-windows-msvc -c -x assembler-with-cpp -I$INC ../test/vistaehtest_seh4.S -o vistaehtest_seh4.obj
+clang --target=i686-windows-msvc -c -x assembler-with-cpp -I$INC ../test/vistaehtest_es.S -o vistaehtest_es.obj
+lld-link $LDEXE vistaehtest.obj vistaehtest_crt.obj vistaehtest_cxx.obj vistaehtest_async.obj vistaehtest_seh4.obj \
+         vistaehtest_es.obj kernel32.lib msvcrt.lib /out:vistaehtest.exe
+PES="$PES vistaehtest.exe"
+
 # HTTPAPIT.EXE (test/httpapitest.c): Windows XP's HTTP Server API -- httpapi.dll
 # and http.sys from the user's XP media over ExNtos.sys's kernel exports -- a
 # URL reservation round trip and one loopback request and response.

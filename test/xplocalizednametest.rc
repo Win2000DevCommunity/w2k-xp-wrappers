@@ -1,0 +1,9 @@
+// xplocalizednametest.rc -- the string table XPLOCNT.EXE names as the resource
+// module of its localized names (test/xplocalizednametest.c): IDs 101 and 102.
+// Only ASCII text, so the resources read the same on every language of Windows.
+
+STRINGTABLE
+BEGIN
+    101, "ExWrapper localized file"
+    102, "ExWrapper localized folder"
+END

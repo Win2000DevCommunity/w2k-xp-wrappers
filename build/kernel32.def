@@ -420,3 +420,8 @@ SleepEx@8
     GetShortPathNameW@12
     RemoveDirectoryW@4
     GetComputerNameExW@12
+    GetPrivateProfileStringW@24
+    GetPrivateProfileSectionW@16
+    lstrlenA@4
+    RtlUnwind@16
+    UnhandledExceptionFilter@4

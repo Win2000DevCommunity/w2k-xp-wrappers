@@ -368,6 +368,15 @@ rem     context byte), RegSaveKeyExW / A, IsTokenUntrusted, the CodeAuthz names;
 rem     shell32's SHTestTokenMembership; gdi32's GdiGetBitmapBitsSize
 if exist %SRC%\XPEXP2T.EXE %SRC%\XPEXP2T.EXE
 if exist %SRC%\XPEXP2T.EXE echo GAES3-XPEXP2-RC=%errorlevel% >COM1
+rem     shell32's SHSetLocalizedName (Windows XP's, from ExShell): the
+rem     desktop.ini entries, the system folder, the refusals, the rename
+if exist %SRC%\XPLOCNT.EXE %SRC%\XPLOCNT.EXE
+if exist %SRC%\XPLOCNT.EXE echo GAES3-XPLOCN-RC=%errorlevel% >COM1
+rem     Windows Vista's exception handling in msvcrt (from ExMsvcrt): C++ code
+rem     built for Vista (__CxxFrameHandler3 / 2), Visual C++ 2005's EH4 frames
+rem     (_except_handler4_common) and the Vista names msvcrt publishes
+if exist %SRC%\VISTAEHT.EXE %SRC%\VISTAEHT.EXE
+if exist %SRC%\VISTAEHT.EXE echo GAES3-VISTAEH-RC=%errorlevel% >COM1
 rem     the third round: msvcrt's scanf engine, wide console functions and
 rem     __crt* wrappers; ntdll's lock-free SList and the debug-print filter
 if exist %SRC%\XPMSV3T.EXE %SRC%\XPMSV3T.EXE

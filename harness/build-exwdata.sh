@@ -222,6 +222,21 @@
 #                      IsTokenUntrusted, the CodeAuthz names of the Safer
 #                      level functions; shell32's SHTestTokenMembership;
 #                      gdi32's GdiGetBitmapBitsSize -- Windows XP SP3's answers
+#   XPLOCNT.EXE        on-target test of Windows XP's SHSetLocalizedName
+#                      (shell32, from ExShell): desktop.ini [LocalizedFileNames]
+#                      and [.ShellClassInfo], the hidden system desktop.ini and
+#                      system folder, the refusals and the rename fallback --
+#                      Windows XP SP3's answers
+#   VISTAEHT.EXE       on-target test of Windows Vista's exception handling in
+#                      msvcrt (from ExMsvcrt): C++ code built for Vista (/EHs and
+#                      /EHa, __CxxFrameHandler3) -- catch by value / reference /
+#                      base / pointer, virtual bases, rethrow, unwinding,
+#                      uncaught_exception, the runtime's own bad_cast, the
+#                      structured-exception translator, exception specifications
+#                      and std::bad_exception (__CxxFrameHandler2) -- Visual C++
+#                      2005's EH4 frames (_except_handler4_common: filters,
+#                      __finally, local and global unwinds, the cookie checks),
+#                      and the Vista names the augmented msvcrt publishes
 #   XPMSV3T.EXE        on-target test of the third round: msvcrt's _snscanf /
 #                      _snwscanf / _cwscanf (Windows XP's scanf engine), the
 #                      wide console functions and the __crt* NLS wrappers
@@ -517,6 +532,10 @@ XP_KERNEL32_TEST_BINARY="$REPO_DIR/build/xpkernel32test.exe"
 [ -f "$XP_KERNEL32_TEST_BINARY" ] || fail "missing $XP_KERNEL32_TEST_BINARY (run build/build.sh)"
 XP_EXPORTS2_TEST_BINARY="$REPO_DIR/build/xpexports2test.exe"
 [ -f "$XP_EXPORTS2_TEST_BINARY" ] || fail "missing $XP_EXPORTS2_TEST_BINARY (run build/build.sh)"
+XP_LOCALIZED_NAME_TEST_BINARY="$REPO_DIR/build/xplocalizednametest.exe"
+[ -f "$XP_LOCALIZED_NAME_TEST_BINARY" ] || fail "missing $XP_LOCALIZED_NAME_TEST_BINARY (run build/build.sh)"
+VISTA_EH_TEST_BINARY="$REPO_DIR/build/vistaehtest.exe"
+[ -f "$VISTA_EH_TEST_BINARY" ] || fail "missing $VISTA_EH_TEST_BINARY (run build/build.sh)"
 XP_MSVCRT3_TEST_BINARY="$REPO_DIR/build/xpmsvcrt3test.exe"
 [ -f "$XP_MSVCRT3_TEST_BINARY" ] || fail "missing $XP_MSVCRT3_TEST_BINARY (run build/build.sh)"
 XP_NTDLL3_TEST_BINARY="$REPO_DIR/build/xpntdll3test.exe"
@@ -721,6 +740,8 @@ mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPEXPORTS_TEST_BINARY"           "::/XPEXPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL32_TEST_BINARY"         "::/XPK32T.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_EXPORTS2_TEST_BINARY"         "::/XPEXP2T.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_LOCALIZED_NAME_TEST_BINARY"   "::/XPLOCNT.EXE"
+mcopy -o -i "$FAT_TARGET" "$VISTA_EH_TEST_BINARY"            "::/VISTAEHT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_MSVCRT3_TEST_BINARY"          "::/XPMSV3T.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_NTDLL3_TEST_BINARY"           "::/XPNTD3T.EXE"
 mcopy -o -i "$FAT_TARGET" "$TRACE_GUIDS_TEST_BINARY"         "::/TRACEGT.EXE"

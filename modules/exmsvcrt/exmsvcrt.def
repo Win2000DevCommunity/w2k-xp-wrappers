@@ -62,3 +62,53 @@ EXPORTS
     pow=ExMsvcrt_pow
     _CIpow=ExMsvcrt_CIpow
     __setusermatherr=ExMsvcrt__setusermatherr
+    ; --- Windows Vista's bounds-checked functions and their _invalid_parameter
+    ;     (exmsvcrt_secure.c, exmsvcrt_secureprintf.c, exmsvcrt_floatcvt.c) ---
+    _invalid_parameter=ExMsvcrt_invalid_parameter
+    strnlen=ExMsvcrt_strnlen
+    memcpy_s=ExMsvcrt_memcpy_s
+    strcpy_s=ExMsvcrt_strcpy_s
+    wcscpy_s=ExMsvcrt_wcscpy_s
+    strcat_s=ExMsvcrt_strcat_s
+    wcscat_s=ExMsvcrt_wcscat_s
+    strncpy_s=ExMsvcrt_strncpy_s
+    wcsncpy_s=ExMsvcrt_wcsncpy_s
+    wcsncat_s=ExMsvcrt_wcsncat_s
+    _wsplitpath_s=ExMsvcrt_wsplitpath_s
+    _wmakepath_s=ExMsvcrt_wmakepath_s
+    sprintf_s=ExMsvcrt_sprintf_s
+    vsprintf_s=ExMsvcrt_vsprintf_s
+    swprintf_s=ExMsvcrt_swprintf_s
+    vswprintf_s=ExMsvcrt_vswprintf_s
+    _snwprintf_s=ExMsvcrt_snwprintf_s
+    _vsnwprintf_s=ExMsvcrt_vsnwprintf_s
+    ; --- Windows Vista's float-to-integer conversions (exmsvcrt_ftol2.S) ---
+    _ftol2=ExMsvcrt_ftol2
+    _ftol2_sse=ExMsvcrt_ftol2_sse
+    _ftol2_sse_excpt=ExMsvcrt_ftol2_sse_excpt
+    ; --- Windows Vista's C++ exception handler and its helpers (exmsvcrt_cxxeh.c / .S,
+    ;     exmsvcrt_ehstate.c); __DestructExceptionObject, __uncaught_exception and the
+    ;     managed-code helpers are Windows XP's exports too ---
+    __CxxFrameHandler3=ExMsvcrt__CxxFrameHandler3
+    __CxxFrameHandler2=ExMsvcrt__CxxFrameHandler2
+    __DestructExceptionObject=ExMsvcrt__DestructExceptionObject
+    __uncaught_exception=ExMsvcrt__uncaught_exception
+    __CxxExceptionFilter=ExMsvcrt__CxxExceptionFilter
+    __CxxRegisterExceptionObject=ExMsvcrt__CxxRegisterExceptionObject
+    __CxxUnregisterExceptionObject=ExMsvcrt__CxxUnregisterExceptionObject
+    __CxxDetectRethrow=ExMsvcrt__CxxDetectRethrow
+    __CxxQueryExceptionSize=ExMsvcrt__CxxQueryExceptionSize
+    __CxxCallUnwindDtor=ExMsvcrt__CxxCallUnwindDtor
+    __CxxCallUnwindDelDtor=ExMsvcrt__CxxCallUnwindDelDtor
+    __CxxCallUnwindVecDtor=ExMsvcrt__CxxCallUnwindVecDtor
+    ; --- the C++ constructors Windows 2000's msvcrt lacks (exmsvcrt_cxxeh.c) ---
+    ??0bad_cast@@AAE@PBQBD@Z=ExMsvcrt_bad_cast_from_message_address
+    ??0bad_cast@@QAE@PBD@Z=ExMsvcrt_bad_cast_from_message
+    ??_Fbad_cast@@QAEXXZ=ExMsvcrt_bad_cast_default
+    ??_Fbad_typeid@@QAEXXZ=ExMsvcrt_bad_typeid_default
+    ??0exception@@QAE@ABQBDH@Z=ExMsvcrt_exception_from_message_no_copy
+    ; --- Windows Vista's structured exception handler for Visual C++ 2005 frames
+    ;     (exmsvcrt_eh4.c / .S) ---
+    _except_handler4_common=ExMsvcrt_except_handler4_common
+    _local_unwind4=ExMsvcrt_local_unwind4
+    _seh_longjmp_unwind4=ExMsvcrt_seh_longjmp_unwind4

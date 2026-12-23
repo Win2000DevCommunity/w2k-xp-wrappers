@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1020 functions programs reach on Windows 2000 with ExWrapper**: 588 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 184 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1045 functions in all: 796 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 80 implemented but not exported by their system DLL.
+**1062 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 184 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1087 functions in all: 838 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 80 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -31,14 +31,14 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | kernel32.dll | 154 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
-| msvcrt.dll | 38 | 0 | 14 |
+| msvcrt.dll | 79 | 0 | 14 |
 | ntdll.dll | 94 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 5 | 0 | 0 |
 | rpcrt4.dll | 10 | 0 | 2 |
 | setupapi.dll | 11 | 34 | 3 |
-| shell32.dll | 7 | 111 | 0 |
+| shell32.dll | 8 | 111 | 0 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
 | user32.dll | 15 | 0 | 25 |
@@ -64,14 +64,14 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExKernel.dll | 114 | 106 | 2 | 0 | 4 | 2 |
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
-| ExMsvcrt.dll | 52 | 52 | 0 | 0 | 0 | 0 |
+| ExMsvcrt.dll | 93 | 93 | 0 | 0 | 0 | 0 |
 | ExNls.dll | 59 | 59 | 0 | 0 | 0 | 0 |
 | ExNtdll.dll | 167 | 88 | 7 | 0 | 6 | 66 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 12 | 12 | 0 | 0 | 0 | 0 |
 | ExSetup.dll | 14 | 14 | 0 | 0 | 0 | 0 |
-| ExShell.dll | 41 | 7 | 0 | 0 | 34 | 0 |
+| ExShell.dll | 42 | 8 | 0 | 0 | 34 | 0 |
 | ExShlwap.dll | 27 | 16 | 0 | 0 | 11 | 0 |
 | ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExTrust.dll | 3 | 3 | 0 | 0 | 0 | 0 |
@@ -736,7 +736,7 @@ and on the target by `test/uxthemetest.c`.
 - ✓ `#46` ClassicAdjustWindowRectEx (ordinal only) ‹uxtheme.dll itself, by ordinal›
 - ✓ `#61` OpenThemeDataEx (ordinal only, as in XP) ‹uxtheme.dll itself, by ordinal›
 
-## `exmsvcrt` — MSVCRT.DLL  (52 exports: 52 reached by programs)
+## `exmsvcrt` — MSVCRT.DLL  (93 exports: 93 reached by programs)
 
 C runtime additions
 
@@ -792,8 +792,49 @@ C runtime additions
 - ✓ `log10` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
 - ✓ `modf` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
 - ✓ `pow` (Windows XP's dispatcher: XP's SSE2 routine -- instruction for instruction, held to XP's msvcrt answer for answer -- once _set_SSE2_enable turned the routines on and MXCSR and the x87 control word mask every exception; Windows 2000's own x87 routine otherwise) ‹msvcrt.dll (Windows XP's behaviour, repointed)›
+- ✓ `??0bad_cast@@AAE@PBQBD@Z` ‹msvcrt.dll (new)›
+- ✓ `??0bad_cast@@QAE@PBD@Z` ‹msvcrt.dll (new)›
+- ✓ `??0exception@@QAE@ABQBDH@Z` ‹msvcrt.dll (new)›
+- ✓ `??_Fbad_cast@@QAEXXZ` ‹msvcrt.dll (new)›
+- ✓ `??_Fbad_typeid@@QAEXXZ` ‹msvcrt.dll (new)›
+- ✓ `__CxxCallUnwindDelDtor` ‹msvcrt.dll (new)›
+- ✓ `__CxxCallUnwindDtor` ‹msvcrt.dll (new)›
+- ✓ `__CxxCallUnwindVecDtor` ‹msvcrt.dll (new)›
+- ✓ `__CxxDetectRethrow` ‹msvcrt.dll (new)›
+- ✓ `__CxxExceptionFilter` ‹msvcrt.dll (new)›
+- ✓ `__CxxFrameHandler2` (the same handler, for Visual C++ 2003's code with run-time exception specifications (/d1ESrt): unexpected() and std::bad_exception as Vista's) ‹msvcrt.dll (new)›
+- ✓ `__CxxFrameHandler3` (Windows Vista's C++ exception handler -- the frame handler of every function Visual C++ 2005 and later build with try/catch or destructors: Vista SP2's frame.cpp code over Windows 2000's own per-thread exception state) ‹msvcrt.dll (new)›
+- ✓ `__CxxQueryExceptionSize` ‹msvcrt.dll (new)›
+- ✓ `__CxxRegisterExceptionObject` ‹msvcrt.dll (new)›
+- ✓ `__CxxUnregisterExceptionObject` ‹msvcrt.dll (new)›
+- ✓ `__DestructExceptionObject` (the thrown object's destructor; an exception from it while another is in flight ends the process (terminate)) ‹msvcrt.dll (new)›
+- ✓ `__uncaught_exception` (true while objects are destroyed because of an exception (std::uncaught_exception)) ‹msvcrt.dll (new)›
+- ✓ `_except_handler4_common` (Windows Vista's structured exception handler of Visual C++ 2005's EH4 frames: the scope table decoded with the program's cookie, its frame cookies checked, filters, __except and __finally as Vista's) ‹msvcrt.dll (new)›
+- ✓ `_ftol2` (Vista's float-to-integer conversion, instruction for instruction: truncated, the x87 control word left alone) ‹msvcrt.dll (new)›
+- ✓ `_ftol2_sse` (Vista's: CVTTSD2SI with SSE2, _ftol2 without) ‹msvcrt.dll (new)›
+- ✓ `_ftol2_sse_excpt` (Vista's: the SSE2 conversion only while every x87 exception is masked) ‹msvcrt.dll (new)›
+- ✓ `_invalid_parameter` (Vista's: reported to the debugger, then returns) ‹msvcrt.dll (new)›
+- ✓ `_local_unwind4` (Vista's: the __finally blocks of an EH4 frame down to a try level, under a guard registration) ‹msvcrt.dll (new)›
+- ✓ `_seh_longjmp_unwind4` (Vista's: longjmp's local unwind of an EH4 frame) ‹msvcrt.dll (new)›
+- ✓ `_snwprintf_s` ‹msvcrt.dll (new)›
+- ✓ `_vsnwprintf_s` ‹msvcrt.dll (new)›
+- ✓ `_wmakepath_s` ‹msvcrt.dll (new)›
+- ✓ `_wsplitpath_s` ‹msvcrt.dll (new)›
+- ✓ `memcpy_s` ‹msvcrt.dll (new)›
+- ✓ `sprintf_s` (Vista's secure printf engine (__output_s), held to Vista's msvcrt answer for answer) ‹msvcrt.dll (new)›
+- ✓ `strcat_s` ‹msvcrt.dll (new)›
+- ✓ `strcpy_s` ‹msvcrt.dll (new)›
+- ✓ `strncpy_s` ‹msvcrt.dll (new)›
+- ✓ `strnlen` ‹msvcrt.dll (new)›
+- ✓ `swprintf_s` ‹msvcrt.dll (new)›
+- ✓ `vsprintf_s` ‹msvcrt.dll (new)›
+- ✓ `vswprintf_s` ‹msvcrt.dll (new)›
+- ✓ `wcscat_s` ‹msvcrt.dll (new)›
+- ✓ `wcscpy_s` ‹msvcrt.dll (new)›
+- ✓ `wcsncat_s` ‹msvcrt.dll (new)›
+- ✓ `wcsncpy_s` ‹msvcrt.dll (new)›
 
-## `exshell` — SHELL32.DLL  (41 exports: 7 reached by programs; 34 superseded)
+## `exshell` — SHELL32.DLL  (42 exports: 8 reached by programs; 34 superseded)
 
 Shell: SHGetFolderPath and friends
 
@@ -838,6 +879,7 @@ Shell: SHGetFolderPath and friends
 - ✓ `SHCreateShellItem` ‹shell32.dll (new)›
 - ✓ `SHGetFolderPathAndSubDirA` ‹shell32.dll (new)›
 - ✓ `SHGetFolderPathAndSubDirW` ‹shell32.dll (new)›
+- ✓ `SHSetLocalizedName` (Windows XP's: the localized name in desktop.ini or, when the name does not load, the per-user name; XP's rename when the index is 0 (Adobe Creative Suite 4's setup)) ‹shell32.dll (new)›
 
 ## `exsetup` — SETUPAPI.DLL  (14 exports: 14 reached by programs)
 

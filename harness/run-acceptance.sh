@@ -313,6 +313,14 @@ if wait_for_serial 'GAES3-XPEXP2-RC' 300; then
     log "Windows XP's advapi32 / shell32 / gdi32 functions published in round 2 (hashes, RegSaveKeyEx, ...) test:"
     grep -a 'XPEXP2: FAIL\|XPEXP2: INFO\|XPEXP2: RESULT\|GAES3-XPEXP2' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPLOCN-RC' 300; then
+    log "Windows XP's SHSetLocalizedName (shell32, from ExShell) test:"
+    grep -a 'XPLOCN: FAIL\|XPLOCN: INFO\|XPLOCN: RESULT\|GAES3-XPLOCN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-VISTAEH-RC' 300; then
+    log "Windows Vista's exception handling in msvcrt (C++ __CxxFrameHandler3/2, EH4 frames, from ExMsvcrt) test:"
+    grep -a 'VISTAEH: FAIL\|VISTAEH: INFO\|VISTAEH: RESULT\|GAES3-VISTAEH' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-XPMSV3-RC' 300; then
     log "Windows XP's msvcrt functions published in round 3 (scanf engine, wide console, __crt* NLS) test:"
     grep -a 'XPMSV3: FAIL\|XPMSV3: INFO\|XPMSV3: RESULT\|GAES3-XPMSV3' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

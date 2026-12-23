@@ -50,3 +50,5 @@ EXPORTS
     ;     shell32 ordinal 743 = SHCreateFileExtractIconW) ---
     SHCreateShellItem=ExShellSHCreateShellItem
     SHCreateFileExtractIconW=ExShellSHCreateFileExtractIconW
+    ; --- Windows XP's localized display names for files and folders (exshell_localizedname.c) ---
+    SHSetLocalizedName=ExShellSHSetLocalizedName

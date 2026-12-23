@@ -1691,13 +1691,85 @@ comparative `wide-conio` check feeds the console with WriteConsoleInputW (so the
 readers never block headless) and verifies every return value identically on
 W2K (shim) and XP (native).
 
-### B11. C++ exception-handling runtime (instance-bound)
-`msvcrt`: the C++ EH runtime (??0bad_cast@@*, ??_F*, __Cxx*,
-__uncaught_exception, __DestructExceptionObject). These manipulate the C++
-exception registration chain of the specific msvcrt instance the program is
-linked against; a separate shim DLL has its own, different copy, so satisfying
-them from ExMsvcrt would act on the WRONG instance. Their correct home is the
-program's actual CRT; they are intentionally NOT provided here.
+### B11. C++ exception-handling runtime
+**RESOLVED (2026-12-23): Windows Vista's C++ and structured exception handlers,
+and Windows XP's C++ helpers, are ExMsvcrt's, exported by the augmented msvcrt.dll**
+(`modules/exmsvcrt/exmsvcrt_cxxeh.c` / `.S`, `exmsvcrt_eh4.c` / `.S`,
+`exmsvcrt_ehstate.c`).
+
+The old worry here -- that these functions act on the state of "the specific msvcrt
+instance the program is linked against", so a separate module would act on the wrong
+copy -- does not hold, for the same reason as the locale cluster below: a program
+built for msvcrt.dll has one C runtime, Windows 2000's msvcrt.dll, and ExMsvcrt works
+on that runtime's own state. What the handlers share with it:
+* the exception a catch block handles and its context ("throw;"): Windows 2000's own
+  per-thread fields (_tiddata +0x74 / +0x78), so a "throw;" is found whichever
+  runtime's handler -- this one for Visual C++ 2005 frames, Windows 2000's
+  __CxxFrameHandler for Visual C++ 6 frames -- ran the catch block. The layout is
+  recognized once per process, not assumed: the thread's identifier at +0x00, and the
+  handlers set_terminate, set_unexpected and _set_se_translator install found at
+  +0x68 / +0x6C / +0x70 (an msvcrt with another layout gets fallback fields: everything
+  works, "throw;" is not shared with the runtime's own handler);
+* the translator (_set_se_translator), read through the runtime's own setter;
+* terminate() / unexpected() and the thrown objects' throw: the runtime's own
+  (?terminate@@YAXXZ, ?unexpected@@YAXXZ, _CxxThrowException), whose records are
+  Vista's too.
+The fields Vista's runtime added -- how many unwinds are in progress
+(uncaught_exception), the specification of an unexpected() call, the rethrow flag and
+the chain of catch blocks in progress -- exist in no Windows 2000 runtime, so ExMsvcrt
+keeps them per thread (a TLS slot taken on first use, freed at thread exit).
+
+What is provided, each Vista SP2's code (msvcrt.dll 7.0.6002, read with Microsoft's
+symbols; Visual C++ 2005's frame.cpp, trnsctrl.cpp and chandler4.c):
+* **__CxxFrameHandler3 / __CxxFrameHandler2** -- every FuncInfo generation
+  (0x19930520..0x19930522, the /EHs flag), catch by value / reference / pointer with
+  the base-class adjustments and virtual bases (the copy constructor's flag),
+  "throw;", the catch-depth rules for exceptions inside catch blocks, the
+  structured-exception translator (its guard registration, the recursive search,
+  control back in the translator's caller), catch(...) of /EHa code for structured
+  exceptions, exception specifications (unexpected() inside Vista's own try/catch(...)
+  with Vista's FuncInfo, std::bad_exception with Vista's type data), the forward
+  compatibility handler of newer throws, and the guard registrations carrying a
+  cookie XORed with their address (an overwritten one ends the process as a /GS
+  failure does);
+* **_except_handler4_common, _local_unwind4, _seh_longjmp_unwind4** -- the EH4 frame:
+  the scope table decoded with the program's cookie, the frame's GS and EH cookies
+  checked by the program's own __security_check_cookie before and after filters and
+  __finally blocks run, a C++ object taken by __except destroyed;
+* Windows XP's C++ helpers Windows 2000 lacks: __DestructExceptionObject,
+  __uncaught_exception, the managed catch helpers (__CxxExceptionFilter,
+  __CxxRegister/UnregisterExceptionObject, __CxxDetectRethrow,
+  __CxxQueryExceptionSize, __CxxCallUnwindDtor, and Vista's __CxxCallUnwindDelDtor /
+  __CxxCallUnwindVecDtor), and the constructors bad_cast(const char *),
+  bad_cast(const char * const *), bad_cast() and bad_typeid() closures, and Vista's
+  exception(const char * const &, int) -- on Windows 2000's own classes.
+The handler's own guarded blocks are compiled against Windows 2000 msvcrt's
+_except_handler3; the routines that set another function's EBP and ESP or relink
+fs:[0] are Vista's instruction for instruction in assembly.
+
+Why: InkBall (Vista) and the Direct3D shader compiler d3dcompiler_47.dll import
+__CxxFrameHandler3 and _except_handler4_common from msvcrt.dll, so they did not load.
+Verified: VISTAEHT (`test/vistaehtest.c` with its C++ parts and assembly frames) 33 of
+33 on Windows 2000 (upgrade acceptance #106, the functions reached through the augmented
+msvcrt.dll as a program built for Vista reaches them; every other suite passed and the
+uninstall check after it found the machine as Windows had it) -- 15 C++ checks of /EHs code (catch by value / reference / base /
+adjusted pointer / virtual base, const, rethrow, throw inside a catch block,
+unwinding order, uncaught_exception, a bad_cast thrown by Windows 2000's own
+__RTDynamicCast caught as bad_cast and exception, a structured exception passing a
+/EHs catch(...)), the two exception-specification cases (std::bad_exception and an
+allowed int), three of /EHa code (catch(...) of a structured exception, the
+translator caught in the frame and in the frame outside, nothing leaked), nine EH4
+frames laid out as Visual C++ 2005 lays them out (filters taking, passing and
+continuing, __finally in local and global unwinds, GetExceptionInformation, a C++
+object destroyed by __except, a /GS cookie, and an overwritten EH cookie ending the
+process with STATUS_STACK_BUFFER_OVERRUN), and the 41 names msvcrt.dll publishes.
+(clang's own EH4 output cannot serve as the test's frames: it measures its EH cookie
+from the frame's real EBP, the handler -- Vista's as much as this one -- from the
+registration, which clang places lower when it saves registers first.)
+The bounds-checked functions and _ftol2 family of the same programs: E6 below.
+d3dcompiler_47.dll itself loads and compiles shaders on Windows 2000 (the WebGL / Direct3D
+paragraph of the Mypal section); InkBall needs, besides these functions, Vista's game
+licensing, which is not provided.
 
 **RESOLVED (was B11): the CRT locale/state cluster is now implemented** in
 `modules/exmsvcrt/exmsvcrt_locale.c`: the seven accessors (`__iob_func`,
@@ -3466,6 +3538,52 @@ manager that activates, creates a document manager, has no focus document (S_FAL
 processor profiles' language, and the class reached through COM. Windows XP SP3 9 of 9 (with no text service of a
 user, XP's msctf refuses the thread manager itself, E_FAIL -- CThreadInputMgr::VerifyCreateInstance ->
 NoTipsInstalled -- and WPF then goes on without it); Windows 2000 with Office 2010's text service 13 of 13.
+
+### E6. msvcrt: Windows Vista's bounds-checked functions and float-to-integer conversions (2026-12-23)
+Programs built for Windows Vista with the system C runtime import from msvcrt.dll functions only
+Vista's has among the system runtimes (msvcrt 7.0.6002): the Direct3D shader compiler
+d3dcompiler_47.dll (the copy browsers such as Mypal and Steam's web helper ship) and InkBall. With
+the C++ and EH4 handlers (B11) they are ExMsvcrt's, exported by the augmented msvcrt.dll, each
+Vista SP2's code read with Microsoft's symbols:
+* `strnlen`, `memcpy_s`, `strcpy_s`, `wcscpy_s`, `strcat_s`, `wcscat_s`, `strncpy_s`,
+  `wcsncpy_s`, `wcsncat_s`, `_wsplitpath_s`, `_wmakepath_s` (`exmsvcrt_secure.c`): EINVAL /
+  ERANGE / STRUNCATE as Vista answers them, the destination emptied where Vista empties it, the
+  invalid-parameter report where Vista makes it (`_invalid_parameter`: to the debugger, then
+  back, as Vista's does with no handler set);
+* `sprintf_s`, `vsprintf_s`, `swprintf_s`, `vswprintf_s`, `_snwprintf_s`, `_vsnwprintf_s`
+  (`exmsvcrt_secureprintf.c`, `exmsvcrt_secureoutput.inl`, `exmsvcrt_floatcvt.c`): Vista's own
+  secure printf engine (__output_s / _woutput_s) -- its format-state table, which refuses `%n`,
+  `%a` and unknown letters, its string helpers' truncation and -1 / -2 answers -- with the
+  floating-point conversions done as Vista's __safecrt_cfltcvt gets them done (exponent, fixed,
+  general; the decimal digits from Windows 2000 msvcrt's own $I10_OUTPUT, except for a zero,
+  whose sign Vista's $I10_OUTPUT keeps -- "-0.000000" -- and Windows 2000's drops);
+* `_ftol2`, `_ftol2_sse`, `_ftol2_sse_excpt` (`exmsvcrt_ftol2.S`): Vista's, instruction for
+  instruction -- the conversion truncated without touching the x87 control word, CVTTSD2SI
+  with SSE2 (only while every x87 exception is masked, for the `_excpt` form).
+`test/host/exmsvcrt_vistacode_hosttest.py` runs Vista SP2's msvcrt.dll and ExMsvcrt (on Windows
+2000's msvcrt) side by side in the CPU emulator: random strings, paths, sizes and counts, random
+formats over random arguments, and the conversions under every rounding mode and precision with
+SSE2 off and on -- return value, errno, invalid-parameter reports and every byte of the
+destination compared. A first run of 18,000 printf / string / path checks found the zero's sign
+above, nothing else; after the fix, 4,000 cases per family -- 14,000 checks, 2,000 of them the
+conversions (EDX:EAX, the x87 status and control words) -- found no difference. On the target,
+VISTAEHT's crt-* checks (B11; acceptance #106).
+
+### E7. shell32: Windows XP's SHSetLocalizedName (2026-12-23)
+Adobe Creative Suite 4's setup (Setup.exe) looks SHSetLocalizedName up in shell32 by name (Windows
+XP's ordinal 334 is another function in Windows 2000's shell32, so the augmented shell32 adds it
+by name). ExShell's `exshell_localizedname.c` is Windows XP SP3's code (shell32 6.0.2900.5512,
+read with its symbols: SHSetLocalizedName -> CFSFolder::SetNameOf -> _SetLocalizedDisplayName):
+when the name loads from the module, it is stored in desktop.ini -- a file's under its folder's
+[LocalizedFileNames], a folder's as its own [.ShellClassInfo] LocalizedResourceName --, the
+desktop.ini created hidden and system and the folder made a system folder; when it does not load
+and the item already has a resource name, it becomes the per-user name
+(HKCU\Software\Microsoft\Windows\Shell\LocalizedResourceName), else E_FAIL; for index 0 the
+item is renamed to the text before the comma as XP renames it without a window (reserved device
+names, smart quotes, the hidden extension kept, no message box). Windows 2000's own
+SetNameOf would show a "Rename" message box for an invalid name -- XP's path is ported instead.
+XPLOCNT (`test/xplocalizednametest.c`): 18 of 18 on Windows XP SP3 and on Windows 2000
+(acceptance #105).
 
 ### Start-up and logon time, with and without ExWrapper -- measured; the spin locks that could starve a thread replaced (2026-12-21, measured again 2026-12-22)
 A slow Windows 2000 start or logon with ExWrapper was reported. It was measured on the same machines with and
@@ -5946,7 +6064,9 @@ Windows Installer 3.x functions looked short of them. Now every runtime Windows 
 (msvcrt.dll, atl.dll, mfc42.dll, msvcp50.dll, ...) is audited as a system DLL unless the program
 brings its own copy, and `dist/ExWrapperSetup/msi45` is step 4 of the provided set. What it shows that
 was hidden: Windows Vista's InkBall (6.0.6001) imports four of Windows Vista's msvcrt additions
-(`__CxxFrameHandler3`, `_except_handler4_common`, `_ftol2`, `_ftol2_sse` -- not Windows XP's);
+(`__CxxFrameHandler3`, `_except_handler4_common`, `_ftol2`, `_ftol2_sse` -- not Windows XP's; now
+ExMsvcrt's, B11 and E6 -- InkBall itself then asks for Vista's game licensing, which is not
+provided);
 Adobe's Creative Suite 4 setup (Setup.exe) delay-loads MsiSourceListSetInfoW and
 MsiSourceListAddMediaDiskW by ordinal (268, 274), Windows Installer 3.0 functions that Windows 2000's
 own msi.dll (2.0) lacks and the installed 4.5 exports.
@@ -9200,7 +9320,8 @@ Workspace exits with code 2" for the rest of Windows XP's OLE Automation additio
 with it. An OLEAUT32.DLL that still carries the old forwarder is rebuilt from the pristine file
 by `tools/augment_sysrepl_office.py`.
 
-DEFERRED — the WebGL / Direct3D path (**inert on W2K**, not a blocker). The sweep also reports
+The WebGL / Direct3D path (**inert on W2K**, not a blocker; its CRT part PROVIDED 2026-12-23, see
+B11 and E6). The sweep also reports
 ~20 security-enhanced CRT functions (`sprintf_s`, `wcscpy_s`, `_ftol2`, `__CxxFrameHandler3`, …)
 imported from `msvcrt` **only** by `d3dcompiler_47.dll`, and `d3d9.dll` imported
 **only** by `libGLESv2.dll`. Both are the ANGLE/WebGL hardware-acceleration path: `libGLESv2`,
@@ -9210,9 +9331,18 @@ never resolved at start-up and never during ordinary browsing; Mypal falls back 
 rendering exactly as on any machine without a usable D3D9. Since 2026-12-14 Windows 2000 with
 ExWrapper and the user's XP SP3 media has Windows XP's own `d3d9.dll` ("Direct3D 9 on Windows
 2000"), which satisfies `libGLESv2.dll`'s import; what still stands between Mypal and WebGL is
-`d3dcompiler_47.dll`'s CRT imports (WebGL on Windows 2000 has not been tried). If ever wanted,
-the 20 CRT `*_s`/`_ftol2`/C++-EH entry points go in ExMsvcrt and forward from the augmented
-msvcrt, the same pattern as the existing ExMsvcrt work.
+`d3dcompiler_47.dll`'s CRT imports (WebGL on Windows 2000 has not been tried). Those are now
+provided: the `*_s` functions, `_ftol2` and the C++ / EH4 handlers are Windows Vista's code in
+ExMsvcrt, forwarded from the augmented msvcrt (B11, E6). They are Vista's additions, not XP's:
+on Windows XP SP3 this d3dcompiler_47.dll does not load at all (LoadLibrary: ERROR_PROC_NOT_FOUND,
+"strnlen could not be located in msvcrt.dll"), which is why Mypal also ships D3DCompiler_43.dll.
+On Windows 2000 it loads and compiles (lab check, 2026-12-23, on a copy of the machine
+acceptance #106 left, with the copy Mypal and Steam's web helper ship): a vs_4_0 shader with a
+loop and sin(), a ps_2_0 shader with a texture read and constants, the vs_2_0 form of the first
+(its sin() expanded with the D3DSINCOSCONST constants), each listed by the compiler's own
+D3DDisassemble as written, float literals included ("def c0, 0.100000001, 0.200000003,
+0.300000012, 0", "-1.55009923e-006"); a syntax error and an unknown target answered with the
+compiler's messages (E_FAIL with X3000; 0x8876086C with X3506); the same bytecode on every run.
 
 Also delay-load only (never load-blocking): `api-ms-win-core-winrt-*` (WinRT — absent on W2K,
 guarded by Gecko and never called).
