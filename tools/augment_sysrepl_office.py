@@ -1417,8 +1417,13 @@ WTSAPI32_REDIRECTS = ("WTSEnumerateSessionsW", "WTSEnumerateSessionsA",
 # SETUPAPI_FIRST_ALIAS + N. The ORDER is a contract with
 # EXSETUP_FIRST_ALIAS_ORDINAL in modules/exsetup/exsetup_private.h. Never
 # reorder; append only.
+# SetupInstallFromInfSectionW / A: Windows XP's flags -- SPINST_COPYINF and
+# SPINST_ALL's Windows XP value 0x3FF, which Windows 2000 refuses with
+# ERROR_INVALID_FLAGS (Kaspersky Anti-Virus 2019's driver installer passes it;
+# modules/exsetup/exsetup_infsection.c): ExSetup installs the section in
+# Windows XP's order through the originals, at aliases 1101 and 1102.
 SETUPAPI_FIRST_ALIAS = 1100
-SETUPAPI_REDIRECTS = ("pSetupSetGlobalFlags",)
+SETUPAPI_REDIRECTS = ("pSetupSetGlobalFlags", "SetupInstallFromInfSectionW", "SetupInstallFromInfSectionA")
 
 # winsrv.dll's console server initialisation, which csrss calls when it
 # starts: forwarded to the augmented ntdll's routine (above), which loads

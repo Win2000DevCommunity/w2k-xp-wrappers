@@ -283,8 +283,9 @@
 #                      needs from Windows XP (psapi's EnumPageFiles, crypt32's
 #                      CryptSIPRetrieveSubjectGuidForCatalogFile, rpcrt4's
 #                      RpcServerInqCallAttributesA, setupapi's
-#                      SetupVerifyInfFile and SetupUninstallOEMInf, ntdll's
-#                      keyed events)
+#                      SetupVerifyInfFile, SetupUninstallOEMInf and
+#                      SetupInstallFromInfSection with Windows XP's flags,
+#                      ntdll's keyed events)
 #   SYSPARAM.EXE       on-target test of Windows XP's six per-user DWORD system
 #                      parameters (user32 -> ExUser: the ClearType settings,
 #                      the focus border, ClickLockTime) and IsWindowInDestroy
@@ -296,6 +297,11 @@
 #                      locks, KeFlushQueuedDpcs, the WMI consumer routines over
 #                      ExSvcHost's WMI bridge, ...): the driver imports XP's
 #                      names, so it loads only when the kernel exports them
+#   XPWMIT.EXE         on-target test of Windows XP's contract for a WMI
+#   XPWMIP.SYS         provider that registers a callback, which ExNtos.sys
+#                      keeps for the drivers built for Windows XP: the driver
+#                      (subsystem 5.01) registers a WPP-style provider block
+#                      and deregisters it while a call is in its routine
 #   HTTPAPIT.EXE       on-target test of Windows XP's HTTP Server API
 #                      (httpapi.dll and http.sys from the XP media): a URL
 #                      reservation round trip and one loopback request
@@ -543,6 +549,10 @@ XP_KERNEL_EXPORTS_TEST_BINARY="$REPO_DIR/build/xpkexportstest.exe"
 [ -f "$XP_KERNEL_EXPORTS_TEST_BINARY" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_DRIVER="$REPO_DIR/build/xpkexportstest.sys"
 [ -f "$XP_KERNEL_EXPORTS_TEST_DRIVER" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_DRIVER (run build/build.sh)"
+XP_WMI_PROVIDER_TEST_BINARY="$REPO_DIR/build/xpwmiprovidertest.exe"
+[ -f "$XP_WMI_PROVIDER_TEST_BINARY" ] || fail "missing $XP_WMI_PROVIDER_TEST_BINARY (run build/build.sh)"
+XP_WMI_PROVIDER_TEST_DRIVER="$REPO_DIR/build/xpwmiprovidertest.sys"
+[ -f "$XP_WMI_PROVIDER_TEST_DRIVER" ] || fail "missing $XP_WMI_PROVIDER_TEST_DRIVER (run build/build.sh)"
 HTTP_API_TEST_BINARY="$REPO_DIR/build/httpapitest.exe"
 [ -f "$HTTP_API_TEST_BINARY" ] || fail "missing $HTTP_API_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
@@ -711,6 +721,8 @@ mcopy -o -i "$FAT_TARGET" "$SYSTEM_PARAMETERS_TEST_BINARY"   "::/SYSPARAM.EXE"
 mcopy -o -i "$FAT_TARGET" "$TEXT_SERVICES_TEST_BINARY"       "::/TSFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_BINARY"     "::/XPWMIT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_DRIVER"     "::/XPWMIP.SYS"
 mcopy -o -i "$FAT_TARGET" "$HTTP_API_TEST_BINARY"            "::/HTTPAPIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"

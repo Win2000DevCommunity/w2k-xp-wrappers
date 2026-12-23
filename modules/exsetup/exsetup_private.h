@@ -80,6 +80,10 @@ typedef struct _EXS_GUID {                     /* GUID                         *
    of SETUPAPI_REDIRECTS in tools/augment_sysrepl_office.py. */
 #define EXSETUP_FIRST_ALIAS_ORDINAL            1100u
 #define EXSETUP_ORIGINAL_SET_GLOBAL_FLAGS      (EXSETUP_FIRST_ALIAS_ORDINAL + 0u)
+/* SetupInstallFromInfSectionW / A, repointed at ExSetup for Windows XP's
+   flags (exsetup_infsection.c); their originals stay at the next aliases. */
+#define EXSETUP_ORIGINAL_INSTALL_FROM_INF_SECTION_W (EXSETUP_FIRST_ALIAS_ORDINAL + 1u)
+#define EXSETUP_ORIGINAL_INSTALL_FROM_INF_SECTION_A (EXSETUP_FIRST_ALIAS_ORDINAL + 2u)
 
 /* Windows 2000's setupapi's own exports ExSetup builds on (build/setupapi.def). */
 __declspec(dllimport) DWORD WINAPI pSetupGetGlobalFlags(void);
@@ -90,6 +94,42 @@ __declspec(dllimport) PVOID WINAPI MyMalloc(DWORD size);                /* Windo
 /* Store setupapi's global flags word through Windows 2000's own
    pSetupSetGlobalFlags (the original, not the repointed name; exsetup.c). */
 VOID ExSetupStoreGlobalFlags(DWORD flags);
+
+/* kernel32's loader functions, and Windows 2000's original of a setupapi name
+   the augmented setupapi repoints at ExSetup -- at its ordinal-only alias, or
+   the name itself in a setupapi that was not augmented; never `ownEntry`
+   (exsetup.c). */
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(PCWSTR moduleName);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, PCSTR procedureName);
+FARPROC ExSetupOriginalRoutine(FARPROC volatile *cache, ULONG aliasOrdinal, PCSTR name, FARPROC ownEntry);
+
+/*---------------------------------------------------------------------------
+  INF files: Windows 2000's setupapi exports both INF files of the module
+  build on (exsetup_oeminf.c, exsetup_infsection.c). Windows XP renamed the
+  helpers pSetupGetFileTitle, pSetupCaptureAndConvertAnsiArg and
+  pSetupInfIsFromOemLocation.
+---------------------------------------------------------------------------*/
+#define EXS_ERROR_INVALID_HANDLE            6u          /* 0x6              */
+#define EXS_ERROR_INSUFFICIENT_BUFFER       122u        /* 0x7A             */
+#define EXS_ERROR_INVALID_FLAGS             1004u       /* 0x3EC            */
+#define EXS_INFINFO_INF_SPEC_IS_HINF        1u
+
+__declspec(dllimport) PCWSTR WINAPI MyGetFileTitle(PCWSTR filePath);
+__declspec(dllimport) DWORD  WINAPI CaptureAndConvertAnsiArg(PCSTR ansiString, PWSTR *unicodeString);
+__declspec(dllimport) BOOL   WINAPI InfIsFromOemLocation(PCWSTR infFileName, BOOL infDirectoryOnly);
+__declspec(dllimport) BOOL   WINAPI SetupGetInfInformationW(const VOID *infSpec, DWORD searchControl,
+                                                           PVOID returnBuffer, DWORD returnBufferSize,
+                                                           DWORD *requiredSize);
+__declspec(dllimport) BOOL   WINAPI SetupQueryInfFileInformationW(PVOID infInformation, UINT infIndex,
+                                                                 PWSTR returnBuffer, DWORD returnBufferSize,
+                                                                 DWORD *requiredSize);
+__declspec(dllimport) DWORD  WINAPI GetFullPathNameW(PCWSTR fileName, DWORD bufferLength, PWSTR buffer,
+                                                    PWSTR *filePart);
+
+/* An SP_INF_INFORMATION for `infSpec` (a name to search for, or an open
+   INF's handle), in setupapi's own allocation (MyFree); NULL with the last
+   error set (exsetup_oeminf.c). */
+PVOID ExSetupInfInformationFor(const VOID *infSpec, DWORD searchControl);
 
 /*---------------------------------------------------------------------------
   wintrust (build/wintrust.def): Authenticode policy and the catalog database.

@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1018 functions programs reach on Windows 2000 with ExWrapper**: 588 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 182 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1043 functions in all: 794 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 80 implemented but not exported by their system DLL.
+**1020 functions programs reach on Windows 2000 with ExWrapper**: 588 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 184 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1045 functions in all: 796 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 80 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -37,7 +37,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 5 | 0 | 0 |
 | rpcrt4.dll | 10 | 0 | 2 |
-| setupapi.dll | 11 | 34 | 1 |
+| setupapi.dll | 11 | 34 | 3 |
 | shell32.dll | 7 | 111 | 0 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
@@ -70,7 +70,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 12 | 12 | 0 | 0 | 0 | 0 |
-| ExSetup.dll | 12 | 12 | 0 | 0 | 0 | 0 |
+| ExSetup.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExShell.dll | 41 | 7 | 0 | 0 | 34 | 0 |
 | ExShlwap.dll | 27 | 16 | 0 | 0 | 11 | 0 |
 | ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
@@ -839,7 +839,7 @@ Shell: SHGetFolderPath and friends
 - ✓ `SHGetFolderPathAndSubDirA` ‹shell32.dll (new)›
 - ✓ `SHGetFolderPathAndSubDirW` ‹shell32.dll (new)›
 
-## `exsetup` — SETUPAPI.DLL  (12 exports: 12 reached by programs)
+## `exsetup` — SETUPAPI.DLL  (14 exports: 14 reached by programs)
 
 Setup/install device & INF APIs: the setupapi functions whose code Windows XP SP3 changed or added
 (`modules/exsetup/`, each read from setupapi 5.1.2600.5512 with its symbols). The functions Windows XP
@@ -860,6 +860,8 @@ itself (the recipe's `synonym`; `tools/augment_sysrepl_office.py`, SYNONYMS).
 - ✓ `SetupUninstallOEMInfW` ‹setupapi.dll (new)›
 - ✓ `SetupVerifyInfFileA` ‹setupapi.dll (new)›
 - ✓ `SetupVerifyInfFileW` ‹setupapi.dll (new)›
+- ✓ `SetupInstallFromInfSectionA` ‹setupapi.dll (Windows XP's behaviour, repointed)›
+- ✓ `SetupInstallFromInfSectionW` ‹setupapi.dll (Windows XP's behaviour, repointed)›
 
 ## `exshlwap` — SHLWAPI.DLL  (27 exports: 16 reached by programs; 11 superseded)
 

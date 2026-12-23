@@ -1537,6 +1537,21 @@ static void TrustLog(const char *msg)
     CloseHandle(h);
 }
 
+/* TrustLog with a Win32 error code: "<msg> (error <decimal>)". */
+static void TrustLogError(const char *msg, DWORD error)
+{
+    char line[256], digits[11];
+    DWORD used = 0, count = 0;
+    const char *suffix = " (error ";
+    while (*msg && used < sizeof(line) - 24) line[used++] = *msg++;
+    while (*suffix) line[used++] = *suffix++;
+    do { digits[count++] = (char)('0' + error % 10); error /= 10; } while (error != 0);
+    while (count != 0) line[used++] = digits[--count];
+    line[used++] = ')';
+    line[used] = 0;
+    TrustLog(line);
+}
+
 /* Add a root certificate (DER; its SHA-1 thumbprint as upper-case hex, the name
    the store files it under) to the machine's trusted ROOT store via the proper
    crypt32 API, so a catalog's signature chains to a trusted root. Falls back to a
@@ -3733,7 +3748,13 @@ static void RemoveNetworkLocationAwareness(void)
   the boot drivers built for Windows XP that the OS loader -- which binds
   boot drivers against the kernel's file -- left out
   (exntos_bootdrivers.c). An upgrade moves an earlier installation's service
-  to boot start, into the group.
+  to boot start, into the group -- naming the image path again: Windows
+  2000's service controller, asked to make a service boot-start without a
+  new image path, converts the one it has to a path under \SystemRoot
+  (RChangeServiceConfigW -> ScConvertToBootPathName, services.exe
+  5.0.2195.6700), which knows absolute paths only and refuses the relative
+  one Windows writes for its own drivers (ERROR_INVALID_ENVIRONMENT); given
+  the path, it keeps it as it is (ScCanonDriverImagePath).
 
   Once the driver has put Windows XP's fast system calls in service it cannot
   be stopped until the restart, as Windows XP's kernel keeps its own
@@ -3832,9 +3853,10 @@ static void InstallKernelDriver(HKEY record)
                                  SERVICE_KERNEL_DRIVER_, SERVICE_BOOT_START_, SERVICE_ERROR_NORMAL_,
                                  EXNTOS_IMAGE_PATH, EXNTOS_LOAD_ORDER_GROUP, 0, 0, 0, 0);
     else if (service != 0 &&
-             !ChangeServiceConfigW(service, SERVICE_NO_CHANGE_, SERVICE_BOOT_START_, SERVICE_NO_CHANGE_, 0,
-                                   EXNTOS_LOAD_ORDER_GROUP, 0, 0, 0, 0, 0))
-        TrustLog("kernel driver: ExNtos could not be made a boot driver of its load order group");
+             !ChangeServiceConfigW(service, SERVICE_NO_CHANGE_, SERVICE_BOOT_START_, SERVICE_NO_CHANGE_,
+                                   EXNTOS_IMAGE_PATH, EXNTOS_LOAD_ORDER_GROUP, 0, 0, 0, 0, 0))
+        TrustLogError("kernel driver: ExNtos could not be made a boot driver of its load order group",
+                      GetLastError());
     if (service != 0) {
         /* Started (again) also when an upgrade could not copy the new file:
            the machine then keeps the driver it had. */

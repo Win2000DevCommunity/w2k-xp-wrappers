@@ -27,3 +27,8 @@ EXPORTS
     InfIsFromOemLocation@8
     VerifyFile@48
     VerifyCatalogFile@4
+    SetupFindFirstLineW@16
+    SetupFindNextMatchLineW@12
+    SetupGetFieldCount@4
+    SetupGetStringFieldW@20
+    SetupCopyOEMInfW@32

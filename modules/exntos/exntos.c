@@ -310,7 +310,10 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnStartSystemServices();               /* ntdll's service numbers: read on first need */
     ExnStartRegistryCallbacks();            /* the key type and the service table, checked */
     ExnStartThreadContexts();               /* KTHREAD.TrapFrame, checked */
-    ExnPublishKernelExports();              /* every name; ks.sys's when the kernel loads it */
+    ExnStartXpWmiProviders();               /* XP's WMI callback contract: the drivers loaded so far */
+    ExnPublishKernelExports();              /* every name; ks.sys's when the kernel loads it --
+                                               and, from its load-image notification, the WMI
+                                               callback contract for every later driver */
     ExnStartInformationDevice(driverObject);
     ExnStartFastSystemCalls();
     IoRegisterDriverReinitialization(driverObject, ExnFinishStartWithSystemFiles, NULL);

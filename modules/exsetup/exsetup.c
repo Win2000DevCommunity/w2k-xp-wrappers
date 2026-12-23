@@ -47,39 +47,47 @@ const EXS_GUID g_exsDriverVerifyGuid =
     { 0xF750E6C3, 0x38EE, 0x11D1, { 0x85, 0xE5, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE } };
 
 /*===========================================================================
+  Windows 2000's originals of the names the augmented setupapi repoints here.
+===========================================================================*/
+/*
+ * The augmented setupapi repoints some of its own names at ExSetup and keeps
+ * each original at an ordinal-only alias (EXSETUP_FIRST_ALIAS_ORDINAL + N); a
+ * setupapi without the alias was not augmented, and its name is then the
+ * original itself. The name leads back to ExSetup only in a setupapi
+ * repointed without its alias, which the installer never writes: ExSetup
+ * never calls itself (NULL then). Resolved once into *cache (every thread
+ * finds the same address).
+ */
+FARPROC ExSetupOriginalRoutine(FARPROC volatile *cache, ULONG aliasOrdinal, PCSTR name, FARPROC ownEntry)
+{
+    static const WCHAR setupapiName[] = L"setupapi.dll";
+    FARPROC routine = *cache;
+    HMODULE setupapi;
+    if (routine != NULL) return routine;
+    setupapi = GetModuleHandleW(setupapiName);                  /* loaded: ExSetup imports it */
+    routine = GetProcAddress(setupapi, (PCSTR)(ULONG_PTR)aliasOrdinal);
+    if (routine == NULL) routine = GetProcAddress(setupapi, name);
+    if (routine == ownEntry) routine = NULL;
+    if (routine != NULL) *cache = routine;
+    return routine;
+}
+
+/*===========================================================================
   setupapi's global flags.
 ===========================================================================*/
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(PCWSTR moduleName);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, PCSTR procedureName);
-
 typedef VOID (WINAPI *EXS_SET_GLOBAL_FLAGS)(DWORD flags);
 
 VOID WINAPI ExSetuppSetupSetGlobalFlags(DWORD flags);
 
-/*
- * Store the flags word through Windows 2000's own pSetupSetGlobalFlags. The
- * augmented setupapi repoints that NAME at ExSetup (below) and keeps the
- * original at the ordinal-only alias EXSETUP_ORIGINAL_SET_GLOBAL_FLAGS; a
- * setupapi without the alias was not augmented, and its name is then the
- * original itself. Resolved once (every thread finds the same address).
- */
+/* Store the flags word through Windows 2000's own pSetupSetGlobalFlags, the
+   original the augmented setupapi keeps at EXSETUP_ORIGINAL_SET_GLOBAL_FLAGS. */
 VOID ExSetupStoreGlobalFlags(DWORD flags)
 {
-    static EXS_SET_GLOBAL_FLAGS originalSetGlobalFlags;
-    static const WCHAR setupapiName[] = L"setupapi.dll";
-    EXS_SET_GLOBAL_FLAGS routine = originalSetGlobalFlags;
-    if (routine == NULL) {
-        HMODULE setupapi = GetModuleHandleW(setupapiName);      /* loaded: ExSetup imports it */
-        routine = (EXS_SET_GLOBAL_FLAGS)GetProcAddress(
-            setupapi, (PCSTR)(ULONG_PTR)EXSETUP_ORIGINAL_SET_GLOBAL_FLAGS);
-        if (routine == NULL)
-            routine = (EXS_SET_GLOBAL_FLAGS)GetProcAddress(setupapi, "pSetupSetGlobalFlags");
-        /* The name leads back here only in a setupapi repointed without its
-           alias, which the installer never writes; never call ourselves. */
-        if (routine == NULL || routine == ExSetuppSetupSetGlobalFlags) return;
-        originalSetGlobalFlags = routine;
-    }
-    routine(flags);
+    static FARPROC volatile originalSetGlobalFlags;
+    EXS_SET_GLOBAL_FLAGS routine = (EXS_SET_GLOBAL_FLAGS)ExSetupOriginalRoutine(
+        &originalSetGlobalFlags, EXSETUP_ORIGINAL_SET_GLOBAL_FLAGS, "pSetupSetGlobalFlags",
+        (FARPROC)ExSetuppSetupSetGlobalFlags);
+    if (routine != NULL) routine(flags);
 }
 
 /*

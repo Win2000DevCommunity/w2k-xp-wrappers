@@ -933,6 +933,10 @@ forward 616 any SetupUninstallOEMInfA ExSetup.SetupUninstallOEMInfA
 forward 617 any SetupVerifyInfFileW ExSetup.SetupVerifyInfFileW
 forward 618 any SetupVerifyInfFileA ExSetup.SetupVerifyInfFileA
 alias 1100 pSetupSetGlobalFlags
+alias 1101 SetupInstallFromInfSectionW
+alias 1102 SetupInstallFromInfSectionA
+redirect SetupInstallFromInfSectionA ExSetup.SetupInstallFromInfSectionA
+redirect SetupInstallFromInfSectionW ExSetup.SetupInstallFromInfSectionW
 redirect pSetupSetGlobalFlags ExSetup.pSetupSetGlobalFlags
 end
 dll SHELL32.DLL 5.0.3900.7032

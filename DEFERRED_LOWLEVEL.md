@@ -1196,6 +1196,16 @@ before the first driver built for Windows XP is loaded. A system-start ExNtos.sy
   ChangeServiceConfigW): the OS loader loads it with the boot drivers and the kernel starts it first among them. The
   kernel loads no driver image itself before its boot drivers have started -- every image it loads afterwards
   (the Plug and Play drivers above, the system-start drivers, the libraries they import) finds the names.
+  FIXED (2026-12-23): the upgrade's move failed ("ExNtos could not be made a boot driver of its load order group"
+  in `wfptrust.log`), and an upgraded machine kept a system-start ExNtos.sys -- which Kaspersky's hooking driver
+  `klhk` (system start, group "Port", loaded before the drivers of no group) then came before. Windows 2000's
+  service controller, asked to make a service boot-start without a new image path, converts the path it has to
+  one under \SystemRoot (RChangeServiceConfigW -> ScConvertToBootPathName, services.exe 5.0.2195.6700, read with
+  its symbols), and that conversion knows absolute paths only: the relative path Windows writes for its own drivers
+  (`System32\drivers\ExNtos.sys`) is refused, ERROR_INVALID_ENVIRONMENT. Given the path, the controller keeps it
+  as it is (ScCanonDriverImagePath copies a relative path unchanged), so the upgrade now names it again; a refusal
+  is logged with its error code. Checked on a Windows 2000 machine whose earlier installation had a system-start
+  ExNtos: after the upgrade and the restart, Start 0 and Group "System Reserved".
 - **What needs a file comes later.** DriverEntry runs before the boot volume can be read: the disk drivers and the
   boot file system are boot drivers started after it, and IopInitializeBootDrivers links the ARC names behind
   \SystemRoot (IopCreateArcNames, then IopMarkBootPartition) only after the boot drivers and their boot-driver
@@ -1250,6 +1260,85 @@ routine (listed in "StartedBootDrivers"), RtlGetVersion gives 5.0, its boot-driv
 called, 3 of 3. XPKTEST (A19, A21) on the same boot -- the registry callbacks, the thread contexts and
 ZwQueryInformationThread with their service numbers read on first need, ks.sys's name added as the kernel loaded
 ks.sys -- 181 of 181, as on Windows XP SP3 (2026-12-23).
+
+### A23. Windows XP's contract for a WMI provider that registers a callback, for drivers built for Windows XP -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
+**Why.** Kaspersky Anti-Virus 2019's installation stopped Windows 2000 a minute after it began:
+PAGE_FAULT_IN_NONPAGED_AREA (0x50), reading 0xFFFFFFFE, the faulting instruction at 0xBEFE5E40 -- inside the data of
+Kaspersky's hooking driver klhk.sys (Mini122326-01.dmp: the trap frame's eip and ecx both 0xBEFE5E40, the return
+address in Windows 2000's WmipForwardWmiIrp, the stack through NtDeviceIoControlFile). 0xBEFE5E40 is klhk's
+WPP_MAIN_CB, the provider block of its software tracing (WPP), which its DriverEntry registers with
+`IoWMIRegistrationControl(&WPP_MAIN_CB, 0x80010001)` -- WMIREG_ACTION_REGISTER, WMIREG_FLAG_TRACE_PROVIDER,
+WMIREG_FLAG_CALLBACK. The two kernels read a callback registration differently (both read with REA's Ghidra, XP's
+with its symbols):
+
+- Windows XP SP3 (WmipForwardWmiIrp 004C633D): the "device object" is the provider's block, whose first field is its
+  WMIENTRY routine; WMI calls `(*(WMIENTRY *)Block)(ActionCode, DataPath, BufferSize, Buffer, Block, &Size)` and
+  puts the status and Size in the IRP's IoStatus.
+- Windows 2000 SP4 (WmipForwardWmiIrp 00515CD4; Update Rollup 1's the same): the "device object" is the routine,
+  called with four arguments -- `((WMIENTRY)Block)(ActionCode, DataPath, BufferSize, Buffer)` -- so the first query
+  of Windows 2000's WMI service ran the block as code.
+
+Every driver built with WPP for Windows XP or later registers this way: of Kaspersky's Windows XP drivers, klhk,
+mklif (klif), klflt, klbackupflt, klbackupdisk, klpd and kltdf. The kernels also differ in taking such a provider
+down: Windows XP's WmipDeregisterDevice (004EB2D6) waits until every call already made to the provider has returned
+(WmipWaitForIrpCompletion), callback providers included, so a driver may unload once its deregistration returns;
+Windows 2000's (00516DB7) waits only for device providers. The action word itself both decode alike
+(IoWMIRegistrationControl 004CFEDB / 00515326): the code once WMIREG_FLAG_CALLBACK and a trace provider's flag and
+class are taken out, every action but REGISTER finding the registration by the pointer alone -- WPP deregisters
+with WMIREG_ACTION_DEREGISTER and no flag.
+
+**Now** (`modules/exntos/exntos_wmiprovider.c`). A driver built for Windows XP -- its image's subsystem version 5.1
+or later; Windows 2000's own drivers say 5.0, and a driver built for Windows 2000 that registers a callback means
+Windows 2000's contract -- has its import of IoWMIRegistrationControl bound to ExNtos.sys's: the import address
+table entry the loader filled is pointed at it, for every driver loaded after ExNtos.sys from the load-image
+notification of A22, and at DriverEntry for the boot drivers already in memory. Device registrations go to Windows
+2000's routine as they are. A callback registration gets a record for the provider's block whose first bytes are a
+stub Windows 2000 calls the way it calls a callback, and which calls the block's routine the way Windows XP calls
+it, the block as its context; Windows 2000's WMI keeps the stub as the provider, and every later action on the
+block -- REGISTER again, DEREGISTER, REREGISTER, UPDATE_GUIDS, BLOCK_IRPS, with or without WMIREG_FLAG_CALLBACK --
+is passed on with the stub. Windows XP's deregistration guarantee is the record's: from the moment a deregistration
+(or a reregistration) begins it refuses new calls -- STATUS_UNSUCCESSFUL, what Windows 2000's forwarder answers for
+a provider being taken down -- and IoWMIRegistrationControl returns only once the calls already in the driver have
+returned (counted around each call, both sides with interlocked operations; the wait outside the records' lock, as
+Windows XP's is outside its registration mutex). A record stays for the life of the system (36 bytes of nonpaged
+pool): a stub may still be called just after a deregistration -- the record refuses the call -- and a block
+registered again finds its record again.
+
+What Windows 2000 still does its own way: the Size the provider gives back reaches nobody. Windows 2000's forwarder
+has no place for it, and its WMI service -- which asks a provider for its registration information through a
+buffered device control (Windows XP's kernel asks while the provider registers, with IRP_MN_REGINFO_EX) -- is
+answered with the IRP's Information, zero for a callback. So Windows 2000's WMI does not learn these providers'
+GUIDs and no trace session can enable them; which is also what keeps them safe today: their WPP code calls Windows
+XP's WmiTraceMessage and WmiQueryTraceInformation, looked up with MmGetSystemRoutineAddress, without checking for
+NULL once a session enables it (klhk's trace call sites and its IRP_MN_ENABLE_EVENTS handler, read with capstone).
+Both come together in A24.
+
+**Validation.** `test/xpwmiprovidertest.c` (XPWMIT.EXE with its driver XPWMIP.SYS, linked as a driver built for
+Windows XP, subsystem 5.01): the driver registers a WPP-style block with 0x80010001 -- its routine answers
+IRP_MN_REGINFO and IRP_MN_REGINFO_EX with one traced control GUID, its first call takes three seconds -- and
+deregisters from its unload routine with WMIREG_ACTION_DEREGISTER alone; the program starts the WMI driver
+extensions service, loads the driver and stops it as soon as the first call has begun. Windows XP SP3: registered,
+the routine called with the block as its context (first IRP_MN_REGINFO_EX, during the registration), the
+deregistration STATUS_SUCCESS with no call left in the routine, 5 of 5. Windows 2000 SP4 with Update Rollup 1:
+registered, the routine called by the WMI service (IRP_MN_REGINFO) with the block as its context, the unload begun
+while that call was still running, the deregistration STATUS_SUCCESS only once it had returned, one call in all,
+5 of 5 (2026-12-23). Kaspersky Anti-Virus 2019's installation: see HANDOFF/STATUS.md.
+
+### A24. WPP software tracing of drivers built for Windows XP: WmiTraceMessage, WmiTraceMessageVa, WmiQueryTraceInformation -- OPEN (a later stage)
+Windows XP's kernel exports the message-tracing routines its WPP drivers log with, and WPP's code built for XP
+looks them up at run time (MmGetSystemRoutineAddress: PsGetVersion, WmiTraceMessage, WmiQueryTraceInformation,
+EtwRegisterClassicProvider on Vista and later) and calls them without a NULL check once a trace session enables the
+driver. Windows 2000 has no message tracing: its kernel writes classic events only (IoWMIWriteEvent ->
+WmiTraceEvent, a full EVENT_TRACE_HEADER), its log buffers have no MESSAGE_TRACE_HEADER events, and its WMI service
+never learns a callback provider's GUIDs (A23). To trace such a driver on Windows 2000 -- with the tools of the XP
+DDK and support tools, tracelog / tracefmt and the driver's TMF files -- needs, together: the callback's Size
+delivered to the IRP's Information (so the WMI service learns the provider's control GUIDs), WmiQueryTraceInformation
+for the enable flags and level of a session's handle (TRACE_ENABLE_CONTEXT, which Windows 2000's EnableTrace encodes
+as XP's does -- to be checked), and WmiTraceMessage / WmiTraceMessageVa writing Windows XP's message events into
+Windows 2000's logger buffers (WmipReserveTraceBuffer is not exported: either the event written as a classic event
+that tracefmt decodes, as WPP's Windows 2000 compatibility mode logs, or the logger's buffers reached as XP's
+WmipTraceMessage reaches its own). Until all of it is there, A23 keeps such providers unknown to Windows 2000's WMI,
+so no session can enable them.
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
@@ -2769,6 +2858,52 @@ a change made during a pass is seen.
 **Validation.** SVCPROFT's new check **svc-start-first**: the first StartService, called right after CreateService,
 starts the service. Windows XP SP3: 34 of 34; Windows 2000 with ExWrapper (the package installed over the
 acceptance image of run #99): 34 of 34, both services started by their first StartService.
+
+### B34. Windows XP's SetupInstallFromInfSection flags: SPINST_COPYINF and Windows XP's SPINST_ALL -- DONE (ExSetup, 2026-12-23); the callback-aware DLL registration OPEN
+**Symptom:** with A23 in place Kaspersky Anti-Virus 2019's installation went on until its driver installer
+(drvins32.dll, the MSI's DriverAction) came to the file system filter: "reg_inf(...klif.inf) failed.
+SetupInstallFromInfSection() failed with error 0x3ec" (ERROR_INVALID_FLAGS), the MSI's InstallExecute failed and the
+product rolled back (1603). drvins32 calls `SetupInstallFromInfSectionW(NULL, inf, section, 0x3FF,
+HKEY_CLASSES_ROOT, path, SP_COPY_NEWER, callback, ...)` -- 0x3FF is SPINST_ALL as Windows XP's headers define it.
+
+**Cause (setupapi 5.1.2600.5512 and 5.0.2195.6622, read with REA's Ghidra).** Windows XP added SPINST_COPYINF (0x200)
+and SPINST_REGISTERCALLBACKAWARE (0x80000), and its SPINST_ALL includes the first. Windows XP's
+_SetupInstallFromInfSection (7797F709) refuses only bits outside 0x3FF and the four modifier flags (mask 0xFFF0FC00),
+SPINST_SINGLESECTION with anything but SPINST_LOGCONFIG, and both log-configuration modes together; Windows 2000's
+(778C2B98) refuses every bit outside 0x1FF and the three modifiers it has, before doing anything. Both then work
+through the same operations in the same order -- log configurations, INI files, registry and bit-registry entries,
+INI-to-registry, DLL registration and unregistration, profile items, the files last -- Windows XP with one step more
+before the files: the section's **CopyINF** directives (pSetupCopyRelatedInfs 77951221): for an INF outside the
+folders of the INF search path (pSetupInfIsFromOemLocation), each field of each CopyINF line names an INF next to it
+-- the field in place of the INF's file name, made a full path -- copied in with SetupCopyOEMInfW(path, NULL,
+SPOST_PATH, 0, ...); a copy that fails is only logged, and the step answers NO_ERROR (ERROR_INVALID_PARAMETER without
+an INF or a section, ERROR_INVALID_HANDLE for an INF it cannot lock).
+
+**Fix (`modules/exsetup/exsetup_infsection.c`).** setupapi's SetupInstallFromInfSectionW / A are repointed at ExSetup
+(SETUPAPI_REDIRECTS in `tools/augment_sysrepl_office.py`, the originals at setupapi's ordinal-only aliases 1101 and
+1102; ExSetup reaches an original through one resolver now, `ExSetupOriginalRoutine` in `exsetup.c`, which
+pSetupSetGlobalFlags uses as well). Flags Windows 2000 accepts go to the original as they are, and so do flags
+Windows XP refuses (Windows 2000 refuses them too, with the same error, logging the section as Windows XP does). With
+SPINST_COPYINF the section is installed in Windows XP's order: the original for every operation before the files,
+Windows XP's CopyINF step, the original for the files -- the calls Windows 2000's routine makes, two of them instead
+of one. The CopyINF step is Windows XP's over Windows 2000's public INF functions and its own InfIsFromOemLocation
+(the routine Windows XP renamed pSetupInfIsFromOemLocation; the same test of the INF search path); the A form
+converts the section name as Windows XP does (CaptureAndConvertAnsiArg, the system's ANSI code page). Not
+reproduced: the setupapi.log lines of the CopyINF step (Windows XP's logging is internal to setupapi).
+SPINST_REGISTERCALLBACKAWARE alone changes nothing in Windows XP either and is taken out.
+
+**OPEN:** SPINST_REGISTERCALLBACKAWARE together with SPINST_REGSVR / SPINST_UNREGSVR asks for Windows XP's
+callback-aware DLL registration (pSetupProcessRegSvrSection: the caller's callback told of each RegisterDlls entry
+before and after -- SPFILENOTIFY_STARTREGISTRATION / ENDREGISTRATION -- and its answer obeyed, with Windows XP's
+registration process and its time-outs). It is not ported; such a call gets Windows 2000's answer,
+ERROR_INVALID_FLAGS. No program met so far passes it.
+
+**Validation.** KAVUTEST's new checks (test/kavusertest.c): an INF in the temporary folder whose DefaultInstall
+section adds a registry value and names a second INF in a CopyINF directive, installed with 0x3FF -- TRUE, the value
+written, the second INF copied into the INF folder (SetupCopyOEMInfW with SP_COPY_NOOVERWRITE then answers
+ERROR_FILE_EXISTS with its oem<N>.inf, removed again) --, the A form the same, ERROR_INVALID_FLAGS for 0x400 and
+for SPINST_SINGLESECTION with the registry, SPINST_REGISTERCALLBACKAWARE with the registry alone accepted; (INFO)
+with SPINST_REGSVR.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

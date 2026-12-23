@@ -71,7 +71,6 @@
 #include "exsetup_private.h"
 
 #define EXS_SUOI_FORCEDELETE        0x00000001u
-#define EXS_ERROR_INVALID_FLAGS     1004u       /* 0x3EC                        */
 #define EXS_ERROR_OUTOFMEMORY       14u         /* 0xE                          */
 #define EXS_DIGCF_ALLCLASSES        0x00000004u
 #define EXS_DICS_FLAG_GLOBAL        0x00000001u
@@ -90,11 +89,9 @@ typedef struct _EXS_DEVINFO_DATA {
 /* Windows 2000's setupapi (build/setupapi.def): the helpers Windows XP
    renamed pSetupGetFileTitle, pSetupConcatenatePaths, pSetupFileExists and
    pSetupCaptureAndConvertAnsiArg, and the device enumeration. */
-__declspec(dllimport) PCWSTR WINAPI MyGetFileTitle(PCWSTR filePath);
 __declspec(dllimport) BOOL   WINAPI ConcatenatePaths(PWSTR target, PCWSTR path, UINT targetBufferSize,
                                                     UINT *requiredSize);
 __declspec(dllimport) BOOL   WINAPI FileExists(PCWSTR fileName, PVOID findData);
-__declspec(dllimport) DWORD  WINAPI CaptureAndConvertAnsiArg(PCSTR ansiString, PWSTR *unicodeString);
 __declspec(dllimport) HANDLE WINAPI SetupDiGetClassDevsW(const EXS_GUID *classGuid, PCWSTR enumerator,
                                                         HANDLE parentWindow, DWORD flags);
 __declspec(dllimport) BOOL   WINAPI SetupDiEnumDeviceInfo(HANDLE deviceInfoSet, DWORD memberIndex,
@@ -111,9 +108,7 @@ __declspec(dllimport) BOOL   WINAPI SetupDiDestroyDeviceInfoList(HANDLE deviceIn
    with the earlier augmentation, and a missing import would keep the module,
    and every program that reaches setupapi's forwarders to it, from loading. */
 typedef BOOL (WINAPI *PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG)(EXS_HCATADMIN catAdmin, PCWSTR catalogFile, DWORD flags);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(PCWSTR moduleName);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(PCWSTR fileName);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, PCSTR procedureName);
 /* kernel32. */
 __declspec(dllimport) UINT   WINAPI GetSystemWindowsDirectoryW(PWSTR buffer, UINT size);
 __declspec(dllimport) BOOL   WINAPI DeleteFileW(PCWSTR fileName);
@@ -400,10 +395,8 @@ BOOL WINAPI ExSetupSetupUninstallOEMInfA(PCSTR infFileName, DWORD flags, PVOID r
   validated for the running system, as every other.
 ===========================================================================*/
 #define EXS_INF_STYLE_WIN4                  0x00000002u
-#define EXS_INFINFO_INF_SPEC_IS_HINF        1u
 #define EXS_INFINFO_INF_PATH_LIST_SEARCH    5u
 #define EXS_ERROR_BUFFER_OVERFLOW           111u        /* 0x6F             */
-#define EXS_ERROR_INSUFFICIENT_BUFFER       122u        /* 0x7A             */
 #define EXS_ERROR_NO_CATALOG_FOR_OEM_INF    0xE000022Fu
 #define EXS_GENERIC_READ                    0x80000000u
 #define EXS_FILE_SHARE_READ                 0x00000001u
@@ -492,16 +485,9 @@ typedef struct _EXS_OS_VERSION_INFO {
 __declspec(dllimport) HANDLE WINAPI SetupOpenInfFileW(PCWSTR fileName, PCWSTR infClass, DWORD infStyle,
                                                      UINT *errorLine);
 __declspec(dllimport) VOID   WINAPI SetupCloseInfFile(HANDLE inf);
-__declspec(dllimport) BOOL   WINAPI SetupGetInfInformationW(const VOID *infSpec, DWORD searchControl,
-                                                           PVOID returnBuffer, DWORD returnBufferSize,
-                                                           DWORD *requiredSize);
-__declspec(dllimport) BOOL   WINAPI SetupQueryInfFileInformationW(PVOID infInformation, UINT infIndex,
-                                                                 PWSTR returnBuffer, DWORD returnBufferSize,
-                                                                 DWORD *requiredSize);
 __declspec(dllimport) BOOL   WINAPI SetupQueryInfOriginalFileInformationW(PVOID infInformation, UINT infIndex,
                                                                          const EXS_ALTPLATFORM_INFO *altPlatform,
                                                                          EXS_ORIGINAL_FILE_INFO *originalFileInfo);
-__declspec(dllimport) BOOL   WINAPI InfIsFromOemLocation(PCWSTR infFileName, BOOL infDirectoryOnly);
 /* The catalog file's own signature under the driver-signing policy
    (WinVerifyTrust, the file as subject) -- Windows XP's routine of the same
    name, which it also exports as pSetupVerifyCatalogFile, does the same. */
@@ -515,8 +501,6 @@ __declspec(dllimport) BOOL   WINAPI CryptCATAdminCalcHashFromFileHandle(HANDLE f
 __declspec(dllimport) BOOL   WINAPI CertFreeCertificateContext(PVOID certificateContext);
 /* kernel32. */
 __declspec(dllimport) BOOL   WINAPI GetVersionExW(EXS_OS_VERSION_INFO *versionInformation);
-__declspec(dllimport) DWORD  WINAPI GetFullPathNameW(PCWSTR fileName, DWORD bufferLength, PWSTR buffer,
-                                                    PWSTR *filePart);
 __declspec(dllimport) HANDLE WINAPI CreateFileW(PCWSTR fileName, DWORD access, DWORD share, PVOID security,
                                                DWORD disposition, DWORD flags, HANDLE templateFile);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE object);
@@ -525,8 +509,9 @@ __declspec(dllimport) PWSTR  WINAPI CharNextW(PCWSTR text);
 __declspec(dllimport) PWSTR  WINAPI lstrcpyW(PWSTR destination, PCWSTR source);
 
 /* An SP_INF_INFORMATION for `infSpec` (a name to search for, or an open
-   INF's handle), in setupapi's own allocation; NULL with the last error set. */
-static PVOID InfInformationFor(const VOID *infSpec, DWORD searchControl)
+   INF's handle), in setupapi's own allocation (MyFree); NULL with the last
+   error set. Shared with exsetup_infsection.c (exsetup_private.h). */
+PVOID ExSetupInfInformationFor(const VOID *infSpec, DWORD searchControl)
 {
     DWORD requiredBytes = 0;
     PVOID information;
@@ -551,7 +536,7 @@ static PVOID InfInformationFor(const VOID *infSpec, DWORD searchControl)
    SearchForInfFile(INFINFO_INF_PATH_LIST_SEARCH): its full path. */
 static DWORD FindInfOnSearchPath(PCWSTR infName, PWSTR infPath)
 {
-    PVOID information = InfInformationFor(infName, EXS_INFINFO_INF_PATH_LIST_SEARCH);
+    PVOID information = ExSetupInfInformationFor(infName, EXS_INFINFO_INF_PATH_LIST_SEARCH);
     DWORD error = EXS_NO_ERROR;
     if (information == NULL) return GetLastError();
     if (!SetupQueryInfFileInformationW(information, 0, infPath, EXS_MAX_PATH, NULL)) error = GetLastError();
@@ -794,7 +779,7 @@ static __attribute__((noinline)) BOOL VerifyDeviceInf(PCWSTR infPath, HANDLE inf
         return FALSE;
     }
     /* The original name and the catalog (pGetInfOriginalNameAndCatalogFile). */
-    information = InfInformationFor(inf, EXS_INFINFO_INF_SPEC_IS_HINF);
+    information = ExSetupInfInformationFor(inf, EXS_INFINFO_INF_SPEC_IS_HINF);
     if (information == NULL) return FALSE;
     original.cbSize = sizeof(original);
     if (!SetupQueryInfOriginalFileInformationW(information, 0, altPlatform, &original)) {

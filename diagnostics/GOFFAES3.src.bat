@@ -440,7 +440,8 @@ if exist %SRC%\SVCPROFT.EXE echo GAES3-SVCPROFT-RC=%errorlevel% >COM1
 rem     Kaspersky Anti-Virus 2019's user-mode needs from Windows XP: psapi's
 rem     EnumPageFiles (-> ExKernel), crypt32's subject package of a catalog
 rem     member (-> ExCrypt), rpcrt4's RpcServerInqCallAttributesA (-> ExRpcrt4),
-rem     setupapi's SetupVerifyInfFile and SetupUninstallOEMInf (-> ExSetup),
+rem     setupapi's SetupVerifyInfFile, SetupUninstallOEMInf and
+rem     SetupInstallFromInfSection with Windows XP's flags (-> ExSetup),
 rem     ntdll's keyed events (-> ExNtdll)
 if exist %SRC%\KAVUTEST.EXE %SRC%\KAVUTEST.EXE
 if exist %SRC%\KAVUTEST.EXE echo GAES3-KAVUTEST-RC=%errorlevel% >COM1
@@ -457,6 +458,11 @@ rem     and is loaded as a demand-start driver; the WMI checks go through
 rem     ExSvcHost's WMI bridge
 if exist %SRC%\XPKTEST.EXE %SRC%\XPKTEST.EXE
 if exist %SRC%\XPKTEST.EXE echo GAES3-XPKTEST-RC=%errorlevel% >COM1
+rem     Windows XP's contract for a WMI provider that registers a callback
+rem     (ExNtos.sys): XPWMIP.SYS, built for Windows XP, registers a WPP-style
+rem     provider block and deregisters it while a call is still in its routine
+if exist %SRC%\XPWMIT.EXE %SRC%\XPWMIT.EXE
+if exist %SRC%\XPWMIT.EXE echo GAES3-XPWMIT-RC=%errorlevel% >COM1
 rem     Windows XP's HTTP Server API (httpapi.dll and http.sys from the XP media)
 if exist %SRC%\HTTPAPIT.EXE %SRC%\HTTPAPIT.EXE
 if exist %SRC%\HTTPAPIT.EXE echo GAES3-HTTPAPI-RC=%errorlevel% >COM1

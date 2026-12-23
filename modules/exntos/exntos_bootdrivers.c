@@ -189,43 +189,15 @@ static BOOLEAN ImagePathOf(HANDLE serviceKey, const WCHAR *serviceName, WCHAR *p
            AppendWide(path, PATH_CHARACTERS, L".sys", 4);
 }
 
-/* The loaded modules (ZwQuerySystemInformation 11): their file names. */
-typedef struct _EXN_LOADED_MODULE {
-    HANDLE  Section;
-    PVOID   MappedBase;
-    PVOID   ImageBase;
-    ULONG   ImageSize;
-    ULONG   Flags;
-    USHORT  LoadOrderIndex;
-    USHORT  InitOrderIndex;
-    USHORT  LoadCount;
-    USHORT  OffsetToFileName;
-    UCHAR   FullPathName[256];
-} EXN_LOADED_MODULE;
-
-static ULONG *TakeLoadedModules(void)
-{
-    ULONG bytes = 0x4000, needed = 0;
-    for (;;) {
-        ULONG *list = (ULONG *)ExAllocatePoolWithTag(PAGED_POOL, bytes, BOOT_DRIVERS_POOL_TAG);
-        NTSTATUS status;
-        if (list == NULL) return NULL;
-        status = ZwQuerySystemInformation(11 /* SystemModuleInformation */, list, bytes, &needed);
-        if (NT_SUCCESS(status)) return list;
-        ExFreePool(list);
-        if (status != STATUS_INFO_LENGTH_MISMATCH || bytes >= 0x100000) return NULL;
-        bytes = needed > bytes ? needed + 0x400 : bytes * 2;
-    }
-}
-
 /* Whether a module of the image's file name is loaded (ASCII case ignored;
-   the list keeps names in the system's ANSI code page). */
-static BOOLEAN IsImageLoaded(const ULONG *modules, const WCHAR *path)
+   the list -- ExnTakeSystemModules -- keeps names in the system's ANSI code
+   page). */
+static BOOLEAN IsImageLoaded(const EXN_SYSTEM_MODULES *modules, const WCHAR *path)
 {
     const WCHAR *fileName = path;
     const WCHAR *cursor;
-    ULONG count = modules[0], index, fileLength;
-    const EXN_LOADED_MODULE *module = (const EXN_LOADED_MODULE *)(modules + 1);
+    ULONG count = modules->NumberOfModules, index, fileLength;
+    const EXN_SYSTEM_MODULE *module = modules->Modules;
     for (cursor = path; *cursor != 0; cursor++) if (*cursor == '\\') fileName = cursor + 1;
     fileLength = WideLength(fileName);
     for (index = 0; index < count; index++, module++) {
@@ -381,19 +353,19 @@ static BOOLEAN CodeMatches(const UCHAR *code, const UCHAR *expected, ULONG count
     return TRUE;
 }
 
-static BOOLEAN FindBootReinitializationList(const ULONG *modules, LIST_ENTRY **list, KSPIN_LOCK **lock)
+static BOOLEAN FindBootReinitializationList(const EXN_SYSTEM_MODULES *modules, LIST_ENTRY **list, KSPIN_LOCK **lock)
 {
     static const UCHAR kDriverObjectThenLock[] = { 0x8B, 0x4C, 0x24, 0x04, 0x68 };
     static const UCHAR kSetRegisteredFlag[] = { 0x83, 0x49, 0x08, DRVO_BOOTREINIT_REGISTERED };
     const UCHAR *code = (const UCHAR *)IoRegisterBootDriverReinitialization;
     const UCHAR *insertTail = (const UCHAR *)ExfInterlockedInsertTailList;
-    const EXN_LOADED_MODULE *kernel = (const EXN_LOADED_MODULE *)(modules + 1);   /* the first module */
+    const EXN_SYSTEM_MODULE *kernel = modules->Modules;                          /* the first module */
     ULONG_PTR kernelStart = (ULONG_PTR)kernel->ImageBase, kernelEnd = kernelStart + kernel->ImageSize;
     KSPIN_LOCK *foundLock = NULL;
     BOOLEAN flagSet = FALSE;
     ULONG offset;
 
-    if (modules[0] == 0) return FALSE;
+    if (modules->NumberOfModules == 0) return FALSE;
     for (offset = 0; offset + 10 <= REGISTER_SCAN_BYTES; offset++) {
         if (CodeMatches(code + offset, kDriverObjectThenLock, sizeof(kDriverObjectThenLock)))
             foundLock = *(KSPIN_LOCK *const *)(code + offset + sizeof(kDriverObjectThenLock));
@@ -430,7 +402,7 @@ static BOOLEAN IsDriverOfStartedService(const UCHAR *driverObject, const WCHAR *
 
 /* Every packet of the started drivers taken off the kernel's list and run
    as the kernel runs it at the end of its boot drivers; others put back. */
-static void RunBootDriverReinitialization(const ULONG *modules, const WCHAR *startedNames)
+static void RunBootDriverReinitialization(const EXN_SYSTEM_MODULES *modules, const WCHAR *startedNames)
 {
     LIST_ENTRY *list, *entry, others;
     KSPIN_LOCK *lock;
@@ -479,7 +451,7 @@ static void RecordStartedDrivers(const WCHAR *names, ULONG characters)
     ZwClose(key);
 }
 
-static void LoadCandidates(const ULONG *modules, EXN_BOOT_CANDIDATE *candidates, ULONG count)
+static void LoadCandidates(const EXN_SYSTEM_MODULES *modules, EXN_BOOT_CANDIDATE *candidates, ULONG count)
 {
     static WCHAR started[CANDIDATES_MAXIMUM * (NAME_CHARACTERS + 1) + 1];
     ULONG startedCharacters = 0, pass, index;
@@ -520,10 +492,10 @@ void ExnStartXpBootDrivers(void)
     HANDLE servicesKey, groupKey;
     UCHAR *groupList = NULL, *keyInformation;
     ULONG groupType = 0, groupBytes = 0, candidateCount = 0, serviceIndex;
-    ULONG *modules;
+    EXN_SYSTEM_MODULES *modules;
 
     if (ExnKernelExportsPublished() == 0) return;               /* nothing a boot driver could have missed */
-    modules = TakeLoadedModules();
+    modules = ExnTakeSystemModules(BOOT_DRIVERS_POOL_TAG);
     if (modules == NULL) return;
     keyInformation = (UCHAR *)ExAllocatePoolWithTag(PAGED_POOL, 0x400, BOOT_DRIVERS_POOL_TAG);
     if (keyInformation == NULL) { ExFreePool(modules); return; }

@@ -964,7 +964,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_debugfilter exntos_exports exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
               exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
-              exntos_peimage exntos_bootdrivers"
+              exntos_peimage exntos_bootdrivers exntos_wmiprovider"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1009,6 +1009,18 @@ lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /node
 clang $CFLAGS ../test/xpbootdrivertest.c -o xpbootdrivertest.obj
 lld-link $LDEXE xpbootdrivertest.obj kernel32.lib advapi32.lib /out:xpbootdrivertest.exe
 PES="$PES xpbootdrivertest.sys xpbootdrivertest.exe"
+
+# XPWMIP.SYS + XPWMIT.EXE (test/xpwmiprovidertest_driver.c, test/xpwmiprovidertest.c):
+# Windows XP's contract for a WMI provider that registers a callback, which
+# ExNtos.sys keeps for the drivers built for Windows XP
+# (modules/exntos/exntos_wmiprovider.c). The driver is linked as one built for
+# Windows XP (subsystem 5.01): only such drivers are bound to it.
+clang $EXNTOS_CFLAGS ../test/xpwmiprovidertest_driver.c -o xpwmiprovidertest_driver.obj
+lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xpwmiprovidertest_driver.obj xpktest_ntoskrnl.lib /out:xpwmiprovidertest.sys
+clang $CFLAGS ../test/xpwmiprovidertest.c -o xpwmiprovidertest.obj
+lld-link $LDEXE xpwmiprovidertest.obj kernel32.lib advapi32.lib /out:xpwmiprovidertest.exe
+PES="$PES xpwmiprovidertest.sys xpwmiprovidertest.exe"
 
 # HTTPAPIT.EXE (test/httpapitest.c): Windows XP's HTTP Server API -- httpapi.dll
 # and http.sys from the user's XP media over ExNtos.sys's kernel exports -- a

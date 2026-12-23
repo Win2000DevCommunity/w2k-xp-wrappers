@@ -35,6 +35,20 @@
               SetupVerifyInfFileW on that unsigned OEM INF: FALSE,
               ERROR_NOT_FOUND (no catalog holds it; the file's own
               signature not tried), no catalog given back.
+              SetupInstallFromInfSectionW / A with Windows XP's flags (the
+              way Kaspersky's driver installer installs klif.inf): an INF in
+              the temporary folder whose DefaultInstall section adds a
+              registry value and names a second INF in a CopyINF directive,
+              installed with SPINST_ALL as Windows XP's headers define it
+              (0x3FF): TRUE, the value written, the second INF copied into
+              the INF folder (SetupCopyOEMInfW with SP_COPY_NOOVERWRITE then
+              answers ERROR_FILE_EXISTS and names its oem<N>.inf, which is
+              removed again); the A form the same; ERROR_INVALID_FLAGS for a
+              flag Windows XP does not know (0x400) and for
+              SPINST_SINGLESECTION without SPINST_LOGCONFIG;
+              SPINST_REGISTERCALLBACKAWARE with the registry alone accepted;
+              (INFO) with SPINST_REGSVR: Windows XP's callback-aware
+              registration, not ported (DEFERRED_LOWLEVEL.md B34).
     ntdll     NtCreateKeyedEvent: a keyed event made; a release with a zero
               time-out finds no waiter: STATUS_TIMEOUT.
 
@@ -80,6 +94,7 @@ __declspec(dllimport) INT     WINAPI WideCharToMultiByte(UINT, DWORD, LPCWSTR, I
 #define ERROR_INVALID_DATA_         13UL
 #define ERROR_NOT_FOUND_            1168UL
 #define ERROR_INVALID_FLAGS_        1004UL
+#define ERROR_FILE_EXISTS_          80UL
 #define RPC_S_NO_CALL_ACTIVE_       1725L
 #define STATUS_TIMEOUT_             0x00000102L
 
@@ -538,6 +553,181 @@ static void TestInfFunctions(void)
 }
 
 /*---------------------------------------------------------------------------
+  setupapi: SetupInstallFromInfSectionW / A with Windows XP's flags.
+---------------------------------------------------------------------------*/
+#define SPINST_LOGCONFIG_               0x00000001u
+#define SPINST_REGISTRY_                0x00000004u
+#define SPINST_REGSVR_                  0x00000040u
+#define SPINST_ALL_XP_                  0x000003FFu     /* Windows XP's headers' SPINST_ALL */
+#define SPINST_VISTA_PROPERTIES_        0x00000400u     /* a flag Windows XP does not know */
+#define SPINST_SINGLESECTION_           0x00010000u
+#define SPINST_REGISTERCALLBACKAWARE_   0x00080000u
+#define INF_STYLE_WIN4_                 0x00000002u
+#define SPOST_PATH_                     1u
+#define SP_COPY_NOOVERWRITE_            0x00000008u
+#define HKEY_CURRENT_USER_              ((HANDLE)(ULONG_PTR)0x80000001UL)
+#define KEY_QUERY_VALUE_                0x0001UL
+
+typedef HANDLE (WINAPI *OPEN_INF_FILE_W)(LPCWSTR, LPCWSTR, DWORD, UINT *);
+typedef VOID   (WINAPI *CLOSE_INF_FILE)(HANDLE);
+typedef BOOL   (WINAPI *INSTALL_FROM_INF_SECTION_W)(HANDLE, HANDLE, LPCWSTR, UINT, HANDLE, LPCWSTR, UINT, PVOID,
+                                                    PVOID, HANDLE, PVOID);
+typedef BOOL   (WINAPI *INSTALL_FROM_INF_SECTION_A)(HANDLE, HANDLE, LPCSTR, UINT, HANDLE, LPCSTR, UINT, PVOID,
+                                                    PVOID, HANDLE, PVOID);
+typedef PVOID  (WINAPI *INIT_DEFAULT_QUEUE_CALLBACK_EX)(HANDLE, HANDLE, UINT, DWORD, PVOID);
+typedef VOID   (WINAPI *TERM_DEFAULT_QUEUE_CALLBACK)(PVOID);
+typedef LONG   (WINAPI *REG_OPEN_KEY_EX_W)(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
+typedef LONG   (WINAPI *REG_QUERY_VALUE_EX_W)(HANDLE, LPCWSTR, PDWORD, PDWORD, BYTE *, PDWORD);
+typedef LONG   (WINAPI *REG_CLOSE_KEY)(HANDLE);
+typedef LONG   (WINAPI *REG_DELETE_KEY_W)(HANDLE, LPCWSTR);
+
+/* The registry value the section adds, and the key it lives in. */
+static const WCHAR kSectionKey[] = L"Software\\ExWrapperTest\\InfSection";
+static const WCHAR kSectionKeyParent[] = L"Software\\ExWrapperTest";
+
+static DWORD ReadSectionValue(void)
+{
+    REG_OPEN_KEY_EX_W openKey = (REG_OPEN_KEY_EX_W)Resolve(L"advapi32.dll", "RegOpenKeyExW");
+    REG_QUERY_VALUE_EX_W queryValue = (REG_QUERY_VALUE_EX_W)Resolve(L"advapi32.dll", "RegQueryValueExW");
+    REG_CLOSE_KEY closeKey = (REG_CLOSE_KEY)Resolve(L"advapi32.dll", "RegCloseKey");
+    HANDLE key;
+    DWORD type = 0, value = 0, size = sizeof(value);
+    if (openKey == NULL || queryValue == NULL || closeKey == NULL) return 0;
+    if (openKey(HKEY_CURRENT_USER_, kSectionKey, 0, KEY_QUERY_VALUE_, &key) != 0) return 0;
+    if (queryValue(key, L"Installed", NULL, &type, (BYTE *)&value, &size) != 0 || type != 4) value = 0;
+    closeKey(key);
+    return value;
+}
+
+static void RemoveSectionKey(void)
+{
+    REG_DELETE_KEY_W deleteKey = (REG_DELETE_KEY_W)Resolve(L"advapi32.dll", "RegDeleteKeyW");
+    if (deleteKey == NULL) return;
+    deleteKey(HKEY_CURRENT_USER_, kSectionKey);
+    deleteKey(HKEY_CURRENT_USER_, kSectionKeyParent);
+}
+
+static void TestInfSection(void)
+{
+    static const char kMainInf[] =
+        "[Version]\r\n"
+        "Signature=\"$Windows NT$\"\r\n"
+        "[DefaultInstall]\r\n"
+        "AddReg=KavSect.AddReg\r\n"
+        "CopyINF=kavrel.inf\r\n"
+        "[KavSect.AddReg]\r\n"
+        "HKCU,\"Software\\ExWrapperTest\\InfSection\",Installed,0x00010001,1\r\n";
+    static const char kRelatedInf[] =
+        "[Version]\r\n"
+        "Signature=\"$Windows NT$\"\r\n"
+        "Class=System\r\n"
+        "ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}\r\n"
+        "Provider=%Provider%\r\n"
+        "DriverVer=12/23/2026,1.0.0.1\r\n"
+        "[Strings]\r\n"
+        "Provider=\"ExWrapper section test\"\r\n";
+    OPEN_INF_FILE_W openInf = (OPEN_INF_FILE_W)Resolve(L"setupapi.dll", "SetupOpenInfFileW");
+    CLOSE_INF_FILE closeInf = (CLOSE_INF_FILE)Resolve(L"setupapi.dll", "SetupCloseInfFile");
+    INSTALL_FROM_INF_SECTION_W installW =
+        (INSTALL_FROM_INF_SECTION_W)Resolve(L"setupapi.dll", "SetupInstallFromInfSectionW");
+    INSTALL_FROM_INF_SECTION_A installA =
+        (INSTALL_FROM_INF_SECTION_A)Resolve(L"setupapi.dll", "SetupInstallFromInfSectionA");
+    INIT_DEFAULT_QUEUE_CALLBACK_EX initCallback =
+        (INIT_DEFAULT_QUEUE_CALLBACK_EX)Resolve(L"setupapi.dll", "SetupInitDefaultQueueCallbackEx");
+    TERM_DEFAULT_QUEUE_CALLBACK termCallback =
+        (TERM_DEFAULT_QUEUE_CALLBACK)Resolve(L"setupapi.dll", "SetupTermDefaultQueueCallback");
+    PVOID callbackW = (PVOID)Resolve(L"setupapi.dll", "SetupDefaultQueueCallbackW");
+    PVOID callbackA = (PVOID)Resolve(L"setupapi.dll", "SetupDefaultQueueCallbackA");
+    COPY_OEM_INF_W copyOemInf = (COPY_OEM_INF_W)Resolve(L"setupapi.dll", "SetupCopyOEMInfW");
+    UNINSTALL_OEM_INF_W uninstallW = (UNINSTALL_OEM_INF_W)Resolve(L"setupapi.dll", "SetupUninstallOEMInfW");
+    WCHAR mainPath[TEST_PATH_CHARACTERS], relatedPath[TEST_PATH_CHARACTERS], installed[TEST_PATH_CHARACTERS];
+    LPWSTR installedTitle = NULL;
+    HANDLE inf;
+    PVOID context;
+    DWORD required = 0, error, value;
+    BOOL answer, copiedIn;
+
+    Verdict(openInf != NULL && closeInf != NULL && installW != NULL && installA != NULL && initCallback != NULL &&
+            termCallback != NULL && callbackW != NULL && callbackA != NULL && copyOemInf != NULL &&
+            uninstallW != NULL, "infsection-exports", 0);
+    if (openInf == NULL || closeInf == NULL || installW == NULL || installA == NULL || initCallback == NULL ||
+        termCallback == NULL || callbackW == NULL || callbackA == NULL || copyOemInf == NULL || uninstallW == NULL)
+        return;
+    if (!WriteTempFile(L"kavsect.inf", kMainInf, sizeof(kMainInf) - 1, mainPath) ||
+        !WriteTempFile(L"kavrel.inf", kRelatedInf, sizeof(kRelatedInf) - 1, relatedPath)) {
+        Verdict(FALSE, "infsection-files", GetLastError());
+        return;
+    }
+    RemoveSectionKey();
+    inf = openInf(mainPath, NULL, INF_STYLE_WIN4_, NULL);
+    if (inf == INVALID_HANDLE_VALUE_) {
+        Verdict(FALSE, "infsection-open", GetLastError());
+        DeleteFileW(mainPath);
+        DeleteFileW(relatedPath);
+        return;
+    }
+    /* No progress window (INVALID_HANDLE_VALUE as the alternate one). */
+    context = initCallback(NULL, INVALID_HANDLE_VALUE_, 0, 0, NULL);
+
+    /* SPINST_ALL as Windows XP's headers define it. */
+    SetLastError(0);
+    answer = installW(NULL, inf, L"DefaultInstall", SPINST_ALL_XP_, NULL, NULL, 0, callbackW, context, NULL, NULL);
+    error = answer ? 0 : GetLastError();
+    Verdict(answer, "infsection-xp-all", error);
+    value = ReadSectionValue();
+    Verdict(value == 1, "infsection-addreg", value);
+    installed[0] = 0;
+    SetLastError(0);
+    answer = copyOemInf(relatedPath, NULL, SPOST_PATH_, SP_COPY_NOOVERWRITE_, installed, TEST_PATH_CHARACTERS,
+                        &required, &installedTitle);
+    error = answer ? 0 : GetLastError();
+    copiedIn = !answer && error == ERROR_FILE_EXISTS_ && installedTitle != NULL &&
+               (installedTitle[0] | 0x20) == 'o' && (installedTitle[1] | 0x20) == 'e' &&
+               (installedTitle[2] | 0x20) == 'm';
+    Verdict(copiedIn, "infsection-copyinf", error);
+    if (copiedIn) Info("infsection-copyinf-name", installedTitle, 0);
+
+    /* The A form, the same section (its CopyINF finds the INF already in). */
+    RemoveSectionKey();
+    SetLastError(0);
+    answer = installA(NULL, inf, "DefaultInstall", SPINST_ALL_XP_, NULL, NULL, 0, callbackA, context, NULL, NULL);
+    error = answer ? 0 : GetLastError();
+    Verdict(answer, "infsection-a-xp-all", error);
+    value = ReadSectionValue();
+    Verdict(value == 1, "infsection-a-addreg", value);
+
+    /* Windows XP's refusals. */
+    SetLastError(0);
+    answer = installW(NULL, inf, L"DefaultInstall", SPINST_REGISTRY_ | SPINST_VISTA_PROPERTIES_, NULL, NULL, 0,
+                      callbackW, context, NULL, NULL);
+    error = GetLastError();
+    Verdict(!answer && error == ERROR_INVALID_FLAGS_, "infsection-unknown-flag", error);
+    SetLastError(0);
+    answer = installW(NULL, inf, L"DefaultInstall", SPINST_SINGLESECTION_ | SPINST_REGISTRY_, NULL, NULL, 0,
+                      callbackW, context, NULL, NULL);
+    error = GetLastError();
+    Verdict(!answer && error == ERROR_INVALID_FLAGS_, "infsection-singlesection", error);
+    /* SPINST_REGISTERCALLBACKAWARE: nothing to tell without the DLL
+       registration; with it, Windows XP's callback-aware registration. */
+    SetLastError(0);
+    answer = installW(NULL, inf, L"DefaultInstall", SPINST_REGISTRY_ | SPINST_REGISTERCALLBACKAWARE_, NULL, NULL,
+                      0, callbackW, context, NULL, NULL);
+    error = answer ? 0 : GetLastError();
+    Verdict(answer, "infsection-callbackaware-registry", error);
+    SetLastError(0);
+    answer = installW(NULL, inf, L"DefaultInstall", SPINST_REGSVR_ | SPINST_REGISTERCALLBACKAWARE_, NULL, NULL, 0,
+                      callbackW, context, NULL, NULL);
+    Info("infsection-callbackaware-regsvr", answer ? L"TRUE" : L"FALSE", answer ? 0 : GetLastError());
+
+    if (context != NULL) termCallback(context);
+    closeInf(inf);
+    if (copiedIn) uninstallW(installedTitle, 0, NULL);
+    RemoveSectionKey();
+    DeleteFileW(mainPath);
+    DeleteFileW(relatedPath);
+}
+
+/*---------------------------------------------------------------------------
   ntdll: NtCreateKeyedEvent.
 ---------------------------------------------------------------------------*/
 typedef LONG (WINAPI *NT_CREATE_KEYED_EVENT)(HANDLE *, DWORD, PVOID, DWORD);
@@ -568,6 +758,7 @@ void start(void)
     TestSubjectPackages();
     TestCallAttributes();
     TestInfFunctions();
+    TestInfSection();
     TestKeyedEvent();
     Emit("KAVUTEST: RESULT pass="); EmitUnsigned((DWORD)g_passed);
     Emit(" fail="); EmitUnsigned((DWORD)g_failed); Emit("\n");

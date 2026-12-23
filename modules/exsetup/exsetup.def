@@ -30,3 +30,8 @@ EXPORTS
     SetupUninstallOEMInfA=ExSetupSetupUninstallOEMInfA
     SetupVerifyInfFileW=ExSetupSetupVerifyInfFileW
     SetupVerifyInfFileA=ExSetupSetupVerifyInfFileA
+    ; --- an INF install section with Windows XP's flags (exsetup_infsection.c):
+    ;     setupapi's own names, repointed here (SPINST_COPYINF, XP's SPINST_ALL;
+    ;     Kaspersky Anti-Virus 2019's driver installer) ---
+    SetupInstallFromInfSectionW=ExSetupSetupInstallFromInfSectionW
+    SetupInstallFromInfSectionA=ExSetupSetupInstallFromInfSectionA

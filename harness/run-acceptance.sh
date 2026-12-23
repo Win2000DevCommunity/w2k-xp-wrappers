@@ -365,6 +365,14 @@ if wait_for_serial 'GAES3-TSFTEST-RC' 300; then
     log "Windows XP's Text Services Framework (msctf.dll) and RtlUnhandledExceptionFilter test:"
     grep -a 'TSFTEST: FAIL\|TSFTEST: INFO\|TSFTEST: RESULT\|GAES3-TSFTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPKTEST-RC' 300; then
+    log "Windows XP's kernel exports for drivers built for Windows XP (ExNtos.sys) test:"
+    grep -a 'XPKTEST: FAIL\|XPKTEST: RESULT\|GAES3-XPKTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPWMIT-RC' 300; then
+    log "Windows XP's contract for a WMI provider that registers a callback (ExNtos.sys) test:"
+    grep -a 'XPWMIT: FAIL\|XPWMIT: INFO\|XPWMIT: RESULT\|GAES3-XPWMIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"
     grep -a 'UXTHEME:\|GAES3-UXTHEME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

@@ -700,6 +700,39 @@ BOOLEAN  ExnFileImageDirectory(const EXN_FILE_IMAGE *image, ULONG index, ULONG *
    this processor and CR0.WP lifted for the store alone. */
 void    ExnStoreIntoReadOnlyKernelWord(volatile ULONG *word, ULONG value);
 
+/* The loaded modules (ZwQuerySystemInformation class 11,
+   SystemModuleInformation): the kernel first, the HAL second -- the order in
+   which the OS loader loads them, on Windows 2000 as on Windows XP. */
+#define SYSTEM_MODULE_INFORMATION_CLASS     11
+
+typedef struct _EXN_SYSTEM_MODULE {
+    HANDLE  Section;
+    PVOID   MappedBase;
+    PVOID   ImageBase;
+    ULONG   ImageSize;
+    ULONG   Flags;
+    USHORT  LoadOrderIndex;
+    USHORT  InitOrderIndex;
+    USHORT  LoadCount;
+    USHORT  OffsetToFileName;
+    UCHAR   FullPathName[256];
+} EXN_SYSTEM_MODULE;
+
+typedef struct _EXN_SYSTEM_MODULES {
+    ULONG             NumberOfModules;
+    EXN_SYSTEM_MODULE Modules[1];
+} EXN_SYSTEM_MODULES;
+
+/* The list in paged pool tagged `poolTag` (ExFreePool it), or NULL
+   (exntos_exports.c). */
+EXN_SYSTEM_MODULES *ExnTakeSystemModules(ULONG poolTag);
+
+/* Windows XP's WMI callback contract for the drivers built for Windows XP
+   (exntos_wmiprovider.c): DriverEntry, once; and for every system image the
+   kernel loads afterwards (the load-image notification). */
+void    ExnStartXpWmiProviders(void);
+void    ExnRebindXpDriverImage(PVOID imageBase, ULONG imageSize);
+
 /* modules/exntdll/exntdll_iptext.c, built into this driver too: Windows XP's
    sixteen IPv4 / IPv6 text routines, one code for ntdll and the kernel as on
    Windows XP. */

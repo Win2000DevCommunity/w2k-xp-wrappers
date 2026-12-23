@@ -126,31 +126,7 @@ typedef struct _IMAGE_EXPORT_DIRECTORY {
     ULONG   AddressOfNameOrdinals;      /* RVA of USHORT[NumberOfNames]           */
 } IMAGE_EXPORT_DIRECTORY;
 
-/*----------------------------------------------------------------------------
- * The loaded modules (ZwQuerySystemInformation class 11,
- * SystemModuleInformation): the kernel first, the HAL second -- the order in
- * which the OS loader loads them, on Windows 2000 as on Windows XP.
- *--------------------------------------------------------------------------*/
-#define SYSTEM_MODULE_INFORMATION_CLASS     11
-
-typedef struct _EXN_SYSTEM_MODULE {
-    HANDLE  Section;
-    PVOID   MappedBase;
-    PVOID   ImageBase;
-    ULONG   ImageSize;
-    ULONG   Flags;
-    USHORT  LoadOrderIndex;
-    USHORT  InitOrderIndex;
-    USHORT  LoadCount;
-    USHORT  OffsetToFileName;
-    UCHAR   FullPathName[256];
-} EXN_SYSTEM_MODULE;
-
-typedef struct _EXN_SYSTEM_MODULES {
-    ULONG             NumberOfModules;
-    EXN_SYSTEM_MODULE Modules[1];
-} EXN_SYSTEM_MODULES;
-
+/* The loaded modules: EXN_SYSTEM_MODULES (exntos.h). */
 #define KERNEL_MODULE_INDEX     0
 #define HAL_MODULE_INDEX        1
 
@@ -653,11 +629,11 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
 /*----------------------------------------------------------------------------
  * The kernel and the HAL.
  *--------------------------------------------------------------------------*/
-static EXN_SYSTEM_MODULES *TakeModuleList(void)
+EXN_SYSTEM_MODULES *ExnTakeSystemModules(ULONG poolTag)
 {
     ULONG bytes = 0x2000, needed = 0;
     for (;;) {
-        EXN_SYSTEM_MODULES *list = (EXN_SYSTEM_MODULES *)ExAllocatePoolWithTag(PAGED_POOL, bytes, EXPORTS_POOL_TAG);
+        EXN_SYSTEM_MODULES *list = (EXN_SYSTEM_MODULES *)ExAllocatePoolWithTag(PAGED_POOL, bytes, poolTag);
         NTSTATUS status;
         if (list == NULL) return NULL;
         status = ZwQuerySystemInformation(SYSTEM_MODULE_INFORMATION_CLASS, list, bytes, &needed);
@@ -726,8 +702,9 @@ static void __stdcall RecordWithheldExportsLater(PVOID parameter)
    a process (processId the process) and for every kernel-mode image the
    kernel loads (processId 0, IMAGE_INFO's SystemModeImage set), inside
    MmLoadSystemImage, after the image is mapped and its own imports bound,
-   before the driver that asked for it is bound -- see WHEN. Only ks.sys is
-   of interest. */
+   before the driver that asked for it is bound -- see WHEN. Of interest:
+   every kernel-mode image built for Windows XP (its WMI callback contract,
+   exntos_wmiprovider.c) and ks.sys (its name added). */
 static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE processId, EXN_IMAGE_INFO *imageInfo)
 {
     EXN_MODULE_EXPORTS kernelStreaming;
@@ -735,6 +712,10 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
 
     if (processId != NULL || imageInfo == NULL || (imageInfo->Properties & IMAGE_INFO_SYSTEM_MODE_IMAGE) == 0)
         return;
+    /* A driver built for Windows XP: the routines whose contract Windows XP
+       changed, bound to Windows XP's (exntos_wmiprovider.c). Its imports are
+       bound and its DriverEntry has not run. */
+    ExnRebindXpDriverImage(imageInfo->ImageBase, imageInfo->ImageSize);
     if (fullImageName == NULL || fullImageName->Buffer == NULL || !PathNamesFile(fullImageName, KS_MODULE_FILE_NAME))
         return;
     if (!OpenModuleExports((UCHAR *)imageInfo->ImageBase, imageInfo->ImageSize, &kernelStreaming)) return;
@@ -752,7 +733,7 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
  *--------------------------------------------------------------------------*/
 void ExnPublishKernelExports(void)
 {
-    EXN_SYSTEM_MODULES *list = TakeModuleList();
+    EXN_SYSTEM_MODULES *list = ExnTakeSystemModules(EXPORTS_POOL_TAG);
     EXN_MODULE_EXPORTS kernel, hal, kernelStreaming;
     BOOLEAN haveKernel, haveHal, haveKernelStreaming = FALSE;
     ULONG index;
