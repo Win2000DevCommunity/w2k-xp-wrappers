@@ -353,6 +353,10 @@ if wait_for_serial 'GAES3-SVCPROFT-RC' 400; then
     log "the service accounts' profiles as Windows XP's userenv makes them (advapi32 -> ExAdvapi) test:"
     grep -a 'SVCPROFT: FAIL\|SVCPROFT: RESULT\|GAES3-SVCPROFT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-KAVUTEST-RC' 300; then
+    log "Kaspersky Anti-Virus 2019's user-mode needs from Windows XP (psapi, crypt32, rpcrt4, setupapi, ntdll) test:"
+    grep -a 'KAVUTEST: FAIL\|KAVUTEST: RESULT\|GAES3-KAVUTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-SYSPARAM-RC' 300; then
     log "Windows XP's per-user system parameters and IsWindowInDestroy (user32 -> ExUser) test:"
     grep -a 'SYSPARAM: FAIL\|SYSPARAM: RESULT\|GAES3-SYSPARAM' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

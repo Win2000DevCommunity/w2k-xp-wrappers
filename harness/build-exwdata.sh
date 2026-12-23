@@ -277,7 +277,14 @@
 #                      Windows XP's userenv makes them (advapi32 -> ExAdvapi:
 #                      the folder and hive security, the classes hive and its
 #                      link, and from a service of each account its Local
-#                      AppData, a file and keys written in its own profile)
+#                      AppData, a file and keys written in its own profile;
+#                      each service started by its first StartService)
+#   KAVUTEST.EXE       on-target test of Kaspersky Anti-Virus 2019's user-mode
+#                      needs from Windows XP (psapi's EnumPageFiles, crypt32's
+#                      CryptSIPRetrieveSubjectGuidForCatalogFile, rpcrt4's
+#                      RpcServerInqCallAttributesA, setupapi's
+#                      SetupVerifyInfFile and SetupUninstallOEMInf, ntdll's
+#                      keyed events)
 #   SYSPARAM.EXE       on-target test of Windows XP's six per-user DWORD system
 #                      parameters (user32 -> ExUser: the ClearType settings,
 #                      the focus border, ClickLockTime) and IsWindowInDestroy
@@ -526,6 +533,8 @@ SAFER_TOKEN_TEST_BINARY="$REPO_DIR/build/safertokentest.exe"
 [ -f "$SAFER_TOKEN_TEST_BINARY" ] || fail "missing $SAFER_TOKEN_TEST_BINARY (run build/build.sh)"
 SERVICE_PROFILE_TEST_BINARY="$REPO_DIR/build/svcprofiletest.exe"
 [ -f "$SERVICE_PROFILE_TEST_BINARY" ] || fail "missing $SERVICE_PROFILE_TEST_BINARY (run build/build.sh)"
+KASPERSKY_USER_TEST_BINARY="$REPO_DIR/build/kavusertest.exe"
+[ -f "$KASPERSKY_USER_TEST_BINARY" ] || fail "missing $KASPERSKY_USER_TEST_BINARY (run build/build.sh)"
 SYSTEM_PARAMETERS_TEST_BINARY="$REPO_DIR/build/sysparamtest.exe"
 [ -f "$SYSTEM_PARAMETERS_TEST_BINARY" ] || fail "missing $SYSTEM_PARAMETERS_TEST_BINARY (run build/build.sh)"
 TEXT_SERVICES_TEST_BINARY="$REPO_DIR/build/tsftest.exe"
@@ -697,6 +706,7 @@ mcopy -o -i "$FAT_TARGET" "$SSE2_MATH_TEST_BINARY"           "::/SSE2MATH.EXE"
 mcopy -o -i "$FAT_TARGET" "$ACCOUNT_NAME_TEST_BINARY"        "::/ACCTNAME.EXE"
 mcopy -o -i "$FAT_TARGET" "$SAFER_TOKEN_TEST_BINARY"         "::/SAFERTOK.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_PROFILE_TEST_BINARY"     "::/SVCPROFT.EXE"
+mcopy -o -i "$FAT_TARGET" "$KASPERSKY_USER_TEST_BINARY"      "::/KAVUTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$SYSTEM_PARAMETERS_TEST_BINARY"   "::/SYSPARAM.EXE"
 mcopy -o -i "$FAT_TARGET" "$TEXT_SERVICES_TEST_BINARY"       "::/TSFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"

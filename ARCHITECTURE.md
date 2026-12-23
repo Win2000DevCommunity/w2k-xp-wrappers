@@ -713,6 +713,11 @@ an exit code -- the number of steps that reported a problem -- for unattended / 
 installs):
 
 1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32
+   (on an upgrade, a module replacing an earlier copy is swapped in at the restart with the
+   augmented system DLLs, staged as `<module>.new`, so that no process mixes new and earlier
+   modules before it -- `ReplaceModuleAtRestart`; no module or program imports a name ExWrapper
+   adds to a system DLL, which `tools/check_module_imports.py` checks when the package is
+   assembled)
    (and `wmiutils.dll` into `system32\wbem`). When the package carries them -- taken from the
    user's own Windows XP SP3 media, never shipped by ExWrapper -- it also installs XP SP3's own
    side-by-side assemblies (`winsxs\`: GDI+ and the system default assembly) into the WinSxS

@@ -202,10 +202,16 @@ __declspec(dllimport) PVOID   WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID   WINAPI HeapAlloc(PVOID heap, DWORD flags, SIZE_T bytes);
 __declspec(dllimport) BOOL    WINAPI HeapFree(PVOID heap, DWORD flags, PVOID memory);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
-__declspec(dllimport) HRESULT WINAPI GetApplicationRecoveryCallback(HANDLE process, PVOID *callback, PVOID *parameter,
-                                                                    DWORD *pingInterval, DWORD *flags);
-__declspec(dllimport) HRESULT WINAPI GetApplicationRestartSettings(HANDLE process, PWSTR commandLine, DWORD *size,
-                                                                   DWORD *flags);
+/* Windows Vista's GetApplicationRecoveryCallback and
+   GetApplicationRestartSettings -- ExKernel's, behind the augmented kernel32 --
+   reached through WerFaultGetApplicationRecoveryCallback /
+   WerFaultGetApplicationRestartSettings (exwerfault.c), which look them up when
+   first needed: imported, they would keep ExWerFault from starting at all
+   against a kernel32 without them (Windows 2000's own, or between an upgrade of
+   ExWrapper and the restart that augments kernel32 again). */
+HRESULT WerFaultGetApplicationRecoveryCallback(HANDLE process, PVOID *callback, PVOID *parameter,
+                                               DWORD *pingInterval, DWORD *flags);
+HRESULT WerFaultGetApplicationRestartSettings(HANDLE process, PWSTR commandLine, DWORD *size, DWORD *flags);
 
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWORD options, DWORD access, HKEY *result);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, DWORD *reserved, DWORD *type,

@@ -103,9 +103,17 @@ __declspec(dllimport) EXS_HKEY WINAPI SetupDiOpenDevRegKey(HANDLE deviceInfoSet,
                                                           DWORD scope, DWORD hardwareProfile, DWORD keyType,
                                                           DWORD desiredAccess);
 __declspec(dllimport) BOOL   WINAPI SetupDiDestroyDeviceInfoList(HANDLE deviceInfoSet);
-/* wintrust: Windows XP's catalog removal (ExTrust behind the augmented wintrust). */
-__declspec(dllimport) BOOL   WINAPI CryptCATAdminRemoveCatalog(EXS_HCATADMIN catAdmin, PCWSTR catalogFile,
-                                                              DWORD flags);
+/* wintrust: Windows XP's catalog removal, CryptCATAdminRemoveCatalog --
+   ExTrust's, behind the augmented wintrust. Looked up when first needed, never
+   imported: ExSetup must load against any wintrust, Windows 2000's own one
+   (which lacks the name) included -- between an upgrade of ExWrapper and the
+   restart that puts its augmented system DLLs in place, this new ExSetup runs
+   with the earlier augmentation, and a missing import would keep the module,
+   and every program that reaches setupapi's forwarders to it, from loading. */
+typedef BOOL (WINAPI *PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG)(EXS_HCATADMIN catAdmin, PCWSTR catalogFile, DWORD flags);
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(PCWSTR moduleName);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(PCWSTR fileName);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, PCSTR procedureName);
 /* kernel32. */
 __declspec(dllimport) UINT   WINAPI GetSystemWindowsDirectoryW(PWSTR buffer, UINT size);
 __declspec(dllimport) BOOL   WINAPI DeleteFileW(PCWSTR fileName);
@@ -165,21 +173,44 @@ static BOOL AnyDeviceUsingInf(PCWSTR infFullPath)
     return result != EXS_NO_ERROR;
 }
 
+/* wintrust's CryptCATAdminRemoveCatalog, or -- with an augmentation that does
+   not have it yet -- ExTrust's own, which it forwards to; NULL when neither
+   is there. */
+static PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG CatalogRemover(void)
+{
+    static const char procedureName[] = "CryptCATAdminRemoveCatalog";
+    static PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG volatile cached;
+    PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG found = cached;
+    HMODULE module;
+
+    if (found != NULL) return found;
+    module = GetModuleHandleW(L"wintrust.dll");        /* loaded: ExSetup imports it */
+    if (module != NULL) found = (PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG)GetProcAddress(module, procedureName);
+    if (found == NULL) {
+        module = LoadLibraryW(L"ExTrust.dll");          /* kept loaded: the answer is cached */
+        if (module != NULL) found = (PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG)GetProcAddress(module, procedureName);
+    }
+    cached = found;
+    return found;
+}
+
 /*---------------------------------------------------------------------------
   pSetupUninstallCatalog (setupapi 5.1.2600.5512, 779730F8).
 ---------------------------------------------------------------------------*/
 static DWORD UninstallCatalog(PCWSTR catalogName)
 {
     DWORD globalFlags = pSetupGetGlobalFlags(), error = EXS_NO_ERROR;
+    PFN_CRYPT_CAT_ADMIN_REMOVE_CATALOG removeCatalog = CatalogRemover();
     EXS_HCATADMIN catalogAdmin;
 
     if (globalFlags & PSPGF_MINIMAL_EMBEDDED) return EXS_NO_ERROR;
     if (globalFlags & PSPGF_AUTOFAIL_VERIFIES) return EXS_TRUST_E_FAIL;
+    if (removeCatalog == NULL) return EXS_ERROR_PROC_NOT_FOUND;
     if (!CryptCATAdminAcquireContext(&catalogAdmin, &g_exsDriverVerifyGuid, 0)) {
         error = GetLastError();
         return error != EXS_NO_ERROR ? error : EXS_ERROR_INVALID_DATA;
     }
-    if (!CryptCATAdminRemoveCatalog(catalogAdmin, catalogName, 0)) {
+    if (!removeCatalog(catalogAdmin, catalogName, 0)) {
         error = GetLastError();
         if (error == EXS_NO_ERROR) error = EXS_ERROR_INVALID_DATA;
     }

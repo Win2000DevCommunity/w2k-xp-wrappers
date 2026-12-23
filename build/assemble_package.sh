@@ -288,6 +288,20 @@ done
 if [ "$xp_driver_count" -gt 0 ]; then echo "   xpsys\\drivers: $xp_driver_count files"; fi
 
 echo
+echo "== the modules' and programs' imports: only what Windows 2000's own DLLs export =="
+# A name ExWrapper adds to a system DLL is looked up at run time, never
+# imported: between an upgrade and its restart the new modules run against
+# the earlier augmentation, and a first installation against Windows 2000's
+# own DLLs (tools/check_module_imports.py). Needs the pristine DLLs.
+if [ -n "$PRISTINE_DLLS" ] && [ -d "$PRISTINE_DLLS" ]; then
+    python3 ../tools/check_module_imports.py "$PRISTINE_DLLS" "$DIST"/ExWrapperSetup.exe "$DIST"/modules/*.dll \
+        $(find "$DIST" -maxdepth 2 -name '*.exe' ! -name 'ExWrapperSetup.exe' -path '*/tools/*') \
+        $(find "$DIST"/wbem -maxdepth 1 -name '*.dll' 2>/dev/null)
+else
+    echo "   (pristine DLLs not on this host -- not checked)"
+fi
+
+echo
 echo "== the modules' slots in their address block (build/build.sh) =="
 # Every module the package installs keeps to its slot: none in the address
 # range programs give their own DLLs, none overlapping another.

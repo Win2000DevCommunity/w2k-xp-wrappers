@@ -312,7 +312,7 @@ HRESULT WerFaultRunRecovery(WERFAULT_CRASH *crash)
     PFN_InitCommonControlsEx initCommonControls;
 
     if (crash->Process == NULL) return EXWER_E_INVALIDARG;
-    if (GetApplicationRecoveryCallback(crash->Process, &callback, NULL, &pingInterval, NULL) != EXWER_S_OK ||
+    if (WerFaultGetApplicationRecoveryCallback(crash->Process, &callback, NULL, &pingInterval, NULL) != EXWER_S_OK ||
         callback == NULL)
         return EXWER_S_OK;                                  /* the program registered no callback */
 

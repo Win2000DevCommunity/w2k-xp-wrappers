@@ -177,7 +177,7 @@ HRESULT WerFaultRestartApplication(WERFAULT_CRASH *crash)
     if (WaitForSingleObject(crash->Process, 0) != WERFAULT_WAIT_OBJECT_0) {
         /* Still running: its command line as it is now, then its end. */
         DWORD size = EXWER_RESTART_COMMAND_LINE_CHARACTERS, flags = 0;
-        if (GetApplicationRestartSettings(crash->Process, crash->RestartArguments, &size, &flags) != EXWER_S_OK)
+        if (WerFaultGetApplicationRestartSettings(crash->Process, crash->RestartArguments, &size, &flags) != EXWER_S_OK)
             crash->RestartArguments[0] = 0;
         WerFaultPrepareRestart(crash);
         TerminateProcess(crash->Process, RESTART_EXIT_CODE);

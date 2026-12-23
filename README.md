@@ -1195,7 +1195,11 @@ What it does, with an honest per-step log and a progress bar (or, with `/silent`
 an exit code -- the number of steps that reported a problem -- for unattended / scripted
 installs):
 
-1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32,
+1. Copies the ExWrapper API modules (`Ex*.dll` + `uxtheme.dll` + `Bcrypt.dll`) into system32 --
+   on an upgrade, a module that replaces an earlier copy takes its place at the restart, all of
+   them together, as the augmented system DLLs do (staged as `<module>.new`), so that until then
+   no process mixes a new module with the earlier ones it holds (a new module importing a
+   routine the earlier ExCore lacks would not load: acceptance run #100) --,
    the COM servers of `wbem\` (`wmiutils.dll`, XP's WMI path and query parsers; `ExWbem.dll`,
    WMI's locator with XP's connection flags) into
    `system32\wbem` -- WMI's folder, where XP keeps it -- registering each with its own

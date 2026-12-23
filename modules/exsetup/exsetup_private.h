@@ -46,6 +46,7 @@ typedef struct _EXS_GUID {                     /* GUID                         *
 #define EXS_NO_ERROR                 0u
 #define EXS_ERROR_FILE_NOT_FOUND     2u
 #define EXS_ERROR_NOT_ENOUGH_MEMORY  8u
+#define EXS_ERROR_PROC_NOT_FOUND     127u     /* 0x7F                         */
 #define EXS_ERROR_INVALID_DATA       13u      /* 0xD                          */
 #define EXS_ERROR_INVALID_PARAMETER  87u      /* 0x57                         */
 #define EXS_ERROR_ALREADY_EXISTS     183u     /* 0xB7                         */

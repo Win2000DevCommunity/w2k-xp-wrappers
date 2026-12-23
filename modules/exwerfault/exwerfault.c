@@ -293,13 +293,58 @@ static void IdentifyProgram(WERFAULT_CRASH *crash)
     if (psapi != NULL) FreeLibrary(psapi);
 }
 
+/*---------------------------------------------------------------------------
+  Windows Vista's GetApplicationRecoveryCallback / GetApplicationRestartSettings,
+  looked up when first needed: kernel32's (the augmented kernel32 forwards
+  both to ExKernel), or -- with a kernel32 that does not have them yet, as
+  between an upgrade of ExWrapper and its restart -- ExKernel's own exports of
+  the same names. Neither there: HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND),
+  which every caller here takes as "nothing registered".
+---------------------------------------------------------------------------*/
+#define WERFAULT_E_PROC_NOT_FOUND ((HRESULT)0x8007007FL)
+
+typedef HRESULT (WINAPI *PFN_GET_APPLICATION_RECOVERY_CALLBACK)(HANDLE process, PVOID *callback, PVOID *parameter,
+                                                                DWORD *pingInterval, DWORD *flags);
+typedef HRESULT (WINAPI *PFN_GET_APPLICATION_RESTART_SETTINGS)(HANDLE process, PWSTR commandLine, DWORD *size,
+                                                               DWORD *flags);
+
+static FARPROC WerFaultVistaRoutine(const char *name)
+{
+    HMODULE module = GetModuleHandleW(L"kernel32.dll");
+    FARPROC routine = module != NULL ? GetProcAddress(module, name) : NULL;
+    if (routine == NULL) {
+        module = GetModuleHandleW(L"ExKernel.dll");        /* imported by ExWerFault: loaded */
+        if (module != NULL) routine = GetProcAddress(module, name);
+    }
+    return routine;
+}
+
+HRESULT WerFaultGetApplicationRecoveryCallback(HANDLE process, PVOID *callback, PVOID *parameter,
+                                               DWORD *pingInterval, DWORD *flags)
+{
+    static PFN_GET_APPLICATION_RECOVERY_CALLBACK routine;
+    if (routine == NULL)
+        routine = (PFN_GET_APPLICATION_RECOVERY_CALLBACK)WerFaultVistaRoutine("GetApplicationRecoveryCallback");
+    if (routine == NULL) return WERFAULT_E_PROC_NOT_FOUND;
+    return routine(process, callback, parameter, pingInterval, flags);
+}
+
+HRESULT WerFaultGetApplicationRestartSettings(HANDLE process, PWSTR commandLine, DWORD *size, DWORD *flags)
+{
+    static PFN_GET_APPLICATION_RESTART_SETTINGS routine;
+    if (routine == NULL)
+        routine = (PFN_GET_APPLICATION_RESTART_SETTINGS)WerFaultVistaRoutine("GetApplicationRestartSettings");
+    if (routine == NULL) return WERFAULT_E_PROC_NOT_FOUND;
+    return routine(process, commandLine, size, flags);
+}
+
 /* The restart registration (GetApplicationRestartSettings on the crashed
    program, as Vista's wer.dll reads it: CWatson::SaveRestartCmdLine). */
 static void ReadRestartRegistration(WERFAULT_CRASH *crash)
 {
     DWORD size = EXWER_RESTART_COMMAND_LINE_CHARACTERS, flags = 0;
     crash->RestartRegistered =
-        GetApplicationRestartSettings(crash->Process, crash->RestartArguments, &size, &flags) == EXWER_S_OK;
+        WerFaultGetApplicationRestartSettings(crash->Process, crash->RestartArguments, &size, &flags) == EXWER_S_OK;
     crash->RestartFlags = crash->RestartRegistered ? flags : 0;
     if (!crash->RestartRegistered) crash->RestartArguments[0] = 0;
 }

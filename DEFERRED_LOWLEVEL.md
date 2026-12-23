@@ -9282,6 +9282,39 @@ their originals whenever both are on the build host. `ExWrapperSetup.exe` (Secti
     installation takes the same path with system32's own files as the originals; the
     acceptance runs exercise the upgrade.
 
+## FIXED: an upgrade mixed new and earlier modules before its restart (2026-12-23)
+**Symptom:** acceptance run #100 (an upgrade of the Office 2010 machine, whose ExWrapper dated from 2026-12-21):
+"Windows File Protection trust (this computer's system DLLs) ... Failed", and with it every augmented system DLL --
+the machine kept the earlier augmentation (the first suite that needs this version's, CRYPT32, failed 6 of 11; the run
+was stopped there). The installer's log:
+"no CryptoAPI provider could make a 2048-bit RSA key pair" -- CryptAcquireContextW answered NTE_PROVIDER_DLL_FAIL
+for the Enhanced and the Base provider alike (the installer now logs each provider's failing step and error).
+
+**Cause.** The installer put each module in place at once (the earlier file renamed aside, the new one renamed into
+its name), while the earlier modules stayed loaded in every running process -- the installer's own among them, for
+the augmented system DLLs forward into them. A process that loaded a module for the first time after the copy got
+the new file next to the earlier ExCore it already held. The new ExCrypt imports ExCoreGuardedCall, which the
+2026-12-21 ExCore did not export; crypt32's CryptProtectData forwards to ExCrypt, and the CryptoAPI providers
+(rsaenh.dll, rsabase.dll) import it -- so in the installer, after the module copy, no provider could load. (The same
+run also showed the new ExSetup refused outright -- "Entry Point Not Found: CryptCATAdminRemoveCatalog in
+wintrust.dll" -- because it imported a name only the new augmentation gives wintrust.)
+
+**Fix.**
+* `modules/exsetupgui/exwrapsetup.c` (`ReplaceModuleAtRestart`): on an upgrade a module that replaces an earlier copy
+  takes its place at the restart, all of them together and before any process starts, as the augmented system DLLs
+  do -- staged as `<module>.new` beside the earlier one, the swap queued for the restart (which the uninstall waits
+  for, as for every install swap). Until then every process keeps one consistent set. A module no earlier ExWrapper
+  installed is copied at once, and one that already holds the package's bytes is left as it is.
+* No module or program imports a name ExWrapper adds to a system DLL: ExSetup looks up wintrust's
+  CryptCATAdminRemoveCatalog when first needed (ExTrust's own export as the second place to look), ExWerFault
+  Windows Vista's GetApplicationRecoveryCallback / GetApplicationRestartSettings (kernel32's, then ExKernel's).
+  `tools/check_module_imports.py`, run by `build/assemble_package.sh`, holds every module and program of the
+  package to the exports of Windows 2000's own system DLLs and stops the assembly otherwise.
+* **Validation:** the package installed over the master image of run #100 -- the run's failure reproduced first
+  (with a probe: the new ExSetup's "Entry Point Not Found" before the fix) --: the installation's root and catalog
+  made ("keys: Enhanced provider, signature key"), the setup's exit code 0; then acceptance run #101 (below, in
+  HANDOFF/STATUS.md).
+
 ## FIXED: the uninstall left a Windows that no longer started (2026-12-08)
 
 **Symptom.** The first uninstall check (`harness/run-uninstall-check.sh`, on a copy of the

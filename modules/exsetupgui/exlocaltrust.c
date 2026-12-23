@@ -63,6 +63,7 @@ __declspec(dllimport) BOOL WINAPI CryptSignHashW(HCRYPTHASH hash, DWORD keySpec,
 __declspec(dllimport) BOOL WINAPI CryptDestroyHash(HCRYPTHASH hash);
 __declspec(dllimport) BOOL WINAPI CryptGenRandom(HCRYPTPROV provider, DWORD length, BYTE *buffer);
 __declspec(dllimport) VOID WINAPI GetSystemTime(SYSTEMTIME *systemTime);
+__declspec(dllimport) DWORD WINAPI GetLastError(void);
 
 /* The providers every Windows 2000 has (wincrypt.h's MS_ENHANCED_PROV_W and
    MS_DEF_PROV_W; the names are not localized). */
@@ -185,6 +186,30 @@ static int LoadPublicKey(EXLT_KEY_PAIR *pair)
     return ExCryptoRsaLoadKey(&pair->publicKey, &components, ExCryptoBigEndian) == ExCryptoSuccess;
 }
 
+/* Why the key sources failed, for the log: "<source> <step> 0x<error>; ..."
+   (the step that failed and the last error it left). */
+static char g_keyFailures[120];
+
+static void NoteKeyFailure(const char *description, const char *step, DWORD error)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    unsigned int at = 0, shift;
+    while (g_keyFailures[at] && at < sizeof(g_keyFailures) - 1) at++;
+    if (at > 0 && at < sizeof(g_keyFailures) - 3) { g_keyFailures[at++] = ';'; g_keyFailures[at++] = ' '; }
+    while (*description && *description != ',' && at < sizeof(g_keyFailures) - 1)
+        g_keyFailures[at++] = *description++;              /* "Enhanced provider" */
+    if (at < sizeof(g_keyFailures) - 1) g_keyFailures[at++] = ' ';
+    while (*step && at < sizeof(g_keyFailures) - 1) g_keyFailures[at++] = *step++;
+    if (at < sizeof(g_keyFailures) - 12) {
+        g_keyFailures[at++] = ' '; g_keyFailures[at++] = '0'; g_keyFailures[at++] = 'x';
+        for (shift = 28; ; shift -= 4) {
+            g_keyFailures[at++] = digits[(error >> shift) & 15];
+            if (shift == 0) break;
+        }
+    }
+    g_keyFailures[at] = 0;
+}
+
 /* A fresh 2048-bit key pair from the first source that can make one. */
 static int MakeKeyPair(EXLT_KEY_PAIR *pair)
 {
@@ -195,12 +220,16 @@ static int MakeKeyPair(EXLT_KEY_PAIR *pair)
         pair->key = 0;
         if (!CryptAcquireContextW(&pair->provider, 0, source->provider, EXLT_PROV_RSA_FULL,
                                   EXLT_CRYPT_VERIFYCONTEXT)) {
+            NoteKeyFailure(source->description, "acquire", GetLastError());
             pair->provider = 0;
             continue;
         }
         /* The key size goes in the upper 16 bits of the flags. */
-        if (CryptGenKey(pair->provider, source->keySpec, EXLT_KEY_BITS << 16, &pair->key) &&
-            LoadPublicKey(pair)) {
+        if (!CryptGenKey(pair->provider, source->keySpec, EXLT_KEY_BITS << 16, &pair->key)) {
+            NoteKeyFailure(source->description, "genkey", GetLastError());
+        } else if (!LoadPublicKey(pair)) {
+            NoteKeyFailure(source->description, "export", GetLastError());
+        } else {
             pair->keySpec = source->keySpec;
             pair->source = source->description;
             return 1;
@@ -377,12 +406,13 @@ int ExLocalTrustBuild(const unsigned char *memberHashes, unsigned int memberCoun
 
     for (i = 0; i < sizeof(*trust); i++) ((BYTE *)trust)[i] = 0;
     for (i = 0; i < sizeof(g_keyPairs); i++) ((BYTE *)g_keyPairs)[i] = 0;
+    g_keyFailures[0] = 0;
     if (memberHashes == 0 || memberCount == 0 || catalog == 0) {
         SetDetail(trust, "nothing to list", 0);
         return 0;
     }
     if (!MakeKeyPair(&g_keyPairs[ExCatRootKey]) || !MakeKeyPair(&g_keyPairs[ExCatSignerKey])) {
-        SetDetail(trust, "no CryptoAPI provider could make a 2048-bit RSA key pair", 0);
+        SetDetail(trust, "no CryptoAPI provider could make a 2048-bit RSA key pair: ", g_keyFailures);
     } else {
         built = BuildWithKeys(memberHashes, memberCount, catalog, catalogCapacity, trust);
         if (built) {

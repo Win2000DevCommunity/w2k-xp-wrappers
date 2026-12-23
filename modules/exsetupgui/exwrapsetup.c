@@ -1059,6 +1059,87 @@ static BOOL CopyOne(const WCHAR *src, const WCHAR *dst)
     return FALSE;
 }
 
+/* Do two files hold the same bytes? FALSE when either cannot be read. */
+static BOOL SameFileContents(const WCHAR *first, const WCHAR *second)
+{
+    static BYTE firstBlock[65536], secondBlock[65536];
+    HANDLE a, b;
+    DWORD sizeA, sizeB, highA = 0, highB = 0, readA, readB, i;
+    BOOL same = FALSE;
+
+    a = CreateFileW(first, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, 0);
+    if (a == INVALID_HANDLE_VALUE) return FALSE;
+    b = CreateFileW(second, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, 0);
+    if (b == INVALID_HANDLE_VALUE) { CloseHandle(a); return FALSE; }
+    sizeA = GetFileSize(a, &highA);
+    sizeB = GetFileSize(b, &highB);
+    if (sizeA != 0xFFFFFFFFu && sizeA == sizeB && highA == highB) {
+        same = TRUE;
+        for (;;) {
+            if (!ReadFile(a, firstBlock, sizeof(firstBlock), &readA, 0) ||
+                !ReadFile(b, secondBlock, sizeof(secondBlock), &readB, 0) || readA != readB) {
+                same = FALSE;
+                break;
+            }
+            if (readA == 0) break;                            /* both at their end */
+            for (i = 0; i < readA; i++) if (firstBlock[i] != secondBlock[i]) break;
+            if (i != readA) { same = FALSE; break; }
+        }
+    }
+    CloseHandle(a);
+    CloseHandle(b);
+    return same;
+}
+
+/* Put a module (an Ex*.dll in system32) in place.
+
+   On an upgrade the earlier ExWrapper's modules are loaded in every running
+   process -- this installer's own among them, for the system DLLs forward
+   into them. Replacing a module file at once would let a process that loads
+   it for the first time before the restart combine the new module with the
+   earlier ones it already holds: a new module that imports a routine the
+   earlier ExCore does not have fails to load, with an "Entry Point Not Found"
+   message, and with it everything that needed it. (Acceptance run #100: the
+   new ExCrypt imports ExCoreGuardedCall; crypt32's CryptProtectData, which
+   the CryptoAPI providers import, forwards to ExCrypt; so in this installer,
+   after the module copy, no provider would load -- NTE_PROVIDER_DLL_FAIL --
+   and the trust step for the augmented system DLLs failed.)
+
+   So a module that replaces an earlier copy takes its place at the restart,
+   all of them together and before any process starts, as the augmented system
+   DLLs do: it is staged as "<module>.new" beside the earlier one and the swap
+   is queued for the restart (the uninstall waits for that restart, as for
+   every install swap: InstallRestartPending). Until then every process keeps
+   one consistent set of modules. A module no earlier ExWrapper installed is
+   copied at once -- nothing can hold an earlier copy of it -- and one that
+   already holds these bytes is left as it is. */
+static BOOL PendingRenameQueuedFrom(const WCHAR *source);    /* below, with the pending renames */
+
+static BOOL ReplaceModuleAtRestart(const WCHAR *src, const WCHAR *dst)
+{
+    static WCHAR staged[520];
+
+    if (!FileExists(dst)) return CopyOne(src, dst);           /* a first copy */
+    if (SameFileContents(src, dst)) return TRUE;              /* already this version */
+    SiblingName(staged, dst, ".new");
+    SetFileAttributesW(staged, FILE_ATTRIBUTE_NORMAL);         /* an earlier run's copy */
+    if (!CopyFileW(src, staged, FALSE)) {
+        DeleteFileW(staged);                                   /* never a partial copy */
+        return FALSE;
+    }
+    /* An earlier run of this install queued the same swap and the restart has
+       not come: the staged copy is refreshed, the swap stays queued once. */
+    if (!PendingRenameQueuedFrom(staged) &&
+        !MoveFileExW(staged, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
+        DeleteFileW(staged);
+        return FALSE;
+    }
+    g_rebootNeeded = TRUE;
+    return TRUE;
+}
+
 /* TRUE when a restart-time move of `source` is already queued -- by an earlier
    run of this installer whose restart has not happened yet. Windows keeps the
    queue in HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\
@@ -1970,7 +2051,7 @@ static int EnumerateAndAct(const WCHAR *subFolder, const WCHAR *pattern,
 
             if (action == ACT_COPY_MODULE) {
                 PathJoin(dst, g_sysDir, fd.cFileName);
-                ok = CopyOne(src, dst);
+                ok = ReplaceModuleAtRestart(src, dst);      /* an upgrade: at the restart */
             } else if (action == ACT_COPY_WBEM) {
                 /* Into WMI's folder, then registered from there. An update over
                    a copy WMI holds loaded is renamed aside by CopyOne first; a

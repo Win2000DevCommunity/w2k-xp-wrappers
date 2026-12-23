@@ -36,7 +36,7 @@ typedef struct _EXLT_TRUST {
     unsigned int  rootCertificateBytes;
     unsigned char rootThumbprint[EXLT_THUMBPRINT_BYTES];        /* SHA-1 of it  */
     unsigned int  catalogBytes;              /* the catalog, in the caller's buffer */
-    char          detail[160];               /* how the keys were made, or what
+    char          detail[256];               /* how the keys were made, or what
                                                 failed -- plain ASCII, for the log */
 } EXLT_TRUST;
 
