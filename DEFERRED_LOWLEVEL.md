@@ -1340,6 +1340,74 @@ that tracefmt decodes, as WPP's Windows 2000 compatibility mode logs, or the log
 WmipTraceMessage reaches its own). Until all of it is there, A23 keeps such providers unknown to Windows 2000's WMI,
 so no session can enable them.
 
+### A25. Windows XP's rule for a Plug and Play driver built for Windows XP started before any device uses it -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
+A driver that sets an AddDevice routine is a Plug and Play driver. When the service control manager starts one with
+NtLoadDriver before any device node names it, the two kernels decide differently once its DriverEntry succeeded
+(read with REA's Ghidra, Windows XP's kernel with its symbols): Windows XP (IopLoadDriver 004CC599 ->
+IopPnpDriverStarted 00433EE1) refuses only a driver that made no device object, has no enabled device instance and
+registered no reinitialization routine (STATUS_PLUGPLAY_NO_DEVICE) and keeps every other one -- its devices are
+started later as they appear. Windows 2000 (SP4 IopLoadDriver 004C0FFB; Update Rollup 1's the same) makes the same
+test and then, once PnPInitialized, calls IopStartDriverDevices (004C2198): it starts the devices whose device node
+names the driver (IopGetDriverDeviceList) and, when there are none, fails the load with STATUS_PLUGPLAY_NO_DEVICE --
+the driver's unload routine runs, the image is unloaded and StartService answers ERROR_SERVICE_DISABLED (1058).
+Kaspersky Anti-Virus 2019's klif sets AddDevice and makes its control device in DriverEntry; its installer starts
+it before any volume uses it (traced with gdb on RU1: DriverEntry STATUS_SUCCESS with its device object, then
+NtLoadDriver STATUS_PLUGPLAY_NO_DEVICE). ExNtos.sys (modules/exntos/exntos_driverload.c) finds IopLoadDriver's call
+of IopStartDriverDevices in the running kernel by its code (push [ebp-4] / call IopDeleteLegacyKey / cmp byte
+[PnPInitialized], bl / je / push [ebp-4] / call IopStartDriverDevices / mov esi, eax -- the same bytes in SP4's and
+Rollup 1's four kernels), checks that the routine is the one meant (it tests the same PnPInitialized byte, then the
+driver's AddDevice) and that the call is the only one, and points the call at ExnStartDriverDevicesXp: Windows
+2000's routine starts the driver's devices as before, and STATUS_PLUGPLAY_NO_DEVICE becomes STATUS_SUCCESS for a
+driver built for Windows XP (subsystem 5.1 or later) -- Windows XP's outcome; drivers built for Windows 2000 keep
+Windows 2000's rule. IopStartDriverDevices has no other effect on that path (it frees its own list), so IopLoadDriver
+goes on as for any driver that started. The call's operand is in the kernel's pageable code; the store is one 32-bit
+store with the processor's write protection lifted for it, before any other driver loads. Nothing is changed when
+the code is not found as expected; the ExNtos service value XpDriverLoadRule says which (1 in service, 0 not).
+Tested by XPPNPT.EXE with XPPNPP.SYS (built for XP: starts, its DriverEntry ran, running) and XPPNP0.SYS (built for
+2000: refused, 1058) -- on Windows 2000 4/4; on Windows XP SP3 the same starts (XP additionally refuses to stop a Plug
+and Play driver that still has a device object, which the test reports as INFO).
+
+### A26. The settings a vendor's driver built for Windows XP offers for Windows 2000 -- Kaspersky's klif: SkipOsVersionChecks = 1, SysPatch = 0 -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23); klif's system service interception on Windows 2000 OPEN (vendor's refusal)
+Kaspersky Anti-Virus 2019's file system filter klif (mklif.sys 15.1.115, built for Windows XP, subsystem 5.2) decides
+for itself how it behaves on Windows 2000, with two switches of its own in its service's Parameters key (read with
+REA's Ghidra; the configuration table maps each value name to a field of its settings):
+- SkipOsVersionChecks: klif turns the kernel's version (PsGetVersion / RtlGetVersion) into flags of its own (2000 = 1,
+  XP = 2, 2003 = 4, Vista = 8, ...) and its DriverEntry returns STATUS_DRIVER_BLOCKED (0xC000036C) unless the flags
+  say XP or 2003 or this value is nonzero. Kaspersky's installer does not write it.
+- SysPatch: Kaspersky's installer writes 1 on every system (msi_misc.dll, SetKlifParameters, unconditionally, with
+  ProcHash = 1 and BootBlockEnabled = 1). With it, klif's start step 37 registers system service interceptions
+  through klhk.sys (NtCreateSection, NtSetInformationToken, NtConnectPort, NtSecureConnectPort,
+  NtRequestWaitReplyPort, NtReplyWaitReceivePort, the ALPC services of Vista, NtCreateThreadEx, ...) -- and refuses
+  them when its flags say Windows 2000 (STATUS_UNSUCCESSFUL), although klhk reports them available. klif then takes
+  its failure path, which ends with STATUS_SUCCESS: the driver stays loaded but inactive, and its cleanup frees its
+  work-queue control handle (klflt.sys's WqDestroyControlHandle, from klif+0x9002f) without forgetting it. What
+  klif still has registered keeps queueing work against the freed handle; klflt.sys's worker thread then releases a
+  run-down reference inside freed nonpaged pool. Found on Windows 2000 RU1 with gdb: a write watchpoint on every free
+  block of the per-processor 32-byte nonpaged lookaside list caught klflt.sys+0x10217 (its inline
+  ExReleaseRundownProtection: lock cmpxchg, value - 2) writing into a free block -- the list link became a pointer
+  two bytes short. The next allocations handed out misaligned blocks or followed garbage: the system hung in the
+  kernel's SList pop (an endless page-fault retry) or stopped with 0x1E / 0xC5 in ExFreePoolWithTag (a 'Hal ' block
+  of the IDE DMA path freed with a header of size 0). (For a later hunt with Driver Verifier: klflt asks for a
+  zero-byte paged allocation during klif's start, which stops a verifier that checks klflt -- bug check 0xC4/0x00,
+  on Windows XP as well.)
+With SkipOsVersionChecks = 1 and SysPatch = 0 -- Kaspersky's own configuration without system service interception,
+the one klif's code accepts on Windows 2000 -- klif's start completes all 43 steps (state flags without the failure
+bit), its minifilter attaches to every volume (fltmc: KLIF, 3 instances, altitude 320400) and the pool stays intact.
+ExNtos.sys (modules/exntos/exntos_drivercompat.c) writes these values from the kernel's load-image notification,
+after the image is mapped and before its DriverEntry runs, into the Parameters key of each driver service whose
+ImagePath names the image -- every time the driver loads, whatever an installer or an update wrote since. An entry of
+its table applies only to an image built for Windows XP or later whose version resource names the vendor (CompanyName
+contains "Kaspersky Lab") and the driver (InternalName "klif"), and only for a value whose name the image itself
+contains (UTF-16) -- a driver that reads the switch. A value already right is left alone; the values in force are
+recorded in the ExNtos service value DriverSettings ("service\value=data" strings). Tested by XPDRVST.EXE with
+XPDRVSP.SYS, ExWrapper's own probe driver named in the same table (Win2000DevCommunity / XpDrvSettingsProbe): its
+DriverEntry finds ProbeSwitchOn = 1 and ProbeSwitchOff = 0 although "the installer" left 0 and 1; a third switch of the
+table whose name the image does not contain stays unwritten; an unrelated value stays as it was.
+OPEN: klif's system service interceptions (part of Kaspersky's self-defense and activity monitoring) do not run on
+Windows 2000 -- klif refuses them there by its own version test. Having them would mean giving klif Windows XP's
+version answer, which would send it down every path it reserves for Windows XP; not done. A boot-start Kaspersky
+driver (loaded by the OS loader before ExNtos.sys) would not be reached; klif is a system-start driver.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of

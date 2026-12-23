@@ -311,6 +311,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnStartRegistryCallbacks();            /* the key type and the service table, checked */
     ExnStartThreadContexts();               /* KTHREAD.TrapFrame, checked */
     ExnStartXpWmiProviders();               /* XP's WMI callback contract: the drivers loaded so far */
+    ExnStartXpDriverLoadRule();             /* XP's rule: a Plug and Play driver started before its devices stays */
     ExnPublishKernelExports();              /* every name; ks.sys's when the kernel loads it --
                                                and, from its load-image notification, the WMI
                                                callback contract for every later driver */

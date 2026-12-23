@@ -964,7 +964,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_debugfilter exntos_exports exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
               exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
-              exntos_peimage exntos_bootdrivers exntos_wmiprovider"
+              exntos_peimage exntos_bootdrivers exntos_wmiprovider exntos_driverload exntos_drivercompat"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1021,6 +1021,33 @@ lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /node
 clang $CFLAGS ../test/xpwmiprovidertest.c -o xpwmiprovidertest.obj
 lld-link $LDEXE xpwmiprovidertest.obj kernel32.lib advapi32.lib /out:xpwmiprovidertest.exe
 PES="$PES xpwmiprovidertest.sys xpwmiprovidertest.exe"
+
+# XPPNPP.SYS + XPPNP0.SYS + XPPNPT.EXE (test/xppnpdrivertest_driver.c,
+# test/xppnpdrivertest.c): Windows XP's rule for a Plug and Play driver started
+# before any device uses it (modules/exntos/exntos_driverload.c) -- the same
+# driver built for Windows XP (subsystem 5.01) and for Windows 2000 (5.00).
+clang $EXNTOS_CFLAGS ../test/xppnpdrivertest_driver.c -o xppnpdrivertest_driver.obj
+lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xppnpdrivertest_driver.obj xpktest_ntoskrnl.lib /out:xppnpdrivertest.sys
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xppnpdrivertest_driver.obj xpktest_ntoskrnl.lib /out:xppnpdrivertest0.sys
+clang $CFLAGS ../test/xppnpdrivertest.c -o xppnpdrivertest.obj
+lld-link $LDEXE xppnpdrivertest.obj kernel32.lib advapi32.lib /out:xppnpdrivertest.exe
+PES="$PES xppnpdrivertest.sys xppnpdrivertest0.sys xppnpdrivertest.exe"
+
+# XPDRVSP.SYS + XPDRVST.EXE (test/xpdrvsettingstest_driver.c and .rc,
+# test/xpdrvsettingstest.c): the settings ExNtos.sys writes for a vendor's
+# driver built for Windows XP before its DriverEntry runs
+# (modules/exntos/exntos_drivercompat.c) -- the probe driver carries the
+# version resource the table names.
+clang $EXNTOS_CFLAGS ../test/xpdrvsettingstest_driver.c -o xpdrvsettingstest_driver.obj
+llvm-rc /FO xpdrvsettingstest_driver.res ../test/xpdrvsettingstest_driver.rc
+lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xpdrvsettingstest_driver.obj xpdrvsettingstest_driver.res xpktest_ntoskrnl.lib \
+         /out:xpdrvsettingstest.sys
+clang $CFLAGS ../test/xpdrvsettingstest.c -o xpdrvsettingstest.obj
+lld-link $LDEXE xpdrvsettingstest.obj kernel32.lib advapi32.lib /out:xpdrvsettingstest.exe
+PES="$PES xpdrvsettingstest.sys xpdrvsettingstest.exe"
 
 # HTTPAPIT.EXE (test/httpapitest.c): Windows XP's HTTP Server API -- httpapi.dll
 # and http.sys from the user's XP media over ExNtos.sys's kernel exports -- a

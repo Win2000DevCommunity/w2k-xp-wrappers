@@ -463,6 +463,17 @@ rem     (ExNtos.sys): XPWMIP.SYS, built for Windows XP, registers a WPP-style
 rem     provider block and deregisters it while a call is still in its routine
 if exist %SRC%\XPWMIT.EXE %SRC%\XPWMIT.EXE
 if exist %SRC%\XPWMIT.EXE echo GAES3-XPWMIT-RC=%errorlevel% >COM1
+rem     Windows XP's rule for a Plug and Play driver started before any device
+rem     uses it (ExNtos.sys): XPPNPP.SYS, built for Windows XP, sets AddDevice
+rem     and makes a control device, and stays loaded; XPPNP0.SYS, built for
+rem     Windows 2000, keeps Windows 2000's rule
+if exist %SRC%\XPPNPT.EXE %SRC%\XPPNPT.EXE
+if exist %SRC%\XPPNPT.EXE echo GAES3-XPPNPT-RC=%errorlevel% >COM1
+rem     The settings ExNtos.sys writes for a vendor's driver built for Windows XP
+rem     before its DriverEntry runs (Kaspersky's klif: its own Windows 2000
+rem     switches), proven with XPDRVSP.SYS, which reads its switches in DriverEntry
+if exist %SRC%\XPDRVST.EXE %SRC%\XPDRVST.EXE
+if exist %SRC%\XPDRVST.EXE echo GAES3-XPDRVST-RC=%errorlevel% >COM1
 rem     Windows XP's HTTP Server API (httpapi.dll and http.sys from the XP media)
 if exist %SRC%\HTTPAPIT.EXE %SRC%\HTTPAPIT.EXE
 if exist %SRC%\HTTPAPIT.EXE echo GAES3-HTTPAPI-RC=%errorlevel% >COM1

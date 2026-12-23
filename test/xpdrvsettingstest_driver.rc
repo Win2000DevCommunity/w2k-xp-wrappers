@@ -1,0 +1,32 @@
+/*===========================================================================
+  xpdrvsettingstest_driver.rc -- the version resource of XPDRVSP.SYS
+  (test/xpdrvsettingstest_driver.c): the identity ExNtos.sys's table of
+  driver settings matches (modules/exntos/exntos_drivercompat.c) -- its
+  CompanyName contains "Win2000DevCommunity", its InternalName is
+  "XpDrvSettingsProbe".
+===========================================================================*/
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEOS          0x40004
+FILETYPE        0x3
+FILESUBTYPE     0x7
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Win2000DevCommunity"
+            VALUE "FileDescription",  "ExWrapper test: driver settings written before DriverEntry"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "XpDrvSettingsProbe"
+            VALUE "OriginalFilename", "XPDRVSP.SYS"
+            VALUE "ProductName",      "ExWrapper for Windows 2000"
+            VALUE "ProductVersion",   "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

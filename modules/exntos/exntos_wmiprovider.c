@@ -334,6 +334,12 @@ static BOOLEAN BuiltForWindowsXp(const UCHAR *base, ULONG imageSize, ULONG *ntHe
     return major > 5 || (major == 5 && minor >= 1);
 }
 
+BOOLEAN ExnImageBuiltForWindowsXp(const UCHAR *imageBase, ULONG imageSize)
+{
+    ULONG ntHeaders;
+    return BuiltForWindowsXp(imageBase, imageSize, &ntHeaders);
+}
+
 /* Point the import address table entries of the image at `base` that hold
    Windows 2000's IoWMIRegistrationControl at Windows XP's, when the image was
    built for Windows XP. Every descriptor and thunk is checked to lie inside

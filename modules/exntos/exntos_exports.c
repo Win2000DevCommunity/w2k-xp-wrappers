@@ -716,6 +716,9 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
        changed, bound to Windows XP's (exntos_wmiprovider.c). Its imports are
        bound and its DriverEntry has not run. */
     ExnRebindXpDriverImage(imageInfo->ImageBase, imageInfo->ImageSize);
+    /* A vendor's own switches for Windows 2000, in place before its
+       DriverEntry reads them (exntos_drivercompat.c). */
+    ExnApplyDriverSettings(fullImageName, imageInfo->ImageBase, imageInfo->ImageSize);
     if (fullImageName == NULL || fullImageName->Buffer == NULL || !PathNamesFile(fullImageName, KS_MODULE_FILE_NAME))
         return;
     if (!OpenModuleExports((UCHAR *)imageInfo->ImageBase, imageInfo->ImageSize, &kernelStreaming)) return;

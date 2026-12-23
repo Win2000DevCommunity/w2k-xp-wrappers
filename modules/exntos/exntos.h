@@ -732,6 +732,22 @@ EXN_SYSTEM_MODULES *ExnTakeSystemModules(ULONG poolTag);
    kernel loads afterwards (the load-image notification). */
 void    ExnStartXpWmiProviders(void);
 void    ExnRebindXpDriverImage(PVOID imageBase, ULONG imageSize);
+/* Whether the image in memory at `imageBase` was built for Windows XP or
+   later (subsystem version 5.1 or more; Windows 2000's own drivers say 5.0),
+   every header field read inside `imageSize` (exntos_wmiprovider.c). */
+BOOLEAN ExnImageBuiltForWindowsXp(const UCHAR *imageBase, ULONG imageSize);
+
+/* Windows XP's rule for a Plug and Play driver built for Windows XP started
+   before any device uses it: it stays loaded (exntos_driverload.c).
+   DriverEntry, once. */
+void    ExnStartXpDriverLoadRule(void);
+
+/* The settings a vendor's driver built for Windows XP offers for Windows
+   2000 (Kaspersky's klif: SkipOsVersionChecks, SysPatch), written into its
+   service's Parameters key before its DriverEntry runs
+   (exntos_drivercompat.c). Called by the load-image notification for every
+   kernel-mode image. */
+void    ExnApplyDriverSettings(const UNICODE_STRING *fullImageName, PVOID imageBase, ULONG imageSize);
 
 /* modules/exntdll/exntdll_iptext.c, built into this driver too: Windows XP's
    sixteen IPv4 / IPv6 text routines, one code for ntdll and the kernel as on

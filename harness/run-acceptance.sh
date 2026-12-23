@@ -373,6 +373,14 @@ if wait_for_serial 'GAES3-XPWMIT-RC' 300; then
     log "Windows XP's contract for a WMI provider that registers a callback (ExNtos.sys) test:"
     grep -a 'XPWMIT: FAIL\|XPWMIT: INFO\|XPWMIT: RESULT\|GAES3-XPWMIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPPNPT-RC' 300; then
+    log "Windows XP's rule for a Plug and Play driver started before any device uses it (ExNtos.sys) test:"
+    grep -a 'XPPNPT: FAIL\|XPPNPT: INFO\|XPPNPT: RESULT\|GAES3-XPPNPT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPDRVST-RC' 300; then
+    log "A vendor's own Windows 2000 settings written before its driver's DriverEntry (ExNtos.sys) test:"
+    grep -a 'XPDRVST: FAIL\|XPDRVST: INFO\|XPDRVST: RESULT\|GAES3-XPDRVST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"
     grep -a 'UXTHEME:\|GAES3-UXTHEME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

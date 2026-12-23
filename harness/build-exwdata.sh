@@ -302,6 +302,18 @@
 #                      keeps for the drivers built for Windows XP: the driver
 #                      (subsystem 5.01) registers a WPP-style provider block
 #                      and deregisters it while a call is in its routine
+#   XPPNPT.EXE         on-target test of Windows XP's rule for a Plug and Play
+#   XPPNPP.SYS         driver started before any device uses it, which
+#   XPPNP0.SYS         ExNtos.sys gives the drivers built for Windows XP: the
+#                      driver (built for XP, and for 2000 as XPPNP0.SYS) sets
+#                      AddDevice and makes a control device; no device node
+#                      names it
+#   XPDRVST.EXE        on-target test of the settings ExNtos.sys writes for a
+#   XPDRVSP.SYS        vendor's driver built for Windows XP before its
+#                      DriverEntry runs (Kaspersky's klif: its own Windows 2000
+#                      switches): the probe driver, named in ExNtos.sys's
+#                      table by its version resource, reads its switches in
+#                      DriverEntry
 #   HTTPAPIT.EXE       on-target test of Windows XP's HTTP Server API
 #                      (httpapi.dll and http.sys from the XP media): a URL
 #                      reservation round trip and one loopback request
@@ -553,6 +565,16 @@ XP_WMI_PROVIDER_TEST_BINARY="$REPO_DIR/build/xpwmiprovidertest.exe"
 [ -f "$XP_WMI_PROVIDER_TEST_BINARY" ] || fail "missing $XP_WMI_PROVIDER_TEST_BINARY (run build/build.sh)"
 XP_WMI_PROVIDER_TEST_DRIVER="$REPO_DIR/build/xpwmiprovidertest.sys"
 [ -f "$XP_WMI_PROVIDER_TEST_DRIVER" ] || fail "missing $XP_WMI_PROVIDER_TEST_DRIVER (run build/build.sh)"
+XP_PNP_TEST_BINARY="$REPO_DIR/build/xppnpdrivertest.exe"
+[ -f "$XP_PNP_TEST_BINARY" ] || fail "missing $XP_PNP_TEST_BINARY (run build/build.sh)"
+XP_PNP_TEST_DRIVER="$REPO_DIR/build/xppnpdrivertest.sys"
+[ -f "$XP_PNP_TEST_DRIVER" ] || fail "missing $XP_PNP_TEST_DRIVER (run build/build.sh)"
+XP_PNP_TEST_W2K_DRIVER="$REPO_DIR/build/xppnpdrivertest0.sys"
+[ -f "$XP_PNP_TEST_W2K_DRIVER" ] || fail "missing $XP_PNP_TEST_W2K_DRIVER (run build/build.sh)"
+XP_DRIVER_SETTINGS_TEST_BINARY="$REPO_DIR/build/xpdrvsettingstest.exe"
+[ -f "$XP_DRIVER_SETTINGS_TEST_BINARY" ] || fail "missing $XP_DRIVER_SETTINGS_TEST_BINARY (run build/build.sh)"
+XP_DRIVER_SETTINGS_TEST_DRIVER="$REPO_DIR/build/xpdrvsettingstest.sys"
+[ -f "$XP_DRIVER_SETTINGS_TEST_DRIVER" ] || fail "missing $XP_DRIVER_SETTINGS_TEST_DRIVER (run build/build.sh)"
 HTTP_API_TEST_BINARY="$REPO_DIR/build/httpapitest.exe"
 [ -f "$HTTP_API_TEST_BINARY" ] || fail "missing $HTTP_API_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
@@ -723,6 +745,11 @@ mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_BINARY"     "::/XPWMIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_DRIVER"     "::/XPWMIP.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_BINARY"              "::/XPPNPT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_DRIVER"              "::/XPPNPP.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_W2K_DRIVER"          "::/XPPNP0.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_DRIVER_SETTINGS_TEST_BINARY"  "::/XPDRVST.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_DRIVER_SETTINGS_TEST_DRIVER"  "::/XPDRVSP.SYS"
 mcopy -o -i "$FAT_TARGET" "$HTTP_API_TEST_BINARY"            "::/HTTPAPIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"
