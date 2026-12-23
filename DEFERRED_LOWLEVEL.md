@@ -5938,6 +5938,19 @@ Notepad++ 7.5.9 and 7.9.2, WinMerge 2.16.10, PeaZip 6.5.1, Rufus 2.18, ninja 1.8
 Hacker 2.39 -- and Python 2.7 extension wheels from PyPI built with Visual C++ 2008 (pywin32 228,
 psutil, wxPython, pygame, Pillow, lxml, pyzmq): 980 x86 images.
 
+**Two blind spots of the audit, fixed (2026-12-23).** Until then the tool (1) took msvcrt.dll for a
+redistributable Visual C++ runtime -- its name starts like MSVCR80.DLL's -- and never checked what
+programs import from it, although msvcrt.dll is Windows' own C runtime, which the recipe augments; and
+(2) did not count the Windows Installer 4.5 the installer swaps into system32, so a program calling
+Windows Installer 3.x functions looked short of them. Now every runtime Windows 2000 ships in system32
+(msvcrt.dll, atl.dll, mfc42.dll, msvcp50.dll, ...) is audited as a system DLL unless the program
+brings its own copy, and `dist/ExWrapperSetup/msi45` is step 4 of the provided set. What it shows that
+was hidden: Windows Vista's InkBall (6.0.6001) imports four of Windows Vista's msvcrt additions
+(`__CxxFrameHandler3`, `_except_handler4_common`, `_ftol2`, `_ftol2_sse` -- not Windows XP's);
+Adobe's Creative Suite 4 setup (Setup.exe) delay-loads MsiSourceListSetInfoW and
+MsiSourceListAddMediaDiskW by ordinal (268, 274), Windows Installer 3.0 functions that Windows 2000's
+own msi.dll (2.0) lacks and the installed 4.5 exports.
+
 **What it found.** Many functions those releases import are Windows **Vista** functions --
 condition variables, SRW locks, InitializeCriticalSectionEx, GetTickCount64,
 QueryFullProcessImageNameW, if_nametoindex, ConvertLengthToIpv4Mask, PdhAddEnglishCounterW -- in
