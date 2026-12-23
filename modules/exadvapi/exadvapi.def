@@ -52,6 +52,12 @@ EXPORTS
     SetServiceStatus=ExAdvapiSetServiceStatus
     RegisterServiceCtrlHandlerExW=ExAdvapiRegisterServiceCtrlHandlerExW
     RegisterServiceCtrlHandlerExA=ExAdvapiRegisterServiceCtrlHandlerExA
+    CreateServiceW=ExAdvapiCreateServiceW
+    CreateServiceA=ExAdvapiCreateServiceA
+    ChangeServiceConfigW=ExAdvapiChangeServiceConfigW
+    ChangeServiceConfigA=ExAdvapiChangeServiceConfigA
+    StartServiceW=ExAdvapiStartServiceW
+    StartServiceA=ExAdvapiStartServiceA
     ; --- Credential Manager core cluster (exadvapi_cred.c) ---
     CredWriteW=ExAdvapiCredWriteW
     CredWriteA=ExAdvapiCredWriteA

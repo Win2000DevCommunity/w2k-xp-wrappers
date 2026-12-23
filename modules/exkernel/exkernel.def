@@ -187,3 +187,7 @@ EXPORTS
     ;     ExWrapper's own interface: ExWerFault reads a crashed program's
     ;     recovery registration (include/exwer.h)
     ExKernelWerpGetRecoveryRoutine
+    ; Windows XP's EnumPageFilesW / A, in psapi (exkernel_psapi.c): Kaspersky
+    ; Anti-Virus 2019's bl.ppl imports the A form
+    EnumPageFilesW=ExKernelEnumPageFilesW
+    EnumPageFilesA=ExKernelEnumPageFilesA

@@ -120,6 +120,20 @@ import -- found by tools/xp_program_import_audit.py over Chrome's files:
               are routines, code inside ntdll as on Windows XP
               (tools/sysdll_routines.py).
 
+Functions Kaspersky Anti-Virus 2019 (19.0.0.1088) and its installer import
+statically -- none of these modules loads without them (its Windows XP
+drivers' kernel routines are ExNtos.sys's, DEFERRED_LOWLEVEL.md A21, A22):
+  ntdll     system_interceptors.dll: NtCreateKeyedEvent, with the rest of
+              Windows XP's keyed-event set (ExNtdll, A1)
+  psapi     bl.ppl: EnumPageFilesA (ExKernel, with the W form)
+  rpcrt4    prremote.dll, the setup's custom actions, ztuu_utility.exe:
+              RpcServerInqCallAttributesA (ExRpcrt4: Windows XP's wrapper of
+              the W form)
+  setupapi  drvins32.dll, drvinst.dll, netcfg.exe: SetupUninstallOEMInfW
+              (with A), SetupVerifyInfFileW (with A) (ExSetup)
+  crypt32   crpthlpr.ppl: CryptSIPRetrieveSubjectGuidForCatalogFile (ExCrypt,
+              at Windows XP's ordinal 1206)
+
 Functions the .NET Framework 3.0's installers look up at run time (found by
 tracing them on Windows 2000):
   wintrust  update.exe (Windows XP's package installer, in the Windows Imaging
@@ -234,7 +248,13 @@ RegisterServiceCtrlHandlerExW/A (ADVAPI32_SERVICE_REDIRECTS, aliases 1160..:
 Windows XP's SERVICE_ACCEPT_SESSIONCHANGE, which Windows 2000's service
 controller refuses -- AnyDesk's service never left SERVICE_START_PENDING --
 and the SERVICE_CONTROL_SESSIONCHANGE the services that accept it get, from
-the session events ExWinlogon records; modules/exadvapi/exadvapi_svcsession.c),
+the session events ExWinlogon records; modules/exadvapi/exadvapi_svcsession.c;
+and CreateServiceW/A, ChangeServiceConfigW/A and StartServiceW/A, which write
+the ".\\" form of the service accounts' names before Windows 2000's service
+controller can start the service -- at its first start it links a Net Logon
+dependency into the record of a service registered as
+"NT AUTHORITY\\LocalService" or "NT AUTHORITY\\NetworkService" and keeps it
+until it restarts; modules/exadvapi/exadvapi_svcacct.c),
 and so are LookupAccountNameW/A, LookupAccountSidW/A and LsaLookupSids
 (ADVAPI32_ACCOUNT_REDIRECTS, aliases 1170..: Windows XP's service accounts
 LocalService and NetworkService by name and by SID, which Windows 2000's LSA
@@ -672,8 +692,12 @@ FORWARDERS = {
     # form the augmented psapi already forwards (Mypal imports the W form;
     # both are XP's psapi code over NtQueryInformationProcess class 27,
     # exkernel_psapi.c).
+    # EnumPageFilesA / W: Windows XP's (exkernel_psapi.c); Kaspersky
+    # Anti-Virus 2019's plug-in bl.ppl imports the A form.
     "PSAPI.DLL": [("GetPerformanceInfo", "ExKernel.GetPerformanceInfo"),
-                  ("GetProcessImageFileNameA", "ExKernel.GetProcessImageFileNameA")],
+                  ("GetProcessImageFileNameA", "ExKernel.GetProcessImageFileNameA"),
+                  ("EnumPageFilesA", "ExKernel.EnumPageFilesA"),
+                  ("EnumPageFilesW", "ExKernel.EnumPageFilesW")],
     # hid: Windows XP's three report functions (ExHid). SDL2's HID support
     # looks up every HidD_ function it uses, HidD_SetOutputReport among them,
     # and gives the support up -- unloading hid.dll -- when one is missing.
@@ -700,9 +724,13 @@ FORWARDERS = {
     # WPFFontCache_v0400.exe (4.0): the interface unregistered and its strict
     # context handles destroyed on every association
     # (exrpcrt4_unregister.c).
+    # RpcServerInqCallAttributesA: Windows XP's wrapper of the W form, which
+    # Kaspersky Anti-Virus 2019's prremote.dll, setup custom actions and
+    # ztuu_utility.exe import statically.
     "RPCRT4.DLL": [(name, "ExRpcrt4." + name) for name in (
         "RpcErrorStartEnumeration", "RpcErrorGetNextRecord", "RpcErrorEndEnumeration",
-        "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo", "RpcServerUnregisterIfEx")],
+        "RpcErrorSaveErrorInfo", "RpcErrorLoadErrorInfo", "RpcServerUnregisterIfEx",
+        "RpcServerInqCallAttributesA")],
     # SHTestTokenMembership: Windows XP's (exshell.c), by name -- XP exports it
     # at ordinal 245, which Windows 2000's shell32 uses for another function.
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
@@ -812,7 +840,13 @@ FORWARDERS = {
             # rules over Windows 2000's NtQueryInformationToken): advapi32's
             # Safer token computation (ExAdvapi) asks it whether a restricted
             # token differs from the one it came from.
-            "NtCompareTokens", "ZwCompareTokens")],
+            "NtCompareTokens", "ZwCompareTokens",
+            # Windows XP's keyed events, the rest of the set beside the
+            # release / wait pair above (exntdll_keyedevent.c, A1): Kaspersky
+            # Anti-Virus 2019's system_interceptors.dll imports
+            # NtCreateKeyedEvent.
+            "NtCreateKeyedEvent", "NtOpenKeyedEvent", "ZwCreateKeyedEvent", "ZwOpenKeyedEvent",
+            "ZwReleaseKeyedEvent", "ZwWaitForKeyedEvent")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -859,18 +893,25 @@ FORWARDERS = {
     # Package Installer, update.exe, resolves them with GetProcAddress once it
     # reads Windows XP's version). The functions Windows XP merely renamed are
     # SYNONYMS below.
+    # SetupUninstallOEMInfW / A and SetupVerifyInfFileW / A
+    # (exsetup_oeminf.c): Kaspersky Anti-Virus 2019's driver installers
+    # (drvins32.dll, drvinst.dll) and netcfg.exe import them statically.
     "SETUPAPI.DLL": [(name, "ExSetup." + name) for name in (
         "pSetupVerifyCatalogFile", "pSetupInstallCatalog", "pSetupGetRealSystemTime", "pSetupModifyGlobalFlags",
-        "SetupGetNonInteractiveMode", "SetupSetNonInteractiveMode", "pSetupIsUserAdmin")],
+        "SetupGetNonInteractiveMode", "SetupSetNonInteractiveMode", "pSetupIsUserAdmin",
+        "SetupUninstallOEMInfW", "SetupUninstallOEMInfA", "SetupVerifyInfFileW", "SetupVerifyInfFileA")],
     # Windows XP SP3's own ordinals (activeds 5.1.2600.5512), both free in
     # the Windows 2000 table: InfoPath imports #30 by ordinal.
     "ACTIVEDS.DLL": [(name, "ExAds." + name, ordinal) for ordinal, name in (
         (29, "BinarySDToSecurityDescriptor"), (30, "SecurityDescriptorToBinarySD"))],
     # Windows XP SP3's own ordinals (crypt32 5.131.2600.5512), every one free
     # in the Windows 2000 table (which ends at 268).
+    # CryptSIPRetrieveSubjectGuidForCatalogFile (excrypt_sip.c): Kaspersky
+    # Anti-Virus 2019's crpthlpr.ppl imports it.
     "CRYPT32.DLL": [(name, "ExCrypt." + name, ordinal) for ordinal, name in (
         (1131, "CryptBinaryToStringA"), (1132, "CryptBinaryToStringW"),
-        (1218, "CryptStringToBinaryA"), (1219, "CryptStringToBinaryW"))],
+        (1218, "CryptStringToBinaryA"), (1219, "CryptStringToBinaryW"),
+        (1206, "CryptSIPRetrieveSubjectGuidForCatalogFile"))],
     # Windows XP SP3's own ordinals (oleaut32 5.1.2600.5512), every one free
     # in the Windows 2000 table.
     "OLEAUT32.DLL": [(name, "ExOleaut." + name, ordinal) for ordinal, name in (
@@ -1313,9 +1354,24 @@ ADVAPI32_SIDSTRING_REDIRECTS = ("ConvertStringSidToSidW", "ConvertStringSidToSid
 # with EXSVC_FIRST_ALIAS_ORDINAL in that file: the original of entry N stays
 # reachable at ordinal ADVAPI32_SERVICE_FIRST_ALIAS + N. Never reorder;
 # append only.
+#
+# CreateServiceW/A, ChangeServiceConfigW/A and StartServiceW/A (entries 3..8,
+# modules/exadvapi/exadvapi_svcacct.c, EXSVCACCT_FIRST_ALIAS_ORDINAL there):
+# Windows XP's service controller starts a service registered as
+# "NT AUTHORITY\LocalService" or "NT AUTHORITY\NetworkService"; Windows
+# 2000's, at the first start, links a start dependency on Net Logon into the
+# service's record for any such account not written in the ".\" form, and
+# keeps it until it restarts (services.exe ScCheckNetLogonDepend), so every
+# start fails with ERROR_SERVICE_DEPENDENCY_FAIL. ExAdvapi writes the ".\"
+# form before the controller can start the service: CreateService before it
+# returns the handle, ChangeServiceConfig and StartService with a pass over
+# the service database.
 ADVAPI32_SERVICE_FIRST_ALIAS = 1160
 ADVAPI32_SERVICE_REDIRECTS = ("SetServiceStatus", "RegisterServiceCtrlHandlerExW",
-                              "RegisterServiceCtrlHandlerExA")
+                              "RegisterServiceCtrlHandlerExA",
+                              "CreateServiceW", "CreateServiceA",
+                              "ChangeServiceConfigW", "ChangeServiceConfigA",
+                              "StartServiceW", "StartServiceA")
 
 # advapi32's account name <-> SID resolution, repointed at ExAdvapi
 # (modules/exadvapi/exadvapi_sid.c): Windows XP's LSA knows the service

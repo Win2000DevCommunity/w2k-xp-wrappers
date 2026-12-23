@@ -11,3 +11,6 @@ EXPORTS
     CryptCATAdminReleaseContext@8
     CryptCATCatalogInfoFromContext@12
     CatalogCompactHashDatabase@16
+    CryptCATAdminRemoveCatalog@12
+    CryptCATAdminCalcHashFromFileHandle@16
+    CryptCATAdminEnumCatalogFromHash@20

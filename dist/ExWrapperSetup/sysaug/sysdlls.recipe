@@ -105,13 +105,23 @@ alias 1151 ConvertStringSidToSidA
 alias 1160 SetServiceStatus
 alias 1161 RegisterServiceCtrlHandlerExW
 alias 1162 RegisterServiceCtrlHandlerExA
+alias 1163 CreateServiceW
+alias 1164 CreateServiceA
+alias 1165 ChangeServiceConfigW
+alias 1166 ChangeServiceConfigA
+alias 1167 StartServiceW
+alias 1168 StartServiceA
 alias 1170 LookupAccountNameW
 alias 1171 LookupAccountNameA
 alias 1172 LookupAccountSidW
 alias 1173 LookupAccountSidA
 alias 1174 LsaLookupSids
+redirect ChangeServiceConfigA ExAdvapi.ChangeServiceConfigA
+redirect ChangeServiceConfigW ExAdvapi.ChangeServiceConfigW
 redirect ConvertStringSidToSidA ExAdvapi.ConvertStringSidToSidA
 redirect ConvertStringSidToSidW ExAdvapi.ConvertStringSidToSidW
+redirect CreateServiceA ExAdvapi.CreateServiceA
+redirect CreateServiceW ExAdvapi.CreateServiceW
 redirect CryptAcquireContextA ExAdvapi.CryptAcquireContextA
 redirect CryptAcquireContextW ExAdvapi.CryptAcquireContextW
 redirect CryptContextAddRef ExAdvapi.CryptContextAddRef
@@ -157,6 +167,8 @@ redirect RegOpenUserClassesRoot ExAdvapi.RegOpenUserClassesRoot
 redirect RegisterServiceCtrlHandlerExA ExAdvapi.RegisterServiceCtrlHandlerExA
 redirect RegisterServiceCtrlHandlerExW ExAdvapi.RegisterServiceCtrlHandlerExW
 redirect SetServiceStatus ExAdvapi.SetServiceStatus
+redirect StartServiceA ExAdvapi.StartServiceA
+redirect StartServiceW ExAdvapi.StartServiceW
 end
 dll COMCTL32.DLL 5.81.3502.6601
 name 152 FreeMRUList
@@ -189,6 +201,7 @@ dll CRYPT32.DLL 5.131.2195.6926
 alias 1100 CryptProtectData
 forward 1131 pin CryptBinaryToStringA ExCrypt.CryptBinaryToStringA
 forward 1132 pin CryptBinaryToStringW ExCrypt.CryptBinaryToStringW
+forward 1206 pin CryptSIPRetrieveSubjectGuidForCatalogFile ExCrypt.CryptSIPRetrieveSubjectGuidForCatalogFile
 forward 1218 pin CryptStringToBinaryA ExCrypt.CryptStringToBinaryA
 forward 1219 pin CryptStringToBinaryW ExCrypt.CryptStringToBinaryW
 redirect CryptProtectData ExCrypt.CryptProtectData
@@ -719,6 +732,12 @@ forward 1274 any RtlUnhandledExceptionFilter ExNtdll.RtlUnhandledExceptionFilter
 forward 1275 any RtlUnhandledExceptionFilter2 ExNtdll.RtlUnhandledExceptionFilter2
 forward 1276 any NtCompareTokens ExNtdll.NtCompareTokens
 forward 1277 any ZwCompareTokens ExNtdll.ZwCompareTokens
+forward 1278 any NtCreateKeyedEvent ExNtdll.NtCreateKeyedEvent
+forward 1279 any NtOpenKeyedEvent ExNtdll.NtOpenKeyedEvent
+forward 1280 any ZwCreateKeyedEvent ExNtdll.ZwCreateKeyedEvent
+forward 1281 any ZwOpenKeyedEvent ExNtdll.ZwOpenKeyedEvent
+forward 1282 any ZwReleaseKeyedEvent ExNtdll.ZwReleaseKeyedEvent
+forward 1283 any ZwWaitForKeyedEvent ExNtdll.ZwWaitForKeyedEvent
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk
@@ -848,12 +867,15 @@ dll PSAPI.DLL 5.0.2134.1
 forward 20 any GetProcessImageFileNameW ExKernel.GetProcessImageFileNameW
 forward 21 any GetPerformanceInfo ExKernel.GetPerformanceInfo
 forward 22 any GetProcessImageFileNameA ExKernel.GetProcessImageFileNameA
+forward 23 any EnumPageFilesA ExKernel.EnumPageFilesA
+forward 24 any EnumPageFilesW ExKernel.EnumPageFilesW
 end
 dll RPCRT4.DLL 5.0.2195.7020
 forward 476 any I_RpcExceptionFilter ExRpcrt4.I_RpcExceptionFilter
 forward 477 any I_RpcBindingInqLocalClientPID ExRpcrt4.I_RpcBindingInqLocalClientPID
 forward 478 any RpcServerInqCallAttributesW ExRpcrt4.RpcServerInqCallAttributesW
 forward 479 any RpcServerUnregisterIfEx ExRpcrt4.RpcServerUnregisterIfEx
+forward 480 any RpcServerInqCallAttributesA ExRpcrt4.RpcServerInqCallAttributesA
 alias 1100 RpcBindingSetAuthInfoExW
 alias 1102 RpcServerRegisterIfEx
 forward 1103 pin RpcErrorStartEnumeration ExRpcrt4.RpcErrorStartEnumeration
@@ -906,6 +928,10 @@ synonym 611 any pSetupCenterWindowRelativeToParent CenterWindowRelativeToParent
 synonym 612 any pSetupOutOfMemory OutOfMemory
 synonym 613 any pSetupAcquireSCMLock AcquireSCMLock
 synonym 614 any pSetupRetrieveServiceConfig RetrieveServiceConfig
+forward 615 any SetupUninstallOEMInfW ExSetup.SetupUninstallOEMInfW
+forward 616 any SetupUninstallOEMInfA ExSetup.SetupUninstallOEMInfA
+forward 617 any SetupVerifyInfFileW ExSetup.SetupVerifyInfFileW
+forward 618 any SetupVerifyInfFileA ExSetup.SetupVerifyInfFileA
 alias 1100 pSetupSetGlobalFlags
 redirect pSetupSetGlobalFlags ExSetup.pSetupSetGlobalFlags
 end

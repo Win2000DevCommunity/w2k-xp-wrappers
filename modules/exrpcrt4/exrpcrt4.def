@@ -32,3 +32,7 @@ EXPORTS
     ; interface unregistered and its strict context handles destroyed on every
     ; association (.NET Framework's WPF: milcore.dll 3.0, WPFFontCache 4.0)
     RpcServerUnregisterIfEx=ExRpcrt4_RpcServerUnregisterIfEx
+    ; Windows XP's RpcServerInqCallAttributesA, its wrapper of the W form
+    ; (Kaspersky Anti-Virus 2019's prremote.dll, setup custom actions,
+    ; ztuu_utility.exe)
+    RpcServerInqCallAttributesA=ExRpcrt4_RpcServerInqCallAttributesA

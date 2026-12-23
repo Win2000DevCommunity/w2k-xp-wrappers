@@ -1031,6 +1031,8 @@ typedef struct {
 /* RPC_QUERY_* bits that select the optional principal-name outputs (rpcdce.h). */
 #define EXRPC_QUERY_SERVER_PRINCIPAL_NAME 0x02u
 #define EXRPC_QUERY_CLIENT_PRINCIPAL_NAME 0x04u
+/* The status of a query without a call in progress (rpcnterr.h). */
+#define EXRPC_S_NO_CALL_ACTIVE   1725L
 /* Authentication level/service for an unauthenticated call (rpcdce.h). */
 #define EXRPC_C_AUTHN_LEVEL_NONE 1u
 #define EXRPC_C_AUTHN_NONE       0u
@@ -1099,11 +1101,19 @@ RPC_STATUS WINAPI ExRpcrt4_RpcServerInqCallAttributesW(RPC_BINDING_HANDLE Client
             (PFN_RpcStringFreeW)GetProcAddress(rpc, "RpcStringFreeW");
         if (inq != NULL) {
             void *privs = NULL; WCHAR *spn = NULL; ULONG lvl = 0, svc = 0, azsvc = 0;
-            if (inq(ClientBinding, &privs, &spn, &lvl, &svc, &azsvc) == RPC_S_OK) {
+            RPC_STATUS inquiry = inq(ClientBinding, &privs, &spn, &lvl, &svc, &azsvc);
+            if (inquiry == RPC_S_OK) {
                 authnLevel = lvl;
                 authnSvc   = svc;
             }
             if (spn != NULL && freeStr != NULL) freeStr(&spn);
+            /* No call to inquire about -- a NULL binding on a thread that is
+               not serving one -- or a handle that is no binding: Windows
+               XP's answers (RPC_S_NO_CALL_ACTIVE from its ThreadSelf()
+               test, RPC_S_INVALID_BINDING from its handle check). An
+               unauthenticated call answers RPC_S_BINDING_HAS_NO_AUTH and is
+               reported with level NONE. */
+            if (inquiry == EXRPC_S_NO_CALL_ACTIVE || inquiry == RPC_S_INVALID_BINDING) return inquiry;
         }
     }
 
@@ -1128,6 +1138,159 @@ RPC_STATUS WINAPI ExRpcrt4_RpcServerInqCallAttributesW(RPC_BINDING_HANDLE Client
     EXT_TRACE_HEX("  reported authnLevel=", authnLevel);
     EXT_TRACE_HEX("  reported authnSvc=",   authnSvc);
     return RPC_S_OK;
+}
+
+/*===========================================================================
+  RpcServerInqCallAttributesA -- the ANSI form, Windows XP's own wrapper of the
+  Unicode one (rpcrt4 5.1.2600.5512, reverse engineered with REA's Ghidra).
+  Kaspersky Anti-Virus 2019's prremote.dll, its setup's custom-action library
+  and ztuu_utility.exe import it (prremote calls it only on Windows Vista and
+  later, with a version-2 block); a module importing a name rpcrt4 lacks does
+  not load at all.
+
+  Windows XP, step for step:
+    * for each principal name the Flags ask for (RPC_QUERY_SERVER_PRINCIPAL_NAME
+      0x2, RPC_QUERY_CLIENT_PRINCIPAL_NAME 0x4) whose buffer length is not 0, a
+      Unicode buffer of twice that many bytes (none: ERROR_OUTOFMEMORY, the
+      buffers already made freed); with length 0 the caller's pointer stays;
+    * the block lent to RpcServerInqCallAttributesW with those buffers and the
+      lengths doubled (the ANSI structure is the Unicode one with char
+      pointers), and the caller's lengths and pointers put back afterwards;
+    * on RPC_S_OK or ERROR_MORE_DATA each asked-for length becomes the Unicode
+      answer's length in characters, and when that is not 0 and fits the
+      caller's buffer the name is converted into it (RtlUnicodeToMultiByteN:
+      the system's ANSI code page); on any other status the buffers are freed
+      and the status returned unchanged.
+  Two differences, both invisible to a caller that uses ASCII names: Windows
+  XP keeps its Unicode buffers after a success (they are never freed); here
+  they are freed. And Windows XP converts at most one byte per character, so
+  on a double-byte code page (Japanese, Chinese, Korean Windows 2000) a name
+  with non-ASCII characters would come out cut; here the length reported is
+  the converted name's size in bytes -- for an ASCII name Windows XP's
+  character count -- and a name whose conversion does not fit the caller's
+  buffer is answered ERROR_MORE_DATA with that size, so the same names
+  convert on every language of Windows 2000.
+===========================================================================*/
+#define EXRPC_ERROR_OUTOFMEMORY    14u
+#define EXRPC_ERROR_MORE_DATA      234u
+
+__declspec(dllimport) PVOID WINAPI LocalAlloc(UINT flags, ULONG_PTR bytes);
+__declspec(dllimport) PVOID WINAPI LocalFree(PVOID memory);
+
+/* RPC_CALL_ATTRIBUTES_V1_A (rpcdce.h): EXRPC_CALL_ATTRIBUTES_V1_W with char
+   pointers. */
+typedef struct {
+    unsigned int   Version;
+    ULONG          Flags;
+    ULONG          ServerPrincipalNameBufferLength;
+    unsigned char *ServerPrincipalName;
+    ULONG          ClientPrincipalNameBufferLength;
+    unsigned char *ClientPrincipalName;
+    ULONG          AuthenticationLevel;
+    ULONG          AuthenticationService;
+    LONG           NullSession;
+} EXRPC_CALL_ATTRIBUTES_V1_A;
+
+/* One principal name of the ANSI request, while the Unicode call has it. */
+typedef struct {
+    BOOL           Asked;               /* its RPC_QUERY_ bit is set              */
+    ULONG          AnsiBufferLength;    /* the caller's length, bytes             */
+    unsigned char *AnsiBuffer;          /* the caller's buffer                    */
+    WCHAR         *WideBuffer;          /* lent to the Unicode call (or the caller's
+                                           pointer when its length is 0)          */
+    BOOL           WideBufferOwned;
+} EXRPC_ANSI_NAME;
+
+static BOOL PrepareAnsiName(EXRPC_ANSI_NAME *name, BOOL asked, ULONG length, unsigned char *buffer)
+{
+    name->Asked = asked;
+    name->AnsiBufferLength = length;
+    name->AnsiBuffer = buffer;
+    name->WideBuffer = (WCHAR *)buffer;
+    name->WideBufferOwned = FALSE;
+    if (!asked || length == 0) return TRUE;
+    name->WideBuffer = (WCHAR *)LocalAlloc(0, (ULONG_PTR)length * 2);
+    name->WideBufferOwned = name->WideBuffer != NULL;
+    return name->WideBuffer != NULL;
+}
+
+static void ReleaseAnsiName(EXRPC_ANSI_NAME *name)
+{
+    if (name->WideBufferOwned) LocalFree(name->WideBuffer);
+    name->WideBufferOwned = FALSE;
+}
+
+/* The Unicode answer (wideBytes long, its NUL included) into the caller's ANSI
+   buffer; the length the caller sees in *reportedLength. ERROR_MORE_DATA when
+   the converted name does not fit. */
+static RPC_STATUS ConvertAnsiName(EXRPC_ANSI_NAME *name, ULONG wideBytes, ULONG *reportedLength)
+{
+    INT characters = (INT)(wideBytes / sizeof(WCHAR)), ansiBytes;
+    *reportedLength = (ULONG)characters;
+    if (characters == 0) return RPC_S_OK;
+    if ((ULONG)characters > name->AnsiBufferLength) return EXRPC_ERROR_MORE_DATA;   /* Unicode said so already */
+    ansiBytes = ExCoreWideToAnsi(name->WideBuffer, characters, NULL, 0);
+    if (ansiBytes <= 0) return RPC_S_OK;                                 /* nothing that converts */
+    *reportedLength = (ULONG)ansiBytes;
+    if ((ULONG)ansiBytes > name->AnsiBufferLength) return EXRPC_ERROR_MORE_DATA;
+    ExCoreWideToAnsi(name->WideBuffer, characters, (LPSTR)name->AnsiBuffer, ansiBytes);
+    return RPC_S_OK;
+}
+
+RPC_STATUS WINAPI ExRpcrt4_RpcServerInqCallAttributesA(RPC_BINDING_HANDLE ClientBinding,
+                                                       PVOID RpcCallAttributes)
+{
+    EXRPC_CALL_ATTRIBUTES_V1_A *attributes = (EXRPC_CALL_ATTRIBUTES_V1_A *)RpcCallAttributes;
+    EXRPC_CALL_ATTRIBUTES_V1_W *wide = (EXRPC_CALL_ATTRIBUTES_V1_W *)RpcCallAttributes;
+    EXRPC_ANSI_NAME server, client;
+    ULONG serverWideBytes = 0, clientWideBytes = 0;
+    RPC_STATUS status, conversion;
+
+    if (attributes == NULL || IsBadReadPtr(attributes, (ULONG_PTR)sizeof(*attributes))) return RPC_S_INVALID_ARG;
+    if (!PrepareAnsiName(&client, (attributes->Flags & EXRPC_QUERY_CLIENT_PRINCIPAL_NAME) != 0,
+                         attributes->ClientPrincipalNameBufferLength, attributes->ClientPrincipalName))
+        return EXRPC_ERROR_OUTOFMEMORY;
+    if (!PrepareAnsiName(&server, (attributes->Flags & EXRPC_QUERY_SERVER_PRINCIPAL_NAME) != 0,
+                         attributes->ServerPrincipalNameBufferLength, attributes->ServerPrincipalName)) {
+        ReleaseAnsiName(&client);
+        return EXRPC_ERROR_OUTOFMEMORY;
+    }
+
+    /* The block lent to the Unicode call. */
+    if (server.Asked) {
+        wide->ServerPrincipalNameBufferLength = server.AnsiBufferLength * 2;
+        wide->ServerPrincipalName = server.WideBuffer;
+    }
+    if (client.Asked) {
+        wide->ClientPrincipalNameBufferLength = client.AnsiBufferLength * 2;
+        wide->ClientPrincipalName = client.WideBuffer;
+    }
+    status = ExRpcrt4_RpcServerInqCallAttributesW(ClientBinding, RpcCallAttributes);
+
+    /* And given back. */
+    if (client.Asked) {
+        clientWideBytes = wide->ClientPrincipalNameBufferLength;
+        attributes->ClientPrincipalNameBufferLength = client.AnsiBufferLength;
+        attributes->ClientPrincipalName = client.AnsiBuffer;
+    }
+    if (server.Asked) {
+        serverWideBytes = wide->ServerPrincipalNameBufferLength;
+        attributes->ServerPrincipalNameBufferLength = server.AnsiBufferLength;
+        attributes->ServerPrincipalName = server.AnsiBuffer;
+    }
+    if (status == RPC_S_OK || status == EXRPC_ERROR_MORE_DATA) {
+        if (server.Asked) {
+            conversion = ConvertAnsiName(&server, serverWideBytes, &attributes->ServerPrincipalNameBufferLength);
+            if (conversion != RPC_S_OK) status = conversion;
+        }
+        if (client.Asked) {
+            conversion = ConvertAnsiName(&client, clientWideBytes, &attributes->ClientPrincipalNameBufferLength);
+            if (conversion != RPC_S_OK) status = conversion;
+        }
+    }
+    ReleaseAnsiName(&server);
+    ReleaseAnsiName(&client);
+    return status;
 }
 
 /*===========================================================================

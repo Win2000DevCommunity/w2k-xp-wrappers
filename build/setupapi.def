@@ -11,3 +11,19 @@ EXPORTS
     DuplicateString@4
     MyFree@4
     MyMalloc@4
+    SetupDiGetClassDevsW@16
+    SetupDiEnumDeviceInfo@12
+    SetupDiOpenDevRegKey@24
+    SetupDiDestroyDeviceInfoList@4
+    MyGetFileTitle@4
+    ConcatenatePaths@16
+    FileExists@8
+    CaptureAndConvertAnsiArg@8
+    SetupOpenInfFileW@16
+    SetupCloseInfFile@4
+    SetupGetInfInformationW@20
+    SetupQueryInfFileInformationW@20
+    SetupQueryInfOriginalFileInformationW@16
+    InfIsFromOemLocation@8
+    VerifyFile@48
+    VerifyCatalogFile@4

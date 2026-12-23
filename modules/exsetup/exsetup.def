@@ -23,3 +23,10 @@ EXPORTS
     pSetupInstallCatalog=ExSetuppSetupInstallCatalog
     ; --- the driver-signing policy channel (exsetup_policy.c) ---
     pSetupGetRealSystemTime=ExSetuppSetupGetRealSystemTime
+    ; --- third-party INFs (exsetup_oeminf.c): Windows XP's removal of an OEM
+    ;     INF with its catalog, and its INF signature query (Kaspersky
+    ;     Anti-Virus 2019's driver installers) ---
+    SetupUninstallOEMInfW=ExSetupSetupUninstallOEMInfW
+    SetupUninstallOEMInfA=ExSetupSetupUninstallOEMInfA
+    SetupVerifyInfFileW=ExSetupSetupVerifyInfFileW
+    SetupVerifyInfFileA=ExSetupSetupVerifyInfFileA

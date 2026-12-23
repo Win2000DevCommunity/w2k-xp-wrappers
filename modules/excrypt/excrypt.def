@@ -23,3 +23,7 @@ EXPORTS
     CryptBinaryToStringW=ExCryptBinaryToStringW
     CryptStringToBinaryA=ExCryptStringToBinaryA
     CryptStringToBinaryW=ExCryptStringToBinaryW
+
+    ; --- the Subject Interface Package of a catalog member, Windows XP's
+    ;     (excrypt_sip.c; Kaspersky Anti-Virus 2019's crpthlpr.ppl) ---
+    CryptSIPRetrieveSubjectGuidForCatalogFile=ExCryptSIPRetrieveSubjectGuidForCatalogFile

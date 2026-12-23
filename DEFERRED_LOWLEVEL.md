@@ -2683,6 +2683,93 @@ Windows 2000's 0x400; presented as Windows XP SP3, 0x300 -- 18 of 18 both ways. 
 then exits 3010 (installed, restart needed), and the whole .NET Framework 3.5 SP1 setup exits 0 (see the .NET
 section below).
 
+### B32. Kaspersky Anti-Virus 2019's user-mode needs from Windows XP -- DONE (ExKernel, ExCrypt, ExRpcrt4, ExSetup, ExNtdll, 2026-12-23)
+**Symptom:** the programs, plug-ins and setup libraries of Kaspersky Anti-Virus 19.0.0.1088 (its kernel side is A21 / A22)
+import functions Windows 2000 does not have -- and a module that imports a name its DLL lacks does not load at all:
+ntdll's **NtCreateKeyedEvent** (and the other keyed-event services), psapi's **EnumPageFilesA** (the plug-in bl.ppl),
+rpcrt4's **RpcServerInqCallAttributesA** (prremote.dll, the setup's custom-action library, ztuu_utility.exe),
+setupapi's **SetupUninstallOEMInfW** and **SetupVerifyInfFileW** (drvinst.dll, the MSI's driver-installation custom
+action) and crypt32's **CryptSIPRetrieveSubjectGuidForCatalogFile** (crpthlpr.ppl; Windows XP exports it at ordinal
+1206). Found by reading every import table of the extracted product; msi's ordinal 281 (MsiSetExternalUIRecord) is
+in ExWrapper's Windows Installer 4.5, and the remaining names are Windows Vista's, which the product looks up at run
+time only.
+
+**How:** each is Windows XP SP3's code, read with REA's Ghidra and Windows XP's symbols, and each family completed
+(the A and W forms, the Zw aliases):
+* **ntdll's keyed events:** ExNtdll had them (the rendezvous on Windows 2000's primitives); the augmented ntdll now
+  forwards NtCreateKeyedEvent and NtOpenKeyedEvent and the Zw aliases of all four services.
+* **psapi's EnumPageFilesW / A** (`exkernel_psapi.c`, psapi 76BF3FE1 / 76BF4150): SystemPageFileInformation
+  (class 18) in a buffer that grows as XP's grows, an ENUM_PAGE_FILE_INFORMATION per page file and the name from
+  its drive letter on (the kernel names it `\??\C:\pagefile.sys`), the callback's answer not looked at -- XP's
+  walk, bounds included; the A form converts each name (the system's ANSI code page, sized for a double-byte code
+  page, where XP sizes one byte per character).
+* **crypt32's CryptSIPRetrieveSubjectGuidForCatalogFile** (`excrypt_sip.c`, crypt32 77AEE94F): the subject package a
+  catalog member is hashed with -- the PE package for a PE image, the cabinet package for "MSCF", the flat package
+  for anything else (and for a file of fewer than 4 bytes) --, by name or by handle, XP's errors.
+* **rpcrt4's RpcServerInqCallAttributesA** (`exrpcrt4.c`, rpcrt4 77EBBFA1): XP's wrapper of the W form -- Unicode
+  buffers for the principal names asked for, the lengths given back, the names converted --; the W form now answers
+  RPC_S_NO_CALL_ACTIVE and RPC_S_INVALID_BINDING as XP's does.
+* **setupapi's SetupUninstallOEMInfW / A** (`exsetup_oeminf.c`, setupapi 7794BD59): XP's checks (flags,
+  Reserved, a path), the INF found in the INF folder, kept while a device uses it (pAnyDeviceUsingInf: SetupDi's
+  device list, each device's driver key) unless SUOI_FORCEDELETE, its catalog removed from the catalog database
+  (pSetupUninstallCatalog: CryptCATAdminRemoveCatalog), the .inf and its .pnf deleted.
+* **setupapi's SetupVerifyInfFileW / A** (`exsetup_oeminf.c`, setupapi 7798579F / 77986D81): the INF found along
+  the INF search path or made a full path, loaded, its original name and catalog read
+  (SetupQueryInfOriginalFileInformationW), then Windows XP's VerifyDeviceInfFile and its **_VerifyFile** (779734E4)
+  ported over wintrust's catalog database: the INF's hash, each catalog holding it (for an INF of the INF folder:
+  the catalog installed with it, or -- one of Windows's own INFs -- every catalog but the ones copied in with OEM
+  INFs), the driver-signing policy (WinVerifyTrust, DRIVER_ACTION_VERIFY) giving the signer's name and version;
+  for an INF elsewhere, its catalog beside it, whose own signature is verified first. Windows 2000's own VerifyFile
+  is not used: it ends, when no catalog verifies the file, with the file's own embedded signature -- for an INF,
+  TRUST_E_SUBJECT_FORM_UNKNOWN -- where Windows XP's call passes VERIFY_FILE_IGNORE_SELFSIGNED and answers the
+  catalog database's error, ERROR_NOT_FOUND. Exceptions in the frame answer as XP's (ERROR_INVALID_DATA in the W
+  form). The **A form is Windows XP SP3's as it is**: it keeps the W form's BOOL in its error variable, so an INF the
+  W form verifies answers FALSE with last error 1 (the caller's block untouched), a wrong cbSize TRUE with last
+  error 0 -- measured on Windows XP SP3, and kept, so that a program meets on Windows 2000 what it met on Windows XP.
+
+**Validation.** KAVUTEST (`test/kavusertest.c`): the page files by both forms (the callback's FALSE not ending the
+walk), the three subject packages and the errors, the RPC attributes outside a call, SetupVerifyInfFile's checks,
+machine.inf verified with its catalog and signer, the A form's answers, an unreadable block, a missing INF, an OEM
+INF no catalog holds (FALSE, ERROR_NOT_FOUND, no catalog), SetupUninstallOEMInf's checks and a test INF copied in
+with SetupCopyOEMInfW and removed (.inf and .pnf gone), a keyed event made and released with no waiter. Windows XP
+SP3: 42 of 42 (the A form's answers measured there first); Windows 2000 with ExWrapper (the package installed over
+the acceptance image): 42 of 42, every value as Windows XP's -- the OEM INF no catalog holds ERROR_NOT_FOUND on both
+(Windows 2000's own VerifyFile had answered TRUST_E_SUBJECT_FORM_UNKNOWN), machine.inf's signer the catalog's own
+("Microsoft Windows 2000 Publisher", version 2:5.0, where Windows XP's catalog names its own).
+
+### B33. A service registered as "NT AUTHORITY\LocalService" or "NT AUTHORITY\NetworkService" starts at its first StartService -- DONE (ExAdvapi, 2026-12-23)
+**Symptom:** acceptance run #99 (the build that made ExNtos.sys a boot driver): SVCPROFT's LocalService service
+failed with ERROR_SERVICE_DEPENDENCY_FAIL (1068) at every one of its twenty starts over ten seconds, while the
+NetworkService service, made the same way a moment later, started; runs #96 to #98 had passed.
+
+**Cause (services.exe 5.0.2195.6700, read with its symbols -- the PDB mapped through the .DBG's OMAP; Update
+Rollup 1's 7035 takes the same path).** Windows 2000's service controller decides about Net Logon at the first
+start, and for good. RStartServiceW -> ScStartServiceAndDependencies -> ScSetServiceStartRequest marks the service
+and its start dependencies and then calls **ScCheckNetLogonDepend**, which reads ObjectName from the registry and,
+for any account other than "LocalSystem" not written in the ".\" form, sets NetLogon's start request and links a
+DEPEND_RECORD of type 0x80 (a service dependency) on the NetLogon record into the service's start-dependency list
+in memory. ScDependenciesStarted finds NetLogon stopped: 1068. The record stays -- a later start, with the
+ObjectName rewritten meanwhile, walks the same list and fails the same way until the service controller restarts
+(only ScDeleteStartDependencies, when the dependencies are reconfigured, removes it). ExWrapper wrote the ".\" form
+from a watcher of the service database (ExSvcHost, the service-accounts section below), and that is a race: a
+program that creates a service and starts it at once can reach StartService before the watcher's pass reaches the
+new key -- the test's first StartService did, in a build whose boot took a different course.
+
+**Fix (`modules/exadvapi/exadvapi_svcacct.c`).** advapi32's own **CreateServiceW / A, ChangeServiceConfigW / A and
+StartServiceW / A** are repointed at ExAdvapi (ADVAPI32_SERVICE_REDIRECTS entries 3..8 in
+`tools/augment_sysrepl_office.py`, the originals at advapi32's ordinal-only aliases 1163..1168), which write the
+".\" form before the service controller can start the service: CreateService for the service it made, before it
+returns the handle; ChangeServiceConfig (it knows its service only by its handle) and StartService (for services
+registered by any other means -- a .reg import, a setup that writes the key itself) with one pass over the service
+database before the call. Calls about every other account go to the originals untouched, and the caller's last
+error is the original's. The watcher stays for the starts that never come through advapi32 (an automatic start at
+the next boot), and is now race-free itself: its notification is armed before each pass and waited for after it, so
+a change made during a pass is seen.
+
+**Validation.** SVCPROFT's new check **svc-start-first**: the first StartService, called right after CreateService,
+starts the service. Windows XP SP3: 34 of 34; Windows 2000 with ExWrapper (the package installed over the
+acceptance image of run #99): 34 of 34, both services started by their first StartService.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -4139,8 +4226,10 @@ but to present the ObjectName in the form the stock SCM already handles.
 **ExSvcAcctd.exe** does exactly this: after `ExRegisterServiceAccounts()` (ProfileList
 footprint + `SeServiceLogonRight`), `ExWatchServiceAccountNames()` watches the service
 database and rewrites any account-service `ObjectName` from `NT AUTHORITY\<account>`
-to `.\<account>` the moment it appears -- before the installer's `StartService` call
-(an installer registers, then starts moments later, so the watcher wins the race).
+to `.\<account>` when it appears. (A watcher alone races with a program that registers a
+service and starts it at once, and Windows 2000's service controller keeps the Net Logon dependency it adds at a
+first start; since 2026-12-23 advapi32's CreateService, ChangeServiceConfig and StartService write the ".\" form
+before the controller can start the service -- B33.)
 Office 2010's `osppsvc`, registered by its MSI as `NT AUTHORITY\NetworkService`, is
 converted to `.\NetworkService` and the stock SCM then starts the real service under
 the genuine **S-1-5-20** token minted by ExW2kSvc. Verified live: `osppsvc` runs as

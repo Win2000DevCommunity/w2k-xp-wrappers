@@ -165,7 +165,7 @@ TABLE_ROW_MODULES = {
     'ExOleaut': 'ExOleaut.dll', 'ExUrlmon': 'ExUrlmon.dll', 'ExCrypt': 'ExCrypt.dll',
     'ExNls': 'ExNls.dll', 'ExDbghelp': 'ExDbghelp.dll', 'ExSpool': 'ExSpool.dll',
     'ExAds': 'ExAds.dll', 'ExHid': 'ExHid.dll', 'ExVersion': 'ExVersion.dll',
-    'ExW2kSvc': 'ExW2kSvc.dll', 'ExTrust': 'ExTrust.dll',
+    'ExW2kSvc': 'ExW2kSvc.dll', 'ExTrust': 'ExTrust.dll', 'ExRpcrt4': 'ExRpcrt4.dll',
 }
 
 MARKER_BEGIN = '<!-- function-inventory:%s:begin (written by tools/function_inventory.py) -->'

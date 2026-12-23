@@ -74,7 +74,7 @@ exnls:ExNls:0x5C100000
 exgdi:ExGdi:0x5C140000
 exshell:ExShell:0x5C180000
 exshlwap:ExShlwap:0x5C1C0000
-exsetup:ExSetup:0x5C200000:setupapi.lib,wintrust.lib
+exsetup:ExSetup:0x5C200000:setupapi.lib,wintrust.lib,crypt32.lib
 exmsvcrt:ExMsvcrt:0x5C240000:msvcrt.lib
 excomctl:ExComctl:0x5C280000
 exwsock:ExWsock:0x5C2C0000:msvcrt.lib
@@ -1053,6 +1053,17 @@ PES="$PES logonuserextest.exe"
 clang $CFLAGS ../test/kernelversiontest.c -o kernelversiontest.obj
 lld-link $LDEXE kernelversiontest.obj kernel32.lib user32.lib version.lib advapi32.lib /out:kernelversiontest.exe
 PES="$PES kernelversiontest.exe"
+
+# KAVUTEST.EXE (test/kavusertest.c): the Windows XP user-mode functions
+# Kaspersky Anti-Virus 2019 imports and Windows 2000 lacks -- psapi's
+# EnumPageFilesW / A, crypt32's CryptSIPRetrieveSubjectGuidForCatalogFile,
+# rpcrt4's RpcServerInqCallAttributesA, setupapi's SetupVerifyInfFileW / A and
+# SetupUninstallOEMInfW / A (a test INF copied in and removed), ntdll's
+# NtCreateKeyedEvent -- each taken from its system DLL by name; the same
+# answers on Windows XP SP3 and on Windows 2000 with ExWrapper.
+clang $CFLAGS ../test/kavusertest.c -o kavusertest.obj
+lld-link $LDEXE kavusertest.obj kernel32.lib /out:kavusertest.exe
+PES="$PES kavusertest.exe"
 
 # MSIUI.EXE (test/msiuitest.c): Windows Installer's external user interface --
 # the messages an installation run in the Windows Installer service sends back

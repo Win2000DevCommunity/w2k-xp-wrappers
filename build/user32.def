@@ -122,3 +122,5 @@ SetTimer@16
 KillTimer@8
 LoadIconW@8
 MB_GetString@4
+CharLowerW@4
+CharNextW@4

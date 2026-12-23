@@ -1,0 +1,7 @@
+; crypt32.def -- import library for crypt32.dll: the certificate functions
+; Windows 2000's crypt32 exports that ExSetup builds on (the signer's
+; certificate context the driver-signing policy hands back, freed after
+; WinVerifyTrust). Append new names at the end (stdcall names carry @N).
+LIBRARY crypt32.dll
+EXPORTS
+    CertFreeCertificateContext@4

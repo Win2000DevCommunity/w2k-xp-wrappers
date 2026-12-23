@@ -193,7 +193,6 @@ __declspec(dllimport) BOOL  WINAPI AccessCheck(PVOID descriptor, HANDLE clientTo
                                                BOOL *accessStatus);
 __declspec(dllimport) HANDLE WINAPI GetCurrentThread(void);
 __declspec(dllimport) BOOL  WINAPI CloseHandle(HANDLE handle);
-__declspec(dllimport) PVOID WINAPI MyMalloc(DWORD size);                /* Windows XP: pSetupMalloc */
 
 BOOL WINAPI ExSetuppSetupIsUserAdmin(void)
 {

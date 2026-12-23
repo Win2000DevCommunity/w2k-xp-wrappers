@@ -45,6 +45,13 @@
   Manager as a service of the account (CreateService with
   "NT AUTHORITY\LocalService" / "NT AUTHORITY\NetworkService", no password,
   as a program's setup registers one):
+    svc-start-first          the first StartService, called right after
+                             CreateService, starts it (Windows 2000's
+                             service controller links a Net Logon
+                             dependency into the service at its first
+                             start unless the account is already in the
+                             ".\" form; ExAdvapi's CreateService writes
+                             that form before it returns);
     svc-token-user           the process runs as the account;
     svc-local-appdata-token  SHGetFolderPath(CSIDL_LOCAL_APPDATA) with the
                              account's token -- what WPF's setup asks --
@@ -988,10 +995,14 @@ static int ReportServiceLog(const TEST_ACCOUNT *account, const WCHAR *logPath)
    converted its account to the local form (the start then fails with
    ERROR_SERVICE_DEPENDENCY_FAIL: Windows 2000's controller adds Net Logon to
    a service of a domain-style account). */
-static BOOL StartTestService(SC_HANDLE_ service, DWORD *lastError)
+/* Start the service, retrying while the service controller reports a
+   dependency failure; *attemptsUsed tells how many StartService calls it
+   took (svc-start-first wants one). */
+static BOOL StartTestService(SC_HANDLE_ service, DWORD *lastError, int *attemptsUsed)
 {
     int attempt;
     for (attempt = 0; attempt < START_ATTEMPTS; attempt++) {
+        *attemptsUsed = attempt + 1;
         if (StartServiceW(service, 0, NULL)) { *lastError = 0; return TRUE; }
         *lastError = GetLastError();
         if (*lastError != ERROR_SERVICE_DEPENDENCY_FAIL_) return FALSE;
@@ -1008,7 +1019,7 @@ static void CheckProfileAsAccount(const TEST_ACCOUNT *account, DWORD accountNumb
     DWORD error = 0, started = GetTickCount(), length;
     WCHAR number[2];
     BOOL running;
-    int attempt;
+    int attempt, startAttempts = 0;
 
     /* The service runs a copy of this program in the account's profile folder
        (which the account can read wherever this program was started from),
@@ -1056,12 +1067,18 @@ static void CheckProfileAsAccount(const TEST_ACCOUNT *account, DWORD accountNumb
         BeginVerdict(FALSE, "svc-create", account);
         Put("CreateService as "); PutWide(account->serviceAccount); Put(" failed, error "); PutUnsigned(error);
         EndLine();
-    } else if (!StartTestService(service, &error)) {
+    } else if (!StartTestService(service, &error, &startAttempts)) {
         BeginVerdict(FALSE, "svc-start", account);
         Put("StartService failed, error "); PutUnsigned(error);
+        Put(" ("); PutUnsigned((DWORD)startAttempts); Put(" attempts)");
         EndLine();
     } else {
         BOOL queried;
+        BeginVerdict(startAttempts == 1, "svc-start-first", account);
+        if (startAttempts == 1) Put("the first StartService, right after CreateService, started it");
+        else { Put("started only at attempt "); PutUnsigned((DWORD)startAttempts);
+               Put(" (the earlier ones: ERROR_SERVICE_DEPENDENCY_FAIL)"); }
+        EndLine();
         do {
             Sleep(250);
             queried = QueryServiceStatus(service, &status);

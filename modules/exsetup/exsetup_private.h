@@ -84,6 +84,7 @@ typedef struct _EXS_GUID {                     /* GUID                         *
 __declspec(dllimport) DWORD WINAPI pSetupGetGlobalFlags(void);
 __declspec(dllimport) PWSTR WINAPI DuplicateString(PCWSTR source);      /* Windows XP: pSetupDuplicateString */
 __declspec(dllimport) VOID  WINAPI MyFree(PVOID block);                 /* Windows XP: pSetupFree            */
+__declspec(dllimport) PVOID WINAPI MyMalloc(DWORD size);                /* Windows XP: pSetupMalloc          */
 
 /* Store setupapi's global flags word through Windows 2000's own
    pSetupSetGlobalFlags (the original, not the repointed name; exsetup.c). */

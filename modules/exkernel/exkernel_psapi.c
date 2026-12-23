@@ -1,8 +1,10 @@
 /*===========================================================================
-  exkernel_psapi.c -- Windows XP's GetPerformanceInfo and
+  exkernel_psapi.c -- Windows XP's GetPerformanceInfo,
                       GetProcessImageFileNameW / GetProcessImageFileNameA
-                      (psapi.dll) for Windows 2000. The image file names are
-                      at the end of this file (DEFERRED_LOWLEVEL.md, A14).
+                      and EnumPageFilesW / EnumPageFilesA (psapi.dll) for
+                      Windows 2000. The image file names follow
+                      GetPerformanceInfo (DEFERRED_LOWLEVEL.md, A14), the
+                      page files end the file.
 
   Windows XP added GetPerformanceInfo to psapi; Windows 2000's psapi does not
   have it. Chromium Embedded (Steam's web helper) looks it up at run time for
@@ -70,6 +72,8 @@ typedef NTSTATUS (WINAPI *PFN_NtQuerySystemInformation)(ULONG informationClass, 
 
 __declspec(dllimport) PVOID WINAPI LocalAlloc(UINT flags, SIZE_T bytes);
 __declspec(dllimport) PVOID WINAPI LocalFree(PVOID memory);
+__declspec(dllimport) DWORD WINAPI GetLastError(void);
+__declspec(dllimport) VOID  WINAPI SetLastError(DWORD errorCode);
 
 static ULONG FieldAt(const BYTE *information, ULONG offset)
 {
@@ -305,4 +309,163 @@ DWORD WINAPI ExKernelGetProcessImageFileNameA(HANDLE hProcess, LPSTR lpImageFile
     written = ExCoreWideToAnsi(name->Buffer, (INT)name->Length, lpImageFileName, (INT)nSize);
     LocalFree(name);
     return written != 0 ? (DWORD)written - 1 : 0;
+}
+
+/*===========================================================================
+  EnumPageFilesW / EnumPageFilesA
+
+  Windows XP added both to psapi; Windows 2000's psapi has neither.
+  Kaspersky Anti-Virus 2019's plug-in bl.ppl imports the A form. Windows
+  XP's (psapi 5.1.2600.5512, reverse engineered with REA's Ghidra), step for
+  step:
+    W * SystemPageFileInformation (class 18) in a LocalAlloc'd buffer that
+        starts at 4 KB and grows to the size the kernel asks for (or by 4 KB)
+        while the answer is STATUS_INFO_LENGTH_MISMATCH; a buffer that cannot
+        be allocated: STATUS_INSUFFICIENT_RESOURCES as the last error, any
+        other failure its status, FALSE;
+      * the page files entry by entry -- an entry is read while more than 24
+        bytes (one SYSTEM_PAGEFILE_INFORMATION) of the returned length
+        remain, and the walk ends at an entry with no next one or whose next
+        one lies beyond what remains (Windows XP's own bounds, kept): an
+        ENUM_PAGE_FILE_INFORMATION (cb = 20, Reserved 0, the entry's total
+        size, pages in use and peak use, in pages), and the file's name from
+        the character before its first ':' on -- the kernel names a page file
+        "\??\C:\pagefile.sys", the callback gets "C:\pagefile.sys" -- a name
+        without a drive letter is passed over;
+      * the callback's answer does not end the walk (Windows XP's does not
+        look at it); TRUE.
+    A * EnumPageFilesW with a routine of its own that converts each name to
+        the system's ANSI code page and calls the caller's routine with it;
+        a name that cannot be converted (or memory for it) is passed over,
+        and once the walk is done its error becomes the last error and the
+        answer FALSE (a later such error replaces an earlier one, as in
+        Windows XP).
+        Windows XP sizes the ANSI name as one byte per UTF-16 unit, so on a
+        double-byte code page (Japanese, Chinese, Korean Windows 2000) a name
+        with non-ASCII characters would not convert; here the buffer is the
+        size the conversion asks for, so the same names convert on every
+        language of Windows 2000 (for ASCII names, every page file named by
+        Windows itself, the result is XP's).
+===========================================================================*/
+#define SYSTEM_PAGEFILE_INFORMATION_CLASS   18
+#define PAGEFILE_LIST_FIRST_BYTES           0x1000
+#define PAGEFILE_LIST_GROWTH_BYTES          0x1000
+#define PAGEFILE_ENTRY_BYTES                0x18     /* SYSTEM_PAGEFILE_INFORMATION */
+
+/* SYSTEM_PAGEFILE_INFORMATION (Windows 2000 and XP, x86). */
+typedef struct {
+    ULONG          NextEntryOffset;
+    ULONG          TotalSize;               /* pages */
+    ULONG          TotalInUse;              /* pages */
+    ULONG          PeakUsage;               /* pages */
+    /* PageFileName, a UNICODE_STRING: "\??\C:\pagefile.sys", its characters
+       (NUL-terminated) in the same buffer */
+    USHORT         PageFileNameLength;      /* bytes */
+    USHORT         PageFileNameMaximumLength;
+    WCHAR         *PageFileNameBuffer;
+} EX_SYSTEM_PAGEFILE_INFORMATION;
+
+/* ENUM_PAGE_FILE_INFORMATION (psapi.h). */
+typedef struct {
+    DWORD  cb;
+    DWORD  Reserved;
+    SIZE_T TotalSize;
+    SIZE_T TotalInUse;
+    SIZE_T PeakUsage;
+} EX_ENUM_PAGE_FILE_INFORMATION;
+
+typedef BOOL (WINAPI *EX_ENUM_PAGE_FILE_CALLBACKW)(LPVOID context, EX_ENUM_PAGE_FILE_INFORMATION *information,
+                                                   LPCWSTR fileName);
+typedef BOOL (WINAPI *EX_ENUM_PAGE_FILE_CALLBACKA)(LPVOID context, EX_ENUM_PAGE_FILE_INFORMATION *information,
+                                                   LPCSTR fileName);
+
+/* The first ':' of a NUL-terminated name (wcschr, as Windows XP's walk). */
+static const WCHAR *FirstColon(const WCHAR *name)
+{
+    for (; *name != 0; name++)
+        if (*name == L':') return name;
+    return NULL;
+}
+
+BOOL WINAPI ExKernelEnumPageFilesW(EX_ENUM_PAGE_FILE_CALLBACKW callback, LPVOID context)
+{
+    PFN_NtQuerySystemInformation query =
+        (PFN_NtQuerySystemInformation)ExCoreGetNtRoutine("NtQuerySystemInformation");
+    ULONG listBytes = PAGEFILE_LIST_FIRST_BYTES, remainingBytes = 0;
+    BYTE *list, *entry;
+    NTSTATUS status;
+
+    if (query == NULL) return FailWith(STATUS_INSUFFICIENT_RESOURCES_);    /* every Windows 2000 ntdll has it */
+    for (;;) {
+        list = (BYTE *)LocalAlloc(0, listBytes);
+        if (list == NULL) return FailWith(STATUS_INSUFFICIENT_RESOURCES_);
+        status = query(SYSTEM_PAGEFILE_INFORMATION_CLASS, list, listBytes, &remainingBytes);
+        if (status >= 0) break;
+        LocalFree(list);
+        if (status != STATUS_INFO_LENGTH_MISMATCH_) return FailWith(status);
+        listBytes = (listBytes < remainingBytes) ? remainingBytes : listBytes + PAGEFILE_LIST_GROWTH_BYTES;
+    }
+
+    entry = list;
+    while (remainingBytes > PAGEFILE_ENTRY_BYTES) {
+        const EX_SYSTEM_PAGEFILE_INFORMATION *pageFile = (const EX_SYSTEM_PAGEFILE_INFORMATION *)entry;
+        EX_ENUM_PAGE_FILE_INFORMATION information;
+        const WCHAR *colon = pageFile->PageFileNameBuffer != NULL ? FirstColon(pageFile->PageFileNameBuffer) : NULL;
+        information.cb = sizeof(information);
+        information.Reserved = 0;
+        information.TotalSize = pageFile->TotalSize;
+        information.TotalInUse = pageFile->TotalInUse;
+        information.PeakUsage = pageFile->PeakUsage;
+        if (colon != NULL && colon > pageFile->PageFileNameBuffer)
+            callback(context, &information, colon - 1);              /* the drive letter on */
+        if (pageFile->NextEntryOffset == 0 || remainingBytes < pageFile->NextEntryOffset) break;
+        remainingBytes -= pageFile->NextEntryOffset;
+        entry += pageFile->NextEntryOffset;
+    }
+    LocalFree(list);
+    return TRUE;
+}
+
+/* EnumPageFilesA's own routine and what it carries (Windows XP's layout:
+   the caller's context, the caller's routine, the error to report). */
+typedef struct {
+    LPVOID                      CallerContext;
+    EX_ENUM_PAGE_FILE_CALLBACKA CallerRoutine;
+    DWORD                       Error;
+} EX_PAGE_FILE_ANSI_WALK;
+
+static BOOL WINAPI CallWithAnsiName(LPVOID context, EX_ENUM_PAGE_FILE_INFORMATION *information, LPCWSTR fileName)
+{
+    EX_PAGE_FILE_ANSI_WALK *walk = (EX_PAGE_FILE_ANSI_WALK *)context;
+    INT ansiBytes = ExCoreWideToAnsi(fileName, -1, NULL, 0);
+    LPSTR ansiName;
+    BOOL answer = FALSE;
+    if (ansiBytes == 0) {
+        walk->Error = GetLastError();
+        return FALSE;
+    }
+    ansiName = (LPSTR)LocalAlloc(0, (SIZE_T)ansiBytes);
+    if (ansiName == NULL) {
+        walk->Error = ExCoreSetLastErrorFromNtStatus(STATUS_INSUFFICIENT_RESOURCES_);
+        return FALSE;
+    }
+    if (ExCoreWideToAnsi(fileName, -1, ansiName, ansiBytes) == 0) walk->Error = GetLastError();
+    else answer = walk->CallerRoutine(walk->CallerContext, information, ansiName);
+    LocalFree(ansiName);
+    return answer;
+}
+
+BOOL WINAPI ExKernelEnumPageFilesA(EX_ENUM_PAGE_FILE_CALLBACKA callback, LPVOID context)
+{
+    EX_PAGE_FILE_ANSI_WALK walk;
+    BOOL answer;
+    walk.CallerContext = context;
+    walk.CallerRoutine = callback;
+    walk.Error = 0;
+    answer = ExKernelEnumPageFilesW(CallWithAnsiName, &walk);
+    if (answer && walk.Error != 0) {
+        SetLastError(walk.Error);
+        return FALSE;
+    }
+    return answer;
 }

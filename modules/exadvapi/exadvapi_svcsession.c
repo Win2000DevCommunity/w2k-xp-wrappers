@@ -110,6 +110,9 @@ typedef BOOL   (WINAPI *PFN_SetServiceStatus)(HANDLE statusHandle, EXSVC_SERVICE
 ---------------------------------------------------------------------------*/
 #define EXSVC_FIRST_ALIAS_ORDINAL 1160
 
+/* Entries 3..8 of ADVAPI32_SERVICE_REDIRECTS (CreateService,
+   ChangeServiceConfig, StartService) belong to exadvapi_svcacct.c, which
+   reaches their originals the same way. */
 typedef enum {
     NativeSetServiceStatus = 0,                    /* ADVAPI32_SERVICE_REDIRECTS index 0 */
     NativeRegisterServiceCtrlHandlerExW,           /* index 1 */

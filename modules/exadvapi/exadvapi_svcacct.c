@@ -57,6 +57,14 @@ __declspec(dllimport) LONG  WINAPI RegNotifyChangeKeyValue(HANDLE hKey, BOOL wat
                                                            HANDLE event, BOOL async);
 __declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE h);
+__declspec(dllimport) HANDLE WINAPI CreateEventW(void *security, BOOL manualReset, BOOL initialState,
+                                                const WCHAR *name);
+__declspec(dllimport) DWORD  WINAPI WaitForSingleObject(HANDLE object, DWORD milliseconds);
+__declspec(dllimport) DWORD  WINAPI GetLastError(void);
+__declspec(dllimport) VOID   WINAPI SetLastError(DWORD error);
+__declspec(dllimport) int    WINAPI MultiByteToWideChar(UINT codePage, DWORD flags, const char *source,
+                                                       int sourceLength, WCHAR *target, int targetLength);
+__declspec(dllimport) LONG   WINAPI InterlockedExchange(LONG volatile *target, LONG value);
 __declspec(dllimport) VOID   WINAPI GetSystemTimeAsFileTime(FILETIME *time);
 __declspec(dllimport) DWORD  WINAPI GetFileAttributesW(const WCHAR *path);
 
@@ -676,6 +684,41 @@ static BOOL ExWideEqualCI(const WCHAR *a, const WCHAR *b)
   effect on the next start. Idempotent: services already local, or not account
   services, are left untouched. Returns the number rewritten.
 ===========================================================================*/
+/* The ".\" local form of a full account moniker, or NULL when the name is
+   neither "NT AUTHORITY\NetworkService" nor "NT AUTHORITY\LocalService". */
+static const WCHAR *DotFormOfAccount(const WCHAR *account)
+{
+    if (ExWideEqualCI(account, kNtAuthNetwork)) return kDotNetwork;
+    if (ExWideEqualCI(account, kNtAuthLocal))   return kDotLocal;
+    return NULL;
+}
+
+/* Normalize one service of the service database: when its ObjectName is a
+   full account moniker, write the ".\" form over it. TRUE when it rewrote. */
+static BOOL NormalizeAccountService(HANDLE servicesKey, const WCHAR *serviceName)
+{
+    HANDLE serviceKey = NULL;
+    WCHAR  objectName[128];
+    DWORD  objectNameBytes = (DWORD)sizeof(objectName) - (DWORD)sizeof(WCHAR);   /* room for a terminator */
+    DWORD  type = 0;
+    const WCHAR *dotForm = NULL;
+    BOOL   rewritten = FALSE;
+
+    if (RegOpenKeyExW(servicesKey, serviceName, 0, EX_KEY_QUERY_SET, &serviceKey) != EX_ERROR_SUCCESS)
+        return FALSE;                          /* no access / not a service key */
+    if (RegQueryValueExW(serviceKey, kObjectNameVal, NULL, &type, (BYTE *)objectName,
+                         &objectNameBytes) == EX_ERROR_SUCCESS &&
+        type == EX_REG_SZ && objectNameBytes >= (DWORD)sizeof(WCHAR)) {
+        objectName[objectNameBytes / sizeof(WCHAR)] = 0;           /* guarantee termination */
+        dotForm = DotFormOfAccount(objectName);
+        if (dotForm != NULL)
+            rewritten = RegSetValueExW(serviceKey, kObjectNameVal, 0, EX_REG_SZ,
+                                       (const BYTE *)dotForm, ExWideBytes(dotForm)) == EX_ERROR_SUCCESS;
+    }
+    RegCloseKey(serviceKey);
+    return rewritten;
+}
+
 ULONG WINAPI ExRewriteAccountServicesToDotForm(void)
 {
     HANDLE hServices = NULL;
@@ -687,69 +730,339 @@ ULONG WINAPI ExRewriteAccountServicesToDotForm(void)
     for (;;) {
         WCHAR  svcName[256];
         DWORD  nameLen = 256;
-        HANDLE hSvc = NULL;
         LONG   e = RegEnumKeyExW(hServices, index, svcName, &nameLen, NULL, NULL, NULL, NULL);
         if (e != EX_ERROR_SUCCESS)           /* ERROR_NO_MORE_ITEMS or any error: stop */
             break;
         index++;
-
-        if (RegOpenKeyExW(hServices, svcName, 0, EX_KEY_QUERY_SET, &hSvc) != EX_ERROR_SUCCESS)
-            continue;                          /* no access / not a service key */
-
-        {
-            WCHAR obj[128];
-            DWORD cb = (DWORD)sizeof(obj) - (DWORD)sizeof(WCHAR);   /* reserve a terminator */
-            DWORD type = 0;
-            const WCHAR *dotForm = NULL;
-            if (RegQueryValueExW(hSvc, kObjectNameVal, NULL, &type, (BYTE *)obj, &cb) == EX_ERROR_SUCCESS &&
-                type == EX_REG_SZ && cb >= (DWORD)sizeof(WCHAR)) {
-                obj[cb / sizeof(WCHAR)] = 0;                        /* guarantee termination */
-                if      (ExWideEqualCI(obj, kNtAuthNetwork)) dotForm = kDotNetwork;
-                else if (ExWideEqualCI(obj, kNtAuthLocal))   dotForm = kDotLocal;
-                if (dotForm != NULL) {
-                    RegSetValueExW(hSvc, kObjectNameVal, 0, EX_REG_SZ,
-                                   (const BYTE *)dotForm, ExWideBytes(dotForm));
-                    rewritten++;
-                }
-            }
-        }
-        RegCloseKey(hSvc);
+        if (NormalizeAccountService(hServices, svcName))
+            rewritten++;
     }
 
     RegCloseKey(hServices);
     return rewritten;
 }
 
+/* Normalize the one service named (the key name CreateService was given). */
+static void NormalizeNamedAccountService(const WCHAR *serviceName)
+{
+    HANDLE hServices = NULL;
+    if (serviceName == NULL || serviceName[0] == 0) return;
+    if (RegOpenKeyExW(EX_HKEY_LOCAL_MACHINE, kServicesKey, 0, EX_KEY_READ, &hServices) != EX_ERROR_SUCCESS)
+        return;
+    NormalizeAccountService(hServices, serviceName);
+    RegCloseKey(hServices);
+}
+
 /*===========================================================================
   ExWatchServiceAccountNames -- run the ObjectName normalization continuously.
 
   A one-shot pass cannot catch a service installed later (Office registers
-  osppsvc during setup and starts it moments afterward). This does one pass up
-  front for services already present, then waits on changes to the service
-  database and re-normalizes on each one, so a NetworkService / LocalService
-  service is converted to the ".\" form before it is started. The wait is a
-  synchronous RegNotifyChangeKeyValue, so no event object or extra thread
-  primitive is needed; a host simply calls this on a dedicated thread. It
-  returns only if the service database can no longer be watched.
+  osppsvc during setup and starts it moments afterward). This watches the
+  service database and re-normalizes on each change, so a NetworkService /
+  LocalService service is converted to the ".\" form before it is started; a
+  host simply calls this on a dedicated thread. It returns only if the
+  service database can no longer be watched.
+
+  The notification is armed BEFORE each pass (asynchronously, signalling an
+  event) and waited for after it: CreateService writes a new service's
+  values one after the other, and a pass that runs on the first of them may
+  come before the ObjectName is written -- a change made after the pass and
+  before a re-armed synchronous wait would go unseen until the next change
+  anywhere in the database (a service started in that window failed with
+  ERROR_SERVICE_DEPENDENCY_FAIL). Armed first, every change after the arming
+  signals the event, and the pass sees every change before it.
 ===========================================================================*/
 VOID WINAPI ExWatchServiceAccountNames(void)
 {
-    HANDLE hServices = NULL;
+    HANDLE hServices = NULL, changed;
 
-    ExRewriteAccountServicesToDotForm();          /* convert anything already present */
-
-    if (RegOpenKeyExW(EX_HKEY_LOCAL_MACHINE, kServicesKey, 0, EX_KEY_READ, &hServices) != EX_ERROR_SUCCESS)
+    if (RegOpenKeyExW(EX_HKEY_LOCAL_MACHINE, kServicesKey, 0, EX_KEY_READ, &hServices) != EX_ERROR_SUCCESS) {
+        ExRewriteAccountServicesToDotForm();      /* at least what is there now */
         return;
-
-    for (;;) {
-        /* Synchronous notify: blocks this thread until the service database
-           changes (any service added/removed, or any value set in the subtree),
-           then we re-normalize. */
-        if (RegNotifyChangeKeyValue(hServices, TRUE,
-                EX_REG_NOTIFY_NAME | EX_REG_NOTIFY_LAST_SET, NULL, FALSE) != EX_ERROR_SUCCESS)
-            break;
+    }
+    changed = CreateEventW(NULL, FALSE, FALSE, NULL);    /* auto-reset */
+    if (changed == NULL) {
         ExRewriteAccountServicesToDotForm();
+        RegCloseKey(hServices);
+        return;
     }
 
+    for (;;) {
+        /* Arm (any service added or removed, any value set in the subtree),
+           then normalize, then wait for a change since the arming. */
+        if (RegNotifyChangeKeyValue(hServices, TRUE,
+                EX_REG_NOTIFY_NAME | EX_REG_NOTIFY_LAST_SET, changed, TRUE) != EX_ERROR_SUCCESS)
+            break;
+        ExRewriteAccountServicesToDotForm();
+        if (WaitForSingleObject(changed, 0xFFFFFFFFu /* INFINITE */) != 0 /* WAIT_OBJECT_0 */)
+            break;
+    }
+
+    CloseHandle(changed);
     RegCloseKey(hServices);
+}
+
+/*===========================================================================
+  CreateService, ChangeServiceConfig and StartService: the account monikers
+  normalized before the service controller can start the service.
+
+  Windows 2000's service controller decides about Net Logon at the FIRST
+  start, and for good (services.exe 5.0.2195.6700, symbols mapped through the
+  .DBG's OMAP): RStartServiceW -> ScStartServiceAndDependencies ->
+  ScSetServiceStartRequest marks the service and walks its start dependencies,
+  then calls ScCheckNetLogonDepend, which reads ObjectName from the registry
+  and -- for any account other than "LocalSystem" not written in the ".\"
+  form -- creates a DEPEND_RECORD of type 0x80 (a service dependency) on the
+  NetLogon service record and links it into the service's start-dependency
+  list in memory. ScDependenciesStarted then finds NetLogon stopped and the
+  start fails with ERROR_SERVICE_DEPENDENCY_FAIL. The record stays: a later
+  start, with the ObjectName rewritten meanwhile, walks the same list and
+  fails the same way until the service controller restarts (only
+  ScDeleteStartDependencies, run when the dependencies are reconfigured,
+  removes it).
+
+  So the ".\" form must be in the registry before the first StartService, and
+  a watcher of the service database alone cannot promise that: a program that
+  creates a service and starts it at once (the acceptance test's service, an
+  installer's) can reach StartService before the watcher's pass reaches the
+  new key. Windows XP's service controller takes "NT AUTHORITY\LocalService"
+  and "NT AUTHORITY\NetworkService" as they are; here advapi32's own
+  CreateServiceW/A, ChangeServiceConfigW/A and StartServiceW/A are repointed
+  at ExAdvapi (ADVAPI32_SERVICE_REDIRECTS in tools/augment_sysrepl_office.py)
+  and write the ".\" form synchronously -- CreateService for the service it
+  made, before it returns the handle; ChangeServiceConfig, which knows its
+  service only by handle, and StartService, for services registered by any
+  other means (a .reg import, a setup that writes the key itself), with one
+  pass over the service database before the call. The watcher stays for the
+  services whose start never comes through advapi32 (an automatic start at
+  the next boot).
+
+  Every name and SID involved is invariant on every localized Windows, and the
+  calls about any other account go to the originals untouched. The caller's
+  last-error value is the original's: the normalization keeps it.
+===========================================================================*/
+typedef HANDLE EXSC_HANDLE;
+
+/* The originals: Windows 2000's routines, kept at ordinal-only aliases of the
+   augmented advapi32 (ADVAPI32_SERVICE_FIRST_ALIAS + index; the order is the
+   contract, shared with exadvapi_svcsession.c's first three). */
+#define EXSVCACCT_FIRST_ALIAS_ORDINAL 1160
+
+typedef enum {
+    NativeCreateServiceW = 3,                      /* ADVAPI32_SERVICE_REDIRECTS index 3 */
+    NativeCreateServiceA,                          /* index 4 */
+    NativeChangeServiceConfigW,                    /* index 5 */
+    NativeChangeServiceConfigA,                    /* index 6 */
+    NativeStartServiceW,                           /* index 7 */
+    NativeStartServiceA,                           /* index 8 */
+    NativeAccountServiceRoutineEnd
+} EXSVCACCT_NATIVE_ROUTINE;
+
+#define EXSVCACCT_FIRST_ROUTINE  NativeCreateServiceW
+#define EXSVCACCT_ROUTINE_COUNT  (NativeAccountServiceRoutineEnd - EXSVCACCT_FIRST_ROUTINE)
+
+typedef EXSC_HANDLE (WINAPI *PFN_CREATE_SERVICE_W)(EXSC_HANDLE, const WCHAR *, const WCHAR *, DWORD, DWORD,
+                                                   DWORD, DWORD, const WCHAR *, const WCHAR *, DWORD *,
+                                                   const WCHAR *, const WCHAR *, const WCHAR *);
+typedef EXSC_HANDLE (WINAPI *PFN_CREATE_SERVICE_A)(EXSC_HANDLE, const char *, const char *, DWORD, DWORD,
+                                                   DWORD, DWORD, const char *, const char *, DWORD *,
+                                                   const char *, const char *, const char *);
+typedef BOOL (WINAPI *PFN_CHANGE_SERVICE_CONFIG_W)(EXSC_HANDLE, DWORD, DWORD, DWORD, const WCHAR *,
+                                                   const WCHAR *, DWORD *, const WCHAR *, const WCHAR *,
+                                                   const WCHAR *, const WCHAR *);
+typedef BOOL (WINAPI *PFN_CHANGE_SERVICE_CONFIG_A)(EXSC_HANDLE, DWORD, DWORD, DWORD, const char *,
+                                                   const char *, DWORD *, const char *, const char *,
+                                                   const char *, const char *);
+typedef BOOL (WINAPI *PFN_START_SERVICE_W)(EXSC_HANDLE, DWORD, const WCHAR **);
+typedef BOOL (WINAPI *PFN_START_SERVICE_A)(EXSC_HANDLE, DWORD, const char **);
+
+EXSC_HANDLE WINAPI ExAdvapiCreateServiceW(EXSC_HANDLE manager, const WCHAR *serviceName,
+                                          const WCHAR *displayName, DWORD desiredAccess, DWORD serviceType,
+                                          DWORD startType, DWORD errorControl, const WCHAR *binaryPathName,
+                                          const WCHAR *loadOrderGroup, DWORD *tagId,
+                                          const WCHAR *dependencies, const WCHAR *serviceStartName,
+                                          const WCHAR *password);
+EXSC_HANDLE WINAPI ExAdvapiCreateServiceA(EXSC_HANDLE manager, const char *serviceName, const char *displayName,
+                                          DWORD desiredAccess, DWORD serviceType, DWORD startType,
+                                          DWORD errorControl, const char *binaryPathName,
+                                          const char *loadOrderGroup, DWORD *tagId, const char *dependencies,
+                                          const char *serviceStartName, const char *password);
+BOOL WINAPI ExAdvapiChangeServiceConfigW(EXSC_HANDLE service, DWORD serviceType, DWORD startType,
+                                         DWORD errorControl, const WCHAR *binaryPathName,
+                                         const WCHAR *loadOrderGroup, DWORD *tagId, const WCHAR *dependencies,
+                                         const WCHAR *serviceStartName, const WCHAR *password,
+                                         const WCHAR *displayName);
+BOOL WINAPI ExAdvapiChangeServiceConfigA(EXSC_HANDLE service, DWORD serviceType, DWORD startType,
+                                         DWORD errorControl, const char *binaryPathName,
+                                         const char *loadOrderGroup, DWORD *tagId, const char *dependencies,
+                                         const char *serviceStartName, const char *password,
+                                         const char *displayName);
+BOOL WINAPI ExAdvapiStartServiceW(EXSC_HANDLE service, DWORD argumentCount, const WCHAR **arguments);
+BOOL WINAPI ExAdvapiStartServiceA(EXSC_HANDLE service, DWORD argumentCount, const char **arguments);
+
+static const struct {
+    const char *name;
+    const void *ownEntryPoint;     /* what the name resolves to when advapi32 forwards it here */
+} kNativeAccountServiceRoutines[EXSVCACCT_ROUTINE_COUNT] = {
+    { "CreateServiceW",       (const void *)ExAdvapiCreateServiceW },
+    { "CreateServiceA",       (const void *)ExAdvapiCreateServiceA },
+    { "ChangeServiceConfigW", (const void *)ExAdvapiChangeServiceConfigW },
+    { "ChangeServiceConfigA", (const void *)ExAdvapiChangeServiceConfigA },
+    { "StartServiceW",        (const void *)ExAdvapiStartServiceW },
+    { "StartServiceA",        (const void *)ExAdvapiStartServiceA },
+};
+
+static void *volatile g_nativeAccountServiceRoutines[EXSVCACCT_ROUTINE_COUNT];
+
+/* The genuine routine, or NULL when it cannot be reached safely (an advapi32
+   that forwards the name here without keeping its original). */
+static void *NativeAccountServiceRoutine(EXSVCACCT_NATIVE_ROUTINE routine)
+{
+    static const WCHAR advapiName[] = { 'a','d','v','a','p','i','3','2','.','d','l','l', 0 };
+    ULONG slot = (ULONG)(routine - EXSVCACCT_FIRST_ROUTINE);
+    void *found = g_nativeAccountServiceRoutines[slot];
+    HANDLE advapi;
+
+    if (found != NULL) return found;
+    advapi = GetModuleHandleW(advapiName);
+    if (advapi == NULL) return NULL;
+    found = (void *)GetProcAddress(advapi, (const char *)(ULONG_PTR)(EXSVCACCT_FIRST_ALIAS_ORDINAL + routine));
+    if (found == NULL) {                           /* a plain advapi32: its name is the original */
+        found = (void *)GetProcAddress(advapi, kNativeAccountServiceRoutines[slot].name);
+        if (found == kNativeAccountServiceRoutines[slot].ownEntryPoint) found = NULL;
+    }
+    if (found != NULL)
+        InterlockedExchange((LONG volatile *)&g_nativeAccountServiceRoutines[slot], (LONG)(ULONG_PTR)found);
+    return found;
+}
+
+#define EX_ERROR_PROC_NOT_FOUND  127UL
+#define EX_CP_ACP                0u
+#define EX_SERVICE_NAME_CHARS    257               /* winsvc.h: a service name is at most 256 characters */
+
+/* The ANSI form of a full account moniker: the monikers are ASCII, so the
+   comparison folds A-Z only, as ExWideEqualCI does. */
+static BOOL AnsiNamesFullAccount(const char *account)
+{
+    const WCHAR *monikers[2] = { kNtAuthNetwork, kNtAuthLocal };
+    ULONG which, i;
+    if (account == NULL) return FALSE;
+    for (which = 0; which < 2; which++) {
+        for (i = 0; ; i++) {
+            WCHAR fromAnsi = ExToLowerAscii((WCHAR)(unsigned char)account[i]);
+            WCHAR expected = ExToLowerAscii(monikers[which][i]);
+            if (fromAnsi != expected) break;
+            if (expected == 0) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+EXSC_HANDLE WINAPI ExAdvapiCreateServiceW(EXSC_HANDLE manager, const WCHAR *serviceName,
+                                          const WCHAR *displayName, DWORD desiredAccess, DWORD serviceType,
+                                          DWORD startType, DWORD errorControl, const WCHAR *binaryPathName,
+                                          const WCHAR *loadOrderGroup, DWORD *tagId,
+                                          const WCHAR *dependencies, const WCHAR *serviceStartName,
+                                          const WCHAR *password)
+{
+    PFN_CREATE_SERVICE_W native = (PFN_CREATE_SERVICE_W)NativeAccountServiceRoutine(NativeCreateServiceW);
+    EXSC_HANDLE service;
+    DWORD error;
+
+    if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return NULL; }
+    service = native(manager, serviceName, displayName, desiredAccess, serviceType, startType, errorControl,
+                     binaryPathName, loadOrderGroup, tagId, dependencies, serviceStartName, password);
+    if (service != NULL && serviceStartName != NULL && DotFormOfAccount(serviceStartName) != NULL) {
+        error = GetLastError();
+        NormalizeNamedAccountService(serviceName);
+        SetLastError(error);
+    }
+    return service;
+}
+
+EXSC_HANDLE WINAPI ExAdvapiCreateServiceA(EXSC_HANDLE manager, const char *serviceName, const char *displayName,
+                                          DWORD desiredAccess, DWORD serviceType, DWORD startType,
+                                          DWORD errorControl, const char *binaryPathName,
+                                          const char *loadOrderGroup, DWORD *tagId, const char *dependencies,
+                                          const char *serviceStartName, const char *password)
+{
+    PFN_CREATE_SERVICE_A native = (PFN_CREATE_SERVICE_A)NativeAccountServiceRoutine(NativeCreateServiceA);
+    EXSC_HANDLE service;
+    WCHAR serviceNameWide[EX_SERVICE_NAME_CHARS];
+    DWORD error;
+
+    if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return NULL; }
+    service = native(manager, serviceName, displayName, desiredAccess, serviceType, startType, errorControl,
+                     binaryPathName, loadOrderGroup, tagId, dependencies, serviceStartName, password);
+    if (service != NULL && serviceName != NULL && AnsiNamesFullAccount(serviceStartName)) {
+        error = GetLastError();
+        /* The service controller keeps the name in the system's ANSI code
+           page's Unicode form, which is what this conversion gives. */
+        if (MultiByteToWideChar(EX_CP_ACP, 0, serviceName, -1, serviceNameWide, EX_SERVICE_NAME_CHARS) > 0)
+            NormalizeNamedAccountService(serviceNameWide);
+        else
+            ExRewriteAccountServicesToDotForm();
+        SetLastError(error);
+    }
+    return service;
+}
+
+BOOL WINAPI ExAdvapiChangeServiceConfigW(EXSC_HANDLE service, DWORD serviceType, DWORD startType,
+                                         DWORD errorControl, const WCHAR *binaryPathName,
+                                         const WCHAR *loadOrderGroup, DWORD *tagId, const WCHAR *dependencies,
+                                         const WCHAR *serviceStartName, const WCHAR *password,
+                                         const WCHAR *displayName)
+{
+    PFN_CHANGE_SERVICE_CONFIG_W native =
+        (PFN_CHANGE_SERVICE_CONFIG_W)NativeAccountServiceRoutine(NativeChangeServiceConfigW);
+    BOOL changed;
+    DWORD error;
+
+    if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+    changed = native(service, serviceType, startType, errorControl, binaryPathName, loadOrderGroup, tagId,
+                     dependencies, serviceStartName, password, displayName);
+    if (changed && serviceStartName != NULL && DotFormOfAccount(serviceStartName) != NULL) {
+        error = GetLastError();
+        ExRewriteAccountServicesToDotForm();       /* the handle does not name the key: one pass */
+        SetLastError(error);
+    }
+    return changed;
+}
+
+BOOL WINAPI ExAdvapiChangeServiceConfigA(EXSC_HANDLE service, DWORD serviceType, DWORD startType,
+                                         DWORD errorControl, const char *binaryPathName,
+                                         const char *loadOrderGroup, DWORD *tagId, const char *dependencies,
+                                         const char *serviceStartName, const char *password,
+                                         const char *displayName)
+{
+    PFN_CHANGE_SERVICE_CONFIG_A native =
+        (PFN_CHANGE_SERVICE_CONFIG_A)NativeAccountServiceRoutine(NativeChangeServiceConfigA);
+    BOOL changed;
+    DWORD error;
+
+    if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+    changed = native(service, serviceType, startType, errorControl, binaryPathName, loadOrderGroup, tagId,
+                     dependencies, serviceStartName, password, displayName);
+    if (changed && AnsiNamesFullAccount(serviceStartName)) {
+        error = GetLastError();
+        ExRewriteAccountServicesToDotForm();
+        SetLastError(error);
+    }
+    return changed;
+}
+
+BOOL WINAPI ExAdvapiStartServiceW(EXSC_HANDLE service, DWORD argumentCount, const WCHAR **arguments)
+{
+    PFN_START_SERVICE_W native = (PFN_START_SERVICE_W)NativeAccountServiceRoutine(NativeStartServiceW);
+    if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+    ExRewriteAccountServicesToDotForm();           /* before the controller reads ObjectName */
+    return native(service, argumentCount, arguments);
+}
+
+BOOL WINAPI ExAdvapiStartServiceA(EXSC_HANDLE service, DWORD argumentCount, const char **arguments)
+{
+    PFN_START_SERVICE_A native = (PFN_START_SERVICE_A)NativeAccountServiceRoutine(NativeStartServiceA);
+    if (native == NULL) { SetLastError(EX_ERROR_PROC_NOT_FOUND); return FALSE; }
+    ExRewriteAccountServicesToDotForm();
+    return native(service, argumentCount, arguments);
 }
