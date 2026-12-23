@@ -54,7 +54,6 @@
 #define DEBUG_FILTER_WIN2000_DEFAULT      1UL          /* Kd_WIN2000_Mask at boot   */
 #define SE_DEBUG_PRIVILEGE_VALUE          20
 #define STATUS_INVALID_PARAMETER_1_       ((NTSTATUS)0xC00000EFL)
-#define STATUS_ACCESS_DENIED_             ((NTSTATUS)0xC0000022L)
 
 /* The masks: Kd_WIN2000_Mask and KdComponentTable's 95 (by component id). */
 static ULONG g_win2000Mask = DEBUG_FILTER_WIN2000_DEFAULT;
@@ -139,7 +138,7 @@ NTSTATUS ExnSetDebugFilterState(ULONG componentId, ULONG level, ULONG state, CHA
     ULONG *mask, bit;
     debugPrivilege.LowPart = SE_DEBUG_PRIVILEGE_VALUE;
     debugPrivilege.HighPart = 0;
-    if (!SeSinglePrivilegeCheck(debugPrivilege, requestorMode)) return STATUS_ACCESS_DENIED_;
+    if (!SeSinglePrivilegeCheck(debugPrivilege, requestorMode)) return STATUS_ACCESS_DENIED;
     mask = MaskOfComponent(componentId);
     if (mask == NULL) return STATUS_INVALID_PARAMETER_1_;
     bit = LevelBit(level);

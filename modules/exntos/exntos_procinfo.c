@@ -102,6 +102,7 @@
  * it stops -- an answer no caller can use with that status).
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_layout.h"
 #include "exwmibridge.h"
 
 /*----------------------------------------------------------------------------
@@ -161,30 +162,10 @@ typedef struct _EXNTOS_DEBUG_FILTER_REQUEST { ULONG ComponentId; ULONG Level; UL
 #define ENTRY_ALIGNMENT                     8       /* entries hold LARGE_INTEGERs */
 
 /*----------------------------------------------------------------------------
- * Windows 2000's kernel objects (5.0.2195).
+ * Windows 2000's kernel objects: exntos_layout.h (class 5 gives the thread's
+ * creation time shifted back by ETHREAD_CREATE_TIME_SHIFT).
  *--------------------------------------------------------------------------*/
-#define KTHREAD_INITIAL_STACK               0x018
-#define KTHREAD_STACK_LIMIT                 0x01C
-#define KTHREAD_APC_STATE_PROCESS           0x044   /* ApcState.Process         */
-#define KTHREAD_STACK_BASE                  0x15C
-#define ETHREAD_CREATE_TIME                 0x1B0   /* LARGE_INTEGER << 3: the low
-                                                       three bits are flags; class 5
-                                                       gives it shifted back      */
-#define ETHREAD_CREATE_TIME_SHIFT           3
-#define ETHREAD_CID_PROCESS                 0x1E0
-#define ETHREAD_CID_THREAD                  0x1E4
-#define ETHREAD_WIN32_START_ADDRESS         0x234   /* or LpcReceivedMessageId  */
-#define ETHREAD_LPC_RECEIVED_MSGID_VALID    0x23A
-#define KPROCESS_DIRECTORY_TABLE_BASE       0x018
-#define EPROCESS_CREATE_TIME                0x088
-#define EPROCESS_UNIQUE_PROCESS_ID          0x09C
-#define KPCR_PRCB                           0x020   /* fs:[0x20] in kernel mode */
-#define KPRCB_IDLE_THREAD                   0x00C
 #define PAGE_SHIFT                          12
-
-#define WINDOWS_2000_MAJOR                  5
-#define WINDOWS_2000_MINOR                  0
-#define WINDOWS_2000_BUILD                  2195
 
 /*----------------------------------------------------------------------------
  * The snapshot of class 5.
@@ -220,7 +201,7 @@ static PVOID ThisProcessorIdleThread(void)
 /*----------------------------------------------------------------------------
  * The kernel's layout, checked before anything relies on it.
  *--------------------------------------------------------------------------*/
-static BOOLEAN ExnKernelLayoutVerified(void)
+BOOLEAN ExnKernelLayoutVerified(void)
 {
     ULONG major = 0, minor = 0, build = 0;
     const UCHAR *thread = (const UCHAR *)KeGetCurrentThread();

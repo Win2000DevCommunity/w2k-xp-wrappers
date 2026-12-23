@@ -1,0 +1,11 @@
+;============================================================================
+; xpktest_ks.def -- what test/xpkexportstest_driver.c (XPKTEST.SYS) imports
+; from ks.sys, the kernel-streaming library: Windows XP's
+; KsGetObjectFromFileObject under test (on Windows 2000 published by
+; ExNtos.sys, modules/exntos/exntos_ks.c) and KsGetPinFromIrp, which both
+; have, to compare it with. Import library: llvm-dlltool -m i386 -k.
+;============================================================================
+LIBRARY ks.sys
+EXPORTS
+KsGetObjectFromFileObject@4
+KsGetPinFromIrp@4

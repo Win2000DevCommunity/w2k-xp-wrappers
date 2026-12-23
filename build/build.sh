@@ -962,26 +962,39 @@ EXNTOS_CFLAGS="--target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -
                -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos -I../include"
 EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie \
               exntos_debugfilter exntos_exports exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
-              exntos_memevents"
+              exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
+              exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
-clang $EXNTOS_CFLAGS -DEXNTOS_KERNEL_BUILD ../modules/exntdll/exntdll_iptext.c -o exntos_iptext.obj
+# The rtl routines Windows XP's ntdll and kernel both have are one code for
+# both here too (modules/exntdll/, EXNTOS_KERNEL_BUILD): the IPv4 / IPv6 text
+# routines, the AVL generic tables, RtlRandomEx and RtlHashUnicodeString, and
+# the run-time library's _vsnwprintf with the shared formatting engine
+# (core/exformat.c, without floating point in the kernel).
+EXNTOS_SHARED="exntdll_iptext exntdll_avltable exntdll_rtlshared exntdll_crtprint"
+for shared_source in $EXNTOS_SHARED; do
+    clang $EXNTOS_CFLAGS -DEXNTOS_KERNEL_BUILD ../modules/exntdll/$shared_source.c -o exntos_$shared_source.obj
+done
+clang $EXNTOS_CFLAGS -DEXNTOS_KERNEL_BUILD -DEXFORMAT_NO_FLOATING_POINT ../core/exformat.c -o exntos_exformat.obj
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
-         /base:0x10000 $(for part in $EXNTOS_PARTS; do printf '%s.obj ' $part; done) exntos_iptext.obj \
+         /base:0x10000 $(for part in $EXNTOS_PARTS; do printf '%s.obj ' $part; done) \
+         $(for shared_source in $EXNTOS_SHARED; do printf 'exntos_%s.obj ' $shared_source; done) exntos_exformat.obj \
          ntoskrnl.lib hal.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 
 # XPKTEST.SYS + XPKTEST.EXE (test/xpkexportstest_driver.c, test/xpkexportstest.c):
 # the test of Windows XP's kernel exports. The driver imports Windows XP's
-# names from ntoskrnl.exe and HAL.dll (build/xpktest_ntoskrnl.def,
-# build/xpktest_hal.def), so on Windows 2000 it loads only once ExNtos.sys has
-# published them; the program installs it, runs its checks, removes it.
+# names from ntoskrnl.exe, HAL.dll and ks.sys (build/xpktest_ntoskrnl.def,
+# build/xpktest_hal.def, build/xpktest_ks.def), so on Windows 2000 it loads
+# only once ExNtos.sys has published them; the program installs it, runs its
+# checks, removes it.
 clang $EXNTOS_CFLAGS ../test/xpkexportstest_driver.c -o xpkexportstest_driver.obj
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
-         /base:0x10000 xpkexportstest_driver.obj xpktest_ntoskrnl.lib xpktest_hal.lib /out:xpkexportstest.sys
+         /base:0x10000 xpkexportstest_driver.obj xpktest_ntoskrnl.lib xpktest_hal.lib xpktest_ks.lib \
+         /out:xpkexportstest.sys
 clang $CFLAGS ../test/xpkexportstest.c -o xpkexportstest.obj
-lld-link $LDEXE xpkexportstest.obj kernel32.lib advapi32.lib /out:xpkexportstest.exe
+lld-link $LDEXE xpkexportstest.obj kernel32.lib advapi32.lib user32.lib /out:xpkexportstest.exe
 PES="$PES xpkexportstest.sys xpkexportstest.exe"
 
 # HTTPAPIT.EXE (test/httpapitest.c): Windows XP's HTTP Server API -- httpapi.dll
@@ -1025,7 +1038,7 @@ PES="$PES logonuserextest.exe"
 # of the file and kernel32.dll keep their own. Links user32 so AppInit_DLLs
 # loads ExCompat into it.
 clang $CFLAGS ../test/kernelversiontest.c -o kernelversiontest.obj
-lld-link $LDEXE kernelversiontest.obj kernel32.lib user32.lib version.lib /out:kernelversiontest.exe
+lld-link $LDEXE kernelversiontest.obj kernel32.lib user32.lib version.lib advapi32.lib /out:kernelversiontest.exe
 PES="$PES kernelversiontest.exe"
 
 # MSIUI.EXE (test/msiuitest.c): Windows Installer's external user interface --

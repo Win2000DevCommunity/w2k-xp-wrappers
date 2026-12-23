@@ -35,6 +35,17 @@
   file mapped as data and its resource directory walked by hand (RT_VERSION,
   the name 1, its first language).
 
+  The registry's record of the service pack (modules/excompat/
+  exc_registryversion.c): the value CSDVersion of
+  HKLM\SYSTEM\CurrentControlSet\Control\Windows, which update.exe 6.3 checks
+  the service pack by, read with RegQueryValueExA and RegQueryValueExW through
+  the CurrentControlSet link, through the current control set's own
+  ControlSetNNN name (from HKLM\SYSTEM\Select, "Current"), and found by
+  RegEnumValueW. Plain run: the record the running kernel started from --
+  the service pack GetVersionExW reports to a process nobody presents. Given
+  run: Windows XP SP3's record, 0x300, every way; the key's other values keep
+  their own data.
+
   One "KRNLVER: PASS|FAIL|INFO <check> <value>" line per check (console and
   COM1) and "KRNLVER: RESULT pass=<n> fail=<m>" at the end; the exit code is
   the number of failures.
@@ -73,6 +84,14 @@ __declspec(dllimport) BOOL    WINAPI GetFileVersionInfoA(LPCSTR, DWORD, DWORD, P
 __declspec(dllimport) BOOL    WINAPI VerQueryValueW(LPCVOID, LPCWSTR, PVOID *, PUINT);
 __declspec(dllimport) BOOL    WINAPI VerQueryValueA(LPCVOID, LPCSTR, PVOID *, PUINT);
 
+/* advapi32: the registry's record of the service pack. */
+__declspec(dllimport) LONG    WINAPI RegOpenKeyExA(HANDLE, LPCSTR, DWORD, DWORD, HANDLE *);
+__declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
+__declspec(dllimport) LONG    WINAPI RegQueryValueExA(HANDLE, LPCSTR, PDWORD, PDWORD, BYTE *, PDWORD);
+__declspec(dllimport) LONG    WINAPI RegQueryValueExW(HANDLE, LPCWSTR, PDWORD, PDWORD, BYTE *, PDWORD);
+__declspec(dllimport) LONG    WINAPI RegEnumValueW(HANDLE, DWORD, LPWSTR, PDWORD, PDWORD, PDWORD, BYTE *, PDWORD);
+__declspec(dllimport) LONG    WINAPI RegCloseKey(HANDLE);
+
 /* user32: linked so that AppInit_DLLs loads ExCompat into this program (the
    /given run through ExCompatCfg depends on it). */
 __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
@@ -89,6 +108,11 @@ __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
 #define RT_VERSION_                 ((LPCWSTR)(ULONG_PTR)16)
 #define VS_VERSION_INFO_            ((LPCWSTR)(ULONG_PTR)1)
 #define SM_CLEANBOOT_               67
+#define HKEY_LOCAL_MACHINE_         ((HANDLE)(ULONG_PTR)0x80000002UL)
+#define KEY_READ_                   0x00020019UL
+#define REG_DWORD_                  4UL
+#define ERROR_SUCCESS_              0L
+#define ERROR_NO_MORE_ITEMS_        259L
 
 /* KUSER_SHARED_DATA: the running system's version, which no process changes. */
 #define SHARED_NT_MAJOR_VERSION     (*(const volatile ULONG *)0x7FFE026Cu)
@@ -191,6 +215,17 @@ static void EmitUnsigned(DWORD value)
     Emit(text + position);
 }
 
+/* Hexadecimal, at least three digits ("300", "400", "ffffffff"). */
+static void EmitHex(DWORD value)
+{
+    static const char kDigits[] = "0123456789abcdef";
+    char text[9];
+    int position = 8;
+    text[position] = 0;
+    do { text[--position] = kDigits[value & 0xF]; value >>= 4; } while (value != 0 || position > 5);
+    Emit(text + position);
+}
+
 /* A four-part version, "a.b.c.d". */
 static void EmitVersion(DWORD high, DWORD low)
 {
@@ -219,6 +254,18 @@ static void AppendWide(WCHAR *target, LPCWSTR source)
 {
     while (*target != 0) target++;
     CopyWide(target, source);
+}
+
+/* Two names compared as the registry compares them (letters a-z folded). */
+static BOOL SameWideNoCase(LPCWSTR a, LPCWSTR b)
+{
+    for (;; a++, b++) {
+        WCHAR x = *a, y = *b;
+        if (x >= 'a' && x <= 'z') x = (WCHAR)(x - ('a' - 'A'));
+        if (y >= 'a' && y <= 'z') y = (WCHAR)(y - ('a' - 'A'));
+        if (x != y) return FALSE;
+        if (x == 0) return TRUE;
+    }
 }
 
 /* TRUE when the command line holds /given (any case). */
@@ -448,6 +495,104 @@ static void CheckMappedView(const char *check, LPCWSTR path, DWORD size)
 
 /* The paths the test works with (static: together they would pass the one
    stack page the freestanding build may use without a stack probe). */
+/*---------------------------------------------------------------------------
+  The registry's record of the service pack:
+  HKLM\SYSTEM\<control set>\Control\Windows, value CSDVersion (REG_DWORD).
+---------------------------------------------------------------------------*/
+
+/* One REG_DWORD read by name, ANSI or wide; FALSE when it is not a REG_DWORD
+   of four bytes. */
+static BOOL ReadDwordValue(HANDLE key, const char *ansiName, LPCWSTR wideName, DWORD *value)
+{
+    DWORD type = 0, size = sizeof(*value);
+    LONG  result = ansiName != NULL
+                       ? RegQueryValueExA(key, ansiName, NULL, &type, (BYTE *)value, &size)
+                       : RegQueryValueExW(key, wideName, NULL, &type, (BYTE *)value, &size);
+    return result == ERROR_SUCCESS_ && type == REG_DWORD_ && size == sizeof(*value);
+}
+
+static void ReportRecord(const char *check, BOOL read, DWORD value, DWORD expected)
+{
+    Report(read && value == expected, check);
+    Emit(" csd=0x"); EmitHex(read ? value : 0xFFFFFFFFUL);
+    Emit(" expected=0x"); EmitHex(expected); Emit("\n");
+}
+
+/* Every REG_DWORD of the key, found by RegEnumValueW: the record (CSDVersion)
+   must read as expectedRecord; any other value must read as RegQueryValueExW
+   reads it. */
+static void CheckEnumeratedValues(HANDLE key, DWORD expectedRecord)
+{
+    WCHAR name[64];
+    DWORD index, nameLength, type, size, data, queried;
+    BOOL  recordFound = FALSE, othersSame = TRUE;
+    LONG  result;
+
+    for (index = 0; index < 256; index++) {
+        nameLength = sizeof(name) / sizeof(name[0]);
+        size = sizeof(data);
+        type = 0;
+        result = RegEnumValueW(key, index, name, &nameLength, NULL, &type, (BYTE *)&data, &size);
+        if (result == ERROR_NO_MORE_ITEMS_) break;
+        if (result != ERROR_SUCCESS_ || type != REG_DWORD_ || size != sizeof(data)) continue;
+        if (SameWideNoCase(name, L"CSDVersion")) {
+            recordFound = TRUE;
+            ReportRecord("csd-record-enumerated", TRUE, data, expectedRecord);
+        } else if (!ReadDwordValue(key, NULL, name, &queried) || queried != data) {
+            othersSame = FALSE;
+        }
+    }
+    if (!recordFound) ReportRecord("csd-record-enumerated", FALSE, 0, expectedRecord);
+    Report(othersSame, "windows-key-other-values-own"); Emit("\n");
+}
+
+static void CheckServicePackRecord(BOOL presented, DWORD expectedRecord)
+{
+    static const char kWindowsKeyAnsi[] = "SYSTEM\\CurrentControlSet\\Control\\Windows";
+    HANDLE key = NULL, select = NULL;
+    DWORD  value = 0, currentSet = 0;
+    WCHAR  setPath[64];
+    BOOL   read;
+
+    Emit("KRNLVER: INFO csd-record-expected 0x"); EmitHex(expectedRecord);
+    Emit(presented ? " (presented)\n" : " (the running system's)\n");
+
+    /* Through the CurrentControlSet link, as update.exe 6.3 reads it. */
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE_, kWindowsKeyAnsi, 0, KEY_READ_, &key) != ERROR_SUCCESS_) {
+        Report(FALSE, "csd-record-key"); Emit(" not-opened\n");
+        return;
+    }
+    /* (Each value is read before it is reported: the arguments of one call
+       are not evaluated in a defined order.) */
+    read = ReadDwordValue(key, "CSDVersion", NULL, &value);
+    ReportRecord("csd-record-ansi", read, value, expectedRecord);
+    read = ReadDwordValue(key, NULL, L"CSDVersion", &value);
+    ReportRecord("csd-record-wide", read, value, expectedRecord);
+    read = ReadDwordValue(key, "csdversion", NULL, &value);
+    ReportRecord("csd-record-other-case", read, value, expectedRecord);
+    CheckEnumeratedValues(key, expectedRecord);
+    RegCloseKey(key);
+
+    /* Through the current control set's own name. */
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, L"SYSTEM\\Select", 0, KEY_READ_, &select) == ERROR_SUCCESS_ &&
+        ReadDwordValue(select, NULL, L"Current", &currentSet) && currentSet >= 1 && currentSet <= 999) {
+        CopyWide(setPath, L"SYSTEM\\ControlSet000\\Control\\Windows");
+        setPath[17] = (WCHAR)('0' + currentSet / 100);
+        setPath[18] = (WCHAR)('0' + (currentSet / 10) % 10);
+        setPath[19] = (WCHAR)('0' + currentSet % 10);
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, setPath, 0, KEY_READ_, &key) == ERROR_SUCCESS_) {
+            read = ReadDwordValue(key, NULL, L"CSDVersion", &value);
+            ReportRecord("csd-record-controlset-name", read, value, expectedRecord);
+            RegCloseKey(key);
+        } else {
+            Report(FALSE, "csd-record-controlset-name"); Emit(" not-opened\n");
+        }
+    } else {
+        Report(FALSE, "csd-record-controlset-name"); Emit(" no-current-set\n");
+    }
+    if (select != NULL) RegCloseKey(select);
+}
+
 static WCHAR g_systemDirectory[MAX_PATH], g_kernelPath[MAX_PATH], g_upperPath[MAX_PATH];
 static WCHAR g_shortPath[MAX_PATH], g_kernel32Path[MAX_PATH];
 static WCHAR g_tempDirectory[MAX_PATH], g_copyDirectory[MAX_PATH], g_copyPath[MAX_PATH];
@@ -582,6 +727,12 @@ static int TestMain(void)
     } else {
         Report(FALSE, "kernel32-genuine-resource"); Emit("\n");
     }
+
+    /* 7. The registry's record of the service pack. */
+    CheckServicePackRecord(given && presented,
+                           given && presented ? ((DWORD)GIVEN_SERVICE_PACK << 8)
+                                              : (((DWORD)version.wServicePackMajor << 8) |
+                                                 version.wServicePackMinor));
 
     Emit("KRNLVER: RESULT pass="); EmitUnsigned((DWORD)g_passed);
     Emit(" fail="); EmitUnsigned((DWORD)g_failed); Emit("\n");

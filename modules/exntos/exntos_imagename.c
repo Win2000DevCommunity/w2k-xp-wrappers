@@ -104,6 +104,7 @@
  * read as this file expects (ExnStartImageNames).
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_layout.h"
 
 /*----------------------------------------------------------------------------
  * SystemProcessInformation's fields this file reads (x86).
@@ -113,14 +114,8 @@
 #define PROCESS_UNIQUE_PROCESS_ID           0x44
 
 /*----------------------------------------------------------------------------
- * Windows 2000's kernel structures (5.0.2195).
+ * Windows 2000's kernel structures (5.0.2195): exntos_layout.h; and these.
  *--------------------------------------------------------------------------*/
-#define EPROCESS_CREATE_TIME                0x088
-#define EPROCESS_UNIQUE_PROCESS_ID          0x09C
-#define EPROCESS_SECTION_HANDLE             0x1AC   /* in the process's own table */
-#define EPROCESS_IMAGE_FILE_NAME            0x1FC   /* UCHAR[16]                  */
-#define IMAGE_FILE_NAME_BYTES               16
-#define IMAGE_FILE_NAME_CHARACTERS          15      /* what Windows 2000 copies into it */
 
 #define SECTION_SEGMENT                     0x14
 #define SECTION_FLAGS                       0x20    /* u.LongFlags                */

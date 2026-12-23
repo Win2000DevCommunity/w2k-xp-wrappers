@@ -80,6 +80,7 @@
  * Windows 2000's answer (STATUS_INVALID_INFO_CLASS).
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_layout.h"
 
 /*----------------------------------------------------------------------------
  * Class 64's layout (x86).
@@ -99,7 +100,6 @@
 /*----------------------------------------------------------------------------
  * Windows 2000's kernel structures (5.0.2195), as its own code reads them.
  *--------------------------------------------------------------------------*/
-#define EPROCESS_OBJECT_TABLE               0x128   /* ObFindHandleForObject     */
 #define HANDLE_TABLE_UNIQUE_PROCESS_ID      0x010   /* ExSnapShotHandleTables     */
 #define HANDLE_TABLE_LIST                   0x054   /* HandleTableList            */
 #define HANDLE_ENTRY_OBJECT                 0       /* the header | attributes    */
@@ -111,7 +111,6 @@
 /* The kill mutant: a KMUTANT's DISPATCHER_HEADER (Type, Size in ULONGs). */
 #define DISPATCHER_TYPE_MUTANT              2
 #define DISPATCHER_SIZE_MUTANT              8       /* sizeof(KMUTANT) / 4        */
-#define EXECUTIVE_WAIT_REASON               0       /* KWAIT_REASON Executive     */
 
 /* Where ObFindHandleForObject's code is searched for the mutant it waits for. */
 #define FIND_HANDLE_CODE_BYTES              0x40
@@ -127,8 +126,6 @@
 #define PROCESS_CREATE_TIME                 0x20
 #define PROCESS_UNIQUE_PROCESS_ID           0x44
 #define PROCESS_HANDLE_COUNT                0x4C
-#define EPROCESS_CREATE_TIME                0x088
-#define EPROCESS_UNIQUE_PROCESS_ID          0x09C
 
 /* SystemModuleInformation (class 11): where the kernel's image lies. */
 #define SYSTEM_MODULE_INFORMATION_CLASS     11

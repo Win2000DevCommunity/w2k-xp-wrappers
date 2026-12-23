@@ -11,18 +11,58 @@
   caller buffer up to a character limit and ALWAYS return the full length the
   output would have, which is what the count-only and truncating variants need.
 
-  Supported: %d %i %u %o %x %X %c %s %p %% with the '-', '+', ' ', '0' and '#'
-  flags, a numeric or '*' field width, a numeric or '*' precision, and the h,
-  hh, l, ll, L, I64, w, z and t length modifiers. Floating point (%f %e %E %g
-  %G) is formatted from the x87 unit; see FormatDouble for its precision notes.
+  Supported: %d %i %u %o %x %X %c %C %s %S %Z %n %p %% with the '-', '+', ' ',
+  '0' and '#' flags, a numeric or '*' field width, a numeric or '*'
+  precision, and the h, hh, l, ll, L, I64, w, z and t length modifiers, as
+  the Microsoft C runtime (msvcrt, ntdll and the kernel alike) reads them:
+    %s / %c   a string / character of the engine's own width; with h a
+              narrow one, with l or w a wide one
+    %S / %C   the other width's string / character (a narrow one in the wide
+              engine, a wide one in the narrow engine); h and l / w as above
+    %Z        a counted string: an ANSI_STRING, or with l or w a
+              UNICODE_STRING (its Length bytes; "(null)" for a NULL one or
+              one without a buffer)
+    %n        stores the number of characters so far (a short with h)
+  Narrow characters are widened, and wide ones narrowed, as the runtime's
+  "C" locale does it (each value as it is, truncated to a byte for narrow
+  output). Floating point (%f %e %E %g %G) is formatted from the x87 unit;
+  see FormatDouble for its precision notes.
+
+  The kernel (ExNtos.sys) builds this engine too, for Windows XP's kernel
+  _vsnwprintf (EXFORMAT_NO_FLOATING_POINT): kernel code must not touch the
+  floating-point state it does not own, and Windows XP's kernel run-time
+  library has no floating-point conversion either (its conversion table
+  points at an empty _fptrap) -- there a floating-point conversion takes its
+  eight bytes of arguments and writes nothing.
 ===========================================================================*/
+#ifdef EXNTOS_KERNEL_BUILD
+/* The kernel's build: the engine's few user-mode names over the driver's own
+   header (modules/exntos/exntos.h). */
+#include "exntos.h"
+typedef int                 INT;
+typedef unsigned int        UINT;
+typedef const char         *LPCSTR;
+typedef const WCHAR        *LPCWSTR;
+#define WINAPI              __stdcall
+#else
 #define EXCORE_BUILD          /* these symbols are exported by ExCore, not imported */
 #include "excore.h"
+#endif
 
+/* A counted string, as the runtime's %Z reads it (ANSI_STRING and
+   UNICODE_STRING share the layout: Length in bytes, MaximumLength, Buffer). */
+typedef struct _EXFORMAT_COUNTED_STRING {
+    USHORT Length;
+    USHORT MaximumLength;
+    void  *Buffer;
+} EXFORMAT_COUNTED_STRING;
+
+#ifndef EXFORMAT_NO_FLOATING_POINT
 /* The MSVC compiler references _fltused from any module that uses floating
    point, to pull in CRT FP support. This build has no CRT, so we define the
    marker ourselves; its only role is to exist. */
 int _fltused = 0x9875;
+#endif
 
 /*---------------------------------------------------------------------------
   Manual va_arg over the i386 cdecl argument block (va_list is a byte cursor).
@@ -83,6 +123,7 @@ static int RenderUnsigned(char *out, ULONGLONG value, unsigned base, int upperCa
   infinities are printed as "nan"/"inf" (upper-cased for the capital
   conversions). Returns the number of characters written to 'out'.
 ---------------------------------------------------------------------------*/
+#ifndef EXFORMAT_NO_FLOATING_POINT
 static int FormatDouble(char *out, double value, int precision, char conv, int flags)
 {
     int pos = 0, i;
@@ -204,6 +245,8 @@ static int FormatDouble(char *out, double value, int precision, char conv, int f
     }
 }
 
+#endif /* EXFORMAT_NO_FLOATING_POINT */
+
 /*---------------------------------------------------------------------------
   The engine body, instantiated for both character widths. CT is the output
   character type; reading the format string and the two string conversions are
@@ -218,6 +261,7 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
     while (*f) {                                                                       \
         int flags = 0, width = 0, precision = -1;                                       \
         int lengthIs64 = 0, lengthShort = 0, lengthWide = 0;                            \
+        int otherWidth;                                                                \
         char conv;                                                                     \
         if (*f != '%') { EMIT((CT)*f); f++; continue; }                                 \
         f++;                                                                           \
@@ -239,7 +283,7 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
             else while (*f >= '0' && *f <= '9') { precision = precision * 10 + (*f - '0'); f++; } } \
         /* length modifiers */                                                         \
         for (;;) {                                                                     \
-            if (*f == 'l') { if (f[1] == 'l') { lengthIs64 = 1; f += 2; } else { f++; } } \
+            if (*f == 'l') { if (f[1] == 'l') { lengthIs64 = 1; f += 2; } else { lengthWide = 1; f++; } } \
             else if (*f == 'h') { if (f[1] == 'h') { f += 2; } else { lengthShort = 1; f++; } } \
             else if (*f == 'I' && f[1] == '6' && f[2] == '4') { lengthIs64 = 1; f += 3; } \
             else if (*f == 'w') { lengthWide = 1; f++; }                                \
@@ -247,11 +291,29 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
             else break;                                                                \
         }                                                                              \
         conv = (char)*f; if (conv) f++;                                                \
+        /* %S and %C take the other width's argument unless h or l / w says */        \
+        otherWidth = (conv == 'S' || conv == 'C') && !lengthShort && !lengthWide;      \
+        if (otherWidth) { if (sizeof(CT) == 2) lengthShort = 1; else lengthWide = 1; } \
+        if (conv == 'S') conv = 's';                                                   \
+        if (conv == 'C') conv = 'c';                                                   \
         FORMAT_ONE_CONVERSION(CT);                                                     \
     }                                                                                  \
     if (buffer != NULL && limit > 0) { int t = pos < limit ? pos : limit - 1; (void)t; } \
     return pos;                                                                        \
 }
+
+/* A floating-point conversion: the x87 rendering, or -- in the kernel's
+   build -- its argument taken and nothing written. */
+#ifdef EXFORMAT_NO_FLOATING_POINT
+#define FORMAT_FLOATING_POINT() do { (void)ARG_U64(ap); } while (0)
+#else
+#define FORMAT_FLOATING_POINT()                                                         \
+    do {                                                                               \
+        double d = ARG_DBL(ap);                                                        \
+        bodyLen = FormatDouble(numbuf, d, precision, conv, flags);                      \
+        isNumber = 1; padZeroOk = 0; precision = -1;                                    \
+    } while (0)
+#endif
 
 /* Emit one character, counting always and storing only within the limit. */
 #define EMIT(ch) do { if (buffer != NULL && pos < limit) buffer[pos] = (ch); pos++; } while (0)
@@ -273,7 +335,9 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
         switch (conv) {                                                                \
         case '%': EMIT((CT)'%'); break;                                                \
         case 'c': {                                                                    \
-            CT ch = (CT)ARG_I32(ap);                                                   \
+            UINT rawCharacter = ARG_U32(ap);                                           \
+            CT ch = lengthShort ? (CT)(unsigned char)rawCharacter                      \
+                  : lengthWide  ? (CT)(WCHAR)rawCharacter : (CT)rawCharacter;          \
             int pad = width - 1;                                                       \
             if (!(flags & FL_LEFT)) while (pad-- > 0) EMIT((CT)' ');                    \
             EMIT(ch);                                                                  \
@@ -304,6 +368,33 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
             }                                                                          \
             if (flags & FL_LEFT) while (pad-- > 0) EMIT((CT)' ');                       \
             break; }                                                                   \
+        case 'Z': {                                                                    \
+            const EXFORMAT_COUNTED_STRING *counted =                                   \
+                (const EXFORMAT_COUNTED_STRING *)ARG_PTR(ap);                           \
+            int slen, pad, k;                                                          \
+            if (counted == NULL || counted->Buffer == NULL) {                          \
+                static const char nullText[] = "(null)";                               \
+                slen = 6; pad = width - slen;                                          \
+                if (!(flags & FL_LEFT)) while (pad-- > 0) EMIT((CT)' ');                \
+                for (k = 0; k < slen; k++) EMIT((CT)(unsigned char)nullText[k]);        \
+            } else if (lengthWide) {             /* UNICODE_STRING */                  \
+                const WCHAR *w = (const WCHAR *)counted->Buffer;                        \
+                slen = counted->Length / 2; pad = width - slen;                         \
+                if (!(flags & FL_LEFT)) while (pad-- > 0) EMIT((CT)' ');                \
+                for (k = 0; k < slen; k++) EMIT((CT)w[k]);                              \
+            } else {                             /* ANSI_STRING */                     \
+                const char *a = (const char *)counted->Buffer;                          \
+                slen = counted->Length; pad = width - slen;                             \
+                if (!(flags & FL_LEFT)) while (pad-- > 0) EMIT((CT)' ');                \
+                for (k = 0; k < slen; k++) EMIT((CT)(unsigned char)a[k]);               \
+            }                                                                          \
+            if (flags & FL_LEFT) while (pad-- > 0) EMIT((CT)' ');                       \
+            break; }                                                                   \
+        case 'n': {                                                                    \
+            void *countTarget = ARG_PTR(ap);                                           \
+            if (lengthShort) *(short *)countTarget = (short)pos;                        \
+            else             *(int *)countTarget = pos;                                 \
+            break; }                                                                   \
         case 'd': case 'i': {                                                          \
             LONGLONG v = lengthIs64 ? ARG_I64(ap) : (LONGLONG)ARG_I32(ap);              \
             ULONGLONG mag = v < 0 ? (ULONGLONG)(-v) : (ULONGLONG)v;                     \
@@ -333,9 +424,7 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
                 numbuf[0] = '0'; bodyLen++; }                                           \
             padZeroOk = 0; break; }                                                     \
         case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': {                   \
-            double d = ARG_DBL(ap);                                                    \
-            bodyLen = FormatDouble(numbuf, d, precision, conv, flags);                  \
-            isNumber = 1; padZeroOk = 0; precision = -1;                                \
+            FORMAT_FLOATING_POINT();                                                   \
             break; }                                                                   \
         default: /* unknown: emit literally */                                         \
             EMIT((CT)'%'); if (conv) EMIT((CT)(unsigned char)conv); break;             \

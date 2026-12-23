@@ -66,7 +66,6 @@
 #define PF_RDTSC_INSTRUCTION_AVAILABLE      8
 
 /* The kernel's clocks (ntoskrnl exports, build/ntoskrnl.def). */
-__declspec(dllimport) void      __stdcall KeQuerySystemTime(LONGLONG *currentTime);
 __declspec(dllimport) LONGLONG  __stdcall KeQueryInterruptTime(void);
 __declspec(dllimport) void      __stdcall KeQueryTickCount(LONGLONG *tickCount);
 

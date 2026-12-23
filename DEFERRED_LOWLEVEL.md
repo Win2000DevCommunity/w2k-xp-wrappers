@@ -1072,7 +1072,8 @@ imports Windows XP's names, loaded as a demand-start service, checks each routin
 threads, queued-lock hand-over and the lock word for the running processor count, the WMI routines against a
 WMI provider of its own -- instance names, event delivery, the unregistered block) and the memory condition events
 (A20). Windows XP SP3: 72 of 72; Windows 2000 SP4 + Update Rollup 1 + ExWrapper (upgrade acceptance run #86): the
-same 72 of 72, the same INFO answers.
+same 72 of 72, the same INFO answers. With A21's routines the same test holds 181 checks: 181 of 181 on Windows XP
+SP3 and on Windows 2000 (2026-12-23).
 
 ### A20. The memory condition events (\KernelObjects\LowMemoryCondition, HighMemoryCondition) -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-22)
 Windows XP's memory manager creates them at boot (MiInitializeMemoryEvents) and keeps them current;
@@ -1089,6 +1090,86 @@ while at or above the high mark, an event changed only when its state is wrong),
 250 ms. ExKernel's CreateMemoryResourceNotification and QueryMemoryResourceNotification open and read XP's names;
 ExSvcHost's earlier user-mode copy of the events is gone. Validation: XPKTEST's memcond checks (the kernel opens
 both, kernel32's functions create, query and wait on them) -- Windows XP SP3 and Windows 2000 alike.
+
+### A21. Windows XP's kernel exports for Kaspersky Anti-Virus 2019's drivers (and every driver built for XP) -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
+Kaspersky Anti-Virus 2019 (19.0.0.1088) installs its Windows XP drivers (the `_NT501` builds) on Windows 2000:
+the file system filter `klif` (mklif.sys, a filter manager minifilter -- Windows 2000 SP4's Update Rollup 1 has the
+filter manager), its core library `klflt`, the hooking driver `klhk`, the disk and backup filters, the TDI filters
+and the network packet filter. Between them they import 76 kernel routines Windows 2000 does not export; A19's
+mechanism now publishes 101 names in all (98 in the kernel, 2 in the HAL, 1 in ks.sys), each Windows XP SP3's code
+or Windows XP's behaviour built on Windows 2000's own:
+
+- **AVL generic tables** (11: RtlInitializeGenericTableAvl ... RtlIsGenericTableEmptyAvl, the Full forms):
+  Windows XP's algorithm -- balance factors, the sentinel, promotion and rebalancing, the ordered walk of
+  RtlGetElementGenericTableAvl, the restart key of the splay-free enumeration -- one source for ntdll and the
+  kernel (`modules/exntdll/exntdll_avltable.c`, as the IPv4 / IPv6 text routines).
+- **RtlRandomEx, RtlHashUnicodeString, _vsnwprintf** (`modules/exntdll/exntdll_rtlshared.c`,
+  `exntdll_crtprint.c`, `core/exformat.c` without floating point in the kernel): RtlRandomEx's 32-bit wrapping
+  arithmetic and XP's constant table, the X65599 hash with its upcase rule and XP's argument checks, the run-time
+  library's counted-string formats (%Z, %wZ) and its truncation rule (-1).
+- **RtlGetVersion** (the service pack from the registry's record, the suite and product type from the shared user
+  data), **RtlSetBit / RtlClearBit / RtlTestBit** (`exntos_xprtl.c`).
+- **Run-down protection** (8: ExInitializeRundownProtection ... ExWaitForRundownProtectionRelease,
+  `exntos_rundown.c`): XP's word (references counted in steps of two, bit 0 the run-down), the waiter's block on
+  the stack and its event.
+- **Process and thread accessors** (PsGetProcessPeb, ...SectionBaseAddress, ...Win32Process, ...CreateTimeQuadPart,
+  ...InheritedFromUniqueProcessId, ...ExitStatus, ...SessionId, PsGetCurrentProcessSessionId, PsGetThreadId,
+  ...ProcessId, ...Teb, ...Win32Thread, ...SessionId, PsGetCurrentThreadStackBase / Limit, KeIsAttachedProcess,
+  KeAreApcsDisabled, PsDereferencePrimaryToken / ImpersonationToken, SeTokenObjectType; PsIsSystemThread,
+  PsGetThreadProcess, PsGetCurrentThreadPreviousMode as Windows 2000's own second names) -- Windows 2000's EPROCESS
+  and KTHREAD fields (`exntos_layout.h`, each offset read from the code of the Windows 2000 routine that uses it and
+  checked on the running system at start: the System process's and the start-up thread's known values);
+  **PsRemoveLoadImageNotifyRoutine / PsRemoveCreateThreadNotifyRoutine**: the kernel's notify arrays found from
+  PsSetLoadImageNotifyRoutine / PsSetCreateThreadNotifyRoutine's code, the slot emptied with a compare-exchange
+  and the count lowered, STATUS_PROCEDURE_NOT_FOUND for a routine not registered (`exntos_psaccess.c`). A name
+  whose field or array is not found as expected is withheld (listed in the service key's `WithheldExports`).
+- **ObCloseHandle / ObSetHandleAttributes** (`exntos_obhandles.c`): XP's previous-mode rules (a user-mode caller
+  never closes or changes a kernel handle; a kernel-mode close of a handle protected from close stops the system
+  with INVALID_KERNEL_HANDLE, 0x93, as XP's ObpCloseHandleTableEntry does).
+- **ZwQueryInformationThread** (`exntos_services.c`): the service entered from kernel mode as Windows 2000's own Zw
+  stubs enter services, its number read from ntdll's stub.
+- **PsGetContextThread / PsSetContextThread** (`exntos_threadctx.c`): XP's PspGetSetContextSpecialApc (the trap
+  frame XP chooses -- the thread's current one for a kernel-mode request, else its base user-mode frame -- the
+  calling thread directly at APC_LEVEL, any other through a special kernel APC) over Windows 2000's own
+  PspGetContext / PspSetContext, found inside its NtGetContextThread; Windows 2000's NtGetContextThread itself
+  cannot serve a kernel caller (it probes the CONTEXT as a user address whatever the previous mode).
+- **MmProtectMdlSystemAddress, MmAdvanceMdl** (`exntos_xpmemory.c`): XP's PTE edit in Windows 2000's page tables
+  (standard and PAE), XP's statuses; the pages MmAdvanceMdl gives up unlocked as MmUnlockPages unlocks them.
+- **MmPrefetchPages** (`exntos_prefetch.c`): the wanted pages of a file's existing data or image section read into
+  memory by the memory manager's own fault path -- a section object on the section, views mapped in the System
+  process, each page touched, the views unmapped, the pages on the standby list as XP's prefetch leaves them;
+  only from a thread that holds no file system lock (PASSIVE_LEVEL, normal kernel APCs enabled, no top-level IRP),
+  as making a section object takes the file's lock, which XP's paging reads do not.
+- **Cancel-safe IRP queues** (IoCsqInitialize, IoCsqInsertIrp, IoCsqRemoveIrp, IoCsqRemoveNextIrp,
+  `exntos_csq.c`): XP's IopCsqCancelRoutine and context rules.
+- **Registry callbacks** (CmRegisterCallback, CmUnRegisterCallback, `exntos_regcallback.c`): XP's slots,
+  cookies, run-down references and recursion check; the notifications from where XP's kernel sends them -- the
+  nine registry services (their entries in the kernel's service table pointed, at the first registration, at
+  entries that do XP's checks, references and captures in XP's order, notify, and run Windows 2000's service),
+  the key object type's parse routine (pre- and post-create / open, with XP's arguments: the complete name, the
+  address of the caller's object variable, the status) and its delete routine (RegNtKeyHandleClose).
+- **KsGetObjectFromFileObject** in ks.sys (`exntos_ks.c`): the AVStream object behind a file object, at Windows
+  2000's own offsets (read from its KsGetPinFromIrp); ExNtos.sys loads ks.sys at start (a volatile service key
+  removed again at once) so that the library's table is extended before any driver importing it loads. The new
+  table's relative addresses wrap around below a library loaded high in system space, as the loader's 32-bit
+  additions expect.
+
+**Validation.** XPKTEST (A19) checks every routine above against the same expectations on Windows XP SP3 and on
+Windows 2000: the AVL tables (300 keys, deletions, both enumerations, the indexed walk), the run-down protection
+with a holder thread, the Rtl routines (hash, random, formats, version), the accessors against the calling
+program's own PEB, TEB, image base, ids and times, notify registration and removal, the handle rules, the thread
+context of the calling thread and of another thread waiting in the kernel (read, changed, read back, restored),
+the MDL protections and advance, the cancel-safe queues with a real IoCancelIrp, MmPrefetchPages on ntdll.dll, ks.sys
+on an AVStream pin's chain, and the registry callbacks -- kernel-mode and user-mode (advapi32) operations each
+notified once with its object and arguments, a value refused by the routine (STATUS_ACCESS_DENIED /
+ERROR_ACCESS_DENIED, nothing written), the routine's own registry call not sent back to it, RegNtKeyHandleClose, and
+nothing after the unregistration: 181 of 181 on both (2026-12-23).
+
+OPEN for Kaspersky (later stages): its NDIS intermediate driver klim5 registers an NDIS 5.1 miniport
+(characteristics 5.1, 0x7C bytes) and imports NdisIMNotifyPnPEvent, NdisGetPoolFromPacket and
+NdisCancelSendPackets -- Windows 2000's NDIS 5.0 refuses the version, so NDIS 5.1 itself must come first; and its
+boot-start drivers (kl1, cm_km, klbackupdisk) are bound by the OS loader against the kernel's file, before
+ExNtos.sys runs.
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
@@ -2495,6 +2576,33 @@ every console, Windows Forms, WPF, XPS, WCF and WF check passing on the 2.0, 3.0
   first form restored with a second handle to the new hive's root open, and the registry refused the restore with
   ERROR_ACCESS_DENIED; the carry now comes before the root is opened for its security.)
 
+### B31. The service pack as the registry records it, for presented programs -- DONE (ExCompat, 2026-12-23)
+**Symptom:** .NET Framework 3.5 SP1's setup failed with 1603: its XPS Essentials Pack package
+(`XPSEPSC-x86-en-US.exe`, KB954550-v5, update.exe 6.3.13.0) refused the machine -- update.exe's CheckSystem
+compares the service pack against its `update.inf` (MinNtServicePackVersion=256, MaxNtServicePackVersion=768:
+Windows XP SP1 to SP3) and stopped with 0xF06B ("the service pack on this machine is newer than the update").
+update.exe does not ask GetVersionEx for it (that answer ExCompat already presents as Windows XP SP3): it reads
+`HKLM\System\CurrentControlSet\Control\Windows` value `CSDVersion` (REG_DWORD, `(major << 8) | minor` --
+0x400 on Windows 2000 SP4), with RegOpenKeyExA / RegQueryValueExA (update.exe 0x10721AD).
+
+**How** (`modules/excompat/exc_registryversion.c`). In a program ExCompat presents as another Windows version, the
+registry's record of the service pack says what the presented version says: ntdll's NtQueryValueKey and
+NtEnumerateValueKey are redirected in that process (a five-byte jump on each service stub, the stub's own
+`mov eax, <service number>` kept in a trampoline) to code that runs Windows 2000's service and then, when the key is
+the current control set's `Control\Windows` (compared by its full name, NtQueryObject's ObjectNameInformation, with
+the name captured at start -- `CurrentControlSet` resolved to `ControlSetNNN` by the kernel, whatever the language
+of the system), the value `CSDVersion` (case ignored), a REG_DWORD of 4 bytes, and the class one that carries data
+(KeyValueFullInformation, KeyValuePartialInformation, KeyValuePartialInformationAlign64; enumeration's
+KeyValuePartialInformation names the value through a Basic query), replaces the data with the presented
+`PEB.OSCSDVersion`. Every other key, value, class and program is answered by Windows 2000 unchanged; the registry
+itself is not written.
+
+**Validation.** KRNLVER.EXE (`test/kernelversiontest.c`) reads the record six ways (RegOpenKeyExA ANSI and wide,
+another case of the key name, RegEnumValueW, the explicit `ControlSetNNN` from `SYSTEM\Select\Current`): plain,
+Windows 2000's 0x400; presented as Windows XP SP3, 0x300 -- 18 of 18 both ways. `XPSEPSC-x86-en-US.exe /quiet`
+then exits 3010 (installed, restart needed), and the whole .NET Framework 3.5 SP1 setup exits 0 (see the .NET
+section below).
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -2994,8 +3102,13 @@ the WorkflowRuntime, a sequential workflow of code activities and a delay activi
 the 3.0 runtime since B29, which lets Windows Installer 4.5 run WF 3.0's performance counter installer (an EXE custom
 action). WPF 3.0's setup builds its font cache data file in the LocalService account's Local AppData since B30 (the
 service accounts' profiles as Windows XP's userenv makes them; before, "Error 2004. Method SHGetFolderPath failed").
-OPEN: WCF's WMI decoupled provider (below), and .NET 3.5, which needs the full `dotnetfx35.exe` (its 3.0
-SP1) the archive does not hold.
+.NET Framework 3.5 and 3.5 SP1 install with their own full setups (`Net_Framework_3_5.exe`, then
+`Net_Framework_3_5_SP1.exe`, both `/q /norestart`: exit 0) since B31 (the XPS Essentials Pack in 3.5 SP1 reads the
+service pack from the registry), and run: NETLINQ (`test/dotnet/NetLinq.cs`, built with the v3.5 csc.exe) 12 of 12
+-- LINQ to Objects and grouping, expression trees, HashSet, LINQ to XML, ReaderWriterLockSlim, TimeZoneInfo
+(74 zones), named pipes, AesCryptoServiceProvider, SHA256, the DataContractJsonSerializer and a WCF REST endpoint
+(WebHttpBinding through the HTTP Server API) -- on the 2.0.50727.3053 runtime. OPEN: WCF's WMI decoupled provider
+(below).
 
 The .NET Framework installers the user supplied (`dotnetfx.exe` 2.0, `NetFx20SP1_x86.exe`, `dotnetfx3.exe` 3.0,
 `dotNetFx40_Full_x86_ia64.exe` 4.0) were run silently on a copy of an acceptance machine (Windows 2000 SP4 + Update

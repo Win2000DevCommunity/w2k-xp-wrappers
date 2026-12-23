@@ -93,6 +93,7 @@
 #include "excore.h"
 #include "exc_imageversion.h"   /* product version of a mapped image (AppCompat qualifier) */
 #include "exc_kernelimage.h"    /* the kernel image's version, as the presented Windows reports it */
+#include "exc_registryversion.h" /* the kernel's service pack record, as the presented Windows keeps it */
 #include "../exversion/exversion_verify.h"   /* Windows XP's VerifyVersionInfo rules (shared with ExVersion) */
 
 /*---------------------------------------------------------------------------
@@ -2022,14 +2023,21 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 
         /* A presented process also reads the kernel image's version as the
            presented Windows' kernel image (update.exe's W2K / XP payload
-           choice), in this process only. */
+           choice), and the registry's record of the service pack (Control\
+           Windows\CSDVersion, update.exe 6.3's service pack check) as the
+           presented Windows keeps it, in this process only. */
         {
             EXC_PRESENTED_WINDOWS presented;
             if (ExcProcessIsPresented(&presented)) {
+                BYTE *peb = ExcCurrentPeb();
                 BOOL armed = ExcPresentKernelImageVersion(&presented);
                 EXC_TRACE(armed ? "attach: kernel image version presented"
                                 : "attach: kernel image version NOT presented", NULL,
                           (ULONG)presented.build, 1);
+                armed = ExcPresentServicePackRecord(*(const USHORT *)(peb + PEB_OFF_OSCSDVERSION));
+                EXC_TRACE(armed ? "attach: service pack record presented"
+                                : "attach: service pack record NOT presented", NULL,
+                          (ULONG)presented.servicePack, 1);
                 (void)armed;
             }
         }

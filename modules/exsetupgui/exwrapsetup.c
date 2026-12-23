@@ -3636,6 +3636,15 @@ static void RemoveNetworkLocationAwareness(void)
   then puts back what it set -- so the new file replaces the old one, and
   started again.
 
+  The service is placed in the load order group "System Reserved", the first
+  group of Windows 2000's ServiceGroupOrder (and of Windows XP's): the kernel
+  starts the system-start drivers group by group, and a driver built for
+  Windows XP that the system starts in a later group -- Kaspersky
+  Anti-Virus's file system filter in "FSFilter Activity Monitor", its hooking
+  driver in "Port" -- binds the Windows XP names ExNtos publishes only if
+  ExNtos ran first. An upgrade moves an earlier installation's service into
+  the group.
+
   Once the driver has put Windows XP's fast system calls in service it cannot
   be stopped until the restart, as Windows XP's kernel keeps its own
   (modules/exntos/exntos_fastcall.c, STOPPING): an upgrade then puts the new
@@ -3657,6 +3666,9 @@ static void RemoveNetworkLocationAwareness(void)
 /* ImagePath as Windows writes it for its own kernel drivers: relative to the
    Windows folder, whatever its name and drive. */
 #define EXNTOS_IMAGE_PATH           L"System32\\drivers\\ExNtos.sys"
+/* The first load order group of ServiceGroupOrder on Windows 2000 and XP
+   alike (an English group name, the same on every localized Windows). */
+#define EXNTOS_LOAD_ORDER_GROUP     L"System Reserved"
 
 #define SC_MANAGER_ALL_ACCESS_      0x000F003FUL
 #define SERVICE_ALL_ACCESS_         0x000F01FFUL
@@ -3728,7 +3740,11 @@ static void InstallKernelDriver(HKEY record)
     if (copied && service == 0)
         service = CreateServiceW(manager, EXNTOS_SERVICE_NAME, EXNTOS_DISPLAY_NAME, SERVICE_ALL_ACCESS_,
                                  SERVICE_KERNEL_DRIVER_, SERVICE_SYSTEM_START_, SERVICE_ERROR_NORMAL_,
-                                 EXNTOS_IMAGE_PATH, 0, 0, 0, 0, 0);
+                                 EXNTOS_IMAGE_PATH, EXNTOS_LOAD_ORDER_GROUP, 0, 0, 0, 0);
+    else if (service != 0 &&
+             !ChangeServiceConfigW(service, SERVICE_NO_CHANGE_, SERVICE_NO_CHANGE_, SERVICE_NO_CHANGE_, 0,
+                                   EXNTOS_LOAD_ORDER_GROUP, 0, 0, 0, 0, 0))
+        TrustLog("kernel driver: ExNtos could not be moved into its load order group");
     if (service != 0) {
         /* Started (again) also when an upgrade could not copy the new file:
            the machine then keeps the driver it had. */

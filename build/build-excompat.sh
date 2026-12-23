@@ -57,8 +57,13 @@ clang $CFLAGS ../modules/exversion/exversion_verify.c -o exversion_verify.obj
 # image version -- update.exe-based installers choose their payload by it
 # (test/kernelversiontest.c, KRNLVER.EXE).
 clang $CFLAGS ../modules/excompat/exc_kernelimage.c -o exc_kernelimage.obj
+# exc_registryversion.c: in a presented process, the registry's record of the
+# service pack (Control\Windows\CSDVersion, what the kernel fills the PEB's
+# service pack from) reads as the presented Windows keeps it -- update.exe 6.3
+# checks the service pack by it (test/kernelversiontest.c, KRNLVER.EXE).
+clang $CFLAGS ../modules/excompat/exc_registryversion.c -o exc_registryversion.obj
 lld-link $LDDLL /base:0x5C500000 /dll excompat.obj exc_mofrender.obj exc_imageversion.obj \
-         exc_kernelimage.obj exversion_verify.obj kernel32.lib /out:ExCompat.dll
+         exc_kernelimage.obj exc_registryversion.obj exversion_verify.obj kernel32.lib /out:ExCompat.dll
 
 echo "== ExVersion.dll =="
 # Its own units, the two shared pure units above, kernel32 only. Preferred base

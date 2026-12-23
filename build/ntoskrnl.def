@@ -77,3 +77,33 @@ RtlCreateAcl@12
 RtlAddAccessAllowedAce@16
 RtlSetDaclSecurityDescriptor@16
 ExEventObjectType DATA
+PsInitialSystemProcess DATA
+PsReferencePrimaryToken@4
+PsSetLoadImageNotifyRoutine@4
+PsSetCreateThreadNotifyRoutine@4
+ZwSetInformationObject@16
+KeServiceDescriptorTable DATA
+PsThreadType DATA
+MmUserProbeAddress DATA
+RtlUpcaseUnicodeChar@4
+MmUnlockPages@4
+KeFlushEntireTb@8
+KeBugCheckEx@20
+ZwQueryObject@20
+ZwSetValueKey@24
+ZwDeleteValueKey@8
+ExAllocatePoolWithQuotaTag@12
+ExGetPreviousMode@0
+KeInitializeApc@32
+KeInsertQueueApc@16
+KeRaiseUserException@4
+ZwCreateKey@28
+ZwDeleteKey@4
+ZwLoadDriver@4
+MmCreateSection@32
+MmMapViewOfSection@40
+MmUnmapViewOfSection@8
+IoQueryFileInformation@20
+IoGetTopLevelIrp@0
+KeStackAttachProcess@8
+KeUnstackDetachProcess@4

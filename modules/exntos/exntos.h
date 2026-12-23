@@ -64,6 +64,9 @@ typedef ULONG               KAFFINITY;
 #define STATUS_INVALID_PARAMETER        ((NTSTATUS)0xC000000DL)
 #define STATUS_INVALID_DEVICE_REQUEST   ((NTSTATUS)0xC0000010L)
 #define STATUS_INSUFFICIENT_RESOURCES   ((NTSTATUS)0xC000009AL)
+#define STATUS_ACCESS_VIOLATION         ((NTSTATUS)0xC0000005L)
+#define STATUS_DATATYPE_MISALIGNMENT    ((NTSTATUS)0x80000002L)
+#define STATUS_ACCESS_DENIED            ((NTSTATUS)0xC0000022L)
 #define NT_SUCCESS(status)              ((NTSTATUS)(status) >= 0)
 
 /* A counted UTF-16 string (ntdef.h). */
@@ -180,6 +183,8 @@ __declspec(dllimport) NTSTATUS  __stdcall ZwQuerySystemInformation(ULONG informa
 __declspec(dllimport) PVOID     __stdcall ExAllocatePoolWithTag(int poolType, ULONG numberOfBytes, ULONG tag);
 __declspec(dllimport) void      __stdcall ExFreePool(PVOID pool);
 __declspec(dllimport) void      __stdcall ProbeForWrite(PVOID address, ULONG length, ULONG alignment);
+__declspec(dllimport) PVOID     __stdcall ExAllocatePoolWithQuotaTag(int poolType, ULONG numberOfBytes, ULONG tag);
+__declspec(dllimport) void      __stdcall KeQuerySystemTime(LONGLONG *currentTime);
 __declspec(dllimport) NTSTATUS  __stdcall IoCreateDevice(PVOID driverObject, ULONG deviceExtensionSize,
                                                          UNICODE_STRING *deviceName, ULONG deviceType,
                                                          ULONG deviceCharacteristics, BOOLEAN exclusive,
@@ -235,6 +240,12 @@ __declspec(dllimport) NTSTATUS  __stdcall PsSetCreateProcessNotifyRoutine(CREATE
 __declspec(dllimport) extern PVOID PsProcessType;
 __declspec(dllimport) extern PVOID MmSectionObjectType;
 __declspec(dllimport) extern PVOID IoFileObjectType;
+/* The highest user-mode address plus one page: a user-mode caller's
+   buffers lie below it (MM_USER_PROBE_ADDRESS). */
+__declspec(dllimport) extern PVOID MmUserProbeAddress;
+/* The System process (EPROCESS), the kernel's variable itself. */
+__declspec(dllimport) extern PVOID PsInitialSystemProcess;
+__declspec(dllimport) CHAR      __stdcall ExGetPreviousMode(void);
 /* The C runtime routines ntoskrnl.exe exports for drivers (cdecl). */
 void *memcpy(void *destination, const void *source, unsigned int count);
 void *memset(void *destination, int value, unsigned int count);
@@ -351,8 +362,19 @@ __declspec(dllimport) void      __fastcall KefReleaseSpinLockFromDpcLevel(KSPIN_
    memory-condition thresholds). */
 #define KEY_QUERY_VALUE_ACCESS              0x0001UL
 #define KEY_VALUE_PARTIAL_INFORMATION_CLASS 2      /* index, type, data length, data */
+#define REG_SZ_TYPE                         1UL
 #define REG_DWORD_TYPE                      4UL
+#define KEY_SET_VALUE_ACCESS                0x0002UL
+#define REG_MULTI_SZ_TYPE                   7UL
 __declspec(dllimport) NTSTATUS  __stdcall ZwOpenKey(HANDLE *key, ULONG desiredAccess, OBJECT_ATTRIBUTES *attributes);
+__declspec(dllimport) NTSTATUS  __stdcall ZwCreateKey(HANDLE *key, ULONG desiredAccess, OBJECT_ATTRIBUTES *attributes,
+                                                      ULONG titleIndex, UNICODE_STRING *className,
+                                                      ULONG createOptions, ULONG *disposition);
+__declspec(dllimport) NTSTATUS  __stdcall ZwDeleteKey(HANDLE key);
+__declspec(dllimport) NTSTATUS  __stdcall ZwLoadDriver(UNICODE_STRING *driverServiceName);
+__declspec(dllimport) NTSTATUS  __stdcall ZwSetValueKey(HANDLE key, UNICODE_STRING *valueName, ULONG titleIndex,
+                                                        ULONG type, PVOID data, ULONG dataSize);
+__declspec(dllimport) NTSTATUS  __stdcall ZwDeleteValueKey(HANDLE key, UNICODE_STRING *valueName);
 __declspec(dllimport) NTSTATUS  __stdcall ZwQueryValueKey(HANDLE key, UNICODE_STRING *valueName, ULONG informationClass,
                                                           PVOID information, ULONG length, ULONG *resultLength);
 
@@ -370,6 +392,10 @@ static __inline LONG InterlockedExchange(volatile LONG *target, LONG value)
 static __inline LONG InterlockedCompareExchange(volatile LONG *target, LONG exchange, LONG comperand)
 {
     return __sync_val_compare_and_swap(target, comperand, exchange);
+}
+static __inline LONG InterlockedExchangeAdd(volatile LONG *target, LONG value)
+{
+    return __sync_fetch_and_add(target, value);
 }
 static __inline LONG InterlockedIncrement(volatile LONG *target) { return __sync_add_and_fetch(target, 1); }
 static __inline LONG InterlockedDecrement(volatile LONG *target) { return __sync_sub_and_fetch(target, 1); }
@@ -406,6 +432,11 @@ typedef struct _EXNTOS_CALLER {
     ULONG   ProcessId;
     PVOID   DeviceFileObject;
 } EXNTOS_CALLER;
+
+/* exntos_procinfo.c: is the running kernel Windows 2000 (5.0.2195) with the
+   thread and process layout exntos_layout.h describes? Checked against the
+   calling thread and process (call it from DriverEntry or a system thread). */
+BOOLEAN ExnKernelLayoutVerified(void);
 
 /* exntos_procinfo.c: create / delete \Device\ExNtos. Starting it fails
    quietly -- when the device cannot be created every class keeps Windows
@@ -510,6 +541,22 @@ void __fastcall ExnAcquirePushLockExclusive(EX_PUSH_LOCK *pushLock);
 void __fastcall ExnAcquirePushLockShared(EX_PUSH_LOCK *pushLock);
 void __fastcall ExnReleasePushLock(EX_PUSH_LOCK *pushLock);
 
+/* exntos_rundown.c: Windows XP's run-down protection. The caller's word is
+   ntddk.h's EX_RUNDOWN_REF (one pointer-sized word); the routines are the
+   exports of that name (exntos_xpexports.h) and serve this driver too
+   (exntos_regcallback.c). */
+typedef struct _EX_RUNDOWN_REF {
+    volatile ULONG_PTR Count;
+} EX_RUNDOWN_REF;
+void    __fastcall ExnInitializeRundownProtection(EX_RUNDOWN_REF *runRef);
+void    __fastcall ExnReInitializeRundownProtection(EX_RUNDOWN_REF *runRef);
+void    __fastcall ExnRundownCompleted(EX_RUNDOWN_REF *runRef);
+BOOLEAN __fastcall ExnAcquireRundownProtection(EX_RUNDOWN_REF *runRef);
+BOOLEAN __fastcall ExnAcquireRundownProtectionEx(EX_RUNDOWN_REF *runRef, ULONG count);
+void    __fastcall ExnReleaseRundownProtection(EX_RUNDOWN_REF *runRef);
+void    __fastcall ExnReleaseRundownProtectionEx(EX_RUNDOWN_REF *runRef, ULONG count);
+void    __fastcall ExnWaitForRundownProtectionRelease(EX_RUNDOWN_REF *runRef);
+
 /* exntos_queuedlock.c */
 void            ExnLearnSpinLockFlavours(void);         /* DriverEntry, once */
 void __fastcall ExnAcquireInStackQueuedSpinLock(KSPIN_LOCK *spinLock, KLOCK_QUEUE_HANDLE *lockHandle);
@@ -540,6 +587,55 @@ NTSTATUS  __stdcall ExnWmiSetNotificationCallback(PVOID object, PVOID callback, 
 NTSTATUS  ExnWmiBridgeDeviceControl(PVOID irp, ULONG ioControlCode, PVOID systemBuffer, ULONG inputLength,
                                     ULONG outputLength, PVOID fileObject, CHAR requestorMode);
 void      ExnWmiBridgeFileClosed(PVOID fileObject);
+
+/* The start-up of the parts whose routines exntos_exports.c publishes, and
+   whether each routine can be given on the running kernel (the routines
+   themselves are declared for the export table in exntos_xpexports.h). */
+void    ExnLearnServicePackVersion(void);               /* exntos_xprtl.c, DriverEntry      */
+void    ExnStartProcessAccessors(void);                 /* exntos_psaccess.c, DriverEntry   */
+void    ExnLearnSystemServices(void);                   /* exntos_services.c, DriverEntry   */
+void    ExnStartThreadContexts(void);                   /* exntos_threadctx.c, DriverEntry  */
+void    ExnLoadKernelStreamingLibrary(void);            /* exntos_ks.c, DriverEntry         */
+BOOLEAN ExnLearnKernelStreamingLayout(const UCHAR *ksGetPinFromIrp);   /* exntos_ks.c        */
+BOOLEAN ExnKernelStreamingLayoutKnown(void);
+BOOLEAN ExnProcessAccessorsAvailable(void);
+BOOLEAN ExnLoadImageNotifyRemovalAvailable(void);
+BOOLEAN ExnCreateThreadNotifyRemovalAvailable(void);
+BOOLEAN ExnTokenObjectTypeAvailable(void);
+BOOLEAN ExnQueryInformationThreadAvailable(void);
+BOOLEAN ExnThreadContextAvailable(void);
+BOOLEAN ExnRegistryCallbacksAvailable(void);          /* exntos_regcallback.c             */
+void    ExnStartRegistryCallbacks(void);                /* exntos_regcallback.c, DriverEntry */
+extern PVOID ExnSeTokenObjectType;                      /* SeTokenObjectType's variable      */
+
+/* The registry services Windows XP calls the registry callbacks from
+   (exntos_regcallback.c), in the order exntos_services.c learns their
+   numbers from ntdll's stubs. */
+typedef enum _EXN_REGISTRY_SERVICE {
+    EXN_REGISTRY_DELETE_KEY,                    /* NtDeleteKey               */
+    EXN_REGISTRY_SET_VALUE_KEY,                 /* NtSetValueKey             */
+    EXN_REGISTRY_DELETE_VALUE_KEY,              /* NtDeleteValueKey          */
+    EXN_REGISTRY_SET_INFORMATION_KEY,           /* NtSetInformationKey       */
+    EXN_REGISTRY_ENUMERATE_KEY,                 /* NtEnumerateKey            */
+    EXN_REGISTRY_ENUMERATE_VALUE_KEY,           /* NtEnumerateValueKey       */
+    EXN_REGISTRY_QUERY_KEY,                     /* NtQueryKey                */
+    EXN_REGISTRY_QUERY_VALUE_KEY,               /* NtQueryValueKey           */
+    EXN_REGISTRY_QUERY_MULTIPLE_VALUE_KEY,      /* NtQueryMultipleValueKey   */
+    EXN_REGISTRY_SERVICE_COUNT
+} EXN_REGISTRY_SERVICE;
+#define EXN_SERVICE_NUMBER_UNKNOWN      0xFFFFFFFFUL
+
+/* exntos_services.c: a registry service's number on the running kernel
+   (EXN_SERVICE_NUMBER_UNKNOWN when ntdll's stub did not give it), and the
+   kernel's own service table (KeServiceDescriptorTable[0]): its entries,
+   how many, and each service's argument bytes. */
+ULONG   ExnRegistryServiceNumber(EXN_REGISTRY_SERVICE service);
+PVOID  *ExnKernelServiceTable(ULONG *numberOfServices, const UCHAR **argumentBytes);
+
+/* exntos_exports.c: one aligned 32-bit store into kernel memory that may be
+   mapped read-only (an image's header or its tables), with interrupts off on
+   this processor and CR0.WP lifted for the store alone. */
+void    ExnStoreIntoReadOnlyKernelWord(volatile ULONG *word, ULONG value);
 
 /* modules/exntdll/exntdll_iptext.c, built into this driver too: Windows XP's
    sixteen IPv4 / IPv6 text routines, one code for ntdll and the kernel as on

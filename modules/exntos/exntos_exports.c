@@ -52,9 +52,15 @@
  * none of the new entries is one.
  *
  * Every relative address in the new directory is relative to the module's
- * base, as in any export directory; the pool block and ExNtos.sys both lie
- * above the kernel and the HAL, so each is a plain positive offset (checked
- * before anything is published).
+ * base, as in any export directory, and computed as the loader adds it back:
+ * in 32-bit arithmetic (MiSnapThunk and MmGetSystemRoutineAddress take
+ * base + RVA modulo 2^32). For the kernel and the HAL, which lie below the
+ * pool and ExNtos.sys, these are plain positive offsets; for a library loaded
+ * higher in system space (ks.sys) the pool block and ExNtos.sys lie below
+ * it and the offsets wrap around -- the same address once added. None of the
+ * new function addresses can fall inside the directory's own range, which
+ * the loader takes for forwarders: they are ExNtos.sys's code, the directory
+ * is pool.
  *
  * The header page of a module may be mapped read-only; the word is written
  * with the processor's write protection lifted for that one store, on one
@@ -69,6 +75,7 @@
  * controller starts any demand-start driver.
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_xpexports.h"
 
 /*----------------------------------------------------------------------------
  * The PE structures this file reads (winnt.h), at their x86 offsets.
@@ -143,15 +150,29 @@ typedef struct _EXN_SYSTEM_MODULES {
  * Windows XP's routines Windows 2000 lacks, and where each comes from.
  *--------------------------------------------------------------------------*/
 typedef enum _EXN_EXPORT_MODULE {
-    EXN_EXPORT_FROM_KERNEL,             /* ntoskrnl.exe */
-    EXN_EXPORT_FROM_HAL                 /* hal.dll      */
+    EXN_EXPORT_FROM_KERNEL,             /* ntoskrnl.exe                                     */
+    EXN_EXPORT_FROM_HAL,                /* hal.dll                                          */
+    EXN_EXPORT_FROM_KS                  /* ks.sys, the kernel-streaming library (exntos_ks.c
+                                           loads it before the exports are published)      */
 } EXN_EXPORT_MODULE;
 
+/* The kernel-streaming library by its file name in the loaded-module list,
+   and the routine of its own whose code tells exntos_ks.c its layout. */
+#define KS_MODULE_FILE_NAME     "ks.sys"
+#define KS_LAYOUT_WITNESS       "KsGetPinFromIrp"
+
+/* Whether a routine can be given on the running kernel (checked once, when
+   the exports are published): NULL for a routine that needs nothing it must
+   first find or check. */
+typedef BOOLEAN (*EXN_EXPORT_AVAILABLE)(void);
+
 typedef struct _EXN_XP_EXPORT {
-    EXN_EXPORT_MODULE Module;
-    const char       *Name;             /* the name as Windows XP's module exports it      */
-    PVOID             Routine;          /* ExNtos.sys's code for it, or NULL for a second   */
-    const char       *SameRoutineAs;    /* name of the module's own routine (NULL if none)  */
+    EXN_EXPORT_MODULE    Module;
+    const char          *Name;          /* the name as Windows XP's module exports it      */
+    PVOID                Routine;       /* ExNtos.sys's code (or variable) for it, or NULL
+                                           for a second name                              */
+    const char          *SameRoutineAs; /* name of the module's own routine (NULL if none)  */
+    EXN_EXPORT_AVAILABLE Available;     /* NULL: always                                    */
 } EXN_XP_EXPORT;
 
 static const EXN_XP_EXPORT g_xpKernelExports[] = {
@@ -199,12 +220,105 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_KERNEL, "RtlIpv6AddressToStringW",   (PVOID)ExNtdllRtlIpv6AddressToStringW,   NULL },
     { EXN_EXPORT_FROM_KERNEL, "RtlIpv6AddressToStringExA", (PVOID)ExNtdllRtlIpv6AddressToStringExA, NULL },
     { EXN_EXPORT_FROM_KERNEL, "RtlIpv6AddressToStringExW", (PVOID)ExNtdllRtlIpv6AddressToStringExW, NULL },
+
+    /* The AVL generic tables (modules/exntdll/exntdll_avltable.c, one code
+       with ntdll's, as on Windows XP). */
+    { EXN_EXPORT_FROM_KERNEL, "RtlInitializeGenericTableAvl",           (PVOID)ExNtdllRtlInitializeGenericTableAvl,           NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlInsertElementGenericTableAvl",        (PVOID)ExNtdllRtlInsertElementGenericTableAvl,        NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlInsertElementGenericTableFullAvl",    (PVOID)ExNtdllRtlInsertElementGenericTableFullAvl,    NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlDeleteElementGenericTableAvl",        (PVOID)ExNtdllRtlDeleteElementGenericTableAvl,        NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlLookupElementGenericTableAvl",        (PVOID)ExNtdllRtlLookupElementGenericTableAvl,        NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlLookupElementGenericTableFullAvl",    (PVOID)ExNtdllRtlLookupElementGenericTableFullAvl,    NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlEnumerateGenericTableAvl",            (PVOID)ExNtdllRtlEnumerateGenericTableAvl,            NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlEnumerateGenericTableWithoutSplayingAvl", (PVOID)ExNtdllRtlEnumerateGenericTableWithoutSplayingAvl, NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlGetElementGenericTableAvl",           (PVOID)ExNtdllRtlGetElementGenericTableAvl,           NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlNumberGenericTableElementsAvl",       (PVOID)ExNtdllRtlNumberGenericTableElementsAvl,       NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlIsGenericTableEmptyAvl",              (PVOID)ExNtdllRtlIsGenericTableEmptyAvl,              NULL },
+
+    /* The other rtl routines ntdll exports as well (modules/exntdll/
+       exntdll_rtlshared.c, exntdll_crtprint.c), and the kernel's own
+       (exntos_xprtl.c). */
+    { EXN_EXPORT_FROM_KERNEL, "RtlRandomEx",          (PVOID)ExNtdllRtlRandomEx,          NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlHashUnicodeString", (PVOID)ExNtdllRtlHashUnicodeString, NULL },
+    { EXN_EXPORT_FROM_KERNEL, "_vsnwprintf",          (PVOID)ExNtdll_vsnwprintf,          NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlGetVersion",        (PVOID)ExnRtlGetVersion,            NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlSetBit",            (PVOID)ExnRtlSetBit,                NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlClearBit",          (PVOID)ExnRtlClearBit,              NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlTestBit",           (PVOID)ExnRtlTestBit,               NULL },
+
+    /* Run-down protection (exntos_rundown.c; FASTCALL, as on Windows XP). */
+    { EXN_EXPORT_FROM_KERNEL, "ExInitializeRundownProtection",     (PVOID)ExnInitializeRundownProtection,     NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ExReInitializeRundownProtection",   (PVOID)ExnReInitializeRundownProtection,   NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ExRundownCompleted",                (PVOID)ExnRundownCompleted,                NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ExAcquireRundownProtection",        (PVOID)ExnAcquireRundownProtection,        NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ExAcquireRundownProtectionEx",      (PVOID)ExnAcquireRundownProtectionEx,      NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ExReleaseRundownProtection",        (PVOID)ExnReleaseRundownProtection,        NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ExReleaseRundownProtectionEx",      (PVOID)ExnReleaseRundownProtectionEx,      NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ExWaitForRundownProtectionRelease", (PVOID)ExnWaitForRundownProtectionRelease, NULL },
+
+    /* The process and thread accessors (exntos_psaccess.c), given only on
+       the kernel whose layout they were checked against. */
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessPeb",                         (PVOID)ExnPsGetProcessPeb,                         NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessSectionBaseAddress",          (PVOID)ExnPsGetProcessSectionBaseAddress,          NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessWin32Process",                (PVOID)ExnPsGetProcessWin32Process,                NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessCreateTimeQuadPart",          (PVOID)ExnPsGetProcessCreateTimeQuadPart,          NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessInheritedFromUniqueProcessId", (PVOID)ExnPsGetProcessInheritedFromUniqueProcessId, NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessExitStatus",                  (PVOID)ExnPsGetProcessExitStatus,                  NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessSessionId",                   (PVOID)ExnPsGetProcessSessionId,                   NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetCurrentProcessSessionId",            (PVOID)ExnPsGetCurrentProcessSessionId,            NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetThreadId",                           (PVOID)ExnPsGetThreadId,                           NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetThreadProcessId",                    (PVOID)ExnPsGetThreadProcessId,                    NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetThreadTeb",                          (PVOID)ExnPsGetThreadTeb,                          NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetThreadWin32Thread",                  (PVOID)ExnPsGetThreadWin32Thread,                  NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetThreadSessionId",                    (PVOID)ExnPsGetThreadSessionId,                    NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetCurrentThreadStackBase",             (PVOID)ExnPsGetCurrentThreadStackBase,             NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetCurrentThreadStackLimit",            (PVOID)ExnPsGetCurrentThreadStackLimit,            NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "KeIsAttachedProcess",                     (PVOID)ExnKeIsAttachedProcess,                     NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "KeAreApcsDisabled",                       (PVOID)ExnKeAreApcsDisabled,                       NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsDereferencePrimaryToken",               (PVOID)ExnPsDereferencePrimaryToken,               NULL },
+    { EXN_EXPORT_FROM_KERNEL, "PsDereferenceImpersonationToken",         (PVOID)ExnPsDereferenceImpersonationToken,         NULL },
+    { EXN_EXPORT_FROM_KERNEL, "PsRemoveLoadImageNotifyRoutine",          (PVOID)ExnPsRemoveLoadImageNotifyRoutine,          NULL, ExnLoadImageNotifyRemovalAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsRemoveCreateThreadNotifyRoutine",       (PVOID)ExnPsRemoveCreateThreadNotifyRoutine,       NULL, ExnCreateThreadNotifyRemovalAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "SeTokenObjectType",                       (PVOID)&ExnSeTokenObjectType,                      NULL, ExnTokenObjectTypeAvailable },
+    /* Windows XP's second names of routines Windows 2000 has. */
+    { EXN_EXPORT_FROM_KERNEL, "PsIsSystemThread",               NULL, "IoIsSystemThread" },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetThreadProcess",             NULL, "IoThreadToProcess" },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetCurrentThreadPreviousMode", NULL, "ExGetPreviousMode" },
+
+    /* Handles (exntos_obhandles.c) and services entered from kernel mode
+       (exntos_services.c); thread contexts (exntos_threadctx.c). */
+    { EXN_EXPORT_FROM_KERNEL, "ObCloseHandle",            (PVOID)ExnObCloseHandle,            NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ObSetHandleAttributes",    (PVOID)ExnObSetHandleAttributes,    NULL },
+    { EXN_EXPORT_FROM_KERNEL, "ZwQueryInformationThread", (PVOID)ExnZwQueryInformationThread, NULL, ExnQueryInformationThreadAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsGetContextThread",       (PVOID)ExnPsGetContextThread,       NULL, ExnThreadContextAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsSetContextThread",       (PVOID)ExnPsSetContextThread,       NULL, ExnThreadContextAvailable },
+
+    /* MDLs (exntos_xpmemory.c). */
+    { EXN_EXPORT_FROM_KERNEL, "MmProtectMdlSystemAddress", (PVOID)ExnMmProtectMdlSystemAddress, NULL },
+    { EXN_EXPORT_FROM_KERNEL, "MmAdvanceMdl",              (PVOID)ExnMmAdvanceMdl,              NULL },
+
+    /* Prefetching file pages (exntos_prefetch.c). */
+    { EXN_EXPORT_FROM_KERNEL, "MmPrefetchPages",           (PVOID)ExnMmPrefetchPages,           NULL },
+
+    /* Cancel-safe IRP queues (exntos_csq.c). */
+    { EXN_EXPORT_FROM_KERNEL, "IoCsqInitialize",    (PVOID)ExnIoCsqInitialize,    NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoCsqInsertIrp",     (PVOID)ExnIoCsqInsertIrp,     NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoCsqRemoveIrp",     (PVOID)ExnIoCsqRemoveIrp,     NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoCsqRemoveNextIrp", (PVOID)ExnIoCsqRemoveNextIrp, NULL },
+
+    /* The kernel-streaming library (exntos_ks.c). */
+    { EXN_EXPORT_FROM_KS, "KsGetObjectFromFileObject", (PVOID)ExnKsGetObjectFromFileObject, NULL, ExnKernelStreamingLayoutKnown },
+
+    /* Registry callbacks (exntos_regcallback.c). */
+    { EXN_EXPORT_FROM_KERNEL, "CmRegisterCallback",   (PVOID)ExnCmRegisterCallback,   NULL, ExnRegistryCallbacksAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "CmUnRegisterCallback", (PVOID)ExnCmUnRegisterCallback, NULL, ExnRegistryCallbacksAvailable },
 };
 
 #define XP_KERNEL_EXPORT_COUNT  (sizeof(g_xpKernelExports) / sizeof(g_xpKernelExports[0]))
 
 /* What the start published, for ExnKernelExportsPublished and the test. */
 static ULONG g_publishedExportCount;
+
 
 /*----------------------------------------------------------------------------
  * Small helpers (the kernel's C runtime has strcmp, but this driver links
@@ -224,6 +338,52 @@ static LONG CompareExportNames(const char *left, const char *right)
     const UCHAR *a = (const UCHAR *)left, *b = (const UCHAR *)right;
     while (*a != 0 && *a == *b) { a++; b++; }
     return (LONG)*a - (LONG)*b;
+}
+
+/*----------------------------------------------------------------------------
+ * The names a routine's own check withheld on this kernel (its layout, an
+ * array or a service number not found as Windows 2000 has it), recorded for
+ * whoever wonders why a driver built for Windows XP does not load: the
+ * service key's value "WithheldExports" (REG_MULTI_SZ), written at every
+ * start and deleted when nothing was withheld.
+ *--------------------------------------------------------------------------*/
+#define WITHHELD_CAPACITY       1024            /* characters, terminators included */
+static WCHAR g_withheldNames[WITHHELD_CAPACITY];
+static ULONG g_withheldLength;                  /* characters used */
+
+static void NoteWithheldExport(const char *name)
+{
+    ULONG length = AsciiLength(name), index;
+    if (g_withheldLength + length + 2 > WITHHELD_CAPACITY) return;
+    for (index = 0; index < length; index++) g_withheldNames[g_withheldLength++] = (WCHAR)(UCHAR)name[index];
+    g_withheldNames[g_withheldLength++] = 0;
+}
+
+static void RecordWithheldExports(void)
+{
+    static const WCHAR kServiceKey[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\ExNtos";
+    static const WCHAR kValueName[] = L"WithheldExports";
+    UNICODE_STRING keyName, valueName;
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+
+    RtlInitUnicodeString(&keyName, kServiceKey);
+    RtlInitUnicodeString(&valueName, kValueName);
+    attributes.Length = sizeof(attributes);
+    attributes.RootDirectory = NULL;
+    attributes.ObjectName = &keyName;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
+    attributes.SecurityDescriptor = NULL;
+    attributes.SecurityQualityOfService = NULL;
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_SET_VALUE_ACCESS, &attributes))) return;
+    if (g_withheldLength == 0) {
+        ZwDeleteValueKey(key, &valueName);
+    } else {
+        g_withheldNames[g_withheldLength] = 0;                  /* the list's final terminator */
+        ZwSetValueKey(key, &valueName, 0, REG_MULTI_SZ_TYPE, g_withheldNames,
+                      (g_withheldLength + 1) * sizeof(WCHAR));
+    }
+    ZwClose(key);
 }
 
 /*----------------------------------------------------------------------------
@@ -329,8 +489,9 @@ static void WriteControlRegister0(ULONG value)
 /* One aligned 32-bit store into a page that may be mapped read-only: the
    page is touched first (a resident kernel image page, but the store must not
    be the access that finds out), then, with interrupts off on this processor,
-   CR0.WP is cleared for the store and set again. */
-static void StoreIntoReadOnlyKernelWord(volatile ULONG *word, ULONG value)
+   CR0.WP is cleared for the store and set again. Shared (exntos.h): the
+   registry callbacks store the kernel's service-table entries with it. */
+void ExnStoreIntoReadOnlyKernelWord(volatile ULONG *word, ULONG value)
 {
     ULONG flags, controlRegister0;
     (void)*word;
@@ -372,8 +533,12 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
         ULONG functionRva, position;
         if (entry->Module != which) continue;
         if (FindModuleExport(module, entry->Name) != 0) continue;          /* native wins */
+        if (entry->Available != NULL && !entry->Available()) {             /* not on this kernel */
+            NoteWithheldExport(entry->Name);
+            continue;
+        }
         if (entry->Routine != NULL) {
-            if ((ULONG_PTR)entry->Routine <= (ULONG_PTR)module->Base) continue;
+            /* Modulo 2^32, as the loader adds it back (see the top of the file). */
             functionRva = (ULONG)((ULONG_PTR)entry->Routine - (ULONG_PTR)module->Base);
         } else {
             functionRva = FindModuleExport(module, entry->SameRoutineAs);
@@ -401,10 +566,6 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
                  newNames * sizeof(USHORT) + nameBytes;
     block = (UCHAR *)ExAllocatePoolWithTag(NONPAGED_POOL, blockBytes, EXPORTS_POOL_TAG);
     if (block == NULL) return 0;
-    if ((ULONG_PTR)block <= (ULONG_PTR)module->Base) {                     /* no positive RVA possible */
-        ExFreePool(block);
-        return 0;
-    }
 
     cursor = block;
     newDirectory = (IMAGE_EXPORT_DIRECTORY *)cursor;      cursor += sizeof(IMAGE_EXPORT_DIRECTORY);
@@ -457,7 +618,7 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
 
     /* From here on the loader binds drivers through the new directory. The
        block is never freed. */
-    StoreIntoReadOnlyKernelWord(module->DirectoryAddressWord, BLOCK_RVA(newDirectory));
+    ExnStoreIntoReadOnlyKernelWord(module->DirectoryAddressWord, BLOCK_RVA(newDirectory));
 #undef BLOCK_RVA
     return additionCount;
 }
@@ -480,11 +641,37 @@ static EXN_SYSTEM_MODULES *TakeModuleList(void)
     }
 }
 
+/* Whether a loaded module's file name (the list's FullPathName from
+   OffsetToFileName on) is `fileName`, ASCII case ignored. */
+static BOOLEAN IsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileName)
+{
+    const UCHAR *name;
+    ULONG index;
+    if (module->OffsetToFileName >= sizeof(module->FullPathName)) return FALSE;
+    name = module->FullPathName + module->OffsetToFileName;
+    for (index = 0; ; index++) {
+        UCHAR left = name[index], right = (UCHAR)fileName[index];
+        if (left >= 'A' && left <= 'Z') left = (UCHAR)(left - 'A' + 'a');
+        if (left != right) return FALSE;
+        if (left == 0) return TRUE;
+        if (module->OffsetToFileName + index + 1 >= sizeof(module->FullPathName)) return FALSE;
+    }
+}
+
+/* Every entry of a module that is not loaded is withheld. */
+static void NoteModuleWithheld(EXN_EXPORT_MODULE which)
+{
+    ULONG index;
+    for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++)
+        if (g_xpKernelExports[index].Module == which) NoteWithheldExport(g_xpKernelExports[index].Name);
+}
+
 void ExnPublishKernelExports(void)
 {
     EXN_SYSTEM_MODULES *list = TakeModuleList();
-    EXN_MODULE_EXPORTS kernel, hal;
-    BOOLEAN haveKernel, haveHal;
+    EXN_MODULE_EXPORTS kernel, hal, kernelStreaming;
+    BOOLEAN haveKernel, haveHal, haveKernelStreaming = FALSE;
+    ULONG index;
 
     if (list == NULL) return;
     haveKernel = list->NumberOfModules > KERNEL_MODULE_INDEX &&
@@ -495,6 +682,11 @@ void ExnPublishKernelExports(void)
               OpenModuleExports((UCHAR *)list->Modules[HAL_MODULE_INDEX].ImageBase,
                                 list->Modules[HAL_MODULE_INDEX].ImageSize, &hal) &&
               FindModuleExport(&hal, HAL_WITNESS_EXPORT) != 0;
+    for (index = 0; index < list->NumberOfModules && !haveKernelStreaming; index++) {
+        if (!IsModuleNamed(&list->Modules[index], KS_MODULE_FILE_NAME)) continue;
+        haveKernelStreaming = OpenModuleExports((UCHAR *)list->Modules[index].ImageBase,
+                                                list->Modules[index].ImageSize, &kernelStreaming);
+    }
     ExFreePool(list);
 
     /* Both or neither: a driver built for Windows XP that finds only half of
@@ -502,6 +694,16 @@ void ExnPublishKernelExports(void)
     if (!haveKernel || !haveHal) return;
     g_publishedExportCount = PublishModuleExports(&kernel, EXN_EXPORT_FROM_KERNEL);
     g_publishedExportCount += PublishModuleExports(&hal, EXN_EXPORT_FROM_HAL);
+
+    /* ks.sys: its layout first (from its own KsGetPinFromIrp), then its names. */
+    if (haveKernelStreaming) {
+        ULONG witness = FindModuleExport(&kernelStreaming, KS_LAYOUT_WITNESS);
+        if (witness != 0) ExnLearnKernelStreamingLayout(kernelStreaming.Base + witness);
+        g_publishedExportCount += PublishModuleExports(&kernelStreaming, EXN_EXPORT_FROM_KS);
+    } else {
+        NoteModuleWithheld(EXN_EXPORT_FROM_KS);
+    }
+    RecordWithheldExports();
     if (g_publishedExportCount != 0) ExnKeepLoadedUntilRestart();
 }
 

@@ -10,3 +10,4 @@ EXPORTS
 @KfLowerIrql@4
 @KfAcquireSpinLock@4
 @KfReleaseSpinLock@8
+KeGetCurrentIrql@0

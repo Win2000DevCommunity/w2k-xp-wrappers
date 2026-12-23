@@ -251,6 +251,12 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnLearnLargestCacheLine();
     ExnLearnSpinLockFlavours();
     ExnStartWmiConsumer();
+    ExnLearnServicePackVersion();           /* RtlGetVersion's service pack */
+    ExnStartProcessAccessors();             /* the layout, notify arrays and token type they need */
+    ExnLearnSystemServices();               /* the service numbers of the Zw / context / registry routines */
+    ExnStartRegistryCallbacks();            /* the key type and the registry services, checked */
+    ExnStartThreadContexts();               /* Windows 2000's own context routines, found */
+    ExnLoadKernelStreamingLibrary();        /* ks.sys loaded, so its table can be extended */
     ExnPublishKernelExports();
     ExnStartInformationDevice(driverObject);
     ExnStartFastSystemCalls();
