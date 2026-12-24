@@ -60,12 +60,21 @@
  *       which refuses to load below Windows XP SP2, loads in the spooler and
  *       in every program that prints to it.
  *
+ *   ExCompatCfg /preset adobecs4
+ *       Save an XP SP3 entry for every Adobe Creative Suite 4 program built on
+ *       Adobe's OWL user interface library -- Photoshop CS4, Bridge CS4,
+ *       Extension Manager CS4, the ExtendScript Toolkit, Illustrator,
+ *       InDesign, Flash, Dreamweaver and Fireworks CS4, Adobe Drive CS4 --
+ *       whose AdobeOwl.dll refuses any Windows older than XP. Each entry is
+ *       restricted to the program's own CS4 product version (Photoshop.exe
+ *       product 11, Bridge.exe product 3, ...). No module entry.
+ *
  *   The module entry is shared: each preset adds its product to the entry's
  *   list ("5.1.2600.3 product=14,49,6.0.5824") and keeps the products already
  *   there; a module entry giving another version is the administrator's own
  *   and is left alone.
  *
- *   ExCompatCfg /unpreset office2010 | chrome49 | xpsep
+ *   ExCompatCfg /unpreset office2010 | chrome49 | xpsep | adobecs4
  *       Remove the preset's entries -- only those still holding exactly the
  *       value the preset writes -- and take its product out of the module
  *       entry (which goes when no product is left).
@@ -584,20 +593,30 @@ static int CmdDel(const WCHAR *image)
   only those modules see Windows XP SP3, while the program and its other
   modules keep seeing Windows 2000.
 ===========================================================================*/
-static const char *const kOffice2010Programs[] = {
+
+/* One program a preset saves an entry for: its file name, and the product
+   version its entry is restricted to -- NULL for the preset's own product
+   (one product for a whole family, as Office 2010's 14), or the program's own
+   where a suite's programs have each their own (Creative Suite 4's). */
+typedef struct _EXCC_PRESET_PROGRAM {
+    const char *name;
+    const char *product;
+} EXCC_PRESET_PROGRAM;
+
+static const EXCC_PRESET_PROGRAM kOffice2010Programs[] = {
     /* the applications (Visio, Project and SharePoint Designer 2010 are the
        same MSO.DLL family) */
-    "WINWORD.EXE", "EXCEL.EXE", "POWERPNT.EXE", "OUTLOOK.EXE", "MSACCESS.EXE",
-    "MSPUB.EXE", "ONENOTE.EXE", "INFOPATH.EXE", "GROOVE.EXE", "OIS.EXE",
-    "VISIO.EXE", "WINPROJ.EXE", "SPDESIGN.EXE",
+    { "WINWORD.EXE" }, { "EXCEL.EXE" }, { "POWERPNT.EXE" }, { "OUTLOOK.EXE" }, { "MSACCESS.EXE" },
+    { "MSPUB.EXE" }, { "ONENOTE.EXE" }, { "INFOPATH.EXE" }, { "GROOVE.EXE" }, { "OIS.EXE" },
+    { "VISIO.EXE" }, { "WINPROJ.EXE" }, { "SPDESIGN.EXE" },
     /* their companions and tools */
-    "BCSSYNC.EXE", "CLVIEW.EXE", "CNFNOT32.EXE", "DW20.EXE", "DWTRIG20.EXE",
-    "GRAPH.EXE", "GROOVEMN.EXE", "IECONTENTSERVICE.EXE", "MSOHTMED.EXE",
-    "MSOSYNC.EXE", "MSOUC.EXE", "MSQRY32.EXE", "MSTORDB.EXE", "MSTORE.EXE",
-    "NAMECONTROLSERVER.EXE", "ONENOTEM.EXE", "SCANPST.EXE", "SELFCERT.EXE",
-    "SETLANG.EXE", "VPREVIEW.EXE", "XL12CNV.EXE",
+    { "BCSSYNC.EXE" }, { "CLVIEW.EXE" }, { "CNFNOT32.EXE" }, { "DW20.EXE" }, { "DWTRIG20.EXE" },
+    { "GRAPH.EXE" }, { "GROOVEMN.EXE" }, { "IECONTENTSERVICE.EXE" }, { "MSOHTMED.EXE" },
+    { "MSOSYNC.EXE" }, { "MSOUC.EXE" }, { "MSQRY32.EXE" }, { "MSTORDB.EXE" }, { "MSTORE.EXE" },
+    { "NAMECONTROLSERVER.EXE" }, { "ONENOTEM.EXE" }, { "SCANPST.EXE" }, { "SELFCERT.EXE" },
+    { "SETLANG.EXE" }, { "VPREVIEW.EXE" }, { "XL12CNV.EXE" },
     /* maintenance: the setup controller and the Office Source Engine */
-    "SETUP.EXE", "OSE.EXE",
+    { "SETUP.EXE" }, { "OSE.EXE" },
 };
 
 /*---------------------------------------------------------------------------
@@ -635,15 +654,53 @@ static const char *const kOffice2010Programs[] = {
   seeing Windows 2000. No per-program entry is needed.
 ---------------------------------------------------------------------------*/
 
-/* One preset: its name, the product it is for, the programs that get an
-   entry of their own (none for a preset that relies on the module entry
-   alone), and whether it puts its product in the module entry "*". */
+/*---------------------------------------------------------------------------
+  adobecs4 -- the Adobe Creative Suite 4 programs built on Adobe's user
+  interface library OWL 2.0 (AdobeOwl.dll, AdobeOwlCanvas.dll). OWLInitialize
+  refuses any Windows older than XP: it asks VerifyVersionInfoW for version
+  5.1 or later (VER_MAJORVERSION | VER_MINORVERSION, VER_GREATER_EQUAL) and
+  throws when the answer is no, before the library's theme manager exists --
+  the first themed brush the program asks for then reads through a NULL
+  pointer (Photoshop CS4 11.0, AdobeOwl.dll 2.0.70: an access violation in
+  OWLThemeGetBrush as its main window opens, after the splash screen). With
+  Windows XP SP3 answered, the programs run on Windows 2000.
+
+  Each program ships its own build of the library (2.0.47 to 2.0.70) beside
+  it and has its own product version, so each entry is restricted to that
+  program's own release -- the number Adobe gives the CS4 release of it --
+  and a same-named program of another release keeps seeing Windows 2000. The
+  whole program sees Windows XP SP3, as on the Windows XP it was made for.
+
+  Photoshop CS4 (Photoshop.exe), Bridge CS4, Extension Manager CS4 and the
+  ExtendScript Toolkit import AdobeOwl.dll (found on an installed Photoshop
+  CS4 and run on Windows 2000). Illustrator, InDesign, Flash, Dreamweaver and
+  Fireworks CS4 and Adobe Drive CS4 ship the library in their payloads (the
+  suite discs' File tables list AdobeOwl.dll beside each program, with the
+  program's version); they are listed so they pass the same check.
+---------------------------------------------------------------------------*/
+static const EXCC_PRESET_PROGRAM kAdobeCs4Programs[] = {
+    { "Photoshop.exe",                   "11" },   /* Photoshop CS4 (and Extended)  */
+    { "Bridge.exe",                      "3"  },   /* Bridge CS4                    */
+    { "Adobe Extension Manager CS4.exe", "2"  },   /* Extension Manager CS4         */
+    { "ExtendScript Toolkit.exe",        "3"  },   /* ExtendScript Toolkit CS4      */
+    { "Illustrator.exe",                 "14" },   /* Illustrator CS4               */
+    { "InDesign.exe",                    "6"  },   /* InDesign CS4                  */
+    { "Flash.exe",                       "10" },   /* Flash CS4 Professional        */
+    { "Dreamweaver.exe",                 "10" },   /* Dreamweaver CS4               */
+    { "Fireworks.exe",                   "10" },   /* Fireworks CS4                 */
+    { "Adobe Drive CS4.exe",             "4"  },   /* Adobe Drive CS4 (its window)  */
+};
+
+/* One preset: its name, the product it is for (NULL where each program has
+   its own), the programs that get an entry of their own (none for a preset
+   that relies on the module entry alone), and whether it puts its product in
+   the module entry "*". */
 typedef struct _EXCC_PRESET {
-    const char        *name;
-    const WCHAR       *productArg;
-    const char *const *programs;
-    ULONG              programCount;
-    BOOL               moduleEntry;
+    const char                *name;
+    const WCHAR               *productArg;
+    const EXCC_PRESET_PROGRAM *programs;
+    ULONG                      programCount;
+    BOOL                       moduleEntry;
 } EXCC_PRESET;
 
 static const WCHAR kOffice2010Product[]          = { '1','4', 0 };
@@ -655,16 +712,40 @@ static const EXCC_PRESET kPresets[] = {
       sizeof(kOffice2010Programs) / sizeof(kOffice2010Programs[0]), TRUE },
     { "chrome49",   kChrome49Product,          NULL, 0, TRUE },
     { "xpsep",      kXpsEssentialsPackProduct, NULL, 0, TRUE },
+    { "adobecs4",   NULL,                      kAdobeCs4Programs,
+      sizeof(kAdobeCs4Programs) / sizeof(kAdobeCs4Programs[0]), FALSE },
 };
 #define EXCC_PRESET_COUNT (sizeof(kPresets) / sizeof(kPresets[0]))
 
-/* The value a preset writes for each of its programs: XP SP3, restricted to
-   the product. FALSE only if the shared preset table lost its XP SP3 row. */
-static BOOL PresetValue(const EXCC_PRESET *preset, WCHAR *stored, DWORD storedChars)
+/* The Windows version every preset gives: XP SP3. FALSE only if the shared
+   preset table lost its XP SP3 row. */
+static BOOL PresetVersion(WCHAR *stored, DWORD storedChars)
 {
     static const WCHAR kXpSp3[] = { 'x','p','s','p','3', 0 };
-    return ResolveVersion(kXpSp3, stored, storedChars) &&
+    return ResolveVersion(kXpSp3, stored, storedChars);
+}
+
+/* The value a preset writes into the module entry "*": XP SP3, restricted to
+   the preset's product. FALSE for a preset without one. */
+static BOOL PresetValue(const EXCC_PRESET *preset, WCHAR *stored, DWORD storedChars)
+{
+    return preset->productArg != NULL && PresetVersion(stored, storedChars) &&
            AppendProductQualifier(stored, storedChars, preset->productArg);
+}
+
+/* The value a preset writes for one of its programs: XP SP3, restricted to
+   the program's own product, or to the preset's when the row names none. */
+static BOOL PresetProgramValue(const EXCC_PRESET *preset, const EXCC_PRESET_PROGRAM *program,
+                               WCHAR *stored, DWORD storedChars)
+{
+    WCHAR ownProduct[EXC_PRODUCT_TEXT_CHARS + 1];
+    ULONG i;
+
+    if (program->product == NULL) return PresetValue(preset, stored, storedChars);
+    for (i = 0; program->product[i] != 0 && i < EXC_PRODUCT_TEXT_CHARS; i++)
+        ownProduct[i] = (WCHAR)program->product[i];
+    ownProduct[i] = 0;
+    return PresetVersion(stored, storedChars) && AppendProductQualifier(stored, storedChars, ownProduct);
 }
 
 /* Write "<version> product=<p1>,<p2>,..." into stored, from the version text
@@ -753,16 +834,19 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
 {
     const EXCC_PRESET *preset = NULL;
     HANDLE key;
-    WCHAR  value[64], existing[64], name[64], moduleEntry[128];
+    WCHAR  version[64], value[64], moduleValue[64], existing[64], name[64], moduleEntry[128];
     ULONG  changed = 0, kept = 0, i, k;
 
     for (i = 0; presetName != NULL && i < EXCC_PRESET_COUNT; i++)
         if (WEqualAsciiI(presetName, kPresets[i].name)) preset = &kPresets[i];
     if (preset == NULL) {
-        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49, xpsep).\r\n");
+        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49, xpsep, adobecs4).\r\n");
         return 1;
     }
-    if (!PresetValue(preset, value, 64)) { PrintA("ExCompatCfg: internal error (preset value).\r\n"); return 1; }
+    if (!PresetVersion(version, 64) || (preset->moduleEntry && !PresetValue(preset, moduleValue, 64))) {
+        PrintA("ExCompatCfg: internal error (preset value).\r\n");
+        return 1;
+    }
     key = OpenHklm(kAppCompatKey, !remove);
     if (key == NULL) {
         if (remove) { PrintA("ExCompatCfg: no saved entries.\r\n"); return 0; }
@@ -770,8 +854,10 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
         return 1;
     }
     for (i = 0; i < preset->programCount; i++) {
-        for (k = 0; preset->programs[i][k] != 0 && k < 63; k++) name[k] = (WCHAR)preset->programs[i][k];
+        const EXCC_PRESET_PROGRAM *program = &preset->programs[i];
+        for (k = 0; program->name[k] != 0 && k < 63; k++) name[k] = (WCHAR)program->name[k];
         name[k] = 0;
+        if (!PresetProgramValue(preset, program, value, 64)) continue;   /* (the table is checked) */
         if (remove) {
             /* only an entry the preset wrote, unchanged since */
             if (ReadSz(key, name, existing, 64) && WEqualI(existing, value) &&
@@ -783,11 +869,13 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
             changed++;
         }
     }
-    if (preset->moduleEntry) UpdateModuleEntry(key, preset, value, remove, &changed, &kept);
+    if (preset->moduleEntry) UpdateModuleEntry(key, preset, moduleValue, remove, &changed, &kept);
     if (!ReadSz(key, kModuleEntryName, moduleEntry, 128)) moduleEntry[0] = 0;
     RegCloseKey(key);
     /* e.g. "preset office2010: 37 entries saved as 5.1.2600.3 product=14, 2 existing kept;
-       module entry * = 5.1.2600.3 product=14,49,6.0.5824." */
+       module entry * = 5.1.2600.3 product=14,49,6.0.5824." -- or, for a preset whose
+       programs have each their own product, "preset adobecs4: 10 entries saved as
+       5.1.2600.3, each for its program's own product." */
     PrintA("ExCompatCfg: preset ");
     PrintA(preset->name);
     PrintA(": ");
@@ -797,7 +885,9 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
         PrintA("removed");
     } else {
         PrintA("saved as ");
-        PrintW(value);
+        PrintW(version);
+        if (preset->productArg != NULL) { PrintA(" product="); PrintW(preset->productArg); }
+        else                            PrintA(", each for its program's own product");
         if (kept != 0) { PrintA(", "); PrintU(kept); PrintA(" existing kept"); }
     }
     if (preset->moduleEntry) {
@@ -945,6 +1035,9 @@ static void Usage(void)
            "  /preset chrome49          Google Chrome 49's modules see XP SP3 (product 49)\r\n"
            "  /preset xpsep             the XPS Essentials Pack's modules see XP SP3\r\n"
            "                            (product 6.0.5824, installed by the .NET Framework 3.0)\r\n"
+           "  /preset adobecs4          the Creative Suite 4 programs built on Adobe's OWL\r\n"
+           "                            (Photoshop CS4, Bridge CS4, ...: XP SP3, each for\r\n"
+           "                            its own CS4 product version)\r\n"
            "  /unpreset <preset>        remove that preset's entries\r\n"
            "  /del <image.exe>          remove one saved entry\r\n"
            "  /clear                    remove all saved entries\r\n"

@@ -504,6 +504,31 @@ clang $CFLAGS ../test/dropshadowtest.c -o dropshadowtest.obj
 lld-link $LDEXE dropshadowtest.obj kernel32.lib user32.lib gdi32.lib /out:dropshadowtest.exe
 PES="$PES dropshadowtest.exe"
 
+echo "== alphaicontest.exe (on-target test of Windows XP's 32-bpp alpha icons and cursors) =="
+# Run on Windows 2000 + ExWrapper (the augmented user32: CreateIconIndirect ->
+# ExUser) and on Windows XP SP3 (its own): a cursor and an icon from a 32-bpp
+# colour bitmap with an alpha channel and an empty AND mask (Adobe Photoshop
+# CS4's tool cursors) drawn over a background -- transparent pixels leave it,
+# opaque ones show their colour; on Windows 2000 the mask the alpha channel
+# implies (alpha below 0x80 transparent) -- and plain 32-bpp, 24-bpp and
+# monochrome icons drawn through their own masks. "ALPHAICON:" lines,
+# console and COM1.
+clang $CFLAGS ../test/alphaicontest.c -o alphaicontest.obj
+lld-link $LDEXE alphaicontest.obj kernel32.lib user32.lib gdi32.lib /out:alphaicontest.exe
+PES="$PES alphaicontest.exe"
+
+echo "== shellattrtest.exe (on-target test of Windows XP's SFGAO_STREAM: a folder is not a stream) =="
+# Run on Windows 2000 + ExWrapper (the augmented shell32: SHGetDesktopFolder
+# and SHBindToParent -> ExShell) and on Windows XP SP3 (its own): the Windows
+# directory, the drive root, the system directory through its parent's own
+# folder object and My Computer through the desktop answer SFGAO_FOLDER
+# without SFGAO_STREAM, this program's own file SFGAO_STREAM without FOLDER
+# (Adobe Bridge CS4 took Windows 2000's folders for files). "SHELLATTR:"
+# lines, console and COM1.
+clang $CFLAGS ../test/shellattrtest.c -o shellattrtest.obj
+lld-link $LDEXE shellattrtest.obj kernel32.lib ole32.lib /out:shellattrtest.exe
+PES="$PES shellattrtest.exe"
+
 echo "== suspendprocesstest.exe (on-target test of Windows XP's NtSuspendProcess / NtResumeProcess) =="
 # Run on Windows 2000 + ExWrapper (the augmented ntdll forwards them to
 # ExNtdll) and on Windows XP SP3 (its kernel's services): found in ntdll;

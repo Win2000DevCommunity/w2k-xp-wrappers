@@ -33,3 +33,6 @@ GdiGetBitmapBitsSize@4
     StartPage@4
     EndPage@4
     TextOutW@20
+    GetDIBits@28
+    CreateBitmap@20
+    GetObjectW@12

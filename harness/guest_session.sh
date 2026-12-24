@@ -11,7 +11,10 @@
 # and may override QMP_SOCKET / QEMU_BINARY. EXW_PROCESSORS (default 1) is
 # the number of processors the guest gets: more than one only for a system
 # image whose computer type was switched to "ACPI Multiprocessor PC" in Device
-# Manager (the masters are uniprocessor installations). QEMU_EXTRA_ARGS, when
+# Manager (the masters are uniprocessor installations). EXW_MEMORY_MB (default
+# 1024) is the guest's memory in megabytes, for programs that want more room
+# (Adobe Creative Suite 4's setup lists 1 GB as its minimum; its lab runs used
+# 1536). QEMU_EXTRA_ARGS, when
 # set, is added to the QEMU command line -- e.g. "-nic user,model=rtl8139,restrict=on"
 # gives the guest a network card Windows 2000 and Windows XP both have a
 # driver for (QEMU's default card has none on either), on an isolated
@@ -74,7 +77,7 @@ disk_image_format() {
 start_guest() {
     local system_image="$1" data_image="$2" previous_read=-1 stable_samples=0 sample current_read
     : > "$SERIAL_LOG"; rm -f "$QMP_SOCKET"
-    setsid "$QEMU_BINARY" -machine pc -accel tcg -m 1024 -cpu "${EXW_CPU:-pentium3}" -smp "${EXW_PROCESSORS:-1}" \
+    setsid "$QEMU_BINARY" -machine pc -accel tcg -m "${EXW_MEMORY_MB:-1024}" -cpu "${EXW_CPU:-pentium3}" -smp "${EXW_PROCESSORS:-1}" \
         -global PIIX4_PM.disable_s3=1 -global PIIX4_PM.disable_s4=1 \
         -drive file="$system_image",if=ide,index=0,media=disk,format="$(disk_image_format "$system_image")" \
         -drive file="$data_image",if=ide,index=1,media=disk,format=raw \
@@ -83,7 +86,7 @@ start_guest() {
         -qmp unix:"$QMP_SOCKET",server,nowait \
         -serial file:"$SERIAL_LOG" > "$QEMU_STDERR_LOG" 2>&1 < /dev/null &
     echo $! > "$QEMU_PID_FILE"
-    log "qemu pid $(cat "$QEMU_PID_FILE") (${EXW_PROCESSORS:-1} processor(s)); waiting for the QMP socket"
+    log "qemu pid $(cat "$QEMU_PID_FILE") (${EXW_PROCESSORS:-1} processor(s), ${EXW_MEMORY_MB:-1024} MB); waiting for the QMP socket"
     for _ in $(seq 1 30); do [ -S "$QMP_SOCKET" ] && break; sleep 1; done
     for sample in $(seq 1 70); do
         sleep 12

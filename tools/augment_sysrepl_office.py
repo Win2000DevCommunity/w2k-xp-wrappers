@@ -1347,7 +1347,12 @@ SELF_CHECKED_EXPORTS = {"WS2_32.DLL": (
 #    ClickLockTime, the ClearType font-smoothing type, contrast and
 #    orientation, the focus-rectangle border width and height), which
 #    Windows 2000's refuses -- WPF 4's DirectWrite reads the contrast and
-#    could build no rendering parameters, so no WPF 4 window could render.
+#    could build no rendering parameters, so no WPF 4 window could render;
+#  * CreateIconIndirect (modules/exuser/exuser_alphaicon.c): Windows XP's
+#    32-bpp alpha icons and cursors, whose shape is in the alpha channel and
+#    whose AND mask is empty -- Windows 2000 drew every transparent pixel of
+#    them black (Adobe Photoshop CS4's tool cursors were black squares); the
+#    icon is made with the mask the alpha channel implies.
 # The ORDER is a contract with EX_NATIVE_USER32_ROUTINE in
 # modules/exuser/exuser_native.h: the original of entry N stays reachable at
 # ordinal USER32_FIRST_ALIAS + N. Never reorder; append only.
@@ -1359,7 +1364,24 @@ USER32_REDIRECTS = ("SetLayeredWindowAttributes",
                     "UnregisterClassW", "UnregisterClassA", "GetClassInfoW", "GetClassInfoA",
                     "GetClassInfoExW", "GetClassInfoExA", "GetClassLongW", "GetClassLongA",
                     "SetClassLongW", "SetClassLongA",
-                    "SystemParametersInfoW", "SystemParametersInfoA")
+                    "SystemParametersInfoW", "SystemParametersInfoA",
+                    "CreateIconIndirect")
+
+# shell32's two ways to the shell's folder objects, repointed at ExShell
+# (modules/exshell/exshell_attributes.c), which on the first call -- before
+# handing out a folder -- gives the folder classes of Windows 2000's shell the
+# attribute Windows XP answers for SFGAO_STREAM (0x00400000): Windows 2000
+# sets that bit, its SFGAO_CANMONIKER, on every file-system item, folders
+# included; Windows XP sets it only on items that are streams. Programs built
+# for Windows XP take a folder carrying the bit for a stream -- Adobe's ZFile
+# (Bridge CS4) then built the paths below its own folder one level too high,
+# its embedded MySQL cache never started, and Bridge stopped at startup.
+# The ORDER is a contract with EX_NATIVE_SHELL32_ROUTINE in
+# modules/exshell/exshell_native.h: the original of entry N stays reachable at
+# ordinal SHELL32_FIRST_ALIAS + N (Windows 2000's shell32 ends at 716 and its
+# forwarders use XP's ordinals below 1000). Never reorder; append only.
+SHELL32_FIRST_ALIAS = 1100
+SHELL32_REDIRECTS = ("SHGetDesktopFolder", "SHBindToParent")
 
 # advapi32's registry functions that take an access mask, repointed at
 # ExAdvapi (modules/exadvapi/exadvapi_registry.c), which takes Windows XP's
@@ -1502,6 +1524,8 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                               for index, name in enumerate(NTDLL_REDIRECTS)],
              "USER32.DLL":   [(name, "ExUser." + name, USER32_FIRST_ALIAS + index)
                               for index, name in enumerate(USER32_REDIRECTS)],
+             "SHELL32.DLL":  [(name, "ExShell." + name, SHELL32_FIRST_ALIAS + index)
+                              for index, name in enumerate(SHELL32_REDIRECTS)],
              "WINSRV.DLL":   [(name, "NTDLL.Ex" + name, WINSRV_FIRST_ALIAS + index)
                               for index, name in enumerate(WINSRV_REDIRECTS)],
              "WTSAPI32.DLL": [(name, "ExAdvapi." + name, WTSAPI32_FIRST_ALIAS + index)

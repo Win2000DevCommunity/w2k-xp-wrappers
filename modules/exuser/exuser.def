@@ -70,3 +70,7 @@ EXPORTS
     ;     user32 repoints both here, its originals at ordinals 1123 and 1124)
     SystemParametersInfoW=ExUserSystemParametersInfoW
     SystemParametersInfoA=ExUserSystemParametersInfoA
+    ; Windows XP's 32-bpp alpha icons and cursors (exuser_alphaicon.c; Adobe Photoshop CS4's
+    ;     tool cursors): the augmented user32 repoints CreateIconIndirect here, its original
+    ;     at ordinal 1125
+    CreateIconIndirect=ExUserCreateIconIndirect

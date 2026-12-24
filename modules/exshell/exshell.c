@@ -913,10 +913,15 @@ HRESULT WINAPI ExShellSHGetFolderPathAndSubDirA(HANDLE hwnd, int csidl, HANDLE h
 }
 
 /*===========================================================================
-  DllEntry.
+  DllEntry: remembers this module, for exshell_native.c (a shell32 name that
+  leads into this image is ExShell's own function) and exshell_attributes.c
+  (ExShell's own calls want Windows XP's answers).
 ===========================================================================*/
+HINSTANCE g_exShellInstance;
+
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)reserved;
+    if (reason == 1 /* DLL_PROCESS_ATTACH */) g_exShellInstance = instance;
     return TRUE;
 }

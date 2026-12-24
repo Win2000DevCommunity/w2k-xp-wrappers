@@ -486,7 +486,9 @@ already:
   Windows XP SP3 entry **restricted to product version 14** (`5.1.2600.3 product=14`), so an
   older Office with the same file names keeps seeing Windows 2000. Entries you saved yourself are
   kept; `ExCompatCfg /unpreset office2010` removes exactly the preset ones; `ExCompatCfg /status`
-  lists the saved entries.
+  lists the saved entries. (It runs three more presets the same way -- `chrome49`, `xpsep` and
+  `adobecs4`, for Adobe Creative Suite 4's programs: README.md, "Running Adobe Photoshop CS4 on
+  Windows 2000" -- none of which touches an Office entry.)
 - installed the Side-by-Side loader layer (ExCompat starts it in every process), so the Visual C++
   2008 runtime Office installed into WinSxS is found, and GDI+ through the system default context.
 - installed Windows XP SP3's `msvcp60.dll` into system32 (when the package carries it, step 1),

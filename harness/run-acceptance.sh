@@ -204,6 +204,14 @@ if wait_for_serial 'GAES3-DROPSHAD-RC' 300; then
     log "Windows XP's CS_DROPSHADOW and drop shadow (user32 -> ExUser) test:"
     grep -a 'DROPSHADOW:\|GAES3-DROPSHAD' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-ALPHAICO-RC' 300; then
+    log "Windows XP's 32-bpp alpha icons and cursors (user32 -> ExUser) test:"
+    grep -a 'ALPHAICON:\|GAES3-ALPHAICO' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SHATTR-RC' 300; then
+    log "Windows XP's SFGAO_STREAM (shell32 -> ExShell) test:"
+    grep -a 'SHELLATTR:\|GAES3-SHATTR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-COMPOSIT-RC' 300; then
     log "Windows XP's WS_EX_COMPOSITED (user32 -> ExUser) test:"
     grep -a 'COMPOSITED:\|GAES3-COMPOSIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

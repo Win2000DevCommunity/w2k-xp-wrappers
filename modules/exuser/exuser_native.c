@@ -12,8 +12,10 @@ __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *target, 
 extern HINSTANCE g_exUserInstance;      /* exuser.c: this module, set at process attach */
 
 /* user32's names, in the order of EX_NATIVE_USER32_ROUTINE: used on a user32
-   that does not repoint them (the name is then the original itself). */
-static const char *const kUser32RoutineNames[ExNativeUser32RoutineCount] = {
+   that does not repoint them (the name is then the original itself). The
+   array takes its size from its names; the check below it refuses to compile
+   when a routine added to EX_NATIVE_USER32_ROUTINE has no name here. */
+static const char *const kUser32RoutineNames[] = {
     "SetLayeredWindowAttributes",
     "CreateWindowExW",
     "CreateWindowExA",
@@ -39,7 +41,10 @@ static const char *const kUser32RoutineNames[ExNativeUser32RoutineCount] = {
     "SetClassLongA",
     "SystemParametersInfoW",
     "SystemParametersInfoA",
+    "CreateIconIndirect",
 };
+typedef char kUser32RoutineNamesMatchTheEnumeration[
+    (sizeof(kUser32RoutineNames) / sizeof(kUser32RoutineNames[0]) == ExNativeUser32RoutineCount) ? 1 : -1];
 
 /* The routines found so far (an address is the same in every thread). */
 static FARPROC volatile g_nativeRoutines[ExNativeUser32RoutineCount];

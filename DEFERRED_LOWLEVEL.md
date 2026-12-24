@@ -3114,6 +3114,91 @@ ERROR_FILE_EXISTS with its oem<N>.inf, removed again) --, the A form the same, E
 for SPINST_SINGLESECTION with the registry, SPINST_REGISTERCALLBACKAWARE with the registry alone accepted; (INFO)
 with SPINST_REGSVR.
 
+### B35. Windows XP's 32-bpp alpha icons and cursors: CreateIconIndirect -- DONE (ExUser, 2026-12-24)
+**Symptom:** Adobe Photoshop CS4 ran, but every tool cursor over the canvas was a black square with the tool's
+outline in white.
+
+**Cause (user32 / win32k 5.1.2600.5512 read with their symbols; the cursors captured with gdb on
+user32!CreateIconIndirect).** Photoshop builds its cursors with CreateIconIndirect(fIcon = FALSE): an AND mask that
+is all zero and a 32-bpp colour DIB with straight alpha -- the brush cursor an opaque black ring (0xFF000000), a
+soft white halo at alpha 0x0F..0x5F, transparent (0x00000000) around. Windows XP's CreateIconIndirect copies a colour
+bitmap of one plane and 32 bits per pixel as it is (CopyBmp, flag 0x800), and win32k's ProcessAlphaBitmap keeps a
+premultiplied copy when any pixel's alpha byte is not zero: DrawIconEx blends through it and the pointer is an alpha
+sprite (SPS_ALPHA, bSpUpdateAlpha); the caller's mask serves only DI_MASK. Windows 2000 copies the colour to the
+screen's format, losing the alpha, and draws (screen AND mask) XOR colour: an empty mask paints every transparent
+pixel black.
+
+**Fix (`modules/exuser/exuser_alphaicon.c`).** user32's CreateIconIndirect is repointed at ExUser (USER32_REDIRECTS,
+the original at alias 1125). A colour bitmap of one plane and 32 bits per pixel is read as a 32-bpp DIB, as
+ProcessAlphaBitmap reads it; with any non-zero alpha byte the icon is made, by Windows 2000's routine, from the mask
+the alpha channel implies (alpha 0x80 and above: the pixel's colour and mask 0; below: colour 0, mask 1) and a
+32-bpp DIB section of the colours -- Windows 2000's pointer and DrawIconEx cannot blend per pixel, so soft edges are
+hard and Photoshop's faint halo is left out. (A 32-bpp bitmap made with CreateBitmap lost its colours in Windows
+2000's routine -- opaque white came out black --; a DIB section carries its format.) An icon without an AND mask is
+refused by Windows XP (its routine reads the mask's size first) and is left to Windows 2000's routine to refuse, not
+given the computed mask. Everything else, and every failure, goes to Windows 2000's routine unchanged. GetIconInfo
+returns the bitmaps the icon was made with.
+
+**Validation.** `test/alphaicontest.c` (ALPHAICO.EXE, in the acceptance run): the exports; a cursor and an icon from
+an alpha bitmap with an empty mask drawn over a background -- alpha 0 leaves it, 0xFF shows the colour (the same on
+Windows XP SP3), 0x40 and 0x7F leave it and 0x80 shows the colour, GetIconInfo's mask 1 exactly where alpha is below
+0x80 (Windows 2000 + ExWrapper); the same alpha bitmap with no mask refused (the same on Windows XP SP3); plain
+32-bpp, 24-bpp and monochrome icons through their own masks: 8 of 8 on Windows XP SP3, 11 of 11 on Windows 2000 +
+ExWrapper; Photoshop's brush cursor is its outline.
+
+### B36. Windows XP's SFGAO_STREAM: a folder of the file system is not a stream -- DONE (ExShell, 2026-12-24)
+**Symptom:** Adobe Bridge CS4 (with its XP SP3 entry) stopped at startup, an access violation in Bridge.exe
+(0x7EDF18) on a NULL object, before its window appeared.
+
+**Cause (traced with gdb in the guest; Bridge.exe read with REA's Ghidra).** The browser window's document had no
+location (the navigation was asked to go to an empty node), because Bridge's cache -- an embedded MySQL server,
+libmysqld -- never started: Adobe's ZFile library looked for `<application folder>\db_support\install` in
+`C:\Program Files\Adobe\db_support` ("Cannot find installation folder for MySQL"). ZFile appends a child name to a
+folder only when the item is a "real folder", which it asks the parent folder's IShellFolder::GetAttributesOf for:
+SFGAO_FOLDER set and SFGAO_STREAM (0x00400000) not. Measured with the desktop's ParseDisplayName and the parent's
+GetAttributesOf: Windows 2000 answers C:\WINNT 0x70400177, C:\ 0x20400000, a file 0x40400177 -- the bit is Windows
+2000's SFGAO_CANMONIKER, set on every file-system item --; Windows XP answers C:\WINDOWS 0x7080017F, C:\ 0x20000000,
+a file 0x40400177 -- the bit is SFGAO_STREAM, on files only. Every folder of Windows 2000 was a file to ZFile, and
+the child became a sibling.
+
+**Fix (`modules/exshell/exshell_attributes.c`, `exshell_native.c`).** shell32's SHGetDesktopFolder and
+SHBindToParent are repointed at ExShell (SHELL32_REDIRECTS, the originals at aliases 1100 / 1101). Before the first
+folder is handed out, the GetAttributesOf method of the folder classes a file-system item is asked through -- the
+desktop, My Computer (the drive roots), a file-system folder (the Windows directory's), My Documents (mydocs.dll) --
+reached through the shell's own interfaces, is pointed, in this process's memory, at a routine that calls Windows
+2000's method and clears 0x00400000 from an answer that has SFGAO_FOLDER: Windows XP's answer. A caller in a module
+of the Windows directory (GetSystemWindowsDirectoryW) -- Windows 2000's own components, which may use CANMONIKER --
+gets Windows 2000's answer; ExShell's own Shell Item gets Windows XP's. Windows XP's SFGAO_STORAGE and
+SFGAO_STORAGEANCESTOR on folders promise IStorage access Windows 2000 does not give and are not added.
+
+**OPEN:** attributes a program reads through one of Windows 2000's own shell routines -- SHGetFileInfo with
+SHGFI_ATTRIBUTES, for one -- are asked for by shell32, a Windows component, and keep Windows 2000's answer. No
+program met so far tests the bit that way.
+
+**Validation.** `test/shellattrtest.c` (SHATTR.EXE, in the acceptance run): the exports; the Windows directory, the
+drive root, the system directory through its parent's own folder object and My Computer through the desktop answer
+FOLDER without STREAM, the program's own file STREAM without FOLDER: 5 of 5 on Windows XP SP3, 6 of 6 on Windows
+2000 + ExWrapper; Bridge CS4 opens, browses My Documents with thumbnails, previews and metadata.
+
+### B37. Adobe Creative Suite 4 -- what remains (2026-12-24)
+* **ExtendScript Toolkit CS4 -- OPEN.** It stops at startup with an access violation in its WM_CTLCOLOR handler
+  (ESTK 0x47519A): the message comes from a ScriptUI tree view (Win32OS_TreeViewWidget) whose graphics object
+  (+0x4C) does not exist yet. Windows 2000's common controls 5.81 tree view asks its parent for its background
+  brush -- WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC when disabled (comctl32 5.81.4916, 0x7176271A) -- when it draws its
+  button images, which WM_SETFONT does right after the window is made; ScriptUI reflects the message to the widget.
+  The toolkit's manifest asks for common controls 6.0, whose themed tree view on Windows XP draws its buttons with
+  the theme. Needs Windows XP's common controls 6.0 behaviour here; not ported.
+* **The Adobe AIR payloads -- not investigated.** Acrobat.com, Adobe AIR and Adobe Media Player end with status 7
+  in the installer's log (the other 36 payloads with 0); Photoshop does not need them.
+* **Adobe Drive's file-system driver (ADFS.SYS) -- not investigated.** It imports the kernel's DbgPrintEx, which
+  ExNtos.sys does not publish yet (its InterlockedPopEntrySList is published); the Adobe Drive CS4 window opens.
+* **Device Central's BLUETOOTH.DLL** imports bthprops.cpl (Windows XP SP2's Bluetooth API); Device Central CS4
+  runs without it being loaded.
+* **The installer.** Its own pages refuse Windows 2000 (Windows XP SP3 / Vista SP1): it runs through ExSpoof. Its
+  silent mode needs a serial number, so the trial installs through the GUI only. One early silent run ended with
+  STATUS_INVALID_PARAMETER (0xC000000D) while ExSpoof's output went to COM1; it did not happen again in four runs.
+* **Photoshop's 11.0.1 update** has not been applied here.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:

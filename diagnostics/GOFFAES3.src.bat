@@ -218,6 +218,15 @@ rem     their class with it; registration, the bit read back, the shadow
 rem     window's shape, pixels, position, Z order and life with its owner
 if exist %SRC%\DROPSHAD.EXE %SRC%\DROPSHAD.EXE
 if exist %SRC%\DROPSHAD.EXE echo GAES3-DROPSHAD-RC=%errorlevel% >COM1
+rem     Windows XP's 32-bpp alpha icons and cursors through the installed
+rem     user32.dll (-> ExUser): Adobe Photoshop CS4's tool cursors carry their
+rem     shape in the alpha channel and an empty AND mask; drawn, read back
+if exist %SRC%\ALPHAICO.EXE %SRC%\ALPHAICO.EXE
+if exist %SRC%\ALPHAICO.EXE echo GAES3-ALPHAICO-RC=%errorlevel% >COM1
+rem     Windows XP's SFGAO_STREAM through the installed shell32.dll (-> ExShell):
+rem     a folder of the file system is not a stream (Adobe Bridge CS4)
+if exist %SRC%\SHATTR.EXE %SRC%\SHATTR.EXE
+if exist %SRC%\SHATTR.EXE echo GAES3-SHATTR-RC=%errorlevel% >COM1
 rem     Windows XP's WS_EX_COMPOSITED through the installed user32.dll
 rem     (-> ExUser): Chrome 49's bubbles and pop-ups are created with it
 if exist %SRC%\COMPOSIT.EXE %SRC%\COMPOSIT.EXE

@@ -989,6 +989,8 @@ forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
 forward 722 any SHTestTokenMembership ExShell.SHTestTokenMembership
 forward 723 any SHSetLocalizedName ExShell.SHSetLocalizedName
 forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
+alias 1100 SHGetDesktopFolder
+alias 1101 SHBindToParent
 name 2 SHChangeNotifyRegister
 name 3 SHDefExtractIconA
 name 4 SHChangeNotifyDeregister
@@ -1081,6 +1083,8 @@ name 196 SHAlloc
 name 239 PathIsSlowW
 name 240 PathIsSlowA
 name 256 SHCreateShellFolderView
+redirect SHBindToParent ExShell.SHBindToParent
+redirect SHGetDesktopFolder ExShell.SHGetDesktopFolder
 name 520 SHAllocShared
 name 521 SHLockShared
 name 522 SHUnlockShared
@@ -1177,6 +1181,8 @@ alias 1121 SetClassLongW
 alias 1122 SetClassLongA
 alias 1123 SystemParametersInfoW
 alias 1124 SystemParametersInfoA
+alias 1125 CreateIconIndirect
+redirect CreateIconIndirect ExUser.CreateIconIndirect
 redirect CreateWindowExA ExUser.CreateWindowExA
 redirect CreateWindowExW ExUser.CreateWindowExW
 redirect GetClassInfoA ExUser.GetClassInfoA

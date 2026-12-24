@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1062 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 184 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1087 functions in all: 838 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 80 implemented but not exported by their system DLL.
+**1065 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 187 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1090 functions in all: 841 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 80 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -38,10 +38,10 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | psapi.dll | 5 | 0 | 0 |
 | rpcrt4.dll | 10 | 0 | 2 |
 | setupapi.dll | 11 | 34 | 3 |
-| shell32.dll | 8 | 111 | 0 |
+| shell32.dll | 8 | 111 | 2 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
-| user32.dll | 15 | 0 | 25 |
+| user32.dll | 15 | 0 | 26 |
 | winspool.drv | 2 | 0 | 2 |
 | winsrv.dll | 0 | 0 | 1 |
 | wintrust.dll | 2 | 0 | 1 |
@@ -71,12 +71,12 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 12 | 12 | 0 | 0 | 0 | 0 |
 | ExSetup.dll | 14 | 14 | 0 | 0 | 0 | 0 |
-| ExShell.dll | 42 | 8 | 0 | 0 | 34 | 0 |
+| ExShell.dll | 44 | 10 | 0 | 0 | 34 | 0 |
 | ExShlwap.dll | 27 | 16 | 0 | 0 | 11 | 0 |
 | ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExTrust.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExUrlmon.dll | 4 | 4 | 0 | 0 | 0 | 0 |
-| ExUser.dll | 45 | 43 | 0 | 0 | 0 | 2 |
+| ExUser.dll | 46 | 44 | 0 | 0 | 0 | 2 |
 | ExVersion.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExW2kSvc.dll | 10 | 2 | 4 | 4 | 0 | 0 |
 | ExWbem.dll | 4 | 0 | 0 | 4 | 0 | 0 |
@@ -834,7 +834,7 @@ C runtime additions
 - ✓ `wcsncat_s` ‹msvcrt.dll (new)›
 - ✓ `wcsncpy_s` ‹msvcrt.dll (new)›
 
-## `exshell` — SHELL32.DLL  (42 exports: 8 reached by programs; 34 superseded)
+## `exshell` — SHELL32.DLL  (44 exports: 10 reached by programs; 34 superseded)
 
 Shell: SHGetFolderPath and friends
 
@@ -880,6 +880,8 @@ Shell: SHGetFolderPath and friends
 - ✓ `SHGetFolderPathAndSubDirA` ‹shell32.dll (new)›
 - ✓ `SHGetFolderPathAndSubDirW` ‹shell32.dll (new)›
 - ✓ `SHSetLocalizedName` (Windows XP's: the localized name in desktop.ini or, when the name does not load, the per-user name; XP's rename when the index is 0 (Adobe Creative Suite 4's setup)) ‹shell32.dll (new)›
+- ✓ `SHBindToParent` ‹shell32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SHGetDesktopFolder` ‹shell32.dll (Windows XP's behaviour, repointed)›
 
 ## `exsetup` — SETUPAPI.DLL  (14 exports: 14 reached by programs)
 
@@ -1008,7 +1010,7 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `LsaApLogonTerminated` ‹LSA authentication package entry point (lsass calls it)›
 - ✓ `LsaApLogonUser` ‹LSA authentication package entry point (lsass calls it)›
 
-## `exuser` — USER32.DLL  (45 exports: 43 reached by programs; 2 not yet exported by the system DLL)
+## `exuser` — USER32.DLL  (46 exports: 44 reached by programs; 2 not yet exported by the system DLL)
 
 Windowing additions, Windows XP's raw input and layered-window getter, and
 Windows XP's window styles WS_EX_COMPOSITED and CS_DROPSHADOW (with the drop
@@ -1048,6 +1050,7 @@ every program gets Windows XP's rules for these styles.
 - ✓ `IsWindowInDestroy` (Windows XP's: the window's WFINDESTROY bit -- state2 & 0x80, which Windows 2000's win32k sets at the start of DestroyWindow exactly as XP's -- read through Windows 2000's own GetWindowLong(GWL_WOWWORDS); 0 with ERROR_INVALID_WINDOW_HANDLE for no window. Windows XP's msctf.dll imports it) ‹user32.dll (new)›
 - ✓ `SystemParametersInfoA` (as SystemParametersInfoW: the six parameters carry no text) ‹user32.dll (Windows XP's behaviour, repointed)›
 - ✓ `SystemParametersInfoW` (Windows XP's six per-user DWORD parameters, actions 0x2008..0x2013 -- ClickLockTime, the ClearType font-smoothing type, contrast (GDI's 1400 behind a 0) and orientation, the focus border width and height -- with XP's GET and SET rules, its values under Control Panel\Desktop and WM_SETTINGCHANGE; a change without SPIF_UPDATEINIFILE lasts until logoff; every other action to Windows 2000's own. WPF 4 reads the ClearType settings) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CreateIconIndirect` ‹user32.dll (Windows XP's behaviour, repointed)›
 
 ## `exgdi` — GDI32.DLL  (63 exports: 57 reached by programs; 6 not yet exported by the system DLL)
 

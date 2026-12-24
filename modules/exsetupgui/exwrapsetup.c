@@ -4707,6 +4707,19 @@ static void DoInstall(void)
            a different build) and everything else keep seeing Windows 2000.
            Harmless before the .NET Framework 3.0 is installed. */
         RunTool(L"ExCompatCfg.exe", L"/preset xpsep", 20000);
+
+        /* Pre-arm the Adobe Creative Suite 4 programs built on Adobe's OWL
+           user interface library -- Photoshop CS4, Bridge CS4, Extension
+           Manager CS4, the ExtendScript Toolkit, Illustrator, InDesign,
+           Flash, Dreamweaver and Fireworks CS4, Adobe Drive CS4. AdobeOwl.dll
+           refuses in OWLInitialize any Windows older than XP, and the program
+           then fails as its main window opens (Photoshop CS4: an access
+           violation in OWLThemeGetBrush after the splash screen). The preset
+           saves an XP SP3 entry for each, restricted to the program's own CS4
+           product version (Photoshop.exe 11, Bridge.exe 3, ...), and keeps
+           any entry the administrator already saved. Harmless before Creative
+           Suite 4 is installed. */
+        RunTool(L"ExCompatCfg.exe", L"/preset adobecs4", 20000);
     }
     ProgressStep();
 

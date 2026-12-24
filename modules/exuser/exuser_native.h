@@ -13,8 +13,10 @@
   EX_NATIVE_USER32_ROUTINE.
 
   CONTRACT. The order of EX_NATIVE_USER32_ROUTINE is the order of
-  USER32_REDIRECTS in tools/augment_sysrepl_office.py. Never reorder; append
-  only, in both places.
+  USER32_REDIRECTS in tools/augment_sysrepl_office.py and of the names in
+  exuser_native.c (kUser32RoutineNames, which a compile-time check holds to
+  this enumeration's length). Never reorder; append only, in all three
+  places.
 ===========================================================================*/
 #ifndef EXUSER_NATIVE_H
 #define EXUSER_NATIVE_H
@@ -49,6 +51,7 @@ typedef enum _EX_NATIVE_USER32_ROUTINE {
     ExNativeSetClassLongA,
     ExNativeSystemParametersInfoW,            /* exuser_sysparams.c  */
     ExNativeSystemParametersInfoA,
+    ExNativeCreateIconIndirect,               /* exuser_alphaicon.c  */
     ExNativeUser32RoutineCount
 } EX_NATIVE_USER32_ROUTINE;
 

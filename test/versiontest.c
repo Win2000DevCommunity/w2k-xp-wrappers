@@ -44,6 +44,9 @@
     * policy (idem): the module entry "*" holds
       "5.1.2600.3 product=14,49,6.0.5824" (ExCompatCfg /preset office2010,
       then /preset chrome49, then /preset xpsep);
+    * presets (idem): the installer's /preset adobecs4 gave Photoshop.exe
+      "5.1.2600.3 product=11" and Bridge.exe "5.1.2600.3 product=3" -- each
+      Creative Suite 4 program its own product version;
     * system: the running system's version could be read (ntdll.dll's major
       and minor are the shared user data's) and -- without /given -- is what
       Windows answers this program;
@@ -640,6 +643,48 @@ static void CheckPolicy(void)
     EndLine();
 }
 
+/* The per-program entries the installer's adobecs4 preset writes: each
+   Creative Suite 4 program built on Adobe's OWL is given Windows XP SP3 for
+   its own CS4 product version -- Photoshop CS4's 11, Bridge CS4's 3. */
+static void CheckPresetEntries(void)
+{
+    static const WCHAR key[] = { 'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
+                                 'A','p','p','C','o','m','p','a','t', 0 };
+    static const struct { const char *program; const char *value; } kExpected[] = {
+        { "Photoshop.exe", "5.1.2600.3 product=11" },
+        { "Bridge.exe",    "5.1.2600.3 product=3"  },
+    };
+    HANDLE handle = NULL;
+    WCHAR  values[sizeof(kExpected) / sizeof(kExpected[0])][64];
+    BOOL   present[sizeof(kExpected) / sizeof(kExpected[0])];
+    BOOL   allExpected = TRUE;
+    ULONG  i, k;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, key, 0, KEY_QUERY_VALUE_, &handle) != 0) handle = NULL;
+    for (i = 0; i < sizeof(kExpected) / sizeof(kExpected[0]); i++) {
+        WCHAR name[32];
+        DWORD type = 0, size = sizeof(values[i]) - sizeof(WCHAR);
+        for (k = 0; kExpected[i].program[k] != 0 && k < 31; k++) name[k] = (WCHAR)kExpected[i].program[k];
+        name[k] = 0;
+        values[i][0] = 0;
+        present[i] = handle != NULL &&
+                     RegQueryValueExW(handle, name, NULL, &type, (BYTE *)values[i], &size) == 0 && type == REG_SZ_;
+        if (present[i]) values[i][size / sizeof(WCHAR)] = 0;
+        if (!present[i] || !WideEqualsAscii(values[i], kExpected[i].value)) allExpected = FALSE;
+    }
+    if (handle != NULL) RegCloseKey(handle);
+
+    Verdict(allExpected, "presets", "");
+    Emit(" AppCompat");
+    for (i = 0; i < sizeof(kExpected) / sizeof(kExpected[0]); i++) {
+        Emit(i == 0 ? " " : ", ");
+        Emit(kExpected[i].program);
+        Emit(" = ");
+        if (present[i]) EmitWide(values[i]); else Emit("(none)");
+    }
+    EndLine();
+}
+
 /* Every answer byte for byte Windows 2000's (or, on Windows XP, the system's). */
 static void CheckSameAsNative(const char *who, const VP_REPORT *report, const VP_REPORT *native)
 {
@@ -1024,6 +1069,7 @@ void __stdcall start(void)
     if (augmented) {
         CheckExports();
         CheckPolicy();
+        CheckPresetEntries();
     } else {
         Emit("VERSION: (kernel32 does not forward its version functions: the system's own answer everywhere)\r\n");
     }

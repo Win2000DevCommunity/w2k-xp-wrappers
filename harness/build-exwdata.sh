@@ -110,6 +110,12 @@
 #                      and its drop shadow (user32 -> ExUser): registration,
 #                      the class bit read back, the shadow window's shape,
 #                      pixels, position, Z order and life with its owner
+#   ALPHAICO.EXE       on-target test of Windows XP's 32-bpp alpha icons and
+#                      cursors (user32's CreateIconIndirect -> ExUser): Adobe
+#                      Photoshop CS4's tool cursors, drawn and read back
+#   SHATTR.EXE         on-target test of Windows XP's SFGAO_STREAM (shell32's
+#                      SHGetDesktopFolder / SHBindToParent -> ExShell): a
+#                      folder of the file system is not a stream (Bridge CS4)
 #   COMPOSIT.EXE       on-target test of Windows XP's WS_EX_COMPOSITED
 #                      (user32 -> ExUser): creation rules, the style read back,
 #                      SetWindowLong and SetParent as XP handles them
@@ -482,6 +488,10 @@ NLA_TEST_BINARY="$REPO_DIR/build/nlatest.exe"
 [ -f "$NLA_TEST_BINARY" ] || fail "missing $NLA_TEST_BINARY (run build/build.sh)"
 DROPSHADOW_TEST_BINARY="$REPO_DIR/build/dropshadowtest.exe"
 [ -f "$DROPSHADOW_TEST_BINARY" ] || fail "missing $DROPSHADOW_TEST_BINARY (run build/build.sh)"
+ALPHA_ICON_TEST_BINARY="$REPO_DIR/build/alphaicontest.exe"
+[ -f "$ALPHA_ICON_TEST_BINARY" ] || fail "missing $ALPHA_ICON_TEST_BINARY (run build/build.sh)"
+SHELL_ATTRIBUTES_TEST_BINARY="$REPO_DIR/build/shellattrtest.exe"
+[ -f "$SHELL_ATTRIBUTES_TEST_BINARY" ] || fail "missing $SHELL_ATTRIBUTES_TEST_BINARY (run build/build.sh)"
 COMPOSITED_TEST_BINARY="$REPO_DIR/build/compositedtest.exe"
 [ -f "$COMPOSITED_TEST_BINARY" ] || fail "missing $COMPOSITED_TEST_BINARY (run build/build.sh)"
 SUSPEND_TEST_BINARY="$REPO_DIR/build/suspendprocesstest.exe"
@@ -715,6 +725,8 @@ mcopy -o -i "$FAT_TARGET" "$JOBCLOSE_TEST_BINARY"            "::/JOBCLOSE.EXE"
 mcopy -o -i "$FAT_TARGET" "$CERTSHA2_TEST_BINARY"            "::/CERTSHA2.EXE"
 mcopy -o -i "$FAT_TARGET" "$NLA_TEST_BINARY"                 "::/NLATEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$DROPSHADOW_TEST_BINARY"          "::/DROPSHAD.EXE"
+mcopy -o -i "$FAT_TARGET" "$ALPHA_ICON_TEST_BINARY"          "::/ALPHAICO.EXE"
+mcopy -o -i "$FAT_TARGET" "$SHELL_ATTRIBUTES_TEST_BINARY"    "::/SHATTR.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$FAST_CALL_TEST_BINARY"           "::/FASTCALL.EXE"

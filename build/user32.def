@@ -124,3 +124,10 @@ LoadIconW@8
 MB_GetString@4
 CharLowerW@4
 CharNextW@4
+CreateIconIndirect@4
+GetIconInfo@8
+SetCursor@4
+GetCursor@0
+DestroyCursor@4
+DestroyIcon@4
+DrawIconEx@36
