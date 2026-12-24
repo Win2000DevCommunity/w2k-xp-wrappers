@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-xp_winsxs_payload.py -- lay out Windows XP SP3's GDI+ and system default
-side-by-side assemblies for the ExWrapper installer.
+xp_winsxs_payload.py -- lay out Windows XP SP3's GDI+, Common Controls 6.0 and
+system default side-by-side assemblies for the ExWrapper installer.
 
 Windows XP keeps some shared components only in its side-by-side store,
 <Windows>\\WinSxS -- GDI+ above all: XP has no gdiplus.dll in system32. Every XP
@@ -12,6 +12,18 @@ implements that context and XP's lookup order (see modules/exkernel/exsxs.c), so
 a program such as Office 2010's GROOVE.EXE, which imports gdiplus.dll without
 naming it in any manifest, finds it on Windows 2000 exactly where XP finds it --
 once the assemblies themselves are in the store.
+
+Common Controls 6.0 (Microsoft.Windows.Common-Controls 6.0.2600.5512, and the
+6.0.0.0 of XP's first release with the publisher policy that sends every 6.0
+request to the SP3 build) is the comctl32.dll every program whose manifest asks
+for it gets on Windows XP -- a different implementation from the system's 5.8x,
+not a newer copy of it. A program written against it on XP meets its behaviour:
+its tree view, for one, draws its buttons when it paints, where 5.8x asks the
+parent for its background brush already when it gets its font (Adobe's
+ExtendScript Toolkit CS4 is not ready for that message then and stops). With the
+assembly in the store, such a program gets XP's Common Controls 6.0 on Windows
+2000 too, through the same manifest; every other program keeps Windows 2000's
+own comctl32.dll.
 
 The assemblies are Microsoft's files, so ExWrapper does not ship them. This tool
 takes them from your own Windows XP SP3 media and lays them out in XP's store
@@ -26,6 +38,10 @@ folder the package build copies into the installer's winsxs\\ payload:
         1.0.2600.5512.Policy + .cat
     Policies\\x86_policy.5.1.Microsoft.Windows.SystemCompatible_6595b64144ccf1df_x-ww_a0111510\\
         5.1.2600.2000.Policy + .cat
+    x86_Microsoft.Windows.Common-Controls_6595b64144ccf1df_6.0.0.0_x-ww_1382d70a\\comctl32.dll
+    x86_Microsoft.Windows.Common-Controls_6595b64144ccf1df_6.0.2600.5512_x-ww_35d4ce83\\comctl32.dll
+    Policies\\x86_policy.6.0.Microsoft.Windows.Common-Controls_6595b64144ccf1df_x-ww_5ddad775\\
+        6.0.2600.5512.Policy + .cat
 
 Every file is byte-for-byte the one XP SP3 Setup installs (Setup copies the CD's
 I386\\ASMS files into the store unchanged, expanding the compressed ones).
@@ -62,6 +78,9 @@ GDIPLUS_POLICY = "x86_policy.1.0.Microsoft.Windows.GdiPlus_6595b64144ccf1df_x-ww
 SYSTEM_COMPATIBLE_RTM = "x86_Microsoft.Windows.SystemCompatible_6595b64144ccf1df_5.1.0.0_x-ww_fc342b0b"
 SYSTEM_COMPATIBLE_SP3 = "x86_Microsoft.Windows.SystemCompatible_6595b64144ccf1df_5.1.2600.2000_x-ww_bcc9a281"
 SYSTEM_COMPATIBLE_POLICY = "x86_policy.5.1.Microsoft.Windows.SystemCompatible_6595b64144ccf1df_x-ww_a0111510"
+COMMON_CONTROLS_RTM = "x86_Microsoft.Windows.Common-Controls_6595b64144ccf1df_6.0.0.0_x-ww_1382d70a"
+COMMON_CONTROLS_SP3 = "x86_Microsoft.Windows.Common-Controls_6595b64144ccf1df_6.0.2600.5512_x-ww_35d4ce83"
+COMMON_CONTROLS_POLICY = "x86_policy.6.0.Microsoft.Windows.Common-Controls_6595b64144ccf1df_x-ww_5ddad775"
 
 # (path in XP SP3's WinSxS, source under the CD's I386\ASMS, what the file must be)
 # where "what" is ("identity", name, version, type) for a manifest or policy,
@@ -88,10 +107,24 @@ PAYLOAD = (
     ("Policies/" + SYSTEM_COMPATIBLE_POLICY + "/5.1.2600.2000.Policy", "2/DEFAULT/DEFAULT.MAN",
      ("identity", "policy.5.1.Microsoft.Windows.SystemCompatible", "5.1.2600.2000", "win32-policy")),
     ("Policies/" + SYSTEM_COMPATIBLE_POLICY + "/5.1.2600.2000.cat", "2/DEFAULT/DEFAULT.CAT", ("catalog",)),
+    # Common Controls 6.0: XP's first release (6000) and SP3's build (60), whose
+    # publisher policy binds 6.0.0.0-6.0.2600.5512 to 6.0.2600.5512.
+    (COMMON_CONTROLS_RTM + "/comctl32.dll", "6000/MSFT/WINDOWS/COMMON/CONTROLS/COMCTL32.DLL", ("image",)),
+    ("Manifests/" + COMMON_CONTROLS_RTM + ".Manifest", "6000/MSFT/WINDOWS/COMMON/CONTROLS/CONTROLS.MAN",
+     ("identity", "Microsoft.Windows.Common-Controls", "6.0.0.0", "win32")),
+    ("Manifests/" + COMMON_CONTROLS_RTM + ".cat", "6000/MSFT/WINDOWS/COMMON/CONTROLS/CONTROLS.CAT", ("catalog",)),
+    (COMMON_CONTROLS_SP3 + "/comctl32.dll", "60/MSFT/WINDOWS/COMMON/CONTROLS/COMCTL32.DLL", ("image",)),
+    ("Manifests/" + COMMON_CONTROLS_SP3 + ".Manifest", "60/MSFT/WINDOWS/COMMON/CONTROLS/CONTROLS.MAN",
+     ("identity", "Microsoft.Windows.Common-Controls", "6.0.2600.5512", "win32")),
+    ("Manifests/" + COMMON_CONTROLS_SP3 + ".cat", "60/MSFT/WINDOWS/COMMON/CONTROLS/CONTROLS.CAT", ("catalog",)),
+    ("Policies/" + COMMON_CONTROLS_POLICY + "/6.0.2600.5512.Policy", "60/POLICY/60/COMCTL/COMCTL.MAN",
+     ("identity", "policy.6.0.Microsoft.Windows.Common-Controls", "6.0.2600.5512", "win32-policy")),
+    ("Policies/" + COMMON_CONTROLS_POLICY + "/6.0.2600.5512.cat", "60/POLICY/60/COMCTL/COMCTL.CAT",
+     ("catalog",)),
 )
 
 # The CD folders the payload comes from (for extraction out of an ISO).
-ASMS_FOLDERS = ("1", "2", "10", "1000", "5100")
+ASMS_FOLDERS = ("1", "2", "10", "1000", "5100", "60", "6000")
 
 
 class PayloadError(Exception):

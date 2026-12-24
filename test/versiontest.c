@@ -45,8 +45,10 @@
       "5.1.2600.3 product=14,49,6.0.5824" (ExCompatCfg /preset office2010,
       then /preset chrome49, then /preset xpsep);
     * presets (idem): the installer's /preset adobecs4 gave Photoshop.exe
-      "5.1.2600.3 product=11" and Bridge.exe "5.1.2600.3 product=3" -- each
-      Creative Suite 4 program its own product version;
+      "5.1.2600.3 product=11", Bridge.exe "5.1.2600.3 product=3",
+      AfterFX.exe "5.1.2600.3 product=9" and Adobe Media Encoder.exe
+      "5.1.2600.3 product=4" -- each Creative Suite 4 program its own product
+      version;
     * system: the running system's version could be read (ntdll.dll's major
       and minor are the shared user data's) and -- without /given -- is what
       Windows answers this program;
@@ -65,6 +67,21 @@
       directory names it d3d9.dll, and it is answered -- DllMain included --
       byte for byte as this program is (a program not given another version
       raises no question of which version the Direct3D runtime must see);
+    * probesys-*: a copy of VERPRB11.DLL put into the system directory for
+      the test (EXVPRBSY.DLL, removed again) is one of Windows' own modules:
+      everything it is answered is, byte for byte, Windows 2000's own answer
+      -- and, with /given, the running system's own version with Windows
+      XP's rules, its DllMain included: Windows' compatibility layers give
+      their version only to the program's own modules, never to a module in
+      the system directory or the side-by-side store;
+    * shell-isos, shell-association: Windows' own shlwapi.dll answers by the
+      running system -- IsOS(OS_WHISTLERORGREATER) is TRUE exactly on
+      Windows XP or later -- and AssocQueryStringW gives .txt files their
+      document name. With /given these are the checks of what a program
+      given Windows XP SP3 met before: told Windows XP, Internet Explorer 6's
+      shlwapi handed every association query to a class only Windows XP's
+      shell32 has, and every query failed (the file dialogs showed "My
+      Documents" without a name);
     * office-mso-load, office-grooveex-load, office-mapi (with /office
       <Office14 folder>, when Office 2010 is installed): MSO.DLL and
       GROOVEEX.DLL load in this program, which is not Office, and Simple MAPI
@@ -85,7 +102,10 @@
   system's own version with Windows XP's rules (probed3-dllmain, probed3-*),
   the verdicts being those of the shared verify unit
   (modules/exversion/exversion_verify.c, which the host test holds to Windows
-  XP's own ntdll.dll) for the running system's numbers.
+  XP's own ntdll.dll) for the running system's numbers. Windows' own modules
+  are the other: the copy in the system directory -- its DllMain too -- must
+  get the running system's own version with Windows XP's rules (probesys-*),
+  and shlwapi.dll must answer by the running system (shell-*).
 
   On Windows XP every module gets Windows XP's answers natively; the verdicts
   are the same, without the Windows 2000-only lines.
@@ -130,6 +150,12 @@ __declspec(dllimport) LONG    WINAPI RegCloseKey(HANDLE);
 /* user32: linked so that AppInit_DLLs loads ExCompat into this program, as it
    does into every Office program (the /given run depends on it). */
 __declspec(dllimport) int     WINAPI GetSystemMetrics(int);
+__declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
+__declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR, LPCWSTR, BOOL);
+__declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
+__declspec(dllimport) BOOL    WINAPI FreeLibrary(HMODULE);
+__declspec(dllimport) HANDLE  WINAPI OpenProcess(DWORD, BOOL, DWORD);
+__declspec(dllimport) BOOL    WINAPI ReadProcessMemory(HANDLE, LPCVOID, PVOID, SIZE_T, SIZE_T *);
 
 #define GENERIC_WRITE_            0x40000000UL
 #define OPEN_EXISTING_            3UL
@@ -542,11 +568,67 @@ static BOOL KernelServicePack(WORD *servicePackMajor)
     return TRUE;
 }
 
+/* The service pack in the PEB of this program's parent -- the copy the
+   kernel filled from its own record when it created that process -- when
+   the parent sees the running system (its PEB's major and minor are the
+   shared user data's). In a program given another version the registry's
+   record reads as the presented Windows keeps it (ExCompat, exc_registry
+   version.c), so this is the running system's own service pack, read where
+   no presentation reaches. The parent is the batch's command interpreter. */
+#define PROCESS_BASIC_INFORMATION_CLASS   0
+#define PROCESS_QUERY_INFORMATION_ACCESS  0x0400UL
+#define PROCESS_VM_READ_ACCESS            0x0010UL
+#define PEB_OS_MAJOR_VERSION_OFFSET       0xA4u
+#define PEB_OS_SERVICE_PACK_MAJOR_OFFSET  0xAFu      /* OSCSDVersion's high byte */
+
+typedef struct TEST_PROCESS_BASIC_INFORMATION {
+    LONG      ExitStatus;
+    PVOID     PebBaseAddress;
+    ULONG_PTR AffinityMask;
+    LONG      BasePriority;
+    ULONG_PTR UniqueProcessId;
+    ULONG_PTR InheritedFromUniqueProcessId;
+} TEST_PROCESS_BASIC_INFORMATION;
+/* PFN_NtQueryInformationProcess: excore.h */
+
+static BOOL ParentServicePack(WORD *servicePackMajor)
+{
+    static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+    PFN_NtQueryInformationProcess queryInformation = (PFN_NtQueryInformationProcess)
+        GetProcAddress(GetModuleHandleW(ntdllName), "NtQueryInformationProcess");
+    TEST_PROCESS_BASIC_INFORMATION own, parentInformation;
+    HANDLE parent;
+    ULONG  versions[2] = { 0, 0 };
+    BYTE   servicePack = 0;
+    SIZE_T copied = 0;
+    BOOL   read = FALSE;
+
+    if (queryInformation == NULL ||
+        queryInformation((HANDLE)(LONG_PTR)-1, PROCESS_BASIC_INFORMATION_CLASS, &own, sizeof(own), NULL) != 0)
+        return FALSE;
+    parent = OpenProcess(PROCESS_QUERY_INFORMATION_ACCESS | PROCESS_VM_READ_ACCESS, FALSE,
+                         (DWORD)own.InheritedFromUniqueProcessId);
+    if (parent == NULL) return FALSE;
+    if (queryInformation(parent, PROCESS_BASIC_INFORMATION_CLASS, &parentInformation, sizeof(parentInformation),
+                         NULL) == 0 &&
+        ReadProcessMemory(parent, (const BYTE *)parentInformation.PebBaseAddress + PEB_OS_MAJOR_VERSION_OFFSET,
+                          versions, sizeof(versions), &copied) && copied == sizeof(versions) &&
+        versions[0] == *SHARED_NT_MAJOR_VERSION && versions[1] == *SHARED_NT_MINOR_VERSION &&
+        ReadProcessMemory(parent, (const BYTE *)parentInformation.PebBaseAddress + PEB_OS_SERVICE_PACK_MAJOR_OFFSET,
+                          &servicePack, sizeof(servicePack), &copied) && copied == sizeof(servicePack)) {
+        *servicePackMajor = servicePack;
+        read = TRUE;
+    }
+    CloseHandle(parent);
+    return read;
+}
+
 /* The running system's version: major and minor from the shared user data,
    which ntdll.dll's file version must repeat; the build from that file
-   version; the service pack from the kernel's DWORD. FALSE when a part
-   cannot be read or the two sources disagree. */
-static BOOL ReadRunningSystem(GIVEN_VERSION *system)
+   version; the service pack from the kernel's DWORD -- in a program given
+   another version, from the parent's PEB (ParentServicePack). FALSE when a
+   part cannot be read or the two sources disagree. */
+static BOOL ReadRunningSystem(GIVEN_VERSION *system, BOOL given)
 {
     static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
     HMODULE ntdll = GetModuleHandleW(ntdllName);
@@ -560,6 +642,7 @@ static BOOL ReadRunningSystem(GIVEN_VERSION *system)
     if (ntdll == NULL || !ModuleFileVersion(ntdll, &versionMS, &versionLS)) return FALSE;
     system->build = versionLS >> 16;
     if ((versionMS >> 16) != system->major || (versionMS & 0xFFFF) != system->minor) return FALSE;
+    if (given && ParentServicePack(&system->servicePackMajor)) return TRUE;
     return KernelServicePack(&system->servicePackMajor);
 }
 
@@ -645,14 +728,17 @@ static void CheckPolicy(void)
 
 /* The per-program entries the installer's adobecs4 preset writes: each
    Creative Suite 4 program built on Adobe's OWL is given Windows XP SP3 for
-   its own CS4 product version -- Photoshop CS4's 11, Bridge CS4's 3. */
+   its own CS4 product version -- Photoshop CS4's 11, Bridge CS4's 3, After
+   Effects CS4's 9, Adobe Media Encoder CS4's 4. */
 static void CheckPresetEntries(void)
 {
     static const WCHAR key[] = { 'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
                                  'A','p','p','C','o','m','p','a','t', 0 };
     static const struct { const char *program; const char *value; } kExpected[] = {
-        { "Photoshop.exe", "5.1.2600.3 product=11" },
-        { "Bridge.exe",    "5.1.2600.3 product=3"  },
+        { "Photoshop.exe",           "5.1.2600.3 product=11" },
+        { "Bridge.exe",              "5.1.2600.3 product=3"  },
+        { "AfterFX.exe",             "5.1.2600.3 product=9"  },
+        { "Adobe Media Encoder.exe", "5.1.2600.3 product=4"  },
     };
     HANDLE handle = NULL;
     WCHAR  values[sizeof(kExpected) / sizeof(kExpected[0])][64];
@@ -966,6 +1052,124 @@ static BOOL MeasureProbe(HMODULE probe, VP_REPORT *report)
     return TRUE;
 }
 
+/*---------------------------------------------------------------------------
+  Windows' own modules in a program given another version.
+---------------------------------------------------------------------------*/
+#define SHLWAPI_IS_OS_ORDINAL        437      /* shlwapi!IsOS, exported by ordinal */
+#define OS_WHISTLERORGREATER_VALUE   18       /* IsOS: Windows XP or later         */
+#define ASSOCSTR_FRIENDLYDOCNAME_ID  3        /* AssocQueryStringW: a type's name  */
+
+typedef BOOL    (WINAPI *PFN_IsOS)(DWORD os);
+typedef LONG    (WINAPI *PFN_AssocQueryStringW)(DWORD flags, DWORD what, LPCWSTR association, LPCWSTR extra,
+                                                LPWSTR out, DWORD *outCharacters);
+typedef LONG    (WINAPI *PFN_CoInitialize)(PVOID reserved);
+
+/* The version this program is answered by Windows 2000's own functions (the
+   numbers the system itself gives a program it was not told about). */
+static void ProgramVersionOf(const VP_REPORT *native, GIVEN_VERSION *version)
+{
+    version->major               = native->wideEx.dwMajorVersion;
+    version->minor               = native->wideEx.dwMinorVersion;
+    version->build               = native->wideEx.dwBuildNumber;
+    version->servicePackMajor    = native->wideEx.wServicePackMajor;
+    version->verdictsFromXpTable = FALSE;
+}
+
+/* A copy of VERPRB11.DLL in the system directory: one of Windows' own
+   modules by where its file lies (as Windows' shim engine decides), whatever
+   its product. It is put there for this check only and removed again. */
+static void CheckWindowsComponentProbe(BOOL given, BOOL systemRead, const GIVEN_VERSION *runningSystem,
+                                       const VP_REPORT *native)
+{
+    static const char kProbeFile[] = "VERPRB11.DLL";
+    static const char kCopyName[]  = "\\EXVPRBSY.DLL";
+    static WCHAR source[MAX_PATH], target[MAX_PATH];
+    static VP_REPORT report;
+    DWORD   length, i, error;
+    HMODULE probe;
+
+    length = GetModuleFileNameW(NULL, source, MAX_PATH);
+    while (length > 0 && source[length - 1] != '\\') length--;
+    for (i = 0; kProbeFile[i] != 0 && length < MAX_PATH - 1; i++) source[length++] = (WCHAR)kProbeFile[i];
+    source[length] = 0;
+    length = GetSystemDirectoryW(target, MAX_PATH);
+    if (length == 0 || length + sizeof(kCopyName) >= MAX_PATH) return;
+    for (i = 0; kCopyName[i] != 0; i++) target[length++] = (WCHAR)kCopyName[i];
+    target[length] = 0;
+
+    if (!CopyFileW(source, target, FALSE)) {
+        error = GetLastError();
+        Emit("VERSION: INFO probesys the probe could not be put into the system directory, error ");
+        EmitDecimal(error);
+        EndLine();
+        return;
+    }
+    probe = LoadLibraryW(target);
+    if (probe == NULL) {
+        error = GetLastError();
+        Verdict(FALSE, "probesys", "load");
+        Emit(" LoadLibrary of the copy in the system directory failed, error "); EmitDecimal(error);
+        EndLine();
+        DeleteFileW(target);
+        return;
+    }
+    if (given) {
+        /* the running system's own version, with Windows XP's rules */
+        if (systemRead) {
+            CheckDllMainSaw("probesys", probe, runningSystem);
+            if (MeasureProbe(probe, &report)) CheckGivenAnswers("probesys", &report, native, runningSystem);
+        }
+    } else {
+        GIVEN_VERSION programVersion;
+        ProgramVersionOf(native, &programVersion);
+        CheckDllMainSaw("probesys", probe, &programVersion);
+        if (MeasureProbe(probe, &report)) CheckSameAsNative("probesys", &report, native);
+    }
+    FreeLibrary(probe);
+    DeleteFileW(target);
+}
+
+/* Windows' own shlwapi.dll answers by the running system: its IsOS, and the
+   association query whose implementation it chooses by the version. */
+static void CheckShellAnswers(BOOL systemRead, const GIVEN_VERSION *runningSystem)
+{
+    static const WCHAR kShlwapi[] = { 's','h','l','w','a','p','i','.','d','l','l', 0 };
+    static const WCHAR kOle32[]   = { 'o','l','e','3','2','.','d','l','l', 0 };
+    static const WCHAR kTextType[] = { '.','t','x','t', 0 };
+    HMODULE shlwapi = LoadLibraryW(kShlwapi), ole32 = LoadLibraryW(kOle32);
+    PFN_IsOS              isOs = NULL;
+    PFN_AssocQueryStringW assocQueryString = NULL;
+    PFN_CoInitialize      coInitialize = NULL;
+    WCHAR name[128];
+    DWORD characters = sizeof(name) / sizeof(name[0]);
+    LONG  result;
+
+    if (shlwapi != NULL) {
+        isOs = (PFN_IsOS)GetProcAddress(shlwapi, (LPCSTR)(ULONG_PTR)SHLWAPI_IS_OS_ORDINAL);
+        assocQueryString = (PFN_AssocQueryStringW)GetProcAddress(shlwapi, "AssocQueryStringW");
+    }
+    if (ole32 != NULL) coInitialize = (PFN_CoInitialize)GetProcAddress(ole32, "CoInitialize");
+    if (coInitialize != NULL) coInitialize(NULL);      /* as a program that shows a file dialog has done */
+
+    if (isOs != NULL && systemRead) {
+        BOOL expected = runningSystem->major > 5 || (runningSystem->major == 5 && runningSystem->minor >= 1);
+        BOOL answered = isOs(OS_WHISTLERORGREATER_VALUE) ? TRUE : FALSE;
+        Verdict(answered == expected, "shell", "isos");
+        Emit(" shlwapi's IsOS(OS_WHISTLERORGREATER) is ");
+        Emit(answered ? "TRUE" : "FALSE");
+        Emit(expected ? " (the running system is Windows XP or later)" : " (the running system is older than Windows XP)");
+        EndLine();
+    }
+    if (assocQueryString != NULL) {
+        name[0] = 0;
+        result = assocQueryString(0, ASSOCSTR_FRIENDLYDOCNAME_ID, kTextType, NULL, name, &characters);
+        Verdict(result == 0 && name[0] != 0, "shell", "association");
+        Emit(" AssocQueryStringW(ASSOCSTR_FRIENDLYDOCNAME, .txt) = "); EmitHex((DWORD)result);
+        Emit(" ""); EmitWide(name); Emit(""");
+        EndLine();
+    }
+}
+
 /* Office's modules in this program, which is not Office (each in a child). */
 static void CheckOffice(const WCHAR *office14Folder)
 {
@@ -1082,7 +1286,7 @@ void __stdcall start(void)
     probeXps = LoadProbe("probexps", "VERPRBXS.DLL", TRUE);
     probeIe6 = LoadProbe("probeie6", "VERPRBI6.DLL", FALSE);
 
-    systemRead = ReadRunningSystem(&runningSystem);
+    systemRead = ReadRunningSystem(&runningSystem, given);
     CheckRunningSystem(systemRead, &runningSystem, &native, given);
 
     if (given) {
@@ -1138,15 +1342,15 @@ void __stdcall start(void)
             }
         } else {
             GIVEN_VERSION programVersion;
-            programVersion.major            = native.wideEx.dwMajorVersion;
-            programVersion.minor            = native.wideEx.dwMinorVersion;
-            programVersion.build            = native.wideEx.dwBuildNumber;
-            programVersion.servicePackMajor = native.wideEx.wServicePackMajor;
-            programVersion.verdictsFromXpTable = FALSE;
+            ProgramVersionOf(&native, &programVersion);
             CheckDllMainSaw("probed3", probeD3, &programVersion);
             if (MeasureProbe(probeD3, &probeD3Report)) CheckSameAsNative("probed3", &probeD3Report, &native);
         }
     }
+
+    /* Windows' own modules: a module in the system directory, and shlwapi */
+    CheckWindowsComponentProbe(given, systemRead, &runningSystem, &native);
+    CheckShellAnswers(systemRead, &runningSystem);
 
     if (!given && office14Folder != NULL) CheckOffice(office14Folder);
 

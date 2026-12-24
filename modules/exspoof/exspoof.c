@@ -37,6 +37,22 @@
  *   sees the impersonated version from its C-runtime startup onward -- there is
  *   no window in which it observes the real version.
  *
+ * SIDE-BY-SIDE FOR THE TARGET
+ *   A process every other program creates gets Windows XP's Side-by-Side at
+ *   creation from ExKernel (modules/exkernel/exsxs_loader.c): the assemblies
+ *   its manifest names on its DLL search path, and the Known DLLs its
+ *   activation contexts redirect -- Common Controls 6.0's comctl32.dll above
+ *   all -- named to ExNtos.sys so its loader takes the assembly's file
+ *   (modules/exntos/exntos_knowndlls.c). ExKernel installs that layer in each
+ *   process through ExCompat, which only processes with user32 load; this
+ *   launcher has no user32, so before it creates the target it asks ExKernel
+ *   for the layer itself (ExKernelSxsInitializeProcess, from the system
+ *   directory). Without it Adobe's update installer, an XP program with a
+ *   Common Controls 6.0 manifest, got the system's comctl32.dll for its own
+ *   imports and the 6.0 one besides for its later LoadLibrary calls -- two
+ *   copies, as no Windows ever gives such a program. When ExKernel is not
+ *   there the target simply starts as before.
+ *
  * LANGUAGE INDEPENDENCE
  *   The only text ExSpoof writes is the service-pack string, and Windows itself
  *   stores that untranslated ("Service Pack 3") in szCSDVersion on every
@@ -111,6 +127,8 @@ __declspec(dllimport) PVOID   WINAPI VirtualAllocEx(HANDLE process, PVOID addres
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(const WCHAR *moduleName);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, const char *procName);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(const WCHAR *fileName);
+__declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(WCHAR *buffer, UINT size);
 __declspec(dllimport) HANDLE  WINAPI GetStdHandle(DWORD which);
 __declspec(dllimport) HANDLE  WINAPI CreateFileA(const char *name, DWORD access, DWORD shareMode,
                                  void *security, DWORD creation, DWORD flags, HANDLE templateFile);
@@ -164,6 +182,29 @@ typedef struct _EXS_SPOOF_VERSION {
 /*==========================================================================
   Tiny, CRT-free helpers (this launcher links no C runtime).
 ==========================================================================*/
+
+/* ExKernel's Side-by-Side process creation for the target (see SIDE-BY-SIDE
+   FOR THE TARGET): ExKernel.dll from the system directory -- never from a
+   search path --, its ExKernelSxsInitializeProcess, which interposes on this
+   launcher's kernel32 calls into the loader exactly as ExCompat has it do in
+   every process with user32. TRUE when the layer is in place. */
+typedef BOOL (WINAPI *EXS_PFN_SxsInitializeProcess)(void);
+#define EXS_SYSTEM_PATH_CAPACITY 300
+static BOOL ExsBringSideBySideToTarget(void)
+{
+    static const WCHAR kExKernelFile[] = { '\\','E','x','K','e','r','n','e','l','.','d','l','l', 0 };
+    WCHAR path[EXS_SYSTEM_PATH_CAPACITY];
+    UINT length = GetSystemDirectoryW(path, EXS_SYSTEM_PATH_CAPACITY), i;
+    HMODULE exKernel;
+    EXS_PFN_SxsInitializeProcess initializeProcess;
+    if (length == 0 || length + sizeof(kExKernelFile) / sizeof(WCHAR) > EXS_SYSTEM_PATH_CAPACITY) return FALSE;
+    for (i = 0; kExKernelFile[i] != 0; i++) path[length + i] = kExKernelFile[i];
+    path[length + i] = 0;
+    exKernel = LoadLibraryW(path);
+    if (exKernel == NULL) return FALSE;
+    initializeProcess = (EXS_PFN_SxsInitializeProcess)GetProcAddress(exKernel, "ExKernelSxsInitializeProcess");
+    return (initializeProcess != NULL && initializeProcess()) ? TRUE : FALSE;
+}
 
 /* Write a NUL-terminated ASCII diagnostic line to stderr and, so the output
    survives even when ExSpoof is driven from a batch file whose console closes,
@@ -558,6 +599,12 @@ void start(void)
         ExsPrint("ExSpoof: subsystem-version loader gate relaxed for this launcher.\r\n");
     else
         ExsPrint("ExSpoof: warning -- could not relax the loader gate; a 5.1 image may not start.\r\n");
+
+    /* 2c) Windows XP's Side-by-Side process creation for the target: its
+          manifest's assemblies and the Known DLLs its contexts redirect, as
+          every process creation with ExCompat present gives them. */
+    if (ExsBringSideBySideToTarget())
+        ExsPrint("ExSpoof: side-by-side process creation in place for the target.\r\n");
 
     /* 3) Start the target suspended -- created but not yet running. */
     for (i = 0; i < sizeof(startupInfo); i++) ((BYTE *)&startupInfo)[i] = 0;

@@ -1075,7 +1075,7 @@ threads, queued-lock hand-over and the lock word for the running processor count
 WMI provider of its own -- instance names, event delivery, the unregistered block) and the memory condition events
 (A20). Windows XP SP3: 72 of 72; Windows 2000 SP4 + Update Rollup 1 + ExWrapper (upgrade acceptance run #86): the
 same 72 of 72, the same INFO answers. With A21's routines the same test holds 181 checks: 181 of 181 on Windows XP
-SP3 and on Windows 2000 (2026-12-23).
+SP3 and on Windows 2000 (2026-12-23); with A29's debug-print family 196 checks, 196 of 196 on both (2026-12-24).
 
 ### A20. The memory condition events (\KernelObjects\LowMemoryCondition, HighMemoryCondition) -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-22)
 Windows XP's memory manager creates them at boot (MiInitializeMemoryEvents) and keeps them current;
@@ -1098,8 +1098,8 @@ Kaspersky Anti-Virus 2019 (19.0.0.1088) installs its Windows XP drivers (the `_N
 the file system filter `klif` (mklif.sys, a filter manager minifilter -- Windows 2000 SP4's Update Rollup 1 has the
 filter manager), its core library `klflt`, the hooking driver `klhk`, the disk and backup filters, the TDI filters
 and the network packet filter. Between them they import 76 kernel routines Windows 2000 does not export; A19's
-mechanism now publishes 101 names in all (98 in the kernel, 2 in the HAL, 1 in ks.sys), each Windows XP SP3's code
-or Windows XP's behaviour built on Windows 2000's own:
+mechanism then published 101 names in all (98 in the kernel, 2 in the HAL, 1 in ks.sys) -- 106 with A29's five --,
+each Windows XP SP3's code or Windows XP's behaviour built on Windows 2000's own:
 
 - **AVL generic tables** (11: RtlInitializeGenericTableAvl ... RtlIsGenericTableEmptyAvl, the Full forms):
   Windows XP's algorithm -- balance factors, the sentinel, promotion and rebalancing, the ordered walk of
@@ -1477,6 +1477,100 @@ off the failure path that corrupted the pool.
 Kaspersky's products that support Windows 2000 themselves (Kaspersky Anti-Virus 6.0 for Windows Workstations names
 Windows 2000 Professional SP3 or later) are the way to run Kaspersky there.
 
+### A29. Windows XP's filtered kernel debug print for drivers: DbgPrintEx, vDbgPrintEx, vDbgPrintExWithPrefix, DbgQueryDebugFilterState, DbgSetDebugFilterState -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-24)
+Adobe Drive CS4's file system driver (ADFS.SYS, service `adfs`, SERVICE_AUTO_START) imports the kernel's DbgPrintEx,
+which Windows 2000 does not export; the service controller reported ERROR_PROC_NOT_FOUND (127) for it at every
+start. Windows XP's routines (ntoskrnl 5.1.2600.5512, read with its symbols): DbgPrintEx (cdecl) and vDbgPrintEx
+reach vDbgPrintExWithPrefix (0x00427F84), which filters a call whose component id is not -1 through the kernel's
+debug-print filter (only an exact FALSE from NtQueryDebugFilterState's answer skips the text, which then returns
+STATUS_SUCCESS), formats prefix and text into a 512-byte buffer under __try (an exception's code is the answer),
+marks an overflow by a full buffer whose last character is a new-line, and hands the text to the kernel debugger
+through DebugPrint -- STATUS_BREAKPOINT from it breaks in (DbgBreakPointWithStatus(1)) and answers 0.
+DbgQueryDebugFilterState and DbgSetDebugFilterState are the kernel's NtQueryDebugFilterState /
+NtSetDebugFilterState for drivers (the previous mode decides the privilege check).
+
+`modules/exntos/exntos_dbgprint.c`: the five routines, published by ExNtos.sys's export rebuilding (A19), with
+Windows XP's order of steps; the filter is ExNtos.sys's own copy of Windows XP's (E3, `exntos_debugfilter.c`), and
+the text goes out through Windows 2000's own DbgPrint("%.*s") -- Windows 2000's DebugPrint hands the debugger a
+counted string where Windows XP passes buffer, length, component and level, so the text, not the call, is what
+the two kernels' debuggers receive alike. Without a kernel debugger the answer is the debug service's own: 1 on
+both systems (the service number left in EAX), which is why the test compares each answer with DbgPrint's on the
+same machine.
+
+**Validation.** XPKTEST (A19): eleven dbgprint checks -- the filter's answers for the error level, the info level
+and an id past the table (STATUS_INVALID_PARAMETER_1), setting and clearing a level from a system thread, the
+printed, prefixed, too long, filtered and unreadable-format calls -- Windows XP SP3 196 of 196, Windows 2000 + ExWrapper
+196 of 196. ADFS.SYS: `SVC adfs state=1 exit=127` before, `state=4 exit=0` (running) after the upgrade's restart.
+
+### A30. Windows XP's rule that a process's activation contexts come before the Known DLLs -- DONE in KERNEL MODE + ExKernel (2026-12-24)
+**Symptom.** Every program whose manifest asks for Common Controls 6.0 -- nearly every program of the XP years:
+Office 2010, Adobe Creative Suite 4, ... -- got Windows 2000's comctl32.dll 5.81 even with the Common Controls 6.0
+assembly in the WinSxS store (B2, `tools/xp_winsxs_payload.py`). Adobe's ExtendScript Toolkit CS4 stopped at
+startup (B37): its ScriptUI tree view takes its font right after it is made, and 5.81's tree view asks the parent
+for the edit control's brush (WM_CTLCOLOREDIT) already then, before the Toolkit's widget exists; 6.0's asks only
+when it paints (CC6TEST's treeview-setfont check).
+
+**Cause.** comctl32.dll is a Known DLL on Windows 2000 -- shell32.dll and comdlg32.dll, both Known DLLs, import
+it, and smss.exe makes every Known DLL's static imports Known DLLs too -- and Windows 2000's loader (LdrpMapDll)
+maps a Known DLL from its section in \KnownDlls for every name without a path, before it looks at any search
+path. ExKernel's CreateProcess layer (B2) gives a new process its assemblies by putting their directories first in
+its DLL search path; for a Known DLL that path is never read. Windows XP's smss.exe makes the same Known DLLs
+(\KnownDlls holds COMCTL32.dll on XP SP3 too -- both lists were read on the machines with a probe of the object
+directory); Windows XP's loader asks the activation contexts first (LdrpLoadImportModule / LdrpLoadDll ->
+RtlDosApplyFileIsolationRedirection_Ustr: the thread's active context, else the process default context
+CreateProcess built from the manifest, else the system default) and looks in \KnownDlls only for a name no
+context redirected.
+
+**Fix.** The kernel service NtOpenSection -- the call Windows 2000's loader asks \KnownDlls with
+(RootDirectory = the directory handle it opened at process start, ObjectName = the DLL's name) -- is pointed at
+ExNtos.sys (`modules/exntos/exntos_knowndlls.c`; the service-table entry, as A27's query services, its number read
+from the kernel's ZwOpenSection stub and checked against the table). The creating process, inside CreateProcess
+(ExKernel, `modules/exkernel/exsxs_loader.c`: kernel32's NtCreateProcess is interposed in memory for the new
+process's handle, its RtlCreateProcessParameters for the rest), builds the new process's application context and
+names to \Device\ExNtos (IOCTL_EXNTOS_SET_KNOWN_DLL_REDIRECTIONS, `include/exknowndlls.h`) every DLL its
+application context -- then the system default, in Windows XP's order -- redirects to a file outside the system
+directory that is a Known DLL on the machine (a section \KnownDlls\<name> exists), and puts that file's
+directory into the new process's search path. For that process, and that process only, a section opened relative
+to the \KnownDlls directory under one of those names is STATUS_OBJECT_NAME_NOT_FOUND -- what the loader gets for
+any name that is not a Known DLL -- so its loader searches the path and maps the assembly's file. Every other
+Known DLL keeps its section; every other process and every other open goes to Windows 2000's NtOpenSection
+unchanged; a creator may name at most eight. The names go with the process: the record holds a reference on the
+process object, so no other process can be found at its address while the record exists and the calling process
+alone selects it; it goes when the process ends (the kernel's process notification, matched by the id the
+record's own process object carries by then), when the creator names the process again, and once nothing but the
+record holds the process -- a CreateProcess that failed before the first thread, for which Windows 2000 sends no
+notification at all. Windows 2000 gives a process its id only when its first thread is created (PspCreateThread),
+after ExKernel names it: a first version that keyed the records by the id read at naming time found nothing for any
+process ExKernel had named -- the guest's kernel memory, read over QEMU's gdb stub, showed every such record with
+id 0 -- while KDLLTEST, which names its child after CreateProcess, passed.
+Only a caller that may already write to the new process's memory can name its redirections (the handle must grant
+PROCESS_VM_WRITE). ExSpoof, which has no user32 and so no ExCompat, asks ExKernel for the same layer before it
+creates its target (`modules/exspoof/exspoof.c`): Adobe's update installer, started through it, had got 5.81 for
+its own imports and 6.0 besides for a later LoadLibrary -- two copies, as no Windows gives such a program.
+
+**Windows 2000 adaptation, stated plainly.** The rule follows the contexts a process starts with (its application
+manifest's and the system default). Windows XP also honours a context a thread activates later, or a DLL's own
+manifest, for a Known DLL loaded under it; on Windows 2000 a process holds one module per base name (B2), and the
+copy loaded first serves the whole process.
+
+**Validation.** `test/knowndlltest.c` (KDLLTEST.EXE, in the acceptance run; kernel32 only, so ExWrapper's own
+CreateProcess layer is not part of it): a suspended child named with comctl32.dll gets "not found" for it in any
+case of letters and still opens shell32.dll and the section by its full name; an unnamed child opens all four; a
+child named and then given no names opens its section again; a handle without PROCESS_VM_WRITE, nine names and a
+short request are refused -- 11 of 11 on Windows 2000 + ExWrapper (on Windows XP the rule is the loader's own and
+the test reports the device as absent). CC6TEST (Common Controls 6.0 through the manifest): comctl32 6.0 from the
+assembly's WinSxS folder, SysLink, no brush request at WM_SETFONT -- the same answers as Windows XP SP3. ExtendScript
+Toolkit CS4 starts, its data browser lists Photoshop's and Bridge's objects, and a script runs ("Result: 42");
+Photoshop CS4, Bridge CS4, Device Central CS4 and After Effects CS4 run with comctl32 6.0 loaded from WinSxS.
+Upgrade acceptance #109: KDLLTEST 11/11, CC6TEST 7/7, CC5TEST 5/5, XPKTEST 196/196 and the ten Office 2010
+applications started. With Common Controls 6.0 in the store two more things now happen as on Windows XP: Internet
+Explorer 6's components (urlmon, shlwapi, shdocvw, browseui, wininet, ...) load it through their own manifests
+(resource 123, shlwapi's SHFusion functions) -- now that kernel32 has CreateActCtxW -- in a process that otherwise
+uses 5.81, and ExUxTheme's DrawThemeIcon finds it as Windows XP's uxtheme does (UXTHEME's handle-draw-icon: XP's
+E_HANDLE where 6.0 can be loaded). 6.0 is linked for 0x773D0000, inside Windows 2000's own activeds.dll
+(0x773B0000-0x773DF000; msasn1.dll sits at 0x77430000), so it is relocated where those are loaded -- Microsoft's
+files are never rebased, and IMGBASE reports such a module as INFO with the Windows 2000 DLL that holds its address.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
@@ -1500,6 +1594,8 @@ then NtContinue/NtRaiseException. Validated on real W2K (strict P5): a registere
 handler fires before SEH and resumes the thread, identically to native XP.
 
 ### B2. Activation Contexts / Side-by-Side assemblies -- API RUNTIME DONE (validated W2K == XP); LOADER INTEGRATION DONE
+(2026-12-24: a Known DLL an activation context redirects -- comctl32.dll for Common Controls 6.0 -- now comes
+from the assembly too, A30; the assembly's own user-control window classes serve its process, B38.)
 `kernel32` CreateActCtxA/W, ActivateActCtx, DeactivateActCtx, AddRefActCtx,
 ReleaseActCtx, ZombifyActCtx, QueryActCtxW, FindActCtxSectionStringA/W,
 GetCurrentActCtx -- all implemented in `modules/exkernel/exsxs.c` and
@@ -3180,24 +3276,152 @@ drive root, the system directory through its parent's own folder object and My C
 FOLDER without STREAM, the program's own file STREAM without FOLDER: 5 of 5 on Windows XP SP3, 6 of 6 on Windows
 2000 + ExWrapper; Bridge CS4 opens, browses My Documents with thumbnails, previews and metadata.
 
-### B37. Adobe Creative Suite 4 -- what remains (2026-12-24)
-* **ExtendScript Toolkit CS4 -- OPEN.** It stops at startup with an access violation in its WM_CTLCOLOR handler
-  (ESTK 0x47519A): the message comes from a ScriptUI tree view (Win32OS_TreeViewWidget) whose graphics object
-  (+0x4C) does not exist yet. Windows 2000's common controls 5.81 tree view asks its parent for its background
-  brush -- WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC when disabled (comctl32 5.81.4916, 0x7176271A) -- when it draws its
-  button images, which WM_SETFONT does right after the window is made; ScriptUI reflects the message to the widget.
-  The toolkit's manifest asks for common controls 6.0, whose themed tree view on Windows XP draws its buttons with
-  the theme. Needs Windows XP's common controls 6.0 behaviour here; not ported.
-* **The Adobe AIR payloads -- not investigated.** Acrobat.com, Adobe AIR and Adobe Media Player end with status 7
-  in the installer's log (the other 36 payloads with 0); Photoshop does not need them.
-* **Adobe Drive's file-system driver (ADFS.SYS) -- not investigated.** It imports the kernel's DbgPrintEx, which
-  ExNtos.sys does not publish yet (its InterlockedPopEntrySList is published); the Adobe Drive CS4 window opens.
-* **Device Central's BLUETOOTH.DLL** imports bthprops.cpl (Windows XP SP2's Bluetooth API); Device Central CS4
-  runs without it being loaded.
-* **The installer.** Its own pages refuse Windows 2000 (Windows XP SP3 / Vista SP1): it runs through ExSpoof. Its
-  silent mode needs a serial number, so the trial installs through the GUI only. One early silent run ended with
-  STATUS_INVALID_PARAMETER (0xC000000D) while ExSpoof's output went to COM1; it did not happen again in four runs.
-* **Photoshop's 11.0.1 update** has not been applied here.
+### B37. Adobe Creative Suite 4 -- the rest, item by item (2026-12-24)
+* **ExtendScript Toolkit CS4 -- DONE (A30, B38).** It stopped at startup with an access violation in its
+  WM_CTLCOLOR handler (ESTK 0x47519A): Windows 2000's comctl32 5.81 tree view asks its parent for the edit
+  control's brush while it takes its font, before ScriptUI's widget exists; the Toolkit's manifest asks for Common
+  Controls 6.0, whose tree view asks only when it paints. With A30 the Toolkit gets comctl32 6.0 from WinSxS and,
+  with B38, 6.0's own buttons and edit controls: it starts, its data browser lists app, bridge, photoshop and the
+  other objects, scripts run ("Execution finished. Result: 42").
+* **The Adobe AIR applications (Acrobat.com, Adobe Media Player) -- the same on Windows XP SP3 today; nothing for
+  ExWrapper to do.** The installer's status 7 for them is kORSuccessWithMessage (the payload's own success text,
+  "You just installed Acrobat.com"), yet neither application was there. Their installer, Adobe AIR 1.1's
+  application installer, writes its log when `.airappinstall.log` exists in the user's profile: "failed while
+  unpackaging: ... invalid package signature, errorID=5022", and its window says "the AIR file is damaged" --
+  word for word the same on Windows XP SP3 (the AIR 1.1 runtime installed there from the same payload, a throwaway
+  copy of the reference VM). The packages are signed with Adobe's 2007 code-signing certificate (VeriSign, valid
+  until 2008-12-10) and timestamped on 2008-08-06 by GeoTrust Timestamping Signer 1 (valid until 2017-10-30) under
+  the Thawte Timestamping CA (valid until 2020-12-31); AIR 1.1 judges the timestamp's chain at today's date, so
+  since 2021 no system accepts them. With the guest clock at 2010-06-15 (QEMU's -rtc base, a throwaway overlay of
+  the lab VM) Windows 2000 + ExWrapper shows "Publisher Identity: VERIFIED", installs both applications and runs
+  them (Acrobat.com: "Error contacting server" -- the service is gone; Adobe Media Player: Offline). Accepting an
+  invalid signature would be a fake; it stays as Windows XP has it.
+* **Adobe Drive's file system driver (ADFS.SYS) -- DONE (A29).** Its service runs (state 4). ADConnect.exe, in the
+  Drive's folder, is a helper of the Drive's other parts (connect, disconnect, add and remove a disc on
+  \\.\ADVirtualDiskDevice, by command line): started alone it ends with 1 after 19 DLL loads and no exception
+  (LTRACE), as designed.
+* **Device Central CS4's Bluetooth task -- DONE.** Its `Required\Tasks\Bluetooth\Bluetooth.dll` imports Windows
+  XP's Bluetooth API from bthprops.cpl, which the installer now copies from the user's own Windows XP SP3 media
+  (`tools/xp_system_payload.py`, like credui.dll): Project > New Task > Send to Bluetooth Device..., Search loads
+  Bluetooth.dll and bthprops.cpl into Device Central and answers "Bluetooth is not available." -- Windows XP's
+  answer on a machine without a Bluetooth radio (BluetoothFindFirstRadio: ERROR_NO_MORE_ITEMS).
+* **Photoshop's 11.0.1 update -- DONE.** The Adobe Update Installer, started through ExSpoof, installs it ("Adobe
+  Photoshop CS4 11.0.1 - Installed successfully"); Photoshop's System Info reports 11.0.1 (11.0.1x20090218), and
+  it opens, paints and closes as before.
+* **The installers' early exit with STATUS_INVALID_PARAMETER (0xC000000D) -- OPEN.** Seen twice: once with the CS4
+  installer (B35's runs) and once with the 11.0.1 update installer, each time the first Adobe installer started
+  after a restart. The update installer's own log (PDApp's pbs.log) stops right after "Called
+  CAdobeUpdateInstallerApp::InitInstance" -- before its engine's Main --, no Dr. Watson record was written (no
+  unhandled exception reached the debugger), and the run that followed under LTRACE and a third one without it went
+  through. Not understood yet; to be caught with gdb at NtTerminateProcess(0xC000000D) on a restart.
+* **The installer.** Its own pages refuse Windows 2000 (Windows XP SP3 / Vista SP1): it runs through ExSpoof, which
+  now gives its target ExKernel's side-by-side process creation (A30). Its silent mode needs a serial number, so the
+  trial installs through the GUI only.
+* **After Effects CS4 needs a processor with SSE2**: on the lab VM's Pentium III the Master Collection installer
+  offers it unchecked, "This product does not support PowerPC architecture CPU" -- Adobe's text for an unsupported
+  processor, the same on Windows XP on that processor. Its install and run are tested on a Core 2 (QEMU -cpu Conroe).
+* **After Effects CS4 (9.0) -- WORKS.** Installed as the 30-day trial from Adobe's Master Collection disc (Custom
+  Install, After Effects with the shared components; the installer through ExSpoof; "2.0 GB of RAM or more" is a
+  recommendation, as on Windows XP), it starts, takes the trial, and works: compositions, solids, effects (Fractal
+  Noise), text layers (Times New Roman through the Character panel), the render queue -- a frame to PSD, a second to
+  a lossless AVI ("Done", 6 seconds) --, importing that AVI back (720 x 480, 29.97 fps, "Millions of Colors"),
+  saving a project; Photoshop opens After Effects' PSD. It loads comctl32 6.0.2600.5512 from WinSxS (A30). Fixes:
+  - AfterFX.exe 9 and Adobe Media Encoder.exe 4 ship AdobeOwl.dll too: without an entry After Effects reported
+    "Sorry. An unknown Object Windows Library error has occurred." while starting and then "After Effects has
+    crashed" as its main window opened. `ExCompatCfg /preset adobecs4` now gives both Windows XP SP3 for their own
+    CS4 product versions (aerender.exe has no version resource: no entry can be restricted to it).
+  - Its file dialogs showed "My Documents" without a name -- as did every program given Windows XP SP3: B39.
+  - The Known DLL rule had stopped working for every process ExKernel names (A30's records were keyed by a process
+    id that Windows 2000 gives only at the first thread): fixed in A30.
+  Not a Windows 2000 matter: "QuickTime functions will be disabled" (QuickTime is not installed -- the same message
+  on Windows XP without it). **OPEN:** its Windows Media importer, `Plug-ins\Format\WMImport.AEX`, cannot load
+  ("could not be loaded (126)", once per start): it imports WMVCore.DLL, the Windows Media Format runtime that every
+  Windows XP has (9.0.0.4503 in SP3) and Windows 2000 does not. Microsoft's Windows Media Format 9 Series Runtime
+  and Windows Media Player 9 Series install it on Windows 2000; ExWrapper taking it from the user's own Windows XP
+  SP3 media (wmvcore.dll, wmasf.dll, wmidx.dll, drmclien.dll, msdmo.dll and the DMO codecs, registered as XP's setup
+  registers them) is the next step -- `tools/xp_program_import_audit.py` finds every function they import present on
+  Windows 2000 + ExWrapper.
+
+### B38. The window classes a side-by-side assembly provides for its process: Common Controls 6.0's own Button, Edit, Static, ListBox, ComboBox, ComboLBox and ScrollBar -- DONE (ExKernel, 2026-12-24)
+**Symptom.** With A30 a program whose manifest asks for Common Controls 6.0 gets comctl32 6.0, yet its buttons,
+edit controls and the other user controls were still user32's (CC6TEST's button-procedure check: the "Button"
+window's procedure in user32, where Windows XP SP3 gives comctl32's), and Bridge CS4 lost the name of My Documents
+in its favourites, its content panel and its path bar.
+
+**Cause.** Common Controls 6.0 implements the user controls itself -- its manifest lists them among its
+<windowClass> entries and its DllMain registers each (InitButtonClass and its siblings: RegisterClassW with
+CS_GLOBALCLASS, ERROR_CLASS_ALREADY_EXISTS tolerated). user32 registers classes of the same names in every process
+as application-global classes of its own instance -- measured with a probe on both systems: a program's
+RegisterClassExW of a global "Button" fails with ERROR_CLASS_ALREADY_EXISTS on Windows XP SP3 and on Windows 2000,
+UnregisterClassW("Button", user32) succeeds on both, and the program's class then serves CreateWindowEx("Button").
+Windows XP keeps both by versioning the assembly's names: a class registered while a context with that name in its
+window-class section is active becomes "6.0.2600.5512!Button" (user32's RegisterClassExWOWW, ClassNameToVersion),
+and CreateWindowEx, the dialog manager and the class functions map a name through the caller's context the same
+way (VerNtUserCreateWindowEx). Windows 2000's user32 maps no names, so 6.0's registrations failed.
+
+**Fix (`modules/exkernel/exsxs_windowclass.c`).** Windows 2000's dialog manager creates controls through its own
+internal path, which no user-mode layer reaches, so XP's versioned names cannot be had; what can be had is XP's
+outcome for the process whose activation context names the assembly, where with A30 the assembly's comctl32.dll is
+the process's only one: the plain names belong to it. At process start (ExKernel's, inside user32's initialisation,
+which precedes comctl32's), every DLL the process default context redirects to an assembly file that provides
+window classes, loaded by the static imports as the only module of its name, gets an import interposition on its
+RegisterClassW and RegisterClassExW (its import table, in memory). When the module's registration of a class its
+manifest lists is refused because user32 holds the name, user32's per-process class is unregistered -- its
+description kept -- and the module registers again; should that fail too, user32's class is registered again, so
+the process never lacks the class. Every other process and class, a class that still has windows, a module loaded
+later by LoadLibrary (its DllMain runs inside the load, with no moment for an interposition) and a process that
+also holds Windows 2000's comctl32.dll keep user32's controls.
+
+**Validation.** CC6TEST: 7 of 7 -- the button-procedure check in comctl32 -- as on Windows XP SP3; CC5TEST 5 of 5
+(user32's controls for a program without the manifest). Bridge CS4 names My Documents again everywhere; ExtendScript
+Toolkit, Photoshop and Device Central run with 6.0's controls.
+
+**Seen on the way (OPEN, no program found depending on it):** the desktop folder's GetDisplayNameOf for a
+multi-level ID list with SHGDN_NORMAL -- CSIDL_PERSONAL's from SHGetSpecialFolderLocation -- answers Windows 2000's
+"Documents and Settings" (STRRET_CSTR, the first level below the drive) where Windows XP answers "My Documents"
+(Windows XP's CSIDL_PERSONAL is the desktop's My Documents item, and its file-system folders bind to the parent of a
+multi-level list). SHGetFileInfo answers "My Documents" on both.
+
+### B39. Windows' own modules keep the running system's version in a program given another -- DONE (ExVersion, 2026-12-24)
+**Symptom.** In every program given Windows XP SP3 -- Notepad with an entry of its own, Photoshop CS4 and After
+Effects CS4 (`/preset adobecs4`), the Office 2010 programs -- the common file dialog showed "My Documents" without a
+name, in its places bar and in its "Look in" list; the same dialog in a program not given another version named it.
+
+**Cause.** ExCompat gives a program its saved version through the PEB fields every version function reads, and
+ExVersion answered every module of such a program that version -- Windows 2000's own DLLs included. Internet
+Explorer 6's shlwapi.dll (6.0.2800.1106, which Windows 2000 has once Internet Explorer 6 is installed) chooses by it:
+AssocCreate asks IsOS(OS_WHISTLERORGREATER) and, on Windows XP, hands each association query to shell32's
+CLSID_QueryAssociations, a class only Windows XP's shell32 provides; Windows 2000's registry has no such class, and
+every association query of the dialog failed. Traced in the running guest over QEMU's gdb stub (breakpoints on
+shlwapi's IsOS and ExVersion's GetVersionEx, filtered to Notepad by the current process's image name): opening the
+dialog made fifteen IsOS(18) calls from AssocCreate. Windows XP's compatibility layers do not give their version lie
+to Windows' own modules: the shim engine applies a layer to the program's modules and by default leaves out every
+module in System32 or WinSxS (its debug log names such a module "excluded ... because it is in System32/WinSXS";
+ReactOS' shim engine, written after Windows', has the same default).
+
+**Fix (`modules/exversion/exversion_location.c`, `exversion_answer.c`).** In a program given another version, a
+module whose file lies in the system directory (or a folder below it) or in the side-by-side store is answered the
+running system's own version, with Windows XP's rules -- as the Direct3D runtime already was, which the rule now
+covers. The program's executable is always its own, wherever its file lies, and a module of a product the module
+policy names keeps the policy's version wherever it lies (the XPS Document Writer's mxdwdrv.dll, under
+system32\spool). The two folders come from the memory manager's name for ntdll.dll's mapped file
+(NtQueryVirtualMemory, MemorySectionName), found once in ExVersion's DllMain; a module's own mapped-file name is
+compared with them as the shim engine compares, RtlPrefixUnicodeString without case, on whole folder names. No path
+is written in -- any drive, any name of the Windows folder, every language -- and no loader lock is taken.
+
+**Validation.** VERSIONT (in the acceptance run): probesys -- a copy of VERPRB11.DLL put into the system directory
+for the test and removed again -- gets Windows 2000's own answers, and with /given the running system's version with
+Windows XP's rules, its DllMain included; shell-isos (shlwapi's IsOS(OS_WHISTLERORGREATER): FALSE on Windows 2000 in
+both runs, TRUE on Windows XP) and shell-association (the document name of .txt files) in both runs -- 53 and 127
+checks passed in upgrade acceptance #109, every Office 2010 application started. The host test
+(`test/host/exversion_hosttest.py`) holds the shipped ExVersion.dll to Windows XP's and Windows 2000's kernel32 for
+modules in the system directory, a folder below it, the side-by-side store, the same paths in other letter case, a
+Windows folder called Windows on another volume, and the near misses (a folder named system32x, the Windows folder
+itself, another volume's system32, a file the memory manager cannot name, the program's own executable in system32,
+a policy module under system32): 109,474 checks in all, none failing. The running system's service pack is now read in ExVersion's
+DllMain: in a presented process ExCompat later presents the registry's record of it (B31), which had made the
+"running system" of such a process Windows 2000 SP3 -- VERSIONT /given reads the true one from its parent's PEB.
+Notepad, After Effects CS4 and Photoshop CS4, given Windows XP SP3, name My Documents in their file dialogs again.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

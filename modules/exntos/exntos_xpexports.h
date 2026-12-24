@@ -41,6 +41,15 @@ void      __stdcall ExnRtlSetBit(PVOID bitMapHeader, ULONG bitNumber);
 void      __stdcall ExnRtlClearBit(PVOID bitMapHeader, ULONG bitNumber);
 BOOLEAN   __stdcall ExnRtlTestBit(PVOID bitMapHeader, ULONG bitNumber);
 
+/* exntos_dbgprint.c: the debug print with a component and a level (the
+   arguments block is the i386 va_list, a pointer into the caller's stack). */
+ULONG     __cdecl   ExnDbgPrintEx(ULONG componentId, ULONG level, const char *format, ...);
+ULONG     __stdcall ExnVDbgPrintEx(ULONG componentId, ULONG level, const char *format, char *arguments);
+ULONG     __stdcall ExnVDbgPrintExWithPrefix(const char *prefix, ULONG componentId, ULONG level,
+                                             const char *format, char *arguments);
+NTSTATUS  __stdcall ExnDbgQueryDebugFilterState(ULONG componentId, ULONG level);
+NTSTATUS  __stdcall ExnDbgSetDebugFilterState(ULONG componentId, ULONG level, ULONG state);
+
 /* exntos_rundown.c (FASTCALL, as on Windows XP): declared in exntos.h, as
    the registry callbacks use them too. */
 

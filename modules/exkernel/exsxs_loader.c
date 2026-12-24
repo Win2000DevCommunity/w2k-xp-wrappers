@@ -41,6 +41,18 @@
        * composes the SetDllDirectory directory into the search order (the XP SP1
          side effect of SetDllDirectory, kept by exkernel_dlldir.c).
 
+  3. Known DLLs (XP: ntdll's LdrpMapDll looks in \KnownDlls only for a name
+     no activation context redirected). Windows 2000's loader maps a Known DLL
+     from its section whatever the search path says -- and comctl32.dll is one
+     (shell32.dll and comdlg32.dll import it), so a program whose manifest asks
+     for Common Controls 6.0 got 5.81. In the same CreateProcess call ExWrapper
+     names to ExNtos.sys the Known DLLs the new process's activation contexts
+     redirect out of the system directory, with the handle of the new process
+     NtCreateProcess just gave kernel32 (also interposed, in kernel32's import
+     table, in memory); \KnownDlls then answers "no such section" for exactly
+     those names to exactly that process, and its loader finds the assembly's
+     file through the search path above (modules/exntos/exntos_knowndlls.c).
+
   The process default activation context (XP: built by CreateProcess from the
   executable's manifest) is built by exsxs.c on first need in each process --
   at the latest when ExKernelSxsInitializeProcess runs -- so the loader, the
@@ -71,6 +83,7 @@
 ===========================================================================*/
 #include "exsxs_private.h"
 #include "exkernel_loader.h"
+#include "exknowndlls.h"
 
 __declspec(dllimport) DWORD WINAPI TlsAlloc(void);
 __declspec(dllimport) PVOID WINAPI TlsGetValue(DWORD index);
@@ -101,6 +114,10 @@ static const WCHAR kDllExtension[] = { '.','d','l','l', 0 };
 
 typedef NTSTATUS (WINAPI *EXSXS_PFN_LdrLoadDll)(PWSTR dllPath, PULONG dllCharacteristics,
                                                 EXSXS_UNICODE_STRING *dllName, PVOID *dllHandle);
+typedef NTSTATUS (WINAPI *EXSXS_PFN_NtCreateProcess)(HANDLE *processHandle, DWORD desiredAccess,
+                                                     PVOID objectAttributes, HANDLE parentProcess,
+                                                     BOOLEAN inheritObjectTable, HANDLE sectionHandle,
+                                                     HANDLE debugPort, HANDLE exceptionPort);
 typedef NTSTATUS (WINAPI *EXSXS_PFN_RtlCreateProcessParameters)(
     PVOID *processParameters, EXSXS_UNICODE_STRING *imagePathName, EXSXS_UNICODE_STRING *dllPath,
     EXSXS_UNICODE_STRING *currentDirectory, EXSXS_UNICODE_STRING *commandLine, PVOID environment,
@@ -109,7 +126,12 @@ typedef NTSTATUS (WINAPI *EXSXS_PFN_RtlCreateProcessParameters)(
 
 static EXSXS_PFN_LdrLoadDll                 g_realLdrLoadDll;
 static EXSXS_PFN_RtlCreateProcessParameters g_realRtlCreateProcessParameters;
+static EXSXS_PFN_NtCreateProcess            g_realNtCreateProcess;
 static DWORD                                g_reentrancySlot = EXSXS_TLS_OUT_OF_INDEXES;
+/* The process this thread's CreateProcess is creating: its handle, from
+   NtCreateProcess until RtlCreateProcessParameters (both inside one
+   CreateProcess call, in that order) takes it. */
+static DWORD                                g_newProcessSlot = EXSXS_TLS_OUT_OF_INDEXES;
 static LONG volatile                        g_processInitialized;
 
 /*===========================================================================
@@ -539,10 +561,214 @@ static NTSTATUS WINAPI ExSxsLdrLoadDll(PWSTR dllPath, PULONG dllCharacteristics,
 }
 
 /*===========================================================================
-  CreateProcess: kernel32 -> ntdll!RtlCreateProcessParameters.
+  Known DLLs the new process's activation contexts redirect (see point 3 of
+  the header and modules/exntos/exntos_knowndlls.c).
 ===========================================================================*/
+typedef struct EXSXS_NT_OBJECT_ATTRIBUTES {
+    ULONG                 length;
+    HANDLE                rootDirectory;
+    EXSXS_UNICODE_STRING *objectName;
+    ULONG                 attributes;
+    PVOID                 securityDescriptor;
+    PVOID                 securityQualityOfService;
+} EXSXS_NT_OBJECT_ATTRIBUTES;
+typedef struct EXSXS_NT_IO_STATUS_BLOCK { NTSTATUS status; ULONG_PTR information; } EXSXS_NT_IO_STATUS_BLOCK;
+typedef NTSTATUS (WINAPI *EXSXS_PFN_NtOpenSection)(HANDLE *sectionHandle, DWORD desiredAccess,
+                                                   EXSXS_NT_OBJECT_ATTRIBUTES *objectAttributes);
+typedef NTSTATUS (WINAPI *EXSXS_PFN_NtOpenFile)(HANDLE *fileHandle, DWORD desiredAccess,
+                                                EXSXS_NT_OBJECT_ATTRIBUTES *objectAttributes,
+                                                EXSXS_NT_IO_STATUS_BLOCK *ioStatus, ULONG shareAccess,
+                                                ULONG openOptions);
+typedef NTSTATUS (WINAPI *EXSXS_PFN_NtDeviceIoControlFile)(HANDLE fileHandle, HANDLE event, PVOID apcRoutine,
+                                                           PVOID apcContext, EXSXS_NT_IO_STATUS_BLOCK *ioStatus,
+                                                           ULONG ioControlCode, PVOID inputBuffer,
+                                                           ULONG inputBufferLength, PVOID outputBuffer,
+                                                           ULONG outputBufferLength);
+typedef NTSTATUS (WINAPI *EXSXS_PFN_NtClose)(HANDLE handle);
+
+#define EXSXS_OBJ_CASE_INSENSITIVE          0x00000040u
+#define EXSXS_SECTION_QUERY                 0x0001u
+#define EXSXS_SYNCHRONIZE                   0x00100000u
+#define EXSXS_FILE_SHARE_READ_WRITE         0x00000003u
+#define EXSXS_FILE_SYNCHRONOUS_IO_NONALERT  0x00000020u
+/* "\KnownDlls\" + a base name + its NUL. */
+#define EXSXS_KNOWN_DLL_OBJECT_NAME_CHARS   (11 + EXNTOS_KNOWN_DLL_NAME_CHARS)
+
+/* Is `dllName` a Known DLL on this machine -- has smss.exe made a section
+   \KnownDlls\<dllName>? The section is opened by its full object name, not
+   relative to the \KnownDlls directory: the rule in ExNtos.sys answers only
+   opens relative to that directory (the loader's), so a creating process that
+   has redirections of its own still learns the machine's answer. */
+static BOOL ExSxsIsKnownDll(const WCHAR *dllName)
+{
+    static const WCHAR kKnownDllsPrefix[] = { '\\','K','n','o','w','n','D','l','l','s','\\', 0 };
+    EXSXS_PFN_NtOpenSection openSection = (EXSXS_PFN_NtOpenSection)ExCoreGetNtRoutine("NtOpenSection");
+    EXSXS_PFN_NtClose closeHandle = (EXSXS_PFN_NtClose)ExCoreGetNtRoutine("NtClose");
+    WCHAR objectName[EXSXS_KNOWN_DLL_OBJECT_NAME_CHARS];
+    EXSXS_UNICODE_STRING objectNameString;
+    EXSXS_NT_OBJECT_ATTRIBUTES attributes;
+    HANDLE section = NULL;
+    SIZE_T nameLength = ExSxsWcsLen(dllName), i;
+
+    if (openSection == NULL || closeHandle == NULL || nameLength == 0 ||
+        nameLength >= EXNTOS_KNOWN_DLL_NAME_CHARS)
+        return FALSE;
+    for (i = 0; i < nameLength; i++)
+        if (dllName[i] == '\\' || dllName[i] == '/') return FALSE;      /* a base name only */
+    ExSxsWcsCopy(objectName, EXSXS_KNOWN_DLL_OBJECT_NAME_CHARS, kKnownDllsPrefix);
+    ExSxsWcsAppend(objectName, EXSXS_KNOWN_DLL_OBJECT_NAME_CHARS, dllName);
+    objectNameString.Length        = (USHORT)(ExSxsWcsLen(objectName) * sizeof(WCHAR));
+    objectNameString.MaximumLength = (USHORT)(objectNameString.Length + sizeof(WCHAR));
+    objectNameString.Buffer        = objectName;
+    attributes.length                   = sizeof(attributes);
+    attributes.rootDirectory            = NULL;
+    attributes.objectName               = &objectNameString;
+    attributes.attributes               = EXSXS_OBJ_CASE_INSENSITIVE;
+    attributes.securityDescriptor       = NULL;
+    attributes.securityQualityOfService = NULL;
+    if (openSection(&section, EXSXS_SECTION_QUERY, &attributes) < 0) return FALSE;
+    closeHandle(section);
+    return TRUE;
+}
+
+/* Is `path` a file directly in the Windows system directory (where every
+   Known DLL's file lives)? */
+static BOOL ExSxsPathInSystemDirectory(const WCHAR *path)
+{
+    WCHAR systemDirectory[EXSXS_PATH_CHARS];
+    UINT length = GetSystemDirectoryW(systemDirectory, EXSXS_PATH_CHARS);
+    SIZE_T i;
+    if (length == 0 || length >= EXSXS_PATH_CHARS) return FALSE;
+    if (ExSxsWcsNICmp(path, systemDirectory, length) != 0 || path[length] != '\\') return FALSE;
+    for (i = length + 1; path[i] != 0; i++)
+        if (path[i] == '\\' || path[i] == '/') return FALSE;
+    return TRUE;
+}
+
+/* Does the request already decide `dllName` (a context earlier in XP's lookup
+   order redirected it, wherever to)? */
+static BOOL ExSxsNameDecided(WCHAR decided[][EXNTOS_KNOWN_DLL_NAME_CHARS], ULONG decidedCount,
+                             const WCHAR *dllName)
+{
+    ULONG i;
+    for (i = 0; i < decidedCount; i++)
+        if (ExSxsWcsICmp(decided[i], dllName) == 0) return TRUE;
+    return FALSE;
+}
+
+/* The DLL redirections of one context, in XP's lookup order after those of
+   the contexts before it: a Known DLL it sends out of the system directory
+   joins the request and its file's directory the new process's search path
+   (the loader must find the file there once \KnownDlls does not answer), and
+   every name it redirects is decided. */
+static void ExSxsCollectKnownDllRedirections(const EXSXS_ACTCTX *context,
+                                             EXNTOS_KNOWN_DLL_REDIRECTION_REQUEST *request,
+                                             WCHAR decided[][EXNTOS_KNOWN_DLL_NAME_CHARS],
+                                             ULONG *decidedCount, ULONG decidedCapacity,
+                                             EXSXS_PATH_LIST *searchDirectories)
+{
+    WCHAR directory[EXSXS_PATH_CHARS];
+    const EXSXS_ENTRY *entry;
+    if (context == NULL || context->data == NULL) return;
+    for (entry = context->data->entries; entry != NULL; entry = entry->next) {
+        SIZE_T nameLength;
+        if (entry->sectionId != EXSXS_SECTION_DLL_REDIRECTION || entry->key == NULL || entry->value == NULL)
+            continue;
+        nameLength = ExSxsWcsLen(entry->key);
+        if (nameLength == 0 || nameLength >= EXNTOS_KNOWN_DLL_NAME_CHARS) continue;
+        if (ExSxsNameDecided(decided, *decidedCount, entry->key)) continue;
+        if (*decidedCount < decidedCapacity)
+            ExSxsWcsCopy(decided[(*decidedCount)++], EXNTOS_KNOWN_DLL_NAME_CHARS, entry->key);
+        if (request->NameCount >= EXNTOS_REDIRECTED_KNOWN_DLLS_MAX) continue;
+        if (ExSxsPathInSystemDirectory(entry->value)) continue;     /* the Known DLL's own file */
+        if (!ExSxsIsKnownDll(entry->key)) continue;
+        if (!ExSxsDirectoryOf(entry->value, directory, EXSXS_PATH_CHARS) ||
+            !ExSxsPathListAdd(searchDirectories, directory))
+            continue;                                   /* no way to the file: leave the section in place */
+        ExSxsWcsCopy((WCHAR *)request->Names[request->NameCount++], EXNTOS_KNOWN_DLL_NAME_CHARS, entry->key);
+    }
+}
+
+/* Hand ExNtos.sys the Known DLLs `newProcess`'s contexts redirect -- its
+   application context first, then the system default, as XP's loader asks
+   them -- and add their files' directories to `searchDirectories`. Nothing is
+   sent for a process whose contexts redirect none. Without ExNtos.sys, or when
+   it refuses, the process keeps Windows 2000's order (the directories then
+   change nothing: \KnownDlls answers before the search path is read). */
+#define EXSXS_DECIDED_NAMES_MAX 64
+static void ExSxsNameRedirectedKnownDlls(HANDLE newProcess, const EXSXS_ACTCTX *applicationContext,
+                                         const EXSXS_ACTCTX *systemDefault, EXSXS_PATH_LIST *searchDirectories)
+{
+    static const WCHAR kDeviceName[] = { '\\','D','e','v','i','c','e','\\','E','x','N','t','o','s', 0 };
+    typedef struct EXSXS_KNOWN_DLL_SCRATCH {
+        EXNTOS_KNOWN_DLL_REDIRECTION_REQUEST request;
+        WCHAR decided[EXSXS_DECIDED_NAMES_MAX][EXNTOS_KNOWN_DLL_NAME_CHARS];
+    } EXSXS_KNOWN_DLL_SCRATCH;
+    EXSXS_PFN_NtOpenFile openFile = (EXSXS_PFN_NtOpenFile)ExCoreGetNtRoutine("NtOpenFile");
+    EXSXS_PFN_NtDeviceIoControlFile deviceIoControl =
+        (EXSXS_PFN_NtDeviceIoControlFile)ExCoreGetNtRoutine("NtDeviceIoControlFile");
+    EXSXS_PFN_NtClose closeHandle = (EXSXS_PFN_NtClose)ExCoreGetNtRoutine("NtClose");
+    EXSXS_KNOWN_DLL_SCRATCH *scratch;
+    EXSXS_UNICODE_STRING deviceNameString;
+    EXSXS_NT_OBJECT_ATTRIBUTES attributes;
+    EXSXS_NT_IO_STATUS_BLOCK ioStatus;
+    HANDLE device = NULL;
+    ULONG decidedCount = 0;
+
+    if (newProcess == NULL || openFile == NULL || deviceIoControl == NULL || closeHandle == NULL) return;
+    if (applicationContext == NULL && systemDefault == NULL) return;
+    scratch = (EXSXS_KNOWN_DLL_SCRATCH *)ExSxsAlloc(sizeof(EXSXS_KNOWN_DLL_SCRATCH));    /* zero-filled */
+    if (scratch == NULL) return;
+    ExSxsCollectKnownDllRedirections(applicationContext, &scratch->request, scratch->decided, &decidedCount,
+                                     EXSXS_DECIDED_NAMES_MAX, searchDirectories);
+    if (systemDefault != applicationContext)
+        ExSxsCollectKnownDllRedirections(systemDefault, &scratch->request, scratch->decided, &decidedCount,
+                                         EXSXS_DECIDED_NAMES_MAX, searchDirectories);
+    if (scratch->request.NameCount != 0) {
+        scratch->request.ProcessHandle = newProcess;
+        deviceNameString.Length        = (USHORT)(sizeof(kDeviceName) - sizeof(WCHAR));
+        deviceNameString.MaximumLength = (USHORT)sizeof(kDeviceName);
+        deviceNameString.Buffer        = (PWSTR)kDeviceName;
+        attributes.length                   = sizeof(attributes);
+        attributes.rootDirectory            = NULL;
+        attributes.objectName               = &deviceNameString;
+        attributes.attributes               = EXSXS_OBJ_CASE_INSENSITIVE;
+        attributes.securityDescriptor       = NULL;
+        attributes.securityQualityOfService = NULL;
+        if (openFile(&device, EXSXS_SYNCHRONIZE, &attributes, &ioStatus, EXSXS_FILE_SHARE_READ_WRITE,
+                     EXSXS_FILE_SYNCHRONOUS_IO_NONALERT) >= 0) {
+            deviceIoControl(device, NULL, NULL, NULL, &ioStatus, IOCTL_EXNTOS_SET_KNOWN_DLL_REDIRECTIONS,
+                            &scratch->request, sizeof(scratch->request), NULL, 0);
+            closeHandle(device);
+        }
+    }
+    ExSxsFree(scratch);
+}
+
+/*===========================================================================
+  CreateProcess: kernel32 -> ntdll!NtCreateProcess, then
+  ntdll!RtlCreateProcessParameters.
+===========================================================================*/
+
+/* The new process's handle, kept for this thread's RtlCreateProcessParameters
+   call that follows in the same CreateProcess (kernel32's CreateProcess makes
+   the process, then its parameters, then its first thread). */
+static NTSTATUS WINAPI ExSxsNtCreateProcess(HANDLE *processHandle, DWORD desiredAccess, PVOID objectAttributes,
+                                            HANDLE parentProcess, BOOLEAN inheritObjectTable,
+                                            HANDLE sectionHandle, HANDLE debugPort, HANDLE exceptionPort)
+{
+    NTSTATUS status = g_realNtCreateProcess(processHandle, desiredAccess, objectAttributes, parentProcess,
+                                            inheritObjectTable, sectionHandle, debugPort, exceptionPort);
+    if (g_newProcessSlot != EXSXS_TLS_OUT_OF_INDEXES) {
+        DWORD savedError = GetLastError();
+        TlsSetValue(g_newProcessSlot, (status >= 0 && processHandle != NULL) ? (PVOID)*processHandle : NULL);
+        SetLastError(savedError);
+    }
+    return status;
+}
+
 static WCHAR *ExSxsPrepareChildSearchPath(const EXSXS_UNICODE_STRING *imagePathName,
-                                          const EXSXS_UNICODE_STRING *dllPath)
+                                          const EXSXS_UNICODE_STRING *dllPath, HANDLE newProcess)
 {
     WCHAR *imagePath, *parentPath, *childPath = NULL;
     const WCHAR *image;
@@ -571,6 +797,7 @@ static WCHAR *ExSxsPrepareChildSearchPath(const EXSXS_UNICODE_STRING *imagePathN
         return NULL;
     }
 
+
     parentPath = ExSxsWcsDupN(dllPath->Buffer, dllPath->Length / sizeof(WCHAR));
     plan = (parentPath != NULL) ? ExSxsCreatePlan(parentPath, FALSE) : NULL;
     if (plan != NULL) {
@@ -579,6 +806,10 @@ static WCHAR *ExSxsPrepareChildSearchPath(const EXSXS_UNICODE_STRING *imagePathN
         /* The executable resolves its imports with the application context (its
            resource 2, if any, is not used for that -- only DLLs' are). */
         ExSxsPlanImage(plan, image, (const EXSXS_ACTCTX *)applicationContext, FALSE, 0);
+        /* The Known DLLs those contexts redirect: named to ExNtos.sys for the
+           new process's loader, their directories in its search path. */
+        ExSxsNameRedirectedKnownDlls(newProcess, (const EXSXS_ACTCTX *)applicationContext,
+                                     (const EXSXS_ACTCTX *)systemDefault, &plan->directories);
         childPath = ExSxsComposeSearchPath(&plan->directories, parentPath, NULL);
         ExSxsDestroyPlan(plan);
     }
@@ -597,14 +828,21 @@ static NTSTATUS WINAPI ExSxsRtlCreateProcessParameters(
 {
     WCHAR *childSearchPath = NULL;
     EXSXS_UNICODE_STRING childSearchPathString;
+    HANDLE newProcess = NULL;
     NTSTATUS status;
 
+    if (g_newProcessSlot != EXSXS_TLS_OUT_OF_INDEXES) {
+        DWORD savedError = GetLastError();
+        newProcess = (HANDLE)TlsGetValue(g_newProcessSlot);     /* taken once: this call's process */
+        TlsSetValue(g_newProcessSlot, NULL);
+        SetLastError(savedError);
+    }
     if (g_reentrancySlot != EXSXS_TLS_OUT_OF_INDEXES && imagePathName != NULL &&
         imagePathName->Buffer != NULL && imagePathName->Length != 0) {
         DWORD savedError = GetLastError();
         if (TlsGetValue(g_reentrancySlot) == NULL) {
             TlsSetValue(g_reentrancySlot, (PVOID)1);
-            childSearchPath = ExSxsPrepareChildSearchPath(imagePathName, dllPath);
+            childSearchPath = ExSxsPrepareChildSearchPath(imagePathName, dllPath, newProcess);
             TlsSetValue(g_reentrancySlot, NULL);
         }
         SetLastError(savedError);
@@ -661,12 +899,21 @@ BOOL WINAPI ExKernelSxsInitializeProcess(void)
     slot = TlsAlloc();
     if (slot == EXSXS_TLS_OUT_OF_INDEXES) return FALSE;
     g_reentrancySlot = slot;
+    g_newProcessSlot = TlsAlloc();          /* without it, new processes keep Windows 2000's Known DLLs */
 
     /* The process default activation context (XP builds it in CreateProcess). */
     ExSxsEnsureProcessDefaultContext();
+    /* Its assemblies' window classes: Common Controls 6.0's comctl32.dll,
+       mapped by the static imports and not yet initialised (this runs inside
+       user32's initialisation), registers Button, Edit, ... for the process
+       (exsxs_windowclass.c). */
+    ExSxsPrepareAssemblyWindowClasses();
 
     kernel32 = GetModuleHandleW(kKernel32);
     if (kernel32 == NULL) return FALSE;
+    if (g_newProcessSlot != EXSXS_TLS_OUT_OF_INDEXES)
+        ExKernelInterposeLoaderCall(kernel32, "NtCreateProcess", (PVOID)ExSxsNtCreateProcess,
+                                    (PVOID *)&g_realNtCreateProcess);
     ExKernelInterposeLoaderCall(kernel32, "RtlCreateProcessParameters", (PVOID)ExSxsRtlCreateProcessParameters,
                                 (PVOID *)&g_realRtlCreateProcessParameters);
     ExKernelInterposeLoaderCall(kernel32, "LdrLoadDll", (PVOID)ExSxsLdrLoadDll, (PVOID *)&g_realLdrLoadDll);

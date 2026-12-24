@@ -24,14 +24,16 @@
 #                               -> %ProgramFiles%\ExWrapper
 #       msi45\                  the Windows Installer 4.5 binaries (+ per-language
 #                               message resources), swapped into system32 on reboot
-#       winsxs\                 Windows XP SP3's own side-by-side assemblies (GDI+
-#                               and the system default), in XP's WinSxS layout ->
-#                               <Windows>\WinSxS (optional: user-supplied)
+#       winsxs\                 Windows XP SP3's own side-by-side assemblies (GDI+,
+#                               Common Controls 6.0 and the system default), in
+#                               XP's WinSxS layout -> <Windows>\WinSxS (optional:
+#                               user-supplied)
 #       xpsys\                  Windows XP SP3's own system32 files Windows 2000
 #                               does not ship (msvcp60.dll, faultrep.dll, dwwin.exe,
-#                               dumprep.exe, credui.dll, and the DirectX 9.0c core:
-#                               d3d9.dll, d3d8.dll, d3d8thk.dll) -> system32, as
-#                               shared files (optional: user-supplied)
+#                               dumprep.exe, credui.dll, the DirectX 9.0c core:
+#                               d3d9.dll, d3d8.dll, d3d8thk.dll, the Bluetooth API
+#                               bthprops.cpl, ...) -> system32, as shared files
+#                               (optional: user-supplied)
 #
 # The system-DLL recipe is in git: build/sysdlls.recipe, written by
 # tools/sysdll_recipe.py from the build's augmented Rollup 1 DLLs
@@ -259,9 +261,9 @@ echo "== xpsys\\  (Windows XP SP3 system32 files Windows 2000 lacks -> system32,
 # uninstall removes the file only when no other program uses it. Files an
 # earlier assembly left here that the payload no longer has are removed first.
 mkdir -p "$DIST/xpsys"
-find "$DIST/xpsys" -maxdepth 1 -type f \( -iname '*.dll' -o -iname '*.exe' \) -delete
+find "$DIST/xpsys" -maxdepth 1 -type f \( -iname '*.dll' -o -iname '*.exe' -o -iname '*.cpl' \) -delete
 xp_system_count=0
-for xp_system_file in "$XP_SYSTEM"/*.dll "$XP_SYSTEM"/*.exe; do
+for xp_system_file in "$XP_SYSTEM"/*.dll "$XP_SYSTEM"/*.exe "$XP_SYSTEM"/*.cpl; do
     [ -f "$xp_system_file" ] || continue
     cp -f "$xp_system_file" "$DIST/xpsys/"
     xp_system_count=$((xp_system_count + 1))

@@ -89,6 +89,9 @@ void ExvResolveNativeRoutines(void)
         *(FARPROC *)&g_ntdllRoutines.NtOpenKey            = GetProcAddress(ntdll, "NtOpenKey");
         *(FARPROC *)&g_ntdllRoutines.NtQueryValueKey      = GetProcAddress(ntdll, "NtQueryValueKey");
         *(FARPROC *)&g_ntdllRoutines.NtClose              = GetProcAddress(ntdll, "NtClose");
+        *(FARPROC *)&g_ntdllRoutines.NtQueryVirtualMemory = GetProcAddress(ntdll, "NtQueryVirtualMemory");
+        *(FARPROC *)&g_ntdllRoutines.RtlPrefixUnicodeString =
+            GetProcAddress(ntdll, "RtlPrefixUnicodeString");
     }
 
     InterlockedExchange(&g_resolutionState, RESOLUTION_DONE);

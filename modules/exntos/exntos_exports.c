@@ -238,6 +238,15 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_KERNEL, "RtlClearBit",          (PVOID)ExnRtlClearBit,              NULL },
     { EXN_EXPORT_FROM_KERNEL, "RtlTestBit",           (PVOID)ExnRtlTestBit,               NULL },
 
+    /* The debug print with a component and a level, through Windows XP's
+       debug-print filter (exntos_dbgprint.c, exntos_debugfilter.c). Adobe
+       Drive CS4's file-system driver, ADFS.SYS, imports DbgPrintEx. */
+    { EXN_EXPORT_FROM_KERNEL, "DbgPrintEx",               (PVOID)ExnDbgPrintEx,               NULL },
+    { EXN_EXPORT_FROM_KERNEL, "vDbgPrintEx",              (PVOID)ExnVDbgPrintEx,              NULL },
+    { EXN_EXPORT_FROM_KERNEL, "vDbgPrintExWithPrefix",    (PVOID)ExnVDbgPrintExWithPrefix,    NULL },
+    { EXN_EXPORT_FROM_KERNEL, "DbgQueryDebugFilterState", (PVOID)ExnDbgQueryDebugFilterState, NULL },
+    { EXN_EXPORT_FROM_KERNEL, "DbgSetDebugFilterState",   (PVOID)ExnDbgSetDebugFilterState,   NULL },
+
     /* Run-down protection (exntos_rundown.c; FASTCALL, as on Windows XP). */
     { EXN_EXPORT_FROM_KERNEL, "ExInitializeRundownProtection",     (PVOID)ExnInitializeRundownProtection,     NULL },
     { EXN_EXPORT_FROM_KERNEL, "ExReInitializeRundownProtection",   (PVOID)ExnReInitializeRundownProtection,   NULL },

@@ -2608,11 +2608,14 @@ static BOOL IsDirect3DRuntimeFile(const WCHAR *name)
 /* The payload's files: the DLLs and programs tools/xp_system_payload.py takes
    from the XP media (the folder can also hold its PLACEHOLDER.txt) -- and, in
    its drivers\ folder, the drivers. */
+/* A file of xpsys\ that goes into system32: a DLL, a program, or a control
+   panel library (bthprops.cpl, Windows XP's Bluetooth API, is one). */
 static BOOL IsXpSystemPayloadFile(const WCHAR *name)
 {
     ULONG length = WLen(name);
     return length > 4 && (WSameFileName(name + length - 4, L".dll") ||
-                          WSameFileName(name + length - 4, L".exe"));
+                          WSameFileName(name + length - 4, L".exe") ||
+                          WSameFileName(name + length - 4, L".cpl"));
 }
 
 static BOOL IsXpDriverPayloadFile(const WCHAR *name)
@@ -4711,7 +4714,8 @@ static void DoInstall(void)
         /* Pre-arm the Adobe Creative Suite 4 programs built on Adobe's OWL
            user interface library -- Photoshop CS4, Bridge CS4, Extension
            Manager CS4, the ExtendScript Toolkit, Illustrator, InDesign,
-           Flash, Dreamweaver and Fireworks CS4, Adobe Drive CS4. AdobeOwl.dll
+           Flash, Dreamweaver and Fireworks CS4, Adobe Drive CS4, After
+           Effects CS4 and Adobe Media Encoder CS4. AdobeOwl.dll
            refuses in OWLInitialize any Windows older than XP, and the program
            then fails as its main window opens (Photoshop CS4: an access
            violation in OWLThemeGetBrush after the splash screen). The preset

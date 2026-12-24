@@ -673,10 +673,17 @@ static const EXCC_PRESET_PROGRAM kOffice2010Programs[] = {
 
   Photoshop CS4 (Photoshop.exe), Bridge CS4, Extension Manager CS4 and the
   ExtendScript Toolkit import AdobeOwl.dll (found on an installed Photoshop
-  CS4 and run on Windows 2000). Illustrator, InDesign, Flash, Dreamweaver and
-  Fireworks CS4 and Adobe Drive CS4 ship the library in their payloads (the
-  suite discs' File tables list AdobeOwl.dll beside each program, with the
-  program's version); they are listed so they pass the same check.
+  CS4 and run on Windows 2000). After Effects CS4 (AfterFX.exe, 9.0.0.346,
+  whose Support Files folder holds the library) and Adobe Media Encoder CS4
+  (4.0) were found the same way on an installed After Effects CS4: without
+  its entry After Effects reports "an unknown Object Windows Library error"
+  during start-up and stops as its main window opens ("After Effects has
+  crashed"). Illustrator, InDesign, Flash, Dreamweaver and Fireworks CS4 and
+  Adobe Drive CS4 ship the library in their payloads (the suite discs' File
+  tables list AdobeOwl.dll beside each program, with the program's version);
+  they are listed so they pass the same check. (After Effects' command-line
+  renderer aerender.exe has no version resource, so no entry can be
+  restricted to its product.)
 ---------------------------------------------------------------------------*/
 static const EXCC_PRESET_PROGRAM kAdobeCs4Programs[] = {
     { "Photoshop.exe",                   "11" },   /* Photoshop CS4 (and Extended)  */
@@ -689,6 +696,8 @@ static const EXCC_PRESET_PROGRAM kAdobeCs4Programs[] = {
     { "Dreamweaver.exe",                 "10" },   /* Dreamweaver CS4               */
     { "Fireworks.exe",                   "10" },   /* Fireworks CS4                 */
     { "Adobe Drive CS4.exe",             "4"  },   /* Adobe Drive CS4 (its window)  */
+    { "AfterFX.exe",                     "9"  },   /* After Effects CS4             */
+    { "Adobe Media Encoder.exe",         "4"  },   /* Adobe Media Encoder CS4       */
 };
 
 /* One preset: its name, the product it is for (NULL where each program has
@@ -874,7 +883,7 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
     RegCloseKey(key);
     /* e.g. "preset office2010: 37 entries saved as 5.1.2600.3 product=14, 2 existing kept;
        module entry * = 5.1.2600.3 product=14,49,6.0.5824." -- or, for a preset whose
-       programs have each their own product, "preset adobecs4: 10 entries saved as
+       programs have each their own product, "preset adobecs4: 12 entries saved as
        5.1.2600.3, each for its program's own product." */
     PrintA("ExCompatCfg: preset ");
     PrintA(preset->name);

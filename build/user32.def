@@ -131,3 +131,5 @@ GetCursor@0
 DestroyCursor@4
 DestroyIcon@4
 DrawIconEx@36
+InvalidateRect@12
+TranslateMessage@4

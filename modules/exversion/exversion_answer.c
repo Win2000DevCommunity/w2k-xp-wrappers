@@ -13,10 +13,23 @@
      running system's, which the kernel keeps in the shared user data
      (KUSER_SHARED_DATA.NtMajorVersion / NtMinorVersion) for every process.
 
-  1a. In such a program, a module that drives the kernel by the version it
+  1a. In such a program, Windows' own modules -- those whose file lies in
+     the system directory or in the side-by-side store (exversion_location.c)
+     -- see the running system's own version instead (exversion_system.c),
+     with Windows XP's rules, as Windows XP's compatibility layers leave them
+     the Windows they run on: the version lie of a layer goes only to the
+     program's own modules. The program's executable is always its own,
+     wherever its file lies. A module of a product the module policy names
+     is the exception: wherever its file lies (the XPS Document Writer's
+     mxdwdrv.dll lies under system32\spool), it sees the policy's version, as
+     it does in every other program.
+
+  1b. In such a program, a module that drives the kernel by the version it
      is told -- the Direct3D runtime, below -- sees the running system's own
-     version instead (exversion_system.c), with Windows XP's rules: it must
-     drive the kernel it runs on, not the one the program was told of.
+     version too, with Windows XP's rules: it must drive the kernel it runs
+     on, not the one the program was told of. (Windows XP's d3d9.dll lies in
+     the system directory, so 1a covers it already; it is recognised by its
+     export name besides, wherever a program carries it.)
 
   2. The program sees Windows 2000, and the module the call comes from is
      one the module policy names (exversion_policy.c): the module sees the
@@ -29,9 +42,10 @@
   3. Anything else: Windows 2000's own function.
 
   Nothing is cached per module: a module can be unloaded and another loaded
-  at its address, and the test -- one VirtualQuery and a walk of a few
-  resource directory entries -- is cheap next to the version calls programs
-  make (a handful, at start-up).
+  at its address, and the tests -- one VirtualQuery, in a program given
+  another version one question to the memory manager for the module's file
+  name, and a walk of a few resource directory entries -- are cheap next to
+  the version calls programs make (a handful, at start-up).
 ===========================================================================*/
 #include "exversion_private.h"
 
@@ -51,6 +65,7 @@ __declspec(dllimport) BOOL   WINAPI IsBadReadPtr(const void *pointer, ULONG_PTR 
 #define EXV_PEB_OS_MINOR_VERSION   0x0A8      /* ULONG  */
 #define EXV_PEB_OS_BUILD_NUMBER    0x0AC      /* USHORT */
 #define EXV_PEB_OS_PLATFORM_ID     0x0B0      /* ULONG  */
+#define EXV_PEB_IMAGE_BASE_ADDRESS 0x008      /* PVOID: the program's own executable image */
 
 /* This process's PEB: on x86 Windows the thread's TEB is at segment fs, and
    the PEB pointer sits at TEB+0x30. */
@@ -76,6 +91,14 @@ DWORD ExvProgramPackedVersion(void)
     WORD build = *(const volatile USHORT *)(ExvCurrentPeb() + EXV_PEB_OS_BUILD_NUMBER);
     return ExvPackVersion(ExvPebUlong(EXV_PEB_OS_MAJOR_VERSION), ExvPebUlong(EXV_PEB_OS_MINOR_VERSION),
                           build, ExvPebUlong(EXV_PEB_OS_PLATFORM_ID));
+}
+
+/* The program's own executable image: always the program's, wherever its
+   file lies (a program in the system directory given another version by its
+   own entry sees that version from its executable). */
+static const BYTE *ExvProgramImage(void)
+{
+    return *(const BYTE *const volatile *)(ExvCurrentPeb() + EXV_PEB_IMAGE_BASE_ADDRESS);
 }
 
 /* TRUE when this program was given another Windows version than the one that
@@ -162,18 +185,41 @@ static BOOL ExvImageDrivesKernelByVersion(const BYTE *image)
     return FALSE;
 }
 
-void ExvDecideAnswer(const void *callerAddress, EXV_ANSWER *answer)
+/* TRUE, with the policy's version in `version`, when the module policy names
+   the product of the image mapped at `image`. */
+static BOOL ExvPolicyNamesImage(const BYTE *image, EXC_VERSION *version)
 {
     EXC_PRODUCT_LIST  policyProducts;
-    EXC_FIXED_VERSION callerVersion;
-    const BYTE       *callerImage;
+    EXC_FIXED_VERSION imageVersion;
+
+    return image != NULL && ExvModulePolicy(&policyProducts, version) &&
+           ExcImageFixedVersion(ExvReadLoadedModule, NULL, image, &imageVersion) &&
+           ExcProductListAdmits(&policyProducts, imageVersion.productVersionMS, imageVersion.productVersionLS);
+}
+
+void ExvDecideAnswer(const void *callerAddress, EXV_ANSWER *answer)
+{
+    EXC_PRODUCT_LIST policyProducts;
+    const BYTE      *callerImage;
 
     answer->kind = ExvAnswerWindows2000;
     if (ExvProgramSeesAnotherVersion()) {
-        /* The program's version for every module -- but the running system's
-           own for a module that drives the kernel by it (when that can be
-           read now; otherwise this call gets the program's version). */
         callerImage = ExvImageHolding(callerAddress);
+        /* The program's version for its own modules (answer 1). Windows' own
+           modules see the running system's (1a) -- unless the module policy
+           names their product -- and so does the Direct3D runtime (1b). When
+           the running system's version cannot be read now, this call gets the
+           program's version. */
+        if (callerImage != NULL && callerImage != ExvProgramImage() && ExvImageIsWindowsComponent(callerImage)) {
+            if (ExvPolicyNamesImage(callerImage, &answer->givenVersion)) {
+                answer->kind = ExvAnswerModulePolicy;
+                return;
+            }
+            if (ExvRunningSystemVersion(&answer->givenVersion)) {
+                answer->kind = ExvAnswerRunningSystem;
+                return;
+            }
+        }
         if (callerImage != NULL && ExvImageDrivesKernelByVersion(callerImage) &&
             ExvRunningSystemVersion(&answer->givenVersion)) {
             answer->kind = ExvAnswerRunningSystem;
@@ -182,11 +228,10 @@ void ExvDecideAnswer(const void *callerAddress, EXV_ANSWER *answer)
         answer->kind = ExvAnswerProgramVersion;
         return;
     }
+    /* A program that sees Windows 2000: the policy's version for a module of
+       a product it names (answer 2), Windows 2000's own function otherwise --
+       without a policy, without even looking the module up. */
     if (!ExvModulePolicy(&policyProducts, &answer->givenVersion)) return;
-    callerImage = ExvImageHolding(callerAddress);
-    if (callerImage == NULL ||
-        !ExcImageFixedVersion(ExvReadLoadedModule, NULL, callerImage, &callerVersion) ||
-        !ExcProductListAdmits(&policyProducts, callerVersion.productVersionMS, callerVersion.productVersionLS))
-        return;
-    answer->kind = ExvAnswerModulePolicy;
+    if (ExvPolicyNamesImage(ExvImageHolding(callerAddress), &answer->givenVersion))
+        answer->kind = ExvAnswerModulePolicy;
 }

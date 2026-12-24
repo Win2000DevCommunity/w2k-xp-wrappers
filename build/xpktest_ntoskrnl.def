@@ -163,3 +163,9 @@ IoRegisterBootDriverReinitialization@12
 ZwQuerySystemInformation@16
 ZwQueryInformationProcess@20
 PsGetCurrentProcessId@0
+DbgPrintEx
+vDbgPrintEx@16
+vDbgPrintExWithPrefix@20
+DbgQueryDebugFilterState@8
+DbgSetDebugFilterState@12
+DbgPrint

@@ -529,6 +529,32 @@ clang $CFLAGS ../test/shellattrtest.c -o shellattrtest.obj
 lld-link $LDEXE shellattrtest.obj kernel32.lib ole32.lib /out:shellattrtest.exe
 PES="$PES shellattrtest.exe"
 
+echo "== cc6test.exe + cc5test.exe (on-target test of Windows XP's Common Controls 6.0 through the manifest) =="
+# CC6TEST.EXE carries the application manifest every program written for
+# Windows XP's common controls carries (test/cc6test.rc, test/cc6test.manifest:
+# a dependency on Microsoft.Windows.Common-Controls 6.0.0.0) and gets the
+# store's Common Controls 6.0 through ExKernel's Side-by-Side; CC5TEST.EXE is
+# the same program without the manifest and keeps the system's comctl32.dll.
+# Both import comctl32's InitCommonControlsEx, from an import library made
+# here (nothing else of comctl32 is imported).
+printf 'LIBRARY comctl32.dll\nEXPORTS\nInitCommonControlsEx@4\n' > cc6test_comctl32.def
+llvm-dlltool -m i386 -k -d cc6test_comctl32.def -l cc6test_comctl32.lib
+llvm-rc /I ../test /FO cc6test.res ../test/cc6test.rc
+clang $CFLAGS ../test/cc6test.c -o cc6test.obj
+clang $CFLAGS -DCC6TEST_WITHOUT_MANIFEST ../test/cc6test.c -o cc5test.obj
+lld-link $LDEXE cc6test.obj cc6test.res kernel32.lib user32.lib gdi32.lib cc6test_comctl32.lib /out:cc6test.exe
+lld-link $LDEXE cc5test.obj kernel32.lib user32.lib gdi32.lib cc6test_comctl32.lib /out:cc5test.exe
+PES="$PES cc6test.exe cc5test.exe"
+
+echo "== knowndlltest.exe (on-target test of Windows XP's rule that a process's activation contexts come before the Known DLLs) =="
+# KDLLTEST plays the creating process with ExNtos.sys's device request itself
+# and starts suspended copies of itself as the new processes; it imports
+# kernel32 only, so that ExWrapper's own CreateProcess layer (loaded with
+# user32) is not part of what it tests (test/knowndlltest.c).
+clang $CFLAGS ../test/knowndlltest.c -o knowndlltest.obj
+lld-link $LDEXE knowndlltest.obj kernel32.lib /out:knowndlltest.exe
+PES="$PES knowndlltest.exe"
+
 echo "== suspendprocesstest.exe (on-target test of Windows XP's NtSuspendProcess / NtResumeProcess) =="
 # Run on Windows 2000 + ExWrapper (the augmented ntdll forwards them to
 # ExNtdll) and on Windows XP SP3 (its kernel's services): found in ntdll;
@@ -990,7 +1016,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
               exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
               exntos_peimage exntos_bootdrivers exntos_wmiprovider exntos_driverload exntos_drivercompat \
-              exntos_queryservices"
+              exntos_queryservices exntos_dbgprint exntos_knowndlls"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done

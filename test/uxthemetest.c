@@ -31,8 +31,10 @@
                parent says it painted, the clip region put back;
     handles    the functions that take a theme handle: their argument checks
                (E_POINTER, a NULL DC, an empty rectangle's S_FALSE) and then
-               E_HANDLE; DrawThemeIcon's E_HANDLE on XP, E_FAIL on Windows
-               2000 without Common Controls 6.0 (exuxtheme.c);
+               E_HANDLE; DrawThemeIcon's E_HANDLE where Common Controls 6.0
+               can be loaded (Windows XP, and Windows 2000 with the assembly
+               in its store), E_FAIL on Windows 2000 without it
+               (exuxtheme.c);
     sys        GetThemeSysColor / ColorBrush / Size / Bool / Font with no
                theme: the system's classic values; GetThemeSysInt / String
                E_HANDLE; the Classic* ordinals give user32's answers;
@@ -658,6 +660,59 @@ static BOOL RunningOnWindowsXp(void)
     return major == 5 && minor == 1;
 }
 
+/* TRUE when Common Controls 6.0 can be loaded the way uxtheme.dll loads it:
+   through an activation context made from uxtheme's own manifest (resource 1
+   of ExWrapper's uxtheme.dll, which asks for Microsoft.Windows.Common-
+   Controls 6.0), in which comctl32.dll then has DrawShadowText -- 6.0's,
+   which 5.81 lacks. Windows XP always can; Windows 2000 can once the
+   assembly is in its side-by-side store (from the user's XP media). */
+typedef struct TEST_ACTCTXW {
+    ULONG cbSize; DWORD dwFlags; LPCWSTR lpSource; USHORT wProcessorArchitecture; WORD wLangId;
+    LPCWSTR lpAssemblyDirectory; LPCWSTR lpResourceName; LPCWSTR lpApplicationName; HMODULE hModule;
+} TEST_ACTCTXW;
+typedef HANDLE (WINAPI *PFN_CreateActCtxW)(const TEST_ACTCTXW *);
+typedef BOOL   (WINAPI *PFN_ActivateActCtx)(HANDLE, ULONG_PTR *);
+typedef BOOL   (WINAPI *PFN_DeactivateActCtx)(DWORD, ULONG_PTR);
+typedef VOID   (WINAPI *PFN_ReleaseActCtx)(HANDLE);
+#define TEST_ACTCTX_FLAG_RESOURCE_NAME_VALID  0x00000008UL
+#define TEST_INVALID_HANDLE                   ((HANDLE)(LONG_PTR)-1)
+
+static BOOL CommonControls6CanLoad(void)
+{
+    static const WCHAR kernel32Name[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+    static const WCHAR commonControlsName[] = { 'c','o','m','c','t','l','3','2','.','d','l','l', 0 };
+    HMODULE kernel32 = GetModuleHandleW(kernel32Name), commonControls;
+    PFN_CreateActCtxW createContext = (PFN_CreateActCtxW)GetProcAddress(kernel32, "CreateActCtxW");
+    PFN_ActivateActCtx activateContext = (PFN_ActivateActCtx)GetProcAddress(kernel32, "ActivateActCtx");
+    PFN_DeactivateActCtx deactivateContext = (PFN_DeactivateActCtx)GetProcAddress(kernel32, "DeactivateActCtx");
+    PFN_ReleaseActCtx releaseContext = (PFN_ReleaseActCtx)GetProcAddress(kernel32, "ReleaseActCtx");
+    WCHAR uxthemePath[MAX_PATH];
+    TEST_ACTCTXW request;
+    HANDLE context;
+    ULONG_PTR cookie = 0;
+    BOOL canLoad = FALSE;
+    BYTE *requestBytes = (BYTE *)&request;
+    ULONG i;
+
+    if (createContext == NULL || activateContext == NULL || deactivateContext == NULL || releaseContext == NULL ||
+        GetModuleFileNameW(g_uxtheme, uxthemePath, MAX_PATH) == 0)
+        return FALSE;
+    for (i = 0; i < sizeof(request); i++) requestBytes[i] = 0;
+    request.cbSize = sizeof(request);
+    request.dwFlags = TEST_ACTCTX_FLAG_RESOURCE_NAME_VALID;
+    request.lpSource = uxthemePath;
+    request.lpResourceName = (LPCWSTR)(ULONG_PTR)1;
+    context = createContext(&request);
+    if (context == TEST_INVALID_HANDLE) return FALSE;
+    if (activateContext(context, &cookie)) {
+        commonControls = LoadLibraryW(commonControlsName);
+        canLoad = commonControls != NULL && GetProcAddress(commonControls, "DrawShadowText") != NULL;
+        deactivateContext(0, cookie);
+    }
+    releaseContext(context);
+    return canLoad;
+}
+
 static void CheckHandles(void)
 {
     static const WCHAR text[] = { 'x', 0 };
@@ -695,8 +750,9 @@ static void CheckHandles(void)
     error = GetLastError();
     CheckAnswer("handle-part-defined", (HRESULT)defined, 0, error, (DWORD)E_HANDLE_);
     /* XP draws theme icons with Common Controls 6.0 and checks it can load
-       them before the handle: on Windows 2000 (5.81) that check fails. */
-    expectedIconAnswer = RunningOnWindowsXp() ? E_HANDLE_ : E_FAIL_;
+       them before the handle: where 6.0 cannot be loaded -- Windows 2000
+       without the assembly in its store, 5.81 only -- that check fails. */
+    expectedIconAnswer = (RunningOnWindowsXp() || CommonControls6CanLoad()) ? E_HANDLE_ : E_FAIL_;
     CheckAnswer("handle-draw-icon", drawIcon(NULL, dc, 1, 1, &rect, (HANDLE)(ULONG_PTR)1, 0), expectedIconAnswer, 0, 0);
     CheckAnswer("handle-draw-icon-no-list", drawIcon(NULL, dc, 1, 1, &rect, NULL, 0), E_HANDLE_, 0, 0);
     ReleaseDC(g_child, dc);

@@ -227,6 +227,20 @@ rem     Windows XP's SFGAO_STREAM through the installed shell32.dll (-> ExShell)
 rem     a folder of the file system is not a stream (Adobe Bridge CS4)
 if exist %SRC%\SHATTR.EXE %SRC%\SHATTR.EXE
 if exist %SRC%\SHATTR.EXE echo GAES3-SHATTR-RC=%errorlevel% >COM1
+rem     Windows XP's Common Controls 6.0 for a program whose manifest asks for
+rem     it (ExKernel's Side-by-Side and the store's Common Controls 6.0):
+rem     CC6TEST carries the manifest, CC5TEST is the same program without it
+rem     (Adobe's ExtendScript Toolkit CS4 needs 6.0's tree view)
+if exist %SRC%\CC6TEST.EXE %SRC%\CC6TEST.EXE
+if exist %SRC%\CC6TEST.EXE echo GAES3-CC6TEST-RC=%errorlevel% >COM1
+if exist %SRC%\CC5TEST.EXE %SRC%\CC5TEST.EXE
+if exist %SRC%\CC5TEST.EXE echo GAES3-CC5TEST-RC=%errorlevel% >COM1
+rem     Windows XP's rule that a process's activation contexts come before
+rem     the Known DLLs (ExNtos.sys's NtOpenSection rule): KDLLTEST names a
+rem     suspended copy of itself with the device request and checks what its
+rem     \KnownDlls opens give (CC6TEST above covers ExKernel's own naming)
+if exist %SRC%\KDLLTEST.EXE %SRC%\KDLLTEST.EXE
+if exist %SRC%\KDLLTEST.EXE echo GAES3-KDLLTEST-RC=%errorlevel% >COM1
 rem     Windows XP's WS_EX_COMPOSITED through the installed user32.dll
 rem     (-> ExUser): Chrome 49's bubbles and pop-ups are created with it
 if exist %SRC%\COMPOSIT.EXE %SRC%\COMPOSIT.EXE

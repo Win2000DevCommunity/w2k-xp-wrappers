@@ -70,7 +70,7 @@ echo "== ExVersion.dll =="
 # 0x5C6C0000: its slot in the modules' block (build.sh, "Where the modules
 # live in a process"), like ExCompat's 0x5C500000.
 exversion_objs="exc_imageversion.obj exversion_verify.obj"
-for src in exversion exversion_answer exversion_policy exversion_system exversion_native; do
+for src in exversion exversion_answer exversion_policy exversion_system exversion_native exversion_location; do
     clang $CFLAGS ../modules/exversion/$src.c -o $src.obj
     exversion_objs="$exversion_objs $src.obj"
 done

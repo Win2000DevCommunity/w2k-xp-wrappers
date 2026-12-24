@@ -1,0 +1,4 @@
+// cc6test.rc -- CC6TEST.EXE's application manifest (resource 1, RT_MANIFEST),
+// naming Windows XP's Common Controls 6.0 (test/cc6test.c). CC5TEST.EXE is the
+// same program linked without this resource.
+1 24 "cc6test.manifest"

@@ -770,6 +770,15 @@ void    ExnStartXpDriverUnloadRule(void);
    (exntos_queryservices.c). DriverEntry, after the information device. */
 void    ExnStartXpQueryServices(void);
 
+/* Windows XP's rule that a process's activation contexts come before the
+   Known DLLs (exntos_knowndlls.c): NtOpenSection's service entry pointed at
+   the rule (DriverEntry, once, after the information device), and the names
+   a creating process hands over for its new process
+   (IOCTL_EXNTOS_SET_KNOWN_DLL_REDIRECTIONS, include/exknowndlls.h). */
+#include "exknowndlls.h"
+void     ExnStartKnownDllRule(void);
+NTSTATUS ExnSetKnownDllRedirections(const EXNTOS_KNOWN_DLL_REDIRECTION_REQUEST *request, CHAR requestorMode);
+
 /* The settings a vendor's driver built for Windows XP offers for Windows
    2000 (Kaspersky's klif: SkipOsVersionChecks, SysPatch), written into its
    service's Parameters key before its DriverEntry runs

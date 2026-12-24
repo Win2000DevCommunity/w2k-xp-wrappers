@@ -8,6 +8,10 @@ at all:
     d3d9.dll      Windows XP's Direct3D 9 runtime, DirectX 9.0c (5.3.2600.5512)
     d3d8.dll      Windows XP's Direct3D 8 runtime (5.3.2600.5512)
     d3d8thk.dll   Windows XP's Direct3D kernel thunks (5.3.2600.5512)
+    httpapi.dll   Windows XP's HTTP Server API (5.1.2600.5512)
+    drivers\http.sys  its kernel half, the HTTP driver (5.1.2600.5512)
+    msctf.dll     Windows XP's Text Services Framework (5.1.2600.5512)
+    bthprops.cpl  Windows XP's Bluetooth API and its applet (5.1.2600.5512)
 
 Why: Office 2010's ink components -- the Tablet PC ink objects in Common Files\
 Microsoft Shared\INK (INKOBJ.DLL, INKDIV.DLL) and the pen input service
@@ -25,6 +29,13 @@ does not start without it), as DirectX 8 and 9 programs load d3d9.dll or
 d3d8.dll; both reach the display driver through d3d8thk.dll, whose gdi32
 imports DdEntry1..56 are ExGdi's (through the augmented gdi32.dll), each
 entering Windows 2000 gdi32's own system call of the same kernel service.
+The .NET Framework's WCF registration and every HTTP Server API program need
+httpapi.dll and http.sys (the kernel routines http.sys imports and Windows
+2000's kernel lacks are ExNtos.sys's). WPF loads msctf.dll on every WPF thread
+once a text service is registered -- Office 2010 registers one. Adobe Device
+Central CS4's Bluetooth plug-in imports bthprops.cpl's radio enumeration,
+which answers as Windows XP does on a machine without a Bluetooth radio.
+tools/xp_system_payload.py describes each file in full.
 
 The installer copies this folder's files (its xpsys\ payload) into system32 as
 shared files: a copy of the same or a newer version that another program
@@ -46,6 +57,8 @@ Windows XP SP3 (x86) media with:
 The tool checks every file (an x86 image whose fixed file version is the
 expected release). Without them the package still builds and installs; only
 Office's ink components then miss msvcp60.dll and faultrep.dll, Outlook and
-SharePoint Workspace cannot show their password prompt, and PowerPoint does not
-start for want of Direct3D 9 (install the files from another Microsoft package
-that carries them, or copy XP's into system32).
+SharePoint Workspace cannot show their password prompt, PowerPoint does not
+start for want of Direct3D 9, WCF's registration and WPF's text input miss the
+HTTP Server API and the Text Services Framework, and Device Central's Bluetooth
+plug-in does not load (install the files from another Microsoft package that
+carries them, or copy XP's into system32).

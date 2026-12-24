@@ -82,6 +82,20 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   restart that makes those exports active) and unregisters it
                   before it removes the file.
 
+    bthprops.cpl  Windows XP's Bluetooth API and its control panel applet
+                  (5.1.2600.5512): BluetoothFindFirstRadio and the rest of the
+                  Bluetooth radio, device, SDP and authentication functions.
+                  Adobe Device Central CS4's Bluetooth plug-in (BLUETOOTH.DLL)
+                  imports BluetoothFindFirstRadio / BluetoothFindRadioClose and
+                  cannot load without it. Every function it imports exists in
+                  Windows 2000 with ExWrapper's augmented system DLLs. Windows
+                  2000 has no Bluetooth stack, so it answers as Windows XP does
+                  on a machine without a Bluetooth radio: the radio enumeration
+                  through the device interface GUID_BTHPORT_DEVICE_INTERFACE
+                  finds none (ERROR_NO_MORE_ITEMS), and its applet's CPL_INIT,
+                  which looks for the Bluetooth support service, declines, so
+                  the Control Panel shows no Bluetooth applet.
+
 The files go into OUTPUT (default build/xp_system, git-ignored except for its
 PLACEHOLDER.txt; a driver into its drivers\\ folder); build/assemble_package.sh
 copies them into the package's xpsys\\ folder (xpsys\\drivers\\ for a driver),
@@ -134,6 +148,7 @@ PAYLOAD = (
     ("httpapi.dll", "HTTPAPI.DL_", (5, 1, 2600)),
     ("drivers/http.sys", "HTTP.SY_", (5, 1, 2600)),
     ("msctf.dll", "MSCTF.DL_", (5, 1, 2600)),
+    ("bthprops.cpl", "BTHPROPS.CP_", (5, 1, 2600)),
 )
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD

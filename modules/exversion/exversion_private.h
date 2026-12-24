@@ -9,6 +9,9 @@
     exversion_policy.c   the module policy (AppCompat entry "*");
     exversion_system.c   the running system's own version, for the modules
                          that must see it in a program given another;
+    exversion_location.c where a module's image file lies: the system
+                         directory or the side-by-side store (Windows' own
+                         modules, which keep the running system's version);
     exversion_native.c   the Windows 2000 routines it builds on;
     exversion_verify.c   Windows XP's rules, as pure computation (shared with
                          ExCompat.dll and the host test);
@@ -61,9 +64,12 @@ typedef enum _EXV_ANSWER_KIND {
        asking (e.g. Windows XP SP3 for an Office 2010 module), in a program
        that sees Windows 2000. */
     ExvAnswerModulePolicy,
-    /* Windows XP's rules on the running system's own version, for a module
-       that drives the kernel by the version it is told -- the Direct3D
-       runtime -- in a program that was given another version. */
+    /* Windows XP's rules on the running system's own version, in a program
+       that was given another version, for a module that must work with the
+       system it runs on: one in the system directory or the side-by-side
+       store (Windows' own modules, as Windows' compatibility layers leave
+       them), and the Direct3D runtime, which drives the kernel by the
+       version it is told. */
     ExvAnswerRunningSystem
 } EXV_ANSWER_KIND;
 
@@ -102,6 +108,19 @@ DWORD ExvProgramPackedVersion(void);
    reads at boot. FALSE when it cannot be read now (the next call tries again).
    Read once per process. */
 BOOL ExvRunningSystemVersion(EXC_VERSION *version);
+
+/*---------------------------------------------------------------------------
+  Where a module's image file lies (exversion_location.c).
+---------------------------------------------------------------------------*/
+/* TRUE when the image mapped at `image` is a file in the system directory
+   (or a folder below it) or in the side-by-side store -- the modules
+   Windows' own compatibility layers leave out of the version they give a
+   program. FALSE when it is elsewhere or its file name cannot be read. */
+BOOL ExvImageIsWindowsComponent(const BYTE *image);
+
+/* Find the two folders now (DllEntry; idempotent, and done at the first test
+   otherwise). */
+void ExvFindWindowsFolders(void);
 
 /*---------------------------------------------------------------------------
   The module policy (exversion_policy.c).
@@ -160,6 +179,13 @@ typedef struct _EXV_NTDLL_ROUTINES {
     NTSTATUS (WINAPI *NtQueryValueKey)(HANDLE key, EXV_UNICODE_STRING *valueName, ULONG informationClass,
                                        PVOID information, ULONG length, ULONG *resultLength);
     NTSTATUS (WINAPI *NtClose)(HANDLE handle);
+    /* the name of the file a region of the address space is a view of
+       (information class MemorySectionName), and the case-insensitive prefix
+       test Windows' shim engine uses on module paths */
+    NTSTATUS (WINAPI *NtQueryVirtualMemory)(HANDLE process, PVOID baseAddress, ULONG informationClass,
+                                            PVOID information, SIZE_T length, SIZE_T *returnLength);
+    BOOLEAN  (WINAPI *RtlPrefixUnicodeString)(const EXV_UNICODE_STRING *prefix, const EXV_UNICODE_STRING *string,
+                                              BOOLEAN caseInsensitive);
 } EXV_NTDLL_ROUTINES;
 
 /* Look the routines up (idempotent; DllEntry does it first). */

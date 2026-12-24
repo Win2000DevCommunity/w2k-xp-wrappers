@@ -31,11 +31,17 @@
 
   READING IT
   ----------
-  Once per process, at the first call that needs it. The answer is kept (it
-  cannot change while the system runs) and published with the same claim as
-  the module policy (exversion_policy.c): the thread that moves the state
-  from UNREAD to STORING writes the kept copy, then moves it to STORED. A
-  read that fails for another reason than the value's absence -- a thread
+  Once per process, in ExVersion's DllMain -- before ExCompat, which
+  initialises after ExVersion in every process (its imports of kernel32's
+  version functions load ExVersion first), can arm its presentation of the
+  service pack's registry record in a presented process (exc_registry
+  version.c: there the value reads as the presented Windows keeps it, 0x300
+  for Windows XP SP3, and a later read would get that) -- or, should that
+  read fail, at the first call that needs it. The answer is kept (it cannot
+  change while the system runs) and published with the same claim as the
+  module policy (exversion_policy.c): the thread that moves the state from
+  UNREAD to STORING writes the kept copy, then moves it to STORED. A read
+  that fails for another reason than the value's absence -- a thread
   impersonating a client that may not read the key -- is not kept: that call
   is answered with the program's version, and the next call reads again.
 ===========================================================================*/

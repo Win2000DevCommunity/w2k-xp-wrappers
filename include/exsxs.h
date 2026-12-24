@@ -27,11 +27,14 @@
 #include "excore.h"
 
 /*---------------------------------------------------------------------------
-  Section identifiers (ACTIVATION_CONTEXT_SECTION_*, SDK values).
+  Section identifiers (ACTIVATION_CONTEXT_SECTION_*, SDK values). Window
+  classes are section 3, the number Windows XP's user32 asks for
+  (ClassNameToVersion: RtlFindActivationContextSectionString(0, NULL, 3, ...));
+  10 is Vista's application-settings section.
 ---------------------------------------------------------------------------*/
 #define EXSXS_SECTION_DLL_REDIRECTION           2
+#define EXSXS_SECTION_WINDOW_CLASS_REDIRECTION  3
 #define EXSXS_SECTION_COM_SERVER_REDIRECTION    4
-#define EXSXS_SECTION_WINDOW_CLASS_REDIRECTION  10
 
 /*---------------------------------------------------------------------------
   Object flags (stored at object offset 0x04, matching XP's layout).

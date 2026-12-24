@@ -40,13 +40,28 @@ PART 2 -- THE SHIPPED ExVersion.dll
       d3d9.dll or D3D8.DLL -- in a program given Windows XP SP3 gets exactly
       what Windows XP SP3's own functions give on the RUNNING system's numbers
       (5.0, ntdll's build 2195, the service pack of the CSDVersion value the
-      kernel reads at boot: 4, 3 or none), read once per process and read
-      again after a failed read; an image named d3d9x.dll is not the runtime;
+      kernel reads at boot: 4, 3 or none), read once per process -- in
+      ExVersion's DllMain, before ExCompat could present the record -- and
+      read again after a failed read; an image named d3d9x.dll is not the
+      runtime;
       in a program that sees Windows 2000 the runtime gets Windows 2000's own
       answers;
     * every other module, and every module while the policy is absent, names
       no product, is malformed or cannot be read, gets exactly what Windows
-      2000's own functions give; an unreadable policy is read again later.
+      2000's own functions give; an unreadable policy is read again later;
+    * Windows' own modules -- an image whose file the memory manager names in
+      the system directory (or a folder below it) or in the side-by-side
+      store, both found from ntdll.dll's own file name -- in a program given
+      Windows XP SP3 get exactly what Windows XP SP3's own functions give on
+      the RUNNING system's numbers, whatever the case of the names, the drive
+      or the name of the Windows folder; a folder whose name merely begins
+      like system32, the program's own executable in the system directory,
+      and a file whose name cannot be read keep the program's version; a
+      module of the policy's product in the system directory keeps the
+      policy's; in a program that sees Windows 2000 such a module gets
+      Windows 2000's own answers. (NtQueryVirtualMemory, information class
+      MemorySectionName, is served here with the file names each case lays
+      out.)
 
 The Windows DLLs are the user's own files (never part of this repository):
   EXW_XP_NTDLL, EXW_XP_KERNEL32     Windows XP SP3, 5.1.2600.5512
@@ -111,6 +126,14 @@ TYPE_BITS = (VER_MINORVERSION, VER_MAJORVERSION, VER_BUILDNUMBER, VER_PLATFORMID
 STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
 STATUS_ACCESS_DENIED = 0xC0000022
 STATUS_BUFFER_OVERFLOW = 0x80000005
+STATUS_INVALID_ADDRESS = 0xC0000141
+STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+MEMORY_SECTION_NAME = 2             # NtQueryVirtualMemory's information class
+
+# The files the memory manager names (NT paths), as a machine with Windows in
+# C:\WINNT lays them out; a case can lay out others.
+NTDLL_FILE = "\\Device\\HarddiskVolume1\\WINNT\\system32\\ntdll.dll"
+PROGRAM_FOLDER = "\\Device\\HarddiskVolume1\\Program Files\\Probe\\"
 
 
 # --------------------------------------------------------------------------
@@ -461,10 +484,16 @@ class SystemServicePack:
 class ExVersionWorld:
     """ExVersion.dll beside Windows 2000's and Windows XP's kernel32/ntdll."""
 
-    def __init__(self, policy, run_dll_main=True, aliases=True, system=None):
+    def __init__(self, policy, run_dll_main=True, aliases=True, system=None, ntdll_file=NTDLL_FILE):
         self.policy = policy
         self.system = system if system is not None else SystemServicePack()
         self.caller = CALLER_OFFICE
+        # The file each image is a view of (None: the memory manager cannot name it).
+        self.ntdll_file = ntdll_file
+        self.caller_files = {base: PROGRAM_FOLDER + "probe%x.dll" % (base >> 24)
+                             for base in (CALLER_OFFICE, CALLER_OTHER, CALLER_NO_VERSION,
+                                          CALLER_D3D9, CALLER_D3D8, CALLER_NEAR_D3D)}
+        self.section_name_queries = 0
         em = self.em = PeEmulator()
         map_process(em)
         self.w2k_ntdll = em.load(W2K_NTDLL)
@@ -483,12 +512,18 @@ class ExVersionWorld:
             "NtQueryValueKey": self._serve("NTDLL.DLL!NtQueryValueKey", 6, self._nt_query_value_key),
             "NtClose": self._serve("NTDLL.DLL!NtClose", 1, lambda em, handle: 0),
         }
+        self.query_virtual_memory_stub = self._serve("NTDLL.DLL!NtQueryVirtualMemory", 6,
+                                                     self._nt_query_virtual_memory)
+        self.registry_stubs["NtQueryVirtualMemory"] = self.query_virtual_memory_stub
         self.aliases = aliases
         self._serve_kernel32_imports()
         self.functions = {name: em.export(EXVERSION, name) for name in VERSION_FUNCTIONS}
         self.w2k = {name: em.export(W2K_KERNEL32, name) for name in VERSION_FUNCTIONS}
         self.xp = {name: em.export(XP_KERNEL32, name) for name in VERSION_FUNCTIONS}
         if run_dll_main:
+            # The kernel fills the shared user data before any code of a process
+            # runs, and ExVersion's DllMain reads the running system from it.
+            apply_machine(em, w2k_sp4(0, 1))
             em.call(em.entry_point(EXVERSION), self.exversion, 1, 0)
 
     # ---- the process's modules ------------------------------------------
@@ -556,6 +591,31 @@ class ExVersionWorld:
         em.uc.mem_write(em.read_u32(destination + 4), encoded + b"\0")
         em.uc.mem_write(destination, struct.pack("<H", len(encoded)))
         return status
+
+    def _nt_query_virtual_memory(self, em, process, address, information_class, information, length,
+                                 return_length):
+        """MemorySectionName: the NT path of the file the region at `address` is
+        a view of -- a UNICODE_STRING, then its characters and a terminator."""
+        check(process == 0xFFFFFFFF and information_class == MEMORY_SECTION_NAME,
+              "ExVersion asks the memory manager only for MemorySectionName in its own process",
+              (hex(process), information_class))
+        self.section_name_queries += 1
+        if address == self.query_virtual_memory_stub:
+            name = self.ntdll_file                      # the routine lies in ntdll.dll
+        else:
+            name = self.caller_files.get(address)
+            check(address in self.caller_files, "ExVersion asks only about ntdll and the calling image",
+                  hex(address))
+        if name is None:
+            return STATUS_INVALID_ADDRESS
+        data = name.encode("utf-16-le")
+        needed = 8 + len(data) + 2
+        if return_length:
+            em.write_u32(return_length, needed)
+        if length < needed:
+            return STATUS_BUFFER_OVERFLOW
+        em.uc.mem_write(information, struct.pack("<HHI", len(data), len(data) + 2, information + 8) + data + b"\0\0")
+        return 0
 
     def _nt_open_key(self, em, key_pointer, access, attributes):
         name = em.read_u32(attributes + 8)
@@ -769,6 +829,82 @@ def exversion_part(arguments):
         check(world.system.reads == 1, "the running system's service pack is read once per process (%s)" % label,
               world.system.reads)
 
+    # Windows' own modules: an image whose file lies in the system directory or the
+    # side-by-side store gets the running system's version in a program given XP SP3.
+    suite, product_type = 0x100, 1
+    w2k_machine = w2k_sp4(suite, product_type)
+    given_xp = xp_sp3(suite, product_type).with_changes(nt_major=5, nt_minor=0)
+    running = SystemServicePack().machine(suite, product_type)
+    system32 = "\\Device\\HarddiskVolume1\\WINNT\\system32\\"
+    placements = (
+        ("system32", system32 + "shlwapi.dll", "running"),
+        ("a folder below system32", system32 + "spool\\drivers\\w32x86\\3\\probe.dll", "running"),
+        ("the side-by-side store", "\\Device\\HarddiskVolume1\\WINNT\\WinSxS\\x86_Microsoft.Windows."
+         "Common-Controls_6595b64144ccf1df_6.0.2600.5512_x-ww_35d4ce83\\comctl32.dll", "running"),
+        ("system32, other case", "\\DEVICE\\HARDDISKVOLUME1\\winnt\\SYSTEM32\\SHLWAPI.DLL", "running"),
+        ("a folder named like system32x", "\\Device\\HarddiskVolume1\\WINNT\\system32x\\probe.dll", "program"),
+        ("the Windows folder itself", "\\Device\\HarddiskVolume1\\WINNT\\probe.dll", "program"),
+        ("another volume's system32", "\\Device\\HarddiskVolume2\\WINNT\\system32\\probe.dll", "program"),
+        ("a file the memory manager cannot name", None, "program"),
+    )
+    for placement_label, file_name, expected in placements:
+        world = ExVersionWorld(Policy())
+        world.caller = CALLER_OTHER
+        world.caller_files[CALLER_OTHER] = file_name
+        reference_machine = running if expected == "running" else xp_sp3(suite, product_type)
+        compare_world(world, "product 11 module in %s, program given XP SP3" % placement_label, given_xp, "xp",
+                      reference_machine, rng, 20)
+        if expected == "running":
+            compare_world(world, "product 11 module in %s, program that sees Windows 2000" % placement_label,
+                          w2k_machine, "w2k", w2k_machine, rng, 10)
+
+    # Windows on another drive in a folder called "Windows": the folders come from ntdll's own file.
+    world = ExVersionWorld(Policy(), ntdll_file="\\Device\\HarddiskVolume3\\Windows\\System32\\ntdll.dll")
+    world.caller = CALLER_OTHER
+    for file_name, expected in (("\\Device\\HarddiskVolume3\\Windows\\WinSxS\\x86_a\\a.dll", "running"),
+                                ("\\Device\\HarddiskVolume3\\Windows\\System32\\b.dll", "running"),
+                                ("\\Device\\HarddiskVolume1\\WINNT\\system32\\c.dll", "program")):
+        world.caller_files[CALLER_OTHER] = file_name
+        compare_world(world, "Windows in D:\\Windows, module %s, program given XP SP3" % file_name, given_xp, "xp",
+                      running if expected == "running" else xp_sp3(suite, product_type), rng, 10)
+
+    # The program's own executable in the system directory keeps the program's version.
+    world = ExVersionWorld(Policy())
+    world.caller = CALLER_OTHER
+    world.caller_files[CALLER_OTHER] = system32 + "notepad.exe"
+    world.em.write_u32(PEB_BASE + 0x08, CALLER_OTHER)                  # PEB.ImageBaseAddress
+    compare_world(world, "the program's executable in system32, program given XP SP3", given_xp, "xp",
+                  xp_sp3(suite, product_type), rng, 20)
+    world.em.write_u32(PEB_BASE + 0x08, 0)
+
+    # A module of the policy's product in the system directory keeps the policy's version.
+    world = ExVersionWorld(Policy())
+    world.caller = CALLER_OFFICE
+    world.caller_files[CALLER_OFFICE] = system32 + "spool\\drivers\\w32x86\\3\\mxdwdrv.dll"
+    compare_world(world, "a product 14 module under system32, program given XP SP3", given_xp, "xp",
+                  xp_sp3(suite, product_type), rng, 20)
+    compare_world(world, "a product 14 module under system32, program that sees Windows 2000", w2k_machine, "xp",
+                  xp_sp3(suite, product_type), rng, 10)
+
+    # The folders are found once, in DllMain: afterwards one question per call, about the caller only.
+    world = ExVersionWorld(Policy())
+    found_in_dll_main = world.section_name_queries
+    world.caller = CALLER_OTHER
+    apply_machine(world.em, given_xp)
+    world.call(world.functions["GetVersion"])
+    world.call(world.functions["GetVersion"])
+    check(found_in_dll_main == 1 and world.section_name_queries == 3,
+          "the folders are found once, in DllMain; each later call asks about its caller only",
+          (found_in_dll_main, world.section_name_queries))
+    # A program that sees Windows 2000 never asks the memory manager.
+    world = ExVersionWorld(Policy())
+    world.caller = CALLER_OTHER
+    apply_machine(world.em, w2k_machine)
+    before = world.section_name_queries
+    world.call(world.functions["GetVersion"])
+    check(world.section_name_queries == before, "a program that sees Windows 2000 asks no file name",
+          (before, world.section_name_queries))
+
     # The policy: absent, not naming a product, malformed, not a string, too long: Windows 2000's answers.
     w2k_machine = w2k_sp4(0, 1)
     for policy, policy_label in ((Policy(value=None), "no \"*\" value"),
@@ -804,10 +940,10 @@ def exversion_part(arguments):
     system.key_status = 0
     second = world.call(world.functions["GetVersion"])
     third = world.call(world.functions["GetVersion"])
-    check(first[0] == 0x0A280105 and second[0] == third[0] == 0x08930005 and system.reads == 2,
-          "an unreadable service pack gives that call the program's version and is read again; then the "
-          "running system's version applies and is kept", (hex(first[0]), hex(second[0]), hex(third[0]),
-                                                         system.reads))
+    check(first[0] == 0x0A280105 and second[0] == third[0] == 0x08930005 and system.reads == 3,
+          "an unreadable service pack (in DllMain and at the first call) gives that call the program's "
+          "version and is read again; then the running system's version applies and is kept",
+          (hex(first[0]), hex(second[0]), hex(third[0]), system.reads))
 
     # An unreadable policy (an impersonating thread) is not kept: read again, then applied.
     policy = Policy(key_status=STATUS_ACCESS_DENIED)

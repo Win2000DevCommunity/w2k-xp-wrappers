@@ -83,6 +83,21 @@
                       END around XPKTEST.EXE's own advapi32 calls): the
                       routine sees a user-mode caller's operations, and its
                       refusal reaches the program (ERROR_ACCESS_DENIED).
+    dbgprint-*        the debug print with a component and a level:
+                      DbgQueryDebugFilterState's answers (level 0 on for
+                      every component through Kd_WIN2000_Mask, level 3 off
+                      for DPFLTR_IHVDRIVER_ID, STATUS_INVALID_PARAMETER_1 for
+                      an id past the table); DbgSetDebugFilterState from a
+                      system thread turning level 3 on and off again, seen by
+                      the query; DbgPrintEx, vDbgPrintEx and
+                      vDbgPrintExWithPrefix printing -- the answer is the
+                      kernel debug service's, the same DbgPrint itself gets
+                      on the machine (with no kernel debugger attached the
+                      service's own number, 1, is left as the answer, on
+                      Windows XP as on Windows 2000) -- and filtered out
+                      (STATUS_SUCCESS at once), a text longer than the
+                      512-byte buffer, and a format the routine cannot read
+                      (the exception's code, STATUS_ACCESS_VIOLATION).
 ===========================================================================*/
 #include "exntos.h"
 
@@ -119,7 +134,15 @@ __declspec(dllimport) NTSTATUS  __stdcall  RtlIpv4AddressToStringExA(const void 
                                                                      ULONG *size);
 __declspec(dllimport) NTSTATUS  __stdcall  RtlIpv6StringToAddressExW(const WCHAR *text, PVOID address,
                                                                      ULONG *scopeId, USHORT *port);
+__declspec(dllimport) ULONG     __cdecl    DbgPrintEx(ULONG componentId, ULONG level, const char *format, ...);
+__declspec(dllimport) ULONG     __stdcall  vDbgPrintEx(ULONG componentId, ULONG level, const char *format,
+                                                       char *arguments);
+__declspec(dllimport) ULONG     __stdcall  vDbgPrintExWithPrefix(const char *prefix, ULONG componentId, ULONG level,
+                                                                 const char *format, char *arguments);
+__declspec(dllimport) NTSTATUS  __stdcall  DbgQueryDebugFilterState(ULONG componentId, ULONG level);
+__declspec(dllimport) NTSTATUS  __stdcall  DbgSetDebugFilterState(ULONG componentId, ULONG level, BOOLEAN state);
 /* Windows 2000 and XP alike. */
+__declspec(dllimport) ULONG     __cdecl    DbgPrint(const char *format, ...);
 __declspec(dllimport) PVOID     __fastcall ExInterlockedPopEntrySList(PVOID listHead, KSPIN_LOCK *lock);
 __declspec(dllimport) void      __stdcall  PsReturnPoolQuota(PVOID process, int poolType, ULONG_PTR amount);
 __declspec(dllimport) NTSTATUS  __stdcall  PsCreateSystemThread(HANDLE *thread, ULONG access, OBJECT_ATTRIBUTES *attributes,
@@ -1242,6 +1265,118 @@ static void __stdcall CountThreadNotification(HANDLE processId, HANDLE threadId,
 }
 static void __stdcall EndAtOnce(PVOID context) { (void)context; PsTerminateSystemThread(STATUS_SUCCESS); }
 
+/*---------------------------------------------------------------------------
+  The debug print with a component and a level (exntos_dbgprint.c, over
+  Windows XP's debug-print filter in exntos_debugfilter.c).
+---------------------------------------------------------------------------*/
+#define DPFLTR_IHVDRIVER_ID_        77UL            /* Windows XP's dpfilter.h          */
+#define DPFLTR_ERROR_LEVEL_         0UL
+#define DPFLTR_INFO_LEVEL_          3UL
+#define DPFLTR_UNFILTERED_ID_       0xFFFFFFFFUL    /* -1: DbgPrint's own, never filtered */
+#define DPFLTR_ID_PAST_THE_TABLE    200UL           /* XP's table has 95 components      */
+#define STATUS_INVALID_PARAMETER_1_ ((NTSTATUS)0xC00000EFL)
+#define STATUS_ACCESS_VIOLATION_    ((NTSTATUS)0xC0000005L)
+
+/* vDbgPrintEx and vDbgPrintExWithPrefix with this function's own arguments
+   as their argument block, as a driver's own printing helper passes them. */
+static ULONG PrintThroughVDbgPrintEx(ULONG componentId, ULONG level, const char *format, ...)
+{
+    __builtin_va_list arguments;
+    ULONG status;
+    __builtin_va_start(arguments, format);
+    status = vDbgPrintEx(componentId, level, format, (char *)arguments);
+    __builtin_va_end(arguments);
+    return status;
+}
+
+static ULONG PrintThroughVDbgPrintExWithPrefix(const char *prefix, ULONG componentId, ULONG level,
+                                               const char *format, ...)
+{
+    __builtin_va_list arguments;
+    ULONG status;
+    __builtin_va_start(arguments, format);
+    status = vDbgPrintExWithPrefix(prefix, componentId, level, format, (char *)arguments);
+    __builtin_va_end(arguments);
+    return status;
+}
+
+/* DbgSetDebugFilterState checks SeDebugPrivilege for the thread's previous
+   mode: a system thread (previous mode KernelMode) passes, as a driver's own
+   worker thread does on Windows XP. */
+typedef struct _FILTER_SETTING_RESULT {
+    NTSTATUS TurnedOn;          /* DbgSetDebugFilterState(..., TRUE)          */
+    NTSTATUS SeenOn;            /* DbgQueryDebugFilterState after it           */
+    NTSTATUS TurnedOff;         /* DbgSetDebugFilterState(..., FALSE)         */
+    NTSTATUS SeenOff;           /* DbgQueryDebugFilterState after that         */
+} FILTER_SETTING_RESULT;
+
+static void __stdcall FilterSettingWorker(PVOID context)
+{
+    FILTER_SETTING_RESULT *result = (FILTER_SETTING_RESULT *)context;
+    result->TurnedOn  = DbgSetDebugFilterState(DPFLTR_IHVDRIVER_ID_, DPFLTR_INFO_LEVEL_, TRUE);
+    result->SeenOn    = DbgQueryDebugFilterState(DPFLTR_IHVDRIVER_ID_, DPFLTR_INFO_LEVEL_);
+    result->TurnedOff = DbgSetDebugFilterState(DPFLTR_IHVDRIVER_ID_, DPFLTR_INFO_LEVEL_, FALSE);
+    result->SeenOff   = DbgQueryDebugFilterState(DPFLTR_IHVDRIVER_ID_, DPFLTR_INFO_LEVEL_);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static void TestDebugPrint(void)
+{
+    FILTER_SETTING_RESULT setting;
+    PVOID worker;
+    NTSTATUS status;
+    ULONG printed, reference;
+
+    /* The filter as every machine starts it: Kd_WIN2000_Mask 1 (level 0 for
+       everyone), the components' own masks 0. */
+    status = DbgQueryDebugFilterState(DPFLTR_IHVDRIVER_ID_, DPFLTR_ERROR_LEVEL_);
+    Check(status == TRUE, "dbgprint-filter-error-level-on", (ULONG)status);
+    status = DbgQueryDebugFilterState(DPFLTR_IHVDRIVER_ID_, DPFLTR_INFO_LEVEL_);
+    Check(status == FALSE, "dbgprint-filter-info-level-off", (ULONG)status);
+    status = DbgQueryDebugFilterState(DPFLTR_ID_PAST_THE_TABLE, DPFLTR_ERROR_LEVEL_);
+    Check(status == STATUS_INVALID_PARAMETER_1_, "dbgprint-filter-unknown-component", (ULONG)status);
+
+    /* Turned on and off again by a system thread. */
+    memset(&setting, 0xFF, sizeof(setting));
+    worker = StartThread(FilterSettingWorker, &setting);
+    if (worker != NULL) JoinThread(worker);
+    Check(worker != NULL && setting.TurnedOn == STATUS_SUCCESS && setting.SeenOn == TRUE,
+          "dbgprint-filter-set-on", (ULONG)setting.SeenOn);
+    Check(worker != NULL && setting.TurnedOff == STATUS_SUCCESS && setting.SeenOff == FALSE,
+          "dbgprint-filter-set-off", (ULONG)setting.SeenOff);
+
+    /* Printed (level 0 passes everywhere, -1 is never filtered): the answer
+       is the kernel debug service's, the very one DbgPrint gets for its own
+       text on this machine -- STATUS_SUCCESS from an attached kernel
+       debugger; with none, the service's number (BREAKPOINT_PRINT, 1) left
+       in the register, on Windows XP as on Windows 2000. */
+    reference = DbgPrint("XPKTEST: DbgPrint %s\n", "reference");
+    printed = DbgPrintEx(DPFLTR_IHVDRIVER_ID_, DPFLTR_ERROR_LEVEL_, "XPKTEST: DbgPrintEx %s %d\n", "printed", 1);
+    Check(printed == reference, "dbgprint-printex-printed", printed);
+    printed = PrintThroughVDbgPrintEx(DPFLTR_UNFILTERED_ID_, DPFLTR_INFO_LEVEL_, "XPKTEST: vDbgPrintEx %s\n",
+                                      "printed");
+    Check(printed == reference, "dbgprint-vprintex", printed);
+    printed = PrintThroughVDbgPrintExWithPrefix("XPKTEST: ", DPFLTR_IHVDRIVER_ID_, DPFLTR_ERROR_LEVEL_,
+                                                "vDbgPrintExWithPrefix %u\n", 0x1234U);
+    Check(printed == reference, "dbgprint-vprintex-prefix", printed);
+
+    /* Filtered out (level 3 of a component whose mask is 0): STATUS_SUCCESS
+       at once, nothing handed to the debug service. */
+    printed = DbgPrintEx(DPFLTR_IHVDRIVER_ID_, DPFLTR_INFO_LEVEL_, "XPKTEST: DbgPrintEx %s %d\n", "filtered", 3);
+    Check(printed == STATUS_SUCCESS, "dbgprint-printex-filtered", printed);
+
+    /* A text longer than the 512-byte buffer: cut, ended with a new-line,
+       printed as any other. */
+    printed = DbgPrintEx(DPFLTR_UNFILTERED_ID_, DPFLTR_ERROR_LEVEL_, "XPKTEST: %600s\n", "long");
+    Check(printed == reference, "dbgprint-printex-too-long", printed);
+
+    /* A format the routine cannot read: the exception's code comes back,
+       nothing is printed (Windows XP's __try / __except around the
+       formatting). Address 1 is never mapped. */
+    printed = DbgPrintEx(DPFLTR_UNFILTERED_ID_, DPFLTR_ERROR_LEVEL_, (const char *)1);
+    Check(printed == (ULONG)STATUS_ACCESS_VIOLATION_, "dbgprint-printex-unreadable-format", printed);
+}
+
 static void TestProcessAccessors(void)
 {
     PVOID process = IoGetCurrentProcess(), thread = KeGetCurrentThread(), token;
@@ -2203,6 +2338,7 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         TestAvlTables();
         TestRundown();
         TestRtl();
+        TestDebugPrint();
         TestProcessAccessors();
         TestHandlesAndServices();
         TestMdls();

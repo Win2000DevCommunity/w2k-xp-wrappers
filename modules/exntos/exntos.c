@@ -318,6 +318,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
                                                callback contract for every later driver */
     ExnStartInformationDevice(driverObject);
     ExnStartXpQueryServices();              /* XP's information classes for the kernel's own callers too */
+    ExnStartKnownDllRule();                 /* XP's rule: a process's activation contexts before \KnownDlls */
     ExnStartFastSystemCalls();
     IoRegisterDriverReinitialization(driverObject, ExnFinishStartWithSystemFiles, NULL);
     return STATUS_SUCCESS;

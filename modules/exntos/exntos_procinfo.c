@@ -122,6 +122,11 @@
    exntdll_dbgprint.c). */
 #define IOCTL_EXNTOS_QUERY_DEBUG_FILTER_STATE  0x00222008UL
 #define IOCTL_EXNTOS_SET_DEBUG_FILTER_STATE    0x0022200CUL
+/* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_ANY_ACCESS):
+   IOCTL_EXNTOS_SET_KNOWN_DLL_REDIRECTIONS, the Known DLLs a new process's
+   activation contexts redirect (include/exknowndlls.h, exntos_knowndlls.c). */
+/* The copy of a request too large for the stack (pool tag "KxRq"). */
+#define EXNTOS_REQUEST_POOL_TAG                0x7152784BUL
 typedef struct _EXNTOS_DEBUG_FILTER_REQUEST { ULONG ComponentId; ULONG Level; ULONG State; } EXNTOS_DEBUG_FILTER_REQUEST;
 
 /* NtQueryInformationProcess class 27 (ProcessImageFileName, A14): a
@@ -739,6 +744,22 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         memcpy(&request, systemBuffer, sizeof(request));
         return CompleteRequest(irp, ExnSetDebugFilterState(request.ComponentId, request.Level, request.State,
                                                            caller.RequestorMode));
+    }
+    case IOCTL_EXNTOS_SET_KNOWN_DLL_REDIRECTIONS: {
+        /* A creating process names the Known DLLs its new process's
+           activation contexts redirect (exntos_knowndlls.c). The request is
+           about 1 KB: copied out of the system buffer onto the pool, not the
+           stack. */
+        EXNTOS_KNOWN_DLL_REDIRECTION_REQUEST *request;
+        NTSTATUS status;
+        if (inputLength != sizeof(*request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
+        request = (EXNTOS_KNOWN_DLL_REDIRECTION_REQUEST *)ExAllocatePoolWithTag(PAGED_POOL, sizeof(*request),
+                                                                               EXNTOS_REQUEST_POOL_TAG);
+        if (request == NULL) return CompleteRequest(irp, STATUS_INSUFFICIENT_RESOURCES);
+        memcpy(request, systemBuffer, sizeof(*request));
+        status = ExnSetKnownDllRedirections(request, caller.RequestorMode);
+        ExFreePool(request);
+        return CompleteRequest(irp, status);
     }
     default:
         return CompleteRequest(irp, STATUS_INVALID_DEVICE_REQUEST);

@@ -75,9 +75,11 @@
   controller and nearly every program. It therefore:
     * imports kernel32 alone, and none of the five functions it serves (an
       import of one would call ExVersion itself);
-    * keeps no state but the routine addresses, the policy and the running
-      system's version, each resolved once and published atomically, and
-      does nothing in DllMain but resolve the routines;
+    * keeps no state but the routine addresses, the policy, the running
+      system's version and the two folders of Windows' own modules, each
+      resolved once and published atomically, and does nothing in DllMain
+      but resolve the routines, find the folders (one question to the memory
+      manager) and read the running system's version (two registry reads);
     * reads a module's version resource only through ranges confirmed
       readable, never allocates, and uses under 2 KB of stack;
     * reads the registry with ntdll's own routines and keeps no answer it
@@ -390,6 +392,17 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (reason == DLL_PROCESS_ATTACH_REASON) {
         DisableThreadLibraryCalls((HMODULE)instance);
         ExvResolveNativeRoutines();
+        ExvFindWindowsFolders();        /* the system directory and the side-by-side store */
+        /* The running system's version, read and kept now: ExVersion
+           initialises before ExCompat in every process (ExCompat imports
+           kernel32's version functions, which load ExVersion first), and in
+           a presented process ExCompat later presents the registry's record
+           of the service pack, which a later read would get (exc_registry
+           version.c). */
+        {
+            EXC_VERSION runningSystem;
+            (void)ExvRunningSystemVersion(&runningSystem);
+        }
     }
     return TRUE;
 }

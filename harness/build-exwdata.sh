@@ -116,6 +116,15 @@
 #   SHATTR.EXE         on-target test of Windows XP's SFGAO_STREAM (shell32's
 #                      SHGetDesktopFolder / SHBindToParent -> ExShell): a
 #                      folder of the file system is not a stream (Bridge CS4)
+#   CC6TEST.EXE        on-target test of Windows XP's Common Controls 6.0 for a
+#   CC5TEST.EXE        program whose manifest asks for it (ExKernel's
+#                      Side-by-Side, the store's assembly): CC6TEST carries the
+#                      manifest and gets 6.0, CC5TEST does not and keeps the
+#                      system's comctl32.dll (ExtendScript Toolkit CS4)
+#   KDLLTEST.EXE       on-target test of Windows XP's rule that a process's
+#                      activation contexts come before the Known DLLs
+#                      (ExNtos.sys's NtOpenSection rule, the device request
+#                      a creator names its new process's Known DLLs with)
 #   COMPOSIT.EXE       on-target test of Windows XP's WS_EX_COMPOSITED
 #                      (user32 -> ExUser): creation rules, the style read back,
 #                      SetWindowLong and SetParent as XP handles them
@@ -492,6 +501,12 @@ ALPHA_ICON_TEST_BINARY="$REPO_DIR/build/alphaicontest.exe"
 [ -f "$ALPHA_ICON_TEST_BINARY" ] || fail "missing $ALPHA_ICON_TEST_BINARY (run build/build.sh)"
 SHELL_ATTRIBUTES_TEST_BINARY="$REPO_DIR/build/shellattrtest.exe"
 [ -f "$SHELL_ATTRIBUTES_TEST_BINARY" ] || fail "missing $SHELL_ATTRIBUTES_TEST_BINARY (run build/build.sh)"
+COMMON_CONTROLS_6_TEST_BINARY="$REPO_DIR/build/cc6test.exe"
+[ -f "$COMMON_CONTROLS_6_TEST_BINARY" ] || fail "missing $COMMON_CONTROLS_6_TEST_BINARY (run build/build.sh)"
+COMMON_CONTROLS_5_TEST_BINARY="$REPO_DIR/build/cc5test.exe"
+[ -f "$COMMON_CONTROLS_5_TEST_BINARY" ] || fail "missing $COMMON_CONTROLS_5_TEST_BINARY (run build/build.sh)"
+KNOWN_DLL_RULE_TEST_BINARY="$REPO_DIR/build/knowndlltest.exe"
+[ -f "$KNOWN_DLL_RULE_TEST_BINARY" ] || fail "missing $KNOWN_DLL_RULE_TEST_BINARY (run build/build.sh)"
 COMPOSITED_TEST_BINARY="$REPO_DIR/build/compositedtest.exe"
 [ -f "$COMPOSITED_TEST_BINARY" ] || fail "missing $COMPOSITED_TEST_BINARY (run build/build.sh)"
 SUSPEND_TEST_BINARY="$REPO_DIR/build/suspendprocesstest.exe"
@@ -727,6 +742,9 @@ mcopy -o -i "$FAT_TARGET" "$NLA_TEST_BINARY"                 "::/NLATEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$DROPSHADOW_TEST_BINARY"          "::/DROPSHAD.EXE"
 mcopy -o -i "$FAT_TARGET" "$ALPHA_ICON_TEST_BINARY"          "::/ALPHAICO.EXE"
 mcopy -o -i "$FAT_TARGET" "$SHELL_ATTRIBUTES_TEST_BINARY"    "::/SHATTR.EXE"
+mcopy -o -i "$FAT_TARGET" "$COMMON_CONTROLS_6_TEST_BINARY"   "::/CC6TEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$COMMON_CONTROLS_5_TEST_BINARY"   "::/CC5TEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$KNOWN_DLL_RULE_TEST_BINARY"      "::/KDLLTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$FAST_CALL_TEST_BINARY"           "::/FASTCALL.EXE"

@@ -212,6 +212,14 @@ if wait_for_serial 'GAES3-SHATTR-RC' 300; then
     log "Windows XP's SFGAO_STREAM (shell32 -> ExShell) test:"
     grep -a 'SHELLATTR:\|GAES3-SHATTR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-CC5TEST-RC' 300; then
+    log "Windows XP's Common Controls 6.0 through the manifest (ExKernel's Side-by-Side) test:"
+    grep -a 'CC6TEST:\|CC5TEST:\|GAES3-CC6TEST\|GAES3-CC5TEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-KDLLTEST-RC' 300; then
+    log "Windows XP's rule that activation contexts come before the Known DLLs (ExNtos.sys) test:"
+    grep -a 'KDLLTEST:\|GAES3-KDLLTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-COMPOSIT-RC' 300; then
     log "Windows XP's WS_EX_COMPOSITED (user32 -> ExUser) test:"
     grep -a 'COMPOSITED:\|GAES3-COMPOSIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

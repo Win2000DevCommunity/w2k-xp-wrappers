@@ -16,6 +16,16 @@
       10d, step 1b; exaugment.c, ExAugmentChooseBase / ExAugmentRebase).
   On Windows XP SP3 no system DLL is relocated either.
 
+  One relocation is Windows 2000's own layout, not ExWrapper's: a Windows XP
+  assembly from the side-by-side store (the user's XP media) linked for an
+  address a Windows 2000 system DLL occupies -- Common Controls 6.0, linked
+  for 0x773D0000, inside Windows 2000's activeds.dll (0x773B0000-0x773DF000),
+  which Internet Explorer 6's components load through their own manifests as
+  they do on Windows XP. Microsoft's files are never rebased, so such a module
+  is reported as INFO, with the module that holds its address, and is not
+  counted:
+    "IMGBASE: INFO <module> at 0x........, linked for 0x........ -- ..."
+
   What it does: loads each system DLL the installer augments, by name only
   (LoadLibraryW searches the system directory -- no path is written here), and
   looks up a few Windows XP functions through them, which on Windows 2000
@@ -38,6 +48,8 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT);
+__declspec(dllimport) UINT    WINAPI GetWindowsDirectoryW(LPWSTR, UINT);
+__declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 
 #define GENERIC_READ_          0x80000000UL
 #define FILE_SHARE_READ_WRITE_ 0x00000003UL
@@ -49,6 +61,7 @@ __declspec(dllimport) VOID    WINAPI ExitProcess(UINT);
 #define PEB_LDR_OFFSET               0x0C
 #define LDR_IN_LOAD_ORDER_LIST       0x0C
 #define LDR_ENTRY_DLL_BASE           0x18
+#define LDR_ENTRY_SIZE_OF_IMAGE      0x20
 #define LDR_ENTRY_FULL_DLL_NAME      0x24  /* UNICODE_STRING */
 #define LDR_ENTRY_BASE_DLL_NAME      0x2C  /* UNICODE_STRING */
 #define MAXIMUM_MODULES_LISTED       512
@@ -196,6 +209,58 @@ static void LoadSystemDlls(void)
     }
 }
 
+/* ASCII letters without case; any other character must be equal. */
+static WCHAR FoldCase(WCHAR c)
+{
+    return (c >= 'a' && c <= 'z') ? (WCHAR)(c - ('a' - 'A')) : c;
+}
+
+/* TRUE when the module's path begins with the folder `folder` (a path
+   without its final backslash) followed by a backslash. */
+static BOOL PathIsInFolder(const COUNTED_STRING *path, const WCHAR *folder)
+{
+    USHORT i, characters = (USHORT)(path->Length / 2);
+    for (i = 0; folder[i] != 0; i++)
+        if (i >= characters || FoldCase(path->Buffer[i]) != FoldCase(folder[i])) return FALSE;
+    return i < characters && path->Buffer[i] == '\\';
+}
+
+/* The side-by-side store (<Windows>\WinSxS) and the system directory, found
+   from Windows itself (no path written in). */
+static WCHAR g_sideBySideFolder[MAX_PATH + 8];
+static WCHAR g_systemFolder[MAX_PATH];
+
+static void FindWindowsFolders(void)
+{
+    static const WCHAR sideBySideName[] = { '\\','W','i','n','S','x','S', 0 };
+    UINT length = GetWindowsDirectoryW(g_sideBySideFolder, MAX_PATH), k;
+    if (length == 0 || length >= MAX_PATH) {
+        g_sideBySideFolder[0] = 0;
+    } else {
+        for (k = 0; sideBySideName[k] != 0; k++) g_sideBySideFolder[length + k] = sideBySideName[k];
+        g_sideBySideFolder[length + k] = 0;
+    }
+    if (GetSystemDirectoryW(g_systemFolder, MAX_PATH) == 0) g_systemFolder[0] = 0;
+}
+
+/* The loaded module whose image covers `address`, other than `self`; NULL
+   when none does. */
+static BYTE *ModuleHolding(DWORD address, BYTE *self)
+{
+    BYTE *peb, *loaderData;
+    LIST_LINK *head, *link;
+    unsigned int listed = 0;
+    __asm__ volatile ("movl %%fs:0x30, %0" : "=r"(peb));
+    loaderData = *(BYTE **)(peb + PEB_LDR_OFFSET);
+    head = (LIST_LINK *)(loaderData + LDR_IN_LOAD_ORDER_LIST);
+    for (link = head->Flink; link != head && listed < MAXIMUM_MODULES_LISTED; link = link->Flink, listed++) {
+        BYTE *entry = (BYTE *)link;
+        DWORD base = *(DWORD *)(entry + LDR_ENTRY_DLL_BASE), size = *(DWORD *)(entry + LDR_ENTRY_SIZE_OF_IMAGE);
+        if (entry != self && address >= base && address - base < size) return entry;
+    }
+    return NULL;
+}
+
 static void CheckEveryModule(void)
 {
     BYTE *peb, *loaderData;
@@ -224,6 +289,20 @@ static void CheckEveryModule(void)
             PutCounted(baseName);
             Put(" at ");
             PutHex(loadedAt);
+        } else if (g_sideBySideFolder[0] != 0 && g_systemFolder[0] != 0 && PathIsInFolder(fullName, g_sideBySideFolder) &&
+                   ModuleHolding(linkedBase, entry) != NULL &&
+                   PathIsInFolder((const COUNTED_STRING *)(ModuleHolding(linkedBase, entry) + LDR_ENTRY_FULL_DLL_NAME),
+                                  g_systemFolder)) {
+            /* Windows XP's assembly over a Windows 2000 system DLL's range */
+            Put("IMGBASE: INFO ");
+            PutCounted(baseName);
+            Put(" at ");
+            PutHex(loadedAt);
+            Put(", linked for ");
+            PutHex(linkedBase);
+            Put(" -- Windows XP's assembly from the side-by-side store; Windows 2000's ");
+            PutCounted((const COUNTED_STRING *)(ModuleHolding(linkedBase, entry) + LDR_ENTRY_BASE_DLL_NAME));
+            Put(" holds that address");
         } else {
             g_failed++;
             Put("IMGBASE: FAIL ");
@@ -240,6 +319,7 @@ static void CheckEveryModule(void)
 
 void __stdcall start(void)
 {
+    FindWindowsFolders();
     LoadSystemDlls();
     CheckEveryModule();
     Put("IMGBASE: RESULT pass=");

@@ -1,15 +1,22 @@
 xp_winsxs/ -- Windows XP SP3's own side-by-side assemblies: GDI+
-(Microsoft.Windows.GdiPlus 1.0.0.0 and 1.0.2600.5512, with its publisher policy)
-and the system default assembly (Microsoft.Windows.SystemCompatible 5.1.0.0 and
-5.1.2600.2000, with its publisher policy), in XP's WinSxS store layout and under
-the exact names XP SP3 gives them.
+(Microsoft.Windows.GdiPlus 1.0.0.0 and 1.0.2600.5512, with its publisher policy),
+Common Controls 6.0 (Microsoft.Windows.Common-Controls 6.0.0.0 and 6.0.2600.5512,
+with its publisher policy) and the system default assembly
+(Microsoft.Windows.SystemCompatible 5.1.0.0 and 5.1.2600.2000, with its
+publisher policy), in XP's WinSxS store layout and under the exact names XP SP3
+gives them.
 
 Why: Windows XP has no gdiplus.dll in system32. Every XP process loads GDI+ out of
 WinSxS through the system default activation context, which ExWrapper implements
 (modules/exkernel/exsxs.c). Programs that import gdiplus.dll -- Office 2010's
 GROOVE.EXE (SharePoint Workspace) among them -- start on Windows 2000 once these
-assemblies are in <Windows>\WinSxS. The installer copies this folder's tree there
-(its winsxs\ payload) and the uninstaller removes it again.
+assemblies are in <Windows>\WinSxS. Every program whose manifest asks for Common
+Controls 6.0 -- Office 2010, Adobe Creative Suite 4 and nearly every program of the
+XP years -- gets comctl32.dll 6.0 from the store, as on Windows XP (ExNtos.sys's
+Known DLL rule lets its loader take the assembly's file over the Known DLL,
+DEFERRED_LOWLEVEL.md A30; the assembly's window classes serve its process, B38);
+every other program keeps Windows 2000's comctl32.dll. The installer copies this
+folder's tree there (its winsxs\ payload) and the uninstaller removes it again.
 
 NOT redistributed here: these are Microsoft's files. Fill this folder from your own
 Windows XP SP3 (x86) media with:
@@ -19,4 +26,5 @@ Windows XP SP3 (x86) media with:
 The tool checks every file (identity of each manifest and policy, catalogs, x86
 images) and writes them here byte-for-byte as XP SP3 Setup installs them. Without
 them the package still builds and installs; only programs that need GDI+ will
-report gdiplus.dll as missing.
+report gdiplus.dll as missing, and programs that ask for Common Controls 6.0 get
+Windows 2000's comctl32.dll.

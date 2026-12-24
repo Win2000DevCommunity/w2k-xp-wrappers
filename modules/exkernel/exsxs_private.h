@@ -50,6 +50,7 @@ __declspec(dllimport) UINT    WINAPI GetSystemWindowsDirectoryW(LPWSTR buffer, U
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR name, DWORD size);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR procedureName);
 __declspec(dllimport) INT     WINAPI MultiByteToWideChar(UINT codePage, DWORD flags, LPCSTR source,
                                                          INT sourceLength, LPWSTR target,
                                                          INT targetLength);
@@ -249,6 +250,14 @@ const WCHAR *ExSxsRedirectDllThroughContexts(const EXSXS_ACTCTX *activeContext,
                                              const EXSXS_ACTCTX *processDefault,
                                              const EXSXS_ACTCTX *systemDefault,
                                              const WCHAR *dllName);
+
+/* The window classes an assembly module provides for its process
+   (exsxs_windowclass.c): at process start, every module the process default
+   context redirects a DLL name to, loaded by the static imports as the only
+   module of its name and providing window classes (its manifest's
+   <windowClass> entries -- Common Controls 6.0's comctl32.dll), gets the
+   names user32 holds for itself before its DllMain registers them. */
+void ExSxsPrepareAssemblyWindowClasses(void);
 
 /* The application manifest of an executable, chosen as Windows XP chooses it:
    an external "<image>.manifest" file beside the executable first, else the

@@ -117,3 +117,7 @@ ObReferenceObjectByName@32
 IoDriverObjectType DATA
 ZwQueryKey@20
 ProbeForRead@12
+DbgPrint
+_vsnprintf
+ZwOpenDirectoryObject@12
+ObGetObjectPointerCount@4
