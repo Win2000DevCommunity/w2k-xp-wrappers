@@ -1166,7 +1166,40 @@ As on Windows XP today: the three Adobe AIR payloads (Acrobat.com, Adobe AIR,
 Adobe Media Player) are refused by AIR 1.1 itself ("invalid package signature":
 their 2008 timestamp's chain is judged at today's date; with the clock set back
 to 2010 they install and run on Windows 2000), and After Effects warns that
-QuickTime is not installed.
+QuickTime is not installed. Also as on Windows XP: the installers attach to the
+console they are started from (AttachConsole) and reopen their output there
+without checking it, so started from a command prompt whose last command ended
+in `2>&1` -- cmd.exe is then left without its handle 7, which Windows XP's
+AttachConsole names as their standard output -- they end at once with
+0xC000000D (Windows XP SP3 shows "Adobe Setup has encountered a problem").
+Start them from Explorer, from a fresh command prompt, or after a command that
+does not end in `2>&1` (DEFERRED_LOWLEVEL.md B37).
+
+## InkBall from Windows XP Tablet PC Edition 2005
+
+InkBall, the Tablet PC Edition's pen game (1.7.2600.2180, the 2005 edition's),
+runs on Windows 2000 + ExWrapper as it is, with its ink platform: ink drawn with
+the mouse, the balls bouncing off it, as on Windows XP. Its files are
+Microsoft's and come from your own Tablet PC Edition 2005 media -- Disc 2,
+folder `CMPNENTS\TABLETPC\I386` (X: the disc's drive); Windows 2000's own
+`expand` takes them:
+
+    expand X:\CMPNENTS\TABLETPC\I386\INKBALL.EX_ "%SystemRoot%\system32\inkball.exe"
+    expand X:\CMPNENTS\TABLETPC\I386\WISPTIS.EX_ "%SystemRoot%\system32\wisptis.exe"
+    md "%CommonProgramFiles%\Microsoft Shared\Ink"
+    expand X:\CMPNENTS\TABLETPC\I386\INKOBJ.DL_ "%CommonProgramFiles%\Microsoft Shared\Ink\InkObj.dll"
+    expand X:\CMPNENTS\TABLETPC\I386\TABLETPC.CAB -F:TpcPs.dll "%CommonProgramFiles%\Microsoft Shared\Ink"
+    regsvr32 "%CommonProgramFiles%\Microsoft Shared\Ink\InkObj.dll"
+    regsvr32 "%CommonProgramFiles%\Microsoft Shared\Ink\TpcPs.dll"
+    "%SystemRoot%\system32\wisptis.exe" /regserver
+
+then start `inkball.exe`. With Office 2010 installed the ink platform is already
+there (Office brings the same InkObj.dll, TpcPs.dll and wisptis.exe for Windows
+XP): `inkball.exe` alone is enough. What it uses -- DirectDraw 7, GDI+ from the
+side-by-side store through Windows XP's system default activation context, the
+pen server's low-level mouse hook -- Windows 2000 + ExWrapper already has
+(DEFERRED_LOWLEVEL.md B41). Windows Vista's InkBall is a different program: it
+asks for Vista's game licensing.
 
 ## Implemented so far — kernel32 (validated on Windows 2000 + XP)
 

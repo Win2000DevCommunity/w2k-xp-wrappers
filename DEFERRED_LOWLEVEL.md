@@ -3308,12 +3308,44 @@ FOLDER without STREAM, the program's own file STREAM without FOLDER: 5 of 5 on W
 * **Photoshop's 11.0.1 update -- DONE.** The Adobe Update Installer, started through ExSpoof, installs it ("Adobe
   Photoshop CS4 11.0.1 - Installed successfully"); Photoshop's System Info reports 11.0.1 (11.0.1x20090218), and
   it opens, paints and closes as before.
-* **The installers' early exit with STATUS_INVALID_PARAMETER (0xC000000D) -- OPEN.** Seen twice: once with the CS4
-  installer (B35's runs) and once with the 11.0.1 update installer, each time the first Adobe installer started
-  after a restart. The update installer's own log (PDApp's pbs.log) stops right after "Called
-  CAdobeUpdateInstallerApp::InitInstance" -- before its engine's Main --, no Dr. Watson record was written (no
-  unhandled exception reached the debugger), and the run that followed under LTRACE and a third one without it went
-  through. Not understood yet; to be caught with gdb at NtTerminateProcess(0xC000000D) on a restart.
+* **The installers' early exit with STATUS_INVALID_PARAMETER (0xC000000D) -- EXPLAINED: Windows XP's own
+  behaviour, the same on Windows XP SP3; nothing for ExWrapper to change (2026-12-24).** Seen twice: once with the
+  CS4 installer (B35's runs) and once with the 11.0.1 update installer; the update installer's log (PDApp's
+  pbs.log) stopped right after "Called CAdobeUpdateInstallerApp::InitInstance", with no Dr. Watson record.
+  - *What the installers do.* Both Setup.exe programs -- the CS4 bootstrapper and the Adobe Update Installer, built
+    with Visual C++ 2005 and its C runtime linked in -- begin InitInstance with the usual idiom of a GUI program
+    that can report to a command prompt: `AttachConsole(ATTACH_PARENT_PROCESS)` (looked up with GetProcAddress),
+    and when it succeeds `_wfdopen(_open_osfhandle(GetStdHandle(STD_OUTPUT_HANDLE), _O_TEXT), L"w")` copied over
+    stdout (update installer 0x4016A2..0x4016FA, bootstrapper 0x42AEC9..0x42AF17). The descriptor is not checked:
+    when GetFileType of the standard output handle fails, `_open_osfhandle` answers -1 and the C runtime's
+    parameter check in `_wfdopen(-1)` ends the process -- `_invoke_watson` (update installer 0x494B69): a fake
+    exception record with code 0xC000000D to UnhandledExceptionFilter, then `TerminateProcess(GetCurrentProcess(),
+    0xC000000D)`. No exception is raised, so a debugger such as Dr. Watson sees none.
+  - *Why the handle is dead.* AttachConsole gives the attaching process the console's first three handles, 3, 7
+    and 11, as its standard handles -- Windows XP's SrvAttachConsole (winsrv 5.1.2600.5512 @ 0x75B7D3CB) copies
+    the parent's console data and inheritable handles slot for slot (ConsoleAddProcessRoutine) and writes 3, 7
+    and 0xB into the CONSOLE_INFO unconditionally; ExConsrv does the same (B14). cmd.exe -- Windows 2000's 5.0 and
+    Windows XP's 5.1 alike -- leaves its handle 7 closed after a command run with `> file 2>&1`: standard output
+    comes back as handle 11 and standard error as 15, and the next such command gives 7 back. A GUI program
+    started from that command prompt -- directly, or through ExSpoof, a console program that inherits the same
+    handles -- is told that its standard output is 7, which it does not have. Lab session 22 ran `dir ... >
+    startmenu.txt 2>&1` right before the update installer; the restart before it was a coincidence.
+  - *Reproduced at will, both systems.* A probe (a console program reporting GetFileType of handles 3..23, and the
+    same program linked as a GUI program reporting what AttachConsole gives it) after the same sequence of
+    commands -- a plain redirection, `> file 2>&1`, a pipe, `> nul`, `> nul 2>&1` -- gives the same layouts and the
+    same attach answers on Windows 2000 + ExWrapper and on Windows XP SP3, step for step (after `> file 2>&1`:
+    standard handles 3, 0xB, 0xF, handle 7 invalid; the attached child: 3, 7, 0xB with GetFileType(7) =
+    FILE_TYPE_UNKNOWN). The update installer through ExSpoof right after one `> file 2>&1` (session 38b) ends with
+    -1073741811; gdb at NtTerminateProcess(0xC000000D) shows the call from `_invoke_watson` (Setup.exe 0x494C4F)
+    reached from `_wfdopen` (0x4941EB). The same installer on Windows XP SP3, started from a command prompt
+    after one `> file 2>&1`: "Adobe Setup has encountered a problem and needs to close", exit -1073741811; after a
+    second one (handle 7 back): "Begin Adobe Update / UI mode: Full GUI" in the console and its Welcome page --
+    exactly as on Windows 2000 (four further restart cycles under gdb, the installer started right after logon
+    without that redirection: all normal).
+  - *Kept as Windows XP has it.* Giving the attached process other standard handles than XP's would be a change
+    of XP's AttachConsole; ATTACHC (test/attachconsoletest.c) already puts its own output back in slot 7 before it
+    checks, for the same reason. Start the installers from Explorer, from a fresh command prompt, or from a batch
+    whose last redirection before them does not end in `2>&1`; the lab batches do so.
 * **The installer.** Its own pages refuse Windows 2000 (Windows XP SP3 / Vista SP1): it runs through ExSpoof, which
   now gives its target ExKernel's side-by-side process creation (A30). Its silent mode needs a serial number, so the
   trial installs through the GUI only.
@@ -3514,6 +3546,56 @@ category) whose class is gone, that no registration waits in RunOnce, that the c
 2000's `drmclien.dll` and `drmstor.dll` are back byte for byte in system32 and dllcache, and -- against the clean
 image -- that the logging agent's class, AppID, interface and program id and DirectShow's ASF signature are as
 Windows had them and no DMO registry is left where Windows had none.
+
+### B41. InkBall from Windows XP Tablet PC Edition 2005 -- WORKS as it is, nothing for ExWrapper to add (2026-12-24)
+
+**What it is.** InkBall, the pen game of Windows XP Tablet PC Edition: you draw ink strokes with the pen -- or the
+mouse -- and the balls bounce off them into the holes of their colour. The 2005 edition's (SP2) files are on its
+Disc 2, `CMPNENTS\TABLETPC\I386` (read from the image archive.org keeps, en_win_xp_tabletpc_2005_disc2_vl.iso):
+`INKBALL.EX_` (inkball.exe 1.7.2600.2180), the Tablet PC ink objects `INKOBJ.DL_` (InkObj.dll 2.7.2600.2180,
+InkCollector / InkOverlay and the rest of the ink automation library), the pen input server `WISPTIS.EX_`
+(wisptis.exe 1.7.2600.2180) and, in `TABLETPC.CAB`, the ink platform's proxy/stub `TpcPs.dll` 1.0.2201.0. How XP sets
+them up, from Disc 1's `I386\TABLETPC.IN_` (tabletpc.inf, read) and its optional-component handler `TABLETOC.DL_`:
+inkball.exe and wisptis.exe into system32, InkObj.dll and TpcPs.dll into `%CommonProgramFiles%\Microsoft
+Shared\Ink`, the ink classes and interfaces registered (the INF's TPG.reg and complete.reg carry what the two DLLs'
+own registration writes), and `wisptis.exe /regserver` run by tabletoc.dll.
+
+**What it needs, and why it runs.** `tools/xp_program_import_audit.py` over inkball.exe, InkObj.dll, TpcPs.dll,
+wisptis.exe (and tabsrv.dll, InkEd.dll, InkDiv.dll, the recognizers): not one static or delay-loaded import missing
+on Windows 2000 + ExWrapper. InkBall draws with DirectDraw 7 (`DirectDrawCreateEx`, Windows 2000's DirectX 7);
+InkObj.dll imports gdiplus.dll without a manifest of its own and gets the GDI+ assembly from the side-by-side store
+through Windows XP's system default activation context, as on XP (B2); it also needs msvcp60.dll and atl.dll (both
+present). The mouse reaches the ink through wisptis.exe, an out-of-process COM server started for the ink
+collector: a low-level mouse hook (`SetWindowsHookExW(WH_MOUSE_LL)` at 0x0100F2EC) turns the mouse into the
+"Mouse" tablet's packets, which InkObj in InkBall's process collects and renders; InkObj watches InkBall's window
+with a WH_CALLWNDPROC hook of its thread. Windows 2000 has each of these.
+
+**Setting it up** (from your own Tablet PC Edition 2005 Disc 2; X: the disc's drive), in a command prompt -- Windows
+2000's own `expand` takes these files and the cabinet:
+
+    expand X:\CMPNENTS\TABLETPC\I386\INKBALL.EX_ "%SystemRoot%\system32\inkball.exe"
+    expand X:\CMPNENTS\TABLETPC\I386\WISPTIS.EX_ "%SystemRoot%\system32\wisptis.exe"
+    md "%CommonProgramFiles%\Microsoft Shared\Ink"
+    expand X:\CMPNENTS\TABLETPC\I386\INKOBJ.DL_ "%CommonProgramFiles%\Microsoft Shared\Ink\InkObj.dll"
+    expand X:\CMPNENTS\TABLETPC\I386\TABLETPC.CAB -F:TpcPs.dll "%CommonProgramFiles%\Microsoft Shared\Ink"
+    regsvr32 "%CommonProgramFiles%\Microsoft Shared\Ink\InkObj.dll"
+    regsvr32 "%CommonProgramFiles%\Microsoft Shared\Ink\TpcPs.dll"
+    "%SystemRoot%\system32\wisptis.exe" /regserver
+
+then start `inkball.exe`. A machine with Office 2010 already has the ink platform: Office installs the same
+InkObj.dll 2.7.2600.2180, TpcPs.dll 1.0.2201.0 and wisptis.exe for Windows XP (its "WISPHidden" feature; "Office
+2010: Office's ink components", below), so there `inkball.exe` alone is enough. To take it away: `wisptis.exe /unregserver`,
+`regsvr32 /u` of the two DLLs, then delete the four files (not on a machine where Office installed them).
+
+**Validated.** Lab sessions 39-40 (Windows 2000 SP4 + Rollup 1 + ExWrapper, the current package): InkBall starts,
+its levels play, ink strokes drawn with the mouse appear and the balls bounce off them; on a first start right
+after the setup, after restarts, and under LTRACE (no exception, no failed load; InkObj, GDI+ from WinSxS, TpcPs and
+Direct3D's D3DIM700 in InkBall, HID and SetupAPI in wisptis.exe). Session 40b took a machine's earlier ink platform
+away first (wisptis /unregserver, the DLLs unregistered, the files and the Ink folder deleted) and set InkBall up
+with exactly the commands above from the disc's own files. The same files set up the same way on Windows XP SP3
+(the reference VM, not the Tablet PC Edition): the same game, the same strokes. Its board is taller than an
+800 x 600 screen on both systems (made for the Tablet PCs' 1024 x 768). Windows Vista's InkBall (6.0) is another
+program: it asks for Vista's game licensing (B11).
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
