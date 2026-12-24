@@ -12,6 +12,21 @@ at all:
     drivers\http.sys  its kernel half, the HTTP driver (5.1.2600.5512)
     msctf.dll     Windows XP's Text Services Framework (5.1.2600.5512)
     bthprops.cpl  Windows XP's Bluetooth API and its applet (5.1.2600.5512)
+  and the Windows Media Format runtime (Windows Media Format 9 Series, XP SP3:
+  9.0.0.4503), as Windows XP's wmfsdk.inf sets it up:
+    wmvcore.dll   the Format SDK; wmasf.dll, wmidx.dll, wmnetmgr.dll,
+                  laprxy.dll, logagent.exe -- its ASF code, indexer, network
+                  manager, license acquisition proxy and logging agent
+    qasf.dll      DirectShow's Windows Media ASF filters and DMO Wrapper
+    wmvdmod.dll, wmadmod.dll, wmsdmod.dll, wmspdmod.dll, mpg4dmod.dll,
+    mp4sdmod.dll, mp43dmod.dll    the decoders (DirectX Media Objects)
+    wmvdmoe2.dll, wmadmoe.dll, wmsdmoe.dll, wmsdmoe2.dll, wmspdmoe.dll
+                  the encoders
+    msdmo.dll     the DMO runtime (6.5.2600.5512)
+    drmv2clt.dll  the Windows Media DRM client 7+
+    drmclien.dll, drmstor.dll  the DRM client and license store wmvcore.dll
+                  imports -- these two replace Windows 2000's own (1.1, 4.1)
+    wmerror.dll, asferror.dll  the Windows Media and ASF error messages
 
 Why: Office 2010's ink components -- the Tablet PC ink objects in Common Files\
 Microsoft Shared\INK (INKOBJ.DLL, INKDIV.DLL) and the pen input service
@@ -35,7 +50,12 @@ httpapi.dll and http.sys (the kernel routines http.sys imports and Windows
 once a text service is registered -- Office 2010 registers one. Adobe Device
 Central CS4's Bluetooth plug-in imports bthprops.cpl's radio enumeration,
 which answers as Windows XP does on a machine without a Bluetooth radio.
-tools/xp_system_payload.py describes each file in full.
+Every program that reads or writes Windows Media files through the Format SDK
+needs the Windows Media Format runtime -- After Effects CS4's Windows Media
+importer (WMImport.AEX imports wmvcore.dll), Adobe Media Encoder's WMV
+exporter, Windows XP-era editors and games with WMV cut-scenes; Windows 2000
+has none of it, and its Windows Media Player 6.4-era DRM client lacks what
+wmvcore.dll imports. tools/xp_system_payload.py describes each file in full.
 
 The installer copies this folder's files (its xpsys\ payload) into system32 as
 shared files: a copy of the same or a newer version that another program
@@ -48,6 +68,14 @@ version ExWrapper counted (a program that replaced it without counting itself
 made it its own). With faultrep.dll it
 also registers the event sources Windows XP names it for ("Application Error",
 "Application Hang", "System Error") when the machine has none of that name.
+The Windows Media Format runtime is one unit: the installer registers its
+codecs, Format SDK, ASF filters and DRM client and writes the Format SDK's
+codec lists as XP's wmfsdk.inf does, and replaces Windows 2000's own
+drmclien.dll and drmstor.dll with XP's as a service pack replaces a protected
+file (the uninstaller puts Windows 2000's back); a runtime another program
+installed -- Windows Media Player 9 Series for Windows 2000, a Format runtime
+redistributable -- is left exactly as it is, and so is the DMO runtime of a
+DirectX redistributable.
 
 NOT redistributed here: these are Microsoft's files. Fill this folder from your own
 Windows XP SP3 (x86) media with:
@@ -59,6 +87,8 @@ expected release). Without them the package still builds and installs; only
 Office's ink components then miss msvcp60.dll and faultrep.dll, Outlook and
 SharePoint Workspace cannot show their password prompt, PowerPoint does not
 start for want of Direct3D 9, WCF's registration and WPF's text input miss the
-HTTP Server API and the Text Services Framework, and Device Central's Bluetooth
-plug-in does not load (install the files from another Microsoft package that
-carries them, or copy XP's into system32).
+HTTP Server API and the Text Services Framework, Device Central's Bluetooth
+plug-in does not load, and no program finds a Windows Media Format runtime
+(install the files from another Microsoft package that carries them -- for
+Windows Media, Windows Media Player 9 Series for Windows 2000 --, or copy XP's
+into system32).

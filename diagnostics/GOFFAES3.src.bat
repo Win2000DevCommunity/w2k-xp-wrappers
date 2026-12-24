@@ -241,6 +241,13 @@ rem     suspended copy of itself with the device request and checks what its
 rem     \KnownDlls opens give (CC6TEST above covers ExKernel's own naming)
 if exist %SRC%\KDLLTEST.EXE %SRC%\KDLLTEST.EXE
 if exist %SRC%\KDLLTEST.EXE echo GAES3-KDLLTEST-RC=%errorlevel% >COM1
+rem     the Windows Media Format runtime the installer set up from the XP
+rem     media (wmfsdk.inf's files and registrations, Windows XP's DRM client
+rem     in place of Windows 2000's): WMFTEST writes a clip with the Format
+rem     SDK's writer and reads it back (After Effects CS4's Windows Media
+rem     importer and Adobe Media Encoder's WMV exporter need the runtime)
+if exist %SRC%\WMFTEST.EXE %SRC%\WMFTEST.EXE
+if exist %SRC%\WMFTEST.EXE echo GAES3-WMFTEST-RC=%errorlevel% >COM1
 rem     Windows XP's WS_EX_COMPOSITED through the installed user32.dll
 rem     (-> ExUser): Chrome 49's bubbles and pop-ups are created with it
 if exist %SRC%\COMPOSIT.EXE %SRC%\COMPOSIT.EXE

@@ -39,8 +39,12 @@ machine is not as Windows had it before ExWrapper:
       ExNtos.sys) is gone from system32\\drivers;
     * the Windows XP system files the install added (the package's xpsys\\
       payload: msvcp60.dll, faultrep.dll, dwwin.exe, dumprep.exe, credui.dll,
-      d3d9.dll, d3d8.dll, d3d8thk.dll) are gone from system32, and so are their
-      SharedDLLs counts;
+      d3d9.dll, d3d8.dll, d3d8thk.dll, the Windows Media Format runtime, ...)
+      are gone from system32, and so are their SharedDLLs counts -- but for
+      the two the payload put in place of Windows 2000's own (the Windows
+      Media DRM client, drmclien.dll and drmstor.dll), which must be Windows
+      2000's copies again (with --reference-image: byte for byte, in system32
+      and dllcache);
     * no file a replacement leaves beside its target (*.exnew, *.exwold,
       *.exwold1-9, *.new, *.cachenew) remains in system32 or its dllcache;
     * %ProgramFiles%\\ExWrapper is gone (the folder's real name is read from
@@ -52,6 +56,23 @@ machine is not as Windows had it before ExWrapper:
       installed from): Windows' own Windows Installer files are back, byte for
       byte, in system32 and dllcache, and the message resource the install
       added (MSIMSG.DLL.MUI) is gone;
+  registry, SOFTWARE hive, the classes:
+    * no COM class (CLSID\\*\\InprocServer32 or LocalServer32) names a file of
+      the package's xpsys\\ payload that is no longer in system32 -- the
+      registrations of the Windows Media Format runtime's codecs, Format SDK,
+      ASF filters and DRM client went with their files;
+    * no DirectX Media Object stays listed (DirectShow\\MediaObjects) whose
+      class is no longer registered;
+    * no registration the install queued for a restart is still waiting in
+      RunOnce (ExWrapperRegister_*, ExWrapperRegisterWindows_*: the ones that
+      register Windows 2000's own DRM client again run at the logon after the
+      uninstall's restart);
+    * with --reference-image: what the runtime's registration takes over of
+      Windows 2000's own is as Windows had it again -- Windows Media Player
+      6.4's logging agent (class, AppID, interface, program id: Windows 2000's
+      logagent.exe registers itself again) and DirectShow's ASF signature (the
+      source filter it names) --, and no DMO registry is left where Windows
+      had none;
   registry, SOFTWARE hive, against --reference-image:
     * the AeDebug key's Debugger and Auto are the values Windows had (the
       uninstall puts back what the install recorded);
@@ -105,6 +126,33 @@ SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # The Windows Installer files the install replaces (backing up Windows' own), and
 # the one it adds.
 WINDOWS_INSTALLER_FILES = ("msi.dll", "msiexec.exe", "msihnd.dll", "msimsg.dll", "msisip.dll")
+# The payload's files that replace Windows 2000's own (the Windows Media DRM
+# client; installer Section 10c/10d): the uninstall puts Windows' copies back.
+XP_REPLACES_WINDOWS_FILES = ("drmclien.dll", "drmstor.dll")
+# The Format SDK's lists of codecs the install writes while it holds the
+# Windows Media Format runtime (HKCR\Windows Media\WMSDK).
+WINDOWS_MEDIA_CLASSES_KEY = "Classes\\Windows Media"
+RUNONCE_KEY = "Microsoft\\Windows\\CurrentVersion\\RunOnce"
+# What the Windows Media Format runtime's registration takes over of Windows
+# 2000's own (installer Section 10c, "What the runtime's registration takes
+# over"), which the uninstall gives back: Windows Media Player 6.4's logging
+# agent (its class, AppID, interface and program id) and the interface's proxy
+# (laprxy.dll's PSFactoryBuffer, its server path exactly as Windows 2000's
+# setup wrote it) and DirectShow's ASF signature; and the DMO registry, which a
+# Windows 2000 without DirectX 8 has not.
+WINDOWS_MEDIA_TAKEN_OVER_KEYS = (
+    "Classes\\CLSID\\{07A774A0-6047-11D1-BA20-006097D2898E}",
+    "Classes\\CLSID\\{07A774A0-6047-11D1-BA20-006097D2898E}\\LocalServer32",
+    "Classes\\AppID\\{F808DF63-6049-11D1-BA20-006097D2898E}",
+    "Classes\\Interface\\{F808DF6F-6049-11D1-BA20-006097D2898E}",
+    "Classes\\Interface\\{F808DF6F-6049-11D1-BA20-006097D2898E}\\ProxyStubClsid32",
+    "Classes\\CLSID\\{F808DF6F-6049-11D1-BA20-006097D2898E}",
+    "Classes\\CLSID\\{F808DF6F-6049-11D1-BA20-006097D2898E}\\InprocServer32",
+    "Classes\\LogAgent.LogAgent.1\\CLSID",
+    "Classes\\Media Type\\{e436eb83-524f-11ce-9f53-0020af0ba770}\\{6B6D0801-9ADA-11d0-A520-00A0D10129C0}",
+)
+DMO_REGISTRY_KEY = "Classes\\DirectShow"
+RUNONCE_PREFIXES = ("exwrapperregister_", "exwrapperregisterwindows_")
 WINDOWS_INSTALLER_ADDED = "MSIMSG.DLL.MUI"
 # Where crypt32 keeps the algorithm entries registered on the machine, and the
 # key names of the ten of Windows XP SP3's the install registers there
@@ -253,6 +301,49 @@ def name_space_entries(system_hive, control_set):
             for entry in sorted(entries.subkeys(), key=lambda key: key.name())]
 
 
+def key_values(hive, path):
+    """A key's values as {lower-case name: value} -- text compared without
+    letter case, as Windows compares the paths and GUIDs it holds --, or None
+    when the key is not there."""
+    key = open_key(hive, path)
+    if key is None:
+        return None
+    values = {}
+    for value in key.values():
+        try:
+            data = value.value()
+        except Exception:                                        # noqa: BLE001
+            data = None
+        values[value.name().lower()] = data.lower() if isinstance(data, str) else data
+    return values
+
+
+def system32_server_file(target, windows):
+    """The lower-case file name a COM class's server registration names when
+    that file is in system32 -- a full path into the Windows folder's system32
+    (any drive letter; %SystemRoot% or %windir% expanded), or a bare file name,
+    which the loader looks for there --, else None. A program server's command
+    line ("<path>" /Automation) counts by its program."""
+    text = target.strip()
+    if text.startswith('"'):
+        text = text[1:].split('"')[0]
+    else:
+        text = text.split(" /")[0].split(" -")[0]
+    for variable in ("%systemroot%", "%windir%"):
+        if text.lower().startswith(variable):
+            text = windows + text[len(variable):]
+    if len(text) > 2 and text[1] == ":":
+        text = text[2:]
+    parts = [part for part in text.replace("/", "\\").split("\\") if part]
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return parts[0].lower()
+    if [part.lower() for part in parts[:-1]] == [windows.lower(), "system32"]:
+        return parts[-1].lower()
+    return None
+
+
 def open_disk_image(path):
     """A readable, seekable handle on the disk an image file holds: a raw image
     as it is; a qcow2 overlay -- a master switched to the multiprocessor
@@ -365,13 +456,55 @@ def main():
         xpsys_dir = os.path.join(arguments.package, "xpsys")
         shared_dlls = open_key(software_hive, "Microsoft\\Windows\\CurrentVersion\\SharedDLLs")
         shared_entries = [value.name().lower() for value in shared_dlls.values()] if shared_dlls else []
+        payload_names = []
         for name in sorted(os.listdir(xpsys_dir)) if os.path.isdir(xpsys_dir) else []:
-            if not name.lower().endswith((".dll", ".exe")):
+            if not name.lower().endswith((".dll", ".exe", ".cpl")):
                 continue
-            if volume.exists(*system32, name):
-                finding("LEFT: system32\\%s" % name)
+            payload_names.append(name.lower())
             if any(entry.endswith("\\system32\\" + name.lower()) for entry in shared_entries):
                 finding("LEFT: SharedDLLs count for system32\\%s" % name)
+            if name.lower() in XP_REPLACES_WINDOWS_FILES:
+                continue                     # Windows 2000's own copy is back: compared below
+            if volume.exists(*system32, name):
+                finding("LEFT: system32\\%s" % name)
+
+        # ---- the classes the payload's COM servers registered ----
+        classes = open_key(software_hive, "Classes\\CLSID")
+        registered_classes = set()
+        for class_key in classes.subkeys() if classes else []:
+            registered_classes.add(class_key.name().lower())
+            for server_kind in ("InprocServer32", "LocalServer32"):
+                try:
+                    server = class_key.subkey(server_kind)
+                except Registry.RegistryKeyNotFoundException:
+                    continue
+                target = (value_of(server, "") or value_of(server, "(default)") or "")
+                file_name = system32_server_file(target, windows)
+                if file_name in payload_names and file_name not in XP_REPLACES_WINDOWS_FILES and \
+                        not volume.exists(*system32, file_name):
+                    finding("LEFT: class %s (%s) registered to %s, which is gone" % (
+                        class_key.name(), server_kind, target))
+        # A DirectX Media Object is listed under its class's GUID written without
+        # braces (msdmo!DMORegister); "Categories" holds the lists by category.
+        media_objects = open_key(software_hive, "Classes\\DirectShow\\MediaObjects")
+        for media_object in media_objects.subkeys() if media_objects else []:
+            guid = media_object.name().strip("{}").lower()
+            if guid == "categories" or len(guid) != 36:
+                continue
+            if "{" + guid + "}" not in registered_classes:
+                finding("LEFT: DirectX Media Object %s (%s) listed, its class gone" % (
+                    media_object.name(), value_of(media_object, "") or value_of(media_object, "(default)")))
+        categories = open_key(software_hive, "Classes\\DirectShow\\MediaObjects\\Categories")
+        for category in categories.subkeys() if categories else []:
+            for member in category.subkeys():
+                guid = member.name().strip("{}").lower()
+                if len(guid) == 36 and "{" + guid + "}" not in registered_classes:
+                    finding("LEFT: DirectX Media Object %s listed in category %s, its class gone" % (
+                        member.name(), category.name()))
+        run_once = open_key(software_hive, RUNONCE_KEY)
+        for value in run_once.values() if run_once else []:
+            if value.name().lower().startswith(RUNONCE_PREFIXES):
+                finding("LEFT: RunOnce %s = %r (never ran)" % (value.name(), value.value()))
         for folder in (system32, system32 + ("dllcache",)):
             for name in volume.names(*folder):
                 if name.lower().endswith(REPLACEMENT_SUFFIXES):
@@ -410,7 +543,7 @@ def main():
             with open_disk_image(arguments.reference_image) as reference_handle:
                 reference = Volume(reference_handle)
                 reference_windows = reference.windows_folder()
-                for name in WINDOWS_INSTALLER_FILES:
+                for name in WINDOWS_INSTALLER_FILES + XP_REPLACES_WINDOWS_FILES:
                     for folder in (("system32",), ("system32", "dllcache")):
                         original = reference.read(reference_windows, *folder, name)
                         present = volume.read(windows, *folder, name)
@@ -448,6 +581,23 @@ def main():
                 if ae_debug_values != reference_ae_debug_values:
                     finding("DIFFERS: AeDebug %r (Windows had %r)" % (ae_debug_values, reference_ae_debug_values))
 
+                # ---- the Format SDK's lists of codecs, against the clean image ----
+                if (open_key(software_hive, WINDOWS_MEDIA_CLASSES_KEY) is not None and
+                        open_key(reference_hive, WINDOWS_MEDIA_CLASSES_KEY) is None):
+                    keys = open_key(software_hive, WINDOWS_MEDIA_CLASSES_KEY)
+                    finding("LEFT: registry key SOFTWARE\\%s (subkeys %s)" % (
+                        WINDOWS_MEDIA_CLASSES_KEY, [key.name() for key in keys.subkeys()]))
+
+                # ---- what the Windows Media Format runtime's registration took over, against the clean image ----
+                for path in WINDOWS_MEDIA_TAKEN_OVER_KEYS:
+                    expected = key_values(reference_hive, path)
+                    present = key_values(software_hive, path)
+                    if present != expected:
+                        finding("DIFFERS: SOFTWARE\\%s %r (Windows had %r)" % (path, present, expected))
+                if open_key(software_hive, DMO_REGISTRY_KEY) is not None and \
+                        open_key(reference_hive, DMO_REGISTRY_KEY) is None:
+                    finding("LEFT: registry key SOFTWARE\\%s" % DMO_REGISTRY_KEY)
+
                 # ---- NLA's all-users friendly names, against the clean image ----
                 if (open_key(software_hive, NLA_FRIENDLY_NAMES_KEY) is not None and
                         open_key(reference_hive, NLA_FRIENDLY_NAMES_KEY) is None):
@@ -461,9 +611,11 @@ def main():
                 if name_spaces != reference_name_spaces:
                     finding("DIFFERS: Winsock's name space catalog %r (Windows had %r)" % (
                         [entry[1] for entry in name_spaces], [entry[1] for entry in reference_name_spaces]))
-            print("NOTE: Windows Installer files, CLSID_WbemLocator's registration, crypt32's registered "
-                  "algorithm entries, the AeDebug crash handler, NLA's friendly names key and Winsock's name "
-                  "space catalog compared with %s" % os.path.basename(arguments.reference_image))
+            print("NOTE: Windows Installer files, the Windows Media DRM client, CLSID_WbemLocator's "
+                  "registration, crypt32's registered algorithm entries, the AeDebug crash handler, the Format "
+                  "SDK's codec lists, Windows Media Player 6.4's logging agent, DirectShow's ASF signature and "
+                  "DMO registry, NLA's friendly names key and Winsock's name space catalog compared with %s"
+                  % os.path.basename(arguments.reference_image))
 
     image_handle.close()
     if findings:

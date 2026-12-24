@@ -3334,13 +3334,15 @@ FOLDER without STREAM, the program's own file STREAM without FOLDER: 5 of 5 on W
   - The Known DLL rule had stopped working for every process ExKernel names (A30's records were keyed by a process
     id that Windows 2000 gives only at the first thread): fixed in A30.
   Not a Windows 2000 matter: "QuickTime functions will be disabled" (QuickTime is not installed -- the same message
-  on Windows XP without it). **OPEN:** its Windows Media importer, `Plug-ins\Format\WMImport.AEX`, cannot load
-  ("could not be loaded (126)", once per start): it imports WMVCore.DLL, the Windows Media Format runtime that every
-  Windows XP has (9.0.0.4503 in SP3) and Windows 2000 does not. Microsoft's Windows Media Format 9 Series Runtime
-  and Windows Media Player 9 Series install it on Windows 2000; ExWrapper taking it from the user's own Windows XP
-  SP3 media (wmvcore.dll, wmasf.dll, wmidx.dll, drmclien.dll, msdmo.dll and the DMO codecs, registered as XP's setup
-  registers them) is the next step -- `tools/xp_program_import_audit.py` finds every function they import present on
-  Windows 2000 + ExWrapper.
+  on Windows XP without it).
+  - Its Windows Media importer, `Plug-ins\Format\WMImport.AEX`, could not load ("could not be loaded (126)", once
+    per start): it imports WMVCore.DLL, the Windows Media Format runtime that every Windows XP has (9.0.0.4503 in
+    SP3) and Windows 2000 does not. The installer now sets Windows XP's runtime up from the user's own XP SP3 media,
+    as XP's wmfsdk.inf does (B40). With it After Effects lists "Windows Media (*.wmv;*.wma;*.asf;*.asx)" among its
+    import types, imports a Windows Media Video 8 clip (320 x 240, 29.97 fps, 44.1 kHz stereo -- the frames and the
+    sound as made), builds a composition from it, renders it with the "Windows Media" output module (Windows Media
+    Video 9 and Windows Media Audio, "Done", 23 seconds) and imports that file back (15 fps, 48 kHz stereo);
+    AfterFX.exe has system32's WMVCore.DLL, Windows XP's DRMClien.DLL and wmvdmod.dll loaded.
 
 ### B38. The window classes a side-by-side assembly provides for its process: Common Controls 6.0's own Button, Edit, Static, ListBox, ComboBox, ComboLBox and ScrollBar -- DONE (ExKernel, 2026-12-24)
 **Symptom.** With A30 a program whose manifest asks for Common Controls 6.0 gets comctl32 6.0, yet its buttons,
@@ -3422,6 +3424,96 @@ a policy module under system32): 109,474 checks in all, none failing. The runnin
 DllMain: in a presented process ExCompat later presents the registry's record of it (B31), which had made the
 "running system" of such a process Windows 2000 SP3 -- VERSIONT /given reads the true one from its parent's PEB.
 Notepad, After Effects CS4 and Photoshop CS4, given Windows XP SP3, name My Documents in their file dialogs again.
+
+### B40. The Windows Media Format runtime, set up from the user's Windows XP SP3 media as XP's wmfsdk.inf does -- DONE (installer, 2026-12-24)
+
+**Why.** Windows 2000 has no Windows Media Format runtime at all: no `wmvcore.dll` (the Format SDK: `WMCreateWriter`,
+`WMCreateSyncReader`, `WMCreateProfileManager`, ...), no Windows Media codecs as DirectX Media Objects, no DMO runtime
+(`msdmo.dll`, DirectX 8's), and a Windows Media DRM client of the Windows Media Player 6.4 era -- `drmclien.dll`
+1.1.0.3917 and `drmstor.dll` 4.1.0.3917 -- that lacks what `wmvcore.dll` imports (`drmclien` ordinals 18-20; Windows
+XP's exports 31 functions, Windows 2000's 15). Every program that reads or writes Windows Media files through the
+Format SDK finds nothing: After Effects CS4's importer (`WMImport.AEX` imports `WMVCore.DLL`), Adobe Media Encoder's
+WMV exporter, editors and games of the XP era. Windows XP sets the runtime up in `wmfsdk.inf` (copied from the XP SP3
+CD's `I386\WMFSDK.IN_` and read): it copies the Format SDK and its parts, the codecs and -- "Downlevel", where
+DirectX 8 has not put it -- `msdmo.dll` into system32; registers, from RunOnce after the restart, the network manager,
+each codec (whose `DllRegisterServer` calls `msdmo!DMORegister`: `HKCR\DirectShow\MediaObjects`, keys named by the
+class GUID without braces), the license acquisition proxy, the logging agent (`logagent.exe /RegServer`) and the
+Format SDK; and writes the Format SDK's codec lists (`Reg.Codecs`: `HKCR\Windows Media\WMSDK\AudioEncode` -- wave
+format tags 10, 304, 353, 354, 355 -- and `VideoEncode` -- MSS1, MSS2, MP4S, WMV1, WMV2, WMV3, WMVP --, each an empty
+string, and the empty `AudioDecode` / `VideoDecode`). `syssetup.inf` registers `qasf.dll` (DirectShow's ASF reader and
+writer and the DMO Wrapper filter) and the DRM files; `wmp.inf` registers `drmv2clt.dll`.
+
+**How.** `tools/xp_system_payload.py` takes the 25 files from the user's own XP SP3 media (each checked to be of the
+Windows Media Format 9 Series release, 9.0.0.45xx; `msdmo.dll` 6.5.2600.5512): `wmvcore`, `wmasf`, `wmidx`,
+`wmnetmgr`, `laprxy`, `logagent.exe`, `qasf`, the decoders `wmvdmod`, `wmadmod`, `wmsdmod`, `wmspdmod`, `mpg4dmod`,
+`mp4sdmod`, `mp43dmod`, the encoders `wmvdmoe2`, `wmadmoe`, `wmsdmoe`, `wmsdmoe2`, `wmspdmoe`, `msdmo`, `drmv2clt`,
+`drmclien`, `drmstor`, and the error messages `wmerror`, `asferror` (in the media's language). The installer
+(`modules/exsetupgui/exwrapsetup.c`, Section 10c "The Windows Media Format runtime") treats them as ONE unit:
+* a Format SDK in system32 that ExWrapper does not hold is another program's runtime -- Windows Media Player 9 Series
+  for Windows 2000 or a Format runtime redistributable (Microsoft's own Windows 2000 builds of the same code), or
+  Windows Media Player 7.1's -- and the whole unit is left exactly as it is (Windows XP's copies need the augmented
+  system DLLs; updating that program's files would leave it broken after an uninstall, the reason the Direct3D
+  runtime is left to its owner); so is a DMO runtime another program put there (DirectX 8.1 / 9.0c for Windows 2000);
+* otherwise the files go into system32 as shared files (SharedDLLs, the version counted), and once every file is in
+  place the COM servers are registered in wmfsdk.inf's order (`kXpComServers`): at once when they load (an upgrade),
+  else from RunOnce after the restart (a program server, `logagent.exe`, always from RunOnce); the codec lists are
+  written as `Reg.Codecs` writes them ("XpWmfCodecLists" in the install record);
+* `drmclien.dll` and `drmstor.dll` are Windows 2000's own, protected copies (Windows File Protection lists them in
+  `sfcfiles.dll`; `laprxy.dll` and `logagent.exe` it lists only under `%ProgramFiles%\Windows Media Player`, so their
+  system32 copies are not protected). Windows XP's replace them as a service pack replaces a protected file (Section
+  10d): their hashes join this installation's catalog (`exwrapsys.cat`), they go in with the augmented system DLLs
+  (`ReplaceSystemDll`: WFP's cache, a live swap or a boot-time one), Windows 2000's copies are backed up, each is
+  recorded with its fingerprint ("Fingerprint.<name>") and registered after the restart (wmp.inf's
+  `regsvr32 drmstor.dll / drmclien.dll`). Windows XP's export ordinals 1-10 under the same names as Windows 2000's
+  (`DllMain`, `CanDecrypt`, `Decrypt`, `RequestLicense`, ...), which Windows 2000's `dxmasf.dll` and `drmstor.dll`
+  import by ordinal, so Windows Media Player 6.4 keeps working with them;
+* three registrations take over something Windows 2000 already has -- found by comparing a whole registry before
+  the install with the same machine after install and uninstall (the first uninstall check of the runtime, run 110,
+  found all three left behind): Windows Media Player 6.4 registers its own `logagent.exe` and `laprxy.dll` (in the
+  Windows Media Player folder) -- the class XP's takes, `{07A774A0-6047-11D1-BA20-006097D2898E}`, its AppID and program
+  ids, and the ILogAgent interface whose proxy is Windows 2000's `laprxy.dll` --, and XP's `logagent.exe /UnregServer`
+  and `laprxy.dll`'s unregistration delete the class, its AppID, the program ids and the interface; `qasf.dll` names its WM ASF Reader in
+  DirectShow's ASF signature (`HKCR\Media Type\{e436eb83-...}\{6B6D0801-...}`, Windows 2000's `dxmasf.dll` source
+  before) and its unregistration leaves the signature naming a class that is gone; the codecs' `DMORegister` creates
+  `HKCR\DirectShow\MediaObjects` and its category keys, which `DMOUnregister` leaves. Before the first registration
+  the installer records the paths Windows 2000's logging agent and its proxy are registered under, the signature key
+  (its name as written and every value) and whether a DMO registry existed ("XpWmfPrior*", "WindowsOwnServer.<file>";
+  kept by upgrades);
+* the uninstall unregisters every departing COM server first -- in the reverse order, while everything it runs on is
+  still in place: a codec's `DllUnregisterServer` needs the DMO runtime, the Format SDK's needs Windows XP's DRM
+  client -- and Windows XP's DRM client itself; after XP's logging agent and proxy are unregistered Windows 2000's
+  register themselves again (`"<path>" /RegServer`, the proxy's `DllRegisterServer`, as its own setup did; the second
+  uninstall check, run 111, found the ILogAgent interface still missing until the proxy was restored too) and each
+  class's server value is written back exactly as Windows 2000's setup wrote it (run 112: the proxy's own
+  registration writes its path without the quotes Windows 2000's setup put around it), after
+  `qasf.dll` the ASF signature is written back as it
+  was (unless something else changed it since), and once the codecs are gone the DMO registry's keys ExWrapper's
+  registration created go when empty; it removes the codec lists, puts Windows 2000's `drmclien.dll` and
+  `drmstor.dll` back (only while system32 holds the very files the install put there, by their fingerprints) and
+  registers them again after the restart, as Windows 2000's `syssetup.inf` does; then the files go.
+
+**Validation.** `test/wmftest.c` (WMFTEST, in the acceptance run) writes a two-second clip -- 320 x 240 pictures, red
+then blue with a moving white block, and a 1 kHz tone -- with the Format SDK's writer under the system profile
+"Windows Media Video 8 for Local Area Network (256 Kbps)" (`{BBC75500-33D2-4466-B86B-122B201CC9AE}`, as XP's
+`wmvcore.dll` names it), so the encoder DMOs are found through their registration, and reads it back with the
+synchronous reader as RGB24 pictures and PCM sound: on the Windows XP SP3 reference 11/11 (60 pictures, the middle of
+an early one r=209 g=30 b=28, of a late one r=29 g=31 b=209, 65,536 sample frames, mean level 5840, a 23,054-byte
+file); on Windows 2000 + ExWrapper after the installer's upgrade and restart the same 11/11, every number identical,
+with `C:\WINNT\system32\DRMClien.DLL` -- Windows XP's -- loaded; likewise in upgrade acceptance runs #110-#113 (all 74
+suites passing), whose uninstall checks end, from run 113, "the machine is as Windows had it" -- the whole registered
+class tree identical to the machine before the install but for what the Office tests themselves register. (A picture identical to the previous one is stored as
+none, and the reader returns none for it: the moving block keeps every picture new.) After Effects CS4 imports and
+exports Windows Media files (B37). qasf.dll's registration makes the ASF byte pattern name the WM ASF Reader in
+DirectShow (`HKCR\Media Type\{e436eb83-...}\{6B6D0801-...}`: `{187463A0-5BB7-11D3-ACBE-0080C75E246E}` in place of
+Windows 2000's `dxmasf.dll` source, as on Windows XP); Windows 2000's own Windows Media Player 6.4 (`mplayer2.exe`)
+answers as it did before the runtime came, compared on the same image with and without it: a Windows Media Audio
+file reaches the audio renderer ("no audio hardware" on the lab machine, which has none), and Windows Media Video 7
+and 8 clips are "no suitable decompressor" in both cases (Windows 2000's DirectShow did not play them before either). The uninstall check (`harness/uninstall_offline_check.py`) also checks that no COM
+class names a payload file of system32 that is gone, that no DirectX Media Object stays listed (by itself or in a
+category) whose class is gone, that no registration waits in RunOnce, that the codec lists are gone, that Windows
+2000's `drmclien.dll` and `drmstor.dll` are back byte for byte in system32 and dllcache, and -- against the clean
+image -- that the logging agent's class, AppID, interface and program id and DirectShow's ASF signature are as
+Windows had them and no DMO registry is left where Windows had none.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

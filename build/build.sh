@@ -555,6 +555,17 @@ clang $CFLAGS ../test/knowndlltest.c -o knowndlltest.obj
 lld-link $LDEXE knowndlltest.obj kernel32.lib /out:knowndlltest.exe
 PES="$PES knowndlltest.exe"
 
+echo "== wmftest.exe (on-target test of the Windows Media Format runtime the installer sets up from the XP media) =="
+# WMFTEST writes a two-second clip with the Format SDK's writer (Windows Media
+# Video 8 + Windows Media Audio 8, so the encoder DMOs are found through their
+# registration) and reads it back with its synchronous reader (the decoder
+# DMOs), checking the pictures' colours and the sound; it loads wmvcore.dll at
+# run time, so it reports a missing runtime instead of failing to start
+# (test/wmftest.c).
+clang $CFLAGS ../test/wmftest.c -o wmftest.obj
+lld-link $LDEXE wmftest.obj kernel32.lib ole32.lib /out:wmftest.exe
+PES="$PES wmftest.exe"
+
 echo "== suspendprocesstest.exe (on-target test of Windows XP's NtSuspendProcess / NtResumeProcess) =="
 # Run on Windows 2000 + ExWrapper (the augmented ntdll forwards them to
 # ExNtdll) and on Windows XP SP3 (its kernel's services): found in ntdll;

@@ -220,6 +220,10 @@ if wait_for_serial 'GAES3-KDLLTEST-RC' 300; then
     log "Windows XP's rule that activation contexts come before the Known DLLs (ExNtos.sys) test:"
     grep -a 'KDLLTEST:\|GAES3-KDLLTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-WMFTEST-RC' 300; then
+    log "the Windows Media Format runtime (Windows XP's, set up by the installer) test:"
+    grep -a 'WMFTEST:\|GAES3-WMFTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-COMPOSIT-RC' 300; then
     log "Windows XP's WS_EX_COMPOSITED (user32 -> ExUser) test:"
     grep -a 'COMPOSITED:\|GAES3-COMPOSIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

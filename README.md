@@ -1103,8 +1103,9 @@ Central CS4** (its Bluetooth task answers as Windows XP does without a radio),
 the **ExtendScript Toolkit CS4** (its data browser, scripts run) and the **Adobe
 Drive CS4** window and file system driver run too. **After Effects CS4** (9.0,
 the trial from the Master Collection disc; it needs a processor with SSE2, as on
-Windows XP) runs: compositions, effects, text, the render queue to PSD and AVI,
-importing footage, saving projects. What it took:
+Windows XP) runs: compositions, effects, text, the render queue to PSD, AVI and
+Windows Media, importing footage -- Windows Media files too --, saving projects.
+What it took:
 
 1. **The installers** check the Windows version in their own HTML pages (Windows
    XP SP3 or Vista SP1; Windows 2000 is refused) -- start the disc's `Setup.exe`
@@ -1150,15 +1151,22 @@ importing footage, saving projects. What it took:
    (DbgPrintEx and its family: ExNtos.sys, DEFERRED_LOWLEVEL.md A29), and Device
    Central's Bluetooth task imports Windows XP's bthprops.cpl, which the
    installer takes from your own Windows XP SP3 media (`tools/xp_system_payload.py`).
+7. **After Effects' Windows Media importer** (WMImport.AEX) imports WMVCore.DLL,
+   and its "Windows Media" output module writes through it: the **Windows Media
+   Format runtime**, which every Windows XP has and Windows 2000 does not. The
+   installer sets Windows XP's up from your own XP SP3 media, as XP's
+   wmfsdk.inf does -- the Format SDK, its codecs and the DMO runtime registered,
+   the Windows Media DRM client in place of Windows 2000's (DEFERRED_LOWLEVEL.md
+   B40). After Effects then imports Windows Media files and renders to them
+   (Windows Media Video 9). A Windows Media runtime another program installed
+   (Windows Media Player 9 Series for Windows 2000) is left as it is and serves
+   After Effects just as well.
 
 As on Windows XP today: the three Adobe AIR payloads (Acrobat.com, Adobe AIR,
 Adobe Media Player) are refused by AIR 1.1 itself ("invalid package signature":
 their 2008 timestamp's chain is judged at today's date; with the clock set back
 to 2010 they install and run on Windows 2000), and After Effects warns that
-QuickTime is not installed. Not yet: After Effects' Windows Media importer needs
-WMVCore.DLL, the Windows Media Format runtime -- install Microsoft's Windows
-Media Format 9 Series Runtime (or Windows Media Player 9 Series), which support
-Windows 2000 (DEFERRED_LOWLEVEL.md B37).
+QuickTime is not installed.
 
 ## Implemented so far — kernel32 (validated on Windows 2000 + XP)
 
@@ -1289,8 +1297,10 @@ installs):
    C++ 6.0 C++ runtime Office's ink components import, `faultrep.dll` -- Windows XP's error
    reporting, which Office's ink analysis imports -- with `dwwin.exe` and `dumprep.exe`, and
    `credui.dll`, Windows XP's credential prompt, which Outlook and SharePoint Workspace load
-   for their password dialogs, and `d3d9.dll`, `d3d8.dll` and `d3d8thk.dll`, Windows XP's
-   DirectX 9.0c core runtime, which PowerPoint's graphics engine calls, from the user's XP SP3
+   for their password dialogs, `d3d9.dll`, `d3d8.dll` and `d3d8thk.dll`, Windows XP's
+   DirectX 9.0c core runtime, which PowerPoint's graphics engine calls, and the Windows Media
+   Format runtime -- `wmvcore.dll` and its parts, the Windows Media codecs as DirectX Media
+   Objects, `msdmo.dll`, the DRM client and the error messages --, from the user's XP SP3
    media by `tools/xp_system_payload.py`) go into system32 as shared files: a
    copy of the same or a newer version another program installed is kept (an older one is
    updated), ExWrapper's use is counted under
@@ -1300,7 +1310,17 @@ installs):
    own). The Direct3D runtime
    is the one exception to "an older one is updated": a `d3d9.dll`, `d3d8.dll` or `d3d8thk.dll`
    another program put there (a DirectX 8.1 or 9.0c redistributable) is left exactly as it is,
-   with no reference and no record -- Windows XP's copies need ExWrapper's gdi32 exports. With `faultrep.dll`
+   with no reference and no record -- Windows XP's copies need ExWrapper's gdi32 exports; so is
+   a DMO runtime (`msdmo.dll`) another program put there. The Windows Media Format runtime is
+   one unit, set up as Windows XP's `wmfsdk.inf` sets it up: its codecs, Format SDK, ASF filters
+   and DRM client registered (their own `DllRegisterServer`, in XP's order; from RunOnce after
+   the restart where they cannot load yet), the Format SDK's codec lists written under
+   `HKCR\Windows Media\WMSDK`, and Windows 2000's own protected `drmclien.dll` and `drmstor.dll`
+   -- the Windows Media Player 6.4-era DRM client, which lacks what `wmvcore.dll` imports --
+   replaced by Windows XP's as a service pack replaces a protected file (this installation's
+   catalog vouches for them; the uninstaller puts Windows 2000's back and registers them again).
+   A Windows Media runtime another program installed (Windows Media Player 9 Series for
+   Windows 2000, a Format runtime redistributable) is left exactly as it is. With `faultrep.dll`
    the installer registers the event sources Windows XP registers for it ("Application Error",
    "Application Hang", "System Error"), each only where the machine has none of that name, and
    the uninstaller removes those it registered. With `httpapi.dll` and `drivers\http.sys` --

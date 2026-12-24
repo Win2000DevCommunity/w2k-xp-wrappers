@@ -748,14 +748,22 @@ installs):
    with `faultrep.dll`, the event sources XP registers for it; `credui.dll`, XP's credential
    prompt, which Outlook and SharePoint Workspace load for their password dialogs; `d3d9.dll`,
    `d3d8.dll` and `d3d8thk.dll`, XP's DirectX 9.0c core runtime, which PowerPoint's graphics
-   engine calls) into system32 as **shared
+   engine calls; the Windows Media Format runtime -- `wmvcore.dll`, its codecs as DirectX Media
+   Objects, `msdmo.dll`, the DRM client --, which After Effects CS4 and every Format SDK
+   program need) into system32 as **shared
    files**: a copy of the same or a newer version another program installed is kept, an older
    one is updated, ExWrapper's use is counted under `HKLM\SOFTWARE\Microsoft\Windows\
    CurrentVersion\SharedDLLs`, and the uninstaller removes a file only when no other program
    counts on it and it is still the version ExWrapper counted. The Direct3D runtime is the
    exception: a `d3d9.dll`, `d3d8.dll` or
    `d3d8thk.dll` another program installed (a DirectX 8.1 or 9.0c redistributable) is left
-   exactly as it is, whatever its version, with no reference and no record.
+   exactly as it is, whatever its version, with no reference and no record; so is the DMO
+   runtime. The Windows Media Format runtime is one unit, set up as XP's `wmfsdk.inf` sets it
+   up (its COM servers registered in XP's order, the Format SDK's codec lists written), or left
+   exactly as it is when another program installed one (Windows Media Player 9 Series for
+   Windows 2000); its DRM client replaces Windows 2000's own protected `drmclien.dll` and
+   `drmstor.dll` through step 2's catalog, and the uninstaller puts Windows 2000's back
+   (DEFERRED_LOWLEVEL.md B40).
 2. Adds Windows XP's functions to **this machine's own system DLLs** (kernel32, user32,
    advapi32, ntdll, shell32, oleaut32, urlmon, gdi32, setupapi, … -- 28 of them). The package carries no
    system DLL, only `sysaug\sysdlls.recipe`: the export-table edits (forwarders to the `Ex*` modules, a few

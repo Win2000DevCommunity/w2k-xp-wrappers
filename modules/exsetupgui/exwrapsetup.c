@@ -263,6 +263,7 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define HKEY_LOCAL_MACHINE    ((HKEY)(ULONG_PTR)0x80000002u)
 #define HKEY_CURRENT_USER     ((HKEY)(ULONG_PTR)0x80000001u)
 #define KEY_QUERY_VALUE       0x00000001u
+#define KEY_ENUMERATE_SUB_KEYS 0x00000008u
 #define KEY_SET_VALUE         0x00000002u
 #define KEY_READ              0x00020019u
 #define KEY_WRITE             0x00020006u
@@ -437,6 +438,8 @@ __declspec(dllimport) LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, DWORD
 __declspec(dllimport) LONG WINAPI RegDeleteValueW(HKEY key, LPCWSTR name);
 __declspec(dllimport) LONG WINAPI RegDeleteKeyW(HKEY key, LPCWSTR sub);
 __declspec(dllimport) LONG WINAPI RegEnumKeyExW(HKEY key, DWORD index, LPWSTR name, DWORD *cchName, DWORD *res, LPWSTR cls, DWORD *cchCls, void *lastWrite);
+__declspec(dllimport) LONG WINAPI RegEnumValueW(HKEY key, DWORD index, LPWSTR name, DWORD *cchName, DWORD *res,
+                                               DWORD *type, BYTE *data, DWORD *cbData);
 __declspec(dllimport) LONG WINAPI RegQueryInfoKeyW(HKEY key, LPWSTR cls, DWORD *cchCls, DWORD *res, DWORD *subKeys,
                                                   DWORD *maxSubKeyLength, DWORD *maxClassLength, DWORD *values,
                                                   DWORD *maxValueNameLength, DWORD *maxValueLength,
@@ -2333,15 +2336,25 @@ static void RemoveSideBySideAssemblies(void)
       IsWindowInDestroy, through the augmented ntdll.dll and user32.dll
       (Section 10d); it is registered as Windows XP's setup registers it (its
       own DllRegisterServer: at once, or after the restart that makes those
-      exports active) and unregistered before ExWrapper removes it.
+      exports active) and unregistered before ExWrapper removes it;
+    * the Windows Media Format runtime -- wmvcore.dll and its parts, the
+      Windows Media codecs as DirectX Media Objects, the DMO runtime
+      (msdmo.dll), the Windows Media DRM client and the error messages --
+      which every program that reads or writes Windows Media files through
+      the Format SDK needs: After Effects CS4's Windows Media importer, Adobe
+      Media Encoder's WMV exporter, editors and games of the Windows XP era.
+      It is installed, registered and removed as ONE unit, the way Windows
+      XP's wmfsdk.inf sets it up ("The Windows Media Format runtime" below).
   tools/xp_system_payload.py takes such files from the user's own Windows XP
   SP3 media into the media's xpsys\ folder; this step puts each into system32
   under its own name. (Checked against a stock Windows 2000 SP4: none of them
-  is there, none is in Windows File Protection's list (sfcfiles.dll), and
-  every other function their XP SP3 copies import exists in Windows 2000 with
-  Internet Explorer 6 SP1 -- but for credui.dll's delay-loaded
-  secur32!SetContextAttributesW, which it calls only for a caller's own SSPI
-  context, a parameter Windows XP documents as reserved.)
+  is there, none is in Windows File Protection's list (sfcfiles.dll) -- but
+  the Windows Media DRM client's drmclien.dll and drmstor.dll, Windows 2000's
+  own, which Section 10d replaces --, and every other function their XP SP3
+  copies import exists in Windows 2000 with Internet Explorer 6 SP1 -- but
+  for credui.dll's delay-loaded secur32!SetContextAttributesW, which it calls
+  only for a caller's own SSPI context, a parameter Windows XP documents as
+  reserved.)
 
   msvcp60.dll is also the classic SHARED runtime: many programs' installers
   put their own copy into system32. ExWrapper follows the convention every
@@ -2380,7 +2393,7 @@ static void RemoveSideBySideAssemblies(void)
   name another program registered is left alone. The uninstaller removes the
   recorded ones -- only while they still are as ExWrapper wrote them.
 ===========================================================================*/
-#define XPSYS_MAX_FILES 16
+#define XPSYS_MAX_FILES 48               /* the payload carries 37 files today */
 
 static const WCHAR kSharedDllsKey[] =
     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SharedDLLs";
@@ -2478,37 +2491,89 @@ static void FileVersionText(const WCHAR *path, WCHAR *text)
 }
 
 /*---------------------------------------------------------------------------
-  Payload files that are COM servers Windows XP's setup registers
-  (syssetup.inf's RegisterDlls: their own DllRegisterServer): msctf.dll, the
-  Text Services Framework -- its classes (the thread manager, the input
-  processor profiles, the category and display-attribute managers, the
-  language bar managers) and its text-service categories under
-  HKLM\SOFTWARE\Microsoft\CTF.
+  Payload files that are COM servers Windows XP's setup registers, in the
+  order it registers them:
+    * msctf.dll, the Text Services Framework (syssetup.inf's RegisterDlls) --
+      its classes (the thread manager, the input processor profiles, the
+      category and display-attribute managers, the language bar managers)
+      and its text-service categories under HKLM\SOFTWARE\Microsoft\CTF;
+    * the Windows Media Format runtime, as wmfsdk.inf registers it (from
+      RunOnce, after the restart, in this order): the network manager, each
+      codec -- whose DllRegisterServer registers it with the DMO runtime
+      (msdmo!DMORegister: HKCR\DirectShow\MediaObjects) under the media types
+      it takes --, the license acquisition proxy, the logging agent (a
+      program: "logagent.exe /RegServer") and the Format SDK itself; then
+      DirectShow's ASF filters (qasf.dll, syssetup.inf's RegisterDlls) and
+      the DRM client of version 7 and later (drmv2clt.dll, wmp.inf). The two
+      DRM files that replace Windows 2000's own are registered by Section 10d,
+      once their replacement is in place.
 
-  The DLL needs exports Windows 2000 gets from the augmented system DLLs,
-  which become active at the restart the installation ends with; until then
-  it cannot load. So the registration is made at once when the DLL loads
-  (an upgrade whose augmented DLLs already carry them), and otherwise once
-  after the restart, by regsvr32 from RunOnce -- as Windows Installer 4.5's
-  service is registered (Section 9). Its DllRegisterServer is idempotent: a
-  copy another program installed and registered is registered again with the
-  same entries. Before ExWrapper removes the file, its own
-  DllUnregisterServer takes those entries away again (the text services
-  other programs registered under the same key stay: it removes only its
-  own classes and categories).
+  A DLL needs exports Windows 2000 gets from the augmented system DLLs, which
+  become active at the restart the installation ends with; until then it
+  cannot load. So the registration is made at once when the DLL loads (an
+  upgrade whose augmented DLLs already carry them), and otherwise once after
+  the restart, by regsvr32 from RunOnce -- as Windows Installer 4.5's service
+  is registered (Section 9). A program server is always registered from
+  RunOnce (starting one that cannot load yet would stop on the loader's
+  message box). Each registration is idempotent: a copy another program
+  installed and registered is registered again with the same entries. Before
+  ExWrapper removes a file, its own unregistration takes its entries away
+  again (entries other programs registered under the same keys stay: each
+  removes only its own classes, categories and codecs) -- for the Windows
+  Media Format runtime all of them before any of its files goes, since a
+  codec's DllUnregisterServer needs the DMO runtime and the Format SDK's
+  needs Windows XP's DRM client (see UnregisterDepartingXpComServers). Where
+  a registration takes over something Windows 2000 had registered itself --
+  the logging agent and its proxy, DirectShow's ASF signature, the DMO
+  registry --, the uninstall gives it back as it was ("What the runtime's
+  registration takes over", below).
 ---------------------------------------------------------------------------*/
-static const WCHAR *const kXpComServerFiles[] = { L"msctf.dll" };
-#define XP_COM_SERVER_FILE_COUNT (sizeof(kXpComServerFiles) / sizeof(kXpComServerFiles[0]))
+typedef struct _XP_COM_SERVER {
+    const WCHAR *Name;           /* the file in system32                                */
+    BOOL         IsProgram;      /* an out-of-process server: "/RegServer", "/UnregServer" */
+} XP_COM_SERVER;
+
+static const XP_COM_SERVER kXpComServers[] = {
+    { L"msctf.dll",    FALSE },
+    /* the Windows Media Format runtime, in wmfsdk.inf's order */
+    { L"wmnetmgr.dll", FALSE },
+    { L"wmvdmod.dll",  FALSE },
+    { L"wmvdmoe2.dll", FALSE },
+    { L"wmadmoe.dll",  FALSE },
+    { L"wmspdmod.dll", FALSE },
+    { L"wmspdmoe.dll", FALSE },
+    { L"wmsdmoe.dll",  FALSE },
+    { L"wmsdmoe2.dll", FALSE },
+    { L"wmadmod.dll",  FALSE },
+    { L"mpg4dmod.dll", FALSE },
+    { L"mp43dmod.dll", FALSE },
+    { L"mp4sdmod.dll", FALSE },
+    { L"wmsdmod.dll",  FALSE },
+    { L"laprxy.dll",   FALSE },
+    { L"logagent.exe", TRUE  },
+    { L"wmvcore.dll",  FALSE },
+    /* DirectShow's ASF filters (syssetup.inf), the DRM client 7+ (wmp.inf) */
+    { L"qasf.dll",     FALSE },
+    { L"drmv2clt.dll", FALSE },
+};
+#define XP_COM_SERVER_COUNT (sizeof(kXpComServers) / sizeof(kXpComServers[0]))
 #define XP_COM_SERVER_RUNONCE_PREFIX "ExWrapperRegister_"
+#define XP_COM_SERVER_PROGRAM_TIMEOUT_MS 30000
 
 typedef LONG (WINAPI *PFN_DllRegisterServer)(void);
 
-static BOOL IsXpComServerFile(const WCHAR *name)
+/* The index of system32\name in kXpComServers, or -1 when it is none. */
+static int XpComServerIndex(const WCHAR *name)
 {
     unsigned i;
-    for (i = 0; i < XP_COM_SERVER_FILE_COUNT; i++)
-        if (WSameFileName(name, kXpComServerFiles[i])) return TRUE;
-    return FALSE;
+    for (i = 0; i < XP_COM_SERVER_COUNT; i++)
+        if (WSameFileName(name, kXpComServers[i].Name)) return (int)i;
+    return -1;
+}
+
+static BOOL IsXpComServerFile(const WCHAR *name)
+{
+    return XpComServerIndex(name) >= 0;
 }
 
 /* The RunOnce value that registers system32\name after the restart. */
@@ -2535,46 +2600,105 @@ static BOOL CallComServerRegistration(const WCHAR *path, BOOL registerServer)
     return succeeded;
 }
 
-/* While ExWrapper holds system32\name: register it now, or after the restart. */
-static void RegisterXpComServer(const WCHAR *name)
+/* The command that registers system32\name: "<system32>\regsvr32.exe /s
+   "<path>"" for a DLL, ""<path>" /RegServer" for a program server. */
+static void XpComServerRegistrationCommand(WCHAR *command, const WCHAR *path, BOOL isProgram)
 {
-    static WCHAR path[520], command[1200], valueName[MAX_PATH];
-    HKEY runOnce;
     ULONG p = 0;
-    PathJoin(path, g_sysDir, name);
-    XpComServerRunOnceName(valueName, name);
-    if (CallComServerRegistration(path, TRUE)) {
-        if (OpenHklmWrite(kRunOnceKey, &runOnce)) {          /* an earlier one is not needed now */
-            RegDeleteValueW(runOnce, valueName);
-            RegCloseKey(runOnce);
-        }
-        return;
+    if (isProgram) {
+        command[p++] = L'"'; WAppend(command, &p, path); command[p++] = L'"';
+        WAppendAscii(command, &p, " /RegServer");
+    } else {
+        WAppend(command, &p, g_sysDir);
+        WAppendAscii(command, &p, "\\regsvr32.exe /s \"");
+        WAppend(command, &p, path);
+        command[p++] = L'"';
     }
-    /* "<system32>\regsvr32.exe /s "<system32>\msctf.dll"" */
-    WAppend(command, &p, g_sysDir);
-    WAppendAscii(command, &p, "\\regsvr32.exe /s \"");
-    WAppend(command, &p, path);
-    WAppendAscii(command, &p, "\"");
     command[p] = 0;
+}
+
+/* Register system32\name after the restart, from RunOnce under valueName. */
+static void ScheduleRunOnceCommand(const WCHAR *valueName, const WCHAR *command)
+{
+    HKEY runOnce;
     if (OpenHklmWrite(kRunOnceKey, &runOnce)) {
         RegSetSz(runOnce, valueName, command);
         RegCloseKey(runOnce);
     }
 }
 
-/* Before ExWrapper removes system32\name: its registration goes, and a
-   registration still waiting for the restart is withdrawn. */
-static void UnregisterXpComServer(const WCHAR *name)
+static void WithdrawRunOnceCommand(const WCHAR *valueName)
 {
-    static WCHAR path[520], valueName[MAX_PATH];
     HKEY runOnce;
-    PathJoin(path, g_sysDir, name);
-    XpComServerRunOnceName(valueName, name);
     if (OpenHklmWrite(kRunOnceKey, &runOnce)) {
         RegDeleteValueW(runOnce, valueName);
         RegCloseKey(runOnce);
     }
-    CallComServerRegistration(path, FALSE);
+}
+
+/* While ExWrapper holds system32\name: register it now, or after the restart. */
+static void RegisterXpComServer(const WCHAR *name)
+{
+    static WCHAR path[520], command[1200], valueName[MAX_PATH];
+    int index = XpComServerIndex(name);
+    BOOL isProgram = index >= 0 && kXpComServers[index].IsProgram;
+    PathJoin(path, g_sysDir, name);
+    XpComServerRunOnceName(valueName, name);
+    if (!isProgram && CallComServerRegistration(path, TRUE)) {
+        WithdrawRunOnceCommand(valueName);                   /* an earlier one is not needed now */
+        return;
+    }
+    XpComServerRegistrationCommand(command, path, isProgram);
+    ScheduleRunOnceCommand(valueName, command);
+}
+
+static void AfterXpComServerUnregistered(const WCHAR *name);     /* Section 10c, below */
+
+/* Before ExWrapper removes system32\name: its registration goes, and a
+   registration still waiting for the restart is withdrawn. */
+static void UnregisterXpComServer(const WCHAR *name)
+{
+    static WCHAR path[520], valueName[MAX_PATH], command[600];
+    int index = XpComServerIndex(name);
+    PathJoin(path, g_sysDir, name);
+    XpComServerRunOnceName(valueName, name);
+    WithdrawRunOnceCommand(valueName);
+    if (index >= 0 && kXpComServers[index].IsProgram) {
+        ULONG p = 0;
+        if (FileExists(path)) {
+            command[p++] = L'"'; WAppend(command, &p, path); command[p++] = L'"';
+            WAppendAscii(command, &p, " /UnregServer");
+            command[p] = 0;
+            RunWait(path, command, XP_COM_SERVER_PROGRAM_TIMEOUT_MS);
+        }
+    } else {
+        CallComServerRegistration(path, FALSE);
+    }
+    /* What its registration took over of Windows 2000's own goes back
+       ("The Windows Media Format runtime" below). */
+    AfterXpComServerUnregistered(name);
+}
+
+/* TRUE when system32\name is still the version ExWrapper counted
+   (countedVersion; an empty text -- a record an earlier ExWrapper wrote --
+   passes). */
+static BOOL XpSystemFileIsCountedVersion(const WCHAR *path, const WCHAR *countedVersion)
+{
+    static WCHAR versionNow[XPSYS_VERSION_TEXT_CHARS];
+    if (countedVersion == NULL || countedVersion[0] == 0) return TRUE;
+    FileVersionText(path, versionNow);
+    return WSameText(versionNow, countedVersion);
+}
+
+/* TRUE when releasing ExWrapper's reference to system32\name will remove the
+   file: ExWrapper's is the last reference and the file is still the version
+   it counted (what ReleaseXpSystemFile decides, without releasing anything). */
+static BOOL XpSystemFileWillGo(const WCHAR *name, const WCHAR *countedVersion)
+{
+    static WCHAR path[520];
+    DWORD count;
+    PathJoin(path, g_sysDir, name);
+    return SharedDllGetCount(path, &count) && count == 1 && XpSystemFileIsCountedVersion(path, countedVersion);
 }
 
 /* Give back ExWrapper's reference to system32\name and remove the file when no
@@ -2582,17 +2706,16 @@ static void UnregisterXpComServer(const WCHAR *name)
    still the version ExWrapper counted (countedVersion; an empty text -- a
    record an earlier ExWrapper wrote -- skips that test). A file another
    program replaced without counting itself in SharedDLLs is that program's
-   now: it stays. A COM server is unregistered before it goes. */
-static void ReleaseXpSystemFile(const WCHAR *name, const WCHAR *countedVersion)
+   now: it stays. A COM server is unregistered before it goes, unless the
+   caller did that already (unregister FALSE: the uninstall unregisters the
+   departing servers all together first, UnregisterDepartingXpComServers). */
+static void ReleaseXpSystemFile(const WCHAR *name, const WCHAR *countedVersion, BOOL unregister)
 {
-    static WCHAR path[520], versionNow[XPSYS_VERSION_TEXT_CHARS];
+    static WCHAR path[520];
     PathJoin(path, g_sysDir, name);
     if (!SharedDllReleaseReference(path)) return;          /* another program uses it: kept */
-    if (countedVersion != NULL && countedVersion[0] != 0) {
-        FileVersionText(path, versionNow);
-        if (!WSameText(versionNow, countedVersion)) return;       /* replaced since: kept */
-    }
-    if (IsXpComServerFile(name)) UnregisterXpComServer(name);
+    if (!XpSystemFileIsCountedVersion(path, countedVersion)) return;   /* replaced since: kept */
+    if (unregister && IsXpComServerFile(name)) UnregisterXpComServer(name);
     SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
     if (!DeleteFileW(path)) ScheduleDelete(path);
 }
@@ -2603,6 +2726,568 @@ static BOOL IsDirect3DRuntimeFile(const WCHAR *name)
 {
     return WSameFileName(name, L"d3d9.dll") || WSameFileName(name, L"d3d8.dll") ||
            WSameFileName(name, L"d3d8thk.dll");
+}
+
+/*---------------------------------------------------------------------------
+  The Windows Media Format runtime.
+
+  Windows XP sets it up with wmfsdk.inf: the Format SDK (wmvcore.dll) and its
+  parts, the codecs as DirectX Media Objects and, where DirectX 8 has not put
+  it there, the DMO runtime (msdmo.dll) go into system32; each codec, the
+  network manager, the license acquisition proxy, the logging agent and the
+  Format SDK register themselves (kXpComServers); and the Format SDK's lists
+  of the codecs it may use are written under HKCR\Windows Media\WMSDK
+  (Reg.Codecs: the audio encoders by wave format tag, the video encoders by
+  FourCC, and the empty decoder lists). drm.inf and wmp.inf add the Windows
+  Media DRM client, and syssetup.inf registers DirectShow's ASF filters
+  (qasf.dll). ExWrapper does the same with the files the payload carries
+  from the user's own XP SP3 media.
+
+  The runtime is ONE unit: either ExWrapper holds it, or another program
+  does. A runtime another program installed -- Windows Media Player 9 Series
+  for Windows 2000 or a Windows Media Format runtime redistributable, both
+  Microsoft's own Windows 2000 builds of the same code, or Windows Media
+  Player 7.1's runtime -- is left exactly as it is, every file of it: a
+  wmvcore.dll in system32 that ExWrapper does not hold is the sign. Windows
+  XP's copies need the augmented system DLLs; updating that program's copies
+  with them would leave it broken once ExWrapper is uninstalled (the reason
+  the Direct3D runtime above is left to its owner). For the same reason the
+  DMO runtime -- also DirectX 8.1's and 9.0c's -- is left to the program that
+  put it there, even when ExWrapper installs the rest.
+
+  Two of the runtime's files are Windows 2000's own, protected copies:
+  drmclien.dll 1.1 and drmstor.dll 4.1, of the Windows Media Player 6.4 era.
+  wmvcore.dll imports functions they lack (drmclien's ordinals 18-20), so
+  Windows XP's copies replace them -- which export ordinals 1-10 under the
+  same names, as Windows 2000's dxmasf.dll imports them -- the way a service
+  pack replaces a protected system file: Section 10d adds their hashes to
+  this installation's catalog, puts them in with the augmented system DLLs,
+  backs up Windows 2000's copies and registers XP's (wmp.inf's
+  "regsvr32 drmstor.dll / drmclien.dll"); the uninstall unregisters XP's,
+  puts Windows 2000's back and registers those again as Windows 2000's
+  syssetup.inf does.
+---------------------------------------------------------------------------*/
+static const WCHAR *const kWindowsMediaFormatFiles[] = {
+    L"wmvcore.dll", L"wmasf.dll", L"wmidx.dll", L"wmnetmgr.dll", L"laprxy.dll", L"logagent.exe",
+    L"qasf.dll", L"wmvdmod.dll", L"wmadmod.dll", L"wmsdmod.dll", L"wmspdmod.dll", L"mpg4dmod.dll",
+    L"mp4sdmod.dll", L"mp43dmod.dll", L"wmvdmoe2.dll", L"wmadmoe.dll", L"wmsdmoe.dll", L"wmsdmoe2.dll",
+    L"wmspdmoe.dll", L"msdmo.dll", L"drmv2clt.dll", L"drmclien.dll", L"drmstor.dll", L"wmerror.dll",
+    L"asferror.dll",
+};
+#define WINDOWS_MEDIA_FORMAT_FILE_COUNT (sizeof(kWindowsMediaFormatFiles) / sizeof(kWindowsMediaFormatFiles[0]))
+static const WCHAR kWindowsMediaFormatSdk[] = L"wmvcore.dll";   /* the unit's sign */
+static const WCHAR kDmoRuntime[]            = L"msdmo.dll";
+
+/* Windows 2000's own files the runtime replaces (Section 10d). */
+static const WCHAR *const kXpProtectedReplacementFiles[] = { L"drmstor.dll", L"drmclien.dll" };
+#define XP_PROTECTED_REPLACEMENT_COUNT \
+    (sizeof(kXpProtectedReplacementFiles) / sizeof(kXpProtectedReplacementFiles[0]))
+#define XP_PROTECTED_RUNONCE_PREFIX "ExWrapperRegisterWindows_"
+
+static BOOL IsWindowsMediaFormatFile(const WCHAR *name)
+{
+    unsigned i;
+    for (i = 0; i < WINDOWS_MEDIA_FORMAT_FILE_COUNT; i++)
+        if (WSameFileName(name, kWindowsMediaFormatFiles[i])) return TRUE;
+    return FALSE;
+}
+
+static BOOL IsXpProtectedReplacementFile(const WCHAR *name)
+{
+    unsigned i;
+    for (i = 0; i < XP_PROTECTED_REPLACEMENT_COUNT; i++)
+        if (WSameFileName(name, kXpProtectedReplacementFiles[i])) return TRUE;
+    return FALSE;
+}
+
+/* A runtime file left to the program that put it in system32 when ExWrapper
+   finds it there: the Direct3D runtime and the DMO runtime. */
+static BOOL IsRuntimeLeftToItsOwner(const WCHAR *name)
+{
+    return IsDirect3DRuntimeFile(name) || WSameFileName(name, kDmoRuntime);
+}
+
+/* Set by InstallXpSystemFiles: the Windows Media Format runtime in system32
+   is another program's, so the payload's copy of the unit stays unused. */
+static BOOL g_windowsMediaFormatIsAnotherPrograms;
+
+/* The protected files Section 10d replaces with the payload's copies (set by
+   InstallXpSystemFiles, which only finds them): their names, where the media
+   holds them, and whether their hash is in this installation's catalog. */
+typedef struct _XP_PROTECTED_REPLACEMENT {
+    WCHAR Name[64];
+    WCHAR Source[520];
+    BOOL  Hashed;
+} XP_PROTECTED_REPLACEMENT;
+static XP_PROTECTED_REPLACEMENT g_xpProtectedReplacements[XP_PROTECTED_REPLACEMENT_COUNT];
+static unsigned int             g_xpProtectedReplacementCount;
+
+/* The RunOnce value that registers system32\name, a file Section 10d put in
+   place of (or put back as) Windows' own, after the restart. */
+static void ProtectedRegistrationRunOnceName(WCHAR *valueName, const WCHAR *name)
+{
+    ULONG p = 0;
+    WAppendAscii(valueName, &p, XP_PROTECTED_RUNONCE_PREFIX);
+    WAppend(valueName, &p, name);
+    valueName[p] = 0;
+}
+
+/* Register system32\name with regsvr32 after the restart -- the restart that
+   puts a replacement in place, or Windows' own copy back. */
+static void ScheduleProtectedRegistration(const WCHAR *name)
+{
+    static WCHAR path[520], command[1200], valueName[MAX_PATH];
+    PathJoin(path, g_sysDir, name);
+    ProtectedRegistrationRunOnceName(valueName, name);
+    XpComServerRegistrationCommand(command, path, FALSE);
+    ScheduleRunOnceCommand(valueName, command);
+}
+
+/*---------------------------------------------------------------------------
+  The Format SDK's lists of codecs (wmfsdk.inf's Reg.Codecs), under
+  HKLM\SOFTWARE\Classes\Windows Media\WMSDK: the audio encoders by wave
+  format tag in decimal (10: Windows Media Audio Voice, 304: ACELP.net, 353:
+  Windows Media Audio, 354: its Professional and 355: its Lossless version)
+  and the video encoders by FourCC (Windows Media Video 7, 8, 9, Screen and
+  Image, and ISO MPEG-4), each an empty string; and the decoder lists, empty
+  keys. They are written while ExWrapper holds the runtime ("XpWmfCodecLists"
+  in the install record) and removed at uninstall, each value only while it
+  is still the empty string written and each key only once empty.
+---------------------------------------------------------------------------*/
+static const WCHAR kWmsdkClassesKey[] = L"SOFTWARE\\Classes\\Windows Media\\WMSDK";
+static const WCHAR kWindowsMediaClassesKey[] = L"SOFTWARE\\Classes\\Windows Media";
+static const WCHAR *const kWmsdkAudioEncoders[] = { L"10", L"354", L"355", L"304", L"353" };
+static const WCHAR *const kWmsdkVideoEncoders[] = {
+    L"MSS2", L"WMV3", L"MP4S", L"WMV1", L"WMV2", L"WMVP", L"MSS1",
+};
+
+static void WmsdkListKeyPath(WCHAR *path, const WCHAR *listName)
+{
+    ULONG p = 0;
+    WAppend(path, &p, kWmsdkClassesKey);
+    path[p++] = L'\\';
+    WAppend(path, &p, listName);
+    path[p] = 0;
+}
+
+/* One list: its key, with each named value set to the empty string. */
+static BOOL WriteWmsdkList(const WCHAR *listName, const WCHAR *const *names, unsigned int nameCount)
+{
+    static WCHAR keyPath[260];
+    static const WCHAR empty[] = L"";
+    HKEY key;
+    unsigned int i;
+    BOOL written = TRUE;
+    WmsdkListKeyPath(keyPath, listName);
+    if (!OpenHklmWrite(keyPath, &key)) return FALSE;
+    for (i = 0; i < nameCount; i++)
+        written = RegSetValueExW(key, names[i], 0, REG_SZ, (const BYTE *)empty, sizeof(empty)) == ERROR_SUCCESS &&
+                  written;
+    RegCloseKey(key);
+    return written;
+}
+
+static void InstallWindowsMediaCodecLists(HKEY record)
+{
+    BOOL written = WriteWmsdkList(L"AudioEncode", kWmsdkAudioEncoders,
+                                  sizeof(kWmsdkAudioEncoders) / sizeof(kWmsdkAudioEncoders[0]));
+    written = WriteWmsdkList(L"VideoEncode", kWmsdkVideoEncoders,
+                             sizeof(kWmsdkVideoEncoders) / sizeof(kWmsdkVideoEncoders[0])) && written;
+    written = WriteWmsdkList(L"AudioDecode", 0, 0) && written;
+    written = WriteWmsdkList(L"VideoDecode", 0, 0) && written;
+    if (record) RegSetDword(record, L"XpWmfCodecLists", 1);
+    if (!written) g_problems++;
+}
+
+/* Delete each value of one list that is still the empty string written, then
+   the list's key if nothing else is in it. */
+static void RemoveWmsdkList(const WCHAR *listName, const WCHAR *const *names, unsigned int nameCount)
+{
+    static WCHAR keyPath[260], value[8];
+    HKEY key;
+    unsigned int i;
+    WmsdkListKeyPath(keyPath, listName);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+        for (i = 0; i < nameCount; i++) {
+            DWORD type = 0, size = sizeof(value);
+            if (RegQueryValueExW(key, names[i], 0, &type, (BYTE *)value, &size) == ERROR_SUCCESS &&
+                type == REG_SZ && size <= sizeof(WCHAR))
+                RegDeleteValueW(key, names[i]);
+        }
+        RegCloseKey(key);
+    }
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, keyPath);              /* refused while anything is left in it */
+}
+
+/* Delete a key only when it holds neither values nor subkeys. */
+static void RemoveKeyIfEmpty(const WCHAR *keyPath)
+{
+    HKEY key;
+    DWORD subkeys = 0, values = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return;
+    if (RegQueryInfoKeyW(key, 0, 0, 0, &subkeys, 0, 0, &values, 0, 0, 0, 0) != ERROR_SUCCESS) subkeys = 1;
+    RegCloseKey(key);
+    if (subkeys == 0 && values == 0) RegDeleteKeyW(HKEY_LOCAL_MACHINE, keyPath);
+}
+
+static void RemoveWindowsMediaCodecLists(void)
+{
+    if (RegGetExWrapperDword(L"XpWmfCodecLists") == 0) return;
+    RemoveWmsdkList(L"AudioEncode", kWmsdkAudioEncoders, sizeof(kWmsdkAudioEncoders) / sizeof(kWmsdkAudioEncoders[0]));
+    RemoveWmsdkList(L"VideoEncode", kWmsdkVideoEncoders, sizeof(kWmsdkVideoEncoders) / sizeof(kWmsdkVideoEncoders[0]));
+    RemoveWmsdkList(L"AudioDecode", 0, 0);
+    RemoveWmsdkList(L"VideoDecode", 0, 0);
+    RemoveKeyIfEmpty(kWmsdkClassesKey);
+    RemoveKeyIfEmpty(kWindowsMediaClassesKey);
+}
+
+/*---------------------------------------------------------------------------
+  What the runtime's registration takes over of Windows 2000's own -- and the
+  uninstall gives back.
+
+  Three registrations of Windows XP's runtime meet something Windows 2000
+  already has (found by comparing a machine's whole registry before the
+  install with the same machine after install and uninstall):
+    * the logging agent and its proxy: Windows 2000's Windows Media Player 6.4
+      registers its own logagent.exe and laprxy.dll (in the Windows Media
+      Player folder) -- the class {07A774A0-6047-11D1-BA20-006097D2898E}, its
+      AppID and program ids, and the ILogAgent interface whose proxy is
+      laprxy.dll's PSFactoryBuffer -- where Windows XP's copies in system32
+      register too: XP's "logagent.exe /RegServer" points the class at XP's
+      copy and XP's laprxy.dll the interface at XP's proxy, as on Windows XP;
+      their unregistration deletes the class, its AppID, the program ids and
+      the interface. The paths Windows 2000's copies are registered under are
+      recorded before the first registration ("WindowsOwnServer.<file>"), and
+      once XP's copy is unregistered Windows 2000's registers itself again
+      ("<path> /RegServer", its DllRegisterServer), as Windows 2000's own
+      setup registered it;
+    * the ASF file signature DirectShow chooses a source filter by
+      (HKCR\Media Type\{e436eb83-...}\{6B6D0801-9ADA-11d0-A520-00A0D10129C0}):
+      qasf.dll's registration names its WM ASF Reader there, in place of
+      Windows 2000's dxmasf.dll source filter, as on Windows XP, and its
+      unregistration leaves the signature naming a class that is gone. The key
+      is recorded -- its name as written and every value ("XpWmfPriorAsf*") --
+      and written back as it was, unless something else changed it since;
+    * the DMO registry: the codecs' DMORegister creates
+      HKCR\DirectShow\MediaObjects and its category keys on a Windows 2000 that
+      has none, and DMOUnregister removes a codec but not those keys; the ones
+      ExWrapper's registration created ("XpWmfPriorDirectShowKey" 0) are removed
+      once no codec is listed in them.
+  The record is made once, before the first registration, and kept by
+  upgrades ("XpWmfPriorStateRecorded"): from then on the registry holds Windows
+  XP's registrations, not Windows 2000's.
+---------------------------------------------------------------------------*/
+/* The payload's servers whose classes Windows 2000 registers for its own
+   copies elsewhere, and the class server key that names Windows 2000's copy. */
+typedef struct _WINDOWS_OWN_SERVER {
+    const WCHAR *XpFile;            /* the payload's server, in system32               */
+    const WCHAR *ClassServerKey;    /* the server key naming Windows 2000's own copy    */
+    BOOL         IsProgram;         /* registers with "/RegServer", else DllRegisterServer */
+} WINDOWS_OWN_SERVER;
+static const WINDOWS_OWN_SERVER kWindowsOwnServers[] = {
+    { L"logagent.exe", L"SOFTWARE\\Classes\\CLSID\\{07A774A0-6047-11D1-BA20-006097D2898E}\\LocalServer32", TRUE },
+    { L"laprxy.dll",   L"SOFTWARE\\Classes\\CLSID\\{F808DF6F-6049-11D1-BA20-006097D2898E}\\InprocServer32", FALSE },
+};
+#define WINDOWS_OWN_SERVER_COUNT (sizeof(kWindowsOwnServers) / sizeof(kWindowsOwnServers[0]))
+#define WINDOWS_OWN_SERVER_RECORD_PREFIX "WindowsOwnServer."
+#define WINDOWS_OWN_SERVER_VALUE_PREFIX  "WindowsOwnServerValue."
+static const WCHAR kAsfSignatureParentKey[] =
+    L"SOFTWARE\\Classes\\Media Type\\{e436eb83-524f-11ce-9f53-0020af0ba770}";
+static const WCHAR kAsfSignatureKeyName[] = L"{6B6D0801-9ADA-11d0-A520-00A0D10129C0}";
+static const WCHAR kWmAsfReaderClass[]    = L"{187463A0-5BB7-11D3-ACBE-0080C75E246E}";
+static const WCHAR kQasfFile[]            = L"qasf.dll";
+static const WCHAR kDirectShowClassesKey[] = L"SOFTWARE\\Classes\\DirectShow";
+static const WCHAR kDmoObjectsKey[]        = L"SOFTWARE\\Classes\\DirectShow\\MediaObjects";
+static const WCHAR kDmoCategoriesKey[]     = L"SOFTWARE\\Classes\\DirectShow\\MediaObjects\\Categories";
+#define XP_WMF_PRIOR_ASF_PREFIX "XpWmfPriorAsf."
+#define XP_WMF_REGISTRY_TEXT_CHARS 520
+#define XP_WMF_REGISTRY_DATA_BYTES 2048
+
+static BOOL HklmKeyExists(const WCHAR *keyPath)
+{
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return FALSE;
+    RegCloseKey(key);
+    return TRUE;
+}
+
+/* The name of parentKey's subkey that equals name in any letter case, as it is
+   written in the registry (registry names keep the case they were created
+   with); FALSE when there is none. */
+static BOOL FindSubkeyName(const WCHAR *parentKey, const WCHAR *name, WCHAR *found, DWORD foundCapacity)
+{
+    HKEY parent;
+    DWORD index;
+    BOOL matched = FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, parentKey, 0, KEY_ENUMERATE_SUB_KEYS, &parent) != ERROR_SUCCESS)
+        return FALSE;
+    for (index = 0; !matched; index++) {
+        DWORD length = foundCapacity;
+        if (RegEnumKeyExW(parent, index, found, &length, 0, 0, 0, 0) != ERROR_SUCCESS) break;
+        matched = WSameFileName(found, name);
+    }
+    RegCloseKey(parent);
+    return matched;
+}
+
+/* The program a LocalServer32 value names: a quoted path, or the text up to its
+   first switch (an unquoted path keeps its spaces -- "C:\Program Files\..." --
+   so only a " /switch" or " -switch" ends it). */
+static void ServerProgramPath(const WCHAR *serverValue, WCHAR *path, ULONG capacity)
+{
+    ULONG from = 0, at = 0;
+    if (serverValue[0] == L'"') {
+        for (from = 1; serverValue[from] && serverValue[from] != L'"' && at + 1 < capacity; from++)
+            path[at++] = serverValue[from];
+    } else {
+        for (; serverValue[from] && at + 1 < capacity; from++) {
+            if (serverValue[from] == L' ' && (serverValue[from + 1] == L'/' || serverValue[from + 1] == L'-')) break;
+            path[at++] = serverValue[from];
+        }
+        while (at > 0 && path[at - 1] == L' ') at--;
+    }
+    path[at] = 0;
+}
+
+/* Before the runtime's first registration: what it will take over (see the
+   section's notes). */
+static void RecordWindowsMediaPriorState(HKEY record)
+{
+    static WCHAR value[XP_WMF_REGISTRY_TEXT_CHARS], program[XP_WMF_REGISTRY_TEXT_CHARS],
+                 systemCopy[520], keyName[128], keyPath[300], recordName[300];
+    static BYTE data[XP_WMF_REGISTRY_DATA_BYTES];
+    HKEY key;
+    DWORD type = 0, size = sizeof(value) - sizeof(WCHAR), index;
+
+    if (record == 0 || RegGetExWrapperDword(L"XpWmfPriorStateRecorded") != 0) return;
+
+    /* the logging agent and its proxy as Windows 2000 registers them (a copy
+       registered in system32 is not Windows 2000's) */
+    for (index = 0; index < WINDOWS_OWN_SERVER_COUNT; index++) {
+        const WINDOWS_OWN_SERVER *server = &kWindowsOwnServers[index];
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, server->ClassServerKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+            continue;
+        size = sizeof(value) - sizeof(WCHAR);
+        if (RegQueryValueExW(key, L"", 0, &type, (BYTE *)value, &size) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            ULONG p = 0;
+            value[size / sizeof(WCHAR)] = 0;
+            ServerProgramPath(value, program, XP_WMF_REGISTRY_TEXT_CHARS);
+            PathJoin(systemCopy, g_sysDir, server->XpFile);
+            if (program[0] && !WSameFileName(program, systemCopy)) {
+                /* the program, and the value exactly as written (Windows 2000's
+                   setup quotes some paths its own registration writes bare) */
+                WAppendAscii(recordName, &p, WINDOWS_OWN_SERVER_RECORD_PREFIX);
+                WAppend(recordName, &p, server->XpFile);
+                recordName[p] = 0;
+                RegSetSz(record, recordName, program);
+                p = 0;
+                WAppendAscii(recordName, &p, WINDOWS_OWN_SERVER_VALUE_PREFIX);
+                WAppend(recordName, &p, server->XpFile);
+                recordName[p] = 0;
+                RegSetValueExW(record, recordName, 0, type, (const BYTE *)value, size + sizeof(WCHAR));
+            }
+        }
+        RegCloseKey(key);
+    }
+
+    /* the ASF signature's key: its name as written and every value */
+    if (FindSubkeyName(kAsfSignatureParentKey, kAsfSignatureKeyName, keyName, sizeof(keyName) / sizeof(WCHAR))) {
+        ULONG p = 0;
+        RegSetSz(record, L"XpWmfPriorAsfKey", keyName);
+        WAppend(keyPath, &p, kAsfSignatureParentKey);
+        keyPath[p++] = L'\\';
+        WAppend(keyPath, &p, keyName);
+        keyPath[p] = 0;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+            for (index = 0;; index++) {
+                DWORD nameLength = sizeof(value) / sizeof(WCHAR), dataSize = sizeof(data);
+                ULONG q = 0;
+                if (RegEnumValueW(key, index, value, &nameLength, 0, &type, data, &dataSize) != ERROR_SUCCESS) break;
+                WAppendAscii(recordName, &q, XP_WMF_PRIOR_ASF_PREFIX);
+                WAppend(recordName, &q, value);
+                RegSetValueExW(record, recordName, 0, type, data, dataSize);
+            }
+            RegCloseKey(key);
+        }
+    } else {
+        RegSetSz(record, L"XpWmfPriorAsfKey", L"");          /* there was none */
+    }
+
+    /* whether the DMO registry existed */
+    RegSetDword(record, L"XpWmfPriorDirectShowKey", HklmKeyExists(kDirectShowClassesKey) ? 1 : 0);
+    RegSetDword(record, L"XpWmfPriorStateRecorded", 1);
+}
+
+/* Once Windows 2000's copy of a server registered itself again: its class's
+   server value as Windows 2000's setup had written it -- the same program,
+   perhaps quoted where the server's own registration writes it bare -- while
+   the value still names that program. */
+static void RestoreWindowsOwnServerValue(const WINDOWS_OWN_SERVER *server, const WCHAR *program)
+{
+    static WCHAR recordName[MAX_PATH], recorded[XP_WMF_REGISTRY_TEXT_CHARS], current[XP_WMF_REGISTRY_TEXT_CHARS],
+                 currentProgram[XP_WMF_REGISTRY_TEXT_CHARS];
+    HKEY record, key;
+    DWORD recordedType = 0, recordedSize = sizeof(recorded) - sizeof(WCHAR), type = 0,
+          size = sizeof(current) - sizeof(WCHAR);
+    ULONG p = 0;
+    BOOL haveRecorded = FALSE;
+    WAppendAscii(recordName, &p, WINDOWS_OWN_SERVER_VALUE_PREFIX);
+    WAppend(recordName, &p, server->XpFile);
+    recordName[p] = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kExWrapperKey, 0, KEY_QUERY_VALUE, &record) == ERROR_SUCCESS) {
+        haveRecorded = RegQueryValueExW(record, recordName, 0, &recordedType, (BYTE *)recorded, &recordedSize) ==
+                           ERROR_SUCCESS && (recordedType == REG_SZ || recordedType == REG_EXPAND_SZ);
+        RegCloseKey(record);
+    }
+    if (!haveRecorded) return;
+    recorded[recordedSize / sizeof(WCHAR)] = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, server->ClassServerKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key) !=
+        ERROR_SUCCESS)
+        return;
+    if (RegQueryValueExW(key, L"", 0, &type, (BYTE *)current, &size) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ)) {
+        current[size / sizeof(WCHAR)] = 0;
+        ServerProgramPath(current, currentProgram, XP_WMF_REGISTRY_TEXT_CHARS);
+        if (WSameFileName(currentProgram, program))
+            RegSetValueExW(key, L"", 0, recordedType, (const BYTE *)recorded, (WLen(recorded) + 1) * sizeof(WCHAR));
+    }
+    RegCloseKey(key);
+}
+
+/* After the payload's server name is unregistered: Windows 2000's own copy of
+   it, recorded before the first registration, registers itself again -- a
+   program with "/RegServer", a DLL with its DllRegisterServer. */
+static void RestoreWindowsOwnServer(const WCHAR *name)
+{
+    static WCHAR recordName[MAX_PATH], program[XP_WMF_REGISTRY_TEXT_CHARS],
+                 command[XP_WMF_REGISTRY_TEXT_CHARS + 32];
+    unsigned int index;
+    ULONG p = 0;
+    for (index = 0; index < WINDOWS_OWN_SERVER_COUNT; index++)
+        if (WSameFileName(name, kWindowsOwnServers[index].XpFile)) break;
+    if (index == WINDOWS_OWN_SERVER_COUNT) return;
+    WAppendAscii(recordName, &p, WINDOWS_OWN_SERVER_RECORD_PREFIX);
+    WAppend(recordName, &p, kWindowsOwnServers[index].XpFile);
+    recordName[p] = 0;
+    if (!RegGetExWrapperSz(recordName, program, XP_WMF_REGISTRY_TEXT_CHARS) || !program[0] || !FileExists(program))
+        return;
+    if (!kWindowsOwnServers[index].IsProgram) {
+        CallComServerRegistration(program, TRUE);
+    } else {
+        p = 0;
+        command[p++] = L'"'; WAppend(command, &p, program); command[p++] = L'"';
+        WAppendAscii(command, &p, " /RegServer");
+        command[p] = 0;
+        RunWait(program, command, XP_COM_SERVER_PROGRAM_TIMEOUT_MS);
+    }
+    RestoreWindowsOwnServerValue(&kWindowsOwnServers[index], program);
+}
+
+/* After qasf.dll is unregistered: the ASF signature's key as it was -- while
+   it still names the WM ASF Reader (or is gone), i.e. nothing else changed it
+   since. */
+static void RestoreAsfSignature(void)
+{
+    static WCHAR recordedName[128], currentName[128], keyPath[300], value[XP_WMF_REGISTRY_TEXT_CHARS],
+                 sourceFilter[64];
+    static BYTE data[XP_WMF_REGISTRY_DATA_BYTES];
+    HKEY record, key;
+    DWORD index, type = 0, size;
+    ULONG p = 0;
+    BOOL present;
+
+    if (RegGetExWrapperDword(L"XpWmfPriorStateRecorded") == 0 ||
+        !RegGetExWrapperSz(L"XpWmfPriorAsfKey", recordedName, sizeof(recordedName) / sizeof(WCHAR)))
+        return;
+    present = FindSubkeyName(kAsfSignatureParentKey, kAsfSignatureKeyName, currentName,
+                             sizeof(currentName) / sizeof(WCHAR));
+    if (present) {
+        WAppend(keyPath, &p, kAsfSignatureParentKey);
+        keyPath[p++] = L'\\';
+        WAppend(keyPath, &p, currentName);
+        keyPath[p] = 0;
+        sourceFilter[0] = 0;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+            size = sizeof(sourceFilter) - sizeof(WCHAR);
+            if (RegQueryValueExW(key, L"Source Filter", 0, &type, (BYTE *)sourceFilter, &size) == ERROR_SUCCESS &&
+                type == REG_SZ)
+                sourceFilter[size / sizeof(WCHAR)] = 0;
+            else
+                sourceFilter[0] = 0;
+            RegCloseKey(key);
+        }
+        if (!WSameFileName(sourceFilter, kWmAsfReaderClass)) return;      /* changed since: it stays */
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, keyPath);
+    }
+    if (!recordedName[0]) return;                                         /* Windows had none */
+
+    p = 0;
+    WAppend(keyPath, &p, kAsfSignatureParentKey);
+    keyPath[p++] = L'\\';
+    WAppend(keyPath, &p, recordedName);
+    keyPath[p] = 0;
+    if (!OpenHklmWrite(keyPath, &key)) return;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kExWrapperKey, 0, KEY_QUERY_VALUE, &record) == ERROR_SUCCESS) {
+        for (index = 0;; index++) {
+            DWORD nameLength = sizeof(value) / sizeof(WCHAR), dataSize = sizeof(data);
+            const ULONG prefixLength = sizeof(XP_WMF_PRIOR_ASF_PREFIX) - 1;
+            ULONG i;
+            BOOL prefixed = TRUE;
+            if (RegEnumValueW(record, index, value, &nameLength, 0, &type, data, &dataSize) != ERROR_SUCCESS) break;
+            for (i = 0; i < prefixLength; i++)
+                if (value[i] != (WCHAR)(BYTE)XP_WMF_PRIOR_ASF_PREFIX[i]) prefixed = FALSE;
+            if (prefixed) RegSetValueExW(key, value + prefixLength, 0, type, data, dataSize);
+        }
+        RegCloseKey(record);
+    }
+    RegCloseKey(key);
+}
+
+/* Once the codecs are unregistered: the DMO registry's keys ExWrapper's
+   registration created, each category only when no codec is listed in it. */
+static void RemoveEmptyDmoRegistry(void)
+{
+    static WCHAR names[16][64], categoryPath[300];
+    HKEY categories;
+    DWORD index, count = 0, i;
+    if (RegGetExWrapperDword(L"XpWmfPriorStateRecorded") == 0 || RegGetExWrapperDword(L"XpWmfPriorDirectShowKey") != 0)
+        return;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kDmoCategoriesKey, 0, KEY_ENUMERATE_SUB_KEYS, &categories) == ERROR_SUCCESS) {
+        for (index = 0; count < 16; index++) {
+            DWORD length = 64;
+            if (RegEnumKeyExW(categories, index, names[count], &length, 0, 0, 0, 0) != ERROR_SUCCESS) break;
+            count++;
+        }
+        RegCloseKey(categories);
+    }
+    for (i = 0; i < count; i++) {
+        ULONG p = 0;
+        WAppend(categoryPath, &p, kDmoCategoriesKey);
+        categoryPath[p++] = L'\\';
+        WAppend(categoryPath, &p, names[i]);
+        categoryPath[p] = 0;
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, categoryPath);      /* refused while a codec is listed in it */
+    }
+    RemoveKeyIfEmpty(kDmoCategoriesKey);
+    RemoveKeyIfEmpty(kDmoObjectsKey);
+    RemoveKeyIfEmpty(kDirectShowClassesKey);
+}
+
+/* What the runtime's registration leaves when its files go: the codec lists,
+   and the DMO registry's keys ExWrapper's registration created. */
+static void RemoveWindowsMediaRegistrations(void)
+{
+    RemoveWindowsMediaCodecLists();
+    RemoveEmptyDmoRegistry();
+}
+
+/* After system32\name, a COM server of the payload, is unregistered: what its
+   registration took over of Windows 2000's own goes back. */
+static void AfterXpComServerUnregistered(const WCHAR *name)
+{
+    RestoreWindowsOwnServer(name);
+    if (WSameFileName(name, kQasfFile)) RestoreAsfSignature();
 }
 
 /* The payload's files: the DLLs and programs tools/xp_system_payload.py takes
@@ -2751,7 +3436,56 @@ typedef struct _XPSYS_INSTALL_STATE {
     BOOL  EarlierStillShipped[XPSYS_MAX_FILES];
     int   Recorded;                                          /* names this install holds */
     BOOL  FaultrepHeld;
+    BOOL  ComServerHeld[XP_COM_SERVER_COUNT];                /* this install holds kXpComServers[i] */
 } XPSYS_INSTALL_STATE;
+
+/* TRUE when the earlier installation's record holds system32\name. */
+static BOOL EarlierInstallHolds(const XPSYS_INSTALL_STATE *state, const WCHAR *name)
+{
+    int i;
+    for (i = 0; i < state->EarlierCount; i++)
+        if (state->Earlier[i][0] && WSameFileName(state->Earlier[i], name)) return TRUE;
+    return FALSE;
+}
+
+/* "   <name> <version> ... Done|Failed" in the setup log: the version of the
+   file at versionPath, the one now serving. */
+static void LogXpSystemFileLine(const WCHAR *name, const WCHAR *versionPath, BOOL done)
+{
+    ULONG p = 0;
+    WAppendAscii(g_line, &p, "   ");
+    WAppend(g_line, &p, name);
+    AppendFileVersion(g_line, &p, versionPath);
+    WAppendAscii(g_line, &p, " ... ");
+    WAppend(g_line, &p, ExLangGet(done ? EX_STR_DONE : EX_STR_FAILED));
+    LogAppend(g_line);
+}
+
+/* A protected Windows 2000 file the payload replaces (the Windows Media DRM
+   client): noted for Section 10d while the Windows Media Format runtime is
+   ExWrapper's, when the payload's copy is newer than system32's -- or the
+   same version, put there by an earlier ExWrapper whose backup of Windows'
+   own copy is kept. Windows' own copy of the same or a newer version stays. */
+static void NoteXpProtectedReplacement(const WCHAR *sourcePath, const WCHAR *name)
+{
+    static WCHAR target[520], backup[520];
+    XP_PROTECTED_REPLACEMENT *replacement;
+    int comparison;
+    if (g_windowsMediaFormatIsAnotherPrograms || g_xpProtectedReplacementCount >= XP_PROTECTED_REPLACEMENT_COUNT)
+        return;
+    PathJoin(target, g_sysDir, name);
+    PathJoin(backup, g_backupDir, name);
+    if (!FileExists(target)) return;                         /* every Windows 2000 has it */
+    comparison = CompareFileVersions(sourcePath, target);
+    if (comparison < 0 || (comparison == 0 && !FileExists(backup))) {
+        LogXpSystemFileLine(name, target, TRUE);             /* Windows' own copy serves */
+        return;
+    }
+    replacement = &g_xpProtectedReplacements[g_xpProtectedReplacementCount++];
+    WCopy(replacement->Name, name);
+    WCopy(replacement->Source, sourcePath);
+    replacement->Hashed = FALSE;
+}
 
 /* One payload file: sourcePath on the media, its place under system32
    (relativeName: "msvcp60.dll", "drivers\http.sys"). */
@@ -2759,7 +3493,6 @@ static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sour
 {
     static WCHAR target[520], heldVersion[XPSYS_VERSION_TEXT_CHARS];
     BOOL present, heldBefore = FALSE, kept = FALSE, done, anotherProgramsRuntime;
-    ULONG p = 0;
     int i;
 
     PathJoin(target, g_sysDir, relativeName);
@@ -2769,10 +3502,18 @@ static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sour
             state->EarlierStillShipped[i] = TRUE;
         }
 
+    /* Another program's Windows Media Format runtime: none of the unit's
+       files is touched, counted or recorded; the log names the Format SDK
+       that serves. */
+    if (g_windowsMediaFormatIsAnotherPrograms && IsWindowsMediaFormatFile(relativeName)) {
+        if (WSameFileName(relativeName, kWindowsMediaFormatSdk)) LogXpSystemFileLine(relativeName, target, TRUE);
+        return;
+    }
+
     present = FileExists(target);
-    /* A Direct3D runtime file ExWrapper did not put there: not touched, not
-       counted, not recorded. */
-    anotherProgramsRuntime = present && !heldBefore && IsDirect3DRuntimeFile(relativeName);
+    /* A Direct3D or DMO runtime file ExWrapper did not put there: not
+       touched, not counted, not recorded. */
+    anotherProgramsRuntime = present && !heldBefore && IsRuntimeLeftToItsOwner(relativeName);
     if (!present)
         done = CopyFileW(sourcePath, target, TRUE);
     else if (!anotherProgramsRuntime && CompareFileVersions(sourcePath, target) > 0)
@@ -2781,12 +3522,7 @@ static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sour
         done = kept = TRUE;                                   /* the same or a newer one: kept */
 
     /* "   msvcp60.dll 6.2.3104.0 ... Done" -- the version now serving. */
-    WAppendAscii(g_line, &p, "   ");
-    WAppend(g_line, &p, relativeName);
-    AppendFileVersion(g_line, &p, kept ? target : sourcePath);
-    WAppendAscii(g_line, &p, " ... ");
-    WAppend(g_line, &p, ExLangGet(done ? EX_STR_DONE : EX_STR_FAILED));
-    LogAppend(g_line);
+    LogXpSystemFileLine(relativeName, kept ? target : sourcePath, done);
 
     if (!done) g_problems++;
     if (anotherProgramsRuntime) return;                      /* that program's own copy */
@@ -2800,7 +3536,10 @@ static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sour
         RegRecordItem(state->Record, "XpSysFile", state->Recorded++, relativeName);
     }
     if ((done || heldBefore) && WSameFileName(relativeName, L"faultrep.dll")) state->FaultrepHeld = TRUE;
-    if ((done || heldBefore) && IsXpComServerFile(relativeName)) RegisterXpComServer(relativeName);
+    /* A COM server is registered once every file is in place, in the order
+       Windows XP's setup registers them (InstallXpSystemFiles). */
+    if ((done || heldBefore) && IsXpComServerFile(relativeName))
+        state->ComServerHeld[XpComServerIndex(relativeName)] = TRUE;
 }
 
 /* Every payload file of one media folder: the DLLs and programs of xpsys\,
@@ -2820,6 +3559,10 @@ static void InstallXpSystemFolder(XPSYS_INSTALL_STATE *state, const WCHAR *media
         if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         if (drivers ? !IsXpDriverPayloadFile(found.cFileName) : !IsXpSystemPayloadFile(found.cFileName)) continue;
         PathJoin(source, mediaFolder, found.cFileName);
+        if (!drivers && IsXpProtectedReplacementFile(found.cFileName)) {
+            NoteXpProtectedReplacement(source, found.cFileName);     /* Section 10d replaces it */
+            continue;
+        }
         WAppend(relativeName, &p, relativePrefix);
         WAppend(relativeName, &p, found.cFileName);
         relativeName[p] = 0;
@@ -2830,10 +3573,14 @@ static void InstallXpSystemFolder(XPSYS_INSTALL_STATE *state, const WCHAR *media
 
 static void InstallXpSystemFiles(HKEY record)
 {
-    static WCHAR mediaFolder[520], mediaDrivers[520];
+    static WCHAR mediaFolder[520], mediaDrivers[520], mediaFormatSdk[520], systemFormatSdk[520];
     static XPSYS_INSTALL_STATE state;
+    int formatSdkIndex = XpComServerIndex(kWindowsMediaFormatSdk);
+    unsigned int server;
     int i;
 
+    g_windowsMediaFormatIsAnotherPrograms = FALSE;
+    g_xpProtectedReplacementCount = 0;
     PathJoin(mediaFolder, g_mediaDir, L"xpsys");
     /* Media built without the user's XP media carries no xpsys\ folder: what an
        earlier installation added stays, and so does its record. */
@@ -2844,6 +3591,7 @@ static void InstallXpSystemFiles(HKEY record)
     state.Record = record;
     state.Recorded = 0;
     state.FaultrepHeld = FALSE;
+    for (server = 0; server < XP_COM_SERVER_COUNT; server++) state.ComServerHeld[server] = FALSE;
     state.EarlierCount = (int)RegGetExWrapperDword(L"XpSysFileCount");
     if (state.EarlierCount > XPSYS_MAX_FILES) state.EarlierCount = XPSYS_MAX_FILES;
     for (i = 0; i < state.EarlierCount; i++) {
@@ -2856,6 +3604,14 @@ static void InstallXpSystemFiles(HKEY record)
         state.EarlierStillShipped[i] = FALSE;
     }
 
+    /* Whose Windows Media Format runtime system32 holds: a Format SDK there
+       that ExWrapper does not hold is another program's (see "The Windows
+       Media Format runtime" above). */
+    PathJoin(mediaFormatSdk, mediaFolder, kWindowsMediaFormatSdk);
+    PathJoin(systemFormatSdk, g_sysDir, kWindowsMediaFormatSdk);
+    g_windowsMediaFormatIsAnotherPrograms = FileExists(mediaFormatSdk) && FileExists(systemFormatSdk) &&
+                                            !EarlierInstallHolds(&state, kWindowsMediaFormatSdk);
+
     /* system32's files, then system32\drivers's (Section 10j gives a driver
        its service). */
     InstallXpSystemFolder(&state, mediaFolder, L"", FALSE);
@@ -2866,29 +3622,94 @@ static void InstallXpSystemFiles(HKEY record)
        its reference is given back like at uninstall. */
     for (i = 0; i < state.EarlierCount; i++)
         if (state.Earlier[i][0] && !state.EarlierStillShipped[i])
-            ReleaseXpSystemFile(state.Earlier[i], state.EarlierVersion[i]);
+            ReleaseXpSystemFile(state.Earlier[i], state.EarlierVersion[i], TRUE);
 
     if (record) RegSetDword(record, L"XpSysFileCount", (DWORD)state.Recorded);
+
+    /* Every file in place: the COM servers ExWrapper holds are registered, in
+       Windows XP's order -- first, while ExWrapper holds the Format SDK, what
+       their registration will take over of Windows 2000's own is recorded --
+       and the Format SDK's lists of codecs are written as wmfsdk.inf writes
+       them. */
+    if (formatSdkIndex >= 0 && state.ComServerHeld[formatSdkIndex]) RecordWindowsMediaPriorState(record);
+    for (server = 0; server < XP_COM_SERVER_COUNT; server++)
+        if (state.ComServerHeld[server]) RegisterXpComServer(kXpComServers[server].Name);
+    if (formatSdkIndex >= 0 && state.ComServerHeld[formatSdkIndex]) {
+        InstallWindowsMediaCodecLists(record);
+    } else if (!g_windowsMediaFormatIsAnotherPrograms) {
+        RemoveWindowsMediaRegistrations();                   /* an earlier install's, no longer held */
+        if (record) RegSetDword(record, L"XpWmfCodecLists", 0);
+    }
 
     /* faultrep.dll's event sources follow ExWrapper's hold on faultrep.dll. */
     if (state.FaultrepHeld) InstallFaultrepEventSources(record);
     else                    RemoveFaultrepEventSources(record);
 }
 
+/* The install record's payload entry i: its name and the version counted
+   (an empty text when the record has none). FALSE when there is no name. */
+static BOOL ReadRecordedXpSystemFile(int index, WCHAR *name, WCHAR *countedVersion)
+{
+    WCHAR valueName[32];
+    ULONG p = 0;
+    WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)index);
+    if (!RegGetExWrapperSz(valueName, name, MAX_PATH) || !name[0]) return FALSE;
+    p = 0;
+    countedVersion[0] = 0;
+    WAppendAscii(valueName, &p, "XpSysFileVersion"); WAppendUInt(valueName, &p, (unsigned)index);
+    RegGetExWrapperSz(valueName, countedVersion, XPSYS_VERSION_TEXT_CHARS);
+    return TRUE;
+}
+
+/* Set by UnregisterDepartingXpComServers: kXpComServers[i] is unregistered
+   already, so RemoveXpSystemFiles only removes the file. */
+static BOOL g_xpComServerUnregistered[XP_COM_SERVER_COUNT];
+
+/* Uninstall, before Windows' own files go back (CommitWindowsFiles): each COM
+   server of the payload that the uninstall will remove is unregistered while
+   everything it runs on is still in place -- in the reverse of Windows XP's
+   order: the DRM client and the ASF filters, then the Format SDK, then the
+   codecs, while the DMO runtime they unregister through is there, and all of
+   them while Windows XP's DRM client, which Windows 2000's copy is about to
+   replace again, still serves wmvcore.dll. Then the Format SDK's lists of
+   codecs go, when the Format SDK does. */
+static void UnregisterDepartingXpComServers(void)
+{
+    static WCHAR name[MAX_PATH], countedVersion[XPSYS_VERSION_TEXT_CHARS];
+    int count = (int)RegGetExWrapperDword(L"XpSysFileCount"), i;
+    int formatSdkIndex = XpComServerIndex(kWindowsMediaFormatSdk);
+    unsigned int server;
+    BOOL formatSdkGoes = FALSE;
+    if (count > XPSYS_MAX_FILES) count = XPSYS_MAX_FILES;
+    for (server = 0; server < XP_COM_SERVER_COUNT; server++) g_xpComServerUnregistered[server] = FALSE;
+    for (server = XP_COM_SERVER_COUNT; server-- > 0;) {
+        for (i = 0; i < count; i++) {
+            if (!ReadRecordedXpSystemFile(i, name, countedVersion) ||
+                !WSameFileName(name, kXpComServers[server].Name))
+                continue;
+            if (XpSystemFileWillGo(name, countedVersion)) {
+                UnregisterXpComServer(name);
+                g_xpComServerUnregistered[server] = TRUE;
+                if ((int)server == formatSdkIndex) formatSdkGoes = TRUE;
+            }
+            break;
+        }
+    }
+    if (formatSdkGoes) RemoveWindowsMediaRegistrations();
+}
+
 /* Uninstall: give back every reference InstallXpSystemFiles recorded; a file is
-   removed only when no other program uses it. */
+   removed only when no other program uses it (a COM server among them is
+   unregistered first, unless UnregisterDepartingXpComServers did it). */
 static void RemoveXpSystemFiles(void)
 {
     static WCHAR name[MAX_PATH], countedVersion[XPSYS_VERSION_TEXT_CHARS];
     int i, count = (int)RegGetExWrapperDword(L"XpSysFileCount");
     for (i = 0; i < count && i < XPSYS_MAX_FILES; i++) {
-        WCHAR valueName[32]; ULONG p = 0;
-        WAppendAscii(valueName, &p, "XpSysFile"); WAppendUInt(valueName, &p, (unsigned)i);
-        if (!RegGetExWrapperSz(valueName, name, MAX_PATH) || !name[0]) continue;
-        p = 0;
-        WAppendAscii(valueName, &p, "XpSysFileVersion"); WAppendUInt(valueName, &p, (unsigned)i);
-        RegGetExWrapperSz(valueName, countedVersion, XPSYS_VERSION_TEXT_CHARS);   /* empty when absent */
-        ReleaseXpSystemFile(name, countedVersion);
+        int server;
+        if (!ReadRecordedXpSystemFile(i, name, countedVersion)) continue;
+        server = XpComServerIndex(name);
+        ReleaseXpSystemFile(name, countedVersion, server < 0 || !g_xpComServerUnregistered[server]);
     }
 }
 
@@ -2974,7 +3795,9 @@ typedef struct _SYSAUG_IMAGE {
 } SYSAUG_IMAGE;
 
 static SYSAUG_DLL g_sysAugDlls[SYSAUG_MAX_DLLS];
-static BYTE       g_sysAugHashes[SYSAUG_MAX_DLLS * EXCAT_SHA1_BYTES];
+/* The hashes of this installation's catalog: the augmented DLLs and the
+   protected files the payload replaces (Section 10c). */
+static BYTE       g_sysAugHashes[(SYSAUG_MAX_DLLS + XP_PROTECTED_REPLACEMENT_COUNT) * EXCAT_SHA1_BYTES];
 static SYSAUG_IMAGE g_systemImages[SYSAUG_MAX_SYSTEM_IMAGES];
 static EXA_RANGE    g_systemImageRanges[SYSAUG_MAX_SYSTEM_IMAGES + 1];   /* + ExWrapper's block */
 static BOOL       g_sysAugComplete;   /* every recipe DLL augmented and trusted (verify line) */
@@ -3419,14 +4242,8 @@ static void PlaceAugmentedDlls(const WCHAR *stageDir, unsigned int dllCount)
 static BOOL HashStagedDll(const SYSAUG_DLL *dll, const WCHAR *stageDir, BYTE *hash)
 {
     static WCHAR stagePath[520];
-    BYTE *data = 0;
-    DWORD size = 0;
-    BOOL ok;
     PathJoin(stagePath, stageDir, dll->name);
-    if (!ReadFileData(stagePath, &data, &size)) return FALSE;
-    ok = ExCatAuthenticodeSha1(data, size, hash) != 0;
-    FreeFileData(data);
-    return ok;
+    return FileFingerprint(stagePath, hash);
 }
 
 /* Step 2: this installation's root and catalog for the staged DLLs, installed.
@@ -3509,6 +4326,17 @@ static void AugmentSystemDlls(HKEY record)
         }
     }
 
+    /* 1d. Windows XP's copies of the protected Windows 2000 files the payload
+       replaces -- the Windows Media DRM client (Section 10c, "The Windows
+       Media Format runtime") -- join the same catalog: the payload's files,
+       as they will be installed. */
+    for (i = 0; i < g_xpProtectedReplacementCount; i++) {
+        XP_PROTECTED_REPLACEMENT *replacement = &g_xpProtectedReplacements[i];
+        replacement->Hashed = FileFingerprint(replacement->Source, g_sysAugHashes + EXCAT_SHA1_BYTES * stagedCount);
+        if (replacement->Hashed) stagedCount++;
+        else SysAugLog(replacement->Name, "cannot read the payload's copy", 0);
+    }
+
     /* 2. Make Windows File Protection trust exactly those files. */
     trusted = stagedCount > 0 && InstallMachineTrust(record, stagedCount);
     if (stagedCount > 0) {
@@ -3550,8 +4378,26 @@ static void AugmentSystemDlls(HKEY record)
         LogAppend(g_line);
         if (!ok) g_problems++;
     }
-    if (record) RegSetDword(record, L"ReplacedCount", (DWORD)replacedCount);
     g_sysAugComplete = dllCount > 0 && replacedCount == dllCount && trusted;
+
+    /* 3b. The protected files the payload replaces, the same way and only
+       with the same trust. Each is recorded with its fingerprint -- the
+       uninstall puts Windows' own copy back only while system32 still holds
+       this very file (BackupStillApplies) -- and registered after the restart
+       that puts it in place, as Windows XP's wmp.inf registers it. */
+    for (i = 0; i < g_xpProtectedReplacementCount; i++) {
+        XP_PROTECTED_REPLACEMENT *replacement = &g_xpProtectedReplacements[i];
+        BOOL ok = replacement->Hashed && trusted && ReplaceSystemDll(replacement->Source, replacement->Name);
+        if (ok) {
+            RecordInstalledFingerprint(record, replacement->Name, replacement->Source);
+            if (record) RegRecordItem(record, "Replaced", (int)replacedCount, replacement->Name);
+            replacedCount++;
+            ScheduleProtectedRegistration(replacement->Name);
+        }
+        LogXpSystemFileLine(replacement->Name, replacement->Source, ok);
+        if (!ok) g_problems++;
+    }
+    if (record) RegSetDword(record, L"ReplacedCount", (DWORD)replacedCount);
 }
 
 /*===========================================================================
@@ -4967,6 +5813,9 @@ static void LogFileResult(const WCHAR *fileName, BOOL ok)
      * a Windows Installer binary: the very file the install copied in, by the
        fingerprint the install recorded (an install by an older ExWrapper,
        which recorded none, put Windows Installer 4.5 there: back it goes);
+     * Windows XP's copy of a protected file the payload replaces (the
+       Windows Media DRM client): likewise the very file, by its recorded
+       fingerprint;
      * any other file is Windows' own, put there after the install -- or there
        all along, when an augmentation failed and system32 kept the original
        the backup copies. It stays, whatever its version: Windows put it there
@@ -5007,6 +5856,13 @@ static BOOL BackupStillApplies(const WCHAR *fileName)
     } else if (IsWindowsInstallerBinary(fileName)) {
         applies = !RecordedFingerprint(fileName, recorded) ||
                   (ExCatAuthenticodeSha1(image, size, current) && SameBytes(current, recorded, EXCAT_SHA1_BYTES));
+    } else if (IsXpProtectedReplacementFile(fileName)) {
+        /* Windows XP's copy the payload replaced Windows' own with (Section
+           10c): back goes Windows' copy only while system32 holds that very
+           file -- Windows Media Player 9 Series installed since brings its
+           own, which stays. */
+        applies = RecordedFingerprint(fileName, recorded) &&
+                  ExCatAuthenticodeSha1(image, size, current) && SameBytes(current, recorded, EXCAT_SHA1_BYTES);
     } else {
         applies = FALSE;                                        /* Windows' own file: it stays */
     }
@@ -5179,6 +6035,34 @@ static void RestoreWfpSettings(void)
     RegCloseKey(key);
 }
 
+/* Uninstall, before Windows' own files go back: Windows XP's copy of each
+   protected file the payload replaced and step 3 gives back to Windows
+   (StageWindowsFiles staged it) is unregistered -- its own DllUnregisterServer
+   -- while it is still in place. */
+static void UnregisterReplacedXpFiles(void)
+{
+    static WCHAR path[520], valueName[MAX_PATH];
+    unsigned int i;
+    for (i = 0; i < g_windowsFileCount; i++) {
+        if (!IsXpProtectedReplacementFile(g_windowsFileNames[i])) continue;
+        ProtectedRegistrationRunOnceName(valueName, g_windowsFileNames[i]);
+        WithdrawRunOnceCommand(valueName);                   /* a registration still waiting */
+        PathJoin(path, g_sysDir, g_windowsFileNames[i]);
+        CallComServerRegistration(path, FALSE);
+    }
+}
+
+/* Uninstall, once Windows' own files are back (or queued for the restart):
+   each of them that Windows 2000's setup registers (syssetup.inf's
+   RegisterDlls: drmstor.dll, drmclien.dll) is registered again after the
+   restart, as Windows 2000 had it. */
+static void RegisterRestoredWindowsFiles(void)
+{
+    unsigned int i;
+    for (i = 0; i < g_windowsFileCount; i++)
+        if (IsXpProtectedReplacementFile(g_windowsFileNames[i])) ScheduleProtectedRegistration(g_windowsFileNames[i]);
+}
+
 static void DoUninstall(void)
 {
     int i, n;
@@ -5224,11 +6108,19 @@ static void DoUninstall(void)
     RemoveKernelDriver();                                  /* Section 10g */
     RemoveSessionNotifications();                          /* Section 10h */
     RemoveCrashHandler();                                  /* Section 10i */
+    /* The COM servers of Windows XP's files that go -- the Windows Media
+       Format runtime -- and Windows XP's copies of the Windows Media DRM
+       client step 3 gives back to Windows are unregistered while everything
+       they run on is still in place (Section 10c). */
+    UnregisterDepartingXpComServers();
+    UnregisterReplacedXpFiles();
     ProgressStep();
 
-    /* ---- 3. Put Windows' own files back: the augmented system DLLs and the
-       Windows Installer binaries -- whatever the install backed up ---- */
+    /* ---- 3. Put Windows' own files back: the augmented system DLLs, the
+       Windows Installer binaries and the Windows Media DRM client --
+       whatever the install backed up ---- */
     failures = CommitWindowsFiles();
+    RegisterRestoredWindowsFiles();
     if (failures != 0) {
         /* A file still augmented forwards into the ExWrapper modules, so they
            and the install record stay -- the uninstall can be run again. */

@@ -96,6 +96,52 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   which looks for the Bluetooth support service, declines, so
                   the Control Panel shows no Bluetooth applet.
 
+  The Windows Media Format runtime (9.0.0.4503), as Windows XP's wmfsdk.inf
+  copies it (its WMPCopy.System and, for systems without DirectX 8's DMO
+  runtime, WMPCopy.System.Downlevel lists), with the Windows Media DRM client
+  wmvcore.dll imports (drm.inf, wmp.inf) and the error message files:
+    wmvcore.dll   The Format SDK itself: WMCreateWriter, WMCreateSyncReader,
+                  WMCreateProfileManager, WMCreateEditor and the rest. After
+                  Effects CS4's Windows Media importer (WMImport.AEX) imports
+                  it; Adobe Media Encoder's WMV exporter, Movie Maker-era
+                  editors and games with WMV cut-scenes use it.
+    wmasf.dll, wmidx.dll, wmnetmgr.dll, laprxy.dll, logagent.exe
+                  Its ASF container code, indexer, network source, license
+                  acquisition proxy and logging agent.
+    qasf.dll      DirectShow's Windows Media ASF reader and writer filters and
+                  its DMO Wrapper filter (DirectShow players use the codecs
+                  through it).
+    wmvdmod.dll, wmadmod.dll, wmsdmod.dll, wmspdmod.dll, mpg4dmod.dll,
+    mp4sdmod.dll, mp43dmod.dll
+                  The decoders, as DirectX Media Objects: Windows Media Video
+                  7/8/9, Windows Media Audio, its voice and speech codecs, and
+                  Microsoft's MPEG-4 versions 1, 2 and 3 (ISO MPEG-4 too).
+    wmvdmoe2.dll, wmadmoe.dll, wmsdmoe.dll, wmsdmoe2.dll, wmspdmoe.dll
+                  The encoders, likewise.
+    msdmo.dll     The DMO runtime the codecs register with and are found
+                  through (DMORegister, DMOEnum; 6.5.2600.5512). A copy
+                  another program installed -- DirectX 8.1's or 9.0c's
+                  redistributable for Windows 2000 -- is left as it is.
+    drmv2clt.dll  The Windows Media DRM client of version 7 and later.
+    drmclien.dll, drmstor.dll
+                  The DRM client and license store wmvcore.dll imports from
+                  (drmclien ordinals 18-20, which the Windows Media Player 6.4
+                  era copies Windows 2000 has -- drmclien.dll 1.1 and
+                  drmstor.dll 4.1 -- lack). They replace Windows 2000's own,
+                  protected copies (the installer's Section 10d, as a service
+                  pack replaces a system file); XP's export the same ordinals
+                  1-10 by the same names, so Windows 2000's dxmasf.dll keeps
+                  working with them.
+    wmerror.dll, asferror.dll
+                  The Windows Media and ASF error messages (in the media's
+                  language).
+  Each is checked to be of the Windows Media Format 9 Series release (XP SP3:
+  9.0.0.4503; msdmo.dll 6.5.2600.5512).
+  Microsoft's Windows Media Format 9 Series runtime for Windows 2000 is the
+  same code; the installer leaves a runtime another program installed --
+  Windows Media Player 9 Series for Windows 2000, or a Format runtime
+  redistributable -- exactly as it is.
+
 The files go into OUTPUT (default build/xp_system, git-ignored except for its
 PLACEHOLDER.txt; a driver into its drivers\\ folder); build/assemble_package.sh
 copies them into the package's xpsys\\ folder (xpsys\\drivers\\ for a driver),
@@ -105,7 +151,12 @@ copy of the same or a newer version another program installed is kept (an
 older one is updated), ExWrapper's use is counted under SharedDLLs, and the
 uninstaller removes the file only when no other program counts on it. (The
 installer also registers the event sources XP names faultrep.dll for when it
-puts faultrep.dll there; see Section 10c of modules/exsetupgui/exwrapsetup.c.)
+puts faultrep.dll there, and registers the Windows Media Format runtime's
+codecs and lists as XP's wmfsdk.inf does; see Section 10c of
+modules/exsetupgui/exwrapsetup.c. drmclien.dll and drmstor.dll are not shared
+files but Windows 2000's own: they are replaced as a service pack replaces a
+protected system file, and the uninstaller puts Windows 2000's copies back --
+Section 10d.)
 
 Usage:
     python3 tools/xp_system_payload.py SOURCE [OUTPUT]
@@ -133,6 +184,12 @@ from xp_winsxs_payload import (PayloadError, check_file, expand_compressed,  # n
 REPOSITORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUTPUT = os.path.join(REPOSITORY, "build", "xp_system")
 
+# The Windows Media Format runtime's release: Windows Media Format 9 Series
+# (9.0.0.4503 in Windows XP SP3; a later security update of it slipstreamed
+# into the media, 9.0.0.45xx, is accepted too). Every file of it but the DMO
+# runtime, msdmo.dll, carries this version.
+WINDOWS_MEDIA_FORMAT_VERSION = (9, 0, 0)
+
 # (file name in system32 -- "drivers/<name>" for system32\drivers --, its
 #  compressed name in the CD's I386 folder, the leading parts its fixed file
 #  version must have)
@@ -149,6 +206,33 @@ PAYLOAD = (
     ("drivers/http.sys", "HTTP.SY_", (5, 1, 2600)),
     ("msctf.dll", "MSCTF.DL_", (5, 1, 2600)),
     ("bthprops.cpl", "BTHPROPS.CP_", (5, 1, 2600)),
+    # The Windows Media Format runtime (wmfsdk.inf's lists), its DRM client and
+    # its error messages; see the notes above.
+    ("wmvcore.dll", "WMVCORE.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmasf.dll", "WMASF.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmidx.dll", "WMIDX.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmnetmgr.dll", "WMNETMGR.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("laprxy.dll", "LAPRXY.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("logagent.exe", "LOGAGENT.EX_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("qasf.dll", "QASF.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmvdmod.dll", "WMVDMOD.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmadmod.dll", "WMADMOD.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmsdmod.dll", "WMSDMOD.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmspdmod.dll", "WMSPDMOD.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("mpg4dmod.dll", "MPG4DMOD.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("mp4sdmod.dll", "MP4SDMOD.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("mp43dmod.dll", "MP43DMOD.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmvdmoe2.dll", "WMVDMOE2.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmadmoe.dll", "WMADMOE.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmsdmoe.dll", "WMSDMOE.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmsdmoe2.dll", "WMSDMOE2.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmspdmoe.dll", "WMSPDMOE.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("msdmo.dll", "MSDMO.DL_", (6, 5, 2600)),
+    ("drmv2clt.dll", "DRMV2CLT.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("drmclien.dll", "DRMCLIEN.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("drmstor.dll", "DRMSTOR.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("wmerror.dll", "WMERROR.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
+    ("asferror.dll", "ASFERROR.DL_", WINDOWS_MEDIA_FORMAT_VERSION),
 )
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD
