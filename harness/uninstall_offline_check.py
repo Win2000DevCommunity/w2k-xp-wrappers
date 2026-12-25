@@ -47,6 +47,19 @@ machine is not as Windows had it before ExWrapper:
       and dllcache);
     * no file a replacement leaves beside its target (*.exnew, *.exwold,
       *.exwold1-9, *.new, *.cachenew) remains in system32 or its dllcache;
+    * InkBall and the Tablet PC ink platform the install set up (the
+      package's tabletpc\\ payload, installer Section 10l: inkball.exe and
+      wisptis.exe in system32, inkball.chm in <Windows>\\Help, InkObj.dll and
+      TpcPs.dll in <Common Files>\\Microsoft Shared\\Ink): with --before-image
+      (the image the installation was made on) each file is as it was there,
+      byte for byte -- gone where the machine had none, untouched where
+      another program's ink platform (Office 2010's) was there -- and so is
+      its SharedDLLs count; without it, InkBall's own two files and their
+      counts must be gone (a platform file still there is noted);
+    * no shortcut in the all-users Start menu's Programs folder (its real,
+      localized path read from Shell Folders; every subfolder, since the
+      games group's name is localized) points at inkball.exe, but for one the
+      machine had before (--before-image);
     * %ProgramFiles%\\ExWrapper is gone (the folder's real name is read from
       the SOFTWARE hive: localized Windows 2000 names it differently);
     * both catalogs are gone from the catalog store;
@@ -63,6 +76,9 @@ machine is not as Windows had it before ExWrapper:
       ASF filters and DRM client went with their files;
     * no DirectX Media Object stays listed (DirectShow\\MediaObjects) whose
       class is no longer registered;
+    * no COM class names a server of the ink platform (InkObj.dll, TpcPs.dll,
+      wisptis.exe) at a path where there is no file -- the ink objects'
+      registrations went with their files, or stayed with another program's;
     * no registration the install queued for a restart is still waiting in
       RunOnce (ExWrapperRegister_*, ExWrapperRegisterWindows_*: the ones that
       register Windows 2000's own DRM client again run at the logon after the
@@ -96,7 +112,11 @@ read through dissect.hypervisor).
 
 Usage:
   uninstall_offline_check.py IMAGE --package DIR --pristine DIR [--root THUMBPRINT]...
-                             [--reference-image CLEAN_IMAGE]
+                             [--reference-image CLEAN_IMAGE] [--before-image IMAGE]
+CLEAN_IMAGE is the clean Windows 2000 the machine was installed from; IMAGE
+after --before-image is the machine as it was just before ExWrapper's
+installation (for an upgrade run: the master it started from, which may hold
+other programs -- Office -- that share files with the install).
 Prints one line per finding ("LEFT: ...", "DIFFERS: ...", "NOTE: ..."), then
 "OFFLINE-RESULT: clean" or "OFFLINE-RESULT: <n> finding(s)". Exit status 0 =
 clean, 1 = findings, 2 = the image could not be read.
@@ -184,6 +204,22 @@ NAME_SPACE_ENTRY_VALUES = ("LibraryPath", "DisplayString", "ProviderId", "Suppor
                            "Version", "StoresServiceClassInfo")
 # Where Windows XP's NLA keeps the all-users friendly names of networks.
 NLA_FRIENDLY_NAMES_KEY = "Microsoft\\Windows NT\\CurrentVersion\\Network\\Location Awareness"
+# The Tablet PC payload (installer Section 10l) and where Windows XP's setup
+# puts each file: system32, <Windows>\\Help, or the ink platform's folder
+# <Common Files>\\Microsoft Shared\\Ink (Common Files' real, localized path is
+# the SOFTWARE hive's CommonFilesDir).
+TABLETPC_PLACES = {"inkball.exe": "system32", "wisptis.exe": "system32", "inkball.chm": "help",
+                   "inkobj.dll": "ink", "tpcps.dll": "ink"}
+TABLETPC_INK_FOLDER = ("Microsoft Shared", "Ink")
+# The ink platform's servers (shared with Office 2010 and other programs);
+# the game's own files are the other two.
+TABLETPC_PLATFORM_FILES = ("inkobj.dll", "tpcps.dll", "wisptis.exe")
+TABLETPC_GAME = "inkball.exe"
+CURRENT_VERSION_KEY = "Microsoft\\Windows\\CurrentVersion"
+SHARED_DLLS_KEY = "Microsoft\\Windows\\CurrentVersion\\SharedDLLs"
+# Where the shell records the all-users Start menu's Programs folder.
+SHELL_FOLDERS_KEY = "Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders"
+COMMON_PROGRAMS_VALUE = "Common Programs"
 
 
 class OffsetFile:
@@ -344,6 +380,91 @@ def system32_server_file(target, windows):
     return None
 
 
+def volume_parts(full_path):
+    """The volume path components of a full path on the system drive
+    ("X:\\a\\b" -> ["a", "b"]), or None for anything else."""
+    if not full_path or len(full_path) < 3 or full_path[1:3] != ":\\":
+        return None
+    return [part for part in full_path[3:].split("\\") if part]
+
+
+def tablet_pc_locations(windows, software_hive, package):
+    """{lower-case file name: volume path components} for each file of the
+    package's tabletpc\\ payload, at the place the install puts it on this
+    machine (the Windows folder and Common Files by their real names)."""
+    payload_dir = os.path.join(package, "tabletpc")
+    common_files = volume_parts(value_of(open_key(software_hive, CURRENT_VERSION_KEY), "CommonFilesDir") or "")
+    locations = {}
+    for name in sorted(os.listdir(payload_dir)) if os.path.isdir(payload_dir) else []:
+        place = TABLETPC_PLACES.get(name.lower())
+        if place == "system32":
+            locations[name.lower()] = [windows, "system32", name]
+        elif place == "help":
+            locations[name.lower()] = [windows, "Help", name]
+        elif place == "ink" and common_files:
+            locations[name.lower()] = common_files + list(TABLETPC_INK_FOLDER) + [name]
+    return locations
+
+
+def shared_dll_counts(software_hive):
+    """SharedDLLs as {lower-case path without its drive: count}."""
+    counts = {}
+    key = open_key(software_hive, SHARED_DLLS_KEY)
+    for value in key.values() if key else []:
+        name = value.name().lower()
+        if len(name) > 3 and name[1:3] == ":\\":
+            name = name[3:]
+        try:
+            counts[name] = value.value()
+        except Exception:                                        # noqa: BLE001
+            counts[name] = None
+    return counts
+
+
+def inkball_shortcuts(volume, software_hive):
+    """The lower-case paths of the .lnk files under the all-users Start menu's
+    Programs folder that point at inkball.exe (the folder's real path from
+    Shell Folders; every subfolder is searched, since the games group's name
+    is localized). None when the folder is not recorded."""
+    programs = volume_parts(value_of(open_key(software_hive, SHELL_FOLDERS_KEY), COMMON_PROGRAMS_VALUE) or "")
+    if not programs:
+        return None
+    wanted = (TABLETPC_GAME.encode("ascii"), TABLETPC_GAME.encode("utf-16-le"))
+    found, pending = [], [programs]
+    while pending:
+        folder = pending.pop()
+        for name in volume.names(*folder):
+            parts = folder + [name]
+            record = volume.record(*parts)
+            if record is None:
+                continue
+            if record.is_dir():
+                pending.append(parts)
+            elif name.lower().endswith(".lnk"):
+                contents = (record.open().read() or b"").lower()
+                if any(text in contents for text in wanted):
+                    found.append("\\".join(parts).lower())
+    return found
+
+
+def server_file_parts(target, windows):
+    """The volume path components of the file a COM class's server
+    registration names (a full path on the system drive, %SystemRoot% or
+    %windir% expanded; a bare file name is looked for in system32), or None.
+    A program server's command line counts by its program."""
+    text = target.strip()
+    if text.startswith('"'):
+        text = text[1:].split('"')[0]
+    else:
+        text = text.split(" /")[0].split(" -")[0]
+    for variable in ("%systemroot%", "%windir%"):
+        if text.lower().startswith(variable):
+            text = "C:\\" + windows + text[len(variable):]
+    if "\\" not in text and "/" not in text and text:
+        return [windows, "system32", text]
+    return volume_parts(text.replace("/", "\\"))
+
+
 def open_disk_image(path):
     """A readable, seekable handle on the disk an image file holds: a raw image
     as it is; a qcow2 overlay -- a master switched to the multiprocessor
@@ -364,6 +485,67 @@ def open_disk_image(path):
     return QCow2(handle, backing_file=open(backing_name, "rb")).open()
 
 
+def check_tablet_pc(volume, windows, software_hive, arguments, scratch, finding):
+    """InkBall and the Tablet PC ink platform after the uninstall (installer
+    Section 10l): each payload file and its SharedDLLs count as the machine
+    had them before the installation (--before-image), and no InkBall
+    shortcut that was not there before. Without --before-image InkBall's own
+    files must be gone, and a platform file still there is only noted (it may
+    be another program's: Office 2010 installs the same three)."""
+    locations = tablet_pc_locations(windows, software_hive, arguments.package)
+    if not locations:
+        return
+    counts = shared_dll_counts(software_hive)
+    shortcuts = inkball_shortcuts(volume, software_hive)
+    if shortcuts is None:
+        print("NOTE: the all-users Programs folder is not recorded (Shell Folders); InkBall shortcut not checked")
+        shortcuts = []
+
+    if not arguments.before_image:
+        for name, parts in sorted(locations.items()):
+            path = "\\".join(parts)
+            if volume.exists(*parts):
+                if name in TABLETPC_PLATFORM_FILES:
+                    print("NOTE: %s is there (another program's ink platform, or the uninstall's; "
+                          "--before-image tells)" % path)
+                else:
+                    finding("LEFT: %s" % path)
+            if name not in TABLETPC_PLATFORM_FILES and path.lower() in counts:
+                finding("LEFT: SharedDLLs count for %s" % path)
+        for shortcut in shortcuts:
+            finding("LEFT: InkBall shortcut %s" % shortcut)
+        return
+
+    with open_disk_image(arguments.before_image) as before_handle:
+        before = Volume(before_handle)
+        before_windows = before.windows_folder()
+        before_scratch = os.path.join(scratch, "before")
+        os.mkdir(before_scratch)
+        before_hive = open_hive(before, before_windows, "SOFTWARE", before_scratch)
+        before_locations = tablet_pc_locations(before_windows, before_hive, arguments.package)
+        before_counts = shared_dll_counts(before_hive)
+        before_shortcuts = inkball_shortcuts(before, before_hive) or []
+        for name, parts in sorted(locations.items()):
+            path = "\\".join(parts)
+            present = volume.read(*parts)
+            before_parts = before_locations.get(name)
+            original = before.read(*before_parts) if before_parts else None
+            if original is None and present is not None:
+                finding("LEFT: %s" % path)
+            elif original is not None and present != original:
+                finding("DIFFERS: %s (%s; the machine had %d bytes before the installation)" % (
+                    path, "missing" if present is None else "%d bytes" % len(present), len(original)))
+            before_path = "\\".join(before_parts).lower() if before_parts else None
+            if counts.get(path.lower()) != (before_counts.get(before_path) if before_path else None):
+                finding("DIFFERS: SharedDLLs count for %s is %r (it was %r before the installation)" % (
+                    path, counts.get(path.lower()), before_counts.get(before_path) if before_path else None))
+        for shortcut in shortcuts:
+            if shortcut not in before_shortcuts:
+                finding("LEFT: InkBall shortcut %s" % shortcut)
+    print("NOTE: the Tablet PC payload's files, their SharedDLLs counts and the InkBall shortcut compared "
+          "with %s" % os.path.basename(arguments.before_image))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("image")
@@ -371,6 +553,7 @@ def main():
     parser.add_argument("--pristine", required=True, help="the Windows 2000 originals of the augmented DLLs")
     parser.add_argument("--root", action="append", default=[], help="a root thumbprint that must be gone")
     parser.add_argument("--reference-image", help="the clean image the machine was installed from")
+    parser.add_argument("--before-image", help="the image the installation was made on (the machine just before it)")
     arguments = parser.parse_args()
 
     findings = []
@@ -484,6 +667,13 @@ def main():
                         not volume.exists(*system32, file_name):
                     finding("LEFT: class %s (%s) registered to %s, which is gone" % (
                         class_key.name(), server_kind, target))
+                # A server of the Tablet PC ink platform, wherever it is (InkObj.dll
+                # and TpcPs.dll live in Common Files): its file must be there.
+                server_parts = server_file_parts(target, windows)
+                if server_parts and server_parts[-1].lower() in TABLETPC_PLATFORM_FILES and \
+                        not volume.exists(*server_parts):
+                    finding("LEFT: class %s (%s) registered to %s, which is gone" % (
+                        class_key.name(), server_kind, target))
         # A DirectX Media Object is listed under its class's GUID written without
         # braces (msdmo!DMORegister); "Categories" holds the lists by category.
         media_objects = open_key(software_hive, "Classes\\DirectShow\\MediaObjects")
@@ -522,6 +712,9 @@ def main():
                 finding("LEFT: %s\\ExWrapper (holding %s)" % (program_files, leftovers))
         else:
             print("NOTE: ProgramFilesDir %r not checked" % program_files)
+
+        # ---- InkBall and the Tablet PC ink platform (the package's tabletpc\\) ----
+        check_tablet_pc(volume, windows, software_hive, arguments, scratch, finding)
 
         # ---- Windows' own files, byte for byte ----
         compared = 0

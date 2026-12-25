@@ -2048,6 +2048,25 @@ leaves the copied console data and the console-application flag behind when an a
 target without a console), which makes its next AttachConsole fail with ERROR_ACCESS_DENIED; here a
 failed attach leaves the process as it was.
 
+**Standard handles that work -- where ExWrapper goes beyond Windows XP (2026-12-25).** XP's answer names
+handles 3, 7 and 11 whatever the target's slots hold. cmd.exe leaves its slot 7 closed after a command run
+with `> file 2>&1` (B37), so a process attached then is told that its standard output is a handle it does not
+have -- and on Windows XP SP3 the Adobe CS4 installers, which reopen stdout on it unchecked, end with
+0xC000000D. ExKernel's AttachConsole therefore has a fifth step (`exkernel_console.c`, "STANDARD HANDLES THAT
+WORK"): each standard handle Windows 2000's AllocConsole installed from XP's answer that the console server
+does not take as a console handle of its kind -- ERROR_INVALID_HANDLE from GetNumberOfConsoleInputEvents for
+standard input, from GetConsoleScreenBufferInfo for standard output and error -- is replaced with a new
+inheritable handle to the console's input buffer (CONIN$) or active screen buffer (CONOUT$), opened as any
+console program opens them; the console server gives it the first free slot, which in cmd.exe's case is the
+slot XP named, 7. A handle XP's answer serves stays exactly as XP gives it, any other refusal (a write-only
+screen buffer handle: ERROR_ACCESS_DENIED) leaves it alone, and a process started with STARTF_USESTDHANDLES
+keeps its creator's handles (AllocConsole installs none there). ATTACHC's freed-slot phase checks it: the
+parent moves its standard output and error off slot 7 and closes 7, then a copy of itself attaches and writes
+to its standard output. Windows 2000 + ExWrapper: the child's handles 3I 7O 11O 15O (7 the new screen buffer
+handle), the write succeeds and the text is in the parent's console ("freed-slot-standard-output (ExWrapper:
+the console's screen buffer)", "freed-slot-mark (ExWrapper: in the parent's console)", 7 of 7, lab sessions
+41a and 41c); Windows XP SP3: the write fails with ERROR_INVALID_HANDLE ("(Windows XP: no handle 7)").
+
 ### B15. Session-change notifications: SERVICE_ACCEPT_SESSIONCHANGE and WM_WTSSESSION_CHANGE -- DONE (ExWinlogon + ExCore + ExAdvapi + ExUser, validated W2K == XP, 2026-12-16)
 AnyDesk's service (9.8.5) reports SERVICE_RUNNING accepting 0xC5 -- STOP, SHUTDOWN, POWEREVENT and
 Windows XP's SESSIONCHANGE (seen live in services.exe). Windows 2000's service controller
@@ -3309,7 +3328,8 @@ FOLDER without STREAM, the program's own file STREAM without FOLDER: 5 of 5 on W
   Photoshop CS4 11.0.1 - Installed successfully"); Photoshop's System Info reports 11.0.1 (11.0.1x20090218), and
   it opens, paints and closes as before.
 * **The installers' early exit with STATUS_INVALID_PARAMETER (0xC000000D) -- EXPLAINED: Windows XP's own
-  behaviour, the same on Windows XP SP3; nothing for ExWrapper to change (2026-12-24).** Seen twice: once with the
+  behaviour, the same on Windows XP SP3 (2026-12-24); REPAIRED beyond XP: ExKernel's AttachConsole gives a dead
+  standard handle the console's own (2026-12-25, B14).** Seen twice: once with the
   CS4 installer (B35's runs) and once with the 11.0.1 update installer; the update installer's log (PDApp's
   pbs.log) stopped right after "Called CAdobeUpdateInstallerApp::InitInstance", with no Dr. Watson record.
   - *What the installers do.* Both Setup.exe programs -- the CS4 bootstrapper and the Adobe Update Installer, built
@@ -3342,10 +3362,15 @@ FOLDER without STREAM, the program's own file STREAM without FOLDER: 5 of 5 on W
     second one (handle 7 back): "Begin Adobe Update / UI mode: Full GUI" in the console and its Welcome page --
     exactly as on Windows 2000 (four further restart cycles under gdb, the installer started right after logon
     without that redirection: all normal).
-  - *Kept as Windows XP has it.* Giving the attached process other standard handles than XP's would be a change
-    of XP's AttachConsole; ATTACHC (test/attachconsoletest.c) already puts its own output back in slot 7 before it
-    checks, for the same reason. Start the installers from Explorer, from a fresh command prompt, or from a batch
-    whose last redirection before them does not end in `2>&1`; the lab batches do so.
+  - *Repaired, where ExWrapper goes beyond Windows XP.* A standard handle that names nothing is of no use to any
+    program, so ExKernel's AttachConsole now gives each one Windows XP's answer leaves dead the console's own
+    (CONIN$ / CONOUT$, in the slot XP named; B14, "Standard handles that work"); handles XP's answer serves stay
+    as XP gives them. Lab session 41a, the Photoshop lab machine upgraded with the current installer: in a fresh
+    command prompt, one `dir ... > file 2>&1` (the probe: standard handles 3, 0xB, 0xF, handle 7 invalid -- the
+    layout of session 38b), then the 11.0.1 update installer through ExSpoof: "Begin Adobe Update / UI mode: Full
+    GUI" in the console and its Welcome page ("Adobe Photoshop CS4 11.0.1 - Already Installed"), Quit, exit 29 --
+    where session 38b ended with -1073741811. Windows XP SP3 itself still ends the installer there. ATTACHC's
+    freed-slot phase (B14) runs in every acceptance run (#114: 7 of 7).
 * **The installer.** Its own pages refuse Windows 2000 (Windows XP SP3 / Vista SP1): it runs through ExSpoof, which
   now gives its target ExKernel's side-by-side process creation (A30). Its silent mode needs a serial number, so the
   trial installs through the GUI only.
@@ -3547,7 +3572,7 @@ category) whose class is gone, that no registration waits in RunOnce, that the c
 image -- that the logging agent's class, AppID, interface and program id and DirectShow's ASF signature are as
 Windows had them and no DMO registry is left where Windows had none.
 
-### B41. InkBall from Windows XP Tablet PC Edition 2005 -- WORKS as it is, nothing for ExWrapper to add (2026-12-24)
+### B41. InkBall from Windows XP Tablet PC Edition 2005 -- WORKS as it is (2026-12-24); the installer sets it up from the user's media (2026-12-25)
 
 **What it is.** InkBall, the pen game of Windows XP Tablet PC Edition: you draw ink strokes with the pen -- or the
 mouse -- and the balls bounce off them into the holes of their colour. The 2005 edition's (SP2) files are on its
@@ -3586,6 +3611,50 @@ then start `inkball.exe`. A machine with Office 2010 already has the ink platfor
 InkObj.dll 2.7.2600.2180, TpcPs.dll 1.0.2201.0 and wisptis.exe for Windows XP (its "WISPHidden" feature; "Office
 2010: Office's ink components", below), so there `inkball.exe` alone is enough. To take it away: `wisptis.exe /unregserver`,
 `regsvr32 /u` of the two DLLs, then delete the four files (not on a machine where Office installed them).
+
+**The installer sets it up (2026-12-25)**, the way it sets up the Windows Media Format runtime from the XP SP3 media
+(B40): `tools/tabletpc_payload.py <Disc 2 .iso | Disc 2 folder | its I386 folder>` takes the five files from the
+user's own Disc 2 (inkball.exe, wisptis.exe and InkObj.dll expanded, TpcPs.dll and inkball.chm out of TABLETPC.CAB;
+each checked -- an x86 image of the expected release, the help a compiled HTML help file) into `build/xp_tabletpc/`,
+`assemble_package.sh` copies them into the package's `tabletpc\`, and the installer's Section 10l puts them where
+tabletpc.inf puts them: inkball.exe and wisptis.exe in system32, inkball.chm in `<Windows>\Help`, InkObj.dll and
+TpcPs.dll in `<Common Files>\Microsoft Shared\Ink` (Common Files by its real name: the shell's
+CSIDL_PROGRAM_FILES_COMMON, the registry's CommonFilesDir, %CommonProgramFiles%). Each file is a shared file counted
+in SharedDLLs as in Section 10c (the same or a newer copy kept, an older one updated); the ink platform is registered
+as XP's setup registers it -- the two DLLs' DllRegisterServer, `wisptis.exe /RegServer` -- from RunOnce at the logon
+after the restart (InkObj.dll needs GDI+ from the side-by-side store, so ExWrapper's loader), the DLLs at once on an
+upgrade; and the "InkBall" shortcut -- its name and tip from inkball.exe's own strings 15051 / 15052, XP's
+DisplayResource and InfoTip -- goes beside Windows 2000's own games, in the Start menu group the machine's
+`inf\games.inf` names (Games_GROUP: "Accessories\Games", German "Zubehör\Spiele", ...; read with SetupAPI, so
+every language finds its own). The ink platform is shared: a machine whose InkObj.dll or wisptis.exe another program
+put there (Office 2010) keeps its platform -- not touched, counted or registered again -- and gets InkBall alone. The
+record (TabletPcFile<i> with the version counted, TabletPcInkPlatform, TabletPcShortcut, the folders created) lets
+the uninstaller unregister the servers whose files go (in the reverse order), give each reference back (a file goes
+when no other program counts it and it is still the version counted; at the restart when in use), and remove the
+shortcut and the folders it created. `test/inktest.c` (INKTEST.EXE, in the acceptance run) checks the result as
+InkBall uses it: inkball.exe 1.7.x and the recorded shortcut, an InkCollector (by IDispatch, member names) on a
+window of its own, enabled -- which starts wisptis.exe through COM and TpcPs.dll's proxies --, and a stroke drawn
+with the mouse through SendInput read back as ink (Ink.Strokes.Count >= 1).
+Lab session 41a (the Photoshop lab machine: an earlier ExWrapper, Office 2010's ink platform), upgraded with the
+current package: "InkObj.dll 2.7.2600.2180 / TpcPs.dll 1.0.2201.0 / wisptis.exe 1.7.2600.2180 ... Done" (Office's
+copies, logged and left to it), inkball.exe and inkball.chm installed and recorded, TabletPcInkPlatform 0, the
+shortcut in `All Users.WINNT\Start Menu\Programs\Accessories\Games` (the profile folder's real name), INKTEST 7 of
+7 on Office's InkObj.dll. Lab session 41c (a clean Windows 2000 SP4 + Rollup 1 + Internet Explorer 6 SP1, no
+Office), a fresh install: the Ink folder created and recorded, the five files counted (SharedDLLs 1 each), the
+three registrations run from RunOnce at the first logon (InkCollector's InprocServer32 the new InkObj.dll, AppID
+wisptis.exe), INKTEST 7 of 7 on ExWrapper's own platform. Its uninstall check (harness/run-uninstall-check.sh, whose
+offline half now compares the Tablet PC payload's files, their SharedDLLs counts and the InkBall shortcut with the
+image the installation was made on, and looks for ink classes registered to a missing file) found InkObj.dll's 32
+classes left behind: the installer called its DllUnregisterServer in its own process without COM, and InkObj.dll,
+built with ATL, writes and removes its keys through ATL's registrar -- without COM its DllUnregisterServer answers
+S_OK and removes nothing, its DllRegisterServer CO_E_NOTINITIALIZED (session 41e, a probe calling it both ways).
+The installer now calls every COM server's DllRegisterServer / DllUnregisterServer with OLE initialised on the
+calling thread, as regsvr32 does (CallServerEntry, one helper for every in-process registration). Session 41g
+(an upgrade over ExWrapper's own platform: the DLLs registered at once, the references not counted twice, INKTEST 7
+of 7) and its uninstall check: clean -- the classes, the files, the Ink folder and the shortcut gone, the games group
+as Windows had it. Upgrade acceptance #114 (the Office master: Office's platform left to it): INKTEST 7 of 7, and its
+uninstall check clean, Office's InkObj.dll, TpcPs.dll and wisptis.exe and their SharedDLLs counts as before the
+installation.
 
 **Validated.** Lab sessions 39-40 (Windows 2000 SP4 + Rollup 1 + ExWrapper, the current package): InkBall starts,
 its levels play, ink strokes drawn with the mouse appear and the balls bounce off them; on a first start right

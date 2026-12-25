@@ -566,6 +566,19 @@ clang $CFLAGS ../test/wmftest.c -o wmftest.obj
 lld-link $LDEXE wmftest.obj kernel32.lib ole32.lib /out:wmftest.exe
 PES="$PES wmftest.exe"
 
+echo "== inktest.exe (on-target test of InkBall and the Tablet PC ink platform the installer sets up from the Tablet PC media) =="
+# INKTEST checks system32\inkball.exe (InkBall 1.7.x) and the shortcut the
+# install record names, then uses the ink objects the way InkBall does: an
+# InkCollector (InkObj.dll) on a window of its own, enabled -- which starts
+# the pen input server wisptis.exe through TpcPs.dll's proxies -- and a
+# stroke drawn with the mouse through SendInput must come back as ink
+# (Ink.Strokes.Count >= 1). The objects are reached by member name through
+# IDispatch, so a missing platform is reported, not a failure to start
+# (test/inktest.c).
+clang $CFLAGS ../test/inktest.c -o inktest.obj
+lld-link $LDEXE inktest.obj kernel32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib version.lib /out:inktest.exe
+PES="$PES inktest.exe"
+
 echo "== suspendprocesstest.exe (on-target test of Windows XP's NtSuspendProcess / NtResumeProcess) =="
 # Run on Windows 2000 + ExWrapper (the augmented ntdll forwards them to
 # ExNtdll) and on Windows XP SP3 (its kernel's services): found in ntdll;

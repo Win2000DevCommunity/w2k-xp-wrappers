@@ -43,6 +43,12 @@ build/xp_system/*
 !build/xp_system/PLACEHOLDER.txt
 dist/ExWrapperSetup/xpsys/*
 !dist/ExWrapperSetup/xpsys/PLACEHOLDER.txt
+# InkBall and the Tablet PC ink platform (Microsoft binaries), taken by
+# tools/tabletpc_payload.py from the user's Tablet PC Edition 2005 media.
+build/xp_tabletpc/*
+!build/xp_tabletpc/PLACEHOLDER.txt
+dist/ExWrapperSetup/tabletpc/*
+!dist/ExWrapperSetup/tabletpc/PLACEHOLDER.txt
 build/sysrepl/
 build/msi_consistent_31.dll
 

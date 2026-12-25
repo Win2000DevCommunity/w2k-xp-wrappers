@@ -1,0 +1,17 @@
+xp_tabletpc/ -- InkBall and the Tablet PC ink platform it runs on, from your own
+Windows XP Tablet PC Edition 2005 media (its Disc 2, CMPNENTS\TABLETPC\I386):
+    inkball.exe   InkBall (1.7.2600.x)                         -> system32
+    inkball.chm   its help                                     -> <Windows>\Help
+    wisptis.exe   the pen input server (1.7.2600.x)            -> system32
+    InkObj.dll    the Tablet PC ink objects (2.7.2600.x)
+                                    -> <Common Files>\Microsoft Shared\Ink
+    TpcPs.dll     the ink platform's proxy/stub (1.0.2201.x)
+                                    -> <Common Files>\Microsoft Shared\Ink
+
+These are Microsoft's files: they are not in git. Fill this folder with
+    python3 tools/tabletpc_payload.py <Disc 2 ISO or folder>
+and build/assemble_package.sh copies them into the package's tabletpc\ folder;
+the installer (exwrapsetup.c, Section 10l) sets InkBall up from there as
+Windows XP's TABLETPC.INF and TABLETOC.DLL do, and keeps a machine's own ink
+platform (Office 2010's) where there is one. Without them the package simply
+has no InkBall.

@@ -130,6 +130,12 @@
 #                      with the Format SDK's writer and read back with its
 #                      reader: the codecs found through their registration,
 #                      Windows XP's DRM client in place of Windows 2000's)
+#   INKTEST.EXE        on-target test of InkBall and the Tablet PC ink platform
+#                      the installer sets up from the Tablet PC Edition 2005
+#                      media (inkball.exe and its shortcut; an InkCollector on
+#                      a window, the pen input server wisptis.exe started
+#                      through COM, a stroke drawn with the mouse comes back
+#                      as ink)
 #   COMPOSIT.EXE       on-target test of Windows XP's WS_EX_COMPOSITED
 #                      (user32 -> ExUser): creation rules, the style read back,
 #                      SetWindowLong and SetParent as XP handles them
@@ -514,6 +520,8 @@ KNOWN_DLL_RULE_TEST_BINARY="$REPO_DIR/build/knowndlltest.exe"
 [ -f "$KNOWN_DLL_RULE_TEST_BINARY" ] || fail "missing $KNOWN_DLL_RULE_TEST_BINARY (run build/build.sh)"
 MEDIA_FORMAT_TEST_BINARY="$REPO_DIR/build/wmftest.exe"
 [ -f "$MEDIA_FORMAT_TEST_BINARY" ] || fail "missing $MEDIA_FORMAT_TEST_BINARY (run build/build.sh)"
+INK_TEST_BINARY="$REPO_DIR/build/inktest.exe"
+[ -f "$INK_TEST_BINARY" ] || fail "missing $INK_TEST_BINARY (run build/build.sh)"
 COMPOSITED_TEST_BINARY="$REPO_DIR/build/compositedtest.exe"
 [ -f "$COMPOSITED_TEST_BINARY" ] || fail "missing $COMPOSITED_TEST_BINARY (run build/build.sh)"
 SUSPEND_TEST_BINARY="$REPO_DIR/build/suspendprocesstest.exe"
@@ -753,6 +761,7 @@ mcopy -o -i "$FAT_TARGET" "$COMMON_CONTROLS_6_TEST_BINARY"   "::/CC6TEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMMON_CONTROLS_5_TEST_BINARY"   "::/CC5TEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$KNOWN_DLL_RULE_TEST_BINARY"      "::/KDLLTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$MEDIA_FORMAT_TEST_BINARY"        "::/WMFTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$INK_TEST_BINARY"                 "::/INKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$FAST_CALL_TEST_BINARY"           "::/FASTCALL.EXE"

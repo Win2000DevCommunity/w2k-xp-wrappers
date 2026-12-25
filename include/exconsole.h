@@ -66,7 +66,12 @@
  * AllocConsole: kernel32 sends request 0x224, waits on the initialisation
  * events and does everything XP's AttachConsole does after its request -- in
  * Windows 2000's kernel32, whose console state (the Ctrl handler list, the
- * input wait handle) only kernel32 itself can set.
+ * input wait handle) only kernel32 itself can set. Where a standard handle
+ * XP's answer names (3, 7 or 11) is not one the attached process has --
+ * cmd.exe leaves its handle 7 closed after "> file 2>&1" --, ExKernel then
+ * gives it the console's own input buffer or screen buffer (CONIN$ /
+ * CONOUT$, in that free slot): ExWrapper's addition to XP, which leaves such
+ * a handle dead (exkernel_console.c, "STANDARD HANDLES THAT WORK").
  *============================================================================*/
 #ifndef EXCONSOLE_H
 #define EXCONSOLE_H

@@ -248,6 +248,14 @@ rem     SDK's writer and reads it back (After Effects CS4's Windows Media
 rem     importer and Adobe Media Encoder's WMV exporter need the runtime)
 if exist %SRC%\WMFTEST.EXE %SRC%\WMFTEST.EXE
 if exist %SRC%\WMFTEST.EXE echo GAES3-WMFTEST-RC=%errorlevel% >COM1
+rem     InkBall and the Tablet PC ink platform the installer set up from the
+rem     Tablet PC Edition 2005 media (inkball.exe, the shortcut among the
+rem     games; on this machine the ink platform is Office 2010's, which the
+rem     installer leaves to it): INKTEST draws a stroke with the mouse on an
+rem     InkCollector's window and reads it back as ink, the pen input server
+rem     wisptis.exe started through COM as InkBall starts it
+if exist %SRC%\INKTEST.EXE %SRC%\INKTEST.EXE
+if exist %SRC%\INKTEST.EXE echo GAES3-INKTEST-RC=%errorlevel% >COM1
 rem     Windows XP's WS_EX_COMPOSITED through the installed user32.dll
 rem     (-> ExUser): Chrome 49's bubbles and pop-ups are created with it
 if exist %SRC%\COMPOSIT.EXE %SRC%\COMPOSIT.EXE

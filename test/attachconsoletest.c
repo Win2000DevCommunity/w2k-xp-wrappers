@@ -26,6 +26,26 @@
     and writes "PASS|FAIL <check> <what it saw>" lines to a log file; the
     parent prints them, then checks that the child's mark is in its own
     console's screen buffer and that the child ended without failures.
+
+  Then the console cmd.exe leaves after a command run with "> file 2>&1":
+  the parent closes its handle 7 (its output kept in another slot) and starts
+  a second child, which attaches and writes a second mark through its
+  standard output:
+      freed-slot-attach     AttachConsole(ATTACH_PARENT_PROCESS) succeeds
+      freed-slot-standard-output
+                            Windows XP's SrvAttachConsole names handle 7 as
+                            standard output all the same: on Windows XP the
+                            child has no handle 7 (WriteConsoleW:
+                            ERROR_INVALID_HANDLE); with ExWrapper's
+                            AttachConsole the slot is filled with the
+                            console's screen buffer -- still handle 7 -- and
+                            the write works (exkernel_console.c, "STANDARD
+                            HANDLES THAT WORK"; DEFERRED_LOWLEVEL.md B37)
+      freed-slot-mark       the parent finds the second mark in its console
+                            with ExWrapper's AttachConsole, and not on XP
+  Which of the two answers is expected is decided by whose AttachConsole
+  kernel32 hands out: ExKernel.dll's (Windows 2000 + ExWrapper) or its own
+  (Windows XP).
   "ATTACHC: PASS|FAIL <check>" per check, "ATTACHC: RESULT pass=<n> fail=<m>"
   at the end (exit code: failures). Console and COM1, hand-formatted (no C
   runtime).
@@ -79,6 +99,9 @@ __declspec(dllimport) BOOL    WINAPI ReadConsoleOutputCharacterW(HANDLE, LPWSTR,
 __declspec(dllimport) BOOL    WINAPI GetConsoleMode(HANDLE, PDWORD);
 __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
 __declspec(dllimport) BOOL    WINAPI DuplicateHandle(HANDLE, HANDLE, HANDLE, HANDLE *, DWORD, BOOL, DWORD);
+__declspec(dllimport) BOOL    WINAPI SetStdHandle(DWORD, HANDLE);
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR);
+__declspec(dllimport) PVOID   WINAPI GetProcAddress(HMODULE, const char *);
 
 #define GENERIC_READ_             0x80000000UL
 #define GENERIC_WRITE_            0x40000000UL
@@ -337,6 +360,79 @@ static int ChildMain(const WCHAR *arguments)
     return g_failed;
 }
 
+/* TRUE when kernel32's AttachConsole is ExKernel.dll's (Windows 2000 +
+   ExWrapper: the augmented kernel32 forwards it there) rather than kernel32's
+   own (Windows XP): the address GetProcAddress gives lies inside ExKernel's
+   image (its SizeOfImage, from the PE header the loader mapped). */
+static BOOL AttachConsoleIsExWrappers(void)
+{
+    static const WCHAR kExKernel[] = { 'E','x','K','e','r','n','e','l','.','d','l','l', 0 };
+    static const WCHAR kKernel32[] = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
+    const BYTE *exKernel = (const BYTE *)GetModuleHandleW(kExKernel);
+    ULONG_PTR attach = (ULONG_PTR)GetProcAddress(GetModuleHandleW(kKernel32), "AttachConsole");
+    DWORD headerOffset, imageSize;
+    if (exKernel == NULL || attach == 0) return FALSE;
+    headerOffset = *(const DWORD *)(exKernel + 0x3C);                 /* IMAGE_DOS_HEADER.e_lfanew */
+    imageSize = *(const DWORD *)(exKernel + headerOffset + 0x18 + 0x38); /* OptionalHeader.SizeOfImage */
+    return attach >= (ULONG_PTR)exKernel && attach < (ULONG_PTR)exKernel + imageSize;
+}
+
+/* The second child: started in a console whose slot 7 the parent closed, as
+   cmd.exe leaves it after a command run with "> file 2>&1". */
+static int FreedSlotChildMain(const WCHAR *arguments)
+{
+    DWORD parentWindow, written = 0, error, writeError = 0;
+    BOOL result, wrote, exWrapper = AttachConsoleIsExWrappers();
+    HANDLE input, output, errorOutput;
+    WCHAR mark[64], *at;
+
+    arguments = ReadDecimal(arguments, &parentWindow);
+    g_childLog = CreateFileW(arguments, GENERIC_WRITE_, FILE_SHARE_READ_WRITE_, NULL, CREATE_ALWAYS_, 0, NULL);
+    if (g_childLog == INVALID_HANDLE_VALUE)
+        return 100;
+
+    SetLastError(0);
+    result = AttachConsole(ATTACH_PARENT_PROCESS_);
+    error = GetLastError();
+    ReportAttach("freed-slot-attach", TRUE, 0, result, error);
+    if (!result) {
+        Put(kChild); Put(" RESULT pass="); PutDecimal((DWORD)g_passed); Put(" fail="); PutDecimal((DWORD)g_failed);
+        EndLine();
+        CloseHandle(g_childLog);
+        return g_failed;
+    }
+    Put(kChild); Put(" INFO console-handles"); PutConsoleHandles(); EndLine();
+
+    input = GetStdHandle(STD_INPUT_HANDLE_);
+    output = GetStdHandle(STD_OUTPUT_HANDLE_);
+    errorOutput = GetStdHandle(STD_ERROR_HANDLE_);
+    at = AppendText(mark, L"ATTACHC-FREED-SLOT-MARK-");
+    at = AppendDecimal(at, GetCurrentProcessId());
+    at = AppendText(at, L"\r\n");
+    SetLastError(0);
+    wrote = WriteConsoleW(output, mark, (DWORD)(at - mark), &written, NULL);
+    if (!wrote) writeError = GetLastError();
+
+    /* Windows XP names handle 7 in both cases; only ExWrapper's attach gives
+       the process a handle 7 that is the console's screen buffer. */
+    if (exWrapper)
+        Report(kChild, output == (HANDLE)7 && wrote && written == (DWORD)(at - mark),
+               "freed-slot-standard-output (ExWrapper: the console's screen buffer)");
+    else
+        Report(kChild, output == (HANDLE)7 && !wrote && writeError == ERROR_INVALID_HANDLE_,
+               "freed-slot-standard-output (Windows XP: no handle 7)");
+    Put(" input="); PutHex((DWORD)(ULONG_PTR)input); Put(" output="); PutHex((DWORD)(ULONG_PTR)output);
+    Put(" error="); PutHex((DWORD)(ULONG_PTR)errorOutput); Put(" write="); PutDecimal((DWORD)wrote);
+    if (!wrote) { Put(" write-error="); PutDecimal(writeError); }
+    EndLine();
+
+    FreeConsole();
+    Put(kChild); Put(" RESULT pass="); PutDecimal((DWORD)g_passed); Put(" fail="); PutDecimal((DWORD)g_failed);
+    EndLine();
+    CloseHandle(g_childLog);
+    return g_failed;
+}
+
 /*===========================================================================
   The parent: in its console, it starts the child and checks what it did.
 ===========================================================================*/
@@ -365,17 +461,105 @@ static BOOL ScreenBufferHolds(const WCHAR *text)
     return FALSE;
 }
 
-static int ParentMain(void)
+/* Start this program as a console-less child ("/child" or "/child2"), wait
+   for it, report how it ended and print its log. FALSE when it did not start. */
+static BOOL RunChild(const WCHAR *mode, HWND window, const WCHAR *logPath, PROCESS_INFO *child,
+                     const char *startedCheck, const char *endedCheck)
 {
-    static WCHAR program[520], commandLine[1200], logPath[520];
+    static WCHAR program[520], commandLine[1200];
     static char logText[8192];
     STARTUP_INFO_W startup;
-    PROCESS_INFO child;
-    HWND window = GetConsoleWindow();
     DWORD exitCode = 0xFFFFFFFF, read = 0, byte, wait;
-    WCHAR mark[64], *at;
+    WCHAR *at;
     HANDLE log;
     BOOL started;
+
+    GetModuleFileNameW(NULL, program, 519);
+    DeleteFileW(logPath);
+    at = AppendText(commandLine, L"\"");
+    at = AppendText(at, program);
+    at = AppendText(at, L"\" ");
+    at = AppendText(at, mode);
+    at = AppendText(at, L" ");
+    at = AppendDecimal(at, (DWORD)(ULONG_PTR)window);
+    at = AppendText(at, L" ");
+    AppendText(at, logPath);
+
+    for (byte = 0; byte < sizeof(startup); byte++) ((BYTE *)&startup)[byte] = 0;
+    startup.cb = sizeof(startup);
+    started = CreateProcessW(program, commandLine, NULL, NULL, FALSE, DETACHED_PROCESS_ | CREATE_NEW_PROCESS_GROUP_,
+                             NULL, NULL, &startup, child);
+    Report("ATTACHC:", started, startedCheck);
+    if (!started) { Put(" error="); PutDecimal(GetLastError()); }
+    EndLine();
+    if (!started) return FALSE;
+
+    wait = WaitForSingleObject(child->process, CHILD_TIMEOUT_MS);
+    if (wait != WAIT_OBJECT_0_) TerminateProcess(child->process, 0xDEAD);
+    GetExitCodeProcess(child->process, &exitCode);
+    Report("ATTACHC:", wait == WAIT_OBJECT_0_ && exitCode == 0, endedCheck);
+    Put(" wait="); PutDecimal(wait); Put(" exit="); PutDecimal(exitCode); EndLine();
+
+    /* The child's report, line by line. */
+    log = CreateFileW(logPath, GENERIC_READ_, FILE_SHARE_READ_WRITE_, NULL, OPEN_EXISTING_, 0, NULL);
+    if (log != INVALID_HANDLE_VALUE) {
+        ReadFile(log, logText, sizeof(logText) - 1, &read, NULL);
+        CloseHandle(log);
+    }
+    for (byte = 0; byte < read; byte++) {
+        if (logText[byte] == '\r') continue;
+        if (logText[byte] == '\n') { Put("    "); EndLine(); continue; }
+        if (g_lineLength < sizeof(g_line) - 8) g_line[g_lineLength++] = logText[byte];
+    }
+    if (g_lineLength) EndLine();
+    return TRUE;
+}
+
+/* The console as cmd.exe leaves it after a command run with "> file 2>&1":
+   slot 7 free. The parent keeps its output in another slot -- a duplicate
+   takes the first free one -- and closes handle 7, then the second child
+   attaches and writes its mark through its standard output. */
+static void FreedSlotPhase(HWND window, const WCHAR *logPath)
+{
+    static const DWORD kStandardOutputs[2] = { STD_OUTPUT_HANDLE_, STD_ERROR_HANDLE_ };
+    HANDLE kept = NULL;
+    PROCESS_INFO child;
+    DWORD mode, which;
+    WCHAR mark[64], *at;
+
+    for (which = 0; which < 2; which++) {
+        if (GetStdHandle(kStandardOutputs[which]) != (HANDLE)7) continue;
+        if (kept == NULL &&
+            !DuplicateHandle(GetCurrentProcess(), (HANDLE)7, GetCurrentProcess(), &kept, 0, TRUE,
+                             DUPLICATE_SAME_ACCESS_)) {
+            Put("ATTACHC: INFO freed-slot-not-prepared error="); PutDecimal(GetLastError()); EndLine();
+            return;
+        }
+        SetStdHandle(kStandardOutputs[which], kept);
+    }
+    if (GetConsoleMode((HANDLE)7, &mode)) CloseHandle((HANDLE)7);
+    Put("ATTACHC: INFO freed-slot-parent-console-handles"); PutConsoleHandles(); EndLine();
+
+    if (!RunChild(L"/child2", window, logPath, &child, "freed-slot-child-started",
+                  "freed-slot-child-ended-without-failures"))
+        return;
+    at = AppendText(mark, L"ATTACHC-FREED-SLOT-MARK-");
+    AppendDecimal(at, child.processId);
+    if (AttachConsoleIsExWrappers())
+        Report("ATTACHC:", ScreenBufferHolds(mark), "freed-slot-mark (ExWrapper: in the parent's console)");
+    else
+        Report("ATTACHC:", !ScreenBufferHolds(mark), "freed-slot-mark (Windows XP: not written)");
+    EndLine();
+    CloseHandle(child.process);
+    CloseHandle(child.thread);
+}
+
+static int ParentMain(void)
+{
+    static WCHAR logPath[520];
+    PROCESS_INFO child;
+    HWND window = GetConsoleWindow();
+    WCHAR mark[64], *at;
 
     Put("ATTACHC: parent pid "); PutDecimal(GetCurrentProcessId()); Put(" console window ");
     PutHex((DWORD)(ULONG_PTR)window); EndLine();
@@ -402,53 +586,23 @@ static int ParentMain(void)
         }
     }
 
-    GetModuleFileNameW(NULL, program, 519);
     GetTempPathW(400, logPath);
-    AppendText(logPath + 0, L"");
     at = logPath; while (*at) at++;
     AppendText(at, L"attachc.log");
-    DeleteFileW(logPath);
 
-    at = AppendText(commandLine, L"\"");
-    at = AppendText(at, program);
-    at = AppendText(at, L"\" /child ");
-    at = AppendDecimal(at, (DWORD)(ULONG_PTR)window);
-    at = AppendText(at, L" ");
-    AppendText(at, logPath);
-
-    for (byte = 0; byte < sizeof(startup); byte++) ((BYTE *)&startup)[byte] = 0;
-    startup.cb = sizeof(startup);
-    started = CreateProcessW(program, commandLine, NULL, NULL, FALSE, DETACHED_PROCESS_ | CREATE_NEW_PROCESS_GROUP_,
-                             NULL, NULL, &startup, &child);
-    Report("ATTACHC:", started, "child-started");
-    if (!started) { Put(" error="); PutDecimal(GetLastError()); }
-    EndLine();
-    if (started) {
-        wait = WaitForSingleObject(child.process, CHILD_TIMEOUT_MS);
-        if (wait != WAIT_OBJECT_0_) TerminateProcess(child.process, 0xDEAD);
-        GetExitCodeProcess(child.process, &exitCode);
-        Report("ATTACHC:", wait == WAIT_OBJECT_0_ && exitCode == 0, "child-ended-without-failures");
-        Put(" wait="); PutDecimal(wait); Put(" exit="); PutDecimal(exitCode); EndLine();
-
-        /* The child's report, line by line. */
-        log = CreateFileW(logPath, GENERIC_READ_, FILE_SHARE_READ_WRITE_, NULL, OPEN_EXISTING_, 0, NULL);
-        if (log != INVALID_HANDLE_VALUE) {
-            ReadFile(log, logText, sizeof(logText) - 1, &read, NULL);
-            CloseHandle(log);
-        }
-        for (byte = 0; byte < read; byte++) {
-            if (logText[byte] == '\r') continue;
-            if (logText[byte] == '\n') { Put("    "); EndLine(); continue; }
-            if (g_lineLength < sizeof(g_line) - 8) g_line[g_lineLength++] = logText[byte];
-        }
-        if (g_lineLength) EndLine();
-
+    if (RunChild(L"/child", window, logPath, &child, "child-started", "child-ended-without-failures")) {
         at = AppendText(mark, L"ATTACHC-MARK-");
         AppendDecimal(at, child.processId);
         Report("ATTACHC:", ScreenBufferHolds(mark), "mark-in-parent-console"); EndLine();
         CloseHandle(child.process);
         CloseHandle(child.thread);
     }
+
+    /* The console after "> file 2>&1" (its own log file). */
+    at = logPath; while (*at) at++;
+    while (at > logPath && at[-1] != '.') at--;
+    if (at > logPath) AppendText(at - 1, L"2.log");
+    FreedSlotPhase(window, logPath);
     Put("ATTACHC: RESULT pass="); PutDecimal((DWORD)g_passed); Put(" fail="); PutDecimal((DWORD)g_failed);
     EndLine();
     return g_failed;
@@ -458,7 +612,11 @@ void start(void)
 {
     const WCHAR *arguments = SkipProgramName(GetCommandLineW());
     if (arguments[0] == '/' && arguments[1] == 'c' && arguments[2] == 'h' && arguments[3] == 'i' &&
-        arguments[4] == 'l' && arguments[5] == 'd' && arguments[6] == ' ')
-        ExitProcess((UINT)ChildMain(arguments + 7));
+        arguments[4] == 'l' && arguments[5] == 'd') {
+        if (arguments[6] == ' ')
+            ExitProcess((UINT)ChildMain(arguments + 7));
+        if (arguments[6] == '2' && arguments[7] == ' ')
+            ExitProcess((UINT)FreedSlotChildMain(arguments + 8));
+    }
     ExitProcess((UINT)ParentMain());
 }

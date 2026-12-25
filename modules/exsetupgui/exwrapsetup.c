@@ -42,6 +42,11 @@
     * Windows XP's side-by-side assemblies, when the media carries them (GDI+
       and the system default assembly through which XP programs load it)
       -> %SystemRoot%\WinSxS, in XP's own store layout.
+    * InkBall from Windows XP Tablet PC Edition 2005, when the media carries
+      it, with the Tablet PC ink platform it runs on (InkObj.dll, TpcPs.dll,
+      wisptis.exe) where the machine has none of its own -> system32, Help
+      and Common Files\Microsoft Shared\Ink, and a shortcut among Windows
+      2000's games (Section 10l).
     * Windows Installer 4.5: the installer LAUNCHES the separate Microsoft
       redistributable (shipped alongside, not merged into our files) under the
       version spoof and waits for it, then verifies msi.dll really became 4.5.
@@ -89,6 +94,11 @@
                     httpapi.dll, ...) and, in xpsys\drivers\, drivers
                     (http.sys) for system32\drivers, installed as shared files
                     (optional; Sections 10c and 10j)
+      tabletpc\  -> InkBall and the Tablet PC ink platform from the user's
+                    Tablet PC Edition 2005 media (inkball.exe, inkball.chm,
+                    wisptis.exe, InkObj.dll, TpcPs.dll), installed as shared
+                    files where Windows XP's setup puts them (optional;
+                    Section 10l)
   The installer processes whatever files it finds in those folders, so the set
   can change without touching this code; it records what it did in the registry
   so the uninstaller can reverse it without the original media.
@@ -464,10 +474,13 @@ __declspec(dllimport) BOOL   WINAPI ChangeServiceConfigW(HANDLE service, DWORD s
                                                         LPCWSTR password, LPCWSTR displayName);
 __declspec(dllimport) BOOL   WINAPI CloseServiceHandle(HANDLE handle);
 
-/* ole32 + shell32 (Start Menu shortcuts, special folders) */
+/* ole32 + shell32 (Start Menu shortcuts, special folders; OLE for the COM
+   servers' own registration, CallServerEntry) */
 __declspec(dllimport) HRESULT WINAPI CoInitialize(void *reserved);
 __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const GUID *clsid, void *outer, DWORD ctx, const GUID *iid, void **ppv);
 __declspec(dllimport) VOID    WINAPI CoUninitialize(void);
+__declspec(dllimport) HRESULT WINAPI OleInitialize(void *reserved);
+__declspec(dllimport) VOID    WINAPI OleUninitialize(void);
 __declspec(dllimport) BOOL    WINAPI SHGetSpecialFolderPathW(HWND owner, LPWSTR path, int csidl, BOOL create);
 
 /* version (verify msi.dll really became 4.5) */
@@ -2022,21 +2035,34 @@ static BOOL StartMenuGroup(WCHAR *outDir)
 typedef enum { ACT_COPY_MODULE, ACT_COPY_WBEM, ACT_COPY_TOOL } ENUM_ACTION;
 
 /* Call an in-process COM server's DllRegisterServer or DllUnregisterServer
-   (what regsvr32 does, without a separate process): TRUE when the module
+   as regsvr32 does, without a separate process: OLE initialised on this
+   thread for the call (OleInitialize, undone afterwards when this call
+   initialised it; a thread already in the multithreaded apartment is served
+   by it as it is), the module loaded for the call alone. TRUE when the module
    loads, exports the entry and the entry succeeds. The module registers its
-   own path as loaded, so the registration names the folder it really is in. */
+   own path as loaded, so the registration names the folder it really is in.
+
+   OLE matters: a server built with ATL writes and removes its keys through
+   ATL's registrar, a COM object. Without COM its DllRegisterServer answers
+   CO_E_NOTINITIALIZED, and its DllUnregisterServer answers S_OK and removes
+   nothing -- the Tablet PC ink objects (InkObj.dll, Section 10l) kept all 32
+   classes, read in the lab (session 41e). Windows XP's setup and regsvr32
+   both call these entries with OLE initialised. */
 typedef LONG (WINAPI *PFN_DLL_SERVER_ENTRY)(void);
 
 static BOOL CallServerEntry(const WCHAR *path, const char *entryName)
 {
+    HRESULT oleState = OleInitialize(NULL);   /* S_OK / S_FALSE: this call's to undo */
     HANDLE module = LoadLibraryW(path);
     PFN_DLL_SERVER_ENTRY entry;
     LONG hr = -1;
-    if (module == 0) return FALSE;
-    entry = (PFN_DLL_SERVER_ENTRY)GetProcAddress(module, entryName);
-    if (entry != 0) hr = entry();
-    FreeLibrary(module);
-    return hr >= 0;
+    if (module != 0) {
+        entry = (PFN_DLL_SERVER_ENTRY)GetProcAddress(module, entryName);
+        if (entry != 0) hr = entry();
+        FreeLibrary(module);
+    }
+    if (oleState >= 0) OleUninitialize();
+    return module != 0 && hr >= 0;
 }
 
 /* Enumerate mediaDir\subFolder\<pattern>, performing 'action' on each file, and
@@ -2560,8 +2586,6 @@ static const XP_COM_SERVER kXpComServers[] = {
 #define XP_COM_SERVER_RUNONCE_PREFIX "ExWrapperRegister_"
 #define XP_COM_SERVER_PROGRAM_TIMEOUT_MS 30000
 
-typedef LONG (WINAPI *PFN_DllRegisterServer)(void);
-
 /* The index of system32\name in kXpComServers, or -1 when it is none. */
 static int XpComServerIndex(const WCHAR *name)
 {
@@ -2586,18 +2610,11 @@ static void XpComServerRunOnceName(WCHAR *valueName, const WCHAR *name)
 }
 
 /* Call DllRegisterServer (TRUE) or DllUnregisterServer (FALSE) of the DLL at
-   path in this process. FALSE when it cannot be loaded or the call fails. */
+   path in this process, as regsvr32 does (CallServerEntry, Section 10).
+   FALSE when it cannot be loaded or the call fails. */
 static BOOL CallComServerRegistration(const WCHAR *path, BOOL registerServer)
 {
-    HANDLE module = LoadLibraryW(path);
-    PFN_DllRegisterServer entry;
-    BOOL succeeded = FALSE;
-    if (module == NULL) return FALSE;
-    entry = (PFN_DllRegisterServer)GetProcAddress(module, registerServer ? "DllRegisterServer"
-                                                                       : "DllUnregisterServer");
-    if (entry != NULL) succeeded = entry() >= 0;
-    FreeLibrary(module);
-    return succeeded;
+    return CallServerEntry(path, registerServer ? "DllRegisterServer" : "DllUnregisterServer");
 }
 
 /* The command that registers system32\name: "<system32>\regsvr32.exe /s
@@ -5245,6 +5262,564 @@ static void RemovePrintEnvironmentX64(void)
 }
 
 /*===========================================================================
+  Section 10l -- InkBall from Windows XP Tablet PC Edition 2005, and the
+  Tablet PC ink platform it runs on (the media's tabletpc\ folder, taken from
+  the user's own Tablet PC Edition 2005 Disc 2 by tools/tabletpc_payload.py).
+
+  InkBall runs on Windows 2000 + ExWrapper as it is (DEFERRED_LOWLEVEL.md
+  B41): what it uses -- DirectDraw 7, GDI+ from the side-by-side store through
+  Windows XP's system default activation context (Section 10b), the pen input
+  server's low-level mouse hook -- is all there. This section sets it up as
+  Windows XP's own setup does (Disc 1's TABLETPC.INF and its handler
+  TABLETOC.DLL):
+
+    inkball.exe  -> system32                (TABLETPC.INF's InkballFiles, 11)
+    inkball.chm  -> <Windows>\Help          (InkballHelpFiles, 18)
+    wisptis.exe  -> system32                (System32Files, 11), registered with
+                    "wisptis.exe /regserver" as TABLETOC.DLL runs it
+    InkObj.dll   -> <Common Files>\Microsoft Shared\Ink (InkFiles: 16427,
+    TpcPs.dll       "Microsoft Shared\Ink"), registered (TABLETPC.INF's
+                    TPG.reg and complete.reg hold the very entries their own
+                    DllRegisterServer writes)
+    the shortcut "InkBall" among the games: Windows XP puts it in its Start
+    menu's "Games" (InkballItems); Windows 2000 keeps its own games in
+    Accessories\Games, whose localized name its games.inf gives
+    (Games_GROUP: "Accessories\Games", German "Zubeh\u00f6r\Spiele", ...), so the
+    shortcut lands beside FreeCell and Solitaire in every language.
+
+  The ink platform -- InkObj.dll, TpcPs.dll, wisptis.exe -- is shared: Office
+  2010 installs the same three files for Windows XP (its "WISPHidden"
+  feature), and other programs bring the Tablet PC runtime too. A machine
+  whose ink platform ExWrapper did not set up keeps its own -- not touched,
+  not counted, not registered again -- and gets InkBall alone. Every file
+  ExWrapper does put in place is a shared file counted in SharedDLLs, as in
+  Section 10c: a copy of the same or a newer version found there is kept, an
+  older one updated, and the uninstall removes a file only when no other
+  program counts it and it is still the version ExWrapper counted. The ink
+  platform is registered once ExWrapper is active -- InkObj.dll gets GDI+
+  from the side-by-side store, which needs ExWrapper's loader --: from
+  RunOnce after the restart, or at once for the two DLLs when ExWrapper is
+  active already (an upgrade).
+
+  The install record (HKLM\SOFTWARE\ExWrapper):
+    TabletPcFileCount, TabletPcFile<i>, TabletPcFileVersion<i>
+                          each file ExWrapper holds a reference for: its full
+                          path and the version that reference counts
+    TabletPcInkPlatform   1 while the ink platform is ExWrapper's
+    TabletPcShortcut      the InkBall shortcut ExWrapper made
+    TabletPcFolderCount, TabletPcFolder<i>
+                          the folders ExWrapper created for them (the Ink
+                          folder, the games group), outermost first: the
+                          uninstall removes each one that is empty, last
+                          first
+===========================================================================*/
+#define CSIDL_PROGRAM_FILES_COMMON 0x002B      /* <Program Files>\Common Files   */
+#define LOAD_LIBRARY_AS_DATAFILE   0x00000002
+#define INF_STYLE_WIN4             0x00000002
+#define TABLETPC_MAX_FILES         8           /* the payload carries 5 files    */
+#define TABLETPC_MAX_FOLDERS       8
+#define TABLETPC_TEXT_CHARS        260
+/* inkball.exe's string table: the name Windows XP shows for its shortcut
+   (DisplayResource 15051) and the shortcut's tip (InfoTip -15052). */
+#define INKBALL_NAME_STRING_ID     15051
+#define INKBALL_TIP_STRING_ID      15052
+
+typedef PVOID HINF;
+typedef struct { PVOID Inf; PVOID CurrentInf; UINT Section; UINT Line; } INFCONTEXT;
+
+__declspec(dllimport) HANDLE WINAPI LoadLibraryExW(LPCWSTR fileName, HANDLE reserved, DWORD flags);
+__declspec(dllimport) int    WINAPI LoadStringW(HANDLE module, UINT id, LPWSTR buffer, int capacity);
+__declspec(dllimport) HINF   WINAPI SetupOpenInfFileW(LPCWSTR fileName, LPCWSTR infClass, DWORD style,
+                                                     UINT *errorLine);
+__declspec(dllimport) BOOL   WINAPI SetupFindFirstLineW(HINF inf, LPCWSTR section, LPCWSTR key, INFCONTEXT *line);
+__declspec(dllimport) BOOL   WINAPI SetupGetStringFieldW(INFCONTEXT *line, DWORD field, LPWSTR buffer,
+                                                        DWORD capacity, DWORD *needed);
+__declspec(dllimport) VOID   WINAPI SetupCloseInfFile(HINF inf);
+
+typedef enum { TABLETPC_IN_SYSTEM, TABLETPC_IN_HELP, TABLETPC_IN_INK_FOLDER } TABLETPC_PLACE;
+typedef enum { TABLETPC_NOT_REGISTERED, TABLETPC_DLL_SERVER, TABLETPC_PROGRAM_SERVER } TABLETPC_REGISTRATION;
+
+typedef struct _TABLETPC_FILE {
+    const WCHAR          *Name;           /* in tabletpc\ and at its place        */
+    TABLETPC_PLACE        Place;          /* where TABLETPC.INF puts it           */
+    BOOL                  InkPlatform;    /* the shared platform, kept to its owner */
+    TABLETPC_REGISTRATION Registration;   /* how Windows XP's setup registers it  */
+} TABLETPC_FILE;
+
+/* In Windows XP's registration order: the ink objects and their proxy/stub
+   (TABLETPC.INF's AddReg), then the pen input server (TABLETOC.DLL). */
+static const TABLETPC_FILE kTabletPcFiles[] = {
+    { L"InkObj.dll",  TABLETPC_IN_INK_FOLDER, TRUE,  TABLETPC_DLL_SERVER },
+    { L"TpcPs.dll",   TABLETPC_IN_INK_FOLDER, TRUE,  TABLETPC_DLL_SERVER },
+    { L"wisptis.exe", TABLETPC_IN_SYSTEM,     TRUE,  TABLETPC_PROGRAM_SERVER },
+    { L"inkball.exe", TABLETPC_IN_SYSTEM,     FALSE, TABLETPC_NOT_REGISTERED },
+    { L"inkball.chm", TABLETPC_IN_HELP,       FALSE, TABLETPC_NOT_REGISTERED },
+};
+#define TABLETPC_FILE_COUNT  (sizeof(kTabletPcFiles) / sizeof(kTabletPcFiles[0]))
+#define TABLETPC_INK_OBJECTS 0                 /* kTabletPcFiles: InkObj.dll     */
+#define TABLETPC_PEN_SERVER  2                 /*                 wisptis.exe    */
+#define TABLETPC_GAME        3                 /*                 inkball.exe    */
+
+static WCHAR g_commonFilesDir[520];            /* <Program Files>\Common Files, localized */
+static WCHAR g_inkDir[520];                    /* <Common Files>\Microsoft Shared\Ink     */
+static WCHAR g_helpDir[520];                   /* <Windows>\Help                          */
+
+/* The folders ExWrapper created for the Tablet PC files, outermost first. */
+typedef struct _TABLETPC_FOLDERS {
+    int   Count;
+    WCHAR Path[TABLETPC_MAX_FOLDERS][520];
+} TABLETPC_FOLDERS;
+
+/* The folders the Tablet PC files go to, from the running system. Common
+   Files is asked in the order DiscoverTargets asks for Program Files: the
+   shell, the value it reads (CommonFilesDir, the localized name on its own
+   drive), the %CommonProgramFiles% variable; failing all three, "Common
+   Files" beside the ExWrapper folder in Program Files. "Microsoft Shared\Ink"
+   and "Help" are the same on every language. */
+static void DiscoverTabletPcFolders(void)
+{
+    static WCHAR windowsDir[520], programFilesDir[520];
+    g_commonFilesDir[0] = 0;
+    if ((!SHGetSpecialFolderPathW(0, g_commonFilesDir, CSIDL_PROGRAM_FILES_COMMON, FALSE) || !g_commonFilesDir[0]) &&
+        !ReadHklmText(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion", L"CommonFilesDir", g_commonFilesDir, 520) &&
+        GetEnvironmentVariableW(L"CommonProgramFiles", g_commonFilesDir, 520) == 0) {
+        ULONG i, cut = 0;
+        WCopy(programFilesDir, g_installDir);               /* <Program Files>\ExWrapper */
+        for (i = 0; programFilesDir[i]; i++)
+            if (programFilesDir[i] == L'\\') cut = i;
+        programFilesDir[cut] = 0;
+        PathJoin(g_commonFilesDir, programFilesDir, L"Common Files");
+    }
+    PathJoin(g_inkDir, g_commonFilesDir, L"Microsoft Shared\\Ink");
+    windowsDir[0] = 0;
+    GetWindowsDirectoryW(windowsDir, 520);
+    PathJoin(g_helpDir, windowsDir, L"Help");
+}
+
+/* Where Windows XP's setup puts kTabletPcFiles[index]. */
+static void TabletPcTargetPath(WCHAR *path, unsigned index)
+{
+    const TABLETPC_FILE *file = &kTabletPcFiles[index];
+    PathJoin(path, file->Place == TABLETPC_IN_SYSTEM ? g_sysDir :
+                   file->Place == TABLETPC_IN_HELP   ? g_helpDir : g_inkDir, file->Name);
+}
+
+/* The kTabletPcFiles entry whose file the recorded path names, or -1. */
+static int TabletPcFileIndexOfPath(const WCHAR *path)
+{
+    const WCHAR *name = path;
+    unsigned index;
+    for (; *path; path++)
+        if (*path == L'\\') name = path + 1;
+    for (index = 0; index < TABLETPC_FILE_COUNT; index++)
+        if (WSameFileName(name, kTabletPcFiles[index].Name)) return (int)index;
+    return -1;
+}
+
+/* "<prefix><index>", a numbered value name of the install record. */
+static void TabletPcValueName(WCHAR *valueName, const char *prefix, int index)
+{
+    ULONG p = 0;
+    WAppendAscii(valueName, &p, prefix);
+    WAppendUInt(valueName, &p, (unsigned)index);
+}
+
+/* The install record's Tablet PC entry i: the file's path and the version
+   its reference counts. FALSE when there is no path. */
+static BOOL ReadRecordedTabletPcFile(int index, WCHAR *path, WCHAR *countedVersion)
+{
+    WCHAR valueName[40];
+    TabletPcValueName(valueName, "TabletPcFile", index);
+    if (!RegGetExWrapperSz(valueName, path, 520) || !path[0]) return FALSE;
+    TabletPcValueName(valueName, "TabletPcFileVersion", index);
+    RegGetExWrapperSz(valueName, countedVersion, XPSYS_VERSION_TEXT_CHARS);
+    return TRUE;
+}
+
+/* Create folder with every missing folder above it, noting each one made
+   here in made (outermost first). TRUE when the folder exists afterwards. */
+static BOOL CreateFolderChain(const WCHAR *folder, TABLETPC_FOLDERS *made)
+{
+    static WCHAR partial[520];
+    ULONG i;
+    if (DirExists(folder)) return TRUE;
+    for (i = 0; ; i++) {
+        if (folder[i] == L'\\' || folder[i] == 0) {
+            BOOL driveRoot = (i == 2 && folder[1] == L':');
+            if (i > 0 && !driveRoot) {
+                ULONG k;
+                for (k = 0; k < i && k < 519; k++) partial[k] = folder[k];
+                partial[k] = 0;
+                if (!DirExists(partial)) {
+                    if (!CreateDirectoryW(partial, 0)) return FALSE;
+                    if (made->Count < TABLETPC_MAX_FOLDERS) WCopy(made->Path[made->Count++], partial);
+                }
+            }
+            if (folder[i] == 0) break;
+        }
+    }
+    return DirExists(folder);
+}
+
+/* The Start menu folder of Windows 2000's own games: the All Users Programs
+   folder and, under it, the group games.inf names (Games_GROUP) -- read
+   with Windows 2000's own INF parser from <Windows>\inf\games.inf, which a
+   localized Windows 2000 carries in its language. When games.inf does not
+   name it, the Programs folder itself. FALSE when there is no Programs
+   folder. */
+static BOOL GamesStartMenuFolder(WCHAR *folder)
+{
+    static WCHAR programs[520], windowsDir[520], gamesInf[520], group[TABLETPC_TEXT_CHARS];
+    INFCONTEXT line;
+    UINT errorLine = 0;
+    DWORD needed = 0;
+    HINF inf;
+
+    if (!SHGetSpecialFolderPathW(0, programs, CSIDL_COMMON_PROGRAMS, TRUE) || !programs[0]) return FALSE;
+    group[0] = 0;
+    windowsDir[0] = 0;
+    GetWindowsDirectoryW(windowsDir, 520);
+    PathJoin(gamesInf, windowsDir, L"inf\\games.inf");
+    inf = SetupOpenInfFileW(gamesInf, NULL, INF_STYLE_WIN4, &errorLine);
+    if (inf != INVALID_HANDLE_VALUE) {
+        if (!SetupFindFirstLineW(inf, L"Strings", L"Games_GROUP", &line) ||
+            !SetupGetStringFieldW(&line, 1, group, TABLETPC_TEXT_CHARS, &needed))
+            group[0] = 0;
+        SetupCloseInfFile(inf);
+    }
+    if (group[0]) PathJoin(folder, programs, group);
+    else          WCopy(folder, programs);
+    return TRUE;
+}
+
+/* The InkBall shortcut's file name and tip, from inkball.exe's own strings
+   (Windows XP's DisplayResource and InfoTip); "InkBall" and no tip when the
+   program cannot be read. A character a file name cannot hold becomes '_'. */
+static void InkBallShortcutTexts(const WCHAR *game, WCHAR *name, WCHAR *tip)
+{
+    HANDLE module = LoadLibraryExW(game, 0, LOAD_LIBRARY_AS_DATAFILE);
+    ULONG i;
+    name[0] = tip[0] = 0;
+    if (module) {
+        LoadStringW(module, INKBALL_NAME_STRING_ID, name, TABLETPC_TEXT_CHARS);
+        LoadStringW(module, INKBALL_TIP_STRING_ID, tip, TABLETPC_TEXT_CHARS);
+        FreeLibrary(module);
+    }
+    if (!name[0]) WCopy(name, L"InkBall");
+    for (i = 0; name[i]; i++)
+        if (name[i] < 0x20 || name[i] == L'\\' || name[i] == L'/' || name[i] == L':' || name[i] == L'*' ||
+            name[i] == L'?' || name[i] == L'"' || name[i] == L'<' || name[i] == L'>' || name[i] == L'|')
+            name[i] = L'_';
+}
+
+/* One Tablet PC file: sourcePath on the media, targetPath its place. Copied
+   when absent, updated when older, kept when the same or a newer version is
+   there (*keptExisting); ExWrapper's SharedDLLs reference is added unless it
+   holds one already (heldBefore). TRUE when the file is in place. */
+static BOOL InstallTabletPcFile(const WCHAR *sourcePath, const WCHAR *targetPath, BOOL heldBefore,
+                                BOOL *keptExisting)
+{
+    BOOL present = FileExists(targetPath), done;
+    *keptExisting = FALSE;
+    if (!present)
+        done = CopyFileW(sourcePath, targetPath, TRUE);
+    else if (CompareFileVersions(sourcePath, targetPath) > 0)
+        done = CopyOne(sourcePath, targetPath);              /* an older copy: updated */
+    else
+        done = *keptExisting = TRUE;                          /* the same or a newer one */
+    if (done && !heldBefore) SharedDllAddReference(targetPath, present);
+    return done;
+}
+
+/* TRUE when giving ExWrapper's reference back will remove the file at path:
+   it is the last reference and the file is still the version counted. */
+static BOOL TabletPcFileWillGo(const WCHAR *path, const WCHAR *countedVersion)
+{
+    DWORD count;
+    return SharedDllGetCount(path, &count) && count == 1 && XpSystemFileIsCountedVersion(path, countedVersion);
+}
+
+/* Give ExWrapper's reference to the file at path back, and remove the file
+   when that was the last one and it is still the version counted (at the
+   restart when it is in use). */
+static void ReleaseTabletPcFile(const WCHAR *path, const WCHAR *countedVersion)
+{
+    if (!SharedDllReleaseReference(path)) return;            /* another program counts it: kept */
+    if (!XpSystemFileIsCountedVersion(path, countedVersion)) return;   /* replaced since: kept */
+    SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    if (!DeleteFileW(path)) ScheduleDelete(path);
+}
+
+/* Register a server of the ink platform as Windows XP's setup does: a DLL
+   with its DllRegisterServer -- now when it can load (ExWrapper active),
+   else from RunOnce after the restart --, the pen input server with
+   "wisptis.exe /RegServer" from RunOnce. The RunOnce value is named as
+   Section 10c names its own ("ExWrapperRegister_<file>"). */
+static void RegisterTabletPcServer(unsigned index, const WCHAR *path)
+{
+    static WCHAR command[1200], valueName[MAX_PATH];
+    const TABLETPC_FILE *file = &kTabletPcFiles[index];
+    XpComServerRunOnceName(valueName, file->Name);
+    if (file->Registration == TABLETPC_DLL_SERVER && CallComServerRegistration(path, TRUE)) {
+        WithdrawRunOnceCommand(valueName);                   /* an earlier one is not needed now */
+        return;
+    }
+    XpComServerRegistrationCommand(command, path, file->Registration == TABLETPC_PROGRAM_SERVER);
+    ScheduleRunOnceCommand(valueName, command);
+}
+
+/* Unregister a server of the ink platform before its file goes: a
+   registration still waiting in RunOnce is withdrawn, then the DLL's
+   DllUnregisterServer or "wisptis.exe /UnregServer". */
+static void UnregisterTabletPcServer(unsigned index, const WCHAR *path)
+{
+    static WCHAR command[600], valueName[MAX_PATH];
+    const TABLETPC_FILE *file = &kTabletPcFiles[index];
+    XpComServerRunOnceName(valueName, file->Name);
+    WithdrawRunOnceCommand(valueName);
+    if (!FileExists(path)) return;
+    if (file->Registration == TABLETPC_PROGRAM_SERVER) {
+        ULONG p = 0;
+        command[p++] = L'"'; WAppend(command, &p, path); command[p++] = L'"';
+        WAppendAscii(command, &p, " /UnregServer");
+        command[p] = 0;
+        RunWait(path, command, XP_COM_SERVER_PROGRAM_TIMEOUT_MS);
+    } else if (file->Registration == TABLETPC_DLL_SERVER) {
+        CallComServerRegistration(path, FALSE);
+    }
+}
+
+/* The folders an earlier installation recorded, those still there. */
+static void ReadRecordedTabletPcFolders(TABLETPC_FOLDERS *folders)
+{
+    static WCHAR path[520];
+    int count = (int)RegGetExWrapperDword(L"TabletPcFolderCount"), i;
+    WCHAR valueName[40];
+    folders->Count = 0;
+    for (i = 0; i < count && i < TABLETPC_MAX_FOLDERS; i++) {
+        TabletPcValueName(valueName, "TabletPcFolder", i);
+        if (RegGetExWrapperSz(valueName, path, 520) && path[0] && DirExists(path))
+            WCopy(folders->Path[folders->Count++], path);
+    }
+}
+
+static void RecordTabletPcFolders(HKEY record, const TABLETPC_FOLDERS *folders)
+{
+    WCHAR valueName[40];
+    int i;
+    if (!record) return;
+    for (i = 0; i < folders->Count; i++) {
+        TabletPcValueName(valueName, "TabletPcFolder", i);
+        RegSetSz(record, valueName, folders->Path[i]);
+    }
+    RegSetDword(record, L"TabletPcFolderCount", (DWORD)folders->Count);
+}
+
+/* TRUE when the media carries the Tablet PC payload (tabletpc\inkball.exe). */
+static BOOL TabletPcPayloadOnMedia(void)
+{
+    static WCHAR game[520];
+    PathJoin(game, g_mediaDir, L"tabletpc");
+    PathJoin(game, game, kTabletPcFiles[TABLETPC_GAME].Name);
+    return FileExists(game);
+}
+
+/* The state of one InstallTabletPcFiles run. */
+typedef struct _TABLETPC_INSTALL_STATE {
+    int   EarlierCount;                                      /* entries an earlier install recorded */
+    WCHAR EarlierPath[TABLETPC_MAX_FILES][520];
+    WCHAR EarlierVersion[TABLETPC_MAX_FILES][XPSYS_VERSION_TEXT_CHARS];
+    BOOL  EarlierStillHeld[TABLETPC_MAX_FILES];
+    int   Recorded;                                          /* entries this install records */
+    TABLETPC_FOLDERS Folders;
+} TABLETPC_INSTALL_STATE;
+
+/* The InkBall shortcut among the games (an earlier one elsewhere goes). */
+static void InstallInkBallShortcut(HKEY record, TABLETPC_FOLDERS *folders)
+{
+    static WCHAR games[520], game[520], name[TABLETPC_TEXT_CHARS], tip[TABLETPC_TEXT_CHARS];
+    static WCHAR fileName[TABLETPC_TEXT_CHARS + 8], shortcut[520], earlier[520];
+    BOOL made = FALSE;
+    ULONG p = 0;
+
+    TabletPcTargetPath(game, TABLETPC_GAME);
+    if (CoInitialize(0) >= 0) {
+        if (GamesStartMenuFolder(games) && CreateFolderChain(games, folders)) {
+            InkBallShortcutTexts(game, name, tip);
+            WAppend(fileName, &p, name);
+            WAppendAscii(fileName, &p, ".lnk");
+            PathJoin(shortcut, games, fileName);
+            made = CreateShortcut(shortcut, game, L"", tip, g_sysDir, game);
+        }
+        CoUninitialize();
+    }
+    if (RegGetExWrapperSz(L"TabletPcShortcut", earlier, 520) && earlier[0] &&
+        (!made || !WSameText(earlier, shortcut)))
+        DeleteFileW(earlier);
+    if (record) {
+        if (made) RegSetSz(record, L"TabletPcShortcut", shortcut);
+        else      RegDeleteValueW(record, L"TabletPcShortcut");
+    }
+    if (!made) g_problems++;
+}
+
+/* Install: Windows XP Tablet PC Edition 2005's InkBall and, where the
+   machine has none of its own, the ink platform (see the section header). */
+static void InstallTabletPcFiles(HKEY record)
+{
+    static WCHAR mediaFolder[520], source[520], target[520], inkObjects[520], penServer[520];
+    static WCHAR countedVersion[XPSYS_VERSION_TEXT_CHARS];
+    static TABLETPC_INSTALL_STATE state;
+    BOOL platformHeldBefore, platformIsAnotherPrograms, platformHeld = FALSE;
+    unsigned index;
+    int i;
+
+    /* Media built without the Tablet PC media carries no payload: what an
+       earlier installation added stays, and so does its record. */
+    if (!TabletPcPayloadOnMedia()) return;
+    PathJoin(mediaFolder, g_mediaDir, L"tabletpc");
+    DiscoverTabletPcFolders();
+
+    /* What an earlier installation holds (read before the record is
+       rewritten). */
+    state.EarlierCount = (int)RegGetExWrapperDword(L"TabletPcFileCount");
+    if (state.EarlierCount > TABLETPC_MAX_FILES) state.EarlierCount = TABLETPC_MAX_FILES;
+    for (i = 0; i < state.EarlierCount; i++) {
+        if (!ReadRecordedTabletPcFile(i, state.EarlierPath[i], state.EarlierVersion[i]))
+            state.EarlierPath[i][0] = 0;
+        state.EarlierStillHeld[i] = FALSE;
+    }
+    state.Recorded = 0;
+    ReadRecordedTabletPcFolders(&state.Folders);
+
+    /* Whose ink platform the machine has: one ExWrapper did not set up --
+       InkObj.dll in the Ink folder or wisptis.exe in system32 -- belongs to
+       the program that installed it. */
+    platformHeldBefore = RegGetExWrapperDword(L"TabletPcInkPlatform") == 1;
+    TabletPcTargetPath(inkObjects, TABLETPC_INK_OBJECTS);
+    TabletPcTargetPath(penServer, TABLETPC_PEN_SERVER);
+    platformIsAnotherPrograms = !platformHeldBefore && (FileExists(inkObjects) || FileExists(penServer));
+    if (!platformIsAnotherPrograms && !CreateFolderChain(g_inkDir, &state.Folders)) {
+        LogXpSystemFileLine(L"Microsoft Shared\\Ink", g_inkDir, FALSE);
+        g_problems++;
+    }
+
+    for (index = 0; index < TABLETPC_FILE_COUNT; index++) {
+        BOOL heldBefore = FALSE, kept = FALSE, done;
+        const WCHAR *name = kTabletPcFiles[index].Name;
+        TabletPcTargetPath(target, index);
+        /* Another program's ink platform: its files are not touched, counted
+           or recorded; the log names each one that serves, with its version. */
+        if (kTabletPcFiles[index].InkPlatform && platformIsAnotherPrograms) {
+            if (FileExists(target)) LogXpSystemFileLine(name, target, TRUE);
+            continue;
+        }
+        for (i = 0; i < state.EarlierCount; i++)
+            if (state.EarlierPath[i][0] && WSameFileName(state.EarlierPath[i], target)) {
+                heldBefore = TRUE;
+                state.EarlierStillHeld[i] = TRUE;
+            }
+        PathJoin(source, mediaFolder, name);
+        done = FileExists(source) && InstallTabletPcFile(source, target, heldBefore, &kept);
+        /* "   inkball.exe 1.7.2600.2180 ... Done" -- the version now serving. */
+        LogXpSystemFileLine(name, kept ? target : source, done);
+        if (!done) g_problems++;
+        if (!done && !heldBefore) continue;
+        if (record && state.Recorded < TABLETPC_MAX_FILES) {
+            WCHAR valueName[40];
+            FileVersionText(done && !kept ? source : target, countedVersion);
+            TabletPcValueName(valueName, "TabletPcFileVersion", state.Recorded);
+            RegSetSz(record, valueName, countedVersion);
+            TabletPcValueName(valueName, "TabletPcFile", state.Recorded++);
+            RegSetSz(record, valueName, target);
+        }
+        if (kTabletPcFiles[index].InkPlatform) platformHeld = TRUE;
+    }
+
+    /* A file an earlier installation added that this one no longer holds:
+       its reference is given back, as at uninstall (a server among them is
+       unregistered first when its file goes). */
+    for (i = 0; i < state.EarlierCount; i++) {
+        int earlierIndex;
+        if (!state.EarlierPath[i][0] || state.EarlierStillHeld[i]) continue;
+        earlierIndex = TabletPcFileIndexOfPath(state.EarlierPath[i]);
+        if (earlierIndex >= 0 && kTabletPcFiles[earlierIndex].Registration != TABLETPC_NOT_REGISTERED &&
+            TabletPcFileWillGo(state.EarlierPath[i], state.EarlierVersion[i]))
+            UnregisterTabletPcServer((unsigned)earlierIndex, state.EarlierPath[i]);
+        ReleaseTabletPcFile(state.EarlierPath[i], state.EarlierVersion[i]);
+    }
+    if (record) {
+        RegSetDword(record, L"TabletPcFileCount", (DWORD)state.Recorded);
+        RegSetDword(record, L"TabletPcInkPlatform", platformHeld ? 1u : 0u);
+    }
+
+    /* Every file in place: the ink platform ExWrapper holds is registered,
+       in Windows XP's order. */
+    if (platformHeld)
+        for (index = 0; index < TABLETPC_FILE_COUNT; index++)
+            if (kTabletPcFiles[index].InkPlatform && kTabletPcFiles[index].Registration != TABLETPC_NOT_REGISTERED) {
+                TabletPcTargetPath(target, index);
+                RegisterTabletPcServer(index, target);
+            }
+
+    /* The shortcut, for an InkBall in place. */
+    TabletPcTargetPath(target, TABLETPC_GAME);
+    if (FileExists(target)) InstallInkBallShortcut(record, &state.Folders);
+    RecordTabletPcFolders(record, &state.Folders);
+}
+
+/* The verify summary's line: InkBall in system32, and the ink objects where
+   the platform is ExWrapper's. */
+static BOOL TabletPcFilesInPlace(void)
+{
+    static WCHAR game[520], inkObjects[520];
+    DiscoverTabletPcFolders();
+    TabletPcTargetPath(game, TABLETPC_GAME);
+    TabletPcTargetPath(inkObjects, TABLETPC_INK_OBJECTS);
+    return FileExists(game) && (RegGetExWrapperDword(L"TabletPcInkPlatform") != 1 || FileExists(inkObjects));
+}
+
+/* Uninstall, while everything the ink platform runs on is still in place
+   (before Windows' own files go back): each server among ExWrapper's Tablet
+   PC files that will go is unregistered, in the reverse of Windows XP's
+   order. A server whose file stays -- another program counts it -- keeps its
+   registration. */
+static void UnregisterDepartingTabletPcServers(void)
+{
+    static WCHAR path[520], countedVersion[XPSYS_VERSION_TEXT_CHARS];
+    int count = (int)RegGetExWrapperDword(L"TabletPcFileCount"), i;
+    unsigned index;
+    if (count > TABLETPC_MAX_FILES) count = TABLETPC_MAX_FILES;
+    for (index = TABLETPC_FILE_COUNT; index-- > 0;) {
+        if (kTabletPcFiles[index].Registration == TABLETPC_NOT_REGISTERED) continue;
+        for (i = 0; i < count; i++) {
+            if (!ReadRecordedTabletPcFile(i, path, countedVersion) || TabletPcFileIndexOfPath(path) != (int)index)
+                continue;
+            if (TabletPcFileWillGo(path, countedVersion)) UnregisterTabletPcServer(index, path);
+            break;
+        }
+    }
+}
+
+/* Uninstall: every reference InstallTabletPcFiles recorded is given back (a
+   file goes when no other program counts it), then the InkBall shortcut and
+   the folders ExWrapper created -- each one that is empty, last first. */
+static void RemoveTabletPcFiles(void)
+{
+    static WCHAR path[520], countedVersion[XPSYS_VERSION_TEXT_CHARS];
+    static TABLETPC_FOLDERS folders;
+    int count = (int)RegGetExWrapperDword(L"TabletPcFileCount"), i;
+    for (i = 0; i < count && i < TABLETPC_MAX_FILES; i++)
+        if (ReadRecordedTabletPcFile(i, path, countedVersion))
+            ReleaseTabletPcFile(path, countedVersion);
+    if (RegGetExWrapperSz(L"TabletPcShortcut", path, 520) && path[0])
+        DeleteFileW(path);
+    ReadRecordedTabletPcFolders(&folders);
+    for (i = folders.Count; i-- > 0;)
+        RemoveDirectoryW(folders.Path[i]);
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's message strings -- every message it formats from its
@@ -5400,7 +5975,7 @@ static void RemoveMsiLanguageResources(void)
 /*===========================================================================
   Section 11 -- the install sequence.
 ===========================================================================*/
-/* The eight visible steps, matched to the progress bar and the step strings. */
+/* The progress bar's steps: one ProgressStep() each in DoInstall. */
 #define INSTALL_STEP_COUNT 9
 
 /* Deploy the modules + system DLLs + tools, register everything, run MSI 4.5,
@@ -5448,6 +6023,11 @@ static void DoInstall(void)
         if (DirExists(mediaXpSys)) LogStr(EX_STR_STEP_XPSYS);
         InstallXpSystemFiles(rec);
     }
+    /* ---- Step 1d: InkBall from Windows XP Tablet PC Edition 2005 and the
+       Tablet PC ink platform, when the media carries them; a machine's own
+       ink platform is kept (Section 10l) ---- */
+    if (TabletPcPayloadOnMedia()) LogStr(EX_STR_STEP_TABLETPC);
+    InstallTabletPcFiles(rec);
     ProgressStep();
 
     /* ---- Step 2: the machine's own system DLLs, augmented -> system32 ---- */
@@ -5723,6 +6303,7 @@ static void DoInstall(void)
             LogResult(EX_STR_V_MODULES, FileExists(probe));
         }
         LogResult(EX_STR_V_SYSDLL, g_sysAugComplete);
+        if (TabletPcPayloadOnMedia()) LogResult(EX_STR_V_INKBALL, TabletPcFilesInPlace());
         {
             /* Report Windows Installer honestly: confirmed only when msi.dll is
                actually 4.5 or newer on disk. Otherwise show the real version and
@@ -6114,6 +6695,9 @@ static void DoUninstall(void)
        they run on is still in place (Section 10c). */
     UnregisterDepartingXpComServers();
     UnregisterReplacedXpFiles();
+    /* ... and so is the Tablet PC ink platform, where it is ExWrapper's and
+       goes (Section 10l). */
+    UnregisterDepartingTabletPcServers();
     ProgressStep();
 
     /* ---- 3. Put Windows' own files back: the augmented system DLLs, the
@@ -6167,6 +6751,7 @@ static void DoUninstall(void)
        Awareness name space provider and key (Section 10f) ... */
     RemoveSideBySideAssemblies();
     RemoveXpSystemFiles();
+    RemoveTabletPcFiles();                                 /* Section 10l */
     RemoveFaultrepEventSources(0);
     RemoveXpAlgorithmEntries();
     RemoveNetworkLocationAwareness();

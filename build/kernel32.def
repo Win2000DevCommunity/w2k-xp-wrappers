@@ -425,3 +425,7 @@ SleepEx@8
     lstrlenA@4
     RtlUnwind@16
     UnhandledExceptionFilter@4
+    GetStartupInfoW@4
+    SetStdHandle@8
+    GetNumberOfConsoleInputEvents@8
+    GetFileType@4

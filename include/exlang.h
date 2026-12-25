@@ -103,6 +103,10 @@ typedef enum {
                                 your information...") */
     EX_STR_V_CRASH_RECOVERY, /* verify label: ExWerFault.exe registered as the AeDebug
                                 crash handler (Vista's application recovery and restart) */
+    EX_STR_STEP_TABLETPC,    /* setup step: InkBall and the Tablet PC ink platform from
+                                Windows XP Tablet PC Edition 2005 (Section 10l) */
+    EX_STR_V_INKBALL,        /* verify label: InkBall in place (and the ink platform, where
+                                ExWrapper set it up) */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -204,6 +208,8 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP session-change notifications",
     [EX_STR_WER_RECOVERING] = L"%s is attempting to recover your information...",
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista application recovery and restart",
+    [EX_STR_STEP_TABLETPC] = L"Setting up InkBall and the Windows XP Tablet PC ink platform...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* French. */
@@ -292,6 +298,8 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Notifications de changement de session de Windows XP",
     [EX_STR_WER_RECOVERING] = L"%s tente de r\u00e9cup\u00e9rer vos informations...",
     [EX_STR_V_CRASH_RECOVERY] = L"R\u00e9cup\u00e9ration et red\u00e9marrage des applications de Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"Installation d'InkBall et de la plate-forme d'encre Tablet PC de Windows XP...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP \u00c9dition Tablet PC 2005)",
 };
 
 /* German. */
@@ -380,6 +388,8 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Sitzungs\u00e4nderungsbenachrichtigungen von Windows XP",
     [EX_STR_WER_RECOVERING] = L"%s versucht, Ihre Informationen wiederherzustellen...",
     [EX_STR_V_CRASH_RECOVERY] = L"Anwendungswiederherstellung und -neustart von Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"InkBall und die Tablet PC-Freihandplattform von Windows XP werden eingerichtet...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Spanish. */
@@ -466,6 +476,8 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Notificaciones de cambio de sesi\u00f3n de Windows XP",
     [EX_STR_WER_RECOVERING] = L"%s est\u00e1 intentando recuperar su informaci\u00f3n...",
     [EX_STR_V_CRASH_RECOVERY] = L"Recuperaci\u00f3n y reinicio de aplicaciones de Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"Instalando InkBall y la plataforma de entrada manuscrita de Tablet PC de Windows XP...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Italian. */
@@ -552,6 +564,8 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Notifiche di modifica della sessione di Windows XP",
     [EX_STR_WER_RECOVERING] = L"%s sta tentando di recuperare le informazioni...",
     [EX_STR_V_CRASH_RECOVERY] = L"Ripristino e riavvio delle applicazioni di Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"Installazione di InkBall e della piattaforma di input penna Tablet PC di Windows XP...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Portuguese. */
@@ -638,6 +652,8 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Notifica\u00e7\u00f5es de altera\u00e7\u00e3o de sess\u00e3o do Windows XP",
     [EX_STR_WER_RECOVERING] = L"%s est\u00e1 tentando recuperar suas informa\u00e7\u00f5es...",
     [EX_STR_V_CRASH_RECOVERY] = L"Recupera\u00e7\u00e3o e reinicializa\u00e7\u00e3o de aplicativos do Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"Instalando o InkBall e a plataforma de tinta do Tablet PC do Windows XP...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Dutch. */
@@ -724,6 +740,8 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Meldingen van sessiewijzigingen van Windows XP",
     [EX_STR_WER_RECOVERING] = L"%s probeert uw gegevens te herstellen...",
     [EX_STR_V_CRASH_RECOVERY] = L"Herstel en opnieuw starten van toepassingen van Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"InkBall en het Tablet PC-inktplatform van Windows XP worden ingesteld...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Russian. */
@@ -810,6 +828,8 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"\u0423\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u044f Windows XP \u043e\u0431 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0438 \u0441\u0435\u0430\u043d\u0441\u0430",
     [EX_STR_WER_RECOVERING] = L"%s \u043f\u044b\u0442\u0430\u0435\u0442\u0441\u044f \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0432\u0430\u0448\u0438 \u0434\u0430\u043d\u043d\u044b\u0435...",
     [EX_STR_V_CRASH_RECOVERY] = L"\u0412\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0438 \u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u043a \u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0439 Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 InkBall \u0438 \u043f\u043b\u0430\u0442\u0444\u043e\u0440\u043c\u044b \u0440\u0443\u043a\u043e\u043f\u0438\u0441\u043d\u043e\u0433\u043e \u0432\u0432\u043e\u0434\u0430 Tablet PC \u0438\u0437 Windows XP...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Polish. */
@@ -896,6 +916,8 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Powiadomienia o zmianie sesji systemu Windows XP",
     [EX_STR_WER_RECOVERING] = L"%s pr\u00f3buje odzyska\u0107 informacje...",
     [EX_STR_V_CRASH_RECOVERY] = L"Odzyskiwanie i ponowne uruchamianie aplikacji systemu Windows Vista",
+    [EX_STR_STEP_TABLETPC] = L"Instalowanie gry InkBall i platformy pisma odr\u0119cznego Tablet PC systemu Windows XP...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Turkish. */
@@ -982,6 +1004,8 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP oturum de\u011fi\u015fikli\u011fi bildirimleri",
     [EX_STR_WER_RECOVERING] = L"%s bilgilerinizi kurtarmaya \u00e7al\u0131\u015f\u0131yor...",
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista uygulama kurtarma ve yeniden ba\u015flatma",
+    [EX_STR_STEP_TABLETPC] = L"InkBall ve Windows XP Tablet PC m\u00fcrekkep platformu kuruluyor...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Japanese. */
@@ -1068,6 +1092,8 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \u306e\u30bb\u30c3\u30b7\u30e7\u30f3\u5909\u66f4\u901a\u77e5",
     [EX_STR_WER_RECOVERING] = L"%s \u306f\u60c5\u5831\u3092\u56de\u5fa9\u3057\u3088\u3046\u3068\u3057\u3066\u3044\u307e\u3059...",
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u306e\u30a2\u30d7\u30ea\u30b1\u30fc\u30b7\u30e7\u30f3\u306e\u56de\u5fa9\u3068\u518d\u8d77\u52d5",
+    [EX_STR_STEP_TABLETPC] = L"InkBall \u3068 Windows XP \u306e Tablet PC \u30a4\u30f3\u30af \u30d7\u30e9\u30c3\u30c8\u30d5\u30a9\u30fc\u30e0\u3092\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u3057\u3066\u3044\u307e\u3059...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Korean. */
@@ -1154,6 +1180,8 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \uc138\uc158 \ubcc0\uacbd \uc54c\ub9bc",
     [EX_STR_WER_RECOVERING] = L"%s\uc5d0\uc11c \uc815\ubcf4\ub97c \ubcf5\uad6c\ud558\ub294 \uc911\uc785\ub2c8\ub2e4...",
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \uc751\uc6a9 \ud504\ub85c\uadf8\ub7a8 \ubcf5\uad6c \ubc0f \ub2e4\uc2dc \uc2dc\uc791",
+    [EX_STR_STEP_TABLETPC] = L"InkBall \ubc0f Windows XP Tablet PC \uc789\ud06c \ud50c\ub7ab\ud3fc\uc744 \uc124\uce58\ud558\ub294 \uc911...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Chinese (Simplified). */
@@ -1240,6 +1268,8 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \u4f1a\u8bdd\u66f4\u6539\u901a\u77e5",
     [EX_STR_WER_RECOVERING] = L"%s \u6b63\u5728\u5c1d\u8bd5\u6062\u590d\u60a8\u7684\u4fe1\u606f...",
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u5e94\u7528\u7a0b\u5e8f\u6062\u590d\u548c\u91cd\u65b0\u542f\u52a8",
+    [EX_STR_STEP_TABLETPC] = L"\u6b63\u5728\u5b89\u88c5 InkBall \u548c Windows XP Tablet PC \u58a8\u8ff9\u5e73\u53f0...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Chinese (Traditional). */
@@ -1326,6 +1356,8 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"Windows XP \u5de5\u4f5c\u968e\u6bb5\u8b8a\u66f4\u901a\u77e5",
     [EX_STR_WER_RECOVERING] = L"%s \u6b63\u5728\u5617\u8a66\u5fa9\u539f\u60a8\u7684\u8cc7\u8a0a...",
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u61c9\u7528\u7a0b\u5f0f\u5fa9\u539f\u8207\u91cd\u65b0\u555f\u52d5",
+    [EX_STR_STEP_TABLETPC] = L"\u6b63\u5728\u5b89\u88dd InkBall \u548c Windows XP Tablet PC \u7b46\u8de1\u5e73\u53f0...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Arabic. */
@@ -1412,6 +1444,8 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_V_SESSION_NOTIFY] = L"\u0625\u0634\u0639\u0627\u0631\u0627\u062a \u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u062c\u0644\u0633\u0629 \u0641\u064a Windows XP",
     [EX_STR_WER_RECOVERING] = L"\u064a\u062d\u0627\u0648\u0644 %s \u0627\u0633\u062a\u0631\u062f\u0627\u062f \u0645\u0639\u0644\u0648\u0645\u0627\u062a\u0643...",
     [EX_STR_V_CRASH_RECOVERY] = L"\u0627\u0633\u062a\u0631\u062f\u0627\u062f \u062a\u0637\u0628\u064a\u0642\u0627\u062a Windows Vista \u0648\u0625\u0639\u0627\u062f\u0629 \u062a\u0634\u063a\u064a\u0644\u0647\u0627",
+    [EX_STR_STEP_TABLETPC] = L"\u062c\u0627\u0631\u064d \u0625\u0639\u062f\u0627\u062f InkBall \u0648\u0646\u0638\u0627\u0645 \u0627\u0644\u062d\u0628\u0631 \u0627\u0644\u0631\u0642\u0645\u064a \u0644\u0640 Tablet PC \u0645\u0646 Windows XP...",
+    [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
 };
 
 /* Table of tables, indexed by EX_LANG. */

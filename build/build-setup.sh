@@ -73,6 +73,7 @@ EXPORTS
     GetLocalTime@4
     GetTempPathW@8
     SetFilePointer@16
+    LoadLibraryExW@12
 EOF
 
 cat > "$DEFDIR/user32.def" <<'EOF'
@@ -96,6 +97,7 @@ EXPORTS
     DispatchMessageW@4
     UpdateWindow@4
     ExitWindowsEx@8
+    LoadStringW@16
 EOF
 
 cat > "$DEFDIR/gdi32.def" <<'EOF'
@@ -148,6 +150,8 @@ EXPORTS
     CoInitialize@4
     CoCreateInstance@20
     CoUninitialize@0
+    OleInitialize@4
+    OleUninitialize@0
 EOF
 
 cat > "$DEFDIR/shell32.def" <<'EOF'
@@ -170,7 +174,18 @@ EXPORTS
     InitCommonControls@0
 EOF
 
-for imp in kernel32 user32 gdi32 advapi32 ole32 shell32 version comctl32; do
+# setupapi: Windows 2000's own INF parser, to read the localized name of the
+# Start menu's games group from <Windows>\inf\games.inf (Section 10l).
+cat > "$DEFDIR/setupapi.def" <<'EOF'
+LIBRARY setupapi.dll
+EXPORTS
+    SetupOpenInfFileW@16
+    SetupFindFirstLineW@16
+    SetupGetStringFieldW@20
+    SetupCloseInfFile@4
+EOF
+
+for imp in kernel32 user32 gdi32 advapi32 ole32 shell32 version comctl32 setupapi; do
     llvm-dlltool -m i386 -k -d "$DEFDIR/$imp.def" -l "$DEFDIR/$imp.lib"
 done
 
@@ -240,7 +255,7 @@ echo "== link ExWrapperSetup.exe =="
 lld-link $LDEXE $SETUP_OBJECTS "$OUT/exwrapsetup.res" \
          "$DEFDIR/user32.lib" "$DEFDIR/gdi32.lib" "$DEFDIR/kernel32.lib" \
          "$DEFDIR/advapi32.lib" "$DEFDIR/ole32.lib" "$DEFDIR/shell32.lib" \
-         "$DEFDIR/version.lib" "$DEFDIR/comctl32.lib" \
+         "$DEFDIR/version.lib" "$DEFDIR/comctl32.lib" "$DEFDIR/setupapi.lib" \
          /out:"$OUT/ExWrapperSetup.exe"
 
 echo "== apply Windows 2000 loader fix-ups =="

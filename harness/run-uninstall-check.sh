@@ -14,7 +14,11 @@
 #     LSA package registration, the resident's AppInit_DLLs entry, the
 #     Windows XP SP3 algorithm entries it registered with crypt32, the WFP
 #     switch earlier versions wrote, any file a replacement leaves beside its
-#     target, and any restart-time operation still pending.
+#     target, and any restart-time operation still pending;
+#   * InkBall and the Tablet PC ink platform the install set up are as the
+#     machine had them before (EXW_BEFORE_IMAGE): gone where it had none,
+#     another program's ink platform (Office 2010's) untouched, no InkBall
+#     shortcut left.
 #
 # Usage:
 #   harness/run-uninstall-check.sh INSTALLED_IMAGE
@@ -34,6 +38,13 @@
 #                      from (default vm/w2kinstall/w2kclean-ru1.img, the acceptance
 #                      runs' master): Windows' own Windows Installer files are
 #                      compared with it; skipped when the image does not exist
+#   EXW_BEFORE_IMAGE   the image the installation was made on -- for an
+#                      acceptance run, its EXW_MASTER_IMAGE (an --upgrade run's
+#                      master holds Office, whose ink platform the install
+#                      leaves alone) --: the Tablet PC payload's files, their
+#                      SharedDLLs counts and the InkBall shortcut are compared
+#                      with it; default EXW_MASTER_IMAGE when that is set,
+#                      else the reference image
 #   EXW_UNINSTALLER    "installed" (default): the uninstaller Add/Remove Programs
 #                      runs, the copy in %ProgramFiles%\ExWrapper -- after an
 #                      acceptance run that is the current build; "current": the
@@ -49,13 +60,14 @@
 # "OFFLINE-RESULT: clean".
 #============================================================================
 set -eu
-[ $# -eq 1 ] || { sed -n '2,48p' "$0" >&2; exit 2; }
+[ $# -eq 1 ] || { sed -n '2,61p' "$0" >&2; exit 2; }
 INSTALLED_IMAGE="$1"
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VM_DIR=/home/claude/vm
 PRISTINE_DLLS="${EXW_PRISTINE_DLLS:-/tmp/claude-0/w2kpristine-ie6sp1}"
 UNINSTALLER_MODE="${EXW_UNINSTALLER:-installed}"
 REFERENCE_IMAGE="${EXW_REFERENCE_IMAGE:-/home/claude/vm/w2kinstall/w2kclean-ru1.img}"
+BEFORE_IMAGE="${EXW_BEFORE_IMAGE:-${EXW_MASTER_IMAGE:-$REFERENCE_IMAGE}}"
 PACKAGE_DIR="$REPO_DIR/dist/ExWrapperSetup"
 SCRATCH_IMAGE="$VM_DIR/w2kinstall/w2kuninstall-check.img"
 DATA_IMAGE="$VM_DIR/uninstall-check-data.img"
@@ -124,6 +136,7 @@ MACHINE_ROOT=$(mtype -i "$FAT_TARGET" "::/UROOT.TXT" 2>/dev/null | tr -d '\r\n '
 OFFLINE_ARGUMENTS=(--root "$BUILD_ROOT")
 [ -n "$MACHINE_ROOT" ] && OFFLINE_ARGUMENTS+=(--root "$MACHINE_ROOT")
 [ -f "$REFERENCE_IMAGE" ] && OFFLINE_ARGUMENTS+=(--reference-image "$REFERENCE_IMAGE")
+[ -f "$BEFORE_IMAGE" ] && OFFLINE_ARGUMENTS+=(--before-image "$BEFORE_IMAGE")
 OFFLINE_CLEAN=0
 if python3 -I "$REPO_DIR/harness/uninstall_offline_check.py" "$SCRATCH_IMAGE" \
        --package "$PACKAGE_DIR" --pristine "$PRISTINE_DLLS" "${OFFLINE_ARGUMENTS[@]}"; then

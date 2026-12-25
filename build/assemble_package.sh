@@ -34,6 +34,11 @@
 #                               d3d9.dll, d3d8.dll, d3d8thk.dll, the Bluetooth API
 #                               bthprops.cpl, ...) -> system32, as shared files
 #                               (optional: user-supplied)
+#       tabletpc\               InkBall and the Tablet PC ink platform from the
+#                               Tablet PC Edition 2005's Disc 2 (inkball.exe,
+#                               inkball.chm, wisptis.exe, InkObj.dll, TpcPs.dll)
+#                               -> system32, Help and Common Files\Microsoft
+#                               Shared\Ink, as shared files (optional: user-supplied)
 #
 # The system-DLL recipe is in git: build/sysdlls.recipe, written by
 # tools/sysdll_recipe.py from the build's augmented Rollup 1 DLLs
@@ -48,6 +53,9 @@
 #   build/xp_system/         XP SP3's system32 files Windows 2000 lacks: msvcp60.dll,
 #                            faultrep.dll, dwwin.exe, dumprep.exe (XP_SYSTEM_SRC),
 #                            taken by tools/xp_system_payload.py from XP SP3 media
+#   build/xp_tabletpc/       InkBall and the Tablet PC ink platform (XP_TABLETPC_SRC),
+#                            taken by tools/tabletpc_payload.py from the Tablet PC
+#                            Edition 2005's Disc 2
 # Each holds a tracked PLACEHOLDER.txt explaining how to regenerate/obtain it.
 #
 # The recipe describes the UNION of the project's two augmentation campaigns
@@ -84,6 +92,9 @@ XP_WINSXS="${XP_WINSXS_SRC:-$B/xp_winsxs}"
 # components (OneNote's ink among them) miss msvcp60.dll, and its ink analysis
 # Windows XP's error reporting (faultrep.dll).
 XP_SYSTEM="${XP_SYSTEM_SRC:-$B/xp_system}"
+# InkBall and the Tablet PC ink platform from the Tablet PC Edition 2005's
+# Disc 2 (tools/tabletpc_payload.py takes them from the user's media).
+XP_TABLETPC="${XP_TABLETPC_SRC:-$B/xp_tabletpc}"
 DIST="${DIST:-../dist/ExWrapperSetup}"
 
 # require_files DIR FILE... -- stop with a clear message when a payload input is
@@ -288,6 +299,29 @@ for xp_driver_file in "$XP_SYSTEM"/drivers/*.sys; do
     xp_driver_count=$((xp_driver_count + 1))
 done
 if [ "$xp_driver_count" -gt 0 ]; then echo "   xpsys\\drivers: $xp_driver_count files"; fi
+
+echo "== tabletpc\\  (InkBall and the Tablet PC ink platform -> system32, Help, Common Files) =="
+# Flat: the installer knows where each of the five files goes (Section 10l:
+# Windows XP's TABLETPC.INF and TABLETOC.DLL), installs them as shared files,
+# registers the ink platform where the machine has none of its own and adds
+# InkBall to the Start menu's games. Files an earlier assembly left here are
+# removed first.
+mkdir -p "$DIST/tabletpc"
+find "$DIST/tabletpc" -maxdepth 1 -type f ! -name 'PLACEHOLDER.txt' -delete
+tablet_pc_count=0
+for tablet_pc_file in "$XP_TABLETPC"/*; do
+    [ -f "$tablet_pc_file" ] || continue
+    [ "$(basename "$tablet_pc_file")" = "PLACEHOLDER.txt" ] && continue
+    cp -f "$tablet_pc_file" "$DIST/tabletpc/"
+    tablet_pc_count=$((tablet_pc_count + 1))
+done
+if [ "$tablet_pc_count" -gt 0 ]; then
+    echo "   tabletpc: $tablet_pc_count files"
+else
+    echo "   (none: InkBall is not included; see $XP_TABLETPC/PLACEHOLDER.txt and"
+    echo "    tools/tabletpc_payload.py)"
+fi
+[ -f "$XP_TABLETPC/PLACEHOLDER.txt" ] && cp -f "$XP_TABLETPC/PLACEHOLDER.txt" "$DIST/tabletpc/"
 
 echo
 echo "== the modules' and programs' imports: only what Windows 2000's own DLLs export =="
