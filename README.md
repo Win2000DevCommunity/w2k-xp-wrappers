@@ -13,6 +13,37 @@ ANSI⇄Unicode conversion goes through the system's active code page (`CP_ACP`).
 It is also built for the **i586 (original Pentium) instruction set**, so it runs on
 any CPU Windows 2000 itself supports — not just later Pentium Pro / II / III machines.
 
+## What runs on Windows 2000 with ExWrapper today
+
+Each of these was installed and run on Windows 2000 SP4 + Update Rollup 1 through the
+ExWrapper installer, and compared with the same program on Windows XP SP3 (the sections
+below and `HANDOFF/STATUS.md` give the details and the test runs):
+
+- **Microsoft Office 2010 Professional Plus** -- the complete installation, its licensing
+  service as the real NETWORK SERVICE, all ten applications started, Word, Excel, Access and
+  Publisher documents created, saved and opened again ("Running Office 2010" below).
+- **Web browsers built for Windows XP** -- Mypal 78, Google Chrome 49 with its sandbox,
+  Supermium as on XP ("Running Mypal 78" below; `HANDOFF/STATUS.md`).
+- **Adobe Creative Suite 4** (30-day trials from Adobe's discs) -- Photoshop CS4 Extended with
+  the 11.0.1 update, Bridge, the ExtendScript Toolkit, Device Central, Adobe Drive and After
+  Effects CS4 ("Running Adobe Creative Suite 4" below).
+- **The .NET Framework 2.0, 3.0, 3.5 and 4.0** through their own installers, Windows Forms
+  and WPF programs (`HANDOFF/STATUS.md`).
+- **InkBall** from Windows XP Tablet PC Edition 2005, with its ink platform ("InkBall"
+  below).
+- **AnyDesk 9.8**, installed as a service, its sessions as on XP; **the last Windows XP Steam
+  client** starts and its built-in browser works (work in progress).
+- **What XP-era programs import**, audited from their import tables (Git for Windows 2.10,
+  MPC-HC, Notepad++, CMake, WinMerge, Python 2.7 extensions, ... -- 980 images): the Windows
+  XP functions they ask for are exported, except Windows XP's debug objects
+  (DebugSetProcessKillOnExit, Git's ldd.exe: DEFERRED_LOWLEVEL.md A2) and three domain
+  functions of the Credential Manager (pywin32's win32cred.pyd: B4), which are still open
+  ("What XP-era programs import").
+- **Drivers built for Windows XP** that import Windows XP's kernel routines -- Windows XP's
+  own HTTP Server API driver (http.sys), Adobe Drive's file system driver, the kernel
+  routines Kaspersky Anti-Virus 2019's drivers import: ExNtos.sys publishes Windows XP's
+  kernel names, each with Windows XP's code (the module table, ExNtos).
+
 ## Prerequisite — Windows 2000 SP4 **Update Rollup 1 (KB891861)**
 
 ExWrapper requires **Windows 2000 SP4 with Update Rollup 1 (KB891861)** and refuses to
@@ -781,12 +812,13 @@ both built-in accounts start services, and the state persists across reboot behi
 bring-up. The SPP RPC chain works and the token store populates correctly on W2K (pkeyconfig +
 all product licenses, with SHA-256 integrity hashing via the ExBcrypt CNG shim).
 
-Two items remain open. (a) **Shim exposure breadth:** all implemented+validated functions
-across the `Ex*` modules are deployed, but the augmented *system* DLLs currently forward only
-the ~22 XP-only APIs Office needed under their standard `kernel32`/`user32`/… names; surfacing
-*every* `Ex*` export under its home DLL (so any program, not just Office, resolves them by name)
-is a bounded extension of `augment_system_dlls.sh` via `tools/extend_pe_exports.py`. (b) The
-Office install itself — see below.
+Every function the `Ex*` modules implement is now published under its home DLL's own
+name: the installer adds the forwarders to the modules to the machine's own system DLLs --
+in their own language and at their own update level -- from the package's export-table
+recipe (`sysaug\sysdlls.recipe`, `modules/exsetupgui/exaugment.c`; see "The ExWrapper GUI
+installer" below), so any program -- not just Office -- finds Windows XP's functions by name
+or by ordinal, as on Windows XP (the counts are in "How many functions, and which" above). The Office installation itself, and how each of its blockers was solved,
+follows -- in the order they were met.
 
 #### Error 25004 — root cause found and fixed (2026-12-07)
 
@@ -1147,15 +1179,23 @@ Windows Media, importing footage -- Windows Media files too --, saving projects.
 What it took:
 
 1. **The installers** check the Windows version in their own HTML pages (Windows
-   XP SP3 or Vista SP1; Windows 2000 is refused) -- start the disc's `Setup.exe`
-   (and Adobe's update installer for 11.0.1) through ExSpoof, which gives that
-   process tree Windows XP SP3 and ExKernel's side-by-side process creation:
-   `"%ProgramFiles%\ExWrapper\ExSpoof.exe" X:\Setup.exe`, X: being the disc's
-   drive (or pick Setup.exe in ExSpoofGui, the Start Menu's ExSpoof).
-   Choose the trial, accept the licence, install. The installer copies itself to
-   `%CommonProgramFiles%\Adobe\Installers\...` and continues from there; its
-   later uses (Add/Remove Programs: repair, uninstall) reach the welcome page
-   without ExSpoof.
+   XP SP3 or Vista SP1; Windows 2000 is refused). The disc's `Setup.exe` installs
+   a bootstrap package, and the **Windows Installer service** then starts the copy
+   of the installer it made (`%CommonProgramFiles%\Adobe\Installers\<id>\Setup.exe`)
+   -- a process no program you start is the parent of, so a version given once to
+   the first `Setup.exe` (and the compatibility layer it hands down) never reaches
+   it; on Windows XP no compatibility layer would reach it either (DEFERRED_LOWLEVEL.md
+   B45). The copy has the same name, so **remember** `Setup.exe` as Windows XP SP3:
+   in ExSpoofGui (the Start Menu's ExSpoof) pick the disc's `Setup.exe`, choose
+   "Windows XP SP3" and "Remembering it for next time", press Go and answer Yes to
+   "Start it now?" -- or, from a command prompt, `ExCompatCfg /set Setup.exe xpsp3`
+   and `ExCompatCfg /relax Setup.exe` (the tool is in ExWrapper's folder), then
+   start `X:\Setup.exe` (X: the disc's drive). Choose the trial, accept the
+   licence, install; then remove the `Setup.exe` entry again in the Remembered
+   programs list (it applies to every program of that name). Adobe's update
+   installer for 11.0.1 was run through ExSpoof (`"%ProgramFiles%\ExWrapper\ExSpoof.exe"
+   <update folder>\Setup.exe`, or "Running it now" in ExSpoofGui); if it too says
+   that it needs Windows XP, remember it the same way.
 2. **Adobe's user-interface library OWL 2.0** (AdobeOwl.dll, shipped by each
    CS4 program in its own build) refuses in OWLInitialize any Windows older than
    XP; the program then fails as its main window opens (Photoshop: an access
@@ -1680,6 +1720,8 @@ simplest option). An application uses the shimmed functions either by resolving 
   include/excrypto.h            the shared crypto library's API (see core/crypto)
   include/exlang.h              the 15-language UI string table (installer, ExSpoofGui)
   include/exverpresets.h        friendly name <-> Windows version table (ExSpoofGui, ExCompatCfg)
+  include/exlayers.h            Windows XP's compatibility layers and their inheritance through
+                                __COMPAT_LAYER (ExCompat, ExSpoof, the host test)
   include/exwer.h               Windows Vista's application recovery and restart block behind the
                                 PEB (ExKernel keeps it, ExWerFault reads it from a crashed program)
   core/excore.c, exformat.c     ExCore.dll - shared runtime (resolver, CP_ACP, status map,
@@ -1842,6 +1884,13 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 network): XP's errors, the networks as XP names them with XP's
                                 sizes and blobs, notifications by event, APC, completion port and
                                 window message, friendly names reported added, changed, deleted
+  test/layerinheritancetest.c   on-target test of Windows XP's compatibility layers handed down
+                                in __COMPAT_LAYER (LAYERINH.EXE, and LAYERCON.EXE without user32):
+                                children, ANSI and Unicode blocks, the '!' and '#' flags, system
+                                and Windows-directory programs, cmd.exe, a layer saved by long
+                                path -- the same answers on Windows XP SP3 and Windows 2000
+  test/xpkexportstest*.c        XPKTEST.SYS / XPKTEST.EXE: Windows XP's kernel exports that
+                                ExNtos.sys publishes, called by a driver built for Windows XP
   test/*.c                      the smaller on-target probes and tools used during bring-up
   tools/*.py                    PE fix-ups, export forwarding/augmentation (augment_sysrepl_office.py:
                                 the Office 2010 applications' forwarders), FAT helpers,
