@@ -349,6 +349,14 @@ ExSpoof births setup past the launcher gate and writes XP SP3 into its PEB befor
 ExCompat (via AppInit_DLLs) then propagates the spoof into every 5.1 child setup spawns
 (`ose.exe`, the component MSIs, osppsvc). Both are required.
 
+Since the layer-inheritance work (DEFERRED_LOWLEVEL.md B45) ExSpoof also hands Windows XP's
+`WINXPSP3` layer down in the `__COMPAT_LAYER` variable setup inherits, as Windows XP hands
+down a compatibility mode: every program setup starts itself sees Windows XP SP3 as well, by
+Windows XP's rules -- the system directory's programs (msiexec, rundll32, mofcomp) excepted, as
+on XP. What the Windows Installer *service* runs for setup (the component MSIs' custom actions)
+does not descend from setup and keeps the entries above (`msiexec.exe`, `ose.exe`, osppsvc), as
+before; the `/set` + `/relax` block is still needed.
+
 > **GOTCHA — `ose.exe` (Office Source Engine) needs its OWN spoof entry.** Early in the install
 > (`Job::DoCacheWork`) setup starts `ose.exe` to cache the source to MSOCache. `ose.exe` is a
 > subsystem-5.1 image **with no user32 import**, so AppInit_DLLs cannot load ExCompat into it —

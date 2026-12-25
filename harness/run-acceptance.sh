@@ -293,6 +293,11 @@ if wait_for_serial 'GAES3-ATTACHC-RC' 300; then
     log "Windows XP's AttachConsole (kernel32 -> ExKernel, the console server -> ExConsrv) test:"
     grep -a 'ATTACHC:\|GAES3-ATTACHC' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-LAYERPLAIN-RC' 300; then
+    log "Windows XP's layer inheritance (__COMPAT_LAYER; ExSpoof -> ExCompat) test:"
+    grep -a 'LAYERINH: PASS\|LAYERINH: FAIL\|LAYERINH: RESULT\|GAES3-LAYER' "$SERIAL_LOG" | tr -d '\r' |
+        sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 # WTSSESS.EXE also dumps every raw answer ("WTSSESS: DUMP ..."), the reference
 # for a comparison with Windows XP; the run log keeps the checks.
 if wait_for_serial 'GAES3-WTSSESS-RC' 300; then

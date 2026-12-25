@@ -13,7 +13,8 @@
  *   controller and every driver host to believe they run on XP and promptly
  *   destabilises the box), ExSpoof touches nothing outside the one process tree
  *   it starts: no registry value, no patched system DLL, no global environment
- *   variable. When ExSpoof exits, there is nothing to undo.
+ *   variable (the one variable it sets, __COMPAT_LAYER, lives only in that
+ *   tree's own environments). When ExSpoof exits, there is nothing to undo.
  *
  * MECHANISM
  *   Windows reports its version from per-process fields in the Process
@@ -36,6 +37,21 @@
  *   Because the PEB is written before the first instruction runs, the target
  *   sees the impersonated version from its C-runtime startup onward -- there is
  *   no window in which it observes the real version.
+ *
+ * THE PROGRAMS THE TARGET STARTS
+ *   Many installers start a second program that checks the version again:
+ *   Adobe Creative Suite 4's disc Setup.exe copies the installer into Common
+ *   Files and starts the copy. Windows XP hands a compatibility choice down a
+ *   process tree in the environment variable __COMPAT_LAYER (reverse-
+ *   engineered from Windows XP SP3; include/exlayers.h), so before it starts
+ *   the target ExSpoof sets that variable, in the environment the target
+ *   inherits, to the Windows XP layer naming exactly the version chosen --
+ *   WINXPSP3 for Windows XP SP3 -- and ExCompat, in every process the target
+ *   starts, applies Windows XP's rules to it: the programs the target starts
+ *   see the same version (system programs excepted, as on Windows XP), and
+ *   pass it on in turn. When no layer names the version, or the version is the
+ *   running Windows' own, ExSpoof removes the variable instead, so the target
+ *   sees exactly the version it was given and nothing it inherited.
  *
  * SIDE-BY-SIDE FOR THE TARGET
  *   A process every other program creates gets Windows XP's Side-by-Side at
@@ -79,6 +95,7 @@
  * it loads and runs on a bare Windows 2000 install.
  *============================================================================*/
 #include "excore.h"   /* base Win32 types + PROCESS_BASIC_INFORMATION only */
+#include "exlayers.h" /* Windows XP's version layers (the programs the target starts) */
 
 /*--------------------------------------------------------------------------
   Win32 and NT entry points this launcher uses, declared directly so the tool
@@ -137,6 +154,7 @@ __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE handle, const void *buffer
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) DWORD   WINAPI GetTempPathA(DWORD bufferLength, char *buffer);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT exitCode);
+__declspec(dllimport) BOOL    WINAPI SetEnvironmentVariableW(const WCHAR *name, const WCHAR *value);
 /* For relaxing this launcher's own subsystem-version loader gate (see
    ExsRelaxImageVersionGate below) so it can CreateProcess an XP-era (5.1) image. */
 __declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID addr, SIZE_T size, DWORD newProtect, DWORD *oldProtect);
@@ -527,6 +545,50 @@ static BOOL ExsRelaxImageVersionGate(void)
 }
 
 /*==========================================================================
+  The layer the programs the target starts inherit (see THE PROGRAMS THE
+  TARGET STARTS).
+==========================================================================*/
+/* The running Windows' own version, which no process can change: the kernel
+   keeps it in KUSER_SHARED_DATA (NtMajorVersion, NtMinorVersion). */
+#define EXS_SHARED_NT_MAJOR_VERSION (*(const volatile ULONG *)0x7FFE026Cu)
+#define EXS_SHARED_NT_MINOR_VERSION (*(const volatile ULONG *)0x7FFE0270u)
+#define EXS_LAYER_NAME_CAPACITY     32
+
+/*
+ * Set __COMPAT_LAYER, in the environment the target inherits, to the Windows
+ * XP layer that names exactly the chosen version, or remove it when no layer
+ * does or when the version is the running Windows' own. Reports which.
+ */
+static void ExsHandDownVersionLayer(const EXS_SPOOF_VERSION *version)
+{
+    static const WCHAR kLayerVariable[] = EX_LAYER_VARIABLE_INITIALIZER;
+    const EX_VERSION_LAYER *layer = ExLayerForVersion(version->majorVersion, version->minorVersion,
+                                                      version->buildNumber, version->servicePackMajor);
+    BOOL runningWindowsOwn = (version->majorVersion == EXS_SHARED_NT_MAJOR_VERSION &&
+                              version->minorVersion == EXS_SHARED_NT_MINOR_VERSION);
+    WCHAR layerName[EXS_LAYER_NAME_CAPACITY];
+    ULONG i;
+
+    if (layer == NULL || runningWindowsOwn) {
+        SetEnvironmentVariableW(kLayerVariable, NULL);
+        ExsPrint(runningWindowsOwn
+                 ? "ExSpoof: the running Windows' own version -- the programs it starts are not given another.\r\n"
+                 : "ExSpoof: no Windows layer names this version -- only the program itself sees it.\r\n");
+        return;
+    }
+    for (i = 0; layer->name[i] != 0 && i + 1 < EXS_LAYER_NAME_CAPACITY; i++)
+        layerName[i] = (WCHAR)(unsigned char)layer->name[i];
+    layerName[i] = 0;
+    if (SetEnvironmentVariableW(kLayerVariable, layerName)) {
+        ExsPrint("ExSpoof: the programs it starts inherit the compatibility layer ");
+        ExsPrint(layer->name);
+        ExsPrint(" (__COMPAT_LAYER).\r\n");
+    } else {
+        ExsPrint("ExSpoof: warning -- could not set __COMPAT_LAYER; only the program itself is given the version.\r\n");
+    }
+}
+
+/*==========================================================================
   Program entry point.
 ==========================================================================*/
 void start(void)
@@ -605,6 +667,10 @@ void start(void)
           every process creation with ExCompat present gives them. */
     if (ExsBringSideBySideToTarget())
         ExsPrint("ExSpoof: side-by-side process creation in place for the target.\r\n");
+
+    /* 2d) Windows XP's way to give the programs the target starts the same
+          version: the layer naming it, in the environment the target inherits. */
+    ExsHandDownVersionLayer(&version);
 
     /* 3) Start the target suspended -- created but not yet running. */
     for (i = 0; i < sizeof(startupInfo); i++) ((BYTE *)&startupInfo)[i] = 0;

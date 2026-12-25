@@ -80,8 +80,15 @@
  *      compatibility saved with fcwin2k itself is honoured too:
  *        HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers
  *          value: <full image path, e.g. "E:\OFF\setup.exe">  (REG_SZ)
- *          data : a layer token, e.g. "WINXPSP3" (extra space-separated tokens
- *                 such as "256COLOR" are ignored).
+ *          data : a layer string, e.g. "WINXPSP3", read as Windows XP reads
+ *                 one: whole layer names separated by blanks, any case;
+ *                 names that present no Windows version (e.g. "256COLOR")
+ *                 are ignored (include/exlayers.h).
+ *   Besides these, a process inherits the layers its environment names in
+ *   __COMPAT_LAYER and passes them on to the programs it starts, by Windows
+ *   XP's rules -- see "Windows XP's compatibility layers" below. That is how
+ *   a program ExSpoof starts once with Windows XP SP3 hands the same version
+ *   to the installer copy it launches.
  *
  * LANGUAGE INDEPENDENCE
  *   The only text ExCompat writes is the service-pack string, and Windows
@@ -91,6 +98,7 @@
  *   the registry, as Windows file names require.
  *============================================================================*/
 #include "excore.h"
+#include "exlayers.h"           /* Windows XP's version layers and __COMPAT_LAYER rules */
 #include "exc_imageversion.h"   /* product version of a mapped image (AppCompat qualifier) */
 #include "exc_kernelimage.h"    /* the kernel image's version, as the presented Windows reports it */
 #include "exc_registryversion.h" /* the kernel's service pack record, as the presented Windows keeps it */
@@ -108,6 +116,17 @@ __declspec(dllimport) BOOL    WINAPI FlushInstructionCache(HANDLE process, PVOID
 __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
 __declspec(dllimport) BOOL    WINAPI GetVersionExW(void *lpVersionInformation);
 __declspec(dllimport) void    WINAPI SetLastError(DWORD err);
+/* Windows XP's layers travel in the environment variable __COMPAT_LAYER. */
+__declspec(dllimport) DWORD   WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buffer, DWORD size);
+__declspec(dllimport) BOOL    WINAPI SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value);
+__declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
+/* The Layers store is keyed by a program's long path (as Windows XP looks it up). */
+__declspec(dllimport) DWORD   WINAPI GetLongPathNameW(LPCWSTR shortPath, LPWSTR longPath, DWORD size);
+/* A child's environment block is edited in a buffer from the process heap
+   (repeating a prototype declared again further down is harmless). */
+__declspec(dllimport) HANDLE  WINAPI GetProcessHeap(void);
+__declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
+__declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
 
 /*===========================================================================
   Optional diagnostic trace (compiled in only with -DEXCOMPAT_TRACE; a complete
@@ -292,26 +311,6 @@ static WCHAR ExcLowerW(WCHAR c)
     return (c >= 'A' && c <= 'Z') ? (WCHAR)(c + 32) : c;
 }
 
-/*
- * Case-insensitive test of whether the wide string s contains the ASCII token
- * needle. Used to spot a layer token (e.g. "WINXPSP3") that may be followed by
- * other space-separated flags.
- */
-static BOOL ExcContainsTokenI(const WCHAR *s, const char *needle)
-{
-    ULONG i, j;
-    for (i = 0; s[i] != 0; i++) {
-        for (j = 0; needle[j] != 0; j++) {
-            WCHAR a = ExcLowerW(s[i + j]);
-            char  b = needle[j];
-            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
-            if (a != (WCHAR)(unsigned char)b) break;
-        }
-        if (needle[j] == 0) return TRUE;
-    }
-    return FALSE;
-}
-
 /*===========================================================================
   Current process PEB and its OS-version fields.
 ===========================================================================*/
@@ -436,26 +435,15 @@ static BOOL ExcReadStringValue(PFN_NtOpenKey ntOpenKey, PFN_NtQueryValueKey ntQu
    shares, so both read an entry identically. */
 
 /*
- * Map a fcwin2k / AppCompatFlags "Layers" token to a concrete version. Ordered
- * most-specific first so "WINXPSP3" is matched before the bare "WINXP". Returns
- * TRUE when a known token was recognised.
+ * The version a Windows XP version layer presents, as ExCompat writes it
+ * (the layers and Windows XP's reading of a layer string: include/exlayers.h).
  */
-static BOOL ExcParseLayerToken(const WCHAR *text, EXC_VERSION *ver)
+static void ExcLayerToVersion(const EX_VERSION_LAYER *layer, EXC_VERSION *ver)
 {
-    if      (ExcContainsTokenI(text, "WINXPSP3")) { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=3; }
-    else if (ExcContainsTokenI(text, "WINXPSP2")) { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=2; }
-    else if (ExcContainsTokenI(text, "WINXPSP1")) { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=1; }
-    else if (ExcContainsTokenI(text, "WINXP"))    { ver->major=5; ver->minor=1; ver->build=2600; ver->servicePack=0; }
-    else if (ExcContainsTokenI(text, "WINSRV03") ||
-             ExcContainsTokenI(text, "WINSRV2003")){ ver->major=5; ver->minor=2; ver->build=3790; ver->servicePack=0; }
-    else if (ExcContainsTokenI(text, "VISTASP2")) { ver->major=6; ver->minor=0; ver->build=6002; ver->servicePack=2; }
-    else if (ExcContainsTokenI(text, "VISTASP1")) { ver->major=6; ver->minor=0; ver->build=6001; ver->servicePack=1; }
-    else if (ExcContainsTokenI(text, "VISTARTM") ||
-             ExcContainsTokenI(text, "VISTA"))     { ver->major=6; ver->minor=0; ver->build=6000; ver->servicePack=0; }
-    else if (ExcContainsTokenI(text, "WIN2000"))  { ver->major=5; ver->minor=0; ver->build=2195; ver->servicePack=4; }
-    else if (ExcContainsTokenI(text, "NT4SP5"))   { ver->major=4; ver->minor=0; ver->build=1381; ver->servicePack=5; }
-    else return FALSE;
-    return TRUE;
+    ver->major       = layer->major;
+    ver->minor       = layer->minor;
+    ver->build       = (USHORT)layer->build;
+    ver->servicePack = (USHORT)layer->servicePack;
 }
 
 /*===========================================================================
@@ -590,11 +578,13 @@ static BOOL ExcDeriveStemName(const WCHAR *name, WCHAR *stemOut, ULONG stemChars
 }
 
 /*
- * Decide the version to impersonate for the current process, if any. Looks up
- * (1) the explicit ExWrapper store keyed by image base name (1b: or by the stem
- * of a numbered self-copy), then (2) the fcwin2k Layers store keyed by full
- * image path. Returns TRUE when a saved compatibility that applies to this
- * image was found and decoded into *ver.
+ * Decide the version ExWrapper's explicit per-program store names for the
+ * current process, if any: the store keyed by image base name (or by the
+ * stem of a numbered self-copy). Returns TRUE when an entry that applies to
+ * this image was found and decoded into *ver. The layers -- the Layers store
+ * keyed by full image path, and the inherited __COMPAT_LAYER -- are decided
+ * separately, by Windows XP's rules (ExcDecideLayers); this store's version,
+ * the more specific choice, is the one presented when both name one.
  */
 static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
 {
@@ -617,12 +607,6 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
         ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
         ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value))
-        return TRUE;
-
-    /* (2) The fcwin2k / Layers store, keyed by full image path. */
-    if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
-                           kExcLayersKey, ctx->imagePath, value, 128) &&
-        ExcParseLayerToken(value, ver))
         return TRUE;
 
     return FALSE;
@@ -650,6 +634,179 @@ static BOOL ExcHasLoaderRelax(const EXC_IMAGE_CONTEXT *ctx)
                            kExcLoaderRelaxKey, stem, value, 16))
         return TRUE;
     return FALSE;
+}
+
+/*===========================================================================
+  Windows XP's compatibility layers, and how they pass down a process tree.
+
+  WHY THIS IS NEEDED
+    A program started once with another Windows version -- ExSpoof's "Running
+    it now" -- often starts a second program that checks the version again.
+    Adobe Creative Suite 4's disc Setup.exe copies the installer into Common
+    Files and starts the copy, which refuses anything older than Windows XP
+    SP2 ("Unsupported Configuration"); only the first program had been given
+    Windows XP. On Windows XP the same choice, made in a program's
+    Compatibility tab, reaches such a copy through the environment variable
+    __COMPAT_LAYER. ExSpoof names the layer of the version it gives a program
+    there (modules/exspoof), and ExCompat follows Windows XP's rules in every
+    process it loads into -- include/exlayers.h has the reverse engineering
+    (Windows XP SP3's kernel32, apphelp and shimeng) and the measurements:
+      * a process's layers are the ones saved for its full path in the
+        Layers store and the ones its environment names;
+      * a process that got a layer writes it into its own __COMPAT_LAYER,
+        so every program it starts inherits it -- unless the inherited value
+        starts with '!', which is passed on exactly as given;
+      * a program in the system directory, or directly in the Windows
+        directory, gets no layer when its environment holds the variable
+        without the '#' flag, and removes the variable so its own children do
+        not inherit it -- except the system directory's cmd.exe, which keeps
+        it for the programs a batch file starts;
+      * a program in the system directory never sees a layer's version (the
+        shim engine hooks no module there), though it passes a layer it got
+        on to its children.
+    A program that imports no user32 receives no AppInit DLL: for such a child
+    of a process that carries the CreateProcessW hook, the hook applies the
+    same rules from the parent (ExcCreateProcessW).
+
+  WHERE IT DIFFERS
+    * The explicit per-program store (HKLM\SOFTWARE\ExWrapper\AppCompat) is
+      ExWrapper's counterpart of Windows XP's per-program database fixes, not
+      a layer: as on Windows XP, it is not passed on to children. When it names
+      a version for a program that also has a layer, its version is the one
+      presented; the layer is still passed on.
+    * Only HKLM's Layers store is read (Windows XP reads HKCU's as well).
+    * An inherited value longer than Windows XP's 260 characters is treated as
+      no variable at all.
+===========================================================================*/
+
+/* The environment variable the layers travel in. */
+static const WCHAR kExcLayerVariable[] = EX_LAYER_VARIABLE_INITIALIZER;
+
+/* SharedUserData's NtSystemRoot -- the Windows directory as the kernel knows
+   it ("C:\WINNT", "D:\WINDOWS", ...), from which Windows XP's shim engine
+   derives the directories its rules name (shimeng!SeiInitGlobals). It sits at
+   KUSER_SHARED_DATA + 0x30, WCHAR[260], at the same address in every process
+   on Windows NT 4.0, 2000 and XP. */
+#define EXC_SHARED_NT_SYSTEM_ROOT        ((const WCHAR *)0x7FFE0030u)
+#define EXC_SHARED_NT_SYSTEM_ROOT_CHARS  260
+
+/* The system and Windows directories, learned once from Windows. */
+static WCHAR g_systemDirectory[MAX_PATH];
+static WCHAR g_windowsDirectory[MAX_PATH];
+
+/* This process's layers, decided at attach (Windows XP's rules). */
+typedef struct _EXC_LAYER_DECISION {
+    BOOL             inherited;                                /* the variable is in the environment */
+    WCHAR            inheritedValue[EX_LAYER_STRING_CAPACITY]; /* its value                          */
+    EX_LAYER_OUTCOME outcome;                                  /* what Windows XP does about them    */
+} EXC_LAYER_DECISION;
+
+static EXC_LAYER_DECISION g_layers;
+
+/*
+ * Learn the system directory (GetSystemDirectoryW) and the Windows directory
+ * (SharedUserData's NtSystemRoot) -- whatever the drive and the folder's name
+ * on this installation and language. Either stays empty if unknown; an empty
+ * directory contains no program, so the rules that name it then never apply.
+ */
+static void ExcLearnSystemDirectories(void)
+{
+    UINT  length;
+    ULONG i;
+
+    if (g_systemDirectory[0] == 0) {
+        length = GetSystemDirectoryW(g_systemDirectory, MAX_PATH);
+        if (length == 0 || length >= MAX_PATH) g_systemDirectory[0] = 0;
+    }
+    if (g_windowsDirectory[0] == 0) {
+        for (i = 0; i < EXC_SHARED_NT_SYSTEM_ROOT_CHARS && i + 1 < MAX_PATH &&
+                    EXC_SHARED_NT_SYSTEM_ROOT[i] != 0; i++)
+            g_windowsDirectory[i] = EXC_SHARED_NT_SYSTEM_ROOT[i];
+        g_windowsDirectory[i] = 0;
+    }
+}
+
+/*
+ * Read the layer string the Layers store saves for a program's full path
+ * into `value` (EX_LAYER_STRING_CAPACITY characters). FALSE when none.
+ *
+ * Windows XP looks the path up in its long form (apphelp!SdbGetPermLayerKeys
+ * -> SdbpGetLongPathName): a program started by a short name such as
+ * "C:\DOCUME~1\ADMINI~1\LOCALS~1\Temp\SETUP.EXE" finds the layer the
+ * Compatibility tab saved under its long path. Only a path holding a '~' can
+ * name a generated short component, so only such a path is converted -- the
+ * long form costs a directory lookup per component, and this runs at the
+ * start of every process. (Windows XP keys a program on a CD-ROM by a
+ * signature of the medium instead; ExWrapper keys every program by path.)
+ */
+static BOOL ExcReadSavedLayer(const EXC_IMAGE_CONTEXT *ctx, const WCHAR *imagePath, WCHAR *value)
+{
+    WCHAR        longPath[MAX_PATH];
+    const WCHAR *lookupPath = imagePath;
+    ULONG        i;
+    DWORD        length;
+
+    if (!ctx->valid) return FALSE;
+    for (i = 0; imagePath[i] != 0; i++) {
+        if (imagePath[i] == '~') {
+            length = GetLongPathNameW(imagePath, longPath, MAX_PATH);
+            if (length != 0 && length < MAX_PATH) lookupPath = longPath;
+            break;
+        }
+    }
+    return ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
+                              kExcLayersKey, lookupPath, value, EX_LAYER_STRING_CAPACITY);
+}
+
+/*
+ * Decide this process's layers by Windows XP's rules: the __COMPAT_LAYER it
+ * inherited, the layer saved for its full path, and where its image lies.
+ */
+static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, EXC_LAYER_DECISION *decision)
+{
+    WCHAR savedValue[EX_LAYER_STRING_CAPACITY];
+    BOOL  saved;
+    DWORD length;
+
+    decision->inherited = FALSE;
+    decision->inheritedValue[0] = 0;
+    ExLayerDecide(NULL, NULL, NULL, NULL, NULL, &decision->outcome);    /* nothing applies */
+    if (!ctx->valid) return;
+
+    length = GetEnvironmentVariableW(kExcLayerVariable, decision->inheritedValue, EX_LAYER_STRING_CAPACITY);
+    if (length != 0 && length < EX_LAYER_STRING_CAPACITY) decision->inherited = TRUE;
+    else decision->inheritedValue[0] = 0;
+
+    saved = ExcReadSavedLayer(ctx, ctx->imagePath, savedValue);
+    if (!decision->inherited && !saved) return;          /* the common case: no layers */
+
+    ExcLearnSystemDirectories();
+    ExLayerDecide(ctx->imagePath, g_systemDirectory, g_windowsDirectory,
+                  decision->inherited ? decision->inheritedValue : NULL,
+                  saved ? savedValue : NULL, &decision->outcome);
+}
+
+/*
+ * Pass this process's layers on to the programs it will start, as Windows
+ * XP's shim engine does at a process's start: write the applied layer into
+ * this process's own __COMPAT_LAYER (shimeng!SeiSetLayerEnvVar), or remove
+ * the variable from a system program (shimeng!SeiClearLayerEnvVar). Nothing
+ * else in the environment changes. Called from DllEntry, before the program's
+ * own code has run, so every program it starts sees the result.
+ */
+static void ExcPassLayersToChildren(const EXC_LAYER_DECISION *decision)
+{
+    WCHAR value[EX_LAYER_STRING_CAPACITY];
+
+    if (decision->outcome.removeVariable) {
+        SetEnvironmentVariableW(kExcLayerVariable, NULL);
+        EXC_TRACE("layers: system program -> __COMPAT_LAYER removed", NULL, 0, 0);
+    } else if (decision->outcome.writeVariable) {
+        ExLayerBuildPropagatedValue(&decision->outcome.inherited, decision->outcome.layer,
+                                    value, EX_LAYER_STRING_CAPACITY);
+        SetEnvironmentVariableW(kExcLayerVariable, value);
+        EXC_TRACE("layers: __COMPAT_LAYER passed on", value, 0, 0);
+    }
 }
 
 /*===========================================================================
@@ -952,6 +1109,7 @@ static void ExcInstallLaunchGate(BOOL acceptAnyVersion)
 
 /* Creation flags / memory constants (winbase.h, winnt.h). */
 #define EXC_CREATE_SUSPENDED      0x00000004
+#define EXC_CREATE_UNICODE_ENVIRONMENT 0x00000400
 #define EXC_MEM_COMMIT            0x00001000
 #define EXC_MEM_RESERVE           0x00002000
 #define EXC_PAGE_READWRITE        0x00000004
@@ -978,6 +1136,7 @@ typedef BOOL    (WINAPI *PFN_VirtualProtectEx)(HANDLE, PVOID, SIZE_T, DWORD, DWO
 typedef DWORD   (WINAPI *PFN_QueueUserAPC)(PVOID apcRoutine, HANDLE thread, ULONG_PTR arg);
 typedef DWORD   (WINAPI *PFN_ResumeThread)(HANDLE thread);
 typedef HMODULE (WINAPI *PFN_LoadLibraryW)(LPCWSTR);
+typedef SIZE_T  (WINAPI *PFN_VirtualQueryEx)(HANDLE, LPCVOID, PVOID, SIZE_T);
 /* PFN_NtQueryInformationProcess comes from excore.h (one shared signature). It
    is used here to find a freshly created child's PEB so the spoofed version can
    be written in synchronously, before the child's first instruction runs. */
@@ -1006,6 +1165,7 @@ static PFN_ResumeThread       g_pResumeThread;
 static PFN_LoadLibraryW       g_pLoadLibraryW;
 static PFN_ReadProcessMemory  g_pReadProcessMemory;
 static PFN_VirtualProtectEx   g_pVirtualProtectEx;
+static PFN_VirtualQueryEx     g_pVirtualQueryEx;        /* a child's environment block */
 static PFN_NtQueryInformationProcess g_pNtQueryInformationProcess;
 /* Trampoline storage: the stolen prologue bytes plus a jump back. Executable
    because it is run as code; it lives for the life of the never-unloaded DLL. */
@@ -1439,9 +1599,186 @@ static void ExcInjectExCompat(HANDLE hProcess, HANDLE hThread)
     (void)apcResult;
 }
 
+/*---------------------------------------------------------------------------
+  Windows XP's layers for a child no AppInit DLL reaches (a program that
+  imports no user32): the rules of "Windows XP's compatibility layers" above,
+  applied from the parent while the child is still suspended.
+
+  The child's process parameters are read from its address space. A child
+  just created by kernel32 (Windows 2000's BasePushProcessParameters, RE'd)
+  holds them as RtlCreateProcessParameters made them: denormalized -- each
+  string's Buffer an offset from the parameters themselves -- until the
+  child's own loader normalizes them; the Flags field tells which. The
+  environment is a separate allocation the parameters point at directly.
+---------------------------------------------------------------------------*/
+#define EXC_PEB_PROCESS_PARAMETERS      0x10   /* PEB: RTL_USER_PROCESS_PARAMETERS * */
+#define EXC_PARAMETERS_FLAGS            0x08   /* ULONG                                */
+#define EXC_PARAMETERS_IMAGE_PATH_NAME  0x38   /* UNICODE_STRING                       */
+#define EXC_PARAMETERS_ENVIRONMENT      0x48   /* PVOID: the Unicode environment block */
+#define EXC_PARAMETERS_NORMALIZED       0x01   /* RTL_USER_PROC_PARAMS_NORMALIZED      */
+#define EXC_ENVIRONMENT_SCAN_LIMIT      0x00100000UL /* characters: far beyond any real block */
+#define EXC_ENVIRONMENT_EDIT_LIMIT      0x00100000UL /* bytes of a child's block edited     */
+
+/* MEMORY_BASIC_INFORMATION (x86), as VirtualQueryEx fills it. */
+typedef struct {
+    PVOID  BaseAddress;
+    PVOID  AllocationBase;
+    DWORD  AllocationProtect;
+    SIZE_T RegionSize;
+    DWORD  State;
+    DWORD  Protect;
+    DWORD  Type;
+} EXC_MEMORY_BASIC_INFORMATION;
+
+/* The address of a freshly created child's process parameters. NULL when
+   they cannot be read. */
+static BYTE *ExcChildProcessParameters(HANDLE hProcess)
+{
+    EXC_PROCESS_BASIC_INFORMATION pbi;
+    ULONG  returnLen = 0;
+    SIZE_T got = 0;
+    BYTE  *parameters = NULL;
+
+    if (hProcess == NULL || g_pNtQueryInformationProcess == NULL || g_pReadProcessMemory == NULL)
+        return NULL;
+    if (g_pNtQueryInformationProcess(hProcess, EXC_ProcessBasicInformation,
+                                     &pbi, sizeof(pbi), &returnLen) != 0 ||
+        pbi.PebBaseAddress == NULL)
+        return NULL;
+    if (!g_pReadProcessMemory(hProcess, (BYTE *)pbi.PebBaseAddress + EXC_PEB_PROCESS_PARAMETERS,
+                              &parameters, sizeof(parameters), &got) || got != sizeof(parameters))
+        return NULL;
+    return parameters;
+}
+
 /*
- * The CreateProcessW replacement. A child that does not need the shim is launched
- * by an exact pass-through. A child that does is created suspended, injected, and
+ * The full path of a freshly created child's image (its parameters'
+ * ImagePathName), NUL-terminated in `path` (`capacity` characters). FALSE when
+ * it cannot be read.
+ */
+static BOOL ExcReadChildImagePath(HANDLE hProcess, WCHAR *path, ULONG capacity)
+{
+    BYTE              *parameters = ExcChildProcessParameters(hProcess);
+    ULONG              flags = 0;
+    EXC_UNICODE_STRING imagePath;
+    BYTE              *buffer;
+    SIZE_T             got = 0;
+    ULONG              characters;
+
+    if (parameters == NULL) return FALSE;
+    if (!g_pReadProcessMemory(hProcess, parameters + EXC_PARAMETERS_FLAGS, &flags, sizeof(flags), &got) ||
+        got != sizeof(flags))
+        return FALSE;
+    if (!g_pReadProcessMemory(hProcess, parameters + EXC_PARAMETERS_IMAGE_PATH_NAME,
+                              &imagePath, sizeof(imagePath), &got) || got != sizeof(imagePath))
+        return FALSE;
+    characters = imagePath.Length / sizeof(WCHAR);
+    if (characters == 0 || characters >= capacity) return FALSE;
+    buffer = (BYTE *)imagePath.Buffer;
+    if ((flags & EXC_PARAMETERS_NORMALIZED) == 0)
+        buffer = parameters + (ULONG_PTR)imagePath.Buffer;      /* an offset until normalized */
+    if (!g_pReadProcessMemory(hProcess, buffer, path, characters * sizeof(WCHAR), &got) ||
+        got != characters * sizeof(WCHAR))
+        return FALSE;
+    path[characters] = 0;
+    return TRUE;
+}
+
+/*
+ * Remove __COMPAT_LAYER from a freshly created, still-suspended child's
+ * environment -- shimeng!SeiClearLayerEnvVar, which on Windows XP the system
+ * program runs itself at its start. The block, edited in a copy, keeps its
+ * size (ExLayerRemoveFromUnicodeBlock). Best-effort: on any failure the
+ * variable stays, as if the child had no shim engine.
+ */
+static void ExcRemoveChildLayerVariable(HANDLE hProcess)
+{
+    BYTE   *parameters = ExcChildProcessParameters(hProcess);
+    BYTE   *environment = NULL;
+    SIZE_T  got = 0, blockBytes;
+    EXC_MEMORY_BASIC_INFORMATION region;
+    WCHAR  *copy;
+
+    if (parameters == NULL || g_pVirtualQueryEx == NULL || g_pWriteProcessMemory == NULL) return;
+    if (!g_pReadProcessMemory(hProcess, parameters + EXC_PARAMETERS_ENVIRONMENT,
+                              &environment, sizeof(environment), &got) ||
+        got != sizeof(environment) || environment == NULL)
+        return;
+    if (g_pVirtualQueryEx(hProcess, environment, &region, sizeof(region)) != sizeof(region))
+        return;
+    /* From the block's start to its region's end (whole pages, page-aligned). */
+    blockBytes = (SIZE_T)((BYTE *)region.BaseAddress + region.RegionSize - environment);
+    if (blockBytes < 2 * sizeof(WCHAR) || blockBytes > EXC_ENVIRONMENT_EDIT_LIMIT) return;
+
+    copy = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, blockBytes);
+    if (copy == NULL) return;
+    if (g_pReadProcessMemory(hProcess, environment, copy, blockBytes, &got) && got == blockBytes &&
+        ExLayerRemoveFromUnicodeBlock(copy, (unsigned long)(blockBytes / sizeof(WCHAR)))) {
+        g_pWriteProcessMemory(hProcess, environment, copy, blockBytes, NULL);
+        EXC_TRACE("cpw: system program child -> __COMPAT_LAYER removed", NULL, 0, 0);
+    }
+    HeapFree(GetProcessHeap(), 0, copy);
+}
+
+/*
+ * The __COMPAT_LAYER a child about to be started will inherit -- what Windows
+ * XP's kernel32 hands apphelp: the caller's block (Unicode with
+ * CREATE_UNICODE_ENVIRONMENT, the ANSI code page otherwise), or, when the
+ * caller passes none, this process's own environment. Copies the value into
+ * `value` (EX_LAYER_STRING_CAPACITY characters); FALSE when the child will
+ * have no such variable.
+ */
+static BOOL ExcChildInheritedLayer(PVOID environment, DWORD flags, WCHAR *value)
+{
+    DWORD length;
+    if (environment == NULL) {
+        length = GetEnvironmentVariableW(kExcLayerVariable, value, EX_LAYER_STRING_CAPACITY);
+        if (length != 0 && length < EX_LAYER_STRING_CAPACITY) return TRUE;
+        value[0] = 0;
+        return FALSE;
+    }
+    return ExLayerFindInEnvironmentBlock(environment, (flags & EXC_CREATE_UNICODE_ENVIRONMENT) != 0,
+                                         EXC_ENVIRONMENT_SCAN_LIMIT, value, EX_LAYER_STRING_CAPACITY) ? TRUE
+                                                                                                     : FALSE;
+}
+
+/*
+ * Apply Windows XP's layer rules to a freshly created, still-suspended child
+ * that imports no user32, given the value it inherits (`inheritedValue`,
+ * NULL: none). Returns TRUE, with the version in *layerVersion, when the
+ * child is to see a layer's version (the caller presents it and loads
+ * ExCompat into the child, which then passes the layer on itself); removes
+ * the variable from a system program's environment; and otherwise leaves the
+ * child alone. A child whose image path cannot be read is left alone too.
+ */
+static BOOL ExcApplyChildLayers(HANDLE hProcess, const WCHAR *inheritedValue, EXC_VERSION *layerVersion)
+{
+    WCHAR            imagePath[MAX_PATH];
+    WCHAR            savedValue[EX_LAYER_STRING_CAPACITY];
+    BOOL             saved;
+    EX_LAYER_OUTCOME outcome;
+
+    if (!ExcReadChildImagePath(hProcess, imagePath, MAX_PATH)) {
+        EXC_TRACE("cpw: child image path unreadable -> layers left alone", NULL, 0, 0);
+        return FALSE;
+    }
+    saved = ExcReadSavedLayer(&g_ctx, imagePath, savedValue);
+    if (inheritedValue == NULL && !saved) return FALSE;
+    ExcLearnSystemDirectories();
+    ExLayerDecide(imagePath, g_systemDirectory, g_windowsDirectory, inheritedValue,
+                  saved ? savedValue : NULL, &outcome);
+    if (outcome.removeVariable) ExcRemoveChildLayerVariable(hProcess);
+    if (outcome.applyVersion && outcome.layer != NULL) {
+        ExcLayerToVersion(outcome.layer, layerVersion);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/*
+ * The CreateProcessW replacement. A child that needs nothing is launched by an
+ * exact pass-through. A child that is listed (AppCompat / LoaderRelax), or that
+ * will inherit a __COMPAT_LAYER, is created suspended, given what it needs, and
  * then resumed (unless the caller itself asked for a suspended start).
  */
 BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
@@ -1449,23 +1786,27 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
                               PVOID environment, LPCWSTR currentDir, PVOID startupInfo,
                               EXC_PROCESS_INFORMATION *processInfo)
 {
-    BOOL        callerWantsResume, created, childSpoofed;
+    BOOL        callerWantsResume, created, childSpoofed, childListed, childInheritsLayer;
     EXC_VERSION childVer;
     EXC_PRODUCT_LIST childRequiredProducts;
+    WCHAR       childLayerValue[EX_LAYER_STRING_CAPACITY];
 
     if (g_realCreateProcessW == NULL)                    /* cannot happen; be safe  */
         return FALSE;
+
+    childListed = ExcChildNeedsShim(appName, cmdLine);
+    childInheritsLayer = ExcChildInheritedLayer(environment, flags, childLayerValue);
 
 #ifdef EXCOMPAT_TRACE
     {
         WCHAR childName[MAX_PATH];
         if (ExcExtractChildBaseName(appName, cmdLine, childName, MAX_PATH))
-            ExcTrace("cpw: launching child", childName,
-                     (ULONG)ExcChildNeedsShim(appName, cmdLine), 1);
+            ExcTrace("cpw: launching child (bit0=listed bit1=layer)", childName,
+                     (ULONG)((childListed ? 1u : 0u) | (childInheritsLayer ? 2u : 0u)), 1);
     }
 #endif
 
-    if (!ExcChildNeedsShim(appName, cmdLine))
+    if (!childListed && !childInheritsLayer)
         return g_realCreateProcessW(appName, cmdLine, procAttrs, threadAttrs,
                                     inheritHandles, flags, environment, currentDir,
                                     startupInfo, processInfo);
@@ -1473,7 +1814,8 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
     /* Whether this child has a saved version to impersonate, decided before the
        launch so its PEB can be spoofed synchronously the instant it exists. */
     childRequiredProducts.count = 0;
-    childSpoofed = ExcChildSpoofVersion(appName, cmdLine, &childVer, &childRequiredProducts);
+    childSpoofed = childListed &&
+                   ExcChildSpoofVersion(appName, cmdLine, &childVer, &childRequiredProducts);
 
     callerWantsResume = ((flags & EXC_CREATE_SUSPENDED) == 0);
     created = g_realCreateProcessW(appName, cmdLine, procAttrs, threadAttrs,
@@ -1483,21 +1825,36 @@ BOOL WINAPI ExcCreateProcessW(LPCWSTR appName, LPWSTR cmdLine, PVOID procAttrs,
         EXC_TRACE("cpw: child created SUSPENDED, pid", NULL, processInfo->dwProcessId, 1);
         /* A child that imports user32 receives the resident through AppInit_DLLs
            before its entry already, so it is left entirely untouched here -- no
-           PEB write, no injection. Touching such a child is unnecessary and, for
-           a time-sensitive RPC/COM server like MSI 4.5's custom-action host
-           (MsiExec.exe -Embedding), harmful: disturbing its startup makes the
-           engine report "the Windows Installer Service could not be accessed"
-           (1719). Only a child WITHOUT user32 -- notably the Office Source Engine
-           worker, which AppInit cannot reach -- is spoofed and injected, and then
-           by the reliable entry-point hook (APC only as a last resort). */
+           PEB write, no injection; its own ExCompat applies its layers. Touching
+           such a child is unnecessary and, for a time-sensitive RPC/COM server
+           like MSI 4.5's custom-action host (MsiExec.exe -Embedding), harmful:
+           disturbing its startup makes the engine report "the Windows Installer
+           Service could not be accessed" (1719). Only a child WITHOUT user32 --
+           notably the Office Source Engine worker, which AppInit cannot reach --
+           is spoofed and injected, and then by the reliable entry-point hook
+           (APC only as a last resort). */
         if (!ExcProcessImportsUser32(processInfo->hProcess)) {
+            EXC_VERSION layerVer;
+            BOOL        layerApplies = FALSE;
+
+            /* Windows XP's layers for this child (or the removal of its
+               inherited variable, if it is a system program). */
+            if (childInheritsLayer || childListed)
+                layerApplies = ExcApplyChildLayers(processInfo->hProcess,
+                                                   childInheritsLayer ? childLayerValue : NULL,
+                                                   &layerVer);
             /* An entry restricted to a product spoofs only a child whose image
-               is of that product (checked now that the image is mapped). */
+               is of that product (checked now that the image is mapped); the
+               explicit entry's version wins over a layer's. */
             if (childSpoofed &&
                 ExcChildImageIsProduct(processInfo->hProcess, &childRequiredProducts))
                 ExcPatchRemoteChildPeb(processInfo->hProcess, &childVer);
-            if (!ExcInjectExCompatReliable(processInfo->hProcess))
-                ExcInjectExCompat(processInfo->hProcess, processInfo->hThread);
+            else if (layerApplies)
+                ExcPatchRemoteChildPeb(processInfo->hProcess, &layerVer);
+            if (childListed || layerApplies) {
+                if (!ExcInjectExCompatReliable(processInfo->hProcess))
+                    ExcInjectExCompat(processInfo->hProcess, processInfo->hThread);
+            }
         }
         if (callerWantsResume && g_pResumeThread != NULL)
             g_pResumeThread(processInfo->hThread);
@@ -1540,6 +1897,10 @@ static void ExcInstallCreateProcessHook(void)
        path takes over, so they are not part of the fatal check below. */
     g_pReadProcessMemory  = (PFN_ReadProcessMemory) GetProcAddress(k32, "ReadProcessMemory");
     g_pVirtualProtectEx   = (PFN_VirtualProtectEx)  GetProcAddress(k32, "VirtualProtectEx");
+    /* VirtualQueryEx sizes a child's environment block when a system program's
+       inherited __COMPAT_LAYER is removed from it; without it the variable is
+       simply left in place. */
+    g_pVirtualQueryEx     = (PFN_VirtualQueryEx)    GetProcAddress(k32, "VirtualQueryEx");
     /* NtQueryInformationProcess lives in ntdll (already loaded in every process).
        It is best-effort: if it cannot be resolved the synchronous PEB spoof is
        skipped and the APC-delivered resident remains as the fallback. */
@@ -1984,7 +2345,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         EXC_VERSION ver;
-        BOOL        spoof, relax;
+        BOOL        spoof, relax, passesLayers;
 
         ExcGatherImageContext(&g_ctx);
 
@@ -1996,7 +2357,22 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
            unambiguously whether setup.exe / ose.exe ever receive the resident. */
         EXC_TRACE("DLL_PROCESS_ATTACH", NULL, 0, 0);
 
+        /* The version this program is to see: ExWrapper's explicit
+           per-program entry, else a Windows XP layer -- its own saved one or
+           the one it inherited in __COMPAT_LAYER -- by Windows XP's rules,
+           which also say what this process passes on to the programs it
+           starts (the variable is written or removed right here, before the
+           program's own code runs). */
         spoof = ExcDecideVersion(&g_ctx, &ver);
+        ExcDecideLayers(&g_ctx, &g_layers);
+        if (!spoof && g_layers.outcome.applyVersion && g_layers.outcome.layer != NULL) {
+            ExcLayerToVersion(g_layers.outcome.layer, &ver);
+            spoof = TRUE;
+            EXC_TRACE("attach: layer applied, build", NULL, (ULONG)ver.build, 1);
+        }
+        ExcPassLayersToChildren(&g_layers);
+        passesLayers = g_layers.outcome.writeVariable ||
+                       (g_layers.inherited && !g_layers.outcome.removeVariable);
         if (spoof) {
             ExcApplyVersionToPeb(&ver);             /* GetVersion / GetVersionEx   */
             ExcInstallVerifyVersionInfoHook();      /* VerifyVersionInfo           */
@@ -2018,7 +2394,10 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         }
         if (spoof || relax || !ExcIsSessionCriticalProcess(&g_ctx))
             ExcInstallLaunchGate(spoof || relax);
-        if (spoof || relax)
+        /* The CreateProcessW hook also goes into a process that passes a layer
+           on -- one layered itself, or cmd.exe keeping an inherited one -- so a
+           child of it that no AppInit DLL reaches gets the layer too. */
+        if (spoof || relax || passesLayers)
             ExcInstallCreateProcessHook();
 
         /* A presented process also reads the kernel image's version as the

@@ -1048,6 +1048,22 @@ clang $CFLAGS ../test/attachconsoletest.c -o attachconsoletest.obj
 lld-link $LDEXE attachconsoletest.obj kernel32.lib /out:attachconsoletest.exe
 PES="$PES attachconsoletest.exe"
 
+echo "== layerinh.exe + layercon.exe (on-target test: Windows XP's layer inheritance through __COMPAT_LAYER) =="
+# LAYERINH.EXE, started by ExSpoof with Windows XP SP3, checks that the
+# programs it starts inherit the WINXPSP3 layer by Windows XP's rules
+# (include/exlayers.h, applied by ExCompat): children with its environment or
+# with a block naming the layer (Unicode and ANSI) see Windows XP SP3, a block
+# without it the real Windows, system programs neither -- the variable dropped
+# there except by cmd.exe --, a layer saved for a program's long path passes
+# on as well. LAYERCON.EXE is the same program without user32 (no AppInit DLL
+# reaches it: ExCompat's CreateProcessW hook applies the rules from the
+# parent). Windows XP SP3 gives the same answers (its WIN2000 layer).
+clang $CFLAGS ../test/layerinheritancetest.c -o layerinh.obj
+lld-link $LDEXE layerinh.obj kernel32.lib advapi32.lib user32.lib /out:layerinh.exe
+clang $CFLAGS -DLAYERTEST_CONSOLE_ONLY ../test/layerinheritancetest.c -o layercon.obj
+lld-link $LDEXE layercon.obj kernel32.lib /out:layercon.exe
+PES="$PES layerinh.exe layercon.exe"
+
 echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor feature SSE2, fast system calls, process, handle and NUMA information, the shared pointer cookie, Windows XP's kernel exports for XP drivers) =="
 # A system-start kernel driver (modules/exntos/): what Windows XP's kernel
 # does for every program that no user-mode code can do in its place.

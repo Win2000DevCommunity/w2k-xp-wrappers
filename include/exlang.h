@@ -110,6 +110,8 @@ typedef enum {
     EX_STR_NEED_DISK_SPACE,  /* prerequisite error: not enough free disk space; "%1" the
                                 drive ("C:\\"), "%2" the megabytes Setup needs there,
                                 "%3" the megabytes free (exwrapsetup.c Section 8c) */
+    EX_STR_GUI_MSG_START_NOW, /* ExSpoofGui: after "Remembered.", the question whether to
+                                start the program right away (Yes / No) */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -177,7 +179,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     L"I couldn't read that file as a Windows program. Please pick a .exe.",
     L"That is not a 32-bit x86 program, so Windows 2000 cannot run it even with a version spoof.",
     L"It will not start on Windows 2000 as-is. I've set it to pretend to be ",
-    L"It already targets Windows 2000 or older, so it should run as-is -- no spoofing needed.",
+    L"Windows 2000 can start it as is. If it still asks for a newer Windows, choose Windows XP SP3 and \"Remembering it for next time\", then press Go.",
     L"  (recommended)",
     /* ExSpoofGui runtime messages */
     L"I couldn't start ExSpoof. Make sure ExSpoof.exe is next to this program.",
@@ -214,6 +216,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"Setting up InkBall and the Windows XP Tablet PC ink platform...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"There is not enough free disk space to install ExWrapper. Setup needs %2 MB free on %1, and only %3 MB is free. Please free some space (empty the Recycle Bin, delete temporary files, or remove programs you no longer use), then run Setup again. Nothing has been changed.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Start it now?",
 };
 
 /* French. */
@@ -269,7 +272,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     L"Je n'ai pas pu lire ce fichier comme un programme Windows. Choisissez un .exe.",
     L"Ce n'est pas un programme x86 32 bits ; Windows 2000 ne peut pas l'exécuter même avec une usurpation de version.",
     L"Il ne démarrera pas tel quel sur Windows 2000. Je l'ai réglé pour se faire passer pour ",
-    L"Il vise déjà Windows 2000 ou antérieur ; il devrait fonctionner tel quel, sans usurpation.",
+    L"Windows 2000 peut le lancer tel quel. S'il réclame quand même un Windows plus récent, choisissez Windows XP SP3 et « Le mémorisant pour la prochaine fois », puis cliquez sur Lancer.",
     L"  (recommandé)",
     /* ExSpoofGui runtime messages */
     L"Je n'ai pas pu démarrer ExSpoof. Vérifiez qu'ExSpoof.exe est à côté de ce programme.",
@@ -305,6 +308,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"Installation d'InkBall et de la plate-forme d'encre Tablet PC de Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP \u00c9dition Tablet PC 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"L'espace disque disponible est insuffisant pour installer ExWrapper. Le programme d'installation a besoin de %2 Mo libres sur %1, et seulement %3 Mo sont libres. Veuillez lib\u00e9rer de l'espace (videz la Corbeille, supprimez les fichiers temporaires ou d\u00e9sinstallez les programmes que vous n'utilisez plus), puis relancez le programme d'installation. Aucune modification n'a \u00e9t\u00e9 effectu\u00e9e.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Le lancer maintenant ?",
 };
 
 /* German. */
@@ -360,7 +364,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     L"Ich konnte diese Datei nicht als Windows-Programm lesen. Bitte eine .exe wählen.",
     L"Das ist kein 32-Bit-x86-Programm; Windows 2000 kann es auch mit Versionsfälschung nicht ausführen.",
     L"Es startet so nicht unter Windows 2000. Ich habe es eingestellt, sich auszugeben als ",
-    L"Es zielt bereits auf Windows 2000 oder älter; es sollte ohne Fälschung laufen.",
+    L"Windows 2000 kann es so starten. Verlangt es trotzdem ein neueres Windows, wählen Sie Windows XP SP3 und „Es für das nächste Mal merken“ und klicken Sie dann auf „Los“.",
     L"  (empfohlen)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof konnte nicht gestartet werden. Stellen Sie sicher, dass ExSpoof.exe neben diesem Programm liegt.",
@@ -396,6 +400,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"InkBall und die Tablet PC-Freihandplattform von Windows XP werden eingerichtet...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"Der freie Speicherplatz reicht nicht aus, um ExWrapper zu installieren. Setup ben\u00f6tigt %2 MB freien Speicher auf %1, es sind jedoch nur %3 MB frei. Bitte schaffen Sie Platz (leeren Sie den Papierkorb, l\u00f6schen Sie tempor\u00e4re Dateien oder entfernen Sie nicht mehr ben\u00f6tigte Programme) und f\u00fchren Sie das Setup dann erneut aus. Es wurde nichts ge\u00e4ndert.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Jetzt starten?",
 };
 
 /* Spanish. */
@@ -451,7 +456,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     L"No pude leer ese archivo como un programa de Windows. Elija un .exe.",
     L"No es un programa x86 de 32 bits, así que Windows 2000 no puede ejecutarlo ni con suplantación de versión.",
     L"No arrancará tal cual en Windows 2000. Lo he configurado para hacerse pasar por ",
-    L"Ya está destinado a Windows 2000 o anterior; debería funcionar tal cual, sin suplantación.",
+    L"Windows 2000 puede iniciarlo tal cual. Si aun así pide un Windows más reciente, elija Windows XP SP3 y «Recordándolo para la próxima vez», y pulse Ir.",
     L"  (recomendado)",
     /* ExSpoofGui runtime messages */
     L"No pude iniciar ExSpoof. Asegúrese de que ExSpoof.exe esté junto a este programa.",
@@ -485,6 +490,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"Instalando InkBall y la plataforma de entrada manuscrita de Tablet PC de Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"No hay suficiente espacio libre en disco para instalar ExWrapper. El programa de instalaci\u00f3n necesita %2 MB libres en %1 y solo hay %3 MB libres. Libere espacio (vac\u00ede la Papelera de reciclaje, elimine los archivos temporales o quite los programas que ya no use) y vuelva a ejecutar el programa de instalaci\u00f3n. No se ha modificado nada.",
+    [EX_STR_GUI_MSG_START_NOW] = L"¿Iniciarlo ahora?",
 };
 
 /* Italian. */
@@ -540,7 +546,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     L"Non è stato possibile leggere il file come programma Windows. Scegli un .exe.",
     L"Non è un programma x86 a 32 bit, quindi Windows 2000 non può eseguirlo nemmeno falsificando la versione.",
     L"Non si avvierà così com'è su Windows 2000. L'ho impostato per fingere di essere ",
-    L"È già destinato a Windows 2000 o precedente; dovrebbe funzionare così com'è, senza falsificazione.",
+    L"Windows 2000 può avviarlo così com'è. Se chiede comunque un Windows più recente, scegli Windows XP SP3 e «Ricordandolo per la prossima volta», poi premi Vai.",
     L"  (consigliato)",
     /* ExSpoofGui runtime messages */
     L"Non è stato possibile avviare ExSpoof. Assicurati che ExSpoof.exe sia accanto a questo programma.",
@@ -574,6 +580,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"Installazione di InkBall e della piattaforma di input penna Tablet PC di Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"Lo spazio libero su disco non \u00e8 sufficiente per installare ExWrapper. Il programma di installazione richiede %2 MB liberi su %1, ma sono liberi solo %3 MB. Liberare spazio (svuotare il Cestino, eliminare i file temporanei o rimuovere i programmi non pi\u00f9 utilizzati), quindi eseguire di nuovo il programma di installazione. Non \u00e8 stato modificato nulla.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Avviarlo ora?",
 };
 
 /* Portuguese. */
@@ -629,7 +636,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     L"Não consegui ler esse arquivo como um programa do Windows. Escolha um .exe.",
     L"Não é um programa x86 de 32 bits, então o Windows 2000 não pode executá-lo nem falsificando a versão.",
     L"Não vai iniciar assim no Windows 2000. Configurei-o para fingir ser ",
-    L"Ele já tem como alvo o Windows 2000 ou anterior; deve funcionar assim, sem falsificação.",
+    L"O Windows 2000 consegue iniciá-lo assim. Se ainda pedir um Windows mais recente, escolha Windows XP SP3 e \"Lembrando-o para a próxima vez\" e clique em Ir.",
     L"  (recomendado)",
     /* ExSpoofGui runtime messages */
     L"Não foi possível iniciar o ExSpoof. Verifique se o ExSpoof.exe está ao lado deste programa.",
@@ -663,6 +670,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"Instalando o InkBall e a plataforma de tinta do Tablet PC do Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"N\u00e3o h\u00e1 espa\u00e7o livre suficiente em disco para instalar o ExWrapper. A instala\u00e7\u00e3o precisa de %2 MB livres em %1, e h\u00e1 apenas %3 MB livres. Libere espa\u00e7o (esvazie a Lixeira, exclua arquivos tempor\u00e1rios ou remova programas que voc\u00ea n\u00e3o usa mais) e execute a instala\u00e7\u00e3o novamente. Nada foi alterado.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Iniciá-lo agora?",
 };
 
 /* Dutch. */
@@ -718,7 +726,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     L"Ik kon dat bestand niet als een Windows-programma lezen. Kies een .exe.",
     L"Dat is geen 32-bits x86-programma, dus Windows 2000 kan het zelfs met versievervalsing niet uitvoeren.",
     L"Het start zo niet op Windows 2000. Ik heb het ingesteld om zich voor te doen als ",
-    L"Het is al gericht op Windows 2000 of ouder; het zou zo moeten werken, zonder vervalsing.",
+    L"Windows 2000 kan het zo starten. Vraagt het toch om een nieuwere Windows, kies dan Windows XP SP3 en \"Het te onthouden voor de volgende keer\" en klik op Start.",
     L"  (aanbevolen)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof kon niet worden gestart. Zorg dat ExSpoof.exe naast dit programma staat.",
@@ -752,6 +760,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"InkBall en het Tablet PC-inktplatform van Windows XP worden ingesteld...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"Er is onvoldoende vrije schijfruimte om ExWrapper te installeren. Setup heeft %2 MB vrije ruimte nodig op %1, maar er is slechts %3 MB vrij. Maak ruimte vrij (leeg de Prullenbak, verwijder tijdelijke bestanden of verwijder programma's die u niet meer gebruikt) en voer Setup daarna opnieuw uit. Er is niets gewijzigd.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Nu starten?",
 };
 
 /* Russian. */
@@ -807,7 +816,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     L"Не удалось прочитать этот файл как программу Windows. Выберите .exe.",
     L"Это не 32-разрядная программа x86, поэтому Windows 2000 не может её запустить даже с подменой версии.",
     L"Она не запустится как есть на Windows 2000. Я настроил её выдавать себя за ",
-    L"Она уже рассчитана на Windows 2000 или старше; должна работать как есть, без подмены.",
+    L"Windows 2000 может запустить её как есть. Если она всё равно требует более новую Windows, выберите Windows XP SP3 и «Запомнив её на будущее», затем нажмите «Пуск».",
     L"  (рекомендуется)",
     /* ExSpoofGui runtime messages */
     L"Не удалось запустить ExSpoof. Убедитесь, что ExSpoof.exe находится рядом с этой программой.",
@@ -841,6 +850,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 InkBall \u0438 \u043f\u043b\u0430\u0442\u0444\u043e\u0440\u043c\u044b \u0440\u0443\u043a\u043e\u043f\u0438\u0441\u043d\u043e\u0433\u043e \u0432\u0432\u043e\u0434\u0430 Tablet PC \u0438\u0437 Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"\u041d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e\u0433\u043e \u043c\u0435\u0441\u0442\u0430 \u043d\u0430 \u0434\u0438\u0441\u043a\u0435 \u0434\u043b\u044f \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 ExWrapper. \u041f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0435 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 \u0442\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044f %2 \u041c\u0411 \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e\u0433\u043e \u043c\u0435\u0441\u0442\u0430 \u043d\u0430 \u0434\u0438\u0441\u043a\u0435 %1, \u0430 \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e \u0442\u043e\u043b\u044c\u043a\u043e %3 \u041c\u0411. \u041e\u0441\u0432\u043e\u0431\u043e\u0434\u0438\u0442\u0435 \u043c\u0435\u0441\u0442\u043e (\u043e\u0447\u0438\u0441\u0442\u0438\u0442\u0435 \u043a\u043e\u0440\u0437\u0438\u043d\u0443, \u0443\u0434\u0430\u043b\u0438\u0442\u0435 \u0432\u0440\u0435\u043c\u0435\u043d\u043d\u044b\u0435 \u0444\u0430\u0439\u043b\u044b \u0438\u043b\u0438 \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u044b, \u043a\u043e\u0442\u043e\u0440\u044b\u043c\u0438 \u0432\u044b \u0431\u043e\u043b\u044c\u0448\u0435 \u043d\u0435 \u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442\u0435\u0441\u044c) \u0438 \u0441\u043d\u043e\u0432\u0430 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0435 \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0443 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438. \u041d\u0438\u043a\u0430\u043a\u0438\u0445 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0439 \u043d\u0435 \u0432\u043d\u0435\u0441\u0435\u043d\u043e.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Запустить её сейчас?",
 };
 
 /* Polish. */
@@ -896,7 +906,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     L"Nie udało się odczytać tego pliku jako programu Windows. Wybierz plik .exe.",
     L"To nie jest 32-bitowy program x86, więc Windows 2000 nie może go uruchomić nawet z podmianą wersji.",
     L"Nie uruchomi się tak na Windows 2000. Ustawiłem go, aby podawał się za ",
-    L"Jest już przeznaczony dla Windows 2000 lub starszego; powinien działać tak jak jest, bez podmiany.",
+    L"Windows 2000 może go uruchomić tak jak jest. Jeśli mimo to wymaga nowszego Windows, wybierz Windows XP SP3 i „Zapamiętanie go na następny raz”, a potem kliknij Uruchom.",
     L"  (zalecane)",
     /* ExSpoofGui runtime messages */
     L"Nie udało się uruchomić ExSpoof. Upewnij się, że ExSpoof.exe znajduje się obok tego programu.",
@@ -930,6 +940,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"Instalowanie gry InkBall i platformy pisma odr\u0119cznego Tablet PC systemu Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"Za ma\u0142o wolnego miejsca na dysku, aby zainstalowa\u0107 ExWrapper. Instalator potrzebuje %2 MB wolnego miejsca na dysku %1, a wolne jest tylko %3 MB. Zwolnij miejsce (opr\u00f3\u017cnij Kosz, usu\u0144 pliki tymczasowe lub odinstaluj nieu\u017cywane programy), a nast\u0119pnie ponownie uruchom Instalatora. Nic nie zosta\u0142o zmienione.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Uruchomić go teraz?",
 };
 
 /* Turkish. */
@@ -985,7 +996,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     L"Bu dosyayı bir Windows programı olarak okuyamadım. Lütfen bir .exe seçin.",
     L"Bu 32 bit x86 programı değil, bu yüzden Windows 2000 sürüm taklidiyle bile çalıştıramaz.",
     L"Windows 2000'de olduğu gibi başlamayacak. Şu gibi görünmesi için ayarladım: ",
-    L"Zaten Windows 2000 veya öncesini hedefliyor; taklit olmadan olduğu gibi çalışmalı.",
+    L"Windows 2000 bunu olduğu gibi başlatabilir. Yine de daha yeni bir Windows isterse Windows XP SP3'ü ve \"Onu sonraki sefer için hatırlayarak\" seçeneğini seçip Git'e basın.",
     L"  (önerilen)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof başlatılamadı. ExSpoof.exe'nin bu programın yanında olduğundan emin olun.",
@@ -1019,6 +1030,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"InkBall ve Windows XP Tablet PC m\u00fcrekkep platformu kuruluyor...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"ExWrapper'\u0131 y\u00fcklemek i\u00e7in yeterli bo\u015f disk alan\u0131 yok. Kurulum i\u00e7in %1 \u00fczerinde %2 MB bo\u015f alan gerekiyor, ancak yaln\u0131zca %3 MB bo\u015f. L\u00fctfen yer a\u00e7\u0131n (Geri D\u00f6n\u00fc\u015f\u00fcm Kutusu'nu bo\u015falt\u0131n, ge\u00e7ici dosyalar\u0131 silin veya art\u0131k kullanmad\u0131\u011f\u0131n\u0131z programlar\u0131 kald\u0131r\u0131n) ve ard\u0131ndan Kurulum'u yeniden \u00e7al\u0131\u015ft\u0131r\u0131n. Hi\u00e7bir \u015fey de\u011fi\u015ftirilmedi.",
+    [EX_STR_GUI_MSG_START_NOW] = L"Şimdi başlatılsın mı?",
 };
 
 /* Japanese. */
@@ -1074,7 +1086,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     L"そのファイルを Windows プログラムとして読み取れませんでした。.exe を選んでください。",
     L"これは 32 ビット x86 プログラムではないため、バージョン偽装を使っても Windows 2000 では実行できません。",
     L"このままでは Windows 2000 で起動しません。次の偽装を設定しました: ",
-    L"既に Windows 2000 以前が対象です。偽装なしでそのまま動くはずです。",
+    L"Windows 2000 でそのまま起動できます。それでも新しい Windows を要求される場合は、Windows XP SP3 と [次回のために記憶する] を選んで [実行] を押してください。",
     L"（推奨）",
     /* ExSpoofGui runtime messages */
     L"ExSpoof を起動できませんでした。ExSpoof.exe がこのプログラムの隣にあることを確認してください。",
@@ -1108,6 +1120,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"InkBall \u3068 Windows XP \u306e Tablet PC \u30a4\u30f3\u30af \u30d7\u30e9\u30c3\u30c8\u30d5\u30a9\u30fc\u30e0\u3092\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u3057\u3066\u3044\u307e\u3059...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"ExWrapper \u3092\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3059\u308b\u305f\u3081\u306e\u7a7a\u304d\u30c7\u30a3\u30b9\u30af\u9818\u57df\u304c\u4e0d\u8db3\u3057\u3066\u3044\u307e\u3059\u3002\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u306b\u306f %1 \u306b %2 MB \u306e\u7a7a\u304d\u9818\u57df\u304c\u5fc5\u8981\u3067\u3059\u304c\u3001\u7a7a\u304d\u9818\u57df\u306f %3 MB \u3057\u304b\u3042\u308a\u307e\u305b\u3093\u3002\u9818\u57df\u3092\u7a7a\u3051\u3066\u304b\u3089 (\u3054\u307f\u7bb1\u3092\u7a7a\u306b\u3059\u308b\u3001\u4e00\u6642\u30d5\u30a1\u30a4\u30eb\u3092\u524a\u9664\u3059\u308b\u3001\u4f7f\u7528\u3057\u306a\u304f\u306a\u3063\u305f\u30d7\u30ed\u30b0\u30e9\u30e0\u3092\u524a\u9664\u3059\u308b\u306a\u3069)\u3001\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u3092\u3082\u3046\u4e00\u5ea6\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002\u5909\u66f4\u306f\u4f55\u3082\u884c\u308f\u308c\u3066\u3044\u307e\u305b\u3093\u3002",
+    [EX_STR_GUI_MSG_START_NOW] = L"今すぐ起動しますか?",
 };
 
 /* Korean. */
@@ -1163,7 +1176,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     L"그 파일을 Windows 프로그램으로 읽을 수 없습니다. .exe를 선택하세요.",
     L"32비트 x86 프로그램이 아니므로 버전을 위장해도 Windows 2000에서 실행할 수 없습니다.",
     L"그대로는 Windows 2000에서 시작되지 않습니다. 다음으로 가장하도록 설정했습니다: ",
-    L"이미 Windows 2000 이하를 대상으로 합니다. 위장 없이 그대로 작동할 것입니다.",
+    L"Windows 2000에서 그대로 시작할 수 있습니다. 그래도 최신 Windows를 요구하면 Windows XP SP3과 [다음에 사용하도록 기억]을 선택하고 [실행]을 누르십시오.",
     L" (권장)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof를 시작할 수 없습니다. ExSpoof.exe가 이 프로그램 옆에 있는지 확인하세요.",
@@ -1197,6 +1210,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"InkBall \ubc0f Windows XP Tablet PC \uc789\ud06c \ud50c\ub7ab\ud3fc\uc744 \uc124\uce58\ud558\ub294 \uc911...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"ExWrapper\ub97c \uc124\uce58\ud560 \ub514\uc2a4\ud06c \uc5ec\uc720 \uacf5\uac04\uc774 \ubd80\uc871\ud569\ub2c8\ub2e4. \uc124\uce58 \ud504\ub85c\uadf8\ub7a8\uc5d0\ub294 %1\uc5d0 %2MB\uc758 \uc5ec\uc720 \uacf5\uac04\uc774 \ud544\uc694\ud558\uc9c0\ub9cc %3MB\ub9cc \ub0a8\uc544 \uc788\uc2b5\ub2c8\ub2e4. \uacf5\uac04\uc744 \ud655\ubcf4\ud55c \ub2e4\uc74c(\ud734\uc9c0\ud1b5 \ube44\uc6b0\uae30, \uc784\uc2dc \ud30c\uc77c \uc0ad\uc81c \ub610\ub294 \ub354 \uc774\uc0c1 \uc0ac\uc6a9\ud558\uc9c0 \uc54a\ub294 \ud504\ub85c\uadf8\ub7a8 \uc81c\uac70) \uc124\uce58 \ud504\ub85c\uadf8\ub7a8\uc744 \ub2e4\uc2dc \uc2e4\ud589\ud558\uc2ed\uc2dc\uc624. \uc544\ubb34\uac83\ub3c4 \ubcc0\uacbd\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4.",
+    [EX_STR_GUI_MSG_START_NOW] = L"지금 시작하시겠습니까?",
 };
 
 /* Chinese (Simplified). */
@@ -1252,7 +1266,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     L"无法将该文件作为 Windows 程序读取。请选择 .exe。",
     L"这不是 32 位 x86 程序，因此即使伪装版本，Windows 2000 也无法运行它。",
     L"它按原样在 Windows 2000 上无法启动。我已将它设置为伪装成 ",
-    L"它已面向 Windows 2000 或更早版本；应可按原样运行，无需伪装。",
+    L"Windows 2000 可以直接启动它。如果它仍然要求更新版本的 Windows，请选择 Windows XP SP3 和“记住以备下次”，然后单击“运行”。",
     L"（推荐）",
     /* ExSpoofGui runtime messages */
     L"无法启动 ExSpoof。请确保 ExSpoof.exe 与此程序在一起。",
@@ -1286,6 +1300,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"\u6b63\u5728\u5b89\u88c5 InkBall \u548c Windows XP Tablet PC \u58a8\u8ff9\u5e73\u53f0...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"\u78c1\u76d8\u53ef\u7528\u7a7a\u95f4\u4e0d\u8db3\uff0c\u65e0\u6cd5\u5b89\u88c5 ExWrapper\u3002\u5b89\u88c5\u7a0b\u5e8f\u9700\u8981 %1 \u4e0a\u6709 %2 MB \u53ef\u7528\u7a7a\u95f4\uff0c\u4f46\u53ea\u6709 %3 MB \u53ef\u7528\u3002\u8bf7\u91ca\u653e\u4e00\u4e9b\u7a7a\u95f4\uff08\u6e05\u7a7a\u56de\u6536\u7ad9\u3001\u5220\u9664\u4e34\u65f6\u6587\u4ef6\u6216\u5220\u9664\u4e0d\u518d\u4f7f\u7528\u7684\u7a0b\u5e8f\uff09\uff0c\u7136\u540e\u518d\u6b21\u8fd0\u884c\u5b89\u88c5\u7a0b\u5e8f\u3002\u6ca1\u6709\u8fdb\u884c\u4efb\u4f55\u66f4\u6539\u3002",
+    [EX_STR_GUI_MSG_START_NOW] = L"现在启动它吗？",
 };
 
 /* Chinese (Traditional). */
@@ -1341,7 +1356,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     L"無法將該檔案作為 Windows 程式讀取。請選擇 .exe。",
     L"這不是 32 位元 x86 程式，因此即使偽裝版本，Windows 2000 也無法執行它。",
     L"它照原樣在 Windows 2000 上無法啟動。我已將它設定為偽裝成 ",
-    L"它已鎖定 Windows 2000 或更早版本；應可照原樣執行，無需偽裝。",
+    L"Windows 2000 可以直接啟動它。如果它仍然要求較新版本的 Windows，請選擇 Windows XP SP3 和「記住以備下次」，然後按一下「執行」。",
     L"（建議）",
     /* ExSpoofGui runtime messages */
     L"無法啟動 ExSpoof。請確認 ExSpoof.exe 與此程式放在一起。",
@@ -1375,6 +1390,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"\u6b63\u5728\u5b89\u88dd InkBall \u548c Windows XP Tablet PC \u7b46\u8de1\u5e73\u53f0...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"\u78c1\u789f\u53ef\u7528\u7a7a\u9593\u4e0d\u8db3\uff0c\u7121\u6cd5\u5b89\u88dd ExWrapper\u3002\u5b89\u88dd\u7a0b\u5f0f\u9700\u8981 %1 \u4e0a\u6709 %2 MB \u7684\u53ef\u7528\u7a7a\u9593\uff0c\u4f46\u53ea\u6709 %3 MB \u53ef\u7528\u3002\u8acb\u91cb\u653e\u4e00\u4e9b\u7a7a\u9593\uff08\u6e05\u7406\u8cc7\u6e90\u56de\u6536\u7b52\u3001\u522a\u9664\u66ab\u5b58\u6a94\u6848\u6216\u79fb\u9664\u4e0d\u518d\u4f7f\u7528\u7684\u7a0b\u5f0f\uff09\uff0c\u7136\u5f8c\u518d\u6b21\u57f7\u884c\u5b89\u88dd\u7a0b\u5f0f\u3002\u6c92\u6709\u9032\u884c\u4efb\u4f55\u8b8a\u66f4\u3002",
+    [EX_STR_GUI_MSG_START_NOW] = L"現在啟動它嗎？",
 };
 
 /* Arabic. */
@@ -1430,7 +1446,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     L"تعذّرت قراءة ذلك الملف كبرنامج Windows. يُرجى اختيار ملف ‎.exe.",
     L"هذا ليس برنامج x86 بـ 32 بت، لذا لا يستطيع Windows 2000 تشغيله حتى مع انتحال الإصدار.",
     L"لن يبدأ كما هو على Windows 2000. لقد ضبطته ليتظاهر بأنه ",
-    L"هو بالفعل موجَّه إلى Windows 2000 أو أقدم؛ من المفترض أن يعمل كما هو، دون انتحال.",
+    L"يستطيع Windows 2000 تشغيله كما هو. إذا ظل يطلب إصدارًا أحدث من Windows، فاختر Windows XP SP3 و\"تذكّره للمرة القادمة\" ثم اضغط تشغيل.",
     L" (مُوصى به)",
     /* ExSpoofGui runtime messages */
     L"تعذّر بدء ExSpoof. تأكّد من وجود ExSpoof.exe بجانب هذا البرنامج.",
@@ -1464,6 +1480,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_STEP_TABLETPC] = L"\u062c\u0627\u0631\u064d \u0625\u0639\u062f\u0627\u062f InkBall \u0648\u0646\u0638\u0627\u0645 \u0627\u0644\u062d\u0628\u0631 \u0627\u0644\u0631\u0642\u0645\u064a \u0644\u0640 Tablet PC \u0645\u0646 Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
     [EX_STR_NEED_DISK_SPACE] = L"\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0633\u0627\u062d\u0629 \u0643\u0627\u0641\u064a\u0629 \u0639\u0644\u0649 \u0627\u0644\u0642\u0631\u0635 \u0644\u062a\u062b\u0628\u064a\u062a ExWrapper. \u064a\u062d\u062a\u0627\u062c \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0625\u0644\u0649 %2 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a \u0645\u0646 \u0627\u0644\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u062d\u0631\u0629 \u0639\u0644\u0649 %1\u060c \u0648\u0627\u0644\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u062d\u0631\u0629 %3 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a \u0641\u0642\u0637. \u0627\u0644\u0631\u062c\u0627\u0621 \u062a\u062d\u0631\u064a\u0631 \u0628\u0639\u0636 \u0627\u0644\u0645\u0633\u0627\u062d\u0629 (\u0625\u0641\u0631\u0627\u063a \u0633\u0644\u0629 \u0627\u0644\u0645\u062d\u0630\u0648\u0641\u0627\u062a \u0623\u0648 \u062d\u0630\u0641 \u0627\u0644\u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0645\u0624\u0642\u062a\u0629 \u0623\u0648 \u0625\u0632\u0627\u0644\u0629 \u0627\u0644\u0628\u0631\u0627\u0645\u062c \u0627\u0644\u062a\u064a \u0644\u0645 \u062a\u0639\u062f \u062a\u0633\u062a\u062e\u062f\u0645\u0647\u0627)\u060c \u062b\u0645 \u062a\u0634\u063a\u064a\u0644 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0645\u0631\u0629 \u0623\u062e\u0631\u0649. \u0644\u0645 \u064a\u062a\u0645 \u062a\u063a\u064a\u064a\u0631 \u0623\u064a \u0634\u064a\u0621.",
+    [EX_STR_GUI_MSG_START_NOW] = L"هل تريد تشغيله الآن؟",
 };
 
 /* Table of tables, indexed by EX_LANG. */

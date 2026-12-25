@@ -370,6 +370,18 @@ rem     of its own group, frees the console and attaches again. The same
 rem     answers as on Windows XP SP3.
 if exist %SRC%\ATTACHC.EXE %SRC%\ATTACHC.EXE
 if exist %SRC%\ATTACHC.EXE echo GAES3-ATTACHC-RC=%errorlevel% >COM1
+rem     Windows XP's layer inheritance (__COMPAT_LAYER, ExCompat): started by
+rem     ExSpoof with Windows XP SP3, LAYERINH hands the WINXPSP3 layer to the
+rem     programs it starts -- with its environment or a block naming the layer
+rem     (Unicode and ANSI), to LAYERCON without user32 as well; a block without
+rem     it, system programs (the variable dropped there, kept by cmd.exe) and
+rem     the system directory see Windows 2000; a layer saved for a program's
+rem     long path passes on too. Run plainly, nothing is layered. The same
+rem     rules Windows XP SP3 follows with its own layers.
+if exist %SRC%\LAYERINH.EXE "%EXW%\ExSpoof.exe" /quiet %SRC%\LAYERINH.EXE /tree 5103 5004 WINXPSP3
+if exist %SRC%\LAYERINH.EXE echo GAES3-LAYERINH-RC=%errorlevel% >COM1
+if exist %SRC%\LAYERINH.EXE %SRC%\LAYERINH.EXE /plain 5004
+if exist %SRC%\LAYERINH.EXE echo GAES3-LAYERPLAIN-RC=%errorlevel% >COM1
 rem     The machine's sessions through wtsapi32: WTSEnumerateSessions and
 rem     WTSQuerySessionInformation (-> ExAdvapi on a machine without a
 rem     terminal server) describe the console session -- "Console", active,

@@ -3961,6 +3961,107 @@ needs a printer, which that run did not install). Lab session 52 (the Explorer l
 VCLSLAZY 3/3 + 3/3, CC6TEST 7/7, CC5TEST 5/5; folder windows, file lists, Start menu and Quick Launch as Windows 2000
 draws them. Upgrade acceptance #117 with the final package: all 79 test programs pass (VCLSTEST 9/9, VCLSMIX 10/10, VCLSLAZY 3/3 and 3/3 among them), all 10 Office applications start, OFFDOC 38 of 38 -- Excel's and Publisher's round trips through automation again --, and its uninstall check is clean ("the machine is as Windows had it"). Lab session 53, the same machine with Office 2010's shell extensions: "My Computer" and a drive's folder window with their toolbar icons, drive and file icons and the animated logo.
 
+### B45. A program run once with Windows XP SP3 did not hand that version to the programs it starts, and the ExSpoof GUI called Adobe Creative Suite 4's installer "no spoofing needed" -- FIXED: Windows XP's compatibility layers and their inheritance through __COMPAT_LAYER (ExCompat, ExSpoof), the GUI's advice and its remember-then-start, 2026-12-25
+**Symptom (lab sessions 54 and 55, the Adobe CS4 lab machine).** Given the CS4 disc's `Setup.exe`, ExSpoofGui reported
+"a newer Windows (4.0) -- It already targets Windows 2000 or older, so it should run as-is -- no spoofing needed" and
+preselected "Windows 2000 (no spoof)": the header's subsystem version 4.0 is Windows NT 4.0 / 95, and the program checks
+the version while it runs, which no header shows. Run once as Windows XP SP3 ("Running it now"), the installer stopped
+with "Unsupported Configuration -- This software cannot be installed, because it requires Windows XP, service pack 2 or
+later": only the first program had been given Windows XP. Remembering `Setup.exe` (an AppCompat entry by name) let the
+installation through (session 54: Photoshop CS4 installed).
+
+**What Windows XP does** (Windows XP SP3's kernel32.dll, apphelp.dll and shimeng.dll, reverse engineered with Microsoft's
+public symbols; measured with `test/layerinheritancetest.c`). A compatibility mode chosen once travels down a process
+tree in the environment variable `__COMPAT_LAYER`:
+* kernel32's CreateProcess asks apphelp (`SdbGetMatchingExe`) for the new program's layers with the environment the new
+  process will get -- the caller's block, or the caller's own environment when it passes none (`BaseCheckAppcompatCache`
+  bypasses its cache whenever that environment holds the variable). Layers come from that variable and from the
+  `AppCompatFlags\Layers` store, HKLM and HKCU, keyed by the program's **long** path (`SdbGetPermLayerKeys` ->
+  `SdbpGetLongPathName`; a program on a CD-ROM by a signature of the medium).
+* The string is read by `SdbParseLayerString`: white space skipped, then every `!`, `#`, space and tab, then layer names
+  separated by white space, each looked up by whole name without regard to case (`SdbFindFirstNamedTag`, `_wcsicmp`);
+  at most 260 characters. Its flags are read by `SeiCheckLayerEnvVarFlags` from the first character on: `!` -- only the
+  layers apply, not the program's own database fixes; `#` -- the layers reach system programs too.
+* A process that got layers writes their names back into its own `__COMPAT_LAYER` (`SeiBuildShimRefArray` ->
+  `SeiSetLayerEnvVar`: `<flags><name> ...`, a space after each name), so every program it starts inherits them --
+  unless the value it inherited starts with `!` or has `!` second.
+* A program in the system directory, or directly in the Windows directory (SharedUserData's NtSystemRoot plus `\` and
+  `\System32\`, `SeiInitGlobals`), gets no layers at all when its environment holds the variable without `#`, and removes
+  the variable (`SeiLayersCheck` -> `SeiClearLayerEnvVar`) -- except the system directory's `cmd.exe`, which keeps it for
+  the programs a batch file starts.
+* No module in the system directory is hooked (`PatchNewModules` -> `SeiHookImports`, system modules excluded), so a
+  program there never sees a version lie, even with `#` or a saved layer -- yet it writes the layer back for its children.
+Windows XP SP3 with its WIN2000 layer (which presents 5.0.2195 without a service pack there): LAYERINH 16 of 16, plain
+3 of 3, the propagated value reading "Win2000 ".
+
+**Fix, part 1 -- the rules (include/exlayers.h, new).** The version layers (WINXPSP3 / SP2 / SP1 / WINXP, WINSRV03SP1 /
+WINSRV03 / WINSRV2003, VISTASP2 / SP1 / VISTARTM / VISTA, WIN2000, NT4SP5) and Windows XP's reading of a layer string, its
+flags, the value a layered process writes back, the system-program test and the decision for one process
+(`ExLayerDecide`), finding the variable in a Unicode or ANSI environment block (a layer name is ASCII, which every ANSI
+code page keeps, so the reading is the same on every Windows 2000 language) and removing it from a Unicode block. Plain
+data and arithmetic, shared by ExCompat, ExSpoof and the host test.
+
+**Fix, part 2 -- ExCompat follows them in every process (modules/excompat/excompat.c).** At attach: the inherited
+variable (`GetEnvironmentVariableW`), the Layers store by the image's long path (only a path holding a `~` can name a
+short component, so only such a path pays for `GetLongPathNameW`), and the image's place (the system directory from
+`GetSystemDirectoryW`, the Windows directory from SharedUserData's NtSystemRoot -- whatever the drive and folder are
+called on this installation) give Windows XP's decision: the layer's version presented (PEB, XP's VerifyVersionInfo
+rules, the launch gate and the CreateProcessW hook, as for an AppCompat entry), the layer written back for the children,
+or the variable removed from a system program. The Layers store, read before as a substring search with no inheritance,
+is now read as Windows XP reads it. For a child that imports no user32 -- no AppInit DLL reaches it -- the CreateProcessW
+hook applies the same rules from the parent while the child is suspended: the child's environment (the caller's block or
+the parent's own), its image path (read from its process parameters, which kernel32's BasePushProcessParameters leaves
+denormalized until the child's loader runs), its saved layer; it presents the layer's version in the child's PEB and
+loads ExCompat into it, or removes the variable from a system program's environment block in place. The hook now also
+goes into a process that passes a layer on without being layered itself (`cmd.exe` keeping one).
+
+**Fix, part 3 -- ExSpoof names the layer (modules/exspoof/exspoof.c).** Before it starts its target ExSpoof sets
+`__COMPAT_LAYER`, in the environment the target inherits, to the layer naming exactly the version chosen (`WINXPSP3` for
+the default) -- or removes it when no layer names that version or the version is the running Windows' own, so the target
+sees exactly what it was given.
+
+**Adobe Creative Suite 4's installer needs remembering, as on Windows XP.** The process tree of a one-time run (lab
+session 56, a probe listing every process with its parent, PEB version, variable and image path): the disc's `Setup.exe`
+(ExSpoof's child, Windows XP SP3) installs a bootstrap package, and the Windows Installer **service** (msiexec.exe, a
+child of services.exe) starts the copy it made, `Common Files\Adobe\Installers\<hash>\Setup.exe` -- no environment of
+the first program reaches it, on Windows XP no compatibility layer either (there the copy needs none). Its name is the
+remembered one, so ExSpoofGui now advises remembering, and offers to start a program it has just remembered:
+
+**Fix, part 4 -- ExSpoofGui (modules/exspoofgui).** The header's version is named as the Windows it is (Windows NT 3.x,
+NT 4.0 / 95, 98, Me, 2000, XP, ..., 10 / 11; a number no Windows carried as plain "Windows"); a program whose header asks
+for Windows 2000 or older gets "Windows 2000 can start it as is. If it still asks for a newer Windows, choose Windows XP
+SP3 and "Remembering it for next time", then press Go." in all fifteen languages (each naming its own labels); after
+"Remembered." it asks "Start it now?" (new string, fifteen languages) and a Yes runs it at once; the advice box is two
+lines taller.
+
+**Where it differs from Windows XP.** Only version layers exist; other layer names are ignored, as XP ignores a name its
+database lacks. With two version layers the first named is applied (the saved one before the inherited one); ExWrapper's
+explicit per-program store, its counterpart of XP's per-program database fixes, is not passed on and wins over a layer
+for the program itself. WIN2000 presents Windows 2000 SP4 (XP's: no service pack). Only HKLM's Layers store is read, a
+program on a CD-ROM by its path. A value longer than 260 characters counts as none. A child without user32 started by a
+process ExCompat has not hooked (no layer, no entry) gets an explicit block's layer only through its own children; a
+system program without user32 that passes a `#` layer or its saved layer on is not given ExCompat to rewrite it (the
+inherited value travels on unchanged). The CreateProcessW hook sees kernel32's CreateProcessW callers
+(CreateProcessA goes to CreateProcessInternalW directly): an ANSI caller's user32 children are reached through AppInit.
+
+**Validation.** `test/layerinheritancetest.c` (LAYERINH.EXE, and LAYERCON.EXE without user32): Windows XP SP3 16 of 16 and
+3 of 3 (its WIN2000 layer, `/tree 5000 5103 WIN2000`); Windows 2000 with the package, run by ExSpoof as Windows XP SP3,
+16 of 16 and 3 of 3 (lab session 55) -- children with the parent's environment, with a Unicode or an ANSI block naming the
+layer, the `!` value kept, a block without the variable genuine, the system directory's and the Windows directory's
+copies genuine with the variable dropped (by the hook for the one without user32), their children genuine, `#` passing
+the layer on in the system directory without a version and applying it directly in the Windows directory, a folder
+under the Windows directory layered, `cmd.exe` keeping the variable, a layer saved for a copy's long path, started by its
+short path, reaching the copy's child. `test/host/exlayers_hosttest.py`: 209 checks, 0 failures (every reading rule,
+every preset of exverpresets.h with a layer that reads back to its version, XP's decision matrix, block search and
+removal under AddressSanitizer, double-byte text in other entries). Lab session 57: ExSpoofGui's new advice and
+"Remembered ... Start it now?" -- Yes -- the CS4 installer past its system check to its maintenance page; Photoshop CS4
+(trial start, a new document, Filter > Render > Clouds), Bridge CS4 (My Computer), the ExtendScript Toolkit (a script run,
+BridgeTalk sees Photoshop and Bridge) and Device Central (a device profile) on the upgraded machine, Common Controls 6.0
+from WinSxS in each, no Dr. Watson log. Upgrade acceptance #118 with the final package: all 81 test programs pass (LAYERINH
+16/16 and 3/3 among them), all 10 Office applications start, OFFDOC 38 of 38 -- Office 2010's setup, started by ExSpoof,
+now hands its children the WINXPSP3 layer --, PWRBTN 2/2, and its uninstall check is clean ("the machine is as Windows
+had it").
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:

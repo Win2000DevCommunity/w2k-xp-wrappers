@@ -116,6 +116,9 @@ typedef struct {
 #define MB_ICONINFORMATION   0x0040u
 #define MB_ICONWARNING       0x0030u
 #define MB_ICONERROR         0x0010u
+#define MB_YESNO             0x0004u
+#define MB_ICONQUESTION      0x0020u
+#define IDYES                6
 
 #define GENERIC_READ         0x80000000u
 #define FILE_SHARE_READ      0x00000001u
@@ -353,18 +356,29 @@ static void AnalyzeProgram(const WCHAR *path, PROGRAM_INFO *out)
     out->readable = TRUE;
 }
 
-/* Friendly Windows name for a subsystem (OS) version major.minor. */
+/*
+ * Friendly Windows name for a subsystem (OS) version major.minor -- the
+ * oldest Windows the program's header says it runs on. Windows product names
+ * are the same in every language, so the names need no translation; a version
+ * no Windows carried is shown as plain "Windows" (its number follows).
+ */
 static const char *WindowsNameFor(unsigned major, unsigned minor)
 {
-    if (major == 5 && minor == 0) return "Windows 2000";
-    if (major == 5 && minor == 1) return "Windows XP";
-    if (major == 5 && minor == 2) return "Windows XP x64 / Server 2003";
-    if (major == 6 && minor == 0) return "Windows Vista";
-    if (major == 6 && minor == 1) return "Windows 7";
-    if (major == 6 && minor == 2) return "Windows 8";
-    if (major == 6 && minor == 3) return "Windows 8.1";
-    if (major >= 10)              return "Windows 10 or later";
-    return "a newer Windows";
+    if (major == 3 && minor == 10) return "Windows NT 3.1";
+    if (major == 3 && minor == 50) return "Windows NT 3.5";
+    if (major == 3 && minor == 51) return "Windows NT 3.51";
+    if (major == 4 && minor == 0)  return "Windows NT 4.0 / Windows 95";
+    if (major == 4 && minor == 10) return "Windows 98";
+    if (major == 4 && minor == 90) return "Windows Me";
+    if (major == 5 && minor == 0)  return "Windows 2000";
+    if (major == 5 && minor == 1)  return "Windows XP";
+    if (major == 5 && minor == 2)  return "Windows XP x64 / Server 2003";
+    if (major == 6 && minor == 0)  return "Windows Vista";
+    if (major == 6 && minor == 1)  return "Windows 7";
+    if (major == 6 && minor == 2)  return "Windows 8";
+    if (major == 6 && minor == 3)  return "Windows 8.1";
+    if (major == 10 && minor == 0) return "Windows 10 / 11";
+    return "Windows";
 }
 
 /* Set the combo's current selection to the preset at index 'idx'. */
@@ -598,7 +612,22 @@ static void ActionRemember(HWND dlg, const WCHAR *path, int presetIdx)
     RunCfg(IsDlgButtonChecked(dlg, IDC_CHK_ENABLE) == BST_CHECKED ? kEnable : kDisable, NULL, NULL);
 
     RefreshState(dlg);
-    MessageBoxW(dlg, ExLangGet(EX_STR_GUI_MSG_REMEMBERED), L"ExSpoof", MB_OK | MB_ICONINFORMATION);
+
+    /* Remembering is what an installer that hands its second part to another
+       process needs: Adobe Creative Suite 4's disc Setup.exe has the Windows
+       Installer service start the copy it makes, so no environment of the
+       first program reaches the copy (as on Windows XP, where a compatibility
+       layer would not reach it either), but the copy's name is remembered.
+       So after remembering, offer to start the program right away. */
+    {
+        WCHAR question[600];
+        ULONG pos = 0;
+        WAppend(question, &pos, ExLangGet(EX_STR_GUI_MSG_REMEMBERED));
+        WAppendAscii(question, &pos, "\r\n\r\n");
+        WAppend(question, &pos, ExLangGet(EX_STR_GUI_MSG_START_NOW));
+        if (MessageBoxW(dlg, question, L"ExSpoof", MB_YESNO | MB_ICONQUESTION) == IDYES)
+            ActionRunNow(dlg, path, presetIdx);
+    }
 }
 
 /* "Go": dispatch to run-now or remember based on the selected radio. */

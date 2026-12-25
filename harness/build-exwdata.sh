@@ -219,6 +219,12 @@
 #                      of itself without a console joins the batch's console
 #                      (ExKernel, ExConsrv in csrss), writes there, takes a
 #                      Ctrl+Break, frees it and attaches again
+#   LAYERINH.EXE       on-target test of Windows XP's layer inheritance
+#   LAYERCON.EXE       (__COMPAT_LAYER; include/exlayers.h, ExCompat): started
+#                      by ExSpoof with Windows XP SP3, the programs it starts
+#                      inherit the WINXPSP3 layer by Windows XP's rules --
+#                      LAYERCON, without user32, through ExCompat's
+#                      CreateProcessW hook
 #   WTSSESS.EXE        on-target test of the machine's sessions through
 #                      wtsapi32 (WTSEnumerateSessions, WTSQuerySessionInfor-
 #                      mation -> ExAdvapi without a terminal server): the
@@ -587,6 +593,10 @@ FIBER_TEST_BINARY="$REPO_DIR/build/fibertest.exe"
 [ -f "$FIBER_TEST_BINARY" ] || fail "missing $FIBER_TEST_BINARY (run build/build.sh)"
 ATTACH_CONSOLE_TEST_BINARY="$REPO_DIR/build/attachconsoletest.exe"
 [ -f "$ATTACH_CONSOLE_TEST_BINARY" ] || fail "missing $ATTACH_CONSOLE_TEST_BINARY (run build/build.sh)"
+LAYER_TEST_BINARY="$REPO_DIR/build/layerinh.exe"
+[ -f "$LAYER_TEST_BINARY" ] || fail "missing $LAYER_TEST_BINARY (run build/build.sh)"
+LAYER_CONSOLE_TEST_BINARY="$REPO_DIR/build/layercon.exe"
+[ -f "$LAYER_CONSOLE_TEST_BINARY" ] || fail "missing $LAYER_CONSOLE_TEST_BINARY (run build/build.sh)"
 WTS_SESSION_TEST_BINARY="$REPO_DIR/build/wtssessiontest.exe"
 [ -f "$WTS_SESSION_TEST_BINARY" ] || fail "missing $WTS_SESSION_TEST_BINARY (run build/build.sh)"
 SESSION_CHANGE_TEST_BINARY="$REPO_DIR/build/svcsessiontest.exe"
@@ -820,6 +830,8 @@ mcopy -o -i "$FAT_TARGET" "$IMAGE_BASE_TEST_BINARY"          "::/IMGBASE.EXE"
 mcopy -o -i "$FAT_TARGET" "$NO_IMPORT_TEST_BINARY"           "::/NOIMPORT.EXE"
 mcopy -o -i "$FAT_TARGET" "$FIBER_TEST_BINARY"               "::/FIBERS.EXE"
 mcopy -o -i "$FAT_TARGET" "$ATTACH_CONSOLE_TEST_BINARY"      "::/ATTACHC.EXE"
+mcopy -o -i "$FAT_TARGET" "$LAYER_TEST_BINARY"               "::/LAYERINH.EXE"
+mcopy -o -i "$FAT_TARGET" "$LAYER_CONSOLE_TEST_BINARY"       "::/LAYERCON.EXE"
 mcopy -o -i "$FAT_TARGET" "$WTS_SESSION_TEST_BINARY"         "::/WTSSESS.EXE"
 mcopy -o -i "$FAT_TARGET" "$SESSION_CHANGE_TEST_BINARY"      "::/SVCSESS.EXE"
 mcopy -o -i "$FAT_TARGET" "$POWER_BUTTON_TEST_BINARY"        "::/PWRBTN.EXE"
