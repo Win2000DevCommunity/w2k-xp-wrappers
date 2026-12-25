@@ -74,6 +74,9 @@ EXPORTS
     GetTempPathW@8
     SetFilePointer@16
     LoadLibraryExW@12
+    FlushFileBuffers@4
+    GetDiskFreeSpaceExW@16
+    GetVolumePathNameW@12
 EOF
 
 cat > "$DEFDIR/user32.def" <<'EOF'
@@ -141,6 +144,7 @@ EXPORTS
     QueryServiceStatus@8
     DeleteService@4
     ChangeServiceConfigW@44
+    QueryServiceConfigW@16
     CloseServiceHandle@4
 EOF
 

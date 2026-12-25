@@ -62,6 +62,34 @@ for now restart, then run Setup again -- it augments the multiprocessor builds, 
 works on every processor (tested with two). Making ExWrapper follow such a switch by itself, with
 no step for the user, is an open item for a later stage (`DEFERRED_LOWLEVEL.md` B18).
 
+## Prerequisite — **enough free disk space**
+
+Setup also measures the free space before it changes anything, and stops with a localized
+message naming the drive, the megabytes it needs there and the megabytes free (silent-mode exit
+code `8`) when there is not enough. What it asks for is an upper bound: every file of the package
+once, a second copy of each system file it replaces (Windows keeps its own copy, renamed aside,
+until the restart deletes it), two more copies of those on the install directory's drive (the
+backup of Windows' original for the uninstaller, and the augmented copy it keeps) and 64 MB left
+over for Windows itself -- about **150 MB on the system drive** for a typical Windows 2000. An
+install that ran out of space part-way once left a machine that no longer started
+(`DEFERRED_LOWLEVEL.md` B42); since then every copy Setup makes is on the disk before it is used,
+the system files are replaced as a set (all of them, or none), and nothing it queues for the
+restart can do harm if Windows works through the queue twice.
+
+To free space on a full system drive: empty the Recycle Bin, delete what is in your Temp folder
+(`%TEMP%`, under `Documents and Settings\<you>\Local Settings\Temp`), or make the paging file
+smaller (System Properties → Advanced → Performance Options → Virtual memory: a paging file of
+1.5 times a large memory can take gigabytes), then restart and run Setup again.
+
+**If an earlier ExWrapper install crashed and Windows no longer starts** ("The Windows Logon
+Process system process terminated unexpectedly", or a file reported as "not a valid Windows
+image"): start the computer from the Windows 2000 CD, choose Repair → Recovery Console, and copy
+Windows' own files back from `Program Files\ExWrapper\backups` (the ones whose size is right --
+a file of zeros is no backup) or from the CD, then `disable ExNtos`. The DEFERRED_LOWLEVEL.md B42
+entry lists the commands; a file the crash left behind in the restart queue (for example
+`rpcrt4.dll`) is put in place a second time as `<file>.new` so the queue finds the right file.
+Free some disk space, then run the new Setup: it recognizes what the stopped install left.
+
 ## Modular architecture
 
 One shared core plus one module per Windows system DLL we extend. An application
@@ -1316,7 +1344,9 @@ if Rollup 1 is absent, writes the localized "Rollup 1 required" message and abor
 touching anything* — silent-mode exit code `6`, GUI mode a message box — so a rejected install
 changes nothing and never reboots. The **Internet Explorer 6 SP1 prerequisite** is enforced the
 same way right after it (system32's `shlwapi.dll` and `urlmon.dll` at 6.0.2800.1106 or later;
-exit code `7`). (`/uninstall` is exempt: it only restores the saved originals.)
+exit code `7`), and then the **free disk space** (exit code `8`: the drive, the megabytes needed
+and free, see the top of this README). (`/uninstall` is exempt: it only restores the saved
+originals.)
 
 Every run, GUI or silent, appends its transcript to **`ExWrapperSetup.log` in the Windows folder**
 (where Windows 2000's own updates keep theirs; `%TEMP%` when setup lacks the rights it then

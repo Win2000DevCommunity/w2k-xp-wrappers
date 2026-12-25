@@ -258,6 +258,7 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define OPEN_ALWAYS           4u
 #define FILE_END              2u
 #define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu
+#define FILE_ATTRIBUTE_READONLY  0x00000001u
 #define FILE_ATTRIBUTE_DIRECTORY 0x00000010u
 #define FILE_ATTRIBUTE_NORMAL  0x00000080u
 #define CREATE_NO_WINDOW      0x08000000u
@@ -356,6 +357,11 @@ __declspec(dllimport) DWORD  WINAPI GetFileSize(HANDLE file, DWORD *high);
 __declspec(dllimport) DWORD  WINAPI SetFilePointer(HANDLE file, LONG distance, LONG *distanceHigh, DWORD method);
 __declspec(dllimport) DWORD  WINAPI GetTempPathW(DWORD cch, LPWSTR buf);
 __declspec(dllimport) VOID   WINAPI GetLocalTime(SYSTEMTIME *time);
+/* Durable copies (CopyFileDurably) and the free-space prerequisite (Section 10m). */
+__declspec(dllimport) BOOL   WINAPI FlushFileBuffers(HANDLE file);
+__declspec(dllimport) BOOL   WINAPI GetDiskFreeSpaceExW(LPCWSTR directory, ULONGLONG *freeToCaller,
+                                                        ULONGLONG *totalBytes, ULONGLONG *totalFree);
+__declspec(dllimport) BOOL   WINAPI GetVolumePathNameW(LPCWSTR path, LPWSTR volume, DWORD cch);
 /* Windows File Protection's documented runtime exemption. SfcFileException lives
    in sfc.dll on Windows 2000 (sfc_os.dll on XP). Calling it tells the running WFP
    watcher thread to allow the next change(s) to one protected file without
@@ -473,6 +479,21 @@ __declspec(dllimport) BOOL   WINAPI ChangeServiceConfigW(HANDLE service, DWORD s
                                                         DWORD *tagId, LPCWSTR dependencies, LPCWSTR account,
                                                         LPCWSTR password, LPCWSTR displayName);
 __declspec(dllimport) BOOL   WINAPI CloseServiceHandle(HANDLE handle);
+/* A service's configuration (winsvc.h's QUERY_SERVICE_CONFIGW): what
+   KernelDriverServiceIsExWrappers reads. */
+typedef struct _QUERY_SERVICE_CONFIGW {
+    DWORD  dwServiceType;
+    DWORD  dwStartType;
+    DWORD  dwErrorControl;
+    LPWSTR lpBinaryPathName;
+    LPWSTR lpLoadOrderGroup;
+    DWORD  dwTagId;
+    LPWSTR lpDependencies;
+    LPWSTR lpServiceStartName;
+    LPWSTR lpDisplayName;
+} QUERY_SERVICE_CONFIGW;
+__declspec(dllimport) BOOL   WINAPI QueryServiceConfigW(HANDLE service, QUERY_SERVICE_CONFIGW *config,
+                                                       DWORD bufferBytes, DWORD *bytesNeeded);
 
 /* ole32 + shell32 (Start Menu shortcuts, special folders; OLE for the COM
    servers' own registration, CallServerEntry) */
@@ -1008,14 +1029,54 @@ static BOOL PickAsideName(const WCHAR *target, WCHAR *aside)
    first and commits only when all of them are staged, so it either puts all of
    Windows' files back or changes nothing (StageWindowsFiles and
    CommitWindowsFiles, Section 12). */
+/* Copy a file and have its bytes on the disk before anything renames,
+   queues or records the copy. CopyFileW leaves the data in Windows' cache,
+   and a crash before the cache is written back leaves a file of the right
+   size whose clusters were never written: an install that ran out of disk
+   space and crashed left system32's winspool.drv and the Windows Media DRM
+   client as files full of zeros -- already renamed into place -- and the
+   DRM client's backups too (DEFERRED_LOWLEVEL.md B42). FlushFileBuffers
+   writes the file's data and its metadata through. A copy that cannot be
+   made or flushed is deleted when `removeOnFailure` (a new staged copy, a
+   backup); a file that existed before the call is never deleted here (a WFP
+   cache copy overwritten in place keeps what CopyFileW left). */
+static BOOL CopyFileDurably(const WCHAR *src, const WCHAR *dst, BOOL removeOnFailure)
+{
+    HANDLE file;
+    DWORD attributes;
+    BOOL flushed = FALSE;
+    if (!CopyFileW(src, dst, FALSE)) {
+        if (removeOnFailure) {
+            SetFileAttributesW(dst, FILE_ATTRIBUTE_NORMAL);
+            DeleteFileW(dst);
+        }
+        return FALSE;
+    }
+    /* CopyFileW carries the source's attributes over; a read-only copy could
+       not be opened for the flush. */
+    attributes = GetFileAttributesW(dst);
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY))
+        SetFileAttributesW(dst, attributes & ~FILE_ATTRIBUTE_READONLY);
+    file = CreateFileW(dst, GENERIC_WRITE, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file != INVALID_HANDLE_VALUE) {
+        flushed = FlushFileBuffers(file);
+        CloseHandle(file);
+    }
+    if (!flushed && removeOnFailure) {
+        SetFileAttributesW(dst, FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(dst);
+    }
+    return flushed;
+}
+
 static BOOL StageReplacement(const WCHAR *src, const WCHAR *dst)
 {
     static WCHAR staged[520];
     SiblingName(staged, dst, ".exnew");
     SetFileAttributesW(staged, FILE_ATTRIBUTE_NORMAL);   /* an earlier attempt's copy */
-    if (CopyFileW(src, staged, FALSE)) return TRUE;
-    DeleteFileW(staged);                    /* never leave a partial copy to swap in */
-    return FALSE;
+    /* Durable before CommitReplacement renames it into place; a copy that
+       fails is deleted -- never a partial copy to swap in. */
+    return CopyFileDurably(src, staged, TRUE);
 }
 
 /* Undo StageReplacement (when the operation it was staged for is abandoned). */
@@ -1054,7 +1115,11 @@ static BOOL CommitReplacement(const WCHAR *dst)
         }
     }
 
-    /* Even the rename aside is impossible: swap at the next restart. */
+    /* Even the rename aside is impossible: swap at the next restart. One
+       queued move whose source is the staged copy -- should the restart's
+       Session Manager ever work through the queue twice (a boot that crashed
+       before the emptied queue reached the disk), the second time finds no
+       source and changes nothing. */
     if (MoveFileExW(staged, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
         AllowProtectedBootRenames();
         g_rebootNeeded = TRUE;
@@ -1141,10 +1206,7 @@ static BOOL ReplaceModuleAtRestart(const WCHAR *src, const WCHAR *dst)
     if (SameFileContents(src, dst)) return TRUE;              /* already this version */
     SiblingName(staged, dst, ".new");
     SetFileAttributesW(staged, FILE_ATTRIBUTE_NORMAL);         /* an earlier run's copy */
-    if (!CopyFileW(src, staged, FALSE)) {
-        DeleteFileW(staged);                                   /* never a partial copy */
-        return FALSE;
-    }
+    if (!CopyFileDurably(src, staged, TRUE)) return FALSE;     /* on the disk, or gone */
     /* An earlier run of this install queued the same swap and the restart has
        not come: the staged copy is refreshed, the swap stays queued once. */
     if (!PendingRenameQueuedFrom(staged) &&
@@ -1163,11 +1225,18 @@ static BOOL ReplaceModuleAtRestart(const WCHAR *src, const WCHAR *dst)
    then the target (empty for a delete, so the list holds empty strings and only
    its size marks its end). smss performs them in order at the next boot.
 
-   The installer must never queue the same swap twice: SchedulePendingReplaceAside
-   queues "rename the target aside, move the staged file in, delete the aside
-   copy", and a second copy of those three would, at boot, rename aside and
-   delete the very file the first copy moved in -- for ntdll.dll or kernel32.dll,
-   a system that no longer starts. */
+   Every restart-time operation the installer queues is one move whose
+   source is a copy it staged (or a delete of a displaced copy), so working
+   through the queue a second time changes nothing: the source is gone. That
+   matters beyond a second run of the installer. The Session Manager empties
+   the queue in the registry only after working through it, and a boot that
+   crashes before the emptied queue reaches the disk works through it again
+   at the next boot. An earlier version queued "rename the target aside, move
+   the staged copy in, delete the aside copy" for a few protected files; done
+   twice, the second time renamed aside and deleted the very file the first
+   had moved in -- a user's machine lost rpcrt4.dll that way and no longer
+   started (DEFERRED_LOWLEVEL.md B42). Queuing an operation that is already
+   queued is still avoided (PendingRenameQueuedFrom). */
 /* Walk the queue: visit(source, target) for every operation, each path
    without its "\??\" prefix (and the target without the '!' that marks a
    replacing move; empty for a delete), until a visit returns TRUE. TRUE when
@@ -1248,9 +1317,10 @@ static BOOL PathIsInDirectoryWithSuffix(const WCHAR *path, const WCHAR *director
 }
 
 /* An install's restart-time swap: a move INTO place of a file an ExWrapper
-   install staged -- "<system32 file>.new" (SchedulePendingReplaceAside) or
-   "<install dir>\<file>.cachenew" (UpdateDllCacheStagedIn). The uninstall's
-   own restart-time operations are deletes and ".exnew" moves; never these. */
+   install staged -- "<system32 file>.new" (a module, ReplaceModuleAtRestart;
+   earlier versions also a protected system file) or "<install dir>\<file>
+   .cachenew" (UpdateDllCacheStagedIn). The uninstall's own restart-time
+   operations are deletes and ".exnew" moves; never these. */
 static BOOL VisitIsInstallSwap(const WCHAR *source, const WCHAR *target)
 {
     if (target[0] == 0) return FALSE;
@@ -1287,10 +1357,11 @@ static BOOL InstallRestartPending(void)
    stageDir is where a locked cache copy's replacement waits for the boot (a
    folder nothing deletes before then).
 
-   Returns TRUE if the cached copy now holds the new file (so a live
-   replacement of the system32 copy is safe -- WFP would only "restore" the
-   new copy), or FALSE if the cache can only be updated at the next boot (so
-   the system32 copy must be deferred to boot too, see ReplaceSystemDll). */
+   Returns TRUE if the cached copy now holds the new file, FALSE if it can
+   only be updated at the next boot. Either way system32's copy is swapped
+   live (CommitSystemFile): this installation's catalog makes WFP accept the
+   new file, its watcher is stopped for the session, and at the restart the
+   queued move puts the new file in the cache before WFP starts. */
 static BOOL UpdateDllCacheStagedIn(const WCHAR *srcNew, const WCHAR *sysName, const WCHAR *stageDir)
 {
     static WCHAR cacheDir[520], cache[520], cstage[520];
@@ -1300,20 +1371,19 @@ static BOOL UpdateDllCacheStagedIn(const WCHAR *srcNew, const WCHAR *sysName, co
     if (!FileExists(cache)) return TRUE;            /* not WFP-cached: nothing to do */
     WfpAllow(cache);                                /* WFP also guards its cache     */
     SetFileAttributesW(cache, FILE_ATTRIBUTE_NORMAL);
-    if (CopyFileW(srcNew, cache, FALSE)) return TRUE;   /* overwrote the cache now   */
+    if (CopyFileDurably(srcNew, cache, FALSE)) return TRUE;   /* overwrote the cache now */
 
     /* Locked by WFP (ntdll/kernel32): WFP keeps these two cache copies open AND
        blocks creating files inside the dllcache folder, so stage the augmented
        file OUTSIDE dllcache (under the install directory) and pending-rename it
        INTO the cache at the next boot -- before WFP starts, when the cache copy is
-       no longer held. (A matching rename-aside swaps the system32 copy the same
-       boot; see ReplaceSystemDll.) */
+       no longer held. */
     PathJoin(cstage, stageDir, sysName);            /* <stage dir>\<name>            */
     p = WLen(cstage); WAppendAscii(cstage, &p, ".cachenew");
     if (PendingRenameQueuedFrom(cstage)) {
         /* An earlier run queued this move and the restart has not happened yet:
            refresh what it will move, queue nothing more. */
-        if (CopyFileW(srcNew, cstage, FALSE)) {
+        if (CopyFileDurably(srcNew, cstage, FALSE)) {
             g_rebootNeeded = TRUE;
             TrustLog("dllcache: boot-swap already queued -- staged copy refreshed");
         } else {
@@ -1322,7 +1392,9 @@ static BOOL UpdateDllCacheStagedIn(const WCHAR *srcNew, const WCHAR *sysName, co
         return FALSE;
     }
     DeleteFileW(cstage);                            /* clear any stale staged copy   */
-    if (CopyFileW(srcNew, cstage, FALSE) &&
+    /* One queued move whose source is the staged copy: a second pass through
+       the queue finds no source and changes nothing. */
+    if (CopyFileDurably(srcNew, cstage, TRUE) &&
         MoveFileExW(cstage, cache, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT)) {
         g_rebootNeeded = TRUE;
         TrustLog("dllcache: locked cache staged outside + boot-swap scheduled");
@@ -1339,89 +1411,157 @@ static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
     return UpdateDllCacheStagedIn(srcNew, sysName, g_installDir);
 }
 
-/* Queue a boot-time rename-aside replacement of an in-use protected file, applied
-   by smss from PendingFileRenameOperations at the next boot -- before Windows File
-   Protection starts. This is how a service pack replaces ntdll/kernel32, whose
-   live file cannot be swapped safely while Windows runs (their dllcache copy is
-   locked, so a runtime swap is reverted from the stale cache). Three operations
-   are queued, in order:
-     1. rename the live target aside (NTFS allows renaming even a mapped image),
-     2. move the staged augmented file into the freed path,
-     3. delete the displaced original.
-   Steps 1 and 2 name a protected file, so Windows 2000's Session Manager
-   performs them only with AllowProtectedBootRenames() set for that boot
-   (otherwise it skips step 1 and DELETES the staged file at step 2).
-   The augmented file is staged beside the target now; the swap happens at boot.
-   Returns TRUE if staging succeeded. */
-static BOOL SchedulePendingReplaceAside(const WCHAR *target, const WCHAR *srcNew)
+/* An installer's PE image check: is this file a plausible executable image
+   -- big enough, "MZ", and a "PE\0\0" header where e_lfanew says? A copy whose
+   data never reached the disk reads back as zeros and fails; so does a
+   truncated one. Used before a backup is trusted as Windows' original. */
+static BOOL FileIsExecutableImage(const WCHAR *path)
 {
-    static WCHAR staged[520], aside[520];
-    ULONG p;
-    p = 0; WAppend(staged, &p, target); WAppendAscii(staged, &p, ".new");
-    p = 0; WAppend(aside,  &p, target); WAppendAscii(aside,  &p, ".exwold");
-    if (PendingRenameQueuedFrom(staged)) {
-        /* An earlier run queued this very swap and the restart has not happened
-           yet: refresh the staged file only (see PendingRenameQueuedFrom). */
-        if (!CopyFileW(srcNew, staged, FALSE)) {
-            TrustLog("sys32: FAILED to refresh the already-queued staged copy");
-            return FALSE;
-        }
-        AllowProtectedBootRenames();
-        g_rebootNeeded = TRUE;
-        TrustLog("sys32: boot rename-aside already queued -- staged copy refreshed");
-        return TRUE;
+    static BYTE header[1024];
+    HANDLE file;
+    DWORD got = 0, lfanew;
+    BOOL image = FALSE;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (ReadFile(file, header, sizeof(header), &got, 0) && got >= 0x40 && header[0] == 'M' && header[1] == 'Z') {
+        lfanew = (DWORD)header[0x3C] | ((DWORD)header[0x3D] << 8) | ((DWORD)header[0x3E] << 16) |
+                 ((DWORD)header[0x3F] << 24);
+        image = lfanew >= 0x40 && lfanew + 4 <= got && header[lfanew] == 'P' && header[lfanew + 1] == 'E' &&
+                header[lfanew + 2] == 0 && header[lfanew + 3] == 0;
     }
-    DeleteFileW(staged);                            /* clear any stale staged copy   */
-    if (!CopyFileW(srcNew, staged, FALSE)) {
-        TrustLog("sys32: FAILED to stage augmented copy beside the target");
-        return FALSE;
-    }
-    MoveFileExW(target, aside, MOVEFILE_DELAY_UNTIL_REBOOT);                              /* 1 */
-    MoveFileExW(staged, target, MOVEFILE_DELAY_UNTIL_REBOOT | MOVEFILE_REPLACE_EXISTING); /* 2 */
-    MoveFileExW(aside, 0, MOVEFILE_DELAY_UNTIL_REBOOT);                                   /* 3 */
-    AllowProtectedBootRenames();
-    g_rebootNeeded = TRUE;
-    TrustLog("sys32: boot rename-aside scheduled for a locked KnownDLL");
-    return TRUE;
+    CloseHandle(file);
+    return image;
 }
 
-/* Replace a protected system DLL (kernel32, ntdll, advapi32, ...) with its
-   forwarder-augmented build. Returns TRUE on success.
+/* Defined with the system DLL step (Section 10d): a whole file read into
+   memory, a byte comparison, and the fingerprint the install record keeps of
+   a file this installation put in system32. */
+static BOOL ReadFileData(const WCHAR *path, BYTE **data, DWORD *size);
+static void FreeFileData(BYTE *data);
+static BOOL SameBytes(const BYTE *first, const BYTE *second, DWORD count);
+static BOOL RecordedFingerprint(const WCHAR *fileName, BYTE *fingerprint);
 
-   The original is backed up first (so the uninstaller can restore it). Then WFP's
-   cache copy is augmented. How the live file is replaced depends on whether the
-   cache could be updated now:
-     * cache updated now  -> replace the live file immediately (rename-aside under
-       an SfcFileException via CopyOne); even if WFP restores it, it restores the
-       augmented cache copy, so the result stands.
-     * cache deferred to boot (ntdll/kernel32, whose cache WFP keeps locked) -> the
-       live file must be deferred to boot too, because replacing it now would be
-       reverted from the still-stock cache. It is swapped at boot by a rename-aside
-       applied before WFP starts, in lockstep with the cache swap.
-   Either way the augmented DLL becomes the mapped image at the next boot when smss
-   rebuilds the KnownDLLs section, so a restart finishes the job. */
-static BOOL ReplaceSystemDll(const WCHAR *srcNew, const WCHAR *sysName)
+/* Is the file at `path` (system32's copy of `fileName`, or WFP's cache copy)
+   ExWrapper's own -- an augmentation of a system DLL, or a file this
+   installation put there and recorded (the Windows Installer 4.5 binaries,
+   Windows XP's copies of protected files)? Such a file is never taken as
+   Windows' original. */
+static BOOL FileIsExWrappers(const WCHAR *path, const WCHAR *fileName)
+{
+    BYTE recorded[EXCAT_SHA1_BYTES], current[EXCAT_SHA1_BYTES];
+    BYTE *image = 0;
+    DWORD size = 0;
+    BOOL ours = FALSE;
+    if (!ReadFileData(path, &image, &size)) return FALSE;
+    if (ExAugmentIsAugmented(image, size) == 1) {
+        ours = TRUE;
+    } else if (RecordedFingerprint(fileName, recorded) && ExCatAuthenticodeSha1(image, size, current)) {
+        ours = SameBytes(current, recorded, EXCAT_SHA1_BYTES);
+    }
+    FreeFileData(image);
+    return ours;
+}
+
+/* Replace a backup with a new copy of `source`, never losing the old one on
+   the way: the copy goes to "<backup>.exnew", is flushed to the disk, and
+   only then renamed over the backup. */
+static BOOL RefreshBackupDurably(const WCHAR *source, const WCHAR *backupPath)
+{
+    static WCHAR fresh[520];
+    SiblingName(fresh, backupPath, ".exnew");
+    SetFileAttributesW(fresh, FILE_ATTRIBUTE_NORMAL);
+    if (!CopyFileDurably(source, fresh, TRUE)) return FALSE;
+    SetFileAttributesW(backupPath, FILE_ATTRIBUTE_NORMAL);
+    if (MoveFileExW(fresh, backupPath, MOVEFILE_REPLACE_EXISTING)) return TRUE;
+    DeleteFileW(fresh);
+    return FALSE;
+}
+
+/* Keep a valid backup of Windows' own copy of a system32 file before the
+   file is replaced: the backup the uninstaller restores. Made once -- an
+   existing valid backup is Windows' original even when system32 holds
+   ExWrapper's file now -- and made again when the existing one is not an
+   executable image (an earlier install that crashed before its copy reached
+   the disk left backups of zeros). It is taken from system32 only while
+   system32 holds Windows' own copy; an invalid backup that cannot be made
+   again is deleted, so it is never restored. FALSE only when a backup was
+   needed and could not be written (no disk space): nothing has changed then. */
+static BOOL KeepValidBackup(const WCHAR *systemPath, const WCHAR *backupPath, const WCHAR *fileName)
+{
+    if (FileExists(backupPath) && FileIsExecutableImage(backupPath)) return TRUE;   /* kept from before */
+    SetFileAttributesW(backupPath, FILE_ATTRIBUTE_NORMAL);
+    if (!FileExists(systemPath)) {                       /* a file Windows does not have: no original */
+        DeleteFileW(backupPath);
+        return TRUE;
+    }
+    if (!FileIsExecutableImage(systemPath) || FileIsExWrappers(systemPath, fileName)) {
+        if (FileExists(backupPath)) {
+            TrustLog("backup: an invalid backup was deleted (no original of Windows' to make it again)");
+            DeleteFileW(backupPath);
+        }
+        return TRUE;
+    }
+    return RefreshBackupDurably(systemPath, backupPath);
+}
+
+/* Replacing protected system files is done as a SET (all of the system DLLs
+   ExWrapper augments, or all of the Windows Installer 4.5 binaries): every
+   file of the set is PREPARED before any is COMMITTED, so a full disk or a
+   locked file stops the set with nothing changed -- never half of it in
+   place. (A full disk once left a user's machine with five system DLLs
+   augmented, the rest Windows' own, and three files of zeros: B42.)
+
+   PrepareSystemFile -- the only step that needs disk space: the backup of
+   Windows' own copy (KeepValidBackup) and the new copy staged beside its
+   target ("<file>.exnew", StageReplacement, flushed to the disk). Nothing
+   visible changes.
+
+   CommitSystemFile -- renames, and the WFP cache copy: first WFP's own cache
+   (dllcache) gets the new copy -- at once, or, for the two cache copies WFP
+   holds open (ntdll.dll, kernel32.dll), by one queued move at the restart,
+   before WFP starts (UpdateDllCache) -- so WFP's restore source is the new
+   file; then system32's copy is swapped LIVE (CommitReplacement): the
+   current file renamed aside, the staged copy renamed into its name. NTFS
+   lets a mapped image be renamed, so this works for ntdll.dll and
+   kernel32.dll as for any DLL; running processes keep the images they have,
+   and new ones too until the restart (the KnownDLLs sections and the kernel's
+   own ntdll section are made at boot), so the new files take effect together
+   at the restart. Windows File Protection accepts them -- this installation's
+   catalog lists them (Section 10d) -- and its watcher is stopped for this
+   session first (WfpStopWatcher).
+
+   Earlier versions deferred the system32 swap of a file whose cache copy WFP
+   holds open to the restart, as "rename the target aside, move the staged
+   copy in, delete the aside copy" -- three queued operations that, worked
+   through twice after a crash, deleted the file (B42). Every operation this
+   installer queues now is a single move of a staged copy or a delete. */
+static BOOL PrepareSystemFile(const WCHAR *source, const WCHAR *sysName)
 {
     static WCHAR dstSys[520], backup[520];
-    BOOL cacheReady;
     PathJoin(dstSys, g_sysDir, sysName);
     PathJoin(backup, g_backupDir, sysName);
+    if (!KeepValidBackup(dstSys, backup, sysName)) return FALSE;
+    return StageReplacement(source, dstSys);
+}
 
-    /* Back up the current (stock) system file, once. */
-    if (FileExists(dstSys) && !FileExists(backup)) {
-        if (!CopyFileW(dstSys, backup, FALSE)) return FALSE;
-    }
+static void DiscardSystemFile(const WCHAR *sysName)
+{
+    static WCHAR dstSys[520];
+    PathJoin(dstSys, g_sysDir, sysName);
+    DiscardReplacement(dstSys);
+}
 
-    cacheReady = UpdateDllCache(srcNew, sysName);
-    if (cacheReady) {
-        /* Cache holds the augmented copy now: a live rename-aside is safe. */
-        if (!CopyOne(srcNew, dstSys)) return FALSE;
-    } else {
-        /* Cache only augmented at boot: defer the live swap to boot as well, so
-           WFP never restores the live file from the still-stock cache. */
-        if (!SchedulePendingReplaceAside(dstSys, srcNew)) return FALSE;
+static BOOL CommitSystemFile(const WCHAR *source, const WCHAR *sysName)
+{
+    static WCHAR dstSys[520];
+    PathJoin(dstSys, g_sysDir, sysName);
+    UpdateDllCache(source, sysName);            /* now, or one queued move at the restart */
+    if (!CommitReplacement(dstSys)) {
+        DiscardReplacement(dstSys);
+        return FALSE;
     }
-    g_rebootNeeded = TRUE;          /* the augmented KnownDLL maps at next boot */
+    g_rebootNeeded = TRUE;                      /* the new images map at the next boot */
     return TRUE;
 }
 
@@ -1632,14 +1772,15 @@ static BOOL InstallRootCertificate(const BYTE *certificate, DWORD certificateByt
 }
 
 /* Write a whole buffer to a file, replacing any existing one. Returns TRUE iff
-   every byte was written. */
+   every byte was written and is on the disk (see CopyFileDurably: a file
+   whose data never left the cache reads back as zeros after a crash). */
 static BOOL WriteWholeFile(const WCHAR *path, const unsigned char *data, DWORD len)
 {
     HANDLE h; DWORD wrote = 0; BOOL ok;
     SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
     h = CreateFileW(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
     if (h == INVALID_HANDLE_VALUE) return FALSE;
-    ok = WriteFile(h, data, len, &wrote, 0) && wrote == len;
+    ok = WriteFile(h, data, len, &wrote, 0) && wrote == len && FlushFileBuffers(h);
     CloseHandle(h);
     return ok;
 }
@@ -1857,7 +1998,10 @@ static DWORD RunTool(const WCHAR *toolName, const WCHAR *argTail, DWORD timeoutM
 static BOOL GetFileVersion4(const WCHAR *path, unsigned *major, unsigned *minor,
                             unsigned *build, unsigned *revision)
 {
-    static BYTE buf[16384];
+    /* A version resource's blocks are DWORD-aligned from its start, and
+       VerQueryValueW aligns the addresses it walks: the buffer starts on a
+       DWORD boundary (the union), as the resource did in its file. */
+    static union { DWORD alignment; BYTE bytes[16384]; } buf;
     DWORD handle = 0, size;
     void *fixed = 0; UINT flen = 0;
     VS_FIXEDFILEINFO *vi;
@@ -1865,8 +2009,8 @@ static BOOL GetFileVersion4(const WCHAR *path, unsigned *major, unsigned *minor,
     *major = *minor = *build = *revision = 0;
     size = GetFileVersionInfoSizeW(path, &handle);
     if (size == 0 || size > sizeof(buf)) return FALSE;
-    if (!GetFileVersionInfoW(path, 0, size, buf)) return FALSE;
-    if (!VerQueryValueW(buf, L"\\", &fixed, &flen) || fixed == 0) return FALSE;
+    if (!GetFileVersionInfoW(path, 0, size, buf.bytes)) return FALSE;
+    if (!VerQueryValueW(buf.bytes, L"\\", &fixed, &flen) || fixed == 0) return FALSE;
     vi = (VS_FIXEDFILEINFO *)fixed;
     *major    = (vi->dwFileVersionMS >> 16) & 0xFFFF;
     *minor    =  vi->dwFileVersionMS        & 0xFFFF;
@@ -2835,6 +2979,7 @@ typedef struct _XP_PROTECTED_REPLACEMENT {
     WCHAR Name[64];
     WCHAR Source[520];
     BOOL  Hashed;
+    BOOL  Prepared;          /* backed up and staged beside its target (Section 10d) */
 } XP_PROTECTED_REPLACEMENT;
 static XP_PROTECTED_REPLACEMENT g_xpProtectedReplacements[XP_PROTECTED_REPLACEMENT_COUNT];
 static unsigned int             g_xpProtectedReplacementCount;
@@ -3770,8 +3915,12 @@ static void RemoveXpSystemFiles(void)
        store (its thumbprint into the install record, "SysAugRoot", so the
        uninstaller and the next upgrade remove exactly it), the catalog into
        the catalog store as exwrapsys.cat;
-    3. each staged DLL then replaces the system32 file exactly as before
-       (ReplaceSystemDll: WFP cache, live rename-aside or boot-time swap).
+    3. the staged DLLs replace the system32 files as one set: every file is
+       prepared first -- its original backed up, the new copy staged beside
+       its target, both flushed to the disk -- and only when all are prepared
+       is any committed (WFP's cache copy, then the live rename-aside:
+       PrepareSystemFile / CommitSystemFile, Section 5). A file that cannot
+       be prepared leaves Windows' own files in place, all of them.
   The staged copies stay in <install dir>\sysaug: they are what was installed
   on this machine (the acceptance test compares system32 with them).
 ===========================================================================*/
@@ -3787,6 +3936,9 @@ typedef struct _SYSAUG_DLL {
     EXA_UINT32 base;         /* the staged image's ImageBase (step 1b may move it) */
     EXA_UINT32 size;         /* ...and its SizeOfImage                             */
     EXA_UINT32 originalSize; /* the original's SizeOfImage: what Windows laid out  */
+    WCHAR source[520];       /* what goes into system32: the staged augmentation,
+                                or Windows' original back from the backups        */
+    BOOL  prepared;          /* backed up and staged beside its target (step 3a)  */
 } SYSAUG_DLL;
 
 /* Step 1b: the preferred ranges of the system directory's DLL images. */
@@ -3981,9 +4133,11 @@ static BOOL StageAugmentedDll(SYSAUG_DLL *dll, const char *recipeName, const BYT
         }
     } else if (augmentation == 0) {
         /* Windows' own file (maybe newer than an earlier backup): it is the
-           original from now on -- the file the uninstaller restores. */
-        SetFileAttributesW(backupPath, FILE_ATTRIBUTE_NORMAL);
-        if (!CopyFileW(systemPath, backupPath, FALSE)) {
+           original from now on -- the file the uninstaller restores. The new
+           backup is written beside the old one and renamed over it only once
+           it is on the disk, so a copy that fails (no disk space) leaves the
+           earlier backup as it was. */
+        if (!RefreshBackupDurably(systemPath, backupPath)) {
             SysAugLog(dll->name, "cannot back up the original", 0);
             FreeFileData(image);
             return FALSE;
@@ -4299,7 +4453,7 @@ static void AugmentSystemDlls(HKEY record)
     BYTE *recipe = 0;
     DWORD recipeSize = 0;
     unsigned int dllCount = 0, stagedCount = 0, replacedCount = 0, index, i;
-    BOOL trusted;
+    BOOL trusted, allPrepared = TRUE;
 
     g_sysAugComplete = FALSE;
     PathJoin(recipePath, g_mediaDir, L"sysaug");
@@ -4371,22 +4525,67 @@ static void AugmentSystemDlls(HKEY record)
        Section 6b on what the installer does to WFP, and what it no longer
        does). */
     WfpStopWatcher();
+
+    /* 3a. Prepare the whole set -- every system DLL that has a trusted
+       augmentation (or, where none could be made, an earlier ExWrapper's
+       augmentation going back to Windows' original), and Windows XP's copies
+       of the protected files the payload replaces (3b below) -- before any
+       of them is put in place. Preparing is the only step that needs disk
+       space; one that fails stops the whole set with nothing changed. */
     for (i = 0; i < dllCount; i++) {
-        static WCHAR stagePath[520];
+        SYSAUG_DLL *dll = &g_sysAugDlls[i];
+        dll->source[0] = 0;
+        dll->prepared = FALSE;
+        if (dll->staged && trusted) {
+            PathJoin(dll->source, stageDir, dll->name);
+        } else if (dll->wasAugmented) {
+            PathJoin(backupPath, g_backupDir, dll->name);
+            if (FileIsExecutableImage(backupPath)) WCopy(dll->source, backupPath);
+        }
+        if (!dll->source[0]) continue;
+        dll->prepared = PrepareSystemFile(dll->source, dll->name);
+        if (!dll->prepared) {
+            SysAugLog(dll->name, "cannot be prepared (backup and staged copy); nothing is replaced", 0);
+            allPrepared = FALSE;
+            break;
+        }
+        Pump();
+    }
+    for (i = 0; allPrepared && i < g_xpProtectedReplacementCount; i++) {
+        XP_PROTECTED_REPLACEMENT *replacement = &g_xpProtectedReplacements[i];
+        replacement->Prepared = replacement->Hashed && trusted &&
+                                PrepareSystemFile(replacement->Source, replacement->Name);
+        if (replacement->Hashed && trusted && !replacement->Prepared) {
+            SysAugLog(replacement->Name, "cannot be prepared (backup and staged copy); nothing is replaced", 0);
+            allPrepared = FALSE;
+        }
+    }
+    if (!allPrepared) {
+        /* Take every staged copy back: Windows keeps all of its own files. */
+        for (i = 0; i < dllCount; i++) {
+            if (g_sysAugDlls[i].prepared) DiscardSystemFile(g_sysAugDlls[i].name);
+            g_sysAugDlls[i].prepared = FALSE;
+        }
+        for (i = 0; i < g_xpProtectedReplacementCount; i++) {
+            if (g_xpProtectedReplacements[i].Prepared) DiscardSystemFile(g_xpProtectedReplacements[i].Name);
+            g_xpProtectedReplacements[i].Prepared = FALSE;
+        }
+    }
+
+    /* 3c. Commit the set: WFP's cache copy, then the live rename-aside. */
+    for (i = 0; i < dllCount; i++) {
         SYSAUG_DLL *dll = &g_sysAugDlls[i];
         BOOL ok = FALSE;
         ULONG p = 0;
-        if (dll->staged && trusted) {
-            PathJoin(stagePath, stageDir, dll->name);
-            ok = ReplaceSystemDll(stagePath, dll->name);
-        } else if (dll->wasAugmented) {
-            PathJoin(backupPath, g_backupDir, dll->name);
-            if (FileExists(backupPath) && ReplaceSystemDll(backupPath, dll->name))
+        if (dll->prepared) {
+            ok = CommitSystemFile(dll->source, dll->name);
+            if (ok && !(dll->staged && trusted)) {
                 SysAugLog(dll->name, "Windows' own original restored", 0);
-        }
-        if (ok) {
-            if (record) RegRecordItem(record, "Replaced", (int)replacedCount, dll->name);
-            replacedCount++;
+                ok = FALSE;                         /* restored, not augmented: still a problem */
+            } else if (ok) {
+                if (record) RegRecordItem(record, "Replaced", (int)replacedCount, dll->name);
+                replacedCount++;
+            }
         }
         WAppendAscii(g_line, &p, "   ");
         WAppend(g_line, &p, dll->name);
@@ -4397,14 +4596,14 @@ static void AugmentSystemDlls(HKEY record)
     }
     g_sysAugComplete = dllCount > 0 && replacedCount == dllCount && trusted;
 
-    /* 3b. The protected files the payload replaces, the same way and only
-       with the same trust. Each is recorded with its fingerprint -- the
-       uninstall puts Windows' own copy back only while system32 still holds
-       this very file (BackupStillApplies) -- and registered after the restart
-       that puts it in place, as Windows XP's wmp.inf registers it. */
+    /* 3b. The protected files the payload replaces, committed with the set
+       and only with the same trust. Each is recorded with its fingerprint --
+       the uninstall puts Windows' own copy back only while system32 still
+       holds this very file (BackupStillApplies) -- and registered after the
+       restart that puts it in place, as Windows XP's wmp.inf registers it. */
     for (i = 0; i < g_xpProtectedReplacementCount; i++) {
         XP_PROTECTED_REPLACEMENT *replacement = &g_xpProtectedReplacements[i];
-        BOOL ok = replacement->Hashed && trusted && ReplaceSystemDll(replacement->Source, replacement->Name);
+        BOOL ok = replacement->Prepared && CommitSystemFile(replacement->Source, replacement->Name);
         if (ok) {
             RecordInstalledFingerprint(record, replacement->Name, replacement->Source);
             if (record) RegRecordItem(record, "Replaced", (int)replacedCount, replacement->Name);
@@ -4628,11 +4827,16 @@ static void RemoveNetworkLocationAwareness(void)
   file in place as for any file in use -- the running one renamed aside and
   deleted at the restart -- and the new driver runs from the restart.
 
-  A service of that name counts as ExWrapper's only when an earlier
-  installation recorded it ("KernelDriver" in the install record); another
-  program's is left alone. The uninstall stops ExWrapper's driver, deletes
-  its service and removes the file (at the restart, should Windows still hold
-  it). A driver that cannot be stopped is first set to SERVICE_DISABLED: the
+  A service of that name counts as ExWrapper's when an earlier installation
+  recorded it ("KernelDriver" in the install record) -- or, the record
+  aside, when it is the very service this installer creates: a kernel
+  driver with ExWrapper's display name and image path. An install that
+  stopped part-way (a crash, DEFERRED_LOWLEVEL.md B42) leaves its service
+  without the record's entry, and a Recovery Console "disable ExNtos" may
+  have disabled it since; Setup then makes it a boot driver again. Any other
+  program's service of that name is left alone. The uninstall stops
+  ExWrapper's driver, deletes its service and removes the file (at the
+  restart, should Windows still hold it). A driver that cannot be stopped is first set to SERVICE_DISABLED: the
   OS loader starts boot drivers itself, before the service control manager
   deletes a service marked for deletion, so without that the restart would
   load it once more and keep its file from being deleted.
@@ -4689,10 +4893,31 @@ static BOOL StopKernelDriver(HANDLE service)
     return FALSE;
 }
 
+/* Is the existing ExNtos service ExWrapper's own (see above)? The buffer
+   QueryServiceConfigW fills must be aligned as the structure is: the RPC
+   runtime puts the structure at the next aligned address while advapi32
+   reads it -- and turns its string offsets into pointers -- from the address
+   it was given, so a byte buffer at an odd place crashes inside advapi32
+   (it did: lab session 47, the stopped install's service). */
+static BOOL KernelDriverServiceIsExWrappers(HANDLE service)
+{
+    static union {
+        QUERY_SERVICE_CONFIGW config;               /* the structure's own alignment */
+        BYTE                  bytes[4096];          /* room for its strings after it  */
+    } configBuffer;
+    QUERY_SERVICE_CONFIGW *config = &configBuffer.config;
+    DWORD bytesNeeded = 0;
+    if (RegGetExWrapperDword(L"KernelDriver") == 1) return TRUE;
+    if (!QueryServiceConfigW(service, config, sizeof(configBuffer), &bytesNeeded)) return FALSE;
+    return config->dwServiceType == SERVICE_KERNEL_DRIVER_ &&
+           config->lpDisplayName != 0 && WSameText(config->lpDisplayName, EXNTOS_DISPLAY_NAME) &&
+           config->lpBinaryPathName != 0 && WSameFileName(config->lpBinaryPathName, EXNTOS_IMAGE_PATH);
+}
+
 static void InstallKernelDriver(HKEY record)
 {
     static WCHAR source[520], mediaDrivers[520], target[520];
-    BOOL ours = RegGetExWrapperDword(L"KernelDriver") == 1;
+    BOOL ours = FALSE;
     BOOL copied, running = FALSE;
     HANDLE manager, service;
 
@@ -4704,6 +4929,7 @@ static void InstallKernelDriver(HKEY record)
     manager = OpenSCManagerW(0, 0, SC_MANAGER_ALL_ACCESS_);
     if (manager == 0) { LogResult(EX_STR_V_KERNEL_FEATURES, FALSE); return; }
     service = OpenServiceW(manager, EXNTOS_SERVICE_NAME, SERVICE_ALL_ACCESS_);
+    if (service != 0) ours = KernelDriverServiceIsExWrappers(service);
     if (service != 0 && !ours) {
         TrustLog("kernel driver: a service named ExNtos belongs to another program; kept");
         CloseServiceHandle(service);
@@ -5973,6 +6199,215 @@ static void RemoveMsiLanguageResources(void)
 }
 
 /*===========================================================================
+  Section 10m -- prerequisite: enough free disk space.
+
+  An install that runs out of disk space part-way is the one that hurts. A
+  user's machine had 4.4 MB free when Setup started: copies failed one after
+  another, the files written last before Windows stopped were never flushed
+  (system32's winspool.drv and the Windows Media DRM client came back as
+  zeros), and a restart-time swap worked through twice deleted rpcrt4.dll --
+  a Windows that no longer started (DEFERRED_LOWLEVEL.md B42). Setup now
+  measures before it changes anything (the entry point, before the first
+  step, with the other prerequisites; uninstall is exempt -- it frees space,
+  and its one step that needs any fails with nothing changed).
+
+  What an install can need, at most:
+    * on the volume of the Windows directory: every file of the package,
+      once -- the modules, Windows XP's files and assemblies, InkBall and
+      Windows Installer 4.5 go to system32, to WinSxS and to the install
+      directory -- plus a second copy of each system file Setup replaces
+      (system32 keeps Windows' own copy, renamed aside, until the restart
+      deletes it), plus EXWRAP_SYSTEM_VOLUME_RESERVE for Windows itself: the
+      paging file, the registry hives, the event logs and the restart's own
+      work need room too;
+    * on the volume of the install directory: two copies of each system
+      file Setup replaces -- Windows' original, backed up for the
+      uninstaller, and the augmented copy staged in <install dir>\sysaug;
+  added up when both are the same volume. Every file is counted in whole
+  clusters of EXWRAP_CLUSTER_BYTES (NTFS's usual cluster, and FAT32's on
+  volumes Windows 2000 formats up to 8 GB). The system files counted are all
+  the installer may replace: the DLLs the package's recipe names, the
+  Windows Installer 4.5 binaries and the Windows Media DRM client. An
+  upgrade reuses much of that space, so for an upgrade the figure is an
+  upper bound -- deliberately: a few megabytes asked for too many cost far
+  less than one too few.
+===========================================================================*/
+#define EXWRAP_CLUSTER_BYTES          4096ull
+#define EXWRAP_SYSTEM_VOLUME_RESERVE  (64ull << 20)   /* left to Windows itself       */
+#define EXWRAP_AUGMENTATION_GROWTH    (64ull << 10)   /* an augmented DLL's appended
+                                                         section: about 20 KB at most
+                                                         today (kernel32, msvcrt)    */
+#define EXWRAP_FOLDER_DEPTH_LIMIT     8u              /* the package nests 3 deep     */
+#define EXWRAP_BYTES_PER_MEGABYTE     (1ull << 20)
+
+/* `bytes` in whole clusters. */
+static ULONGLONG BytesInClusters(ULONGLONG bytes)
+{
+    return (bytes + EXWRAP_CLUSTER_BYTES - 1) / EXWRAP_CLUSTER_BYTES * EXWRAP_CLUSTER_BYTES;
+}
+
+/* Every file under `folder`, each in whole clusters. */
+static ULONGLONG FolderBytes(const WCHAR *folder, unsigned depth)
+{
+    WCHAR pattern[520], child[520];
+    WIN32_FIND_DATAW found;
+    HANDLE find;
+    ULONGLONG total = 0;
+    if (depth > EXWRAP_FOLDER_DEPTH_LIMIT) return 0;
+    PathJoin(pattern, folder, L"*");
+    find = FindFirstFileW(pattern, &found);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (found.cFileName[0] == '.' &&
+            (found.cFileName[1] == 0 || (found.cFileName[1] == '.' && found.cFileName[2] == 0)))
+            continue;
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            PathJoin(child, folder, found.cFileName);
+            total += FolderBytes(child, depth + 1);
+        } else {
+            total += BytesInClusters(((ULONGLONG)found.nFileSizeHigh << 32) | found.nFileSizeLow);
+        }
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+    return total;
+}
+
+/* system32's `fileName`, in whole clusters (0 when Windows has none). */
+static ULONGLONG SystemFileBytes(const WCHAR *fileName)
+{
+    WCHAR path[520];
+    WIN32_FIND_DATAW found;
+    HANDLE find;
+    ULONGLONG bytes;
+    PathJoin(path, g_sysDir, fileName);
+    find = FindFirstFileW(path, &found);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    FindClose(find);
+    bytes = ((ULONGLONG)found.nFileSizeHigh << 32) | found.nFileSizeLow;
+    return BytesInClusters(bytes);
+}
+
+/* The system files the install may replace (one copy of each, as system32
+   holds them now): the recipe's DLLs (Section 10d), the Windows Installer
+   4.5 binaries (Step 6) and the Windows Media DRM client (Section 10c). The
+   augmented copies are larger by their appended section;
+   EXWRAP_AUGMENTATION_GROWTH per DLL covers that. */
+static ULONGLONG ReplacedSystemFileBytes(void)
+{
+    static WCHAR recipePath[520];
+    static char recipeName[64];
+    WCHAR dllName[64];
+    BYTE *recipe = 0;
+    DWORD recipeSize = 0;
+    ULONGLONG total = 0;
+    unsigned int index, i;
+    PathJoin(recipePath, g_mediaDir, L"sysaug");
+    PathJoin(recipePath, recipePath, L"sysdlls.recipe");
+    if (ReadFileData(recipePath, &recipe, &recipeSize)) {
+        for (index = 0; index < SYSAUG_MAX_DLLS &&
+                        ExAugmentRecipeDll((const char *)recipe, recipeSize, index, recipeName, sizeof(recipeName));
+             index++) {
+            for (i = 0; recipeName[i] && i < 63; i++) dllName[i] = (WCHAR)(BYTE)recipeName[i];
+            dllName[i] = 0;
+            total += SystemFileBytes(dllName) + EXWRAP_AUGMENTATION_GROWTH;
+        }
+        FreeFileData(recipe);
+    }
+    for (i = 0; i < MSI45_BINARY_COUNT; i++) total += SystemFileBytes(kMsiBins[i]);
+    for (i = 0; i < XP_PROTECTED_REPLACEMENT_COUNT; i++) total += SystemFileBytes(kXpProtectedReplacementFiles[i]);
+    return total;
+}
+
+/* The root of the volume holding `path` ("C:\", or a mounted folder), found
+   from the nearest folder of the path that exists -- the install directory
+   does not exist before the first install. */
+static BOOL VolumeRootOf(const WCHAR *path, WCHAR *root)
+{
+    WCHAR existing[520];
+    ULONG length;
+    WCopy(existing, path);
+    while (!DirExists(existing)) {
+        length = WLen(existing);
+        while (length > 0 && existing[length - 1] != '\\') length--;
+        if (length <= 3) break;                   /* "X:\" -- or a path with no folder left */
+        existing[length - 1] = 0;
+    }
+    return GetVolumePathNameW(existing, root, 520) && root[0];
+}
+
+/* Is there room for the install? FALSE, with the volume that is short and
+   both figures, when there is not; TRUE also when the free space cannot be
+   read at all (a volume that answers nothing is not refused on a guess --
+   the install's own steps still fail safe, Section 5). */
+static BOOL DiskSpaceIsEnough(WCHAR *shortVolume, ULONGLONG *neededBytes, ULONGLONG *freeBytes)
+{
+    static WCHAR systemRoot[520], installRoot[520];
+    ULONGLONG replacedBytes, systemNeed, installNeed, freeToCaller, totalBytes, totalFree;
+
+    replacedBytes = ReplacedSystemFileBytes();
+    systemNeed  = FolderBytes(g_mediaDir, 0) + replacedBytes + EXWRAP_SYSTEM_VOLUME_RESERVE;
+    installNeed = 2 * replacedBytes;
+    if (!VolumeRootOf(g_sysDir, systemRoot)) return TRUE;
+    if (!VolumeRootOf(g_installDir, installRoot)) WCopy(installRoot, systemRoot);
+
+    if (WSameFileName(systemRoot, installRoot)) {
+        systemNeed += installNeed;
+        installNeed = 0;
+    }
+    if (GetDiskFreeSpaceExW(systemRoot, &freeToCaller, &totalBytes, &totalFree) && freeToCaller < systemNeed) {
+        WCopy(shortVolume, systemRoot);
+        *neededBytes = systemNeed;
+        *freeBytes = freeToCaller;
+        return FALSE;
+    }
+    if (installNeed != 0 &&
+        GetDiskFreeSpaceExW(installRoot, &freeToCaller, &totalBytes, &totalFree) && freeToCaller < installNeed) {
+        WCopy(shortVolume, installRoot);
+        *neededBytes = installNeed;
+        *freeBytes = freeToCaller;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* A localized message with its "%1".."%9" placeholders replaced by
+   `values` (EX_STR_NEED_DISK_SPACE: the drive, then two numbers). */
+static void ExpandPlaceholders(WCHAR *out, ULONG capacity, const WCHAR *pattern,
+                               const WCHAR *const *values, unsigned valueCount)
+{
+    ULONG at = 0, i;
+    const WCHAR *value;
+    for (i = 0; pattern[i] && at + 1 < capacity; i++) {
+        if (pattern[i] == '%' && pattern[i + 1] >= '1' && pattern[i + 1] <= '9' &&
+            (unsigned)(pattern[i + 1] - '1') < valueCount) {
+            for (value = values[pattern[i + 1] - '1']; *value && at + 1 < capacity; value++) out[at++] = *value;
+            i++;
+            continue;
+        }
+        out[at++] = pattern[i];
+    }
+    out[at] = 0;
+}
+
+/* The prerequisite as the entry point applies it: the message when space is
+   short (into `message`), nothing when there is enough. */
+static BOOL DiskSpaceMessage(WCHAR *message, ULONG capacity)
+{
+    static WCHAR volume[520], neededText[24], freeText[24];
+    ULONGLONG needed = 0, available = 0, neededMegabytes, freeMegabytes;
+    const WCHAR *values[3];
+    ULONG p;
+    if (DiskSpaceIsEnough(volume, &needed, &available)) return FALSE;
+    neededMegabytes = (needed + EXWRAP_BYTES_PER_MEGABYTE - 1) / EXWRAP_BYTES_PER_MEGABYTE;
+    freeMegabytes = available / EXWRAP_BYTES_PER_MEGABYTE;
+    p = 0; WAppendUInt(neededText, &p, (unsigned)neededMegabytes);
+    p = 0; WAppendUInt(freeText, &p, (unsigned)freeMegabytes);
+    values[0] = volume; values[1] = neededText; values[2] = freeText;
+    ExpandPlaceholders(message, capacity, ExLangGet(EX_STR_NEED_DISK_SPACE), values, 3);
+    return TRUE;
+}
+
+/*===========================================================================
   Section 11 -- the install sequence.
 ===========================================================================*/
 /* The progress bar's steps: one ProgressStep() each in DoInstall. */
@@ -6178,30 +6613,39 @@ static void DoInstall(void)
         RunTool(L"ExCompatCfg.exe", L"/relax msiexec.exe", 20000);
 
         PathJoin(msiFolder, g_mediaDir, L"msi45");
-        for (bi = 0; bi < MSI45_BINARY_COUNT; bi++) {
-            PathJoin(src, msiFolder, kMsiBins[bi]);
-            if (FileExists(src)) {
-                /* Back up the in-box file, then copy the 4.5 binary straight into
-                   system32. These are NOT KnownDLLs and are not in use on a clean
-                   install (the Windows Installer service is stopped), so a direct
-                   copy lands 4.5 on disk at once; CopyOne falls back to a
-                   reboot-time swap only if a file is genuinely locked. (They still
-                   need the restart that activates the augmented system DLLs they
-                   import before the 4.5 engine can run.) */
-                static WCHAR dstSys[520], backup[520];
+
+        /* The 4.5 binaries replace the in-box Windows Installer as ONE set:
+           a msi.dll of one version with a msiexec.exe of another is a Windows
+           Installer that installs nothing (a full disk once left exactly that
+           in the lab, B42). So every binary is prepared first -- the in-box
+           file backed up once, the 4.5 copy staged beside it, both on the
+           disk (PrepareSystemFile) -- and only when all are prepared is any
+           committed: WFP's cache copy (these are protected files; otherwise
+           WFP puts the in-box binary back after the restart), then the live
+           rename-aside (CommitSystemFile, Section 5). They are not in use
+           during setup (the Windows Installer service is stopped); the 4.5
+           engine runs after the restart that activates the augmented system
+           DLLs it imports. */
+        {
+            BOOL present[MSI45_BINARY_COUNT];
+            BOOL prepared[MSI45_BINARY_COUNT];
+            BOOL allPrepared = TRUE;
+            for (bi = 0; bi < MSI45_BINARY_COUNT; bi++) {
+                PathJoin(src, msiFolder, kMsiBins[bi]);
+                present[bi] = FileExists(src);
+                prepared[bi] = present[bi] && allPrepared && PrepareSystemFile(src, kMsiBins[bi]);
+                if (present[bi] && !prepared[bi]) allPrepared = FALSE;
+            }
+            if (!allPrepared) {
+                for (bi = 0; bi < MSI45_BINARY_COUNT; bi++)
+                    if (prepared[bi]) DiscardSystemFile(kMsiBins[bi]);
+                TrustLog("msi45: a binary cannot be prepared (backup and staged copy); the in-box Windows Installer stays");
+            }
+            for (bi = 0; bi < MSI45_BINARY_COUNT; bi++) {
                 BOOL ok;
-                PathJoin(dstSys, g_sysDir, kMsiBins[bi]);
-                PathJoin(backup, g_backupDir, kMsiBins[bi]);
-                if (FileExists(dstSys) && !FileExists(backup))
-                    CopyFileW(dstSys, backup, FALSE);     /* preserve the original */
-                /* msi.dll and friends are WFP-protected too, so refresh the WFP
-                   cache copy as well -- otherwise WFP restores the in-box 2.0
-                   binary over our 4.5 one after the restart. If the cache copy is
-                   locked by WFP, defer the live swap to boot (as for ntdll). */
-                if (UpdateDllCache(src, kMsiBins[bi]))
-                    ok = CopyOne(src, dstSys);
-                else
-                    ok = SchedulePendingReplaceAside(dstSys, src);
+                if (!present[bi]) continue;
+                PathJoin(src, msiFolder, kMsiBins[bi]);
+                ok = allPrepared && CommitSystemFile(src, kMsiBins[bi]);
                 if (ok) RecordInstalledFingerprint(rec, kMsiBins[bi], src);
                 {
                     ULONG p = 0;
@@ -6241,7 +6685,8 @@ static void DoInstall(void)
                 }
             }
         } else {
-            /* The 4.5 binaries were not on the media: say so plainly. */
+            /* The 4.5 binaries were not on the media, or could not all be
+               prepared (the in-box Windows Installer stays whole): say so. */
             LogResult(EX_STR_V_MSI45, FALSE);
         }
 
@@ -6476,9 +6921,28 @@ static void ReplaceAugmentedCacheCopy(const WCHAR *fileName, const WCHAR *restor
     if (augmented) UpdateDllCacheStagedIn(systemPath, fileName, restoreDir);
 }
 
+/* A backup that is not an executable image -- an install that crashed
+   before its copy reached the disk left backups of zeros (B42) -- is never
+   put back. Windows' original may still be WFP's cache copy: when that copy
+   is a valid image and not ExWrapper's, the backup is made again from it. */
+static BOOL RepairBackupFromCache(const WCHAR *fileName, const WCHAR *backupPath)
+{
+    static WCHAR cacheDir[520], cachePath[520];
+    PathJoin(cacheDir, g_sysDir, L"dllcache");
+    PathJoin(cachePath, cacheDir, fileName);
+    if (!FileIsExecutableImage(cachePath) || FileIsExWrappers(cachePath, fileName)) return FALSE;
+    if (!RefreshBackupDurably(cachePath, backupPath)) return FALSE;
+    TrustLog("backup: a damaged backup was made again from WFP's cache copy");
+    return TRUE;
+}
+
 /* Step 1: stage Windows' own copy of every replaced file beside its system32
    target ("<file>.exnew", StageReplacement) -- every backup that still applies
-   (BackupStillApplies); a stale one is only noted. Returns TRUE when every
+   (BackupStillApplies); a stale one is only noted. A damaged backup (not an
+   executable image) is never staged: it is made again from WFP's cache copy
+   when that is Windows' own; failing that, system32's file stays where it is
+   (noted as stale) -- unless system32 holds ExWrapper's file, which cannot
+   go without Windows' copy, and then the step fails. Returns TRUE when every
    backup is staged (or there are none); on failure every copy staged so far
    is taken back, so nothing has changed. */
 static BOOL StageWindowsFiles(void)
@@ -6507,6 +6971,16 @@ static BOOL StageWindowsFiles(void)
             }
             PathJoin(backup, g_backupDir, found.cFileName);
             PathJoin(target, g_sysDir, found.cFileName);
+            if (!FileIsExecutableImage(backup) && !RepairBackupFromCache(found.cFileName, backup)) {
+                if (FileIsExWrappers(target, found.cFileName)) {
+                    TrustLog("backup: damaged, and system32 holds ExWrapper's file: Windows' copy is lost");
+                    LogFileResult(found.cFileName, FALSE);
+                    ok = FALSE;
+                    break;
+                }
+                WCopy(g_staleBackupNames[g_staleBackupCount++], found.cFileName);   /* the damaged backup goes */
+                continue;
+            }
             if (!StageReplacement(backup, target)) {
                 LogFileResult(found.cFileName, FALSE);
                 ok = FALSE;
@@ -7057,6 +7531,24 @@ void start(void)
                         ExLangGet(EX_STR_SETUP_TITLE), MB_OK | MB_ICONERROR);
         }
         ExitProcess(7);   /* distinct "Internet Explorer 6 SP1 missing" code; nothing installed */
+    }
+
+    /* ---- Prerequisite gate: enough free disk space (Section 10m). Same rules:
+       measured before anything is touched, silent and GUI alike, uninstall
+       exempt. ---- */
+    if (!g_uninstall) {
+        static WCHAR spaceMessage[1024];
+        if (DiskSpaceMessage(spaceMessage, sizeof(spaceMessage) / sizeof(spaceMessage[0]))) {
+            if (g_silent) {
+                OpenSerialTranscript();
+                LogAppend(spaceMessage);
+                if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
+            } else {
+                MessageBoxW(0, spaceMessage, ExLangGet(EX_STR_SETUP_TITLE), MB_OK | MB_ICONERROR);
+            }
+            CloseSetupLog();
+            ExitProcess(8);   /* distinct "not enough disk space" code; nothing installed */
+        }
     }
 
     if (g_silent) {

@@ -420,6 +420,12 @@
 # Usage:
 #   build-exwdata.sh [--output IMAGE] [--size-gib N] [--trace-exadvapi]
 #   build-exwdata.sh --refresh BASE_IMAGE [--output IMAGE] [--trace-exadvapi]
+#   build-exwdata.sh --refresh BASE_IMAGE --in-place --output COPY [--trace-exadvapi]
+#     COPY already holds BASE's contents and is refreshed where it is -- for
+#     instance a qcow2 overlay of BASE exported as a raw file through FUSE
+#     (qemu-storage-daemon ... --export type=fuse,mountpoint=COPY,writable=on),
+#     which stores only what the refresh and the run change instead of a
+#     second copy of the Office installation (about 2.4 GB).
 # Inputs (override with environment variables):
 #   EXW_PACKAGE_DIR    default: <repo>/dist/ExWrapperSetup
 #   EXW_OFFICE_DIR     default: /home/claude/vm/media/office/OFF
@@ -436,6 +442,7 @@ OUTPUT_IMAGE="/home/claude/vm/exwdata.img"
 IMAGE_SIZE_GIB=6
 STAGE_TRACE_EXADVAPI=0
 REFRESH_BASE_IMAGE=""
+REFRESH_IN_PLACE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -443,6 +450,7 @@ while [ $# -gt 0 ]; do
         --size-gib)        IMAGE_SIZE_GIB="$2"; shift 2 ;;
         --trace-exadvapi)  STAGE_TRACE_EXADVAPI=1; shift ;;
         --refresh)         REFRESH_BASE_IMAGE="$2"; shift 2 ;;
+        --in-place)        REFRESH_IN_PLACE=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -465,7 +473,11 @@ if [ -n "$REFRESH_BASE_IMAGE" ]; then
     [ -f "$REFRESH_BASE_IMAGE" ] || fail "--refresh: no base data disk at $REFRESH_BASE_IMAGE"
     [ "$(realpath "$REFRESH_BASE_IMAGE")" != "$(realpath -m "$OUTPUT_IMAGE")" ] \
         || fail "--refresh: the output must be a new image, not the base itself"
+    [ "$REFRESH_IN_PLACE" = 0 ] || [ -f "$OUTPUT_IMAGE" ] \
+        || fail "--in-place: no copy of the base at $OUTPUT_IMAGE"
 else
+    [ "$REFRESH_IN_PLACE" = 0 ] || fail "--in-place refreshes a copy: it needs --refresh BASE_IMAGE"
+
     [ -f "$OFFICE_SOURCE_DIR/setup.exe" ] || fail "no Office source (setup.exe) at $OFFICE_SOURCE_DIR"
 fi
 for msxml_file in msxml6.dll msxml6r.dll; do
@@ -674,9 +686,13 @@ done
 if [ -n "$REFRESH_BASE_IMAGE" ]; then
     #--- 1+2 (refresh). a sparse copy of the earlier run's data disk; what the
     #    test owns on it is replaced below, the installed Office is kept -------
-    echo "== copying $REFRESH_BASE_IMAGE -> $OUTPUT_IMAGE (sparse) =="
-    rm -f "$OUTPUT_IMAGE"
-    cp --sparse=always "$REFRESH_BASE_IMAGE" "$OUTPUT_IMAGE"
+    if [ "$REFRESH_IN_PLACE" = 1 ]; then
+        echo "== refreshing $OUTPUT_IMAGE in place (a copy of $REFRESH_BASE_IMAGE) =="
+    else
+        echo "== copying $REFRESH_BASE_IMAGE -> $OUTPUT_IMAGE (sparse) =="
+        rm -f "$OUTPUT_IMAGE"
+        cp --sparse=always "$REFRESH_BASE_IMAGE" "$OUTPUT_IMAGE"
+    fi
     for test_owned_folder in ExWrapperSetup LOGS; do
         mdeltree -i "$FAT_TARGET" "::/$test_owned_folder" >/dev/null 2>&1 || true
     done

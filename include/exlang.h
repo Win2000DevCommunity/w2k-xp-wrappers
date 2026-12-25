@@ -107,6 +107,9 @@ typedef enum {
                                 Windows XP Tablet PC Edition 2005 (Section 10l) */
     EX_STR_V_INKBALL,        /* verify label: InkBall in place (and the ink platform, where
                                 ExWrapper set it up) */
+    EX_STR_NEED_DISK_SPACE,  /* prerequisite error: not enough free disk space; "%1" the
+                                drive ("C:\\"), "%2" the megabytes Setup needs there,
+                                "%3" the megabytes free (exwrapsetup.c Section 8c) */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -210,6 +213,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista application recovery and restart",
     [EX_STR_STEP_TABLETPC] = L"Setting up InkBall and the Windows XP Tablet PC ink platform...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"There is not enough free disk space to install ExWrapper. Setup needs %2 MB free on %1, and only %3 MB is free. Please free some space (empty the Recycle Bin, delete temporary files, or remove programs you no longer use), then run Setup again. Nothing has been changed.",
 };
 
 /* French. */
@@ -300,6 +304,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"R\u00e9cup\u00e9ration et red\u00e9marrage des applications de Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"Installation d'InkBall et de la plate-forme d'encre Tablet PC de Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP \u00c9dition Tablet PC 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"L'espace disque disponible est insuffisant pour installer ExWrapper. Le programme d'installation a besoin de %2 Mo libres sur %1, et seulement %3 Mo sont libres. Veuillez lib\u00e9rer de l'espace (videz la Corbeille, supprimez les fichiers temporaires ou d\u00e9sinstallez les programmes que vous n'utilisez plus), puis relancez le programme d'installation. Aucune modification n'a \u00e9t\u00e9 effectu\u00e9e.",
 };
 
 /* German. */
@@ -390,6 +395,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Anwendungswiederherstellung und -neustart von Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"InkBall und die Tablet PC-Freihandplattform von Windows XP werden eingerichtet...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"Der freie Speicherplatz reicht nicht aus, um ExWrapper zu installieren. Setup ben\u00f6tigt %2 MB freien Speicher auf %1, es sind jedoch nur %3 MB frei. Bitte schaffen Sie Platz (leeren Sie den Papierkorb, l\u00f6schen Sie tempor\u00e4re Dateien oder entfernen Sie nicht mehr ben\u00f6tigte Programme) und f\u00fchren Sie das Setup dann erneut aus. Es wurde nichts ge\u00e4ndert.",
 };
 
 /* Spanish. */
@@ -478,6 +484,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Recuperaci\u00f3n y reinicio de aplicaciones de Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"Instalando InkBall y la plataforma de entrada manuscrita de Tablet PC de Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"No hay suficiente espacio libre en disco para instalar ExWrapper. El programa de instalaci\u00f3n necesita %2 MB libres en %1 y solo hay %3 MB libres. Libere espacio (vac\u00ede la Papelera de reciclaje, elimine los archivos temporales o quite los programas que ya no use) y vuelva a ejecutar el programa de instalaci\u00f3n. No se ha modificado nada.",
 };
 
 /* Italian. */
@@ -566,6 +573,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Ripristino e riavvio delle applicazioni di Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"Installazione di InkBall e della piattaforma di input penna Tablet PC di Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"Lo spazio libero su disco non \u00e8 sufficiente per installare ExWrapper. Il programma di installazione richiede %2 MB liberi su %1, ma sono liberi solo %3 MB. Liberare spazio (svuotare il Cestino, eliminare i file temporanei o rimuovere i programmi non pi\u00f9 utilizzati), quindi eseguire di nuovo il programma di installazione. Non \u00e8 stato modificato nulla.",
 };
 
 /* Portuguese. */
@@ -654,6 +662,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Recupera\u00e7\u00e3o e reinicializa\u00e7\u00e3o de aplicativos do Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"Instalando o InkBall e a plataforma de tinta do Tablet PC do Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"N\u00e3o h\u00e1 espa\u00e7o livre suficiente em disco para instalar o ExWrapper. A instala\u00e7\u00e3o precisa de %2 MB livres em %1, e h\u00e1 apenas %3 MB livres. Libere espa\u00e7o (esvazie a Lixeira, exclua arquivos tempor\u00e1rios ou remova programas que voc\u00ea n\u00e3o usa mais) e execute a instala\u00e7\u00e3o novamente. Nada foi alterado.",
 };
 
 /* Dutch. */
@@ -742,6 +751,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Herstel en opnieuw starten van toepassingen van Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"InkBall en het Tablet PC-inktplatform van Windows XP worden ingesteld...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"Er is onvoldoende vrije schijfruimte om ExWrapper te installeren. Setup heeft %2 MB vrije ruimte nodig op %1, maar er is slechts %3 MB vrij. Maak ruimte vrij (leeg de Prullenbak, verwijder tijdelijke bestanden of verwijder programma's die u niet meer gebruikt) en voer Setup daarna opnieuw uit. Er is niets gewijzigd.",
 };
 
 /* Russian. */
@@ -830,6 +840,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"\u0412\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0438 \u043f\u0435\u0440\u0435\u0437\u0430\u043f\u0443\u0441\u043a \u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0439 Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 InkBall \u0438 \u043f\u043b\u0430\u0442\u0444\u043e\u0440\u043c\u044b \u0440\u0443\u043a\u043e\u043f\u0438\u0441\u043d\u043e\u0433\u043e \u0432\u0432\u043e\u0434\u0430 Tablet PC \u0438\u0437 Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"\u041d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e\u0433\u043e \u043c\u0435\u0441\u0442\u0430 \u043d\u0430 \u0434\u0438\u0441\u043a\u0435 \u0434\u043b\u044f \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 ExWrapper. \u041f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0435 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 \u0442\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044f %2 \u041c\u0411 \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e\u0433\u043e \u043c\u0435\u0441\u0442\u0430 \u043d\u0430 \u0434\u0438\u0441\u043a\u0435 %1, \u0430 \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e \u0442\u043e\u043b\u044c\u043a\u043e %3 \u041c\u0411. \u041e\u0441\u0432\u043e\u0431\u043e\u0434\u0438\u0442\u0435 \u043c\u0435\u0441\u0442\u043e (\u043e\u0447\u0438\u0441\u0442\u0438\u0442\u0435 \u043a\u043e\u0440\u0437\u0438\u043d\u0443, \u0443\u0434\u0430\u043b\u0438\u0442\u0435 \u0432\u0440\u0435\u043c\u0435\u043d\u043d\u044b\u0435 \u0444\u0430\u0439\u043b\u044b \u0438\u043b\u0438 \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u044b, \u043a\u043e\u0442\u043e\u0440\u044b\u043c\u0438 \u0432\u044b \u0431\u043e\u043b\u044c\u0448\u0435 \u043d\u0435 \u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442\u0435\u0441\u044c) \u0438 \u0441\u043d\u043e\u0432\u0430 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u0435 \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0443 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438. \u041d\u0438\u043a\u0430\u043a\u0438\u0445 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0439 \u043d\u0435 \u0432\u043d\u0435\u0441\u0435\u043d\u043e.",
 };
 
 /* Polish. */
@@ -918,6 +929,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Odzyskiwanie i ponowne uruchamianie aplikacji systemu Windows Vista",
     [EX_STR_STEP_TABLETPC] = L"Instalowanie gry InkBall i platformy pisma odr\u0119cznego Tablet PC systemu Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"Za ma\u0142o wolnego miejsca na dysku, aby zainstalowa\u0107 ExWrapper. Instalator potrzebuje %2 MB wolnego miejsca na dysku %1, a wolne jest tylko %3 MB. Zwolnij miejsce (opr\u00f3\u017cnij Kosz, usu\u0144 pliki tymczasowe lub odinstaluj nieu\u017cywane programy), a nast\u0119pnie ponownie uruchom Instalatora. Nic nie zosta\u0142o zmienione.",
 };
 
 /* Turkish. */
@@ -1006,6 +1018,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista uygulama kurtarma ve yeniden ba\u015flatma",
     [EX_STR_STEP_TABLETPC] = L"InkBall ve Windows XP Tablet PC m\u00fcrekkep platformu kuruluyor...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"ExWrapper'\u0131 y\u00fcklemek i\u00e7in yeterli bo\u015f disk alan\u0131 yok. Kurulum i\u00e7in %1 \u00fczerinde %2 MB bo\u015f alan gerekiyor, ancak yaln\u0131zca %3 MB bo\u015f. L\u00fctfen yer a\u00e7\u0131n (Geri D\u00f6n\u00fc\u015f\u00fcm Kutusu'nu bo\u015falt\u0131n, ge\u00e7ici dosyalar\u0131 silin veya art\u0131k kullanmad\u0131\u011f\u0131n\u0131z programlar\u0131 kald\u0131r\u0131n) ve ard\u0131ndan Kurulum'u yeniden \u00e7al\u0131\u015ft\u0131r\u0131n. Hi\u00e7bir \u015fey de\u011fi\u015ftirilmedi.",
 };
 
 /* Japanese. */
@@ -1094,6 +1107,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u306e\u30a2\u30d7\u30ea\u30b1\u30fc\u30b7\u30e7\u30f3\u306e\u56de\u5fa9\u3068\u518d\u8d77\u52d5",
     [EX_STR_STEP_TABLETPC] = L"InkBall \u3068 Windows XP \u306e Tablet PC \u30a4\u30f3\u30af \u30d7\u30e9\u30c3\u30c8\u30d5\u30a9\u30fc\u30e0\u3092\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u3057\u3066\u3044\u307e\u3059...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"ExWrapper \u3092\u30a4\u30f3\u30b9\u30c8\u30fc\u30eb\u3059\u308b\u305f\u3081\u306e\u7a7a\u304d\u30c7\u30a3\u30b9\u30af\u9818\u57df\u304c\u4e0d\u8db3\u3057\u3066\u3044\u307e\u3059\u3002\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u306b\u306f %1 \u306b %2 MB \u306e\u7a7a\u304d\u9818\u57df\u304c\u5fc5\u8981\u3067\u3059\u304c\u3001\u7a7a\u304d\u9818\u57df\u306f %3 MB \u3057\u304b\u3042\u308a\u307e\u305b\u3093\u3002\u9818\u57df\u3092\u7a7a\u3051\u3066\u304b\u3089 (\u3054\u307f\u7bb1\u3092\u7a7a\u306b\u3059\u308b\u3001\u4e00\u6642\u30d5\u30a1\u30a4\u30eb\u3092\u524a\u9664\u3059\u308b\u3001\u4f7f\u7528\u3057\u306a\u304f\u306a\u3063\u305f\u30d7\u30ed\u30b0\u30e9\u30e0\u3092\u524a\u9664\u3059\u308b\u306a\u3069)\u3001\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u3092\u3082\u3046\u4e00\u5ea6\u5b9f\u884c\u3057\u3066\u304f\u3060\u3055\u3044\u3002\u5909\u66f4\u306f\u4f55\u3082\u884c\u308f\u308c\u3066\u3044\u307e\u305b\u3093\u3002",
 };
 
 /* Korean. */
@@ -1182,6 +1196,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \uc751\uc6a9 \ud504\ub85c\uadf8\ub7a8 \ubcf5\uad6c \ubc0f \ub2e4\uc2dc \uc2dc\uc791",
     [EX_STR_STEP_TABLETPC] = L"InkBall \ubc0f Windows XP Tablet PC \uc789\ud06c \ud50c\ub7ab\ud3fc\uc744 \uc124\uce58\ud558\ub294 \uc911...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"ExWrapper\ub97c \uc124\uce58\ud560 \ub514\uc2a4\ud06c \uc5ec\uc720 \uacf5\uac04\uc774 \ubd80\uc871\ud569\ub2c8\ub2e4. \uc124\uce58 \ud504\ub85c\uadf8\ub7a8\uc5d0\ub294 %1\uc5d0 %2MB\uc758 \uc5ec\uc720 \uacf5\uac04\uc774 \ud544\uc694\ud558\uc9c0\ub9cc %3MB\ub9cc \ub0a8\uc544 \uc788\uc2b5\ub2c8\ub2e4. \uacf5\uac04\uc744 \ud655\ubcf4\ud55c \ub2e4\uc74c(\ud734\uc9c0\ud1b5 \ube44\uc6b0\uae30, \uc784\uc2dc \ud30c\uc77c \uc0ad\uc81c \ub610\ub294 \ub354 \uc774\uc0c1 \uc0ac\uc6a9\ud558\uc9c0 \uc54a\ub294 \ud504\ub85c\uadf8\ub7a8 \uc81c\uac70) \uc124\uce58 \ud504\ub85c\uadf8\ub7a8\uc744 \ub2e4\uc2dc \uc2e4\ud589\ud558\uc2ed\uc2dc\uc624. \uc544\ubb34\uac83\ub3c4 \ubcc0\uacbd\ub418\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4.",
 };
 
 /* Chinese (Simplified). */
@@ -1270,6 +1285,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u5e94\u7528\u7a0b\u5e8f\u6062\u590d\u548c\u91cd\u65b0\u542f\u52a8",
     [EX_STR_STEP_TABLETPC] = L"\u6b63\u5728\u5b89\u88c5 InkBall \u548c Windows XP Tablet PC \u58a8\u8ff9\u5e73\u53f0...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"\u78c1\u76d8\u53ef\u7528\u7a7a\u95f4\u4e0d\u8db3\uff0c\u65e0\u6cd5\u5b89\u88c5 ExWrapper\u3002\u5b89\u88c5\u7a0b\u5e8f\u9700\u8981 %1 \u4e0a\u6709 %2 MB \u53ef\u7528\u7a7a\u95f4\uff0c\u4f46\u53ea\u6709 %3 MB \u53ef\u7528\u3002\u8bf7\u91ca\u653e\u4e00\u4e9b\u7a7a\u95f4\uff08\u6e05\u7a7a\u56de\u6536\u7ad9\u3001\u5220\u9664\u4e34\u65f6\u6587\u4ef6\u6216\u5220\u9664\u4e0d\u518d\u4f7f\u7528\u7684\u7a0b\u5e8f\uff09\uff0c\u7136\u540e\u518d\u6b21\u8fd0\u884c\u5b89\u88c5\u7a0b\u5e8f\u3002\u6ca1\u6709\u8fdb\u884c\u4efb\u4f55\u66f4\u6539\u3002",
 };
 
 /* Chinese (Traditional). */
@@ -1358,6 +1374,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"Windows Vista \u61c9\u7528\u7a0b\u5f0f\u5fa9\u539f\u8207\u91cd\u65b0\u555f\u52d5",
     [EX_STR_STEP_TABLETPC] = L"\u6b63\u5728\u5b89\u88dd InkBall \u548c Windows XP Tablet PC \u7b46\u8de1\u5e73\u53f0...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"\u78c1\u789f\u53ef\u7528\u7a7a\u9593\u4e0d\u8db3\uff0c\u7121\u6cd5\u5b89\u88dd ExWrapper\u3002\u5b89\u88dd\u7a0b\u5f0f\u9700\u8981 %1 \u4e0a\u6709 %2 MB \u7684\u53ef\u7528\u7a7a\u9593\uff0c\u4f46\u53ea\u6709 %3 MB \u53ef\u7528\u3002\u8acb\u91cb\u653e\u4e00\u4e9b\u7a7a\u9593\uff08\u6e05\u7406\u8cc7\u6e90\u56de\u6536\u7b52\u3001\u522a\u9664\u66ab\u5b58\u6a94\u6848\u6216\u79fb\u9664\u4e0d\u518d\u4f7f\u7528\u7684\u7a0b\u5f0f\uff09\uff0c\u7136\u5f8c\u518d\u6b21\u57f7\u884c\u5b89\u88dd\u7a0b\u5f0f\u3002\u6c92\u6709\u9032\u884c\u4efb\u4f55\u8b8a\u66f4\u3002",
 };
 
 /* Arabic. */
@@ -1446,6 +1463,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_V_CRASH_RECOVERY] = L"\u0627\u0633\u062a\u0631\u062f\u0627\u062f \u062a\u0637\u0628\u064a\u0642\u0627\u062a Windows Vista \u0648\u0625\u0639\u0627\u062f\u0629 \u062a\u0634\u063a\u064a\u0644\u0647\u0627",
     [EX_STR_STEP_TABLETPC] = L"\u062c\u0627\u0631\u064d \u0625\u0639\u062f\u0627\u062f InkBall \u0648\u0646\u0638\u0627\u0645 \u0627\u0644\u062d\u0628\u0631 \u0627\u0644\u0631\u0642\u0645\u064a \u0644\u0640 Tablet PC \u0645\u0646 Windows XP...",
     [EX_STR_V_INKBALL] = L"InkBall (Windows XP Tablet PC Edition 2005)",
+    [EX_STR_NEED_DISK_SPACE] = L"\u0644\u0627 \u062a\u0648\u062c\u062f \u0645\u0633\u0627\u062d\u0629 \u0643\u0627\u0641\u064a\u0629 \u0639\u0644\u0649 \u0627\u0644\u0642\u0631\u0635 \u0644\u062a\u062b\u0628\u064a\u062a ExWrapper. \u064a\u062d\u062a\u0627\u062c \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0625\u0644\u0649 %2 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a \u0645\u0646 \u0627\u0644\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u062d\u0631\u0629 \u0639\u0644\u0649 %1\u060c \u0648\u0627\u0644\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u062d\u0631\u0629 %3 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a \u0641\u0642\u0637. \u0627\u0644\u0631\u062c\u0627\u0621 \u062a\u062d\u0631\u064a\u0631 \u0628\u0639\u0636 \u0627\u0644\u0645\u0633\u0627\u062d\u0629 (\u0625\u0641\u0631\u0627\u063a \u0633\u0644\u0629 \u0627\u0644\u0645\u062d\u0630\u0648\u0641\u0627\u062a \u0623\u0648 \u062d\u0630\u0641 \u0627\u0644\u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0645\u0624\u0642\u062a\u0629 \u0623\u0648 \u0625\u0632\u0627\u0644\u0629 \u0627\u0644\u0628\u0631\u0627\u0645\u062c \u0627\u0644\u062a\u064a \u0644\u0645 \u062a\u0639\u062f \u062a\u0633\u062a\u062e\u062f\u0645\u0647\u0627)\u060c \u062b\u0645 \u062a\u0634\u063a\u064a\u0644 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0645\u0631\u0629 \u0623\u062e\u0631\u0649. \u0644\u0645 \u064a\u062a\u0645 \u062a\u063a\u064a\u064a\u0631 \u0623\u064a \u0634\u064a\u0621.",
 };
 
 /* Table of tables, indexed by EX_LANG. */

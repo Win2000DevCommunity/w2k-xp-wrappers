@@ -794,15 +794,21 @@ installs):
    language and at its update level (on an upgrade, the backed-up originals) -- makes Windows
    File Protection trust the results with a catalog signed under a root created for this one
    installation (its private keys are destroyed as soon as the catalog is signed), and swaps
-   them in, backing up each original for the uninstaller. Every replacement is staged first
-   (the new file copied beside its target, the only step that needs disk space) and then put
-   in place by renames alone -- the file in use renamed aside, which NTFS allows even for a
-   mapped `kernel32.dll`, the staged copy renamed into its name -- so a failure can never
-   leave a system file's name empty; running programs keep the copy they mapped until the
-   restart. Only a file that cannot even be renamed is swapped at the restart, with the
+   them in, backing up each original for the uninstaller. Before anything changes, Setup
+   checks that the disk has room for all of it (DEFERRED_LOWLEVEL.md B42). The system files
+   are replaced as a set: every one is prepared first -- its original backed up, the new file
+   copied beside its target, both flushed to the disk (the only step that needs disk space) --
+   and only when all are prepared is any put in place, by renames alone -- the file in use
+   renamed aside, which NTFS allows even for a mapped `ntdll.dll` or `kernel32.dll`, the staged
+   copy renamed into its name -- so a failure can never leave a system file's name empty or
+   half of the set replaced; running programs keep the copy they mapped until the restart.
+   WFP's cache copy is updated first (the two cache copies WFP holds open by one move at the
+   restart). Only a file that cannot even be renamed is swapped at the restart, with the
    Session Manager's `AllowProtectedRenames` set for that boot (Windows 2000's smss refuses
-   -- and deletes -- a restart-time move onto a WFP-protected file without it). A DLL the
-   recipe does not fit keeps its own file. It then registers **Windows XP SP3's ten algorithm
+   -- and deletes -- a restart-time move onto a WFP-protected file without it). Every
+   operation queued for the restart is a single move of a staged copy or a delete, so a boot
+   that crashes after working through the queue, and works through it again at the next
+   start, changes nothing the second time. A DLL the recipe does not fit keeps its own file. It then registers **Windows XP SP3's ten algorithm
    entries Windows 2000's crypt32 lacks** -- the SHA-2 hashes, the sha256RSA / sha384RSA /
    sha512RSA signatures with XP's provider type PROV_RSA_AES, the NoSign entries and the X.500
    SERIALNUMBER attribute -- through crypt32's own `CryptRegisterOIDInfo`
@@ -819,7 +825,9 @@ installs):
    `modules/exntos/exntos.c`) into `system32\drivers` as the boot-start kernel driver service
    "ExNtos" (load order group "System Reserved": started first among the boot drivers, before
    the kernel loads any driver built for Windows XP; DEFERRED_LOWLEVEL.md A22) and starts it at
-   once: what Windows XP's kernel does for every program and no
+   once (started on a running machine, it reads only what the kernel keeps mapped of the
+   drivers already loaded -- their discardable INIT sections are gone: B42): what Windows XP's
+   kernel does for every program and no
    user-mode code can do in its place -- Windows XP's fast system calls (the processors'
    SYSENTER registers, an entry building the frame Windows 2000's own KiSystemService starts
    from, and SharedUserData's SystemCall / SystemCallReturn pointed at the augmented ntdll's

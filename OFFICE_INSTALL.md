@@ -52,8 +52,11 @@ too.
 Adds Windows XP's functions to the machine's own system DLLs (from the package's recipe, in
 the machine's language and at its update level), installs all `Ex*.dll` modules, the tools
 (`ExSpoof`/`ExCompatCfg`/`ExSvcAcctd`/`ExSvcHost`) into `%ProgramFiles%\ExWrapper`, and
-Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6) **or without Internet
-Explorer 6 SP1** (exit code 7). Its transcript, in the machine's language, is appended to
+Windows Installer 4.5. **It refuses to run without Rollup 1** (exit code 6), **without Internet
+Explorer 6 SP1** (exit code 7) **or without enough free disk space** (exit code 8: about 150 MB on
+the system drive; the message names the drive and both figures -- empty `%TEMP%` or make the
+paging file smaller, then run it again; README "Prerequisite — enough free disk space"). Its
+transcript, in the machine's language, is appended to
 `ExWrapperSetup.log` in the Windows folder (`%SystemRoot%\ExWrapperSetup.log`); the exit code is
 the number of steps that reported a problem. (`/serial` sends the transcript to COM1 as well --
 for a test machine whose serial port is captured; never on a machine with a UPS on COM1.) The `/reboot`

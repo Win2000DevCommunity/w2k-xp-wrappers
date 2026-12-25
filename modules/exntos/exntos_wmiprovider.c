@@ -112,9 +112,22 @@
 #define OPTIONAL_NUMBER_OF_RVA_AND_SIZES 0x5C
 #define OPTIONAL_DATA_DIRECTORY         0x60
 #define DIRECTORY_IMPORT                1
+#define DIRECTORY_IAT                   12              /* the import address table */
 #define IMPORT_DESCRIPTOR_BYTES         20
 #define IMPORT_DESCRIPTOR_NAME          0x0C
 #define IMPORT_DESCRIPTOR_FIRST_THUNK   0x10
+#define NT_FILE_NUMBER_OF_SECTIONS      0x06            /* from the NT headers  */
+#define NT_FILE_SIZE_OF_OPTIONAL_HEADER 0x14
+#define SECTION_HEADER_BYTES            40
+#define SECTION_VIRTUAL_SIZE            0x08
+#define SECTION_VIRTUAL_ADDRESS         0x0C
+#define SECTION_CHARACTERISTICS         0x24
+/* A discardable section (a driver's INIT, its relocations): the kernel frees
+   its pages once the driver's DriverEntry has returned. */
+#define SECTION_MEMORY_DISCARDABLE      0x02000000UL
+/* The NT headers and the section table of every driver image lie in its
+   first page, which stays mapped for the image's life. */
+#define IMAGE_HEADERS_PAGE_BYTES        0x1000
 
 #define WMI_PROVIDER_POOL_TAG           0x77507845UL    /* "ExPw" (shown reversed in pool dumps) */
 /* How long a deregistration sleeps between two looks at the calls still in
@@ -340,36 +353,95 @@ BOOLEAN ExnImageBuiltForWindowsXp(const UCHAR *imageBase, ULONG imageSize)
     return BuiltForWindowsXp(imageBase, imageSize, &ntHeaders);
 }
 
+/* Whether `length` bytes at `rva` lie in one section of the image that the
+   kernel keeps mapped: inside `imageSize`, and not discardable. A driver
+   whose DriverEntry has run no longer has its discardable sections -- the
+   kernel freed their pages (MmFreeDriverInitialization) -- and reading one
+   is a page fault in nonpaged memory, a stop (0x50). Many drivers keep their
+   import descriptors in INIT: ExNtos.sys started by Setup on a running
+   VirtualBox machine read VBoxGuest.sys's that way and stopped Windows with
+   PAGE_FAULT_IN_NONPAGED_AREA (DEFERRED_LOWLEVEL.md B42). At boot, ExNtos.sys
+   starts before the drivers it would read have run, which is why the boot
+   never showed it. */
+static BOOLEAN ImageRangeIsResident(const UCHAR *base, ULONG imageSize, ULONG ntHeaders, ULONG rva, ULONG length)
+{
+    ULONG sectionCount, sections, index;
+    if (rva >= imageSize || length > imageSize - rva) return FALSE;
+    sectionCount = *(const USHORT *)(base + ntHeaders + NT_FILE_NUMBER_OF_SECTIONS);
+    sections = ntHeaders + NT_OPTIONAL_HEADER + *(const USHORT *)(base + ntHeaders + NT_FILE_SIZE_OF_OPTIONAL_HEADER);
+    if (sections > IMAGE_HEADERS_PAGE_BYTES || sectionCount > (IMAGE_HEADERS_PAGE_BYTES - sections) / SECTION_HEADER_BYTES)
+        return FALSE;                                       /* a section table this file does not read */
+    for (index = 0; index < sectionCount; index++) {
+        const UCHAR *section = base + sections + index * SECTION_HEADER_BYTES;
+        ULONG start = *(const ULONG *)(section + SECTION_VIRTUAL_ADDRESS);
+        ULONG size = *(const ULONG *)(section + SECTION_VIRTUAL_SIZE);
+        ULONG characteristics = *(const ULONG *)(section + SECTION_CHARACTERISTICS);
+        if (rva < start || rva - start >= size || length > size - (rva - start)) continue;
+        return (characteristics & SECTION_MEMORY_DISCARDABLE) == 0;
+    }
+    return FALSE;                                           /* in no section: the headers, or padding */
+}
+
+/* One import address table entry: Windows 2000's IoWMIRegistrationControl
+   becomes Windows XP's. TRUE when it did. */
+static BOOLEAN RebindSlot(volatile ULONG *slot)
+{
+    if (*slot != (ULONG)(ULONG_PTR)g_windowsRegistrationControl) return FALSE;
+    ExnStoreIntoReadOnlyKernelWord(slot, (ULONG)(ULONG_PTR)ExnIoWMIRegistrationControlXp);
+    return TRUE;
+}
+
 /* Point the import address table entries of the image at `base` that hold
    Windows 2000's IoWMIRegistrationControl at Windows XP's, when the image was
-   built for Windows XP. Every descriptor and thunk is checked to lie inside
-   the image. */
+   built for Windows XP. Only memory the kernel keeps mapped is read: called
+   both for a driver just loaded (the load-image notification: its DriverEntry
+   has not run, every section is there) and, at the start, for drivers loaded
+   before ExNtos.sys -- on a running machine, every driver Windows has
+   started, whose discardable sections are gone.
+
+   The import address table itself is the place to look: every call the
+   driver makes through it reads it, so it never lies in a discardable
+   section, and the IAT data directory gives its extent -- the entries of
+   every imported module, one after another. Only an image without that
+   directory is walked by its import descriptors, each read only where it is
+   resident. */
 void ExnRebindXpDriverImage(PVOID imageBase, ULONG imageSize)
 {
     const UCHAR *base = (const UCHAR *)imageBase;
-    ULONG ntHeaders, directoryRva, directorySize, descriptor, rebound = 0;
+    ULONG ntHeaders, directoryCount, tableRva, tableSize, entry, descriptor, rebound = 0;
 
     if (g_windowsRegistrationControl == NULL || !BuiltForWindowsXp(base, imageSize, &ntHeaders)) return;
-    if (*(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_NUMBER_OF_RVA_AND_SIZES) <= DIRECTORY_IMPORT)
-        return;
-    directoryRva = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY + 8 * DIRECTORY_IMPORT);
-    directorySize = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY +
-                                     8 * DIRECTORY_IMPORT + 4);
-    if (directoryRva == 0 || directorySize == 0 || directoryRva >= imageSize) return;
+    directoryCount = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_NUMBER_OF_RVA_AND_SIZES);
+    if (directoryCount <= DIRECTORY_IMPORT) return;
 
-    for (descriptor = directoryRva; descriptor + IMPORT_DESCRIPTOR_BYTES <= imageSize;
-         descriptor += IMPORT_DESCRIPTOR_BYTES) {
-        ULONG name = *(const ULONG *)(base + descriptor + IMPORT_DESCRIPTOR_NAME);
-        ULONG thunk = *(const ULONG *)(base + descriptor + IMPORT_DESCRIPTOR_FIRST_THUNK);
-        if (name == 0 && thunk == 0) break;                 /* the table's end */
-        if (thunk == 0 || thunk >= imageSize) continue;
-        for (; thunk + sizeof(ULONG) <= imageSize; thunk += sizeof(ULONG)) {
-            volatile ULONG *slot = (volatile ULONG *)(base + thunk);
-            ULONG value = *slot;
-            if (value == 0) break;                          /* this descriptor's end */
-            if (value == (ULONG)(ULONG_PTR)g_windowsRegistrationControl) {
-                ExnStoreIntoReadOnlyKernelWord(slot, (ULONG)(ULONG_PTR)ExnIoWMIRegistrationControlXp);
-                rebound++;
+    tableRva = tableSize = 0;
+    if (directoryCount > DIRECTORY_IAT &&
+        ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY + 8 * (DIRECTORY_IAT + 1) <= IMAGE_HEADERS_PAGE_BYTES) {
+        tableRva = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY + 8 * DIRECTORY_IAT);
+        tableSize = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY +
+                                     8 * DIRECTORY_IAT + 4);
+    }
+    if (tableRva != 0 && tableSize >= sizeof(ULONG)) {
+        if (!ImageRangeIsResident(base, imageSize, ntHeaders, tableRva, tableSize)) return;
+        for (entry = 0; entry + sizeof(ULONG) <= tableSize; entry += sizeof(ULONG))
+            if (RebindSlot((volatile ULONG *)(base + tableRva + entry))) rebound++;
+    } else {
+        ULONG directoryRva = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY +
+                                              8 * DIRECTORY_IMPORT);
+        ULONG directorySize = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY +
+                                               8 * DIRECTORY_IMPORT + 4);
+        if (directoryRva == 0 || directorySize == 0) return;
+        for (descriptor = directoryRva;
+             ImageRangeIsResident(base, imageSize, ntHeaders, descriptor, IMPORT_DESCRIPTOR_BYTES);
+             descriptor += IMPORT_DESCRIPTOR_BYTES) {
+            ULONG name = *(const ULONG *)(base + descriptor + IMPORT_DESCRIPTOR_NAME);
+            ULONG thunk = *(const ULONG *)(base + descriptor + IMPORT_DESCRIPTOR_FIRST_THUNK);
+            if (name == 0 && thunk == 0) break;             /* the table's end */
+            if (thunk == 0) continue;
+            for (; ImageRangeIsResident(base, imageSize, ntHeaders, thunk, sizeof(ULONG)); thunk += sizeof(ULONG)) {
+                volatile ULONG *slot = (volatile ULONG *)(base + thunk);
+                if (*slot == 0) break;                      /* this descriptor's end */
+                if (RebindSlot(slot)) rebound++;
             }
         }
     }

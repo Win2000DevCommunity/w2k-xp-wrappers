@@ -1291,7 +1291,10 @@ with WMIREG_ACTION_DEREGISTER and no flag.
 or later; Windows 2000's own drivers say 5.0, and a driver built for Windows 2000 that registers a callback means
 Windows 2000's contract -- has its import of IoWMIRegistrationControl bound to ExNtos.sys's: the import address
 table entry the loader filled is pointed at it, for every driver loaded after ExNtos.sys from the load-image
-notification of A22, and at DriverEntry for the boot drivers already in memory. Device registrations go to Windows
+notification of A22, and at DriverEntry for the drivers already in memory -- found through the IAT data directory and
+read only where the kernel keeps the image mapped (a driver whose DriverEntry has run has lost its discardable INIT
+section, where many keep their import descriptors: reading them stopped a VirtualBox machine when Setup started
+ExNtos.sys, B42). Device registrations go to Windows
 2000's routine as they are. A callback registration gets a record for the provider's block whose first bytes are a
 stub Windows 2000 calls the way it calls a callback, and which calls the block's routine the way Windows XP calls
 it, the block as its context; Windows 2000's WMI keeps the stub as the provider, and every later action on the
@@ -3519,7 +3522,7 @@ Windows Media Format 9 Series release, 9.0.0.45xx; `msdmo.dll` 6.5.2600.5512): `
   `sfcfiles.dll`; `laprxy.dll` and `logagent.exe` it lists only under `%ProgramFiles%\Windows Media Player`, so their
   system32 copies are not protected). Windows XP's replace them as a service pack replaces a protected file (Section
   10d): their hashes join this installation's catalog (`exwrapsys.cat`), they go in with the augmented system DLLs
-  (`ReplaceSystemDll`: WFP's cache, a live swap or a boot-time one), Windows 2000's copies are backed up, each is
+  (WFP's cache, then a live swap -- `PrepareSystemFile` / `CommitSystemFile` since B42), Windows 2000's copies are backed up, each is
   recorded with its fingerprint ("Fingerprint.<name>") and registered after the restart (wmp.inf's
   `regsvr32 drmstor.dll / drmclien.dll`). Windows XP's export ordinals 1-10 under the same names as Windows 2000's
   (`DllMain`, `CanDecrypt`, `Decrypt`, `RequestLicense`, ...), which Windows 2000's `dxmasf.dll` and `drmstor.dll`
@@ -3665,6 +3668,124 @@ with exactly the commands above from the disc's own files. The same files set up
 (the reference VM, not the Tablet PC Edition): the same game, the same strokes. Its board is taller than an
 800 x 600 screen on both systems (made for the Tablet PCs' 1024 x 768). Windows Vista's InkBall (6.0) is another
 program: it asks for Vista's game licensing (B11).
+
+### B42. Setup stopped a VirtualBox machine with a blue screen, on a full disk, and Windows no longer started -- FIXED (ExNtos.sys and the installer, 2026-12-25)
+
+**What happened.** A user installed the 2026-12-25 package (commit 9bf0edd) on a VirtualBox Windows 2000 SP4 + Rollup 1
+(two processors, `ntkrnlmp.exe`, the Windows folder `C:\WINDOWS`, Office 2010, VirtualBox 7.2's Guest Additions). Setup's
+log: the modules, the assemblies, Windows XP's files and InkBall Done; of the system DLLs ACTIVEDS, ADVAPI32, COMCTL32
+Done, then CRYPT32 ... PSAPI mostly Failed; then the log stops -- a blue screen -- and from then on every start ended in
+STOP 0x4C with `c000021a`. The user sent the machine's disk.
+
+**The blue screen** (`C:\WINDOWS\Minidump\Mini122526-01.dmp`, written from the paging file once a rescued copy of the
+disk started; read with a small minidump reader): STOP 0x50 PAGE_FAULT_IN_NONPAGED_AREA (`bff5d754`, read, `bdb6f4ba`) at
+08:50:08 UTC, in the System process's worker thread that runs a driver started at run time: ExNtos.sys+0xB4BA
+(`ExnRebindXpDriverImage`), called from +0xB596 (`ExnStartXpWmiProviders`). Setup starts ExNtos.sys at once
+(`StartServiceW`); its DriverEntry binds the drivers built for Windows XP that are already loaded to Windows XP's WMI
+callback contract (A23, `exntos_wmiprovider.c`) and read every such driver's import descriptors.
+`bff5d754` is VBoxGuest.sys+0x44754 -- its import descriptors, in its INIT section, which the kernel frees once a
+driver's DriverEntry has returned (`MmFreeDriverInitialization`). At boot ExNtos.sys starts before the drivers it would
+read have run, so no boot and no test machine (QEMU, no VirtualBox driver) ever showed it. **Reproduced** in the lab
+(session 45): INITIMP.SYS, a driver built for Windows XP whose import tables lie in its discardable INIT section, started
+first, then the user's ExNtos.sys -- STOP 0x50 at ExNtos.sys+0xB4BA, +0xB596 on the stack, as on the user's machine.
+
+**Why Windows then no longer started.** C: had 4,456,448 bytes free when Setup began; the copies failed one after
+another, and the files written in the last seconds before the stop never reached the disk: system32's `winspool.drv`
+(119,808 bytes of zeros, already renamed into place), `drmclien.dll`, `drmstor.dll`, and the backups of the last two --
+zeros. The restart queue (`PendingFileRenameOperations`, with `AllowProtectedRenames`) still held the install's
+operations, among them a three-step swap of `rpcrt4.dll` (rename it aside, move `rpcrt4.dll.new` in, delete the aside
+copy). The disk showed the queue worked through at the first boot -- WFP's cache copy of ntdll.dll was already the
+augmented one, the aside copies gone, `rpcrt4.dll` the augmented copy -- and that boot stopped before the emptied value
+reached the disk; the next boot worked through it again: renamed the live `rpcrt4.dll` aside, found no `.new`, deleted
+the aside copy. Without rpcrt4.dll csrss could not start winlogon (NtRaiseHardError `c0000135` 'RPCRT4.dll', then
+`c000021a` "The Windows Logon Process system process terminated unexpectedly with a status of 0x00000080", caught with
+gdb on a copy booted in QEMU with VirtualBox's PIIX4 south bridge); with rpcrt4.dll back, userinit and the services
+stopped at `c000007b` "WINSPOOL.DRV is not a valid Windows image". On a clean Windows 2000 filled to its last 30 MB (lab
+session 42) the same package ran to its end -- no blue screen there -- with the same cascade of "Failed" lines and one
+worse: Windows Installer 4.5's `msi.dll` Failed while `msiexec.exe`, `msimsg.dll` and `msisip.dll` were put in place.
+
+**Fixes.**
+* `modules/exntos/exntos_wmiprovider.c` (`ExnRebindXpDriverImage`): only memory the kernel keeps mapped is read. The
+  entries to rebind are found in the import address table itself -- every call the driver makes reads it, so it never
+  lies in a discardable section -- through the IAT data directory, checked to lie in one section that is not
+  discardable (`ImageRangeIsResident`); only an image without that directory is walked by its import descriptors, each
+  read only where it is resident. Lab session 45 with the fixed driver: "ExNtos started", no stop.
+* `modules/exsetupgui/exwrapsetup.c`:
+  - **free space first** (Section 10m, `DiskSpaceIsEnough`): before anything changes, Setup asks for every file of the
+    package once, a second copy of each system file it replaces (Windows keeps its own, renamed aside, until the
+    restart), two more of those on the install directory's volume (the backup, the augmented copy kept in `sysaug`) and
+    64 MB for Windows itself; short of that it stops with `EX_STR_NEED_DISK_SPACE` (the drive, the megabytes needed and
+    free; in all fifteen languages) and exit code 8;
+  - **durable copies** (`CopyFileDurably`; `WriteWholeFile` flushes too): every staged copy, backup, WFP cache copy and
+    restart-time copy is flushed to the disk (`FlushFileBuffers`) before anything renames, queues or records it; a
+    backup is written beside the old one and renamed over it only then (`RefreshBackupDurably`);
+  - **no restart operation that does harm twice**: the three-step swap (`SchedulePendingReplaceAside`) is gone. The two
+    files whose WFP cache copy WFP holds open (ntdll.dll, kernel32.dll) are swapped live like every other -- this
+    installation's catalog makes WFP accept them, its watcher is stopped for the session, the KnownDLLs sections keep
+    every process on the images of the boot until the restart -- and only their cache copies wait for the restart, as
+    one move of a staged copy. Every queued operation is now a move of a staged copy or a delete: worked through a
+    second time it finds no source and changes nothing;
+  - **all or nothing**: the system DLLs and Windows XP's DRM client are replaced as one set -- every file prepared
+    (`PrepareSystemFile`: the original backed up, the new copy staged beside it, both on the disk) before any is
+    committed (`CommitSystemFile`: WFP's cache copy, then the live rename-aside) -- and the Windows Installer 4.5
+    binaries as another; a file that cannot be prepared leaves Windows' own files in place, all of them;
+  - **never a damaged backup**: a backup is kept only when it is an executable image (`FileIsExecutableImage`), taken
+    again from system32 while system32 holds Windows' own copy, and never taken from a file that is ExWrapper's
+    (`FileIsExWrappers`: augmented, or recorded); the uninstall never puts a damaged backup back -- it makes it again
+    from WFP's cache copy when that is Windows' own (`RepairBackupFromCache`), otherwise leaves system32's file, and
+    stops with nothing changed when system32 holds ExWrapper's file and Windows' copy is lost;
+  - **the kernel driver's service recognized without the record** (`KernelDriverServiceIsExWrappers`: a kernel driver
+    with ExWrapper's display name and image path): the stopped install left its service but no install record, and
+    the rescue below disables it. Its first version read the service's configuration into a byte buffer at an odd
+    address; the RPC runtime places the structure at the next aligned address while advapi32 reads it from the one it
+    was given, and Setup stopped inside advapi32 with an access violation (lab sessions 46-47, Dr. Watson's log:
+    `mov cx,[eax]` with eax = ff000000 at advapi32+0x849E). The buffer is now a union with the structure, and the
+    version-resource buffer of `GetFileVersion4` is DWORD-aligned too.
+
+**Rescue of a machine an earlier install left unbootable** (what the user was sent, as `ExWrapperRescue.iso`: their own
+backups of the eight system files whose copies in system32 were damaged or augmented, and the Windows Media DRM client
+from the Windows 2000 SP4 CD). Start from the Windows 2000 CD, Repair, Recovery Console, log on to the installation; with
+E: the rescue CD:
+
+    cd \WINDOWS\system32          (the installation's own Windows folder: WINNT on most machines)
+    copy E:\RPCRT4.DLL rpcrt4.dll
+    copy E:\RPCRT4.DLL rpcrt4.dll.new
+    copy E:\WINSPOOL.DRV winspool.drv
+    copy E:\DRMCLIEN.DLL drmclien.dll
+    copy E:\DRMSTOR.DLL drmstor.dll
+    copy E:\ADVAPI32.DLL advapi32.dll
+    copy E:\COMCTL32.DLL comctl32.dll
+    copy E:\ACTIVEDS.DLL activeds.dll
+    copy E:\HID.DLL hid.dll
+    copy E:\MSAFD.DLL msafd.dll
+    copy E:\NTDLL.DLL dllcache\ntdll.dll
+    disable ExNtos
+    exit
+
+`rpcrt4.dll.new` is there for the queue the stopped boot left: worked through once more, it puts the same file back.
+Validated on a copy of the user's disk (lab session 44): the rescued copy starts to the desktop, Windows saves the
+minidump above. Free some space (the user's `%TEMP%` held 595 MB; their 2 GB paging file filled the rest), then run the
+new Setup.
+
+**Validated.** Lab session 43 (a clean Windows 2000 SP4 + Rollup 1 + IE6 SP1): filled to its last 30 MB, Setup refused --
+"Setup needs 226 MB free on C:\, and only 30 MB is free" (before the estimate below was tightened), exit code 8 -- and
+nothing changed (no install directory, record, staged copy or queued operation); with the space back, the install
+(exit code 0; ntdll.dll and kernel32.dll swapped live), then two restarts: every system DLL in system32 and in WFP's
+cache the staged augmentation, nothing left in the queue, no `.exnew` / `.exwold` / `.new` file, no stop (gdb on
+KeBugCheckEx). The augmented copies are at most about 20 KB larger than Windows' (kernel32, msvcrt), so the estimate
+counts 64 KB per DLL. Lab session 45: the stop reproduced with the user's ExNtos.sys and gone with the fixed one.
+Lab session 47: a clean Windows 2000 with the service a stopped install leaves (disabled, no record): Setup exit code
+0, "Windows XP kernel features ... Done". Lab session 48, **the user's own disk** (a fresh copy, rescued with the commands
+above, booted in QEMU with two processors and VirtualBox's PIIX4, Setup started at the Administrator's logon): with
+4 MB free, "Setup needs 145 MB free on C:\, and only 4 MB is free", exit code 8, nothing changed; with the Temp folder
+emptied, exit code 0 and not one "Failed" line; after the restart every system DLL in system32 and in WFP's cache the
+staged augmentation, the restart queue empty, ExNtos.sys a boot driver (Start 0, "System Reserved") on both
+processors, no stop. (Session 46, the version with the buffer above, stopped after the system DLLs were in place: the
+machine still started and its system DLLs were all the augmented ones -- the set-at-once replacement holding.)
+Lab session 49, the final build on a clean machine: refused at 30 MB free ("Setup needs 145 MB"), installed, clean
+after the restart. Upgrade acceptance #115 (the Office 2010 master): all 75 test programs pass, all 10 Office
+applications start, OFFDOC 38 of 38; its uninstall check clean (27 originals compared, "the machine is as Windows
+had it").
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
@@ -10229,7 +10350,9 @@ their originals whenever both are on the build host. `ExWrapperSetup.exe` (Secti
     boot the second "rename aside" + "delete" would have removed the kernel32.dll or ntdll.dll
     the first had just moved in: a system that no longer starts. Both restart-time moves now
     look in `PendingFileRenameOperations` first (`PendingRenameQueuedFrom`) and, when theirs is
-    already queued, only refresh the staged file.
+    already queued, only refresh the staged file. (2026-12-25: the same three operations worked
+    through twice by a boot that crashed did remove a user's rpcrt4.dll; the three-step swap is
+    gone since -- `PrepareSystemFile` / `CommitSystemFile` replace the set live, B42.)
   * Host tests: `exaugment_hosttest.py` 197/0 (augmentations recognised, refused twice),
     `excatalog_hosttest.py` 63/0, `exlocaltrust_hosttest.py` 45/0 (the CryptoAPI glue over a
     stand-in that writes Windows 2000's PUBLICKEYBLOB and little-endian signatures: the catalog
