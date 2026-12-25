@@ -900,7 +900,15 @@ FORWARDERS = {
     # GetLayeredWindowAttributes (modules/exuser/exuser_layered.c). By name,
     # so the next free ordinals serve.
     # AnyDesk imports IsGUIThread (Windows XP's answer, exuser.c).
-    "USER32.DLL": [("DisableProcessWindowsGhosting", "ExUser.DisableProcessWindowsGhosting")] + [
+    # The first three are the Mypal campaign's (build/augment_system_dlls.sh
+    # and its browser additions: WinEvent's "is anyone listening" hint,
+    # GetWindowRgnBox, PrintWindow), listed here so that the set rebuilt from
+    # Windows 2000's own user32.dll is the union, at the same ordinals
+    # (696-698) -- a rebuild is how a user32.dll that ran out of room for
+    # another export section gets its next redirects.
+    "USER32.DLL": [(name, "ExUser." + name) for name in (
+        "IsWinEventHookInstalled", "GetWindowRgnBox", "PrintWindow")] + [
+        ("DisableProcessWindowsGhosting", "ExUser.DisableProcessWindowsGhosting")] + [
         (name, "ExUser." + name) for name in (
             "GetRawInputDeviceList", "GetRawInputDeviceInfoW", "GetRawInputDeviceInfoA",
             "RegisterRawInputDevices", "GetRegisteredRawInputDevices", "GetRawInputData",
@@ -1365,7 +1373,21 @@ USER32_REDIRECTS = ("SetLayeredWindowAttributes",
                     "GetClassInfoExW", "GetClassInfoExA", "GetClassLongW", "GetClassLongA",
                     "SetClassLongW", "SetClassLongA",
                     "SystemParametersInfoW", "SystemParametersInfoA",
-                    "CreateIconIndirect")
+                    "CreateIconIndirect",
+                    # Windows XP's versioned window classes (exuser_versionedclass.c,
+                    # exuser_dialogtemplate.c): the plain class names read back and
+                    # searched for, and the dialog manager given each control's
+                    # class as the caller's activation context maps it
+                    "GetClassNameW", "GetClassNameA",
+                    "RealGetWindowClassW", "RealGetWindowClassA", "RealGetWindowClass",
+                    "GetClassWord",
+                    "FindWindowW", "FindWindowA", "FindWindowExW", "FindWindowExA",
+                    "CreateDialogParamW", "CreateDialogParamA",
+                    "CreateDialogIndirectParamW", "CreateDialogIndirectParamA",
+                    "CreateDialogIndirectParamAorW",
+                    "DialogBoxParamW", "DialogBoxParamA",
+                    "DialogBoxIndirectParamW", "DialogBoxIndirectParamA",
+                    "DialogBoxIndirectParamAorW")
 
 # shell32's two ways to the shell's folder objects, repointed at ExShell
 # (modules/exshell/exshell_attributes.c), which on the first call -- before

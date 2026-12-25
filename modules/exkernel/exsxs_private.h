@@ -215,8 +215,14 @@ typedef struct EXSXS_ENGINE {
     EXSXS_PFN_GetProcessDefaultActivationContext    getProcessDefault;
     EXSXS_PFN_SetSystemDefaultActivationContext     setSystemDefault;
     EXSXS_PFN_GetSystemDefaultActivationContext     getSystemDefault;
+    EXSXS_PFN_NoteModuleLoaded                      noteModuleLoaded;   /* optional */
 } EXSXS_ENGINE;
 const EXSXS_ENGINE *ExSxsEngine(void);
+
+/* The loader's DLL manifest prober (Windows XP's kernel32!BasepProbeForDllManifest,
+   exsxs.c): the activation context of a module's RT_MANIFEST resource 2. ExSxsEngine
+   gives it to ExNtdll (LdrSetDllManifestProber) when it resolves the engine. */
+NTSTATUS WINAPI ExSxsProbeForDllManifest(PVOID dllBase, const WCHAR *fullDllPath, PVOID *activationContext);
 
 /* Build the process default activation context from the application manifest
    the first time it is needed in this process (Windows XP builds it in
@@ -251,13 +257,10 @@ const WCHAR *ExSxsRedirectDllThroughContexts(const EXSXS_ACTCTX *activeContext,
                                              const EXSXS_ACTCTX *systemDefault,
                                              const WCHAR *dllName);
 
-/* The window classes an assembly module provides for its process
-   (exsxs_windowclass.c): at process start, every module the process default
-   context redirects a DLL name to, loaded by the static imports as the only
-   module of its name and providing window classes (its manifest's
-   <windowClass> entries -- Common Controls 6.0's comctl32.dll), gets the
-   names user32 holds for itself before its DllMain registers them. */
-void ExSxsPrepareAssemblyWindowClasses(void);
+/* Is `path` one of Internet Explorer 6's shell modules in the system directory
+   (browseui.dll, shdocvw.dll), which keep Windows 2000's common controls --
+   their manifest's context is not created (exsxs_shellmodules.c)? */
+BOOL ExSxsIsWindows2000ShellModule(const WCHAR *path);
 
 /* The application manifest of an executable, chosen as Windows XP chooses it:
    an external "<image>.manifest" file beside the executable first, else the

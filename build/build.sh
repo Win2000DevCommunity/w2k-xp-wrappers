@@ -544,6 +544,32 @@ clang $CFLAGS ../test/cc6test.c -o cc6test.obj
 clang $CFLAGS -DCC6TEST_WITHOUT_MANIFEST ../test/cc6test.c -o cc5test.obj
 lld-link $LDEXE cc6test.obj cc6test.res kernel32.lib user32.lib gdi32.lib cc6test_comctl32.lib /out:cc6test.exe
 lld-link $LDEXE cc5test.obj kernel32.lib user32.lib gdi32.lib cc6test_comctl32.lib /out:cc5test.exe
+
+echo "== vclstest.exe + vclsmix.exe (on-target test of Windows XP's versioned window classes) =="
+# VCLSTEST.EXE carries the manifest naming Common Controls 6.0 as resource 1
+# (its process default context); VCLSMIX.EXE the same manifest as resource
+# 123, which no loader reads: it starts with Windows' own comctl32.dll and
+# loads 6.0 under a context it builds from that resource -- Windows Explorer's
+# situation with Internet Explorer 6's isolation-aware browseui.dll. Both run
+# on Windows 2000 + ExWrapper (ExUser's exuser_versionedclass.c and
+# exuser_dialogtemplate.c behind the augmented user32.dll) and on Windows XP
+# SP3, which gives the same answers (test/versionedclasstest.c).
+llvm-rc /I ../test /FO vclstest.res ../test/versionedclasstest.rc
+llvm-rc /I ../test /FO vclsmix.res ../test/versionedclassmix.rc
+clang $CFLAGS ../test/versionedclasstest.c -o vclstest.obj
+clang $CFLAGS -DVERSIONEDCLASS_MIXED ../test/versionedclasstest.c -o vclsmix.obj
+lld-link $LDEXE vclstest.obj vclstest.res kernel32.lib user32.lib cc6test_comctl32.lib /out:vclstest.exe
+lld-link $LDEXE vclsmix.obj vclsmix.res kernel32.lib user32.lib cc6test_comctl32.lib /out:vclsmix.exe
+# VCLSDLL.DLL, beside VCLSMIX.EXE: a DLL whose manifest is resource 2, as
+# Office 2010's DLLs carry theirs -- the module context Windows XP's loader
+# keeps for it, read with QueryActCtxW's IS_HMODULE / IS_ADDRESS forms.
+llvm-rc /I ../test /FO vclsdll.res ../test/versionedclassdll.rc
+clang $CFLAGS ../test/versionedclassdll.c -o vclsdll.obj
+lld-link $LDDLL /base:0x3F000000 /dll /noimplib vclsdll.obj vclsdll.res kernel32.lib /out:vclsdll.dll
+# VCLSLAZY.EXE (VCLSMIX's manifest, resource 123): a 6.0 class used under the
+# context before 6.0 is loaded -- EXCEL.EXE's situation at an automation start.
+clang $CFLAGS -DVERSIONEDCLASS_MIXED -DVERSIONEDCLASS_LAZY ../test/versionedclasstest.c -o vclslazy.obj
+lld-link $LDEXE vclslazy.obj vclsmix.res kernel32.lib user32.lib cc6test_comctl32.lib /out:vclslazy.exe
 PES="$PES cc6test.exe cc5test.exe"
 
 echo "== knowndlltest.exe (on-target test of Windows XP's rule that a process's activation contexts come before the Known DLLs) =="

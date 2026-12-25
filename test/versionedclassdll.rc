@@ -1,0 +1,3 @@
+/* VCLSDLL.DLL: the manifest naming Common Controls 6.0 as resource 2
+   (ISOLATIONAWARE_MANIFEST_RESOURCE_ID), as Office 2010's DLLs carry theirs. */
+2 24 "cc6test.manifest"

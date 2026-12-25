@@ -78,6 +78,7 @@
 ===========================================================================*/
 #include "excore.h"
 #include "exuser_native.h"
+#include "exuser_versionedclass.h"
 
 typedef HANDLE HWND;
 typedef HANDLE HMENU;
@@ -490,19 +491,22 @@ HWND WINAPI ExUserCreateWindowExW(DWORD dwExStyle, LPCWSTR lpClassName, LPCWSTR 
                                   HINSTANCE hInstance, LPVOID lpParam)
 {
     PFN_CreateWindowExW native = NATIVE(PFN_CreateWindowExW, ExNativeCreateWindowExW);
+    EXUSER_PFN_CREATE_WINDOW_EX create = (EXUSER_PFN_CREATE_WINDOW_EX)native;
     int creation;
     DWORD callerError;
     HWND window;
 
     if (native == NULL) { SetLastError(ERROR_PROC_NOT_FOUND_); return NULL; }
     ExUserDropShadowBeforeCreateWindow();
+    /* the class name as Windows XP's VerNtUserCreateWindowEx maps it through
+       the caller's activation context (exuser_versionedclass.c) */
     if (!AsksForCompositedOnly(dwExStyle))
-        return native(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu,
-                      hInstance, lpParam);
+        return ExUserCreateVersionedWindow(create, FALSE, dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y,
+                                           nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
     creation = BeginCompositedCreation((ULONG_PTR)&creation);
     callerError = GetLastError();
-    window = native(dwExStyle & ~WS_EX_COMPOSITED_, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight,
-                    hWndParent, hMenu, hInstance, lpParam);
+    window = ExUserCreateVersionedWindow(create, FALSE, dwExStyle & ~WS_EX_COMPOSITED_, lpClassName, lpWindowName,
+                                         dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
     if (creation < 0) ApplyCreationRulesAfterwards(window, dwStyle, hWndParent);
     else if (EndCompositedCreation(creation) && window == NULL) SetLastError(callerError);
     return window;
@@ -513,19 +517,22 @@ HWND WINAPI ExUserCreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lp
                                   HINSTANCE hInstance, LPVOID lpParam)
 {
     PFN_CreateWindowExA native = NATIVE(PFN_CreateWindowExA, ExNativeCreateWindowExA);
+    EXUSER_PFN_CREATE_WINDOW_EX create = (EXUSER_PFN_CREATE_WINDOW_EX)native;
     int creation;
     DWORD callerError;
     HWND window;
 
     if (native == NULL) { SetLastError(ERROR_PROC_NOT_FOUND_); return NULL; }
     ExUserDropShadowBeforeCreateWindow();
+    /* the class name as Windows XP's VerNtUserCreateWindowEx maps it through
+       the caller's activation context (exuser_versionedclass.c) */
     if (!AsksForCompositedOnly(dwExStyle))
-        return native(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu,
-                      hInstance, lpParam);
+        return ExUserCreateVersionedWindow(create, TRUE, dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y,
+                                           nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
     creation = BeginCompositedCreation((ULONG_PTR)&creation);
     callerError = GetLastError();
-    window = native(dwExStyle & ~WS_EX_COMPOSITED_, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight,
-                    hWndParent, hMenu, hInstance, lpParam);
+    window = ExUserCreateVersionedWindow(create, TRUE, dwExStyle & ~WS_EX_COMPOSITED_, lpClassName, lpWindowName,
+                                         dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
     if (creation < 0) ApplyCreationRulesAfterwards(window, dwStyle, hWndParent);
     else if (EndCompositedCreation(creation) && window == NULL) SetLastError(callerError);
     return window;

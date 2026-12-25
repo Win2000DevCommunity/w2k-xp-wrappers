@@ -94,6 +94,7 @@
 ===========================================================================*/
 #include "excore.h"
 #include "exuser_native.h"
+#include "exuser_versionedclass.h"
 
 typedef HANDLE HWND;
 typedef HANDLE HDC;
@@ -201,7 +202,6 @@ typedef struct _EXUSER_CRITICAL_SECTION {
 
 /* user32 */
 __declspec(dllimport) LRESULT WINAPI DefWindowProcW(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
-__declspec(dllimport) WORD    WINAPI GetClassWord(HWND window, int index);
 __declspec(dllimport) LONG    WINAPI GetWindowLongW(HWND window, int index);
 __declspec(dllimport) BOOL    WINAPI GetWindowRect(HWND window, EXUSER_RECT *rect);
 __declspec(dllimport) int     WINAPI GetWindowRgn(HWND window, HRGN region);
@@ -323,6 +323,7 @@ extern HINSTANCE g_exUserInstance;      /* exuser.c: this module, set at process
 #define TLS_OUT_OF_INDEXES_                0xFFFFFFFFUL
 #define ERROR_PROC_NOT_FOUND_              127UL
 #define ERROR_CLASS_ALREADY_EXISTS_        1410UL
+#define ERROR_CLASS_DOES_NOT_EXIST_        1411UL
 
 /* The version Windows XP's xxxSendChangedMsgs asks the compatibility flags
    for (GetAppCompatFlags2ForPti(pti, 0x9900): every program) and the flag
@@ -397,6 +398,7 @@ typedef BOOL  (WINAPI *PFN_UnregisterClass)(LPCVOID className, HINSTANCE instanc
 typedef ATOM  (WINAPI *PFN_GetClassInfo)(HINSTANCE instance, LPCVOID className, EXUSER_WNDCLASS *windowClass);
 typedef ATOM  (WINAPI *PFN_GetClassInfoEx)(HINSTANCE instance, LPCVOID className, EXUSER_WNDCLASSEX *windowClass);
 typedef DWORD (WINAPI *PFN_GetClassLong)(HWND window, int index);
+typedef WORD  (WINAPI *PFN_GetClassWord)(HWND window, int index);
 typedef DWORD (WINAPI *PFN_SetClassLong)(HWND window, int index, LONG value);
 typedef HWND  (WINAPI *PFN_CreateWindowExW)(DWORD exStyle, LPCWSTR className, LPCWSTR windowName, DWORD style,
                                             int x, int y, int width, int height, HWND parent, HMENU menu,
@@ -504,6 +506,16 @@ static BOOL IsDropShadowClass(ATOM atom, HINSTANCE module)
     return found;
 }
 
+/* The atom Windows 2000 keeps for `window`'s class -- for a class registered
+   under a version-specific name, that name's: the atom the records above are
+   made with. (user32's GetClassWord leads to ExUser's, which answers Windows
+   XP's plain-name atom.) */
+static ATOM NativeClassAtom(HWND window)
+{
+    PFN_GetClassWord getClassWord = NATIVE(PFN_GetClassWord, ExNativeGetClassWord);
+    return (getClassWord != NULL) ? getClassWord(window, GCW_ATOM_) : 0;
+}
+
 /* Windows XP: pwnd->pcls->style & CS_DROPSHADOW. The class of a window is its
    atom and module (GetClassWord(GCW_ATOM), GetClassLong(GCL_HMODULE)). Leaves
    the thread's last error as it was. */
@@ -517,7 +529,7 @@ static BOOL WindowClassHasDropShadow(HWND window)
     getClassLong = NATIVE(PFN_GetClassLong, ExNativeGetClassLongW);
     if (getClassLong == NULL) return FALSE;
     callerError = GetLastError();
-    atom = GetClassWord(window, GCW_ATOM_);
+    atom = NativeClassAtom(window);
     module = (HINSTANCE)(ULONG_PTR)getClassLong(window, GCL_HMODULE_);
     SetLastError(callerError);
     return IsDropShadowClass(atom, module);
@@ -578,71 +590,86 @@ static void AfterRegistration(ATOM atom, UINT style, HINSTANCE instance)
     }
 }
 
-static ATOM RegisterClassThrough(EX_NATIVE_USER32_ROUTINE routine, const EXUSER_WNDCLASS *windowClass)
+/* The class name a registration, an unregistration or a query goes on
+   with is the one Windows XP's user32 maps it to through the caller's
+   activation context: the version-specific name of a class the context
+   names, the caller's own otherwise (exuser_versionedclass.c). A class
+   registered or found under a version-specific name is answered with the
+   atom of its plain name, as Windows XP's win32k answers. */
+static ATOM RegisterClassThrough(EX_NATIVE_USER32_ROUTINE routine, BOOL isAnsi, const EXUSER_WNDCLASS *windowClass)
 {
     PFN_RegisterClass registerClass = NATIVE(PFN_RegisterClass, routine);
-    EXUSER_WNDCLASS withoutBit;
+    EXUSER_CLASS_NAME_MAPPING className;
+    EXUSER_WNDCLASS registration;
     ATOM atom;
     if (registerClass == NULL) { SetLastError(ERROR_PROC_NOT_FOUND_); return 0; }
-    if (windowClass == NULL || !(windowClass->style & CS_DROPSHADOW_)) {
-        atom = registerClass(windowClass);
-        if (atom != 0 && g_dropShadowClassCount != 0) AfterRegistration(atom, windowClass->style, windowClass->hInstance);
-        return atom;
+    if (windowClass == NULL) return registerClass(windowClass);
+    if (!ExUserMapClassName(windowClass->lpszClassName, isAnsi, &className)) return 0;
+    registration = *windowClass;
+    registration.lpszClassName = className.name;
+    registration.style &= ~CS_DROPSHADOW_;
+    atom = registerClass(&registration);
+    if (atom != 0 && ((windowClass->style & CS_DROPSHADOW_) || g_dropShadowClassCount != 0))
+        AfterRegistration(atom, windowClass->style, windowClass->hInstance);
+    if (atom != 0 && className.isVersioned) {
+        ExUserRememberVersionedClass(&className, windowClass->hInstance);
+        atom = ExUserUnversionedAtom(&className, atom);
     }
-    withoutBit = *windowClass;
-    withoutBit.style &= ~CS_DROPSHADOW_;
-    atom = registerClass(&withoutBit);
-    AfterRegistration(atom, windowClass->style, windowClass->hInstance);
     return atom;
 }
 
-static ATOM RegisterClassExThrough(EX_NATIVE_USER32_ROUTINE routine, const EXUSER_WNDCLASSEX *windowClass)
+static ATOM RegisterClassExThrough(EX_NATIVE_USER32_ROUTINE routine, BOOL isAnsi,
+                                   const EXUSER_WNDCLASSEX *windowClass)
 {
     PFN_RegisterClassEx registerClassEx = NATIVE(PFN_RegisterClassEx, routine);
-    EXUSER_WNDCLASSEX withoutBit;
+    EXUSER_CLASS_NAME_MAPPING className;
+    EXUSER_WNDCLASSEX registration;
     ATOM atom;
     if (registerClassEx == NULL) { SetLastError(ERROR_PROC_NOT_FOUND_); return 0; }
     /* a structure of another size is refused by Windows 2000's routine, as by
-       Windows XP's, before the style is looked at */
-    if (windowClass == NULL || windowClass->cbSize != sizeof(EXUSER_WNDCLASSEX) ||
-        !(windowClass->style & CS_DROPSHADOW_)) {
-        atom = registerClassEx(windowClass);
-        if (atom != 0 && g_dropShadowClassCount != 0) AfterRegistration(atom, windowClass->style, windowClass->hInstance);
-        return atom;
+       Windows XP's, before the style or the name is looked at */
+    if (windowClass == NULL || windowClass->cbSize != sizeof(EXUSER_WNDCLASSEX)) return registerClassEx(windowClass);
+    if (!ExUserMapClassName(windowClass->lpszClassName, isAnsi, &className)) return 0;
+    registration = *windowClass;
+    registration.lpszClassName = className.name;
+    registration.style &= ~CS_DROPSHADOW_;
+    atom = registerClassEx(&registration);
+    if (atom != 0 && ((windowClass->style & CS_DROPSHADOW_) || g_dropShadowClassCount != 0))
+        AfterRegistration(atom, windowClass->style, windowClass->hInstance);
+    if (atom != 0 && className.isVersioned) {
+        ExUserRememberVersionedClass(&className, windowClass->hInstance);
+        atom = ExUserUnversionedAtom(&className, atom);
     }
-    withoutBit = *windowClass;
-    withoutBit.style &= ~CS_DROPSHADOW_;
-    atom = registerClassEx(&withoutBit);
-    AfterRegistration(atom, windowClass->style, windowClass->hInstance);
     return atom;
 }
 
 ATOM WINAPI ExUserRegisterClassW(const EXUSER_WNDCLASS *windowClass)
 {
-    return RegisterClassThrough(ExNativeRegisterClassW, windowClass);
+    return RegisterClassThrough(ExNativeRegisterClassW, FALSE, windowClass);
 }
 
 ATOM WINAPI ExUserRegisterClassA(const EXUSER_WNDCLASS *windowClass)
 {
-    return RegisterClassThrough(ExNativeRegisterClassA, windowClass);
+    return RegisterClassThrough(ExNativeRegisterClassA, TRUE, windowClass);
 }
 
 ATOM WINAPI ExUserRegisterClassExW(const EXUSER_WNDCLASSEX *windowClass)
 {
-    return RegisterClassExThrough(ExNativeRegisterClassExW, windowClass);
+    return RegisterClassExThrough(ExNativeRegisterClassExW, FALSE, windowClass);
 }
 
 ATOM WINAPI ExUserRegisterClassExA(const EXUSER_WNDCLASSEX *windowClass)
 {
-    return RegisterClassExThrough(ExNativeRegisterClassExA, windowClass);
+    return RegisterClassExThrough(ExNativeRegisterClassExA, TRUE, windowClass);
 }
 
-/* UnregisterClass: the class's atom is taken before it goes (from the name,
-   or from Windows 2000's GetClassInfoEx, which returns it), and its record
-   goes with it. */
-static BOOL UnregisterClassThrough(EX_NATIVE_USER32_ROUTINE unregisterRoutine,
-                                   EX_NATIVE_USER32_ROUTINE classInfoRoutine,
-                                   LPCVOID className, HINSTANCE instance)
+/* UnregisterClass of the class `className` names (as given to Windows 2000):
+   the class's atom is taken before it goes (from the name, or from Windows
+   2000's GetClassInfoEx, which returns it), and its drop-shadow record goes
+   with it. */
+static BOOL UnregisterNamedClass(EX_NATIVE_USER32_ROUTINE unregisterRoutine,
+                                 EX_NATIVE_USER32_ROUTINE classInfoRoutine,
+                                 LPCVOID className, HINSTANCE instance)
 {
     PFN_UnregisterClass unregisterClass = NATIVE(PFN_UnregisterClass, unregisterRoutine);
     PFN_GetClassInfoEx getClassInfoEx;
@@ -667,69 +694,117 @@ static BOOL UnregisterClassThrough(EX_NATIVE_USER32_ROUTINE unregisterRoutine,
     return unregistered;
 }
 
+/* UnregisterClass: the mapped name -- and first, for a module that holds a
+   registration of its own under the version-specific name of a class it now
+   unregisters with no context naming it, that registration. Windows XP's
+   loader runs a module's DllMain under the module's own activation context,
+   so the module's UnregisterClass there names its own class; Windows 2000's
+   runs it under none, and the plain name would reach another module's class
+   instead: win32k looks a global class up by its name alone (the module is
+   compared only for a local class), so Common Controls 6.0 unregistering
+   "Button" or "SysListView32" while it is unloaded would take user32's or
+   Windows 2000's comctl32's class away from the process. */
+static BOOL UnregisterClassThrough(EX_NATIVE_USER32_ROUTINE unregisterRoutine,
+                                   EX_NATIVE_USER32_ROUTINE classInfoRoutine, BOOL isAnsi,
+                                   LPCVOID className, HINSTANCE instance)
+{
+    EXUSER_CLASS_NAME_MAPPING mapped, remembered;
+    BOOL unregistered;
+    if (!ExUserMapClassName(className, isAnsi, &mapped)) return FALSE;
+    if (!mapped.isVersioned && ExUserFindRememberedVersionedClass(&mapped, instance, isAnsi, &remembered)) {
+        unregistered = UnregisterNamedClass(unregisterRoutine, classInfoRoutine, remembered.name, instance);
+        if (unregistered) {
+            ExUserForgetVersionedClass(&remembered, instance);
+            return TRUE;
+        }
+        /* the module's own class is still in use (it has windows): that is
+           the answer, as Windows XP gives it; a class already gone is
+           forgotten and the name goes on as the caller gave it */
+        if (GetLastError() != ERROR_CLASS_DOES_NOT_EXIST_) return FALSE;
+        ExUserForgetVersionedClass(&remembered, instance);
+    }
+    unregistered = UnregisterNamedClass(unregisterRoutine, classInfoRoutine, mapped.name, instance);
+    if (unregistered && mapped.isVersioned) ExUserForgetVersionedClass(&mapped, instance);
+    return unregistered;
+}
+
 BOOL WINAPI ExUserUnregisterClassW(LPCWSTR className, HINSTANCE instance)
 {
-    return UnregisterClassThrough(ExNativeUnregisterClassW, ExNativeGetClassInfoExW, className, instance);
+    return UnregisterClassThrough(ExNativeUnregisterClassW, ExNativeGetClassInfoExW, FALSE, className, instance);
 }
 
 BOOL WINAPI ExUserUnregisterClassA(LPCSTR className, HINSTANCE instance)
 {
-    return UnregisterClassThrough(ExNativeUnregisterClassA, ExNativeGetClassInfoExA, className, instance);
+    return UnregisterClassThrough(ExNativeUnregisterClassA, ExNativeGetClassInfoExA, TRUE, className, instance);
 }
 
 /* GetClassInfo(Ex): the class Windows 2000's routine found (its atom is the
    return value) gets the bit when recorded -- for the module asked for, or
-   the one Windows 2000 reports the class belongs to. */
+   the one Windows 2000 reports the class belongs to. A class found under its
+   version-specific name is reported as Windows XP reports it: the caller's
+   own lpszClassName, and its plain name's atom. */
 static BOOL ClassInfoHasDropShadow(ATOM atom, HINSTANCE askedInstance, HINSTANCE reportedInstance)
 {
     return IsDropShadowClass(atom, ClassModule(askedInstance)) ||
            (reportedInstance != NULL && IsDropShadowClass(atom, reportedInstance));
 }
 
-static ATOM GetClassInfoThrough(EX_NATIVE_USER32_ROUTINE routine, HINSTANCE instance, LPCVOID className,
-                                EXUSER_WNDCLASS *information)
+static ATOM GetClassInfoThrough(EX_NATIVE_USER32_ROUTINE routine, BOOL isAnsi, HINSTANCE instance,
+                                LPCVOID className, EXUSER_WNDCLASS *information)
 {
     PFN_GetClassInfo getClassInfo = NATIVE(PFN_GetClassInfo, routine);
+    EXUSER_CLASS_NAME_MAPPING mapped;
     ATOM atom;
     if (getClassInfo == NULL) { SetLastError(ERROR_PROC_NOT_FOUND_); return 0; }
-    atom = getClassInfo(instance, className, information);
+    if (!ExUserMapClassName(className, isAnsi, &mapped)) return 0;
+    atom = getClassInfo(instance, mapped.name, information);
     if (atom != 0 && g_dropShadowClassCount != 0 && information != NULL &&
         ClassInfoHasDropShadow(atom, instance, information->hInstance))
         information->style |= CS_DROPSHADOW_;
+    if (atom != 0 && mapped.isVersioned) {
+        if (information != NULL) information->lpszClassName = className;
+        atom = ExUserUnversionedAtom(&mapped, atom);
+    }
     return atom;
 }
 
-static ATOM GetClassInfoExThrough(EX_NATIVE_USER32_ROUTINE routine, HINSTANCE instance, LPCVOID className,
-                                  EXUSER_WNDCLASSEX *information)
+static ATOM GetClassInfoExThrough(EX_NATIVE_USER32_ROUTINE routine, BOOL isAnsi, HINSTANCE instance,
+                                  LPCVOID className, EXUSER_WNDCLASSEX *information)
 {
     PFN_GetClassInfoEx getClassInfoEx = NATIVE(PFN_GetClassInfoEx, routine);
+    EXUSER_CLASS_NAME_MAPPING mapped;
     ATOM atom;
     if (getClassInfoEx == NULL) { SetLastError(ERROR_PROC_NOT_FOUND_); return 0; }
-    atom = getClassInfoEx(instance, className, information);
+    if (!ExUserMapClassName(className, isAnsi, &mapped)) return 0;
+    atom = getClassInfoEx(instance, mapped.name, information);
     if (atom != 0 && g_dropShadowClassCount != 0 && information != NULL &&
         ClassInfoHasDropShadow(atom, instance, information->hInstance))
         information->style |= CS_DROPSHADOW_;
+    if (atom != 0 && mapped.isVersioned) {
+        if (information != NULL) information->lpszClassName = className;
+        atom = ExUserUnversionedAtom(&mapped, atom);
+    }
     return atom;
 }
 
 BOOL WINAPI ExUserGetClassInfoW(HINSTANCE instance, LPCWSTR className, EXUSER_WNDCLASS *information)
 {
-    return GetClassInfoThrough(ExNativeGetClassInfoW, instance, className, information);
+    return GetClassInfoThrough(ExNativeGetClassInfoW, FALSE, instance, className, information);
 }
 
 BOOL WINAPI ExUserGetClassInfoA(HINSTANCE instance, LPCSTR className, EXUSER_WNDCLASS *information)
 {
-    return GetClassInfoThrough(ExNativeGetClassInfoA, instance, className, information);
+    return GetClassInfoThrough(ExNativeGetClassInfoA, TRUE, instance, className, information);
 }
 
 BOOL WINAPI ExUserGetClassInfoExW(HINSTANCE instance, LPCWSTR className, EXUSER_WNDCLASSEX *information)
 {
-    return GetClassInfoExThrough(ExNativeGetClassInfoExW, instance, className, information);
+    return GetClassInfoExThrough(ExNativeGetClassInfoExW, FALSE, instance, className, information);
 }
 
 BOOL WINAPI ExUserGetClassInfoExA(HINSTANCE instance, LPCSTR className, EXUSER_WNDCLASSEX *information)
 {
-    return GetClassInfoExThrough(ExNativeGetClassInfoExA, instance, className, information);
+    return GetClassInfoExThrough(ExNativeGetClassInfoExA, TRUE, instance, className, information);
 }
 
 /* GetClassLong(GCL_STYLE) reports the bit of a recorded class. A failure
@@ -740,6 +815,12 @@ static DWORD GetClassLongThrough(EX_NATIVE_USER32_ROUTINE routine, HWND window, 
     PFN_GetClassLong getClassLong = NATIVE(PFN_GetClassLong, routine);
     DWORD callerError, value, error;
     if (getClassLong == NULL) { SetLastError(ERROR_PROC_NOT_FOUND_); return 0; }
+    /* GCW_ATOM: Windows XP gives the plain name's atom of a class registered
+       under a version-specific name (exuser_versionedclass.c) */
+    if (index == GCW_ATOM_) {
+        value = getClassLong(window, index);
+        return (value != 0) ? ExUserWindowClassUnversionedAtom(window, (WORD)value) : value;
+    }
     if (index != GCL_STYLE_ || g_dropShadowClassCount == 0) return getClassLong(window, index);
     callerError = GetLastError();
     SetLastError(0);
@@ -782,7 +863,7 @@ static DWORD SetClassLongThrough(EX_NATIVE_USER32_ROUTINE routine, HWND window, 
     previous = setClassLong(window, index, (LONG)((DWORD)value & ~CS_DROPSHADOW_));
     error = GetLastError();
     if (previous == 0 && error != 0) return 0;       /* failed: Windows 2000's error stays */
-    atom = GetClassWord(window, GCW_ATOM_);
+    atom = NativeClassAtom(window);
     module = (HINSTANCE)(ULONG_PTR)getClassLong(window, GCL_HMODULE_);
     if ((DWORD)value & CS_DROPSHADOW_) {
         RecordDropShadowClass(atom, module, ((DWORD)value & CS_GLOBALCLASS_) != 0);

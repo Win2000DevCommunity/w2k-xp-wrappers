@@ -1,0 +1,8 @@
+// versionedclassmix.rc -- VCLSMIX.EXE's resources (test/versionedclasstest.c,
+// VERSIONEDCLASS_MIXED): the same Common Controls 6.0 manifest under resource
+// id 123, which no loader reads (Windows XP's loader applies resource 2 to a
+// module's own static imports, an executable's included): the program starts
+// with Windows' own comctl32.dll and builds the 6.0 context itself from this
+// resource, as Internet Explorer 6's browseui.dll and shdocvw.dll build theirs
+// from their resource 123.
+123 24 "cc6test.manifest"

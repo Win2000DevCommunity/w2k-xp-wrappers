@@ -429,3 +429,9 @@ SleepEx@8
     SetStdHandle@8
     GetNumberOfConsoleInputEvents@8
     GetFileType@4
+    FindResourceExW@16
+    FindResourceExA@16
+CreateActCtxW@4
+ActivateActCtx@8
+DeactivateActCtx@8
+ReleaseActCtx@4

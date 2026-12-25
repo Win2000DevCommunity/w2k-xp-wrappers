@@ -225,7 +225,9 @@ BOOL WINAPI ExUserPrintWindow(HWND hwnd, HDC hdcBlt, UINT nFlags)
   (exuser_composited.c) its thread-local slot for the window creations in
   progress, and every thread's end too; the drop shadow
   (exuser_dropshadow.c) its lock for the classes and its thread-local slot
-  for each thread's shadows, and every thread's end as well.
+  for each thread's shadows, and every thread's end as well; Windows XP's
+  versioned window classes (exuser_versionedclass.c) the lock of the
+  registrations they remember for each module.
 ===========================================================================*/
 #define DLL_PROCESS_DETACH_  0
 #define DLL_PROCESS_ATTACH_  1
@@ -238,6 +240,7 @@ void ExUserCompositedProcessAttach(void);
 void ExUserCompositedThreadDetach(void);
 void ExUserCompositedProcessDetach(void);
 void ExUserDropShadowProcessAttach(void);
+void ExUserVersionedClassProcessAttach(void);   /* exuser_versionedclass.c */
 void ExUserDropShadowThreadDetach(void);
 void ExUserDropShadowProcessDetach(void);
 
@@ -247,6 +250,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         g_exUserInstance = instance;
         ExUserCompositedProcessAttach();
         ExUserDropShadowProcessAttach();
+        ExUserVersionedClassProcessAttach();
         return ExRawProcessAttach();
     }
     if (reason == DLL_THREAD_DETACH_) {

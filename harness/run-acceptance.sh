@@ -216,6 +216,11 @@ if wait_for_serial 'GAES3-CC5TEST-RC' 300; then
     log "Windows XP's Common Controls 6.0 through the manifest (ExKernel's Side-by-Side) test:"
     grep -a 'CC6TEST:\|CC5TEST:\|GAES3-CC6TEST\|GAES3-CC5TEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-VCLSLAZYDLG-RC' 300; then
+    log "Windows XP's versioned window classes (user32 -> ExUser) and module contexts (ExNtdll) test:"
+    grep -a 'VCLSTEST:\|VCLSMIX:\|VCLSLAZY:\|GAES3-VCLSTEST\|GAES3-VCLSMIX\|GAES3-VCLSLAZY' "$SERIAL_LOG" | \
+        tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-KDLLTEST-RC' 300; then
     log "Windows XP's rule that activation contexts come before the Known DLLs (ExNtos.sys) test:"
     grep -a 'KDLLTEST:\|GAES3-KDLLTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

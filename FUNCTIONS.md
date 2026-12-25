@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1065 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 187 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1090 functions in all: 841 reached by programs, 75 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 80 implemented but not exported by their system DLL.
+**1085 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 207 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1112 functions in all: 861 reached by programs, 76 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -41,7 +41,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | shell32.dll | 8 | 111 | 2 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
-| user32.dll | 15 | 0 | 26 |
+| user32.dll | 15 | 0 | 46 |
 | winspool.drv | 2 | 0 | 2 |
 | winsrv.dll | 0 | 0 | 1 |
 | wintrust.dll | 2 | 0 | 1 |
@@ -66,7 +66,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 93 | 93 | 0 | 0 | 0 | 0 |
 | ExNls.dll | 59 | 59 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 167 | 88 | 7 | 0 | 6 | 66 |
+| ExNtdll.dll | 169 | 88 | 8 | 0 | 6 | 67 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 12 | 12 | 0 | 0 | 0 | 0 |
@@ -76,7 +76,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExTrust.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExUrlmon.dll | 4 | 4 | 0 | 0 | 0 | 0 |
-| ExUser.dll | 46 | 44 | 0 | 0 | 0 | 2 |
+| ExUser.dll | 66 | 64 | 0 | 0 | 0 | 2 |
 | ExVersion.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExW2kSvc.dll | 10 | 2 | 4 | 4 | 0 | 0 |
 | ExWbem.dll | 4 | 0 | 0 | 4 | 0 | 0 |
@@ -146,7 +146,7 @@ export. One routine is an export of its own: ntdll's `DbgUiRemoteBreakin`,
 the thread Windows XP's DebugBreakProcess starts in another process, which may
 have no ExWrapper module (A2).
 
-## `exntdll` — NTDLL.DLL  (167 exports: 88 reached by programs; 7 ExWrapper interfaces; 6 superseded; 66 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (169 exports: 88 reached by programs; 8 ExWrapper interfaces; 6 superseded; 67 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -339,6 +339,8 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlUnhandledExceptionFilter2` (Windows XP's: with a debugger present -- the process's or the kernel's -- the exception described word for word as XP describes it and the debugger entered; EXCEPTION_CONTINUE_EXECUTION for STATUS_POSSIBLE_DEADLOCK, EXCEPTION_CONTINUE_SEARCH otherwise, a /GS failure handed to kernel32's UnhandledExceptionFilter first) ‹ntdll.dll (new)›
 - ✓ `NtCompareTokens` (Windows XP's kernel service's rules over Windows 2000's NtQueryInformationToken: the same handle equal at once; both tokens' users, restricting SIDs, groups -- enabled and deny-only attributes -- and privileges -- the enabled attribute -- compared as XP's SepCompareSidAndAttributeArrays / SepComparePrivilegeAndAttributeArrays compare them; XP's statuses for a bad handle, a handle of another type and an Equal pointer that cannot be written; advapi32's Safer token computation uses it) ‹ntdll.dll (new)›
 - ✓ `ZwCompareTokens` (the same code as NtCompareTokens, as in Windows XP's ntdll) ‹ntdll.dll (new)›
+- ✓ `ExNtdllSxsNoteModuleLoaded` (ExKernel's LoadLibrary layer reports each module a LoadLibrary call returned; for one that call mapped and that carries no resource-2 manifest, the activation context active at that moment becomes the module's own, as Windows XP's loader stores it in the module's loader entry -- read by QueryActCtxW's IS_HMODULE / IS_ADDRESS forms, exntdll_sxsmodule.c) ‹ExWrapper interface›
+- ✓ `LdrSetDllManifestProber` (Windows XP's: kernel32 -- here ExKernel, as it resolves the activation-context engine -- gives the loader the routine that builds a DLL's own context from its RT_MANIFEST resource 2, XP's BasepProbeForDllManifest; ExNtdll calls it the first time a module's own context is asked for: Office 2010's isolation-aware mso.dll asks QueryActCtxW(IS_ADDRESS) for its own and then loads Common Controls 6.0 under it) ‹implemented here, not yet exported by ntdll.dll›
 
 ## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (114 exports: 106 reached by programs; 2 ExWrapper interfaces; 4 superseded; 2 not yet exported by the system DLL)
 
@@ -1010,14 +1012,18 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `LsaApLogonTerminated` ‹LSA authentication package entry point (lsass calls it)›
 - ✓ `LsaApLogonUser` ‹LSA authentication package entry point (lsass calls it)›
 
-## `exuser` — USER32.DLL  (46 exports: 44 reached by programs; 2 not yet exported by the system DLL)
+## `exuser` — USER32.DLL  (66 exports: 64 reached by programs; 2 not yet exported by the system DLL)
 
-Windowing additions, Windows XP's raw input and layered-window getter, and
+Windowing additions, Windows XP's raw input and layered-window getter,
 Windows XP's window styles WS_EX_COMPOSITED and CS_DROPSHADOW (with the drop
-shadow XP's win32k draws). The functions marked "repointed" are Windows 2000's
-own user32 exports: the augmented user32.dll points their names to ExUser and
-keeps Windows 2000's routines at ordinal-only aliases (`exuser_native.h`), so
-every program gets Windows XP's rules for these styles.
+shadow XP's win32k draws), and Windows XP's versioned window classes (the
+class names of side-by-side assemblies mapped through the caller's activation
+context in the class, window and dialog functions; the plain names read back
+and searched for -- `exuser_versionedclass.c`, `exuser_dialogtemplate.c`,
+DEFERRED_LOWLEVEL.md B43). The functions marked "repointed" are Windows
+2000's own user32 exports: the augmented user32.dll points their names to
+ExUser and keeps Windows 2000's routines at ordinal-only aliases
+(`exuser_native.h`), so every program gets Windows XP's rules for them.
 
 - ✓ `BroadcastSystemMessageExA` ‹implemented here, not yet exported by user32.dll/imm32.dll›
 - ✓ `BroadcastSystemMessageExW` ‹implemented here, not yet exported by user32.dll/imm32.dll›
@@ -1051,6 +1057,26 @@ every program gets Windows XP's rules for these styles.
 - ✓ `SystemParametersInfoA` (as SystemParametersInfoW: the six parameters carry no text) ‹user32.dll (Windows XP's behaviour, repointed)›
 - ✓ `SystemParametersInfoW` (Windows XP's six per-user DWORD parameters, actions 0x2008..0x2013 -- ClickLockTime, the ClearType font-smoothing type, contrast (GDI's 1400 behind a 0) and orientation, the focus border width and height -- with XP's GET and SET rules, its values under Control Panel\Desktop and WM_SETTINGCHANGE; a change without SPIF_UPDATEINIFILE lasts until logoff; every other action to Windows 2000's own. WPF 4 reads the ClearType settings) ‹user32.dll (Windows XP's behaviour, repointed)›
 - ✓ `CreateIconIndirect` ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CreateDialogIndirectParamA` (as CreateDialogIndirectParamW, the dialog procedure ANSI) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CreateDialogIndirectParamAorW` (the worker the other dialog functions share on Windows 2000, its flags passed on: the template with its classes mapped) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CreateDialogIndirectParamW` (Windows XP's dialog manager maps each control's class -- string or ordinal -- and the dialog's own class through the caller's activation context; Windows 2000's routine gets a copy of the template with the mapped classes (XP's 3-D edge for a ComboBox named by ordinal kept), or the template itself when nothing maps) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CreateDialogParamA` (the template found as XP finds it (FindResourceExA, neutral language), mapped as CreateDialogIndirectParamW) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CreateDialogParamW` (the template found as XP finds it (FindResourceExW, neutral language), mapped as CreateDialogIndirectParamW; nothing mapped: Windows 2000's routine by name) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `DialogBoxIndirectParamA` (as DialogBoxIndirectParamW, the dialog procedure ANSI) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `DialogBoxIndirectParamAorW` (the modal worker, its flags passed on: the template with its classes mapped) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `DialogBoxIndirectParamW` (the modal dialog from a template, its classes mapped as for CreateDialogIndirectParamW) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `DialogBoxParamA` (the modal dialog from a resource, found and mapped as CreateDialogParamA) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `DialogBoxParamW` (the modal dialog from a resource, found and mapped as CreateDialogParamW) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `FindWindowA` (as FindWindowW, the names converted with the ANSI code page) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `FindWindowExA` (as FindWindowExW, the names converted with the ANSI code page) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `FindWindowExW` (Windows XP's win32k compares each window's plain class name (atomNVClassName): a search for "Button" finds user32's and Common Controls 6.0's buttons, in XP's order, and with no parent the message-only windows after the desktop's children; a version-specific name finds none) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `FindWindowW` (FindWindowExW without a parent or a child-after window) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetClassNameA` (as GetClassNameW, in ANSI) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetClassNameW` (the class name without its assembly version, as Windows XP's win32k answers it ("Button" for Common Controls 6.0's "6.0.2600.5512!Button"), with Windows 2000's truncation rule) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `GetClassWord` (GCW_ATOM is the plain name's atom, as XP's _GetClassData reads it (atomNVClassName); every other index Windows 2000's) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RealGetWindowClass` (the undecorated name of RealGetWindowClassA) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RealGetWindowClassA` (as RealGetWindowClassW, in ANSI) ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RealGetWindowClassW` (the class name without its assembly version, as Windows XP's NtUserGetClassName answers it) ‹user32.dll (Windows XP's behaviour, repointed)›
 
 ## `exgdi` — GDI32.DLL  (63 exports: 57 reached by programs; 6 not yet exported by the system DLL)
 
@@ -1631,18 +1657,18 @@ The helpers every module shares -- the ANSI/UTF-16 conversions in the system's o
 - ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll)›
 - ✓ `ExCoreFormatA` ‹ExWrapper interface›
 - ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll)›
-- ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExWsock.dll)›
+- ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExUser.dll, ExWsock.dll)›
 - ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
 - ✓ `ExCoreInitialize` ‹ExWrapper interface›
 - ✓ `ExCoreRedirectImport` ‹ExWrapper interface (imported by Bcrypt.dll, ExKernel.dll)›
-- ✓ `ExCoreSetLastErrorFromNtStatus` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll)›
+- ✓ `ExCoreSetLastErrorFromNtStatus` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExUser.dll)›
 - ✓ `ExCoreWideToAnsi` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExRpcrt4.dll, ExSetup.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
 - ✓ `ExCoreReportSessionChange` ‹ExWrapper interface (imported by ExWinlogon.dll)›
 - ✓ `ExCoreWatchSessionChanges` ‹ExWrapper interface (imported by ExAdvapi.dll, ExUser.dll)›
 - ✓ `ExCoreReadSessionUser` ‹ExWrapper interface (imported by ExAdvapi.dll)›
 - ✓ `ExCoreRecordSessionUser` ‹ExWrapper interface (imported by ExWinlogon.dll)›
 - ✓ `ExCorePinModuleForProcessLifetime` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
-- ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll, ExCrypt.dll, ExNtdll.dll, ExSetup.dll)›
+- ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll, ExCrypt.dll, ExNtdll.dll, ExSetup.dll, ExUser.dll)›
 - ✓ `ExCoreGuardedCallFiltered` ‹ExWrapper interface (imported by ExRpcrt4.dll)›
 ## `extrust` — wintrust.dll, Windows XP's catalog administrator functions  (3 exports: 3 reached by programs)
 

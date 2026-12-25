@@ -74,3 +74,29 @@ EXPORTS
     ;     tool cursors): the augmented user32 repoints CreateIconIndirect here, its original
     ;     at ordinal 1125
     CreateIconIndirect=ExUserCreateIconIndirect
+    ; Windows XP's versioned window classes (exuser_versionedclass.c, exuser_dialogtemplate.c):
+    ;     the class names of side-by-side assemblies kept apart by version -- RegisterClass,
+    ;     CreateWindowEx and the class functions above map a name through the caller's
+    ;     activation context; these give the plain names back, search by them, and hand the
+    ;     dialog manager the mapped classes. The augmented user32 repoints them here, the
+    ;     originals at ordinals 1126-1145
+    GetClassNameW=ExUserGetClassNameW
+    GetClassNameA=ExUserGetClassNameA
+    RealGetWindowClassW=ExUserRealGetWindowClassW
+    RealGetWindowClassA=ExUserRealGetWindowClassA
+    RealGetWindowClass=ExUserRealGetWindowClass
+    GetClassWord=ExUserGetClassWord
+    FindWindowW=ExUserFindWindowW
+    FindWindowA=ExUserFindWindowA
+    FindWindowExW=ExUserFindWindowExW
+    FindWindowExA=ExUserFindWindowExA
+    CreateDialogParamW=ExUserCreateDialogParamW
+    CreateDialogParamA=ExUserCreateDialogParamA
+    CreateDialogIndirectParamW=ExUserCreateDialogIndirectParamW
+    CreateDialogIndirectParamA=ExUserCreateDialogIndirectParamA
+    CreateDialogIndirectParamAorW=ExUserCreateDialogIndirectParamAorW
+    DialogBoxParamW=ExUserDialogBoxParamW
+    DialogBoxParamA=ExUserDialogBoxParamA
+    DialogBoxIndirectParamW=ExUserDialogBoxIndirectParamW
+    DialogBoxIndirectParamA=ExUserDialogBoxIndirectParamA
+    DialogBoxIndirectParamAorW=ExUserDialogBoxIndirectParamAorW

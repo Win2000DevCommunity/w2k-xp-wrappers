@@ -1,0 +1,16 @@
+// versionedclasstest.rc -- VCLSTEST.EXE's resources (test/versionedclasstest.c):
+// the application manifest naming Windows XP's Common Controls 6.0 as
+// resource 1 (RT_MANIFEST, the process default context), and a dialog
+// template whose controls the dialog manager must create as 6.0's.
+1 24 "cc6test.manifest"
+
+100 DIALOGEX 0, 0, 160, 100
+STYLE 0x80000000
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "OK", 101, "Button", 0x50010000, 4, 4, 80, 14
+    CONTROL "OK", 102, "Button", 0x50010000, 4, 20, 80, 14
+    CONTROL "", 103, "Edit", 0x50810000, 4, 36, 80, 14
+    CONTROL "", 104, "ComboBox", 0x50210003, 4, 52, 80, 60
+    CONTROL "", 105, "SysListView32", 0x50000000, 4, 68, 80, 14
+END

@@ -108,8 +108,10 @@ def build():
                  [os.path.join(HERE, "exsxs_hostdriver.c"), os.path.join(HERE, "win32_hostshim.c"),
                   os.path.join(HERE, "win32_fileshim.c"),
                   os.path.join(ROOT, "modules", "exntdll", "exntdll_sxs.c"),
+                  os.path.join(ROOT, "modules", "exntdll", "exntdll_sxsmodule.c"),
                   os.path.join(EXKERNEL_DIR, "exsxs.c"), os.path.join(EXKERNEL_DIR, "exsxs_store.c"),
-                  os.path.join(EXKERNEL_DIR, "exsxs_image.c"), os.path.join(EXKERNEL_DIR, "exkernel_dlldir.c")]
+                  os.path.join(EXKERNEL_DIR, "exsxs_image.c"), os.path.join(EXKERNEL_DIR, "exsxs_shellmodules.c"),
+                  os.path.join(EXKERNEL_DIR, "exkernel_dlldir.c")]
                  + HOSTED_EXCORE_SOURCES,
                  include_dirs=[EXKERNEL_DIR, os.path.join(ROOT, "modules", "exadvapi")],
                  warning_flags=("-Wall", "-Werror", "-Wno-unused-parameter"),
@@ -441,7 +443,8 @@ def test_parser(driver, tree, crt):
           "redirects=[] entries=[]" % TOKEN_VC,
           "parse: Office application manifest (asm.v3 / compatibility namespaces)", reply)
 
-    # COM and window classes are recorded with the file that serves them
+    # COM and window classes are recorded with the file that serves them (window
+    # classes in section 3, ACTIVATION_CONTEXT_SECTION_WINDOW_CLASS_REDIRECTION)
     classes = ('<file name="offxml.dll"><comClass clsid="{88d969e5-f192-11d4-a65f-0040963251e5}" '
                'threadingModel="both" progid="Msxml2.DOMDocument.5.0"></comClass>'
                '<comClass clsid=\'{88d969e9-f192-11d4-a65f-0040963251e5}\'/></file>'
@@ -450,7 +453,7 @@ def test_parser(driver, tree, crt):
     tree.write(APP + "\\classes.manifest", application_manifest("classes", (), classes))
     reply = driver.call("PARSE", APP + "\\classes.manifest")
     check(reply.endswith("entries=[2:offxml.dll=-;4:{88d969e5-f192-11d4-a65f-0040963251e5}=offxml.dll;"
-                         "4:{88d969e9-f192-11d4-a65f-0040963251e5}=offxml.dll;2:ctl.dll=-;10:ContosoGrid=ctl.dll;"
+                         "4:{88d969e9-f192-11d4-a65f-0040963251e5}=offxml.dll;2:ctl.dll=-;3:ContosoGrid=ctl.dll;"
                          "2:lone.dll=-;4:{00000000-0000-0000-0000-000000000001}=-]"),
           "parse: COM / window classes carry their serving file", reply)
 
@@ -613,7 +616,7 @@ def test_closure(driver, tree, crt, mfc):
     # COM classes resolve to the serving file's full path
     reply = driver.call("BUILD", APP + "\\classes.manifest", APP, "1")
     check("4:{88d969e5-f192-11d4-a65f-0040963251e5}=%s\\offxml.dll" % APP in reply and
-          "10:ContosoGrid=%s\\ctl.dll" % APP in reply, "build: COM/window class servers made full paths", reply)
+          "3:ContosoGrid=%s\\ctl.dll" % APP in reply, "build: COM/window class servers made full paths", reply)
     return graphics
 
 

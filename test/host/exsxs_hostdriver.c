@@ -599,7 +599,8 @@ static void CommandChildPrepare(char **f)
     EXSXS_UNICODE_STRING imageString, pathString;
     InitString(&imageString, image);
     InitString(&pathString, dllPath);
-    child = ExSxsPrepareChildSearchPath(&imageString, &pathString);
+    /* no new process to name redirected Known DLLs for (that needs ExNtos.sys) */
+    child = ExSxsPrepareChildSearchPath(&imageString, &pathString, NULL);
     fputs("OK ", stdout); PrintWide(child); putchar('\n');
     ExSxsFree(child); free(image); free(dllPath);
 }

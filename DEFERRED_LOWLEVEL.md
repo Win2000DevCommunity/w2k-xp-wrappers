@@ -3404,7 +3404,8 @@ FOLDER without STREAM, the program's own file STREAM without FOLDER: 5 of 5 on W
     Video 9 and Windows Media Audio, "Done", 23 seconds) and imports that file back (15 fps, 48 kHz stereo);
     AfterFX.exe has system32's WMVCore.DLL, Windows XP's DRMClien.DLL and wmvdmod.dll loaded.
 
-### B38. The window classes a side-by-side assembly provides for its process: Common Controls 6.0's own Button, Edit, Static, ListBox, ComboBox, ComboLBox and ScrollBar -- DONE (ExKernel, 2026-12-24)
+### B38. The window classes a side-by-side assembly provides for its process: Common Controls 6.0's own Button, Edit, Static, ListBox, ComboBox, ComboLBox and ScrollBar -- DONE (ExKernel, 2026-12-24); SUPERSEDED by B43 (2026-12-25)
+**Superseded.** Windows XP's versioned window classes (B43) give a Common Controls 6.0 program its controls the way Windows XP does -- under version-specific names, also in a process that holds Windows 2000's comctl32.dll -- and the interposition below is removed. What follows is the record of the earlier fix.
 **Symptom.** With A30 a program whose manifest asks for Common Controls 6.0 gets comctl32 6.0, yet its buttons,
 edit controls and the other user controls were still user32's (CC6TEST's button-procedure check: the "Button"
 window's procedure in user32, where Windows XP SP3 gives comctl32's), and Bridge CS4 lost the name of My Documents
@@ -3786,6 +3787,179 @@ Lab session 49, the final build on a clean machine: refused at 30 MB free ("Setu
 after the restart. Upgrade acceptance #115 (the Office 2010 master): all 75 test programs pass, all 10 Office
 applications start, OFFDOC 38 of 38; its uninstall check clean (27 originals compared, "the machine is as Windows
 had it").
+
+
+### B43. Windows Explorer's folder windows without icons, the Windows logo drawn black, Explorer crashing -- FIXED: Windows XP's versioned window classes (ExUser) and Internet Explorer 6's shell modules on Windows 2000's common controls (ExKernel), 2026-12-25
+**Symptom (the user's screenshot).** Folder windows -- "My Computer", a folder on the desktop -- with empty file lists,
+toolbar buttons with their text and no icons ("Back", "Search", "Folders"), a black rectangle where the animated
+Windows logo belongs; then Explorer crashed. Reproduced on a clean Windows 2000 SP4 + Rollup 1 + Internet Explorer 6
+SP1 with the package installed (lab session 50): the toolbar buttons without icons.
+
+**Cause.** Two comctl32.dll versions in one process with one set of class names. explorer.exe and Windows 2000's
+shell32.dll use Windows 2000's comctl32.dll 5.81. Internet Explorer 6's browseui.dll and shdocvw.dll -- the folder
+windows, the taskbar's toolbars, the Start menu's menu bands, the address bar -- carry the manifest Windows XP gives
+them (resource 123, naming Common Controls 6.0; the same files ship in Windows XP SP1), and the shell's isolation code
+(SHFusion) builds a context from it whenever CreateActCtxW exists. On Windows 2000 it did not; with ExWrapper's
+activation contexts it does, so they loaded Common Controls 6.0 beside 5.81. A probe reading each class's module in a
+folder window (lab, WNDOWNER): ToolbarWindow32, ReBarWindow32, msctls_statusbar32 and SysListView32 belonged to 5.81,
+ComboBoxEx32 to 6.0 -- whichever version registered a name first owned it for the whole process, Windows 2000's user32
+knowing no versions. browseui's toolbars were 5.81's, fed browseui's 6.0 image lists (no icons, the logo black); with
+other start-up orders (shell extensions that load 6.0 early) shell32's file list became 6.0's, fed shell32's 5.81
+system image list -- the empty windows and the crash. The two implementations cannot draw each other's image lists.
+
+**What Windows XP does** (user32.dll and win32k.sys 5.1.2600.5512, reverse engineered with their symbols, details in
+`modules/exuser/exuser_versionedclass.c`): an activation context's window-class section maps a class name to the
+version-specific name "<assembly version>!<class>" ("6.0.2600.5512!SysListView32") and the DLL that registers it.
+RegisterClass(Ex), CreateWindowEx and the dialog manager (VerNtUserCreateWindowEx, with an on-demand
+RegisterClassNameW of the named DLL), UnregisterClass and GetClassInfo(Ex) map every name through the calling thread's
+contexts (ClassNameToVersion); win32k keeps the plain name beside the versioned one and answers it to GetClassName,
+RealGetWindowClass and GCW_ATOM, returns the plain name's atom from RegisterClass(Ex) and GetClassInfo(Ex), and
+compares plain names in FindWindow(Ex). The loader runs each module's DllMain under its own activation context.
+
+**Fix, part 1 -- Windows XP's versioned window classes (ExUser, `exuser_versionedclass.c`, `exuser_dialogtemplate.c`;
+ExKernel's and ExNtdll's activation contexts).** The window-class records of the contexts are Windows XP's
+(`include/exsxs.h` EXSXS_WINDOW_CLASS_REDIRECTION, built from each manifest's <windowClass> entries with the
+assembly's version; FindActCtxSectionStringW returns the same record XP does). The augmented user32.dll repoints
+RegisterClass(Ex)W/A, CreateWindowExW/A, UnregisterClassW/A and GetClassInfo(Ex)W/A (already ExUser's) and now
+GetClassNameW/A, RealGetWindowClass(W/A), GetClassWord, FindWindow(Ex)W/A and the ten dialog functions
+(CreateDialog(Indirect)Param(W/A/AorW), DialogBox(Indirect)Param(W/A/AorW); originals at user32 ordinals 1126-1145).
+Each does what XP's user32 does, through Windows 2000's own routines; the plain name's atom is that name's atom in the
+table window classes share with the registered clipboard formats. Windows 2000's dialog manager creates its controls
+through its own internal path, so the dialog functions give it a copy of the template in which each class a context
+maps carries its version-specific name (with the 3-D edge XP's dialog manager gives a ComboBox named by ordinal);
+a template nothing in it maps goes as it is. Windows 2000's loader runs DllMain under no context, and win32k finds a
+global class by its name alone: a module unregistering a class it registered under a version-specific name, with no
+context naming it, reaches its own class first (the registrations are remembered per module) -- Common Controls 6.0
+unloaded by FreeLibrary no longer leaves its classes pointing into a freed DLL, nor takes user32's Button away.
+B38's interposition, which gave a Common Controls 6.0 process the plain names, is superseded and removed
+(`modules/exkernel/exsxs_windowclass.c`).
+
+**Fix, part 2 -- Internet Explorer 6's shell modules keep Windows 2000's common controls (ExKernel,
+`exsxs_shellmodules.c`).** Versioned classes keep each version's controls apart, which is what Windows XP needs; but
+browseui.dll and shdocvw.dll show shell32's data in their own controls (the Quick Launch and address bar icons, the
+Folders and Favorites panes, the Start menu's menu bands), and on Windows 2000 that data is 5.81's. With part 1 alone
+the Start menu lost its icons and drew its banner black, Quick Launch lost its icons (lab session 51). On Windows XP the
+same two files run with XP's shell32.dll 6.0; on Windows 2000 they always ran with 5.81, CreateActCtxW not existing.
+CreateActCtx from the manifest of these two modules in the system directory -- by resource or by file -- now gives
+Windows 2000's answer to their isolation code (INVALID_HANDLE_VALUE, ERROR_PROC_NOT_FOUND, which SHFusion and the SDK's
+IsolationAware wrappers take for "no side-by-side"): they run exactly as Internet Explorer 6 runs on Windows 2000, with
+5.81 for everything, as shell32.dll does. Every other module keeps its contexts (Windows XP's credui.dll in the same
+folder carries resource 123 too and keeps Common Controls 6.0).
+
+**Where it differs from Windows XP.** A window's creation context is not activated around its window procedure:
+Windows 2000's shell32 creates its file list from inside Internet Explorer 6's windows, and with XP's rule it would get
+browseui's context -- so a Common Controls 6.0 control makes the children it creates after its own creation under the
+caller's context (usually none: Windows 2000's classes). MessageBox's buttons, created by Windows 2000's internal dialog
+path, stay user32's (both draw the classic look). A failed mapping leaves the class as it is where XP fails the creation.
+
+**Validation.** `test/versionedclasstest.c` -- VCLSTEST.EXE (a program whose manifest names Common Controls 6.0: the
+record, CreateWindowExW("Button"), GetClassNameW/A and RealGetWindowClassW, GCW_ATOM, GetClassInfoExW, FindWindowExW/A,
+an in-memory and a resource dialog with controls named by ordinal and by string) and VCLSMIX.EXE (Windows' own
+comctl32 from the start, Common Controls 6.0 loaded under a context built from resource 123: both versions' controls
+alive together, FindWindowEx walking to both, dialogs under and outside the context, 6.0 unloaded and loaded again).
+Windows XP SP3: 9 of 9 and 9 of 9. Windows 2000 with the previous package: VCLSMIX 6 of 9 -- under the context
+5.81's list view and toolbar and user32's button, the dialog's controls the same, and Common Controls 6.0's classes
+never its own (the bug, reproduced). Windows 2000 with this package: 9 of 9 and 9 of 9, every answer XP's (the atom of
+"Button" 0xC017 on both, the combo box's style and extended style the same). CC6TEST 7 of 7, CC5TEST 5 of 5.
+Lab session 51 (the machine of session 50, upgraded): folder windows with their toolbar icons, the address bar's icon,
+the animated logo, the file list's icons, Quick Launch's icons and the Start menu as Windows 2000 draws them.
+Upgrade acceptance #116 with this package: every test program passes and every Office application starts, but Excel
+and Publisher no longer started for automation (OFFDOC 25 of 28) -- B44, fixed in the same package; VCLSMIX gained
+its tenth check (module-context) there. Lab session 52 and upgrade acceptance #117 (B44) repeat these checks with the
+final package.
+
+**InkBall's pointer (the user's second question) -- as on Windows XP, not a fault.** InkBall hides the mouse pointer
+itself while it is over its window: its window procedure calls ShowCursor(FALSE) at the first WM_MOUSEMOVE and asks for
+WM_MOUSELEAVE (TrackMouseEvent), where it calls ShowCursor(TRUE) (inkball.exe 1.7.2600.2180 read with its symbols,
+MainWndProc). The ink drawn is the pointer. Windows XP SP3 with the same files shows the same (lab: no pointer over the
+board, the arrow over the desktop).
+
+**Seen on the way (OPEN, no program found depending on it).** Windows XP's loader applies a module's resource-2
+manifest to that module's own static imports -- an executable's included: VCLSMIX built with its manifest as resource 2
+got Common Controls 6.0 for its static import on XP. ExWrapper's loader integration uses resource 2 for DLLs only
+(`exsxs_loader.c`); an executable is given its resource 1 / external manifest. Executables carry their manifest as
+resource 1 (Visual Studio's default).
+
+### B44. Excel and Publisher no longer started for automation with the B43 build ("Not enough memory to run Microsoft Excel") -- FIXED: every module's own activation context (ExNtdll, ExKernel) and a versioned class registered at its first use (ExUser), 2026-12-25
+**Symptom (upgrade acceptance #116, the B43 package).** OFFDOC 25 of 28: `CreateObject("Excel.Application")` and
+`CreateObject("Publisher.Application")` failed with 0x1AD ("ActiveX component can't create object"), and the System
+log had DCOM 10010 for both servers ("did not register with DCOM within the required timeout"). Started by hand as
+DCOM starts it (`EXCEL.EXE /automation -Embedding`, lab, with a probe listing the process's windows), Excel showed
+"Not enough memory to run Microsoft Excel. Please close other applications and try again." and waited there.
+Word, PowerPoint, Access and every application started normally (OSMOKE 10 of 10) were not affected.
+
+**Cause (a hardware breakpoint on MessageBoxW through QEMU's gdb stub, then Excel's and mso.dll's code read in the
+lab).** At an automation start EXCEL.EXE creates a combo box and scroll bars of its own (EXCEL.EXE+0x1B661, class
+"COMBOBOX") under the activation context of its manifest resource 3 (ISOLATIONAWARE_NOSTATICIMPORT, naming Common
+Controls 6.0 6.0.1.0, which publisher policy binds to 6.0.2600.5512). With Windows XP's versioned classes (B43) the
+name is "6.0.2600.5512!ComboBox", a class no loaded DLL had registered: CreateWindowExW failed, and Excel reports a
+failed window as lack of memory. On Windows XP, Common Controls 6.0 is loaded by then: mso.dll's start-up asks
+`QueryActCtxW(QUERY_ACTCTX_FLAG_ACTCTX_IS_ADDRESS | QUERY_ACTCTX_FLAG_NO_ADDREF, <an address of its own>, ...)` for
+the context the loader keeps for it (its resource-2 manifest: the Visual C++ 2008 runtime and Common Controls 6.0),
+activates it, asks `FindActCtxSectionStringW` whether that context names Comctl32.dll, and loads it -- comctl32 6.0's
+DllMain registers all its classes under that context, so under their version-specific names (mso.dll 14.0.4734.1000
++0x63A4..+0x6436). Two steps of that were missing on Windows 2000: the IS_ADDRESS question found no context (ExNtdll
+kept none for modules), and kernel32 has no `FindActCtxSectionStringW` -- deliberately: the Visual C++ 2005/2008
+runtimes their Windows 2000 redistributables install in system32 refuse to start (R6034) once that name resolves in
+kernel32 (B2) -- so mso.dll's own code skips the load. Windows XP SP3, asked to create a Common Controls 6.0 class under
+a context before 6.0 is loaded, fails too: ERROR_CLASS_DOES_NOT_EXIST (VerNtUserCreateWindowEx loads the DLL, finds no
+RegisterClassNameW in comctl32 6.0.2600.5512 and frees it again -- B43; measured with VCLSLAZY below).
+
+**What Windows XP does** (ntdll.dll and kernel32.dll 5.1.2600.5512, reverse engineered). kernel32's DllMain gives the
+loader its manifest prober, `LdrSetDllManifestProber(BasepProbeForDllManifest)`. LdrpWalkImportDescriptor calls it for
+every module it maps (the executable only when the process has no default context): an RT_MANIFEST resource 2 (any
+language, found with LdrFindResourceDirectory_U) gives the context CreateActCtxW makes with
+ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_HMODULE_VALID, lpSource = the module's full path, lpResourceName = 2,
+hModule = its base; a module without one gets the context active on the loading thread (RtlGetActiveActivationContext,
+none when no frame is active). The answer is kept in the loader entry (LDR_DATA_TABLE_ENTRY.EntryPointActivationContext)
+and activated while the module's imports are resolved and around its DllMain. RtlQueryInformationActivationContext with
+flag 2 (IS_HMODULE: the handle must be a loaded module's base, LdrpCheckForLoadedDllHandle) or 4 (IS_ADDRESS:
+RtlPcToFileHeader) returns that context -- STATUS_DLL_NOT_FOUND when no module matches; the basic-information answer is
+referenced for the caller unless 0x80000000 (NO_ADDREF) is given -- and kernel32's QueryActCtxW maps its own flags to
+those (4, 8, 0x10 -- or the older 1, 2, 3 -- to 1, 2, 4), with its argument checks before the call.
+
+**Fix, part 1 -- every module's own activation context (ExNtdll `exntdll_sxsmodule.c`; ExKernel `exsxs.c`,
+`exsxs_loader.c`).** ExNtdll exports XP's `LdrSetDllManifestProber`; ExKernel gives it XP's prober
+(`ExSxsProbeForDllManifest`, the same lookup and the same CreateActCtxW call) when it resolves the engine. Windows 2000's
+loader entry has no field for the answer, so ExNtdll keeps one record per module, keyed by base, with the image's size
+and link time stamp so that a module mapped later at the same base never inherits it. ExKernel's LoadLibrary layer
+reports each module a LoadLibrary returns (`ExNtdllSxsNoteModuleLoaded`); one that call mapped (load count 1) and that
+has no resource-2 manifest keeps the frame active at that moment. The prober runs the first time a module's context is
+asked for -- the same resource, the same call, so the same context; no LoadLibrary pays for one nobody asks for.
+`RtlQueryInformationActivationContext` takes XP's ntdll flags now (IS_HMODULE / IS_ADDRESS answered from those records;
+STATUS_INVALID_PARAMETER_1 / _2 as XP; the caller's reference as XP), and `QueryActCtxW` maps kernel32's flags to them
+as XP's does. mso.dll gets its context as on XP.
+
+**Fix, part 2 -- a versioned class registered at its first use (ExUser `exuser_versionedclass.c`,
+`exuser_dialogtemplate.c`).** mso.dll still cannot load Common Controls 6.0 the way it does on XP (kernel32 keeps
+`FindActCtxSectionStringW` out, above). So when a context maps a class name to a version-specific class nobody
+registered, ExUser loads the DLL the context names for it -- Windows XP's on-demand step -- and takes the DLL's own
+initialisation for the registration when the DLL has no RegisterClassNameW: comctl32 6.0 registers every class it has
+in its DllMain, under the context active on the loading thread, the one that mapped the name. The creation is tried
+again; a DLL that registered the class stays loaded (as XP keeps the DLL once a creation needed it), one that did not is
+freed. The dialog functions make each class a template maps registered before Windows 2000's dialog manager creates the
+controls. Excel ends with what it has on XP: Common Controls 6.0 loaded, its classes under their version-specific
+names, its combo box 6.0's.
+
+**Where it differs from Windows XP.** A Common Controls 6.0 class used under a context before 6.0 is loaded is created
+(XP: ERROR_CLASS_DOES_NOT_EXIST -- there the program's own code loads 6.0 first, which Windows 2000's kernel32 cannot let
+it do). A DLL mapped as a dependency of the module LoadLibrary loads is not reported, so without a resource-2 manifest
+it has no context of its own (XP: its importer's); an isolation-aware DLL then looks for its resource 3, as it does
+whenever the answer is NULL. A resource-2 context that cannot be built (an assembly it names is not installed) leaves
+the module without one (XP refuses to load the DLL). The stored context is not activated around DllMain or the import
+resolution (ExKernel's loader layer gives imports their assemblies through the search path, B2).
+
+**Validation.** `test/versionedclasstest.c`: VCLSMIX's new check "module-context" (VCLSDLL.DLL, a DLL whose manifest is
+resource 2: IS_HMODULE and IS_ADDRESS give the same context, under which "Button" is 6.0's; the executable, without a
+default context or resource 2, has none; a handle that is no module's fails with ERROR_MOD_NOT_FOUND; without NO_ADDREF
+the caller's reference) -- Windows XP SP3 and Windows 2000 give the same answers (VCLSMIX 10 of 10 on both); VCLSLAZY
+(EXCEL.EXE's situation, by window and by dialog): Windows 2000 3 of 3 and 3 of 3, Windows XP SP3 answers 1411 to both
+(shown as INFO there). `test/host/exsxs_hosttest.py`: 208 checks, 0 failures (its stale expectations brought up to
+date: window classes are section 3, and the child search path call takes the new process's handle). Lab, the
+acceptance machine with the new package: Excel and Publisher start for automation, OFFDOC 37 of 38 (Excel's PDF export
+needs a printer, which that run did not install). Lab session 52 (the Explorer lab): VCLSTEST 9/9, VCLSMIX 10/10,
+VCLSLAZY 3/3 + 3/3, CC6TEST 7/7, CC5TEST 5/5; folder windows, file lists, Start menu and Quick Launch as Windows 2000
+draws them. Upgrade acceptance #117 with the final package: all 79 test programs pass (VCLSTEST 9/9, VCLSMIX 10/10, VCLSLAZY 3/3 and 3/3 among them), all 10 Office applications start, OFFDOC 38 of 38 -- Excel's and Publisher's round trips through automation again --, and its uninstall check is clean ("the machine is as Windows had it"). Lab session 53, the same machine with Office 2010's shell extensions: "My Computer" and a drive's folder window with their toolbar icons, drive and file icons and the animated logo.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

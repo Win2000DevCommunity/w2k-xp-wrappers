@@ -52,6 +52,26 @@ typedef enum _EX_NATIVE_USER32_ROUTINE {
     ExNativeSystemParametersInfoW,            /* exuser_sysparams.c  */
     ExNativeSystemParametersInfoA,
     ExNativeCreateIconIndirect,               /* exuser_alphaicon.c  */
+    ExNativeGetClassNameW,                    /* exuser_versionedclass.c */
+    ExNativeGetClassNameA,
+    ExNativeRealGetWindowClassW,
+    ExNativeRealGetWindowClassA,
+    ExNativeRealGetWindowClass,
+    ExNativeGetClassWord,
+    ExNativeFindWindowW,
+    ExNativeFindWindowA,
+    ExNativeFindWindowExW,
+    ExNativeFindWindowExA,
+    ExNativeCreateDialogParamW,               /* exuser_dialogtemplate.c */
+    ExNativeCreateDialogParamA,
+    ExNativeCreateDialogIndirectParamW,
+    ExNativeCreateDialogIndirectParamA,
+    ExNativeCreateDialogIndirectParamAorW,
+    ExNativeDialogBoxParamW,
+    ExNativeDialogBoxParamA,
+    ExNativeDialogBoxIndirectParamW,
+    ExNativeDialogBoxIndirectParamA,
+    ExNativeDialogBoxIndirectParamAorW,
     ExNativeUser32RoutineCount
 } EX_NATIVE_USER32_ROUTINE;
 

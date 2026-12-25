@@ -235,6 +235,24 @@ if exist %SRC%\CC6TEST.EXE %SRC%\CC6TEST.EXE
 if exist %SRC%\CC6TEST.EXE echo GAES3-CC6TEST-RC=%errorlevel% >COM1
 if exist %SRC%\CC5TEST.EXE %SRC%\CC5TEST.EXE
 if exist %SRC%\CC5TEST.EXE echo GAES3-CC5TEST-RC=%errorlevel% >COM1
+rem     Windows XP's versioned window classes (ExUser behind the installed
+rem     user32.dll): VCLSTEST's manifest names Common Controls 6.0 (its classes
+rem     under version-specific names, the plain names read back, FindWindow,
+rem     dialogs); VCLSMIX starts with Windows' own comctl32.dll and loads 6.0
+rem     under a context of its own -- both versions' controls in one process,
+rem     Windows Explorer's situation with Internet Explorer 6's browseui.dll --,
+rem     and reads the context the loader keeps for its DLL VCLSDLL.DLL (resource-2
+rem     manifest, as Office 2010's mso.dll asks for its own); VCLSLAZY uses a
+rem     6.0 class under its context before 6.0 is loaded (EXCEL.EXE's combo
+rem     boxes at an automation start): once by window, once by dialog
+if exist %SRC%\VCLSTEST.EXE %SRC%\VCLSTEST.EXE
+if exist %SRC%\VCLSTEST.EXE echo GAES3-VCLSTEST-RC=%errorlevel% >COM1
+if exist %SRC%\VCLSMIX.EXE %SRC%\VCLSMIX.EXE
+if exist %SRC%\VCLSMIX.EXE echo GAES3-VCLSMIX-RC=%errorlevel% >COM1
+if exist %SRC%\VCLSLAZY.EXE %SRC%\VCLSLAZY.EXE
+if exist %SRC%\VCLSLAZY.EXE echo GAES3-VCLSLAZY-RC=%errorlevel% >COM1
+if exist %SRC%\VCLSLAZY.EXE %SRC%\VCLSLAZY.EXE /dialog
+if exist %SRC%\VCLSLAZY.EXE echo GAES3-VCLSLAZYDLG-RC=%errorlevel% >COM1
 rem     Windows XP's rule that a process's activation contexts come before
 rem     the Known DLLs (ExNtos.sys's NtOpenSection rule): KDLLTEST names a
 rem     suspended copy of itself with the device request and checks what its

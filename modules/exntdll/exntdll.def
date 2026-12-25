@@ -159,6 +159,12 @@ EXPORTS
     ExNtdllSetSystemDefaultActivationContext
     ExNtdllGetSystemDefaultActivationContext
     ExNtdllNoteLoaderShutdown
+    ; Every module's own activation context (exntdll_sxsmodule.c): XP's
+    ; LdrSetDllManifestProber, through which ExKernel gives the loader its
+    ; manifest prober as XP's kernel32 does, and the ExWrapper-internal report
+    ; of each module a LoadLibrary call returned (ExKernel's loader layer).
+    LdrSetDllManifestProber=ExNtdllLdrSetDllManifestProber
+    ExNtdllSxsNoteModuleLoaded
     ; --- additions for Mypal 78 ---
     SymFromAddr=ExNtdllSymFromAddr
     ; --- the loader lock for system components (exntdll_loaderlock.c): XP's

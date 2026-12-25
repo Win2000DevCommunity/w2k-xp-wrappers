@@ -108,6 +108,7 @@ static void ExSxsDestroyContext(EXSXS_ACTCTX *ctx)
             EXSXS_ENTRY *next = e->next;
             ExSxsFree(e->key);
             ExSxsFree(e->value);
+            ExSxsFree(e->sectionData);
             ExSxsFree(e);
             e = next;
         }
@@ -430,47 +431,102 @@ PVOID WINAPI ExNtdllGetSystemDefaultActivationContext(void)
   Content queries: QueryInformation and FindSection.
 ===========================================================================*/
 
-/* Resolve the context a query/find should read: the active one when the
-   USE_ACTIVE flag is set (or a NULL handle is given), else the named one. The
-   active context is the top frame's; an empty stack, or a frame that activated
-   NULL, means the process default (as on XP). */
+/* The context a query names when no module form is used: with USE_ACTIVE
+   the top frame's context (an empty stack, or a frame that activated NULL,
+   means the process default, as on XP); otherwise the context handle given,
+   a NULL handle meaning the process default. */
 static EXSXS_ACTCTX *ExSxsResolveQueryContext(ULONG flags, PVOID handle)
 {
-    if ((flags & EXSXS_QUERY_FLAG_USE_ACTIVE_ACTCTX) || handle == NULL) {
+    if (flags & EXSXS_RTL_QUERY_FLAG_USE_ACTIVE) {
         EXSXS_FRAME *top = ExSxsStackTop();
         if (top != NULL && top->context != NULL)
             return top->context;
         return g_processDefaultContext;
     }
+    if (handle == NULL)
+        return g_processDefaultContext;
     return ExSxsIsRealContext(handle) ? (EXSXS_ACTCTX *)handle : NULL;
 }
 
+/* A module's own context for the IS_HMODULE / IS_ADDRESS forms
+   (exntdll_sxsmodule.c): referenced, or NULL. */
+NTSTATUS ExSxsModuleContextForQuery(ULONG flags, PVOID handleOrAddress, PVOID *moduleContext);
+
 /*
- * RtlQueryInformationActivationContext -- report information about a context.
- * The ActivationContextBasicInformation class is implemented in full; other
- * (rarely used) classes report STATUS_INVALID_PARAMETER rather than inventing
- * data.
+ * RtlQueryInformationActivationContext -- report information about a context,
+ * with Windows XP's flags (ntdll's values; kernel32's QueryActCtxW maps its
+ * own QUERY_ACTCTX_FLAG_* to them):
+ *   0                the context `handle` names (NULL: the process default);
+ *   USE_ACTIVE  (1)  the thread's active context (`handle` must be NULL);
+ *   IS_HMODULE  (2)  the context the loader keeps for the module whose base
+ *                    `handle` is;
+ *   IS_ADDRESS  (4)  the context the loader keeps for the module holding the
+ *                    address `handle`;
+ *   NO_ADDREF   (0x80000000) with any of them: the context returned is not
+ *                    referenced for the caller (otherwise it is, as on XP,
+ *                    and the caller releases it).
+ * Any other flag bit, or two forms at once, is STATUS_INVALID_PARAMETER_1;
+ * a form that needs a handle given none, or USE_ACTIVE given one,
+ * STATUS_INVALID_PARAMETER_2; a module form that names no loaded module,
+ * STATUS_DLL_NOT_FOUND (XP ntdll 5.1.2600.5512, RtlQueryInformationActivation-
+ * Context). The ActivationContextBasicInformation class is implemented in
+ * full; the detailed classes report STATUS_INVALID_PARAMETER rather than
+ * inventing data.
  */
 NTSTATUS WINAPI ExNtdllRtlQueryInformationActivationContext(
     ULONG Flags, PVOID handle, PVOID SubInstanceIndex, ULONG InfoClass,
     PVOID Buffer, SIZE_T BufferSize, SIZE_T *ReturnLength)
 {
-    EXSXS_ACTCTX *ctx = ExSxsResolveQueryContext(Flags, handle);
+    ULONG form = Flags & EXSXS_RTL_QUERY_FORM_MASK;
+    EXSXS_ACTCTX *ctx;
+    PVOID moduleContext = NULL;
+    BOOL referenced = FALSE;                  /* moduleContext came referenced */
+    NTSTATUS status;
     (void)SubInstanceIndex;
 
-    if (InfoClass == EXSXS_ActivationContextBasicInformation) {
-        if (ReturnLength != NULL)
-            *ReturnLength = sizeof(EXSXS_ACTCTX_BASIC_INFORMATION);
-        if (Buffer == NULL || BufferSize < sizeof(EXSXS_ACTCTX_BASIC_INFORMATION))
-            return EXSXS_STATUS_BUFFER_TOO_SMALL;
-        {
-            EXSXS_ACTCTX_BASIC_INFORMATION *bi = (EXSXS_ACTCTX_BASIC_INFORMATION *)Buffer;
-            bi->hActCtx = (HANDLE)ctx;            /* NULL for the empty context */
-            bi->dwFlags = (ctx != NULL) ? ctx->flags : 0;
-        }
-        return EXSXS_STATUS_SUCCESS;
+    if (ReturnLength != NULL)
+        *ReturnLength = 0;
+    if ((Flags & ~(EXSXS_RTL_QUERY_FORM_MASK | EXSXS_RTL_QUERY_FLAG_NO_ADDREF)) != 0 ||
+        (form != 0 && form != EXSXS_RTL_QUERY_FLAG_USE_ACTIVE &&
+         form != EXSXS_RTL_QUERY_FLAG_IS_HMODULE && form != EXSXS_RTL_QUERY_FLAG_IS_ADDRESS))
+        return EXSXS_STATUS_INVALID_PARAMETER_1;
+    if ((form == EXSXS_RTL_QUERY_FLAG_USE_ACTIVE && handle != NULL) ||
+        ((form == EXSXS_RTL_QUERY_FLAG_IS_HMODULE || form == EXSXS_RTL_QUERY_FLAG_IS_ADDRESS) && handle == NULL))
+        return EXSXS_STATUS_INVALID_PARAMETER_2;
+    if (InfoClass != EXSXS_ActivationContextBasicInformation)
+        return EXSXS_STATUS_INVALID_PARAMETER;
+
+    if (form == EXSXS_RTL_QUERY_FLAG_IS_HMODULE || form == EXSXS_RTL_QUERY_FLAG_IS_ADDRESS) {
+        status = ExSxsModuleContextForQuery(form, handle, &moduleContext);
+        if (status < 0)
+            return status;
+        ctx = (EXSXS_ACTCTX *)moduleContext;  /* NULL: the module has no context of its own */
+        referenced = TRUE;
+    } else {
+        ctx = ExSxsResolveQueryContext(Flags, handle);
     }
-    return EXSXS_STATUS_INVALID_PARAMETER;
+
+    if (ReturnLength != NULL)
+        *ReturnLength = sizeof(EXSXS_ACTCTX_BASIC_INFORMATION);
+    if (Buffer == NULL || BufferSize < sizeof(EXSXS_ACTCTX_BASIC_INFORMATION)) {
+        if (referenced && moduleContext != NULL)
+            ExNtdllRtlReleaseActivationContext(moduleContext);
+        return EXSXS_STATUS_BUFFER_TOO_SMALL;
+    }
+    {
+        EXSXS_ACTCTX_BASIC_INFORMATION *bi = (EXSXS_ACTCTX_BASIC_INFORMATION *)Buffer;
+        bi->hActCtx = (HANDLE)ctx;            /* NULL for the empty context */
+        bi->dwFlags = (ctx != NULL) ? ctx->flags : 0;
+    }
+    /* The caller's reference (XP's basic-information query takes one unless
+       NO_ADDREF): a module's context arrived with one already. */
+    if (Flags & EXSXS_RTL_QUERY_FLAG_NO_ADDREF) {
+        if (referenced && moduleContext != NULL)
+            ExNtdllRtlReleaseActivationContext(moduleContext);
+    } else if (!referenced && ctx != NULL) {
+        ExNtdllRtlAddRefActivationContext(ctx);
+    }
+    return EXSXS_STATUS_SUCCESS;
 }
 
 /*
@@ -486,12 +542,21 @@ static int ExSxsFindInContext(EXSXS_ACTCTX *ctx, ULONG flags, ULONG sectionId, c
     for (e = ctx->data->entries; e != NULL; e = e->next) {
         if (e->sectionId == sectionId && ExSxsWcsICmp(e->key, key) == 0) {
             data->ulDataFormatVersion       = 1;
-            data->lpData                    = e;
-            data->ulLength                  = (ULONG)((ExSxsWcsLen(e->key) + 1) * sizeof(WCHAR));
             data->lpSectionGlobalData       = NULL;
             data->ulSectionGlobalDataLength = 0;
-            data->lpSectionBase             = ctx->data->entries;
             data->ulSectionTotalLength      = 0;
+            if (e->sectionData != NULL) {
+                /* Windows XP's record for this section (a window class:
+                   EXSXS_WINDOW_CLASS_REDIRECTION, read by user32); its
+                   section-relative offsets count from the record */
+                data->lpData        = e->sectionData;
+                data->ulLength      = e->sectionDataLength;
+                data->lpSectionBase = e->sectionData;
+            } else {
+                data->lpData        = e;
+                data->ulLength      = (ULONG)((ExSxsWcsLen(e->key) + 1) * sizeof(WCHAR));
+                data->lpSectionBase = ctx->data->entries;
+            }
             data->ulAssemblyRosterIndex     = 1;
             if (flags & EXSXS_FIND_RETURN_HACTCTX) {
                 data->hActCtx = (HANDLE)ctx;

@@ -133,3 +133,11 @@ DestroyIcon@4
 DrawIconEx@36
 InvalidateRect@12
 TranslateMessage@4
+GetClipboardFormatNameW@12
+RegisterClipboardFormatW@4
+RealGetWindowClassW@12
+FindWindowExA@16
+FindWindowExW@16
+CreateDialogIndirectParamW@20
+CreateDialogParamW@20
+GetClassNameA@12

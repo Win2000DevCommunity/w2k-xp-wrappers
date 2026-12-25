@@ -66,7 +66,41 @@ typedef struct EXSXS_ENTRY {
     ULONG               sectionId;     /* EXSXS_SECTION_*                    */
     WCHAR              *key;           /* lookup string (NUL-terminated)      */
     WCHAR              *value;         /* associated data, or NULL            */
+    PVOID               sectionData;   /* Windows XP's data record for a hit in
+                                          this section, or NULL (the lookup
+                                          then returns the entry itself): a
+                                          window class's
+                                          EXSXS_WINDOW_CLASS_REDIRECTION      */
+    ULONG               sectionDataLength;  /* its bytes                      */
 } EXSXS_ENTRY;
+
+/*---------------------------------------------------------------------------
+  A window class's record in section 3, laid out as Windows XP's
+  ACTIVATION_CONTEXT_DATA_WINDOW_CLASS_REDIRECTION, which user32 reads
+  (XP SP3 user32's ClassNameToVersion, and VerNtUserCreateWindowEx for the
+  DLL it loads when the class is not registered yet):
+
+    the version-specific class name, "<assembly version>!<class>" --
+    "6.0.2600.5512!SysListView32" -- the name the assembly's DLL registers
+    the class under while a context naming it is active, and the name a
+    window of that class is created by; and the DLL that registers it.
+
+  Both strings follow the header, NUL-terminated (lengths in bytes, without
+  the terminator). VersionSpecificClassNameOffset counts from the record, as
+  in XP; DllNameOffset counts from the lookup's lpSectionBase, which the
+  engine sets to the record for these hits, so XP's reading works unchanged.
+  The DLL is named by its full path in the assembly's folder (XP keeps the
+  file name and lets the load go through the context's DLL redirection,
+  which leads to the same file).
+---------------------------------------------------------------------------*/
+typedef struct EXSXS_WINDOW_CLASS_REDIRECTION {
+    ULONG Size;                              /* sizeof(EXSXS_WINDOW_CLASS_REDIRECTION) */
+    ULONG Flags;                             /* 0 */
+    ULONG VersionSpecificClassNameLength;    /* bytes, without the terminator         */
+    ULONG VersionSpecificClassNameOffset;    /* from the record                       */
+    ULONG DllNameLength;                     /* bytes, without the terminator         */
+    ULONG DllNameOffset;                     /* from lpSectionBase (= the record)     */
+} EXSXS_WINDOW_CLASS_REDIRECTION;
 
 /*---------------------------------------------------------------------------
   The compiled-manifest content an activation context wraps (XP: the
@@ -117,7 +151,21 @@ typedef struct EXSXS_UNICODE_STRING {
   ACTIVATION_CONTEXT_BASIC_INFORMATION, returned by the basic query class.
 ---------------------------------------------------------------------------*/
 #define EXSXS_ActivationContextBasicInformation   1
-#define EXSXS_QUERY_FLAG_USE_ACTIVE_ACTCTX        0x04
+
+/* QueryActCtxW's flags (kernel32's QUERY_ACTCTX_FLAG_*) ... */
+#define EXSXS_QUERY_FLAG_USE_ACTIVE_ACTCTX        0x00000004u
+#define EXSXS_QUERY_FLAG_ACTCTX_IS_HMODULE        0x00000008u
+#define EXSXS_QUERY_FLAG_ACTCTX_IS_ADDRESS        0x00000010u
+#define EXSXS_QUERY_FLAG_FORM_MASK                0x0000001Cu
+#define EXSXS_QUERY_FLAG_LEGACY_FORM_MASK         0x00000003u   /* XP still accepts 1, 2, 3 for the three */
+#define EXSXS_QUERY_FLAG_NO_ADDREF                0x80000000u
+/* ... and the ntdll values RtlQueryInformationActivationContext takes, which
+   XP's QueryActCtxW maps them to (kernel32 5.1.2600.5512). */
+#define EXSXS_RTL_QUERY_FLAG_USE_ACTIVE           0x00000001u
+#define EXSXS_RTL_QUERY_FLAG_IS_HMODULE           0x00000002u
+#define EXSXS_RTL_QUERY_FLAG_IS_ADDRESS           0x00000004u
+#define EXSXS_RTL_QUERY_FORM_MASK                 0x00000007u
+#define EXSXS_RTL_QUERY_FLAG_NO_ADDREF            0x80000000u
 
 typedef struct EXSXS_ACTCTX_BASIC_INFORMATION {
     HANDLE hActCtx;
@@ -147,6 +195,9 @@ typedef struct EXSXS_SECTION_KEYED_DATA {
 ---------------------------------------------------------------------------*/
 #define EXSXS_STATUS_SUCCESS                ((NTSTATUS)0x00000000)
 #define EXSXS_STATUS_INVALID_PARAMETER      ((NTSTATUS)0xC000000D)
+#define EXSXS_STATUS_INVALID_PARAMETER_1    ((NTSTATUS)0xC00000EF)
+#define EXSXS_STATUS_INVALID_PARAMETER_2    ((NTSTATUS)0xC00000F0)
+#define EXSXS_STATUS_DLL_NOT_FOUND          ((NTSTATUS)0xC0000135)
 #define EXSXS_STATUS_NO_MEMORY              ((NTSTATUS)0xC0000017)
 #define EXSXS_STATUS_BUFFER_TOO_SMALL       ((NTSTATUS)0xC0000023)
 #define EXSXS_STATUS_NOT_FOUND              ((NTSTATUS)0xC0000225)
@@ -213,5 +264,22 @@ typedef NTSTATUS (WINAPI *EXSXS_PFN_RtlFindActivationContextSectionString)(
 typedef NTSTATUS (WINAPI *EXSXS_PFN_RtlFindActivationContextSectionGuid)(
     ULONG Flags, const void *ExtensionGuid, ULONG SectionId,
     const void *GuidToFind, PVOID ReturnedData);
+
+/*---------------------------------------------------------------------------
+  Every module's own activation context (Windows XP keeps it in the loader
+  entry, LDR_DATA_TABLE_ENTRY.EntryPointActivationContext; ExNtdll keeps it
+  for Windows 2000, modules/exntdll/exntdll_sxsmodule.c):
+    * the manifest prober -- XP's kernel32!BasepProbeForDllManifest, given to
+      the loader with ntdll's LdrSetDllManifestProber: the context of a
+      module's RT_MANIFEST resource 2, built with CreateActCtxW;
+    * ExNtdllSxsNoteModuleLoaded -- ExKernel's LdrLoadDll layer reports each
+      module a LoadLibrary call has returned, on the loading thread; ExNtdll
+      keeps, for a module that call mapped and that has no resource-2
+      manifest, the context active at that moment, as XP's loader does.
+---------------------------------------------------------------------------*/
+typedef NTSTATUS (WINAPI *EXSXS_PFN_MANIFEST_PROBER)(PVOID DllBase, const WCHAR *FullDllPath,
+                                                     PVOID *ActivationContext);
+typedef VOID     (WINAPI *EXSXS_PFN_LdrSetDllManifestProber)(EXSXS_PFN_MANIFEST_PROBER Prober);
+typedef VOID     (WINAPI *EXSXS_PFN_NoteModuleLoaded)(PVOID DllHandle);
 
 #endif /* EXSXS_H */

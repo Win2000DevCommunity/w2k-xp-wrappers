@@ -121,6 +121,21 @@
 #                      Side-by-Side, the store's assembly): CC6TEST carries the
 #                      manifest and gets 6.0, CC5TEST does not and keeps the
 #                      system's comctl32.dll (ExtendScript Toolkit CS4)
+#   VCLSTEST.EXE       on-target test of Windows XP's versioned window classes
+#   VCLSMIX.EXE        (ExUser behind the augmented user32.dll): VCLSTEST's
+#                      manifest names Common Controls 6.0 -- its classes under
+#                      their version-specific names, the plain names read back,
+#                      FindWindow, dialogs; VCLSMIX starts with Windows' own
+#                      comctl32.dll and loads 6.0 under a context of its own,
+#                      both versions' controls alive together (Windows
+#                      Explorer with Internet Explorer 6's browseui.dll)
+#   VCLSDLL.DLL        VCLSMIX's DLL with a resource-2 manifest: the module
+#                      context Windows XP's loader keeps for it (QueryActCtxW's
+#                      IS_HMODULE / IS_ADDRESS forms, as Office 2010's mso.dll
+#                      asks for its own)
+#   VCLSLAZY.EXE       a Common Controls 6.0 class used under a context before
+#                      6.0 is loaded (EXCEL.EXE's combo boxes at an automation
+#                      start): the class's DLL loaded at that first use
 #   KDLLTEST.EXE       on-target test of Windows XP's rule that a process's
 #                      activation contexts come before the Known DLLs
 #                      (ExNtos.sys's NtOpenSection rule, the device request
@@ -528,6 +543,14 @@ COMMON_CONTROLS_6_TEST_BINARY="$REPO_DIR/build/cc6test.exe"
 [ -f "$COMMON_CONTROLS_6_TEST_BINARY" ] || fail "missing $COMMON_CONTROLS_6_TEST_BINARY (run build/build.sh)"
 COMMON_CONTROLS_5_TEST_BINARY="$REPO_DIR/build/cc5test.exe"
 [ -f "$COMMON_CONTROLS_5_TEST_BINARY" ] || fail "missing $COMMON_CONTROLS_5_TEST_BINARY (run build/build.sh)"
+VERSIONED_CLASS_TEST_BINARY="$REPO_DIR/build/vclstest.exe"
+[ -f "$VERSIONED_CLASS_TEST_BINARY" ] || fail "missing $VERSIONED_CLASS_TEST_BINARY (run build/build.sh)"
+VERSIONED_CLASS_MIXED_TEST_BINARY="$REPO_DIR/build/vclsmix.exe"
+[ -f "$VERSIONED_CLASS_MIXED_TEST_BINARY" ] || fail "missing $VERSIONED_CLASS_MIXED_TEST_BINARY (run build/build.sh)"
+VERSIONED_CLASS_TEST_DLL="$REPO_DIR/build/vclsdll.dll"
+[ -f "$VERSIONED_CLASS_TEST_DLL" ] || fail "missing $VERSIONED_CLASS_TEST_DLL (run build/build.sh)"
+VERSIONED_CLASS_LAZY_TEST_BINARY="$REPO_DIR/build/vclslazy.exe"
+[ -f "$VERSIONED_CLASS_LAZY_TEST_BINARY" ] || fail "missing $VERSIONED_CLASS_LAZY_TEST_BINARY (run build/build.sh)"
 KNOWN_DLL_RULE_TEST_BINARY="$REPO_DIR/build/knowndlltest.exe"
 [ -f "$KNOWN_DLL_RULE_TEST_BINARY" ] || fail "missing $KNOWN_DLL_RULE_TEST_BINARY (run build/build.sh)"
 MEDIA_FORMAT_TEST_BINARY="$REPO_DIR/build/wmftest.exe"
@@ -775,6 +798,10 @@ mcopy -o -i "$FAT_TARGET" "$ALPHA_ICON_TEST_BINARY"          "::/ALPHAICO.EXE"
 mcopy -o -i "$FAT_TARGET" "$SHELL_ATTRIBUTES_TEST_BINARY"    "::/SHATTR.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMMON_CONTROLS_6_TEST_BINARY"   "::/CC6TEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMMON_CONTROLS_5_TEST_BINARY"   "::/CC5TEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_TEST_BINARY"     "::/VCLSTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_MIXED_TEST_BINARY" "::/VCLSMIX.EXE"
+mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_TEST_DLL"          "::/VCLSDLL.DLL"
+mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_LAZY_TEST_BINARY"  "::/VCLSLAZY.EXE"
 mcopy -o -i "$FAT_TARGET" "$KNOWN_DLL_RULE_TEST_BINARY"      "::/KDLLTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$MEDIA_FORMAT_TEST_BINARY"        "::/WMFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$INK_TEST_BINARY"                 "::/INKTEST.EXE"

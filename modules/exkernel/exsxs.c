@@ -62,6 +62,7 @@ __declspec(dllimport) VOID    WINAPI Sleep(DWORD milliseconds);
 
 #define EXSXS_RT_MANIFEST                    24     /* MAKEINTRESOURCE(24)            */
 #define EXSXS_CREATEPROCESS_MANIFEST_ID      1      /* an executable's own manifest   */
+#define EXSXS_ISOLATIONAWARE_MANIFEST_RESOURCE_ID 2 /* a DLL's manifest for its own use */
 
 /* IS_INTRESOURCE: a resource "name" below 0x10000 is an integer id. */
 #define EXSXS_IS_INT_RESOURCE(name)          (((ULONG_PTR)(name) >> 16) == 0)
@@ -228,12 +229,23 @@ const EXSXS_ENGINE *ExSxsEngine(void)
             GetProcAddress(engineModule, "ExNtdllSetSystemDefaultActivationContext");
         resolved.getSystemDefault = (EXSXS_PFN_GetSystemDefaultActivationContext)
             GetProcAddress(engineModule, "ExNtdllGetSystemDefaultActivationContext");
+        resolved.noteModuleLoaded = (EXSXS_PFN_NoteModuleLoaded)
+            GetProcAddress(engineModule, "ExNtdllSxsNoteModuleLoaded");
         if (resolved.create == NULL || resolved.addRef == NULL || resolved.release == NULL ||
             resolved.zombify == NULL || resolved.activate == NULL || resolved.deactivate == NULL ||
             resolved.getActive == NULL || resolved.query == NULL || resolved.findString == NULL ||
             resolved.findGuid == NULL) {
             InterlockedExchange(&g_engineState, -1);
             return NULL;
+        }
+        {
+            /* The loader's manifest prober, given to ntdll as XP's kernel32
+               gives it in its DllMain (LdrSetDllManifestProber): a module's
+               own context, asked for by QueryActCtxW's IS_HMODULE and
+               IS_ADDRESS forms, is the context of its resource-2 manifest. */
+            EXSXS_PFN_LdrSetDllManifestProber setProber = (EXSXS_PFN_LdrSetDllManifestProber)
+                GetProcAddress(engineModule, "LdrSetDllManifestProber");
+            if (setProber != NULL) setProber(ExSxsProbeForDllManifest);
         }
         g_engine = resolved;
         InterlockedExchange(&g_engineState, 1);
@@ -454,9 +466,51 @@ static void ExSxsFreeEntries(EXSXS_ENTRY *entry)
         EXSXS_ENTRY *next = entry->next;
         ExSxsFree(entry->key);
         ExSxsFree(entry->value);
+        ExSxsFree(entry->sectionData);
         ExSxsFree(entry);
         entry = next;
     }
+}
+
+/* Windows XP's section-3 record for a window class `className` that the
+   assembly of version `assemblyVersion` registers through `dllPath`
+   (EXSXS_WINDOW_CLASS_REDIRECTION, in exsxs.h): the version-specific name
+   "<version>!<class>" and the DLL, in one allocation. An assembly without a
+   version (a manifest that names none) keeps the plain name, as a context
+   holding no versioned name would map to: itself. */
+static BOOL ExSxsBuildWindowClassRecord(EXSXS_ENTRY *entry, const WCHAR *assemblyVersion,
+                                        const WCHAR *dllPath)
+{
+    static const WCHAR kVersionSeparator[] = { '!', 0 };
+    SIZE_T versionChars = (assemblyVersion != NULL) ? ExSxsWcsLen(assemblyVersion) : 0;
+    SIZE_T nameChars = versionChars + (versionChars ? 1 : 0) + ExSxsWcsLen(entry->key);
+    SIZE_T dllChars = (dllPath != NULL) ? ExSxsWcsLen(dllPath) : 0;
+    SIZE_T bytes = sizeof(EXSXS_WINDOW_CLASS_REDIRECTION) + (nameChars + 1 + dllChars + 1) * sizeof(WCHAR);
+    EXSXS_WINDOW_CLASS_REDIRECTION *record;
+    WCHAR *versionedName, *dllName;
+
+    record = (EXSXS_WINDOW_CLASS_REDIRECTION *)ExSxsAlloc(bytes);
+    if (record == NULL) return FALSE;
+    versionedName = (WCHAR *)(record + 1);
+    dllName = versionedName + nameChars + 1;
+    versionedName[0] = 0;
+    if (versionChars) {
+        ExSxsWcsCopy(versionedName, nameChars + 1, assemblyVersion);
+        ExSxsWcsAppend(versionedName, nameChars + 1, kVersionSeparator);
+    }
+    ExSxsWcsAppend(versionedName, nameChars + 1, entry->key);
+    if (dllPath != NULL) ExSxsWcsCopy(dllName, dllChars + 1, dllPath);
+    else dllName[0] = 0;
+
+    record->Size = sizeof(EXSXS_WINDOW_CLASS_REDIRECTION);
+    record->Flags = 0;
+    record->VersionSpecificClassNameLength = (ULONG)(nameChars * sizeof(WCHAR));
+    record->VersionSpecificClassNameOffset = (ULONG)((BYTE *)versionedName - (BYTE *)record);
+    record->DllNameLength = (ULONG)(dllChars * sizeof(WCHAR));
+    record->DllNameOffset = (ULONG)((BYTE *)dllName - (BYTE *)record);
+    entry->sectionData = record;
+    entry->sectionDataLength = (ULONG)bytes;
+    return TRUE;
 }
 
 /* oldVersion is "a.b.c.d-e.f.g.h" or a single "a.b.c.d". */
@@ -793,6 +847,12 @@ static BOOL ExSxsAddManifestEntries(EXSXS_BUILD_STATE *state, const EXSXS_MANIFE
             return FALSE;                                    /* out of memory */
         }
         if (!ExSxsAppendEntry(&state->data->entries, entry->sectionId, key, value)) return FALSE;
+        if (entry->sectionId == EXSXS_SECTION_WINDOW_CLASS_REDIRECTION) {
+            /* the entry just appended is the list's last */
+            EXSXS_ENTRY *added = state->data->entries;
+            while (added->next != NULL) added = added->next;
+            if (!ExSxsBuildWindowClassRecord(added, manifest->identity.version, value)) return FALSE;
+        }
     }
     return TRUE;
 }
@@ -1171,8 +1231,13 @@ static BOOL ExSxsFileIsImage(const WCHAR *path)
   dependency that is not installed fails with ERROR_SXS_CANT_GEN_ACTCTX.
   ACTCTX_FLAG_SET_PROCESS_DEFAULT makes it the process default (once per
   process; then ERROR_SXS_PROCESS_DEFAULT_ALREADY_SET).
+  The manifest of Internet Explorer 6's shell modules (browseui.dll,
+  shdocvw.dll in the system directory) gives no context: they keep the
+  common controls of the Windows 2000 shell they run in, as on Windows 2000
+  (ERROR_PROC_NOT_FOUND, exsxs_shellmodules.c).
   Returns a context handle, or INVALID_HANDLE_VALUE with the last error set.
 ===========================================================================*/
+#define EXSXS_ERROR_PROC_NOT_FOUND 127u
 typedef struct EXSXS_CREATE_SCRATCH {
     WCHAR directory[EXSXS_PATH_CHARS];
     WCHAR modulePath[EXSXS_PATH_CHARS];
@@ -1210,16 +1275,23 @@ static HANDLE ExSxsCreateActCtxWith(EXSXS_CREATE_SCRATCH *scratch, EXSXS_ACTCTXW
     }
 
     if (pActCtx->dwFlags & EXSXS_ACTCTX_FLAG_HMODULE_VALID) {
+        DWORD length = GetModuleFileNameW(pActCtx->hModule, scratch->modulePath, EXSXS_PATH_CHARS);
+        if (length != 0 && length < EXSXS_PATH_CHARS && ExSxsIsWindows2000ShellModule(scratch->modulePath)) {
+            SetLastError(EXSXS_ERROR_PROC_NOT_FOUND);
+            return EXSXS_INVALID_HANDLE_VALUE;
+        }
         manifest = ExSxsParseManifestFromModule(pActCtx->hModule, resourceName);
         if (manifest == NULL) { SetLastError(EXSXS_ERROR_RESOURCE_DATA_NOT_FOUND); return EXSXS_INVALID_HANDLE_VALUE; }
-        if (!haveDirectory) {
-            DWORD length = GetModuleFileNameW(pActCtx->hModule, scratch->modulePath, EXSXS_PATH_CHARS);
+        if (!haveDirectory)
             haveDirectory = (length != 0 && length < EXSXS_PATH_CHARS &&
                              ExSxsDirectoryOf(scratch->modulePath, directory, EXSXS_PATH_CHARS));
-        }
     } else if (pActCtx->lpSource != NULL) {
         if (GetFileAttributesW(pActCtx->lpSource) == EXSXS_INVALID_FILE_ATTRIBUTES) {
             SetLastError(EXSXS_ERROR_FILE_NOT_FOUND);
+            return EXSXS_INVALID_HANDLE_VALUE;
+        }
+        if (ExSxsIsWindows2000ShellModule(pActCtx->lpSource)) {
+            SetLastError(EXSXS_ERROR_PROC_NOT_FOUND);
             return EXSXS_INVALID_HANDLE_VALUE;
         }
         if (ExSxsFileIsImage(pActCtx->lpSource)) {
@@ -1272,6 +1344,63 @@ HANDLE WINAPI ExKernelCreateActCtxW(EXSXS_ACTCTXW *pActCtx)
     context = ExSxsCreateActCtxWith(scratch, pActCtx);
     ExSxsFree(scratch);
     return context;
+}
+
+/*===========================================================================
+  ExSxsProbeForDllManifest -- the loader's DLL manifest prober: Windows XP's
+  kernel32!BasepProbeForDllManifest (5.1.2600.5512), which XP's kernel32 gives
+  ntdll in its DllMain (LdrSetDllManifestProber) and XP's loader calls for each
+  module it maps. ExNtdll calls it the first time a module's own context is
+  asked for (QueryActCtxW's IS_HMODULE / IS_ADDRESS forms,
+  modules/exntdll/exntdll_sxsmodule.c).
+
+  As on XP: a module with an RT_MANIFEST resource 2
+  (ISOLATIONAWARE_MANIFEST_RESOURCE_ID, any language -- looked up as XP does,
+  with ntdll's LdrFindResourceDirectory_U) gets the context CreateActCtxW makes
+  from it with ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_HMODULE_VALID,
+  lpSource = the module's full path, lpResourceName = 2, hModule = its base.
+  Returns STATUS_SUCCESS with *activationContext set; the resource lookup's
+  failure when there is no such manifest; STATUS_SXS_CANT_GEN_ACTCTX when the
+  context cannot be built (*activationContext is NULL then). The caller's last
+  error is kept: the loader's probe is not the caller's API call.
+===========================================================================*/
+#define EXSXS_RESOURCE_LEVEL_TYPE_AND_NAME  2u
+typedef NTSTATUS (WINAPI *EXSXS_PFN_LdrFindResourceDirectory_U)(PVOID dllHandle, const ULONG_PTR *resourcePath,
+                                                                ULONG level, PVOID *resourceDirectory);
+NTSTATUS WINAPI ExSxsProbeForDllManifest(PVOID dllBase, const WCHAR *fullDllPath, PVOID *activationContext)
+{
+    static EXSXS_PFN_LdrFindResourceDirectory_U findResourceDirectory;
+    const ULONG_PTR manifestPath[3] = { EXSXS_RT_MANIFEST, EXSXS_ISOLATIONAWARE_MANIFEST_RESOURCE_ID, 0 };
+    EXSXS_ACTCTXW request;
+    PVOID directory = NULL;
+    HANDLE context;
+    NTSTATUS status;
+    DWORD savedError;
+
+    if (activationContext == NULL) return EXSXS_STATUS_INVALID_PARAMETER;
+    *activationContext = NULL;
+    if (findResourceDirectory == NULL)
+        findResourceDirectory = (EXSXS_PFN_LdrFindResourceDirectory_U)ExCoreGetNtRoutine("LdrFindResourceDirectory_U");
+    if (findResourceDirectory == NULL) return EXSXS_STATUS_NOT_FOUND;
+    status = findResourceDirectory(dllBase, manifestPath, EXSXS_RESOURCE_LEVEL_TYPE_AND_NAME, &directory);
+    if (status < 0) return status;                     /* no resource-2 manifest */
+
+    {
+        BYTE *requestBytes = (BYTE *)&request;
+        SIZE_T i;
+        for (i = 0; i < sizeof(request); i++) requestBytes[i] = 0;
+    }
+    request.cbSize         = sizeof(request);
+    request.dwFlags        = EXSXS_ACTCTX_FLAG_RESOURCE_NAME_VALID | EXSXS_ACTCTX_FLAG_HMODULE_VALID;
+    request.lpSource       = fullDllPath;
+    request.lpResourceName = (LPCWSTR)(ULONG_PTR)EXSXS_ISOLATIONAWARE_MANIFEST_RESOURCE_ID;
+    request.hModule        = (HMODULE)dllBase;
+    savedError = GetLastError();
+    context = ExKernelCreateActCtxW(&request);
+    SetLastError(savedError);
+    if (context == EXSXS_INVALID_HANDLE_VALUE) return EXSXS_STATUS_SXS_CANT_GEN_ACTCTX;
+    *activationContext = context;
+    return EXSXS_STATUS_SUCCESS;
 }
 
 /*===========================================================================
@@ -1419,16 +1548,60 @@ BOOL WINAPI ExKernelGetCurrentActCtx(HANDLE *lphActCtx)
 }
 
 /*===========================================================================
-  QueryActCtxW -- return information about an activation context (Windows XP).
+  QueryActCtxW -- return information about an activation context (Windows XP,
+  kernel32 5.1.2600.5512). The kernel32 flags become ntdll's, as XP maps them:
+    QUERY_ACTCTX_FLAG_USE_ACTIVE_ACTCTX (4) -> 1, _ACTCTX_IS_HMODULE (8) -> 2,
+    _ACTCTX_IS_ADDRESS (0x10) -> 4 (the older values 1, 2, 3 name the same
+    three), QUERY_ACTCTX_FLAG_NO_ADDREF (0x80000000) passes through;
+  any other bit, or two forms at once, fails with ERROR_INVALID_PARAMETER, as
+  do the argument checks XP makes before it calls ntdll: information class 0
+  or above 4, a class above 2 (assembly / file information) without its
+  index, a NULL buffer with a nonzero size or with nowhere to report the size
+  needed. *pcbWritten is zeroed first.
 ===========================================================================*/
+#define EXSXS_INFO_CLASS_HIGHEST_WITHOUT_INDEX  2u    /* basic and detailed information */
+#define EXSXS_INFO_CLASS_HIGHEST                4u    /* assembly and file information  */
+#define EXSXS_STATUS_INVALID_PARAMETER_3        ((NTSTATUS)0xC00000F1)
+#define EXSXS_STATUS_INVALID_PARAMETER_4        ((NTSTATUS)0xC00000F2)
+#define EXSXS_STATUS_INVALID_PARAMETER_5        ((NTSTATUS)0xC00000F3)
 BOOL WINAPI ExKernelQueryActCtxW(DWORD dwFlags, HANDLE hActCtx, PVOID pvSubInstance,
                                  ULONG ulInfoClass, PVOID pvBuffer, SIZE_T cbBuffer,
                                  SIZE_T *pcbWritten)
 {
-    const EXSXS_ENGINE *engine = ExSxsEngine();
+    const EXSXS_ENGINE *engine;
+    ULONG rtlFlags;
+
+    if (pcbWritten != NULL) *pcbWritten = 0;
+    switch (dwFlags & EXSXS_QUERY_FLAG_LEGACY_FORM_MASK) {
+    case 1: dwFlags |= EXSXS_QUERY_FLAG_USE_ACTIVE_ACTCTX; break;
+    case 2: dwFlags |= EXSXS_QUERY_FLAG_ACTCTX_IS_HMODULE; break;
+    case 3: dwFlags |= EXSXS_QUERY_FLAG_ACTCTX_IS_ADDRESS; break;
+    default: break;
+    }
+    if ((dwFlags & ~(EXSXS_QUERY_FLAG_NO_ADDREF | EXSXS_QUERY_FLAG_FORM_MASK |
+                     EXSXS_QUERY_FLAG_LEGACY_FORM_MASK)) != 0)
+        return ExSxsStatusToBool(EXSXS_STATUS_INVALID_PARAMETER_1);
+    if (ulInfoClass == 0 || ulInfoClass > EXSXS_INFO_CLASS_HIGHEST)
+        return ExSxsStatusToBool(EXSXS_STATUS_INVALID_PARAMETER_2);
+    if (ulInfoClass > EXSXS_INFO_CLASS_HIGHEST_WITHOUT_INDEX && pvSubInstance == NULL)
+        return ExSxsStatusToBool(EXSXS_STATUS_INVALID_PARAMETER_3);
+    if (pvBuffer == NULL && cbBuffer != 0)
+        return ExSxsStatusToBool(EXSXS_STATUS_INVALID_PARAMETER_4);
+    if (pvBuffer == NULL && pcbWritten == NULL)
+        return ExSxsStatusToBool(EXSXS_STATUS_INVALID_PARAMETER_5);
+    switch (dwFlags & EXSXS_QUERY_FLAG_FORM_MASK) {
+    case 0:                                   rtlFlags = 0; break;
+    case EXSXS_QUERY_FLAG_USE_ACTIVE_ACTCTX:  rtlFlags = EXSXS_RTL_QUERY_FLAG_USE_ACTIVE; break;
+    case EXSXS_QUERY_FLAG_ACTCTX_IS_HMODULE:  rtlFlags = EXSXS_RTL_QUERY_FLAG_IS_HMODULE; break;
+    case EXSXS_QUERY_FLAG_ACTCTX_IS_ADDRESS:  rtlFlags = EXSXS_RTL_QUERY_FLAG_IS_ADDRESS; break;
+    default: return ExSxsStatusToBool(EXSXS_STATUS_INVALID_PARAMETER_1);
+    }
+    if (dwFlags & EXSXS_QUERY_FLAG_NO_ADDREF) rtlFlags |= EXSXS_RTL_QUERY_FLAG_NO_ADDREF;
+
+    engine = ExSxsEngine();
     if (engine == NULL) { SetLastError(EXSXS_ERROR_INVALID_PARAMETER); return FALSE; }
     ExSxsEnsureProcessDefaultContext();
-    return ExSxsStatusToBool(engine->query(dwFlags, (PVOID)hActCtx, pvSubInstance,
+    return ExSxsStatusToBool(engine->query(rtlFlags, (PVOID)hActCtx, pvSubInstance,
                                            ulInfoClass, pvBuffer, cbBuffer, pcbWritten));
 }
 

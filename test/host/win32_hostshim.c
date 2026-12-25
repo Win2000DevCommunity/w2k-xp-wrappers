@@ -35,6 +35,32 @@ PVOID HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes)
     return (flags & 8) ? calloc(1, bytes) : malloc(bytes);
 }
 BOOL HeapFree(HANDLE heap, DWORD flags, PVOID memory) { (void)heap; (void)flags; free(memory); return TRUE; }
+PVOID HeapReAlloc(HANDLE heap, DWORD flags, PVOID memory, SIZE_T bytes)
+{
+    (void)heap; (void)flags;
+    return realloc(memory, bytes);
+}
+
+/* ---- strings ----------------------------------------------------------- */
+/* CompareStringW over the host: an ordinal comparison, ASCII letters folded
+   with NORM_IGNORECASE (1) -- what the SxS layer's system-directory test
+   asks of it. A length of -1 means NUL-terminated. Returns CSTR_LESS_THAN
+   (1), CSTR_EQUAL (2) or CSTR_GREATER_THAN (3). */
+int CompareStringW(DWORD locale, DWORD flags, const WCHAR *first, int firstLength,
+                   const WCHAR *second, int secondLength)
+{
+    int i;
+    (void)locale;
+    if (firstLength < 0)  for (firstLength = 0; first[firstLength]; firstLength++) {}
+    if (secondLength < 0) for (secondLength = 0; second[secondLength]; secondLength++) {}
+    for (i = 0; i < firstLength && i < secondLength; i++) {
+        WCHAR a = first[i], b = second[i];
+        if ((flags & 1) && a >= 'A' && a <= 'Z') a = (WCHAR)(a + 32);
+        if ((flags & 1) && b >= 'A' && b <= 'Z') b = (WCHAR)(b + 32);
+        if (a != b) return a < b ? 1 : 3;
+    }
+    return firstLength == secondLength ? 2 : (firstLength < secondLength ? 1 : 3);
+}
 
 /* ---- synchronization (one lock is all the provider uses) --------------- */
 static pthread_mutex_t g_lock;

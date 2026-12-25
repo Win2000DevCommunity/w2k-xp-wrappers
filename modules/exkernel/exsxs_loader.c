@@ -551,12 +551,22 @@ static NTSTATUS WINAPI ExSxsLdrLoadDll(PWSTR dllPath, PULONG dllCharacteristics,
                               redirectedPath != NULL ? &redirectedName : dllName, dllHandle);
     ExSxsFree(effectiveSearchPath);
     ExSxsFree(redirectedPath);
-    /* A load that resolved imports may have brought in a Windows 2000 system
-       DLL that needs XP's behaviour (exkernel_shutdown.c); the last error is
-       left as the loader set it. */
     if (status >= 0 && (dllCharacteristics == NULL ||
-                        (*dllCharacteristics & EXSXS_IMAGE_FILE_EXECUTABLE_IMAGE) == 0))
+                        (*dllCharacteristics & EXSXS_IMAGE_FILE_EXECUTABLE_IMAGE) == 0)) {
+        /* The module's own activation context, as XP's loader stores it in
+           the module's loader entry when it maps it: ExNtdll keeps it for a
+           module this call mapped (exntdll_sxsmodule.c). Then: a load that
+           resolved imports may have brought in a Windows 2000 system DLL that
+           needs XP's behaviour (exkernel_shutdown.c). The last error is left
+           as the loader set it. */
+        const EXSXS_ENGINE *engine = ExSxsEngine();
+        if (engine != NULL && engine->noteModuleLoaded != NULL && dllHandle != NULL) {
+            DWORD savedError = GetLastError();
+            engine->noteModuleLoaded(*dllHandle);
+            SetLastError(savedError);
+        }
         ExKernelApplyModuleFixups();
+    }
     return status;
 }
 
@@ -901,13 +911,12 @@ BOOL WINAPI ExKernelSxsInitializeProcess(void)
     g_reentrancySlot = slot;
     g_newProcessSlot = TlsAlloc();          /* without it, new processes keep Windows 2000's Known DLLs */
 
-    /* The process default activation context (XP builds it in CreateProcess). */
+    /* The process default activation context (XP builds it in CreateProcess).
+       Its assemblies' window classes -- Common Controls 6.0's Button, Edit,
+       SysListView32, ... -- are registered and created under their
+       version-specific names, as on Windows XP (ExUser,
+       modules/exuser/exuser_versionedclass.c). */
     ExSxsEnsureProcessDefaultContext();
-    /* Its assemblies' window classes: Common Controls 6.0's comctl32.dll,
-       mapped by the static imports and not yet initialised (this runs inside
-       user32's initialisation), registers Button, Edit, ... for the process
-       (exsxs_windowclass.c). */
-    ExSxsPrepareAssemblyWindowClasses();
 
     kernel32 = GetModuleHandleW(kKernel32);
     if (kernel32 == NULL) return FALSE;
