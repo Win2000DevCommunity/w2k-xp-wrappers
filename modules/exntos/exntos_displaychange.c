@@ -69,7 +69,10 @@
  * a kernel APC queued to the thread at the beginning is delivered exactly
  * then (the locks are critical regions, which hold it back). A display that
  * was turned off and is still open as often as before belongs to a desktop
- * that has stayed; it is turned on again.
+ * that has stayed; it is turned on again, after the miniport has been told of
+ * the former division. (Windows XP does not tell it, and leaves the former
+ * displays in a state in which nothing can be drawn on them.) A program that
+ * made the change gets DISP_CHANGE_RESTART on both systems.
  *
  * LOCKS
  * -----

@@ -51,21 +51,6 @@
  *============================================================================*/
 #include "exntos.h"
 
-/* OSVERSIONINFOEXW (winnt.h), x86. */
-typedef struct _EXN_OSVERSIONINFOEXW {
-    ULONG  dwOSVersionInfoSize;
-    ULONG  dwMajorVersion;
-    ULONG  dwMinorVersion;
-    ULONG  dwBuildNumber;
-    ULONG  dwPlatformId;
-    WCHAR  szCSDVersion[128];
-    USHORT wServicePackMajor;
-    USHORT wServicePackMinor;
-    USHORT wSuiteMask;
-    UCHAR  wProductType;
-    UCHAR  wReserved;
-} EXN_OSVERSIONINFOEXW;
-
 #define VER_PLATFORM_WIN32_NT               2
 #define OSVERSIONINFOEXW_SIZE               0x11C
 #define NT_BUILD_NUMBER_MASK                0x3FFF

@@ -122,6 +122,7 @@ ZwQueryInformationThread@20
 PsGetContextThread@12
 MmProtectMdlSystemAddress@8
 MmAdvanceMdl@8
+MmGetPhysicalAddress@4
 IoCsqInitialize@28
 IoCsqInsertIrp@12
 IoCsqRemoveIrp@8

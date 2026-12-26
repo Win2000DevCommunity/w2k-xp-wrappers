@@ -16,11 +16,14 @@
   ----
   The machine needs QEMU's bochs-display, an adapter Windows has no driver
   for, and may have a second one, which becomes the test adapter's second
-  output. XPDVP.SYS (test/xpdualviewtest_driver.c, next to this program) is
-  the adapter's miniport, Windows' own framebuf.dll its display driver.
+  output. XPDVP.SYS (test/xpdualviewtest_driver.c) is the adapter's miniport,
+  XPDVD.DLL (test/xpdualviewtest_display.c) its display driver; both are next
+  to this program.
 
-    XPDVT.EXE install   copies and registers the miniport and starts the
-                        adapter; checks what the miniport found at its start:
+    XPDVT.EXE install   copies and registers the drivers -- "install framebuf":
+                        with Windows' own display driver framebuf.dll, which
+                        draws nothing itself -- and starts the adapter; checks
+                        what the miniport found at its start:
                         Windows XP's initialization data and configuration
                         information, the routines, the registry, the view and
                         what the system knows of it outside its device object
@@ -47,9 +50,19 @@
                         their modes now and then -- while threads draw on all
                         of it; afterwards all is as before and no pool is left
                         over.
+    XPDVT.EXE failing   changes that win32k.sys gives up after it has set the
+                        new displays up: the former desktop must be back. No
+                        program can bring that about, so this one needs a
+                        kernel debugger: when "MAKE-CHANGES-FAIL" appears, let
+                        win32k!bDynamicModeChange return 0 for the next 20
+                        seconds, and work again from "CHANGES-WORK-AGAIN" on.
+                        (Windows XP SP3 turns the former displays on again,
+                        but nothing can be drawn on them, and the miniport
+                        keeps the division of the change that failed: there
+                        the results are only shown.)
     XPDVT.EXE show <seconds>
                         both displays in use, each with its name on it.
-    XPDVT.EXE remove    the adapter's driver, service and file removed.
+    XPDVT.EXE remove    the adapter's drivers, service and files removed.
 
   One "XPDVT: PASS|FAIL|INFO <check> <value>" line per check (console and
   COM1) and "XPDVT: RESULT pass=<n> fail=<m>"; the exit code is the number of
@@ -80,6 +93,7 @@ __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
 __declspec(dllimport) BOOL    WINAPI SetFileAttributesW(LPCWSTR, DWORD);
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR);
 __declspec(dllimport) BOOL    WINAPI MoveFileExW(LPCWSTR, LPCWSTR, DWORD);
+__declspec(dllimport) BOOL    WINAPI GetVersionExW(PVOID versionInformation);
 __declspec(dllimport) DWORD   WINAPI QueryDosDeviceW(LPCWSTR, LPWSTR, DWORD);
 __declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID, DWORD, DWORD (WINAPI *)(PVOID), PVOID, DWORD, PDWORD);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
@@ -120,6 +134,14 @@ __declspec(dllimport) LONG    WINAPI RegCloseKey(HANDLE);
 #define REG_DWORD_                      4UL
 #define REG_MULTI_SZ_                   7UL
 #define MOVEFILE_DELAY_UNTIL_REBOOT_    0x00000004UL
+
+/* OSVERSIONINFOEXW (winnt.h). */
+typedef struct {
+    DWORD Size, MajorVersion, MinorVersion, BuildNumber, PlatformId;
+    WCHAR ServicePack[128];
+    WORD  ServicePackMajor, ServicePackMinor, SuiteMask;
+    BYTE  ProductType, Reserved;
+} TEST_VERSION_INFORMATION;
 
 /* wingdi.h, winuser.h */
 typedef struct { LONG left, top, right, bottom; } TEST_RECT;
@@ -170,6 +192,7 @@ __declspec(dllimport) BOOL    WINAPI TextOutW(HANDLE, int, int, LPCWSTR, int);
 #define CDS_SET_PRIMARY_                0x00000010UL
 #define CDS_NORESET_                    0x10000000UL
 #define DISP_CHANGE_SUCCESSFUL_         0
+#define DISP_CHANGE_RESTART_            1UL
 #define DISP_CHANGE_FAILED_             ((DWORD)-1)
 #define DISPLAY_ATTACHED                0x00000001UL    /* DISPLAY_DEVICE_ATTACHED_TO_DESKTOP */
 #define DISPLAY_PRIMARY                 0x00000004UL    /* DISPLAY_DEVICE_PRIMARY_DEVICE      */
@@ -224,7 +247,8 @@ typedef struct { DWORD Tag, PagedAllocations, PagedFrees, PagedBytes, NonpagedAl
 #define DEVICE_MAP              L"HARDWARE\\DEVICEMAP\\VIDEO"
 #define DRIVER_FILE             L"XPDVP.SYS"
 #define DRIVER_IMAGE            L"System32\\drivers\\XPDVP.SYS"
-#define DISPLAY_DRIVER          L"framebuf"
+#define DISPLAY_DRIVER          L"XPDVD"
+#define WINDOWS_DISPLAY_DRIVER  L"framebuf"
 #define ADAPTER_NAME            L"ExWrapper DualView test adapter"
 #define HARDWARE_ID_PART        L"ven_1234&dev_1111"
 #define REGISTRY_MACHINE        L"\\Registry\\Machine\\"
@@ -384,14 +408,6 @@ static void AppendNumber(WCHAR *buffer, DWORD capacity, DWORD number)
     do { digits[--position] = (WCHAR)('0' + number % 10); number /= 10; } while (number != 0);
     AppendWide(buffer, capacity, digits + position);
 }
-/* The decimal number a text ends with. */
-static DWORD NumberAtEnd(const WCHAR *text)
-{
-    DWORD length = WideLength(text), start = length, value = 0;
-    while (start != 0 && text[start - 1] >= '0' && text[start - 1] <= '9') start--;
-    for (; start < length; start++) value = value * 10 + (text[start] - '0');
-    return value;
-}
 static BOOL IsNamed(const WCHAR *word)          /* on the command line */
 {
     const WCHAR *line = GetCommandLineW();
@@ -401,11 +417,17 @@ static BOOL IsNamed(const WCHAR *word)          /* on the command line */
             return TRUE;
     return FALSE;
 }
+/* The number the command line ends with; blanks may follow it, as when a batch
+   file redirects the output. */
 static DWORD SecondsAtEnd(DWORD otherwise)
 {
     const WCHAR *line = GetCommandLineW();
-    DWORD length = WideLength(line);
-    return length != 0 && line[length - 1] >= '0' && line[length - 1] <= '9' ? NumberAtEnd(line) : otherwise;
+    DWORD end = WideLength(line), start, value = 0;
+    while (end != 0 && line[end - 1] == ' ') end--;
+    for (start = end; start != 0 && line[start - 1] >= '0' && line[start - 1] <= '9'; start--) continue;
+    if (start == end) return otherwise;
+    for (; start < end; start++) value = value * 10 + (line[start] - '0');
+    return value;
 }
 /* A pseudo-random number for the stress threads, each with its own seed. */
 static DWORD Random(DWORD *seed, DWORD below)
@@ -537,16 +559,26 @@ static BOOL StartAdapter(BOOL expectStart)
     return Check(!isStarted && problem == CM_PROB_FAILED_START_, "adapter-does-not-start", problem);
 }
 
-static BOOL CopyDriver(void)
+/* The two drivers in the system directory: the miniport and the display driver. */
+static const WCHAR kMiniportFile[] = L"\\drivers\\" DRIVER_FILE, kDisplayDriverFile[] = L"\\" DISPLAY_DRIVER L".DLL";
+static void SystemFile(WCHAR *path, const WCHAR *file)
+{
+    path[0] = 0;
+    GetSystemDirectoryW(path, PATH_CHARACTERS);
+    AppendWide(path, PATH_CHARACTERS, file);
+}
+
+/* From this program's directory. */
+static BOOL CopyDriver(const WCHAR *file)
 {
     static WCHAR source[PATH_CHARACTERS], target[PATH_CHARACTERS];
     DWORD length = GetModuleFileNameW(NULL, source, PATH_CHARACTERS), slash = 0, index;
+    const WCHAR *name = file;
     for (index = 0; index < length; index++) if (source[index] == '\\') slash = index + 1;
+    for (index = 0; file[index] != 0; index++) if (file[index] == '\\') name = file + index + 1;
     source[slash] = 0;
-    AppendWide(source, PATH_CHARACTERS, DRIVER_FILE);
-    target[0] = 0;
-    GetSystemDirectoryW(target, PATH_CHARACTERS);
-    AppendWide(target, PATH_CHARACTERS, L"\\drivers\\" DRIVER_FILE);
+    AppendWide(source, PATH_CHARACTERS, name);
+    SystemFile(target, file);
     SetFileAttributesW(target, FILE_ATTRIBUTE_NORMAL_);
     if (!CopyFileW(source, target, FALSE)) return FALSE;
     SetFileAttributesW(target, FILE_ATTRIBUTE_NORMAL_);     /* read-only when it came from a CD */
@@ -555,13 +587,18 @@ static BOOL CopyDriver(void)
 
 static BOOL InstallDriver(void)
 {
-    static const WCHAR displayDrivers[] = DISPLAY_DRIVER L"\0";     /* a REG_MULTI_SZ */
+    /* a REG_MULTI_SZ */
+    static const WCHAR testDisplayDriver[] = DISPLAY_DRIVER L"\0", windowsDisplayDriver[] = WINDOWS_DISPLAY_DRIVER L"\0";
+    BOOL usesWindowsDriver = IsNamed(WINDOWS_DISPLAY_DRIVER);
+    const WCHAR *displayDrivers = usesWindowsDriver ? windowsDisplayDriver : testDisplayDriver;
+    DWORD displayDriversBytes = usesWindowsDriver ? sizeof(windowsDisplayDriver) : sizeof(testDisplayDriver);
     static const WCHAR adapterName[] = ADAPTER_NAME;
     static WCHAR settings[PATH_CHARACTERS];
     DWORD zero = 0, copied = COPIED_VALUE;
     HANDLE manager, service, driverKey;
 
-    if (!Check(CopyDriver(), "copy-driver", GetLastError())) return FALSE;
+    if (!Check(CopyDriver(kMiniportFile), "copy-miniport", GetLastError()) ||
+        !Check(CopyDriver(kDisplayDriverFile), "copy-display-driver", GetLastError())) return FALSE;
     manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS_);
     service = CreateServiceW(manager, SERVICE_NAME, SERVICE_NAME, SERVICE_ALL_ACCESS_, SERVICE_KERNEL_DRIVER_,
                              SERVICE_DEMAND_START_, SERVICE_ERROR_IGNORE_, DRIVER_IMAGE, L"Video", NULL, NULL, NULL, NULL);
@@ -572,7 +609,7 @@ static BOOL InstallDriver(void)
     CloseServiceHandle(manager);
 
     /* What a display driver's setup information writes. */
-    WriteValue(SERVICE_KEY L"\\Device0", L"InstalledDisplayDrivers", REG_MULTI_SZ_, displayDrivers, sizeof(displayDrivers));
+    WriteValue(SERVICE_KEY L"\\Device0", L"InstalledDisplayDrivers", REG_MULTI_SZ_, displayDrivers, displayDriversBytes);
     WriteValue(SERVICE_KEY L"\\Device0", L"VgaCompatible", REG_DWORD_, &zero, sizeof(zero));
     WriteValue(SERVICE_KEY L"\\Device0", L"Device Description", REG_SZ_, adapterName, sizeof(adapterName));
     WriteValue(SERVICE_KEY L"\\Device0", TEST_VALUE_COPIED, REG_DWORD_, &copied, sizeof(copied));
@@ -591,7 +628,7 @@ static BOOL InstallDriver(void)
     settings[0] = 0;
     AppendWide(settings, PATH_CHARACTERS, g_driverKey);
     AppendWide(settings, PATH_CHARACTERS, L"\\Settings");
-    WriteValue(settings, L"InstalledDisplayDrivers", REG_MULTI_SZ_, displayDrivers, sizeof(displayDrivers));
+    WriteValue(settings, L"InstalledDisplayDrivers", REG_MULTI_SZ_, displayDrivers, displayDriversBytes);
     WriteValue(settings, L"VgaCompatible", REG_DWORD_, &zero, sizeof(zero));
     WriteValue(settings, L"MirrorDriver", REG_DWORD_, &zero, sizeof(zero));
     WriteValue(settings, L"Device Description", REG_SZ_, adapterName, sizeof(adapterName));
@@ -654,6 +691,19 @@ static BOOL LinkLeadsToDevice(DWORD number)
     return QueryDosDeviceW(link, target, 100) != 0 && SameText(target, device);
 }
 
+/* The version VideoPortGetVersion gave the miniport is this system's. */
+static void CheckVersion(const TEST_ADAPTER_REPORT *report)
+{
+    TEST_VERSION_INFORMATION version;
+    memset(&version, 0, sizeof(version));
+    version.Size = sizeof(version);
+    if (!Check(GetVersionExW(&version), "system-version", GetLastError())) return;
+    Equal("version-major", report->Version[0], version.MajorVersion);
+    Equal("version-minor", report->Version[1], version.MinorVersion);
+    Equal("version-build", report->Version[2], version.BuildNumber & 0xFFFF);
+    Equal("version-service-pack", report->Version[3], version.ServicePackMajor);
+}
+
 /* What the miniport found when it started. */
 static void CheckStart(void)
 {
@@ -673,6 +723,9 @@ static void CheckStart(void)
     Equal("value-in-subkey", report.SubkeyValueWorks, 1);
     Equal("device-existence", report.DeviceExists, 1);
     Equal("dma-adapter", report.DmaAdapterWorks, 1);
+    Equal("transfer-started", report.TransferStatus, 0);
+    Equal("transfer-lists-the-buffer", report.TransferWorks, 1);
+    CheckVersion(&report);
     Info("second-output", report.HasSecondOutput);
     Equal("view-number-follows", g_mapped[1].Number, g_mapped[0].Number + 1);
     ReadValue(DEVICE_MAP, L"MaxObjectNumber", &last, sizeof(last));
@@ -1012,6 +1065,21 @@ static BOOL CheckPart(DWORD display, const TEST_PART *part)
     return works & Equal(kPicture[display], ColorOf(display), kColors[display]);
 }
 
+/* What the miniport and its display driver should never see (xpdualviewtest.h),
+   since `before`. */
+static void CheckWhatMustNotHappen(const TEST_ADAPTER_REPORT *before)
+{
+    TEST_ADAPTER_REPORT now;
+    ReadAdapterReport(&now);
+    Equal("modes-set-too-early", now.ModesSetTooEarly - before->ModesSetTooEarly, 0);
+    Equal("modes-set-for-detached-displays", now.ModesSetForDetached - before->ModesSetForDetached, 0);
+    Equal("displays-turned-off-twice", now.ResetsWhileOff - before->ResetsWhileOff, 0);
+    /* Windows XP SP3 does draw on such a display now and then under stress. */
+    if (g_isWindowsXp) Info("displays-drawn-on-while-off", now.DrawnWhileOff - before->DrawnWhileOff);
+    else Equal("displays-drawn-on-while-off", now.DrawnWhileOff - before->DrawnWhileOff, 0);
+    Info("calls-of-the-display-driver", now.DrawingCalls - before->DrawingCalls);
+}
+
 /* One change of the desktop: applied, seen by programs, painted. */
 static BOOL ChangeTo(const TEST_DESKTOP *desktop)
 {
@@ -1170,6 +1238,9 @@ static void CheckDesktop(void)
         Check(toldAt < resetAt, "told-before-the-old-mode-goes", toldAt - logStart);
         Check(resetAt < FindInLog(&report, logStart, IOCTL_VIDEO_SET_CURRENT_MODE_, 1), "gone-before-the-new-mode-comes",
               resetAt - logStart);
+        /* one monitor for each display; the two displays themselves have no identifier */
+        Equal("monitors-identified", report.MonitorsIdentified, 3);
+        Equal("displays-without-identifier", report.DevicesNotIdentified, 2);
     }
     g_section = "modes-of-one-display/";
     Change(width, 0, 1280, 1024, 32, width + 1280, 0, 1152, 864, 32);
@@ -1209,10 +1280,7 @@ static void CheckDesktop(void)
     g_section = "detached-again/";
     DetachAll();
     g_section = "all-the-time/";
-    ReadAdapterReport(&report);
-    Equal("modes-set-too-early", report.ModesSetTooEarly - atStart.ModesSetTooEarly, 0);
-    Equal("modes-set-for-detached-displays", report.ModesSetForDetached - atStart.ModesSetForDetached, 0);
-    Equal("displays-turned-off-twice", report.ResetsWhileOff - atStart.ResetsWhileOff, 0);
+    CheckWhatMustNotHappen(&atStart);
 }
 
 /*---------------------------------------------------------------------------
@@ -1314,7 +1382,7 @@ static void RandomDesktop(DWORD *seed, TEST_DESKTOP *desktop)
 static void Stress(DWORD seconds)
 {
     HANDLE threads[DRAWING_THREADS + 1];
-    TEST_ADAPTER_REPORT atStart, report;
+    TEST_ADAPTER_REPORT atStart;
     DWORD begun, index, seed = GetTickCount(), dualViewBlocks, changeBlocks, videoPortBlocks, refusals = 0;
     BOOL ended = TRUE;
     LONG width = (LONG)g_console.Width;
@@ -1364,16 +1432,77 @@ static void Stress(DWORD seconds)
     g_section = "stress-end/";
     Change(width, 0, 1024, 768, 32, width + 1024, 0, 800, 600, 32);
     DetachAll();
-    ReadAdapterReport(&report);
-    Equal("modes-set-too-early", report.ModesSetTooEarly - atStart.ModesSetTooEarly, 0);
-    Equal("modes-set-for-detached-displays", report.ModesSetForDetached - atStart.ModesSetForDetached, 0);
-    Equal("displays-turned-off-twice", report.ResetsWhileOff - atStart.ResetsWhileOff, 0);
+    CheckWhatMustNotHappen(&atStart);
     if (dualViewBlocks != 0xFFFFFFFF) {
         Equal("pool-of-dualview", PoolBlocks("ExDv"), dualViewBlocks);
         Equal("pool-of-changes", PoolBlocks("ExDc"), changeBlocks);
         Info("pool-of-videoprt-before", videoPortBlocks);
         Info("pool-of-videoprt-after", PoolBlocks(g_isWindowsXp ? "vPrt" : "VPrt"));
     }
+}
+
+/*---------------------------------------------------------------------------
+  Changes that fail, with the help of a kernel debugger.
+---------------------------------------------------------------------------*/
+#define DEBUGGER_TIME_MS                20000
+
+/* The desktop is to become `wanted`, which fails with "restart Windows": it is
+   `former` as before. */
+static void CheckFailingChange(const char *section, const TEST_DESKTOP *former, const TEST_DESKTOP *wanted)
+{
+    TEST_ADAPTER_REPORT before, after;
+    TEST_DISPLAY_REPORT report;
+    DWORD display;
+
+    g_section = section;
+    ReadAdapterReport(&before);
+    Equal("prepared", (DWORD)PrepareDesktop(wanted), DISP_CHANGE_SUCCESSFUL_);
+    Equal("change-fails", (DWORD)ApplyDisplays(), DISP_CHANGE_RESTART_);
+    Sleep(1000);                                        /* the former desktop comes back when win32k.sys is done */
+    ReadAdapterReport(&after);
+    PrintLog(&after, before.LogCount);
+    for (display = 0; display < 2; display++) {
+        const char *told = display == 0 ? "adapter-told" : "view-told";
+        ReadDisplayReport(display, &report);
+        if (g_isWindowsXp) {
+            Info(display == 0 ? "adapter-mode" : "view-mode", report.Width);
+            Info(told, report.LastAttached);
+            continue;
+        }
+        CheckPart(display, &former->Parts[display]);
+        Equal(told, report.LastAttached, former->Parts[display].Width != 0);
+    }
+    if (g_isWindowsXp) return;
+    CheckWhatMustNotHappen(&before);
+}
+
+static void Failing(void)
+{
+    LONG right = (LONG)g_console.Width, below = (LONG)g_console.Height;
+    TEST_DESKTOP adapterOnly = { TRUE, { { 1024, 768, 32, right, 0 }, { 0, 0, 0, 0, 0 } } };
+    TEST_DESKTOP viewOnly = { TRUE, { { 0, 0, 0, 0, 0 }, { 800, 600, 32, 0, below } } };
+    TEST_DESKTOP both = { TRUE, { { 1024, 768, 32, right, 0 }, { 800, 600, 32, 0, below } } };
+    TEST_DESKTOP otherModes = { TRUE, { { 800, 600, 32, right, 0 }, { 1024, 768, 32, 0, below } } };
+
+    g_section = "failing-begin/";
+    ChangeTo(&adapterOnly);
+    Emit("XPDVT: MAKE-CHANGES-FAIL\n");
+    Sleep(DEBUGGER_TIME_MS);
+    CheckFailingChange("view-not-added/", &adapterOnly, &both);
+    CheckFailingChange("not-one-to-the-other/", &adapterOnly, &viewOnly);
+    Emit("XPDVT: CHANGES-WORK-AGAIN\n");
+    Sleep(DEBUGGER_TIME_MS);
+    g_section = "then-both/";
+    ChangeTo(&both);
+    Emit("XPDVT: MAKE-CHANGES-FAIL\n");
+    Sleep(DEBUGGER_TIME_MS);
+    CheckFailingChange("view-not-removed/", &both, &adapterOnly);
+    CheckFailingChange("modes-not-changed/", &both, &otherModes);
+    Emit("XPDVT: CHANGES-WORK-AGAIN\n");
+    Sleep(DEBUGGER_TIME_MS);
+    g_section = "failing-end/";
+    ChangeTo(&otherModes);
+    DetachAll();
 }
 
 /*---------------------------------------------------------------------------
@@ -1413,7 +1542,7 @@ static void Remove(void)
 {
     static WCHAR target[PATH_CHARACTERS];
     HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS_), service;
-    DWORD flags = CONFIGFLAG_FAILEDINSTALL_;
+    DWORD flags = CONFIGFLAG_FAILEDINSTALL_, index;
     g_section = "remove/";
     if (FindAdapter() != 0) {
         SetupDiSetDeviceRegistryPropertyW(g_deviceSet, &g_adapter, SPDRP_SERVICE_, NULL, 0);
@@ -1423,10 +1552,10 @@ static void Remove(void)
     Check(service != NULL && DeleteService(service), "delete-service", GetLastError());
     if (service != NULL) CloseServiceHandle(service);
     CloseServiceHandle(manager);
-    target[0] = 0;
-    GetSystemDirectoryW(target, PATH_CHARACTERS);
-    AppendWide(target, PATH_CHARACTERS, L"\\drivers\\" DRIVER_FILE);
-    if (!DeleteFileW(target)) MoveFileExW(target, NULL, MOVEFILE_DELAY_UNTIL_REBOOT_);
+    for (index = 0; index < 2; index++) {
+        SystemFile(target, index == 0 ? kMiniportFile : kDisplayDriverFile);
+        if (!DeleteFileW(target)) MoveFileExW(target, NULL, MOVEFILE_DELAY_UNTIL_REBOOT_);
+    }
 }
 
 void __stdcall start(void)
@@ -1441,6 +1570,7 @@ void __stdcall start(void)
         Remove();
     } else if (CheckDisplays() && Check(FindConsole(), "console-found", g_console.Width)) {
         if (IsNamed(L"stress")) Stress(SecondsAtEnd(60));
+        else if (IsNamed(L"failing")) Failing();
         else if (IsNamed(L"show")) Show(SecondsAtEnd(20));
         else CheckDesktop();
     }

@@ -15,16 +15,21 @@
  * driver. BlackWingCat's extended kernel adds 24 of these names to Windows
  * 2000's videoprt.sys; this file gives them, with Windows XP's code, plus the
  * routines they are used with (VideoPortDeleteSpinLock beside
- * VideoPortCreateSpinLock, VideoPortPutDmaAdapter beside
- * VideoPortGetDmaAdapter, and VideoPortCheckForDeviceExistance, the older
- * spelling Windows XP's videoprt.sys forwards to
- * VideoPortCheckForDeviceExistence).
+ * VideoPortCreateSpinLock, VideoPortPutDmaAdapter, VideoPortStartDma and
+ * VideoPortCompleteDma beside VideoPortGetDmaAdapter, and
+ * VideoPortCheckForDeviceExistance, the older spelling Windows XP's
+ * videoprt.sys forwards to VideoPortCheckForDeviceExistence) and two more of
+ * Windows XP's, VideoPortGetVersion and VideoPortGetAssociatedDeviceID.
  *
- * Not given: VideoPortCreateSecondaryDisplay. It creates the second device
- * object of Windows XP's DualView (one adapter, two independent desktops),
- * which needs Windows XP's video port to handle that device's requests and
- * Windows XP's win32k.sys to treat it as a display of its own; Windows 2000
- * has neither (see DEFERRED_LOWLEVEL.md).
+ * VideoPortCreateSecondaryDisplay -- one adapter, two independent displays,
+ * Windows XP's DualView -- has files of its own: exntos_dualview.c and
+ * exntos_displaychange.c.
+ *
+ * Not given, and imported by no driver on the Windows XP CD: what Windows
+ * XP's kernel watchdog and win32k.sys use to report a display driver that
+ * hangs (VideoPortDbgReportCreate, ...SecondaryData, ...Complete,
+ * VpNotifyEaData, VideoPortNotification and its other name PortNotification).
+ * Windows 2000 has no such watchdog.
  *
  * WHAT WINDOWS XP DOES (videoprt.sys 5.1.2600.5512, read with its symbols)
  * ------------------------------------------------------------------------
@@ -75,6 +80,24 @@
  *                              device's list
  *   VideoPortPutDmaAdapter     the adapter's PutDmaAdapter, off the list,
  *                              freed
+ *   VideoPortStartDma          the scatter/gather list of a locked buffer,
+ *                              from an offset on, as much as the adapter's map
+ *                              registers cover (*pLength), through the DMA
+ *                              adapter's GetScatterGatherList at
+ *                              DISPATCH_LEVEL; the miniport's routine gets it
+ *                              synchronized with its interrupt
+ *                              (VideoPortSynchronizeExecution, medium
+ *                              priority); ERROR_NOT_ENOUGH_MEMORY and a length
+ *                              of 0 when it cannot
+ *   VideoPortCompleteDma       the DMA adapter's PutScatterGatherList at
+ *                              DISPATCH_LEVEL
+ *   VideoPortGetVersion        RtlGetVersion's three numbers and the service
+ *                              pack's two, for a VPOSVERSIONINFO of at least
+ *                              14h bytes
+ *   VideoPortGetAssociatedDeviceID
+ *                              the identifier a miniport gave its child device
+ *                              (HwVidGetVideoChildDescriptor's *UId), from the
+ *                              child's device object; 0xFFFFFFFF for any other
  *   VideoPortFlushRegistry     ZwFlushKey on the device's registry key
  *   VideoPortCheckForDeviceExistence
  *                              FALSE for a legacy (non-Plug-and-Play)
@@ -124,6 +147,23 @@
  * video port keeps no list of the adapters (it releases none at removal);
  * a miniport releases its adapter with VideoPortPutDmaAdapter, as Windows
  * XP's miniports do.
+ *
+ * VideoPortStartDma: Windows XP's code. VideoPortCompleteDma is a name both
+ * systems have for two different routines: Windows 2000's ends a transfer of
+ * its own older DMA model (HwDeviceExtension, DMA, flags), Windows XP's gives
+ * a scatter/gather list back (HwDeviceExtension, VP_DMA_ADAPTER, list,
+ * direction). A miniport built for Windows XP gets Windows XP's
+ * (exntos_dualview.c, ExnBindXpVideoMiniport), every other one Windows 2000's.
+ *
+ * VideoPortGetVersion: the kernel's RtlGetVersion, as on Windows XP; the
+ * miniport is told that this is Windows 2000 (exntos_xprtl.c).
+ *
+ * VideoPortGetAssociatedDeviceID: Windows 2000's video port keeps a child
+ * device's identifier in the child's extension too:
+ *     +0x00  the adapter's data             +0x54  the identifier
+ *     +0x58  the child's descriptor, the identifier at its +4
+ *     +0x5C  the child's device object
+ * An extension that does not agree with itself in all of this is none.
  *
  * VideoPortCheckForDeviceExistence: Windows 2000's PCI bus driver has no
  * PCI_DEVICE_PRESENT_INTERFACE (Windows XP added it), so the question is
@@ -197,11 +237,41 @@ typedef struct _DEVICE_DESCRIPTION {
 #define DMA_OPERATIONS_PUT_DMA_ADAPTER      0x04
 #define DMA_OPERATIONS_ALLOCATE_COMMON      0x08
 #define DMA_OPERATIONS_FREE_COMMON          0x0C
+#define DMA_OPERATIONS_GET_SCATTER_GATHER   0x2C
+#define DMA_OPERATIONS_PUT_SCATTER_GATHER   0x30
 typedef void  (__stdcall *PUT_DMA_ADAPTER)(PVOID dmaAdapter);
 typedef PVOID (__stdcall *ALLOCATE_COMMON_BUFFER)(PVOID dmaAdapter, ULONG length, LONGLONG *logicalAddress,
                                                    BOOLEAN cacheEnabled);
 typedef void  (__stdcall *FREE_COMMON_BUFFER)(PVOID dmaAdapter, ULONG length, LONGLONG logicalAddress,
                                               PVOID virtualAddress, BOOLEAN cacheEnabled);
+typedef void  (__stdcall *LIST_CONTROL)(PVOID deviceObject, PVOID irp, PVOID scatterGatherList, PVOID context);
+typedef NTSTATUS (__stdcall *GET_SCATTER_GATHER_LIST)(PVOID dmaAdapter, PVOID deviceObject, PVOID mdl,
+                                                      PVOID currentAddress, ULONG length, LIST_CONTROL executionRoutine,
+                                                      PVOID context, BOOLEAN writeToDevice);
+typedef void  (__stdcall *PUT_SCATTER_GATHER_LIST)(PVOID dmaAdapter, PVOID scatterGatherList, BOOLEAN writeToDevice);
+
+/* The miniport's routine for a scatter/gather list (video.h, PEXECUTE_DMA),
+   and videoprt.sys's VideoPortSynchronizeExecution. */
+typedef void  (__stdcall *EXECUTE_DMA)(PVOID hwDeviceExtension, VP_DMA_ADAPTER *vpDmaAdapter, PVOID scatterGatherList,
+                                       PVOID context);
+typedef BOOLEAN (__stdcall *SYNCHRONIZE_EXECUTION)(PVOID hwDeviceExtension, int priority,
+                                                   BOOLEAN (__stdcall *routine)(PVOID context), PVOID context);
+#define VP_MEDIUM_PRIORITY                  1       /* synchronized with the interrupt */
+
+/* An MDL (wdm.h), and pages. */
+#define MDL_START_ADDRESS                   0x10
+#define MDL_BYTE_OFFSET                     0x18
+#define PAGE_BYTES                          0x1000UL
+
+/* VideoPortGetVersion's answer (video.h). */
+typedef struct _VPOSVERSIONINFO {
+    ULONG  Size;
+    ULONG  MajorVersion;
+    ULONG  MinorVersion;
+    ULONG  BuildNumber;
+    USHORT ServicePackMajor;
+    USHORT ServicePackMinor;
+} VPOSVERSIONINFO;
 
 /* Windows 2000's video port extension (see ON WINDOWS 2000). */
 #define W2K_FDO_EXTENSION_BYTES             0x228   /* in front of the HwDeviceExtension */
@@ -212,6 +282,14 @@ typedef void  (__stdcall *FREE_COMMON_BUFFER)(PVOID dmaAdapter, ULONG length, LO
 #define W2K_FDO_DRIVER_REGISTRY_PATH        0xFC
 #define W2K_FDO_FLAGS                       0x1D4
 #define W2K_FDO_LEGACY_DRIVER               0x08
+/* Its extension of a child device: a monitor or another device an adapter
+   has reported. */
+#define W2K_CHILD_ADAPTER_DATA              0x00
+#define W2K_CHILD_IDENTIFIER                0x54
+#define W2K_CHILD_DESCRIPTOR                0x58
+#define W2K_CHILD_DEVICE_OBJECT             0x5C
+#define CHILD_DESCRIPTOR_IDENTIFIER         0x04
+#define NO_DEVICE_IDENTIFIER                0xFFFFFFFFUL
 #define DEVICE_OBJECT_TYPE_FIELD            0x00    /* CSHORT Type                    */
 #define DEVICE_OBJECT_EXTENSION_FIELD       0x28    /* DeviceExtension                */
 #define IO_TYPE_DEVICE                      3
@@ -456,6 +534,24 @@ void __stdcall ExnVideoPortReleaseCommonBuffer(PVOID hwDeviceExtension, VP_DMA_A
  * extension.
  *==========================================================================*/
 static BOOLEAN g_videoPortLayoutKnown;
+static SYNCHRONIZE_EXECUTION g_synchronizeExecution;    /* videoprt.sys's own */
+
+/* Whether these are videoprt.sys's data about an adapter: its functional
+   device object leads back to them, its physical one is a device object. */
+static BOOLEAN IsAdapterData(const UCHAR *fdoExtension)
+{
+    const UCHAR *functionalDevice, *physicalDevice;
+    if (fdoExtension == NULL || !MmIsAddressValid((PVOID)fdoExtension)) return FALSE;
+    functionalDevice = *(const UCHAR *const *)(fdoExtension + W2K_FDO_FUNCTIONAL_DEVICE_OBJECT);
+    physicalDevice = *(const UCHAR *const *)(fdoExtension + W2K_FDO_PHYSICAL_DEVICE_OBJECT);
+    if (functionalDevice == NULL || !MmIsAddressValid((PVOID)functionalDevice) ||
+        *(const short *)(functionalDevice + DEVICE_OBJECT_TYPE_FIELD) != IO_TYPE_DEVICE ||
+        *(const UCHAR *const *)(functionalDevice + DEVICE_OBJECT_EXTENSION_FIELD) != fdoExtension)
+        return FALSE;
+    return physicalDevice == NULL ||
+           (MmIsAddressValid((PVOID)physicalDevice) &&
+            *(const short *)(physicalDevice + DEVICE_OBJECT_TYPE_FIELD) == IO_TYPE_DEVICE);
+}
 
 /* videoprt.sys's extension of the adapter a miniport's HwDeviceExtension
    belongs to -- a DualView display's leads to its adapter's
@@ -463,20 +559,10 @@ static BOOLEAN g_videoPortLayoutKnown;
    2000's video port devices. */
 UCHAR *ExnVideoPortAdapterDataOf(PVOID hwDeviceExtension)
 {
-    UCHAR *fdoExtension, *functionalDevice, *physicalDevice;
+    UCHAR *fdoExtension;
     if (!g_videoPortLayoutKnown || hwDeviceExtension == NULL) return NULL;
     fdoExtension = *(UCHAR **)((UCHAR *)hwDeviceExtension - W2K_FDO_EXTENSION_BYTES);
-    if (fdoExtension == NULL || !MmIsAddressValid(fdoExtension)) return NULL;
-    functionalDevice = *(UCHAR **)(fdoExtension + W2K_FDO_FUNCTIONAL_DEVICE_OBJECT);
-    physicalDevice = *(UCHAR **)(fdoExtension + W2K_FDO_PHYSICAL_DEVICE_OBJECT);
-    if (functionalDevice == NULL || !MmIsAddressValid(functionalDevice) ||
-        *(short *)(functionalDevice + DEVICE_OBJECT_TYPE_FIELD) != IO_TYPE_DEVICE ||
-        *(UCHAR **)(functionalDevice + DEVICE_OBJECT_EXTENSION_FIELD) != fdoExtension)
-        return NULL;
-    if (physicalDevice != NULL &&
-        (!MmIsAddressValid(physicalDevice) || *(short *)(physicalDevice + DEVICE_OBJECT_TYPE_FIELD) != IO_TYPE_DEVICE))
-        return NULL;
-    return fdoExtension;
+    return IsAdapterData(fdoExtension) ? fdoExtension : NULL;
 }
 
 VP_DMA_ADAPTER *__stdcall ExnVideoPortGetDmaAdapter(PVOID hwDeviceExtension, VP_DEVICE_DESCRIPTION *description)
@@ -520,6 +606,116 @@ void __stdcall ExnVideoPortPutDmaAdapter(PVOID hwDeviceExtension, VP_DMA_ADAPTER
     (*(PUT_DMA_ADAPTER *)(DmaOperationsOf(vpDmaAdapter->DmaAdapterObject) + DMA_OPERATIONS_PUT_DMA_ADAPTER))(
         vpDmaAdapter->DmaAdapterObject);
     ExFreePool(vpDmaAdapter);
+}
+
+/* One VideoPortStartDma, until the miniport has its scatter/gather list. */
+typedef struct _EXN_DMA_TRANSFER {
+    PVOID           HwDeviceExtension;
+    VP_DMA_ADAPTER *VpDmaAdapter;
+    EXECUTE_DMA     ExecuteDma;
+    PVOID           Context;                    /* the miniport's */
+    PVOID           ScatterGatherList;
+} EXN_DMA_TRANSFER;
+
+static BOOLEAN __stdcall ExecuteTransfer(PVOID context)
+{
+    EXN_DMA_TRANSFER *transfer = (EXN_DMA_TRANSFER *)context;
+    transfer->ExecuteDma(transfer->HwDeviceExtension, transfer->VpDmaAdapter, transfer->ScatterGatherList,
+                         transfer->Context);
+    return TRUE;
+}
+
+/* The HAL has the map registers: at once, or later when others give theirs
+   back. */
+static void __stdcall TransferIsMapped(PVOID deviceObject, PVOID irp, PVOID scatterGatherList, PVOID context)
+{
+    EXN_DMA_TRANSFER *transfer = (EXN_DMA_TRANSFER *)context;
+    (void)deviceObject;
+    (void)irp;
+    transfer->ScatterGatherList = scatterGatherList;
+    g_synchronizeExecution(transfer->HwDeviceExtension, VP_MEDIUM_PRIORITY, ExecuteTransfer, transfer);
+    ExFreePool(transfer);
+}
+
+ULONG __stdcall ExnVideoPortStartDma(PVOID hwDeviceExtension, VP_DMA_ADAPTER *vpDmaAdapter, PVOID mdl, ULONG offset,
+                                     ULONG *length, EXECUTE_DMA executeDma, PVOID context, BOOLEAN writeToDevice)
+{
+    UCHAR *fdoExtension = ExnVideoPortAdapterDataOf(hwDeviceExtension);
+    EXN_DMA_TRANSFER *transfer = NULL;
+    ULONG start, offsetInPage;
+    NTSTATUS status;
+    KIRQL oldIrql;
+
+    if (fdoExtension != NULL)
+        transfer = (EXN_DMA_TRANSFER *)ExAllocatePoolWithTag(NONPAGED_POOL, sizeof(*transfer), VIDEO_PORT_POOL_TAG);
+    if (transfer == NULL) {
+        *length = 0;
+        return ERROR_NOT_ENOUGH_MEMORY_VALUE;
+    }
+    start = *(const ULONG *)((const UCHAR *)mdl + MDL_START_ADDRESS) +
+            *(const ULONG *)((const UCHAR *)mdl + MDL_BYTE_OFFSET) + offset;
+    offsetInPage = start % PAGE_BYTES;
+    if (vpDmaAdapter->NumberOfMapRegisters < (offsetInPage + *length + PAGE_BYTES - 1) / PAGE_BYTES)
+        *length = vpDmaAdapter->NumberOfMapRegisters * PAGE_BYTES - offsetInPage;
+    transfer->HwDeviceExtension = hwDeviceExtension;
+    transfer->VpDmaAdapter = vpDmaAdapter;
+    transfer->ExecuteDma = executeDma;
+    transfer->Context = context;
+    transfer->ScatterGatherList = NULL;
+
+    oldIrql = KfRaiseIrql(DISPATCH_LEVEL);
+    status = (*(GET_SCATTER_GATHER_LIST *)(DmaOperationsOf(vpDmaAdapter->DmaAdapterObject) +
+                                           DMA_OPERATIONS_GET_SCATTER_GATHER))(
+        vpDmaAdapter->DmaAdapterObject, *(PVOID *)(fdoExtension + W2K_FDO_FUNCTIONAL_DEVICE_OBJECT), mdl,
+        (PVOID)(ULONG_PTR)start, *length, TransferIsMapped, transfer, writeToDevice);
+    KfLowerIrql(oldIrql);
+    if (NT_SUCCESS(status)) return NO_ERROR_VALUE;
+    *length = 0;
+    ExFreePool(transfer);
+    return ERROR_NOT_ENOUGH_MEMORY_VALUE;
+}
+
+ULONG __stdcall ExnVideoPortCompleteDma(PVOID hwDeviceExtension, VP_DMA_ADAPTER *vpDmaAdapter, PVOID scatterGatherList,
+                                        BOOLEAN writeToDevice)
+{
+    KIRQL oldIrql = KfRaiseIrql(DISPATCH_LEVEL);
+    (void)hwDeviceExtension;
+    (*(PUT_SCATTER_GATHER_LIST *)(DmaOperationsOf(vpDmaAdapter->DmaAdapterObject) + DMA_OPERATIONS_PUT_SCATTER_GATHER))(
+        vpDmaAdapter->DmaAdapterObject, scatterGatherList, writeToDevice);
+    KfLowerIrql(oldIrql);
+    return NO_ERROR_VALUE;
+}
+
+void __stdcall ExnVideoPortGetVersion(PVOID hwDeviceExtension, VPOSVERSIONINFO *versionInformation)
+{
+    EXN_OSVERSIONINFOEXW version;
+    (void)hwDeviceExtension;
+    if (versionInformation->Size < sizeof(*versionInformation)) return;
+    memset(&version, 0, sizeof(version));
+    version.dwOSVersionInfoSize = sizeof(version);
+    if (!NT_SUCCESS(ExnRtlGetVersion(&version))) return;
+    versionInformation->MajorVersion = version.dwMajorVersion;
+    versionInformation->MinorVersion = version.dwMinorVersion;
+    versionInformation->BuildNumber = version.dwBuildNumber;
+    versionInformation->ServicePackMajor = version.wServicePackMajor;
+    versionInformation->ServicePackMinor = version.wServicePackMinor;
+}
+
+ULONG __stdcall ExnVideoPortGetAssociatedDeviceID(PVOID deviceObject)
+{
+    const UCHAR *child = *(const UCHAR *const *)((const UCHAR *)deviceObject + DEVICE_OBJECT_EXTENSION_FIELD);
+    const UCHAR *adapterData, *descriptor;
+    ULONG identifier;
+
+    if (!g_videoPortLayoutKnown || child == NULL || !MmIsAddressValid((PVOID)child)) return NO_DEVICE_IDENTIFIER;
+    adapterData = *(const UCHAR *const *)(child + W2K_CHILD_ADAPTER_DATA);
+    if (adapterData == child || !IsAdapterData(adapterData) ||
+        *(const PVOID *)(child + W2K_CHILD_DEVICE_OBJECT) != deviceObject) return NO_DEVICE_IDENTIFIER;
+    descriptor = *(const UCHAR *const *)(child + W2K_CHILD_DESCRIPTOR);
+    identifier = *(const ULONG *)(child + W2K_CHILD_IDENTIFIER);
+    if (descriptor == NULL || !MmIsAddressValid((PVOID)descriptor) ||
+        *(const ULONG *)(descriptor + CHILD_DESCRIPTOR_IDENTIFIER) != identifier) return NO_DEVICE_IDENTIFIER;
+    return identifier;
 }
 
 ULONG __stdcall ExnVideoPortFlushRegistry(PVOID hwDeviceExtension)
@@ -626,7 +822,8 @@ void ExnLearnVideoPortLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_L
     const UCHAR *setRegistry = (const UCHAR *)exportOf("VideoPortSetRegistryParameters");
     const UCHAR *getDeviceBase = (const UCHAR *)exportOf("VideoPortGetDeviceBase");
 
-    g_videoPortLayoutKnown =
+    g_synchronizeExecution = (SYNCHRONIZE_EXECUTION)exportOf("VideoPortSynchronizeExecution");
+    g_videoPortLayoutKnown = g_synchronizeExecution != NULL &&
         ExnFindSequence(library, getBusData, 0x60, EXN_SEQUENCE(kReadExtensionPointer)) >= 0 &&
         ExnFindSequence(library, getBusData, 0x60, EXN_SEQUENCE(kTestLegacyFlag)) >= 0 &&
         ExnFindSequence(library, getBusData, 0x60, EXN_SEQUENCE(kPushBusNumber)) >= 0 &&

@@ -3,16 +3,24 @@
 LIBRARY VIDEOPRT.SYS
 EXPORTS
 VideoPortAllocateCommonBuffer@24
+VideoPortAllocatePool@16
 VideoPortCheckForDeviceExistence@28
+VideoPortCompleteDma@16
 VideoPortCreateSecondaryDisplay@12
 VideoPortFlushRegistry@4
+VideoPortFreePool@8
 VideoPortGetAccessRanges@32
+VideoPortGetAssociatedDeviceID@4
 VideoPortGetDeviceBase@20
 VideoPortGetDmaAdapter@8
 VideoPortGetRegistryParameters@20
+VideoPortGetVersion@8
 VideoPortInitialize@16
+VideoPortLockBuffer@16
 VideoPortMapMemory@24
 VideoPortPutDmaAdapter@8
 VideoPortReleaseCommonBuffer@28
 VideoPortSetRegistryParameters@16
+VideoPortStartDma@32
+VideoPortUnlockBuffer@8
 VideoPortUnmapMemory@12

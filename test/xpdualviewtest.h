@@ -35,6 +35,12 @@
 #define TEST_VALUE_COPIED           L"CopiedToViews"
 #define TEST_VALUE_NOT_COPIED       L"DefaultSettings.TestOnly"
 
+/* What the test's own display driver (XPDVD.DLL, test/xpdualviewtest_display.c)
+   tells the miniport: that it was asked to draw on a screen that is off; how
+   often it was asked to draw at all (a ULONG, when an instance of it ends). */
+#define IOCTL_TEST_DRAWN_WHILE_OFF  0x00232400UL    /* CTL_CODE(FILE_DEVICE_VIDEO, 0x900, ...)   */
+#define IOCTL_TEST_DRAWING_CALLS    0x00232404UL
+
 /* What the miniport writes with VideoPortSetRegistryParameters (REG_BINARY). */
 #define TEST_REPORT_ADAPTER         L"TestAdapter"  /* TEST_ADAPTER_REPORT, the adapter's key    */
 #define TEST_REPORT_DISPLAY         L"TestDisplay"  /* TEST_DISPLAY_REPORT, each display's key   */
@@ -46,6 +52,9 @@
     "VideoPortFlushRegistry", "VideoPortCreateEvent", "VideoPortAllocatePool", \
     "VideoPortGetDmaAdapter", "VideoPortNoSuchRoutine"
 #define TEST_ROUTINES_EXPECTED      0x3F
+
+/* The identifier of display n's monitor. */
+#define TEST_MONITOR_IDENTIFIER(display)    (0x100 + (display))
 
 #define TEST_LOG_ENTRIES            128
 typedef struct _TEST_LOG_ENTRY {
@@ -67,13 +76,23 @@ typedef struct _TEST_ADAPTER_REPORT {
     unsigned long  SubkeyValueWorks;                /* "TestSubkey\\Value"                       */
     unsigned long  DeviceExists;                    /* VideoPortCheckForDeviceExistence: this one, and not another */
     unsigned long  DmaAdapterWorks;                 /* a common buffer allocated and freed       */
+    unsigned long  TransferStatus;                  /* VideoPortStartDma's answer                */
+    unsigned long  TransferWorks;                   /* its list is that of the buffer, byte for byte */
+    unsigned long  Version[4];                      /* VideoPortGetVersion: major, minor, build, service pack */
+    /* VideoPortGetAssociatedDeviceID for every device object of the miniport,
+       when a mode is set: bit n: monitor n's identifier was given; how many
+       had none (the adapter's own and the views'). */
+    unsigned long  MonitorsIdentified;
+    unsigned long  DevicesNotIdentified;
     /* What must not happen: a mode set after IOCTL_VIDEO_SWITCH_DUALVIEW
        while a display still has the mode it had before; one set for a
        display that is not part of the desktop; a display turned off that is
-       off already. */
+       off already; one drawn on that is off (IOCTL_TEST_DRAWN_WHILE_OFF). */
     unsigned long  ModesSetTooEarly;
     unsigned long  ModesSetForDetached;
     unsigned long  ResetsWhileOff;
+    unsigned long  DrawnWhileOff;
+    unsigned long  DrawingCalls;                    /* IOCTL_TEST_DRAWING_CALLS, all together    */
     unsigned long  LogCount;                        /* requests logged; the last are in Log      */
     TEST_LOG_ENTRY Log[TEST_LOG_ENTRIES];
 } TEST_ADAPTER_REPORT;

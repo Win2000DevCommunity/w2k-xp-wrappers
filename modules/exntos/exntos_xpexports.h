@@ -35,8 +35,7 @@ NTSTATUS  __stdcall ExNtdllRtlHashUnicodeString(const UNICODE_STRING *string, BO
                                                 ULONG hashAlgorithm, ULONG *hashValue);
 int       __cdecl   ExNtdll_vsnwprintf(WCHAR *buffer, unsigned int count, const WCHAR *format, char *arguments);
 
-/* exntos_xprtl.c */
-NTSTATUS  __stdcall ExnRtlGetVersion(PVOID versionInformation);
+/* exntos_xprtl.c (ExnRtlGetVersion is in exntos.h) */
 void      __stdcall ExnRtlSetBit(PVOID bitMapHeader, ULONG bitNumber);
 void      __stdcall ExnRtlClearBit(PVOID bitMapHeader, ULONG bitNumber);
 BOOLEAN   __stdcall ExnRtlTestBit(PVOID bitMapHeader, ULONG bitNumber);
@@ -229,6 +228,10 @@ void      __stdcall ExnVideoPortReleaseCommonBuffer(PVOID hwDeviceExtension, PVO
 PVOID     __stdcall ExnVideoPortGetDmaAdapter(PVOID hwDeviceExtension, PVOID description);
 void      __stdcall ExnVideoPortPutDmaAdapter(PVOID hwDeviceExtension, PVOID vpDmaAdapter);
 ULONG     __stdcall ExnVideoPortFlushRegistry(PVOID hwDeviceExtension);
+ULONG     __stdcall ExnVideoPortStartDma(PVOID hwDeviceExtension, PVOID vpDmaAdapter, PVOID mdl, ULONG offset,
+                                         ULONG *length, PVOID executeDma, PVOID context, BOOLEAN writeToDevice);
+void      __stdcall ExnVideoPortGetVersion(PVOID hwDeviceExtension, PVOID versionInformation);
+ULONG     __stdcall ExnVideoPortGetAssociatedDeviceID(PVOID deviceObject);
 BOOLEAN   __stdcall ExnVideoPortCheckForDeviceExistence(PVOID hwDeviceExtension, USHORT vendorId, USHORT deviceId,
                                                         UCHAR revisionId, USHORT subVendorId, USHORT subSystemId,
                                                         ULONG flags);

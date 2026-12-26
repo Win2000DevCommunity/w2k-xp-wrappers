@@ -114,7 +114,7 @@ echo "== import libraries =="
 # Windows XP's kernel, HAL and driver libraries export.
 for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv setupapi wintrust \
            hal xpktest_ntoskrnl xpktest_hal xpktest_ks xpktest2_ntoskrnl xpktest2_hal xpktest2_ndis xpktest2_scsiport \
-           xpktest2_videoprt xphidtest_hidclass xpdvtest_videoprt; do
+           xpktest2_videoprt xphidtest_hidclass xpdvtest_videoprt xpdvtest_win32k; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -1198,20 +1198,24 @@ clang $CFLAGS ../test/xphidpresencetest.c -o xphidpresencetest.obj
 lld-link $LDEXE xphidpresencetest.obj kernel32.lib advapi32.lib setupapi.lib /out:xphidpresencetest.exe
 PES="$PES xphidpresencetest.sys xphidpresencetest.exe"
 
-# XPDVP.SYS + XPDVT.EXE (test/xpdualviewtest_driver.c and .h,
-# test/xpdualviewtest.c): Windows XP's VideoPortCreateSecondaryDisplay
-# (modules/exntos/exntos_dualview.c, exntos_displaychange.c) -- the miniport of
-# QEMU's bochs-display adapter, linked as a display driver built for Windows XP,
-# which shows two independent desktops; the program installs it, changes the
-# desktop in every way and compares what is shown and what the miniport is
-# asked. "XPDVT stress <seconds>" adds the stress run.
+# XPDVP.SYS + XPDVD.DLL + XPDVT.EXE (test/xpdualviewtest_driver.c,
+# test/xpdualviewtest_display.c, test/xpdualviewtest.c and .h): Windows XP's
+# VideoPortCreateSecondaryDisplay (modules/exntos/exntos_dualview.c,
+# exntos_displaychange.c) -- the miniport of QEMU's bochs-display adapter,
+# linked as a driver built for Windows XP, which shows two independent
+# displays, and a display driver that takes part in the drawing; the program
+# installs them, changes the desktop in every way and compares what is shown
+# and what the drivers are asked. "XPDVT stress <seconds>" is the stress run.
 clang $EXNTOS_CFLAGS ../test/xpdualviewtest_driver.c -o xpdualviewtest_driver.obj
 lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
          /base:0x10000 xpdualviewtest_driver.obj xpktest_ntoskrnl.lib hal.lib xpdvtest_videoprt.lib \
          /out:xpdualviewtest.sys
+clang $EXNTOS_CFLAGS ../test/xpdualviewtest_display.c -o xpdualviewtest_display.obj
+lld-link /driver /dll /subsystem:native,5.00 /osversion:5.00 /entry:DrvEnableDriver /nodefaultlib /noimplib /release \
+         /Brepro /base:0x10000 xpdualviewtest_display.obj xpdvtest_win32k.lib /out:xpdualviewtest_display.dll
 clang $CFLAGS ../test/xpdualviewtest.c -o xpdualviewtest.obj
 lld-link $LDEXE xpdualviewtest.obj kernel32.lib advapi32.lib setupapi.lib user32.lib gdi32.lib /out:xpdualviewtest.exe
-PES="$PES xpdualviewtest.sys xpdualviewtest.exe"
+PES="$PES xpdualviewtest.sys xpdualviewtest_display.dll xpdualviewtest.exe"
 
 # XPLOCNT.EXE (test/xplocalizednametest.c and .rc): Windows XP's
 # SHSetLocalizedName, which the augmented shell32 publishes from ExShell

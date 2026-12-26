@@ -7,10 +7,10 @@
   A display miniport as Windows XP's Driver Development Kit describes one,
   built for Windows XP (subsystem 5.01): it imports the routine, fills
   Windows XP's VIDEO_HW_INITIALIZATION_DATA and checks the length of the
-  configuration information. Windows 2000's own framebuf.dll is its display
-  driver. The adapter is QEMU's bochs-display (PCI 1234:1111), a linear frame
-  buffer; HwFindAdapter adds one more display to it, or as many as the
-  registry says.
+  configuration information. Its display driver is XPDVD.DLL
+  (test/xpdualviewtest_display.c) or Windows' own framebuf.dll. The adapter is
+  QEMU's bochs-display (PCI 1234:1111), a linear frame buffer; HwFindAdapter
+  adds one more display to it, or as many as the registry says.
 
   Where the pictures are: when the machine has a second bochs-display, the
   first view is shown on that one -- the adapter's second output. Any other
@@ -182,6 +182,36 @@ __declspec(dllimport) PVOID   __stdcall VideoPortAllocateCommonBuffer(PVOID hwDe
 __declspec(dllimport) void    __stdcall VideoPortReleaseCommonBuffer(PVOID hwDeviceExtension, PVOID vpDmaAdapter,
                                                                      ULONG length, LONGLONG logicalAddress,
                                                                      PVOID virtualAddress, BOOLEAN cacheEnabled);
+typedef struct _VP_SCATTER_GATHER_ELEMENT { LONGLONG Address; ULONG Length; ULONG Reserved; } VP_SCATTER_GATHER_ELEMENT;
+typedef struct _VP_SCATTER_GATHER_LIST {
+    ULONG                     NumberOfElements;
+    ULONG                     Reserved;
+    VP_SCATTER_GATHER_ELEMENT Elements[1];
+} VP_SCATTER_GATHER_LIST;
+typedef void (__stdcall *EXECUTE_DMA)(PVOID hwDeviceExtension, PVOID vpDmaAdapter, VP_SCATTER_GATHER_LIST *list,
+                                      PVOID context);
+__declspec(dllimport) PVOID   __stdcall VideoPortAllocatePool(PVOID hwDeviceExtension, int poolType, ULONG bytes, ULONG tag);
+__declspec(dllimport) void    __stdcall VideoPortFreePool(PVOID hwDeviceExtension, PVOID pool);
+__declspec(dllimport) PVOID   __stdcall VideoPortLockBuffer(PVOID hwDeviceExtension, PVOID baseAddress, ULONG length,
+                                                            int operation);
+__declspec(dllimport) void    __stdcall VideoPortUnlockBuffer(PVOID hwDeviceExtension, PVOID mdl);
+__declspec(dllimport) ULONG   __stdcall VideoPortStartDma(PVOID hwDeviceExtension, PVOID vpDmaAdapter, PVOID mdl,
+                                                          ULONG offset, ULONG *length, EXECUTE_DMA executeDma,
+                                                          PVOID context, BOOLEAN writeToDevice);
+__declspec(dllimport) ULONG   __stdcall VideoPortCompleteDma(PVOID hwDeviceExtension, PVOID vpDmaAdapter,
+                                                             VP_SCATTER_GATHER_LIST *list, BOOLEAN writeToDevice);
+#define IO_READ_ACCESS                  0
+typedef struct _VPOSVERSIONINFO {
+    ULONG  Size, MajorVersion, MinorVersion, BuildNumber;
+    USHORT ServicePackMajor, ServicePackMinor;
+} VPOSVERSIONINFO;
+__declspec(dllimport) void    __stdcall VideoPortGetVersion(PVOID hwDeviceExtension, VPOSVERSIONINFO *versionInformation);
+__declspec(dllimport) ULONG   __stdcall VideoPortGetAssociatedDeviceID(PVOID deviceObject);
+#define NO_DEVICE_IDENTIFIER            0xFFFFFFFFUL
+/* DRIVER_OBJECT.DeviceObject, DEVICE_OBJECT.NextDevice. */
+#define DRIVER_OBJECT_FIRST_DEVICE      0x04
+#define DEVICE_OBJECT_NEXT_DEVICE       0x0C
+
 __declspec(dllimport) ULONG   __stdcall HalGetBusDataByOffset(int busDataType, ULONG busNumber, ULONG slotNumber,
                                                               PVOID buffer, ULONG offset, ULONG length);
 #define PCI_CONFIGURATION_BUS_DATA      4
@@ -226,6 +256,7 @@ struct _TEST_ADAPTER {
 };
 
 static ULONG g_initializationStatus;
+static UCHAR *g_driverObject;
 
 /* What HwStartIO is asked while the test runs: a request the miniport has
    seen, and the reports that follow from it. */
@@ -279,12 +310,84 @@ static BOOLEAN FindSecondOutput(LONGLONG firstVideoMemory, ULONG *frameBuffer, U
     return FALSE;
 }
 
+__declspec(dllimport) LONGLONG __stdcall MmGetPhysicalAddress(PVOID baseAddress);
+
+/* A transfer from a buffer that begins and ends inside a page, from an offset
+   in it on: the list must name exactly these bytes. (On a PC the address on
+   the bus is the physical one, and with scatter/gather nothing is copied.) */
+#define TRANSFER_POOL_BYTES             0x4000
+#define TRANSFER_BUFFER_OFFSET          0x123
+#define TRANSFER_BUFFER_BYTES           0x3000
+#define TRANSFER_START                  0x456
+#define TEST_POOL_TAG                   0x54564458UL    /* "XDVT" */
+typedef struct _TEST_TRANSFER {
+    PVOID        HwDeviceExtension;
+    PVOID        DmaAdapter;
+    const UCHAR *Buffer;                            /* its first byte                              */
+    ULONG        Calls;
+    ULONG        BytesListed;
+    BOOLEAN      IsRight;
+    VP_SCATTER_GATHER_LIST *List;
+} TEST_TRANSFER;
+
+static void __stdcall TransferListed(PVOID hwDeviceExtension, PVOID vpDmaAdapter, VP_SCATTER_GATHER_LIST *list, PVOID context)
+{
+    TEST_TRANSFER *transfer = (TEST_TRANSFER *)context;
+    ULONG element, position;
+
+    transfer->Calls++;
+    transfer->List = list;
+    transfer->IsRight = hwDeviceExtension == transfer->HwDeviceExtension && vpDmaAdapter == transfer->DmaAdapter;
+    for (element = 0; element < list->NumberOfElements; element++)
+        for (position = 0; position < list->Elements[element].Length; position++, transfer->BytesListed++)
+            if (MmGetPhysicalAddress((PVOID)(transfer->Buffer + transfer->BytesListed)) !=
+                list->Elements[element].Address + position) transfer->IsRight = FALSE;
+}
+
+static void TryTransfer(TEST_ADAPTER *adapter, PVOID dmaAdapter)
+{
+    TEST_ADAPTER_REPORT *report = &adapter->Report;
+    UCHAR *pool = (UCHAR *)VideoPortAllocatePool(adapter, NONPAGED_POOL, TRANSFER_POOL_BYTES, TEST_POOL_TAG);
+    ULONG length = TRANSFER_BUFFER_BYTES - TRANSFER_START;
+    TEST_TRANSFER transfer;
+    PVOID mdl;
+
+    if (pool == NULL) return;
+    memset(&transfer, 0, sizeof(transfer));
+    transfer.HwDeviceExtension = adapter;
+    transfer.DmaAdapter = dmaAdapter;
+    transfer.Buffer = pool + TRANSFER_BUFFER_OFFSET + TRANSFER_START;
+    mdl = VideoPortLockBuffer(adapter, pool + TRANSFER_BUFFER_OFFSET, TRANSFER_BUFFER_BYTES, IO_READ_ACCESS);
+    if (mdl != NULL) {
+        report->TransferStatus = VideoPortStartDma(adapter, dmaAdapter, mdl, TRANSFER_START, &length, TransferListed,
+                                                   &transfer, TRUE);
+        report->TransferWorks = report->TransferStatus == NO_ERROR_ && transfer.Calls == 1 && transfer.IsRight &&
+                                length == TRANSFER_BUFFER_BYTES - TRANSFER_START && transfer.BytesListed == length;
+        if (transfer.List != NULL) VideoPortCompleteDma(adapter, dmaAdapter, transfer.List, TRUE);
+        VideoPortUnlockBuffer(adapter, mdl);
+    }
+    VideoPortFreePool(adapter, pool);
+}
+
+/* The devices of this miniport, by the identifiers it gave its monitors. */
+static void IdentifyDevices(TEST_ADAPTER_REPORT *report)
+{
+    PVOID device = *(PVOID *)(g_driverObject + DRIVER_OBJECT_FIRST_DEVICE);
+    report->MonitorsIdentified = report->DevicesNotIdentified = 0;
+    for (; device != NULL; device = *(PVOID *)((UCHAR *)device + DEVICE_OBJECT_NEXT_DEVICE)) {
+        ULONG identifier = VideoPortGetAssociatedDeviceID(device), monitor = identifier - TEST_MONITOR_IDENTIFIER(0);
+        if (identifier == NO_DEVICE_IDENTIFIER) report->DevicesNotIdentified++;
+        else report->MonitorsIdentified |= monitor < 31 ? 1UL << monitor : 1UL << 31;
+    }
+}
+
 /* What Windows XP's routines give the adapter's miniport, for the report. */
 static void TryRoutines(TEST_ADAPTER *adapter, const VIDEO_PORT_CONFIG_INFO *configInfo)
 {
     static const char *const kNames[] = { TEST_ROUTINE_NAMES };
     TEST_ADAPTER_REPORT *report = &adapter->Report;
-    VP_DEVICE_DESCRIPTION description = { FALSE, TRUE, FALSE, 0x10000 };
+    VP_DEVICE_DESCRIPTION description = { TRUE, TRUE, FALSE, 0x10000 };
+    VPOSVERSIONINFO version = { sizeof(version), 0, 0, 0, 0, 0 };
     LONGLONG logicalAddress = 0;
     PVOID dmaAdapter, buffer;
     ULONG index, value;
@@ -301,8 +404,14 @@ static void TryRoutines(TEST_ADAPTER *adapter, const VIDEO_PORT_CONFIG_INFO *con
             report->DmaAdapterWorks = logicalAddress != 0;
             VideoPortReleaseCommonBuffer(adapter, dmaAdapter, 0x2000, logicalAddress, buffer, FALSE);
         }
+        TryTransfer(adapter, dmaAdapter);
         VideoPortPutDmaAdapter(adapter, dmaAdapter);
     }
+    VideoPortGetVersion(adapter, &version);
+    report->Version[0] = version.MajorVersion;
+    report->Version[1] = version.MinorVersion;
+    report->Version[2] = version.BuildNumber;
+    report->Version[3] = version.ServicePackMajor;
     value = 0x12345678;
     if (VideoPortSetRegistryParameters(adapter, L"TestSubkey\\Value", &value, sizeof(value)) == NO_ERROR_)
         report->SubkeyValueWorks = SwitchValue(adapter, L"TestSubkey\\Value", 0) == value;
@@ -516,7 +625,7 @@ static BOOLEAN __stdcall StartIo(PVOID hwDeviceExtension, VIDEO_REQUEST_PACKET *
     TEST_DISPLAY *display = (TEST_DISPLAY *)hwDeviceExtension;
     TEST_DISPLAY_REPORT *report = &display->Report;
     ULONG status = NO_ERROR_, index, argument = 0;
-    BOOLEAN isReported = TRUE;
+    BOOLEAN isReported = TRUE, isLogged = TRUE;
 
     switch (request->IoControlCode) {
     case IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES:
@@ -556,6 +665,7 @@ static BOOLEAN __stdcall StartIo(PVOID hwDeviceExtension, VIDEO_REQUEST_PACKET *
         report->Height = ModeOf(display, index)->Height;
         report->BitsPerPixel = ModeOf(display, index)->BitsPerPixel;
         ShowMode(display, ModeOf(display, index));
+        IdentifyDevices(&display->Adapter->Report);
         break;
     case IOCTL_VIDEO_RESET_DEVICE:
         report->ResetCalls++;
@@ -579,8 +689,9 @@ static BOOLEAN __stdcall StartIo(PVOID hwDeviceExtension, VIDEO_REQUEST_PACKET *
             break;
         }
         report->ChildStateCalls++;
+        isLogged = FALSE;                           /* Windows 2000 makes many */
         argument = *(ULONG *)request->InputBuffer;
-        *(ULONG *)request->OutputBuffer = argument == 0x100 + report->Display;
+        *(ULONG *)request->OutputBuffer = argument == TEST_MONITOR_IDENTIFIER(report->Display);
         request->StatusBlock->Information = sizeof(ULONG);
         break;
     case IOCTL_VIDEO_SWITCH_DUALVIEW:
@@ -589,6 +700,14 @@ static BOOLEAN __stdcall StartIo(PVOID hwDeviceExtension, VIDEO_REQUEST_PACKET *
         report->LastAttached = argument = *(ULONG *)request->InputBuffer;
         display->HasFormerMode = report->Width != 0;
         break;
+    case IOCTL_TEST_DRAWN_WHILE_OFF:
+        display->Adapter->Report.DrawnWhileOff++;
+        break;
+    case IOCTL_TEST_DRAWING_CALLS:
+        if (request->InputBufferLength < sizeof(ULONG)) { status = ERROR_INSUFFICIENT_BUFFER_; break; }
+        display->Adapter->Report.DrawingCalls += *(ULONG *)request->InputBuffer;
+        isLogged = FALSE;                           /* it follows no order */
+        break;
     default:
         report->OtherRequests++;
         report->LastOtherRequest = request->IoControlCode;
@@ -596,7 +715,7 @@ static BOOLEAN __stdcall StartIo(PVOID hwDeviceExtension, VIDEO_REQUEST_PACKET *
         break;
     }
     request->StatusBlock->Status = status;
-    if (request->IoControlCode != IOCTL_VIDEO_GET_CHILD_STATE) LogRequest(display, request->IoControlCode, argument);
+    if (isLogged) LogRequest(display, request->IoControlCode, argument);
     if (isReported) {
         WriteDisplayReport(display);
         WriteAdapterReport(display->Adapter);
@@ -622,13 +741,14 @@ static ULONG __stdcall GetVideoChildDescriptor(PVOID hwDeviceExtension, VIDEO_CH
     if (childEnumInfo->ChildIndex == 0 || childEnumInfo->ChildIndex > adapter->Report.Views + 1)
         return VIDEO_ENUM_NO_MORE_DEVICES;
     *childType = VIDEO_CHILD_TYPE_MONITOR;
-    *childId = 0x100 + childEnumInfo->ChildIndex - 1;
+    *childId = TEST_MONITOR_IDENTIFIER(childEnumInfo->ChildIndex - 1);
     return VIDEO_ENUM_MORE_DEVICES;
 }
 
 ULONG __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
 {
     VIDEO_HW_INITIALIZATION_DATA data;
+    g_driverObject = (UCHAR *)driverObject;
     memset(&data, 0, sizeof(data));
     data.HwInitDataSize = sizeof(data);
     data.AdapterInterfaceType = INTERFACE_TYPE_PCI;

@@ -729,7 +729,22 @@ void      ExnWmiBridgeFileClosed(PVOID fileObject);
 /* The start-up of the parts whose routines exntos_exports.c publishes, and
    whether each routine can be given on the running kernel (the routines
    themselves are declared for the export table in exntos_xpexports.h). */
+/* OSVERSIONINFOEXW (winnt.h), x86. */
+typedef struct _EXN_OSVERSIONINFOEXW {
+    ULONG  dwOSVersionInfoSize;
+    ULONG  dwMajorVersion;
+    ULONG  dwMinorVersion;
+    ULONG  dwBuildNumber;
+    ULONG  dwPlatformId;
+    WCHAR  szCSDVersion[128];
+    USHORT wServicePackMajor;
+    USHORT wServicePackMinor;
+    USHORT wSuiteMask;
+    UCHAR  wProductType;
+    UCHAR  wReserved;
+} EXN_OSVERSIONINFOEXW;
 void    ExnLearnServicePackVersion(void);               /* exntos_xprtl.c, DriverEntry      */
+NTSTATUS __stdcall ExnRtlGetVersion(EXN_OSVERSIONINFOEXW *versionInformation);
 void    ExnStartProcessAccessors(void);                 /* exntos_psaccess.c, DriverEntry   */
 void    ExnStartSystemServices(void);                   /* exntos_services.c, DriverEntry   */
 BOOLEAN ExnEnsureSystemServicesKnown(void);             /* exntos_services.c, on first need */
@@ -755,6 +770,9 @@ void    ExnLearnVideoPortLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRA
                                                         /* exntos_videoprt.c                */
 BOOLEAN ExnVideoPortLayoutKnown(void);
 UCHAR  *ExnVideoPortAdapterDataOf(PVOID hwDeviceExtension);     /* videoprt.sys's data about the adapter */
+struct _VP_DMA_ADAPTER;
+ULONG __stdcall ExnVideoPortCompleteDma(PVOID hwDeviceExtension, struct _VP_DMA_ADAPTER *vpDmaAdapter,
+                                        PVOID scatterGatherList, BOOLEAN writeToDevice);    /* for ExnBindXpVideoMiniport */
 void    ExnLearnDualViewLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
                                                         /* exntos_dualview.c, with the former   */
 BOOLEAN ExnDualViewAvailable(void);

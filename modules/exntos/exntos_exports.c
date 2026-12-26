@@ -432,7 +432,9 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortDeleteSpinLock",              (PVOID)ExnVideoPortDeleteSpinLock,              NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortFlushRegistry",               (PVOID)ExnVideoPortFlushRegistry,               NULL, ExnVideoPortLayoutKnown },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortFreePool",                    (PVOID)ExnVideoPortFreePool,                    NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortGetAssociatedDeviceID",       (PVOID)ExnVideoPortGetAssociatedDeviceID,       NULL, ExnVideoPortLayoutKnown },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortGetDmaAdapter",               (PVOID)ExnVideoPortGetDmaAdapter,               NULL, ExnVideoPortLayoutKnown },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortGetVersion",                  (PVOID)ExnVideoPortGetVersion,                  NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortLockBuffer",                  (PVOID)ExnVideoPortLockBuffer,                  NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortPutDmaAdapter",               (PVOID)ExnVideoPortPutDmaAdapter,               NULL, ExnVideoPortLayoutKnown },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortQueryPerformanceCounter",     (PVOID)ExnVideoPortQueryPerformanceCounter,     NULL },
@@ -443,6 +445,7 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortReleaseSpinLock",             (PVOID)ExnVideoPortReleaseSpinLock,             NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortReleaseSpinLockFromDpcLevel", (PVOID)ExnVideoPortReleaseSpinLockFromDpcLevel, NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortSetEvent",                    (PVOID)ExnVideoPortSetEvent,                    NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortStartDma",                    (PVOID)ExnVideoPortStartDma,                    NULL, ExnVideoPortLayoutKnown },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortUnlockBuffer",                (PVOID)ExnVideoPortUnlockBuffer,                NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortWaitForSingleObject",         (PVOID)ExnVideoPortWaitForSingleObject,         NULL },
 

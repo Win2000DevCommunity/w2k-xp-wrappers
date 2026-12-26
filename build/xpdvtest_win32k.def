@@ -1,0 +1,14 @@
+; Import library definition for XPDVD.DLL (test/xpdualviewtest_display.c), the
+; display driver of the DualView test: what it uses of win32k.sys.
+LIBRARY WIN32K.SYS
+EXPORTS
+EngAllocMem@12
+EngAssociateSurface@12
+EngBitBlt@44
+EngCopyBits@24
+EngCreateBitmap@24
+EngCreatePalette@24
+EngDeletePalette@4
+EngDeleteSurface@4
+EngDeviceIoControl@28
+EngFreeMem@4

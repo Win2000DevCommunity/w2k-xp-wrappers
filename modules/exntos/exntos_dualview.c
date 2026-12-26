@@ -83,14 +83,16 @@
  *
  * The miniports served are those that import a name only Windows XP's
  * videoprt.sys has (ExnBindXpVideoMiniport): a driver that runs on Windows
- * 2000 by itself never does. Two more things such a miniport relies on differ
- * on Windows 2000, and are given here with the same binding:
+ * 2000 by itself never does. More of what such a miniport relies on differs on
+ * Windows 2000, and is given with the same binding:
  *   - Windows XP's VIDEO_HW_INITIALIZATION_DATA is four bytes longer (54h);
  *     Windows 2000's VideoPortInitialize refuses it, and with it every
  *     miniport of Windows XP. The field added is reserved; the structure is
  *     handed on without it.
+ *   - VideoPortCompleteDma is another routine on Windows XP
+ *     (exntos_videoprt.c).
  *   - VideoPortGetProcAddress, which HwFindAdapter gets in the configuration
- *     information, finds Windows XP's names too.
+ *     information, finds Windows XP's names and routines.
  *
  * WHAT IS DIFFERENT
  * -----------------
@@ -420,10 +422,12 @@ static struct {
     BOOLEAN                IsKnown;
     ULONG                 *NextDeviceNumber;            /* of the next \Device\Video<n>             */
     VIDEO_PORT_INITIALIZE  Initialize;
-    PVOID                  GetRegistryParameters;
-    PVOID                  SetRegistryParameters;
     VIDEO_GET_PROC_ADDRESS GetProcAddress;              /* from the configuration information       */
 } g_videoPort;
+
+/* Its routines that are different ones on Windows XP, and Windows XP's. */
+#define XP_ROUTINES                     4
+static EXN_IMPORT_BINDING g_xpRoutines[XP_ROUTINES];
 
 /*----------------------------------------------------------------------------
  * Small helpers.
@@ -1617,11 +1621,16 @@ BOOLEAN ExnDualViewAvailable(void) { return g_videoPort.IsKnown && ExnVideoPortL
  * A miniport built for Windows XP starts.
  *==========================================================================*/
 /* The configuration information's VideoPortGetProcAddress: Windows 2000's
-   names, then Windows XP's. */
+   names -- with Windows XP's routine where that is another one --, then the
+   names only Windows XP has. */
 static PVOID __stdcall GetVideoPortRoutine(PVOID hwDeviceExtension, const char *functionName)
 {
     PVOID routine = g_videoPort.GetProcAddress(hwDeviceExtension, functionName);
-    return routine != NULL ? routine : ExnFindPublishedRoutine("videoprt.sys", functionName);
+    ULONG index;
+    if (routine == NULL) return ExnFindPublishedRoutine("videoprt.sys", functionName);
+    for (index = 0; index < XP_ROUTINES; index++)
+        if (routine == g_xpRoutines[index].WindowsRoutine) return g_xpRoutines[index].XpRoutine;
+    return routine;
 }
 
 /* What videoprt.sys calls as the miniport's HwFindAdapter. */
@@ -1745,16 +1754,9 @@ static ULONG __stdcall InitializeMiniport(PVOID driverObject, PVOID registryPath
    miniport that imports a name only Windows XP's videoprt.sys has. */
 ULONG ExnBindXpVideoMiniport(PVOID imageBase, ULONG imageSize)
 {
-    EXN_IMPORT_BINDING bindings[3];
     if (!g_videoPort.IsKnown || !ExnImageImports(imageBase, imageSize, (PVOID)g_videoPort.Initialize) ||
         !ExnImageImportsPublishedName(imageBase, imageSize, "videoprt.sys")) return 0;
-    bindings[0].WindowsRoutine = (PVOID)g_videoPort.Initialize;
-    bindings[0].XpRoutine = (PVOID)InitializeMiniport;
-    bindings[1].WindowsRoutine = g_videoPort.GetRegistryParameters;
-    bindings[1].XpRoutine = (PVOID)GetRegistryParameters;
-    bindings[2].WindowsRoutine = g_videoPort.SetRegistryParameters;
-    bindings[2].XpRoutine = (PVOID)SetRegistryParameters;
-    return ExnReplaceImports(imageBase, imageSize, bindings, sizeof(bindings) / sizeof(bindings[0]));
+    return ExnReplaceImports(imageBase, imageSize, g_xpRoutines, XP_ROUTINES);
 }
 
 /*============================================================================
@@ -1802,9 +1804,19 @@ static BOOLEAN IsCreateAdapterDevice(const EXN_CODE_IMAGE *image, const UCHAR *r
 
 void ExnLearnDualViewLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 {
+    static const struct {
+        const char *Name;
+        PVOID       XpRoutine;
+    } kXpRoutines[XP_ROUTINES] = {
+        { "VideoPortInitialize",            (PVOID)InitializeMiniport },
+        { "VideoPortGetRegistryParameters", (PVOID)GetRegistryParameters },
+        { "VideoPortSetRegistryParameters", (PVOID)SetRegistryParameters },
+        { "VideoPortCompleteDma",           (PVOID)ExnVideoPortCompleteDma },
+    };
     const UCHAR *initialize = (const UCHAR *)exportOf("VideoPortInitialize");
     const UCHAR *dispatch, *addDevice, *createDevice;
     UCHAR *counter;
+    ULONG index;
 
     g_videoPort.IsKnown = FALSE;
     if (!ExnHasSequence(library, initialize, INITIALIZE_CODE_BYTES, EXN_SEQUENCE(kInitDataLimit)) ||
@@ -1823,9 +1835,12 @@ void ExnLearnDualViewLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LO
     if (createDevice == NULL || counter == NULL ||
         counter != ExnAddressInSequence(library, createDevice, CREATE_DEVICE_CODE_BYTES, EXN_SEQUENCE(kNameWithNumber), 2))
         return;
+    for (index = 0; index < XP_ROUTINES; index++) {
+        g_xpRoutines[index].WindowsRoutine = exportOf(kXpRoutines[index].Name);
+        g_xpRoutines[index].XpRoutine = kXpRoutines[index].XpRoutine;
+        if (g_xpRoutines[index].WindowsRoutine == NULL) return;
+    }
     g_videoPort.NextDeviceNumber = (ULONG *)counter;
     g_videoPort.Initialize = (VIDEO_PORT_INITIALIZE)initialize;
-    g_videoPort.GetRegistryParameters = exportOf("VideoPortGetRegistryParameters");
-    g_videoPort.SetRegistryParameters = exportOf("VideoPortSetRegistryParameters");
-    g_videoPort.IsKnown = g_videoPort.GetRegistryParameters != NULL && g_videoPort.SetRegistryParameters != NULL;
+    g_videoPort.IsKnown = TRUE;
 }
