@@ -96,9 +96,6 @@ typedef struct _EXN_FILE_STANDARD_INFORMATION {
     BOOLEAN  Directory;
 } EXN_FILE_STANDARD_INFORMATION;
 
-/* A process attachment's saved state (KAPC_STATE, 0x18 bytes on x86). */
-typedef struct _EXN_APC_STATE { ULONG Opaque[6]; } EXN_APC_STATE;
-
 __declspec(dllimport) NTSTATUS __stdcall MmCreateSection(PVOID *sectionObject, ULONG desiredAccess,
                                                          OBJECT_ATTRIBUTES *objectAttributes, LONGLONG *maximumSize,
                                                          ULONG sectionPageProtection, ULONG allocationAttributes,
@@ -112,8 +109,7 @@ __declspec(dllimport) NTSTATUS __stdcall IoQueryFileInformation(PVOID fileObject
                                                                 ULONG length, PVOID fileInformation,
                                                                 ULONG *returnedLength);
 __declspec(dllimport) PVOID    __stdcall IoGetTopLevelIrp(void);
-__declspec(dllimport) void     __stdcall KeStackAttachProcess(PVOID process, EXN_APC_STATE *apcState);
-__declspec(dllimport) void     __stdcall KeUnstackDetachProcess(EXN_APC_STATE *apcState);
+/* KeStackAttachProcess / KeUnstackDetachProcess and their KAPC_STATE: exntos.h. */
 
 /*----------------------------------------------------------------------------
  * Touching pages.
@@ -253,7 +249,7 @@ static void PrefetchList(const EXN_READ_LIST *readList)
     PVOID existingSection, section = NULL;
     LONGLONG maximumSize = 0;
     EXN_FILE_STANDARD_INFORMATION standard;
-    EXN_APC_STATE apcState;
+    KAPC_STATE apcState;
     BOOLEAN attached = FALSE;
     ULONG returned = 0;
 

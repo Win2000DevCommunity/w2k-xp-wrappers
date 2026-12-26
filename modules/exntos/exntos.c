@@ -257,6 +257,7 @@ static void __stdcall ExnUnload(PVOID driverObject)
     (void)driverObject;
     ExnStopFastSystemCalls();
     ExnStopInformationDevice();
+    ExnStopBugCheckReasonCallbacks();
     RestoreProcessorFeatures();
 }
 
@@ -310,6 +311,11 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnStartSystemServices();               /* ntdll's service numbers: read on first need */
     ExnStartRegistryCallbacks();            /* the key type and the service table, checked */
     ExnStartThreadContexts();               /* KTHREAD.TrapFrame, checked */
+    ExnStartXpIoRoutines();                 /* the error log's count and lock, read from the kernel */
+    ExnStartXpStartIo();                    /* Windows 2000's StartIo routines, for XP's attributes */
+    ExnStartBugCheckReasonCallbacks();      /* XP's reason callbacks, called from Windows 2000's bug check */
+    ExnStartCacheMdlAbort();                /* the cache manager's lazy-writer list, read from its code */
+    ExnStartProcessorCounts();              /* the processor's time counters, checked */
     ExnStartXpWmiProviders();               /* XP's WMI callback contract: the drivers loaded so far */
     ExnStartXpDriverLoadRule();             /* XP's rule: a Plug and Play driver started before its devices stays */
     ExnStartXpDriverUnloadRule();           /* XP's rule: such a driver is not stopped */

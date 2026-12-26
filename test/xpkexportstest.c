@@ -13,6 +13,12 @@
   exports every Windows XP name it imports --, asked to run its checks
   through \\.\XpKernelTest, stopped and removed again.
 
+  Then the second driver, XPKTST2.SYS (test/xpkexportstest2_driver.c), service
+  "XpKernelTest2", device \\.\XpKernelTest2, the same way: the Windows XP
+  names BlackWingCat's extended kernel adds to Windows 2000, from the kernel
+  and the driver libraries NDIS.SYS, SCSIPORT.SYS and VIDEOPRT.SYS, as
+  ExNtos.sys gives them with Windows XP's own code.
+
   Before the driver: Windows XP's memory-resource notifications (kernel32's
   CreateMemoryResourceNotification / QueryMemoryResourceNotification over the
   kernel's \KernelObjects\LowMemoryCondition / HighMemoryCondition, which
@@ -37,6 +43,9 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
+__declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
+__declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR, LPCWSTR, BOOL);
+__declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
 __declspec(dllimport) BOOL    WINAPI DeviceIoControl(HANDLE, DWORD, PVOID, DWORD, PVOID, DWORD, PDWORD, PVOID);
 __declspec(dllimport) HANDLE  WINAPI OpenSCManagerW(LPCWSTR, LPCWSTR, DWORD);
 __declspec(dllimport) HANDLE  WINAPI CreateServiceW(HANDLE, LPCWSTR, LPCWSTR, DWORD, DWORD, DWORD, DWORD, LPCWSTR,
@@ -97,6 +106,11 @@ __declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE);
 static const WCHAR kServiceName[] = { 'X','p','K','e','r','n','e','l','T','e','s','t', 0 };
 static const WCHAR kDevicePath[] = { '\\','\\','.','\\','X','p','K','e','r','n','e','l','T','e','s','t', 0 };
 static const WCHAR kDriverFile[] = { 'X','P','K','T','E','S','T','.','S','Y','S', 0 };
+/* The second driver: the names BlackWingCat's extended kernel adds
+   (test/xpkexportstest2_driver.c), from the kernel and the driver libraries. */
+static const WCHAR kServiceName2[] = { 'X','p','K','e','r','n','e','l','T','e','s','t','2', 0 };
+static const WCHAR kDevicePath2[] = { '\\','\\','.','\\','X','p','K','e','r','n','e','l','T','e','s','t','2', 0 };
+static const WCHAR kDriverFile2[] = { 'X','P','K','T','S','T','2','.','S','Y','S', 0 };
 
 static char g_report[REPORT_CAPACITY];
 
@@ -317,24 +331,26 @@ static void TestUserRegistryCallbacks(HANDLE device)
 /*---------------------------------------------------------------------------
   The driver service.
 ---------------------------------------------------------------------------*/
-/* "<this program's folder>\XPKTEST.SYS" -- the service controller turns the
+/* "<this program's folder>\<driverFile>" -- the service controller turns the
    full path of a kernel driver service's file into the NT path it records. */
-static BOOL DriverImagePath(WCHAR *path, DWORD capacity)
+static BOOL DriverImagePath(WCHAR *path, DWORD capacity, const WCHAR *driverFile)
 {
     WCHAR program[260];
     DWORD length = GetModuleFileNameW(NULL, program, 260), slash = 0, index, out = 0;
     if (length == 0 || length >= 260) return FALSE;
     for (index = 0; index < length; index++) if (program[index] == '\\') slash = index + 1;
-    if (slash + sizeof(kDriverFile) / sizeof(WCHAR) > capacity) return FALSE;
+    for (index = 0; driverFile[index] != 0; index++) {
+    }
+    if (slash + index + 1 > capacity) return FALSE;
     for (index = 0; index < slash; index++) path[out++] = program[index];
-    for (index = 0; kDriverFile[index] != 0; index++) path[out++] = kDriverFile[index];
+    for (index = 0; driverFile[index] != 0; index++) path[out++] = driverFile[index];
     path[out] = 0;
     return TRUE;
 }
 
-static void RemoveService(HANDLE manager)
+static void RemoveService(HANDLE manager, const WCHAR *serviceName)
 {
-    HANDLE service = OpenServiceW(manager, kServiceName, SERVICE_ALL_ACCESS_);
+    HANDLE service = OpenServiceW(manager, serviceName, SERVICE_ALL_ACCESS_);
     BYTE status[28];
     if (service == NULL) return;
     ControlService(service, SERVICE_CONTROL_STOP_, status);
@@ -463,6 +479,60 @@ static void ReportWithheldExports(void)
     RegCloseKey(key);
 }
 
+/* XPKTST2.SYS: installed, started (on Windows 2000 it loads only when every
+   name it imports from the kernel, NDIS.SYS, SCSIPORT.SYS and VIDEOPRT.SYS
+   was published), run, stopped and removed, as XPKTEST.SYS -- from the
+   system's drivers folder: the kernel loads a library a driver imports that
+   is not loaded yet (SCSIPORT.SYS, on a machine without a SCSI adapter) from
+   the folder of the driver itself, so the driver is copied next to the
+   libraries first (the folder from GetSystemDirectory: the Windows folder's
+   name and drive differ between installations) and deleted afterwards. */
+static void RunSecondDriver(HANDLE manager)
+{
+    static const WCHAR kDriversFolder[] = { '\\','d','r','i','v','e','r','s','\\', 0 };
+    WCHAR imagePath[300], installedPath[300];
+    HANDLE service, device;
+    DWORD returned = 0, length, index;
+    BOOL started, copied;
+
+    if (!DriverImagePath(imagePath, 300, kDriverFile2)) return;
+    length = GetSystemDirectoryW(installedPath, 260);
+    if (length == 0 || length + 24 >= 300) return;
+    for (index = 0; kDriversFolder[index] != 0; index++) installedPath[length++] = kDriversFolder[index];
+    for (index = 0; kDriverFile2[index] != 0; index++) installedPath[length++] = kDriverFile2[index];
+    installedPath[length] = 0;
+    RemoveService(manager, kServiceName2);
+    copied = CopyFileW(imagePath, installedPath, FALSE);
+    Verdict(copied, "driver2-copied", copied ? 0 : GetLastError());
+    if (!copied) return;
+    service = CreateServiceW(manager, kServiceName2, kServiceName2, SERVICE_ALL_ACCESS_, SERVICE_KERNEL_DRIVER_,
+                             SERVICE_DEMAND_START_, SERVICE_ERROR_NORMAL_, installedPath, NULL, NULL, NULL, NULL,
+                             NULL);
+    Verdict(service != NULL, "service2-created", service != NULL ? 0 : GetLastError());
+    if (service == NULL) {
+        DeleteFileW(installedPath);
+        return;
+    }
+    started = StartServiceW(service, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING_;
+    Verdict(started, "driver2-loaded", started ? 0 : GetLastError());
+    if (started) {
+        device = CreateFileW(kDevicePath2, GENERIC_READ_ | GENERIC_WRITE_, 0, NULL, OPEN_EXISTING_, 0, NULL);
+        Verdict(device != INVALID_HANDLE_VALUE_, "device2-opened", device != INVALID_HANDLE_VALUE_ ? 0 : GetLastError());
+        if (device != INVALID_HANDLE_VALUE_) {
+            BOOL ran = DeviceIoControl(device, IOCTL_XPKTEST_RUN, NULL, 0, g_report, REPORT_CAPACITY, &returned, NULL);
+            Verdict(ran && returned != 0, "checks2-ran", ran ? returned : GetLastError());
+            if (ran && returned != 0) {
+                g_report[REPORT_CAPACITY - 1] = 0;
+                EmitReport(g_report);
+            }
+            CloseHandle(device);
+        }
+    }
+    CloseServiceHandle(service);
+    RemoveService(manager, kServiceName2);
+    DeleteFileW(installedPath);
+}
+
 void __stdcall start(void)
 {
     WCHAR imagePath[300];
@@ -475,7 +545,7 @@ void __stdcall start(void)
     ReportWithheldExports();
     manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS_);
     Verdict(manager != NULL, "service-manager", manager != NULL ? 0 : GetLastError());
-    if (manager == NULL || !DriverImagePath(imagePath, 300)) goto done;
+    if (manager == NULL || !DriverImagePath(imagePath, 300, kDriverFile)) goto done;
 
     {   /* the image path, for the record */
         char narrow[300];
@@ -485,7 +555,7 @@ void __stdcall start(void)
         narrow[index] = 0;
         Emit("XPKTEST: INFO image-path "); Emit(narrow); Emit("\n");
     }
-    RemoveService(manager);                       /* a left-over from an interrupted run */
+    RemoveService(manager, kServiceName);         /* a left-over from an interrupted run */
     service = CreateServiceW(manager, kServiceName, kServiceName, SERVICE_ALL_ACCESS_, SERVICE_KERNEL_DRIVER_,
                              SERVICE_DEMAND_START_, SERVICE_ERROR_NORMAL_, imagePath, NULL, NULL, NULL, NULL, NULL);
     Verdict(service != NULL, "service-created", service != NULL ? 0 : GetLastError());
@@ -522,7 +592,8 @@ void __stdcall start(void)
         }
     }
     CloseServiceHandle(service);
-    RemoveService(manager);
+    RemoveService(manager, kServiceName);
+    RunSecondDriver(manager);
 closeManager:
     CloseServiceHandle(manager);
 done:

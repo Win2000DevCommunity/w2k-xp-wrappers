@@ -46,7 +46,8 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SOURCE = os.path.join(REPO, "modules", "exntos", "exntos_fastcall.c")
 CLANG_FLAGS = ["--target=i686-windows-msvc", "-march=i586", "-mno-mmx", "-mno-sse", "-c", "-Os", "-ffreestanding",
                "-fno-stack-protector", "-fno-builtin", "-fms-extensions", "-fasync-exceptions", "-Wall",
-               "-I" + os.path.join(REPO, "modules", "exntos")]
+               "-I" + os.path.join(REPO, "modules", "exntos"),
+               "-I" + os.path.join(REPO, "include")]          # exntos.h includes exknowndlls.h, as build.sh's flags give
 
 # ---------------------------------------------------------------------------
 # The emulated machine's layout.

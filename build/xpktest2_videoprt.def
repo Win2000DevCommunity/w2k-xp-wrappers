@@ -1,0 +1,36 @@
+;============================================================================
+; xpktest2_videoprt.def -- what test/xpkexportstest2_driver.c (XPKTST2.SYS)
+; imports from VIDEOPRT.SYS: Windows XP's video port names under test (on
+; Windows 2000 published by ExNtos.sys, modules/exntos/exntos_videoprt.c).
+; Import library: llvm-dlltool -m i386 -k.
+;============================================================================
+LIBRARY VIDEOPRT.SYS
+EXPORTS
+VideoPortAcquireSpinLock@12
+VideoPortAcquireSpinLockAtDpcLevel@8
+VideoPortAllocateCommonBuffer@24
+VideoPortAllocatePool@16
+VideoPortCheckForDeviceExistance@28
+VideoPortCheckForDeviceExistence@28
+VideoPortClearEvent@8
+VideoPortCreateEvent@16
+VideoPortCreateSpinLock@8
+VideoPortDeleteEvent@8
+VideoPortDeleteSpinLock@8
+VideoPortFlushRegistry@4
+VideoPortFreePool@8
+VideoPortGetDmaAdapter@8
+VideoPortLockBuffer@16
+VideoPortPutDmaAdapter@8
+VideoPortQueryPerformanceCounter@8
+VideoPortQuerySystemTime@4
+VideoPortReadStateEvent@8
+VideoPortRegisterBugcheckCallback@16
+VideoPortReleaseCommonBuffer@28
+VideoPortReleaseSpinLock@12
+VideoPortReleaseSpinLockFromDpcLevel@8
+VideoPortSetEvent@8
+VideoPortUnlockBuffer@8
+VideoPortWaitForSingleObject@12
+; a forwarded export (or the routine one forwards to), for the forwarder checks
+VideoPortMoveMemory@12

@@ -39,6 +39,15 @@
  * One bit of an RTL_BITMAP (SizeOfBitMap, Buffer), as Windows XP's routines
  * address it: the byte BitNumber / 8 of the buffer, the bit BitNumber % 8 in
  * it. Like Windows XP's, they do not check BitNumber against the size.
+ *
+ * RtlMapSecurityErrorToNtStatus
+ * -----------------------------
+ * The status a security package's SECURITY_STATUS (SEC_E_xxx, from the SSPI
+ * kernel interface ksecdd.sys) stands for, as Windows XP's table gives it --
+ * SEC_E_INSUFFICIENT_MEMORY -> STATUS_INSUFFICIENT_RESOURCES,
+ * SEC_E_INVALID_HANDLE -> STATUS_INVALID_HANDLE, SEC_E_LOGON_DENIED ->
+ * STATUS_LOGON_FAILURE, and so on; any other value is returned as it is.
+ * Pure arithmetic: the same on Windows 2000.
  *============================================================================*/
 #include "exntos.h"
 
@@ -150,4 +159,34 @@ void __stdcall ExnRtlClearBit(EXN_RTL_BITMAP *bitMapHeader, ULONG bitNumber)
 BOOLEAN __stdcall ExnRtlTestBit(EXN_RTL_BITMAP *bitMapHeader, ULONG bitNumber)
 {
     return (BOOLEAN)((bitMapHeader->Buffer[bitNumber >> 3] >> (bitNumber & 7)) & 1);
+}
+
+/*----------------------------------------------------------------------------
+ * RtlMapSecurityErrorToNtStatus: Windows XP's table (ntoskrnl 5.1.2600.5512).
+ *--------------------------------------------------------------------------*/
+NTSTATUS __stdcall ExnRtlMapSecurityErrorToNtStatus(ULONG securityError)
+{
+    switch (securityError) {
+    case 0x80090300UL: return (NTSTATUS)0xC000009AL;  /* SEC_E_INSUFFICIENT_MEMORY -> STATUS_INSUFFICIENT_RESOURCES */
+    case 0x80090301UL: return (NTSTATUS)0xC0000008L;  /* SEC_E_INVALID_HANDLE      -> STATUS_INVALID_HANDLE         */
+    case 0x80090302UL:                                /* SEC_E_UNSUPPORTED_FUNCTION                                */
+    case 0x8009030AUL: return (NTSTATUS)0xC00000BBL;  /* SEC_E_QOP_NOT_SUPPORTED   -> STATUS_NOT_SUPPORTED          */
+    case 0x80090303UL: return (NTSTATUS)0xC00000BEL;  /* SEC_E_TARGET_UNKNOWN      -> STATUS_BAD_NETWORK_PATH       */
+    case 0x80090304UL: return (NTSTATUS)0xC00000E5L;  /* SEC_E_INTERNAL_ERROR      -> STATUS_INTERNAL_ERROR         */
+    case 0x80090305UL:                                /* SEC_E_SECPKG_NOT_FOUND                                    */
+    case 0x80090307UL:                                /* SEC_E_CANNOT_INSTALL                                      */
+    case 0x80090316UL: return (NTSTATUS)0xC00000FEL;  /* SEC_E_BAD_PKGID           -> STATUS_NO_SUCH_PACKAGE        */
+    case 0x80090306UL: return (NTSTATUS)0xC0000061L;  /* SEC_E_NOT_OWNER           -> STATUS_PRIVILEGE_NOT_HELD     */
+    case 0x80090308UL:                                /* SEC_E_INVALID_TOKEN                                       */
+    case 0x80090309UL: return (NTSTATUS)0xC000000DL;  /* SEC_E_CANNOT_PACK         -> STATUS_INVALID_PARAMETER      */
+    case 0x8009030BUL: return (NTSTATUS)0xC000010DL;  /* SEC_E_NO_IMPERSONATION    -> STATUS_CANNOT_IMPERSONATE     */
+    case 0x8009030CUL: return (NTSTATUS)0xC000006DL;  /* SEC_E_LOGON_DENIED        -> STATUS_LOGON_FAILURE          */
+    case 0x8009030DUL:                                /* SEC_E_UNKNOWN_CREDENTIALS                                 */
+    case 0x8009030EUL: return (NTSTATUS)0xC000005FL;  /* SEC_E_NO_CREDENTIALS      -> STATUS_NO_SUCH_LOGON_SESSION  */
+    case 0x8009030FUL:                                /* SEC_E_MESSAGE_ALTERED                                     */
+    case 0x80090310UL: return (NTSTATUS)0xC0000022L;  /* SEC_E_OUT_OF_SEQUENCE     -> STATUS_ACCESS_DENIED          */
+    case 0x80090311UL: return (NTSTATUS)0xC000005EL;  /* SEC_E_NO_AUTHENTICATING_AUTHORITY -> STATUS_NO_LOGON_SERVERS */
+    case 0x80090324UL: return (NTSTATUS)0xC0000133L;  /* SEC_E_TIME_SKEW           -> STATUS_TIME_DIFFERENCE_AT_DC  */
+    default:           return (NTSTATUS)securityError;
+    }
 }

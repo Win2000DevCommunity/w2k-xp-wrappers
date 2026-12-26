@@ -1,0 +1,82 @@
+;============================================================================
+; xpktest2_ntoskrnl.def -- what test/xpkexportstest2_driver.c (XPKTST2.SYS)
+; imports from ntoskrnl.exe: the Windows XP names BlackWingCat's extended
+; kernel adds (on Windows 2000 published by ExNtos.sys) and the Windows 2000
+; routines the test uses besides. Import library:
+; llvm-dlltool -m i386 -k -d xpktest2_ntoskrnl.def -l xpktest2_ntoskrnl.lib
+;============================================================================
+LIBRARY ntoskrnl.exe
+EXPORTS
+; Windows XP's, under test
+@HalExamineMBR@16
+@IoAssignDriveLetters@16
+@IoReadPartitionTable@16
+@IoSetPartitionInformation@16
+@IoWritePartitionTable@20
+CcMdlWriteAbort@8
+ExGetCurrentProcessorCounts@12
+ExGetCurrentProcessorCpuUsage@4
+IoFreeErrorLogEntry@4
+IoQueryFileDosDeviceName@8
+IoSetCompletionRoutineEx@28
+IoSetStartIoAttributes@12
+KeDeregisterBugCheckReasonCallback@4
+KeRegisterBugCheckReasonCallback@16
+NtOpenProcessTokenEx@16
+NtOpenThread@16
+NtOpenThreadToken@16
+NtOpenThreadTokenEx@20
+NtQueryInformationThread@20
+ObSetSecurityObjectByPointer@12
+PsGetProcessSecurityPort@4
+PsSetProcessSecurityPort@8
+RtlEnumerateGenericTableLikeADirectory@28
+RtlMapSecurityErrorToNtStatus@4
+SeFilterToken@24
+ZwAssignProcessToJobObject@8
+ZwCreateJobObject@12
+ZwOpenJobObject@12
+ZwOpenProcessTokenEx@16
+ZwOpenThreadTokenEx@20
+ZwQueryFullAttributesFile@8
+ZwQueryInformationJobObject@20
+ZwSetInformationJobObject@16
+ZwTerminateJobObject@8
+_alldvrm
+_alloca_probe
+; Windows 2000's own, used by the test (the seven Nt names BlackWingCat adds
+; that Windows XP does not export are looked up with MmGetSystemRoutineAddress)
+MmGetSystemRoutineAddress@4
+PsGetVersion@16
+@IofCallDriver@8
+@IofCompleteRequest@8
+@ObfDereferenceObject@4
+ExFreePool@4
+IoAllocateErrorLogEntry@8
+IoAllocateIrp@8
+IoCreateDevice@28
+IoCreateSymbolicLink@8
+IoDeleteDevice@4
+IoDeleteSymbolicLink@4
+IoFileObjectType DATA
+IoFreeIrp@4
+IoGetCurrentProcess@0
+IoGetDeviceObjectPointer@16
+IoStartNextPacket@8
+IoStartPacket@16
+KeInitializeEvent@12
+KeQuerySystemTime@4
+KeSetEvent@12
+KeWaitForSingleObject@20
+ObReferenceObjectByHandle@24
+PsReferencePrimaryToken@4
+RtlCreateSecurityDescriptor@8
+RtlInitUnicodeString@8
+RtlSetDaclSecurityDescriptor@16
+ZwClose@4
+ZwCreateEvent@20
+ZwCreateFile@44
+memset
+; a forwarded export (or the routine one forwards to), for the forwarder checks
+RtlMoveMemory@12
+RtlEqualUnicodeString@12

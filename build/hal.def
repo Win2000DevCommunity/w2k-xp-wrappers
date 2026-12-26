@@ -11,3 +11,7 @@ EXPORTS
 @KfAcquireSpinLock@4
 @KfReleaseSpinLock@8
 KeGetCurrentIrql@0
+; The video port's performance counter and its PCI device search
+; (exntos_videoprt.c).
+KeQueryPerformanceCounter@4
+HalGetBusDataByOffset@24

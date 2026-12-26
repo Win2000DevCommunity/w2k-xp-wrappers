@@ -1082,7 +1082,8 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
               exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
               exntos_peimage exntos_bootdrivers exntos_wmiprovider exntos_driverload exntos_drivercompat \
-              exntos_queryservices exntos_dbgprint exntos_knowndlls"
+              exntos_queryservices exntos_dbgprint exntos_knowndlls exntos_partition exntos_xpio \
+              exntos_startio exntos_bugcheckreason exntos_cachemdl exntos_xpservices exntos_ndis exntos_videoprt"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1115,6 +1116,18 @@ lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /node
 clang $CFLAGS ../test/xpkexportstest.c -o xpkexportstest.obj
 lld-link $LDEXE xpkexportstest.obj kernel32.lib advapi32.lib user32.lib /out:xpkexportstest.exe
 PES="$PES xpkexportstest.sys xpkexportstest.exe"
+
+# XPKTST2.SYS (test/xpkexportstest2_driver.c): the second driver XPKTEST.EXE
+# runs -- the Windows XP names BlackWingCat's extended kernel adds, which
+# ExNtos.sys gives with Windows XP's code, imported by name from ntoskrnl.exe,
+# HAL.dll, NDIS.SYS, SCSIPORT.SYS and VIDEOPRT.SYS (build/xpktest2_*.def) and
+# linked as a driver built for Windows XP (subsystem 5.01), as the drivers
+# that need those names are.
+clang $EXNTOS_CFLAGS ../test/xpkexportstest2_driver.c -o xpkexportstest2_driver.obj
+lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xpkexportstest2_driver.obj xpktest2_ntoskrnl.lib xpktest2_hal.lib xpktest2_ndis.lib \
+         xpktest2_scsiport.lib xpktest2_videoprt.lib /out:xpkexportstest2.sys
+PES="$PES xpkexportstest2.sys"
 
 # XPBOOTP.SYS + XPBOOTT.EXE (test/xpbootdrivertest_driver.c, test/xpbootdrivertest.c):
 # a boot-start driver built for Windows XP (it imports RtlGetVersion), which

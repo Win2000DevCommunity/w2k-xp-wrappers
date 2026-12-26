@@ -1,0 +1,22 @@
+;============================================================================
+; xpktest2_ndis.def -- what test/xpkexportstest2_driver.c (XPKTST2.SYS)
+; imports from NDIS.SYS: Windows XP's NDIS 5.1 names under test (on Windows
+; 2000 published by ExNtos.sys, modules/exntos/exntos_ndis.c) and the NDIS 5.0
+; routines the checks use with them. Import library: llvm-dlltool -m i386 -k.
+;============================================================================
+LIBRARY NDIS.SYS
+EXPORTS
+; Windows XP's, under test
+NdisDeregisterTdiCallBack@0
+NdisMGetDmaAlignment@4
+NdisPacketSize@4
+NdisQueryPendingIOCount@8
+NdisSetTimerEx@12
+; Windows 2000's own
+NdisAllocatePacket@12
+NdisAllocatePacketPool@16
+NdisFreePacket@4
+NdisFreePacketPool@4
+NdisInitializeTimer@12
+; a forwarded export (or the routine one forwards to), for the forwarder checks
+NdisEqualString@12

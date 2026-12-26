@@ -535,9 +535,11 @@ BOOLEAN WINAPI ExNtdllRtlIsGenericTableEmptyAvl(RTL_AVL_TABLE *table)
 }
 
 /*----------------------------------------------------------------------------
- * RtlEnumerateGenericTableLikeADirectory (ntdll only on Windows XP): an
- * ordered, resumable walk from a key, filtered by a predicate, that survives
- * deletions between the calls.
+ * RtlEnumerateGenericTableLikeADirectory (Windows XP's ntdll and kernel both
+ * export it; the kernel's is published by modules/exntos/exntos_exports.c --
+ * file systems keep directory entries in AVL tables): an ordered, resumable
+ * walk from a key, filtered by a predicate, that survives deletions between
+ * the calls.
  *
  *   *RestartKey == NULL, or *DeleteCount no longer the table's: the walk
  *   (re)starts at `buffer` -- at its element when the table has one, else at

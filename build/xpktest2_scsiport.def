@@ -1,0 +1,13 @@
+;============================================================================
+; xpktest2_scsiport.def -- what test/xpkexportstest2_driver.c (XPKTST2.SYS)
+; imports from SCSIPORT.SYS: Windows XP's PortNotification and
+; ScsiPortQuerySystemTime under test, and ScsiPortNotification, which both
+; have. Import library: llvm-dlltool -m i386 -k.
+;============================================================================
+LIBRARY SCSIPORT.SYS
+EXPORTS
+PortNotification
+ScsiPortNotification
+ScsiPortQuerySystemTime@4
+; a forwarded export (or the routine one forwards to), for the forwarder checks
+ScsiPortReadPortUchar@4

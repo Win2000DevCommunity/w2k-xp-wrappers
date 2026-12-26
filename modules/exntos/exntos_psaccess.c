@@ -34,6 +34,11 @@
  *                          return the ETHREAD / KTHREAD field (the thread's
  *                          client id, TEB, win32k thread, owning process)
  *   PsGetThreadSessionId   the session of the thread's process
+ *   PsGetProcessSecurityPort / PsSetProcessSecurityPort
+ *                          read / store EPROCESS.SecurityPort (the caller
+ *                          passes a referenced object; the kernel
+ *                          dereferences it when the process exits); the
+ *                          store answers STATUS_SUCCESS
  *   PsGetCurrentThreadStackBase / StackLimit
  *                          the calling thread's kernel stack bounds
  *   PsIsSystemThread       one routine with IoIsSystemThread
@@ -80,6 +85,13 @@
  *
  * SeTokenObjectType is a variable of this driver, set at start to the object
  * type of the system process's own primary token.
+ *
+ * EPROCESS.SecurityPort is Windows 2000's field too (+0x22C): its
+ * PspExitProcess dereferences a port found there and clears the field, as
+ * Windows XP's does (Windows XP leaves the value 1 behind instead of NULL, so
+ * that a later store is told the process is gone: once a process has
+ * exited, PsGetProcessSecurityPort answers NULL on Windows 2000 and 1 on
+ * Windows XP). Windows 2000 itself never stores a port there.
  *============================================================================*/
 #include "exntos.h"
 #include "exntos_layout.h"
@@ -335,6 +347,17 @@ ULONG __stdcall ExnPsGetProcessSessionId(PVOID process)
 ULONG __stdcall ExnPsGetCurrentProcessSessionId(void)
 {
     return ReadField(IoGetCurrentProcess(), EPROCESS_SESSION_ID);
+}
+
+PVOID __stdcall ExnPsGetProcessSecurityPort(PVOID process)
+{
+    return ReadPointerField(process, EPROCESS_SECURITY_PORT);
+}
+
+NTSTATUS __stdcall ExnPsSetProcessSecurityPort(PVOID process, PVOID port)
+{
+    *(PVOID volatile *)((UCHAR *)process + EPROCESS_SECURITY_PORT) = port;
+    return STATUS_SUCCESS;
 }
 
 /* The thread's fields. */

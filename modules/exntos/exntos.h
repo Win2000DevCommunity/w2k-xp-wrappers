@@ -656,6 +656,20 @@ BOOLEAN ExnEnsureSystemServicesKnown(void);             /* exntos_services.c, on
 void    ExnStartThreadContexts(void);                   /* exntos_threadctx.c, DriverEntry  */
 BOOLEAN ExnEnsureThreadContextRoutines(void);           /* exntos_threadctx.c, on first need */
 BOOLEAN ExnLearnKernelStreamingLayout(const UCHAR *ksGetPinFromIrp);   /* exntos_ks.c        */
+
+/* The driver libraries' parts (exntos_exports.c publishes their names): each
+   reads the layout of the library's structures from the library's own code,
+   reached through this lookup of the library's exports (NULL: not exported),
+   before the names are published. */
+typedef PVOID (*EXN_LIBRARY_EXPORT_LOOKUP)(const char *name);
+void    ExnLearnNdisLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf);          /* exntos_ndis.c      */
+BOOLEAN ExnNdisSetTimerExAvailable(void);
+BOOLEAN ExnNdisPacketSizeAvailable(void);
+BOOLEAN ExnNdisDmaAlignmentAvailable(void);
+BOOLEAN ExnNdisPendingIoCountAvailable(void);
+BOOLEAN ExnNdisTdiDeregisterAvailable(void);
+void    ExnLearnVideoPortLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf);     /* exntos_videoprt.c  */
+BOOLEAN ExnVideoPortLayoutKnown(void);
 BOOLEAN ExnKernelStreamingLayoutKnown(void);
 void    ExnStartXpBootDrivers(void);                    /* exntos_bootdrivers.c, reinitialization */
 BOOLEAN ExnIsPublishedKernelExport(const char *name);  /* exntos_exports.c                 */
@@ -685,6 +699,61 @@ typedef enum _EXN_REGISTRY_SERVICE {
     EXN_REGISTRY_SERVICE_COUNT
 } EXN_REGISTRY_SERVICE;
 #define EXN_SERVICE_NUMBER_UNKNOWN      0xFFFFFFFFUL
+
+/* The system services behind Windows XP's Nt and Zw exports of job
+   objects, threads, tokens and file attributes (exntos_xpservices.c), in the
+   order exntos_services.c learns their numbers from ntdll's stubs, with the
+   bytes of arguments each takes (checked against the kernel's table). */
+typedef enum _EXN_XP_SERVICE {
+    EXN_XP_SERVICE_CREATE_JOB_OBJECT,           /* NtCreateJobObject             12 */
+    EXN_XP_SERVICE_OPEN_JOB_OBJECT,             /* NtOpenJobObject               12 */
+    EXN_XP_SERVICE_ASSIGN_PROCESS_TO_JOB,       /* NtAssignProcessToJobObject     8 */
+    EXN_XP_SERVICE_QUERY_INFORMATION_JOB,       /* NtQueryInformationJobObject   20 */
+    EXN_XP_SERVICE_SET_INFORMATION_JOB,         /* NtSetInformationJobObject     16 */
+    EXN_XP_SERVICE_TERMINATE_JOB_OBJECT,        /* NtTerminateJobObject           8 */
+    EXN_XP_SERVICE_QUERY_FULL_ATTRIBUTES_FILE,  /* NtQueryFullAttributesFile      8 */
+    EXN_XP_SERVICE_OPEN_THREAD,                 /* NtOpenThread                  16 */
+    EXN_XP_SERVICE_OPEN_THREAD_TOKEN,           /* NtOpenThreadToken             16 */
+    EXN_XP_SERVICE_FILTER_TOKEN,                /* NtFilterToken                 24 */
+    EXN_XP_SERVICE_COUNT
+} EXN_XP_SERVICE;
+
+/* exntos_services.c: such a service's number on the running kernel, read
+   from ntdll on first need (PASSIVE_LEVEL), EXN_SERVICE_NUMBER_UNKNOWN when
+   it cannot be read or does not take the expected arguments; the kernel's
+   entry for it (NULL likewise); and entering it from kernel mode as a Zw
+   stub does (previous mode KernelMode). */
+ULONG    ExnXpServiceNumber(EXN_XP_SERVICE service);
+PVOID    ExnXpServiceRoutine(EXN_XP_SERVICE service);
+NTSTATUS __cdecl ExnInvokeSystemService(ULONG serviceNumber, ...);
+BOOLEAN  ExnXpServicesAvailable(void);
+
+/* The parts of Windows XP's kernel exports added for the drivers
+   BlackWingCat's extended kernel serves (each with Windows XP's code):
+   DriverEntry starts them before the exports are published; each answers
+   whether its names can be given on the running kernel. */
+void    ExnStartXpIoRoutines(void);                     /* exntos_xpio.c           */
+BOOLEAN ExnFreeErrorLogEntryAvailable(void);
+void    ExnStartXpStartIo(void);                        /* exntos_startio.c        */
+BOOLEAN ExnStartIoAttributesAvailable(void);
+PVOID   ExnStartIoAttributesRoutine(void);
+BOOLEAN ExnRebindStartIoImport(volatile ULONG *slot);
+BOOLEAN ExnPartitionRoutinesAvailable(void);            /* exntos_partition.c      */
+void    ExnStartBugCheckReasonCallbacks(void);          /* exntos_bugcheckreason.c */
+void    ExnStopBugCheckReasonCallbacks(void);
+BOOLEAN ExnBugCheckReasonCallbacksAvailable(void);
+void    ExnStartCacheMdlAbort(void);                    /* exntos_cachemdl.c       */
+BOOLEAN ExnCacheMdlAbortAvailable(void);
+void    ExnStartProcessorCounts(void);                  /* exntos_xpkernel.c       */
+BOOLEAN ExnProcessorCountsAvailable(void);
+
+/* Kernel and HAL exports those parts use (build/ntoskrnl.def, hal.def). */
+__declspec(dllimport) BOOLEAN   __stdcall MmIsAddressValid(PVOID virtualAddress);
+/* KAPC_STATE (x86, 0x18 bytes), filled by KeStackAttachProcess. */
+typedef struct _KAPC_STATE { ULONG Opaque[6]; } KAPC_STATE;
+__declspec(dllimport) void      __stdcall KeStackAttachProcess(PVOID process, KAPC_STATE *apcState);
+__declspec(dllimport) void      __stdcall KeUnstackDetachProcess(KAPC_STATE *apcState);
+__declspec(dllimport) extern PVOID PsThreadType;
 
 /* exntos_services.c: a registry service's number on the running kernel
    (EXN_SERVICE_NUMBER_UNKNOWN when ntdll's stub did not give it), and the

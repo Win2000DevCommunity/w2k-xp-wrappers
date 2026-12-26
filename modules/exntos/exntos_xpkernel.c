@@ -67,6 +67,32 @@
  * the stack (callee pops 16 bytes), the quotient in EDX:EAX, the remainder in
  * EBX:ECX. Windows XP's kernel exports its copy of the C runtime's routine;
  * the code below is that routine.
+ *
+ * _alldvrm -- the same for a signed division: the operands made positive,
+ * the unsigned division done, the quotient negated when exactly one operand
+ * was negative and the remainder when the dividend was (Windows XP's
+ * kernel's copy of the C runtime's routine, instruction for instruction).
+ *
+ * _alloca_probe -- the C compiler's stack probe (Windows XP's kernel exports
+ * it, and _chkstk, at one address): EAX bytes are to be taken from the stack;
+ * each page between the stack pointer and the new top is touched in order,
+ * top-down, so that the guard page logic -- or, in kernel mode, a stack
+ * overflow -- is met page by page, then ESP moves and the routine returns
+ * through the return address it found.
+ *
+ * ExGetCurrentProcessorCpuUsage / ExGetCurrentProcessorCounts -- Windows
+ * XP's view of the calling processor's time: from the processor's control
+ * block, the idle thread's kernel time (in clock ticks) and the processor's
+ * kernel and user time; the usage is 100 - idle * 100 / (kernel + user), the
+ * counts are those three numbers (the idle time, kernel plus user, the
+ * processor's number). Windows 2000 keeps the same counters in its KPRCB --
+ * at other offsets: KernelTime +0x444, UserTime +0x448 (XP: +0x4A8, +0x4AC),
+ * the idle thread's KTHREAD.KernelTime +0x138 (XP: +0x144), the number at
+ * +0x10 on both -- read from its NtQuerySystemInformation's
+ * SystemProcessorPerformanceInformation, which reports exactly them (times
+ * the clock increment). At the start the offsets are checked against that
+ * very query on processor 0; the two names are withheld when they do not
+ * agree.
  *============================================================================*/
 #include "exntos.h"
 
@@ -341,3 +367,252 @@ __asm__(
     "    popl   %esi\n"
     "    ret    $16\n"
 );
+
+
+/*----------------------------------------------------------------------------
+ * _alldvrm: Windows XP's (the C runtime's lldvrm.asm). [esp+0x10] dividend
+ * low, [esp+0x14] dividend high, [esp+0x18] divisor low, [esp+0x1C]
+ * divisor high after the three pushes; EDI counts the negative operands
+ * (for the quotient's sign), EBP the dividend's (for the remainder's).
+ *--------------------------------------------------------------------------*/
+__asm__(
+    ".text\n"
+    ".globl _ExnSignedDivideWithRemainder64\n"
+    "_ExnSignedDivideWithRemainder64:\n"
+    "    pushl  %edi\n"
+    "    pushl  %esi\n"
+    "    pushl  %ebp\n"
+    "    xorl   %edi, %edi\n"
+    "    xorl   %ebp, %ebp\n"
+    "    movl   0x14(%esp), %eax\n"         /* dividend high                              */
+    "    orl    %eax, %eax\n"
+    "    jge    1f\n"
+    "    incl   %edi\n"
+    "    incl   %ebp\n"
+    "    movl   0x10(%esp), %edx\n"
+    "    negl   %eax\n"                     /* the dividend made positive                 */
+    "    negl   %edx\n"
+    "    sbbl   $0, %eax\n"
+    "    movl   %eax, 0x14(%esp)\n"
+    "    movl   %edx, 0x10(%esp)\n"
+    "1:  movl   0x1C(%esp), %eax\n"         /* divisor high                               */
+    "    orl    %eax, %eax\n"
+    "    jge    2f\n"
+    "    incl   %edi\n"
+    "    movl   0x18(%esp), %edx\n"
+    "    negl   %eax\n"                     /* the divisor made positive                  */
+    "    negl   %edx\n"
+    "    sbbl   $0, %eax\n"
+    "    movl   %eax, 0x1C(%esp)\n"
+    "    movl   %edx, 0x18(%esp)\n"
+    "2:  orl    %eax, %eax\n"
+    "    jnz    3f\n"
+    /* A 32-bit divisor: two divisions; the product rebuilt for the remainder. */
+    "    movl   0x18(%esp), %ecx\n"
+    "    movl   0x14(%esp), %eax\n"
+    "    xorl   %edx, %edx\n"
+    "    divl   %ecx\n"
+    "    movl   %eax, %ebx\n"
+    "    movl   0x10(%esp), %eax\n"
+    "    divl   %ecx\n"
+    "    movl   %eax, %esi\n"
+    "    movl   %ebx, %eax\n"
+    "    mull   0x18(%esp)\n"
+    "    movl   %eax, %ecx\n"
+    "    movl   %esi, %eax\n"
+    "    mull   0x18(%esp)\n"
+    "    addl   %ecx, %edx\n"
+    "    jmp    6f\n"
+    /* A 64-bit divisor: shift until it fits, divide, correct the estimate. */
+    "3:  movl   %eax, %ebx\n"
+    "    movl   0x18(%esp), %ecx\n"
+    "    movl   0x14(%esp), %edx\n"
+    "    movl   0x10(%esp), %eax\n"
+    "4:  shrl   $1, %ebx\n"
+    "    rcrl   $1, %ecx\n"
+    "    shrl   $1, %edx\n"
+    "    rcrl   $1, %eax\n"
+    "    orl    %ebx, %ebx\n"
+    "    jnz    4b\n"
+    "    divl   %ecx\n"
+    "    movl   %eax, %esi\n"
+    "    mull   0x1C(%esp)\n"
+    "    movl   %eax, %ecx\n"
+    "    movl   0x18(%esp), %eax\n"
+    "    mull   %esi\n"
+    "    addl   %ecx, %edx\n"
+    "    jc     5f\n"
+    "    cmpl   0x14(%esp), %edx\n"
+    "    ja     5f\n"
+    "    jb     7f\n"
+    "    cmpl   0x10(%esp), %eax\n"
+    "    jbe    7f\n"
+    "5:  decl   %esi\n"
+    "    subl   0x18(%esp), %eax\n"
+    "    sbbl   0x1C(%esp), %edx\n"
+    "7:  xorl   %ebx, %ebx\n"
+    /* EDX:EAX = quotient * divisor; the remainder is dividend - that. */
+    "6:  subl   0x10(%esp), %eax\n"
+    "    sbbl   0x14(%esp), %edx\n"
+    "    decl   %ebp\n"
+    "    jns    8f\n"
+    "    negl   %edx\n"                     /* the remainder takes the dividend's sign   */
+    "    negl   %eax\n"
+    "    sbbl   $0, %edx\n"
+    "8:  movl   %edx, %ecx\n"
+    "    movl   %ebx, %edx\n"
+    "    movl   %ecx, %ebx\n"
+    "    movl   %eax, %ecx\n"
+    "    movl   %esi, %eax\n"
+    "    decl   %edi\n"
+    "    jnz    9f\n"
+    "    negl   %edx\n"                     /* exactly one operand negative: the quotient */
+    "    negl   %eax\n"
+    "    sbbl   $0, %edx\n"
+    "9:  popl   %ebp\n"
+    "    popl   %esi\n"
+    "    popl   %edi\n"
+    "    ret    $16\n"
+);
+
+/*----------------------------------------------------------------------------
+ * _alloca_probe: Windows XP's (the C runtime's chkstk.asm). EAX = the bytes
+ * wanted; the return address is at [esp].
+ *--------------------------------------------------------------------------*/
+__asm__(
+    ".text\n"
+    ".globl _ExnAllocaProbe\n"
+    "_ExnAllocaProbe:\n"
+    "    cmpl   $0x1000, %eax\n"
+    "    jae    1f\n"
+    /* Less than a page: one probe. */
+    "    negl   %eax\n"
+    "    addl   %esp, %eax\n"
+    "    addl   $4, %eax\n"                 /* the new top, the return address excluded   */
+    "    testl  %eax, (%eax)\n"             /* touch it                                   */
+    "    xchgl  %esp, %eax\n"               /* ESP = new top, EAX = the old ESP           */
+    "    movl   (%eax), %eax\n"             /* the return address                         */
+    "    pushl  %eax\n"
+    "    ret\n"
+    /* A page or more: every page from the top down. */
+    "1:  pushl  %ecx\n"
+    "    leal   8(%esp), %ecx\n"            /* the caller's stack pointer                 */
+    "2:  subl   $0x1000, %ecx\n"
+    "    subl   $0x1000, %eax\n"
+    "    testl  %eax, (%ecx)\n"             /* touch the next page down                   */
+    "    cmpl   $0x1000, %eax\n"
+    "    jae    2b\n"
+    "    subl   %eax, %ecx\n"
+    "    movl   %esp, %eax\n"
+    "    testl  %eax, (%ecx)\n"             /* and the new top                            */
+    "    movl   %ecx, %esp\n"
+    "    movl   (%eax), %ecx\n"             /* the saved ECX                              */
+    "    movl   4(%eax), %eax\n"            /* the return address                         */
+    "    pushl  %eax\n"
+    "    ret\n"
+);
+
+/*----------------------------------------------------------------------------
+ * ExGetCurrentProcessorCpuUsage / ExGetCurrentProcessorCounts.
+ *--------------------------------------------------------------------------*/
+#define KPCR_PRCB_POINTER                   0x20    /* fs:[0x20] in kernel mode        */
+#define KPRCB_IDLE_THREAD_POINTER           0x0C
+#define KPRCB_NUMBER                        0x10    /* CCHAR                           */
+#define WINDOWS_2000_KPRCB_KERNEL_TIME      0x444
+#define WINDOWS_2000_KPRCB_USER_TIME        0x448
+#define WINDOWS_2000_KTHREAD_KERNEL_TIME    0x138
+#define SYSTEM_PROCESSOR_PERFORMANCE_CLASS  8
+#define PROCESSOR_TIMES_TOLERANCE_TICKS     8       /* ticks that may pass between the two reads */
+#define PROCESSOR_TIMES_POOL_TAG            0x74507845UL    /* "ExPt" */
+
+/* SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION (one per processor). */
+typedef struct _EXN_PROCESSOR_PERFORMANCE {
+    LONGLONG IdleTime;
+    LONGLONG KernelTime;
+    LONGLONG UserTime;
+    LONGLONG DpcTime;
+    LONGLONG InterruptTime;
+    ULONG    InterruptCount;
+} EXN_PROCESSOR_PERFORMANCE;
+
+__declspec(dllimport) ULONG __stdcall KeQueryTimeIncrement(void);
+
+static BOOLEAN g_processorCountsVerified;
+
+static UCHAR *CurrentProcessorBlock(void)
+{
+    UCHAR *prcb;
+    __asm__ __volatile__("movl %%fs:%c1, %0" : "=r"(prcb) : "i"(KPCR_PRCB_POINTER));
+    return prcb;
+}
+
+static ULONG ProcessorIdleTicks(const UCHAR *prcb)
+{
+    return *(const ULONG *)(*(const UCHAR *const *)(prcb + KPRCB_IDLE_THREAD_POINTER) +
+                            WINDOWS_2000_KTHREAD_KERNEL_TIME);
+}
+
+/* Whether ticks counted from the query (in 100 ns) and from the block agree
+   within the tolerance; the block's are read after the query's. */
+static BOOLEAN TicksAgree(LONGLONG queried100ns, ULONG increment, ULONG blockTicks)
+{
+    ULONG queriedTicks = (ULONG)(queried100ns / increment);
+    return blockTicks >= queriedTicks && blockTicks - queriedTicks <= PROCESSOR_TIMES_TOLERANCE_TICKS;
+}
+
+void ExnStartProcessorCounts(void)
+{
+    ULONG processors = 0, bytes, increment = KeQueryTimeIncrement();
+    KAFFINITY active = KeQueryActiveProcessors();
+    EXN_PROCESSOR_PERFORMANCE *performance;
+    const UCHAR *prcb;
+    ULONG kernelTicks, userTicks, idleTicks;
+    KIRQL oldIrql;
+
+    for (bytes = 0; bytes < 32; bytes++) if (active & ((KAFFINITY)1 << bytes)) processors++;
+    if (increment == 0 || (active & 1) == 0) return;
+    bytes = processors * sizeof(EXN_PROCESSOR_PERFORMANCE);
+    performance = (EXN_PROCESSOR_PERFORMANCE *)ExAllocatePoolWithTag(NONPAGED_POOL, bytes, PROCESSOR_TIMES_POOL_TAG);
+    if (performance == NULL) return;
+
+    KeSetSystemAffinityThread(1);                       /* processor 0, the query's first entry */
+    if (NT_SUCCESS(ZwQuerySystemInformation(SYSTEM_PROCESSOR_PERFORMANCE_CLASS, performance, bytes, NULL))) {
+        oldIrql = KfRaiseIrql(DISPATCH_LEVEL);
+        prcb = CurrentProcessorBlock();
+        kernelTicks = *(const ULONG *)(prcb + WINDOWS_2000_KPRCB_KERNEL_TIME);
+        userTicks = *(const ULONG *)(prcb + WINDOWS_2000_KPRCB_USER_TIME);
+        idleTicks = ProcessorIdleTicks(prcb);
+        KfLowerIrql(oldIrql);
+        g_processorCountsVerified = prcb[KPRCB_NUMBER] == 0 &&
+                                    TicksAgree(performance[0].KernelTime, increment, kernelTicks) &&
+                                    TicksAgree(performance[0].UserTime, increment, userTicks) &&
+                                    TicksAgree(performance[0].IdleTime, increment, idleTicks);
+    }
+    KeRevertToUserAffinityThread();
+    ExFreePool(performance);
+}
+
+BOOLEAN ExnProcessorCountsAvailable(void)
+{
+    return g_processorCountsVerified;
+}
+
+void __stdcall ExnExGetCurrentProcessorCpuUsage(ULONG *cpuUsage)
+{
+    const UCHAR *prcb = CurrentProcessorBlock();
+    ULONG busyAndIdle = *(const ULONG *)(prcb + WINDOWS_2000_KPRCB_KERNEL_TIME) +
+                        *(const ULONG *)(prcb + WINDOWS_2000_KPRCB_USER_TIME);
+    ULONGLONG idleTimes100 = (ULONGLONG)ProcessorIdleTicks(prcb) * 100;
+    /* Windows XP divides without a check: the counters are never both zero
+       once the clock has ticked, which it has before any driver runs. */
+    *cpuUsage = busyAndIdle == 0 ? 0 : 100 - (ULONG)(idleTimes100 / busyAndIdle);
+}
+
+void __stdcall ExnExGetCurrentProcessorCounts(ULONG *idleCount, ULONG *kernelAndUser, ULONG *index)
+{
+    const UCHAR *prcb = CurrentProcessorBlock();
+    *idleCount = ProcessorIdleTicks(prcb);
+    *kernelAndUser = *(const ULONG *)(prcb + WINDOWS_2000_KPRCB_USER_TIME) +
+                     *(const ULONG *)(prcb + WINDOWS_2000_KPRCB_KERNEL_TIME);
+    *index = (ULONG)(LONG)(CHAR)prcb[KPRCB_NUMBER];
+}

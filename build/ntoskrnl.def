@@ -121,3 +121,34 @@ DbgPrint
 _vsnprintf
 ZwOpenDirectoryObject@12
 ObGetObjectPointerCount@4
+; Windows XP's kernel exports BlackWingCat's extended kernel adds (exntos_partition.c,
+; exntos_xpio.c, exntos_startio.c, exntos_bugcheckreason.c, exntos_cachemdl.c,
+; exntos_xpkernel.c, exntos_xpservices.c) use these Windows 2000 routines
+HalDispatchTable DATA
+MmIsAddressValid@4
+IoVolumeDeviceToDosName@8
+IoGetRelatedDeviceObject@4
+IoAllocateIrp@8
+IoQueueThreadIrp@4
+@IofCallDriver@8
+IoAcquireCancelSpinLock@4
+KeInsertDeviceQueue@8
+KeInsertByKeyDeviceQueue@12
+KeRemoveDeviceQueue@4
+KeRemoveByKeyDeviceQueue@8
+KeRegisterBugCheckCallback@20
+KeDeregisterBugCheckCallback@4
+IoFreeMdl@4
+KeQueryTimeIncrement@0
+ZwOpenThreadToken@16
+_alldiv
+_aulldiv
+; The video port's buffers, DMA adapters and registry flush
+; (exntos_videoprt.c).
+IoAllocateMdl@20
+MmProbeAndLockPages@12
+IoGetDmaAdapter@12
+ZwFlushKey@4
+; SeFilterToken's blocks in the System process's user space (exntos_xpservices.c)
+ZwAllocateVirtualMemory@24
+ZwFreeVirtualMemory@16

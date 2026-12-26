@@ -101,7 +101,9 @@ enum {
     SERVICE_QUERY_INFORMATION_THREAD,
     SERVICE_GET_CONTEXT_THREAD,             /* exntos_threadctx.c reads its entry          */
     SERVICE_FIRST_REGISTRY,                 /* the registry services, in EXN_REGISTRY_SERVICE order */
-    SERVICE_COUNT = SERVICE_FIRST_REGISTRY + EXN_REGISTRY_SERVICE_COUNT
+    SERVICE_FIRST_XP = SERVICE_FIRST_REGISTRY + EXN_REGISTRY_SERVICE_COUNT,
+                                            /* exntos_xpservices.c's, in EXN_XP_SERVICE order */
+    SERVICE_COUNT = SERVICE_FIRST_XP + EXN_XP_SERVICE_COUNT
 };
 
 static const char *const kServiceNames[SERVICE_COUNT] = {
@@ -117,7 +119,22 @@ static const char *const kServiceNames[SERVICE_COUNT] = {
     "NtQueryKey",
     "NtQueryValueKey",
     "NtQueryMultipleValueKey",
+    /* exntos_xpservices.c's services (EXN_XP_SERVICE, exntos.h) */
+    "NtCreateJobObject",
+    "NtOpenJobObject",
+    "NtAssignProcessToJobObject",
+    "NtQueryInformationJobObject",
+    "NtSetInformationJobObject",
+    "NtTerminateJobObject",
+    "NtQueryFullAttributesFile",
+    "NtOpenThread",
+    "NtOpenThreadToken",
+    "NtFilterToken",
 };
+
+/* The bytes of arguments each of exntos_xpservices.c's services takes, as
+   the kernel's table must say (EXN_XP_SERVICE order). */
+static const UCHAR kXpServiceArgumentBytes[EXN_XP_SERVICE_COUNT] = { 12, 12, 8, 20, 16, 8, 8, 16, 16, 24 };
 
 #define SERVICE_UNKNOWN                      EXN_SERVICE_NUMBER_UNKNOWN
 static ULONG         g_serviceNumber[SERVICE_COUNT];    /* SERVICE_UNKNOWN until learned */
@@ -326,6 +343,36 @@ PVOID *ExnKernelServiceTable(ULONG *numberOfServices, const UCHAR **argumentByte
     return KeServiceDescriptorTable.ServiceTableBase;
 }
 
+/* One of exntos_xpservices.c's services: its number, read from ntdll on
+   first need, and only when the kernel's table gives it the bytes of
+   arguments Windows XP's routine passes (EXN_SERVICE_NUMBER_UNKNOWN
+   otherwise). */
+ULONG ExnXpServiceNumber(EXN_XP_SERVICE service)
+{
+    ULONG number;
+    if ((ULONG)service >= EXN_XP_SERVICE_COUNT || !ExnEnsureSystemServicesKnown()) return SERVICE_UNKNOWN;
+    number = g_serviceNumber[SERVICE_FIRST_XP + (ULONG)service];
+    if (number == SERVICE_UNKNOWN || KeServiceDescriptorTable.ParamTableBase == NULL ||
+        KeServiceDescriptorTable.ParamTableBase[number] != kXpServiceArgumentBytes[service])
+        return SERVICE_UNKNOWN;
+    return number;
+}
+
+/* The kernel's own routine for such a service: what Windows XP exports as
+   its Nt name (NULL when its number is unknown). */
+PVOID ExnXpServiceRoutine(EXN_XP_SERVICE service)
+{
+    ULONG number = ExnXpServiceNumber(service);
+    return number == SERVICE_UNKNOWN ? NULL : KeServiceDescriptorTable.ServiceTableBase[number];
+}
+
+/* The names can be published: the services are Windows 2000's own, entered
+   through the kernel's service table (numbers read on first need). */
+BOOLEAN ExnXpServicesAvailable(void)
+{
+    return ExnQueryInformationThreadAvailable() && KeServiceDescriptorTable.ParamTableBase != NULL;
+}
+
 /*============================================================================
  * The exports.
  *==========================================================================*/
@@ -343,4 +390,20 @@ NTSTATUS __stdcall ExnZwQueryInformationThread(HANDLE threadHandle, ULONG thread
     if (number == SERVICE_UNKNOWN) return STATUS_INVALID_SYSTEM_SERVICE;
     return ExnInvokeSystemService(number, threadHandle, threadInformationClass, threadInformation,
                                   threadInformationLength, returnLength);
+}
+
+/* NtQueryInformationThread, Windows XP's export of the kernel's own routine:
+   the service table's entry, called with the caller's previous mode (the
+   same STATUS_INVALID_SYSTEM_SERVICE when the number cannot be read). */
+NTSTATUS __stdcall ExnNtQueryInformationThread(HANDLE threadHandle, ULONG threadInformationClass,
+                                               PVOID threadInformation, ULONG threadInformationLength,
+                                               ULONG *returnLength)
+{
+    typedef NTSTATUS (__stdcall *NT_QUERY_INFORMATION_THREAD)(HANDLE, ULONG, PVOID, ULONG, ULONG *);
+    ULONG number;
+    if (!ExnEnsureSystemServicesKnown()) return STATUS_INVALID_SYSTEM_SERVICE;
+    number = g_serviceNumber[SERVICE_QUERY_INFORMATION_THREAD];
+    if (number == SERVICE_UNKNOWN) return STATUS_INVALID_SYSTEM_SERVICE;
+    return ((NT_QUERY_INFORMATION_THREAD)KeServiceDescriptorTable.ServiceTableBase[number])(
+        threadHandle, threadInformationClass, threadInformation, threadInformationLength, returnLength);
 }

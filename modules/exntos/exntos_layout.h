@@ -63,6 +63,8 @@
 #define EPROCESS_SESSION_ID                 0x1E4   /* NtQueryInformationProcess, class 24 */
 #define EPROCESS_IMAGE_FILE_NAME            0x1FC   /* UCHAR[16]                        */
 #define EPROCESS_WIN32_PROCESS              0x214   /* PspExitThread                    */
+#define EPROCESS_SECURITY_PORT              0x22C   /* PspExitProcess: dereferenced and
+                                                       cleared when the process exits  */
 
 #define IMAGE_FILE_NAME_BYTES               16
 #define IMAGE_FILE_NAME_CHARACTERS          15      /* what Windows 2000 copies into it */

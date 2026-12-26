@@ -106,4 +106,128 @@ void      __stdcall ExnIoCsqInsertIrp(PVOID csq, PVOID irp, PVOID context);
 PVOID     __stdcall ExnIoCsqRemoveIrp(PVOID csq, PVOID context);
 PVOID     __stdcall ExnIoCsqRemoveNextIrp(PVOID csq, PVOID peekContext);
 
+/*----------------------------------------------------------------------------
+ * The names BlackWingCat's extended kernel (Windows2000-KB979683, v16e2) adds
+ * to Windows 2000's kernel that the parts above did not have yet -- each with
+ * Windows XP's code (or, for the Nt names Windows XP does not export, the
+ * kernel's own routine), none of his.
+ *--------------------------------------------------------------------------*/
+/* exntos_partition.c (FASTCALL through the HAL dispatch table) */
+void      __fastcall ExnHalExamineMBR(PVOID deviceObject, ULONG sectorSize, ULONG mbrTypeIdentifier, PVOID *buffer);
+void      __fastcall ExnIoAssignDriveLetters(PVOID loaderBlock, PVOID ntDeviceName, UCHAR *ntSystemPath,
+                                             PVOID ntSystemPathString);
+NTSTATUS  __fastcall ExnIoReadPartitionTable(PVOID deviceObject, ULONG sectorSize, BOOLEAN returnRecognizedPartitions,
+                                             PVOID *partitionBuffer);
+NTSTATUS  __fastcall ExnIoSetPartitionInformation(PVOID deviceObject, ULONG sectorSize, ULONG partitionNumber,
+                                                  ULONG partitionType);
+NTSTATUS  __fastcall ExnIoWritePartitionTable(PVOID deviceObject, ULONG sectorSize, ULONG sectorsPerTrack,
+                                              ULONG numberOfHeads, PVOID partitionBuffer);
+
+/* exntos_xpio.c */
+NTSTATUS  __stdcall ExnIoSetCompletionRoutineEx(PVOID deviceObject, PVOID irp, PVOID completionRoutine, PVOID context,
+                                                BOOLEAN invokeOnSuccess, BOOLEAN invokeOnError,
+                                                BOOLEAN invokeOnCancel);
+void      __stdcall ExnIoFreeErrorLogEntry(PVOID elEntry);
+NTSTATUS  __stdcall ExnIoQueryFileDosDeviceName(PVOID fileObject, PVOID *objectNameInformation);
+
+/* exntos_startio.c */
+void      __stdcall ExnIoSetStartIoAttributes(PVOID deviceObject, BOOLEAN deferredStartIo, BOOLEAN nonCancelable);
+
+/* exntos_bugcheckreason.c */
+BOOLEAN   __stdcall ExnKeRegisterBugCheckReasonCallback(PVOID record, PVOID callbackRoutine, ULONG reason,
+                                                        UCHAR *component);
+BOOLEAN   __stdcall ExnKeDeregisterBugCheckReasonCallback(PVOID record);
+
+/* exntos_cachemdl.c */
+void      __stdcall ExnCcMdlWriteAbort(PVOID fileObject, PVOID mdlChain);
+
+/* exntos_xpkernel.c */
+void      __stdcall ExnExGetCurrentProcessorCpuUsage(ULONG *cpuUsage);
+void      __stdcall ExnExGetCurrentProcessorCounts(ULONG *idleCount, ULONG *kernelAndUser, ULONG *index);
+void                ExnSignedDivideWithRemainder64(void);   /* _alldvrm: its own convention */
+void                ExnAllocaProbe(void);                   /* _alloca_probe: EAX in, its own convention */
+
+/* exntos_xprtl.c and exntos_psaccess.c */
+NTSTATUS  __stdcall ExnRtlMapSecurityErrorToNtStatus(ULONG securityError);
+PVOID     __stdcall ExnPsGetProcessSecurityPort(PVOID process);
+NTSTATUS  __stdcall ExnPsSetProcessSecurityPort(PVOID process, PVOID port);
+PVOID     __stdcall ExNtdllRtlEnumerateGenericTableLikeADirectory(PVOID table, PVOID matchFunction, PVOID matchData,
+                                                                  ULONG nextFlag, PVOID *restartKey, ULONG *deleteCount,
+                                                                  PVOID buffer);
+
+/* exntos_services.c and exntos_xpservices.c */
+NTSTATUS  __stdcall ExnNtQueryInformationThread(HANDLE threadHandle, ULONG threadInformationClass,
+                                                PVOID threadInformation, ULONG threadInformationLength,
+                                                ULONG *returnLength);
+NTSTATUS  __stdcall ExnZwCreateJobObject(HANDLE *jobHandle, ULONG desiredAccess, PVOID objectAttributes);
+NTSTATUS  __stdcall ExnZwOpenJobObject(HANDLE *jobHandle, ULONG desiredAccess, PVOID objectAttributes);
+NTSTATUS  __stdcall ExnZwAssignProcessToJobObject(HANDLE jobHandle, HANDLE processHandle);
+NTSTATUS  __stdcall ExnZwQueryInformationJobObject(HANDLE jobHandle, ULONG informationClass, PVOID information,
+                                                   ULONG informationLength, ULONG *returnLength);
+NTSTATUS  __stdcall ExnZwSetInformationJobObject(HANDLE jobHandle, ULONG informationClass, PVOID information,
+                                                 ULONG informationLength);
+NTSTATUS  __stdcall ExnZwTerminateJobObject(HANDLE jobHandle, NTSTATUS exitStatus);
+NTSTATUS  __stdcall ExnZwQueryFullAttributesFile(PVOID objectAttributes, PVOID fileInformation);
+NTSTATUS  __stdcall ExnNtCreateJobObject(HANDLE *jobHandle, ULONG desiredAccess, PVOID objectAttributes);
+NTSTATUS  __stdcall ExnNtOpenJobObject(HANDLE *jobHandle, ULONG desiredAccess, PVOID objectAttributes);
+NTSTATUS  __stdcall ExnNtAssignProcessToJobObject(HANDLE jobHandle, HANDLE processHandle);
+NTSTATUS  __stdcall ExnNtQueryInformationJobObject(HANDLE jobHandle, ULONG informationClass, PVOID information,
+                                                   ULONG informationLength, ULONG *returnLength);
+NTSTATUS  __stdcall ExnNtSetInformationJobObject(HANDLE jobHandle, ULONG informationClass, PVOID information,
+                                                 ULONG informationLength);
+NTSTATUS  __stdcall ExnNtTerminateJobObject(HANDLE jobHandle, NTSTATUS exitStatus);
+NTSTATUS  __stdcall ExnNtQueryFullAttributesFile(PVOID objectAttributes, PVOID fileInformation);
+NTSTATUS  __stdcall ExnNtOpenThread(HANDLE *threadHandle, ULONG desiredAccess, PVOID objectAttributes, PVOID clientId);
+NTSTATUS  __stdcall ExnNtOpenThreadToken(HANDLE threadHandle, ULONG desiredAccess, BOOLEAN openAsSelf,
+                                         HANDLE *tokenHandle);
+NTSTATUS  __stdcall ExnNtOpenProcessTokenEx(HANDLE processHandle, ULONG desiredAccess, ULONG handleAttributes,
+                                            HANDLE *tokenHandle);
+NTSTATUS  __stdcall ExnZwOpenProcessTokenEx(HANDLE processHandle, ULONG desiredAccess, ULONG handleAttributes,
+                                            HANDLE *tokenHandle);
+NTSTATUS  __stdcall ExnNtOpenThreadTokenEx(HANDLE threadHandle, ULONG desiredAccess, BOOLEAN openAsSelf,
+                                           ULONG handleAttributes, HANDLE *tokenHandle);
+NTSTATUS  __stdcall ExnZwOpenThreadTokenEx(HANDLE threadHandle, ULONG desiredAccess, BOOLEAN openAsSelf,
+                                           ULONG handleAttributes, HANDLE *tokenHandle);
+NTSTATUS  __stdcall ExnSeFilterToken(PVOID existingToken, ULONG flags, PVOID sidsToDisable, PVOID privilegesToDelete,
+                                     PVOID restrictedSids, PVOID *filteredToken);
+NTSTATUS  __stdcall ExnObSetSecurityObjectByPointer(PVOID object, ULONG securityInformation, PVOID securityDescriptor);
+
+/* exntos_ndis.c: ndis.sys's names. */
+void      __stdcall ExnNdisSetTimerEx(PVOID ndisTimer, ULONG millisecondsToDelay, PVOID functionContext);
+ULONG     __stdcall ExnNdisPacketSize(ULONG protocolReservedSize);
+ULONG     __stdcall ExnNdisMGetDmaAlignment(PVOID miniportAdapterHandle);
+NTSTATUS  __stdcall ExnNdisQueryPendingIOCount(PVOID ndisBindingHandle, ULONG *ioCount);
+void      __stdcall ExnNdisDeregisterTdiCallBack(void);
+
+/* exntos_videoprt.c: videoprt.sys's names. */
+PVOID     __stdcall ExnVideoPortAllocatePool(PVOID hwDeviceExtension, int poolType, ULONG numberOfBytes, ULONG tag);
+void      __stdcall ExnVideoPortFreePool(PVOID hwDeviceExtension, PVOID pointer);
+ULONG     __stdcall ExnVideoPortCreateSpinLock(PVOID hwDeviceExtension, PVOID *spinLock);
+ULONG     __stdcall ExnVideoPortDeleteSpinLock(PVOID hwDeviceExtension, PVOID spinLock);
+void      __stdcall ExnVideoPortAcquireSpinLock(PVOID hwDeviceExtension, PVOID spinLock, UCHAR *oldIrql);
+void      __stdcall ExnVideoPortAcquireSpinLockAtDpcLevel(PVOID hwDeviceExtension, PVOID spinLock);
+void      __stdcall ExnVideoPortReleaseSpinLock(PVOID hwDeviceExtension, PVOID spinLock, UCHAR newIrql);
+void      __stdcall ExnVideoPortReleaseSpinLockFromDpcLevel(PVOID hwDeviceExtension, PVOID spinLock);
+ULONG     __stdcall ExnVideoPortCreateEvent(PVOID hwDeviceExtension, ULONG eventFlag, PVOID unused, PVOID *event);
+ULONG     __stdcall ExnVideoPortDeleteEvent(PVOID hwDeviceExtension, PVOID event);
+LONG      __stdcall ExnVideoPortSetEvent(PVOID hwDeviceExtension, PVOID event);
+void      __stdcall ExnVideoPortClearEvent(PVOID hwDeviceExtension, PVOID event);
+LONG      __stdcall ExnVideoPortReadStateEvent(PVOID hwDeviceExtension, PVOID event);
+ULONG     __stdcall ExnVideoPortWaitForSingleObject(PVOID hwDeviceExtension, PVOID object, PVOID timeout);
+LONGLONG  __stdcall ExnVideoPortQueryPerformanceCounter(PVOID hwDeviceExtension, PVOID performanceFrequency);
+PVOID     __stdcall ExnVideoPortLockBuffer(PVOID hwDeviceExtension, PVOID baseAddress, ULONG length, int operation);
+void      __stdcall ExnVideoPortUnlockBuffer(PVOID hwDeviceExtension, PVOID mdl);
+PVOID     __stdcall ExnVideoPortAllocateCommonBuffer(PVOID hwDeviceExtension, PVOID vpDmaAdapter, ULONG desiredLength,
+                                                     PVOID logicalAddress, BOOLEAN cacheEnabled, PVOID reserved);
+void      __stdcall ExnVideoPortReleaseCommonBuffer(PVOID hwDeviceExtension, PVOID vpDmaAdapter, ULONG length,
+                                                    LONGLONG logicalAddress, PVOID virtualAddress, BOOLEAN cacheEnabled);
+PVOID     __stdcall ExnVideoPortGetDmaAdapter(PVOID hwDeviceExtension, PVOID description);
+void      __stdcall ExnVideoPortPutDmaAdapter(PVOID hwDeviceExtension, PVOID vpDmaAdapter);
+ULONG     __stdcall ExnVideoPortFlushRegistry(PVOID hwDeviceExtension);
+BOOLEAN   __stdcall ExnVideoPortCheckForDeviceExistence(PVOID hwDeviceExtension, USHORT vendorId, USHORT deviceId,
+                                                        UCHAR revisionId, USHORT subVendorId, USHORT subSystemId,
+                                                        ULONG flags);
+NTSTATUS  __stdcall ExnVideoPortRegisterBugcheckCallback(PVOID hwDeviceExtension, ULONG bugcheckCode, PVOID callback,
+                                                         ULONG bugcheckDataSize);
+
 #endif /* EXNTOS_XPEXPORTS_H */

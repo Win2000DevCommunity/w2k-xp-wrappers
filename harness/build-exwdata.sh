@@ -359,6 +359,10 @@
 #                      locks, KeFlushQueuedDpcs, the WMI consumer routines over
 #                      ExSvcHost's WMI bridge, ...): the driver imports XP's
 #                      names, so it loads only when the kernel exports them
+#   XPKTST2.SYS        XPKTEST.EXE's second driver: the names BlackWingCat's
+#                      extended kernel adds (partition routines, deferred
+#                      StartIo, job objects, tokens, NDIS, video port, SCSI
+#                      port ...), as ExNtos.sys gives them with XP's code
 #   XPWMIT.EXE         on-target test of Windows XP's contract for a WMI
 #   XPWMIP.SYS         provider that registers a callback, which ExNtos.sys
 #                      keeps for the drivers built for Windows XP: the driver
@@ -665,6 +669,8 @@ XP_KERNEL_EXPORTS_TEST_BINARY="$REPO_DIR/build/xpkexportstest.exe"
 [ -f "$XP_KERNEL_EXPORTS_TEST_BINARY" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_BINARY (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_DRIVER="$REPO_DIR/build/xpkexportstest.sys"
 [ -f "$XP_KERNEL_EXPORTS_TEST_DRIVER" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_DRIVER (run build/build.sh)"
+XP_KERNEL_EXPORTS_TEST_DRIVER2="$REPO_DIR/build/xpkexportstest2.sys"
+[ -f "$XP_KERNEL_EXPORTS_TEST_DRIVER2" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_DRIVER2 (run build/build.sh)"
 XP_WMI_PROVIDER_TEST_BINARY="$REPO_DIR/build/xpwmiprovidertest.exe"
 [ -f "$XP_WMI_PROVIDER_TEST_BINARY" ] || fail "missing $XP_WMI_PROVIDER_TEST_BINARY (run build/build.sh)"
 XP_WMI_PROVIDER_TEST_DRIVER="$REPO_DIR/build/xpwmiprovidertest.sys"
@@ -866,6 +872,7 @@ mcopy -o -i "$FAT_TARGET" "$SYSTEM_PARAMETERS_TEST_BINARY"   "::/SYSPARAM.EXE"
 mcopy -o -i "$FAT_TARGET" "$TEXT_SERVICES_TEST_BINARY"       "::/TSFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER2"  "::/XPKTST2.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_BINARY"     "::/XPWMIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_DRIVER"     "::/XPWMIP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_BINARY"              "::/XPPNPT.EXE"

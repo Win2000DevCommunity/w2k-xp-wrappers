@@ -48,8 +48,16 @@
  * header's directory address (one aligned 32-bit word, written at once, so
  * a loader reading it on another processor sees the old directory or the new
  * one) moves. The directory's size is kept: the loader uses it only to tell
- * forwarded exports, which neither Windows 2000's kernel nor its HAL has, and
- * none of the new entries is one.
+ * forwarded exports -- an entry whose address lies inside the directory's
+ * own extent is the text "MODULE.Name" of another module's routine. Neither
+ * Windows 2000's kernel nor its HAL has one, but the driver libraries do
+ * (videoprt.sys forwards VideoPortZeroMemory to NTOSKRNL.RtlZeroMemory): so
+ * the forwarders' texts are copied right behind the new directory, inside
+ * the kept extent, and their entries point there -- a module whose texts
+ * would not fit keeps its own table (ForwarderBytes). Taken as a routine,
+ * such a text was jumped into: a display driver calling VideoPortZeroMemory
+ * stopped Windows 2000 with KMODE_EXCEPTION_NOT_HANDLED at boot while the
+ * first build of the libraries' tables left the texts behind.
  *
  * Every relative address in the new directory is relative to the module's
  * base, as in any export directory, and computed as the loader adds it back:
@@ -81,14 +89,19 @@
  * that only a file can tell (a service number in ntdll.dll) it finds on its
  * first call (exntos_services.c, exntos_threadctx.c, exntos_regcallback.c).
  *
- * ks.sys is a library the kernel loads when the first driver importing it
- * loads: its table is extended at start when it is loaded already, and
- * otherwise from this file's load-image notification routine, which the
- * kernel calls while it loads ks.sys -- after ks.sys is mapped, before the
- * importing driver is bound (MmLoadSystemImage, which loads a driver's
- * libraries through itself). The kernel serializes its image loads, and so
- * these calls (MmSystemLoadLock). The routine only reads ks.sys's image and
- * writes its header; it loads nothing.
+ * The driver libraries -- ks.sys (kernel streaming), ndis.sys, scsiport.sys
+ * and videoprt.sys -- get Windows XP's names too (g_libraries). The kernel
+ * loads a library when the first driver importing it loads (the OS loader
+ * loads the boot drivers' ones): its table is extended at start when it is
+ * loaded already, and otherwise from this file's load-image notification
+ * routine, which the kernel calls while it loads the library -- after it is
+ * mapped, before the importing driver is bound (MmLoadSystemImage, which
+ * loads a driver's libraries through itself). The kernel serializes its
+ * image loads, and so these calls (MmSystemLoadLock). The routine only reads
+ * the library's image and writes its header; it loads nothing. A library
+ * whose routines here read its own structures has them read from its own
+ * code first (exntos_ks.c, exntos_ndis.c, exntos_videoprt.c); a routine
+ * whose structures are not found is withheld.
  *============================================================================*/
 #include "exntos.h"
 #include "exntos_xpexports.h"
@@ -144,13 +157,15 @@ typedef struct _IMAGE_EXPORT_DIRECTORY {
 typedef enum _EXN_EXPORT_MODULE {
     EXN_EXPORT_FROM_KERNEL,             /* ntoskrnl.exe                                     */
     EXN_EXPORT_FROM_HAL,                /* hal.dll                                          */
-    EXN_EXPORT_FROM_KS                  /* ks.sys, the kernel-streaming library (exntos_ks.c
+    EXN_EXPORT_FROM_KS,                 /* ks.sys, the kernel-streaming library (exntos_ks.c
                                            loads it before the exports are published)      */
+    EXN_EXPORT_FROM_NDIS,               /* ndis.sys, the network driver library            */
+    EXN_EXPORT_FROM_SCSIPORT,           /* scsiport.sys, the SCSI port driver              */
+    EXN_EXPORT_FROM_VIDEOPRT            /* videoprt.sys, the video port driver             */
 } EXN_EXPORT_MODULE;
 
-/* The kernel-streaming library by its file name in the loaded-module list,
-   and the routine of its own whose code tells exntos_ks.c its layout. */
-#define KS_MODULE_FILE_NAME     "ks.sys"
+/* The routine of the kernel-streaming library's own whose code tells
+   exntos_ks.c its layout. */
 #define KS_LAYOUT_WITNESS       "KsGetPinFromIrp"
 
 /* Whether a routine can be given on the running kernel (checked once, when
@@ -166,6 +181,22 @@ typedef struct _EXN_XP_EXPORT {
     const char          *SameRoutineAs; /* name of the module's own routine (NULL if none)  */
     EXN_EXPORT_AVAILABLE Available;     /* NULL: always                                    */
 } EXN_XP_EXPORT;
+
+/* The token routines that also enter a system service (NtOpenThreadToken,
+   NtFilterToken) need both the token type and the service table. */
+static BOOLEAN TokenServicesAvailable(void)
+{
+    return ExnTokenObjectTypeAvailable() && ExnXpServicesAvailable();
+}
+
+/* ScsiPortQuerySystemTime and VideoPortQuerySystemTime: Windows XP's
+   scsiport.sys and videoprt.sys forward both names to the kernel's
+   KeQuerySystemTime; the libraries' tables here name this routine, which is
+   that call. */
+static void __stdcall LibraryQuerySystemTime(LONGLONG *currentTime)
+{
+    KeQuerySystemTime(currentTime);
+}
 
 static const EXN_XP_EXPORT g_xpKernelExports[] = {
     /* Push locks (exntos_pushlock.c). */
@@ -313,11 +344,107 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     /* Registry callbacks (exntos_regcallback.c). */
     { EXN_EXPORT_FROM_KERNEL, "CmRegisterCallback",   (PVOID)ExnCmRegisterCallback,   NULL, ExnRegistryCallbacksAvailable },
     { EXN_EXPORT_FROM_KERNEL, "CmUnRegisterCallback", (PVOID)ExnCmUnRegisterCallback, NULL, ExnRegistryCallbacksAvailable },
+
+    /* The rest of what BlackWingCat's extended kernel (v16e2) adds to the
+       kernel, each with Windows XP's code. The partition table through the
+       HAL dispatch table (exntos_partition.c). */
+    { EXN_EXPORT_FROM_KERNEL, "HalExamineMBR",             (PVOID)ExnHalExamineMBR,             NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoAssignDriveLetters",      (PVOID)ExnIoAssignDriveLetters,      NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoReadPartitionTable",      (PVOID)ExnIoReadPartitionTable,      NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoSetPartitionInformation", (PVOID)ExnIoSetPartitionInformation, NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoWritePartitionTable",     (PVOID)ExnIoWritePartitionTable,     NULL, ExnPartitionRoutinesAvailable },
+    /* The I/O manager (exntos_xpio.c, exntos_startio.c, exntos_cachemdl.c). */
+    { EXN_EXPORT_FROM_KERNEL, "IoSetCompletionRoutineEx",  (PVOID)ExnIoSetCompletionRoutineEx,  NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoFreeErrorLogEntry",       (PVOID)ExnIoFreeErrorLogEntry,       NULL, ExnFreeErrorLogEntryAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoQueryFileDosDeviceName",  (PVOID)ExnIoQueryFileDosDeviceName,  NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoSetStartIoAttributes",    (PVOID)ExnIoSetStartIoAttributes,    NULL, ExnStartIoAttributesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "CcMdlWriteAbort",           (PVOID)ExnCcMdlWriteAbort,           NULL, ExnCacheMdlAbortAvailable },
+    /* Bug check reason callbacks (exntos_bugcheckreason.c). */
+    { EXN_EXPORT_FROM_KERNEL, "KeRegisterBugCheckReasonCallback",   (PVOID)ExnKeRegisterBugCheckReasonCallback,   NULL, ExnBugCheckReasonCallbacksAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "KeDeregisterBugCheckReasonCallback", (PVOID)ExnKeDeregisterBugCheckReasonCallback, NULL, ExnBugCheckReasonCallbacksAvailable },
+    /* The processor's times and the C runtime's helpers (exntos_xpkernel.c). */
+    { EXN_EXPORT_FROM_KERNEL, "ExGetCurrentProcessorCpuUsage", (PVOID)ExnExGetCurrentProcessorCpuUsage, NULL, ExnProcessorCountsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ExGetCurrentProcessorCounts",   (PVOID)ExnExGetCurrentProcessorCounts,   NULL, ExnProcessorCountsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "_alldvrm",                      (PVOID)ExnSignedDivideWithRemainder64,   NULL },
+    { EXN_EXPORT_FROM_KERNEL, "_alloca_probe",                 (PVOID)ExnAllocaProbe,                   NULL },
+    /* Rtl (exntos_xprtl.c; modules/exntdll/exntdll_avltable.c). */
+    { EXN_EXPORT_FROM_KERNEL, "RtlMapSecurityErrorToNtStatus",          (PVOID)ExnRtlMapSecurityErrorToNtStatus,              NULL },
+    { EXN_EXPORT_FROM_KERNEL, "RtlEnumerateGenericTableLikeADirectory", (PVOID)ExNtdllRtlEnumerateGenericTableLikeADirectory, NULL },
+    /* The process's security port (exntos_psaccess.c). */
+    { EXN_EXPORT_FROM_KERNEL, "PsGetProcessSecurityPort", (PVOID)ExnPsGetProcessSecurityPort, NULL, ExnProcessAccessorsAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "PsSetProcessSecurityPort", (PVOID)ExnPsSetProcessSecurityPort, NULL, ExnProcessAccessorsAvailable },
+    /* System services entered from kernel mode (exntos_services.c,
+       exntos_xpservices.c): Zw names with the previous mode KernelMode, Nt
+       names the kernel's own routines. */
+    { EXN_EXPORT_FROM_KERNEL, "ZwCreateJobObject",           (PVOID)ExnZwCreateJobObject,           NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwOpenJobObject",             (PVOID)ExnZwOpenJobObject,             NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwAssignProcessToJobObject",  (PVOID)ExnZwAssignProcessToJobObject,  NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwQueryInformationJobObject", (PVOID)ExnZwQueryInformationJobObject, NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwSetInformationJobObject",   (PVOID)ExnZwSetInformationJobObject,   NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwTerminateJobObject",        (PVOID)ExnZwTerminateJobObject,        NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwQueryFullAttributesFile",   (PVOID)ExnZwQueryFullAttributesFile,   NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtCreateJobObject",           (PVOID)ExnNtCreateJobObject,           NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtOpenJobObject",             (PVOID)ExnNtOpenJobObject,             NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtAssignProcessToJobObject",  (PVOID)ExnNtAssignProcessToJobObject,  NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtQueryInformationJobObject", (PVOID)ExnNtQueryInformationJobObject, NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtSetInformationJobObject",   (PVOID)ExnNtSetInformationJobObject,   NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtTerminateJobObject",        (PVOID)ExnNtTerminateJobObject,        NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtQueryFullAttributesFile",   (PVOID)ExnNtQueryFullAttributesFile,   NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtOpenThread",                (PVOID)ExnNtOpenThread,                NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtOpenThreadToken",           (PVOID)ExnNtOpenThreadToken,           NULL, ExnXpServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtQueryInformationThread",    (PVOID)ExnNtQueryInformationThread,    NULL, ExnQueryInformationThreadAvailable },
+    /* Tokens and object security (exntos_xpservices.c). */
+    { EXN_EXPORT_FROM_KERNEL, "NtOpenProcessTokenEx",         (PVOID)ExnNtOpenProcessTokenEx,         NULL, ExnTokenObjectTypeAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwOpenProcessTokenEx",         (PVOID)ExnZwOpenProcessTokenEx,         NULL, ExnTokenObjectTypeAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "NtOpenThreadTokenEx",          (PVOID)ExnNtOpenThreadTokenEx,          NULL, TokenServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ZwOpenThreadTokenEx",          (PVOID)ExnZwOpenThreadTokenEx,          NULL, TokenServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "SeFilterToken",                (PVOID)ExnSeFilterToken,                NULL, TokenServicesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "ObSetSecurityObjectByPointer", (PVOID)ExnObSetSecurityObjectByPointer, NULL },
+    /* ndis.sys: Windows XP's NDIS 5.1 additions (exntos_ndis.c), over
+       Windows 2000's NDIS 5.0 structures read from ndis.sys's own code. */
+    { EXN_EXPORT_FROM_NDIS, "NdisDeregisterTdiCallBack", (PVOID)ExnNdisDeregisterTdiCallBack, NULL, ExnNdisTdiDeregisterAvailable },
+    { EXN_EXPORT_FROM_NDIS, "NdisMGetDmaAlignment",      (PVOID)ExnNdisMGetDmaAlignment,      NULL, ExnNdisDmaAlignmentAvailable },
+    { EXN_EXPORT_FROM_NDIS, "NdisPacketSize",            (PVOID)ExnNdisPacketSize,            NULL, ExnNdisPacketSizeAvailable },
+    { EXN_EXPORT_FROM_NDIS, "NdisQueryPendingIOCount",   (PVOID)ExnNdisQueryPendingIOCount,   NULL, ExnNdisPendingIoCountAvailable },
+    { EXN_EXPORT_FROM_NDIS, "NdisSetTimerEx",            (PVOID)ExnNdisSetTimerEx,            NULL, ExnNdisSetTimerExAvailable },
+    /* scsiport.sys: Windows XP's second name of ScsiPortNotification, and
+       the system time the library forwards to the kernel. */
+    { EXN_EXPORT_FROM_SCSIPORT, "PortNotification",        NULL, "ScsiPortNotification" },
+    { EXN_EXPORT_FROM_SCSIPORT, "ScsiPortQuerySystemTime", (PVOID)LibraryQuerySystemTime, NULL },
+    /* videoprt.sys: Windows XP's video port services (exntos_videoprt.c);
+       the four that read the device's state need Windows 2000's video port
+       extension as its own code reads it. */
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortAcquireSpinLock",             (PVOID)ExnVideoPortAcquireSpinLock,             NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortAcquireSpinLockAtDpcLevel",   (PVOID)ExnVideoPortAcquireSpinLockAtDpcLevel,   NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortAllocateCommonBuffer",        (PVOID)ExnVideoPortAllocateCommonBuffer,        NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortAllocatePool",                (PVOID)ExnVideoPortAllocatePool,                NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCheckForDeviceExistance",     (PVOID)ExnVideoPortCheckForDeviceExistence,     NULL, ExnVideoPortLayoutKnown },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCheckForDeviceExistence",     (PVOID)ExnVideoPortCheckForDeviceExistence,     NULL, ExnVideoPortLayoutKnown },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortClearEvent",                  (PVOID)ExnVideoPortClearEvent,                  NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCreateEvent",                 (PVOID)ExnVideoPortCreateEvent,                 NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCreateSpinLock",              (PVOID)ExnVideoPortCreateSpinLock,              NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortDeleteEvent",                 (PVOID)ExnVideoPortDeleteEvent,                 NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortDeleteSpinLock",              (PVOID)ExnVideoPortDeleteSpinLock,              NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortFlushRegistry",               (PVOID)ExnVideoPortFlushRegistry,               NULL, ExnVideoPortLayoutKnown },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortFreePool",                    (PVOID)ExnVideoPortFreePool,                    NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortGetDmaAdapter",               (PVOID)ExnVideoPortGetDmaAdapter,               NULL, ExnVideoPortLayoutKnown },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortLockBuffer",                  (PVOID)ExnVideoPortLockBuffer,                  NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortPutDmaAdapter",               (PVOID)ExnVideoPortPutDmaAdapter,               NULL, ExnVideoPortLayoutKnown },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortQueryPerformanceCounter",     (PVOID)ExnVideoPortQueryPerformanceCounter,     NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortQuerySystemTime",             (PVOID)LibraryQuerySystemTime,                  NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortReadStateEvent",              (PVOID)ExnVideoPortReadStateEvent,              NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortRegisterBugcheckCallback",    (PVOID)ExnVideoPortRegisterBugcheckCallback,    NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortReleaseCommonBuffer",         (PVOID)ExnVideoPortReleaseCommonBuffer,         NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortReleaseSpinLock",             (PVOID)ExnVideoPortReleaseSpinLock,             NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortReleaseSpinLockFromDpcLevel", (PVOID)ExnVideoPortReleaseSpinLockFromDpcLevel, NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortSetEvent",                    (PVOID)ExnVideoPortSetEvent,                    NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortUnlockBuffer",                (PVOID)ExnVideoPortUnlockBuffer,                NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortWaitForSingleObject",         (PVOID)ExnVideoPortWaitForSingleObject,         NULL },
 };
 
 #define XP_KERNEL_EXPORT_COUNT  (sizeof(g_xpKernelExports) / sizeof(g_xpKernelExports[0]))
 
-/* How many names were published (the start's and ks.sys's, for
+/* How many names were published (the start's and the libraries', for
    ExnKernelExportsPublished and the test), and which entries
    (exntos_bootdrivers.c asks by name). */
 static volatile LONG g_publishedExportCount;
@@ -403,6 +530,8 @@ typedef struct _EXN_MODULE_EXPORTS {
     UCHAR                  *Base;
     ULONG                   ImageSize;
     volatile ULONG         *DirectoryAddressWord;   /* DataDirectory[EXPORT].VirtualAddress in the header */
+    ULONG                   DirectoryRva;           /* the module's own export directory: its place ...   */
+    ULONG                   DirectorySize;          /* ... and its extent (DataDirectory[EXPORT].Size)    */
     IMAGE_EXPORT_DIRECTORY *Directory;
     ULONG                  *Functions;
     ULONG                  *Names;
@@ -445,6 +574,8 @@ static BOOLEAN OpenModuleExports(UCHAR *base, ULONG imageSize, EXN_MODULE_EXPORT
         return FALSE;
 
     module->DirectoryAddressWord = &exportEntry->VirtualAddress;
+    module->DirectoryRva = exportEntry->VirtualAddress;
+    module->DirectorySize = exportEntry->Size;
     module->Directory = directory;
     module->Functions = (ULONG *)(base + directory->AddressOfFunctions);
     module->Names = (ULONG *)(base + directory->AddressOfNames);
@@ -524,10 +655,24 @@ typedef struct _EXN_NEW_EXPORT {
 /* Publish the entries of g_xpKernelExports that belong to `which` in
    `module`. Returns how many names were added (0 also when the module
    already has every one of them). */
+/* Whether the module's function entry `rva` is a forwarder -- the loader's
+   rule: an address inside the export directory's own extent is the text
+   "MODULE.Name" of a routine another module exports (videoprt.sys forwards
+   VideoPortZeroMemory to NTOSKRNL.RtlZeroMemory, scsiport.sys its memory
+   routines the same way). The length of that text with its NUL, or 0. */
+static ULONG ForwarderBytes(const EXN_MODULE_EXPORTS *module, ULONG rva)
+{
+    ULONG length = 0;
+    if (rva < module->DirectoryRva || rva - module->DirectoryRva >= module->DirectorySize) return 0;
+    while (rva + length < module->DirectoryRva + module->DirectorySize && module->Base[rva + length] != 0) length++;
+    return rva + length < module->DirectoryRva + module->DirectorySize ? length + 1 : 0;
+}
+
 static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE which)
 {
-    EXN_NEW_EXPORT additions[XP_KERNEL_EXPORT_COUNT];
-    ULONG additionCount = 0, nameBytes = 0, index;
+    EXN_NEW_EXPORT *additions;          /* in pool: the table has grown past a kernel stack's comfort */
+    ULONG additionCount = 0, nameBytes = 0, forwarderBytes = 0, index;
+    char *forwarderStrings;
     ULONG oldFunctions, oldNames, newFunctions, newNames, blockBytes;
     UCHAR *block, *cursor;
     IMAGE_EXPORT_DIRECTORY *newDirectory;
@@ -535,6 +680,10 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
     USHORT *newOrdinalTable;
     char *nameStrings;
     ULONG oldIndex, addIndex, outIndex;
+
+    additions = (EXN_NEW_EXPORT *)ExAllocatePoolWithTag(PAGED_POOL, XP_KERNEL_EXPORT_COUNT * sizeof(EXN_NEW_EXPORT),
+                                                        EXPORTS_POOL_TAG);
+    if (additions == NULL) return 0;
 
     /* The entries this module gets, in ascending name order (insertion sort:
        a few dozen at most). */
@@ -565,21 +714,42 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
         additionCount++;
         nameBytes += AsciiLength(entry->Name) + 1;
     }
-    if (additionCount == 0) return 0;
+    if (additionCount == 0) {
+        ExFreePool(additions);
+        return 0;
+    }
 
     oldFunctions = module->Directory->NumberOfFunctions;
     oldNames = module->Directory->NumberOfNames;
     newFunctions = oldFunctions + additionCount;
     newNames = oldNames + additionCount;
-    if (newFunctions > 0xFFFF) return 0;                                   /* ordinals are 16-bit */
+    if (newFunctions > 0xFFFF) {                                           /* ordinals are 16-bit */
+        ExFreePool(additions);
+        return 0;
+    }
 
-    blockBytes = sizeof(IMAGE_EXPORT_DIRECTORY) + newFunctions * sizeof(ULONG) + newNames * sizeof(ULONG) +
-                 newNames * sizeof(USHORT) + nameBytes;
+    /* The forwarders stay forwarders: the loader recognizes one by its address
+       lying inside the export directory's extent, the data directory's Size,
+       which stays as it is (one word changes: the directory's place). So
+       their texts are copied right behind the new directory, inside that
+       extent -- a module whose forwarders do not fit there keeps its table. */
+    for (index = 0; index < oldFunctions; index++) forwarderBytes += ForwarderBytes(module, module->Functions[index]);
+    if (sizeof(IMAGE_EXPORT_DIRECTORY) + forwarderBytes > module->DirectorySize && forwarderBytes != 0) {
+        ExFreePool(additions);
+        return 0;
+    }
+
+    blockBytes = sizeof(IMAGE_EXPORT_DIRECTORY) + forwarderBytes + newFunctions * sizeof(ULONG) +
+                 newNames * sizeof(ULONG) + newNames * sizeof(USHORT) + nameBytes;
     block = (UCHAR *)ExAllocatePoolWithTag(NONPAGED_POOL, blockBytes, EXPORTS_POOL_TAG);
-    if (block == NULL) return 0;
+    if (block == NULL) {
+        ExFreePool(additions);
+        return 0;
+    }
 
     cursor = block;
     newDirectory = (IMAGE_EXPORT_DIRECTORY *)cursor;      cursor += sizeof(IMAGE_EXPORT_DIRECTORY);
+    forwarderStrings = (char *)cursor;                     cursor += forwarderBytes;
     newFunctionTable = (ULONG *)cursor;                    cursor += newFunctions * sizeof(ULONG);
     newNameTable = (ULONG *)cursor;                        cursor += newNames * sizeof(ULONG);
     newOrdinalTable = (USHORT *)cursor;                    cursor += newNames * sizeof(USHORT);
@@ -587,11 +757,28 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
 
 #define BLOCK_RVA(pointer) ((ULONG)((ULONG_PTR)(pointer) - (ULONG_PTR)module->Base))
 
-    /* The functions: every original one at its own ordinal, the new ones
-       after them. */
-    memcpy(newFunctionTable, module->Functions, oldFunctions * sizeof(ULONG));
-    for (addIndex = 0; addIndex < additionCount; addIndex++)
-        newFunctionTable[oldFunctions + addIndex] = additions[addIndex].FunctionRva;
+    /* The functions: every original one at its own ordinal (a forwarder at
+       its copied text), the new ones after them -- a second name of a
+       forwarded routine forwarded the same way. */
+    for (index = 0; index < oldFunctions; index++) {
+        ULONG rva = module->Functions[index], length = ForwarderBytes(module, rva);
+        if (length != 0) {
+            memcpy(forwarderStrings, module->Base + rva, length);
+            newFunctionTable[index] = BLOCK_RVA(forwarderStrings);
+            forwarderStrings += length;
+        } else {
+            newFunctionTable[index] = rva;
+        }
+    }
+    for (addIndex = 0; addIndex < additionCount; addIndex++) {
+        ULONG rva = additions[addIndex].FunctionRva;
+        if (ForwarderBytes(module, rva) != 0) {
+            for (index = 0; index < oldFunctions && module->Functions[index] != rva; index++) {
+            }
+            if (index < oldFunctions) rva = newFunctionTable[index];
+        }
+        newFunctionTable[oldFunctions + addIndex] = rva;
+    }
 
     /* The names: the two sorted lists merged. */
     oldIndex = addIndex = outIndex = 0;
@@ -632,6 +819,7 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
     ExnStoreIntoReadOnlyKernelWord(module->DirectoryAddressWord, BLOCK_RVA(newDirectory));
 #undef BLOCK_RVA
     for (addIndex = 0; addIndex < additionCount; addIndex++) g_entryPublished[additions[addIndex].EntryIndex] = TRUE;
+    ExFreePool(additions);
     return additionCount;
 }
 
@@ -671,16 +859,51 @@ static BOOLEAN IsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileNa
 }
 
 /*----------------------------------------------------------------------------
- * ks.sys: its names now, or when the kernel loads it.
+ * The driver libraries (ks.sys, ndis.sys, scsiport.sys, videoprt.sys): their
+ * names now if they are loaded, or when the kernel loads them.
  *--------------------------------------------------------------------------*/
 
-/* The library's layout first (from its own KsGetPinFromIrp, exntos_ks.c),
-   then its names. */
-static ULONG PublishKernelStreamingExports(EXN_MODULE_EXPORTS *kernelStreaming)
+/* The library whose names are being published, for the parts that read its
+   layout from its own routines (LibraryExportOf). Publishing happens in
+   DriverEntry and in KernelImageLoaded, which the kernel calls with its
+   system-image load lock held: one library at a time. */
+static const EXN_MODULE_EXPORTS *g_libraryBeingPublished;
+
+static PVOID LibraryExportOf(const char *name)
 {
-    ULONG witness = FindModuleExport(kernelStreaming, KS_LAYOUT_WITNESS);
-    ExnLearnKernelStreamingLayout(witness != 0 ? kernelStreaming->Base + witness : NULL);
-    return PublishModuleExports(kernelStreaming, EXN_EXPORT_FROM_KS);
+    ULONG rva = g_libraryBeingPublished != NULL ? FindModuleExport(g_libraryBeingPublished, name) : 0;
+    return rva != 0 ? (PVOID)(g_libraryBeingPublished->Base + rva) : NULL;
+}
+
+/* ks.sys's layout comes from its own KsGetPinFromIrp (exntos_ks.c). */
+static void LearnKernelStreamingLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
+{
+    ExnLearnKernelStreamingLayout((const UCHAR *)exportOf(KS_LAYOUT_WITNESS));
+}
+
+typedef struct _EXN_LIBRARY {
+    EXN_EXPORT_MODULE Module;
+    const char       *FileName;         /* as the loaded-module list and the loader name it */
+    void            (*LearnLayout)(EXN_LIBRARY_EXPORT_LOOKUP exportOf);    /* NULL: none to learn */
+} EXN_LIBRARY;
+
+static const EXN_LIBRARY g_libraries[] = {
+    { EXN_EXPORT_FROM_KS,       "ks.sys",       LearnKernelStreamingLayout },
+    { EXN_EXPORT_FROM_NDIS,     "ndis.sys",     ExnLearnNdisLayout },
+    { EXN_EXPORT_FROM_SCSIPORT, "scsiport.sys", NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "videoprt.sys", ExnLearnVideoPortLayout },
+};
+#define LIBRARY_COUNT (sizeof(g_libraries) / sizeof(g_libraries[0]))
+
+/* The library's layout first, then its names. */
+static ULONG PublishLibraryExports(EXN_MODULE_EXPORTS *library, const EXN_LIBRARY *which)
+{
+    ULONG published;
+    g_libraryBeingPublished = library;
+    if (which->LearnLayout != NULL) which->LearnLayout(LibraryExportOf);
+    published = PublishModuleExports(library, which->Module);
+    g_libraryBeingPublished = NULL;
+    return published;
 }
 
 /* Whether the last component of an NT path is `fileName` (ASCII case
@@ -713,11 +936,11 @@ static void __stdcall RecordWithheldExportsLater(PVOID parameter)
    MmLoadSystemImage, after the image is mapped and its own imports bound,
    before the driver that asked for it is bound -- see WHEN. Of interest:
    every kernel-mode image built for Windows XP (its WMI callback contract,
-   exntos_wmiprovider.c) and ks.sys (its name added). */
+   exntos_wmiprovider.c) and the driver libraries (their names added). */
 static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE processId, EXN_IMAGE_INFO *imageInfo)
 {
-    EXN_MODULE_EXPORTS kernelStreaming;
-    ULONG withheldBefore = g_withheldLength;
+    EXN_MODULE_EXPORTS library;
+    ULONG withheldBefore = g_withheldLength, index;
 
     if (processId != NULL || imageInfo == NULL || (imageInfo->Properties & IMAGE_INFO_SYSTEM_MODE_IMAGE) == 0)
         return;
@@ -728,10 +951,12 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
     /* A vendor's own switches for Windows 2000, in place before its
        DriverEntry reads them (exntos_drivercompat.c). */
     ExnApplyDriverSettings(fullImageName, imageInfo->ImageBase, imageInfo->ImageSize);
-    if (fullImageName == NULL || fullImageName->Buffer == NULL || !PathNamesFile(fullImageName, KS_MODULE_FILE_NAME))
-        return;
-    if (!OpenModuleExports((UCHAR *)imageInfo->ImageBase, imageInfo->ImageSize, &kernelStreaming)) return;
-    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishKernelStreamingExports(&kernelStreaming));
+    if (fullImageName == NULL || fullImageName->Buffer == NULL) return;
+    for (index = 0; index < LIBRARY_COUNT; index++)
+        if (PathNamesFile(fullImageName, g_libraries[index].FileName)) break;
+    if (index == LIBRARY_COUNT) return;
+    if (!OpenModuleExports((UCHAR *)imageInfo->ImageBase, imageInfo->ImageSize, &library)) return;
+    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishLibraryExports(&library, &g_libraries[index]));
     if (g_withheldLength != withheldBefore && InterlockedExchange(&g_recordQueued, TRUE) == FALSE) {
         g_recordWorkItem.List.Flink = NULL;
         g_recordWorkItem.WorkerRoutine = RecordWithheldExportsLater;
@@ -746,9 +971,9 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
 void ExnPublishKernelExports(void)
 {
     EXN_SYSTEM_MODULES *list = ExnTakeSystemModules(EXPORTS_POOL_TAG);
-    EXN_MODULE_EXPORTS kernel, hal, kernelStreaming;
-    BOOLEAN haveKernel, haveHal, haveKernelStreaming = FALSE;
-    ULONG index;
+    EXN_MODULE_EXPORTS kernel, hal, libraries[LIBRARY_COUNT];
+    BOOLEAN haveKernel, haveHal, haveLibrary[LIBRARY_COUNT];
+    ULONG index, libraryIndex;
 
     if (list == NULL) return;
     haveKernel = list->NumberOfModules > KERNEL_MODULE_INDEX &&
@@ -759,10 +984,13 @@ void ExnPublishKernelExports(void)
               OpenModuleExports((UCHAR *)list->Modules[HAL_MODULE_INDEX].ImageBase,
                                 list->Modules[HAL_MODULE_INDEX].ImageSize, &hal) &&
               FindModuleExport(&hal, HAL_WITNESS_EXPORT) != 0;
-    for (index = 0; index < list->NumberOfModules && !haveKernelStreaming; index++) {
-        if (!IsModuleNamed(&list->Modules[index], KS_MODULE_FILE_NAME)) continue;
-        haveKernelStreaming = OpenModuleExports((UCHAR *)list->Modules[index].ImageBase,
-                                                list->Modules[index].ImageSize, &kernelStreaming);
+    for (libraryIndex = 0; libraryIndex < LIBRARY_COUNT; libraryIndex++) {
+        haveLibrary[libraryIndex] = FALSE;
+        for (index = 0; index < list->NumberOfModules && !haveLibrary[libraryIndex]; index++) {
+            if (!IsModuleNamed(&list->Modules[index], g_libraries[libraryIndex].FileName)) continue;
+            haveLibrary[libraryIndex] = OpenModuleExports((UCHAR *)list->Modules[index].ImageBase,
+                                                          list->Modules[index].ImageSize, &libraries[libraryIndex]);
+        }
     }
     ExFreePool(list);
 
@@ -772,11 +1000,14 @@ void ExnPublishKernelExports(void)
     InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishModuleExports(&kernel, EXN_EXPORT_FROM_KERNEL));
     InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishModuleExports(&hal, EXN_EXPORT_FROM_HAL));
 
-    /* ks.sys now if it is loaded already (the OS loader loads it with a boot
-       driver that imports it), and whenever the kernel loads it. The
-       kernel calls the routine from then on: the driver stays. */
-    if (haveKernelStreaming)
-        InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishKernelStreamingExports(&kernelStreaming));
+    /* The libraries now if they are loaded already (the OS loader loads
+       ndis.sys, scsiport.sys and any library a boot driver imports), and
+       whenever the kernel loads one. The kernel calls the routine from then
+       on: the driver stays. */
+    for (libraryIndex = 0; libraryIndex < LIBRARY_COUNT; libraryIndex++)
+        if (haveLibrary[libraryIndex])
+            InterlockedExchangeAdd(&g_publishedExportCount,
+                                   (LONG)PublishLibraryExports(&libraries[libraryIndex], &g_libraries[libraryIndex]));
     if (NT_SUCCESS(PsSetLoadImageNotifyRoutine(KernelImageLoaded))) ExnKeepLoadedUntilRestart();
 
     RecordWithheldExports();
@@ -795,7 +1026,9 @@ BOOLEAN ExnIsPublishedKernelExport(const char *name)
     ULONG index;
     for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++) {
         const EXN_XP_EXPORT *entry = &g_xpKernelExports[index];
-        if (!g_entryPublished[index] || entry->Module == EXN_EXPORT_FROM_KS) continue;
+        if (!g_entryPublished[index] ||
+            (entry->Module != EXN_EXPORT_FROM_KERNEL && entry->Module != EXN_EXPORT_FROM_HAL))
+            continue;
         if (CompareExportNames(entry->Name, name) == 0) return TRUE;
     }
     return FALSE;

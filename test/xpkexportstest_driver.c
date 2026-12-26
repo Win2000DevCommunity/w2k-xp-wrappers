@@ -1027,8 +1027,7 @@ __declspec(dllimport) void      __stdcall  MmUnmapLockedPages(PVOID baseAddress,
 __declspec(dllimport) PVOID     __stdcall  IoAllocateIrp(CHAR stackSize, BOOLEAN chargeQuota);
 __declspec(dllimport) void      __stdcall  IoFreeIrp(PVOID irp);
 __declspec(dllimport) BOOLEAN   __stdcall  IoCancelIrp(PVOID irp);
-__declspec(dllimport) void      __stdcall  KeStackAttachProcess(PVOID process, PVOID apcState);
-__declspec(dllimport) void      __stdcall  KeUnstackDetachProcess(PVOID apcState);
+/* KeStackAttachProcess / KeUnstackDetachProcess and KAPC_STATE: exntos.h. */
 
 /* What the program tells of itself (test/xpkexportstest.c fills it). */
 typedef struct _XPKTEST_CALLER {
@@ -1380,7 +1379,8 @@ static void TestDebugPrint(void)
 static void TestProcessAccessors(void)
 {
     PVOID process = IoGetCurrentProcess(), thread = KeGetCurrentThread(), token;
-    ULONG local = 0, apcState[6];
+    ULONG local = 0;
+    KAPC_STATE apcState[1];                         /* an array: passed as the pointer it decays to */
     BOOLEAN attached, apcsInside, apcsOutside;
     HANDLE helper;
     NTSTATUS status;

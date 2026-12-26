@@ -1574,6 +1574,125 @@ E_HANDLE where 6.0 can be loaded). 6.0 is linked for 0x773D0000, inside Windows 
 (0x773B0000-0x773DF000; msasn1.dll sits at 0x77430000), so it is relocated where those are loaded -- Microsoft's
 files are never rebased, and IMGBASE reports such a module as INFO with the Windows 2000 DLL that holds its address.
 
+### A31. Every name BlackWingCat's extended kernel adds to Windows 2000 -- given with Windows XP's own code, in the kernel and in the driver libraries -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-26)
+BlackWingCat's "Windows 2000 Extended Kernel" (KB979683 v16e2: replaced ntoskrnl/ntkrnlmp/ntkrnlpa/ntkrpamp, eight
+HALs, ndis, scsiport, videoprt, hidclass, acpi, atapi, mup, and XP's own wdmaud/drmk) adds names drivers built for
+Windows XP import. Only the **list of names** was taken from his package (an export-table comparison of each file
+with Windows 2000 SP4 + Update Rollup 1's own, done in the lab; nothing of his code is used or shipped): every
+routine is written here from Windows XP SP3's own code (5.1.2600.5512, read with its symbols), over Windows 2000's
+structures read from Windows 2000's own code, published by ExNtos.sys's export tables (A19).
+
+**The list and what each became:**
+- **ntoskrnl, 89 names** (82 of them Windows XP's; 7 Nt names Windows XP does not export, only their Zw names):
+  46 were already given (A19, A21, A27, A29). The other 43, new here:
+  - HalExamineMBR, IoAssignDriveLetters, IoReadPartitionTable, IoSetPartitionInformation, IoWritePartitionTable
+    (`exntos_partition.c`): Windows XP exports the routines the HAL dispatch table holds; Windows 2000 has them only
+    behind HAL_DISPATCH (version 1+: +14h..+24h), so each name is a FASTCALL jump through Windows 2000's own table --
+    the routine a filter put there runs, as on XP.
+  - IoSetCompletionRoutineEx, IoFreeErrorLogEntry, IoQueryFileDosDeviceName (`exntos_xpio.c`): XP's unload-safe
+    completion block ('IoUs': the device referenced around the routine); the entry given back under Windows 2000's
+    own error-log lock and counter (read from IoAllocateErrorLogEntry's code: KeRaiseIrqlToDpcLevel / KfAcquireSpinLock
+    and the one-page limit "cmp [counter], 1000h"); the DOS name as XP's IopQueryNameInternal builds it
+    (IoVolumeDeviceToDosName, the network redirector's "\", the file name without the file lock for a synchronous
+    file object, as Windows 2000's IopGetFileName gets it).
+  - IoSetStartIoAttributes (`exntos_startio.c`): XP's deferred and non-cancelable StartIo -- IoStartPacket,
+    IoStartNextPacket[ByKey] are XP's (StartIoCount / StartIoKey / StartIoFlags kept per device in a side record,
+    since Windows 2000's DEVOBJ_EXTENSION has no room for them) and are bound in place of Windows 2000's for a
+    driver built for XP that imports IoSetStartIoAttributes (in-memory import rebinding, as A23); IoDeleteDevice
+    drops the record.
+  - KeRegisterBugCheckReasonCallback / KeDeregisterBugCheckReasonCallback (`exntos_bugcheckreason.c`): XP's record
+    (state, checksum, reason); the reason-1 callbacks run at the bug check as XP's KiInvokeBugCheckEntryCallbacks
+    runs them (from a callback of Windows 2000's own list). Reasons 2 and 3 are kept registered: Windows 2000's dump
+    writer has no secondary-data or dump-I/O step to call them from (a later stage).
+  - CcMdlWriteAbort (`exntos_cachemdl.c`): XP's code -- the MDLs unlocked and freed, the shared cache map's open
+    count dropped and the map moved to the dirty list with a lazy-write scan scheduled, under Windows 2000's own
+    master lock, all read from CcMdlWriteComplete's worker.
+  - ExGetCurrentProcessorCpuUsage, ExGetCurrentProcessorCounts, _alldvrm, _alloca_probe (`exntos_xpkernel.c`); the
+    processor's counts from Windows 2000's KPRCB (kernel / user / the idle thread's time, checked against
+    NtQuerySystemInformation's processor-performance class when the driver starts).
+  - RtlMapSecurityErrorToNtStatus (`exntos_xprtl.c`), RtlEnumerateGenericTableLikeADirectory (ExNtdll's, which
+    Windows XP's kernel exports too), PsGetProcessSecurityPort / PsSetProcessSecurityPort (`exntos_psaccess.c`:
+    Windows 2000's EPROCESS +22Ch; Windows 2000 dereferences a port there at the process's exit where XP keeps a
+    sentinel -- noted at the routine).
+  - ZwCreateJobObject, ZwOpenJobObject, ZwAssignProcessToJobObject, ZwQueryInformationJobObject,
+    ZwSetInformationJobObject, ZwTerminateJobObject, ZwQueryFullAttributesFile, and the seven Nt names of the same
+    services plus NtOpenThread, NtOpenThreadToken, NtQueryInformationThread (`exntos_xpservices.c`,
+    `exntos_services.c`): the service numbers read from ntdll.dll's stubs, the Zw names entering the service
+    through int 2Eh (previous mode kernel), the Nt names Windows 2000's own service routines.
+  - NtOpenProcessTokenEx / ZwOpenProcessTokenEx, NtOpenThreadTokenEx / ZwOpenThreadTokenEx, SeFilterToken,
+    ObSetSecurityObjectByPointer (`exntos_xpservices.c`): XP's code (only OBJ_KERNEL_HANDLE among the handle
+    attributes, STATUS_INVALID_PARAMETER otherwise; a kernel handle for a thread's token opened in the System
+    process; the filtered token made by Windows 2000's own NtFilterToken; the object's security method called with
+    Windows 2000's eight arguments).
+- **The HALs, 2 names**: KeAcquireInStackQueuedSpinLock / KeReleaseInStackQueuedSpinLock -- given since A19.
+- **ndis.sys, 5 names** (`exntos_ndis.c`): NdisSetTimerEx (the context, then Windows 2000's own NdisSetTimer, which
+  is XP's second step), NdisPacketSize (Windows 2000's own packet-pool stride, its constant read from the pool
+  allocator's code: there are no packet stacks on Windows 2000), NdisMGetDmaAlignment (the miniport's DMA adapter at
+  the offset NdisMAllocateSharedMemory tests), NdisQueryPendingIOCount (XP's count over Windows 2000's miniport open:
+  its lock +20h, closing flag, references +24h; the address-family references Windows XP counts apart are counted
+  from the opens' family lists under the miniport's lock -- a family still opening counts as I/O until its call
+  manager completes it), NdisDeregisterTdiCallBack (the two words NdisRegisterTdiCallBack sets, read from its code).
+- **scsiport.sys, 2 names**: PortNotification (XP's second name of ScsiPortNotification) and
+  ScsiPortQuerySystemTime (XP forwards it to KeQuerySystemTime).
+- **videoprt.sys, 24 names** (`exntos_videoprt.c`), plus VideoPortDeleteSpinLock, VideoPortPutDmaAdapter and
+  VideoPortCheckForDeviceExistance (XP's forwarder) that go with them: 23 given -- pool, spin locks, events (XP's
+  quirk kept: a signaled event starts at state 2), buffers, the DMA adapter and common buffers, the performance
+  counter and time, the registry flush, the bug check 0xEA callback (XP's checks; Windows 2000 never stops with 0xEA),
+  and the device search (Windows 2000's pci.sys has no PCI_DEVICE_PRESENT_INTERFACE, so the question is answered as
+  that interface answers it, from every bus's configuration space through the HAL, by XP's matching rules). The
+  routines that read the device read Windows 2000's video port extension (the 228h bytes in front of the
+  HwDeviceExtension), its layout checked against VideoPortGetBusData's, VideoPortSetRegistryParameters' and
+  VideoPortGetDeviceBase's code, each call against the device objects.
+  **Not given: VideoPortCreateSecondaryDisplay** -- XP's DualView second display needs XP's video port to serve a
+  second device object and XP's win32k.sys to run a desktop on it; Windows 2000 has neither (a later stage).
+- **hidclass.sys, 3 names: not given.** DllInitialize and DllUnload are the kernel's entry points of an export
+  driver, never imported by a driver. **HidNotifyPresence** needs what Windows 2000's hidclass does not have: a
+  presence state its bus-relations answer reports (XP answers no children while the device is absent, frees the
+  collection PDOs and makes them again when it returns); doing that over Windows 2000's hidclass would mean
+  replacing its enumeration and its PDOs' lifetime (a later stage, with hidclass's own code read first).
+- acpi.sys, atapi.sys and mup.sys add no names (changed code only); wdmaud.sys, wdmaud.drv and drmk.sys are Windows
+  XP's own files in his package -- not taken.
+
+**Found while testing -- forwarded exports.** The libraries forward some of their names to the kernel or the HAL
+(videoprt's VideoPortZeroMemory / MoveMemory / CompareMemory / StallExecution, ndis's NdisEqualString and five
+more, scsiport's 25 port routines): such an entry's address is the text "NTOSKRNL.RtlZeroMemory", and the loader
+knows it for a forwarder only because it lies inside the export directory's extent (DataDirectory[EXPORT]). The
+first build moved the libraries' directories to pool and left those texts behind, outside the new extent: the
+loader bound Windows 2000's own display driver's VideoPortZeroMemory to the text itself, the driver jumped into it
+and Windows 2000 stopped at its first boot after the upgrade (KMODE_EXCEPTION_NOT_HANDLED in videoprt.sys's export
+names, then a fault in the bug check path and a triple fault, which QEMU 8.2's TCG turns into an assertion of its
+own). Found with QEMU's interrupt log (the first fault with a stack pointer odd by three) and the guest debugger
+(the faulting address inside VIDEOPRT.SYS's export names). Now the texts are copied right behind the new
+directory, inside the extent kept, and every forwarded entry -- and a second name of one -- points at its copy
+(`exntos_exports.c`, ForwarderBytes); a module whose texts would not fit keeps its own table. Neither the kernel
+nor the HAL forwards anything, which is why the kernel's and the HAL's tables never showed it. XPKTST2.SYS checks
+that VideoPortMoveMemory, NdisEqualString and ScsiPortReadPortUchar are bound to RtlMoveMemory,
+RtlEqualUnicodeString and READ_PORT_UCHAR.
+
+**Found while testing -- an exception handler's registers.** NtOpenProcessTokenEx called from a user-mode thread
+with a kernel address for the handle stopped Windows 2000 with KMODE_EXCEPTION_NOT_HANDLED: the probe's handler
+stored the exception code through the `status` pointer, which the compiler had kept in a register before the
+probe -- a handler runs with the function's frame restored, not its registers, so the store went to address 0.
+Found with the guest debugger on KeBugCheckEx (the code address in the bug check's arguments, its instructions
+read back from the guest). The handlers now only set volatile locals and the work is done after them
+(`exntos_xpservices.c` ProbeUserHandle, `exntos_videoprt.c` VideoPortLockBuffer), and every ExNtos.sys object's
+handlers were checked for a register used before it is loaded again (none other).
+
+The driver libraries' names are published like ks.sys's (A21): at ExNtos.sys's start for a library already loaded
+(ndis.sys and scsiport.sys are usually loaded by the OS loader), and from the load-image notification when the
+kernel loads one later (videoprt.sys with the first display driver, scsiport.sys with a driver that imports it).
+A routine whose Windows 2000 structures were not found in the library's code is withheld (registry value
+WithheldExports, as A19).
+
+**Verified** with XPKTEST.EXE's second driver XPKTST2.SYS (`test/xpkexportstest2_driver.c`), which imports these
+names by name from ntoskrnl.exe, HAL.dll, NDIS.SYS, SCSIPORT.SYS and VIDEOPRT.SYS and is linked as a driver built for
+XP: on Windows XP SP3 (the reference) XPKTEST.EXE's RESULT pass=283 fail=0 (XPKTST2.SYS: 82 checks pass, the
+seven Nt names Windows XP lacks looked up and found absent there); on Windows 2000 SP4 + Rollup 1, upgraded with
+this package through ExWrapperSetup and restarted, RESULT pass=291 fail=0 (XPKTST2.SYS: 90 checks pass -- the
+same answers as XP SP3 for every check both run, plus the seven Nt names). The upgraded machine was then
+uninstalled with the installed uninstaller (rc 0, "ExWrapper was removed") and restarted: Windows 2000 started and
+logged on, ExNtos.sys and %ProgramFiles%\ExWrapper were gone.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
