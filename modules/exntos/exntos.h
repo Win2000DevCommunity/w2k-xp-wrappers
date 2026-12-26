@@ -37,6 +37,12 @@
  *                     and the files named with their prototypes below; the
  *                     driver libraries' names in exntos_ndis.c,
  *                     exntos_videoprt.c and exntos_hidclass.c
+ *   exntos_dualview.c Windows XP's DualView in videoprt.sys, the names of
+ *                     which are among exntos_videoprt.c's, and the display
+ *                     miniports built for Windows XP
+ *   exntos_displaychange.c the steps Windows XP's win32k.sys adds to a
+ *                     change of the desktop's displays for DualView
+ *   exntos_helpers.c  UTF-16 text and registry routines the parts share
  *   exntos_codecheck.c Windows 2000's structures and internal routines, read
  *                     from and checked against a loaded module's own code
  *   exntos_imports.c  the drivers built for Windows XP bound, in memory, to
@@ -264,6 +270,7 @@ __declspec(dllimport) CHAR      __stdcall ExGetPreviousMode(void);
 __declspec(dllimport) PVOID     __stdcall MmGetSystemRoutineAddress(UNICODE_STRING *systemRoutineName);
 /* The C runtime routines ntoskrnl.exe exports for drivers (cdecl). */
 void *memcpy(void *destination, const void *source, unsigned int count);
+void *memmove(void *destination, const void *source, unsigned int count);
 void *memset(void *destination, int value, unsigned int count);
 
 /*----------------------------------------------------------------------------
@@ -402,6 +409,51 @@ __declspec(dllimport) void      __stdcall IoRegisterDriverReinitialization(PVOID
 __declspec(dllimport) void      __stdcall IoRegisterBootDriverReinitialization(PVOID driverObject,
                                                                              DRIVER_REINITIALIZE_ROUTINE routine,
                                                                              PVOID context);
+/* RtlQueryRegistryValues and what it is asked (ntddk.h); the values of one
+   key are read by its queries, one after the other, up to an empty one. */
+typedef NTSTATUS (__stdcall *REGISTRY_QUERY_ROUTINE)(WCHAR *valueName, ULONG valueType, PVOID valueData,
+                                                     ULONG valueLength, PVOID context, PVOID entryContext);
+typedef struct _RTL_QUERY_REGISTRY_TABLE {
+    REGISTRY_QUERY_ROUTINE QueryRoutine;
+    ULONG                  Flags;
+    const WCHAR           *Name;
+    PVOID                  EntryContext;
+    ULONG                  DefaultType;
+    PVOID                  DefaultData;
+    ULONG                  DefaultLength;
+} RTL_QUERY_REGISTRY_TABLE;
+#define REGISTRY_ABSOLUTE                   0       /* RTL_REGISTRY_ABSOLUTE                        */
+#define REGISTRY_CONTROL                    2       /* RTL_REGISTRY_CONTROL: CurrentControlSet\Control */
+#define REGISTRY_DEVICEMAP                  4       /* RTL_REGISTRY_DEVICEMAP                       */
+#define REGISTRY_HANDLE                     0x40000000UL    /* RTL_REGISTRY_HANDLE: the path is a key's handle */
+#define REGISTRY_QUERY_REQUIRED             0x00000004UL    /* RTL_QUERY_REGISTRY_REQUIRED          */
+__declspec(dllimport) NTSTATUS  __stdcall RtlQueryRegistryValues(ULONG relativeTo, const WCHAR *path,
+                                                                 RTL_QUERY_REGISTRY_TABLE *queryTable, PVOID context,
+                                                                 PVOID environment);
+__declspec(dllimport) NTSTATUS  __stdcall RtlWriteRegistryValue(ULONG relativeTo, const WCHAR *path,
+                                                                const WCHAR *valueName, ULONG valueType,
+                                                                const void *valueData, ULONG valueLength);
+#define KEY_VALUE_FULL_INFORMATION_CLASS    1       /* KEY_VALUE_FULL_INFORMATION                   */
+typedef struct _KEY_VALUE_FULL_INFORMATION {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataOffset;                       /* from the structure's start                          */
+    ULONG DataLength;
+    ULONG NameLength;                       /* bytes                                               */
+    WCHAR Name[1];
+} KEY_VALUE_FULL_INFORMATION;
+
+/* A kernel APC (KAPC, 48 bytes on x86), used only through these routines. */
+typedef struct _KAPC { ULONG Opaque[12]; } KAPC;
+typedef void (__stdcall *KKERNEL_ROUTINE)(KAPC *apc, PVOID *normalRoutine, PVOID *normalContext,
+                                          PVOID *systemArgument1, PVOID *systemArgument2);
+#define ORIGINAL_APC_ENVIRONMENT            0
+__declspec(dllimport) void      __stdcall KeInitializeApc(KAPC *apc, PVOID thread, int environment,
+                                                          KKERNEL_ROUTINE kernelRoutine, PVOID rundownRoutine,
+                                                          PVOID normalRoutine, CHAR processorMode, PVOID normalContext);
+__declspec(dllimport) BOOLEAN   __stdcall KeInsertQueueApc(KAPC *apc, PVOID systemArgument1, PVOID systemArgument2,
+                                                           LONG increment);
+
 /* The kernel's interlocked list routines (the reinitialization queues are
    kept with them). */
 __declspec(dllimport) LIST_ENTRY *__fastcall ExfInterlockedRemoveHeadList(LIST_ENTRY *listHead, KSPIN_LOCK *spinLock);
@@ -451,6 +503,26 @@ static __inline LONG InterlockedExchangeAdd(volatile LONG *target, LONG value)
 }
 static __inline LONG InterlockedIncrement(volatile LONG *target) { return __sync_add_and_fetch(target, 1); }
 static __inline LONG InterlockedDecrement(volatile LONG *target) { return __sync_sub_and_fetch(target, 1); }
+
+/* Doubly linked lists (ntddk.h's inline routines), under the caller's lock. */
+static __inline void InitializeListHead(LIST_ENTRY *head) { head->Flink = head->Blink = head; }
+static __inline BOOLEAN IsListEmpty(const LIST_ENTRY *head) { return head->Flink == head; }
+/* The entry is then a list of its own: removing it again does nothing. */
+static __inline void RemoveEntryList(LIST_ENTRY *entry)
+{
+    entry->Blink->Flink = entry->Flink;
+    entry->Flink->Blink = entry->Blink;
+    entry->Flink = entry->Blink = entry;
+}
+static __inline void InsertTailList(LIST_ENTRY *head, LIST_ENTRY *entry)
+{
+    entry->Flink = head;
+    entry->Blink = head->Blink;
+    head->Blink->Flink = entry;
+    head->Blink = entry;
+}
+/* The record a list entry (`link`) is the member `field` of. */
+#define CONTAINING_RECORD(link, type, field) ((type *)((UCHAR *)(link) - (ULONG_PTR)&((type *)0)->field))
 
 /*----------------------------------------------------------------------------
  * What the parts share.
@@ -682,6 +754,11 @@ BOOLEAN ExnNdisTdiDeregisterAvailable(void);
 void    ExnLearnVideoPortLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
                                                         /* exntos_videoprt.c                */
 BOOLEAN ExnVideoPortLayoutKnown(void);
+UCHAR  *ExnVideoPortAdapterDataOf(PVOID hwDeviceExtension);     /* videoprt.sys's data about the adapter */
+void    ExnLearnDualViewLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
+                                                        /* exntos_dualview.c, with the former   */
+BOOLEAN ExnDualViewAvailable(void);
+const WCHAR *ExnVideoPortRegistryPathOf(PVOID hwDeviceExtension);       /* the display's own key */
 void    ExnLearnHidClassLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
                                                         /* exntos_hidclass.c                */
 BOOLEAN ExnHidPresenceAvailable(void);
@@ -689,6 +766,8 @@ void    ExnWithdrawHidClassExports(void);               /* exntos_exports.c: hid
 BOOLEAN ExnKernelStreamingLayoutKnown(void);
 void    ExnStartXpBootDrivers(void);                    /* exntos_bootdrivers.c, reinitialization */
 BOOLEAN ExnIsPublishedKernelExport(const char *name);  /* exntos_exports.c                 */
+PVOID   ExnFindPublishedRoutine(const char *libraryFileName, const char *name);
+BOOLEAN ExnImageImportsPublishedName(PVOID imageBase, ULONG imageSize, const char *libraryFileName);
 BOOLEAN ExnProcessAccessorsAvailable(void);
 BOOLEAN ExnLoadImageNotifyRemovalAvailable(void);
 BOOLEAN ExnCreateThreadNotifyRemovalAvailable(void);
@@ -845,6 +924,13 @@ BOOLEAN      ExnImageRangeIsResident(const UCHAR *base, ULONG imageSize, ULONG r
    EXN_SEQUENCE_NOT_FOUND; only the image's own resident bytes are read. */
 LONG         ExnFindSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
                              ULONG sequenceLength);
+/* Whether it is there; `code` may be NULL. */
+BOOLEAN      ExnHasSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
+                            ULONG sequenceLength);
+/* The address an instruction of the sequence has, `offset` bytes into it;
+   NULL when the sequence is not there or the address is not in the image. */
+UCHAR       *ExnAddressInSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
+                                  ULONG sequenceLength, ULONG offset);
 /* The routine the relative call instruction at `call` calls, or NULL when
    there is none or it leads out of the image. */
 const UCHAR *ExnCallTarget(const EXN_CODE_IMAGE *image, const UCHAR *call);
@@ -852,6 +938,27 @@ const UCHAR *ExnCallTarget(const EXN_CODE_IMAGE *image, const UCHAR *call);
    recognizes, or NULL. */
 const UCHAR *ExnFindCalledRoutine(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length,
                                   EXN_ROUTINE_TEST isWanted);
+/* The instructions of the routine at `entry` in the order in which they run
+   (up to 512), through every jump: in paged pool, NULL without memory;
+   ExFreePool it. A sequence looked for there must have no jump inside: what
+   lies behind one differs between two builds of the same code. */
+typedef struct _EXN_CODE_PATH EXN_CODE_PATH;
+EXN_CODE_PATH *ExnFollowCode(const EXN_CODE_IMAGE *image, const UCHAR *entry);
+const UCHAR   *ExnFindInPath(const EXN_CODE_PATH *path, const USHORT *sequence, ULONG sequenceLength);
+const UCHAR   *ExnFindCalledInPath(const EXN_CODE_PATH *path, EXN_ROUTINE_TEST isWanted);
+
+/* Text in fixed buffers and registry keys by name (exntos_helpers.c).
+   Lengths are in characters, without the NUL. */
+ULONG    ExnWideLength(const WCHAR *text);
+BOOLEAN  ExnWideEqualCaseless(const WCHAR *first, ULONG firstLength, const WCHAR *second, ULONG secondLength);
+LONG     ExnWideFindCaseless(const WCHAR *text, ULONG textLength, const WCHAR *part);   /* its offset, -1: not there */
+/* Appends to `buffer`, which holds `*used` characters of `capacity`, and
+   ends it with a NUL; FALSE, with nothing appended, when it does not fit. */
+BOOLEAN  ExnAppendText(WCHAR *buffer, ULONG capacity, ULONG *used, const WCHAR *text, ULONG length);
+BOOLEAN  ExnAppendDecimal(WCHAR *buffer, ULONG capacity, ULONG *used, ULONG number);
+void     ExnInitializeAttributes(OBJECT_ATTRIBUTES *attributes, UNICODE_STRING *name, HANDLE root);
+NTSTATUS ExnOpenKey(HANDLE *key, const WCHAR *path, ULONG desiredAccess);
+BOOLEAN  ExnReadDword(HANDLE key, const WCHAR *valueName, ULONG *value);
 
 /* Binding the drivers built for Windows XP to Windows XP's routines where a
    routine of the same name does something else on Windows 2000
@@ -878,6 +985,23 @@ void    ExnBindLoadedXpDrivers(void);
 ULONG   ExnBindXpWmiProvider(PVOID imageBase, ULONG imageSize);         /* exntos_wmiprovider.c */
 ULONG   ExnBindXpStartIo(PVOID imageBase, ULONG imageSize);             /* exntos_startio.c     */
 ULONG   ExnBindXpHidMinidriver(PVOID imageBase, ULONG imageSize);       /* exntos_hidclass.c    */
+ULONG   ExnBindXpVideoMiniport(PVOID imageBase, ULONG imageSize);       /* exntos_dualview.c    */
+
+/* A change of the desktop's displays with DualView: win32k.sys's side of it
+   (exntos_displaychange.c; everything at PASSIVE_LEVEL) ... */
+void    ExnBindWindowManager(PVOID imageBase, ULONG imageSize);         /* win32k.sys has been loaded */
+BOOLEAN ExnIsChangingDisplays(void);                    /* the current thread is making such a change  */
+/* `graphicsDevice` is win32k.sys's record of a display
+   (IOCTL_VIDEO_INIT_WIN32K_CALLBACKS). Both only inside a change. */
+void    ExnReadDisplayModesAgain(PVOID graphicsDevice); /* its list of modes                           */
+void    ExnTurnDisplayOff(PVOID graphicsDevice);
+/* ... and the adapters' (exntos_dualview.c). `displayKey` is the path of a
+   display's registry key. */
+BOOLEAN ExnDualViewHasAdapters(void);
+void    ExnDualViewChangeBegins(BOOLEAN isFirst);       /* isFirst: Windows starts, nothing is shown   */
+void    ExnDualViewDisplayAsked(const WCHAR *displayKey, ULONG *isAttached);
+void    ExnDualViewChangeFailed(void);                  /* the former desktop comes back               */
+ULONG   ExnDualViewDisplaySetUp(const WCHAR *displayKey);       /* the number of its adapter's division */
 
 /* Windows XP's WMI callback contract for the drivers built for Windows XP
    (exntos_wmiprovider.c): DriverEntry, once. */

@@ -24,9 +24,21 @@
  *                            read: inside one of its sections that the
  *                            kernel keeps
  *   ExnFindSequence          where an instruction sequence is in a routine
+ *   ExnHasSequence           whether it is there
+ *   ExnAddressInSequence     the address one of its instructions has
  *   ExnCallTarget            the routine a call instruction there calls
  *   ExnFindCalledRoutine     the routine, of all those a routine calls,
  *                            that a given test recognizes
+ *   ExnFollowCode            the instructions of a routine as they run,
+ *                            through every jump; ExnFindInPath and
+ *                            ExnFindCalledInPath look for the same there
+ *
+ * Most of Windows 2000's drivers have the instructions of a routine one
+ * after the other, and the first group is enough. win32k.sys comes in two
+ * kinds: Service Pack 4's own has been rearranged by how often each path is
+ * taken, so that the paths seldom taken lie far from the others and the
+ * jumps between them have another form; a later one has not. In the order in
+ * which they run, both have the same instructions.
  *
  * All of it runs at PASSIVE_LEVEL -- from DriverEntry or from the kernel's
  * load-image notification -- so a pageable section of the image may be read
@@ -123,6 +135,22 @@ LONG ExnFindSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG lengt
     return EXN_SEQUENCE_NOT_FOUND;
 }
 
+BOOLEAN ExnHasSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
+                       ULONG sequenceLength)
+{
+    return ExnFindSequence(image, code, length, sequence, sequenceLength) != EXN_SEQUENCE_NOT_FOUND;
+}
+
+UCHAR *ExnAddressInSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
+                            ULONG sequenceLength, ULONG offset)
+{
+    LONG found = ExnFindSequence(image, code, length, sequence, sequenceLength);
+    UCHAR *address;
+    if (found == EXN_SEQUENCE_NOT_FOUND) return NULL;
+    address = *(UCHAR *const *)(code + found + offset);
+    return address >= image->Base && address < image->Base + image->Size ? address : NULL;
+}
+
 const UCHAR *ExnCallTarget(const EXN_CODE_IMAGE *image, const UCHAR *call)
 {
     const UCHAR *target;
@@ -139,6 +167,190 @@ const UCHAR *ExnFindCalledRoutine(const EXN_CODE_IMAGE *image, const UCHAR *code
     for (offset = 0; offset < readable; offset++) {
         const UCHAR *target = ExnCallTarget(image, code + offset);
         if (target != NULL && isWanted(image, target)) return target;
+    }
+    return NULL;
+}
+
+/*----------------------------------------------------------------------------
+ * Following code.
+ *--------------------------------------------------------------------------*/
+/* What follows an opcode, for the one-byte opcodes and those after 0Fh: a
+   ModR/M byte (M), an immediate value or displacement of one (B), two (W) or
+   four bytes (D; two after an operand-size prefix), of another length (S,
+   below), or nothing (N). P is a prefix, U an instruction no compiler
+   writes. */
+enum { N, M, B, W, D, MB, MD, S, P, U };
+static const UCHAR kOneByteOpcodes[256] = {
+/*        0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F */
+/* 0 */   M, M, M, M, B, D, N, N, M, M, M, M, B, D, N, S,
+/* 1 */   M, M, M, M, B, D, N, N, M, M, M, M, B, D, N, N,
+/* 2 */   M, M, M, M, B, D, P, N, M, M, M, M, B, D, P, N,
+/* 3 */   M, M, M, M, B, D, P, N, M, M, M, M, B, D, P, N,
+/* 4 */   N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N,
+/* 5 */   N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N,
+/* 6 */   N, N, M, M, P, P, P, U, D, MD,B, MB,N, N, N, N,
+/* 7 */   B, B, B, B, B, B, B, B, B, B, B, B, B, B, B, B,
+/* 8 */   MB,MD,MB,MB,M, M, M, M, M, M, M, M, M, M, M, M,
+/* 9 */   N, N, N, N, N, N, N, N, N, N, U, N, N, N, N, N,
+/* A */   S, S, S, S, N, N, N, N, B, D, N, N, N, N, N, N,
+/* B */   B, B, B, B, B, B, B, B, D, D, D, D, D, D, D, D,
+/* C */   MB,MB,W, N, M, M, MB,MD,S, N, W, N, N, B, N, N,
+/* D */   M, M, M, M, B, B, N, N, M, M, M, M, M, M, M, M,
+/* E */   B, B, B, B, B, B, B, B, S, S, U, B, N, N, N, N,
+/* F */   P, U, P, P, N, N, S, S, N, N, N, N, N, N, M, M
+};
+static const UCHAR kTwoByteOpcodes[256] = {
+/*        0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F */
+/* 0 */   M, M, M, M, U, N, N, N, N, N, U, N, U, M, N, MB,
+/* 1 */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, M,
+/* 2 */   M, M, M, M, U, U, U, U, M, M, M, M, M, M, M, M,
+/* 3 */   N, N, N, N, N, N, U, U, U, U, U, U, U, U, U, U,
+/* 4 */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, M,
+/* 5 */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, M,
+/* 6 */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, M,
+/* 7 */   MB,MB,MB,MB,M, M, M, N, U, U, U, U, U, U, M, M,
+/* 8 */   S, S, S, S, S, S, S, S, S, S, S, S, S, S, S, S,
+/* 9 */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, M,
+/* A */   N, N, N, M, MB,M, U, U, N, N, N, M, MB,M, M, M,
+/* B */   M, M, M, M, M, M, M, M, U, U, MB,M, M, M, M, M,
+/* C */   M, M, MB,M, MB,MB,MB,M, N, N, N, N, N, N, N, N,
+/* D */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, M,
+/* E */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, M,
+/* F */   M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, U
+};
+#define LONGEST_INSTRUCTION             15
+
+/* The bytes of a ModR/M operand: the byte itself, a scaled index byte, a
+   displacement. */
+static ULONG OperandBytes(const UCHAR *modRm)
+{
+    ULONG mode = modRm[0] >> 6, base = modRm[0] & 7, bytes = 1;
+    if (mode == 3) return bytes;                            /* a register */
+    if (base == 4) {
+        base = modRm[1] & 7;
+        bytes++;
+    }
+    if (mode == 1) return bytes + 1;
+    return mode == 2 || base == 5 ? bytes + 4 : bytes;
+}
+
+/* The length of the 32-bit instruction at `code`, of which LONGEST_
+   INSTRUCTION bytes can be read; 0 for one no compiler writes. */
+static ULONG InstructionLength(const UCHAR *code)
+{
+    ULONG length = 0, word = 4;
+    UCHAR opcode, form;
+
+    while (kOneByteOpcodes[code[length]] == P) {
+        if (code[length] == 0x66) word = 2;
+        if (++length > 4) return 0;
+    }
+    opcode = code[length++];
+    form = kOneByteOpcodes[opcode];
+    if (opcode == 0x0F) {
+        opcode = code[length++];
+        form = kTwoByteOpcodes[opcode];
+        if (form == S) return length + 4;                   /* a conditional jump, near */
+    }
+    switch (form) {
+    case N:  return length;
+    case B:  return length + 1;
+    case W:  return length + 2;
+    case D:  return length + word;
+    case M:  return length + OperandBytes(code + length);
+    case MB: return length + OperandBytes(code + length) + 1;
+    case MD: return length + OperandBytes(code + length) + word;
+    case S:
+        if (opcode >= 0xA0 && opcode <= 0xA3) return length + 4;        /* mov with an address */
+        if (opcode == 0xE8 || opcode == 0xE9) return length + 4;        /* call, jump          */
+        if (opcode == 0xC8) return length + 3;                          /* enter               */
+        /* F6h, F7h: test, with a value; not, neg, mul, imul, div, idiv, without */
+        if ((code[length] & 0x38) > 0x08) return length + OperandBytes(code + length);
+        return length + OperandBytes(code + length) + (opcode == 0xF6 ? 1 : word);
+    default: return 0;
+    }
+}
+
+#define PATH_INSTRUCTIONS               512
+#define PATH_VISITED_SLOTS              1024                /* a power of two */
+#define CODE_PATH_POOL_TAG              0x63507845UL        /* "ExPc" (shown reversed in pool dumps) */
+
+struct _EXN_CODE_PATH {
+    EXN_CODE_IMAGE Image;
+    ULONG          Count;
+    const UCHAR   *Instructions[PATH_INSTRUCTIONS];
+    ULONG          PendingCount;                            /* targets of conditional jumps not followed yet */
+    const UCHAR   *Pending[PATH_INSTRUCTIONS];
+    const UCHAR   *Visited[PATH_VISITED_SLOTS];             /* a hash table of Instructions */
+};
+
+/* FALSE when the path has the instruction already. */
+static BOOLEAN AddToPath(EXN_CODE_PATH *path, const UCHAR *code)
+{
+    ULONG slot = ((ULONG)(ULONG_PTR)code * 0x9E3779B1UL) >> 22;
+    while (path->Visited[slot] != NULL) {
+        if (path->Visited[slot] == code) return FALSE;
+        slot = (slot + 1) % PATH_VISITED_SLOTS;
+    }
+    path->Visited[slot] = code;
+    path->Instructions[path->Count++] = code;
+    return TRUE;
+}
+
+EXN_CODE_PATH *ExnFollowCode(const EXN_CODE_IMAGE *image, const UCHAR *entry)
+{
+    EXN_CODE_PATH *path = (EXN_CODE_PATH *)ExAllocatePoolWithTag(PAGED_POOL, sizeof(*path), CODE_PATH_POOL_TAG);
+    const UCHAR *code = entry;
+
+    if (path == NULL) return NULL;
+    memset(path, 0, sizeof(*path));
+    path->Image = *image;
+    for (;;) {
+        ULONG length = 0;
+        if (path->Count == PATH_INSTRUCTIONS) break;
+        if (ReadableCodeBytes(image, code, LONGEST_INSTRUCTION) == LONGEST_INSTRUCTION) length = InstructionLength(code);
+        if (length != 0 && AddToPath(path, code)) {
+            const UCHAR *next = code + length, *target = NULL;
+            BOOLEAN isEnd = FALSE;
+            if (code[0] == 0xE9) target = next + *(const LONG *)(code + 1);
+            else if (code[0] == 0xEB) target = next + (signed char)code[1];
+            if (target != NULL) {
+                code = target;
+                continue;
+            }
+            /* ret, ret n; int 3; a jump through a register or a table */
+            isEnd = code[0] == 0xC3 || code[0] == 0xC2 || code[0] == 0xCC || (code[0] == 0xFF && (code[1] & 0x38) == 0x20);
+            if ((code[0] >= 0x70 && code[0] <= 0x7F) || (code[0] >= 0xE0 && code[0] <= 0xE3))
+                target = next + (signed char)code[1];
+            else if (code[0] == 0x0F && code[1] >= 0x80 && code[1] <= 0x8F)
+                target = next + *(const LONG *)(code + 2);
+            if (target != NULL) path->Pending[path->PendingCount++] = target;     /* at most one per instruction */
+            if (!isEnd) {
+                code = next;
+                continue;
+            }
+        }
+        if (path->PendingCount == 0) break;
+        code = path->Pending[--path->PendingCount];
+    }
+    return path;
+}
+
+const UCHAR *ExnFindInPath(const EXN_CODE_PATH *path, const USHORT *sequence, ULONG sequenceLength)
+{
+    ULONG index;
+    for (index = 0; index < path->Count; index++)
+        if (ExnFindSequence(&path->Image, path->Instructions[index], sequenceLength, sequence, sequenceLength) == 0)
+            return path->Instructions[index];
+    return NULL;
+}
+
+const UCHAR *ExnFindCalledInPath(const EXN_CODE_PATH *path, EXN_ROUTINE_TEST isWanted)
+{
+    ULONG index;
+    for (index = 0; index < path->Count; index++) {
+        const UCHAR *target = ExnCallTarget(&path->Image, path->Instructions[index]);
+        if (target != NULL && isWanted(&path->Image, target)) return target;
     }
     return NULL;
 }

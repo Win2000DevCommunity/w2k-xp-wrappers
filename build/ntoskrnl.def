@@ -26,6 +26,7 @@ IoCreateDevice@28
 IoDeleteDevice@4
 @IofCompleteRequest@8
 memcpy
+memmove
 memset
 _except_handler3
 ExEnumHandleTable@16
@@ -162,3 +163,16 @@ IoDetachDevice@4
 IoSetDeviceInterfaceState@8
 PoRequestPowerIrp@24
 RtlFreeUnicodeString@4
+; DualView: a display's link, device map line, registry key and requests
+; (exntos_dualview.c)
+IoBuildDeviceIoControlRequest@36
+IoCreateSymbolicLink@8
+IoDeleteSymbolicLink@4
+IoGetDeviceObjectPointer@16
+PoStartNextPowerIrp@4
+RtlCreateRegistryKey@8
+RtlDeleteRegistryValue@12
+RtlQueryRegistryValues@20
+RtlWriteRegistryValue@24
+ZwEnumerateValueKey@24
+ZwQueryInformationFile@20

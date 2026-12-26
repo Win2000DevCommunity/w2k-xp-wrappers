@@ -141,3 +141,6 @@ FindWindowExW@16
 CreateDialogIndirectParamW@20
 CreateDialogParamW@20
 GetClassNameA@12
+ChangeDisplaySettingsExW@20
+EnumDisplayMonitors@16
+GetMonitorInfoW@8

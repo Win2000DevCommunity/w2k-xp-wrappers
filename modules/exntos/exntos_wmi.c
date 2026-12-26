@@ -146,29 +146,6 @@ static PVOID      g_bridgeFileObject;   /* the bridge's open device     */
 static PVOID      g_pendingNextIrp;     /* its NEXT, while nothing waits */
 static ULONG      g_nextRequestId = 1;
 
-/*----------------------------------------------------------------------------
- * Lists.
- *--------------------------------------------------------------------------*/
-static void InitializeListHead(LIST_ENTRY *head) { head->Flink = head->Blink = head; }
-static BOOLEAN IsListEmpty(const LIST_ENTRY *head) { return head->Flink == head; }
-
-static void InsertTailList(LIST_ENTRY *head, LIST_ENTRY *entry)
-{
-    entry->Flink = head;
-    entry->Blink = head->Blink;
-    head->Blink->Flink = entry;
-    head->Blink = entry;
-}
-
-static void RemoveEntryList(LIST_ENTRY *entry)
-{
-    entry->Blink->Flink = entry->Flink;
-    entry->Flink->Blink = entry->Blink;
-    entry->Flink = entry->Blink = entry;
-}
-
-#define CONTAINING_RECORD(address, type, field) ((type *)((UCHAR *)(address) - (ULONG_PTR)&((type *)0)->field))
-
 static BOOLEAN GuidsEqual(const EXWMIBRIDGE_GUID *left, const EXWMIBRIDGE_GUID *right)
 {
     const ULONG *a = (const ULONG *)left, *b = (const ULONG *)right;

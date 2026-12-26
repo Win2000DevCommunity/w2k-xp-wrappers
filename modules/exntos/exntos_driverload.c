@@ -227,25 +227,6 @@ static BOOLEAN IsLegacyDriver(const UCHAR *driverObject)
     return (*(const ULONG *)(driverObject + DRIVER_OBJECT_FLAGS) & DRVO_LEGACY_DRIVER_FLAG) != 0;
 }
 
-static void InitializeKernelAttributes(OBJECT_ATTRIBUTES *attributes, UNICODE_STRING *name)
-{
-    attributes->Length = sizeof(*attributes);
-    attributes->RootDirectory = NULL;
-    attributes->ObjectName = name;
-    attributes->Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
-    attributes->SecurityDescriptor = NULL;
-    attributes->SecurityQualityOfService = NULL;
-}
-
-static BOOLEAN AppendCharacters(WCHAR *buffer, ULONG capacity, ULONG *used, const WCHAR *text, ULONG length)
-{
-    ULONG index;
-    if (*used + length > capacity) return FALSE;
-    for (index = 0; index < length; index++) buffer[*used + index] = text[index];
-    *used += length;
-    return TRUE;
-}
-
 /* The driver object of the service whose key `serviceKeyPath` names, found
    as Windows 2000's NtUnloadDriver finds it (IopGetDriverNameFromKeyNode):
    the key's ObjectName value, or "\Driver\" -- "\FileSystem\" for a file
@@ -260,7 +241,7 @@ static PVOID ReferenceDriverOfService(UNICODE_STRING *serviceKeyPath, UCHAR *wor
     PVOID driverObject = NULL;
     BOOLEAN named = FALSE;
 
-    InitializeKernelAttributes(&attributes, serviceKeyPath);
+    ExnInitializeAttributes(&attributes, serviceKeyPath, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&key, KEY_READ_ACCESS, &attributes))) return NULL;
     /* KEY_VALUE_PARTIAL_INFORMATION: Type at +4, DataLength at +8, Data at +12. */
     RtlInitUnicodeString(&valueName, L"ObjectName");
@@ -270,7 +251,7 @@ static PVOID ReferenceDriverOfService(UNICODE_STRING *serviceKeyPath, UCHAR *wor
         ULONG characters = *(ULONG *)(work + 8) / sizeof(WCHAR);
         const WCHAR *text = (const WCHAR *)(work + 12);
         while (characters > 0 && text[characters - 1] == 0) characters--;
-        named = characters != 0 && AppendCharacters(driverName, DRIVER_NAME_CHARACTERS, &used, text, characters);
+        named = characters != 0 && ExnAppendText(driverName, DRIVER_NAME_CHARACTERS, &used, text, characters);
     } else {
         ULONG type = 0;
         RtlInitUnicodeString(&valueName, L"Type");
@@ -283,11 +264,9 @@ static PVOID ReferenceDriverOfService(UNICODE_STRING *serviceKeyPath, UCHAR *wor
             prefix = (type == SERVICE_FILE_SYSTEM_DRIVER_TYPE || type == SERVICE_RECOGNIZER_DRIVER_TYPE)
                    ? L"\\FileSystem\\" : L"\\Driver\\";
             if (NT_SUCCESS(ZwQueryKey(key, KEY_BASIC_INFORMATION_CLASS, work, KEY_QUERY_BYTES, &resultLength))) {
-                ULONG prefixLength = 0;
-                while (prefix[prefixLength] != 0) prefixLength++;
-                named = AppendCharacters(driverName, DRIVER_NAME_CHARACTERS, &used, prefix, prefixLength) &&
-                        AppendCharacters(driverName, DRIVER_NAME_CHARACTERS, &used, (const WCHAR *)(work + 0x10),
-                                         *(ULONG *)(work + 0x0C) / sizeof(WCHAR));
+                named = ExnAppendText(driverName, DRIVER_NAME_CHARACTERS, &used, prefix, ExnWideLength(prefix)) &&
+                        ExnAppendText(driverName, DRIVER_NAME_CHARACTERS, &used, (const WCHAR *)(work + 0x10),
+                                      *(ULONG *)(work + 0x0C) / sizeof(WCHAR));
             }
         }
     }

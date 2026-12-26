@@ -439,3 +439,4 @@ CreateActCtxW@4
 ActivateActCtx@8
 DeactivateActCtx@8
 ReleaseActCtx@4
+QueryDosDeviceW@12

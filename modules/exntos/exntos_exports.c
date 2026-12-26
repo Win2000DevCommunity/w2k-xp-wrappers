@@ -426,6 +426,7 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCheckForDeviceExistence",     (PVOID)ExnVideoPortCheckForDeviceExistence,     NULL, ExnVideoPortLayoutKnown },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortClearEvent",                  (PVOID)ExnVideoPortClearEvent,                  NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCreateEvent",                 (PVOID)ExnVideoPortCreateEvent,                 NULL },
+    { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCreateSecondaryDisplay",      (PVOID)ExnVideoPortCreateSecondaryDisplay,      NULL, ExnDualViewAvailable },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortCreateSpinLock",              (PVOID)ExnVideoPortCreateSpinLock,              NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortDeleteEvent",                 (PVOID)ExnVideoPortDeleteEvent,                 NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortDeleteSpinLock",              (PVOID)ExnVideoPortDeleteSpinLock,              NULL },
@@ -999,6 +1000,9 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
        DriverEntry reads them (exntos_drivercompat.c). */
     ExnApplyDriverSettings(fullImageName, imageInfo->ImageBase, imageInfo->ImageSize);
     if (fullImageName == NULL || fullImageName->Buffer == NULL) return;
+    /* Windows XP's steps in a change of the desktop's displays
+       (exntos_displaychange.c). */
+    if (PathNamesFile(fullImageName, "win32k.sys")) ExnBindWindowManager(imageInfo->ImageBase, imageInfo->ImageSize);
     for (index = 0; index < LIBRARY_COUNT; index++)
         if (PathNamesFile(fullImageName, g_libraries[index].FileName)) break;
     if (index == LIBRARY_COUNT) return;
@@ -1078,5 +1082,38 @@ BOOLEAN ExnIsPublishedKernelExport(const char *name)
             continue;
         if (CompareExportNames(entry->Name, name) == 0) return TRUE;
     }
+    return FALSE;
+}
+
+static BOOLEAN IsPublishedInLibrary(ULONG index, const char *libraryFileName)
+{
+    ULONG library;
+    if (!g_entryPublished[index]) return FALSE;
+    for (library = 0; library < LIBRARY_COUNT; library++)
+        if (g_libraries[library].Module == g_xpKernelExports[index].Module)
+            return CompareExportNames(g_libraries[library].FileName, libraryFileName) == 0;
+    return FALSE;
+}
+
+/* The routine this driver published as `name` in a driver library's table,
+   or NULL. */
+PVOID ExnFindPublishedRoutine(const char *libraryFileName, const char *name)
+{
+    ULONG index;
+    for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++)
+        if (IsPublishedInLibrary(index, libraryFileName) && CompareExportNames(g_xpKernelExports[index].Name, name) == 0)
+            return g_xpKernelExports[index].Routine;
+    return NULL;
+}
+
+/* Whether a driver image imports one of the names this driver published in a
+   driver library's table -- names the library of Windows 2000 does not have,
+   so that the driver was built for a later Windows. */
+BOOLEAN ExnImageImportsPublishedName(PVOID imageBase, ULONG imageSize, const char *libraryFileName)
+{
+    ULONG index;
+    for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++)
+        if (IsPublishedInLibrary(index, libraryFileName) && g_xpKernelExports[index].Routine != NULL &&
+            ExnImageImports(imageBase, imageSize, g_xpKernelExports[index].Routine)) return TRUE;
     return FALSE;
 }

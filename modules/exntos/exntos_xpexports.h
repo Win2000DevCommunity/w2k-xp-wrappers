@@ -235,4 +235,8 @@ BOOLEAN   __stdcall ExnVideoPortCheckForDeviceExistence(PVOID hwDeviceExtension,
 NTSTATUS  __stdcall ExnVideoPortRegisterBugcheckCallback(PVOID hwDeviceExtension, ULONG bugcheckCode, PVOID callback,
                                                          ULONG bugcheckDataSize);
 
+/* exntos_dualview.c */
+ULONG     __stdcall ExnVideoPortCreateSecondaryDisplay(PVOID hwDeviceExtension, PVOID *secondaryDeviceExtension,
+                                                       ULONG flags);
+
 #endif /* EXNTOS_XPEXPORTS_H */

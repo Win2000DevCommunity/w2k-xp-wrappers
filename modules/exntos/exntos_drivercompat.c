@@ -131,8 +131,6 @@
 #define VERSION_STRING_HEADER_BYTES     6
 #define VERSION_TEXT_TYPE               1
 
-__declspec(dllimport) WCHAR __stdcall RtlUpcaseUnicodeChar(WCHAR character);
-
 /*----------------------------------------------------------------------------
  * The settings.
  *--------------------------------------------------------------------------*/
@@ -158,15 +156,8 @@ static const EXN_DRIVER_SETTING kDriverSettings[] = {
 #define DRIVER_SETTING_COUNT (sizeof(kDriverSettings) / sizeof(kDriverSettings[0]))
 
 /*----------------------------------------------------------------------------
- * Text helpers (UTF-16, upper case compared as the kernel's tables have it).
+ * Helpers.
  *--------------------------------------------------------------------------*/
-static ULONG WideLength(const WCHAR *text)
-{
-    ULONG length = 0;
-    while (text[length] != 0) length++;
-    return length;
-}
-
 /* Whether `count` bytes at both addresses are the same. */
 static BOOLEAN BytesEqual(const void *first, const void *second, ULONG count)
 {
@@ -174,24 +165,6 @@ static BOOLEAN BytesEqual(const void *first, const void *second, ULONG count)
     while (count-- != 0)
         if (*left++ != *right++) return FALSE;
     return TRUE;
-}
-
-static BOOLEAN WideEqualCaseless(const WCHAR *first, ULONG firstLength, const WCHAR *second, ULONG secondLength)
-{
-    ULONG index;
-    if (firstLength != secondLength) return FALSE;
-    for (index = 0; index < firstLength; index++)
-        if (RtlUpcaseUnicodeChar(first[index]) != RtlUpcaseUnicodeChar(second[index])) return FALSE;
-    return TRUE;
-}
-
-static BOOLEAN WideContainsCaseless(const WCHAR *text, ULONG textLength, const WCHAR *part)
-{
-    ULONG partLength = WideLength(part), start;
-    if (partLength == 0 || partLength > textLength) return FALSE;
-    for (start = 0; start + partLength <= textLength; start++)
-        if (WideEqualCaseless(text + start, partLength, part, partLength)) return TRUE;
-    return FALSE;
 }
 
 /* The last component of a path ("\SystemRoot\System32\Drivers\klif.sys" ->
@@ -202,31 +175,6 @@ static const WCHAR *FileNameOfPath(const WCHAR *path, ULONG pathLength, ULONG *f
     while (start > 0 && path[start - 1] != '\\' && path[start - 1] != '/') start--;
     *fileLength = pathLength - start;
     return path + start;
-}
-
-static BOOLEAN AppendText(WCHAR *buffer, ULONG capacity, ULONG *used, const WCHAR *text, ULONG length)
-{
-    ULONG index;
-    if (*used + length + 1 > capacity) return FALSE;
-    for (index = 0; index < length; index++) buffer[*used + index] = text[index];
-    *used += length;
-    buffer[*used] = 0;
-    return TRUE;
-}
-
-static BOOLEAN AppendDecimal(WCHAR *buffer, ULONG capacity, ULONG *used, ULONG number)
-{
-    WCHAR digits[10];
-    ULONG count = 0;
-    do {
-        digits[count++] = (WCHAR)('0' + number % 10);
-        number /= 10;
-    } while (number != 0);
-    while (count != 0) {
-        WCHAR digit = digits[--count];
-        if (!AppendText(buffer, capacity, used, &digit, 1)) return FALSE;
-    }
-    return TRUE;
 }
 
 /*----------------------------------------------------------------------------
@@ -265,7 +213,7 @@ static BOOLEAN ImageContainsWideText(const EXN_IMAGE_VIEW *view, const WCHAR *te
     const UCHAR *file = view->Base + view->NtHeaders + NT_FILE_HEADER;
     ULONG sections = *(const USHORT *)(file + FILE_NUMBER_OF_SECTIONS);
     ULONG table = view->NtHeaders + NT_OPTIONAL_HEADER + *(const USHORT *)(file + FILE_SIZE_OF_OPTIONAL_HEADER);
-    ULONG textBytes = WideLength(text) * sizeof(WCHAR), index;
+    ULONG textBytes = ExnWideLength(text) * sizeof(WCHAR), index;
 
     if (textBytes == 0 || !InsideImage(view, table, sections * SECTION_HEADER_BYTES)) return FALSE;
     for (index = 0; index < sections; index++) {
@@ -337,7 +285,7 @@ static BOOLEAN FindVersionResource(const EXN_IMAGE_VIEW *view, const UCHAR **dat
 static BOOLEAN VersionString(const UCHAR *data, ULONG dataLength, const WCHAR *key,
                              const WCHAR **value, ULONG *valueLength)
 {
-    ULONG keyBytes = (WideLength(key) + 1) * sizeof(WCHAR), position;
+    ULONG keyBytes = (ExnWideLength(key) + 1) * sizeof(WCHAR), position;
     for (position = VERSION_STRING_HEADER_BYTES; position + keyBytes <= dataLength; position += sizeof(WCHAR)) {
         ULONG valueStart, end;
         if (!BytesEqual(data + position, key, keyBytes)) continue;
@@ -359,16 +307,6 @@ static BOOLEAN VersionString(const UCHAR *data, ULONG dataLength, const WCHAR *k
 /*----------------------------------------------------------------------------
  * The registry: the services that load the image, their Parameters values.
  *--------------------------------------------------------------------------*/
-static void InitializeAttributes(OBJECT_ATTRIBUTES *attributes, UNICODE_STRING *name, HANDLE root)
-{
-    attributes->Length = sizeof(*attributes);
-    attributes->RootDirectory = root;
-    attributes->ObjectName = name;
-    attributes->Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
-    attributes->SecurityDescriptor = NULL;
-    attributes->SecurityQualityOfService = NULL;
-}
-
 /* A value read into `information` (KEY_VALUE_PARTIAL_INFORMATION: Type at +4,
    DataLength at +8, Data at +12); FALSE when absent or too large. */
 static BOOLEAN QueryValue(HANDLE key, const WCHAR *valueName, UCHAR *information, ULONG capacity)
@@ -399,11 +337,11 @@ static BOOLEAN ServiceLoadsFile(HANDLE serviceKey, const WCHAR *serviceName, con
         if (type != REG_SZ_TYPE && type != REG_EXPAND_SZ_TYPE) return FALSE;
         while (length > 0 && path[length - 1] == 0) length--;
         name = FileNameOfPath(path, length, &nameLength);
-        return WideEqualCaseless(name, nameLength, fileName, fileLength);
+        return ExnWideEqualCaseless(name, nameLength, fileName, fileLength);
     } else {
-        ULONG serviceLength = WideLength(serviceName);
-        return fileLength == serviceLength + 4 && WideEqualCaseless(fileName, serviceLength, serviceName, serviceLength) &&
-               WideEqualCaseless(fileName + serviceLength, 4, L".sys", 4);
+        ULONG serviceLength = ExnWideLength(serviceName);
+        return fileLength == serviceLength + 4 && ExnWideEqualCaseless(fileName, serviceLength, serviceName, serviceLength) &&
+               ExnWideEqualCaseless(fileName + serviceLength, 4, L".sys", 4);
     }
 }
 
@@ -418,7 +356,7 @@ static BOOLEAN ApplySetting(HANDLE serviceKey, const EXN_DRIVER_SETTING *setting
     BOOLEAN inForce;
 
     RtlInitUnicodeString(&name, PARAMETERS_SUBKEY_NAME);
-    InitializeAttributes(&attributes, &name, serviceKey);
+    ExnInitializeAttributes(&attributes, &name, serviceKey);
     if (!NT_SUCCESS(ZwCreateKey(&parametersKey, KEY_QUERY_AND_SET_RIGHTS, &attributes, 0, NULL,
                                 REG_OPTION_NON_VOLATILE_VALUE, &disposition)))
         return FALSE;
@@ -447,8 +385,8 @@ static BOOLEAN RecordHasSetting(const WCHAR *strings, ULONG characters, const WC
 {
     ULONG keyLength = SettingKeyLength(entry), at = 0;
     while (at < characters && strings[at] != 0) {
-        ULONG length = WideLength(strings + at);
-        if (SettingKeyLength(strings + at) == keyLength && WideEqualCaseless(strings + at, keyLength, entry, keyLength))
+        ULONG length = ExnWideLength(strings + at);
+        if (SettingKeyLength(strings + at) == keyLength && ExnWideEqualCaseless(strings + at, keyLength, entry, keyLength))
             return TRUE;
         at += length + 1;
     }
@@ -468,7 +406,7 @@ static void RecordSettings(const WCHAR *record, ULONG characters, WCHAR *merged,
     ULONG used = 0, at;
 
     RtlInitUnicodeString(&name, EXNTOS_SERVICE_KEY_PATH);
-    InitializeAttributes(&attributes, &name, NULL);
+    ExnInitializeAttributes(&attributes, &name, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&key, KEY_QUERY_AND_SET_RIGHTS, &attributes))) return;
     merged[0] = 0;
     if (QueryValue(key, DRIVER_SETTINGS_RECORD_VALUE, information, VALUE_INFORMATION_BYTES) &&
@@ -524,9 +462,9 @@ void ExnApplyDriverSettings(const UNICODE_STRING *fullImageName, PVOID imageBase
     /* The entries for this driver whose switch the image reads. */
     for (index = 0; index < DRIVER_SETTING_COUNT; index++) {
         const EXN_DRIVER_SETTING *setting = &kDriverSettings[index];
-        wanted[index] = WideContainsCaseless(company, companyLength, setting->Company) &&
-                        WideEqualCaseless(internalName, internalLength, setting->InternalName,
-                                          WideLength(setting->InternalName)) &&
+        wanted[index] = ExnWideFindCaseless(company, companyLength, setting->Company) >= 0 &&
+                        ExnWideEqualCaseless(internalName, internalLength, setting->InternalName,
+                                          ExnWideLength(setting->InternalName)) &&
                         ImageContainsWideText(&view, setting->ValueName);
         if (wanted[index]) applicable++;
     }
@@ -543,7 +481,7 @@ void ExnApplyDriverSettings(const UNICODE_STRING *fullImageName, PVOID imageBase
     record[0] = 0;
 
     RtlInitUnicodeString(&name, SERVICES_KEY_PATH);
-    InitializeAttributes(&attributes, &name, NULL);
+    ExnInitializeAttributes(&attributes, &name, NULL);
     if (NT_SUCCESS(ZwOpenKey(&servicesKey, KEY_ENUMERATE_RIGHTS, &attributes))) {
         for (serviceIndex = 0;; serviceIndex++) {
             /* KEY_BASIC_INFORMATION: LastWriteTime, TitleIndex, NameLength (+0x0C), Name (+0x10). */
@@ -561,7 +499,7 @@ void ExnApplyDriverSettings(const UNICODE_STRING *fullImageName, PVOID imageBase
             serviceName[nameLength] = 0;
 
             RtlInitUnicodeString(&subkeyName, serviceName);
-            InitializeAttributes(&attributes, &subkeyName, servicesKey);
+            ExnInitializeAttributes(&attributes, &subkeyName, servicesKey);
             if (!NT_SUCCESS(ZwOpenKey(&serviceKey, KEY_QUERY_AND_CREATE_RIGHTS, &attributes))) continue;
             if (ServiceLoadsFile(serviceKey, serviceName, fileName, fileLength, valueInformation)) {
                 for (index = 0; index < DRIVER_SETTING_COUNT; index++) {
@@ -569,12 +507,12 @@ void ExnApplyDriverSettings(const UNICODE_STRING *fullImageName, PVOID imageBase
                     ULONG before = recordCharacters;
                     if (!wanted[index] || !ApplySetting(serviceKey, setting, valueInformation)) continue;
                     /* "service\value=data", NUL-terminated within the record. */
-                    if (!AppendText(record, RECORD_CHARACTERS, &recordCharacters, serviceName, nameLength) ||
-                        !AppendText(record, RECORD_CHARACTERS, &recordCharacters, L"\\", 1) ||
-                        !AppendText(record, RECORD_CHARACTERS, &recordCharacters, setting->ValueName,
-                                    WideLength(setting->ValueName)) ||
-                        !AppendText(record, RECORD_CHARACTERS, &recordCharacters, L"=", 1) ||
-                        !AppendDecimal(record, RECORD_CHARACTERS, &recordCharacters, setting->Data) ||
+                    if (!ExnAppendText(record, RECORD_CHARACTERS, &recordCharacters, serviceName, nameLength) ||
+                        !ExnAppendText(record, RECORD_CHARACTERS, &recordCharacters, L"\\", 1) ||
+                        !ExnAppendText(record, RECORD_CHARACTERS, &recordCharacters, setting->ValueName,
+                                    ExnWideLength(setting->ValueName)) ||
+                        !ExnAppendText(record, RECORD_CHARACTERS, &recordCharacters, L"=", 1) ||
+                        !ExnAppendDecimal(record, RECORD_CHARACTERS, &recordCharacters, setting->Data) ||
                         recordCharacters + 2 > RECORD_CHARACTERS) {
                         recordCharacters = before;              /* the record is full: keep what fits */
                         record[recordCharacters] = 0;

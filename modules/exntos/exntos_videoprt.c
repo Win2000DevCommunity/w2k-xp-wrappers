@@ -457,9 +457,11 @@ void __stdcall ExnVideoPortReleaseCommonBuffer(PVOID hwDeviceExtension, VP_DMA_A
  *==========================================================================*/
 static BOOLEAN g_videoPortLayoutKnown;
 
-/* The extension of the device a miniport's HwDeviceExtension belongs to, or
-   NULL when it does not look like one of Windows 2000's video port devices. */
-static UCHAR *DeviceExtensionOf(PVOID hwDeviceExtension)
+/* videoprt.sys's extension of the adapter a miniport's HwDeviceExtension
+   belongs to -- a DualView display's leads to its adapter's
+   (exntos_dualview.c) --, or NULL when it does not look like one of Windows
+   2000's video port devices. */
+UCHAR *ExnVideoPortAdapterDataOf(PVOID hwDeviceExtension)
 {
     UCHAR *fdoExtension, *functionalDevice, *physicalDevice;
     if (!g_videoPortLayoutKnown || hwDeviceExtension == NULL) return NULL;
@@ -479,7 +481,7 @@ static UCHAR *DeviceExtensionOf(PVOID hwDeviceExtension)
 
 VP_DMA_ADAPTER *__stdcall ExnVideoPortGetDmaAdapter(PVOID hwDeviceExtension, VP_DEVICE_DESCRIPTION *description)
 {
-    UCHAR *fdoExtension = DeviceExtensionOf(hwDeviceExtension);
+    UCHAR *fdoExtension = ExnVideoPortAdapterDataOf(hwDeviceExtension);
     VP_DMA_ADAPTER *adapter;
     DEVICE_DESCRIPTION deviceDescription;
     PVOID physicalDevice;
@@ -522,27 +524,16 @@ void __stdcall ExnVideoPortPutDmaAdapter(PVOID hwDeviceExtension, VP_DMA_ADAPTER
 
 ULONG __stdcall ExnVideoPortFlushRegistry(PVOID hwDeviceExtension)
 {
-    UCHAR *fdoExtension = DeviceExtensionOf(hwDeviceExtension);
     const WCHAR *registryPath;
-    UNICODE_STRING keyName;
-    OBJECT_ATTRIBUTES attributes;
     HANDLE key;
 
-    if (fdoExtension == NULL) return NO_ERROR_VALUE;    /* Windows XP answers NO_ERROR whatever happens */
-    registryPath = *(const WCHAR **)(fdoExtension + W2K_FDO_DRIVER_REGISTRY_PATH);
-    if (registryPath == NULL) return NO_ERROR_VALUE;
-    RtlInitUnicodeString(&keyName, registryPath);
-    attributes.Length = sizeof(attributes);
-    attributes.RootDirectory = NULL;
-    attributes.ObjectName = &keyName;
-    attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
-    attributes.SecurityDescriptor = NULL;
-    attributes.SecurityQualityOfService = NULL;
-    if (NT_SUCCESS(ZwOpenKey(&key, KEY_READ_WRITE_ACCESS, &attributes))) {
+    if (ExnVideoPortAdapterDataOf(hwDeviceExtension) == NULL) return NO_ERROR_VALUE;
+    registryPath = ExnVideoPortRegistryPathOf(hwDeviceExtension);
+    if (registryPath != NULL && NT_SUCCESS(ExnOpenKey(&key, registryPath, KEY_READ_WRITE_ACCESS))) {
         ZwFlushKey(key);
         ZwClose(key);
     }
-    return NO_ERROR_VALUE;
+    return NO_ERROR_VALUE;                          /* Windows XP's answer, whatever happened */
 }
 
 /* Whether the PCI device at bus / slot matches, by Windows XP's
@@ -599,7 +590,7 @@ BOOLEAN __stdcall ExnVideoPortCheckForDeviceExistence(PVOID hwDeviceExtension, U
                                                       UCHAR revisionId, USHORT subVendorId, USHORT subSystemId,
                                                       ULONG flags)
 {
-    UCHAR *fdoExtension = DeviceExtensionOf(hwDeviceExtension);
+    UCHAR *fdoExtension = ExnVideoPortAdapterDataOf(hwDeviceExtension);
     if (fdoExtension == NULL) return FALSE;
     if (*(ULONG *)(fdoExtension + W2K_FDO_FLAGS) & W2K_FDO_LEGACY_DRIVER) return FALSE;
     return PciDeviceIsPresent(vendorId, deviceId, revisionId, subVendorId, subSystemId, flags);
@@ -642,6 +633,7 @@ void ExnLearnVideoPortLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_L
         ExnFindSequence(library, setRegistry, 0x60, EXN_SEQUENCE(kReadExtensionIntoEsi)) >= 0 &&
         ExnFindSequence(library, setRegistry, 0x60, EXN_SEQUENCE(kPushRegistryPath)) >= 0 &&
         ExnFindSequence(library, getDeviceBase, 0x80, EXN_SEQUENCE(kPushBusNumberAndType)) >= 0;
+    ExnLearnDualViewLayout(library, exportOf);      /* what DualView needs beyond it (exntos_dualview.c) */
 }
 
 BOOLEAN ExnVideoPortLayoutKnown(void)

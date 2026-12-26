@@ -76,18 +76,8 @@ typedef struct _EXN_THREAD_CONTEXT {
     UCHAR Rest[CONTEXT_BYTES - sizeof(ULONG)];
 } EXN_THREAD_CONTEXT;
 
-/* A kernel APC (KAPC, 48 bytes on x86), used only through these routines. */
-typedef struct _KAPC { ULONG Opaque[12]; } KAPC;
-typedef void (__stdcall *KKERNEL_ROUTINE)(KAPC *apc, PVOID *normalRoutine, PVOID *normalContext,
-                                          PVOID *systemArgument1, PVOID *systemArgument2);
-__declspec(dllimport) void    __stdcall KeInitializeApc(KAPC *apc, PVOID thread, int environment,
-                                                        KKERNEL_ROUTINE kernelRoutine, PVOID rundownRoutine,
-                                                        PVOID normalRoutine, CHAR processorMode, PVOID normalContext);
-__declspec(dllimport) BOOLEAN __stdcall KeInsertQueueApc(KAPC *apc, PVOID systemArgument1, PVOID systemArgument2,
-                                                         LONG increment);
 __declspec(dllimport) void    __stdcall KeRaiseUserException(NTSTATUS exceptionCode);
 
-#define ORIGINAL_APC_ENVIRONMENT            0
 #define APC_LEVEL                           1
 #define CONTEXT_PRIORITY_INCREMENT          2
 #define NOTIFICATION_EVENT                  0

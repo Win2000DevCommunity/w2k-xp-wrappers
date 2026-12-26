@@ -24,7 +24,12 @@
  *                         driver that imports IoSetStartIoAttributes
  *   exntos_hidclass.c     HidRegisterMinidriver, in a HID minidriver that
  *                         imports HidNotifyPresence
- *   exntos_dualview.c     VideoPortInitialize, in a display miniport
+ *   exntos_dualview.c     VideoPortInitialize and the two registry routines,
+ *                         in a display miniport that imports a name only
+ *                         Windows XP's videoprt.sys has -- not by the header:
+ *                         a vendor's one driver for both systems may say 5.0,
+ *                         and VirtualBox's, which runs on Windows 2000 as it
+ *                         is and must go on so, says 6.0
  * Each part tells one of its drivers by an import only that driver has
  * (ExnImageImports) and names the replacements (ExnReplaceImports).
  *
@@ -201,11 +206,12 @@ ULONG ExnReplaceImports(PVOID imageBase, ULONG imageSize, const EXN_IMPORT_BINDI
  *--------------------------------------------------------------------------*/
 void ExnBindXpDriverImage(PVOID imageBase, ULONG imageSize)
 {
-    ULONG replaced;
-    if (!ExnImageBuiltForWindowsXp((const UCHAR *)imageBase, imageSize)) return;
-    replaced = ExnBindXpWmiProvider(imageBase, imageSize);
-    replaced += ExnBindXpStartIo(imageBase, imageSize);
-    replaced += ExnBindXpHidMinidriver(imageBase, imageSize);
+    ULONG replaced = ExnBindXpVideoMiniport(imageBase, imageSize);
+    if (ExnImageBuiltForWindowsXp((const UCHAR *)imageBase, imageSize)) {
+        replaced += ExnBindXpWmiProvider(imageBase, imageSize);
+        replaced += ExnBindXpStartIo(imageBase, imageSize);
+        replaced += ExnBindXpHidMinidriver(imageBase, imageSize);
+    }
     if (replaced != 0 && InterlockedExchange(&g_driversBound, 1) == 0)
         ExnKeepLoadedUntilRestart();                        /* drivers now call into ExNtos.sys */
 }

@@ -36,3 +36,5 @@ GdiGetBitmapBitsSize@4
     GetDIBits@28
     CreateBitmap@20
     GetObjectW@12
+CreateFontW@56
+TextOutW@20

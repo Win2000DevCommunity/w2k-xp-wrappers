@@ -44,3 +44,4 @@ EXPORTS
     SetupDiGetDeviceInterfaceDetailW@24
     CM_Get_DevNode_Status@16
     CM_Setup_DevNode@8
+SetupDiCreateDevRegKeyW@28

@@ -1,0 +1,18 @@
+; Import library definition for XPDVP.SYS (test/xpdualviewtest_driver.c): what
+; a Windows XP display miniport with DualView uses of videoprt.sys.
+LIBRARY VIDEOPRT.SYS
+EXPORTS
+VideoPortAllocateCommonBuffer@24
+VideoPortCheckForDeviceExistence@28
+VideoPortCreateSecondaryDisplay@12
+VideoPortFlushRegistry@4
+VideoPortGetAccessRanges@32
+VideoPortGetDeviceBase@20
+VideoPortGetDmaAdapter@8
+VideoPortGetRegistryParameters@20
+VideoPortInitialize@16
+VideoPortMapMemory@24
+VideoPortPutDmaAdapter@8
+VideoPortReleaseCommonBuffer@28
+VideoPortSetRegistryParameters@16
+VideoPortUnmapMemory@12

@@ -104,44 +104,9 @@ typedef struct _EXN_BOOT_CANDIDATE {
 /*----------------------------------------------------------------------------
  * Small helpers.
  *--------------------------------------------------------------------------*/
-static ULONG WideLength(const WCHAR *text)
-{
-    ULONG length = 0;
-    while (text[length] != 0) length++;
-    return length;
-}
-
 static WCHAR UpcaseAscii(WCHAR character)
 {
     return (character >= 'a' && character <= 'z') ? (WCHAR)(character - 'a' + 'A') : character;
-}
-
-static BOOLEAN SameWideNoCase(const WCHAR *left, ULONG leftLength, const WCHAR *right, ULONG rightLength)
-{
-    ULONG index;
-    if (leftLength != rightLength) return FALSE;
-    for (index = 0; index < leftLength; index++)
-        if (UpcaseAscii(left[index]) != UpcaseAscii(right[index])) return FALSE;
-    return TRUE;
-}
-
-static BOOLEAN AppendWide(WCHAR *buffer, ULONG capacity, const WCHAR *text, ULONG length)
-{
-    ULONG used = WideLength(buffer), index;
-    if (used + length + 1 > capacity) return FALSE;
-    for (index = 0; index < length; index++) buffer[used + index] = text[index];
-    buffer[used + length] = 0;
-    return TRUE;
-}
-
-static void InitializeAttributes(OBJECT_ATTRIBUTES *attributes, UNICODE_STRING *name, HANDLE root)
-{
-    attributes->Length = sizeof(*attributes);
-    attributes->RootDirectory = root;
-    attributes->ObjectName = name;
-    attributes->Attributes = OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE;
-    attributes->SecurityDescriptor = NULL;
-    attributes->SecurityQualityOfService = NULL;
 }
 
 /* A value of a key, read whole (NULL when absent); the caller frees it. The
@@ -171,21 +136,21 @@ static UCHAR *QueryValue(HANDLE key, const WCHAR *valueName, ULONG *type, ULONG 
  *--------------------------------------------------------------------------*/
 static BOOLEAN ImagePathOf(HANDLE serviceKey, const WCHAR *serviceName, WCHAR *path)
 {
-    ULONG type = 0, length = 0;
+    ULONG type = 0, length = 0, used = 0;
     UCHAR *value = QueryValue(serviceKey, L"ImagePath", &type, &length);
     path[0] = 0;
     if (value != NULL && (type == REG_SZ_TYPE || type == REG_EXPAND_SZ_TYPE) && length >= 2 * sizeof(WCHAR)) {
         const WCHAR *text = (const WCHAR *)(value + 12);
-        BOOLEAN appended = (text[0] == '\\' || AppendWide(path, PATH_CHARACTERS, SYSTEM_ROOT_PREFIX,
-                                                          WideLength(SYSTEM_ROOT_PREFIX))) &&
-                           AppendWide(path, PATH_CHARACTERS, text, WideLength(text));
+        BOOLEAN appended = (text[0] == '\\' || ExnAppendText(path, PATH_CHARACTERS, &used, SYSTEM_ROOT_PREFIX,
+                                                             ExnWideLength(SYSTEM_ROOT_PREFIX))) &&
+                           ExnAppendText(path, PATH_CHARACTERS, &used, text, ExnWideLength(text));
         ExFreePool(value);
         return appended;
     }
     if (value != NULL) ExFreePool(value);
-    return AppendWide(path, PATH_CHARACTERS, DEFAULT_DRIVER_FOLDER, WideLength(DEFAULT_DRIVER_FOLDER)) &&
-           AppendWide(path, PATH_CHARACTERS, serviceName, WideLength(serviceName)) &&
-           AppendWide(path, PATH_CHARACTERS, L".sys", 4);
+    return ExnAppendText(path, PATH_CHARACTERS, &used, DEFAULT_DRIVER_FOLDER, ExnWideLength(DEFAULT_DRIVER_FOLDER)) &&
+           ExnAppendText(path, PATH_CHARACTERS, &used, serviceName, ExnWideLength(serviceName)) &&
+           ExnAppendText(path, PATH_CHARACTERS, &used, L".sys", 4);
 }
 
 /* Whether a module of the image's file name is loaded (ASCII case ignored;
@@ -198,7 +163,7 @@ static BOOLEAN IsImageLoaded(const EXN_SYSTEM_MODULES *modules, const WCHAR *pat
     ULONG count = modules->NumberOfModules, index, fileLength;
     const EXN_SYSTEM_MODULE *module = modules->Modules;
     for (cursor = path; *cursor != 0; cursor++) if (*cursor == '\\') fileName = cursor + 1;
-    fileLength = WideLength(fileName);
+    fileLength = ExnWideLength(fileName);
     for (index = 0; index < count; index++, module++) {
         const UCHAR *name;
         ULONG length = 0, position;
@@ -310,7 +275,7 @@ static ULONG GroupPositionOf(const UCHAR *groupList, ULONG listBytes, const WCHA
     while (entry < end && *entry != 0) {
         ULONG length = 0;
         while (entry + length < end && entry[length] != 0) length++;
-        if (SameWideNoCase(entry, length, group, groupLength)) return position;
+        if (ExnWideEqualCaseless(entry, length, group, groupLength)) return position;
         entry += length + 1;
         position++;
     }
@@ -394,8 +359,8 @@ static BOOLEAN IsDriverOfStartedService(const UCHAR *driverObject, const WCHAR *
     const WCHAR *name;
     if (driverName->Buffer == NULL) return FALSE;
     while (start > 0 && driverName->Buffer[start - 1] != '\\') start--;
-    for (name = startedNames; *name != 0; name += WideLength(name) + 1)
-        if (SameWideNoCase(driverName->Buffer + start, characters - start, name, WideLength(name))) return TRUE;
+    for (name = startedNames; *name != 0; name += ExnWideLength(name) + 1)
+        if (ExnWideEqualCaseless(driverName->Buffer + start, characters - start, name, ExnWideLength(name))) return TRUE;
     return FALSE;
 }
 
@@ -443,7 +408,7 @@ static void RecordStartedDrivers(const WCHAR *names, ULONG characters)
     HANDLE key;
     RtlInitUnicodeString(&keyName, EXNTOS_SERVICE_KEY_PATH);
     RtlInitUnicodeString(&valueName, L"StartedBootDrivers");
-    InitializeAttributes(&attributes, &keyName, NULL);
+    ExnInitializeAttributes(&attributes, &keyName, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&key, KEY_SET_VALUE_ACCESS, &attributes))) return;
     if (characters == 0) ZwDeleteValueKey(key, &valueName);
     else ZwSetValueKey(key, &valueName, 0, REG_MULTI_SZ_TYPE, (PVOID)names, (characters + 1) * sizeof(WCHAR));
@@ -467,10 +432,10 @@ static void LoadCandidates(const EXN_SYSTEM_MODULES *modules, EXN_BOOT_CANDIDATE
     for (index = 0; index < count; index++) {
         static WCHAR keyPath[PATH_CHARACTERS];
         UNICODE_STRING serviceKey;
-        ULONG nameLength = WideLength(candidates[index].Name), position;
-        keyPath[0] = 0;
-        if (!AppendWide(keyPath, PATH_CHARACTERS, SERVICES_KEY_PATH L"\\", WideLength(SERVICES_KEY_PATH L"\\")) ||
-            !AppendWide(keyPath, PATH_CHARACTERS, candidates[index].Name, nameLength))
+        ULONG nameLength = ExnWideLength(candidates[index].Name), pathLength = 0, position;
+        if (!ExnAppendText(keyPath, PATH_CHARACTERS, &pathLength, SERVICES_KEY_PATH L"\\",
+                           ExnWideLength(SERVICES_KEY_PATH L"\\")) ||
+            !ExnAppendText(keyPath, PATH_CHARACTERS, &pathLength, candidates[index].Name, nameLength))
             continue;
         RtlInitUnicodeString(&serviceKey, keyPath);
         if (!NT_SUCCESS(ZwLoadDriver(&serviceKey))) continue;
@@ -500,7 +465,7 @@ void ExnStartXpBootDrivers(void)
     if (keyInformation == NULL) { ExFreePool(modules); return; }
 
     RtlInitUnicodeString(&name, GROUP_ORDER_KEY_PATH);
-    InitializeAttributes(&attributes, &name, NULL);
+    ExnInitializeAttributes(&attributes, &name, NULL);
     if (NT_SUCCESS(ZwOpenKey(&groupKey, KEY_QUERY_VALUE_ACCESS, &attributes))) {
         groupList = QueryValue(groupKey, L"List", &groupType, &groupBytes);
         ZwClose(groupKey);
@@ -508,7 +473,7 @@ void ExnStartXpBootDrivers(void)
     }
 
     RtlInitUnicodeString(&name, SERVICES_KEY_PATH);
-    InitializeAttributes(&attributes, &name, NULL);
+    ExnInitializeAttributes(&attributes, &name, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&servicesKey, KEY_ENUMERATE_RIGHTS, &attributes))) {
         if (groupList != NULL) ExFreePool(groupList);
         ExFreePool(keyInformation);
@@ -532,7 +497,7 @@ void ExnStartXpBootDrivers(void)
         serviceName[nameLength] = 0;
 
         RtlInitUnicodeString(&subkeyName, serviceName);
-        InitializeAttributes(&attributes, &subkeyName, servicesKey);
+        ExnInitializeAttributes(&attributes, &subkeyName, servicesKey);
         if (!NT_SUCCESS(ZwOpenKey(&serviceKey, KEY_QUERY_VALUE_ACCESS, &attributes))) continue;
         value = QueryValue(serviceKey, L"Start", &type, &length);
         startType = (value != NULL && type == REG_DWORD_TYPE && length == 4) ? *(ULONG *)(value + 12) : 0xFFFFFFFFUL;
@@ -549,7 +514,7 @@ void ExnStartXpBootDrivers(void)
             value = QueryValue(serviceKey, L"Group", &type, &length);
             if (value != NULL && type == REG_SZ_TYPE)
                 groupPosition = GroupPositionOf(groupList, groupBytes, (const WCHAR *)(value + 12),
-                                                WideLength((const WCHAR *)(value + 12)));
+                                                ExnWideLength((const WCHAR *)(value + 12)));
             if (value != NULL) ExFreePool(value);
             memcpy(candidates[candidateCount].Name, serviceName, (nameLength + 1) * sizeof(WCHAR));
             candidates[candidateCount].GroupPosition = groupPosition;

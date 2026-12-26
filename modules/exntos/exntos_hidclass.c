@@ -507,21 +507,6 @@ static struct {
     W2K_HID_EXTENSION *DeviceExtension;
 } g_neverStartingDevice = { { 0 }, &g_noCollection };
 
-static __inline void InitializeListHead(LIST_ENTRY *head) { head->Flink = head->Blink = head; }
-static __inline BOOLEAN IsListEmpty(const LIST_ENTRY *head) { return head->Flink == head; }
-static __inline void RemoveEntryList(LIST_ENTRY *entry)
-{
-    entry->Blink->Flink = entry->Flink;
-    entry->Flink->Blink = entry->Blink;
-}
-static __inline void InsertTailList(LIST_ENTRY *head, LIST_ENTRY *entry)
-{
-    entry->Flink = head;
-    entry->Blink = head->Blink;
-    head->Blink->Flink = entry;
-    head->Blink = entry;
-}
-
 static __inline W2K_HID_EXTENSION *ExtensionOf(PVOID deviceObject)
 {
     return *(W2K_HID_EXTENSION **)((UCHAR *)deviceObject + DEVICE_OBJECT_EXTENSION);
