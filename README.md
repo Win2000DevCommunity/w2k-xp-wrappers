@@ -31,6 +31,9 @@ below and `HANDOFF/STATUS.md` give the details and the test runs):
   and WPF programs (`HANDOFF/STATUS.md`).
 - **InkBall** from Windows XP Tablet PC Edition 2005, with its ink platform ("InkBall"
   below).
+- **MSConfig and the games of Windows XP that Windows 2000 does not have** -- Hearts, Spider
+  Solitaire and the Internet versions of Backgammon, Checkers, Hearts, Reversi and Spades
+  ("MSConfig and the games of Windows XP" below).
 - **AnyDesk 9.8**, installed as a service, its sessions as on XP; **the last Windows XP Steam
   client** starts and its built-in browser works (work in progress).
 - **What XP-era programs import**, audited from their import tables (Git for Windows 2.10,
@@ -103,13 +106,17 @@ no step for the user, is an open item for a later stage (`DEFERRED_LOWLEVEL.md` 
 
 ## Prerequisite — **enough free disk space**
 
-Setup also measures the free space before it changes anything, and stops with a localized
-message naming the drive, the megabytes it needs there and the megabytes free (silent-mode exit
-code `8`) when there is not enough. What it asks for is an upper bound: every file of the package
-once, a second copy of each system file it replaces (Windows keeps its own copy, renamed aside,
-until the restart deletes it), two more copies of those on the install directory's drive (the
-backup of Windows' original for the uninstaller, and the augmented copy it keeps) and 64 MB left
-over for Windows itself -- about **150 MB on the system drive** for a typical Windows 2000. An
+Setup also measures the free space before it changes anything. Its first page shows what it
+needs and what is free on each drive that receives files -- the drive of the Windows directory,
+and those of Program Files and Common Files when they are on another one --, and when a drive has
+too little it stops with a localized message naming that drive, the megabytes it needs there and
+the megabytes free (silent-mode exit code `8`; an unattended run writes the figures to its
+transcript). The package itself is measured each time, so whatever is added to it later counts by
+itself. What Setup asks for is an upper bound: every file of the package once, a second copy of
+each system file it replaces (Windows keeps its own copy, renamed aside, until the restart deletes
+it), two more copies of those on the install directory's drive (the backup of Windows' original
+for the uninstaller, and the augmented copy it keeps) and 64 MB left over for Windows itself --
+about **160 MB on the system drive** for a typical Windows 2000. An
 install that ran out of space part-way once left a machine that no longer started
 (`DEFERRED_LOWLEVEL.md` B42); since then every copy Setup makes is on the disk before it is used,
 the system files are replaced as a set (all of them, or none), and nothing it queues for the
@@ -1306,6 +1313,65 @@ pen server's low-level mouse hook -- Windows 2000 + ExWrapper already has
 (DEFERRED_LOWLEVEL.md B41). Windows Vista's InkBall is a different program: it
 asks for Vista's game licensing.
 
+## MSConfig and the games of Windows XP
+
+Windows 2000 has Solitaire, FreeCell, Minesweeper and Pinball. Windows XP adds
+Hearts, Spider Solitaire and five games played over the Internet, and the System
+Configuration Utility, MSConfig. All of them run on Windows 2000 + ExWrapper as
+they are. The files are Microsoft's and come from your own Windows XP SP3 x86 CD.
+
+**In the package:** before building it, run
+
+    python3 tools/xp_programs_payload.py <XP SP3 .iso | CD folder | its I386 folder>
+
+It takes the 36 files (each checked) into `build/xp_programs/`, and
+`assemble_package.sh` puts them in the package's `xpprogs\` folder. The installer
+then sets them up where Windows XP's own setup does, whatever the drives and
+folders are called on the machine, as shared files counted in SharedDLLs:
+
+| Program | Where | How to start it |
+|---|---|---|
+| MSConfig | `<Windows>\PCHealth\HelpCtr\Binaries` | Start -> Run -> `msconfig` (Windows XP has no shortcut for it either) |
+| Hearts, Spider Solitaire | `system32` | Start menu -> Programs -> Accessories -> Games |
+| Internet Backgammon, Checkers, Hearts, Reversi, Spades | `<Program Files>\MSN Gaming Zone\Windows` | the same menu |
+
+The menu's name is the one the machine's `games.inf` gives, so the games appear
+beside FreeCell and Solitaire on every language of Windows 2000. The programs
+themselves speak the language of the CD they were taken from.
+
+**MSConfig** shows all seven pages of Windows XP SP3. "Launch System Restore" is
+grey, and three entries of the "Tools" page -- Network Diagnostics, Security
+Center and System Restore -- cannot be launched: Windows 2000 has none of them.
+On a machine that does not start from C: the installer tells MSConfig where the
+machine's `boot.ini` is. If you turned something off with MSConfig, choose
+"Normal Startup" in it before you uninstall ExWrapper: MSConfig goes with the
+uninstall, and what it turned off stays off.
+
+**The Internet games and their servers.** Microsoft switched the games' servers
+off on 31 July 2019, so by themselves they find no opponents. They do work with a
+server somebody else runs, on your own network or on the Internet -- the
+open-source ZoneInternetGamesServer (github.com/provigz/ZoneInternetGamesServer)
+is written for them. Nothing in the games has to be changed: give the names they
+look for the server's address, in `%SystemRoot%\system32\drivers\etc\hosts`
+(open it with Notepad as an administrator; `192.168.1.10` stands for your
+server's address):
+
+    192.168.1.10  backgammon.freegames.zone.com
+    192.168.1.10  checkers.freegames.zone.com
+    192.168.1.10  hearts.freegames.zone.com
+    192.168.1.10  reversi.freegames.zone.com
+    192.168.1.10  spades.freegames.zone.com
+    192.168.1.10  freegames.zone.com
+
+The games connect to TCP port 28805, that server's default; a hosts file cannot
+name another port. On a machine whose Internet connection was never set up,
+Windows' Internet Connection Wizard opens at the first "Play": close it with "Do
+not show the Internet Connection wizard in the future" ticked, and the game goes on.
+
+`test/xpprogramstest.c` (XPPROGT.EXE) checks the installed programs: every file,
+the names Start -> Run knows, the shortcuts, the registered client -- and it
+starts each program and looks at what it shows (DEFERRED_LOWLEVEL.md B46).
+
 ## Implemented so far — kernel32 (validated on Windows 2000 + XP)
 
 ### Batch 1 — process, module and system information
@@ -1488,6 +1554,15 @@ installs):
    counted or registered again -- and InkBall alone is added. The uninstaller unregisters the
    servers whose files go, removes the files no other program counts, the shortcut and the
    folders it created.
+   When the package carries them (`xpprogs\`, from the user's own Windows XP SP3 CD by
+   `tools/xp_programs_payload.py`), **MSConfig and the seven games of Windows XP that Windows
+   2000 does not have** are set up the same way, where Windows XP's pchealth.inf, games.inf and
+   igames.inf put them ("MSConfig and the games of Windows XP" above): App Paths entries so
+   that Start -> Run finds them by name, the Internet games' client registered, the games'
+   shortcuts among Windows 2000's own.
+   A shared file found damaged -- one whose contents never reached the disk, all zeros after a
+   crash on a full disk -- is replaced, and running Setup again repairs every file that is
+   ExWrapper's alone and no longer the package's.
 2. Adds Windows XP's functions to **this machine's own system DLLs** (kernel32, user32,
    advapi32, ntdll, shell32, oleaut32, urlmon, gdi32, setupapi, … -- 28 of them). The package carries no
    system DLL, only `sysaug\sysdlls.recipe`: the export-table edits (forwarders to the `Ex*` modules, a few
@@ -1710,6 +1785,10 @@ and three optional inputs of the same kind, from the user's own Windows XP media
   written by `python3 tools/tabletpc_payload.py <Disc 2 .iso | Disc 2 folder | its I386
   folder>` (each checked: an x86 image of the expected release, the help a compiled HTML help
   file). Without it the package still builds, without InkBall.
+- `build/xp_programs/` — MSConfig and the games of Windows XP that Windows 2000 does not have
+  (36 files, 10 MB), written by `python3 tools/xp_programs_payload.py <XP SP3 CD .iso | CD
+  folder | its I386 folder>` (each checked likewise). Without it the package still builds,
+  without them.
 
 The installer-based test harness (data disk + acceptance run on a clean SP4 + Rollup 1
 image) is described in `harness/INSTALL_NOTES.md`.
@@ -1907,6 +1986,8 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 dumprep.exe, credui.dll from the user's media),
                                 tabletpc_payload.py (InkBall and the Tablet PC ink platform from
                                 the user's Tablet PC Edition 2005 Disc 2),
+                                xp_programs_payload.py (MSConfig and Windows XP's games from the
+                                user's Windows XP SP3 media),
                                 sysdll_recipe.py (the augmented system DLLs as a recipe of
                                 export-table edits: forwarders, redirects, ordinal-only aliases
                                 and names for ordinal-only functions)

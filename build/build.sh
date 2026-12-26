@@ -609,6 +609,18 @@ clang $CFLAGS ../test/inktest.c -o inktest.obj
 lld-link $LDEXE inktest.obj kernel32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib version.lib /out:inktest.exe
 PES="$PES inktest.exe"
 
+echo "== xpprogramstest.exe (on-target test of MSConfig and Windows XP's games the installer sets up from the Windows XP SP3 media) =="
+# XPPROGT checks that every file is where Windows XP's setup puts it, that
+# Start -> Run finds MSConfig and the Internet games by their names, that the
+# seven shortcuts lead to the games and that the Internet games' client is
+# registered; then it starts each program: MSConfig must show its seven pages
+# and their lists, Hearts and Spider Solitaire must deal their cards, each
+# Internet game must open its start window -- and all must end when closed.
+# "XPPROGRAMS:" lines, console and COM1 (test/xpprogramstest.c).
+clang $CFLAGS ../test/xpprogramstest.c -o xpprogramstest.obj
+lld-link $LDEXE xpprogramstest.obj kernel32.lib user32.lib gdi32.lib advapi32.lib ole32.lib /out:xpprogramstest.exe
+PES="$PES xpprogramstest.exe"
+
 echo "== suspendprocesstest.exe (on-target test of Windows XP's NtSuspendProcess / NtResumeProcess) =="
 # Run on Windows 2000 + ExWrapper (the augmented ntdll forwards them to
 # ExNtdll) and on Windows XP SP3 (its kernel's services): found in ntdll;

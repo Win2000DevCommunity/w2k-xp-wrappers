@@ -240,6 +240,10 @@ if wait_for_serial 'GAES3-INKTEST-RC' 300; then
     log "InkBall and the Tablet PC ink platform (set up by the installer from the Tablet PC media) test:"
     grep -a 'INKTEST:\|GAES3-INKTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPPROGT-RC' 600; then
+    log "MSConfig and the games of Windows XP (set up by the installer from the Windows XP SP3 media) test:"
+    grep -a 'XPPROGRAMS:\|GAES3-XPPROGT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-COMPOSIT-RC' 300; then
     log "Windows XP's WS_EX_COMPOSITED (user32 -> ExUser) test:"
     grep -a 'COMPOSITED:\|GAES3-COMPOSIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

@@ -39,6 +39,12 @@
 #                               inkball.chm, wisptis.exe, InkObj.dll, TpcPs.dll)
 #                               -> system32, Help and Common Files\Microsoft
 #                               Shared\Ink, as shared files (optional: user-supplied)
+#       xpprogs\                MSConfig and the games of Windows XP SP3 that
+#                               Windows 2000 does not have (Hearts, Spider
+#                               Solitaire and the five Internet games)
+#                               -> <Windows>\PCHealth\HelpCtr\Binaries, system32,
+#                               Help and <Program Files>\MSN Gaming Zone\Windows,
+#                               as shared files (optional: user-supplied)
 #
 # The system-DLL recipe is in git: build/sysdlls.recipe, written by
 # tools/sysdll_recipe.py from the build's augmented Rollup 1 DLLs
@@ -56,6 +62,8 @@
 #   build/xp_tabletpc/       InkBall and the Tablet PC ink platform (XP_TABLETPC_SRC),
 #                            taken by tools/tabletpc_payload.py from the Tablet PC
 #                            Edition 2005's Disc 2
+#   build/xp_programs/       MSConfig and Windows XP's games (XP_PROGRAMS_SRC), taken
+#                            by tools/xp_programs_payload.py from XP SP3 media
 # Each holds a tracked PLACEHOLDER.txt explaining how to regenerate/obtain it.
 #
 # The recipe describes the UNION of the project's two augmentation campaigns
@@ -95,6 +103,9 @@ XP_SYSTEM="${XP_SYSTEM_SRC:-$B/xp_system}"
 # InkBall and the Tablet PC ink platform from the Tablet PC Edition 2005's
 # Disc 2 (tools/tabletpc_payload.py takes them from the user's media).
 XP_TABLETPC="${XP_TABLETPC_SRC:-$B/xp_tabletpc}"
+# MSConfig and the games of Windows XP that Windows 2000 does not have
+# (tools/xp_programs_payload.py takes them from the user's XP SP3 media).
+XP_PROGRAMS="${XP_PROGRAMS_SRC:-$B/xp_programs}"
 DIST="${DIST:-../dist/ExWrapperSetup}"
 
 # require_files DIR FILE... -- stop with a clear message when a payload input is
@@ -112,6 +123,33 @@ require_files() {
         echo "ERROR: $missing_count required file(s) missing from $folder;" \
              "see $folder/PLACEHOLDER.txt" >&2
         exit 1
+    fi
+}
+
+# copy_flat_payload SOURCE_FOLDER PACKAGE_FOLDER TOOL -- lay an optional payload
+# of programs (every file but its PLACEHOLDER.txt) out in the package's
+# PACKAGE_FOLDER, flat: the installer knows where each file goes. Files an
+# earlier assembly left there are removed first. TOOL is the script that takes
+# the files from the user's own media.
+copy_flat_payload() {
+    local source_folder="$1" package_folder="$2" tool="$3"
+    local payload_file payload_count=0
+    mkdir -p "$DIST/$package_folder"
+    find "$DIST/$package_folder" -maxdepth 1 -type f ! -name 'PLACEHOLDER.txt' -delete
+    for payload_file in "$source_folder"/*; do
+        [ -f "$payload_file" ] || continue
+        [ "$(basename "$payload_file")" = "PLACEHOLDER.txt" ] && continue
+        cp -f "$payload_file" "$DIST/$package_folder/"
+        payload_count=$((payload_count + 1))
+    done
+    if [ "$payload_count" -gt 0 ]; then
+        echo "   $package_folder: $payload_count files"
+    else
+        echo "   (none: these programs are not included; see"
+        echo "    $source_folder/PLACEHOLDER.txt and tools/$tool)"
+    fi
+    if [ -f "$source_folder/PLACEHOLDER.txt" ]; then
+        cp -f "$source_folder/PLACEHOLDER.txt" "$DIST/$package_folder/"
     fi
 }
 
@@ -301,27 +339,17 @@ done
 if [ "$xp_driver_count" -gt 0 ]; then echo "   xpsys\\drivers: $xp_driver_count files"; fi
 
 echo "== tabletpc\\  (InkBall and the Tablet PC ink platform -> system32, Help, Common Files) =="
-# Flat: the installer knows where each of the five files goes (Section 10l:
-# Windows XP's TABLETPC.INF and TABLETOC.DLL), installs them as shared files,
-# registers the ink platform where the machine has none of its own and adds
-# InkBall to the Start menu's games. Files an earlier assembly left here are
-# removed first.
-mkdir -p "$DIST/tabletpc"
-find "$DIST/tabletpc" -maxdepth 1 -type f ! -name 'PLACEHOLDER.txt' -delete
-tablet_pc_count=0
-for tablet_pc_file in "$XP_TABLETPC"/*; do
-    [ -f "$tablet_pc_file" ] || continue
-    [ "$(basename "$tablet_pc_file")" = "PLACEHOLDER.txt" ] && continue
-    cp -f "$tablet_pc_file" "$DIST/tabletpc/"
-    tablet_pc_count=$((tablet_pc_count + 1))
-done
-if [ "$tablet_pc_count" -gt 0 ]; then
-    echo "   tabletpc: $tablet_pc_count files"
-else
-    echo "   (none: InkBall is not included; see $XP_TABLETPC/PLACEHOLDER.txt and"
-    echo "    tools/tabletpc_payload.py)"
-fi
-[ -f "$XP_TABLETPC/PLACEHOLDER.txt" ] && cp -f "$XP_TABLETPC/PLACEHOLDER.txt" "$DIST/tabletpc/"
+# The installer puts each of the five files where Windows XP's TABLETPC.INF and
+# TABLETOC.DLL do (Section 10l), as shared files, registers the ink platform
+# where the machine has none of its own and adds InkBall to the Start menu's
+# games.
+copy_flat_payload "$XP_TABLETPC" tabletpc tabletpc_payload.py
+
+echo "== xpprogs\\  (MSConfig and Windows XP's games -> Windows, system32, Help, Program Files) =="
+# The installer puts each file where Windows XP's pchealth.inf, games.inf and
+# igames.inf do (Section 10n), as shared files, registers the Internet games'
+# client and adds the games to the Start menu's games.
+copy_flat_payload "$XP_PROGRAMS" xpprogs xp_programs_payload.py
 
 echo
 echo "== the modules' and programs' imports: only what Windows 2000's own DLLs export =="

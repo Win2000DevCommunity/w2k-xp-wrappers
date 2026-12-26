@@ -151,6 +151,11 @@
 #                      a window, the pen input server wisptis.exe started
 #                      through COM, a stroke drawn with the mouse comes back
 #                      as ink)
+#   XPPROGT.EXE        on-target test of MSConfig and the games of Windows XP
+#                      the installer sets up from the XP media (every file, the
+#                      names Start -> Run knows, the shortcuts, the registered
+#                      client of the Internet games; then each program started,
+#                      its window looked at and closed)
 #   COMPOSIT.EXE       on-target test of Windows XP's WS_EX_COMPOSITED
 #                      (user32 -> ExUser): creation rules, the style read back,
 #                      SetWindowLong and SetParent as XP handles them
@@ -576,6 +581,8 @@ MEDIA_FORMAT_TEST_BINARY="$REPO_DIR/build/wmftest.exe"
 [ -f "$MEDIA_FORMAT_TEST_BINARY" ] || fail "missing $MEDIA_FORMAT_TEST_BINARY (run build/build.sh)"
 INK_TEST_BINARY="$REPO_DIR/build/inktest.exe"
 [ -f "$INK_TEST_BINARY" ] || fail "missing $INK_TEST_BINARY (run build/build.sh)"
+XP_PROGRAMS_TEST_BINARY="$REPO_DIR/build/xpprogramstest.exe"
+[ -f "$XP_PROGRAMS_TEST_BINARY" ] || fail "missing $XP_PROGRAMS_TEST_BINARY (run build/build.sh)"
 COMPOSITED_TEST_BINARY="$REPO_DIR/build/compositedtest.exe"
 [ -f "$COMPOSITED_TEST_BINARY" ] || fail "missing $COMPOSITED_TEST_BINARY (run build/build.sh)"
 SUSPEND_TEST_BINARY="$REPO_DIR/build/suspendprocesstest.exe"
@@ -840,6 +847,7 @@ mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_LAZY_TEST_BINARY"  "::/VCLSLAZY.EXE"
 mcopy -o -i "$FAT_TARGET" "$KNOWN_DLL_RULE_TEST_BINARY"      "::/KDLLTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$MEDIA_FORMAT_TEST_BINARY"        "::/WMFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$INK_TEST_BINARY"                 "::/INKTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_PROGRAMS_TEST_BINARY"         "::/XPPROGT.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$FAST_CALL_TEST_BINARY"           "::/FASTCALL.EXE"

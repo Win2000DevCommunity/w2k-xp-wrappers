@@ -1,0 +1,19 @@
+xp_programs/ -- MSConfig and the games of Windows XP that Windows 2000 does not
+have, from your own Windows XP SP3 x86 CD (its I386 folder):
+    msconfig.exe, msconfig.chm   the System Configuration Utility
+                                   -> <Windows>\PCHealth\HelpCtr\Binaries, Help
+    xpsp3res.dll                 the texts of its "Tools" page   -> system32
+    mshearts.exe, mshearts.chm   Hearts                    -> system32, Help
+    spider.exe, spider.chm       Spider Solitaire          -> system32, Help
+    zClientm.exe and 8 libraries the client of the Internet games
+                                   -> <Program Files>\MSN Gaming Zone\Windows
+    bckg*, chkr*, hrtz*, rvse*, shvl*
+                                 Internet Backgammon, Checkers, Hearts, Reversi
+                                 and Spades (their help files -> Help)
+
+These are Microsoft's files: they are not in git. Fill this folder with
+    python3 tools/xp_programs_payload.py <XP SP3 ISO, CD folder or I386 folder>
+and build/assemble_package.sh copies them into the package's xpprogs\ folder;
+the installer (exwrapsetup.c, Section 10n) sets the programs up from there as
+Windows XP's pchealth.inf, games.inf and igames.inf do. Without them the
+package simply has none of these programs.

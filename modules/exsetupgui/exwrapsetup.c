@@ -47,6 +47,10 @@
       wisptis.exe) where the machine has none of its own -> system32, Help
       and Common Files\Microsoft Shared\Ink, and a shortcut among Windows
       2000's games (Section 10l).
+    * MSConfig and the games of Windows XP that Windows 2000 does not have --
+      Hearts, Spider Solitaire and the five Internet games --, when the media
+      carries them -> where Windows XP's setup puts them, with shortcuts among
+      Windows 2000's games (Section 10n).
     * Windows Installer 4.5: the installer LAUNCHES the separate Microsoft
       redistributable (shipped alongside, not merged into our files) under the
       version spoof and waits for it, then verifies msi.dll really became 4.5.
@@ -99,6 +103,9 @@
                     wisptis.exe, InkObj.dll, TpcPs.dll), installed as shared
                     files where Windows XP's setup puts them (optional;
                     Section 10l)
+      xpprogs\   -> MSConfig and Windows XP's games from the user's Windows XP
+                    SP3 media, installed as shared files where Windows XP's
+                    setup puts them (optional; Section 10n)
   The installer processes whatever files it finds in those folders, so the set
   can change without touching this code; it records what it did in the registry
   so the uninstaller can reverse it without the original media.
@@ -362,6 +369,12 @@ __declspec(dllimport) BOOL   WINAPI FlushFileBuffers(HANDLE file);
 __declspec(dllimport) BOOL   WINAPI GetDiskFreeSpaceExW(LPCWSTR directory, ULONGLONG *freeToCaller,
                                                         ULONGLONG *totalBytes, ULONGLONG *totalFree);
 __declspec(dllimport) BOOL   WINAPI GetVolumePathNameW(LPCWSTR path, LPWSTR volume, DWORD cch);
+/* The startup drive's boot.ini and the App Paths entries (Section 10n). */
+__declspec(dllimport) UINT   WINAPI GetDriveTypeW(LPCWSTR rootPath);
+__declspec(dllimport) DWORD  WINAPI ExpandEnvironmentStringsW(LPCWSTR source, LPWSTR expanded, DWORD capacity);
+#ifndef DRIVE_FIXED
+#define DRIVE_FIXED 3
+#endif
 /* Windows File Protection's documented runtime exemption. SfcFileException lives
    in sfc.dll on Windows 2000 (sfc_os.dll on XP). Calling it tells the running WFP
    watcher thread to allow the next change(s) to one protected file without
@@ -1442,6 +1455,41 @@ static void FreeFileData(BYTE *data);
 static BOOL SameBytes(const BYTE *first, const BYTE *second, DWORD count);
 static BOOL RecordedFingerprint(const WCHAR *fileName, BYTE *fingerprint);
 
+/* The first bytes of a file, which name its format (a compiled help file
+   starts with "ITSF"). FALSE when the file cannot be read or is shorter. */
+#define FILE_SIGNATURE_BYTES 4
+static BOOL ReadFileSignature(const WCHAR *path, BYTE *signature)
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    DWORD got = 0;
+    BOOL read;
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    read = ReadFile(file, signature, FILE_SIGNATURE_BYTES, &got, 0) && got == FILE_SIGNATURE_BYTES;
+    CloseHandle(file);
+    return read;
+}
+
+/* Is the file at `path` a damaged copy of `sourcePath`? A crash before Windows
+   writes its cache back leaves a file of the right size whose contents never
+   reached the disk -- all zeros (DEFERRED_LOWLEVEL.md B42). Such a file has
+   no version, so a comparison of versions would keep it for ever. A program
+   or library must be an executable image, as its source is; any other file
+   must start with the same signature as its source. A file that cannot be
+   opened is not called damaged. */
+static BOOL FileIsDamagedCopy(const WCHAR *path, const WCHAR *sourcePath)
+{
+    BYTE found[FILE_SIGNATURE_BYTES], expected[FILE_SIGNATURE_BYTES];
+    HANDLE file;
+    if (!ReadFileSignature(sourcePath, expected)) return FALSE;
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    CloseHandle(file);
+    if (FileIsExecutableImage(sourcePath)) return !FileIsExecutableImage(path);
+    return !ReadFileSignature(path, found) || !SameBytes(found, expected, FILE_SIGNATURE_BYTES);
+}
+
 /* Is the file at `path` (system32's copy of `fileName`, or WFP's cache copy)
    ExWrapper's own -- an augmentation of a system DLL, or a file this
    installation put there and recorded (the Windows Installer 4.5 binaries,
@@ -2336,7 +2384,8 @@ static void RetireDiagnosticModulesFromEarlierInstall(void)
   shared Windows directory, whatever it is called and wherever it lives).
 
   The store only ever gains assemblies, so a file already there is kept, never
-  overwritten. Every payload file and directory is recorded (SxsFile<n> and
+  overwritten -- unless it is a damaged copy, one whose contents never reached
+  the disk (FileIsDamagedCopy). Every payload file and directory is recorded (SxsFile<n> and
   SxsDir<n>, relative to the store) so the uninstaller can remove them again:
   files first, then directories in reverse order and only when empty, so
   nothing another program put in the store -- the Visual C++ runtimes that
@@ -2414,7 +2463,9 @@ static void SxsMirrorDirectory(const WCHAR *mediaRoot, const WCHAR *relative, in
         }
         if (!SxsJoin(sourceFile, sourceDirectory, found.cFileName) ||
             !SxsJoin(targetPath, g_storeRoot, childRelative)) { g_problems++; continue; }
-        present = FileExists(targetPath) || CopyFileW(sourceFile, targetPath, TRUE);
+        if (!FileExists(targetPath))                        present = CopyFileDurably(sourceFile, targetPath, TRUE);
+        else if (FileIsDamagedCopy(targetPath, sourceFile)) present = CopyOne(sourceFile, targetPath);
+        else                                                present = TRUE;
         WAppendAscii(g_line, &p, "   ");
         WAppend(g_line, &p, childRelative);
         WAppendAscii(g_line, &p, " ... ");
@@ -2660,6 +2711,40 @@ static void FileVersionText(const WCHAR *path, WCHAR *text)
     WAppendUInt(text, &position, part[3]);
 }
 
+/* Must the shared file at targetPath give way to the media's copy of it? When
+   it is damaged, when it is older -- and when it is ExWrapper's alone (held by
+   an earlier installation, no other program counted) and not the same file:
+   running Setup again then repairs it, and brings a file without a version (a
+   help file) up to date. */
+static BOOL SharedFileIsOutdated(const WCHAR *sourcePath, const WCHAR *targetPath, BOOL heldBefore)
+{
+    int comparison;
+    DWORD count;
+    if (FileIsDamagedCopy(targetPath, sourcePath)) return TRUE;
+    comparison = CompareFileVersions(sourcePath, targetPath);
+    if (comparison != 0) return comparison > 0;
+    return heldBefore && SharedDllGetCount(targetPath, &count) && count == 1 &&
+           !SameFileContents(sourcePath, targetPath);
+}
+
+/* Put the media's copy of a shared file in its place: copied when absent,
+   replaced when outdated, and otherwise the one found is kept (*keptExisting).
+   ExWrapper's SharedDLLs reference is added unless it holds one already
+   (heldBefore). TRUE when the file is in place, its contents on the disk. */
+static BOOL InstallSharedFile(const WCHAR *sourcePath, const WCHAR *targetPath, BOOL heldBefore, BOOL *keptExisting)
+{
+    BOOL present = FileExists(targetPath), done;
+    *keptExisting = FALSE;
+    if (!present)
+        done = CopyFileDurably(sourcePath, targetPath, TRUE);
+    else if (SharedFileIsOutdated(sourcePath, targetPath, heldBefore))
+        done = CopyOne(sourcePath, targetPath);
+    else
+        done = *keptExisting = TRUE;
+    if (done && !heldBefore) SharedDllAddReference(targetPath, present);
+    return done;
+}
+
 /*---------------------------------------------------------------------------
   Payload files that are COM servers Windows XP's setup registers, in the
   order it registers them:
@@ -2778,6 +2863,19 @@ static void XpComServerRegistrationCommand(WCHAR *command, const WCHAR *path, BO
     command[p] = 0;
 }
 
+/* Have the program server at path register ("<path>" /RegServer) or unregister
+   ("<path>" /UnregServer) itself, and wait for it; TRUE when it reports
+   success. */
+static BOOL RunProgramServer(const WCHAR *path, BOOL registerServer)
+{
+    static WCHAR command[600];
+    ULONG p = 0;
+    if (!FileExists(path)) return FALSE;
+    command[p++] = L'"'; WAppend(command, &p, path); command[p++] = L'"';
+    WAppendAscii(command, &p, registerServer ? " /RegServer" : " /UnregServer");
+    return RunWait(path, command, XP_COM_SERVER_PROGRAM_TIMEOUT_MS) == 0;
+}
+
 /* Register system32\name after the restart, from RunOnce under valueName. */
 static void ScheduleRunOnceCommand(const WCHAR *valueName, const WCHAR *command)
 {
@@ -2819,22 +2917,13 @@ static void AfterXpComServerUnregistered(const WCHAR *name);     /* Section 10c,
    registration still waiting for the restart is withdrawn. */
 static void UnregisterXpComServer(const WCHAR *name)
 {
-    static WCHAR path[520], valueName[MAX_PATH], command[600];
+    static WCHAR path[520], valueName[MAX_PATH];
     int index = XpComServerIndex(name);
     PathJoin(path, g_sysDir, name);
     XpComServerRunOnceName(valueName, name);
     WithdrawRunOnceCommand(valueName);
-    if (index >= 0 && kXpComServers[index].IsProgram) {
-        ULONG p = 0;
-        if (FileExists(path)) {
-            command[p++] = L'"'; WAppend(command, &p, path); command[p++] = L'"';
-            WAppendAscii(command, &p, " /UnregServer");
-            command[p] = 0;
-            RunWait(path, command, XP_COM_SERVER_PROGRAM_TIMEOUT_MS);
-        }
-    } else {
-        CallComServerRegistration(path, FALSE);
-    }
+    if (index >= 0 && kXpComServers[index].IsProgram) RunProgramServer(path, FALSE);
+    else                                              CallComServerRegistration(path, FALSE);
     /* What its registration took over of Windows 2000's own goes back
        ("The Windows Media Format runtime" below). */
     AfterXpComServerUnregistered(name);
@@ -3654,7 +3743,7 @@ static void NoteXpProtectedReplacement(const WCHAR *sourcePath, const WCHAR *nam
 static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sourcePath, const WCHAR *relativeName)
 {
     static WCHAR target[520], heldVersion[XPSYS_VERSION_TEXT_CHARS];
-    BOOL present, heldBefore = FALSE, kept = FALSE, done, anotherProgramsRuntime;
+    BOOL heldBefore = FALSE, kept = FALSE, done;
     int i;
 
     PathJoin(target, g_sysDir, relativeName);
@@ -3672,23 +3761,17 @@ static void InstallOneXpSystemFile(XPSYS_INSTALL_STATE *state, const WCHAR *sour
         return;
     }
 
-    present = FileExists(target);
     /* A Direct3D or DMO runtime file ExWrapper did not put there: not
        touched, not counted, not recorded. */
-    anotherProgramsRuntime = present && !heldBefore && IsRuntimeLeftToItsOwner(relativeName);
-    if (!present)
-        done = CopyFileW(sourcePath, target, TRUE);
-    else if (!anotherProgramsRuntime && CompareFileVersions(sourcePath, target) > 0)
-        done = CopyOne(sourcePath, target);                  /* an older copy: updated */
-    else
-        done = kept = TRUE;                                   /* the same or a newer one: kept */
+    if (FileExists(target) && !heldBefore && IsRuntimeLeftToItsOwner(relativeName)) {
+        LogXpSystemFileLine(relativeName, target, TRUE);
+        return;
+    }
+    done = InstallSharedFile(sourcePath, target, heldBefore, &kept);
 
     /* "   msvcp60.dll 6.2.3104.0 ... Done" -- the version now serving. */
     LogXpSystemFileLine(relativeName, kept ? target : sourcePath, done);
-
     if (!done) g_problems++;
-    if (anotherProgramsRuntime) return;                      /* that program's own copy */
-    if (done && !heldBefore) SharedDllAddReference(target, present);
     if ((done || heldBefore) && state->Record && state->Recorded < XPSYS_MAX_FILES) {
         /* the name, and the version ExWrapper's reference counts: the media's
            copy when ExWrapper put it there (a swap the file in use defers to
@@ -5517,38 +5600,45 @@ static void RemovePrintEnvironmentX64(void)
   2010 installs the same three files for Windows XP (its "WISPHidden"
   feature), and other programs bring the Tablet PC runtime too. A machine
   whose ink platform ExWrapper did not set up keeps its own -- not touched,
-  not counted, not registered again -- and gets InkBall alone. Every file
-  ExWrapper does put in place is a shared file counted in SharedDLLs, as in
-  Section 10c: a copy of the same or a newer version found there is kept, an
-  older one updated, and the uninstall removes a file only when no other
-  program counts it and it is still the version ExWrapper counted. The ink
+  not counted, not registered again -- and gets InkBall alone. The ink
   platform is registered once ExWrapper is active -- InkObj.dll gets GDI+
   from the side-by-side store, which needs ExWrapper's loader --: from
   RunOnce after the restart, or at once for the two DLLs when ExWrapper is
   active already (an upgrade).
 
-  The install record (HKLM\SOFTWARE\ExWrapper):
-    TabletPcFileCount, TabletPcFile<i>, TabletPcFileVersion<i>
-                          each file ExWrapper holds a reference for: its full
-                          path and the version that reference counts
+  The install record (HKLM\SOFTWARE\ExWrapper), besides the files and folders
+  of the program set ("What this section and Section 10n share", below):
     TabletPcInkPlatform   1 while the ink platform is ExWrapper's
     TabletPcShortcut      the InkBall shortcut ExWrapper made
-    TabletPcFolderCount, TabletPcFolder<i>
-                          the folders ExWrapper created for them (the Ink
-                          folder, the games group), outermost first: the
+===========================================================================*/
+
+/*---------------------------------------------------------------------------
+  What this section and Section 10n (MSConfig and the games of Windows XP)
+  share: a set of programs taken from another edition of Windows.
+
+  A set has a folder on the media and its own entries in the install record,
+  all of whose names start with the set's prefix ("TabletPc", "XpProgram"):
+    <prefix>FileCount, <prefix>File<i>, <prefix>FileVersion<i>
+                          each file ExWrapper holds a reference for: its full
+                          path and the version that reference counts
+    <prefix>FolderCount, <prefix>Folder<i>
+                          the folders ExWrapper created for them (a program's
+                          own folder, the games group), outermost first: the
                           uninstall removes each one that is empty, last
                           first
-===========================================================================*/
+  Every file ExWrapper puts in place is a shared file counted in SharedDLLs,
+  as in Section 10c (InstallSharedFile): a copy of the same or a newer version
+  found there is kept, an older or a damaged one replaced, and the uninstall
+  removes a file only when no other program counts it and it is still the
+  version ExWrapper counted.
+---------------------------------------------------------------------------*/
 #define CSIDL_PROGRAM_FILES_COMMON 0x002B      /* <Program Files>\Common Files   */
 #define LOAD_LIBRARY_AS_DATAFILE   0x00000002
 #define INF_STYLE_WIN4             0x00000002
-#define TABLETPC_MAX_FILES         8           /* the payload carries 5 files    */
-#define TABLETPC_MAX_FOLDERS       8
-#define TABLETPC_TEXT_CHARS        260
-/* inkball.exe's string table: the name Windows XP shows for its shortcut
-   (DisplayResource 15051) and the shortcut's tip (InfoTip -15052). */
-#define INKBALL_NAME_STRING_ID     15051
-#define INKBALL_TIP_STRING_ID      15052
+#define PROGRAM_SET_MAX_FILES      40          /* the larger set, xpprogs\, has 36 */
+#define PROGRAM_SET_MAX_FOLDERS    8
+#define PROGRAM_TEXT_CHARS         260         /* a shortcut's name or tip       */
+#define RECORD_NAME_CHARS          48          /* a value name of the record     */
 
 typedef PVOID HINF;
 typedef struct { PVOID Inf; PVOID CurrentInf; UINT Section; UINT Line; } INFCONTEXT;
@@ -5561,6 +5651,386 @@ __declspec(dllimport) BOOL   WINAPI SetupFindFirstLineW(HINF inf, LPCWSTR sectio
 __declspec(dllimport) BOOL   WINAPI SetupGetStringFieldW(INFCONTEXT *line, DWORD field, LPWSTR buffer,
                                                         DWORD capacity, DWORD *needed);
 __declspec(dllimport) VOID   WINAPI SetupCloseInfFile(HINF inf);
+
+typedef struct _PROGRAM_SET {
+    const char  *RecordPrefix;                 /* of its entries in the install record */
+    const WCHAR *MediaFolder;                  /* its folder on the media              */
+} PROGRAM_SET;
+
+/* The folders ExWrapper created for a set's files, outermost first. */
+typedef struct _CREATED_FOLDERS {
+    int   Count;
+    WCHAR Path[PROGRAM_SET_MAX_FOLDERS][520];
+} CREATED_FOLDERS;
+
+/* One installation of a set (BeginProgramSet ... FinishProgramSet). */
+typedef struct _PROGRAM_SET_INSTALL {
+    const PROGRAM_SET *Set;
+    HKEY  Record;                              /* the install record (0: none)          */
+    WCHAR MediaPath[520];                      /* the set's folder on the media         */
+    int   EarlierCount;                        /* the files an earlier install held ... */
+    WCHAR EarlierPath[PROGRAM_SET_MAX_FILES][520];
+    WCHAR EarlierVersion[PROGRAM_SET_MAX_FILES][XPSYS_VERSION_TEXT_CHARS];
+    BOOL  EarlierStillHeld[PROGRAM_SET_MAX_FILES];   /* ... and this one holds too      */
+    int   Recorded;                            /* the files this install holds          */
+    CREATED_FOLDERS Folders;
+} PROGRAM_SET_INSTALL;
+
+/* What to do for a file of a set before ExWrapper removes it (0: nothing). */
+typedef void (*BEFORE_PROGRAM_FILE_GOES)(const WCHAR *path);
+
+static WCHAR g_commonFilesDir[520];            /* <Program Files>\Common Files, localized */
+static WCHAR g_programFilesDir[520];           /* <Program Files>, localized              */
+static WCHAR g_helpDir[520];                   /* <Windows>\Help                          */
+static WCHAR g_windowsDir[520];                /* the Windows directory                   */
+
+/* The folders the programs go to, from the running system. Common Files is
+   asked in the order DiscoverTargets asks for Program Files: the shell, the
+   value it reads (CommonFilesDir, the localized name on its own drive), the
+   %CommonProgramFiles% variable; failing all three, "Common Files" beside the
+   ExWrapper folder in Program Files. "Help" is the same on every language. */
+static void DiscoverProgramFolders(void)
+{
+    ULONG i, cut = 0;
+    WCopy(g_programFilesDir, g_installDir);                 /* <Program Files>\ExWrapper */
+    for (i = 0; g_programFilesDir[i]; i++)
+        if (g_programFilesDir[i] == L'\\') cut = i;
+    g_programFilesDir[cut] = 0;
+    g_commonFilesDir[0] = 0;
+    if ((!SHGetSpecialFolderPathW(0, g_commonFilesDir, CSIDL_PROGRAM_FILES_COMMON, FALSE) || !g_commonFilesDir[0]) &&
+        !ReadHklmText(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion", L"CommonFilesDir", g_commonFilesDir, 520) &&
+        GetEnvironmentVariableW(L"CommonProgramFiles", g_commonFilesDir, 520) == 0)
+        PathJoin(g_commonFilesDir, g_programFilesDir, L"Common Files");
+    g_windowsDir[0] = 0;
+    GetWindowsDirectoryW(g_windowsDir, 520);
+    PathJoin(g_helpDir, g_windowsDir, L"Help");
+}
+
+/* The file name at the end of a path. */
+static const WCHAR *PathFileName(const WCHAR *path)
+{
+    const WCHAR *name = path;
+    for (; *path; path++)
+        if (*path == L'\\') name = path + 1;
+    return name;
+}
+
+/* "<prefix><entry>" or "<prefix><entry><index>" (index >= 0), a value name of
+   a set in the install record. */
+static void ProgramRecordName(WCHAR *valueName, const PROGRAM_SET *set, const char *entry, int index)
+{
+    ULONG p = 0;
+    WAppendAscii(valueName, &p, set->RecordPrefix);
+    WAppendAscii(valueName, &p, entry);
+    if (index >= 0) WAppendUInt(valueName, &p, (unsigned)index);
+}
+
+/* The set's "<prefix><entry>" number in the install record, at most limit. */
+static int ReadProgramRecordCount(const PROGRAM_SET *set, const char *entry, int limit)
+{
+    WCHAR valueName[RECORD_NAME_CHARS];
+    int count;
+    ProgramRecordName(valueName, set, entry, -1);
+    count = (int)RegGetExWrapperDword(valueName);
+    return count < 0 ? 0 : count > limit ? limit : count;
+}
+
+static void WriteProgramRecordCount(HKEY record, const PROGRAM_SET *set, const char *entry, int count)
+{
+    WCHAR valueName[RECORD_NAME_CHARS];
+    if (!record) return;
+    ProgramRecordName(valueName, set, entry, -1);
+    RegSetDword(record, valueName, (DWORD)count);
+}
+
+/* The set's "<prefix><entry><index>" text in the install record; FALSE when
+   there is none. */
+static BOOL ReadProgramRecordText(const PROGRAM_SET *set, const char *entry, int index, WCHAR *text, DWORD capacity)
+{
+    WCHAR valueName[RECORD_NAME_CHARS];
+    ProgramRecordName(valueName, set, entry, index);
+    return RegGetExWrapperSz(valueName, text, capacity) && text[0];
+}
+
+static void WriteProgramRecordText(HKEY record, const PROGRAM_SET *set, const char *entry, int index, const WCHAR *text)
+{
+    WCHAR valueName[RECORD_NAME_CHARS];
+    if (!record) return;
+    ProgramRecordName(valueName, set, entry, index);
+    RegSetSz(record, valueName, text);
+}
+
+/* The install record's file i of a set: its path and the version its
+   reference counts. FALSE when there is no path. */
+static BOOL ReadRecordedProgramFile(const PROGRAM_SET *set, int index, WCHAR *path, WCHAR *countedVersion)
+{
+    countedVersion[0] = 0;
+    if (!ReadProgramRecordText(set, "File", index, path, 520)) return FALSE;
+    ReadProgramRecordText(set, "FileVersion", index, countedVersion, XPSYS_VERSION_TEXT_CHARS);
+    return TRUE;
+}
+
+/* The folders an earlier installation recorded for a set, those still there. */
+static void ReadRecordedProgramFolders(const PROGRAM_SET *set, CREATED_FOLDERS *folders)
+{
+    static WCHAR path[520];
+    int count = ReadProgramRecordCount(set, "FolderCount", PROGRAM_SET_MAX_FOLDERS), i;
+    folders->Count = 0;
+    for (i = 0; i < count; i++)
+        if (ReadProgramRecordText(set, "Folder", i, path, 520) && DirExists(path))
+            WCopy(folders->Path[folders->Count++], path);
+}
+
+/* Create folder with every missing folder above it, noting each one made
+   here in made (outermost first). TRUE when the folder exists afterwards. */
+static BOOL CreateFolderChain(const WCHAR *folder, CREATED_FOLDERS *made)
+{
+    static WCHAR partial[520];
+    ULONG i;
+    if (DirExists(folder)) return TRUE;
+    for (i = 0; ; i++) {
+        if (folder[i] == L'\\' || folder[i] == 0) {
+            BOOL driveRoot = (i == 2 && folder[1] == L':');
+            if (i > 0 && !driveRoot) {
+                ULONG k;
+                for (k = 0; k < i && k < 519; k++) partial[k] = folder[k];
+                partial[k] = 0;
+                if (!DirExists(partial)) {
+                    if (!CreateDirectoryW(partial, 0)) return FALSE;
+                    if (made->Count < PROGRAM_SET_MAX_FOLDERS) WCopy(made->Path[made->Count++], partial);
+                }
+            }
+            if (folder[i] == 0) break;
+        }
+    }
+    return DirExists(folder);
+}
+
+/* TRUE when the media carries the set: its folder with `file` in it. */
+static BOOL ProgramSetOnMedia(const PROGRAM_SET *set, const WCHAR *file)
+{
+    static WCHAR path[520];
+    PathJoin(path, g_mediaDir, set->MediaFolder);
+    PathJoin(path, path, file);
+    return FileExists(path);
+}
+
+/* Start installing a set: what an earlier installation holds is read before
+   the record is rewritten. */
+static void BeginProgramSet(PROGRAM_SET_INSTALL *install, const PROGRAM_SET *set, HKEY record)
+{
+    int i;
+    install->Set = set;
+    install->Record = record;
+    install->Recorded = 0;
+    PathJoin(install->MediaPath, g_mediaDir, set->MediaFolder);
+    install->EarlierCount = ReadProgramRecordCount(set, "FileCount", PROGRAM_SET_MAX_FILES);
+    for (i = 0; i < install->EarlierCount; i++) {
+        if (!ReadRecordedProgramFile(set, i, install->EarlierPath[i], install->EarlierVersion[i]))
+            install->EarlierPath[i][0] = 0;
+        install->EarlierStillHeld[i] = FALSE;
+    }
+    ReadRecordedProgramFolders(set, &install->Folders);
+}
+
+/* One file of a set: `name` in its folder on the media, targetPath its place.
+   Installed as a shared file, logged and recorded; a failure counts as a
+   problem. TRUE when ExWrapper holds the file now. */
+static BOOL InstallProgramFile(PROGRAM_SET_INSTALL *install, const WCHAR *name, const WCHAR *targetPath)
+{
+    static WCHAR source[520], countedVersion[XPSYS_VERSION_TEXT_CHARS];
+    BOOL heldBefore = FALSE, kept = FALSE, done;
+    int i;
+    for (i = 0; i < install->EarlierCount; i++)
+        if (install->EarlierPath[i][0] && WSameFileName(install->EarlierPath[i], targetPath)) {
+            heldBefore = TRUE;
+            install->EarlierStillHeld[i] = TRUE;
+        }
+    PathJoin(source, install->MediaPath, name);
+    done = FileExists(source) && InstallSharedFile(source, targetPath, heldBefore, &kept);
+    /* "   inkball.exe 1.7.2600.2180 ... Done" -- the version now serving. */
+    LogXpSystemFileLine(name, kept ? targetPath : source, done);
+    if (!done) g_problems++;
+    if (!done && !heldBefore) return FALSE;
+    if (install->Recorded < PROGRAM_SET_MAX_FILES) {
+        FileVersionText(done && !kept ? source : targetPath, countedVersion);
+        WriteProgramRecordText(install->Record, install->Set, "FileVersion", install->Recorded, countedVersion);
+        WriteProgramRecordText(install->Record, install->Set, "File", install->Recorded, targetPath);
+        install->Recorded++;
+    }
+    return TRUE;
+}
+
+/* TRUE when giving ExWrapper's reference back will remove the file at path:
+   it is the last reference and the file is still the version counted. */
+static BOOL ProgramFileWillGo(const WCHAR *path, const WCHAR *countedVersion)
+{
+    DWORD count;
+    return SharedDllGetCount(path, &count) && count == 1 && XpSystemFileIsCountedVersion(path, countedVersion);
+}
+
+/* Give ExWrapper's reference to the file at path back, and remove the file
+   when that was the last one and it is still the version counted (at the
+   restart when it is in use: FALSE then, for the folder it is in). */
+static BOOL ReleaseProgramFile(const WCHAR *path, const WCHAR *countedVersion)
+{
+    if (!SharedDllReleaseReference(path)) return TRUE;       /* another program counts it: kept */
+    if (!XpSystemFileIsCountedVersion(path, countedVersion)) return TRUE;   /* replaced since: kept */
+    SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    if (DeleteFileW(path) || !FileExists(path)) return TRUE;
+    ScheduleDelete(path);
+    return FALSE;
+}
+
+/* Every file of the set is in place: a file an earlier installation added
+   that this one no longer holds is released, as at uninstall (beforeFileGoes
+   is called for one that will be removed), and the counts are recorded. */
+static void FinishProgramSetFiles(PROGRAM_SET_INSTALL *install, BEFORE_PROGRAM_FILE_GOES beforeFileGoes)
+{
+    int i;
+    for (i = 0; i < install->EarlierCount; i++) {
+        if (!install->EarlierPath[i][0] || install->EarlierStillHeld[i]) continue;
+        if (beforeFileGoes && ProgramFileWillGo(install->EarlierPath[i], install->EarlierVersion[i]))
+            beforeFileGoes(install->EarlierPath[i]);
+        ReleaseProgramFile(install->EarlierPath[i], install->EarlierVersion[i]);
+    }
+    WriteProgramRecordCount(install->Record, install->Set, "FileCount", install->Recorded);
+}
+
+/* ... and the shortcuts are made too: the folders created are recorded. */
+static void FinishProgramSetFolders(PROGRAM_SET_INSTALL *install)
+{
+    int i;
+    for (i = 0; i < install->Folders.Count; i++)
+        WriteProgramRecordText(install->Record, install->Set, "Folder", i, install->Folders.Path[i]);
+    WriteProgramRecordCount(install->Record, install->Set, "FolderCount", install->Folders.Count);
+}
+
+/* Uninstall, while everything the programs run on is still in place (before
+   Windows' own files go back): beforeFileGoes for each of a set's files that
+   will be removed, in the reverse of the order they were installed in. */
+static void ForEachDepartingProgramFile(const PROGRAM_SET *set, BEFORE_PROGRAM_FILE_GOES beforeFileGoes)
+{
+    static WCHAR path[520], countedVersion[XPSYS_VERSION_TEXT_CHARS];
+    int i = ReadProgramRecordCount(set, "FileCount", PROGRAM_SET_MAX_FILES);
+    while (i-- > 0)
+        if (ReadRecordedProgramFile(set, i, path, countedVersion) && ProgramFileWillGo(path, countedVersion))
+            beforeFileGoes(path);
+}
+
+/* Uninstall: every reference a set's installation recorded is given back (a
+   file goes when no other program counts it), then the folders ExWrapper
+   created -- each one that is empty, last first. A folder that only waits for
+   a file in use goes at the restart, after it. */
+static void RemoveProgramSet(const PROGRAM_SET *set)
+{
+    static WCHAR path[520], countedVersion[XPSYS_VERSION_TEXT_CHARS];
+    static CREATED_FOLDERS folders;
+    int count = ReadProgramRecordCount(set, "FileCount", PROGRAM_SET_MAX_FILES), i;
+    BOOL fileWaitsForRestart = FALSE;
+    for (i = 0; i < count; i++)
+        if (ReadRecordedProgramFile(set, i, path, countedVersion) && !ReleaseProgramFile(path, countedVersion))
+            fileWaitsForRestart = TRUE;
+    ReadRecordedProgramFolders(set, &folders);
+    for (i = folders.Count; i-- > 0;)
+        if (!RemoveDirectoryW(folders.Path[i]) && fileWaitsForRestart)
+            MoveFileExW(folders.Path[i], 0, MOVEFILE_DELAY_UNTIL_REBOOT);
+}
+
+/* The Start menu folder of Windows 2000's own games: the All Users Programs
+   folder and, under it, the group games.inf names (Games_GROUP) -- read
+   with Windows 2000's own INF parser from <Windows>\inf\games.inf, which a
+   localized Windows 2000 carries in its language. When games.inf does not
+   name it, the Programs folder itself. FALSE when there is no Programs
+   folder. */
+static BOOL GamesStartMenuFolder(WCHAR *folder)
+{
+    static WCHAR programs[520], gamesInf[520], group[PROGRAM_TEXT_CHARS];
+    INFCONTEXT line;
+    UINT errorLine = 0;
+    DWORD needed = 0;
+    HINF inf;
+
+    if (!SHGetSpecialFolderPathW(0, programs, CSIDL_COMMON_PROGRAMS, TRUE) || !programs[0]) return FALSE;
+    group[0] = 0;
+    PathJoin(gamesInf, g_windowsDir, L"inf\\games.inf");
+    inf = SetupOpenInfFileW(gamesInf, NULL, INF_STYLE_WIN4, &errorLine);
+    if (inf != INVALID_HANDLE_VALUE) {
+        if (!SetupFindFirstLineW(inf, L"Strings", L"Games_GROUP", &line) ||
+            !SetupGetStringFieldW(&line, 1, group, PROGRAM_TEXT_CHARS, &needed))
+            group[0] = 0;
+        SetupCloseInfFile(inf);
+    }
+    if (group[0]) PathJoin(folder, programs, group);
+    else          WCopy(folder, programs);
+    return TRUE;
+}
+
+/* A shortcut's file name and tip, from the string table of the program or
+   library Windows XP's setup takes them from (DisplayResource and InfoTip);
+   fallbackName and no tip when it cannot be read. A character a file name
+   cannot hold becomes '_'. */
+static void ReadShortcutTexts(const WCHAR *textFile, UINT nameId, UINT tipId, const WCHAR *fallbackName,
+                              WCHAR *name, WCHAR *tip)
+{
+    HANDLE module = LoadLibraryExW(textFile, 0, LOAD_LIBRARY_AS_DATAFILE);
+    ULONG i;
+    name[0] = tip[0] = 0;
+    if (module) {
+        LoadStringW(module, nameId, name, PROGRAM_TEXT_CHARS);
+        LoadStringW(module, tipId, tip, PROGRAM_TEXT_CHARS);
+        FreeLibrary(module);
+    }
+    if (!name[0]) WCopy(name, fallbackName);
+    for (i = 0; name[i]; i++)
+        if (name[i] < 0x20 || name[i] == L'\\' || name[i] == L'/' || name[i] == L':' || name[i] == L'*' ||
+            name[i] == L'?' || name[i] == L'"' || name[i] == L'<' || name[i] == L'>' || name[i] == L'|')
+            name[i] = L'_';
+}
+
+typedef enum {
+    GAME_SHORTCUT_FAILED,
+    GAME_SHORTCUT_MADE,
+    GAME_SHORTCUT_IS_ANOTHERS              /* one of that name ExWrapper did not make: kept */
+} GAME_SHORTCUT_RESULT;
+
+/* A game's shortcut in Windows 2000's games group (gamesFolder), started in
+   the folder the game is in; shortcutPath receives its path. A shortcut of
+   that name already there is made again only when it is one of ExWrapper's
+   (earlier: the earlierCount paths an earlier installation recorded). COM must
+   be initialized. */
+static GAME_SHORTCUT_RESULT CreateGameShortcut(WCHAR *shortcutPath, const WCHAR *gamesFolder, const WCHAR *gamePath,
+                                               const WCHAR *textFile, UINT nameId, UINT tipId,
+                                               const WCHAR *fallbackName, WCHAR (*earlier)[520], int earlierCount)
+{
+    static WCHAR name[PROGRAM_TEXT_CHARS], tip[PROGRAM_TEXT_CHARS], fileName[PROGRAM_TEXT_CHARS + 8];
+    static WCHAR workingFolder[520];
+    BOOL isOwn = FALSE;
+    ULONG p = 0;
+    int i;
+    ReadShortcutTexts(textFile, nameId, tipId, fallbackName, name, tip);
+    WAppend(fileName, &p, name);
+    WAppendAscii(fileName, &p, ".lnk");
+    PathJoin(shortcutPath, gamesFolder, fileName);
+    for (i = 0; i < earlierCount; i++)
+        if (WSameText(earlier[i], shortcutPath)) isOwn = TRUE;
+    if (FileExists(shortcutPath) && !isOwn) return GAME_SHORTCUT_IS_ANOTHERS;
+    WCopy(workingFolder, gamePath);
+    p = (ULONG)(PathFileName(workingFolder) - workingFolder);      /* past the folder's last "\" */
+    workingFolder[p > 0 ? p - 1 : 0] = 0;
+    return CreateShortcut(shortcutPath, gamePath, L"", tip, workingFolder, gamePath) ? GAME_SHORTCUT_MADE
+                                                                                     : GAME_SHORTCUT_FAILED;
+}
+
+/*---------------------------------------------------------------------------
+  InkBall and the ink platform.
+---------------------------------------------------------------------------*/
+/* inkball.exe's string table: the name Windows XP shows for its shortcut
+   (DisplayResource 15051) and the shortcut's tip (InfoTip -15052). */
+#define INKBALL_NAME_STRING_ID     15051
+#define INKBALL_TIP_STRING_ID      15052
+
+static const PROGRAM_SET kTabletPcSet = { "TabletPc", L"tabletpc" };
 
 typedef enum { TABLETPC_IN_SYSTEM, TABLETPC_IN_HELP, TABLETPC_IN_INK_FOLDER } TABLETPC_PLACE;
 typedef enum { TABLETPC_NOT_REGISTERED, TABLETPC_DLL_SERVER, TABLETPC_PROGRAM_SERVER } TABLETPC_REGISTRATION;
@@ -5586,194 +6056,29 @@ static const TABLETPC_FILE kTabletPcFiles[] = {
 #define TABLETPC_PEN_SERVER  2                 /*                 wisptis.exe    */
 #define TABLETPC_GAME        3                 /*                 inkball.exe    */
 
-static WCHAR g_commonFilesDir[520];            /* <Program Files>\Common Files, localized */
-static WCHAR g_inkDir[520];                    /* <Common Files>\Microsoft Shared\Ink     */
-static WCHAR g_helpDir[520];                   /* <Windows>\Help                          */
-
-/* The folders ExWrapper created for the Tablet PC files, outermost first. */
-typedef struct _TABLETPC_FOLDERS {
-    int   Count;
-    WCHAR Path[TABLETPC_MAX_FOLDERS][520];
-} TABLETPC_FOLDERS;
-
-/* The folders the Tablet PC files go to, from the running system. Common
-   Files is asked in the order DiscoverTargets asks for Program Files: the
-   shell, the value it reads (CommonFilesDir, the localized name on its own
-   drive), the %CommonProgramFiles% variable; failing all three, "Common
-   Files" beside the ExWrapper folder in Program Files. "Microsoft Shared\Ink"
-   and "Help" are the same on every language. */
-static void DiscoverTabletPcFolders(void)
+/* <Common Files>\Microsoft Shared\Ink, the same name on every language. */
+static void InkFolder(WCHAR *folder)
 {
-    static WCHAR windowsDir[520], programFilesDir[520];
-    g_commonFilesDir[0] = 0;
-    if ((!SHGetSpecialFolderPathW(0, g_commonFilesDir, CSIDL_PROGRAM_FILES_COMMON, FALSE) || !g_commonFilesDir[0]) &&
-        !ReadHklmText(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion", L"CommonFilesDir", g_commonFilesDir, 520) &&
-        GetEnvironmentVariableW(L"CommonProgramFiles", g_commonFilesDir, 520) == 0) {
-        ULONG i, cut = 0;
-        WCopy(programFilesDir, g_installDir);               /* <Program Files>\ExWrapper */
-        for (i = 0; programFilesDir[i]; i++)
-            if (programFilesDir[i] == L'\\') cut = i;
-        programFilesDir[cut] = 0;
-        PathJoin(g_commonFilesDir, programFilesDir, L"Common Files");
-    }
-    PathJoin(g_inkDir, g_commonFilesDir, L"Microsoft Shared\\Ink");
-    windowsDir[0] = 0;
-    GetWindowsDirectoryW(windowsDir, 520);
-    PathJoin(g_helpDir, windowsDir, L"Help");
+    PathJoin(folder, g_commonFilesDir, L"Microsoft Shared\\Ink");
 }
 
 /* Where Windows XP's setup puts kTabletPcFiles[index]. */
 static void TabletPcTargetPath(WCHAR *path, unsigned index)
 {
+    static WCHAR inkFolder[520];
     const TABLETPC_FILE *file = &kTabletPcFiles[index];
+    InkFolder(inkFolder);
     PathJoin(path, file->Place == TABLETPC_IN_SYSTEM ? g_sysDir :
-                   file->Place == TABLETPC_IN_HELP   ? g_helpDir : g_inkDir, file->Name);
+                   file->Place == TABLETPC_IN_HELP   ? g_helpDir : inkFolder, file->Name);
 }
 
-/* The kTabletPcFiles entry whose file the recorded path names, or -1. */
+/* The kTabletPcFiles entry whose file the path names, or -1. */
 static int TabletPcFileIndexOfPath(const WCHAR *path)
 {
-    const WCHAR *name = path;
     unsigned index;
-    for (; *path; path++)
-        if (*path == L'\\') name = path + 1;
     for (index = 0; index < TABLETPC_FILE_COUNT; index++)
-        if (WSameFileName(name, kTabletPcFiles[index].Name)) return (int)index;
+        if (WSameFileName(PathFileName(path), kTabletPcFiles[index].Name)) return (int)index;
     return -1;
-}
-
-/* "<prefix><index>", a numbered value name of the install record. */
-static void TabletPcValueName(WCHAR *valueName, const char *prefix, int index)
-{
-    ULONG p = 0;
-    WAppendAscii(valueName, &p, prefix);
-    WAppendUInt(valueName, &p, (unsigned)index);
-}
-
-/* The install record's Tablet PC entry i: the file's path and the version
-   its reference counts. FALSE when there is no path. */
-static BOOL ReadRecordedTabletPcFile(int index, WCHAR *path, WCHAR *countedVersion)
-{
-    WCHAR valueName[40];
-    TabletPcValueName(valueName, "TabletPcFile", index);
-    if (!RegGetExWrapperSz(valueName, path, 520) || !path[0]) return FALSE;
-    TabletPcValueName(valueName, "TabletPcFileVersion", index);
-    RegGetExWrapperSz(valueName, countedVersion, XPSYS_VERSION_TEXT_CHARS);
-    return TRUE;
-}
-
-/* Create folder with every missing folder above it, noting each one made
-   here in made (outermost first). TRUE when the folder exists afterwards. */
-static BOOL CreateFolderChain(const WCHAR *folder, TABLETPC_FOLDERS *made)
-{
-    static WCHAR partial[520];
-    ULONG i;
-    if (DirExists(folder)) return TRUE;
-    for (i = 0; ; i++) {
-        if (folder[i] == L'\\' || folder[i] == 0) {
-            BOOL driveRoot = (i == 2 && folder[1] == L':');
-            if (i > 0 && !driveRoot) {
-                ULONG k;
-                for (k = 0; k < i && k < 519; k++) partial[k] = folder[k];
-                partial[k] = 0;
-                if (!DirExists(partial)) {
-                    if (!CreateDirectoryW(partial, 0)) return FALSE;
-                    if (made->Count < TABLETPC_MAX_FOLDERS) WCopy(made->Path[made->Count++], partial);
-                }
-            }
-            if (folder[i] == 0) break;
-        }
-    }
-    return DirExists(folder);
-}
-
-/* The Start menu folder of Windows 2000's own games: the All Users Programs
-   folder and, under it, the group games.inf names (Games_GROUP) -- read
-   with Windows 2000's own INF parser from <Windows>\inf\games.inf, which a
-   localized Windows 2000 carries in its language. When games.inf does not
-   name it, the Programs folder itself. FALSE when there is no Programs
-   folder. */
-static BOOL GamesStartMenuFolder(WCHAR *folder)
-{
-    static WCHAR programs[520], windowsDir[520], gamesInf[520], group[TABLETPC_TEXT_CHARS];
-    INFCONTEXT line;
-    UINT errorLine = 0;
-    DWORD needed = 0;
-    HINF inf;
-
-    if (!SHGetSpecialFolderPathW(0, programs, CSIDL_COMMON_PROGRAMS, TRUE) || !programs[0]) return FALSE;
-    group[0] = 0;
-    windowsDir[0] = 0;
-    GetWindowsDirectoryW(windowsDir, 520);
-    PathJoin(gamesInf, windowsDir, L"inf\\games.inf");
-    inf = SetupOpenInfFileW(gamesInf, NULL, INF_STYLE_WIN4, &errorLine);
-    if (inf != INVALID_HANDLE_VALUE) {
-        if (!SetupFindFirstLineW(inf, L"Strings", L"Games_GROUP", &line) ||
-            !SetupGetStringFieldW(&line, 1, group, TABLETPC_TEXT_CHARS, &needed))
-            group[0] = 0;
-        SetupCloseInfFile(inf);
-    }
-    if (group[0]) PathJoin(folder, programs, group);
-    else          WCopy(folder, programs);
-    return TRUE;
-}
-
-/* The InkBall shortcut's file name and tip, from inkball.exe's own strings
-   (Windows XP's DisplayResource and InfoTip); "InkBall" and no tip when the
-   program cannot be read. A character a file name cannot hold becomes '_'. */
-static void InkBallShortcutTexts(const WCHAR *game, WCHAR *name, WCHAR *tip)
-{
-    HANDLE module = LoadLibraryExW(game, 0, LOAD_LIBRARY_AS_DATAFILE);
-    ULONG i;
-    name[0] = tip[0] = 0;
-    if (module) {
-        LoadStringW(module, INKBALL_NAME_STRING_ID, name, TABLETPC_TEXT_CHARS);
-        LoadStringW(module, INKBALL_TIP_STRING_ID, tip, TABLETPC_TEXT_CHARS);
-        FreeLibrary(module);
-    }
-    if (!name[0]) WCopy(name, L"InkBall");
-    for (i = 0; name[i]; i++)
-        if (name[i] < 0x20 || name[i] == L'\\' || name[i] == L'/' || name[i] == L':' || name[i] == L'*' ||
-            name[i] == L'?' || name[i] == L'"' || name[i] == L'<' || name[i] == L'>' || name[i] == L'|')
-            name[i] = L'_';
-}
-
-/* One Tablet PC file: sourcePath on the media, targetPath its place. Copied
-   when absent, updated when older, kept when the same or a newer version is
-   there (*keptExisting); ExWrapper's SharedDLLs reference is added unless it
-   holds one already (heldBefore). TRUE when the file is in place. */
-static BOOL InstallTabletPcFile(const WCHAR *sourcePath, const WCHAR *targetPath, BOOL heldBefore,
-                                BOOL *keptExisting)
-{
-    BOOL present = FileExists(targetPath), done;
-    *keptExisting = FALSE;
-    if (!present)
-        done = CopyFileW(sourcePath, targetPath, TRUE);
-    else if (CompareFileVersions(sourcePath, targetPath) > 0)
-        done = CopyOne(sourcePath, targetPath);              /* an older copy: updated */
-    else
-        done = *keptExisting = TRUE;                          /* the same or a newer one */
-    if (done && !heldBefore) SharedDllAddReference(targetPath, present);
-    return done;
-}
-
-/* TRUE when giving ExWrapper's reference back will remove the file at path:
-   it is the last reference and the file is still the version counted. */
-static BOOL TabletPcFileWillGo(const WCHAR *path, const WCHAR *countedVersion)
-{
-    DWORD count;
-    return SharedDllGetCount(path, &count) && count == 1 && XpSystemFileIsCountedVersion(path, countedVersion);
-}
-
-/* Give ExWrapper's reference to the file at path back, and remove the file
-   when that was the last one and it is still the version counted (at the
-   restart when it is in use). */
-static void ReleaseTabletPcFile(const WCHAR *path, const WCHAR *countedVersion)
-{
-    if (!SharedDllReleaseReference(path)) return;            /* another program counts it: kept */
-    if (!XpSystemFileIsCountedVersion(path, countedVersion)) return;   /* replaced since: kept */
-    SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
-    if (!DeleteFileW(path)) ScheduleDelete(path);
 }
 
 /* Register a server of the ink platform as Windows XP's setup does: a DLL
@@ -5794,129 +6099,65 @@ static void RegisterTabletPcServer(unsigned index, const WCHAR *path)
     ScheduleRunOnceCommand(valueName, command);
 }
 
-/* Unregister a server of the ink platform before its file goes: a
-   registration still waiting in RunOnce is withdrawn, then the DLL's
-   DllUnregisterServer or "wisptis.exe /UnregServer". */
-static void UnregisterTabletPcServer(unsigned index, const WCHAR *path)
+/* Unregister the ink platform's server at path (nothing for another file)
+   before it goes: a registration still waiting in RunOnce is withdrawn, then
+   the DLL's DllUnregisterServer or "wisptis.exe /UnregServer". */
+static void UnregisterTabletPcServer(const WCHAR *path)
 {
-    static WCHAR command[600], valueName[MAX_PATH];
-    const TABLETPC_FILE *file = &kTabletPcFiles[index];
-    XpComServerRunOnceName(valueName, file->Name);
+    static WCHAR valueName[MAX_PATH];
+    int index = TabletPcFileIndexOfPath(path);
+    if (index < 0 || kTabletPcFiles[index].Registration == TABLETPC_NOT_REGISTERED) return;
+    XpComServerRunOnceName(valueName, kTabletPcFiles[index].Name);
     WithdrawRunOnceCommand(valueName);
     if (!FileExists(path)) return;
-    if (file->Registration == TABLETPC_PROGRAM_SERVER) {
-        ULONG p = 0;
-        command[p++] = L'"'; WAppend(command, &p, path); command[p++] = L'"';
-        WAppendAscii(command, &p, " /UnregServer");
-        command[p] = 0;
-        RunWait(path, command, XP_COM_SERVER_PROGRAM_TIMEOUT_MS);
-    } else if (file->Registration == TABLETPC_DLL_SERVER) {
-        CallComServerRegistration(path, FALSE);
-    }
-}
-
-/* The folders an earlier installation recorded, those still there. */
-static void ReadRecordedTabletPcFolders(TABLETPC_FOLDERS *folders)
-{
-    static WCHAR path[520];
-    int count = (int)RegGetExWrapperDword(L"TabletPcFolderCount"), i;
-    WCHAR valueName[40];
-    folders->Count = 0;
-    for (i = 0; i < count && i < TABLETPC_MAX_FOLDERS; i++) {
-        TabletPcValueName(valueName, "TabletPcFolder", i);
-        if (RegGetExWrapperSz(valueName, path, 520) && path[0] && DirExists(path))
-            WCopy(folders->Path[folders->Count++], path);
-    }
-}
-
-static void RecordTabletPcFolders(HKEY record, const TABLETPC_FOLDERS *folders)
-{
-    WCHAR valueName[40];
-    int i;
-    if (!record) return;
-    for (i = 0; i < folders->Count; i++) {
-        TabletPcValueName(valueName, "TabletPcFolder", i);
-        RegSetSz(record, valueName, folders->Path[i]);
-    }
-    RegSetDword(record, L"TabletPcFolderCount", (DWORD)folders->Count);
+    if (kTabletPcFiles[index].Registration == TABLETPC_PROGRAM_SERVER) RunProgramServer(path, FALSE);
+    else                                                               CallComServerRegistration(path, FALSE);
 }
 
 /* TRUE when the media carries the Tablet PC payload (tabletpc\inkball.exe). */
 static BOOL TabletPcPayloadOnMedia(void)
 {
-    static WCHAR game[520];
-    PathJoin(game, g_mediaDir, L"tabletpc");
-    PathJoin(game, game, kTabletPcFiles[TABLETPC_GAME].Name);
-    return FileExists(game);
+    return ProgramSetOnMedia(&kTabletPcSet, kTabletPcFiles[TABLETPC_GAME].Name);
 }
 
-/* The state of one InstallTabletPcFiles run. */
-typedef struct _TABLETPC_INSTALL_STATE {
-    int   EarlierCount;                                      /* entries an earlier install recorded */
-    WCHAR EarlierPath[TABLETPC_MAX_FILES][520];
-    WCHAR EarlierVersion[TABLETPC_MAX_FILES][XPSYS_VERSION_TEXT_CHARS];
-    BOOL  EarlierStillHeld[TABLETPC_MAX_FILES];
-    int   Recorded;                                          /* entries this install records */
-    TABLETPC_FOLDERS Folders;
-} TABLETPC_INSTALL_STATE;
-
 /* The InkBall shortcut among the games (an earlier one elsewhere goes). */
-static void InstallInkBallShortcut(HKEY record, TABLETPC_FOLDERS *folders)
+static void InstallInkBallShortcut(PROGRAM_SET_INSTALL *install)
 {
-    static WCHAR games[520], game[520], name[TABLETPC_TEXT_CHARS], tip[TABLETPC_TEXT_CHARS];
-    static WCHAR fileName[TABLETPC_TEXT_CHARS + 8], shortcut[520], earlier[520];
-    BOOL made = FALSE;
-    ULONG p = 0;
+    static WCHAR games[520], game[520], shortcut[520], earlier[1][520];
+    GAME_SHORTCUT_RESULT result = GAME_SHORTCUT_FAILED;
+    BOOL made;
 
     TabletPcTargetPath(game, TABLETPC_GAME);
+    RegGetExWrapperSz(L"TabletPcShortcut", earlier[0], 520);
     if (CoInitialize(0) >= 0) {
-        if (GamesStartMenuFolder(games) && CreateFolderChain(games, folders)) {
-            InkBallShortcutTexts(game, name, tip);
-            WAppend(fileName, &p, name);
-            WAppendAscii(fileName, &p, ".lnk");
-            PathJoin(shortcut, games, fileName);
-            made = CreateShortcut(shortcut, game, L"", tip, g_sysDir, game);
-        }
+        if (GamesStartMenuFolder(games) && CreateFolderChain(games, &install->Folders))
+            result = CreateGameShortcut(shortcut, games, game, game, INKBALL_NAME_STRING_ID, INKBALL_TIP_STRING_ID,
+                                        L"InkBall", earlier, 1);
         CoUninitialize();
     }
-    if (RegGetExWrapperSz(L"TabletPcShortcut", earlier, 520) && earlier[0] &&
-        (!made || !WSameText(earlier, shortcut)))
-        DeleteFileW(earlier);
-    if (record) {
-        if (made) RegSetSz(record, L"TabletPcShortcut", shortcut);
-        else      RegDeleteValueW(record, L"TabletPcShortcut");
+    made = result == GAME_SHORTCUT_MADE;
+    if (earlier[0][0] && (!made || !WSameText(earlier[0], shortcut))) DeleteFileW(earlier[0]);
+    if (install->Record) {
+        if (made) RegSetSz(install->Record, L"TabletPcShortcut", shortcut);
+        else      RegDeleteValueW(install->Record, L"TabletPcShortcut");
     }
-    if (!made) g_problems++;
+    if (result == GAME_SHORTCUT_FAILED) g_problems++;
 }
 
 /* Install: Windows XP Tablet PC Edition 2005's InkBall and, where the
    machine has none of its own, the ink platform (see the section header). */
 static void InstallTabletPcFiles(HKEY record)
 {
-    static WCHAR mediaFolder[520], source[520], target[520], inkObjects[520], penServer[520];
-    static WCHAR countedVersion[XPSYS_VERSION_TEXT_CHARS];
-    static TABLETPC_INSTALL_STATE state;
+    static WCHAR target[520], inkFolder[520], inkObjects[520], penServer[520];
+    static PROGRAM_SET_INSTALL install;
     BOOL platformHeldBefore, platformIsAnotherPrograms, platformHeld = FALSE;
     unsigned index;
-    int i;
 
     /* Media built without the Tablet PC media carries no payload: what an
        earlier installation added stays, and so does its record. */
     if (!TabletPcPayloadOnMedia()) return;
-    PathJoin(mediaFolder, g_mediaDir, L"tabletpc");
-    DiscoverTabletPcFolders();
-
-    /* What an earlier installation holds (read before the record is
-       rewritten). */
-    state.EarlierCount = (int)RegGetExWrapperDword(L"TabletPcFileCount");
-    if (state.EarlierCount > TABLETPC_MAX_FILES) state.EarlierCount = TABLETPC_MAX_FILES;
-    for (i = 0; i < state.EarlierCount; i++) {
-        if (!ReadRecordedTabletPcFile(i, state.EarlierPath[i], state.EarlierVersion[i]))
-            state.EarlierPath[i][0] = 0;
-        state.EarlierStillHeld[i] = FALSE;
-    }
-    state.Recorded = 0;
-    ReadRecordedTabletPcFolders(&state.Folders);
+    DiscoverProgramFolders();
+    BeginProgramSet(&install, &kTabletPcSet, record);
 
     /* Whose ink platform the machine has: one ExWrapper did not set up --
        InkObj.dll in the Ink folder or wisptis.exe in system32 -- belongs to
@@ -5925,13 +6166,13 @@ static void InstallTabletPcFiles(HKEY record)
     TabletPcTargetPath(inkObjects, TABLETPC_INK_OBJECTS);
     TabletPcTargetPath(penServer, TABLETPC_PEN_SERVER);
     platformIsAnotherPrograms = !platformHeldBefore && (FileExists(inkObjects) || FileExists(penServer));
-    if (!platformIsAnotherPrograms && !CreateFolderChain(g_inkDir, &state.Folders)) {
-        LogXpSystemFileLine(L"Microsoft Shared\\Ink", g_inkDir, FALSE);
+    InkFolder(inkFolder);
+    if (!platformIsAnotherPrograms && !CreateFolderChain(inkFolder, &install.Folders)) {
+        LogXpSystemFileLine(L"Microsoft Shared\\Ink", inkFolder, FALSE);
         g_problems++;
     }
 
     for (index = 0; index < TABLETPC_FILE_COUNT; index++) {
-        BOOL heldBefore = FALSE, kept = FALSE, done;
         const WCHAR *name = kTabletPcFiles[index].Name;
         TabletPcTargetPath(target, index);
         /* Another program's ink platform: its files are not touched, counted
@@ -5940,44 +6181,10 @@ static void InstallTabletPcFiles(HKEY record)
             if (FileExists(target)) LogXpSystemFileLine(name, target, TRUE);
             continue;
         }
-        for (i = 0; i < state.EarlierCount; i++)
-            if (state.EarlierPath[i][0] && WSameFileName(state.EarlierPath[i], target)) {
-                heldBefore = TRUE;
-                state.EarlierStillHeld[i] = TRUE;
-            }
-        PathJoin(source, mediaFolder, name);
-        done = FileExists(source) && InstallTabletPcFile(source, target, heldBefore, &kept);
-        /* "   inkball.exe 1.7.2600.2180 ... Done" -- the version now serving. */
-        LogXpSystemFileLine(name, kept ? target : source, done);
-        if (!done) g_problems++;
-        if (!done && !heldBefore) continue;
-        if (record && state.Recorded < TABLETPC_MAX_FILES) {
-            WCHAR valueName[40];
-            FileVersionText(done && !kept ? source : target, countedVersion);
-            TabletPcValueName(valueName, "TabletPcFileVersion", state.Recorded);
-            RegSetSz(record, valueName, countedVersion);
-            TabletPcValueName(valueName, "TabletPcFile", state.Recorded++);
-            RegSetSz(record, valueName, target);
-        }
-        if (kTabletPcFiles[index].InkPlatform) platformHeld = TRUE;
+        if (InstallProgramFile(&install, name, target) && kTabletPcFiles[index].InkPlatform) platformHeld = TRUE;
     }
-
-    /* A file an earlier installation added that this one no longer holds:
-       its reference is given back, as at uninstall (a server among them is
-       unregistered first when its file goes). */
-    for (i = 0; i < state.EarlierCount; i++) {
-        int earlierIndex;
-        if (!state.EarlierPath[i][0] || state.EarlierStillHeld[i]) continue;
-        earlierIndex = TabletPcFileIndexOfPath(state.EarlierPath[i]);
-        if (earlierIndex >= 0 && kTabletPcFiles[earlierIndex].Registration != TABLETPC_NOT_REGISTERED &&
-            TabletPcFileWillGo(state.EarlierPath[i], state.EarlierVersion[i]))
-            UnregisterTabletPcServer((unsigned)earlierIndex, state.EarlierPath[i]);
-        ReleaseTabletPcFile(state.EarlierPath[i], state.EarlierVersion[i]);
-    }
-    if (record) {
-        RegSetDword(record, L"TabletPcFileCount", (DWORD)state.Recorded);
-        RegSetDword(record, L"TabletPcInkPlatform", platformHeld ? 1u : 0u);
-    }
+    FinishProgramSetFiles(&install, UnregisterTabletPcServer);
+    if (record) RegSetDword(record, L"TabletPcInkPlatform", platformHeld ? 1u : 0u);
 
     /* Every file in place: the ink platform ExWrapper holds is registered,
        in Windows XP's order. */
@@ -5990,8 +6197,8 @@ static void InstallTabletPcFiles(HKEY record)
 
     /* The shortcut, for an InkBall in place. */
     TabletPcTargetPath(target, TABLETPC_GAME);
-    if (FileExists(target)) InstallInkBallShortcut(record, &state.Folders);
-    RecordTabletPcFolders(record, &state.Folders);
+    if (FileExists(target)) InstallInkBallShortcut(&install);
+    FinishProgramSetFolders(&install);
 }
 
 /* The verify summary's line: InkBall in system32, and the ink objects where
@@ -5999,50 +6206,484 @@ static void InstallTabletPcFiles(HKEY record)
 static BOOL TabletPcFilesInPlace(void)
 {
     static WCHAR game[520], inkObjects[520];
-    DiscoverTabletPcFolders();
+    DiscoverProgramFolders();
     TabletPcTargetPath(game, TABLETPC_GAME);
     TabletPcTargetPath(inkObjects, TABLETPC_INK_OBJECTS);
     return FileExists(game) && (RegGetExWrapperDword(L"TabletPcInkPlatform") != 1 || FileExists(inkObjects));
 }
 
-/* Uninstall, while everything the ink platform runs on is still in place
-   (before Windows' own files go back): each server among ExWrapper's Tablet
-   PC files that will go is unregistered, in the reverse of Windows XP's
-   order. A server whose file stays -- another program counts it -- keeps its
-   registration. */
+/* Uninstall, while everything the ink platform runs on is still in place:
+   each server among ExWrapper's Tablet PC files that will go is
+   unregistered, in the reverse of Windows XP's registration order. A server
+   whose file stays -- another program counts it -- keeps its registration. */
 static void UnregisterDepartingTabletPcServers(void)
 {
-    static WCHAR path[520], countedVersion[XPSYS_VERSION_TEXT_CHARS];
-    int count = (int)RegGetExWrapperDword(L"TabletPcFileCount"), i;
+    ForEachDepartingProgramFile(&kTabletPcSet, UnregisterTabletPcServer);
+}
+
+/* Uninstall: the InkBall shortcut, then the files and the folders ExWrapper
+   created for them. */
+static void RemoveTabletPcFiles(void)
+{
+    static WCHAR shortcut[520];
+    if (RegGetExWrapperSz(L"TabletPcShortcut", shortcut, 520) && shortcut[0])
+        DeleteFileW(shortcut);
+    RemoveProgramSet(&kTabletPcSet);
+}
+
+/*===========================================================================
+  Section 10n -- MSConfig and the games of Windows XP that Windows 2000 does
+  not have (the media's xpprogs\ folder, taken from the user's own Windows XP
+  SP3 CD by tools/xp_programs_payload.py).
+
+  Windows 2000 has Solitaire, FreeCell, Minesweeper and Pinball. Windows XP
+  adds Hearts, Spider Solitaire and five games played over the Internet, and
+  the System Configuration Utility, MSConfig. They run on Windows 2000 +
+  ExWrapper as they are (DEFERRED_LOWLEVEL.md B46). This section sets them up
+  as Windows XP's own setup does:
+
+    MSConfig (pchealth.inf, layout.inf)
+      msconfig.exe -> <Windows>\PCHealth\HelpCtr\Binaries, which Start -> Run
+                      finds through App Paths\msconfig.exe (Windows XP makes no
+                      shortcut for it either)
+      msconfig.chm -> <Windows>\Help
+      xpsp3res.dll -> system32: the texts of its "Tools" page, a page MSConfig
+                      leaves out without them
+    Hearts and Spider Solitaire (games.inf)
+      mshearts.exe, spider.exe -> system32, their help -> <Windows>\Help
+    the Internet games (igames.inf and its handler zoneoc.dll)
+      their programs and libraries -> <Program Files>\MSN Gaming Zone\Windows,
+      their help -> <Windows>\Help; the client the five share, zClientm.exe,
+      is registered ("/regserver"); App Paths for each game
+    the games' shortcuts, whose names and tips are the programs' own texts
+      (the INFs' DisplayResource and InfoTip), in Windows 2000's games group
+      (GamesStartMenuFolder), beside FreeCell and Solitaire in every language
+
+  What another program brought stays: its copy of a file (InstallSharedFile),
+  an App Paths entry that leads to a program of its own, a shortcut of the
+  same name.
+
+  MSConfig and boot.ini. MSConfig edits "c:\boot.ini" -- unless its own key,
+  HKLM\SOFTWARE\Microsoft\Shared Tools\MSConfig, names another file in the
+  value "boot.ini" (it reads that value as it creates its pages and when the
+  BOOT.INI page opens). Windows 2000 does not always start from C:, so on a
+  machine whose startup drive has another letter this section writes the path
+  of that drive's boot.ini there.
+
+  The Internet games and their servers. Each game looks for its server under
+  the names in its own texts ("hearts.freegames.zone.com", then
+  "freegames.zone.com"; "spades...", "backgammon...", "checkers...",
+  "reversi...") and connects to its TCP port 28805. Microsoft shut those
+  servers down on 31 July 2019; the games reach a server somebody else runs
+  when system32\drivers\etc\hosts gives those names its address. Setup does not
+  touch that file: whose server to use is the user's choice (README.md).
+
+  The install record (HKLM\SOFTWARE\ExWrapper), besides the files and folders
+  of the program set (Section 10l, "What this section and Section 10n share"):
+    XpProgramShortcutCount, XpProgramShortcut<i>
+                          the games' shortcuts ExWrapper made
+    XpProgramAppPathCount, XpProgramAppPath<i>
+                          the programs ExWrapper wrote an App Paths entry for
+    XpProgramBootIni      the boot.ini ExWrapper named to MSConfig
+===========================================================================*/
+static const PROGRAM_SET kXpProgramSet = { "XpProgram", L"xpprogs" };
+
+typedef enum {
+    XP_PROGRAM_IN_SYSTEM,                  /* system32                               */
+    XP_PROGRAM_IN_HELP,                    /* <Windows>\Help                         */
+    XP_PROGRAM_IN_HELP_CENTER,             /* <Windows>\PCHealth\HelpCtr\Binaries    */
+    XP_PROGRAM_IN_GAMING_ZONE              /* <Program Files>\MSN Gaming Zone\Windows */
+} XP_PROGRAM_PLACE;
+
+typedef struct _XP_PROGRAM_FILE {
+    const WCHAR     *Name;                 /* in xpprogs\ and at its place           */
+    XP_PROGRAM_PLACE Place;                /* where Windows XP's setup puts it       */
+    BOOL             HasAppPath;           /* Start -> Run finds it by its name      */
+} XP_PROGRAM_FILE;
+
+static const XP_PROGRAM_FILE kXpProgramFiles[] = {
+    /* MSConfig */
+    { L"msconfig.exe", XP_PROGRAM_IN_HELP_CENTER, TRUE  },
+    { L"msconfig.chm", XP_PROGRAM_IN_HELP,        FALSE },
+    { L"xpsp3res.dll", XP_PROGRAM_IN_SYSTEM,      FALSE },
+    /* Hearts and Spider Solitaire (system32 is on the search path: no entry) */
+    { L"mshearts.exe", XP_PROGRAM_IN_SYSTEM,      FALSE },
+    { L"mshearts.chm", XP_PROGRAM_IN_HELP,        FALSE },
+    { L"spider.exe",   XP_PROGRAM_IN_SYSTEM,      FALSE },
+    { L"spider.chm",   XP_PROGRAM_IN_HELP,        FALSE },
+    /* The client the five Internet games share (igames.inf's ShellFiles) */
+    { L"zClientm.exe", XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"ZNetM.dll",    XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"Cmnclim.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"zoneclim.dll", XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"Cmnresm.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"ZCorem.dll",   XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"zonelibM.dll", XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"UniAnsi.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"zeeverm.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    /* Each game: its rules, its pictures and texts, the program that starts it */
+    { L"bckg.dll",     XP_PROGRAM_IN_GAMING_ZONE, FALSE },   /* Backgammon */
+    { L"bckgres.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"bckgzm.exe",   XP_PROGRAM_IN_GAMING_ZONE, TRUE  },
+    { L"bckg.chm",     XP_PROGRAM_IN_HELP,        FALSE },
+    { L"chkr.dll",     XP_PROGRAM_IN_GAMING_ZONE, FALSE },   /* Checkers */
+    { L"chkrres.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"chkrzm.exe",   XP_PROGRAM_IN_GAMING_ZONE, TRUE  },
+    { L"chkr.chm",     XP_PROGRAM_IN_HELP,        FALSE },
+    { L"hrtz.dll",     XP_PROGRAM_IN_GAMING_ZONE, FALSE },   /* Hearts */
+    { L"hrtzres.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"hrtzzm.exe",   XP_PROGRAM_IN_GAMING_ZONE, TRUE  },
+    { L"hrtz.chm",     XP_PROGRAM_IN_HELP,        FALSE },
+    { L"rvse.dll",     XP_PROGRAM_IN_GAMING_ZONE, FALSE },   /* Reversi */
+    { L"rvseres.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"rvsezm.exe",   XP_PROGRAM_IN_GAMING_ZONE, TRUE  },
+    { L"rvse.chm",     XP_PROGRAM_IN_HELP,        FALSE },
+    { L"shvl.dll",     XP_PROGRAM_IN_GAMING_ZONE, FALSE },   /* Spades */
+    { L"shvlres.dll",  XP_PROGRAM_IN_GAMING_ZONE, FALSE },
+    { L"shvlzm.exe",   XP_PROGRAM_IN_GAMING_ZONE, TRUE  },
+    { L"shvl.chm",     XP_PROGRAM_IN_HELP,        FALSE },
+};
+#define XP_PROGRAM_FILE_COUNT (sizeof(kXpProgramFiles) / sizeof(kXpProgramFiles[0]))
+
+static const WCHAR kMsConfigProgram[]    = L"msconfig.exe";
+static const WCHAR kGamingZoneClient[]   = L"zClientm.exe";      /* a COM server program */
+
+/* A game's shortcut: the program it starts, and the file whose string table
+   holds its name (DisplayResource) and tip (InfoTip) in the INF. */
+typedef struct _XP_GAME_SHORTCUT {
+    const WCHAR *Program;
+    const WCHAR *TextFile;
+    UINT         NameId;
+    UINT         TipId;
+    const WCHAR *FallbackName;             /* should the text not be readable */
+} XP_GAME_SHORTCUT;
+
+static const XP_GAME_SHORTCUT kXpGameShortcuts[] = {
+    { L"mshearts.exe", L"mshearts.exe", 413,  414,  L"Hearts" },
+    { L"spider.exe",   L"spider.exe",   56,   57,   L"Spider Solitaire" },
+    { L"bckgzm.exe",   L"bckgres.dll",  1212, 1213, L"Internet Backgammon" },
+    { L"chkrzm.exe",   L"chkrres.dll",  1212, 1213, L"Internet Checkers" },
+    { L"hrtzzm.exe",   L"hrtzres.dll",  1212, 1213, L"Internet Hearts" },
+    { L"rvsezm.exe",   L"rvseres.dll",  1212, 1213, L"Internet Reversi" },
+    { L"shvlzm.exe",   L"shvlres.dll",  1212, 1213, L"Internet Spades" },
+};
+#define XP_GAME_SHORTCUT_COUNT (sizeof(kXpGameShortcuts) / sizeof(kXpGameShortcuts[0]))
+
+static const WCHAR kAppPathsKey[]  = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths";
+static const WCHAR kMsConfigKey[]  = L"SOFTWARE\\Microsoft\\Shared Tools\\MSConfig";
+static const WCHAR kBootIniValue[] = L"boot.ini";
+static const WCHAR kRunKey[]       = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/* The folder of a place, on the running system. */
+static void XpProgramFolder(WCHAR *folder, XP_PROGRAM_PLACE place)
+{
+    switch (place) {
+    case XP_PROGRAM_IN_HELP:        WCopy(folder, g_helpDir); break;
+    case XP_PROGRAM_IN_HELP_CENTER: PathJoin(folder, g_windowsDir, L"PCHealth\\HelpCtr\\Binaries"); break;
+    case XP_PROGRAM_IN_GAMING_ZONE: PathJoin(folder, g_programFilesDir, L"MSN Gaming Zone\\Windows"); break;
+    default:                        WCopy(folder, g_sysDir); break;
+    }
+}
+
+/* Where Windows XP's setup puts kXpProgramFiles[index]. */
+static void XpProgramTargetPath(WCHAR *path, unsigned index)
+{
+    static WCHAR folder[520];
+    XpProgramFolder(folder, kXpProgramFiles[index].Place);
+    PathJoin(path, folder, kXpProgramFiles[index].Name);
+}
+
+/* The place of the program file `name` (one of kXpProgramFiles). */
+static void XpProgramPathOf(WCHAR *path, const WCHAR *name)
+{
     unsigned index;
-    if (count > TABLETPC_MAX_FILES) count = TABLETPC_MAX_FILES;
-    for (index = TABLETPC_FILE_COUNT; index-- > 0;) {
-        if (kTabletPcFiles[index].Registration == TABLETPC_NOT_REGISTERED) continue;
-        for (i = 0; i < count; i++) {
-            if (!ReadRecordedTabletPcFile(i, path, countedVersion) || TabletPcFileIndexOfPath(path) != (int)index)
-                continue;
-            if (TabletPcFileWillGo(path, countedVersion)) UnregisterTabletPcServer(index, path);
-            break;
+    path[0] = 0;
+    for (index = 0; index < XP_PROGRAM_FILE_COUNT; index++)
+        if (WSameFileName(name, kXpProgramFiles[index].Name)) {
+            XpProgramTargetPath(path, index);
+            return;
+        }
+}
+
+/* TRUE when the media carries the payload (xpprogs\msconfig.exe). */
+static BOOL XpProgramsOnMedia(void)
+{
+    return ProgramSetOnMedia(&kXpProgramSet, kMsConfigProgram);
+}
+
+/* The Internet games' client registers itself -- at once: it needs nothing
+   that waits for the restart; should it fail now, once more after it. */
+static void RegisterGamingZoneClient(void)
+{
+    static WCHAR client[520], command[1200], valueName[MAX_PATH];
+    XpProgramPathOf(client, kGamingZoneClient);
+    if (!FileExists(client)) return;
+    XpComServerRunOnceName(valueName, kGamingZoneClient);
+    if (RunProgramServer(client, TRUE)) {
+        WithdrawRunOnceCommand(valueName);
+        return;
+    }
+    XpComServerRegistrationCommand(command, client, TRUE);
+    ScheduleRunOnceCommand(valueName, command);
+}
+
+/* The Internet games' client at path unregisters itself before it goes. */
+static void UnregisterGamingZoneClient(const WCHAR *path)
+{
+    static WCHAR valueName[MAX_PATH];
+    XpComServerRunOnceName(valueName, kGamingZoneClient);
+    WithdrawRunOnceCommand(valueName);
+    RunProgramServer(path, FALSE);
+}
+
+/* The App Paths key of the program at path: "...\App Paths\msconfig.exe". */
+static void AppPathKeyOf(WCHAR *key, const WCHAR *path)
+{
+    PathJoin(key, kAppPathsKey, PathFileName(path));
+}
+
+/* TRUE when the App Paths entry there leads to another program than path, one
+   that exists: it is that program's own. (The text may be quoted and may name
+   environment variables.) */
+static BOOL AppPathIsAnotherPrograms(const WCHAR *key, const WCHAR *path)
+{
+    static WCHAR text[520], expanded[520];
+    const WCHAR *program = expanded;
+    ULONG i;
+    DWORD length;
+    if (!ReadHklmText(key, L"", text, 520) || !text[0]) return FALSE;
+    length = ExpandEnvironmentStringsW(text, expanded, 520);
+    if (length == 0 || length > 520) WCopy(expanded, text);
+    if (expanded[0] == L'"') {
+        program = expanded + 1;
+        for (i = 1; expanded[i] && expanded[i] != L'"'; i++) { }
+        expanded[i] = 0;
+    }
+    return !WSameFileName(program, path) && FileExists(program);
+}
+
+/* Start -> Run finds MSConfig and the Internet games by their names, through
+   the App Paths entries Windows XP's INFs write. */
+static void InstallXpAppPaths(const PROGRAM_SET_INSTALL *install)
+{
+    static WCHAR path[520], key[520];
+    unsigned index;
+    int recorded = 0;
+    HKEY entry;
+    for (index = 0; index < XP_PROGRAM_FILE_COUNT; index++) {
+        if (!kXpProgramFiles[index].HasAppPath) continue;
+        XpProgramTargetPath(path, index);
+        AppPathKeyOf(key, path);
+        if (!FileExists(path) || AppPathIsAnotherPrograms(key, path)) continue;
+        if (!OpenHklmWrite(key, &entry)) { g_problems++; continue; }
+        RegSetSz(entry, L"", path);
+        RegCloseKey(entry);
+        WriteProgramRecordText(install->Record, install->Set, "AppPath", recorded++, path);
+    }
+    WriteProgramRecordCount(install->Record, install->Set, "AppPathCount", recorded);
+}
+
+/* Uninstall: the App Paths entries ExWrapper wrote, while they still lead to
+   the program it wrote them for. */
+static void RemoveXpAppPaths(void)
+{
+    static WCHAR path[520], key[520], current[520];
+    int count = ReadProgramRecordCount(&kXpProgramSet, "AppPathCount", XP_PROGRAM_FILE_COUNT), i;
+    for (i = 0; i < count; i++) {
+        if (!ReadProgramRecordText(&kXpProgramSet, "AppPath", i, path, 520)) continue;
+        AppPathKeyOf(key, path);
+        if (ReadHklmText(key, L"", current, 520) && WSameFileName(current, path))
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, key);
+    }
+}
+
+/* The games' shortcuts in Windows 2000's games group. An earlier
+   installation's shortcut this one does not make again (another name, another
+   place) goes. */
+static void InstallXpGameShortcuts(PROGRAM_SET_INSTALL *install)
+{
+    static WCHAR earlier[XP_GAME_SHORTCUT_COUNT][520], made[XP_GAME_SHORTCUT_COUNT][520];
+    static WCHAR games[520], program[520], textFile[520];
+    int earlierCount = ReadProgramRecordCount(install->Set, "ShortcutCount", XP_GAME_SHORTCUT_COUNT);
+    int madeCount = 0, i, k;
+    unsigned index;
+
+    for (i = 0; i < earlierCount; i++)
+        if (!ReadProgramRecordText(install->Set, "Shortcut", i, earlier[i], 520)) earlier[i][0] = 0;
+
+    if (CoInitialize(0) >= 0) {
+        if (GamesStartMenuFolder(games) && CreateFolderChain(games, &install->Folders)) {
+            for (index = 0; index < XP_GAME_SHORTCUT_COUNT; index++) {
+                const XP_GAME_SHORTCUT *shortcut = &kXpGameShortcuts[index];
+                XpProgramPathOf(program, shortcut->Program);
+                XpProgramPathOf(textFile, shortcut->TextFile);
+                if (!FileExists(program)) continue;
+                switch (CreateGameShortcut(made[madeCount], games, program, textFile, shortcut->NameId,
+                                           shortcut->TipId, shortcut->FallbackName, earlier, earlierCount)) {
+                case GAME_SHORTCUT_MADE:   madeCount++; break;
+                case GAME_SHORTCUT_FAILED: g_problems++; break;
+                default:                   break;                /* another program's: kept */
+                }
+            }
+        } else {
+            g_problems++;
+        }
+        CoUninitialize();
+    } else {
+        g_problems++;
+    }
+
+    for (i = 0; i < earlierCount; i++) {
+        BOOL madeAgain = FALSE;
+        for (k = 0; k < madeCount; k++)
+            if (WSameText(earlier[i], made[k])) madeAgain = TRUE;
+        if (earlier[i][0] && !madeAgain) DeleteFileW(earlier[i]);
+    }
+    for (i = 0; i < madeCount; i++)
+        WriteProgramRecordText(install->Record, install->Set, "Shortcut", i, made[i]);
+    WriteProgramRecordCount(install->Record, install->Set, "ShortcutCount", madeCount);
+}
+
+/* The boot.ini this machine starts with: on the drive Windows 2000's setup
+   recorded as the startup drive (BootDir, "C:\"), else on the fixed drive
+   that has it beside NTLDR. FALSE when none is found. */
+static BOOL FindStartupBootIni(WCHAR *bootIni)
+{
+    static WCHAR startupDrive[520], loader[520];
+    WCHAR root[4];
+    if (ReadHklmText(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup", L"BootDir", startupDrive, 520) &&
+        startupDrive[0]) {
+        PathJoin(bootIni, startupDrive, kBootIniValue);
+        if (FileExists(bootIni)) return TRUE;
+    }
+    root[1] = L':'; root[2] = L'\\'; root[3] = 0;
+    for (root[0] = L'C'; root[0] <= L'Z'; root[0]++) {
+        if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
+        PathJoin(bootIni, root, kBootIniValue);
+        PathJoin(loader, root, L"ntldr");
+        if (FileExists(bootIni) && FileExists(loader)) return TRUE;
+    }
+    bootIni[0] = 0;
+    return FALSE;
+}
+
+/* MSConfig edits c:\boot.ini by itself: on a machine whose startup drive has
+   another letter, name its boot.ini in MSConfig's own key (see the section
+   header). A path the administrator put there stays. */
+static void NameBootIniToMsConfig(HKEY record)
+{
+    static WCHAR bootIni[520], current[520], earlier[520];
+    HKEY key;
+    BOOL named, namedByExWrapper;
+    named = ReadHklmText(kMsConfigKey, kBootIniValue, current, 520) && current[0];
+    namedByExWrapper = named && RegGetExWrapperSz(L"XpProgramBootIni", earlier, 520) &&
+                       WSameFileName(current, earlier);
+    if (named && !namedByExWrapper) return;
+    if (!FindStartupBootIni(bootIni) || WSameFileName(bootIni, L"C:\\boot.ini")) return;
+    if (!OpenHklmWrite(kMsConfigKey, &key)) { g_problems++; return; }
+    RegSetSz(key, kBootIniValue, bootIni);
+    RegCloseKey(key);
+    if (record) RegSetSz(record, L"XpProgramBootIni", bootIni);
+}
+
+/* Before MSConfig goes (path is where it is): the boot.ini ExWrapper named to
+   it, and the Run entry it writes for itself while a changed startup is in
+   effect ("...\msconfig.exe /auto": it reminds the user at every logon), which
+   would lead nowhere. What the user turned off with it stays off, as he left
+   it. */
+static void RemoveMsConfigSettings(const WCHAR *path)
+{
+    static WCHAR text[520], named[520];
+    ULONG length = WLen(path);
+    HKEY key;
+    if (RegGetExWrapperSz(L"XpProgramBootIni", named, 520) && named[0] &&
+        ReadHklmText(kMsConfigKey, kBootIniValue, text, 520) && WSameFileName(text, named) &&
+        OpenHklmWrite(kMsConfigKey, &key)) {
+        RegDeleteValueW(key, kBootIniValue);
+        RegCloseKey(key);
+        RemoveKeyIfEmpty(kMsConfigKey);
+    }
+    if (ReadHklmText(kRunKey, L"MSConfig", text, 520) && WLen(text) >= length) {
+        text[length] = 0;                                    /* without " /auto" */
+        if (WSameFileName(text, path) && OpenHklmWrite(kRunKey, &key)) {
+            RegDeleteValueW(key, L"MSConfig");
+            RegCloseKey(key);
         }
     }
 }
 
-/* Uninstall: every reference InstallTabletPcFiles recorded is given back (a
-   file goes when no other program counts it), then the InkBall shortcut and
-   the folders ExWrapper created -- each one that is empty, last first. */
-static void RemoveTabletPcFiles(void)
+/* What there is to do before ExWrapper removes one of the programs' files. */
+static void BeforeXpProgramGoes(const WCHAR *path)
 {
-    static WCHAR path[520], countedVersion[XPSYS_VERSION_TEXT_CHARS];
-    static TABLETPC_FOLDERS folders;
-    int count = (int)RegGetExWrapperDword(L"TabletPcFileCount"), i;
-    for (i = 0; i < count && i < TABLETPC_MAX_FILES; i++)
-        if (ReadRecordedTabletPcFile(i, path, countedVersion))
-            ReleaseTabletPcFile(path, countedVersion);
-    if (RegGetExWrapperSz(L"TabletPcShortcut", path, 520) && path[0])
-        DeleteFileW(path);
-    ReadRecordedTabletPcFolders(&folders);
-    for (i = folders.Count; i-- > 0;)
-        RemoveDirectoryW(folders.Path[i]);
+    const WCHAR *name = PathFileName(path);
+    if (WSameFileName(name, kGamingZoneClient)) UnregisterGamingZoneClient(path);
+    if (WSameFileName(name, kMsConfigProgram))  RemoveMsConfigSettings(path);
+}
+
+/* Install: MSConfig and the games of Windows XP (see the section header). */
+static void InstallXpPrograms(HKEY record)
+{
+    static const XP_PROGRAM_PLACE kFoldersToMake[] = { XP_PROGRAM_IN_HELP_CENTER, XP_PROGRAM_IN_GAMING_ZONE };
+    static PROGRAM_SET_INSTALL install;
+    static WCHAR folder[520], target[520];
+    unsigned index;
+
+    /* Media built without the Windows XP media carries no payload: what an
+       earlier installation added stays, and so does its record. */
+    if (!XpProgramsOnMedia()) return;
+    DiscoverProgramFolders();
+    BeginProgramSet(&install, &kXpProgramSet, record);
+    for (index = 0; index < sizeof(kFoldersToMake) / sizeof(kFoldersToMake[0]); index++) {
+        XpProgramFolder(folder, kFoldersToMake[index]);
+        if (!CreateFolderChain(folder, &install.Folders)) {
+            LogXpSystemFileLine(folder, folder, FALSE);
+            g_problems++;
+        }
+    }
+    for (index = 0; index < XP_PROGRAM_FILE_COUNT; index++) {
+        XpProgramTargetPath(target, index);
+        InstallProgramFile(&install, kXpProgramFiles[index].Name, target);
+    }
+    FinishProgramSetFiles(&install, BeforeXpProgramGoes);
+
+    RegisterGamingZoneClient();
+    InstallXpAppPaths(&install);
+    InstallXpGameShortcuts(&install);
+    NameBootIniToMsConfig(record);
+    FinishProgramSetFolders(&install);
+}
+
+/* The verify summary's line: every program and library in place. */
+static BOOL XpProgramsInPlace(void)
+{
+    static WCHAR path[520];
+    unsigned index;
+    DiscoverProgramFolders();
+    for (index = 0; index < XP_PROGRAM_FILE_COUNT; index++) {
+        XpProgramTargetPath(path, index);
+        if (!FileExists(path)) return FALSE;
+    }
+    return TRUE;
+}
+
+/* Uninstall, while everything the programs run on is still in place: the
+   Internet games' client unregisters itself, and MSConfig's settings go, when
+   those programs will. */
+static void PrepareDepartingXpPrograms(void)
+{
+    ForEachDepartingProgramFile(&kXpProgramSet, BeforeXpProgramGoes);
+}
+
+/* Uninstall: the shortcuts, the App Paths entries, then the files and the
+   folders ExWrapper created for them. */
+static void RemoveXpPrograms(void)
+{
+    static WCHAR shortcut[520];
+    int count = ReadProgramRecordCount(&kXpProgramSet, "ShortcutCount", XP_GAME_SHORTCUT_COUNT), i;
+    for (i = 0; i < count; i++)
+        if (ReadProgramRecordText(&kXpProgramSet, "Shortcut", i, shortcut, 520)) DeleteFileW(shortcut);
+    RemoveXpAppPaths();
+    RemoveProgramSet(&kXpProgramSet);
 }
 
 /*===========================================================================
@@ -6209,28 +6850,37 @@ static void RemoveMsiLanguageResources(void)
   a Windows that no longer started (DEFERRED_LOWLEVEL.md B42). Setup now
   measures before it changes anything (the entry point, before the first
   step, with the other prerequisites; uninstall is exempt -- it frees space,
-  and its one step that needs any fails with nothing changed).
+  and its one step that needs any fails with nothing changed), shows what it
+  needs and what is free on its first page, and does not start when a drive is
+  short.
 
-  What an install can need, at most:
-    * on the volume of the Windows directory: every file of the package,
-      once -- the modules, Windows XP's files and assemblies, InkBall and
-      Windows Installer 4.5 go to system32, to WinSxS and to the install
-      directory -- plus a second copy of each system file Setup replaces
-      (system32 keeps Windows' own copy, renamed aside, until the restart
-      deletes it), plus EXWRAP_SYSTEM_VOLUME_RESERVE for Windows itself: the
-      paging file, the registry hives, the event logs and the restart's own
-      work need room too;
-    * on the volume of the install directory: two copies of each system
-      file Setup replaces -- Windows' original, backed up for the
-      uninstaller, and the augmented copy staged in <install dir>\sysaug;
-  added up when both are the same volume. Every file is counted in whole
+  What an install can need, at most, on each drive that receives files -- the
+  drive of the Windows directory and, where the machine keeps them elsewhere,
+  those of Program Files and Common Files:
+    * the Windows directory's drive: every file of the package, once -- the
+      modules, Windows XP's files and assemblies, MSConfig and the games and
+      Windows Installer 4.5 go to system32, to WinSxS and to other folders
+      there -- plus a second copy of each system file Setup replaces (system32
+      keeps Windows' own copy, renamed aside, until the restart deletes it),
+      plus EXWRAP_SYSTEM_VOLUME_RESERVE for Windows itself: the paging file,
+      the registry hives, the event logs and the restart's own work need room
+      too;
+    * the install directory's drive: two copies of each system file Setup
+      replaces -- Windows' original, backed up for the uninstaller, and the
+      augmented copy staged in <install dir>\sysaug;
+    * a drive other than Windows' own that holds the install directory, the
+      Internet games' folder (Program Files) or the ink platform's (Common
+      Files): the package's files that go there.
+  What falls on the same drive is added up. Every file is counted in whole
   clusters of EXWRAP_CLUSTER_BYTES (NTFS's usual cluster, and FAT32's on
   volumes Windows 2000 formats up to 8 GB). The system files counted are all
   the installer may replace: the DLLs the package's recipe names, the
   Windows Installer 4.5 binaries and the Windows Media DRM client. An
   upgrade reuses much of that space, so for an upgrade the figure is an
   upper bound -- deliberately: a few megabytes asked for too many cost far
-  less than one too few.
+  less than one too few. The package itself is measured each time, so whatever
+  is added to it later is counted without a change here; only a file for yet
+  another drive needs a line in MeasureDiskSpace.
 ===========================================================================*/
 #define EXWRAP_CLUSTER_BYTES          4096ull
 #define EXWRAP_SYSTEM_VOLUME_RESERVE  (64ull << 20)   /* left to Windows itself       */
@@ -6239,6 +6889,18 @@ static void RemoveMsiLanguageResources(void)
                                                          today (kernel32, msvcrt)    */
 #define EXWRAP_FOLDER_DEPTH_LIMIT     8u              /* the package nests 3 deep     */
 #define EXWRAP_BYTES_PER_MEGABYTE     (1ull << 20)
+
+/* A drive that receives files, and what the install can need there. */
+typedef struct _DRIVE_SPACE {
+    WCHAR     Root[520];                 /* "C:\", or the folder a volume is mounted on */
+    ULONGLONG NeededBytes;
+    ULONGLONG FreeBytes;                 /* what this user may still write (quotas count) */
+    BOOL      FreeIsKnown;
+} DRIVE_SPACE;
+#define EXWRAP_MAX_DRIVES 3u             /* Windows', Program Files', Common Files'      */
+
+static DRIVE_SPACE g_driveSpace[EXWRAP_MAX_DRIVES];   /* [0]: the Windows directory's    */
+static unsigned    g_driveSpaceCount;                 /* 0 until MeasureDiskSpace        */
 
 /* `bytes` in whole clusters. */
 static ULONGLONG BytesInClusters(ULONGLONG bytes)
@@ -6272,19 +6934,30 @@ static ULONGLONG FolderBytes(const WCHAR *folder, unsigned depth)
     return total;
 }
 
+/* The package's folder `name`, each file in whole clusters. */
+static ULONGLONG PackageFolderBytes(const WCHAR *name)
+{
+    static WCHAR folder[520];
+    PathJoin(folder, g_mediaDir, name);
+    return FolderBytes(folder, 0);
+}
+
+/* The file at `path`, in whole clusters (0 when there is none). */
+static ULONGLONG FileBytes(const WCHAR *path)
+{
+    WIN32_FIND_DATAW found;
+    HANDLE find = FindFirstFileW(path, &found);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    FindClose(find);
+    return BytesInClusters(((ULONGLONG)found.nFileSizeHigh << 32) | found.nFileSizeLow);
+}
+
 /* system32's `fileName`, in whole clusters (0 when Windows has none). */
 static ULONGLONG SystemFileBytes(const WCHAR *fileName)
 {
-    WCHAR path[520];
-    WIN32_FIND_DATAW found;
-    HANDLE find;
-    ULONGLONG bytes;
+    static WCHAR path[520];
     PathJoin(path, g_sysDir, fileName);
-    find = FindFirstFileW(path, &found);
-    if (find == INVALID_HANDLE_VALUE) return 0;
-    FindClose(find);
-    bytes = ((ULONGLONG)found.nFileSizeHigh << 32) | found.nFileSizeLow;
-    return BytesInClusters(bytes);
+    return FileBytes(path);
 }
 
 /* The system files the install may replace (one copy of each, as system32
@@ -6335,43 +7008,61 @@ static BOOL VolumeRootOf(const WCHAR *path, WCHAR *root)
     return GetVolumePathNameW(existing, root, 520) && root[0];
 }
 
-/* Is there room for the install? FALSE, with the volume that is short and
-   both figures, when there is not; TRUE also when the free space cannot be
-   read at all (a volume that answers nothing is not refused on a guess --
-   the install's own steps still fail safe, Section 5). */
-static BOOL DiskSpaceIsEnough(WCHAR *shortVolume, ULONGLONG *neededBytes, ULONGLONG *freeBytes)
+/* The entry of g_driveSpace for the drive holding `folder`, added when it is a
+   new one. A drive that cannot be named counts as the Windows directory's. */
+static DRIVE_SPACE *DriveSpaceOf(const WCHAR *folder)
 {
-    static WCHAR systemRoot[520], installRoot[520];
-    ULONGLONG replacedBytes, systemNeed, installNeed, freeToCaller, totalBytes, totalFree;
+    static WCHAR root[520];
+    ULONGLONG totalBytes, totalFree;
+    DRIVE_SPACE *drive;
+    unsigned index;
+    if (!VolumeRootOf(folder, root)) return &g_driveSpace[0];
+    for (index = 0; index < g_driveSpaceCount; index++)
+        if (WSameFileName(g_driveSpace[index].Root, root)) return &g_driveSpace[index];
+    if (g_driveSpaceCount >= EXWRAP_MAX_DRIVES) return &g_driveSpace[0];
+    drive = &g_driveSpace[g_driveSpaceCount++];
+    WCopy(drive->Root, root);
+    drive->NeededBytes = 0;
+    drive->FreeIsKnown = GetDiskFreeSpaceExW(root, &drive->FreeBytes, &totalBytes, &totalFree);
+    return drive;
+}
 
-    replacedBytes = ReplacedSystemFileBytes();
-    systemNeed  = FolderBytes(g_mediaDir, 0) + replacedBytes + EXWRAP_SYSTEM_VOLUME_RESERVE;
-    installNeed = 2 * replacedBytes;
-    if (!VolumeRootOf(g_sysDir, systemRoot)) return TRUE;
-    if (!VolumeRootOf(g_installDir, installRoot)) WCopy(installRoot, systemRoot);
+/* `bytes` of the package go to `folder`: they count when it is on another
+   drive than the Windows directory, whose need holds the whole package. */
+static void NeedPackageBytesAt(const WCHAR *folder, ULONGLONG bytes)
+{
+    DRIVE_SPACE *drive = DriveSpaceOf(folder);
+    if (drive != &g_driveSpace[0]) drive->NeededBytes += bytes;
+}
 
-    if (WSameFileName(systemRoot, installRoot)) {
-        systemNeed += installNeed;
-        installNeed = 0;
-    }
-    if (GetDiskFreeSpaceExW(systemRoot, &freeToCaller, &totalBytes, &totalFree) && freeToCaller < systemNeed) {
-        WCopy(shortVolume, systemRoot);
-        *neededBytes = systemNeed;
-        *freeBytes = freeToCaller;
-        return FALSE;
-    }
-    if (installNeed != 0 &&
-        GetDiskFreeSpaceExW(installRoot, &freeToCaller, &totalBytes, &totalFree) && freeToCaller < installNeed) {
-        WCopy(shortVolume, installRoot);
-        *neededBytes = installNeed;
-        *freeBytes = freeToCaller;
-        return FALSE;
-    }
-    return TRUE;
+/* What the install can need on each drive, and what is free there now. */
+static void MeasureDiskSpace(void)
+{
+    ULONGLONG replacedBytes = ReplacedSystemFileBytes();
+    g_driveSpaceCount = 0;
+    if (!VolumeRootOf(g_sysDir, g_driveSpace[0].Root)) return;    /* nothing can be said (see below) */
+    DriveSpaceOf(g_sysDir)->NeededBytes = FolderBytes(g_mediaDir, 0) + replacedBytes + EXWRAP_SYSTEM_VOLUME_RESERVE;
+    DriveSpaceOf(g_installDir)->NeededBytes += 2 * replacedBytes;
+    NeedPackageBytesAt(g_installDir, PackageFolderBytes(L"tools") + FileBytes(g_selfPath));
+    DiscoverProgramFolders();
+    NeedPackageBytesAt(g_programFilesDir, PackageFolderBytes(kXpProgramSet.MediaFolder));
+    NeedPackageBytesAt(g_commonFilesDir, PackageFolderBytes(kTabletPcSet.MediaFolder));
+}
+
+/* The first drive without room for the install, or 0. A drive whose free
+   space cannot be read is not refused on a guess -- the install's own steps
+   still fail safe (Section 5). */
+static const DRIVE_SPACE *FirstShortDrive(void)
+{
+    unsigned index;
+    for (index = 0; index < g_driveSpaceCount; index++)
+        if (g_driveSpace[index].FreeIsKnown && g_driveSpace[index].FreeBytes < g_driveSpace[index].NeededBytes)
+            return &g_driveSpace[index];
+    return 0;
 }
 
 /* A localized message with its "%1".."%9" placeholders replaced by
-   `values` (EX_STR_NEED_DISK_SPACE: the drive, then two numbers). */
+   `values`. */
 static void ExpandPlaceholders(WCHAR *out, ULONG capacity, const WCHAR *pattern,
                                const WCHAR *const *values, unsigned valueCount)
 {
@@ -6389,22 +7080,45 @@ static void ExpandPlaceholders(WCHAR *out, ULONG capacity, const WCHAR *pattern,
     out[at] = 0;
 }
 
+/* A message about one drive (EX_STR_NEED_DISK_SPACE, EX_STR_DISK_SPACE): "%1"
+   the drive, "%2" the megabytes needed -- rounded up --, "%3" the megabytes
+   free -- rounded down. */
+static void DriveSpaceMessage(WCHAR *message, ULONG capacity, EX_STR_ID stringId, const DRIVE_SPACE *drive)
+{
+    static WCHAR neededText[24], freeText[24];
+    const WCHAR *values[3];
+    ULONG p = 0;
+    WAppendUInt(neededText, &p, (unsigned)((drive->NeededBytes + EXWRAP_BYTES_PER_MEGABYTE - 1) /
+                                           EXWRAP_BYTES_PER_MEGABYTE));
+    p = 0;
+    WAppendUInt(freeText, &p, (unsigned)(drive->FreeBytes / EXWRAP_BYTES_PER_MEGABYTE));
+    values[0] = drive->Root; values[1] = neededText; values[2] = freeText;
+    ExpandPlaceholders(message, capacity, ExLangGet(stringId), values, 3);
+}
+
 /* The prerequisite as the entry point applies it: the message when space is
    short (into `message`), nothing when there is enough. */
-static BOOL DiskSpaceMessage(WCHAR *message, ULONG capacity)
+static BOOL DiskSpaceIsShort(WCHAR *message, ULONG capacity)
 {
-    static WCHAR volume[520], neededText[24], freeText[24];
-    ULONGLONG needed = 0, available = 0, neededMegabytes, freeMegabytes;
-    const WCHAR *values[3];
-    ULONG p;
-    if (DiskSpaceIsEnough(volume, &needed, &available)) return FALSE;
-    neededMegabytes = (needed + EXWRAP_BYTES_PER_MEGABYTE - 1) / EXWRAP_BYTES_PER_MEGABYTE;
-    freeMegabytes = available / EXWRAP_BYTES_PER_MEGABYTE;
-    p = 0; WAppendUInt(neededText, &p, (unsigned)neededMegabytes);
-    p = 0; WAppendUInt(freeText, &p, (unsigned)freeMegabytes);
-    values[0] = volume; values[1] = neededText; values[2] = freeText;
-    ExpandPlaceholders(message, capacity, ExLangGet(EX_STR_NEED_DISK_SPACE), values, 3);
+    const DRIVE_SPACE *shortDrive;
+    MeasureDiskSpace();
+    shortDrive = FirstShortDrive();
+    if (shortDrive == 0) return FALSE;
+    DriveSpaceMessage(message, capacity, EX_STR_NEED_DISK_SPACE, shortDrive);
     return TRUE;
+}
+
+/* "Disk space: Setup needs 214 MB on C:\; 3012 MB is free." for each drive, on
+   the first page and in the transcript. */
+static void LogDiskSpace(void)
+{
+    static WCHAR line[512];
+    unsigned index;
+    for (index = 0; index < g_driveSpaceCount; index++) {
+        if (!g_driveSpace[index].FreeIsKnown) continue;
+        DriveSpaceMessage(line, sizeof(line) / sizeof(line[0]), EX_STR_DISK_SPACE, &g_driveSpace[index]);
+        LogAppend(line);
+    }
 }
 
 /*===========================================================================
@@ -6463,6 +7177,10 @@ static void DoInstall(void)
        ink platform is kept (Section 10l) ---- */
     if (TabletPcPayloadOnMedia()) LogStr(EX_STR_STEP_TABLETPC);
     InstallTabletPcFiles(rec);
+    /* ---- Step 1e: MSConfig and the games of Windows XP Windows 2000 does not
+       have, when the media carries them (Section 10n) ---- */
+    if (XpProgramsOnMedia()) LogStr(EX_STR_STEP_XPPROGRAMS);
+    InstallXpPrograms(rec);
     ProgressStep();
 
     /* ---- Step 2: the machine's own system DLLs, augmented -> system32 ---- */
@@ -6749,6 +7467,7 @@ static void DoInstall(void)
         }
         LogResult(EX_STR_V_SYSDLL, g_sysAugComplete);
         if (TabletPcPayloadOnMedia()) LogResult(EX_STR_V_INKBALL, TabletPcFilesInPlace());
+        if (XpProgramsOnMedia()) LogResult(EX_STR_V_XPPROGRAMS, XpProgramsInPlace());
         {
             /* Report Windows Installer honestly: confirmed only when msi.dll is
                actually 4.5 or newer on disk. Otherwise show the real version and
@@ -7169,9 +7888,10 @@ static void DoUninstall(void)
        they run on is still in place (Section 10c). */
     UnregisterDepartingXpComServers();
     UnregisterReplacedXpFiles();
-    /* ... and so is the Tablet PC ink platform, where it is ExWrapper's and
-       goes (Section 10l). */
+    /* ... and so are the Tablet PC ink platform, where it is ExWrapper's and
+       goes (Section 10l), and the Internet games' client (Section 10n). */
     UnregisterDepartingTabletPcServers();
+    PrepareDepartingXpPrograms();
     ProgressStep();
 
     /* ---- 3. Put Windows' own files back: the augmented system DLLs, the
@@ -7226,6 +7946,7 @@ static void DoUninstall(void)
     RemoveSideBySideAssemblies();
     RemoveXpSystemFiles();
     RemoveTabletPcFiles();                                 /* Section 10l */
+    RemoveXpPrograms();                                    /* Section 10n */
     RemoveFaultrepEventSources(0);
     RemoveXpAlgorithmEntries();
     RemoveNetworkLocationAwareness();
@@ -7341,6 +8062,15 @@ static void StyleDialog(HWND dlg)
     }
 }
 
+/* "    -  <text>": a line of the welcome page's list. */
+static void LogListItem(EX_STR_ID stringId)
+{
+    ULONG p = 0;
+    WAppendAscii(g_line, &p, "    -  ");
+    WAppend(g_line, &p, ExLangGet(stringId));
+    LogAppend(g_line);
+}
+
 /* Put the welcome/includes text and the two button captions on screen. */
 static void ShowWelcome(HWND dlg)
 {
@@ -7361,6 +8091,11 @@ static void ShowWelcome(HWND dlg)
         LogStr(EX_STR_INC_SPOOF);
         LogStr(EX_STR_INC_SVCACCT);
         LogStr(EX_STR_INC_MSI45);
+        /* ... with the programs this media carries, and the room Setup needs. */
+        if (XpProgramsOnMedia())      LogListItem(EX_STR_V_XPPROGRAMS);
+        if (TabletPcPayloadOnMedia()) LogListItem(EX_STR_V_INKBALL);
+        LogAppend(L"");
+        LogDiskSpace();
     }
     SetDlgItemTextW(dlg, IDC_ACTION2, ExLangGet(EX_STR_CANCEL));
 }
@@ -7422,7 +8157,11 @@ static INT_PTR CALLBACK DlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                         MB_OK | MB_ICONWARNING);
             EnableWindow(GetDlgItem(dlg, IDC_ACTION), FALSE);
         }
-        return 1;
+        /* The focus goes to the button, not to the dialog's first control: that
+           is the list, and Windows selects the whole text of an edit control
+           the dialog gives the focus to. (0: the focus is set here.) */
+        SetFocus(GetDlgItem(dlg, HaveAdmin() ? IDC_ACTION : IDC_ACTION2));
+        return 0;
 
     case WM_COMMAND:
         switch ((int)(wp & 0xFFFF)) {
@@ -7538,7 +8277,7 @@ void start(void)
        exempt. ---- */
     if (!g_uninstall) {
         static WCHAR spaceMessage[1024];
-        if (DiskSpaceMessage(spaceMessage, sizeof(spaceMessage) / sizeof(spaceMessage[0]))) {
+        if (DiskSpaceIsShort(spaceMessage, sizeof(spaceMessage) / sizeof(spaceMessage[0]))) {
             if (g_silent) {
                 OpenSerialTranscript();
                 LogAppend(spaceMessage);
@@ -7558,6 +8297,7 @@ void start(void)
            automated testing. */
         OpenSerialTranscript();
         if (!HaveAdmin()) { LogStr(EX_STR_NEED_ADMIN); CloseSetupLog(); ExitProcess(5); }
+        if (!g_uninstall) LogDiskSpace();                 /* measured by the gate above */
         if (g_uninstall) DoUninstall(); else DoInstall();
         if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
         CloseSetupLog();

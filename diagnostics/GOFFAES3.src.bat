@@ -274,6 +274,12 @@ rem     InkCollector's window and reads it back as ink, the pen input server
 rem     wisptis.exe started through COM as InkBall starts it
 if exist %SRC%\INKTEST.EXE %SRC%\INKTEST.EXE
 if exist %SRC%\INKTEST.EXE echo GAES3-INKTEST-RC=%errorlevel% >COM1
+rem     MSConfig and the games of Windows XP the installer set up from the
+rem     Windows XP SP3 media: XPPROGT checks the files, the names Start -> Run
+rem     knows, the shortcuts and the registered client of the Internet games,
+rem     then starts every program, looks at what it shows and closes it
+if exist %SRC%\XPPROGT.EXE %SRC%\XPPROGT.EXE
+if exist %SRC%\XPPROGT.EXE echo GAES3-XPPROGT-RC=%errorlevel% >COM1
 rem     Windows XP's WS_EX_COMPOSITED through the installed user32.dll
 rem     (-> ExUser): Chrome 49's bubbles and pop-ups are created with it
 if exist %SRC%\COMPOSIT.EXE %SRC%\COMPOSIT.EXE

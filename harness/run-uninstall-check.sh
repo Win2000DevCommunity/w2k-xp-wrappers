@@ -18,7 +18,9 @@
 #   * InkBall and the Tablet PC ink platform the install set up are as the
 #     machine had them before (EXW_BEFORE_IMAGE): gone where it had none,
 #     another program's ink platform (Office 2010's) untouched, no InkBall
-#     shortcut left.
+#     shortcut left;
+#   * MSConfig and the games of Windows XP the install set up are gone, with
+#     their folders, shortcuts, App Paths entries and MSConfig's Run entry.
 #
 # Usage:
 #   harness/run-uninstall-check.sh INSTALLED_IMAGE
@@ -42,7 +44,8 @@
 #                      acceptance run, its EXW_MASTER_IMAGE (an --upgrade run's
 #                      master holds Office, whose ink platform the install
 #                      leaves alone) --: the Tablet PC payload's files, their
-#                      SharedDLLs counts and the InkBall shortcut are compared
+#                      SharedDLLs counts and the InkBall shortcut -- and those of
+#                      MSConfig and the games of Windows XP -- are compared
 #                      with it; default EXW_MASTER_IMAGE when that is set,
 #                      else the reference image
 #   EXW_UNINSTALLER    "installed" (default): the uninstaller Add/Remove Programs

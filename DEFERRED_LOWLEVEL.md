@@ -4289,6 +4289,73 @@ from WinSxS in each, no Dr. Watson log. Upgrade acceptance #118 with the final p
 now hands its children the WINXPSP3 layer --, PWRBTN 2/2, and its uninstall check is clean ("the machine is as Windows
 had it").
 
+### B46. MSConfig and the games of Windows XP that Windows 2000 does not have -- WORK as they are; the installer sets them up from the user's media (2026-12-26)
+
+**What they are.** The System Configuration Utility (msconfig.exe 5.1.2600.5512), Hearts (mshearts.exe 5.1.2600.0),
+Spider Solitaire (spider.exe 5.1.2600.5512) and the five Internet games of "MSN Gaming Zone" (1.2.626.1): Backgammon,
+Checkers, Hearts, Reversi and Spades, which share one client, zClientm.exe, and its eight libraries. Windows 2000 has
+Solitaire, FreeCell, Minesweeper and Pinball of its own. All of it is on the Windows XP SP3 CD, in `I386`. Where Windows
+XP puts it was read from the CD's INFs: pchealth.inf (HC_BIN: `PCHealth\HelpCtr\Binaries`, and App Paths\MSCONFIG.EXE),
+layout.inf, games.inf (Hearts and Spider Solitaire: system32 and Help; the shortcuts' `DisplayResource` and `InfoTip`)
+and igames.inf (`<Program Files>\MSN Gaming Zone\Windows`, App Paths for each game; its handler zoneoc.dll runs
+"zclientm /regserver").
+
+**What they need.** `tools/xp_program_import_audit.py` over the 36 files: not one import missing on Windows 2000 +
+ExWrapper; the Internet games are built for Windows NT 4 and import nothing newer. Two things of MSConfig are not in its
+imports:
+* **The "Tools" page.** MSConfig loads `xpsp3res.dll`, Service Pack 3's resource library, for the page's dialog (18000)
+  and texts, and leaves the page out when the library is not there (`GetResModuleHandle`, `CMSConfigApp::InitializePages`)
+  -- on Windows 2000 MSConfig had six pages instead of Windows XP SP3's seven until the library was added to the
+  payload. The page then asks MSXML (CLSID_DOMDocument) for an optional list of more tools, `mscfgtlc.xml`; a machine
+  where that class cannot be created shows an error message first (seen on a lab machine whose registration pointed at
+  a folder that was gone; a normal Windows 2000 with Internet Explorer 6 SP1 has msxml3.dll there and shows none). Three
+  of the thirteen tools do not exist on Windows 2000 (netsh's "diag gui", wscui.cpl, rstrui.exe).
+* **boot.ini.** The program names "c:\boot.ini" -- and replaces it by the value `boot.ini` of its own key,
+  `HKLM\SOFTWARE\Microsoft\Shared Tools\MSConfig`, when there is one: for the test whether to show the page
+  (`InitializePages`) and for everything the page reads and writes (`CPageBootIni::OnInitDialog`). On a machine that
+  starts from another drive (the setup's `BootDir` value; failing that, the fixed drive with boot.ini and ntldr) the
+  installer writes that value. Nothing is patched.
+
+**The Internet games' servers.** Each starter (`hrtzzm.exe`, ...) holds its servers' names as a text: "hearts.freegames.zone.com,
+freegames.zone.com" and the like; the client connects to TCP port 28805. Microsoft shut the servers down on July 31,
+2019. A server of one's own (the open-source ZoneInternetGamesServer listens on that port by default) is reached through
+system32\drivers\etc\hosts, README.md, "MSConfig and the games of Windows XP". Without a set-up Internet connection the
+client starts Windows' Internet Connection Wizard at the first "Play", as on Windows XP.
+
+**The installer** (Section 10n of exwrapsetup.c, `xpprogs\` on the media, filled by `tools/xp_programs_payload.py` and
+`build/xp_programs/`). What InkBall's section did for its five files is now shared by both ("What this section and
+Section 10n share", Section 10l): a set of programs with its own entries in the install record, files as shared files
+counted in SharedDLLs, the folders created for them, the games' Start menu group by games.inf's localized name, the
+shortcuts' names from the programs' own string tables. A shortcut or an App Paths entry of the same name that another
+program made is kept. The client registers itself during the setup ("/RegServer"; it needs nothing that waits for the
+restart) and unregisters before it goes. Before MSConfig goes, the entry it writes under Run while a changed startup is
+in effect ("...\msconfig.exe /auto") is removed with it; what the user turned off stays off.
+
+**Two weaknesses of the installer found on the way, both of B42's kind -- fixed.** (1) New shared files (`xpsys\`,
+`tabletpc\`) and the side-by-side store's files were copied with CopyFileW alone, not flushed to the disk; they are
+durable copies now. (2) A damaged shared file -- all zeros after a crash -- has no version, so the comparison of
+versions called it "the same" and kept it for ever, on every later run of Setup too. `FileIsDamagedCopy` (no
+executable image where the source is one; another signature for any other file) has it replaced, and a file ExWrapper
+alone holds that is no longer the package's is replaced as well: running Setup again repairs an installation.
+(3) The free-space check asked only for the Windows directory's drive and the install directory's two copies; it now
+adds up what goes to each drive -- Program Files and Common Files can be elsewhere --, and the first page shows it.
+
+**Validation.** `test/xpprogramstest.c` (XPPROGT.EXE, in the acceptance run): the files, the App Paths names, the seven
+shortcuts (target, tip, working folder), the registered client, then every program started: MSConfig's seven pages
+with their lists (boot.ini's lines, the services, 13 tools), Hearts and Spider Solitaire dealing their cards, each
+Internet game's start window with its buttons, each program ending when closed. 46 of 46 on a clean Windows 2000 SP4 +
+Rollup 1 + Internet Explorer 6 SP1 after a first installation, and with Program Files at `E:\Programme`. By hand:
+MSConfig's boot path check, advanced options and Help, a startup item turned off, the restart and MSConfig's reminder at
+the logon; a hand of Hearts, a deal of Spider Solitaire. Setup refuses, naming the drive, with Program Files on a full
+second drive (exit code 8), and installs with 298 MB free there ("needs 123 MB on C:\", "46 MB on E:\"). Five installed
+files overwritten with zeros (spider.exe, spider.chm, hrtz.dll, credui.dll, wmvcore.dll): Setup run again repairs all
+five. Uninstall with MSConfig's selective startup in effect: no file, folder, shortcut, App Paths entry, class or Run
+entry left, Windows 2000's own four games as they were.
+
+**Cosmetic.** The help files of MSConfig, Hearts and Spider Solitaire show an empty place for a 33 x 29 Windows XP flag:
+they take it from Windows XP's `ntdef.chm`. Windows 2000 has a file of that name with other contents, which is not
+replaced.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:

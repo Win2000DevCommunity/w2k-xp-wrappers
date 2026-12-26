@@ -56,10 +56,14 @@ machine is not as Windows had it before ExWrapper:
       another program's ink platform (Office 2010's) was there -- and so is
       its SharedDLLs count; without it, InkBall's own two files and their
       counts must be gone (a platform file still there is noted);
+    * MSConfig and the games of Windows XP the install set up (the package's
+      xpprogs\\ payload, installer Section 10n: <Windows>\\PCHealth\\HelpCtr\\
+      Binaries, system32, <Windows>\\Help and <Program Files>\\MSN Gaming
+      Zone\\Windows) likewise, with the folders made for them;
     * no shortcut in the all-users Start menu's Programs folder (its real,
       localized path read from Shell Folders; every subfolder, since the
-      games group's name is localized) points at inkball.exe, but for one the
-      machine had before (--before-image);
+      games group's name is localized) points at InkBall or one of those
+      games, but for one the machine had before (--before-image);
     * %ProgramFiles%\\ExWrapper is gone (the folder's real name is read from
       the SOFTWARE hive: localized Windows 2000 names it differently);
     * both catalogs are gone from the catalog store;
@@ -215,6 +219,22 @@ TABLETPC_INK_FOLDER = ("Microsoft Shared", "Ink")
 # the game's own files are the other two.
 TABLETPC_PLATFORM_FILES = ("inkobj.dll", "tpcps.dll", "wisptis.exe")
 TABLETPC_GAME = "inkball.exe"
+# MSConfig and the games of Windows XP (installer Section 10n): where Windows
+# XP's setup puts each file of the xpprogs\\ payload. A help file goes to
+# <Windows>\\Help; what is not listed here belongs to the Internet games, in
+# <Program Files>\\MSN Gaming Zone\\Windows (Program Files' real, localized
+# path is the SOFTWARE hive's ProgramFilesDir).
+XP_PROGRAM_PLACES = {"msconfig.exe": "help center", "xpsp3res.dll": "system32", "mshearts.exe": "system32",
+                     "spider.exe": "system32"}
+HELP_CENTER_FOLDER = ("PCHealth", "HelpCtr", "Binaries")
+GAMING_ZONE_FOLDER = ("MSN Gaming Zone", "Windows")
+# The programs whose shortcuts the installer makes, and those Start -> Run
+# finds through App Paths.
+GAMES_WITH_SHORTCUT = (TABLETPC_GAME, "mshearts.exe", "spider.exe", "bckgzm.exe", "chkrzm.exe", "hrtzzm.exe",
+                       "rvsezm.exe", "shvlzm.exe")
+PROGRAMS_WITH_APP_PATH = ("msconfig.exe", "bckgzm.exe", "chkrzm.exe", "hrtzzm.exe", "rvsezm.exe", "shvlzm.exe")
+APP_PATHS_KEY = "Microsoft\\Windows\\CurrentVersion\\App Paths"
+RUN_KEY = "Microsoft\\Windows\\CurrentVersion\\Run"
 CURRENT_VERSION_KEY = "Microsoft\\Windows\\CurrentVersion"
 SHARED_DLLS_KEY = "Microsoft\\Windows\\CurrentVersion\\SharedDLLs"
 # Where the shell records the all-users Start menu's Programs folder.
@@ -388,22 +408,39 @@ def volume_parts(full_path):
     return [part for part in full_path[3:].split("\\") if part]
 
 
-def tablet_pc_locations(windows, software_hive, package):
+def payload_names_of(package, folder):
+    """The files of one of the package's payload folders (its note aside)."""
+    path = os.path.join(package, folder)
+    return sorted(name for name in os.listdir(path) if name != "PLACEHOLDER.txt") if os.path.isdir(path) else []
+
+
+def program_locations(windows, software_hive, package):
     """{lower-case file name: volume path components} for each file of the
-    package's tabletpc\\ payload, at the place the install puts it on this
-    machine (the Windows folder and Common Files by their real names)."""
-    payload_dir = os.path.join(package, "tabletpc")
-    common_files = volume_parts(value_of(open_key(software_hive, CURRENT_VERSION_KEY), "CommonFilesDir") or "")
-    locations = {}
-    for name in sorted(os.listdir(payload_dir)) if os.path.isdir(payload_dir) else []:
-        place = TABLETPC_PLACES.get(name.lower())
-        if place == "system32":
-            locations[name.lower()] = [windows, "system32", name]
-        elif place == "help":
-            locations[name.lower()] = [windows, "Help", name]
-        elif place == "ink" and common_files:
-            locations[name.lower()] = common_files + list(TABLETPC_INK_FOLDER) + [name]
-    return locations
+    package's tabletpc\\ and xpprogs\\ payloads, at the place the install puts
+    it on this machine (the Windows folder, Program Files and Common Files by
+    their real names)."""
+    current_version = open_key(software_hive, CURRENT_VERSION_KEY)
+    common_files = volume_parts(value_of(current_version, "CommonFilesDir") or "")
+    program_files = volume_parts(value_of(current_version, "ProgramFilesDir") or "")
+    folders = {"system32": [windows, "system32"], "help": [windows, "Help"],
+               "ink": common_files + list(TABLETPC_INK_FOLDER) if common_files else None,
+               "help center": [windows] + list(HELP_CENTER_FOLDER),
+               "gaming zone": program_files + list(GAMING_ZONE_FOLDER) if program_files else None}
+    places = [(name, TABLETPC_PLACES.get(name.lower())) for name in payload_names_of(package, "tabletpc")]
+    for name in payload_names_of(package, "xpprogs"):
+        places.append((name, "help" if name.lower().endswith(".chm")
+                       else XP_PROGRAM_PLACES.get(name.lower(), "gaming zone")))
+    return {name.lower(): folders[place] + [name] for name, place in places if folders.get(place)}
+
+
+def program_folders(windows, software_hive):
+    """The folders the install makes for the programs alone: the outermost of
+    each, as volume path components."""
+    program_files = volume_parts(value_of(open_key(software_hive, CURRENT_VERSION_KEY), "ProgramFilesDir") or "")
+    folders = [[windows, HELP_CENTER_FOLDER[0]]]
+    if program_files:
+        folders.append(program_files + [GAMING_ZONE_FOLDER[0]])
+    return folders
 
 
 def shared_dll_counts(software_hive):
@@ -421,15 +458,15 @@ def shared_dll_counts(software_hive):
     return counts
 
 
-def inkball_shortcuts(volume, software_hive):
+def game_shortcuts(volume, software_hive):
     """The lower-case paths of the .lnk files under the all-users Start menu's
-    Programs folder that point at inkball.exe (the folder's real path from
-    Shell Folders; every subfolder is searched, since the games group's name
-    is localized). None when the folder is not recorded."""
+    Programs folder that point at one of GAMES_WITH_SHORTCUT (the folder's
+    real path from Shell Folders; every subfolder is searched, since the games
+    group's name is localized). None when the folder is not recorded."""
     programs = volume_parts(value_of(open_key(software_hive, SHELL_FOLDERS_KEY), COMMON_PROGRAMS_VALUE) or "")
     if not programs:
         return None
-    wanted = (TABLETPC_GAME.encode("ascii"), TABLETPC_GAME.encode("utf-16-le"))
+    wanted = [("\\" + game).encode(encoding) for game in GAMES_WITH_SHORTCUT for encoding in ("ascii", "utf-16-le")]
     found, pending = [], [programs]
     while pending:
         folder = pending.pop()
@@ -485,21 +522,40 @@ def open_disk_image(path):
     return QCow2(handle, backing_file=open(backing_name, "rb")).open()
 
 
-def check_tablet_pc(volume, windows, software_hive, arguments, scratch, finding):
-    """InkBall and the Tablet PC ink platform after the uninstall (installer
-    Section 10l): each payload file and its SharedDLLs count as the machine
-    had them before the installation (--before-image), and no InkBall
-    shortcut that was not there before. Without --before-image InkBall's own
-    files must be gone, and a platform file still there is only noted (it may
-    be another program's: Office 2010 installs the same three)."""
-    locations = tablet_pc_locations(windows, software_hive, arguments.package)
+def check_program_registrations(volume, software_hive, finding):
+    """Start -> Run's names (App Paths) and MSConfig's own Run entry must not
+    lead to a program that is gone."""
+    for program in PROGRAMS_WITH_APP_PATH:
+        target = value_of(open_key(software_hive, APP_PATHS_KEY + "\\" + program), "") or \
+            value_of(open_key(software_hive, APP_PATHS_KEY + "\\" + program), "(default)")
+        parts = volume_parts((target or "").strip('"'))
+        if target and (parts is None or not volume.exists(*parts)):
+            finding("LEFT: App Paths\\%s leads to %s, which is gone" % (program, target))
+    run = value_of(open_key(software_hive, RUN_KEY), "MSConfig")
+    if run:
+        parts = volume_parts(run.split(" /")[0].strip('"'))
+        if parts is None or not volume.exists(*parts):
+            finding("LEFT: Run entry MSConfig = %s, whose program is gone" % run)
+
+
+def check_added_programs(volume, windows, software_hive, arguments, scratch, finding):
+    """The programs of other Windows editions after the uninstall -- InkBall
+    and the Tablet PC ink platform (installer Section 10l), MSConfig and the
+    games of Windows XP (Section 10n): each payload file and its SharedDLLs
+    count as the machine had them before the installation (--before-image), no
+    folder made for them left, and no shortcut to one of the games that was not
+    there before. Without --before-image the files must be gone, and a file of
+    the ink platform still there is only noted (it may be another program's:
+    Office 2010 installs the same three)."""
+    locations = program_locations(windows, software_hive, arguments.package)
     if not locations:
         return
     counts = shared_dll_counts(software_hive)
-    shortcuts = inkball_shortcuts(volume, software_hive)
+    shortcuts = game_shortcuts(volume, software_hive)
     if shortcuts is None:
-        print("NOTE: the all-users Programs folder is not recorded (Shell Folders); InkBall shortcut not checked")
+        print("NOTE: the all-users Programs folder is not recorded (Shell Folders); the games' shortcuts not checked")
         shortcuts = []
+    check_program_registrations(volume, software_hive, finding)
 
     if not arguments.before_image:
         for name, parts in sorted(locations.items()):
@@ -512,8 +568,11 @@ def check_tablet_pc(volume, windows, software_hive, arguments, scratch, finding)
                     finding("LEFT: %s" % path)
             if name not in TABLETPC_PLATFORM_FILES and path.lower() in counts:
                 finding("LEFT: SharedDLLs count for %s" % path)
+        for folder in program_folders(windows, software_hive):
+            if volume.exists(*folder):
+                finding("LEFT: folder %s" % "\\".join(folder))
         for shortcut in shortcuts:
-            finding("LEFT: InkBall shortcut %s" % shortcut)
+            finding("LEFT: shortcut %s" % shortcut)
         return
 
     with open_disk_image(arguments.before_image) as before_handle:
@@ -522,9 +581,9 @@ def check_tablet_pc(volume, windows, software_hive, arguments, scratch, finding)
         before_scratch = os.path.join(scratch, "before")
         os.mkdir(before_scratch)
         before_hive = open_hive(before, before_windows, "SOFTWARE", before_scratch)
-        before_locations = tablet_pc_locations(before_windows, before_hive, arguments.package)
+        before_locations = program_locations(before_windows, before_hive, arguments.package)
         before_counts = shared_dll_counts(before_hive)
-        before_shortcuts = inkball_shortcuts(before, before_hive) or []
+        before_shortcuts = game_shortcuts(before, before_hive) or []
         for name, parts in sorted(locations.items()):
             path = "\\".join(parts)
             present = volume.read(*parts)
@@ -539,11 +598,15 @@ def check_tablet_pc(volume, windows, software_hive, arguments, scratch, finding)
             if counts.get(path.lower()) != (before_counts.get(before_path) if before_path else None):
                 finding("DIFFERS: SharedDLLs count for %s is %r (it was %r before the installation)" % (
                     path, counts.get(path.lower()), before_counts.get(before_path) if before_path else None))
+        for folder, before_folder in zip(program_folders(windows, software_hive),
+                                         program_folders(before_windows, before_hive)):
+            if volume.exists(*folder) and not before.exists(*before_folder):
+                finding("LEFT: folder %s" % "\\".join(folder))
         for shortcut in shortcuts:
             if shortcut not in before_shortcuts:
-                finding("LEFT: InkBall shortcut %s" % shortcut)
-    print("NOTE: the Tablet PC payload's files, their SharedDLLs counts and the InkBall shortcut compared "
-          "with %s" % os.path.basename(arguments.before_image))
+                finding("LEFT: shortcut %s" % shortcut)
+    print("NOTE: %d files of the added programs (tabletpc, xpprogs), their SharedDLLs counts and the games' shortcuts "
+          "compared with %s" % (len(locations), os.path.basename(arguments.before_image)))
 
 
 def main():
@@ -667,10 +730,11 @@ def main():
                         not volume.exists(*system32, file_name):
                     finding("LEFT: class %s (%s) registered to %s, which is gone" % (
                         class_key.name(), server_kind, target))
-                # A server of the Tablet PC ink platform, wherever it is (InkObj.dll
-                # and TpcPs.dll live in Common Files): its file must be there.
+                # A server of the Tablet PC ink platform (InkObj.dll and TpcPs.dll
+                # live in Common Files) or the Internet games' client, wherever it
+                # is: its file must be there.
                 server_parts = server_file_parts(target, windows)
-                if server_parts and server_parts[-1].lower() in TABLETPC_PLATFORM_FILES and \
+                if server_parts and server_parts[-1].lower() in TABLETPC_PLATFORM_FILES + ("zclientm.exe",) and \
                         not volume.exists(*server_parts):
                     finding("LEFT: class %s (%s) registered to %s, which is gone" % (
                         class_key.name(), server_kind, target))
@@ -713,8 +777,8 @@ def main():
         else:
             print("NOTE: ProgramFilesDir %r not checked" % program_files)
 
-        # ---- InkBall and the Tablet PC ink platform (the package's tabletpc\\) ----
-        check_tablet_pc(volume, windows, software_hive, arguments, scratch, finding)
+        # ---- InkBall, MSConfig and the games of Windows XP (tabletpc\\, xpprogs\\) ----
+        check_added_programs(volume, windows, software_hive, arguments, scratch, finding)
 
         # ---- Windows' own files, byte for byte ----
         compared = 0

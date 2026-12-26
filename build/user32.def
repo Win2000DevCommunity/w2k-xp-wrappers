@@ -43,6 +43,7 @@ SetFocus@4
 EnumWindows@8
 EnumChildWindows@12
 IsWindowVisible@4
+    IsWindowEnabled@4
 GetWindowTextW@12
 WaitForInputIdle@8
 FindWindowW@8

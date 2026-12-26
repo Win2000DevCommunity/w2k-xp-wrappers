@@ -237,6 +237,9 @@ PAYLOAD = (
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD
 
+# A compiled HTML help file (.chm) starts with this signature.
+CHM_SIGNATURE = b"ITSF"
+
 
 def file_version(data):
     """The fixed file version (major, minor, build, revision) of a PE image's
@@ -260,6 +263,22 @@ def dotted(version):
     return ".".join(str(part) for part in version) if version else "(none)"
 
 
+def check_payload_file(data, name, version_prefix):
+    """Refuse a file from the wrong place or the wrong release; returns the
+    text that describes the accepted one. A program or library must be an x86
+    PE image whose fixed file version starts with `version_prefix`; a help file
+    (`version_prefix` None) must be a compiled HTML help file."""
+    if version_prefix is None:
+        if not data.startswith(CHM_SIGNATURE):
+            raise PayloadError("%s is not a compiled HTML help file" % name)
+        return "help"
+    check_file(data, ("image",), name)
+    version = file_version(data)
+    if version is None or version[:len(version_prefix)] != version_prefix:
+        raise PayloadError("%s has version %s, expected %s.*" % (name, dotted(version), dotted(version_prefix)))
+    return dotted(version)
+
+
 def read_from_folder(folder, name, compressed_name):
     plain = find_case_insensitive(folder, name)
     if plain is not None:
@@ -271,12 +290,13 @@ def read_from_folder(folder, name, compressed_name):
     return None
 
 
-def collect(source, workspace):
-    """Read every payload file from SOURCE; returns {name: bytes} and where from."""
+def collect(source, workspace, payload=PAYLOAD):
+    """Read every file of `payload` (a table like PAYLOAD) from SOURCE; returns
+    {name: (bytes, description)} and where from."""
     if os.path.isfile(source):
         if not shutil.which("7z"):
             raise PayloadError("reading a CD image needs 7z (p7zip)")
-        patterns = ["I386/" + entry[1] for entry in PAYLOAD]
+        patterns = ["I386/" + entry[1] for entry in payload]
         result = subprocess.run(["7z", "e", "-y", "-o" + workspace, source] + patterns,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if result.returncode != 0:
@@ -287,7 +307,7 @@ def collect(source, workspace):
         folders = [path for path in (source, find_case_insensitive(source, "I386")) if path]
         origin = "the XP SP3 folder"
     files = {}
-    for name, compressed_name, version_prefix in PAYLOAD:
+    for name, compressed_name, version_prefix in payload:
         data = None
         base_name = name.split("/")[-1]                 # a driver's file name on the media
         for folder in folders:
@@ -300,11 +320,7 @@ def collect(source, workspace):
                 break
         if data is None:
             raise PayloadError("missing on the XP SP3 media: %s (I386\\%s)" % (name, compressed_name))
-        check_file(data, ("image",), name)
-        version = file_version(data)
-        if version is None or version[:len(version_prefix)] != version_prefix:
-            raise PayloadError("%s has version %s, expected %s.*" % (name, dotted(version), dotted(version_prefix)))
-        files[name] = (data, dotted(version))
+        files[name] = (data, check_payload_file(data, name, version_prefix))
     return files, origin
 
 

@@ -77,6 +77,8 @@ EXPORTS
     FlushFileBuffers@4
     GetDiskFreeSpaceExW@16
     GetVolumePathNameW@12
+    GetDriveTypeW@4
+    ExpandEnvironmentStringsW@12
 EOF
 
 cat > "$DEFDIR/user32.def" <<'EOF'

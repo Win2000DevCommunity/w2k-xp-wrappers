@@ -46,8 +46,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from xp_winsxs_payload import PayloadError, check_file, expand_compressed, find_case_insensitive  # noqa: E402
-from xp_system_payload import dotted, file_version  # noqa: E402
+from xp_winsxs_payload import PayloadError, expand_compressed, find_case_insensitive  # noqa: E402
+from xp_system_payload import check_payload_file  # noqa: E402
 
 REPOSITORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUTPUT = os.path.join(REPOSITORY, "build", "xp_tabletpc")
@@ -56,9 +56,6 @@ DEFAULT_OUTPUT = os.path.join(REPOSITORY, "build", "xp_tabletpc")
 # (TABLETPC.INF's SourceDisksNames: "\cmpnents\tabletpc\i386").
 DISC_FOLDER = "CMPNENTS/TABLETPC/I386"
 CABINET = "TABLETPC.CAB"
-
-# A compiled HTML help file starts with this signature.
-CHM_SIGNATURE = b"ITSF"
 
 # (name in the payload, where it is on the disc -- its compressed name in the
 #  I386 folder, or ("cab", member) for a file of TABLETPC.CAB --, the leading
@@ -137,16 +134,7 @@ def collect(source, workspace):
                     data = handle.read()
             else:
                 raise PayloadError("missing on the Disc 2: %s\\%s" % (DISC_FOLDER, where))
-        if version_prefix is None:
-            if not data.startswith(CHM_SIGNATURE):
-                raise PayloadError("%s is not a compiled HTML help file" % name)
-            files[name] = (data, "help")
-            continue
-        check_file(data, ("image",), name)
-        version = file_version(data)
-        if version is None or version[:len(version_prefix)] != version_prefix:
-            raise PayloadError("%s has version %s, expected %s.*" % (name, dotted(version), dotted(version_prefix)))
-        files[name] = (data, dotted(version))
+        files[name] = (data, check_payload_file(data, name, version_prefix))
     return files, origin
 
 

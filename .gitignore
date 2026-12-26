@@ -49,6 +49,12 @@ build/xp_tabletpc/*
 !build/xp_tabletpc/PLACEHOLDER.txt
 dist/ExWrapperSetup/tabletpc/*
 !dist/ExWrapperSetup/tabletpc/PLACEHOLDER.txt
+# MSConfig and the games of Windows XP (Microsoft binaries), taken by
+# tools/xp_programs_payload.py from the user's XP SP3 media.
+build/xp_programs/*
+!build/xp_programs/PLACEHOLDER.txt
+dist/ExWrapperSetup/xpprogs/*
+!dist/ExWrapperSetup/xpprogs/PLACEHOLDER.txt
 build/sysrepl/
 build/msi_consistent_31.dll
 
