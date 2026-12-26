@@ -67,8 +67,8 @@
  *     drops the device's record before Windows 2000's deletes the device:
  *     the four entries of its import address table, which the loader filled
  *     with Windows 2000's routines, are pointed at these
- *     (ExnRebindStartIoImport, from exntos_wmiprovider.c's rebinding of the
- *     drivers built for Windows XP, before the driver's DriverEntry runs).
+ *     (ExnBindXpStartIo, from exntos_imports.c's binding of the drivers
+ *     built for Windows XP, before the driver's DriverEntry runs).
  *     For a device without attributes the routines do exactly what Windows
  *     2000's do -- the two kernels' routines are the same code but for the
  *     attribute checks.
@@ -125,7 +125,7 @@ static EXN_STARTIO_RECORD  g_staticRecords[STATIC_STARTIO_RECORDS];
 static EXN_STARTIO_RECORD *g_records;           /* the devices with attributes */
 static KSPIN_LOCK          g_recordsLock;
 
-/* Windows 2000's routines, which the rebinding replaces in a driver's import
+/* Windows 2000's routines, which the binding replaces in a driver's import
    table, and the one IoDeleteDevice calls on. */
 static PVOID g_windowsStartPacket, g_windowsStartNextPacket, g_windowsStartNextPacketByKey, g_windowsDeleteDevice;
 
@@ -297,7 +297,7 @@ void __stdcall ExnIoSetStartIoAttributes(PVOID deviceObject, BOOLEAN deferredSta
     KfReleaseSpinLock(&g_recordsLock, oldIrql);
 }
 
-/* IoDeleteDevice for the drivers rebound here: the record goes with the
+/* IoDeleteDevice for the drivers bound here: the record goes with the
    device. */
 void __stdcall ExnXpIoDeleteDevice(PVOID deviceObject)
 {
@@ -317,34 +317,28 @@ void __stdcall ExnXpIoDeleteDevice(PVOID deviceObject)
 }
 
 /*============================================================================
- * The rebinding of a driver that imports IoSetStartIoAttributes
- * (exntos_wmiprovider.c walks its import address table).
+ * The binding of a driver that imports IoSetStartIoAttributes
+ * (exntos_imports.c, for every driver image built for Windows XP): the
+ * loader bound that import to the routine above, which tells a driver that
+ * uses the attributes from one that does not.
  *==========================================================================*/
-
-/* The address the loader bound a driver's IoSetStartIoAttributes to: how
-   the walk tells a driver that uses the attributes. */
-PVOID ExnStartIoAttributesRoutine(void)
+ULONG ExnBindXpStartIo(PVOID imageBase, ULONG imageSize)
 {
-    return g_windowsStartPacket != NULL ? (PVOID)ExnIoSetStartIoAttributes : NULL;
+    EXN_IMPORT_BINDING bindings[4];
+    if (g_windowsStartPacket == NULL || !ExnImageImports(imageBase, imageSize, (PVOID)ExnIoSetStartIoAttributes))
+        return 0;
+    bindings[0].WindowsRoutine = g_windowsStartPacket;
+    bindings[0].XpRoutine = (PVOID)ExnXpIoStartPacket;
+    bindings[1].WindowsRoutine = g_windowsStartNextPacket;
+    bindings[1].XpRoutine = (PVOID)ExnXpIoStartNextPacket;
+    bindings[2].WindowsRoutine = g_windowsStartNextPacketByKey;
+    bindings[2].XpRoutine = (PVOID)ExnXpIoStartNextPacketByKey;
+    bindings[3].WindowsRoutine = g_windowsDeleteDevice;
+    bindings[3].XpRoutine = (PVOID)ExnXpIoDeleteDevice;
+    return ExnReplaceImports(imageBase, imageSize, bindings, sizeof(bindings) / sizeof(bindings[0]));
 }
 
-/* One import address table entry: Windows 2000's routine becomes Windows
-   XP's. TRUE when it did. */
-BOOLEAN ExnRebindStartIoImport(volatile ULONG *slot)
-{
-    ULONG value = *slot;
-    PVOID replacement = NULL;
-    if (g_windowsStartPacket == NULL) return FALSE;
-    if (value == (ULONG)(ULONG_PTR)g_windowsStartPacket) replacement = (PVOID)ExnXpIoStartPacket;
-    else if (value == (ULONG)(ULONG_PTR)g_windowsStartNextPacket) replacement = (PVOID)ExnXpIoStartNextPacket;
-    else if (value == (ULONG)(ULONG_PTR)g_windowsStartNextPacketByKey) replacement = (PVOID)ExnXpIoStartNextPacketByKey;
-    else if (value == (ULONG)(ULONG_PTR)g_windowsDeleteDevice) replacement = (PVOID)ExnXpIoDeleteDevice;
-    if (replacement == NULL) return FALSE;
-    ExnStoreIntoReadOnlyKernelWord(slot, (ULONG)(ULONG_PTR)replacement);
-    return TRUE;
-}
-
-/* DriverEntry, before the exports are published and the drivers rebound. */
+/* DriverEntry, before the exports are published and the drivers bound. */
 void ExnStartXpStartIo(void)
 {
     UNICODE_STRING name;

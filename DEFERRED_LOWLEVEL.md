@@ -1377,7 +1377,13 @@ that, for a caller with the load-driver privilege, finds the service's driver as
 or \Driver\ / \FileSystem\ by Type and the key's name) and answers STATUS_INVALID_DEVICE_REQUEST for a driver built
 for Windows XP that is not a legacy driver; everything else goes to Windows 2000's NtUnloadDriver (ExNtos service
 value XpDriverUnloadRule). The service control manager answers ControlService with ERROR_INVALID_SERVICE_CONTROL
-(1052), as on Windows XP. Tested by XPPNPT.EXE with XPPNPP.SYS (built for XP: starts, its DriverEntry ran, running,
+(1052), as on Windows XP. **The Plug and Play manager's own unload passes** (2026-12-26, found with A31's HID test):
+when a driver's last device has gone, Windows 2000's IopUnloadAttachedDriver calls ZwUnloadDriver and so comes
+through the same table entry; the rule took it for a stop and every Plug and Play driver built for Windows XP stayed
+in memory until the restart, together with the libraries it imports. Its call is now told by where it comes from:
+a system call made in kernel mode pushes no stack pointer, so the word above the flags in the trap frame
+(KTRAP_FRAME.HardwareEsp, through the running thread's KTHREAD.TrapFrame) is the return address of ZwUnloadDriver's
+caller, and that lies in the kernel's image only for the Plug and Play manager. Tested by XPPNPT.EXE with XPPNPP.SYS (built for XP: starts, its DriverEntry ran, running,
 its stop refused with 1052) and XPPNP0.SYS (built for 2000: refused, 1058) -- 4/4 on Windows 2000, and the same on
 Windows XP SP3.
 
@@ -1645,13 +1651,49 @@ structures read from Windows 2000's own code, published by ExNtos.sys's export t
   VideoPortGetDeviceBase's code, each call against the device objects.
   **Not given: VideoPortCreateSecondaryDisplay** -- XP's DualView second display needs XP's video port to serve a
   second device object and XP's win32k.sys to run a desktop on it; Windows 2000 has neither (a later stage).
-- **hidclass.sys, 3 names: not given.** DllInitialize and DllUnload are the kernel's entry points of an export
-  driver, never imported by a driver. **HidNotifyPresence** needs what Windows 2000's hidclass does not have: a
-  presence state its bus-relations answer reports (XP answers no children while the device is absent, frees the
-  collection PDOs and makes them again when it returns); doing that over Windows 2000's hidclass would mean
-  replacing its enumeration and its PDOs' lifetime (a later stage, with hidclass's own code read first).
+- **hidclass.sys, 3 names** (`exntos_hidclass.c`, 2026-12-26): HidNotifyPresence, DllInitialize, DllUnload -- see
+  "The HID class driver" below.
 - acpi.sys, atapi.sys and mup.sys add no names (changed code only); wdmaud.sys, wdmaud.drv and drmk.sys are Windows
   XP's own files in his package -- not taken.
+
+**The HID class driver -- a device that is absent and present again while it stays plugged in.** A HID minidriver
+built for Windows XP says with HidNotifyPresence(DeviceObject, FALSE) that its cordless device has gone; the device's
+collections -- the device objects programs open -- then leave the system as if it had been unplugged, and
+HidNotifyPresence(DeviceObject, TRUE) brings them back. Windows 2000's hidclass.sys creates a device's collections once
+and keeps them until the device is removed, so the name alone is worth nothing: `exntos_hidclass.c` stands between
+Plug and Play and hidclass.sys for the devices of the minidrivers that import the name (their HidRegisterMinidriver is
+bound to it in memory, `exntos_imports.c`; no other HID driver is touched) and gives them Windows XP's collections
+over Windows 2000's structures: the BusRelations query answers none while the device is absent; the departed device
+objects let go of the class collection they shared (interface off, pending reads completed with Windows XP's error,
+buffers freed, open handles moved aside) and are deleted at REMOVE_DEVICE, once the last handle is closed; new ones
+with system-given names take their places while the old handles may still be open. Requests on a stale handle answer
+ERROR_DEVICE_NOT_CONNECTED, as on Windows XP. DllInitialize and DllUnload are Windows XP's too: hidclass.sys leaves
+memory with its last minidriver -- Windows 2000's was never written to be unloaded, so its work items and power
+requests, whose routines are its own code, are counted while they are out, and it is kept while there is one.
+What reading and testing both systems showed on the way:
+- *Collections that are not ready.* Windows 2000's hidclass.sys prepares a collection's structures when that
+  collection starts, without having cleared them before; a report that comes for the other one meanwhile goes through
+  an uninitialized pointer. With a polled device the first stress run stopped in hidclass.sys+2B4Ah that way. All
+  class collections are now prepared before the first starts, by hidclass.sys's own routines, and a polled device's
+  collections are polled one by one as they start, as on Windows XP.
+- *Handles that outlive the device.* hidclass.sys marks its pointer to the device object as freed when the device is
+  removed; a handle closed later was not recognized as one of this file's devices. They are now known by their
+  device extension.
+- *Windows XP's own flaws are not copied.* Windows XP SP3 keeps a collection's device object for ever when its last
+  handle is closed after the device has come back, one more when such a handle outlives the device, and a whole new
+  set at every query while the device is absent; and it hangs (a timer initialized while it runs) with a polled device
+  of more than one collection. All seen with the test on Windows XP itself; here nothing is left over.
+
+  Every offset (some sixty) and every internal routine used is found in and checked against the running hidclass.sys's
+  code before the names are published; on another build they are withheld. **Tested** by XPHIDT.EXE with XPHIDP.SYS
+  (`test/xphidpresencetest*.c`), a virtual HID device of our own: 156/156 on Windows 2000 SP4 + Update Rollup 1 and
+  the same answers on Windows XP SP3 (85/85, run by run where XP's flaws keep its driver loaded) -- identity and
+  reports, absence and return, reads waiting at that moment, several generations of stale handles closed in any order,
+  the drivers unloaded and loaded again, one collection, a polled device, a failing AddDevice, a device absent from the
+  start, the presence toggled without waiting, removal while absent -- and the stress runs: six threads that open,
+  read, write, set features, cancel and close while a seventh changes the presence at random (810 changes in 90 seconds):
+  no wrong report, no device object and no pool block left over (counted by tag), also under Driver Verifier on
+  ExNtos.sys, hidclass.sys and the minidriver.
 
 **Found while testing -- forwarded exports.** The libraries forward some of their names to the kernel or the HAL
 (videoprt's VideoPortZeroMemory / MoveMemory / CompareMemory / StallExecution, ndis's NdisEqualString and five
@@ -3825,10 +3867,11 @@ session 42) the same package ran to its end -- no blue screen there -- with the 
 worse: Windows Installer 4.5's `msi.dll` Failed while `msiexec.exe`, `msimsg.dll` and `msisip.dll` were put in place.
 
 **Fixes.**
-* `modules/exntos/exntos_wmiprovider.c` (`ExnRebindXpDriverImage`): only memory the kernel keeps mapped is read. The
+* `modules/exntos/exntos_wmiprovider.c` (`ExnRebindXpDriverImage`; now `exntos_imports.c`, ExnBindXpDriverImage, for
+  every part that binds such drivers): only memory the kernel keeps mapped is read. The
   entries to rebind are found in the import address table itself -- every call the driver makes reads it, so it never
   lies in a discardable section -- through the IAT data directory, checked to lie in one section that is not
-  discardable (`ImageRangeIsResident`); only an image without that directory is walked by its import descriptors, each
+  discardable (`ExnImageRangeIsResident`); only an image without that directory is walked by its import descriptors, each
   read only where it is resident. Lab session 45 with the fixed driver: "ExNtos started", no stop.
 * `modules/exsetupgui/exwrapsetup.c`:
   - **free space first** (Section 10m, `DiskSpaceIsEnough`): before anything changes, Setup asks for every file of the

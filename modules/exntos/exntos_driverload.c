@@ -46,7 +46,7 @@
  * ExnStartDriverDevicesXp, which lets Windows 2000's routine start the
  * driver's devices as before, and answers STATUS_SUCCESS instead of
  * STATUS_PLUGPLAY_NO_DEVICE for a driver built for Windows XP (its image's
- * subsystem version 5.1 or later, exntos_wmiprovider.c's test) -- Windows
+ * subsystem version 5.1 or later, exntos_imports.c's test) -- Windows
  * XP's outcome. Drivers built for Windows 2000 keep Windows 2000's rule.
  * Nothing is changed when the code is not found as expected; the service
  * key's value XpDriverLoadRule says which (1 in service, 0 not).
@@ -89,6 +89,15 @@
  * goes to Windows 2000's own NtUnloadDriver with the caller's arguments. The
  * ExNtos service value XpDriverUnloadRule says whether the rule is in
  * service (1) or not (0).
+ *
+ * The Plug and Play manager comes the same way: when the last device of a
+ * driver has gone, or its AddDevice failed for the only one, Windows 2000's
+ * IopUnloadAttachedDriver calls ZwUnloadDriver (Windows XP's calls
+ * IopUnloadDriver and says that it is the Plug and Play manager). Its call is
+ * known by where it comes from -- the kernel's own image -- and goes to
+ * Windows 2000's NtUnloadDriver: the driver leaves memory, as on Windows XP.
+ * The kernel's only other call of ZwUnloadDriver is in NtUnloadDriver itself,
+ * for a user-mode caller's request, which has passed the rule by then.
  *============================================================================*/
 #include "exntos.h"
 
@@ -111,6 +120,7 @@
    values that name a service's driver (Windows 2000's
    IopGetDriverNameFromKeyNode). */
 #define NT_UNLOAD_DRIVER_ARGUMENT_BYTES 4
+#define TRAP_FRAME_HARDWARE_ESP         0x74    /* KTRAP_FRAME.HardwareEsp: the word above the flags */
 #define STATUS_INVALID_DEVICE_REQUEST_VALUE ((NTSTATUS)0xC0000010L)
 #define SE_LOAD_DRIVER_PRIVILEGE_VALUE  10
 #define KERNEL_MODE_VALUE               0
@@ -206,6 +216,7 @@ NTSTATUS __stdcall ExnStartDriverDevicesXp(PVOID driverObject)
 typedef NTSTATUS (__stdcall *EXN_NT_UNLOAD_DRIVER)(UNICODE_STRING *driverServiceName);
 static EXN_NT_UNLOAD_DRIVER g_windowsNtUnloadDriver;       /* Windows 2000's NtUnloadDriver */
 static volatile LONG        g_unloadRuleInstalled;
+static ULONG                g_kernelBase, g_kernelSize;    /* the kernel's image */
 
 /* Windows XP's IopIsLegacyDriver: no AddDevice routine and DRVO_LEGACY_DRIVER
    (set by IopLoadDriver for an image without the WDM flag). */
@@ -342,6 +353,20 @@ static BOOLEAN XpRefusesUnload(UNICODE_STRING *driverServiceName, CHAR previousM
     return refused;
 }
 
+/* Whether the kernel itself asks -- the Plug and Play manager, which has seen
+   the driver's last device go. A system call made in kernel mode pushes no
+   stack pointer, so that the word above the flags in its trap frame is the
+   top of its caller's stack: the return address into the routine that called
+   ZwUnloadDriver. */
+static BOOLEAN IsPlugAndPlayManagersCall(CHAR previousMode)
+{
+    const UCHAR *trapFrame;
+    if (previousMode != KERNEL_MODE_VALUE) return FALSE;
+    trapFrame = (const UCHAR *)ExnCurrentTrapFrame();
+    if (trapFrame == NULL) return TRUE;     /* not to be told: Windows 2000's own answer */
+    return *(const ULONG *)(trapFrame + TRAP_FRAME_HARDWARE_ESP) - g_kernelBase < g_kernelSize;
+}
+
 NTSTATUS __stdcall ExnNtUnloadDriverXp(UNICODE_STRING *driverServiceName)
 {
     CHAR previousMode = ExGetPreviousMode();
@@ -351,7 +376,8 @@ NTSTATUS __stdcall ExnNtUnloadDriverXp(UNICODE_STRING *driverServiceName)
     loadDriverPrivilege.HighPart = 0;
     /* Windows XP checks the caller's privilege first; without it Windows
        2000's routine gives the same answer (STATUS_PRIVILEGE_NOT_HELD). */
-    if ((previousMode == KERNEL_MODE_VALUE || SeSinglePrivilegeCheck(loadDriverPrivilege, previousMode)) &&
+    if (!IsPlugAndPlayManagersCall(previousMode) &&
+        (previousMode == KERNEL_MODE_VALUE || SeSinglePrivilegeCheck(loadDriverPrivilege, previousMode)) &&
         XpRefusesUnload(driverServiceName, previousMode))
         return STATUS_INVALID_DEVICE_REQUEST_VALUE;
     return g_windowsNtUnloadDriver(driverServiceName);
@@ -366,12 +392,19 @@ void ExnStartXpDriverUnloadRule(void)
 {
     ULONG number, serviceCount = 0;
     const UCHAR *argumentBytes = NULL;
+    EXN_SYSTEM_MODULES *list;
     PVOID *serviceTable;
 
     if (g_unloadRuleInstalled) return;
+    list = ExnTakeSystemModules(DRIVER_LOAD_POOL_TAG);
+    if (list != NULL && list->NumberOfModules > 0) {
+        g_kernelBase = (ULONG)(ULONG_PTR)list->Modules[0].ImageBase;
+        g_kernelSize = list->Modules[0].ImageSize;
+    }
+    if (list != NULL) ExFreePool(list);
     number = ExnKernelServiceNumberOf(L"ZwUnloadDriver", NULL, NT_UNLOAD_DRIVER_ARGUMENT_BYTES);
     serviceTable = ExnKernelServiceTable(&serviceCount, &argumentBytes);
-    if (serviceTable == NULL || number == EXN_SERVICE_NUMBER_UNKNOWN) {
+    if (serviceTable == NULL || number == EXN_SERVICE_NUMBER_UNKNOWN || g_kernelSize == 0) {
         RecordRuleValue(L"XpDriverUnloadRule", 0);
         return;
     }

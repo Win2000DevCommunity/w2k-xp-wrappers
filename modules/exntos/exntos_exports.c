@@ -78,6 +78,9 @@
  * Once published the entries must stay valid for every driver bound to them,
  * so the driver stays loaded until the restart (exntos.c,
  * ExnKeepLoadedUntilRestart) -- as the fast system calls already keep it.
+ * A module's new directory stays as long as the module; hidclass.sys, the one
+ * library that Windows XP's rules let leave memory again, takes its own along
+ * (ExnWithdrawHidClassExports).
  *
  * WHEN
  * ----
@@ -89,8 +92,8 @@
  * that only a file can tell (a service number in ntdll.dll) it finds on its
  * first call (exntos_services.c, exntos_threadctx.c, exntos_regcallback.c).
  *
- * The driver libraries -- ks.sys (kernel streaming), ndis.sys, scsiport.sys
- * and videoprt.sys -- get Windows XP's names too (g_libraries). The kernel
+ * The driver libraries -- ks.sys (kernel streaming), ndis.sys, scsiport.sys,
+ * videoprt.sys and hidclass.sys -- get Windows XP's names too (g_libraries). The kernel
  * loads a library when the first driver importing it loads (the OS loader
  * loads the boot drivers' ones): its table is extended at start when it is
  * loaded already, and otherwise from this file's load-image notification
@@ -100,8 +103,8 @@
  * image loads, and so these calls (MmSystemLoadLock). The routine only reads
  * the library's image and writes its header; it loads nothing. A library
  * whose routines here read its own structures has them read from its own
- * code first (exntos_ks.c, exntos_ndis.c, exntos_videoprt.c); a routine
- * whose structures are not found is withheld.
+ * code first (exntos_ks.c, exntos_ndis.c, exntos_videoprt.c,
+ * exntos_hidclass.c); a routine whose structures are not found is withheld.
  *============================================================================*/
 #include "exntos.h"
 #include "exntos_xpexports.h"
@@ -161,7 +164,8 @@ typedef enum _EXN_EXPORT_MODULE {
                                            loads it before the exports are published)      */
     EXN_EXPORT_FROM_NDIS,               /* ndis.sys, the network driver library            */
     EXN_EXPORT_FROM_SCSIPORT,           /* scsiport.sys, the SCSI port driver              */
-    EXN_EXPORT_FROM_VIDEOPRT            /* videoprt.sys, the video port driver             */
+    EXN_EXPORT_FROM_VIDEOPRT,           /* videoprt.sys, the video port driver             */
+    EXN_EXPORT_FROM_HIDCLASS            /* hidclass.sys, the HID class driver              */
 } EXN_EXPORT_MODULE;
 
 /* The routine of the kernel-streaming library's own whose code tells
@@ -440,6 +444,12 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortSetEvent",                    (PVOID)ExnVideoPortSetEvent,                    NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortUnlockBuffer",                (PVOID)ExnVideoPortUnlockBuffer,                NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "VideoPortWaitForSingleObject",         (PVOID)ExnVideoPortWaitForSingleObject,         NULL },
+
+    /* The HID class driver's (exntos_hidclass.c): a device's presence, and
+       the two routines the kernel calls in an import library. */
+    { EXN_EXPORT_FROM_HIDCLASS, "DllInitialize",     (PVOID)ExnHidDllInitialize,  NULL, ExnHidPresenceAvailable },
+    { EXN_EXPORT_FROM_HIDCLASS, "DllUnload",         (PVOID)ExnHidDllUnload,      NULL, ExnHidPresenceAvailable },
+    { EXN_EXPORT_FROM_HIDCLASS, "HidNotifyPresence", (PVOID)ExnHidNotifyPresence, NULL, ExnHidPresenceAvailable },
 };
 
 #define XP_KERNEL_EXPORT_COUNT  (sizeof(g_xpKernelExports) / sizeof(g_xpKernelExports[0]))
@@ -450,6 +460,14 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
 static volatile LONG g_publishedExportCount;
 static BOOLEAN       g_entryPublished[XP_KERNEL_EXPORT_COUNT];
 
+/* The table hidclass.sys got: the only library that leaves memory again when
+   its last driver has gone (exntos_hidclass.c), and the table with it. */
+typedef struct _EXN_PUBLISHED_TABLE {
+    volatile ULONG *DirectoryAddressWord;   /* in the library's header                      */
+    ULONG           ModulesOwnDirectoryRva; /* what it said before                          */
+    PVOID           Block;                  /* NULL: no table published                     */
+} EXN_PUBLISHED_TABLE;
+static EXN_PUBLISHED_TABLE g_hidclassTable;
 
 /*----------------------------------------------------------------------------
  * Small helpers (the kernel's C runtime has strcmp, but this driver links
@@ -815,12 +833,34 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
     newDirectory->AddressOfNameOrdinals = BLOCK_RVA(newOrdinalTable);
 
     /* From here on the loader binds drivers through the new directory. The
-       block is never freed. */
+       block stays for as long as the module does. */
     ExnStoreIntoReadOnlyKernelWord(module->DirectoryAddressWord, BLOCK_RVA(newDirectory));
+    if (which == EXN_EXPORT_FROM_HIDCLASS) {
+        g_hidclassTable.DirectoryAddressWord = module->DirectoryAddressWord;
+        g_hidclassTable.ModulesOwnDirectoryRva = module->DirectoryRva;
+        g_hidclassTable.Block = block;
+    }
 #undef BLOCK_RVA
     for (addIndex = 0; addIndex < additionCount; addIndex++) g_entryPublished[additions[addIndex].EntryIndex] = TRUE;
     ExFreePool(additions);
     return additionCount;
+}
+
+/* hidclass.sys is about to be unloaded (exntos_hidclass.c, from its
+   DllUnload: no driver is bound to it any more): its own table is in place
+   again, and the names count as published anew when it is loaded again. */
+void ExnWithdrawHidClassExports(void)
+{
+    ULONG index;
+    if (g_hidclassTable.Block == NULL) return;
+    ExnStoreIntoReadOnlyKernelWord(g_hidclassTable.DirectoryAddressWord, g_hidclassTable.ModulesOwnDirectoryRva);
+    ExFreePool(g_hidclassTable.Block);
+    g_hidclassTable.Block = NULL;
+    for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++) {
+        if (g_xpKernelExports[index].Module != EXN_EXPORT_FROM_HIDCLASS || !g_entryPublished[index]) continue;
+        g_entryPublished[index] = FALSE;
+        InterlockedDecrement(&g_publishedExportCount);
+    }
 }
 
 /*----------------------------------------------------------------------------
@@ -859,8 +899,9 @@ static BOOLEAN IsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileNa
 }
 
 /*----------------------------------------------------------------------------
- * The driver libraries (ks.sys, ndis.sys, scsiport.sys, videoprt.sys): their
- * names now if they are loaded, or when the kernel loads them.
+ * The driver libraries (ks.sys, ndis.sys, scsiport.sys, videoprt.sys,
+ * hidclass.sys): their names now if they are loaded, or when the kernel loads
+ * them.
  *--------------------------------------------------------------------------*/
 
 /* The library whose names are being published, for the parts that read its
@@ -876,15 +917,17 @@ static PVOID LibraryExportOf(const char *name)
 }
 
 /* ks.sys's layout comes from its own KsGetPinFromIrp (exntos_ks.c). */
-static void LearnKernelStreamingLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
+static void LearnKernelStreamingLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 {
+    (void)library;
     ExnLearnKernelStreamingLayout((const UCHAR *)exportOf(KS_LAYOUT_WITNESS));
 }
 
 typedef struct _EXN_LIBRARY {
     EXN_EXPORT_MODULE Module;
     const char       *FileName;         /* as the loaded-module list and the loader name it */
-    void            (*LearnLayout)(EXN_LIBRARY_EXPORT_LOOKUP exportOf);    /* NULL: none to learn */
+    void            (*LearnLayout)(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
+                                        /* NULL: none to learn                              */
 } EXN_LIBRARY;
 
 static const EXN_LIBRARY g_libraries[] = {
@@ -892,6 +935,7 @@ static const EXN_LIBRARY g_libraries[] = {
     { EXN_EXPORT_FROM_NDIS,     "ndis.sys",     ExnLearnNdisLayout },
     { EXN_EXPORT_FROM_SCSIPORT, "scsiport.sys", NULL },
     { EXN_EXPORT_FROM_VIDEOPRT, "videoprt.sys", ExnLearnVideoPortLayout },
+    { EXN_EXPORT_FROM_HIDCLASS, "hidclass.sys", ExnLearnHidClassLayout },
 };
 #define LIBRARY_COUNT (sizeof(g_libraries) / sizeof(g_libraries[0]))
 
@@ -899,8 +943,11 @@ static const EXN_LIBRARY g_libraries[] = {
 static ULONG PublishLibraryExports(EXN_MODULE_EXPORTS *library, const EXN_LIBRARY *which)
 {
     ULONG published;
+    EXN_CODE_IMAGE image;
+    image.Base = library->Base;
+    image.Size = library->ImageSize;
     g_libraryBeingPublished = library;
-    if (which->LearnLayout != NULL) which->LearnLayout(LibraryExportOf);
+    if (which->LearnLayout != NULL) which->LearnLayout(&image, LibraryExportOf);
     published = PublishModuleExports(library, which->Module);
     g_libraryBeingPublished = NULL;
     return published;
@@ -935,8 +982,8 @@ static void __stdcall RecordWithheldExportsLater(PVOID parameter)
    kernel loads (processId 0, IMAGE_INFO's SystemModeImage set), inside
    MmLoadSystemImage, after the image is mapped and its own imports bound,
    before the driver that asked for it is bound -- see WHEN. Of interest:
-   every kernel-mode image built for Windows XP (its WMI callback contract,
-   exntos_wmiprovider.c) and the driver libraries (their names added). */
+   every kernel-mode image built for Windows XP (exntos_imports.c) and the
+   driver libraries (their names added). */
 static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE processId, EXN_IMAGE_INFO *imageInfo)
 {
     EXN_MODULE_EXPORTS library;
@@ -945,9 +992,9 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
     if (processId != NULL || imageInfo == NULL || (imageInfo->Properties & IMAGE_INFO_SYSTEM_MODE_IMAGE) == 0)
         return;
     /* A driver built for Windows XP: the routines whose contract Windows XP
-       changed, bound to Windows XP's (exntos_wmiprovider.c). Its imports are
+       changed, bound to Windows XP's (exntos_imports.c). Its imports are
        bound and its DriverEntry has not run. */
-    ExnRebindXpDriverImage(imageInfo->ImageBase, imageInfo->ImageSize);
+    ExnBindXpDriverImage(imageInfo->ImageBase, imageInfo->ImageSize);
     /* A vendor's own switches for Windows 2000, in place before its
        DriverEntry reads them (exntos_drivercompat.c). */
     ExnApplyDriverSettings(fullImageName, imageInfo->ImageBase, imageInfo->ImageSize);

@@ -199,6 +199,11 @@ ULONG     __stdcall ExnNdisMGetDmaAlignment(PVOID miniportAdapterHandle);
 NTSTATUS  __stdcall ExnNdisQueryPendingIOCount(PVOID ndisBindingHandle, ULONG *ioCount);
 void      __stdcall ExnNdisDeregisterTdiCallBack(void);
 
+/* exntos_hidclass.c */
+NTSTATUS  __stdcall ExnHidNotifyPresence(PVOID deviceObject, BOOLEAN isPresent);
+NTSTATUS  __stdcall ExnHidDllInitialize(UNICODE_STRING *registryPath);
+NTSTATUS  __stdcall ExnHidDllUnload(void);
+
 /* exntos_videoprt.c: videoprt.sys's names. */
 PVOID     __stdcall ExnVideoPortAllocatePool(PVOID hwDeviceExtension, int poolType, ULONG numberOfBytes, ULONG tag);
 void      __stdcall ExnVideoPortFreePool(PVOID hwDeviceExtension, PVOID pointer);

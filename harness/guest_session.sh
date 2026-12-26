@@ -82,7 +82,7 @@ start_guest() {
         -drive file="$system_image",if=ide,index=0,media=disk,format="$(disk_image_format "$system_image")" \
         -drive file="$data_image",if=ide,index=1,media=disk,format=raw \
         -boot order=c -vga cirrus -display none -rtc base=localtime \
-        -usb -device usb-tablet -gdb tcp::"$GDB_PORT" ${QEMU_EXTRA_ARGS:-} \
+        -usb -device usb-tablet,id=tablet -gdb tcp::"$GDB_PORT" ${QEMU_EXTRA_ARGS:-} \
         -qmp unix:"$QMP_SOCKET",server,nowait \
         -serial file:"$SERIAL_LOG" > "$QEMU_STDERR_LOG" 2>&1 < /dev/null &
     echo $! > "$QEMU_PID_FILE"

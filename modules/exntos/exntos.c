@@ -316,12 +316,13 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnStartBugCheckReasonCallbacks();      /* XP's reason callbacks, called from Windows 2000's bug check */
     ExnStartCacheMdlAbort();                /* the cache manager's lazy-writer list, read from its code */
     ExnStartProcessorCounts();              /* the processor's time counters, checked */
-    ExnStartXpWmiProviders();               /* XP's WMI callback contract: the drivers loaded so far */
+    ExnStartXpWmiProviders();               /* XP's WMI callback contract */
     ExnStartXpDriverLoadRule();             /* XP's rule: a Plug and Play driver started before its devices stays */
     ExnStartXpDriverUnloadRule();           /* XP's rule: such a driver is not stopped */
-    ExnPublishKernelExports();              /* every name; ks.sys's when the kernel loads it --
-                                               and, from its load-image notification, the WMI
-                                               callback contract for every later driver */
+    ExnPublishKernelExports();              /* every name; the libraries' when the kernel loads
+                                               them -- and, from its load-image notification,
+                                               the binding of every later driver built for XP */
+    ExnBindLoadedXpDrivers();               /* the drivers built for Windows XP loaded so far */
     ExnStartInformationDevice(driverObject);
     ExnStartXpQueryServices();              /* XP's information classes for the kernel's own callers too */
     ExnStartKnownDllRule();                 /* XP's rule: a process's activation contexts before \KnownDlls */

@@ -169,3 +169,11 @@ vDbgPrintExWithPrefix@20
 DbgQueryDebugFilterState@8
 DbgSetDebugFilterState@12
 DbgPrint
+; Windows 2000's, for test/xphidpresencetest_driver.c (XPHIDP.SYS)
+@IofCallDriver@8
+IoReleaseCancelSpinLock@4
+KeCancelTimer@4
+KeInitializeTimer@4
+KeSetTimerEx@20
+PoCallDriver@8
+PoStartNextPowerIrp@4

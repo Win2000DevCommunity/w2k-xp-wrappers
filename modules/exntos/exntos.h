@@ -33,7 +33,15 @@
  *                     export tables; their code in exntos_pushlock.c,
  *                     exntos_queuedlock.c, exntos_xpkernel.c, exntos_wmi.c
  *                     (with the kernel's end of the WMI bridge to the
- *                     ExSvcHost service) and modules/exntdll/exntdll_iptext.c
+ *                     ExSvcHost service), modules/exntdll/exntdll_iptext.c
+ *                     and the files named with their prototypes below; the
+ *                     driver libraries' names in exntos_ndis.c,
+ *                     exntos_videoprt.c and exntos_hidclass.c
+ *   exntos_codecheck.c Windows 2000's structures and internal routines, read
+ *                     from and checked against a loaded module's own code
+ *   exntos_imports.c  the drivers built for Windows XP bound, in memory, to
+ *                     Windows XP's routine where Windows 2000's routine of
+ *                     the same name does something else
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -654,22 +662,30 @@ void    ExnStartProcessAccessors(void);                 /* exntos_psaccess.c, Dr
 void    ExnStartSystemServices(void);                   /* exntos_services.c, DriverEntry   */
 BOOLEAN ExnEnsureSystemServicesKnown(void);             /* exntos_services.c, on first need */
 void    ExnStartThreadContexts(void);                   /* exntos_threadctx.c, DriverEntry  */
+PVOID   ExnCurrentTrapFrame(void);                      /* the running thread's system call; NULL: not known */
 BOOLEAN ExnEnsureThreadContextRoutines(void);           /* exntos_threadctx.c, on first need */
 BOOLEAN ExnLearnKernelStreamingLayout(const UCHAR *ksGetPinFromIrp);   /* exntos_ks.c        */
 
 /* The driver libraries' parts (exntos_exports.c publishes their names): each
-   reads the layout of the library's structures from the library's own code,
-   reached through this lookup of the library's exports (NULL: not exported),
-   before the names are published. */
+   reads the layout of the library's structures from the library's own code --
+   the library in memory, and this lookup of its exports (NULL: not exported)
+   -- before the names are published. */
 typedef PVOID (*EXN_LIBRARY_EXPORT_LOOKUP)(const char *name);
-void    ExnLearnNdisLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf);          /* exntos_ndis.c      */
+struct _EXN_CODE_IMAGE;
+void    ExnLearnNdisLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
+                                                        /* exntos_ndis.c                    */
 BOOLEAN ExnNdisSetTimerExAvailable(void);
 BOOLEAN ExnNdisPacketSizeAvailable(void);
 BOOLEAN ExnNdisDmaAlignmentAvailable(void);
 BOOLEAN ExnNdisPendingIoCountAvailable(void);
 BOOLEAN ExnNdisTdiDeregisterAvailable(void);
-void    ExnLearnVideoPortLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf);     /* exntos_videoprt.c  */
+void    ExnLearnVideoPortLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
+                                                        /* exntos_videoprt.c                */
 BOOLEAN ExnVideoPortLayoutKnown(void);
+void    ExnLearnHidClassLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
+                                                        /* exntos_hidclass.c                */
+BOOLEAN ExnHidPresenceAvailable(void);
+void    ExnWithdrawHidClassExports(void);               /* exntos_exports.c: hidclass.sys goes */
 BOOLEAN ExnKernelStreamingLayoutKnown(void);
 void    ExnStartXpBootDrivers(void);                    /* exntos_bootdrivers.c, reinitialization */
 BOOLEAN ExnIsPublishedKernelExport(const char *name);  /* exntos_exports.c                 */
@@ -736,8 +752,6 @@ void    ExnStartXpIoRoutines(void);                     /* exntos_xpio.c        
 BOOLEAN ExnFreeErrorLogEntryAvailable(void);
 void    ExnStartXpStartIo(void);                        /* exntos_startio.c        */
 BOOLEAN ExnStartIoAttributesAvailable(void);
-PVOID   ExnStartIoAttributesRoutine(void);
-BOOLEAN ExnRebindStartIoImport(volatile ULONG *slot);
 BOOLEAN ExnPartitionRoutinesAvailable(void);            /* exntos_partition.c      */
 void    ExnStartBugCheckReasonCallbacks(void);          /* exntos_bugcheckreason.c */
 void    ExnStopBugCheckReasonCallbacks(void);
@@ -815,15 +829,59 @@ typedef struct _EXN_SYSTEM_MODULES {
    (exntos_exports.c). */
 EXN_SYSTEM_MODULES *ExnTakeSystemModules(ULONG poolTag);
 
-/* Windows XP's WMI callback contract for the drivers built for Windows XP
-   (exntos_wmiprovider.c): DriverEntry, once; and for every system image the
-   kernel loads afterwards (the load-image notification). */
-void    ExnStartXpWmiProviders(void);
-void    ExnRebindXpDriverImage(PVOID imageBase, ULONG imageSize);
+/* Reading a loaded module's own code (exntos_codecheck.c, PASSIVE_LEVEL). */
+typedef struct _EXN_CODE_IMAGE {            /* the module in memory                          */
+    const UCHAR *Base;
+    ULONG        Size;
+} EXN_CODE_IMAGE;
+#define EXN_ANY_BYTE            0x100       /* in a sequence: whatever byte is there         */
+#define EXN_SEQUENCE_NOT_FOUND  (-1)
+#define EXN_SEQUENCE(bytes)     (bytes), sizeof(bytes) / sizeof((bytes)[0])
+typedef BOOLEAN (*EXN_ROUTINE_TEST)(const EXN_CODE_IMAGE *image, const UCHAR *routine);
+/* Whether `length` bytes at `rva` lie in one section of the loaded image
+   that the kernel keeps mapped (not discardable). */
+BOOLEAN      ExnImageRangeIsResident(const UCHAR *base, ULONG imageSize, ULONG rva, ULONG length);
+/* The offset of an instruction sequence in the `length` bytes at `code`, or
+   EXN_SEQUENCE_NOT_FOUND; only the image's own resident bytes are read. */
+LONG         ExnFindSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
+                             ULONG sequenceLength);
+/* The routine the relative call instruction at `call` calls, or NULL when
+   there is none or it leads out of the image. */
+const UCHAR *ExnCallTarget(const EXN_CODE_IMAGE *image, const UCHAR *call);
+/* The first routine called from the `length` bytes at `code` that `isWanted`
+   recognizes, or NULL. */
+const UCHAR *ExnFindCalledRoutine(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length,
+                                  EXN_ROUTINE_TEST isWanted);
+
+/* Binding the drivers built for Windows XP to Windows XP's routines where a
+   routine of the same name does something else on Windows 2000
+   (exntos_imports.c). */
+typedef struct _EXN_IMPORT_BINDING {
+    PVOID WindowsRoutine;                   /* what the loader bound the import to (NULL: none) */
+    PVOID XpRoutine;                        /* what the driver is to call instead            */
+} EXN_IMPORT_BINDING;
 /* Whether the image in memory at `imageBase` was built for Windows XP or
    later (subsystem version 5.1 or more; Windows 2000's own drivers say 5.0),
-   every header field read inside `imageSize` (exntos_wmiprovider.c). */
+   every header field read inside `imageSize`. */
 BOOLEAN ExnImageBuiltForWindowsXp(const UCHAR *imageBase, ULONG imageSize);
+/* Whether one of the image's imports is bound to `routine`. */
+BOOLEAN ExnImageImports(PVOID imageBase, ULONG imageSize, PVOID routine);
+/* Every import bound to a binding's WindowsRoutine leads to its XpRoutine
+   from now on; the number of imports changed. */
+ULONG   ExnReplaceImports(PVOID imageBase, ULONG imageSize, const EXN_IMPORT_BINDING *bindings, ULONG count);
+/* One driver image the kernel has just loaded (the load-image notification),
+   and at the start every driver already loaded. */
+void    ExnBindXpDriverImage(PVOID imageBase, ULONG imageSize);
+void    ExnBindLoadedXpDrivers(void);
+/* The parts' own bindings, each for the drivers it serves; the number of
+   imports changed. */
+ULONG   ExnBindXpWmiProvider(PVOID imageBase, ULONG imageSize);         /* exntos_wmiprovider.c */
+ULONG   ExnBindXpStartIo(PVOID imageBase, ULONG imageSize);             /* exntos_startio.c     */
+ULONG   ExnBindXpHidMinidriver(PVOID imageBase, ULONG imageSize);       /* exntos_hidclass.c    */
+
+/* Windows XP's WMI callback contract for the drivers built for Windows XP
+   (exntos_wmiprovider.c): DriverEntry, once. */
+void    ExnStartXpWmiProviders(void);
 
 /* Windows XP's rule for a Plug and Play driver built for Windows XP started
    before any device uses it: it stays loaded (exntos_driverload.c).

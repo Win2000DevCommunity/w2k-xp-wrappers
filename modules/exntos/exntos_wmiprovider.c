@@ -45,13 +45,11 @@
  *
  * HOW
  * ---
- * A driver built for Windows XP -- its image's subsystem version 5.1 or
- * later; Windows 2000's own drivers say 5.0 -- is bound, for
- * IoWMIRegistrationControl, to ExnIoWMIRegistrationControlXp: its import
- * address table entry, which the loader filled with Windows 2000's routine,
- * is pointed at this file's (ExnRebindXpDriverImage, from the load-image
- * notification for every driver loaded after ExNtos.sys, and at the start for
- * the drivers loaded before it). Registrations of device objects go to
+ * A driver built for Windows XP is bound, for IoWMIRegistrationControl, to
+ * ExnIoWMIRegistrationControlXp: its import address table entry, which the
+ * loader filled with Windows 2000's routine, is pointed at this file's
+ * (exntos_imports.c tells which drivers and when). Registrations of device
+ * objects go to
  * Windows 2000's routine as they are. A callback registration gets, for the
  * provider's block, a record whose first bytes are a small stub that Windows
  * 2000 can call the way it calls a callback, and that calls the block's
@@ -100,35 +98,6 @@
    its trace class (WMIREG_NOTIFY_*, bits 20-23) are taken out. */
 #define WMIREG_TRACE_PROVIDER_CODE_MASK 0xFF0EFFFFUL
 
-/* The PE layout this file reads in an image in memory (winnt.h). */
-#define IMAGE_DOS_SIGNATURE_VALUE       0x5A4D          /* "MZ"   */
-#define IMAGE_NT_SIGNATURE_VALUE        0x00004550UL    /* "PE\0\0" */
-#define IMAGE_OPTIONAL_MAGIC_PE32       0x010B
-#define DOS_HEADER_LFANEW               0x3C
-#define NT_OPTIONAL_HEADER              0x18
-#define OPTIONAL_MAGIC                  0x00
-#define OPTIONAL_MAJOR_SUBSYSTEM        0x30
-#define OPTIONAL_MINOR_SUBSYSTEM        0x32
-#define OPTIONAL_NUMBER_OF_RVA_AND_SIZES 0x5C
-#define OPTIONAL_DATA_DIRECTORY         0x60
-#define DIRECTORY_IMPORT                1
-#define DIRECTORY_IAT                   12              /* the import address table */
-#define IMPORT_DESCRIPTOR_BYTES         20
-#define IMPORT_DESCRIPTOR_NAME          0x0C
-#define IMPORT_DESCRIPTOR_FIRST_THUNK   0x10
-#define NT_FILE_NUMBER_OF_SECTIONS      0x06            /* from the NT headers  */
-#define NT_FILE_SIZE_OF_OPTIONAL_HEADER 0x14
-#define SECTION_HEADER_BYTES            40
-#define SECTION_VIRTUAL_SIZE            0x08
-#define SECTION_VIRTUAL_ADDRESS         0x0C
-#define SECTION_CHARACTERISTICS         0x24
-/* A discardable section (a driver's INIT, its relocations): the kernel frees
-   its pages once the driver's DriverEntry has returned. */
-#define SECTION_MEMORY_DISCARDABLE      0x02000000UL
-/* The NT headers and the section table of every driver image lie in its
-   first page, which stays mapped for the image's life. */
-#define IMAGE_HEADERS_PAGE_BYTES        0x1000
-
 #define WMI_PROVIDER_POOL_TAG           0x77507845UL    /* "ExPw" (shown reversed in pool dumps) */
 /* How long a deregistration sleeps between two looks at the calls still in
    the driver (relative, in 100-nanosecond units: 10 ms). */
@@ -155,7 +124,6 @@ __declspec(dllimport) PVOID __stdcall MmGetSystemRoutineAddress(UNICODE_STRING *
 static EXN_IO_WMI_REGISTRATION_CONTROL g_windowsRegistrationControl;   /* Windows 2000's routine */
 static KMUTEX                          g_registrationMutex;            /* the records and their states */
 static EXN_WMI_XP_PROVIDER            *g_providers;                    /* every record (never removed) */
-static volatile LONG                   g_driversRebound;
 
 /*----------------------------------------------------------------------------
  * The stubs' common entry (x86 assembly). Windows 2000's WMI has called a
@@ -326,198 +294,23 @@ NTSTATUS __stdcall ExnIoWMIRegistrationControlXp(PVOID deviceObject, ULONG actio
 }
 
 /*----------------------------------------------------------------------------
- * Binding the drivers built for Windows XP.
+ * Binding the drivers built for Windows XP (exntos_imports.c, for every
+ * driver image).
  *--------------------------------------------------------------------------*/
-/* Whether the image at `base` says it was built for Windows XP or later
-   (subsystem version 5.1 or more), with every header field it reads inside
-   `imageSize`; *ntHeaders is its NT headers' offset. */
-static BOOLEAN BuiltForWindowsXp(const UCHAR *base, ULONG imageSize, ULONG *ntHeaders)
+ULONG ExnBindXpWmiProvider(PVOID imageBase, ULONG imageSize)
 {
-    ULONG offset;
-    USHORT major, minor;
-    if (base == NULL || imageSize < 0x200 || *(const USHORT *)base != IMAGE_DOS_SIGNATURE_VALUE) return FALSE;
-    offset = *(const ULONG *)(base + DOS_HEADER_LFANEW);
-    if (offset > imageSize - NT_OPTIONAL_HEADER - OPTIONAL_DATA_DIRECTORY - 8 * (DIRECTORY_IMPORT + 1)) return FALSE;
-    if (*(const ULONG *)(base + offset) != IMAGE_NT_SIGNATURE_VALUE ||
-        *(const USHORT *)(base + offset + NT_OPTIONAL_HEADER + OPTIONAL_MAGIC) != IMAGE_OPTIONAL_MAGIC_PE32)
-        return FALSE;
-    major = *(const USHORT *)(base + offset + NT_OPTIONAL_HEADER + OPTIONAL_MAJOR_SUBSYSTEM);
-    minor = *(const USHORT *)(base + offset + NT_OPTIONAL_HEADER + OPTIONAL_MINOR_SUBSYSTEM);
-    *ntHeaders = offset;
-    return major > 5 || (major == 5 && minor >= 1);
+    EXN_IMPORT_BINDING binding;
+    binding.WindowsRoutine = (PVOID)g_windowsRegistrationControl;
+    binding.XpRoutine = (PVOID)ExnIoWMIRegistrationControlXp;
+    return ExnReplaceImports(imageBase, imageSize, &binding, 1);
 }
 
-BOOLEAN ExnImageBuiltForWindowsXp(const UCHAR *imageBase, ULONG imageSize)
-{
-    ULONG ntHeaders;
-    return BuiltForWindowsXp(imageBase, imageSize, &ntHeaders);
-}
-
-/* Whether `length` bytes at `rva` lie in one section of the image that the
-   kernel keeps mapped: inside `imageSize`, and not discardable. A driver
-   whose DriverEntry has run no longer has its discardable sections -- the
-   kernel freed their pages (MmFreeDriverInitialization) -- and reading one
-   is a page fault in nonpaged memory, a stop (0x50). Many drivers keep their
-   import descriptors in INIT: ExNtos.sys started by Setup on a running
-   VirtualBox machine read VBoxGuest.sys's that way and stopped Windows with
-   PAGE_FAULT_IN_NONPAGED_AREA (DEFERRED_LOWLEVEL.md B42). At boot, ExNtos.sys
-   starts before the drivers it would read have run, which is why the boot
-   never showed it. */
-static BOOLEAN ImageRangeIsResident(const UCHAR *base, ULONG imageSize, ULONG ntHeaders, ULONG rva, ULONG length)
-{
-    ULONG sectionCount, sections, index;
-    if (rva >= imageSize || length > imageSize - rva) return FALSE;
-    sectionCount = *(const USHORT *)(base + ntHeaders + NT_FILE_NUMBER_OF_SECTIONS);
-    sections = ntHeaders + NT_OPTIONAL_HEADER + *(const USHORT *)(base + ntHeaders + NT_FILE_SIZE_OF_OPTIONAL_HEADER);
-    if (sections > IMAGE_HEADERS_PAGE_BYTES || sectionCount > (IMAGE_HEADERS_PAGE_BYTES - sections) / SECTION_HEADER_BYTES)
-        return FALSE;                                       /* a section table this file does not read */
-    for (index = 0; index < sectionCount; index++) {
-        const UCHAR *section = base + sections + index * SECTION_HEADER_BYTES;
-        ULONG start = *(const ULONG *)(section + SECTION_VIRTUAL_ADDRESS);
-        ULONG size = *(const ULONG *)(section + SECTION_VIRTUAL_SIZE);
-        ULONG characteristics = *(const ULONG *)(section + SECTION_CHARACTERISTICS);
-        if (rva < start || rva - start >= size || length > size - (rva - start)) continue;
-        return (characteristics & SECTION_MEMORY_DISCARDABLE) == 0;
-    }
-    return FALSE;                                           /* in no section: the headers, or padding */
-}
-
-/* One import address table entry: Windows 2000's IoWMIRegistrationControl
-   becomes Windows XP's. TRUE when it did. */
-static BOOLEAN RebindSlot(volatile ULONG *slot)
-{
-    if (g_windowsRegistrationControl == NULL ||
-        *slot != (ULONG)(ULONG_PTR)g_windowsRegistrationControl) return FALSE;
-    ExnStoreIntoReadOnlyKernelWord(slot, (ULONG)(ULONG_PTR)ExnIoWMIRegistrationControlXp);
-    return TRUE;
-}
-
-/* What one walk over an image's import address table does with each entry
-   (see ForEachImportSlot). */
-typedef enum _EXN_SLOT_ACTION {
-    EXN_SLOT_FIND_START_IO_ATTRIBUTES,      /* does the driver import IoSetStartIoAttributes?    */
-    EXN_SLOT_REBIND                         /* point Windows 2000's routines at Windows XP's      */
-} EXN_SLOT_ACTION;
-
-typedef struct _EXN_SLOT_WALK {
-    EXN_SLOT_ACTION Action;
-    PVOID           StartIoAttributes;      /* the address the loader bound that import to        */
-    BOOLEAN         ImportsStartIoAttributes;
-    BOOLEAN         RebindStartIo;          /* the driver gets Windows XP's StartIo routines      */
-    ULONG           Rebound;                /* entries changed                                    */
-} EXN_SLOT_WALK;
-
-static void VisitSlot(volatile ULONG *slot, EXN_SLOT_WALK *walk)
-{
-    if (walk->Action == EXN_SLOT_FIND_START_IO_ATTRIBUTES) {
-        if (walk->StartIoAttributes != NULL && *slot == (ULONG)(ULONG_PTR)walk->StartIoAttributes)
-            walk->ImportsStartIoAttributes = TRUE;
-        return;
-    }
-    if (RebindSlot(slot)) walk->Rebound++;
-    else if (walk->RebindStartIo && ExnRebindStartIoImport(slot)) walk->Rebound++;
-}
-
-/* Every import address table entry of the image at `base`, visited by
-   VisitSlot. Only memory the kernel keeps mapped is read: called both for a
-   driver just loaded (the load-image notification: its DriverEntry has not
-   run, every section is there) and, at the start, for drivers loaded before
-   ExNtos.sys -- on a running machine, every driver Windows has started, whose
-   discardable sections are gone.
-
-   The import address table itself is the place to look: every call the
-   driver makes through it reads it, so it never lies in a discardable
-   section, and the IAT data directory gives its extent -- the entries of
-   every imported module, one after another. Only an image without that
-   directory is walked by its import descriptors, each read only where it is
-   resident. */
-static void ForEachImportSlot(const UCHAR *base, ULONG imageSize, ULONG ntHeaders, EXN_SLOT_WALK *walk)
-{
-    ULONG directoryCount, tableRva, tableSize, entry, descriptor;
-
-    directoryCount = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_NUMBER_OF_RVA_AND_SIZES);
-    if (directoryCount <= DIRECTORY_IMPORT) return;
-
-    tableRva = tableSize = 0;
-    if (directoryCount > DIRECTORY_IAT &&
-        ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY + 8 * (DIRECTORY_IAT + 1) <= IMAGE_HEADERS_PAGE_BYTES) {
-        tableRva = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY + 8 * DIRECTORY_IAT);
-        tableSize = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY +
-                                     8 * DIRECTORY_IAT + 4);
-    }
-    if (tableRva != 0 && tableSize >= sizeof(ULONG)) {
-        if (!ImageRangeIsResident(base, imageSize, ntHeaders, tableRva, tableSize)) return;
-        for (entry = 0; entry + sizeof(ULONG) <= tableSize; entry += sizeof(ULONG))
-            VisitSlot((volatile ULONG *)(base + tableRva + entry), walk);
-    } else {
-        ULONG directoryRva = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY +
-                                              8 * DIRECTORY_IMPORT);
-        ULONG directorySize = *(const ULONG *)(base + ntHeaders + NT_OPTIONAL_HEADER + OPTIONAL_DATA_DIRECTORY +
-                                               8 * DIRECTORY_IMPORT + 4);
-        if (directoryRva == 0 || directorySize == 0) return;
-        for (descriptor = directoryRva;
-             ImageRangeIsResident(base, imageSize, ntHeaders, descriptor, IMPORT_DESCRIPTOR_BYTES);
-             descriptor += IMPORT_DESCRIPTOR_BYTES) {
-            ULONG name = *(const ULONG *)(base + descriptor + IMPORT_DESCRIPTOR_NAME);
-            ULONG thunk = *(const ULONG *)(base + descriptor + IMPORT_DESCRIPTOR_FIRST_THUNK);
-            if (name == 0 && thunk == 0) break;             /* the table's end */
-            if (thunk == 0) continue;
-            for (; ImageRangeIsResident(base, imageSize, ntHeaders, thunk, sizeof(ULONG)); thunk += sizeof(ULONG)) {
-                volatile ULONG *slot = (volatile ULONG *)(base + thunk);
-                if (*slot == 0) break;                      /* this descriptor's end */
-                VisitSlot(slot, walk);
-            }
-        }
-    }
-}
-
-/* Point the import address table entries of the image at `base` that hold
-   Windows 2000's routines whose contract Windows XP changed at Windows XP's,
-   when the image was built for Windows XP: IoWMIRegistrationControl always
-   (this file), and -- for a driver that imports IoSetStartIoAttributes --
-   IoStartPacket, IoStartNextPacket, IoStartNextPacketByKey and IoDeleteDevice
-   (exntos_startio.c). */
-void ExnRebindXpDriverImage(PVOID imageBase, ULONG imageSize)
-{
-    const UCHAR *base = (const UCHAR *)imageBase;
-    ULONG ntHeaders;
-    EXN_SLOT_WALK walk;
-
-    walk.StartIoAttributes = ExnStartIoAttributesRoutine();
-    if ((g_windowsRegistrationControl == NULL && walk.StartIoAttributes == NULL) ||
-        !BuiltForWindowsXp(base, imageSize, &ntHeaders))
-        return;
-    walk.ImportsStartIoAttributes = FALSE;
-    walk.Rebound = 0;
-    if (walk.StartIoAttributes != NULL) {
-        walk.Action = EXN_SLOT_FIND_START_IO_ATTRIBUTES;
-        ForEachImportSlot(base, imageSize, ntHeaders, &walk);
-    }
-    walk.Action = EXN_SLOT_REBIND;
-    walk.RebindStartIo = walk.ImportsStartIoAttributes;
-    ForEachImportSlot(base, imageSize, ntHeaders, &walk);
-    if (walk.Rebound != 0 && InterlockedExchange(&g_driversRebound, 1) == 0)
-        ExnKeepLoadedUntilRestart();                        /* drivers now call into ExNtos.sys */
-}
-
-/* DriverEntry, once: Windows 2000's routine, and the drivers built for
-   Windows XP that were loaded before ExNtos.sys (the boot drivers ahead of it
-   in the OS loader's list). Later drivers are bound by the load-image
-   notification (exntos_exports.c). */
+/* DriverEntry, once, before any driver is bound: Windows 2000's routine. */
 void ExnStartXpWmiProviders(void)
 {
     UNICODE_STRING routineName;
-    EXN_SYSTEM_MODULES *list;
-    ULONG index;
 
     KeInitializeMutex(&g_registrationMutex, 0);
     RtlInitUnicodeString(&routineName, L"IoWMIRegistrationControl");
     g_windowsRegistrationControl = (EXN_IO_WMI_REGISTRATION_CONTROL)MmGetSystemRoutineAddress(&routineName);
-    if (g_windowsRegistrationControl == NULL) return;
-
-    list = ExnTakeSystemModules(WMI_PROVIDER_POOL_TAG);
-    if (list == NULL) return;
-    for (index = 0; index < list->NumberOfModules; index++)
-        ExnRebindXpDriverImage(list->Modules[index].ImageBase, list->Modules[index].ImageSize);
-    ExFreePool(list);
 }

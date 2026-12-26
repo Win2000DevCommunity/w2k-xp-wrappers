@@ -109,8 +109,12 @@ echo "== import libraries =="
 # own services, for ExConsrv (a CSR server DLL's imports); setupapi and
 # wintrust: Windows 2000's setupapi (its global flags and allocator) and the
 # catalog database, for ExSetup's Windows XP setupapi functions and for ExTrust
-# (Windows XP's catalog removal over Windows 2000's catalog store).
-for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv setupapi wintrust; do
+# (Windows XP's catalog removal over Windows 2000's catalog store); hal and
+# the xp* ones: the kernel driver and the test drivers, which import what
+# Windows XP's kernel, HAL and driver libraries export.
+for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv setupapi wintrust \
+           hal xpktest_ntoskrnl xpktest_hal xpktest_ks xpktest2_ntoskrnl xpktest2_hal xpktest2_ndis xpktest2_scsiport \
+           xpktest2_videoprt xphidtest_hidclass; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -1083,7 +1087,8 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
               exntos_peimage exntos_bootdrivers exntos_wmiprovider exntos_driverload exntos_drivercompat \
               exntos_queryservices exntos_dbgprint exntos_knowndlls exntos_partition exntos_xpio \
-              exntos_startio exntos_bugcheckreason exntos_cachemdl exntos_xpservices exntos_ndis exntos_videoprt"
+              exntos_startio exntos_bugcheckreason exntos_cachemdl exntos_xpservices exntos_ndis exntos_videoprt \
+              exntos_codecheck exntos_imports exntos_hidclass"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1179,6 +1184,19 @@ lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /node
 clang $CFLAGS ../test/xpdrvsettingstest.c -o xpdrvsettingstest.obj
 lld-link $LDEXE xpdrvsettingstest.obj kernel32.lib advapi32.lib /out:xpdrvsettingstest.exe
 PES="$PES xpdrvsettingstest.sys xpdrvsettingstest.exe"
+
+# XPHIDP.SYS + XPHIDT.EXE (test/xphidpresencetest_driver.c and .h,
+# test/xphidpresencetest.c): Windows XP's HidNotifyPresence, DllInitialize and
+# DllUnload of hidclass.sys (modules/exntos/exntos_hidclass.c) -- the minidriver
+# of a virtual HID device, linked as a driver built for Windows XP, which comes
+# and goes while programs use it; "XPHIDT <seconds>" adds the stress runs.
+clang $EXNTOS_CFLAGS ../test/xphidpresencetest_driver.c -o xphidpresencetest_driver.obj
+lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xphidpresencetest_driver.obj xpktest_ntoskrnl.lib hal.lib xphidtest_hidclass.lib \
+         /out:xphidpresencetest.sys
+clang $CFLAGS ../test/xphidpresencetest.c -o xphidpresencetest.obj
+lld-link $LDEXE xphidpresencetest.obj kernel32.lib advapi32.lib setupapi.lib /out:xphidpresencetest.exe
+PES="$PES xphidpresencetest.sys xphidpresencetest.exe"
 
 # XPLOCNT.EXE (test/xplocalizednametest.c and .rc): Windows XP's
 # SHSetLocalizedName, which the augmented shell32 publishes from ExShell

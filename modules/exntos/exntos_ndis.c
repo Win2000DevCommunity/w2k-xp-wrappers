@@ -217,108 +217,80 @@ void __stdcall ExnNdisDeregisterTdiCallBack(void)
  * The layout, read from ndis.sys's own code when its names are published.
  *==========================================================================*/
 
-/* The offset of `sequence` (wildcard bytes 0x100+) in `code`'s first
-   `length` bytes, or -1. */
-#define ANY_BYTE 0x100
-static LONG FindSequence(const UCHAR *code, ULONG length, const USHORT *sequence, ULONG sequenceLength)
-{
-    ULONG offset, index;
-    if (code == NULL || !MmIsAddressValid((PVOID)code) || !MmIsAddressValid((PVOID)(code + length - 1))) return -1;
-    for (offset = 0; offset + sequenceLength <= length; offset++) {
-        for (index = 0; index < sequenceLength; index++)
-            if (sequence[index] != ANY_BYTE && code[offset + index] != (UCHAR)sequence[index]) break;
-        if (index == sequenceLength) return (LONG)offset;
-    }
-    return -1;
-}
-
-/* The target of each relative call (E8) in `code`'s first `length` bytes,
-   for `test`; the first one it accepts. */
-static const UCHAR *FindCalledRoutine(const UCHAR *code, ULONG length, BOOLEAN (*test)(const UCHAR *routine))
-{
-    ULONG offset;
-    if (code == NULL || !MmIsAddressValid((PVOID)code) || !MmIsAddressValid((PVOID)(code + length + 4))) return NULL;
-    for (offset = 0; offset < length; offset++) {
-        const UCHAR *target;
-        if (code[offset] != 0xE8) continue;
-        target = code + offset + 5 + *(const LONG *)(code + offset + 1);
-        if (MmIsAddressValid((PVOID)target) && test(target)) return target;
-    }
-    return NULL;
-}
-
-static BOOLEAN IsPacketPoolAllocator(const UCHAR *routine)
+static BOOLEAN IsPacketPoolAllocator(const EXN_CODE_IMAGE *library, const UCHAR *routine)
 {
     static const USHORT kAlignReserved[] = { 0x81, 0xE3, 0xF8, 0xFF, 0x00, 0x00 };      /* and ebx, 0FFF8h  */
     static const USHORT kRoundUp[]       = { 0x8D, 0x58, 0x07 };                       /* lea ebx, [eax+7] */
     static const USHORT kAddOverhead[]   = { 0x81, 0xC3 };                             /* add ebx, imm32   */
-    LONG align = FindSequence(routine, 0x100, kAlignReserved, 6), round, add;
+    LONG align = ExnFindSequence(library, routine, 0x100, EXN_SEQUENCE(kAlignReserved)), round, add;
     if (align < 0) return FALSE;
-    round = FindSequence(routine + (align > 16 ? align - 16 : 0), 16, kRoundUp, 3);
-    add = FindSequence(routine + align + 6, 16, kAddOverhead, 2);
+    round = ExnFindSequence(library, routine + (align > 16 ? align - 16 : 0), 16, EXN_SEQUENCE(kRoundUp));
+    add = ExnFindSequence(library, routine + align + 6, 16, EXN_SEQUENCE(kAddOverhead));
     if (round < 0 || add < 0) return FALSE;
     g_packetOverheadBytes = *(const ULONG *)(routine + align + 6 + add + 2);
     return g_packetOverheadBytes >= 0x40 && g_packetOverheadBytes < 0x400;
 }
 
-static BOOLEAN IsMiniportOpenKiller(const UCHAR *routine)
+static BOOLEAN IsMiniportOpenKiller(const EXN_CODE_IMAGE *library, const UCHAR *routine)
 {
     static const USHORT kAdapterOfOpen[]   = { 0x8B, 0x73, 0x08 };                     /* mov esi, [ebx+8]          */
     static const USHORT kMiniportLock[]    = { 0x8D, 0x4E, 0x30, 0xFF, 0x15 };         /* lea ecx, [esi+30h]; call  */
     static const USHORT kOpenQueue[]       = { 0x8B, 0x7E, 0x1C };                     /* mov edi, [esi+1Ch]        */
-    static const USHORT kFindOpen[]        = { 0x39, 0x5F, 0x08, 0x74, ANY_BYTE,       /* cmp [edi+8], ebx; je      */
+    static const USHORT kFindOpen[]        = { 0x39, 0x5F, 0x08, 0x74, EXN_ANY_BYTE,   /* cmp [edi+8], ebx; je      */
                                                0x8B, 0x7F, 0x14 };                     /* mov edi, [edi+14h]        */
     static const USHORT kMarkClosing[]     = { 0x8D, 0x4F, 0x20, 0xFF, 0xD3,           /* lea ecx, [edi+20h]; call  */
                                                0x80, 0x4F, 0x1B, 0x80,                 /* or byte [edi+1Bh], 80h    */
                                                0x8D, 0x4F, 0x20 };                     /* lea ecx, [edi+20h]        */
     static const USHORT kDropReference[]   = { 0x8D, 0x4F, 0x24, 0xFF, 0x15 };         /* lea ecx, [edi+24h]; call  */
-    return FindSequence(routine, 0x20, kAdapterOfOpen, 3) >= 0 &&
-           FindSequence(routine, 0x40, kMiniportLock, 5) >= 0 &&
-           FindSequence(routine, 0x60, kOpenQueue, 3) >= 0 &&
-           FindSequence(routine, 0x80, kFindOpen, 8) >= 0 &&
-           FindSequence(routine, 0xC0, kMarkClosing, 12) >= 0 &&
-           FindSequence(routine, 0x280, kDropReference, 5) >= 0;
+    return ExnFindSequence(library, routine, 0x20, EXN_SEQUENCE(kAdapterOfOpen)) >= 0 &&
+           ExnFindSequence(library, routine, 0x40, EXN_SEQUENCE(kMiniportLock)) >= 0 &&
+           ExnFindSequence(library, routine, 0x60, EXN_SEQUENCE(kOpenQueue)) >= 0 &&
+           ExnFindSequence(library, routine, 0x80, EXN_SEQUENCE(kFindOpen)) >= 0 &&
+           ExnFindSequence(library, routine, 0xC0, EXN_SEQUENCE(kMarkClosing)) >= 0 &&
+           ExnFindSequence(library, routine, 0x280, EXN_SEQUENCE(kDropReference)) >= 0;
 }
 
-static BOOLEAN LearnOpenLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
+static BOOLEAN LearnOpenLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 {
-    static const USHORT kLinkFamily[]      = { 0x8B, ANY_BYTE, 0x68, 0x89, ANY_BYTE, 0x89, ANY_BYTE, 0x68 };
-    static const USHORT kClientOpen[]      = { 0x89, ANY_BYTE, 0x0C,                   /* mov [af+0Ch], miniport    */
-                                               0x89, ANY_BYTE, 0x6C };                 /* mov [af+6Ch], client open */
-    static const USHORT kReferenceOpens[]  = { 0x89, ANY_BYTE, 0x14,                   /* mov [af+14h], cm open     */
-                                               0x8B, ANY_BYTE, ANY_BYTE,               /* mov eax, [ebp+10h]        */
+    static const USHORT kLinkFamily[]      = { 0x8B, EXN_ANY_BYTE, 0x68, 0x89, EXN_ANY_BYTE,
+                                               0x89, EXN_ANY_BYTE, 0x68 };
+    static const USHORT kClientOpen[]      = { 0x89, EXN_ANY_BYTE, 0x0C,               /* mov [af+0Ch], miniport    */
+                                               0x89, EXN_ANY_BYTE, 0x6C };             /* mov [af+6Ch], client open */
+    static const USHORT kReferenceOpens[]  = { 0x89, EXN_ANY_BYTE, 0x14,               /* mov [af+14h], cm open     */
+                                               0x8B, EXN_ANY_BYTE, EXN_ANY_BYTE,       /* mov eax, [ebp+10h]        */
                                                0x83, 0xC1, 0x24 };                     /* add ecx, 24h (References) */
     const UCHAR *closeAdapter = (const UCHAR *)exportOf("NdisCloseAdapter");
     const UCHAR *openComplete = (const UCHAR *)exportOf("NdisCmOpenAddressFamilyComplete");
     const UCHAR *openFamily = (const UCHAR *)exportOf("NdisClOpenAddressFamily");
-    return FindCalledRoutine(closeAdapter, 0x100, IsMiniportOpenKiller) != NULL &&
-           FindSequence(openComplete, 0x80, kLinkFamily, 8) >= 0 &&
-           FindSequence(openFamily, 0x180, kClientOpen, 6) >= 0 &&
-           FindSequence(openFamily, 0x180, kReferenceOpens, 9) >= 0;
+    return ExnFindCalledRoutine(library, closeAdapter, 0x100, IsMiniportOpenKiller) != NULL &&
+           ExnFindSequence(library, openComplete, 0x80, EXN_SEQUENCE(kLinkFamily)) >= 0 &&
+           ExnFindSequence(library, openFamily, 0x180, EXN_SEQUENCE(kClientOpen)) >= 0 &&
+           ExnFindSequence(library, openFamily, 0x180, EXN_SEQUENCE(kReferenceOpens)) >= 0;
 }
 
-static BOOLEAN LearnDmaAdapterOffset(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
+static BOOLEAN LearnDmaAdapterOffset(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 {
-    static const USHORT kTestDmaAdapter[] = { 0x83, 0xBE, ANY_BYTE, ANY_BYTE, 0x00, 0x00, 0x00 };  /* cmp [esi+d32], 0 */
+    static const USHORT kTestDmaAdapter[] = {                                          /* cmp dword [esi+disp32], 0 */
+        0x83, 0xBE, EXN_ANY_BYTE, EXN_ANY_BYTE, 0x00, 0x00, 0x00 };
     const UCHAR *allocateShared = (const UCHAR *)exportOf("NdisMAllocateSharedMemory");
-    LONG at = FindSequence(allocateShared, 0x30, kTestDmaAdapter, 7);
+    LONG at = ExnFindSequence(library, allocateShared, 0x30, EXN_SEQUENCE(kTestDmaAdapter));
     if (at < 0) return FALSE;
     g_dmaAdapterOffset = *(const ULONG *)(allocateShared + at + 2);
     return g_dmaAdapterOffset >= 0x40 && g_dmaAdapterOffset < 0x1000;
 }
 
-static BOOLEAN LearnTdiCallbackWords(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
+static BOOLEAN LearnTdiCallbackWords(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 {
     /* cmp dword ptr [A], 0 / jne +9 / mov eax, [esp+4] / mov [A], eax, then
        the same for B with [esp+8], then ret 8. */
     static const USHORT kRecordBoth[] = {
-        0x83, 0x3D, ANY_BYTE, ANY_BYTE, ANY_BYTE, ANY_BYTE, 0x00, 0x75, 0x09,
-        0x8B, 0x44, 0x24, 0x04, 0xA3, ANY_BYTE, ANY_BYTE, ANY_BYTE, ANY_BYTE,
-        0x83, 0x3D, ANY_BYTE, ANY_BYTE, ANY_BYTE, ANY_BYTE, 0x00, 0x75, 0x09,
-        0x8B, 0x44, 0x24, 0x08, 0xA3, ANY_BYTE, ANY_BYTE, ANY_BYTE, ANY_BYTE,
+        0x83, 0x3D, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE, 0x00, 0x75, 0x09,
+        0x8B, 0x44, 0x24, 0x04, 0xA3, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE,
+        0x83, 0x3D, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE, 0x00, 0x75, 0x09,
+        0x8B, 0x44, 0x24, 0x08, 0xA3, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE, EXN_ANY_BYTE,
         0xC2, 0x08, 0x00 };
     const UCHAR *code = (const UCHAR *)exportOf("NdisRegisterTdiCallBack");
-    LONG at = FindSequence(code, 0x30, kRecordBoth, sizeof(kRecordBoth) / sizeof(kRecordBoth[0]));
+    LONG at = ExnFindSequence(library, code, 0x30, EXN_SEQUENCE(kRecordBoth));
     ULONG first, second;
     if (at < 0) return FALSE;
     code += at;
@@ -333,15 +305,15 @@ static BOOLEAN LearnTdiCallbackWords(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 
 static BOOLEAN g_setTimerKnown, g_packetSizeKnown, g_dmaAlignmentKnown, g_tdiWordsKnown;
 
-void ExnLearnNdisLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
+void ExnLearnNdisLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 {
     g_ndisSetTimer = (NDIS_SET_TIMER)exportOf("NdisSetTimer");
     g_setTimerKnown = g_ndisSetTimer != NULL;
-    g_packetSizeKnown = FindCalledRoutine((const UCHAR *)exportOf("NdisAllocatePacketPoolEx"), 0x60,
+    g_packetSizeKnown = ExnFindCalledRoutine(library, (const UCHAR *)exportOf("NdisAllocatePacketPoolEx"), 0x60,
                                           IsPacketPoolAllocator) != NULL;
-    g_dmaAlignmentKnown = LearnDmaAdapterOffset(exportOf);
-    g_openLayoutKnown = LearnOpenLayout(exportOf);
-    g_tdiWordsKnown = LearnTdiCallbackWords(exportOf);
+    g_dmaAlignmentKnown = LearnDmaAdapterOffset(library, exportOf);
+    g_openLayoutKnown = LearnOpenLayout(library, exportOf);
+    g_tdiWordsKnown = LearnTdiCallbackWords(library, exportOf);
 }
 
 BOOLEAN ExnNdisSetTimerExAvailable(void)       { return g_setTimerKnown; }

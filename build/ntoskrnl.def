@@ -152,3 +152,13 @@ ZwFlushKey@4
 ; SeFilterToken's blocks in the System process's user space (exntos_xpservices.c)
 ZwAllocateVirtualMemory@24
 ZwFreeVirtualMemory@16
+; A HID device's presence (exntos_hidclass.c)
+KeCancelTimer@4
+KeInitializeTimer@4
+IoAllocateDriverObjectExtension@16
+IoGetDriverObjectExtension@8
+IoInvalidateDeviceRelations@8
+IoDetachDevice@4
+IoSetDeviceInterfaceState@8
+PoRequestPowerIrp@24
+RtlFreeUnicodeString@4

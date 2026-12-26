@@ -622,38 +622,26 @@ NTSTATUS __stdcall ExnVideoPortRegisterBugcheckCallback(PVOID hwDeviceExtension,
 /*============================================================================
  * The layout check, when the names are published in videoprt.sys.
  *==========================================================================*/
-static BOOLEAN CodeContains(const UCHAR *code, ULONG length, const UCHAR *sequence, ULONG sequenceLength)
+void ExnLearnVideoPortLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf)
 {
-    ULONG offset, index;
-    if (code == NULL || !MmIsAddressValid((PVOID)code)) return FALSE;
-    for (offset = 0; offset + sequenceLength <= length; offset++) {
-        for (index = 0; index < sequenceLength && code[offset + index] == sequence[index]; index++) {
-        }
-        if (index == sequenceLength) return TRUE;
-    }
-    return FALSE;
-}
-
-void ExnLearnVideoPortLayout(EXN_LIBRARY_EXPORT_LOOKUP exportOf)
-{
-    static const UCHAR kReadExtensionPointer[] = { 0x8B, 0x80, 0xD8, 0xFD, 0xFF, 0xFF };    /* mov eax, [eax-228h]     */
-    static const UCHAR kTestLegacyFlag[]       = { 0xF6, 0x80, 0xD4, 0x01, 0x00, 0x00, 0x08 }; /* test byte [eax+1D4h], 8 */
-    static const UCHAR kPushBusNumber[]        = { 0xFF, 0xB0, 0xC0, 0x00, 0x00, 0x00 };    /* push [eax+0C0h]          */
-    static const UCHAR kReadExtensionIntoEsi[] = { 0x8B, 0xB0, 0xD8, 0xFD, 0xFF, 0xFF };    /* mov esi, [eax-228h]     */
-    static const UCHAR kPushRegistryPath[]     = { 0xFF, 0xB6, 0xFC, 0x00, 0x00, 0x00 };    /* push [esi+0FCh]          */
-    static const UCHAR kPushBusNumberAndType[] = { 0xFF, 0xB0, 0xC0, 0x00, 0x00, 0x00,          /* push [eax+0C0h]  */
-                                                   0xFF, 0xB0, 0xBC, 0x00, 0x00, 0x00 };        /* push [eax+0BCh]  */
+    static const USHORT kReadExtensionPointer[] = { 0x8B, 0x80, 0xD8, 0xFD, 0xFF, 0xFF };       /* mov eax, [eax-228h]      */
+    static const USHORT kTestLegacyFlag[]       = { 0xF6, 0x80, 0xD4, 0x01, 0x00, 0x00, 0x08 }; /* test byte [eax+1D4h], 8  */
+    static const USHORT kPushBusNumber[]        = { 0xFF, 0xB0, 0xC0, 0x00, 0x00, 0x00 };       /* push [eax+0C0h]          */
+    static const USHORT kReadExtensionIntoEsi[] = { 0x8B, 0xB0, 0xD8, 0xFD, 0xFF, 0xFF };       /* mov esi, [eax-228h]      */
+    static const USHORT kPushRegistryPath[]     = { 0xFF, 0xB6, 0xFC, 0x00, 0x00, 0x00 };       /* push [esi+0FCh]          */
+    static const USHORT kPushBusNumberAndType[] = { 0xFF, 0xB0, 0xC0, 0x00, 0x00, 0x00,         /* push [eax+0C0h]          */
+                                                    0xFF, 0xB0, 0xBC, 0x00, 0x00, 0x00 };       /* push [eax+0BCh]          */
     const UCHAR *getBusData = (const UCHAR *)exportOf("VideoPortGetBusData");
     const UCHAR *setRegistry = (const UCHAR *)exportOf("VideoPortSetRegistryParameters");
     const UCHAR *getDeviceBase = (const UCHAR *)exportOf("VideoPortGetDeviceBase");
 
     g_videoPortLayoutKnown =
-        CodeContains(getBusData, 0x60, kReadExtensionPointer, sizeof(kReadExtensionPointer)) &&
-        CodeContains(getBusData, 0x60, kTestLegacyFlag, sizeof(kTestLegacyFlag)) &&
-        CodeContains(getBusData, 0x60, kPushBusNumber, sizeof(kPushBusNumber)) &&
-        CodeContains(setRegistry, 0x60, kReadExtensionIntoEsi, sizeof(kReadExtensionIntoEsi)) &&
-        CodeContains(setRegistry, 0x60, kPushRegistryPath, sizeof(kPushRegistryPath)) &&
-        CodeContains(getDeviceBase, 0x80, kPushBusNumberAndType, sizeof(kPushBusNumberAndType));
+        ExnFindSequence(library, getBusData, 0x60, EXN_SEQUENCE(kReadExtensionPointer)) >= 0 &&
+        ExnFindSequence(library, getBusData, 0x60, EXN_SEQUENCE(kTestLegacyFlag)) >= 0 &&
+        ExnFindSequence(library, getBusData, 0x60, EXN_SEQUENCE(kPushBusNumber)) >= 0 &&
+        ExnFindSequence(library, setRegistry, 0x60, EXN_SEQUENCE(kReadExtensionIntoEsi)) >= 0 &&
+        ExnFindSequence(library, setRegistry, 0x60, EXN_SEQUENCE(kPushRegistryPath)) >= 0 &&
+        ExnFindSequence(library, getDeviceBase, 0x80, EXN_SEQUENCE(kPushBusNumberAndType)) >= 0;
 }
 
 BOOLEAN ExnVideoPortLayoutKnown(void)

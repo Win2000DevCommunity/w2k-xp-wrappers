@@ -1,0 +1,6 @@
+; Import library definition for XPHIDP.SYS (test/xphidpresencetest_driver.c):
+; the two routines of hidclass.sys a Windows XP HID minidriver uses.
+LIBRARY HIDCLASS.SYS
+EXPORTS
+HidRegisterMinidriver@4
+HidNotifyPresence@8

@@ -46,8 +46,10 @@ below and `HANDOFF/STATUS.md` give the details and the test runs):
   every name BlackWingCat's extended kernel (KB979683 v16e2) adds to Windows 2000 -- the
   kernel's (partition routines, deferred StartIo, bug check reason callbacks, job objects,
   tokens, ...) and those of the driver libraries ndis.sys, scsiport.sys and videoprt.sys
-  -- written from Windows XP's own code, none of his; HidNotifyPresence and
-  VideoPortCreateSecondaryDisplay are still open (DEFERRED_LOWLEVEL.md A31).
+  -- written from Windows XP's own code, none of his. HID minidrivers built for Windows XP
+  whose cordless device comes and goes (HidNotifyPresence) get Windows XP's hidclass.sys
+  behaviour, and the class driver leaves memory with the last of them;
+  VideoPortCreateSecondaryDisplay is still open (DEFERRED_LOWLEVEL.md A31).
 
 ## Prerequisite — Windows 2000 SP4 **Update Rollup 1 (KB891861)**
 

@@ -32,3 +32,15 @@ EXPORTS
     SetupGetFieldCount@4
     SetupGetStringFieldW@20
     SetupCopyOEMInfW@32
+; For test/xphidpresencetest.c (XPHIDT.EXE): a device node made, started,
+; stopped and removed, and the device interfaces found.
+    SetupDiCreateDeviceInfoList@8
+    SetupDiCreateDeviceInfoW@28
+    SetupDiSetDeviceRegistryPropertyW@20
+    SetupDiGetDeviceRegistryPropertyW@28
+    SetupDiCallClassInstaller@12
+    SetupDiSetClassInstallParamsW@16
+    SetupDiEnumDeviceInterfaces@20
+    SetupDiGetDeviceInterfaceDetailW@24
+    CM_Get_DevNode_Status@16
+    CM_Setup_DevNode@8

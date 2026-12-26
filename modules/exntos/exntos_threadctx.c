@@ -240,6 +240,14 @@ BOOLEAN ExnThreadContextAvailable(void)
     return g_trapFrameOffsetKnown;
 }
 
+/* The trap frame of the system call the running thread is in; NULL when
+   KTHREAD.TrapFrame was not found. */
+PVOID ExnCurrentTrapFrame(void)
+{
+    if (!g_trapFrameOffsetKnown) return NULL;
+    return *(PVOID *)((UCHAR *)KeGetCurrentThread() + g_threadTrapFrameOffset);
+}
+
 /* Whether Windows 2000's context routines are known, finding them now if
    they are not (the search only reads the kernel's code; two threads that
    search at once find and store the same addresses). FALSE before

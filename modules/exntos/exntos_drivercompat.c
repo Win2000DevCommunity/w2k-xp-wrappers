@@ -51,7 +51,7 @@
  * bound, before the I/O manager creates its driver object and calls its
  * DriverEntry. An entry of kDriverSettings applies to an image when
  *   - the image is built for Windows XP or later (subsystem version 5.1 or
- *     later, exntos_wmiprovider.c's test),
+ *     later, exntos_imports.c's test),
  *   - its version resource's CompanyName contains the entry's company and
  *     its InternalName is the entry's (case ignored) -- the identity the
  *     vendor gives its driver, whatever the file is called, and
