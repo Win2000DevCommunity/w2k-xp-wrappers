@@ -1046,6 +1046,8 @@ void ExnPublishKernelExports(void)
                                                           list->Modules[index].ImageSize, &libraries[libraryIndex]);
         }
     }
+    for (index = 0; index < list->NumberOfModules; index++)
+        if (IsModuleNamed(&list->Modules[index], "win32k.sys")) ExnWindowManagerIsLoaded();
     ExFreePool(list);
 
     /* Both or neither: a driver built for Windows XP that finds only half of

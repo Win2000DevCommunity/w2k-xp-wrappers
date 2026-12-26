@@ -44,6 +44,11 @@
 # --upgrade run on it is the user's path after the switch: run ExWrapper's
 # setup again, which augments the multiprocessor builds.
 #
+# DUALVIEW (EXW_DUALVIEW=1): the guest gets two more display adapters (QEMU's
+# bochs-display) for XPDVT.EXE, the test of Windows XP's DualView. Windows asks
+# for a driver for them at each logon, so the applications' screenshots show
+# its wizard: a run of its own for this test.
+#
 # QEMU runs in its own session (setsid), so this monitoring script can be
 # stopped and restarted (--resume) without touching the VM: an interrupted or
 # timed-out monitor must never take a two-hour Office install down with it.
@@ -104,6 +109,8 @@ else
     rm -f "$RUN_IMAGE"
     cp --sparse=always "$CLEAN_MASTER_IMAGE" "$RUN_IMAGE" || { log "image copy failed"; exit 1; }
     log "boot: fresh copy of $(basename "$CLEAN_MASTER_IMAGE") + data disk $(basename "$DATA_IMAGE")${PHASE_B_MODE:+ (upgrade run, phase B mode $PHASE_B_MODE)}"
+    [ "${EXW_DUALVIEW:-0}" = 1 ] &&
+        export QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-} -device bochs-display -device bochs-display"
     start_guest "$RUN_IMAGE" "$DATA_IMAGE"
 
     log "logging on"; log_on; drive_guest shot "$SCREENSHOT_NAME"
@@ -422,6 +429,14 @@ fi
 if wait_for_serial 'GAES3-XPDRVST-RC' 300; then
     log "A vendor's own Windows 2000 settings written before its driver's DriverEntry (ExNtos.sys) test:"
     grep -a 'XPDRVST: FAIL\|XPDRVST: INFO\|XPDRVST: RESULT\|GAES3-XPDRVST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPHIDT-RC' 900; then
+    log "Windows XP's HidNotifyPresence, DllInitialize and DllUnload of hidclass.sys (ExNtos.sys) test:"
+    grep -a 'XPHIDT: FAIL\|XPHIDT: RESULT\|GAES3-XPHIDT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPDVT-RC' 1200; then
+    log "Windows XP's DualView, one adapter with two displays (ExNtos.sys) test$([ "${EXW_DUALVIEW:-0}" = 1 ] || echo ", skipped without the adapter (EXW_DUALVIEW=1)"):"
+    grep -a 'XPDVT: FAIL\|XPDVT: RESULT\|GAES3-XPDVT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
 if wait_for_serial 'GAES3-UXTHEME-RC' 300; then
     log "uxtheme.dll in the classic state (ExUxTheme, Windows XP's uxtheme with no visual style) test:"

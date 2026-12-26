@@ -74,6 +74,12 @@
  * displays in a state in which nothing can be drawn on them.) A program that
  * made the change gets DISP_CHANGE_RESTART on both systems.
  *
+ * TERMINAL SERVICES
+ * -----------------
+ * Every session has a win32k.sys of its own, at the same address. The
+ * console's is the first to be loaded and the only one that drives display
+ * adapters; no other is bound (ExnBindWindowManager).
+ *
  * LOCKS
  * -----
  * g_change and what it leads to are used under win32k.sys's lock of all
@@ -492,11 +498,19 @@ static NTSTATUS __stdcall QueryValueKey(HANDLE key, UNICODE_STRING *valueName, U
     return status;
 }
 
+static BOOLEAN g_isConsoleLoaded;                       /* the console's win32k.sys                 */
+
+/* win32k.sys was there before this driver: it is not bound before Windows
+   starts again, and one that is loaded from now on is another session's. */
+void ExnWindowManagerIsLoaded(void) { g_isConsoleLoaded = TRUE; }
+
 /* win32k.sys has been loaded: its imports are bound, and none of its code
    has run. */
 void ExnBindWindowManager(PVOID imageBase, ULONG imageSize)
 {
     EXN_IMPORT_BINDING bindings[2];
+    if (g_isConsoleLoaded) return;
+    g_isConsoleLoaded = TRUE;
     g_win32k.Image.Base = (const UCHAR *)imageBase;
     g_win32k.Image.Size = imageSize;
     g_win32k.IsLookedAt = g_win32k.IsKnown = FALSE;

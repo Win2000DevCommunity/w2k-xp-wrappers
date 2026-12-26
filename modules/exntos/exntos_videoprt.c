@@ -161,9 +161,12 @@
  * VideoPortGetAssociatedDeviceID: Windows 2000's video port keeps a child
  * device's identifier in the child's extension too:
  *     +0x00  the adapter's data             +0x54  the identifier
- *     +0x58  the child's descriptor, the identifier at its +4
+ *     +0x04  the adapter's HwDeviceExtension, as at +4 of the adapter's data
  *     +0x5C  the child's device object
- * An extension that does not agree with itself in all of this is none.
+ * A device object whose extension does not agree in all of this is no child.
+ * (The child's descriptor, which has the identifier too, is in paged pool:
+ * MmIsAddressValid says no while it is paged out, which is how Driver Verifier
+ * found a check that used it.)
  *
  * VideoPortCheckForDeviceExistence: Windows 2000's PCI bus driver has no
  * PCI_DEVICE_PRESENT_INTERFACE (Windows XP added it), so the question is
@@ -286,9 +289,8 @@ typedef struct _VPOSVERSIONINFO {
    has reported. */
 #define W2K_CHILD_ADAPTER_DATA              0x00
 #define W2K_CHILD_IDENTIFIER                0x54
-#define W2K_CHILD_DESCRIPTOR                0x58
 #define W2K_CHILD_DEVICE_OBJECT             0x5C
-#define CHILD_DESCRIPTOR_IDENTIFIER         0x04
+#define W2K_HW_DEVICE_EXTENSION             0x04    /* in the adapter's data and in a child's */
 #define NO_DEVICE_IDENTIFIER                0xFFFFFFFFUL
 #define DEVICE_OBJECT_TYPE_FIELD            0x00    /* CSHORT Type                    */
 #define DEVICE_OBJECT_EXTENSION_FIELD       0x28    /* DeviceExtension                */
@@ -704,18 +706,14 @@ void __stdcall ExnVideoPortGetVersion(PVOID hwDeviceExtension, VPOSVERSIONINFO *
 ULONG __stdcall ExnVideoPortGetAssociatedDeviceID(PVOID deviceObject)
 {
     const UCHAR *child = *(const UCHAR *const *)((const UCHAR *)deviceObject + DEVICE_OBJECT_EXTENSION_FIELD);
-    const UCHAR *adapterData, *descriptor;
-    ULONG identifier;
+    const UCHAR *adapterData;
 
     if (!g_videoPortLayoutKnown || child == NULL || !MmIsAddressValid((PVOID)child)) return NO_DEVICE_IDENTIFIER;
     adapterData = *(const UCHAR *const *)(child + W2K_CHILD_ADAPTER_DATA);
     if (adapterData == child || !IsAdapterData(adapterData) ||
+        *(const PVOID *)(child + W2K_HW_DEVICE_EXTENSION) != *(const PVOID *)(adapterData + W2K_HW_DEVICE_EXTENSION) ||
         *(const PVOID *)(child + W2K_CHILD_DEVICE_OBJECT) != deviceObject) return NO_DEVICE_IDENTIFIER;
-    descriptor = *(const UCHAR *const *)(child + W2K_CHILD_DESCRIPTOR);
-    identifier = *(const ULONG *)(child + W2K_CHILD_IDENTIFIER);
-    if (descriptor == NULL || !MmIsAddressValid((PVOID)descriptor) ||
-        *(const ULONG *)(descriptor + CHILD_DESCRIPTOR_IDENTIFIER) != identifier) return NO_DEVICE_IDENTIFIER;
-    return identifier;
+    return *(const ULONG *)(child + W2K_CHILD_IDENTIFIER);
 }
 
 ULONG __stdcall ExnVideoPortFlushRegistry(PVOID hwDeviceExtension)

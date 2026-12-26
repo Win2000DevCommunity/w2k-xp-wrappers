@@ -551,6 +551,23 @@ rem     before its DriverEntry runs (Kaspersky's klif: its own Windows 2000
 rem     switches), proven with XPDRVSP.SYS, which reads its switches in DriverEntry
 if exist %SRC%\XPDRVST.EXE %SRC%\XPDRVST.EXE
 if exist %SRC%\XPDRVST.EXE echo GAES3-XPDRVST-RC=%errorlevel% >COM1
+rem     Windows XP's HidNotifyPresence, DllInitialize and DllUnload of
+rem     hidclass.sys (ExNtos.sys): the collections of a virtual HID device
+rem     that comes and goes while programs use them (XPHIDP.SYS)
+if exist %SRC%\XPHIDT.EXE %SRC%\XPHIDT.EXE
+if exist %SRC%\XPHIDT.EXE echo GAES3-XPHIDT-RC=%errorlevel% >COM1
+rem     Windows XP's DualView (ExNtos.sys): one adapter, two independent
+rem     displays (XPDVP.SYS, XPDVD.DLL), where the machine has the adapter; the
+rem     desktop is changed in every way, then under stress for a minute
+if not exist %SRC%\XPDVT.EXE goto no_dualview
+%SRC%\XPDVT.EXE present
+if errorlevel 1 goto no_dualview
+%SRC%\XPDVT.EXE install
+%SRC%\XPDVT.EXE
+%SRC%\XPDVT.EXE stress 60
+%SRC%\XPDVT.EXE remove
+:no_dualview
+if exist %SRC%\XPDVT.EXE echo GAES3-XPDVT-RC=%errorlevel% >COM1
 rem     Windows XP's HTTP Server API (httpapi.dll and http.sys from the XP media)
 if exist %SRC%\HTTPAPIT.EXE %SRC%\HTTPAPIT.EXE
 if exist %SRC%\HTTPAPIT.EXE echo GAES3-HTTPAPI-RC=%errorlevel% >COM1

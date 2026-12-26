@@ -380,6 +380,15 @@
 #                      switches): the probe driver, named in ExNtos.sys's
 #                      table by its version resource, reads its switches in
 #                      DriverEntry
+#   XPHIDT.EXE         on-target test of Windows XP's HidNotifyPresence,
+#   XPHIDP.SYS         DllInitialize and DllUnload of hidclass.sys
+#                      (ExNtos.sys): the driver, built for Windows XP, is the
+#                      minidriver of a virtual HID device that comes and goes
+#   XPDVT.EXE          on-target test of Windows XP's DualView
+#   XPDVP.SYS          (VideoPortCreateSecondaryDisplay, ExNtos.sys): miniport
+#   XPDVD.DLL          and display driver of QEMU's bochs-display, one adapter
+#                      with two independent displays; runs where the machine
+#                      has that adapter (run-acceptance.sh, EXW_DUALVIEW=1)
 #   HTTPAPIT.EXE       on-target test of Windows XP's HTTP Server API
 #                      (httpapi.dll and http.sys from the XP media): a URL
 #                      reservation round trip and one loopback request
@@ -685,6 +694,16 @@ XP_DRIVER_SETTINGS_TEST_BINARY="$REPO_DIR/build/xpdrvsettingstest.exe"
 [ -f "$XP_DRIVER_SETTINGS_TEST_BINARY" ] || fail "missing $XP_DRIVER_SETTINGS_TEST_BINARY (run build/build.sh)"
 XP_DRIVER_SETTINGS_TEST_DRIVER="$REPO_DIR/build/xpdrvsettingstest.sys"
 [ -f "$XP_DRIVER_SETTINGS_TEST_DRIVER" ] || fail "missing $XP_DRIVER_SETTINGS_TEST_DRIVER (run build/build.sh)"
+XP_HID_PRESENCE_TEST_BINARY="$REPO_DIR/build/xphidpresencetest.exe"
+[ -f "$XP_HID_PRESENCE_TEST_BINARY" ] || fail "missing $XP_HID_PRESENCE_TEST_BINARY (run build/build.sh)"
+XP_HID_PRESENCE_TEST_DRIVER="$REPO_DIR/build/xphidpresencetest.sys"
+[ -f "$XP_HID_PRESENCE_TEST_DRIVER" ] || fail "missing $XP_HID_PRESENCE_TEST_DRIVER (run build/build.sh)"
+XP_DUALVIEW_TEST_BINARY="$REPO_DIR/build/xpdualviewtest.exe"
+[ -f "$XP_DUALVIEW_TEST_BINARY" ] || fail "missing $XP_DUALVIEW_TEST_BINARY (run build/build.sh)"
+XP_DUALVIEW_TEST_MINIPORT="$REPO_DIR/build/xpdualviewtest.sys"
+[ -f "$XP_DUALVIEW_TEST_MINIPORT" ] || fail "missing $XP_DUALVIEW_TEST_MINIPORT (run build/build.sh)"
+XP_DUALVIEW_TEST_DISPLAY_DRIVER="$REPO_DIR/build/xpdualviewtest_display.dll"
+[ -f "$XP_DUALVIEW_TEST_DISPLAY_DRIVER" ] || fail "missing $XP_DUALVIEW_TEST_DISPLAY_DRIVER (run build/build.sh)"
 HTTP_API_TEST_BINARY="$REPO_DIR/build/httpapitest.exe"
 [ -f "$HTTP_API_TEST_BINARY" ] || fail "missing $HTTP_API_TEST_BINARY (run build/build.sh)"
 DEVMODE_TEST_BINARY="$REPO_DIR/build/devmodetest.exe"
@@ -880,6 +899,11 @@ mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_DRIVER"              "::/XPPNPP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_W2K_DRIVER"          "::/XPPNP0.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_DRIVER_SETTINGS_TEST_BINARY"  "::/XPDRVST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_DRIVER_SETTINGS_TEST_DRIVER"  "::/XPDRVSP.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_HID_PRESENCE_TEST_BINARY"     "::/XPHIDT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_HID_PRESENCE_TEST_DRIVER"     "::/XPHIDP.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_BINARY"         "::/XPDVT.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_MINIPORT"       "::/XPDVP.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_DISPLAY_DRIVER" "::/XPDVD.DLL"
 mcopy -o -i "$FAT_TARGET" "$HTTP_API_TEST_BINARY"            "::/HTTPAPIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVMODE_TEST_BINARY"             "::/DEVMODET.EXE"
 mcopy -o -i "$FAT_TARGET" "$ADSSD_TEST_BINARY"               "::/ADSSDT.EXE"

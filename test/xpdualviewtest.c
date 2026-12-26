@@ -63,6 +63,8 @@
     XPDVT.EXE show <seconds>
                         both displays in use, each with its name on it.
     XPDVT.EXE remove    the adapter's drivers, service and files removed.
+    XPDVT.EXE present   nothing but whether the machine has the adapter: exit
+                        code 0, else 1 (for a batch file).
 
   One "XPDVT: PASS|FAIL|INFO <check> <value>" line per check (console and
   COM1) and "XPDVT: RESULT pass=<n> fail=<m>"; the exit code is the number of
@@ -1562,6 +1564,11 @@ void __stdcall start(void)
 {
     g_isWindowsXp = *SYSTEM_MINOR_VERSION != 0;
     Info("system-is-windows-xp", (DWORD)g_isWindowsXp);
+    if (IsNamed(L"present")) {
+        DWORD adapters = FindAdapter();
+        Info("adapters-present", adapters);
+        ExitProcess(adapters == 0);
+    }
     if (IsNamed(L"install")) {
         Install();
         g_section = "";

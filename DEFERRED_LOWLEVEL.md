@@ -1640,8 +1640,9 @@ structures read from Windows 2000's own code, published by ExNtos.sys's export t
   manager completes it), NdisDeregisterTdiCallBack (the two words NdisRegisterTdiCallBack sets, read from its code).
 - **scsiport.sys, 2 names**: PortNotification (XP's second name of ScsiPortNotification) and
   ScsiPortQuerySystemTime (XP forwards it to KeQuerySystemTime).
-- **videoprt.sys, 24 names** (`exntos_videoprt.c`), plus VideoPortDeleteSpinLock, VideoPortPutDmaAdapter and
-  VideoPortCheckForDeviceExistance (XP's forwarder) that go with them: 23 given -- pool, spin locks, events (XP's
+- **videoprt.sys, 24 names** (`exntos_videoprt.c`, `exntos_dualview.c`), plus VideoPortDeleteSpinLock,
+  VideoPortPutDmaAdapter, VideoPortStartDma and VideoPortCheckForDeviceExistance (XP's forwarder) that go with them,
+  and XP's VideoPortGetVersion and VideoPortGetAssociatedDeviceID -- pool, spin locks, events (XP's
   quirk kept: a signaled event starts at state 2), buffers, the DMA adapter and common buffers, the performance
   counter and time, the registry flush, the bug check 0xEA callback (XP's checks; Windows 2000 never stops with 0xEA),
   and the device search (Windows 2000's pci.sys has no PCI_DEVICE_PRESENT_INTERFACE, so the question is answered as
@@ -1649,8 +1650,12 @@ structures read from Windows 2000's own code, published by ExNtos.sys's export t
   routines that read the device read Windows 2000's video port extension (the 228h bytes in front of the
   HwDeviceExtension), its layout checked against VideoPortGetBusData's, VideoPortSetRegistryParameters' and
   VideoPortGetDeviceBase's code, each call against the device objects.
-  **Not given: VideoPortCreateSecondaryDisplay** -- XP's DualView second display needs XP's video port to serve a
-  second device object and XP's win32k.sys to run a desktop on it; Windows 2000 has neither (a later stage).
+  VideoPortCreateSecondaryDisplay is XP's DualView: see "One adapter, two displays" below. With all of this the
+  twelve display drivers on the Windows XP CD that Windows 2000 could not load for a missing name have every import
+  (ATI ati2mtaa, atimpab, atimpae, atiragem; Matrox g200m, g400m, mgaum; S3 s3savmxm; SiS sis300ip, sisgrp; Trident
+  trid3dm, tridxpm). Not given, and imported by none of the CD's drivers: the six names of XP's own watchdog and
+  crash reports (VideoPortDbgReportCreate / SecondaryData / Complete, VpNotifyEaData, VideoPortNotification,
+  PortNotification).
 - **hidclass.sys, 3 names** (`exntos_hidclass.c`, 2026-12-26): HidNotifyPresence, DllInitialize, DllUnload -- see
   "The HID class driver" below.
 - acpi.sys, atapi.sys and mup.sys add no names (changed code only); wdmaud.sys, wdmaud.drv and drmk.sys are Windows
@@ -1694,6 +1699,65 @@ What reading and testing both systems showed on the way:
   read, write, set features, cancel and close while a seventh changes the presence at random (810 changes in 90 seconds):
   no wrong report, no device object and no pool block left over (counted by tag), also under Driver Verifier on
   ExNtos.sys, hidclass.sys and the minidriver.
+
+**One adapter, two displays -- Windows XP's DualView** (`exntos_dualview.c`, `exntos_displaychange.c`, 2026-12-26). A
+display miniport built for Windows XP calls VideoPortCreateSecondaryDisplay for each further output of its adapter and
+gets another HwDeviceExtension: Windows then has one more display, with modes, a place on the desktop and requests of
+its own, while the miniport still drives a single piece of hardware. The name alone is worth nothing here either; it
+takes both sides of the system.
+- *The video port's side.* The new display is a device object of the miniport's driver object, `\Device\Video<n>` with
+  its link `DISPLAY<n+1>`, its entry in the device map and a key of its own (`Device<k>`), filled at its first start
+  with the adapter's values but not with the adapter's mode and place. Its extension begins as Windows 2000's video port
+  has it (the 228h bytes that lead to the adapter's data), so that every routine of videoprt.sys works with its
+  HwDeviceExtension; the requests to it are answered as Windows XP's video port answers them. The counter of
+  `\Device\Video<n>`, the dispatch entries and every offset are read from the running videoprt.sys's code.
+- *win32k.sys's side.* The displays of such an adapter share a graphics processor and a memory, so a change of the
+  desktop that adds or takes away one of them has to change them all. Windows XP's win32k.sys tells the miniport of the
+  new division (IOCTL_VIDEO_SWITCH_DUALVIEW), reads the mode lists again, turns all of them off, sets each up anew and
+  turns the former ones on again when the change fails; Windows 2000's changes one display after the other as if each
+  were hardware of its own. ExNtos.sys binds two imports of win32k.sys in memory when it is loaded -- two registry
+  reads: the one with which a change begins and the one with which it comes to a display -- and from there takes Windows
+  XP's steps in Windows XP's order with win32k.sys's own routines. These are found by following win32k.sys's code
+  through its jumps from the place of the read, which recognizes 5.0.2195.7034 and Service Pack 4's own 5.0.2195.6708,
+  whose code lies in quite another order. Windows 2000 also paints a display that leaves the desktop black and turns it
+  off once the new ones are there, on hardware that is no longer that display's: both end in ExNtos.sys while the
+  display is off (nine times in one run of the test).
+- *What such a miniport relies on besides*: Windows XP's VIDEO_HW_INITIALIZATION_DATA (54h bytes; Windows 2000 refuses
+  it), subkeys in the names of registry parameters, VideoPortCompleteDma, which is another routine on Windows XP than
+  the one of that name on Windows 2000, and all of Windows XP's names through VideoPortGetProcAddress. Only miniports
+  that import a name Windows 2000's videoprt.sys does not have get any of this; a display driver that runs on Windows
+  2000 by itself sees no difference, and neither does win32k.sys as long as no adapter has a second display.
+- *Windows XP's own flaws are not copied.* Windows XP SP3 stops with a blue screen when an adapter whose HwFindAdapter
+  failed after it had made a second display is started again, and when a display with DualView refuses its mode. After
+  a change that fails, it leaves the former displays in a state in which nothing can be drawn on them and the miniport
+  with the division of the failed change. Under stress it now and then draws on a display that is off. All seen with
+  the test on Windows XP itself; here each of these works.
+- *Differences that stay*: Windows 2000 publishes no device interface for display adapters, for this one neither;
+  VIDEO_DUALVIEW_REMOVABLE has no effect (Windows XP keeps such a display from being the primary one); a program that
+  adds a single display by its name, without a change of the whole desktop after it, is told that nothing had to be
+  changed instead of DISP_CHANGE_FAILED -- on both systems the display comes with the next change of the desktop, which
+  is what the Display control panel makes.
+
+  **Tested** by XPDVT.EXE (`test/xpdualviewtest.c`) with a miniport of our own for QEMU's bochs-display, built for
+  Windows XP (XPDVP.SYS), and a display driver that takes part in the drawing and reports a drawing on a display that
+  is off (XPDVD.DLL). The desktop is extended over the adapter's display, the second one and both, moved, given modes
+  only one of them has, brought to these displays alone and back; displays refuse their modes; each time programs must
+  see the right part of the desktop, the picture must be on its own display only, and the miniport must have been told
+  before the old modes go and all of them must be gone before the first new one comes. Windows 2000 SP4 + Update
+  Rollup 1: 34/34 at the start, 273/273 on the desktop; Windows XP SP3, the reference: 32/32 and 242/242 (without the
+  refused modes). Changes that win32k.sys gives up, forced with the kernel debugger: 102/102. Under stress -- the desktop
+  changed at random, every eighth time with a display that refuses its mode, while threads draw on all of it: 638
+  changes in six minutes, none failed, no pool block left over; 407 under Driver Verifier on ExNtos.sys, videoprt.sys
+  and the miniport, 648 with ExNtos.sys's own memory requests failing at random, 333 on two processors.
+  Driver Verifier found two things. VideoPortGetAssociatedDeviceID first asked MmIsAddressValid about a structure in
+  paged pool, which says no while it is paged out; it now needs nonpaged data only. And Windows 2000's own videoprt.sys
+  maps a display's memory before it asks for the 32-byte record of the mapping: when just that request fails, the
+  mapping is lost for ever (Windows XP asks first). With requests failing at random this uses up the system's address
+  space for mappings, until no display can be set up any more; Windows itself keeps running.
+  A driver of the Windows XP CD, ATI's Rage 128 driver ati2mtaa.sys, was started on Windows 2000 with the card as QEMU
+  emulates it: its imports are bound, its initialization data accepted, it claims and maps the card's resources and
+  reads its BIOS, each service it calls succeeds; then its own check of the chip rejects the emulation, which is
+  incomplete. No real card with two outputs was at hand.
 
 **Found while testing -- forwarded exports.** The libraries forward some of their names to the kernel or the HAL
 (videoprt's VideoPortZeroMemory / MoveMemory / CompareMemory / StallExecution, ndis's NdisEqualString and five

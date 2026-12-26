@@ -1007,7 +1007,8 @@ ULONG   ExnBindXpVideoMiniport(PVOID imageBase, ULONG imageSize);       /* exnto
 
 /* A change of the desktop's displays with DualView: win32k.sys's side of it
    (exntos_displaychange.c; everything at PASSIVE_LEVEL) ... */
-void    ExnBindWindowManager(PVOID imageBase, ULONG imageSize);         /* win32k.sys has been loaded */
+void    ExnBindWindowManager(PVOID imageBase, ULONG imageSize);         /* win32k.sys has just been loaded */
+void    ExnWindowManagerIsLoaded(void);                 /* it was loaded before this driver was started */
 BOOLEAN ExnIsChangingDisplays(void);                    /* the current thread is making such a change  */
 /* `graphicsDevice` is win32k.sys's record of a display
    (IOCTL_VIDEO_INIT_WIN32K_CALLBACKS). Both only inside a change. */
