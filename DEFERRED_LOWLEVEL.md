@@ -1748,7 +1748,8 @@ takes both sides of the system.
   refused modes). Changes that win32k.sys gives up, forced with the kernel debugger: 102/102. Under stress -- the desktop
   changed at random, every eighth time with a display that refuses its mode, while threads draw on all of it: 638
   changes in six minutes, none failed, no pool block left over; 407 under Driver Verifier on ExNtos.sys, videoprt.sys
-  and the miniport, 648 with ExNtos.sys's own memory requests failing at random, 333 on two processors.
+  and the miniport, 648 with ExNtos.sys's own memory requests failing at random, 333 on two processors, 520 on the
+  machine the installer upgraded (acceptance #119, whose uninstall check is clean).
   Driver Verifier found two things. VideoPortGetAssociatedDeviceID first asked MmIsAddressValid about a structure in
   paged pool, which says no while it is paged out; it now needs nonpaged data only. And Windows 2000's own videoprt.sys
   maps a display's memory before it asks for the 32-byte record of the mapping: when just that request fails, the
