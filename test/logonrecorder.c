@@ -21,7 +21,10 @@
   ----------------
   From the moment the service controller starts this service (it asks for the
   load order group of the event log, before nearly every other service) until
-  Explorer has been running for a while, or for RECORDING_LIMIT_SECONDS:
+  the Start button has been there for a while -- however long that takes: the
+  wait for it is what the report must show whole -- or, should it never appear,
+  for EXPLORER_LIMIT_SECONDS after Explorer's start or RECORDING_LIMIT_SECONDS
+  in all:
 
     process + / -   every process that starts or ends, with the processor
                     time it used (SystemProcessInformation, ten times a
@@ -198,8 +201,9 @@ __declspec(dllimport) LONG    WINAPI NtQueryInformationProcess(HANDLE process, U
   The recording's own numbers.
 ---------------------------------------------------------------------------*/
 #define SNAPSHOT_INTERVAL_MS            100
-#define RECORDING_LIMIT_SECONDS         900      /* since the recording began           */
-#define EXPLORER_SETTLED_MS             40000    /* recorded after Explorer has started */
+#define RECORDING_LIMIT_SECONDS         900      /* since the recording began              */
+#define EXPLORER_LIMIT_SECONDS          300      /* since Explorer started ...             */
+#define DESKTOP_SETTLED_MS              30000    /* ... or since its Start button is there */
 #define LONG_WAIT_MS                    1000     /* a wait this long is reported        */
 #define SLOW_ANSWER_MS                  700      /* the service controller's            */
 #define CPU_REPORT_INTERVAL_MS          1000
@@ -606,6 +610,7 @@ typedef struct {
     DWORD knownStacks[STACKS_REMEMBERED];
 } THREAD_ENTRY;
 
+static DWORD volatile g_startButtonSeenAt;       /* by the thread that watches the screen; 0: not yet */
 static PROCESS_ENTRY g_processes[MAXIMUM_PROCESSES];
 static THREAD_ENTRY  g_threads[MAXIMUM_THREADS];
 static DWORD         g_snapshot, g_explorerStartedAt;
@@ -820,7 +825,8 @@ static const struct { LPCWSTR className, childClassName; const char *description
     { L"Shell_TrayWnd", NULL,      "the taskbar is visible" },
     { L"Shell_TrayWnd", L"Button", "the Start button is visible" }
 };
-#define SHELL_WINDOW_KINDS (sizeof(kShellWindows) / sizeof(kShellWindows[0]))
+#define SHELL_WINDOW_KINDS   (sizeof(kShellWindows) / sizeof(kShellWindows[0]))
+#define START_BUTTON         (SHELL_WINDOW_KINDS - 1)
 
 static BOOL ShellWindowIsVisible(DWORD kind)
 {
@@ -866,6 +872,7 @@ static DWORD WINAPI WatchScreen(PVOID parameter)
             if (visible[index] || !ShellWindowIsVisible(index)) continue;
             visible[index] = TRUE;
             BeginTimedLine(&line, Now(), "screen  "); Put(&line, kShellWindows[index].description); EndLine(&line);
+            if (index == START_BUTTON) g_startButtonSeenAt = Now();
         }
     }
     return 0;
@@ -927,7 +934,7 @@ static WITH_A_LINE VOID DescribeMachine(void)
 static WITH_A_LINE VOID Record(void)
 {
     BYTE *list = (BYTE *)VirtualAlloc(NULL, PROCESS_LIST_BYTES, MEM_COMMIT_RESERVE_, PAGE_READWRITE_);
-    DWORD beganAt = Now(), lastCpuReport = beganAt, lastWrite = beganAt, now, threadId;
+    DWORD beganAt = Now(), lastCpuReport = beganAt, lastWrite = beganAt, now, startButtonSeenAt, threadId;
     LINE line;
 
     if (list == NULL || g_report == NULL) return;
@@ -947,7 +954,9 @@ static WITH_A_LINE VOID Record(void)
         }
         if (now - lastWrite >= 3000) { WriteReportOut(); lastWrite = now; }
         if (now - beganAt > RECORDING_LIMIT_SECONDS * 1000 ||
-            (g_explorerStartedAt != 0 && now - g_explorerStartedAt > EXPLORER_SETTLED_MS)) break;
+            (g_explorerStartedAt != 0 && now - g_explorerStartedAt > EXPLORER_LIMIT_SECONDS * 1000)) break;
+        startButtonSeenAt = g_startButtonSeenAt;
+        if (startButtonSeenAt != 0 && Now() - startButtonSeenAt > DESKTOP_SETTLED_MS) break;
         if (WaitForSingleObject(g_stopEvent, SNAPSHOT_INTERVAL_MS) == WAIT_OBJECT_0_) break;
     }
     BeginTimedLine(&line, Now(), "the recording ends"); EndLine(&line);

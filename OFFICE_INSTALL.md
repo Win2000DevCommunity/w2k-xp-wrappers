@@ -502,6 +502,12 @@ already:
   (Photoshop, Bridge, After Effects) on Windows 2000" -- none of which touches an Office entry.
   Windows' own DLLs in an Office program keep seeing Windows 2000, as Windows XP's compatibility
   layers leave System32 and WinSxS modules out of their version lie: DEFERRED_LOWLEVEL.md B39.)
+- made the desktop come at once with Office installed. Office's shell extension (`GROOVEEX.DLL`,
+  SharePoint Workspace) registers an event trace provider inside Explorer before the desktop is there;
+  Windows 2000 keeps these in a service (Wmi) that it started only when every automatic service was up,
+  so the screen stayed empty for 15 seconds and more after the startup sound. The installer starts that
+  service with the system (transcript: "Windows XP's service start order (faster logon) ... Done";
+  `DEFERRED_LOWLEVEL.md`, "The desktop does not wait for the services either").
 - installed the Side-by-Side loader layer (ExCompat starts it in every process), so the Visual C++
   2008 runtime Office installed into WinSxS is found, and GDI+ through the system default context.
 - installed Windows XP SP3's `msvcp60.dll` into system32 (when the package carries it, step 1),

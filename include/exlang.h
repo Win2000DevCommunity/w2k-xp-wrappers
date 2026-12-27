@@ -98,8 +98,9 @@ typedef enum {
                                 NtQuerySystemInformation) */
     EX_STR_V_SESSION_NOTIFY, /* verify label: ExWinlogon.dll registered with winlogon
                                 (Windows XP's session-change notifications) */
-    EX_STR_V_LOGON_ORDER,    /* verify label: SamSs in Windows XP's start order, so
-                                that no slow service holds up the logon */
+    EX_STR_V_LOGON_ORDER,    /* verify label: SamSs in Windows XP's start order and the
+                                Wmi service started with the system, so that no slow
+                                service holds up the logon or the desktop */
     EX_STR_WER_RECOVERING,   /* ExWerFault: Windows Vista's recovery window, "%s" the
                                 crashed program's name ("... is attempting to recover
                                 your information...") */

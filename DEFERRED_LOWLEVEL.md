@@ -4958,7 +4958,47 @@ service controller's list with the reference machine, is clean.
 programs). Started by the user it installs itself as a service and asks for a restart; it records the start -- processes,
 processor time, every service's states, the moments the desktop, the taskbar and the Start button appear, and for winlogon,
 userinit, Explorer and the service controller every wait of a second or longer with the thread's stack -- and, started
-again, removes itself and shows the report.
+again, removes itself and shows the report. It records until the Start button has been there for 30 seconds, however late
+that is.
+
+#### The desktop does not wait for the services either: event trace providers can register from the start -- DONE (installer Section 10o, 2026-12-27)
+The same user heard the startup sound and then looked at an empty screen, the mouse pointer on it, for about 15 seconds.
+His recording: Explorer started at 20.1 s; its desktop and taskbar were still not there at 60.3 s, when the recording
+ended. In between, its main thread was in one and the same sleep (module + offset, resolved in Update Rollup 1's files):
+
+    ADVAPI32+3497 < +179D4 < +3570 < ... < ADVAPI32+17B41 < GROOVEEX+3F0A7 < ADVAPI32+18496 (RegisterTraceGuidsA)
+
+`GROOVEEX.DLL` is Office 2010's shell extension of SharePoint Workspace (Groove): Explorer loads it for its
+ShellExecuteHooks and icon overlays before it shows the desktop, and it registers an event trace provider.
+
+* **Windows 2000** keeps the machine's providers in a service, "Wmi" (wmicore.dll in services.exe), started on demand.
+  advapi32's RegisterTraceGuids finds the service's RPC interface missing (RPC_S_UNKNOWN_IF) and calls the routine at
+  0x340C (5.0.2195.7038): it asks QueryServiceLockStatus whether the service controller's database is locked, and as long as
+  it is, sleeps 50 ms, 100 ms, 150 ms ... (up to 5 seconds each, up to 300 times) before it opens and starts the service. The
+  service controller keeps its database locked from the first automatic service to the last. On the user's machine the
+  Workstation service ran at 43.1 s (the network's address), the Browser at 50.7, the Messenger -- the last one -- at 58.2,
+  Wmi at 59.4, and Explorer went on at 60.2. A slow service (AnyDesk's) adds its time to the wait just the same.
+* **Windows XP SP3** registers in the kernel: advapi32 (WmipRegisterGuids, RVA 0x28A07 in 5.1.2600.5512) sends the provider
+  to `\\.\WMIDataDevice`. No service has to run, nobody asks for the lock.
+
+**What ExWrapper does.** Windows 2000's service does what Windows XP's kernel does, and EnableTrace, ControlTrace, WMI and
+ExAdvapi's EnumerateTraceGuids rely on it; it only has to be there from the start, as the kernel is. The installer lets it
+start automatically, in the last load order group before SamSs's that Windows 2000 has services in ("PlugPlay"): it runs
+before anybody can log on, so no program of a logon ever meets the loop. The same wait ends for a service that registers a
+provider while it starts -- it used to wait for the lock the service controller held until that very service reported in.
+A Wmi service that somebody has disabled stays disabled. The install record's "LogonServiceOrder" has two bits more; the
+uninstall takes the group away and gives the start type back, unless somebody has changed it since.
+
+**Measured** on the machine with Office 2010, in the machine time explained above, from Explorer's creation to its taskbar:
+
+| Office 2010 installed | before | now |
+|---|---|---|
+| network card, a DHCP server that answers at once | 18.7 s | **0.14 s** |
+| network card, nobody answers | not within 42 s | **0.28 s** |
+
+`test/tracegtest.c` (TRACEGT.EXE) checks it without a restart: it locks the service controller's database itself and
+registers a provider on another thread -- 0 ms on Windows XP SP3 and on Windows 2000 with ExWrapper -- and checks the
+service's start type, state and group on Windows 2000 (28 of 28 on Windows XP SP3, 31 of 31 on Windows 2000).
 
 ### .NET Framework on Windows 2000: what the real installers need (2026-12-22)
 **Where it stands (run of 2026-12-22, a copy of an acceptance machine with Office 2010):** 2.0 SP1, 3.0 and 4.0

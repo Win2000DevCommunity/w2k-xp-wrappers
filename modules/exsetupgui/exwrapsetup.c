@@ -4938,6 +4938,8 @@ static void RemoveNetworkLocationAwareness(void)
 #define SERVICE_ALL_ACCESS_         0x000F01FFUL
 #define SERVICE_KERNEL_DRIVER_      0x00000001UL
 #define SERVICE_BOOT_START_         0x00000000UL
+#define SERVICE_AUTO_START_         0x00000002UL
+#define SERVICE_DEMAND_START_       0x00000003UL
 #define SERVICE_DISABLED_           0x00000004UL
 #define SERVICE_NO_CHANGE_          0xFFFFFFFFUL
 #define SERVICE_ERROR_NORMAL_       0x00000001UL
@@ -5170,8 +5172,10 @@ static void RemoveSessionNotifications(void)
 
 /*===========================================================================
   Section 10o -- Windows XP's service start order for the logon: the security
-  accounts manager before everybody else's services.
+  accounts manager before everybody else's services, and the registry of event
+  trace providers ready before the first program asks for it.
 
+  THE LOGON
   winlogon lets nobody log on until the service "SamSs" runs; it waits up to 15
   seconds for it. Windows 2000 starts that service late: SamSs has no load
   order group, so the service controller comes to it only among the rest, one
@@ -5195,17 +5199,42 @@ static void RemoveSessionNotifications(void)
     * Without a "SpoolerGroup" in the list it goes behind "PlugPlay", and
       without that to the end: still before the services without a group.
 
-  Safe Mode is not affected: there the service controller looks each service up
-  by its own name under Control\SafeBoot, and SamSs is not among them on either
-  system.
+  THE DESKTOP
+  A program that can write event traces registers as a provider when it starts
+  (advapi32's RegisterTraceGuids). Windows XP registers it in the kernel
+  (\\.\WMIDataDevice): nothing has to be started, nobody waits. Windows 2000
+  keeps the providers in a service, "Wmi" (wmicore.dll in services.exe), that
+  starts on demand -- and a demand costs far more than the start: advapi32 (SP4
+  and Update Rollup 1, 0x340C) first waits until the service controller's
+  database is not locked, asking again after 50, 100, 150 ... milliseconds. While
+  Windows starts, the database stays locked until the last automatic service has
+  reported in: the Workstation service with the network's address, then the
+  Browser and the Messenger, and whatever else is installed.
 
-  What a machine already has stays: a group or a dependency somebody else gave
-  SamSs, a "LocalValidation" that is in the list. The install record's
-  "LogonServiceOrder" says which of the three this installation added, and the
-  uninstall takes exactly those away again. Service and group names are the
-  same in every language of Windows.
+  Microsoft Office 2010 brings such a program into Explorer itself: GROOVEEX.DLL,
+  the shell extension of SharePoint Workspace (Groove), registers its provider
+  while Explorer starts, before the desktop is there. A user looked at an empty
+  screen for about 15 seconds after the startup sound, and for 40 in the start he
+  recorded (test/logonrecorder.c): Explorer's main thread was in that loop until
+  the Messenger service, the last one, ran.
+
+  Windows 2000's own service does what Windows XP's kernel does; it only has to be
+  there from the start, as the kernel is. So it starts with the system here, in
+  the last load order group before SamSs's: it runs before anybody can log on, and
+  no program of a logon ever comes to the loop.
+
+  Safe Mode is not affected: there the service controller looks each service up
+  by its own name under Control\SafeBoot, and neither service is among them on
+  either system.
+
+  What a machine already has stays: a group or a dependency somebody else gave a
+  service, a "LocalValidation" that is in the list, a "Wmi" service that somebody
+  has disabled. The install record's "LogonServiceOrder" says which of the
+  settings this installation made, and the uninstall takes exactly those back.
+  Service and group names are the same in every language of Windows.
 ===========================================================================*/
 #define SAMSS_SERVICE_KEY          L"SYSTEM\\CurrentControlSet\\Services\\SamSs"
+#define TRACE_SERVICE_KEY          L"SYSTEM\\CurrentControlSet\\Services\\Wmi"
 #define SERVICE_GROUP_ORDER_KEY    L"SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder"
 #define LOGON_SERVICE_GROUP        L"LocalValidation"
 #define LOGON_SERVICE_DEPENDENCY   L"RPCSS"
@@ -5214,9 +5243,14 @@ static void RemoveSessionNotifications(void)
 #define ERROR_MORE_DATA            234L
 #endif
 
-#define LOGON_ORDER_GROUP_SET       0x1u     /* SamSs: Group            */
-#define LOGON_ORDER_DEPENDENCY_SET  0x2u     /* SamSs: DependOnService  */
-#define LOGON_ORDER_LIST_ENTRY      0x4u     /* the group in the list   */
+/* "LogonServiceOrder" in the install record: the settings made here. */
+#define LOGON_ORDER_GROUP_SET       0x01u    /* SamSs: Group                       */
+#define LOGON_ORDER_DEPENDENCY_SET  0x02u    /* SamSs: DependOnService             */
+#define LOGON_ORDER_LIST_ENTRY      0x04u    /* SamSs's group in the list          */
+#define LOGON_ORDER_TRACE_GROUP_SET 0x08u    /* Wmi: Group                         */
+#define LOGON_ORDER_TRACE_START_SET 0x10u    /* Wmi: Start, automatic for on demand */
+
+static DWORD ReadHklmDword(const WCHAR *subKey, const WCHAR *name);      /* Section 10i, below */
 
 /* The service controller's group list in memory, with room for one name more. */
 typedef struct {
@@ -5314,13 +5348,83 @@ static void RemoveLogonGroupFromOrder(void)
     CloseGroupOrder(&order);
 }
 
-/* TRUE when a value of SamSs's key holds something. */
-static BOOL SamServiceHas(HKEY samService, const WCHAR *valueName)
+/* TRUE when a text value of a service's key holds something. */
+static BOOL ServiceHasText(HKEY service, const WCHAR *valueName)
 {
     WCHAR first = 0;
     DWORD type = 0, bytes = sizeof(first);
-    LONG result = RegQueryValueExW(samService, valueName, 0, &type, (BYTE *)&first, &bytes);
+    LONG result = RegQueryValueExW(service, valueName, 0, &type, (BYTE *)&first, &bytes);
     return result == ERROR_MORE_DATA || (result == ERROR_SUCCESS && first != 0);
+}
+
+/* The load order group for a service that must run before SamSs does: of the
+   groups Windows 2000 itself has services in, the last one before SamSs's in
+   the list. That is "PlugPlay" in Windows 2000's own list, and "Event log", the
+   first of them all, where the list has "LocalValidation" at Windows XP's place,
+   before the network. NULL when neither comes before it. */
+static const WCHAR *LastServiceGroupBeforeLogon(void)
+{
+    static const WCHAR *const candidates[] = { L"PlugPlay", L"Event log" };
+    const WCHAR *group = 0;
+    GROUP_ORDER order;
+    DWORD logonPosition, position, index;
+    if (!OpenGroupOrder(&order)) return 0;
+    if (FindGroup(&order, LOGON_SERVICE_GROUP, &logonPosition)) {
+        for (index = 0; index < sizeof(candidates) / sizeof(candidates[0]) && group == 0; index++)
+            if (FindGroup(&order, candidates[index], &position) && position < logonPosition) group = candidates[index];
+    }
+    CloseGroupOrder(&order);
+    return group;
+}
+
+/* Lets the service "Wmi" start with the system, before SamSs; what this changes
+   is noted in *changes. TRUE when it will start early, and when somebody has
+   disabled it: that is the administrator's decision. */
+static BOOL StartTraceServiceWithSystem(DWORD *changes)
+{
+    const WCHAR *group = LastServiceGroupBeforeLogon();
+    DWORD startType = ReadHklmDword(TRACE_SERVICE_KEY, L"Start");
+    HKEY traceService;
+    BOOL startsEarly;
+
+    if (startType == SERVICE_DISABLED_) {
+        TrustLog("logon service order: the Wmi service is disabled, and stays so");
+        return TRUE;
+    }
+    if (group == 0 ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, TRACE_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &traceService) != ERROR_SUCCESS) {
+        TrustLog("logon service order: the Wmi service could not be given an early start");
+        return FALSE;
+    }
+    if (!ServiceHasText(traceService, L"Group")) {
+        RegSetSz(traceService, L"Group", group);
+        if (ServiceHasText(traceService, L"Group")) *changes |= LOGON_ORDER_TRACE_GROUP_SET;
+    }
+    if (startType == SERVICE_DEMAND_START_ && ServiceHasText(traceService, L"Group")) {
+        RegSetDword(traceService, L"Start", SERVICE_AUTO_START_);
+        if (ReadHklmDword(TRACE_SERVICE_KEY, L"Start") == SERVICE_AUTO_START_) *changes |= LOGON_ORDER_TRACE_START_SET;
+    }
+    startsEarly = ReadHklmDword(TRACE_SERVICE_KEY, L"Start") == SERVICE_AUTO_START_ && ServiceHasText(traceService, L"Group");
+    RegCloseKey(traceService);
+    TrustLog(startsEarly ? "logon service order: trace providers can register from the start (service Wmi), as on Windows XP"
+                         : "logon service order: the Wmi service could not be given an early start");
+    return startsEarly;
+}
+
+/* The service "Wmi" as Windows 2000 had it. A start type that somebody has
+   chosen since the installation stays. */
+static void StartTraceServiceOnDemand(DWORD changes)
+{
+    HKEY traceService;
+    if ((changes & (LOGON_ORDER_TRACE_GROUP_SET | LOGON_ORDER_TRACE_START_SET)) == 0 ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, TRACE_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &traceService) != ERROR_SUCCESS)
+        return;
+    if ((changes & LOGON_ORDER_TRACE_START_SET) != 0 &&
+        ReadHklmDword(TRACE_SERVICE_KEY, L"Start") == SERVICE_AUTO_START_)
+        RegSetDword(traceService, L"Start", SERVICE_DEMAND_START_);
+    if ((changes & LOGON_ORDER_TRACE_GROUP_SET) != 0) RegDeleteValueW(traceService, L"Group");
+    RegCloseKey(traceService);
+    TrustLog("logon service order: the Wmi service as Windows 2000 had it");
 }
 
 static void InstallLogonServiceOrder(HKEY record)
@@ -5328,7 +5432,7 @@ static void InstallLogonServiceOrder(HKEY record)
     /* DependOnService is a list of strings: one name, then the empty string. */
     static const WCHAR dependencyList[] = LOGON_SERVICE_DEPENDENCY L"\0";
     DWORD changes = RegGetExWrapperDword(L"LogonServiceOrder");
-    BOOL inList, addedToList = FALSE, inGroup = FALSE;
+    BOOL inList, addedToList = FALSE, inGroup = FALSE, tracesFromStart;
     HKEY samService;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SAMSS_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &samService) != ERROR_SUCCESS) {
@@ -5337,22 +5441,23 @@ static void InstallLogonServiceOrder(HKEY record)
     }
     inList = AddLogonGroupToOrder(&addedToList);
     if (addedToList) changes |= LOGON_ORDER_LIST_ENTRY;
-    if (SamServiceHas(samService, L"Group")) {
+    if (ServiceHasText(samService, L"Group")) {
         inGroup = TRUE;                                    /* ours of an earlier installation, or somebody else's */
     } else if (inList) {
         RegSetSz(samService, L"Group", LOGON_SERVICE_GROUP);
-        inGroup = SamServiceHas(samService, L"Group");
+        inGroup = ServiceHasText(samService, L"Group");
         if (inGroup) changes |= LOGON_ORDER_GROUP_SET;
     }
-    if (inGroup && !SamServiceHas(samService, L"DependOnService") &&
+    if (inGroup && !ServiceHasText(samService, L"DependOnService") &&
         RegSetValueExW(samService, L"DependOnService", 0, REG_MULTI_SZ, (const BYTE *)dependencyList,
                        sizeof(dependencyList)) == ERROR_SUCCESS)
         changes |= LOGON_ORDER_DEPENDENCY_SET;
     RegCloseKey(samService);
-    if (record) RegSetDword(record, L"LogonServiceOrder", changes);
     TrustLog(inList && inGroup ? "logon service order: SamSs starts before the services without a group, as on Windows XP"
                                : "logon service order: could not be set");
-    LogResult(EX_STR_V_LOGON_ORDER, inList && inGroup);
+    tracesFromStart = StartTraceServiceWithSystem(&changes);
+    if (record) RegSetDword(record, L"LogonServiceOrder", changes);
+    LogResult(EX_STR_V_LOGON_ORDER, inList && inGroup && tracesFromStart);
 }
 
 static void RemoveLogonServiceOrder(void)
@@ -5367,6 +5472,7 @@ static void RemoveLogonServiceOrder(void)
         RegCloseKey(samService);
         TrustLog("logon service order: SamSs as Windows 2000 had it");
     }
+    StartTraceServiceOnDemand(changes);
     if ((changes & LOGON_ORDER_LIST_ENTRY) != 0) RemoveLogonGroupFromOrder();
 }
 
@@ -5568,7 +5674,6 @@ static void RemoveCrashHandler(void)
 /* ImagePath as Windows XP writes it: relative to the Windows folder,
    whatever its name and drive. */
 #define HTTP_SERVICE_IMAGE_PATH     L"System32\\Drivers\\HTTP.sys"
-#define SERVICE_DEMAND_START_       0x00000003UL
 
 /* Does ExWrapper hold system32\drivers\http.sys (Section 10c recorded it)? */
 static BOOL HoldsHttpDriver(void)
@@ -7413,8 +7518,8 @@ static void DoInstall(void)
     /* ... and Windows XP's session-change notifications: ExWinlogon.dll as a
        winlogon notification package (Section 10h). */
     InstallSessionNotifications(rec);
-    /* ... and Windows XP's start order for the services every logon waits for
-       (Section 10o). */
+    /* ... and Windows XP's start order for the services every logon and the
+       desktop wait for (Section 10o). */
     InstallLogonServiceOrder(rec);
     ProgressStep();
 

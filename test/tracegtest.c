@@ -1,9 +1,22 @@
 /*===========================================================================
-  tracegtest.c -- TRACEGT.EXE: on-target test of Windows XP's
-                  EnumerateTraceGuids (advapi32), which ExAdvapi gives Windows
-                  2000 over its WMI service (exadvapi_traceguids.c).
+  tracegtest.c -- TRACEGT.EXE: on-target test of event trace providers as
+                  Windows XP has them: registered without a wait, whatever the
+                  service controller is doing (the installer's Section 10o), and
+                  listed by EnumerateTraceGuids (advapi32), which ExAdvapi gives
+                  Windows 2000 over its WMI service (exadvapi_traceguids.c).
 
-  The test registers two event trace providers of its own (RegisterTraceGuidsW,
+  First the wait. While Windows starts its automatic services, the service
+  controller's database is locked, and Windows 2000's advapi32 does not start
+  the service that keeps the trace providers ("Wmi") before the lock is gone.
+  The test locks the database itself and registers a provider on another thread:
+
+    services-locked        the database is locked by the test;
+    register-while-locked  the registration succeeds, in less than a second;
+    trace-service-*        on Windows 2000 only: the service starts with the
+                           system, runs, and its load order group comes before
+                           the one of SamSs, which every logon waits for.
+
+  Then the test registers two providers of its own (RegisterTraceGuidsW,
   two control GUIDs), starts a trace session (StartTraceW, a sequential log
   file in the user's temporary folder) and enables one provider in it
   (EnableTrace: flags 5, level 4), and asks EnumerateTraceGuids at each step:
@@ -25,8 +38,9 @@
 
   The test's GUIDs are its own (random), so other providers of the machine do
   not matter; their number is reported as INFO. The same verdicts print on
-  Windows XP SP3 and on Windows 2000 + ExWrapper. Administrators only (a trace
-  session needs the right to control trace sessions). Results on the console
+  Windows XP SP3 and on Windows 2000 + ExWrapper, but for trace-service-*, which
+  Windows XP's kernel does not need. Administrators only (a trace session needs
+  the right to control trace sessions, the lock an administrator). Results on the console
   and COM1, "TRACEG: PASS|FAIL <check>", "TRACEG: RESULT pass=<n> fail=<m>";
   the exit code is the number of failures.
 ===========================================================================*/
@@ -43,6 +57,44 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) DWORD   WINAPI GetTempPathW(DWORD, LPWSTR);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
+__declspec(dllimport) DWORD   WINAPI GetLastError(void);
+__declspec(dllimport) DWORD   WINAPI GetVersion(void);
+__declspec(dllimport) DWORD   WINAPI GetTickCount(void);
+__declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE handle, DWORD milliseconds);
+typedef DWORD (WINAPI *THREAD_ROUTINE)(PVOID parameter);
+__declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID security, SIZE_T stack, THREAD_ROUTINE routine, PVOID parameter,
+                                                  DWORD flags, PDWORD threadId);
+
+typedef struct { DWORD serviceType, currentState, controlsAccepted, win32ExitCode, serviceExitCode, checkPoint, waitHint; }
+    SERVICE_STATUS_;
+typedef struct {
+    DWORD  serviceType, startType, errorControl;
+    LPWSTR binaryPathName, loadOrderGroup;
+    DWORD  tagId;
+    LPWSTR dependencies, serviceStartName, displayName;
+} SERVICE_CONFIGURATION_;
+__declspec(dllimport) HANDLE  WINAPI OpenSCManagerW(LPCWSTR machine, LPCWSTR database, DWORD access);
+__declspec(dllimport) HANDLE  WINAPI LockServiceDatabase(HANDLE manager);
+__declspec(dllimport) BOOL    WINAPI UnlockServiceDatabase(HANDLE databaseLock);
+__declspec(dllimport) HANDLE  WINAPI OpenServiceW(HANDLE manager, LPCWSTR name, DWORD access);
+__declspec(dllimport) BOOL    WINAPI QueryServiceStatus(HANDLE service, SERVICE_STATUS_ *status);
+__declspec(dllimport) BOOL    WINAPI QueryServiceConfigW(HANDLE service, SERVICE_CONFIGURATION_ *configuration, DWORD bytes,
+                                                         PDWORD needed);
+__declspec(dllimport) BOOL    WINAPI CloseServiceHandle(HANDLE handle);
+__declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HANDLE key, LPCWSTR subKey, DWORD options, DWORD access, HANDLE *result);
+__declspec(dllimport) LONG    WINAPI RegQueryValueExW(HANDLE key, LPCWSTR name, PDWORD reserved, PDWORD type, BYTE *data,
+                                                      PDWORD bytes);
+__declspec(dllimport) LONG    WINAPI RegCloseKey(HANDLE key);
+
+#define INFINITE_                0xFFFFFFFFUL
+#define SC_MANAGER_CONNECT_      0x0001UL
+#define SC_MANAGER_LOCK_         0x0008UL
+#define SERVICE_QUERY_CONFIG_    0x0001UL
+#define SERVICE_QUERY_STATUS_    0x0004UL
+#define SERVICE_AUTO_START_      2UL
+#define SERVICE_RUNNING_         4UL
+#define HKEY_LOCAL_MACHINE_      ((HANDLE)(ULONG_PTR)0x80000002UL)
+#define KEY_READ_                0x00020019UL
 
 #define STD_OUTPUT_HANDLE_      ((DWORD)-11)
 #define GENERIC_WRITE_          0x40000000UL
@@ -184,6 +236,122 @@ static BOOL SameGuid(const TG_GUID *a, const TG_GUID *b)
     return TRUE;
 }
 
+/*---------------------------------------------------------------------------
+  A registration while the service controller is starting services.
+---------------------------------------------------------------------------*/
+#define DATABASE_LOCKED_MS   5000               /* the test keeps the lock for no longer than this */
+#define PROMPT_ANSWER_MS     1000
+
+static const TG_GUID kEarlyProvider = { 0x7c20e4b9, 0x15fa, 0x4d03, { 0xb8, 0x6d, 0x91, 0x3e, 0x47, 0xaa, 0x05, 0xf2 } };
+
+typedef struct { TRACEHANDLE_ handle; ULONG answer; DWORD milliseconds; } EARLY_REGISTRATION;
+
+static DWORD WINAPI RegisterEarlyProvider(PVOID parameter)
+{
+    static TG_TRACE_GUID_REGISTRATION eventClass = { &kEventClass, NULL };
+    EARLY_REGISTRATION *registration = (EARLY_REGISTRATION *)parameter;
+    DWORD began = GetTickCount();
+    registration->answer = RegisterTraceGuidsW(ControlCallback, NULL, &kEarlyProvider, 1, &eventClass, NULL, NULL,
+                                               &registration->handle);
+    registration->milliseconds = GetTickCount() - began;
+    return 0;
+}
+
+/* The process's first registration, made while the database is locked. The lock
+   is given back after DATABASE_LOCKED_MS at the latest, so that a system that
+   waits for it is found out and not hung. */
+static void CheckRegistrationWhileLocked(EARLY_REGISTRATION *registration)
+{
+    HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT_ | SC_MANAGER_LOCK_);
+    HANDLE databaseLock = manager != NULL ? LockServiceDatabase(manager) : NULL, thread;
+    DWORD threadId;
+
+    VerdictValue(databaseLock != NULL, "services-locked", "error", databaseLock != NULL ? 0 : GetLastError());
+    registration->answer = registration->milliseconds = 0xFFFFFFFFUL;
+    thread = CreateThread(NULL, 0, RegisterEarlyProvider, registration, 0, &threadId);
+    if (thread != NULL) WaitForSingleObject(thread, DATABASE_LOCKED_MS);
+    if (databaseLock != NULL) UnlockServiceDatabase(databaseLock);
+    if (manager != NULL) CloseServiceHandle(manager);
+    if (thread != NULL) {
+        WaitForSingleObject(thread, INFINITE_);
+        CloseHandle(thread);
+    }
+    VerdictValue(registration->answer == 0, "register-while-locked", "answer", registration->answer);
+    VerdictValue(registration->milliseconds < PROMPT_ANSWER_MS, "register-while-locked", "milliseconds",
+                 registration->milliseconds);
+}
+
+/* A service's configuration and state; FALSE when the service controller does
+   not give them. The configuration's texts lie behind it in the buffer. */
+typedef union { SERVICE_CONFIGURATION_ configuration; BYTE bytes[4096]; } CONFIGURATION_BUFFER;
+
+static BOOL ReadService(LPCWSTR name, CONFIGURATION_BUFFER *buffer, SERVICE_STATUS_ *status)
+{
+    HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT_);
+    HANDLE service = manager != NULL ? OpenServiceW(manager, name, SERVICE_QUERY_CONFIG_ | SERVICE_QUERY_STATUS_) : NULL;
+    DWORD needed;
+    BOOL read = service != NULL && QueryServiceConfigW(service, &buffer->configuration, sizeof(*buffer), &needed) &&
+                QueryServiceStatus(service, status);
+    if (service != NULL) CloseServiceHandle(service);
+    if (manager != NULL) CloseServiceHandle(manager);
+    return read;
+}
+
+static BOOL SameGroupName(const WCHAR *first, const WCHAR *second)
+{
+    for (;; first++, second++) {
+        WCHAR a = *first, b = *second;
+        if (a >= 'A' && a <= 'Z') a = (WCHAR)(a + ('a' - 'A'));
+        if (b >= 'A' && b <= 'Z') b = (WCHAR)(b + ('a' - 'A'));
+        if (a != b) return FALSE;
+        if (a == 0) return TRUE;
+    }
+}
+
+/* A load order group's place in the list the service controller works through;
+   groups that are not in it, and services without one, come after all others. */
+#define NOT_IN_THE_LIST 0xFFFFUL
+static DWORD GroupPosition(const WCHAR *group)
+{
+    static WCHAR list[8192];
+    DWORD type, bytes = sizeof(list) - 2 * sizeof(WCHAR), at = 0, position = 0;
+    HANDLE key;
+    LONG status;
+    if (group == NULL || group[0] == 0 ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE_, L"SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder", 0, KEY_READ_, &key) != 0)
+        return NOT_IN_THE_LIST;
+    status = RegQueryValueExW(key, L"List", NULL, &type, (BYTE *)list, &bytes);
+    RegCloseKey(key);
+    if (status != 0) return NOT_IN_THE_LIST;
+    list[bytes / sizeof(WCHAR)] = list[bytes / sizeof(WCHAR) + 1] = 0;
+    for (; list[at] != 0; position++) {
+        if (SameGroupName(list + at, group)) return position;
+        while (list[at] != 0) at++;
+        at++;
+    }
+    return NOT_IN_THE_LIST;
+}
+
+/* Windows 2000 keeps the trace providers in a service, where Windows XP has its
+   kernel: that service must run before anybody can log on. */
+static void CheckTraceServiceStartsWithSystem(void)
+{
+    static CONFIGURATION_BUFFER traceService, samService;
+    SERVICE_STATUS_ traceStatus, samStatus;
+    DWORD version = GetVersion(), tracePosition;
+    if ((version & 0xFF) != 5 || ((version >> 8) & 0xFF) != 0) return;         /* Windows XP registers in its kernel */
+    if (!ReadService(L"Wmi", &traceService, &traceStatus) || !ReadService(L"SamSs", &samService, &samStatus)) {
+        VerdictValue(FALSE, "trace-service", "error", GetLastError());
+        return;
+    }
+    VerdictValue(traceService.configuration.startType == SERVICE_AUTO_START_, "trace-service-start", "type",
+                 traceService.configuration.startType);
+    VerdictValue(traceStatus.currentState == SERVICE_RUNNING_, "trace-service-running", "state", traceStatus.currentState);
+    tracePosition = GroupPosition(traceService.configuration.loadOrderGroup);
+    VerdictValue(tracePosition < GroupPosition(samService.configuration.loadOrderGroup), "trace-service-before-logon",
+                 "position", tracePosition);
+}
+
 #define TG_CAPACITY 256
 static TG_TRACE_GUID_PROPERTIES g_records[TG_CAPACITY];
 static TG_TRACE_GUID_PROPERTIES *g_pointers[TG_CAPACITY];
@@ -258,9 +426,16 @@ void __stdcall start(void)
     TG_TRACE_GUID_REGISTRATION enabledRegistration = { &kEventClass, NULL };
     TG_TRACE_GUID_REGISTRATION otherRegistration = { &kEventClass, NULL };
     TRACEHANDLE_ enabledHandle = 0, otherHandle = 0, sessionHandle = 0;
+    EARLY_REGISTRATION earlyRegistration = { 0, 0, 0 };
     TG_TRACE_GUID_PROPERTIES *one[2];
     ULONG answer, count, total;
     const TG_TRACE_GUID_PROPERTIES *record;
+
+    /* Before anything else: the first registration of a process is the one that
+       looks for the service. The provider stays registered to the end, so that
+       the numbers of providers below do not depend on it. */
+    CheckRegistrationWhileLocked(&earlyRegistration);
+    CheckTraceServiceStartsWithSystem();
 
     g_enumerate = (PFN_EnumerateTraceGuids)GetProcAddress(GetModuleHandleW(kAdvapi), "EnumerateTraceGuids");
     VerdictValue(g_enumerate != NULL, "export", "present", g_enumerate != NULL);
@@ -345,6 +520,7 @@ void __stdcall start(void)
     Info("after-unregister-second-listed", Find(&kOtherProvider, count) != NULL);
 
 finish:
+    if (earlyRegistration.handle != 0) UnregisterTraceGuids(earlyRegistration.handle);
     Emit("TRACEG: RESULT pass="); EmitUnsigned((DWORD)g_passed);
     Emit(" fail="); EmitUnsigned((DWORD)g_failed); Emit("\n");
     ExitProcess((UINT)g_failed);

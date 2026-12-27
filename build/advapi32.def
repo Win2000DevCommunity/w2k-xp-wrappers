@@ -115,6 +115,9 @@ RegCreateKeyExA@36
 RegQueryInfoKeyA@48
 StartServiceW@12
 QueryServiceStatus@8
+QueryServiceConfigW@16
+LockServiceDatabase@4
+UnlockServiceDatabase@4
 EnumServicesStatusW@32
 RegisterServiceCtrlHandlerExW@12
 GetKernelObjectSecurity@20
