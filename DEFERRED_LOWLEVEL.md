@@ -4906,7 +4906,22 @@ SetNameOf would show a "Rename" message box for an invalid name -- XP's path is 
 XPLOCNT (`test/xplocalizednametest.c`): 18 of 18 on Windows XP SP3 and on Windows 2000
 (acceptance #105).
 
-### Start-up and logon time, with and without ExWrapper -- measured; the spin locks that could starve a thread replaced (2026-12-21, measured again 2026-12-22)
+### Start-up and logon time, with and without ExWrapper -- measured; the spin locks that could starve a thread replaced (2026-12-21, measured again 2026-12-22 and 2026-12-27)
+**The whole start today: half the time of Windows 2000 alone** (2026-12-27, with A32 above and "The logon waits only for
+what it needs" below). One machine -- one processor, 1 GB, a hard disk on the first IDE channel, a CD-ROM drive on the
+second, a network card, a user logged on by the registry (AutoAdminLogon) --, first as it is, then with the package
+installed by its Setup; three starts each, recorded on the machine by LOGONREC.EXE (`test/logonrecorder.c`). Seconds since
+the system started, in the emulator:
+
+| | Windows 2000 alone | with ExWrapper, first start after Setup | with ExWrapper, later starts |
+|---|---|---|---|
+| the first program (smss.exe) | 14.1, 14.1, 14.1 | 6.7 | 6.6, 6.6 |
+| winlogon.exe | 15.5, 15.7, 15.7 | 8.3 | 8.1, 8.1 |
+| logged on (userinit.exe) | 27.2, 27.1, 27.0 | 12.1 | 11.6, 11.6 |
+| **the Start button is there** | **28.0, 27.8, 28.0** | **15.0** | **14.0, 13.9** |
+
+What follows is the history: how a start without these two changes was measured, and what else was found.
+
 A slow Windows 2000 start or logon with ExWrapper was reported. It was measured on the same machines with and
 without ExWrapper (`harness/measure-logon.sh`: "boot" is the time until the system disk stays still at the logon
 screen, "logon" the time from Enter to the first program of the Run key; `test/logontimeline.c`, LOGONTL.EXE in

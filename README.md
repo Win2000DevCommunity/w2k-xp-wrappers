@@ -58,9 +58,10 @@ below and `HANDOFF/STATUS.md` give the details and the test runs):
   for: about five seconds per IDE channel for a second drive that is not there, then at the
   logon for the network's address, for slow services, for the sound card and -- with Office
   2010 installed -- for the last automatic service before the desktop appears. With ExWrapper
-  it follows Windows XP's rules: on the test machine the first program starts after 6 seconds
-  instead of 13, and a logon that needs no password takes 1 second instead of 10
-  (DEFERRED_LOWLEVEL.md A32 and "The logon waits only for what it needs").
+  it follows Windows XP's rules: on the test machine, which logs on by itself, the Start
+  button is there 14 seconds after the system started instead of 28 (DEFERRED_LOWLEVEL.md
+  "Start-up and logon time, with and without ExWrapper", A32 and "The logon waits only for
+  what it needs").
 
 ## Prerequisite — Windows 2000 SP4 **Update Rollup 1 (KB891861)**
 
