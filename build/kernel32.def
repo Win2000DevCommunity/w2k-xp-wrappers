@@ -146,6 +146,7 @@ GetConsoleOutputCP@0
 GetConsoleCP@0
 WriteConsoleInputW@16
 FlushConsoleInputBuffer@4
+Beep@8
 CreateThread@24
 Sleep@4
 GetHandleInformation@8

@@ -71,7 +71,7 @@
   in which Windows XP waits, too. Every other machine logs on once SamSs and
   RpcSs run.
 
-  ExWinlogonStartup points four of winlogon.exe's own imports, in memory, at the
+  ExWinlogonStartup points five of winlogon.exe's own imports, in memory, at the
   routines below; everything they are not meant for they pass on:
     OpenEventW    WaitForMUP tries again only for ERROR_FILE_NOT_FOUND ("the
                   Workstation service has not come that far"); any other error
@@ -92,6 +92,10 @@
                   registration succeeds as soon as the Plug and Play service is
                   there. On a machine without that service winmm goes back to
                   its own interval.
+    GetProcAddress  finds winmm's functions. Two of them would hold winlogon's
+                  main thread up until the sound card is ready; in their place
+                  it gets routines that leave the work to other threads
+                  (exwinlogon_sound.c), as Windows XP's winlogon does.
   No file is changed; Windows 2000's own Safe Mode rule (no wait for the
   network at all) is not touched.
 
@@ -130,6 +134,7 @@ typedef struct {
 
 __declspec(dllimport) HMODULE  WINAPI GetModuleHandleW(LPCWSTR moduleName);
 __declspec(dllimport) HMODULE  WINAPI LoadLibraryA(LPCSTR fileName);
+__declspec(dllimport) FARPROC  WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 __declspec(dllimport) DWORD    WINAPI GetLastError(void);
 __declspec(dllimport) void     WINAPI SetLastError(DWORD error);
 __declspec(dllimport) DWORD    WINAPI GetCurrentThreadId(void);
@@ -184,6 +189,7 @@ static HANDLE (WINAPI *g_winlogonOpenEventW)(DWORD access, BOOL inheritHandle, L
 static HANDLE (WINAPI *g_winlogonOpenServiceW)(HANDLE manager, LPCWSTR name, DWORD access) = OpenServiceW;
 static VOID   (WINAPI *g_winlogonSleep)(DWORD milliseconds) = Sleep;
 static HMODULE (WINAPI *g_winlogonLoadLibraryA)(LPCSTR fileName) = LoadLibraryA;
+static FARPROC (WINAPI *g_winlogonGetProcAddress)(HMODULE module, LPCSTR name) = GetProcAddress;
 /* ... and winmm.dll's. */
 static ULONG_PTR (WINAPI *g_winmmSetTimer)(HANDLE window, ULONG_PTR timerId, UINT milliseconds,
                                             PVOID routine) = SetTimer;
@@ -344,6 +350,16 @@ static HMODULE WINAPI StartupLoadLibraryA(LPCSTR fileName)
     return module;
 }
 
+/* winlogon.exe's GetProcAddress: its delay-load code finds winmm's functions
+   with it, once each, and keeps the answers. A name below 65536 is no name but
+   an ordinal; no function of winmm's is asked for that way. */
+static FARPROC WINAPI StartupGetProcAddress(HMODULE module, LPCSTR name)
+{
+    FARPROC address = g_winlogonGetProcAddress(module, name);
+    if (address != NULL && (ULONG_PTR)name >= 0x10000) address = (FARPROC)ExWinlogonSoundRoutine(name, (PVOID)address);
+    return address;
+}
+
 /* winlogon.exe's OpenEventW. Asked for the Workstation service's event by a
    machine that need not wait for the network, it says so; everything else goes
    to Windows. winlogon asks once SamSs runs, so the LSA answers here. */
@@ -365,6 +381,7 @@ void WINAPI ExWinlogonStartup(void)
     /* A winlogon without one of these imports (none is known) keeps its own
        behaviour there. */
     g_mainThreadId = GetCurrentThreadId();
+    ExWinlogonPrepareSounds();
     ExCoreRedirectImport(winlogon, "advapi32.dll", "OpenServiceW", (PVOID)StartupOpenServiceW,
                          (PVOID *)&g_winlogonOpenServiceW);
     ExCoreRedirectImport(winlogon, "kernel32.dll", "Sleep", (PVOID)StartupSleep, (PVOID *)&g_winlogonSleep);
@@ -372,4 +389,6 @@ void WINAPI ExWinlogonStartup(void)
                          (PVOID *)&g_winlogonOpenEventW);
     ExCoreRedirectImport(winlogon, "kernel32.dll", "LoadLibraryA", (PVOID)StartupLoadLibraryA,
                          (PVOID *)&g_winlogonLoadLibraryA);
+    ExCoreRedirectImport(winlogon, "kernel32.dll", "GetProcAddress", (PVOID)StartupGetProcAddress,
+                         (PVOID *)&g_winlogonGetProcAddress);
 }

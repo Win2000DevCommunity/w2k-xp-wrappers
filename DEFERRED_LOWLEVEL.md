@@ -4930,21 +4930,35 @@ systems' code:
    30 seconds) -- and winlogon's main thread plays the sounds of all windows, the "open" sound of its own first window
    included, with or without a sound card. On Windows XP the audio service registers (audiosrv.dll), not winmm. This wait
    was hidden behind the first two.
-4. **In Safe Mode, SamSs for two minutes.** winlogon's limit is 120 seconds there, on both systems, and neither lists SamSs
+4. **The sound card.** Found later, in a user's recording: the machines of the table have none. winmm answers no question
+   before it has looked for the sound devices (ClientUpdatePnpInfo), and while Windows starts that means loading the audio
+   drivers. winlogon's main thread asks twice and stands still each time: PlaySoundW for the sound of its first window
+   (0x01001F63 in 5.0.2195.6997), with SND_ASYNC, which is about the playing alone; and MigrateAllDrivers at the logon
+   (0x01004AF3), which brings the list of MIDI devices up to date. On the user's machine that was 1.3 of the 2.6 seconds
+   from winlogon to userinit; on the test machine with an AC'97 card 3.9 of 4.6. Windows XP's winlogon (5.1.2600.5512) puts
+   the sounds of windows into a queue before a logon, which a worker thread plays (SasQueueSoundEvent, 0x01024F92; the worker
+   0x01024C28), and does not call MigrateAllDrivers, an empty function in its winmm.
+5. **In Safe Mode, SamSs for two minutes.** winlogon's limit is 120 seconds there, on both systems, and neither lists SamSs
    under Control\SafeBoot, so neither starts it. Windows XP's service controller gives a service it leaves out the exit code
    ERROR_NOT_SAFEBOOT_SERVICE (ScStartMarkedServices), and winlogon goes on; Windows 2000's skips it without a trace, its
    status goes on saying "never started", and winlogon waits until the limit.
 
-**What ExWrapper does.** `modules/exwinlogon/exwinlogon_startup.c`, called by ExCompat (AppInit_DLLs) before winlogon's own
-code runs, points four of winlogon's imports at routines of its own, in memory only: OpenEventW answers that one event name
-with ERROR_NO_NETWORK where Windows XP would not wait (WaitForMUP ends at once; the event itself is untouched), OpenServiceW
-and Sleep turn the 500 ms of the service wait into Windows XP's 50 -- and OpenServiceW answers ERROR_NOT_SAFEBOOT_SERVICE for
-a service this Safe Mode does not start, by the service controller's own rule --, and LoadLibraryA -- how winlogon's delay-load code gets
-winmm -- sets winmm's 3 seconds to 50 ms for the first 3 seconds, under the loader lock, so that winmm's own thread cannot
-set its timer first. The installer (`exwrapsetup.c`, Section 10o) gives SamSs Windows XP's group and dependency, and the
-group its place in the service controller's list: right before "SpoolerGroup", where Windows 2000 starts RPCSS today
-(Windows XP has it before the network's groups, but Windows 2000 loads afd.sys, which RPCSS needs to listen, with the group
-"TDI"). The install record's "LogonServiceOrder" says what was added, and the uninstall takes exactly that away.
+**What ExWrapper does.** `modules/exwinlogon/exwinlogon_startup.c`, called by ExCompat (AppInit_DLLs) before
+winlogon's own code runs, points five of winlogon's imports at routines of its own, in memory only: OpenEventW answers
+that one event name with ERROR_NO_NETWORK where Windows XP would not wait (WaitForMUP ends at once; the event itself
+is untouched), OpenServiceW and Sleep turn the 500 ms of the service wait into Windows XP's 50 -- and OpenServiceW
+answers ERROR_NOT_SAFEBOOT_SERVICE for a service this Safe Mode does not start, by the service controller's own rule
+--, and LoadLibraryA -- how winlogon's delay-load code gets winmm -- sets winmm's 3 seconds to 50 ms for the first 3
+seconds, under the loader lock, so that winmm's own thread cannot set its timer first. GetProcAddress gives winlogon
+two routines of `modules/exwinlogon/exwinlogon_sound.c` in place of winmm's: PlaySoundW leaves the sounds of windows
+to a thread, as the user they were asked for, until winmm has come back from its search once, and MigrateAllDrivers
+does all it did on a thread that acts for the same user; both keep winlogon's exception handler around other people's
+sound drivers. With the AC'97 card winlogon reaches userinit after **0.6 s instead of 4.6**, and the sounds at the
+logon dialog are played as before (recorded and compared). The installer (`exwrapsetup.c`, Section 10o) gives SamSs
+Windows XP's group and dependency, and the group its place in the service controller's list: right before
+"SpoolerGroup", where Windows 2000 starts RPCSS today (Windows XP has it before the network's groups, but Windows 2000
+loads afd.sys, which RPCSS needs to listen, with the group "TDI"). The install record's "LogonServiceOrder" says what
+was added, and the uninstall takes exactly that away.
 
 **What stays as it was.** A member of a domain keeps every wait: Windows 2000's userenv always applies the computer's group
 policy in the foreground, the case in which Windows XP waits, too. The time limits (15 and 120 seconds) are unchanged. In

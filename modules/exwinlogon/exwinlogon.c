@@ -15,8 +15,8 @@
 
   It also makes the power button shut down as Windows XP's does -- asking the
   programs first -- in exwinlogon_power.c, and lets a machine outside a domain
-  log on without waiting for the network, as Windows XP does, in
-  exwinlogon_startup.c.
+  log on without waiting for the network or the sound card, as Windows XP does,
+  in exwinlogon_startup.c and exwinlogon_sound.c.
 
   WHAT
   ----

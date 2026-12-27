@@ -16,4 +16,11 @@ void ExWinlogonPowerUserLoggedOff(void);
    before the first logon. */
 void WINAPI ExWinlogonStartup(void);
 
+/* exwinlogon_sound.c: a logon that does not wait for the sound card, as on
+   Windows XP. ExWinlogonPrepareSounds comes first, once; ExWinlogonSoundRoutine
+   is told of each function winlogon looks up by name and returns the one it is
+   to call: winmm's own, or ExWrapper's in its place. */
+void  ExWinlogonPrepareSounds(void);
+PVOID ExWinlogonSoundRoutine(LPCSTR functionName, PVOID winmmRoutine);
+
 #endif /* EXWINLOGON_H */
