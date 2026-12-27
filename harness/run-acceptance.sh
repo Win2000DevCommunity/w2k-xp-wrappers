@@ -329,6 +329,12 @@ if wait_for_serial 'GAES3-SVCSESS-RC' 400; then
     log "Windows XP's session-change notifications (service -> ExAdvapi, window -> ExUser, source ExWinlogon) test:"
     grep -a 'SVCSESS:\|GAES3-SVCSESS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+# SVCJOIN.EXE's services were created in phase A and did their work while Windows
+# started; here it waits for them to have finished (at most five minutes).
+if wait_for_serial 'GAES3-SVCJOIN-RC' 500; then
+    log "the service controller serves programs while Windows starts (services.exe -> ExAdvapi) test:"
+    grep -a 'SVCJOIN:\|GAES3-SVCJOIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

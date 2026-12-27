@@ -21,10 +21,10 @@
   ----------------
   From the moment the service controller starts this service (it asks for the
   load order group of the event log, before nearly every other service) until
-  the Start button has been there for a while -- however long that takes: the
-  wait for it is what the report must show whole -- or, should it never appear,
-  for EXPLORER_LIMIT_SECONDS after Explorer's start or RECORDING_LIMIT_SECONDS
-  in all:
+  the Start button has been there and the automatic services have been started
+  for a while -- however long that takes: the wait for them is what the report
+  must show whole -- or, should that never happen, for EXPLORER_LIMIT_SECONDS
+  after Explorer's start or RECORDING_LIMIT_SECONDS in all:
 
     IDE channel     (Windows 2000) how long the driver of each IDE channel
                     looked for the channel's drives, before all of this;
@@ -45,12 +45,21 @@
                     inside a system call that cannot be asked is reported as
                     such;
     screen          what the user sees: the change from winlogon's desktop
-                    ("Winlogon") to the user's ("Default"), and the moments
-                    at which Explorer's desktop, its taskbar and the Start
-                    button become visible.
+                    ("Winlogon") to the user's ("Default"), the moments at
+                    which Explorer's desktop, its taskbar and the Start button
+                    become visible, and every icon that comes into the
+                    notification area -- named by the class of the window that
+                    owns it ("Connections Tray": the network connections), not
+                    by its text, which may be private;
+    network         when a network interface gets an address, and whether it is
+                    one that Windows gave itself because no DHCP server
+                    answered (the address is not written down); and whether
+                    NetBIOS names are registered with a WINS server.
 
   Times are seconds since the system started. The stacks are read with
-  GetThreadContext and ReadProcessMemory only; no thread is suspended. A
+  GetThreadContext and ReadProcessMemory only; no thread is suspended. (The
+  icons' toolbar can only answer into Explorer's own memory: for that, one page
+  is borrowed there.) A
   thread that does not answer GetThreadContext would hold up whoever asks, so
   the asking is done by helper threads that can be left behind.
 
@@ -76,6 +85,7 @@ typedef struct {
     DWORD serviceType, currentState, controlsAccepted, win32ExitCode, serviceExitCode, checkPoint, waitHint;
 } SERVICE_STATUS_;
 typedef struct { LPWSTR serviceName, displayName; SERVICE_STATUS_ status; } ENUM_SERVICE_STATUS_;
+typedef struct { DWORD isLocked; LPWSTR owner; DWORD seconds; } SERVICE_LOCK_STATUS_;
 
 typedef struct { LONG low; LONG high; } LUID_;
 typedef struct { DWORD count; LUID_ luid; DWORD attributes; } TOKEN_PRIVILEGE_;
@@ -102,7 +112,11 @@ __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, P
 __declspec(dllimport) BOOL    WINAPI FlushFileBuffers(HANDLE file);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR name);
+__declspec(dllimport) PVOID   WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 __declspec(dllimport) PVOID   WINAPI VirtualAlloc(PVOID, SIZE_T, DWORD, DWORD);
+__declspec(dllimport) PVOID   WINAPI VirtualAllocEx(HANDLE process, PVOID, SIZE_T, DWORD, DWORD);
+__declspec(dllimport) BOOL    WINAPI VirtualFreeEx(HANDLE process, PVOID, SIZE_T, DWORD);
 __declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID security, SIZE_T stack, THREAD_ROUTINE routine, PVOID parameter,
                                                   DWORD flags, PDWORD threadId);
 __declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID security, BOOL manualReset, BOOL initialState, LPCWSTR name);
@@ -133,6 +147,10 @@ __declspec(dllimport) BOOL    WINAPI GetUserObjectInformationW(HANDLE object, IN
                                                                PDWORD needed);
 __declspec(dllimport) HANDLE  WINAPI FindWindowExW(HANDLE parent, HANDLE after, LPCWSTR className, LPCWSTR title);
 __declspec(dllimport) BOOL    WINAPI IsWindowVisible(HANDLE window);
+__declspec(dllimport) INT     WINAPI GetClassNameW(HANDLE window, LPWSTR name, INT characters);
+__declspec(dllimport) DWORD   WINAPI GetWindowThreadProcessId(HANDLE window, PDWORD processId);
+__declspec(dllimport) LONG    WINAPI SendMessageTimeoutW(HANDLE window, UINT message, ULONG_PTR wParam, LONG_PTR lParam,
+                                                         UINT flags, UINT milliseconds, ULONG_PTR *result);
 
 __declspec(dllimport) HANDLE  WINAPI OpenSCManagerW(LPCWSTR machine, LPCWSTR database, DWORD access);
 __declspec(dllimport) HANDLE  WINAPI OpenServiceW(HANDLE manager, LPCWSTR name, DWORD access);
@@ -147,6 +165,8 @@ __declspec(dllimport) BOOL    WINAPI CloseServiceHandle(HANDLE handle);
 __declspec(dllimport) BOOL    WINAPI EnumServicesStatusW(HANDLE manager, DWORD type, DWORD state,
                                                          ENUM_SERVICE_STATUS_ *services, DWORD bytes, PDWORD needed,
                                                          PDWORD returned, PDWORD resume);
+__declspec(dllimport) BOOL    WINAPI QueryServiceLockStatusW(HANDLE manager, SERVICE_LOCK_STATUS_ *status, DWORD bytes,
+                                                             PDWORD needed);
 __declspec(dllimport) BOOL    WINAPI StartServiceCtrlDispatcherW(const SERVICE_TABLE_ENTRY_ *table);
 __declspec(dllimport) HANDLE  WINAPI RegisterServiceCtrlHandlerW(LPCWSTR name, SERVICE_HANDLER handler);
 __declspec(dllimport) BOOL    WINAPI SetServiceStatus(HANDLE handle, SERVICE_STATUS_ *status);
@@ -157,6 +177,8 @@ __declspec(dllimport) BOOL    WINAPI AdjustTokenPrivileges(HANDLE token, BOOL di
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HANDLE key, LPCWSTR subKey, DWORD options, DWORD access, HANDLE *result);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HANDLE key, LPCWSTR name, PDWORD reserved, PDWORD type, BYTE *data,
                                                       PDWORD bytes);
+__declspec(dllimport) LONG    WINAPI RegEnumKeyExW(HANDLE key, DWORD index, LPWSTR name, PDWORD characters, PDWORD reserved,
+                                                   LPWSTR className, PDWORD classCharacters, PVOID lastWriteTime);
 __declspec(dllimport) LONG    WINAPI RegCloseKey(HANDLE key);
 
 __declspec(dllimport) LONG    WINAPI NtQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
@@ -174,7 +196,9 @@ __declspec(dllimport) LONG    WINAPI NtQueryInformationProcess(HANDLE process, U
 #define HKEY_CURRENT_USER_              ((HANDLE)(ULONG_PTR)0x80000001UL)
 #define HKEY_LOCAL_MACHINE_             ((HANDLE)(ULONG_PTR)0x80000002UL)
 #define KEY_READ_                       0x00020019UL
+#define PROCESS_VM_OPERATION_           0x0008UL
 #define PROCESS_VM_READ_                0x0010UL
+#define MEM_RELEASE_                    0x8000UL
 #define PROCESS_QUERY_INFORMATION_      0x0400UL
 #define THREAD_GET_CONTEXT_             0x0008UL
 #define THREAD_QUERY_INFORMATION_       0x0040UL
@@ -182,7 +206,7 @@ __declspec(dllimport) LONG    WINAPI NtQueryInformationProcess(HANDLE process, U
 #define TOKEN_ADJUST_AND_QUERY          0x0028UL
 #define SE_PRIVILEGE_ENABLED_           0x00000002UL
 #define SC_MANAGER_ALL_ACCESS_          0x000F003FUL
-#define SC_MANAGER_ENUMERATE_           0x00000005UL
+#define SC_MANAGER_ENUMERATE_AND_LOCK_STATUS 0x00000015UL
 #define SERVICE_ALL_ACCESS_             0x000F01FFUL
 #define SERVICE_WIN32_OWN_PROCESS_      0x00000010UL
 #define SERVICE_WIN32_                  0x00000030UL
@@ -201,6 +225,9 @@ __declspec(dllimport) LONG    WINAPI NtQueryInformationProcess(HANDLE process, U
 #define DESKTOP_READOBJECTS_            0x00000001UL
 #define DESKTOP_ENUMERATE_              0x00000040UL
 #define UOI_NAME_                       2
+#define SMTO_ABORTIFHUNG_               0x0002U
+#define TB_GETBUTTON_                   0x0417U
+#define TB_BUTTONCOUNT_                 0x0418U
 
 /*---------------------------------------------------------------------------
   The recording's own numbers.
@@ -208,7 +235,8 @@ __declspec(dllimport) LONG    WINAPI NtQueryInformationProcess(HANDLE process, U
 #define SNAPSHOT_INTERVAL_MS            100
 #define RECORDING_LIMIT_SECONDS         900      /* since the recording began              */
 #define EXPLORER_LIMIT_SECONDS          300      /* since Explorer started ...             */
-#define DESKTOP_SETTLED_MS              30000    /* ... or since its Start button is there */
+#define START_SETTLED_MS                30000    /* ... or since its Start button is there and
+                                                    the automatic services have been started  */
 #define LONG_WAIT_MS                    1000     /* a wait this long is reported        */
 #define SLOW_ANSWER_MS                  700      /* the service controller's            */
 #define CPU_REPORT_INTERVAL_MS          1000
@@ -221,6 +249,9 @@ __declspec(dllimport) LONG    WINAPI NtQueryInformationProcess(HANDLE process, U
 #define MAXIMUM_THREADS                 512
 #define MAXIMUM_SERVICES                400
 #define MAXIMUM_MODULES                 160
+#define MAXIMUM_NOTIFICATION_ICONS      64
+#define MAXIMUM_ADDRESSES               32
+#define TOOLBAR_ANSWER_MS               500
 #define STACK_WORDS                     1024
 #define STACK_FRAMES_REPORTED           30
 #define STACKS_REMEMBERED               8        /* per thread: those already written    */
@@ -755,6 +786,7 @@ static WITH_A_LINE VOID TakeSnapshot(BYTE *list, BOOL reportProcessorUse, DWORD 
 typedef struct { WCHAR name[40]; DWORD state; } SERVICE_ENTRY;
 static SERVICE_ENTRY g_services[MAXIMUM_SERVICES];
 static HANDLE        g_stopEvent;
+static DWORD volatile g_automaticServicesStartedAt;     /* 0: not yet */
 
 static const char *ServiceStateName(DWORD state)
 {
@@ -772,6 +804,22 @@ static BOOL SameText(const WCHAR *first, const WCHAR *second, DWORD limit)
     return TRUE;
 }
 
+/* The service controller keeps its database locked from the first automatic
+   service to the last, on Windows 2000 and on Windows XP. Until then every
+   program that starts a service waits. */
+static WITH_A_LINE VOID LookAtDatabaseLock(HANDLE manager)
+{
+    BYTE buffer[512];                           /* the status and, behind it, the owner's name */
+    SERVICE_LOCK_STATUS_ *status = (SERVICE_LOCK_STATUS_ *)buffer;
+    DWORD needed;
+    LINE line;
+    if (g_automaticServicesStartedAt != 0 || !QueryServiceLockStatusW(manager, status, sizeof(buffer), &needed) ||
+        status->isLocked) return;
+    g_automaticServicesStartedAt = Now();
+    BeginTimedLine(&line, g_automaticServicesStartedAt, "service controller: every automatic service has been started");
+    EndLine(&line);
+}
+
 static DWORD WINAPI WatchServices(PVOID parameter)
 {
     ENUM_SERVICE_STATUS_ *list = (ENUM_SERVICE_STATUS_ *)VirtualAlloc(NULL, SERVICE_LIST_BYTES, MEM_COMMIT_RESERVE_,
@@ -782,7 +830,7 @@ static DWORD WINAPI WatchServices(PVOID parameter)
     while (list != NULL && WaitForSingleObject(g_stopEvent, SNAPSHOT_INTERVAL_MS) != WAIT_OBJECT_0_) {
         DWORD resume = 0, needed, returned, index, slot, askedAt = Now(), answeredAt;
         BOOL more;
-        if (manager == NULL) manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ENUMERATE_);
+        if (manager == NULL) manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ENUMERATE_AND_LOCK_STATUS);
         if (manager == NULL) continue;
         do {
             returned = 0;
@@ -817,6 +865,7 @@ static DWORD WINAPI WatchServices(PVOID parameter)
             BeginTimedLine(&line, answeredAt, "service controller: answered after "); PutSeconds(&line, answeredAt - askedAt);
             Put(&line, " s"); EndLine(&line);
         }
+        LookAtDatabaseLock(manager);
     }
     return 0;
 }
@@ -839,6 +888,68 @@ static BOOL ShellWindowIsVisible(DWORD kind)
     if (window != NULL && kShellWindows[kind].childClassName != NULL)
         window = FindWindowExW(window, NULL, kShellWindows[kind].childClassName, NULL);
     return window != NULL && IsWindowVisible(window);
+}
+
+/* The notification area ("next to the clock") is a toolbar with a button for
+   every icon. A button's data is Explorer's own record of the icon, which
+   begins with the window that owns the icon and the number the owner gave it. */
+typedef struct { INT bitmap, command; BYTE state, style, reserved[2]; DWORD data; INT text; } TOOLBAR_BUTTON;
+typedef struct { HANDLE owner; DWORD number; } NOTIFICATION_ICON;
+
+static HANDLE NotificationToolbar(void)
+{
+    HANDLE window = FindWindowExW(NULL, NULL, L"Shell_TrayWnd", NULL), pager;
+    if (window != NULL) window = FindWindowExW(window, NULL, L"TrayNotifyWnd", NULL);
+    if (window == NULL) return NULL;
+    pager = FindWindowExW(window, NULL, L"SysPager", NULL);            /* only Windows XP has it */
+    return FindWindowExW(pager != NULL ? pager : window, NULL, L"ToolbarWindow32", NULL);
+}
+
+static WITH_A_LINE VOID ReportNotificationIcon(const NOTIFICATION_ICON *icon)
+{
+    WCHAR className[64];
+    LINE line;
+    Zero(className, sizeof(className));
+    GetClassNameW(icon->owner, className, sizeof(className) / sizeof(className[0]) - 1);
+    BeginTimedLine(&line, Now(), "screen  the notification area has icon "); PutUnsigned(&line, icon->number);
+    Put(&line, " of a window \""); PutName(&line, className, 64); Put(&line, "\"");
+    EndLine(&line);
+}
+
+/* Reports the icons that have come since the last look. */
+static VOID LookAtNotificationArea(void)
+{
+    static NOTIFICATION_ICON known[MAXIMUM_NOTIFICATION_ICONS];        /* of the only thread that looks */
+    static DWORD knownCount, lastButtonCount;
+    HANDLE toolbar = NotificationToolbar(), explorer;
+    ULONG_PTR buttonCount, answer;
+    DWORD explorerId = 0, index, position;
+    BOOL answered = TRUE;
+    PVOID page;
+    if (toolbar == NULL || !SendMessageTimeoutW(toolbar, TB_BUTTONCOUNT_, 0, 0, SMTO_ABORTIFHUNG_, TOOLBAR_ANSWER_MS,
+                                                &buttonCount) || buttonCount == lastButtonCount) return;
+    GetWindowThreadProcessId(toolbar, &explorerId);
+    explorer = OpenProcess(PROCESS_VM_OPERATION_ | PROCESS_VM_READ_ | PROCESS_QUERY_INFORMATION_, FALSE, explorerId);
+    if (explorer == NULL) return;
+    page = VirtualAllocEx(explorer, NULL, sizeof(TOOLBAR_BUTTON), MEM_COMMIT_RESERVE_, PAGE_READWRITE_);
+    for (index = 0; page != NULL && index < buttonCount; index++) {
+        TOOLBAR_BUTTON button;
+        NOTIFICATION_ICON icon;
+        answered = SendMessageTimeoutW(toolbar, TB_GETBUTTON_, index, (LONG_PTR)page, SMTO_ABORTIFHUNG_, TOOLBAR_ANSWER_MS,
+                                       &answer) != 0;
+        if (!answered) break;                            /* Explorer is busy: again in the next look */
+        if (!answer || !ReadRemote(explorer, (DWORD)(ULONG_PTR)page, &button, sizeof(button)) ||
+            !ReadRemote(explorer, button.data, &icon, sizeof(icon))) continue;
+        for (position = 0; position < knownCount; position++)
+            if (known[position].owner == icon.owner && known[position].number == icon.number) break;
+        if (position < knownCount || knownCount == MAXIMUM_NOTIFICATION_ICONS) continue;
+        known[knownCount++] = icon;
+        ReportNotificationIcon(&icon);
+    }
+    /* An answer that has not come may still come: then the page stays Explorer's. */
+    if (page != NULL && answered) VirtualFreeEx(explorer, page, 0, MEM_RELEASE_);
+    CloseHandle(explorer);
+    if (answered) lastButtonCount = (DWORD)buttonCount;
 }
 
 /* A service's process lives in a window station of its own; this one goes to
@@ -879,12 +990,90 @@ static DWORD WINAPI WatchScreen(PVOID parameter)
             BeginTimedLine(&line, Now(), "screen  "); Put(&line, kShellWindows[index].description); EndLine(&line);
             if (index == START_BUTTON) g_startButtonSeenAt = Now();
         }
+        LookAtNotificationArea();
     }
     return 0;
 }
 
 /*===========================================================================
-  Section 7 -- the service.
+  Section 7 -- the network, on a thread of its own.
+===========================================================================*/
+typedef struct { BYTE address[4]; DWORD interfaceIndex, mask, broadcast, reassemblyLimit; WORD unused, kind; } ADDRESS_ROW;
+typedef struct { DWORD count; ADDRESS_ROW rows[MAXIMUM_ADDRESSES]; } ADDRESS_TABLE;
+typedef DWORD (WINAPI *GET_ADDRESS_TABLE)(PVOID table, PDWORD bytes, BOOL sorted);
+
+static WITH_A_LINE VOID ReportAddress(const ADDRESS_ROW *row)
+{
+    LINE line;
+    BeginTimedLine(&line, Now(), "network interface "); PutHexadecimal(&line, row->interfaceIndex);
+    if (*(const DWORD *)row->address == 0)
+        Put(&line, ": has lost its address");
+    else if (row->address[0] == 169 && row->address[1] == 254)
+        Put(&line, ": has an address that Windows gave it itself: no DHCP server answered");
+    else
+        Put(&line, ": has an address");
+    EndLine(&line);
+}
+
+static DWORD WINAPI WatchNetwork(PVOID parameter)
+{
+    static ADDRESS_TABLE table;                                 /* of the only such thread */
+    static ADDRESS_ROW   known[MAXIMUM_ADDRESSES];
+    HMODULE library = LoadLibraryW(L"iphlpapi.dll");
+    GET_ADDRESS_TABLE getAddressTable = library != NULL ? (GET_ADDRESS_TABLE)GetProcAddress(library, "GetIpAddrTable") : NULL;
+    DWORD knownCount = 0, bytes, index, position;
+    (void)parameter;
+    while (getAddressTable != NULL && WaitForSingleObject(g_stopEvent, SNAPSHOT_INTERVAL_MS) != WAIT_OBJECT_0_) {
+        bytes = sizeof(table);
+        if (getAddressTable(&table, &bytes, FALSE) != 0) continue;
+        for (index = 0; index < table.count && index < MAXIMUM_ADDRESSES; index++) {
+            const ADDRESS_ROW *row = &table.rows[index];
+            if (row->address[0] == 127) continue;
+            for (position = 0; position < knownCount && known[position].interfaceIndex != row->interfaceIndex; position++) ;
+            if (position == knownCount) {
+                if (knownCount == MAXIMUM_ADDRESSES) continue;
+                known[knownCount++].interfaceIndex = row->interfaceIndex;           /* without an address so far */
+            }
+            if (*(const DWORD *)known[position].address == *(const DWORD *)row->address) continue;
+            known[position] = *row;
+            ReportAddress(row);
+        }
+    }
+    return 0;
+}
+
+/* A computer registers its NetBIOS names with the WINS server it has been
+   given, and waits for the answer: seconds for every name when none comes. */
+static BOOL HasFirstText(HANDLE key, LPCWSTR valueName)
+{
+    WCHAR text[128];
+    DWORD bytes = sizeof(text), type;
+    text[0] = 0;
+    return RegQueryValueExW(key, valueName, NULL, &type, (BYTE *)text, &bytes) == 0 && bytes > sizeof(WCHAR) && text[0] != 0;
+}
+
+static WITH_A_LINE VOID DescribeNameServers(void)
+{
+    HANDLE interfaces, key;
+    DWORD index, characters;
+    WCHAR name[128];
+    LINE line;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, L"SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces", 0, KEY_READ_,
+                      &interfaces) != 0) return;
+    for (index = 0; characters = sizeof(name) / sizeof(name[0]),
+                    RegEnumKeyExW(interfaces, index, name, &characters, NULL, NULL, NULL, NULL) == 0; index++) {
+        if (RegOpenKeyExW(interfaces, name, 0, KEY_READ_, &key) != 0) continue;
+        if (HasFirstText(key, L"NameServerList") || HasFirstText(key, L"DhcpNameServerList")) {
+            BeginTimedLine(&line, Now(), "network: a network card registers its NetBIOS names with a WINS server");
+            EndLine(&line);
+        }
+        RegCloseKey(key);
+    }
+    RegCloseKey(interfaces);
+}
+
+/*===========================================================================
+  Section 8 -- the service.
 ===========================================================================*/
 static HANDLE          g_statusHandle;
 static SERVICE_STATUS_ g_status;
@@ -967,7 +1156,7 @@ static WITH_A_LINE VOID DescribeDriveSearches(void)
 static WITH_A_LINE VOID Record(void)
 {
     BYTE *list = (BYTE *)VirtualAlloc(NULL, PROCESS_LIST_BYTES, MEM_COMMIT_RESERVE_, PAGE_READWRITE_);
-    DWORD beganAt = Now(), lastCpuReport = beganAt, lastWrite = beganAt, now, startButtonSeenAt, threadId;
+    DWORD beganAt = Now(), lastCpuReport = beganAt, lastWrite = beganAt, now, settledAt, threadId;
     LINE line;
 
     if (list == NULL || g_report == NULL) return;
@@ -978,6 +1167,7 @@ static WITH_A_LINE VOID Record(void)
     BeginTimedLine(&line, Now(), "the recording begins"); EndLine(&line);
     CloseHandle(CreateThread(NULL, 0, WatchServices, NULL, 0, &threadId));
     CloseHandle(CreateThread(NULL, 0, WatchScreen, NULL, 0, &threadId));
+    CloseHandle(CreateThread(NULL, 0, WatchNetwork, NULL, 0, &threadId));
     for (;;) {
         now = Now();
         if (now - lastCpuReport >= CPU_REPORT_INTERVAL_MS) {
@@ -989,10 +1179,13 @@ static WITH_A_LINE VOID Record(void)
         if (now - lastWrite >= 3000) { WriteReportOut(); lastWrite = now; }
         if (now - beganAt > RECORDING_LIMIT_SECONDS * 1000 ||
             (g_explorerStartedAt != 0 && now - g_explorerStartedAt > EXPLORER_LIMIT_SECONDS * 1000)) break;
-        startButtonSeenAt = g_startButtonSeenAt;
-        if (startButtonSeenAt != 0 && Now() - startButtonSeenAt > DESKTOP_SETTLED_MS) break;
+        if (g_startButtonSeenAt != 0 && g_automaticServicesStartedAt != 0) {
+            settledAt = g_startButtonSeenAt > g_automaticServicesStartedAt ? g_startButtonSeenAt : g_automaticServicesStartedAt;
+            if (now > settledAt && now - settledAt > START_SETTLED_MS) break;
+        }
         if (WaitForSingleObject(g_stopEvent, SNAPSHOT_INTERVAL_MS) == WAIT_OBJECT_0_) break;
     }
+    DescribeNameServers();
     BeginTimedLine(&line, Now(), "the recording ends"); EndLine(&line);
     WriteReportOut();
 }
@@ -1018,7 +1211,7 @@ static VOID WINAPI ServiceMain(DWORD argumentCount, LPWSTR *arguments)
 }
 
 /*===========================================================================
-  Section 8 -- started by a user: install, or remove and show the report.
+  Section 9 -- started by a user: install, or remove and show the report.
 ===========================================================================*/
 static VOID Tell(LPCWSTR text, UINT type) { MessageBoxW(NULL, text, kCaption, type); }
 
@@ -1071,7 +1264,7 @@ static VOID Install(HANDLE manager, LPCWSTR ownPath, LPCWSTR installedPath, LPCW
     }
     CloseServiceHandle(service);
     Tell(L"The recorder is ready.\n\n1. Restart Windows and let it log on by itself.\n"
-         L"2. Wait until the desktop has been there for a minute.\n3. Start LOGONREC again: it shows the report "
+         L"2. Wait until the desktop has been there for two minutes.\n3. Start LOGONREC again: it shows the report "
          L"and removes itself.", MESSAGE_INFORMATION);
 }
 

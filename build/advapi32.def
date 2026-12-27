@@ -114,7 +114,10 @@ AddAccessDeniedAce@16
 RegCreateKeyExA@36
 RegQueryInfoKeyA@48
 StartServiceW@12
+StartServiceA@12
+SetServiceBits@16
 QueryServiceStatus@8
+QueryServiceLockStatusW@16
 QueryServiceConfigW@16
 LockServiceDatabase@4
 UnlockServiceDatabase@4

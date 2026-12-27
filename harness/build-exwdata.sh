@@ -253,6 +253,11 @@
 #   IDESRCHT.EXE       on-target test of Windows XP's quick search for IDE
 #                      drives (ExNtos.sys, exntos_idesearch.c): every channel
 #                      searched and timed, also while the disks work
+#   SVCJOIN.EXE        on-target test of the service controller that serves
+#                      programs while Windows starts (ExAdvapi's part of
+#                      services.exe, exadvapi_servicestart.c): GINST.BAT creates
+#                      its services before the restart, one keeps the automatic
+#                      start from ending while another asks for the rest
 #   D3D9TEST.EXE       on-target test of Direct3D 9 / 8 (Windows XP's d3d9.dll,
 #                      d3d8.dll, d3d8thk.dll) and their kernel road, gdi32's
 #                      DdEntry1..56 (ExGdi): the display's DirectDraw object
@@ -636,6 +641,8 @@ RAWPOINTER_TEST_BINARY="$REPO_DIR/build/rawpointertest.exe"
 [ -f "$RAWPOINTER_TEST_BINARY" ] || fail "missing $RAWPOINTER_TEST_BINARY (run build/build.sh)"
 IDE_SEARCH_TEST_BINARY="$REPO_DIR/build/idesearchtest.exe"
 [ -f "$IDE_SEARCH_TEST_BINARY" ] || fail "missing $IDE_SEARCH_TEST_BINARY (run build/build.sh)"
+SERVICE_JOIN_TEST_BINARY="$REPO_DIR/build/servicejointest.exe"
+[ -f "$SERVICE_JOIN_TEST_BINARY" ] || fail "missing $SERVICE_JOIN_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
 [ -f "$CREDUI_TEST_BINARY" ] || fail "missing $CREDUI_TEST_BINARY (run build/build.sh)"
 STGOPTIONS_TEST_BINARY="$REPO_DIR/build/stgoptstest.exe"
@@ -882,6 +889,7 @@ mcopy -o -i "$FAT_TARGET" "$POWER_BUTTON_TEST_BINARY"        "::/PWRBTN.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWPOINTER_TEST_BINARY"          "::/RAWPTR.EXE"
 mcopy -o -i "$FAT_TARGET" "$IDE_SEARCH_TEST_BINARY"          "::/IDESRCHT.EXE"
+mcopy -o -i "$FAT_TARGET" "$SERVICE_JOIN_TEST_BINARY"        "::/SVCJOIN.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"

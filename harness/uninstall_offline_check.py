@@ -23,9 +23,10 @@ machine is not as Windows had it before ExWrapper:
     * Winsock's name space catalog holds no provider of ExWrapper's (Windows
       XP's Network Location Awareness name space, ExWsock.dll);
     * the SamSs service has no load order group and no dependency, the Wmi
-      service starts on demand and has no group either, and the service
-      controller's list of groups has no "LocalValidation" (Windows XP's start
-      order for the logon, installer Section 10o);
+      service and Network Connections (Netman) start on demand and have no
+      group either, and the service controller's list of groups has no
+      "LocalValidation" (Windows XP's start order for the logon and the
+      desktop, installer Section 10o);
   registry, SOFTWARE hive:
     * SOFTWARE\\ExWrapper and the Add/Remove Programs entry are gone;
     * none of the ten algorithm entries of Windows XP SP3 the install
@@ -115,9 +116,10 @@ machine is not as Windows had it before ExWrapper:
   registry, SYSTEM hive, against --reference-image:
     * Winsock's name space catalog lists the providers Windows had, as it
       had them;
-    * the SamSs service's group and dependency, the Wmi service's start type
-      and group and the service controller's list of groups are what Windows
-      had, name for name and in its order.
+    * the SamSs service's group and dependency, the start types and groups of
+      the Wmi service and of Network Connections (Netman) and the service
+      controller's list of groups are what Windows had, name for name and in
+      its order.
 
 Nothing about the image is assumed: the Windows folder is found by looking for
 system32\\config\\SYSTEM (WINNT, Windows, or any other name), the NTFS partition
@@ -161,7 +163,7 @@ KERNEL_DRIVER_SERVICE_NAME = "ExNtos"
 DISK_CONTROLLERS_CLASS = "{4D36E96A-E325-11CE-BFC1-08002BE10318}"
 LSA_PACKAGE = "exw2ksvc"
 XP_LOGON_SERVICE_GROUP = "localvalidation"      # Windows XP's load order group of SamSs, compared in lower case
-SERVICE_DEMAND_START = 3                        # how Windows 2000 starts its Wmi service
+SERVICE_DEMAND_START = 3                        # how Windows 2000 starts its services Wmi and Netman
 SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # The Windows Installer files the install replaces (backing up Windows' own), and
 # the one it adds.
@@ -376,13 +378,16 @@ def name_space_entries(system_hive, control_set):
 
 class LogonServiceOrder(typing.NamedTuple):
     """What decides when the services a logon and its desktop wait for are
-    started: SamSs's group and dependencies, the start type and group of Wmi
-    (Windows 2000's registry of event trace providers), and the service
-    controller's list of groups in their order."""
+    started: SamSs's group and dependencies, the start types and groups of Wmi
+    (Windows 2000's registry of event trace providers) and Netman (Network
+    Connections), and the service controller's list of groups in their
+    order."""
     sam_group: str
     sam_dependencies: list
     trace_start: int
     trace_group: str
+    connections_start: int
+    connections_group: str
     groups: list
 
 
@@ -390,10 +395,12 @@ def logon_service_order(system_hive, control_set):
     """The LogonServiceOrder of one machine's SYSTEM hive."""
     sam_service = open_key(system_hive, control_set + "\\Services\\SamSs")
     trace_service = open_key(system_hive, control_set + "\\Services\\Wmi")
+    connections_service = open_key(system_hive, control_set + "\\Services\\Netman")
     groups = value_of(open_key(system_hive, control_set + "\\Control\\ServiceGroupOrder"), "List") or []
     dependencies = value_of(sam_service, "DependOnService") or []
     return LogonServiceOrder(value_of(sam_service, "Group"), [name for name in dependencies if name],
                              value_of(trace_service, "Start"), value_of(trace_service, "Group"),
+                             value_of(connections_service, "Start"), value_of(connections_service, "Group"),
                              [name for name in groups if name])
 
 
@@ -720,9 +727,10 @@ def main():
         if service_order.sam_group or service_order.sam_dependencies:
             finding("LEFT: service SamSs has the group %r and the dependencies %r" % (
                 service_order.sam_group, service_order.sam_dependencies))
-        if service_order.trace_start != SERVICE_DEMAND_START or service_order.trace_group:
-            finding("LEFT: service Wmi has the start type %r and the group %r" % (
-                service_order.trace_start, service_order.trace_group))
+        for service, start, group in (("Wmi", service_order.trace_start, service_order.trace_group),
+                                      ("Netman", service_order.connections_start, service_order.connections_group)):
+            if start != SERVICE_DEMAND_START or group:
+                finding("LEFT: service %s has the start type %r and the group %r" % (service, start, group))
         if any(group.lower() == XP_LOGON_SERVICE_GROUP for group in service_order.groups):
             finding("LEFT: ServiceGroupOrder still lists %s" % XP_LOGON_SERVICE_GROUP)
 

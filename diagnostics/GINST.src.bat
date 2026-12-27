@@ -22,6 +22,10 @@ rem                        application's start-up), after ExWrapper's upgrade. T
 rem names come from %USERNAME% / %USERDOMAIN% -- never assumed, since the
 rem administrator account has a different name on localized Windows 2000.
 rem Every path is derived at run time.
+rem
+rem One test needs a start of Windows to look at: SVCJOIN.EXE's services, created
+rem here, ask the service controller for others while it starts the automatic
+rem ones; phase B prints what came of it.
 rem ===========================================================================
 echo GINST-START >COM1
 set SETUPEXE=
@@ -48,6 +52,11 @@ echo [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce]>> "%
 echo "ExWrapperTestPhaseB"="%ComSpec:\=\\% /c start %SRC%\\GOFFAES3.BAT %1">> "%ARM%"
 regedit /s "%ARM%"
 echo GINST-PHASE-B-ARMED mode=%1 >COM1
+
+rem --- the services of the test that watches the next start ---
+set JOINTEST=
+for %%d in (C D E F G H) do if exist %%d:\SVCJOIN.EXE set JOINTEST=%%d:\SVCJOIN.EXE
+if not "%JOINTEST%"=="" %JOINTEST% /install
 
 rem --- the installer itself: silent, its transcript in %SystemRoot%\ExWrapperSetup.log
 rem     and (/serial, this test machine only) on COM1; then it restarts ---

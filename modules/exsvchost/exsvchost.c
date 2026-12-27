@@ -26,9 +26,11 @@
  * Windows 2000 kernel cannot do; it runs what Windows XP's "Nla" service runs:
  * Network Location Awareness, the service half of the NS_NLA name space
  * (exsvchost_nla.c -- Chromium asks it whether the machine is connected to a
- * network); and it answers ExNtos.sys's kernel-mode WMI consumer routines from
- * Windows 2000's WMI service (exsvchost_wmibridge.c). (Windows XP's
- * memory-resource condition events are ExNtos.sys's, as XP's kernel's.)
+ * network); it answers ExNtos.sys's kernel-mode WMI consumer routines from
+ * Windows 2000's WMI service (exsvchost_wmibridge.c); and it registers Windows
+ * Installer 4.5 in the first start after Setup (exsvchost_installer.c).
+ * (Windows XP's memory-resource condition events are ExNtos.sys's, as XP's
+ * kernel's.)
  *
  * Usage:
  *     ExSvcHost.exe /install     register as a LocalSystem auto-start service,
@@ -112,9 +114,10 @@ typedef HANDLE (WINAPI *PFN_CreateThread)(void *sa, DWORD stack, void *startAddr
 #define EXS_SERVICE_CONTROL_INTERROGATE 0x00000004u
 #define EXS_INFINITE                  0xFFFFFFFFu
 #define EXS_MAX_CHILDREN              64
-/* The stop's wait for the job guardian's and the memory monitor's threads:
-   each Stop function waits at most 5 seconds (they end at once in practice). */
-#define EXS_THREADS_STOP_WAIT_HINT    10000u
+/* The stop's wait for the threads of the WMI bridge, the job guardian and
+   Windows Installer's registration: each Stop function waits at most 5 seconds
+   (they end at once in practice). */
+#define EXS_THREADS_STOP_WAIT_HINT    15000u
 
 /* Windows XP's kill-on-job-close (exsvchost_jobclose.c). Its two threads end
    with the stop event; the Stop function waits for them. */
@@ -131,6 +134,12 @@ void ExsStopNetworkLocationAwareness(void);
    function waits for it. */
 void ExsStartWmiBridge(HANDLE stopEvent);
 void ExsStopWmiBridge(void);
+
+/* Windows Installer 4.5's registration, once after Setup
+   (exsvchost_installer.c). Its thread ends with the stop event; the Stop
+   function waits for it. */
+void ExsStartInstallerRegistration(HANDLE stopEvent);
+void ExsStopInstallerRegistration(void);
 
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
@@ -278,6 +287,10 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        (exsvchost_wmibridge.c, include/exwmibridge.h). */
     ExsStartWmiBridge(g_stopEvent);
 
+    /* In the first start after Setup: register Windows Installer 4.5, once the
+       automatic services have been started (exsvchost_installer.c). */
+    ExsStartInstallerRegistration(g_stopEvent);
+
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;
        the service still runs so it can be managed and retried. */
@@ -292,13 +305,14 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
     WaitForSingleObject(g_stopEvent, EXS_INFINITE);
 
     /* Orderly shutdown: complete the programs' NLA notifications (they learn
-       the service is gone); let the WMI bridge and the job guardian finish --
-       their threads wait on the stop event, which must not
-       be closed while they do, or they would find their wait failing instead
-       of ending; stop the children we launched; then report stopped. */
+       the service is gone); let the installer registration, the WMI bridge and
+       the job guardian finish -- their threads wait on the stop event, which
+       must not be closed while they do, or they would find their wait failing
+       instead of ending; stop the children we launched; then report stopped. */
     ExsReport(EXS_SERVICE_STOP_PENDING, 2, 3000);
     ExsStopNetworkLocationAwareness();
     ExsReport(EXS_SERVICE_STOP_PENDING, 3, EXS_THREADS_STOP_WAIT_HINT);
+    ExsStopInstallerRegistration();
     ExsStopWmiBridge();
     ExsStopJobCloseGuardian();
     for (i = 0; i < g_childCount; i++) {

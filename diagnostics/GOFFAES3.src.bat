@@ -403,6 +403,12 @@ rem     ExWinlogon, ExWrapper's winlogon package. The test locks the
 rem     workstation; the harness unlocks it ("SVCSESS: LOCKED").
 if exist %SRC%\SVCSESS.EXE %SRC%\SVCSESS.EXE
 if exist %SRC%\SVCSESS.EXE echo GAES3-SVCSESS-RC=%errorlevel% >COM1
+rem     The service controller serves programs while Windows is still starting
+rem     the automatic services (ExAdvapi's part of services.exe): what the
+rem     services that GINST.BAT created before the restart have seen; this prints
+rem     it and removes them
+if exist %SRC%\SVCJOIN.EXE %SRC%\SVCJOIN.EXE
+if exist %SRC%\SVCJOIN.EXE echo GAES3-SVCJOIN-RC=%errorlevel% >COM1
 rem     Windows XP's raw input through the installed user32.dll (-> ExUser):
 rem     SDL2.dll, which Steam's SteamUI.dll imports, needs it -- the device
 rem     list and information, registrations, keyboard and mouse input read as

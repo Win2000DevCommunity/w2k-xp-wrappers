@@ -58,6 +58,10 @@ EXPORTS
     ChangeServiceConfigA=ExAdvapiChangeServiceConfigA
     StartServiceW=ExAdvapiStartServiceW
     StartServiceA=ExAdvapiStartServiceA
+    ; --- the service controller serves programs while it is still starting the
+    ;     automatic services (exadvapi_servicestart.c): called by ExCompat in
+    ;     services.exe before its own code runs ---
+    ExAdvapiServiceControllerStartup
     ; --- Credential Manager core cluster (exadvapi_cred.c) ---
     CredWriteW=ExAdvapiCredWriteW
     CredWriteA=ExAdvapiCredWriteA

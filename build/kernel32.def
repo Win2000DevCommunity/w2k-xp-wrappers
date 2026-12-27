@@ -5,6 +5,7 @@ EXPORTS
     WriteProcessMemory@20
     ReadProcessMemory@20
     VirtualAllocEx@20
+    VirtualFreeEx@16
     GetExitCodeProcess@8
     GetCommandLineW@0
     GetUserDefaultUILanguage@0
@@ -17,6 +18,7 @@ EXPORTS
     HeapAlloc@12
     GetProcessHeap@0
     InterlockedCompareExchange@12
+    InterlockedExchangeAdd@8
     HeapFree@12
     WaitForSingleObject@8
     SetEvent@4

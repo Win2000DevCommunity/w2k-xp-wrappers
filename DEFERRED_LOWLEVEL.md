@@ -5063,10 +5063,11 @@ before a start, was written anew by the logon, as with Windows 2000's own order.
 
 **A recorder for machines that cannot be measured here:** `test/logonrecorder.c` (LOGONREC.EXE, built with the test
 programs). Started by the user it installs itself as a service and asks for a restart; it records the start -- processes,
-processor time, every service's states, the moments the desktop, the taskbar and the Start button appear, and for winlogon,
-userinit, Explorer and the service controller every wait of a second or longer with the thread's stack -- and, started
-again, removes itself and shows the report. It records until the Start button has been there for 30 seconds, however late
-that is. It may be started from a CD, whose files are all read-only: its copy in the Windows folder is an ordinary file, so
+processor time, every service's states, the moments the desktop, the taskbar, the Start button and each icon next to the clock
+appear, when a network card gets its address (not which), when the service controller has started the last automatic service, and
+for winlogon, userinit, Explorer and the service controller every wait of a second or longer with the thread's stack -- and, started
+again, removes itself and shows the report. It records until the Start button and the last automatic service have been there for
+30 seconds, however late that is: about two minutes after the desktop on a slow network. It may be started from a CD, whose files are all read-only: its copy in the Windows folder is an ordinary file, so
 that nothing of it stays behind (tested: installed over a read-only copy left there, recorded, removed, installed and
 removed once more).
 
@@ -5108,6 +5109,100 @@ uninstall takes the group away and gives the start type back, unless somebody ha
 `test/tracegtest.c` (TRACEGT.EXE) checks it without a restart: it locks the service controller's database itself and
 registers a provider on another thread -- 0 ms on Windows XP SP3 and on Windows 2000 with ExWrapper -- and checks the
 service's start type, state and group on Windows 2000 (28 of 28 on Windows XP SP3, 31 of 31 on Windows 2000).
+
+#### The service controller serves programs while Windows starts: the network icon -- DONE (ExAdvapi in services.exe + installer Section 10o, 2026-12-27)
+The desktop was there early now, and the same user saw the next thing late: the icon of the network connection next to the
+clock. His recording: the Start button at 15.5 s, no icon when the recording ended at 45.5 s, and the service Explorer asks
+for the icon, "Network Connections" (Netman), not even started.
+
+**Reproduced** on a virtual network like the one VMware gives its machines (NAT): a DHCP server that names a gateway, a DNS
+server and a WINS server, and the last one never answers a NetBIOS question. Every frame was logged, the start recorded with
+`test/logonrecorder.c`. Seconds since the system started, in the emulator:
+
+| | Start button | network icon | every automatic service started |
+|---|---|---|---|
+| Windows 2000 alone | 34.5 | 56.1 | 54.7 |
+| Windows XP SP3 | 51.5 | 58.3 | -- |
+| ExWrapper before, first start after Setup | 49.6 | 53.7 | 48.8 |
+| ExWrapper before, later starts | 18.4 | 48.3 | 47.6 |
+| **ExWrapper now, first start after Setup** | **21.0** | **25.5** | 48.0 |
+| **ExWrapper now, later starts** | **17.1** | **23.2** | 46.8 |
+
+**The chain** (RAM dumps of the waiting machine, both systems' code): Explorer's netshell.dll (CConnectionTray,
+TrayInitThreadProc) creates the connection manager, a COM object of Netman's. Netman starts on demand, so the COM service
+control manager calls StartService -- and gets its answer only when the last automatic service has reported in. That one
+waits for the network. Two rules of services.exe make it so, both the same in Windows XP SP3:
+
+1. **A request waits for the whole automatic start.** RStartServiceW calls ScStartServiceAndDependencies, which begins with
+   EnterCriticalSection(ScServiceStartCriticalSection). The automatic start is one call of the same routine, without a
+   service, and holds the critical section from the first automatic service to the last. The last ones are the Workstation
+   service, which waits until every card has its address and the computer's and the workgroup's names are registered with
+   NetBIOS, and after it the Browser and the Messenger, a name each. A name costs 3 seconds on a network without a WINS
+   server (four broadcasts) and 7.5 with one that does not answer (three questions 1.5 seconds apart first).
+2. **The controller asks the Server service with its own lock held.** A service that announces something on the network
+   (SetServiceBits; the Task Scheduler does while Windows starts) gets to RI_ScSetServiceBitsW, which takes the lock on all
+   service records for itself alone and then makes a remote procedure call to the Server service. While that one registers
+   its own name it answers nobody, for the same 3 to 7.5 seconds, and in that time nobody can as much as ask for a service's
+   state (the recorder: "service controller: answered after 7.45 s") -- and the automatic start stands still, too.
+
+Windows XP has the icon a few seconds after its Start button because Netman is there from the start: the firewall service
+(SharedAccess), automatic, depends on it. A demand for any other service waits there just the same. Windows Vista's
+controller is the first that serves programs in between.
+
+**What ExWrapper does**, without a changed file or a changed byte of code (`modules/exadvapi/exadvapi_servicestart.c`):
+ExCompat, in services.exe from the start (AppInit_DLLs), lets ExAdvapi redirect three of services.exe's imports before its
+own code runs.
+
+* **A request joins the automatic start.** ScStartMarkedServices, the loop that starts the automatic services, goes through
+  all records again and again, starts every one whose start state says "start now" as soon as what it depends on runs, and
+  then pauses until a service changes its state (WaitForSingleObject, 80 seconds at most). RpcServerRegisterIf registers the
+  controller's interface with a copy of its table, in which RStartServiceW and RStartServiceA are ExAdvapi's. During the
+  automatic start they put a request into a list and end the pause; and it is the thread of the automatic start itself, which
+  holds all of the controller's locks and does nothing with them in its pause, that looks at the list, marks the record and
+  hands out the result in a later pause. So the controller starts the service by its own rules, among the automatic ones: no
+  automatic service comes before its load order group's turn, none waits until the service of a request has reported in, and
+  the 80 seconds after which the controller looks for services that hang do not begin anew with a request.
+* **What takes Windows 2000's own way** and waits: a request with arguments, a driver, a service that is disabled (at all or
+  in the hardware profile in use) or marked for deletion, or that needs such a one, or itself, or a load order group, or a
+  stopped one of another group (where the loop would give up, which must not happen to the automatic start); one whose
+  failure would restart the machine with its last known good configuration (ErrorControl severe and critical); one that is
+  just stopping, which Windows completes only when the automatic start is over; everything before the automatic start has
+  begun, once it is over and once Windows shuts down.
+* **The Server service is told on a thread of its own** what the services announce. The controller passes the bits of all
+  services together every time, so only the newest value counts: the thread carries it over, and the controller waits for the
+  answer 100 ms at most -- enough whenever that service is not busy, so that a refusal is still reported.
+* **Netman starts with the system** (installer Section 10o), as it does on Windows XP, in the load order group behind SamSs's
+  ("SpoolerGroup"): a request still waits while the controller starts one service, and AnyDesk's, say, takes seconds to
+  report in.
+* **Windows Installer 4.5's registration no longer holds the desktop up** in the first start after Setup. "msiexec
+  /regserver" marks the service MSIServer for deletion and creates it anew; a service is deleted at any time but created only
+  when every automatic service has been started. From RunOnce, which Explorer waits for, that was half a minute in front of
+  an empty screen, and a machine without Windows Installer for that time -- for good, had somebody switched it off.
+  ExWrapper's own service does it now (`modules/exsvchost/exsvchost_installer.c`): Setup leaves "RegisterWindowsInstaller" in
+  its install record, and a thread waits for the end of the automatic start, runs the registration, and takes the value away
+  when msiexec has reported success and the service is there; an interrupted one is done again in the next start.
+
+The records' layout is that of every services.exe a Windows 2000 with Service Pack 4 can have (5.0.2195.6700 and .7035
+compared, field by field, in their code and in a RAM dump); the start routine shows it before anything is redirected -- seven
+instructions, one behind the other --, and a controller that looks different keeps its own way. So does every controller in
+Safe Mode, the way out of a Windows in which something does not work. One difference remains on Windows 2000 Server, which
+shows "At least one service or driver failed during system startup" when a service has failed while Windows starts: a service
+that fails for a program in that time now counts, too.
+
+**Tested.** `test/host/exadvapi_servicestart_hosttest.py` runs the module's own source, under AddressSanitizer and
+UndefinedBehaviorSanitizer, inside a model of the service controller with real threads (written from the analysis above): the
+scenes one by one, then rounds of chance -- another set of services each time, up to 43 programs that ask for them while the
+automatic start is going on -- in which every request must return with the controller's answer, no service start twice,
+before what it needs or before its group's turn, and none be left behind. The rounds found what no scene had: a service
+needed from an earlier load order group, just being started for another request, made the loop give a group up once that
+request was answered; it has a scene of its own now. Sixteen runs of 500 rounds with other seeds, on a busy machine: 188,000
+requests, none wrong. `test/servicejointest.c` (SVCJOIN.EXE) does it on the machine: installed before a restart, its services
+keep one automatic start from ending while six threads ask for others: 31 of 31 on Windows 2000 with ExWrapper, 990 requests
+in 20 seconds, a service's state told within 312 ms, the Start button after 18 seconds as in every start. On Windows XP SP3
+the answers are the same, but the first of them comes after 182 seconds, when the slow service had given up waiting -- and
+the Start button after 222. Also recorded: a network with a DHCP server and no WINS (icon 5.5 s after the Start button), one
+on which nobody answers (5.3 s, while the automatic start took 76 s), a DHCP server that takes 8 seconds (6.0 s), AnyDesk
+9.8.5's service, which reports in after 17 seconds (6.1 and 6.7 s), Safe Mode with networking.
 
 ### .NET Framework on Windows 2000: what the real installers need (2026-12-22)
 **Where it stands (run of 2026-12-22, a copy of an acceptance machine with Office 2010):** 2.0 SP1, 3.0 and 4.0
@@ -10610,7 +10705,9 @@ the **direct-binary** path — the proven one. It ships the 4.5 binaries (`msi.d
 `msihnd.dll`, `msimsg.dll`, `msisip.dll`) plus the per-language message resources in `msi45\`, backs
 up the in-box Windows Installer, and swaps the 4.5 binaries into system32 on the same restart that
 activates the augmented system DLLs they depend on; it deploys the OS-language `MSIMSG.DLL.MUI` and
-registers MSIServer (RunOnce `msiexec /regserver`) post-restart. The verify prints the real msi.dll
+registers MSIServer (`msiexec /regserver`) post-restart -- from RunOnce until 2026-12-27, since then by
+ExWrapper's own service once every automatic service has been started (`exsvchost_installer.c`; "The
+service controller serves programs while Windows starts"). The verify prints the real msi.dll
 version and "pending restart" until the swap applies — never a bare "Done".
 
 This is the path that works because the server-side `/i` **1603 was already root-caused and fixed**

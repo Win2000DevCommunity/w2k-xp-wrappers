@@ -66,8 +66,9 @@
  *       layer (see "Side-by-Side for every process" below), loaded on demand by
  *       name: an absent ExKernel leaves the process exactly as it was, and the
  *       session/security processes (winlogon, lsass, smss, csrss) are skipped.
- *       In winlogon it starts ExWrapper's own part of winlogon instead
- *       (ExcStartWinlogonPart), loaded by name in the same way.
+ *       In winlogon and in the service controller it starts ExWrapper's own
+ *       part of that program (ExcStartProcessPart), loaded by name in the same
+ *       way.
  *
  * REGISTRY SCHEMA (both are read; the first that matches wins)
  *   1. ExWrapper's own, explicit, numeric store -- what ExCompatCfg writes:
@@ -2288,25 +2289,36 @@ static BOOL ExcIsSessionCriticalProcess(const EXC_IMAGE_CONTEXT *ctx)
     return FALSE;
 }
 
-/* winlogon.exe: ExWrapper's own part of winlogon, ExWinlogon.dll, is a
-   notification package, which Windows 2000's winlogon loads only for its first
-   event -- too late for what has to be in place before its own code runs
-   (Windows XP's rule for the wait for the network before the first logon,
-   modules/exwinlogon/exwinlogon_startup.c). ExCompat, in winlogon from the
-   start, loads it and calls its start routine; it stays loaded, as winlogon
-   keeps its packages. Without the DLL winlogon is Windows 2000's own. */
-static void ExcStartWinlogonPart(const EXC_IMAGE_CONTEXT *ctx)
+/* Two of Windows' own programs have a part of ExWrapper that must be in place
+   before their own code runs. ExCompat, in every process from the start, loads
+   its DLL and calls its start routine; the DLL stays loaded. Without it the
+   program is Windows 2000's own.
+     winlogon.exe   what the first logon waits for, by Windows XP's rules
+                    (modules/exwinlogon/exwinlogon_startup.c). ExWinlogon.dll is
+                    also a notification package, but winlogon loads those only
+                    for its first event, after the wait.
+     services.exe   the service controller, which goes on serving programs while
+                    it starts the automatic services
+                    (modules/exadvapi/exadvapi_servicestart.c). */
+static void ExcStartProcessPart(const EXC_IMAGE_CONTEXT *ctx)
 {
-    static const WCHAR kExWinlogon[] = { 'E','x','W','i','n','l','o','g','o','n','.','d','l','l', 0 };
-    typedef void (WINAPI *PFN_ExWinlogonStartup)(void);
-    PFN_ExWinlogonStartup startWinlogonPart;
-    HMODULE exWinlogon;
+    static const struct { const char *imageName; LPCWSTR moduleName; const char *startRoutineName; } parts[] = {
+        { kExcWinlogonImage, L"ExWinlogon.dll", "ExWinlogonStartup" },
+        { "services.exe",    L"ExAdvapi.dll",   "ExAdvapiServiceControllerStartup" }
+    };
+    typedef void (WINAPI *PFN_StartRoutine)(void);
+    ULONG index;
 
-    if (!ExcImageIsNamed(ctx, kExcWinlogonImage)) return;
-    exWinlogon = LoadLibraryW(kExWinlogon);
-    if (exWinlogon == NULL) return;
-    startWinlogonPart = (PFN_ExWinlogonStartup)GetProcAddress(exWinlogon, "ExWinlogonStartup");
-    if (startWinlogonPart != NULL) startWinlogonPart();
+    for (index = 0; index < sizeof(parts) / sizeof(parts[0]); index++) {
+        PFN_StartRoutine startRoutine;
+        HMODULE module;
+        if (!ExcImageIsNamed(ctx, parts[index].imageName)) continue;
+        module = LoadLibraryW(parts[index].moduleName);
+        if (module == NULL) return;
+        startRoutine = (PFN_StartRoutine)GetProcAddress(module, parts[index].startRoutineName);
+        if (startRoutine != NULL) startRoutine();
+        return;
+    }
 }
 
 static void ExcInitializeSideBySide(const EXC_IMAGE_CONTEXT *ctx)
@@ -2463,8 +2475,8 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
            process and the children it starts. */
         ExcInitializeSideBySide(&g_ctx);
 
-        /* winlogon.exe only: ExWrapper's part of winlogon. */
-        ExcStartWinlogonPart(&g_ctx);
+        /* winlogon.exe and services.exe: ExWrapper's part of them. */
+        ExcStartProcessPart(&g_ctx);
     }
     /* Always succeed: ExCompat must never prevent a host process from loading. */
     return TRUE;

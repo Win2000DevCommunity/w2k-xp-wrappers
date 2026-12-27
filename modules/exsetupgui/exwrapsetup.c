@@ -2767,9 +2767,8 @@ static BOOL InstallSharedFile(const WCHAR *sourcePath, const WCHAR *targetPath, 
   become active at the restart the installation ends with; until then it
   cannot load. So the registration is made at once when the DLL loads (an
   upgrade whose augmented DLLs already carry them), and otherwise once after
-  the restart, by regsvr32 from RunOnce -- as Windows Installer 4.5's service
-  is registered (Section 9). A program server is always registered from
-  RunOnce (starting one that cannot load yet would stop on the loader's
+  the restart, by regsvr32 from RunOnce. A program server is always registered
+  from RunOnce (starting one that cannot load yet would stop on the loader's
   message box). Each registration is idempotent: a copy another program
   installed and registered is registered again with the same entries. Before
   ExWrapper removes a file, its own unregistration takes its entries away
@@ -5233,7 +5232,8 @@ static void RemoveSessionNotifications(void)
 /*===========================================================================
   Section 10o -- Windows XP's service start order for the logon: the security
   accounts manager before everybody else's services, and the registry of event
-  trace providers ready before the first program asks for it.
+  trace providers and the network connections ready before the first program asks
+  for them.
 
   THE LOGON
   winlogon lets nobody log on until the service "SamSs" runs; it waits up to 15
@@ -5283,18 +5283,35 @@ static void RemoveSessionNotifications(void)
   the last load order group before SamSs's: it runs before anybody can log on, and
   no program of a logon ever comes to the loop.
 
+  THE NETWORK ICON
+  The icon of a network connection, next to the clock, is Explorer's, and Explorer
+  asks the service "Netman" (Network Connections) for the connections as soon as
+  it runs. On Windows XP that service is there from the start: the firewall
+  service (SharedAccess), which starts with the system, needs it. On Windows 2000
+  the demand of Explorer starts it, and a demand waits for the service controller
+  -- until all automatic services have been started, or, since the controller
+  serves programs in between (modules/exadvapi/exadvapi_servicestart.c), at least
+  until it is done with the service it is starting: one that takes its time
+  before it reports in, as AnyDesk's does, holds the icon up for as long.
+
+  So Netman starts with the system here, too, in the load order group behind
+  SamSs's ("SpoolerGroup"): the logon does not wait for it, and it runs when
+  Explorer asks. Where the list has no such group behind SamSs's, it starts among
+  the services without a group.
+
   Safe Mode is not affected: there the service controller looks each service up
-  by its own name under Control\SafeBoot, and neither service is among them on
-  either system.
+  by its own name under Control\SafeBoot. SamSs and Wmi are not among them on
+  either system; Netman is, for Safe Mode with networking, on both.
 
   What a machine already has stays: a group or a dependency somebody else gave a
-  service, a "LocalValidation" that is in the list, a "Wmi" service that somebody
-  has disabled. The install record's "LogonServiceOrder" says which of the
-  settings this installation made, and the uninstall takes exactly those back.
-  Service and group names are the same in every language of Windows.
+  service, a "LocalValidation" that is in the list, a service that somebody has
+  disabled. The install record's "LogonServiceOrder" says which of the settings
+  this installation made, and the uninstall takes exactly those back. Service and
+  group names are the same in every language of Windows.
 ===========================================================================*/
 #define SAMSS_SERVICE_KEY          L"SYSTEM\\CurrentControlSet\\Services\\SamSs"
 #define TRACE_SERVICE_KEY          L"SYSTEM\\CurrentControlSet\\Services\\Wmi"
+#define CONNECTIONS_SERVICE_KEY    L"SYSTEM\\CurrentControlSet\\Services\\Netman"
 #define SERVICE_GROUP_ORDER_KEY    L"SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder"
 #define LOGON_SERVICE_GROUP        L"LocalValidation"
 #define LOGON_SERVICE_DEPENDENCY   L"RPCSS"
@@ -5309,6 +5326,8 @@ static void RemoveSessionNotifications(void)
 #define LOGON_ORDER_LIST_ENTRY      0x04u    /* SamSs's group in the list          */
 #define LOGON_ORDER_TRACE_GROUP_SET 0x08u    /* Wmi: Group                         */
 #define LOGON_ORDER_TRACE_START_SET 0x10u    /* Wmi: Start, automatic for on demand */
+#define LOGON_ORDER_CONNECTIONS_GROUP_SET 0x20u  /* Netman: Group                         */
+#define LOGON_ORDER_CONNECTIONS_START_SET 0x40u  /* Netman: Start, automatic for on demand */
 
 static DWORD ReadHklmDword(const WCHAR *subKey, const WCHAR *name);      /* Section 10i, below */
 
@@ -5417,74 +5436,101 @@ static BOOL ServiceHasText(HKEY service, const WCHAR *valueName)
     return result == ERROR_MORE_DATA || (result == ERROR_SUCCESS && first != 0);
 }
 
-/* The load order group for a service that must run before SamSs does: of the
-   groups Windows 2000 itself has services in, the last one before SamSs's in
-   the list. That is "PlugPlay" in Windows 2000's own list, and "Event log", the
-   first of them all, where the list has "LocalValidation" at Windows XP's place,
-   before the network. NULL when neither comes before it. */
-static const WCHAR *LastServiceGroupBeforeLogon(void)
+/* The first of these load order groups that the service controller comes to
+   before SamSs's group (beforeLogon) or after it; NULL when there is none. */
+static const WCHAR *ServiceGroupBesideLogon(const WCHAR *const *candidates, DWORD candidateCount, BOOL beforeLogon)
 {
-    static const WCHAR *const candidates[] = { L"PlugPlay", L"Event log" };
     const WCHAR *group = 0;
     GROUP_ORDER order;
     DWORD logonPosition, position, index;
     if (!OpenGroupOrder(&order)) return 0;
     if (FindGroup(&order, LOGON_SERVICE_GROUP, &logonPosition)) {
-        for (index = 0; index < sizeof(candidates) / sizeof(candidates[0]) && group == 0; index++)
-            if (FindGroup(&order, candidates[index], &position) && position < logonPosition) group = candidates[index];
+        for (index = 0; index < candidateCount && group == 0; index++)
+            if (FindGroup(&order, candidates[index], &position) && (position < logonPosition) == beforeLogon)
+                group = candidates[index];
     }
     CloseGroupOrder(&order);
     return group;
 }
 
-/* Lets the service "Wmi" start with the system, before SamSs; what this changes
-   is noted in *changes. TRUE when it will start early, and when somebody has
-   disabled it: that is the administrator's decision. */
-static BOOL StartTraceServiceWithSystem(DWORD *changes)
+/* A service that Windows 2000 starts on demand and that starts with the system
+   here, in a load order group beside SamSs's. */
+typedef struct {
+    const WCHAR *serviceKey;
+    const WCHAR *groups[2];                  /* of those Windows 2000 has services in, the nearest first */
+    BOOL         beforeLogon;                /* before SamSs, or right behind it                         */
+    BOOL         needsGroup;                 /* of no use among the services without a group             */
+    DWORD        groupSetBit, startSetBit;   /* in "LogonServiceOrder"                                   */
+    const char  *startsEarlyMessage, *failureMessage, *disabledMessage, *restoredMessage;
+} EARLY_SERVICE;
+
+/* "PlugPlay" comes before SamSs's group in Windows 2000's own list; "Event log",
+   the first group of them all, where the list has "LocalValidation" at Windows
+   XP's place, before the network. */
+static const EARLY_SERVICE kTraceService = {
+    TRACE_SERVICE_KEY, { L"PlugPlay", L"Event log" }, TRUE, TRUE,
+    LOGON_ORDER_TRACE_GROUP_SET, LOGON_ORDER_TRACE_START_SET,
+    "logon service order: trace providers can register from the start (service Wmi), as on Windows XP",
+    "logon service order: the Wmi service could not be given an early start",
+    "logon service order: the Wmi service is disabled, and stays so",
+    "logon service order: the Wmi service as Windows 2000 had it"
+};
+static const EARLY_SERVICE kConnectionsService = {
+    CONNECTIONS_SERVICE_KEY, { L"SpoolerGroup", L"NetDDEGroup" }, FALSE, FALSE,
+    LOGON_ORDER_CONNECTIONS_GROUP_SET, LOGON_ORDER_CONNECTIONS_START_SET,
+    "logon service order: the network connections are there from the start (service Netman), as on Windows XP",
+    "logon service order: the Netman service could not be given an early start",
+    "logon service order: the Netman service is disabled, and stays so",
+    "logon service order: the Netman service as Windows 2000 had it"
+};
+
+/* Lets a service start with the system; what this changes is noted in *changes.
+   TRUE when it will start early, and when somebody has disabled it: that is the
+   administrator's decision. */
+static BOOL StartServiceWithSystem(const EARLY_SERVICE *early, DWORD *changes)
 {
-    const WCHAR *group = LastServiceGroupBeforeLogon();
-    DWORD startType = ReadHklmDword(TRACE_SERVICE_KEY, L"Start");
-    HKEY traceService;
+    const WCHAR *group = ServiceGroupBesideLogon(early->groups, sizeof(early->groups) / sizeof(early->groups[0]),
+                                                 early->beforeLogon);
+    DWORD startType = ReadHklmDword(early->serviceKey, L"Start");
+    HKEY service;
     BOOL startsEarly;
 
     if (startType == SERVICE_DISABLED_) {
-        TrustLog("logon service order: the Wmi service is disabled, and stays so");
+        TrustLog(early->disabledMessage);
         return TRUE;
     }
-    if (group == 0 ||
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, TRACE_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &traceService) != ERROR_SUCCESS) {
-        TrustLog("logon service order: the Wmi service could not be given an early start");
+    if ((group == 0 && early->needsGroup) ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, early->serviceKey, 0, KEY_READ | KEY_WRITE, &service) != ERROR_SUCCESS) {
+        TrustLog(early->failureMessage);
         return FALSE;
     }
-    if (!ServiceHasText(traceService, L"Group")) {
-        RegSetSz(traceService, L"Group", group);
-        if (ServiceHasText(traceService, L"Group")) *changes |= LOGON_ORDER_TRACE_GROUP_SET;
+    if (group != 0 && !ServiceHasText(service, L"Group")) {
+        RegSetSz(service, L"Group", group);
+        if (ServiceHasText(service, L"Group")) *changes |= early->groupSetBit;
     }
-    if (startType == SERVICE_DEMAND_START_ && ServiceHasText(traceService, L"Group")) {
-        RegSetDword(traceService, L"Start", SERVICE_AUTO_START_);
-        if (ReadHklmDword(TRACE_SERVICE_KEY, L"Start") == SERVICE_AUTO_START_) *changes |= LOGON_ORDER_TRACE_START_SET;
+    if (startType == SERVICE_DEMAND_START_ && (!early->needsGroup || ServiceHasText(service, L"Group"))) {
+        RegSetDword(service, L"Start", SERVICE_AUTO_START_);
+        if (ReadHklmDword(early->serviceKey, L"Start") == SERVICE_AUTO_START_) *changes |= early->startSetBit;
     }
-    startsEarly = ReadHklmDword(TRACE_SERVICE_KEY, L"Start") == SERVICE_AUTO_START_ && ServiceHasText(traceService, L"Group");
-    RegCloseKey(traceService);
-    TrustLog(startsEarly ? "logon service order: trace providers can register from the start (service Wmi), as on Windows XP"
-                         : "logon service order: the Wmi service could not be given an early start");
+    startsEarly = ReadHklmDword(early->serviceKey, L"Start") == SERVICE_AUTO_START_ &&
+                  (!early->needsGroup || ServiceHasText(service, L"Group"));
+    RegCloseKey(service);
+    TrustLog(startsEarly ? early->startsEarlyMessage : early->failureMessage);
     return startsEarly;
 }
 
-/* The service "Wmi" as Windows 2000 had it. A start type that somebody has
-   chosen since the installation stays. */
-static void StartTraceServiceOnDemand(DWORD changes)
+/* The service as Windows 2000 had it. A start type that somebody has chosen
+   since the installation stays. */
+static void StartServiceOnDemand(const EARLY_SERVICE *early, DWORD changes)
 {
-    HKEY traceService;
-    if ((changes & (LOGON_ORDER_TRACE_GROUP_SET | LOGON_ORDER_TRACE_START_SET)) == 0 ||
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, TRACE_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &traceService) != ERROR_SUCCESS)
-        return;
-    if ((changes & LOGON_ORDER_TRACE_START_SET) != 0 &&
-        ReadHklmDword(TRACE_SERVICE_KEY, L"Start") == SERVICE_AUTO_START_)
-        RegSetDword(traceService, L"Start", SERVICE_DEMAND_START_);
-    if ((changes & LOGON_ORDER_TRACE_GROUP_SET) != 0) RegDeleteValueW(traceService, L"Group");
-    RegCloseKey(traceService);
-    TrustLog("logon service order: the Wmi service as Windows 2000 had it");
+    HKEY service;
+    if ((changes & (early->groupSetBit | early->startSetBit)) == 0 ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, early->serviceKey, 0, KEY_READ | KEY_WRITE, &service) != ERROR_SUCCESS) return;
+    if ((changes & early->startSetBit) != 0 && ReadHklmDword(early->serviceKey, L"Start") == SERVICE_AUTO_START_)
+        RegSetDword(service, L"Start", SERVICE_DEMAND_START_);
+    if ((changes & early->groupSetBit) != 0) RegDeleteValueW(service, L"Group");
+    RegCloseKey(service);
+    TrustLog(early->restoredMessage);
 }
 
 static void InstallLogonServiceOrder(HKEY record)
@@ -5492,7 +5538,7 @@ static void InstallLogonServiceOrder(HKEY record)
     /* DependOnService is a list of strings: one name, then the empty string. */
     static const WCHAR dependencyList[] = LOGON_SERVICE_DEPENDENCY L"\0";
     DWORD changes = RegGetExWrapperDword(L"LogonServiceOrder");
-    BOOL inList, addedToList = FALSE, inGroup = FALSE, tracesFromStart;
+    BOOL inList, addedToList = FALSE, inGroup = FALSE, tracesFromStart, connectionsFromStart;
     HKEY samService;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SAMSS_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &samService) != ERROR_SUCCESS) {
@@ -5515,9 +5561,10 @@ static void InstallLogonServiceOrder(HKEY record)
     RegCloseKey(samService);
     TrustLog(inList && inGroup ? "logon service order: SamSs starts before the services without a group, as on Windows XP"
                                : "logon service order: could not be set");
-    tracesFromStart = StartTraceServiceWithSystem(&changes);
+    tracesFromStart = StartServiceWithSystem(&kTraceService, &changes);
+    connectionsFromStart = StartServiceWithSystem(&kConnectionsService, &changes);
     if (record) RegSetDword(record, L"LogonServiceOrder", changes);
-    LogResult(EX_STR_V_LOGON_ORDER, inList && inGroup && tracesFromStart);
+    LogResult(EX_STR_V_LOGON_ORDER, inList && inGroup && tracesFromStart && connectionsFromStart);
 }
 
 static void RemoveLogonServiceOrder(void)
@@ -5532,7 +5579,8 @@ static void RemoveLogonServiceOrder(void)
         RegCloseKey(samService);
         TrustLog("logon service order: SamSs as Windows 2000 had it");
     }
-    StartTraceServiceOnDemand(changes);
+    StartServiceOnDemand(&kTraceService, changes);
+    StartServiceOnDemand(&kConnectionsService, changes);
     if ((changes & LOGON_ORDER_LIST_ENTRY) != 0) RemoveLogonGroupFromOrder();
 }
 
@@ -7501,6 +7549,7 @@ static void DoInstall(void)
     HKEY rec = 0;
     int moduleCount, wbemCount, toolCount;
     unsigned vmaj = 0, vmin = 0, vbld = 0;
+    BOOL serviceHostInstalled;
 
     ProgressInit(INSTALL_STEP_COUNT);
 
@@ -7679,8 +7728,8 @@ static void DoInstall(void)
     /* ---- Step 5: Local Service / Network Service account host service ---- */
     LogStr(EX_STR_STEP_SVCACCT);
     {
-        DWORD rc = RunTool(L"ExSvcHost.exe", L"/install", 30000);
-        LogResult(EX_STR_V_SVCACCT, rc == 0);
+        serviceHostInstalled = RunTool(L"ExSvcHost.exe", L"/install", 30000) == 0;
+        LogResult(EX_STR_V_SVCACCT, serviceHostInstalled);
     }
     ProgressStep();
 
@@ -7761,16 +7810,18 @@ static void DoInstall(void)
                (Section 10b): system32\MUI\<language id>\msimsg.dll.mui. */
             InstallMsiLanguageResources(rec, msiFolder);
             /* Register the 4.5 MSIServer after the restart that makes the engine
-               (and the system DLLs it needs) active; the resident spoofs msiexec. */
-            {
-                HKEY ro;
-                if (OpenHklmWrite(kRunOnceKey, &ro)) {
-                    static WCHAR val[600]; ULONG p = 0;
-                    WAppend(val, &p, g_sysDir);
-                    WAppendAscii(val, &p, "\\msiexec.exe /regserver");
-                    RegSetSz(ro, L"ExWrapperMsiRegister", val);
-                    RegCloseKey(ro);
-                }
+               (and the system DLLs it needs) active; the resident spoofs msiexec.
+               ExWrapper's service does it, beside the desktop
+               (exsvchost_installer.c says why); where that could not be
+               installed, Explorer, which waits for it. */
+            if (serviceHostInstalled && rec != 0) {
+                RegSetDword(rec, L"RegisterWindowsInstaller", 1);
+                WithdrawRunOnceCommand(L"ExWrapperMsiRegister");         /* an earlier ExWrapper's */
+            } else {
+                static WCHAR command[1200]; ULONG p = 0;
+                WAppend(command, &p, g_sysDir);
+                WAppendAscii(command, &p, "\\msiexec.exe /regserver");
+                ScheduleRunOnceCommand(L"ExWrapperMsiRegister", command);
             }
         } else {
             /* The 4.5 binaries were not on the media, or could not all be

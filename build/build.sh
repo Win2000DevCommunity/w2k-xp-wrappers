@@ -869,12 +869,15 @@ echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # exsvchost_nla.c is Windows XP's Network Location Awareness service (the LPC
 # ports \NLAPublicPort and \NLAPrivatePort, include/exnla.h);
 # exsvchost_wmibridge.c answers ExNtos.sys's kernel-mode WMI consumer routines
-# from Windows 2000's WMI service (include/exwmibridge.h).
+# from Windows 2000's WMI service (include/exwmibridge.h);
+# exsvchost_installer.c registers Windows Installer 4.5 in the first start after
+# Setup, without holding the desktop up.
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_wmibridge.c -o exsvchost_wmibridge.obj
-lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj \
+clang $CFLAGS ../modules/exsvchost/exsvchost_installer.c -o exsvchost_installer.obj
+lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj \
     kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
@@ -1055,6 +1058,17 @@ echo "== svcsessiontest.exe (on-target test: Windows XP's session-change notific
 clang $CFLAGS ../test/svcsessiontest.c -o svcsessiontest.obj
 lld-link $LDEXE svcsessiontest.obj kernel32.lib user32.lib advapi32.lib /out:svcsessiontest.exe
 PES="$PES svcsessiontest.exe"
+
+echo "== servicejointest.exe (on-target test: the service controller serves programs while Windows starts) =="
+# SVCJOIN.EXE /install creates services of its own; after a restart one of them
+# keeps the automatic start from ending while another asks the service
+# controller for services, states and announcements (ExAdvapi's part of
+# services.exe, exadvapi_servicestart.c). SVCJOIN.EXE then prints the results
+# and removes everything. Windows XP gives the same answers, but only once
+# every automatic service has started.
+clang $CFLAGS ../test/servicejointest.c -o servicejointest.obj
+lld-link $LDEXE servicejointest.obj kernel32.lib advapi32.lib /out:servicejointest.exe
+PES="$PES servicejointest.exe"
 
 echo "== wtssessiontest.exe (on-target test: the local sessions through wtsapi32's WTSEnumerateSessions / WTSQuerySessionInformation) =="
 # WTSSESS.EXE dumps every answer of WTSEnumerateSessionsW/A and
