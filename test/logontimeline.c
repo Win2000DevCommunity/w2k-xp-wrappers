@@ -16,10 +16,14 @@
       itself (GetTickCount at its first instruction: the moment Explorer, the
       shell, ran the Run key -- the end of the logon);
     * the number of modules (DLLs) loaded in this process, from the loader's
-      own list (PEB_LDR_DATA) -- what an ordinary program pays at start.
+      own list (PEB_LDR_DATA) -- what an ordinary program pays at start;
+    * with a number of seconds on the command line ("LOGONTL.EXE 40"), the same
+      process list once more that long after the first: the services that started
+      only after the logon, and what each process had used by then.
 
   Output: one line per value on COM1 (and the console),
-      "LOGONTL: <name> <field>=<value>", then "LOGONTL: DONE".
+      "LOGONTL: <name> <field>=<value>" (the second list: "LOGONTL: later
+      <name> <field>=<value>"), then "LOGONTL: DONE".
   Names are the processes' image names, which are not translated in any
   language of Windows; nothing here depends on a path or a drive letter.
 ===========================================================================*/
@@ -31,6 +35,7 @@ __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, P
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) HANDLE  WINAPI GetStdHandle(DWORD);
 __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
+__declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT);
 __declspec(dllimport) PVOID   WINAPI VirtualAlloc(PVOID, SIZE_T, DWORD, DWORD);
 __declspec(dllimport) LONG    WINAPI NtQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
@@ -45,6 +50,14 @@ __declspec(dllimport) LONG    WINAPI NtQuerySystemInformation(ULONG, PVOID, ULON
 #define SYSTEM_PROCESS_INFORMATION      5
 #define PROCESS_LIST_BYTES              (512 * 1024)
 #define FILETIME_UNITS_PER_MILLISECOND  10000
+#define MILLISECONDS_PER_SECOND         1000
+
+/* The second list's delay when the command line names none: 0, no second list.
+   A build for a machine whose Run key starts the program without arguments can
+   set another default. */
+#ifndef DEFAULT_SECOND_LIST_SECONDS
+#define DEFAULT_SECOND_LIST_SECONDS     0
+#endif
 
 /* SYSTEM_PROCESS_INFORMATION's fields this program reads (Windows 2000 and XP
    share them, x86): NextEntryOffset at 0, CreateTime at 20h, UserTime at 28h,
@@ -127,23 +140,20 @@ static DWORD Milliseconds(ULONGLONG hundredNanoseconds)
     return quotient;
 }
 
-/* The processes reported, by image name; those whose CPU time is reported too. */
-void __stdcall start(void)
+/* Every process created since the system started, with its creation time and
+   the processor time it has used so far; "label" goes before each name. False
+   when the kernel's records could not be read. */
+static BOOL ReportProcesses(const char *label, BYTE *processes)
 {
-    DWORD selfMilliseconds = GetTickCount();     /* first: the end of the logon */
     ULONGLONG timeOfDay[6];                      /* SYSTEM_TIMEOFDAY_INFORMATION: BootTime first */
-    BYTE *processes = (BYTE *)VirtualAlloc(NULL, PROCESS_LIST_BYTES, MEM_COMMIT_RESERVE_, PAGE_READWRITE_);
     ULONG returned = 0;
-    DWORD moduleCount = 0;
     BYTE *entry;
 
-    Put("LOGONTL: self start-ms="); PutUnsigned(selfMilliseconds); Put("\n");
-    if (NtQuerySystemInformation(SYSTEM_TIME_OF_DAY_INFORMATION, timeOfDay, sizeof(timeOfDay), &returned) < 0 ||
-        processes == NULL ||
+    if (processes == NULL ||
+        NtQuerySystemInformation(SYSTEM_TIME_OF_DAY_INFORMATION, timeOfDay, sizeof(timeOfDay), &returned) < 0 ||
         NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION, processes, PROCESS_LIST_BYTES, &returned) < 0) {
         Put("LOGONTL: ERROR the kernel's process list could not be read\n");
-        Put("LOGONTL: DONE\n");
-        ExitProcess(1);
+        return FALSE;
     }
     for (entry = processes;; entry += *(const DWORD *)(entry + SPI_NEXT_ENTRY_OFFSET)) {
         USHORT nameBytes = *(const USHORT *)(entry + SPI_IMAGE_NAME_LENGTH);
@@ -152,7 +162,7 @@ void __stdcall start(void)
         /* Every process of this start (the idle process has no name and no
            creation time; the System process was created at the boot time). */
         if (name != NULL && created >= timeOfDay[0]) {
-            Put("LOGONTL: "); PutImageName(name, nameBytes);
+            Put("LOGONTL: "); Put(label); PutImageName(name, nameBytes);
             Put(" pid="); PutUnsigned(*(const DWORD *)(entry + SPI_PROCESS_ID));
             Put(" start-ms="); PutUnsigned(Milliseconds(created - timeOfDay[0]));
             Put(" cpu-ms=");
@@ -161,17 +171,54 @@ void __stdcall start(void)
         }
         if (*(const DWORD *)(entry + SPI_NEXT_ENTRY_OFFSET) == 0) break;
     }
-    {
-        /* the loader's module list of this process: PEB (fs:[30h]) -> Ldr (+0Ch)
-           -> InLoadOrderModuleList (+0Ch), a circular list headed there */
-        BYTE *peb, *loaderData;
-        void **head, **link;            /* LIST_ENTRY: Flink first */
-        __asm__ volatile ("movl %%fs:0x30, %0" : "=r"(peb));
-        loaderData = *(BYTE **)(peb + 0x0C);
-        head = (void **)(loaderData + 0x0C);
-        for (link = (void **)head[0]; link != head && moduleCount < 1000; link = (void **)link[0]) moduleCount++;
+    return TRUE;
+}
+
+/* How many modules the loader has loaded in this process: PEB (fs:[30h]) ->
+   Ldr (+0Ch) -> InLoadOrderModuleList (+0Ch), a circular list headed there. */
+static DWORD CountLoadedModules(void)
+{
+    BYTE *peb, *loaderData;
+    void **head, **link;            /* LIST_ENTRY: Flink first */
+    DWORD moduleCount = 0;
+    __asm__ volatile ("movl %%fs:0x30, %0" : "=r"(peb));
+    loaderData = *(BYTE **)(peb + 0x0C);
+    head = (void **)(loaderData + 0x0C);
+    for (link = (void **)head[0]; link != head && moduleCount < 1000; link = (void **)link[0]) moduleCount++;
+    return moduleCount;
+}
+
+/* The number at the end of the command line, or the build's default. */
+static DWORD SecondListSeconds(void)
+{
+    const WCHAR *text = GetCommandLineW(), *end = text;
+    DWORD seconds = 0, scale = 1;
+    while (*end != 0) end++;
+    while (end > text && end[-1] == ' ') end--;
+    if (end == text || end[-1] < '0' || end[-1] > '9') return DEFAULT_SECOND_LIST_SECONDS;
+    while (end > text && end[-1] >= '0' && end[-1] <= '9' && scale <= 1000) {
+        seconds += (DWORD)(*--end - '0') * scale;
+        scale *= 10;
     }
-    Put("LOGONTL: self modules="); PutUnsigned(moduleCount); Put("\n");
+    return seconds;
+}
+
+void __stdcall start(void)
+{
+    DWORD selfMilliseconds = GetTickCount();     /* first: the end of the logon */
+    BYTE *processes = (BYTE *)VirtualAlloc(NULL, PROCESS_LIST_BYTES, MEM_COMMIT_RESERVE_, PAGE_READWRITE_);
+    DWORD secondListSeconds = SecondListSeconds();
+    BOOL listed;
+
+    Put("LOGONTL: self start-ms="); PutUnsigned(selfMilliseconds); Put("\n");
+    listed = ReportProcesses("", processes);
+    if (listed) {
+        Put("LOGONTL: self modules="); PutUnsigned(CountLoadedModules()); Put("\n");
+    }
+    if (listed && secondListSeconds != 0) {
+        Sleep(secondListSeconds * MILLISECONDS_PER_SECOND);
+        listed = ReportProcesses("later ", processes);
+    }
     Put("LOGONTL: DONE\n");
-    ExitProcess(0);
+    ExitProcess(listed ? 0 : 1);
 }

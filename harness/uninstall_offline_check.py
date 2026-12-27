@@ -20,6 +20,9 @@ machine is not as Windows had it before ExWrapper:
       has none of them) are gone;
     * Winsock's name space catalog holds no provider of ExWrapper's (Windows
       XP's Network Location Awareness name space, ExWsock.dll);
+    * the SamSs service has no load order group and no dependency, and the
+      service controller's list of groups has no "LocalValidation" (Windows
+      XP's start order for the logon, installer Section 10o);
   registry, SOFTWARE hive:
     * SOFTWARE\\ExWrapper and the Add/Remove Programs entry are gone;
     * none of the ten algorithm entries of Windows XP SP3 the install
@@ -27,6 +30,8 @@ machine is not as Windows had it before ExWrapper:
       signatures, SERIALNUMBER) is left;
     * Winlogon\\SFCDisable is not the 0xFFFFFF9D earlier versions wrote;
     * AppInit_DLLs no longer names ExCompat.dll;
+    * winlogon's notification packages no longer list ExWrapper's (Windows
+      XP's session-change notifications, installer Section 10h);
     * the AeDebug key (Windows' crash handler, which the install points at
       ExWerFault.exe -- Windows Vista's application recovery and restart)
       no longer names ExWerFault;
@@ -106,7 +111,9 @@ machine is not as Windows had it before ExWrapper:
       Location Awareness) is gone where Windows had none;
   registry, SYSTEM hive, against --reference-image:
     * Winsock's name space catalog lists the providers Windows had, as it
-      had them.
+      had them;
+    * the SamSs service's group and dependency and the service controller's
+      list of groups are what Windows had, name for name and in its order.
 
 Nothing about the image is assumed: the Windows folder is found by looking for
 system32\\config\\SYSTEM (WINNT, Windows, or any other name), the NTFS partition
@@ -146,6 +153,7 @@ SERVICE_NAME = "ExW2kServiceAccountHost"
 # (modules/exsetupgui/exwrapsetup.c, Section 10g).
 KERNEL_DRIVER_SERVICE_NAME = "ExNtos"
 LSA_PACKAGE = "exw2ksvc"
+XP_LOGON_SERVICE_GROUP = "localvalidation"      # Windows XP's load order group of SamSs, compared in lower case
 SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # The Windows Installer files the install replaces (backing up Windows' own), and
 # the one it adds.
@@ -190,6 +198,7 @@ XP_OID_INFO_ENTRIES = (
 )
 # Windows' crash handler (UnhandledExceptionFilter reads it); while ExWrapper is
 # installed its Debugger is ExWrapper's ExWerFault.exe (exwrapsetup.c, Section 10i).
+WINLOGON_NOTIFY_KEY = "Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify\\ExWrapper"
 AEDEBUG_KEY = "Microsoft\\Windows NT\\CurrentVersion\\AeDebug"
 AEDEBUG_VALUES = ("Debugger", "Auto")
 CRASH_HANDLER_PROGRAM = "exwerfault.exe"
@@ -355,6 +364,16 @@ def name_space_entries(system_hive, control_set):
         return []
     return [tuple(value_of(entry, name) for name in NAME_SPACE_ENTRY_VALUES)
             for entry in sorted(entries.subkeys(), key=lambda key: key.name())]
+
+
+def logon_service_order(system_hive, control_set):
+    """What decides when the SamSs service, which every logon waits for, is
+    started: its group, its dependencies and the service controller's list of
+    groups in their order."""
+    service = open_key(system_hive, control_set + "\\Services\\SamSs")
+    groups = value_of(open_key(system_hive, control_set + "\\Control\\ServiceGroupOrder"), "List") or []
+    dependencies = value_of(service, "DependOnService") or []
+    return (value_of(service, "Group"), [name for name in dependencies if name], [name for name in groups if name])
 
 
 def key_values(hive, path):
@@ -661,6 +680,12 @@ def main():
             if entry[2] == NLA_PROVIDER_ID or library.endswith(NLA_PROVIDER_LIBRARY):
                 finding("LEFT: Winsock name space provider %r (%s)" % (entry[1], entry[0]))
 
+        service_order = logon_service_order(system_hive, control_set)
+        if service_order[0] or service_order[1]:
+            finding("LEFT: service SamSs has the group %r and the dependencies %r" % service_order[:2])
+        if any(group.lower() == XP_LOGON_SERVICE_GROUP for group in service_order[2]):
+            finding("LEFT: ServiceGroupOrder still lists %s" % XP_LOGON_SERVICE_GROUP)
+
         # ---- SOFTWARE ----
         for path in ("ExWrapper", "Microsoft\\Windows\\CurrentVersion\\Uninstall\\ExWrapper"):
             if open_key(software_hive, path) is not None:
@@ -673,6 +698,8 @@ def main():
                             "AppInit_DLLs") or ""
         if "excompat" in app_init.lower():
             finding("LEFT: AppInit_DLLs = %r" % app_init)
+        if open_key(software_hive, WINLOGON_NOTIFY_KEY) is not None:
+            finding("LEFT: winlogon notification package SOFTWARE\\%s" % WINLOGON_NOTIFY_KEY)
         ae_debug = open_key(software_hive, AEDEBUG_KEY)
         ae_debug_values = {name: value_of(ae_debug, name) for name in AEDEBUG_VALUES}
         if CRASH_HANDLER_PROGRAM in (ae_debug_values["Debugger"] or "").lower():
@@ -863,15 +890,22 @@ def main():
                 # ---- Winsock's name space catalog, against the clean image ----
                 reference_system_hive = open_hive(reference, reference_windows, "SYSTEM", reference_scratch)
                 reference_current = value_of(open_key(reference_system_hive, "Select"), "Current")
-                reference_name_spaces = name_space_entries(reference_system_hive,
-                                                           "ControlSet%03d" % reference_current)
+                reference_control_set = "ControlSet%03d" % reference_current
+                reference_name_spaces = name_space_entries(reference_system_hive, reference_control_set)
                 if name_spaces != reference_name_spaces:
                     finding("DIFFERS: Winsock's name space catalog %r (Windows had %r)" % (
                         [entry[1] for entry in name_spaces], [entry[1] for entry in reference_name_spaces]))
+
+                # ---- the start order of the service every logon waits for, against the clean image ----
+                reference_order = logon_service_order(reference_system_hive, reference_control_set)
+                if service_order != reference_order:
+                    finding("DIFFERS: SamSs and the list of service groups %r (Windows had %r)" % (
+                        service_order, reference_order))
             print("NOTE: Windows Installer files, the Windows Media DRM client, CLSID_WbemLocator's "
                   "registration, crypt32's registered algorithm entries, the AeDebug crash handler, the Format "
                   "SDK's codec lists, Windows Media Player 6.4's logging agent, DirectShow's ASF signature and "
-                  "DMO registry, NLA's friendly names key and Winsock's name space catalog compared with %s"
+                  "DMO registry, NLA's friendly names key, Winsock's name space catalog and the service groups' "
+                  "order compared with %s"
                   % os.path.basename(arguments.reference_image))
 
     image_handle.close()

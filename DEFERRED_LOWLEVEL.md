@@ -4889,6 +4889,72 @@ now Windows XP's lock-free code (E3); every other lock goes through `ExSpinLockA
 64 spins with the processor's pause hint, then SwitchToThread, which yields to any ready thread of the
 processor, and on every 16th round Sleep(1), which lets a lower-priority holder run.
 
+### The logon waits only for what it needs, as on Windows XP: not for the network, for no slow service, not for the sound system -- DONE (ExWinlogon + ExCompat + installer, 2026-12-27)
+Reported by a user whose machine logs on by itself (AutoAdminLogon): the screen stays empty for many seconds before the
+desktop comes, longer still with AnyDesk installed. Somebody who types a password never sees it -- the waits below run
+out behind the logon window.
+
+**Measured** in machine time: QEMU counting instructions (`-icount shift=0,sleep=off`: a processor of 1000 million
+instructions a second, idle time skipped), so that the numbers are those of a real machine and not of the emulator;
+`test/logontimeline.c` from the Run key lists when each process was created. From winlogon's creation to userinit's:
+
+| Machine, logging on by itself | Windows 2000 alone | ExWrapper before | ExWrapper now | Windows XP SP3 |
+|---|---|---|---|---|
+| network card, a DHCP server that answers at once | 9.7 s | 9.2 s | **1.0 to 1.3 s** | -- |
+| network card, nobody answers | -- | 11.4 s | **0.8 s** | -- |
+| AnyDesk 9.8.5's service (runs only with ExWrapper) | -- | 10.2 s | **1.0 s** | 2.3 s |
+| the same at 125 million instructions a second | -- | 27.6 s | **2.7 s** | -- |
+| WaitForNetwork = 1 (the wait asked for) | -- | -- | 9.6 s | -- |
+| Safe Mode, to the desktop (emulator seconds) | 145 s | 145 s | **about 28 s** | 25 s |
+
+ExWrapper itself never made the logon slower; Windows 2000 waits for things Windows XP does not wait for. Each was
+found in a RAM dump of the waiting machine (winlogon's main thread, its stack and what it waits for) and read in both
+systems' code:
+
+1. **The network.** winlogon's WaitForServices (5.0.2195.6714 @ 0x01005D41) ends with WaitForMUP: the event
+   "wkssvc:  MUP finished initializing event", which the Workstation service sets when its start is over -- and that sits in
+   mrxsmb.sys until every network card has its DHCP address. Windows XP SP3 (winlogon @ 0x0103CE23) waits for it only on a
+   member of a domain (WsInAWorkgroup: the primary domain in the LSA policy has a SID) or when the administrator sets
+   WaitForNetwork under Winlogon, and only when the computer's group policy is applied in the foreground.
+2. **SamSs.** winlogon waits up to 15 seconds for the security accounts manager's service, looking every 500 ms (Windows
+   XP: every 50 ms). Windows 2000's SamSs has no load order group, so the service controller starts it among the rest in
+   alphabetical order, each after the one before has reported in: AnyDesk's service, whose program unpacks itself for
+   3.1 thousand million instructions at every start (the same on Windows XP), comes first. Windows XP has SamSs in the
+   group "LocalValidation", dependent on RPCSS.
+3. **The sound system.** winlogon loads winmm.dll as soon as it starts. Windows 2000's winmm (5.0.2161.1,
+   WndProcPnpNotify) registers for the arrival of sound devices with the Plug and Play service, which is not there yet;
+   it tries again after 3 seconds. Until it succeeds PlaySound does not return (it waits for winmm's own event, up to
+   30 seconds) -- and winlogon's main thread plays the sounds of all windows, the "open" sound of its own first window
+   included, with or without a sound card. On Windows XP the audio service registers (audiosrv.dll), not winmm. This wait
+   was hidden behind the first two.
+4. **In Safe Mode, SamSs for two minutes.** winlogon's limit is 120 seconds there, on both systems, and neither lists SamSs
+   under Control\SafeBoot, so neither starts it. Windows XP's service controller gives a service it leaves out the exit code
+   ERROR_NOT_SAFEBOOT_SERVICE (ScStartMarkedServices), and winlogon goes on; Windows 2000's skips it without a trace, its
+   status goes on saying "never started", and winlogon waits until the limit.
+
+**What ExWrapper does.** `modules/exwinlogon/exwinlogon_startup.c`, called by ExCompat (AppInit_DLLs) before winlogon's own
+code runs, points four of winlogon's imports at routines of its own, in memory only: OpenEventW answers that one event name
+with ERROR_NO_NETWORK where Windows XP would not wait (WaitForMUP ends at once; the event itself is untouched), OpenServiceW
+and Sleep turn the 500 ms of the service wait into Windows XP's 50 -- and OpenServiceW answers ERROR_NOT_SAFEBOOT_SERVICE for
+a service this Safe Mode does not start, by the service controller's own rule --, and LoadLibraryA -- how winlogon's delay-load code gets
+winmm -- sets winmm's 3 seconds to 50 ms for the first 3 seconds, under the loader lock, so that winmm's own thread cannot
+set its timer first. The installer (`exwrapsetup.c`, Section 10o) gives SamSs Windows XP's group and dependency, and the
+group its place in the service controller's list: right before "SpoolerGroup", where Windows 2000 starts RPCSS today
+(Windows XP has it before the network's groups, but Windows 2000 loads afd.sys, which RPCSS needs to listen, with the group
+"TDI"). The install record's "LogonServiceOrder" says what was added, and the uninstall takes exactly that away.
+
+**What stays as it was.** A member of a domain keeps every wait: Windows 2000's userenv always applies the computer's group
+policy in the foreground, the case in which Windows XP waits, too. The time limits (15 and 120 seconds) are unchanged. In
+Safe Mode the service controller looks services up by their own name, so SamSs's group changes nothing there. Services go on starting while the user logs on, as on Windows XP. A persistent network drive on a file server is
+connected when the first program of the Run key looks (four logons of four): winlogon's WNetRestoreConnection waits for the
+Workstation service itself, so only a user who has such drives waits for the network, and only for them.
+
+**A recorder for machines that cannot be measured here:** `test/logonrecorder.c` (LOGONREC.EXE, built with the test
+programs). Started by the user it installs itself as a service and asks for a restart; it records the start -- processes,
+processor time, every service's states, the moments the desktop, the taskbar and the Start button appear, and for winlogon,
+userinit, Explorer and the service controller every wait of a second or longer with the thread's stack -- and, started
+again, removes itself and shows the report.
+
 ### .NET Framework on Windows 2000: what the real installers need (2026-12-22)
 **Where it stands (run of 2026-12-22, a copy of an acceptance machine with Office 2010):** 2.0 SP1, 3.0 and 4.0
 install with their own setups (4.0: 3010, no forced restart); NETHELLO and NETFORMS pass on the 2.0 and 4.0 runtimes,
@@ -7655,8 +7721,7 @@ carries no device, as on XP, hardware input is attributed to the first device of
 absolute position on XP); a hardware packet with both movement and a button gives two records (XP one);
 GetRawInputDeviceInfo keeps answering for a device that has left until the next device list. WM_INPUT
 is a posted message: it is retrieved before the input messages that follow it, GetMessageTime is the
-posting time and GetMessageExtraInfo 0 for it, and Windows 2000 has no QS_RAWINPUT (GetQueueStatus
-refuses the bit; MsgWaitForMultipleObjects ignores it -- QS_POSTMESSAGE wakes for raw input).
+posting time and GetMessageExtraInfo 0 for it (Windows XP's queue status QS_RAWINPUT: below).
 RIDEV_NOLEGACY's suppressed messages are retrieved and emptied rather than never generated, so the
 thread's synchronous key state still follows the keys, and other processes' windows under the cursor
 still get mouse movements. With RIDEV_NOHOTKEYS but without RIDEV_NOLEGACY, a key held back from a hot
@@ -7687,6 +7752,18 @@ OLEAUTI8, IPHLP 22, CONNECTEX 33, TCPTABLE 34, CREDUI 21, STGOPT 25, XPNAMES 185
 38/38, the 24 system DLLs augmented; RAWINPUT 21 of 23 there, the two RIDEV_NOLEGACY checks having run
 while another window held the foreground (the test now takes it back before the checks that need it,
 and names the window that had it).
+
+**The queue status QS_RAWINPUT (2026-12-27, `exuser_rawqueue.c`).** Windows XP's winuser.h made the bit 0x0400 part of
+QS_INPUT, and so of QS_ALLINPUT and PM_QS_INPUT: every program built for Windows XP that asks for "all input" or "input
+only" passes it, raw input or not. Windows 2000's GetQueueStatus refuses it (user32 allows 0x41FF; XP 0x45FF) and answers 0
+-- a game loop that looks at the queue this way never sees a message --, NtUserPeekMessage refuses it in PeekMessage's upper
+word (win32k allows 0x00FF; XP 0x04FF), and MsgWaitForMultipleObjects(Ex) takes it but never wakes for it. The augmented
+user32 repoints GetQueueStatus, PeekMessageW/A and MsgWaitForMultipleObjects(Ex) at ExUser, which passes every call without
+the bit straight on and answers the bit from its own records: GetQueueStatus reports raw input as new once and as waiting
+until it is taken; PeekMessage, asked for any kind of input, takes a waiting WM_INPUT first and then the other input (Windows
+XP turns any bit of QS_INPUT into all of them, xxxRealInternalGetMessage @ 0xBF8020F4: also a program that asks for the mouse
+alone gets keys and raw input); the waits wake for posted messages in a process that registered for raw input. RAWINPUT's five
+new checks (queue-*) give the same verdicts and values on Windows XP SP3 and on Windows 2000: 30 of 30 on both.
 
 **The input thread's priority (2026-12-14).** Windows 2000's raw input thread calls a low-level hook
 and waits only so long for its answer (LowLevelHooksTimeout); when the hooking thread has not run by

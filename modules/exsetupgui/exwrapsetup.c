@@ -5169,6 +5169,208 @@ static void RemoveSessionNotifications(void)
 }
 
 /*===========================================================================
+  Section 10o -- Windows XP's service start order for the logon: the security
+  accounts manager before everybody else's services.
+
+  winlogon lets nobody log on until the service "SamSs" runs; it waits up to 15
+  seconds for it. Windows 2000 starts that service late: SamSs has no load
+  order group, so the service controller comes to it only among the rest, one
+  after the other in alphabetical order. Every service whose name comes first
+  is started before it, and the service controller waits for each to report in.
+  A service that takes its time holds up the logon for as long: AnyDesk's
+  unpacks itself for three thousand million instructions before it reports in,
+  on Windows XP exactly as on Windows 2000 (measured on both).
+
+  Windows XP SP3 has SamSs in the load order group "LocalValidation" and
+  dependent on RPCSS, the other service winlogon waits for. This section gives
+  Windows 2000 the same two settings -- plain service configuration, which
+  Windows 2000's own service controller has always understood -- and the group
+  its place in the list the controller works through
+  (HKLM\SYSTEM\CurrentControlSet\Control\ServiceGroupOrder, "List"):
+
+    * Windows XP has the group before those of the network. Windows 2000 loads
+      afd.sys, which RPCSS needs to listen on the network, with the group
+      "TDI", so the group goes further down here: right before "SpoolerGroup",
+      the place at which Windows 2000 starts RPCSS today, for the spooler.
+    * Without a "SpoolerGroup" in the list it goes behind "PlugPlay", and
+      without that to the end: still before the services without a group.
+
+  Safe Mode is not affected: there the service controller looks each service up
+  by its own name under Control\SafeBoot, and SamSs is not among them on either
+  system.
+
+  What a machine already has stays: a group or a dependency somebody else gave
+  SamSs, a "LocalValidation" that is in the list. The install record's
+  "LogonServiceOrder" says which of the three this installation added, and the
+  uninstall takes exactly those away again. Service and group names are the
+  same in every language of Windows.
+===========================================================================*/
+#define SAMSS_SERVICE_KEY          L"SYSTEM\\CurrentControlSet\\Services\\SamSs"
+#define SERVICE_GROUP_ORDER_KEY    L"SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder"
+#define LOGON_SERVICE_GROUP        L"LocalValidation"
+#define LOGON_SERVICE_DEPENDENCY   L"RPCSS"
+
+#ifndef ERROR_MORE_DATA
+#define ERROR_MORE_DATA            234L
+#endif
+
+#define LOGON_ORDER_GROUP_SET       0x1u     /* SamSs: Group            */
+#define LOGON_ORDER_DEPENDENCY_SET  0x2u     /* SamSs: DependOnService  */
+#define LOGON_ORDER_LIST_ENTRY      0x4u     /* the group in the list   */
+
+/* The service controller's group list in memory, with room for one name more. */
+typedef struct {
+    HKEY   key;
+    WCHAR *text;                             /* strings, each with its terminator ...  */
+    DWORD  characters;                       /* ... this many, without the final empty one */
+} GROUP_ORDER;
+
+static BOOL OpenGroupOrder(GROUP_ORDER *order)
+{
+    DWORD type = 0, bytes = 0, at = 0, length;
+    order->text = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SERVICE_GROUP_ORDER_KEY, 0, KEY_READ | KEY_WRITE, &order->key) != ERROR_SUCCESS)
+        return FALSE;
+    if (RegQueryValueExW(order->key, L"List", 0, &type, 0, &bytes) == ERROR_SUCCESS &&
+        type == REG_MULTI_SZ && bytes >= sizeof(WCHAR)) {
+        order->text = (WCHAR *)VirtualAlloc(0, bytes + sizeof(LOGON_SERVICE_GROUP) + 2 * sizeof(WCHAR),
+                                            MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (order->text != 0 &&
+            RegQueryValueExW(order->key, L"List", 0, &type, (BYTE *)order->text, &bytes) == ERROR_SUCCESS) {
+            /* The memory behind the value is zero, so a list that lacks its
+               end is still read as one. */
+            while (at < bytes / sizeof(WCHAR) && (length = WLen(order->text + at)) != 0) at += length + 1;
+            order->characters = at;
+            return at != 0;
+        }
+        if (order->text != 0) VirtualFree(order->text, 0, MEM_RELEASE);
+    }
+    RegCloseKey(order->key);
+    return FALSE;
+}
+
+static void CloseGroupOrder(GROUP_ORDER *order)
+{
+    VirtualFree(order->text, 0, MEM_RELEASE);
+    RegCloseKey(order->key);
+}
+
+/* Where a group's name begins in the list; FALSE when it is not there. The
+   service controller compares group names without regard to case, too. */
+static BOOL FindGroup(const GROUP_ORDER *order, const WCHAR *group, DWORD *position)
+{
+    DWORD at;
+    for (at = 0; at < order->characters; at += WLen(order->text + at) + 1) {
+        if (WSameFileName(order->text + at, group)) { *position = at; return TRUE; }
+    }
+    return FALSE;
+}
+
+static BOOL WriteGroupOrder(GROUP_ORDER *order)
+{
+    order->text[order->characters] = 0;                    /* the empty string that ends the list */
+    return RegSetValueExW(order->key, L"List", 0, REG_MULTI_SZ, (const BYTE *)order->text,
+                          (order->characters + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+}
+
+/* Puts LOGON_SERVICE_GROUP into the list unless it is there; *added says
+   whether it was put in now. */
+static BOOL AddLogonGroupToOrder(BOOL *added)
+{
+    static const WCHAR logonGroup[] = LOGON_SERVICE_GROUP;
+    const DWORD entry = sizeof(logonGroup) / sizeof(logonGroup[0]);    /* with its terminator */
+    GROUP_ORDER order;
+    DWORD position, index;
+    BOOL written = TRUE;
+
+    *added = FALSE;
+    if (!OpenGroupOrder(&order)) return FALSE;
+    if (!FindGroup(&order, logonGroup, &position)) {
+        if (!FindGroup(&order, L"SpoolerGroup", &position)) {
+            if (FindGroup(&order, L"PlugPlay", &position)) position += WLen(order.text + position) + 1;
+            else position = order.characters;
+        }
+        for (index = order.characters; index > position; index--) order.text[index - 1 + entry] = order.text[index - 1];
+        for (index = 0; index < entry; index++) order.text[position + index] = logonGroup[index];
+        order.characters += entry;
+        *added = written = WriteGroupOrder(&order);
+    }
+    CloseGroupOrder(&order);
+    return written;
+}
+
+static void RemoveLogonGroupFromOrder(void)
+{
+    const DWORD entry = sizeof(LOGON_SERVICE_GROUP) / sizeof(WCHAR);
+    GROUP_ORDER order;
+    DWORD position, index;
+    if (!OpenGroupOrder(&order)) return;
+    if (FindGroup(&order, LOGON_SERVICE_GROUP, &position)) {
+        for (index = position; index + entry < order.characters; index++) order.text[index] = order.text[index + entry];
+        order.characters -= entry;
+        TrustLog(WriteGroupOrder(&order) ? "logon service order: the group left the service controller's list"
+                                         : "logon service order: the group could not be taken from the list");
+    }
+    CloseGroupOrder(&order);
+}
+
+/* TRUE when a value of SamSs's key holds something. */
+static BOOL SamServiceHas(HKEY samService, const WCHAR *valueName)
+{
+    WCHAR first = 0;
+    DWORD type = 0, bytes = sizeof(first);
+    LONG result = RegQueryValueExW(samService, valueName, 0, &type, (BYTE *)&first, &bytes);
+    return result == ERROR_MORE_DATA || (result == ERROR_SUCCESS && first != 0);
+}
+
+static void InstallLogonServiceOrder(HKEY record)
+{
+    /* DependOnService is a list of strings: one name, then the empty string. */
+    static const WCHAR dependencyList[] = LOGON_SERVICE_DEPENDENCY L"\0";
+    DWORD changes = RegGetExWrapperDword(L"LogonServiceOrder");
+    BOOL inList, addedToList = FALSE, inGroup = FALSE;
+    HKEY samService;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SAMSS_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &samService) != ERROR_SUCCESS) {
+        TrustLog("logon service order: this Windows has no SamSs service");
+        return;
+    }
+    inList = AddLogonGroupToOrder(&addedToList);
+    if (addedToList) changes |= LOGON_ORDER_LIST_ENTRY;
+    if (SamServiceHas(samService, L"Group")) {
+        inGroup = TRUE;                                    /* ours of an earlier installation, or somebody else's */
+    } else if (inList) {
+        RegSetSz(samService, L"Group", LOGON_SERVICE_GROUP);
+        inGroup = SamServiceHas(samService, L"Group");
+        if (inGroup) changes |= LOGON_ORDER_GROUP_SET;
+    }
+    if (inGroup && !SamServiceHas(samService, L"DependOnService") &&
+        RegSetValueExW(samService, L"DependOnService", 0, REG_MULTI_SZ, (const BYTE *)dependencyList,
+                       sizeof(dependencyList)) == ERROR_SUCCESS)
+        changes |= LOGON_ORDER_DEPENDENCY_SET;
+    RegCloseKey(samService);
+    if (record) RegSetDword(record, L"LogonServiceOrder", changes);
+    TrustLog(inList && inGroup ? "logon service order: SamSs starts before the services without a group, as on Windows XP"
+                               : "logon service order: could not be set");
+    LogResult(EX_STR_V_LOGON_ORDER, inList && inGroup);
+}
+
+static void RemoveLogonServiceOrder(void)
+{
+    DWORD changes = RegGetExWrapperDword(L"LogonServiceOrder");
+    HKEY samService;
+    if (changes == 0) return;
+    if ((changes & (LOGON_ORDER_GROUP_SET | LOGON_ORDER_DEPENDENCY_SET)) != 0 &&
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, SAMSS_SERVICE_KEY, 0, KEY_READ | KEY_WRITE, &samService) == ERROR_SUCCESS) {
+        if ((changes & LOGON_ORDER_GROUP_SET) != 0) RegDeleteValueW(samService, L"Group");
+        if ((changes & LOGON_ORDER_DEPENDENCY_SET) != 0) RegDeleteValueW(samService, L"DependOnService");
+        RegCloseKey(samService);
+        TrustLog("logon service order: SamSs as Windows 2000 had it");
+    }
+    if ((changes & LOGON_ORDER_LIST_ENTRY) != 0) RemoveLogonGroupFromOrder();
+}
+
+/*===========================================================================
   Section 10i -- Windows Vista's application recovery and restart: ExWerFault
   as the AeDebug crash handler (modules/exwerfault/).
 
@@ -7211,6 +7413,9 @@ static void DoInstall(void)
     /* ... and Windows XP's session-change notifications: ExWinlogon.dll as a
        winlogon notification package (Section 10h). */
     InstallSessionNotifications(rec);
+    /* ... and Windows XP's start order for the services every logon waits for
+       (Section 10o). */
+    InstallLogonServiceOrder(rec);
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -7881,6 +8086,7 @@ static void DoUninstall(void)
     RemovePrintEnvironmentX64();                           /* Section 10k */
     RemoveKernelDriver();                                  /* Section 10g */
     RemoveSessionNotifications();                          /* Section 10h */
+    RemoveLogonServiceOrder();                             /* Section 10o */
     RemoveCrashHandler();                                  /* Section 10i */
     /* The COM servers of Windows XP's files that go -- the Windows Media
        Format runtime -- and Windows XP's copies of the Windows Media DRM

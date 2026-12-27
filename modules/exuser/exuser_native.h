@@ -72,6 +72,11 @@ typedef enum _EX_NATIVE_USER32_ROUTINE {
     ExNativeDialogBoxIndirectParamW,
     ExNativeDialogBoxIndirectParamA,
     ExNativeDialogBoxIndirectParamAorW,
+    ExNativeGetQueueStatus,                   /* exuser_rawqueue.c   */
+    ExNativePeekMessageW,
+    ExNativePeekMessageA,
+    ExNativeMsgWaitForMultipleObjects,
+    ExNativeMsgWaitForMultipleObjectsEx,
     ExNativeUser32RoutineCount
 } EX_NATIVE_USER32_ROUTINE;
 

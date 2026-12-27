@@ -11,4 +11,9 @@
 void ExWinlogonPowerUserLoggedOn(void);
 void ExWinlogonPowerUserLoggedOff(void);
 
+/* exwinlogon_startup.c: exported, called by ExCompat in winlogon.exe before
+   winlogon's own code runs: Windows XP's rule for the wait for the network
+   before the first logon. */
+void WINAPI ExWinlogonStartup(void);
+
 #endif /* EXWINLOGON_H */

@@ -137,10 +137,7 @@ __declspec(dllimport) BOOL    WINAPI UnhookWindowsHookEx(HHOOK hook);
 __declspec(dllimport) LRESULT WINAPI CallNextHookEx(HHOOK hook, INT code, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) BOOL    WINAPI PostMessageW(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) BOOL    WINAPI PostThreadMessageW(DWORD threadId, UINT message, WPARAM wParam, LPARAM lParam);
-__declspec(dllimport) BOOL    WINAPI PeekMessageW(EXRAW_MSG *message, HWND window, UINT first, UINT last, UINT remove);
 __declspec(dllimport) LRESULT WINAPI DispatchMessageW(const EXRAW_MSG *message);
-__declspec(dllimport) DWORD   WINAPI MsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handles,
-                                                                 DWORD milliseconds, DWORD wakeMask, DWORD flags);
 __declspec(dllimport) HWND    WINAPI GetForegroundWindow(void);
 __declspec(dllimport) DWORD   WINAPI GetWindowThreadProcessId(HWND window, PDWORD processId);
 __declspec(dllimport) BOOL    WINAPI GetGUIThreadInfo(DWORD threadId, EXRAW_GUITHREADINFO *info);
@@ -332,6 +329,23 @@ VOID  ExRawEnsureMessageHook(DWORD threadId);                   /* input thread 
 VOID  ExRawRecordSuppressedKey(UINT message, WPARAM virtualKey, DWORD scanAndExtended, DWORD time);
 VOID  ExRawRecordSuppressedMouse(UINT message, DWORD time);
 VOID  ExRawThreadDetach(DWORD threadId);                         /* takes the lock itself */
+
+/* What waits for the calling thread; both take the lock themselves. */
+BOOL  ExRawInputWaits(void);                /* a WM_INPUT is in its queue */
+DWORD ExRawQueueStatus(WORD statusBit);     /* GetQueueStatus's answer for raw input */
+
+/*---------------------------------------------------------------------------
+  The message queue functions with Windows XP's QS_RAWINPUT
+  (exuser_rawqueue.c). user32's names lead to these, so ExUser itself calls
+  them here instead of importing them.
+---------------------------------------------------------------------------*/
+DWORD WINAPI ExUserGetQueueStatus(UINT flags);
+BOOL  WINAPI ExUserPeekMessageW(EXRAW_MSG *message, HWND window, UINT first, UINT last, UINT remove);
+BOOL  WINAPI ExUserPeekMessageA(EXRAW_MSG *message, HWND window, UINT first, UINT last, UINT remove);
+DWORD WINAPI ExUserMsgWaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL waitAll, DWORD milliseconds,
+                                             DWORD wakeMask);
+DWORD WINAPI ExUserMsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handles, DWORD milliseconds, DWORD wakeMask,
+                                               DWORD flags);
 
 /*---------------------------------------------------------------------------
   The input thread (exuser_rawthread.c).

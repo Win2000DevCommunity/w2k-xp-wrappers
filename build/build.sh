@@ -95,7 +95,7 @@ exspool:ExSpool:0x5C680000
 exads:ExAds:0x5C700000:oleaut32.lib,msvcrt.lib,adsldpc.lib
 exhid:ExHid:0x5C740000
 exwbem:ExWbem:0x5C780000
-exwinlogon:ExWinlogon:0x5C7C0000
+exwinlogon:ExWinlogon:0x5C7C0000:exntdll.lib
 exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
 extrust:ExTrust:0x5C840000:wintrust.lib
 "
@@ -373,16 +373,23 @@ clang $CFLAGS ../test/xpexports2test.c -o xpexports2test.obj
 lld-link $LDEXE xpexports2test.obj kernel32.lib advapi32.lib gdi32.lib /out:xpexports2test.exe
 PES="$PES xpexports2test.exe"
 
-echo "== logontimeline.exe / procstartbench.exe (the start-up and logon timeline, the cost of starting a program) =="
+echo "== logontimeline.exe / logonrecorder.exe / procstartbench.exe (start-up, logon, and the cost of starting a program) =="
 # LOGONTL.EXE, run from the Run key by harness/measure-logon.sh, reports when
 # each process of the start-up and the logon was created and the processor
 # time each used; PROCBNCH.EXE times starting a program that loads only
 # kernel32 and one that loads user32 (and with it AppInit_DLLs), and names the
 # modules the second carries -- the comparison of a machine with and without
 # ExWrapper (HANDOFF/STATUS.md, "Start-up and logon timing").
+# LOGONREC.EXE is for a machine that cannot be measured here: started by its
+# user it installs itself as a service, records the next start -- processes,
+# processor time, service states, what winlogon, userinit and Explorer wait
+# for -- and hands over the report (test/logonrecorder.c).
 clang $CFLAGS ../test/logontimeline.c -o logontimeline.obj
 lld-link $LDEXE logontimeline.obj kernel32.lib ntdll.lib /out:logontimeline.exe
 PES="$PES logontimeline.exe"
+clang $CFLAGS ../test/logonrecorder.c -o logonrecorder.obj
+lld-link $LDEXE logonrecorder.obj kernel32.lib user32.lib advapi32.lib ntdll.lib /out:logonrecorder.exe
+PES="$PES logonrecorder.exe"
 clang $CFLAGS ../test/procstartbench.c -o procstartbench.obj
 lld-link $LDEXE procstartbench.obj kernel32.lib /out:procstartbench.exe
 PES="$PES procstartbench.exe"

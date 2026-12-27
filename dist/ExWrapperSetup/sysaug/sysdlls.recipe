@@ -1202,6 +1202,11 @@ alias 1142 DialogBoxParamA
 alias 1143 DialogBoxIndirectParamW
 alias 1144 DialogBoxIndirectParamA
 alias 1145 DialogBoxIndirectParamAorW
+alias 1146 GetQueueStatus
+alias 1147 PeekMessageW
+alias 1148 PeekMessageA
+alias 1149 MsgWaitForMultipleObjects
+alias 1150 MsgWaitForMultipleObjectsEx
 redirect CreateDialogIndirectParamA ExUser.CreateDialogIndirectParamA
 redirect CreateDialogIndirectParamAorW ExUser.CreateDialogIndirectParamAorW
 redirect CreateDialogIndirectParamW ExUser.CreateDialogIndirectParamW
@@ -1228,9 +1233,14 @@ redirect GetClassLongW ExUser.GetClassLongW
 redirect GetClassNameA ExUser.GetClassNameA
 redirect GetClassNameW ExUser.GetClassNameW
 redirect GetClassWord ExUser.GetClassWord
+redirect GetQueueStatus ExUser.GetQueueStatus
 redirect GetWindowInfo ExUser.GetWindowInfo
 redirect GetWindowLongA ExUser.GetWindowLongA
 redirect GetWindowLongW ExUser.GetWindowLongW
+redirect MsgWaitForMultipleObjects ExUser.MsgWaitForMultipleObjects
+redirect MsgWaitForMultipleObjectsEx ExUser.MsgWaitForMultipleObjectsEx
+redirect PeekMessageA ExUser.PeekMessageA
+redirect PeekMessageW ExUser.PeekMessageW
 redirect RealGetWindowClass ExUser.RealGetWindowClass
 redirect RealGetWindowClassA ExUser.RealGetWindowClassA
 redirect RealGetWindowClassW ExUser.RealGetWindowClassW

@@ -145,3 +145,11 @@ GetClassNameA@12
 ChangeDisplaySettingsExW@20
 EnumDisplayMonitors@16
 GetMonitorInfoW@8
+OpenWindowStationW@12
+SetProcessWindowStation@4
+OpenDesktopW@16
+OpenInputDesktop@12
+SetThreadDesktop@4
+CloseDesktop@4
+GetUserObjectInformationW@20
+GetQueueStatus@4

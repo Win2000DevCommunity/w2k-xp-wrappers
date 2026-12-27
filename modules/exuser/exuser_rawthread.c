@@ -758,15 +758,15 @@ static DWORD WINAPI InputThreadProcedure(PVOID startedEvent)
        waits in MsgWaitForMultipleObjectsEx), so it takes no time from the
        process's other threads. */
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL_);
-    PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE_);       /* this thread's message queue */
+    ExUserPeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE_);       /* this thread's message queue */
     ExRawRefreshDevices();          /* the devices hardware events are attributed to */
     CreateNotificationWindow();
     if (startedEvent != NULL) SetEvent((HANDLE)startedEvent);
     for (;;) {
         /* low-level hook calls arrive as sent messages; HID reads complete
            as APCs during the alertable wait */
-        MsgWaitForMultipleObjectsEx(0, NULL, INFINITE_, QS_ALLINPUT_, MWMO_ALERTABLE_);
-        while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE_)) {
+        ExUserMsgWaitForMultipleObjectsEx(0, NULL, INFINITE_, QS_ALLINPUT_, MWMO_ALERTABLE_);
+        while (ExUserPeekMessageW(&message, NULL, 0, 0, PM_REMOVE_)) {
             if (message.hwnd == NULL && message.message == EXRAW_MSG_APPLY) {
                 ApplyOnInputThread();
                 if (message.lParam != 0) SetEvent((HANDLE)message.lParam);

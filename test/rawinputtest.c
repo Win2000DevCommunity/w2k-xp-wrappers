@@ -41,6 +41,14 @@
                        handling, but posts no message), and do again without
                        the flag (a sample another program's window disturbed
                        is taken again, the window named);
+    queue-*            Windows XP's queue status QS_RAWINPUT: GetQueueStatus
+                       with XP's QS_ALLINPUT and with a bit XP refuses; raw
+                       input reported as new once and as waiting until it is
+                       taken; PeekMessage with XP's PM_QS_INPUT (raw input,
+                       then the key's own message, a posted message left where
+                       it is) and with one kind of input alone, which stands
+                       for all of them on Windows XP;
+                       MsgWaitForMultipleObjects waking for raw input alone;
     defrawinputproc    DefRawInputProc's return values;
     hotkey-*           a key that fires a hot key (RegisterHotKey) gives no
                        raw input, the hot key fires; with RIDEV_NOHOTKEYS the
@@ -50,6 +58,13 @@
                        that is not layered, an invalid handle, a layered
                        window before and after SetLayeredWindowAttributes,
                        NULL pointers, a second call.
+
+  With "listen SPEED" on the command line (SPEED: the pointer speed of the
+  Mouse control panel, 1 to 20; 10 is the middle) the program instead records
+  for LISTEN_SECONDS what a real mouse sends -- every WM_INPUT as one
+  "RAWINPUT: MOUSE ..." line, in order, and their sum -- with that speed set,
+  and puts the user's own speed back. The same movements of the same mouse must
+  give the same lines on both systems, whatever the speed.
 ===========================================================================*/
 #include "excore.h"
 
@@ -62,6 +77,7 @@ __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD);
 __declspec(dllimport) DWORD   WINAPI GetTickCount(void);
+__declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR);
@@ -87,7 +103,10 @@ __declspec(dllimport) BOOL    WINAPI DestroyWindow(HWND);
 __declspec(dllimport) LRESULT WINAPI DefWindowProcW(HWND, UINT, WPARAM, LPARAM);
 __declspec(dllimport) BOOL    WINAPI PeekMessageW(TEST_MSG *, HWND, UINT, UINT, UINT);
 __declspec(dllimport) LRESULT WINAPI DispatchMessageW(const TEST_MSG *);
+__declspec(dllimport) DWORD   WINAPI GetQueueStatus(UINT);
+__declspec(dllimport) DWORD   WINAPI MsgWaitForMultipleObjects(DWORD, const HANDLE *, BOOL, DWORD, DWORD);
 __declspec(dllimport) HWND    WINAPI GetDesktopWindow(void);
+__declspec(dllimport) BOOL    WINAPI SystemParametersInfoW(UINT, UINT, PVOID, UINT);
 __declspec(dllimport) BOOL    WINAPI ClipCursor(const TEST_RECT *);
 __declspec(dllimport) BOOL    WINAPI GetCursorPos(TEST_POINT *);
 __declspec(dllimport) BOOL    WINAPI SetCursorPos(int, int);
@@ -183,6 +202,12 @@ __declspec(dllimport) UINT WINAPI SendInput(UINT, TEST_INPUT *, int);
 #define WM_LBUTTONDOWN_      0x0201
 #define WM_LBUTTONUP_        0x0202
 #define WM_USER_             0x0400
+#define QS_MOUSE_            0x0006
+#define QS_RAWINPUT_         0x0400
+#define QS_INPUT_XP          0x0407     /* QS_MOUSE | QS_KEY | QS_RAWINPUT, as Windows XP's winuser.h has it */
+#define QS_ALLINPUT_XP       0x04FF
+#define QS_REFUSED_BY_XP     0x0200     /* no kind of input on Windows XP */
+#define WAIT_TIMEOUT_        258
 #define MOUSEEVENTF_LEFTDOWN_ 0x0002
 #define MOUSEEVENTF_LEFTUP_  0x0004
 #define VK_TAB_              0x09
@@ -536,7 +561,7 @@ static void CheckRegistration(void)
 /*---------------------------------------------------------------------------
   Live input through SendInput.
 ---------------------------------------------------------------------------*/
-#define MAX_EVENTS 64
+#define MAX_EVENTS 512
 typedef struct {
     WPARAM wParam;
     TEST_RAWINPUTHEADER header;
@@ -657,6 +682,93 @@ static const TEST_EVENT *FindEvent(UINT from, DWORD type)
     return NULL;
 }
 
+/*---------------------------------------------------------------------------
+  Windows XP's queue status for raw input. The keyboard is registered
+  (CheckLiveInput, which calls this) and the test window has the focus.
+---------------------------------------------------------------------------*/
+/* The messages PeekMessage takes when it is asked for these kinds of input. */
+typedef struct { UINT rawInput, keys, other, firstMessage; } TEST_TAKEN;
+
+static TEST_TAKEN TakeMessages(UINT kindsOfInput)
+{
+    TEST_TAKEN taken = { 0, 0, 0, 0 };
+    TEST_MSG message;
+    while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE_ | (kindsOfInput << 16))) {
+        if (taken.firstMessage == 0) taken.firstMessage = message.message;
+        if (message.message == WM_INPUT_) taken.rawInput++;
+        else if (message.message == WM_KEYDOWN_ || message.message == WM_KEYUP_) taken.keys++;
+        else taken.other++;
+        DispatchMessageW(&message);
+    }
+    return taken;
+}
+
+static void EmitTaken(const TEST_TAKEN *taken)
+{
+    EmitNamed("raw", (LONG)taken->rawInput); EmitNamed("keys", (LONG)taken->keys);
+    EmitNamed("other", (LONG)taken->other); EmitNamedHex("first", taken->firstMessage);
+}
+
+static void CheckQueueStatus(void)
+{
+    DWORD status, again, afterwards, refusedStatus, refusedError, acceptedError, waitIdle, waitRaw;
+    TEST_TAKEN taken, mouseOnly;
+    TEST_MSG message;
+    UINT posted = 0;
+
+    EnsureForeground("queue");
+    Pump(200);
+    SetLastError(0);
+    GetQueueStatus(QS_ALLINPUT_XP);
+    acceptedError = GetLastError();
+    SetLastError(0);
+    refusedStatus = GetQueueStatus(QS_ALLINPUT_XP | QS_REFUSED_BY_XP);
+    refusedError = GetLastError();
+    Verdict(acceptedError == 0 && refusedStatus == 0 && refusedError == 1004, "queue-status-flags");
+    EmitNamed("all-input-error", (LONG)acceptedError); EmitNamed("refused-error", (LONG)refusedError); Emit("\r\n");
+
+    /* new once, waiting until it is taken */
+    SendKey(VK_F24_, FALSE);
+    Sleep(300);
+    status = GetQueueStatus(QS_RAWINPUT_);
+    again = GetQueueStatus(QS_RAWINPUT_);
+    PostMessageW(g_window, WM_USER_, 0, 0);
+    taken = TakeMessages(QS_INPUT_XP);
+    afterwards = GetQueueStatus(QS_RAWINPUT_);
+    Verdict(status == (QS_RAWINPUT_ | QS_RAWINPUT_ << 16) && again == QS_RAWINPUT_ << 16 && afterwards == 0,
+            "queue-status-raw");
+    EmitNamedHex("first", status); EmitNamedHex("second", again); EmitNamedHex("taken", afterwards); Emit("\r\n");
+
+    /* the raw input, then the key; the posted message stays */
+    while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE_)) if (message.message == WM_USER_) posted++;
+    Verdict(taken.rawInput == 1 && taken.keys == 1 && taken.other == 0 && taken.firstMessage == WM_INPUT_ && posted == 1,
+            "queue-peek-input");
+    EmitTaken(&taken); EmitNamed("posted-left", (LONG)posted); Emit("\r\n");
+
+    /* asked for raw input alone, or for the mouse alone: all input */
+    SendKey(VK_F24_, TRUE);
+    Sleep(300);
+    taken = TakeMessages(QS_RAWINPUT_);
+    SendKey(VK_F24_, FALSE);
+    Sleep(300);
+    mouseOnly = TakeMessages(QS_MOUSE_);
+    SendKey(VK_F24_, TRUE);
+    Pump(200);
+    Verdict(taken.rawInput == 1 && taken.keys == 1 && taken.other == 0 && taken.firstMessage == WM_INPUT_ &&
+            mouseOnly.rawInput == 1 && mouseOnly.keys == 1 && mouseOnly.other == 0, "queue-peek-one-kind");
+    EmitTaken(&taken); EmitTaken(&mouseOnly); Emit("\r\n");
+
+    /* the wait: nothing, then a key */
+    Pump(200);
+    waitIdle = MsgWaitForMultipleObjects(0, NULL, FALSE, 200, QS_RAWINPUT_);
+    SendKey(VK_F24_, FALSE);
+    waitRaw = MsgWaitForMultipleObjects(0, NULL, FALSE, 2000, QS_RAWINPUT_);
+    SendKey(VK_F24_, TRUE);
+    Pump(300);
+    Verdict(waitIdle == WAIT_TIMEOUT_ && waitRaw == 0, "queue-wait-raw");
+    EmitNamed("idle", (LONG)waitIdle); EmitNamed("raw", (LONG)waitRaw); Emit("\r\n");
+}
+
 static void CheckLiveInput(void)
 {
     TEST_RAWINPUTDEVICE devices[2];
@@ -686,6 +798,7 @@ static void CheckLiveInput(void)
          UshortAt(up->data + 2) == 1 && LongAt(down->data + 8) == WM_KEYDOWN_ && LongAt(up->data + 8) == WM_KEYUP_ &&
          UshortAt(down->data) == keyboardScan && down->header.dwSize == 32;
     Verdict(ok, "input-keyboard"); EmitNamed("events", (LONG)g_eventCount); Emit("\r\n");
+    CheckQueueStatus();
 
     /* mouse: two relative moves, one past the acceleration threshold, and the
        wheel, from a point in the test window's client area */
@@ -1125,6 +1238,60 @@ static BOOL ResolveFunctions(void)
     return g_failed == 0;
 }
 
+/*---------------------------------------------------------------------------
+  "listen SPEED": what a real mouse sends.
+---------------------------------------------------------------------------*/
+#define LISTEN_SECONDS       25
+#define SPI_GETMOUSESPEED_   0x0070
+#define SPI_SETMOUSESPEED_   0x0071
+
+/* The number behind " listen " on the command line; 0 without one. */
+static int ListeningSpeed(void)
+{
+    static const WCHAR word[] = { ' ','l','i','s','t','e','n',' ', 0 };
+    const WCHAR *at;
+    for (at = GetCommandLineW(); *at != 0; at++) {
+        int matched = 0, speed = 0;
+        while (word[matched] != 0 && at[matched] == word[matched]) matched++;
+        if (word[matched] != 0) continue;
+        for (at += matched; *at >= '0' && *at <= '9'; at++) speed = speed * 10 + (*at - '0');
+        return speed;
+    }
+    return 0;
+}
+
+static void ListenToMouse(int speed)
+{
+    TEST_RAWINPUTDEVICE device;
+    int usersSpeed = 10, speedSet = 0;
+    LONG sumX = 0, sumY = 0;
+    UINT i;
+
+    SystemParametersInfoW(SPI_GETMOUSESPEED_, 0, &usersSpeed, 0);
+    SystemParametersInfoW(SPI_SETMOUSESPEED_, 0, (PVOID)(ULONG_PTR)speed, 0);
+    SystemParametersInfoW(SPI_GETMOUSESPEED_, 0, &speedSet, 0);
+    device.usUsagePage = 1; device.usUsage = 2; device.dwFlags = RIDEV_INPUTSINK; device.hwndTarget = g_window;
+    g_RegisterRawInputDevices(&device, 1, sizeof(device));
+    EnsureForeground("listen");
+    Pump(300);
+    g_eventCount = 0;
+    Emit("RAWINPUT: LISTENING"); EmitNamed("speed", speedSet); Emit("\r\n");
+    Pump(LISTEN_SECONDS * 1000);
+    SystemParametersInfoW(SPI_SETMOUSESPEED_, 0, (PVOID)(ULONG_PTR)usersSpeed, 0);
+    for (i = 0; i < g_eventCount; i++) {
+        const TEST_EVENT *event = &g_events[i];
+        if (event->header.dwType != RIM_TYPEMOUSE) continue;
+        Emit("RAWINPUT: MOUSE"); EmitNamed("x", LongAt(event->data + 12)); EmitNamed("y", LongAt(event->data + 16));
+        EmitNamed("absolute", UshortAt(event->data)); EmitNamedHex("buttons", UshortAt(event->data + 4));
+        EmitNamed("wheel", (SHORT)UshortAt(event->data + 6)); EmitNamed("device-null", event->header.hDevice == NULL);
+        Emit("\r\n");
+        sumX += LongAt(event->data + 12);
+        sumY += LongAt(event->data + 16);
+    }
+    Emit("RAWINPUT: LISTENED"); EmitNamed("events", (LONG)g_eventCount); EmitNamed("sum-x", sumX);
+    EmitNamed("sum-y", sumY); Emit("\r\n");
+}
+
 static int RunChecks(void)
 {
     static const WCHAR className[] = { 'R','a','w','I','n','p','u','t','T','e','s','t', 0 };
@@ -1158,6 +1325,11 @@ static int RunChecks(void)
     SetForegroundWindow(g_window);
     Pump(300);
 
+    if (ListeningSpeed() != 0) {
+        ListenToMouse(ListeningSpeed());
+        DestroyWindow(g_window);
+        return 0;
+    }
     CheckDeviceList();
     CheckDeviceInfo();
     CheckDeviceErrors();

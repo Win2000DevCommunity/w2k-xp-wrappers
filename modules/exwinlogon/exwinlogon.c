@@ -14,7 +14,9 @@
   depends on them (include/exsession.h has the whole story).
 
   It also makes the power button shut down as Windows XP's does -- asking the
-  programs first -- in exwinlogon_power.c.
+  programs first -- in exwinlogon_power.c, and lets a machine outside a domain
+  log on without waiting for the network, as Windows XP does, in
+  exwinlogon_startup.c.
 
   WHAT
   ----
@@ -123,7 +125,8 @@ VOID WINAPI ExWinlogonUnlock(WLX_NOTIFICATION_INFO_ *information)
 }
 
 /*===========================================================================
-  DllEntry -- nothing to set up: every handler is self-contained.
+  DllEntry -- nothing to set up: every handler is self-contained, and ExCompat
+  calls ExWinlogonStartup itself.
 ===========================================================================*/
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {

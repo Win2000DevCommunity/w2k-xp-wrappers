@@ -134,6 +134,7 @@ typedef struct {
     LONG  firstQueued;      /* its QUEUED slots in posting order */
     LONG  lastQueued;
     LONG  retrieved;        /* the slot of the WM_INPUT it removed last */
+    BOOL  newInput;         /* raw input was posted since the thread last looked at its queue */
 } EXRAW_THREAD;
 
 static EXRAW_THREAD *g_threads;
@@ -298,7 +299,8 @@ BOOL ExRawPostInput(HWND window, WPARAM inputCode, DWORD type, HANDLE device, co
     /* posted with the lock held, so the slot is complete before the
        receiver can see the message (PostMessageW never calls back) */
     posted = PostMessageW(window, WM_INPUT_, inputCode, (LPARAM)HandleOfSlot(index));
-    if (!posted) DiscardSlot(index);
+    if (posted) thread->newInput = TRUE;
+    else DiscardSlot(index);
     ExRawUnlock();
     return posted;
 }
@@ -430,13 +432,15 @@ static LRESULT CALLBACK MessageHookProcedure(INT code, WPARAM removeFlag, LPARAM
 
     result = CallNextHookEx(NULL, code, removeFlag, lParam);
 
-    if (code == HC_ACTION_ && message != NULL && removing) {
-        /* xxxRealInternalGetMessage: free the previous WM_INPUT's record,
+    if (code == HC_ACTION_ && message != NULL) {
+        /* xxxRealInternalGetMessage: what has arrived is known now; when the
+           message leaves the queue, free the previous WM_INPUT's record and
            remember this one */
         EXRAW_THREAD *thread;
         ExRawLock();
         thread = FindThread(GetCurrentThreadId());
-        if (thread != NULL) {
+        if (thread != NULL) thread->newInput = FALSE;
+        if (thread != NULL && removing) {
             if (thread->retrieved != NO_SLOT) {
                 LONG previous = thread->retrieved;
                 thread->retrieved = NO_SLOT;
@@ -552,6 +556,38 @@ UINT WINAPI ExUserGetRawInputBuffer(RAWINPUT *pData, PUINT pcbSize, UINT cbSizeH
     if (output == NULL) return 0;
     SetLastError(ERROR_INSUFFICIENT_BUFFER);
     return (UINT)-1;
+}
+
+/*---------------------------------------------------------------------------
+  What waits for the calling thread (exuser_rawqueue.c).
+---------------------------------------------------------------------------*/
+BOOL ExRawInputWaits(void)
+{
+    EXRAW_THREAD *thread;
+    BOOL waits;
+    ExRawLock();
+    thread = FindThread(GetCurrentThreadId());
+    waits = thread != NULL && thread->firstQueued != NO_SLOT;
+    ExRawUnlock();
+    return waits;
+}
+
+/* _GetQueueStatus for one kind of input: the bit in the low word when raw
+   input arrived since the thread last asked or looked, in the high word when
+   some is waiting. */
+DWORD ExRawQueueStatus(WORD statusBit)
+{
+    EXRAW_THREAD *thread;
+    DWORD status = 0;
+    ExRawLock();
+    thread = FindThread(GetCurrentThreadId());
+    if (thread != NULL) {
+        if (thread->newInput) status |= statusBit;
+        if (thread->firstQueued != NO_SLOT) status |= (DWORD)statusBit << 16;
+        thread->newInput = FALSE;
+    }
+    ExRawUnlock();
+    return status;
 }
 
 /*===========================================================================

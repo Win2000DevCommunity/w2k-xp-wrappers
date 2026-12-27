@@ -24,6 +24,15 @@ EXPORTS
     GetRawInputData=ExUserGetRawInputData
     GetRawInputBuffer=ExUserGetRawInputBuffer
     DefRawInputProc=ExUserDefRawInputProc
+    ; --- ... and its queue status QS_RAWINPUT, part of every "all input" and
+    ;     "input only" of a program built for Windows XP (exuser_rawqueue.c).
+    ;     Repointed here by the augmented user32.dll, Windows 2000's routines
+    ;     kept at ordinal-only aliases (exuser_native.h) ---
+    GetQueueStatus=ExUserGetQueueStatus
+    PeekMessageW=ExUserPeekMessageW
+    PeekMessageA=ExUserPeekMessageA
+    MsgWaitForMultipleObjects=ExUserMsgWaitForMultipleObjects
+    MsgWaitForMultipleObjectsEx=ExUserMsgWaitForMultipleObjectsEx
     ; --- imm32.dll's Windows XP switch for the Text Services Framework
     ;     (exuser_textservices.c; Google Chrome calls it at start-up) ---
     ImmDisableTextFrameService=ExUserImmDisableTextFrameService

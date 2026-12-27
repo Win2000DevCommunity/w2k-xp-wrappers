@@ -1361,6 +1361,12 @@ SELF_CHECKED_EXPORTS = {"WS2_32.DLL": (
 #    whose AND mask is empty -- Windows 2000 drew every transparent pixel of
 #    them black (Adobe Photoshop CS4's tool cursors were black squares); the
 #    icon is made with the mask the alpha channel implies.
+#  * GetQueueStatus, PeekMessageW/A and MsgWaitForMultipleObjects(Ex)
+#    (modules/exuser/exuser_rawqueue.c): Windows XP's queue status
+#    QS_RAWINPUT, part of the QS_ALLINPUT and PM_QS_INPUT of every program
+#    built for Windows XP. Windows 2000 refuses the bit in the first two --
+#    such a program's message loop never sees a message -- and never wakes for
+#    it in the others.
 # The ORDER is a contract with EX_NATIVE_USER32_ROUTINE in
 # modules/exuser/exuser_native.h: the original of entry N stays reachable at
 # ordinal USER32_FIRST_ALIAS + N. Never reorder; append only.
@@ -1387,7 +1393,10 @@ USER32_REDIRECTS = ("SetLayeredWindowAttributes",
                     "CreateDialogIndirectParamAorW",
                     "DialogBoxParamW", "DialogBoxParamA",
                     "DialogBoxIndirectParamW", "DialogBoxIndirectParamA",
-                    "DialogBoxIndirectParamAorW")
+                    "DialogBoxIndirectParamAorW",
+                    # Windows XP's queue status QS_RAWINPUT (exuser_rawqueue.c)
+                    "GetQueueStatus", "PeekMessageW", "PeekMessageA",
+                    "MsgWaitForMultipleObjects", "MsgWaitForMultipleObjectsEx")
 
 # shell32's two ways to the shell's folder objects, repointed at ExShell
 # (modules/exshell/exshell_attributes.c), which on the first call -- before

@@ -66,6 +66,8 @@
  *       layer (see "Side-by-Side for every process" below), loaded on demand by
  *       name: an absent ExKernel leaves the process exactly as it was, and the
  *       session/security processes (winlogon, lsass, smss, csrss) are skipped.
+ *       In winlogon it starts ExWrapper's own part of winlogon instead
+ *       (ExcStartWinlogonPart), loaded by name in the same way.
  *
  * REGISTRY SCHEMA (both are read; the first that matches wins)
  *   1. ExWrapper's own, explicit, numeric store -- what ExCompatCfg writes:
@@ -531,6 +533,15 @@ static void ExcGatherImageContext(EXC_IMAGE_CONTEXT *ctx)
     ctx->baseName = &ctx->imagePath[baseStart];
     if (ctx->baseName[0] == 0) return;
     ctx->valid = TRUE;
+}
+
+/* TRUE when this process runs the program of that file name (lower case). */
+static BOOL ExcImageIsNamed(const EXC_IMAGE_CONTEXT *ctx, const char *name)
+{
+    const WCHAR *base = ctx->baseName;
+    if (!ctx->valid) return FALSE;
+    while (*name != 0 && ExcLowerW(*base) == (WCHAR)(unsigned char)*name) { name++; base++; }
+    return *name == 0 && *base == 0;
 }
 
 /*
@@ -2075,12 +2086,7 @@ static BYTE             g_ntCreateFileTrampoline[16];
  */
 static BOOL ExcProcessIsMofcomp(const EXC_IMAGE_CONTEXT *ctx)
 {
-    static const WCHAR kMofcomp[] = { 'm','o','f','c','o','m','p','.','e','x','e', 0 };
-    ULONG i;
-    if (!ctx->valid) return FALSE;
-    for (i = 0; kMofcomp[i] != 0; i++)
-        if (ExcLowerW(ctx->baseName[i]) != kMofcomp[i]) return FALSE;
-    return (ctx->baseName[i] == 0);        /* exact length: not "mofcompX.exe" etc. */
+    return ExcImageIsNamed(ctx, "mofcomp.exe");
 }
 
 /*
@@ -2270,18 +2276,37 @@ static void ExcInstallMofRenderingHook(void)
 ===========================================================================*/
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR fileName);
 
+static const char kExcWinlogonImage[] = "winlogon.exe";
+
 static BOOL ExcIsSessionCriticalProcess(const EXC_IMAGE_CONTEXT *ctx)
 {
-    static const char *const kSessionProcesses[] = { "winlogon.exe", "lsass.exe", "smss.exe", "csrss.exe" };
+    static const char *const kSessionProcesses[] = { kExcWinlogonImage, "lsass.exe", "smss.exe", "csrss.exe" };
     ULONG i;
     if (!ctx->valid) return TRUE;                   /* unknown image: stay out of it */
-    for (i = 0; i < sizeof(kSessionProcesses) / sizeof(kSessionProcesses[0]); i++) {
-        const char *name = kSessionProcesses[i];
-        const WCHAR *base = ctx->baseName;
-        while (*name != 0 && ExcLowerW(*base) == (WCHAR)(unsigned char)*name) { name++; base++; }
-        if (*name == 0 && *base == 0) return TRUE;
-    }
+    for (i = 0; i < sizeof(kSessionProcesses) / sizeof(kSessionProcesses[0]); i++)
+        if (ExcImageIsNamed(ctx, kSessionProcesses[i])) return TRUE;
     return FALSE;
+}
+
+/* winlogon.exe: ExWrapper's own part of winlogon, ExWinlogon.dll, is a
+   notification package, which Windows 2000's winlogon loads only for its first
+   event -- too late for what has to be in place before its own code runs
+   (Windows XP's rule for the wait for the network before the first logon,
+   modules/exwinlogon/exwinlogon_startup.c). ExCompat, in winlogon from the
+   start, loads it and calls its start routine; it stays loaded, as winlogon
+   keeps its packages. Without the DLL winlogon is Windows 2000's own. */
+static void ExcStartWinlogonPart(const EXC_IMAGE_CONTEXT *ctx)
+{
+    static const WCHAR kExWinlogon[] = { 'E','x','W','i','n','l','o','g','o','n','.','d','l','l', 0 };
+    typedef void (WINAPI *PFN_ExWinlogonStartup)(void);
+    PFN_ExWinlogonStartup startWinlogonPart;
+    HMODULE exWinlogon;
+
+    if (!ExcImageIsNamed(ctx, kExcWinlogonImage)) return;
+    exWinlogon = LoadLibraryW(kExWinlogon);
+    if (exWinlogon == NULL) return;
+    startWinlogonPart = (PFN_ExWinlogonStartup)GetProcAddress(exWinlogon, "ExWinlogonStartup");
+    if (startWinlogonPart != NULL) startWinlogonPart();
 }
 
 static void ExcInitializeSideBySide(const EXC_IMAGE_CONTEXT *ctx)
@@ -2437,6 +2462,9 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         /* Side-by-Side (the XP activation-context loader behaviour) for this
            process and the children it starts. */
         ExcInitializeSideBySide(&g_ctx);
+
+        /* winlogon.exe only: ExWrapper's part of winlogon. */
+        ExcStartWinlogonPart(&g_ctx);
     }
     /* Always succeed: ExCompat must never prevent a host process from loading. */
     return TRUE;

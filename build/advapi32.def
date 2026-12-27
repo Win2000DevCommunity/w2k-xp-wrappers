@@ -115,6 +115,7 @@ RegCreateKeyExA@36
 RegQueryInfoKeyA@48
 StartServiceW@12
 QueryServiceStatus@8
+EnumServicesStatusW@32
 RegisterServiceCtrlHandlerExW@12
 GetKernelObjectSecurity@20
 MD4Init@4
