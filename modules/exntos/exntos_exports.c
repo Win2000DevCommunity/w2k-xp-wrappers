@@ -887,7 +887,7 @@ EXN_SYSTEM_MODULES *ExnTakeSystemModules(ULONG poolTag)
 
 /* Whether a loaded module's file name (the list's FullPathName from
    OffsetToFileName on) is `fileName`, ASCII case ignored. */
-static BOOLEAN IsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileName)
+BOOLEAN ExnIsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileName)
 {
     const UCHAR *name;
     ULONG index;
@@ -986,8 +986,8 @@ static void __stdcall RecordWithheldExportsLater(PVOID parameter)
    kernel loads (processId 0, IMAGE_INFO's SystemModeImage set), inside
    MmLoadSystemImage, after the image is mapped and its own imports bound,
    before the driver that asked for it is bound -- see WHEN. Of interest:
-   every kernel-mode image built for Windows XP (exntos_imports.c) and the
-   driver libraries (their names added). */
+   every kernel-mode image built for Windows XP (exntos_imports.c), two of
+   Windows 2000's own drivers and the driver libraries (their names added). */
 static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE processId, EXN_IMAGE_INFO *imageInfo)
 {
     EXN_MODULE_EXPORTS library;
@@ -1003,6 +1003,11 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
        DriverEntry reads them (exntos_drivercompat.c). */
     ExnApplyDriverSettings(fullImageName, imageInfo->ImageBase, imageInfo->ImageSize);
     if (fullImageName == NULL || fullImageName->Buffer == NULL) return;
+    /* Windows XP's quick search for the drives of an IDE channel
+       (exntos_idesearch.c), when the machine starts from another disk: else
+       the OS loader has loaded the driver. */
+    if (PathNamesFile(fullImageName, EXN_IDE_CHANNEL_DRIVER))
+        ExnBindIdeChannelDriver(imageInfo->ImageBase, imageInfo->ImageSize);
     /* Windows XP's steps in a change of the desktop's displays
        (exntos_displaychange.c). */
     if (PathNamesFile(fullImageName, "win32k.sys")) ExnBindWindowManager(imageInfo->ImageBase, imageInfo->ImageSize);
@@ -1041,13 +1046,13 @@ void ExnPublishKernelExports(void)
     for (libraryIndex = 0; libraryIndex < LIBRARY_COUNT; libraryIndex++) {
         haveLibrary[libraryIndex] = FALSE;
         for (index = 0; index < list->NumberOfModules && !haveLibrary[libraryIndex]; index++) {
-            if (!IsModuleNamed(&list->Modules[index], g_libraries[libraryIndex].FileName)) continue;
+            if (!ExnIsModuleNamed(&list->Modules[index], g_libraries[libraryIndex].FileName)) continue;
             haveLibrary[libraryIndex] = OpenModuleExports((UCHAR *)list->Modules[index].ImageBase,
                                                           list->Modules[index].ImageSize, &libraries[libraryIndex]);
         }
     }
     for (index = 0; index < list->NumberOfModules; index++)
-        if (IsModuleNamed(&list->Modules[index], "win32k.sys")) ExnWindowManagerIsLoaded();
+        if (ExnIsModuleNamed(&list->Modules[index], "win32k.sys")) ExnWindowManagerIsLoaded();
     ExFreePool(list);
 
     /* Both or neither: a driver built for Windows XP that finds only half of

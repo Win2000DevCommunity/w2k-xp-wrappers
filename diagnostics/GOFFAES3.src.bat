@@ -414,6 +414,11 @@ rem     ExUser: every mouse watched and named, wrong requests, many listeners,
 rem     threads at once
 if exist %SRC%\RAWPTR.EXE %SRC%\RAWPTR.EXE
 if exist %SRC%\RAWPTR.EXE echo GAES3-RAWPTR-RC=%errorlevel% >COM1
+rem     Windows XP's quick search for the drives of an IDE channel, given to
+rem     Windows 2000's atapi.sys by ExNtos.sys: every channel searched again and
+rem     timed, then searches for 20 seconds while two threads compare files
+if exist %SRC%\IDESRCHT.EXE %SRC%\IDESRCHT.EXE 20
+if exist %SRC%\IDESRCHT.EXE echo GAES3-IDESRCH-RC=%errorlevel% >COM1
 rem     Windows XP's credential prompt (credui.dll, from the xpsys payload)
 rem     and the Credential Manager helpers it imports from the installed
 rem     advapi32.dll (-> ExAdvapi); Outlook and SharePoint Workspace load it

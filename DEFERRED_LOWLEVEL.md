@@ -1800,6 +1800,79 @@ same answers as XP SP3 for every check both run, plus the seven Nt names). The u
 uninstalled with the installed uninstaller (rc 0, "ExWrapper was removed") and restarted: Windows 2000 started and
 logged on, ExNtos.sys and %ProgramFiles%\ExWrapper were gone.
 
+### A32. IDE drives that are not there: Windows XP's search of an IDE channel -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-27)
+Windows 2000 spent most of the time between the boot loader and its first program waiting for hard disks and CD-ROM
+drives that the machine does not have: 9.6 seconds with a disk on one IDE channel and a CD-ROM drive on the other, with
+ExWrapper and without it. Windows XP needs 1 to 2 for the same. Found by asking, every few milliseconds of the start and
+without a debugger, what the kernel's first thread waits for (its stack, read through the emulator's monitor; machine
+time, as in "The logon waits only for what it needs" below): the port driver atapi.sys, once per channel.
+
+**What it waits for.** An IDE channel takes two drives. The driver asks both for their IDENTIFY data; a slave that is
+not there does not answer, and only time tells. Windows 2000's atapi.sys (5.0.2195.6699) and Windows XP SP3's
+(5.1.2600.5512, read with its public symbols) are the same driver with three differences, each worth a second or two of the
+driver's own once-a-second clock (IdePortTickHandler):
+
+| Step of a search with no slave | Windows 2000 | Windows XP SP3 |
+|---|---|---|
+| "is the channel empty?" (IdePortChannelEmptyQuick) | always answered with the next second | at once when the drive is ready |
+| the slave's IDENTIFY (AtapiDetectDevice) | 3 seconds | 3 seconds once, then 1: SlaveDeviceDetectionTimeout in the channel's registry key |
+| after the time limit (IdeTimeoutSynchronized) | the channel is held for a second, as after a reset | nothing was reset, no hold |
+
+An administrator can give Windows XP other limits with the same registry value and MasterDeviceDetectionTimeout (the
+master has 10 seconds), and in Safe Mode every drive has its full time.
+
+**What ExNtos.sys does** (`modules/exntos/exntos_idesearch.c`). The driver itself is not changed, on the disk or in
+memory. Seven entries of its import address table lead to ExNtos.sys, set before the driver runs for the first time:
+IoInitializeTimer shows the driver's once-a-second routine, IoQueueWorkItem the beginning of a search (which the driver
+runs on a worker thread), IofCallDriver its commands, and in KeWaitForSingleObject, where the search waits for one of the
+two commands of the table, the once-a-second routine is called where Windows XP would not wait any longer -- a second
+passes for the driver, and it does what it always does then. RtlQueryRegistryValues and RtlWriteRegistryValue show the
+channel's registry key, where Windows XP's two values are read and the slave's is learned; KeStallExecutionProcessor tells
+that a drive was busy, and then Windows 2000's patience stays. Only documented structures are used (IRP,
+SCSI_REQUEST_BLOCK, DEVICE_OBJECT), nothing of the driver's own data, so any build of Windows 2000's atapi.sys is served;
+the copy that writes crash dumps and the hibernation file (dump_atapi.sys) is left alone, and so is an atapi.sys built for
+Windows XP, which has all this itself.
+
+It is more careful than Windows XP in two places. Windows XP's "1 second" ends with the next tick of the driver's clock, so
+that it is anything between nothing and a second; here the drive always has the whole second. And Windows XP keeps the
+short limit for good; here it is taken back as soon as a slave answers, or is still busy when its time is up, so that a
+drive that is there always has its three seconds.
+
+In Safe Mode (without networking) nothing is replaced: should a machine ever have trouble with its drives, Safe Mode
+starts with Windows 2000's own search. Setup learns for the restart it asks for (exwrapsetup.c Section 10g): where Windows
+2000's own record of its last search (MasterDeviceType, SlaveDeviceType) says "a master, no slave", it writes the value the
+driver would write after the next search. The uninstall takes the learned values away.
+
+**Measured** in machine time, the wait for drives before the first program (QEMU's IDE controller; a real one behaves the
+same, the time is the driver's own clock):
+
+| Drives of the two channels | Windows 2000 | first start with ExWrapper | every later start |
+|---|---|---|---|
+| a disk on the first, a CD-ROM drive on the second | 9.6 s | 5.6 s | **2.1 s** |
+| two disks on the first, a CD-ROM drive on the second | -- | -- | **1.0 s** |
+
+The first program (smss.exe) is then waited for after 5 seconds instead of 13. After Setup the first start is as quick as
+the later ones. `test/idesearchtest.c` (IDESRCHT.EXE) searches every channel of the running machine again and times it:
+
+| Milliseconds of one search | Windows XP SP3 | Windows 2000 with ExWrapper | Windows 2000 (its own driver's pace) |
+|---|---|---|---|
+| slave missing, nothing learned yet | 2140 | 2344 to 3015 | 4578 to 4750 |
+| slave missing, learned | 828 | 1015 | 4828 |
+| limit 2 seconds given by the administrator | 1906 | 2016 | 4922 |
+| master and slave there | 32 | 47 to 62 | -- |
+**Tested** with every arrangement of drives the emulator has: a disk alone on a channel, two disks, a disk and a CD-ROM
+drive as its slave, a CD-ROM drive as master, as the only drive and as slave without a master, an empty channel, four
+drives. In each, the drives found are the same before and after; the learned value of a slave that is there is gone; and
+searches of both channels for 20 to 60 seconds, the system disk's among them, while two threads write files past the cache,
+read them back and compare them, change nothing. The same after hibernation, with Driver Verifier watching ExNtos.sys (special
+pool, IRQL checks, I/O verification) and in the acceptance run. When Driver Verifier watches atapi.sys itself, the driver's
+imports lead to the verifier; ExNtos.sys then finds none of its seven, changes nothing, and the search takes Windows 2000's
+time. In Safe Mode the import table was read in the running machine: untouched.
+IDESRCHT passes 14 of 14 on two processors, on a machine the package was installed on over an older one, and 11 of 11 in
+upgrade acceptance #122, where every other test's result is that of #121.
+A user's machine can tell how long its driver looked for drives: `test/logonrecorder.c` (LOGONREC.EXE) writes the
+driver's own measurement (FirstBusScanTimeInMs below HARDWARE\DEVICEMAP\Scsi) into its report.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
@@ -4965,7 +5038,7 @@ policy in the foreground, the case in which Windows XP waits, too. The time limi
 Safe Mode the service controller looks services up by their own name, so SamSs's group changes nothing there. Services go on starting while the user logs on, as on Windows XP. A persistent network drive on a file server is
 connected when the first program of the Run key looks (two logons of two): winlogon's WNetRestoreConnection waits for the
 Workstation service itself, so only a user who has such drives waits for the network, and only for them.
-Upgrade acceptance #121 ran with all of this and with the event trace service of the next section; its uninstall check,
+Upgrade acceptance #122 ran with all of this and with the event trace service of the next section; its uninstall check,
 which compares SamSs, the Wmi service and the service controller's list with the reference machine, is clean. On the
 machine with Office 2010 and a sound card the logon still brings winmm's list of MIDI devices up to date: its entry, marked
 before a start, was written anew by the logon, as with Windows 2000's own order.

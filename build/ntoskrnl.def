@@ -184,3 +184,7 @@ IoAcquireRemoveLockEx@20
 IoReleaseRemoveLockEx@12
 IoReleaseRemoveLockAndWaitEx@12
 RtlEqualUnicodeString@12
+; The search for the drives of an IDE channel (exntos_idesearch.c)
+InitSafeBootMode DATA
+IoInitializeTimer@12
+IoQueueWorkItem@16

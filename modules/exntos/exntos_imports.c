@@ -33,6 +33,10 @@
  * Each part tells one of its drivers by an import only that driver has
  * (ExnImageImports) and names the replacements (ExnReplaceImports).
  *
+ * One of Windows 2000's own drivers is bound the same way, by its name:
+ * atapi.sys, whose search for IDE drives waits seconds longer than Windows
+ * XP's (exntos_idesearch.c).
+ *
  * WHEN
  * ----
  * From the load-image notification for every driver the kernel loads
@@ -221,7 +225,10 @@ void ExnBindLoadedXpDrivers(void)
     EXN_SYSTEM_MODULES *list = ExnTakeSystemModules(IMPORTS_POOL_TAG);
     ULONG index;
     if (list == NULL) return;
-    for (index = 0; index < list->NumberOfModules; index++)
-        ExnBindXpDriverImage(list->Modules[index].ImageBase, list->Modules[index].ImageSize);
+    for (index = 0; index < list->NumberOfModules; index++) {
+        const EXN_SYSTEM_MODULE *module = &list->Modules[index];
+        ExnBindXpDriverImage(module->ImageBase, module->ImageSize);
+        if (ExnIsModuleNamed(module, EXN_IDE_CHANNEL_DRIVER)) ExnBindIdeChannelDriver(module->ImageBase, module->ImageSize);
+    }
     ExFreePool(list);
 }

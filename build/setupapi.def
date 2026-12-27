@@ -45,3 +45,9 @@ EXPORTS
     CM_Get_DevNode_Status@16
     CM_Setup_DevNode@8
 SetupDiCreateDevRegKeyW@28
+; For test/idesearchtest.c (IDESRCHT.EXE): the IDE channels searched again,
+; and the drives found on them.
+    CM_Reenumerate_DevNode@8
+    CM_Get_Child@12
+    CM_Get_Sibling@12
+    CM_Get_Device_IDW@16

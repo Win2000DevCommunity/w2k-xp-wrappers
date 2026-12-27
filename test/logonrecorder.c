@@ -26,6 +26,8 @@
   for EXPLORER_LIMIT_SECONDS after Explorer's start or RECORDING_LIMIT_SECONDS
   in all:
 
+    IDE channel     (Windows 2000) how long the driver of each IDE channel
+                    looked for the channel's drives, before all of this;
     process + / -   every process that starts or ends, with the processor
                     time it used (SystemProcessInformation, ten times a
                     second);
@@ -931,6 +933,34 @@ static WITH_A_LINE VOID DescribeMachine(void)
     EndLine(&line);
 }
 
+/* How long the driver of every IDE channel looked for its drives before the
+   first program started: Windows 2000's atapi.sys writes it down (Windows
+   XP's does not). A drive that is not there is what it waits for. */
+#define MOST_DISK_PORTS 16
+static WITH_A_LINE VOID DescribeDriveSearches(void)
+{
+    static const WCHAR ports[] = L"HARDWARE\\DEVICEMAP\\Scsi\\Scsi Port ";
+    WCHAR path[sizeof(ports) / sizeof(ports[0]) + 2];
+    DWORD port, position, milliseconds, bytes, type;
+    HANDLE key;
+    LINE line;
+    for (port = 0; port < MOST_DISK_PORTS; port++) {
+        for (position = 0; ports[position] != 0; position++) path[position] = ports[position];
+        if (port >= 10) path[position++] = L'1';
+        path[position++] = (WCHAR)(L'0' + port % 10);
+        path[position] = 0;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, path, 0, KEY_READ_, &key) != 0) continue;
+        bytes = sizeof(milliseconds);
+        if (RegQueryValueExW(key, L"FirstBusScanTimeInMs", NULL, &type, (BYTE *)&milliseconds, &bytes) == 0) {
+            line.length = 0;
+            Put(&line, "IDE channel (Scsi Port "); PutUnsigned(&line, port); Put(&line, "): its drives were looked for in ");
+            PutUnsigned(&line, milliseconds); Put(&line, " ms.");
+            EndLine(&line);
+        }
+        RegCloseKey(key);
+    }
+}
+
 static WITH_A_LINE VOID Record(void)
 {
     BYTE *list = (BYTE *)VirtualAlloc(NULL, PROCESS_LIST_BYTES, MEM_COMMIT_RESERVE_, PAGE_READWRITE_);
@@ -941,6 +971,7 @@ static WITH_A_LINE VOID Record(void)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST_);     /* a busy machine is what is being recorded */
     EnableDebugPrivilege();
     DescribeMachine();
+    DescribeDriveSearches();
     BeginTimedLine(&line, Now(), "the recording begins"); EndLine(&line);
     CloseHandle(CreateThread(NULL, 0, WatchServices, NULL, 0, &threadId));
     CloseHandle(CreateThread(NULL, 0, WatchScreen, NULL, 0, &threadId));

@@ -48,6 +48,9 @@
  *   exntos_imports.c  the drivers built for Windows XP bound, in memory, to
  *                     Windows XP's routine where Windows 2000's routine of
  *                     the same name does something else
+ *   exntos_idesearch.c Windows XP's quick search for the drives of an IDE
+ *                     channel, for Windows 2000's atapi.sys: a start without
+ *                     seconds of waiting for drives that are not there
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -936,6 +939,8 @@ typedef struct _EXN_SYSTEM_MODULES {
 /* The list in paged pool tagged `poolTag` (ExFreePool it), or NULL
    (exntos_exports.c). */
 EXN_SYSTEM_MODULES *ExnTakeSystemModules(ULONG poolTag);
+/* Whether a module's file has the name `fileName` (in lower case). */
+BOOLEAN ExnIsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileName);
 
 /* Reading a loaded module's own code (exntos_codecheck.c, PASSIVE_LEVEL). */
 typedef struct _EXN_CODE_IMAGE {            /* the module in memory                          */
@@ -1015,6 +1020,12 @@ ULONG   ExnBindXpWmiProvider(PVOID imageBase, ULONG imageSize);         /* exnto
 ULONG   ExnBindXpStartIo(PVOID imageBase, ULONG imageSize);             /* exntos_startio.c     */
 ULONG   ExnBindXpHidMinidriver(PVOID imageBase, ULONG imageSize);       /* exntos_hidclass.c    */
 ULONG   ExnBindXpVideoMiniport(PVOID imageBase, ULONG imageSize);       /* exntos_dualview.c    */
+
+/* Windows XP's quick search for the drives of an IDE channel, given to
+   Windows 2000's port driver (exntos_idesearch.c): called when that driver is
+   loaded, before it runs. */
+#define EXN_IDE_CHANNEL_DRIVER  "atapi.sys"
+void    ExnBindIdeChannelDriver(PVOID imageBase, ULONG imageSize);
 
 /* A change of the desktop's displays with DualView: win32k.sys's side of it
    (exntos_displaychange.c; everything at PASSIVE_LEVEL) ... */

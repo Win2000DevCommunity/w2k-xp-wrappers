@@ -4923,6 +4923,15 @@ static void RemoveNetworkLocationAwareness(void)
   OS loader starts boot drivers itself, before the service control manager
   deletes a service marked for deletion, so without that the restart would
   load it once more and keep its file from being deleted.
+
+  As Windows XP's atapi.sys, the driver remembers in the registry key of an
+  IDE channel that the channel has no second drive (exntos_idesearch.c:
+  SlaveDeviceDetectionTimeout = 1). The next start would learn it; Setup
+  writes it at once where Windows 2000's own record of its last search
+  (MasterDeviceType, SlaveDeviceType) says the same, so that the restart it
+  asks for is a quick one already. Windows 2000 never reads the value; the
+  uninstall takes it away from every channel. Another number was put there by
+  somebody else and stays.
 ===========================================================================*/
 #define EXNTOS_SERVICE_NAME         L"ExNtos"
 #define EXNTOS_DISPLAY_NAME         L"ExWrapper kernel additions"
@@ -4947,6 +4956,12 @@ static void RemoveNetworkLocationAwareness(void)
 #define SERVICE_STOPPED_            0x00000001UL
 #define SERVICE_RUNNING_            0x00000004UL
 #define ERROR_SERVICE_ALREADY_RUNNING_  1056UL
+
+/* The devices of the class "hard disk controllers" (GUID_DEVCLASS_HDC), the
+   IDE channels among them: one key each, named by a number. */
+#define DISK_CONTROLLERS_KEY        L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4D36E96A-E325-11CE-BFC1-08002BE10318}"
+#define SLAVE_DETECTION_VALUE       L"SlaveDeviceDetectionTimeout"
+#define SLAVE_DETECTION_LEARNED     1UL
 
 /* SERVICE_STATUS: dwServiceType, dwCurrentState, ... (seven DWORDs). */
 typedef struct { DWORD serviceType, currentState, controlsAccepted, win32ExitCode,
@@ -4999,6 +5014,49 @@ static BOOL KernelDriverServiceIsExWrappers(HANDLE service)
            config->lpBinaryPathName != 0 && WSameFileName(config->lpBinaryPathName, EXNTOS_IMAGE_PATH);
 }
 
+/* A device key's REG_DWORD value; FALSE when there is none. */
+static BOOL ReadDeviceDword(HKEY device, const WCHAR *valueName, DWORD *value)
+{
+    DWORD type = 0, size = sizeof(*value);
+    return RegQueryValueExW(device, valueName, 0, &type, (BYTE *)value, &size) == ERROR_SUCCESS && type == REG_DWORD;
+}
+
+/* The channel's last search found a master and no slave: the short limit
+   from the next start on, as the driver learns it itself. */
+static void LearnFromLastIdeSearch(HKEY device)
+{
+    DWORD masterType, slaveType, seconds;
+    if (ReadDeviceDword(device, L"MasterDeviceType", &masterType) && masterType != 0 &&
+        ReadDeviceDword(device, L"SlaveDeviceType", &slaveType) && slaveType == 0 &&
+        !ReadDeviceDword(device, SLAVE_DETECTION_VALUE, &seconds))
+        RegSetDword(device, SLAVE_DETECTION_VALUE, SLAVE_DETECTION_LEARNED);
+}
+
+static void ForgetLearnedIdeTimeLimit(HKEY device)
+{
+    DWORD seconds;
+    if (ReadDeviceDword(device, SLAVE_DETECTION_VALUE, &seconds) && seconds == SLAVE_DETECTION_LEARNED)
+        RegDeleteValueW(device, SLAVE_DETECTION_VALUE);
+}
+
+/* The class's "Properties" key belongs to the system alone and is passed by,
+   as is every key that cannot be opened. */
+static void ForEachDiskController(void (*action)(HKEY device))
+{
+    WCHAR name[64];
+    HKEY devices, device;
+    DWORD index, length;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DISK_CONTROLLERS_KEY, 0, KEY_READ, &devices) != ERROR_SUCCESS) return;
+    for (index = 0; ; index++) {
+        length = sizeof(name) / sizeof(name[0]);
+        if (RegEnumKeyExW(devices, index, name, &length, 0, 0, 0, 0) != ERROR_SUCCESS) break;
+        if (RegOpenKeyExW(devices, name, 0, KEY_READ | KEY_WRITE, &device) != ERROR_SUCCESS) continue;
+        action(device);
+        RegCloseKey(device);
+    }
+    RegCloseKey(devices);
+}
+
 static void InstallKernelDriver(HKEY record)
 {
     static WCHAR source[520], mediaDrivers[520], target[520];
@@ -5041,6 +5099,7 @@ static void InstallKernelDriver(HKEY record)
         running = StartServiceW(service, 0, 0) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING_;
         TrustLog(running ? "kernel driver: ExNtos started" : "kernel driver: ExNtos could not be started");
         CloseServiceHandle(service);
+        ForEachDiskController(LearnFromLastIdeSearch);
     }
     CloseServiceHandle(manager);
     if (record) RegSetDword(record, L"KernelDriver", ours ? 1u : 0u);
@@ -5052,6 +5111,7 @@ static void RemoveKernelDriver(void)
     static WCHAR target[520];
     HANDLE manager, service;
     if (RegGetExWrapperDword(L"KernelDriver") != 1) return;
+    ForEachDiskController(ForgetLearnedIdeTimeLimit);
     manager = OpenSCManagerW(0, 0, SC_MANAGER_ALL_ACCESS_);
     if (manager != 0) {
         service = OpenServiceW(manager, EXNTOS_SERVICE_NAME, SERVICE_ALL_ACCESS_);

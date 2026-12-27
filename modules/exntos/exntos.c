@@ -114,6 +114,13 @@
  * same device (exntos_pointer.c). The mouse stacks are left alone until the
  * first such program asks.
  *
+ * IDE DRIVES THAT ARE NOT THERE
+ * -----------------------------
+ * Windows 2000's atapi.sys waits about five seconds per IDE channel for a
+ * second drive that is not there, at every start; Windows XP's remembers that
+ * nothing was there and waits one. The driver is given Windows XP's search,
+ * in memory, before it runs (exntos_idesearch.c).
+ *
  * THE SHARED POINTER COOKIE (DEFERRED_LOWLEVEL.md, A17)
  * ----------------------------------------------------
  * KUSER_SHARED_DATA.Cookie (0x7FFE0330), the cookie of ntdll's
@@ -330,7 +337,8 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnPublishKernelExports();              /* every name; the libraries' when the kernel loads
                                                them -- and, from its load-image notification,
                                                the binding of every later driver built for XP */
-    ExnBindLoadedXpDrivers();               /* the drivers built for Windows XP loaded so far */
+    ExnBindLoadedXpDrivers();               /* the drivers built for Windows XP loaded so far, and
+                                               Windows 2000's atapi.sys, which has not run yet */
     ExnStartPointerInput(driverObject);     /* Windows XP's raw mouse input: nothing until a program asks */
     ExnStartInformationDevice(driverObject);
     ExnStartXpQueryServices();              /* XP's information classes for the kernel's own callers too */

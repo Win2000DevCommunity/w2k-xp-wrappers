@@ -707,6 +707,16 @@ clang $CFLAGS ../test/rawpointertest.c -o rawpointertest.obj
 lld-link $LDEXE rawpointertest.obj kernel32.lib ntdll.lib /out:rawpointertest.exe
 PES="$PES rawpointertest.exe"
 
+echo "== idesearchtest.exe (on-target test of Windows XP's quick search for IDE drives, ExNtos.sys) =="
+# Windows 2000 + ExWrapper and Windows XP SP3: every IDE channel searched again
+# (CM_Reenumerate_DevNode) and timed -- without a slave three seconds once, one
+# from then on, an administrator's own limit kept; the drives found before and
+# after are the same. "IDESRCHT SECONDS": searches while two threads write and
+# compare files. "IDESRCH:" lines, console and COM1.
+clang $CFLAGS ../test/idesearchtest.c -o idesearchtest.obj
+lld-link $LDEXE idesearchtest.obj kernel32.lib advapi32.lib setupapi.lib /out:idesearchtest.exe
+PES="$PES idesearchtest.exe"
+
 echo "== launchtrace.exe (LTRACE: records how a program starts, process by process, under a small debugger) =="
 # A diagnostic, not a test: run as LTRACE [/log file] [/minutes n] <program>
 # on Windows 2000 + ExWrapper and on Windows XP SP3 and compare the two logs
@@ -1117,7 +1127,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_queryservices exntos_dbgprint exntos_knowndlls exntos_partition exntos_xpio \
               exntos_startio exntos_bugcheckreason exntos_cachemdl exntos_xpservices exntos_ndis exntos_videoprt \
               exntos_helpers exntos_codecheck exntos_imports exntos_hidclass exntos_dualview exntos_displaychange \
-              exntos_pointer"
+              exntos_pointer exntos_idesearch"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done

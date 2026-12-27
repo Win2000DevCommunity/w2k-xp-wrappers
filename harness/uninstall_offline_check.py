@@ -14,7 +14,9 @@ machine is not as Windows had it before ExWrapper:
       PendingFileRenameOperations / PendingFileRenameOperations2;
     * the ExW2kServiceAccountHost service is gone;
     * the ExNtos kernel driver's service (Windows XP's processor features,
-      modules/exntos/exntos.c) is gone;
+      modules/exntos/exntos.c) is gone, and so is what the driver has learned
+      about the machine's IDE channels (SlaveDeviceDetectionTimeout,
+      exntos_idesearch.c);
     * the event sources the install registers for Windows XP's faultrep.dll
       ("Application Error", "Application Hang", "System Error"; Windows 2000
       has none of them) are gone;
@@ -155,6 +157,8 @@ SERVICE_NAME = "ExW2kServiceAccountHost"
 # The kernel driver the install registers as a system-start service
 # (modules/exsetupgui/exwrapsetup.c, Section 10g).
 KERNEL_DRIVER_SERVICE_NAME = "ExNtos"
+# GUID_DEVCLASS_HDC, the class of the hard disk controllers and IDE channels.
+DISK_CONTROLLERS_CLASS = "{4D36E96A-E325-11CE-BFC1-08002BE10318}"
 LSA_PACKAGE = "exw2ksvc"
 XP_LOGON_SERVICE_GROUP = "localvalidation"      # Windows XP's load order group of SamSs, compared in lower case
 SERVICE_DEMAND_START = 3                        # how Windows 2000 starts its Wmi service
@@ -391,6 +395,19 @@ def logon_service_order(system_hive, control_set):
     return LogonServiceOrder(value_of(sam_service, "Group"), [name for name in dependencies if name],
                              value_of(trace_service, "Start"), value_of(trace_service, "Group"),
                              [name for name in groups if name])
+
+
+def slave_time_limits(system_hive, control_set):
+    """{device key's name: its SlaveDeviceDetectionTimeout} for the IDE
+    channels that have one. Windows 2000 has no such value; ExNtos.sys learns
+    it as Windows XP's atapi.sys does."""
+    devices = open_key(system_hive, control_set + "\\Control\\Class\\" + DISK_CONTROLLERS_CLASS)
+    limits = {}
+    for device in devices.subkeys() if devices is not None else []:
+        seconds = value_of(device, "SlaveDeviceDetectionTimeout")
+        if seconds is not None:
+            limits[device.name()] = seconds
+    return limits
 
 
 def key_values(hive, path):
@@ -688,6 +705,8 @@ def main():
             finding("LEFT: service %s" % SERVICE_NAME)
         if open_key(system_hive, control_set + "\\Services\\" + KERNEL_DRIVER_SERVICE_NAME) is not None:
             finding("LEFT: kernel driver service %s" % KERNEL_DRIVER_SERVICE_NAME)
+        for device, seconds in slave_time_limits(system_hive, control_set).items():
+            finding("LEFT: IDE channel %s has SlaveDeviceDetectionTimeout = %r" % (device, seconds))
         for source in FAULTREP_EVENT_SOURCES:
             if open_key(system_hive, control_set + "\\Services\\EventLog\\" + source) is not None:
                 finding("LEFT: event source %s" % source)

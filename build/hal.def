@@ -15,3 +15,5 @@ KeGetCurrentIrql@0
 ; (exntos_videoprt.c).
 KeQueryPerformanceCounter@4
 HalGetBusDataByOffset@24
+; The search for the drives of an IDE channel (exntos_idesearch.c).
+KeStallExecutionProcessor@4
