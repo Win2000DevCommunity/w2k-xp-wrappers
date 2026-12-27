@@ -77,6 +77,10 @@ typedef enum _EX_NATIVE_USER32_ROUTINE {
     ExNativePeekMessageA,
     ExNativeMsgWaitForMultipleObjects,
     ExNativeMsgWaitForMultipleObjectsEx,
+    ExNativeSetWindowsHookExW,                /* exuser_keyhook.c    */
+    ExNativeSetWindowsHookExA,
+    ExNativeUnhookWindowsHookEx,
+    ExNativeUnhookWindowsHook,
     ExNativeUser32RoutineCount
 } EX_NATIVE_USER32_ROUTINE;
 

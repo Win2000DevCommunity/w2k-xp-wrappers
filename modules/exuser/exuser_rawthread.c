@@ -39,25 +39,29 @@
   E1 1D 45, gives Windows XP two records (E1 1D with VK_PAUSE, then 45 with no
   virtual key); it gives two here as well.
 
-  Mouse: a button or wheel event becomes the RAWMOUSE of its MOUSE_INPUT_DATA
-  directly (with the physical button when the buttons are swapped, as the
-  hardware reports it). A movement reaches the hook as the point the cursor
-  is about to take, before the clip rectangle and the screen edges are
-  applied: the movement in screen pixels is that point less the cursor's
-  position before the event, and Windows 2000's pointer acceleration -- each
-  axis doubled past the first threshold, doubled again past the second at
-  acceleration level 2, then scaled by the speed setting -- is undone to
-  recover the counts the mouse reported (RIDEV_NOLEGACY applications, SDL's
-  relative mouse mode among them, rely on exactly this: it keeps working with
-  the cursor clipped to a 2x2 rectangle). Windows 2000 tells the hook whether
-  an event was injected but not which device produced it, nor whether a
-  device reported absolute coordinates: injected events carry no device, as
-  on Windows XP, and the others are attributed to the first device of their
-  kind in the device list and reported as relative movement.
+  Mouse: the RAWMOUSE of a real mouse is made from the mouse class driver's
+  record itself, as on Windows XP -- the counts it sent, whatever the pointer
+  speed, positions as positions, the mouse it came from, a movement and a
+  button of one packet as one record (exuser_rawpointer.c, ExNtos.sys). The
+  hook says when: win32k is processing the event now, and it reaches this
+  desktop.
+
+  What has no such record is rebuilt from the hook's data: an injected event
+  (SendInput), which carries no device, as on Windows XP; the one movement a
+  mouse may send before the driver sees it; and every event on a machine
+  whose driver is not running yet. A button or wheel event becomes the
+  RAWMOUSE of its MOUSE_INPUT_DATA directly (with the physical button when the
+  buttons are swapped, as the hardware reports it). A movement reaches the
+  hook as the point the cursor is about to take, before the clip rectangle and
+  the screen edges are applied: the movement in screen pixels is that point
+  less the cursor's position before the event, and Windows 2000's pointer
+  acceleration -- each axis doubled past the first threshold, doubled again
+  past the second at acceleration level 2, then scaled by the speed setting --
+  is undone to recover the counts (exact at the middle speed, in whole pixels
+  at others).
 ===========================================================================*/
 #include "exuser_rawinput.h"
 
-#define WH_KEYBOARD_LL_          13
 #define WH_MOUSE_LL_             14
 #define THREAD_PRIORITY_TIME_CRITICAL_ 15
 #define HC_ACTION_               0
@@ -326,9 +330,10 @@ static BOOL OnKeyboardEvent(UINT message, const EXRAW_KBDLLHOOKSTRUCT *key)
 
 static LRESULT CALLBACK KeyboardHookProcedure(INT code, WPARAM wParam, LPARAM lParam)
 {
-    LRESULT result = CallNextHookEx(NULL, code, wParam, lParam);
     /* a hook further down the chain that kept the key also keeps it from
-       raw input, as on Windows XP where the hooks run first */
+       raw input, as on Windows XP where the hooks run first -- unless Windows
+       XP would call none of them (exuser_keyhook.c) */
+    LRESULT result = code == HC_ACTION_ && ExRawKeyboardChainIsSkipped() ? 0 : CallNextHookEx(NULL, code, wParam, lParam);
     if (code == HC_ACTION_ && result == 0 && OnKeyboardEvent((UINT)wParam, (const EXRAW_KBDLLHOOKSTRUCT *)lParam))
         return 1;
     return result;
@@ -464,11 +469,44 @@ static VOID PrepareMouseNoLegacy(const EXRAW_FOREGROUND *foreground, EXRAW_POINT
     }
 }
 
+/* A record of a real mouse, to whoever Windows XP would give it. */
+static VOID DeliverMouseRecord(PVOID foreground, HANDLE device, const RAWMOUSE *mouse)
+{
+    DeliverLegacy((const EXRAW_FOREGROUND *)foreground, RIM_TYPEMOUSE, device, mouse, sizeof(*mouse));
+}
+
+/* The raw input of one event: the records of the mice that are due at it or,
+   where there is none to be had, the record rebuilt from the event itself.
+   buttonFlag: the button or the wheel (RI_MOUSE_...), 0 for a movement;
+   movementBase: where the cursor was before a movement. */
+static VOID DeliverMouseEvent(EXRAW_FOREGROUND *foreground, const EXRAW_MSLLHOOKSTRUCT *event, USHORT buttonFlag,
+                              const EXRAW_POINT *movementBase)
+{
+    HANDLE device = NULL;                    /* an injected event has none */
+    RAWMOUSE record;
+
+    if (!(event->flags & LLMHF_INJECTED_) &&
+        ExRawPointerDeliver(event->time, buttonFlag, DeliverMouseRecord, foreground, &device)) return;
+    ExRawZero(&record, sizeof(record));
+    record.usFlags = MOUSE_MOVE_RELATIVE;
+    record.ulExtraInformation = (ULONG)event->dwExtraInfo;
+    if (buttonFlag != 0) {
+        record.usButtonFlags = buttonFlag;
+        if (buttonFlag == RI_MOUSE_WHEEL) record.usButtonData = (USHORT)(event->mouseData >> 16);
+    } else {
+        EXRAW_MOUSE_SETTINGS settings;
+        ReadMouseSettings(&settings);
+        record.lLastX = UnaccelerateAxis(event->pt.x - movementBase->x, &settings);
+        record.lLastY = UnaccelerateAxis(event->pt.y - movementBase->y, &settings);
+    }
+    DeliverMouseRecord(foreground, device, &record);
+}
+
 static LRESULT CALLBACK MouseHookProcedure(INT code, WPARAM wParam, LPARAM lParam)
 {
     const EXRAW_MSLLHOOKSTRUCT *event = (const EXRAW_MSLLHOOKSTRUCT *)lParam;
     EXRAW_FOREGROUND foreground;
-    RAWMOUSE record;
+    EXRAW_POINT base;
     DWORD legacyFlags;
     LRESULT result;
     UINT message = (UINT)wParam;
@@ -478,17 +516,12 @@ static LRESULT CALLBACK MouseHookProcedure(INT code, WPARAM wParam, LPARAM lPara
     ExRawLock();
     legacyFlags = ExRawLegacyFlags();
     ExRawUnlock();
-    ExRawZero(&record, sizeof(record));
-    record.usFlags = MOUSE_MOVE_RELATIVE;
-    record.ulExtraInformation = (ULONG)event->dwExtraInfo;
 
     if (message != WM_MOUSEMOVE_) {
         /* a button or the wheel: Windows XP posts its raw input before the
            low-level hooks see it */
-        record.usButtonFlags = ButtonFlagsOf(message, event->mouseData);
-        if (message == 0x020A) record.usButtonData = (USHORT)(event->mouseData >> 16);
-        DeliverLegacy(&foreground, RIM_TYPEMOUSE, (event->flags & LLMHF_INJECTED_) ? NULL : PrimaryDevice(RIM_TYPEMOUSE),
-                      &record, sizeof(record));
+        USHORT buttonFlag = ButtonFlagsOf(message, event->mouseData);
+        if (buttonFlag != 0) DeliverMouseEvent(&foreground, event, buttonFlag, NULL);
         if (legacyFlags & EXRAW_LEGACY_MOUSE_NOLEGACY) {
             /* a button's message is held back from whichever window of this
                process receives it; the wheel's goes to the foreground */
@@ -508,17 +541,14 @@ static LRESULT CALLBACK MouseHookProcedure(INT code, WPARAM wParam, LPARAM lPara
         return result;
     }
 
-    /* a movement: after the hooks, unless one of them kept it */
+    /* a movement: its raw input follows the hooks. A hook that keeps the
+       movement keeps the cursor where it is, not the raw input: Windows XP
+       posts it from its mouse queue then (ProcessQueuedMouseEvents) */
     result = CallNextHookEx(NULL, code, wParam, lParam);
+    base = MovementBase();
+    DeliverMouseEvent(&foreground, event, 0, &base);
     if (result == 0) {
-        EXRAW_MOUSE_SETTINGS settings;
-        EXRAW_POINT base = MovementBase();
-        ReadMouseSettings(&settings);
-        record.lLastX = UnaccelerateAxis(event->pt.x - base.x, &settings);
-        record.lLastY = UnaccelerateAxis(event->pt.y - base.y, &settings);
         AdvanceCursorModel(base, event->pt);
-        DeliverLegacy(&foreground, RIM_TYPEMOUSE, (event->flags & LLMHF_INJECTED_) ? NULL : PrimaryDevice(RIM_TYPEMOUSE),
-                      &record, sizeof(record));
         if ((legacyFlags & EXRAW_LEGACY_MOUSE_NOLEGACY) && foreground.ours) {
             /* xxxMoveEventAbsolute leaves out zzzSetFMouseMoved: no
                mouse-move message reports this movement */
@@ -663,17 +693,19 @@ static VOID ApplyOnInputThread(void)
 
     if (wantKeyboard && g_keyboardHook == NULL) {
         ResetHotKeyTracking();
-        g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL_, KeyboardHookProcedure, g_exUserInstance, 0);
+        g_keyboardHook = ExRawInstallKeyboardHook(KeyboardHookProcedure);
     } else if (!wantKeyboard && g_keyboardHook != NULL) {
-        UnhookWindowsHookEx(g_keyboardHook);
+        ExUserUnhookWindowsHookEx(g_keyboardHook);
         g_keyboardHook = NULL;
     }
     if (wantMouse && g_mouseHook == NULL) {
         g_cursorModelValid = FALSE;
-        g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL_, MouseHookProcedure, g_exUserInstance, 0);
+        ExRawPointerListen(TRUE);
+        g_mouseHook = ExUserSetWindowsHookExW(WH_MOUSE_LL_, MouseHookProcedure, g_exUserInstance, 0);
     } else if (!wantMouse && g_mouseHook != NULL) {
-        UnhookWindowsHookEx(g_mouseHook);
+        ExUserUnhookWindowsHookEx(g_mouseHook);
         g_mouseHook = NULL;
+        ExRawPointerListen(FALSE);
     }
     UpdateHidReaders();
 }
@@ -706,6 +738,7 @@ static LRESULT CALLBACK NotificationWindowProcedure(HWND window, UINT message, W
 {
     if (message == WM_DEVICECHANGE_ && (wParam == DBT_DEVICEARRIVAL_ || wParam == DBT_DEVICEREMOVECOMPLETE_)) {
         UpdateHidReaders();          /* refreshes the device table first */
+        if (g_mouseHook != NULL) ExRawPointerListen(TRUE);       /* a new mouse, too */
         return 1;
     }
     return DefWindowProcW(window, message, wParam, lParam);

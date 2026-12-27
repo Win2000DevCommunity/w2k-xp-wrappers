@@ -102,6 +102,7 @@
  * it stops -- an answer no caller can use with that status).
  *============================================================================*/
 #include "exntos.h"
+#include "expointer.h"
 #include "exntos_layout.h"
 #include "exwmibridge.h"
 
@@ -676,20 +677,33 @@ static NTSTATUS CompleteRequestWithInformation(PVOID irp, NTSTATUS status, ULONG
     return status;
 }
 
+/* The driver object's dispatch routines get the requests of every device it
+   made: this one's, and those of the filters above the machine's mice
+   (exntos_pointer.c), which go there. */
 static NTSTATUS __stdcall DispatchCreateClose(PVOID deviceObject, PVOID irp)
 {
-    (void)deviceObject;
+    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
     return CompleteRequest(irp, STATUS_SUCCESS);
 }
 
 /* The last handle of a file object on the device closed: the WMI bridge
-   (exntos_wmi.c) ends if it was the bridge's. */
+   (exntos_wmi.c) ends if it was the bridge's, a listener to the mice stops
+   listening. */
 static NTSTATUS __stdcall DispatchCleanup(PVOID deviceObject, PVOID irp)
 {
     const UCHAR *stack = *(const UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION);
-    (void)deviceObject;
+    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
     ExnWmiBridgeFileClosed(*(PVOID *)(stack + STACK_FILE_OBJECT));
+    ExnPointerFileClosed(*(PVOID *)(stack + STACK_FILE_OBJECT));
     return CompleteRequest(irp, STATUS_SUCCESS);
+}
+
+/* What \Device\ExNtos does not serve ends as the I/O manager ends a request a
+   driver has no routine for; for a filter it goes on to the mouse. */
+static NTSTATUS __stdcall DispatchOther(PVOID deviceObject, PVOID irp)
+{
+    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
+    return CompleteRequest(irp, STATUS_INVALID_DEVICE_REQUEST);
 }
 
 static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
@@ -698,7 +712,7 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     const PVOID systemBuffer = *(PVOID *)((UCHAR *)irp + IRP_SYSTEM_BUFFER);
     ULONG inputLength = ReadUlong(stack, STACK_INPUT_BUFFER_LENGTH);
     EXNTOS_CALLER caller;
-    (void)deviceObject;
+    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
     caller.RequestorMode = *((CHAR *)irp + IRP_REQUESTOR_MODE);
     caller.ProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();      /* the caller's context */
     caller.DeviceFileObject = *(PVOID *)(stack + STACK_FILE_OBJECT);
@@ -714,6 +728,16 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         return ExnWmiBridgeDeviceControl(irp, ReadUlong(stack, STACK_IO_CONTROL_CODE), systemBuffer, inputLength,
                                          ReadUlong(stack, STACK_OUTPUT_BUFFER_LENGTH), caller.DeviceFileObject,
                                          caller.RequestorMode);
+    case IOCTL_EXPOINTER_START:
+    case IOCTL_EXPOINTER_READ:
+    case IOCTL_EXPOINTER_NAME: {
+        /* Windows XP's raw mouse input (exntos_pointer.c). */
+        ULONG returned;
+        NTSTATUS status = ExnPointerDeviceControl(ReadUlong(stack, STACK_IO_CONTROL_CODE), systemBuffer, inputLength,
+                                                  ReadUlong(stack, STACK_OUTPUT_BUFFER_LENGTH), caller.DeviceFileObject,
+                                                  &returned);
+        return CompleteRequestWithInformation(irp, status, returned);
+    }
     case IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION: {
         EXNTOS_QUERY_REQUEST request;
         if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
@@ -771,6 +795,7 @@ void ExnStartInformationDevice(PVOID driverObject)
     static const WCHAR deviceName[] = EXNTOS_DEVICE_NAME;
     DRIVER_DISPATCH *majorFunctions = (DRIVER_DISPATCH *)((UCHAR *)driverObject + DRIVER_OBJECT_MAJOR_FUNCTION);
     UNICODE_STRING name;
+    ULONG majorFunction;
 
     /* What this kernel lets the device serve. The NUMA classes always (they
        need nothing of the kernel's private structures); the process classes
@@ -788,6 +813,8 @@ void ExnStartInformationDevice(PVOID driverObject)
         g_device = NULL;
         return;
     }
+    for (majorFunction = 0; majorFunction <= IRP_MJ_MAXIMUM_FUNCTION; majorFunction++)
+        majorFunctions[majorFunction] = DispatchOther;
     majorFunctions[IRP_MJ_CREATE] = DispatchCreateClose;
     majorFunctions[IRP_MJ_CLEANUP] = DispatchCleanup;
     majorFunctions[IRP_MJ_CLOSE] = DispatchCreateClose;

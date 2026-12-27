@@ -1207,6 +1207,10 @@ alias 1147 PeekMessageW
 alias 1148 PeekMessageA
 alias 1149 MsgWaitForMultipleObjects
 alias 1150 MsgWaitForMultipleObjectsEx
+alias 1151 SetWindowsHookExW
+alias 1152 SetWindowsHookExA
+alias 1153 UnhookWindowsHookEx
+alias 1154 UnhookWindowsHook
 redirect CreateDialogIndirectParamA ExUser.CreateDialogIndirectParamA
 redirect CreateDialogIndirectParamAorW ExUser.CreateDialogIndirectParamAorW
 redirect CreateDialogIndirectParamW ExUser.CreateDialogIndirectParamW
@@ -1254,8 +1258,12 @@ redirect SetLayeredWindowAttributes ExUser.SetLayeredWindowAttributes
 redirect SetParent ExUser.SetParent
 redirect SetWindowLongA ExUser.SetWindowLongA
 redirect SetWindowLongW ExUser.SetWindowLongW
+redirect SetWindowsHookExA ExUser.SetWindowsHookExA
+redirect SetWindowsHookExW ExUser.SetWindowsHookExW
 redirect SystemParametersInfoA ExUser.SystemParametersInfoA
 redirect SystemParametersInfoW ExUser.SystemParametersInfoW
+redirect UnhookWindowsHook ExUser.UnhookWindowsHook
+redirect UnhookWindowsHookEx ExUser.UnhookWindowsHookEx
 redirect UnregisterClassA ExUser.UnregisterClassA
 redirect UnregisterClassW ExUser.UnregisterClassW
 end

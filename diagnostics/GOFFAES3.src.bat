@@ -409,6 +409,11 @@ rem     list and information, registrations, keyboard and mouse input read as
 rem     WM_INPUT, GetRawInputBuffer, RIDEV_NOLEGACY
 if exist %SRC%\RAWINPT.EXE %SRC%\RAWINPT.EXE
 if exist %SRC%\RAWINPT.EXE echo GAES3-RAWIN-RC=%errorlevel% >COM1
+rem     ... and the mice's own records it is made of, which ExNtos.sys gives
+rem     ExUser: every mouse watched and named, wrong requests, many listeners,
+rem     threads at once
+if exist %SRC%\RAWPTR.EXE %SRC%\RAWPTR.EXE
+if exist %SRC%\RAWPTR.EXE echo GAES3-RAWPTR-RC=%errorlevel% >COM1
 rem     Windows XP's credential prompt (credui.dll, from the xpsys payload)
 rem     and the Credential Manager helpers it imports from the installed
 rem     advapi32.dll (-> ExAdvapi); Outlook and SharePoint Workspace load it

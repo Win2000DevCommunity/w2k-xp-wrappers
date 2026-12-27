@@ -31,6 +31,12 @@
     input-mouse        relative moves, the wheel: lLastX/lLastY as sent (no
                        acceleration), button flags, wheel delta -- also while
                        the cursor is clipped to a tiny rectangle;
+    input-kept-mouse   a low-level hook of the program that keeps every mouse
+                       event: Windows XP delivers the raw input all the same,
+                       the cursor stays;
+    input-own-key-hook a low-level hook of the program that would keep every
+                       key: Windows XP does not call it while the program is in
+                       the foreground and has the raw keyboard registered;
     input-data-*       GetRawInputData's size query, too-small buffer, header
                        only, wrong header size, invalid handle;
     input-buffer       GetRawInputBuffer, including Windows XP's refusal of a
@@ -123,6 +129,10 @@ __declspec(dllimport) DWORD   WINAPI GetWindowThreadProcessId(HWND, PDWORD);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) BOOL    WINAPI UnregisterHotKey(HWND, int);
 __declspec(dllimport) BOOL    WINAPI SetWindowPos(HWND, HWND, int, int, int, int, UINT);
+typedef LRESULT (CALLBACK *TEST_HOOKPROC)(int, WPARAM, LPARAM);
+__declspec(dllimport) HANDLE  WINAPI SetWindowsHookExW(int, TEST_HOOKPROC, HINSTANCE, DWORD);
+__declspec(dllimport) BOOL    WINAPI UnhookWindowsHookEx(HANDLE);
+__declspec(dllimport) LRESULT WINAPI CallNextHookEx(HANDLE, int, WPARAM, LPARAM);
 
 /*---------------------------------------------------------------------------
   The raw input API's structures (winuser.h, Windows XP), with explicit
@@ -217,6 +227,8 @@ __declspec(dllimport) UINT WINAPI SendInput(UINT, TEST_INPUT *, int);
 #define SWP_NOACTIVATE_      0x0010
 #define SWP_SHOWWINDOW_      0x0040
 #define SAMPLE_ATTEMPTS      3          /* a disturbed RIDEV_NOLEGACY sample is taken again */
+#define WH_KEYBOARD_LL_      13
+#define WH_MOUSE_LL_         14
 
 /*---------------------------------------------------------------------------
   Output: console + COM1 (see connectextest.c).
@@ -986,6 +998,92 @@ static BOOL SampleConditionsHold(TEST_POINT point, const char *when, int attempt
     return FALSE;
 }
 
+/*---------------------------------------------------------------------------
+  Low-level hooks that keep every event from the rest of the system.
+---------------------------------------------------------------------------*/
+static UINT g_mouseEventsKept, g_keysKept;
+
+static LRESULT CALLBACK KeepMouseEvent(int code, WPARAM wParam, LPARAM lParam)
+{
+    if (code != 0) return CallNextHookEx(NULL, code, wParam, lParam);
+    g_mouseEventsKept++;
+    return 1;
+}
+
+static LRESULT CALLBACK KeepKey(int code, WPARAM wParam, LPARAM lParam)
+{
+    if (code != 0) return CallNextHookEx(NULL, code, wParam, lParam);
+    g_keysKept++;
+    return 1;
+}
+
+static void CheckKeptEvents(void)
+{
+    HINSTANCE module = (HINSTANCE)GetModuleHandleW(NULL);
+    HANDLE mouseHook = SetWindowsHookExW(WH_MOUSE_LL_, KeepMouseEvent, module, 0);
+    HANDLE keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL_, KeepKey, module, 0);
+    TEST_RAWINPUTDEVICE devices[2];
+    const TEST_EVENT *move, *wheel;
+    TEST_POINT before, after;
+    BOOL unhooked, unhookedTwice;
+    UINT i, keysKept;
+    DWORD error;
+
+    devices[0].usUsagePage = 1; devices[0].usUsage = 6; devices[0].dwFlags = RIDEV_INPUTSINK;
+    devices[0].hwndTarget = g_window;
+    devices[1].usUsagePage = 1; devices[1].usUsage = 2; devices[1].dwFlags = RIDEV_INPUTSINK;
+    devices[1].hwndTarget = g_window;
+    g_RegisterRawInputDevices(devices, 2, sizeof(TEST_RAWINPUTDEVICE));
+    Pump(200);
+    GetCursorPos(&before);
+    g_eventCount = g_mouseEventsKept = g_keysKept = 0;
+    SendMouse(6, -3, MOUSEEVENTF_MOVE_, 0);
+    SendMouse(0, 0, MOUSEEVENTF_WHEEL_, 120);
+    Pump(400);
+    GetCursorPos(&after);
+    for (i = 0; i < g_eventCount; i++) EmitEvent("kept-event", &g_events[i]);
+    move = FindEvent(0, RIM_TYPEMOUSE);
+    wheel = move != NULL ? FindEvent((UINT)(move - g_events) + 1, RIM_TYPEMOUSE) : NULL;
+    Verdict(g_mouseEventsKept == 2 && g_eventCount == 2 && before.x == after.x && before.y == after.y &&
+            move != NULL && LongAt(move->data + 12) == 6 && LongAt(move->data + 16) == -3 &&
+            wheel != NULL && UshortAt(wheel->data + 4) == 0x400 && (SHORT)UshortAt(wheel->data + 6) == 120,
+            "input-kept-mouse");
+    EmitNamed("kept", (LONG)g_mouseEventsKept); EmitNamed("events", (LONG)g_eventCount);
+    EmitNamed("cursor-moved", before.x != after.x || before.y != after.y); Emit("\r\n");
+
+    /* the exception is for the program in the foreground */
+    EnsureForeground("own-key-hook");
+    g_eventCount = g_keysKept = 0;
+    SendKey(VK_F24_, FALSE);
+    SendKey(VK_F24_, TRUE);
+    Pump(400);
+    Verdict(g_keysKept == 0 && g_eventCount == 2, "input-own-key-hook");
+    EmitNamed("kept", (LONG)g_keysKept); EmitNamed("events", (LONG)g_eventCount); Emit("\r\n");
+
+    /* without the registration the same hook is called again; then it goes, once */
+    devices[0].dwFlags = RIDEV_REMOVE; devices[0].hwndTarget = NULL;
+    devices[1].dwFlags = RIDEV_REMOVE; devices[1].hwndTarget = NULL;
+    g_RegisterRawInputDevices(devices, 2, sizeof(TEST_RAWINPUTDEVICE));
+    Pump(200);
+    g_eventCount = g_keysKept = 0;
+    SendKey(VK_F24_, FALSE);
+    SendKey(VK_F24_, TRUE);
+    Pump(400);
+    keysKept = g_keysKept;
+    unhooked = UnhookWindowsHookEx(keyboardHook) && UnhookWindowsHookEx(mouseHook);
+    SetLastError(0);
+    unhookedTwice = UnhookWindowsHookEx(keyboardHook);
+    error = GetLastError();
+    SendKey(VK_F24_, FALSE);
+    SendKey(VK_F24_, TRUE);
+    Pump(200);
+    Verdict(keysKept == 2 && g_eventCount == 0 && unhooked && !unhookedTwice && error == 1404 && g_keysKept == 2,
+            "input-own-key-hook-later");
+    EmitNamed("kept", (LONG)keysKept); EmitNamed("events", (LONG)g_eventCount); EmitNamed("unhooked", unhooked);
+    EmitNamed("again", unhookedTwice); EmitNamed("error", (LONG)error); EmitNamed("kept-afterwards", (LONG)(g_keysKept - keysKept));
+    Emit("\r\n");
+}
+
 /* F24 and Tab pressed and released, a move inside the window from the
    client point (x, y), a click -- each step's messages retrieved before the
    next step, so that the move's mouse-move message is not merged into the
@@ -1335,6 +1433,7 @@ static int RunChecks(void)
     CheckDeviceErrors();
     CheckRegistration();
     CheckLiveInput();
+    CheckKeptEvents();
     CheckNoLegacy();
     CheckHotKeys();
     CheckLayeredAttributes(className);

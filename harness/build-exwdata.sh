@@ -246,6 +246,10 @@
 #                      (ExUser): devices, registrations, keyboard and mouse
 #                      input through SendInput, GetRawInputData/Buffer, the
 #                      life of an HRAWINPUT, RIDEV_NOLEGACY
+#   RAWPTR.EXE         on-target test of the mice's own records for raw input
+#                      (ExNtos.sys, exntos_pointer.c): every mouse watched and
+#                      named, wrong requests, any position, many listeners,
+#                      registrations and threads at once
 #   D3D9TEST.EXE       on-target test of Direct3D 9 / 8 (Windows XP's d3d9.dll,
 #                      d3d8.dll, d3d8thk.dll) and their kernel road, gdi32's
 #                      DdEntry1..56 (ExGdi): the display's DirectDraw object
@@ -625,6 +629,8 @@ POWER_BUTTON_TEST_BINARY="$REPO_DIR/build/powerbuttontest.exe"
 [ -f "$POWER_BUTTON_TEST_BINARY" ] || fail "missing $POWER_BUTTON_TEST_BINARY (run build/build.sh)"
 RAWINPUT_TEST_BINARY="$REPO_DIR/build/rawinputtest.exe"
 [ -f "$RAWINPUT_TEST_BINARY" ] || fail "missing $RAWINPUT_TEST_BINARY (run build/build.sh)"
+RAWPOINTER_TEST_BINARY="$REPO_DIR/build/rawpointertest.exe"
+[ -f "$RAWPOINTER_TEST_BINARY" ] || fail "missing $RAWPOINTER_TEST_BINARY (run build/build.sh)"
 CREDUI_TEST_BINARY="$REPO_DIR/build/creduitest.exe"
 [ -f "$CREDUI_TEST_BINARY" ] || fail "missing $CREDUI_TEST_BINARY (run build/build.sh)"
 STGOPTIONS_TEST_BINARY="$REPO_DIR/build/stgoptstest.exe"
@@ -869,6 +875,7 @@ mcopy -o -i "$FAT_TARGET" "$WTS_SESSION_TEST_BINARY"         "::/WTSSESS.EXE"
 mcopy -o -i "$FAT_TARGET" "$SESSION_CHANGE_TEST_BINARY"      "::/SVCSESS.EXE"
 mcopy -o -i "$FAT_TARGET" "$POWER_BUTTON_TEST_BINARY"        "::/PWRBTN.EXE"
 mcopy -o -i "$FAT_TARGET" "$RAWINPUT_TEST_BINARY"            "::/RAWINPT.EXE"
+mcopy -o -i "$FAT_TARGET" "$RAWPOINTER_TEST_BINARY"          "::/RAWPTR.EXE"
 mcopy -o -i "$FAT_TARGET" "$CREDUI_TEST_BINARY"              "::/CREDUIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$STGOPTIONS_TEST_BINARY"          "::/STGOPTT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XPNAMES_TEST_BINARY"             "::/XPNAMEST.EXE"

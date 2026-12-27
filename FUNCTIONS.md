@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1090 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 212 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1118 functions in all: 866 reached by programs, 77 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
+**1094 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 216 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1122 functions in all: 870 reached by programs, 77 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -41,7 +41,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | shell32.dll | 8 | 111 | 2 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 4 | 0 | 0 |
-| user32.dll | 15 | 0 | 51 |
+| user32.dll | 15 | 0 | 55 |
 | winspool.drv | 2 | 0 | 2 |
 | winsrv.dll | 0 | 0 | 1 |
 | wintrust.dll | 2 | 0 | 1 |
@@ -76,7 +76,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExTrust.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExUrlmon.dll | 4 | 4 | 0 | 0 | 0 | 0 |
-| ExUser.dll | 71 | 69 | 0 | 0 | 0 | 2 |
+| ExUser.dll | 75 | 73 | 0 | 0 | 0 | 2 |
 | ExVersion.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExW2kSvc.dll | 10 | 2 | 4 | 4 | 0 | 0 |
 | ExWbem.dll | 4 | 0 | 0 | 4 | 0 | 0 |
@@ -1012,7 +1012,7 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `LsaApLogonTerminated` ‹LSA authentication package entry point (lsass calls it)›
 - ✓ `LsaApLogonUser` ‹LSA authentication package entry point (lsass calls it)›
 
-## `exuser` — USER32.DLL  (71 exports: 69 reached by programs; 2 not yet exported by the system DLL)
+## `exuser` — USER32.DLL  (75 exports: 73 reached by programs; 2 not yet exported by the system DLL)
 
 Windowing additions, Windows XP's raw input and layered-window getter,
 Windows XP's window styles WS_EX_COMPOSITED and CS_DROPSHADOW (with the drop
@@ -1082,6 +1082,10 @@ ExUser and keeps Windows 2000's routines at ordinal-only aliases
 - ✓ `MsgWaitForMultipleObjectsEx` ‹user32.dll (Windows XP's behaviour, repointed)›
 - ✓ `PeekMessageA` ‹user32.dll (Windows XP's behaviour, repointed)›
 - ✓ `PeekMessageW` ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SetWindowsHookExA` ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SetWindowsHookExW` ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `UnhookWindowsHook` ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `UnhookWindowsHookEx` ‹user32.dll (Windows XP's behaviour, repointed)›
 
 ## `exgdi` — GDI32.DLL  (63 exports: 57 reached by programs; 6 not yet exported by the system DLL)
 

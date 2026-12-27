@@ -67,6 +67,10 @@ static const char *const kUser32RoutineNames[] = {
     "PeekMessageA",
     "MsgWaitForMultipleObjects",
     "MsgWaitForMultipleObjectsEx",
+    "SetWindowsHookExW",
+    "SetWindowsHookExA",
+    "UnhookWindowsHookEx",
+    "UnhookWindowsHook",
 };
 typedef char kUser32RoutineNamesMatchTheEnumeration[
     (sizeof(kUser32RoutineNames) / sizeof(kUser32RoutineNames[0]) == ExNativeUser32RoutineCount) ? 1 : -1];

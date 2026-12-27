@@ -333,6 +333,10 @@ if wait_for_serial 'GAES3-RAWIN-RC' 300; then
     log "Windows XP raw input (user32 -> ExUser) test:"
     grep -a 'RAWINPUT:\|GAES3-RAWIN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-RAWPTR-RC' 300; then
+    log "the mice's own records for raw input (ExUser <-> ExNtos.sys) test:"
+    grep -a 'RAWPTR:\|GAES3-RAWPTR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-CREDUI-RC' 300; then
     log "Windows XP credential prompt (credui.dll) and advapi32's Credp helpers (ExAdvapi) test:"
     grep -a 'CREDUI:\|GAES3-CREDUI' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

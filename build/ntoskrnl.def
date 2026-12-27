@@ -176,3 +176,11 @@ RtlQueryRegistryValues@20
 RtlWriteRegistryValue@24
 ZwEnumerateValueKey@24
 ZwQueryInformationFile@20
+IoGetDeviceInterfaces@16
+IoAttachDeviceToDeviceStack@8
+PoCallDriver@8
+IoInitializeRemoveLockEx@20
+IoAcquireRemoveLockEx@20
+IoReleaseRemoveLockEx@12
+IoReleaseRemoveLockAndWaitEx@12
+RtlEqualUnicodeString@12

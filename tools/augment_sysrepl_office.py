@@ -1396,7 +1396,11 @@ USER32_REDIRECTS = ("SetLayeredWindowAttributes",
                     "DialogBoxIndirectParamAorW",
                     # Windows XP's queue status QS_RAWINPUT (exuser_rawqueue.c)
                     "GetQueueStatus", "PeekMessageW", "PeekMessageA",
-                    "MsgWaitForMultipleObjects", "MsgWaitForMultipleObjectsEx")
+                    "MsgWaitForMultipleObjects", "MsgWaitForMultipleObjectsEx",
+                    # a program's own low-level keyboard hooks while it reads the
+                    # keyboard as raw input (exuser_keyhook.c)
+                    "SetWindowsHookExW", "SetWindowsHookExA",
+                    "UnhookWindowsHookEx", "UnhookWindowsHook")
 
 # shell32's two ways to the shell's folder objects, repointed at ExShell
 # (modules/exshell/exshell_attributes.c), which on the first call -- before

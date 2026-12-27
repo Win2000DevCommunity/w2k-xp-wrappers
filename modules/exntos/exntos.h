@@ -112,6 +112,7 @@ typedef struct _OBJECT_NAME_INFORMATION {
 #define IRP_MJ_CLOSE                    0x02
 #define IRP_MJ_CLEANUP                  0x12
 #define IRP_MJ_DEVICE_CONTROL           0x0E
+#define IRP_MJ_MAXIMUM_FUNCTION         0x1B    /* IRP_MJ_PNP, the last                 */
 
 #define IRP_SYSTEM_BUFFER               0x0C    /* AssociatedIrp.SystemBuffer       */
 #define IRP_IO_STATUS_STATUS            0x18    /* IoStatus.Status                  */
@@ -725,6 +726,16 @@ NTSTATUS  __stdcall ExnWmiSetNotificationCallback(PVOID object, PVOID callback, 
 NTSTATUS  ExnWmiBridgeDeviceControl(PVOID irp, ULONG ioControlCode, PVOID systemBuffer, ULONG inputLength,
                                     ULONG outputLength, PVOID fileObject, CHAR requestorMode);
 void      ExnWmiBridgeFileClosed(PVOID fileObject);
+
+/* The records of the machine's mice for Windows XP's raw input
+   (exntos_pointer.c, include/expointer.h): what every request to one of this
+   driver's filter devices, the requests of \Device\ExNtos and the end of a
+   file object there go to. */
+void      ExnStartPointerInput(PVOID driverObject);
+NTSTATUS __stdcall ExnPointerFilterRequest(PVOID filterDevice, PVOID irp);
+NTSTATUS  ExnPointerDeviceControl(ULONG ioControlCode, PVOID buffer, ULONG inputLength, ULONG outputLength,
+                                  PVOID fileObject, ULONG *returned);
+void      ExnPointerFileClosed(PVOID fileObject);
 
 /* The start-up of the parts whose routines exntos_exports.c publishes, and
    whether each routine can be given on the running kernel (the routines

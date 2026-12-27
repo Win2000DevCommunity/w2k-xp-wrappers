@@ -131,9 +131,6 @@ __declspec(dllimport) BOOL    WINAPI ReadFileEx(HANDLE file, PVOID buffer, DWORD
                                                 EXRAW_COMPLETION_ROUTINE completion);
 __declspec(dllimport) BOOL    WINAPI CancelIo(HANDLE file);
 
-__declspec(dllimport) HHOOK   WINAPI SetWindowsHookExW(INT idHook, EXRAW_HOOKPROC procedure, HINSTANCE module,
-                                                       DWORD threadId);
-__declspec(dllimport) BOOL    WINAPI UnhookWindowsHookEx(HHOOK hook);
 __declspec(dllimport) LRESULT WINAPI CallNextHookEx(HHOOK hook, INT code, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) BOOL    WINAPI PostMessageW(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) BOOL    WINAPI PostThreadMessageW(DWORD threadId, UINT message, WPARAM wParam, LPARAM lParam);
@@ -348,6 +345,24 @@ DWORD WINAPI ExUserMsgWaitForMultipleObjectsEx(DWORD count, const HANDLE *handle
                                                DWORD flags);
 
 /*---------------------------------------------------------------------------
+  Hooks (exuser_keyhook.c). user32's names lead to the first two, so ExUser
+  itself calls them here instead of importing them.
+---------------------------------------------------------------------------*/
+HHOOK WINAPI ExUserSetWindowsHookExW(INT kind, EXRAW_HOOKPROC procedure, HINSTANCE module, DWORD threadId);
+BOOL  WINAPI ExUserUnhookWindowsHookEx(HHOOK hook);
+HHOOK ExRawInstallKeyboardHook(EXRAW_HOOKPROC procedure);        /* ExUser's own low-level hook */
+BOOL  ExRawKeyboardChainIsSkipped(void);                         /* Windows XP calls no keyboard hook for this process */
+
+/*---------------------------------------------------------------------------
+  The mice's own records (exuser_rawpointer.c); the input thread only.
+---------------------------------------------------------------------------*/
+typedef VOID (*EXRAW_POINTER_DELIVERY)(PVOID context, HANDLE device, const RAWMOUSE *mouse);
+
+VOID  ExRawPointerListen(BOOL wanted);
+BOOL  ExRawPointerDeliver(DWORD eventTime, USHORT buttonFlag, EXRAW_POINTER_DELIVERY deliver, PVOID context,
+                          HANDLE *device);
+
+/*---------------------------------------------------------------------------
   The input thread (exuser_rawthread.c).
 ---------------------------------------------------------------------------*/
 BOOL  ExRawApplyRegistrations(void);    /* no lock held: starts/updates the input thread */
@@ -355,7 +370,7 @@ BOOL  ExRawApplyRegistrations(void);    /* no lock held: starts/updates the inpu
 /*---------------------------------------------------------------------------
   Shared helpers (exuser_rawdata.c).
 ---------------------------------------------------------------------------*/
-extern HINSTANCE g_exUserInstance;      /* ExUser.dll, for SetWindowsHookExW */
+extern HINSTANCE g_exUserInstance;      /* ExUser.dll, for the hooks */
 
 VOID  ExRawLock(void);
 VOID  ExRawUnlock(void);

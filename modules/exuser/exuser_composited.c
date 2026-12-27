@@ -130,9 +130,9 @@ __declspec(dllimport) HWND   WINAPI GetAncestor(HWND window, UINT flags);
 __declspec(dllimport) HWND   WINAPI GetDesktopWindow(void);
 __declspec(dllimport) DWORD  WINAPI GetClassLongW(HWND window, int index);
 __declspec(dllimport) DWORD  WINAPI GetAppCompatFlags2(WORD version);
-__declspec(dllimport) HHOOK  WINAPI SetWindowsHookExW(int hookType, EXUSER_HOOKPROC procedure, HINSTANCE module,
-                                                      DWORD threadId);
-__declspec(dllimport) BOOL   WINAPI UnhookWindowsHookEx(HHOOK hook);
+/* user32's names lead to these (exuser_keyhook.c), so they are called here. */
+HHOOK WINAPI ExUserSetWindowsHookExW(int hookType, EXUSER_HOOKPROC procedure, HINSTANCE module, DWORD threadId);
+BOOL  WINAPI ExUserUnhookWindowsHookEx(HHOOK hook);
 __declspec(dllimport) LRESULT WINAPI CallNextHookEx(HHOOK hook, int code, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) BOOL   WINAPI EnumChildWindows(HWND parent, EXUSER_WNDENUMPROC procedure, LPARAM context);
 __declspec(dllimport) ATOM   WINAPI GlobalAddAtomW(LPCWSTR name);
@@ -426,12 +426,12 @@ static int BeginCompositedCreation(ULONG_PTR callFrame)
     }
     DropAbandonedCreations(state, callFrame);
     if (state->openCount == 0 && state->hook != NULL) {         /* left by an abandoned call */
-        UnhookWindowsHookEx(state->hook);
+        ExUserUnhookWindowsHookEx(state->hook);
         state->hook = NULL;
     }
     if (state->openCount < MAXIMUM_NESTED_CREATIONS) {
         if (state->hook == NULL)
-            state->hook = SetWindowsHookExW(WH_CBT_, CompositedCreationHook, NULL, GetCurrentThreadId());
+            state->hook = ExUserSetWindowsHookExW(WH_CBT_, CompositedCreationHook, NULL, GetCurrentThreadId());
         if (state->hook != NULL) {
             index = (int)state->openCount++;
             state->open[index].stackFrame = callFrame;
@@ -456,7 +456,7 @@ static BOOL EndCompositedCreation(int index)
             state->openCount = (DWORD)index;
         }
         if (state->openCount == 0 && state->hook != NULL) {
-            UnhookWindowsHookEx(state->hook);
+            ExUserUnhookWindowsHookEx(state->hook);
             state->hook = NULL;
         }
     }
@@ -673,7 +673,7 @@ void ExUserCompositedThreadDetach(void)
     if (g_creationStateSlot == TLS_OUT_OF_INDEXES_) return;
     state = (CREATION_STATE *)TlsGetValue(g_creationStateSlot);
     if (state == NULL) return;
-    if (state->hook != NULL) UnhookWindowsHookEx(state->hook);
+    if (state->hook != NULL) ExUserUnhookWindowsHookEx(state->hook);
     TlsSetValue(g_creationStateSlot, NULL);
     HeapFree(GetProcessHeap(), 0, state);
 }

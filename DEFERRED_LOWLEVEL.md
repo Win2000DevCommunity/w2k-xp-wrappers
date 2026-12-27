@@ -1857,15 +1857,18 @@ below). Still deferred: registration-free COM through `CoCreateInstance` (Window
 ACTIVATION_CONTEXT_DATA section blob that `lpData` points at for callers that parse it
 raw (ExWrapper models the manifest as a parsed entry list instead).
 
-### B3. Raw Input (HID)
+### B3. Raw Input (HID) -- DONE (ExUser, ExNtos.sys; validated W2K == XP SP3)
 `user32`: GetRawInputData, GetRawInputBuffer, GetRawInputDeviceList,
 GetRawInputDeviceInfoA/W, GetRegisteredRawInputDevices, RegisterRawInputDevices,
-DefRawInputProc.
-Foundation: a raw-input/HID layer feeding the window message loop.
-Who needs it (the import audit, "What XP-era programs import"): Media Player Classic -
-Home Cinema 1.7.13 imports RegisterRawInputDevices, GetRawInputData, GetRawInputDeviceList
-and GetRawInputDeviceInfoW statically (its remote-control and multimedia-key support), so it
-does not start on Windows 2000 without them.
+DefRawInputProc, and Windows XP's queue status QS_RAWINPUT.
+How it works, what it was compared with and what is left: "Steam on Windows 2000, step 2"
+below. In short: the registrations, the delivery rules and WM_INPUT are ExUser's
+(`modules/exuser/exuser_raw*.c`); a mouse's records come from the mouse class driver itself,
+copied by ExNtos.sys (`modules/exntos/exntos_pointer.c`); the keyboard's from Windows 2000's
+low-level hook, which has every field; other HID devices are read directly.
+Who needs it (the import audit, "What XP-era programs import"): games and SDL2 (Steam's
+client), Windows XP's DirectInput 8, and Media Player Classic - Home Cinema 1.7.13, which
+imports it statically for its remote-control and multimedia-key support.
 
 ### B4. Credential Manager -- CORE CLUSTER DONE (implemented; validated W2K == XP)
 `advapi32`: the core read/write/enumerate/delete/free cluster is implemented in
@@ -4905,7 +4908,7 @@ instructions a second, idle time skipped), so that the numbers are those of a re
 | AnyDesk 9.8.5's service (runs only with ExWrapper) | -- | 10.2 s | **1.0 s** | 2.3 s |
 | the same at 125 million instructions a second | -- | 27.6 s | **2.7 s** | -- |
 | WaitForNetwork = 1 (the wait asked for) | -- | -- | 9.6 s | -- |
-| Safe Mode, to the desktop (emulator seconds) | 145 s | 145 s | **about 28 s** | 25 s |
+| Safe Mode, to the desktop (emulator seconds) | 145 s | over 2 minutes | **about 28 s** | 25 s |
 
 ExWrapper itself never made the logon slower; Windows 2000 waits for things Windows XP does not wait for. Each was
 found in a RAM dump of the waiting machine (winlogon's main thread, its stack and what it waits for) and read in both
@@ -4946,7 +4949,7 @@ group its place in the service controller's list: right before "SpoolerGroup", w
 **What stays as it was.** A member of a domain keeps every wait: Windows 2000's userenv always applies the computer's group
 policy in the foreground, the case in which Windows XP waits, too. The time limits (15 and 120 seconds) are unchanged. In
 Safe Mode the service controller looks services up by their own name, so SamSs's group changes nothing there. Services go on starting while the user logs on, as on Windows XP. A persistent network drive on a file server is
-connected when the first program of the Run key looks (four logons of four): winlogon's WNetRestoreConnection waits for the
+connected when the first program of the Run key looks (two logons of two): winlogon's WNetRestoreConnection waits for the
 Workstation service itself, so only a user who has such drives waits for the network, and only for them.
 
 **A recorder for machines that cannot be measured here:** `test/logonrecorder.c` (LOGONREC.EXE, built with the test
@@ -7701,7 +7704,9 @@ message, key, scan code and time; buttons and movements by message and time: an 
 the time of its event). Rebuilding the records: the keyboard hook has every field of RAWKEYBOARD (the
 virtual key reported as XP reports it, VK_SHIFT for both Shift keys; the E0 flag is the hardware
 prefix, which Right Shift and Num Lock never have although the layouts mark them extended; the Pause
-key's E1 1D 45 gives XP's two records). A mouse movement reaches the hook as the point the cursor is
+key's E1 1D 45 gives XP's two records). A real mouse's records come from its class driver (below: "The
+mice's own records"). What has none -- injected input, and a machine still waiting for its restart -- is
+rebuilt from the hook: a movement reaches it as the point the cursor is
 about to take before the clip rectangle and the screen edges apply: that point less the cursor's
 position before the event is the movement in pixels, and Windows 2000's acceleration (thresholds,
 acceleration level, speed) is undone to recover the mouse's counts -- exact with the cursor clipped to
@@ -7714,12 +7719,13 @@ ordinal-only alias 1100) and records what it accepts as two window properties; t
 XP's checks and errors (not layered: ERROR_INVALID_PARAMETER; never set: FALSE without an error of its
 own).
 
-**What only win32k could do exactly.** A low-level hook is told that hardware moved the pointer or
-pressed a key, not which device did nor whether a device reported absolute coordinates: injected input
-carries no device, as on XP, hardware input is attributed to the first device of its kind in the list
-(exact with one keyboard and one mouse) and movement is reported as relative counts (a tablet's
-absolute position on XP); a hardware packet with both movement and a button gives two records (XP one);
-GetRawInputDeviceInfo keeps answering for a device that has left until the next device list. WM_INPUT
+**What only win32k could do exactly.** A low-level hook is told that a key was pressed, not on which
+keyboard: keys are attributed to the first keyboard of the list (exact with one keyboard; the mice are
+told apart). An injected movement to an absolute position (SendInput, MOUSEEVENTF_ABSOLUTE) is reported
+as the movement it causes; one SendInput with a movement and a button gives two records (XP one). An
+event that another program's low-level hook keeps, when that hook was installed after this program
+registered, does not reach ExUser: a mouse's record follows with the next event, an injected one is
+lost. GetRawInputDeviceInfo keeps answering for a device that has left until the next device list. WM_INPUT
 is a posted message: it is retrieved before the input messages that follow it, GetMessageTime is the
 posting time and GetMessageExtraInfo 0 for it (Windows XP's queue status QS_RAWINPUT: below).
 RIDEV_NOLEGACY's suppressed messages are retrieved and emptied rather than never generated, so the
@@ -7730,8 +7736,7 @@ the asynchronous button state. Whether a key fires a hot key is asked of win32k 
 and win32k (FindHotKey) counts a combination as held only when a window owns it or the asking thread
 does: a window-less hot key that another thread registered is not seen (window-owned hot keys --
 Explorer's, applications', the Windows key's own -- are). A layered window made layered again reports its earlier attributes until
-they are set again. Windows XP skips a foreground raw-keyboard process's own first low-level keyboard
-hook; not reproduced.
+they are set again.
 
 **Verified.** `test/rawinputtest.c` (RAWINPT.EXE) on Windows XP SP3 and on Windows 2000 + ExWrapper
 (the installed user32.dll forwarding to ExUser): the same 25 verdicts and the same values -- the device
@@ -7764,6 +7769,51 @@ until it is taken; PeekMessage, asked for any kind of input, takes a waiting WM_
 XP turns any bit of QS_INPUT into all of them, xxxRealInternalGetMessage @ 0xBF8020F4: also a program that asks for the mouse
 alone gets keys and raw input); the waits wake for posted messages in a process that registered for raw input. RAWINPUT's five
 new checks (queue-*) give the same verdicts and values on Windows XP SP3 and on Windows 2000: 30 of 30 on both.
+
+**The mice's own records (2026-12-27; ExNtos.sys, `exntos_pointer.c`; ExUser, `exuser_rawpointer.c`; the protocol:
+`include/expointer.h`).** Windows XP's win32k makes a RAWMOUSE of the MOUSE_INPUT_DATA it reads from the mouse class driver.
+Windows 2000's win32k reads the same records and tells user mode only where the cursor goes: whole pixels, after the pointer
+speed. With the speed turned down the counts are gone -- at speed 4 four movements of one count each came out as 0, 0, 0, 4 --,
+a tablet's or a virtual machine's absolute position looked like a movement, a packet with a movement and a button gave two
+records, and with two mice nobody could tell which one it was. So the kernel takes part: when the first program registers for
+the raw mouse, ExUser asks \Device\ExNtos (IOCTL_EXPOINTER_START), and ExNtos.sys puts a filter device on top of every
+mouse's stack (IoGetDeviceInterfaces, IoAttachDeviceToDeviceStack), where win32k's reads enter. The filter changes and delays
+nothing; it copies the records of the reads that pass back up into a ring of 512, with the mouse's number and the time, while
+somebody listens. A machine without such a program keeps Windows 2000's mouse stacks as they are.
+  * *Opening a HID mouse.* The class driver hands every open on to hidclass.sys, which refuses one that does not share
+    (STATUS_SHARING_VIOLATION), and IoGetDeviceObjectPointer opens without sharing: the PS/2 mouse was watched, the USB tablet
+    was not. The filter opens the mouse itself, shared for reading and writing.
+  * *The read that was already there.* win32k's pending read did not pass the filter: one packet of each mouse, once after a
+    start of Windows, is not seen. The driver says which mice that is true of and when the packet has come; ExUser rebuilds it
+    from the hook.
+  * *Which records belong to an event.* win32k (5.0.2195, ProcessMouseInput, xxxMoveEventAbsolute, QueueMouseEvent) takes a
+    packet up, notes the time from the shared user data, calls the low-level hooks for the movement and only then reads that
+    mouse again; the buttons follow from the raw input thread with the packet's time. The driver's records carry the same
+    clock's time, so the records up to an event's time are due at it. An event no record explains is not a mouse's: the
+    keypad moving the pointer (MouseKeys) gives no raw input, as on Windows XP.
+  * *A hook that keeps the event.* Windows XP posts the raw record all the same, from its mouse queue
+    (ProcessQueuedMouseEvents); earlier ExUser left a kept movement out.
+  * *Why not the keyboard.* Its records would let a program read what is typed on the logon desktop; Windows XP's raw input
+    does not. The low-level hook has every field of RAWKEYBOARD.
+  * *Stability.* Each request holds the filter's remove lock; IRP_MN_REMOVE_DEVICE is passed on first, then the filter waits,
+    detaches and goes. The driver stays loaded once a filter is on. `test/rawpointertest.c` (RAWPTR.EXE) asks wrong questions,
+    from any position, from 64 listeners and from 8 threads at once; it found a request for records older than the first one
+    answered from ring memory never written (now counted, not computed). Under Driver Verifier on exntos.sys, mouclass.sys,
+    mouhid.sys, hidclass.sys and i8042prt.sys (special pool, IRQL, pool tracking, I/O verification, then with 12 allocations
+    refused on purpose) while a USB mouse was plugged in, moved and pulled out more than 200 times: no finding, no failure.
+  * *Compared with Windows XP SP3:* 88 packets of a real mouse (single counts, fast movements, both axes, buttons, the wheel,
+    far past the screen's edge), a USB tablet beside it: the same 90 records at pointer speeds 1, 4, 10, 14 and 20, value for
+    value (`RAWINPT listen SPEED`). A USB mouse pulled out and put back three times while a program listened: 210 of 210
+    movements. With the previous ExNtos.sys (an upgrade before the restart) everything works as before.
+
+**A program's own low-level keyboard hook (2026-12-27, `exuser_keyhook.c`).** The new check input-own-key-hook gave another
+answer on Windows XP than on Windows 2000: when the first WH_KEYBOARD_LL hook of the chain belongs to the process in the
+foreground and this process has the raw keyboard registered, Windows XP calls none of the chain (xxxKeyEvent, 0xBF847EBB). A
+game that keeps every key in its hook and plays by raw input depends on it. The augmented user32 repoints
+SetWindowsHookExW/A, UnhookWindowsHookEx and UnhookWindowsHook at ExUser (originals at aliases 1151-1154), which installs a
+program's low-level keyboard hook with a procedure of its own that passes the keys on, or past the program's procedure while
+the exception holds; every other hook goes straight to Windows 2000's functions. There is no such rule for the mouse. RAWINPUT
+is 33 checks now, 33 of 33 with the same values on Windows XP SP3 and on Windows 2000.
 
 **The input thread's priority (2026-12-14).** Windows 2000's raw input thread calls a low-level hook
 and waits only so long for its answer (LowLevelHooksTimeout); when the hooking thread has not run by

@@ -109,3 +109,10 @@ EXPORTS
     DialogBoxIndirectParamW=ExUserDialogBoxIndirectParamW
     DialogBoxIndirectParamA=ExUserDialogBoxIndirectParamA
     DialogBoxIndirectParamAorW=ExUserDialogBoxIndirectParamAorW
+    ; A program's own low-level keyboard hooks while it reads the keyboard as raw input
+    ;     (exuser_keyhook.c): Windows XP does not call them then. The augmented user32
+    ;     repoints the names here, the originals at ordinals 1151-1154
+    SetWindowsHookExW=ExUserSetWindowsHookExW
+    SetWindowsHookExA=ExUserSetWindowsHookExA
+    UnhookWindowsHookEx=ExUserUnhookWindowsHookEx
+    UnhookWindowsHook=ExUserUnhookWindowsHook

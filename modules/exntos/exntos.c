@@ -106,6 +106,14 @@
  * for handles, SystemExtendedHandleInformation (class 64,
  * exntos_handleinfo.c).
  *
+ * RAW MOUSE INPUT (include/expointer.h)
+ * -------------------------------------
+ * The records the mouse class driver gives win32k -- the counts each mouse
+ * sent, before the pointer speed and in no way tied to the cursor --, copied
+ * for the programs that registered for Windows XP's raw input, through the
+ * same device (exntos_pointer.c). The mouse stacks are left alone until the
+ * first such program asks.
+ *
  * THE SHARED POINTER COOKIE (DEFERRED_LOWLEVEL.md, A17)
  * ----------------------------------------------------
  * KUSER_SHARED_DATA.Cookie (0x7FFE0330), the cookie of ntdll's
@@ -323,6 +331,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
                                                them -- and, from its load-image notification,
                                                the binding of every later driver built for XP */
     ExnBindLoadedXpDrivers();               /* the drivers built for Windows XP loaded so far */
+    ExnStartPointerInput(driverObject);     /* Windows XP's raw mouse input: nothing until a program asks */
     ExnStartInformationDevice(driverObject);
     ExnStartXpQueryServices();              /* XP's information classes for the kernel's own callers too */
     ExnStartKnownDllRule();                 /* XP's rule: a process's activation contexts before \KnownDlls */

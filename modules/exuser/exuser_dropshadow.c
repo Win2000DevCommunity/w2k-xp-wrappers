@@ -220,9 +220,9 @@ __declspec(dllimport) HDC     WINAPI GetDC(HWND window);
 __declspec(dllimport) int     WINAPI ReleaseDC(HWND window, HDC dc);
 __declspec(dllimport) BOOL    WINAPI SystemParametersInfoW(UINT action, UINT parameter, PVOID value, UINT update);
 __declspec(dllimport) DWORD   WINAPI GetAppCompatFlags2(WORD version);
-__declspec(dllimport) HHOOK   WINAPI SetWindowsHookExW(int hookType, EXUSER_HOOKPROC procedure, HINSTANCE module,
-                                                       DWORD threadId);
-__declspec(dllimport) BOOL    WINAPI UnhookWindowsHookEx(HHOOK hook);
+/* user32's names lead to these (exuser_keyhook.c), so they are called here. */
+HHOOK WINAPI ExUserSetWindowsHookExW(int hookType, EXUSER_HOOKPROC procedure, HINSTANCE module, DWORD threadId);
+BOOL  WINAPI ExUserUnhookWindowsHookEx(HHOOK hook);
 __declspec(dllimport) LRESULT WINAPI CallNextHookEx(HHOOK hook, int code, WPARAM wParam, LPARAM lParam);
 __declspec(dllimport) HWINEVENTHOOK WINAPI SetWinEventHook(DWORD eventMin, DWORD eventMax, HMODULE module,
                                                            EXUSER_WINEVENTPROC procedure, DWORD processId,
@@ -1248,7 +1248,7 @@ static void DestroyShadowWindow(HWND shadow)
 static void ReleaseThreadHookIfIdle(SHADOW_THREAD_STATE *state)
 {
     if (state->count == 0 && state->callWndProcHook != NULL) {
-        UnhookWindowsHookEx(state->callWndProcHook);
+        ExUserUnhookWindowsHookEx(state->callWndProcHook);
         state->callWndProcHook = NULL;
     }
 }
@@ -1286,7 +1286,7 @@ static void AddShadow(HWND owner)
     if (shadowClass == 0) return;
     /* the shadow window is watched from the window's WH_CALLWNDPROC hook */
     if (state->callWndProcHook == NULL) {
-        state->callWndProcHook = SetWindowsHookExW(WH_CALLWNDPROC_, ShadowCallWndProc, g_exUserInstance,
+        state->callWndProcHook = ExUserSetWindowsHookExW(WH_CALLWNDPROC_, ShadowCallWndProc, g_exUserInstance,
                                                    GetCurrentThreadId());
         if (state->callWndProcHook == NULL) return;
     }

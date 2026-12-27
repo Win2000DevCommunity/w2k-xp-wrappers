@@ -253,7 +253,7 @@ VOID ExRawEnsureMessageHook(DWORD threadId)
     thread = FindOrAddThread(threadId);
     if (thread != NULL && thread->messageHook == NULL)
         /* a hook on a thread of this very process: no module handle */
-        thread->messageHook = SetWindowsHookExW(WH_GETMESSAGE_, MessageHookProcedure, NULL, threadId);
+        thread->messageHook = ExUserSetWindowsHookExW(WH_GETMESSAGE_, MessageHookProcedure, NULL, threadId);
     ExRawUnlock();
 }
 
@@ -625,7 +625,7 @@ VOID ExRawThreadDetach(DWORD threadId)
         }
         /* the hook was on this thread; it goes with it, and is released
            here first so that nothing outlives the thread */
-        if (thread->messageHook != NULL) UnhookWindowsHookEx(thread->messageHook);
+        if (thread->messageHook != NULL) ExUserUnhookWindowsHookEx(thread->messageHook);
         *thread = g_threads[--g_threadCount];
     }
     ExRawUnlock();
