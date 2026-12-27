@@ -4965,8 +4965,10 @@ policy in the foreground, the case in which Windows XP waits, too. The time limi
 Safe Mode the service controller looks services up by their own name, so SamSs's group changes nothing there. Services go on starting while the user logs on, as on Windows XP. A persistent network drive on a file server is
 connected when the first program of the Run key looks (two logons of two): winlogon's WNetRestoreConnection waits for the
 Workstation service itself, so only a user who has such drives waits for the network, and only for them.
-Upgrade acceptance #120 ran with all of this; its uninstall check, which compares SamSs's group and dependency and the
-service controller's list with the reference machine, is clean.
+Upgrade acceptance #121 ran with all of this and with the event trace service of the next section; its uninstall check,
+which compares SamSs, the Wmi service and the service controller's list with the reference machine, is clean. On the
+machine with Office 2010 and a sound card the logon still brings winmm's list of MIDI devices up to date: its entry, marked
+before a start, was written anew by the logon, as with Windows 2000's own order.
 
 **A recorder for machines that cannot be measured here:** `test/logonrecorder.c` (LOGONREC.EXE, built with the test
 programs). Started by the user it installs itself as a service and asks for a restart; it records the start -- processes,
