@@ -96,6 +96,7 @@ __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR n
 __declspec(dllimport) UINT    WINAPI GetWindowsDirectoryW(LPWSTR buffer, UINT characters);
 __declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR from, LPCWSTR to, BOOL failIfExists);
 __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR name);
+__declspec(dllimport) BOOL    WINAPI SetFileAttributesW(LPCWSTR name, DWORD attributes);
 __declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
 __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, PVOID);
 __declspec(dllimport) BOOL    WINAPI FlushFileBuffers(HANDLE file);
@@ -165,6 +166,8 @@ __declspec(dllimport) LONG    WINAPI NtQueryInformationProcess(HANDLE process, U
 #define GENERIC_WRITE_                  0x40000000UL
 #define FILE_SHARE_READ_                0x00000001UL
 #define CREATE_ALWAYS_                  2UL
+#define FILE_ATTRIBUTE_NORMAL_          0x00000080UL
+#define ERROR_FILE_NOT_FOUND_           2UL
 #define INVALID_HANDLE_VALUE_           ((HANDLE)(LONG_PTR)-1)
 #define MEM_COMMIT_RESERVE_             0x3000UL
 #define PAGE_READWRITE_                 0x04UL
@@ -1019,13 +1022,38 @@ static VOID WINAPI ServiceMain(DWORD argumentCount, LPWSTR *arguments)
 ===========================================================================*/
 static VOID Tell(LPCWSTR text, UINT type) { MessageBoxW(NULL, text, kCaption, type); }
 
+/* Puts the recorder's own copy into the Windows folder, or takes it out again.
+
+   CopyFileW gives a copy the attributes of the original, and every file on a
+   CD is read-only; Windows neither deletes such a file nor writes over it. So
+   the copy is made an ordinary file as soon as it is there -- and also before
+   it is replaced or removed, for one that an earlier recorder has left. */
+static BOOL CopyIntoWindowsFolder(LPCWSTR ownPath, LPCWSTR installedPath)
+{
+    SetFileAttributesW(installedPath, FILE_ATTRIBUTE_NORMAL_);
+    if (!CopyFileW(ownPath, installedPath, FALSE)) return FALSE;
+    SetFileAttributesW(installedPath, FILE_ATTRIBUTE_NORMAL_);
+    return TRUE;
+}
+
+static VOID RemoveFromWindowsFolder(LPCWSTR installedPath)
+{
+    DWORD attempt;
+    SetFileAttributesW(installedPath, FILE_ATTRIBUTE_NORMAL_);
+    /* The service that ran from the copy may need a moment to end. */
+    for (attempt = 0; attempt < 25 && !DeleteFileW(installedPath); attempt++) {
+        if (GetLastError() == ERROR_FILE_NOT_FOUND_) return;
+        Sleep(200);
+    }
+}
+
 static VOID Install(HANDLE manager, LPCWSTR ownPath, LPCWSTR installedPath, LPCWSTR reportPath)
 {
     WCHAR commandLine[MAX_PATH + 16];
     HANDLE service;
     /* The service runs from the Windows folder: the user's copy may be on a CD
        or in a folder of the host that is not there yet when Windows starts. */
-    if (!CopyFileW(ownPath, installedPath, FALSE)) {
+    if (!CopyIntoWindowsFolder(ownPath, installedPath)) {
         Tell(L"The recorder could not be copied into the Windows folder.\nPlease start it as an administrator.", MESSAGE_ERROR);
         return;
     }
@@ -1037,7 +1065,7 @@ static VOID Install(HANDLE manager, LPCWSTR ownPath, LPCWSTR installedPath, LPCW
     service = CreateServiceW(manager, kServiceName, kServiceDisplay, SERVICE_ALL_ACCESS_, SERVICE_WIN32_OWN_PROCESS_,
                              SERVICE_AUTO_START_, SERVICE_ERROR_IGNORE_, commandLine, L"Event log", NULL, NULL, NULL, NULL);
     if (service == NULL) {
-        DeleteFileW(installedPath);
+        RemoveFromWindowsFolder(installedPath);
         Tell(L"The recorder could not be installed.\nPlease start it as an administrator.", MESSAGE_ERROR);
         return;
     }
@@ -1085,12 +1113,12 @@ static VOID RemoveAndShow(HANDLE service, LPWSTR ownPath, LPCWSTR installedPath,
         if (!CopyFileW(reportPath, target, FALSE)) {
             Tell(L"There is no report yet. Windows has to be restarted once while the recorder is installed.\n"
                  L"The recorder has been removed; start it again to install it.", MESSAGE_ERROR);
-            DeleteFileW(installedPath);
+            RemoveFromWindowsFolder(installedPath);
             return;
         }
     }
     DeleteFileW(reportPath);
-    for (attempt = 0; attempt < 25 && !DeleteFileW(installedPath); attempt++) Sleep(200);
+    RemoveFromWindowsFolder(installedPath);
     text[0] = 0;
     Append(text, MAX_PATH + 160, L"The recorder has been removed. The report is here:\n\n");
     Append(text, MAX_PATH + 160, target);

@@ -1851,15 +1851,16 @@ same, the time is the driver's own clock):
 | a disk on the first, a CD-ROM drive on the second | 9.6 s | 5.6 s | **2.1 s** |
 | two disks on the first, a CD-ROM drive on the second | -- | -- | **1.0 s** |
 
-The first program (smss.exe) is then waited for after 5 seconds instead of 13. After Setup the first start is as quick as
-the later ones. `test/idesearchtest.c` (IDESRCHT.EXE) searches every channel of the running machine again and times it:
+The first program (smss.exe) is then waited for after 5.6 seconds instead of 13.2 (first row). After Setup the first start
+is as quick as the later ones. `test/idesearchtest.c` (IDESRCHT.EXE) searches every channel of the running machine again and times it:
 
 | Milliseconds of one search | Windows XP SP3 | Windows 2000 with ExWrapper | Windows 2000 (its own driver's pace) |
 |---|---|---|---|
 | slave missing, nothing learned yet | 2140 | 2344 to 3015 | 4578 to 4750 |
 | slave missing, learned | 828 | 1015 | 4828 |
-| limit 2 seconds given by the administrator | 1906 | 2016 | 4922 |
-| master and slave there | 32 | 47 to 62 | -- |
+| limit 2 seconds given by the administrator | 1906 | 2016 to 2031 | 4922 |
+| master and slave there | 32 | 47 to 63 | -- |
+
 **Tested** with every arrangement of drives the emulator has: a disk alone on a channel, two disks, a disk and a CD-ROM
 drive as its slave, a CD-ROM drive as master, as the only drive and as slave without a master, an empty channel, four
 drives. In each, the drives found are the same before and after; the learned value of a slave that is there is gone; and
@@ -1868,8 +1869,10 @@ read them back and compare them, change nothing. The same after hibernation, wit
 pool, IRQL checks, I/O verification) and in the acceptance run. When Driver Verifier watches atapi.sys itself, the driver's
 imports lead to the verifier; ExNtos.sys then finds none of its seven, changes nothing, and the search takes Windows 2000's
 time. In Safe Mode the import table was read in the running machine: untouched.
-IDESRCHT passes 14 of 14 on two processors, on a machine the package was installed on over an older one, and 11 of 11 in
-upgrade acceptance #122, where every other test's result is that of #121.
+IDESRCHT passes 14 of 14 on two processors, on a machine the package was installed on over an older one; 12 of 12 after a
+new installation, where Setup had written the learned value for both channels (the uninstall took both away again); 11 of
+11 with the later atapi.sys that BlackWingCat's package carries (5.0.2195.6941); and 11 of 11 in upgrade acceptance #122,
+where every other test's result is that of #121.
 A user's machine can tell how long its driver looked for drives: `test/logonrecorder.c` (LOGONREC.EXE) writes the
 driver's own measurement (FirstBusScanTimeInMs below HARDWARE\DEVICEMAP\Scsi) into its report.
 
@@ -5048,7 +5051,9 @@ programs). Started by the user it installs itself as a service and asks for a re
 processor time, every service's states, the moments the desktop, the taskbar and the Start button appear, and for winlogon,
 userinit, Explorer and the service controller every wait of a second or longer with the thread's stack -- and, started
 again, removes itself and shows the report. It records until the Start button has been there for 30 seconds, however late
-that is.
+that is. It may be started from a CD, whose files are all read-only: its copy in the Windows folder is an ordinary file, so
+that nothing of it stays behind (tested: installed over a read-only copy left there, recorded, removed, installed and
+removed once more).
 
 #### The desktop does not wait for the services either: event trace providers can register from the start -- DONE (installer Section 10o, 2026-12-27)
 The same user heard the startup sound and then looked at an empty screen, the mouse pointer on it, for about 15 seconds.

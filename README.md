@@ -58,7 +58,7 @@ below and `HANDOFF/STATUS.md` give the details and the test runs):
   for: about five seconds per IDE channel for a second drive that is not there, then at the
   logon for the network's address, for slow services, for the sound card and -- with Office
   2010 installed -- for the last automatic service before the desktop appears. With ExWrapper
-  it follows Windows XP's rules: on the test machine the first program starts after 5 seconds
+  it follows Windows XP's rules: on the test machine the first program starts after 6 seconds
   instead of 13, and a logon that needs no password takes 1 second instead of 10
   (DEFERRED_LOWLEVEL.md A32 and "The logon waits only for what it needs").
 
