@@ -4951,6 +4951,8 @@ policy in the foreground, the case in which Windows XP waits, too. The time limi
 Safe Mode the service controller looks services up by their own name, so SamSs's group changes nothing there. Services go on starting while the user logs on, as on Windows XP. A persistent network drive on a file server is
 connected when the first program of the Run key looks (two logons of two): winlogon's WNetRestoreConnection waits for the
 Workstation service itself, so only a user who has such drives waits for the network, and only for them.
+Upgrade acceptance #120 ran with all of this; its uninstall check, which compares SamSs's group and dependency and the
+service controller's list with the reference machine, is clean.
 
 **A recorder for machines that cannot be measured here:** `test/logonrecorder.c` (LOGONREC.EXE, built with the test
 programs). Started by the user it installs itself as a service and asks for a restart; it records the start -- processes,
@@ -7811,7 +7813,9 @@ somebody listens. A machine without such a program keeps Windows 2000's mouse st
   * *Compared with Windows XP SP3:* 88 packets of a real mouse (single counts, fast movements, both axes, buttons, the wheel,
     far past the screen's edge), a USB tablet beside it: the same 90 records at pointer speeds 1, 4, 10, 14 and 20, value for
     value (`RAWINPT listen SPEED`). A USB mouse pulled out and put back three times while a program listened: 210 of 210
-    movements. With the previous ExNtos.sys (an upgrade before the restart) everything works as before.
+    movements. With the previous ExNtos.sys (an upgrade before the restart) everything works as before. The same after
+    hibernation with the filters on, and on two processors (RAWPTR's stress for two minutes, a mouse pulled out 45 times).
+    Upgrade acceptance #120: RAWINPUT 33 of 33, RAWPTR 8 of 8, all 84 test programs without a failure, uninstall clean.
 
 **A program's own low-level keyboard hook (2026-12-27, `exuser_keyhook.c`).** The new check input-own-key-hook gave another
 answer on Windows XP than on Windows 2000: when the first WH_KEYBOARD_LL hook of the chain belongs to the process in the
