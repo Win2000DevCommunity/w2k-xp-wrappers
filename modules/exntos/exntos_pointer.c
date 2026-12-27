@@ -14,6 +14,13 @@
  * again. Windows XP's win32k makes the RAWMOUSE of raw input from these very
  * records.
  *
+ * Two kinds of mice have no interface. Those of a driver from before Plug and
+ * Play are \Device\PointerClassLegacy0 to 9; win32k tries all ten names. And with
+ * ConnectMultiplePorts in the class driver's Parameters key (0 as Windows comes)
+ * every mouse's packets arrive at the one device \Device\PointerClass0, and win32k
+ * opens nothing else (OpenMultiplePortDevice, xxxRegisterForDeviceClassNotifications
+ * of win32k 5.0.2195). This file opens what win32k opens.
+ *
  * WHAT THIS FILE DOES
  * -------------------
  * It puts a filter device on top of each mouse's stack -- above the class
@@ -74,7 +81,8 @@
 #define SL_PENDING_RETURNED             0x01
 #define SL_INVOKE_ALWAYS                0xE0    /* on cancel, success and error             */
 
-#define DEVICE_OBJECT_FLAGS             0x1C    /* DEVICE_OBJECT                            */
+#define DEVICE_OBJECT_DRIVER_OBJECT     0x08    /* DEVICE_OBJECT                            */
+#define DEVICE_OBJECT_FLAGS             0x1C
 #define DEVICE_OBJECT_CHARACTERISTICS   0x20
 #define DEVICE_OBJECT_EXTENSION         0x28
 #define DEVICE_OBJECT_DEVICE_TYPE       0x2C
@@ -85,6 +93,7 @@
 #define FILE_DEVICE_MOUSE               0x0000000FUL
 #define FILE_READ_DATA                  0x00000001UL
 #define FILE_READ_ATTRIBUTES            0x00000080UL
+#define STATUS_OBJECT_NAME_NOT_FOUND    ((NTSTATUS)0xC0000034L)
 #define STATUS_DELETE_PENDING           ((NTSTATUS)0xC0000056L)
 #define STATUS_NO_SUCH_DEVICE           ((NTSTATUS)0xC000000EL)
 #define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023L)
@@ -116,6 +125,14 @@ __declspec(dllimport) BOOLEAN   __stdcall RtlEqualUnicodeString(const UNICODE_ST
                                                                 const UNICODE_STRING *second,
                                                                 BOOLEAN caseInsensitive);
 
+/* The mice without an interface (see the top). */
+static const WCHAR kMouseClassParameters[] =
+    L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Mouclass\\Parameters";
+static const WCHAR kConnectMultiplePorts[] = L"ConnectMultiplePorts";
+static const WCHAR kAllMiceDevice[]        = L"\\Device\\PointerClass0";
+static const WCHAR kLegacyMouseDevice[]    = L"\\Device\\PointerClassLegacy0";
+#define LEGACY_MOUSE_DEVICES            10
+
 /* GUID_DEVINTERFACE_MOUSE (ntddmou.h, GUID_CLASS_MOUSE). */
 static const EXN_GUID kMouseInterface =
     { 0x378DE44CUL, 0x56EF, 0x11D1, { 0xBC, 0x8C, 0x00, 0xA0, 0xC9, 0x14, 0x05, 0xDD } };
@@ -138,7 +155,7 @@ typedef struct _EXN_POINTER_FILTER {
 } EXN_POINTER_FILTER;
 
 typedef struct _EXN_MOUSE {
-    UNICODE_STRING      Name;           /* its interface's symbolic link (paged pool)           */
+    UNICODE_STRING      Name;           /* its interface's symbolic link, or its device's (paged pool) */
     EXN_POINTER_FILTER *Filter;         /* NULL: not present, or not to be had                  */
 } EXN_MOUSE;
 
@@ -147,6 +164,7 @@ static KMUTEX            g_attachMutex;         /* START: one at a time         
 static EXN_MOUSE         g_mice[MICE_REMEMBERED];       /* under g_attachMutex; Filter also g_ringLock */
 static ULONG             g_miceKnown;
 static ULONG             g_nextNumberAgain;     /* where to look for a number to give out again      */
+static ULONG             g_connectMultiplePorts;        /* not 0: win32k reads one device for all mice */
 
 static KSPIN_LOCK        g_ringLock;            /* everything below                                  */
 static EXPOINTER_RECORD *g_ring;                /* RING_RECORDS of them; NULL until the first START  */
@@ -308,17 +326,24 @@ NTSTATUS __stdcall ExnPointerFilterRequest(PVOID filterDevice, PVOID irp)
 /*----------------------------------------------------------------------------
  * Attaching to the mice.
  *--------------------------------------------------------------------------*/
-/* The mouse of this name. One seen for the first time gets a number of its own
-   and, when all have been given out -- a USB mouse has another name in another
-   socket --, the number of a mouse that has left; NULL when there is none. The
-   caller holds g_attachMutex. */
-static EXN_MOUSE *MouseOfName(const UNICODE_STRING *name)
+/* The mouse of this name, NULL when it has not been seen yet. The caller holds
+   g_attachMutex, here and below. */
+static EXN_MOUSE *FindMouse(const UNICODE_STRING *name)
+{
+    ULONG index;
+    for (index = 0; index < g_miceKnown; index++)
+        if (RtlEqualUnicodeString(&g_mice[index].Name, name, TRUE)) return &g_mice[index];
+    return NULL;
+}
+
+/* A mouse seen for the first time gets a number of its own and, when all have
+   been given out -- a USB mouse has another name in another socket --, the
+   number of a mouse that has left; NULL when there is none. */
+static EXN_MOUSE *NumberMouse(const UNICODE_STRING *name)
 {
     EXN_MOUSE *mouse = NULL;
     WCHAR *text;
     ULONG index;
-    for (index = 0; index < g_miceKnown; index++)
-        if (RtlEqualUnicodeString(&g_mice[index].Name, name, TRUE)) return &g_mice[index];
     if (g_miceKnown < MICE_REMEMBERED) {
         mouse = &g_mice[g_miceKnown];
     } else {
@@ -344,14 +369,14 @@ static EXN_MOUSE *MouseOfName(const UNICODE_STRING *name)
    without sharing it; the class driver hands the open of a HID mouse on to
    hidclass.sys, which refuses that (STATUS_SHARING_VIOLATION) because win32k
    has the mouse open already. */
-static NTSTATUS OpenMouse(EXN_MOUSE *mouse, PVOID *fileObject, PVOID *topDevice)
+static NTSTATUS OpenMouse(UNICODE_STRING *name, PVOID *fileObject, PVOID *topDevice)
 {
     OBJECT_ATTRIBUTES attributes;
     IO_STATUS_BLOCK ioStatus;
     HANDLE file;
     NTSTATUS status;
 
-    ExnInitializeAttributes(&attributes, &mouse->Name, NULL);
+    ExnInitializeAttributes(&attributes, name, NULL);
     status = ZwCreateFile(&file, FILE_READ_ATTRIBUTES, &attributes, &ioStatus, NULL, 0,
                           FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0);
     if (!NT_SUCCESS(status)) return status;
@@ -361,26 +386,21 @@ static NTSTATUS OpenMouse(EXN_MOUSE *mouse, PVOID *fileObject, PVOID *topDevice)
     return status;
 }
 
-/* Puts a filter on top of a mouse's stack. The open file object keeps the stack
-   from leaving meanwhile. */
-static NTSTATUS AttachToMouse(EXN_MOUSE *mouse)
+/* Puts a filter on top of a mouse's stack. The caller's open file object keeps
+   the stack from leaving meanwhile. */
+static NTSTATUS AttachToMouse(EXN_MOUSE *mouse, PVOID topDevice)
 {
-    PVOID fileObject, topDevice, filterDevice, lowerDevice;
+    PVOID filterDevice, lowerDevice;
     EXN_POINTER_FILTER *filter;
-    NTSTATUS status = OpenMouse(mouse, &fileObject, &topDevice);
+    NTSTATUS status;
     KIRQL oldIrql;
 
-    if (!NT_SUCCESS(status)) return status;
-    if (*(ULONG *)((UCHAR *)topDevice + DEVICE_OBJECT_DEVICE_TYPE) != FILE_DEVICE_MOUSE) {
-        ObfDereferenceObject(fileObject);
+    if (*(ULONG *)((UCHAR *)topDevice + DEVICE_OBJECT_DEVICE_TYPE) != FILE_DEVICE_MOUSE ||
+        *(PVOID *)((UCHAR *)topDevice + DEVICE_OBJECT_DRIVER_OBJECT) == g_pointerDriver)      /* this mouse has a filter */
         return STATUS_NO_SUCH_DEVICE;
-    }
     status = IoCreateDevice(g_pointerDriver, sizeof(*filter), NULL, FILE_DEVICE_MOUSE,
                             *(ULONG *)((UCHAR *)topDevice + DEVICE_OBJECT_CHARACTERISTICS), FALSE, &filterDevice);
-    if (!NT_SUCCESS(status)) {
-        ObfDereferenceObject(fileObject);
-        return status;
-    }
+    if (!NT_SUCCESS(status)) return status;
     filter = *(EXN_POINTER_FILTER **)((UCHAR *)filterDevice + DEVICE_OBJECT_EXTENSION);     /* zeroed */
     filter->FilterDevice = filterDevice;
     filter->Mouse = (USHORT)(mouse - g_mice);
@@ -392,35 +412,67 @@ static NTSTATUS AttachToMouse(EXN_MOUSE *mouse)
     *(ULONG *)((UCHAR *)filterDevice + DEVICE_OBJECT_FLAGS) |=
         *(ULONG *)((UCHAR *)topDevice + DEVICE_OBJECT_FLAGS) & DO_INHERITED_BY_A_FILTER;
     ExnKeepLoadedUntilRestart();
-    lowerDevice = IoAttachDeviceToDeviceStack(filterDevice, topDevice);
-    if (lowerDevice == NULL) {                          /* the mouse is just leaving */
-        IoDeleteDevice(filterDevice);
-        ObfDereferenceObject(fileObject);
-        return STATUS_NO_SUCH_DEVICE;
-    }
-    filter->LowerDevice = lowerDevice;
+    /* Noted before it is attached: once it is, the mouse may leave at any time,
+       and PassRemoveDevice takes the note back. */
     oldIrql = KfAcquireSpinLock(&g_ringLock);
     mouse->Filter = filter;
     KfReleaseSpinLock(&g_ringLock, oldIrql);
+    lowerDevice = IoAttachDeviceToDeviceStack(filterDevice, topDevice);
+    if (lowerDevice == NULL) {                          /* the mouse is just leaving */
+        oldIrql = KfAcquireSpinLock(&g_ringLock);
+        mouse->Filter = NULL;
+        KfReleaseSpinLock(&g_ringLock, oldIrql);
+        IoDeleteDevice(filterDevice);
+        return STATUS_NO_SUCH_DEVICE;
+    }
+    filter->LowerDevice = lowerDevice;
     *(ULONG *)((UCHAR *)filterDevice + DEVICE_OBJECT_FLAGS) &= ~DO_DEVICE_INITIALIZING;
-    ObfDereferenceObject(fileObject);
     return STATUS_SUCCESS;
 }
 
-/* Every mouse present gets its filter; the caller learns how many did. */
-static void AttachToAllMice(EXPOINTER_STATE *state)
+/* The mouse win32k opens by this name gets its filter, if there is one of the
+   name and it has none yet; `state` counts it. */
+static void WatchMouse(const WCHAR *deviceName, EXPOINTER_STATE *state)
 {
-    WCHAR *names, *at;
-    if (!NT_SUCCESS(IoGetDeviceInterfaces(&kMouseInterface, NULL, 0, &names))) return;
-    for (at = names; *at != 0; ) {
-        UNICODE_STRING name;
-        EXN_MOUSE *mouse;
-        RtlInitUnicodeString(&name, at);
-        mouse = MouseOfName(&name);
-        if (mouse != NULL && (mouse->Filter != NULL || NT_SUCCESS(AttachToMouse(mouse)))) state->MiceWatched++;
-        else state->MiceUnwatched++;
-        at += name.Length / sizeof(WCHAR) + 1;
+    UNICODE_STRING name;
+    EXN_MOUSE *mouse;
+    PVOID fileObject, topDevice;
+    NTSTATUS status;
+
+    RtlInitUnicodeString(&name, deviceName);
+    mouse = FindMouse(&name);
+    if (mouse != NULL && mouse->Filter != NULL) {
+        state->MiceWatched++;
+        return;
     }
+    status = OpenMouse(&name, &fileObject, &topDevice);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND) return;
+    if (NT_SUCCESS(status)) {
+        if (mouse == NULL) mouse = NumberMouse(&name);
+        status = mouse != NULL ? AttachToMouse(mouse, topDevice) : STATUS_INSUFFICIENT_RESOURCES;
+        ObfDereferenceObject(fileObject);
+    }
+    if (NT_SUCCESS(status)) state->MiceWatched++;
+    else state->MiceUnwatched++;
+}
+
+/* Every mouse win32k reads. */
+static void WatchAllMice(EXPOINTER_STATE *state)
+{
+    WCHAR legacyName[sizeof(kLegacyMouseDevice) / sizeof(WCHAR)], *names, *at;
+    ULONG number;
+
+    if (g_connectMultiplePorts != 0) {
+        WatchMouse(kAllMiceDevice, state);
+        return;
+    }
+    memcpy(legacyName, kLegacyMouseDevice, sizeof(legacyName));
+    for (number = 0; number < LEGACY_MOUSE_DEVICES; number++) {
+        legacyName[sizeof(legacyName) / sizeof(WCHAR) - 2] = (WCHAR)('0' + number);     /* the last digit */
+        WatchMouse(legacyName, state);
+    }
+    if (!NT_SUCCESS(IoGetDeviceInterfaces(&kMouseInterface, NULL, 0, &names))) return;
+    for (at = names; *at != 0; at += ExnWideLength(at) + 1) WatchMouse(at, state);
     ExFreePool(names);
 }
 
@@ -452,7 +504,7 @@ static NTSTATUS StartListening(PVOID fileObject, EXPOINTER_STATE *state)
             g_listeners++;
         }
         KfReleaseSpinLock(&g_ringLock, oldIrql);
-        AttachToAllMice(state);
+        WatchAllMice(state);
         /* The position and the mice still to be missed once, as they are at one
            and the same moment: every EXPOINTER_INPUT_MISSED from this position
            on is of one of these mice. */
@@ -542,9 +594,15 @@ NTSTATUS ExnPointerDeviceControl(ULONG ioControlCode, PVOID buffer, ULONG inputL
     }
 }
 
-/* From DriverEntry, before \Device\ExNtos can be opened. */
+/* From DriverEntry, before \Device\ExNtos can be opened. ConnectMultiplePorts is
+   read at the start of Windows, as the class driver and win32k read it: a change
+   takes effect for all three with the next one. */
 void ExnStartPointerInput(PVOID driverObject)
 {
+    HANDLE parameters;
     g_pointerDriver = driverObject;
     KeInitializeMutex(&g_attachMutex, 0);
+    if (!NT_SUCCESS(ExnOpenKey(&parameters, kMouseClassParameters, KEY_QUERY_VALUE_ACCESS))) return;
+    if (!ExnReadDword(parameters, kConnectMultiplePorts, &g_connectMultiplePorts)) g_connectMultiplePorts = 0;
+    ZwClose(parameters);
 }

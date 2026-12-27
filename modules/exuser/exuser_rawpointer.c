@@ -29,7 +29,10 @@
   driver tells which mice still have it before them) and mice the driver could
   not get at. Their events are rebuilt by the caller from the hook's own data,
   and so is everything on a machine whose driver does not answer: one that is
-  still waiting for its restart after the installation.
+  still waiting for its restart after the installation. In a session over the
+  network (Windows 2000 Server's Terminal Services) the driver is not asked at
+  all: win32k reads such a session's mouse from the connection, and the mice of
+  the machine belong to somebody else.
 
   Everything here runs on the input thread; the device table has its lock.
 ===========================================================================*/
@@ -49,6 +52,7 @@ __declspec(dllimport) LONG WINAPI NtDeviceIoControlFile(HANDLE file, HANDLE even
                                                         EXRAW_IO_STATUS_BLOCK *ioStatus, ULONG code, PVOID input,
                                                         ULONG inputLength, PVOID output, ULONG outputLength);
 
+#define SM_REMOTESESSION_                 0x1000
 #define FILE_READ_ATTRIBUTES_             0x00000080UL
 #define SYNCHRONIZE_                      0x00100000UL
 #define FILE_SHARE_READ_AND_WRITE_        0x00000003UL
@@ -56,7 +60,6 @@ __declspec(dllimport) LONG WINAPI NtDeviceIoControlFile(HANDLE file, HANDLE even
 
 #define MOUSE_ATTRIBUTES_CHANGED_         0x0004   /* a packet win32k itself takes no input from */
 #define NAME_CHARACTERS                   300      /* a device interface's symbolic link        */
-#define NT_NAME_PREFIX_CHARACTERS         4        /* "\??\" there, "\\?\" in the device table  */
 #define RECORDS_AT_ONCE                   32
 #define BUTTON_FLAGS                      16       /* the bits of RAWMOUSE.usButtonFlags        */
 /* The events of one read of a mouse carry times this close together (the same
@@ -104,7 +107,7 @@ VOID ExRawPointerListen(BOOL wanted)
     EXPOINTER_STATE state;
     ULONG returned;
 
-    if (!wanted) { StopListening(); return; }
+    if (!wanted || GetSystemMetrics(SM_REMOTESESSION_) != 0) { StopListening(); return; }
     if (!listening) {
         EXRAW_UNICODE_STRING name = { sizeof(deviceName) - sizeof(WCHAR), sizeof(deviceName), deviceName };
         EXRAW_OBJECT_ATTRIBUTES attributes = { sizeof(attributes), NULL, &name, 0, NULL, NULL };
@@ -133,20 +136,6 @@ VOID ExRawPointerListen(BOOL wanted)
 /*---------------------------------------------------------------------------
   The driver's mice and the device table.
 ---------------------------------------------------------------------------*/
-/* Two device names, in any letter case, after their prefixes. */
-static BOOL SameDevice(const WCHAR *driversName, const WCHAR *path)
-{
-    UINT index;
-    for (index = 0; index < NT_NAME_PREFIX_CHARACTERS; index++) if (driversName[index] == 0 || path[index] == 0) return FALSE;
-    for (;; index++) {
-        WCHAR first = driversName[index], second = path[index];
-        if (first >= 'A' && first <= 'Z') first = (WCHAR)(first + ('a' - 'A'));
-        if (second >= 'A' && second <= 'Z') second = (WCHAR)(second + ('a' - 'A'));
-        if (first != second) return FALSE;
-        if (first == 0) return TRUE;
-    }
-}
-
 static HANDLE FindMouse(const WCHAR *driversName)
 {
     HANDLE found = NULL;
@@ -154,7 +143,7 @@ static HANDLE FindMouse(const WCHAR *driversName)
     ExRawLock();
     for (index = 0; index < ExRawDeviceCount() && found == NULL; index++) {
         const EXRAW_DEVICE *device = ExRawDeviceAt(index);
-        if (device != NULL && device->type == RIM_TYPEMOUSE && SameDevice(driversName, device->interfacePath))
+        if (device != NULL && device->type == RIM_TYPEMOUSE && ExRawDeviceHasName(device, driversName))
             found = device->handle;
     }
     ExRawUnlock();

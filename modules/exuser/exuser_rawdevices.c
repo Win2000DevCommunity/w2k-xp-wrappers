@@ -24,6 +24,16 @@
   file enumerates the three classes the same way and keeps the same order:
   every device it has not seen before is placed in front of the ones it has.
 
+  Two kinds of mice and keyboards have no interface. Before it asks the Plug and
+  Play manager for a class, win32k (OpenMultiplePortDevice) opens the devices the
+  class driver makes for drivers from before Plug and Play,
+  \Device\PointerClassLegacy0 to 9 and \Device\KeyboardClassLegacy0 to 9; and with
+  ConnectMultiplePorts in the class driver's Parameters key it opens
+  \Device\PointerClass0 or \Device\KeyboardClass0, where the class driver brings
+  all devices together, and nothing else. Windows XP lists them under these
+  names. They are there from the start of Windows and never leave, so this file
+  looks for them once.
+
   What Windows XP reports about each device
   -----------------------------------------
   * a mouse: the MOUSE_ATTRIBUTES its class driver returns for
@@ -242,6 +252,20 @@ static HANDLE OpenForQuery(const WCHAR *interfacePath)
     return CreateFileW(interfacePath, 0, FILE_SHARE_READ_ | FILE_SHARE_WRITE_, NULL, OPEN_EXISTING_, 0, NULL);
 }
 
+/* Is this what the kernel calls the device? In any letter case. */
+BOOL ExRawDeviceHasName(const EXRAW_DEVICE *device, const WCHAR *kernelName)
+{
+    const WCHAR *path = device->interfacePath + device->nameOffset;
+    if (device->nameOffset == 0) {               /* "\??\..." there, "\\?\..." here */
+        UINT index;
+        for (index = 0; index < 4; index++) if (path[index] == 0 || kernelName[index] == 0) return FALSE;
+        if (kernelName[1] != '?') return FALSE;
+        path += 4;
+        kernelName += 4;
+    }
+    return SameInterfacePath(path, kernelName);
+}
+
 static VOID QueryMouse(EXRAW_DEVICE *device)
 {
     EXRAW_MOUSE_ATTRIBUTES attributes;
@@ -400,47 +424,120 @@ static BOOL AppendDevice(EXRAW_DEVICE *device)
     return TRUE;
 }
 
-/* One class's interfaces: a record (queried outside the raw input lock) for
-   each interface not in the table yet, then, under the lock, every listed
-   interface marked present and the new ones added newest-first. */
-static VOID RefreshClass(const EXRAW_GUID *interfaceClass, DWORD type)
+/* A device that is there: marked present when it is in the table, else asked
+   what Windows XP asks (outside the raw input lock) and added, newest first.
+   nameOffset: 0 for an interface's path. FALSE when there is no memory. */
+static BOOL ListDevice(const WCHAR *path, USHORT nameOffset, DWORD type)
+{
+    EXRAW_DEVICE *known, *device;
+    BOOL listed = TRUE, added;
+
+    ExRawLock();
+    known = FindByPath(path);
+    if (known != NULL) known->present = TRUE;
+    ExRawUnlock();
+    if (known != NULL) return TRUE;
+
+    device = (EXRAW_DEVICE *)ExRawAllocate(sizeof(EXRAW_DEVICE));
+    if (device == NULL) return FALSE;
+    device->interfacePath = DuplicateWide(path);
+    if (device->interfacePath == NULL) { ExRawFree(device); return FALSE; }
+    device->nameOffset = nameOffset;
+    device->nameCharacters = (USHORT)(WideLength(path) - nameOffset);
+    device->type = type;
+    if (type == RIM_TYPEMOUSE) QueryMouse(device);
+    else if (type == RIM_TYPEKEYBOARD) QueryKeyboard(device);
+    else listed = QueryHidCollection(device);
+    if (!listed) device->type = EXRAW_TYPE_UNLISTED;
+    device->present = TRUE;
+
+    ExRawLock();
+    device->listOrder = ++g_arrivalCounter;      /* in front of every earlier device */
+    added = AppendDevice(device);
+    ExRawUnlock();
+    if (!added) {
+        ExRawFree(device->interfacePath);
+        if (device->preparsedData != NULL) ExRawFree(device->preparsedData);
+        ExRawFree(device);
+    }
+    return added;
+}
+
+static VOID RefreshInterfaces(const EXRAW_GUID *interfaceClass, DWORD type)
 {
     WCHAR *list = ReadInterfaceList(interfaceClass), *path;
     if (list == NULL) return;
-    for (path = list; *path != 0; path += WideLength(path) + 1) {
-        EXRAW_DEVICE *known, *device;
-        BOOL listed = TRUE;
-
-        ExRawLock();
-        known = FindByPath(path);
-        if (known != NULL) known->present = TRUE;
-        ExRawUnlock();
-        if (known != NULL) continue;
-
-        device = (EXRAW_DEVICE *)ExRawAllocate(sizeof(EXRAW_DEVICE));
-        if (device == NULL) break;
-        device->interfacePath = DuplicateWide(path);
-        if (device->interfacePath == NULL) { ExRawFree(device); break; }
-        device->nameCharacters = (USHORT)WideLength(path);
-        device->type = type;
-        if (type == RIM_TYPEMOUSE) QueryMouse(device);
-        else if (type == RIM_TYPEKEYBOARD) QueryKeyboard(device);
-        else listed = QueryHidCollection(device);
-        if (!listed) device->type = EXRAW_TYPE_UNLISTED;
-        device->present = TRUE;
-
-        ExRawLock();
-        device->listOrder = ++g_arrivalCounter;      /* in front of every earlier device */
-        if (!AppendDevice(device)) {
-            ExRawUnlock();
-            ExRawFree(device->interfacePath);
-            if (device->preparsedData != NULL) ExRawFree(device->preparsedData);
-            ExRawFree(device);
-            break;
-        }
-        ExRawUnlock();
-    }
+    for (path = list; *path != 0; path += WideLength(path) + 1) if (!ListDevice(path, 0, type)) break;
     ExRawFree(list);
+}
+
+/*---------------------------------------------------------------------------
+  The mice and keyboards without an interface (see the top). CreateFileW
+  reaches a device by its own name through the object manager's root.
+---------------------------------------------------------------------------*/
+#define OBJECT_ROOT_CHARACTERS   14                       /* "\\?\GLOBALROOT" */
+#define LEGACY_DEVICES           10
+
+typedef struct {
+    DWORD        type;
+    const WCHAR *allTogether;                             /* with ConnectMultiplePorts */
+    const WCHAR *legacy;                                  /* ... and without: the last digit counts up */
+    const WCHAR *parameters;                              /* the class driver's key under HKEY_LOCAL_MACHINE */
+} EXRAW_NAMED_DEVICES;
+
+static const EXRAW_NAMED_DEVICES g_namedMice = {
+    RIM_TYPEMOUSE, L"\\\\?\\GLOBALROOT\\Device\\PointerClass0", L"\\\\?\\GLOBALROOT\\Device\\PointerClassLegacy0",
+    L"SYSTEM\\CurrentControlSet\\Services\\Mouclass\\Parameters" };
+static const EXRAW_NAMED_DEVICES g_namedKeyboards = {
+    RIM_TYPEKEYBOARD, L"\\\\?\\GLOBALROOT\\Device\\KeyboardClass0", L"\\\\?\\GLOBALROOT\\Device\\KeyboardClassLegacy0",
+    L"SYSTEM\\CurrentControlSet\\Services\\Kbdclass\\Parameters" };
+static BOOL g_namedDevicesListed;
+
+typedef LONG (WINAPI *PFN_RegOpenKeyExW)(HANDLE key, LPCWSTR subkey, DWORD options, DWORD access, HANDLE *result);
+typedef LONG (WINAPI *PFN_RegQueryValueExW)(HANDLE key, LPCWSTR value, PDWORD reserved, PDWORD type, PVOID data, PDWORD size);
+typedef LONG (WINAPI *PFN_RegCloseKey)(HANDLE key);
+#define HKEY_LOCAL_MACHINE_      ((HANDLE)(ULONG_PTR)(LONG)0x80000002)
+#define KEY_QUERY_VALUE_         0x0001
+#define REG_DWORD_               4
+
+static BOOL ClassConnectsMultiplePorts(const WCHAR *parameters)
+{
+    static const WCHAR advapiName[] = { 'a','d','v','a','p','i','3','2','.','d','l','l', 0 };
+    static const WCHAR valueName[] = L"ConnectMultiplePorts";
+    HMODULE advapi = LoadLibraryW(advapiName);
+    PFN_RegOpenKeyExW openKey = (PFN_RegOpenKeyExW)GetProcAddress(advapi, "RegOpenKeyExW");
+    PFN_RegQueryValueExW queryValue = (PFN_RegQueryValueExW)GetProcAddress(advapi, "RegQueryValueExW");
+    PFN_RegCloseKey closeKey = (PFN_RegCloseKey)GetProcAddress(advapi, "RegCloseKey");
+    DWORD value = 0, type = 0, size = sizeof(value);
+    HANDLE key;
+    if (openKey == NULL || queryValue == NULL || closeKey == NULL) return FALSE;
+    if (openKey(HKEY_LOCAL_MACHINE_, parameters, 0, KEY_QUERY_VALUE_, &key) != ERROR_SUCCESS) return FALSE;
+    if (queryValue(key, valueName, NULL, &type, &value, &size) != ERROR_SUCCESS || type != REG_DWORD_) value = 0;
+    closeKey(key);
+    return value != 0;
+}
+
+static VOID ListNamedDevice(const WCHAR *path, DWORD type)
+{
+    HANDLE file = OpenForQuery(path);
+    if (file == INVALID_HANDLE_VALUE) return;
+    CloseHandle(file);
+    ListDevice(path, OBJECT_ROOT_CHARACTERS, type);
+}
+
+static VOID ListNamedDevices(const EXRAW_NAMED_DEVICES *devices)
+{
+    WCHAR path[48];
+    UINT last = WideLength(devices->legacy) - 1, number;
+    if (ClassConnectsMultiplePorts(devices->parameters)) {
+        ListNamedDevice(devices->allTogether, devices->type);
+        return;
+    }
+    ExRawCopy(path, devices->legacy, (last + 2) * sizeof(WCHAR));
+    for (number = 0; number < LEGACY_DEVICES; number++) {
+        path[last] = (WCHAR)('0' + number);
+        ListNamedDevice(path, devices->type);
+    }
 }
 
 BOOL ExRawRefreshDevices(void)
@@ -451,12 +548,16 @@ BOOL ExRawRefreshDevices(void)
     EnterCriticalSection(&g_refreshLock);
     ResolveLibraries();
     ExRawLock();
-    for (index = 0; index < g_deviceCount; index++) g_devices[index]->present = FALSE;
+    for (index = 0; index < g_deviceCount; index++) g_devices[index]->present = g_devices[index]->nameOffset != 0;
     ExRawUnlock();
-    /* xxxRegisterForDeviceClassNotifications' order: mice, keyboards, HID */
-    RefreshClass(&g_mouseInterfaceClass, RIM_TYPEMOUSE);
-    RefreshClass(&g_keyboardInterfaceClass, RIM_TYPEKEYBOARD);
-    RefreshClass(&g_hidInterfaceClass, RIM_TYPEHID);
+    /* xxxRegisterForDeviceClassNotifications' order: mice, keyboards, HID, the
+       devices without an interface first in their class */
+    if (!g_namedDevicesListed) ListNamedDevices(&g_namedMice);
+    RefreshInterfaces(&g_mouseInterfaceClass, RIM_TYPEMOUSE);
+    if (!g_namedDevicesListed) ListNamedDevices(&g_namedKeyboards);
+    RefreshInterfaces(&g_keyboardInterfaceClass, RIM_TYPEKEYBOARD);
+    RefreshInterfaces(&g_hidInterfaceClass, RIM_TYPEHID);
+    g_namedDevicesListed = TRUE;
     LeaveCriticalSection(&g_refreshLock);
     return TRUE;
 }
@@ -613,9 +714,10 @@ UINT WINAPI ExUserGetRawInputDeviceInfoW(HANDLE hDevice, UINT uiCommand, PVOID p
         ExRawCopy(info->values, device->info, sizeof(info->values));
     } else if (uiCommand == RIDI_DEVICENAME) {
         WCHAR *name = (WCHAR *)pData;
-        ExRawCopy(name, device->interfacePath, device->nameCharacters * sizeof(WCHAR));
+        ExRawCopy(name, device->interfacePath + device->nameOffset, device->nameCharacters * sizeof(WCHAR));
         name[device->nameCharacters] = 0;
-        if (device->nameCharacters >= 2) name[1] = '?';     /* "\\?\..." -> the kernel's "\??\..." */
+        if (device->nameOffset == 0 && device->nameCharacters >= 2)
+            name[1] = '?';                                   /* "\\?\..." -> the kernel's "\??\..." */
     } else if (size != 0) {
         ExRawCopy(pData, device->preparsedData, size);
     }

@@ -7783,6 +7783,13 @@ somebody listens. A machine without such a program keeps Windows 2000's mouse st
   * *Opening a HID mouse.* The class driver hands every open on to hidclass.sys, which refuses one that does not share
     (STATUS_SHARING_VIOLATION), and IoGetDeviceObjectPointer opens without sharing: the PS/2 mouse was watched, the USB tablet
     was not. The filter opens the mouse itself, shared for reading and writing.
+  * *Mice without a device interface.* win32k (OpenMultiplePortDevice) also opens \Device\PointerClassLegacy0 to 9, the mice
+    of drivers from before Plug and Play, and with ConnectMultiplePorts in Mouclass\Parameters nothing but
+    \Device\PointerClass0, where the class driver brings all mice together. The filter opens what win32k opens; the raw input
+    device list shows these devices under these names, mice and keyboards, in Windows XP's order. Compared with Windows XP
+    SP3 with a lab port driver of the old kind: the same list, names and attributes, the same 38 records of 38 packets.
+  * *A session over the network* (Windows 2000 Server) has a mouse of its own, which win32k reads from the connection:
+    there the driver is not asked, and the records are rebuilt from the hook.
   * *The read that was already there.* win32k's pending read did not pass the filter: one packet of each mouse, once after a
     start of Windows, is not seen. The driver says which mice that is true of and when the packet has come; ExUser rebuilds it
     from the hook.

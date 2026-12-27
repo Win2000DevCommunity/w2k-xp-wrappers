@@ -18,7 +18,9 @@
                        buffer too small, the full list; every keyboard and
                        mouse of the machine with its type and a handle;
     device-name-*      RIDI_DEVICENAME (W and A): the size query, a buffer too
-                       small, the name ("\??\..." with the class GUID);
+                       small, the name ("\??\..." with the class GUID, or
+                       "\Device\..." of a mouse or keyboard whose driver is
+                       from before Plug and Play);
     device-info-*      RIDI_DEVICEINFO: type, and for keyboards and mice the
                        values their class drivers report;
     device-errors      an invalid handle, an invalid command;
@@ -361,6 +363,12 @@ static void CheckDeviceList(void)
     EmitNamed("hid", (LONG)hids); Emit("\r\n");
 }
 
+static BOOL StartsWith(const WCHAR *text, const WCHAR *beginning)
+{
+    while (*beginning != 0 && *text == *beginning) { text++; beginning++; }
+    return *beginning == 0;
+}
+
 static void CheckDeviceInfo(void)
 {
     UINT i;
@@ -386,7 +394,8 @@ static void CheckDeviceInfo(void)
         ansiSize = 300;
         ansiResult = g_GetRawInputDeviceInfoA(g_devices[i].hDevice, RIDI_DEVICENAME, ansi, &ansiSize);
         if (ansiResult != tooSmall || ansi[0] != '\\') ansiOk = FALSE;
-        if (name[0] != '\\' || name[1] != '?' || name[2] != '?' || name[3] != '\\') namesOk = FALSE;
+        /* an interface's link, or the name of a class device that has no interface */
+        if (!StartsWith(name, L"\\??\\") && !StartsWith(name, L"\\Device\\")) namesOk = FALSE;
 
         Zero(&info, sizeof(info));
         info.cbSize = sizeof(info);

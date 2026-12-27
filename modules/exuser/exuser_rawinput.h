@@ -258,7 +258,8 @@ typedef struct {
     BOOL     present;                /* reported by the last enumeration */
     ULONG    listOrder;              /* where the device stands in Windows XP's list */
     WCHAR   *interfacePath;          /* "\\?\..." -- what CreateFileW opens */
-    USHORT   nameCharacters;         /* length of the "\??\..." name, without the terminator */
+    USHORT   nameOffset;             /* a device without an interface: where its own name begins in there */
+    USHORT   nameCharacters;         /* length of the name RIDI_DEVICENAME gives, without the terminator */
     DWORD    info[6];                /* the RID_DEVICE_INFO union for this device */
     /* HID collections only */
     USHORT   usagePage, usage;       /* the top-level collection's usage */
@@ -270,6 +271,7 @@ typedef struct {
 
 BOOL          ExRawDevicesAttach(void);                  /* process start-up */
 BOOL          ExRawRefreshDevices(void);                 /* takes the lock itself */
+BOOL          ExRawDeviceHasName(const EXRAW_DEVICE *device, const WCHAR *kernelName);   /* RIDI_DEVICENAME's */
 EXRAW_DEVICE *ExRawDeviceFromHandle(HANDLE handle);
 EXRAW_DEVICE *ExRawDeviceAt(UINT index);
 UINT          ExRawDeviceCount(void);
