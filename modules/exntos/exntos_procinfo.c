@@ -368,6 +368,28 @@ static void FillThreadKernelFields(UCHAR *extendedEntry, const UCHAR *threadEntr
     ObfDereferenceObject(object);
 }
 
+/* Windows XP's MmGetDirectoryFrameFromProcess: the page directory CR3 points
+   to when the process runs. On a PAE kernel CR3 points to the entries of four
+   directories instead, and the last is meant, the one of the system's half
+   (ntkrpamp.exe 5.1.2600.5512, 004D9018). */
+#define PAGE_DIRECTORY_POINTERS             4
+#define PAGE_FRAME_MASK                     0x03FFFFFFUL
+__declspec(dllimport) PVOID __stdcall MmMapIoSpace(ULONGLONG physicalAddress, ULONG bytes, int cacheType);
+__declspec(dllimport) void  __stdcall MmUnmapIoSpace(PVOID address, ULONG bytes);
+#define MM_CACHED                           1
+
+ULONG ExnPageDirectoryFrame(const UCHAR *process)
+{
+    ULONG tableBase = ReadUlong(process, KPROCESS_DIRECTORY_TABLE_BASE), frame;
+    const ULONGLONG *directories;
+    if ((ExnReadCr4() & CR4_PAE) == 0) return tableBase >> PAGE_SHIFT;
+    directories = (const ULONGLONG *)MmMapIoSpace(tableBase, PAGE_DIRECTORY_POINTERS * sizeof(ULONGLONG), MM_CACHED);
+    if (directories == NULL) return 0;
+    frame = (ULONG)(directories[PAGE_DIRECTORY_POINTERS - 1] >> PAGE_SHIFT) & PAGE_FRAME_MASK;
+    MmUnmapIoSpace((PVOID)directories, PAGE_DIRECTORY_POINTERS * sizeof(ULONGLONG));
+    return frame;
+}
+
 /* A process's page directory frame, found again by its id with the same
    creation time; 0 when it has ended. */
 static ULONG ProcessPageDirectoryFrame(const UCHAR *processEntry)
@@ -379,7 +401,7 @@ static ULONG ProcessPageDirectoryFrame(const UCHAR *processEntry)
         const UCHAR *process = (const UCHAR *)object;
         if (ReadUlong(process, EPROCESS_UNIQUE_PROCESS_ID) == processId &&
             ReadLonglong(process, EPROCESS_CREATE_TIME) == ReadLonglong(processEntry, PROCESS_CREATE_TIME))
-            frame = ReadUlong(process, KPROCESS_DIRECTORY_TABLE_BASE) >> PAGE_SHIFT;
+            frame = ExnPageDirectoryFrame(process);
     }
     ObfDereferenceObject(object);
     return frame;
@@ -391,7 +413,7 @@ static ULONG IdleProcessPageDirectoryFrame(const UCHAR *const *idleThreads, ULON
     const UCHAR *idleProcess;
     if (idleCount == 0) return 0;
     idleProcess = *(const UCHAR *const *)(idleThreads[0] + KTHREAD_APC_STATE_PROCESS);
-    return ReadUlong(idleProcess, KPROCESS_DIRECTORY_TABLE_BASE) >> PAGE_SHIFT;
+    return ExnPageDirectoryFrame(idleProcess);
 }
 
 /* Each active processor's idle thread, in processor order -- the order of

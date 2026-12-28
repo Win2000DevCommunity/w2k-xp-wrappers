@@ -108,6 +108,7 @@
 #define LOGGER_BUFFER_SIZE                  0xB0    /* ULONG, bytes                              */
 #define LOGGER_EVENTS_LOST                  0xC0
 #define LOGGER_BUFFERS_WRITTEN              0xC4
+#define LOGGER_GUID                         0xD4    /* GUID: who started it named the session so */
 
 /* A trace buffer's header (WMI_BUFFER_HEADER). */
 #define BUFFER_REFERENCES                   0x00
@@ -294,12 +295,14 @@ static ULONG LoggerIdOfHandle(ULONGLONG loggerHandle) { return (USHORT)loggerHan
 static UCHAR *AcquireLogger(ULONG loggerId)
 {
     const UCHAR *extension;
-    UCHAR *logger = NULL;
+    UCHAR *const volatile *slot, *logger;
     if (g_trace.Reserve == NULL || loggerId >= LOGGER_COUNT || *g_trace.DeviceObject == NULL) return NULL;
     extension = *(const UCHAR **)((const UCHAR *)*g_trace.DeviceObject + DEVICE_OBJECT_EXTENSION);
     if (extension == NULL) return NULL;
+    slot = (UCHAR *const volatile *)(extension + EXTENSION_LOGGERS + loggerId * sizeof(PVOID));
+    if (*slot == NULL) return NULL;                         /* no session: nothing to hold */
     InterlockedIncrement(&g_trace.References[loggerId]);
-    logger = *(UCHAR *const volatile *)(extension + EXTENSION_LOGGERS + loggerId * sizeof(PVOID));
+    logger = *slot;
     if (logger == NULL || logger == extension || *(const volatile ULONG *)(logger + LOGGER_COLLECTING) == 0) {
         InterlockedDecrement(&g_trace.References[loggerId]);
         return NULL;
@@ -308,6 +311,26 @@ static UCHAR *AcquireLogger(ULONG loggerId)
 }
 
 static void ReleaseLogger(ULONG loggerId) { InterlockedDecrement(&g_trace.References[loggerId]); }
+
+/* The running session that was started with `guid`: its logger id, the session
+   held by its reference count until ExnReleaseSession; 0 when there is none
+   (the kernel logger's id, which its own GUID stands for). */
+ULONG ExnAcquireSessionOfGuid(const void *guid)
+{
+    const ULONG *wanted = (const ULONG *)guid;
+    ULONG loggerId;
+    for (loggerId = GLOBAL_LOGGER_ID; loggerId < LOGGER_COUNT; loggerId++) {
+        const UCHAR *logger = AcquireLogger(loggerId);
+        const ULONG *own;
+        if (logger == NULL) continue;
+        own = (const ULONG *)(logger + LOGGER_GUID);
+        if (own[0] == wanted[0] && own[1] == wanted[1] && own[2] == wanted[2] && own[3] == wanted[3]) return loggerId;
+        ReleaseLogger(loggerId);
+    }
+    return 0;
+}
+
+void ExnReleaseSession(ULONG loggerId) { ReleaseLogger(loggerId); }
 
 /*----------------------------------------------------------------------------
  * Message events.

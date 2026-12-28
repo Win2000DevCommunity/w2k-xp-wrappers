@@ -51,6 +51,10 @@
       Hearts, Spider Solitaire and the five Internet games --, when the media
       carries them -> where Windows XP's setup puts them, with shortcuts among
       Windows 2000's games (Section 10n).
+    * The WMI classes of Windows XP that Windows 2000 does not have, when the
+      media carries them, with the providers that serve them and ExWmiPrv.exe,
+      the process they run in -> system32\wbem\xp and system32\wbem
+      (Section 10p).
     * Windows Installer 4.5: the installer LAUNCHES the separate Microsoft
       redistributable (shipped alongside, not merged into our files) under the
       version spoof and waits for it, then verifies msi.dll really became 4.5.
@@ -82,7 +86,8 @@
   The payload lives in folders beside this program on the setup media:
       modules\   -> copied into system32 as-is (new files)
       wbem\      -> copied into system32\wbem and registered (COM in-process
-                    servers: DllRegisterServer; DllUnregisterServer on removal)
+                    servers: DllRegisterServer; DllUnregisterServer on removal);
+                    ExWmiPrv.exe goes with xpwmi\
       sysaug\    -> sysdlls.recipe: the export-table edits that add Windows XP's
                     functions to the machine's OWN system DLLs (kernel32, user32,
                     shell32, ...), applied here, on this machine, in its language
@@ -106,6 +111,9 @@
       xpprogs\   -> MSConfig and Windows XP's games from the user's Windows XP
                     SP3 media, installed as shared files where Windows XP's
                     setup puts them (optional; Section 10n)
+      xpwmi\     -> Windows XP's WMI providers and the files with their classes
+                    from the user's Windows XP SP3 media, copied into
+                    system32\wbem\xp (optional; Section 10p)
   The installer processes whatever files it finds in those folders, so the set
   can change without touching this code; it records what it did in the registry
   so the uninstaller can reverse it without the original media.
@@ -7102,6 +7110,298 @@ static void RemoveXpPrograms(void)
 }
 
 /*===========================================================================
+  Section 10p -- the WMI classes of Windows XP that Windows 2000 does not have
+  (the media's xpwmi\ folder, taken from the user's own Windows XP SP3 CD by
+  tools/xp_wmi_payload.py).
+
+  Windows XP's WMI knows Win32_PingStatus, Win32_LoggedOnUser,
+  Win32_PhysicalMedia, the command line of a process, the name of a network
+  connection and much more that Windows 2000's does not. The classes are
+  described in Windows XP's class files (.mof) and served by its provider DLLs,
+  which run in a process of their own, ExWmiPrv.exe (modules/exwmiprv says why
+  and how; DEFERRED_LOWLEVEL.md A34). This section
+    * puts the files into system32\wbem\xp and ExWmiPrv.exe into system32\wbem;
+    * tells COM and ExWmiPrv.exe about each provider (kXpWmiProviders):
+        HKLM\SOFTWARE\Classes\CLSID\{class WMI asks for}\LocalServer32
+                                              ExWmiPrv.exe
+        HKLM\SOFTWARE\ExWrapper\WmiProviders\{the same class}
+                                              Module, Provider
+      -- a name COM already has for another server stays as it is;
+    * writes the class files' names, in the order they build on each other, into
+      WmiProviders' value ClassFiles, and leaves their compilation to the first
+      start of Windows (exsvchost_installer.c): Windows XP's cimwin32.dll needs
+      functions the system DLLs have only from the restart on.
+  The uninstall has ExWmiPrv.exe take the classes out of WMI's database, while
+  everything it runs on is still in place, and then removes the rest.
+===========================================================================*/
+static const PROGRAM_SET kXpWmiSet = { "XpWmi", L"xpwmi" };
+
+static const WCHAR kWmiHostProgram[]   = L"ExWmiPrv.exe";
+static const WCHAR kWmiProvidersKey[]  = L"SOFTWARE\\ExWrapper\\WmiProviders";
+static const WCHAR kComClassesKey[]    = L"SOFTWARE\\Classes\\CLSID";
+static const WCHAR kLocalServerKey[]   = L"LocalServer32";
+static const WCHAR kWmiClassesDue[]    = L"RegisterWmiClasses";     /* exsvchost_installer.c */
+static const WCHAR kWmiRunOnceValue[]  = L"ExWrapperWmiRegister";
+
+/* The class files, in the order in which they are compiled: cimwin32.mof has
+   classes the others build on. */
+static const WCHAR *const kXpWmiClassFiles[] = {
+    L"cimwin32.mof", L"wmipcima.mof", L"wmipdskq.mof", L"wmipicmp.mof", L"wmipiprt.mof", L"wmipjobj.mof",
+    L"wmipsess.mof", L"wmitimep.mof", L"krnlprov.mof", L"wbemcons.mof",
+};
+#define XP_WMI_CLASS_FILE_COUNT (sizeof(kXpWmiClassFiles) / sizeof(kXpWmiClassFiles[0]))
+
+/* The other files. */
+static const WCHAR *const kXpWmiFiles[] = {
+    L"framedyn.dll", L"provthrd.dll",                       /* the libraries the providers share */
+    L"cimwin32.dll", L"wmipcima.dll", L"wmipdskq.dll", L"wmipicmp.dll", L"wmipiprt.dll", L"wmipjobj.dll",
+    L"wmipsess.dll", L"wmitimep.dll", L"krnlprov.dll", L"wbemcons.dll",
+    L"remove.mof",                                          /* deletes the classes again         */
+};
+#define XP_WMI_FILE_COUNT (sizeof(kXpWmiFiles) / sizeof(kXpWmiFiles[0]))
+
+typedef struct _XP_WMI_PROVIDER {
+    const WCHAR *Name;           /* the provider's in its class file, and the COM class's here */
+    const WCHAR *AskedClass;     /* the class WMI asks COM for                                 */
+    const WCHAR *OwnClass;       /* the provider's own in the DLL (0: the same)                */
+    const WCHAR *Module;
+} XP_WMI_PROVIDER;
+
+static const XP_WMI_PROVIDER kXpWmiProviders[] = {
+    /* Windows 2000 has a cimwin32.dll with the same class: another one is asked for */
+    { L"CIMWin32XP",                        L"{2B91D977-8D3B-4F71-9D83-B4044ABAA5A2}",
+      L"{d63a5850-8f16-11cf-9f47-00aa00bf345c}",                                        L"cimwin32.dll" },
+    { L"SystemConfigurationChangeEvents",   L"{D31B6A3F-9350-40de-A3FC-A7EDEB9B7C63}", 0, L"cimwin32.dll" },
+    { L"Cimwin32A",                         L"{04788120-12C2-498d-83C1-A7D92E677AC6}", 0, L"wmipcima.dll" },
+    { L"VolumeChangeEvents",                L"{E2CBCB87-9C07-4523-A78F-061499C83987}", 0, L"wmipcima.dll" },
+    { L"MS_Shutdown_Event_Provider",        L"{A3E41207-BE04-492a-AFF0-19E880FF7545}", 0, L"wmipcima.dll" },
+    { L"DskQuotaProvider",                  L"{4AF3F4A4-06C8-4b79-A523-633CC65CE297}", 0, L"wmipdskq.dll" },
+    { L"WMIPingProvider",                   L"{734AC5AE-68E1-4fb5-B8DA-1D92F7FC6661}", 0, L"wmipicmp.dll" },
+    { L"RouteProvider",                     L"{23b77e99-5c2d-482d-a795-62ca3ae5b673}", 0, L"wmipiprt.dll" },
+    { L"RouteEventProvider",                L"{6D7A4B0E-66D5-4ac3-A7ED-0189E8CF5E77}", 0, L"wmipiprt.dll" },
+    { L"NamedJobObjectProv",                L"{7FB1D98A-F895-4761-8DC2-774969C84D10}", 0, L"wmipjobj.dll" },
+    { L"NamedJobObjectActgInfoProv",        L"{C0AA9D93-2EF5-47fb-960C-F90FC644B48E}", 0, L"wmipjobj.dll" },
+    { L"NamedJobObjectLimitSettingProv",    L"{6515834D-6125-4878-A3A3-6B0A73B809A2}", 0, L"wmipjobj.dll" },
+    { L"NamedJobObjectSecLimitSettingProv", L"{AB40A5C1-804B-40bd-9DFE-A640691C6956}", 0, L"wmipjobj.dll" },
+    { L"SessionProvider",                   L"{6E78DAD9-E187-4d6e-BA63-760256D6F405}", 0, L"wmipsess.dll" },
+    { L"Win32ClockProvider",                L"{C4819C8D-9AB8-4b2f-B8AE-C77DABF553D5}", 0, L"wmitimep.dll" },
+    { L"WMI Kernel Trace Event Provider",   L"{9877D8A7-FDA1-43F9-AEEA-F90747EA66B0}", 0, L"krnlprov.dll" },
+    { L"LogFileEventConsumer",              L"{266c72d4-62e8-11d1-ad89-00c04fd8fdff}", 0, L"wbemcons.dll" },
+    { L"CommandLineEventConsumer",          L"{266c72e5-62e8-11d1-ad89-00c04fd8fdff}", 0, L"wbemcons.dll" },
+    { L"NTEventLogEventConsumer",           L"{266c72e6-62e8-11d1-ad89-00c04fd8fdff}", 0, L"wbemcons.dll" },
+};
+#define XP_WMI_PROVIDER_COUNT (sizeof(kXpWmiProviders) / sizeof(kXpWmiProviders[0]))
+
+/* TRUE when the media carries the payload, and the program that runs it. */
+static BOOL XpWmiOnMedia(void)
+{
+    static WCHAR host[520];
+    PathJoin(host, g_mediaDir, L"wbem");
+    PathJoin(host, host, kWmiHostProgram);
+    return ProgramSetOnMedia(&kXpWmiSet, kXpWmiClassFiles[0]) && FileExists(host);
+}
+
+/* Where a file of the payload goes: system32\wbem\xp\<name>. */
+static void XpWmiTargetPath(WCHAR *path, const WCHAR *name)
+{
+    PathJoin(path, g_wbemDir, L"xp");
+    PathJoin(path, path, name);
+}
+
+/* The command COM starts the providers' host with: "<system32\wbem>\ExWmiPrv.exe". */
+static void WmiHostCommand(WCHAR *command)
+{
+    static WCHAR host[520];
+    ULONG p = 0;
+    PathJoin(host, g_wbemDir, kWmiHostProgram);
+    command[p++] = L'"'; WAppend(command, &p, host); command[p++] = L'"'; command[p] = 0;
+}
+
+/* The keys of a provider's COM class. */
+static void WmiComClassKeys(const WCHAR *classText, WCHAR *classKey, WCHAR *serverKey)
+{
+    PathJoin(classKey, kComClassesKey, classText);
+    PathJoin(serverKey, classKey, kLocalServerKey);
+}
+
+static BOOL RegisterWmiProvider(const XP_WMI_PROVIDER *provider)
+{
+    static WCHAR classKey[520], serverKey[520], providerKey[520], module[520], command[540], present[540];
+    HKEY key;
+    WmiComClassKeys(provider->AskedClass, classKey, serverKey);
+    WmiHostCommand(command);
+    if (!ReadHklmText(classKey, L"", present, 540) || !present[0]) {        /* the class is new to COM */
+        if (!OpenHklmWrite(classKey, &key)) return FALSE;
+        RegSetSz(key, L"", provider->Name);
+        RegCloseKey(key);
+    }
+    if (!OpenHklmWrite(serverKey, &key)) return FALSE;
+    RegSetSz(key, L"", command);
+    RegCloseKey(key);
+
+    PathJoin(providerKey, kWmiProvidersKey, provider->AskedClass);
+    if (!OpenHklmWrite(providerKey, &key)) return FALSE;
+    XpWmiTargetPath(module, provider->Module);
+    RegSetSz(key, L"Module", module);
+    RegSetSz(key, L"Provider", provider->OwnClass ? provider->OwnClass : provider->AskedClass);
+    RegCloseKey(key);
+    return TRUE;
+}
+
+/* Every provider this installation or an earlier one has told COM about: the
+   COM class's server while it is still ExWmiPrv.exe, and the provider's key.
+   (WmiProviders' own values stay: ExWmiPrv.exe keeps one there.) */
+static void UnregisterWmiProviders(void)
+{
+    static WCHAR classText[64], classKey[520], serverKey[520], providerKey[520], command[540], present[540];
+    DWORD length;
+    HKEY list;
+    LONG found;
+    WmiHostCommand(command);
+    for (;;) {
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kWmiProvidersKey, 0, KEY_ALL_ACCESS, &list) != ERROR_SUCCESS) return;
+        length = sizeof(classText) / sizeof(classText[0]);
+        found = RegEnumKeyExW(list, 0, classText, &length, 0, 0, 0, 0);     /* the first: it is deleted below */
+        RegCloseKey(list);
+        if (found != ERROR_SUCCESS) return;
+        WmiComClassKeys(classText, classKey, serverKey);
+        if (ReadHklmText(serverKey, L"", present, 540) && WSameFileName(present, command)) {
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, serverKey);
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, classKey);         /* refused while another server is registered there */
+        }
+        PathJoin(providerKey, kWmiProvidersKey, classText);
+        if (RegDeleteKeyTree(HKEY_LOCAL_MACHINE, providerKey) != ERROR_SUCCESS) return;             /* never spin */
+    }
+}
+
+/* WmiProviders' value ClassFiles, a list. */
+static BOOL WriteWmiClassFileList(void)
+{
+    static WCHAR list[XP_WMI_CLASS_FILE_COUNT * 32];
+    ULONG p = 0;
+    unsigned index;
+    BOOL written;
+    HKEY key;
+    for (index = 0; index < XP_WMI_CLASS_FILE_COUNT; index++) {
+        WAppend(list, &p, kXpWmiClassFiles[index]);
+        list[++p] = 0;                                       /* behind the name's own NUL */
+    }
+    if (!OpenHklmWrite(kWmiProvidersKey, &key)) return FALSE;
+    written = RegSetValueExW(key, L"ClassFiles", 0, REG_MULTI_SZ, (const BYTE *)list, (p + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+    RegCloseKey(key);
+    return written;
+}
+
+/* Install: the files, the host, the providers' registrations. */
+static void InstallXpWmi(HKEY record)
+{
+    static PROGRAM_SET_INSTALL install;
+    static WCHAR folder[520], source[520], target[520];
+    unsigned index;
+    BOOL registered = TRUE;
+
+    /* Media built without the Windows XP media carries no payload: what an
+       earlier installation added stays, and so does its record. */
+    if (!XpWmiOnMedia()) return;
+    BeginProgramSet(&install, &kXpWmiSet, record);
+    PathJoin(folder, g_wbemDir, L"xp");
+    if (!CreateFolderChain(folder, &install.Folders)) {
+        LogXpSystemFileLine(folder, folder, FALSE);
+        g_problems++;
+    }
+    for (index = 0; index < XP_WMI_FILE_COUNT; index++) {
+        XpWmiTargetPath(target, kXpWmiFiles[index]);
+        InstallProgramFile(&install, kXpWmiFiles[index], target);
+    }
+    for (index = 0; index < XP_WMI_CLASS_FILE_COUNT; index++) {
+        XpWmiTargetPath(target, kXpWmiClassFiles[index]);
+        InstallProgramFile(&install, kXpWmiClassFiles[index], target);
+    }
+    FinishProgramSetFiles(&install, 0);
+    FinishProgramSetFolders(&install);
+
+    PathJoin(source, g_mediaDir, L"wbem");
+    PathJoin(source, source, kWmiHostProgram);
+    PathJoin(target, g_wbemDir, kWmiHostProgram);
+    UnregisterWmiProviders();                                /* an earlier version's list may differ */
+    if (CopyOne(source, target)) {
+        for (index = 0; index < XP_WMI_PROVIDER_COUNT; index++)
+            if (!RegisterWmiProvider(&kXpWmiProviders[index])) registered = FALSE;
+        registered = WriteWmiClassFileList() && registered;
+    } else {
+        registered = FALSE;
+    }
+    if (record) RegSetDword(record, L"XpWmiHost", 1);
+    LogXpSystemFileLine(kWmiHostProgram, target, registered);
+    if (!registered) g_problems++;
+}
+
+/* The class files are compiled in the first start of Windows: by ExWrapper's
+   service, beside the desktop, or, where that could not be installed, from
+   RunOnce, as Windows Installer 4.5's registration is (Step 6). */
+static void ScheduleXpWmiClasses(HKEY record, BOOL serviceHostInstalled)
+{
+    static WCHAR command[560];
+    ULONG p;
+    if (!XpWmiOnMedia()) return;
+    if (serviceHostInstalled && record) {
+        RegSetDword(record, kWmiClassesDue, 1);
+        WithdrawRunOnceCommand(kWmiRunOnceValue);
+        return;
+    }
+    WmiHostCommand(command);
+    p = WLen(command);
+    WAppendAscii(command, &p, " /register");
+    ScheduleRunOnceCommand(kWmiRunOnceValue, command);
+}
+
+/* The verify summary's line: every file in place, the first provider known to COM. */
+static BOOL XpWmiInPlace(void)
+{
+    static WCHAR path[540], classKey[520], serverKey[520], command[540];
+    unsigned index;
+    for (index = 0; index < XP_WMI_FILE_COUNT; index++) {
+        XpWmiTargetPath(path, kXpWmiFiles[index]);
+        if (!FileExists(path)) return FALSE;
+    }
+    for (index = 0; index < XP_WMI_CLASS_FILE_COUNT; index++) {
+        XpWmiTargetPath(path, kXpWmiClassFiles[index]);
+        if (!FileExists(path)) return FALSE;
+    }
+    WmiHostCommand(command);
+    WmiComClassKeys(kXpWmiProviders[0].AskedClass, classKey, serverKey);
+    return ReadHklmText(serverKey, L"", path, 540) && WSameFileName(path, command);
+}
+
+/* Uninstall, while everything the host runs on is still in place: the classes
+   leave WMI's database, and Windows 2000's own are as they were. */
+#define WMI_REMOVAL_LIMIT_MS 600000
+static void RemoveXpWmiClasses(void)
+{
+    static WCHAR host[520], command[560];
+    ULONG p;
+    if (RegGetExWrapperDword(L"XpWmiHost") == 0) return;
+    WithdrawRunOnceCommand(kWmiRunOnceValue);
+    PathJoin(host, g_wbemDir, kWmiHostProgram);
+    WmiHostCommand(command);
+    p = WLen(command);
+    WAppendAscii(command, &p, " /unregister");
+    if (RunWait(host, command, WMI_REMOVAL_LIMIT_MS) != 0) g_problems++;
+    UnregisterWmiProviders();
+}
+
+/* Uninstall: the host and the files; WMI may still hold them, then they go at
+   the restart. */
+static void RemoveXpWmi(void)
+{
+    static WCHAR host[520];
+    if (RegGetExWrapperDword(L"XpWmiHost") == 0) return;
+    PathJoin(host, g_wbemDir, kWmiHostProgram);
+    if (!DeleteFileW(host)) ScheduleDelete(host);
+    RemoveProgramSet(&kXpWmiSet);
+}
+
+/*===========================================================================
   Section 10b -- Windows Installer 4.5 message resource for the OS language.
 
   Windows Installer 4.5's message strings -- every message it formats from its
@@ -7597,6 +7897,10 @@ static void DoInstall(void)
        have, when the media carries them (Section 10n) ---- */
     if (XpProgramsOnMedia()) LogStr(EX_STR_STEP_XPPROGRAMS);
     InstallXpPrograms(rec);
+    /* ---- Step 1f: Windows XP's WMI classes and their providers, when the
+       media carries them (Section 10p) ---- */
+    if (XpWmiOnMedia()) LogStr(EX_STR_STEP_XPWMI);
+    InstallXpWmi(rec);
     ProgressStep();
 
     /* ---- Step 2: the machine's own system DLLs, augmented -> system32 ---- */
@@ -7731,6 +8035,8 @@ static void DoInstall(void)
         serviceHostInstalled = RunTool(L"ExSvcHost.exe", L"/install", 30000) == 0;
         LogResult(EX_STR_V_SVCACCT, serviceHostInstalled);
     }
+    /* ... which also compiles the class files of Step 1f after the restart. */
+    ScheduleXpWmiClasses(rec, serviceHostInstalled);
     ProgressStep();
 
     /* ---- Step 6: Windows Installer 4.5 -- deploy the 4.5 binaries into system32
@@ -7889,6 +8195,7 @@ static void DoInstall(void)
         LogResult(EX_STR_V_SYSDLL, g_sysAugComplete);
         if (TabletPcPayloadOnMedia()) LogResult(EX_STR_V_INKBALL, TabletPcFilesInPlace());
         if (XpProgramsOnMedia()) LogResult(EX_STR_V_XPPROGRAMS, XpProgramsInPlace());
+        if (XpWmiOnMedia()) LogResult(EX_STR_V_XPWMI, XpWmiInPlace());
         {
             /* Report Windows Installer honestly: confirmed only when msi.dll is
                actually 4.5 or newer on disk. Otherwise show the real version and
@@ -8298,6 +8605,7 @@ static void DoUninstall(void)
     }
     RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
+    RemoveXpWmiClasses();                                  /* Section 10p */
     RemoveHttpService();                                   /* Section 10j */
     RemovePrintEnvironmentX64();                           /* Section 10k */
     RemoveKernelDriver();                                  /* Section 10g */
@@ -8369,6 +8677,7 @@ static void DoUninstall(void)
     RemoveXpSystemFiles();
     RemoveTabletPcFiles();                                 /* Section 10l */
     RemoveXpPrograms();                                    /* Section 10n */
+    RemoveXpWmi();                                         /* Section 10p */
     RemoveFaultrepEventSources(0);
     RemoveXpAlgorithmEntries();
     RemoveNetworkLocationAwareness();
@@ -8515,6 +8824,7 @@ static void ShowWelcome(HWND dlg)
         LogStr(EX_STR_INC_MSI45);
         /* ... with the programs this media carries, and the room Setup needs. */
         if (XpProgramsOnMedia())      LogListItem(EX_STR_V_XPPROGRAMS);
+        if (XpWmiOnMedia())           LogListItem(EX_STR_V_XPWMI);
         if (TabletPcPayloadOnMedia()) LogListItem(EX_STR_V_INKBALL);
         LogAppend(L"");
         LogDiskSpace();

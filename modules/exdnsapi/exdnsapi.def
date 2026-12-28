@@ -4,7 +4,11 @@
 ; The XP-era unified DNS result freer DnsFree, absent from Windows 2000's
 ; dnsapi.dll, which Office 2010's osppobjs.dll imports by name. A forwarder
 ; added to the system dnsapi.dll for DnsFree points at this implementation.
+; DnsQueryConfigDword and DnsSetConfigDword (exdnsapi_config.c): the numbers of
+; the DNS client's configuration, for Windows XP's WMI provider cimwin32.dll.
 ;============================================================================
 LIBRARY ExDnsapi.dll
 EXPORTS
     DnsFree=ExDnsapiDnsFree
+    DnsQueryConfigDword=ExDnsQueryConfigDword
+    DnsSetConfigDword=ExDnsSetConfigDword

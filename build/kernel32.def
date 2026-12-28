@@ -447,3 +447,6 @@ ActivateActCtx@8
 DeactivateActCtx@8
 ReleaseActCtx@4
 QueryDosDeviceW@12
+    GetDiskFreeSpaceExW@16
+    GetPriorityClass@4
+    DefineDosDeviceW@12

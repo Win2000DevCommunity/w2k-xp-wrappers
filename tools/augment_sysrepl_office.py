@@ -748,6 +748,10 @@ FORWARDERS = {
         # NotifyRouteChange request: steamclient.dll and Chromium Embedded
         # look it up (exwsock_notify.c).
         ("CancelIPChangeNotify", "ExWsock.CancelIPChangeNotify")],
+    # dnsapi: the numbers of the DNS client's configuration (exdnsapi_config.c),
+    # which Windows XP's WMI provider cimwin32.dll imports statically.
+    # (DnsFree is an earlier build's, see augment_system_dlls.sh.)
+    "DNSAPI.DLL": [(name, "ExDnsapi." + name) for name in ("DnsQueryConfigDword", "DnsSetConfigDword")],
     # psapi: Windows XP's GetPerformanceInfo, which Chromium Embedded looks up
     # for its memory statistics, and GetProcessImageFileNameA beside the W
     # form the augmented psapi already forwards (Mypal imports the W form;

@@ -1041,6 +1041,9 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
     EXN_MODULE_EXPORTS library;
     ULONG withheldBefore = g_withheldLength, index;
 
+    /* Windows XP's event for it, a program's image or the system's, when WMI
+       listens (exntos_eventlogger.c). */
+    ExnEventLoggerImageLoaded(fullImageName, processId, imageInfo);
     if (processId != NULL || imageInfo == NULL || (imageInfo->Properties & IMAGE_INFO_SYSTEM_MODE_IMAGE) == 0)
         return;
     /* A driver built for Windows XP: the routines whose contract Windows XP

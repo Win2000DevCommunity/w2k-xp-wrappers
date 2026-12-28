@@ -178,6 +178,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mof_statements                                                        # noqa: E402
 from xp_winsxs_payload import (PayloadError, check_file, expand_compressed,  # noqa: E402
                                find_case_insensitive)
 
@@ -238,6 +239,8 @@ PAYLOAD = (
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD
 
 # A compiled HTML help file (.chm) starts with this signature.
+# How a file of WMI classes (MOF) stands in a payload table in place of a version.
+CLASS_FILE = "classes"
 CHM_SIGNATURE = b"ITSF"
 
 
@@ -267,11 +270,21 @@ def check_payload_file(data, name, version_prefix):
     """Refuse a file from the wrong place or the wrong release; returns the
     text that describes the accepted one. A program or library must be an x86
     PE image whose fixed file version starts with `version_prefix`; a help file
-    (`version_prefix` None) must be a compiled HTML help file."""
+    (`version_prefix` None) must be a compiled HTML help file, a file of WMI
+    classes (CLASS_FILE) one that can be read as such."""
     if version_prefix is None:
         if not data.startswith(CHM_SIGNATURE):
             raise PayloadError("%s is not a compiled HTML help file" % name)
         return "help"
+    if version_prefix == CLASS_FILE:
+        try:
+            classes = {statement.name.lower() for statement in mof_statements.parse(mof_statements.decode(data))
+                       if statement.kind == "class"}
+        except (mof_statements.MofError, UnicodeDecodeError) as error:
+            raise PayloadError("%s is not a file of WMI classes: %s" % (name, error))
+        if not classes:
+            raise PayloadError("%s describes no WMI class" % name)
+        return "%d classes" % len(classes)
     check_file(data, ("image",), name)
     version = file_version(data)
     if version is None or version[:len(version_prefix)] != version_prefix:
@@ -312,10 +325,10 @@ def collect(source, workspace, payload=PAYLOAD):
         base_name = name.split("/")[-1]                 # a driver's file name on the media
         for folder in folders:
             data = read_from_folder(folder, base_name, compressed_name)
-            if data is None and "/" in name:            # an installed system32: its drivers folder
-                drivers = find_case_insensitive(folder, "drivers")
-                if drivers is not None:
-                    data = read_from_folder(drivers, base_name, compressed_name)
+            if data is None and "/" in name:            # an installed system32: its drivers or wbem folder
+                subfolder = find_case_insensitive(folder, name.split("/")[0])
+                if subfolder is not None:
+                    data = read_from_folder(subfolder, base_name, compressed_name)
             if data is not None:
                 break
         if data is None:

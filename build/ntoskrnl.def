@@ -218,3 +218,8 @@ IoEnumerateDeviceObjectList@16
 ; withdrawn (exntos_ipcodes.c)
 MmMapLockedPagesSpecifyCache@24
 IoCancelIrp@4
+; The events of the event logger (exntos_eventlogger.c), a process's page
+; directory (exntos_procinfo.c)
+SeQueryInformationToken@12
+MmMapIoSpace@16
+MmUnmapIoSpace@8

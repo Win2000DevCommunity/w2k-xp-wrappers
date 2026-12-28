@@ -18,3 +18,13 @@ CoDisableCallCancellation@4
 CoGetCancelObject@12
 CoSetProxyBlanket@32
 CoGetClassObject@20
+CoInitializeSecurity@36
+CoRegisterClassObject@20
+CoRevokeClassObject@4
+CoResumeClassObjects@0
+CoSuspendClassObjects@0
+CoImpersonateClient@0
+CoRevertToSelf@0
+CoGetCallContext@8
+CoCopyProxy@8
+CoDisconnectObject@8

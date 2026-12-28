@@ -55,6 +55,12 @@ build/xp_programs/*
 !build/xp_programs/PLACEHOLDER.txt
 dist/ExWrapperSetup/xpprogs/*
 !dist/ExWrapperSetup/xpprogs/PLACEHOLDER.txt
+# Windows XP's WMI providers and the files with their classes (Microsoft's),
+# taken by tools/xp_wmi_payload.py from the user's XP SP3 media.
+build/xp_wmi/*
+!build/xp_wmi/PLACEHOLDER.txt
+dist/ExWrapperSetup/xpwmi/*
+!dist/ExWrapperSetup/xpwmi/PLACEHOLDER.txt
 build/sysrepl/
 build/msi_consistent_31.dll
 

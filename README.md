@@ -272,7 +272,7 @@ Counted from what the installer package ships by `tools/function_inventory.py`
 column above; `--check` tells whether they are current):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1123 functions programs reach on Windows 2000 with ExWrapper**: 647 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1152 functions in all: 899 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
+**1125 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1154 functions in all: 901 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -281,7 +281,7 @@ column above; `--check` tells whether they are current):
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 5 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
-| dnsapi.dll | 1 | 0 | 0 |
+| dnsapi.dll | 3 | 0 | 0 |
 | gdi32.dll | 57 | 0 | 0 |
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
@@ -317,7 +317,7 @@ column above; `--check` tells whether they are current):
 | ExCore.dll | 17 | 0 | 17 | 0 | 0 | 0 |
 | ExCrypt.dll | 6 | 6 | 0 | 0 | 0 | 0 |
 | ExDbghelp.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
+| ExDnsapi.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 57 | 0 | 0 | 0 | 6 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExKernel.dll | 114 | 106 | 2 | 0 | 4 | 2 |
@@ -373,9 +373,9 @@ Windows XP's behaviour: `CryptProtectData`
 New: `MiniDumpReadDumpStream`, `MiniDumpWriteDump`, `SymFromAddr`
 
 </details>
-<details><summary><b>dnsapi.dll</b> -- 1 new, 0 repointed</summary>
+<details><summary><b>dnsapi.dll</b> -- 3 new, 0 repointed</summary>
 
-New: `DnsFree`
+New: `DnsFree`, `DnsQueryConfigDword`, `DnsSetConfigDword`
 
 </details>
 <details><summary><b>gdi32.dll</b> -- 57 new, 0 repointed</summary>

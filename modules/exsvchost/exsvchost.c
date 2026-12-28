@@ -28,7 +28,8 @@
  * (exsvchost_nla.c -- Chromium asks it whether the machine is connected to a
  * network); it answers ExNtos.sys's kernel-mode WMI consumer routines from
  * Windows 2000's WMI service (exsvchost_wmibridge.c); and it registers Windows
- * Installer 4.5 in the first start after Setup (exsvchost_installer.c).
+ * Installer 4.5 and Windows XP's WMI classes in the first start after Setup
+ * (exsvchost_installer.c).
  * (Windows XP's memory-resource condition events are ExNtos.sys's, as XP's
  * kernel's.)
  *
@@ -135,8 +136,8 @@ void ExsStopNetworkLocationAwareness(void);
 void ExsStartWmiBridge(HANDLE stopEvent);
 void ExsStopWmiBridge(void);
 
-/* Windows Installer 4.5's registration, once after Setup
-   (exsvchost_installer.c). Its thread ends with the stop event; the Stop
+/* The registration of Windows Installer 4.5 and of Windows XP's WMI classes,
+   once after Setup (exsvchost_installer.c). Its thread ends with the stop event; the Stop
    function waits for it. */
 void ExsStartInstallerRegistration(HANDLE stopEvent);
 void ExsStopInstallerRegistration(void);
@@ -287,8 +288,9 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        (exsvchost_wmibridge.c, include/exwmibridge.h). */
     ExsStartWmiBridge(g_stopEvent);
 
-    /* In the first start after Setup: register Windows Installer 4.5, once the
-       automatic services have been started (exsvchost_installer.c). */
+    /* In the first start after Setup: register Windows Installer 4.5 and
+       Windows XP's WMI classes, once the automatic services have been started
+       (exsvchost_installer.c). */
     ExsStartInstallerRegistration(g_stopEvent);
 
     /* Launch the configured LocalService / NetworkService targets. A launch that

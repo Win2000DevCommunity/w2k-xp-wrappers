@@ -1,6 +1,8 @@
 /*===========================================================================
   exwbem.c -- ExWbem.dll: WMI's locator class (CLSID_WbemLocator) with
-  Windows XP's connection flags, for Windows 2000.
+  Windows XP's connection flags, for Windows 2000; the module itself and its
+  registration. (The module's other class, Windows XP's proxy of a WMI
+  namespace, is in exwbem_namespace.c.)
 
   WHY
   ---
@@ -83,24 +85,8 @@
   wbemprox.dll (its DCOM transport and address resolver, which its locator
   creates through COM) stay registered to it.
 ===========================================================================*/
-#include "excore.h"
+#include "exwbem.h"
 
-typedef LONG HRESULT;
-typedef WCHAR *BSTR;
-typedef HANDLE HKEY;
-
-#define EXWBEM_SUCCEEDED(hr)          ((HRESULT)(hr) >= 0)
-#define EXWBEM_FAILED(hr)             ((HRESULT)(hr) < 0)
-
-#define S_OK_                         ((HRESULT)0x00000000L)
-#define S_FALSE_                      ((HRESULT)0x00000001L)
-#define E_NOINTERFACE_                ((HRESULT)0x80004002L)
-#define E_OUTOFMEMORY_                ((HRESULT)0x8007000EL)
-#define CLASS_E_NOAGGREGATION_        ((HRESULT)0x80040110L)
-#define CLASS_E_CLASSNOTAVAILABLE_    ((HRESULT)0x80040111L)
-#define SELFREG_E_CLASS_              ((HRESULT)0x80040201L)
-#define WBEM_E_OUT_OF_MEMORY_         ((HRESULT)0x80041006L)
-#define WBEM_E_INVALID_PARAMETER_     ((HRESULT)0x80041008L)
 #define RPC_S_CALL_FAILED_HRESULT     ((HRESULT)0x800706BEL)    /* HRESULT_FROM_WIN32(RPC_S_CALL_FAILED) */
 
 #define WBEM_FLAG_CONNECT_USE_MAX_WAIT_  0x80L
@@ -112,13 +98,6 @@ typedef HANDLE HKEY;
 #define WAIT_TIMEOUT_                 0x00000102u
 #define INFINITE_                     0xFFFFFFFFu
 #define DLL_PROCESS_ATTACH_           1u
-
-#define HKEY_LOCAL_MACHINE_           ((HKEY)(ULONG_PTR)0x80000002UL)
-#define KEY_QUERY_VALUE_              0x0001u
-#define KEY_SET_VALUE_                0x0002u
-#define REG_OPTION_NON_VOLATILE_      0u
-#define REG_SZ_                       1u
-#define REG_EXPAND_SZ_                2u
 
 /*---------------------------------------------------------------------------
   Imports.
@@ -140,12 +119,6 @@ __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR f
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
 __declspec(dllimport) DWORD   WINAPI ExpandEnvironmentStringsW(LPCWSTR source, LPWSTR destination, DWORD size);
 __declspec(dllimport) BOOL    WINAPI DisableThreadLibraryCalls(HMODULE module);
-__declspec(dllimport) INT     WINAPI lstrcmpiW(LPCWSTR first, LPCWSTR second);
-__declspec(dllimport) HANDLE  WINAPI GetProcessHeap(void);
-__declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
-__declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
-__declspec(dllimport) LONG    WINAPI InterlockedIncrement(LONG volatile *value);
-__declspec(dllimport) LONG    WINAPI InterlockedDecrement(LONG volatile *value);
 __declspec(dllimport) PVOID   WINAPI InterlockedCompareExchange(PVOID volatile *destination, PVOID exchange,
                                                                 PVOID comparand);
 
@@ -155,86 +128,49 @@ __declspec(dllimport) HRESULT WINAPI CoEnableCallCancellation(PVOID reserved);
 __declspec(dllimport) HRESULT WINAPI CoDisableCallCancellation(PVOID reserved);
 __declspec(dllimport) HRESULT WINAPI CoGetCancelObject(DWORD threadId, const void *iid, void **cancelObject);
 
-__declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWORD options, DWORD access, HKEY *result);
-__declspec(dllimport) LONG    WINAPI RegQueryValueExW(HKEY key, LPCWSTR valueName, PDWORD reserved, PDWORD type,
-                                                      BYTE *data, PDWORD bytes);
-__declspec(dllimport) LONG    WINAPI RegSetValueExW(HKEY key, LPCWSTR valueName, DWORD reserved, DWORD type,
-                                                    const BYTE *data, DWORD bytes);
-__declspec(dllimport) LONG    WINAPI RegDeleteValueW(HKEY key, LPCWSTR valueName);
-__declspec(dllimport) LONG    WINAPI RegCloseKey(HKEY key);
-
 /*---------------------------------------------------------------------------
   Interface and class identifiers.
 ---------------------------------------------------------------------------*/
-typedef struct { DWORD Data1; WORD Data2, Data3; BYTE Data4[8]; } EXWBEM_GUID;
-
-static const EXWBEM_GUID kIidUnknown           = { 0x00000000, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-static const EXWBEM_GUID kIidClassFactory      = { 0x00000001, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-static const EXWBEM_GUID kIidCancelMethodCalls = { 0x00000029, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-static const EXWBEM_GUID kIidWbemLocator       = { 0xDC12A687, 0x737F, 0x11CF,
+const EXWMI_GUID kIidUnknown                   = EXWMI_IID_UNKNOWN;
+static const EXWMI_GUID kIidClassFactory       = EXWMI_IID_CLASS_FACTORY;
+static const EXWMI_GUID kIidCancelMethodCalls = { 0x00000029, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
+static const EXWMI_GUID kIidWbemLocator       = { 0xDC12A687, 0x737F, 0x11CF,
                                                    { 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } };
-static const EXWBEM_GUID kClsidWbemLocator     = { 0x4590F811, 0x1D3A, 0x11D0,
+static const EXWMI_GUID kClsidWbemLocator     = { 0x4590F811, 0x1D3A, 0x11D0,
                                                    { 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } };
 
-static BOOL GuidEqual(const EXWBEM_GUID *first, const EXWBEM_GUID *second)
-{
-    const BYTE *a = (const BYTE *)first, *b = (const BYTE *)second;
-    UINT index;
-    for (index = 0; index < sizeof(EXWBEM_GUID); index++)
-        if (a[index] != b[index]) return FALSE;
-    return TRUE;
-}
-
 /*---------------------------------------------------------------------------
-  The COM interfaces used, as their vtables are laid out.
+  The COM interfaces used besides those of exwmi.h, as their tables of methods
+  are laid out.
 ---------------------------------------------------------------------------*/
-typedef struct _EXWBEM_UNKNOWN EXWBEM_UNKNOWN;
-typedef struct {
-    HRESULT (WINAPI *QueryInterface)(EXWBEM_UNKNOWN *self, const EXWBEM_GUID *iid, void **object);
-    ULONG   (WINAPI *AddRef)(EXWBEM_UNKNOWN *self);
-    ULONG   (WINAPI *Release)(EXWBEM_UNKNOWN *self);
-} EXWBEM_UNKNOWN_VTBL;
-struct _EXWBEM_UNKNOWN { const EXWBEM_UNKNOWN_VTBL *lpVtbl; };
-
-typedef struct _EXWBEM_CLASS_FACTORY EXWBEM_CLASS_FACTORY;
-typedef struct {
-    HRESULT (WINAPI *QueryInterface)(EXWBEM_CLASS_FACTORY *self, const EXWBEM_GUID *iid, void **object);
-    ULONG   (WINAPI *AddRef)(EXWBEM_CLASS_FACTORY *self);
-    ULONG   (WINAPI *Release)(EXWBEM_CLASS_FACTORY *self);
-    HRESULT (WINAPI *CreateInstance)(EXWBEM_CLASS_FACTORY *self, EXWBEM_UNKNOWN *outer, const EXWBEM_GUID *iid,
-                                     void **object);
-    HRESULT (WINAPI *LockServer)(EXWBEM_CLASS_FACTORY *self, BOOL lock);
-} EXWBEM_CLASS_FACTORY_VTBL;
-struct _EXWBEM_CLASS_FACTORY { const EXWBEM_CLASS_FACTORY_VTBL *lpVtbl; };
-
 typedef struct _EXWBEM_LOCATOR EXWBEM_LOCATOR;
 typedef struct {
-    HRESULT (WINAPI *QueryInterface)(EXWBEM_LOCATOR *self, const EXWBEM_GUID *iid, void **object);
+    HRESULT (WINAPI *QueryInterface)(EXWBEM_LOCATOR *self, const EXWMI_GUID *iid, void **object);
     ULONG   (WINAPI *AddRef)(EXWBEM_LOCATOR *self);
     ULONG   (WINAPI *Release)(EXWBEM_LOCATOR *self);
     HRESULT (WINAPI *ConnectServer)(EXWBEM_LOCATOR *self, BSTR networkResource, BSTR user, BSTR password,
                                     BSTR locale, LONG securityFlags, BSTR authority, PVOID context,
                                     PVOID *services);
-} EXWBEM_LOCATOR_VTBL;
-struct _EXWBEM_LOCATOR { const EXWBEM_LOCATOR_VTBL *lpVtbl; };
+} EXWBEM_LOCATOR_METHODS;
+struct _EXWBEM_LOCATOR { const EXWBEM_LOCATOR_METHODS *Methods; };
 
 typedef struct _EXWBEM_CANCEL_METHOD_CALLS EXWBEM_CANCEL_METHOD_CALLS;
 typedef struct {
-    HRESULT (WINAPI *QueryInterface)(EXWBEM_CANCEL_METHOD_CALLS *self, const EXWBEM_GUID *iid, void **object);
+    HRESULT (WINAPI *QueryInterface)(EXWBEM_CANCEL_METHOD_CALLS *self, const EXWMI_GUID *iid, void **object);
     ULONG   (WINAPI *AddRef)(EXWBEM_CANCEL_METHOD_CALLS *self);
     ULONG   (WINAPI *Release)(EXWBEM_CANCEL_METHOD_CALLS *self);
     HRESULT (WINAPI *Cancel)(EXWBEM_CANCEL_METHOD_CALLS *self, ULONG seconds);
     HRESULT (WINAPI *TestCancel)(EXWBEM_CANCEL_METHOD_CALLS *self);
-} EXWBEM_CANCEL_METHOD_CALLS_VTBL;
-struct _EXWBEM_CANCEL_METHOD_CALLS { const EXWBEM_CANCEL_METHOD_CALLS_VTBL *lpVtbl; };
+} EXWBEM_CANCEL_METHODS;
+struct _EXWBEM_CANCEL_METHOD_CALLS { const EXWBEM_CANCEL_METHODS *Methods; };
 
-typedef HRESULT (WINAPI *PFN_DllGetClassObject)(const EXWBEM_GUID *clsid, const EXWBEM_GUID *iid, void **object);
+typedef HRESULT (WINAPI *PFN_DllGetClassObject)(const EXWMI_GUID *clsid, const EXWMI_GUID *iid, void **object);
 
 /*---------------------------------------------------------------------------
   Module lifetime: the objects and server locks alive, for DllCanUnloadNow.
 ---------------------------------------------------------------------------*/
-static HMODULE       g_module;
-static LONG volatile g_liveObjects;       /* locators and class factories */
+HMODULE              g_module;
+LONG volatile        g_liveObjects;       /* locators, class factories, namespace proxies */
 static LONG volatile g_serverLocks;       /* IClassFactory::LockServer(TRUE)s */
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
@@ -246,9 +182,6 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     }
     return TRUE;
 }
-
-static PVOID Allocate(SIZE_T bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
-static VOID  Free(PVOID memory)     { HeapFree(GetProcessHeap(), 0, memory); }
 
 /*===========================================================================
   The server registered before ExWbem: where it is, and its locator.
@@ -272,10 +205,7 @@ static ULONG StringLength(LPCWSTR text)
     return length;
 }
 
-/* A string value of the server key (REG_SZ, or REG_EXPAND_SZ expanded) into
-   path (MAX_PATH + 1 characters). FALSE when the value is missing, empty,
-   of another type or too long. */
-static BOOL ReadServerPath(HKEY key, LPCWSTR valueName, LPWSTR path)
+BOOL ExwbemReadString(HKEY key, LPCWSTR valueName, LPWSTR path)
 {
     WCHAR raw[MAX_PATH + 1];
     DWORD type = 0, bytes = sizeof(raw) - sizeof(WCHAR);
@@ -322,7 +252,7 @@ static BOOL PreviousServerPath(LPWSTR path)
     HKEY key;
     BOOL found = FALSE;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_, &key) == 0) {
-        found = ReadServerPath(key, kPreviousServerValue, path) && !IsThisModule(path);
+        found = ExwbemReadString(key, kPreviousServerValue, path) && !IsThisModule(path);
         RegCloseKey(key);
     }
     return found || DefaultServerPath(path);
@@ -356,16 +286,16 @@ static HRESULT CreatePreviousLocator(EXWBEM_LOCATOR **locator)
 {
     HMODULE server = PreviousServer();
     PFN_DllGetClassObject getClassObject;
-    EXWBEM_CLASS_FACTORY *factory = NULL;
+    COM_CLASS_FACTORY *factory = NULL;
     HRESULT hr;
     *locator = NULL;
     if (server == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
     getClassObject = (PFN_DllGetClassObject)GetProcAddress(server, "DllGetClassObject");
     if (getClassObject == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
     hr = getClassObject(&kClsidWbemLocator, &kIidClassFactory, (void **)&factory);
-    if (EXWBEM_FAILED(hr)) return hr;
-    hr = factory->lpVtbl->CreateInstance(factory, NULL, &kIidWbemLocator, (void **)locator);
-    factory->lpVtbl->Release(factory);
+    if (EXWMI_FAILED(hr)) return hr;
+    hr = factory->Methods->CreateInstance(factory, NULL, &kIidWbemLocator, (void **)locator);
+    factory->Methods->Release(factory);
     return hr;
 }
 
@@ -391,10 +321,10 @@ static DWORD WINAPI ConnectionWindowThread(PVOID parameter)
     const EXWBEM_CONNECTION_WINDOW *window = (const EXWBEM_CONNECTION_WINDOW *)parameter;
     EXWBEM_CANCEL_METHOD_CALLS *cancel = NULL;
     if (WaitForSingleObject(window->connectionEnded, CONNECTION_WINDOW_MS) != WAIT_TIMEOUT_) return 0;
-    if (EXWBEM_FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED_))) return 1;
-    if (EXWBEM_SUCCEEDED(CoGetCancelObject(window->callingThreadId, &kIidCancelMethodCalls, (void **)&cancel))) {
-        cancel->lpVtbl->Cancel(cancel, 0);
-        cancel->lpVtbl->Release(cancel);
+    if (EXWMI_FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED_))) return 1;
+    if (EXWMI_SUCCEEDED(CoGetCancelObject(window->callingThreadId, &kIidCancelMethodCalls, (void **)&cancel))) {
+        cancel->Methods->Cancel(cancel, 0);
+        cancel->Methods->Release(cancel);
     }
     CoUninitialize();
     return 0;
@@ -414,14 +344,14 @@ static HRESULT ConnectOnce(EXWBEM_XP_LOCATOR *self, BSTR networkResource, BSTR u
     HRESULT hr;
 
     if ((securityFlags & WBEM_FLAG_CONNECT_USE_MAX_WAIT_) == 0)
-        return previous->lpVtbl->ConnectServer(previous, networkResource, user, password, locale, securityFlags,
+        return previous->Methods->ConnectServer(previous, networkResource, user, password, locale, securityFlags,
                                                authority, context, services);
 
     window.connectionEnded = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (window.connectionEnded == NULL) return WBEM_E_OUT_OF_MEMORY_;
     window.callingThreadId = GetCurrentThreadId();
     hr = CoEnableCallCancellation(NULL);
-    if (EXWBEM_FAILED(hr)) {
+    if (EXWMI_FAILED(hr)) {
         CloseHandle(window.connectionEnded);
         return hr;
     }
@@ -431,7 +361,7 @@ static HRESULT ConnectOnce(EXWBEM_XP_LOCATOR *self, BSTR networkResource, BSTR u
         CloseHandle(window.connectionEnded);
         return WBEM_E_OUT_OF_MEMORY_;
     }
-    hr = previous->lpVtbl->ConnectServer(previous, networkResource, user, password, locale,
+    hr = previous->Methods->ConnectServer(previous, networkResource, user, password, locale,
                                          securityFlags & ~WBEM_FLAG_CONNECT_USE_MAX_WAIT_, authority, context,
                                          services);
     CoDisableCallCancellation(NULL);
@@ -459,12 +389,12 @@ static HRESULT WINAPI LocatorConnectServer(EXWBEM_LOCATOR *base, BSTR networkRes
     return hr;
 }
 
-static HRESULT WINAPI LocatorQueryInterface(EXWBEM_LOCATOR *base, const EXWBEM_GUID *iid, void **object)
+static HRESULT WINAPI LocatorQueryInterface(EXWBEM_LOCATOR *base, const EXWMI_GUID *iid, void **object)
 {
     *object = NULL;
-    if (!GuidEqual(iid, &kIidUnknown) && !GuidEqual(iid, &kIidWbemLocator)) return E_NOINTERFACE_;
+    if (!ExWmiSameGuid(iid, &kIidUnknown) && !ExWmiSameGuid(iid, &kIidWbemLocator)) return E_NOINTERFACE_;
     *object = base;
-    base->lpVtbl->AddRef(base);
+    base->Methods->AddRef(base);
     return S_OK_;
 }
 
@@ -478,14 +408,14 @@ static ULONG WINAPI LocatorRelease(EXWBEM_LOCATOR *base)
     EXWBEM_XP_LOCATOR *self = (EXWBEM_XP_LOCATOR *)base;
     LONG remaining = InterlockedDecrement(&self->references);
     if (remaining == 0) {
-        self->previous->lpVtbl->Release(self->previous);
-        Free(self);
+        self->previous->Methods->Release(self->previous);
+        ExwbemFree(self);
         InterlockedDecrement(&g_liveObjects);
     }
     return (ULONG)remaining;
 }
 
-static const EXWBEM_LOCATOR_VTBL kLocatorVtbl = {
+static const EXWBEM_LOCATOR_METHODS kLocatorVtbl = {
     LocatorQueryInterface, LocatorAddRef, LocatorRelease, LocatorConnectServer
 };
 
@@ -493,30 +423,30 @@ static const EXWBEM_LOCATOR_VTBL kLocatorVtbl = {
   The class factory (one per DllGetClassObject call, as on both systems).
 ===========================================================================*/
 typedef struct {
-    EXWBEM_CLASS_FACTORY base;
+    COM_CLASS_FACTORY base;
     LONG volatile        references;
 } EXWBEM_FACTORY;
 
-static HRESULT WINAPI FactoryQueryInterface(EXWBEM_CLASS_FACTORY *base, const EXWBEM_GUID *iid, void **object)
+static HRESULT WINAPI FactoryQueryInterface(COM_CLASS_FACTORY *base, const EXWMI_GUID *iid, void **object)
 {
     *object = NULL;
-    if (!GuidEqual(iid, &kIidUnknown) && !GuidEqual(iid, &kIidClassFactory)) return E_NOINTERFACE_;
+    if (!ExWmiSameGuid(iid, &kIidUnknown) && !ExWmiSameGuid(iid, &kIidClassFactory)) return E_NOINTERFACE_;
     *object = base;
-    base->lpVtbl->AddRef(base);
+    base->Methods->AddRef(base);
     return S_OK_;
 }
 
-static ULONG WINAPI FactoryAddRef(EXWBEM_CLASS_FACTORY *base)
+static ULONG WINAPI FactoryAddRef(COM_CLASS_FACTORY *base)
 {
     return (ULONG)InterlockedIncrement(&((EXWBEM_FACTORY *)base)->references);
 }
 
-static ULONG WINAPI FactoryRelease(EXWBEM_CLASS_FACTORY *base)
+static ULONG WINAPI FactoryRelease(COM_CLASS_FACTORY *base)
 {
     EXWBEM_FACTORY *self = (EXWBEM_FACTORY *)base;
     LONG remaining = InterlockedDecrement(&self->references);
     if (remaining == 0) {
-        Free(self);
+        ExwbemFree(self);
         InterlockedDecrement(&g_liveObjects);
     }
     return (ULONG)remaining;
@@ -525,8 +455,8 @@ static ULONG WINAPI FactoryRelease(EXWBEM_CLASS_FACTORY *base)
 /* No aggregation (CLASS_E_NOAGGREGATION, as both systems' factories answer);
    a new locator wrapping a new Windows 2000 locator, answering the interface
    asked for or released again. */
-static HRESULT WINAPI FactoryCreateInstance(EXWBEM_CLASS_FACTORY *base, EXWBEM_UNKNOWN *outer,
-                                            const EXWBEM_GUID *iid, void **object)
+static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *base, COM_UNKNOWN *outer,
+                                            const EXWMI_GUID *iid, void **object)
 {
     EXWBEM_XP_LOCATOR *locator;
     EXWBEM_LOCATOR *previous;
@@ -535,13 +465,13 @@ static HRESULT WINAPI FactoryCreateInstance(EXWBEM_CLASS_FACTORY *base, EXWBEM_U
     *object = NULL;
     if (outer != NULL) return CLASS_E_NOAGGREGATION_;
     hr = CreatePreviousLocator(&previous);
-    if (EXWBEM_FAILED(hr)) return hr;
-    locator = (EXWBEM_XP_LOCATOR *)Allocate(sizeof(*locator));
+    if (EXWMI_FAILED(hr)) return hr;
+    locator = (EXWBEM_XP_LOCATOR *)ExwbemAllocate(sizeof(*locator));
     if (locator == NULL) {
-        previous->lpVtbl->Release(previous);
+        previous->Methods->Release(previous);
         return E_OUTOFMEMORY_;
     }
-    locator->base.lpVtbl = &kLocatorVtbl;
+    locator->base.Methods = &kLocatorVtbl;
     locator->references  = 1;
     locator->previous    = previous;
     InterlockedIncrement(&g_liveObjects);
@@ -550,7 +480,7 @@ static HRESULT WINAPI FactoryCreateInstance(EXWBEM_CLASS_FACTORY *base, EXWBEM_U
     return hr;
 }
 
-static HRESULT WINAPI FactoryLockServer(EXWBEM_CLASS_FACTORY *base, BOOL lock)
+static HRESULT WINAPI FactoryLockServer(COM_CLASS_FACTORY *base, BOOL lock)
 {
     (void)base;
     if (lock) InterlockedIncrement(&g_serverLocks);
@@ -558,19 +488,20 @@ static HRESULT WINAPI FactoryLockServer(EXWBEM_CLASS_FACTORY *base, BOOL lock)
     return S_OK_;
 }
 
-static const EXWBEM_CLASS_FACTORY_VTBL kFactoryVtbl = {
+static const COM_CLASS_FACTORY_METHODS kFactoryVtbl = {
     FactoryQueryInterface, FactoryAddRef, FactoryRelease, FactoryCreateInstance, FactoryLockServer
 };
 
-HRESULT WINAPI DllGetClassObject(const EXWBEM_GUID *clsid, const EXWBEM_GUID *iid, void **object)
+HRESULT WINAPI DllGetClassObject(const EXWMI_GUID *clsid, const EXWMI_GUID *iid, void **object)
 {
     EXWBEM_FACTORY *factory;
     HRESULT hr;
     *object = NULL;
-    if (!GuidEqual(clsid, &kClsidWbemLocator)) return CLASS_E_CLASSNOTAVAILABLE_;
-    factory = (EXWBEM_FACTORY *)Allocate(sizeof(*factory));
+    if (ExWmiSameGuid(clsid, &kClsidNamespaceProxy)) return ExwbemGetNamespaceProxyFactory(iid, object);
+    if (!ExWmiSameGuid(clsid, &kClsidWbemLocator)) return CLASS_E_CLASSNOTAVAILABLE_;
+    factory = (EXWBEM_FACTORY *)ExwbemAllocate(sizeof(*factory));
     if (factory == NULL) return E_OUTOFMEMORY_;
-    factory->base.lpVtbl = &kFactoryVtbl;
+    factory->base.Methods = &kFactoryVtbl;
     factory->references  = 1;
     InterlockedIncrement(&g_liveObjects);
     hr = FactoryQueryInterface(&factory->base, iid, object);
@@ -586,7 +517,7 @@ HRESULT WINAPI DllCanUnloadNow(void)
 /*===========================================================================
   Registration.
 ===========================================================================*/
-static BOOL WriteString(HKEY key, LPCWSTR valueName, LPCWSTR text)
+BOOL ExwbemWriteString(HKEY key, LPCWSTR valueName, LPCWSTR text)
 {
     return RegSetValueExW(key, valueName, 0, REG_SZ_, (const BYTE *)text,
                           (StringLength(text) + 1) * sizeof(WCHAR)) == 0;
@@ -606,14 +537,14 @@ HRESULT WINAPI DllRegisterServer(void)
     own[length] = 0;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0)
         return SELFREG_E_CLASS_;
-    if (!(ReadServerPath(key, NULL, current) && IsThisModule(current))) {
+    if (!(ExwbemReadString(key, NULL, current) && IsThisModule(current))) {
         WCHAR previous[MAX_PATH + 1];
-        if (!ReadServerPath(key, NULL, previous) && !DefaultServerPath(previous)) ok = FALSE;
-        ok = ok && WriteString(key, kPreviousServerValue, previous) && WriteString(key, NULL, own);
+        if (!ExwbemReadString(key, NULL, previous) && !DefaultServerPath(previous)) ok = FALSE;
+        ok = ok && ExwbemWriteString(key, kPreviousServerValue, previous) && ExwbemWriteString(key, NULL, own);
     }
-    ok = ok && WriteString(key, kThreadingModelValue, kBoth);
+    ok = ok && ExwbemWriteString(key, kThreadingModelValue, kBoth);
     RegCloseKey(key);
-    return ok ? S_OK_ : SELFREG_E_CLASS_;
+    return ok && ExwbemRegisterNamespaceProxy(own) ? S_OK_ : SELFREG_E_CLASS_;
 }
 
 /* The server registered before comes back -- unless the class has been
@@ -623,13 +554,13 @@ HRESULT WINAPI DllUnregisterServer(void)
 {
     WCHAR current[MAX_PATH + 1], previous[MAX_PATH + 1];
     HKEY key;
-    BOOL ok = TRUE;
+    BOOL ok = ExwbemUnregisterNamespaceProxy();
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0)
-        return S_OK_;                                     /* nothing registered: nothing to undo */
-    if (ReadServerPath(key, NULL, current) && IsThisModule(current)) {
-        if (!(ReadServerPath(key, kPreviousServerValue, previous) && !IsThisModule(previous)))
-            ok = DefaultServerPath(previous);
-        ok = ok && WriteString(key, NULL, previous);
+        return ok ? S_OK_ : SELFREG_E_CLASS_;             /* nothing more registered: nothing to undo */
+    if (ExwbemReadString(key, NULL, current) && IsThisModule(current)) {
+        BOOL isKnown = (ExwbemReadString(key, kPreviousServerValue, previous) && !IsThisModule(previous)) ||
+                       DefaultServerPath(previous);
+        ok = isKnown && ExwbemWriteString(key, NULL, previous) && ok;
     }
     if (ok) RegDeleteValueW(key, kPreviousServerValue);
     RegCloseKey(key);

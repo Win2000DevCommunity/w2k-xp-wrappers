@@ -174,7 +174,6 @@ static ULONG MakeProtectionCode(ULONG newProtect)
  * The page tables (x86): the PTE of a virtual address, and the bits edited.
  *--------------------------------------------------------------------------*/
 #define PTE_BASE_ADDRESS                0xC0000000UL
-#define CR4_PAE                         0x00000020UL
 #define PTE_VALID                       0x001UL
 #define PTE_WRITE                       0x002UL
 #define PTE_OWNER                       0x004UL
@@ -189,13 +188,6 @@ static ULONG MakeProtectionCode(ULONG newProtect)
 #define PTE_PROTECTION_SHIFT            5
 #define PTE_PROTECTION_MASK             (0x1FUL << PTE_PROTECTION_SHIFT)
 #define PTE_INVALID_CACHE_SHIFT         2
-
-static ULONG ReadCr4Register(void)
-{
-    ULONG value;
-    __asm__ __volatile__("movl %%cr4, %0" : "=r"(value));
-    return value;
-}
 
 /* The low word of the PTE that maps `virtualAddress` (the PAE kernel's PTEs
    are 8 bytes; every bit edited here is in their low word). */
@@ -218,7 +210,7 @@ static ULONG ValidKernelPteBits(BOOLEAN pae)
 
 NTSTATUS __stdcall ExnMmProtectMdlSystemAddress(EXN_MDL *mdl, ULONG newProtect)
 {
-    BOOLEAN pae = (ReadCr4Register() & CR4_PAE) != 0;
+    BOOLEAN pae = (ExnReadCr4() & CR4_PAE) != 0;
     ULONG protection, virtualAddress, pages, page, validBits;
     BOOLEAN anyWasValid = FALSE;
 

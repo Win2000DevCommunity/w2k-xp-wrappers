@@ -8,3 +8,4 @@ VariantInit@4
 VariantClear@4
 VariantCopy@8
 VariantChangeTypeEx@20
+SafeArrayCreateVector@12

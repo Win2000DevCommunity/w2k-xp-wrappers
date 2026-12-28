@@ -1,14 +1,20 @@
 /*============================================================================
- * exsvchost_installer.c -- Windows Installer 4.5's registration, in the first
- *                          start of Windows after ExWrapper's Setup.
+ * exsvchost_installer.c -- what ExWrapper's Setup leaves to the first start of
+ *                          Windows after it: the registration of Windows
+ *                          Installer 4.5 and of Windows XP's WMI classes.
  *
- * Setup puts Windows Installer 4.5's files into system32. They can run once the
- * restart has made the augmented system DLLs active, and then the program has to
- * register itself: "msiexec /regserver" marks the service "MSIServer" for
- * deletion, registers the program's classes and creates the service anew.
+ * Both can be done only once the restart has made the augmented system DLLs
+ * active:
+ *
+ *   Windows Installer   "msiexec /regserver" marks the service "MSIServer" for
+ *                       deletion, registers the program's classes and creates
+ *                       the service anew.
+ *   WMI classes         "ExWmiPrv.exe /register" compiles the class files of
+ *                       Windows XP's providers, which import functions of the
+ *                       augmented DLLs (exwmiprv_register.c).
  *
  * WHY HERE
- * Setup left the command in RunOnce until 2026-12-27. Explorer runs those
+ * Setup left msiexec's command in RunOnce until 2026-12-27. Explorer runs those
  * commands and waits for each before it shows the desktop -- and the service
  * controller deletes a service at any time but creates one only when every
  * automatic service has been started, which on a network that is slow to answer
@@ -17,14 +23,14 @@
  * screen would have left it so.
  *
  * WHAT HAPPENS
- * Setup writes "RegisterWindowsInstaller" = 1 into its install record
- * (HKLM\SOFTWARE\ExWrapper). A thread of this service, which is there from the
- * start, whoever logs on, waits until the automatic services have been started,
- * runs the registration -- now the service is gone for a moment only -- and
- * takes the value away when msiexec has reported success and the service is
- * there. While somebody installs something msiexec refuses; the thread tries
- * again after a while. If Windows is shut down in between, the next start does
- * it all again.
+ * Setup writes a value for each into its install record (HKLM\SOFTWARE\ExWrapper;
+ * kRegistrations below). A thread of this service, which is there from the start,
+ * whoever logs on, waits until the automatic services have been started, runs
+ * the registrations one after the other -- now the service "MSIServer" is gone
+ * for a moment only -- and takes a value away when its program has reported
+ * success. While somebody installs something msiexec refuses; the thread tries
+ * again after a while. If Windows is shut down in between, the next start does it
+ * all again.
  *============================================================================*/
 #include "excore.h"
 
@@ -71,15 +77,26 @@ __declspec(dllimport) LONG    WINAPI RegCloseKey(HKEY key);
 #define WAIT_OBJECT_0_                  0UL
 #define WAIT_TIMEOUT_                   258UL
 
-/* The install record; Setup writes the value (exwrapsetup.c, Step 6). */
+/* The install record, and what Setup leaves there to be done (exwrapsetup.c). */
 static const WCHAR kInstallRecordKey[] = L"SOFTWARE\\ExWrapper";
-static const WCHAR kRegistrationDue[]  = L"RegisterWindowsInstaller";
-static const WCHAR kInstallerService[] = L"MSIServer";
+
+typedef struct {
+    LPCWSTR DueValue;                            /* in the install record: 1 while it has to be done      */
+    LPCWSTR Program;                             /* below the system directory                            */
+    LPCWSTR Option;
+    DWORD   LimitMs;                             /* how long the program may take                         */
+    LPCWSTR Service;                             /* has to be there afterwards; NULL: the program's word  */
+} REGISTRATION;
+
+static const REGISTRATION kRegistrations[] = {
+    { L"RegisterWindowsInstaller", L"\\msiexec.exe",        L"/regserver", 120000, L"MSIServer" },
+    { L"RegisterWmiClasses",       L"\\wbem\\ExWmiPrv.exe", L"/register",  600000, NULL },
+};
+#define REGISTRATION_COUNT              (sizeof(kRegistrations) / sizeof(kRegistrations[0]))
 
 #define LOOK_INTERVAL_MS                500      /* are the automatic services started? */
 #define ATTEMPT_INTERVAL_MS             30000
 #define ATTEMPTS                        20       /* ten minutes; then the next start of Windows goes on */
-#define REGISTRATION_LIMIT_MS           120000   /* it takes a moment */
 #define STOP_WAIT_MS                    5000
 
 static HANDLE g_registrationThread;
@@ -91,21 +108,29 @@ static BOOL StopsWithin(DWORD milliseconds)
     return WaitForSingleObject(g_stopEvent, milliseconds) != WAIT_TIMEOUT_;
 }
 
-static BOOL IsRegistrationDue(void)
+static BOOL IsDue(const REGISTRATION *registration)
 {
     HKEY record;
     DWORD due = 0, type = 0, bytes = sizeof(due);
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kInstallRecordKey, 0, KEY_QUERY_VALUE_, &record) != 0) return FALSE;
-    if (RegQueryValueExW(record, kRegistrationDue, NULL, &type, (BYTE *)&due, &bytes) != 0 || type != REG_DWORD_) due = 0;
+    if (RegQueryValueExW(record, registration->DueValue, NULL, &type, (BYTE *)&due, &bytes) != 0 || type != REG_DWORD_) due = 0;
     RegCloseKey(record);
     return due != 0;
 }
 
-static void RegistrationIsDone(void)
+static BOOL IsAnythingDue(void)
+{
+    DWORD index;
+    for (index = 0; index < REGISTRATION_COUNT; index++)
+        if (IsDue(&kRegistrations[index])) return TRUE;
+    return FALSE;
+}
+
+static void IsDone(const REGISTRATION *registration)
 {
     HKEY record;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kInstallRecordKey, 0, KEY_SET_VALUE_, &record) != 0) return;
-    RegDeleteValueW(record, kRegistrationDue);
+    RegDeleteValueW(record, registration->DueValue);
     RegCloseKey(record);
 }
 
@@ -127,31 +152,43 @@ static BOOL ServiceExists(SC_HANDLE_ manager, LPCWSTR name)
     return TRUE;
 }
 
-/* Runs "<system directory>\msiexec.exe" /regserver. TRUE when it has ended with
-   success; a msiexec that takes too long, or longer than this service, is left
-   alone. */
-static BOOL RunRegistration(void)
+/* `text` + `more` in a buffer of `characters`; FALSE when it does not fit. */
+static BOOL AppendText(WCHAR *text, DWORD characters, LPCWSTR more)
 {
-    static const WCHAR programName[] = L"\\msiexec.exe", option[] = L"\" /regserver";
-    WCHAR program[MAX_PATH + sizeof(programName) / sizeof(WCHAR)];
-    WCHAR commandLine[sizeof(program) / sizeof(WCHAR) + sizeof(option) / sizeof(WCHAR) + 1];
+    DWORD length = 0;
+    while (text[length] != 0) length++;
+    for (; *more != 0; more++) {
+        if (length + 1 >= characters) return FALSE;
+        text[length++] = *more;
+    }
+    text[length] = 0;
+    return TRUE;
+}
+
+/* Runs "<system directory>\<program>" <option>. TRUE when it has ended with
+   success; a program that takes too long, or longer than this service, is left
+   alone. */
+#define COMMAND_CHARACTERS              (MAX_PATH + 64)
+static BOOL RunRegistration(const REGISTRATION *registration)
+{
+    WCHAR program[COMMAND_CHARACTERS], commandLine[COMMAND_CHARACTERS];
     STARTUP_INFORMATION startup;
     PROCESS_STARTED started;
     HANDLE ends[2];
-    DWORD length = GetSystemDirectoryW(program, MAX_PATH), index, position = 0, exitCode = 1;
+    DWORD length = GetSystemDirectoryW(program, MAX_PATH), index, exitCode = 1;
 
-    if (length == 0 || length >= MAX_PATH) return FALSE;
-    for (index = 0; index < sizeof(programName) / sizeof(WCHAR); index++) program[length + index] = programName[index];
-    commandLine[position++] = '"';
-    for (index = 0; program[index] != 0; index++) commandLine[position++] = program[index];
-    for (index = 0; index < sizeof(option) / sizeof(WCHAR); index++) commandLine[position++] = option[index];
+    if (length == 0 || length >= MAX_PATH || !AppendText(program, COMMAND_CHARACTERS, registration->Program)) return FALSE;
+    commandLine[0] = 0;
+    if (!AppendText(commandLine, COMMAND_CHARACTERS, L"\"") || !AppendText(commandLine, COMMAND_CHARACTERS, program) ||
+        !AppendText(commandLine, COMMAND_CHARACTERS, L"\" ") ||
+        !AppendText(commandLine, COMMAND_CHARACTERS, registration->Option)) return FALSE;
 
     for (index = 0; index < sizeof(startup); index++) ((BYTE *)&startup)[index] = 0;
     startup.size = sizeof(startup);
     if (!CreateProcessW(program, commandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW_, NULL, NULL, &startup, &started)) return FALSE;
     ends[0] = started.process;
     ends[1] = g_stopEvent;
-    if (WaitForMultipleObjects(2, ends, FALSE, REGISTRATION_LIMIT_MS) != WAIT_OBJECT_0_ ||
+    if (WaitForMultipleObjects(2, ends, FALSE, registration->LimitMs) != WAIT_OBJECT_0_ ||
         !GetExitCodeProcess(started.process, &exitCode)) exitCode = 1;
     CloseHandle(started.thread);
     CloseHandle(started.process);
@@ -162,15 +199,18 @@ static DWORD WINAPI RegistrationThread(PVOID parameter)
 {
     SC_HANDLE_ manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT_ | SC_MANAGER_QUERY_LOCK_STATUS_);
     BOOL stops = manager == NULL;
-    DWORD attempt;
+    DWORD attempt, index;
     (void)parameter;
 
     while (!stops && !AutomaticServicesAreStarted(manager)) stops = StopsWithin(LOOK_INTERVAL_MS);
     for (attempt = 0; !stops && attempt < ATTEMPTS; attempt++) {
-        if (RunRegistration() && ServiceExists(manager, kInstallerService)) {
-            RegistrationIsDone();
-            break;
+        for (index = 0; index < REGISTRATION_COUNT && !StopsWithin(0); index++) {
+            const REGISTRATION *registration = &kRegistrations[index];
+            if (!IsDue(registration)) continue;
+            if (RunRegistration(registration) && (registration->Service == NULL || ServiceExists(manager, registration->Service)))
+                IsDone(registration);
         }
+        if (!IsAnythingDue()) break;
         stops = StopsWithin(ATTEMPT_INTERVAL_MS);
     }
     if (manager != NULL) CloseServiceHandle(manager);
@@ -183,7 +223,7 @@ void ExsStartInstallerRegistration(HANDLE stopEvent)
 {
     DWORD threadId;
     g_stopEvent = stopEvent;
-    if (IsRegistrationDue()) g_registrationThread = CreateThread(NULL, 0, RegistrationThread, NULL, 0, &threadId);
+    if (IsAnythingDue()) g_registrationThread = CreateThread(NULL, 0, RegistrationThread, NULL, 0, &threadId);
 }
 
 /* Called with the stop event set, before it is closed. */

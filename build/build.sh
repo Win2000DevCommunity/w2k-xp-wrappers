@@ -94,7 +94,7 @@ exdbghelp:ExDbghelp:0x5C640000:version.lib
 exspool:ExSpool:0x5C680000
 exads:ExAds:0x5C700000:oleaut32.lib,msvcrt.lib,adsldpc.lib
 exhid:ExHid:0x5C740000
-exwbem:ExWbem:0x5C780000
+exwbem:ExWbem:0x5C780000:oleaut32.lib
 exwinlogon:ExWinlogon:0x5C7C0000:exntdll.lib
 exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
 extrust:ExTrust:0x5C840000:wintrust.lib
@@ -870,8 +870,8 @@ echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # ports \NLAPublicPort and \NLAPrivatePort, include/exnla.h);
 # exsvchost_wmibridge.c answers ExNtos.sys's kernel-mode WMI consumer routines
 # from Windows 2000's WMI service (include/exwmibridge.h);
-# exsvchost_installer.c registers Windows Installer 4.5 in the first start after
-# Setup, without holding the desktop up.
+# exsvchost_installer.c registers Windows Installer 4.5 and Windows XP's WMI
+# classes in the first start after Setup, without holding the desktop up.
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
@@ -881,6 +881,23 @@ lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost
     kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
+
+echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
+# The process in which the providers of Windows XP's WMI classes run
+# (modules/exwmiprv; the DLLs and their class files come from the user's Windows
+# XP media, tools/xp_wmi_payload.py): COM starts it when Windows 2000's WMI
+# service asks for one of them. It also puts their classes into WMI's database
+# ("/register") and takes them out ("/unregister"). Installed in
+# system32\wbem. A program without a window.
+EXWMIPRV_OBJECTS=
+for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_events exwmiprv_objects exwmiprv_printers \
+            exwmiprv_register; do
+    clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
+    EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
+done
+lld-link $(echo "$LDEXE" | sed 's/subsystem:console/subsystem:windows/') $EXWMIPRV_OBJECTS \
+    kernel32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib /out:ExWmiPrv.exe
+PES="$PES ExWmiPrv.exe"
 
 echo "== ExSvcAcctd.exe (service-account prep + ObjectName '.\\' watcher) =="
 # A thin launcher that registers LocalService/NetworkService, grants the
@@ -1141,7 +1158,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_queryservices exntos_dbgprint exntos_knowndlls exntos_partition exntos_xpio \
               exntos_startio exntos_bugcheckreason exntos_cachemdl exntos_xpservices exntos_ndis exntos_videoprt \
               exntos_helpers exntos_codecheck exntos_imports exntos_hidclass exntos_dualview exntos_displaychange \
-              exntos_pointer exntos_idesearch exntos_trace exntos_wmiquery exntos_deviceio \
+              exntos_pointer exntos_idesearch exntos_trace exntos_eventlogger exntos_wmiquery exntos_deviceio \
               exntos_partitionex exntos_biosdisks exntos_ctlcodes exntos_diskcodes \
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
               exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes"
@@ -1251,6 +1268,20 @@ for part in xpcontrolcodestest xpcontrolcodestest_cdrom xpcontrolcodestest_mount
 done
 lld-link $LDEXE $XPCODES_OBJECTS kernel32.lib user32.lib advapi32.lib /out:xpcontrolcodestest.exe
 PES="$PES xpcontrolcodestest.exe"
+
+# XPWMIC.EXE (test/xpwmiclassestest*.c): on-target test of Windows XP's WMI
+# classes -- the providers in ExWmiPrv.exe, Windows XP's proxy of a namespace,
+# the classes, their values, methods and events, ordinary users, the event
+# consumers, and all of it from many threads at once --, on Windows XP and on
+# Windows 2000.
+XPWMIC_OBJECTS=
+for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
+            xpwmiclassestest_events xpwmiclassestest_stress; do
+    clang $CFLAGS -I../test ../test/$part.c -o $part.obj
+    XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
+done
+lld-link $LDEXE $XPWMIC_OBJECTS kernel32.lib advapi32.lib ole32.lib oleaut32.lib /out:xpwmiclassestest.exe
+PES="$PES xpwmiclassestest.exe"
 
 # CTLMAP.EXE (test/controlcodemap.c): which control codes the drivers of the
 # running system know, for tools/compare_control_codes.py -- Windows XP's

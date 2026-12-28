@@ -1,0 +1,27 @@
+xp_wmi/ -- the WMI classes of Windows XP that Windows 2000 does not have, with
+the providers that serve them, from your own Windows XP SP3 x86 CD (its I386
+folder):
+    cimwin32.dll, .mof   the operating system, the computer, processes, printers,
+                         disks, accounts, logon sessions (of cimwin32.mof only
+                         what Windows 2000 lacks)
+    wmipcima.dll, .mof   physical media, USB hubs, domains, volumes that come
+                         and go, the shutdown of the computer
+    wmipicmp.dll, .mof   Win32_PingStatus
+    wmitimep.dll, .mof   the time
+    wmipiprt.dll, .mof   the IP routing tables
+    wmipdskq.dll, .mof   disk quotas
+    wmipsess.dll, .mof   sessions with the server service
+    wmipjobj.dll, .mof   job objects
+    krnlprov.dll, .mof   events of processes, threads and modules
+    wbemcons.dll, .mof   what Windows does with an event: write it to a file or
+                         the event log, or start a program
+    framedyn.dll, provthrd.dll   the libraries the providers share
+    remove.mof           written by the tool: deletes the classes again
+All of them -> system32\wbem\xp.
+
+These are Microsoft's files: they are not in git. Fill this folder with
+    python3 tools/xp_wmi_payload.py <XP SP3 ISO, CD folder, I386 or system32 folder>
+and build/assemble_package.sh copies them into the package's xpwmi\ folder; the
+installer (exwrapsetup.c, Section 10p) puts them in place and registers the
+providers, whose process is ExWmiPrv.exe. Without them the package simply has
+none of these classes.

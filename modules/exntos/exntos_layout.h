@@ -44,8 +44,10 @@
 #define ETHREAD_CID_PROCESS                 0x1E0   /* Cid.UniqueProcess                */
 #define ETHREAD_CID_THREAD                  0x1E4   /* Cid.UniqueThread                 */
 #define ETHREAD_THREADS_PROCESS             0x22C   /* IoThreadToProcess                */
+#define ETHREAD_START_ADDRESS               0x230   /* PspCreateThread                  */
 #define ETHREAD_WIN32_START_ADDRESS         0x234   /* or LpcReceivedMessageId          */
 #define ETHREAD_LPC_RECEIVED_MSGID_VALID    0x23A
+#define ETHREAD_THREAD_LIST_ENTRY           0x240   /* PspCreateThread                  */
 
 /*----------------------------------------------------------------------------
  * KPROCESS and EPROCESS.
@@ -65,6 +67,8 @@
 #define EPROCESS_WIN32_PROCESS              0x214   /* PspExitThread                    */
 #define EPROCESS_SECURITY_PORT              0x22C   /* PspExitProcess: dereferenced and
                                                        cleared when the process exits  */
+#define EPROCESS_THREAD_LIST_HEAD           0x270   /* PspCreateThread: a new thread is
+                                                       the last entry                  */
 
 #define IMAGE_FILE_NAME_BYTES               16
 #define IMAGE_FILE_NAME_CHARACTERS          15      /* what Windows 2000 copies into it */

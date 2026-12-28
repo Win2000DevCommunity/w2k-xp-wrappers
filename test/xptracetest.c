@@ -30,10 +30,16 @@
               events -- at PASSIVE_LEVEL and DISPATCH_LEVEL -- are in the file;
   wmi         the driver's data block through Windows XP's kernel routines
               (IoWMI...) and through advapi32, several blocks at once, and its
-              event through WmiReceiveNotifications.
+              event through WmiReceiveNotifications;
+  kernel      the kernel's own events for a session of the event logger's GUID:
+              a process, a thread and a module of the test's, every number of
+              them compared with what Windows says about the same thing; many
+              processes and threads at once.
 
-  Usage: XPTRACE [/events] [/reader] [/live] [/stress] [/driver] [/wmi]: these
-  parts, all of them without a switch; administrators only. Verdicts on the
+  Usage: XPTRACE [/events] [/reader] [/live] [/stress] [/driver] [/wmi]
+  [/kernel]: these parts, all of them without a switch; administrators only.
+  XPTRACE /processes SECONDS tests nothing: it shows every process that starts
+  or ends in that time, with its exit status. Verdicts on the
   console and COM1: "XPTRACE: PASS|FAIL <check> <value>", INFO lines for what
   may differ between the systems, "XPTRACE: RESULT pass=<n> fail=<m>"; the
   exit code is the number of failures. The log files lie in the user's
@@ -81,6 +87,12 @@ typedef struct { HANDLE hProcess, hThread; DWORD dwProcessId, dwThreadId; } PROC
 __declspec(dllimport) BOOL    WINAPI CreateProcessW(LPCWSTR, LPWSTR, PVOID, PVOID, BOOL, DWORD, PVOID, LPCWSTR, STARTUPINFOW_ *, PROCESS_INFORMATION_ *);
 __declspec(dllimport) BOOL    WINAPI GetExitCodeProcess(HANDLE, PDWORD);
 __declspec(dllimport) BOOL    WINAPI TerminateProcess(HANDLE, UINT);
+__declspec(dllimport) DWORD   WINAPI ResumeThread(HANDLE);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
+__declspec(dllimport) BOOL    WINAPI ProcessIdToSessionId(DWORD, DWORD *);
+__declspec(dllimport) BOOL    WINAPI OpenProcessToken(HANDLE, DWORD, HANDLE *);
+__declspec(dllimport) BOOL    WINAPI GetTokenInformation(HANDLE, DWORD, PVOID, DWORD, DWORD *);
 __declspec(dllimport) LONG    WINAPI InterlockedIncrement(LONG volatile *);
 __declspec(dllimport) LONG    WINAPI InterlockedExchangeAdd(LONG volatile *, LONG);
 
@@ -1026,7 +1038,6 @@ static void TestReader(void)
     Same("OpenTraceA-events", (DWORD)g_seen, g_eventsInFirstLog);
     Same("CloseTrace", CloseTrace(trace), 0);
     Same("CloseTrace-again", CloseTrace(trace), 6);
-    TestBuffersAndCursor(g_eventsInFirstLog);
 }
 
 /*===========================================================================
@@ -1599,6 +1610,263 @@ static void TestWmi(void)
 }
 
 /*===========================================================================
+  kernel: processes, threads and images, from the kernel.
+===========================================================================*/
+static const TEST_GUID kEventLogger =  { 0x44608A51, 0x1851, 0x4456, { 0x98, 0xB2, 0xB3, 0x00, 0xE9, 0x31, 0xEE, 0x41 } };
+static const TEST_GUID kProcessEvent = { 0x3D6FA8D0, 0xFE05, 0x11D0, { 0x9D, 0xDA, 0x00, 0xC0, 0x4F, 0xD7, 0xBA, 0x7C } };
+static const TEST_GUID kThreadEvent =  { 0x3D6FA8D1, 0xFE05, 0x11D0, { 0x9D, 0xDA, 0x00, 0xC0, 0x4F, 0xD7, 0xBA, 0x7C } };
+static const TEST_GUID kImageEvent =   { 0x2CB15D1D, 0x5FC1, 0x11D2, { 0xAB, 0xE1, 0x00, 0xA0, 0xC9, 0x11, 0xF5, 0x18 } };
+#define KERNEL_SESSION          L"XPTRACE kernel events"
+#define TYPE_START              1u
+#define TYPE_END                2u
+#define TYPE_LOAD               10u
+#define EVENT_MODULE            L"mscms.dll"            /* one this program has no use for */
+#define BURST_THREADS           4u
+#define BURST_ROUNDS            40u
+
+typedef struct { ULONG PageDirectory, ProcessId, ParentId, SessionId, ExitStatus; ULONG User[2]; BYTE Sid[1]; } PROCESS_DATA;
+typedef struct {
+    ULONG ProcessId, ThreadId, StackBase, StackLimit, UserStackBase, UserStackLimit, StartAddress, Win32StartAddress; BYTE WaitMode;
+} THREAD_DATA;
+typedef struct { ULONG ImageBase, ImageSize, ProcessId; WCHAR FileName[1]; } IMAGE_DATA;
+
+/* What the test does and what it finds in the file. */
+static struct {
+    ULONG ChildId, ThreadId;
+    ULONG volatile ChildStarts, ChildEnds, ThreadStarts, ThreadEnds, Modules;
+    ULONG BurstStarts, BurstEnds, WrongLength;
+    PROCESS_DATA Start, End;
+    BYTE  StartSid[68], EndSid[68];
+    char  StartName[17];
+    THREAD_DATA Thread;
+    ULONG ModuleBase, ModuleSize, ModuleBytes;
+    BOOL  IsShown;                                      /* "/processes" */
+} g_kernel;
+
+/* The bytes of a process event's SID; its image name comes behind it. */
+static ULONG SidBytes(const PROCESS_DATA *process) { return process->User[0] == 0 ? 0 : 8 + process->Sid[1] * 4u; }
+
+static void TakeProcessEvent(const EVENT_ *event)
+{
+    const PROCESS_DATA *process = (const PROCESS_DATA *)event->MofData;
+    ULONG sidBytes = SidBytes(process), index;
+    const char *name = sidBytes != 0 ? (const char *)process->Sid + sidBytes : (const char *)&process->User[1];
+    if (event->MofLength != (ULONG)(name + 16 - (const char *)process)) g_kernel.WrongLength++;
+    if (g_kernel.IsShown) {
+        Put("XPTRACE: INFO "); Put(event->Header.Type == TYPE_START ? "starts " : "ends ");
+        PutNumber(process->ProcessId); Put(" of "); PutNumber(process->ParentId); Put(" ");
+        for (index = 0; index < 16 && name[index] != 0; index++) { char one[2]; one[0] = name[index]; one[1] = 0; Put(one); }
+        Put(" "); PutHex(process->ExitStatus); Put("\r\n");
+        FlushLine();
+    }
+    if (process->ParentId == GetCurrentProcessId() && process->ProcessId != g_kernel.ChildId) {
+        if (event->Header.Type == TYPE_START) g_kernel.BurstStarts++; else if (event->Header.Type == TYPE_END) g_kernel.BurstEnds++;
+    }
+    if (process->ProcessId != g_kernel.ChildId || sidBytes > sizeof(g_kernel.StartSid)) return;
+    if (event->Header.Type == TYPE_START) {
+        g_kernel.ChildStarts++;
+        memcpy(&g_kernel.Start, process, sizeof(PROCESS_DATA));
+        memcpy(g_kernel.StartSid, process->Sid, sidBytes);
+        memcpy(g_kernel.StartName, name, 16);
+    } else if (event->Header.Type == TYPE_END) {
+        g_kernel.ChildEnds++;
+        memcpy(&g_kernel.End, process, sizeof(PROCESS_DATA));
+        memcpy(g_kernel.EndSid, process->Sid, sidBytes);
+    }
+}
+
+static BOOL EndsWith(const WCHAR *text, const WCHAR *ending)
+{
+    ULONG length = Length(text), endingLength = Length(ending), index;
+    if (length < endingLength) return FALSE;
+    for (index = 0; index < endingLength; index++) if ((text[length - endingLength + index] | 0x20) != (ending[index] | 0x20)) return FALSE;
+    return TRUE;
+}
+
+static void WINAPI TakeKernelEvent(EVENT_ *event)
+{
+    if (event->MofData == NULL) return;
+    if (SameGuid(&event->Header.Guid, &kProcessEvent)) {
+        TakeProcessEvent(event);
+    } else if (SameGuid(&event->Header.Guid, &kThreadEvent)) {
+        const THREAD_DATA *thread = (const THREAD_DATA *)event->MofData;
+        if (thread->ProcessId != GetCurrentProcessId() || thread->ThreadId != g_kernel.ThreadId) return;
+        if (event->Header.Type == TYPE_START) {
+            g_kernel.ThreadStarts++;
+            memcpy(&g_kernel.Thread, thread, sizeof(*thread));
+            if (event->MofLength != 0x24) g_kernel.WrongLength++;
+        } else if (event->Header.Type == TYPE_END) {
+            g_kernel.ThreadEnds++;
+            if (event->MofLength != 8) g_kernel.WrongLength++;
+        }
+    } else if (SameGuid(&event->Header.Guid, &kImageEvent) && event->Header.Type == TYPE_LOAD) {
+        const IMAGE_DATA *image = (const IMAGE_DATA *)event->MofData;
+        if (image->ProcessId != GetCurrentProcessId() || !EndsWith(image->FileName, EVENT_MODULE)) return;
+        g_kernel.Modules++;
+        g_kernel.ModuleBase = image->ImageBase;
+        g_kernel.ModuleSize = image->ImageSize;
+        g_kernel.ModuleBytes = event->MofLength - 12 - (Length(image->FileName) + 1) * sizeof(WCHAR);
+    }
+}
+
+/* A session with the event logger's GUID and a file; the kernel needs nothing
+   more to write its events there. */
+static BOOL StartKernelSession(const WCHAR *logFile)
+{
+    static PROPERTIES_ properties;
+    TRACE_HANDLE session = 0;
+    StopSession(KERNEL_SESSION, &properties);
+    PrepareProperties(&properties, logFile);
+    properties.Guid = kEventLogger;
+    properties.BufferSize = 64;
+    properties.MinimumBuffers = 16;
+    properties.MaximumBuffers = 64;
+    properties.LogFileMode = MODE_SEQUENTIAL_;
+    return Same("start-kernel-session", StartTraceW(&session, KERNEL_SESSION, &properties), 0);
+}
+
+/* This program once more, for a moment. */
+static HANDLE StartShortProcess(const WCHAR *argument, DWORD *processId)
+{
+    WCHAR commandLine[PATH_CHARACTERS + 32];
+    STARTUPINFOW_ startup;
+    PROCESS_INFORMATION_ process;
+    commandLine[0] = '"';
+    commandLine[1 + GetModuleFileNameW(NULL, commandLine + 1, PATH_CHARACTERS)] = 0;
+    Append(commandLine, argument);
+    Clear(&startup, sizeof(startup));
+    startup.cb = sizeof(startup);
+    if (!CreateProcessW(NULL, commandLine, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) return NULL;
+    CloseHandle(process.hThread);
+    *processId = process.dwProcessId;
+    return process.hProcess;
+}
+
+typedef struct { ULONG Base, Limit; } OWN_STACK;
+static DWORD WINAPI TellStack(PVOID parameter)          /* the thread's own TEB, right at its start */
+{
+    OWN_STACK *stack = (OWN_STACK *)parameter;
+    __asm__ __volatile__("movl %%fs:4, %0" : "=r"(stack->Base));
+    __asm__ __volatile__("movl %%fs:8, %0" : "=r"(stack->Limit));
+    return 0;
+}
+
+/* Many at once: each round a process and a thread that end at once. */
+static LONG volatile g_burstProcesses;
+static DWORD WINAPI Nothing(PVOID parameter) { (void)parameter; return 0; }
+static DWORD WINAPI BurstThread(PVOID parameter)
+{
+    ULONG round;
+    (void)parameter;
+    for (round = 0; round < BURST_ROUNDS; round++) {
+        DWORD id;
+        HANDLE process = StartShortProcess(L"\" /nothing", &id), thread = CreateThread(NULL, 0, Nothing, NULL, 0, &id);
+        if (process != NULL) {
+            InterlockedIncrement(&g_burstProcesses);
+            WaitForSingleObject(process, INFINITE_);
+            CloseHandle(process);
+        }
+        WaitForSingleObject(thread, INFINITE_);
+        CloseHandle(thread);
+    }
+    return 0;
+}
+
+static void TestKernelEvents(void)
+{
+    static PROPERTIES_ properties;
+    static WCHAR log[PATH_CHARACTERS];
+    static ULONG user[64];                              /* TOKEN_USER and the SID */
+    HANDLE process, thread, token = NULL, burst[BURST_THREADS];
+    OWN_STACK stack = { 0, 0 };
+    ULONG index, sidBytes;
+    DWORD bytes = 0, session = 0;
+    HMODULE module;
+    const BYTE *sid, *header;
+    BOOL isOwn;
+
+    Clear(&g_kernel, sizeof(g_kernel));
+    TemporaryFile(log, L"XPTRACE6.ETL");
+    if (!StartKernelSession(log)) return;
+    process = StartShortProcess(L"\" /wait", &g_kernel.ChildId);
+    if (!Worked(process != NULL, "kernel-a-process")) return;
+    ProcessIdToSessionId(g_kernel.ChildId, &session);
+    TerminateProcess(process, 0x4711);
+    WaitForSingleObject(process, INFINITE_);
+    thread = CreateThread(NULL, 0, TellStack, &stack, 0, &g_kernel.ThreadId);
+    WaitForSingleObject(thread, INFINITE_);
+    module = LoadLibraryW(EVENT_MODULE);
+    for (index = 0; index < BURST_THREADS; index++) burst[index] = CreateThread(NULL, 0, BurstThread, NULL, 0, NULL);
+    for (index = 0; index < BURST_THREADS; index++) { WaitForSingleObject(burst[index], INFINITE_); CloseHandle(burst[index]); }
+    CloseHandle(thread);                                /* held till now: no other gets their numbers */
+    CloseHandle(process);
+    Same("stop-kernel-session", StopSession(KERNEL_SESSION, &properties), 0);
+    Same("kernel-events-lost", properties.EventsLost, 0);
+    Same("kernel-read-file", ReadLog(log, 0, TakeKernelEvent, NULL, NULL, NULL, NULL), 0);
+    DeleteFileW(log);
+
+    Same("kernel-process-starts", g_kernel.ChildStarts, 1);
+    Same("kernel-process-ends", g_kernel.ChildEnds, 1);
+    Check(g_kernel.Start.PageDirectory != 0 && g_kernel.Start.PageDirectory == g_kernel.End.PageDirectory, "kernel-process-page-directory",
+          g_kernel.Start.PageDirectory);
+    Same("kernel-process-parent", g_kernel.Start.ParentId, GetCurrentProcessId());
+    Same("kernel-process-session", g_kernel.Start.SessionId, session);
+    Same("kernel-process-status-at-its-start", g_kernel.Start.ExitStatus, 0);
+    Same("kernel-process-status-at-its-end", g_kernel.End.ExitStatus, 0x4711);
+    if (OpenProcessToken(GetCurrentProcess(), 8 /* TOKEN_QUERY */, &token) && GetTokenInformation(token, 1, user, sizeof(user), &bytes)) {
+        sid = *(const BYTE *const *)user;
+        sidBytes = 8 + sid[1] * 4u;
+        isOwn = SidBytes(&g_kernel.Start) == sidBytes && SidBytes(&g_kernel.End) == sidBytes;
+        for (index = 0; isOwn && index < sidBytes; index++) isOwn = g_kernel.StartSid[index] == sid[index] && g_kernel.EndSid[index] == sid[index];
+        Check(isOwn, "kernel-process-user", sidBytes);
+        CloseHandle(token);
+    }
+    Check((g_kernel.StartName[0] | 0x20) == 'x' && (g_kernel.StartName[1] | 0x20) == 'p', "kernel-process-name", (BYTE)g_kernel.StartName[0]);
+
+    Same("kernel-thread-starts", g_kernel.ThreadStarts, 1);
+    Same("kernel-thread-ends", g_kernel.ThreadEnds, 1);
+    Same("kernel-thread-user-stack-base", g_kernel.Thread.UserStackBase, stack.Base);
+    Check(g_kernel.Thread.UserStackLimit >= stack.Limit && g_kernel.Thread.UserStackLimit < stack.Base, "kernel-thread-user-stack-limit",
+          g_kernel.Thread.UserStackLimit);
+    Check(g_kernel.Thread.StackLimit > 0x80000000UL && g_kernel.Thread.StackBase > g_kernel.Thread.StackLimit &&
+          g_kernel.Thread.StackBase - g_kernel.Thread.StackLimit <= 0x10000, "kernel-thread-kernel-stack", g_kernel.Thread.StackBase - g_kernel.Thread.StackLimit);
+    Same("kernel-thread-win32-start", g_kernel.Thread.Win32StartAddress, (ULONG)(ULONG_PTR)TellStack);
+    Check(g_kernel.Thread.StartAddress != 0, "kernel-thread-start", g_kernel.Thread.StartAddress);
+    Same("kernel-thread-wait-mode", g_kernel.Thread.WaitMode, 0xFF);
+
+    header = (const BYTE *)module;
+    Same("kernel-module-loaded", g_kernel.Modules, 1);
+    Same("kernel-module-base", g_kernel.ModuleBase, (ULONG)(ULONG_PTR)module);
+    if (module != NULL) Same("kernel-module-size", g_kernel.ModuleSize, *(const ULONG *)(header + *(const ULONG *)(header + 0x3C) + 0x50));
+    Same("kernel-module-name-ends-it", g_kernel.ModuleBytes, 0);
+
+    Same("kernel-many-processes", (DWORD)g_burstProcesses, BURST_THREADS * BURST_ROUNDS);
+    Same("kernel-many-starts", g_kernel.BurstStarts, BURST_THREADS * BURST_ROUNDS);
+    Same("kernel-many-ends", g_kernel.BurstEnds, BURST_THREADS * BURST_ROUNDS);
+    Same("kernel-events-of-another-length", g_kernel.WrongLength, 0);
+}
+
+/* "/processes SECONDS" */
+static void ShowProcesses(void)
+{
+    static PROPERTIES_ properties;
+    static WCHAR log[PATH_CHARACTERS];
+    const WCHAR *line = GetCommandLineW();
+    ULONG seconds = 0, at;
+    for (at = Length(line); at > 0 && line[at - 1] >= '0' && line[at - 1] <= '9'; at--) ;
+    for (; line[at] != 0; at++) seconds = seconds * 10 + (line[at] - '0');
+    Clear(&g_kernel, sizeof(g_kernel));
+    g_kernel.IsShown = TRUE;
+    TemporaryFile(log, L"XPTRACE7.ETL");
+    if (!StartKernelSession(log)) return;
+    Info("listens-for-seconds", seconds);
+    Sleep(seconds * 1000);
+    StopSession(KERNEL_SESSION, &properties);
+    ReadLog(log, 0, TakeKernelEvent, NULL, NULL, NULL, NULL);
+    DeleteFileW(log);
+}
+
+/*===========================================================================
   Windows XP's names, and the program.
 ===========================================================================*/
 static BOOL FindRoutines(void)
@@ -1634,16 +1902,17 @@ void __stdcall start(void)
         ConsumeLive(NULL);
         ExitProcess(ConsumerAnswer(g_live.Answer, (ULONG)g_live.Messages, (ULONG)g_live.Classics, (ULONG)g_live.Instances));
     }
+    if (HasSwitch(L"/nothing")) ExitProcess(0);         /* processes the kernel tells of */
+    if (HasSwitch(L"/wait")) { Sleep(60000); ExitProcess(0); }
     g_partsAreNamed = HasSwitch(L"/events") || HasSwitch(L"/reader") || HasSwitch(L"/live") || HasSwitch(L"/stress") ||
-                      HasSwitch(L"/driver") || HasSwitch(L"/wmi");
+                      HasSwitch(L"/driver") || HasSwitch(L"/wmi") || HasSwitch(L"/kernel") || HasSwitch(L"/processes");
     if (FindRoutines()) {
         if (IsWanted(L"/events") || IsWanted(L"/reader")) TestEvents();     /* its file is the reader's */
-        if (IsWanted(L"/reader")) {
-            TestReader();
-            TestTwoFilesAndClock();
-        }
+        if (IsWanted(L"/reader")) TestReader();
         if (IsWanted(L"/live")) TestLive();
         if (IsWanted(L"/stress")) { TemporaryFile(g_firstLog, L"XPTRACE4.ETL"); TestStress(); DeleteFileW(g_firstLog); }
+        if (IsWanted(L"/kernel")) TestKernelEvents();
+        if (HasSwitch(L"/processes")) ShowProcesses();
         if (IsWanted(L"/driver") || IsWanted(L"/wmi")) {
             if (StartDriver()) {
                 TemporaryFile(g_firstLog, L"XPTRACE5.ETL");
@@ -1653,6 +1922,12 @@ void __stdcall start(void)
             StopDriver();
         }
         TemporaryFile(g_firstLog, L"XPTRACE1.ETL");
+        /* The rest of the reader comes last of all: after WmiCloseTraceWithCursor
+           Windows XP brings this process no notification any more. */
+        if (IsWanted(L"/reader")) {
+            TestBuffersAndCursor(g_eventsInFirstLog);
+            TestTwoFilesAndClock();                     /* writes the first log anew */
+        }
         DeleteFileW(g_firstLog);
         DeleteFileW(g_secondLog);
     }

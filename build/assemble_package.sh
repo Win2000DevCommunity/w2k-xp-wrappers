@@ -10,7 +10,8 @@
 #       wbem\                   COM servers that belong in WMI's folder (wmiutils.dll:
 #                               XP's WMI path and query parsers; ExWbem.dll: WMI's
 #                               locator with XP's connection flags) -> system32\wbem,
-#                               registered (DllRegisterServer)
+#                               registered (DllRegisterServer); ExWmiPrv.exe, the
+#                               host of Windows XP's WMI providers, beside them
 #       sysaug\                 sysdlls.recipe: the export-table edits that add
 #                               Windows XP's functions to Windows 2000's system DLLs;
 #                               the installer applies it to the machine's OWN DLLs
@@ -45,6 +46,10 @@
 #                               -> <Windows>\PCHealth\HelpCtr\Binaries, system32,
 #                               Help and <Program Files>\MSN Gaming Zone\Windows,
 #                               as shared files (optional: user-supplied)
+#       xpwmi\                  Windows XP SP3's WMI providers and the files with
+#                               the classes Windows 2000 does not have
+#                               -> system32\wbem\xp, run by ExWmiPrv.exe (optional:
+#                               user-supplied)
 #
 # The system-DLL recipe is in git: build/sysdlls.recipe, written by
 # tools/sysdll_recipe.py from the build's augmented Rollup 1 DLLs
@@ -64,6 +69,8 @@
 #                            Edition 2005's Disc 2
 #   build/xp_programs/       MSConfig and Windows XP's games (XP_PROGRAMS_SRC), taken
 #                            by tools/xp_programs_payload.py from XP SP3 media
+#   build/xp_wmi/            Windows XP's WMI providers and classes (XP_WMI_SRC), taken
+#                            by tools/xp_wmi_payload.py from XP SP3 media
 # Each holds a tracked PLACEHOLDER.txt explaining how to regenerate/obtain it.
 #
 # The recipe describes the UNION of the project's two augmentation campaigns
@@ -106,6 +113,9 @@ XP_TABLETPC="${XP_TABLETPC_SRC:-$B/xp_tabletpc}"
 # MSConfig and the games of Windows XP that Windows 2000 does not have
 # (tools/xp_programs_payload.py takes them from the user's XP SP3 media).
 XP_PROGRAMS="${XP_PROGRAMS_SRC:-$B/xp_programs}"
+# Windows XP's WMI providers and the classes Windows 2000 does not have
+# (tools/xp_wmi_payload.py takes them from the user's XP SP3 media).
+XP_WMI="${XP_WMI_SRC:-$B/xp_wmi}"
 DIST="${DIST:-../dist/ExWrapperSetup}"
 
 # require_files DIR FILE... -- stop with a clear message when a payload input is
@@ -127,7 +137,7 @@ require_files() {
 }
 
 # copy_flat_payload SOURCE_FOLDER PACKAGE_FOLDER TOOL -- lay an optional payload
-# of programs (every file but its PLACEHOLDER.txt) out in the package's
+# of Microsoft's files (every file but its PLACEHOLDER.txt) out in the package's
 # PACKAGE_FOLDER, flat: the installer knows where each file goes. Files an
 # earlier assembly left there are removed first. TOOL is the script that takes
 # the files from the user's own media.
@@ -145,7 +155,7 @@ copy_flat_payload() {
     if [ "$payload_count" -gt 0 ]; then
         echo "   $package_folder: $payload_count files"
     else
-        echo "   (none: these programs are not included; see"
+        echo "   (none: these files are not included; see"
         echo "    $source_folder/PLACEHOLDER.txt and tools/$tool)"
     fi
     if [ -f "$source_folder/PLACEHOLDER.txt" ]; then
@@ -234,6 +244,9 @@ cp -f "$B/wmiutils.dll" "$DIST/wbem/"
 # own wbemprox.dll. Its DllRegisterServer makes it the class's server and keeps
 # the one before; DllUnregisterServer, at uninstall, puts that one back.
 cp -f "$B/ExWbem.dll" "$DIST/wbem/"
+# ExWmiPrv.exe: the process in which Windows XP's WMI providers run (xpwmi\ below).
+# COM starts it; there is nothing for it to register by itself.
+cp -f "$B/ExWmiPrv.exe" "$DIST/wbem/"
 echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"
 
 echo "== sysaug\\  (the system-DLL recipe, applied on the user's machine) =="
@@ -351,6 +364,12 @@ echo "== xpprogs\\  (MSConfig and Windows XP's games -> Windows, system32, Help,
 # client and adds the games to the Start menu's games.
 copy_flat_payload "$XP_PROGRAMS" xpprogs xp_programs_payload.py
 
+echo "== xpwmi\\  (Windows XP's WMI providers and classes -> system32\\wbem\\xp) =="
+# The installer puts them beside ExWmiPrv.exe, which runs them, registers each
+# provider's class with COM (Section 10p) and leaves the compilation of the
+# class files to the first start of Windows.
+copy_flat_payload "$XP_WMI" xpwmi xp_wmi_payload.py
+
 echo
 echo "== the modules' and programs' imports: only what Windows 2000's own DLLs export =="
 # A name ExWrapper adds to a system DLL is looked up at run time, never
@@ -360,7 +379,7 @@ echo "== the modules' and programs' imports: only what Windows 2000's own DLLs e
 if [ -n "$PRISTINE_DLLS" ] && [ -d "$PRISTINE_DLLS" ]; then
     python3 ../tools/check_module_imports.py "$PRISTINE_DLLS" "$DIST"/ExWrapperSetup.exe "$DIST"/modules/*.dll \
         $(find "$DIST" -maxdepth 2 -name '*.exe' ! -name 'ExWrapperSetup.exe' -path '*/tools/*') \
-        $(find "$DIST"/wbem -maxdepth 1 -name '*.dll' 2>/dev/null)
+        $(find "$DIST"/wbem -maxdepth 1 \( -name '*.dll' -o -name '*.exe' \) 2>/dev/null)
 else
     echo "   (pristine DLLs not on this host -- not checked)"
 fi

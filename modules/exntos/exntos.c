@@ -169,7 +169,6 @@
 
 /* What the processor and Windows 2000 tell. */
 #define EFLAGS_ID                           0x00200000UL  /* toggles where CPUID exists */
-#define CR4_OSFXSR                          0x00000200UL  /* FXSAVE/FXRSTOR enabled  */
 #define CPUID_VENDOR_LEAF                   0             /* EAX: the highest leaf     */
 #define CPUID_FEATURES_LEAF                 1
 #define CPUID_EDX_FXSR                      0x01000000UL  /* bit 24                  */
@@ -182,13 +181,6 @@ static UCHAR   g_xmmi64EntryOriginal;
 static volatile UCHAR *ProcessorFeatureEntry(ULONG feature)
 {
     return (volatile UCHAR *)(KERNEL_SHARED_USER_DATA + SHARED_DATA_PROCESSOR_FEATURES + feature);
-}
-
-static ULONG ReadCr4(void)
-{
-    ULONG value;
-    __asm__ __volatile__("movl %%cr4, %0" : "=r"(value));
-    return value;
 }
 
 /* Can this processor run CPUID? (EFLAGS.ID can be toggled.) A 486 without
@@ -231,7 +223,7 @@ static BOOLEAN ThisProcessorHasXpSse2(void)
     if (!ProcessorHasCpuid() || Cpuid(CPUID_VENDOR_LEAF, 0) < CPUID_FEATURES_LEAF) return FALSE;
     Cpuid(CPUID_FEATURES_LEAF, &features);
     if ((features & CPUID_EDX_FXSR) == 0 || (features & CPUID_EDX_SSE2) == 0) return FALSE;
-    return (ReadCr4() & CR4_OSFXSR) != 0;
+    return (ExnReadCr4() & CR4_OSFXSR) != 0;
 }
 
 /* Windows XP's PF_XMMI64_INSTRUCTIONS_AVAILABLE, decided on every active
@@ -330,6 +322,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnLearnSpinLockFlavours();
     ExnStartWmiConsumer();
     ExnLearnTraceLogger();                  /* Windows 2000's trace logger, read from its code */
+    ExnStartEventLogger();                  /* XP's process, thread and image events for WMI */
     ExnLearnServicePackVersion();           /* RtlGetVersion's service pack */
     ExnStartProcessAccessors();             /* the layout, notify arrays and token type they need */
     ExnStartSystemServices();               /* ntdll's service numbers: read on first need */

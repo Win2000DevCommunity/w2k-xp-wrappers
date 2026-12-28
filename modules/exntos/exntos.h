@@ -327,6 +327,16 @@ __declspec(dllimport) extern PVOID PsInitialSystemProcess;
 __declspec(dllimport) CHAR      __stdcall ExGetPreviousMode(void);
 /* The address of a routine the kernel or the HAL exports, by name. */
 __declspec(dllimport) PVOID     __stdcall MmGetSystemRoutineAddress(UNICODE_STRING *systemRoutineName);
+/* The processor's fourth control register, and the bits of it the driver looks
+   at. */
+#define CR4_PAE                         0x00000020UL    /* page table entries of 64 bits: the PAE kernel */
+#define CR4_OSFXSR                      0x00000200UL    /* FXSAVE and FXRSTOR, enabled by the kernel     */
+static __inline ULONG ExnReadCr4(void)
+{
+    ULONG value;
+    __asm__ __volatile__("movl %%cr4, %0" : "=r"(value));
+    return value;
+}
 /* The C runtime routines ntoskrnl.exe exports for drivers (cdecl). */
 void *memcpy(void *destination, const void *source, unsigned int count);
 void *memmove(void *destination, const void *source, unsigned int count);
@@ -656,6 +666,10 @@ void ExnStopInformationDevice(void);
 UCHAR  *ExnTakeProcessSnapshot(ULONG *snapshotBytes);
 BOOLEAN ExnProcessSnapshotReadable(const UCHAR *snapshot, ULONG snapshotBytes);
 
+/* exntos_procinfo.c: the number of the page a process's page directory lies in,
+   as Windows XP's memory manager gives it (`process`: a referenced EPROCESS). */
+ULONG ExnPageDirectoryFrame(const UCHAR *process);
+
 /* exntos_handleinfo.c: find and check what class 64 needs (at start), and
    answer it -- STATUS_INVALID_INFO_CLASS, Windows 2000's own answer, when the
    start found the kernel's structures not as it knows them. */
@@ -787,6 +801,8 @@ void                ExnLearnTraceLogger(void);          /* DriverEntry, once: th
                                                            the kernel's code                       */
 BOOLEAN             ExnTraceLoggerAvailable(void);
 PVOID               ExnWmiServiceDevice(void);          /* Windows 2000's, or NULL                 */
+ULONG               ExnAcquireSessionOfGuid(const void *guid);  /* a running session's id, held; 0: none */
+void                ExnReleaseSession(ULONG loggerId);
 NTSTATUS __cdecl    ExnWmiTraceMessage(ULONGLONG loggerHandle, ULONG messageFlags, const void *messageGuid,
                                        ULONG messageNumber, ...);
 NTSTATUS __stdcall  ExnWmiTraceMessageVa(ULONGLONG loggerHandle, ULONG messageFlags, const void *messageGuid,
@@ -803,6 +819,13 @@ NTSTATUS __stdcall  ExnNtTraceEvent(HANDLE traceHandle, ULONG flags, ULONG field
 /* \Device\ExNtos's two trace requests (include/extrace.h). */
 NTSTATUS            ExnTraceProgramEvent(ULONG ioControlCode, const void *input, ULONG inputLength);
 NTSTATUS            ExnTraceDriverEvent(void *node);
+
+/* exntos_eventlogger.c: Windows XP's event logger, the kernel's process, thread
+   and image events for a session of WMI's (DriverEntry, once; and for every
+   image, from the driver's load-image routine). */
+void                ExnStartEventLogger(void);
+void                ExnEventLoggerImageLoaded(const UNICODE_STRING *fileName, HANDLE processId,
+                                              const EXN_IMAGE_INFO *image);
 NTSTATUS            ExnFlushUserTrace(const void *input, ULONG inputLength);
 
 /* exntos_wmi.c: the WMI consumer routines and the bridge's end in the

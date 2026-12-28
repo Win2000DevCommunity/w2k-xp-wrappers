@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1123 functions programs reach on Windows 2000 with ExWrapper**: 647 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1152 functions in all: 899 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
+**1125 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1154 functions in all: 901 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -23,7 +23,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 5 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
-| dnsapi.dll | 1 | 0 | 0 |
+| dnsapi.dll | 3 | 0 | 0 |
 | gdi32.dll | 57 | 0 | 0 |
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
@@ -59,7 +59,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExCore.dll | 17 | 0 | 17 | 0 | 0 | 0 |
 | ExCrypt.dll | 6 | 6 | 0 | 0 | 0 | 0 |
 | ExDbghelp.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExDnsapi.dll | 1 | 1 | 0 | 0 | 0 | 0 |
+| ExDnsapi.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 57 | 0 | 0 | 0 | 6 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
 | ExKernel.dll | 114 | 106 | 2 | 0 | 4 | 2 |
@@ -1325,11 +1325,13 @@ Redirected (the genuine routines at the ordinal-only aliases 1100 / 1101):
   genuine routine with the version-1 equivalent; a template file's EFS encryption carried over)
 - ✓ `StgOpenStorageEx` (STGOPTIONS version 2; the sector size reported back into the block) ‹ole32.dll (Windows XP's behaviour, repointed)›
 
-## `exdnsapi` — DNSAPI.DLL  (1 exports: 1 reached by programs)
+## `exdnsapi` — DNSAPI.DLL  (3 exports: 3 reached by programs)
 
 DNS resolver additions
 
 - ✓ `DnsFree` ‹dnsapi.dll (new)›
+- ✓ `DnsQueryConfigDword` ‹dnsapi.dll (new)›
+- ✓ `DnsSetConfigDword` ‹dnsapi.dll (new)›
 
 ## `exoleaut` — OLEAUT32.DLL  (79 exports: 79 reached by programs)
 

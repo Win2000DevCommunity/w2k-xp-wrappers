@@ -152,5 +152,8 @@ OpenDesktopW@16
 OpenInputDesktop@12
 SetThreadDesktop@4
 CloseDesktop@4
+GetProcessWindowStation@0
+CloseWindowStation@4
+GetThreadDesktop@4
 GetUserObjectInformationW@20
 GetQueueStatus@4
