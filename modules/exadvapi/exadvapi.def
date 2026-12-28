@@ -74,11 +74,21 @@ EXPORTS
     CredFree=ExAdvapiCredFree
     CredRenameW=ExAdvapiCredRenameW
     CredRenameA=ExAdvapiCredRenameA
-    ; --- Event Tracing control wrappers (exadvapi_etw.c) ---
-    ; TraceMessage is the WPP software-trace delivery primitive XP added; Windows
-    ; 2000 has the ETW controller + TraceEvent but not this entry point, which
-    ; WPP-instrumented XP binaries (osppsvc.exe) import by name.
+    ; --- one message of WPP software tracing into a trace session
+    ;     (exadvapi_tracemessage.c); osppsvc.exe and every program Microsoft
+    ;     built with WPP import it ---
     TraceMessage=ExAdvapiTraceMessage
+    TraceMessageVa=ExAdvapiTraceMessageVa
+    ; --- one classic event, with the process in its header
+    ;     (exadvapi_tracewriter.c; the augmented advapi32 repoints both here,
+    ;     its originals at ordinals 1190 and 1191) ---
+    TraceEvent=ExAdvapiTraceEvent
+    TraceEventInstance=ExAdvapiTraceEventInstance
+    ; --- the control of trace sessions with Windows XP's flush
+    ;     (exadvapi_etw.c; the augmented advapi32 repoints ControlTraceW / A
+    ;     here, its originals at ordinals 1180 and 1181) ---
+    ControlTraceW=ExAdvapiControlTraceW
+    ControlTraceA=ExAdvapiControlTraceA
     QueryTraceW=ExAdvapiQueryTraceW
     QueryTraceA=ExAdvapiQueryTraceA
     StopTraceW=ExAdvapiStopTraceW
@@ -87,6 +97,34 @@ EXPORTS
     UpdateTraceA=ExAdvapiUpdateTraceA
     FlushTraceW=ExAdvapiFlushTraceW
     FlushTraceA=ExAdvapiFlushTraceA
+    ; --- Windows XP's reader of trace files and live sessions
+    ;     (exadvapi_tracereader.h; the augmented advapi32 repoints the first
+    ;     six here) ---
+    OpenTraceW=ExAdvapiOpenTraceW
+    OpenTraceA=ExAdvapiOpenTraceA
+    ProcessTrace=ExAdvapiProcessTrace
+    CloseTrace=ExAdvapiCloseTrace
+    SetTraceCallback=ExAdvapiSetTraceCallback
+    RemoveTraceCallback=ExAdvapiRemoveTraceCallback
+    WmiGetFirstTraceOffset=ExAdvapiWmiGetFirstTraceOffset
+    WmiGetTraceHeader=ExAdvapiWmiGetTraceHeader
+    WmiParseTraceEvent=ExAdvapiWmiParseTraceEvent
+    WmiOpenTraceWithCursor=ExAdvapiWmiOpenTraceWithCursor
+    WmiGetNextEvent=ExAdvapiWmiGetNextEvent
+    WmiConvertTimestamp=ExAdvapiWmiConvertTimestamp
+    WmiCloseTraceWithCursor=ExAdvapiWmiCloseTraceWithCursor
+    ; --- Windows XP's WMI client functions (exadvapi_wmiclient.c; the
+    ;     augmented advapi32 repoints WmiOpenBlock and WmiCloseBlock here, its
+    ;     originals at ordinals 1188 and 1189) ---
+    WmiOpenBlock=ExAdvapiWmiOpenBlock
+    WmiCloseBlock=ExAdvapiWmiCloseBlock
+    WmiQueryAllDataMultipleW=ExAdvapiWmiQueryAllDataMultipleW
+    WmiQueryAllDataMultipleA=ExAdvapiWmiQueryAllDataMultipleA
+    WmiQuerySingleInstanceMultipleW=ExAdvapiWmiQuerySingleInstanceMultipleW
+    WmiQuerySingleInstanceMultipleA=ExAdvapiWmiQuerySingleInstanceMultipleA
+    WmiReceiveNotificationsW=ExAdvapiWmiReceiveNotificationsW
+    WmiReceiveNotificationsA=ExAdvapiWmiReceiveNotificationsA
+    WdmWmiServiceMain=ExAdvapiWdmWmiServiceMain
     ; --- credential marshaling (exadvapi_credmarshal.c) ---
     CredMarshalCredentialW=ExAdvapiCredMarshalCredentialW
     CredMarshalCredentialA=ExAdvapiCredMarshalCredentialA

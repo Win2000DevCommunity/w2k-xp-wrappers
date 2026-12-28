@@ -156,3 +156,26 @@ RegSaveKeyA@12
     RegUnLoadKeyW@8
     RegFlushKey@4
     RegLoadKeyW@12
+; Event tracing and WMI, for ExAdvapi's trace reader and WMI client functions
+; (exadvapi_tracemessage.c, exadvapi_traceconsumer.c, exadvapi_wmiclient.c).
+TraceEvent@12
+WmiNotificationRegistrationW@20
+WmiNotificationRegistrationA@20
+WmiQueryAllDataW@12
+WmiQueryAllDataA@12
+WmiQuerySingleInstanceW@16
+WmiQuerySingleInstanceA@16
+; and for their test (test/xptracetest.c).
+GetTraceLoggerHandle@4
+GetTraceEnableLevel@8
+GetTraceEnableFlags@8
+CreateTraceInstanceId@8
+TraceEventInstance@20
+OpenTraceW@4
+OpenTraceA@4
+ProcessTrace@16
+CloseTrace@8
+SetTraceCallback@8
+RemoveTraceCallback@4
+WmiOpenBlock@12
+WmiCloseBlock@4

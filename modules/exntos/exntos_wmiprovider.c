@@ -65,18 +65,32 @@
  * call; the wait is outside this file's lock, as Windows XP's is outside its
  * registration mutex).
  *
- * WHAT WINDOWS 2000 STILL DOES ITS OWN WAY
- * ----------------------------------------
- * The Size the provider gives back reaches nobody: Windows 2000's forwarder
- * keeps no place for it, and its WMI service, which asks a provider for its
- * registration information through a buffered device control, is answered
- * with the IRP's Information -- zero for a callback. So Windows 2000's WMI
- * does not learn such a provider's GUIDs, and no trace session can enable
- * it. That is also what keeps these drivers safe today: their WPP code calls
- * Windows XP's WmiTraceMessage and WmiQueryTraceInformation (looked up with
- * MmGetSystemRoutineAddress) without checking for NULL once a session enables
- * them, and those two are not provided yet (DEFERRED_LOWLEVEL.md A24, WPP
- * software tracing of drivers built for Windows XP -- open).
+ * THE SIZE A PROVIDER GIVES BACK
+ * ------------------------------
+ * Windows 2000's forwarder has no place for it, and its callers -- the device
+ * control routine of its WMI driver above all, WmipIoControl 004BE85D -- take
+ * the size of an answer from the request's IoStatus.Information, where a
+ * device's driver would have put it. So with a callback provider's first
+ * registration this file goes in front of the WMI driver's device control
+ * routine, in the driver object's table in memory, and notes the request each
+ * thread is in; the size then goes into that request's IoStatus.Information,
+ * as Windows XP's forwarder puts it there.
+ *
+ * With it Windows 2000's WMI service learns a WPP provider's trace control
+ * GUIDs and EnableTrace enables them. The provider's WPP code then calls
+ * Windows XP's WmiQueryTraceInformation and WmiTraceMessage, looked up with
+ * MmGetSystemRoutineAddress and never checked for NULL -- so on a kernel where
+ * exntos_trace.c could not provide them the size stays where it was before,
+ * with nobody, and no session can enable the provider.
+ *
+ * THE EVENTS OF SUCH A PROVIDER
+ * -----------------------------
+ * A driver names itself in an event it writes with IoWMIWriteEvent:
+ * WnodeHeader.ProviderId is the pointer it registered (on x86 both systems'
+ * IoWMIDeviceObjectToProviderId is that pointer). Windows 2000's WMI knows a
+ * callback provider by its stub, so IoWMIWriteEvent of a driver built for
+ * Windows XP is bound to this file as well, and puts the stub in the block's
+ * place.
  *
  * A record, once made, stays for the life of the system: Windows 2000's WMI
  * may still be about to call a stub when a deregistration returns (the
@@ -121,7 +135,18 @@ typedef struct _EXN_WMI_XP_PROVIDER {
 
 __declspec(dllimport) PVOID __stdcall MmGetSystemRoutineAddress(UNICODE_STRING *systemRoutineName);
 
+/* A request a thread is in, inside Windows 2000's WMI driver. */
+typedef struct _EXN_WMI_REQUEST {
+    LIST_ENTRY Links;
+    PVOID      Thread;
+    UCHAR     *Irp;
+} EXN_WMI_REQUEST;
+typedef NTSTATUS (__stdcall *EXN_DISPATCH_ROUTINE)(PVOID deviceObject, PVOID irp);
+
 static EXN_IO_WMI_REGISTRATION_CONTROL g_windowsRegistrationControl;   /* Windows 2000's routine */
+static EXN_DISPATCH_ROUTINE            g_windowsWmiDeviceControl;      /* its WMI driver's, once taken */
+static LIST_ENTRY                      g_wmiRequests;                  /* EXN_WMI_REQUEST, latest first */
+static KSPIN_LOCK                      g_wmiRequestsLock;              /* zero: free */
 static KMUTEX                          g_registrationMutex;            /* the records and their states */
 static EXN_WMI_XP_PROVIDER            *g_providers;                    /* every record (never removed) */
 
@@ -153,9 +178,64 @@ __asm__(
     ".att_syntax prefix\n"
 );
 
+/*----------------------------------------------------------------------------
+ * The size a provider gives back.
+ *--------------------------------------------------------------------------*/
+
+/* In front of Windows 2000's WMI driver's device control routine. The request
+   is complete, and its memory maybe gone, when that routine returns; it is
+   only looked at while the provider called from inside it answers. */
+static NTSTATUS __stdcall WmiDeviceControl(PVOID deviceObject, PVOID irp)
+{
+    EXN_WMI_REQUEST request;
+    NTSTATUS status;
+    KIRQL irql;
+    request.Thread = KeGetCurrentThread();
+    request.Irp = (UCHAR *)irp;
+    irql = KfAcquireSpinLock(&g_wmiRequestsLock);
+    InsertHeadList(&g_wmiRequests, &request.Links);
+    KfReleaseSpinLock(&g_wmiRequestsLock, irql);
+    status = g_windowsWmiDeviceControl(deviceObject, irp);
+    irql = KfAcquireSpinLock(&g_wmiRequestsLock);
+    RemoveEntryList(&request.Links);
+    KfReleaseSpinLock(&g_wmiRequestsLock, irql);
+    return status;
+}
+
+/* With g_registrationMutex held: once, before the first callback provider is
+   registered. */
+static void TakeWmiDeviceControl(void)
+{
+    PVOID device = ExnWmiServiceDevice();
+    UCHAR *driver;
+    if (g_windowsWmiDeviceControl != NULL || device == NULL) return;
+    driver = *(UCHAR **)((UCHAR *)device + DEVICE_OBJECT_DRIVER_OBJECT);
+    if (driver == NULL) return;
+    ExnKeepLoadedUntilRestart();
+    g_windowsWmiDeviceControl =
+        ((EXN_DISPATCH_ROUTINE *)(driver + DRIVER_OBJECT_MAJOR_FUNCTION))[IRP_MJ_DEVICE_CONTROL];
+    InterlockedExchange((LONG volatile *)&((EXN_DISPATCH_ROUTINE *)(driver + DRIVER_OBJECT_MAJOR_FUNCTION))
+                                              [IRP_MJ_DEVICE_CONTROL], (LONG)(ULONG_PTR)WmiDeviceControl);
+}
+
+/* What Windows XP's forwarder does with the size: the request this thread is
+   in -- the innermost one -- gets it. */
+static void GiveSizeBack(ULONG size)
+{
+    PVOID thread = KeGetCurrentThread();
+    const LIST_ENTRY *link;
+    KIRQL irql = KfAcquireSpinLock(&g_wmiRequestsLock);
+    for (link = g_wmiRequests.Flink; link != &g_wmiRequests; link = link->Flink) {
+        const EXN_WMI_REQUEST *request = CONTAINING_RECORD(link, EXN_WMI_REQUEST, Links);
+        if (request->Thread != thread) continue;
+        *(ULONG *)(request->Irp + IRP_IO_STATUS_INFORMATION) = size;
+        break;
+    }
+    KfReleaseSpinLock(&g_wmiRequestsLock, irql);
+}
+
 /* Windows XP's call of the provider: the block's routine, the block as its
-   context, and a size it may set (see WHAT WINDOWS 2000 STILL DOES ITS OWN
-   WAY). The call is counted while it runs; a record that is closing refuses
+   context, and a size it may set. The call is counted while it runs; a record that is closing refuses
    it -- the count is raised before Closing is read, and a deregistration sets
    Closing before it reads the count, both with interlocked operations, so a
    call either is refused or is waited for. */
@@ -173,6 +253,7 @@ NTSTATUS __cdecl ExnWmiXpCallbackBridge(EXN_WMI_XP_PROVIDER *provider, ULONG act
     }
     routine = *(EXN_XP_WMIENTRY *)provider->Block;
     status = routine((UCHAR)actionCode, dataPath, bufferSize, buffer, provider->Block, &size);
+    if (ExnTraceLoggerAvailable()) GiveSizeBack(size);
     InterlockedDecrement(&provider->CallsInProgress);
     return status;
 }
@@ -185,7 +266,7 @@ static void WaitForCallsInProgress(EXN_WMI_XP_PROVIDER *provider)
     while (provider->CallsInProgress != 0) KeDelayExecutionThread(KERNEL_MODE, FALSE, &interval);
 }
 
-/* The record of `block`, if it ever had one (g_registrationMutex held). */
+/* The record of `block`, if it ever had one. */
 static EXN_WMI_XP_PROVIDER *FindProvider(PVOID block)
 {
     EXN_WMI_XP_PROVIDER *provider;
@@ -216,7 +297,7 @@ static EXN_WMI_XP_PROVIDER *NewProvider(PVOID block)
     made->Closing = 1;
     made->CallsInProgress = 0;
     made->Next = g_providers;
-    g_providers = made;
+    InterlockedExchange((LONG volatile *)&g_providers, (LONG)(ULONG_PTR)made);  /* whole before it is seen */
     return made;
 }
 
@@ -274,6 +355,7 @@ NTSTATUS __stdcall ExnIoWMIRegistrationControlXp(PVOID deviceObject, ULONG actio
            does), UPDATE_GUIDS, BLOCK_IRPS, or a code neither kernel knows */
         status = g_windowsRegistrationControl(provider->Stub, action);
     } else if (code == WMIREG_ACTION_REGISTER && (action & WMIREG_FLAG_CALLBACK) != 0) {
+        TakeWmiDeviceControl();
         if (provider == NULL) provider = NewProvider(deviceObject);
         if (provider == NULL) {
             status = STATUS_INSUFFICIENT_RESOURCES;
@@ -294,15 +376,52 @@ NTSTATUS __stdcall ExnIoWMIRegistrationControlXp(PVOID deviceObject, ULONG actio
 }
 
 /*----------------------------------------------------------------------------
+ * IoWMIWriteEvent for a driver built for Windows XP: a callback provider's
+ * event names the provider's block, which Windows 2000's WMI knows as the
+ * stub. At any level up to DISPATCH_LEVEL, as the kernel's own: the records
+ * are only ever added in front of the list, so it is read without the mutex.
+ *--------------------------------------------------------------------------*/
+typedef struct _EXN_WNODE_HEADER {
+    ULONG     BufferSize;
+    ULONG     ProviderId;
+    ULONGLONG HistoricalContext, TimeStamp;
+    ULONG     Guid[4];
+    ULONG     ClientContext;
+    ULONG     Flags;
+} EXN_WNODE_HEADER;
+#define WNODE_FLAG_TRACED_GUID          0x00020000UL    /* for a trace session: no provider in it */
+/* The two upper bits of BufferSize: an event of the kernel's own form
+   (SYSTEM_TRACE_HEADER), which is no WNODE at all. */
+#define WNODE_SYSTEM_EVENT_MASK         0xC0000000UL
+#define WNODE_SYSTEM_EVENT              0x80000000UL
+
+NTSTATUS __stdcall ExnIoWMIWriteEventXp(PVOID wnode)
+{
+    EXN_WNODE_HEADER *header = (EXN_WNODE_HEADER *)wnode;
+    if ((header->BufferSize & WNODE_SYSTEM_EVENT_MASK) == WNODE_SYSTEM_EVENT) return IoWMIWriteEvent(wnode);
+    if (header->Flags & WNODE_FLAG_TRACED_GUID) {
+        /* An event of a trace session: with the process in its header, as
+           Windows XP's kernel writes it (exntos_trace.c). */
+        if (ExnTraceLoggerAvailable()) return ExnTraceDriverEvent(wnode);
+    } else {
+        EXN_WMI_XP_PROVIDER *provider = FindProvider((PVOID)(ULONG_PTR)header->ProviderId);
+        if (provider != NULL) header->ProviderId = (ULONG)(ULONG_PTR)provider->Stub;
+    }
+    return IoWMIWriteEvent(wnode);
+}
+
+/*----------------------------------------------------------------------------
  * Binding the drivers built for Windows XP (exntos_imports.c, for every
  * driver image).
  *--------------------------------------------------------------------------*/
 ULONG ExnBindXpWmiProvider(PVOID imageBase, ULONG imageSize)
 {
-    EXN_IMPORT_BINDING binding;
-    binding.WindowsRoutine = (PVOID)g_windowsRegistrationControl;
-    binding.XpRoutine = (PVOID)ExnIoWMIRegistrationControlXp;
-    return ExnReplaceImports(imageBase, imageSize, &binding, 1);
+    EXN_IMPORT_BINDING bindings[2];
+    bindings[0].WindowsRoutine = (PVOID)g_windowsRegistrationControl;
+    bindings[0].XpRoutine = (PVOID)ExnIoWMIRegistrationControlXp;
+    bindings[1].WindowsRoutine = (PVOID)IoWMIWriteEvent;
+    bindings[1].XpRoutine = (PVOID)ExnIoWMIWriteEventXp;
+    return ExnReplaceImports(imageBase, imageSize, bindings, 2);
 }
 
 /* DriverEntry, once, before any driver is bound: Windows 2000's routine. */
@@ -311,6 +430,7 @@ void ExnStartXpWmiProviders(void)
     UNICODE_STRING routineName;
 
     KeInitializeMutex(&g_registrationMutex, 0);
+    InitializeListHead(&g_wmiRequests);
     RtlInitUnicodeString(&routineName, L"IoWMIRegistrationControl");
     g_windowsRegistrationControl = (EXN_IO_WMI_REGISTRATION_CONTROL)MmGetSystemRoutineAddress(&routineName);
 }

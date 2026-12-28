@@ -14,12 +14,12 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1094 functions programs reach on Windows 2000 with ExWrapper**: 630 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 216 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1123 functions in all: 870 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
+**1123 functions programs reach on Windows 2000 with ExWrapper**: 647 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1152 functions in all: 899 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
 | activeds.dll | 2 | 0 | 0 |
-| advapi32.dll | 54 | 0 | 53 |
+| advapi32.dll | 69 | 0 | 65 |
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 5 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
@@ -32,7 +32,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 79 | 0 | 14 |
-| ntdll.dll | 94 | 0 | 9 |
+| ntdll.dll | 96 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 5 | 0 | 0 |
@@ -52,7 +52,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 158 | 112 | 42 | 0 | 4 | 0 |
+| ExAdvapi.dll | 185 | 139 | 42 | 0 | 4 | 0 |
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
@@ -66,7 +66,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExMsi.dll | 2 | 0 | 0 | 0 | 0 | 2 |
 | ExMsvcrt.dll | 93 | 93 | 0 | 0 | 0 | 0 |
 | ExNls.dll | 59 | 59 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 169 | 88 | 8 | 0 | 6 | 67 |
+| ExNtdll.dll | 171 | 90 | 8 | 0 | 6 | 67 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 12 | 12 | 0 | 0 | 0 | 0 |
@@ -109,7 +109,9 @@ by auditing the imports of XP-era programs (Git for Windows 2.10, MPC-HC
 Windows XP Steam -- Winsock's ConnectEx / DisconnectEx in the TCP/IP provider
 (msafd.dll's WSPStartup redirected to ExWsock), iphlpapi's TCP/UDP owner tables
 (GetExtendedTcpTable & co.), kernel32's GetGeoInfoA and advapi32's
-StopTrace / QueryTrace / UpdateTrace / FlushTrace shorthands, user32's raw
+StopTrace / QueryTrace / UpdateTrace / FlushTrace shorthands (since 2026-12-28
+all of Windows XP's event tracing and its WMI client functions,
+DEFERRED_LOWLEVEL.md B5), user32's raw
 input and GetLayeredWindowAttributes, iphlpapi's
 NhGetInterfaceNameFromDeviceGuid, ws2_32's getaddrinfo / getnameinfo family
 and ntdll's IPv4 / IPv6 text routines rebuilt from Windows XP's code, and the
@@ -146,7 +148,7 @@ export. One routine is an export of its own: ntdll's `DbgUiRemoteBreakin`,
 the thread Windows XP's DebugBreakProcess starts in another process, which may
 have no ExWrapper module (A2).
 
-## `exntdll` — NTDLL.DLL  (169 exports: 88 reached by programs; 8 ExWrapper interfaces; 6 superseded; 67 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (171 exports: 90 reached by programs; 8 ExWrapper interfaces; 6 superseded; 67 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -341,6 +343,8 @@ processors (`test/vistasynctest.c`)
 - ✓ `ZwCompareTokens` (the same code as NtCompareTokens, as in Windows XP's ntdll) ‹ntdll.dll (new)›
 - ✓ `ExNtdllSxsNoteModuleLoaded` (ExKernel's LoadLibrary layer reports each module a LoadLibrary call returned; for one that call mapped and that carries no resource-2 manifest, the activation context active at that moment becomes the module's own, as Windows XP's loader stores it in the module's loader entry -- read by QueryActCtxW's IS_HMODULE / IS_ADDRESS forms, exntdll_sxsmodule.c) ‹ExWrapper interface›
 - ✓ `LdrSetDllManifestProber` (Windows XP's: kernel32 -- here ExKernel, as it resolves the activation-context engine -- gives the loader the routine that builds a DLL's own context from its RT_MANIFEST resource 2, XP's BasepProbeForDllManifest; ExNtdll calls it the first time a module's own context is asked for: Office 2010's isolation-aware mso.dll asks QueryActCtxW(IS_ADDRESS) for its own and then loads Common Controls 6.0 under it) ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `NtTraceEvent` ‹ntdll.dll (new)›
+- ✓ `ZwTraceEvent` ‹ntdll.dll (new)›
 
 ## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (114 exports: 106 reached by programs; 2 ExWrapper interfaces; 4 superseded; 2 not yet exported by the system DLL)
 
@@ -515,7 +519,7 @@ the callback run in the program, the crash handed to the debugger that was set b
 - ✓ `EnumPageFilesA` ‹psapi.dll (new)›
 - ✓ `EnumPageFilesW` ‹psapi.dll (new)›
 
-## `exadvapi` — ADVAPI32.DLL  (158 exports: 112 reached by programs; 42 ExWrapper interfaces; 4 superseded)
+## `exadvapi` — ADVAPI32.DLL  (185 exports: 139 reached by programs; 42 ExWrapper interfaces; 4 superseded)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -677,6 +681,33 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `StartServiceA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `StartServiceW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `ExAdvapiServiceControllerStartup` ‹ExWrapper interface›
+- ✓ `CloseTrace` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `ControlTraceA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `ControlTraceW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `OpenTraceA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `OpenTraceW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `ProcessTrace` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `RemoveTraceCallback` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `SetTraceCallback` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `TraceEvent` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `TraceEventInstance` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `TraceMessageVa` ‹advapi32.dll (new)›
+- ✓ `WdmWmiServiceMain` ‹advapi32.dll (new)›
+- ✓ `WmiCloseBlock` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `WmiCloseTraceWithCursor` ‹advapi32.dll (new)›
+- ✓ `WmiConvertTimestamp` ‹advapi32.dll (new)›
+- ✓ `WmiGetFirstTraceOffset` ‹advapi32.dll (new)›
+- ✓ `WmiGetNextEvent` ‹advapi32.dll (new)›
+- ✓ `WmiGetTraceHeader` ‹advapi32.dll (new)›
+- ✓ `WmiOpenBlock` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `WmiOpenTraceWithCursor` ‹advapi32.dll (new)›
+- ✓ `WmiParseTraceEvent` ‹advapi32.dll (new)›
+- ✓ `WmiQueryAllDataMultipleA` ‹advapi32.dll (new)›
+- ✓ `WmiQueryAllDataMultipleW` ‹advapi32.dll (new)›
+- ✓ `WmiQuerySingleInstanceMultipleA` ‹advapi32.dll (new)›
+- ✓ `WmiQuerySingleInstanceMultipleW` ‹advapi32.dll (new)›
+- ✓ `WmiReceiveNotificationsA` ‹advapi32.dll (new)›
+- ✓ `WmiReceiveNotificationsW` ‹advapi32.dll (new)›
 
 ## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only; 53 reached by programs)
 

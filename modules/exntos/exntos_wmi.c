@@ -5,6 +5,7 @@
  *                   IoWMIOpenBlock
  *                   IoWMIQueryAllData
  *                   IoWMISetNotificationCallback
+ *                 (those that work on instances are in exntos_wmiquery.c)
  *                 and the kernel's end of the WMI bridge (include/exwmibridge.h
  *                 tells why Windows 2000's WMI service answers what Windows
  *                 XP's kernel answers itself).
@@ -120,6 +121,8 @@ typedef struct _EXN_WMI_REQUEST {
     ULONG            Kind;              /* EXWMIBRIDGE_QUERY_ALL_DATA, ...            */
     EXWMIBRIDGE_GUID Guid;
     ULONG            BufferSize;
+    UCHAR           *Input;             /* nonpaged pool, InputSize bytes: an EXWMIBRIDGE_OPERATION */
+    ULONG            InputSize;
     KEVENT           Answered;          /* queries: the answer (or its failure) is in */
     NTSTATUS         Status;
     ULONG            RequiredSize;
@@ -196,14 +199,15 @@ static EXN_WMI_REQUEST *NewRequest(ULONG kind, const EXWMIBRIDGE_GUID *guid, ULO
 static void FreeRequest(EXN_WMI_REQUEST *request)
 {
     if (request->Data != NULL) ExFreePool(request->Data);
+    if (request->Input != NULL) ExFreePool(request->Input);
     ExFreePool(request);
 }
 
-/* Does a request await the bridge's answer (queries), or is it finished once
-   handed over (subscriptions)? */
+/* Does a request await the bridge's answer (queries and operations), or is it
+   finished once handed over (subscriptions)? */
 static BOOLEAN RequestAwaitsAnswer(const EXN_WMI_REQUEST *request)
 {
-    return request->Kind == EXWMIBRIDGE_QUERY_ALL_DATA || request->Kind == EXWMIBRIDGE_CHECK_BLOCK;
+    return request->Kind != EXWMIBRIDGE_SUBSCRIBE && request->Kind != EXWMIBRIDGE_UNSUBSCRIBE;
 }
 
 /* Fill the bridge's NEXT with `request` and complete it. A subscription is
@@ -216,6 +220,7 @@ static void HandRequestToBridge(PVOID nextIrp, const EXN_WMI_REQUEST *request)
     out->Kind = request->Kind;
     out->Guid = request->Guid;
     out->BufferSize = request->BufferSize;
+    out->InputSize = request->InputSize;
     CompleteIrp(nextIrp, STATUS_SUCCESS, sizeof(*out));
 }
 
@@ -332,16 +337,23 @@ void ExnStartWmiConsumer(void)
  *--------------------------------------------------------------------------*/
 static void AwaitAnswer(EXN_WMI_REQUEST *request);
 
-/* Queue a request that awaits an answer and wait for it. The answered
+/* Queue a request that awaits an answer and wait for it; `input` (nonpaged
+   pool, NULL for a query of a whole block) goes with it. The answered
    request is returned through *answered (the caller frees it) when wanted;
    the status is the answer's -- or STATUS_WMI_GUID_NOT_FOUND with no bridge,
    which is what no registration authority means for a block. */
-static NTSTATUS AskBridge(ULONG kind, const void *guid, ULONG bufferSize, EXN_WMI_REQUEST **answered)
+static NTSTATUS AskBridge(ULONG kind, const void *guid, ULONG bufferSize, UCHAR *input, ULONG inputSize,
+                          EXN_WMI_REQUEST **answered)
 {
     EXN_WMI_REQUEST *request = NewRequest(kind, (const EXWMIBRIDGE_GUID *)guid, bufferSize);
     NTSTATUS status;
     if (answered != NULL) *answered = NULL;
-    if (request == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    if (request == NULL) {
+        if (input != NULL) ExFreePool(input);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    request->Input = input;                                 /* freed with the request */
+    request->InputSize = inputSize;
     if (!QueueRequest(request)) {
         FreeRequest(request);
         return STATUS_WMI_GUID_NOT_FOUND;
@@ -369,7 +381,7 @@ NTSTATUS __stdcall ExnWmiOpenBlock(const void *guid, ULONG desiredAccess, PVOID 
         /* Opened for its data: Windows XP refuses a block nobody registered
            (STATUS_WMI_GUID_NOT_FOUND); Windows 2000's registrations are the
            WMI service's. */
-        status = AskBridge(EXWMIBRIDGE_CHECK_BLOCK, guid, 0, NULL);
+        status = AskBridge(EXWMIBRIDGE_CHECK_BLOCK, guid, 0, NULL, 0, NULL);
         if (!NT_SUCCESS(status)) return status;
     }
     memset(&attributes, 0, sizeof(attributes));
@@ -455,7 +467,7 @@ NTSTATUS __stdcall ExnWmiQueryAllData(PVOID dataBlockObject, ULONG *inOutBufferS
     NTSTATUS status;
 
     status = AskBridge(EXWMIBRIDGE_QUERY_ALL_DATA, &block->Guid, ownBuffer ? XP_QUERY_SMALLEST_BUFFER : callerSize,
-                       &request);
+                       NULL, 0, &request);
     if (request == NULL) return status;
     if (status == STATUS_BUFFER_TOO_SMALL) {
         *inOutBufferSize = request->RequiredSize;
@@ -468,6 +480,60 @@ NTSTATUS __stdcall ExnWmiQueryAllData(PVOID dataBlockObject, ULONG *inOutBufferS
             if (ownBuffer) status = STATUS_BUFFER_TOO_SMALL;           /* the size is the answer */
             else memcpy(outBuffer, request->Data, request->DataSize);
         }
+    }
+    FreeRequest(request);
+    return status;
+}
+
+/*----------------------------------------------------------------------------
+ * The questions of exntos_wmiquery.c.
+ *--------------------------------------------------------------------------*/
+/* The operation as the bridge takes it: the header, the instance's name with
+   a NUL, the data. */
+static UCHAR *MakeOperationInput(const EXN_WMI_QUESTION *question, ULONG *inputSize)
+{
+    const UNICODE_STRING *name = question->InstanceName;
+    ULONG nameBytes = name->Length & ~1UL;
+    EXWMIBRIDGE_OPERATION *operation;
+    UCHAR *input;
+
+    if (question->DataSize > EXWMIBRIDGE_MAXIMUM_DATA) return NULL;
+    *inputSize = sizeof(*operation) + nameBytes + sizeof(WCHAR) + question->DataSize;
+    input = (UCHAR *)ExAllocatePoolWithTag(NONPAGED_POOL, *inputSize, EXN_WMI_POOL_TAG);
+    if (input == NULL) return NULL;
+    operation = (EXWMIBRIDGE_OPERATION *)input;
+    operation->Version = question->Version;
+    operation->ItemOrMethod = question->ItemOrMethod;
+    operation->InstanceNameSize = nameBytes + sizeof(WCHAR);
+    operation->DataSize = question->DataSize;
+    memcpy(input + sizeof(*operation), name->Buffer, nameBytes);
+    *(WCHAR *)(input + sizeof(*operation) + nameBytes) = 0;
+    if (question->DataSize != 0)
+        memcpy(input + sizeof(*operation) + operation->InstanceNameSize, question->Data, question->DataSize);
+    return input;
+}
+
+NTSTATUS ExnAskWmiService(const EXN_WMI_QUESTION *question, EXN_WMI_REPLY *reply)
+{
+    const EXN_WMI_DATA_BLOCK *block = (const EXN_WMI_DATA_BLOCK *)question->DataBlockObject;
+    EXN_WMI_REQUEST *request;
+    UCHAR *input = NULL;
+    ULONG inputSize = 0;
+    NTSTATUS status;
+
+    memset(reply, 0, sizeof(*reply));
+    if (g_dataBlockType == NULL || ExnObjectTypeOf(block) != g_dataBlockType) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (question->InstanceName != NULL) {
+        input = MakeOperationInput(question, &inputSize);
+        if (input == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    status = AskBridge(question->Kind, &block->Guid, question->AnswerSize, input, inputSize, &request);
+    if (request == NULL) return status;
+    reply->RequiredSize = request->RequiredSize;
+    if (NT_SUCCESS(status)) {
+        reply->Data = request->Data;                        /* the caller's now */
+        reply->DataSize = request->DataSize;
+        request->Data = NULL;
     }
     FreeRequest(request);
     return status;
@@ -614,6 +680,38 @@ static NTSTATUS BridgeNext(PVOID irp, PVOID fileObject, ULONG outputLength)
     return STATUS_PENDING;
 }
 
+/* The bridge fetches what a request it has just received is about. The
+   request may have timed out and gone meanwhile: it is looked up, and its
+   input copied, under the lock. */
+static NTSTATUS BridgeInput(PVOID irp, UCHAR *systemBuffer, ULONG inputLength, ULONG outputLength)
+{
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    ULONG requestId, copied = 0;
+    LIST_ENTRY *entry;
+    KIRQL oldIrql;
+
+    if (inputLength != sizeof(requestId)) {
+        CompleteIrp(irp, STATUS_INVALID_PARAMETER, 0);
+        return STATUS_INVALID_PARAMETER;
+    }
+    memcpy(&requestId, systemBuffer, sizeof(requestId));
+    oldIrql = KfAcquireSpinLock(&g_bridgeLock);
+    for (entry = g_takenRequests.Flink; entry != &g_takenRequests; entry = entry->Flink) {
+        const EXN_WMI_REQUEST *request = CONTAINING_RECORD(entry, EXN_WMI_REQUEST, Link);
+        if (request->Id != requestId) continue;
+        status = STATUS_BUFFER_TOO_SMALL;
+        if (outputLength >= request->InputSize) {
+            memcpy(systemBuffer, request->Input, request->InputSize);
+            copied = request->InputSize;
+            status = STATUS_SUCCESS;
+        }
+        break;
+    }
+    KfReleaseSpinLock(&g_bridgeLock, oldIrql);
+    CompleteIrp(irp, status, copied);
+    return status;
+}
+
 static NTSTATUS BridgeAnswer(const UCHAR *input, ULONG inputLength)
 {
     EXWMIBRIDGE_ANSWER answer;
@@ -703,6 +801,8 @@ NTSTATUS ExnWmiBridgeDeviceControl(PVOID irp, ULONG ioControlCode, PVOID systemB
     switch (ioControlCode) {
     case IOCTL_EXWMIBRIDGE_NEXT:
         return BridgeNext(irp, fileObject, outputLength);
+    case IOCTL_EXWMIBRIDGE_INPUT:
+        return BridgeInput(irp, (UCHAR *)systemBuffer, inputLength, outputLength);
     case IOCTL_EXWMIBRIDGE_ANSWER:
         status = BridgeAnswer((const UCHAR *)systemBuffer, inputLength);
         break;

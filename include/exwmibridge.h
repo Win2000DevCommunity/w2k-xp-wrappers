@@ -40,10 +40,13 @@
  *                             for it fails. When a bridge connects, ExNtos.sys
  *                             asks it to subscribe to every block a
  *                             consumer's callback waits for.
+ *   IOCTL_EXWMIBRIDGE_INPUT   in: the RequestId of a request just received
+ *                             whose InputSize is not 0; out: InputSize bytes,
+ *                             an EXWMIBRIDGE_OPERATION with the instance's
+ *                             name and the data behind it.
  *   IOCTL_EXWMIBRIDGE_ANSWER  in: EXWMIBRIDGE_ANSWER and its data. The answer
- *                             to a query (EXWMIBRIDGE_QUERY_ALL_DATA,
- *                             EXWMIBRIDGE_CHECK_BLOCK); a subscription needs
- *                             none.
+ *                             to every request but the two about
+ *                             subscriptions, which need none.
  *   IOCTL_EXWMIBRIDGE_EVENT   in: EXWMIBRIDGE_EVENT and the event's WNODE, as
  *                             the WMI service delivered it.
  *
@@ -53,10 +56,11 @@
 #ifndef EXWMIBRIDGE_H
 #define EXWMIBRIDGE_H
 
-/* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x810..0x812, METHOD_BUFFERED, FILE_ANY_ACCESS). */
+/* CTL_CODE(FILE_DEVICE_UNKNOWN, 0x810..0x813, METHOD_BUFFERED, FILE_ANY_ACCESS). */
 #define IOCTL_EXWMIBRIDGE_NEXT      0x00222040UL
 #define IOCTL_EXWMIBRIDGE_ANSWER    0x00222044UL
 #define IOCTL_EXWMIBRIDGE_EVENT     0x00222048UL
+#define IOCTL_EXWMIBRIDGE_INPUT     0x0022204CUL
 
 /* A data block's GUID, as WMI keeps it. */
 typedef struct _EXWMIBRIDGE_GUID {
@@ -73,16 +77,31 @@ typedef struct _EXWMIBRIDGE_GUID {
 #define EXWMIBRIDGE_CHECK_BLOCK     4   /* is the block registered? (WmiQueryGuidInformation) --
                                            Windows XP's IoWMIOpenBlock refuses a block nobody
                                            registered unless it is opened for its events */
+/* The operations on one instance; the request has an EXWMIBRIDGE_OPERATION. */
+#define EXWMIBRIDGE_QUERY_SINGLE_INSTANCE 5     /* WmiQuerySingleInstance: a WNODE_SINGLE_INSTANCE */
+#define EXWMIBRIDGE_SET_SINGLE_INSTANCE   6     /* WmiSetSingleInstance                            */
+#define EXWMIBRIDGE_SET_SINGLE_ITEM       7     /* WmiSetSingleItem                                */
+#define EXWMIBRIDGE_EXECUTE_METHOD        8     /* WmiExecuteMethod: the method's output           */
 
 typedef struct _EXWMIBRIDGE_REQUEST {
     unsigned long    RequestId;     /* echoed in the answer (queries)                 */
     unsigned long    Kind;          /* EXWMIBRIDGE_QUERY_ALL_DATA, ...                */
     EXWMIBRIDGE_GUID Guid;
     unsigned long    BufferSize;    /* queries: the most data the consumer can take   */
+    unsigned long    InputSize;     /* bytes IOCTL_EXWMIBRIDGE_INPUT has for it, or 0 */
 } EXWMIBRIDGE_REQUEST;
 
+/* What an operation on one instance is about. The instance's name follows,
+   InstanceNameSize bytes with its NUL, then DataSize bytes of data. */
+typedef struct _EXWMIBRIDGE_OPERATION {
+    unsigned long Version;          /* the data block's version (the two that set)    */
+    unsigned long ItemOrMethod;     /* the data item's or the method's number         */
+    unsigned long InstanceNameSize;
+    unsigned long DataSize;
+} EXWMIBRIDGE_OPERATION;
+
 /* The answer to a query: Status is an NTSTATUS --
-     0 (STATUS_SUCCESS)               the WNODE_ALL_DATA chain follows, DataSize bytes;
+     0 (STATUS_SUCCESS)               what was asked for follows, DataSize bytes;
      0xC0000023 (STATUS_BUFFER_TOO_SMALL)  RequiredSize is what the data needs;
      0xC0000295 (STATUS_WMI_GUID_NOT_FOUND), 0xC0000296 (STATUS_WMI_INSTANCE_NOT_FOUND),
      0xC0000022 (STATUS_ACCESS_DENIED), 0xC000009A (STATUS_INSUFFICIENT_RESOURCES),

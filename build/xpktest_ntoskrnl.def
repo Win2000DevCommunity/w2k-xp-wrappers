@@ -25,6 +25,19 @@ PsGetCurrentThread@0
 IoWMIOpenBlock@12
 IoWMIQueryAllData@12
 IoWMISetNotificationCallback@12
+IoWMIQueryAllDataMultiple@16
+IoWMIQuerySingleInstance@16
+IoWMIQuerySingleInstanceMultiple@20
+IoWMISetSingleInstance@20
+IoWMISetSingleItem@24
+IoWMIExecuteMethod@24
+IoWMIHandleToInstanceName@12
+IoWMIDeviceObjectToInstanceName@12
+WmiTraceMessage
+WmiQueryTraceInformation@20
+WmiQueryTrace@4
+WmiFlushTrace@4
+@WmiGetClock@8
 RtlIpv4AddressToStringA@8
 RtlIpv4AddressToStringExA@16
 RtlIpv4StringToAddressA@16
@@ -42,6 +55,7 @@ IoCreateSymbolicLink@8
 IoDeleteDevice@4
 IoDeleteSymbolicLink@4
 IoGetCurrentProcess@0
+IoGetRelatedDeviceObject@4
 IoWMIRegistrationControl@8
 IoWMIWriteEvent@4
 KeEnterCriticalRegion@0

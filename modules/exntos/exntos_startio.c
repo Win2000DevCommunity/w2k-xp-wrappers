@@ -76,7 +76,6 @@
 #include "exntos.h"
 
 /* DEVICE_OBJECT, IRP and KDEVICE_QUEUE_ENTRY (x86, Windows 2000 and XP). */
-#define DEVICE_OBJECT_DRIVER_OBJECT     0x08
 #define DEVICE_OBJECT_CURRENT_IRP       0x14
 #define DEVICE_OBJECT_DEVICE_QUEUE      0x60    /* KDEVICE_QUEUE                       */
 #define DRIVER_OBJECT_DRIVER_START_IO   0x30

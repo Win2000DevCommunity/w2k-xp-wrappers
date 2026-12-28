@@ -1064,7 +1064,11 @@ changes; a name the running module already exports keeps its own ("native wins")
   STATUS_BUFFER_TOO_SMALL with the size needed). Windows 2000's WMI registration lives in its WMI service, not in
   its kernel, so the kernel asks ExSvcHost (`modules/exsvchost/exsvchost_wmibridge.c`, the "WMI bridge",
   `include/exwmibridge.h`) and the service asks Windows 2000's WMI with advapi32's WMI calls; events come back the
-  same way to the callback at PASSIVE_LEVEL in a system worker thread.
+  same way to the callback at PASSIVE_LEVEL in a system worker thread. Since 2026-12-28 the rest of the family as well
+  (`exntos_wmiquery.c`): IoWMIQuerySingleInstance, IoWMISetSingleInstance, IoWMISetSingleItem, IoWMIExecuteMethod,
+  IoWMIQueryAllDataMultiple, IoWMIQuerySingleInstanceMultiple, IoWMIDeviceObjectToInstanceName and
+  IoWMIHandleToInstanceName -- one instance of a block asked, set or called, several blocks' answers chained as XP
+  chains them, and the name under which a device's provider registered it.
 - the 16 **IPv4 / IPv6 text routines** (RtlIpv4StringToAddressA/W, ...ToStringA/W, the Ex forms and the IPv6
   ones): Windows XP's code, the same source (`modules/exntdll/exntdll_iptext.c`) built into ntdll and the kernel as
   on Windows XP.
@@ -1307,14 +1311,12 @@ Windows XP's is outside its registration mutex). A record stays for the life of 
 pool): a stub may still be called just after a deregistration -- the record refuses the call -- and a block
 registered again finds its record again.
 
-What Windows 2000 still does its own way: the Size the provider gives back reaches nobody. Windows 2000's forwarder
-has no place for it, and its WMI service -- which asks a provider for its registration information through a
-buffered device control (Windows XP's kernel asks while the provider registers, with IRP_MN_REGINFO_EX) -- is
-answered with the IRP's Information, zero for a callback. So Windows 2000's WMI does not learn these providers'
-GUIDs and no trace session can enable them; which is also what keeps them safe today: their WPP code calls Windows
-XP's WmiTraceMessage and WmiQueryTraceInformation, looked up with MmGetSystemRoutineAddress, without checking for
-NULL once a session enables it (klhk's trace call sites and its IRP_MN_ENABLE_EVENTS handler, read with capstone).
-Both come together in A24.
+The Size the provider gives back reaches Windows 2000's WMI since 2026-12-28: its forwarder has no place for it, so
+the record's stub puts it into the IRP's IoStatus.Information itself, where the WMI service -- which asks a provider
+for its registration information through a buffered device control -- reads how much there is. So Windows 2000's WMI
+learns these providers' GUIDs, and a trace session can enable them; their WPP code then finds Windows XP's
+WmiTraceMessage and WmiQueryTraceInformation (A24). Until that day it was answered with a length of zero, which kept
+such providers unknown to it: their code calls both routines without checking for NULL once a session enables them.
 
 **Validation.** `test/xpwmiprovidertest.c` (XPWMIT.EXE with its driver XPWMIP.SYS, linked as a driver built for
 Windows XP, subsystem 5.01): the driver registers a WPP-style block with 0x80010001 -- its routine answers
@@ -1327,21 +1329,44 @@ registered, the routine called by the WMI service (IRP_MN_REGINFO) with the bloc
 while that call was still running, the deregistration STATUS_SUCCESS only once it had returned, one call in all,
 5 of 5 (2026-12-23). Kaspersky Anti-Virus 2019's installation: see HANDOFF/STATUS.md.
 
-### A24. WPP software tracing of drivers built for Windows XP: WmiTraceMessage, WmiTraceMessageVa, WmiQueryTraceInformation -- OPEN (a later stage)
-Windows XP's kernel exports the message-tracing routines its WPP drivers log with, and WPP's code built for XP
-looks them up at run time (MmGetSystemRoutineAddress: PsGetVersion, WmiTraceMessage, WmiQueryTraceInformation,
+### A24. Event tracing as in Windows XP: WPP messages, sessions from a driver, the process of an event -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-28)
+**Why.** Windows XP's kernel exports the message-tracing routines its WPP drivers log with, and WPP's code built for
+XP looks them up at run time (MmGetSystemRoutineAddress: PsGetVersion, WmiTraceMessage, WmiQueryTraceInformation,
 EtwRegisterClassicProvider on Vista and later) and calls them without a NULL check once a trace session enables the
-driver. Windows 2000 has no message tracing: its kernel writes classic events only (IoWMIWriteEvent ->
-WmiTraceEvent, a full EVENT_TRACE_HEADER), its log buffers have no MESSAGE_TRACE_HEADER events, and its WMI service
-never learns a callback provider's GUIDs (A23). To trace such a driver on Windows 2000 -- with the tools of the XP
-DDK and support tools, tracelog / tracefmt and the driver's TMF files -- needs, together: the callback's Size
-delivered to the IRP's Information (so the WMI service learns the provider's control GUIDs), WmiQueryTraceInformation
-for the enable flags and level of a session's handle (TRACE_ENABLE_CONTEXT, which Windows 2000's EnableTrace encodes
-as XP's does -- to be checked), and WmiTraceMessage / WmiTraceMessageVa writing Windows XP's message events into
-Windows 2000's logger buffers (WmipReserveTraceBuffer is not exported: either the event written as a classic event
-that tracefmt decodes, as WPP's Windows 2000 compatibility mode logs, or the logger's buffers reached as XP's
-WmipTraceMessage reaches its own). Until all of it is there, A23 keeps such providers unknown to Windows 2000's WMI,
-so no session can enable them.
+driver. Windows 2000 has no message tracing: its kernel writes classic events only (IoWMIWriteEvent -> WmiTraceEvent, a
+full EVENT_TRACE_HEADER), it cannot flush a session, and it writes a 64-bit thread where Windows XP writes the thread
+and the process.
+
+**Now** (`modules/exntos/exntos_trace.c`): WmiTraceMessage, WmiTraceMessageVa, WmiQueryTraceInformation, WmiStartTrace,
+WmiStopTrace, WmiQueryTrace, WmiUpdateTrace, WmiFlushTrace, WmiGetClock and NtTraceEvent, each with Windows XP's
+rules (ntoskrnl 5.1.2600.5512, read with its symbols), over Windows 2000's own sessions, buffers and writer thread.
+- *Finding the logger.* Windows 2000's kernel exports nothing of it but IoWMIWriteEvent, and that routine's code leads
+  to the rest: the WMI device's extension with the 32 sessions, WmipRefCount, WmipReserveTraceBuffer, WmipSwitchBuffer
+  and the fields of a session. Every one is confirmed by the instructions that use it; on a kernel that reads
+  otherwise the names are not published. All eight kernels of Service Pack 4 and of its Update Rollup 1 (one or more
+  processors, with or without PAE) read the same.
+- *A message* is laid out byte for byte as Windows XP lays it out, its oddities included: the size counts a GUID and a
+  component when both are asked for, though only the component is written, and 8 bytes for a performance time without
+  a time; the bytes left over (Windows XP leaves whatever was there) are zero.
+- *A classic event* carries the process beside the thread, and an event that brings its own time keeps it
+  (WNODE_FLAG_USE_TIMESTAMP) -- the only two differences between the systems' WmiTraceEvent.
+- *Flushing* does what Windows 2000's writer does when its timer runs out: each processor's buffer exchanged for an
+  empty one, the full ones counted into the writer's semaphore, and a wait until they are written.
+- *The kernel's own session controls* go to Windows 2000's through \Device\WMIDataDevice, with Windows XP's
+  description of a session (WMI_LOGGER_INFORMATION, 0xA8 bytes) turned into Windows 2000's (0x88) and back.
+
+User mode reaches the same code through \Device\ExNtos (`include/extrace.h`), by fast I/O and without the file's lock
+(a file opened with FILE_SYNCHRONOUS_IO lets one request at a time through): 32000 messages from eight threads take
+641 ms on Windows 2000, 547 on Windows XP on the same machine; 7719 before that. ntdll's NtTraceEvent and advapi32's
+part of it: B5.
+
+**What stays Windows 2000's:** 32 sessions (Windows XP: 64); no buffers in paged memory (EVENT_TRACE_USE_PAGED_MEMORY is
+Windows XP's own); a session's modes are those its StartTrace knows.
+
+**Validation.** `test/xptracetest.c` + `xptracetest_driver.c` (XPTRACE.EXE /driver, /wmi): Windows XP SP3 45 of 45 and
+76 of 76, Windows 2000 SP4 with Update Rollup 1 the same (2026-12-28). `test/host/exntos_trace_hosttest.py`: the
+driver's code against the eight kernels' files -- 4088 checks, the classic events compared with those the kernels' own
+IoWMIWriteEvent writes.
 
 ### A25. Windows XP's rules for a Plug and Play driver built for Windows XP that the service control manager starts before any device uses it, and stops -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
 A driver that sets an AddDevice routine is a Plug and Play driver. When the service control manager starts one with
@@ -1983,24 +2008,41 @@ imports (CredpConvertCredential, CredpConvertTargetInfo, CredpEncode/DecodeCrede
 stubbed): Cred*DomainCredentials, CredGetTargetInfo and CredGetSessionTypes -- the four credui.dll
 needs for its own saving and pre-filling of credentials.
 
-### B5. Event Tracing for Windows (ETW) and WMI event consumer
-`advapi32`: TraceMessage, TraceMessageVa, the Wmi*Trace*/Wmi*Event* family.
-Foundation: an ETW provider/consumer runtime.
+### B5. Event Tracing for Windows (ETW) and the WMI client functions -- DONE (2026-12-28)
+`advapi32` and `ntdll`: what Windows XP added for programs that write, control and read event traces, and for clients
+of WMI. Each from Windows XP's own code (advapi32 5.1.2600.5755 and 5.1.2600.5512, read with their symbols), over
+Windows 2000's trace sessions and its WMI service; the kernel's part is A24.
 
-**Session-control cluster DONE (implemented; validated W2K == XP).** The four
-controller shorthands -- **QueryTraceW/A, StopTraceW/A, UpdateTraceW/A,
-FlushTraceW/A** -- are implemented in `modules/exadvapi/exadvapi_etw.c`. They do
-not need a new ETW runtime: Windows 2000's advapi32 already exports the full
-controller `ControlTraceW/A`, and XP's four entry points are one-line forwarders
-to it with a fixed EVENT_TRACE_CONTROL_* code. Reverse-engineering XP's
-advapi32 (REA/Ghidra) confirmed the exact mapping -- QUERY=0, STOP=1, UPDATE=2,
-FLUSH=3 -- and this module reproduces it, so the real work (session lookup,
-buffer management, the final flush on stop) is done by the Windows 2000 kernel's
-own tracing implementation. Comparatively validated: against a non-existent
-session both the shim (W2K) and native XP return ERROR_WMI_INSTANCE_NOT_FOUND
-(0x1069) from QUERY and a genuine non-zero failure from the others. Still
-deferred here: the provider/consumer runtime pieces (TraceMessage, the Wmi*
-event family), which do require a new runtime.
+- **Writing.** NtTraceEvent / ZwTraceEvent (`modules/exntdll/exntdll_trace.c`); TraceMessage and TraceMessageVa
+  (`modules/exadvapi/exadvapi_tracemessage.c`), one message of WPP software tracing; TraceEvent and TraceEventInstance
+  with Windows XP's additions (`exadvapi_tracewriter.c`): the process in the header, an event's own time,
+  WNODE_FLAG_TRACED_GUID set for the caller. A message for a private session goes into Windows 2000's own buffers in
+  the form Microsoft's WPP templates for Windows 2000 give it, which the tools that read traces know.
+- **Control.** ControlTrace with Windows XP's fourth code, the flush, and QueryTrace, StopTrace, UpdateTrace and
+  FlushTrace, its shorthands (`exadvapi_etw.c`); EnumerateTraceGuids (`exadvapi_traceguids.c`).
+- **Reading.** OpenTrace, ProcessTrace, CloseTrace, SetTraceCallback, RemoveTraceCallback
+  (`exadvapi_traceconsumer.c`): Windows 2000's own reader stops at a message event, so the whole reader is Windows XP's
+  -- up to 63 traces merged by time, files and live sessions, GUID maps, its floating-point conversion of time stamps.
+  The buffer functions WmiGetFirstTraceOffset, WmiGetTraceHeader, WmiParseTraceEvent (`exadvapi_traceevents.c`) and
+  the cursor over a relogged file, WmiOpenTraceWithCursor, WmiGetNextEvent, WmiConvertTimestamp, WmiCloseTraceWithCursor
+  (`exadvapi_tracecursor.c`).
+- **The WMI client.** WmiQueryAllDataMultiple, WmiQuerySingleInstanceMultiple, WmiReceiveNotifications (W and A),
+  WdmWmiServiceMain, and WmiOpenBlock / WmiCloseBlock for a block opened for its events
+  (`exadvapi_wmiclient.c`).
+
+The augmented advapi32 sends the names Windows 2000 has as well to these implementations (its ADVAPI32_TRACE_REDIRECTS,
+`tools/augment_sysrepl_office.py`) and keeps its originals at the ordinals 1180 to 1191, where the implementations reach
+them.
+
+**What stays different:** a private session (its buffers are in the program's own process, in Windows 2000's advapi32)
+cannot be flushed: ERROR_INVALID_PARAMETER. A block opened with all rights at once, which Windows XP refuses with
+ERROR_INVALID_PARAMETER and Windows 2000 programs do, queues its events from its first WmiReceiveNotifications on.
+
+**Validation.** `test/xptracetest.c` (XPTRACE.EXE /events /reader /live /stress), on Windows XP SP3 and on Windows 2000
+SP4 with Update Rollup 1 (2026-12-28): every event read back with its GUID, number, arguments, thread, process and
+time; two traces merged; a live session in a second process; eight threads writing 32000 messages, none lost and none
+out of turn. 61 and 62 checks for /events (the additional one is Windows 2000's GUID maps), 113 and 114, 33 and 33, 23
+and 23, all passed.
 
 ### B6. Software Restriction Policies (SAFER) — LEVEL OBJECTS AND THE TOKEN COMPUTATION DONE (validated W2K == XP); policy engine still deferred
 `advapi32`: SaferCreateLevel, SaferCloseLevel, SaferComputeTokenFromLevel,
@@ -5509,7 +5551,7 @@ helpers.
   whole time a running app can observe it, as on XP). In `exntdll_rtlmisc.c`,
   validated by comptest's `rtl-misc` and `rtl-frame` checks.
 - **`advapi32` ETW session-control (8)** — QueryTrace/StopTrace/UpdateTrace/
-  FlushTrace (A+W): see B5. Forwarders to W2K's own ControlTrace with the
+  FlushTrace (A+W): see B5 (with Windows XP's flush since 2026-12-28). Forwarders to W2K's own ControlTrace with the
   RE-confirmed XP control codes; `etw-trace-control` check.
 - **`ntdll` token-open Ex services (4)** — NtOpenProcessTokenEx /
   NtOpenThreadTokenEx (+ their Zw aliases). XP added these as their own system
@@ -7892,8 +7934,9 @@ the localized names -- GetGeoInfoW is XP's code over XP's geo.nls table, E1.)
 
 **StopTraceA and the other ControlTrace shorthands (ExAdvapi, `exadvapi_etw.c`)** existed in ExAdvapi;
 the augmented advapi32 now exports QueryTrace, StopTrace, UpdateTrace and FlushTrace (A and W).
-Windows 2000's ControlTrace knows query, stop and update; FlushTrace reaches it with
-EVENT_TRACE_CONTROL_FLUSH, which its kernel logger does not have (ERROR_INVALID_PARAMETER).
+Windows 2000's ControlTrace knows query, stop and update; FlushTrace reached it with
+EVENT_TRACE_CONTROL_FLUSH, which its kernel logger does not have (ERROR_INVALID_PARAMETER; since 2026-12-28
+ExNtos.sys flushes the session, A24 and B5).
 
 **LTRACE (`test/launchtrace.c`)**, a diagnostic tool, not part of the package: a small user-mode debugger
 that records how a program starts, process by process -- DLL loads with paths, the loader breakpoint,

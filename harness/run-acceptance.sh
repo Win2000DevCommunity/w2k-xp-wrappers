@@ -440,6 +440,10 @@ if wait_for_serial 'GAES3-XPWMIT-RC' 300; then
     log "Windows XP's contract for a WMI provider that registers a callback (ExNtos.sys) test:"
     grep -a 'XPWMIT: FAIL\|XPWMIT: INFO\|XPWMIT: RESULT\|GAES3-XPWMIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPTRACE-RC' 600; then
+    log "Windows XP's event tracing and WMI functions, for programs and drivers (ExAdvapi, ExNtdll, ExNtos.sys) test:"
+    grep -a 'XPTRACE: FAIL\|XPTRACE: RESULT\|GAES3-XPTRACE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-XPPNPT-RC' 300; then
     log "Windows XP's rule for a Plug and Play driver started before any device uses it (ExNtos.sys) test:"
     grep -a 'XPPNPT: FAIL\|XPPNPT: INFO\|XPPNPT: RESULT\|GAES3-XPPNPT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

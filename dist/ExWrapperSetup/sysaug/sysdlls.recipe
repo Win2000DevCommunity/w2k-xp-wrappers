@@ -42,6 +42,21 @@ forward 596 any LogonUserExW ExAdvapi.LogonUserExW
 forward 597 any LogonUserExA ExAdvapi.LogonUserExA
 forward 598 any SaferComputeTokenFromLevel ExAdvapi.SaferComputeTokenFromLevel
 forward 599 any ComputeAccessTokenFromCodeAuthzLevel ExAdvapi.ComputeAccessTokenFromCodeAuthzLevel
+forward 600 any TraceMessageVa ExAdvapi.TraceMessageVa
+forward 601 any WmiGetFirstTraceOffset ExAdvapi.WmiGetFirstTraceOffset
+forward 602 any WmiGetTraceHeader ExAdvapi.WmiGetTraceHeader
+forward 603 any WmiParseTraceEvent ExAdvapi.WmiParseTraceEvent
+forward 604 any WmiOpenTraceWithCursor ExAdvapi.WmiOpenTraceWithCursor
+forward 605 any WmiGetNextEvent ExAdvapi.WmiGetNextEvent
+forward 606 any WmiConvertTimestamp ExAdvapi.WmiConvertTimestamp
+forward 607 any WmiCloseTraceWithCursor ExAdvapi.WmiCloseTraceWithCursor
+forward 608 any WmiQueryAllDataMultipleW ExAdvapi.WmiQueryAllDataMultipleW
+forward 609 any WmiQueryAllDataMultipleA ExAdvapi.WmiQueryAllDataMultipleA
+forward 610 any WmiQuerySingleInstanceMultipleW ExAdvapi.WmiQuerySingleInstanceMultipleW
+forward 611 any WmiQuerySingleInstanceMultipleA ExAdvapi.WmiQuerySingleInstanceMultipleA
+forward 612 any WmiReceiveNotificationsW ExAdvapi.WmiReceiveNotificationsW
+forward 613 any WmiReceiveNotificationsA ExAdvapi.WmiReceiveNotificationsA
+forward 614 any WdmWmiServiceMain ExAdvapi.WdmWmiServiceMain
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -116,8 +131,23 @@ alias 1171 LookupAccountNameA
 alias 1172 LookupAccountSidW
 alias 1173 LookupAccountSidA
 alias 1174 LsaLookupSids
+alias 1180 ControlTraceW
+alias 1181 ControlTraceA
+alias 1182 OpenTraceW
+alias 1183 OpenTraceA
+alias 1184 ProcessTrace
+alias 1185 CloseTrace
+alias 1186 SetTraceCallback
+alias 1187 RemoveTraceCallback
+alias 1188 WmiOpenBlock
+alias 1189 WmiCloseBlock
+alias 1190 TraceEvent
+alias 1191 TraceEventInstance
 redirect ChangeServiceConfigA ExAdvapi.ChangeServiceConfigA
 redirect ChangeServiceConfigW ExAdvapi.ChangeServiceConfigW
+redirect CloseTrace ExAdvapi.CloseTrace
+redirect ControlTraceA ExAdvapi.ControlTraceA
+redirect ControlTraceW ExAdvapi.ControlTraceW
 redirect ConvertStringSidToSidA ExAdvapi.ConvertStringSidToSidA
 redirect ConvertStringSidToSidW ExAdvapi.ConvertStringSidToSidW
 redirect CreateServiceA ExAdvapi.CreateServiceA
@@ -158,6 +188,9 @@ redirect LookupAccountSidA ExAdvapi.LookupAccountSidA
 redirect LookupAccountSidW ExAdvapi.LookupAccountSidW
 redirect LsaLookupNames ExAdvapi.LsaLookupNames
 redirect LsaLookupSids ExAdvapi.LsaLookupSids
+redirect OpenTraceA ExAdvapi.OpenTraceA
+redirect OpenTraceW ExAdvapi.OpenTraceW
+redirect ProcessTrace ExAdvapi.ProcessTrace
 redirect RegCreateKeyExA ExAdvapi.RegCreateKeyExA
 redirect RegCreateKeyExW ExAdvapi.RegCreateKeyExW
 redirect RegOpenCurrentUser ExAdvapi.RegOpenCurrentUser
@@ -166,9 +199,15 @@ redirect RegOpenKeyExW ExAdvapi.RegOpenKeyExW
 redirect RegOpenUserClassesRoot ExAdvapi.RegOpenUserClassesRoot
 redirect RegisterServiceCtrlHandlerExA ExAdvapi.RegisterServiceCtrlHandlerExA
 redirect RegisterServiceCtrlHandlerExW ExAdvapi.RegisterServiceCtrlHandlerExW
+redirect RemoveTraceCallback ExAdvapi.RemoveTraceCallback
 redirect SetServiceStatus ExAdvapi.SetServiceStatus
+redirect SetTraceCallback ExAdvapi.SetTraceCallback
 redirect StartServiceA ExAdvapi.StartServiceA
 redirect StartServiceW ExAdvapi.StartServiceW
+redirect TraceEvent ExAdvapi.TraceEvent
+redirect TraceEventInstance ExAdvapi.TraceEventInstance
+redirect WmiCloseBlock ExAdvapi.WmiCloseBlock
+redirect WmiOpenBlock ExAdvapi.WmiOpenBlock
 end
 dll COMCTL32.DLL 5.81.3502.6601
 name 152 FreeMRUList
@@ -779,6 +818,8 @@ forward 1280 any ZwCreateKeyedEvent ExNtdll.ZwCreateKeyedEvent
 forward 1281 any ZwOpenKeyedEvent ExNtdll.ZwOpenKeyedEvent
 forward 1282 any ZwReleaseKeyedEvent ExNtdll.ZwReleaseKeyedEvent
 forward 1283 any ZwWaitForKeyedEvent ExNtdll.ZwWaitForKeyedEvent
+forward 1284 any NtTraceEvent ExNtdll.NtTraceEvent
+forward 1285 any ZwTraceEvent ExNtdll.ZwTraceEvent
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk

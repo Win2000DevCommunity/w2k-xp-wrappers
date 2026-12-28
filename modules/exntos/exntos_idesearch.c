@@ -92,7 +92,6 @@
 #define SYSTEM_TIME_UNITS_PER_SECOND    10000000LL
 
 /* DEVICE_OBJECT, IRP and IO_STACK_LOCATION (x86, Windows 2000 and XP). */
-#define DEVICE_OBJECT_DRIVER_OBJECT     0x08
 #define DEVICE_OBJECT_CURRENT_IRP       0x14    /* the request the driver is working on        */
 #define IO_STACK_LOCATION_BYTES         0x24
 #define STACK_MAJOR_FUNCTION            0x00

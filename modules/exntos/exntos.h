@@ -51,6 +51,9 @@
  *   exntos_idesearch.c Windows XP's quick search for the drives of an IDE
  *                     channel, for Windows 2000's atapi.sys: a start without
  *                     seconds of waiting for drives that are not there
+ *   exntos_trace.c    Windows XP's tracing exports -- the message events of
+ *                     WPP software tracing above all -- over Windows 2000's
+ *                     trace sessions
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -103,9 +106,11 @@ typedef struct _OBJECT_NAME_INFORMATION {
  * I/O manager objects, at their x86 offsets (identical on Windows 2000 and
  * Windows XP). Only the fields the driver touches are named.
  *--------------------------------------------------------------------------*/
+#define DEVICE_OBJECT_DRIVER_OBJECT     0x08    /* PDRIVER_OBJECT                   */
 #define DRIVER_OBJECT_FLAGS             0x08    /* ULONG, DRVO_xxx                  */
 #define DRIVER_OBJECT_DRIVER_EXTENSION  0x18    /* PDRIVER_EXTENSION                */
 #define DRIVER_OBJECT_DRIVER_NAME       0x1C    /* UNICODE_STRING "\Driver\<name>" */
+#define DRIVER_OBJECT_FAST_IO_DISPATCH  0x28    /* PFAST_IO_DISPATCH                */
 #define DRIVER_OBJECT_DRIVER_UNLOAD     0x34    /* PDRIVER_UNLOAD                   */
 #define DRIVER_OBJECT_MAJOR_FUNCTION    0x38    /* PDRIVER_DISPATCH[IRP_MJ_MAXIMUM] */
 #define DRIVER_EXTENSION_COUNT          0x08    /* ULONG: reinitialization calls so far */
@@ -126,6 +131,8 @@ typedef struct _OBJECT_NAME_INFORMATION {
 #define STACK_OUTPUT_BUFFER_LENGTH      0x04    /* Parameters.DeviceIoControl.OutputBufferLength */
 #define STACK_INPUT_BUFFER_LENGTH       0x08    /* Parameters.DeviceIoControl.InputBufferLength */
 #define STACK_IO_CONTROL_CODE           0x0C    /* Parameters.DeviceIoControl.IoControlCode     */
+#define STACK_TYPE3_INPUT_BUFFER        0x10    /* Parameters.DeviceIoControl.Type3InputBuffer: the
+                                                   caller's own address (METHOD_NEITHER)        */
 #define STACK_FILE_OBJECT               0x18    /* FileObject: the caller's open device          */
 
 #define KERNEL_MODE                     0       /* KPROCESSOR_MODE                  */
@@ -209,6 +216,7 @@ __declspec(dllimport) void      __stdcall ExFreePool(PVOID pool);
 __declspec(dllimport) void      __stdcall ProbeForWrite(PVOID address, ULONG length, ULONG alignment);
 __declspec(dllimport) PVOID     __stdcall ExAllocatePoolWithQuotaTag(int poolType, ULONG numberOfBytes, ULONG tag);
 __declspec(dllimport) void      __stdcall KeQuerySystemTime(LONGLONG *currentTime);
+__declspec(dllimport) NTSTATUS  __stdcall IoWMIWriteEvent(PVOID wnodeEventItem);
 __declspec(dllimport) NTSTATUS  __stdcall IoCreateDevice(PVOID driverObject, ULONG deviceExtensionSize,
                                                          UNICODE_STRING *deviceName, ULONG deviceType,
                                                          ULONG deviceCharacteristics, BOOLEAN exclusive,
@@ -518,6 +526,14 @@ static __inline void RemoveEntryList(LIST_ENTRY *entry)
     entry->Flink->Blink = entry->Blink;
     entry->Flink = entry->Blink = entry;
 }
+static __inline void InsertHeadList(LIST_ENTRY *head, LIST_ENTRY *entry)
+{
+    entry->Flink = head->Flink;
+    entry->Blink = head;
+    head->Flink->Blink = entry;
+    head->Flink = entry;
+}
+
 static __inline void InsertTailList(LIST_ENTRY *head, LIST_ENTRY *entry)
 {
     entry->Flink = head;
@@ -717,6 +733,31 @@ LONGLONG  __fastcall ExnInterlockedCompareExchange64(volatile LONGLONG *destinat
 PVOID     __fastcall ExnInterlockedPushEntrySList(PVOID listHead, PVOID listEntry);
 void                ExnUnsignedDivideWithRemainder64(void);
 
+/* exntos_trace.c: Windows XP's tracing exports over Windows 2000's trace
+   sessions (the message event's arguments: pairs of an address and a length,
+   ended by NULL). */
+void                ExnLearnTraceLogger(void);          /* DriverEntry, once: the logger, read from
+                                                           the kernel's code                       */
+BOOLEAN             ExnTraceLoggerAvailable(void);
+PVOID               ExnWmiServiceDevice(void);          /* Windows 2000's, or NULL                 */
+NTSTATUS __cdecl    ExnWmiTraceMessage(ULONGLONG loggerHandle, ULONG messageFlags, const void *messageGuid,
+                                       ULONG messageNumber, ...);
+NTSTATUS __stdcall  ExnWmiTraceMessageVa(ULONGLONG loggerHandle, ULONG messageFlags, const void *messageGuid,
+                                         USHORT messageNumber, __builtin_va_list arguments);
+NTSTATUS __stdcall  ExnWmiQueryTraceInformation(ULONG informationClass, PVOID information, ULONG length,
+                                                ULONG *returnLength, PVOID buffer);
+NTSTATUS __stdcall  ExnWmiStartTrace(PVOID loggerInformation);
+NTSTATUS __stdcall  ExnWmiStopTrace(PVOID loggerInformation);
+NTSTATUS __stdcall  ExnWmiQueryTrace(PVOID loggerInformation);
+NTSTATUS __stdcall  ExnWmiUpdateTrace(PVOID loggerInformation);
+NTSTATUS __stdcall  ExnWmiFlushTrace(PVOID loggerInformation);
+LONGLONG __fastcall ExnWmiGetClock(int clockType, PVOID context);
+NTSTATUS __stdcall  ExnNtTraceEvent(HANDLE traceHandle, ULONG flags, ULONG fieldSize, PVOID fields);
+/* \Device\ExNtos's two trace requests (include/extrace.h). */
+NTSTATUS            ExnTraceProgramEvent(ULONG ioControlCode, const void *input, ULONG inputLength);
+NTSTATUS            ExnTraceDriverEvent(void *node);
+NTSTATUS            ExnFlushUserTrace(const void *input, ULONG inputLength);
+
 /* exntos_wmi.c: the WMI consumer routines and the bridge's end in the
    kernel (include/exwmibridge.h). */
 void      ExnStartWmiConsumer(void);                    /* DriverEntry, once */
@@ -729,6 +770,45 @@ NTSTATUS  __stdcall ExnWmiSetNotificationCallback(PVOID object, PVOID callback, 
 NTSTATUS  ExnWmiBridgeDeviceControl(PVOID irp, ULONG ioControlCode, PVOID systemBuffer, ULONG inputLength,
                                     ULONG outputLength, PVOID fileObject, CHAR requestorMode);
 void      ExnWmiBridgeFileClosed(PVOID fileObject);
+
+/* A question to Windows 2000's WMI service about a data block object, or one
+   instance of it (EXWMIBRIDGE_QUERY_ALL_DATA, ..._EXECUTE_METHOD), and its
+   answer. The answer's data is pool the caller frees; with
+   STATUS_BUFFER_TOO_SMALL RequiredSize is what it needs. */
+typedef struct _EXN_WMI_QUESTION {
+    ULONG                 Kind;
+    PVOID                 DataBlockObject;
+    const UNICODE_STRING *InstanceName;         /* NULL: the whole block             */
+    ULONG                 Version;
+    ULONG                 ItemOrMethod;
+    const void           *Data;
+    ULONG                 DataSize;
+    ULONG                 AnswerSize;           /* the most the asker can take       */
+} EXN_WMI_QUESTION;
+typedef struct _EXN_WMI_REPLY {
+    UCHAR *Data;
+    ULONG  DataSize;
+    ULONG  RequiredSize;
+} EXN_WMI_REPLY;
+NTSTATUS  ExnAskWmiService(const EXN_WMI_QUESTION *question, EXN_WMI_REPLY *reply);
+
+/* exntos_wmiquery.c: Windows XP's routines for one instance and for several
+   blocks. */
+NTSTATUS  __stdcall ExnWmiQuerySingleInstance(PVOID dataBlockObject, const UNICODE_STRING *instanceName,
+                                              ULONG *inOutBufferSize, PVOID outBuffer);
+NTSTATUS  __stdcall ExnWmiSetSingleInstance(PVOID dataBlockObject, const UNICODE_STRING *instanceName, ULONG version,
+                                            ULONG valueBufferSize, PVOID valueBuffer);
+NTSTATUS  __stdcall ExnWmiSetSingleItem(PVOID dataBlockObject, const UNICODE_STRING *instanceName, ULONG dataItemId,
+                                        ULONG version, ULONG valueBufferSize, PVOID valueBuffer);
+NTSTATUS  __stdcall ExnWmiExecuteMethod(PVOID dataBlockObject, const UNICODE_STRING *instanceName, ULONG methodId,
+                                        ULONG inBufferSize, ULONG *outBufferSize, PVOID inOutBuffer);
+NTSTATUS  __stdcall ExnWmiQueryAllDataMultiple(PVOID *dataBlockObjectList, ULONG objectCount, ULONG *inOutBufferSize,
+                                               PVOID outBuffer);
+NTSTATUS  __stdcall ExnWmiQuerySingleInstanceMultiple(PVOID *dataBlockObjectList, const UNICODE_STRING *instanceNames,
+                                                      ULONG objectCount, ULONG *inOutBufferSize, PVOID outBuffer);
+NTSTATUS  __stdcall ExnWmiDeviceObjectToInstanceName(PVOID dataBlockObject, PVOID deviceObject,
+                                                     UNICODE_STRING *instanceName);
+NTSTATUS  __stdcall ExnWmiHandleToInstanceName(PVOID dataBlockObject, HANDLE fileHandle, UNICODE_STRING *instanceName);
 
 /* The records of the machine's mice for Windows XP's raw input
    (exntos_pointer.c, include/expointer.h): what every request to one of this

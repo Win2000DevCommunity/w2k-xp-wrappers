@@ -81,7 +81,6 @@
 #define SL_PENDING_RETURNED             0x01
 #define SL_INVOKE_ALWAYS                0xE0    /* on cancel, success and error             */
 
-#define DEVICE_OBJECT_DRIVER_OBJECT     0x08    /* DEVICE_OBJECT                            */
 #define DEVICE_OBJECT_FLAGS             0x1C
 #define DEVICE_OBJECT_CHARACTERISTICS   0x20
 #define DEVICE_OBJECT_EXTENSION         0x28

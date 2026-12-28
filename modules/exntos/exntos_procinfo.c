@@ -105,6 +105,7 @@
 #include "expointer.h"
 #include "exntos_layout.h"
 #include "exwmibridge.h"
+#include "extrace.h"
 
 /*----------------------------------------------------------------------------
  * The device and its one request (tools/sysdll_routines.py sends it from the
@@ -723,6 +724,7 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     case IOCTL_EXWMIBRIDGE_NEXT:
     case IOCTL_EXWMIBRIDGE_ANSWER:
     case IOCTL_EXWMIBRIDGE_EVENT:
+    case IOCTL_EXWMIBRIDGE_INPUT:
         /* The WMI bridge's requests (exntos_wmi.c completes them, or leaves
            a NEXT pending). */
         return ExnWmiBridgeDeviceControl(irp, ReadUlong(stack, STACK_IO_CONTROL_CODE), systemBuffer, inputLength,
@@ -738,6 +740,15 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
                                                   &returned);
         return CompleteRequestWithInformation(irp, status, returned);
     }
+    case IOCTL_EXTRACE_MESSAGE:
+    case IOCTL_EXTRACE_EVENT:
+        /* Windows XP's event tracing, and the flush of a trace session
+           (exntos_trace.c). The events come through FastDeviceControl, but for
+           a caller the I/O manager gave a request packet all the same. */
+        return CompleteRequest(irp, ExnTraceProgramEvent(ReadUlong(stack, STACK_IO_CONTROL_CODE),
+                                                         *(const PVOID *)(stack + STACK_TYPE3_INPUT_BUFFER), inputLength));
+    case IOCTL_EXTRACE_FLUSH:
+        return CompleteRequest(irp, ExnFlushUserTrace(systemBuffer, inputLength));
     case IOCTL_EXNTOS_QUERY_SYSTEM_INFORMATION: {
         EXNTOS_QUERY_REQUEST request;
         if (inputLength != sizeof(request)) return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
@@ -790,6 +801,40 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     }
 }
 
+/*----------------------------------------------------------------------------
+ * Fast I/O: the I/O manager asks a driver's FastIoDeviceControl before it
+ * makes a request packet, on the caller's thread and with the caller's own
+ * addresses. A traced program sends an event for every step it logs, and each
+ * is over at once, so they are served here -- as Windows 2000's WMI device
+ * serves its own. FALSE: the request takes the usual way.
+ *--------------------------------------------------------------------------*/
+typedef BOOLEAN (__stdcall *EXN_FAST_DEVICE_CONTROL)(PVOID fileObject, BOOLEAN wait, PVOID input, ULONG inputLength,
+                                                     PVOID output, ULONG outputLength, ULONG ioControlCode,
+                                                     IO_STATUS_BLOCK *ioStatus, PVOID deviceObject);
+typedef struct _EXN_FAST_IO_DISPATCH {                      /* FAST_IO_DISPATCH                */
+    ULONG                   SizeOfFastIoDispatch;
+    PVOID                   Before[9];                      /* FastIoCheckIfPossible to
+                                                               FastIoUnlockAllByKey            */
+    EXN_FAST_DEVICE_CONTROL FastIoDeviceControl;
+    PVOID                   Behind[17];                     /* AcquireFileForNtCreateSection to
+                                                               ReleaseForCcFlush               */
+} EXN_FAST_IO_DISPATCH;
+typedef char AssertFastIoDispatchSize[sizeof(EXN_FAST_IO_DISPATCH) == 0x70 ? 1 : -1];
+
+static BOOLEAN __stdcall FastDeviceControl(PVOID fileObject, BOOLEAN wait, PVOID input, ULONG inputLength, PVOID output,
+                                           ULONG outputLength, ULONG ioControlCode, IO_STATUS_BLOCK *ioStatus,
+                                           PVOID deviceObject)
+{
+    (void)fileObject; (void)wait; (void)output; (void)outputLength;
+    if (deviceObject != g_device || (ioControlCode != IOCTL_EXTRACE_MESSAGE && ioControlCode != IOCTL_EXTRACE_EVENT))
+        return FALSE;
+    ioStatus->Status = ExnTraceProgramEvent(ioControlCode, input, inputLength);
+    ioStatus->Information = 0;
+    return TRUE;
+}
+
+static EXN_FAST_IO_DISPATCH g_fastIoDispatch;               /* read for as long as the driver is there */
+
 void ExnStartInformationDevice(PVOID driverObject)
 {
     static const WCHAR deviceName[] = EXNTOS_DEVICE_NAME;
@@ -819,6 +864,9 @@ void ExnStartInformationDevice(PVOID driverObject)
     majorFunctions[IRP_MJ_CLEANUP] = DispatchCleanup;
     majorFunctions[IRP_MJ_CLOSE] = DispatchCreateClose;
     majorFunctions[IRP_MJ_DEVICE_CONTROL] = DispatchDeviceControl;
+    g_fastIoDispatch.SizeOfFastIoDispatch = sizeof(g_fastIoDispatch);
+    g_fastIoDispatch.FastIoDeviceControl = FastDeviceControl;
+    *(EXN_FAST_IO_DISPATCH **)((UCHAR *)driverObject + DRIVER_OBJECT_FAST_IO_DISPATCH) = &g_fastIoDispatch;
 }
 
 void ExnStopInformationDevice(void)

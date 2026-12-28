@@ -225,7 +225,6 @@ typedef void (__stdcall *REQUEST_POWER_COMPLETE)(PVOID deviceObject, UCHAR minor
 #define STACK_COMPLETION_CONTEXT        0x20
 
 #define DRIVER_EXTENSION_ADD_DEVICE     0x04    /* DRIVER_EXTENSION.AddDevice               */
-#define DEVICE_OBJECT_DRIVER_OBJECT     0x08    /* DEVICE_OBJECT                            */
 #define DEVICE_OBJECT_FLAGS             0x1C
 #define DEVICE_OBJECT_EXTENSION         0x28
 #define DEVICE_OBJECT_STACK_SIZE        0x30    /* CCHAR                                    */

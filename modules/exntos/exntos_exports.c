@@ -228,6 +228,26 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_KERNEL, "IoWMIOpenBlock",               (PVOID)ExnWmiOpenBlock,               NULL },
     { EXN_EXPORT_FROM_KERNEL, "IoWMIQueryAllData",            (PVOID)ExnWmiQueryAllData,            NULL },
     { EXN_EXPORT_FROM_KERNEL, "IoWMISetNotificationCallback", (PVOID)ExnWmiSetNotificationCallback, NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMIQuerySingleInstance",         (PVOID)ExnWmiQuerySingleInstance,         NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMISetSingleInstance",           (PVOID)ExnWmiSetSingleInstance,           NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMISetSingleItem",               (PVOID)ExnWmiSetSingleItem,               NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMIExecuteMethod",               (PVOID)ExnWmiExecuteMethod,               NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMIQueryAllDataMultiple",        (PVOID)ExnWmiQueryAllDataMultiple,        NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMIQuerySingleInstanceMultiple", (PVOID)ExnWmiQuerySingleInstanceMultiple, NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMIDeviceObjectToInstanceName",  (PVOID)ExnWmiDeviceObjectToInstanceName,  NULL },
+    { EXN_EXPORT_FROM_KERNEL, "IoWMIHandleToInstanceName",        (PVOID)ExnWmiHandleToInstanceName,        NULL },
+    /* Event tracing (exntos_trace.c): the message events of WPP and the
+       session controls, once Windows 2000's logger is known. */
+    { EXN_EXPORT_FROM_KERNEL, "WmiTraceMessage",          (PVOID)ExnWmiTraceMessage,          NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiTraceMessageVa",        (PVOID)ExnWmiTraceMessageVa,        NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiQueryTraceInformation", (PVOID)ExnWmiQueryTraceInformation, NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiStartTrace",            (PVOID)ExnWmiStartTrace,            NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiStopTrace",             (PVOID)ExnWmiStopTrace,             NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiQueryTrace",            (PVOID)ExnWmiQueryTrace,            NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiUpdateTrace",           (PVOID)ExnWmiUpdateTrace,           NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiFlushTrace",            (PVOID)ExnWmiFlushTrace,            NULL, ExnTraceLoggerAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "WmiGetClock",              (PVOID)ExnWmiGetClock,              NULL },
+    { EXN_EXPORT_FROM_KERNEL, "NtTraceEvent",             (PVOID)ExnNtTraceEvent,             NULL, ExnTraceLoggerAvailable },
     /* The sixteen IPv4 / IPv6 text routines: the very code ExNtdll exports
        for ntdll (modules/exntdll/exntdll_iptext.c, built into this driver
        too) -- Windows XP's ntdll and kernel have one source for them. */

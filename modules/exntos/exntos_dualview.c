@@ -262,7 +262,6 @@ typedef struct _DEVICE_RELATIONS {
 #define SECURITY_CONTEXT_DESIRED_ACCESS 0x08    /* IO_SECURITY_CONTEXT.DesiredAccess         */
 #define FILE_READ_ATTRIBUTES_ACCESS     0x0080UL
 #define FILE_OPENED_INFORMATION         1
-#define DEVICE_OBJECT_DRIVER_OBJECT     0x08    /* DEVICE_OBJECT                             */
 #define DEVICE_OBJECT_FLAGS             0x1C
 #define DEVICE_OBJECT_EXTENSION         0x28
 #define DO_BUFFERED_IO                  0x00000004UL

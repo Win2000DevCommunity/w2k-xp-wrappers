@@ -72,6 +72,16 @@
  *                                  (ReturnedInfoCount sent); returns
  *                                  ERROR_MORE_DATA when TotalGuidCount >
  *                                  MaxGuidCount;
+ *   procedure 13 the registration handles of the trace providers' GUIDs, which
+ *                events of TraceEventInstance carry instead of the GUID:
+ *                                  [in] context, ULONG MaxMapCount, [out]
+ *                                  ULONG TotalMapCount, ULONG ReturnedMapCount,
+ *                                  TRACEGUIDMAP MapList[MaxMapCount]
+ *                                  (ReturnedMapCount sent, each a 64-bit
+ *                                  handle, the GUID and a 64-bit time); returns
+ *                                  ERROR_MORE_DATA like procedure 6. This
+ *                                  module's reader of live sessions asks it
+ *                                  (exadvapi_traceconsumer.c);
  *   procedure 1  close the session: [in, out] context, [out] two bytes;
  *                                  returns ULONG.
  * The requests are marshalled here by hand in NDR (little-endian, the only
@@ -81,6 +91,7 @@
  * layouts are clearer written out than as interpreter format strings.
  *============================================================================*/
 #include "excore.h"
+#include "exadvapi_tracereader.h"
 
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR fileName);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
@@ -113,6 +124,7 @@ typedef struct EXTG_TRACE_GUID_PROPERTIES {
 #define EXTG_WIRE_INFO_BYTES         20u
 #define EXTG_WIRE_GUID_BYTES         16u
 #define EXTG_CONTEXT_HANDLE_BYTES    20u   /* NDR context handle: attributes + UUID */
+#define EXTG_WIRE_MAP_BYTES          32u   /* TRACEGUIDMAP, 8-byte aligned           */
 
 /* Windows XP's first request has room for this many records (0xE18 bytes). */
 #define EXTG_FIRST_CAPACITY          100u
@@ -171,6 +183,7 @@ static const EXTG_RPC_CLIENT_INTERFACE kWmiServiceInterface = {
 #define EXTG_PROCEDURE_OPEN_SESSION       0u
 #define EXTG_PROCEDURE_CLOSE_SESSION      1u
 #define EXTG_PROCEDURE_ENUMERATE_GUIDS    6u
+#define EXTG_PROCEDURE_ENUMERATE_MAPS     13u
 
 typedef LONG (WINAPI *PFN_RpcStringBindingComposeW)(const WCHAR *objectUuid, const WCHAR *protseq,
                                                      const WCHAR *networkAddress, const WCHAR *endpoint,
@@ -460,6 +473,64 @@ static LONG QueryRegisteredGuids(EXTG_WMI_SESSION *session, ULONG capacity, EXTG
 done:
     g_rpc.FreeBuffer(&message);
     return status;
+}
+
+/* One call of procedure 13 with room for `capacity` maps. */
+static LONG QueryGuidMaps(EXTG_WMI_SESSION *session, ULONG capacity, EXTR_SERVICE_GUID_MAP *maps, ULONG *total,
+                          ULONG *returned)
+{
+    EXTG_RPC_MESSAGE message;
+    const BYTE *reply;
+    ULONG position = EXTG_CONTEXT_HANDLE_BYTES, length, maximum, offset, actual, answer;
+    LONG status = StartCall(&message, session->Binding, EXTG_PROCEDURE_ENUMERATE_MAPS, EXTG_CONTEXT_HANDLE_BYTES + 4);
+    if (status != 0) return status;
+    CopyBytes((BYTE *)message.Buffer, session->Context, EXTG_CONTEXT_HANDLE_BYTES);
+    PutUlong((BYTE *)message.Buffer, &position, capacity);
+    status = SendAndCheckRepresentation(&message);
+    if (status != 0) return status;
+
+    reply = (const BYTE *)message.Buffer;
+    length = message.BufferLength;
+    position = 0;
+    status = EXTG_RPC_X_BAD_STUB_DATA;
+    if (!GetUlong(reply, length, &position, total) || !GetUlong(reply, length, &position, returned) ||
+        !GetUlong(reply, length, &position, &maximum) || !GetUlong(reply, length, &position, &offset) ||
+        !GetUlong(reply, length, &position, &actual) || offset != 0 || actual != *returned || actual > maximum ||
+        actual > capacity)
+        goto done;
+    position = (position + 7) & ~7u;                   /* the maps begin with 64-bit handles */
+    if (position > length || length - position < actual * EXTG_WIRE_MAP_BYTES) goto done;
+    CopyBytes((BYTE *)maps, reply + position, actual * EXTG_WIRE_MAP_BYTES);
+    position += actual * EXTG_WIRE_MAP_BYTES;
+    if (!GetUlong(reply, length, &position, &answer)) goto done;
+    status = (answer == EXTG_ERROR_MORE_DATA) ? 0 : (LONG)answer;
+
+done:
+    g_rpc.FreeBuffer(&message);
+    return status;
+}
+
+ULONG ExtrQueryServiceGuidMaps(EXTR_SERVICE_GUID_MAP **entries, ULONG *count)
+{
+    EXTG_WMI_SESSION session;
+    ULONG capacity = EXTG_FIRST_CAPACITY, total = 0, returned = 0;
+    LONG status;
+    *entries = NULL;
+    *count = 0;
+    if (!ResolveRpcRoutines()) return EXTG_RPC_S_CALL_FAILED;
+    status = OpenWmiSession(&session);
+    if (status != 0) return (ULONG)status;
+    for (;;) {
+        EXTR_SERVICE_GUID_MAP *maps = (EXTR_SERVICE_GUID_MAP *)HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(*maps));
+        if (maps == NULL) { status = EXTG_ERROR_NOT_ENOUGH_MEMORY; break; }
+        status = QueryGuidMaps(&session, capacity, maps, &total, &returned);
+        if (status == 0 && total <= returned) { *entries = maps; *count = returned; break; }
+        HeapFree(GetProcessHeap(), 0, maps);
+        if (status != 0) break;
+        capacity = total;                              /* the machine registered more meanwhile */
+    }
+    CloseWmiSession(&session);
+    return (ULONG)status;
 }
 
 /* Windows XP's WmipEnumRegGuids over the WMI service: room for 100 records,

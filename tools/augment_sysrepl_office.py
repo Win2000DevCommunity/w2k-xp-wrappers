@@ -277,7 +277,15 @@ and so are LookupAccountNameW/A, LookupAccountSidW/A and LsaLookupSids
 LocalService and NetworkService by name and by SID, which Windows 2000's LSA
 does not know -- the RPC runtime could not resolve the "LocalService" WPF 4's
 font cache client names for mutual authentication, and every WPF 4 program
-stopped with COMException 0x80070534; modules/exadvapi/exadvapi_sid.c).
+stopped with COMException 0x80070534; modules/exadvapi/exadvapi_sid.c),
+and so are ControlTraceW/A, the reader of event traces (OpenTraceW/A,
+ProcessTrace, CloseTrace, SetTraceCallback, RemoveTraceCallback),
+WmiOpenBlock / WmiCloseBlock and TraceEvent / TraceEventInstance
+(ADVAPI32_TRACE_REDIRECTS, aliases 1180..: Windows XP's flush of a session,
+the events Windows 2000's reader stops at -- WPP software tracing's messages
+first of all --, the blocks' handles Windows XP's WmiReceiveNotifications
+takes, and the process in an event's header; modules/exadvapi/exadvapi_etw.c,
+exadvapi_tracereader.h, exadvapi_wmiclient.c, exadvapi_tracewriter.c).
 
 kernel32 gets REDIRECTS the same way: CopyFileExW and CopyFileExA are
 repointed at ExKernel (modules/exkernel/exkernel_filecopy.c), which accepts
@@ -601,10 +609,23 @@ FORWARDERS = {
         "CredpDecodeCredential", "CredpEncodeCredential",
         # Windows XP's shorthands for ControlTrace (exadvapi_etw.c): Steam's
         # steamservice.dll imports StopTraceA; logman/tracelog-style tools the
-        # rest. FlushTrace reaches Windows 2000's ControlTrace with
-        # EVENT_TRACE_CONTROL_FLUSH, which its logger does not have.
+        # rest. FlushTrace flushes the session's buffers through ExNtos.sys.
         "QueryTraceW", "QueryTraceA", "StopTraceW", "StopTraceA", "UpdateTraceW", "UpdateTraceA",
         "FlushTraceW", "FlushTraceA",
+        # The rest of Windows XP's tracing in advapi32: TraceMessage's form
+        # with an argument list (exadvapi_tracemessage.c; TraceMessage itself
+        # is tools/augment_advapi32.py's) and the functions over a trace
+        # buffer or a trace file that Windows XP's performance tools use
+        # (exadvapi_traceevents.c, exadvapi_tracecursor.c).
+        "TraceMessageVa", "WmiGetFirstTraceOffset", "WmiGetTraceHeader", "WmiParseTraceEvent",
+        "WmiOpenTraceWithCursor", "WmiGetNextEvent", "WmiConvertTimestamp", "WmiCloseTraceWithCursor",
+        # Windows XP's WMI client functions for several blocks, the events of
+        # a list of blocks and the main routine of its service "Wmi"
+        # (exadvapi_wmiclient.c): Windows XP's WMI providers import the first
+        # four.
+        "WmiQueryAllDataMultipleW", "WmiQueryAllDataMultipleA", "WmiQuerySingleInstanceMultipleW",
+        "WmiQuerySingleInstanceMultipleA", "WmiReceiveNotificationsW", "WmiReceiveNotificationsA",
+        "WdmWmiServiceMain",
         # Windows XP advapi32 functions ExAdvapi implemented before advapi32
         # exported them, each brought to Windows XP SP3's code first
         # (DEFERRED_LOWLEVEL.md E2): the MD4 / MD5 / SHA-1 primitives with XP's
@@ -889,7 +910,11 @@ FORWARDERS = {
             # Anti-Virus 2019's system_interceptors.dll imports
             # NtCreateKeyedEvent.
             "NtCreateKeyedEvent", "NtOpenKeyedEvent", "ZwCreateKeyedEvent", "ZwOpenKeyedEvent",
-            "ZwReleaseKeyedEvent", "ZwWaitForKeyedEvent")],
+            "ZwReleaseKeyedEvent", "ZwWaitForKeyedEvent",
+            # Windows XP's system service for one trace event
+            # (exntdll_trace.c): advapi32's TraceMessage is its caller, and
+            # Windows XP's system files that trace without advapi32.
+            "NtTraceEvent", "ZwTraceEvent")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -1492,6 +1517,24 @@ ADVAPI32_ACCOUNT_FIRST_ALIAS = 1170
 ADVAPI32_ACCOUNT_REDIRECTS = ("LookupAccountNameW", "LookupAccountNameA", "LookupAccountSidW",
                               "LookupAccountSidA", "LsaLookupSids")
 
+# advapi32's control of trace sessions, its reader of event traces and its WMI
+# block handles, repointed at ExAdvapi. ControlTraceW / A: Windows XP's flush
+# (exadvapi_etw.c); the other codes go to the originals. OpenTrace ..
+# RemoveTraceCallback: Windows XP's reader (exadvapi_traceconsumer.c), as
+# Windows 2000's takes the rest of a buffer for empty at the first message
+# event of WPP software tracing. WmiOpenBlock and WmiCloseBlock: the GUID
+# behind a handle for Windows XP's WmiReceiveNotifications
+# (exadvapi_wmiclient.c), over the originals. TraceEvent and
+# TraceEventInstance: events with the process in their header
+# (exadvapi_tracewriter.c); a private session's go to the originals. The ORDER
+# is a contract with EXTR_FIRST_ALIAS_ORDINAL and the EXTR_ALIAS_xxx in
+# exadvapi_tracereader.h: the original of entry N stays reachable at ordinal
+# ADVAPI32_TRACE_FIRST_ALIAS + N. Never reorder; append only.
+ADVAPI32_TRACE_FIRST_ALIAS = 1180
+ADVAPI32_TRACE_REDIRECTS = ("ControlTraceW", "ControlTraceA", "OpenTraceW", "OpenTraceA", "ProcessTrace",
+                            "CloseTrace", "SetTraceCallback", "RemoveTraceCallback",
+                            "WmiOpenBlock", "WmiCloseBlock", "TraceEvent", "TraceEventInstance")
+
 # wtsapi32.dll's session list and session information, answered by ExAdvapi
 # when the machine has no terminal server -- Windows 2000 Professional, whose
 # winsta.dll refuses every WinStation call with ERROR_APP_WRONG_OS (1151), so
@@ -1544,7 +1587,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                              [(name, "ExAdvapi." + name, ADVAPI32_SERVICE_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_SERVICE_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_ACCOUNT_FIRST_ALIAS + index)
-                              for index, name in enumerate(ADVAPI32_ACCOUNT_REDIRECTS)],
+                              for index, name in enumerate(ADVAPI32_ACCOUNT_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_TRACE_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_TRACE_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
                               for index, (name, module) in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)

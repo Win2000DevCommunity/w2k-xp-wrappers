@@ -55,6 +55,9 @@ EXPORTS
     ZwOpenKeyedEvent=ExNtdllNtOpenKeyedEvent
     ZwReleaseKeyedEvent=ExNtdllNtReleaseKeyedEvent
     ZwWaitForKeyedEvent=ExNtdllNtWaitForKeyedEvent
+    ; --- one trace event into a session's buffers (exntdll_trace.c) ---
+    NtTraceEvent=ExNtdllNtTraceEvent
+    ZwTraceEvent=ExNtdllNtTraceEvent
     ; --- RTL in-memory IStream (exntdll_memstream.c) ---
     RtlInitMemoryStream=ExNtdllRtlInitMemoryStream
     RtlReadMemoryStream=ExNtdllRtlReadMemoryStream

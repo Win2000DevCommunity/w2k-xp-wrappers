@@ -16,6 +16,10 @@
  *     Windows 2000's own WMI client, which asks the WMI service -- and the
  *     answer back (IOCTL_EXWMIBRIDGE_ANSWER): the data, the size the data
  *     needs, or the failure as an NTSTATUS;
+ *   - an operation on one instance (EXWMIBRIDGE_QUERY_SINGLE_INSTANCE, ...):
+ *     its name and data fetched (IOCTL_EXWMIBRIDGE_INPUT), then
+ *     WmiQuerySingleInstanceW, WmiSetSingleInstanceW, WmiSetSingleItemW or
+ *     WmiExecuteMethodW;
  *   - a subscription (EXWMIBRIDGE_SUBSCRIBE / UNSUBSCRIBE):
  *     WmiNotificationRegistrationW for the block, events delivered to
  *     BridgeEventCallback on advapi32's delivery thread, which hands each
@@ -35,6 +39,8 @@
 #define EXS_WMI_STOP_WAIT_MILLISECONDS      5000
 
 #define WMIGUID_QUERY                       0x0001UL
+#define WMIGUID_SET                         0x0002UL
+#define WMIGUID_EXECUTE                     0x0010UL
 #define NOTIFICATION_CALLBACK_DIRECT        0x00000004UL
 
 #define EXS_GENERIC_READ                    0x80000000UL
@@ -52,9 +58,15 @@
 #define EXS_ERROR_ACCESS_DENIED             5UL
 #define EXS_ERROR_NOT_ENOUGH_MEMORY         8UL
 #define EXS_ERROR_OUTOFMEMORY               14UL
+#define EXS_ERROR_NOT_SUPPORTED             50UL
+#define EXS_ERROR_INVALID_PARAMETER         87UL
 #define EXS_ERROR_INSUFFICIENT_BUFFER       122UL
 #define EXS_ERROR_WMI_GUID_NOT_FOUND        4200UL
 #define EXS_ERROR_WMI_INSTANCE_NOT_FOUND    4201UL
+#define EXS_ERROR_WMI_ITEMID_NOT_FOUND      4202UL
+#define EXS_ERROR_WMI_TRY_AGAIN             4203UL
+#define EXS_ERROR_WMI_READ_ONLY             4213UL
+#define EXS_ERROR_WMI_SET_FAILURE           4214UL
 
 #define EXS_STATUS_SUCCESS                  0x00000000L
 #define EXS_STATUS_UNSUCCESSFUL             ((LONG)0xC0000001L)
@@ -64,6 +76,12 @@
 #define EXS_STATUS_INSUFFICIENT_RESOURCES   ((LONG)0xC000009AL)
 #define EXS_STATUS_WMI_GUID_NOT_FOUND       ((LONG)0xC0000295L)
 #define EXS_STATUS_WMI_INSTANCE_NOT_FOUND   ((LONG)0xC0000296L)
+#define EXS_STATUS_INVALID_PARAMETER        ((LONG)0xC000000DL)
+#define EXS_STATUS_NOT_SUPPORTED            ((LONG)0xC00000BBL)
+#define EXS_STATUS_WMI_ITEMID_NOT_FOUND     ((LONG)0xC0000297L)
+#define EXS_STATUS_WMI_TRY_AGAIN            ((LONG)0xC0000298L)
+#define EXS_STATUS_WMI_READ_ONLY            ((LONG)0xC00002C6L)
+#define EXS_STATUS_WMI_SET_FAILURE          ((LONG)0xC00002C7L)
 
 typedef struct _EXS_WMI_OVERLAPPED {
     ULONG_PTR Internal;
@@ -96,6 +114,14 @@ typedef LONG  (WINAPI *PFN_NtCreateFile)(HANDLE *file, ULONG access, EXS_WMI_OBJ
 typedef ULONG (WINAPI *PFN_WmiOpenBlock)(void *guid, ULONG desiredAccess, HANDLE *dataBlockHandle);
 typedef ULONG (WINAPI *PFN_WmiCloseBlock)(HANDLE dataBlockHandle);
 typedef ULONG (WINAPI *PFN_WmiQueryAllDataW)(HANDLE dataBlockHandle, ULONG *bufferSize, void *buffer);
+typedef ULONG (WINAPI *PFN_WmiQuerySingleInstanceW)(HANDLE dataBlockHandle, const WCHAR *instanceName, ULONG *bufferSize,
+                                                    void *buffer);
+typedef ULONG (WINAPI *PFN_WmiSetSingleInstanceW)(HANDLE dataBlockHandle, const WCHAR *instanceName, ULONG version,
+                                                  ULONG valueBytes, const void *value);
+typedef ULONG (WINAPI *PFN_WmiSetSingleItemW)(HANDLE dataBlockHandle, const WCHAR *instanceName, ULONG dataItemId,
+                                              ULONG version, ULONG valueBytes, const void *value);
+typedef ULONG (WINAPI *PFN_WmiExecuteMethodW)(HANDLE dataBlockHandle, const WCHAR *instanceName, ULONG methodId,
+                                              ULONG inputBytes, const void *input, ULONG *outputBytes, void *output);
 typedef ULONG (WINAPI *PFN_WmiNotificationRegistrationW)(void *guid, BOOLEAN enable, void *deliveryInfo,
                                                          ULONG_PTR deliveryContext, ULONG flags);
 /* WMIGUIDINFORMATION: Size (set by the caller), IsExpensive, IsEventOnly. */
@@ -129,6 +155,10 @@ static HANDLE volatile g_bridgeDevice;       /* NULL while ExNtos.sys is not ope
 static PFN_WmiOpenBlock                 g_wmiOpenBlock;
 static PFN_WmiCloseBlock                g_wmiCloseBlock;
 static PFN_WmiQueryAllDataW             g_wmiQueryAllData;
+static PFN_WmiQuerySingleInstanceW      g_wmiQuerySingleInstance;
+static PFN_WmiSetSingleInstanceW        g_wmiSetSingleInstance;
+static PFN_WmiSetSingleItemW            g_wmiSetSingleItem;
+static PFN_WmiExecuteMethodW            g_wmiExecuteMethod;
 static PFN_WmiNotificationRegistrationW g_wmiNotificationRegistration;
 static PFN_WmiQueryGuidInformation      g_wmiQueryGuidInformation;
 
@@ -222,12 +252,29 @@ static LONG StatusFromWmiError(ULONG error)
     case EXS_ERROR_INSUFFICIENT_BUFFER:    return EXS_STATUS_BUFFER_TOO_SMALL;
     case EXS_ERROR_WMI_GUID_NOT_FOUND:     return EXS_STATUS_WMI_GUID_NOT_FOUND;
     case EXS_ERROR_WMI_INSTANCE_NOT_FOUND: return EXS_STATUS_WMI_INSTANCE_NOT_FOUND;
+    case EXS_ERROR_WMI_ITEMID_NOT_FOUND:   return EXS_STATUS_WMI_ITEMID_NOT_FOUND;
+    case EXS_ERROR_WMI_TRY_AGAIN:          return EXS_STATUS_WMI_TRY_AGAIN;
+    case EXS_ERROR_WMI_READ_ONLY:          return EXS_STATUS_WMI_READ_ONLY;
+    case EXS_ERROR_WMI_SET_FAILURE:        return EXS_STATUS_WMI_SET_FAILURE;
+    case EXS_ERROR_INVALID_PARAMETER:      return EXS_STATUS_INVALID_PARAMETER;
+    case EXS_ERROR_NOT_SUPPORTED:          return EXS_STATUS_NOT_SUPPORTED;
     case EXS_ERROR_ACCESS_DENIED:          return EXS_STATUS_ACCESS_DENIED;
     case EXS_ERROR_NOT_ENOUGH_MEMORY:
     case EXS_ERROR_OUTOFMEMORY:            return EXS_STATUS_INSUFFICIENT_RESOURCES;
     case EXS_ERROR_INVALID_FUNCTION:       return EXS_STATUS_INVALID_DEVICE_REQUEST;
     default:                               return EXS_STATUS_UNSUCCESSFUL;
     }
+}
+
+/* An answer without data. */
+static void AnswerStatus(HANDLE device, const EXWMIBRIDGE_REQUEST *request, LONG status)
+{
+    EXWMIBRIDGE_ANSWER answer;
+    answer.RequestId = request->RequestId;
+    answer.Status = status;
+    answer.RequiredSize = 0;
+    answer.DataSize = 0;
+    DeviceRequest(device, IOCTL_EXWMIBRIDGE_ANSWER, &answer, sizeof(answer), NULL, 0, NULL, (HANDLE)0);
 }
 
 static void AnswerQuery(HANDLE device, const EXWMIBRIDGE_REQUEST *request)
@@ -239,12 +286,7 @@ static void AnswerQuery(HANDLE device, const EXWMIBRIDGE_REQUEST *request)
 
     answer = (EXWMIBRIDGE_ANSWER *)HeapAlloc(GetProcessHeap(), 0, sizeof(*answer) + bufferSize);
     if (answer == NULL) {
-        EXWMIBRIDGE_ANSWER failure;
-        failure.RequestId = request->RequestId;
-        failure.Status = EXS_STATUS_INSUFFICIENT_RESOURCES;
-        failure.RequiredSize = 0;
-        failure.DataSize = 0;
-        DeviceRequest(device, IOCTL_EXWMIBRIDGE_ANSWER, &failure, sizeof(failure), NULL, 0, NULL, (HANDLE)0);
+        AnswerStatus(device, request, EXS_STATUS_INSUFFICIENT_RESOURCES);
         return;
     }
     error = g_wmiOpenBlock((void *)&request->Guid, WMIGUID_QUERY, &block);
@@ -261,11 +303,89 @@ static void AnswerQuery(HANDLE device, const EXWMIBRIDGE_REQUEST *request)
     HeapFree(GetProcessHeap(), 0, answer);
 }
 
+/* What an operation is about, fetched from the driver: the header, the
+   instance's name, the data (HeapFree it) -- NULL when the request has gone
+   or its sizes do not agree. */
+static EXWMIBRIDGE_OPERATION *FetchOperation(HANDLE device, const EXWMIBRIDGE_REQUEST *request)
+{
+    ULONG requestId = request->RequestId, inputSize = request->InputSize;
+    DWORD returned = 0;
+    EXWMIBRIDGE_OPERATION *operation;
+    if (inputSize < sizeof(*operation) || inputSize > EXWMIBRIDGE_MAXIMUM_DATA + 0x20000) return NULL;
+    operation = (EXWMIBRIDGE_OPERATION *)HeapAlloc(GetProcessHeap(), 0, inputSize);
+    if (operation == NULL) return NULL;
+    if (DeviceRequest(device, IOCTL_EXWMIBRIDGE_INPUT, &requestId, sizeof(requestId), operation, inputSize, &returned,
+                      (HANDLE)0) &&
+        returned == inputSize && operation->InstanceNameSize <= inputSize - sizeof(*operation) &&
+        operation->DataSize == inputSize - sizeof(*operation) - operation->InstanceNameSize)
+        return operation;
+    HeapFree(GetProcessHeap(), 0, operation);
+    return NULL;
+}
+
+/* An operation on one instance, through Windows 2000's WMI service as any
+   program's. */
+static void AnswerOperation(HANDLE device, const EXWMIBRIDGE_REQUEST *request)
+{
+    ULONG bufferSize = request->BufferSize > EXWMIBRIDGE_MAXIMUM_DATA ? EXWMIBRIDGE_MAXIMUM_DATA : request->BufferSize;
+    ULONG size = bufferSize, error, access = WMIGUID_QUERY;
+    EXWMIBRIDGE_OPERATION *operation = FetchOperation(device, request);
+    EXWMIBRIDGE_ANSWER *answer;
+    const WCHAR *instanceName;
+    const BYTE *data;
+    HANDLE block = (HANDLE)0;
+
+    if (operation == NULL) {
+        AnswerStatus(device, request, EXS_STATUS_INSUFFICIENT_RESOURCES);
+        return;
+    }
+    answer = (EXWMIBRIDGE_ANSWER *)HeapAlloc(GetProcessHeap(), 0, sizeof(*answer) + bufferSize);
+    if (answer == NULL) {
+        AnswerStatus(device, request, EXS_STATUS_INSUFFICIENT_RESOURCES);
+        HeapFree(GetProcessHeap(), 0, operation);
+        return;
+    }
+    instanceName = (const WCHAR *)(operation + 1);
+    data = (const BYTE *)instanceName + operation->InstanceNameSize;
+    if (request->Kind == EXWMIBRIDGE_SET_SINGLE_INSTANCE || request->Kind == EXWMIBRIDGE_SET_SINGLE_ITEM)
+        access = WMIGUID_SET;
+    else if (request->Kind == EXWMIBRIDGE_EXECUTE_METHOD) access = WMIGUID_EXECUTE;
+    error = g_wmiOpenBlock((void *)&request->Guid, access, &block);
+    if (error == EXS_ERROR_SUCCESS) {
+        switch (request->Kind) {
+        case EXWMIBRIDGE_QUERY_SINGLE_INSTANCE:
+            error = g_wmiQuerySingleInstance(block, instanceName, &size, answer + 1);
+            break;
+        case EXWMIBRIDGE_SET_SINGLE_INSTANCE:
+            size = 0;
+            error = g_wmiSetSingleInstance(block, instanceName, operation->Version, operation->DataSize, data);
+            break;
+        case EXWMIBRIDGE_SET_SINGLE_ITEM:
+            size = 0;
+            error = g_wmiSetSingleItem(block, instanceName, operation->ItemOrMethod, operation->Version,
+                                       operation->DataSize, data);
+            break;
+        default:
+            error = g_wmiExecuteMethod(block, instanceName, operation->ItemOrMethod, operation->DataSize, data, &size,
+                                       answer + 1);
+            break;
+        }
+        g_wmiCloseBlock(block);
+    }
+    answer->RequestId = request->RequestId;
+    answer->Status = StatusFromWmiError(error);
+    answer->RequiredSize = error == EXS_ERROR_INSUFFICIENT_BUFFER ? size : 0;
+    answer->DataSize = (error == EXS_ERROR_SUCCESS && size <= bufferSize) ? size : 0;
+    DeviceRequest(device, IOCTL_EXWMIBRIDGE_ANSWER, answer, sizeof(*answer) + answer->DataSize, NULL, 0, NULL,
+                  (HANDLE)0);
+    HeapFree(GetProcessHeap(), 0, answer);
+    HeapFree(GetProcessHeap(), 0, operation);
+}
+
 /* Is the block registered with Windows 2000's WMI? WmiQueryGuidInformation
    asks the WMI service, which knows every registration. */
 static void AnswerCheck(HANDLE device, const EXWMIBRIDGE_REQUEST *request)
 {
-    EXWMIBRIDGE_ANSWER answer;
     EXS_WMI_GUID_INFORMATION information;
     HANDLE block = (HANDLE)0;
     ULONG error = g_wmiOpenBlock((void *)&request->Guid, WMIGUID_QUERY, &block);
@@ -274,11 +394,7 @@ static void AnswerCheck(HANDLE device, const EXWMIBRIDGE_REQUEST *request)
         error = g_wmiQueryGuidInformation(block, &information);
         g_wmiCloseBlock(block);
     }
-    answer.RequestId = request->RequestId;
-    answer.Status = StatusFromWmiError(error);
-    answer.RequiredSize = 0;
-    answer.DataSize = 0;
-    DeviceRequest(device, IOCTL_EXWMIBRIDGE_ANSWER, &answer, sizeof(answer), NULL, 0, NULL, (HANDLE)0);
+    AnswerStatus(device, request, StatusFromWmiError(error));
 }
 
 static BOOL GuidsEqual(const EXWMIBRIDGE_GUID *left, const EXWMIBRIDGE_GUID *right)
@@ -364,6 +480,10 @@ static DWORD WINAPI BridgeThread(void *parameter)
             switch (request.Kind) {
             case EXWMIBRIDGE_QUERY_ALL_DATA: AnswerQuery(device, &request); break;
             case EXWMIBRIDGE_CHECK_BLOCK:    AnswerCheck(device, &request); break;
+            case EXWMIBRIDGE_QUERY_SINGLE_INSTANCE:
+            case EXWMIBRIDGE_SET_SINGLE_INSTANCE:
+            case EXWMIBRIDGE_SET_SINGLE_ITEM:
+            case EXWMIBRIDGE_EXECUTE_METHOD: AnswerOperation(device, &request); break;
             case EXWMIBRIDGE_SUBSCRIBE:      Subscribe(&request.Guid);     break;
             case EXWMIBRIDGE_UNSUBSCRIBE:    Unsubscribe(&request.Guid);   break;
             default:                         break;
@@ -386,11 +506,18 @@ void ExsStartWmiBridge(HANDLE stopEvent)
     g_wmiOpenBlock = (PFN_WmiOpenBlock)GetProcAddress(advapi, "WmiOpenBlock");
     g_wmiCloseBlock = (PFN_WmiCloseBlock)GetProcAddress(advapi, "WmiCloseBlock");
     g_wmiQueryAllData = (PFN_WmiQueryAllDataW)GetProcAddress(advapi, "WmiQueryAllDataW");
+    g_wmiQuerySingleInstance = (PFN_WmiQuerySingleInstanceW)GetProcAddress(advapi, "WmiQuerySingleInstanceW");
+    g_wmiSetSingleInstance = (PFN_WmiSetSingleInstanceW)GetProcAddress(advapi, "WmiSetSingleInstanceW");
+    g_wmiSetSingleItem = (PFN_WmiSetSingleItemW)GetProcAddress(advapi, "WmiSetSingleItemW");
+    g_wmiExecuteMethod = (PFN_WmiExecuteMethodW)GetProcAddress(advapi, "WmiExecuteMethodW");
     g_wmiNotificationRegistration =
         (PFN_WmiNotificationRegistrationW)GetProcAddress(advapi, "WmiNotificationRegistrationW");
     g_wmiQueryGuidInformation = (PFN_WmiQueryGuidInformation)GetProcAddress(advapi, "WmiQueryGuidInformation");
     if (g_wmiOpenBlock == (PFN_WmiOpenBlock)0 || g_wmiCloseBlock == (PFN_WmiCloseBlock)0 ||
         g_wmiQueryAllData == (PFN_WmiQueryAllDataW)0 ||
+        g_wmiQuerySingleInstance == (PFN_WmiQuerySingleInstanceW)0 ||
+        g_wmiSetSingleInstance == (PFN_WmiSetSingleInstanceW)0 || g_wmiSetSingleItem == (PFN_WmiSetSingleItemW)0 ||
+        g_wmiExecuteMethod == (PFN_WmiExecuteMethodW)0 ||
         g_wmiNotificationRegistration == (PFN_WmiNotificationRegistrationW)0 ||
         g_wmiQueryGuidInformation == (PFN_WmiQueryGuidInformation)0)
         return;

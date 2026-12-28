@@ -321,6 +321,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnLearnLargestCacheLine();
     ExnLearnSpinLockFlavours();
     ExnStartWmiConsumer();
+    ExnLearnTraceLogger();                  /* Windows 2000's trace logger, read from its code */
     ExnLearnServicePackVersion();           /* RtlGetVersion's service pack */
     ExnStartProcessAccessors();             /* the layout, notify arrays and token type they need */
     ExnStartSystemServices();               /* ntdll's service numbers: read on first need */

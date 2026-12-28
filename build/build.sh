@@ -1141,7 +1141,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_queryservices exntos_dbgprint exntos_knowndlls exntos_partition exntos_xpio \
               exntos_startio exntos_bugcheckreason exntos_cachemdl exntos_xpservices exntos_ndis exntos_videoprt \
               exntos_helpers exntos_codecheck exntos_imports exntos_hidclass exntos_dualview exntos_displaychange \
-              exntos_pointer exntos_idesearch"
+              exntos_pointer exntos_idesearch exntos_trace exntos_wmiquery"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1210,6 +1210,27 @@ lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /node
 clang $CFLAGS ../test/xpwmiprovidertest.c -o xpwmiprovidertest.obj
 lld-link $LDEXE xpwmiprovidertest.obj kernel32.lib advapi32.lib /out:xpwmiprovidertest.exe
 PES="$PES xpwmiprovidertest.sys xpwmiprovidertest.exe"
+
+# XPTRACE.SYS + XPTRACE.EXE (test/xptracetest_driver.c, test/xptracetest.c):
+# Windows XP's event tracing and WMI -- message events from programs and from a
+# driver built for Windows XP, the reader of trace files and live sessions, a
+# session's flush, the WMI consumer routines of the kernel and of advapi32
+# (exntos_trace.c, exntos_wmiquery.c, exntos_wmiprovider.c, exntdll_trace.c,
+# exadvapi_trace*.c, exadvapi_etw.c, exadvapi_wmiclient.c), with a stress part.
+# The driver is linked as one built for Windows XP.
+clang $EXNTOS_CFLAGS -I../test ../test/xptracetest_driver.c -o xptracetest_driver.obj
+lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xptracetest_driver.obj xpktest_ntoskrnl.lib xpktest_hal.lib /out:xptracetest.sys
+clang $CFLAGS -I../test ../test/xptracetest.c -o xptracetest.obj
+lld-link $LDEXE xptracetest.obj kernel32.lib advapi32.lib /out:xptracetest.exe
+PES="$PES xptracetest.sys xptracetest.exe"
+
+# CTLMAP.EXE (test/controlcodemap.c): which control codes the drivers of the
+# running system know, for tools/compare_control_codes.py -- Windows XP's
+# report beside Windows 2000's shows the codes that are missing.
+clang $CFLAGS ../test/controlcodemap.c -o controlcodemap.obj
+lld-link $LDEXE controlcodemap.obj kernel32.lib ntdll.lib /out:controlcodemap.exe
+PES="$PES controlcodemap.exe"
 
 # XPPNPP.SYS + XPPNP0.SYS + XPPNPT.EXE (test/xppnpdrivertest_driver.c,
 # test/xppnpdrivertest.c): Windows XP's rule for a Plug and Play driver started

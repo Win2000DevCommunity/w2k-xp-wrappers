@@ -188,3 +188,13 @@ RtlEqualUnicodeString@12
 InitSafeBootMode DATA
 IoInitializeTimer@12
 IoQueueWorkItem@16
+; Windows XP's trace exports over Windows 2000's trace sessions (exntos_trace.c)
+IoWMIWriteEvent@4
+KeReleaseSemaphore@16
+KeNumberProcessors DATA
+ExRaiseAccessViolation@0
+ZwDeviceIoControlFile@40
+; The name of a device's WMI instance (exntos_wmiquery.c)
+IoGetAttachedDeviceReference@4
+IoBuildSynchronousFsdRequest@28
+IoOpenDeviceRegistryKey@16

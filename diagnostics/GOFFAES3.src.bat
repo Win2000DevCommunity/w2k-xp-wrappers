@@ -562,6 +562,11 @@ rem     (ExNtos.sys): XPWMIP.SYS, built for Windows XP, registers a WPP-style
 rem     provider block and deregisters it while a call is still in its routine
 if exist %SRC%\XPWMIT.EXE %SRC%\XPWMIT.EXE
 if exist %SRC%\XPWMIT.EXE echo GAES3-XPWMIT-RC=%errorlevel% >COM1
+rem     Windows XP's event tracing and WMI functions, for programs (advapi32 ->
+rem     ExAdvapi, ntdll -> ExNtdll) and for drivers (XPTRACE.SYS on ExNtos.sys):
+rem     every part, one after the other
+if exist %SRC%\XPTRACE.EXE %SRC%\XPTRACE.EXE
+if exist %SRC%\XPTRACE.EXE echo GAES3-XPTRACE-RC=%errorlevel% >COM1
 rem     Windows XP's rule for a Plug and Play driver started before any device
 rem     uses it (ExNtos.sys): XPPNPP.SYS, built for Windows XP, sets AddDevice
 rem     and makes a control device, and stays loaded; XPPNP0.SYS, built for
