@@ -98,6 +98,7 @@ exwbem:ExWbem:0x5C780000:oleaut32.lib
 exwinlogon:ExWinlogon:0x5C7C0000:exntdll.lib
 exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
 extrust:ExTrust:0x5C840000:wintrust.lib
+exwmicookr:wmicookr:0x5C880000:oleaut32.lib
 "
 
 echo "== import libraries =="
@@ -890,7 +891,7 @@ echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
 # ("/register") and takes them out ("/unregister"). Installed in
 # system32\wbem. A program without a window.
 EXWMIPRV_OBJECTS=
-for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_events exwmiprv_objects exwmiprv_printers \
+for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_printers \
             exwmiprv_register; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
@@ -1276,7 +1277,7 @@ PES="$PES xpcontrolcodestest.exe"
 # Windows 2000.
 XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
-            xpwmiclassestest_events xpwmiclassestest_stress; do
+            xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_performance xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
 done

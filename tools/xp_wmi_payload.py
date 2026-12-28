@@ -21,12 +21,14 @@ for Windows 2000's MOF compiler:
     (CLASSES_OF_CIMWIN32), and gives them to a provider under a name of its own,
     "%(alias)s": Windows 2000's own cimwin32.dll goes on serving the rest under
     "CIMWin32". One that has another superclass on Windows XP is deleted first;
-  * wbemcons.mof names no namespace: Windows XP's subscrpt.mof puts it into
-    root\\subscription, where a filter names the namespace its events come from.
-    Windows 2000's filters see the events of their own namespace only, so the
-    three consumers go into root\\cimv2, too, where the events are;
-  * it writes a file of its own, remove.mof, with which the uninstaller deletes
-    the classes Windows 2000 does not have.
+  * the files of the event consumers name no namespace: Windows XP's subscrpt.mof
+    puts them into root\\subscription, where a filter names the namespace its
+    events come from. Windows 2000's filters see the events of their own namespace
+    only, so the consumers go into root\\cimv2, too, where the events are;
+  * it writes two files of its own with which the uninstaller deletes the classes
+    Windows 2000 does not have: remove.mof, and remove-consumers.mof for the two
+    consumers whose programs are Windows 2000's own -- those go on working without
+    ExWrapper, so they stay when somebody uses them.
 
 The files (a provider's DLL and its classes):
 
@@ -40,11 +42,33 @@ The files (a provider's DLL and its classes):
     krnlprov.dll    events of processes, threads and modules from the kernel
     wbemcons.dll    what Windows does with an event: write it to a file or the
                     event log, or start a program
+    CmdEvTgProv.dll the same for an event of the event log: start a program
+                    through the Task Scheduler (CmdTriggerConsumer)
+    msinfo.dll      Win32_PnPSignedDriver: each device's driver, its version, its
+                    date, who made it and who signed it (whqlprov.mof)
     framedyn.dll, provthrd.dll   the libraries they share, in the versions they
                     were built with
 
-The installer (Section 10p of modules/exsetupgui/exwrapsetup.c) puts them into
-system32\\wbem\\xp, registers the providers and compiles the classes; its
+Classes without a DLL of Windows XP's:
+
+    scrcons.mof, smtpcons.mof    run a script, send a message when an event comes:
+                    Windows 2000 has the two programs that do it and has them
+                    registered, but not the classes
+    wscenter.mof    root\\SecurityCenter, where virus scanners and firewalls enter
+                    themselves for others to find
+
+What scripts and people use WMI with:
+
+    wbemdisp.dll, .tlb   the scripting objects in Windows XP's version (1.2):
+                    SWbemRefresher, SWbemDateTime, SWbemObjectEx, SWbemServicesEx
+    wmi2xml.dll     an object's text as XML, which wbemdisp.dll and wmic.exe ask for
+    wmic.exe        WMI from the command line, with the aliases it makes its own
+                    namespace of (cli.mof, cliegaliases.mof, .mfl), the style
+                    sheets of its output formats and its help
+
+The installer (Section 10p of modules/exsetupgui/exwrapsetup.c) puts what
+Windows 2000 has under the same name into system32\\wbem\\xp and the rest where
+Windows XP has it, registers the providers and compiles the classes; its
 uninstaller gives Windows 2000's classes back.
 
 Usage:
@@ -65,12 +89,14 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mof_statements                                          # noqa: E402
 from xp_winsxs_payload import PayloadError                     # noqa: E402
-from xp_system_payload import CLASS_FILE, collect, write_payload    # noqa: E402
+from xp_system_payload import (CLASS_FILE, MOF_FILE, XML_FILE, collect,    # noqa: E402
+                               write_payload)
 
 REPOSITORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUTPUT = os.path.join(REPOSITORY, "build", "xp_wmi")
 
 WINDOWS_XP_VERSION = (5, 1, 2600)
+SYSTEM_INFORMATION_VERSION = (6, 0)
 
 # The provider that serves the classes taken from cimwin32.mof, and the class
 # identifier it is registered with: the one of Windows XP's cimwin32.dll is
@@ -106,12 +132,49 @@ CLASSES_WITH_ANOTHER_SUPERCLASS = ("Win32_PortableBattery",)
 
 # Where the event consumers go (wbemcons.mof), and the file that deletes classes.
 SUBSCRIPTIONS = "root\\subscription"
-CONSUMER_NAMESPACES = (SUBSCRIPTIONS, "root\\cimv2")
+WINDOWS_NAMESPACE = "root\\cimv2"
+CONSUMER_NAMESPACES = (SUBSCRIPTIONS, WINDOWS_NAMESPACE)
 REMOVAL_FILE = "remove.mof"
+CONSUMER_REMOVAL_FILE = "remove-consumers.mof"
+CONSUMERS_OF_WINDOWS_2000 = ("scrcons.mof", "smtpcons.mof")
 
-LIBRARIES = ("framedyn.dll", "provthrd.dll")
+# A provider's DLL and its class file have the same name, but for these.
 PROVIDERS = ("cimwin32", "wmipcima", "wmipdskq", "wmipicmp", "wmipiprt", "wmipjobj", "wmipsess", "wmitimep",
              "krnlprov", "wbemcons")
+CLASS_FILES_ALONE = ("scrcons.mof", "smtpcons.mof", "wscenter.mof", "whqlprov.mof")
+LIBRARIES = ("framedyn.dll", "provthrd.dll", "wbemdisp.dll")
+
+# The files whose name on the CD is not their own name's first eight letters, or
+# which Windows XP keeps elsewhere: (where, seen from system32; compressed name on
+# the CD; what it is checked against).
+OTHER_FILES = (
+    ("wbem/CmdEvTgProv.dll", "EVTGPROV.DL_", WINDOWS_XP_VERSION),
+    ("wbem/CmdEvTgProv.mof", "EVTGPROV.MO_", CLASS_FILE),
+    ("../pchealth/helpctr/binaries/msinfo.dll", "MSINFO.DL_", SYSTEM_INFORMATION_VERSION),
+    ("wbem/wbemdisp.tlb", "WBEMDISP.TL_", WINDOWS_XP_VERSION),
+    ("wbem/xml/wmi2xml.dll", "WMI2XML.DL_", WINDOWS_XP_VERSION),
+    # wmic.exe with what it reads
+    ("wbem/wmic.exe", "WMIC.EX_", WINDOWS_XP_VERSION),
+    ("wbem/cli.mof", "CLI.MO_", MOF_FILE),
+    ("wbem/cliegaliases.mof", "CLIEGALI.MO_", MOF_FILE),
+    ("wbem/cliegaliases.mfl", "CLIEGALI.MF_", MOF_FILE),
+    ("wbem/xsl-mappings.xml", "XSLMAP.XM_", XML_FILE),
+    ("wbem/csv.xsl", "CSV.XS_", XML_FILE),
+    ("wbem/hform.xsl", "HFORM.XS_", XML_FILE),
+    ("wbem/htable.xsl", "HTABLE.XS_", XML_FILE),
+    ("wbem/htable-sortby.xsl", "HTBLSORT.XS_", XML_FILE),
+    ("wbem/mof.xsl", "MOF.XS_", XML_FILE),
+    ("wbem/rawxml.xsl", "RAWXML.XS_", XML_FILE),
+    ("wbem/texttable.xsl", "TEXTTBL.XS_", XML_FILE),
+    ("wbem/texttablewsys.xsl", "TEXTTBLW.XS_", XML_FILE),
+    ("wbem/textvaluelist.xsl", "TEXTVALU.XS_", XML_FILE),
+    ("wbem/wmiclimofformat.xsl", "WMICMOFF.XS_", XML_FILE),
+    ("wbem/wmiclitableformat.xsl", "WMICTFMT.XS_", XML_FILE),
+    ("wbem/wmiclitableformatnosys.xsl", "WMICTFNS.XS_", XML_FILE),
+    ("wbem/wmiclivalueformat.xsl", "WMICVALU.XS_", XML_FILE),
+    ("wbem/xml.xsl", "XML.XS_", XML_FILE),
+    ("../Help/wmic.chm", "WMIC.CH_", None),
+)
 
 
 def compressed_name(name):
@@ -120,12 +183,14 @@ def compressed_name(name):
 
 
 def payload_table():
-    """The files as xp_system_payload.PAYLOAD lists its own: (name in system32,
-    compressed name on the CD, what it is checked against)."""
+    """The files as xp_system_payload.PAYLOAD lists its own: (where an installed
+    Windows XP has it, seen from system32; compressed name on the CD; what it is
+    checked against)."""
     names = [(name, WINDOWS_XP_VERSION) for name in LIBRARIES]
     for provider in PROVIDERS:
         names += [(provider + ".dll", WINDOWS_XP_VERSION), (provider + ".mof", CLASS_FILE)]
-    return tuple(("wbem/" + name, compressed_name(name), check) for name, check in names)
+    names += [(name, CLASS_FILE) for name in CLASS_FILES_ALONE]
+    return tuple(("wbem/" + name, compressed_name(name), check) for name, check in names) + OTHER_FILES
 
 
 def prepared_registration(statement):
@@ -200,11 +265,17 @@ def prepare_cimwin32(text):
 
 def namespace_of(statement):
     """The namespace a "#pragma namespace" statement names, without the machine
-    ("root\\cimv2"); None for any other statement."""
+    ("root\\cimv2"), or a namespace below the one before ("ms_409"); None for any
+    other statement."""
     if statement.kind != "pragma" or statement.name != "namespace":
         return None
     path = re.search(r'\(\s*"([^"]*)"\s*\)', statement.text).group(1).replace("\\\\", "\\")
     return re.sub(r"^\\\\\.\\", "", path)
+
+
+def is_below_the_one_before(statement):
+    """Whether a "#pragma namespace" statement names one below the present one."""
+    return re.search(r'\(\s*"\\', statement.text) is None
 
 
 def namespace_pragma(namespace):
@@ -213,29 +284,36 @@ def namespace_pragma(namespace):
 
 
 def prepare_consumers(text):
-    """wbemcons.mof: first the classes with their providers, then, in a namespace
-    of the language below the same one, the classes with their texts."""
-    neutral, of_language, language = [], [], None
+    """An event consumer's file: first the class with its provider, in no namespace;
+    then, in a namespace of the language below the same one, the class with its
+    texts; and then, perhaps, something in a namespace the file names. The first two
+    go into each of CONSUMER_NAMESPACES."""
+    neutral, of_language, elsewhere, language = [], [], [], None
+    part = neutral
     for statement in mof_statements.parse(text):
         if namespace_of(statement):
-            if language is not None:
-                raise PayloadError("wbemcons.mof names more than one namespace")
-            language = namespace_of(statement)
-        elif language is None:
-            neutral.append(prepared_registration(statement) if statement.name.lower() == "__win32provider" else statement.text)
+            if not is_below_the_one_before(statement):
+                part = elsewhere
+                part.append(statement.text)
+            elif part is neutral:
+                part, language = of_language, namespace_of(statement)
+            else:
+                raise PayloadError("an event consumer's file is not as expected: %s" % statement.text)
+        elif statement.kind == "instance" and statement.name.lower() == "__win32provider":
+            part.append(prepared_registration(statement))
         else:
-            of_language.append(statement.text)
+            part.append(statement.text)
     if language is None or not of_language:
-        raise PayloadError("wbemcons.mof has no classes in the media's language")
+        raise PayloadError("an event consumer's file has no classes in the media's language")
     parts = ["#pragma classflags(64)", namespace_pragma("root"),
              'instance of __Namespace\n{\n  Name = "%s";\n};' % SUBSCRIPTIONS.split("\\")[-1]]
     for number, namespace in enumerate(CONSUMER_NAMESPACES):
         parts.append(namespace_pragma(namespace))
         # an alias ("$P1") may stand for one instance of a file only
-        parts += [re.sub(r"(\$\w+)", r"\g<1>In%d" % number, part) for part in neutral]
+        parts += [re.sub(r"(\$\w+)", r"\g<1>In%d" % number, statement) for statement in neutral]
         parts.append(namespace_pragma(namespace + "\\" + language))
         parts += of_language
-    return "\n\n".join(parts) + "\n"
+    return "\n\n".join(parts + elsewhere) + "\n"
 
 
 def classes_by_namespace(text):
@@ -252,9 +330,9 @@ def removal_file(class_files):
     """What deletes the classes of the prepared files again, the last defined
     first. A class Windows 2000 has, too, stays -- its own file gives it back --
     but where it has another superclass there, and in the media's language, whose
-    texts Windows 2000 may not have had. The namespaces come in the order the
-    files name them, a language's before the one it stands in: the compiler stops
-    at one that does not exist, and root\\subscription is the last to be made."""
+    texts Windows 2000 may not have had. The compiler stops at a namespace that does
+    not exist: root\\cimv2, which is always there, comes first, and a language's
+    namespace before the one it stands in."""
     of_windows_2000 = {name.lower() for name in CHANGED_CLASSES_OF_CIMWIN32} - \
                       {name.lower() for name in CLASSES_WITH_ANOTHER_SUPERCLASS}
     by_namespace = {}
@@ -268,6 +346,7 @@ def removal_file(class_files):
     for namespace in by_namespace:
         order.insert(next((place for place, listed in enumerate(order) if namespace.startswith(listed + "\\")), len(order)),
                      namespace)
+    order.sort(key=lambda namespace: not namespace.startswith(WINDOWS_NAMESPACE))
     for namespace in order:
         parts.append(namespace_pragma(namespace))
         parts += ['#pragma deleteclass("%s",NOFAIL)' % name for name in reversed(by_namespace[namespace])]
@@ -275,26 +354,31 @@ def removal_file(class_files):
 
 
 def prepare(files):
-    """The payload as it goes into the package: the DLLs as they are, the class
-    files prepared; without the wbem folder in the names."""
+    """The payload as it goes into the package: the class files prepared, all the
+    rest as it is (wmic.exe compiles its own files itself); without the folders in
+    the names."""
     payload = {}
-    class_files = []
+    class_files = {}                                    # name -> prepared text
+    checks = {name: check for name, _, check in payload_table()}
     for name, (data, description) in files.items():
         base = name.split("/")[-1]
-        if base.endswith(".mof"):
+        if checks[name] == CLASS_FILE:
             try:
                 text = mof_statements.decode(data)
                 text = SPECIAL_CLASS_FILES.get(base, prepare_class_file)(text)
-                class_files.append(text)
+                class_files[base] = text
             except mof_statements.MofError as error:
                 raise PayloadError("%s: %s" % (base, error))
             data = mof_statements.encode(text)
         payload[base] = (data, description)
-    payload[REMOVAL_FILE] = (mof_statements.encode(removal_file(class_files)), "deletes the classes again")
+    of_windows = [class_files.pop(name) for name in CONSUMERS_OF_WINDOWS_2000]
+    payload[REMOVAL_FILE] = (mof_statements.encode(removal_file(class_files.values())), "deletes the classes again")
+    payload[CONSUMER_REMOVAL_FILE] = (mof_statements.encode(removal_file(of_windows)), "deletes the two consumers")
     return payload
 
 
-SPECIAL_CLASS_FILES = {"cimwin32.mof": prepare_cimwin32, "wbemcons.mof": prepare_consumers}
+SPECIAL_CLASS_FILES = {"cimwin32.mof": prepare_cimwin32, "wbemcons.mof": prepare_consumers,
+                       "scrcons.mof": prepare_consumers, "smtpcons.mof": prepare_consumers}
 
 
 def main(arguments):
@@ -317,7 +401,7 @@ def main(arguments):
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
     for name in sorted(payload):
-        print("  %-14s %9d  %s" % (name, len(payload[name][0]), payload[name][1]))
+        print("  %-28s %9d  %s" % (name, len(payload[name][0]), payload[name][1]))
     print("%d files from %s -> %s" % (len(payload), origin, output))
     return 0
 

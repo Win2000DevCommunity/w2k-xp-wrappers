@@ -104,6 +104,14 @@ static const CLASS_CASE kClasses[] = {
     { L"LogFileEventConsumer", 0, L"Filename Text" },
     { L"CommandLineEventConsumer", 0, L"CommandLineTemplate" },
     { L"NTEventLogEventConsumer", 0, L"InsertionStringTemplates" },
+    /* what Windows 2000 has the programs for */
+    { L"ActiveScriptEventConsumer", 0, L"ScriptingEngine ScriptText KillTimeout" },
+    { L"SMTPEventConsumer", 0, L"SMTPServer ToLine Message HeaderFields" },
+    { L"ScriptingStandardConsumerSetting", 1, L"MaximumScripts Timeout" },
+    /* CmdEvTgProv.dll and msinfo.dll */
+    { L"CmdTriggerConsumer", 0, L"TriggerName Action CreateETrigger() DeleteETrigger() QueryETrigger()" },
+    { L"Win32_PnPSignedDriver", 10, L"DeviceName InfName DriverVersion DriverDate IsSigned Signer" },
+    { L"Win32_PnPSignedDriverCIMDataFile", 0, L"Antecedent Dependent" },
 };
 #define CLASS_COUNT (sizeof(kClasses) / sizeof(kClasses[0]))
 
@@ -367,8 +375,6 @@ static void CheckDisks(void)
 /*---------------------------------------------------------------------------
   The network, the time, the system.
 ---------------------------------------------------------------------------*/
-typedef struct { WORD Year, Month, DayOfWeek, Day, Hour, Minute, Second, Milliseconds; } CLOCK;
-__declspec(dllimport) VOID WINAPI GetLocalTime(CLOCK *);
 __declspec(dllimport) VOID WINAPI GetSystemTime(CLOCK *);
 typedef struct { DWORD Size, Major, Minor, Build, Platform; WCHAR ServicePack[128]; } VERSION_INFORMATION;
 __declspec(dllimport) BOOL WINAPI GetVersionExW(VERSION_INFORMATION *);

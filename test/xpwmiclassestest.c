@@ -29,8 +29,14 @@
                     come and go, changed routes, the clock
                                                  (xpwmiclassestest_events.c)
     /consumers      what Windows does with an event by itself: a line in a file,
-                    a program started, an entry in the event log
-                                                 (xpwmiclassestest_events.c)
+                    a program started, an entry in the event log, a script run, a
+                    message sent (to a post office this program plays)
+                                                 (xpwmiclassestest_consumers.c)
+    /triggers       a program that the Task Scheduler starts when the event log
+                    gets an entry                (xpwmiclassestest_consumers.c)
+    /performance    the formatted performance classes: what they say about their
+                    counters, the numbers in a query, by a path and in a
+                    refresher                    (xpwmiclassestest_performance.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -680,6 +686,13 @@ void CheckDnsConfiguration(void)
     RegDeleteKeyW(HKEY_LOCAL_MACHINE_, ADAPTER_KEY);
 }
 
+DWORD SecondAhead(DWORD ahead)
+{
+    CLOCK now;
+    GetLocalTime(&now);
+    return (now.Second + ahead) % 60;
+}
+
 /*---------------------------------------------------------------------------
   The program.
 ---------------------------------------------------------------------------*/
@@ -687,6 +700,7 @@ typedef struct { LPCWSTR Switch; void (*Run)(void); } PART;
 static const PART kParts[] = {
     { L"/dns", CheckDnsConfiguration }, { L"/classes", CheckClasses }, { L"/values", CheckValues }, { L"/strings", CheckStrings },
     { L"/users", CheckUsers }, { L"/methods", CheckMethods }, { L"/events", CheckEvents }, { L"/consumers", CheckConsumers },
+    { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 

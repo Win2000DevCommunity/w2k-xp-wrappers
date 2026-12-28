@@ -9,7 +9,8 @@
 #       modules\                Ex* shim modules + new DLLs -> system32 (copied)
 #       wbem\                   COM servers that belong in WMI's folder (wmiutils.dll:
 #                               XP's WMI path and query parsers; ExWbem.dll: WMI's
-#                               locator with XP's connection flags) -> system32\wbem,
+#                               locator with XP's connection flags; wmicookr.dll: XP's
+#                               formatted performance data) -> system32\wbem,
 #                               registered (DllRegisterServer); ExWmiPrv.exe, the
 #                               host of Windows XP's WMI providers, beside them
 #       sysaug\                 sysdlls.recipe: the export-table edits that add
@@ -244,6 +245,11 @@ cp -f "$B/wmiutils.dll" "$DIST/wbem/"
 # own wbemprox.dll. Its DllRegisterServer makes it the class's server and keeps
 # the one before; DllUnregisterServer, at uninstall, puts that one back.
 cp -f "$B/ExWbem.dll" "$DIST/wbem/"
+# wmicookr.dll: Windows XP's provider of the formatted performance data
+# (HiPerfCooker_v1, the classes Win32_PerfFormattedData_...), written for Windows
+# 2000's WMI, with the maker of the classes; ExWbem.dll calls the latter when
+# counters have been installed or removed.
+cp -f "$B/wmicookr.dll" "$DIST/wbem/"
 # ExWmiPrv.exe: the process in which Windows XP's WMI providers run (xpwmi\ below).
 # COM starts it; there is nothing for it to register by itself.
 cp -f "$B/ExWmiPrv.exe" "$DIST/wbem/"

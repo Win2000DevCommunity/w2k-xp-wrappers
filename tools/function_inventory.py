@@ -24,8 +24,9 @@ WHAT IT READS
     tools, installer): which ExWrapper component uses an export that no
     system DLL forwards -- ExWrapper's own interfaces between its parts.
   Module DLLs that ARE the system DLL a program loads (uxtheme.dll,
-  bcrypt.dll, wbem\\wmiutils.dll) reach programs with every export; a COM
-  server's entry points (DllGetClassObject, ...) are reached through COM.
+  bcrypt.dll, wbem\\wmiutils.dll, wbem\\wmicookr.dll) reach programs with every
+  export; a COM server's entry points (DllGetClassObject, ...) are reached
+  through COM.
   * Optionally (--pristine, or the EXW_PRISTINE_DLLS folder
     build/assemble_package.sh uses): the machine's own system DLLs -- an
     export a module implements that the machine's DLL already has is
@@ -78,6 +79,7 @@ SYSTEM_DLL_MODULES = {
     'uxtheme.dll': 'uxtheme.dll',
     'bcrypt.dll': 'bcrypt.dll',
     'wmiutils.dll': 'wbem\\wmiutils.dll',
+    'wmicookr.dll': 'wbem\\wmicookr.dll',
 }
 
 # Each module's host system DLLs: the Windows system DLLs whose missing Windows
@@ -130,7 +132,7 @@ SECTION_MODULES = {
     'exurlmon': 'ExUrlmon.dll', 'exdbghelp': 'ExDbghelp.dll', 'exspool': 'ExSpool.dll',
     'exversion': 'ExVersion.dll', 'exads': 'ExAds.dll', 'exhid': 'ExHid.dll',
     'exwbem': 'ExWbem.dll', 'exwmiutils': 'wmiutils.dll', 'excore': 'ExCore.dll',
-    'extrust': 'ExTrust.dll',
+    'extrust': 'ExTrust.dll', 'exwmicookr': 'wmicookr.dll',
 }
 
 # Sections appended to FUNCTIONS.md for modules it did not describe yet:
@@ -142,6 +144,12 @@ NEW_SECTIONS = {
                    "OSPP.VBS uses them. Programs reach them through COM (the installer "
                    "registers the classes); the DLL's own exports are the COM server's entry "
                    "points."),
+    'exwmicookr': ("wbem\\wmicookr.dll, Windows XP's formatted performance data for WMI (a COM server)",
+                   "Windows XP's provider HiPerfCooker_v1: the classes "
+                   "Win32_PerfFormattedData_... with the performance counters worked out (the "
+                   "processor's use in percent), which Windows 2000's WMI has as raw numbers only, "
+                   "and the maker of these classes. Programs reach them through WMI; the DLL's own "
+                   "exports are the COM server's entry points and the maker's, for ExWbem.dll."),
     'extrust': ("wintrust.dll, Windows XP's catalog administrator functions",
                 "Windows XP's removal of an installed catalog and its path resolution "
                 "(CryptCATAdminRemoveCatalog, CryptCATAdminResolveCatalogPath) over Windows "

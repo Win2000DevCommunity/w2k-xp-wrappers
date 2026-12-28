@@ -1,8 +1,8 @@
 /*===========================================================================
   exwbem.c -- ExWbem.dll: WMI's locator class (CLSID_WbemLocator) with
   Windows XP's connection flags, for Windows 2000; the module itself and its
-  registration. (The module's other class, Windows XP's proxy of a WMI
-  namespace, is in exwbem_namespace.c.)
+  registration. (The module's other classes: Windows XP's proxy of a WMI
+  namespace, exwbem_namespace.c, and its objects as text, exwbem_text.c.)
 
   WHY
   ---
@@ -170,7 +170,7 @@ typedef HRESULT (WINAPI *PFN_DllGetClassObject)(const EXWMI_GUID *clsid, const E
   Module lifetime: the objects and server locks alive, for DllCanUnloadNow.
 ---------------------------------------------------------------------------*/
 HMODULE              g_module;
-LONG volatile        g_liveObjects;       /* locators, class factories, namespace proxies */
+LONG volatile        g_liveObjects;       /* locators, class factories, namespace proxies, text makers */
 static LONG volatile g_serverLocks;       /* IClassFactory::LockServer(TRUE)s */
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
@@ -422,9 +422,11 @@ static const EXWBEM_LOCATOR_METHODS kLocatorVtbl = {
 /*===========================================================================
   The class factory (one per DllGetClassObject call, as on both systems).
 ===========================================================================*/
+typedef HRESULT (*PFN_MakeObject)(const EXWMI_GUID *iid, void **object);
 typedef struct {
     COM_CLASS_FACTORY base;
     LONG volatile        references;
+    PFN_MakeObject       makeObject;             /* of the class asked for */
 } EXWBEM_FACTORY;
 
 static HRESULT WINAPI FactoryQueryInterface(COM_CLASS_FACTORY *base, const EXWMI_GUID *iid, void **object)
@@ -452,19 +454,13 @@ static ULONG WINAPI FactoryRelease(COM_CLASS_FACTORY *base)
     return (ULONG)remaining;
 }
 
-/* No aggregation (CLASS_E_NOAGGREGATION, as both systems' factories answer);
-   a new locator wrapping a new Windows 2000 locator, answering the interface
+/* A new locator wrapping a new Windows 2000 locator, answering the interface
    asked for or released again. */
-static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *base, COM_UNKNOWN *outer,
-                                            const EXWMI_GUID *iid, void **object)
+static HRESULT MakeLocator(const EXWMI_GUID *iid, void **object)
 {
     EXWBEM_XP_LOCATOR *locator;
     EXWBEM_LOCATOR *previous;
-    HRESULT hr;
-    (void)base;
-    *object = NULL;
-    if (outer != NULL) return CLASS_E_NOAGGREGATION_;
-    hr = CreatePreviousLocator(&previous);
+    HRESULT hr = CreatePreviousLocator(&previous);
     if (EXWMI_FAILED(hr)) return hr;
     locator = (EXWBEM_XP_LOCATOR *)ExwbemAllocate(sizeof(*locator));
     if (locator == NULL) {
@@ -478,6 +474,15 @@ static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *base, COM_UNKNOWN
     hr = LocatorQueryInterface(&locator->base, iid, object);
     LocatorRelease(&locator->base);              /* the creation reference */
     return hr;
+}
+
+/* No aggregation: CLASS_E_NOAGGREGATION, as both systems' factories answer. */
+static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *base, COM_UNKNOWN *outer,
+                                            const EXWMI_GUID *iid, void **object)
+{
+    *object = NULL;
+    if (outer != NULL) return CLASS_E_NOAGGREGATION_;
+    return ((EXWBEM_FACTORY *)base)->makeObject(iid, object);
 }
 
 static HRESULT WINAPI FactoryLockServer(COM_CLASS_FACTORY *base, BOOL lock)
@@ -495,14 +500,19 @@ static const COM_CLASS_FACTORY_METHODS kFactoryVtbl = {
 HRESULT WINAPI DllGetClassObject(const EXWMI_GUID *clsid, const EXWMI_GUID *iid, void **object)
 {
     EXWBEM_FACTORY *factory;
+    PFN_MakeObject makeObject;
     HRESULT hr;
     *object = NULL;
     if (ExWmiSameGuid(clsid, &kClsidNamespaceProxy)) return ExwbemGetNamespaceProxyFactory(iid, object);
-    if (!ExWmiSameGuid(clsid, &kClsidWbemLocator)) return CLASS_E_CLASSNOTAVAILABLE_;
+    if (ExWmiSameGuid(clsid, &kClsidWbemLocator)) makeObject = MakeLocator;
+    else if (ExWmiSameGuid(clsid, &kClsidObjectText)) makeObject = ExwbemMakeObjectText;
+    else if (ExWmiSameGuid(clsid, &kClsidObjectFactory)) makeObject = ExwbemMakeObjectFactory;
+    else return CLASS_E_CLASSNOTAVAILABLE_;
     factory = (EXWBEM_FACTORY *)ExwbemAllocate(sizeof(*factory));
     if (factory == NULL) return E_OUTOFMEMORY_;
     factory->base.Methods = &kFactoryVtbl;
     factory->references  = 1;
+    factory->makeObject  = makeObject;
     InterlockedIncrement(&g_liveObjects);
     hr = FactoryQueryInterface(&factory->base, iid, object);
     FactoryRelease(&factory->base);              /* the creation reference */
@@ -521,6 +531,17 @@ BOOL ExwbemWriteString(HKEY key, LPCWSTR valueName, LPCWSTR text)
 {
     return RegSetValueExW(key, valueName, 0, REG_SZ_, (const BYTE *)text,
                           (StringLength(text) + 1) * sizeof(WCHAR)) == 0;
+}
+
+BOOL ExwbemWriteStringIn(LPCWSTR keyName, LPCWSTR valueName, LPCWSTR text)
+{
+    HKEY key;
+    BOOL written;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE_, keyName, 0, NULL, REG_OPTION_NON_VOLATILE_, KEY_SET_VALUE_ | KEY_CREATE_SUB_KEY_, NULL,
+                        &key, NULL) != 0) return FALSE;
+    written = ExwbemWriteString(key, valueName, text);
+    RegCloseKey(key);
+    return written;
 }
 
 /* CLSID_WbemLocator's server becomes this module; the server registered
@@ -544,7 +565,7 @@ HRESULT WINAPI DllRegisterServer(void)
     }
     ok = ok && ExwbemWriteString(key, kThreadingModelValue, kBoth);
     RegCloseKey(key);
-    return ok && ExwbemRegisterNamespaceProxy(own) ? S_OK_ : SELFREG_E_CLASS_;
+    return ok && ExwbemRegisterNamespaceProxy(own) && ExwbemRegisterObjectText(own) ? S_OK_ : SELFREG_E_CLASS_;
 }
 
 /* The server registered before comes back -- unless the class has been
@@ -555,6 +576,7 @@ HRESULT WINAPI DllUnregisterServer(void)
     WCHAR current[MAX_PATH + 1], previous[MAX_PATH + 1];
     HKEY key;
     BOOL ok = ExwbemUnregisterNamespaceProxy();
+    ExwbemUnregisterObjectText();
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0)
         return ok ? S_OK_ : SELFREG_E_CLASS_;             /* nothing more registered: nothing to undo */
     if (ExwbemReadString(key, NULL, current) && IsThisModule(current)) {

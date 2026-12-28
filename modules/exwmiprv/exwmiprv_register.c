@@ -23,20 +23,25 @@
   compiled by Windows 2000's own compiler with the option that also enters it in
   WMI's list "Autorecover MOFs": when WMI has to make its database anew, it
   compiles the files of that list, Windows 2000's first. Compiling twice changes
-  nothing, so whatever stopped the program, it can simply run again.
+  nothing, so whatever stopped the program, it can simply run again. A file that
+  cannot be compiled does not keep the others from it.
 
   /UNREGISTER
   -----------
-    * our files are taken off the list;
+    * our files are taken off the list, and those wmic.exe has entered there;
     * the registrations of our providers go: the instances of __Win32Provider
       whose class is one of ours, and what is registered for them (Windows 2000's
       compiler can delete classes, not instances);
     * remove.mof, which the same tool writes, deletes the classes Windows 2000
       does not have;
+    * the consumers that run a script and send a message are served by programs of
+      Windows 2000's own (scrcons.exe, smtpcons.dll: it has them registered with
+      COM, but not in WMI) and do not need ExWrapper. When somebody uses one, both
+      stay; when nobody does, they go the same way, with remove-consumers.mof;
     * Windows 2000's own cimwin32.mof and cimwin32.mfl are compiled: the classes
       that had changed are Windows 2000's again;
-    * the namespace root\subscription goes when /register made it and nobody has
-      put a subscription there.
+    * the namespaces that were not there before /register go (kAddedNamespaces),
+      root\subscription only when nobody has put anything there.
 ===========================================================================*/
 #include "exwmiprv.h"
 
@@ -80,11 +85,35 @@ static const EXWMI_GUID kIidWbemLocator =   EXWMI_IID_WBEM_LOCATOR;
 static const WCHAR kWmiKey[] =              L"SOFTWARE\\Microsoft\\WBEM\\CIMOM";
 static const WCHAR kAutorecoverList[] =     L"Autorecover MOFs";
 static const WCHAR kClassFilesValue[] =     L"ClassFiles";
-static const WCHAR kCreatedNamespaceValue[] = L"CreatedSubscriptionNamespace";
 static const WCHAR kRemovalFile[] =         L"remove.mof";
+static const WCHAR kConsumerRemovalFile[] = L"remove-consumers.mof";
 static const WCHAR kRootNamespace[] =       L"root";
-static const WCHAR kSubscriptions[] =       L"root\\subscription";
-static const WCHAR kSubscriptionsPath[] =   L"__Namespace.Name=\"subscription\"";
+static const WCHAR kCreatedNamespace[] =    L"CreatedNamespace_";       /* + its name: a value, 1 */
+
+/* The namespaces our providers are registered in. */
+static const LPCWSTR kProviderNamespaces[] = { L"root\\cimv2", L"root\\subscription" };
+#define PROVIDER_NAMESPACES (sizeof(kProviderNamespaces) / sizeof(kProviderNamespaces[0]))
+
+/* The namespaces below "root" that Windows 2000 does not have, and what keeps one
+   when ExWrapper goes: anything of somebody's found by one of the queries there. */
+static const struct { LPCWSTR Name; LPCWSTR KeptBy[2]; } kAddedNamespaces[] = {
+    { L"subscription",   { L"SELECT * FROM __EventFilter", L"SELECT * FROM __TimerInstruction" } },
+    { L"SecurityCenter", { NULL, NULL } },
+    { L"cli",            { NULL, NULL } },      /* wmic.exe makes it when it is started first */
+};
+#define ADDED_NAMESPACES (sizeof(kAddedNamespaces) / sizeof(kAddedNamespaces[0]))
+
+/* The files wmic.exe compiles then, beside this program. */
+static const LPCWSTR kWmicClassFiles[] = { L"cli.mof", L"cliegaliases.mof", L"cliegaliases.mfl" };
+#define WMIC_CLASS_FILES (sizeof(kWmicClassFiles) / sizeof(kWmicClassFiles[0]))
+
+/* Windows 2000's own consumers: the class COM knows each by, and the query that
+   finds what somebody has set up. */
+static const struct { LPCWSTR ClassText, UsedBy; } kWindowsConsumers[] = {
+    { L"{266c72e7-62e8-11d1-ad89-00c04fd8fdff}", L"SELECT * FROM ActiveScriptEventConsumer" },
+    { L"{C7A3A54B-0250-11d3-9CD1-00105A1F4801}", L"SELECT * FROM SMTPEventConsumer" },
+};
+#define WINDOWS_CONSUMERS (sizeof(kWindowsConsumers) / sizeof(kWindowsConsumers[0]))
 
 /*---------------------------------------------------------------------------
   Texts and files.
@@ -220,6 +249,17 @@ static void ForgetPaths(FOUND_PATHS *paths)
     while (paths->Count > 0) SysFreeString(paths->Path[--paths->Count]);
 }
 
+/* Which providers go: those this program serves, or Windows 2000's own consumers. */
+typedef BOOL (*PROVIDER_CHOICE)(LPCWSTR classText);
+
+static BOOL IsWindowsConsumer(LPCWSTR classText)
+{
+    DWORD index;
+    for (index = 0; index < WINDOWS_CONSUMERS && classText != NULL; index++)
+        if (lstrcmpiW(classText, kWindowsConsumers[index].ClassText) == 0) return TRUE;
+    return FALSE;
+}
+
 /* Is a provider's class ("{...}") one this program serves? */
 static BOOL IsOurProvider(LPCWSTR classText)
 {
@@ -234,7 +274,7 @@ static BOOL IsOurProvider(LPCWSTR classText)
     return TRUE;
 }
 
-static HRESULT FindOurProviders(WBEM_SERVICES *services, FOUND_PATHS *ours)
+static HRESULT FindProviders(WBEM_SERVICES *services, PROVIDER_CHOICE isChosen, FOUND_PATHS *ours)
 {
     WBEM_ENUMERATOR *found;
     WBEM_OBJECT *provider;
@@ -242,7 +282,7 @@ static HRESULT FindOurProviders(WBEM_SERVICES *services, FOUND_PATHS *ours)
     if (EXWMI_FAILED(result)) return result;
     while (ours->Count < FOUND_AT_MOST && (provider = NextFound(found)) != NULL) {
         BSTR classText = TextOf(provider, L"CLSID"), path = TextOf(provider, L"__RELPATH");
-        if (path != NULL && IsOurProvider(classText)) ours->Path[ours->Count++] = path;
+        if (path != NULL && isChosen(classText)) ours->Path[ours->Count++] = path;
         else SysFreeString(path);
         SysFreeString(classText);
         provider->Methods->Release(provider);
@@ -279,8 +319,8 @@ static HRESULT FindRegistrations(WBEM_SERVICES *services, const FOUND_PATHS *our
     return S_OK_;
 }
 
-/* The providers of ours in a namespace, with everything registered for them. */
-static HRESULT RemoveProviders(LPCWSTR namespacePath)
+/* The chosen providers in a namespace go, with everything registered for them. */
+static HRESULT RemoveProviders(LPCWSTR namespacePath, PROVIDER_CHOICE isChosen)
 {
     static FOUND_PATHS ours, registrations;
     WBEM_SERVICES *services;
@@ -288,7 +328,7 @@ static HRESULT RemoveProviders(LPCWSTR namespacePath)
     HRESULT result = Connect(namespacePath, &services), deleted;
     if (result == WBEM_E_INVALID_NAMESPACE_) return S_OK_;
     if (EXWMI_FAILED(result)) return result;
-    result = FindOurProviders(services, &ours);
+    result = FindProviders(services, isChosen, &ours);
     if (EXWMI_SUCCEEDED(result) && ours.Count != 0) result = FindRegistrations(services, &ours, &registrations);
     for (index = 0; index < registrations.Count; index++) {
         deleted = DeleteInstance(services, registrations.Path[index]);
@@ -321,43 +361,91 @@ static BOOL AnythingFound(LPCWSTR namespacePath, LPCWSTR query)
 }
 
 /*---------------------------------------------------------------------------
-  The namespace of subscriptions, which Windows 2000 does not have.
+  The namespaces Windows 2000 does not have (kAddedNamespaces).
 ---------------------------------------------------------------------------*/
-static BOOL SubscriptionsExist(void)
+/* Its path in "root" as an instance: __Namespace.Name="cli". */
+static BOOL PathOfNamespace(DWORD index, WCHAR *path)
 {
-    return AnythingFound(kRootNamespace, L"SELECT * FROM __Namespace WHERE Name=\"subscription\"");
+    path[0] = 0;
+    return Append(path, L"__Namespace.Name=\"") && Append(path, kAddedNamespaces[index].Name) && Append(path, L"\"");
 }
 
-static void RememberCreatedNamespace(void)
+static BOOL NamespaceExists(DWORD index)
+{
+    WCHAR query[PATH_CHARACTERS];
+    query[0] = 0;
+    return Append(query, L"SELECT * FROM __Namespace WHERE Name=\"") && Append(query, kAddedNamespaces[index].Name) &&
+           Append(query, L"\"") && AnythingFound(kRootNamespace, query);
+}
+
+/* The value that says a namespace was not there before ours. */
+static BOOL CreatedNamespaceValue(DWORD index, WCHAR *valueName)
+{
+    valueName[0] = 0;
+    return Append(valueName, kCreatedNamespace) && Append(valueName, kAddedNamespaces[index].Name);
+}
+
+/* Before the class files are compiled: what is not there yet will be ours. */
+static void RememberMissingNamespaces(void)
 {
     static const DWORD created = 1;
+    WCHAR valueName[PATH_CHARACTERS];
+    DWORD index;
     HKEY key;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, g_providersKey, 0, KEY_SET_VALUE_, &key) != 0) return;
-    RegSetValueExW(key, kCreatedNamespaceValue, 0, REG_DWORD_, (const BYTE *)&created, sizeof(created));
+    for (index = 0; index < ADDED_NAMESPACES; index++)
+        if (!NamespaceExists(index) && CreatedNamespaceValue(index, valueName))
+            RegSetValueExW(key, valueName, 0, REG_DWORD_, (const BYTE *)&created, sizeof(created));
     RegCloseKey(key);
 }
 
-static BOOL WasNamespaceCreated(void)
+static BOOL WasNamespaceCreated(DWORD index)
 {
+    WCHAR valueName[PATH_CHARACTERS];
     DWORD created = 0, type = 0, bytes = sizeof(created);
     HKEY key;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, g_providersKey, 0, KEY_QUERY_VALUE_, &key) != 0) return FALSE;
-    if (RegQueryValueExW(key, kCreatedNamespaceValue, NULL, &type, (BYTE *)&created, &bytes) != 0 || type != REG_DWORD_) created = 0;
+    if (!CreatedNamespaceValue(index, valueName) ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE_, g_providersKey, 0, KEY_QUERY_VALUE_, &key) != 0) return FALSE;
+    if (RegQueryValueExW(key, valueName, NULL, &type, (BYTE *)&created, &bytes) != 0 || type != REG_DWORD_) created = 0;
     RegCloseKey(key);
     return created != 0;
 }
 
-static HRESULT RemoveCreatedNamespace(void)
+static BOOL IsNamespaceUsed(DWORD index)
 {
+    WCHAR namespacePath[PATH_CHARACTERS];
+    DWORD query;
+    namespacePath[0] = 0;
+    if (!Append(namespacePath, L"root\\") || !Append(namespacePath, kAddedNamespaces[index].Name)) return TRUE;
+    for (query = 0; query < 2 && kAddedNamespaces[index].KeptBy[query] != NULL; query++)
+        if (AnythingFound(namespacePath, kAddedNamespaces[index].KeptBy[query])) return TRUE;
+    return FALSE;
+}
+
+static HRESULT RemoveCreatedNamespaces(void)
+{
+    WCHAR path[PATH_CHARACTERS];
     WBEM_SERVICES *root;
-    HRESULT result;
-    if (!WasNamespaceCreated() || AnythingFound(kSubscriptions, L"SELECT * FROM __EventFilter") ||
-        AnythingFound(kSubscriptions, L"SELECT * FROM __TimerInstruction")) return S_OK_;
-    result = Connect(kRootNamespace, &root);
+    HRESULT result = Connect(kRootNamespace, &root), step;
+    DWORD index;
     if (EXWMI_FAILED(result)) return result;
-    result = DeleteInstance(root, kSubscriptionsPath);
+    for (index = 0; index < ADDED_NAMESPACES; index++) {
+        if (!WasNamespaceCreated(index) || IsNamespaceUsed(index) || !PathOfNamespace(index, path)) continue;
+        step = DeleteInstance(root, path);
+        if (EXWMI_FAILED(step)) result = step;
+    }
     root->Methods->Release(root);
     return result;
+}
+
+/* Whether somebody has set up one of Windows 2000's own consumers. */
+static BOOL AreWindowsConsumersUsed(void)
+{
+    DWORD place, consumer;
+    for (place = 0; place < PROVIDER_NAMESPACES; place++)
+        for (consumer = 0; consumer < WINDOWS_CONSUMERS; consumer++)
+            if (AnythingFound(kProviderNamespaces[place], kWindowsConsumers[consumer].UsedBy)) return TRUE;
+    return FALSE;
 }
 
 /*---------------------------------------------------------------------------
@@ -375,6 +463,18 @@ static BOOL BeginsWith(LPCWSTR text, LPCWSTR beginning)
     return lstrcmpiW(head, beginning) == 0;
 }
 
+/* Is a file of the list one of ours: in the folder of the class files, or one
+   that wmic.exe compiles? */
+static BOOL IsOurClassFile(LPCWSTR listed, LPCWSTR classFolder)
+{
+    WCHAR path[PATH_CHARACTERS];
+    DWORD index;
+    if (BeginsWith(listed, classFolder)) return TRUE;
+    for (index = 0; index < WMIC_CLASS_FILES; index++)
+        if (WmiFolder(path) && Append(path, kWmicClassFiles[index]) && lstrcmpiW(listed, path) == 0) return TRUE;
+    return FALSE;
+}
+
 static void TakeOurFilesOffTheList(void)
 {
     WCHAR folder[PATH_CHARACTERS];
@@ -388,7 +488,7 @@ static void TakeOurFilesOffTheList(void)
         kept = list;
         for (entry = list; *entry != 0; ) {
             DWORD length = TextLength(entry) + 1, index;
-            if (!BeginsWith(entry, folder)) {
+            if (!IsOurClassFile(entry, folder)) {
                 for (index = 0; index < length; index++) kept[index] = entry[index];
                 kept += length;
             }
@@ -410,7 +510,7 @@ HRESULT RegisterClasses(void)
     MOF_COMPILER *compiler;
     WCHAR *files = NULL, *name;
     DWORD characters = 0;
-    HRESULT result;
+    HRESULT result, step;
     HKEY key;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, g_providersKey, 0, KEY_QUERY_VALUE_, &key) == 0) {
@@ -420,18 +520,42 @@ HRESULT RegisterClasses(void)
     if (files == NULL) return HRESULT_OF_ERROR(ERROR_FILE_NOT_FOUND_);
     result = OpenCompiler(&compiler);
     if (EXWMI_SUCCEEDED(result)) {
-        if (!SubscriptionsExist()) RememberCreatedNamespace();
-        for (name = files; *name != 0 && EXWMI_SUCCEEDED(result); name += TextLength(name) + 1)
-            result = ClassFolder(path) && Append(path, name) ? CompileClassFile(compiler, path, COMPILER_ADDS_TO_LIST) : E_POINTER_;
+        RememberMissingNamespaces();
+        for (name = files; *name != 0; name += TextLength(name) + 1) {
+            step = ClassFolder(path) && Append(path, name) ? CompileClassFile(compiler, path, COMPILER_ADDS_TO_LIST) : E_POINTER_;
+            if (EXWMI_FAILED(step) && EXWMI_SUCCEEDED(result)) result = step;       /* the first failure is told */
+        }
         compiler->Methods->Release(compiler);
     }
     HeapFree(GetProcessHeap(), 0, files);
     return result;
 }
 
+/* One of the files that delete classes. (Where a namespace was never made there is
+   nothing to delete.) */
+static HRESULT CompileRemovalFile(MOF_COMPILER *compiler, LPCWSTR name)
+{
+    WCHAR path[PATH_CHARACTERS];
+    HRESULT result = ClassFolder(path) && Append(path, name) ? CompileClassFile(compiler, path, COMPILER_DOES_NOT_ADD_TO_LIST)
+                                                             : E_POINTER_;
+    return result == WBEM_E_INVALID_NAMESPACE_ ? S_OK_ : result;
+}
+
+/* Some providers and their classes, wherever ours are registered. */
+static HRESULT RemoveFromDatabase(MOF_COMPILER *compiler, PROVIDER_CHOICE isChosen, LPCWSTR removalFile)
+{
+    HRESULT result = S_OK_, step;
+    DWORD index;
+    for (index = 0; index < PROVIDER_NAMESPACES; index++) {
+        step = RemoveProviders(kProviderNamespaces[index], isChosen);
+        if (EXWMI_FAILED(step)) result = step;
+    }
+    step = CompileRemovalFile(compiler, removalFile);
+    return EXWMI_FAILED(step) ? step : result;
+}
+
 HRESULT UnregisterClasses(void)
 {
-    static const LPCWSTR namespaces[] = { L"root\\cimv2", kSubscriptions };
     static const LPCWSTR windowsFiles[] = { L"cimwin32.mof", L"cimwin32.mfl" };
     WCHAR path[PATH_CHARACTERS];
     MOF_COMPILER *compiler;
@@ -439,15 +563,11 @@ HRESULT UnregisterClasses(void)
     DWORD index;
 
     TakeOurFilesOffTheList();
-    for (index = 0; index < sizeof(namespaces) / sizeof(namespaces[0]); index++) {
-        step = RemoveProviders(namespaces[index]);
-        if (EXWMI_FAILED(step)) result = step;
-    }
     step = OpenCompiler(&compiler);
     if (EXWMI_FAILED(step)) return step;
-    step = ClassFolder(path) && Append(path, kRemovalFile) ? CompileClassFile(compiler, path, COMPILER_DOES_NOT_ADD_TO_LIST) : E_POINTER_;
-    /* (a namespace that was never made has nothing to delete) */
-    if (EXWMI_FAILED(step) && step != WBEM_E_INVALID_NAMESPACE_) result = step;
+    if (!AreWindowsConsumersUsed()) result = RemoveFromDatabase(compiler, IsWindowsConsumer, kConsumerRemovalFile);
+    step = RemoveFromDatabase(compiler, IsOurProvider, kRemovalFile);
+    if (EXWMI_FAILED(step)) result = step;
     for (index = 0; index < sizeof(windowsFiles) / sizeof(windowsFiles[0]); index++) {
         if (!WmiFolder(path) || !Append(path, windowsFiles[index])) continue;
         step = CompileClassFile(compiler, path, COMPILER_DOES_NOT_ADD_TO_LIST);
@@ -455,6 +575,6 @@ HRESULT UnregisterClasses(void)
         if (EXWMI_FAILED(step) && (index == 0 || step != HRESULT_OF_ERROR(ERROR_FILE_NOT_FOUND_))) result = step;
     }
     compiler->Methods->Release(compiler);
-    step = RemoveCreatedNamespace();
+    step = RemoveCreatedNamespaces();
     return EXWMI_FAILED(step) ? step : result;
 }

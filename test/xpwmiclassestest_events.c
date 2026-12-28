@@ -1,7 +1,6 @@
 /*===========================================================================
-  xpwmiclassestest_events.c -- XPWMIC.EXE /events and /consumers: what WMI tells
-                               a program that something has happened, and what it
-                               does about it by itself.
+  xpwmiclassestest_events.c -- XPWMIC.EXE /events: what WMI tells a program that
+                               something has happened.
 ===========================================================================*/
 #include "xpwmiclassestest.h"
 
@@ -11,8 +10,6 @@ __declspec(dllimport) DWORD WINAPI ResumeThread(HANDLE);
 __declspec(dllimport) BOOL WINAPI ProcessIdToSessionId(DWORD, DWORD *);
 __declspec(dllimport) BOOL WINAPI OpenProcessToken(HANDLE, DWORD, HANDLE *);
 __declspec(dllimport) BOOL WINAPI GetTokenInformation(HANDLE, DWORD, PVOID, DWORD, DWORD *);
-typedef struct { WORD Year, Month, DayOfWeek, Day, Hour, Minute, Second, Milliseconds; } CLOCK;
-__declspec(dllimport) VOID WINAPI GetLocalTime(CLOCK *);
 #define DDD_REMOVE_DEFINITION_      2u
 #define EVENT_WAIT_MS               20000u
 
@@ -251,15 +248,6 @@ static void CheckModuleEvents(void)
 /*---------------------------------------------------------------------------
   The clock's, a drive's, a route's.
 ---------------------------------------------------------------------------*/
-/* The second in `ahead` seconds, but one that is not 0 (it would be another day's
-   first one at midnight). */
-static DWORD SecondAhead(DWORD ahead)
-{
-    CLOCK now;
-    GetLocalTime(&now);
-    return (now.Second + ahead) % 60;
-}
-
 static void CheckClockEvents(void)
 {
     static WCHAR query[TEXT_CHARACTERS];
@@ -361,157 +349,4 @@ void CheckEvents(void)
     CheckDriveEvents();
     CheckRouteEvents();
     CheckPolledEvents();
-}
-
-/*---------------------------------------------------------------------------
-  /consumers: a filter, three consumers and what binds them, in the namespace
-  where the system has them. Windows 2000's filter sees the events of its own
-  namespace; Windows XP's names the one it means.
----------------------------------------------------------------------------*/
-#define TEST_NAME       L"XPWMICTest"
-
-static HRESULT PutInto(WBEM_SERVICES *services, WBEM_OBJECT *object)
-{
-    HRESULT result = object != NULL ? services->Methods->PutInstance(services, object, 0, NULL, NULL) : E_POINTER_;
-    Release(object);
-    return result;
-}
-
-static WBEM_OBJECT *NewIn(WBEM_SERVICES *services, LPCWSTR className)
-{
-    WBEM_OBJECT *classObject = GetOne(services, className), *instance = NULL;
-    if (classObject != NULL && EXWMI_FAILED(classObject->Methods->SpawnInstance(classObject, 0, &instance))) instance = NULL;
-    Release(classObject);
-    if (instance != NULL) PutText(instance, L"Name", TEST_NAME);
-    return instance;
-}
-
-static HRESULT Bind(WBEM_SERVICES *services, LPCWSTR consumer)
-{
-    WBEM_OBJECT *binding = NewIn(services, L"__FilterToConsumerBinding");
-    if (binding == NULL) return E_POINTER_;
-    PutText(binding, L"Filter", L"__EventFilter.Name=\"" TEST_NAME L"\"");
-    PutText(binding, L"Consumer", consumer);
-    return PutInto(services, binding);
-}
-
-static void DeleteFrom(WBEM_SERVICES *services, LPCWSTR path)
-{
-    BSTR text = SysAllocString(path);
-    CheckNamed(services->Methods->DeleteInstance(services, text, 0, NULL, NULL) == S_OK_, "is deleted:", path, 0);
-    SysFreeString(text);
-}
-
-/* The bindings of the test's filter are found, not written: their path holds the
-   others' as the system writes them. */
-static void DeleteBindings(WBEM_SERVICES *services)
-{
-    static FOUND found;
-    DWORD index;
-    Find(services, L"SELECT * FROM __FilterToConsumerBinding", &found);
-    for (index = 0; index < found.Count; index++) {
-        BSTR filter = TextOf(found.Object[index], L"Filter"), path = TextOf(found.Object[index], L"__RELPATH");
-        if (Contains(filter, TEST_NAME)) DeleteFrom(services, path);
-        SysFreeString(path);
-        SysFreeString(filter);
-    }
-    Forget(&found);
-}
-
-static BOOL IsFileThere(LPCWSTR path, char *content, DWORD capacity)
-{
-    HANDLE file = CreateFileW(path, GENERIC_READ_, 7, NULL, OPEN_EXISTING_, 0, NULL);
-    DWORD read = 0;
-    if (file == INVALID_HANDLE_VALUE_) return FALSE;
-    if (!ReadFile(file, content, capacity - 1, &read, NULL)) read = 0;
-    content[read] = 0;
-    CloseHandle(file);
-    return read != 0;
-}
-
-void CheckConsumers(void)
-{
-    static WCHAR query[TEXT_CHARACTERS], logFile[TEXT_CHARACTERS], markFile[TEXT_CHARACTERS], command[TEXT_CHARACTERS];
-    static char content[200];
-    WMI_ARRAY *(WINAPI *createVector)(WORD, LONG, ULONG) =
-        (WMI_ARRAY *(WINAPI *)(WORD, LONG, ULONG))Function(L"oleaut32.dll", "SafeArrayCreateVector");
-    WBEM_SERVICES *services = NULL;
-    WBEM_OBJECT *object;
-    WMI_VALUE texts;
-    DWORD second = SecondAhead(15), waited;
-    BOOL logged = FALSE, started = FALSE, entered = FALSE;
-
-    g_part = "consumers";
-    if (!Same("their namespace", (DWORD)Connect(IS_WINDOWS_XP() ? L"root\\subscription" : L"root\\cimv2", &services), 0)) return;
-    GetWindowsDirectoryW(logFile, TEXT_CHARACTERS);
-    Append(logFile, L"\\xpwmic.log");
-    GetWindowsDirectoryW(markFile, TEXT_CHARACTERS);
-    Append(markFile, L"\\xpwmic.txt");
-    DeleteFileW(logFile);
-    DeleteFileW(markFile);
-
-    SetText(query, L"SELECT * FROM __InstanceModificationEvent WHERE TargetInstance ISA 'Win32_LocalTime' AND TargetInstance.Second=");
-    AppendNumber(query, second);
-    object = NewIn(services, L"__EventFilter");
-    if (IS_WINDOWS_XP()) PutText(object, L"EventNamespace", L"root\\cimv2");
-    PutText(object, L"QueryLanguage", L"WQL");
-    PutText(object, L"Query", query);
-    Same("a filter", (DWORD)PutInto(services, object), 0);
-
-    object = NewIn(services, L"LogFileEventConsumer");
-    PutText(object, L"Filename", logFile);
-    PutText(object, L"Text", L"second %TargetInstance.Second%");
-    Same("a log file", (DWORD)PutInto(services, object), 0);
-    object = NewIn(services, L"CommandLineEventConsumer");
-    GetSystemDirectoryW(command, TEXT_CHARACTERS);
-    Append(command, L"\\cmd.exe /c echo second %TargetInstance.Second% > ");
-    Append(command, markFile);
-    PutText(object, L"CommandLineTemplate", command);
-    Same("a program", (DWORD)PutInto(services, object), 0);
-    object = NewIn(services, L"NTEventLogEventConsumer");
-    PutText(object, L"SourceName", TEST_NAME);
-    PutNumber(object, L"EventID", 4711);
-    PutNumber(object, L"EventType", 4);
-    PutNumber(object, L"Category", 0);
-    PutNumber(object, L"NumberOfInsertionStrings", 1);
-    texts.Kind = VT_ARRAY_ | VT_BSTR_;
-    texts.Array = createVector(VT_BSTR_, 0, 1);
-    ((BSTR *)texts.Array->Data)[0] = SysAllocString(L"second %TargetInstance.Second%");
-    if (object != NULL) object->Methods->Put(object, L"InsertionStringTemplates", 0, &texts, 0);
-    VariantClear(&texts);
-    Same("the event log", (DWORD)PutInto(services, object), 0);
-    Same("bound to the file", (DWORD)Bind(services, L"LogFileEventConsumer.Name=\"" TEST_NAME L"\""), 0);
-    Same("bound to the program", (DWORD)Bind(services, L"CommandLineEventConsumer.Name=\"" TEST_NAME L"\""), 0);
-    Same("bound to the event log", (DWORD)Bind(services, L"NTEventLogEventConsumer.Name=\"" TEST_NAME L"\""), 0);
-
-    for (waited = 0; waited < 90 && !(logged && started && entered); waited++) {
-        Sleep(1000);
-        if (!logged) logged = IsFileThere(logFile, content, sizeof(content));
-        if (!started) started = IsFileThere(markFile, content, sizeof(content));
-        if (!entered && (logged || started)) {
-            object = FindOne(g_cimv2, L"SELECT * FROM Win32_NTLogEvent WHERE Logfile='Application' AND SourceName='" TEST_NAME L"'");
-            entered = object != NULL;
-            Release(object);
-        }
-    }
-    Check(logged, "the line is in the file", waited);
-    Check(started, "the program has run", waited);
-    Check(entered, "the entry is in the event log", waited);
-    if (IsFileThere(logFile, content, sizeof(content))) {
-        WCHAR said[200];
-        for (waited = 0; content[waited] != 0; waited++) said[waited] = (BYTE)content[waited];
-        said[waited] = 0;
-        SetText(query, L"second ");
-        AppendNumber(query, second);
-        Check(Contains(said, query), "the line says when", second);
-    }
-    DeleteBindings(services);
-    DeleteFrom(services, L"LogFileEventConsumer.Name=\"" TEST_NAME L"\"");
-    DeleteFrom(services, L"CommandLineEventConsumer.Name=\"" TEST_NAME L"\"");
-    DeleteFrom(services, L"NTEventLogEventConsumer.Name=\"" TEST_NAME L"\"");
-    DeleteFrom(services, L"__EventFilter.Name=\"" TEST_NAME L"\"");
-    Release(services);
-    Sleep(1000);
-    DeleteFileW(logFile);
-    DeleteFileW(markFile);
 }

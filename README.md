@@ -272,7 +272,7 @@ Counted from what the installer package ships by `tools/function_inventory.py`
 column above; `--check` tells whether they are current):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1125 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 67 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 34 module DLLs export 1154 functions in all: 901 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
+**1130 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 72 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 35 module DLLs export 1159 functions in all: 906 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -341,6 +341,7 @@ column above; `--check` tells whether they are current):
 | ExWinlogon.dll | 5 | 0 | 5 | 0 | 0 | 0 |
 | ExWsock.dll | 44 | 43 | 0 | 1 | 0 | 0 |
 | uxtheme.dll | 53 | 53 | 0 | 0 | 0 | 0 |
+| wmicookr.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | wmiutils.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 <!-- function-inventory:summary:end -->
 

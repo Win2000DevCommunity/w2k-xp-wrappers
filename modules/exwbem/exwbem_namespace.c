@@ -54,6 +54,11 @@
   done in the service only, where each request has a sink of its own; another
   program may use one for calls to several computers.
 
+  THE PERFORMANCE CLASSES
+  -----------------------
+  A class or an instance that has been written, and a class that has been deleted,
+  is told to exwbem_performance.c, which waits for those of one program.
+
   REGISTRATION
   ------------
   As on Windows XP: the class, and the interface's ProxyStubClsid32, in whose key
@@ -217,22 +222,24 @@ static HRESULT WINAPI ServicesGetObject(WBEM_SERVICES *self, BSTR path, LONG fla
 #define MUST_BE_THERE                 2
 
 /* PutClass, PutInstance and their asynchronous forms have no string. */
-#define METHOD_WITHOUT_A_STRING(method, lastType, lastRule) \
+#define NOBODY(what)                  ((void)0)
+#define METHOD_WITHOUT_A_STRING(method, lastType, lastRule, tell) \
 static HRESULT WINAPI Services##method(WBEM_SERVICES *self, PVOID object, LONG flags, PVOID context, lastType last) \
 { \
     WBEM_SERVICES *generated = ProxyOf(self)->Generated; \
     HRESULT result; \
     if (generated == NULL) return RPC_E_DISCONNECTED_; \
     result = generated->Methods->method(generated, object, flags, context, last); \
+    if (EXWMI_SUCCEEDED(result)) tell(object); \
     return lastRule == IS_SINK ? TakeBackSink(result, last) : result; \
 }
-METHOD_WITHOUT_A_STRING(PutClass,               PVOID *, MAY_BE_NULL)
-METHOD_WITHOUT_A_STRING(PutClassAsync,          PVOID,   IS_SINK)
-METHOD_WITHOUT_A_STRING(PutInstance,            PVOID *, MAY_BE_NULL)
-METHOD_WITHOUT_A_STRING(PutInstanceAsync,       PVOID,   IS_SINK)
+METHOD_WITHOUT_A_STRING(PutClass,               PVOID *, MAY_BE_NULL, ExwbemClassIsWritten)
+METHOD_WITHOUT_A_STRING(PutClassAsync,          PVOID,   IS_SINK,     NOBODY)
+METHOD_WITHOUT_A_STRING(PutInstance,            PVOID *, MAY_BE_NULL, ExwbemInstanceIsWritten)
+METHOD_WITHOUT_A_STRING(PutInstanceAsync,       PVOID,   IS_SINK,     NOBODY)
 
 /* The methods with one string: a class or an object. */
-#define METHOD_WITH_ONE_STRING(method, lastType, lastRule) \
+#define METHOD_WITH_ONE_STRING(method, lastType, lastRule, tell) \
 static HRESULT WINAPI Services##method(WBEM_SERVICES *self, BSTR text, LONG flags, PVOID context, lastType last) \
 { \
     WBEM_SERVICES *generated = ProxyOf(self)->Generated; \
@@ -243,18 +250,19 @@ static HRESULT WINAPI Services##method(WBEM_SERVICES *self, BSTR text, LONG flag
     result = CopyText(text, &copy); \
     if (EXWMI_FAILED(result)) return result; \
     result = generated->Methods->method(generated, copy, flags, context, last); \
+    if (EXWMI_SUCCEEDED(result)) tell(copy); \
     SysFreeString(copy); \
     return lastRule == IS_SINK ? TakeBackSink(result, last) : result; \
 }
-METHOD_WITH_ONE_STRING(GetObjectAsync,          PVOID,   IS_SINK)
-METHOD_WITH_ONE_STRING(DeleteClass,             PVOID *, MAY_BE_NULL)
-METHOD_WITH_ONE_STRING(DeleteClassAsync,        PVOID,   IS_SINK)
-METHOD_WITH_ONE_STRING(CreateClassEnum,         PVOID *, MUST_BE_THERE)
-METHOD_WITH_ONE_STRING(CreateClassEnumAsync,    PVOID,   IS_SINK)
-METHOD_WITH_ONE_STRING(DeleteInstance,          PVOID *, MAY_BE_NULL)
-METHOD_WITH_ONE_STRING(DeleteInstanceAsync,     PVOID,   IS_SINK)
-METHOD_WITH_ONE_STRING(CreateInstanceEnum,      PVOID *, MUST_BE_THERE)
-METHOD_WITH_ONE_STRING(CreateInstanceEnumAsync, PVOID,   IS_SINK)
+METHOD_WITH_ONE_STRING(GetObjectAsync,          PVOID,   IS_SINK,       NOBODY)
+METHOD_WITH_ONE_STRING(DeleteClass,             PVOID *, MAY_BE_NULL,   ExwbemClassIsDeleted)
+METHOD_WITH_ONE_STRING(DeleteClassAsync,        PVOID,   IS_SINK,       NOBODY)
+METHOD_WITH_ONE_STRING(CreateClassEnum,         PVOID *, MUST_BE_THERE, NOBODY)
+METHOD_WITH_ONE_STRING(CreateClassEnumAsync,    PVOID,   IS_SINK,       NOBODY)
+METHOD_WITH_ONE_STRING(DeleteInstance,          PVOID *, MAY_BE_NULL,   NOBODY)
+METHOD_WITH_ONE_STRING(DeleteInstanceAsync,     PVOID,   IS_SINK,       NOBODY)
+METHOD_WITH_ONE_STRING(CreateInstanceEnum,      PVOID *, MUST_BE_THERE, NOBODY)
+METHOD_WITH_ONE_STRING(CreateInstanceEnumAsync, PVOID,   IS_SINK,       NOBODY)
 
 /* The four queries: a language and a query. */
 #define METHOD_WITH_A_QUERY(method, lastType, lastRule) \
@@ -482,25 +490,14 @@ static const WCHAR kClassText[] = L"{D68AF00A-29CB-43FA-8504-CE99A996D9EA}";
 static const WCHAR kGeneratedClassText[] = L"{7C857801-7381-11CF-884D-00AA004B2E24}";
 static const WCHAR kPreviousClassValue[] = L"ExWrapperPreviousClass";
 
-static BOOL WriteStringIn(LPCWSTR keyName, LPCWSTR valueName, LPCWSTR text)
-{
-    HKEY key;
-    BOOL written;
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE_, keyName, 0, NULL, REG_OPTION_NON_VOLATILE_, KEY_SET_VALUE_ | KEY_CREATE_SUB_KEY_, NULL,
-                        &key, NULL) != 0) return FALSE;
-    written = ExwbemWriteString(key, valueName, text);
-    RegCloseKey(key);
-    return written;
-}
-
 BOOL ExwbemRegisterNamespaceProxy(LPCWSTR modulePath)
 {
     WCHAR current[MAX_PATH + 1];
     HKEY key;
     BOOL ok;
     /* The class first: the interface must never name one that is not there. */
-    if (!WriteStringIn(kClassKey, NULL, L"Windows XP's proxy of a WMI namespace (ExWrapper)") ||
-        !WriteStringIn(kClassServerKey, NULL, modulePath) || !WriteStringIn(kClassServerKey, L"ThreadingModel", L"Both"))
+    if (!ExwbemWriteStringIn(kClassKey, NULL, L"Windows XP's proxy of a WMI namespace (ExWrapper)") ||
+        !ExwbemWriteStringIn(kClassServerKey, NULL, modulePath) || !ExwbemWriteStringIn(kClassServerKey, L"ThreadingModel", L"Both"))
         return FALSE;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kInterfaceKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0) return FALSE;
     ok = TRUE;

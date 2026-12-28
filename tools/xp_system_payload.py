@@ -176,6 +176,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mof_statements                                                        # noqa: E402
@@ -238,10 +239,14 @@ PAYLOAD = (
 
 VS_FIXEDFILEINFO_SIGNATURE = 0xFEEF04BD
 
-# A compiled HTML help file (.chm) starts with this signature.
-# How a file of WMI classes (MOF) stands in a payload table in place of a version.
+# A file without a version is checked by its contents. In a payload table one of
+# these stands in place of the version: a file of WMI classes (MOF), any other MOF
+# file, an XML file (a style sheet is one, too), and None for a compiled HTML help
+# file.
 CLASS_FILE = "classes"
-CHM_SIGNATURE = b"ITSF"
+MOF_FILE = "MOF"
+XML_FILE = "XML"
+CHM_SIGNATURE = b"ITSF"                 # a help file's first bytes
 
 
 def file_version(data):
@@ -269,22 +274,28 @@ def dotted(version):
 def check_payload_file(data, name, version_prefix):
     """Refuse a file from the wrong place or the wrong release; returns the
     text that describes the accepted one. A program or library must be an x86
-    PE image whose fixed file version starts with `version_prefix`; a help file
-    (`version_prefix` None) must be a compiled HTML help file, a file of WMI
-    classes (CLASS_FILE) one that can be read as such."""
+    PE image whose fixed file version starts with `version_prefix`; one without
+    a version must be what stands there instead (CLASS_FILE and its like)."""
     if version_prefix is None:
         if not data.startswith(CHM_SIGNATURE):
             raise PayloadError("%s is not a compiled HTML help file" % name)
         return "help"
-    if version_prefix == CLASS_FILE:
+    if version_prefix == XML_FILE:
         try:
-            classes = {statement.name.lower() for statement in mof_statements.parse(mof_statements.decode(data))
-                       if statement.kind == "class"}
+            xml.etree.ElementTree.fromstring(data)
+        except xml.etree.ElementTree.ParseError as error:
+            raise PayloadError("%s is not an XML file: %s" % (name, error))
+        return XML_FILE
+    if version_prefix in (CLASS_FILE, MOF_FILE):
+        try:
+            statements = mof_statements.parse(mof_statements.decode(data))
         except (mof_statements.MofError, UnicodeDecodeError) as error:
-            raise PayloadError("%s is not a file of WMI classes: %s" % (name, error))
-        if not classes:
+            raise PayloadError("%s is not a MOF file: %s" % (name, error))
+        classes = {statement.name.lower() for statement in statements if statement.kind == "class"}
+        instances = [statement for statement in statements if statement.kind == "instance"]
+        if not classes and (version_prefix == CLASS_FILE or not instances):
             raise PayloadError("%s describes no WMI class" % name)
-        return "%d classes" % len(classes)
+        return "%d classes, %d instances" % (len(classes), len(instances))
     check_file(data, ("image",), name)
     version = file_version(data)
     if version is None or version[:len(version_prefix)] != version_prefix:
@@ -303,9 +314,20 @@ def read_from_folder(folder, name, compressed_name):
     return None
 
 
+def folder_below(folder, steps):
+    """The folder a path leads to from `folder`, whatever the case of its names
+    (".." is the one above); None when there is none."""
+    for step in steps:
+        folder = os.path.dirname(os.path.abspath(folder)) if step == ".." else find_case_insensitive(folder, step)
+        if folder is None or not os.path.isdir(folder):
+            return None
+    return folder
+
+
 def collect(source, workspace, payload=PAYLOAD):
     """Read every file of `payload` (a table like PAYLOAD) from SOURCE; returns
-    {name: (bytes, description)} and where from."""
+    {name: (bytes, description)} and where from. A name with a path says where
+    an installed Windows XP has the file, seen from its system32 folder."""
     if os.path.isfile(source):
         if not shutil.which("7z"):
             raise PayloadError("reading a CD image needs 7z (p7zip)")
@@ -322,13 +344,13 @@ def collect(source, workspace, payload=PAYLOAD):
     files = {}
     for name, compressed_name, version_prefix in payload:
         data = None
-        base_name = name.split("/")[-1]                 # a driver's file name on the media
+        base_name = name.split("/")[-1]
         for folder in folders:
             data = read_from_folder(folder, base_name, compressed_name)
-            if data is None and "/" in name:            # an installed system32: its drivers or wbem folder
-                subfolder = find_case_insensitive(folder, name.split("/")[0])
-                if subfolder is not None:
-                    data = read_from_folder(subfolder, base_name, compressed_name)
+            if data is None and "/" in name:            # an installed system32
+                other_folder = folder_below(folder, name.split("/")[:-1])
+                if other_folder is not None:
+                    data = read_from_folder(other_folder, base_name, compressed_name)
             if data is not None:
                 break
         if data is None:

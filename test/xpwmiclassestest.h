@@ -180,6 +180,11 @@ void AllowPrivilege(LPCWSTR name);
 /* This program started once more with other switches. */
 HANDLE StartSelf(LPCWSTR arguments, DWORD *processId);
 
+/* The clock, and which second it will show in `ahead` seconds. */
+typedef struct { WORD Year, Month, DayOfWeek, Day, Hour, Minute, Second, Milliseconds; } CLOCK;
+__declspec(dllimport) VOID WINAPI GetLocalTime(CLOCK *);
+DWORD SecondAhead(DWORD ahead);
+
 /*---------------------------------------------------------------------------
   The parts.
 ---------------------------------------------------------------------------*/
@@ -191,8 +196,10 @@ void CheckUsers(void);
 void CheckAsUser(void);                         /* "/asuser": /users runs the program as an ordinary user */
 void CheckMethods(void);                        /* xpwmiclassestest_methods.c */
 void CheckEvents(void);                         /* xpwmiclassestest_events.c  */
-void CheckConsumers(void);
 void ListenAndShow(DWORD seconds, LPCWSTR query);
+void CheckConsumers(void);                      /* xpwmiclassestest_consumers.c */
+void CheckTriggers(void);
+void CheckPerformance(void);                    /* xpwmiclassestest_performance.c */
 void CheckUnderStress(DWORD seconds);           /* xpwmiclassestest_stress.c  */
 
 #endif /* XPWMICLASSESTEST_H */

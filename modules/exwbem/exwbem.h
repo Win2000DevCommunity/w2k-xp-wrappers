@@ -1,7 +1,9 @@
 /*===========================================================================
   exwbem.h -- what the source files of ExWbem.dll share:
-                exwbem.c            WMI's locator, the module, its registration
-                exwbem_namespace.c  Windows XP's proxy of a WMI namespace
+                exwbem.c              WMI's locator, the module, its registration
+                exwbem_namespace.c    Windows XP's proxy of a WMI namespace
+                exwbem_performance.c  when the formatted performance classes are made
+                exwbem_text.c         Windows XP's WMI objects as text
 ===========================================================================*/
 #ifndef EXWBEM_H
 #define EXWBEM_H
@@ -43,6 +45,7 @@ extern HMODULE         g_module;
 extern LONG volatile   g_liveObjects;           /* what DllCanUnloadNow looks at */
 extern const EXWMI_GUID kIidUnknown;
 BOOL ExwbemWriteString(HKEY key, LPCWSTR valueName, LPCWSTR text);
+BOOL ExwbemWriteStringIn(LPCWSTR keyName, LPCWSTR valueName, LPCWSTR text);     /* the key is made when it is missing */
 /* A string value into `text` (MAX_PATH + 1 characters), a REG_EXPAND_SZ expanded;
    FALSE when it is missing, empty, of another type or too long. */
 BOOL ExwbemReadString(HKEY key, LPCWSTR valueName, LPWSTR text);
@@ -55,5 +58,19 @@ extern const EXWMI_GUID kClsidNamespaceProxy;
 HRESULT ExwbemGetNamespaceProxyFactory(const EXWMI_GUID *interfaceId, PVOID *object);
 BOOL    ExwbemRegisterNamespaceProxy(LPCWSTR modulePath);
 BOOL    ExwbemUnregisterNamespaceProxy(void);
+
+/* exwbem_text.c */
+extern const EXWMI_GUID kClsidObjectText, kClsidObjectFactory;
+HRESULT ExwbemMakeObjectText(const EXWMI_GUID *interfaceId, PVOID *object);
+HRESULT ExwbemMakeObjectFactory(const EXWMI_GUID *interfaceId, PVOID *object);
+BOOL    ExwbemRegisterObjectText(LPCWSTR modulePath);
+void    ExwbemUnregisterObjectText(void);
+
+/* exwbem_performance.c: what the proxy tells it, each after a call that has
+   succeeded. They do nothing but in the program that writes the performance
+   classes. */
+void ExwbemClassIsWritten(PVOID classObject);
+void ExwbemClassIsDeleted(LPCWSTR className);
+void ExwbemInstanceIsWritten(PVOID instance);
 
 #endif /* EXWBEM_H */

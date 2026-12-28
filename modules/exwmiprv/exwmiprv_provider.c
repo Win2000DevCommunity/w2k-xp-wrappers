@@ -42,7 +42,8 @@
   A thread that has taken an identity by itself keeps it for the call. The object
   the service gets for a provider hands every interface of the provider out as it
   is, but for IWbemProviderInit, whose Initialize puts the namespace's stand-in in
-  place, and an event provider's two (exwmiprv_events.c).
+  place, IWbemServices, for the answers (exwmiprv_answers.c), and an event
+  provider's two (exwmiprv_events.c).
 ===========================================================================*/
 #include "exwmiprv.h"
 
@@ -321,6 +322,7 @@ static PVOID StandInFor(HOSTED_PROVIDER *hosted, const EXWMI_GUID *interfaceId)
 {
     if (ExWmiSameGuid(interfaceId, &kIidUnknown)) return &hosted->Identity;
     if (hosted->ProviderInit != NULL && ExWmiSameGuid(interfaceId, &kIidWbemProviderInit)) return &hosted->Init;
+    if (hosted->ProviderServices != NULL && ExWmiSameGuid(interfaceId, &kIidWbemServices)) return &hosted->Requests;
     if (hosted->ProviderEvents != NULL && ExWmiSameGuid(interfaceId, &kIidEventProvider)) return &hosted->Events;
     if (hosted->ProviderEvents != NULL && ExWmiSameGuid(interfaceId, &kIidEventQuerySink)) return &hosted->Queries;
     return NULL;
@@ -349,6 +351,7 @@ static ULONG WINAPI ProviderRelease(COM_UNKNOWN *self)
         if (hosted->Namespace != NULL) hosted->Namespace->IsOver = TRUE;
         if (hosted->ProviderQueries != NULL) hosted->ProviderQueries->Methods->Release(hosted->ProviderQueries);
         if (hosted->ProviderEvents != NULL) hosted->ProviderEvents->Methods->Release(hosted->ProviderEvents);
+        if (hosted->ProviderServices != NULL) hosted->ProviderServices->Methods->Release(hosted->ProviderServices);
         if (hosted->ProviderInit != NULL) hosted->ProviderInit->Methods->Release(hosted->ProviderInit);
         hosted->Provider->Methods->Release(hosted->Provider);
         if (hosted->Audience != NULL) ReleaseAudience(hosted->Audience);
@@ -360,7 +363,6 @@ static ULONG WINAPI ProviderRelease(COM_UNKNOWN *self)
 }
 
 /* IUnknown of each interface that has a stand-in: that of the whole object. */
-#define HOSTED_OF(field, self) ((HOSTED_PROVIDER *)((BYTE *)(self) - __builtin_offsetof(HOSTED_PROVIDER, field)))
 #define UNKNOWN_OF_INTERFACE(type, field) \
 static HRESULT WINAPI field##QueryInterface(type *self, const EXWMI_GUID *interfaceId, PVOID *object) \
 { \
@@ -433,10 +435,12 @@ HRESULT WrapProvider(COM_UNKNOWN *provider, const EXWMI_GUID *interfaceId, PVOID
     hosted->Init.Methods = &kInitMethods;
     hosted->Events.Methods = &kEventsMethods;
     hosted->Queries.Methods = &kQueriesMethods;
+    hosted->Requests.Methods = &g_requestMethods;
     hosted->References = 1;
     hosted->Provider = provider;
     provider->Methods->AddRef(provider);
     hosted->ProviderInit = (PROVIDER_INIT *)OwnInterface(provider, &kIidWbemProviderInit);
+    hosted->ProviderServices = (WBEM_SERVICES *)OwnInterface(provider, &kIidWbemServices);
     hosted->ProviderEvents = (WBEM_EVENT_PROVIDER *)OwnInterface(provider, &kIidEventProvider);
     InterlockedIncrement(&g_providersAlive);
     if (hosted->ProviderEvents != NULL) {

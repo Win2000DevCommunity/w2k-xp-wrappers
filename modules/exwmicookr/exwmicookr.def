@@ -1,0 +1,15 @@
+;============================================================================
+; exwmicookr.def -- exports of wmicookr.dll, Windows XP's provider of the
+; formatted performance data (HiPerfCooker_v1) for Windows 2000. An in-process
+; COM server in system32\wbem: the four standard entry points, kept PRIVATE
+; (out of the import library) as COM servers do, since callers reach them only
+; through COM or GetProcAddress, and one that ExWbem.dll asks for in the same way:
+; it makes the classes (exwmicookr_maker.c).
+;============================================================================
+LIBRARY wmicookr.dll
+EXPORTS
+    DllCanUnloadNow         PRIVATE
+    DllGetClassObject       PRIVATE
+    DllRegisterServer       PRIVATE
+    DllUnregisterServer     PRIVATE
+    ExMakeFormattedClasses  PRIVATE

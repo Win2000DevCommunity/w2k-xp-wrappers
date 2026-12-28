@@ -55,6 +55,8 @@
       media carries them, with the providers that serve them and ExWmiPrv.exe,
       the process they run in -> system32\wbem\xp and system32\wbem
       (Section 10p).
+    * Windows XP's performance counters of the logical disks: Windows 2000's
+      own counting driver above the volumes, too (Section 10q).
     * Windows Installer 4.5: the installer LAUNCHES the separate Microsoft
       redistributable (shipped alongside, not merged into our files) under the
       version spoof and waits for it, then verifies msi.dll really became 4.5.
@@ -5327,6 +5329,9 @@ static void RemoveSessionNotifications(void)
 #ifndef ERROR_MORE_DATA
 #define ERROR_MORE_DATA            234L
 #endif
+#ifndef ERROR_FILE_NOT_FOUND
+#define ERROR_FILE_NOT_FOUND       2L
+#endif
 
 /* "LogonServiceOrder" in the install record: the settings made here. */
 #define LOGON_ORDER_GROUP_SET       0x01u    /* SamSs: Group                       */
@@ -5339,100 +5344,130 @@ static void RemoveSessionNotifications(void)
 
 static DWORD ReadHklmDword(const WCHAR *subKey, const WCHAR *name);      /* Section 10i, below */
 
-/* The service controller's group list in memory, with room for one name more. */
+/* A list of texts of the registry (REG_MULTI_SZ) in memory, with room for one
+   entry more. Entries are compared without regard to case. */
 typedef struct {
-    HKEY   key;
-    WCHAR *text;                             /* strings, each with its terminator ...  */
-    DWORD  characters;                       /* ... this many, without the final empty one */
-} GROUP_ORDER;
+    HKEY         key;
+    const WCHAR *valueName;
+    WCHAR       *text;                       /* strings, each with its terminator ...  */
+    DWORD        characters;                 /* ... this many, without the final empty one */
+} TEXT_LIST;
+#define TEXT_LIST_ENTRY_ROOM       64        /* characters of the one more, with its terminator */
 
-static BOOL OpenGroupOrder(GROUP_ORDER *order)
+/* A value that is missing is an empty list; one of another type is none. */
+static BOOL OpenTextList(TEXT_LIST *list, const WCHAR *keyName, const WCHAR *valueName)
 {
-    DWORD type = 0, bytes = 0, at = 0, length;
-    order->text = 0;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SERVICE_GROUP_ORDER_KEY, 0, KEY_READ | KEY_WRITE, &order->key) != ERROR_SUCCESS)
-        return FALSE;
-    if (RegQueryValueExW(order->key, L"List", 0, &type, 0, &bytes) == ERROR_SUCCESS &&
-        type == REG_MULTI_SZ && bytes >= sizeof(WCHAR)) {
-        order->text = (WCHAR *)VirtualAlloc(0, bytes + sizeof(LOGON_SERVICE_GROUP) + 2 * sizeof(WCHAR),
-                                            MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (order->text != 0 &&
-            RegQueryValueExW(order->key, L"List", 0, &type, (BYTE *)order->text, &bytes) == ERROR_SUCCESS) {
-            /* The memory behind the value is zero, so a list that lacks its
-               end is still read as one. */
-            while (at < bytes / sizeof(WCHAR) && (length = WLen(order->text + at)) != 0) at += length + 1;
-            order->characters = at;
-            return at != 0;
-        }
-        if (order->text != 0) VirtualFree(order->text, 0, MEM_RELEASE);
+    DWORD type = REG_MULTI_SZ, bytes = 0, at = 0, length;
+    LONG found;
+    list->valueName = valueName;
+    list->text = 0;
+    list->characters = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyName, 0, KEY_READ | KEY_WRITE, &list->key) != ERROR_SUCCESS) return FALSE;
+    found = RegQueryValueExW(list->key, valueName, 0, &type, 0, &bytes);
+    if (found != ERROR_SUCCESS) bytes = 0;
+    if ((found == ERROR_SUCCESS && type == REG_MULTI_SZ) || found == ERROR_FILE_NOT_FOUND)
+        list->text = (WCHAR *)VirtualAlloc(0, bytes + (TEXT_LIST_ENTRY_ROOM + 2) * sizeof(WCHAR), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (list->text != 0 && bytes != 0 &&
+        RegQueryValueExW(list->key, valueName, 0, &type, (BYTE *)list->text, &bytes) != ERROR_SUCCESS) {
+        VirtualFree(list->text, 0, MEM_RELEASE);
+        list->text = 0;
     }
-    RegCloseKey(order->key);
-    return FALSE;
+    if (list->text == 0) {
+        RegCloseKey(list->key);
+        return FALSE;
+    }
+    /* The memory behind the value is zero, so a list that lacks its end is
+       still read as one. */
+    while (at < bytes / sizeof(WCHAR) && (length = WLen(list->text + at)) != 0) at += length + 1;
+    list->characters = at;
+    return TRUE;
 }
 
-static void CloseGroupOrder(GROUP_ORDER *order)
+static void CloseTextList(TEXT_LIST *list)
 {
-    VirtualFree(order->text, 0, MEM_RELEASE);
-    RegCloseKey(order->key);
+    VirtualFree(list->text, 0, MEM_RELEASE);
+    RegCloseKey(list->key);
 }
 
-/* Where a group's name begins in the list; FALSE when it is not there. The
-   service controller compares group names without regard to case, too. */
-static BOOL FindGroup(const GROUP_ORDER *order, const WCHAR *group, DWORD *position)
+/* Where an entry begins in the list; FALSE when it is not there. */
+static BOOL FindInTextList(const TEXT_LIST *list, const WCHAR *entry, DWORD *position)
 {
     DWORD at;
-    for (at = 0; at < order->characters; at += WLen(order->text + at) + 1) {
-        if (WSameFileName(order->text + at, group)) { *position = at; return TRUE; }
+    for (at = 0; at < list->characters; at += WLen(list->text + at) + 1) {
+        if (WSameFileName(list->text + at, entry)) { *position = at; return TRUE; }
     }
     return FALSE;
 }
 
-static BOOL WriteGroupOrder(GROUP_ORDER *order)
+/* An entry of fewer than TEXT_LIST_ENTRY_ROOM characters put in at `position`. */
+static void InsertIntoTextList(TEXT_LIST *list, DWORD position, const WCHAR *entry)
 {
-    order->text[order->characters] = 0;                    /* the empty string that ends the list */
-    return RegSetValueExW(order->key, L"List", 0, REG_MULTI_SZ, (const BYTE *)order->text,
-                          (order->characters + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+    const DWORD characters = WLen(entry) + 1;               /* with its terminator */
+    DWORD index;
+    for (index = list->characters; index > position; index--) list->text[index - 1 + characters] = list->text[index - 1];
+    for (index = 0; index < characters; index++) list->text[position + index] = entry[index];
+    list->characters += characters;
+}
+
+static void RemoveFromTextList(TEXT_LIST *list, DWORD position)
+{
+    const DWORD characters = WLen(list->text + position) + 1;
+    DWORD index;
+    for (index = position; index + characters < list->characters; index++) list->text[index] = list->text[index + characters];
+    list->characters -= characters;
+}
+
+/* A list without an entry is no value at all. */
+static BOOL WriteTextList(TEXT_LIST *list)
+{
+    if (list->characters == 0) return RegDeleteValueW(list->key, list->valueName) == ERROR_SUCCESS;
+    list->text[list->characters] = 0;                      /* the empty string that ends the list */
+    return RegSetValueExW(list->key, list->valueName, 0, REG_MULTI_SZ, (const BYTE *)list->text,
+                          (list->characters + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+}
+
+/* The service controller's list of load order groups; every Windows has one. */
+static BOOL OpenGroupOrder(TEXT_LIST *order)
+{
+    if (!OpenTextList(order, SERVICE_GROUP_ORDER_KEY, L"List")) return FALSE;
+    if (order->characters != 0) return TRUE;
+    CloseTextList(order);
+    return FALSE;
 }
 
 /* Puts LOGON_SERVICE_GROUP into the list unless it is there; *added says
    whether it was put in now. */
 static BOOL AddLogonGroupToOrder(BOOL *added)
 {
-    static const WCHAR logonGroup[] = LOGON_SERVICE_GROUP;
-    const DWORD entry = sizeof(logonGroup) / sizeof(logonGroup[0]);    /* with its terminator */
-    GROUP_ORDER order;
-    DWORD position, index;
+    TEXT_LIST order;
+    DWORD position;
     BOOL written = TRUE;
 
     *added = FALSE;
     if (!OpenGroupOrder(&order)) return FALSE;
-    if (!FindGroup(&order, logonGroup, &position)) {
-        if (!FindGroup(&order, L"SpoolerGroup", &position)) {
-            if (FindGroup(&order, L"PlugPlay", &position)) position += WLen(order.text + position) + 1;
+    if (!FindInTextList(&order, LOGON_SERVICE_GROUP, &position)) {
+        if (!FindInTextList(&order, L"SpoolerGroup", &position)) {
+            if (FindInTextList(&order, L"PlugPlay", &position)) position += WLen(order.text + position) + 1;
             else position = order.characters;
         }
-        for (index = order.characters; index > position; index--) order.text[index - 1 + entry] = order.text[index - 1];
-        for (index = 0; index < entry; index++) order.text[position + index] = logonGroup[index];
-        order.characters += entry;
-        *added = written = WriteGroupOrder(&order);
+        InsertIntoTextList(&order, position, LOGON_SERVICE_GROUP);
+        *added = written = WriteTextList(&order);
     }
-    CloseGroupOrder(&order);
+    CloseTextList(&order);
     return written;
 }
 
 static void RemoveLogonGroupFromOrder(void)
 {
-    const DWORD entry = sizeof(LOGON_SERVICE_GROUP) / sizeof(WCHAR);
-    GROUP_ORDER order;
-    DWORD position, index;
+    TEXT_LIST order;
+    DWORD position;
     if (!OpenGroupOrder(&order)) return;
-    if (FindGroup(&order, LOGON_SERVICE_GROUP, &position)) {
-        for (index = position; index + entry < order.characters; index++) order.text[index] = order.text[index + entry];
-        order.characters -= entry;
-        TrustLog(WriteGroupOrder(&order) ? "logon service order: the group left the service controller's list"
-                                         : "logon service order: the group could not be taken from the list");
+    if (FindInTextList(&order, LOGON_SERVICE_GROUP, &position)) {
+        RemoveFromTextList(&order, position);
+        TrustLog(WriteTextList(&order) ? "logon service order: the group left the service controller's list"
+                                       : "logon service order: the group could not be taken from the list");
     }
-    CloseGroupOrder(&order);
+    CloseTextList(&order);
 }
 
 /* TRUE when a text value of a service's key holds something. */
@@ -5449,15 +5484,15 @@ static BOOL ServiceHasText(HKEY service, const WCHAR *valueName)
 static const WCHAR *ServiceGroupBesideLogon(const WCHAR *const *candidates, DWORD candidateCount, BOOL beforeLogon)
 {
     const WCHAR *group = 0;
-    GROUP_ORDER order;
+    TEXT_LIST order;
     DWORD logonPosition, position, index;
     if (!OpenGroupOrder(&order)) return 0;
-    if (FindGroup(&order, LOGON_SERVICE_GROUP, &logonPosition)) {
+    if (FindInTextList(&order, LOGON_SERVICE_GROUP, &logonPosition)) {
         for (index = 0; index < candidateCount && group == 0; index++)
-            if (FindGroup(&order, candidates[index], &position) && (position < logonPosition) == beforeLogon)
+            if (FindInTextList(&order, candidates[index], &position) && (position < logonPosition) == beforeLogon)
                 group = candidates[index];
     }
-    CloseGroupOrder(&order);
+    CloseTextList(&order);
     return group;
 }
 
@@ -5590,6 +5625,89 @@ static void RemoveLogonServiceOrder(void)
     StartServiceOnDemand(&kTraceService, changes);
     StartServiceOnDemand(&kConnectionsService, changes);
     if ((changes & LOGON_ORDER_LIST_ENTRY) != 0) RemoveLogonGroupFromOrder();
+}
+
+/*===========================================================================
+  Section 10q -- the performance counters of the logical disks.
+
+  Windows XP counts for every volume what is read and written, how long it takes
+  and how much waits: its volume manager does it, as soon as somebody asks. The
+  System Monitor's object "LogicalDisk" and WMI's classes for it are always
+  there, the free space in percent among them
+  (Win32_PerfFormattedData_PerfDisk_LogicalDisk). On Windows 2000 a driver counts,
+  diskperf.sys, and Windows 2000 puts it above the physical disks only. For the
+  volumes an administrator has to say "diskperf -yv" and start Windows again;
+  until then "LogicalDisk" is missing, and a program that asks for it does not say
+  why.
+
+  This section does what that command does: diskperf.sys's name goes to the end of
+  the filters above the devices of the class "Volume" (UpperFilters). The list
+  belongs to everybody who has a filter there: the other entries and their order
+  stay. A driver that does not start with the system -- an administrator has
+  switched it off -- is not put there: Windows would look for it above every
+  volume. After the restart the counters are there, and Windows 2000's WMI makes
+  their classes by itself.
+
+  The install record's "VolumeCounters" says that the entry is ours; the uninstall
+  takes exactly that one out.
+===========================================================================*/
+#define VOLUME_CLASS_KEY           L"SYSTEM\\CurrentControlSet\\Control\\Class\\{71A27CDD-812A-11D0-BEC7-08002BE2092F}"
+#define COUNTING_DRIVER_KEY        L"SYSTEM\\CurrentControlSet\\Services\\DiskPerf"
+#define COUNTING_DRIVER            L"DiskPerf"
+
+/* Whether diskperf.sys is there and starts with the system, as Windows 2000's
+   setup leaves it. */
+static BOOL CountingDriverStarts(void)
+{
+    static WCHAR path[520];
+    HKEY service;
+    DWORD type = 0, startType = SERVICE_DISABLED_, bytes = sizeof(startType);
+    PathJoin(path, g_sysDir, L"drivers\\diskperf.sys");
+    if (!FileExists(path) || RegOpenKeyExW(HKEY_LOCAL_MACHINE, COUNTING_DRIVER_KEY, 0, KEY_READ, &service) != ERROR_SUCCESS) return FALSE;
+    if (RegQueryValueExW(service, L"Start", 0, &type, (BYTE *)&startType, &bytes) != ERROR_SUCCESS || type != REG_DWORD)
+        startType = SERVICE_DISABLED_;
+    RegCloseKey(service);
+    return startType == SERVICE_BOOT_START_;
+}
+
+static void InstallVolumeCounters(HKEY record)
+{
+    DWORD isOurs = RegGetExWrapperDword(L"VolumeCounters");        /* of an earlier installation */
+    BOOL counts = FALSE;
+    TEXT_LIST filters;
+    DWORD position;
+
+    if (!CountingDriverStarts()) {
+        TrustLog("logical disk counters: Windows 2000's driver for them (DiskPerf) is switched off, and stays so");
+        if (record) RegSetDword(record, L"VolumeCounters", isOurs);
+        return;
+    }
+    if (OpenTextList(&filters, VOLUME_CLASS_KEY, L"UpperFilters")) {
+        counts = FindInTextList(&filters, COUNTING_DRIVER, &position);
+        if (!counts) {
+            InsertIntoTextList(&filters, filters.characters, COUNTING_DRIVER);
+            counts = WriteTextList(&filters);
+            isOurs = counts;
+        }
+        CloseTextList(&filters);
+    }
+    if (record) RegSetDword(record, L"VolumeCounters", isOurs);
+    TrustLog(counts ? "logical disk counters: there from the restart on, as on Windows XP"
+                    : "logical disk counters: the list of the volumes' filters could not be changed");
+    if (!counts) g_problems++;
+}
+
+static void RemoveVolumeCounters(void)
+{
+    TEXT_LIST filters;
+    DWORD position;
+    if (RegGetExWrapperDword(L"VolumeCounters") == 0 || !OpenTextList(&filters, VOLUME_CLASS_KEY, L"UpperFilters")) return;
+    if (FindInTextList(&filters, COUNTING_DRIVER, &position)) {
+        RemoveFromTextList(&filters, position);
+        TrustLog(WriteTextList(&filters) ? "logical disk counters: the volumes' filters as Windows 2000 had them"
+                                         : "logical disk counters: the volumes' filters could not be changed back");
+    }
+    CloseTextList(&filters);
 }
 
 /*===========================================================================
@@ -6058,7 +6176,7 @@ static void RemovePrintEnvironmentX64(void)
 #define CSIDL_PROGRAM_FILES_COMMON 0x002B      /* <Program Files>\Common Files   */
 #define LOAD_LIBRARY_AS_DATAFILE   0x00000002
 #define INF_STYLE_WIN4             0x00000002
-#define PROGRAM_SET_MAX_FILES      40          /* the larger set, xpprogs\, has 36 */
+#define PROGRAM_SET_MAX_FILES      64          /* the largest set, xpwmi\, has 54  */
 #define PROGRAM_SET_MAX_FOLDERS    8
 #define PROGRAM_TEXT_CHARS         260         /* a shortcut's name or tip       */
 #define RECORD_NAME_CHARS          48          /* a value name of the record     */
@@ -7119,8 +7237,13 @@ static void RemoveXpPrograms(void)
   connection and much more that Windows 2000's does not. The classes are
   described in Windows XP's class files (.mof) and served by its provider DLLs,
   which run in a process of their own, ExWmiPrv.exe (modules/exwmiprv says why
-  and how; DEFERRED_LOWLEVEL.md A34). This section
-    * puts the files into system32\wbem\xp and ExWmiPrv.exe into system32\wbem;
+  and how; DEFERRED_LOWLEVEL.md A34). With them come the two ways to ask WMI
+  that Windows XP has and Windows 2000 does not: its scripting objects
+  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. This
+  section
+    * puts what Windows 2000 has under the same name, or may get from a program,
+      into system32\wbem\xp, wmic.exe with what it reads into system32\wbem, its
+      help into <Windows>\Help, and ExWmiPrv.exe into system32\wbem;
     * tells COM and ExWmiPrv.exe about each provider (kXpWmiProviders):
         HKLM\SOFTWARE\Classes\CLSID\{class WMI asks for}\LocalServer32
                                               ExWmiPrv.exe
@@ -7130,9 +7253,13 @@ static void RemoveXpPrograms(void)
     * writes the class files' names, in the order they build on each other, into
       WmiProviders' value ClassFiles, and leaves their compilation to the first
       start of Windows (exsvchost_installer.c): Windows XP's cimwin32.dll needs
-      functions the system DLLs have only from the restart on.
+      functions the system DLLs have only from the restart on;
+    * has the scripting library register itself, in Windows 2000's place
+      ("The scripting objects", below).
+  (wmic makes its namespace, root\cli, itself, when it is started first.)
   The uninstall has ExWmiPrv.exe take the classes out of WMI's database, while
-  everything it runs on is still in place, and then removes the rest.
+  everything it runs on is still in place, gives the scripting objects back to
+  Windows 2000's library, and then removes the rest.
 ===========================================================================*/
 static const PROGRAM_SET kXpWmiSet = { "XpWmi", L"xpwmi" };
 
@@ -7147,16 +7274,41 @@ static const WCHAR kWmiRunOnceValue[]  = L"ExWrapperWmiRegister";
    classes the others build on. */
 static const WCHAR *const kXpWmiClassFiles[] = {
     L"cimwin32.mof", L"wmipcima.mof", L"wmipdskq.mof", L"wmipicmp.mof", L"wmipiprt.mof", L"wmipjobj.mof",
-    L"wmipsess.mof", L"wmitimep.mof", L"krnlprov.mof", L"wbemcons.mof",
+    L"wmipsess.mof", L"wmitimep.mof", L"krnlprov.mof", L"wbemcons.mof", L"scrcons.mof",  L"smtpcons.mof",
+    L"wscenter.mof", L"whqlprov.mof", L"CmdEvTgProv.mof",
 };
 #define XP_WMI_CLASS_FILE_COUNT (sizeof(kXpWmiClassFiles) / sizeof(kXpWmiClassFiles[0]))
 
+/* Where a file of the payload goes. */
+typedef enum _XP_WMI_FOLDER {
+    BESIDE_WINDOWS_OWN,          /* system32\wbem\xp                 */
+    WITH_WINDOWS_OWN,            /* system32\wbem, as on Windows XP  */
+    WINDOWS_HELP                 /* <Windows>\Help                   */
+} XP_WMI_FOLDER;
+
 /* The other files. */
-static const WCHAR *const kXpWmiFiles[] = {
-    L"framedyn.dll", L"provthrd.dll",                       /* the libraries the providers share */
-    L"cimwin32.dll", L"wmipcima.dll", L"wmipdskq.dll", L"wmipicmp.dll", L"wmipiprt.dll", L"wmipjobj.dll",
-    L"wmipsess.dll", L"wmitimep.dll", L"krnlprov.dll", L"wbemcons.dll",
-    L"remove.mof",                                          /* deletes the classes again         */
+static const struct { const WCHAR *Name; XP_WMI_FOLDER Folder; } kXpWmiFiles[] = {
+    { L"framedyn.dll", BESIDE_WINDOWS_OWN }, { L"provthrd.dll", BESIDE_WINDOWS_OWN },   /* the providers' libraries */
+    { L"cimwin32.dll", BESIDE_WINDOWS_OWN }, { L"wmipcima.dll", BESIDE_WINDOWS_OWN },
+    { L"wmipdskq.dll", BESIDE_WINDOWS_OWN }, { L"wmipicmp.dll", BESIDE_WINDOWS_OWN },
+    { L"wmipiprt.dll", BESIDE_WINDOWS_OWN }, { L"wmipjobj.dll", BESIDE_WINDOWS_OWN },
+    { L"wmipsess.dll", BESIDE_WINDOWS_OWN }, { L"wmitimep.dll", BESIDE_WINDOWS_OWN },
+    { L"krnlprov.dll", BESIDE_WINDOWS_OWN }, { L"wbemcons.dll", BESIDE_WINDOWS_OWN },
+    { L"msinfo.dll",   BESIDE_WINDOWS_OWN }, { L"CmdEvTgProv.dll", BESIDE_WINDOWS_OWN },
+    { L"remove.mof",   BESIDE_WINDOWS_OWN }, { L"remove-consumers.mof", BESIDE_WINDOWS_OWN },  /* deletes them again */
+    { L"wmi2xml.dll",  BESIDE_WINDOWS_OWN },                                    /* the scripting objects     */
+    { L"wbemdisp.tlb", BESIDE_WINDOWS_OWN }, { L"wbemdisp.dll", BESIDE_WINDOWS_OWN },
+    { L"wmic.exe",     WITH_WINDOWS_OWN   }, { L"wmic.chm", WINDOWS_HELP },     /* the command wmic: its ... */
+    { L"cli.mof",      WITH_WINDOWS_OWN   },                                    /* ... aliases and ...       */
+    { L"cliegaliases.mof", WITH_WINDOWS_OWN }, { L"cliegaliases.mfl", WITH_WINDOWS_OWN },
+    { L"xsl-mappings.xml", WITH_WINDOWS_OWN },                                  /* ... output formats        */
+    { L"csv.xsl",      WITH_WINDOWS_OWN   }, { L"hform.xsl", WITH_WINDOWS_OWN },
+    { L"htable.xsl",   WITH_WINDOWS_OWN   }, { L"htable-sortby.xsl", WITH_WINDOWS_OWN },
+    { L"mof.xsl",      WITH_WINDOWS_OWN   }, { L"rawxml.xsl", WITH_WINDOWS_OWN },
+    { L"texttable.xsl", WITH_WINDOWS_OWN  }, { L"texttablewsys.xsl", WITH_WINDOWS_OWN },
+    { L"textvaluelist.xsl", WITH_WINDOWS_OWN }, { L"wmiclimofformat.xsl", WITH_WINDOWS_OWN },
+    { L"wmiclitableformat.xsl", WITH_WINDOWS_OWN }, { L"wmiclitableformatnosys.xsl", WITH_WINDOWS_OWN },
+    { L"wmiclivalueformat.xsl", WITH_WINDOWS_OWN }, { L"xml.xsl", WITH_WINDOWS_OWN },
 };
 #define XP_WMI_FILE_COUNT (sizeof(kXpWmiFiles) / sizeof(kXpWmiFiles[0]))
 
@@ -7189,6 +7341,8 @@ static const XP_WMI_PROVIDER kXpWmiProviders[] = {
     { L"LogFileEventConsumer",              L"{266c72d4-62e8-11d1-ad89-00c04fd8fdff}", 0, L"wbemcons.dll" },
     { L"CommandLineEventConsumer",          L"{266c72e5-62e8-11d1-ad89-00c04fd8fdff}", 0, L"wbemcons.dll" },
     { L"NTEventLogEventConsumer",           L"{266c72e6-62e8-11d1-ad89-00c04fd8fdff}", 0, L"wbemcons.dll" },
+    { L"WhqlProvider",                      L"{A0F93E27-F05D-4153-A151-F3720369A4C7}", 0, L"msinfo.dll" },
+    { L"CmdTriggerConsumer",                L"{797ef3b3-127b-4283-8096-1e8084bf67a6}", 0, L"CmdEvTgProv.dll" },
 };
 #define XP_WMI_PROVIDER_COUNT (sizeof(kXpWmiProviders) / sizeof(kXpWmiProviders[0]))
 
@@ -7201,11 +7355,21 @@ static BOOL XpWmiOnMedia(void)
     return ProgramSetOnMedia(&kXpWmiSet, kXpWmiClassFiles[0]) && FileExists(host);
 }
 
-/* Where a file of the payload goes: system32\wbem\xp\<name>. */
+/* The path of a file of the payload once it is installed: a provider's or a class
+   file's, and any other's by its place in kXpWmiFiles. */
 static void XpWmiTargetPath(WCHAR *path, const WCHAR *name)
 {
     PathJoin(path, g_wbemDir, L"xp");
     PathJoin(path, path, name);
+}
+
+static void XpWmiFilePath(WCHAR *path, unsigned index)
+{
+    switch (kXpWmiFiles[index].Folder) {
+        case WITH_WINDOWS_OWN: PathJoin(path, g_wbemDir, kXpWmiFiles[index].Name); break;
+        case WINDOWS_HELP:     PathJoin(path, g_helpDir, kXpWmiFiles[index].Name); break;
+        default:               XpWmiTargetPath(path, kXpWmiFiles[index].Name); break;
+    }
 }
 
 /* The command COM starts the providers' host with: "<system32\wbem>\ExWmiPrv.exe". */
@@ -7292,13 +7456,96 @@ static BOOL WriteWmiClassFileList(void)
     return written;
 }
 
-/* Install: the files, the host, the providers' registrations. */
+/*---------------------------------------------------------------------------
+  The scripting objects.
+
+  A script's "winmgmts:" and WbemScripting.SWbemLocator lead to wbemdisp.dll.
+  Windows XP's knows everything Windows 2000's does (its type library is 1.2
+  where that one's is 1.1) and three kinds of object more, and its
+  SWbemObjectEx.GetText_ gives an object as XML, for which it asks wmi2xml.dll,
+  through ExWbem.dll (modules/exwbem/exwbem_text.c). Both libraries register
+  themselves, with the path they stand in; Windows 2000's own stays where it is
+  and does the same again at the uninstall.
+
+  Both write the namespace and the impersonation level a script gets when it names
+  none (HKLM\SOFTWARE\Microsoft\WBEM\Scripting), which an administrator may
+  have set to something else (the property page of WMI Control has the first): what
+  stood there is put back.
+---------------------------------------------------------------------------*/
+static const WCHAR kScriptingKey[]  = L"SOFTWARE\\Microsoft\\WBEM\\Scripting";
+static const WCHAR kScriptingName[] = L"wbemdisp.dll";
+static const WCHAR kTextName[]      = L"wmi2xml.dll";
+
+typedef struct _SCRIPTING_DEFAULTS {
+    WCHAR Namespace[520];
+    BOOL  HasNamespace;
+    DWORD ImpersonationLevel;
+    BOOL  HasImpersonationLevel;
+} SCRIPTING_DEFAULTS;
+
+static void ReadScriptingDefaults(SCRIPTING_DEFAULTS *defaults)
+{
+    DWORD type = 0, bytes = sizeof(defaults->ImpersonationLevel);
+    HKEY key;
+    defaults->HasNamespace = ReadHklmText(kScriptingKey, L"Default Namespace", defaults->Namespace, 520) && defaults->Namespace[0];
+    defaults->HasImpersonationLevel = FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kScriptingKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return;
+    defaults->HasImpersonationLevel = RegQueryValueExW(key, L"Default Impersonation Level", 0, &type,
+                                                       (BYTE *)&defaults->ImpersonationLevel, &bytes) == ERROR_SUCCESS &&
+                                      type == REG_DWORD;
+    RegCloseKey(key);
+}
+
+static void WriteScriptingDefaults(const SCRIPTING_DEFAULTS *defaults)
+{
+    HKEY key;
+    if (!defaults->HasNamespace && !defaults->HasImpersonationLevel) return;
+    if (!OpenHklmWrite(kScriptingKey, &key)) return;
+    if (defaults->HasNamespace)          RegSetSz(key, L"Default Namespace", defaults->Namespace);
+    if (defaults->HasImpersonationLevel) RegSetDword(key, L"Default Impersonation Level", defaults->ImpersonationLevel);
+    RegCloseKey(key);
+}
+
+/* Windows XP's scripting library in Windows 2000's place. */
+static BOOL RegisterXpScripting(void)
+{
+    static SCRIPTING_DEFAULTS defaults;
+    static WCHAR path[520];
+    BOOL registered;
+    ReadScriptingDefaults(&defaults);
+    XpWmiTargetPath(path, kTextName);
+    registered = CallComServerRegistration(path, TRUE);
+    XpWmiTargetPath(path, kScriptingName);
+    registered = CallComServerRegistration(path, TRUE) && registered;
+    WriteScriptingDefaults(&defaults);
+    return registered;
+}
+
+/* ... and Windows 2000's own again. */
+static BOOL RegisterWindowsScripting(void)
+{
+    static SCRIPTING_DEFAULTS defaults;
+    static WCHAR path[520];
+    BOOL registered;
+    ReadScriptingDefaults(&defaults);
+    XpWmiTargetPath(path, kScriptingName);
+    CallComServerRegistration(path, FALSE);
+    XpWmiTargetPath(path, kTextName);
+    CallComServerRegistration(path, FALSE);
+    PathJoin(path, g_wbemDir, kScriptingName);
+    registered = CallComServerRegistration(path, TRUE);
+    WriteScriptingDefaults(&defaults);
+    return registered;
+}
+
+/* Install: the files, the host, the providers' registrations, the scripting
+   library's. */
 static void InstallXpWmi(HKEY record)
 {
     static PROGRAM_SET_INSTALL install;
     static WCHAR folder[520], source[520], target[520];
     unsigned index;
-    BOOL registered = TRUE;
+    BOOL registered = TRUE, scripting;
 
     /* Media built without the Windows XP media carries no payload: what an
        earlier installation added stays, and so does its record. */
@@ -7310,8 +7557,8 @@ static void InstallXpWmi(HKEY record)
         g_problems++;
     }
     for (index = 0; index < XP_WMI_FILE_COUNT; index++) {
-        XpWmiTargetPath(target, kXpWmiFiles[index]);
-        InstallProgramFile(&install, kXpWmiFiles[index], target);
+        XpWmiFilePath(target, index);
+        InstallProgramFile(&install, kXpWmiFiles[index].Name, target);
     }
     for (index = 0; index < XP_WMI_CLASS_FILE_COUNT; index++) {
         XpWmiTargetPath(target, kXpWmiClassFiles[index]);
@@ -7334,6 +7581,10 @@ static void InstallXpWmi(HKEY record)
     if (record) RegSetDword(record, L"XpWmiHost", 1);
     LogXpSystemFileLine(kWmiHostProgram, target, registered);
     if (!registered) g_problems++;
+    scripting = RegisterXpScripting();
+    TrustLog(scripting ? "WMI scripting: Windows XP's objects (SWbemRefresher, SWbemDateTime) and wmic"
+                       : "WMI scripting: Windows XP's library could not be registered");
+    if (!scripting) g_problems++;
 }
 
 /* The class files are compiled in the first start of Windows: by ExWrapper's
@@ -7361,7 +7612,7 @@ static BOOL XpWmiInPlace(void)
     static WCHAR path[540], classKey[520], serverKey[520], command[540];
     unsigned index;
     for (index = 0; index < XP_WMI_FILE_COUNT; index++) {
-        XpWmiTargetPath(path, kXpWmiFiles[index]);
+        XpWmiFilePath(path, index);
         if (!FileExists(path)) return FALSE;
     }
     for (index = 0; index < XP_WMI_CLASS_FILE_COUNT; index++) {
@@ -7373,8 +7624,9 @@ static BOOL XpWmiInPlace(void)
     return ReadHklmText(serverKey, L"", path, 540) && WSameFileName(path, command);
 }
 
-/* Uninstall, while everything the host runs on is still in place: the classes
-   leave WMI's database, and Windows 2000's own are as they were. */
+/* Uninstall, while everything the host and the libraries run on is still in place:
+   the classes leave WMI's database, Windows 2000's own are as they were, and
+   scripts get Windows 2000's objects. */
 #define WMI_REMOVAL_LIMIT_MS 600000
 static void RemoveXpWmiClasses(void)
 {
@@ -7388,6 +7640,10 @@ static void RemoveXpWmiClasses(void)
     WAppendAscii(command, &p, " /unregister");
     if (RunWait(host, command, WMI_REMOVAL_LIMIT_MS) != 0) g_problems++;
     UnregisterWmiProviders();
+    if (!RegisterWindowsScripting()) {
+        TrustLog("WMI scripting: Windows 2000's own library could not be registered again");
+        g_problems++;
+    }
 }
 
 /* Uninstall: the host and the files; WMI may still hold them, then they go at
@@ -7934,6 +8190,8 @@ static void DoInstall(void)
     /* ... and Windows XP's start order for the services every logon and the
        desktop wait for (Section 10o). */
     InstallLogonServiceOrder(rec);
+    /* ... and the counters of the logical disks (Section 10q). */
+    InstallVolumeCounters(rec);
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -8611,6 +8869,7 @@ static void DoUninstall(void)
     RemoveKernelDriver();                                  /* Section 10g */
     RemoveSessionNotifications();                          /* Section 10h */
     RemoveLogonServiceOrder();                             /* Section 10o */
+    RemoveVolumeCounters();                                /* Section 10q */
     RemoveCrashHandler();                                  /* Section 10i */
     /* The COM servers of Windows XP's files that go -- the Windows Media
        Format runtime -- and Windows XP's copies of the Windows Media DRM

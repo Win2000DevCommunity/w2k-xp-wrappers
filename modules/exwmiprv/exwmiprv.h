@@ -5,6 +5,7 @@
                   exwmiprv_desktop.c    the desktop the host runs on
                   exwmiprv_provider.c   a provider as the WMI service sees it, and
                                         the namespace as the provider sees it
+                  exwmiprv_answers.c    the sink a provider's answers go to
                   exwmiprv_events.c     the same for an event provider and the
                                         sink its events go to
                   exwmiprv_objects.c    lists written into an object by a handle
@@ -75,14 +76,19 @@ typedef struct _HOSTED_PROVIDER {
     PROVIDER_INIT        Init;
     WBEM_EVENT_PROVIDER  Events;
     WBEM_QUERY_SINK      Queries;
+    WBEM_SERVICES        Requests;
     LONG volatile        References;
     COM_UNKNOWN         *Provider;              /* ... and the provider's own object behind it         */
-    PROVIDER_INIT       *ProviderInit;          /* NULL, as the next two: it has no such interface     */
+    PROVIDER_INIT       *ProviderInit;          /* NULL, as the next three: it has no such interface   */
     WBEM_EVENT_PROVIDER *ProviderEvents;
     WBEM_QUERY_SINK     *ProviderQueries;
+    WBEM_SERVICES       *ProviderServices;
     GIVEN_NAMESPACE     *Namespace;             /* what it was given at its start; NULL before         */
     AUDIENCE            *Audience;              /* an event provider's                                 */
 } HOSTED_PROVIDER;
+
+/* The hosted provider one of whose stand-ins is called. */
+#define HOSTED_OF(field, self) ((HOSTED_PROVIDER *)((BYTE *)(self) - __builtin_offsetof(HOSTED_PROVIDER, field)))
 
 /* exwmiprv.c */
 extern const EXWMI_GUID kIidUnknown;
@@ -100,6 +106,9 @@ void TellTheStarter(void);
    (which it keeps a reference to), and how many of them there are. */
 HRESULT WrapProvider(COM_UNKNOWN *provider, const EXWMI_GUID *interfaceId, PVOID *object);
 extern LONG volatile g_providersAlive;
+
+/* exwmiprv_answers.c: IWbemServices of a hosted provider. */
+extern const WBEM_SERVICES_METHODS g_requestMethods;
 
 /* exwmiprv_events.c: what the service asks an event provider for. */
 AUDIENCE *MakeAudience(void);
