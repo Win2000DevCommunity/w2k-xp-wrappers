@@ -566,9 +566,10 @@ def open_disk_image(path):
     """A readable, seekable handle on the disk an image file holds: a raw image
     as it is; a qcow2 overlay -- a master switched to the multiprocessor
     computer type kept beside the uniprocessor one (harness/run-acceptance.sh),
-    or a run's copy of it -- as the disk it describes over its backing file
-    (through dissect.hypervisor, needed for such images only). A backing file
-    named without a folder is looked for beside the overlay, as QEMU does."""
+    or a run's copy of it -- as the disk it describes over its backing file,
+    which may be an overlay again (through dissect.hypervisor, needed for such
+    images only). A backing file named without a folder is looked for beside
+    the overlay, as QEMU does."""
     handle = open(path, "rb")
     if handle.read(len(QCOW2_SIGNATURE)) != QCOW2_SIGNATURE:
         handle.seek(0)
@@ -579,7 +580,7 @@ def open_disk_image(path):
         return QCow2(handle).open()
     if not os.path.isabs(backing_name):
         backing_name = os.path.join(os.path.dirname(os.path.abspath(path)), backing_name)
-    return QCow2(handle, backing_file=open(backing_name, "rb")).open()
+    return QCow2(handle, backing_file=open_disk_image(backing_name)).open()
 
 
 def check_program_registrations(volume, software_hive, finding):

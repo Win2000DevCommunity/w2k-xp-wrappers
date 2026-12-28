@@ -5204,6 +5204,12 @@ the Start button after 222. Also recorded: a network with a DHCP server and no W
 on which nobody answers (5.3 s, while the automatic start took 76 s), a DHCP server that takes 8 seconds (6.0 s), AnyDesk
 9.8.5's service, which reports in after 17 seconds (6.1 and 6.7 s), Safe Mode with networking.
 
+Two processors: SVCJOIN 31 of 31 as well (131 requests, the slowest answered after 437 ms). A new installation on a Windows
+2000 SP4 of its own, its first start and its uninstall: the machine is as Windows had it. Upgrade acceptance #123 ran with
+all of this (SVCJOIN 31 of 31 with 441 requests, no test program with a failure, every Office program started), and its
+uninstall check: the machine is as Windows had it. (For the check after a new installation
+`harness/uninstall_offline_check.py` opens a machine's image whatever number of images it was built upon.)
+
 ### .NET Framework on Windows 2000: what the real installers need (2026-12-22)
 **Where it stands (run of 2026-12-22, a copy of an acceptance machine with Office 2010):** 2.0 SP1, 3.0 and 4.0
 install with their own setups (4.0: 3010, no forced restart); NETHELLO and NETFORMS pass on the 2.0 and 4.0 runtimes,

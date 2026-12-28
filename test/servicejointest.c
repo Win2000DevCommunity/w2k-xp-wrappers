@@ -174,6 +174,8 @@ static const WCHAR kGoOnEvent[] = L"SvcJoinSlowMayGoOn";
 #define AT_ONCE_MS                 6000                  /* a start "at once": a process is created, on a busy machine */
 #define ANSWER_MS                  1500                  /* an answer "at once" */
 #define REQUESTS_MS                20000                 /* how long the threads ask ... */
+#define REQUESTS_AT_MOST_MS        90000                 /* ... and on a slow machine, until they have asked enough */
+#define REQUESTS_WANTED            100
 #define REQUEST_THREADS            6
 
 /*---------------------------------------------------------------------------
@@ -429,8 +431,15 @@ static DWORD WINAPI AnswerThread(PVOID parameter)
 /* Asks for services all the time, on every thread in another order: for one of
    the many, for one that runs, for the one without a program. */
 static BOOL volatile  g_askAllTheTime;
-static LONG volatile  g_startsOfMany[MANY], g_requests, g_wrongAnswers;
+static LONG volatile  g_startsOfMany[MANY], g_asked[MANY], g_requests, g_wrongAnswers;
 static DWORD volatile g_wrongAnswer;
+/* Every one of the many was asked for, and often enough. */
+static BOOL HasAskedEnough(void)
+{
+    DWORD index;
+    for (index = 0; index < MANY; index++) if (g_asked[index] == 0) return FALSE;
+    return g_requests >= REQUESTS_WANTED;
+}
 static DWORD WINAPI RequestThread(PVOID parameter)
 {
     DWORD random = (DWORD)(ULONG_PTR)parameter * 7919 + 1;
@@ -452,6 +461,7 @@ static DWORD WINAPI RequestThread(PVOID parameter)
         default:
             error = StartServiceW(g_handles[FIRST_OF_MANY + number], 0, NULL) ? 0 : GetLastError();
             if (error == 0) InterlockedIncrement(&g_startsOfMany[number]);
+            InterlockedIncrement(&g_asked[number]);
             right = error == 0 || error == ERROR_SERVICE_ALREADY_RUNNING_;
         }
         InterlockedIncrement(&g_requests);
@@ -522,6 +532,8 @@ static void TestWhileWindowsStarts(void)
     for (index = 0; index < REQUEST_THREADS; index++)
         requestThreads[index] = CreateThread(NULL, 0, RequestThread, (PVOID)(ULONG_PTR)(index + 1), 0, &threadId);
     Sleep(REQUESTS_MS);
+    /* A slow machine -- an emulated one, a busy one -- asks less in the same time: it gets longer. */
+    for (began = GetTickCount(); GetTickCount() - began < REQUESTS_AT_MOST_MS - REQUESTS_MS && !HasAskedEnough(); ) Sleep(500);
     Check(AutomaticStartIsGoingOn(), "the slow service still holds the automatic start", StateOf(SLOW), " is its state");
     Check(!HasReturned(&needsSlow, 0), "a service that needs the slow one waits for it", needsSlow.error, " is the answer");
     Check(!HasReturned(&needsDisabled, 0) && !HasReturned(&needsGroup, 0) && !HasReturned(&withArguments, 0) && !HasReturned(&stopsAgain, 0),
@@ -533,7 +545,7 @@ static void TestWhileWindowsStarts(void)
     }
     Check(g_wrongAnswers == 0, "six threads ask for services all the time: only right answers", g_wrongAnswers ? g_wrongAnswer : 0,
           " is the last wrong one");
-    Check(g_requests >= 100, "... and many", (DWORD)g_requests, " requests");
+    Check(g_requests >= REQUESTS_WANTED, "... and many", (DWORD)g_requests, " requests");
     for (index = 0; index < MANY; index++) {
         if (g_startsOfMany[index] == 1) startedOnce++;
         if (ReachesState(FIRST_OF_MANY + (int)index, SERVICE_RUNNING_, AT_ONCE_MS)) running++;
