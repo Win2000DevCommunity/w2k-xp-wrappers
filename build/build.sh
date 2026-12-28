@@ -114,7 +114,7 @@ echo "== import libraries =="
 # Windows XP's kernel, HAL and driver libraries export.
 for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv setupapi wintrust \
            hal xpktest_ntoskrnl xpktest_hal xpktest_ks xpktest2_ntoskrnl xpktest2_hal xpktest2_ndis xpktest2_scsiport \
-           xpktest2_videoprt xphidtest_hidclass xpdvtest_videoprt xpdvtest_win32k; do
+           xpktest2_videoprt xpktest3_ntoskrnl xphidtest_hidclass xpdvtest_videoprt xpdvtest_win32k; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -1141,7 +1141,10 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_queryservices exntos_dbgprint exntos_knowndlls exntos_partition exntos_xpio \
               exntos_startio exntos_bugcheckreason exntos_cachemdl exntos_xpservices exntos_ndis exntos_videoprt \
               exntos_helpers exntos_codecheck exntos_imports exntos_hidclass exntos_dualview exntos_displaychange \
-              exntos_pointer exntos_idesearch exntos_trace exntos_wmiquery"
+              exntos_pointer exntos_idesearch exntos_trace exntos_wmiquery exntos_deviceio \
+              exntos_partitionex exntos_biosdisks exntos_ctlcodes exntos_diskcodes \
+              exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
+              exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1167,7 +1170,7 @@ PES="$PES ExNtos.sys"
 # build/xpktest_hal.def, build/xpktest_ks.def), so on Windows 2000 it loads
 # only once ExNtos.sys has published them; the program installs it, runs its
 # checks, removes it.
-clang $EXNTOS_CFLAGS ../test/xpkexportstest_driver.c -o xpkexportstest_driver.obj
+clang $EXNTOS_CFLAGS -I../test ../test/xpkexportstest_driver.c -o xpkexportstest_driver.obj
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
          /base:0x10000 xpkexportstest_driver.obj xpktest_ntoskrnl.lib xpktest_hal.lib xpktest_ks.lib \
          /out:xpkexportstest.sys
@@ -1181,11 +1184,21 @@ PES="$PES xpkexportstest.sys xpkexportstest.exe"
 # HAL.dll, NDIS.SYS, SCSIPORT.SYS and VIDEOPRT.SYS (build/xpktest2_*.def) and
 # linked as a driver built for Windows XP (subsystem 5.01), as the drivers
 # that need those names are.
-clang $EXNTOS_CFLAGS ../test/xpkexportstest2_driver.c -o xpkexportstest2_driver.obj
+clang $EXNTOS_CFLAGS -I../test ../test/xpkexportstest2_driver.c -o xpkexportstest2_driver.obj
 lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
          /base:0x10000 xpkexportstest2_driver.obj xpktest2_ntoskrnl.lib xpktest2_hal.lib xpktest2_ndis.lib \
          xpktest2_scsiport.lib xpktest2_videoprt.lib /out:xpkexportstest2.sys
 PES="$PES xpkexportstest2.sys"
+
+# XPKTST3.SYS (test/xpkexportstest3_driver.c): the third driver XPKTEST.EXE
+# runs -- Windows XP's routines for partition tables and device stacks, bound by
+# name from ntoskrnl.exe (build/xpktest3_ntoskrnl.def); it sends its own requests
+# to the disk with ExNtos.sys's code for that (exntos_deviceio.c).
+clang $EXNTOS_CFLAGS -I../test ../test/xpkexportstest3_driver.c -o xpkexportstest3_driver.obj
+lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 /opt:ref xpkexportstest3_driver.obj exntos_deviceio.obj xpktest3_ntoskrnl.lib \
+         /out:xpkexportstest3.sys
+PES="$PES xpkexportstest3.sys"
 
 # XPBOOTP.SYS + XPBOOTT.EXE (test/xpbootdrivertest_driver.c, test/xpbootdrivertest.c):
 # a boot-start driver built for Windows XP (it imports RtlGetVersion), which
@@ -1224,6 +1237,20 @@ lld-link /driver /subsystem:native,5.01 /osversion:5.01 /entry:DriverEntry /node
 clang $CFLAGS -I../test ../test/xptracetest.c -o xptracetest.obj
 lld-link $LDEXE xptracetest.obj kernel32.lib advapi32.lib /out:xptracetest.exe
 PES="$PES xptracetest.sys xptracetest.exe"
+
+# XPCODES.EXE (test/xpcontrolcodestest*.c): on-target test of the device control
+# codes Windows XP's drivers answer and ExNtos.sys answers for Windows 2000's
+# (exntos_ctlcodes.c and the files with the codes), on Windows XP and on
+# Windows 2000.
+XPCODES_OBJECTS=
+for part in xpcontrolcodestest xpcontrolcodestest_cdrom xpcontrolcodestest_mount xpcontrolcodestest_ata \
+            xpcontrolcodestest_usb xpcontrolcodestest_security xpcontrolcodestest_network \
+            xpcontrolcodestest_write xpcontrolcodestest_stress; do
+    clang $CFLAGS -I../test ../test/$part.c -o $part.obj
+    XPCODES_OBJECTS="$XPCODES_OBJECTS $part.obj"
+done
+lld-link $LDEXE $XPCODES_OBJECTS kernel32.lib user32.lib advapi32.lib /out:xpcontrolcodestest.exe
+PES="$PES xpcontrolcodestest.exe"
 
 # CTLMAP.EXE (test/controlcodemap.c): which control codes the drivers of the
 # running system know, for tools/compare_control_codes.py -- Windows XP's

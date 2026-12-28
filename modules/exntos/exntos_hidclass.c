@@ -197,32 +197,20 @@ typedef struct _KDPC {
 } KDPC;
 
 typedef NTSTATUS (__stdcall *DRIVER_ADD_DEVICE)(PVOID driverObject, PVOID deviceObject);
-typedef NTSTATUS (__stdcall *IO_COMPLETION_ROUTINE)(PVOID deviceObject, PVOID irp, PVOID context);
 typedef void (__stdcall *REQUEST_POWER_COMPLETE)(PVOID deviceObject, UCHAR minorFunction, ULONG powerState,
                                                  PVOID context, IO_STATUS_BLOCK *ioStatus);
 
-#define IRP_MJ_READ                     0x03
-#define IRP_MJ_WRITE                    0x04
-#define IRP_MJ_INTERNAL_DEVICE_CONTROL  0x0F
-#define IRP_MJ_PNP                      0x1B
 #define IRP_MN_START_DEVICE             0x00
 #define IRP_MN_QUERY_REMOVE_DEVICE      0x01
-#define IRP_MN_REMOVE_DEVICE            0x02
 #define IRP_MN_CANCEL_REMOVE_DEVICE     0x03
 #define IRP_MN_STOP_DEVICE              0x04
 #define IRP_MN_QUERY_STOP_DEVICE        0x05
 #define IRP_MN_CANCEL_STOP_DEVICE       0x06
-#define IRP_MN_QUERY_DEVICE_RELATIONS   0x07
 #define IRP_MN_SURPRISE_REMOVAL         0x17
 #define BUS_RELATIONS                   0       /* DEVICE_RELATION_TYPE BusRelations        */
 
 #define STACK_MAJOR_FUNCTION            0x00    /* IO_STACK_LOCATION                        */
-#define STACK_MINOR_FUNCTION            0x01
-#define STACK_CONTROL                   0x03
-#define SL_PENDING_RETURNED             0x01
 #define STACK_RELATIONS_TYPE            0x04    /* Parameters.QueryDeviceRelations.Type     */
-#define STACK_COMPLETION_ROUTINE        0x1C
-#define STACK_COMPLETION_CONTEXT        0x20
 
 #define DRIVER_EXTENSION_ADD_DEVICE     0x04    /* DRIVER_EXTENSION.AddDevice               */
 #define DEVICE_OBJECT_FLAGS             0x1C
@@ -238,7 +226,6 @@ typedef void (__stdcall *REQUEST_POWER_COMPLETE)(PVOID deviceObject, UCHAR minor
 #define IOCTL_GET_SYS_BUTTON_CAPS       0x00294140UL    /* poclass.h                        */
 #define IOCTL_GET_SYS_BUTTON_EVENT      0x00294144UL
 
-#define STATUS_PENDING                  ((NTSTATUS)0x00000103L)
 #define STATUS_DEVICE_NOT_CONNECTED     ((NTSTATUS)0xC000009DL)
 #define STATUS_INVALID_DEVICE_STATE     ((NTSTATUS)0xC0000184L)
 #define STATUS_DEVICE_BUSY              ((NTSTATUS)0x80000011L)

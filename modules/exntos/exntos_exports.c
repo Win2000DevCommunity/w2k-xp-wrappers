@@ -377,6 +377,14 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_KERNEL, "IoReadPartitionTable",      (PVOID)ExnIoReadPartitionTable,      NULL, ExnPartitionRoutinesAvailable },
     { EXN_EXPORT_FROM_KERNEL, "IoSetPartitionInformation", (PVOID)ExnIoSetPartitionInformation, NULL, ExnPartitionRoutinesAvailable },
     { EXN_EXPORT_FROM_KERNEL, "IoWritePartitionTable",     (PVOID)ExnIoWritePartitionTable,     NULL, ExnPartitionRoutinesAvailable },
+    /* The partition table in Windows XP's extended form, GUID partition
+       tables with it (exntos_partitionex.c). */
+    { EXN_EXPORT_FROM_KERNEL, "IoReadPartitionTableEx",      (PVOID)ExnIoReadPartitionTableEx,      NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoWritePartitionTableEx",     (PVOID)ExnIoWritePartitionTableEx,     NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoSetPartitionInformationEx", (PVOID)ExnIoSetPartitionInformationEx, NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoVerifyPartitionTable",      (PVOID)ExnIoVerifyPartitionTable,      NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoCreateDisk",                (PVOID)ExnIoCreateDisk,                NULL, ExnPartitionRoutinesAvailable },
+    { EXN_EXPORT_FROM_KERNEL, "IoReadDiskSignature",         (PVOID)ExnIoReadDiskSignature,         NULL },
     /* The I/O manager (exntos_xpio.c, exntos_startio.c, exntos_cachemdl.c). */
     { EXN_EXPORT_FROM_KERNEL, "IoSetCompletionRoutineEx",  (PVOID)ExnIoSetCompletionRoutineEx,  NULL },
     { EXN_EXPORT_FROM_KERNEL, "IoFreeErrorLogEntry",       (PVOID)ExnIoFreeErrorLogEntry,       NULL, ExnFreeErrorLogEntryAvailable },
@@ -922,6 +930,26 @@ BOOLEAN ExnIsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileName)
     }
 }
 
+PVOID ExnFindLoadedExport(const char *moduleFileName, const char *name)
+{
+    EXN_SYSTEM_MODULES *modules = ExnTakeSystemModules(EXPORTS_POOL_TAG);
+    EXN_MODULE_EXPORTS module;
+    PVOID routine = NULL;
+    ULONG index, rva;
+    if (modules == NULL) return NULL;
+    for (index = 0; index < modules->NumberOfModules && routine == NULL; index++) {
+        if (!ExnIsModuleNamed(&modules->Modules[index], moduleFileName) ||
+            !OpenModuleExports((UCHAR *)modules->Modules[index].ImageBase, modules->Modules[index].ImageSize, &module))
+            continue;
+        rva = FindModuleExport(&module, name);
+        /* An address inside the directory would be another module's name. */
+        if (rva != 0 && RangeInImage(&module, rva, 1) && (rva < module.DirectoryRva || rva - module.DirectoryRva >= module.DirectorySize))
+            routine = module.Base + rva;
+    }
+    ExFreePool(modules);
+    return routine;
+}
+
 /*----------------------------------------------------------------------------
  * The driver libraries (ks.sys, ndis.sys, scsiport.sys, videoprt.sys,
  * hidclass.sys): their names now if they are loaded, or when the kernel loads
@@ -1023,11 +1051,16 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
        DriverEntry reads them (exntos_drivercompat.c). */
     ExnApplyDriverSettings(fullImageName, imageInfo->ImageBase, imageInfo->ImageSize);
     if (fullImageName == NULL || fullImageName->Buffer == NULL) return;
-    /* Windows XP's quick search for the drives of an IDE channel
-       (exntos_idesearch.c), when the machine starts from another disk: else
+    /* Windows XP's quick search for the drives of an IDE channel and its ATA
+       pass-through (exntos_idesearch.c, exntos_atacodes.c), when the machine starts from another disk: else
        the OS loader has loaded the driver. */
-    if (PathNamesFile(fullImageName, EXN_IDE_CHANNEL_DRIVER))
+    if (PathNamesFile(fullImageName, EXN_IDE_CHANNEL_DRIVER)) {
         ExnBindIdeChannelDriver(imageInfo->ImageBase, imageInfo->ImageSize);
+        ExnBindAtaPassThrough(imageInfo->ImageBase, imageInfo->ImageSize);
+    }
+    /* Windows XP's control codes for a driver that starts later than the
+       disks' (exntos_ctlcodes.c). */
+    ExnServedDriverLoaded(fullImageName);
     /* Windows XP's steps in a change of the desktop's displays
        (exntos_displaychange.c). */
     if (PathNamesFile(fullImageName, "win32k.sys")) ExnBindWindowManager(imageInfo->ImageBase, imageInfo->ImageSize);

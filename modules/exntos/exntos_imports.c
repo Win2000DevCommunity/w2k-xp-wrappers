@@ -228,7 +228,9 @@ void ExnBindLoadedXpDrivers(void)
     for (index = 0; index < list->NumberOfModules; index++) {
         const EXN_SYSTEM_MODULE *module = &list->Modules[index];
         ExnBindXpDriverImage(module->ImageBase, module->ImageSize);
-        if (ExnIsModuleNamed(module, EXN_IDE_CHANNEL_DRIVER)) ExnBindIdeChannelDriver(module->ImageBase, module->ImageSize);
+        if (!ExnIsModuleNamed(module, EXN_IDE_CHANNEL_DRIVER)) continue;
+        ExnBindIdeChannelDriver(module->ImageBase, module->ImageSize);
+        ExnBindAtaPassThrough(module->ImageBase, module->ImageSize);
     }
     ExFreePool(list);
 }

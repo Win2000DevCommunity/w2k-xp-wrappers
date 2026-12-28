@@ -122,6 +122,19 @@ NTSTATUS  __fastcall ExnIoSetPartitionInformation(PVOID deviceObject, ULONG sect
 NTSTATUS  __fastcall ExnIoWritePartitionTable(PVOID deviceObject, ULONG sectorSize, ULONG sectorsPerTrack,
                                               ULONG numberOfHeads, PVOID partitionBuffer);
 
+/* exntos_partitionex.c (the structures: exntos_disk.h) */
+struct _EXN_DRIVE_LAYOUT_EX;
+struct _EXN_SET_PARTITION_INFORMATION_EX;
+struct _EXN_CREATE_DISK;
+struct _EXN_DISK_SIGNATURE;
+NTSTATUS  __stdcall ExnIoReadPartitionTableEx(PVOID deviceObject, struct _EXN_DRIVE_LAYOUT_EX **driveLayout);
+NTSTATUS  __stdcall ExnIoWritePartitionTableEx(PVOID deviceObject, const struct _EXN_DRIVE_LAYOUT_EX *driveLayout);
+NTSTATUS  __stdcall ExnIoSetPartitionInformationEx(PVOID deviceObject, ULONG partitionNumber,
+                                                   const struct _EXN_SET_PARTITION_INFORMATION_EX *partitionInfo);
+NTSTATUS  __stdcall ExnIoVerifyPartitionTable(PVOID deviceObject, BOOLEAN fixErrors);
+NTSTATUS  __stdcall ExnIoCreateDisk(PVOID deviceObject, const struct _EXN_CREATE_DISK *disk);
+NTSTATUS  __stdcall ExnIoReadDiskSignature(PVOID deviceObject, ULONG bytesPerSector, struct _EXN_DISK_SIGNATURE *signature);
+
 /* exntos_xpio.c */
 NTSTATUS  __stdcall ExnIoSetCompletionRoutineEx(PVOID deviceObject, PVOID irp, PVOID completionRoutine, PVOID context,
                                                 BOOLEAN invokeOnSuccess, BOOLEAN invokeOnError,

@@ -198,3 +198,23 @@ ZwDeviceIoControlFile@40
 IoGetAttachedDeviceReference@4
 IoBuildSynchronousFsdRequest@28
 IoOpenDeviceRegistryKey@16
+; Windows XP's control codes of disks and volumes (exntos_diskcodes.c,
+; exntos_ctlcodes.c, exntos_biosdisks.c)
+IoReportTargetDeviceChangeAsynchronous@16
+IoSetHardErrorOrVerifyDevice@8
+RtlUnicodeStringToInteger@12
+IoGetDeviceProperty@20
+IoSetThreadHardErrorMode@4
+ZwOpenFile@24
+ZwQueryDirectoryFile@44
+ZwFsControlFile@40
+; Windows XP's ATA pass-through (exntos_atacodes.c).
+KeSynchronizeExecution@12
+MmBuildMdlForNonPagedPool@4
+IoFreeIrp@4
+; A driver's devices (exntos_usbcodes.c)
+IoEnumerateDeviceObjectList@16
+; A code that works on the caller's own memory (exntos_ctlcodes.c), a request
+; withdrawn (exntos_ipcodes.c)
+MmMapLockedPagesSpecifyCache@24
+IoCancelIrp@4

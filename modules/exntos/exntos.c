@@ -121,6 +121,13 @@
  * nothing was there and waits one. The driver is given Windows XP's search,
  * in memory, before it runs (exntos_idesearch.c).
  *
+ * DEVICE CONTROL CODES
+ * --------------------
+ * What a program built for Windows XP asks a disk, a volume or another device
+ * with DeviceIoControl and Windows 2000's driver does not know: answered here,
+ * in the driver's place, from what Windows 2000's own drivers say
+ * (exntos_ctlcodes.c).
+ *
  * THE SHARED POINTER COOKIE (DEFERRED_LOWLEVEL.md, A17)
  * ----------------------------------------------------
  * KUSER_SHARED_DATA.Cookie (0x7FFE0330), the cookie of ntdll's
@@ -302,6 +309,7 @@ static void __stdcall ExnFinishStartWithSystemFiles(PVOID driverObject, PVOID co
     ExnEnsureSystemServicesKnown();         /* ntdll's service numbers, if no caller needed them yet */
     ExnEnsureThreadContextRoutines();       /* so that a first call at APC_LEVEL finds them too */
     ExnStartXpBootDrivers();                /* the boot drivers built for Windows XP the loader left out */
+    ExnServeControlCodes();                 /* Windows XP's device control codes for Windows 2000's drivers */
 }
 
 NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)

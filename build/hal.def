@@ -17,3 +17,7 @@ KeQueryPerformanceCounter@4
 HalGetBusDataByOffset@24
 ; The search for the drives of an IDE channel (exntos_idesearch.c).
 KeStallExecutionProcessor@4
+; A channel's registers, for Windows XP's ATA pass-through (exntos_atacodes.c).
+READ_PORT_UCHAR@4
+WRITE_PORT_UCHAR@8
+WRITE_PORT_BUFFER_USHORT@12

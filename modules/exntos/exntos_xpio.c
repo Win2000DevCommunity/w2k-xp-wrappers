@@ -115,11 +115,6 @@
 #define STACK_CONTROL_BYTE              0x03
 #define STACK_QUERY_FILE_LENGTH         0x04    /* Parameters.QueryFile.Length               */
 #define STACK_QUERY_FILE_CLASS          0x08    /* Parameters.QueryFile.FileInformationClass */
-#define STACK_COMPLETION_ROUTINE        0x1C
-#define STACK_COMPLETION_CONTEXT        0x20
-#define SL_INVOKE_ON_CANCEL             0x20
-#define SL_INVOKE_ON_SUCCESS            0x40
-#define SL_INVOKE_ON_ERROR              0x80
 #define IRP_MJ_QUERY_INFORMATION        0x05
 
 /* FILE_OBJECT and DEVICE_OBJECT */
@@ -151,7 +146,6 @@
 #define QUERY_NAME_TAG                  0x20206F49UL    /* "Io  " */
 #define DOS_DEVICE_NAME_FIRST_GUESS     200             /* bytes: Windows XP's first buffer */
 
-typedef NTSTATUS (__stdcall *IO_COMPLETION_ROUTINE)(PVOID deviceObject, PVOID irp, PVOID context);
 
 /* Windows 2000's kernel exports this file uses beyond exntos.h's. */
 __declspec(dllimport) NTSTATUS __stdcall IoVolumeDeviceToDosName(PVOID volumeDeviceObject, UNICODE_STRING *dosName);

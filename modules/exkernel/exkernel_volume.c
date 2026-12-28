@@ -20,17 +20,20 @@
  *   * buffer too small: FALSE, ERROR_MORE_DATA, *lpcchReturnLength = the size
  *     needed (what fits has been written).
  *
- * Windows 2000's mount manager predates that IOCTL, so the same list is built
- * from the volume-management calls Windows 2000 has always exported: each drive
- * letter whose volume (GetVolumeNameForVolumeMountPointW) is this volume, then
- * every mounted folder (FindFirst/NextVolumeMountPointW on each volume) that
- * leads to it -- including folders on volumes that are themselves only reachable
- * through a mounted folder. Drive letters are visited A..Z and critical-error
- * dialogs are suppressed while the volumes are queried (an empty floppy or CD
- * drive must not raise a message box).
+ * Windows 2000's mount manager predates that IOCTL; ExNtos.sys answers it in its
+ * place (exntos_mountcodes.c), so the list comes from there, for every user, as
+ * on Windows XP. Where ExNtos.sys does not run, the same list is built from the
+ * volume-management calls Windows 2000 has always exported: each drive letter
+ * whose volume (GetVolumeNameForVolumeMountPointW) is this volume, then every
+ * mounted folder (FindFirst/NextVolumeMountPointW on each volume) that leads to
+ * it -- including folders on volumes that are themselves only reachable through
+ * a mounted folder. Drive letters are visited A..Z and critical-error dialogs
+ * are suppressed while the volumes are queried (an empty floppy or CD drive must
+ * not raise a message box). That way needs the right to read the volumes.
  *============================================================================*/
 #include "excore.h"
 
+#define EXV_ERROR_INVALID_FUNCTION   1u
 #define EXV_ERROR_NOT_ENOUGH_MEMORY  8u
 #define EXV_ERROR_INVALID_PARAMETER  87u
 #define EXV_ERROR_INVALID_NAME       123u
@@ -41,6 +44,10 @@
 #define EXV_PATH_CHARS               520
 #define EXV_MAX_PATHS                64          /* reachable paths of one volume       */
 #define EXV_MAX_VOLUMES              64          /* volumes walked for mount points     */
+#define EXV_SHARE_READ_WRITE         3u
+#define EXV_OPEN_EXISTING            3u
+#define EXV_IOCTL_QUERY_VOLUME_PATHS 0x006D0034u /* IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATHS */
+#define EXV_FIRST_ANSWER_CHARS       260
 
 __declspec(dllimport) BOOL   WINAPI GetVolumeNameForVolumeMountPointW(LPCWSTR mountPoint, LPWSTR volumeName,
                                                                       DWORD length);
@@ -56,6 +63,12 @@ __declspec(dllimport) HANDLE WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID  WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
 __declspec(dllimport) BOOL   WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
 __declspec(dllimport) VOID   WINAPI SetLastError(DWORD error);
+__declspec(dllimport) DWORD  WINAPI GetLastError(void);
+__declspec(dllimport) HANDLE WINAPI CreateFileW(LPCWSTR fileName, DWORD access, DWORD share, PVOID security, DWORD disposition,
+                                                DWORD flags, HANDLE templateFile);
+__declspec(dllimport) BOOL   WINAPI DeviceIoControl(HANDLE device, DWORD code, LPVOID input, DWORD inputBytes, LPVOID output,
+                                                    DWORD outputBytes, PDWORD returned, PVOID overlapped);
+__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE handle);
 
 /* One volume we know a path to (the root itself is a path: "X:\" or "X:\mnt\"). */
 typedef struct {
@@ -153,11 +166,65 @@ static void ExvDiscoverPaths(EXV_SCRATCH *scratch)
     }
 }
 
+/* The caller's multi-string: what fits is written, all of it is counted. */
+typedef struct {
+    WCHAR *text;                                 /* NULL: only count            */
+    DWORD  capacity;                             /* characters                  */
+    DWORD  needed;
+} EXV_LIST;
+
+static void ExvPutCharacters(EXV_LIST *list, const WCHAR *text, SIZE_T length)
+{
+    for (; length != 0; length--, text++, list->needed++)
+        if (list->text != NULL && list->needed < list->capacity) list->text[list->needed] = *text;
+}
+
+/* IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATHS: the paths, each without the backslash
+   at its end, as a multi-string from the process heap (the caller frees it).
+   NULL with the last error when there is no answer. */
+typedef struct {                                 /* MOUNTMGR_VOLUME_PATHS       */
+    ULONG multiSzBytes;
+    WCHAR multiSz[1];
+} EXV_VOLUME_PATHS;
+
+static EXV_VOLUME_PATHS *ExvAskMountManager(LPCWSTR volumeName)
+{
+    struct { USHORT nameBytes; WCHAR name[EXV_VOLUME_NAME_CHARS]; } target;      /* MOUNTMGR_TARGET_NAME */
+    HANDLE mountManager = CreateFileW(L"\\\\.\\MountPointManager", 0, EXV_SHARE_READ_WRITE, NULL, EXV_OPEN_EXISTING, 0, NULL);
+    EXV_VOLUME_PATHS *paths = NULL;
+    DWORD bytes = sizeof(ULONG) + EXV_FIRST_ANSWER_CHARS * sizeof(WCHAR), returned, error;
+
+    if (mountManager == EXV_INVALID_HANDLE) return NULL;
+    ExvCopy(target.name, EXV_VOLUME_NAME_CHARS, volumeName);
+    target.name[1] = '?';                        /* "\??\Volume{...}", without the last backslash */
+    target.nameBytes = (USHORT)((ExvLength(volumeName) - 1) * sizeof(WCHAR));
+    for (;;) {
+        paths = (EXV_VOLUME_PATHS *)HeapAlloc(GetProcessHeap(), 0, bytes);
+        if (paths == NULL) { error = EXV_ERROR_NOT_ENOUGH_MEMORY; break; }
+        if (DeviceIoControl(mountManager, EXV_IOCTL_QUERY_VOLUME_PATHS, &target, sizeof(USHORT) + target.nameBytes, paths, bytes,
+                            &returned, NULL)) {
+            error = 0;
+            break;
+        }
+        error = GetLastError();
+        returned = paths->multiSzBytes;
+        HeapFree(GetProcessHeap(), 0, paths);
+        paths = NULL;
+        if (error != EXV_ERROR_MORE_DATA) break;
+        bytes = sizeof(ULONG) + returned;        /* the answer told how much it is */
+    }
+    CloseHandle(mountManager);
+    if (error != 0) SetLastError(error);
+    return paths;
+}
+
 BOOL WINAPI ExKernelGetVolumePathNamesForVolumeNameW(LPCWSTR lpszVolumeName, LPWSTR lpszVolumePathNames,
                                                      DWORD cchBufferLength, PDWORD lpcchReturnLength)
 {
+    static const WCHAR kBackslashAndEnd[2] = { '\\', 0 };
+    EXV_VOLUME_PATHS *paths;
     EXV_SCRATCH *scratch;
-    DWORD needed = 1, written = 0;                       /* the list's final NUL */
+    EXV_LIST list;
     UINT previousErrorMode;
     ULONG i;
 
@@ -170,35 +237,38 @@ BOOL WINAPI ExKernelGetVolumePathNamesForVolumeNameW(LPCWSTR lpszVolumeName, LPW
         SetLastError(EXV_ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    scratch = (EXV_SCRATCH *)HeapAlloc(GetProcessHeap(), 0, sizeof(EXV_SCRATCH));
-    if (scratch == NULL) { SetLastError(EXV_ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
-    scratch->knownCount = 0;
+    list.text = lpszVolumePathNames;
+    list.capacity = cchBufferLength;
+    list.needed = 0;
 
-    previousErrorMode = SetErrorMode(EXV_SEM_FAILCRITICALERRORS);
-    ExvDiscoverPaths(scratch);
-    SetErrorMode(previousErrorMode);
-
-    /* The list: this volume's paths in discovery order (drive letter first), each
-       NUL-terminated, then the final NUL. What fits is written, as on XP. */
-    for (i = 0; i < scratch->knownCount; i++) {
-        const WCHAR *path = scratch->known[i].path;
-        SIZE_T length, c;
-        if (!ExvSameName(scratch->known[i].volume, lpszVolumeName)) continue;
-        length = ExvLength(path);
-        needed += (DWORD)length + 1;
-        for (c = 0; c <= length; c++) {
-            if (lpszVolumePathNames == NULL || written >= cchBufferLength) break;
-            lpszVolumePathNames[written++] = path[c];
+    paths = ExvAskMountManager(lpszVolumeName);
+    if (paths != NULL) {
+        const WCHAR *path = paths->multiSz;
+        for (; *path != 0; path += ExvLength(path) + 1) {
+            ExvPutCharacters(&list, path, ExvLength(path));
+            ExvPutCharacters(&list, kBackslashAndEnd, 2);
         }
+        HeapFree(GetProcessHeap(), 0, paths);
+    } else {
+        if (GetLastError() != EXV_ERROR_INVALID_FUNCTION) return FALSE;
+        /* The mount manager is Windows 2000's own. */
+        scratch = (EXV_SCRATCH *)HeapAlloc(GetProcessHeap(), 0, sizeof(EXV_SCRATCH));
+        if (scratch == NULL) { SetLastError(EXV_ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+        scratch->knownCount = 0;
+        previousErrorMode = SetErrorMode(EXV_SEM_FAILCRITICALERRORS);
+        ExvDiscoverPaths(scratch);
+        SetErrorMode(previousErrorMode);
+        /* This volume's paths in the order in which they were found: the drive
+           letter first. */
+        for (i = 0; i < scratch->knownCount; i++)
+            if (ExvSameName(scratch->known[i].volume, lpszVolumeName))
+                ExvPutCharacters(&list, scratch->known[i].path, ExvLength(scratch->known[i].path) + 1);
+        HeapFree(GetProcessHeap(), 0, scratch);
     }
-    HeapFree(GetProcessHeap(), 0, scratch);
+    ExvPutCharacters(&list, kBackslashAndEnd + 1, 1);    /* the list's own NUL */
 
-    if (lpszVolumePathNames != NULL && needed <= cchBufferLength) {
-        lpszVolumePathNames[needed - 1] = 0;
-        if (lpcchReturnLength != NULL) *lpcchReturnLength = needed;
-        return TRUE;
-    }
-    if (lpcchReturnLength != NULL) *lpcchReturnLength = needed;
+    if (lpcchReturnLength != NULL) *lpcchReturnLength = list.needed;
+    if (lpszVolumePathNames != NULL && list.needed <= cchBufferLength) return TRUE;
     SetLastError(EXV_ERROR_MORE_DATA);
     return FALSE;
 }

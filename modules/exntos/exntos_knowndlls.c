@@ -100,7 +100,6 @@
 #include "exntos_layout.h"
 
 #define OPEN_SECTION_ARGUMENT_BYTES     12          /* SectionHandle, DesiredAccess, ObjectAttributes */
-#define STATUS_OBJECT_NAME_NOT_FOUND    ((NTSTATUS)0xC0000034L)
 #define STATUS_INVALID_DEVICE_STATE     ((NTSTATUS)0xC0000184L)
 #define DIRECTORY_QUERY_ACCESS          0x0001
 #define PROCESS_VM_WRITE_ACCESS         0x0020

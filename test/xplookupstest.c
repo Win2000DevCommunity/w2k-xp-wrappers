@@ -61,8 +61,10 @@
                        answers to the same request sent directly
                        (IOCTL_IP_CANCEL_CHANGE_NOTIFY) for a second one, and
                        the two requests end alike: Windows XP's driver
-                       cancels them (ERROR_OPERATION_ABORTED), Windows 2000's
-                       does not know the request (ERROR_INVALID_FUNCTION).
+                       cancels them (ERROR_OPERATION_ABORTED), and so does
+                       ExNtos.sys in front of Windows 2000's; without it that
+                       driver does not know the request
+                       (ERROR_INVALID_FUNCTION). More of it: XPCODES /network.
 ===========================================================================*/
 #include "excore.h"
 

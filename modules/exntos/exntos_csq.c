@@ -58,13 +58,8 @@
  *============================================================================*/
 #include "exntos.h"
 
-/* The IRP and its stack location (wdm.h, x86; Windows 2000 and XP alike). */
-#define IRP_CANCEL                      0x24    /* BOOLEAN Cancel                        */
-#define IRP_CANCEL_IRQL                 0x25    /* KIRQL CancelIrql                      */
-#define IRP_CANCEL_ROUTINE              0x38    /* PDRIVER_CANCEL CancelRoutine          */
+/* The IRP (wdm.h, x86; Windows 2000 and XP alike), beyond exntos.h. */
 #define IRP_DRIVER_CONTEXT_3            0x4C    /* Tail.Overlay.DriverContext[3]         */
-#define STACK_CONTROL                   0x03    /* IO_STACK_LOCATION.Control             */
-#define SL_PENDING_RETURNED             0x01
 
 #define IO_TYPE_CSQ_IRP_CONTEXT         1
 #define IO_TYPE_CSQ                     2

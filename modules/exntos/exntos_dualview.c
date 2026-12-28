@@ -247,16 +247,10 @@ typedef struct _DEVICE_RELATIONS {
 #define STATUS_DEVICE_CONFIGURATION_ERROR_VALUE ((NTSTATUS)0xC0000182L)
 #define STATUS_INVALID_DEVICE_STATE_VALUE       ((NTSTATUS)0xC0000184L)
 #define STATUS_BUFFER_OVERFLOW_VALUE            ((NTSTATUS)0x80000005L)
-#define STATUS_PENDING_VALUE                    ((NTSTATUS)0x00000103L)
 
 /* Requests and device objects. */
-#define IRP_MJ_POWER                    0x16
-#define IRP_MJ_PNP                      0x1B
-#define IRP_MN_REMOVE_DEVICE            0x02
-#define IRP_MN_QUERY_DEVICE_RELATIONS   0x07
 #define TARGET_DEVICE_RELATION          4       /* DEVICE_RELATION_TYPE TargetDeviceRelation */
 #define STACK_MAJOR_FUNCTION            0x00    /* IO_STACK_LOCATION                         */
-#define STACK_MINOR_FUNCTION            0x01
 #define STACK_RELATIONS_TYPE            0x04    /* Parameters.QueryDeviceRelations.Type      */
 #define STACK_SECURITY_CONTEXT          0x04    /* Parameters.Create.SecurityContext         */
 #define SECURITY_CONTEXT_DESIRED_ACCESS 0x08    /* IO_SECURITY_CONTEXT.DesiredAccess         */
@@ -302,12 +296,6 @@ __declspec(dllimport) NTSTATUS  __stdcall IoCreateSymbolicLink(UNICODE_STRING *s
 __declspec(dllimport) NTSTATUS  __stdcall IoDeleteSymbolicLink(UNICODE_STRING *symbolicLinkName);
 __declspec(dllimport) NTSTATUS  __stdcall IoGetDeviceObjectPointer(UNICODE_STRING *objectName, ULONG desiredAccess,
                                                                    PVOID *fileObject, PVOID *deviceObject);
-__declspec(dllimport) PVOID     __stdcall IoBuildDeviceIoControlRequest(ULONG ioControlCode, PVOID deviceObject,
-                                                                        PVOID inputBuffer, ULONG inputBufferLength,
-                                                                        PVOID outputBuffer, ULONG outputBufferLength,
-                                                                        BOOLEAN internalDeviceIoControl, KEVENT *event,
-                                                                        IO_STATUS_BLOCK *ioStatusBlock);
-__declspec(dllimport) NTSTATUS  __fastcall IofCallDriver(PVOID deviceObject, PVOID irp);
 __declspec(dllimport) void      __stdcall PoStartNextPowerIrp(PVOID irp);
 __declspec(dllimport) NTSTATUS  __stdcall RtlDeleteRegistryValue(ULONG relativeTo, const WCHAR *path,
                                                                  const WCHAR *valueName);
@@ -1159,33 +1147,13 @@ static NTSTATUS OpenView(EXN_VIDEO_ADAPTER *adapter, EXN_DISPLAY_VIEW *view, PVO
     return CompleteRequest(irp, STATUS_SUCCESS, FILE_OPENED_INFORMATION);
 }
 
-/* A device control request of this file's own, answered before it returns. */
-static NTSTATUS SendDeviceControl(PVOID deviceObject, ULONG ioControlCode, PVOID outputBuffer, ULONG outputLength)
-{
-    IO_STATUS_BLOCK ioStatus;
-    NTSTATUS status;
-    KEVENT done;
-    PVOID irp;
-
-    KeInitializeEvent(&done, NOTIFICATION_EVENT, FALSE);
-    irp = IoBuildDeviceIoControlRequest(ioControlCode, deviceObject, NULL, 0, outputBuffer, outputLength, FALSE, &done,
-                                        &ioStatus);
-    if (irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-    status = IofCallDriver(deviceObject, irp);
-    if (status == STATUS_PENDING_VALUE) {
-        KeWaitForSingleObject(&done, EXECUTIVE_WAIT_REASON, KERNEL_MODE, FALSE, NULL);
-        status = ioStatus.Status;
-    }
-    return status;
-}
-
 /* The adapter's monitors, as videoprt.sys lists them, each in use or not as
    the miniport says for this view. */
 static NTSTATUS ListMonitorsOfView(EXN_VIDEO_ADAPTER *adapter, EXN_DISPLAY_VIEW *view, VIDEO_MONITOR_DEVICE **monitors)
 {
     VIDEO_MONITOR_DEVICE *monitor;
-    NTSTATUS status = SendDeviceControl(adapter->FunctionalDevice, IOCTL_VIDEO_ENUM_MONITOR_PDO, monitors,
-                                        sizeof(*monitors));
+    NTSTATUS status = ExnSendDeviceControl(adapter->FunctionalDevice, IOCTL_VIDEO_ENUM_MONITOR_PDO, NULL, 0, monitors,
+                                           sizeof(*monitors), NULL);
     if (!NT_SUCCESS(status) || *monitors == NULL) return status;
     EnterAdapter(adapter);
     for (monitor = *monitors; monitor->PhysicalDeviceObject != NULL; monitor++) {

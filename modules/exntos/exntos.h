@@ -54,6 +54,11 @@
  *   exntos_trace.c    Windows XP's tracing exports -- the message events of
  *                     WPP software tracing above all -- over Windows 2000's
  *                     trace sessions
+ *   exntos_ctlcodes.c the device control codes Windows XP's drivers answer and
+ *                     Windows 2000's do not: how a request reaches the code
+ *                     that answers it (exntos_ctlcodes.h); the codes
+ *                     themselves in exntos_diskcodes.c
+ *   exntos_deviceio.c requests of this driver's own to other drivers' devices
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -88,6 +93,17 @@ typedef ULONG               KAFFINITY;
 #define STATUS_DATATYPE_MISALIGNMENT    ((NTSTATUS)0x80000002L)
 #define STATUS_ACCESS_DENIED            ((NTSTATUS)0xC0000022L)
 #define STATUS_INVALID_IMAGE_FORMAT     ((NTSTATUS)0xC000007BL)
+#define STATUS_PENDING                  ((NTSTATUS)0x00000103L)
+#define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xC0000016L)     /* a completion routine keeps the request */
+#define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023L)
+#define STATUS_NOT_SUPPORTED            ((NTSTATUS)0xC00000BBL)
+#define STATUS_INVALID_HANDLE           ((NTSTATUS)0xC0000008L)
+#define STATUS_BUFFER_OVERFLOW          ((NTSTATUS)0x80000005L)
+#define STATUS_OBJECT_NAME_NOT_FOUND    ((NTSTATUS)0xC0000034L)
+#define STATUS_IO_DEVICE_ERROR          ((NTSTATUS)0xC0000185L)
+#define STATUS_NO_MEDIA_IN_DEVICE       ((NTSTATUS)0xC0000013L)
+#define STATUS_MEDIA_WRITE_PROTECTED    ((NTSTATUS)0xC00000A2L)
+#define STATUS_IO_TIMEOUT               ((NTSTATUS)0xC00000B5L)
 #define NT_SUCCESS(status)              ((NTSTATUS)(status) >= 0)
 
 /* A counted UTF-16 string (ntdef.h). */
@@ -96,6 +112,8 @@ typedef struct _UNICODE_STRING {
     USHORT  MaximumLength;          /* bytes of Buffer                  */
     WCHAR  *Buffer;
 } UNICODE_STRING;
+
+typedef struct _EXN_GUID { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } EXN_GUID;
 
 /* What ObQueryNameString fills: the name, its characters right after it. */
 typedef struct _OBJECT_NAME_INFORMATION {
@@ -118,22 +136,50 @@ typedef struct _OBJECT_NAME_INFORMATION {
 
 #define IRP_MJ_CREATE                   0x00
 #define IRP_MJ_CLOSE                    0x02
+#define IRP_MJ_READ                     0x03
+#define IRP_MJ_WRITE                    0x04
 #define IRP_MJ_CLEANUP                  0x12
 #define IRP_MJ_DEVICE_CONTROL           0x0E
-#define IRP_MJ_MAXIMUM_FUNCTION         0x1B    /* IRP_MJ_PNP, the last                 */
+#define IRP_MJ_INTERNAL_DEVICE_CONTROL  0x0F
+#define IRP_MJ_POWER                    0x16
+#define IRP_MJ_PNP                      0x1B
+#define IRP_MJ_MAXIMUM_FUNCTION         IRP_MJ_PNP
+#define IRP_MN_REMOVE_DEVICE            0x02    /* of IRP_MJ_PNP                    */
+#define IRP_MN_QUERY_DEVICE_RELATIONS   0x07
 
+#define IRP_MDL_ADDRESS                 0x04    /* PMDL MdlAddress                  */
 #define IRP_SYSTEM_BUFFER               0x0C    /* AssociatedIrp.SystemBuffer       */
 #define IRP_IO_STATUS_STATUS            0x18    /* IoStatus.Status                  */
 #define IRP_IO_STATUS_INFORMATION       0x1C    /* IoStatus.Information             */
 #define IRP_REQUESTOR_MODE              0x20    /* KPROCESSOR_MODE (CHAR)           */
+#define IRP_PENDING_RETURNED            0x21    /* BOOLEAN PendingReturned          */
+#define IRP_STACK_COUNT                 0x22    /* CHAR StackCount                  */
+#define IRP_CURRENT_LOCATION            0x23    /* CHAR CurrentLocation             */
+#define IRP_CANCEL                      0x24    /* BOOLEAN Cancel                   */
+#define IRP_CANCEL_IRQL                 0x25    /* KIRQL CancelIrql                 */
+#define IRP_USER_APC_CONTEXT            0x34    /* Overlay.AsynchronousParameters: a program's
+                                                   OVERLAPPED structure             */
+#define IRP_CANCEL_ROUTINE              0x38    /* PDRIVER_CANCEL CancelRoutine     */
 #define IRP_CURRENT_STACK_LOCATION      0x60    /* Tail.Overlay.CurrentStackLocation */
 
+#define IO_STACK_LOCATION_BYTES         0x24
+#define STACK_MAJOR_FUNCTION            0x00
+#define STACK_MINOR_FUNCTION            0x01
+#define STACK_FLAGS                     0x02    /* SL_xxx                           */
+#define STACK_CONTROL                   0x03    /* SL_xxx of the I/O manager's:     */
+#define SL_PENDING_RETURNED             0x01
+#define SL_INVOKE_ON_CANCEL             0x20    /* ... when to call the completion routine */
+#define SL_INVOKE_ON_SUCCESS            0x40
+#define SL_INVOKE_ON_ERROR              0x80
+#define SL_INVOKE_ALWAYS                0xE0
 #define STACK_OUTPUT_BUFFER_LENGTH      0x04    /* Parameters.DeviceIoControl.OutputBufferLength */
 #define STACK_INPUT_BUFFER_LENGTH       0x08    /* Parameters.DeviceIoControl.InputBufferLength */
 #define STACK_IO_CONTROL_CODE           0x0C    /* Parameters.DeviceIoControl.IoControlCode     */
 #define STACK_TYPE3_INPUT_BUFFER        0x10    /* Parameters.DeviceIoControl.Type3InputBuffer: the
                                                    caller's own address (METHOD_NEITHER)        */
 #define STACK_FILE_OBJECT               0x18    /* FileObject: the caller's open device          */
+#define STACK_COMPLETION_ROUTINE        0x1C    /* CompletionRoutine: of the driver above ...    */
+#define STACK_COMPLETION_CONTEXT        0x20    /* ... and its Context                           */
 
 #define KERNEL_MODE                     0       /* KPROCESSOR_MODE                  */
 #define USER_MODE                       1
@@ -185,6 +231,7 @@ static __inline PVOID ExnObjectTypeOf(const void *body)
 }
 
 typedef NTSTATUS (__stdcall *DRIVER_DISPATCH)(PVOID deviceObject, PVOID irp);
+typedef NTSTATUS (__stdcall *IO_COMPLETION_ROUTINE)(PVOID deviceObject, PVOID irp, PVOID context);
 
 /*----------------------------------------------------------------------------
  * ntoskrnl.exe exports (build/ntoskrnl.def). Each is called at PASSIVE_LEVEL,
@@ -1021,6 +1068,9 @@ typedef struct _EXN_SYSTEM_MODULES {
 EXN_SYSTEM_MODULES *ExnTakeSystemModules(ULONG poolTag);
 /* Whether a module's file has the name `fileName` (in lower case). */
 BOOLEAN ExnIsModuleNamed(const EXN_SYSTEM_MODULE *module, const char *fileName);
+/* The address of a loaded driver's export `name`; NULL when the driver is not
+   loaded, has no such export or forwards it (exntos_exports.c). */
+PVOID   ExnFindLoadedExport(const char *moduleFileName, const char *name);
 
 /* Reading a loaded module's own code (exntos_codecheck.c, PASSIVE_LEVEL). */
 typedef struct _EXN_CODE_IMAGE {            /* the module in memory                          */
@@ -1106,6 +1156,38 @@ ULONG   ExnBindXpVideoMiniport(PVOID imageBase, ULONG imageSize);       /* exnto
    loaded, before it runs. */
 #define EXN_IDE_CHANNEL_DRIVER  "atapi.sys"
 void    ExnBindIdeChannelDriver(PVOID imageBase, ULONG imageSize);
+/* Windows XP's ATA pass-through for the same driver (exntos_atacodes.c), at the
+   same time. */
+void    ExnBindAtaPassThrough(PVOID imageBase, ULONG imageSize);
+
+/* Windows XP's device control codes for Windows 2000's drivers
+   (exntos_ctlcodes.c): the drivers that have started; and one of them whose
+   file the kernel has just loaded (`fullImageName` ends with `fileName`). */
+void    ExnServeControlCodes(void);
+void    ExnServedDriverLoaded(const UNICODE_STRING *fullImageName);
+
+/* Requests to another driver's device that wait for the answer
+   (exntos_deviceio.c; PASSIVE_LEVEL). `returnedLength` may be NULL. */
+NTSTATUS ExnSendDeviceControl(PVOID deviceObject, ULONG ioControlCode, const void *input, ULONG inputLength, PVOID output,
+                              ULONG outputLength, ULONG *returnedLength);
+/* The same with flags and a Type3InputBuffer in the device's stack location. */
+NTSTATUS ExnSendDeviceControlAs(PVOID deviceObject, ULONG ioControlCode, const void *input, ULONG inputLength, PVOID output,
+                                ULONG outputLength, UCHAR stackFlags, const void *type3InputBuffer, ULONG *returnedLength);
+NTSTATUS ExnTransferSectors(PVOID deviceObject, ULONG majorFunction, LONGLONG byteOffset, PVOID buffer, ULONG length);
+/* The physical device object under a device object, referenced for the caller. */
+NTSTATUS ExnSendInternalControl(PVOID deviceObject, ULONG ioControlCode, PVOID firstArgument, PVOID secondArgument);
+NTSTATUS ExnPhysicalDeviceOf(PVOID deviceObject, PVOID *physicalDevice);
+typedef struct _EXN_DEVICE_CAPABILITIES {               /* DEVICE_CAPABILITIES           */
+    USHORT Size, Version;
+    ULONG  Flags;
+    ULONG  Address, UINumber;
+    ULONG  DeviceState[7], SystemWake, DeviceWake, WakeLatency[3];
+} EXN_DEVICE_CAPABILITIES;
+typedef char AssertDeviceCapabilitiesSize[sizeof(EXN_DEVICE_CAPABILITIES) == 0x40 ? 1 : -1];
+#define DEVICE_CAN_BE_EJECTED           0x08UL
+#define DEVICE_CAN_BE_REMOVED           0x10UL
+NTSTATUS ExnQueryCapabilities(PVOID deviceObject, EXN_DEVICE_CAPABILITIES *capabilities);
+NTSTATUS ExnQueryInterface(PVOID deviceObject, const EXN_GUID *interfaceType, USHORT size, USHORT version, PVOID interface);
 
 /* A change of the desktop's displays with DualView: win32k.sys's side of it
    (exntos_displaychange.c; everything at PASSIVE_LEVEL) ... */

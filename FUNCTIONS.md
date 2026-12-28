@@ -1221,10 +1221,10 @@ included, as Windows XP always lists it (exwsock_adapters.c); `getaddrinfo`,
 and error codes, the services database, numeric hosts read by Windows XP's
 RtlIpv4StringToAddress, IPv6 literal names, lookups through Windows 2000's
 name space providers (exwsock_addrinfo.c); `CancelIPChangeNotify` is Windows
-XP's request to the IP driver on a change-notification handle opened as
-iphlpapi opens it (exwsock_notify.c) -- Windows 2000's IP driver does not
-know the request and answers ERROR_INVALID_FUNCTION, which the function
-returns as Windows XP returns its driver's answer; `NSPStartup` is Windows
+XP's request to the IP driver on iphlpapi's own change-notification handle
+(exwsock_notify.c), which ExNtos.sys answers in front of Windows 2000's
+driver (exntos_ipcodes.c): the notification ends with
+ERROR_OPERATION_ABORTED; `NSPStartup` is Windows
 XP's Network Location Awareness name space provider (NS_NLA), which the
 installer registers in Winsock's catalog as XP has it ("Network Location
 Awareness (NLA) Namespace", ExWsock.dll) -- XP's mswsock.dll provider

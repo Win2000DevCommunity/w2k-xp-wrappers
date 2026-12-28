@@ -175,6 +175,8 @@ FreeEnvironmentStringsW@4
 IsBadWritePtr@8
 OutputDebugStringA@4
 GetVolumeNameForVolumeMountPointW@12
+SetVolumeMountPointW@8
+DeleteVolumeMountPointW@4
 FindFirstVolumeMountPointW@12
 FindNextVolumeMountPointW@12
 FindVolumeMountPointClose@4

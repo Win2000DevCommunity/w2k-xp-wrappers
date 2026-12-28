@@ -28,7 +28,6 @@
    (exwsock_icmp.c). */
 void ExWsockIcmpAttach(void);
 void ExWsockIcmpDetach(void);
-void ExWsockNotifyDetach(void);
 
 /* The module's own handle, for the NS_NLA provider, which keeps the module
    loaded once it has started (exwsock_nla.c). */
@@ -48,7 +47,6 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         ExWsockIcmpAttach();
     } else if (reason == EXWS_DLL_PROCESS_DETACH) {
         ExWsockIcmpDetach();
-        ExWsockNotifyDetach();
     }
     return TRUE;
 }

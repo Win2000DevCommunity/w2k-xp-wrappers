@@ -76,16 +76,14 @@
  *============================================================================*/
 #include "exntos.h"
 #include "extrace.h"
+#include "exntos_ctlcodes.h"
 
 #define STATUS_INFO_LENGTH_MISMATCH_VALUE   ((NTSTATUS)0xC0000004L)
-#define STATUS_INVALID_HANDLE               ((NTSTATUS)0xC0000008L)
 #define STATUS_NO_MEMORY                    ((NTSTATUS)0xC0000017L)
-#define STATUS_BUFFER_TOO_SMALL             ((NTSTATUS)0xC0000023L)
 #define STATUS_INVALID_PARAMETER_MIX        ((NTSTATUS)0xC0000030L)
 #define STATUS_NOT_IMPLEMENTED              ((NTSTATUS)0xC0000002L)
 #define STATUS_INVALID_BUFFER_SIZE          ((NTSTATUS)0xC0000206L)
 #define STATUS_NOT_FOUND                    ((NTSTATUS)0xC0000225L)
-#define STATUS_BUFFER_OVERFLOW              ((NTSTATUS)0x80000005L)
 #define STATUS_MORE_ENTRIES                 ((NTSTATUS)0x00000105L)
 #define STATUS_WMI_INSTANCE_NOT_FOUND       ((NTSTATUS)0xC0000296L)
 
@@ -862,18 +860,11 @@ NTSTATUS __stdcall ExnWmiUpdateTrace(PVOID loggerInformation)
 #define FLUSH_POLLS                     1000u                   /* ten seconds: a disk that sleeps   */
 
 /* Every processor's buffer with an event in it goes to the session's writer,
-   as when the writer's own timer runs out; ends when the writer has written
-   them. A session without a file (one a program listens to) delivers them. */
-static NTSTATUS FlushLogger(ULONG loggerId)
+   as when the writer's own timer runs out; how many went. */
+static ULONG HandBuffersToWriter(UCHAR *logger)
 {
-    UCHAR *logger = AcquireLogger(loggerId);
-    UCHAR **processorBuffers;
-    ULONG processor, handedOver = 0, writtenBefore, poll;
-    LONGLONG interval = FLUSH_POLL_INTERVAL;
-
-    if (logger == NULL) return STATUS_WMI_INSTANCE_NOT_FOUND;
-    writtenBefore = *(volatile ULONG *)(logger + LOGGER_BUFFERS_WRITTEN);
-    processorBuffers = *(UCHAR ***)(logger + LOGGER_PROCESSOR_BUFFERS);
+    UCHAR **processorBuffers = *(UCHAR ***)(logger + LOGGER_PROCESSOR_BUFFERS);
+    ULONG processor, handedOver = 0;
     for (processor = 0; processor < (ULONG)KeNumberProcessors; processor++) {
         UCHAR *buffer = processorBuffers[processor], *emptyBuffer;
         if (buffer == NULL || *(volatile ULONG *)(buffer + BUFFER_CURRENT_OFFSET) == BUFFER_HEADER_BYTES) continue;
@@ -886,15 +877,63 @@ static NTSTATUS FlushLogger(ULONG loggerId)
         *(emptyBuffer + BUFFER_PROCESSOR) = (UCHAR)processor;
         if (emptyBuffer != buffer) handedOver++;
     }
-    if (handedOver != 0) {
-        KeReleaseSemaphore(logger + LOGGER_SEMAPHORE, 0, (LONG)handedOver, FALSE);
-        for (poll = 0; poll < FLUSH_POLLS && *(volatile ULONG *)(logger + LOGGER_COLLECTING) != 0 &&
-                       *(volatile ULONG *)(logger + LOGGER_BUFFERS_WRITTEN) - writtenBefore < handedOver; poll++)
-            KeDelayExecutionThread(KERNEL_MODE, FALSE, &interval);
-    }
+    if (handedOver != 0) KeReleaseSemaphore(logger + LOGGER_SEMAPHORE, 0, (LONG)handedOver, FALSE);
+    return handedOver;
+}
+
+/* Ends when the writer has written the buffers. A session without a file (one
+   a program listens to) delivers them. */
+static NTSTATUS FlushLogger(ULONG loggerId)
+{
+    UCHAR *logger = AcquireLogger(loggerId);
+    ULONG handedOver, writtenBefore, poll;
+    LONGLONG interval = FLUSH_POLL_INTERVAL;
+
+    if (logger == NULL) return STATUS_WMI_INSTANCE_NOT_FOUND;
+    writtenBefore = *(volatile ULONG *)(logger + LOGGER_BUFFERS_WRITTEN);
+    handedOver = HandBuffersToWriter(logger);
+    for (poll = 0; poll < FLUSH_POLLS && *(volatile ULONG *)(logger + LOGGER_COLLECTING) != 0 &&
+                   *(volatile ULONG *)(logger + LOGGER_BUFFERS_WRITTEN) - writtenBefore < handedOver; poll++)
+        KeDelayExecutionThread(KERNEL_MODE, FALSE, &interval);
     ReleaseLogger(loggerId);
     return STATUS_SUCCESS;
 }
+
+/*----------------------------------------------------------------------------
+ * The end of a session (IOCTL_WMI_STOP_LOGGER, whoever sends it).
+ *
+ * Told to end, a session's writer takes what is left in the processors' buffers,
+ * one after another. Windows 2000's ends at the first that is empty -- its
+ * WmipFlushBuffer answers 0x80000022 for one, an error to its last loop --, and
+ * the events in the buffers behind it are lost: on a machine with several
+ * processors the last events of every session that the first processor did not
+ * write to. Windows XP's writer goes on. So the buffers that have events go to
+ * the writer before the session ends; it writes those first.
+ *--------------------------------------------------------------------------*/
+static NTSTATUS EndLogger(EXN_CONTROL_REQUEST *request)
+{
+    W2K_LOGGER_INFORMATION session;
+    ULONG loggerId;
+    UCHAR *logger;
+
+    if (KeNumberProcessors == 1 || request->InputLength < sizeof(session)) return EXN_LEFT_TO_THE_DRIVER;
+    memcpy(&session, request->Buffer, sizeof(session));
+    if (!NT_SUCCESS(ExnAskDevice(request, IOCTL_WMI_QUERY_LOGGER, &session, sizeof(session), &session, sizeof(session), NULL)))
+        return EXN_LEFT_TO_THE_DRIVER;                  /* it says what is wrong */
+    loggerId = (USHORT)session.Wnode.HistoricalContext[0];
+    if (loggerId == KERNEL_LOGGER_HANDLE_ID) loggerId = 0;
+    logger = AcquireLogger(loggerId);
+    if (logger != NULL) {
+        HandBuffersToWriter(logger);
+        ReleaseLogger(loggerId);
+    }
+    return EXN_LEFT_TO_THE_DRIVER;
+}
+
+const EXN_CONTROL_CODE g_exnTraceControlCodes[] = {
+    { IOCTL_WMI_STOP_LOGGER, EndLogger },
+    { 0, NULL }
+};
 
 /* WmiFlushTrace: the session named by its handle or its name, flushed, and
    its state. */

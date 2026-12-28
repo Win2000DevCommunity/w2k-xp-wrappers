@@ -567,6 +567,13 @@ rem     ExAdvapi, ntdll -> ExNtdll) and for drivers (XPTRACE.SYS on ExNtos.sys):
 rem     every part, one after the other
 if exist %SRC%\XPTRACE.EXE %SRC%\XPTRACE.EXE
 if exist %SRC%\XPTRACE.EXE echo GAES3-XPTRACE-RC=%errorlevel% >COM1
+rem     Windows XP's device control codes, which ExNtos.sys answers for Windows
+rem     2000's drivers: disks, volumes, hot plug, the CD-ROM drive, the mount
+rem     manager, the ATA pass-through; then all of them at once
+if exist %SRC%\XPCODES.EXE %SRC%\XPCODES.EXE
+if exist %SRC%\XPCODES.EXE echo GAES3-XPCODES-RC=%errorlevel% >COM1
+if exist %SRC%\XPCODES.EXE %SRC%\XPCODES.EXE /stress 30
+if exist %SRC%\XPCODES.EXE echo GAES3-XPCODES-STRESS-RC=%errorlevel% >COM1
 rem     Windows XP's rule for a Plug and Play driver started before any device
 rem     uses it (ExNtos.sys): XPPNPP.SYS, built for Windows XP, sets AddDevice
 rem     and makes a control device, and stays loaded; XPPNP0.SYS, built for

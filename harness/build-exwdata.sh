@@ -380,6 +380,8 @@
 #                      extended kernel adds (partition routines, deferred
 #                      StartIo, job objects, tokens, NDIS, video port, SCSI
 #                      port ...), as ExNtos.sys gives them with XP's code
+#   XPKTST3.SYS        and its third: Windows XP's routines for partition
+#                      tables and for the stacks of devices
 #   XPWMIT.EXE         on-target test of Windows XP's contract for a WMI
 #   XPWMIP.SYS         provider that registers a callback, which ExNtos.sys
 #                      keeps for the drivers built for Windows XP: the driver
@@ -389,6 +391,10 @@
 #   XPTRACE.SYS        functions, for programs and for drivers: messages and
 #                      events written, read back, merged, read while they come,
 #                      eight threads at once, the kernel's routines
+#   XPCODES.EXE        on-target test of Windows XP's device control codes for
+#                      disks, volumes, CD-ROM drives, the mount manager and
+#                      IDE channels, which ExNtos.sys answers for Windows
+#                      2000's drivers; and of all of them at once
 #   XPPNPT.EXE         on-target test of Windows XP's rule for a Plug and Play
 #   XPPNPP.SYS         driver started before any device uses it, which
 #   XPPNP0.SYS         ExNtos.sys gives the drivers built for Windows XP: the
@@ -709,6 +715,8 @@ XP_KERNEL_EXPORTS_TEST_DRIVER="$REPO_DIR/build/xpkexportstest.sys"
 [ -f "$XP_KERNEL_EXPORTS_TEST_DRIVER" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_DRIVER (run build/build.sh)"
 XP_KERNEL_EXPORTS_TEST_DRIVER2="$REPO_DIR/build/xpkexportstest2.sys"
 [ -f "$XP_KERNEL_EXPORTS_TEST_DRIVER2" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_DRIVER2 (run build/build.sh)"
+XP_KERNEL_EXPORTS_TEST_DRIVER3="$REPO_DIR/build/xpkexportstest3.sys"
+[ -f "$XP_KERNEL_EXPORTS_TEST_DRIVER3" ] || fail "missing $XP_KERNEL_EXPORTS_TEST_DRIVER3 (run build/build.sh)"
 XP_WMI_PROVIDER_TEST_BINARY="$REPO_DIR/build/xpwmiprovidertest.exe"
 [ -f "$XP_WMI_PROVIDER_TEST_BINARY" ] || fail "missing $XP_WMI_PROVIDER_TEST_BINARY (run build/build.sh)"
 XP_WMI_PROVIDER_TEST_DRIVER="$REPO_DIR/build/xpwmiprovidertest.sys"
@@ -717,6 +725,8 @@ XP_TRACE_TEST_BINARY="$REPO_DIR/build/xptracetest.exe"
 [ -f "$XP_TRACE_TEST_BINARY" ] || fail "missing $XP_TRACE_TEST_BINARY (run build/build.sh)"
 XP_TRACE_TEST_DRIVER="$REPO_DIR/build/xptracetest.sys"
 [ -f "$XP_TRACE_TEST_DRIVER" ] || fail "missing $XP_TRACE_TEST_DRIVER (run build/build.sh)"
+XP_CODES_TEST_BINARY="$REPO_DIR/build/xpcontrolcodestest.exe"
+[ -f "$XP_CODES_TEST_BINARY" ] || fail "missing $XP_CODES_TEST_BINARY (run build/build.sh)"
 XP_PNP_TEST_BINARY="$REPO_DIR/build/xppnpdrivertest.exe"
 [ -f "$XP_PNP_TEST_BINARY" ] || fail "missing $XP_PNP_TEST_BINARY (run build/build.sh)"
 XP_PNP_TEST_DRIVER="$REPO_DIR/build/xppnpdrivertest.sys"
@@ -929,10 +939,12 @@ mcopy -o -i "$FAT_TARGET" "$TEXT_SERVICES_TEST_BINARY"       "::/TSFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_BINARY"   "::/XPKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER"   "::/XPKTEST.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER2"  "::/XPKTST2.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_KERNEL_EXPORTS_TEST_DRIVER3"  "::/XPKTST3.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_BINARY"     "::/XPWMIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_DRIVER"     "::/XPWMIP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_TRACE_TEST_BINARY"            "::/XPTRACE.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_TRACE_TEST_DRIVER"            "::/XPTRACE.SYS"
+mcopy -o -i "$FAT_TARGET" "$XP_CODES_TEST_BINARY"            "::/XPCODES.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_BINARY"              "::/XPPNPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_DRIVER"              "::/XPPNPP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_W2K_DRIVER"          "::/XPPNP0.SYS"

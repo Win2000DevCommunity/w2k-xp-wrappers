@@ -1354,6 +1354,11 @@ rules (ntoskrnl 5.1.2600.5512, read with its symbols), over Windows 2000's own s
   empty one, the full ones counted into the writer's semaphore, and a wait until they are written.
 - *The kernel's own session controls* go to Windows 2000's through \Device\WMIDataDevice, with Windows XP's
   description of a session (WMI_LOGGER_INFORMATION, 0xA8 bytes) turned into Windows 2000's (0x88) and back.
+- *The end of a session* keeps its last events on a machine with several processors. Told to end, a session's writer
+  takes what is left in the processors' buffers, one after another; Windows 2000's stops at the first empty one (its
+  WmipFlushBuffer answers 0x80000022 for it, an error to its last loop), and the events in the buffers behind it were
+  lost. ExNtos.sys gives the writer the buffers that have events before the session ends (IOCTL_WMI_STOP_LOGGER,
+  whoever sends it; `exntos_ctlcodes.c`), as Windows XP's writer finds them.
 
 User mode reaches the same code through \Device\ExNtos (`include/extrace.h`), by fast I/O and without the file's lock
 (a file opened with FILE_SYNCHRONOUS_IO lets one request at a time through): 32000 messages from eight threads take
@@ -1364,7 +1369,9 @@ part of it: B5.
 Windows XP's own); a session's modes are those its StartTrace knows.
 
 **Validation.** `test/xptracetest.c` + `xptracetest_driver.c` (XPTRACE.EXE /driver, /wmi): Windows XP SP3 45 of 45 and
-76 of 76, Windows 2000 SP4 with Update Rollup 1 the same (2026-12-28). `test/host/exntos_trace_hosttest.py`: the
+76 of 76, Windows 2000 SP4 with Update Rollup 1 the same (2026-12-28), on one processor and on two; there the end of
+a session keeps 2000 of 2000 messages, where Windows 2000 by itself loses those of every processor behind an idle
+one. `test/host/exntos_trace_hosttest.py`: the
 driver's code against the eight kernels' files -- 4088 checks, the classic events compared with those the kernels' own
 IoWMIWriteEvent writes.
 
@@ -1900,6 +1907,116 @@ new installation, where Setup had written the learned value for both channels (t
 where every other test's result is that of #121.
 A user's machine can tell how long its driver looked for drives: `test/logonrecorder.c` (LOGONREC.EXE) writes the
 driver's own measurement (FirstBusScanTimeInMs below HARDWARE\DEVICEMAP\Scsi) into its report.
+
+### A33. Windows XP's device control codes for Windows 2000's own drivers -- disks, partitions, volumes, CD-ROM drives, the mount manager, IDE channels, USB hubs -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-28); more drivers follow
+**Why.** Programs ask a device with DeviceIoControl, drivers with a request of the same kind. Windows XP gave its drivers
+new codes, and programs written for it use them without another way: a disk's size in bytes
+(IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, _GET_LENGTH_INFO), the partition table in the form that knows GUID partitions, the
+features of a CD-ROM drive, the health of a disk through the ATA pass-through. Windows 2000's drivers answer
+ERROR_INVALID_FUNCTION.
+
+**How the codes were found.** The drivers of both systems, read with their public symbols, and every code their dispatch
+routines compare with, side by side; `test/controlcodemap.c` (CTLMAP.EXE) and `tools/compare_control_codes.py` ask the
+devices of the running systems. What Windows XP answers and Windows 2000 does not is the list below; what a driver knows
+only for another part of the same system (win32k.sys and the video port, TCP/IP's own programs) is not on it.
+
+**How they are answered** (`modules/exntos/exntos_ctlcodes.c`). Windows 2000's drivers stay as they are, on the disk and in
+memory. A driver tells the kernel where its requests go in its driver object; for the drivers served ExNtos.sys puts its own
+routine in the place for device control, in memory, and keeps the driver's. A code that is not on the driver's list goes to
+the driver at once. A handler gets its answer from what Windows 2000's own drivers know: it asks the same device with the
+older codes and gives the answer Windows XP's form, rules, sizes and errors. Handlers for the class drivers run under the
+class library's remove lock, and use the library's own routines for SCSI commands, retries, sense data and registry
+parameters (`exntos_classlibrary.c`: Windows 2000's classpnp.sys has the same routines under the same names as Windows
+XP's). A driver that is loaded later -- for a drive plugged in -- is served as soon as it has started.
+
+| Driver | Codes | Where |
+|---|---|---|
+| disk.sys, partitions | IOCTL_DISK_GET_DRIVE_GEOMETRY_EX (with the disk's signature or checksum and what the BIOS said, `exntos_biosdisks.c`), _GET_LENGTH_INFO, _GET / _SET_PARTITION_INFO_EX, _GET / _SET_DRIVE_LAYOUT_EX, _CREATE_DISK, _UPDATE_PROPERTIES, _GET_WRITE_CACHE_STATE; a disk whose layout is set tells the programs that watch it (GUID_IO_DISK_LAYOUT_CHANGE) | `exntos_diskcodes.c` |
+| partmgr.sys, ftdisk.sys | IOCTL_DISK_PERFORMANCE_OFF, IOCTL_PARTMGR_CHECK_UNCLAIMED_PARTITIONS under Windows XP's number, _QUERY_DISK_SIGNATURE, IOCTL_VOLUME_IS_PARTITION, IOCTL_MOUNTDEV_QUERY_STABLE_GUID, and the disk codes above for a volume of several partitions | `exntos_diskcodes.c` |
+| disk.sys, cdrom.sys, sfloppy.sys | IOCTL_STORAGE_GET_HOTPLUG_INFO, _SET_HOTPLUG_INFO, with Windows XP's removal policy computed from Windows 2000's device tree | `exntos_classcodes.c` |
+| cdrom.sys | the disk drivers' codes for a disc, IOCTL_CDROM_GET_CONFIGURATION, _SET_SPEED (SET CD SPEED and SET STREAMING), _GET_INQUIRY_DATA, _EXCLUSIVE_ACCESS (a gate in front of the driver's reads, writes and closes), the 13 AACS codes | `exntos_cdromcodes.c`, `exntos_aacscodes.c` |
+| mountmgr.sys | IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATH and _PATHS: every letter and folder a volume is reached under, through any number of volumes mounted on each other; ExKernel's GetVolumePathNamesForVolumeName asks it, as Windows XP's kernel32 does | `exntos_mountcodes.c` |
+| atapi.sys | IOCTL_ATA_PASS_THROUGH, _DIRECT | `exntos_atacodes.c` |
+| usbhub.sys (USB 1.1 controllers; Service Pack 4's usbhub20.sys knows them itself) | IOCTL_USB_GET_HUB_CAPABILITIES, _GET_NODE_CONNECTION_ATTRIBUTES, _GET_NODE_CONNECTION_INFORMATION_EX, IOCTL_USB_HUB_CYCLE_PORT | `exntos_usbcodes.c` |
+| tcpip.sys (\Device\Ip) | IOCTL_IP_CANCEL_CHANGE_NOTIFY, behind iphlpapi's CancelIPChangeNotify: one notification of a changed address or route withdrawn, whichever thread asked for it; IOCTL_IP_UNIDIRECTIONAL_ADAPTER_ADDRESS (none: Windows 2000's IP has no adapters that only receive) | `exntos_ipcodes.c` |
+| ksecdd.sys | the six codes that encrypt and decrypt memory for a process, for all, for a logon, under Windows XP's numbers (METHOD_OUT_DIRECT), over Windows 2000's own (METHOD_BUFFERED) | `exntos_securitycodes.c` |
+
+Drivers get the same through the kernel exports Windows XP's disk drivers stand on: **IoReadPartitionTableEx,
+IoWritePartitionTableEx, IoSetPartitionInformationEx, IoVerifyPartitionTable, IoCreateDisk, IoReadDiskSignature**
+(`exntos_partitionex.c`), for disks with a master boot record and with a GUID partition table -- header, entries, checksums,
+the copy at the end of the disk, repaired from the other when one is damaged. (Three more names of this kind,
+IoEnumerateDeviceObjectList, IoGetLowerDeviceObject and IoGetDeviceAttachmentBaseRef, are in the Update Rollup's kernel, with
+which the file system filter manager came to Windows 2000.)
+
+**The ATA pass-through** gives a drive a command register by register. Windows 2000's port driver has an older request of
+the kind (SRB function C8, behind IOCTL_IDE_PASS_THROUGH), and the commands take that way through the channel's queue; what
+it cannot do is done while the driver has the channel for itself. atapi.sys touches a channel's registers in its interrupt
+routine and in routines it gives KeSynchronizeExecution, and three entries of its import address table
+(KeSynchronizeExecution, WRITE_PORT_UCHAR, WRITE_PORT_BUFFER_USHORT) lead to ExNtos.sys: the data a command writes, block by
+block, the second values of the registers of 48-bit commands (before the command and, through the device control register,
+after it), the start of the bus master for DMA, and a true IDENTIFY DEVICE (the driver itself answers from its memory how the
+drive was when Windows started). As long as no program passes a command through, the three hand the driver's calls on at
+once. In Safe Mode nothing is bound. Two things are better than on Windows XP, which sends a drive as many sectors at a time
+as for WRITE MULTIPLE whatever the command, so that WRITE SECTORS of three sectors or more goes wrong there, and which lets a
+DMA command for a drive without DMA run into its time limit.
+
+**What stays as it was.**
+- *GUID partition tables* are shown as the protective MBR says, and are not written, by the disk codes: the 32-bit Windows XP
+  does the same. The kernel exports know them on both.
+- *scsiport.sys's IOCTL_STORAGE_BREAK_RESERVATION*: Windows XP's driver takes the first byte of the request, its length, for
+  the bus number and refuses every caller that fills the structure as it is documented. There is nothing to give.
+- *IOCTL_STORAGE_PREDICT_FAILURE for tape drives* needs a routine of the drive's own driver, written for Windows XP; with
+  Windows 2000's tape drivers Windows XP answers "not supported".
+- *i8042prt.sys's power button codes* (IOCTL_GET_SYS_BUTTON_CAPS, _EVENT): on Windows 2000 the keyboard class driver answers
+  them.
+- *acpi.sys's processor code* belongs to Windows XP's processor driver, which Windows 2000 does not have.
+- *mouclass.sys*: Windows XP's refuses the newer HID codes for a mouse as Windows 2000's does.
+- *The file systems.* Windows XP's NTFS has two control codes more than Windows 2000's: FSCTL_READ_FROM_PLEX (0x9411E),
+  with which a backup reads one half of a mirrored volume, and FSCTL_FILE_PREFETCH (0x90120), which belongs to Windows
+  XP's prefetcher. Nothing but Windows itself asks for either. CDFS and the named pipes have the same codes on both.
+- *afd.sys*: Windows XP's four new codes (TransmitPackets, ConnectEx, DisconnectEx, WSARecvMsg) are a matter between
+  the driver and mswsock.dll, under numbers Windows 2000's driver uses for something else. Programs call the functions;
+  ConnectEx and DisconnectEx are ExWsock's (`exwsock_extensions.c`).
+- *tcpip.sys's codes for Windows XP's own programs* -- an interface's index and name (0x120068, 0x12006C), counters of
+  multicast traffic (0x120094), switching the sensing of a network cable off and on (0x128098, 0x12809C), an address set
+  with a flag (0x1280A0) -- and *ndis.sys's and ndisuio.sys's* (0x17003E, 0x12C818), for Windows XP's connections folder
+  and wireless service: nothing else asks for them.
+
+**Errors found on the way.** Windows 2000's IoWritePartitionTable leaves the number of tables instead of the number of
+entries in the caller's structure (repaired for IOCTL_DISK_SET_DRIVE_LAYOUT). Windows XP's partition code stops the machine
+when the *second* GUID partition table is the damaged one: it takes the number of entries from the header it did not get
+(here the copy is restored like the first).
+
+**Validation.** `test/xpcontrolcodestest*.c` (XPCODES.EXE) runs on both systems; every answer that does not depend on the
+machine is the same (2026-12-28, Windows XP SP3 / Windows 2000 SP4 with Update Rollup 1 and ExWrapper):
+
+| Part | Windows XP SP3 | Windows 2000 |
+|---|---|---|
+| /disk | 90 of 90 | 90 of 90 |
+| /volume | 38 of 38 | 38 of 38 |
+| /hotplug | 51 of 51 | 51 of 51 |
+| /cdrom | 131 of 131 | 131 of 131 |
+| /mount, with volumes mounted on folders and on each other | 81 of 81 | 81 of 81 |
+| /appear, 40 times two partitions that come and go, each a volume at once | 6 of 6 | 6 of 6 |
+| /ata, with every protocol for reading and writing, and a command that never ends | 219 of 219 | 229 of 229 (ten more: what goes wrong on Windows XP) |
+| /write, the codes that write a partition table | 90 of 90 | 90 of 90 |
+| /usb, with a hub on a hub and a mouse whose port is cycled | 170 of 170 | 170 of 170 |
+| /security, each code against advapi32's functions | 59 of 59 | 59 of 59 |
+| /network, 63 notifications withdrawn in another order, one by two threads, and while routes and addresses change | 43 of 43 | 43 of 43 |
+
+/stress: twelve threads ask every kind of code at once while files are written and read on the same disk and the scratch disk
+is written through the pass-through -- no wrong answer. All parts pass with the kernel's special pool guarding every
+allocation of one size class after the other (PoolTag 20, 40, 60), which is how a block written past its end was found and
+repaired; and on two processors. `test/host/exntos_partition_hosttest.py` runs the partition code on the build host
+against disk images made for the purpose: 7437 checks. The kernel exports are called by XPKTEST.EXE's third driver
+(`test/xpkexportstest3_driver.c`), with `/disk N` on a disk that may be written: 83 checks, the same on both.
+
+**Two things the tests met that are Windows 2000's own**, seen without ExWrapper too: (1) Its driver for the RTL8139
+(RTL8139.SYS, 1999) numbers the wake-up patterns TCP/IP gives it -- one for each IP address that comes -- without end, and
+TCP/IP does not take one back; from the fifteenth on it writes behind its card's own registers, into the ports of
+whatever device follows. On a virtual machine that was the USB controller, which lost its devices: a test that added an
+address hundreds of times stopped the mouse. /network now changes routes, and an address only four times. (2) A "Found New
+Hardware" wizard that waits for the user holds every other new device back, a new volume too.
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
@@ -8403,13 +8520,12 @@ remained -- each checked where it is used:
   `exkernel_psapi.c`; the augmented psapi.dll forwards it.
 * **iphlpapi: CancelIPChangeNotify** (steamclient.dll, libcef.dll). Windows XP's function is one request
   to the IP driver, IOCTL_IP_CANCEL_CHANGE_NOTIFY (0x1200A4), with the caller's OVERLAPPED pointer, on the
-  change-notification handle iphlpapi opens ("\\.\Ip", overlapped). `exwsock_notify.c` sends the same
-  request on a handle opened the same way. Windows 2000's IP driver does not know it: a probe sent it on
-  Windows 2000's iphlpapi's own handle, for a request NotifyAddrChange had left pending -- the driver
-  answered ERROR_INVALID_FUNCTION and the request stayed pending, where Windows XP's driver completes it
-  at once with ERROR_OPERATION_ABORTED. Windows 2000 offers no other way to withdraw one particular
-  request (CancelIo withdraws every request of the calling thread on the handle; CancelIoEx came with
-  Windows Vista), so the function answers as Windows 2000's driver does.
+  change-notification handle iphlpapi opens ("\\.\Ip", overlapped), and the pending request ends at once
+  with ERROR_OPERATION_ABORTED. Windows 2000's IP driver does not know the request; since 2026-12-28
+  ExNtos.sys answers it in front of the driver (`modules/exntos/exntos_ipcodes.c`, A33), and
+  `exwsock_notify.c` sends it on Windows 2000's iphlpapi's own handle, which NotifyAddrChange tells.
+  Without ExNtos.sys (Safe Mode) the function answers as Windows 2000's driver does,
+  ERROR_INVALID_FUNCTION, and the notification stays pending.
 
 Not taken, each because Windows 2000 has nothing for it to reach and the program checks the lookup and
 goes on without it:
@@ -8455,7 +8571,7 @@ ERROR_OPERATION_ABORTED. Windows 2000 + ExWrapper (upgrade acceptance runs #54 a
 AlwaysOff, DEP off and permanent, a change refused with ERROR_ACCESS_DENIED; the HID answers the
 driver's own; the file-cache class answering 36 bytes (and 12 to a shorter buffer) exactly as Windows
 XP's kernel does, with the system cache in pages at offset 0x14; CancelIPChangeNotify ERROR_INVALID_FUNCTION
-with the request left pending, exactly as the driver answers directly. Run #54 passed everything else as
+with the request left pending, exactly as the driver answered directly then (before A33). Run #54 passed everything else as
 before (OSMOKE 10 of 10, OFFDOC 38 of 38, the 25 system DLLs augmented, hid.dll among them) but one
 RIDEV_NOLEGACY sample that Windows 2000's "Getting Started" screen disturbed (step 2, "RIDEV_NOLEGACY in
 the acceptance runs"); run #55, with the raw input test taking a disturbed sample again, passed

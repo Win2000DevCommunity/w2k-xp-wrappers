@@ -1,0 +1,39 @@
+;============================================================================
+; xpktest3_ntoskrnl.def -- what test/xpkexportstest3_driver.c (XPKTST3.SYS)
+; imports from ntoskrnl.exe: Windows XP's routines for partition tables (on
+; Windows 2000 published by ExNtos.sys) and device stacks (in the kernel of
+; Update Rollup 1), and the routines the test uses besides. Import library:
+; llvm-dlltool -m i386 -k -d xpktest3_ntoskrnl.def -l xpktest3_ntoskrnl.lib
+;============================================================================
+LIBRARY ntoskrnl.exe
+EXPORTS
+; Windows XP's, under test
+IoCreateDisk@8
+IoEnumerateDeviceObjectList@16
+IoGetDeviceAttachmentBaseRef@4
+IoGetLowerDeviceObject@4
+IoReadDiskSignature@12
+IoReadPartitionTableEx@8
+IoSetPartitionInformationEx@12
+IoVerifyPartitionTable@8
+IoWritePartitionTableEx@8
+; Windows 2000's own
+@IoReadPartitionTable@16
+@IofCallDriver@8
+@IofCompleteRequest@8
+@ObfDereferenceObject@4
+ExAllocatePoolWithTag@12
+ExFreePool@4
+IoBuildDeviceIoControlRequest@36
+IoBuildSynchronousFsdRequest@28
+IoCreateDevice@28
+IoCreateSymbolicLink@8
+IoDeleteDevice@4
+IoDeleteSymbolicLink@4
+IoGetAttachedDeviceReference@4
+IoGetDeviceObjectPointer@16
+KeInitializeEvent@12
+KeWaitForSingleObject@20
+RtlInitUnicodeString@8
+memcpy
+memset

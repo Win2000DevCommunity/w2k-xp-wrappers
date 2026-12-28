@@ -63,23 +63,9 @@
 /*----------------------------------------------------------------------------
  * The I/O manager's structures, at their x86 offsets (exntos.h has the rest).
  *--------------------------------------------------------------------------*/
-#define IRP_MJ_READ                     0x03
-#define IRP_MJ_POWER                    0x16
-#define IRP_MJ_PNP                      0x1B
-#define IRP_MN_REMOVE_DEVICE            0x02
-
-#define IRP_PENDING_RETURNED            0x21    /* BOOLEAN                                  */
-#define IRP_CURRENT_LOCATION            0x23    /* CHAR                                     */
-#define STACK_MAJOR_FUNCTION            0x00    /* IO_STACK_LOCATION                        */
-#define STACK_MINOR_FUNCTION            0x01
-#define STACK_CONTROL                   0x03
-#define STACK_COMPLETION_ROUTINE        0x1C
-#define STACK_COMPLETION_CONTEXT        0x20
 #define STACK_LOCATION_BYTES            0x24
 #define STACK_CREATE_SECURITY_CONTEXT   0x04    /* Parameters.Create.SecurityContext        */
 #define SECURITY_CONTEXT_DESIRED_ACCESS 0x08    /* IO_SECURITY_CONTEXT                      */
-#define SL_PENDING_RETURNED             0x01
-#define SL_INVOKE_ALWAYS                0xE0    /* on cancel, success and error             */
 
 #define DEVICE_OBJECT_FLAGS             0x1C
 #define DEVICE_OBJECT_CHARACTERISTICS   0x20
@@ -92,16 +78,12 @@
 #define FILE_DEVICE_MOUSE               0x0000000FUL
 #define FILE_READ_DATA                  0x00000001UL
 #define FILE_READ_ATTRIBUTES            0x00000080UL
-#define STATUS_OBJECT_NAME_NOT_FOUND    ((NTSTATUS)0xC0000034L)
 #define STATUS_DELETE_PENDING           ((NTSTATUS)0xC0000056L)
 #define STATUS_NO_SUCH_DEVICE           ((NTSTATUS)0xC000000EL)
-#define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023L)
 
 /* IO_REMOVE_LOCK, used only through the kernel's routines (24 bytes in the free
    build; the size goes with every call). */
 typedef struct _EXN_REMOVE_LOCK { ULONG Opaque[6]; } EXN_REMOVE_LOCK;
-typedef NTSTATUS (__stdcall *IO_COMPLETION_ROUTINE)(PVOID deviceObject, PVOID irp, PVOID context);
-typedef struct _EXN_GUID { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } EXN_GUID;
 
 __declspec(dllimport) NTSTATUS  __stdcall IoGetDeviceInterfaces(const EXN_GUID *interfaceClassGuid,
                                                                 PVOID physicalDeviceObject, ULONG flags,

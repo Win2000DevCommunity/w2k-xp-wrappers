@@ -79,14 +79,10 @@
 #define WNODE_FLAG_INTERNAL             0x00000100UL
 #define XP_QUERY_SMALLEST_BUFFER        0x48        /* below it, IoWMIQueryAllData uses its own */
 
-#define STATUS_PENDING                  ((NTSTATUS)0x00000103L)
 #define STATUS_TIMEOUT                  ((NTSTATUS)0x00000102L)
 #define STATUS_CANCELLED                ((NTSTATUS)0xC0000120L)
-#define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023L)
-#define STATUS_NOT_SUPPORTED            ((NTSTATUS)0xC00000BBL)
 #define STATUS_DEVICE_BUSY              ((NTSTATUS)0x80000011L)
 #define STATUS_PRIVILEGE_NOT_HELD       ((NTSTATUS)0xC0000061L)
-#define STATUS_IO_TIMEOUT               ((NTSTATUS)0xC00000B5L)
 #define STATUS_OBJECT_TYPE_MISMATCH     ((NTSTATUS)0xC0000024L)
 #define STATUS_WMI_GUID_NOT_FOUND       ((NTSTATUS)0xC0000295L)
 
@@ -156,14 +152,8 @@ static BOOLEAN GuidsEqual(const EXWMIBRIDGE_GUID *left, const EXWMIBRIDGE_GUID *
 }
 
 /*----------------------------------------------------------------------------
- * IRP fields this file uses (x86, the same on Windows 2000 and XP).
+ * Requests that wait, and can be cancelled.
  *--------------------------------------------------------------------------*/
-#define IRP_CANCEL                      0x24    /* BOOLEAN Cancel                   */
-#define IRP_CANCEL_IRQL                 0x25    /* KIRQL CancelIrql                 */
-#define IRP_CANCEL_ROUTINE              0x38    /* PDRIVER_CANCEL CancelRoutine     */
-#define STACK_CONTROL                   0x03    /* IO_STACK_LOCATION.Control        */
-#define SL_PENDING_RETURNED             0x01
-
 typedef void (__stdcall *DRIVER_CANCEL)(PVOID deviceObject, PVOID irp);
 
 static UCHAR *CurrentStackOf(PVOID irp) { return *(UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION); }

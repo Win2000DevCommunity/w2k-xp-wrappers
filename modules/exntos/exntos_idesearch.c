@@ -82,68 +82,23 @@
  * all is replaced then: Safe Mode starts with Windows 2000's own search.
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_ide.h"
 
-#define DRIVES_PER_CHANNEL              2       /* the master, 0, and the slave, 1             */
 #define SLAVE_DRIVE                     1
 #define NOT_A_DRIVE                     (-1)
 #define LEARNED_SECONDS                 1       /* Windows XP's limit for a slave that was not there */
 #define MOST_SECONDS                    60      /* no registry value may keep Windows from starting */
-#define SAFE_BOOT_MINIMAL               1       /* InitSafeBootMode: Safe Mode, no networking  */
 #define SYSTEM_TIME_UNITS_PER_SECOND    10000000LL
 
-/* DEVICE_OBJECT, IRP and IO_STACK_LOCATION (x86, Windows 2000 and XP). */
-#define DEVICE_OBJECT_CURRENT_IRP       0x14    /* the request the driver is working on        */
-#define IO_STACK_LOCATION_BYTES         0x24
-#define STACK_MAJOR_FUNCTION            0x00
-#define STACK_SCSI_REQUEST_BLOCK        0x04    /* Parameters.Scsi.Srb                         */
-#define STACK_COMPLETION_ROUTINE        0x1C
-#define STACK_COMPLETION_CONTEXT        0x20
-#define IRP_MJ_SCSI                     0x0F    /* IRP_MJ_INTERNAL_DEVICE_CONTROL              */
-
-/* SCSI_REQUEST_BLOCK (srb.h). */
-#define REQUEST_FUNCTION                0x02    /* UCHAR                                       */
-#define REQUEST_TARGET_ID               0x06    /* UCHAR: the drive                            */
-#define REQUEST_DATA_TRANSFER_LENGTH    0x10
-#define REQUEST_TIME_OUT_VALUE          0x14    /* the time limit in seconds                   */
-#define REQUEST_DATA_BUFFER             0x18
-/* Two functions of the port driver's own, a command for a drive's registers:
-   the first also for a drive that sleeps, the second in the queue's order. */
-#define FUNCTION_ATA_POWER_COMMAND      0xC7
-#define FUNCTION_ATA_COMMAND            0xC8
-
-/* What the data buffer of such a request begins with: the registers to write
-   to the drive and, once the command is over, those read from it. */
-typedef struct _DRIVE_REGISTERS {
-    UCHAR Features;                     /* read: the error register                            */
-    UCHAR SectorCount;
-    UCHAR SectorNumber;
-    UCHAR CylinderLow;
-    UCHAR CylinderHigh;
-    UCHAR DriveAndHead;
-    UCHAR CommandOrStatus;              /* written: the command; read: the status              */
-    UCHAR Flags;                        /* for the port driver: what kind of command it is     */
-} DRIVE_REGISTERS;
-#define COMMAND_TESTS_EMPTY_CHANNEL     0x04    /* no command: "is the channel empty?"         */
-#define COMMAND_PROBES_DRIVE            0x10    /* the drive may not be there                  */
-#define COMMAND_READS_REGISTERS         0x20    /* no command: the registers as they are       */
-#define ATA_IDENTIFY_DEVICE             0xEC
-#define ATA_IDENTIFY_PACKET_DEVICE      0xA1    /* for a CD-ROM drive and its like             */
-#define ATA_STATUS_BUSY                 0x80
-
 #define STATUS_TIMEOUT                  ((NTSTATUS)0x00000102L)     /* a wait's                */
-#define STATUS_IO_TIMEOUT               ((NTSTATUS)0xC00000B5L)     /* a request's             */
 
 typedef void     (__stdcall *IO_TIMER_ROUTINE)(PVOID deviceObject, PVOID context);
 typedef void     (__stdcall *IO_WORKITEM_ROUTINE)(PVOID deviceObject, PVOID context);
-typedef NTSTATUS (__stdcall *IO_COMPLETION_ROUTINE)(PVOID deviceObject, PVOID irp, PVOID context);
 
-/* Windows 2000's kernel and HAL exports this file uses beyond exntos.h's. */
-__declspec(dllimport) extern ULONG InitSafeBootMode;
-__declspec(dllimport) NTSTATUS __fastcall IofCallDriver(PVOID deviceObject, PVOID irp);
+/* Windows 2000's kernel exports this file uses beyond the headers'. */
 __declspec(dllimport) NTSTATUS __stdcall IoInitializeTimer(PVOID deviceObject, IO_TIMER_ROUTINE routine, PVOID context);
 __declspec(dllimport) void     __stdcall IoQueueWorkItem(PVOID workItem, IO_WORKITEM_ROUTINE routine, int queueType,
                                                          PVOID context);
-__declspec(dllimport) void     __stdcall KeStallExecutionProcessor(ULONG microseconds);
 __declspec(dllimport) NTSTATUS __stdcall RtlDeleteRegistryValue(ULONG relativeTo, const WCHAR *path,
                                                                 const WCHAR *valueName);
 
@@ -346,19 +301,18 @@ static NTSTATUS __stdcall CommandCompleted(PVOID deviceObject, PVOID irp, PVOID 
 static void NoteCommand(CHANNEL_SEARCH *search, PVOID deviceObject, PVOID irp)
 {
     UCHAR *stack = *(UCHAR *const *)((const UCHAR *)irp + IRP_CURRENT_STACK_LOCATION) - IO_STACK_LOCATION_BYTES;
-    UCHAR *request = *(UCHAR *const *)(stack + STACK_SCSI_REQUEST_BLOCK);
+    SCSI_REQUEST_BLOCK *request = *(SCSI_REQUEST_BLOCK *const *)(stack + STACK_SCSI_REQUEST_BLOCK);
     IO_COMPLETION_ROUTINE *completionRoutine = (IO_COMPLETION_ROUTINE *)(stack + STACK_COMPLETION_ROUTINE);
     PVOID *completionContext = (PVOID *)(stack + STACK_COMPLETION_CONTEXT);
     const DRIVE_REGISTERS *registers;
-    ULONG *timeLimit;
 
     search->Command = COMMAND_OF_NO_INTEREST;
     if (stack[STACK_MAJOR_FUNCTION] != IRP_MJ_SCSI ||
         DriverOfDevice(deviceObject) != DriverOfDevice(search->Clock.ChannelDevice) || !IsSystemAddress(request) ||
-        (request[REQUEST_FUNCTION] != FUNCTION_ATA_COMMAND && request[REQUEST_FUNCTION] != FUNCTION_ATA_POWER_COMMAND) ||
-        *(const ULONG *)(request + REQUEST_DATA_TRANSFER_LENGTH) < sizeof(DRIVE_REGISTERS) || *completionRoutine == NULL)
+        (request->Function != FUNCTION_ATA_COMMAND && request->Function != FUNCTION_ATA_POWER_COMMAND) ||
+        request->DataTransferLength < sizeof(DRIVE_REGISTERS) || *completionRoutine == NULL)
         return;
-    registers = *(const DRIVE_REGISTERS *const *)(request + REQUEST_DATA_BUFFER);
+    registers = (const DRIVE_REGISTERS *)request->DataBuffer;
     if (!IsSystemAddress(registers)) return;
 
     if (registers->Flags & COMMAND_TESTS_EMPTY_CHANNEL) {
@@ -366,14 +320,14 @@ static void NoteCommand(CHANNEL_SEARCH *search, PVOID deviceObject, PVOID irp)
     } else if ((registers->Flags & (COMMAND_PROBES_DRIVE | COMMAND_READS_REGISTERS)) == COMMAND_PROBES_DRIVE &&
                (registers->CommandOrStatus == ATA_IDENTIFY_DEVICE ||
                 registers->CommandOrStatus == ATA_IDENTIFY_PACKET_DEVICE) &&
-               request[REQUEST_TARGET_ID] < DRIVES_PER_CHANNEL) {
+               request->TargetId < DRIVES_PER_CHANNEL) {
         search->Command = COMMAND_PROBE;
-        search->Drive = request[REQUEST_TARGET_ID];
+        search->Drive = request->TargetId;
         /* A longer limit than the driver's own is the request's to give; a
            shorter one is WaitForProbe's. */
-        timeLimit = (ULONG *)(request + REQUEST_TIME_OUT_VALUE);
-        if (search->RegistrySeconds[search->Drive] > *timeLimit) *timeLimit = search->RegistrySeconds[search->Drive];
-        search->DriverSeconds = *timeLimit;
+        if (search->RegistrySeconds[search->Drive] > request->TimeOutValue)
+            request->TimeOutValue = search->RegistrySeconds[search->Drive];
+        search->DriverSeconds = request->TimeOutValue;
         search->Registers = registers;
     } else {
         return;

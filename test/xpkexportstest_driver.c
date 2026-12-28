@@ -100,6 +100,7 @@
                       (the exception's code, STATUS_ACCESS_VIOLATION).
 ===========================================================================*/
 #include "exntos.h"
+#include "xpkexportstest_report.h"
 
 /*---------------------------------------------------------------------------
   The routines under test, by Windows XP's names (build/xpktest_ntoskrnl.def,
@@ -234,35 +235,8 @@ static const TEST_GUID g_nobodysGuid = { 0x5A8C3D30, 0x7B41, 0x4F6A, { 0x9E, 0x2
 #define TEST_EVENT_VALUE                0x5850544BUL    /* "KTPX" */
 
 /*---------------------------------------------------------------------------
-  The report: text lines in the IOCTL's output buffer.
+  Comparing.
 ---------------------------------------------------------------------------*/
-static char  *g_report;
-static ULONG  g_reportLength, g_reportCapacity;
-
-static void Text(const char *text)
-{
-    while (*text != 0 && g_reportLength + 1 < g_reportCapacity) g_report[g_reportLength++] = *text++;
-    if (g_reportCapacity != 0) g_report[g_reportLength] = 0;
-}
-
-static void Hex(ULONG value)
-{
-    static const char digits[] = "0123456789ABCDEF";
-    char text[11];
-    int index;
-    text[0] = '0'; text[1] = 'x'; text[10] = 0;
-    for (index = 9; index >= 2; index--) { text[index] = digits[value & 15]; value >>= 4; }
-    Text(text);
-}
-
-static void Line(const char *verdict, const char *check, ULONG value)
-{
-    Text(verdict); Text(" "); Text(check); Text(" "); Hex(value); Text("\n");
-}
-
-static void Check(BOOLEAN passed, const char *check, ULONG value) { Line(passed ? "PASS" : "FAIL", check, value); }
-static void Info(const char *check, ULONG value) { Line("INFO", check, value); }
-
 static BOOLEAN BytesEqual(const void *left, const void *right, ULONG bytes)
 {
     const UCHAR *a = (const UCHAR *)left, *b = (const UCHAR *)right;
@@ -2314,11 +2288,10 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     BOOLEAN reported = FALSE;                       /* a report goes back in the output buffer */
     (void)deviceObject;
-    g_reportLength = 0;
+    BeginReport(NULL, 0);
     if (*(ULONG *)(stack + STACK_IO_CONTROL_CODE) == IOCTL_XPKTEST_RUN &&
         *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH) >= 4096) {
-        g_report = *(char **)((UCHAR *)irp + IRP_SYSTEM_BUFFER);
-        g_reportCapacity = *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH);
+        BeginReport(*(char **)((UCHAR *)irp + IRP_SYSTEM_BUFFER), *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH));
         /* What the program told of itself, in the input (the same buffer). */
         g_callerKnown = *(ULONG *)(stack + STACK_INPUT_BUFFER_LENGTH) >= sizeof(XPKTEST_CALLER);
         if (g_callerKnown) memcpy(&g_caller, g_report, sizeof(g_caller));
@@ -2353,8 +2326,7 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         status = BeginUserRegistryTest();
     } else if (*(ULONG *)(stack + STACK_IO_CONTROL_CODE) == IOCTL_XPKTEST_REGISTRY_END &&
                *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH) >= 4096) {
-        g_report = *(char **)((UCHAR *)irp + IRP_SYSTEM_BUFFER);
-        g_reportCapacity = *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH);
+        BeginReport(*(char **)((UCHAR *)irp + IRP_SYSTEM_BUFFER), *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH));
         g_report[0] = 0;
         EndUserRegistryTest();
         status = STATUS_SUCCESS;

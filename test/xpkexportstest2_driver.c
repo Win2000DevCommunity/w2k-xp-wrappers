@@ -65,6 +65,7 @@
                     kernel's and the HAL's routines they forward to
 ===========================================================================*/
 #include "exntos.h"
+#include "xpkexportstest_report.h"
 
 #define IOCTL_XPKTEST_RUN               0x00222000UL    /* as XPKTEST.SYS's */
 #define FILE_DEVICE_UNKNOWN_            0x00000022UL
@@ -256,37 +257,9 @@ __declspec(dllimport) BOOLEAN  __stdcall VideoPortCheckForDeviceExistance(PVOID 
 __declspec(dllimport) NTSTATUS __stdcall VideoPortRegisterBugcheckCallback(PVOID hw, ULONG code, PVOID callback,
                                                                            ULONG size);
 
-/*---------------------------------------------------------------------------
-  The report: text lines in the IOCTL's output buffer (XPKTEST.SYS's format).
----------------------------------------------------------------------------*/
-static char  *g_report;
-static ULONG  g_reportLength, g_reportCapacity;
 static PVOID  g_device;
 static const WCHAR g_deviceName[] = L"\\Device\\XpKernelTest2";
 static const WCHAR g_linkName[] = L"\\DosDevices\\XpKernelTest2";
-
-static void Text(const char *text)
-{
-    while (*text != 0 && g_reportLength + 1 < g_reportCapacity) g_report[g_reportLength++] = *text++;
-    if (g_reportCapacity != 0) g_report[g_reportLength] = 0;
-}
-
-static void Hex(ULONG value)
-{
-    static const char digits[] = "0123456789ABCDEF";
-    char text[11];
-    int index;
-    text[0] = '0'; text[1] = 'x'; text[10] = 0;
-    for (index = 9; index >= 2; index--) { text[index] = digits[value & 15]; value >>= 4; }
-    Text(text);
-}
-
-static void Line(const char *verdict, const char *check, ULONG value)
-{
-    Text(verdict); Text(" "); Text(check); Text(" "); Hex(value); Text("\n");
-}
-static void Check(BOOLEAN passed, const char *check, ULONG value) { Line(passed ? "PASS" : "FAIL", check, value); }
-static void Info(const char *check, ULONG value) { Line("INFO", check, value); }
 static void Bound(const char *check, const void *routine) { Check(routine != NULL, check, (ULONG)(ULONG_PTR)routine); }
 
 static void InitAttributes(OBJECT_ATTRIBUTES *attributes, UNICODE_STRING *name, ULONG flags)
@@ -932,11 +905,10 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     UCHAR *stack = *(UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION);
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     (void)deviceObject;
-    g_reportLength = 0;
+    BeginReport(NULL, 0);
     if (*(ULONG *)(stack + STACK_IO_CONTROL_CODE) == IOCTL_XPKTEST_RUN &&
         *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH) >= 4096) {
-        g_report = *(char **)((UCHAR *)irp + IRP_SYSTEM_BUFFER);
-        g_reportCapacity = *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH);
+        BeginReport(*(char **)((UCHAR *)irp + IRP_SYSTEM_BUFFER), *(ULONG *)(stack + STACK_OUTPUT_BUFFER_LENGTH));
         g_report[0] = 0;
         TestPartitionTable();
         TestCompletionRoutineEx();

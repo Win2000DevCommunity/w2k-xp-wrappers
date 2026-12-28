@@ -47,11 +47,7 @@
 #include "exntos.h"
 #include "exwmibridge.h"
 
-#define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023L)
-#define STATUS_NOT_SUPPORTED            ((NTSTATUS)0xC00000BBL)
 #define STATUS_WMI_INSTANCE_NOT_FOUND   ((NTSTATUS)0xC0000296L)
-#define STATUS_PENDING                  ((NTSTATUS)0x00000103L)
-#define STATUS_OBJECT_NAME_NOT_FOUND    ((NTSTATUS)0xC0000034L)
 #define STATUS_WMI_GUID_NOT_FOUND       ((NTSTATUS)0xC0000295L)
 
 /* WNODE_HEADER and the WNODEs behind it (wmistr.h, x86). */
@@ -284,65 +280,18 @@ NTSTATUS __stdcall ExnWmiQuerySingleInstanceMultiple(PVOID *dataBlockObjectList,
 /*----------------------------------------------------------------------------
  * The name of a device's instance.
  *--------------------------------------------------------------------------*/
-__declspec(dllimport) PVOID    __stdcall IoGetAttachedDeviceReference(PVOID deviceObject);
 __declspec(dllimport) PVOID    __stdcall IoGetRelatedDeviceObject(PVOID fileObject);
-__declspec(dllimport) PVOID    __stdcall IoBuildSynchronousFsdRequest(ULONG majorFunction, PVOID deviceObject, PVOID buffer,
-                                                                      ULONG length, LONGLONG *startingOffset, KEVENT *event,
-                                                                      IO_STATUS_BLOCK *ioStatusBlock);
-__declspec(dllimport) NTSTATUS __fastcall IofCallDriver(PVOID deviceObject, PVOID irp);
 __declspec(dllimport) NTSTATUS __stdcall IoOpenDeviceRegistryKey(PVOID deviceObject, ULONG devInstKeyType,
                                                                  ULONG desiredAccess, HANDLE *key);
 __declspec(dllimport) NTSTATUS __stdcall ZwQueryKey(HANDLE key, ULONG keyInformationClass, PVOID keyInformation, ULONG length,
                                                     ULONG *resultLength);
 
-#define IRP_MJ_PNP                      0x1B
-#define IRP_MN_QUERY_DEVICE_RELATIONS   0x07
-#define TARGET_DEVICE_RELATION          4
-#define IO_STACK_LOCATION_BYTES         0x24
-#define STACK_MINOR_FUNCTION            0x01
-#define STACK_QUERY_RELATIONS_TYPE      0x04    /* Parameters.QueryDeviceRelations.Type  */
 #define PLUGPLAY_REGKEY_DEVICE          1
 #define KEY_READ_ACCESS_MASK            0x00020019UL
 #define KEY_NAME_INFORMATION_CLASS      3       /* the length in bytes, the full name    */
 #define KEY_NAME_BYTES                  1024
 #define INSTANCE_NUMBER_CHARACTERS      12      /* "_4294967295" and a NUL               */
 #define FIRST_ANSWER_BYTES              4096    /* the block's instances: a first try    */
-
-typedef struct _DEVICE_RELATIONS { ULONG Count; PVOID Objects[1]; } DEVICE_RELATIONS;
-
-/* The physical device object under a device object -- asked of its stack, as
-   Windows XP's WMI asks -- referenced for the caller. */
-static NTSTATUS PhysicalDeviceOf(PVOID deviceObject, PVOID *physicalDevice)
-{
-    PVOID top = IoGetAttachedDeviceReference(deviceObject), irp;
-    IO_STATUS_BLOCK ioStatus;
-    KEVENT done;
-    NTSTATUS status;
-    UCHAR *stack;
-
-    KeInitializeEvent(&done, NotificationEvent, FALSE);
-    irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, top, NULL, 0, NULL, &done, &ioStatus);
-    if (irp == NULL) {
-        ObfDereferenceObject(top);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    stack = *(UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION) - IO_STACK_LOCATION_BYTES;
-    stack[STACK_MINOR_FUNCTION] = IRP_MN_QUERY_DEVICE_RELATIONS;
-    *(ULONG *)(stack + STACK_QUERY_RELATIONS_TYPE) = TARGET_DEVICE_RELATION;
-    *(NTSTATUS *)((UCHAR *)irp + IRP_IO_STATUS_STATUS) = STATUS_NOT_SUPPORTED;
-    status = IofCallDriver(top, irp);
-    if (status == STATUS_PENDING) {
-        KeWaitForSingleObject(&done, EXECUTIVE_WAIT_REASON, KERNEL_MODE, FALSE, NULL);
-        status = ioStatus.Status;
-    }
-    if (NT_SUCCESS(status)) {
-        DEVICE_RELATIONS *relations = (DEVICE_RELATIONS *)ioStatus.Information;
-        *physicalDevice = relations->Objects[0];                /* the driver referenced it */
-        ExFreePool(relations);
-    }
-    ObfDereferenceObject(top);
-    return status;
-}
 
 /* The device instance path of a physical device object: paged pool, a counted
    string with room for the instance's number behind it. */
@@ -446,7 +395,7 @@ NTSTATUS __stdcall ExnWmiDeviceObjectToInstanceName(PVOID dataBlockObject, PVOID
     PVOID physicalDevice;
     UNICODE_STRING path;
     ULONG number, used;
-    NTSTATUS status = PhysicalDeviceOf(deviceObject, &physicalDevice);
+    NTSTATUS status = ExnPhysicalDeviceOf(deviceObject, &physicalDevice);
     if (!NT_SUCCESS(status)) return status;
     status = DeviceInstancePath(physicalDevice, &path);
     ObfDereferenceObject(physicalDevice);

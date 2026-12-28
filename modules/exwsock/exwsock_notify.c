@@ -17,15 +17,17 @@
   accepts it -- the pending request then completes with
   ERROR_OPERATION_ABORTED -- else FALSE with DeviceIoControl's last error.
 
-  The same request goes to Windows 2000's IP driver here, on a handle opened
-  the same way (Windows 2000's iphlpapi keeps its own handle to itself). The
-  driver of Windows 2000 does not know this request: it answers
-  ERROR_INVALID_FUNCTION, as it does on iphlpapi's own handle, and the
-  notification stays pending until the next change or until the process
-  ends. Windows 2000 offers no other way to withdraw one particular request
-  (CancelIo withdraws every request the calling thread has on the handle,
-  CancelIoEx came with Windows Vista), so this is Windows XP's function with
-  Windows 2000's driver answering it.
+  Windows 2000's IP driver does not know the request; ExNtos.sys answers it
+  (modules/exntos/exntos_ipcodes.c) and, as Windows XP's driver, ends only a
+  notification made through the same open file. For a program's notifications
+  that is the handle Windows 2000's iphlpapi keeps in a variable of its own --
+  but NotifyAddrChange gives it to every caller. So the first call here asks
+  for one notification itself, takes the handle and withdraws the
+  notification again.
+
+  Without ExNtos.sys (in Safe Mode) nobody knows the request: the function
+  returns FALSE with the IP driver's ERROR_INVALID_FUNCTION, and a
+  notification stays pending until the next change or until the process ends.
 ===========================================================================*/
 #include "excore.h"
 
@@ -34,47 +36,103 @@
 #define FILE_SHARE_READ_WRITE_          0x00000003u
 #define OPEN_EXISTING_                  3u
 #define FILE_FLAG_OVERLAPPED_NORMAL_    0x40000080u   /* FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL */
+#define HEAP_ZERO_MEMORY_               0x00000008u
+#define ERROR_INVALID_FUNCTION_         1u
+#define ERROR_NOT_ENOUGH_MEMORY_        8u
+#define ERROR_PROC_NOT_FOUND_           127u
+#define ERROR_IO_PENDING_               997u
 
-__declspec(dllimport) HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, PVOID security,
-                                                DWORD disposition, DWORD flags, HANDLE templateFile);
-__declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE handle);
-__declspec(dllimport) BOOL   WINAPI DeviceIoControl(HANDLE device, DWORD code, PVOID input, DWORD inputBytes,
-                                                    PVOID output, DWORD outputBytes, PDWORD returnedBytes,
-                                                    PVOID overlapped);
-__declspec(dllimport) DWORD  WINAPI GetLastError(void);
-__declspec(dllimport) PVOID  WINAPI InterlockedCompareExchange(PVOID *destination, PVOID exchange, PVOID comparand);
+typedef struct _NOTIFICATION {          /* OVERLAPPED */
+    ULONG_PTR Internal, InternalHigh;
+    DWORD     Offset, OffsetHigh;
+    HANDLE    Event;
+} NOTIFICATION;
+typedef DWORD (WINAPI *PFN_NotifyAddrChange)(HANDLE *handle, NOTIFICATION *notification);
 
-/* The change-notification handle, opened at first use and kept for the
-   process's life, as Windows XP's iphlpapi keeps its own. Two threads that
-   both open one keep the first and close the other. */
-static HANDLE g_changeNotificationHandle;
+__declspec(dllimport) HANDLE  WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, PVOID security,
+                                                 DWORD disposition, DWORD flags, HANDLE templateFile);
+__declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID security, BOOL manualReset, BOOL initialState, LPCWSTR name);
+__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) BOOL    WINAPI DeviceIoControl(HANDLE device, DWORD code, PVOID input, DWORD inputBytes,
+                                                     PVOID output, DWORD outputBytes, PDWORD returnedBytes,
+                                                     PVOID overlapped);
+__declspec(dllimport) BOOL    WINAPI GetOverlappedResult(HANDLE file, NOTIFICATION *notification, PDWORD returnedBytes,
+                                                         BOOL wait);
+__declspec(dllimport) DWORD   WINAPI GetLastError(void);
+__declspec(dllimport) void    WINAPI SetLastError(DWORD error);
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
+__declspec(dllimport) HANDLE  WINAPI GetProcessHeap(void);
+__declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
+__declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
 
-static HANDLE ChangeNotificationHandle(void)
+/* iphlpapi's change-notification handle, once it is known. The library's own:
+   never closed here. */
+static HANDLE volatile g_changeNotificationHandle;
+
+/* The request to the driver: withdraws the notification that was made through
+   `handle` with this OVERLAPPED structure. 0 or the error. */
+static DWORD Withdraw(HANDLE handle, PVOID notification)
 {
-    HANDLE handle = g_changeNotificationHandle, opened;
-    if (handle != NULL) return handle;
-    opened = CreateFileA("\\\\.\\Ip", GENERIC_EXECUTE_, FILE_SHARE_READ_WRITE_, NULL, OPEN_EXISTING_,
-                         FILE_FLAG_OVERLAPPED_NORMAL_, NULL);
-    if (opened == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;   /* the request then fails on it */
-    handle = (HANDLE)InterlockedCompareExchange((PVOID *)&g_changeNotificationHandle, opened, NULL);
-    if (handle == NULL) return opened;
-    CloseHandle(opened);
-    return handle;
+    DWORD returnedBytes;
+    if (DeviceIoControl(handle, IOCTL_IP_CANCEL_CHANGE_NOTIFY_, &notification, sizeof(notification), NULL, 0, &returnedBytes, NULL))
+        return 0;
+    return GetLastError();
 }
 
-/* DLL_PROCESS_DETACH: the handle goes with the module, as Windows XP's
-   iphlpapi closes its own. */
-void ExWsockNotifyDetach(void)
+/* Whether the IP driver, or ExNtos.sys in front of it, knows the request: asked
+   on a file of its own, which has no notification to withdraw. 0 or the error. */
+static DWORD AskWhetherWithdrawingIsKnown(void)
 {
-    if (g_changeNotificationHandle != NULL) CloseHandle(g_changeNotificationHandle);
-    g_changeNotificationHandle = NULL;
+    HANDLE handle = CreateFileA("\\\\.\\Ip", GENERIC_EXECUTE_, FILE_SHARE_READ_WRITE_, NULL, OPEN_EXISTING_,
+                                FILE_FLAG_OVERLAPPED_NORMAL_, NULL);
+    DWORD error;
+    if (handle == INVALID_HANDLE_VALUE) return GetLastError();
+    error = Withdraw(handle, NULL);
+    CloseHandle(handle);
+    return error == ERROR_INVALID_FUNCTION_ ? error : 0;
+}
+
+/* Finds iphlpapi's handle with a notification of this file's own. Two threads
+   that come here at once find the same. 0 or the error. */
+static DWORD LearnChangeNotificationHandle(void)
+{
+    static const WCHAR iphlpapiName[] = { 'i','p','h','l','p','a','p','i','.','d','l','l', 0 };
+    PFN_NotifyAddrChange notifyAddrChange = (PFN_NotifyAddrChange)GetProcAddress(GetModuleHandleW(iphlpapiName), "NotifyAddrChange");
+    NOTIFICATION *notification;
+    HANDLE handle = NULL;
+    DWORD error, returnedBytes;
+
+    if (notifyAddrChange == NULL) return ERROR_PROC_NOT_FOUND_;
+    error = AskWhetherWithdrawingIsKnown();
+    if (error != 0) return error;
+    notification = (NOTIFICATION *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(*notification));
+    if (notification == NULL) return ERROR_NOT_ENOUGH_MEMORY_;
+    notification->Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (notification->Event == NULL) {
+        error = GetLastError();
+    } else {
+        error = notifyAddrChange(&handle, notification);
+        if (error == ERROR_IO_PENDING_) {
+            error = Withdraw(handle, notification);
+            /* Not withdrawn, and still there: the structure stays the
+               driver's until the next change. */
+            if (error != 0 && !GetOverlappedResult(handle, notification, &returnedBytes, FALSE)) return error;
+            GetOverlappedResult(handle, notification, &returnedBytes, TRUE);
+            g_changeNotificationHandle = handle;
+            error = 0;
+        }
+        CloseHandle(notification->Event);
+    }
+    HeapFree(GetProcessHeap(), 0, notification);
+    return error;
 }
 
 BOOL WINAPI ExWsockCancelIPChangeNotify(PVOID notifyOverlapped)
 {
-    DWORD returnedBytes, error = 0;
-    if (!DeviceIoControl(ChangeNotificationHandle(), IOCTL_IP_CANCEL_CHANGE_NOTIFY_, &notifyOverlapped,
-                         sizeof(notifyOverlapped), NULL, 0, &returnedBytes, NULL))
-        error = GetLastError();
+    DWORD error = 0;
+    if (g_changeNotificationHandle == NULL) error = LearnChangeNotificationHandle();
+    if (error == 0) error = Withdraw(g_changeNotificationHandle, notifyOverlapped);
+    if (error != 0) SetLastError(error);
     return error == 0;
 }

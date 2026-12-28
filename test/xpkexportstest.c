@@ -17,7 +17,14 @@
   "XpKernelTest2", device \\.\XpKernelTest2, the same way: the Windows XP
   names BlackWingCat's extended kernel adds to Windows 2000, from the kernel
   and the driver libraries NDIS.SYS, SCSIPORT.SYS and VIDEOPRT.SYS, as
-  ExNtos.sys gives them with Windows XP's own code.
+  ExNtos.sys gives them with Windows XP's own code. And the third, XPKTST3.SYS
+  (test/xpkexportstest3_driver.c), "XpKernelTest3": Windows XP's routines for
+  partition tables and for the stacks of devices.
+
+  XPKTEST.EXE [/disk N]
+    /disk N   the third driver may write disk N, to test the routines that
+              write partition tables. EVERYTHING ON THE DISK IS LOST. Never
+              the first disk (0).
 
   Before the driver: Windows XP's memory-resource notifications (kernel32's
   CreateMemoryResourceNotification / QueryMemoryResourceNotification over the
@@ -43,9 +50,11 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
+__declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 __declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR, LPCWSTR, BOOL);
 __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
+__declspec(dllimport) BOOL    WINAPI SetFileAttributesW(LPCWSTR, DWORD);
 __declspec(dllimport) BOOL    WINAPI DeviceIoControl(HANDLE, DWORD, PVOID, DWORD, PVOID, DWORD, PDWORD, PVOID);
 __declspec(dllimport) HANDLE  WINAPI OpenSCManagerW(LPCWSTR, LPCWSTR, DWORD);
 __declspec(dllimport) HANDLE  WINAPI CreateServiceW(HANDLE, LPCWSTR, LPCWSTR, DWORD, DWORD, DWORD, DWORD, LPCWSTR,
@@ -101,16 +110,28 @@ __declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE);
 #define REG_OPTION_VOLATILE_        0x00000001UL
 #define REG_DWORD_                  4UL
 #define ERROR_ACCESS_DENIED_        5L
+#define FILE_ATTRIBUTE_NORMAL_      0x00000080UL
 #define REPORT_CAPACITY             65536
 
 static const WCHAR kServiceName[] = { 'X','p','K','e','r','n','e','l','T','e','s','t', 0 };
 static const WCHAR kDevicePath[] = { '\\','\\','.','\\','X','p','K','e','r','n','e','l','T','e','s','t', 0 };
 static const WCHAR kDriverFile[] = { 'X','P','K','T','E','S','T','.','S','Y','S', 0 };
-/* The second driver: the names BlackWingCat's extended kernel adds
-   (test/xpkexportstest2_driver.c), from the kernel and the driver libraries. */
-static const WCHAR kServiceName2[] = { 'X','p','K','e','r','n','e','l','T','e','s','t','2', 0 };
-static const WCHAR kDevicePath2[] = { '\\','\\','.','\\','X','p','K','e','r','n','e','l','T','e','s','t','2', 0 };
-static const WCHAR kDriverFile2[] = { 'X','P','K','T','S','T','2','.','S','Y','S', 0 };
+/* The further drivers, run after it one after the other; the checks' names
+   carry the driver's number. */
+typedef struct _FURTHER_DRIVER {
+    const WCHAR *ServiceName, *DevicePath, *DriverFile;
+    const char  *CopiedCheck, *ServiceCheck, *LoadedCheck, *OpenedCheck, *RanCheck;
+} FURTHER_DRIVER;
+static const FURTHER_DRIVER kFurtherDrivers[] = {
+    /* the names BlackWingCat's extended kernel adds, from the kernel and the
+       driver libraries (test/xpkexportstest2_driver.c) */
+    { L"XpKernelTest2", L"\\\\.\\XpKernelTest2", L"XPKTST2.SYS",
+      "driver2-copied", "service2-created", "driver2-loaded", "device2-opened", "checks2-ran" },
+    /* partition tables and device stacks (test/xpkexportstest3_driver.c) */
+    { L"XpKernelTest3", L"\\\\.\\XpKernelTest3", L"XPKTST3.SYS",
+      "driver3-copied", "service3-created", "driver3-loaded", "device3-opened", "checks3-ran" },
+};
+#define NO_DISK                     0xFFFFFFFFUL        /* no disk may be written */
 
 static char g_report[REPORT_CAPACITY];
 
@@ -479,7 +500,14 @@ static void ReportWithheldExports(void)
     RegCloseKey(key);
 }
 
-/* XPKTST2.SYS: installed, started (on Windows 2000 it loads only when every
+/* Deletes a driver's copy; one from a CD is read-only. */
+static void DeleteDriverCopy(const WCHAR *path)
+{
+    SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL_);
+    DeleteFileW(path);
+}
+
+/* A further driver: installed, started (on Windows 2000 it loads only when every
    name it imports from the kernel, NDIS.SYS, SCSIPORT.SYS and VIDEOPRT.SYS
    was published), run, stopped and removed, as XPKTEST.SYS -- from the
    system's drivers folder: the kernel loads a library a driver imports that
@@ -487,40 +515,42 @@ static void ReportWithheldExports(void)
    the folder of the driver itself, so the driver is copied next to the
    libraries first (the folder from GetSystemDirectory: the Windows folder's
    name and drive differ between installations) and deleted afterwards. */
-static void RunSecondDriver(HANDLE manager)
+static void RunFurtherDriver(HANDLE manager, const FURTHER_DRIVER *driver, DWORD writableDisk)
 {
-    static const WCHAR kDriversFolder[] = { '\\','d','r','i','v','e','r','s','\\', 0 };
+    static const WCHAR kDriversFolder[] = L"\\drivers\\";
     WCHAR imagePath[300], installedPath[300];
     HANDLE service, device;
     DWORD returned = 0, length, index;
     BOOL started, copied;
 
-    if (!DriverImagePath(imagePath, 300, kDriverFile2)) return;
+    if (!DriverImagePath(imagePath, 300, driver->DriverFile)) return;
     length = GetSystemDirectoryW(installedPath, 260);
     if (length == 0 || length + 24 >= 300) return;
     for (index = 0; kDriversFolder[index] != 0; index++) installedPath[length++] = kDriversFolder[index];
-    for (index = 0; kDriverFile2[index] != 0; index++) installedPath[length++] = kDriverFile2[index];
+    for (index = 0; driver->DriverFile[index] != 0; index++) installedPath[length++] = driver->DriverFile[index];
     installedPath[length] = 0;
-    RemoveService(manager, kServiceName2);
+    RemoveService(manager, driver->ServiceName);        /* and what an interrupted run left behind */
+    DeleteDriverCopy(installedPath);
     copied = CopyFileW(imagePath, installedPath, FALSE);
-    Verdict(copied, "driver2-copied", copied ? 0 : GetLastError());
+    Verdict(copied, driver->CopiedCheck, copied ? 0 : GetLastError());
     if (!copied) return;
-    service = CreateServiceW(manager, kServiceName2, kServiceName2, SERVICE_ALL_ACCESS_, SERVICE_KERNEL_DRIVER_,
+    service = CreateServiceW(manager, driver->ServiceName, driver->ServiceName, SERVICE_ALL_ACCESS_, SERVICE_KERNEL_DRIVER_,
                              SERVICE_DEMAND_START_, SERVICE_ERROR_NORMAL_, installedPath, NULL, NULL, NULL, NULL,
                              NULL);
-    Verdict(service != NULL, "service2-created", service != NULL ? 0 : GetLastError());
+    Verdict(service != NULL, driver->ServiceCheck, service != NULL ? 0 : GetLastError());
     if (service == NULL) {
-        DeleteFileW(installedPath);
+        DeleteDriverCopy(installedPath);
         return;
     }
     started = StartServiceW(service, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING_;
-    Verdict(started, "driver2-loaded", started ? 0 : GetLastError());
+    Verdict(started, driver->LoadedCheck, started ? 0 : GetLastError());
     if (started) {
-        device = CreateFileW(kDevicePath2, GENERIC_READ_ | GENERIC_WRITE_, 0, NULL, OPEN_EXISTING_, 0, NULL);
-        Verdict(device != INVALID_HANDLE_VALUE_, "device2-opened", device != INVALID_HANDLE_VALUE_ ? 0 : GetLastError());
+        device = CreateFileW(driver->DevicePath, GENERIC_READ_ | GENERIC_WRITE_, 0, NULL, OPEN_EXISTING_, 0, NULL);
+        Verdict(device != INVALID_HANDLE_VALUE_, driver->OpenedCheck, device != INVALID_HANDLE_VALUE_ ? 0 : GetLastError());
         if (device != INVALID_HANDLE_VALUE_) {
-            BOOL ran = DeviceIoControl(device, IOCTL_XPKTEST_RUN, NULL, 0, g_report, REPORT_CAPACITY, &returned, NULL);
-            Verdict(ran && returned != 0, "checks2-ran", ran ? returned : GetLastError());
+            BOOL ran = DeviceIoControl(device, IOCTL_XPKTEST_RUN, &writableDisk, sizeof(writableDisk), g_report, REPORT_CAPACITY,
+                                       &returned, NULL);
+            Verdict(ran && returned != 0, driver->RanCheck, ran ? returned : GetLastError());
             if (ran && returned != 0) {
                 g_report[REPORT_CAPACITY - 1] = 0;
                 EmitReport(g_report);
@@ -529,15 +559,33 @@ static void RunSecondDriver(HANDLE manager)
         }
     }
     CloseServiceHandle(service);
-    RemoveService(manager, kServiceName2);
-    DeleteFileW(installedPath);
+    RemoveService(manager, driver->ServiceName);
+    DeleteDriverCopy(installedPath);
+}
+
+/* The number behind "/disk" on the command line, NO_DISK without one. */
+static DWORD WritableDisk(void)
+{
+    static const WCHAR option[] = L"/disk ";
+    const WCHAR *cursor;
+    DWORD index, number = 0;
+    for (cursor = GetCommandLineW(); *cursor != 0; cursor++) {
+        for (index = 0; option[index] != 0 && cursor[index] == option[index]; index++) {
+        }
+        if (option[index] != 0) continue;
+        cursor += index;
+        if (*cursor < '0' || *cursor > '9') return NO_DISK;
+        for (; *cursor >= '0' && *cursor <= '9'; cursor++) number = number * 10 + (DWORD)(*cursor - '0');
+        return number;
+    }
+    return NO_DISK;
 }
 
 void __stdcall start(void)
 {
     WCHAR imagePath[300];
     HANDLE manager, service, device;
-    DWORD returned = 0;
+    DWORD returned = 0, index;
     BOOL started;
 
     TestMemoryResourceNotifications();
@@ -549,7 +597,6 @@ void __stdcall start(void)
 
     {   /* the image path, for the record */
         char narrow[300];
-        DWORD index;
         for (index = 0; imagePath[index] != 0 && index + 1 < sizeof(narrow); index++)
             narrow[index] = imagePath[index] < 0x80 ? (char)imagePath[index] : '?';
         narrow[index] = 0;
@@ -593,7 +640,8 @@ void __stdcall start(void)
     }
     CloseServiceHandle(service);
     RemoveService(manager, kServiceName);
-    RunSecondDriver(manager);
+    for (index = 0; index < sizeof(kFurtherDrivers) / sizeof(kFurtherDrivers[0]); index++)
+        RunFurtherDriver(manager, &kFurtherDrivers[index], WritableDisk());
 closeManager:
     CloseServiceHandle(manager);
 done:

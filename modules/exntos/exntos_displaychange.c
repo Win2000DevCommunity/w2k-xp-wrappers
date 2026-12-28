@@ -90,7 +90,6 @@
 #define DISPLAY_CHANGE_POOL_TAG         0x63447845UL    /* "ExDc" (shown reversed in pool dumps)     */
 
 #ifndef STATUS_OBJECT_NAME_NOT_FOUND
-#define STATUS_OBJECT_NAME_NOT_FOUND    ((NTSTATUS)0xC0000034L)
 #endif
 
 /*----------------------------------------------------------------------------

@@ -135,8 +135,6 @@
 #define NAME_QUERY_FIRST_BYTES              0x400   /* Windows 2000's own MmGetFileNameForSection asks
                                                        with 1 KB: almost every path fits */
 #define NAME_QUERY_MAXIMUM_BYTES            (sizeof(OBJECT_NAME_INFORMATION) + 0xFFFE)
-#define STATUS_BUFFER_OVERFLOW              ((NTSTATUS)0x80000005L)
-#define STATUS_BUFFER_TOO_SMALL             ((NTSTATUS)0xC0000023L)
 /* A name's bytes such that XP's MaximumLength, (Length + 8) & ~7, still fits
    a UNICODE_STRING. */
 #define MAXIMUM_IMAGE_NAME_BYTES            0xFFF0
