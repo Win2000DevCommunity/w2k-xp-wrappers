@@ -452,6 +452,18 @@ if wait_for_serial 'GAES3-XPCODES-STRESS-RC' 300; then
     log "the same codes from many threads at once:"
     grep -a 'XPCODES: FAIL\|XPCODES: RESULT\|GAES3-XPCODES-STRESS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tail -2 | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPWMIC-RC' 3600; then
+    log "Windows XP's WMI classes (ExWmiPrv.exe, ExWbem.dll, wmicookr.dll) test:"
+    grep -a 'XPWMIC: FAIL\|XPWMIC: RESULT\|GAES3-XPWMIC' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPWMIC-STRESS-RC' 900; then
+    log "the same classes from many threads at once:"
+    grep -a 'XPWMIC: FAIL\|XPWMIC: RESULT\|GAES3-XPWMIC-STRESS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tail -2 | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPWMIS-RC' 900; then
+    log "Windows XP's WMI scripting objects (wbemdisp.dll 1.2) test:"
+    grep -a 'XPWMIS: FAIL\|XPWMIS: RESULT\|GAES3-XPWMIS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-XPPNPT-RC' 300; then
     log "Windows XP's rule for a Plug and Play driver started before any device uses it (ExNtos.sys) test:"
     grep -a 'XPPNPT: FAIL\|XPPNPT: INFO\|XPPNPT: RESULT\|GAES3-XPPNPT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

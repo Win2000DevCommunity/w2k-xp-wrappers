@@ -1453,6 +1453,13 @@ static BOOL SameText(const WCHAR *first, const WCHAR *second)
     while (*first != 0 && *first == *second) { first++; second++; }
     return *first == *second;
 }
+static void PutName(const WCHAR *name)
+{
+    Put("XPTRACE: NAME ");
+    for (; *name != 0; name++) { char one[2]; one[0] = (char)*name; one[1] = 0; Put(one); }
+    Put("\r\n");
+    FlushLine();
+}
 static void TestDeviceName(void)
 {
     static TEST_GUID guids[2000];
@@ -1463,7 +1470,7 @@ static void TestDeviceName(void)
     PFN_WmiFileHandleToInstanceNameW fileHandleToName =
         (PFN_WmiFileHandleToInstanceNameW)GetProcAddress(advapi32, "WmiFileHandleToInstanceNameW");
     HANDLE disk = CreateFileW(L"\\\\.\\PhysicalDrive0", GENERIC_READ_ | GENERIC_WRITE_, 3, NULL, OPEN_EXISTING_, 0, NULL), block;
-    ULONG count = sizeof(guids) / sizeof(guids[0]), index, characters, at;
+    ULONG count = sizeof(guids) / sizeof(guids[0]), index, characters;
     if (!Worked(disk != INVALID_HANDLE_VALUE_, "disk-opened") || enumerateGuids == NULL || fileHandleToName == NULL) return;
     Same("WmiEnumerateGuids", enumerateGuids(guids, &count), 0);
     Info("WmiEnumerateGuids-guids", count);
@@ -1477,16 +1484,14 @@ static void TestDeviceName(void)
     }
     Info("a-block-names-the-disk", index < count);
     if (index < count) {
-        Put("XPTRACE: NAME ");
-        for (at = 0; expected[at] != 0; at++) { char one[2]; one[0] = (char)expected[at]; one[1] = 0; Put(one); }
-        Put("\r\n");
-        FlushLine();
+        PutName(expected);
         Clear(&question, sizeof(question));
         *(TEST_GUID *)question.BlockGuid = guids[index];
         question.FileHandle = (ULONG)(ULONG_PTR)disk;
         AskDriver(IOCTL_XPTRACE_NAME, &question, sizeof(question), &question, sizeof(question));
         Same("IoWMIHandleToInstanceName", question.HandleStatus, 0);
         Check(SameText(question.HandleName, expected), "IoWMIHandleToInstanceName-name", question.OpenStatus);
+        if (!SameText(question.HandleName, expected)) PutName(question.HandleName);
         Same("IoWMIDeviceObjectToInstanceName", question.DeviceStatus, 0);
         Check(SameText(question.DeviceName, expected), "IoWMIDeviceObjectToInstanceName-name", question.OpenStatus);
     }

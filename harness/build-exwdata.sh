@@ -395,6 +395,11 @@
 #                      disks, volumes, CD-ROM drives, the mount manager and
 #                      IDE channels, which ExNtos.sys answers for Windows
 #                      2000's drivers; and of all of them at once
+#   XPWMIC.EXE         on-target test of Windows XP's WMI classes: what each
+#                      says, its methods and events, ordinary users, the
+#                      event consumers, the formatted performance classes; and
+#                      all of it from many threads at once
+#   XPWMIS.VBS         the same for Windows XP's scripting objects
 #   XPPNPT.EXE         on-target test of Windows XP's rule for a Plug and Play
 #   XPPNPP.SYS         driver started before any device uses it, which
 #   XPPNP0.SYS         ExNtos.sys gives the drivers built for Windows XP: the
@@ -727,6 +732,10 @@ XP_TRACE_TEST_DRIVER="$REPO_DIR/build/xptracetest.sys"
 [ -f "$XP_TRACE_TEST_DRIVER" ] || fail "missing $XP_TRACE_TEST_DRIVER (run build/build.sh)"
 XP_CODES_TEST_BINARY="$REPO_DIR/build/xpcontrolcodestest.exe"
 [ -f "$XP_CODES_TEST_BINARY" ] || fail "missing $XP_CODES_TEST_BINARY (run build/build.sh)"
+XP_WMI_CLASSES_TEST_BINARY="$REPO_DIR/build/xpwmiclassestest.exe"
+[ -f "$XP_WMI_CLASSES_TEST_BINARY" ] || fail "missing $XP_WMI_CLASSES_TEST_BINARY (run build/build.sh)"
+XP_WMI_SCRIPT_TEST="$REPO_DIR/test/xpwmiscripttest.vbs"
+[ -f "$XP_WMI_SCRIPT_TEST" ] || fail "missing $XP_WMI_SCRIPT_TEST"
 XP_PNP_TEST_BINARY="$REPO_DIR/build/xppnpdrivertest.exe"
 [ -f "$XP_PNP_TEST_BINARY" ] || fail "missing $XP_PNP_TEST_BINARY (run build/build.sh)"
 XP_PNP_TEST_DRIVER="$REPO_DIR/build/xppnpdrivertest.sys"
@@ -945,6 +954,8 @@ mcopy -o -i "$FAT_TARGET" "$XP_WMI_PROVIDER_TEST_DRIVER"     "::/XPWMIP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_TRACE_TEST_BINARY"            "::/XPTRACE.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_TRACE_TEST_DRIVER"            "::/XPTRACE.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_CODES_TEST_BINARY"            "::/XPCODES.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_WMI_CLASSES_TEST_BINARY"      "::/XPWMIC.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_WMI_SCRIPT_TEST"              "::/XPWMIS.VBS"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_BINARY"              "::/XPPNPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_DRIVER"              "::/XPPNPP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_PNP_TEST_W2K_DRIVER"          "::/XPPNP0.SYS"

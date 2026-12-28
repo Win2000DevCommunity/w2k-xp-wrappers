@@ -1,7 +1,9 @@
 /*===========================================================================
   exwbem.h -- what the source files of ExWbem.dll share:
                 exwbem.c              WMI's locator, the module, its registration
+                exwbem_proxy.c        what this module's COM proxies have in common
                 exwbem_namespace.c    Windows XP's proxy of a WMI namespace
+                exwbem_filters.c      the event system's proxy of a provider's process
                 exwbem_performance.c  when the formatted performance classes are made
                 exwbem_text.c         Windows XP's WMI objects as text
 ===========================================================================*/
@@ -53,11 +55,44 @@ BOOL ExwbemReadString(HKEY key, LPCWSTR valueName, LPWSTR text);
 static __inline PVOID ExwbemAllocate(SIZE_T bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
 static __inline VOID  ExwbemFree(PVOID memory)     { HeapFree(GetProcessHeap(), 0, memory); }
 
-/* exwbem_namespace.c */
-extern const EXWMI_GUID kClsidNamespaceProxy;
-HRESULT ExwbemGetNamespaceProxyFactory(const EXWMI_GUID *interfaceId, PVOID *object);
-BOOL    ExwbemRegisterNamespaceProxy(LPCWSTR modulePath);
-BOOL    ExwbemUnregisterNamespaceProxy(void);
+/* exwbem_proxy.c: an interface whose proxy has one of this module's in front. */
+typedef struct _FRONTED_INTERFACE {
+    EXWMI_GUID  InterfaceId, ClassId;           /* ... and the class that makes the proxy */
+    const void *Methods;                        /* the interface's table; its first three are the ones below */
+    LPCWSTR     InterfaceText, ClassText, ClassName;
+} FRONTED_INTERFACE;
+extern const FRONTED_INTERFACE g_frontedNamespace;                      /* exwbem_namespace.c */
+extern const FRONTED_INTERFACE g_frontedFilters;                        /* exwbem_filters.c   */
+
+typedef struct _PROXY_BUFFER PROXY_BUFFER;                              /* IRpcProxyBuffer */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(PROXY_BUFFER);
+    HRESULT (WINAPI *Connect)(PROXY_BUFFER *self, PVOID channel);
+    void    (WINAPI *Disconnect)(PROXY_BUFFER *self);
+} PROXY_BUFFER_METHODS;
+struct _PROXY_BUFFER { const PROXY_BUFFER_METHODS *Methods; };
+
+typedef struct _FRONT_PROXY {
+    PROXY_BUFFER   Buffer;              /* what COM's proxy manager holds                                */
+    const void    *Methods;             /* what the program calls: a pointer to this is its interface    */
+    const FRONTED_INTERFACE *Interface;
+    LONG volatile  References;          /* of Buffer; the program's are the manager's                    */
+    COM_UNKNOWN   *Manager;             /* COM's proxy manager, the identity of the whole; not counted   */
+    PROXY_BUFFER  *GeneratedBuffer;     /* the generated proxy behind this one, while connected          */
+    PVOID          Generated;           /* its interface; lives as long as GeneratedBuffer               */
+    BOOL volatile  IsProcessGone;       /* exwbem_filters.c                                              */
+} FRONT_PROXY;
+
+FRONT_PROXY *ExwbemProxyOf(PVOID interfacePointer);
+HRESULT WINAPI ExwbemProxyQueryInterface(PVOID self, const EXWMI_GUID *interfaceId, PVOID *object);
+ULONG   WINAPI ExwbemProxyAddRef(PVOID self);
+ULONG   WINAPI ExwbemProxyRelease(PVOID self);
+/* Whether a call's result says that the other process has ended. */
+BOOL    ExwbemIsProcessGone(HRESULT result);
+/* The object of one of the proxy classes; FALSE when `classId` is none of them. */
+BOOL    ExwbemGetProxyFactory(const EXWMI_GUID *classId, const EXWMI_GUID *interfaceId, PVOID *object, HRESULT *result);
+BOOL    ExwbemRegisterProxies(LPCWSTR modulePath);
+BOOL    ExwbemUnregisterProxies(void);
 
 /* exwbem_text.c */
 extern const EXWMI_GUID kClsidObjectText, kClsidObjectFactory;

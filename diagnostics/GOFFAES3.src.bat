@@ -574,6 +574,15 @@ if exist %SRC%\XPCODES.EXE %SRC%\XPCODES.EXE
 if exist %SRC%\XPCODES.EXE echo GAES3-XPCODES-RC=%errorlevel% >COM1
 if exist %SRC%\XPCODES.EXE %SRC%\XPCODES.EXE /stress 30
 if exist %SRC%\XPCODES.EXE echo GAES3-XPCODES-STRESS-RC=%errorlevel% >COM1
+rem     Windows XP's WMI classes (their providers in ExWmiPrv.exe, the formatted
+rem     performance classes, events and what Windows does with them by itself),
+rem     all of them, and then from many threads at once; its scripting objects
+if exist %SRC%\XPWMIC.EXE %SRC%\XPWMIC.EXE
+if exist %SRC%\XPWMIC.EXE echo GAES3-XPWMIC-RC=%errorlevel% >COM1
+if exist %SRC%\XPWMIC.EXE %SRC%\XPWMIC.EXE /stress 60
+if exist %SRC%\XPWMIC.EXE echo GAES3-XPWMIC-STRESS-RC=%errorlevel% >COM1
+if exist %SRC%\XPWMIS.VBS cscript //nologo %SRC%\XPWMIS.VBS >COM1
+if exist %SRC%\XPWMIS.VBS echo GAES3-XPWMIS-RC=%errorlevel% >COM1
 rem     Windows XP's rule for a Plug and Play driver started before any device
 rem     uses it (ExNtos.sys): XPPNPP.SYS, built for Windows XP, sets AddDevice
 rem     and makes a control device, and stays loaded; XPPNP0.SYS, built for

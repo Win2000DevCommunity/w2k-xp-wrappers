@@ -891,7 +891,7 @@ echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
 # ("/register") and takes them out ("/unregister"). Installed in
 # system32\wbem. A program without a window.
 EXWMIPRV_OBJECTS=
-for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_printers \
+for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_imports exwmiprv_printers \
             exwmiprv_register; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"

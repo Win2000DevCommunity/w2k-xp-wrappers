@@ -22,8 +22,7 @@
   HOW
   ---
   The provider finds PrintUIEntryW with GetProcAddress at each command. In this
-  process its import of GetProcAddress leads to FindForProvider, which gives it
-  PrinterCommand below for that name and the true answer for every other. The
+  process it gets PrinterCommand below in its place (exwmiprv_imports.c). The
   command is written anew with Windows 2000's switches:
     - The platform and the version go into the words of the system's language,
       which are texts in printui.dll's own resources. (W2K 75395BC0 has the list
@@ -38,7 +37,6 @@ __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name)
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR fileName);
 __declspec(dllimport) BOOL    WINAPI FreeLibrary(HMODULE module);
 __declspec(dllimport) UINT    WINAPI GetSystemWindowsDirectoryW(LPWSTR path, UINT characters);
-__declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID address, SIZE_T bytes, DWORD protection, PDWORD oldProtection);
 __declspec(dllimport) INT     WINAPI lstrlenW(LPCWSTR text);
 __declspec(dllimport) INT     WINAPI LoadStringW(HMODULE module, UINT id, LPWSTR text, INT characters);
 
@@ -46,7 +44,6 @@ __declspec(dllimport) INT     WINAPI LoadStringW(HMODULE module, UINT id, LPWSTR
 #define ERROR_NOT_ENOUGH_MEMORY_        8u
 #define ERROR_INVALID_PARAMETER_        87u
 #define ERROR_PRINTER_ALREADY_EXISTS_   1802u
-#define PAGE_READWRITE_                 0x04u
 
 #define NAME_CHARACTERS                 260     /* a printer's name is 220 at most  */
 #define WORD_CHARACTERS                 64      /* a platform's name, or a version's */
@@ -204,7 +201,7 @@ static BOOL PrinterExists(LPCWSTR name)
 }
 
 /* PrintUIEntryW, as the provider calls it. Returns 0 or the error. */
-static DWORD WINAPI PrinterCommand(HANDLE window, HMODULE instance, LPCWSTR commandLine, UINT show)
+DWORD WINAPI PrinterCommand(HANDLE window, HMODULE instance, LPCWSTR commandLine, UINT show)
 {
     PRINTER_COMMAND *command = NULL;
     HMODULE printerLibrary = LoadLibraryW(L"printui.dll"), setupLibrary = NULL;
@@ -243,47 +240,4 @@ static DWORD WINAPI PrinterCommand(HANDLE window, HMODULE instance, LPCWSTR comm
     if (setupLibrary != NULL) FreeLibrary(setupLibrary);
     if (printerLibrary != NULL) FreeLibrary(printerLibrary);
     return result;
-}
-
-/*---------------------------------------------------------------------------
-  The way to it.
----------------------------------------------------------------------------*/
-static BOOL IsText(LPCSTR first, LPCSTR second)
-{
-    while (*first != 0 && *first == *second) { first++; second++; }
-    return *first == *second;
-}
-
-/* GetProcAddress, as a provider calls it. */
-static FARPROC WINAPI FindForProvider(HMODULE module, LPCSTR name)
-{
-    FARPROC found = GetProcAddress(module, name);
-    BOOL isNumber = (ULONG_PTR)name <= 0xFFFF;
-    return found != NULL && !isNumber && IsText(name, "PrintUIEntryW") ? (FARPROC)PrinterCommand : found;
-}
-
-typedef struct { WORD Magic, Unused[29]; LONG NewHeader; } DOS_HEADER;
-typedef struct { DWORD Names, Stamp, Chain, Library, Addresses; } IMPORTED_LIBRARY;
-#define IMPORT_DIRECTORY_AT             (24u + 96u + 8u)        /* from "PE\0\0": the second directory */
-
-/* Has a provider's import of GetProcAddress lead to FindForProvider. */
-void PrepareProviderModule(HMODULE module)
-{
-    BYTE *image = (BYTE *)module;
-    DWORD directory = *(DWORD *)(image + ((DOS_HEADER *)image)->NewHeader + IMPORT_DIRECTORY_AT);
-    IMPORTED_LIBRARY *library;
-
-    if (directory == 0) return;
-    for (library = (IMPORTED_LIBRARY *)(image + directory); library->Library != 0; library++) {
-        const DWORD *names = (const DWORD *)(image + library->Names);
-        FARPROC *addresses = (FARPROC *)(image + library->Addresses);
-        if (library->Names == 0) continue;
-        for (; *names != 0; names++, addresses++) {
-            DWORD protection;
-            if ((*names & 0x80000000u) != 0 || !IsText((LPCSTR)(image + *names + 2), "GetProcAddress") ||
-                !VirtualProtect(addresses, sizeof(*addresses), PAGE_READWRITE_, &protection)) continue;
-            *addresses = (FARPROC)FindForProvider;
-            VirtualProtect(addresses, sizeof(*addresses), protection, &protection);
-        }
-    }
 }

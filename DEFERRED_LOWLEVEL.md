@@ -2018,6 +2018,106 @@ whatever device follows. On a virtual machine that was the USB controller, which
 address hundreds of times stopped the mouse. /network now changes routes, and an address only four times. (2) A "Found New
 Hardware" wizard that waits for the user holds every other new device back, a new volume too.
 
+### A34. Windows XP's WMI classes, events, formatted counters, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, wmicookr.dll, ExNtos.sys, 2026-12-28)
+**Why.** A program asks WMI for `Win32_PingStatus`, for the command line in `Win32_Process`, for the processor's load in
+`Win32_PerfFormattedData_PerfOS_Processor`, for the name of a network connection. Windows 2000's WMI answers "invalid class"
+or an object without the property. Administrators' scripts, inventory agents, monitoring programs and installers that read
+the machine this way were written for Windows XP.
+
+**How the gap was measured.** Listings of every namespace of both systems, class by class, property by property, method by
+method (Windows XP SP3 and Windows 2000 SP4 with Update Rollup 1). In `root\cimv2` Windows XP has 56 classes of providers
+that Windows 2000 does not have, more properties and methods in 21 of the classes both have, and 34 classes of formatted
+performance data.
+
+**Who answers.** The providers are Windows XP's own (`tools/xp_wmi_payload.py` takes them from the user's Windows XP SP3
+media; nothing of them is in this repository), unchanged. What they stand on is implemented here:
+
+| Part | What it does | Where |
+|---|---|---|
+| ExWmiPrv.exe, the provider host | A process of its own for Windows XP's providers, as on Windows XP: Windows 2000's service loads providers into itself, where they would meet the older framedyn.dll and cimwin32.dll of the same names. On the user's desktop, as Windows XP's; only the system and administrators get a provider from it | `modules/exwmiprv` |
+| The provider between the two systems | the namespace it is given (with the identity of the program that asks, Windows XP's CInterceptor_IWbemServices), the sink for its answers, the sink for its events with IWbemEventSink (restricted sinks, IsActive), lists written by a handle (`_IWmiObject`), the device keys and printer commands of Windows XP's DLLs | `exwmiprv_provider.c`, `_answers.c`, `_events.c`, `_objects.c`, `_imports.c`, `_printers.c` |
+| Windows XP's proxy of IWbemServices | methods called with ordinary strings instead of BSTRs, as Windows XP's own providers and very many programs do; a provider's process that has ended does not hold up the request it was working on | `modules/exwbem/exwbem_namespace.c` |
+| The event system's proxy | a provider's process that has ended costs the event system nothing any more | `exwbem_filters.c` |
+| The kernel's event logger for a session of Windows XP's GUID | processes, threads and modules with Windows XP's payloads: `Win32_ProcessStartTrace` and its relatives | `modules/exntos/exntos_eventlogger.c` |
+| wmicookr.dll | Windows XP's provider HiPerfCooker_v1: all 45 kinds of counters, in queries and in refreshers; it makes the formatted classes out of the raw ones when Windows 2000's synchronizer has written those, in every language Windows has the counters' names in | `modules/exwmicookr`, `exwbem_performance.c` |
+| The logical disks' counters | "diskperf -yv", done by Setup and taken back by the uninstall: without it Windows 2000 has no LogicalDisk object at all | installer Section 10q |
+| WMI's objects as XML | CLSID_WbemObjectTextSrc and the object factory of Windows XP's fastprox.dll, for `GetText_(2)` and wmic's output formats | `exwbem_text.c` |
+| DnsQueryConfigDword, DnsSetConfigDword | for the DNS settings of Win32_NetworkAdapterConfiguration | `modules/exdnsapi` |
+
+**What a program finds** (the classes are Windows XP's own, with its properties, methods and errors):
+
+- *Everyday questions:* Win32_PingStatus, Win32_LoggedOnUser, Win32_LogonSession, Win32_SessionProcess, Win32_PhysicalMedia
+  (a disk's serial number), Win32_NTDomain, Win32_LocalTime, Win32_UTCTime, Win32_IP4RouteTable and its events,
+  Win32_DiskQuota and the quota settings, Win32_MappedLogicalDisk, Win32_PrinterDriver, Win32_TCPIPPrinterPort,
+  Win32_USBHub, Win32_ServerSession, Win32_ServerConnection, the job object classes, Win32_PnPSignedDriver.
+- *More in the classes both have:* Win32_Process.CommandLine, .AttachDebugger, .SetPriority; Win32_NetworkAdapter.-
+  NetConnectionID and .NetConnectionStatus; Win32_Printer's methods; Win32_LogicalDisk.Chkdsk; Win32_ComputerSystem.-
+  JoinDomainOrWorkgroup; Win32_OperatingSystem's data execution prevention; Win32_Processor.NumberOfCores.
+- *Events:* Win32_ProcessStartTrace, _StopTrace, Win32_ThreadStartTrace, Win32_ModuleLoadTrace, Win32_VolumeChangeEvent,
+  Win32_ComputerShutdownEvent, Win32_SystemConfigurationChangeEvent.
+- *Consumers:* LogFileEventConsumer, CommandLineEventConsumer, NTEventLogEventConsumer, ActiveScriptEventConsumer and
+  SMTPEventConsumer (Windows 2000 has the last two's programs, scrcons.exe and smtpcons.dll, registered with COM, but not
+  their classes), CmdTriggerConsumer.
+- *Tools:* wmic.exe with its aliases and all output formats; the scripting objects SWbemRefresher, SWbemDateTime,
+  SWbemObjectEx, SWbemServicesEx.
+
+**Installation and removal.** Setup puts Windows XP's files into `system32\wbem\xp`, enters the providers with COM and in
+`HKLM\SOFTWARE\ExWrapper\WmiProviders`, and has the class files compiled at the first start (`ExWmiPrv.exe /register`),
+because Windows XP's cimwin32.dll needs functions the system DLLs have only from then on. The files are on WMI's list
+"Autorecover MOFs", so a repository that has to be built anew gets them again. `/unregister` deletes what Windows 2000 does
+not have and compiles its own cimwin32.mof again: its classes and that list are what they were, checked by comparing the
+registry, the files and all classes of all namespaces before the installation and after the uninstall. The two consumers
+Windows 2000 serves itself stay if somebody uses them.
+
+**Errors found on the way.**
+- *An answer without objects.* Windows 2000's sink proxy sends one object ahead with its first answer, also when there is
+  none: whatever stands in memory behind the empty list. Windows XP's host has a sink of its own, and now so has this one.
+- *Six minutes for an answer.* Windows 2000's service repeats a request whose provider's process has ended, but called it
+  finished only when COM had taken back the dead process's reference to the sink, after three pings of two minutes. The
+  proxy takes it back at once (CoDisconnectObject).
+- *An uninstall of ten minutes.* Windows 2000's event system never forgets the interface of a provider's process that has
+  ended; with a dozen of them each deleted class took seconds. Now less than a minute in all.
+- *A query that writes.* Windows 2000's CM_Open_DevNode_Key makes a driver key for a device without a driver, also when it is
+  asked for an existing one. Win32_PnPSignedDriver asks it about every device.
+
+**What is different from Windows XP.**
+- IWbemEventSink::SetSinkSecurity answers WBEM_E_NOT_SUPPORTED: Windows 2000's service gives an event to everyone whose
+  query it answers.
+- `__Event` has no TIME_CREATED and no SECURITY_DESCRIPTOR, `__EventFilter` no EventNamespace (Windows 2000's service does
+  not let its system classes be changed): a permanent filter listens in its own namespace, as always on Windows 2000.
+- All of Windows XP's providers share one host process; Windows XP makes one for each account and kind.
+- Windows XP's internal cookers (IWMISimpleObjectCooker, IWMIRefreshableCooker) and sixty methods of `_IWmiObject` for the
+  insides of its objects have nobody who calls them here.
+
+**What Windows XP's WMI has besides, and Windows 2000 still not:** providers that run inside the program they belong to
+("decoupled": wmidcprv.dll; WCF's ServiceModel.mof names them), with them the consumers of `root\subscription`
+(template, transient, updating, forwarding); in `root\wmi` the classes of Windows XP's drivers, a disk's SMART data and
+wireless networks among them; the performance logs as classes (`evntrprv.dll`). Not sensible here: product activation,
+System Restore, Group Policy's result sets, the connection sharing and terminal server settings, the network protection
+agent.
+
+**Validation.** `test/xpwmiclassestest*.c` (XPWMIC.EXE), `test/xpwmiscripttest.vbs`; the same program on both systems
+(2026-12-28, Windows XP SP3 / Windows 2000 SP4 with Update Rollup 1 and ExWrapper):
+
+| Part | Windows XP SP3 | Windows 2000 |
+|---|---|---|
+| /classes, every class with what Windows XP added, asked for all its instances | 411 of 411 | 442 of 442 (31 more: the consumers, which Windows XP has in root\subscription) |
+| /values, the answers against the system's own functions | 82 of 82 | 82 of 82 |
+| /strings, a program that passes ordinary strings | 47 of 47 | 47 of 47 |
+| /users, as an administrator and as another user | 13 and 10 | 13 and 10 |
+| /methods | 54 of 54 | 55 of 55 |
+| /events, processes, threads, modules, volumes, the clock | 38 of 38 | 40 of 40 |
+| /consumers, five kinds, the script and the message among them | 36 of 36 | 36 of 36 |
+| /triggers | 11 of 11 | 11 of 11 |
+| /performance, all kinds of counters against the raw data, queries and refreshers | 141 of 141 | 135 of 135 (a class for each counter library the system has) |
+| /dns | 38 of 38 | 38 of 38 |
+| the scripting objects (`test/xpwmiscripttest.vbs`) | 95 of 95 | 95 of 95 |
+
+/stress: eight threads ask and call and a ninth listens at once, while the provider hosts are ended under them -- every
+request answered.
+Everything on a new installation, on one upgraded from an earlier package, and after the uninstall nothing left in WMI, the
+registry or the folders.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of

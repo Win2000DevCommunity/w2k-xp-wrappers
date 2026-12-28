@@ -503,7 +503,7 @@ HRESULT WINAPI DllGetClassObject(const EXWMI_GUID *clsid, const EXWMI_GUID *iid,
     PFN_MakeObject makeObject;
     HRESULT hr;
     *object = NULL;
-    if (ExWmiSameGuid(clsid, &kClsidNamespaceProxy)) return ExwbemGetNamespaceProxyFactory(iid, object);
+    if (ExwbemGetProxyFactory(clsid, iid, object, &hr)) return hr;
     if (ExWmiSameGuid(clsid, &kClsidWbemLocator)) makeObject = MakeLocator;
     else if (ExWmiSameGuid(clsid, &kClsidObjectText)) makeObject = ExwbemMakeObjectText;
     else if (ExWmiSameGuid(clsid, &kClsidObjectFactory)) makeObject = ExwbemMakeObjectFactory;
@@ -565,7 +565,7 @@ HRESULT WINAPI DllRegisterServer(void)
     }
     ok = ok && ExwbemWriteString(key, kThreadingModelValue, kBoth);
     RegCloseKey(key);
-    return ok && ExwbemRegisterNamespaceProxy(own) && ExwbemRegisterObjectText(own) ? S_OK_ : SELFREG_E_CLASS_;
+    return ok && ExwbemRegisterProxies(own) && ExwbemRegisterObjectText(own) ? S_OK_ : SELFREG_E_CLASS_;
 }
 
 /* The server registered before comes back -- unless the class has been
@@ -575,7 +575,7 @@ HRESULT WINAPI DllUnregisterServer(void)
 {
     WCHAR current[MAX_PATH + 1], previous[MAX_PATH + 1];
     HKEY key;
-    BOOL ok = ExwbemUnregisterNamespaceProxy();
+    BOOL ok = ExwbemUnregisterProxies();
     ExwbemUnregisterObjectText();
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0)
         return ok ? S_OK_ : SELFREG_E_CLASS_;             /* nothing more registered: nothing to undo */

@@ -20,6 +20,9 @@ __declspec(dllimport) HANDLE WINAPI OpenProcess(DWORD, BOOL, DWORD);
 #define ASKING_THREADS              8
 #define KILL_INTERVAL_MS            5000u
 #define ROUND_MS                    1000u
+/* When a host is ended in the moment it starts, COM waits two minutes for its
+   classes, and the service then asks once more. */
+#define LONGEST_ANSWER_MS           300000u
 
 static LONG volatile g_stop, g_asked, g_wrong, g_events;
 static HRESULT volatile g_lastError;
@@ -151,10 +154,12 @@ static void Run(DWORD seconds, BOOL endHosts)
         }
     }
     InterlockedIncrement(&g_stop);
+    start = GetTickCount();
     for (index = 0; index <= ASKING_THREADS; index++) {
-        Same("a thread ends", WaitForSingleObject(threads[index], 120000), WAIT_OBJECT_0_);
+        Same("a thread ends", WaitForSingleObject(threads[index], LONGEST_ANSWER_MS), WAIT_OBJECT_0_);
         CloseHandle(threads[index]);
     }
+    Info("the last answer took milliseconds", GetTickCount() - start);
     Info("questions", (DWORD)g_asked);
     Info("events", (DWORD)g_events);
     if (endHosts) Info("hosts ended", ended);

@@ -5646,7 +5646,10 @@ static void RemoveLogonServiceOrder(void)
   stay. A driver that does not start with the system -- an administrator has
   switched it off -- is not put there: Windows would look for it above every
   volume. After the restart the counters are there, and Windows 2000's WMI makes
-  their classes by itself.
+  their classes, or deletes them after the uninstall. It looks at a library of
+  counters again only when that has changed since the last time; that the library
+  of the disks is the same and has other counters it cannot know, so what it noted
+  about it is taken away (ForgetDiskCounterClasses).
 
   The install record's "VolumeCounters" says that the entry is ours; the uninstall
   takes exactly that one out.
@@ -5670,6 +5673,19 @@ static BOOL CountingDriverStarts(void)
     return startType == SERVICE_BOOT_START_;
 }
 
+/* WMI's notes about the library of the disks' counters: when they are missing, it
+   compares the classes with the counters in its next start. */
+static void ForgetDiskCounterClasses(void)
+{
+    static const WCHAR *const notes[] = { L"WbemAdapFileTime", L"WbemAdapFileSize", L"WbemAdapStatus" };
+    HKEY library;
+    unsigned index;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\PerfDisk\\Performance", 0, KEY_ALL_ACCESS,
+                      &library) != ERROR_SUCCESS) return;
+    for (index = 0; index < sizeof(notes) / sizeof(notes[0]); index++) RegDeleteValueW(library, notes[index]);
+    RegCloseKey(library);
+}
+
 static void InstallVolumeCounters(HKEY record)
 {
     DWORD isOurs = RegGetExWrapperDword(L"VolumeCounters");        /* of an earlier installation */
@@ -5688,6 +5704,7 @@ static void InstallVolumeCounters(HKEY record)
             InsertIntoTextList(&filters, filters.characters, COUNTING_DRIVER);
             counts = WriteTextList(&filters);
             isOurs = counts;
+            if (counts) ForgetDiskCounterClasses();
         }
         CloseTextList(&filters);
     }
@@ -5704,6 +5721,7 @@ static void RemoveVolumeCounters(void)
     if (RegGetExWrapperDword(L"VolumeCounters") == 0 || !OpenTextList(&filters, VOLUME_CLASS_KEY, L"UpperFilters")) return;
     if (FindInTextList(&filters, COUNTING_DRIVER, &position)) {
         RemoveFromTextList(&filters, position);
+        ForgetDiskCounterClasses();
         TrustLog(WriteTextList(&filters) ? "logical disk counters: the volumes' filters as Windows 2000 had them"
                                          : "logical disk counters: the volumes' filters could not be changed back");
     }
@@ -7646,6 +7664,24 @@ static void RemoveXpWmiClasses(void)
     }
 }
 
+/* What wmic.exe and the libraries wrote for themselves and leave behind. wmic's
+   note says that its namespace is there, which has gone with the classes: it
+   would not make it again. When another program counts wmic.exe, it keeps it. */
+static void RemoveXpWmiNotes(void)
+{
+    static const WCHAR *const emptiedKeys[] = {
+        L"SOFTWARE\\Microsoft\\WBEM\\TextSource", L"SOFTWARE\\Microsoft\\WBEM\\XML\\Decoders",
+        L"SOFTWARE\\Microsoft\\WBEM\\XML\\Encoders", L"SOFTWARE\\Microsoft\\WBEM\\XML",
+    };
+    static WCHAR wmic[520];
+    DWORD count = 0;
+    unsigned index;
+    PathJoin(wmic, g_wbemDir, L"wmic.exe");
+    if (!SharedDllGetCount(wmic, &count) || count == 0)
+        RegDeleteKeyTree(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\WBEM\\WMIC");
+    for (index = 0; index < sizeof(emptiedKeys) / sizeof(emptiedKeys[0]); index++) RemoveKeyIfEmpty(emptiedKeys[index]);
+}
+
 /* Uninstall: the host and the files; WMI may still hold them, then they go at
    the restart. */
 static void RemoveXpWmi(void)
@@ -7655,6 +7691,7 @@ static void RemoveXpWmi(void)
     PathJoin(host, g_wbemDir, kWmiHostProgram);
     if (!DeleteFileW(host)) ScheduleDelete(host);
     RemoveProgramSet(&kXpWmiSet);
+    RemoveXpWmiNotes();
 }
 
 /*===========================================================================

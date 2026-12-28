@@ -356,8 +356,10 @@ static BOOLEAN InstanceNumberOf(const UCHAR *countedName, ULONG bytesLeft, const
 
 /* The lowest number the block's instances have under `path`; the path's
    first instance when the block does not tell its instances (one that has
-   only events or methods). */
-static NTSTATUS FindInstanceNumber(PVOID dataBlockObject, const UNICODE_STRING *path, ULONG *number)
+   only events or methods). The path becomes the one in the instance's name:
+   the registry may have other capitals ("IDE\Disk...", "Ide\Disk..."), and
+   a program compares it with what Windows tells it elsewhere. */
+static NTSTATUS FindInstanceNumber(PVOID dataBlockObject, UNICODE_STRING *path, ULONG *number)
 {
     ULONG answerSize = FIRST_ANSWER_BYTES;
     EXN_WMI_REPLY reply;
@@ -380,7 +382,9 @@ static NTSTATUS FindInstanceNumber(PVOID dataBlockObject, const UNICODE_STRING *
         for (index = 0; index < count && offsets <= bytes && (bytes - offsets) / sizeof(ULONG) > index; index++) {
             ULONG nameAt = FieldOf(wnode, offsets + index * sizeof(ULONG)), candidate;
             if (nameAt >= bytes || !InstanceNumberOf(wnode + nameAt, bytes - nameAt, path, &candidate)) continue;
-            if (!found || candidate < *number) *number = candidate;
+            if (found && candidate >= *number) continue;
+            *number = candidate;
+            memcpy(path->Buffer, wnode + nameAt + sizeof(USHORT), path->Length);
             found = TRUE;
         }
         if (FieldOf(wnode, WNODE_LINKAGE) == 0) break;

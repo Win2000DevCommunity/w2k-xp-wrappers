@@ -54,6 +54,15 @@ below and `HANDOFF/STATUS.md` give the details and the test runs):
   behaviour, and the class driver leaves memory with the last of them. Display drivers built
   for Windows XP get its DualView (VideoPortCreateSecondaryDisplay): one adapter, two
   independent displays, on Windows 2000's own desktop (DEFERRED_LOWLEVEL.md A31).
+- **What scripts and administration tools ask Windows for.** Windows XP's **WMI**: the 56 classes
+  of `root\cimv2` that Windows 2000 does not have (Win32_PingStatus, Win32_LoggedOnUser,
+  Win32_PhysicalMedia, Win32_PnPSignedDriver, ...), what Windows XP added to the others (a
+  process's command line, a network connection's name), the formatted performance classes
+  (the processor's load in percent), the events of starting processes, the event consumers,
+  `wmic.exe` and the newer scripting objects ("Windows XP's WMI" below). Windows XP's
+  **device control codes** for disks, partitions, volumes, CD-ROM drives, IDE channels and
+  USB hubs (DEFERRED_LOWLEVEL.md A33), and its **event tracing**, for programs and for
+  drivers (A24, B5).
 - **A faster start.** At every start Windows 2000 waits for things Windows XP does not wait
   for: about five seconds per IDE channel for a second drive that is not there, then at the
   logon for the network's address, for slow services, for the sound card and -- with Office
@@ -195,9 +204,12 @@ and DLL-initialisation cost low.
      ├── Bcrypt.dll     CNG hashing          (base 0x5C4C0000)   ← ExBcrypt
      ├── wbem\wmiutils.dll  XP's WMI path + WQL parsers (base 0x5C580000) ← ExWmiutils
      │                  (a COM server: no ExCore dependency, registered by the installer)
-     └── wbem\ExWbem.dll    WMI's locator with XP's connection flags (base 0x5C780000)
-                        (CLSID_WbemLocator's server, around Windows 2000's own wbemprox.dll;
-                        a COM server registered by the installer)
+     ├── wbem\ExWbem.dll    WMI's locator with XP's connection flags (base 0x5C780000)
+     │                  (CLSID_WbemLocator's server, around Windows 2000's own wbemprox.dll),
+     │                  XP's proxy of a WMI namespace, WMI's objects as XML text;
+     │                  a COM server registered by the installer
+     └── wbem\wmicookr.dll  XP's formatted performance classes (base 0x5C880000) ← ExWmicookr
+                        (a COM server: the WMI service and programs' refreshers load it)
 
   plus standalone executables / residents (not host-DLL shims):
      ExSvcHost.exe   LocalSystem bridge service (runs programs as S-1-5-19/20)
@@ -208,6 +220,7 @@ and DLL-initialisation cost low.
      ExCompatCfg.exe command-line tool to manage ExCompat's saved entries
      ExSpoofGui.exe  friendly classic-Windows front-end over ExSpoof/ExCompatCfg
      ExWerFault.exe  the AeDebug crash handler: Vista's application recovery and restart
+     wbem\ExWmiPrv.exe  WMI's provider host: Windows XP's WMI providers run in it
 ```
 
 **Where the modules load.** Every module has its own 256 KB slot in one block
@@ -259,7 +272,9 @@ target that every module a program loads sits at the address it is linked for.
 | ExSpool  | winspool.drv | 4 | **Windows XP's printer DEVMODE check** -- **IsValidDevmodeW / IsValidDevmodeA**, which Windows 2000's winspool.drv does not have: TRUE when a DEVMODE is consistent with the size of the buffer it came in (the fixed header present, dmSize + dmDriverExtra inside the buffer, driver data after a DWORD-aligned public part, every field claimed in dmFields inside dmSize), FALSE with ERROR_INVALID_DATA otherwise; a device or form name without a NUL gets one in its last character, as on XP; memory XP's exception handler would catch answers STATUS_ACCESS_VIOLATION. Office 2010's MSO.DLL looks IsValidDevmodeW up in winspool.drv (Word, Excel, PowerPoint, Publisher) and checks the printer DEVMODE stored in a document with it before printing. The augmented winspool.drv forwards both names here. Reverse engineered from XP SP3's winspool.drv 5.1.2600.5512 (its field table byte for byte); held to XP's own functions by `test/host/exspool_hosttest.py` (53,000+ cases in one emulator: result, last error and the whole buffer identical) and on Windows XP and Windows 2000 by `test/devmodetest.c` (read-only and unreadable pages included). **Windows XP SP2's AddPrinterDriverEx flag APD_COPY_FROM_DIRECTORY** -- AddPrinterDriverExW / A, repointed here by the augmented winspool.drv (Windows 2000's own kept at its ordinal-only aliases 1100 / 1101): a printer driver's files taken from the folders the DRIVER_INFO names, where Windows 2000's spooler reads them only from the printer driver directory (ERROR_FILE_NOT_FOUND). XP's rules, read from its localspl.dll with its symbols -- levels 2, 3, 4 and 6, the driver and configuration files local (IsLocalFile) -- then every file staged, as the caller, where Windows 2000's spooler reads it, Windows 2000's own function called without the flag, the printer driver directory left as it was; without the flag, or for a remote spooler, Windows 2000's own function. The XPS Document Writer of .NET Framework 3.0's XML Paper Specification pack, and driver packages written for XP SP2 and later, install this way. `test/printdrivertest.c` on Windows XP and Windows 2000. Imports kernel32 only (winspool and iphlpapi found at run time) |
 | ExAds | activeds (ADSI) | 2 | **Windows XP's conversions between a binary security descriptor and ADSI's security-descriptor object** -- **BinarySDToSecurityDescriptor (#29)** and **SecurityDescriptorToBinarySD (#30)**, which Windows 2000's activeds.dll lacks; the augmented activeds forwards both, by name and at XP's ordinals (InfoPath imports #30 by ordinal to read a directory object's nTSecurityDescriptor). Windows XP's own code, ported from activeds 5.1.2600.5512 (Windows 2000's #27/#28 are not XP's: they keep the given ACE order, make every SD revision 1 and give a NULL DACL where XP gives an empty one): the trustee lookups in XP's order (the built-in group names read from the machine's own activeds, so in its language), the ACE builder, XP's canonical ACE order, the ACEs of an ACL named in one LsaLookupSids; on ADSI's own COM classes. `test/adssdtest.c`: 31 conversions identical to Windows XP SP3's own activeds |
 | ExHid | hid | 3 | **Windows XP's HID report functions** -- **HidD_GetInputReport, HidD_SetOutputReport, HidD_GetMsGenreDescriptor**, which Windows 2000's hid.dll does not have; the augmented hid.dll forwards the three names. SDL (Steam's controller support: SDL2.dll, steamclient.dll, streaming_client.exe) looks up every HidD_ function it uses and gave HID up on Windows 2000 -- unloading hid.dll every few seconds. Windows XP's code (hid.dll 5.1.2600.5512): one synchronous request to the HID class driver on the caller's handle (IOCTL_HID_GET_INPUT_REPORT, IOCTL_HID_SET_OUTPUT_REPORT, IOCTL_HID_GET_MS_GENRE_DESCRIPTOR), 1 or 0 in EAX; Windows 2000's HID class driver answers ERROR_INVALID_FUNCTION, as Windows XP's answers for a device without such reports. `test/xplookupstest.c`: the same answer as the driver's own on Windows XP and on Windows 2000 |
-| ExWbem | wbemprox (WMI's locator class, CLSID_WbemLocator: a COM server in system32\wbem) | 1 class | **Windows XP's WMI connection flags** -- `IWbemLocator::ConnectServer` with **WBEM_FLAG_CONNECT_USE_MAX_WAIT**, which Windows 2000's locator refuses (WBEM_E_INVALID_PARAMETER) and Steam's client connects with to read the BIOS. Windows XP SP3's CLocator::ConnectServer around Windows 2000's own locator: the argument check, the single retry after RPC_S_CALL_FAILED, and for the flag the 60-second window after which the outstanding call is cancelled (CoEnableCallCancellation, CoGetCancelObject) -- the flag itself, as on XP, never passed on; the login, security and activation are Windows 2000's. Registered as the class's server with the server before kept and put back at uninstall. `test/wmiflagstest.c`: the same answers as Windows XP SP3's wbemprox.dll, and with the WMI service's process suspended the same RPC_E_CALL_CANCELED after 60 seconds |
+| ExWbem | wbemprox (WMI's locator class, CLSID_WbemLocator: a COM server in system32\wbem) | 5 classes | **Windows XP's WMI connection flags** -- `IWbemLocator::ConnectServer` with **WBEM_FLAG_CONNECT_USE_MAX_WAIT**, which Windows 2000's locator refuses (WBEM_E_INVALID_PARAMETER) and Steam's client connects with to read the BIOS. Windows XP SP3's CLocator::ConnectServer around Windows 2000's own locator: the argument check, the single retry after RPC_S_CALL_FAILED, and for the flag the 60-second window after which the outstanding call is cancelled (CoEnableCallCancellation, CoGetCancelObject) -- the flag itself, as on XP, never passed on; the login, security and activation are Windows 2000's. Registered as the class's server with the server before kept and put back at uninstall. `test/wmiflagstest.c`: the same answers as Windows XP SP3's wbemprox.dll, and with the WMI service's process suspended the same RPC_E_CALL_CANCELED after 60 seconds. Three more classes of Windows XP's: its **proxy of a WMI namespace** (a program may call IWbemServices with ordinary strings), WMI's **objects as XML text** (CLSID_WbemObjectTextSrc) and the object factory; and a proxy in front of the event system's, which forgets a provider's process that has ended (A34) |
+| ExWmiPrv | WMI (a program: the provider host, system32\wbem\ExWmiPrv.exe) | -- | **The process Windows XP's WMI providers run in** -- Windows 2000's WMI service loads providers into itself; Windows XP's need its own framedyn.dll and cimwin32.dll, whose names are taken there, and are used to a host. Each side gets what it expects of the other: the namespace with the identity of the program that asks, a sink of the host's own for the answers, IWbemEventSink with restricted sinks and IsActive, lists written by a handle, the printer commands of Windows XP's printui.dll. It also puts the class files into WMI's database at the first start and takes them out at the uninstall. DEFERRED_LOWLEVEL.md A34; `test/xpwmiclassestest*.c` |
+| ExWmicookr | WMI (wmicookr.dll, a COM server in system32\wbem) | 1 class | **Windows XP's formatted performance classes** -- HiPerfCooker_v1, the provider of Win32_PerfFormattedData_*: a processor's load in percent, bytes a second, an average over the time between two samples; all 45 kinds of counters, in queries and in refreshers. Makes the classes out of Windows 2000's raw ones, in every language Windows has the counters' names in, whenever Windows 2000's own synchronizer has written those (ExWbem notices it) |
 | ExVersion | kernel32 (version functions) | 5 | **The Windows version, answered by the module that asks** -- **GetVersion, GetVersionExA, GetVersionExW, VerifyVersionInfoA, VerifyVersionInfoW**, which the augmented kernel32 forwards here (the originals at its ordinal-only aliases 1132..1136). Office 2010's modules refuse Windows 2000 when they load -- MSO.DLL's DllMain wants at least Windows XP, SharePoint Workspace's shell extension GROOVEEX.DLL Windows XP SP3 -- also in programs that are not Office: Explorer loads GROOVEEX.DLL, and every program that sends mail through Simple MAPI loads Outlook's OLMAPI32.DLL and with it MSO.DLL (on Windows 2000 the delay-load exception 0xC06D007E ended that program). ExCompat's per-program version cannot reach them without lying to the whole program, so ExVersion decides per call: a module whose version resource gives the product the module entry `*` of ExCompat's AppCompat store names (`5.1.2600.3 product=14,49,6.0.5824`, written by `ExCompatCfg /preset office2010`, `/preset chrome49` and `/preset xpsep`: Office 2010's modules, Google Chrome 49's and the XPS Essentials Pack's -- a product named by the leading numbers of its product version, so `6.0.5824` is the pack's build alone and Internet Explorer 6's `6.0.2800` is not it) sees that version -- Windows XP SP3 -- in any program, while the program and its other modules keep Windows 2000's; a program ExCompat or ExSpoof gave another version keeps it in its own modules -- but **Windows' own modules**, those whose file lies in the system directory or the side-by-side store, are answered the running system's own version (read from the shared user data, ntdll.dll's file version and the kernel's CSDVersion, never from the PEB), as Windows XP's compatibility layers leave System32 and WinSxS modules out of their version lie (Internet Explorer 6's shlwapi.dll, told Windows XP, handed every file-association query to a class only Windows XP's shell32 has, and the file dialogs of such programs showed "My Documents" without a name -- DEFERRED_LOWLEVEL.md B39; the folders come from ntdll.dll's mapped-file name, no path written in; the program's executable stays its own, and a module the module policy names keeps the policy's version), and so is the Direct3D runtime (a module whose export directory names it `d3d9.dll` or `d3d8.dll`), which drives the kernel by the version it is told, so in PowerPoint it still takes its Windows 2000 paths; everything else gets Windows 2000's own functions, unchanged. Where the answer is not Windows 2000's it follows **Windows XP SP3's own code**, ported from its kernel32 and ntdll: RtlVerifyVersionInfo's comparisons (the suite only when asked about, the conditions of an unmarked mask, the minor version as decimal text, the conditions a major version hands down), RtlGetVersion's suite rule for workstations, GetVersionEx's empty service-pack text. Held to Windows XP's ntdll (22,000+ requests) and, as the shipped binary, to Windows XP's and Windows 2000's kernel32 in one emulator by `test/host/exversion_hosttest.py`, and on the target by `test/versiontest.c` (with three probe DLLs: product 14, product 11, and one whose export directory names it d3d9.dll). Imports kernel32 only, and none of the five functions it serves: advapi32 and msvcrt import them, so it runs in winlogon and lsass |
 | ExW2kSvc | lsass (LSA auth package) | 10 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExUnregisterServiceAuthPackage** (its exact inverse, for the uninstall: every other package kept in its order, the value deleted when the package was all of it), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
 | ExWinlogon | winlogon (a notification package, Winlogon\\Notify\\ExWrapper) | -- | **Windows XP's session-change events and power button** -- the source of SERVICE_CONTROL_SESSIONCHANGE and WM_WTSSESSION_CHANGE: Windows 2000's winlogon tells the package about every logon, logoff, lock and unlock, and it records each with its session for ExAdvapi and ExUser (ExCore's session record, `core/exsession.c`, `include/exsession.h`); it also records who logged on to the session and when they log off -- what Windows XP's winlogon tells its terminal server (WinStationNotifyLogon) -- in a volatile key, from which ExAdvapi answers WTSEnumerateSessions / WTSQuerySessionInformation; and **the power button shuts down as on XP**: a window procedure in front of winlogon's SAS window turns the power policy's shutdown request -- which Windows 2000's winlogon executed at once with NtSetSystemPowerState, no program told, unsaved work lost -- into the request Start > Shut Down makes (WM_LOGONNOTIFY LOGON_LOGOFF, EWX_SHUTDOWN \| EWX_POWEROFF), so every program is asked and the user can cancel (`exwinlogon_power.c`, `test/powerbuttontest.c`); and **the logon waits only for what Windows XP waits for** (`exwinlogon_startup.c`, called by ExCompat before winlogon's own code runs): not for the network on a machine outside a domain (unless WaitForNetwork asks for it), not 3 seconds for the sound library's registration with Plug and Play and not for the sound card's drivers (`exwinlogon_sound.c`: Windows XP's queue for the sounds of windows), not 2 minutes in Safe Mode for a service that is not started there -- a machine that logs on by itself goes from winlogon's start to the user's programs in 1 second instead of 9.7 (DEFERRED_LOWLEVEL.md, "The logon waits only for what it needs"); and **the desktop does not wait for the services**: the installer starts Windows 2000's registry of event trace providers (the service Wmi) with the system, where Windows XP has it in the kernel, so that Office 2010's shell extension no longer holds Explorer up until the last automatic service runs (same section) |
@@ -1322,6 +1337,39 @@ pen server's low-level mouse hook -- Windows 2000 + ExWrapper already has
 (DEFERRED_LOWLEVEL.md B41). Windows Vista's InkBall is a different program: it
 asks for Vista's game licensing.
 
+## Windows XP's WMI
+
+WMI (Windows Management Instrumentation) is how scripts, inventory agents and monitoring
+programs ask a computer what it is and what it is doing. Windows 2000 has it, in the version
+of 2000; what was written for Windows XP asks for classes, properties and objects it does not
+know. With ExWrapper they are there, and answer as on Windows XP SP3:
+
+| | Examples |
+|---|---|
+| The 56 classes of `root\cimv2` Windows 2000 does not have | `Win32_PingStatus`, `Win32_LoggedOnUser`, `Win32_LogonSession`, `Win32_PhysicalMedia`, `Win32_NTDomain`, `Win32_LocalTime`, `Win32_IP4RouteTable`, `Win32_DiskQuota`, `Win32_USBHub`, `Win32_PnPSignedDriver` |
+| What Windows XP added to 21 others | `Win32_Process.CommandLine`, `Win32_NetworkAdapter.NetConnectionID`, `Win32_LogicalDisk.Chkdsk`, the methods of `Win32_Printer`, `Win32_ComputerSystem.JoinDomainOrWorkgroup` |
+| The formatted performance classes | `Win32_PerfFormattedData_PerfOS_Processor.PercentProcessorTime`, `..._PerfDisk_LogicalDisk.PercentFreeSpace`; with a refresher, too |
+| Events | `Win32_ProcessStartTrace`, `Win32_ModuleLoadTrace`, `Win32_VolumeChangeEvent`, `Win32_ComputerShutdownEvent` |
+| Event consumers | a program, a line in a file, an entry in the event log, a script, a message |
+| The scripting objects | `SWbemRefresher`, `SWbemDateTime`, `object.GetText_(2)` |
+| The command `wmic` | `wmic process get name,commandline /format:csv` |
+
+The providers and `wmic.exe` are Windows XP's own files, which are not in this repository.
+To put them into the package, take them from your own Windows XP Professional SP3 CD before
+you build:
+
+    python3 tools/xp_wmi_payload.py <XP SP3 .iso | CD folder | its I386 folder | system32 folder>
+
+It takes the 54 files (each checked) into `build/xp_wmi/`, and `assemble_package.sh` puts
+them into the package's `xpwmi\` folder. Without them the package still builds, without
+these classes; the formatted performance classes and WMI with Windows XP's calling rules are
+ExWrapper's own and always there. The classes are entered at the first start of Windows after
+Setup, which takes about half a minute in the background. The uninstall gives Windows 2000 its
+own WMI back, class for class.
+
+How it is made, what differs from Windows XP and what is still missing: DEFERRED_LOWLEVEL.md
+A34.
+
 ## MSConfig and the games of Windows XP
 
 Windows 2000 has Solitaire, FreeCell, Minesweeper and Pinball. Windows XP adds
@@ -1569,6 +1617,12 @@ installs):
    igames.inf put them ("MSConfig and the games of Windows XP" above): App Paths entries so
    that Start -> Run finds them by name, the Internet games' client registered, the games'
    shortcuts among Windows 2000's own.
+   When the package carries them (`xpwmi\`, from the user's own Windows XP SP3 CD by
+   `tools/xp_wmi_payload.py`), **Windows XP's WMI providers** go into `system32\wbem\xp`,
+   beside Windows 2000's own files of the same names, and run in a process of their own,
+   ExWmiPrv.exe; `wmic.exe` goes into `system32\wbem`, and Windows XP's scripting objects are
+   registered in the place of Windows 2000's ("Windows XP's WMI" above). The logical disks'
+   performance counters, which Windows 2000 has switched off, are switched on.
    A shared file found damaged -- one whose contents never reached the disk, all zeros after a
    crash on a full disk -- is replaced, and running Setup again repairs every file that is
    ExWrapper's alone and no longer the package's.
@@ -1798,6 +1852,11 @@ and three optional inputs of the same kind, from the user's own Windows XP media
   (36 files, 10 MB), written by `python3 tools/xp_programs_payload.py <XP SP3 CD .iso | CD
   folder | its I386 folder>` (each checked likewise). Without it the package still builds,
   without them.
+- `build/xp_wmi/` — Windows XP's WMI providers with their class files, `wmic.exe` and the
+  scripting library (54 files, 7 MB), written by `python3 tools/xp_wmi_payload.py <XP SP3 CD
+  .iso | CD folder | its I386 folder | XP SP3 system32 folder>` (each checked; it also writes
+  the two files that take the classes out again). Without it the package still builds, without
+  the classes that need them.
 
 The installer-based test harness (data disk + acceptance run on a clean SP4 + Rollup 1
 image) is described in `harness/INSTALL_NOTES.md`.
@@ -1880,7 +1939,16 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 and WQL query parser (exwmiutils_query.c), an in-process COM server
   modules/exwbem/               wbem\ExWbem.dll - WMI's locator class (CLSID_WbemLocator) with
                                 Windows XP's connection flags around Windows 2000's wbemprox.dll,
-                                an in-process COM server
+                                an in-process COM server; Windows XP's proxy of a namespace
+                                (exwbem_namespace.c) and the event system's (exwbem_filters.c), their
+                                common part (exwbem_proxy.c); objects as text (exwbem_text.c); when
+                                the formatted performance classes are due (exwbem_performance.c)
+  modules/exwmicookr/           wbem\wmicookr.dll - the formatted performance classes: the provider
+                                (exwmicookr.c), a class's counters (_class.c), a refresher
+                                (_refresher.c), the classes made of the raw ones (_maker.c);
+                                include/exwmiperf.h: the interfaces of WMI's performance data
+  modules/exwmiprv/             wbem\ExWmiPrv.exe - the host of Windows XP's WMI providers (exwmiprv.h
+                                says which file has what); include/exwmi.h: WMI's interfaces
   build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
                                 WFP-trust catalog and the public certificates
   build/sysdlls.recipe          the system-DLL recipe the package carries (tools/sysdll_recipe.py)
@@ -2002,6 +2070,11 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 nobody needs, "/stress SECONDS" asks everything at once; the
                                 partition table code on the build host is
                                 test/host/exntos_partition_hosttest.py
+  test/xpwmiclassestest.c,      on-target test of Windows XP's WMI classes (XPWMIC.EXE, on Windows XP
+  test/xpwmiclassestest.h,        and on Windows 2000 + ExWrapper): "/classes", "/values" against the
+  test/xpwmiclassestest_*.c,      system's own functions, "/strings", "/users" as another user,
+  test/xpwmiscripttest.vbs        "/methods", "/events", "/consumers", "/triggers", "/performance",
+                                "/dns", "/stress SECONDS"; the scripting objects in VBScript
   test/jobclosetest.c           on-target test of Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
                                 (ExKernel + ExSvcHost; Chromium's sandbox, Steam's web helper):
                                 the flag set, reported and refused as XP does, a job's processes
@@ -2036,6 +2109,8 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 the user's Tablet PC Edition 2005 Disc 2),
                                 xp_programs_payload.py (MSConfig and Windows XP's games from the
                                 user's Windows XP SP3 media),
+                                xp_wmi_payload.py (Windows XP's WMI providers, class files, wmic
+                                and scripting library, the same way),
                                 sysdll_recipe.py (the augmented system DLLs as a recipe of
                                 export-table edits: forwarders, redirects, ordinal-only aliases
                                 and names for ordinal-only functions)

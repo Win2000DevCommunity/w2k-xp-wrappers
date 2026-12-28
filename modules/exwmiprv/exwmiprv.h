@@ -9,6 +9,8 @@
                   exwmiprv_events.c     the same for an event provider and the
                                         sink its events go to
                   exwmiprv_objects.c    lists written into an object by a handle
+                  exwmiprv_imports.c    what a provider's DLL gets in place of a
+                                        function of Windows 2000's
                   exwmiprv_printers.c   the printer library's commands
                   exwmiprv_register.c   the classes put into WMI's database, and
                                         taken out of it
@@ -124,8 +126,11 @@ extern BOOL volatile g_queriesMayBeUnknown;
 void PrepareToTeachObjects(void);
 void TeachObjects(WBEM_OBJECT *object);
 
-/* exwmiprv_printers.c: once for each provider's DLL, after it is loaded. */
+/* exwmiprv_imports.c: once for each provider's DLL, after it is loaded. */
 void PrepareProviderModule(HMODULE module);
+
+/* exwmiprv_printers.c: PrintUIEntryW, as Windows XP's provider calls it. */
+DWORD WINAPI PrinterCommand(HANDLE window, HMODULE instance, LPCWSTR commandLine, UINT show);
 
 /* exwmiprv_register.c: "/register" and "/unregister". */
 HRESULT RegisterClasses(void);
