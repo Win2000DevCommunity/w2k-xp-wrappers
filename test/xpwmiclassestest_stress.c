@@ -17,14 +17,16 @@ __declspec(dllimport) HANDLE WINAPI OpenProcess(DWORD, BOOL, DWORD);
 #define PROCESS_TERMINATE_          1u
 #define PROCESS_VM_READ_            0x0010u
 #define PROCESS_QUERY_INFORMATION_  0x0400u
-#define ASKING_THREADS              8
+#define ASKING_THREADS              8           /* ... for the providers' classes, ... */
+#define DRIVER_THREADS              2           /* ... the drivers' ... */
+#define ALL_THREADS                 (ASKING_THREADS + DRIVER_THREADS + 1)       /* ... and one that listens */
 #define KILL_INTERVAL_MS            5000u
 #define ROUND_MS                    1000u
 /* When a host is ended in the moment it starts, COM waits two minutes for its
    classes, and the service then asks once more. */
 #define LONGEST_ANSWER_MS           300000u
 
-static LONG volatile g_stop, g_asked, g_wrong, g_events;
+static LONG volatile g_stop, g_asked, g_driversAsked, g_wrong, g_events;
 static HRESULT volatile g_lastError;
 
 /* Windows XP's and ours have different names. */
@@ -109,6 +111,25 @@ static DWORD WINAPI AskAgainAndAgain(PVOID parameter)
     return 0;
 }
 
+/* The drivers' classes: Windows 2000's provider for them and the host's own. */
+static DWORD WINAPI AskDriversAgainAndAgain(PVOID parameter)
+{
+    FOUND *found = (FOUND *)HeapAlloc(GetProcessHeap(), 0, sizeof(*found));
+    WBEM_SERVICES *drivers = NULL;
+    (void)parameter;
+    CoInitializeEx(NULL, 0);
+    while (!g_stop && found != NULL) {
+        if (drivers == NULL && EXWMI_FAILED(Connect(L"root\\wmi", &drivers))) { InterlockedIncrement(&g_wrong); Sleep(200); drivers = NULL; continue; }
+        if (AskDriversOnce(drivers, found) != 0) InterlockedIncrement(&g_wrong);
+        InterlockedIncrement(&g_asked);
+        InterlockedIncrement(&g_driversAsked);
+    }
+    Release(drivers);
+    HeapFree(GetProcessHeap(), 0, found);
+    CoUninitialize();
+    return 0;
+}
+
 static void CountEvent(WBEM_OBJECT *event, PVOID context) { (void)event; (void)context; InterlockedIncrement(&g_events); }
 
 /* Listens for a while, stops, and listens again. */
@@ -141,11 +162,13 @@ static DWORD WINAPI ListenAgainAndAgain(PVOID parameter)
 
 static void Run(DWORD seconds, BOOL endHosts)
 {
-    HANDLE threads[ASKING_THREADS + 1];
+    HANDLE threads[ALL_THREADS];
     DWORD index, threadId, start = GetTickCount(), lastEnd = start, ended = 0;
-    g_stop = g_asked = g_wrong = g_events = 0;
-    for (index = 0; index < ASKING_THREADS; index++) threads[index] = CreateThread(NULL, 0, AskAgainAndAgain, (PVOID)(ULONG_PTR)index, 0, &threadId);
-    threads[ASKING_THREADS] = CreateThread(NULL, 0, ListenAgainAndAgain, NULL, 0, &threadId);
+    g_stop = g_asked = g_driversAsked = g_wrong = g_events = 0;
+    for (index = 0; index < ALL_THREADS; index++)
+        threads[index] = CreateThread(NULL, 0, index < ASKING_THREADS ? AskAgainAndAgain
+                                             : index < ASKING_THREADS + DRIVER_THREADS ? AskDriversAgainAndAgain : ListenAgainAndAgain,
+                                      (PVOID)(ULONG_PTR)index, 0, &threadId);
     while (GetTickCount() - start < seconds * 1000) {
         Sleep(ROUND_MS);
         if (endHosts && GetTickCount() - lastEnd >= KILL_INTERVAL_MS) {
@@ -155,12 +178,13 @@ static void Run(DWORD seconds, BOOL endHosts)
     }
     InterlockedIncrement(&g_stop);
     start = GetTickCount();
-    for (index = 0; index <= ASKING_THREADS; index++) {
+    for (index = 0; index < ALL_THREADS; index++) {
         Same("a thread ends", WaitForSingleObject(threads[index], LONGEST_ANSWER_MS), WAIT_OBJECT_0_);
         CloseHandle(threads[index]);
     }
     Info("the last answer took milliseconds", GetTickCount() - start);
     Info("questions", (DWORD)g_asked);
+    Info("of them for drivers", (DWORD)g_driversAsked);
     Info("events", (DWORD)g_events);
     if (endHosts) Info("hosts ended", ended);
 }

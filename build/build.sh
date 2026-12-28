@@ -892,7 +892,7 @@ echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
 # system32\wbem. A program without a window.
 EXWMIPRV_OBJECTS=
 for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_imports exwmiprv_printers \
-            exwmiprv_register; do
+            exwmiprv_drivers exwmiprv_register; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
 done
@@ -1162,7 +1162,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_pointer exntos_idesearch exntos_trace exntos_eventlogger exntos_wmiquery exntos_deviceio \
               exntos_partitionex exntos_biosdisks exntos_ctlcodes exntos_diskcodes \
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
-              exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes"
+              exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1277,7 +1277,8 @@ PES="$PES xpcontrolcodestest.exe"
 # Windows 2000.
 XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
-            xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_performance xpwmiclassestest_stress; do
+            xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_performance xpwmiclassestest_drivers \
+            xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
 done

@@ -25,6 +25,11 @@
   compiles the files of that list, Windows 2000's first. Compiling twice changes
   nothing, so whatever stopped the program, it can simply run again. A file that
   cannot be compiled does not keep the others from it.
+    One file is ExWrapper's own, xpdrivers.mof: the classes of root\wmi for what
+  ExNtos.sys has added to Windows 2000's drivers. Windows 2000's descriptions of
+  its drivers' data are a resource of wmicore.dll, which WMI's provider for drivers
+  reads into its database when that has none of it yet. It must have done so before
+  our file is compiled: a class that is in both would lose what ours adds.
 
   /UNREGISTER
   -----------
@@ -40,6 +45,8 @@
       stay; when nobody does, they go the same way, with remove-consumers.mof;
     * Windows 2000's own cimwin32.mof and cimwin32.mfl are compiled: the classes
       that had changed are Windows 2000's again;
+    * xpdrivers-remove.mof deletes the drivers' classes, and WMI's note that it has
+      read Windows 2000's descriptions of them goes: it reads them again;
     * the namespaces that were not there before /register go (kAddedNamespaces),
       root\subscription only when nobody has put anything there.
 ===========================================================================*/
@@ -47,6 +54,7 @@
 
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR path, DWORD characters);
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR path);
+__declspec(dllimport) void    WINAPI Sleep(DWORD milliseconds);
 __declspec(dllimport) INT     WINAPI lstrcmpiW(LPCWSTR first, LPCWSTR second);
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWORD options, DWORD access, HKEY *opened);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, PDWORD reserved, PDWORD type, BYTE *data,
@@ -85,13 +93,16 @@ static const EXWMI_GUID kIidWbemLocator =   EXWMI_IID_WBEM_LOCATOR;
 static const WCHAR kWmiKey[] =              L"SOFTWARE\\Microsoft\\WBEM\\CIMOM";
 static const WCHAR kAutorecoverList[] =     L"Autorecover MOFs";
 static const WCHAR kClassFilesValue[] =     L"ClassFiles";
+static const WCHAR kDriverClassFile[] =     L"xpdrivers.mof";
+static const WCHAR kDriverRemovalFile[] =   L"xpdrivers-remove.mof";
 static const WCHAR kRemovalFile[] =         L"remove.mof";
 static const WCHAR kConsumerRemovalFile[] = L"remove-consumers.mof";
 static const WCHAR kRootNamespace[] =       L"root";
+static const WCHAR kDriverNamespace[] =     L"root\\wmi";
 static const WCHAR kCreatedNamespace[] =    L"CreatedNamespace_";       /* + its name: a value, 1 */
 
 /* The namespaces our providers are registered in. */
-static const LPCWSTR kProviderNamespaces[] = { L"root\\cimv2", L"root\\subscription" };
+static const LPCWSTR kProviderNamespaces[] = { L"root\\cimv2", L"root\\subscription", L"root\\wmi" };
 #define PROVIDER_NAMESPACES (sizeof(kProviderNamespaces) / sizeof(kProviderNamespaces[0]))
 
 /* The namespaces below "root" that Windows 2000 does not have, and what keeps one
@@ -449,6 +460,76 @@ static BOOL AreWindowsConsumersUsed(void)
 }
 
 /*---------------------------------------------------------------------------
+  Windows 2000's own descriptions of its drivers' data.
+
+  They are a resource of wmicore.dll. When WMI's provider for drivers starts, it
+  compiles the resources its database has not seen yet, and keeps an instance of
+  WMIBinaryMofResource for each ("<path>\wmicore.dll[<resource>]").
+---------------------------------------------------------------------------*/
+#define DRIVER_CLASSES_LIMIT_S          60
+
+static BOOL Contains(LPCWSTR text, LPCWSTR part)
+{
+    DWORD length = TextLength(part), start, index;
+    for (start = 0; text[start] != 0; start++) {
+        for (index = 0; index < length; index++) {
+            WCHAR character = text[start + index];
+            if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
+            if (character != part[index]) break;
+        }
+        if (index == length) return TRUE;
+    }
+    return FALSE;
+}
+
+/* The instance for wmicore.dll: its path, the caller's to free, or NULL. */
+static BSTR DriverDescriptionsRead(WBEM_SERVICES *services)
+{
+    WBEM_ENUMERATOR *found;
+    WBEM_OBJECT *resource;
+    BSTR path = NULL;
+    if (EXWMI_FAILED(Query(services, L"SELECT * FROM WMIBinaryMofResource", &found))) return NULL;
+    while (path == NULL && (resource = NextFound(found)) != NULL) {
+        BSTR name = TextOf(resource, L"Name");
+        if (name != NULL && Contains(name, L"\\wmicore.dll[")) path = TextOf(resource, L"__RELPATH");
+        SysFreeString(name);
+        resource->Methods->Release(resource);
+    }
+    found->Methods->Release(found);
+    return path;
+}
+
+/* Waits until the provider has read them. A question for a driver's data starts it. */
+static void AwaitDriverClasses(void)
+{
+    WBEM_SERVICES *services;
+    BSTR path = NULL;
+    DWORD second;
+    if (EXWMI_FAILED(Connect(kDriverNamespace, &services))) return;
+    for (second = 0; path == NULL && second < DRIVER_CLASSES_LIMIT_S; second++) {
+        if (second != 0) Sleep(1000);
+        path = DriverDescriptionsRead(services);
+        if (path == NULL && second == 0) AnythingFound(kDriverNamespace, L"SELECT * FROM WDMClassesOfDriver");
+    }
+    SysFreeString(path);
+    services->Methods->Release(services);
+}
+
+/* The provider reads them again at the next start of Windows. */
+static HRESULT ForgetDriverDescriptions(void)
+{
+    WBEM_SERVICES *services;
+    HRESULT result = Connect(kDriverNamespace, &services);
+    BSTR path;
+    if (EXWMI_FAILED(result)) return result;
+    path = DriverDescriptionsRead(services);
+    result = path != NULL ? DeleteInstance(services, path) : S_OK_;
+    SysFreeString(path);
+    services->Methods->Release(services);
+    return result;
+}
+
+/*---------------------------------------------------------------------------
   WMI's list of the files it makes its database from.
 ---------------------------------------------------------------------------*/
 static BOOL BeginsWith(LPCWSTR text, LPCWSTR beginning)
@@ -522,6 +603,7 @@ HRESULT RegisterClasses(void)
     if (EXWMI_SUCCEEDED(result)) {
         RememberMissingNamespaces();
         for (name = files; *name != 0; name += TextLength(name) + 1) {
+            if (lstrcmpiW(name, kDriverClassFile) == 0) AwaitDriverClasses();
             step = ClassFolder(path) && Append(path, name) ? CompileClassFile(compiler, path, COMPILER_ADDS_TO_LIST) : E_POINTER_;
             if (EXWMI_FAILED(step) && EXWMI_SUCCEEDED(result)) result = step;       /* the first failure is told */
         }
@@ -531,14 +613,14 @@ HRESULT RegisterClasses(void)
     return result;
 }
 
-/* One of the files that delete classes. (Where a namespace was never made there is
-   nothing to delete.) */
+/* One of the files that delete classes. Where a namespace was never made there is
+   nothing to delete, and none of Windows XP's classes without its files. */
 static HRESULT CompileRemovalFile(MOF_COMPILER *compiler, LPCWSTR name)
 {
     WCHAR path[PATH_CHARACTERS];
     HRESULT result = ClassFolder(path) && Append(path, name) ? CompileClassFile(compiler, path, COMPILER_DOES_NOT_ADD_TO_LIST)
                                                              : E_POINTER_;
-    return result == WBEM_E_INVALID_NAMESPACE_ ? S_OK_ : result;
+    return result == WBEM_E_INVALID_NAMESPACE_ || result == HRESULT_OF_ERROR(ERROR_FILE_NOT_FOUND_) ? S_OK_ : result;
 }
 
 /* Some providers and their classes, wherever ours are registered. */
@@ -560,6 +642,7 @@ HRESULT UnregisterClasses(void)
     WCHAR path[PATH_CHARACTERS];
     MOF_COMPILER *compiler;
     HRESULT result = S_OK_, step;
+    BOOL hasXpClasses;
     DWORD index;
 
     TakeOurFilesOffTheList();
@@ -568,13 +651,19 @@ HRESULT UnregisterClasses(void)
     if (!AreWindowsConsumersUsed()) result = RemoveFromDatabase(compiler, IsWindowsConsumer, kConsumerRemovalFile);
     step = RemoveFromDatabase(compiler, IsOurProvider, kRemovalFile);
     if (EXWMI_FAILED(step)) result = step;
-    for (index = 0; index < sizeof(windowsFiles) / sizeof(windowsFiles[0]); index++) {
+    /* Without Windows XP's files Windows 2000's classes have not changed. */
+    hasXpClasses = ClassFolder(path) && Append(path, kRemovalFile) && GetFileAttributesW(path) != FILE_IS_MISSING;
+    for (index = 0; hasXpClasses && index < sizeof(windowsFiles) / sizeof(windowsFiles[0]); index++) {
         if (!WmiFolder(path) || !Append(path, windowsFiles[index])) continue;
         step = CompileClassFile(compiler, path, COMPILER_DOES_NOT_ADD_TO_LIST);
         /* the texts of the classes (.mfl) are not there in every language */
         if (EXWMI_FAILED(step) && (index == 0 || step != HRESULT_OF_ERROR(ERROR_FILE_NOT_FOUND_))) result = step;
     }
+    step = CompileRemovalFile(compiler, kDriverRemovalFile);
+    if (EXWMI_FAILED(step)) result = step;
     compiler->Methods->Release(compiler);
+    step = ForgetDriverDescriptions();
+    if (EXWMI_FAILED(step)) result = step;
     step = RemoveCreatedNamespaces();
     return EXWMI_FAILED(step) ? step : result;
 }

@@ -100,12 +100,13 @@ typedef struct _SERVED_DRIVER {
     EXN_REQUEST_GATE        Gate;               /* sees control codes and the next, or NULL   */
     ULONG                   GatedFunctions;     /* FUNCTION_BITs; without a gate only IRP_MJ_PNP */
     EXN_DEVICE_REMOVED      DeviceRemoved;      /* or NULL                                    */
+    EXN_DRIVER_SERVED       Served;             /* or NULL                                    */
     PVOID volatile          DriverObject;       /* NULL: not served yet                       */
     DRIVER_DISPATCH         Own[IRP_MJ_MAXIMUM_FUNCTION + 1];   /* the driver's routines      */
 } SERVED_DRIVER;
 
 static SERVED_DRIVER g_servedDrivers[] = {
-    { "disk.sys",     L"\\Driver\\Disk",     g_exnDiskControlCodes,      TRUE },
+    { "disk.sys",     L"\\Driver\\Disk",     g_exnDiskControlCodes,      TRUE,  NULL, 0, NULL, ExnExtendDiskWmi },
     { "cdrom.sys",    L"\\Driver\\Cdrom",    g_exnCdRomControlCodes,     TRUE, ExnGateCdRomRequest, DRIVE_FUNCTIONS, ExnForgetCdRomDevice },
     { "sfloppy.sys",  L"\\Driver\\Sfloppy",  g_exnClassDriverCodes,      TRUE },
     { "partmgr.sys",  L"\\Driver\\PartMgr",  g_exnPartitionManagerCodes },
@@ -265,6 +266,7 @@ static BOOLEAN ServeDriver(SERVED_DRIVER *served)
             if ((functions & FUNCTION_BIT(majorFunction)) != 0)
                 InterlockedExchange((LONG volatile *)&routines[majorFunction],
                                     (LONG)(majorFunction == IRP_MJ_DEVICE_CONTROL ? DispatchDeviceControl : DispatchThroughGate));
+        if (served->Served != NULL) served->Served(driverObject);
         isServed = TRUE;
     }
     ObfDereferenceObject(driverObject);

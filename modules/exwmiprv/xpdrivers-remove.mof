@@ -1,0 +1,12 @@
+/*===========================================================================
+  xpdrivers-remove.mof -- takes the classes of xpdrivers.mof out of root\wmi
+                          again (ExWmiPrv.exe /unregister).
+
+  A class that Windows 2000 has as well goes, too: ExWmiPrv.exe has WMI read the
+  drivers' own descriptions anew afterwards, and it is there again as it was.
+===========================================================================*/
+#pragma namespace("\\\\.\\root\\wmi")
+
+#pragma deleteclass("MSStorageDriver_FailurePredictThresholds", nofail)
+#pragma deleteclass("MSStorageDriver_ATAPISmartData", nofail)
+#pragma deleteclass("MSStorageDriver_FailurePredictFunction", nofail)

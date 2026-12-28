@@ -40,6 +40,7 @@ static struct {
     void     (__stdcall *DisableMediaChangeDetection)(PVOID extension);
     ULONG    (__stdcall *AcquireRemoveLockEx)(PVOID deviceObject, PVOID tag, const char *file, ULONG line);
     void     (__stdcall *ReleaseRemoveLock)(PVOID deviceObject, PVOID tag);
+    NTSTATUS (__stdcall *WmiCompleteRequest)(PVOID deviceObject, PVOID irp, NTSTATUS status, ULONG usedLength, CHAR priorityBoost);
 } g_library;
 static BOOLEAN g_libraryKnown;
 
@@ -47,7 +48,7 @@ BOOLEAN ExnLearnClassLibrary(void)
 {
     static const char *const kNames[] = {               /* in the order of g_library         */
         "ClassSendSrbSynchronous", "ClassGetDeviceParameter", "ClassSetDeviceParameter", "ClassEnableMediaChangeDetection",
-        "ClassDisableMediaChangeDetection", "ClassAcquireRemoveLockEx", "ClassReleaseRemoveLock",
+        "ClassDisableMediaChangeDetection", "ClassAcquireRemoveLockEx", "ClassReleaseRemoveLock", "ClassWmiCompleteRequest",
     };
     typedef char AssertEveryRoutineHasAName[sizeof(kNames) / sizeof(kNames[0]) == sizeof(g_library) / sizeof(PVOID) ? 1 : -1];
     PVOID *routines = (PVOID *)&g_library;
@@ -103,6 +104,11 @@ void ExnWatchForNewMedia(PVOID wholeDisk, BOOLEAN isWatched)
 {
     if (isWatched) g_library.EnableMediaChangeDetection(ExnClassExtensionOf(wholeDisk));
     else g_library.DisableMediaChangeDetection(ExnClassExtensionOf(wholeDisk));
+}
+
+NTSTATUS ExnCompleteClassWmiRequest(PVOID deviceObject, PVOID irp, NTSTATUS status, ULONG usedLength)
+{
+    return g_library.WmiCompleteRequest(deviceObject, irp, status, usedLength, IO_NO_INCREMENT);
 }
 
 void ExnReportDeviceEvent(PVOID wholeDisk, const EXN_GUID *event)

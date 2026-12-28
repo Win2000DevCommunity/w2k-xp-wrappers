@@ -7,6 +7,7 @@
  *   ExnSendInternalControl a request of the kind drivers send each other
  *   ExnTransferSectors     a read or a write of whole sectors
  *   ExnPhysicalDeviceOf    the physical device object under a device object
+ *   ExnReferenceDevicesOf  the devices of a driver
  *   ExnQueryCapabilities   what a device says it can do
  *   ExnQueryInterface      the routines a device offers other drivers
  *
@@ -26,6 +27,8 @@ __declspec(dllimport) PVOID    __stdcall IoBuildSynchronousFsdRequest(ULONG majo
                                                                       ULONG length, LONGLONG *startingOffset, KEVENT *event,
                                                                       IO_STATUS_BLOCK *ioStatusBlock);
 __declspec(dllimport) PVOID    __stdcall IoGetAttachedDeviceReference(PVOID deviceObject);
+__declspec(dllimport) NTSTATUS __stdcall IoEnumerateDeviceObjectList(PVOID driverObject, PVOID *deviceObjectList,
+                                                                     ULONG deviceObjectListSize, ULONG *actualCount);
 __declspec(dllimport) NTSTATUS __fastcall IofCallDriver(PVOID deviceObject, PVOID irp);
 
 #define STACK_PNP_ARGUMENTS             0x04    /* Parameters: up to four words          */
@@ -35,6 +38,8 @@ __declspec(dllimport) NTSTATUS __fastcall IofCallDriver(PVOID deviceObject, PVOI
 #define IRP_MN_QUERY_CAPABILITIES       0x09
 #define TARGET_DEVICE_RELATION          4
 #define SL_OVERRIDE_VERIFY_VOLUME       0x02    /* a stack location's flag               */
+#define DEVICES_AT_FIRST                32u
+#define DEVICE_LIST_TAG                 0x4478784EUL    /* "NxxD"                       */
 
 /* The stack location the device called will get. */
 static UCHAR *NextStackLocation(PVOID irp)
@@ -137,6 +142,26 @@ static NTSTATUS AskStack(PVOID deviceObject, UCHAR minorFunction, const void *ar
 
 /* The physical device object under a device object, as Windows XP finds it;
    referenced for the caller. */
+PVOID *ExnReferenceDevicesOf(PVOID driverObject, ULONG *count)
+{
+    ULONG capacity = DEVICES_AT_FIRST;
+    PVOID *devices;
+    NTSTATUS status;
+    for (;;) {
+        *count = 0;
+        devices = (PVOID *)ExAllocatePoolWithTag(NONPAGED_POOL, capacity * sizeof(PVOID), DEVICE_LIST_TAG);
+        if (devices == NULL) return NULL;
+        /* All of them, referenced, or -- there are more than fit -- none. */
+        status = IoEnumerateDeviceObjectList(driverObject, devices, capacity * sizeof(PVOID), count);
+        if (NT_SUCCESS(status)) return devices;
+        ExFreePool(devices);
+        if (status != STATUS_BUFFER_TOO_SMALL) break;
+        capacity = *count + DEVICES_AT_FIRST;
+    }
+    *count = 0;
+    return NULL;
+}
+
 NTSTATUS ExnPhysicalDeviceOf(PVOID deviceObject, PVOID *physicalDevice)
 {
     struct { ULONG Count; PVOID Objects[1]; } *relations;       /* DEVICE_RELATIONS */

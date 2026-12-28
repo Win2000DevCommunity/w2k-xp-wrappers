@@ -38,6 +38,7 @@
 typedef HANDLE HKEY;
 #define HKEY_LOCAL_MACHINE_             ((HKEY)(ULONG_PTR)0x80000002UL)
 #define KEY_QUERY_VALUE_                0x0001u
+#define REG_DWORD_                      4u
 #define REG_MULTI_SZ_                   7u
 #define CLSCTX_INPROC_SERVER_           1u
 #define RPC_C_AUTHN_WINNT_              10u
@@ -831,7 +832,23 @@ HRESULT WINAPI ExMakeFormattedClasses(void)
     return result;
 }
 
-/* The database as it was: no formatted class in any namespace, no provider. */
+/* Setup has switched the counters of the logical disks on (Section 10q of
+   modules/exsetupgui/exwrapsetup.c): Windows 2000's synchronizer made a class for
+   them and never deletes one. */
+static const WCHAR kLogicalDiskClass[] = L"Win32_PerfRawData_PerfDisk_LogicalDisk";
+
+static BOOL HasSetupAddedLogicalDisks(void)
+{
+    DWORD added = 0, type = 0, bytes = sizeof(added);
+    HKEY record;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, L"SOFTWARE\\ExWrapper", 0, KEY_QUERY_VALUE_, &record) != 0) return FALSE;
+    if (RegQueryValueExW(record, L"VolumeCounters", NULL, &type, (BYTE *)&added, &bytes) != 0 || type != REG_DWORD_) added = 0;
+    RegCloseKey(record);
+    return added != 0;
+}
+
+/* The database as it was: no formatted class in any namespace, no provider, no
+   counters of logical disks. */
 static HRESULT DeleteFormattedIn(WBEM_SERVICES *services)
 {
     OBJECT_LIST present;
@@ -853,14 +870,17 @@ HRESULT RemoveFormattedClasses(void)
 {
     NAMESPACES namespaces;
     DWORD language;
+    BOOL logicalDisks = HasSetupAddedLogicalDisks();
     HRESULT result = OpenNamespaces(&namespaces), one;
     if (EXWMI_SUCCEEDED(result)) {
         for (language = 0; language < namespaces.LanguageCount; language++) {
             one = DeleteFormattedIn(namespaces.InLanguage[language].Services);
             if (EXWMI_FAILED(one)) result = one;
+            if (logicalDisks) DeleteClassNamed(namespaces.InLanguage[language].Services, kLogicalDiskClass);
         }
         one = DeleteFormattedIn(namespaces.Services);
         if (EXWMI_FAILED(one)) result = one;
+        if (logicalDisks) DeleteClassNamed(namespaces.Services, kLogicalDiskClass);
         one = DeleteInstanceAt(namespaces.Services, kRegistrationPath);
         if (EXWMI_FAILED(one)) result = one;
         one = DeleteInstanceAt(namespaces.Services, kProviderPath);

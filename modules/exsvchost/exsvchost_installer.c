@@ -31,6 +31,15 @@
  * success. While somebody installs something msiexec refuses; the thread tries
  * again after a while. If Windows is shut down in between, the next start does it
  * all again.
+ *
+ * WMI'S DATABASE, MADE ANEW
+ * WMI makes its database again when it is damaged, or when somebody has deleted
+ * it. It then compiles the files on its list "Autorecover MOFs", ours among them,
+ * but not in the order the classes need: Windows 2000's descriptions of its drivers
+ * come last and would take away what xpdrivers.mof has added to one of them. So the
+ * thread looks at every start whether the database is still the file the classes were
+ * registered in (its number on the volume, and the time it was made), and has them
+ * registered again when it is another.
  *============================================================================*/
 #include "excore.h"
 
@@ -64,11 +73,18 @@ __declspec(dllimport) BOOL    WINAPI CloseServiceHandle(SC_HANDLE_ handle);
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWORD options, DWORD access, HKEY *opened);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, DWORD *reserved, DWORD *type, BYTE *data, DWORD *bytes);
 __declspec(dllimport) LONG    WINAPI RegDeleteValueW(HKEY key, LPCWSTR name);
+__declspec(dllimport) LONG    WINAPI RegSetValueExW(HKEY key, LPCWSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD bytes);
+__declspec(dllimport) DWORD   WINAPI ExpandEnvironmentStringsW(LPCWSTR text, LPWSTR expanded, DWORD characters);
+__declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR path, DWORD access, DWORD sharing, PVOID security, DWORD disposition,
+                                                 DWORD flags, HANDLE templateFile);
 __declspec(dllimport) LONG    WINAPI RegCloseKey(HKEY key);
 
 #define HKEY_LOCAL_MACHINE_             ((HKEY)(ULONG_PTR)0x80000002UL)
 #define KEY_QUERY_VALUE_                0x0001UL
 #define KEY_SET_VALUE_                  0x0002UL
+#define REG_SZ_                         1UL
+#define REG_EXPAND_SZ_                  2UL
+#define REG_BINARY_                     3UL
 #define REG_DWORD_                      4UL
 #define SC_MANAGER_CONNECT_             0x0001UL
 #define SC_MANAGER_QUERY_LOCK_STATUS_   0x0010UL
@@ -93,6 +109,7 @@ static const REGISTRATION kRegistrations[] = {
     { L"RegisterWmiClasses",       L"\\wbem\\ExWmiPrv.exe", L"/register",  600000, NULL },
 };
 #define REGISTRATION_COUNT              (sizeof(kRegistrations) / sizeof(kRegistrations[0]))
+#define WMI_REGISTRATION                (&kRegistrations[1])
 
 #define LOOK_INTERVAL_MS                500      /* are the automatic services started? */
 #define ATTEMPT_INTERVAL_MS             30000
@@ -134,6 +151,100 @@ static void IsDone(const REGISTRATION *registration)
     RegCloseKey(record);
 }
 
+/* `text` + `more` in a buffer of `characters`; FALSE when it does not fit. */
+static BOOL AppendText(WCHAR *text, DWORD characters, LPCWSTR more)
+{
+    DWORD length = 0;
+    while (text[length] != 0) length++;
+    for (; *more != 0; more++) {
+        if (length + 1 >= characters) return FALSE;
+        text[length++] = *more;
+    }
+    text[length] = 0;
+    return TRUE;
+}
+
+/*----------------------------------------------------------------------------
+ * WMI's database.
+ *--------------------------------------------------------------------------*/
+#define FILE_SHARE_EVERYTHING_          0x00000007UL
+#define OPEN_EXISTING_                  3UL
+
+typedef struct {                                 /* BY_HANDLE_FILE_INFORMATION */
+    DWORD    attributes;
+    FILETIME created, accessed, written;
+    DWORD    volume, sizeHigh, sizeLow, links, numberHigh, numberLow;
+} FILE_INFORMATION_;
+__declspec(dllimport) BOOL    WINAPI GetFileInformationByHandle(HANDLE file, FILE_INFORMATION_ *information);
+
+/* What tells the file from one made later under the same name. */
+typedef struct { DWORD volume, numberHigh, numberLow; FILETIME created; } DATABASE_IDENTITY;
+static const WCHAR kIdentityValue[] = L"WmiDatabase";    /* in the install record */
+
+static BOOL DatabaseIdentity(DATABASE_IDENTITY *identity)
+{
+    WCHAR folder[MAX_PATH], path[MAX_PATH + 16];
+    DWORD type = 0, bytes = sizeof(folder) - sizeof(WCHAR), length;
+    FILE_INFORMATION_ information;
+    HANDLE file;
+    HKEY key;
+    BOOL known = FALSE;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, L"SOFTWARE\\Microsoft\\WBEM\\CIMOM", 0, KEY_QUERY_VALUE_, &key) != 0) return FALSE;
+    if (RegQueryValueExW(key, L"Repository Directory", NULL, &type, (BYTE *)folder, &bytes) != 0 ||
+        (type != REG_SZ_ && type != REG_EXPAND_SZ_)) bytes = 0;
+    RegCloseKey(key);
+    folder[bytes / sizeof(WCHAR)] = 0;
+    length = ExpandEnvironmentStringsW(folder, path, MAX_PATH);
+    if (bytes == 0 || length == 0 || length > MAX_PATH || !AppendText(path, sizeof(path) / sizeof(path[0]), L"\\CIM.REP")) return FALSE;
+    file = CreateFileW(path, 0, FILE_SHARE_EVERYTHING_, NULL, OPEN_EXISTING_, 0, NULL);    /* only to ask about it: WMI holds it */
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (GetFileInformationByHandle(file, &information)) {
+        identity->volume = information.volume;
+        identity->numberHigh = information.numberHigh;
+        identity->numberLow = information.numberLow;
+        identity->created = information.created;
+        known = TRUE;
+    }
+    CloseHandle(file);
+    return known;
+}
+
+/* Whether the classes were registered in another database than the one there is. */
+static BOOL IsDatabaseAnother(void)
+{
+    DATABASE_IDENTITY now, then;
+    DWORD type = 0, bytes = sizeof(then), index;
+    HKEY record;
+    LONG result;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kInstallRecordKey, 0, KEY_QUERY_VALUE_, &record) != 0) return FALSE;
+    result = RegQueryValueExW(record, kIdentityValue, NULL, &type, (BYTE *)&then, &bytes);
+    RegCloseKey(record);
+    if (result != 0 || type != REG_BINARY_ || bytes != sizeof(then) || !DatabaseIdentity(&now)) return FALSE;    /* never registered, or no database */
+    for (index = 0; index < sizeof(now); index++)
+        if (((const BYTE *)&now)[index] != ((const BYTE *)&then)[index]) return TRUE;
+    return FALSE;
+}
+
+static void RememberDatabase(void)
+{
+    DATABASE_IDENTITY identity;
+    HKEY record;
+    if (!DatabaseIdentity(&identity) ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kInstallRecordKey, 0, KEY_SET_VALUE_, &record) != 0) return;
+    RegSetValueExW(record, kIdentityValue, 0, REG_BINARY_, (const BYTE *)&identity, sizeof(identity));
+    RegCloseKey(record);
+}
+
+static void MakeDue(const REGISTRATION *registration)
+{
+    static const DWORD due = 1;
+    HKEY record;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kInstallRecordKey, 0, KEY_SET_VALUE_, &record) != 0) return;
+    RegSetValueExW(record, registration->DueValue, 0, REG_DWORD_, (const BYTE *)&due, sizeof(due));
+    RegCloseKey(record);
+}
+
 /* The service controller keeps its database locked while it starts the automatic
    services; until then it creates no service. */
 static BOOL AutomaticServicesAreStarted(SC_HANDLE_ manager)
@@ -149,19 +260,6 @@ static BOOL ServiceExists(SC_HANDLE_ manager, LPCWSTR name)
     SC_HANDLE_ service = OpenServiceW(manager, name, SERVICE_QUERY_STATUS_);
     if (service == NULL) return FALSE;
     CloseServiceHandle(service);
-    return TRUE;
-}
-
-/* `text` + `more` in a buffer of `characters`; FALSE when it does not fit. */
-static BOOL AppendText(WCHAR *text, DWORD characters, LPCWSTR more)
-{
-    DWORD length = 0;
-    while (text[length] != 0) length++;
-    for (; *more != 0; more++) {
-        if (length + 1 >= characters) return FALSE;
-        text[length++] = *more;
-    }
-    text[length] = 0;
     return TRUE;
 }
 
@@ -203,12 +301,15 @@ static DWORD WINAPI RegistrationThread(PVOID parameter)
     (void)parameter;
 
     while (!stops && !AutomaticServicesAreStarted(manager)) stops = StopsWithin(LOOK_INTERVAL_MS);
+    if (!stops && IsDatabaseAnother()) MakeDue(WMI_REGISTRATION);       /* WMI is one of these services */
     for (attempt = 0; !stops && attempt < ATTEMPTS; attempt++) {
         for (index = 0; index < REGISTRATION_COUNT && !StopsWithin(0); index++) {
             const REGISTRATION *registration = &kRegistrations[index];
             if (!IsDue(registration)) continue;
-            if (RunRegistration(registration) && (registration->Service == NULL || ServiceExists(manager, registration->Service)))
-                IsDone(registration);
+            if (!RunRegistration(registration) || (registration->Service != NULL && !ServiceExists(manager, registration->Service)))
+                continue;
+            if (registration == WMI_REGISTRATION) RememberDatabase();
+            IsDone(registration);
         }
         if (!IsAnythingDue()) break;
         stops = StopsWithin(ATTEMPT_INTERVAL_MS);
@@ -217,13 +318,13 @@ static DWORD WINAPI RegistrationThread(PVOID parameter)
     return 0;
 }
 
-/* Called while the service starts; there is something to do only in the first
-   start after Setup. */
+/* Called while the service starts. The thread ends at once when there is nothing to
+   do, and that is so in every start but the first after Setup. */
 void ExsStartInstallerRegistration(HANDLE stopEvent)
 {
     DWORD threadId;
     g_stopEvent = stopEvent;
-    if (IsAnythingDue()) g_registrationThread = CreateThread(NULL, 0, RegistrationThread, NULL, 0, &threadId);
+    g_registrationThread = CreateThread(NULL, 0, RegistrationThread, NULL, 0, &threadId);
 }
 
 /* Called with the stop event set, before it is closed. */

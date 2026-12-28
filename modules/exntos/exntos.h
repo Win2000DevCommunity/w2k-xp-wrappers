@@ -114,6 +114,11 @@ typedef struct _UNICODE_STRING {
 } UNICODE_STRING;
 
 typedef struct _EXN_GUID { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } EXN_GUID;
+static __inline BOOLEAN ExnIsSameGuid(const EXN_GUID *one, const EXN_GUID *other)
+{
+    const ULONG *left = (const ULONG *)one, *right = (const ULONG *)other;
+    return left[0] == right[0] && left[1] == right[1] && left[2] == right[2] && left[3] == right[3];
+}
 
 /* What ObQueryNameString fills: the name, its characters right after it. */
 typedef struct _OBJECT_NAME_INFORMATION {
@@ -1200,6 +1205,10 @@ NTSTATUS ExnTransferSectors(PVOID deviceObject, ULONG majorFunction, LONGLONG by
 /* The physical device object under a device object, referenced for the caller. */
 NTSTATUS ExnSendInternalControl(PVOID deviceObject, ULONG ioControlCode, PVOID firstArgument, PVOID secondArgument);
 NTSTATUS ExnPhysicalDeviceOf(PVOID deviceObject, PVOID *physicalDevice);
+/* Every device object of a driver, each referenced, in a list from the pool: the caller
+   dereferences the devices and frees the list (ExFreePool). NULL, and no device, when
+   there is no memory. */
+PVOID   *ExnReferenceDevicesOf(PVOID driverObject, ULONG *count);
 typedef struct _EXN_DEVICE_CAPABILITIES {               /* DEVICE_CAPABILITIES           */
     USHORT Size, Version;
     ULONG  Flags;

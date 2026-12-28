@@ -15,25 +15,10 @@
 #define CIM_SINT64_                     20
 #define CIM_UINT64_                     21
 
-/* The qualifiers of a class or of a property. */
-typedef struct _QUALIFIER_SET QUALIFIER_SET;                            /* IWbemQualifierSet */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(QUALIFIER_SET);
-    HRESULT (WINAPI *Get)(QUALIFIER_SET *self, LPCWSTR name, LONG flags, WMI_VALUE *value, LONG *flavor);
-    HRESULT (WINAPI *Put)(QUALIFIER_SET *self, LPCWSTR name, WMI_VALUE *value, LONG flavor);
-    HRESULT (WINAPI *Delete)(QUALIFIER_SET *self, LPCWSTR name);
-    HRESULT (WINAPI *GetNames)(QUALIFIER_SET *self, LONG flags, WMI_ARRAY **names);
-    HRESULT (WINAPI *BeginEnumeration)(QUALIFIER_SET *self, LONG flags);
-    HRESULT (WINAPI *Next)(QUALIFIER_SET *self, LONG flags, BSTR *name, WMI_VALUE *value, LONG *flavor);
-    HRESULT (WINAPI *EndEnumeration)(QUALIFIER_SET *self);
-} QUALIFIER_SET_METHODS;
-struct _QUALIFIER_SET { const QUALIFIER_SET_METHODS *Methods; };
-
 /* An object whose properties are read and written by numbers that stand for them. */
 typedef struct _OBJECT_ACCESS OBJECT_ACCESS;                            /* IWbemObjectAccess */
 typedef struct {
     WBEM_OBJECT_METHODS OfTheObject;                                    /* its first parameter is the same object */
-    PVOID NotUsedHere[7];                                               /* PutMethod ... GetMethodOrigin */
     HRESULT (WINAPI *GetPropertyHandle)(OBJECT_ACCESS *self, LPCWSTR name, LONG *type, LONG *handle);
     HRESULT (WINAPI *WritePropertyValue)(OBJECT_ACCESS *self, LONG handle, LONG bytes, const BYTE *value);
     HRESULT (WINAPI *ReadPropertyValue)(OBJECT_ACCESS *self, LONG handle, LONG room, LONG *bytes, BYTE *value);

@@ -1932,6 +1932,7 @@ XP's). A driver that is loaded later -- for a drive plugged in -- is served as s
 | Driver | Codes | Where |
 |---|---|---|
 | disk.sys, partitions | IOCTL_DISK_GET_DRIVE_GEOMETRY_EX (with the disk's signature or checksum and what the BIOS said, `exntos_biosdisks.c`), _GET_LENGTH_INFO, _GET / _SET_PARTITION_INFO_EX, _GET / _SET_DRIVE_LAYOUT_EX, _CREATE_DISK, _UPDATE_PROPERTIES, _GET_WRITE_CACHE_STATE; a disk whose layout is set tells the programs that watch it (GUID_IO_DISK_LAYOUT_CHANGE) | `exntos_diskcodes.c` |
+| disk.sys | IOCTL_STORAGE_PREDICT_FAILURE, a code of both systems, with the disk's SMART values also while the disk is well (Windows 2000's driver returned what was in the kernel's memory; A34) | `exntos_diskwmi.c` |
 | partmgr.sys, ftdisk.sys | IOCTL_DISK_PERFORMANCE_OFF, IOCTL_PARTMGR_CHECK_UNCLAIMED_PARTITIONS under Windows XP's number, _QUERY_DISK_SIGNATURE, IOCTL_VOLUME_IS_PARTITION, IOCTL_MOUNTDEV_QUERY_STABLE_GUID, and the disk codes above for a volume of several partitions | `exntos_diskcodes.c` |
 | disk.sys, cdrom.sys, sfloppy.sys | IOCTL_STORAGE_GET_HOTPLUG_INFO, _SET_HOTPLUG_INFO, with Windows XP's removal policy computed from Windows 2000's device tree | `exntos_classcodes.c` |
 | cdrom.sys | the disk drivers' codes for a disc, IOCTL_CDROM_GET_CONFIGURATION, _SET_SPEED (SET CD SPEED and SET STREAMING), _GET_INQUIRY_DATA, _EXCLUSIVE_ACCESS (a gate in front of the driver's reads, writes and closes), the 13 AACS codes | `exntos_cdromcodes.c`, `exntos_aacscodes.c` |
@@ -2043,6 +2044,8 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | The logical disks' counters | "diskperf -yv", done by Setup and taken back by the uninstall: without it Windows 2000 has no LogicalDisk object at all | installer Section 10q |
 | WMI's objects as XML | CLSID_WbemObjectTextSrc and the object factory of Windows XP's fastprox.dll, for `GetText_(2)` and wmic's output formats | `exwbem_text.c` |
 | DnsQueryConfigDword, DnsSetConfigDword | for the DNS settings of Win32_NetworkAdapterConfiguration | `modules/exdnsapi` |
+| A disk's health in `root\wmi` | what Windows XP's disk.sys has more: the limits of the SMART values, the logs, the self-tests; and the SMART values of a disk that is well, which Windows 2000's driver leaves out | `modules/exntos/exntos_diskwmi.c`, the classes in `modules/exwmiprv/xpdrivers.mof` |
+| The host's own provider | drivers' methods with a list among their parameters, which Windows 2000's provider for drivers cannot do | `modules/exwmiprv/exwmiprv_drivers.c` |
 
 **What a program finds** (the classes are Windows XP's own, with its properties, methods and errors):
 
@@ -2058,16 +2061,21 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 - *Consumers:* LogFileEventConsumer, CommandLineEventConsumer, NTEventLogEventConsumer, ActiveScriptEventConsumer and
   SMTPEventConsumer (Windows 2000 has the last two's programs, scrcons.exe and smtpcons.dll, registered with COM, but not
   their classes), CmdTriggerConsumer.
+- *A disk's health* (`root\wmi`): MSStorageDriver_ATAPISmartData, the SMART values with a name for each part;
+  MSStorageDriver_FailurePredictThresholds, the limits they must not fall below; MSStorageDriver_FailurePredictFunction
+  with ReadLogSectors, WriteLogSectors and ExecuteSelfTest.
 - *Tools:* wmic.exe with its aliases and all output formats; the scripting objects SWbemRefresher, SWbemDateTime,
   SWbemObjectEx, SWbemServicesEx.
 
 **Installation and removal.** Setup puts Windows XP's files into `system32\wbem\xp`, enters the providers with COM and in
 `HKLM\SOFTWARE\ExWrapper\WmiProviders`, and has the class files compiled at the first start (`ExWmiPrv.exe /register`),
 because Windows XP's cimwin32.dll needs functions the system DLLs have only from then on. The files are on WMI's list
-"Autorecover MOFs", so a repository that has to be built anew gets them again. `/unregister` deletes what Windows 2000 does
+"Autorecover MOFs", so a repository that has to be built anew gets them again; ExSvcHost.exe notes which database file has
+the classes and registers them once more when it finds another one. `/unregister` deletes what Windows 2000 does
 not have and compiles its own cimwin32.mof again: its classes and that list are what they were, checked by comparing the
 registry, the files and all classes of all namespaces before the installation and after the uninstall. The two consumers
-Windows 2000 serves itself stay if somebody uses them.
+Windows 2000 serves itself stay if somebody uses them. The drivers' classes are ExWrapper's own class file and are there
+without Windows XP's files, too.
 
 **Errors found on the way.**
 - *An answer without objects.* Windows 2000's sink proxy sends one object ahead with its first answer, also when there is
@@ -2079,6 +2087,17 @@ Windows 2000 serves itself stay if somebody uses them.
   ended; with a dozen of them each deleted class took seconds. Now less than a minute in all.
 - *A query that writes.* Windows 2000's CM_Open_DevNode_Key makes a driver key for a device without a driver, also when it is
   asked for an existing one. Win32_PnPSignedDriver asks it about every device.
+- *SMART values that were none.* Windows 2000's disk.sys reads a disk's values only when the disk predicts its failure. For
+  any other disk IOCTL_STORAGE_PREDICT_FAILURE, and MSStorageDriver_FailurePredictData with it, returned 512 bytes of what
+  the kernel's memory held there (seen on Windows 2000 without ExWrapper). Windows XP's reads them always; so it is now.
+- *EnableOfflineDiags* left the kind of test to chance on Windows 2000 (a register that is never set), and disks refuse most
+  of what that can be.
+- *Lists in a method.* Windows 2000's provider for drivers looks the qualifiers of a method's parameters up under the name of
+  their class, `__PARAMETERS`, where there are none: a list has the length 0. Hence the host's own provider.
+- *An empty line ends the file.* Windows 2000's compiler of class files takes a line that has nothing but LF for the end of the
+  text: class files have CRLF.
+- *Counters that are gone.* Windows 2000's synchronizer never deletes a raw performance class. The one of the logical disks,
+  which only the uninstall can make superfluous, goes with it.
 
 **What is different from Windows XP.**
 - IWbemEventSink::SetSinkSecurity answers WBEM_E_NOT_SUPPORTED: Windows 2000's service gives an event to everyone whose
@@ -2091,8 +2110,8 @@ Windows 2000 serves itself stay if somebody uses them.
 
 **What Windows XP's WMI has besides, and Windows 2000 still not:** providers that run inside the program they belong to
 ("decoupled": wmidcprv.dll; WCF's ServiceModel.mof names them), with them the consumers of `root\subscription`
-(template, transient, updating, forwarding); in `root\wmi` the classes of Windows XP's drivers, a disk's SMART data and
-wireless networks among them; the performance logs as classes (`evntrprv.dll`). Not sensible here: product activation,
+(template, transient, updating, forwarding); in `root\wmi` the classes of Windows XP's other drivers, those of wireless
+networks among them; the performance logs as classes (`evntrprv.dll`). Not sensible here: product activation,
 System Restore, Group Policy's result sets, the connection sharing and terminal server settings, the network protection
 agent.
 
@@ -2111,10 +2130,11 @@ agent.
 | /triggers | 11 of 11 | 11 of 11 |
 | /performance, all kinds of counters against the raw data, queries and refreshers | 141 of 141 | 135 of 135 (a class for each counter library the system has) |
 | /dns | 38 of 38 | 38 of 38 |
+| /drivers, a disk's health against what the disk itself answers | 140 of 140 (two disks) | 89 of 89 |
 | the scripting objects (`test/xpwmiscripttest.vbs`) | 95 of 95 | 95 of 95 |
 
-/stress: eight threads ask and call and a ninth listens at once, while the provider hosts are ended under them -- every
-request answered.
+/stress: eight threads ask and call, two ask for the drivers' data and one listens, all at once, while the provider hosts
+are ended under them -- every request answered.
 Everything on a new installation, on one upgraded from an earlier package, and after the uninstall nothing left in WMI, the
 registry or the folders.
 

@@ -1349,6 +1349,7 @@ know. With ExWrapper they are there, and answer as on Windows XP SP3:
 | The 56 classes of `root\cimv2` Windows 2000 does not have | `Win32_PingStatus`, `Win32_LoggedOnUser`, `Win32_LogonSession`, `Win32_PhysicalMedia`, `Win32_NTDomain`, `Win32_LocalTime`, `Win32_IP4RouteTable`, `Win32_DiskQuota`, `Win32_USBHub`, `Win32_PnPSignedDriver` |
 | What Windows XP added to 21 others | `Win32_Process.CommandLine`, `Win32_NetworkAdapter.NetConnectionID`, `Win32_LogicalDisk.Chkdsk`, the methods of `Win32_Printer`, `Win32_ComputerSystem.JoinDomainOrWorkgroup` |
 | The formatted performance classes | `Win32_PerfFormattedData_PerfOS_Processor.PercentProcessorTime`, `..._PerfDisk_LogicalDisk.PercentFreeSpace`; with a refresher, too |
+| A disk's health (`root\wmi`) | `MSStorageDriver_ATAPISmartData`, `MSStorageDriver_FailurePredictThresholds`, `ReadLogSectors` and `ExecuteSelfTest` of `MSStorageDriver_FailurePredictFunction` |
 | Events | `Win32_ProcessStartTrace`, `Win32_ModuleLoadTrace`, `Win32_VolumeChangeEvent`, `Win32_ComputerShutdownEvent` |
 | Event consumers | a program, a line in a file, an entry in the event log, a script, a message |
 | The scripting objects | `SWbemRefresher`, `SWbemDateTime`, `object.GetText_(2)` |
@@ -1362,8 +1363,8 @@ you build:
 
 It takes the 54 files (each checked) into `build/xp_wmi/`, and `assemble_package.sh` puts
 them into the package's `xpwmi\` folder. Without them the package still builds, without
-these classes; the formatted performance classes and WMI with Windows XP's calling rules are
-ExWrapper's own and always there. The classes are entered at the first start of Windows after
+these classes; the formatted performance classes, a disk's health and WMI with Windows XP's
+calling rules are ExWrapper's own and always there. The classes are entered at the first start of Windows after
 Setup, which takes about half a minute in the background. The uninstall gives Windows 2000 its
 own WMI back, class for class.
 
@@ -1908,7 +1909,8 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 exntos_aacscodes.c, exntos_mountcodes.c, exntos_atacodes.c,
                                 exntos_usbcodes.c, exntos_ipcodes.c, exntos_securitycodes.c;
                                 event tracing and WMI for drivers,
-                                exntos_trace.c, exntos_wmiquery.c; build/ntoskrnl.def
+                                exntos_trace.c, exntos_wmiquery.c; a disk's health as Windows XP's
+                                disk.sys tells it, exntos_diskwmi.c; build/ntoskrnl.def
                                 names the kernel exports
                                 it uses; exntos_cookie.c, SharedUserData->Cookie)
   modules/exspoof/, exspoofgui/ ExSpoof.exe (per-process launcher) + ExSpoofGui.exe
@@ -1948,7 +1950,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 (_refresher.c), the classes made of the raw ones (_maker.c);
                                 include/exwmiperf.h: the interfaces of WMI's performance data
   modules/exwmiprv/             wbem\ExWmiPrv.exe - the host of Windows XP's WMI providers (exwmiprv.h
-                                says which file has what); include/exwmi.h: WMI's interfaces
+                                says which file has what), with a provider of its own for drivers'
+                                methods (exwmiprv_drivers.c) and the classes for what ExNtos.sys has
+                                added to drivers (xpdrivers.mof); include/exwmi.h: WMI's interfaces
   build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
                                 WFP-trust catalog and the public certificates
   build/sysdlls.recipe          the system-DLL recipe the package carries (tools/sysdll_recipe.py)
@@ -2074,7 +2078,8 @@ simplest option). An application uses the shimmed functions either by resolving 
   test/xpwmiclassestest.h,        and on Windows 2000 + ExWrapper): "/classes", "/values" against the
   test/xpwmiclassestest_*.c,      system's own functions, "/strings", "/users" as another user,
   test/xpwmiscripttest.vbs        "/methods", "/events", "/consumers", "/triggers", "/performance",
-                                "/dns", "/stress SECONDS"; the scripting objects in VBScript
+                                "/drivers" against the disks themselves, "/dns",
+                                "/stress SECONDS"; the scripting objects in VBScript
   test/jobclosetest.c           on-target test of Windows XP's JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
                                 (ExKernel + ExSvcHost; Chromium's sandbox, Steam's web helper):
                                 the flag set, reported and refused as XP does, a job's processes

@@ -116,7 +116,7 @@ static const CLASS_CASE kClasses[] = {
 #define CLASS_COUNT (sizeof(kClasses) / sizeof(kClasses[0]))
 
 /* The names in `added`, each a property or, with "()", a method. */
-static void CheckMembers(WBEM_OBJECT *classObject, LPCWSTR added)
+void CheckMembers(WBEM_OBJECT *classObject, LPCWSTR added)
 {
     WCHAR name[64];
     while (*added != 0) {

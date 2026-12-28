@@ -1,0 +1,166 @@
+/*===========================================================================
+  xpdrivers.mof -- the classes of root\wmi that Windows XP's drivers bring and
+                   Windows 2000's do not, for what ExNtos.sys has added to
+                   Windows 2000's drivers.
+
+  A driver gives WMI its data in blocks, each with a GUID; a class with the same
+  GUID says what is in the block. WMI's provider for drivers (WMIProv) puts the
+  two together. So nothing has to be registered but the classes: names, GUIDs and
+  the order of the properties are Windows XP's, for the programs that ask. Only a
+  class with methods that take or give back a list has another provider: Windows
+  2000's WMIProv cannot do that (modules/exwmiprv/exwmiprv_drivers.c).
+
+      disks      modules/exntos/exntos_diskwmi.c
+
+  ExWmiPrv.exe compiles the file at the first start of Windows after Setup and
+  enters it in WMI's list "Autorecover MOFs"; xpdrivers-remove.mof takes the
+  classes out again.
+===========================================================================*/
+#pragma namespace("\\\\.\\root\\wmi")
+
+instance of __Win32Provider as $DriverMethods
+{
+    Name = "ExWrapperDriverMethods";
+    CLSID = "{06CD0BE4-3BF1-4910-88D9-D223CE2DF1BF}";
+};
+
+instance of __InstanceProviderRegistration
+{
+    Provider = $DriverMethods;
+    SupportsGet = TRUE;
+    SupportsPut = FALSE;
+    SupportsDelete = FALSE;
+    SupportsEnumeration = TRUE;
+};
+
+instance of __MethodProviderRegistration
+{
+    Provider = $DriverMethods;
+};
+
+/*---------------------------------------------------------------------------
+  Disks
+---------------------------------------------------------------------------*/
+[abstract]
+class MSStorageDriver
+{
+};
+
+[WMI, Dynamic: ToInstance, Provider("WMIProv"), Guid("{DAE10783-CC31-4d2a-8A0F-861C04077A95}"),
+ Description("The limits of a disk's SMART values: the threshold sector of the drive, 512 bytes. After a version of two "
+             "bytes it has 30 entries of 12 bytes, the attribute's number first, then its limit.")]
+class MSStorageDriver_FailurePredictThresholds : MSStorageDriver
+{
+    [key, read] string InstanceName;
+    [read] boolean Active;
+
+    [WmiDataId(1), read, MAX(512), Description("The threshold sector.")]
+    uint8 VendorSpecific[];
+};
+
+/* The block of MSStorageDriver_FailurePredictData once more, part by part. */
+[WMI, Dynamic: ToInstance, Provider("WMIProv"), Guid("{78ebc103-4cf9-11d2-ba4a-00a0c9062910}"),
+ Description("The SMART data of an ATA disk: the sector of its values, with a name for each part the ATA standard defines.")]
+class MSStorageDriver_ATAPISmartData : MSStorageDriver
+{
+    [key, read] string InstanceName;
+    [read] boolean Active;
+
+    [WmiDataId(1), read, Description("The length of the sector in bytes, 512.")]
+    uint32 Length;
+
+    [WmiDataId(2), read, MAX(362),
+     Description("A version of two bytes, then 30 entries of 12 bytes: the attribute's number, two bytes of flags, the value, "
+                 "the worst value so far, six bytes the maker of the disk defines and one that is reserved.")]
+    uint8 VendorSpecific[];
+
+    [WmiDataId(3), read, Description("How far the collection of data in the background has come."),
+     ValueMap{"0", "2", "4", "5", "6", "128", "130", "132", "133", "134"},
+     Values{"never started", "completed", "suspended by a command", "aborted by a command", "aborted by an error",
+            "never started; automatic", "completed; automatic", "suspended by a command; automatic",
+            "aborted by a command; automatic", "aborted by an error; automatic"}]
+    uint8 OfflineCollectionStatus;
+
+    [WmiDataId(4), read,
+     Description("The last self-test: its result in the upper four bits, in the lower four how much of a running one is left, "
+                 "in tenths."),
+     ValueMap{"0", "1", "2", "3", "4", "5", "6", "7", "15"},
+     Values{"completed without an error, or none was run", "aborted", "interrupted by a reset", "could not be completed",
+            "failed, part unknown", "failed: electronics", "failed: positioning", "failed: reading", "running"}]
+    uint8 SelfTestStatus;
+
+    [WmiDataId(5), read, Units("Seconds"), Description("The time a whole collection of data in the background takes.")]
+    uint16 TotalTime;
+
+    [WmiDataId(6), read, Description("Defined by the maker of the disk.")]
+    uint8 VendorSpecific2;
+
+    [WmiDataId(7), read, Description("What the disk can do in the background."),
+     BitMap{"0", "1", "2", "3", "4"},
+     BitValues{"collect data and test itself on command", "defined by the maker of the disk",
+               "a command aborts the collection; when clear it is suspended", "read the whole surface", "short and extended self-test"}]
+    uint8 OfflineCollectCapability;
+
+    [WmiDataId(8), read, Description("When the disk saves its values."),
+     BitMap{"0", "1"}, BitValues{"before it saves power", "by itself"}]
+    uint16 SmartCapability;
+
+    [WmiDataId(9), read, BitMap{"0"}, BitValues{"the disk keeps a log of errors"}]
+    uint8 ErrorLogCapability;
+
+    [WmiDataId(10), read, Description("Defined by the maker of the disk.")]
+    uint8 VendorSpecific3;
+
+    [WmiDataId(11), read, Units("Minutes"), Description("How long the short self-test takes.")]
+    uint8 ShortPollTimeInMinutes;
+
+    [WmiDataId(12), read, Units("Minutes"), Description("How long the extended self-test takes.")]
+    uint8 ExtendedPollTimeInMinutes;
+
+    [WmiDataId(13), read, MAX(12)]
+    uint8 Reserved[];
+
+    [WmiDataId(14), read, MAX(125), Description("Defined by the maker of the disk.")]
+    uint8 VendorSpecific4[];
+
+    [WmiDataId(15), read, Description("Makes the sum of all bytes of the sector 0.")]
+    uint8 Checksum;
+};
+
+/* Windows 2000's class, with Windows XP's methods 6 to 8. */
+[WMI, Dynamic: ToInstance, Provider("ExWrapperDriverMethods"), Guid("{78ebc105-4cf9-11d2-ba4a-00a0c9062910}"),
+ Description("Settings and commands for a disk's prediction of its failure.")]
+class MSStorageDriver_FailurePredictFunction : MSStorageDriver
+{
+    [key, read] string InstanceName;
+    [read] boolean Active;
+
+    [Implemented, WmiMethodId(1), Description("Whether checks may cost the disk speed.")]
+    void AllowPerformanceHit([in] boolean Allow);
+
+    [Implemented, WmiMethodId(2), Description("Switches the prediction in the disk on or off.")]
+    void EnableDisableHardwareFailurePrediction([in] boolean Enable);
+
+    [Implemented, WmiMethodId(3), Description("Has Windows ask the disk for its state every so many seconds, or not.")]
+    void EnableDisableFailurePredictionPolling([in, Units("Seconds")] uint32 Period, [in] boolean Enable);
+
+    [Implemented, WmiMethodId(4), Description("How the disk tells its state.")]
+    void GetFailurePredictionCapability([out, ValueMap{"0", "1", "2", "3"},
+        Values{"not at all", "a request to its driver", "SMART of an ATA disk", "SMART of a SCSI disk"}] uint32 Capability);
+
+    [Implemented, WmiMethodId(5), Description("Starts the collection of data in the background.")]
+    void EnableOfflineDiags([out] boolean Success);
+
+    [Implemented, WmiMethodId(6), Description("Reads sectors of one of the disk's logs. Length is 0 when it has none at the address.")]
+    void ReadLogSectors([in, Description("0: the directory of the logs, 1: the summary of errors, 6: the self-tests ...")] uint8 LogAddress,
+                        [in] uint8 SectorCount, [out] uint32 Length,
+                        [out, WmiSizeIs("Length")] uint8 LogSectors[]);
+
+    [Implemented, WmiMethodId(7), Description("Writes sectors of a log that may be written.")]
+    void WriteLogSectors([in] uint8 LogAddress, [in] uint8 SectorCount, [in] uint32 Length,
+                         [in, WmiSizeIs("Length")] uint8 LogSectors[], [out] boolean Success);
+
+    [Implemented, WmiMethodId(8), Description("Has the disk test itself in the background.")]
+    void ExecuteSelfTest([in, ValueMap{"0", "1", "2"}, Values{"collect data", "short self-test", "extended self-test"}] uint8 Subcommand,
+                         [out, ValueMap{"0", "1", "2"}, Values{"started", "the disk could not be used meanwhile", "refused"}] uint32 ReturnCode);
+};

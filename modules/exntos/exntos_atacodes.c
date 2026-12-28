@@ -72,41 +72,14 @@
 #include "exntos.h"
 #include "exntos_ctlcodes.h"
 #include "exntos_ide.h"
+#include "exntos_atapass.h"
 
 #define ATA_POOL_TAG                    0x4178784EUL    /* "NxxA" */
 
-#define IOCTL_ATA_PASS_THROUGH          0x0004D02CUL
-#define IOCTL_ATA_PASS_THROUGH_DIRECT   0x0004D030UL
 #define IOCTL_SCSI_GET_CAPABILITIES     0x00041010UL
-#define IOCTL_SCSI_GET_ADDRESS          0x00041018UL
 #define IOCTL_STORAGE_QUERY_PROPERTY    0x002D1400UL
-
-/* ATA_PASS_THROUGH_EX and ATA_PASS_THROUGH_DIRECT (ntddscsi.h). The registers
-   stand in the order of DRIVE_REGISTERS, the eighth byte is unused. */
-#define PASSED_REGISTERS                7
-typedef struct _ATA_PASS_THROUGH {
-    USHORT Length;                              /* of this structure                          */
-    USHORT Flags;                               /* ATA_FLAGS_xxx                              */
-    UCHAR  PathId;                              /* the drive's address: told, not asked for   */
-    UCHAR  TargetId;
-    UCHAR  Lun;
-    UCHAR  Reserved;
-    ULONG  DataTransferLength;
-    ULONG  TimeOutValue;                        /* seconds                                    */
-    ULONG  Reserved2;
-    ULONG  DataBuffer;                          /* where the data stand, from the structure's
-                                                   start; _DIRECT: their address              */
-    UCHAR  PreviousRegisters[8];
-    UCHAR  CurrentRegisters[8];
-} ATA_PASS_THROUGH;
-#define ATA_FLAGS_DRDY_REQUIRED         0x0001
-#define ATA_FLAGS_DATA_IN               0x0002
-#define ATA_FLAGS_DATA_OUT              0x0004
-#define ATA_FLAGS_48BIT_COMMAND         0x0008
-#define ATA_FLAGS_USE_DMA               0x0010
 #define TIME_OUT_AT_MOST                0x1A5E0UL       /* Windows XP's limit: 30 hours        */
 
-typedef struct _SCSI_ADDRESS { ULONG Length; UCHAR PortNumber, PathId, TargetId, Lun; } SCSI_ADDRESS;
 typedef struct _IO_SCSI_CAPABILITIES {
     ULONG   Length;
     ULONG   MaximumTransferLength;

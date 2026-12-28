@@ -41,10 +41,7 @@
 #include "exntos.h"
 #include "exntos_ctlcodes.h"
 
-__declspec(dllimport) NTSTATUS __stdcall IoEnumerateDeviceObjectList(PVOID driverObject, PVOID *deviceObjectList,
-                                                                     ULONG deviceObjectListSize, ULONG *actualCount);
 
-#define USB_POOL_TAG                                    0x5578784EUL    /* "NxxU" */
 
 #define IOCTL_USB_GET_NODE_INFORMATION                  0x00220408UL    /* Windows 2000's own           */
 #define IOCTL_USB_GET_NODE_CONNECTION_INFORMATION       0x0022040CUL
@@ -76,7 +73,6 @@ typedef struct _NODE_CONNECTION_ATTRIBUTES { ULONG ConnectionIndex, ConnectionSt
 
 #define DEVICE_OBJECT_FLAGS                             0x1C
 #define DO_BUS_ENUMERATED_DEVICE                        0x00001000UL
-#define DEVICES_AT_FIRST                                32u
 
 /* Whether the request came to a hub: the driver also serves the devices on its
    ports and those of several functions. */
@@ -153,23 +149,15 @@ static BOOLEAN IsOnPort(PVOID device, PVOID hub, ULONG port)
 static PVOID DeviceOnPort(PVOID hubDevice, ULONG port)
 {
     PVOID driverObject = *(PVOID *)((UCHAR *)hubDevice + DEVICE_OBJECT_DRIVER_OBJECT), hub, *devices, found = NULL;
-    ULONG capacity = DEVICES_AT_FIRST, count, index;
-    NTSTATUS status;
+    ULONG count, index;
 
     if (!NT_SUCCESS(ExnPhysicalDeviceOf(hubDevice, &hub))) return NULL;
-    for (;;) {
-        devices = (PVOID *)ExAllocatePoolWithTag(NONPAGED_POOL, capacity * sizeof(PVOID), USB_POOL_TAG);
-        if (devices == NULL) break;
-        /* All of them, referenced, or -- there are more than fit -- none. */
-        status = IoEnumerateDeviceObjectList(driverObject, devices, capacity * sizeof(PVOID), &count);
-        for (index = 0; NT_SUCCESS(status) && index < count; index++) {
-            if (found == NULL && IsOnPort(devices[index], hub, port)) found = devices[index];
-            else ObfDereferenceObject(devices[index]);
-        }
-        ExFreePool(devices);
-        if (status != STATUS_BUFFER_TOO_SMALL) break;
-        capacity = count + DEVICES_AT_FIRST;
+    devices = ExnReferenceDevicesOf(driverObject, &count);
+    for (index = 0; index < count; index++) {
+        if (found == NULL && IsOnPort(devices[index], hub, port)) found = devices[index];
+        else ObfDereferenceObject(devices[index]);
     }
+    if (devices != NULL) ExFreePool(devices);
     ObfDereferenceObject(hub);
     return found;
 }

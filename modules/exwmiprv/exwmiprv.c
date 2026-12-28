@@ -38,7 +38,9 @@
   ---------------
   HKEY_LOCAL_MACHINE\SOFTWARE\ExWrapper\WmiProviders has one key for each, named
   after the class the service asks for ("{...}"), with two values:
-      Module      REG_SZ or REG_EXPAND_SZ   the provider's DLL
+      Module      REG_SZ or REG_EXPAND_SZ   the provider's DLL; a provider without
+                                            it is this program's own
+                                            (exwmiprv_drivers.c)
       Provider    REG_SZ                    the provider's own class in it
   The installer writes them and the classes' registrations (exwrapsetup.c).
 
@@ -138,7 +140,7 @@ typedef struct _PROVIDER {
     EXWMI_GUID           AskedClass, OwnClass;
     WCHAR                ModulePath[PATH_CHARACTERS];
     DWORD                Registration;          /* CoRegisterClassObject's cookie                      */
-    DLL_GET_CLASS_OBJECT GetClassObject;        /* NULL until the first request                        */
+    DLL_GET_CLASS_OBJECT GetClassObject;        /* a DLL's: NULL until the first request               */
     DLL_CAN_UNLOAD_NOW   CanUnloadNow;
 } PROVIDER;
 static PROVIDER      g_providers[PROVIDERS_AT_MOST];
@@ -283,8 +285,8 @@ static void ReadProviders(void)
         length = CLASS_TEXT_CHARACTERS;
         if (RegEnumKeyExW(list, index, askedClass, &length, NULL, NULL, NULL, NULL) != 0) break;
         if (RegOpenKeyExW(list, askedClass, 0, KEY_READ_, &entry) != 0) continue;
-        if (ReadText(entry, L"Module", provider->ModulePath, PATH_CHARACTERS) &&
-            ReadText(entry, L"Provider", ownClass, CLASS_TEXT_CHARACTERS) &&
+        provider->GetClassObject = ReadText(entry, L"Module", provider->ModulePath, PATH_CHARACTERS) ? NULL : GetOwnProviderClass;
+        if (ReadText(entry, L"Provider", ownClass, CLASS_TEXT_CHARACTERS) &&
             !EXWMI_FAILED(CLSIDFromString(askedClass, &provider->AskedClass)) &&
             !EXWMI_FAILED(CLSIDFromString(ownClass, &provider->OwnClass))) {
             provider->Factory.Methods = &g_factoryMethods;

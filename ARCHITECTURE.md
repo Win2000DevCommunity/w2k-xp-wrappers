@@ -972,7 +972,8 @@ simplest option). An application uses the shimmed functions either by resolving 
   modules/exwbem/             wbem\ExWbem.dll — WMI's locator, Windows XP's proxy of a namespace
                               and the event system's, WMI's objects as text
   modules/exwmicookr/         wbem\wmicookr.dll — the formatted performance classes
-  modules/exwmiprv/           wbem\ExWmiPrv.exe — the host of Windows XP's WMI providers
+  modules/exwmiprv/           wbem\ExWmiPrv.exe — the host of Windows XP's WMI providers, and
+                              a provider of its own for drivers' methods with lists
   tools/sysdll_routines.py    the routines placed inside augmented system DLLs (code, not
                               forwarders: XP's token-open services, ntdll's wait-all answer,
                               ntdll's NtQuerySystemInformation and NtQueryInformationProcess

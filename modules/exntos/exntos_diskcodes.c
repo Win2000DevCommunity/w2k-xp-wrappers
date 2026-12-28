@@ -423,6 +423,7 @@ const EXN_CONTROL_CODE g_exnDiskControlCodes[] = {
     { IOCTL_DISK_GET_WRITE_CACHE_STATE, GetWriteCacheState },
     { IOCTL_STORAGE_GET_HOTPLUG_INFO,   ExnGetHotplugInformation },
     { IOCTL_STORAGE_SET_HOTPLUG_INFO,   ExnSetHotplugInformation },
+    { IOCTL_STORAGE_PREDICT_FAILURE,    ExnPredictDiskFailure },
     { 0, NULL }
 };
 

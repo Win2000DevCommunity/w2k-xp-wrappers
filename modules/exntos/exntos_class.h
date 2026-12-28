@@ -90,6 +90,11 @@ void    ExnSetClassParameter(PVOID wholeDisk, const WCHAR *driverKey, const WCHA
 /* Whether the library looks for a new medium every second; the calls count. */
 void    ExnWatchForNewMedia(PVOID wholeDisk, BOOLEAN isWatched);
 
+/* The end of a WMI request of the library (exntos_diskwmi.c): its status and how
+   many bytes of its buffer are the answer. The request and the device are not the
+   caller's any more. Returns the status. */
+NTSTATUS ExnCompleteClassWmiRequest(PVOID deviceObject, PVOID irp, NTSTATUS status, ULONG usedLength);
+
 /* TARGET_DEVICE_CUSTOM_NOTIFICATION without data: the programs and drivers that
    watch the device hear that `event` has happened. */
 void    ExnReportDeviceEvent(PVOID wholeDisk, const EXN_GUID *event);

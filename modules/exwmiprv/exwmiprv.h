@@ -12,6 +12,7 @@
                   exwmiprv_imports.c    what a provider's DLL gets in place of a
                                         function of Windows 2000's
                   exwmiprv_printers.c   the printer library's commands
+                  exwmiprv_drivers.c    the host's own provider, for drivers' methods
                   exwmiprv_register.c   the classes put into WMI's database, and
                                         taken out of it
 ===========================================================================*/
@@ -131,6 +132,10 @@ void PrepareProviderModule(HMODULE module);
 
 /* exwmiprv_printers.c: PrintUIEntryW, as Windows XP's provider calls it. */
 DWORD WINAPI PrinterCommand(HANDLE window, HMODULE instance, LPCWSTR commandLine, UINT show);
+
+/* exwmiprv_drivers.c: the class object of a provider of this program's own, as a
+   provider's DLL gives it (DllGetClassObject). */
+HRESULT WINAPI GetOwnProviderClass(const EXWMI_GUID *classId, const EXWMI_GUID *interfaceId, PVOID *object);
 
 /* exwmiprv_register.c: "/register" and "/unregister". */
 HRESULT RegisterClasses(void);

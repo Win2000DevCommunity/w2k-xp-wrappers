@@ -251,8 +251,15 @@ cp -f "$B/ExWbem.dll" "$DIST/wbem/"
 # counters have been installed or removed.
 cp -f "$B/wmicookr.dll" "$DIST/wbem/"
 # ExWmiPrv.exe: the process in which Windows XP's WMI providers run (xpwmi\ below).
-# COM starts it; there is nothing for it to register by itself.
+# COM starts it; there is nothing for it to register by itself. It also compiles
+# the class files, ExWrapper's own among them: xpdrivers.mof, what ExNtos.sys has
+# added to the data of Windows 2000's drivers, and the file that takes it out again.
+# With Windows' line ends: for Windows 2000's compiler a line without any character
+# before its end is the end of the file.
 cp -f "$B/ExWmiPrv.exe" "$DIST/wbem/"
+for class_file in xpdrivers xpdrivers-remove; do
+    sed 's/$/\r/' ../modules/exwmiprv/$class_file.mof > "$DIST/wbem/$class_file.mof"
+done
 echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"
 
 echo "== sysaug\\  (the system-DLL recipe, applied on the user's machine) =="

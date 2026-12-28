@@ -37,6 +37,9 @@
     /performance    the formatted performance classes: what they say about their
                     counters, the numbers in a query, by a path and in a
                     refresher                    (xpwmiclassestest_performance.c)
+    /drivers        the classes of root\wmi for what Windows XP's drivers tell WMI
+                    and Windows 2000's do not: a disk's SMART limits, its logs and
+                    self-tests, against the disk's own answers
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -478,9 +481,23 @@ void PutBytes(WBEM_OBJECT *object, LPCWSTR property, const BYTE *bytes, DWORD co
     VariantClear(&value);
 }
 
-WBEM_OBJECT *MethodInput(LPCWSTR className, LPCWSTR method)
+DWORD BytesIn(WBEM_OBJECT *object, LPCWSTR property, BYTE *buffer, DWORD capacity)
 {
-    WBEM_OBJECT *classObject = GetOne(g_cimv2, className), *input = NULL, *output = NULL, *instance = NULL;
+    WMI_VALUE value;
+    DWORD count = 0;
+    value.Kind = VT_EMPTY_;
+    if (EXWMI_FAILED(object->Methods->Get(object, property, 0, &value, NULL, NULL))) return 0;
+    if (value.Kind == (VT_ARRAY_ | VT_UI1_)) {
+        count = value.Array->Count;
+        memcpy(buffer, value.Array->Data, count < capacity ? count : capacity);
+    }
+    VariantClear(&value);
+    return count;
+}
+
+WBEM_OBJECT *MethodInputIn(WBEM_SERVICES *services, LPCWSTR className, LPCWSTR method)
+{
+    WBEM_OBJECT *classObject = GetOne(services, className), *input = NULL, *output = NULL, *instance = NULL;
     if (classObject != NULL && EXWMI_SUCCEEDED(classObject->Methods->GetMethod(classObject, method, 0, &input, &output)) &&
         input != NULL && EXWMI_FAILED(input->Methods->SpawnInstance(input, 0, &instance))) instance = NULL;
     Release(output);
@@ -489,17 +506,27 @@ WBEM_OBJECT *MethodInput(LPCWSTR className, LPCWSTR method)
     return instance;
 }
 
-DWORD Call(LPCWSTR path, LPCWSTR method, WBEM_OBJECT *input, WBEM_OBJECT **output)
+DWORD CallIn(WBEM_SERVICES *services, LPCWSTR path, LPCWSTR method, WBEM_OBJECT *input, WBEM_OBJECT **output)
 {
     BSTR pathText = SysAllocString(path), methodText = SysAllocString(method);
     WBEM_OBJECT *answer = NULL;
-    HRESULT result = g_cimv2->Methods->ExecMethod(g_cimv2, pathText, methodText, 0, NULL, input, (PVOID *)&answer, NULL);
-    DWORD value = EXWMI_FAILED(result) ? (DWORD)result : NumberIn(answer, L"ReturnValue");
+    HRESULT result = services->Methods->ExecMethod(services, pathText, methodText, 0, NULL, input, (PVOID *)&answer, NULL);
+    DWORD value = EXWMI_FAILED(result) ? (DWORD)result : answer != NULL ? NumberIn(answer, L"ReturnValue") : 0;
     SysFreeString(methodText);
     SysFreeString(pathText);
     if (output != NULL) *output = answer;
     else Release(answer);
     return value;
+}
+
+WBEM_OBJECT *MethodInput(LPCWSTR className, LPCWSTR method)
+{
+    return MethodInputIn(g_cimv2, className, method);
+}
+
+DWORD Call(LPCWSTR path, LPCWSTR method, WBEM_OBJECT *input, WBEM_OBJECT **output)
+{
+    return CallIn(g_cimv2, path, method, input, output);
 }
 
 /*---------------------------------------------------------------------------
@@ -700,7 +727,7 @@ typedef struct { LPCWSTR Switch; void (*Run)(void); } PART;
 static const PART kParts[] = {
     { L"/dns", CheckDnsConfiguration }, { L"/classes", CheckClasses }, { L"/values", CheckValues }, { L"/strings", CheckStrings },
     { L"/users", CheckUsers }, { L"/methods", CheckMethods }, { L"/events", CheckEvents }, { L"/consumers", CheckConsumers },
-    { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance },
+    { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 

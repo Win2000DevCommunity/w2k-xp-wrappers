@@ -147,12 +147,17 @@ WBEM_OBJECT *NewInstance(LPCWSTR className);
 void PutObject(WBEM_OBJECT *object, LPCWSTR property, WBEM_OBJECT *held);
 void PutListOfOneObject(WBEM_OBJECT *object, LPCWSTR property, WBEM_OBJECT *held);
 void PutBytes(WBEM_OBJECT *object, LPCWSTR property, const BYTE *bytes, DWORD count);
+/* A list of bytes, copied into a buffer: how many there are, 0 when it has none. */
+DWORD BytesIn(WBEM_OBJECT *object, LPCWSTR property, BYTE *buffer, DWORD capacity);
 
 /* A method's call: the class's definition gives the input object to fill in
    (NULL when the method takes nothing); Call answers the method's ReturnValue,
    or the HRESULT when WMI could not call it. */
 WBEM_OBJECT *MethodInput(LPCWSTR className, LPCWSTR method);
 DWORD Call(LPCWSTR path, LPCWSTR method, WBEM_OBJECT *input, WBEM_OBJECT **output);
+/* The same in another namespace than root\cimv2. */
+WBEM_OBJECT *MethodInputIn(WBEM_SERVICES *services, LPCWSTR className, LPCWSTR method);
+DWORD CallIn(WBEM_SERVICES *services, LPCWSTR path, LPCWSTR method, WBEM_OBJECT *input, WBEM_OBJECT **output);
 
 /* A sink of this program's for the asynchronous methods: counts the objects it
    gets, hands each to a function of the test's, and remembers how it ended. */
@@ -191,6 +196,10 @@ DWORD SecondAhead(DWORD ahead);
 void CheckDnsConfiguration(void);               /* xpwmiclassestest.c         */
 void CheckClasses(void);                        /* xpwmiclassestest_classes.c */
 void CheckValues(void);
+/* The names in `members`, each a property of the class or, with "()", a method. */
+void CheckMembers(WBEM_OBJECT *classObject, LPCWSTR members);
+void CheckDrivers(void);                        /* xpwmiclassestest_drivers.c */
+DWORD AskDriversOnce(WBEM_SERVICES *drivers, FOUND *found);
 void CheckStrings(void);                        /* xpwmiclassestest_proxy.c   */
 void CheckUsers(void);
 void CheckAsUser(void);                         /* "/asuser": /users runs the program as an ordinary user */

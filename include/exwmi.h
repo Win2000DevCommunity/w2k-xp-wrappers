@@ -127,8 +127,29 @@ typedef struct {
     HRESULT (WINAPI *GetPropertyOrigin)(WBEM_OBJECT *self, LPCWSTR name, BSTR *className);
     HRESULT (WINAPI *InheritsFrom)(WBEM_OBJECT *self, LPCWSTR ancestor);
     HRESULT (WINAPI *GetMethod)(WBEM_OBJECT *self, LPCWSTR name, LONG flags, WBEM_OBJECT **input, WBEM_OBJECT **output);
-} WBEM_OBJECT_METHODS;                          /* six more follow, not used */
+    HRESULT (WINAPI *PutMethod)(WBEM_OBJECT *self, LPCWSTR name, LONG flags, WBEM_OBJECT *input, WBEM_OBJECT *output);
+    HRESULT (WINAPI *DeleteMethod)(WBEM_OBJECT *self, LPCWSTR name);
+    HRESULT (WINAPI *BeginMethodEnumeration)(WBEM_OBJECT *self, LONG flags);
+    HRESULT (WINAPI *NextMethod)(WBEM_OBJECT *self, LONG flags, BSTR *name, WBEM_OBJECT **input, WBEM_OBJECT **output);
+    HRESULT (WINAPI *EndMethodEnumeration)(WBEM_OBJECT *self);
+    HRESULT (WINAPI *GetMethodQualifierSet)(WBEM_OBJECT *self, LPCWSTR method, PVOID *qualifiers);
+    HRESULT (WINAPI *GetMethodOrigin)(WBEM_OBJECT *self, LPCWSTR name, BSTR *className);
+} WBEM_OBJECT_METHODS;
 struct _WBEM_OBJECT { const WBEM_OBJECT_METHODS *Methods; };
+
+/* The qualifiers of a class, of a property or of a method. */
+typedef struct _QUALIFIER_SET QUALIFIER_SET;                            /* IWbemQualifierSet */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(QUALIFIER_SET);
+    HRESULT (WINAPI *Get)(QUALIFIER_SET *self, LPCWSTR name, LONG flags, WMI_VALUE *value, LONG *flavor);
+    HRESULT (WINAPI *Put)(QUALIFIER_SET *self, LPCWSTR name, WMI_VALUE *value, LONG flavor);
+    HRESULT (WINAPI *Delete)(QUALIFIER_SET *self, LPCWSTR name);
+    HRESULT (WINAPI *GetNames)(QUALIFIER_SET *self, LONG flags, WMI_ARRAY **names);
+    HRESULT (WINAPI *BeginEnumeration)(QUALIFIER_SET *self, LONG flags);
+    HRESULT (WINAPI *Next)(QUALIFIER_SET *self, LONG flags, BSTR *name, WMI_VALUE *value, LONG *flavor);
+    HRESULT (WINAPI *EndEnumeration)(QUALIFIER_SET *self);
+} QUALIFIER_SET_METHODS;
+struct _QUALIFIER_SET { const QUALIFIER_SET_METHODS *Methods; };
 
 typedef struct _WBEM_ENUMERATOR WBEM_ENUMERATOR;                        /* IEnumWbemClassObject */
 typedef struct {

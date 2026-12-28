@@ -180,4 +180,5 @@ SetTraceCallback@8
 RemoveTraceCallback@4
 WmiOpenBlock@12
 WmiCloseBlock@4
+WmiExecuteMethodW@28
     GetUserNameW@8

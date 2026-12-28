@@ -5646,13 +5646,16 @@ static void RemoveLogonServiceOrder(void)
   stay. A driver that does not start with the system -- an administrator has
   switched it off -- is not put there: Windows would look for it above every
   volume. After the restart the counters are there, and Windows 2000's WMI makes
-  their classes, or deletes them after the uninstall. It looks at a library of
-  counters again only when that has changed since the last time; that the library
-  of the disks is the same and has other counters it cannot know, so what it noted
-  about it is taken away (ForgetDiskCounterClasses).
+  their class. It looks at a library of counters again only when that has changed
+  since the last time; that the library of the disks is the same and has more
+  counters it cannot know, so what it noted about it is taken away
+  (ForgetDiskCounterClasses).
 
   The install record's "VolumeCounters" says that the entry is ours; the uninstall
-  takes exactly that one out.
+  takes exactly that one out. Windows 2000's WMI never deletes a class whose counters
+  are gone: wmicookr.dll does it when it is unregistered
+  (exwmicookr_maker.c, RemoveFormattedClasses). WMI's notes stay then; without them
+  it would make the class again before the restart.
 ===========================================================================*/
 #define VOLUME_CLASS_KEY           L"SYSTEM\\CurrentControlSet\\Control\\Class\\{71A27CDD-812A-11D0-BEC7-08002BE2092F}"
 #define COUNTING_DRIVER_KEY        L"SYSTEM\\CurrentControlSet\\Services\\DiskPerf"
@@ -5721,7 +5724,6 @@ static void RemoveVolumeCounters(void)
     if (RegGetExWrapperDword(L"VolumeCounters") == 0 || !OpenTextList(&filters, VOLUME_CLASS_KEY, L"UpperFilters")) return;
     if (FindInTextList(&filters, COUNTING_DRIVER, &position)) {
         RemoveFromTextList(&filters, position);
-        ForgetDiskCounterClasses();
         TrustLog(WriteTextList(&filters) ? "logical disk counters: the volumes' filters as Windows 2000 had them"
                                          : "logical disk counters: the volumes' filters could not be changed back");
     }
@@ -7257,8 +7259,10 @@ static void RemoveXpPrograms(void)
   which run in a process of their own, ExWmiPrv.exe (modules/exwmiprv says why
   and how; DEFERRED_LOWLEVEL.md A34). With them come the two ways to ask WMI
   that Windows XP has and Windows 2000 does not: its scripting objects
-  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. This
-  section
+  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. One class
+  file is ExWrapper's own and always there, xpdrivers.mof (kOwnWmiClassFiles): what
+  ExNtos.sys has added to the data of Windows 2000's drivers; so is the provider it
+  names, a part of ExWmiPrv.exe (kOwnWmiProviders). This section
     * puts what Windows 2000 has under the same name, or may get from a program,
       into system32\wbem\xp, wmic.exe with what it reads into system32\wbem, its
       help into <Windows>\Help, and ExWmiPrv.exe into system32\wbem;
@@ -7304,6 +7308,13 @@ typedef enum _XP_WMI_FOLDER {
     WINDOWS_HELP                 /* <Windows>\Help                   */
 } XP_WMI_FOLDER;
 
+/* ExWrapper's own files for the same folder, from the media's wbem\ folder: the
+   class files and what takes their classes out again. */
+static const WCHAR *const kOwnWmiClassFiles[] = { L"xpdrivers.mof" };
+static const WCHAR *const kOwnWmiFiles[]      = { L"xpdrivers.mof", L"xpdrivers-remove.mof" };
+#define OWN_WMI_CLASS_FILE_COUNT (sizeof(kOwnWmiClassFiles) / sizeof(kOwnWmiClassFiles[0]))
+#define OWN_WMI_FILE_COUNT       (sizeof(kOwnWmiFiles) / sizeof(kOwnWmiFiles[0]))
+
 /* The other files. */
 static const struct { const WCHAR *Name; XP_WMI_FOLDER Folder; } kXpWmiFiles[] = {
     { L"framedyn.dll", BESIDE_WINDOWS_OWN }, { L"provthrd.dll", BESIDE_WINDOWS_OWN },   /* the providers' libraries */
@@ -7334,8 +7345,14 @@ typedef struct _XP_WMI_PROVIDER {
     const WCHAR *Name;           /* the provider's in its class file, and the COM class's here */
     const WCHAR *AskedClass;     /* the class WMI asks COM for                                 */
     const WCHAR *OwnClass;       /* the provider's own in the DLL (0: the same)                */
-    const WCHAR *Module;
+    const WCHAR *Module;         /* the DLL; 0: it is a part of ExWmiPrv.exe                   */
 } XP_WMI_PROVIDER;
+
+/* ExWrapper's own (exwmiprv_drivers.c). */
+static const XP_WMI_PROVIDER kOwnWmiProviders[] = {
+    { L"ExWrapperDriverMethods",            L"{06CD0BE4-3BF1-4910-88D9-D223CE2DF1BF}", 0, 0 },
+};
+#define OWN_WMI_PROVIDER_COUNT (sizeof(kOwnWmiProviders) / sizeof(kOwnWmiProviders[0]))
 
 static const XP_WMI_PROVIDER kXpWmiProviders[] = {
     /* Windows 2000 has a cimwin32.dll with the same class: another one is asked for */
@@ -7364,13 +7381,10 @@ static const XP_WMI_PROVIDER kXpWmiProviders[] = {
 };
 #define XP_WMI_PROVIDER_COUNT (sizeof(kXpWmiProviders) / sizeof(kXpWmiProviders[0]))
 
-/* TRUE when the media carries the payload, and the program that runs it. */
+/* TRUE when the media carries Windows XP's files. */
 static BOOL XpWmiOnMedia(void)
 {
-    static WCHAR host[520];
-    PathJoin(host, g_mediaDir, L"wbem");
-    PathJoin(host, host, kWmiHostProgram);
-    return ProgramSetOnMedia(&kXpWmiSet, kXpWmiClassFiles[0]) && FileExists(host);
+    return ProgramSetOnMedia(&kXpWmiSet, kXpWmiClassFiles[0]);
 }
 
 /* The path of a file of the payload once it is installed: a provider's or a class
@@ -7423,8 +7437,10 @@ static BOOL RegisterWmiProvider(const XP_WMI_PROVIDER *provider)
 
     PathJoin(providerKey, kWmiProvidersKey, provider->AskedClass);
     if (!OpenHklmWrite(providerKey, &key)) return FALSE;
-    XpWmiTargetPath(module, provider->Module);
-    RegSetSz(key, L"Module", module);
+    if (provider->Module) {
+        XpWmiTargetPath(module, provider->Module);
+        RegSetSz(key, L"Module", module);
+    }
     RegSetSz(key, L"Provider", provider->OwnClass ? provider->OwnClass : provider->AskedClass);
     RegCloseKey(key);
     return TRUE;
@@ -7456,16 +7472,20 @@ static void UnregisterWmiProviders(void)
     }
 }
 
-/* WmiProviders' value ClassFiles, a list. */
+/* WmiProviders' value ClassFiles, a list: ours, and those of Windows XP that this
+   installation or an earlier one has put there. */
 static BOOL WriteWmiClassFileList(void)
 {
-    static WCHAR list[XP_WMI_CLASS_FILE_COUNT * 32];
+    static WCHAR list[(OWN_WMI_CLASS_FILE_COUNT + XP_WMI_CLASS_FILE_COUNT) * 32], path[520];
     ULONG p = 0;
     unsigned index;
     BOOL written;
     HKEY key;
-    for (index = 0; index < XP_WMI_CLASS_FILE_COUNT; index++) {
-        WAppend(list, &p, kXpWmiClassFiles[index]);
+    for (index = 0; index < OWN_WMI_CLASS_FILE_COUNT + XP_WMI_CLASS_FILE_COUNT; index++) {
+        const WCHAR *name = index < OWN_WMI_CLASS_FILE_COUNT ? kOwnWmiClassFiles[index] : kXpWmiClassFiles[index - OWN_WMI_CLASS_FILE_COUNT];
+        XpWmiTargetPath(path, name);
+        if (!FileExists(path)) continue;
+        WAppend(list, &p, name);
         list[++p] = 0;                                       /* behind the name's own NUL */
     }
     if (!OpenHklmWrite(kWmiProvidersKey, &key)) return FALSE;
@@ -7556,18 +7576,56 @@ static BOOL RegisterWindowsScripting(void)
     return registered;
 }
 
-/* Install: the files, the host, the providers' registrations, the scripting
+static BOOL RegisterWmiProviders(const XP_WMI_PROVIDER *providers, unsigned count)
+{
+    unsigned index;
+    BOOL registered = TRUE;
+    for (index = 0; index < count; index++)
+        if (!RegisterWmiProvider(&providers[index])) registered = FALSE;
+    return registered;
+}
+
+/* Install, always: the host and ExWrapper's own class files. FALSE when the host is
+   not there. */
+static BOOL InstallWmiHost(HKEY record)
+{
+    static WCHAR media[520], source[520], target[520];
+    unsigned index;
+    BOOL installed;
+    PathJoin(media, g_mediaDir, L"wbem");
+    PathJoin(source, media, kWmiHostProgram);
+    if (!FileExists(source)) return FALSE;
+    PathJoin(target, g_wbemDir, kWmiHostProgram);
+    installed = CopyOne(source, target);
+    LogXpSystemFileLine(kWmiHostProgram, target, installed);
+    PathJoin(target, g_wbemDir, L"xp");
+    CreateDirectoryW(target, 0);
+    for (index = 0; index < OWN_WMI_FILE_COUNT; index++) {
+        PathJoin(source, media, kOwnWmiFiles[index]);
+        XpWmiTargetPath(target, kOwnWmiFiles[index]);
+        if (!CopyOne(source, target)) installed = FALSE;
+    }
+    if (record) RegSetDword(record, L"XpWmiHost", 1);
+    if (!installed) g_problems++;
+    return installed;
+}
+
+/* Install: Windows XP's files, the providers' registrations, the scripting
    library's. */
 static void InstallXpWmi(HKEY record)
 {
     static PROGRAM_SET_INSTALL install;
-    static WCHAR folder[520], source[520], target[520];
+    static WCHAR folder[520], target[520];
     unsigned index;
-    BOOL registered = TRUE, scripting;
+    BOOL registered, scripting, hostInstalled;
 
-    /* Media built without the Windows XP media carries no payload: what an
-       earlier installation added stays, and so does its record. */
-    if (!XpWmiOnMedia()) return;
+    /* Before anything else: without Windows XP's files on the media, what an earlier
+       installation added stays, and so does its record. */
+    hostInstalled = InstallWmiHost(record);
+    if (!XpWmiOnMedia()) {
+        if (hostInstalled && (!RegisterWmiProviders(kOwnWmiProviders, OWN_WMI_PROVIDER_COUNT) || !WriteWmiClassFileList())) g_problems++;
+        return;
+    }
     BeginProgramSet(&install, &kXpWmiSet, record);
     PathJoin(folder, g_wbemDir, L"xp");
     if (!CreateFolderChain(folder, &install.Folders)) {
@@ -7585,19 +7643,11 @@ static void InstallXpWmi(HKEY record)
     FinishProgramSetFiles(&install, 0);
     FinishProgramSetFolders(&install);
 
-    PathJoin(source, g_mediaDir, L"wbem");
-    PathJoin(source, source, kWmiHostProgram);
-    PathJoin(target, g_wbemDir, kWmiHostProgram);
     UnregisterWmiProviders();                                /* an earlier version's list may differ */
-    if (CopyOne(source, target)) {
-        for (index = 0; index < XP_WMI_PROVIDER_COUNT; index++)
-            if (!RegisterWmiProvider(&kXpWmiProviders[index])) registered = FALSE;
-        registered = WriteWmiClassFileList() && registered;
-    } else {
-        registered = FALSE;
-    }
-    if (record) RegSetDword(record, L"XpWmiHost", 1);
-    LogXpSystemFileLine(kWmiHostProgram, target, registered);
+    registered = hostInstalled && RegisterWmiProviders(kOwnWmiProviders, OWN_WMI_PROVIDER_COUNT);
+    registered = registered && RegisterWmiProviders(kXpWmiProviders, XP_WMI_PROVIDER_COUNT);
+    registered = WriteWmiClassFileList() && registered;
+    TrustLog(registered ? "WMI: Windows XP's providers are registered" : "WMI: Windows XP's providers could not be registered");
     if (!registered) g_problems++;
     scripting = RegisterXpScripting();
     TrustLog(scripting ? "WMI scripting: Windows XP's objects (SWbemRefresher, SWbemDateTime) and wmic"
@@ -7612,7 +7662,7 @@ static void ScheduleXpWmiClasses(HKEY record, BOOL serviceHostInstalled)
 {
     static WCHAR command[560];
     ULONG p;
-    if (!XpWmiOnMedia()) return;
+    if (RegGetExWrapperDword(L"XpWmiHost") == 0) return;
     if (serviceHostInstalled && record) {
         RegSetDword(record, kWmiClassesDue, 1);
         WithdrawRunOnceCommand(kWmiRunOnceValue);
@@ -7658,7 +7708,8 @@ static void RemoveXpWmiClasses(void)
     WAppendAscii(command, &p, " /unregister");
     if (RunWait(host, command, WMI_REMOVAL_LIMIT_MS) != 0) g_problems++;
     UnregisterWmiProviders();
-    if (!RegisterWindowsScripting()) {
+    XpWmiTargetPath(host, kScriptingName);
+    if (FileExists(host) && !RegisterWindowsScripting()) {
         TrustLog("WMI scripting: Windows 2000's own library could not be registered again");
         g_problems++;
     }
@@ -7686,11 +7737,18 @@ static void RemoveXpWmiNotes(void)
    the restart. */
 static void RemoveXpWmi(void)
 {
-    static WCHAR host[520];
+    static WCHAR path[520];
+    unsigned index;
     if (RegGetExWrapperDword(L"XpWmiHost") == 0) return;
-    PathJoin(host, g_wbemDir, kWmiHostProgram);
-    if (!DeleteFileW(host)) ScheduleDelete(host);
+    PathJoin(path, g_wbemDir, kWmiHostProgram);
+    if (!DeleteFileW(path)) ScheduleDelete(path);
+    for (index = 0; index < OWN_WMI_FILE_COUNT; index++) {
+        XpWmiTargetPath(path, kOwnWmiFiles[index]);
+        if (!DeleteFileW(path)) ScheduleDelete(path);
+    }
     RemoveProgramSet(&kXpWmiSet);
+    PathJoin(path, g_wbemDir, L"xp");
+    if (DirExists(path) && !RemoveDirectoryW(path)) ScheduleDelete(path);    /* a file in it goes at the restart, and then it */
     RemoveXpWmiNotes();
 }
 

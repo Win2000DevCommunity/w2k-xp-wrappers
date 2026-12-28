@@ -58,6 +58,16 @@ typedef void (*EXN_DEVICE_REMOVED)(PVOID deviceObject);
 void     ExnForgetCdRomDevice(PVOID deviceObject);
 void     ExnForgetAtaDrive(PVOID deviceObject);                                        /* exntos_atacodes.c   */
 
+/* The driver is served from now on: what a part of ExNtos.sys has for it besides
+   control codes. */
+typedef void (*EXN_DRIVER_SERVED)(PVOID driverObject);
+void     ExnExtendDiskWmi(PVOID driverObject);                                         /* exntos_diskwmi.c    */
+
+/* For the list of disk.sys (exntos_diskwmi.c): a disk's verdict on itself and its
+   SMART values. */
+#define IOCTL_STORAGE_PREDICT_FAILURE   0x002D1100UL
+NTSTATUS ExnPredictDiskFailure(EXN_CONTROL_REQUEST *request);
+
 /* The codes every class driver answers (exntos_classcodes.c), for the lists of
    disk.sys, cdrom.sys and sfloppy.sys. */
 #define IOCTL_STORAGE_GET_HOTPLUG_INFO  0x002D0C14UL
