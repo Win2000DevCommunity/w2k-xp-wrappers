@@ -78,17 +78,7 @@ static const char kClasses[] =
 
 static BOOL CompileItems(void)
 {
-    static const EXWMI_GUID compilerClass = EXWMI_CLSID_MOF_COMPILER, compilerInterface = EXWMI_IID_MOF_COMPILER;
-    MOF_COMPILER *compiler;
-    MOF_COMPILER_STATUS status;
-    HRESULT result = CoCreateInstance(&compilerClass, NULL, CLSCTX_INPROC_SERVER_, &compilerInterface, (PVOID *)&compiler);
-    if (!Same("the class compiler", (DWORD)result, 0)) return FALSE;
-    memset(&status, 0, sizeof(status));
-    result = compiler->Methods->CompileBuffer(compiler, sizeof(kClasses) - 1, (BYTE *)kClasses, NULL, NULL, NULL, NULL, 0, 0, 0, &status);
-    Release(compiler);
-    if (result != S_OK_) Info("the classes' line", (DWORD)status.FirstLine);
-    return Same("the test's classes", (DWORD)(result != S_OK_ ? status.Result : result), 0) &&
-           Same("the test's namespace", (DWORD)Connect(L"root\\XPWMICLike", &g_items), 0);
+    return CompileText(kClasses, "the test's classes") && Same("the test's namespace", (DWORD)Connect(L"root\\XPWMICLike", &g_items), 0);
 }
 
 static void RemoveItems(BOOL isChecked)

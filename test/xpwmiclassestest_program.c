@@ -3,7 +3,7 @@
                                 its own, which /decoupled starts, asks and ends
                                 (xpwmiclassestest_decoupled.c).
 
-      /program TICKET REGISTRATION [once] [window] [leave] [basic]
+      /program TICKET REGISTRATION [once] [window] [leave] [basic] [strict] [event]
           TICKET         the number in the names of the two events it shares with the
                          test: "ready", which it sets when it is registered, and
                          "stop", which it waits for
@@ -14,6 +14,10 @@
           leave          lets the registrar go at once, without taking the provider back
           basic          has events only and gives them through the sink of
                          IWbemDecoupledBasicEventProvider
+          strict         with "basic": none of its events may be refused, whether somebody
+                         listens or not
+          event          the same, but gives one event only, as soon as somebody
+                         listens, and ends
   Its exit code is the result of Register, or, when that has succeeded, the number of
   its own checks that have failed.
 
@@ -50,7 +54,7 @@ __declspec(dllimport) BOOL    WINAPI EqualSid(PVOID one, PVOID other);
 
 const EXWMI_GUID kIidUnknown = EXWMI_IID_UNKNOWN;      /* exwmiprv_own.c asks for it */
 
-typedef struct { LPCWSTR Name; BOOL IsOnce, HasWindow, IsLeaving, IsBasic; HANDLE Ready, Stop; } ORDER;
+typedef struct { LPCWSTR Name; BOOL IsOnce, HasWindow, IsLeaving, IsBasic, IsStrict, IsOneEvent; HANDLE Ready, Stop; } ORDER;
 
 /*---------------------------------------------------------------------------
   The items.
@@ -366,8 +370,8 @@ static HRESULT CheckBasic(REGISTRAR *registrar, const ORDER *order)
     WBEM_EVENT_SINK *whole = NULL, *part = NULL, *otherPart = NULL;
     WBEM_SERVICES *services = NULL;
     WBEM_OBJECT *kind;
-    DWORD number = 0;
-    HRESULT result;
+    DWORD number = 0, refused = 0;
+    HRESULT result, refusal = S_OK_;
     if (!Same("its sink", (DWORD)registrar->Methods->GetSink(registrar, 0, NULL, &sink), 0)) return WBEM_E_FAILED_;
     if (!Same("its namespace", (DWORD)registrar->Methods->GetService(registrar, 0, NULL, &services), 0)) return WBEM_E_FAILED_;
     Same("... no place for it", (DWORD)registrar->Methods->GetSink(registrar, 0, NULL, NULL), (DWORD)WBEM_E_INVALID_PARAMETER_);
@@ -385,8 +389,13 @@ static HRESULT CheckBasic(REGISTRAR *registrar, const ORDER *order)
     /* odd numbers through the part, even ones through the whole */
     while (WaitForSingleObject(order->Stop, EVENT_INTERVAL_MS) != WAIT_OBJECT_0_) {
         number++;
-        Fire((number & 1) != 0 ? (WBEM_OBJECT_SINK *)part : sink, kind, number);
+        result = Fire((number & 1) != 0 ? (WBEM_OBJECT_SINK *)part : sink, kind, number);
+        if (EXWMI_FAILED(result)) {
+            refused++;
+            refusal = result;
+        }
     }
+    if (order->IsStrict && !Same("events that were refused", refused, 0)) Info("... the last one with", (DWORD)refusal);
     /* the test listens for these events when it sets "stop" */
     Same("the part is active", (DWORD)part->Methods->IsActive(part), 0);
     Same("the other is not", (DWORD)otherPart->Methods->IsActive(otherPart), 1);
@@ -403,6 +412,29 @@ static HRESULT CheckBasic(REGISTRAR *registrar, const ORDER *order)
     Release(kind);
     Release(services);
     return S_OK_;
+}
+
+/* One event, when somebody listens. */
+#define LISTENER_WAIT_MS        20000u
+static HRESULT GiveOneEvent(REGISTRAR *registrar)
+{
+    static const EXWMI_GUID eventSink = EXWMI_IID_WBEM_EVENT_SINK;
+    WBEM_OBJECT_SINK *sink = NULL;
+    WBEM_EVENT_SINK *whole = NULL;
+    WBEM_SERVICES *services = NULL;
+    WBEM_OBJECT *kind = NULL;
+    DWORD waited;
+    HRESULT result = registrar->Methods->GetSink(registrar, 0, NULL, &sink);
+    if (EXWMI_SUCCEEDED(result)) result = sink->Methods->QueryInterface(sink, &eventSink, (PVOID *)&whole);
+    if (EXWMI_SUCCEEDED(result)) result = registrar->Methods->GetService(registrar, 0, NULL, &services);
+    if (EXWMI_SUCCEEDED(result) && (kind = GetOne(services, EVERYBODYS_CLASS)) == NULL) result = WBEM_E_NOT_FOUND_;
+    for (waited = 0; EXWMI_SUCCEEDED(result) && waited < LISTENER_WAIT_MS && whole->Methods->IsActive(whole) != S_OK_; waited += 50) Sleep(50);
+    if (EXWMI_SUCCEEDED(result)) result = Fire(sink, kind, EVERYBODYS_NUMBER);
+    Release(kind);
+    Release(services);
+    Release(whole);
+    Release(sink);
+    return result;
 }
 
 /*---------------------------------------------------------------------------
@@ -441,7 +473,10 @@ static HRESULT RunOrder(const ORDER *order)
     if (EXWMI_FAILED(result)) return result;
     g_registeringThread = GetCurrentThreadId();
     result = registrar->Methods->Register(registrar, 0, NULL, NULL, NULL, TEST_NAMESPACE, order->Name, provider);
-    if (EXWMI_SUCCEEDED(result) && order->IsBasic) {
+    if (EXWMI_SUCCEEDED(result) && order->IsOneEvent) {
+        result = GiveOneEvent(registrar);
+        registrar->Methods->UnRegister(registrar);
+    } else if (EXWMI_SUCCEEDED(result) && order->IsBasic) {
         result = CheckBasic(registrar, order);
     } else if (EXWMI_SUCCEEDED(result)) {
         if (order->IsLeaving) registrar->Methods->Release(registrar);
@@ -498,6 +533,8 @@ DWORD RunAsProgram(LPCWSTR line)
         if (lstrcmpW(word, L"window") == 0) order.HasWindow = TRUE;
         if (lstrcmpW(word, L"leave") == 0) order.IsLeaving = TRUE;
         if (lstrcmpW(word, L"basic") == 0) order.IsBasic = TRUE;
+        if (lstrcmpW(word, L"strict") == 0) order.IsStrict = TRUE;
+        if (lstrcmpW(word, L"event") == 0) order.IsBasic = order.IsOneEvent = TRUE;
     }
     order.Ready = CreateEventW(NULL, TRUE, FALSE, EventName(word, READY_EVENT, ticket));
     order.Stop = CreateEventW(NULL, TRUE, FALSE, EventName(word, STOP_EVENT, ticket));

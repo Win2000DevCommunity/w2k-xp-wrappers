@@ -34,6 +34,7 @@ typedef struct _EXWMI_GUID { DWORD Data1; WORD Data2, Data3; BYTE Data4[8]; } EX
 #define WBEM_E_INVALID_PARAMETER_       ((HRESULT)0x80041008L)
 #define WBEM_E_NOT_SUPPORTED_           ((HRESULT)0x8004100CL)
 #define WBEM_E_INVALID_NAMESPACE_       ((HRESULT)0x8004100EL)
+#define WBEM_E_INVALID_OBJECT_          ((HRESULT)0x8004100FL)
 #define WBEM_E_INVALID_QUERY_           ((HRESULT)0x80041017L)
 #define WBEM_S_FALSE_                   ((HRESULT)0x00000001L)
 #define HRESULT_OF_ERROR(error)         ((HRESULT)((error) == 0 ? 0x80004005UL : 0x80070000UL | ((error) & 0xFFFFUL)))

@@ -39,6 +39,7 @@
   /UNREGISTER
   -----------
     * our files are taken off the list, and those wmic.exe has entered there;
+    * the permanent subscription of Windows XP's updprov.dll goes;
     * the registrations of our providers go: the instances of __Win32Provider
       whose class is one of this program's or ExWbem.dll's, and what is registered for
       them (Windows 2000's compiler can delete classes, not instances);
@@ -80,7 +81,6 @@ __declspec(dllimport) HRESULT WINAPI CLSIDFromString(LPCWSTR text, EXWMI_GUID *c
 #define COMPILER_ADDS_TO_LIST           0x02        /* WBEM_FLAG_AUTORECOVER        */
 #define COMPILER_DOES_NOT_ADD_TO_LIST   0x10        /* WBEM_FLAG_DONT_ADD_TO_LIST   */
 #define WBEM_E_INVALID_NAMESPACE_       ((HRESULT)0x8004100EL)
-#define WBEM_E_INVALID_OBJECT_          ((HRESULT)0x8004100FL)
 #define KEY_QUERY_VALUE_                0x0001UL
 #define KEY_SET_VALUE_                  0x0002UL
 #define REG_DWORD_                      4u
@@ -273,14 +273,18 @@ static HRESULT FindProviders(WBEM_SERVICES *services, PROVIDER_CHOICE isChosen, 
     return S_OK_;
 }
 
-/* A registration names its provider by a path that ends as the provider's own. */
+/* An object names another one by a path that ends as that one's own (NULL: none). */
+static BOOL Names(LPCWSTR reference, LPCWSTR path)
+{
+    DWORD length = reference != NULL ? TextLength(reference) : 0, ownLength = TextLength(path);
+    return length >= ownLength && ExWmiSameName(reference + length - ownLength, path);
+}
+
 static BOOL IsRegisteredForOne(LPCWSTR providerPath, const FOUND_PATHS *ours)
 {
-    DWORD index, length = providerPath != NULL ? TextLength(providerPath) : 0;
-    for (index = 0; index < ours->Count; index++) {
-        DWORD ownLength = TextLength(ours->Path[index]);
-        if (length >= ownLength && ExWmiSameName(providerPath + length - ownLength, ours->Path[index])) return TRUE;
-    }
+    DWORD index;
+    for (index = 0; index < ours->Count; index++)
+        if (Names(providerPath, ours->Path[index])) return TRUE;
     return FALSE;
 }
 
@@ -301,29 +305,66 @@ static HRESULT FindRegistrations(WBEM_SERVICES *services, const FOUND_PATHS *our
     return S_OK_;
 }
 
+/* All of them, whatever happens to one: the last failure, or `result`. */
+static HRESULT DeleteAndForget(WBEM_SERVICES *services, FOUND_PATHS *paths, HRESULT result)
+{
+    DWORD index;
+    for (index = 0; index < paths->Count; index++) {
+        HRESULT deleted = DeleteInstance(services, paths->Path[index]);
+        if (EXWMI_FAILED(deleted)) result = deleted;
+    }
+    ForgetPaths(paths);
+    return result;
+}
+
 /* The chosen providers in a namespace go, with everything registered for them. */
 static HRESULT RemoveProviders(LPCWSTR namespacePath, PROVIDER_CHOICE isChosen)
 {
     static FOUND_PATHS ours, registrations;
     WBEM_SERVICES *services;
-    DWORD index;
-    HRESULT result = ExWmiConnect(namespacePath, &services), deleted;
+    HRESULT result = ExWmiConnect(namespacePath, &services);
     if (result == WBEM_E_INVALID_NAMESPACE_) return S_OK_;
     if (EXWMI_FAILED(result)) return result;
     result = FindProviders(services, isChosen, &ours);
     if (EXWMI_SUCCEEDED(result) && ours.Count != 0) result = FindRegistrations(services, &ours, &registrations);
-    for (index = 0; index < registrations.Count; index++) {
-        deleted = DeleteInstance(services, registrations.Path[index]);
-        if (EXWMI_FAILED(deleted)) result = deleted;
-    }
-    for (index = 0; index < ours.Count; index++) {
-        deleted = DeleteInstance(services, ours.Path[index]);
-        if (EXWMI_FAILED(deleted)) result = deleted;
-    }
-    ForgetPaths(&registrations);
-    ForgetPaths(&ours);
+    result = DeleteAndForget(services, &registrations, result);
+    result = DeleteAndForget(services, &ours, result);
     services->Methods->Release(services);
     return result;
+}
+
+/*---------------------------------------------------------------------------
+  The one permanent subscription a class file of ours sets up: with it Windows XP's
+  updprov.dll hears of the scenarios that come and go (updprov.mof). Its consumer goes
+  with the class; the filter and what ties the two together have classes of WMI's.
+---------------------------------------------------------------------------*/
+static const WCHAR kSubscriptions[] =       L"root\\subscription";
+static const WCHAR kScenarioFilter[] =      L"__EventFilter.Name=\"Microsoft WMI Updating Consumer Scenario Control\"";
+
+static HRESULT RemoveScenarioSubscription(void)
+{
+    static FOUND_PATHS bindings;
+    WBEM_SERVICES *services;
+    WBEM_ENUMERATOR *found;
+    WBEM_OBJECT *binding;
+    HRESULT result = ExWmiConnect(kSubscriptions, &services), deleted;
+    if (result == WBEM_E_INVALID_NAMESPACE_) return S_OK_;
+    if (EXWMI_FAILED(result)) return result;
+    result = ExWmiQuery(services, L"SELECT * FROM __FilterToConsumerBinding", &found);
+    if (EXWMI_SUCCEEDED(result)) {
+        while (bindings.Count < FOUND_AT_MOST && (binding = ExWmiNextFound(found)) != NULL) {
+            BSTR filter = ExWmiText(binding, L"Filter"), path = ExWmiText(binding, L"__RELPATH");
+            if (path != NULL && Names(filter, kScenarioFilter)) bindings.Path[bindings.Count++] = path;
+            else SysFreeString(path);
+            SysFreeString(filter);
+            binding->Methods->Release(binding);
+        }
+        found->Methods->Release(found);
+    }
+    result = DeleteAndForget(services, &bindings, result);
+    deleted = DeleteInstance(services, kScenarioFilter);
+    services->Methods->Release(services);
+    return EXWMI_FAILED(deleted) ? deleted : result;
 }
 
 /* Whether a query in a namespace finds anything. */
@@ -620,6 +661,8 @@ HRESULT UnregisterClasses(void)
     step = OpenCompiler(&compiler);
     if (EXWMI_FAILED(step)) return step;
     if (!AreWindowsConsumersUsed()) result = RemoveFromDatabase(compiler, IsWindowsConsumer, kConsumerRemovalFile);
+    step = RemoveScenarioSubscription();
+    if (EXWMI_FAILED(step)) result = step;
     step = RemoveFromDatabase(compiler, IsExWrappersProvider, kRemovalFile);
     if (EXWMI_FAILED(step)) result = step;
     /* Without Windows XP's files Windows 2000's classes have not changed. */

@@ -83,26 +83,38 @@ static void ReleaseListeners(LISTENERS *listeners)
 }
 
 /*---------------------------------------------------------------------------
-  The sink the programs with COM have: it leads to the service's as long as somebody
-  listens.
+  The sink a program with COM has: it leads to the service's as long as somebody listens.
+  Each program has one of its own, so that the service learns whose events they are: a filter
+  may say whose it takes (Windows XP's __EventFilter.EventAccess). They go on with the
+  program's identity, and nobody else can give any there.
 ---------------------------------------------------------------------------*/
+typedef struct {
+    WBEM_OBJECT_SINK Sink;
+    LONG volatile    References;
+    LISTENERS       *Listeners;                 /* held, both */
+    CLIENT          *Client;
+} EVENT_GATE;
+
 static HRESULT WINAPI GateQueryInterface(WBEM_OBJECT_SINK *self, const EXWMI_GUID *interfaceId, PVOID *object)
 {
     if (object == NULL) return E_POINTER_;
     *object = NULL;
     if (!ExWmiSameGuid(interfaceId, &kIidUnknown) && !ExWmiSameGuid(interfaceId, &kIidObjectSink)) return E_NOINTERFACE_;
     *object = self;
-    InterlockedIncrement(&((EVENT_GATE *)self)->Listeners->References);
+    InterlockedIncrement(&((EVENT_GATE *)self)->References);
     return S_OK_;
 }
-static ULONG WINAPI GateAddRef(WBEM_OBJECT_SINK *self)
-{
-    return (ULONG)InterlockedIncrement(&((EVENT_GATE *)self)->Listeners->References);
-}
+static ULONG WINAPI GateAddRef(WBEM_OBJECT_SINK *self) { return (ULONG)InterlockedIncrement(&((EVENT_GATE *)self)->References); }
 static ULONG WINAPI GateRelease(WBEM_OBJECT_SINK *self)
 {
-    ReleaseListeners(((EVENT_GATE *)self)->Listeners);
-    return 1;
+    EVENT_GATE *gate = (EVENT_GATE *)self;
+    LONG remaining = InterlockedDecrement(&gate->References);
+    if (remaining == 0) {
+        ReleaseListeners(gate->Listeners);
+        ReleaseClient(gate->Client);
+        Give(gate);
+    }
+    return (ULONG)remaining;
 }
 
 WBEM_OBJECT_SINK *SinkOfTheService(LISTENERS *listeners)
@@ -117,10 +129,17 @@ WBEM_OBJECT_SINK *SinkOfTheService(LISTENERS *listeners)
 
 static HRESULT WINAPI GateIndicate(WBEM_OBJECT_SINK *self, LONG count, WBEM_OBJECT **events)
 {
-    WBEM_OBJECT_SINK *sink = SinkOfTheService(((EVENT_GATE *)self)->Listeners);
-    HRESULT result;
+    const EVENT_GATE *gate = (const EVENT_GATE *)self;
+    WBEM_OBJECT_SINK *sink = SinkOfTheService(gate->Listeners);
+    HRESULT result = S_OK_;
+    CLIENT_CALL call;
     if (sink == NULL) return RPC_E_DISCONNECTED_;
-    result = count == 0 ? S_OK_ : sink->Methods->Indicate(sink, count, events);
+    if (!IsCallOf(gate->Client)) result = E_ACCESSDENIED_;
+    else if (count != 0) {
+        BeginCallTo(gate->Client, &call);
+        result = sink->Methods->Indicate(sink, count, events);
+        EndCallTo(&call);
+    }
     sink->Methods->Release(sink);
     return result;
 }
@@ -135,7 +154,27 @@ static HRESULT WINAPI GateSetStatus(WBEM_OBJECT_SINK *self, LONG flags, HRESULT 
     return answer;
 }
 
-static const WBEM_OBJECT_SINK_METHODS kGateMethods = { GateQueryInterface, GateAddRef, GateRelease, GateIndicate, GateSetStatus };
+static EVENT_GATE *MakeGate(LISTENERS *listeners, CLIENT *client)
+{
+    static const WBEM_OBJECT_SINK_METHODS methods = { GateQueryInterface, GateAddRef, GateRelease, GateIndicate, GateSetStatus };
+    EVENT_GATE *gate = (EVENT_GATE *)Take(sizeof(*gate));
+    if (gate == NULL) return NULL;
+    gate->Sink.Methods = &methods;
+    gate->References = 1;
+    gate->Listeners = listeners;
+    InterlockedIncrement(&listeners->References);
+    gate->Client = client;
+    HoldClient(client);
+    return gate;
+}
+
+/* Nobody comes through any more, whatever the program still has. */
+static void CloseGate(EVENT_GATE *gate)
+{
+    if (gate == NULL) return;
+    CoDisconnectObject(&gate->Sink, 0);
+    GateRelease(&gate->Sink);
+}
 
 /*---------------------------------------------------------------------------
   What a program knows, and what it should know.
@@ -339,6 +378,7 @@ static DWORD WINAPI WorkWithProgram(PVOID parameter)
     WBEM_EVENT_PROVIDER *events;
     WBEM_QUERY_SINK *queries;
     HANDLE either[2] = { link->Changed, client->Process };
+    EVENT_GATE *gate = MakeGate(listeners, client);
     BOOL isProviding = FALSE;
     CLIENT_CALL call;
 
@@ -348,9 +388,9 @@ static DWORD WINAPI WorkWithProgram(PVOID parameter)
     while (!link->IsOver) {
         DWORD changes = ChangesOf(listeners);
         WBEM_OBJECT_SINK *sink = SinkOfTheService(listeners);
-        if (sink != NULL && events != NULL && !isProviding) {
+        if (sink != NULL && events != NULL && gate != NULL && !isProviding) {
             BeginCallTo(client, &call);
-            isProviding = EXWMI_SUCCEEDED(events->Methods->ProvideEvents(events, &listeners->Gate.Sink, listeners->Flags));
+            isProviding = EXWMI_SUCCEEDED(events->Methods->ProvideEvents(events, &gate->Sink, listeners->Flags));
             EndCallTo(&call);
         }
         if (sink != NULL) sink->Methods->Release(sink);
@@ -365,6 +405,7 @@ static DWORD WINAPI WorkWithProgram(PVOID parameter)
     if (events != NULL) events->Methods->Release(events);
     EndCallTo(&call);
     if (IsClientGone(client)) ForgetClient(client->Id);
+    CloseGate(gate);
     EndLink(link);
     ReleaseClient(client);
     CoUninitialize();
@@ -484,8 +525,6 @@ LISTENERS *MakeListeners(LPCWSTR scope, LPCWSTR provider, WBEM_OBJECT *registrat
 {
     LISTENERS *listeners = (LISTENERS *)Take(sizeof(*listeners));
     if (listeners == NULL) return NULL;
-    listeners->Gate.Sink.Methods = &kGateMethods;
-    listeners->Gate.Listeners = listeners;
     listeners->References = 1;                                  /* the provider's */
     InitializeCriticalSection(listeners->Lock);
     listeners->Scope = SysAllocString(scope);
@@ -581,6 +620,5 @@ void EndListeners(LISTENERS *listeners)
     LeaveCriticalSection(g_listenersLock);
     LetLeave(listeners, NULL);
     if (sink != NULL) sink->Methods->Release(sink);
-    CoDisconnectObject(&listeners->Gate.Sink, 0);
     ReleaseListeners(listeners);
 }

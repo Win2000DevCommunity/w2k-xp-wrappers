@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
 exwbem_eventtime_hosttest.py -- the time ExWbem.dll gives WMI's events
-(modules/exwbem/exwbem_eventtime.c), on the build host, with models of events and classes
-(exwbem_eventtime_hostdriver.c).
+(modules/exwbem/exwbem_eventtime.c, exwbem_eventclasses.c), on the build host, with models of
+events and classes (exwbem_eventtime_hostdriver.c).
 
   * a time is what the clock says, and when it says the same twice, greater by one: no two
     events have the same, and a later one has a greater, unless the clock is set back;
+  * one with a time of its own keeps it, and one that has only the property for it gets one;
   * for one event after the other filter gets the same object, as long as no more than seven
     other events come in between;
   * a provider may use one object for all its events: another content is another event, and so
@@ -28,7 +29,7 @@ from hosttest_common import ROOT, LineDriver, build_driver, check, report, tempo
 HOST_FOLDER = os.path.join(ROOT, "test", "host")
 MODULE_FOLDER = os.path.join(ROOT, "modules", "exwbem")
 SOURCES = [os.path.join(HOST_FOLDER, name) for name in ("exwbem_eventtime_hostdriver.c", "exwbem_hostmodel.c")] + \
-          [os.path.join(MODULE_FOLDER, "exwbem_eventtime.c")]
+          [os.path.join(MODULE_FOLDER, "exwbem_eventtime.c"), os.path.join(MODULE_FOLDER, "exwbem_eventclasses.c")]
 EVENTS, REMEMBERED, KEPT = 20, 8, 64
 CLASS_NAMES = ["C%d" % number for number in range(12)]
 
@@ -92,7 +93,7 @@ def test_by_chance(model, chance, rounds):
         if what < 0.5:                                          # one object for all events of a provider
             class_name, namespace, count, version, _ = model.says[event]
             if chance.random() < 0.2:
-                version = chance.choice([0, 1, 2, 3])           # somebody has changed the class
+                version = chance.choice([0, 1, 2, 3, 9])        # somebody has changed the class
             model.set_event(event, class_name, namespace, count, version, chance.randrange(1000))
         if chance.random() < 0.5:
             now += chance.choice([1, 2, 156250])

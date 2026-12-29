@@ -15,7 +15,8 @@
   the other namespace, as a program would, but inside the service. What comes goes on to the
   filter as if it had met the filter's own query, and from there to its consumers.
     - The question is asked by a thread of this file's: the event system tells a filter's
-      query while it holds its locks.
+      query while it holds its locks. Whose events the filter takes stands in front of it
+      there, too: who sends an event is known only where it comes in.
     - When the namespace or the class of events is not there yet, or the provider cannot be
       loaded, the thread asks again after a while; Windows XP does so when something in the
       namespace changes.
@@ -42,6 +43,7 @@ __declspec(dllimport) DWORD   WINAPI GetTickCount(void);
 __declspec(dllimport) BSTR    WINAPI SysAllocString(LPCWSTR text);
 __declspec(dllimport) BSTR    WINAPI SysAllocStringLen(LPCWSTR text, UINT length);
 __declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
+__declspec(dllimport) INT     WINAPI lstrlenW(LPCWSTR text);
 __declspec(dllimport) HRESULT WINAPI CoInitializeEx(PVOID reserved, DWORD apartment);
 
 #define COINIT_MULTITHREADED_           0x0u
@@ -64,7 +66,7 @@ typedef struct {
 struct _FAR_FILTER {
     FAR_FILTER    *Next;
     PVOID          Filter;                      /* NULL: it is gone */
-    BSTR           NamespaceName, Query;
+    BSTR           NamespaceName, Query;        /* with whose events it takes in front of it */
     WBEM_SERVICES *Services;                    /* the other namespace, and ... */
     FAR_SINK      *Sink;                        /* ... what listens there; both or none */
     BOOL           IsOver;                      /* the service has ended the listening */
@@ -270,15 +272,27 @@ static FAR_FILTER *Find(PVOID filter)
     return far;
 }
 
-/* Into the list, for the thread to begin with. */
-static BOOL Add(PVOID filter, LPCWSTR namespaceName, DWORD length, LPCWSTR query)
+/* The text without the namespace in the middle of it. */
+static BSTR JoinTexts(LPCWSTR first, DWORD firstLength, LPCWSTR second)
+{
+    DWORD secondLength = (DWORD)lstrlenW(second);
+    BSTR whole = SysAllocStringLen(NULL, firstLength + secondLength);
+    if (whole == NULL) return NULL;
+    ExWmiCopyBytes(whole, first, firstLength * sizeof(WCHAR));
+    ExWmiCopyBytes(whole + firstLength, second, secondLength * sizeof(WCHAR));
+    return whole;
+}
+
+/* Into the list, for the thread to begin with. The namespace stands at `begin` behind the
+   first `before` characters of the text, the query at `queryBegin`. */
+static BOOL Add(PVOID filter, LPCWSTR text, DWORD before, DWORD begin, DWORD length, DWORD queryBegin)
 {
     FAR_FILTER *far = HasThread() ? (FAR_FILTER *)HeapAlloc(GetProcessHeap(), 0x8 /* HEAP_ZERO_MEMORY */, sizeof(*far)) : NULL;
-    BSTR asWritten = SysAllocStringLen(namespaceName, length);
+    BSTR asWritten = SysAllocStringLen(text + before + begin, length);
     if (far != NULL && asWritten != NULL) {
         far->Filter = filter;
         far->NamespaceName = ExWmiNamespaceOf(asWritten);
-        far->Query = SysAllocString(query);
+        far->Query = JoinTexts(text, before, text + before + queryBegin);
     }
     SysFreeString(asWritten);
     if (far == NULL) return FALSE;
@@ -295,11 +309,12 @@ static BOOL Add(PVOID filter, LPCWSTR namespaceName, DWORD length, LPCWSTR query
 
 HRESULT ExwbemListenFar(PVOID filter, LPCWSTR text)
 {
-    DWORD begin, length, query;
+    DWORD begin, length, before = 0, query;
     BOOL isNoted;
-    if (!ExwbemSplitFarQuery(text, &begin, &length, &query)) return S_FALSE_;
+    ExwbemSplitAccess(text, &begin, &length, &before);
+    if (!ExwbemSplitFarQuery(text + before, &begin, &length, &query)) return S_FALSE_;
     EnterCriticalSection(g_lock);
-    isNoted = Find(filter) != NULL || Add(filter, text + begin, length, text + query);          /* or switched on once more */
+    isNoted = Find(filter) != NULL || Add(filter, text, before, begin, length, query);          /* or switched on once more */
     if (g_somethingToDo != NULL) SetEvent(g_somethingToDo);
     LeaveCriticalSection(g_lock);
     return isNoted ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;

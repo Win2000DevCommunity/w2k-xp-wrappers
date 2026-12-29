@@ -11,7 +11,8 @@
   One command a line, its words divided by tabs; names are a letter, queries a word ("bad" is
   refused). One line for an answer:
       LISTEN filter name query   the filter is switched on: "0", "1" (an ordinary query, for
-                                 the name "-"), or "memory"
+                                 the name "-"), or "memory". "w+one": the query "one" of a
+                                 filter that takes the events of "w" only (EventAccess)
       FORGET filter              the event system lets it go: "ok"
       THREAD                     the thread's work: how many milliseconds it will wait for
                                  ("never")
@@ -19,7 +20,8 @@
                                  ("1") before the end of its wait
       NAMESPACE name exists      0 or 1: "ok"; one that goes ends the listening there
       EVENT name query number    something happens there: the filters that are told, in the
-                                 order of their numbers, or "none"
+                                 order of their numbers, each with whose events it has said
+                                 there that it takes, or "none"
       END                        the service ends: from now on its core refuses everything
       CALLS                      how many calls there have been since the last time
       LISTENERS                  how many there are in all namespaces
@@ -62,6 +64,7 @@ static void NoLockMayBeHeld(void) { if (g_locks != 0) abort(); g_calls++; }     
 typedef struct { BOOL IsAlive; LONG Held; } FILTER;
 static FILTER g_filters[FILTERS_AT_MOST];
 static char   g_told[FILTERS_AT_MOST + 1];
+static WCHAR  g_access, g_accessTold[FILTERS_AT_MOST + 1];     /* whose events the listener takes, as it has said there */
 static LONG   g_event;
 
 BOOL ExwbemHoldFilter(PVOID filter)
@@ -76,6 +79,7 @@ HRESULT ExwbemGiveToFilter(PVOID filter, LONG count, WBEM_OBJECT **events)
     NoLockMayBeHeld();
     if (!((FILTER *)filter)->IsAlive || count != 1 || (LONG)(LONG_PTR)events[0] != g_event) abort();
     g_told[(FILTER *)filter - g_filters]++;
+    g_accessTold[(FILTER *)filter - g_filters] = g_access;
     return S_OK_;
 }
 
@@ -84,7 +88,7 @@ HRESULT ExwbemGiveToFilter(PVOID filter, LONG count, WBEM_OBJECT **events)
 ---------------------------------------------------------------------------*/
 #define LISTENERS_AT_MOST       400
 typedef struct { const WBEM_SERVICES_METHODS *Methods; LONG References; WCHAR Name; } NAMESPACE;
-typedef struct { WCHAR Name, Query; WBEM_OBJECT_SINK *Sink; } LISTENER;
+typedef struct { WCHAR Name, Query, Access; WBEM_OBJECT_SINK *Sink; } LISTENER;
 static BOOL     g_exists[128], g_isEnding;
 static LISTENER g_listeners[LISTENERS_AT_MOST];
 static long     g_connections;
@@ -106,16 +110,18 @@ static ULONG NamespaceRelease(WBEM_SERVICES *self)
 }
 static HRESULT NamespaceListen(WBEM_SERVICES *self, BSTR language, BSTR query, LONG flags, PVOID context, PVOID sink)
 {
-    DWORD place;
+    DWORD place, begin = 0, length, rest = 0;
     (void)context;
     NoLockMayBeHeld();
     if (flags != 0 || lstrlenW(language) != 3) abort();
     if (g_isEnding) return CO_E_SERVER_STOPPING_;
     if (!g_exists[((NAMESPACE *)self)->Name]) return WBEM_E_INVALID_NAMESPACE_;
-    if (query[0] == 'b') return WBEM_E_INVALID_QUERY_;
+    if (ExwbemSplitAccess(query, &begin, &length, &rest) && length != 1) abort();
+    if (query[rest] == 'b') return WBEM_E_INVALID_QUERY_;
     for (place = 0; g_listeners[place].Sink != NULL; place++) if (place + 1 == LISTENERS_AT_MOST) abort();
     g_listeners[place].Name = ((NAMESPACE *)self)->Name;
-    g_listeners[place].Query = query[0];
+    g_listeners[place].Query = query[rest];
+    g_listeners[place].Access = rest != 0 ? query[begin] : 0;
     g_listeners[place].Sink = (WBEM_OBJECT_SINK *)sink;
     g_listeners[place].Sink->Methods->AddRef(g_listeners[place].Sink);
     return S_OK_;
@@ -162,11 +168,15 @@ static LONG CountListeners(void)
 static void Listen(FILTER *filter, const char *name, const char *query)
 {
     static WCHAR text[200];
-    char line[200];
+    char line[200], access[40] = "";
     HRESULT result;
     int index;
-    if (name[0] == '-') strcpy(line, query);
-    else snprintf(line, sizeof(line), "[EventNamespace=\"%s%s\"] %s", name[1] == '.' ? "\\\\.\\" : "", (char[2]){ name[0], 0 }, query);
+    if (query[1] == '+') {
+        sprintf(access, "[EventAccess=\"%c\"] ", query[0]);
+        query += 2;
+    }
+    if (name[0] == '-') snprintf(line, sizeof(line), "%s%s", access, query);
+    else snprintf(line, sizeof(line), "%s[EventNamespace=\"%s%s\"] %s", access, name[1] == '.' ? "\\\\.\\" : "", (char[2]){ name[0], 0 }, query);
     for (index = 0; index <= (int)strlen(line); index++) text[index] = (BYTE)line[index];
     filter->IsAlive = TRUE;
     result = ExwbemListenFar(filter, text);
@@ -182,11 +192,12 @@ static void Tell(WCHAR name, WCHAR query, LONG number)
     for (place = 0; place < LISTENERS_AT_MOST; place++) {
         WBEM_OBJECT *event = (WBEM_OBJECT *)(LONG_PTR)number;
         LISTENER *listener = &g_listeners[place];
+        g_access = listener->Access;
         if (listener->Sink != NULL && listener->Name == name && listener->Query == query) listener->Sink->Methods->Indicate(listener->Sink, 1, &event);
     }
     for (place = 0; place < FILTERS_AT_MOST; place++) {
         if (g_told[place] == 0) continue;
-        printf("%s%u%s", isAnyone ? "," : "", (unsigned)place, g_told[place] > 1 ? "!" : "");
+        printf("%s%u%s%s", isAnyone ? "," : "", (unsigned)place, (char[2]){ (char)g_accessTold[place], 0 }, g_told[place] > 1 ? "!" : "");
         isAnyone = TRUE;
     }
     puts(isAnyone ? "" : "none");

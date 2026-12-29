@@ -91,7 +91,7 @@ static HRESULT WINAPI InitInitialize(PROVIDER_INIT *self, LPWSTR user, LONG flag
 
     if (hosted->Start != NULL) return hosted->Start(hosted, user, flags, namespaceName, locale);
     if (services != NULL && hosted->Namespace == NULL) {        /* else: nothing to stand in for, or started once more */
-        result = GiveNamespace(services, &hosted->Namespace);
+        result = GiveNamespace(services, hosted->IsInsideWmi, &hosted->Namespace);
         if (EXWMI_FAILED(result)) return result;
         services = hosted->Namespace;
     }

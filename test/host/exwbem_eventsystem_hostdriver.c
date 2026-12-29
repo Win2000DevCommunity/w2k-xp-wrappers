@@ -1,8 +1,9 @@
 /*===========================================================================
   exwbem_eventsystem_hostdriver.c -- what ExWbem.dll adds to WMI's event system, on the build
-  host: queries with LIKE, filters for the events of another namespace, events with their
-  time. exwbem_eventsystem_hosttest.py builds this 32-bit, with the address and undefined
-  behaviour sanitizers, and talks to it.
+  host: queries with LIKE, filters for the events of another namespace and for those of some
+  senders only, events with their time and with a say who may get them.
+  exwbem_eventsystem_hosttest.py builds this 32-bit, with the address and undefined behaviour
+  sanitizers, and talks to it.
 
   modules/exwbem/exwbem_eventsystem.c gets in between two modules of Windows 2000's. Here is a
   model of them:
@@ -12,8 +13,8 @@
       wbemcomn.dll   the memory both use, and a parser that knows no LIKE.
   The model calls its own parts as wbemess.dll does, through the imports and the tables, so
   what the module has put there is called. The files beside it (exwbem_farevents.c,
-  exwbem_eventtime.c, exwbem_select.c) are models here, too: they say what they have been
-  asked for.
+  exwbem_eventtime.c, exwbem_eventaccess.c, exwbem_select.c) are models here, too: they say
+  what they have been asked for.
 
   One command a line, its words divided by tabs; texts as their characters' hexadecimal
   numbers. One line for an answer:
@@ -22,7 +23,17 @@
                                  table of a filter's class is missing; "three": there is one
                                  too many; "locked": its pages cannot be written. Says how
                                  many of the tables' places and of the imports have changed
-      FILTER number class text   a filter of the class 0 or 1: "ok"
+      FILTER number class text   a filter of the class 0, a program's, or 1, a permanent one's:
+                                 "ok"
+      CALLER number user         ... whose query this user has asked (1 to 31); 0: nobody: "ok"
+      PROTECT object users       only these may get the event, a bit for each user, and the
+                                 lowest for the system; -1: everybody, as at first: "ok"
+      IDENTITIES                 how many identities have been asked for, and how many of them
+                                 have not been given back
+      SENDER user                from now on the events come from this user (0: from a provider
+                                 in the service, or from WMI itself): "ok". A filter's
+                                 EventAccess is a letter for each one it takes: "bd" the users
+                                 2 and 4; "?" is no security descriptor
       READY number               its query is asked for: the text it gives and the one the
                                  parser has read, or "refused" or "memory"
       TEXT number                the same without the parser
@@ -211,7 +222,9 @@ typedef HRESULT (THISCALL *COVERING_ROUTINE)(PVOID filter, WCHAR **language, WCH
 typedef HRESULT (*INDICATE_ROUTINE)(PVOID filter, LONG count, WBEM_OBJECT **events);
 typedef PVOID   (THISCALL *DESTROY_ROUTINE)(PVOID filter, DWORD flags);
 
-typedef struct { PVOID *Table; WCHAR *Text; DWORD Class; } FILTER;
+typedef PVOID   (THISCALL *CALL_CONTEXT_ROUTINE)(PVOID filter);
+
+typedef struct { PVOID *Table; WCHAR *Text; DWORD Class; PVOID Caller; } FILTER;
 #define FILTERS_AT_MOST         200
 static FILTER g_filterObjects[FILTERS_AT_MOST];
 
@@ -269,14 +282,33 @@ static void Other(void) { abort(); }
 
 /* A table: the usual method in every place but in those of a filter's class. */
 static BYTE *g_addRef, *g_release;
+static BYTE *g_callContext;                     /* of the table that is made next */
 static PVOID *PutTable(const void *destroy, const void *covering, const void *ready, const void *indicate, const void *other)
 {
     PVOID *table = (PVOID *)g_constantsEnd;
     DWORD place;
     for (place = 0; place < TABLE_PLACES; place++)
-        table[place] = (PVOID)(place == 1 ? (const void *)g_addRef : place == 2 ? (const void *)g_release : place == 5 ? destroy : place == 8 ? covering : place == 11 ? ready : place == 16 ? indicate : other);
+        table[place] = (PVOID)(place == 1 ? (const void *)g_addRef : place == 2 ? (const void *)g_release : place == 5 ? destroy : place == 8 ? covering :
+                               place == 11 ? ready : place == 14 && g_callContext != NULL ? (const void *)g_callContext : place == 16 ? indicate : other);
     g_constantsEnd += TABLE_PLACES * sizeof(PVOID);
     return table;
+}
+
+/* GetCallContext, as Windows 2000's compiler has made it: "MOV EAX,[ECX+n]; RET", and
+   "XOR EAX,EAX; RET" in a permanent filter's class. */
+static BYTE *PutCallContext(BOOL isPermanent)
+{
+    static const BYTE nothing[] = { 0x33, 0xC0, 0xC3 };
+    BYTE *routine = g_codeEnd;
+    if (isPermanent) memcpy(routine, nothing, sizeof(nothing));
+    else {
+        routine[0] = 0x8B;
+        routine[1] = 0x81;
+        Put32(routine + 2, __builtin_offsetof(FILTER, Caller));
+        routine[6] = 0xC3;
+    }
+    g_codeEnd += ROUTINE_BYTES;
+    return routine;
 }
 
 /* A constructor puts the table into an object. */
@@ -345,9 +377,11 @@ static void MakeImage(const char *kind)
     PutConstructor(PutTable(destroy[0], nothing, ready, indicate, other));      /* their base class: no query of its own */
     g_constantsEnd += 4;
     PutTable(destroy[0], covering[0], ready, other, other);                     /* the ends of two others: nobody has it */
+    g_callContext = strcmp(kind, "other") == 0 ? other : PutCallContext(FALSE);
     g_tables[0] = PutTable(destroy[0], covering[0], ready, indicate, other);
     PutConstructor(g_tables[0]);
     g_constantsEnd += 8;
+    g_callContext = PutCallContext(TRUE);
     g_tables[1] = PutTable(destroy[1], covering[1], ready, indicate, other);
     if (strcmp(kind, "one") != 0) PutConstructor(g_tables[1]);
     g_tables[2] = PutTable(destroy[1], covering[1], ready, indicate, other);
@@ -369,6 +403,17 @@ static void CountChanges(void)
 /*---------------------------------------------------------------------------
   The files beside the module.
 ---------------------------------------------------------------------------*/
+static long g_locks;                            /* how often the module's lock is held */
+
+/* LocalAlloc'ed memory, apart from the blocks of WMI's and the module's own. */
+static PVOID LocalBlock(size_t bytes)
+{
+    PVOID block = TakeBlock(bytes);
+    if (block != NULL) memset(block, 0, bytes);
+    return block;
+}
+HANDLE LocalFree(HANDLE memory) { GiveBlock(memory); return NULL; }
+
 static WCHAR g_farTexts[FILTERS_AT_MOST][400];  /* empty: the filter does not listen in another namespace */
 static BOOL  g_isPrepared[2];
 
@@ -377,10 +422,11 @@ void ExwbemPrepareEventTime(void) { g_isPrepared[1] = TRUE; }
 
 HRESULT ExwbemListenFar(PVOID filter, LPCWSTR text)
 {
-    DWORD begin, length, query, place = (DWORD)((FILTER *)filter - g_filterObjects);
+    DWORD begin, length, query, before = 0, place = (DWORD)((FILTER *)filter - g_filterObjects);
     PVOID memory;
     if (!g_isPrepared[0]) abort();
-    if (!ExwbemSplitFarQuery(text, &begin, &length, &query)) return S_FALSE_;
+    ExwbemSplitAccess(text, &begin, &length, &before);
+    if (!ExwbemSplitFarQuery(text + before, &begin, &length, &query)) return S_FALSE_;
     memory = TakeBlock(1);                      /* the real one needs some, too */
     if (memory == NULL) return WBEM_E_OUT_OF_MEMORY_;
     GiveBlock(memory);
@@ -395,6 +441,47 @@ WBEM_OBJECT *ExwbemTimeEvent(PVOID filter, WBEM_OBJECT *event)
     g_isTimed[PlaceOf(event)] = TRUE;
     event->Methods->AddRef(event);
     return event;
+}
+
+/* Whose events a filter takes: a descriptor is a bit for each user in a block of its own. */
+static DWORD g_sender;
+
+HRESULT ExwbemReadAccess(LPCWSTR text, PVOID *access)
+{
+    DWORD *users = (DWORD *)LocalBlock(sizeof(*users));
+    *access = NULL;
+    if (users == NULL) return WBEM_E_OUT_OF_MEMORY_;
+    for (; *text >= 'a' && *text <= 'z'; text++) *users |= 1u << (*text - 'a' + 1);
+    if (*text == 0) *access = users; else LocalFree(users);
+    return *text == 0 ? S_OK_ : S_FALSE_;
+}
+BOOL ExwbemMaySend(PVOID access) { return g_sender == 0 || (*(const DWORD *)access >> g_sender & 1) != 0; }
+
+/* Who may get an object, and whose identities have been asked for. An identity is the user's
+   number and one more, so that none is NULL. */
+static DWORD g_mayGet[OBJECTS_AT_MOST];         /* 0: nobody has said so, everybody may */
+static long  g_identitiesAsked, g_identitiesHeld;
+#define IDENTITY(user)          ((HANDLE)(ULONG_PTR)((user) + 1))
+
+HANDLE ExwbemIdentityOfCall(PVOID callContext)
+{
+    if (callContext == (PVOID)31) return NULL;                          /* that cannot be found out */
+    g_identitiesAsked++;
+    g_identitiesHeld++;
+    return IDENTITY((ULONG_PTR)callContext);
+}
+BOOL CloseHandle(HANDLE handle) { if (handle == NULL) abort(); g_identitiesHeld--; return TRUE; }
+
+BOOL ExwbemIsProtected(WBEM_OBJECT *event, WMI_VALUE *descriptor)
+{
+    descriptor->Kind = VT_I4_;
+    descriptor->Number = (LONG)g_mayGet[PlaceOf(event)];
+    return descriptor->Number != 0;
+}
+BOOL ExwbemIsAllowed(const WMI_VALUE *descriptor, HANDLE identity)
+{
+    if (descriptor->Kind != VT_I4_ || g_locks != 0) abort();
+    return identity != NULL && ((DWORD)descriptor->Number >> ((ULONG_PTR)identity - 1) & 1) != 0;
 }
 
 WBEM_OBJECT *SelectAsked(const LIKE_QUERY *query, WBEM_OBJECT *object)
@@ -414,7 +501,6 @@ PVOID TlsGetValue(DWORD slot) { if (slot != 7) abort(); return g_threadsValue; }
 
 void ExwbemPrepareEventSystem(HMODULE module);
 HMODULE g_module = (HMODULE)0x5C78;
-static long g_locks;
 
 void InitializeCriticalSection(PVOID section) { memset(section, 0, 24); }
 void EnterCriticalSection(PVOID section) { (void)section; if (++g_locks > 1) abort(); }
@@ -584,6 +670,18 @@ int main(void)
             filter->Table = g_tables[filter->Class];
             filter->Text = ModelCopy(FromHex(strchr(more, '\t') + 1));
             puts("ok");
+        } else if (strcmp(line, "CALLER") == 0) {
+            filter->Caller = (PVOID)(ULONG_PTR)strtoul(more, NULL, 10);
+            puts("ok");
+        } else if (strcmp(line, "PROTECT") == 0) {
+            long users = strtol(more, NULL, 10);
+            g_mayGet[atoi(rest)] = users < 0 ? 0 : (DWORD)users | 0x80000000u;     /* a list with nobody in it is one */
+            puts("ok");
+        } else if (strcmp(line, "SENDER") == 0) {
+            g_sender = (DWORD)atoi(rest);
+            puts("ok");
+        } else if (strcmp(line, "IDENTITIES") == 0) {
+            printf("%ld\t%ld\n", g_identitiesAsked, g_identitiesHeld);
         } else if (strcmp(line, "READY") == 0 || strcmp(line, "TEXT") == 0) {
             WCHAR *text = NULL, *read = NULL;
             HRESULT result = AskFilter(filter, &text, line[0] == 'R' ? &read : NULL);

@@ -7,7 +7,7 @@ exwbem_farevents_hostdriver.c has models of the event system, of the clock and o
 namespaces, and does the module's thread's work step by step. Filters come and go by chance,
 namespaces too, and memory fails. After each step of the thread:
   * whoever has a namespace that is there, and a right query, gets each event once, and nobody
-    else gets any;
+    else gets any; the other namespace has been told whose events he takes;
   * nobody asks more often than after 5, 10, 20, 40 and then every 60 seconds, and not later;
   * nobody listens for a filter that has gone;
 and at the end nothing is left, nor after the service has ended is it called once more.
@@ -70,7 +70,7 @@ def test_by_chance(driver, chance, rounds):
         for _ in range(chance.randrange(4)):
             number, what = chance.randrange(20), chance.random()
             if what < 0.45 and number not in filters:
-                place = [chance.choice(NAMES), chance.choice(QUERIES)]
+                place = [chance.choice(NAMES), chance.choice(("", "", "w+", "x+")) + chance.choice(QUERIES)]
                 fails = chance.random() < 0.1
                 if fails:
                     call("WITHOUT-MEMORY", chance.randrange(1, 5))
@@ -103,7 +103,7 @@ def test_by_chance(driver, chance, rounds):
                 continue
             if state[2] > now:
                 continue
-            if name in exists and query != "bad":
+            if name in exists and not query.endswith("bad"):
                 state[0], state[1] = True, 0
             else:
                 state[1] = PAUSES[min(PAUSES.index(state[1]) + 1, 4)] if state[1] else PAUSES[0]
@@ -114,9 +114,10 @@ def test_by_chance(driver, chance, rounds):
         check(call("LISTENERS") == "%d\t%d" % (listening, listening), "step %d: %d listen" % (step, listening))
         for name in NAMES:
             for query in QUERIES[:2]:
-                right = [number for number in sorted(filters) if filters[number] == [name, query] and known[number][0]]
+                right = ["%d%s" % (number, filters[number][1][:-len(query)].rstrip("+")) for number in sorted(filters)
+                         if filters[number][0] == name and filters[number][1].endswith(query) and known[number][0]]
                 told += len(right)
-                check(call("EVENT", name, query, step) == (",".join(map(str, right)) or "none"), "step %d: %s are told of %s in %s" % (step, right, query, name))
+                check(call("EVENT", name, query, step) == (",".join(right) or "none"), "step %d: %s are told of %s in %s" % (step, right, query, name))
         passed = chance.choice([0, 1, 250, 4999, 5000, 7000, 30000, 60000])
         call("WAIT", passed)
         now += passed

@@ -64,7 +64,6 @@ __declspec(dllimport) ULONG      WINAPI WmiExecuteMethodW(HANDLE block, LPCWSTR 
 #define WBEM_E_FAILED_                  ((HRESULT)0x80041001L)
 #define WBEM_E_ACCESS_DENIED_           ((HRESULT)0x80041003L)
 #define WBEM_E_NOT_AVAILABLE_           ((HRESULT)0x80041009L)
-#define WBEM_E_INVALID_OBJECT_          ((HRESULT)0x8004100FL)
 #define WBEM_E_INVALID_CLASS_           ((HRESULT)0x80041010L)
 #define WBEM_E_INVALID_OPERATION_       ((HRESULT)0x80041016L)
 #define WBEM_E_READ_ONLY_               ((HRESULT)0x80041023L)

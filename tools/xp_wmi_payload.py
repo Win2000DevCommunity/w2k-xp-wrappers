@@ -15,7 +15,9 @@ for Windows 2000's MOF compiler:
 
   * a provider's registration loses the property that says in which of Windows
     XP's host processes it runs (HostingModel): Windows 2000's class for
-    registrations has no such property;
+    registrations has no such property. One that says that a program gives the
+    events itself ("Decoupled:Com") gets the class ExCompat gives those of other
+    programs (modules/excompat/exc_mofrender.c), which has it;
   * from cimwin32.mof, the largest one, it takes the classes Windows 2000 does
     not have and those that have more properties or methods on Windows XP
     (CLASSES_OF_CIMWIN32), and gives them to a provider under a name of its own,
@@ -24,7 +26,8 @@ for Windows 2000's MOF compiler:
   * the files of the event consumers name no namespace: Windows XP's subscrpt.mof
     puts them into root\\subscription, where a filter names the namespace its
     events come from. A filter written for Windows 2000 names none and lies where
-    its events are, so the consumers go into root\\cimv2, too;
+    its events are, so the consumers go into root\\cimv2, too -- but not those
+    that work with what else is in root\\subscription (CORRELATION_CLASS_FILES);
   * it writes two files of its own with which the uninstaller deletes the classes
     Windows 2000 does not have: remove.mof, and remove-consumers.mof for the two
     consumers whose programs are Windows 2000's own -- those go on working without
@@ -46,12 +49,23 @@ The files (a provider's DLL and its classes):
                     event log, or start a program
     CmdEvTgProv.dll the same for an event of the event log: start a program
                     through the Task Scheduler (CmdTriggerConsumer)
+    trnsprov.dll    objects that live in memory, with properties that count down and
+                    tell when they are at 0, or are the average of another one over
+                    time (MSFT_TransientStateBase)
+    updprov.dll     the consumer that writes, changes and deletes objects when an
+                    event comes, with statements like those of SQL
+                    (MSFT_UpdatingConsumer)
+    tmplprov.dll    objects made after a template (MSFT_TemplateBase)
+    fwdprov.dll     the consumer that sends an event to other computers
+                    (MSFT_ForwardingConsumer, fconprov.mof), and what makes an event
+                    of it there (MSFT_ForwardedEvent, fevprov.mof)
     msinfo.dll      Win32_PnPSignedDriver: each device's driver, its version, its
                     date, who made it and who signed it (whqlprov.mof)
     framedyn.dll, provthrd.dll   the libraries they share, in the versions they
                     were built with
     pdh.dll         where evntrprv.dll finds those logs: Windows 2000's own has
                     not these functions
+    wmimsg.dll      how fwdprov.dll's two parts talk to each other over the network
 
 Classes without a DLL of Windows XP's:
 
@@ -138,15 +152,23 @@ CLASSES_WITH_ANOTHER_SUPERCLASS = ("Win32_PortableBattery",)
 SUBSCRIPTIONS = "root\\subscription"
 WINDOWS_NAMESPACE = "root\\cimv2"
 CONSUMER_NAMESPACES = (SUBSCRIPTIONS, WINDOWS_NAMESPACE)
+# Consumers and classes of Windows XP's for working with many events, which are in the
+# first of them only.
+CORRELATION_CLASS_FILES = ("updprov.mof", "fconprov.mof", "trnsprov.mof", "tmplprov.mof")
 REMOVAL_FILE = "remove.mof"
 CONSUMER_REMOVAL_FILE = "remove-consumers.mof"
 CONSUMERS_OF_WINDOWS_2000 = ("scrcons.mof", "smtpcons.mof")
 
 # A provider's DLL and its class file have the same name, but for these.
 PROVIDERS = ("cimwin32", "wmipcima", "wmipdskq", "wmipicmp", "wmipiprt", "wmipjobj", "wmipsess", "wmitimep",
-             "krnlprov", "wbemcons", "evntrprv")
-CLASS_FILES_ALONE = ("scrcons.mof", "smtpcons.mof", "wscenter.mof", "whqlprov.mof")
-LIBRARIES = ("framedyn.dll", "provthrd.dll", "wbemdisp.dll")
+             "krnlprov", "wbemcons", "evntrprv", "updprov", "trnsprov", "tmplprov")
+CLASS_FILES_ALONE = ("scrcons.mof", "smtpcons.mof", "wscenter.mof", "whqlprov.mof", "fconprov.mof", "fevprov.mof")
+LIBRARIES = ("framedyn.dll", "provthrd.dll", "wbemdisp.dll", "fwdprov.dll", "wmimsg.dll")
+
+# Where ExCompat's rendering of a program's class file is, and what it calls the class
+# for a registration with Windows XP's properties.
+RENDERING_SOURCE = os.path.join(REPOSITORY, "modules", "excompat", "exc_mofrender.c")
+DECOUPLED_CLASS = "ExWrapper_XpProvider"
 
 # The files whose name on the CD is not their own name's first eight letters, or
 # which Windows XP keeps elsewhere: (where, seen from system32; compressed name on
@@ -198,9 +220,22 @@ def payload_table():
     return tuple(("wbem/" + name, compressed_name(name), check) for name, check in names) + OTHER_FILES
 
 
+def text_in_rendering(name):
+    """A text the rendering has: a C string, perhaps in several lines."""
+    with open(RENDERING_SOURCE, encoding="utf-8") as source:
+        text = re.search(r'\b%s\[\]\s*=((?:\s*"(?:[^"\\]|\\.)*")+)\s*;' % name, source.read())
+    if text is None:
+        raise PayloadError("%s has no %s" % (RENDERING_SOURCE, name))
+    return "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', text.group(1))).replace('\\"', '"')
+
+
 def prepared_registration(statement):
     """A provider's registration for Windows 2000's MOF compiler."""
-    return mof_statements.without_property(statement.text, "HostingModel")
+    if not re.search(r'\bHostingModel\s*=\s*"Decoupled:', statement.text, re.IGNORECASE):
+        return mof_statements.without_property(statement.text, "HostingModel")
+    text = re.sub(r"(?i)\b__Win32Provider\b", DECOUPLED_CLASS, statement.text, count=1)
+    text = re.sub(r'(?i)\bCLSID\s*=\s*"[^"]*"', 'CLSID = "%s"' % text_in_rendering("kHostClassId"), text, count=1)
+    return "%s\n\n%s" % (text_in_rendering("kXpProviderClass").strip(), text)
 
 
 def provider_name(statement):
@@ -288,11 +323,11 @@ def namespace_pragma(namespace):
     return '#pragma namespace("%s")' % ("\\\\.\\" + namespace).replace("\\", "\\\\")
 
 
-def prepare_consumers(text):
+def prepare_consumers(text, namespaces=CONSUMER_NAMESPACES):
     """An event consumer's file: first the class with its provider, in no namespace;
     then, in a namespace of the language below the same one, the class with its
     texts; and then, perhaps, something in a namespace the file names. The first two
-    go into each of CONSUMER_NAMESPACES."""
+    go into each of the namespaces."""
     neutral, of_language, elsewhere, language = [], [], [], None
     part = neutral
     for statement in mof_statements.parse(text):
@@ -312,13 +347,18 @@ def prepare_consumers(text):
         raise PayloadError("an event consumer's file has no classes in the media's language")
     parts = ["#pragma classflags(64)", namespace_pragma("root"),
              'instance of __Namespace\n{\n  Name = "%s";\n};' % SUBSCRIPTIONS.split("\\")[-1]]
-    for number, namespace in enumerate(CONSUMER_NAMESPACES):
+    for number, namespace in enumerate(namespaces):
         parts.append(namespace_pragma(namespace))
         # an alias ("$P1") may stand for one instance of a file only
         parts += [re.sub(r"(\$\w+)", r"\g<1>In%d" % number, statement) for statement in neutral]
         parts.append(namespace_pragma(namespace + "\\" + language))
         parts += of_language
     return "\n\n".join(parts + elsewhere) + "\n"
+
+
+def prepare_correlation(text):
+    """... and one that is only where Windows XP has it."""
+    return prepare_consumers(text, (SUBSCRIPTIONS,))
 
 
 def classes_by_namespace(text):
@@ -384,6 +424,7 @@ def prepare(files):
 
 SPECIAL_CLASS_FILES = {"cimwin32.mof": prepare_cimwin32, "wbemcons.mof": prepare_consumers,
                        "scrcons.mof": prepare_consumers, "smtpcons.mof": prepare_consumers}
+SPECIAL_CLASS_FILES.update({name: prepare_correlation for name in CORRELATION_CLASS_FILES})
 
 
 def main(arguments):

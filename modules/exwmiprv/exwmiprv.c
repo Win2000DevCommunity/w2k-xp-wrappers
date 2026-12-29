@@ -37,11 +37,13 @@
   WHICH PROVIDERS
   ---------------
   HKEY_LOCAL_MACHINE\SOFTWARE\ExWrapper\WmiProviders has one key for each, named
-  after the class the service asks for ("{...}"), with two values:
+  after the class the service asks for ("{...}"), with two values or three:
       Module      REG_SZ or REG_EXPAND_SZ   the provider's DLL; a provider without
                                             it is this program's own
                                             (exwmiprv_drivers.c)
       Provider    REG_SZ                    the provider's own class in it
+      HostingModel  REG_SZ                  "WmiCore": Windows XP runs it in WMI's service
+                                            itself (exwmiprv_insidewmi.c)
   The installer writes them and the classes' registrations (exwrapsetup.c).
 
   WHO MAY ASK
@@ -61,6 +63,7 @@
                       providers again (exwmiprv_revive.c)
 ===========================================================================*/
 #include "exwmiprv.h"
+#include "../exwbem/exwbem_wider.h"
 #include "exwmihostnote.h"
 
 #define COINIT_MULTITHREADED_           0x0u
@@ -150,6 +153,7 @@ typedef struct _PROVIDER {
     COM_CLASS_FACTORY    Factory;               /* this program's, for the class the service asks for */
     EXWMI_GUID           AskedClass, OwnClass;
     WCHAR                ModulePath[PATH_CHARACTERS];
+    BOOL                 IsInsideWmi;           /* on Windows XP it runs in WMI's service              */
     DWORD                Registration;          /* CoRegisterClassObject's cookie                      */
     DLL_GET_CLASS_OBJECT GetClassObject;        /* a DLL's: NULL until the first request               */
     DLL_CAN_UNLOAD_NOW   CanUnloadNow;
@@ -171,7 +175,7 @@ static HRESULT LoadProvider(PROVIDER *provider)
         if (module == NULL) {
             result = HRESULT_OF_ERROR(GetLastError());
         } else {
-            PrepareProviderModule(module);
+            PrepareLibrary(module, provider->IsInsideWmi ? LIBRARY_INSIDE_WMI : LIBRARY_OF_A_PROVIDER);
             provider->CanUnloadNow = (DLL_CAN_UNLOAD_NOW)GetProcAddress(module, "DllCanUnloadNow");
             provider->GetClassObject = (DLL_GET_CLASS_OBJECT)GetProcAddress(module, "DllGetClassObject");
             if (provider->GetClassObject == NULL) result = CLASS_E_CLASSNOTAVAILABLE_;
@@ -179,6 +183,28 @@ static HRESULT LoadProvider(PROVIDER *provider)
     }
     LeaveCriticalSection(g_loading);
     return result;
+}
+
+/* A new object of a provider's own class. */
+static HRESULT MakeFrom(PROVIDER *provider, const EXWMI_GUID *interfaceId, PVOID *object)
+{
+    COM_CLASS_FACTORY *factory;
+    HRESULT result = LoadProvider(provider);
+    if (EXWMI_FAILED(result)) return result;
+    result = provider->GetClassObject(&provider->OwnClass, &kIidClassFactory, (PVOID *)&factory);
+    if (EXWMI_FAILED(result)) return result;
+    result = factory->Methods->CreateInstance(factory, NULL, interfaceId, object);
+    factory->Methods->Release(factory);
+    return result;
+}
+
+HRESULT MakeProviderHere(const EXWMI_GUID *classId, const EXWMI_GUID *interfaceId, PVOID *object)
+{
+    DWORD index;
+    for (index = 0; index < g_providerCount; index++)
+        if (g_providers[index].ModulePath[0] != 0 && ExWmiSameGuid(classId, &g_providers[index].AskedClass))
+            return MakeFrom(&g_providers[index], interfaceId, object);
+    return REGDB_E_CLASSNOTREG_;
 }
 
 /* Whether the caller of the call under way is the system or an administrator. */
@@ -224,8 +250,6 @@ static ULONG WINAPI FactoryRelease(COM_CLASS_FACTORY *self) { (void)self; return
 
 static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *self, COM_UNKNOWN *outer, const EXWMI_GUID *interfaceId, PVOID *object)
 {
-    PROVIDER *provider = (PROVIDER *)self;
-    COM_CLASS_FACTORY *factory = NULL;
     COM_UNKNOWN *made = NULL, *given = NULL;
     HRESULT result;
 
@@ -235,17 +259,13 @@ static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *self, COM_UNKNOWN
     if (!CallerMayAsk()) return E_ACCESSDENIED_;
     InterlockedIncrement(&g_serverLocks);               /* the program stays until the provider counts itself */
     InterlockedIncrement(&g_requests);
-    result = LoadProvider(provider);
-    if (!EXWMI_FAILED(result)) result = provider->GetClassObject(&provider->OwnClass, &kIidClassFactory, (PVOID *)&factory);
-    if (!EXWMI_FAILED(result)) {
-        result = factory->Methods->CreateInstance(factory, NULL, &kIidUnknown, (PVOID *)&made);
-        factory->Methods->Release(factory);
-    }
+    result = MakeFrom((PROVIDER *)self, &kIidUnknown, (PVOID *)&made);
     if (!EXWMI_FAILED(result)) {
         result = WrapProvider(made, &kIidUnknown, (PVOID *)&given);
         made->Methods->Release(made);
     }
     if (!EXWMI_FAILED(result)) {
+        ((HOSTED_PROVIDER *)given)->IsInsideWmi = ((PROVIDER *)self)->IsInsideWmi;
         RememberGiven((HOSTED_PROVIDER *)given);
         result = given->Methods->QueryInterface(given, interfaceId, object);
         given->Methods->Release(given);
@@ -291,7 +311,7 @@ static BOOL ReadText(HKEY key, LPCWSTR name, WCHAR *text, DWORD characters)
 
 static void ReadProviders(void)
 {
-    WCHAR askedClass[CLASS_TEXT_CHARACTERS], ownClass[CLASS_TEXT_CHARACTERS];
+    WCHAR askedClass[CLASS_TEXT_CHARACTERS], ownClass[CLASS_TEXT_CHARACTERS], hostingModel[CLASS_TEXT_CHARACTERS];
     HKEY list, entry;
     DWORD index, length;
 
@@ -302,6 +322,7 @@ static void ReadProviders(void)
         if (RegEnumKeyExW(list, index, askedClass, &length, NULL, NULL, NULL, NULL) != 0) break;
         if (RegOpenKeyExW(list, askedClass, 0, KEY_READ_, &entry) != 0) continue;
         provider->GetClassObject = ReadText(entry, L"Module", provider->ModulePath, PATH_CHARACTERS) ? NULL : GetOwnProviderClass;
+        provider->IsInsideWmi = ReadText(entry, L"HostingModel", hostingModel, CLASS_TEXT_CHARACTERS) && ExWmiSameName(hostingModel, L"WmiCore");
         if (ReadText(entry, L"Provider", ownClass, CLASS_TEXT_CHARACTERS) &&
             !EXWMI_FAILED(CLSIDFromString(askedClass, &provider->AskedClass)) &&
             !EXWMI_FAILED(CLSIDFromString(ownClass, &provider->OwnClass))) {
@@ -436,6 +457,7 @@ static HRESULT ServeProviders(void)
     PrepareGivenProviders();
     PrepareToTeachObjects();
     PrepareDecoupledProviders();
+    ExwbemPrepareEventClasses();
     ReadProviders();
     for (index = 0; index < g_providerCount; index++) {
         PROVIDER *provider = &g_providers[index];

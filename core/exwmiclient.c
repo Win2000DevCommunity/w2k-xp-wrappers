@@ -211,3 +211,22 @@ BSTR ExWmiNamespaceOf(LPCWSTR path)
     for (at = name; at != NULL && *at != 0; at++) if (*at == '/') *at = '\\';
     return name;
 }
+
+/*---------------------------------------------------------------------------
+  Calls to other processes.
+---------------------------------------------------------------------------*/
+BOOL ExWmiIsProcessGone(HRESULT result)
+{
+    static const HRESULT kProcessIsGone[] = {
+        (HRESULT)0x800706BAL,                   /* RPC_S_SERVER_UNAVAILABLE   */
+        (HRESULT)0x800706BEL,                   /* RPC_S_CALL_FAILED          */
+        (HRESULT)0x800706BFL,                   /* RPC_S_CALL_FAILED_DNE      */
+        (HRESULT)0x80010007L,                   /* RPC_E_SERVER_DIED          */
+        (HRESULT)0x80010012L,                   /* RPC_E_SERVER_DIED_DNE      */
+        RPC_E_DISCONNECTED_
+    };
+    DWORD index;
+    for (index = 0; index < sizeof(kProcessIsGone) / sizeof(kProcessIsGone[0]); index++)
+        if (result == kProcessIsGone[index]) return TRUE;
+    return FALSE;
+}

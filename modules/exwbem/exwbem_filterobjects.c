@@ -19,11 +19,9 @@
   In the proxy of a namespace, in the program (exwbem_namespace.c, exwbem_answers.c):
     - What the service gives for this class, the class or a filter, gets the two properties
       (exwbem_wider.c).
-    - A filter the program writes becomes one of the service's class; its EventNamespace goes
-      with the query (exwbem_subscription.h).
-  EventAccess says, in Windows XP, whose events a filter takes: every event has a security
-  descriptor there. Windows 2000's events have none, so a filter with it is refused
-  (WBEM_E_NOT_SUPPORTED) and does not take events it should not.
+    - A filter the program writes becomes one of the service's class; the two go with the
+      query (exwbem_subscription.h). As on Windows XP, nobody looks at an EventAccess when it
+      is written: a filter gets no events when it is no security descriptor.
   A service on another computer may be Windows XP's: its class has the properties already,
   and everything goes as it is.
 ===========================================================================*/
@@ -65,22 +63,32 @@ static BOOL IsOfFilterClass(WBEM_OBJECT *object)
   From the service to the program.
 ---------------------------------------------------------------------------*/
 
-/* The namespace out of the query and into its own property. */
+/* The two properties out of the query and into their own places; all of it or, without
+   memory, nothing. */
 static void SplitQuery(WBEM_OBJECT *filter)
 {
-    BSTR text = ExWmiText(filter, kQuery), namespaceName = NULL, query = NULL;
-    DWORD begin, length, queryBegin;
-    if (text != NULL && ExwbemSplitFarQuery(text, &begin, &length, &queryBegin)) {
-        namespaceName = SysAllocStringLen(text + begin, length);
-        query = SysAllocString(text + queryBegin);
-    } else if (text != NULL && ExwbemIsNearQuery(text, &length)) {
+    BSTR text = ExWmiText(filter, kQuery), access = NULL, namespaceName = NULL, query = NULL;
+    DWORD begin, length, rest = 0, queryBegin;
+    BOOL hasAccess, hasNamespace = TRUE;
+    if (text == NULL) return;
+    hasAccess = ExwbemSplitAccess(text, &begin, &length, &rest);
+    if (hasAccess) access = SysAllocStringLen(text + begin, length);
+    if (ExwbemSplitFarQuery(text + rest, &begin, &length, &queryBegin)) {
+        namespaceName = SysAllocStringLen(text + rest + begin, length);
+        query = SysAllocString(text + rest + queryBegin);
+    } else if (ExwbemIsNearQuery(text + rest, &length)) {
         namespaceName = ExWmiText(filter, L"__NAMESPACE");
-        query = SysAllocStringLen(text, length);
+        query = SysAllocStringLen(text + rest, length);
+    } else {
+        hasNamespace = FALSE;
+        if (hasAccess) query = SysAllocString(text + rest);
     }
-    if (namespaceName != NULL && query != NULL && EXWMI_SUCCEEDED(ExWmiPutText(filter, kEventNamespace, namespaceName)))
+    if (query != NULL && (!hasAccess || (access != NULL && EXWMI_SUCCEEDED(ExWmiPutText(filter, kEventAccess, access)))) &&
+        (!hasNamespace || (namespaceName != NULL && EXWMI_SUCCEEDED(ExWmiPutText(filter, kEventNamespace, namespaceName)))))
         ExWmiPutText(filter, kQuery, query);
     SysFreeString(query);
     SysFreeString(namespaceName);
+    SysFreeString(access);
     SysFreeString(text);
 }
 
@@ -135,36 +143,50 @@ static HRESULT PutQuery(WBEM_OBJECT *filter, const LPCWSTR *parts, DWORD count)
     return result;
 }
 
-/* `isOwn`: it is the one the filter lies in. */
-static HRESULT PutNamespaceIntoQuery(WBEM_OBJECT *filter, LPCWSTR eventNamespace, BOOL isOwn)
+/* NULL: the filter does not say it. `isOwn`: the namespace is the one the filter lies in. */
+static HRESULT PutIntoQuery(WBEM_OBJECT *filter, LPCWSTR eventAccess, LPCWSTR eventNamespace, BOOL isOwn)
 {
     BSTR query = ExWmiText(filter, kQuery);
-    LPCWSTR near[2] = { query, NEAR_QUERY_END }, far[4] = { FAR_QUERY_BEGIN, eventNamespace, FAR_QUERY_MIDDLE, query };
+    LPCWSTR parts[8];
+    DWORD count = 0;
     HRESULT result;
     if (query == NULL) return S_OK_;                                    /* the service says what it thinks of that */
-    if (ExWmiHasWord(eventNamespace, L"\"")) result = WBEM_E_INVALID_NAMESPACE_;
-    else result = isOwn ? PutQuery(filter, near, 2) : PutQuery(filter, far, 4);
+    if (eventAccess != NULL) {
+        parts[count++] = ACCESS_BEGIN;
+        parts[count++] = eventAccess;
+        parts[count++] = KEPT_PROPERTY_END;
+    }
+    if (eventNamespace != NULL && !isOwn) {
+        parts[count++] = FAR_QUERY_BEGIN;
+        parts[count++] = eventNamespace;
+        parts[count++] = KEPT_PROPERTY_END;
+    }
+    parts[count++] = query;
+    if (eventNamespace != NULL && isOwn) parts[count++] = NEAR_QUERY_END;
+    if (eventNamespace != NULL && ExWmiHasWord(eventNamespace, L"\"")) result = WBEM_E_INVALID_NAMESPACE_;
+    else if (eventAccess != NULL && ExWmiHasWord(eventAccess, L"\"")) result = WBEM_E_INVALID_PARAMETER_;
+    else result = PutQuery(filter, parts, count);
     SysFreeString(query);
     return result;
 }
 
 /* A filter of `class`, the service's own, for `filter`, the program's. */
-static HRESULT MakeStored(WBEM_OBJECT *class, WBEM_OBJECT *filter, LPCWSTR eventNamespace, WBEM_OBJECT **stored)
+static HRESULT MakeStored(WBEM_OBJECT *class, WBEM_OBJECT *filter, WBEM_OBJECT **stored)
 {
+    BSTR eventNamespace = ExWmiText(filter, kEventNamespace), eventAccess = ExWmiText(filter, kEventAccess);
+    BSTR own = ExWmiText(class, L"__NAMESPACE"), wanted = NULL;
+    BOOL hasNamespace = eventNamespace != NULL && eventNamespace[0] != 0;
     HRESULT result = class->Methods->SpawnInstance(class, 0, stored);
-    if (EXWMI_FAILED(result)) {
-        *stored = NULL;
-        return result;
-    }
-    result = CopyValues(filter, *stored);
-    if (EXWMI_SUCCEEDED(result) && eventNamespace != NULL && eventNamespace[0] != 0) {
-        BSTR own = ExWmiText(class, L"__NAMESPACE"), wanted = ExWmiNamespaceOf(eventNamespace);         /* without a computer's name */
-        if (wanted == NULL) result = WBEM_E_OUT_OF_MEMORY_;
-        else result = PutNamespaceIntoQuery(*stored, eventNamespace, own != NULL && ExWmiSameName(wanted, own));
-        SysFreeString(wanted);
-        SysFreeString(own);
-    }
-    if (EXWMI_FAILED(result)) {
+    if (EXWMI_FAILED(result)) *stored = NULL;
+    else result = CopyValues(filter, *stored);
+    if (EXWMI_SUCCEEDED(result) && hasNamespace && (wanted = ExWmiNamespaceOf(eventNamespace)) == NULL) result = WBEM_E_OUT_OF_MEMORY_;     /* without a computer's name */
+    if (EXWMI_SUCCEEDED(result) && (hasNamespace || eventAccess != NULL))
+        result = PutIntoQuery(*stored, eventAccess, hasNamespace ? eventNamespace : NULL, wanted != NULL && own != NULL && ExWmiSameName(wanted, own));
+    SysFreeString(wanted);
+    SysFreeString(own);
+    SysFreeString(eventAccess);
+    SysFreeString(eventNamespace);
+    if (EXWMI_FAILED(result) && *stored != NULL) {
         (*stored)->Methods->Release(*stored);
         *stored = NULL;
     }
@@ -174,7 +196,7 @@ static HRESULT MakeStored(WBEM_OBJECT *class, WBEM_OBJECT *filter, LPCWSTR event
 HRESULT ExwbemStoredFilter(WBEM_SERVICES *services, WBEM_OBJECT *object, WBEM_OBJECT **stored)
 {
     WBEM_OBJECT *class = NULL;
-    BSTR path, eventNamespace, eventAccess;
+    BSTR path;
     HRESULT result;
     *stored = NULL;
     if (object == NULL || !ExwbemIsWide(object, kFiltersProperties) || !IsOfFilterClass(object)) return S_FALSE_;
@@ -183,14 +205,7 @@ HRESULT ExwbemStoredFilter(WBEM_SERVICES *services, WBEM_OBJECT *object, WBEM_OB
     result = services->Methods->GetObject(services, path, 0, NULL, (PVOID *)&class, NULL);
     SysFreeString(path);
     if (EXWMI_FAILED(result)) return result;
-    if (ExwbemIsWide(class, kFiltersProperties)) result = S_FALSE_;     /* Windows XP's service */
-    else {
-        eventNamespace = ExWmiText(object, kEventNamespace);
-        eventAccess = ExWmiText(object, kEventAccess);
-        result = eventAccess != NULL && eventAccess[0] != 0 ? WBEM_E_NOT_SUPPORTED_ : MakeStored(class, object, eventNamespace, stored);
-        SysFreeString(eventAccess);
-        SysFreeString(eventNamespace);
-    }
+    result = ExwbemIsWide(class, kFiltersProperties) ? S_FALSE_ /* Windows XP's service */ : MakeStored(class, object, stored);
     class->Methods->Release(class);
     return result;
 }

@@ -40,6 +40,24 @@
 #define EXWMI_CLSID_DECOUPLED_PROVIDER  { 0x54D8502C, 0x527D, 0x43F7, { 0xA5, 0x06, 0xA9, 0xDA, 0x07, 0x5E, 0x22, 0x9C } }
 #define DECOUPLED_PROVIDER_CLASS_TEXT   L"{54D8502C-527D-43F7-A506-A9DA075E229C}"
 
+/* What a program registers its provider with: IWbemDecoupledBasicEventProvider, for one that
+   gives events and has no object of its own for them. IWbemDecoupledRegistrar is the first two
+   methods of it. */
+typedef struct _DECOUPLED_EVENTS DECOUPLED_EVENTS;
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(DECOUPLED_EVENTS);
+    HRESULT (WINAPI *Register)(DECOUPLED_EVENTS *self, LONG flags, PVOID context, LPCWSTR user, LPCWSTR locale, LPCWSTR scope,
+                               LPCWSTR registration, COM_UNKNOWN *provider);
+    HRESULT (WINAPI *UnRegister)(DECOUPLED_EVENTS *self);
+    HRESULT (WINAPI *GetSink)(DECOUPLED_EVENTS *self, LONG flags, PVOID context, WBEM_OBJECT_SINK **sink);
+    HRESULT (WINAPI *GetService)(DECOUPLED_EVENTS *self, LONG flags, PVOID context, WBEM_SERVICES **services);
+} DECOUPLED_EVENTS_METHODS;
+struct _DECOUPLED_EVENTS { const DECOUPLED_EVENTS_METHODS *Methods; };
+#define EXWMI_IID_DECOUPLED_REGISTRAR   { 0x1005CBCF, 0xE64F, 0x4646, { 0xBC, 0xD3, 0x3A, 0x08, 0x9D, 0x8A, 0x84, 0xB4 } }
+#define EXWMI_IID_DECOUPLED_EVENTS      { 0x86336D20, 0xCA11, 0x4786, { 0x9E, 0xF1, 0xBC, 0x8A, 0x94, 0x6B, 0x42, 0xFC } }
+#define EXWMI_CLSID_DECOUPLED_REGISTRAR { 0x4CFC7932, 0x0F9D, 0x4BEF, { 0x9C, 0x32, 0x8E, 0xA2, 0xA6, 0xB5, 0x6F, 0xCB } }
+#define EXWMI_CLSID_DECOUPLED_EVENTS    { 0xF5F75737, 0x2843, 0x4F22, { 0x93, 0x3D, 0xC7, 0x6A, 0x97, 0xCD, 0xA6, 0x2F } }
+
 /* Windows XP's results. */
 #define WBEM_E_FAILED_                  ((HRESULT)0x80041001L)
 #define WBEM_E_ACCESS_DENIED_           ((HRESULT)0x80041003L)

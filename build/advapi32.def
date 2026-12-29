@@ -91,6 +91,7 @@ RegDeleteKeyW@8
 SetSecurityDescriptorControl@12
 SetSecurityDescriptorSacl@16
 GetSecurityDescriptorLength@4
+IsValidSecurityDescriptor@4
 MakeSelfRelativeSD@12
 GetSecurityDescriptorControl@12
 GetSecurityDescriptorOwner@12

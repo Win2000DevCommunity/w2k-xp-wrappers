@@ -3,7 +3,7 @@
                           inside the service: queries with Windows XP's LIKE, also those of
                           permanent subscriptions, of events that are counted and of
                           programs on other computers; filters for the events of another
-                          namespace; events with their time.
+                          namespace; events with their time; events not everybody may get.
 
   WHY
   ---
@@ -11,19 +11,21 @@
   permanent subscription is asked by nobody: its __EventFilter lies in WMI's database, and
   the event system of the service (wbemess.dll) goes by the query in it. Windows 2000's
   refuses one with LIKE. The same is true of "GROUP WITHIN": there the event system counts.
-  Two things more that Windows XP's events and filters have can only be done here: an event's
-  TIME_CREATED (exwbem_eventtime.c), and a filter's EventNamespace (exwbem_farevents.c).
+  Four things more that Windows XP's events and filters have can only be done here: an event's
+  TIME_CREATED (exwbem_eventtime.c) and SECURITY_DESCRIPTOR, a filter's EventAccess
+  (both exwbem_eventaccess.c) and its EventNamespace (exwbem_farevents.c).
 
   WHAT WINDOWS 2000 DOES (wbemess.dll 1.50.1085.100, read with its symbols)
   --------------------------------------------------------------------------
   Every query is an object of CPermanentFilter or CTempFilter, both made from
   CGenericFilter. Wherever its text is looked at, QL1_Parser of wbemcomn.dll takes it apart.
-  Two of the object's virtual methods matter here:
+  Three of the object's virtual methods matter here:
       GetCoveringQuery   gives the query, as text and taken apart. With it the event system
                          tells the sources of events what is wanted, and looks at an event
                          itself where a source has not;
       NonFilterIndicate  gets the events that meet the query. From here they go to the
-                         counting or to the consumers, with the properties asked for.
+                         counting or to the consumers, with the properties asked for;
+      GetCallContext     gives the call a program has asked the query with.
 
   HOW IT IS DONE HERE
   -------------------
@@ -33,9 +35,11 @@
     - The parser gets for a query with LIKE the one exwbem_query.c makes of it: every event
       that meets the query meets that one, and what Windows XP refuses is still refused.
       (wbemess.dll's imports of the parser, and of the conditions that are made from a text.)
-    - GetCoveringQuery gives that text, and the query with LIKE is kept with the filter.
-      For the events of another namespace it gives one that no event meets.
-    - NonFilterIndicate passes on the events that meet the query with LIKE, and to a filter
+    - GetCoveringQuery gives that text, and the query with LIKE is kept with the filter, as is
+      whose events it takes. For the events of another namespace it gives one that no event
+      meets.
+    - NonFilterIndicate passes on the events that meet the query with LIKE, that come from
+      somebody the filter takes events from, and that the one who asks may get; to a filter
       that asks for all properties ("SELECT *") events with their time.
   The methods are changed in the tables of the two classes. A table is recognised by what its
   methods call, by the names of wbemcomn.dll's functions; unless there are exactly two, nothing
@@ -49,6 +53,7 @@ __declspec(dllimport) void    WINAPI InitializeCriticalSection(PVOID section);
 __declspec(dllimport) void    WINAPI EnterCriticalSection(PVOID section);
 __declspec(dllimport) void    WINAPI LeaveCriticalSection(PVOID section);
 __declspec(dllimport) BSTR    WINAPI SysAllocString(LPCWSTR text);
+__declspec(dllimport) BSTR    WINAPI SysAllocStringLen(LPCWSTR text, UINT length);
 __declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
 __declspec(dllimport) PVOID   WINAPI GetProcAddress(HMODULE module, LPCSTR name);
@@ -58,6 +63,9 @@ __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *value, L
 __declspec(dllimport) DWORD   WINAPI TlsAlloc(void);
 __declspec(dllimport) BOOL    WINAPI TlsSetValue(DWORD slot, PVOID value);
 __declspec(dllimport) PVOID   WINAPI TlsGetValue(DWORD slot);
+__declspec(dllimport) HRESULT WINAPI VariantClear(WMI_VALUE *value);
+__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) HANDLE  WINAPI LocalFree(HANDLE memory);
 
 #define THISCALL                __attribute__((thiscall))       /* a C++ method: the object in ECX */
 #define PARSERS_LIBRARY         "wbemcomn.dll"
@@ -106,6 +114,8 @@ typedef struct _FILTER_NOTE {
     LIKE_QUERY          *Query;                                 /* NULL: one without LIKE */
     BOOL                 WantsAll;                              /* "SELECT *": the others' properties are taken out
                                                                    by their places in the class behind this module */
+    PVOID                Access;                                /* whose events it takes; NULL: everybody's */
+    HANDLE               Identity;                              /* who asks; NULL as long as it did not matter */
     struct _FILTER_NOTE *Next;
 } FILTER_NOTE;
 
@@ -153,20 +163,44 @@ static void ForgetSource(PVOID parser)
     ExwbemFree(source);
 }
 
+/* Whose events a filter with this text takes, for the caller to free with LocalFree; NULL: it
+   does not say it. `rest`: where the text goes on behind that. S_FALSE_: what it says is no
+   security descriptor, and the filter takes nobody's. */
+static HRESULT TakeAccess(LPCWSTR text, DWORD *rest, PVOID *access)
+{
+    DWORD begin, length;
+    BSTR written;
+    HRESULT result;
+    *rest = 0;
+    *access = NULL;
+    if (!ExwbemSplitAccess(text, &begin, &length, rest) || length == 0) return S_OK_;
+    written = SysAllocStringLen(text + begin, length);
+    if (written == NULL) return WBEM_E_OUT_OF_MEMORY_;
+    result = ExwbemReadAccess(written, access);
+    SysFreeString(written);
+    return result;
+}
+
 /* What the service is to read for a filter's or a program's text, the caller's to free;
-   S_FALSE_: the text as it is. A filter that waits for the events of another namespace is
-   looked at with its real query when it is written, and with one no event meets when it is
-   switched on. */
+   S_FALSE_: the text as it is. A filter is looked at with its real query when it is written.
+   When it is switched on, one that waits for the events of another namespace, or takes
+   nobody's, has a query no event meets. */
 static HRESULT TextForTheService(LPCWSTR text, BSTR *forTheService)
 {
-    DWORD begin, length, queryBegin;
-    BOOL isFar = ExwbemSplitFarQuery(text, &begin, &length, &queryBegin);
-    LPCWSTR own = !isFar ? text : TlsGetValue(g_switchingOnSlot) != NULL ? kNoEvents : text + queryBegin;
+    DWORD begin, length, rest, queryBegin = 0;
+    PVOID access;
     LIKE_QUERY *query;
-    HRESULT result = QueryWithoutLike(own, &query, forTheService);
+    BOOL isFar;
+    HRESULT result = TakeAccess(text, &rest, &access);
+    if (EXWMI_FAILED(result)) return result;
+    if (access != NULL) LocalFree(access);
+    isFar = ExwbemSplitFarQuery(text + rest, &begin, &length, &queryBegin);
+    if (isFar) rest += queryBegin;
+    text = (isFar || result == S_FALSE_) && TlsGetValue(g_switchingOnSlot) != NULL ? kNoEvents : text + rest;
+    result = QueryWithoutLike(text, &query, forTheService);
     if (result == S_OK_) ReleaseLikeQuery(query);               /* the filter has its own (GetCoveringQuery) */
-    if (result != S_FALSE_ || !isFar) return result;
-    *forTheService = SysAllocString(own);
+    if (result != S_FALSE_ || (rest == 0 && text != kNoEvents)) return result;
+    *forTheService = SysAllocString(text);
     return *forTheService != NULL ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
 }
 
@@ -229,12 +263,13 @@ static HRESULT THISCALL MakeTree(PVOID tree, PVOID classes, LPCWSTR text)
 
 /* The places of the methods in the table of a filter's class (CEventSink's part of it). */
 enum { FILTER_ADD_REF = 1, FILTER_RELEASE = 2, FILTER_DESTRUCTOR = 5, FILTER_GET_COVERING_QUERY = 8, FILTER_GET_READY_TO_FILTER = 11,
-       FILTER_NON_FILTER_INDICATE = 16, FILTER_METHODS };
+       FILTER_GET_CALL_CONTEXT = 14, FILTER_NON_FILTER_INDICATE = 16, FILTER_METHODS };
 
 typedef ULONG   (WINAPI   *COUNT_FILTER)(PVOID filter);
 typedef PVOID   (THISCALL *END_FILTER)(PVOID filter, DWORD flags);
 typedef HRESULT (THISCALL *GET_COVERING_QUERY)(PVOID filter, WCHAR **language, WCHAR **text, BOOL *isExact, PVOID *expression);
 typedef HRESULT (WINAPI   *NON_FILTER_INDICATE)(PVOID filter, LONG count, WBEM_OBJECT **events);
+typedef PVOID   (THISCALL *GET_CALL_CONTEXT)(PVOID filter);
 
 /* The two classes, with the methods they had. */
 typedef struct {
@@ -247,26 +282,40 @@ static FILTER_CLASS g_classes[2];
 
 static const FILTER_CLASS *ClassOf(PVOID filter) { return &g_classes[*(PVOID **)filter == g_classes[1].Table]; }
 
-/* `query`: what the filter is asked for from now on, with its reference, or NULL. FALSE: no
-   memory, and the reference is still the caller's. */
-static BOOL NoteFilter(PVOID filter, LIKE_QUERY *query, BOOL wantsAll)
+/* Under the lock; NULL: it has not been switched on. */
+static FILTER_NOTE *NoteOf(PVOID filter)
+{
+    FILTER_NOTE *note = g_filters;
+    while (note != NULL && note->Filter != filter) note = note->Next;
+    return note;
+}
+
+/* `query`: what the filter is asked for from now on, with its reference, or NULL; `access`:
+   whose events it takes, or NULL. FALSE: no memory, and both are still the caller's. */
+static BOOL NoteFilter(PVOID filter, LIKE_QUERY *query, BOOL wantsAll, PVOID access)
 {
     FILTER_NOTE *note;
     LIKE_QUERY *old = NULL;
+    PVOID oldAccess = NULL;
     EnterCriticalSection(g_lock);
-    for (note = g_filters; note != NULL && note->Filter != filter; note = note->Next) { }
-    if (note != NULL) old = note->Query;
-    else if ((note = (FILTER_NOTE *)ExwbemAllocate(sizeof(*note))) != NULL) {
+    note = NoteOf(filter);
+    if (note != NULL) {
+        old = note->Query;
+        oldAccess = note->Access;
+    } else if ((note = (FILTER_NOTE *)ExwbemAllocate(sizeof(*note))) != NULL) {
         note->Filter = filter;
+        note->Identity = NULL;
         note->Next = g_filters;
         g_filters = note;
     }
     if (note != NULL) {
         note->Query = query;
         note->WantsAll = wantsAll;
+        note->Access = access;
     }
     LeaveCriticalSection(g_lock);
     if (old != NULL) ReleaseLikeQuery(old);
+    if (oldAccess != NULL) LocalFree(oldAccess);
     return note != NULL;
 }
 
@@ -280,6 +329,8 @@ static void ForgetFilter(PVOID filter)
     LeaveCriticalSection(g_lock);
     if (note == NULL) return;
     if (note->Query != NULL) ReleaseLikeQuery(note->Query);
+    if (note->Access != NULL) LocalFree(note->Access);
+    if (note->Identity != NULL) CloseHandle(note->Identity);
     ExwbemFree(note);
 }
 
@@ -289,7 +340,7 @@ static LIKE_QUERY *QueryOf(PVOID filter, BOOL *wantsAll)
     FILTER_NOTE *note;
     LIKE_QUERY *query = NULL;
     EnterCriticalSection(g_lock);
-    for (note = g_filters; note != NULL && note->Filter != filter; note = note->Next) { }
+    note = NoteOf(filter);
     *wantsAll = note != NULL && note->WantsAll;
     if (note != NULL && note->Query != NULL) {
         query = note->Query;
@@ -297,6 +348,51 @@ static LIKE_QUERY *QueryOf(PVOID filter, BOOL *wantsAll)
     }
     LeaveCriticalSection(g_lock);
     return query;
+}
+
+/* Whether the filter takes events from the one whose call this is. */
+static BOOL TakesThese(PVOID filter)
+{
+    const FILTER_NOTE *note;
+    BOOL takesThem;
+    EnterCriticalSection(g_lock);
+    note = NoteOf(filter);
+    takesThem = note == NULL || note->Access == NULL || ExwbemMaySend(note->Access);
+    LeaveCriticalSection(g_lock);
+    return takesThem;
+}
+
+/* The method gives a member of the object or nothing at all, as Windows 2000's does:
+   "MOV EAX,[ECX+n]; RET" for a program's filter, "XOR EAX,EAX; RET" for a permanent one. */
+static BOOL IsGetCallContext(const BYTE *method)
+{
+    return (method[0] == 0x8B && method[1] == 0x81 && method[6] == 0xC3) || (method[0] == 0x33 && method[1] == 0xC0 && method[2] == 0xC3);
+}
+
+/* Who asks with this filter; NULL: that cannot be said. The handle is the note's. */
+static HANDLE IdentityOf(PVOID filter)
+{
+    PVOID method = (*(PVOID **)filter)[FILTER_GET_CALL_CONTEXT];
+    HANDLE identity = NULL;
+    FILTER_NOTE *note;
+    EnterCriticalSection(g_lock);
+    note = NoteOf(filter);
+    if (note != NULL) {
+        if (note->Identity == NULL && IsGetCallContext((const BYTE *)method))
+            note->Identity = ExwbemIdentityOfCall(((GET_CALL_CONTEXT)method)(filter));
+        identity = note->Identity;
+    }
+    LeaveCriticalSection(g_lock);
+    return identity;
+}
+
+/* Whether the event may go to this filter at all. */
+static BOOL MayGet(PVOID filter, WBEM_OBJECT *event)
+{
+    WMI_VALUE descriptor;
+    BOOL mayGet = !ExwbemIsProtected(event, &descriptor) || ExwbemIsAllowed(&descriptor, IdentityOf(filter));
+    VariantClear(&descriptor);
+    return mayGet;
 }
 
 /* A text of the event system's (Windows 2000's memory) becomes another one. */
@@ -311,22 +407,41 @@ static BOOL ReplaceText(WCHAR **text, LPCWSTR by)
     return TRUE;
 }
 
-/* `text` becomes what the event system is to work with, and what is behind it is noted. */
+/* What the event system is to work with for a filter's text, the caller's to free, and what is
+   to be noted of it. */
+static HRESULT ReadFilter(PVOID filter, LPCWSTR text, BSTR *forTheService, LIKE_QUERY **query, PVOID *access)
+{
+    DWORD rest;
+    HRESULT result = TakeAccess(text, &rest, access);
+    BOOL takesNobodys = result == S_FALSE_;
+    *query = NULL;
+    *forTheService = NULL;
+    if (!takesNobodys && !EXWMI_FAILED(result)) result = ExwbemListenFar(filter, text);
+    if (EXWMI_FAILED(result)) return result;
+    if (takesNobodys || result == S_OK_) text = kNoEvents;      /* those of another namespace come on their own way */
+    else {
+        text += rest;
+        result = QueryWithoutLike(text, query, forTheService);
+        if (result != S_FALSE_) return result;
+    }
+    *forTheService = SysAllocString(text);
+    return *forTheService != NULL ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
+}
+
+/* `text` becomes what the event system is to work with. */
 static HRESULT ChangeText(PVOID filter, WCHAR **text)
 {
-    LIKE_QUERY *query = NULL;
-    BSTR forTheService = NULL;
-    HRESULT result = ExwbemListenFar(filter, *text);
-    if (EXWMI_FAILED(result)) return result;
-    if (result == S_OK_)                                        /* its events have their time and have met the query when they come */
-        return ReplaceText(text, kNoEvents) && NoteFilter(filter, NULL, FALSE) ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
-    result = QueryWithoutLike(*text, &query, &forTheService);
-    if (EXWMI_FAILED(result)) return result;
-    if (result == S_OK_ && !ReplaceText(text, forTheService)) result = WBEM_E_OUT_OF_MEMORY_;
+    BSTR forTheService;
+    LIKE_QUERY *query;
+    PVOID access;
+    HRESULT result = ReadFilter(filter, *text, &forTheService, &query, &access);
+    if (result == S_OK_ && !(ReplaceText(text, forTheService) && NoteFilter(filter, query, !AsksForSome(forTheService), access)))
+        result = WBEM_E_OUT_OF_MEMORY_;
     SysFreeString(forTheService);
-    if (!EXWMI_FAILED(result) && NoteFilter(filter, query, !AsksForSome(*text))) return S_OK_;
+    if (result == S_OK_) return S_OK_;
     if (query != NULL) ReleaseLikeQuery(query);
-    return WBEM_E_OUT_OF_MEMORY_;
+    if (access != NULL) LocalFree(access);
+    return result;
 }
 
 static HRESULT THISCALL GetCoveringQuery(PVOID filter, WCHAR **language, WCHAR **text, BOOL *isExact, PVOID *expression)
@@ -358,20 +473,26 @@ static PVOID THISCALL EndFilter(PVOID filter, DWORD flags)
     return class->End(filter, flags);
 }
 
-/* Every event with its time, for a filter that wants all properties; those that meet the
-   query with LIKE go on. */
+/* Of those events the filter takes from their sender the ones who asks may get; each with its
+   time, for a filter that wants all properties; and those that meet the query with LIKE. */
 static HRESULT WINAPI NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **events)
 {
     BOOL wantsAll = FALSE;
-    LIKE_QUERY *query = count > 0 ? QueryOf(filter, &wantsAll) : NULL;
+    LIKE_QUERY *query;
     WBEM_OBJECT **answers;
     HRESULT result = S_OK_;
     LONG index, found = 0;
-    if (query == NULL && !wantsAll) return ClassOf(filter)->NonFilterIndicate(filter, count, events);
+    if (count > 0 && !TakesThese(filter)) return S_OK_;
+    query = count > 0 ? QueryOf(filter, &wantsAll) : NULL;
+    if (query == NULL && !wantsAll) {                           /* mostly they go on as they are */
+        for (index = 0; index < count && MayGet(filter, events[index]); index++) { }
+        if (index >= count) return ClassOf(filter)->NonFilterIndicate(filter, count, events);
+    }
     answers = (WBEM_OBJECT **)ExwbemAllocate((SIZE_T)count * sizeof(*answers));
     if (answers != NULL) {
         for (index = 0; index < count; index++) {
             WBEM_OBJECT *event = events[index];
+            if (!MayGet(filter, event)) continue;
             if (wantsAll) event = ExwbemTimeEvent(filter, event);
             else event->Methods->AddRef(event);
             if (query == NULL) answers[found++] = event;

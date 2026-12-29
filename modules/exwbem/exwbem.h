@@ -6,7 +6,9 @@
                 exwbem_query.c        ... and its queries with LIKE; with it come
                                       exwbem_condition.c, _select.c and _answers.c
                 exwbem_sinks.c        ... and the service's sinks a provider has
-                exwbem_wider.c        an object with more properties than its class; with it:
+                exwbem_wider.c        an object with more properties than its class (exwbem_wider.h,
+                                      also for ExWmiPrv.exe); with it:
+                exwbem_eventclasses.c   an event with those of Windows XP's __Event
                 exwbem_filterobjects.c  the filter of a permanent subscription, in programs
                 exwbem_eventsystem.c  LIKE inside the service's event system; with it come
                                       exwbem_farevents.c, filters for the events of another
@@ -28,6 +30,7 @@
 #define EXWBEM_H
 
 #include "exwmi.h"
+#include "exwbem_wider.h"
 
 typedef HANDLE HKEY;
 
@@ -109,8 +112,6 @@ FRONT_PROXY *ExwbemProxyOf(PVOID interfacePointer);
 HRESULT WINAPI ExwbemProxyQueryInterface(PVOID self, const EXWMI_GUID *interfaceId, PVOID *object);
 ULONG   WINAPI ExwbemProxyAddRef(PVOID self);
 ULONG   WINAPI ExwbemProxyRelease(PVOID self);
-/* Whether a call's result says that the other process has ended. */
-BOOL    ExwbemIsProcessGone(HRESULT result);
 /* The object of one of the proxy classes; FALSE when `classId` is none of them. */
 BOOL    ExwbemGetProxyFactory(const EXWMI_GUID *classId, const EXWMI_GUID *interfaceId, PVOID *object, HRESULT *result);
 BOOL    ExwbemRegisterProxies(LPCWSTR modulePath);
@@ -146,19 +147,6 @@ HRESULT ExwbemAfterQuery(QUERY_CALL *call, HRESULT result, PVOID *enumerator);
    queries with LIKE. */
 HRESULT ExwbemCancelLikeQueries(WBEM_SERVICES *services, PVOID sink, HRESULT result);
 
-/* exwbem_wider.c. A property to be added, and the class it is from: the object's own or one
-   above it. */
-typedef struct { LPCWSTR Name; LONG Type; LPCWSTR Origin; } ADDED_PROPERTY;
-/* Whether the object has the first of them. */
-BOOL         ExwbemIsWide(WBEM_OBJECT *object, const ADDED_PROPERTY *added);
-/* What takes the object's place, with a reference, or NULL: it has them already, or it is
-   not possible. */
-WBEM_OBJECT *ExwbemMakeWider(WBEM_OBJECT *object, const ADDED_PROPERTY *added, DWORD count);
-/* The two halves of that for an instance: its class, wider, and a new instance of such a
-   class with the values of the old one. NULL: not possible, or the class does not fit. */
-WBEM_OBJECT *ExwbemMakeWiderClass(WBEM_OBJECT *object, const ADDED_PROPERTY *added, DWORD count);
-WBEM_OBJECT *ExwbemMakeInstanceLike(WBEM_OBJECT *class, WBEM_OBJECT *object);
-
 /* exwbem_filterobjects.c. Whether a query, a path or a class's name may give filters of
    permanent subscriptions, or their class. */
 BOOL         ExwbemNamesFilters(LPCWSTR text);
@@ -187,6 +175,7 @@ HRESULT ExwbemMakeObjectFactory(const EXWMI_GUID *interfaceId, PVOID *object);
 /* exwbem_registrar.c */
 HRESULT ExwbemMakeRegistrar(const EXWMI_GUID *interfaceId, PVOID *object);
 HRESULT ExwbemMakeEventProvider(const EXWMI_GUID *interfaceId, PVOID *object);
+extern BOOL volatile g_hasOwnProvider;          /* the program has once wanted to register one */
 
 /* exwbem_requester.c: around a request to the program's provider. `put` goes from one to
    the other. */

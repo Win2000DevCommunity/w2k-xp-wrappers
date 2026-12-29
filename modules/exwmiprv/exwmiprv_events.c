@@ -8,9 +8,10 @@
   (IWbemEventProvider::ProvideEvents). Windows XP's object can do more than
   Windows 2000's: beside IWbemObjectSink it has IWbemEventSink, by which a
   provider
-      * gets a sink of its own for some of its events (GetRestrictedSink), and
+      * gets a sink of its own for some of its events (GetRestrictedSink),
       * learns whether any program listens for them (IsActive), to save itself
-        the work for those nobody waits for.
+        the work for those nobody waits for, and
+      * says who may get them (SetSinkSecurity, exwmiprv_sinksecurity.c).
   Windows XP's provider of the kernel's events (krnlprov.dll) asks for it at its
   start and gives up without it.
 
@@ -48,13 +49,12 @@
 
   WHAT IS DIFFERENT
   -----------------
-  SetSinkSecurity: Windows 2000's service gives an event to everyone whose query
-  it answers. A provider that wants to have less must know that it cannot, and
-  gets WBEM_E_NOT_SUPPORTED. A callback's IWbemEventProvider is not called:
-  Windows XP calls it the wrong way round, when a sink is *not* active
-  (75337541), and none of its providers has one.
+  A callback's IWbemEventProvider is not called: Windows XP calls it the wrong
+  way round, when a sink is *not* active (75337541), and none of its providers
+  has one.
 ===========================================================================*/
 #include "exwmiprv.h"
+#include "exwmiclient.h"
 
 #define WBEM_FLAG_BATCH_IF_NEEDED_      0               /* SetBatchingParameters: when events are sent ... */
 #define WBEM_FLAG_MUST_NOT_BATCH_       2
@@ -86,6 +86,7 @@ typedef struct _GIVEN_SINK {
     LONG volatile       References;
     AUDIENCE           *Audience;
     WBEM_OBJECT_SINK   *OfTheService;
+    SINK_SECURITY       Security;               /* who may get its events                        */
     struct _GIVEN_SINK *Next;                   /* in the audience's list                        */
     LONG volatile       QueriesMet;             /* the queries an event of this sink can answer  */
     WBEM_QUERY_SINK    *Callback;               /* told of them; NULL: nobody                    */
@@ -386,6 +387,7 @@ static GIVEN_SINK *MakeSink(AUDIENCE *audience, WBEM_OBJECT_SINK *ofTheService, 
     sink->References = 1;
     sink->OfTheService = ofTheService;
     ofTheService->Methods->AddRef(ofTheService);
+    BeginSinkSecurity(&sink->Security);
     sink->Audience = audience;
     InterlockedIncrement(&audience->References);
     return sink;
@@ -429,33 +431,41 @@ static ULONG WINAPI SinkRelease(WBEM_EVENT_SINK *self)
     for (index = 0; index < sink->ClassCount; index++) ForgetClass(&sink->Classes[index]);
     if (sink->Callback != NULL) sink->Callback->Methods->Release(sink->Callback);
     sink->OfTheService->Methods->Release(sink->OfTheService);
+    EndSinkSecurity(&sink->Security);
     ReleaseAudience(audience);
     Give(sink);
     return 0;
 }
 
+static HRESULT WINAPI SinkIsActive(WBEM_EVENT_SINK *self)
+{
+    return ((GIVEN_SINK *)self)->QueriesMet != 0 || MayMissQueries() ? S_OK_ : WBEM_S_FALSE_;
+}
+
+/* What the provider learns of a call to the service. The service lets go of a provider nobody
+   has listened to for some time, and Windows XP's keeps the sink then. Here the way of a
+   program's events ends with that, and later its host may end, too: what is told to nobody is
+   a success as before. */
+static HRESULT AnswerOfTheService(WBEM_EVENT_SINK *self, HRESULT answer)
+{
+    return ExWmiIsProcessGone(answer) && SinkIsActive(self) != S_OK_ ? S_OK_ : answer;
+}
+
 static HRESULT WINAPI SinkIndicate(WBEM_EVENT_SINK *self, LONG count, WBEM_OBJECT **events)
 {
-    WBEM_OBJECT_SINK *ofTheService = ((GIVEN_SINK *)self)->OfTheService;
-    return ofTheService->Methods->Indicate(ofTheService, count, events);
+    GIVEN_SINK *sink = (GIVEN_SINK *)self;
+    return AnswerOfTheService(self, IndicateSecurely(&sink->Security, sink->OfTheService, count, events));
 }
 
 static HRESULT WINAPI SinkSetStatus(WBEM_EVENT_SINK *self, LONG flags, HRESULT result, BSTR text, WBEM_OBJECT *object)
 {
     WBEM_OBJECT_SINK *ofTheService = ((GIVEN_SINK *)self)->OfTheService;
-    return ofTheService->Methods->SetStatus(ofTheService, flags, result, text, object);
+    return AnswerOfTheService(self, ofTheService->Methods->SetStatus(ofTheService, flags, result, text, object));
 }
 
-HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor)
+static HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor)
 {
-    (void)self;
-    if (bytes < 0 || (bytes == 0) != (descriptor == NULL)) return WBEM_E_INVALID_PARAMETER_;
-    return bytes == 0 ? S_OK_ : WBEM_E_NOT_SUPPORTED_;          /* 0: for everyone, as it is */
-}
-
-static HRESULT WINAPI SinkIsActive(WBEM_EVENT_SINK *self)
-{
-    return ((GIVEN_SINK *)self)->QueriesMet != 0 || MayMissQueries() ? S_OK_ : WBEM_S_FALSE_;
+    return SetSinkDescriptor(&((GIVEN_SINK *)self)->Security, bytes, descriptor);
 }
 
 /* When the events may be sent: Windows 2000's proxy sends each at once, which is

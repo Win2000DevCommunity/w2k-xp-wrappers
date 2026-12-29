@@ -27,6 +27,7 @@
   the later ones without asking.
 ===========================================================================*/
 #include "exwbem.h"
+#include "exwmiclient.h"
 
 typedef struct _FILTER_PROXY FILTER_PROXY;                              /* IWbemFilterProxy */
 typedef struct {
@@ -46,7 +47,7 @@ struct _FILTER_PROXY { const FILTER_PROXY_METHODS *Methods; };
 /* A call that has come back: from a process that is gone it is a success. */
 static HRESULT Answered(FILTER_PROXY *self, HRESULT result)
 {
-    if (!ExwbemIsProcessGone(result)) return result;
+    if (!ExWmiIsProcessGone(result)) return result;
     ExwbemProxyOf(self)->IsProcessGone = TRUE;
     return S_OK_;
 }

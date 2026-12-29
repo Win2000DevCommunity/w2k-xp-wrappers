@@ -50,6 +50,7 @@
 #include "exwmiclient.h"
 #include "exwmidecoupled.h"
 
+__declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) HANDLE  WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD processId);
 __declspec(dllimport) BOOL    WINAPI GetProcessTimes(HANDLE process, PVOID created, PVOID ended, PVOID kernel, PVOID user);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE object, DWORD milliseconds);
@@ -256,7 +257,8 @@ static HRESULT TakeServices(CLIENT *client)
 }
 
 /* The program behind a reference; takes `process` over. */
-static HRESULT MakeClient(LPCWSTR id, HANDLE process, REQUEST_IDENTITY requests, const BYTE *reference, DWORD bytes, CLIENT **made)
+static HRESULT MakeClient(LPCWSTR id, DWORD processId, HANDLE process, REQUEST_IDENTITY requests, const BYTE *reference, DWORD bytes,
+                          CLIENT **made)
 {
     CLIENT *client = (CLIENT *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(*client));
     HRESULT result;
@@ -268,6 +270,7 @@ static HRESULT MakeClient(LPCWSTR id, HANDLE process, REQUEST_IDENTITY requests,
     }
     client->References = 1;
     client->Process = process;
+    client->IsHere = processId == GetCurrentProcessId();
     client->Identity = IdentityOf(process);
     client->Requests = requests;
     for (index = 0; index < CLIENT_ID_CHARACTERS - 1 && id[index] != 0; index++) client->Id[index] = id[index];
@@ -366,7 +369,7 @@ static CLIENT *ClientOfNote(HKEY note, LPCWSTR id, BOOL *isStale)
         ReadValue(note, kReferenceValue, REG_BINARY_, reference, REFERENCE_BYTES_AT_MOST, &referenceBytes)) {
         process = OpenClientProcess(processId, &born, NULL);
         if (process == NULL) *isStale = TRUE;
-        else MakeClient(id, process, (REQUEST_IDENTITY)identityOfRequests, reference, referenceBytes, &client);
+        else MakeClient(id, processId, process, (REQUEST_IDENTITY)identityOfRequests, reference, referenceBytes, &client);
     }
     HeapFree(GetProcessHeap(), 0, reference);
     return client;
@@ -409,14 +412,26 @@ DWORD AddNewClients(LPCWSTR scope, LPCWSTR provider, CLIENT **clients, DWORD cou
 /*---------------------------------------------------------------------------
   Registering.
 ---------------------------------------------------------------------------*/
-/* The one who has called the method, for questions about him. */
+/* The one whose call the thread works on, for questions about him; NULL: he does not say it. */
 static HANDLE TokenOfCaller(void)
 {
-    HANDLE token = NULL;
+    HANDLE caller = NULL;
     if (EXWMI_FAILED(CoImpersonateClient())) return NULL;
-    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY_, TRUE, &token)) token = NULL;
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY_, TRUE, &caller)) caller = NULL;
     CoRevertToSelf();
-    return token;
+    return caller;
+}
+
+BOOL IsCallOf(const CLIENT *client)
+{
+    HANDLE caller;
+    BOOL isIt;
+    if (client->IsHere) return TRUE;
+    caller = TokenOfCaller();
+    if (caller == NULL) return FALSE;
+    isIt = AreOfOneUser(client->Identity, caller);
+    CloseHandle(caller);
+    return isIt;
 }
 
 /* Whether the provider's registration lets the caller have the provider. */
@@ -524,7 +539,7 @@ static HRESULT RegisterFor(const APPLICATION *applied, HANDLE caller, WCHAR *id)
         return result;
     }
     StringFromGUID2(&number, id, CLIENT_ID_CHARACTERS);
-    result = MakeClient(id, process, requests, applied->Reference, applied->ReferenceBytes, &client);
+    result = MakeClient(id, applied->ProcessId, process, requests, applied->Reference, applied->ReferenceBytes, &client);
     if (EXWMI_FAILED(result)) return result;
     result = StartProvider(client, applied->User, applied->Scope, applied->Locale);
     if (EXWMI_SUCCEEDED(result))

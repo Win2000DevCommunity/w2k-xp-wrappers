@@ -7274,8 +7274,10 @@ static void RemoveXpPrograms(void)
         HKLM\SOFTWARE\Classes\CLSID\{class WMI asks for}\LocalServer32
                                               ExWmiPrv.exe
         HKLM\SOFTWARE\ExWrapper\WmiProviders\{the same class}
-                                              Module, Provider
+                                              Module, Provider, HostingModel
       -- a name COM already has for another server stays as it is;
+    * tells COM about the library with which events go to other computers
+      (kMessageClasses);
     * writes the class files' names, in the order they build on each other, into
       WmiProviders' value ClassFiles, and leaves their compilation to the first
       start of Windows (exsvchost_installer.c): Windows XP's cimwin32.dll needs
@@ -7293,6 +7295,7 @@ static const WCHAR kWmiHostProgram[]   = L"ExWmiPrv.exe";
 static const WCHAR kWmiProvidersKey[]  = L"SOFTWARE\\ExWrapper\\WmiProviders";
 static const WCHAR kComClassesKey[]    = L"SOFTWARE\\Classes\\CLSID";
 static const WCHAR kLocalServerKey[]   = L"LocalServer32";
+static const WCHAR kInProcessKey[]     = L"InprocServer32";
 static const WCHAR kWmiClassesDue[]    = L"RegisterWmiClasses";     /* exsvchost_installer.c */
 static const WCHAR kWmiRunOnceValue[]  = L"ExWrapperWmiRegister";
 
@@ -7302,6 +7305,7 @@ static const WCHAR *const kXpWmiClassFiles[] = {
     L"cimwin32.mof", L"wmipcima.mof", L"wmipdskq.mof", L"wmipicmp.mof", L"wmipiprt.mof", L"wmipjobj.mof",
     L"wmipsess.mof", L"wmitimep.mof", L"krnlprov.mof", L"wbemcons.mof", L"scrcons.mof",  L"smtpcons.mof",
     L"wscenter.mof", L"whqlprov.mof", L"CmdEvTgProv.mof", L"evntrprv.mof",
+    L"trnsprov.mof", L"updprov.mof",  L"tmplprov.mof", L"fconprov.mof", L"fevprov.mof",
 };
 #define XP_WMI_CLASS_FILE_COUNT (sizeof(kXpWmiClassFiles) / sizeof(kXpWmiClassFiles[0]))
 
@@ -7334,6 +7338,9 @@ static const struct { const WCHAR *Name; XP_WMI_FOLDER Folder; } kXpWmiFiles[] =
     { L"krnlprov.dll", BESIDE_WINDOWS_OWN }, { L"wbemcons.dll", BESIDE_WINDOWS_OWN },
     { L"msinfo.dll",   BESIDE_WINDOWS_OWN }, { L"CmdEvTgProv.dll", BESIDE_WINDOWS_OWN },
     { L"evntrprv.dll", BESIDE_WINDOWS_OWN }, { L"pdh.dll", BESIDE_WINDOWS_OWN },
+    { L"trnsprov.dll", BESIDE_WINDOWS_OWN }, { L"updprov.dll", BESIDE_WINDOWS_OWN },
+    { L"tmplprov.dll", BESIDE_WINDOWS_OWN }, { L"fwdprov.dll", BESIDE_WINDOWS_OWN },
+    { L"wmimsg.dll",   BESIDE_WINDOWS_OWN },
     { L"remove.mof",   BESIDE_WINDOWS_OWN }, { L"remove-consumers.mof", BESIDE_WINDOWS_OWN },  /* deletes them again */
     { L"wmi2xml.dll",  BESIDE_WINDOWS_OWN },                                    /* the scripting objects     */
     { L"wbemdisp.tlb", BESIDE_WINDOWS_OWN }, { L"wbemdisp.dll", BESIDE_WINDOWS_OWN },
@@ -7356,6 +7363,7 @@ typedef struct _XP_WMI_PROVIDER {
     const WCHAR *AskedClass;     /* the class WMI asks COM for                                 */
     const WCHAR *OwnClass;       /* the provider's own in the DLL (0: the same)                */
     const WCHAR *Module;         /* the DLL; 0: it is a part of ExWmiPrv.exe                   */
+    BOOL         IsInsideWmi;    /* Windows XP runs it in WMI's service (HostingModel "WmiCore") */
 } XP_WMI_PROVIDER;
 
 /* ExWrapper's own (exwmiprv_drivers.c). */
@@ -7392,8 +7400,32 @@ static const XP_WMI_PROVIDER kXpWmiProviders[] = {
     { L"CmdTriggerConsumer",                L"{797ef3b3-127b-4283-8096-1e8084bf67a6}", 0, L"CmdEvTgProv.dll" },
     { L"EventTraceProv",                    L"{9a5dd473-d410-11d1-b829-00c04f94c7c3}", 0, L"evntrprv.dll" },
     { L"SmonlogProv",                       L"{f95e1664-7979-44f2-a040-496e7f500043}", 0, L"evntrprv.dll" },
+    /* root\subscription's: objects in memory, statements, templates, events for other computers */
+    { L"Microsoft WMI Transient Provider",  L"{405595AA-1E14-11d3-B33D-00105A1F4AAF}", 0, L"trnsprov.dll", TRUE },
+    { L"Microsoft WMI Transient Reboot Event Provider", L"{405595AB-1E14-11d3-B33D-00105A1F4AAF}", 0, L"trnsprov.dll", TRUE },
+    { L"Microsoft WMI Updating Consumer Provider", L"{A3A16907-227B-11d3-865D-00C04F63049B}", 0, L"updprov.dll", TRUE },
+    { L"Microsoft WMI Updating Consumer Assoc Provider", L"{74E3B84C-C7BE-4e0a-9BD2-853CA72CD435}", 0, L"updprov.dll", TRUE },
+    { L"Microsoft WMI Template Provider",   L"{C486ABD2-27F6-11d3-865E-00C04F63049B}", 0, L"tmplprov.dll", TRUE },
+    { L"Microsoft WMI Template Association Provider", L"{FD18A1B2-9E61-4e8e-8501-DB0B07846396}", 0, L"tmplprov.dll", TRUE },
+    { L"Microsoft WMI Forwarding Consumer Provider", L"{AD1B46E8-0AAC-401b-A3B8-FCDCF8186F55}", 0, L"fwdprov.dll", TRUE },
+    { L"Microsoft WMI Forwarding Event Provider", L"{7879E40D-9FB5-450a-8A6D-00C89F349FCE}", 0, L"fwdprov.dll", TRUE },
 };
 #define XP_WMI_PROVIDER_COUNT (sizeof(kXpWmiProviders) / sizeof(kXpWmiProviders[0]))
+
+/* The classes of wmimsg.dll, which the providers of fwdprov.dll make in their own process.
+   (The library's own registration has to wait for functions the system DLLs have only
+   from the restart on.) */
+static const WCHAR kMessageLibrary[] = L"wmimsg.dll";
+static const struct { const WCHAR *Name, *ClassText; } kMessageClasses[] = {
+    { L"Microsoft WBEM Rpc Message Sender",          L"{622D47B6-CEEC-4DE1-8056-B6D16F29BC97}" },
+    { L"Microsoft WBEM Rpc Message Receiver",        L"{9F007F18-9C24-4630-8B3E-61F96280C593}" },
+    { L"Microsoft WBEM Message Multi SendReceive",   L"{89F9F7B0-8DE3-4AE0-8B41-109ABAB32151}" },
+    { L"Microsoft WBEM Message Service",             L"{CE69CC1E-1EC0-4847-9C0D-D2F2D80D07CF}" },
+    { L"Microsoft WBEM Smart Object Marshaler",      L"{958C59A0-3670-4FE0-B893-6998BB494402}" },
+    { L"Microsoft WBEM Smart Object Marshaler",      L"{C169CC11-1EC1-4847-9C0D-D2F2D80D07CF}" },
+    { L"Microsoft WBEM Smart Object Access Factory", L"{C1692211-1EC1-4847-9C0D-D2F2D80D07CF}" },
+};
+#define MESSAGE_CLASS_COUNT (sizeof(kMessageClasses) / sizeof(kMessageClasses[0]))
 
 /* TRUE when the media carries Windows XP's files. */
 static BOOL XpWmiOnMedia(void)
@@ -7456,6 +7488,7 @@ static BOOL RegisterWmiProvider(const XP_WMI_PROVIDER *provider)
         RegSetSz(key, L"Module", module);
     }
     RegSetSz(key, L"Provider", provider->OwnClass ? provider->OwnClass : provider->AskedClass);
+    if (provider->IsInsideWmi) RegSetSz(key, L"HostingModel", L"WmiCore");
     RegCloseKey(key);
     return TRUE;
 }
@@ -7483,6 +7516,43 @@ static void UnregisterWmiProviders(void)
         }
         PathJoin(providerKey, kWmiProvidersKey, classText);
         if (RegDeleteKeyTree(HKEY_LOCAL_MACHINE, providerKey) != ERROR_SUCCESS) return;             /* never spin */
+    }
+}
+
+/* The keys of a class of the message library, and the library's path. */
+static void MessageClassKeys(unsigned index, WCHAR *classKey, WCHAR *serverKey, WCHAR *module)
+{
+    PathJoin(classKey, kComClassesKey, kMessageClasses[index].ClassText);
+    PathJoin(serverKey, classKey, kInProcessKey);
+    XpWmiTargetPath(module, kMessageLibrary);
+}
+
+static BOOL RegisterMessageClasses(void)
+{
+    static WCHAR classKey[520], serverKey[520], module[520];
+    unsigned index;
+    HKEY key;
+    for (index = 0; index < MESSAGE_CLASS_COUNT; index++) {
+        MessageClassKeys(index, classKey, serverKey, module);
+        if (!OpenHklmWrite(classKey, &key)) return FALSE;
+        RegSetSz(key, L"", kMessageClasses[index].Name);
+        RegCloseKey(key);
+        if (!OpenHklmWrite(serverKey, &key)) return FALSE;
+        RegSetSz(key, L"", module);
+        RegSetSz(key, L"ThreadingModel", L"Both");
+        RegCloseKey(key);
+    }
+    return TRUE;
+}
+
+/* Those that still name our library go. */
+static void UnregisterMessageClasses(void)
+{
+    static WCHAR classKey[520], serverKey[520], module[520], present[540];
+    unsigned index;
+    for (index = 0; index < MESSAGE_CLASS_COUNT; index++) {
+        MessageClassKeys(index, classKey, serverKey, module);
+        if (ReadHklmText(serverKey, L"", present, 540) && WSameFileName(present, module)) RegDeleteKeyTree(HKEY_LOCAL_MACHINE, classKey);
     }
 }
 
@@ -7739,7 +7809,7 @@ static void InstallXpWmi(HKEY record)
 
     UnregisterWmiProviders();                                /* an earlier version's list may differ */
     registered = hostInstalled && RegisterWmiProviders(kOwnWmiProviders, OWN_WMI_PROVIDER_COUNT);
-    registered = registered && RegisterWmiProviders(kXpWmiProviders, XP_WMI_PROVIDER_COUNT);
+    registered = registered && RegisterWmiProviders(kXpWmiProviders, XP_WMI_PROVIDER_COUNT) && RegisterMessageClasses();
     registered = WriteWmiClassFileList() && registered;
     TrustLog(registered ? "WMI: Windows XP's providers are registered" : "WMI: Windows XP's providers could not be registered");
     if (!registered) g_problems++;
@@ -7802,6 +7872,7 @@ static void RemoveXpWmiClasses(void)
     WAppendAscii(command, &p, " /unregister");
     if (RunWait(host, command, WMI_REMOVAL_LIMIT_MS) != 0) g_problems++;
     UnregisterWmiProviders();
+    UnregisterMessageClasses();
     XpWmiTargetPath(host, kScriptingName);
     if (FileExists(host) && !RegisterWindowsScripting()) {
         TrustLog("WMI scripting: Windows 2000's own library could not be registered again");

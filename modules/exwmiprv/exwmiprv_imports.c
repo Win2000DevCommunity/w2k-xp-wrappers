@@ -20,6 +20,12 @@
                           of Win32_PnPSignedDriver asks for the key of every device:
                           a query must not leave driver keys behind for the devices
                           without a driver.
+
+    CoCreateInstance, CoImpersonateClient
+                          for the few providers that Windows XP runs in WMI's own
+                          process (exwmiprv_insidewmi.c), and the first one for the
+                          library one of them has its messages from
+                          (exwmiprv_received.c).
 ===========================================================================*/
 #include "exwmiprv.h"
 
@@ -69,9 +75,12 @@ static DWORD WINAPI OpenDeviceKey(DWORD device, DWORD access, ULONG hardwareProf
 /*---------------------------------------------------------------------------
   The import table.
 ---------------------------------------------------------------------------*/
-static const struct { LPCSTR Name; FARPROC Replacement; } kReplacements[] = {
-    { "GetProcAddress",      (FARPROC)FindForProvider },
-    { "CM_Open_DevNode_Key", (FARPROC)OpenDeviceKey },
+static const struct { LPCSTR Name; FARPROC Replacement; DWORD For; } kReplacements[] = {
+    { "GetProcAddress",      (FARPROC)FindForProvider,      LIBRARY_OF_A_PROVIDER | LIBRARY_INSIDE_WMI },
+    { "CM_Open_DevNode_Key", (FARPROC)OpenDeviceKey,        LIBRARY_OF_A_PROVIDER | LIBRARY_INSIDE_WMI },
+    { "CoCreateInstance",    (FARPROC)CreateInsideWmi,      LIBRARY_INSIDE_WMI },
+    { "CoImpersonateClient", (FARPROC)ImpersonateInsideWmi, LIBRARY_INSIDE_WMI },
+    { "CoCreateInstance",    (FARPROC)CreateForMessages,    LIBRARY_OF_MESSAGES },
 };
 #define REPLACEMENTS (sizeof(kReplacements) / sizeof(kReplacements[0]))
 
@@ -80,11 +89,11 @@ typedef struct { DWORD Names, Stamp, Chain, Library, Addresses; } IMPORTED_LIBRA
 #define IMPORT_DIRECTORY_AT             (24u + 96u + 8u)        /* from "PE\0\0": the second directory */
 #define IS_IMPORTED_BY_NUMBER           0x80000000u
 
-static void Replace(FARPROC *address, LPCSTR name)
+static void Replace(FARPROC *address, LPCSTR name, DWORD kind)
 {
     DWORD index, protection;
     for (index = 0; index < REPLACEMENTS; index++) {
-        if (!IsText(name, kReplacements[index].Name)) continue;
+        if ((kReplacements[index].For & kind) == 0 || !IsText(name, kReplacements[index].Name)) continue;
         if (!VirtualProtect(address, sizeof(*address), PAGE_READWRITE_, &protection)) return;
         *address = kReplacements[index].Replacement;
         VirtualProtect(address, sizeof(*address), protection, &protection);
@@ -92,7 +101,7 @@ static void Replace(FARPROC *address, LPCSTR name)
     }
 }
 
-void PrepareProviderModule(HMODULE module)
+void PrepareLibrary(HMODULE module, DWORD kind)
 {
     BYTE *image = (BYTE *)module;
     DWORD directory = *(DWORD *)(image + ((DOS_HEADER *)image)->NewHeader + IMPORT_DIRECTORY_AT);
@@ -104,6 +113,6 @@ void PrepareProviderModule(HMODULE module)
         FARPROC *addresses = (FARPROC *)(image + library->Addresses);
         if (library->Names == 0) continue;
         for (; *names != 0; names++, addresses++)
-            if ((*names & IS_IMPORTED_BY_NUMBER) == 0) Replace(addresses, (LPCSTR)(image + *names + 2));
+            if ((*names & IS_IMPORTED_BY_NUMBER) == 0) Replace(addresses, (LPCSTR)(image + *names + 2), kind);
     }
 }

@@ -53,7 +53,8 @@
     /decoupled      programs that have a WMI provider of their own: objects, methods,
                     events, who may register one, programs that come, go and are
                     killed (xpwmiclassestest_decoupled.c; such a program is this
-                    one, xpwmiclassestest_program.c)
+                    one, xpwmiclassestest_program.c); who may get whose events
+                                                 (xpwmiclassestest_sinksecurity.c)
     /nocom          events of programs that do not use COM, through ncobjapi.dll, also of
                     some that do not keep to the rules; on Windows XP the test has to
                     run as the system for it     (xpwmiclassestest_nocom.c, _pipe.c)
@@ -69,6 +70,14 @@
     /providers      the providers WMI has loaded, as objects: suspended, unloaded and
                     loaded again, and the events about them
                                                  (xpwmiclassestest_providers.c)
+    /scenarios      the consumers of root\subscription that work with many events:
+                    objects that are there as long as the service, statements that
+                    change objects, templates    (xpwmiclassestest_scenarios.c)
+    /forwarding     events for another computer; here both are this one
+                                                 (xpwmiclassestest_scenarios.c)
+    /blocks         every class and many objects as the block of memory that goes to
+                    another computer: ExWrapper's host has to take each of them
+                                                 (xpwmiclassestest_blocks.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -333,7 +342,11 @@ HRESULT Connect(LPCWSTR namespacePath, WBEM_SERVICES **services)
     return ConnectAtLevel(namespacePath, RPC_C_IMP_LEVEL_IMPERSONATE_, services);
 }
 
-/* A query's enumerator needs the identity by itself. */
+void GiveIdentity(PVOID proxy)
+{
+    CoSetProxyBlanket(proxy, RPC_C_AUTHN_WINNT_, RPC_C_AUTHZ_NONE_, NULL, RPC_C_AUTHN_LEVEL_CALL_, RPC_C_IMP_LEVEL_IMPERSONATE_, NULL, EOAC_NONE_);
+}
+
 static HRESULT Ask(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **answers)
 {
     BSTR language = SysAllocString(L"WQL"), query = SysAllocString(text);
@@ -341,9 +354,7 @@ static HRESULT Ask(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **answ
                                                   NULL, (PVOID *)answers);
     SysFreeString(query);
     SysFreeString(language);
-    if (EXWMI_SUCCEEDED(result))
-        CoSetProxyBlanket(*answers, RPC_C_AUTHN_WINNT_, RPC_C_AUTHZ_NONE_, NULL, RPC_C_AUTHN_LEVEL_CALL_,
-                          RPC_C_IMP_LEVEL_IMPERSONATE_, NULL, EOAC_NONE_);
+    if (EXWMI_SUCCEEDED(result)) GiveIdentity(*answers);
     return result;
 }
 
@@ -689,6 +700,22 @@ void AllowPrivilege(LPCWSTR name)
     CloseHandle(token);
 }
 
+BOOL CompileText(const char *definitions, const char *check)
+{
+    static const EXWMI_GUID compilerClass = EXWMI_CLSID_MOF_COMPILER, compilerInterface = EXWMI_IID_MOF_COMPILER;
+    MOF_COMPILER *compiler;
+    MOF_COMPILER_STATUS status;
+    LONG length = 0;
+    HRESULT result = CoCreateInstance(&compilerClass, NULL, 1 /* CLSCTX_INPROC_SERVER */, &compilerInterface, (PVOID *)&compiler);
+    if (!Same("the class compiler", (DWORD)result, 0)) return FALSE;
+    while (definitions[length] != 0) length++;
+    memset(&status, 0, sizeof(status));
+    result = compiler->Methods->CompileBuffer(compiler, length, (BYTE *)definitions, NULL, NULL, NULL, NULL, 0, 0, 0, &status);
+    Release(compiler);
+    if (result != S_OK_) Info("the classes' line", (DWORD)status.FirstLine);
+    return Same(check, (DWORD)(result != S_OK_ ? status.Result : result), 0);
+}
+
 HANDLE StartSelf(LPCWSTR arguments, DWORD *processId)
 {
     static WCHAR line[TEXT_CHARACTERS], program[TEXT_CHARACTERS];
@@ -801,9 +828,31 @@ static const PART kParts[] = {
     { L"/filters", CheckFilters }, { L"/times", CheckTimes }, { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
     { L"/machine", CheckMachine }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
     { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike }, { L"/sessions", CheckSessions },
-    { L"/providers", CheckProviders },
+    { L"/providers", CheckProviders }, { L"/scenarios", CheckScenarios }, { L"/forwarding", CheckForwarding }, { L"/blocks", CheckBlocks },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
+/* What is no part, or is started by this program itself. */
+static const LPCWSTR kOtherSwitches[] = {
+    L"/stress", L"/wait", L"/listen", L"/asuser", L"/asnetworkuser", L"/program", L"/ask", L"/service", L"/nocomprogram"
+};
+
+/* Whether the first switch is one of them, or there is none. A mistyped one must not be taken
+   for none: all parts take a long time, and change things. */
+static BOOL IsUnderstood(void)
+{
+    LPCWSTR line = GetCommandLineW(), known;
+    WCHAR end = *line == '"' ? *line++ : ' ';
+    DWORD index, length;
+    while (*line != 0 && *line != end) line++;                  /* the program's name */
+    while (*line == end || *line == ' ') line++;
+    if (*line == 0) return TRUE;
+    for (index = 0; index < PART_COUNT + sizeof(kOtherSwitches) / sizeof(kOtherSwitches[0]); index++) {
+        known = index < PART_COUNT ? kParts[index].Switch : kOtherSwitches[index - PART_COUNT];
+        for (length = 0; known[length] != 0 && line[length] == known[length]; length++) { }
+        if (known[length] == 0 && (line[length] == 0 || line[length] == ' ')) return TRUE;
+    }
+    return FALSE;
+}
 
 void __stdcall start(void)
 {
@@ -814,6 +863,11 @@ void __stdcall start(void)
     BOOL everything = stress == NULL && listen == NULL && !isAsUser;
     DWORD index;
 
+    if (!IsUnderstood()) {
+        Put("XPWMIC: there is no such switch");
+        EndLine();
+        ExitProcess(87);                                /* ERROR_INVALID_PARAMETER */
+    }
     if (wait != NULL) {                                 /* a process others look at */
         Sleep(NumberOf(wait));
         ExitProcess(7);

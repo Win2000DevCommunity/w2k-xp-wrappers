@@ -28,15 +28,8 @@ typedef struct _LISTENERS LISTENERS;
 typedef struct _PIPE_SERVER PIPE_SERVER;
 typedef struct _EVENT_LINK EVENT_LINK;
 
-/* The way to the service's sink: the programs with COM have this one. */
-typedef struct {
-    WBEM_OBJECT_SINK Sink;
-    LISTENERS       *Listeners;
-} EVENT_GATE;
-
 struct _LISTENERS {
-    EVENT_GATE        Gate;
-    LONG volatile     References;               /* the provider, each program's thread, the gate's holders */
+    LONG volatile     References;               /* the provider, each program's thread, each gate          */
     struct _LISTENERS *Next;                    /* in the host's list                                      */
     BSTR              Scope, Provider;          /* the registration's namespace and name                   */
     WBEM_OBJECT      *Registration;             /* ... and the registration, or NULL                       */

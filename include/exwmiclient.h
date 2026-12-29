@@ -47,4 +47,8 @@ HRESULT ExWmiCall(WBEM_SERVICES *services, LPCWSTR className, LPCWSTR method, WB
    the caller's to free. Two of them are the same namespace when ExWmiSameName says so. */
 BSTR    ExWmiNamespaceOf(LPCWSTR path);
 
+/* Whether a call has come back with this because the other process has ended, or has taken
+   the object back. */
+BOOL    ExWmiIsProcessGone(HRESULT result);
+
 #endif /* EXWMICLIENT_H */

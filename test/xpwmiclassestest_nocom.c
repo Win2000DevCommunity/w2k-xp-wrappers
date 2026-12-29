@@ -92,26 +92,14 @@ static const char kClasses[] =
 
 static BOOL CompileNoComClasses(void)
 {
-    static const EXWMI_GUID compilerClass = EXWMI_CLSID_MOF_COMPILER, compilerInterface = EXWMI_IID_MOF_COMPILER;
     static char text[sizeof(kNamespace) + sizeof(kProviderHere) + sizeof(kClasses)];
     const char *provider = IS_WINDOWS_XP() ? kProviderOfXp : kProviderHere;
-    MOF_COMPILER *compiler;
-    MOF_COMPILER_STATUS status;
-    DWORD length = 0, providerLength = 0;
-    HRESULT result = CoCreateInstance(&compilerClass, NULL, CLSCTX_INPROC_SERVER_, &compilerInterface, (PVOID *)&compiler);
-    if (!Same("the class compiler", (DWORD)result, 0)) return FALSE;
+    DWORD providerLength = 0;
     while (provider[providerLength] != 0) providerLength++;
     memcpy(text, kNamespace, sizeof(kNamespace) - 1);
-    length = sizeof(kNamespace) - 1;
-    memcpy(text + length, provider, providerLength);
-    length += providerLength;
-    memcpy(text + length, kClasses, sizeof(kClasses) - 1);
-    length += sizeof(kClasses) - 1;
-    memset(&status, 0, sizeof(status));
-    result = compiler->Methods->CompileBuffer(compiler, (LONG)length, (BYTE *)text, NULL, NULL, NULL, NULL, 0, 0, 0, &status);
-    Release(compiler);
-    if (result != S_OK_) Info("the classes' line", (DWORD)status.FirstLine);
-    return Same("the test's classes", (DWORD)(result != S_OK_ ? status.Result : result), 0);
+    memcpy(text + sizeof(kNamespace) - 1, provider, providerLength);
+    memcpy(text + sizeof(kNamespace) - 1 + providerLength, kClasses, sizeof(kClasses));
+    return CompileText(text, "the test's classes");
 }
 
 static void RemoveNoComNamespace(BOOL isChecked)

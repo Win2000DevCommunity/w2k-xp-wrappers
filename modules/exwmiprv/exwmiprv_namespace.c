@@ -41,6 +41,7 @@
   A thread that has taken an identity by itself keeps it for the call.
 ===========================================================================*/
 #include "exwmiprv.h"
+#include "../exwbem/exwbem_wider.h"
 
 __declspec(dllimport) HRESULT WINAPI CoGetCallContext(const EXWMI_GUID *interfaceId, PVOID *object);
 __declspec(dllimport) HRESULT WINAPI CoCopyProxy(PVOID proxy, PVOID *copy);
@@ -85,6 +86,7 @@ typedef struct _GIVEN_NAMESPACE {
     LONG volatile  References;
     WBEM_SERVICES *OfTheService;                /* the proxy of the service's namespace                */
     BOOL volatile  IsOver;                      /* the service has let the provider go                 */
+    BOOL           IsInsideWmi;                 /* for one that Windows XP runs in WMI's service       */
 } GIVEN_NAMESPACE;
 
 /*---------------------------------------------------------------------------
@@ -295,7 +297,10 @@ static HRESULT WINAPI NamespaceGetObject(WBEM_SERVICES *self, BSTR path, LONG fl
     HRESULT result = BeginCall((GIVEN_NAMESPACE *)self, &call);
     if (EXWMI_FAILED(result)) return result;
     result = EndCall(&call, call.Target->Methods->GetObject(call.Target, path, flags, context, object, callResult));
-    if (EXWMI_SUCCEEDED(result) && object != NULL && *object != NULL) TeachObjects((WBEM_OBJECT *)*object);
+    if (EXWMI_SUCCEEDED(result) && object != NULL && *object != NULL) {
+        TeachObjects((WBEM_OBJECT *)*object);
+        if (((GIVEN_NAMESPACE *)self)->IsInsideWmi) ExwbemCompleteEventClass((WBEM_OBJECT *)*object);
+    }
     return result;
 }
 
@@ -311,7 +316,7 @@ static const WBEM_SERVICES_METHODS kNamespaceMethods = {
     NamespaceExecMethod, NamespaceExecMethodAsync
 };
 
-HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, WBEM_SERVICES **given)
+HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, BOOL isInsideWmi, WBEM_SERVICES **given)
 {
     GIVEN_NAMESPACE *made = (GIVEN_NAMESPACE *)HeapAlloc(GetProcessHeap(), 0, sizeof(*made));
     if (made == NULL) return WBEM_E_OUT_OF_MEMORY_;
@@ -319,6 +324,7 @@ HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, WBEM_SERVICES **given)
     made->References = 1;
     made->OfTheService = ofTheService;
     made->IsOver = FALSE;
+    made->IsInsideWmi = isInsideWmi;
     ofTheService->Methods->AddRef(ofTheService);
     *given = &made->Services;
     return S_OK_;

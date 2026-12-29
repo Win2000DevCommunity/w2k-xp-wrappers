@@ -81,8 +81,8 @@ __declspec(dllimport) HRESULT WINAPI CoDisconnectObject(PVOID object, DWORD rese
 #define WBEM_E_SHUTTING_DOWN_           ((HRESULT)0x80041033L)
 #define WBEM_S_INITIALIZED_             0L              /* IWbemProviderInitSink::SetStatus */
 
-static const EXWMI_GUID kIidRegistrar =     { 0x1005CBCF, 0xE64F, 0x4646, { 0xBC, 0xD3, 0x3A, 0x08, 0x9D, 0x8A, 0x84, 0xB4 } };
-static const EXWMI_GUID kIidBasicProvider = { 0x86336D20, 0xCA11, 0x4786, { 0x9E, 0xF1, 0xBC, 0x8A, 0x94, 0x6B, 0x42, 0xFC } };
+static const EXWMI_GUID kIidRegistrar =     EXWMI_IID_DECOUPLED_REGISTRAR;
+static const EXWMI_GUID kIidBasicProvider = EXWMI_IID_DECOUPLED_EVENTS;
 static const EXWMI_GUID kIidProviderInit =  EXWMI_IID_PROVIDER_INIT;
 static const EXWMI_GUID kIidInitSink =      EXWMI_IID_PROVIDER_INIT_SINK;
 static const EXWMI_GUID kIidEventProvider = EXWMI_IID_EVENT_PROVIDER;
@@ -100,8 +100,9 @@ static void ReleaseUnknown(PVOID object)
 
 /* The provider's object calls the namespace itself, as the program would
    (exwmiprv_provider.c asks for these two). */
-HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, WBEM_SERVICES **given)
+HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, BOOL isInsideWmi, WBEM_SERVICES **given)
 {
+    (void)isInsideWmi;
     ofTheService->Methods->AddRef(ofTheService);
     *given = ofTheService;
     return S_OK_;
@@ -372,6 +373,7 @@ typedef struct _PROGRAM_SINK {
     LONG volatile         References;
     struct _PROGRAM_SINK *Whole;                /* itself, or the sink it is a part of (held)      */
     WBEM_EVENT_SINK      *Target;               /* where its events go; NULL: nobody listens       */
+    SINK_SECURITY         Security;             /* who may get them, whatever target there is      */
     /* the whole's */
     CRITICAL_SECTION_     Lock;                 /* for the targets and the list                    */
     struct _PROGRAM_SINK *Parts;                /* each takes itself out at its end                */
@@ -417,6 +419,7 @@ static ULONG WINAPI ProgramSinkRelease(WBEM_EVENT_SINK *self)
     while (sink->QueryCount != 0) SysFreeString(sink->Queries[--sink->QueryCount]);
     if (sink != whole) whole->Sink.Methods->Release(&whole->Sink);
     else DeleteCriticalSection(sink->Lock);
+    EndSinkSecurity(&sink->Security);
     Give(sink);
     InterlockedDecrement(&g_liveObjects);
     return 0;
@@ -448,7 +451,17 @@ static WBEM_EVENT_SINK *TargetOf(PROGRAM_SINK *sink, HRESULT *answer)
 
 static HRESULT WINAPI ProgramSinkIndicate(WBEM_EVENT_SINK *self, LONG count, WBEM_OBJECT **events)
 {
-    TO_TARGET(self, Indicate(target, count, events));
+    HRESULT result;
+    WBEM_EVENT_SINK *target = TargetOf((PROGRAM_SINK *)self, &result);
+    if (target == NULL) return result;
+    result = IndicateSecurely(&((PROGRAM_SINK *)self)->Security, (WBEM_OBJECT_SINK *)target, count, events);
+    target->Methods->Release(target);
+    return result;
+}
+static HRESULT WINAPI ProgramSinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor)
+{
+    PROGRAM_SINK *sink = (PROGRAM_SINK *)self;
+    return SetSinkDescriptor(&sink->Security, bytes, descriptor);
 }
 static HRESULT WINAPI ProgramSinkSetStatus(WBEM_EVENT_SINK *self, LONG flags, HRESULT status, BSTR text, WBEM_OBJECT *object)
 {
@@ -532,6 +545,7 @@ static PROGRAM_SINK *MakeProgramSink(PROGRAM_SINK *whole, LONG queryCount)
     sink->Whole = whole != NULL ? whole : sink;
     if (whole != NULL) whole->Sink.Methods->AddRef(&whole->Sink);
     else InitializeCriticalSection(sink->Lock);
+    BeginSinkSecurity(&sink->Security);
     InterlockedIncrement(&g_liveObjects);
     return sink;
 }
@@ -570,7 +584,7 @@ static HRESULT WINAPI ProgramSinkGetRestricted(WBEM_EVENT_SINK *self, LONG count
 
 static const WBEM_EVENT_SINK_METHODS kProgramSinkMethods = {
     ProgramSinkQueryInterface, ProgramSinkAddRef, ProgramSinkRelease, ProgramSinkIndicate, ProgramSinkSetStatus,
-    SinkSetSecurity, ProgramSinkIsActive, ProgramSinkGetRestricted, SinkSetBatching       /* exwmiprv_events.c: alike for every sink */
+    ProgramSinkSetSecurity, ProgramSinkIsActive, ProgramSinkGetRestricted, SinkSetBatching        /* exwmiprv_events.c: alike for every sink */
 };
 
 /*---------------------------------------------------------------------------
@@ -686,24 +700,15 @@ static EVENT_SOURCE *MakeEventSource(PROGRAM_SINK *sink, COM_UNKNOWN *object)
 /*---------------------------------------------------------------------------
   The registrar: both classes, which differ in what they register.
 ---------------------------------------------------------------------------*/
-typedef struct _REGISTRAR REGISTRAR;
-typedef struct {                                /* IWbemDecoupledRegistrar has the first two */
-    EXWMI_UNKNOWN_METHODS(REGISTRAR);
-    HRESULT (WINAPI *Register)(REGISTRAR *self, LONG flags, PVOID context, LPCWSTR user, LPCWSTR locale, LPCWSTR scope,
-                               LPCWSTR registration, COM_UNKNOWN *provider);
-    HRESULT (WINAPI *UnRegister)(REGISTRAR *self);
-    HRESULT (WINAPI *GetSink)(REGISTRAR *self, LONG flags, PVOID context, WBEM_OBJECT_SINK **sink);
-    HRESULT (WINAPI *GetService)(REGISTRAR *self, LONG flags, PVOID context, WBEM_SERVICES **services);
-} REGISTRAR_METHODS;
-struct _REGISTRAR {
-    const REGISTRAR_METHODS *Methods;
+typedef struct {
+    DECOUPLED_EVENTS         Interface;
     LONG volatile            References;
     HANDLE                   Lock;              /* a mutex: a thread with windows waits for it, too */
     BOOL                     IsForEvents;       /* the second class */
     REGISTRATION            *Registration;      /* NULL: nothing is registered */
     PROGRAM_SINK            *Sink;              /* the second class's, as the next one */
     WBEM_SERVICES           *Namespace;
-};
+} REGISTRAR;
 
 static HRESULT Lock(const REGISTRAR *registrar)
 {
@@ -711,18 +716,19 @@ static HRESULT Lock(const REGISTRAR *registrar)
     return CoWaitForMultipleHandles(COWAIT_WAITALL_, LOCK_WAIT_MS, 1, &registrar->Lock, &index);
 }
 
-static HRESULT WINAPI RegistrarQueryInterface(REGISTRAR *self, const EXWMI_GUID *interfaceId, PVOID *object)
+static HRESULT WINAPI RegistrarQueryInterface(DECOUPLED_EVENTS *self, const EXWMI_GUID *interfaceId, PVOID *object)
 {
+    REGISTRAR *registrar = (REGISTRAR *)self;
     if (object == NULL) return E_POINTER_;
     *object = NULL;
     if (!ExWmiSameGuid(interfaceId, &kIidUnknown) && !ExWmiSameGuid(interfaceId, &kIidRegistrar) &&
-        !(self->IsForEvents && ExWmiSameGuid(interfaceId, &kIidBasicProvider))) return E_NOINTERFACE_;
+        !(registrar->IsForEvents && ExWmiSameGuid(interfaceId, &kIidBasicProvider))) return E_NOINTERFACE_;
     *object = self;
-    InterlockedIncrement(&self->References);
+    InterlockedIncrement(&registrar->References);
     return S_OK_;
 }
 
-static ULONG WINAPI RegistrarAddRef(REGISTRAR *self) { return (ULONG)InterlockedIncrement(&self->References); }
+static ULONG WINAPI RegistrarAddRef(DECOUPLED_EVENTS *self) { return (ULONG)InterlockedIncrement(&((REGISTRAR *)self)->References); }
 
 /* What the second class has besides the registration. The sink goes on for whoever
    else has it: the program, and the object behind it. */
@@ -741,14 +747,15 @@ static void EndEvents(REGISTRAR *registrar)
     ReleaseEvents(registrar);
 }
 
-static ULONG WINAPI RegistrarRelease(REGISTRAR *self)
+static ULONG WINAPI RegistrarRelease(DECOUPLED_EVENTS *self)
 {
-    LONG remaining = InterlockedDecrement(&self->References);
+    REGISTRAR *registrar = (REGISTRAR *)self;
+    LONG remaining = InterlockedDecrement(&registrar->References);
     if (remaining == 0) {
-        if (self->Registration != NULL) Leave(self->Registration);
-        ReleaseEvents(self);
-        CloseHandle(self->Lock);
-        Give(self);
+        if (registrar->Registration != NULL) Leave(registrar->Registration);
+        ReleaseEvents(registrar);
+        CloseHandle(registrar->Lock);
+        Give(registrar);
         InterlockedDecrement(&g_liveObjects);
     }
     return (ULONG)remaining;
@@ -773,34 +780,36 @@ static HRESULT RegisterEvents(REGISTRAR *registrar, LPCWSTR user, LPCWSTR locale
     return result;
 }
 
-static HRESULT WINAPI RegistrarRegister(REGISTRAR *self, LONG flags, PVOID context, LPCWSTR user, LPCWSTR locale, LPCWSTR scope,
+static HRESULT WINAPI RegistrarRegister(DECOUPLED_EVENTS *self, LONG flags, PVOID context, LPCWSTR user, LPCWSTR locale, LPCWSTR scope,
                                         LPCWSTR registration, COM_UNKNOWN *provider)
 {
+    REGISTRAR *registrar = (REGISTRAR *)self;
     HRESULT result;
     (void)flags; (void)context;                                 /* as Windows XP's */
-    if (scope == NULL || registration == NULL || (provider == NULL && !self->IsForEvents)) return WBEM_E_INVALID_PARAMETER_;
-    result = Lock(self);
+    if (scope == NULL || registration == NULL || (provider == NULL && !registrar->IsForEvents)) return WBEM_E_INVALID_PARAMETER_;
+    result = Lock(registrar);
     if (EXWMI_FAILED(result)) return result;
-    if (self->Registration != NULL) result = self->IsForEvents ? WBEM_E_FAILED_ : WBEM_E_ALREADY_REGISTERED_;
-    else if (self->IsForEvents) result = RegisterEvents(self, user, locale, scope, registration, provider);
-    else result = MakeRegistration(user, locale, scope, registration, provider, &self->Registration);
-    ReleaseMutex(self->Lock);
+    if (registrar->Registration != NULL) result = registrar->IsForEvents ? WBEM_E_FAILED_ : WBEM_E_ALREADY_REGISTERED_;
+    else if (registrar->IsForEvents) result = RegisterEvents(registrar, user, locale, scope, registration, provider);
+    else result = MakeRegistration(user, locale, scope, registration, provider, &registrar->Registration);
+    ReleaseMutex(registrar->Lock);
     return result;
 }
 
-static HRESULT WINAPI RegistrarUnRegister(REGISTRAR *self)
+static HRESULT WINAPI RegistrarUnRegister(DECOUPLED_EVENTS *self)
 {
-    HRESULT result = Lock(self);
+    REGISTRAR *registrar = (REGISTRAR *)self;
+    HRESULT result = Lock(registrar);
     if (EXWMI_FAILED(result)) return result;
-    if (self->Registration == NULL) result = WBEM_E_NOT_REGISTERED_;
+    if (registrar->Registration == NULL) result = WBEM_E_NOT_REGISTERED_;
     else {
-        result = TakeBack(self->Registration);
+        result = TakeBack(registrar->Registration);
         if (EXWMI_SUCCEEDED(result)) {
-            self->Registration = NULL;
-            EndEvents(self);
+            registrar->Registration = NULL;
+            EndEvents(registrar);
         }
     }
-    ReleaseMutex(self->Lock);
+    ReleaseMutex(registrar->Lock);
     return result;
 }
 
@@ -821,29 +830,32 @@ static HRESULT HandOut(REGISTRAR *registrar, BOOL isSink, PVOID *object)
     return result;
 }
 
-static HRESULT WINAPI RegistrarGetSink(REGISTRAR *self, LONG flags, PVOID context, WBEM_OBJECT_SINK **sink)
+static HRESULT WINAPI RegistrarGetSink(DECOUPLED_EVENTS *self, LONG flags, PVOID context, WBEM_OBJECT_SINK **sink)
 {
     (void)flags; (void)context;
-    return HandOut(self, TRUE, (PVOID *)sink);
+    return HandOut((REGISTRAR *)self, TRUE, (PVOID *)sink);
 }
 
-static HRESULT WINAPI RegistrarGetService(REGISTRAR *self, LONG flags, PVOID context, WBEM_SERVICES **services)
+static HRESULT WINAPI RegistrarGetService(DECOUPLED_EVENTS *self, LONG flags, PVOID context, WBEM_SERVICES **services)
 {
     (void)flags; (void)context;
-    return HandOut(self, FALSE, (PVOID *)services);
+    return HandOut((REGISTRAR *)self, FALSE, (PVOID *)services);
 }
 
-static const REGISTRAR_METHODS kRegistrarMethods = {
+static const DECOUPLED_EVENTS_METHODS kRegistrarMethods = {
     RegistrarQueryInterface, RegistrarAddRef, RegistrarRelease, RegistrarRegister, RegistrarUnRegister, RegistrarGetSink,
     RegistrarGetService
 };
+
+BOOL volatile g_hasOwnProvider;
 
 static HRESULT MakeRegistrarFor(BOOL isForEvents, const EXWMI_GUID *interfaceId, PVOID *object)
 {
     REGISTRAR *registrar = (REGISTRAR *)Take(sizeof(*registrar));
     HRESULT result;
+    g_hasOwnProvider = TRUE;
     if (registrar == NULL) return E_OUTOFMEMORY_;
-    registrar->Methods = &kRegistrarMethods;
+    registrar->Interface.Methods = &kRegistrarMethods;
     registrar->References = 1;
     registrar->IsForEvents = isForEvents;
     registrar->Lock = CreateMutexW(NULL, FALSE, NULL);
@@ -852,8 +864,8 @@ static HRESULT MakeRegistrarFor(BOOL isForEvents, const EXWMI_GUID *interfaceId,
         return E_OUTOFMEMORY_;
     }
     InterlockedIncrement(&g_liveObjects);
-    result = RegistrarQueryInterface(registrar, interfaceId, object);
-    RegistrarRelease(registrar);
+    result = RegistrarQueryInterface(&registrar->Interface, interfaceId, object);
+    RegistrarRelease(&registrar->Interface);
     return result;
 }
 

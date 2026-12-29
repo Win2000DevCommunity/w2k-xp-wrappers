@@ -263,6 +263,26 @@ BOOL RestartWmi(void)
     return Check(isGood, "the WMI service is stopped and started", GetTickCount() - begun);
 }
 
+/* The service reads the time when it starts. */
+BOOL RestartWmiWith(LPCWSTR letGoTime, BSTR *formerTime)
+{
+    WBEM_SERVICES *root = NULL;
+    WBEM_OBJECT *setting;
+    BSTR former;
+    HRESULT result;
+    if (!Same("the namespace root", (DWORD)Connect(L"root", &root), 0)) return FALSE;
+    setting = GetOne(root, L"__EventProviderCacheControl=@");
+    former = setting != NULL ? TextOf(setting, L"ClearAfter") : NULL;
+    result = former != NULL ? PutText(setting, L"ClearAfter", letGoTime) : WBEM_E_NOT_FOUND_;
+    if (EXWMI_SUCCEEDED(result)) result = root->Methods->PutInstance(root, setting, 0, NULL, NULL);
+    CheckNamed(result == S_OK_, "the time after which a provider is let go was", former, (DWORD)result);
+    Release(setting);
+    Release(root);
+    if (formerTime != NULL) *formerTime = former;
+    else SysFreeString(former);
+    return result == S_OK_ && RestartWmi();
+}
+
 /*---------------------------------------------------------------------------
   The events.
 ---------------------------------------------------------------------------*/

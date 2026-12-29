@@ -14,8 +14,9 @@
         properties, when the provider runs in a program of its own (HostingModel
         "Decoupled:..."): ExWrapper's provider host needs them (modules/exwmiprv/
         exwmiprv_clients.c). The .NET Framework's class files have such a class
-        themselves. The instance also gets the class of the provider host, which
-        those written for Windows XP leave out.
+        themselves. The instance also gets the class of the provider host: those
+        written for Windows XP have none, or another one that Windows XP's WMI does
+        not look at.
   Every line keeps its number. ExCompat applies this inside mofcomp.exe only (see the
   rendering section of excompat.c).
 

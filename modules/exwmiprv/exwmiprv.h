@@ -8,9 +8,16 @@
                   exwmiprv_answers.c    the sink a provider's answers go to
                   exwmiprv_events.c     the same for an event provider and the
                                         sink its events go to
-                  exwmiprv_objects.c    lists written into an object by a handle
+                  exwmiprv_sinksecurity.c ... who may get the events of such a sink
+                  exwmiprv_objects.c    lists written into an object by a handle, and an
+                                        object's parts
+                  exwmiprv_objectblock.c ... looked through before WMI reads them
                   exwmiprv_imports.c    what a provider's DLL gets in place of a
                                         function of Windows 2000's
+                  exwmiprv_insidewmi.c  ... of COM's, for those that Windows XP runs in
+                                        WMI's service itself
+                  exwmiprv_received.c   ... for the objects in messages from other
+                                        computers
                   exwmiprv_printers.c   the printer library's commands
                   exwmiprv_own.c        the host's own providers as COM objects
                   exwmiprv_ownclasses.c ... and the classes they are made from
@@ -96,6 +103,8 @@ typedef struct _HOSTED_PROVIDER {
     void               (*Gone)(struct _HOSTED_PROVIDER *hosted);
     struct _HOSTED_PROVIDER *Next;
     BOOL                 IsTakenBack;
+    BOOL                 IsInsideWmi;           /* in the host: Windows XP runs it in WMI's service
+                                                   (exwmiprv_insidewmi.c)                            */
 } HOSTED_PROVIDER;
 
 /* The hosted provider one of whose stand-ins is called. */
@@ -131,8 +140,8 @@ extern LONG volatile g_providersAlive;
 
 /* exwmiprv_namespace.c: what a provider is given in place of the service's
    namespace, the caller's to release with EndNamespace: from then on it answers
-   WBEM_E_SHUTTING_DOWN to a provider that still has it. */
-HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, WBEM_SERVICES **given);
+   WBEM_E_SHUTTING_DOWN to a provider that still has it. `isInsideWmi`: HOSTED_PROVIDER's. */
+HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, BOOL isInsideWmi, WBEM_SERVICES **given);
 void    EndNamespace(WBEM_SERVICES *given);
 /* Whether others may act with the identity the thread has taken, or only ask who it is;
    FALSE without one. */
@@ -151,17 +160,41 @@ HRESULT   RemoveQuery(HOSTED_PROVIDER *hosted, DWORD id);
    not told this one of (exwmiprv.c). And: whether there may be any query nobody here knows. */
 extern BOOL volatile g_formerQueriesMayExist;
 BOOL      MayMissQueries(void);
-/* IWbemEventSink::SetSinkSecurity and SetBatchingParameters, alike for every sink. */
-HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor);
+/* IWbemEventSink::SetBatchingParameters, alike for every sink. */
 HRESULT WINAPI SinkSetBatching(WBEM_EVENT_SINK *self, LONG flags, DWORD maximumBytes, DWORD maximumMilliseconds);
+
+/* exwmiprv_sinksecurity.c: who may get the events of a sink. Its provider sets it
+   (IWbemEventSink::SetSinkSecurity), and the events go to `sink` with it. */
+typedef struct _SINK_DESCRIPTOR SINK_DESCRIPTOR;
+typedef struct {
+    CRITICAL_SECTION_ Lock;
+    SINK_DESCRIPTOR  *Descriptor;               /* NULL: everybody, or whom each event names itself */
+} SINK_SECURITY;
+void    BeginSinkSecurity(SINK_SECURITY *security);
+void    EndSinkSecurity(SINK_SECURITY *security);
+HRESULT SetSinkDescriptor(SINK_SECURITY *security, LONG bytes, const BYTE *descriptor);
+HRESULT IndicateSecurely(SINK_SECURITY *security, WBEM_OBJECT_SINK *sink, LONG count, WBEM_OBJECT **events);
 
 /* exwmiprv_objects.c: once, before the first provider; and for each class a
    provider is given. */
 void PrepareToTeachObjects(void);
 void TeachObjects(WBEM_OBJECT *object);
 
-/* exwmiprv_imports.c: once for each provider's DLL, after it is loaded. */
-void PrepareProviderModule(HMODULE module);
+/* exwmiprv_imports.c: for each DLL of Windows XP's, after it is loaded, and what it is. */
+#define LIBRARY_OF_A_PROVIDER           1u
+#define LIBRARY_INSIDE_WMI              2u      /* its providers Windows XP runs in WMI's service      */
+#define LIBRARY_OF_MESSAGES             4u      /* wmimsg.dll                                          */
+void PrepareLibrary(HMODULE module, DWORD kind);
+
+/* exwmiprv_insidewmi.c: CoImpersonateClient and CoCreateInstance for these providers.
+   exwmiprv.c: a provider of Setup's list as an object of this process, REGDB_E_CLASSNOTREG
+   when the class is none of them. */
+HRESULT WINAPI ImpersonateInsideWmi(void);
+HRESULT WINAPI CreateInsideWmi(const EXWMI_GUID *classId, PVOID outer, DWORD context, const EXWMI_GUID *interfaceId, PVOID *object);
+HRESULT MakeProviderHere(const EXWMI_GUID *classId, const EXWMI_GUID *interfaceId, PVOID *object);
+/* exwmiprv_received.c: CoCreateInstance for wmimsg.dll. */
+HRESULT WINAPI CreateForMessages(const EXWMI_GUID *classId, PVOID outer, DWORD context, const EXWMI_GUID *interfaceId, PVOID *object);
+#define REGDB_E_CLASSNOTREG_            ((HRESULT)0x80040154L)
 
 /* exwmiprv_printers.c: PrintUIEntryW, as Windows XP's provider calls it. */
 DWORD WINAPI PrinterCommand(HANDLE window, HMODULE instance, LPCWSTR commandLine, UINT show);
@@ -223,6 +256,7 @@ typedef struct _CLIENT {
     LONG volatile    References;
     WCHAR            Id[CLIENT_ID_CHARACTERS];          /* its registration's number             */
     HANDLE           Process;
+    BOOL             IsHere;                            /* the provider is in this process       */
     HANDLE           Identity;                          /* the process's, for calls to it        */
     REQUEST_IDENTITY Requests;
     COM_UNKNOWN     *Provider;                          /* the provider's object there ...       */
@@ -246,6 +280,9 @@ HRESULT ClientInterface(CLIENT *client, const EXWMI_GUID *interfaceId, PVOID *ob
 typedef struct { HANDLE PutDown; } CLIENT_CALL;
 void    BeginCallTo(const CLIENT *client, CLIENT_CALL *call);
 void    EndCallTo(CLIENT_CALL *call);
+/* Whether the call the thread works on may be the program's: it is its user's. A provider
+   in this process calls without COM: the thread may be at work on anybody's request then. */
+BOOL    IsCallOf(const CLIENT *client);
 
 /* exwmiprv_requester.c: the context a request goes to the program with, made from the one
    it came with (or NULL): in it the program finds who asks. EndTelling when the program

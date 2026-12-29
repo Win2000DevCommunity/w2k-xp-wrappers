@@ -121,6 +121,9 @@ extern WBEM_SERVICES *g_cimv2;                  /* root\cimv2, with this program
 HRESULT Connect(LPCWSTR namespacePath, WBEM_SERVICES **services);
 HRESULT ConnectAtLevel(LPCWSTR namespacePath, DWORD impersonationLevel, WBEM_SERVICES **services);
 
+/* An enumerator needs the identity by itself. */
+void GiveIdentity(PVOID proxy);
+
 #define FOUND_AT_MOST 600
 typedef struct { WBEM_OBJECT *Object[FOUND_AT_MOST]; DWORD Count, Milliseconds; HRESULT Result; } FOUND;
 /* Every answer to a query; the objects are released by Forget. */
@@ -193,12 +196,20 @@ void AllowPrivilege(LPCWSTR name);
 typedef struct { DWORD Handles, Kilobytes; } HELD;
 HELD HeldBy(LPCWSTR condition);
 
+/* Class definitions put into WMI's database, as mofcomp does. */
+BOOL CompileText(const char *definitions, const char *check);
+
 /* This program started once more with other switches. */
 HANDLE StartSelf(LPCWSTR arguments, DWORD *processId);
 
 /* The WMI service stopped and started again at once, with the services that need it.
    g_cimv2 is a new connection then; any other one is dead (xpwmiclassestest_services.c). */
 BOOL RestartWmi(void);
+/* The same with another time after which the service lets go of an event provider nobody listens
+   to; `formerTime`: the one there was, the caller's to free, or NULL. */
+#define PROVIDER_LET_GO_AFTER   L"00000000000003.000000:000"    /* 3 seconds */
+#define PROVIDER_IS_LET_GO_MS   10000                           /* then it is, also on a slow machine */
+BOOL RestartWmiWith(LPCWSTR letGoTime, BSTR *formerTime);
 
 /* A permanent subscription's parts, all called SUBSCRIPTION_NAME: a new object, written
    (and released), bound to the filter, and gone again (xpwmiclassestest_consumers.c). */
@@ -263,6 +274,9 @@ void CheckLike(void);                           /* xpwmiclassestest_like.c */
 void CheckSessions(void);                       /* xpwmiclassestest_sessions.c */
 void CheckProviders(void);                      /* xpwmiclassestest_providers.c */
 void CheckProvidersAsUser(void);                /* ... what /asuser sees of them */
+void CheckScenarios(void);                      /* xpwmiclassestest_scenarios.c */
+void CheckForwarding(void);
+void CheckBlocks(void);                         /* xpwmiclassestest_blocks.c */
 void CheckDecoupled(void);                      /* xpwmiclassestest_decoupled.c */
 DWORD RunAsRequester(LPCWSTR line);             /* "/ask": /decoupled has somebody else ask */
 DWORD RunAsProgram(LPCWSTR line);               /* xpwmiclassestest_program.c: "/program", started by /decoupled */

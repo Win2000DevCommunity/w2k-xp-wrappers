@@ -20,7 +20,6 @@
 #define RPC_CALL_NOT_EXECUTED_          ((HRESULT)0x800706BFL)
 #define ITEMS_PROVIDER                  L"XPWMICItems"
 #define EVERYBODYS_PROVIDER             L"XPWMICEverybody"
-#define BASIC_PROVIDER                  L"XPWMICBasic"
 
 /*---------------------------------------------------------------------------
   The classes.
@@ -43,6 +42,8 @@ static const char kClasses[] =
     "instance of XPWMIC_DecoupledProvider as $Everybody\r\n"
     "{ Name = \"XPWMICEverybody\"; SecurityDescriptor = \"O:BAG:BAD:(A;;0x1;;;WD)\"; };\r\n"
     "instance of XPWMIC_DecoupledProvider as $Basic { Name = \"XPWMICBasic\"; };\r\n"
+    "instance of XPWMIC_DecoupledProvider as $EverybodysEvents\r\n"
+    "{ Name = \"XPWMICEverybodysEvents\"; SecurityDescriptor = \"O:BAG:BAD:(A;;0x1;;;WD)\"; };\r\n"
     "instance of __InstanceProviderRegistration\r\n"
     "{\r\n"
     "    Provider = $Items; SupportsGet = TRUE; SupportsPut = TRUE; SupportsDelete = TRUE; SupportsEnumeration = TRUE;\r\n"
@@ -81,24 +82,14 @@ static const char kClasses[] =
     "};\r\n"
     "class XPWMIC_Happening : __ExtrinsicEvent { uint32 Program; uint32 Number; };\r\n"
     "class XPWMIC_BasicHappening : __ExtrinsicEvent { uint32 Program; uint32 Number; };\r\n"
+    "class XPWMIC_EverybodysHappening : __ExtrinsicEvent { uint32 Program; uint32 Number; };\r\n"
+    "class XPWMIC_Thing { [key] uint32 Number; };\r\n"
     "instance of __EventProviderRegistration\r\n"
     "{ Provider = $Items; EventQueryList = { \"select * from XPWMIC_Happening\" }; };\r\n"
     "instance of __EventProviderRegistration\r\n"
-    "{ Provider = $Basic; EventQueryList = { \"select * from XPWMIC_BasicHappening\" }; };\r\n";
-
-static BOOL CompileClasses(void)
-{
-    static const EXWMI_GUID compilerClass = EXWMI_CLSID_MOF_COMPILER, compilerInterface = EXWMI_IID_MOF_COMPILER;
-    MOF_COMPILER *compiler;
-    MOF_COMPILER_STATUS status;
-    HRESULT result = CoCreateInstance(&compilerClass, NULL, CLSCTX_INPROC_SERVER_, &compilerInterface, (PVOID *)&compiler);
-    if (!Same("the class compiler", (DWORD)result, 0)) return FALSE;
-    memset(&status, 0, sizeof(status));
-    result = compiler->Methods->CompileBuffer(compiler, sizeof(kClasses) - 1, (BYTE *)kClasses, NULL, NULL, NULL, NULL, 0, 0, 0, &status);
-    Release(compiler);
-    if (result != S_OK_) Info("the classes' line", (DWORD)status.FirstLine);
-    return Same("the test's classes", (DWORD)(result != S_OK_ ? status.Result : result), 0);
-}
+    "{ Provider = $Basic; EventQueryList = { \"select * from XPWMIC_BasicHappening\" }; };\r\n"
+    "instance of __EventProviderRegistration\r\n"
+    "{ Provider = $EverybodysEvents; EventQueryList = { \"select * from XPWMIC_EverybodysHappening\" }; };\r\n";
 
 static void RemoveNamespace(BOOL isChecked)
 {
@@ -805,6 +796,38 @@ static void CheckRestartedService(WBEM_SERVICES **connection)
     Same("the program takes its provider back", End(&program), 0);
 }
 
+/* The service lets go of an event provider when nobody has listened to it for some time, and
+   on Windows 2000 its host ends then, too. The program does not learn of it: what it goes on
+   telling is for nobody, and a success. The next listener hears it again. */
+static void CheckForgottenProgram(WBEM_SERVICES **connection)
+{
+    static LISTENER listener;
+    BSTR usualTime = NULL;
+    PROGRAM program;
+    g_part = "decoupled, forgotten for a while";
+    if (RestartWmiWith(PROVIDER_LET_GO_AFTER, &usualTime) && BeginChecked("a program", &program, BASIC_PROVIDER, L"basic strict")) {
+        Listen(&listener, L"SELECT * FROM " BASIC_CLASS);
+        HearMoreChecked("its events", &listener, program.Id, 5);
+        Same("the listener goes", (DWORD)StopListening(&listener), 0);
+        Sleep(PROVIDER_IS_LET_GO_MS);
+        if (!IS_WINDOWS_XP()) {
+            AllowPrivilege(L"SeDebugPrivilege");
+            Check(LookAtHosts(TRUE).Processes != 0, "the host is ended", 0);
+            Sleep(PROVIDER_IS_LET_GO_MS);
+        }
+        Listen(&listener, L"SELECT * FROM " BASIC_CLASS);
+        HearMoreChecked("its events again", &listener, program.Id, 5);
+        Same("its own checks", End(&program), 0);
+        Same("the other listener goes", (DWORD)StopListening(&listener), 0);
+    }
+    if (usualTime != NULL && RestartWmiWith(usualTime, NULL)) {
+        Release(*connection);
+        *connection = NULL;
+        Same("a new connection", (DWORD)Connect(TEST_NAMESPACE, connection), 0);
+    }
+    SysFreeString(usualTime);
+}
+
 /* "/decoupled WORD": only the step with this name; without a word all of them. */
 static BOOL IsWanted(LPCWSTR step)
 {
@@ -817,17 +840,19 @@ void CheckDecoupled(void)
     WBEM_SERVICES *services = NULL;
     g_part = "decoupled";
     RemoveNamespace(FALSE);                                     /* what a run before this one may have left */
-    if (CompileClasses() && Same("their namespace", (DWORD)Connect(TEST_NAMESPACE, &services), 0)) {
+    if (CompileText(kClasses, "the test's classes") && Same("their namespace", (DWORD)Connect(TEST_NAMESPACE, &services), 0)) {
         if (IsWanted(L"registrar")) CheckRegistrar();
         if (IsWanted(L"objects")) CheckObjects(services);
         if (IsWanted(L"events")) CheckProgramsEvents(services);
         if (IsWanted(L"basic")) CheckBasicProgram(L"basic");
         if (IsWanted(L"basic")) CheckBasicProgram(L"basic leave");
+        if (IsWanted(L"security")) CheckSinkSecurity(services);
         if (IsWanted(L"identity")) CheckIdentity(services, ITEMS_PROVIDER, ITEM_CLASS, 0);
         if (IsWanted(L"identity")) CheckIdentity(services, ACTING_PROVIDER, ACTING_CLASS, 1);
         if (IsWanted(L"access")) CheckWhoMay();
         if (IsWanted(L"host")) CheckEndOfHost(services);
         if (IsWanted(L"restart")) CheckRestartedService(&services);
+        if (IsWanted(L"forgotten")) CheckForgottenProgram(&services);
         /* the last: programs that are killed can leave Windows XP's service waiting for minutes */
         if (IsWanted(L"coming")) CheckComingAndGoing(services);
         if (IsWanted(L"leftovers")) CheckWhatIsLeft(services);

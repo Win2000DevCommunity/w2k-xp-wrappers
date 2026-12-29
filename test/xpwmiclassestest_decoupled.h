@@ -31,11 +31,18 @@ struct _REGISTRAR { const REGISTRAR_METHODS *Methods; };
 #define ACTING_CLASS            L"XPWMIC_ActingItem"    /* ... and its item                           */
 #define PROGRAM_CLASS           L"XPWMIC_Program"
 #define HAPPENING_CLASS         L"XPWMIC_Happening"
+#define BASIC_PROVIDER          L"XPWMICBasic"          /* one of a program with events only, and its events */
 #define BASIC_CLASS             L"XPWMIC_BasicHappening"
+#define EVERYBODYS_EVENTS       L"XPWMICEverybodysEvents"       /* one every user may provide, and its events */
+#define EVERYBODYS_CLASS        L"XPWMIC_EverybodysHappening"
+#define EVERYBODYS_NUMBER       4242                            /* the number of the one there is */
 #define ITEMS_OF_A_PROGRAM      3
 
 #define READY_EVENT             L"XPWMIC ready "
 #define STOP_EVENT              L"XPWMIC stop "
+/* xpwmiclassestest_sinksecurity.c: a part of /decoupled. */
+void CheckSinkSecurity(WBEM_SERVICES *services);
+
 /* `kind` + `ticket` in a buffer of TEXT_CHARACTERS. */
 LPCWSTR EventName(WCHAR *text, LPCWSTR kind, LPCWSTR ticket);
 

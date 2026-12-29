@@ -193,6 +193,12 @@ def run_decoupled_cases():
     expect_render("decoupled-with-class", text2,
                   text2.replace('instance of __Win32Provider', XP_PROVIDER_CLASS + 'instance of ExWrapper_XpProvider'), 2)
 
+    # one that names another class, as Windows XP's trnsprov.mof does: nobody asks it there
+    text2 = text.replace('Name = "ServiceModel";', 'Name = "ServiceModel";\r\n    Clsid = "{405595AB-1E14-11d3-B33D-00105A1F4AAF}";')
+    expect_render("decoupled-with-another-class", text2,
+                  text2.replace('instance of __Win32Provider', XP_PROVIDER_CLASS + 'instance of ExWrapper_XpProvider')
+                       .replace('Clsid = "{405595AB-1E14-11d3-B33D-00105A1F4AAF}";', DECOUPLED_HOST), 3)
+
     # the class comes before the instance's qualifiers, not between the two
     text3 = 'class A { [key] string B; };\r\n/* a */ [Description("x")] instance of __Win32Provider { Name = "n"; HostingModel = "decoupled:noncom"; };\r\n'
     expect_render("decoupled-qualified", text3,

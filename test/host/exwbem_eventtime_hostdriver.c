@@ -3,14 +3,14 @@
   exwbem_eventtime_hosttest.py builds this 32-bit, with the address and undefined behaviour
   sanitizers, and talks to it.
 
-  modules/exwbem/exwbem_eventtime.c runs here with models of an event and of
-  exwbem_wider.c. An event is what its class, the version of that class and a number say; a
-  class made for one version does not fit an event of another one.
+  modules/exwbem/exwbem_eventtime.c and exwbem_eventclasses.c run here with models of an event
+  and of exwbem_wider.c. An event is what its class, the version of that class and a number
+  say; a class made for one version does not fit an event of another one.
 
   One command a line, its words divided by tabs. One line for an answer:
       EVENT event class namespace count version number    what the object says from now on
                                  (count: of its properties; version 0: it has a time of its
-                                 own): "ok"
+                                 own; version 9: the property for it, but no value): "ok"
       CLOCK time                 "ok"
       TIME filter event          the event is on its way to the filter: the number of the
                                  object that goes on (0: the event itself), its time and what
@@ -37,6 +37,8 @@ typedef struct {
 } THING;
 
 #define EVENTS                  20
+#define WITH_A_TIME             0               /* versions */
+#define WITH_ROOM_FOR_ONE       9
 static THING     g_events[EVENTS];
 static long      g_locks, g_made, g_alive;
 static DWORD     g_serials;
@@ -67,6 +69,7 @@ static HRESULT ThingClone(WBEM_OBJECT *self, WBEM_OBJECT **copy)
     if (made == NULL) return WBEM_E_OUT_OF_MEMORY_;
     *made = *(THING *)self;
     made->References = 1;
+    made->Serial = ++g_serials;
     g_alive++;
     *copy = (WBEM_OBJECT *)made;
     return S_OK_;
@@ -84,7 +87,9 @@ static const WBEM_OBJECT_METHODS kThingMethods = { .AddRef = ThingAddRef, .Relea
 
 BSTR ExWmiText(WBEM_OBJECT *object, LPCWSTR property)
 {
-    LPCWSTR text = ExWmiSameName(property, L"__CLASS") ? ((THING *)object)->ClassName : ((THING *)object)->Namespace;
+    const THING *thing = (const THING *)object;
+    LPCWSTR text = ExWmiSameName(property, L"__CLASS") ? thing->ClassName : thing->Namespace;
+    if (ExWmiSameName(property, L"TIME_CREATED")) text = thing->Version == WITH_A_TIME ? L"7" : L"";
     return *text != 0 ? SysAllocString(text) : NULL;
 }
 DWORD ExWmiNumber(WBEM_OBJECT *object, LPCWSTR property, DWORD whenMissing) { (void)property; (void)whenMissing; return ((THING *)object)->PropertyCount; }
@@ -98,12 +103,17 @@ HRESULT ExWmiPutText(WBEM_OBJECT *object, LPCWSTR property, LPCWSTR text)
 
 /* exwbem_wider.c. */
 static void CheckAdded(const ADDED_PROPERTY *added) { if (!ExWmiSameName(added[0].Name, L"TIME_CREATED") || added[0].Type != 21 || !ExWmiSameName(added[0].Origin, L"__Event")) abort(); }
-BOOL ExwbemIsWide(WBEM_OBJECT *object, const ADDED_PROPERTY *added) { CheckAdded(added); return ((THING *)object)->Version == 0; }
+BOOL ExwbemIsWide(WBEM_OBJECT *object, const ADDED_PROPERTY *added)
+{
+    CheckAdded(added);
+    return ((THING *)object)->Version == WITH_A_TIME || ((THING *)object)->Version == WITH_ROOM_FOR_ONE;
+}
 WBEM_OBJECT *ExwbemMakeWiderClass(WBEM_OBJECT *object, const ADDED_PROPERTY *added, DWORD count)
 {
     WBEM_OBJECT *made;
     CheckAdded(added);
-    if (g_locks != 0 || count != 2 || EXWMI_FAILED(ThingClone(object, &made))) return NULL;
+    if (g_locks != 0 || ExwbemIsWide(object, added)) abort();
+    if (count != 2 || EXWMI_FAILED(ThingClone(object, &made))) return NULL;
     ((THING *)made)->IsClass = TRUE;
     g_made++;
     return made;
@@ -112,9 +122,7 @@ WBEM_OBJECT *ExwbemMakeInstanceLike(WBEM_OBJECT *class, WBEM_OBJECT *object)
 {
     WBEM_OBJECT *made;
     if (g_locks != 0 || !((THING *)class)->IsClass) abort();
-    if (!IsSameClass((THING *)class, (THING *)object) || EXWMI_FAILED(ThingClone(object, &made))) return NULL;
-    ((THING *)made)->Serial = ++g_serials;
-    return made;
+    return IsSameClass((THING *)class, (THING *)object) && EXWMI_SUCCEEDED(ThingClone(object, &made)) ? made : NULL;
 }
 
 /*---------------------------------------------------------------------------
@@ -128,6 +136,7 @@ int main(void)
     int index;
     setvbuf(stdout, NULL, _IOLBF, 0);
     ExwbemPrepareEventTime();
+    ExwbemPrepareEventClasses();
     for (index = 0; index < EVENTS; index++) { g_events[index].Methods = &kThingMethods; g_events[index].References = 1; }
     while (fgets(line, sizeof(line), stdin) != NULL) {
         char *words[7] = { "", "", "", "", "", "", "" }, *word;

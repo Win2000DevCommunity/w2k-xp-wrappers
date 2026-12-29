@@ -29,6 +29,7 @@
   use one for calls to several computers.
 ===========================================================================*/
 #include "exwbem.h"
+#include "exwmiclient.h"
 
 typedef DWORD (WINAPI *THREAD_ROUTINE)(PVOID parameter);
 __declspec(dllimport) void    WINAPI InitializeCriticalSection(PVOID section);
@@ -222,7 +223,7 @@ static DWORD WINAPI WatchProviders(PVOID parameter)
             COM_UNKNOWN *nothing = NULL;
             HRESULT result = provider->Methods->QueryInterface(provider, &kIidNobodyHas, (PVOID *)&nothing);
             if (EXWMI_SUCCEEDED(result) && nothing != NULL) nothing->Methods->Release(nothing);
-            if (ExwbemIsProcessGone(result)) EndRequestsOf(provider);
+            if (ExWmiIsProcessGone(result)) EndRequestsOf(provider);
             provider->Methods->Release(provider);
         }
         if (isAnythingWatched) {
@@ -297,7 +298,7 @@ void ExwbemSinkIsOut(PVOID handedOut, PVOID servicesSink, HRESULT result)
     HANDED_SINK *sink = (HANDED_SINK *)handedOut;
     BOOL isToBeWatched = FALSE;
     if (handedOut == NULL) return;
-    if (ExwbemIsProcessGone(result)) {
+    if (ExWmiIsProcessGone(result)) {
         if (IsWmiService()) CoDisconnectObject(handedOut, 0);
     } else if (handedOut != servicesSink && EXWMI_SUCCEEDED(result)) {
         EnterCriticalSection(g_lock);

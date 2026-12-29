@@ -174,6 +174,7 @@ static const char kXpProviderClass[] =
     "boolean SupportsExtendedStatus; boolean SupportsThrottling; boolean SupportsQuotas; boolean SupportsShutdown; "
     "datetime OperationTimeoutInterval; datetime InitializationTimeoutInterval; "
     "[Override(\"ImpersonationLevel\")] sint32 ImpersonationLevel = 1; }; ";
+static const char kHostClassId[] = "{54D8502C-527D-43F7-A506-A9DA075E229C}";
 static const char kDecoupledHost[] = " CLSID = \"{54D8502C-527D-43F7-A506-A9DA075E229C}\";";
 
 /*---------------------------------------------------------------------------
@@ -248,7 +249,7 @@ static void ExcMofAddEdit(EXC_MOF_EDIT_LIST *list, ULONG first, ULONG end, const
 static void ExcMofEditRegistration(const EXC_MOF_TEXT *text, ULONG statement, const EXC_MOF_TOKEN *className, ULONG which,
                                    const EXC_MOF_TOKEN *open, const EXC_MOF_TOKEN *close, EXC_MOF_EDIT_LIST *list)
 {
-    ULONG start = list->count, index, assignmentEnd;
+    ULONG start = list->count, index, assignmentEnd, otherClass = 0, otherClassEnd = 0;
     BOOL hasClass = FALSE, isDecoupled = FALSE, isString;
     EXC_MOF_TOKEN name, value;
 
@@ -264,7 +265,13 @@ static void ExcMofEditRegistration(const EXC_MOF_TEXT *text, ULONG statement, co
             assignmentEnd = token.end;
             continue;
         }
-        if (ExcMofIsWord(text, &name, "CLSID")) hasClass = TRUE;
+        if (ExcMofIsWord(text, &name, "CLSID")) {
+            hasClass = TRUE;
+            if (!ExcMofLiteralBeginsWith(text, &value, kHostClassId)) {
+                otherClass = name.first;
+                otherClassEnd = assignmentEnd;
+            }
+        }
         if (kRegistrations[which].isProvider && isString && ExcMofIsWord(text, &name, "HostingModel") &&
             ExcMofLiteralBeginsWith(text, &value, kDecoupledPrefix)) isDecoupled = TRUE;
         if (ExcMofIsAdded(text, &name, kRegistrations[which].added, isString)) ExcMofAddEdit(list, name.first, assignmentEnd, NULL);
@@ -274,6 +281,7 @@ static void ExcMofEditRegistration(const EXC_MOF_TEXT *text, ULONG statement, co
     ExcMofAddEdit(list, statement, statement, kXpProviderClass);
     ExcMofAddEdit(list, className->first, className->end, kXpProviderName);
     if (!hasClass) ExcMofAddEdit(list, open->end, open->end, kDecoupledHost);
+    if (otherClassEnd != 0) ExcMofAddEdit(list, otherClass, otherClassEnd, kDecoupledHost);
 }
 
 /* The end of a directive that begins with '#': "#pragma autorecover",

@@ -47,8 +47,10 @@ __declspec(dllimport) DWORD  WINAPI WaitForSingleObject(HANDLE handle, DWORD mil
 __declspec(dllimport) HRESULT WINAPI SafeArrayDestroy(WMI_ARRAY *array);
 __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *classId, PVOID outer, DWORD context, const EXWMI_GUID *interfaceId,
                                                       PVOID *object);
+__declspec(dllimport) HRESULT WINAPI CoGetCallContext(const EXWMI_GUID *interfaceId, PVOID *object);
 
 #define WBEM_FLAG_UPDATE_ONLY_          0x1
+#define VARIANT_TRUE_                   ((SHORT)-1)
 #define WBEM_S_INITIALIZED_             0L
 #define WBEM_E_PROVIDER_LOAD_FAILURE_   ((HRESULT)0x80041013L)
 #define E_INVALIDARG_                   ((HRESULT)0x80070057L)
@@ -68,7 +70,8 @@ static const EXWMI_GUID kInterfaceIds[PROVIDER_INTERFACES] = {
     { 0xE246107A, 0xB06E, 0x11D0, { 0xAD, 0x61, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } },         /* IWbemEventConsumerProvider */
     { 0xE246107B, 0xB06E, 0x11D0, { 0xAD, 0x61, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } },         /* IWbemUnboundObjectSink     */
 };
-static const EXWMI_GUID kIidContext =        EXWMI_IID_WBEM_CONTEXT;
+static const EXWMI_GUID kClsidContext =      EXWMI_CLSID_WBEM_CONTEXT, kIidContext = EXWMI_IID_WBEM_CONTEXT;
+static const EXWMI_GUID kIidServerSecurity = { 0x0000013E, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const EXWMI_GUID kIidMarshal =        { 0x00000003, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const EXWMI_GUID kIidClientSecurity = { 0x0000013D, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
 
@@ -520,6 +523,31 @@ static void RememberStart(LOADED_PROVIDER *provider, LPCWSTR user, LONG flags, L
     LeaveCriticalSection(&provider->Lock);
 }
 
+/* What goes with an event provider's start, the caller's to release. Windows XP's event
+   system says in it when it is starting itself and not at work for a program: for
+   trnsprov.dll this is the moment of its MSFT_TransientRebootEvent. Windows 2000's puts the
+   call that has started it aside for that time (CoSwitchCallContext in CEss::Initialize), so
+   a start without a call is one of these. */
+static WBEM_CONTEXT *ContextOfStart(const LOADED_PROVIDER *provider, WBEM_CONTEXT *given)
+{
+    WBEM_CONTEXT *context = NULL;
+    COM_UNKNOWN *call = NULL;
+    WMI_VALUE isStarting = { VT_BOOL_, { 0 }, { 0 } };
+    if (provider->IsForEvents && EXWMI_FAILED(CoGetCallContext(&kIidServerSecurity, (PVOID *)&call))) {
+        HRESULT result = given != NULL ? given->Methods->Clone(given, &context)
+                                       : CoCreateInstance(&kClsidContext, NULL, CLSCTX_INPROC_SERVER_, &kIidContext, (PVOID *)&context);
+        if (EXWMI_FAILED(result)) context = NULL;
+    }
+    ReleaseUnknown(call);
+    if (context == NULL) {
+        if (given != NULL) given->Methods->AddRef(given);
+        return given;
+    }
+    isStarting.Truth = VARIANT_TRUE_;
+    context->Methods->SetValue(context, L"__EssInInitialize", 0, &isStarting);
+    return context;
+}
+
 static HRESULT WINAPI InitInitialize(PROVIDER_INIT *self, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale,
                                      WBEM_SERVICES *services, PVOID context, INIT_SINK *servicesSink)
 {
@@ -527,6 +555,7 @@ static HRESULT WINAPI InitInitialize(PROVIDER_INIT *self, LPWSTR user, LONG flag
     START_SINK *sink;
     PVOID held;
     PROVIDER_INIT *own;
+    WBEM_CONTEXT *ofTheStart;
     HRESULT result;
     RememberStart(provider, user, flags, namespaceName, locale, services);
     if (!ExwbemIsNameRight(provider->Record, namespaceName)) {
@@ -543,7 +572,9 @@ static HRESULT WINAPI InitInitialize(PROVIDER_INIT *self, LPWSTR user, LONG flag
     if (EXWMI_FAILED(result)) return result;
     own = (PROVIDER_INIT *)held;
     sink = servicesSink != NULL ? MakeStartSink(provider, servicesSink) : NULL;
-    result = own->Methods->Initialize(own, user, flags, namespaceName, locale, services, context, sink != NULL ? &sink->Sink : servicesSink);
+    ofTheStart = ContextOfStart(provider, (WBEM_CONTEXT *)context);
+    result = own->Methods->Initialize(own, user, flags, namespaceName, locale, services, ofTheStart, sink != NULL ? &sink->Sink : servicesSink);
+    ReleaseUnknown(ofTheStart);
     own->Methods->Release(own);
     if (sink != NULL) {
         if (EXWMI_FAILED(result)) StartIsOver(sink, result);
@@ -962,7 +993,6 @@ static HRESULT WriteEventRegistration(LPCWSTR namespaceName, LPCWSTR name)
 /* A new object of the provider's class behind the same one of the service's. */
 static HRESULT LoadBehind(LOADED_PROVIDER *provider)
 {
-    static const EXWMI_GUID contextClass = EXWMI_CLSID_WBEM_CONTEXT;
     COM_UNKNOWN *own;
     PROVIDER_INIT *init = NULL;
     PVOID context = NULL;
@@ -975,7 +1005,7 @@ static HRESULT LoadBehind(LOADED_PROVIDER *provider)
     if (EXWMI_SUCCEEDED(own->Methods->QueryInterface(own, &kInterfaceIds[INTERFACE_INIT], (PVOID *)&init))) {
         sink = MakeStartSink(provider, NULL);
         /* The service has always one, and the provider that pings does not start without. */
-        CoCreateInstance(&contextClass, NULL, CLSCTX_INPROC_SERVER_, &kIidContext, &context);
+        CoCreateInstance(&kClsidContext, NULL, CLSCTX_INPROC_SERVER_, &kIidContext, &context);
         if (sink == NULL) result = WBEM_E_OUT_OF_MEMORY_;
         else {
             result = init->Methods->Initialize(init, provider->User, provider->InitFlags, provider->NamespaceName, provider->Locale,

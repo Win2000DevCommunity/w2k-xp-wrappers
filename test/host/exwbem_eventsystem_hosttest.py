@@ -14,6 +14,11 @@ word of Windows XP's rules:
   * a query Windows XP refuses is refused;
   * an event has its time before anything looks at it, when the filter wants all properties, and
     only then; a time in the query is nothing the parser gets to see;
+  * an event that says who may get it goes to nobody else: a program's filter is asked for with
+    the user's identity, a permanent one with the system's, each only when it matters and only
+    once; when that cannot be found out, such an event goes nowhere;
+  * a filter that says whose events it takes gets nobody else's, but always those nobody has
+    sent; its query is what stands behind that; one that says nothing sensible gets none;
   * a filter for another namespace is looked at with its own query when it is written, and
     switched on with one no event meets; it listens there until it goes;
   * unless there are exactly the two tables, or when they cannot be written, nothing is changed;
@@ -100,10 +105,105 @@ def test_other_namespaces(driver, chance, rounds):
         driver.ask("END", number)
 
 
+def test_protected_events(program, chance, rounds):
+    """Events that not everybody may get."""
+    driver = queries.Driver(program)
+    driver.ask("LOAD", "usual")
+    numbers = [driver.define(chance.thing()) for _ in range(12)]
+    users, asked, alive = {}, 0, set()                          # of the filters; the system is user 0
+    allowed = {number: None for number in numbers}
+    for index in range(rounds):
+        number = chance.of.randrange(20)
+        if number not in alive:
+            is_permanent, user = chance.of.randrange(2), chance.of.choice([0, 1, 2, 3, 30, 31])
+            driver.ask("FILTER", number, is_permanent, queries.to_hex(chance.of.choice(["SELECT * FROM A", "SELECT Text FROM A", "SELECT * FROM A WHERE Text LIKE '%'"])))
+            driver.ask("CALLER", number, user)
+            driver.ask("READY", number)
+            users[number] = [0 if is_permanent else user, False]
+            alive.add(number)
+        thing = chance.of.choice(numbers)
+        mask = chance.of.choice([-1, 0, 1, 2, 4, 6, 1 << 30, 0x7FFFFFFF])
+        driver.ask("PROTECT", thing, mask)
+        allowed[thing] = None if mask < 0 else mask
+        given = chance.of.sample(numbers, chance.of.randrange(1, 6))
+        user = users[number][0]
+        right = [own for own in given if allowed[own] is None or (user != 31 and allowed[own] >> user & 1)]
+        told = driver.ask("TELL", number, ",".join(map(str, given)))
+        goes_on = [] if told == "none" else [int("".join(filter(str.isdigit, word))) for word in told.split(",")]
+        # A query with LIKE has its own say; it never adds an event.
+        check(set(goes_on) <= set(right), "user %d gets %s of %s, and no more" % (user, right, given))
+        if any(allowed[own] is not None for own in given) and not users[number][1] and user != 31:
+            users[number][1] = True
+            asked += 1
+        said = [int(word) for word in driver.ask("IDENTITIES").split("\t")]
+        check(said == [asked, sum(1 for own in alive if users[own][1])], "each identity is asked for once: %s, not %d" % (said, asked))
+        if chance.of.random() < 0.2:
+            driver.ask("END", number)
+            alive.remove(number)
+    for number in alive:
+        driver.ask("END", number)
+    check(driver.ask("IDENTITIES") == "%d\t0" % asked, "every identity has been given back")
+    end(driver, sum(queries.thing_blocks(thing) for thing in driver.defined))
+
+    # Without LIKE everything that is allowed goes on; and a class whose method is another one.
+    for kind in ("usual", "other"):
+        driver = queries.Driver(program)
+        driver.ask("LOAD", kind)
+        numbers = [driver.define(chance.thing()) for _ in range(4)]
+        for own, mask in zip(numbers, (-1, 2, 4, 0)):
+            driver.ask("PROTECT", own, mask)
+        for permanent, user, right in ((0, 1, "0,1"), (0, 2, "0,2"), (0, 0, "0"), (1, 1, "0"), (0, 31, "0")):
+            driver.ask("FILTER", 5, permanent, queries.to_hex("SELECT Text FROM A"))
+            driver.ask("CALLER", 5, user)
+            driver.ask("READY", 5)
+            right = ",".join(str(numbers[int(place)]) for place in right.split(","))
+            told = driver.ask("TELL", 5, ",".join(map(str, numbers)))
+            check(told == (right if kind == "usual" else str(numbers[0])), "%s: user %d gets %s, not %s" % (kind, user, right, told))
+            check(driver.ask("TELL", 5, str(numbers[3])) == "none", "%s: one for nobody" % kind)
+            driver.ask("END", 5)
+        end(driver, sum(queries.thing_blocks(thing) for thing in driver.defined))
+
+
+def test_senders(driver, chance, rounds):
+    """Filters that say whose events they take, among others: for this namespace and for another one."""
+    numbers = [driver.define(chance.thing()) for _ in range(6)]
+    given = ",".join(map(str, numbers))
+    for index in range(rounds):
+        tree, number = chance.tree(chance.of.randrange(3)), 150 + index % 10
+        query = "SELECT %s FROM A WHERE %s" % (chance.of.choice(["*", "Text"]), chance.write(tree))
+        access = chance.of.choice(["", "a", "bd", "abcdefgh", "?", "a?"])
+        is_far = chance.of.random() < 0.3
+        text = '[EventAccess="%s"] %s%s' % (access, '[EventNamespace="root\\x"] ' if is_far else "", query)
+        if index >= 10:
+            driver.ask("END", number)
+        driver.ask("FILTER", number, chance.of.randrange(2), queries.to_hex(text))
+        driver.ask("FILTER", 199, 0, queries.to_hex(query))
+        check(driver.ask("CHECK", number) == driver.ask("CHECK", 199), "%r is looked at like its query alone" % text)
+        said, plain = driver.ask("READY", number), driver.ask("READY", 199)
+        is_nobodys = "?" in access
+        check(said == ("\t".join([queries.to_hex(NO_EVENTS)] * 2) if is_far or is_nobodys else plain), "%r is switched on like its query alone, or with none" % text)
+        check(from_hex(driver.ask("FAR", number).replace("no", "-")) == (text if is_far and not is_nobodys else ""), "%r listens in the other namespace, with whose events it takes" % text)
+        if not is_far and not is_nobodys:
+            for _ in range(3):
+                sender = chance.of.randrange(9)
+                driver.ask("SENDER", sender)
+                takes = sender == 0 or access == "" or chr(ord("a") + sender - 1) in access
+                right = driver.ask("TELL", 199, given) if takes else "none"
+                told = driver.ask("TELL", number, given)
+                check(told == right, "%r: from user %d come %s, not %s" % (text, sender, right, told))
+            driver.ask("SENDER", 0)
+            if index % 20 == 0:
+                check(driver.ask("WITHOUT-MEMORY", number, given).isdigit(), "%r without memory" % text)
+        driver.ask("END", 199)
+    for number in range(150, 150 + min(rounds, 10)):
+        driver.ask("END", number)
+
+
 def test_filters(driver, chance, rounds):
     things = [chance.thing() for _ in range(40)]
     numbers = [driver.define(thing) for thing in things]
     test_other_namespaces(driver, chance, rounds // 5)
+    test_senders(driver, chance, rounds // 5)
     unknown = {name.lower() for name in chance.unknown}
     for text in WRONG_QUERIES:
         driver.ask("FILTER", 0, 0, queries.to_hex(text))
@@ -169,6 +269,7 @@ def main():
     driver = queries.Driver(program)
     driver.ask("LOAD", "usual")
     test_filters(driver, queries.Chance(arguments.seed, queries.UNKNOWN_OF_EVENTS), arguments.rounds)
+    test_protected_events(program, queries.Chance(arguments.seed + 1, queries.UNKNOWN_OF_EVENTS), arguments.rounds)
     return report()
 
 

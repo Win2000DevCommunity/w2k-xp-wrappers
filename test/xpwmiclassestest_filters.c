@@ -1,7 +1,9 @@
 /*===========================================================================
   xpwmiclassestest_filters.c -- XPWMIC.EXE /filters and /times: what the filters of permanent
                                 subscriptions and the events have on Windows XP that they
-                                have not on Windows 2000: EventNamespace, TIME_CREATED.
+                                have not on Windows 2000: EventNamespace, EventAccess,
+                                TIME_CREATED. (Whose events a filter with EventAccess gets:
+                                xpwmiclassestest_sinksecurity.c.)
 ===========================================================================*/
 #include "xpwmiclassestest.h"
 
@@ -190,16 +192,25 @@ static void CheckObjects(WBEM_SERVICES *services)
     CountAnswers(services, L"SELECT * FROM __EventFilter WHERE Name = '" SUBSCRIPTION_NAME L"'", 0, 0);
 }
 
-/* Whom a filter takes events from: Windows 2000's events do not say it, and the filter is refused. */
+/* Whose events a filter takes, with and without a namespace: written, read again, and found
+   by it. What it does is a matter of /decoupled (xpwmiclassestest_sinksecurity.c). */
+#define EVENT_ACCESS                L"O:SYG:SYD:(A;;0x80;;;SY)"
 static void CheckAccess(WBEM_SERVICES *services)
 {
-    WBEM_OBJECT *filter = NewFilter(services, L"root\\cimv2", kQuery);
-    HRESULT result;
+    static const LPCWSTR namespaces[] = { L"root\\cimv2", SUBSCRIPTIONS, NULL };
+    DWORD index;
     g_part = "filters, whose events";
-    Check(PutText(filter, L"EventAccess", L"O:SYG:SYD:(A;;0x40;;;SY)") == S_OK_, "takes a descriptor", 0);
-    result = PutInto(services, filter);
-    Same("written with it", (DWORD)result, IS_WINDOWS_XP() ? 0 : 0x8004100C /* WBEM_E_NOT_SUPPORTED */);
-    if (EXWMI_SUCCEEDED(result)) DeleteFrom(services, FILTERS_PATH);
+    for (index = 0; index < sizeof(namespaces) / sizeof(namespaces[0]); index++) {
+        WBEM_OBJECT *filter = NewFilter(services, namespaces[index], kQuery);
+        Check(PutText(filter, L"EventAccess", EVENT_ACCESS) == S_OK_, "takes a descriptor", 0);
+        CheckWritten(services, "written with it", filter, namespaces[index], kQuery);
+        filter = GetOne(services, FILTERS_PATH);
+        CheckText(filter, L"EventAccess", "read again", EVENT_ACCESS);
+        Release(filter);
+        CountAnswers(services, L"SELECT * FROM __EventFilter WHERE EventAccess = '" EVENT_ACCESS L"'", 1, 6);
+    }
+    Same("a wrong query with it", (DWORD)PutInto(services, NewFilter(services, NULL, L"[EventAccess=\"D:\"] SELECT FROM nowhere")), NO_MORE_EVENTS);
+    DeleteFrom(services, FILTERS_PATH);
 }
 
 /*---------------------------------------------------------------------------

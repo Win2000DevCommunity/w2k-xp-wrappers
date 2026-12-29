@@ -276,16 +276,8 @@ static const char kNobody[] =
 
 static BOOL CompileNobody(WBEM_SERVICES **services)
 {
-    static const EXWMI_GUID compilerClass = EXWMI_CLSID_MOF_COMPILER, compilerInterface = EXWMI_IID_MOF_COMPILER;
-    MOF_COMPILER *compiler;
-    MOF_COMPILER_STATUS status;
-    HRESULT result = CoCreateInstance(&compilerClass, NULL, 1 /* CLSCTX_INPROC_SERVER */, &compilerInterface, (PVOID *)&compiler);
     *services = NULL;
-    if (!Same("the class compiler", (DWORD)result, 0)) return FALSE;
-    memset(&status, 0, sizeof(status));
-    result = compiler->Methods->CompileBuffer(compiler, sizeof(kNobody) - 1, (BYTE *)kNobody, NULL, NULL, NULL, NULL, 0, 0, 0, &status);
-    Release(compiler);
-    return Same("a class whose provider there is not", (DWORD)(result != S_OK_ ? status.Result : result), 0) &&
+    return CompileText(kNobody, "a class whose provider there is not") &&
            Same("its namespace", (DWORD)Connect(L"root\\XPWMICProviders", services), 0);
 }
 

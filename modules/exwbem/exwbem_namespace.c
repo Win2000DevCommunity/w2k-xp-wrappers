@@ -56,6 +56,11 @@
   does an instance on its way to the service. (One exception: an object that has been asked
   for with a call result, IWbemCallResult, comes as the service has it.)
 
+  CLASSES OF EVENTS
+  -----------------
+  A program with a provider of its own can write into its events who may get them, when their
+  class has the property for it: the one it asks for has (exwbem_eventclasses.c).
+
   THE PERFORMANCE CLASSES
   -----------------------
   A class or an instance that has been written, and a class that has been deleted,
@@ -136,6 +141,7 @@ static HRESULT WINAPI ServicesGetObject(WBEM_SERVICES *self, BSTR path, LONG fla
     result = CopyText(path, &copy);
     if (EXWMI_FAILED(result)) return result;
     result = generated->Methods->GetObject(generated, copy, flags, context, object, callResult);
+    if (EXWMI_SUCCEEDED(result) && object != NULL && *object != NULL && g_hasOwnProvider) ExwbemCompleteEventClass((WBEM_OBJECT *)*object);
     if (EXWMI_SUCCEEDED(result) && object != NULL && *object != NULL && ExwbemNamesFilters(copy)) {
         WBEM_OBJECT *services = (WBEM_OBJECT *)*object, *filter = ExwbemShowFilter(services);
         if (filter != NULL) {

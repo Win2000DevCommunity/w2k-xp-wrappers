@@ -147,7 +147,7 @@ shared_sources_of() {
     case "$1" in
     # a program's own WMI provider is put behind the same object as the host's (ExWmiPrv.exe)
     exwbem) echo ../core/exwmiclient.c ../modules/exwmiprv/exwmiprv_own.c ../modules/exwmiprv/exwmiprv_provider.c ../modules/exwmiprv/exwmiprv_answers.c \
-                 ../modules/exwmiprv/exwmiprv_events.c;;
+                 ../modules/exwmiprv/exwmiprv_events.c ../modules/exwmiprv/exwmiprv_sinksecurity.c;;
     esac
 }
 
@@ -909,14 +909,19 @@ echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
 # ("/register") and takes them out ("/unregister"). Installed in
 # system32\wbem. A program without a window.
 EXWMIPRV_OBJECTS=
-for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_imports exwmiprv_printers \
+for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmiprv_answers exwmiprv_events exwmiprv_sinksecurity \
+            exwmiprv_objects exwmiprv_objectblock exwmiprv_received exwmiprv_imports exwmiprv_insidewmi exwmiprv_printers \
             exwmiprv_own exwmiprv_ownclasses exwmiprv_drivers exwmiprv_clients exwmiprv_requester exwmiprv_decoupled \
             exwmiprv_listeners exwmiprv_pipes exwmiprv_eventdata exwmiprv_service exwmiprv_register exwmiprv_revive; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
 done
-clang $CFLAGS ../core/exwmiclient.c -o exwmiprv_client.obj
-EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS exwmiprv_client.obj"
+# ... with the WMI client's routines and the events with Windows XP's two properties
+for source in ../core/exwmiclient.c ../modules/exwbem/exwbem_wider.c ../modules/exwbem/exwbem_eventclasses.c; do
+    object=exwmiprv-$(basename "$source" .c).obj
+    clang $CFLAGS "$source" -o "$object"
+    EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $object"
+done
 lld-link $(echo "$LDEXE" | sed 's/subsystem:console/subsystem:windows/') $EXWMIPRV_OBJECTS \
     kernel32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib ntdll.lib excore.lib /out:ExWmiPrv.exe
 PES="$PES ExWmiPrv.exe"
@@ -1296,23 +1301,26 @@ PES="$PES xpcontrolcodestest.exe"
 # XPWMIC.EXE (test/xpwmiclassestest*.c): on-target test of Windows XP's WMI
 # classes -- the providers in ExWmiPrv.exe, Windows XP's proxy of a namespace,
 # the classes, their values, methods and events, ordinary users, the event
-# consumers, programs with a provider of their own, what the service controller
-# says about services, and all of it from many threads at once --, on Windows XP
+# consumers, programs with a provider of their own, who may get whose events, what
+# the service controller says about services, the consumers that work with many events,
+# and all of it from many threads at once --, on Windows XP
 # and on Windows 2000. Such a program's
-# provider has the frame of the host's own ones (exwmiprv_own.c). XPWLANT.SYS
+# provider has the frame of the host's own ones (exwmiprv_own.c), and its part
+# "/blocks" looks through objects as the host does (exwmiprv_objectblock.c). XPWLANT.SYS
 # (test/xpwirelesstest_driver.c) is the wireless network adapter its part
 # "/network" asks for.
 XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
             xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_filters xpwmiclassestest_performance xpwmiclassestest_drivers \
             xpwmiclassestest_machine xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
-            xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like xpwmiclassestest_sessions \
-            xpwmiclassestest_providers xpwmiclassestest_stress; do
+            xpwmiclassestest_sinksecurity xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like xpwmiclassestest_sessions \
+            xpwmiclassestest_providers xpwmiclassestest_scenarios xpwmiclassestest_blocks xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
 done
 clang $CFLAGS ../modules/exwmiprv/exwmiprv_own.c -o xpwmiclassestest_own.obj
-XPWMIC_OBJECTS="$XPWMIC_OBJECTS xpwmiclassestest_own.obj"
+clang $CFLAGS ../modules/exwmiprv/exwmiprv_objectblock.c -o xpwmiclassestest_objectblock.obj
+XPWMIC_OBJECTS="$XPWMIC_OBJECTS xpwmiclassestest_own.obj xpwmiclassestest_objectblock.obj"
 lld-link $LDEXE $XPWMIC_OBJECTS kernel32.lib advapi32.lib ole32.lib oleaut32.lib /out:xpwmiclassestest.exe
 clang $EXNTOS_CFLAGS -I../test ../test/xpwirelesstest_driver.c -o xpwirelesstest_driver.obj
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
