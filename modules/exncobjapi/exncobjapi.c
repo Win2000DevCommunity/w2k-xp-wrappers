@@ -124,7 +124,7 @@ static BOOL IsPropertyName(LPCWSTR name)
 static BOOL HasProperty(const EVENT_OBJECT *object, LPCWSTR name)
 {
     DWORD index;
-    for (index = 0; index < object->PropertyCount; index++) if (lstrcmpiW(object->Properties[index].Name, name) == 0) return TRUE;
+    for (index = 0; index < object->PropertyCount; index++) if (ExWmiSameName(object->Properties[index].Name, name)) return TRUE;
     return FALSE;
 }
 
@@ -215,56 +215,21 @@ static BOOL AddPropertiesOfFormat(EVENT_OBJECT *object, LPCWSTR format)
 /*---------------------------------------------------------------------------
   Values: the arguments behind WmiSetAndCommitObject's first two.
 ---------------------------------------------------------------------------*/
-static BOOL TakeBytes(PROPERTY *value, const void *bytes, DWORD count, DWORD byteCount)
-{
-    value->Value = (BYTE *)Take(byteCount + sizeof(WCHAR));     /* an empty list is a value, too */
-    if (value->Value == NULL) return FALSE;
-    CopyBytes(value->Value, bytes, byteCount);
-    value->Count = count;
-    value->Bytes = byteCount;
-    value->HasValue = TRUE;
-    return TRUE;
-}
-
-static BOOL TakeTexts(PROPERTY *value, const LPCWSTR *texts, DWORD count)
-{
-    DWORD bytes = 0, index;
-    for (index = 0; index < count; index++) bytes += TextBytes(texts[index]);
-    value->Value = (BYTE *)Take(bytes + sizeof(WCHAR));
-    if (value->Value == NULL) return FALSE;
-    value->HasValue = TRUE;
-    value->Count = count;
-    for (index = 0; index < count; index++) {
-        CopyBytes(value->Value + value->Bytes, texts[index], TextBytes(texts[index]));
-        value->Bytes += TextBytes(texts[index]);
-    }
-    return TRUE;
-}
-
 /* What another event object holds now. */
 static BOOL TakeNested(PROPERTY *value, EVENT_OBJECT *nested)
 {
-    EVENT_DATA *data;
+    DWORD bytes;
     if (!IsEventObject(nested)) return FALSE;
     EnterCriticalSection(nested->Lock);
-    data = MakeEventData(nested->ClassName, nested->Properties, nested->PropertyCount);
+    bytes = BytesOfEventData(nested->ClassName, nested->Properties, nested->PropertyCount);
+    value->Value = (BYTE *)Take(bytes);
+    if (value->Value != NULL)
+        WriteEventData((EVENT_DATA *)value->Value, bytes, nested->ClassName, nested->Properties, nested->PropertyCount);
     LeaveCriticalSection(nested->Lock);
-    if (data == NULL) return FALSE;
-    value->Value = (BYTE *)data;
-    value->Bytes = data->Bytes;
+    value->Bytes = bytes;
     value->Count = 1;
-    value->HasValue = TRUE;
-    return TRUE;
-}
-
-/* A copy: the program may go on with its own. */
-static BOOL TakeWmiObject(PROPERTY *value, WBEM_OBJECT *object)
-{
-    WBEM_OBJECT *copy;
-    if (EXWMI_FAILED(object->Methods->Clone(object, &copy))) return FALSE;
-    if (TakeBytes(value, &copy, 1, sizeof(copy))) return TRUE;
-    ReleaseUnknown(copy);
-    return FALSE;
+    value->HasValue = value->Value != NULL;
+    return value->HasValue;
 }
 
 /* A property's value out of the arguments, which `arguments` leaves behind it. FALSE: there
@@ -294,7 +259,7 @@ static BOOL TakeArgument(PROPERTY *value, BYTE **arguments)
     *arguments = argument + sizeof(PVOID);
     if (pointer == NULL) return TRUE;
     if (value->Type == CIM_OBJECT_) return TakeNested(value, (EVENT_OBJECT *)pointer);
-    if (value->Type == CIM_WMI_OBJECT_) return TakeWmiObject(value, (WBEM_OBJECT *)pointer);
+    if (value->Type == CIM_WMI_OBJECT_) return TakeWmiObject(value, pointer);
     return TakeTexts(value, (const LPCWSTR *)&pointer, 1);
 }
 
@@ -316,12 +281,15 @@ static void ExchangeValues(EVENT_OBJECT *object, PROPERTY *values, DWORD count)
 
 static BOOL SendObject(EVENT_OBJECT *object)
 {
-    EVENT_DATA *data;
+    WAITING_EVENT *event;
+    DWORD bytes;
     if (!IsActive(object)) return FALSE;
     EnterCriticalSection(object->Lock);
-    data = MakeEventData(object->ClassName, object->Properties, object->PropertyCount);
+    bytes = BytesOfEventData(object->ClassName, object->Properties, object->PropertyCount);
+    event = MakeWaitingEvent(object->Class, bytes);
+    if (event != NULL) WriteEventData(&event->Message.Data, bytes, object->ClassName, object->Properties, object->PropertyCount);
     LeaveCriticalSection(object->Lock);
-    return data != NULL && SendEventData(object->Source, data);
+    return event != NULL && SendWaitingEvent(object->Source, event);
 }
 
 /*---------------------------------------------------------------------------

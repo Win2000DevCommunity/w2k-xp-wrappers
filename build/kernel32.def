@@ -457,3 +457,7 @@ GlobalFree@4
 FreeLibraryAndExitThread@8
 ; The power the machine runs on (test/xppaneltest.c)
 GetSystemPowerStatus@4
+; What has arrived in a pipe (test/xpwmiclassestest_pipe.c)
+PeekNamedPipe@24
+; When this process is ended at a shutdown (modules/exwmiprv/exwmiprv.c)
+SetProcessShutdownParameters@8

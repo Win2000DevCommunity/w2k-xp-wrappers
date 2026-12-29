@@ -33,18 +33,16 @@ static HRESULT volatile g_lastError;
 /* Windows XP's and ours have different names. */
 static LPCWSTR HostName(void) { return IS_WINDOWS_XP() ? L"wmiprvse.exe" : L"ExWmiPrv.exe"; }
 
-/* Every process of the providers: ended, or their memory and handles added up. */
 typedef struct { DWORD Size, Faults; SIZE_T PeakWorkingSet, WorkingSet, PeakPaged, Paged, PeakNonPaged, NonPaged, PageFile, PeakPageFile; } MEMORY_COUNTERS;
-typedef struct { DWORD Processes, Kilobytes, Handles; } HOSTS;
 
-static HOSTS LookAtHosts(BOOL endThem)
+HOSTS LookAtHosts(BOOL endThem)
 {
     BOOL (WINAPI *memoryInfo)(HANDLE, MEMORY_COUNTERS *, DWORD) =
         (BOOL (WINAPI *)(HANDLE, MEMORY_COUNTERS *, DWORD))Function(L"psapi.dll", "GetProcessMemoryInfo");
     LONG (WINAPI *queryProcess)(HANDLE, DWORD, PVOID, DWORD, DWORD *) =
         (LONG (WINAPI *)(HANDLE, DWORD, PVOID, DWORD, DWORD *))Function(L"ntdll.dll", "NtQueryInformationProcess");
     HANDLE snapshot = CreateToolhelp32Snapshot(SNAPSHOT_PROCESSES, 0), process;
-    HOSTS hosts = { 0, 0, 0 };
+    HOSTS hosts = { 0, 0, 0, 0 };
     PROCESS_ENTRY entry;
     MEMORY_COUNTERS memory;
     DWORD handles, returned;
@@ -55,6 +53,7 @@ static HOSTS LookAtHosts(BOOL endThem)
         process = OpenProcess(PROCESS_TERMINATE_ | PROCESS_VM_READ_ | PROCESS_QUERY_INFORMATION_, FALSE, entry.ProcessId);
         if (process == NULL) continue;
         hosts.Processes++;
+        hosts.ProcessId = entry.ProcessId;
         if (endThem) {
             TerminateProcess(process, 1);
         } else {

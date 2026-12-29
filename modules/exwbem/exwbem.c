@@ -244,7 +244,7 @@ static BOOL IsThisModule(LPCWSTR path)
     DWORD length = GetModuleFileNameW(g_module, own, MAX_PATH);
     if (length == 0 || length >= MAX_PATH) return FALSE;
     own[length] = 0;
-    return lstrcmpiW(own, path) == 0;
+    return ExWmiSameName(own, path);
 }
 
 /* The previous server's path: the one DllRegisterServer kept, else Windows

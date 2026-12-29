@@ -41,7 +41,7 @@ HRESULT ExWmiMethodInput(WBEM_SERVICES *services, LPCWSTR className, LPCWSTR met
 HRESULT ExWmiCall(WBEM_SERVICES *services, LPCWSTR className, LPCWSTR method, WBEM_OBJECT *input, WBEM_OBJECT **output);
 
 /* "\\server\root\cimv2", "//./root/cimv2" or "root\cimv2": what is behind the server,
-   the caller's to free. Two of them are the same namespace when lstrcmpiW says so. */
+   the caller's to free. Two of them are the same namespace when ExWmiSameName says so. */
 BSTR    ExWmiNamespaceOf(LPCWSTR path);
 
 #endif /* EXWMICLIENT_H */

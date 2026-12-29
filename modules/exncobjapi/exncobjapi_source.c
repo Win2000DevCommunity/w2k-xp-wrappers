@@ -1,16 +1,17 @@
 /*===========================================================================
   exncobjapi_source.c -- a program's connection to WMI: the events that wait to be
-                         sent, the thread that sends them, and what the program is
-                         told about those who listen.
+                         sent, the thread that sends them through the pipe, and what
+                         the program is told about those who listen.
 
   WHAT WINDOWS XP DOES (ncobjapi.dll 5.1.2600.5512, read with its symbols)
   -----------------------------------------------------------------------
   The library works without COM in the program. WmiEventSourceConnect always succeeds
   and starts a thread that waits until WMI has loaded the provider ncprov.dll for the
-  program's registration; then the two are joined by a pipe. Until then every event
-  counts as wanted and stays in the buffer (128 KB when the program names no size);
-  what does not fit is refused. Afterwards the provider sends the queries, with the
-  names of the classes each is about, and the library
+  program's registration; then the two are joined by a pipe. WMI loads the provider
+  when somebody listens. As long as WMI has not started, every event counts as wanted
+  and stays in the buffer (128 KB when the program names no size); what does not fit is
+  refused. Afterwards the provider sends the queries, with the names of the classes
+  each is about, and the library
       - knows which event objects are active;
       - calls the program back: ESM_START_SENDING_EVENTS, ESM_NEW_QUERY,
         ESM_CANCEL_QUERY, ESM_STOP_SENDING_EVENTS.
@@ -20,25 +21,24 @@
 
   HOW IT IS DONE HERE
   -------------------
-  The same for the program, over ExWrapper's support for programs with a provider of
-  their own (modules/exwbem/exwbem_registrar.c): the source's thread, and only that,
-  uses COM. It registers an event provider, IWbemDecoupledBasicEventProvider, and
-  makes and hands over the WMI objects. The program's own threads never do -- they
-  may belong to any apartment or none.
-  A class is wanted when it, or one it is derived from, is what a query names behind
-  FROM; Windows XP's provider sends the names of all these classes.
-  The service says that there is a query before it lets the query's events through. A
-  program may send its first event as soon as it hears of the query: the thread waits a
-  moment then, until the class's sink says that it is open.
-  The registration is tried again and again when WMI does not have it yet: a program
-  may run before its classes are installed.
+  The same; at the other end of the pipe is ExWrapper's provider host (include/
+  exwmipipe.h, modules/exwmiprv/exwmiprv_pipes.c). It says of each class of the
+  program's whether somebody listens to it, so that the program need not know which
+  class is derived from which.
+  Before the provider comes for the first time: a listener who is always there has it
+  loaded right after WMI's start. When WMI has run for a while without it, nobody
+  listens, and what was kept is forgotten (exncobjapi_wmi.c).
+  The thread is the only one that uses the pipe. While it writes it goes on reading, so
+  that the two ends never wait for each other.
 ===========================================================================*/
 #include "excore.h"
 #include "exncobjapi.h"
-#include "exwmidecoupled.h"
 
 typedef DWORD (WINAPI *THREAD_ROUTINE)(PVOID parameter);
+typedef struct { ULONG_PTR Status, Bytes; DWORD Place, PlaceHigh; HANDLE Done; } OVERLAPPED_;           /* OVERLAPPED */
+typedef struct { DWORD Bytes; PVOID Descriptor; BOOL IsInherited; } SECURITY_ATTRIBUTES_;
 __declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID attributes, BOOL manualReset, BOOL initialState, LPCWSTR name);
+__declspec(dllimport) HANDLE  WINAPI OpenEventW(DWORD access, BOOL inherit, LPCWSTR name);
 __declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE event);
 __declspec(dllimport) BOOL    WINAPI ResetEvent(HANDLE event);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE handle, DWORD milliseconds);
@@ -47,130 +47,132 @@ __declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID attributes, SIZE_T stack
                                                   DWORD flags, PDWORD threadId);
 __declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
 __declspec(dllimport) DWORD   WINAPI GetTickCount(void);
-__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) void    WINAPI Sleep(DWORD milliseconds);
+__declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR name, DWORD access, DWORD share, PVOID security, DWORD disposition, DWORD flags,
+                                                 HANDLE template);
+__declspec(dllimport) BOOL    WINAPI ReadFile(HANDLE file, PVOID buffer, DWORD bytes, PDWORD read, OVERLAPPED_ *overlapped);
+__declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE file, const void *buffer, DWORD bytes, PDWORD written, OVERLAPPED_ *overlapped);
+__declspec(dllimport) BOOL    WINAPI GetOverlappedResult(HANDLE file, OVERLAPPED_ *overlapped, PDWORD bytes, BOOL wait);
+__declspec(dllimport) BOOL    WINAPI CancelIo(HANDLE file);
+__declspec(dllimport) HANDLE  WINAPI LocalFree(HANDLE memory);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR fileName, DWORD size);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR fileName);
 __declspec(dllimport) BOOL    WINAPI FreeLibrary(HMODULE module);
 __declspec(dllimport) void    WINAPI FreeLibraryAndExitThread(HMODULE module, DWORD exitCode);
-__declspec(dllimport) HRESULT WINAPI CoInitializeEx(PVOID reserved, DWORD apartment);
-__declspec(dllimport) void    WINAPI CoUninitialize(void);
-__declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *classId, PVOID outer, DWORD context, const EXWMI_GUID *interfaceId,
-                                                      PVOID *object);
+__declspec(dllimport) BOOL    WINAPI ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR text, DWORD revision, PVOID *descriptor,
+                                                                                          PDWORD bytes);
 
-#define COINIT_MULTITHREADED_           0x0u
-#define CLSCTX_INPROC_SERVER_           1u
+#define INVALID_HANDLE_VALUE_           ((HANDLE)(LONG_PTR)-1)
 #define INFINITE_                       0xFFFFFFFFu
 #define WAIT_OBJECT_0_                  0u
+#define WAIT_TIMEOUT_                   258u
+#define ERROR_IO_PENDING_               997u
+#define ERROR_ACCESS_DENIED_            5u
+#define ERROR_PIPE_BUSY_                231u
+#define SYNCHRONIZE_                    0x00100000u
+#define SDDL_REVISION_1_                1u
+#define GENERIC_READ_AND_WRITE          0xC0000000u
+#define OPEN_EXISTING_                  3u
+/* FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: whoever has the
+   other end may ask who the program is, but not act for it */
+#define PIPE_OPEN_FLAGS                 0x40110000u
+
 #define USUAL_BUFFER_BYTES              0x20000u        /* Windows XP's */
 #define USUAL_LATENCY_MS                1000u
-#define FIRST_RETRY_MS                  1000u           /* the registration, each time twice as long ... */
-#define LAST_RETRY_MS                   60000u          /* ... up to this                                */
-#define CLOSE_WAIT_MS                   30000u          /* for the last events and the end of the registration */
-#define OPENING_WAIT_MS                 3000u           /* for a new query's events to be let through */
-#define OPENING_LOOK_MS                 20u
-
-/*---------------------------------------------------------------------------
-  Windows XP's IWbemDecoupledBasicEventProvider.
----------------------------------------------------------------------------*/
-typedef struct _EVENT_REGISTRAR EVENT_REGISTRAR;
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(EVENT_REGISTRAR);
-    HRESULT (WINAPI *Register)(EVENT_REGISTRAR *self, LONG flags, PVOID context, LPCWSTR user, LPCWSTR locale, LPCWSTR scope,
-                               LPCWSTR registration, PVOID provider);
-    HRESULT (WINAPI *UnRegister)(EVENT_REGISTRAR *self);
-    HRESULT (WINAPI *GetSink)(EVENT_REGISTRAR *self, LONG flags, PVOID context, WBEM_OBJECT_SINK **sink);
-    HRESULT (WINAPI *GetService)(EVENT_REGISTRAR *self, LONG flags, PVOID context, WBEM_SERVICES **services);
-} EVENT_REGISTRAR_METHODS;
-struct _EVENT_REGISTRAR { const EVENT_REGISTRAR_METHODS *Methods; };
-
-static const EXWMI_GUID kRegistrarClass =     { 0xF5F75737, 0x2843, 0x4F22, { 0x93, 0x3D, 0xC7, 0x6A, 0x97, 0xCD, 0xA6, 0x2F } };
-static const EXWMI_GUID kRegistrarInterface = { 0x86336D20, 0xCA11, 0x4786, { 0x9E, 0xF1, 0xBC, 0x8A, 0x94, 0x6B, 0x42, 0xFC } };
-static const EXWMI_GUID kIidUnknown =         EXWMI_IID_UNKNOWN;
-static const EXWMI_GUID kIidEventProvider =   EXWMI_IID_EVENT_PROVIDER;
-static const EXWMI_GUID kIidQuerySink =       EXWMI_IID_EVENT_QUERY_SINK;
-static const EXWMI_GUID kIidEventSink =       EXWMI_IID_WBEM_EVENT_SINK;
+#define LISTENERS_COME_WITHIN_MS        60000u          /* those who always listen, of WMI's start */
+#define LOOK_AGAIN_MS                   1000u           /* whether WMI runs */
+#define FIRST_PAUSE_MS                  100u            /* before the pipe is tried again, each time twice as long ... */
+#define LAST_PAUSE_MS                   5000u           /* ... up to this when the host is not there ... */
+#define LAST_PAUSE_REFUSED_MS           60000u          /* ... and up to this when it does not want the program */
+#define BUSY_PAUSE_MS                   50u             /* another program takes the pipe's free end just now */
+#define BUSY_TRIES                      40u
+#define SHORT_CONNECTION_MS             1000u           /* one that has not lasted this long counts as none */
+#define CLOSE_WAIT_MS                   30000u          /* for the last events */
+#define LAST_WRITE_MS                   10000u          /* the longest one of them may take */
+#define READ_BYTES                      4096u
+#define GATHERED_BYTES                  0x8000u         /* events written at once */
 
 /*---------------------------------------------------------------------------
   A source.
 ---------------------------------------------------------------------------*/
 struct _EVENT_CLASS {
-    EVENT_CLASS     *Next;
-    BOOL             IsWanted;
-    WBEM_OBJECT     *Definition;                /* the thread's: NULL as long as WMI does not know it    */
-    WBEM_EVENT_SINK *Sink;                      /* ... for events of this class; NULL as long            */
-    WCHAR            Name[1];
+    EVENT_CLASS  *Next;                         /* the newest is first; none ever goes: the event objects point to them */
+    DWORD         Number;
+    BOOL volatile IsWanted;                     /* when the source is connected                          */
+    WCHAR         Name[1];
 };
 
-typedef struct _QUERY {                         /* somebody listens */
-    struct _QUERY *Next;
-    DWORD          Id;
-    WCHAR          ClassName[1];                /* what stands behind FROM */
-} QUERY;
+typedef struct _QUERY { struct _QUERY *Next; DWORD Id; } QUERY;         /* somebody listens */
 
 struct _SOURCE {
-    WBEM_EVENT_PROVIDER   Events;               /* what the registrar gets                               */
-    WBEM_QUERY_SINK       Queries;
-    LONG volatile         References;           /* the program's, its event objects', the thread's, COM's */
-    CRITICAL_SECTION_     Lock;
+    LONG volatile         References;           /* the program's, its event objects', the thread's       */
+    CRITICAL_SECTION_     Lock;                 /* for the queue, the classes, and whether listeners may come */
     /* what the program has said */
-    BSTR                  Namespace, Provider;
+    WCHAR                 PipeName[EVENT_NAME_CHARACTERS], ReadyName[EVENT_NAME_CHARACTERS];
     BOOL                  IsBatched;
     DWORD                 BufferBytes, Latency;
     PVOID                 User;
     EVENT_SOURCE_CALLBACK Callback;
     /* the queue */
-    EVENT_DATA           *First, *Last;
+    WAITING_EVENT        *First, *Last;
     DWORD                 QueuedBytes;
-    HANDLE                Filled;               /* there are events                                      */
+    HANDLE                Filled;               /* there are events, or there is a new class             */
     HANDLE                Crowded;              /* somebody waits for room                               */
     HANDLE                HasRoom;              /* stays set while there is some                         */
+    /* the classes */
+    EVENT_CLASS          *Classes;
+    DWORD                 ClassCount;
+    /* before the provider is there: whether it may come */
+    BOOL                  HasLooked, WasWmiLoaded, MayCome;
+    DWORD                 LookedAt, WmiLoadedAt;
     /* the thread */
     HANDLE                Thread, Stop;
-    DWORD volatile        TellingThreadId;      /* one that is in the program's callback                */
+    HANDLE                Finished;             /* the thread has nothing more to do but to leave        */
+    DWORD volatile        TellingThreadId;      /* one that is in the program's callback                 */
     BOOL volatile         IsConnected, IsClosed;
-    EVENT_REGISTRAR      *Registrar;
-    WBEM_EVENT_SINK      *Sink;
-    WBEM_SERVICES        *Services;
-    /* what is asked for */
-    EVENT_CLASS          *Classes;              /* none ever goes: the event objects point to them       */
+    HANDLE                Ready;                /* the provider is there (EVENT_READY_NAME)              */
+    /* the thread's own */
+    HANDLE                Pipe;
+    OVERLAPPED_           Reading, Writing;
+    BOOL                  IsReading, IsWriting, HasTriedLast;
+    DWORD                 ClassesTold;          /* the first ones: the host knows them                   */
     QUERY                *Asked;
-    DWORD volatile        LastQueryTime;        /* of the newest one                                     */
+    BYTE                 *Arrived;              /* what the host has said and nobody has looked at yet   */
+    DWORD                 ArrivedBytes, ArrivedRoom;
+    BYTE                 *Gathered;             /* events that are written together                      */
+    DWORD                 GatheredBytes;
+    BYTE                  ReadBuffer[READ_BYTES];
 };
-#define SOURCE_OF(field, self) ((SOURCE *)((BYTE *)(self) - __builtin_offsetof(SOURCE, field)))
+
+static void ForgetEvents(WAITING_EVENT *event)
+{
+    while (event != NULL) {
+        WAITING_EVENT *next = event->Next;
+        Give(event);
+        event = next;
+    }
+}
 
 void HoldSource(SOURCE *source) { InterlockedIncrement(&source->References); }
 
 void LetSourceGo(SOURCE *source)
 {
+    HANDLE handles[] = { source->Filled, source->Crowded, source->HasRoom, source->Stop, source->Finished, source->Thread, source->Ready,
+                         source->Reading.Done, source->Writing.Done };
     EVENT_CLASS *eventClass, *nextClass;
-    EVENT_DATA *data, *nextData;
-    QUERY *query, *nextQuery;
+    DWORD index;
     if (InterlockedDecrement(&source->References) != 0) return;
     for (eventClass = source->Classes; eventClass != NULL; eventClass = nextClass) {
         nextClass = eventClass->Next;
-        Give(eventClass);                                       /* the thread has released its objects */
+        Give(eventClass);
     }
-    for (data = source->First; data != NULL; data = nextData) {
-        nextData = data->Next;
-        ReleaseEventData(data);
-    }
-    for (query = source->Asked; query != NULL; query = nextQuery) {
-        nextQuery = query->Next;
-        Give(query);
-    }
-    if (source->Filled != NULL) CloseHandle(source->Filled);
-    if (source->Crowded != NULL) CloseHandle(source->Crowded);
-    if (source->HasRoom != NULL) CloseHandle(source->HasRoom);
-    if (source->Stop != NULL) CloseHandle(source->Stop);
-    if (source->Thread != NULL) CloseHandle(source->Thread);
-    SysFreeString(source->Namespace);
-    SysFreeString(source->Provider);
+    ForgetEvents(source->First);
+    for (index = 0; index < sizeof(handles) / sizeof(handles[0]); index++) if (handles[index] != NULL) CloseHandle(handles[index]);
     DeleteCriticalSection(source->Lock);
     Give(source);
 }
 
-/* The program is told something. The host has one thread for each program: it is told one
-   thing after the other. */
+/* The program is told something, always by the source's thread: one thing after the other. */
 static void Tell(SOURCE *source, EVENT_SOURCE_MSG message, PVOID data)
 {
     if (source->Callback == NULL) return;
@@ -180,76 +182,48 @@ static void Tell(SOURCE *source, EVENT_SOURCE_MSG message, PVOID data)
 }
 
 /*---------------------------------------------------------------------------
+  Before the provider is there.
+---------------------------------------------------------------------------*/
+/* With the source's lock held. */
+static void ForgetQueue(SOURCE *source)
+{
+    ForgetEvents(source->First);
+    source->First = source->Last = NULL;
+    source->QueuedBytes = 0;
+    ResetEvent(source->Crowded);
+    SetEvent(source->HasRoom);
+}
+
+/* Whether somebody who always listens may still come: WMI has not started, or just now. With
+   the source's lock held. */
+static BOOL MayListenersCome(SOURCE *source)
+{
+    DWORD now = GetTickCount();
+    BOOL isLoaded, couldCome = source->MayCome;
+    if (source->HasLooked && now - source->LookedAt < LOOK_AGAIN_MS) return source->MayCome;
+    isLoaded = IsWmiLoaded();
+    if (isLoaded && !source->WasWmiLoaded) source->WmiLoadedAt = now - AgeOfWmi();
+    /* once nobody has come, nobody comes any more until WMI starts anew */
+    source->MayCome = !isLoaded || ((couldCome || !source->WasWmiLoaded) && now - source->WmiLoadedAt < LISTENERS_COME_WITHIN_MS);
+    if (source->HasLooked && couldCome != source->MayCome) ForgetQueue(source);
+    source->HasLooked = TRUE;
+    source->LookedAt = now;
+    source->WasWmiLoaded = isLoaded;
+    return source->MayCome;
+}
+
+/*---------------------------------------------------------------------------
   The classes.
 ---------------------------------------------------------------------------*/
-/* The source's lock is held. */
-static void LookWhetherWanted(const SOURCE *source, EVENT_CLASS *eventClass)
-{
-    const QUERY *query;
-    for (query = source->Asked; query != NULL; query = query->Next) {
-        if (lstrcmpiW(query->ClassName, eventClass->Name) == 0) break;
-        if (eventClass->Definition != NULL && eventClass->Definition->Methods->InheritsFrom(eventClass->Definition, query->ClassName) == S_OK_) break;
-    }
-    eventClass->IsWanted = query != NULL;
-}
-
-/* The queries have changed. */
-static void LookAtClasses(SOURCE *source)
-{
-    EVENT_CLASS *eventClass;
-    EnterCriticalSection(source->Lock);
-    for (eventClass = source->Classes; eventClass != NULL; eventClass = eventClass->Next) LookWhetherWanted(source, eventClass);
-    LeaveCriticalSection(source->Lock);
-}
-
-/* The sink for the events of one class. */
-static WBEM_EVENT_SINK *SinkForClass(SOURCE *source, LPCWSTR className)
-{
-    static const WCHAR beginning[] = L"SELECT * FROM ";
-    DWORD beginningBytes = sizeof(beginning) - sizeof(WCHAR);
-    WCHAR *query = (WCHAR *)Take(beginningBytes + TextBytes(className));
-    WBEM_EVENT_SINK *sink = NULL;
-    LPCWSTR queries[1];
-    if (query == NULL) return NULL;
-    CopyBytes(query, beginning, beginningBytes);
-    CopyBytes((BYTE *)query + beginningBytes, className, TextBytes(className));
-    queries[0] = query;
-    if (EXWMI_FAILED(source->Sink->Methods->GetRestrictedSink(source->Sink, 1, queries, NULL, &sink))) sink = NULL;
-    Give(query);
-    return sink;
-}
-
-/* The thread's part of a class: what WMI knows of it, and its sink. For one that WMI does
-   not know (yet) the next event tries again. */
-static void PrepareClass(SOURCE *source, EVENT_CLASS *eventClass)
-{
-    WBEM_OBJECT *definition = NULL;
-    if (eventClass->Definition != NULL && eventClass->Sink != NULL) return;
-    if (eventClass->Definition == NULL && EXWMI_FAILED(TakeDefinition(source->Services, eventClass->Name, &definition))) definition = NULL;
-    if (eventClass->Sink == NULL) eventClass->Sink = SinkForClass(source, eventClass->Name);
-    EnterCriticalSection(source->Lock);
-    if (definition != NULL) eventClass->Definition = definition;
-    LookWhetherWanted(source, eventClass);
-    LeaveCriticalSection(source->Lock);
-}
-
-static void PrepareClasses(SOURCE *source)
-{
-    EVENT_CLASS *eventClass;
-    EnterCriticalSection(source->Lock);                         /* others are put in front: the rest of the list stays */
-    eventClass = source->Classes;
-    LeaveCriticalSection(source->Lock);
-    for (; eventClass != NULL; eventClass = eventClass->Next) PrepareClass(source, eventClass);
-}
-
 EVENT_CLASS *ClassOfSource(SOURCE *source, LPCWSTR className)
 {
     EVENT_CLASS *eventClass;
     EnterCriticalSection(source->Lock);
-    for (eventClass = source->Classes; eventClass != NULL && lstrcmpiW(eventClass->Name, className) != 0; eventClass = eventClass->Next) { }
+    for (eventClass = source->Classes; eventClass != NULL && !ExWmiSameName(eventClass->Name, className); eventClass = eventClass->Next) { }
     if (eventClass == NULL && (eventClass = (EVENT_CLASS *)Take(sizeof(*eventClass) + TextBytes(className))) != NULL) {
         CopyBytes(eventClass->Name, className, TextBytes(className));
-        eventClass->IsWanted = TRUE;                            /* until the thread has looked */
+        eventClass->IsWanted = TRUE;                            /* until the host has looked */
+        eventClass->Number = source->ClassCount++;
         eventClass->Next = source->Classes;
         source->Classes = eventClass;
         SetEvent(source->Filled);
@@ -260,69 +234,153 @@ EVENT_CLASS *ClassOfSource(SOURCE *source, LPCWSTR className)
 
 BOOL IsClassWanted(SOURCE *source, const EVENT_CLASS *eventClass)
 {
-    return !source->IsClosed && (!source->IsConnected || eventClass->IsWanted);
+    BOOL mayCome;
+    if (source->IsClosed) return FALSE;
+    if (source->IsConnected) return eventClass->IsWanted;
+    EnterCriticalSection(source->Lock);
+    mayCome = MayListenersCome(source);
+    LeaveCriticalSection(source->Lock);
+    return mayCome;
+}
+
+/* The class of that number, or NULL. With the source's lock held. */
+static EVENT_CLASS *ClassOfNumber(const SOURCE *source, DWORD number)
+{
+    EVENT_CLASS *eventClass;
+    for (eventClass = source->Classes; eventClass != NULL && eventClass->Number != number; eventClass = eventClass->Next) { }
+    return eventClass;
 }
 
 /*---------------------------------------------------------------------------
-  The provider: what the listeners want.
+  The pipe. An operation is begun, and an event says when it is done.
 ---------------------------------------------------------------------------*/
-static HRESULT SourceInterface(SOURCE *source, const EXWMI_GUID *interfaceId, PVOID *object)
+static BOOL HasBegun(BOOL isDone) { return isDone || GetLastError() == ERROR_IO_PENDING_; }
+
+static BOOL BeginReading(SOURCE *source)
 {
-    if (object == NULL) return E_POINTER_;
-    *object = NULL;
-    if (ExWmiSameGuid(interfaceId, &kIidUnknown) || ExWmiSameGuid(interfaceId, &kIidEventProvider)) *object = &source->Events;
-    else if (ExWmiSameGuid(interfaceId, &kIidQuerySink)) *object = &source->Queries;
-    else return E_NOINTERFACE_;
-    HoldSource(source);
-    return S_OK_;
+    source->IsReading = HasBegun(ReadFile(source->Pipe, source->ReadBuffer, READ_BYTES, NULL, &source->Reading));
+    return source->IsReading;
 }
 
-static HRESULT WINAPI EventsQueryInterface(WBEM_EVENT_PROVIDER *self, const EXWMI_GUID *interfaceId, PVOID *object)
+/* What has been read is put behind the rest that has arrived, and the next reading begins.
+   FALSE: the pipe has ended. */
+static BOOL TakeWhatWasRead(SOURCE *source)
 {
-    return SourceInterface(SOURCE_OF(Events, self), interfaceId, object);
-}
-static HRESULT WINAPI QueriesQueryInterface(WBEM_QUERY_SINK *self, const EXWMI_GUID *interfaceId, PVOID *object)
-{
-    return SourceInterface(SOURCE_OF(Queries, self), interfaceId, object);
-}
-static ULONG WINAPI EventsAddRef(WBEM_EVENT_PROVIDER *self) { return (ULONG)InterlockedIncrement(&SOURCE_OF(Events, self)->References); }
-static ULONG WINAPI QueriesAddRef(WBEM_QUERY_SINK *self)    { return (ULONG)InterlockedIncrement(&SOURCE_OF(Queries, self)->References); }
-static ULONG WINAPI EventsRelease(WBEM_EVENT_PROVIDER *self) { LetSourceGo(SOURCE_OF(Events, self)); return 0; }
-static ULONG WINAPI QueriesRelease(WBEM_QUERY_SINK *self)    { LetSourceGo(SOURCE_OF(Queries, self)); return 0; }
-
-/* The registrar's own sink gets the events. */
-static HRESULT WINAPI EventsProvideEvents(WBEM_EVENT_PROVIDER *self, WBEM_OBJECT_SINK *sink, LONG flags)
-{
-    (void)sink; (void)flags;
-    LookAtClasses(SOURCE_OF(Events, self));
-    return S_OK_;
-}
-
-static BOOL IsBlank(WCHAR character)
-{
-    return character == ' ' || character == '\t' || character == '\r' || character == '\n';
-}
-
-/* The class a query names, "... FROM Class ...", as a query of its own; NULL without memory. */
-static QUERY *TakeQuery(DWORD id, LPCWSTR text)
-{
-    static const WCHAR from[] = L"FROM";
-    DWORD length = 0, matched = 0;
-    BOOL isWordsBeginning = TRUE;
-    QUERY *query;
-    for (; *text != 0; text++) {
-        if (matched == 4 && IsBlank(*text)) break;
-        if (matched < 4 && (matched != 0 || isWordsBeginning) && (*text & ~0x20) == from[matched]) matched++;
-        else matched = 0;
-        isWordsBeginning = IsBlank(*text) || *text == ',';
+    DWORD bytes = 0;
+    source->IsReading = FALSE;
+    if (!GetOverlappedResult(source->Pipe, &source->Reading, &bytes, FALSE)) return FALSE;
+    if (source->ArrivedBytes + bytes > source->ArrivedRoom) {
+        DWORD room = (source->ArrivedBytes + bytes) * 2;
+        BYTE *larger = room <= 2 * PIPE_MESSAGE_BYTES_AT_MOST ? (BYTE *)Take(room) : NULL;
+        if (larger == NULL) return FALSE;
+        CopyBytes(larger, source->Arrived, source->ArrivedBytes);
+        Give(source->Arrived);
+        source->Arrived = larger;
+        source->ArrivedRoom = room;
     }
-    while (IsBlank(*text)) text++;
-    while (text[length] != 0 && !IsBlank(text[length])) length++;
-    query = (QUERY *)Take(sizeof(*query) + length * sizeof(WCHAR));
-    if (query == NULL) return NULL;
-    query->Id = id;
-    CopyBytes(query->ClassName, text, length * sizeof(WCHAR));  /* Take gives zeros: the end is there */
-    return query;
+    CopyBytes(source->Arrived + source->ArrivedBytes, source->ReadBuffer, bytes);
+    source->ArrivedBytes += bytes;
+    return BeginReading(source);
+}
+
+/* FALSE: the pipe has ended -- or the program has closed the source, and the host takes
+   nothing any more. */
+static BOOL Write(SOURCE *source, const void *bytes, DWORD count)
+{
+    HANDLE any[3] = { source->Writing.Done, source->Reading.Done, source->Stop };
+    DWORD written = 0, event;
+    source->IsWriting = HasBegun(WriteFile(source->Pipe, bytes, count, NULL, &source->Writing));
+    if (!source->IsWriting) return FALSE;
+    do {
+        BOOL isClosed = source->IsClosed;
+        event = WaitForMultipleObjects(isClosed ? 2 : 3, any, FALSE, isClosed ? LAST_WRITE_MS : INFINITE_);
+        if (event == WAIT_OBJECT_0_ + 1 && !TakeWhatWasRead(source)) return FALSE;
+        if (event == WAIT_TIMEOUT_) return FALSE;
+    } while (event != WAIT_OBJECT_0_);
+    source->IsWriting = FALSE;
+    return GetOverlappedResult(source->Pipe, &source->Writing, &written, FALSE) && written == count;
+}
+
+static BOOL WriteNumber(SOURCE *source, DWORD kind, DWORD number)
+{
+    PIPE_NUMBER message = { { sizeof(message), kind }, number, 0 };
+    return Write(source, &message, sizeof(message));
+}
+
+/* Events are written together, as many as there are and fit. */
+static BOOL WriteGathered(SOURCE *source)
+{
+    DWORD bytes = source->GatheredBytes;
+    source->GatheredBytes = 0;
+    return bytes == 0 || Write(source, source->Gathered, bytes);
+}
+
+static BOOL WriteEvent(SOURCE *source, const WAITING_EVENT *event)
+{
+    DWORD bytes = event->Message.Head.Bytes;
+    if (source->GatheredBytes + bytes > GATHERED_BYTES && !WriteGathered(source)) return FALSE;
+    if (bytes > GATHERED_BYTES) return Write(source, &event->Message, bytes);
+    CopyBytes(source->Gathered + source->GatheredBytes, &event->Message, bytes);
+    source->GatheredBytes += bytes;
+    return TRUE;
+}
+
+/* The classes the host does not know yet. */
+static BOOL WriteClasses(SOURCE *source)
+{
+    for (;;) {
+        EVENT_CLASS *eventClass;
+        PIPE_HEAD *message;
+        DWORD bytes;
+        BOOL isWritten;
+        EnterCriticalSection(source->Lock);
+        eventClass = ClassOfNumber(source, source->ClassesTold);
+        LeaveCriticalSection(source->Lock);
+        if (eventClass == NULL) return TRUE;
+        bytes = PIPE_ALIGNED(sizeof(*message) + TextBytes(eventClass->Name));
+        message = (PIPE_HEAD *)Take(bytes);
+        if (message == NULL) return FALSE;
+        message->Bytes = bytes;
+        message->Kind = PIPE_CLASS;
+        CopyBytes(message + 1, eventClass->Name, TextBytes(eventClass->Name));
+        isWritten = Write(source, message, bytes);
+        Give(message);
+        if (!isWritten) return FALSE;
+        source->ClassesTold++;
+    }
+}
+
+/* The events that wait, behind their classes. */
+static BOOL WriteQueue(SOURCE *source)
+{
+    WAITING_EVENT *events, *event;
+    BOOL isWritten;
+    EnterCriticalSection(source->Lock);
+    events = source->First;
+    source->First = source->Last = NULL;
+    source->QueuedBytes = 0;
+    ResetEvent(source->Crowded);
+    SetEvent(source->HasRoom);
+    LeaveCriticalSection(source->Lock);
+    isWritten = WriteClasses(source);
+    for (event = events; isWritten && event != NULL; event = event->Next) isWritten = WriteEvent(source, event);
+    ForgetEvents(events);
+    return isWritten && WriteGathered(source);
+}
+
+/*---------------------------------------------------------------------------
+  What the host says. It is the system; but the pipe could have been made by another
+  program, so everything is looked at before it is used.
+---------------------------------------------------------------------------*/
+/* From here on the host decides what is wanted. */
+static void BeConnected(SOURCE *source)
+{
+    if (source->IsConnected) return;
+    EnterCriticalSection(source->Lock);
+    if (!MayListenersCome(source)) ForgetQueue(source);         /* older than the question */
+    source->IsConnected = TRUE;
+    if (source->First != NULL) SetEvent(source->Filled);
+    LeaveCriticalSection(source->Lock);
 }
 
 /* The place of a query in the list, with NULL in it when there is none of that number. */
@@ -333,177 +391,213 @@ static QUERY **PlaceOfQuery(SOURCE *source, DWORD id)
     return place;
 }
 
-static HRESULT WINAPI QueriesNewQuery(WBEM_QUERY_SINK *self, DWORD id, LPWSTR language, LPWSTR text)
+/* The message has a zero behind it. */
+static BOOL TakeQuery(SOURCE *source, const PIPE_QUERY_MESSAGE *message)
 {
-    SOURCE *source = SOURCE_OF(Queries, self);
-    ES_NEW_QUERY told = { id, language, text };
-    QUERY *query = TakeQuery(id, text), **place;
-    BOOL isFirst;
-    if (query == NULL) return WBEM_E_OUT_OF_MEMORY_;
-    EnterCriticalSection(source->Lock);
-    isFirst = source->Asked == NULL;
-    place = PlaceOfQuery(source, id);
+    LPCWSTR text = (LPCWSTR)((const BYTE *)message + message->TextPlace);
+    ES_NEW_QUERY told = { message->Id, message->Language, text };
+    BOOL isFirst = source->Asked == NULL;
+    QUERY **place;
+    if (message->TextPlace < __builtin_offsetof(PIPE_QUERY_MESSAGE, Language) || message->TextPlace >= message->Head.Bytes ||
+        (message->TextPlace & 1) != 0) return FALSE;
+    BeConnected(source);                                        /* before the program hears of it: it may send at once */
+    place = PlaceOfQuery(source, message->Id);
     if (*place == NULL) {
-        *place = query;
-        query = NULL;
+        *place = (QUERY *)Take(sizeof(**place));
+        if (*place == NULL) return FALSE;
+        (*place)->Id = message->Id;
     }
-    source->LastQueryTime = GetTickCount();
-    LeaveCriticalSection(source->Lock);
-    Give(query);                                                /* the service has said it again */
-    LookAtClasses(source);                                      /* before the program hears of it: it may send at once */
     if (isFirst) Tell(source, ESM_START_SENDING_EVENTS, NULL);
     Tell(source, ESM_NEW_QUERY, &told);
-    return S_OK_;
+    return TRUE;
 }
 
-static HRESULT WINAPI QueriesCancelQuery(WBEM_QUERY_SINK *self, DWORD id)
+static void EndQuery(SOURCE *source, DWORD id)
 {
-    SOURCE *source = SOURCE_OF(Queries, self);
+    QUERY **place = PlaceOfQuery(source, id), *query = *place;
     ES_CANCEL_QUERY told = { id };
-    QUERY **place, *query;
-    BOOL isLast;
-    EnterCriticalSection(source->Lock);
-    place = PlaceOfQuery(source, id);
-    query = *place;
-    if (query != NULL) *place = query->Next;
-    isLast = source->Asked == NULL;
-    LeaveCriticalSection(source->Lock);
-    if (query == NULL) return S_OK_;
+    if (query == NULL) return;
+    *place = query->Next;
     Give(query);
-    LookAtClasses(source);
     Tell(source, ESM_CANCEL_QUERY, &told);
-    if (isLast) Tell(source, ESM_STOP_SENDING_EVENTS, NULL);
-    return S_OK_;
+    if (source->Asked == NULL) Tell(source, ESM_STOP_SENDING_EVENTS, NULL);
 }
 
-static const WBEM_EVENT_PROVIDER_METHODS kEventsMethods = { EventsQueryInterface, EventsAddRef, EventsRelease, EventsProvideEvents };
-static const WBEM_QUERY_SINK_METHODS kQueriesMethods = {
-    QueriesQueryInterface, QueriesAddRef, QueriesRelease, QueriesNewQuery, QueriesCancelQuery
-};
+static BOOL SetClassState(SOURCE *source, DWORD number, BOOL isWanted)
+{
+    EVENT_CLASS *eventClass;
+    EnterCriticalSection(source->Lock);
+    eventClass = ClassOfNumber(source, number);
+    if (eventClass != NULL) eventClass->IsWanted = isWanted;
+    LeaveCriticalSection(source->Lock);
+    return eventClass != NULL;
+}
+
+/* FALSE: no host says this. */
+static BOOL TakeMessage(SOURCE *source, const PIPE_HEAD *head)
+{
+    const PIPE_NUMBER *number = (const PIPE_NUMBER *)head;
+    if (head->Kind == PIPE_QUERY)
+        return head->Bytes > __builtin_offsetof(PIPE_QUERY_MESSAGE, Language) && TakeQuery(source, (const PIPE_QUERY_MESSAGE *)head);
+    if (head->Bytes < sizeof(*number)) return FALSE;
+    switch (head->Kind) {
+    case PIPE_CLASS_STATE: return SetClassState(source, number->Number, number->More != 0);
+    case PIPE_QUERY_ENDS:  EndQuery(source, number->Number); return TRUE;
+    case PIPE_MARK:        BeConnected(source); return WriteNumber(source, PIPE_HEARD, number->Number);
+    default:               return FALSE;
+    }
+}
+
+/* One message after the other, each taken out first: more may arrive while one is worked on. */
+static BOOL TakeMessages(SOURCE *source)
+{
+    while (source->ArrivedBytes >= sizeof(PIPE_HEAD)) {
+        DWORD bytes = ((const PIPE_HEAD *)source->Arrived)->Bytes;
+        PIPE_HEAD *message;
+        BOOL isGood;
+        if (bytes < sizeof(PIPE_HEAD) || bytes > PIPE_MESSAGE_BYTES_AT_MOST) return FALSE;
+        if (bytes > source->ArrivedBytes) return TRUE;          /* the rest is on its way */
+        message = (PIPE_HEAD *)Take(bytes + sizeof(WCHAR));
+        if (message == NULL) return FALSE;
+        CopyBytes(message, source->Arrived, bytes);
+        source->ArrivedBytes -= bytes;
+        CopyBytes(source->Arrived, source->Arrived + bytes, source->ArrivedBytes);
+        isGood = TakeMessage(source, message);
+        Give(message);
+        if (!isGood) return FALSE;
+    }
+    return TRUE;
+}
 
 /*---------------------------------------------------------------------------
   The thread.
 ---------------------------------------------------------------------------*/
-static HRESULT Connect(SOURCE *source)
+static BOOL Connect(SOURCE *source)
 {
-    WBEM_OBJECT_SINK *sink = NULL;
-    HRESULT result = CoCreateInstance(&kRegistrarClass, NULL, CLSCTX_INPROC_SERVER_, &kRegistrarInterface, (PVOID *)&source->Registrar);
-    if (EXWMI_FAILED(result)) {
-        source->Registrar = NULL;
-        return result;
+    DWORD tries;
+    for (tries = 0; tries < BUSY_TRIES; tries++) {
+        source->Pipe = CreateFileW(source->PipeName, GENERIC_READ_AND_WRITE, 0, NULL, OPEN_EXISTING_, PIPE_OPEN_FLAGS, NULL);
+        if (source->Pipe != INVALID_HANDLE_VALUE_) break;
+        if (GetLastError() != ERROR_PIPE_BUSY_) return FALSE;
+        Sleep(BUSY_PAUSE_MS);
     }
-    result = source->Registrar->Methods->Register(source->Registrar, 0, NULL, NULL, NULL, source->Namespace, source->Provider, &source->Events);
-    if (EXWMI_SUCCEEDED(result)) {
-        result = source->Registrar->Methods->GetSink(source->Registrar, 0, NULL, &sink);
-        if (EXWMI_SUCCEEDED(result)) result = sink->Methods->QueryInterface(sink, &kIidEventSink, (PVOID *)&source->Sink);
-        if (EXWMI_SUCCEEDED(result)) result = source->Registrar->Methods->GetService(source->Registrar, 0, NULL, &source->Services);
-        ReleaseUnknown(sink);
-        if (EXWMI_FAILED(result)) source->Registrar->Methods->UnRegister(source->Registrar);
-    }
-    if (EXWMI_FAILED(result)) {
-        ReleaseUnknown(source->Services);
-        ReleaseUnknown(source->Sink);
-        ReleaseUnknown(source->Registrar);
-        source->Services = NULL;
-        source->Sink = NULL;
-        source->Registrar = NULL;
-        return result;
-    }
-    PrepareClasses(source);
-    source->IsConnected = TRUE;
-    return S_OK_;
+    if (source->Pipe == INVALID_HANDLE_VALUE_) return FALSE;
+    source->Gathered = (BYTE *)Take(GATHERED_BYTES);
+    source->GatheredBytes = source->ArrivedBytes = source->ClassesTold = 0;
+    return source->Gathered != NULL && BeginReading(source) && WriteNumber(source, PIPE_HELLO, PIPE_VERSION) && WriteClasses(source);
 }
 
+/* Until the pipe has ended, or the program closes the source: then the last events go. */
+static void Work(SOURCE *source)
+{
+    BOOL isCollecting = FALSE;                                  /* there are events, and more may join them */
+    DWORD begun = 0;
+    while (TakeMessages(source)) {
+        HANDLE any[3] = { source->Stop, source->Reading.Done, isCollecting ? source->Crowded : source->Filled };
+        DWORD waited = GetTickCount() - begun;
+        DWORD event = WaitForMultipleObjects(3, any, FALSE, !isCollecting ? INFINITE_ : waited < source->Latency ? source->Latency - waited : 0);
+        if (event == WAIT_OBJECT_0_ + 1) {
+            if (!TakeWhatWasRead(source)) return;
+        } else if (event == WAIT_OBJECT_0_ + 2 && !isCollecting && source->IsBatched) {
+            isCollecting = TRUE;
+            begun = GetTickCount();
+            if (!WriteClasses(source)) return;
+        } else {
+            isCollecting = FALSE;
+            if (!WriteQueue(source) || event == WAIT_OBJECT_0_) return;
+        }
+    }
+}
+
+/* Nothing of the connection is left, and nobody is known to listen. */
 static void Disconnect(SOURCE *source)
 {
     EVENT_CLASS *eventClass;
-    if (source->Registrar == NULL) return;
-    source->Registrar->Methods->UnRegister(source->Registrar);
-    EnterCriticalSection(source->Lock);
-    for (eventClass = source->Classes; eventClass != NULL; eventClass = eventClass->Next) {
-        ReleaseUnknown(eventClass->Sink);
-        ReleaseUnknown(eventClass->Definition);
-        eventClass->Sink = NULL;
-        eventClass->Definition = NULL;
+    BOOL wasAsked = source->Asked != NULL;
+    DWORD bytes;
+    if (source->Pipe == INVALID_HANDLE_VALUE_) return;
+    CancelIo(source->Pipe);
+    if (source->IsReading) GetOverlappedResult(source->Pipe, &source->Reading, &bytes, TRUE);
+    if (source->IsWriting) GetOverlappedResult(source->Pipe, &source->Writing, &bytes, TRUE);
+    source->IsReading = source->IsWriting = FALSE;
+    CloseHandle(source->Pipe);
+    source->Pipe = INVALID_HANDLE_VALUE_;
+    Give(source->Gathered);
+    Give(source->Arrived);
+    source->Gathered = source->Arrived = NULL;
+    source->ArrivedBytes = source->ArrivedRoom = 0;
+    while (source->Asked != NULL) {
+        QUERY *query = source->Asked;
+        source->Asked = query->Next;
+        Give(query);
     }
-    LeaveCriticalSection(source->Lock);
-    ReleaseUnknown(source->Services);
-    ReleaseUnknown(source->Sink);
-    ReleaseUnknown(source->Registrar);
-    source->Services = NULL;
-    source->Sink = NULL;
-    source->Registrar = NULL;
-}
-
-/* A new query's events are let through a moment after the source has heard of it. */
-static void AwaitOpening(const SOURCE *source, const EVENT_CLASS *eventClass)
-{
-    while (eventClass->IsWanted && GetTickCount() - source->LastQueryTime < OPENING_WAIT_MS &&
-           eventClass->Sink->Methods->IsActive(eventClass->Sink) != S_OK_)
-        if (WaitForSingleObject(source->Stop, OPENING_LOOK_MS) == WAIT_OBJECT_0_) return;
-}
-
-/* An event nobody can have is lost, as on Windows XP: the program has been told that it is
-   sent. */
-static void SendNow(SOURCE *source, const EVENT_DATA *data)
-{
-    EVENT_CLASS *eventClass = ClassOfSource(source, ClassOfData(data));
-    WBEM_OBJECT *event;
-    if (eventClass == NULL) return;
-    PrepareClass(source, eventClass);
-    if (eventClass->Definition == NULL || eventClass->Sink == NULL) return;
-    if (EXWMI_FAILED(MakeInstance(source->Services, eventClass->Definition, data, &event))) return;
-    AwaitOpening(source, eventClass);
-    eventClass->Sink->Methods->Indicate(eventClass->Sink, 1, &event);
-    event->Methods->Release(event);
-}
-
-static void SendQueue(SOURCE *source)
-{
-    EVENT_DATA *data, *next;
     EnterCriticalSection(source->Lock);
-    data = source->First;
-    source->First = source->Last = NULL;
-    source->QueuedBytes = 0;
-    ResetEvent(source->Crowded);
-    SetEvent(source->HasRoom);
+    if (source->IsConnected) ForgetQueue(source);
+    source->IsConnected = FALSE;
+    source->HasLooked = FALSE;
+    for (eventClass = source->Classes; eventClass != NULL; eventClass = eventClass->Next) eventClass->IsWanted = TRUE;
     LeaveCriticalSection(source->Lock);
-    for (; data != NULL; data = next) {
-        next = data->Next;
-        SendNow(source, data);
-        ReleaseEventData(data);
-    }
+    if (wasAsked && !source->IsClosed) Tell(source, ESM_STOP_SENDING_EVENTS, NULL);
 }
 
-/* Until there is something to do; FALSE: the source is closed. */
-static BOOL AwaitEvents(SOURCE *source)
+/* The event that says that the provider is there: whoever needs it first makes it. */
+static HANDLE OpenReadyEvent(LPCWSTR name)
 {
-    HANDLE work[2] = { source->Stop, source->Filled }, collected[2] = { source->Stop, source->Crowded };
-    if (WaitForMultipleObjects(2, work, FALSE, INFINITE_) == WAIT_OBJECT_0_) return FALSE;
-    if (source->IsBatched) WaitForMultipleObjects(2, collected, FALSE, source->Latency);        /* some more may come */
-    return TRUE;
+    SECURITY_ATTRIBUTES_ security = { sizeof(security), NULL, FALSE };
+    HANDLE ready = OpenEventW(SYNCHRONIZE_, FALSE, name);
+    if (ready != NULL || !ConvertStringSecurityDescriptorToSecurityDescriptorW(EVENT_READY_SECURITY, SDDL_REVISION_1_, &security.Descriptor, NULL)) return ready;
+    ready = CreateEventW(&security, TRUE, FALSE, name);
+    if (ready == NULL) ready = OpenEventW(SYNCHRONIZE_, FALSE, name);           /* another program was faster */
+    LocalFree(security.Descriptor);
+    return ready;
+}
+
+/* The program has closed the source, maybe before the thread came to anything: when there are
+   events and somebody to have them, they still go. */
+static BOOL IsOneTryLeft(SOURCE *source)
+{
+    BOOL isLeft = !source->HasTriedLast && source->First != NULL && source->Ready != NULL &&
+                  WaitForSingleObject(source->Ready, 0) == WAIT_OBJECT_0_;
+    source->HasTriedLast = TRUE;
+    return isLeft;
+}
+
+/* Until the provider is there; FALSE: the source is closed. During a pause the program has no
+   handle to the event: the host counts them to know for how many programs to wait. */
+static BOOL AwaitProvider(SOURCE *source, DWORD pause)
+{
+    HANDLE either[2] = { source->Stop, NULL };
+    if (pause != 0) {
+        if (source->Ready != NULL) CloseHandle(source->Ready);
+        source->Ready = NULL;
+        if (WaitForSingleObject(source->Stop, pause) == WAIT_OBJECT_0_) return FALSE;
+    }
+    while (source->Ready == NULL && (source->Ready = OpenReadyEvent(source->ReadyName)) == NULL)
+        if (WaitForSingleObject(source->Stop, LAST_PAUSE_MS) == WAIT_OBJECT_0_) return FALSE;
+    either[1] = source->Ready;
+    return WaitForMultipleObjects(2, either, FALSE, INFINITE_) == WAIT_OBJECT_0_ + 1 || IsOneTryLeft(source);
 }
 
 static DWORD WINAPI ServeSource(PVOID parameter)
 {
     SOURCE *source = (SOURCE *)parameter;
-    HRESULT apartment = CoInitializeEx(NULL, COINIT_MULTITHREADED_);
     DWORD pause = 0;
     HMODULE module;
-    while (EXWMI_SUCCEEDED(apartment) && !source->IsConnected && WaitForSingleObject(source->Stop, pause) != WAIT_OBJECT_0_) {
-        if (EXWMI_SUCCEEDED(Connect(source))) break;
-        pause = pause == 0 ? FIRST_RETRY_MS : pause * 2 < LAST_RETRY_MS ? pause * 2 : LAST_RETRY_MS;
-    }
-    if (source->IsConnected) {
-        while (AwaitEvents(source)) {
-            PrepareClasses(source);
-            SendQueue(source);
+    while (AwaitProvider(source, pause)) {
+        DWORD longest = LAST_PAUSE_MS, begun = GetTickCount();
+        BOOL hasWorked = FALSE;
+        if (Connect(source)) {
+            Work(source);
+            hasWorked = source->IsConnected && GetTickCount() - begun >= SHORT_CONNECTION_MS;
+            longest = LAST_PAUSE_REFUSED_MS;                    /* the host has ended it at once */
+        } else if (GetLastError() == ERROR_ACCESS_DENIED_) {
+            longest = LAST_PAUSE_REFUSED_MS;
         }
-        SendQueue(source);                                      /* what the program has sent before it closed the source */
         Disconnect(source);
+        pause = hasWorked ? 0 : pause == 0 ? FIRST_PAUSE_MS : pause * 2 < longest ? pause * 2 : longest;
     }
-    if (EXWMI_SUCCEEDED(apartment)) CoUninitialize();
     module = g_module;
+    SetEvent(source->Finished);
     LetSourceGo(source);
     FreeLibraryAndExitThread(module, 0);                        /* the reference StartThread has taken */
     return 0;
@@ -536,49 +630,67 @@ SOURCE *OpenSource(LPCWSTR namespaceName, LPCWSTR provider, BOOL isBatched, DWOR
 {
     SOURCE *source = (SOURCE *)Take(sizeof(*source));
     if (source == NULL) return NULL;
-    source->Events.Methods = &kEventsMethods;
-    source->Queries.Methods = &kQueriesMethods;
     source->References = 1;
     InitializeCriticalSection(source->Lock);
-    source->Namespace = SysAllocString(namespaceName);
-    source->Provider = SysAllocString(provider);
+    MakeEventName(source->PipeName, EVENT_PIPE_NAME, namespaceName, provider);
+    MakeEventName(source->ReadyName, EVENT_READY_NAME, namespaceName, provider);
     source->IsBatched = isBatched;
     source->BufferBytes = isBatched && bufferBytes != 0 ? bufferBytes : USUAL_BUFFER_BYTES;
     source->Latency = latency != 0 ? latency : USUAL_LATENCY_MS;
     source->User = user;
     source->Callback = callback;
+    source->Pipe = INVALID_HANDLE_VALUE_;
+    source->Ready = OpenReadyEvent(source->ReadyName);          /* from now on the host counts on the program */
     source->Filled = CreateEventW(NULL, FALSE, FALSE, NULL);
     source->Crowded = CreateEventW(NULL, TRUE, FALSE, NULL);
     source->HasRoom = CreateEventW(NULL, TRUE, TRUE, NULL);
     source->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (source->Namespace != NULL && source->Provider != NULL && source->Filled != NULL && source->Crowded != NULL &&
-        source->HasRoom != NULL && source->Stop != NULL && StartThread(source)) return source;
+    source->Finished = CreateEventW(NULL, TRUE, FALSE, NULL);
+    source->Reading.Done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    source->Writing.Done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (source->Filled != NULL && source->Crowded != NULL && source->HasRoom != NULL && source->Stop != NULL && source->Finished != NULL &&
+        source->Reading.Done != NULL && source->Writing.Done != NULL && StartThread(source)) return source;
     LetSourceGo(source);
     return NULL;
 }
 
-/* From the callback it is only begun: the provider cannot be taken back before that has
-   returned. */
+/* From the callback it is only begun: the thread cannot end before that has returned. A DLL
+   may close its source while it is unloaded: the thread cannot leave before that is done,
+   and when the program ends Windows has ended the thread already. */
 void CloseSource(SOURCE *source)
 {
+    HANDLE either[2] = { source->Finished, source->Thread };
     source->IsClosed = TRUE;                                    /* its event objects are not active any more */
     SetEvent(source->HasRoom);
     SetEvent(source->Stop);
-    if (GetCurrentThreadId() != source->TellingThreadId) WaitForSingleObject(source->Thread, CLOSE_WAIT_MS);
+    if (GetCurrentThreadId() != source->TellingThreadId) WaitForMultipleObjects(2, either, FALSE, CLOSE_WAIT_MS);
 }
 
-BOOL SendEventData(SOURCE *source, EVENT_DATA *data)
+WAITING_EVENT *MakeWaitingEvent(const EVENT_CLASS *eventClass, DWORD dataBytes)
 {
-    BOOL isTaken = FALSE, isRefused = data->Bytes > source->BufferBytes;
+    WAITING_EVENT *event;
+    if (dataBytes > PIPE_MESSAGE_BYTES_AT_MOST - PIPE_EVENT_BYTES) return NULL;
+    event = (WAITING_EVENT *)Take(__builtin_offsetof(WAITING_EVENT, Message) + PIPE_EVENT_BYTES + dataBytes);
+    if (event == NULL) return NULL;
+    event->Message.Head.Bytes = PIPE_EVENT_BYTES + dataBytes;
+    event->Message.Head.Kind = PIPE_EVENT;
+    event->Message.ClassNumber = eventClass->Number;
+    return event;
+}
+
+BOOL SendWaitingEvent(SOURCE *source, WAITING_EVENT *event)
+{
+    DWORD bytes = event->Message.Head.Bytes;
+    BOOL isTaken = FALSE, isRefused = bytes > source->BufferBytes;
     while (!isTaken && !isRefused) {
         EnterCriticalSection(source->Lock);
         if (source->IsClosed) {
             isRefused = TRUE;
-        } else if (data->Bytes <= source->BufferBytes - source->QueuedBytes) {
-            if (source->Last != NULL) source->Last->Next = data;
-            else source->First = data;
-            source->Last = data;
-            source->QueuedBytes += data->Bytes;
+        } else if (bytes <= source->BufferBytes - source->QueuedBytes) {
+            if (source->Last != NULL) source->Last->Next = event;
+            else source->First = event;
+            source->Last = event;
+            source->QueuedBytes += bytes;
             SetEvent(source->Filled);
             isTaken = TRUE;
         } else if (!source->IsConnected) {
@@ -590,6 +702,6 @@ BOOL SendEventData(SOURCE *source, EVENT_DATA *data)
         LeaveCriticalSection(source->Lock);
         if (!isTaken && !isRefused) WaitForSingleObject(source->HasRoom, INFINITE_);
     }
-    if (isRefused) ReleaseEventData(data);
+    if (isRefused) Give(event);
     return isTaken;
 }

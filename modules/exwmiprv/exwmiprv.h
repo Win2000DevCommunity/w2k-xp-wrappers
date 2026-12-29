@@ -18,8 +18,14 @@
                   exwmiprv_clients.c    ... for the programs that have a provider of
                                         their own ("decoupled")
                   exwmiprv_decoupled.c  ... for such a provider: its programs are asked
+                  exwmiprv_listeners.c  ... those who listen to its events, and the
+                                        programs that give them
+                  exwmiprv_pipes.c      ... programs without COM, through a pipe
+                  exwmiprv_eventdata.c  ... and their events
                   exwmiprv_register.c   the classes put into WMI's database, and
                                         taken out of it
+                  exwmiprv_revive.c     the event providers of a host that was ended,
+                                        loaded again
 ===========================================================================*/
 #ifndef EXWMIPRV_H
 #define EXWMIPRV_H
@@ -33,7 +39,6 @@ __declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T 
 __declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
 __declspec(dllimport) INT     WINAPI lstrcmpW(LPCWSTR first, LPCWSTR second);
-__declspec(dllimport) INT     WINAPI lstrcmpiW(LPCWSTR first, LPCWSTR second);
 __declspec(dllimport) LONG    WINAPI InterlockedIncrement(LONG volatile *value);
 __declspec(dllimport) LONG    WINAPI InterlockedDecrement(LONG volatile *value);
 __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *target, LONG value);
@@ -85,6 +90,12 @@ typedef struct _HOSTED_PROVIDER {
        the call gets the identity of the one who asks. */
     HRESULT            (*Before)(PVOID context, PVOID *state);
     void               (*After)(PVOID state);
+    /* In the host (exwmiprv_service.c): told when nobody has it any more; its place in the
+       list of all; and whether it has been taken back from the service. NULL and nothing
+       in a program with a provider of its own. */
+    void               (*Gone)(struct _HOSTED_PROVIDER *hosted);
+    struct _HOSTED_PROVIDER *Next;
+    BOOL                 IsTakenBack;
 } HOSTED_PROVIDER;
 
 /* The hosted provider one of whose stand-ins is called. */
@@ -102,8 +113,19 @@ void MeetTheService(LPCWSTR arguments);
 void LeaveTheService(void);
 void TellTheStarter(void);
 
+/* exwmiprv_service.c: the process of the WMI service, the caller's to close; NULL: it does
+   not run. And the providers it has been given, to be taken back when it has ended:
+   TakeProvidersBack returns when they are gone, or have had time enough. Before that:
+   whether the next service was so quick that it has been given one here. */
+HANDLE ProcessOfTheService(void);
+void   PrepareGivenProviders(void);             /* once, before the first provider */
+void   RememberGiven(HOSTED_PROVIDER *hosted);
+BOOL   HasNextServiceAsked(void);
+void   TakeProvidersBack(void);
+
 /* exwmiprv_provider.c: the object handed to the WMI service for a provider's own
-   (which it keeps a reference to), and how many of them there are. */
+   (which it keeps a reference to), and how many of them there are. Its IUnknown is the
+   HOSTED_PROVIDER itself. */
 HRESULT WrapProvider(COM_UNKNOWN *provider, const EXWMI_GUID *interfaceId, PVOID *object);
 extern LONG volatile g_providersAlive;
 
@@ -125,8 +147,10 @@ void      ReleaseAudience(AUDIENCE *audience);
 HRESULT   StartEvents(HOSTED_PROVIDER *hosted, WBEM_OBJECT_SINK *sink, LONG flags);
 HRESULT   AddQuery(HOSTED_PROVIDER *hosted, DWORD id, LPWSTR language, LPWSTR text);
 HRESULT   RemoveQuery(HOSTED_PROVIDER *hosted, DWORD id);
-/* Set when the service may have queries it has not told this host of. */
-extern BOOL volatile g_queriesMayBeUnknown;
+/* Set as long as the service may have queries from the time of a former host, which it has
+   not told this one of (exwmiprv.c). And: whether there may be any query nobody here knows. */
+extern BOOL volatile g_formerQueriesMayExist;
+BOOL      MayMissQueries(void);
 /* IWbemEventSink::SetSinkSecurity and SetBatchingParameters, alike for every sink. */
 HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor);
 HRESULT WINAPI SinkSetBatching(WBEM_EVENT_SINK *self, LONG flags, DWORD maximumBytes, DWORD maximumMilliseconds);
@@ -213,6 +237,8 @@ BOOL    IsClientRegistered(const CLIENT *client);       /* it runs and has not t
 DWORD   AddNewClients(LPCWSTR scope, LPCWSTR provider, CLIENT **clients, DWORD count);
 /* The program has ended, or taken its provider back. */
 void    ForgetClient(LPCWSTR id);
+/* Whether the one whose token this is may give the data of the registration's provider. */
+HRESULT CheckRightToProvide(WBEM_OBJECT *registration, HANDLE caller);
 /* An interface of the provider there. Every call to the program, the release of such an
    interface too, stands between BeginCallTo and EndCallTo, which give the thread the
    program's own identity for it. */
@@ -228,11 +254,13 @@ typedef struct { WBEM_CONTEXT *Context; HANDLE Token; } TOLD_REQUEST;
 HRESULT TellWhoAsks(const CLIENT *client, PVOID context, TOLD_REQUEST *told);
 void    EndTelling(const CLIENT *client, TOLD_REQUEST *told);
 
-/* exwmiprv_decoupled.c: a program has registered a provider, or taken it back: whoever
+/* exwmiprv_listeners.c: a program has registered a provider, or taken it back: whoever
    listens to its events learns of it before these return. */
 void    TellListeners(LPCWSTR scope, LPCWSTR provider);
 void    TellListenersOfEnd(LPCWSTR clientId);
+void    TellProgramsAnew(void);                         /* g_formerQueriesMayExist has changed */
 void    PrepareDecoupledProviders(void);                /* once, before the first provider */
+extern LONG volatile g_programsAtWork;                  /* programs this host has yet to finish with */
 
 /* exwmiprv_events.c: the class behind FROM, the caller's to free; NULL without one. */
 BSTR    ClassNameIn(LPCWSTR query);
@@ -240,5 +268,9 @@ BSTR    ClassNameIn(LPCWSTR query);
 /* exwmiprv_register.c: "/register" and "/unregister". */
 HRESULT RegisterClasses(void);
 HRESULT UnregisterClasses(void);
+/* Is a provider's class ("{...}") one this program serves? */
+BOOL    IsOurProvider(LPCWSTR classText);
+/* exwmiprv_revive.c: "/revive". */
+HRESULT ReviveEventProviders(void);
 
 #endif /* EXWMIPRV_H */

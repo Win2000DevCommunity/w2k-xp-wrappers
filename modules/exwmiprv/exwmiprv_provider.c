@@ -56,6 +56,7 @@ static ULONG WINAPI ProviderRelease(COM_UNKNOWN *self)
     HOSTED_PROVIDER *hosted = (HOSTED_PROVIDER *)self;
     LONG remaining = InterlockedDecrement(&hosted->References);
     if (remaining == 0) {
+        if (hosted->Gone != NULL) hosted->Gone(hosted);
         if (hosted->Namespace != NULL) EndNamespace(hosted->Namespace);     /* no answers for the provider any more */
         if (hosted->ProviderQueries != NULL) hosted->ProviderQueries->Methods->Release(hosted->ProviderQueries);
         if (hosted->ProviderEvents != NULL) hosted->ProviderEvents->Methods->Release(hosted->ProviderEvents);

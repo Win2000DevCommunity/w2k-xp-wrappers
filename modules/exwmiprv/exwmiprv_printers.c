@@ -178,8 +178,8 @@ static BOOL AppendDriverKind(HMODULE printerLibrary, const PRINTER_COMMAND *comm
     DWORD kind;
 
     for (kind = 0; kind < DRIVER_KINDS; kind++)
-        if (isThisSystem || (lstrcmpiW(kDriverKinds[kind].Platform, command->Platform) == 0 &&
-                             lstrcmpiW(kDriverKinds[kind].Version, command->Version) == 0)) break;
+        if (isThisSystem || (ExWmiSameName(kDriverKinds[kind].Platform, command->Platform) &&
+                             ExWmiSameName(kDriverKinds[kind].Version, command->Version))) break;
     if (kind == DRIVER_KINDS ||
         LoadStringW(printerLibrary, kDriverKinds[kind].PlatformText, platform, WORD_CHARACTERS) == 0 ||
         LoadStringW(printerLibrary, kDriverKinds[kind].VersionText, version, WORD_CHARACTERS) == 0) return FALSE;

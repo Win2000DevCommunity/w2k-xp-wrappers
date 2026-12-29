@@ -745,6 +745,67 @@ static void CheckWhatIsLeft(WBEM_SERVICES *services)
     Check(after.Kilobytes <= before.Kilobytes + 512, "... and kilobytes", after.Kilobytes);
 }
 
+/* The provider host is ended, as an error of a provider would end it, while somebody
+   listens: he goes on getting the program's events, and the program knows of him once. */
+static void CheckEndOfHost(WBEM_SERVICES *services)
+{
+    static LISTENER listener;
+    PROGRAM program;
+    g_part = "decoupled, the host ended";
+    if (IS_WINDOWS_XP()) return;                /* there the service itself has the programs' providers */
+    AllowPrivilege(L"SeDebugPrivilege");
+    Listen(&listener, L"SELECT * FROM " HAPPENING_CLASS);
+    if (!BeginChecked("a program", &program, ITEMS_PROVIDER, L"")) return;
+    HearMoreChecked("its events", &listener, program.Id, 5);
+    Check(LookAtHosts(TRUE).Processes != 0, "the host is ended", 0);
+    Same("its items", ItemsOf(services, program.Id), ITEMS_OF_A_PROGRAM);
+    HearMoreChecked("its events go on", &listener, program.Id, 10);
+    Same("the queries it knows", QueriesOf(services, program.Id, 1), 1);
+    Same("the listener goes", (DWORD)StopListening(&listener), 0);
+    Same("no query is left", QueriesOf(services, program.Id, 0), 0);
+    Same("the program takes its provider back", End(&program), 0);
+}
+
+/* The WMI service ends and starts again while programs have their providers: they do
+   nothing for it, and are there again. `connection`: replaced by a new one. */
+static void CheckRestartedService(WBEM_SERVICES **connection)
+{
+    static LISTENER listener, basicListener;
+    WBEM_SERVICES *services = NULL;
+    PROGRAM program, basic;
+    DWORD given, heard;
+    g_part = "decoupled, the WMI service restarted";
+    Listen(&listener, L"SELECT * FROM " HAPPENING_CLASS);
+    if (!BeginChecked("a program", &program, ITEMS_PROVIDER, L"") ||
+        !BeginChecked("one with events only", &basic, BASIC_PROVIDER, L"basic")) return;
+    Listen(&basicListener, L"SELECT * FROM " BASIC_CLASS);
+    HearMoreChecked("the events of the other", &basicListener, basic.Id, 5);
+    Same("its items", ItemsOf(*connection, program.Id), ITEMS_OF_A_PROGRAM);
+    Same("the queries it knows", QueriesOf(*connection, program.Id, 1), 1);
+    HearMoreChecked("its events", &listener, program.Id, 5);
+    if (RestartWmi() && Same("a new connection", (DWORD)Connect(TEST_NAMESPACE, &services), 0)) {
+        Info("the listener's end", (DWORD)StopListening(&listener));
+        Info("the other listener's end", (DWORD)StopListening(&basicListener));
+        Same("its items again", ItemsOf(services, program.Id), ITEMS_OF_A_PROGRAM);
+        Same("nobody listens: the queries it knows", QueriesOf(services, program.Id, 0), 0);
+        given = ToldBy(services, program.Id, L"Events");
+        Listen(&listener, L"SELECT * FROM " HAPPENING_CLASS);
+        HearMoreChecked("its events", &listener, program.Id, 20);
+        Same("the listener goes", (DWORD)StopListening(&listener), 0);
+        heard = EventsFrom(&listener, program.Id);
+        given = ToldBy(services, program.Id, L"Events") - given;
+        Info("events given", given);
+        Check(heard <= given, "none comes twice", heard);
+        Listen(&basicListener, L"SELECT * FROM " BASIC_CLASS);
+        HearMoreChecked("the events of the other again", &basicListener, basic.Id, 20);
+        Release(*connection);
+        *connection = services;
+    }
+    Same("the other's own checks", End(&basic), 0);
+    Same("its listener goes", (DWORD)StopListening(&basicListener), 0);
+    Same("the program takes its provider back", End(&program), 0);
+}
+
 /* "/decoupled WORD": only the step with this name; without a word all of them. */
 static BOOL IsWanted(LPCWSTR step)
 {
@@ -766,6 +827,8 @@ void CheckDecoupled(void)
         if (IsWanted(L"identity")) CheckIdentity(services, ITEMS_PROVIDER, ITEM_CLASS, 0);
         if (IsWanted(L"identity")) CheckIdentity(services, ACTING_PROVIDER, ACTING_CLASS, 1);
         if (IsWanted(L"access")) CheckWhoMay();
+        if (IsWanted(L"host")) CheckEndOfHost(services);
+        if (IsWanted(L"restart")) CheckRestartedService(&services);
         /* the last: programs that are killed can leave Windows XP's service waiting for minutes */
         if (IsWanted(L"coming")) CheckComingAndGoing(services);
         if (IsWanted(L"leftovers")) CheckWhatIsLeft(services);

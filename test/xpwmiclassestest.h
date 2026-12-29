@@ -35,6 +35,7 @@ __declspec(dllimport) INT     WINAPI lstrcmpiW(LPCWSTR, LPCWSTR);
 __declspec(dllimport) INT     WINAPI lstrcmpW(LPCWSTR, LPCWSTR);
 __declspec(dllimport) LONG    WINAPI InterlockedIncrement(LONG volatile *);
 __declspec(dllimport) LONG    WINAPI InterlockedDecrement(LONG volatile *);
+__declspec(dllimport) LONG    WINAPI InterlockedCompareExchange(LONG volatile *, LONG, LONG);
 __declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID, SIZE_T, DWORD (WINAPI *)(PVOID), PVOID, DWORD, DWORD *);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE, DWORD);
 __declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID, BOOL, BOOL, LPCWSTR);
@@ -193,6 +194,10 @@ HELD HeldBy(LPCWSTR condition);
 /* This program started once more with other switches. */
 HANDLE StartSelf(LPCWSTR arguments, DWORD *processId);
 
+/* The WMI service stopped and started again at once, with the services that need it.
+   g_cimv2 is a new connection then; any other one is dead (xpwmiclassestest_services.c). */
+BOOL RestartWmi(void);
+
 /* The clock, and which second it will show in `ahead` seconds. */
 typedef struct { WORD Year, Month, DayOfWeek, Day, Hour, Minute, Second, Milliseconds; } CLOCK;
 __declspec(dllimport) VOID WINAPI GetLocalTime(CLOCK *);
@@ -225,7 +230,14 @@ void CheckConsumers(void);                      /* xpwmiclassestest_consumers.c 
 void CheckTriggers(void);
 void CheckPerformance(void);                    /* xpwmiclassestest_performance.c */
 void CheckUnderStress(DWORD seconds);           /* xpwmiclassestest_stress.c  */
+/* Every process of the providers: ended, or their memory and handles added up. It takes
+   the privilege SeDebugPrivilege. */
+typedef struct { DWORD Processes, Kilobytes, Handles, ProcessId; } HOSTS;
+HOSTS LookAtHosts(BOOL endThem);
 void CheckNoCom(void);                          /* xpwmiclassestest_nocom.c  */
+DWORD RunAsNoComProgram(LPCWSTR behaviour);     /* xpwmiclassestest_pipe.c: "/nocomprogram", started by /nocom */
+void CheckServices(void);                       /* xpwmiclassestest_services.c */
+void RunAsService(LPCWSTR behaviour);           /* "/service": one of the services /services has made */
 void CheckDecoupled(void);                      /* xpwmiclassestest_decoupled.c */
 DWORD RunAsRequester(LPCWSTR line);             /* "/ask": /decoupled has somebody else ask */
 DWORD RunAsProgram(LPCWSTR line);               /* xpwmiclassestest_program.c: "/program", started by /decoupled */

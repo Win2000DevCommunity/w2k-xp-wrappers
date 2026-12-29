@@ -15,7 +15,6 @@ __declspec(dllimport) HRESULT    WINAPI VariantClear(WMI_VALUE *value);
 __declspec(dllimport) WMI_ARRAY *WINAPI SafeArrayCreateVector(WORD kind, LONG lowestIndex, ULONG count);
 __declspec(dllimport) HANDLE     WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID      WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
-__declspec(dllimport) INT        WINAPI lstrcmpiW(LPCWSTR first, LPCWSTR second);
 
 #define CLSCTX_INPROC_SERVER_       1u
 #define RPC_C_AUTHN_WINNT_          10u
@@ -71,7 +70,7 @@ WBEM_OBJECT *ExWmiFindProvider(WBEM_SERVICES *services, LPCWSTR providerName)
     if (EXWMI_FAILED(ExWmiQuery(services, L"SELECT * FROM __Win32Provider", &all))) return NULL;
     while ((provider = ExWmiNextFound(all)) != NULL) {
         BSTR name = ExWmiText(provider, L"Name");
-        BOOL isWanted = name != NULL && lstrcmpiW(name, providerName) == 0;
+        BOOL isWanted = name != NULL && ExWmiSameName(name, providerName);
         SysFreeString(name);
         if (isWanted) break;
         provider->Methods->Release(provider);

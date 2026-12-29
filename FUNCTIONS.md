@@ -1701,7 +1701,7 @@ The helpers every module shares -- the ANSI/UTF-16 conversions in the system's o
 - ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
 - ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll)›
 - ✓ `ExCoreFormatA` ‹ExWrapper interface›
-- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll, ncobjapi.dll)›
+- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll, ExWmiPrv.exe)›
 - ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExUser.dll, ExWsock.dll)›
 - ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
 - ✓ `ExCoreInitialize` ‹ExWrapper interface›

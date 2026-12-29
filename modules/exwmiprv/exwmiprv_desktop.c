@@ -121,7 +121,7 @@ BOOL StartHost(void)
     BOOL isReady = FALSE;
 
     if (!NameOf(GetProcessWindowStation(), station) || !NameOf(GetThreadDesktop(GetCurrentThreadId()), desktop) ||
-        lstrcmpiW(station, USERS_WINDOW_STATION) == 0) return FALSE;
+        ExWmiSameName(station, USERS_WINDOW_STATION)) return FALSE;
     readyOrGone[0] = CreateEventW(&forTheHost, TRUE, FALSE, NULL);
     if (readyOrGone[0] == NULL) return FALSE;
 

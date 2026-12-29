@@ -71,6 +71,12 @@ __declspec(dllimport) BOOL WINAPI StartServiceCtrlDispatcherW(const EXS_SERVICE_
 __declspec(dllimport) EXS_SERVICE_STATUS_HANDLE WINAPI RegisterServiceCtrlHandlerW(const WCHAR *name,
                                                                                    EXS_HANDLER handler);
 __declspec(dllimport) BOOL WINAPI SetServiceStatus(EXS_SERVICE_STATUS_HANDLE h, EXS_SERVICE_STATUS *s);
+__declspec(dllimport) HANDLE WINAPI OpenSCManagerW(const WCHAR *machine, const WCHAR *database, DWORD access);
+__declspec(dllimport) HANDLE WINAPI OpenServiceW(HANDLE controller, const WCHAR *name, DWORD access);
+__declspec(dllimport) BOOL WINAPI ChangeServiceConfigW(HANDLE service, DWORD type, DWORD start, DWORD errorControl, const WCHAR *program,
+                                                       const WCHAR *group, DWORD *tag, const WCHAR *dependencies, const WCHAR *account,
+                                                       const WCHAR *password, const WCHAR *displayName);
+__declspec(dllimport) BOOL WINAPI CloseServiceHandle(HANDLE handle);
 
 typedef PVOID EXS_HMODULE;
 __declspec(dllimport) EXS_HMODULE WINAPI LoadLibraryW(const WCHAR *name);
@@ -83,6 +89,7 @@ __declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE h);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE h);
 __declspec(dllimport) BOOL    WINAPI TerminateProcess(HANDLE h, UINT exitCode);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT exitCode);
+__declspec(dllimport) DWORD   WINAPI GetLastError(void);
 
 /* ExAdvapi service-account host functions, resolved at run time. */
 typedef BOOL (WINAPI *PFN_LaunchAll)(HANDLE *children, DWORD maxChildren,
@@ -114,11 +121,15 @@ typedef HANDLE (WINAPI *PFN_CreateThread)(void *sa, DWORD stack, void *startAddr
 #define EXS_SERVICE_CONTROL_SHUTDOWN  0x00000005u
 #define EXS_SERVICE_CONTROL_INTERROGATE 0x00000004u
 #define EXS_INFINITE                  0xFFFFFFFFu
+#define EXS_SC_MANAGER_CONNECT        0x00000001u
+#define EXS_SERVICE_CHANGE_CONFIG     0x00000002u
+#define EXS_SERVICE_NO_CHANGE         0xFFFFFFFFu
+#define EXS_PATH_CHARACTERS           520
 #define EXS_MAX_CHILDREN              64
-/* The stop's wait for the threads of the WMI bridge, the job guardian and
-   Windows Installer's registration: each Stop function waits at most 5 seconds
-   (they end at once in practice). */
-#define EXS_THREADS_STOP_WAIT_HINT    15000u
+/* The stop's wait for the threads of the WMI bridge, the job guardian, Windows
+   Installer's registration and the WMI host's watch: each Stop function waits at most
+   5 seconds (they end at once in practice). */
+#define EXS_THREADS_STOP_WAIT_HINT    20000u
 
 /* Windows XP's kill-on-job-close (exsvchost_jobclose.c). Its two threads end
    with the stop event; the Stop function waits for them. */
@@ -141,6 +152,12 @@ void ExsStopWmiBridge(void);
    function waits for it. */
 void ExsStartInstallerRegistration(HANDLE stopEvent);
 void ExsStopInstallerRegistration(void);
+
+/* When a WMI provider host has been ended: its event providers loaded again
+   (exsvchost_wmihost.c). Its thread ends with the stop event; the Stop function waits
+   for it. */
+void ExsStartWmiHostWatch(HANDLE stopEvent);
+void ExsStopWmiHostWatch(void);
 
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
@@ -293,6 +310,11 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        (exsvchost_installer.c). */
     ExsStartInstallerRegistration(g_stopEvent);
 
+    /* When the process of Windows XP's WMI providers is ended by an error or by
+       somebody, those who listen to events go on getting them, as on Windows XP
+       (exsvchost_wmihost.c). */
+    ExsStartWmiHostWatch(g_stopEvent);
+
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;
        the service still runs so it can be managed and retried. */
@@ -314,6 +336,7 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
     ExsReport(EXS_SERVICE_STOP_PENDING, 2, 3000);
     ExsStopNetworkLocationAwareness();
     ExsReport(EXS_SERVICE_STOP_PENDING, 3, EXS_THREADS_STOP_WAIT_HINT);
+    ExsStopWmiHostWatch();
     ExsStopInstallerRegistration();
     ExsStopWmiBridge();
     ExsStopJobCloseGuardian();
@@ -347,6 +370,33 @@ static int ExsHasOption(const WCHAR *cmd, const char *opt)
     return 0;
 }
 
+/* This program's path as the service controller has to have it: in quotation marks. Without
+   them a path with a blank in it is a program and its arguments, too, and the controller tries
+   the beginnings first: for the folder "Program Files" a file "Program" beside it. */
+static BOOL ExsProgramInQuotes(WCHAR program[EXS_PATH_CHARACTERS + 2])
+{
+    DWORD length = GetModuleFileNameW((EXS_HMODULE)0, program + 1, EXS_PATH_CHARACTERS);
+    if (length == 0 || length >= EXS_PATH_CHARACTERS - 1) return FALSE;
+    program[0] = '"';
+    program[length + 1] = '"';
+    program[length + 2] = 0;
+    return TRUE;
+}
+
+/* The service may be there from an earlier package, which had no quotation marks: it gets the
+   path, and keeps what else somebody has set. */
+static DWORD ExsCorrectProgram(const WCHAR *program)
+{
+    HANDLE controller = OpenSCManagerW((const WCHAR *)0, (const WCHAR *)0, EXS_SC_MANAGER_CONNECT);
+    HANDLE service = controller != (HANDLE)0 ? OpenServiceW(controller, kServiceName, EXS_SERVICE_CHANGE_CONFIG) : (HANDLE)0;
+    DWORD error = 0;
+    if (service == (HANDLE)0 || !ChangeServiceConfigW(service, EXS_SERVICE_NO_CHANGE, EXS_SERVICE_NO_CHANGE, EXS_SERVICE_NO_CHANGE, program,
+                                                      0, 0, 0, 0, 0, 0)) error = GetLastError();
+    if (service != (HANDLE)0) CloseServiceHandle(service);
+    if (controller != (HANDLE)0) CloseServiceHandle(controller);
+    return error;
+}
+
 /* Program body: dispatch to install / uninstall / run-as-service. */
 static int ExsMain(void)
 {
@@ -354,10 +404,12 @@ static int ExsMain(void)
 
     if (ExsHasOption(cmd, "/install") || ExsHasOption(cmd, "-install")) {
         PFN_InstallW install = (PFN_InstallW)ExsResolveAdvapi("ExInstallServiceAccountHostW");
-        WCHAR imagePath[520];
+        WCHAR program[EXS_PATH_CHARACTERS + 2];
+        DWORD error;
         if (install == (PFN_InstallW)0) return 2;  /* ExAdvapi.dll not found        */
-        if (GetModuleFileNameW((EXS_HMODULE)0, imagePath, 520) == 0) return 3;
-        return (int)install(imagePath);            /* 0 = success, else Win32 error */
+        if (!ExsProgramInQuotes(program)) return 3;
+        error = (DWORD)install(program);           /* 0 = success, else Win32 error */
+        return (int)(error != 0 ? error : ExsCorrectProgram(program));
     }
 
     if (ExsHasOption(cmd, "/uninstall") || ExsHasOption(cmd, "-uninstall")) {

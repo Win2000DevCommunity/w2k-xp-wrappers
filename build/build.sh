@@ -99,7 +99,7 @@ exwinlogon:ExWinlogon:0x5C7C0000:exntdll.lib
 exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
 extrust:ExTrust:0x5C840000:wintrust.lib
 exwmicookr:wmicookr:0x5C880000:oleaut32.lib
-exncobjapi:ncobjapi:0x5C8C0000:oleaut32.lib
+exncobjapi:ncobjapi:0x5C8C0000:ntdll.lib
 "
 
 echo "== import libraries =="
@@ -882,13 +882,16 @@ echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # exsvchost_wmibridge.c answers ExNtos.sys's kernel-mode WMI consumer routines
 # from Windows 2000's WMI service (include/exwmibridge.h);
 # exsvchost_installer.c registers Windows Installer 4.5 and Windows XP's WMI
-# classes in the first start after Setup, without holding the desktop up.
+# classes in the first start after Setup, without holding the desktop up;
+# exsvchost_wmihost.c has the event providers of a WMI provider host that was
+# ended loaded again (include/exwmihostnote.h).
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_wmibridge.c -o exsvchost_wmibridge.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_installer.c -o exsvchost_installer.obj
-lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj \
+clang $CFLAGS ../modules/exsvchost/exsvchost_wmihost.c -o exsvchost_wmihost.obj
+lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj exsvchost_wmihost.obj \
     kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
@@ -903,14 +906,14 @@ echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
 EXWMIPRV_OBJECTS=
 for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_imports exwmiprv_printers \
             exwmiprv_own exwmiprv_ownclasses exwmiprv_drivers exwmiprv_clients exwmiprv_requester exwmiprv_decoupled \
-            exwmiprv_register; do
+            exwmiprv_listeners exwmiprv_pipes exwmiprv_eventdata exwmiprv_service exwmiprv_register exwmiprv_revive; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
 done
 clang $CFLAGS ../core/exwmiclient.c -o exwmiprv_client.obj
 EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS exwmiprv_client.obj"
 lld-link $(echo "$LDEXE" | sed 's/subsystem:console/subsystem:windows/') $EXWMIPRV_OBJECTS \
-    kernel32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib /out:ExWmiPrv.exe
+    kernel32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib ntdll.lib excore.lib /out:ExWmiPrv.exe
 PES="$PES ExWmiPrv.exe"
 
 echo "== ExSvcAcctd.exe (service-account prep + ObjectName '.\\' watcher) =="
@@ -1288,8 +1291,9 @@ PES="$PES xpcontrolcodestest.exe"
 # XPWMIC.EXE (test/xpwmiclassestest*.c): on-target test of Windows XP's WMI
 # classes -- the providers in ExWmiPrv.exe, Windows XP's proxy of a namespace,
 # the classes, their values, methods and events, ordinary users, the event
-# consumers, programs with a provider of their own, and all of it from many
-# threads at once --, on Windows XP and on Windows 2000. Such a program's
+# consumers, programs with a provider of their own, what the service controller
+# says about services, and all of it from many threads at once --, on Windows XP
+# and on Windows 2000. Such a program's
 # provider has the frame of the host's own ones (exwmiprv_own.c). XPWLANT.SYS
 # (test/xpwirelesstest_driver.c) is the wireless network adapter its part
 # "/network" asks for.
@@ -1297,7 +1301,7 @@ XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
             xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_performance xpwmiclassestest_drivers \
             xpwmiclassestest_machine xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
-            xpwmiclassestest_nocom xpwmiclassestest_stress; do
+            xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
 done

@@ -25,9 +25,10 @@
   compiles the files of that list, Windows 2000's first. Compiling twice changes
   nothing, so whatever stopped the program, it can simply run again. A file that
   cannot be compiled does not keep the others from it.
-    Three files are ExWrapper's own: xpdrivers.mof, the classes of root\wmi for what
+    Four files are ExWrapper's own: xpdrivers.mof, the classes of root\wmi for what
   ExNtos.sys has added to Windows 2000's drivers, xptrace.mof, those of the events in
-  trace files, and xpdecoupled.mof, where programs register providers of their own.
+  trace files, xpdecoupled.mof, where programs register providers of their own, and
+  xpservices.mof, the classes of root\cimv2 for the events of the service controller.
   Windows 2000's descriptions of its drivers' data and events
   are a resource of wmicore.dll, which WMI's provider for drivers reads into its
   database when that has none of it yet. It must have done so before our files are
@@ -48,7 +49,8 @@
       stay; when nobody does, they go the same way, with remove-consumers.mof;
     * Windows 2000's own cimwin32.mof and cimwin32.mfl are compiled: the classes
       that had changed are Windows 2000's again;
-    * xpdecoupled-remove.mof deletes the class for programs' own providers;
+    * xpservices-remove.mof deletes the classes of the service controller's events,
+      xpdecoupled-remove.mof the class for programs' own providers;
     * xptrace-remove.mof and xpdrivers-remove.mof delete the drivers' classes, and
       WMI's note that it has read Windows 2000's descriptions of them goes: it reads
       them again;
@@ -56,11 +58,11 @@
       root\subscription only when nobody has put anything there.
 ===========================================================================*/
 #include "exwmiprv.h"
+#include "exwmiclient.h"
 
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR path, DWORD characters);
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR path);
 __declspec(dllimport) void    WINAPI Sleep(DWORD milliseconds);
-__declspec(dllimport) INT     WINAPI lstrcmpiW(LPCWSTR first, LPCWSTR second);
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWORD options, DWORD access, HKEY *opened);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, PDWORD reserved, PDWORD type, BYTE *data,
                                                       PDWORD bytes);
@@ -71,15 +73,12 @@ __declspec(dllimport) LONG    WINAPI RegCloseKey(HKEY key);
 __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *classId, PVOID outer, DWORD context,
                                                       const EXWMI_GUID *interfaceId, PVOID *object);
 __declspec(dllimport) HRESULT WINAPI CLSIDFromString(LPCWSTR text, EXWMI_GUID *classId);
-__declspec(dllimport) HRESULT WINAPI VariantClear(WMI_VALUE *value);
 
 #define CLSCTX_INPROC_SERVER_           0x1u
 #define COMPILER_ADDS_TO_LIST           0x02        /* WBEM_FLAG_AUTORECOVER        */
 #define COMPILER_DOES_NOT_ADD_TO_LIST   0x10        /* WBEM_FLAG_DONT_ADD_TO_LIST   */
 #define WBEM_E_INVALID_NAMESPACE_       ((HRESULT)0x8004100EL)
 #define WBEM_E_INVALID_OBJECT_          ((HRESULT)0x8004100FL)
-#define WBEM_FLAG_FORWARD_ONLY_         0x20
-#define WBEM_INFINITE_                  (-1)
 #define KEY_QUERY_VALUE_                0x0001UL
 #define KEY_SET_VALUE_                  0x0002UL
 #define REG_DWORD_                      4u
@@ -92,14 +91,14 @@ __declspec(dllimport) HRESULT WINAPI VariantClear(WMI_VALUE *value);
 
 static const EXWMI_GUID kClsidMofCompiler = EXWMI_CLSID_MOF_COMPILER;
 static const EXWMI_GUID kIidMofCompiler =   EXWMI_IID_MOF_COMPILER;
-static const EXWMI_GUID kClsidWbemLocator = EXWMI_CLSID_WBEM_LOCATOR;
-static const EXWMI_GUID kIidWbemLocator =   EXWMI_IID_WBEM_LOCATOR;
 
 static const WCHAR kWmiKey[] =              L"SOFTWARE\\Microsoft\\WBEM\\CIMOM";
 static const WCHAR kAutorecoverList[] =     L"Autorecover MOFs";
 static const WCHAR kClassFilesValue[] =     L"ClassFiles";
 static const WCHAR kDriverClassFile[] =     L"xpdrivers.mof";           /* the first of the files for root\wmi */
-static const LPCWSTR kOwnRemovalFiles[] = { L"xpdecoupled-remove.mof", L"xptrace-remove.mof", L"xpdrivers-remove.mof" };
+static const LPCWSTR kOwnRemovalFiles[] = {
+    L"xpservices-remove.mof", L"xpdecoupled-remove.mof", L"xptrace-remove.mof", L"xpdrivers-remove.mof"
+};
 static const WCHAR kRemovalFile[] =         L"remove.mof";
 static const WCHAR kConsumerRemovalFile[] = L"remove-consumers.mof";
 static const WCHAR kRootNamespace[] =       L"root";
@@ -207,47 +206,6 @@ static HRESULT OpenCompiler(MOF_COMPILER **compiler)
 /*---------------------------------------------------------------------------
   WMI's database.
 ---------------------------------------------------------------------------*/
-static HRESULT Connect(LPCWSTR namespacePath, WBEM_SERVICES **services)
-{
-    WBEM_LOCATOR *locator;
-    BSTR path;
-    HRESULT result = CoCreateInstance(&kClsidWbemLocator, NULL, CLSCTX_INPROC_SERVER_, &kIidWbemLocator, (PVOID *)&locator);
-    if (EXWMI_FAILED(result)) return result;
-    path = SysAllocString(namespacePath);
-    result = path != NULL ? locator->Methods->ConnectServer(locator, path, NULL, NULL, NULL, 0, NULL, NULL, services) : E_OUTOFMEMORY_;
-    SysFreeString(path);
-    locator->Methods->Release(locator);
-    return result;
-}
-
-static HRESULT Query(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **found)
-{
-    BSTR language = SysAllocString(L"WQL"), query = SysAllocString(text);
-    HRESULT result = language != NULL && query != NULL
-        ? services->Methods->ExecQuery(services, language, query, WBEM_FLAG_FORWARD_ONLY_, NULL, (PVOID *)found) : E_OUTOFMEMORY_;
-    SysFreeString(query);
-    SysFreeString(language);
-    return result;
-}
-
-static WBEM_OBJECT *NextFound(WBEM_ENUMERATOR *found)
-{
-    WBEM_OBJECT *object = NULL;
-    ULONG returned = 0;
-    return found->Methods->Next(found, WBEM_INFINITE_, 1, &object, &returned) == S_OK_ && returned == 1 ? object : NULL;
-}
-
-/* A text property, the caller's to free; NULL when it has none. */
-static BSTR TextOf(WBEM_OBJECT *object, LPCWSTR property)
-{
-    WMI_VALUE value;
-    value.Kind = VT_EMPTY_;
-    if (EXWMI_FAILED(object->Methods->Get(object, property, 0, &value, NULL, NULL))) return NULL;
-    if (value.Kind == VT_BSTR_) return value.Text;
-    VariantClear(&value);
-    return NULL;
-}
-
 static HRESULT DeleteInstance(WBEM_SERVICES *services, LPCWSTR path)
 {
     BSTR text = SysAllocString(path);
@@ -272,12 +230,11 @@ static BOOL IsWindowsConsumer(LPCWSTR classText)
 {
     DWORD index;
     for (index = 0; index < WINDOWS_CONSUMERS && classText != NULL; index++)
-        if (lstrcmpiW(classText, kWindowsConsumers[index].ClassText) == 0) return TRUE;
+        if (ExWmiSameName(classText, kWindowsConsumers[index].ClassText)) return TRUE;
     return FALSE;
 }
 
-/* Is a provider's class ("{...}") one this program serves? */
-static BOOL IsOurProvider(LPCWSTR classText)
+BOOL IsOurProvider(LPCWSTR classText)
 {
     WCHAR keyName[PATH_CHARACTERS];
     EXWMI_GUID classId;
@@ -294,10 +251,10 @@ static HRESULT FindProviders(WBEM_SERVICES *services, PROVIDER_CHOICE isChosen, 
 {
     WBEM_ENUMERATOR *found;
     WBEM_OBJECT *provider;
-    HRESULT result = Query(services, L"SELECT * FROM __Win32Provider", &found);
+    HRESULT result = ExWmiQuery(services, L"SELECT * FROM __Win32Provider", &found);
     if (EXWMI_FAILED(result)) return result;
-    while (ours->Count < FOUND_AT_MOST && (provider = NextFound(found)) != NULL) {
-        BSTR classText = TextOf(provider, L"CLSID"), path = TextOf(provider, L"__RELPATH");
+    while (ours->Count < FOUND_AT_MOST && (provider = ExWmiNextFound(found)) != NULL) {
+        BSTR classText = ExWmiText(provider, L"CLSID"), path = ExWmiText(provider, L"__RELPATH");
         if (path != NULL && isChosen(classText)) ours->Path[ours->Count++] = path;
         else SysFreeString(path);
         SysFreeString(classText);
@@ -313,7 +270,7 @@ static BOOL IsRegisteredForOne(LPCWSTR providerPath, const FOUND_PATHS *ours)
     DWORD index, length = providerPath != NULL ? TextLength(providerPath) : 0;
     for (index = 0; index < ours->Count; index++) {
         DWORD ownLength = TextLength(ours->Path[index]);
-        if (length >= ownLength && lstrcmpiW(providerPath + length - ownLength, ours->Path[index]) == 0) return TRUE;
+        if (length >= ownLength && ExWmiSameName(providerPath + length - ownLength, ours->Path[index])) return TRUE;
     }
     return FALSE;
 }
@@ -322,10 +279,10 @@ static HRESULT FindRegistrations(WBEM_SERVICES *services, const FOUND_PATHS *our
 {
     WBEM_ENUMERATOR *found;
     WBEM_OBJECT *registration;
-    HRESULT result = Query(services, L"SELECT * FROM __ProviderRegistration", &found);
+    HRESULT result = ExWmiQuery(services, L"SELECT * FROM __ProviderRegistration", &found);
     if (EXWMI_FAILED(result)) return result;
-    while (registrations->Count < FOUND_AT_MOST && (registration = NextFound(found)) != NULL) {
-        BSTR provider = TextOf(registration, L"provider"), path = TextOf(registration, L"__RELPATH");
+    while (registrations->Count < FOUND_AT_MOST && (registration = ExWmiNextFound(found)) != NULL) {
+        BSTR provider = ExWmiText(registration, L"provider"), path = ExWmiText(registration, L"__RELPATH");
         if (path != NULL && IsRegisteredForOne(provider, ours)) registrations->Path[registrations->Count++] = path;
         else SysFreeString(path);
         SysFreeString(provider);
@@ -341,7 +298,7 @@ static HRESULT RemoveProviders(LPCWSTR namespacePath, PROVIDER_CHOICE isChosen)
     static FOUND_PATHS ours, registrations;
     WBEM_SERVICES *services;
     DWORD index;
-    HRESULT result = Connect(namespacePath, &services), deleted;
+    HRESULT result = ExWmiConnect(namespacePath, &services), deleted;
     if (result == WBEM_E_INVALID_NAMESPACE_) return S_OK_;
     if (EXWMI_FAILED(result)) return result;
     result = FindProviders(services, isChosen, &ours);
@@ -366,9 +323,9 @@ static BOOL AnythingFound(LPCWSTR namespacePath, LPCWSTR query)
     WBEM_SERVICES *services;
     WBEM_ENUMERATOR *found;
     WBEM_OBJECT *first = NULL;
-    if (EXWMI_FAILED(Connect(namespacePath, &services))) return FALSE;
-    if (EXWMI_SUCCEEDED(Query(services, query, &found))) {
-        first = NextFound(found);
+    if (EXWMI_FAILED(ExWmiConnect(namespacePath, &services))) return FALSE;
+    if (EXWMI_SUCCEEDED(ExWmiQuery(services, query, &found))) {
+        first = ExWmiNextFound(found);
         if (first != NULL) first->Methods->Release(first);
         found->Methods->Release(found);
     }
@@ -442,7 +399,7 @@ static HRESULT RemoveCreatedNamespaces(void)
 {
     WCHAR path[PATH_CHARACTERS];
     WBEM_SERVICES *root;
-    HRESULT result = Connect(kRootNamespace, &root), step;
+    HRESULT result = ExWmiConnect(kRootNamespace, &root), step;
     DWORD index;
     if (EXWMI_FAILED(result)) return result;
     for (index = 0; index < ADDED_NAMESPACES; index++) {
@@ -493,10 +450,10 @@ static BSTR DriverDescriptionsRead(WBEM_SERVICES *services)
     WBEM_ENUMERATOR *found;
     WBEM_OBJECT *resource;
     BSTR path = NULL;
-    if (EXWMI_FAILED(Query(services, L"SELECT * FROM WMIBinaryMofResource", &found))) return NULL;
-    while (path == NULL && (resource = NextFound(found)) != NULL) {
-        BSTR name = TextOf(resource, L"Name");
-        if (name != NULL && Contains(name, L"\\wmicore.dll[")) path = TextOf(resource, L"__RELPATH");
+    if (EXWMI_FAILED(ExWmiQuery(services, L"SELECT * FROM WMIBinaryMofResource", &found))) return NULL;
+    while (path == NULL && (resource = ExWmiNextFound(found)) != NULL) {
+        BSTR name = ExWmiText(resource, L"Name");
+        if (name != NULL && Contains(name, L"\\wmicore.dll[")) path = ExWmiText(resource, L"__RELPATH");
         SysFreeString(name);
         resource->Methods->Release(resource);
     }
@@ -510,7 +467,7 @@ static void AwaitDriverClasses(void)
     WBEM_SERVICES *services;
     BSTR path = NULL;
     DWORD second;
-    if (EXWMI_FAILED(Connect(kDriverNamespace, &services))) return;
+    if (EXWMI_FAILED(ExWmiConnect(kDriverNamespace, &services))) return;
     for (second = 0; path == NULL && second < DRIVER_CLASSES_LIMIT_S; second++) {
         if (second != 0) Sleep(1000);
         path = DriverDescriptionsRead(services);
@@ -524,7 +481,7 @@ static void AwaitDriverClasses(void)
 static HRESULT ForgetDriverDescriptions(void)
 {
     WBEM_SERVICES *services;
-    HRESULT result = Connect(kDriverNamespace, &services);
+    HRESULT result = ExWmiConnect(kDriverNamespace, &services);
     BSTR path;
     if (EXWMI_FAILED(result)) return result;
     path = DriverDescriptionsRead(services);
@@ -546,7 +503,7 @@ static BOOL BeginsWith(LPCWSTR text, LPCWSTR beginning)
         if (text[index] == 0) return FALSE;
     }
     head[length] = 0;
-    return lstrcmpiW(head, beginning) == 0;
+    return ExWmiSameName(head, beginning);
 }
 
 /* Is a file of the list one of ours: in the folder of the class files, or one
@@ -557,7 +514,7 @@ static BOOL IsOurClassFile(LPCWSTR listed, LPCWSTR classFolder)
     DWORD index;
     if (BeginsWith(listed, classFolder)) return TRUE;
     for (index = 0; index < WMIC_CLASS_FILES; index++)
-        if (WmiFolder(path) && Append(path, kWmicClassFiles[index]) && lstrcmpiW(listed, path) == 0) return TRUE;
+        if (WmiFolder(path) && Append(path, kWmicClassFiles[index]) && ExWmiSameName(listed, path)) return TRUE;
     return FALSE;
 }
 
@@ -608,7 +565,7 @@ HRESULT RegisterClasses(void)
     if (EXWMI_SUCCEEDED(result)) {
         RememberMissingNamespaces();
         for (name = files; *name != 0; name += TextLength(name) + 1) {
-            if (lstrcmpiW(name, kDriverClassFile) == 0) AwaitDriverClasses();
+            if (ExWmiSameName(name, kDriverClassFile)) AwaitDriverClasses();
             step = ClassFolder(path) && Append(path, name) ? CompileClassFile(compiler, path, COMPILER_ADDS_TO_LIST) : E_POINTER_;
             if (EXWMI_FAILED(step) && EXWMI_SUCCEEDED(result)) result = step;       /* the first failure is told */
         }

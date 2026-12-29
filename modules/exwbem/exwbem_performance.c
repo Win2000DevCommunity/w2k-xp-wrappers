@@ -81,7 +81,7 @@ static BOOL IsSynchronizer(void)
     if (answer == 0) {
         DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
         path[length < MAX_PATH ? length : MAX_PATH] = 0;
-        answer = lstrcmpiW(FileNameIn(path), L"winmgmt.exe") == 0 && Contains(GetCommandLineW(), L"RESYNCPERF") ? 2 : 1;
+        answer = ExWmiSameName(FileNameIn(path), L"winmgmt.exe") && Contains(GetCommandLineW(), L"RESYNCPERF") ? 2 : 1;
     }
     return answer == 2;
 }
@@ -162,7 +162,7 @@ void ExwbemInstanceIsWritten(PVOID object)
     BOOL isDone;
     if (object == NULL || !IsSynchronizer()) return;
     status.Kind = VT_EMPTY_;
-    isDone = ClassOf(object, &name) && lstrcmpiW(name.Text, L"__ADAPStatus") == 0 &&
+    isDone = ClassOf(object, &name) && ExWmiSameName(name.Text, L"__ADAPStatus") &&
              EXWMI_SUCCEEDED(instance->Methods->Get(instance, L"Status", 0, &status, NULL, NULL)) && status.Kind == VT_I4_ &&
              status.Number == WORK_IS_DONE;
     VariantClear(&status);

@@ -340,6 +340,60 @@ static void CheckPolledEvents(void)
     StopListening(sink, &created);
 }
 
+/* The provider's process ends while somebody listens, as an error in it would end it: he
+   is told of what comes after that all the same. */
+static void CountOwnChildren(WBEM_OBJECT *event, PVOID context)
+{
+    if (NumberIn(event, L"ParentProcessID") == GetCurrentProcessId()) InterlockedIncrement((LONG volatile *)context);
+}
+
+static void CheckAfterHostsEnd(void)
+{
+    LONG volatile told = 0;
+    LONG before;
+    DWORD processId, tries, start;
+    TEST_SINK *sink;
+    g_part = "events, the providers' process ended";
+    AllowPrivilege(L"SeDebugPrivilege");
+    sink = ListenWith(CountOwnChildren, (PVOID)&told, L"SELECT * FROM Win32_ProcessStartTrace");
+    Sleep(2000);
+    CloseHandle(StartSelf(L"/wait 100", &processId));
+    for (tries = 0; tries < 100 && told == 0; tries++) Sleep(100);
+    Check(told != 0, "a process starts", (DWORD)told);
+    LookAtHosts(TRUE);
+    start = GetTickCount();
+    before = told;
+    for (tries = 0; tries < 60 && told == before; tries++) {
+        CloseHandle(StartSelf(L"/wait 100", &processId));
+        Sleep(1000);
+    }
+    Check(told != before, "another one is told, too, after milliseconds", GetTickCount() - start);
+    StopListening(sink, NULL);
+}
+
+/* The service ends under a listener, and the next one starts at once: a new listener gets
+   each event once, whatever is left of the former provider. */
+#define CHILDREN_AFTER_RESTART  5
+static void CheckAfterRestart(void)
+{
+    static LONG volatile told, toldFormer;
+    TEST_SINK *former, *sink;
+    DWORD processId, index, tries;
+    g_part = "events, the WMI service restarted";
+    former = ListenWith(CountOwnChildren, (PVOID)&toldFormer, L"SELECT * FROM Win32_ProcessStartTrace");
+    if (!RestartWmi()) return;
+    sink = ListenWith(CountOwnChildren, (PVOID)&told, L"SELECT * FROM Win32_ProcessStartTrace");
+    Sleep(2000);
+    for (index = 0; index < CHILDREN_AFTER_RESTART; index++) CloseHandle(StartSelf(L"/wait 100", &processId));
+    for (tries = 0; tries < 200 && told < CHILDREN_AFTER_RESTART; tries++) Sleep(100);
+    Sleep(3000);                                                /* more than there should be would come now */
+    Same("processes started, events told", (DWORD)told, CHILDREN_AFTER_RESTART);
+    Same("the former listener's", (DWORD)toldFormer, 0);
+    Info("how his call ended", (DWORD)former->Result);
+    StopListening(sink, NULL);
+    Release(former);
+}
+
 void CheckEvents(void)
 {
     CheckProcessEvents();
@@ -349,4 +403,6 @@ void CheckEvents(void)
     CheckDriveEvents();
     CheckRouteEvents();
     CheckPolledEvents();
+    CheckAfterHostsEnd();
+    CheckAfterRestart();
 }

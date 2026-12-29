@@ -88,7 +88,7 @@ static HRESULT WINAPI GetPropertyHandleEx(LIST_ACCESS *self, LPCWSTR name, LONG 
     result = object->Methods->Get(object, name, 0, NULL, &type, NULL);
     if (EXWMI_FAILED(result)) return result;
     if ((type & CIM_LIST) == 0) return WBEM_E_NOT_SUPPORTED_;           /* an object in the object */
-    for (index = 0; index < self->ListCount; index++) if (lstrcmpiW(self->List[index].Name, name) == 0) break;
+    for (index = 0; index < self->ListCount; index++) if (ExWmiSameName(self->List[index].Name, name)) break;
     if (index == self->ListCount) {
         if (index == LISTS_AT_MOST) return WBEM_E_OUT_OF_MEMORY_;
         self->List[index].Name = SysAllocString(name);

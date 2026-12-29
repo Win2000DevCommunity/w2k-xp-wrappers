@@ -7259,12 +7259,13 @@ static void RemoveXpPrograms(void)
   which run in a process of their own, ExWmiPrv.exe (modules/exwmiprv says why
   and how; DEFERRED_LOWLEVEL.md A34). With them come the two ways to ask WMI
   that Windows XP has and Windows 2000 does not: its scripting objects
-  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. Two class
+  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. Four class
   files are ExWrapper's own and always there (kOwnWmiClassFiles): xpdrivers.mof, what
   ExNtos.sys has added to the data of Windows 2000's drivers, xptrace.mof, what the
-  events in Windows XP's trace files mean, and xpdecoupled.mof, where programs
-  register WMI providers of their own; so are the providers for them, parts of
-  ExWmiPrv.exe (kOwnWmiProviders). This section
+  events in Windows XP's trace files mean, xpdecoupled.mof, where programs register
+  WMI providers of their own, and xpservices.mof, the events of the service
+  controller; so are the providers for them, parts of ExWmiPrv.exe
+  (kOwnWmiProviders). This section
     * puts what Windows 2000 has under the same name, or may get from a program,
       into system32\wbem\xp, wmic.exe with what it reads into system32\wbem, its
       help into <Windows>\Help, and ExWmiPrv.exe into system32\wbem;
@@ -7312,9 +7313,10 @@ typedef enum _XP_WMI_FOLDER {
 
 /* ExWrapper's own files for the same folder, from the media's wbem\ folder: the
    class files and what takes their classes out again. */
-static const WCHAR *const kOwnWmiClassFiles[] = { L"xpdrivers.mof", L"xptrace.mof", L"xpdecoupled.mof" };
+static const WCHAR *const kOwnWmiClassFiles[] = { L"xpdrivers.mof", L"xptrace.mof", L"xpdecoupled.mof", L"xpservices.mof" };
 static const WCHAR *const kOwnWmiFiles[]      = {
-    L"xpdrivers.mof", L"xpdrivers-remove.mof", L"xptrace.mof", L"xptrace-remove.mof", L"xpdecoupled.mof", L"xpdecoupled-remove.mof"
+    L"xpdrivers.mof",   L"xpdrivers-remove.mof",   L"xptrace.mof",    L"xptrace-remove.mof",
+    L"xpdecoupled.mof", L"xpdecoupled-remove.mof", L"xpservices.mof", L"xpservices-remove.mof"
 };
 #define OWN_WMI_CLASS_FILE_COUNT (sizeof(kOwnWmiClassFiles) / sizeof(kOwnWmiClassFiles[0]))
 #define OWN_WMI_FILE_COUNT       (sizeof(kOwnWmiFiles) / sizeof(kOwnWmiFiles[0]))

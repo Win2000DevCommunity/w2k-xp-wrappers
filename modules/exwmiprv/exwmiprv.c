@@ -19,7 +19,7 @@
   COM up for the multithreaded apartment, authentication at the level of a
   connection and dynamic cloaking, switches the cache of the predefined registry
   keys off (HKEY_CURRENT_USER is another user's with every request), and ends
-  two minutes after its last provider is gone.
+  two minutes after its last provider is gone, or with the service.
 
   HOW IT IS DONE HERE
   -------------------
@@ -57,8 +57,11 @@
       /serve ...      be the host
       /register       put the providers' classes into WMI's database
       /unregister     take them out again (both: exwmiprv_register.c)
+      /revive         after a host was ended: have the WMI service load its event
+                      providers again (exwmiprv_revive.c)
 ===========================================================================*/
 #include "exwmiprv.h"
+#include "exwmihostnote.h"
 
 #define COINIT_MULTITHREADED_           0x0u
 #define RPC_C_AUTHN_LEVEL_CONNECT_      2u
@@ -69,8 +72,10 @@
 #define REGCLS_SUSPENDED_               4u
 
 #define KEY_READ_                       0x00020019UL
+#define KEY_SET_VALUE_                  0x0002UL
 #define REG_OPTION_VOLATILE_            1u
 #define REG_CREATED_NEW_KEY_            1u
+#define REG_BINARY_                     3u
 #define REG_SZ_                         1u
 #define REG_EXPAND_SZ_                  2u
 #define LOAD_WITH_ALTERED_SEARCH_PATH_  0x00000008UL
@@ -82,8 +87,12 @@
 __declspec(dllimport) void    WINAPI ExitProcess(UINT exitCode);
 __declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) void    WINAPI Sleep(DWORD milliseconds);
+__declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE object, DWORD milliseconds);
 __declspec(dllimport) UINT    WINAPI SetErrorMode(UINT mode);
 __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
+__declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
+__declspec(dllimport) BOOL    WINAPI GetProcessTimes(HANDLE process, FILETIME *created, FILETIME *ended, FILETIME *kernel, FILETIME *user);
+__declspec(dllimport) BOOL    WINAPI SetProcessShutdownParameters(DWORD level, DWORD flags);
 __declspec(dllimport) BOOL    WINAPI TerminateProcess(HANDLE process, UINT exitCode);
 typedef struct { DWORD Code, Flags; } EXCEPTION_RECORD_;                /* the beginning is enough */
 typedef struct { EXCEPTION_RECORD_ *Record; PVOID Context; } EXCEPTION_;
@@ -96,6 +105,8 @@ __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWO
 __declspec(dllimport) LONG    WINAPI RegCreateKeyExW(HKEY key, LPCWSTR subKey, DWORD reserved, LPWSTR className, DWORD options,
                                                      DWORD access, PVOID security, HKEY *opened, PDWORD disposition);
 __declspec(dllimport) LONG    WINAPI RegDeleteKeyW(HKEY key, LPCWSTR subKey);
+__declspec(dllimport) LONG    WINAPI RegSetValueExW(HKEY key, LPCWSTR name, DWORD reserved, DWORD type, const BYTE *data,
+                                                    DWORD bytes);
 __declspec(dllimport) LONG    WINAPI RegEnumKeyExW(HKEY key, DWORD index, LPWSTR name, PDWORD nameLength, PDWORD reserved,
                                                    LPWSTR className, PDWORD classLength, PVOID lastWrite);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, PDWORD reserved, PDWORD type, BYTE *data,
@@ -215,7 +226,7 @@ static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *self, COM_UNKNOWN
 {
     PROVIDER *provider = (PROVIDER *)self;
     COM_CLASS_FACTORY *factory = NULL;
-    COM_UNKNOWN *made = NULL;
+    COM_UNKNOWN *made = NULL, *given = NULL;
     HRESULT result;
 
     if (object == NULL) return E_POINTER_;
@@ -231,8 +242,13 @@ static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *self, COM_UNKNOWN
         factory->Methods->Release(factory);
     }
     if (!EXWMI_FAILED(result)) {
-        result = WrapProvider(made, interfaceId, object);
+        result = WrapProvider(made, &kIidUnknown, (PVOID *)&given);
         made->Methods->Release(made);
+    }
+    if (!EXWMI_FAILED(result)) {
+        RememberGiven((HOSTED_PROVIDER *)given);
+        result = given->Methods->QueryInterface(given, interfaceId, object);
+        given->Methods->Release(given);
     }
     InterlockedDecrement(&g_serverLocks);
     return result;
@@ -302,6 +318,7 @@ static void ReadProviders(void)
 ---------------------------------------------------------------------------*/
 #define LOOK_INTERVAL_MS                10000u
 #define QUIET_LOOKS_BEFORE_THE_END      12u         /* two minutes, as Windows XP's host */
+#define WAIT_OBJECT_0_                  0u
 
 static BOOL IsInUse(void)
 {
@@ -313,13 +330,80 @@ static BOOL IsInUse(void)
     return FALSE;
 }
 
-/* Returns when no provider has been in use for two minutes. */
-static void WaitUntilNobodyAsks(void)
+/*---------------------------------------------------------------------------
+  The note (include/exwmihostnote.h). A host that ends because nobody asks has no
+  provider left in use, and the service no query with any. One that something else has
+  ended may leave programs that listen for events: ExWrapper's service sees that by
+  the note (exsvchost_wmihost.c) and has the WMI service tell all queries anew. A host
+  that begins before that finds the note and knows that there may be queries it has
+  not been told of (exwmiprv_events.c), until ExWrapper's service has seen to it.
+---------------------------------------------------------------------------*/
+static EXWMI_HOST_NOTE g_note;                      /* this host's */
+
+static BOOL ReadNote(HKEY key, EXWMI_HOST_NOTE *note)
 {
+    DWORD type = 0, bytes = sizeof(*note);
+    return RegQueryValueExW(key, EXWMI_HOST_NOTE_VALUE, NULL, &type, (BYTE *)note, &bytes) == 0 && type == REG_BINARY_ &&
+           bytes == sizeof(*note);
+}
+
+static void NoteStart(void)
+{
+    FILETIME created = { 0, 0 }, unused;
+    DWORD disposition = 0;
+    HKEY key;
+    LONG error = RegCreateKeyExW(HKEY_LOCAL_MACHINE_, EXWMI_HOST_NOTE_KEY, 0, NULL, REG_OPTION_VOLATILE_, KEY_READ_ | KEY_SET_VALUE_, NULL,
+                                 &key, &disposition);
+    GetProcessTimes(GetCurrentProcess(), &created, &unused, &unused, &unused);
+    g_note.ProcessId = GetCurrentProcessId();
+    g_note.StartedLow = created.dwLowDateTime;
+    g_note.StartedHigh = created.dwHighDateTime;
+    g_note.MissesQueries = error != 0 || disposition != REG_CREATED_NEW_KEY_;
+    g_formerQueriesMayExist = g_note.MissesQueries != 0;
+    if (error != 0) return;
+    RegSetValueExW(key, EXWMI_HOST_NOTE_VALUE, 0, REG_BINARY_, (const BYTE *)&g_note, sizeof(g_note));
+    RegCloseKey(key);
+}
+
+/* Now and then, while queries may be missing: whether they have been told. */
+static void LookAtNote(void)
+{
+    EXWMI_HOST_NOTE note;
+    HKEY key;
+    if (!g_formerQueriesMayExist || RegOpenKeyExW(HKEY_LOCAL_MACHINE_, EXWMI_HOST_NOTE_KEY, 0, KEY_READ_, &key) != 0) return;
+    if (ReadNote(key, &note) && ExIsSameWmiHost(&note, &g_note) && note.MissesQueries == 0) {
+        g_formerQueriesMayExist = FALSE;
+        TellProgramsAnew();
+    }
+    RegCloseKey(key);
+}
+
+/* Another host may have begun already and made the note its own. */
+static void NoteEnd(void)
+{
+    EXWMI_HOST_NOTE note;
+    HKEY key;
+    BOOL isOurs;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, EXWMI_HOST_NOTE_KEY, 0, KEY_READ_, &key) != 0) return;
+    isOurs = ReadNote(key, &note) && ExIsSameWmiHost(&note, &g_note);
+    RegCloseKey(key);
+    if (isOurs) RegDeleteKeyW(HKEY_LOCAL_MACHINE_, EXWMI_HOST_NOTE_KEY);
+}
+
+/* TRUE: no provider has been in use for two minutes. FALSE: the WMI service has ended. */
+static BOOL WaitUntilNobodyAsks(void)
+{
+    HANDLE service = ProcessOfTheService();
     DWORD quietLooks = 0;
     LONG requestsSeen = 0;
     for (;;) {
-        Sleep(LOOK_INTERVAL_MS);
+        if (service != NULL) {
+            if (WaitForSingleObject(service, LOOK_INTERVAL_MS) == WAIT_OBJECT_0_) return FALSE;
+        } else {                                    /* another program has asked: the service may come yet */
+            Sleep(LOOK_INTERVAL_MS);
+            service = ProcessOfTheService();
+        }
+        LookAtNote();
         if (IsInUse() || g_requests != requestsSeen) {
             requestsSeen = g_requests;
             quietLooks = 0;
@@ -329,37 +413,27 @@ static void WaitUntilNobodyAsks(void)
         /* From here on COM starts another host for whoever asks; a request
            that has come in at the last moment is still served. */
         CoSuspendClassObjects();
-        if (!IsInUse() && g_requests == requestsSeen) return;
+        if (!IsInUse() && g_requests == requestsSeen) return TRUE;
         CoResumeClassObjects();
         quietLooks = 0;
     }
 }
 
-/* The host before this one. One that ends by itself has no provider left in use,
-   and the service no query with any. One that something else has ended may leave
-   programs that listen for events, whose queries the service does not repeat
-   (exwmiprv_events.c). This key is there while a host runs; it does not outlive
-   the system's run either. */
-static const WCHAR g_hostRunsKey[] = L"SOFTWARE\\ExWrapper\\WmiProviderHostRuns";
+/* When Windows shuts down the services are told first (services.exe has the level 1E0h):
+   ExWrapper's shall not take the end of this process for an accident. */
+#define SHUTDOWN_LEVEL_BEHIND_SERVICES  0x180u
 
-static void NoteStart(void)
-{
-    DWORD disposition = 0;
-    HKEY key;
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE_, g_hostRunsKey, 0, NULL, REG_OPTION_VOLATILE_, KEY_READ_, NULL, &key, &disposition) != 0 ||
-        disposition != REG_CREATED_NEW_KEY_) g_queriesMayBeUnknown = TRUE;
-    if (disposition != 0) RegCloseKey(key);
-}
-
-static void NoteEnd(void) { RegDeleteKeyW(HKEY_LOCAL_MACHINE_, g_hostRunsKey); }
-
-/* The host: every provider's class offered until nobody has asked for long. */
+/* The host: every provider's class offered until nobody has asked for long, or the
+   service has ended. */
 static HRESULT ServeProviders(void)
 {
     HRESULT result = S_OK_;
+    BOOL isServiceThere = TRUE;
     DWORD index, registered = 0;
 
+    SetProcessShutdownParameters(SHUTDOWN_LEVEL_BEHIND_SERVICES, 0);
     NoteStart();
+    PrepareGivenProviders();
     PrepareToTeachObjects();
     PrepareDecoupledProviders();
     ReadProviders();
@@ -373,11 +447,12 @@ static HRESULT ServeProviders(void)
     if (registered != 0) {
         result = CoResumeClassObjects();
         TellTheStarter();
-        if (!EXWMI_FAILED(result)) WaitUntilNobodyAsks();
+        if (!EXWMI_FAILED(result)) isServiceThere = WaitUntilNobodyAsks();
     }
     for (index = 0; index < g_providerCount; index++)
         if (g_providers[index].Registration != 0) CoRevokeClassObject(g_providers[index].Registration);
-    NoteEnd();
+    if (isServiceThere || !HasNextServiceAsked()) NoteEnd();
+    if (!isServiceThere) TakeProvidersBack();
     return result;
 }
 
@@ -396,7 +471,7 @@ static LPCWSTR Behind(LPCWSTR word)
     while (*text == ' ') text++;
     while (*text != 0 && *text != ' ' && length < sizeof(argument) / sizeof(argument[0]) - 1) argument[length++] = *text++;
     argument[length] = 0;
-    if (lstrcmpiW(argument, word) != 0) return NULL;
+    if (!ExWmiSameName(argument, word)) return NULL;
     while (*text == ' ') text++;
     return text;
 }
@@ -413,14 +488,14 @@ static LONG WINAPI EndWithoutMessage(EXCEPTION_ *exception)
 
 void __stdcall start(void)
 {
-    BOOL isToRegister = Behind(L"/register") != NULL, isToUnregister = Behind(L"/unregister") != NULL;
+    BOOL isToRegister = Behind(L"/register") != NULL, isToUnregister = Behind(L"/unregister") != NULL, isToRevive = Behind(L"/revive") != NULL;
     LPCWSTR fromTheStarter = Behind(SERVE_SWITCH);
     HRESULT result;
 
     SetErrorMode(SEM_NO_MESSAGE_BOXES);
     SetUnhandledExceptionFilter(EndWithoutMessage);
     if (fromTheStarter != NULL) MeetTheService(fromTheStarter);
-    else if (!isToRegister && !isToUnregister && StartHost()) ExitProcess(0);
+    else if (!isToRegister && !isToUnregister && !isToRevive && StartHost()) ExitProcess(0);
 
     RegDisablePredefinedCache();
     InitializeCriticalSection(g_loading);
@@ -429,7 +504,7 @@ void __stdcall start(void)
     result = CoInitializeSecurity(NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_CONNECT_, RPC_C_IMP_LEVEL_IMPERSONATE_, NULL,
                                   EOAC_DYNAMIC_CLOAKING_, NULL);
     if (EXWMI_FAILED(result)) ExitProcess((UINT)result);
-    result = isToRegister ? RegisterClasses() : isToUnregister ? UnregisterClasses() : ServeProviders();
+    result = isToRegister ? RegisterClasses() : isToUnregister ? UnregisterClasses() : isToRevive ? ReviveEventProviders() : ServeProviders();
     CoUninitialize();
     /* Not ExitProcess: it has every DLL clean up, in the reverse order of their
        loading. The library of WMI's objects came last and would be the first to go,

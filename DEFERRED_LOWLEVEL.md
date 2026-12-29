@@ -2058,7 +2058,7 @@ whatever device follows. On a virtual machine that was the USB controller, which
 address hundreds of times stopped the mouse. /network now changes routes, and an address only four times. (2) A "Found New
 Hardware" wizard that waits for the user holds every other new device back, a new volume too.
 
-### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, wmicookr.dll, ExNtos.sys, ExCompat.dll, 2026-12-28)
+### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, the service controller's events, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, ncobjapi.dll, wmicookr.dll, ExNtos.sys, ExAdvapi.dll, ExCompat.dll, 2026-12-29)
 **Why.** A program asks WMI for `Win32_PingStatus`, for the command line in `Win32_Process`, for the processor's load in
 `Win32_PerfFormattedData_PerfOS_Processor`, for the name of a network connection. Windows 2000's WMI answers "invalid class"
 or an object without the property. Administrators' scripts, inventory agents, monitoring programs and installers that read
@@ -2090,7 +2090,8 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | The meaning of the events in trace files | 52 classes of Windows XP's (`MSNT_SystemTrace`, `EventTrace` and what is derived from them), without which a program sees only bytes | `modules/exwmiprv/xptrace.mof` |
 | The host's own providers | drivers' methods with a list among their parameters, which Windows 2000's provider for drivers cannot do; the two for programs with a provider of their own | `modules/exwmiprv/exwmiprv_own.c`, `_drivers.c` |
 | Programs with a provider of their own ("decoupled") | IWbemDecoupledRegistrar and IWbemDecoupledBasicEventProvider in the program; behind them the host, which knows the running programs and asks them: objects, queries, changes, methods, events | `modules/exwbem/exwbem_registrar.c`, `modules/exwmiprv/exwmiprv_clients.c`, `exwmiprv_decoupled.c` |
-| Events from programs that do not use COM (`HostingModel = "Decoupled:NonCOM"`) | ncobjapi.dll with its ten functions, by name and at Windows XP's ordinals: the queue, the thread that makes WMI's objects out of the program's values and sends them, the calls back to the program. Under it lies the part above: to WMI such a program is one with a provider of its own | `modules/exncobjapi` |
+| Events from programs that do not use COM (`HostingModel = "Decoupled:NonCOM"`) | ncobjapi.dll with its ten functions, by name and at Windows XP's ordinals: the queue, the thread that gives the events to the host through a pipe, the calls back to the program ("Events without COM" below) | `modules/exncobjapi`, `exwmiprv_pipes.c`, `exwmiprv_eventdata.c` |
+| The service controller's events | services.exe tells WMI who has started, stopped, paused or continued a service, that it runs, is paused or has stopped, and everything it writes into the System log ("The service controller's events" below) | `modules/exadvapi/exadvapi_serviceevents.c`, the classes in `modules/exwmiprv/xpservices.mof` |
 | Who asks such a program | the provider can find out who sent a request (CoImpersonateClient, CoQueryClientBlanket) and may act for him only when its registration says so ("FoldIdentity(FALSE)"): a copy of the requester's token goes with each request, and the call gets it in the program (CoSwitchCallContext), as Windows XP does it | `exwmiprv_requester.c`, `modules/exwbem/exwbem_requester.c` |
 | Class files with Windows XP's registrations | mofcomp.exe gets the properties Windows XP added to a provider's registration in a form Windows 2000's service takes | `modules/excompat/exc_mofrender.c` |
 
@@ -2104,7 +2105,9 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
   NetConnectionID and .NetConnectionStatus; Win32_Printer's methods; Win32_LogicalDisk.Chkdsk; Win32_ComputerSystem.-
   JoinDomainOrWorkgroup; Win32_OperatingSystem's data execution prevention; Win32_Processor.NumberOfCores.
 - *Events:* Win32_ProcessStartTrace, _StopTrace, Win32_ThreadStartTrace, Win32_ModuleLoadTrace, Win32_VolumeChangeEvent,
-  Win32_ComputerShutdownEvent, Win32_SystemConfigurationChangeEvent.
+  Win32_ComputerShutdownEvent, Win32_SystemConfigurationChangeEvent; MSFT_SCMEvent and the 33 classes of the service
+  controller's derived from it (MSFT_NetServiceStatusSuccess, MSFT_NetServiceControlSuccess, MSFT_NetServiceStartFailed,
+  MSFT_NetServiceCrash, ...).
 - *Consumers:* LogFileEventConsumer, CommandLineEventConsumer, NTEventLogEventConsumer, ActiveScriptEventConsumer and
   SMTPEventConsumer (Windows 2000 has the last two's programs, scrcons.exe and smtpcons.dll, registered with COM, but not
   their classes), CmdTriggerConsumer.
@@ -2120,6 +2123,55 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
   (`root\ServiceModel`), of ASP.NET (`root\aspnet`) and of any program that uses Windows XP's registrar.
 - *Tools:* wmic.exe with its aliases and all output formats; the scripting objects SWbemRefresher, SWbemDateTime,
   SWbemObjectEx, SWbemServicesEx.
+
+**Events without COM.** Windows XP's ncobjapi.dll and its provider ncprov.dll are joined by a pipe, and the program has
+nothing to do with COM: services.exe itself sends its events so, from its first moment on, long before WMI runs. It is the
+same here, with the provider host at the other end (`include/exwmipipe.h` has the names, which are Windows XP's, and the
+messages, which are not: each end has only the other one to talk to).
+- WMI starts the provider when somebody listens. An event with a name of its own says that it is there; a program that has
+  waited for it opens the pipe, says which classes it has events of, and is told of each whether it is wanted, and of every
+  query.
+- Until WMI runs, and in its first minute, a program's events are kept (128 KB of them, or as many as it says): somebody who
+  always listens, a permanent subscription, gets what happened while Windows started. When nobody has come by then, nobody
+  listens. Windows XP's event system says itself when it is ready; Windows 2000's service has an event for the end of its own
+  start, and the age of its process tells the rest (`exncobjapi_wmi.c`).
+- Everybody of this computer may try to connect. The host asks who it is and lets those stay whom the provider's registration
+  allows (`SecurityDescriptor`; without one the system, the two service accounts and the administrators). What comes through
+  the pipe is looked at from end to end before anything of it is used: the host is the system, the program need not be.
+- A program that does not read what it is told is waited for ten seconds, by the first new listener; the later ones do not
+  wait for it any more.
+
+**The service controller's events.** Windows XP's services.exe is an event provider of this kind ("SCM Event Provider"), and
+each of its messages an event of a class of its own with the message's values as properties. Windows 2000's writes messages
+for what goes wrong into the System log, and has none for what goes well. ExAdvapi is in services.exe before the controller's
+own code runs ("The service controller serves programs while Windows starts") and sees both on the way, without a changed byte
+of code: the messages at the controller's imports RegisterEventSourceW, ReportEventW and DeregisterEventSource -- also those of
+the first seconds, when the event log's service does not run yet and Windows 2000 loses them --, what programs tell a service
+and what services say of their state at two more routines of its interface, RControlService and RSetServiceStatus.
+- The controller's threads only note what has happened, in a list of at most 512 entries, and never wait. A thread of
+  ExAdvapi's reads the services' names out of the registry and gives the events to ncobjapi.dll. 100 starts and stops of a
+  service take as long as without a listener, also beside one that hangs.
+- As on Windows XP, a new state is an event only when the automatic start is over, and it comes before what the controller
+  has to say about it ("ended with an error").
+- When a service's user cannot log on, Windows 2000's message (7013) does not say which service it is. The controller has just
+  made the name of the secret with the password, "_SC_" and the service's name, on the same thread: from there it is taken.
+- The words for a control and a state are Windows XP's on an English Windows ("start", "running"), which programs compare; in
+  every other language they are those of Windows 2000's own console for services (filemgmt.dll).
+
+**When a provider host ends, or the service.** An event provider is not asked: it tells. Windows 2000's WMI service starts the
+host again as soon as it asks a provider for something, but that the process of an event provider has ended it does not notice,
+and those who listen would wait for ever. Windows XP's service watches its hosts and loads the event providers of one that has
+ended again, with all queries.
+- The host has a note in the registry as long as it runs (`include/exwmihostnote.h`), and ExWrapper's service waits for its
+  end. When the host has ended and the note is still there, or when the next host has found it there, the service runs
+  `ExWmiPrv.exe /revive` a second later (later and later when that happens again and again): every registration of an event
+  provider of this host is written once more as it is, and for that Windows 2000's service loads the provider and tells it all
+  its queries (`exsvchost_wmihost.c`, `exwmiprv_revive.c`). A listener gets the next event about three seconds after the end,
+  on Windows XP after one to four. Until then a new host calls every event wanted, since it cannot know who listens.
+- With the WMI service its host ends, as on Windows XP (`exwmiprv_service.c`): the service's process goes without a word to the
+  providers, and COM would keep them for minutes more. The host takes them back, which also ends the kernel's trace session,
+  and tells the programs that have a provider of their own that nobody listens any more. They are there again with the next
+  service without doing anything for it.
 
 **Installation and removal.** Setup puts Windows XP's files into `system32\wbem\xp`, enters the providers with COM and in
 `HKLM\SOFTWARE\ExWrapper\WmiProviders`, and has the class files compiled at the first start (`ExWmiPrv.exe /register`),
@@ -2157,6 +2209,16 @@ without Windows XP's files, too.
   text: class files have CRLF.
 - *A program that hangs.* Windows 2000's event system tells all providers of a new query one after the other. A provider that
   runs in programs must not wait for one of them there: each has a thread of its own in the host.
+- *A small block that is a large event.* The first check of a program's event let two of its properties share an object, and
+  the two of that one again: some hundred bytes, and the host would have made objects for hours. Every part now has to lie
+  behind the one before (`test/host/exwmiprv_eventdata_hosttest.py`).
+- *Names in Turkish.* lstrcmpiW compares by the user's language, and in Turkish the small letter to I is one without a dot:
+  `WIN32_Process` was not `Win32_Process`. Names are now compared as WMI does it, in every language alike
+  (`include/exwminame.h`).
+- *Every event twice.* When the WMI service was stopped and started, the providers of the former one were still there, and each
+  object of Windows XP's krnlprov.dll tells the kernel's events to the sink that was given last. Now they go with the service.
+- *An event that nobody got.* For a moment the events of a provider that Windows 2000's service loads again go to nobody. So
+  it is loaded again only when a query may really be missing, not after every start of the service: the hosts' note says it.
 - *Counters that are gone.* Windows 2000's synchronizer never deletes a raw performance class. The one of the logical disks,
   which only the uninstall can make superfluous, goes with it.
 - *Two classes of Windows XP that never had data.* MS_SystemInformation and MSAcpiInfo exist on Windows XP SP3, but its
@@ -2182,6 +2244,10 @@ without Windows XP's files, too.
 - Windows 2000's service tells who asks only when a provider's registration has ImpersonationLevel 1. Class files compiled
   with mofcomp.exe get that for a program's own provider; one registered in another way with 0 finds the program's own user
   when it asks who has sent a request.
+- The service controller's messages 7034, 7035, 7036 and 7038 are events only. The System log has what Windows 2000 writes
+  there; its file of messages has no texts for these four. Windows XP's controller writes nothing into the log itself: a
+  permanent subscription Setup makes puts every one of the events there. MSFT_NetFirstLogonFailed and
+  MSFT_NetServiceConfigBackoutFailed have a class, as on Windows XP, and are never sent.
 - A program's own provider, where Windows XP's service is the less exact one: its error for a change that was refused reaches
   the one who wanted it (Windows XP: WBEM_E_NOT_FOUND whatever it was); an object that is no provider is refused also the first
   time; a program that has been killed is left out of an answer (Windows XP: a while of RPC errors); the provider is told that
@@ -2189,15 +2255,13 @@ without Windows XP's files, too.
 
 **What Windows XP's WMI has besides, and Windows 2000 still not:** the consumers of `root\subscription` for template,
 transient, updating and forwarded events; in `root\wmi` the firmware revision of USB devices and the event about newly
-registered drivers' data; the trace sessions and performance logs as classes (`evntrprv.dll`); in `root\cimv2` the events of
-the service control manager (`MSFT_SCMEvent` and what is derived from it) and those WMI sends about itself
-(`MSFT_WmiSelfEvent`, `Msft_WmiProvider_OperationEvent`, `MSFT_NCProvEvent`), with the list of loaded providers
-(`Msft_Providers`). Not sensible here: product activation,
-System Restore, Group Policy's result sets, the connection sharing and terminal server settings, the network protection
-agent.
+registered drivers' data; the trace sessions and performance logs as classes (`evntrprv.dll`); in `root\cimv2` the events WMI
+sends about itself (`MSFT_WmiSelfEvent`, `Msft_WmiProvider_OperationEvent`, `MSFT_NCProvEvent`), with the list of loaded
+providers (`Msft_Providers`). Not sensible here: product activation, System Restore, Group Policy's result sets, the
+connection sharing and terminal server settings, the network protection agent.
 
 **Validation.** `test/xpwmiclassestest*.c` (XPWMIC.EXE), `test/xpwmiscripttest.vbs`; the same program on both systems
-(2026-12-28, Windows XP SP3 / Windows 2000 SP4 with Update Rollup 1 and ExWrapper):
+(2026-12-29, Windows XP SP3 / Windows 2000 SP4 with Update Rollup 1 and ExWrapper):
 
 | Part | Windows XP SP3 | Windows 2000 |
 |---|---|---|
@@ -2206,7 +2270,7 @@ agent.
 | /strings, a program that passes ordinary strings | 47 of 47 | 47 of 47 |
 | /users, as an administrator and as another user | 13 and 10 | 13 and 10 |
 | /methods | 54 of 54 | 55 of 55 |
-| /events, processes, threads, modules, volumes, the clock | 38 of 38 | 40 of 40 |
+| /events, processes, threads, modules, volumes, the clock; the providers' process ended under a listener, the WMI service stopped and started again | 46 of 46 | 48 of 48 |
 | /consumers, five kinds, the script and the message among them | 36 of 36 | 36 of 36 |
 | /triggers | 11 of 11 | 11 of 11 |
 | /performance, all kinds of counters against the raw data, queries and refreshers | 141 of 141 | 135 of 135 (a class for each counter library the system has) |
@@ -2214,14 +2278,23 @@ agent.
 | /drivers, a disk's health against what the disk itself answers | 140 of 140 (two disks) | 89 of 89 |
 | /machine, the firmware's names, numbers and log against its raw tables, the physical memory and the registry | 39 of 39 (without the two classes above) | 53 of 53 |
 | /network, with a wireless adapter of the test's own (`test/xpwirelesstest_driver.c`), as an administrator and as another user | 134 of 134 | 149 of 149 |
-| /decoupled, programs with a provider of their own: they come, go and are killed, with and without windows, asked by their own user and by another, listened to | 136 of 136; the last step, removing the namespace, waits there for programs that were killed | 144 of 144 |
-| /nocom, events of a program without COM: every kind of value alone and together, 16000 of them from four threads | 255 of 255, run as the system | 281 of 281 |
+| /decoupled, programs with a provider of their own: they come, go and are killed, with and without windows, asked by their own user and by another, listened to, still there when the host or the WMI service has been started again | 153 of 153; the last step, removing the namespace, waits there for programs that were killed | 170 of 170 |
+| /nocom, events of a program without COM: every kind of value alone and together, 16000 of them from four threads; on Windows 2000 also programs that break the rules of the pipe, 400 connections with bytes of chance, an ordinary user, a program that hangs, a host that is ended | 269 of 269, run as the system | 380 of 380 |
+| /services, 13 services that obey, fail, die, need what is not there or cannot log on; 300 starts and stops, with a listener and beside one that hangs | 321 of 321 | 321 of 321 |
 | the scripting objects (`test/xpwmiscripttest.vbs`) | 95 of 95 | 95 of 95 |
 
 /stress: eight threads ask and call, two ask for the drivers' data and one listens, all at once, while the provider hosts
-are ended under them -- every request answered.
+are ended under them -- every request comes back, and one in twenty-five with an error, because its host has been ended a
+second time while it was repeated (on Windows XP one in three).
 Everything on a new installation, on one upgraded from an earlier package, and after the uninstall nothing left in WMI, the
 registry or the folders.
+
+On the build host, both under AddressSanitizer and UndefinedBehaviorSanitizer: `test/host/exwmiprv_eventdata_hosttest.py` puts
+the program's end and the host's face to face without the pipe -- events of chance with every kind of value arrive as they were
+sent; blocks cut short, changed or made to do harm are refused or do none; each request for memory fails in turn (43964
+checks). `test/host/exadvapi_serviceevents_hosttest.py` runs the controller's part in a model of services.exe: every message of
+Windows 2000's controller, controls and states, the words of six kinds of Windows, a WMI that hangs, no memory, no thread, no
+library; and, under ThreadSanitizer, too, eight threads at once (901 checks).
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 

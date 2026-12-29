@@ -3,16 +3,17 @@
                     exncobjapi.c          the functions programs call, and the
                                           event objects behind their handles
                     exncobjapi_data.c     an event on its way: a copy of what
-                                          the object holds, and the WMI object
-                                          that is made of it
+                                          the object holds, in one piece
                     exncobjapi_source.c   a connection to WMI: its thread, the
                                           events that wait, the questions of
                                           the listeners
+                    exncobjapi_wmi.c      whether WMI runs, and since when
 ===========================================================================*/
 #ifndef EXNCOBJAPI_H
 #define EXNCOBJAPI_H
 
 #include "exwmi.h"
+#include "exwmipipe.h"
 
 __declspec(dllimport) HANDLE  WINAPI GetProcessHeap(void);
 __declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
@@ -23,11 +24,10 @@ __declspec(dllimport) void    WINAPI EnterCriticalSection(PVOID section);
 __declspec(dllimport) void    WINAPI LeaveCriticalSection(PVOID section);
 __declspec(dllimport) LONG    WINAPI InterlockedIncrement(LONG volatile *value);
 __declspec(dllimport) LONG    WINAPI InterlockedDecrement(LONG volatile *value);
-__declspec(dllimport) INT     WINAPI lstrcmpiW(LPCWSTR first, LPCWSTR second);
-__declspec(dllimport) BSTR    WINAPI SysAllocString(LPCWSTR text);
-__declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
+__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) DWORD   WINAPI GetLastError(void);
 
-#define HEAP_ZERO_MEMORY_               0x8u
+#define HEAP_ZERO_MEMORY_               0x00000008UL
 typedef ULONG_PTR CRITICAL_SECTION_[8];                 /* CRITICAL_SECTION is 24 bytes */
 extern HMODULE g_module;                                /* exncobjapi.c: this library   */
 
@@ -49,11 +49,6 @@ static __inline DWORD TextLength(LPCWSTR text)
 }
 static __inline DWORD TextBytes(LPCWSTR text) { return (TextLength(text) + 1) * sizeof(WCHAR); }
 
-static __inline void ReleaseUnknown(PVOID object)
-{
-    if (object != NULL) ((COM_UNKNOWN *)object)->Methods->Release((COM_UNKNOWN *)object);
-}
-
 /*---------------------------------------------------------------------------
   The interface of Windows XP's ncobjapi.h.
 ---------------------------------------------------------------------------*/
@@ -68,67 +63,28 @@ typedef HRESULT (WINAPI *EVENT_SOURCE_CALLBACK)(HANDLE source, EVENT_SOURCE_MSG 
 typedef struct { DWORD Id; LPCWSTR Language, Query; } ES_NEW_QUERY;
 typedef struct { DWORD Id; } ES_CANCEL_QUERY;
 
-/* CIMTYPE: the kinds of values. */
-#define CIM_SINT16_                     2
-#define CIM_SINT32_                     3
-#define CIM_REAL32_                     4
-#define CIM_REAL64_                     5
-#define CIM_STRING_                     8
-#define CIM_BOOLEAN_                    11
-#define CIM_OBJECT_                     13
-#define CIM_SINT8_                      16
-#define CIM_UINT8_                      17
-#define CIM_UINT16_                     18
-#define CIM_UINT32_                     19
-#define CIM_SINT64_                     20
-#define CIM_UINT64_                     21
-#define CIM_DATETIME_                   101
-#define CIM_REFERENCE_                  102
-#define CIM_CHAR16_                     103
-#define CIM_WMI_OBJECT_                 104             /* the library's own: an IWbemClassObject ("%O") */
-#define CIM_FLAG_ARRAY_                 0x2000
-
 /*---------------------------------------------------------------------------
   exncobjapi_data.c: the values of an event.
 ---------------------------------------------------------------------------*/
-/* How many bytes a value of a kind has; 0 for texts and objects, whose size is their own.
-   FALSE: there is no such kind. */
-BOOL ElementBytesOf(LONG type, DWORD *bytes);
-
 typedef struct {                                        /* a property and what it holds         */
     WCHAR *Name;
     LONG   Type;
     BOOL   HasValue;
-    DWORD  Count;                                       /* elements; 1 when it is no list       */
+    DWORD  Count;                                       /* as in DATA_PROPERTY                  */
     DWORD  Bytes;
-    BYTE  *Value;                                       /* numbers as they are; a text with its NUL,
-                                                           several one behind the other; EVENT_DATA;
-                                                           a WBEM_OBJECT *, held                 */
+    BYTE  *Value;
 } PROPERTY;
 void ReleaseValue(PROPERTY *property);                  /* it has none then */
 
-typedef struct {                                        /* one in EVENT_DATA: places, counted from
-                                                           the block's beginning                 */
-    LONG  Type;
-    DWORD Name, Value;                                  /* Value 0: none                         */
-    DWORD Count, Bytes;
-} DATA_PROPERTY;
-typedef struct _EVENT_DATA {                            /* an event in one piece                 */
-    struct _EVENT_DATA *Next;                           /* in a source's queue                   */
-    DWORD               Bytes, ClassName, PropertyCount;
-    DATA_PROPERTY       Property[1];
-} EVENT_DATA;
-/* A copy of what an event object holds, the caller's to release; NULL without memory. */
-EVENT_DATA *MakeEventData(LPCWSTR className, const PROPERTY *properties, DWORD count);
-EVENT_DATA *CopyEventData(const EVENT_DATA *data);
-void        ReleaseEventData(EVENT_DATA *data);
-static __inline LPCWSTR ClassOfData(const EVENT_DATA *data) { return (LPCWSTR)((const BYTE *)data + data->ClassName); }
+/* What the property holds is a copy. FALSE: no memory for it, or, for an object of WMI's, COM
+   does not give it out of its hands. */
+BOOL TakeBytes(PROPERTY *property, const void *bytes, DWORD count, DWORD byteCount);
+BOOL TakeTexts(PROPERTY *property, const LPCWSTR *texts, DWORD count);
+BOOL TakeWmiObject(PROPERTY *property, PVOID object);
 
-/* The WMI object an event is: an instance of `definition` with the event's values. A property
-   the class does not have, or not for such a value, is left out (Windows XP lets the whole
-   event go). `services`: for the classes of objects in it. */
-HRESULT MakeInstance(WBEM_SERVICES *services, WBEM_OBJECT *definition, const EVENT_DATA *data, WBEM_OBJECT **instance);
-HRESULT TakeDefinition(WBEM_SERVICES *services, LPCWSTR className, WBEM_OBJECT **definition);
+/* The block for what an event object holds, how long it is and how it is written. */
+DWORD BytesOfEventData(LPCWSTR className, const PROPERTY *properties, DWORD count);
+void  WriteEventData(EVENT_DATA *data, DWORD bytes, LPCWSTR className, const PROPERTY *properties, DWORD count);
 
 /*---------------------------------------------------------------------------
   exncobjapi_source.c: a connection.
@@ -143,9 +99,25 @@ void    LetSourceGo(SOURCE *source);
 /* A class whose events the source is to send, the source's own; NULL without memory. */
 typedef struct _EVENT_CLASS EVENT_CLASS;
 EVENT_CLASS *ClassOfSource(SOURCE *source, LPCWSTR className);
-/* Whether somebody listens to it. As long as that is not known: yes. */
+/* Whether somebody listens to it, or may soon. */
 BOOL    IsClassWanted(SOURCE *source, const EVENT_CLASS *eventClass);
-/* Takes `data` over. FALSE: it cannot be sent. */
-BOOL    SendEventData(SOURCE *source, EVENT_DATA *data);
+
+typedef struct _WAITING_EVENT {                         /* an event in the source's queue       */
+    struct _WAITING_EVENT *Next;
+    DWORD                  Reserved;                    /* the message lies on a multiple of 8  */
+    PIPE_EVENT_MESSAGE     Message;
+} WAITING_EVENT;
+/* One of the class, for a block of so many bytes, the caller's to fill in and to send; NULL
+   without memory. */
+WAITING_EVENT *MakeWaitingEvent(const EVENT_CLASS *eventClass, DWORD dataBytes);
+/* Takes `event` over. FALSE: it cannot be sent. */
+BOOL    SendWaitingEvent(SOURCE *source, WAITING_EVENT *event);
+
+/*---------------------------------------------------------------------------
+  exncobjapi_wmi.c: the WMI service.
+---------------------------------------------------------------------------*/
+BOOL    IsWmiLoaded(void);
+DWORD   AgeOfWmi(void);                                 /* since the start of its process, in milliseconds, up to ten minutes;
+                                                           0 when that is not known */
 
 #endif /* EXNCOBJAPI_H */

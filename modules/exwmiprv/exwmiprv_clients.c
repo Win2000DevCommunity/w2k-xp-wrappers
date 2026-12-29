@@ -294,7 +294,7 @@ static BOOL IsValueText(HKEY key, LPCWSTR name, LPCWSTR text)
     DWORD bytes;
     if (!ReadValue(key, name, REG_SZ_, held, sizeof(held) - sizeof(WCHAR), &bytes)) return FALSE;
     held[bytes / sizeof(WCHAR)] = 0;
-    return lstrcmpiW(held, text) == 0;
+    return ExWmiSameName(held, text);
 }
 
 static DWORD TextBytes(LPCWSTR text)
@@ -374,7 +374,7 @@ static CLIENT *ClientOfNote(HKEY note, LPCWSTR id, BOOL *isStale)
 
 static BOOL IsAmong(CLIENT *const *clients, DWORD count, LPCWSTR id)
 {
-    while (count-- != 0) if (lstrcmpiW(clients[count]->Id, id) == 0) return TRUE;
+    while (count-- != 0) if (ExWmiSameName(clients[count]->Id, id)) return TRUE;
     return FALSE;
 }
 
@@ -420,7 +420,7 @@ static HANDLE TokenOfCaller(void)
 }
 
 /* Whether the provider's registration lets the caller have the provider. */
-static HRESULT CheckAccess(WBEM_OBJECT *registration, HANDLE caller)
+HRESULT CheckRightToProvide(WBEM_OBJECT *registration, HANDLE caller)
 {
     static const DWORD noGenericRights[4];
     struct { DWORD Count, Control, Privilege[3]; } privileges;
@@ -476,7 +476,7 @@ static HRESULT LookAtRegistration(LPCWSTR scope, LPCWSTR provider, HANDLE caller
     if (registration == NULL) {
         result = WBEM_E_PROVIDER_NOT_FOUND_;
     } else {
-        result = CheckAccess(registration, caller);
+        result = CheckRightToProvide(registration, caller);
         *requests = IdentityOfRequests(registration);
         registration->Methods->Release(registration);
     }
@@ -621,8 +621,8 @@ static HRESULT CallRegistryMethod(OWN_PROVIDER *provider, BSTR path, BSTR method
     if (input == NULL) return WBEM_E_INVALID_PARAMETER_;
     caller = TokenOfCaller();
     if (caller == NULL) return WBEM_E_ACCESS_DENIED_;
-    if (lstrcmpiW(method, DECOUPLED_REGISTER) == 0) result = Register(provider, input, caller, sink);
-    else if (lstrcmpiW(method, DECOUPLED_UNREGISTER) == 0) result = Unregister(input, caller);
+    if (ExWmiSameName(method, DECOUPLED_REGISTER)) result = Register(provider, input, caller, sink);
+    else if (ExWmiSameName(method, DECOUPLED_UNREGISTER)) result = Unregister(input, caller);
     else result = WBEM_E_NOT_SUPPORTED_;
     CloseHandle(caller);
     return result;

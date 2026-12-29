@@ -271,7 +271,7 @@ static BOOL RegisterProxy(const FRONTED_INTERFACE *interface, LPCWSTR modulePath
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, InterfaceKey(interface, keyName), 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0) return FALSE;
     ok = TRUE;
     if (!ExwbemReadString(key, NULL, current)) ok = ExwbemWriteString(key, kPreviousClassValue, kGeneratedClassText);
-    else if (lstrcmpiW(current, interface->ClassText) != 0) ok = ExwbemWriteString(key, kPreviousClassValue, current);
+    else if (!ExWmiSameName(current, interface->ClassText)) ok = ExwbemWriteString(key, kPreviousClassValue, current);
     ok = ok && ExwbemWriteString(key, NULL, interface->ClassText);
     RegCloseKey(key);
     return ok;
@@ -283,7 +283,7 @@ static BOOL UnregisterProxy(const FRONTED_INTERFACE *interface)
     HKEY key;
     BOOL ok = TRUE;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, InterfaceKey(interface, keyName), 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) == 0) {
-        if (ExwbemReadString(key, NULL, current) && lstrcmpiW(current, interface->ClassText) == 0)
+        if (ExwbemReadString(key, NULL, current) && ExWmiSameName(current, interface->ClassText))
             ok = ExwbemWriteString(key, NULL, ExwbemReadString(key, kPreviousClassValue, previous) ? previous : kGeneratedClassText);
         if (ok) RegDeleteValueW(key, kPreviousClassValue);
         RegCloseKey(key);

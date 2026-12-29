@@ -3,7 +3,9 @@
 ;     augmented ntdll exports by name; vistanlstest: Windows 2000's own
 ;     RtlCompareUnicodeString, which CompareStringOrdinal is checked against);
 ;   * ExConsrv.dll, which runs inside csrss and imports ntdll (and csrsrv)
-;     only: Windows 2000's own native services.
+;     only: Windows 2000's own native services;
+;   * ncobjapi.dll and ExWmiPrv.exe: the list of processes, and how many handles
+;     an event has, which Windows tells nobody else.
 LIBRARY ntdll.dll
 EXPORTS
 bsearch
@@ -31,6 +33,7 @@ DbgUiRemoteBreakin@4
 NtQuerySystemEnvironmentValueEx@20
 NtSetSystemEnvironmentValueEx@20
 NtQuerySystemInformation@16
+NtQueryObject@20
 NtQueryInformationThread@20
 RtlEncodePointer@4
 RtlDecodePointer@4

@@ -49,9 +49,12 @@
                     events, who may register one, programs that come, go and are
                     killed (xpwmiclassestest_decoupled.c; such a program is this
                     one, xpwmiclassestest_program.c)
-    /nocom          events of programs that do not use COM, through ncobjapi.dll; on
-                    Windows XP the test has to run as the system for it
-                                                 (xpwmiclassestest_nocom.c)
+    /nocom          events of programs that do not use COM, through ncobjapi.dll, also of
+                    some that do not keep to the rules; on Windows XP the test has to
+                    run as the system for it     (xpwmiclassestest_nocom.c, _pipe.c)
+    /services       what the service controller says about services of the test's
+                    own: they start, stop, pause, fail, crash
+                                                 (xpwmiclassestest_services.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -778,14 +781,15 @@ static const PART kParts[] = {
     { L"/users", CheckUsers }, { L"/methods", CheckMethods }, { L"/events", CheckEvents }, { L"/consumers", CheckConsumers },
     { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
     { L"/machine", CheckMachine }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
-    { L"/nocom", CheckNoCom },
+    { L"/nocom", CheckNoCom }, { L"/services", CheckServices },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 
 void __stdcall start(void)
 {
     LPCWSTR stress = SwitchValue(L"/stress"), wait = SwitchValue(L"/wait"), listen = SwitchValue(L"/listen");
-    LPCWSTR program = SwitchValue(L"/program"), ask = SwitchValue(L"/ask");
+    LPCWSTR program = SwitchValue(L"/program"), ask = SwitchValue(L"/ask"), service = SwitchValue(L"/service");
+    LPCWSTR withoutCom = SwitchValue(L"/nocomprogram");
     BOOL isAsUser = SwitchValue(L"/asuser") != NULL || SwitchValue(L"/asnetworkuser") != NULL;     /* started by this program */
     BOOL everything = stress == NULL && listen == NULL && !isAsUser;
     DWORD index;
@@ -796,6 +800,11 @@ void __stdcall start(void)
     }
     if (program != NULL) ExitProcess(RunAsProgram(program));    /* one with a provider of its own */
     if (ask != NULL) ExitProcess(RunAsRequester(ask));          /* one that asks such a program */
+    if (withoutCom != NULL) ExitProcess(RunAsNoComProgram(withoutCom));         /* one that has events, but no COM */
+    if (service != NULL) {                              /* a service of this test's */
+        RunAsService(service);
+        ExitProcess(0);
+    }
     for (index = 0; index < PART_COUNT; index++) if (SwitchValue(kParts[index].Switch) != NULL) everything = FALSE;
     g_part = "start";
     AllowPrivilege(L"SeSystemtimePrivilege");           /* COM gives WMI the privileges that are on now */

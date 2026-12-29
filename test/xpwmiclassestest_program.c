@@ -81,11 +81,18 @@ static DWORD KeyIn(LPCWSTR path, LPCWSTR name)
     return 0xFFFFFFFFu;
 }
 
-static WBEM_OBJECT *SpawnFrom(WBEM_SERVICES *services, LPCWSTR className)
+/* The classes' definitions are kept from the first request on: the namespace the provider
+   has been given is of no use any more when the WMI service has been started again. */
+static WBEM_OBJECT *volatile g_itemDefinition, *volatile g_programDefinition;
+
+static WBEM_OBJECT *SpawnFrom(WBEM_OBJECT *volatile *kept, WBEM_SERVICES *services, LPCWSTR className)
 {
-    WBEM_OBJECT *definition = GetOne(services, className), *instance = NULL;
-    if (definition != NULL && EXWMI_FAILED(definition->Methods->SpawnInstance(definition, 0, &instance))) instance = NULL;
-    Release(definition);
+    WBEM_OBJECT *instance = NULL;
+    if (*kept == NULL) {
+        WBEM_OBJECT *definition = GetOne(services, className);
+        if (InterlockedCompareExchange((LONG volatile *)kept, (LONG)(LONG_PTR)definition, 0) != 0) Release(definition);
+    }
+    if (*kept == NULL || EXWMI_FAILED((*kept)->Methods->SpawnInstance(*kept, 0, &instance))) instance = NULL;
     return instance;
 }
 
@@ -98,7 +105,7 @@ static HRESULT Hand(WBEM_OBJECT_SINK *sink, WBEM_OBJECT *object)
 
 static HRESULT HandItem(OWN_PROVIDER *provider, DWORD number, WBEM_OBJECT_SINK *sink)
 {
-    WBEM_OBJECT *item = SpawnFrom(provider->Namespace, g_itemClass);
+    WBEM_OBJECT *item = SpawnFrom(&g_itemDefinition, provider->Namespace, g_itemClass);
     if (item != NULL) {
         PutNumber(item, L"Program", GetCurrentProcessId());
         PutNumber(item, L"Number", number);
@@ -147,7 +154,7 @@ static DWORD CountQueries(void)
 
 static HRESULT HandProgram(OWN_PROVIDER *provider, WBEM_OBJECT_SINK *sink)
 {
-    WBEM_OBJECT *program = SpawnFrom(provider->Namespace, PROGRAM_CLASS);
+    WBEM_OBJECT *program = SpawnFrom(&g_programDefinition, provider->Namespace, PROGRAM_CLASS);
     if (program != NULL) {
         PutNumber(program, L"Program", GetCurrentProcessId());
         PutText(program, L"Namespace", provider->NamespaceName);

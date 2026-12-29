@@ -547,7 +547,7 @@ static BOOL ParsePath(LPCWSTR path, BSTR *className, BSTR *instanceName)
     if (*text == '.') {
         for (length = 0, text++; text[length] != 0 && text[length] != '='; length++) { }
         key = SysAllocStringLen(text, length);
-        isInstanceName = key != NULL && lstrcmpiW(key, L"InstanceName") == 0;
+        isInstanceName = key != NULL && ExWmiSameName(key, L"InstanceName");
         SysFreeString(key);
         if (!isInstanceName) return FALSE;
         text += length;

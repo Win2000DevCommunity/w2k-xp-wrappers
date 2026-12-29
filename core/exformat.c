@@ -275,7 +275,7 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
             else break;                                                                \
         }                                                                              \
         /* width */                                                                    \
-        if (*f == '*') { width = ARG_I32(ap); if (width < 0) { flags |= FL_LEFT; width = -width; } f++; } \
+        if (*f == '*') { width = ARG_I32(ap); if (width < 0) { flags |= FL_LEFT; width = (INT)(0 - (UINT)width); } f++; } \
         else while (*f >= '0' && *f <= '9') { width = width * 10 + (*f - '0'); f++; } \
         /* precision */                                                                \
         if (*f == '.') { f++; precision = 0;                                            \
@@ -397,7 +397,7 @@ int WINAPI NAME(CT *buffer, int limit, const CT *format, char *ap)              
             break; }                                                                   \
         case 'd': case 'i': {                                                          \
             LONGLONG v = lengthIs64 ? ARG_I64(ap) : (LONGLONG)ARG_I32(ap);              \
-            ULONGLONG mag = v < 0 ? (ULONGLONG)(-v) : (ULONGLONG)v;                     \
+            ULONGLONG mag = v < 0 ? 0 - (ULONGLONG)v : (ULONGLONG)v;                    \
             bodyLen = RenderUnsigned(numbuf, mag, 10, 0); isNumber = 1;                 \
             if (v < 0) prefix[prefixLen++] = '-';                                       \
             else if (flags & FL_PLUS) prefix[prefixLen++] = '+';                        \

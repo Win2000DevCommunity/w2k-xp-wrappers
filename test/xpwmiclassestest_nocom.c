@@ -6,7 +6,8 @@
   connects to it with the library's functions, describes its events in each of the three
   ways, and listens to them with WMI's: every kind of value, lists, objects in objects,
   what is refused, what the program is told about the listeners, and thousands of
-  events from several threads.
+  events from several threads. Other programs, some of which do not keep to the rules,
+  are in xpwmiclassestest_pipe.c.
 
   Windows XP SP3 is the reference where it can be:
     - Its provider lets only the system and the two service accounts through
@@ -19,14 +20,10 @@
       events in a large buffer.
     - The service repeats the query when the program connects, and then takes back both.
 ===========================================================================*/
-#include "xpwmiclassestest.h"
+#include "xpwmiclassestest_nocom.h"
 #include "exwmidecoupled.h"
 
 #define CLSCTX_INPROC_SERVER_           1u
-#define NOCOM_NAMESPACE                 L"root\\XPWMICNoCom"
-#define NOCOM_PROVIDER                  L"XPWMICNoCom"
-#define EVERYTHING                      L"XPWMIC_Everything"
-#define COUNTED                         L"XPWMIC_Counted"
 #define CIM_STRING_                     8
 #define CIM_UINT32_                     19
 #define CIM_DATETIME_                   101
@@ -40,22 +37,9 @@ int _fltused = 0;                                       /* the compiler asks for
 /*---------------------------------------------------------------------------
   The library.
 ---------------------------------------------------------------------------*/
-typedef HRESULT (WINAPI *CALLBACK_FUNCTION)(HANDLE source, DWORD message, PVOID user, PVOID data);
-static struct {
-    HANDLE (WINAPI *Connect)(LPCWSTR namespaceName, LPCWSTR provider, BOOL isBatched, DWORD bufferBytes, DWORD latency, PVOID user,
-                             CALLBACK_FUNCTION callback);
-    void   (WINAPI *Disconnect)(HANDLE source);
-    HANDLE (WINAPI *Create)(HANDLE source, LPCWSTR className, DWORD flags);
-    HANDLE (WINAPI *CreateWithFormat)(HANDLE source, LPCWSTR className, DWORD flags, LPCWSTR format);
-    HANDLE (WINAPI *CreateWithProps)(HANDLE source, LPCWSTR className, DWORD flags, DWORD count, LPCWSTR *names, LONG *types);
-    BOOL   (WINAPI *AddProp)(HANDLE object, LPCWSTR name, LONG type, DWORD *index);
-    BOOL   (WINAPI *Destroy)(HANDLE object);
-    BOOL   (WINAPI *IsActive)(HANDLE object);
-    BOOL   (WINAPI *Commit)(HANDLE object);
-    BOOL   (__cdecl *SetAndCommit)(HANDLE object, DWORD flags, ...);
-} g_library;
+NOCOM_LIBRARY g_library;
 
-static BOOL TakeLibrary(void)
+DWORD FindLibrary(void)
 {
     static const struct { const char *Name; DWORD Ordinal; PVOID *Place; } functions[] = {
         { "WmiEventSourceConnect", 7, (PVOID *)&g_library.Connect },          { "WmiEventSourceDisconnect", 8, (PVOID *)&g_library.Disconnect },
@@ -70,7 +54,7 @@ static BOOL TakeLibrary(void)
         if (*functions[index].Place != NULL &&
             *functions[index].Place == (PVOID)Function(L"ncobjapi.dll", (LPCSTR)(ULONG_PTR)functions[index].Ordinal)) found++;
     }
-    return Same("the library's functions, with their ordinals", found, sizeof(functions) / sizeof(functions[0]));
+    return found;
 }
 
 /*---------------------------------------------------------------------------
@@ -146,7 +130,7 @@ static void RemoveNoComNamespace(BOOL isChecked)
 /*---------------------------------------------------------------------------
   A listener: its events one after the other.
 ---------------------------------------------------------------------------*/
-static WBEM_ENUMERATOR *ListenTo(WBEM_SERVICES *services, LPCWSTR query)
+WBEM_ENUMERATOR *ListenTo(WBEM_SERVICES *services, LPCWSTR query)
 {
     BSTR language = SysAllocString(L"WQL"), text = SysAllocString(query);
     WBEM_ENUMERATOR *events = NULL;
@@ -157,7 +141,7 @@ static WBEM_ENUMERATOR *ListenTo(WBEM_SERVICES *services, LPCWSTR query)
     return Same("somebody listens", (DWORD)result, 0) ? events : NULL;
 }
 
-static WBEM_OBJECT *NextEvent(WBEM_ENUMERATOR *events, LONG milliseconds)
+WBEM_OBJECT *NextEvent(WBEM_ENUMERATOR *events, LONG milliseconds)
 {
     WBEM_OBJECT *event = NULL;
     ULONG returned = 0;
@@ -181,9 +165,9 @@ static BSTR TextOfEvent(WBEM_OBJECT *event)
 /*---------------------------------------------------------------------------
   What the library tells the program.
 ---------------------------------------------------------------------------*/
-static struct { LONG volatile Starts, Stops, NewQueries, CancelledQueries, AccessChecks, Others; HANDLE Source; WCHAR LastQuery[TEXT_CHARACTERS]; } g_told;
+TOLD g_told;
 
-static HRESULT WINAPI TakeMessage(HANDLE source, DWORD message, PVOID user, PVOID data)
+HRESULT WINAPI TakeMessage(HANDLE source, DWORD message, PVOID user, PVOID data)
 {
     typedef struct { DWORD Id; LPCWSTR Language, Query; } NEW_QUERY;
     if (user != (PVOID)&g_told) InterlockedIncrement(&g_told.Others);
@@ -202,15 +186,14 @@ static HRESULT WINAPI TakeMessage(HANDLE source, DWORD message, PVOID user, PVOI
     return S_OK_;
 }
 
-/* Until a number has reached a value, or the time is over. */
-static BOOL Await(LONG volatile *number, LONG value, DWORD milliseconds)
+BOOL Await(LONG volatile *number, LONG value, DWORD milliseconds)
 {
     DWORD waited;
     for (waited = 0; waited < milliseconds && *number < value; waited += 50) Sleep(50);
     return *number >= value;
 }
 
-static BOOL AwaitActive(HANDLE object, BOOL isActive, DWORD milliseconds)
+BOOL AwaitActive(HANDLE object, BOOL isActive, DWORD milliseconds)
 {
     DWORD waited;
     for (waited = 0; waited < milliseconds && (g_library.IsActive(object) != 0) != isActive; waited += 50) Sleep(50);
@@ -502,7 +485,7 @@ typedef struct { HANDLE Source; DWORD Thread; LONG volatile *Refused; } SENDER;
 static DWORD WINAPI SendMany(PVOID parameter)
 {
     SENDER *sender = (SENDER *)parameter;
-    HANDLE object = g_library.CreateWithFormat(sender->Source, COUNTED, 0, L"Thread!u! Number!u! Text!s!");
+    HANDLE object = g_library.CreateWithFormat(sender->Source, COUNTED, 0, COUNTED_FORMAT);
     DWORD number;
     AwaitActive(object, TRUE, 20000);
     for (number = 1; number <= EVENTS_OF_A_THREAD; number++)
@@ -678,11 +661,56 @@ static void CheckComingAndGoing(void)
     Check(after.Kilobytes <= before.Kilobytes + 256, "the kilobytes after them", after.Kilobytes);
 }
 
+/* The WMI service ends and starts again while the program has a source: it is connected
+   again without doing anything for it. */
+#define EVENTS_AFTER_RESTART    20u
+static void CheckRestartedService(WBEM_SERVICES *formerServices)
+{
+    WBEM_SERVICES *services = NULL;
+    WBEM_ENUMERATOR *events;
+    WBEM_OBJECT *event;
+    HANDLE source, counted;
+    LONG stops, queries;
+    DWORD number, wrong = 0;
+    g_part = "nocom, the WMI service restarted";
+    memset(&g_told, 0, sizeof(g_told));
+    source = IS_WINDOWS_XP() ? g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, TRUE, LARGE_BUFFER, 100, &g_told, TakeMessage)
+                             : g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, FALSE, 0, 0, &g_told, TakeMessage);
+    counted = g_library.CreateWithFormat(source, COUNTED, 0, COUNTED_FORMAT);
+    events = ListenTo(formerServices, L"SELECT * FROM " COUNTED);
+    if (events == NULL) return;
+    Check(Await(&g_told.NewQueries, 1, 30000), "the program is told of a listener", (DWORD)g_told.NewQueries);
+    Check(AwaitActive(counted, TRUE, 20000), "his events are wanted", 0);
+    stops = g_told.Stops;
+    if (RestartWmi() && Same("a new connection", (DWORD)Connect(NOCOM_NAMESPACE, &services), 0)) {
+        Release(events);
+        Check(Await(&g_told.Stops, stops + 1, 20000), "the program is told to stop", (DWORD)g_told.Stops);
+        queries = g_told.NewQueries;
+        events = ListenTo(services, L"SELECT * FROM " COUNTED);
+        Check(Await(&g_told.NewQueries, queries + 1, 60000), "... and of a new listener", (DWORD)g_told.NewQueries);
+        Check(AwaitActive(counted, TRUE, 20000), "his events are wanted", 0);
+        for (number = 1; number <= EVENTS_AFTER_RESTART; number++) g_library.SetAndCommit(counted, 0, 1, number, L"after the restart");
+        for (number = 1; number <= EVENTS_AFTER_RESTART; number++) {
+            event = NextEvent(events, 20000);
+            if (event == NULL || NumberIn(event, L"Number") != number) wrong++;
+            Release(event);
+        }
+        Same("events that do not come, or not in their order", wrong, 0);
+        Same("more than there should be", NextEvent(events, 2000) != NULL, 0);
+        Release(services);
+    }
+    Release(events);
+    g_library.Destroy(counted);
+    g_library.Disconnect(source);
+}
+
 void CheckNoCom(void)
 {
     WBEM_SERVICES *services = NULL;
     g_part = "nocom";
-    if (!TakeLibrary()) return;
+    if (!Same("the library's functions, with their ordinals", FindLibrary(), LIBRARY_FUNCTIONS)) return;
+    BeginWithNewHost();
+    AwaitOldWmi();
     RemoveNoComNamespace(FALSE);
     if (CompileNoComClasses() && Same("their namespace", (DWORD)Connect(NOCOM_NAMESPACE, &services), 0)) {
         CheckSource(services);
@@ -691,6 +719,8 @@ void CheckNoCom(void)
         CheckMany(services, "nocom many, in a small buffer", TRUE, 4096, FALSE);
         if (!IS_WINDOWS_XP()) CheckMany(services, "nocom many, one by one", FALSE, 0, FALSE);
         CheckComingAndGoing();
+        CheckOtherPrograms(services);
+        CheckRestartedService(services);
         Release(services);
         g_part = "nocom";
     }

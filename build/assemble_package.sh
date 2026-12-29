@@ -255,12 +255,13 @@ cp -f "$B/wmicookr.dll" "$DIST/wbem/"
 # COM starts it; there is nothing for it to register by itself. It also compiles
 # the class files, ExWrapper's own among them: xpdrivers.mof, what ExNtos.sys has
 # added to the data of Windows 2000's drivers, xptrace.mof, what the events in trace
-# files mean, xpdecoupled.mof, where programs register providers of their own, and
-# the files that take them out again.
+# files mean, xpdecoupled.mof, where programs register providers of their own,
+# xpservices.mof, what the service controller says about services, and the files that
+# take them out again.
 # With Windows' line ends: for Windows 2000's compiler a line without any character
 # before its end is the end of the file.
 cp -f "$B/ExWmiPrv.exe" "$DIST/wbem/"
-for class_file in xpdrivers xpdrivers-remove xptrace xptrace-remove xpdecoupled xpdecoupled-remove; do
+for class_file in xpdrivers xpdrivers-remove xptrace xptrace-remove xpdecoupled xpdecoupled-remove xpservices xpservices-remove; do
     sed 's/$/\r/' ../modules/exwmiprv/$class_file.mof > "$DIST/wbem/$class_file.mof"
 done
 echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"

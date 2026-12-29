@@ -329,7 +329,7 @@ BOOL WINAPI ExServiceAccountHostLaunchAll(HANDLE *children, DWORD maxChildren,
  * ExInstallServiceAccountHostW -- register ExSvcHost as a LocalSystem, auto-start
  * service and register the ExW2kSvc LSA package so lsass loads it at the next
  * boot. Idempotent (an already-installed service is treated as success).
- *   imagePath - full path to ExSvcHost.exe.
+ *   imagePath - full path to ExSvcHost.exe, in quotation marks.
  * Returns a Win32 error code (0 = success). Requires administrative rights to
  * create the service; that requirement is surfaced as the genuine error.
  */

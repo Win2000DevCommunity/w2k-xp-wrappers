@@ -11,6 +11,7 @@
 #define EXWMI_H
 
 #include "excore.h"
+#include "exwminame.h"
 
 typedef LONG   HRESULT;
 typedef WCHAR *BSTR;                            /* a string with its length in the four bytes before it */

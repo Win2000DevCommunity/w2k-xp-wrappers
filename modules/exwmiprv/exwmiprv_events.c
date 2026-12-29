@@ -38,11 +38,13 @@
   less of it. A sink may therefore be called active without being so, never the
   other way round, and the proxy looks at every event all the same.
 
-  The service does not repeat its queries: when a host has been ended with
-  programs still listening, the next one is told of the new query alone. Such a
-  host calls all its sinks active (g_queriesMayBeUnknown, exwmiprv.c). The query
-  sink also has a use of its own then: without one Windows 2000's service would
-  not notice that the provider is gone.
+  The service does not repeat its queries by itself: when a host has been ended with
+  programs still listening, and somebody new begins to listen, the next host is told
+  of the new query alone. ExWrapper's service has them all told anew a moment later
+  (exwmiprv_revive.c); a host that has begun before that calls all its sinks active
+  until then (g_formerQueriesMayExist, exwmiprv.c). The query sink also has a use of
+  its own then: without one Windows 2000's service would not notice that the provider
+  is gone.
 
   WHAT IS DIFFERENT
   -----------------
@@ -67,6 +69,11 @@ typedef struct _NAMED_CLASS {
     WBEM_OBJECT *Definition;                    /* NULL: the service has not given it            */
 } NAMED_CLASS;
 
+typedef struct _KNOWN_CLASS {                   /* a class the service has once told about       */
+    struct _KNOWN_CLASS *Next;
+    NAMED_CLASS          Class;
+} KNOWN_CLASS;
+
 typedef struct _QUERY {                         /* what one program listens for                  */
     struct _QUERY *Next;
     DWORD          Id;                          /* the service's number for it                   */
@@ -90,11 +97,15 @@ struct _AUDIENCE {
     LONG volatile    References;                /* the provider's stand-in and every sink        */
     CRITICAL_SECTION_ Lock;                     /* for all that follows                          */
     WBEM_SERVICES   *Namespace;                 /* where the classes are asked for               */
+    KNOWN_CLASS     *KnownClasses;              /* ... and what has been answered                */
     QUERY           *Queries;
     GIVEN_SINK      *Sinks;                     /* each takes itself out at its end              */
 };
 
-BOOL volatile g_queriesMayBeUnknown;
+BOOL volatile g_formerQueriesMayExist;
+static BOOL volatile g_isQueryLost;             /* one has come that this program could not keep */
+
+BOOL MayMissQueries(void) { return g_formerQueriesMayExist || g_isQueryLost; }
 
 static PVOID Take(SIZE_T bytes) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, bytes); }
 static void  Give(PVOID memory) { HeapFree(GetProcessHeap(), 0, memory); }
@@ -135,6 +146,35 @@ BSTR ClassNameIn(LPCWSTR query)
     return NULL;
 }
 
+static void ForgetClass(NAMED_CLASS *named)
+{
+    if (named->Definition != NULL) named->Definition->Methods->Release(named->Definition);
+    SysFreeString(named->Name);
+}
+
+/* A program that has a provider outlives the WMI service it is connected to. What the
+   service has said about a class is kept for the time when it does not answer any more. */
+static void KeepOrRecall(AUDIENCE *audience, NAMED_CLASS *named)
+{
+    KNOWN_CLASS *known;
+    EnterCriticalSection(audience->Lock);
+    for (known = audience->KnownClasses; known != NULL && !ExWmiSameName(known->Class.Name, named->Name); known = known->Next) { }
+    if (known == NULL && named->Definition != NULL && (known = (KNOWN_CLASS *)Take(sizeof(*known))) != NULL) {
+        known->Class.Name = SysAllocString(named->Name);        /* without memory for it nothing is found again */
+        known->Next = audience->KnownClasses;
+        audience->KnownClasses = known;
+    }
+    if (known != NULL && named->Definition != NULL) {
+        if (known->Class.Definition != NULL) known->Class.Definition->Methods->Release(known->Class.Definition);
+        known->Class.Definition = named->Definition;
+        named->Definition->Methods->AddRef(named->Definition);
+    } else if (known != NULL) {
+        named->Definition = known->Class.Definition;
+        named->Definition->Methods->AddRef(named->Definition);
+    }
+    LeaveCriticalSection(audience->Lock);
+}
+
 /* FALSE when the query names no class. (It asks the service: not to be called
    with the audience locked.) */
 static BOOL ReadClass(AUDIENCE *audience, LPCWSTR query, NAMED_CLASS *named)
@@ -146,13 +186,8 @@ static BOOL ReadClass(AUDIENCE *audience, LPCWSTR query, NAMED_CLASS *named)
         EXWMI_FAILED(audience->Namespace->Methods->GetObject(audience->Namespace, named->Name, 0, NULL,
                                                              (PVOID *)&named->Definition, NULL)))
         named->Definition = NULL;
+    KeepOrRecall(audience, named);
     return TRUE;
-}
-
-static void ForgetClass(NAMED_CLASS *named)
-{
-    if (named->Definition != NULL) named->Definition->Methods->Release(named->Definition);
-    SysFreeString(named->Name);
 }
 
 static BOOL IsDerivedFrom(const NAMED_CLASS *named, const NAMED_CLASS *ancestor)
@@ -163,7 +198,7 @@ static BOOL IsDerivedFrom(const NAMED_CLASS *named, const NAMED_CLASS *ancestor)
 /* Whether an object can be of both classes. */
 static BOOL ClassesMeet(const NAMED_CLASS *one, const NAMED_CLASS *other)
 {
-    if (lstrcmpiW(one->Name, other->Name) == 0) return TRUE;
+    if (ExWmiSameName(one->Name, other->Name)) return TRUE;
     if (one->Definition == NULL || other->Definition == NULL) return TRUE;      /* not known: it may be */
     return IsDerivedFrom(one, other) || IsDerivedFrom(other, one);
 }
@@ -195,6 +230,12 @@ void ReleaseAudience(AUDIENCE *audience)
         QUERY *query = audience->Queries;
         audience->Queries = query->Next;
         ForgetQuery(query);
+    }
+    while (audience->KnownClasses != NULL) {
+        KNOWN_CLASS *known = audience->KnownClasses;
+        audience->KnownClasses = known->Next;
+        ForgetClass(&known->Class);
+        Give(known);
     }
     if (audience->Namespace != NULL) audience->Namespace->Methods->Release(audience->Namespace);
     DeleteCriticalSection(audience->Lock);
@@ -296,7 +337,7 @@ HRESULT AddQuery(HOSTED_PROVIDER *hosted, DWORD id, LPWSTR language, LPWSTR text
     if (query != NULL) query->Text = SysAllocString(text);
     if (query == NULL || query->Text == NULL || !ReadClass(audience, text, &query->Class)) {
         if (query != NULL) ForgetQuery(query);
-        g_queriesMayBeUnknown = TRUE;                           /* there is one more than this program knows */
+        g_isQueryLost = TRUE;
         return result;
     }
     query->Id = id;
@@ -414,7 +455,7 @@ HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descript
 
 static HRESULT WINAPI SinkIsActive(WBEM_EVENT_SINK *self)
 {
-    return ((GIVEN_SINK *)self)->QueriesMet != 0 || g_queriesMayBeUnknown ? S_OK_ : WBEM_S_FALSE_;
+    return ((GIVEN_SINK *)self)->QueriesMet != 0 || MayMissQueries() ? S_OK_ : WBEM_S_FALSE_;
 }
 
 /* When the events may be sent: Windows 2000's proxy sends each at once, which is
@@ -487,6 +528,23 @@ static const WBEM_EVENT_SINK_METHODS kSinkMethods = {
     SinkSetSecurity, SinkIsActive, SinkGetRestricted, SinkSetBatching
 };
 
+/* In a program that has the provider: another host has come. The one before it may have
+   been ended without a word, and with it all that it had asked for. */
+static void EndFormerQueries(HOSTED_PROVIDER *hosted)
+{
+    AUDIENCE *audience = hosted->Audience;
+    for (;;) {
+        BOOL isLeft;
+        DWORD id = 0;
+        EnterCriticalSection(audience->Lock);
+        isLeft = audience->Queries != NULL;
+        if (isLeft) id = audience->Queries->Id;
+        LeaveCriticalSection(audience->Lock);
+        if (!isLeft) return;
+        RemoveQuery(hosted, id);
+    }
+}
+
 /* IWbemEventProvider::ProvideEvents, as the service calls it: the provider gets
    Windows XP's sink before the service's. */
 HRESULT StartEvents(HOSTED_PROVIDER *hosted, WBEM_OBJECT_SINK *ofTheService, LONG flags)
@@ -497,6 +555,7 @@ HRESULT StartEvents(HOSTED_PROVIDER *hosted, WBEM_OBJECT_SINK *ofTheService, LON
     HRESULT result;
 
     if (ofTheService == NULL) return provider->Methods->ProvideEvents(provider, NULL, flags);
+    if (hosted->Start != NULL) EndFormerQueries(hosted);
     SetNamespace(hosted);
     sink = MakeSink(audience, ofTheService, 0);
     if (sink == NULL) return WBEM_E_OUT_OF_MEMORY_;

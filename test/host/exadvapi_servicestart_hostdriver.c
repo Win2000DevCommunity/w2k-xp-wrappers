@@ -21,7 +21,9 @@
  *     or deleted is started, nothing before what it needs, and no automatic
  *     service before its load order group has its turn;
  *   * the Plug and Play manager, as far as it knows in which hardware profile a
- *     service is switched off.
+ *     service is switched off;
+ *   * in place of the module's other file, exadvapi_serviceevents.c (which has a test
+ *     of its own), what notes that it is called as it should be.
  *
  * Every round has another set of services -- groups, dependencies, services
  * that take long, fail, or stop again at once -- and programs that ask for
@@ -300,6 +302,7 @@ static LONG WINAPI HostRpcServerRegisterIf(const SERVER_INTERFACE *serverInterfa
 /*============================================================================
  * The model of the service controller.
  *==========================================================================*/
+#define OPERATION_OF_THE_EVENTS 7                /* RSetServiceStatus: one the module's other file takes */
 #define MOST_SERVICES    40
 #define NAME_CHARACTERS  8
 #define GROUPS           4                       /* load order groups, in this order; then the services without one */
@@ -626,6 +629,32 @@ static DWORD WINAPI ModelRStartService(CONTROLLER_HANDLE *handle, DWORD argument
 }
 
 /*============================================================================
+ * What the module tells exadvapi_serviceevents.c.
+ *==========================================================================*/
+static int g_eventsBegun, g_eventTablesGiven;
+static __thread int g_threadStartedService;      /* this thread's request has started a service, says the module */
+
+void ExaBeginServiceEvents(HMODULE controller, HANDLE controllerThread)
+{
+    if (controller != (HMODULE)g_image || controllerThread != (HANDLE)&g_mainThreadObject)
+        Report(0, "the events are begun with the controller and its first thread");
+    g_eventsBegun++;
+}
+
+void ExaTakeEventRoutines(PVOID *routines, DWORD count)
+{
+    if (count != 43 || g_eventsBegun == 0) Report(0, "the events get the controller's whole table, after they have begun");
+    routines[OPERATION_OF_THE_EVENTS] = (PVOID)OPERATION_OF_THE_EVENTS;         /* the controller's own table must not have it */
+    g_eventTablesGiven++;
+}
+
+void ExaServiceWasStarted(const CONTROLLER_HANDLE *handle)
+{
+    if (!IsServiceHandle(handle)) Report(0, "the events are told of a service");
+    g_threadStartedService++;
+}
+
+/*============================================================================
  * The controller's start: image, interface, imports, module.
  *==========================================================================*/
 static SERVER_INTERFACE g_originalInterface;
@@ -764,6 +793,7 @@ typedef struct {
     DWORD   answer;
     double  asked, answered;                     /* host seconds */
     int     joined;                              /* answered by the module, not by the controller's own routine */
+    int     told;                                /* how often it has been told as a start */
     pthread_t thread;
 } REQUEST;
 
@@ -779,11 +809,12 @@ static void *RequestThread(void *parameter)
         while (!g_automaticStartHasPaused && !g_automaticStartOver) HostPause(1);
     }
     while (g_registeredInterface == NULL) HostPause(1);
-    g_threadWentOriginalWay = 0;
+    g_threadWentOriginalWay = g_threadStartedService = 0;
     request->asked = HostSeconds();
     request->answer = RegisteredRoutine(request->operation)(&handle, request->argumentCount, NULL);
     request->answered = HostSeconds();
     request->joined = !g_threadWentOriginalWay;
+    request->told = g_threadStartedService;
     return NULL;
 }
 
@@ -800,6 +831,9 @@ static void RunController(REQUEST *requests, int requestCount)
     for (index = 0; index < requestCount; index++) pthread_create(&requests[index].thread, NULL, RequestThread, &requests[index]);
     for (index = 0; index < requestCount; index++) pthread_join(requests[index].thread, NULL);
     pthread_join(controller, NULL);
+    for (index = 0; index < requestCount; index++)
+        if (requests[index].told != (requests[index].answer == 0))
+            Report(0, "a request answered %u was told %d times as a start", (unsigned)requests[index].answer, requests[index].told);
     g_servicesRun = 0;
     pthread_join(programs, NULL);
     free(g_statusChanged);
@@ -1323,7 +1357,11 @@ static void TestRecognition(int fileCount, char **files)
     Report(g_registeredInterface != &g_originalInterface && RegisteredRoutine(19) == ControllerStartServiceW &&
            RegisteredRoutine(31) == ControllerStartServiceA, "the interface is registered with the two start routines");
     for (index = 0; index < 43; index++)
-        if (index != 19 && index != 31 && g_registeredInterface->serverRoutines->routines[index] != g_originalTable[index]) break;
+        if (index != 19 && index != 31 && index != OPERATION_OF_THE_EVENTS &&
+            g_registeredInterface->serverRoutines->routines[index] != g_originalTable[index]) break;
+    Report(g_eventsBegun == 1 && g_eventTablesGiven == 1 && RegisteredRoutine(OPERATION_OF_THE_EVENTS) == (START_SERVICE_ROUTINE)OPERATION_OF_THE_EVENTS &&
+           g_originalTable[OPERATION_OF_THE_EVENTS] == (PVOID)(ULONG_PTR)(0x1000 + OPERATION_OF_THE_EVENTS),
+           "the events are begun once and may change the table that is registered, not the controller's own");
     Report(index == 43 && g_registeredInterface->stubs == &g_originalStubs && g_registeredInterface->length == 0x44 &&
            g_registeredInterface->serverRoutines->stubDescription == (PVOID)0x2000 &&
            g_registeredInterface->serverRoutines->formats[0] == (PVOID)0x3000 && g_originalTable[19] == routine,
