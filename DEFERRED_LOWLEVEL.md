@@ -2058,7 +2058,7 @@ whatever device follows. On a virtual machine that was the USB controller, which
 address hundreds of times stopped the mouse. /network now changes routes, and an address only four times. (2) A "Found New
 Hardware" wizard that waits for the user holds every other new device back, a new volume too.
 
-### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, the service controller's events, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, ncobjapi.dll, wmicookr.dll, ExNtos.sys, ExAdvapi.dll, ExCompat.dll, 2026-12-29)
+### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, the service controller's events, queries with LIKE, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, ncobjapi.dll, wmicookr.dll, ExNtos.sys, ExAdvapi.dll, ExCompat.dll, 2026-12-29)
 **Why.** A program asks WMI for `Win32_PingStatus`, for the command line in `Win32_Process`, for the processor's load in
 `Win32_PerfFormattedData_PerfOS_Processor`, for the name of a network connection. Windows 2000's WMI answers "invalid class"
 or an object without the property. Administrators' scripts, inventory agents, monitoring programs and installers that read
@@ -2078,6 +2078,7 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | The provider between the two systems | the namespace it is given (with the identity of the program that asks, Windows XP's CInterceptor_IWbemServices), the sink for its answers, the sink for its events with IWbemEventSink (restricted sinks, IsActive), lists written by a handle (`_IWmiObject`), the device keys and printer commands of Windows XP's DLLs | `exwmiprv_provider.c`, `_answers.c`, `_events.c`, `_objects.c`, `_imports.c`, `_printers.c` |
 | Windows XP's proxy of IWbemServices | methods called with ordinary strings instead of BSTRs, as Windows XP's own providers and very many programs do; a provider's process that has ended does not hold up the request it was working on | `modules/exwbem/exwbem_namespace.c` |
 | The event system's proxy | a provider's process that has ended costs the event system nothing any more | `exwbem_filters.c` |
+| Queries with LIKE | the word of Windows XP's query language that Windows 2000's service does not know, for objects, classes and events, those of permanent subscriptions among them ("Queries with LIKE" below) | `modules/exwbem/exwbem_query.c`, `exwbem_condition.c`, `exwbem_select.c`, `exwbem_answers.c`, `exwbem_eventsystem.c` |
 | The kernel's event logger for a session of Windows XP's GUID | processes, threads and modules with Windows XP's payloads: `Win32_ProcessStartTrace` and its relatives | `modules/exntos/exntos_eventlogger.c` |
 | wmicookr.dll | Windows XP's provider HiPerfCooker_v1: all 45 kinds of counters, in queries and in refreshers; it makes the formatted classes out of the raw ones when Windows 2000's synchronizer has written those, in every language Windows has the counters' names in | `modules/exwmicookr`, `exwbem_performance.c` |
 | The logical disks' counters | "diskperf -yv", done by Setup and taken back by the uninstall: without it Windows 2000 has no LogicalDisk object at all | installer Section 10q |
@@ -2158,13 +2159,41 @@ and what services say of their state at two more routines of its interface, RCon
 - The words for a control and a state are Windows XP's on an English Windows ("start", "running"), which programs compare; in
   every other language they are those of Windows 2000's own console for services (filemgmt.dll).
 
+**Queries with LIKE.** `SELECT Name FROM Win32_Service WHERE Name LIKE 'W%'` is an invalid query for Windows 2000's service:
+it does not know the word. Windows XP's proxy of a namespace, which every program has in front of WMI here, reads such a query
+itself (`exwbem_query.c`, the grammar both services have), asks the service for more than that and gives the program what
+meets the condition.
+- *What LIKE is, was measured*: 199 queries with their answers on Windows XP SP3, and its way to decide read in wbemcore.dll and
+  wbemcomn.dll. `%` stands for any characters, `_` for one, `[a-c]` for one of these, `[^a-c]` for one that is none of them;
+  capitals do not matter; there is no sign that makes a `%` an ordinary one but the brackets (`[%]`). A comparison is so, or
+  not so, or cannot be said, when the property has no value: then its opposite is not so either. For numbers LIKE means "is
+  equal". One thing nobody would expect is the same here, because programs were written with it: a set at the very end of the
+  pattern has no character in it. `'COM[1-4]'` finds nothing, `'COM[1-4]%'` finds COM1.
+- *What the service is asked.* In place of a comparison with LIKE it gets one that every object meets, with the same two
+  sides: it still looks whether there is such a property and whether the two can be compared, and refuses what Windows XP
+  refuses. Conditions beside it (`... AND State = 'Running'`) stay in the query, for the service and the providers have
+  their short ways for them.
+- *What the program gets.* When it has named the properties it wants, the answers have those and not the ones the condition
+  needed besides. wbemcomn.dll's own routines, which the service uses for the same purpose, take them away (`exwbem_select.c`).
+  Scripts, which want an object's path with it (WBEM_FLAG_ENSURE_LOCATABLE), have it.
+- *Every way to ask*: ExecQuery with all its flags, the enumerator's Next with a time limit, Skip, Reset, Clone, NextAsync;
+  ExecQueryAsync and ExecNotificationQueryAsync with a sink in the program or in UNSECAPP.EXE, and CancelAsyncCall for them;
+  the enumerator's security (CoSetProxyBlanket), without which the .NET Framework does not ask.
+- *Where nobody asks.* A permanent subscription's query (`__EventFilter`) and events that are counted (`GROUP WITHIN`) are the
+  business of the event system inside the service, wbemess.dll. ExWbem.dll is registered as its server, too, and hands out
+  Windows 2000's own; before that it puts itself in between, in memory (`exwbem_eventsystem.c`): the event system works with
+  the query that stands for the one with LIKE -- three of its imports from wbemcomn.dll, which has the parser --, and an event
+  that has met it goes on to the counting or to the consumers when it meets the real one -- three methods in the tables of the
+  two classes its filters have. The tables are recognised by what their methods call, by the names of wbemcomn.dll's
+  functions; unless there are exactly two, nothing is changed and LIKE stays unknown there.
+
 **When a provider host ends, or the service.** An event provider is not asked: it tells. Windows 2000's WMI service starts the
 host again as soon as it asks a provider for something, but that the process of an event provider has ended it does not notice,
 and those who listen would wait for ever. Windows XP's service watches its hosts and loads the event providers of one that has
 ended again, with all queries.
 - The host has a note in the registry as long as it runs (`include/exwmihostnote.h`), and ExWrapper's service waits for its
   end. When the host has ended and the note is still there, or when the next host has found it there, the service runs
-  `ExWmiPrv.exe /revive` a second later (later and later when that happens again and again): every registration of an event
+  `ExWmiPrv.exe /revive` a second later (after ten of them in a row, later and later): every registration of an event
   provider of this host is written once more as it is, and for that Windows 2000's service loads the provider and tells it all
   its queries (`exsvchost_wmihost.c`, `exwmiprv_revive.c`). A listener gets the next event about three seconds after the end,
   on Windows XP after one to four. Until then a new host calls every event wanted, since it cannot know who listens.
@@ -2232,6 +2261,8 @@ without Windows XP's files, too.
 - `__Event` has no TIME_CREATED and no SECURITY_DESCRIPTOR, `__EventFilter` no EventNamespace (Windows 2000's service does
   not let its system classes be changed): a permanent filter listens in its own namespace, as always on Windows 2000.
 - All of Windows XP's providers share one host process; Windows XP makes one for each account and kind.
+- LIKE in a query for objects is known where programs ask, not in the service: a program on another computer, one without
+  ExWrapper, that asks this one with LIKE is refused as before. (Its queries for events are not.)
 - Windows XP's internal cookers (IWMISimpleObjectCooker, IWMIRefreshableCooker) and sixty methods of `_IWmiObject` for the
   insides of its objects have nobody who calls them here.
 - Events without COM: Windows XP SP3 lets only the system and the two service accounts send them (the pipe's access list in
@@ -2271,7 +2302,8 @@ connection sharing and terminal server settings, the network protection agent.
 | /users, as an administrator and as another user | 13 and 10 | 13 and 10 |
 | /methods | 54 of 54 | 55 of 55 |
 | /events, processes, threads, modules, volumes, the clock; the providers' process ended under a listener, the WMI service stopped and started again | 46 of 46 | 48 of 48 |
-| /consumers, five kinds, the script and the message among them | 36 of 36 | 36 of 36 |
+| /consumers, five kinds, the script and the message among them; a subscription whose query has LIKE | 46 of 46 | 46 of 46 |
+| /like, queries with LIKE: patterns, numbers, values that are missing, what is refused, which properties the answers have, every way to ask, events alone and counted, 650 patterns of chance, 400 of them from four threads | 223 of 223 | 223 of 223 |
 | /triggers | 11 of 11 | 11 of 11 |
 | /performance, all kinds of counters against the raw data, queries and refreshers | 141 of 141 | 135 of 135 (a class for each counter library the system has) |
 | /dns | 38 of 38 | 38 of 38 |
@@ -2289,7 +2321,11 @@ second time while it was repeated (on Windows XP one in three).
 Everything on a new installation, on one upgraded from an earlier package, and after the uninstall nothing left in WMI, the
 registry or the folders.
 
-On the build host, both under AddressSanitizer and UndefinedBehaviorSanitizer: `test/host/exwmiprv_eventdata_hosttest.py` puts
+On the build host, all under AddressSanitizer and UndefinedBehaviorSanitizer: `test/host/exwbem_query_hosttest.py` asks queries
+with LIKE of chance, for objects of chance: what the service would give for the query made for it, and the module lets
+through, is what the rules of Windows XP, written down a second time, say (490000 checks);
+`test/host/exwbem_eventsystem_hosttest.py` does the same in a model of wbemess.dll and its parser (13000 checks).
+`test/host/exwmiprv_eventdata_hosttest.py` puts
 the program's end and the host's face to face without the pipe -- events of chance with every kind of value arrive as they were
 sent; blocks cut short, changed or made to do harm are refused or do none; each request for memory fails in turn (43964
 checks). `test/host/exadvapi_serviceevents_hosttest.py` runs the controller's part in a model of services.exe: every message of

@@ -36,3 +36,6 @@ CoReleaseMarshalData@4
 GetHGlobalFromStream@8
 CoWaitForMultipleHandles@20
 CoGetMarshalSizeMax@24
+CoQueryProxyBlanket@32
+CoMarshalInterThreadInterfaceInStream@12
+CoGetInterfaceAndReleaseStream@12

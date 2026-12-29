@@ -3,7 +3,10 @@
                 exwbem.c              WMI's locator, the module, its registration
                 exwbem_proxy.c        what this module's COM proxies have in common
                 exwbem_namespace.c    Windows XP's proxy of a WMI namespace
+                exwbem_query.c        ... and its queries with LIKE; with it come
+                                      exwbem_condition.c, _select.c and _answers.c
                 exwbem_sinks.c        ... and the service's sinks a provider has
+                exwbem_eventsystem.c  ... and LIKE inside the service's event system
                 exwbem_filters.c      the event system's proxy of a provider's process
                 exwbem_performance.c  when the formatted performance classes are made
                 exwbem_text.c         Windows XP's WMI objects as text
@@ -114,6 +117,27 @@ void  ExwbemSinkIsOut(PVOID handedOut, PVOID servicesSink, HRESULT result);
 /* What an earlier call has passed for this sink, with a reference; NULL when there is no
    such request any more. */
 PVOID ExwbemFindHandedOut(FRONT_PROXY *proxy, PVOID servicesSink);
+
+/* exwbem_answers.c: around a call with a query. */
+typedef struct {
+    struct _LIKE_QUERY *Query;                  /* NULL: one without LIKE */
+    PVOID               Sink;                   /* this module's sink in front of the program's */
+    PVOID               Passed;                 /* what the call is to pass for a sink */
+} QUERY_CALL;
+void    ExwbemPrepareAnswers(void);
+/* `text` is changed when there is a LIKE in it. `sink`: NULL for a call that returns an
+   enumerator. After a failure the call is not made, nor the one below. */
+HRESULT ExwbemBeforeQuery(QUERY_CALL *call, LPCWSTR language, BSTR *text, LONG flags, PVOID sink);
+/* The call has come back with `result`, and `enumerator` with it; returns what the program
+   gets. */
+HRESULT ExwbemAfterQuery(QUERY_CALL *call, HRESULT result, PVOID *enumerator);
+/* CancelAsyncCall with the program's sink has come back with `result`: the same for its
+   queries with LIKE. */
+HRESULT ExwbemCancelLikeQueries(WBEM_SERVICES *services, PVOID sink, HRESULT result);
+
+/* exwbem_eventsystem.c: Windows 2000's event system has been loaded (`module`) and has not
+   made anything yet. */
+void ExwbemPrepareEventSystem(HMODULE module);
 
 /* exwbem_text.c */
 HRESULT ExwbemMakeObjectText(const EXWMI_GUID *interfaceId, PVOID *object);

@@ -44,6 +44,11 @@
   too: they are in a process of their own (exwmiprv.c). The sinks it gives them go
   through exwbem_sinks.c, which sees to it that a request ends with the process.
 
+  QUERIES WITH LIKE
+  -----------------
+  The service has none; the four methods with a query go through exwbem_query.c and
+  exwbem_answers.c.
+
   THE PERFORMANCE CLASSES
   -----------------------
   A class or an instance that has been written, and a class that has been deleted,
@@ -105,7 +110,7 @@ static HRESULT WINAPI ServicesCancelAsyncCall(WBEM_SERVICES *self, PVOID sink)
     handedOut = (COM_UNKNOWN *)ExwbemFindHandedOut(ExwbemProxyOf(self), sink);
     result = generated->Methods->CancelAsyncCall(generated, handedOut != NULL ? handedOut : sink);
     if (handedOut != NULL) handedOut->Methods->Release(handedOut);
-    return result;
+    return ExwbemCancelLikeQueries(generated, sink, result);
 }
 
 static HRESULT WINAPI ServicesQueryObjectSink(WBEM_SERVICES *self, LONG flags, PVOID *sink)
@@ -192,15 +197,20 @@ static HRESULT WINAPI Services##method(WBEM_SERVICES *self, BSTR language, BSTR 
 { \
     WBEM_SERVICES *generated = GeneratedOf(self); \
     BSTR languageCopy, queryCopy; \
+    QUERY_CALL call; \
     HRESULT result; \
     PVOID passed; \
     if (generated == NULL) return RPC_E_DISCONNECTED_; \
     if (lastRule == MUST_BE_THERE && last == NULL) return RPC_X_NULL_REF_POINTER_; \
     result = CopyTexts(language, query, &languageCopy, &queryCopy); \
     if (EXWMI_FAILED(result)) return result; \
-    passed = TO_PASS(lastRule, last); \
-    result = generated->Methods->method(generated, languageCopy, queryCopy, flags, context, (lastType)passed); \
-    PASSED(lastRule, passed, last, result); \
+    result = ExwbemBeforeQuery(&call, languageCopy, &queryCopy, flags, lastRule == IS_SINK ? (PVOID)last : NULL); \
+    if (EXWMI_SUCCEEDED(result)) { \
+        passed = lastRule == IS_SINK ? TO_PASS(IS_SINK, call.Passed) : (PVOID)last; \
+        result = generated->Methods->method(generated, languageCopy, queryCopy, flags, context, (lastType)passed); \
+        PASSED(lastRule, passed, call.Passed, result); \
+        result = ExwbemAfterQuery(&call, result, lastRule == IS_SINK ? NULL : (PVOID *)last); \
+    } \
     SysFreeString(queryCopy); \
     SysFreeString(languageCopy); \
     return result; \

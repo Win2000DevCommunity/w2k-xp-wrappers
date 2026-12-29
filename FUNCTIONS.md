@@ -1682,6 +1682,9 @@ wraps Windows 2000's own locator (the wbemprox.dll registered before).
 
 - ✓ `IWbemLocator::ConnectServer` with Windows XP SP3's CLocator::ConnectServer around Windows 2000's: WBEM_E_INVALID_PARAMETER for a missing namespace or result pointer; one retry 5 s after RPC_S_CALL_FAILED; **WBEM_FLAG_CONNECT_USE_MAX_WAIT** (0x80) -- refused by Windows 2000's locator -- accepted as on XP: the connection's outstanding call cancelled after 60 s (CoEnableCallCancellation, a timeout thread, CoGetCancelObject / ICancelMethodCalls::Cancel), the flag not passed on; WBEM_FLAG_CONNECT_REPOSITORY_ONLY / WBEM_FLAG_CONNECT_PROVIDERS answered by Windows 2000's locator (its WMI service has no such modes)
 - ✓ `QueryInterface` (IUnknown, IWbemLocator), the class factory (CLASS_E_NOAGGREGATION, LockServer), `DllCanUnloadNow`, `DllRegisterServer` / `DllUnregisterServer` (the class's previous server kept in `ExWrapperPreviousServer` and put back)
+- ✓ Windows XP's proxy of a namespace (`IWbemServices`, {D68AF00A-29CB-43FA-8504-CE99A996D9EA}): ordinary strings in place of BSTRs; queries with LIKE in `ExecQuery`, `ExecQueryAsync`, `ExecNotificationQuery` and `ExecNotificationQueryAsync`, with their enumerators and sinks (DEFERRED_LOWLEVEL.md A34)
+- ✓ The class of the WMI service's event system (CLSID_WbemEventSubsystem): Windows 2000's own wbemess.dll, in whose queries LIKE is known then -- those of permanent subscriptions and of events that are counted (A34)
+- ✓ `WbemObjectTextSrc` and the maker of WMI objects ({78103FB7-AED7-4066-8BCD-30BB27B02331}); `IWbemDecoupledRegistrar` and `IWbemDecoupledBasicEventProvider`, a program's own provider (A34)
 - ✓ `DllCanUnloadNow` ‹COM server entry point›
 - ✓ `DllGetClassObject` ‹COM server entry point›
 - ✓ `DllRegisterServer` ‹COM server entry point›
@@ -1699,21 +1702,21 @@ Windows XP's WMI utility classes -- the object path parser (WbemDefPath) and the
 The helpers every module shares -- the ANSI/UTF-16 conversions in the system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the process heap -- imported by the other modules, never by programs.
 
 - ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
-- ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll)›
+- ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll, ExWbem.dll)›
 - ✓ `ExCoreFormatA` ‹ExWrapper interface›
 - ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll, ExWmiPrv.exe)›
 - ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExUser.dll, ExWsock.dll)›
 - ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
 - ✓ `ExCoreInitialize` ‹ExWrapper interface›
-- ✓ `ExCoreRedirectImport` ‹ExWrapper interface (imported by Bcrypt.dll, ExAdvapi.dll, ExKernel.dll, ExWinlogon.dll)›
+- ✓ `ExCoreRedirectImport` ‹ExWrapper interface (imported by Bcrypt.dll, ExAdvapi.dll, ExKernel.dll, ExWbem.dll, ExWinlogon.dll)›
 - ✓ `ExCoreSetLastErrorFromNtStatus` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExUser.dll)›
 - ✓ `ExCoreWideToAnsi` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExRpcrt4.dll, ExSetup.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
 - ✓ `ExCoreReportSessionChange` ‹ExWrapper interface (imported by ExWinlogon.dll)›
 - ✓ `ExCoreWatchSessionChanges` ‹ExWrapper interface (imported by ExAdvapi.dll, ExUser.dll)›
 - ✓ `ExCoreReadSessionUser` ‹ExWrapper interface (imported by ExAdvapi.dll)›
 - ✓ `ExCoreRecordSessionUser` ‹ExWrapper interface (imported by ExWinlogon.dll)›
-- ✓ `ExCorePinModuleForProcessLifetime` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
-- ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll, ExCrypt.dll, ExNtdll.dll, ExSetup.dll, ExUser.dll, ExWinlogon.dll, ncobjapi.dll)›
+- ✓ `ExCorePinModuleForProcessLifetime` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll, ExWbem.dll)›
+- ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll, ExCrypt.dll, ExNtdll.dll, ExSetup.dll, ExUser.dll, ExWbem.dll, ExWinlogon.dll, ncobjapi.dll)›
 - ✓ `ExCoreGuardedCallFiltered` ‹ExWrapper interface (imported by ExRpcrt4.dll)›
 ## `extrust` — wintrust.dll, Windows XP's catalog administrator functions  (3 exports: 3 reached by programs)
 

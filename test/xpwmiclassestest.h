@@ -238,6 +238,7 @@ void CheckNoCom(void);                          /* xpwmiclassestest_nocom.c  */
 DWORD RunAsNoComProgram(LPCWSTR behaviour);     /* xpwmiclassestest_pipe.c: "/nocomprogram", started by /nocom */
 void CheckServices(void);                       /* xpwmiclassestest_services.c */
 void RunAsService(LPCWSTR behaviour);           /* "/service": one of the services /services has made */
+void CheckLike(void);                           /* xpwmiclassestest_like.c */
 void CheckDecoupled(void);                      /* xpwmiclassestest_decoupled.c */
 DWORD RunAsRequester(LPCWSTR line);             /* "/ask": /decoupled has somebody else ask */
 DWORD RunAsProgram(LPCWSTR line);               /* xpwmiclassestest_program.c: "/program", started by /decoupled */

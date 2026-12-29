@@ -55,6 +55,9 @@
     /services       what the service controller says about services of the test's
                     own: they start, stop, pause, fail, crash
                                                  (xpwmiclassestest_services.c)
+    /like           queries with LIKE: the patterns' signs, the enumerator and the
+                    sink for them, events, patterns of chance
+                                                 (xpwmiclassestest_like.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -781,7 +784,7 @@ static const PART kParts[] = {
     { L"/users", CheckUsers }, { L"/methods", CheckMethods }, { L"/events", CheckEvents }, { L"/consumers", CheckConsumers },
     { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
     { L"/machine", CheckMachine }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
-    { L"/nocom", CheckNoCom }, { L"/services", CheckServices },
+    { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 

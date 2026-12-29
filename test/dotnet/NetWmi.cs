@@ -7,6 +7,9 @@
 //                     clients (System.Management, in the same process and in a
 //                     second one) find the objects, hear the events, and no longer
 //                     find an object that is taken back;
+//   like              Windows XP's LIKE, in every way System.Management asks: answers as
+//                     they come or all at once, one by one or many together, gone through
+//                     twice, with a sink, and for events;
 //   wcf               Windows Communication Foundation's own provider, namespace
 //                     root\ServiceModel (built with /define:WCF; the application's
 //                     configuration NetWmi.exe.config switches it on): a service this
@@ -15,7 +18,7 @@
 // The first run enters the classes of the assembly into WMI (as InstallUtil.exe
 // would), so it has to be an administrator's. One "NETWMI: PASS|FAIL <check>
 // <detail>" line per check and "NETWMI: RESULT pass=<n> fail=<m>"; the exit code is
-// the number of failures. "/ask PROCESS" is the second process.
+// the number of failures. "/ask PROCESS" and "/wait MILLISECONDS" are second processes.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -132,6 +135,76 @@ internal static class NetWmi
         Check(sum == Events * (Events + 1) / 2, "each once", sum.ToString());
     }
 
+    // The names of what there is, in order.
+    private static string NamesOf(System.Collections.IEnumerable objects)
+    {
+        List<string> names = new List<string>();
+        foreach (ManagementBaseObject found in objects) names.Add((string)found["Name"]);
+        names.Sort(StringComparer.Ordinal);
+        return string.Join(" ", names.ToArray());
+    }
+
+    private static void CheckLike()
+    {
+        const string Query = "SELECT Name FROM Win32_Service WHERE Name LIKE '%r%' AND NOT DisplayName LIKE '%[x-z]%_'";
+        List<ManagementBaseObject> wanted = new List<ManagementBaseObject>(), heard = new List<ManagementBaseObject>();
+        foreach (ManagementObject service in new ManagementObjectSearcher("SELECT * FROM Win32_Service").Get()) {
+            string shown = ((string)service["DisplayName"]).ToLowerInvariant();
+            int first = shown.IndexOfAny(new char[] { 'x', 'y', 'z' });
+            if (((string)service["Name"]).ToLowerInvariant().IndexOf('r') >= 0 && (first < 0 || first == shown.Length - 1)) wanted.Add(service);
+        }
+        string names = NamesOf(wanted);
+        Check(wanted.Count > 5, "like: services to look for", names);
+
+        ManagementObjectCollection found = new ManagementObjectSearcher(Query).Get();
+        Check(NamesOf(found) == names, "like: as they come", NamesOf(found));
+        Check(found.Count == wanted.Count, "like: gone through again", found.Count.ToString());
+        foreach (int block in new int[] { 1, 7, 1000 }) {
+            EnumerationOptions options = new EnumerationOptions();
+            options.ReturnImmediately = false;
+            options.Rewindable = false;
+            options.EnsureLocatable = true;
+            options.BlockSize = block;
+            found = new ManagementObjectSearcher(null, new ObjectQuery(Query), options).Get();
+            Check(NamesOf(found) == names, "like: all at once, together " + block, "");
+        }
+
+        ManagementOperationObserver observer = new ManagementOperationObserver();
+        ManualResetEvent isComplete = new ManualResetEvent(false);
+        ManagementStatus status = ManagementStatus.Pending;
+        observer.ObjectReady += delegate(object sender, ObjectReadyEventArgs ready) { lock (heard) heard.Add(ready.NewObject); };
+        observer.Completed += delegate(object sender, CompletedEventArgs completed) { status = completed.Status; isComplete.Set(); };
+        new ManagementObjectSearcher(Query).Get(observer);
+        Check(isComplete.WaitOne(60000, false) && status == ManagementStatus.NoError, "like: a sink's end", status.ToString());
+        Check(NamesOf(heard) == names, "like: a sink's answers", NamesOf(heard));
+    }
+
+    // Events with LIKE: a second process of this program starts, whose name the query knows
+    // only by its beginning; and one that does not count.
+    private static void CheckLikeEvents()
+    {
+        const string Query = "SELECT * FROM __InstanceCreationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_Process' AND TargetInstance.Name LIKE 'NETWMI%.exe'";
+        string own = Assembly.GetExecutingAssembly().Location;
+        List<string> heard = new List<string>();
+        using (ManagementEventWatcher watcher = new ManagementEventWatcher(Query)) {
+            watcher.EventArrived += delegate(object sender, EventArrivedEventArgs arrived) {
+                lock (heard) heard.Add((string)((ManagementBaseObject)arrived.NewEvent["TargetInstance"])["Name"]);
+            };
+            watcher.Start();
+            Thread.Sleep(3000);
+            foreach (string program in new string[] { "ping.exe", own }) {
+                ProcessStartInfo start = new ProcessStartInfo(program, program == own ? "/wait 5000" : "-n 5 127.0.0.1");
+                start.UseShellExecute = false;
+                start.RedirectStandardOutput = true;
+                using (Process other = Process.Start(start)) other.StandardOutput.ReadToEnd();
+            }
+            for (int waited = 0; waited < 100 && heard.Count == 0; waited++) Thread.Sleep(100);
+            watcher.Stop();
+        }
+        Check(heard.Count == 1 && string.Equals(heard[0], System.IO.Path.GetFileName(own), StringComparison.OrdinalIgnoreCase),
+              "like: the event of the process, no other's", string.Join(" ", heard.ToArray()));
+    }
+
 #if WCF
     // WCF's own names of what a query finds, those `isWanted` says yes to. WCF registers its
     // provider in a thread of its own: some time is given to it.
@@ -170,6 +243,7 @@ internal static class NetWmi
     private static int Main(string[] arguments)
     {
         if (arguments.Length == 2 && arguments[0] == "/ask") return StatesOf(int.Parse(arguments[1])).Count;
+        if (arguments.Length == 2 && arguments[0] == "/wait") { Thread.Sleep(int.Parse(arguments[1])); return 0; }
         Console.WriteLine("NETWMI: INFO runtime {0}", Environment.Version);
         Try("the classes are entered", delegate {
             Assembly self = Assembly.GetExecutingAssembly();
@@ -178,6 +252,8 @@ internal static class NetWmi
         });
         Try("objects", CheckObjects);
         Try("events", CheckEvents);
+        Try("like", CheckLike);
+        Try("like, events", CheckLikeEvents);
 #if WCF
         Try("wcf", CheckWcf);
 #endif

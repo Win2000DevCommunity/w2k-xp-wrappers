@@ -80,9 +80,14 @@ __declspec(dllimport) LONG    WINAPI RegCloseKey(HKEY key);
 /* The project's key: the note is a key in it. */
 static const WCHAR kExWrapperKey[] = L"SOFTWARE\\ExWrapper";
 
-#define FIRST_PAUSE_MS                  1000     /* before the providers are loaded again, each time twice as long ... */
-#define LAST_PAUSE_MS                   300000   /* ... up to this ... */
-#define QUIET_TIME_MS                   600000   /* ... until it has not been necessary for so long */
+/* The pause before the providers are loaded again. It is there for a provider that ends its
+   host again and again: so many ends have the short one, and with each more it is twice as
+   long. For every minute a host has lived, one end is forgotten. */
+#define FIRST_PAUSE_MS                  1000
+#define LAST_PAUSE_MS                   60000
+#define ENDS_WITH_FIRST_PAUSE           10
+#define ENDS_AT_MOST                    (ENDS_WITH_FIRST_PAUSE + 6)     /* the pause does not grow any more */
+#define FORGET_AN_END_MS                60000
 #define REVIVAL_LIMIT_MS                120000
 #define STOP_WAIT_MS                    5000
 
@@ -166,23 +171,36 @@ static void RunRevival(void)
    after a pause. FALSE: this service is to stop. */
 static BOOL SeeToQueries(const EXWMI_HOST_NOTE *note, BOOL hasEnded, DWORD pause)
 {
+    EXWMI_HOST_NOTE there;
+    BOOL isThere;
     if (WaitForSingleObject(g_stopEvent, pause) != WAIT_TIMEOUT_) return FALSE;
-    /* The note of one that has ended goes first: the next host is told everything now. The
-       other one stays as it is until that has been done. */
+    /* The note of one that has ended goes first: the next host is told everything now. So is
+       one that has come during the pause; its note says until then that it misses queries. */
     if (hasEnded) SettleNote(note, TRUE);
+    isThere = ReadNote(&there);
     if (ExIsWmiRunning()) RunRevival();                         /* else nobody listens: the program would start the service */
-    if (!hasEnded) SettleNote(note, FALSE);
+    if (isThere) SettleNote(&there, FALSE);
     return WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT_;
 }
 
 /*----------------------------------------------------------------------------
  * The thread.
  *--------------------------------------------------------------------------*/
+/* One more host has ended, `lived` milliseconds after the providers were loaded the last time. */
+static DWORD PauseAfter(DWORD *ends, DWORD lived)
+{
+    DWORD forgotten = lived / FORGET_AN_END_MS, pause = FIRST_PAUSE_MS, index;
+    *ends = *ends > forgotten ? *ends - forgotten + 1 : 1;
+    if (*ends > ENDS_AT_MOST) *ends = ENDS_AT_MOST;
+    for (index = ENDS_WITH_FIRST_PAUSE; index < *ends; index++) pause *= 2;
+    return pause < LAST_PAUSE_MS ? pause : LAST_PAUSE_MS;
+}
+
 static DWORD WINAPI WatchHosts(PVOID parameter)
 {
     HANDLE changed = CreateEventW(NULL, FALSE, FALSE, NULL), host = NULL;
     BOOL goesOn = changed != NULL, isWatching = FALSE;
-    DWORD pause = FIRST_PAUSE_MS, lastTime = GetTickCount();
+    DWORD ends = 0, loadedAt = GetTickCount();
     HKEY key;
     (void)parameter;
 
@@ -195,10 +213,8 @@ static DWORD WINAPI WatchHosts(PVOID parameter)
         if (host != NULL) CloseHandle(host);
         host = NULL;
         if (ReadNote(&note) && ((host = OpenHost(&note)) == NULL || note.MissesQueries != 0)) {
-            if (GetTickCount() - lastTime >= QUIET_TIME_MS) pause = FIRST_PAUSE_MS;
-            goesOn = SeeToQueries(&note, host == NULL, pause);
-            pause = pause * 2 < LAST_PAUSE_MS ? pause * 2 : LAST_PAUSE_MS;
-            lastTime = GetTickCount();
+            goesOn = SeeToQueries(&note, host == NULL, PauseAfter(&ends, GetTickCount() - loadedAt));
+            loadedAt = GetTickCount();
         } else {
             HANDLE any[3] = { g_stopEvent, changed, host };
             DWORD event = WaitForMultipleObjects(host != NULL ? 3 : 2, any, FALSE, INFINITE_);

@@ -305,6 +305,52 @@ static BOOL IsEntryThere(void)
     return isThere;
 }
 
+/* A subscription whose query has LIKE, also turned round: of the two programs that begin, the
+   log file gets the one that is meant. */
+static void CheckLikeSubscription(WBEM_SERVICES *services)
+{
+    static const LPCWSTR queries[] = {                          /* the first one is wrong */
+        L"SELECT * FROM __InstanceCreationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_Process' AND TargetInstance.Name LIKE",
+        L"SELECT * FROM __InstanceCreationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_Process' AND TargetInstance.Name LIKE 'xpwm_c%.exe' AND "
+        L"NOT TargetInstance.CommandLine LIKE '%/wait 40_1%'" };
+    static MARK mark = { L"xpwmic4.txt", "the consumer of a filter with LIKE", { 0 }, 0, FALSE };
+    static WCHAR meant[TEXT_CHARACTERS], other[TEXT_CHARACTERS], content[200];
+    HANDLE otherProgram, meantProgram;
+    WBEM_OBJECT *consumer;
+    DWORD otherId = 0, meantId = 0, waited, index;
+    PrepareMark(&mark);
+    for (index = 0; index < 2; index++) {
+        WBEM_OBJECT *filter = NewIn(services, L"__EventFilter");
+        if (IS_WINDOWS_XP()) PutText(filter, L"EventNamespace", L"root\\cimv2");
+        PutText(filter, L"QueryLanguage", L"WQL");
+        PutText(filter, L"Query", queries[index]);
+        Same(index == 0 ? "a filter with LIKE and nothing behind it" : "a filter with LIKE", (DWORD)PutInto(services, filter), index == 0 ? 0x80041058 : 0);
+    }
+    consumer = NewIn(services, L"LogFileEventConsumer");
+    PutText(consumer, L"Filename", mark.Path);
+    PutText(consumer, L"Text", L"program %TargetInstance.ProcessId%.");
+    Same("... its consumer", (DWORD)PutInto(services, consumer), 0);
+    Same("... they are bound", (DWORD)Bind(services, L"LogFileEventConsumer"), 0);
+    Sleep(4000);                                                /* the service has begun to look for processes */
+    otherProgram = StartSelf(L"/wait 4001", &otherId);
+    meantProgram = StartSelf(L"/wait 4000", &meantId);
+    for (waited = 0; waited < WAIT_SECONDS && !LookForMarks(&mark, 1, waited); waited++) Sleep(1000);
+    Sleep(3000);                                                /* another line would come */
+    SetText(meant, L"program "); AppendNumber(meant, meantId); Append(meant, L".");
+    SetText(other, L"program "); AppendNumber(other, otherId); Append(other, L".");
+    CheckMark(&mark, meant);
+    if (ReadMark(&mark, content, 200)) CheckNamed(!Contains(content, other), "... and nothing of the other program", content, 0);
+    WaitForSingleObject(otherProgram, 20000);
+    WaitForSingleObject(meantProgram, 20000);
+    CloseHandle(otherProgram);
+    CloseHandle(meantProgram);
+    DeleteBindings(services);
+    DeleteFrom(services, L"LogFileEventConsumer.Name=\"" TEST_NAME L"\"");
+    DeleteFrom(services, L"__EventFilter.Name=\"" TEST_NAME L"\"");
+    Sleep(1000);
+    DeleteFileW(mark.Path);
+}
+
 void CheckConsumers(void)
 {
     static MARK marks[MARKED_CONSUMERS] = {
@@ -364,6 +410,7 @@ void CheckConsumers(void)
         DeleteFrom(services, path);
     }
     DeleteFrom(services, L"__EventFilter.Name=\"" TEST_NAME L"\"");
+    CheckLikeSubscription(services);
     Release(services);
     Sleep(1000);
     for (index = 0; index < MARKED_CONSUMERS; index++) DeleteFileW(marks[index].Path);

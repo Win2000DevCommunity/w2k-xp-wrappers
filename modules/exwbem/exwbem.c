@@ -2,8 +2,9 @@
   exwbem.c -- ExWbem.dll: WMI's locator class (CLSID_WbemLocator) with
   Windows XP's connection flags, for Windows 2000; the module itself and its
   registration. (The module's other classes: Windows XP's proxy of a WMI
-  namespace, exwbem_namespace.c, its objects as text, exwbem_text.c, and the
-  registration of a program's own provider, exwbem_registrar.c.)
+  namespace, exwbem_namespace.c, its objects as text, exwbem_text.c, the
+  registration of a program's own provider, exwbem_registrar.c, and in front of
+  the service's event system, exwbem_eventsystem.c.)
 
   WHY
   ---
@@ -78,7 +79,8 @@
   \InprocServer32 at this DLL (its path as loaded: it follows the Windows
   folder of every installation and language) and keeps the server registered
   before -- Windows 2000's wbemprox.dll -- in the value "ExWrapperPrevious-
-  Server" of that key; DllUnregisterServer puts it back. The installer
+  Server" of that key; DllUnregisterServer puts it back. The same for the class of
+  the WMI service's event system, CLSID_WbemEventSubsystem (wbemess.dll). The installer
   registers the COM servers it puts into system32\wbem and unregisters them
   at uninstall (exwrapsetup.c, Section 10). When something else registered
   the class since (a repair of WMI re-registering wbemprox.dll), that
@@ -137,8 +139,6 @@ static const EXWMI_GUID kIidClassFactory       = EXWMI_IID_CLASS_FACTORY;
 static const EXWMI_GUID kIidCancelMethodCalls = { 0x00000029, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const EXWMI_GUID kIidWbemLocator       = { 0xDC12A687, 0x737F, 0x11CF,
                                                    { 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } };
-static const EXWMI_GUID kClsidWbemLocator     = { 0x4590F811, 0x1D3A, 0x11D0,
-                                                   { 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } };
 
 /*---------------------------------------------------------------------------
   The COM interfaces used besides those of exwmi.h, as their tables of methods
@@ -181,24 +181,32 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         g_module = (HMODULE)instance;
         DisableThreadLibraryCalls((HMODULE)instance);
         ExwbemPrepareSinks();
+        ExwbemPrepareAnswers();
     }
     return TRUE;
 }
 
 /*===========================================================================
-  The server registered before ExWbem: where it is, and its locator.
+  The servers registered before ExWbem: where they are, and their objects.
 ===========================================================================*/
-static const WCHAR kServerKey[] = {
-    'S','O','F','T','W','A','R','E','\\','C','l','a','s','s','e','s','\\','C','L','S','I','D','\\',
-    '{','4','5','9','0','F','8','1','1','-','1','D','3','A','-','1','1','D','0','-',
-    '8','9','1','F','-','0','0','A','A','0','0','4','B','2','E','2','4','}','\\',
-    'I','n','p','r','o','c','S','e','r','v','e','r','3','2', 0 };
+
+/* The classes of Windows 2000's that this module stands in front of. */
+typedef struct {
+    EXWMI_GUID ClassId;
+    LPCWSTR    ServerKey;
+    LPCWSTR    UsualServer;            /* under the system folder, where Windows 2000 itself has it */
+} TAKEN_CLASS;
+enum { THE_LOCATOR, THE_EVENT_SYSTEM, TAKEN_CLASSES };
+static const TAKEN_CLASS kTakenClasses[TAKEN_CLASSES] = {
+    { { 0x4590F811, 0x1D3A, 0x11D0, { 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } },
+      L"SOFTWARE\\Classes\\CLSID\\{4590F811-1D3A-11D0-891F-00AA004B2E24}\\InprocServer32", L"\\wbem\\wbemprox.dll" },
+    { { 0x5D08B586, 0x343A, 0x11D0, { 0xAD, 0x46, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } },
+      L"SOFTWARE\\Classes\\CLSID\\{5D08B586-343A-11D0-AD46-00C04FD8FDFF}\\InprocServer32", L"\\wbem\\wbemess.dll" },
+};
 static const WCHAR kThreadingModelValue[]  = { 'T','h','r','e','a','d','i','n','g','M','o','d','e','l', 0 };
 static const WCHAR kBoth[]                 = { 'B','o','t','h', 0 };
 static const WCHAR kPreviousServerValue[]  = { 'E','x','W','r','a','p','p','e','r','P','r','e','v','i','o','u','s',
                                                'S','e','r','v','e','r', 0 };
-static const WCHAR kWbemProxRelativePath[] = { '\\','w','b','e','m','\\','w','b','e','m','p','r','o','x','.',
-                                               'd','l','l', 0 };
 
 static ULONG StringLength(LPCWSTR text)
 {
@@ -227,14 +235,14 @@ BOOL ExwbemReadString(HKEY key, LPCWSTR valueName, LPWSTR path)
     }
 }
 
-/* Where Windows 2000 itself registers its locator: system32\wbem\wbemprox.dll,
-   under this installation's system folder. */
-static BOOL DefaultServerPath(LPWSTR path)
+/* Where Windows 2000 itself registers the class's server, under this installation's
+   system folder. */
+static BOOL DefaultServerPath(const TAKEN_CLASS *class, LPWSTR path)
 {
     UINT length = GetSystemDirectoryW(path, MAX_PATH + 1);
-    ULONG suffix = StringLength(kWbemProxRelativePath), index;
+    ULONG suffix = StringLength(class->UsualServer), index;
     if (length == 0 || length + suffix > MAX_PATH) return FALSE;
-    for (index = 0; index <= suffix; index++) path[length + index] = kWbemProxRelativePath[index];
+    for (index = 0; index <= suffix; index++) path[length + index] = class->UsualServer[index];
     return TRUE;
 }
 
@@ -249,33 +257,33 @@ static BOOL IsThisModule(LPCWSTR path)
 
 /* The previous server's path: the one DllRegisterServer kept, else Windows
    2000's own place for it. Never this module. */
-static BOOL PreviousServerPath(LPWSTR path)
+static BOOL PreviousServerPath(const TAKEN_CLASS *class, LPWSTR path)
 {
     HKEY key;
     BOOL found = FALSE;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_, &key) == 0) {
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, class->ServerKey, 0, KEY_QUERY_VALUE_, &key) == 0) {
         found = ExwbemReadString(key, kPreviousServerValue, path) && !IsThisModule(path);
         RegCloseKey(key);
     }
-    return found || DefaultServerPath(path);
+    return found || DefaultServerPath(class, path);
 }
 
-/* The previous server, loaded once per load of this module and kept: the
+/* A class's previous server, loaded once per load of this module and kept: the
    locators it creates are wrapped by objects of this module, so it must not
    go before they do. (COM loads and frees this module; the previous server
    stays with the reference taken here until the process ends, as a DLL COM
    itself had loaded would until COM chose to free it.) */
-static HMODULE volatile g_previousServer;
+static HMODULE volatile g_previousServers[TAKEN_CLASSES];
 
-static HMODULE PreviousServer(void)
+static HMODULE PreviousServer(DWORD classIndex)
 {
-    HMODULE loaded = g_previousServer, existing;
+    HMODULE loaded = g_previousServers[classIndex], existing;
     WCHAR path[MAX_PATH + 1];
     if (loaded != NULL) return loaded;
-    if (!PreviousServerPath(path)) return NULL;
+    if (!PreviousServerPath(&kTakenClasses[classIndex], path)) return NULL;
     loaded = LoadLibraryW(path);
     if (loaded == NULL) return NULL;
-    existing = (HMODULE)InterlockedCompareExchange((PVOID volatile *)&g_previousServer, loaded, NULL);
+    existing = (HMODULE)InterlockedCompareExchange((PVOID volatile *)&g_previousServers[classIndex], loaded, NULL);
     if (existing != NULL) {                    /* another thread loaded it first: keep one reference */
         FreeLibrary(loaded);
         return existing;
@@ -283,18 +291,25 @@ static HMODULE PreviousServer(void)
     return loaded;
 }
 
-/* A new locator of the previous server (Windows 2000's CLocator). */
-static HRESULT CreatePreviousLocator(EXWBEM_LOCATOR **locator)
+/* The class's own factory, from the previous server. */
+static HRESULT GetPreviousFactory(DWORD classIndex, const EXWMI_GUID *iid, void **factory)
 {
-    HMODULE server = PreviousServer();
+    HMODULE server = PreviousServer(classIndex);
     PFN_DllGetClassObject getClassObject;
-    COM_CLASS_FACTORY *factory = NULL;
-    HRESULT hr;
-    *locator = NULL;
     if (server == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
     getClassObject = (PFN_DllGetClassObject)GetProcAddress(server, "DllGetClassObject");
     if (getClassObject == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
-    hr = getClassObject(&kClsidWbemLocator, &kIidClassFactory, (void **)&factory);
+    if (classIndex == THE_EVENT_SYSTEM) ExwbemPrepareEventSystem(server);
+    return getClassObject(&kTakenClasses[classIndex].ClassId, iid, factory);
+}
+
+/* A new locator of the previous server (Windows 2000's CLocator). */
+static HRESULT CreatePreviousLocator(EXWBEM_LOCATOR **locator)
+{
+    COM_CLASS_FACTORY *factory = NULL;
+    HRESULT hr;
+    *locator = NULL;
+    hr = GetPreviousFactory(THE_LOCATOR, &kIidClassFactory, (void **)&factory);
     if (EXWMI_FAILED(hr)) return hr;
     hr = factory->Methods->CreateInstance(factory, NULL, &kIidWbemLocator, (void **)locator);
     factory->Methods->Release(factory);
@@ -514,12 +529,13 @@ static const struct { EXWMI_GUID ClassId; LPCWSTR Text, Name; PFN_MakeObject Mak
 
 HRESULT WINAPI DllGetClassObject(const EXWMI_GUID *clsid, const EXWMI_GUID *iid, void **object)
 {
-    PFN_MakeObject makeObject = ExWmiSameGuid(clsid, &kClsidWbemLocator) ? MakeLocator : NULL;
+    PFN_MakeObject makeObject = ExWmiSameGuid(clsid, &kTakenClasses[THE_LOCATOR].ClassId) ? MakeLocator : NULL;
     EXWBEM_FACTORY *factory;
     DWORD index;
     HRESULT hr;
     *object = NULL;
     if (ExwbemGetProxyFactory(clsid, iid, object, &hr)) return hr;
+    if (ExWmiSameGuid(clsid, &kTakenClasses[THE_EVENT_SYSTEM].ClassId)) return GetPreviousFactory(THE_EVENT_SYSTEM, iid, object);
     for (index = 0; index < NEW_CLASSES && makeObject == NULL; index++)
         if (ExWmiSameGuid(clsid, &kNewClasses[index].ClassId)) makeObject = kNewClasses[index].MakeObject;
     if (makeObject == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
@@ -599,48 +615,59 @@ static BOOL RegisterNewClasses(LPCWSTR modulePath)
     return ok;
 }
 
-/* CLSID_WbemLocator's server becomes this module; the server registered
-   before is kept (once: a second registration, as an upgrade makes, keeps
-   the first one's record). Windows 2000 registers its locator at setup, so
-   the key exists; without it nothing is registered (SELFREG_E_CLASS). */
-HRESULT WINAPI DllRegisterServer(void)
+/* The class's server becomes this module; the server registered before is kept
+   (once: a second registration, as an upgrade makes, keeps the first one's
+   record). Windows 2000 registers the class at setup, so the key exists. */
+static BOOL TakeClass(const TAKEN_CLASS *class, LPCWSTR modulePath)
 {
-    WCHAR own[MAX_PATH + 1], current[MAX_PATH + 1];
-    DWORD length = GetModuleFileNameW(g_module, own, MAX_PATH);
+    WCHAR previous[MAX_PATH + 1];
     HKEY key;
     BOOL ok = TRUE;
-    if (length == 0 || length >= MAX_PATH) return SELFREG_E_CLASS_;
-    own[length] = 0;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0)
-        return SELFREG_E_CLASS_;
-    if (!(ExwbemReadString(key, NULL, current) && IsThisModule(current))) {
-        WCHAR previous[MAX_PATH + 1];
-        if (!ExwbemReadString(key, NULL, previous) && !DefaultServerPath(previous)) ok = FALSE;
-        ok = ok && ExwbemWriteString(key, kPreviousServerValue, previous) && ExwbemWriteString(key, NULL, own);
-    }
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, class->ServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0) return FALSE;
+    if (!(ExwbemReadString(key, NULL, previous) && IsThisModule(previous)))
+        ok = (ExwbemReadString(key, NULL, previous) || DefaultServerPath(class, previous)) &&
+             ExwbemWriteString(key, kPreviousServerValue, previous) && ExwbemWriteString(key, NULL, modulePath);
     ok = ok && ExwbemWriteString(key, kThreadingModelValue, kBoth);
     RegCloseKey(key);
-    return ok && ExwbemRegisterProxies(own) && RegisterNewClasses(own) ? S_OK_ : SELFREG_E_CLASS_;
+    return ok;
 }
 
 /* The server registered before comes back -- unless the class has been
    registered to another server since, which is then left as it is -- and
-   the record of it goes. */
-HRESULT WINAPI DllUnregisterServer(void)
+   the record of it goes. TRUE also when nothing is registered. */
+static BOOL GiveClassBack(const TAKEN_CLASS *class)
 {
     WCHAR current[MAX_PATH + 1], previous[MAX_PATH + 1];
     HKEY key;
-    BOOL ok = ExwbemUnregisterProxies();
-    DWORD index;
-    for (index = 0; index < NEW_CLASSES; index++) ExwbemUnregisterClass(kNewClasses[index].Text);
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0)
-        return ok ? S_OK_ : SELFREG_E_CLASS_;             /* nothing more registered: nothing to undo */
+    BOOL ok = TRUE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, class->ServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0) return TRUE;
     if (ExwbemReadString(key, NULL, current) && IsThisModule(current)) {
         BOOL isKnown = (ExwbemReadString(key, kPreviousServerValue, previous) && !IsThisModule(previous)) ||
-                       DefaultServerPath(previous);
-        ok = isKnown && ExwbemWriteString(key, NULL, previous) && ok;
+                       DefaultServerPath(class, previous);
+        ok = isKnown && ExwbemWriteString(key, NULL, previous);
     }
     if (ok) RegDeleteValueW(key, kPreviousServerValue);
     RegCloseKey(key);
+    return ok;
+}
+
+/* The locator first: without it nothing is registered. */
+HRESULT WINAPI DllRegisterServer(void)
+{
+    WCHAR own[MAX_PATH + 1];
+    DWORD length = GetModuleFileNameW(g_module, own, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return SELFREG_E_CLASS_;
+    own[length] = 0;
+    return TakeClass(&kTakenClasses[THE_LOCATOR], own) && ExwbemRegisterProxies(own) && RegisterNewClasses(own) &&
+           TakeClass(&kTakenClasses[THE_EVENT_SYSTEM], own) ? S_OK_ : SELFREG_E_CLASS_;
+}
+
+/* All of it, also when a part cannot be undone. */
+HRESULT WINAPI DllUnregisterServer(void)
+{
+    BOOL ok = ExwbemUnregisterProxies();
+    DWORD index;
+    for (index = 0; index < NEW_CLASSES; index++) ExwbemUnregisterClass(kNewClasses[index].Text);
+    for (index = 0; index < TAKEN_CLASSES; index++) ok = GiveClassBack(&kTakenClasses[index]) && ok;
     return ok ? S_OK_ : SELFREG_E_CLASS_;
 }
