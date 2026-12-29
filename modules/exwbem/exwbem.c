@@ -299,7 +299,10 @@ static HRESULT GetPreviousFactory(DWORD classIndex, const EXWMI_GUID *iid, void 
     if (server == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
     getClassObject = (PFN_DllGetClassObject)GetProcAddress(server, "DllGetClassObject");
     if (getClassObject == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
-    if (classIndex == THE_EVENT_SYSTEM) ExwbemPrepareEventSystem(server);
+    if (classIndex == THE_EVENT_SYSTEM) {                /* this is the WMI service's process */
+        ExwbemPrepareEventSystem(server);
+        ExwbemPrepareLoading();
+    }
     return getClassObject(&kTakenClasses[classIndex].ClassId, iid, factory);
 }
 

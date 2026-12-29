@@ -7,6 +7,8 @@
                                       exwbem_condition.c, _select.c and _answers.c
                 exwbem_sinks.c        ... and the service's sinks a provider has
                 exwbem_eventsystem.c  ... and LIKE inside the service's event system
+                exwbem_loading.c      the service asks for a provider whose process has
+                                      just ended
                 exwbem_filters.c      the event system's proxy of a provider's process
                 exwbem_performance.c  when the formatted performance classes are made
                 exwbem_text.c         Windows XP's WMI objects as text
@@ -138,6 +140,9 @@ HRESULT ExwbemCancelLikeQueries(WBEM_SERVICES *services, PVOID sink, HRESULT res
 /* exwbem_eventsystem.c: Windows 2000's event system has been loaded (`module`) and has not
    made anything yet. */
 void ExwbemPrepareEventSystem(HMODULE module);
+
+/* exwbem_loading.c: the service is about to make its event system. */
+void ExwbemPrepareLoading(void);
 
 /* exwbem_text.c */
 HRESULT ExwbemMakeObjectText(const EXWMI_GUID *interfaceId, PVOID *object);

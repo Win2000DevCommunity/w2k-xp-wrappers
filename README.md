@@ -1971,7 +1971,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 decided (exwbem_condition.c), their answers without what was not asked
                                 for (exwbem_select.c) and on their way to the program
                                 (exwbem_answers.c), and inside the service's event system
-                                (exwbem_eventsystem.c); objects as text (exwbem_text.c); when
+                                (exwbem_eventsystem.c); the service asks for a provider whose
+                                process has just ended (exwbem_loading.c); objects as text
+                                (exwbem_text.c); when
                                 the formatted performance classes are due (exwbem_performance.c); a
                                 program's own provider registered (exwbem_registrar.c, with
                                 exwmiprv_provider.c, _answers.c and _events.c of modules/exwmiprv),

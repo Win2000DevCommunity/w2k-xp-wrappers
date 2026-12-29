@@ -2246,6 +2246,10 @@ without Windows XP's files, too.
   (`include/exwminame.h`).
 - *Every event twice.* When the WMI service was stopped and started, the providers of the former one were still there, and each
   object of Windows XP's krnlprov.dll tells the kernel's events to the sink that was given last. Now they go with the service.
+- *A provider that could not be loaded.* When a host has just ended, COM's service manager needs a moment to notice it. Until
+  then it passes a request for one of its classes on to the process that is gone, and Windows 2000's service took the error
+  (RPC_S_SERVER_UNAVAILABLE) for a provider that cannot be loaded: seen on two processors, once in twenty ends. Nobody has got
+  such a call, so it is made again until COM knows (`exwbem_loading.c`).
 - *An event that nobody got.* For a moment the events of a provider that Windows 2000's service loads again go to nobody. So
   it is loaded again only when a query may really be missing, not after every start of the service: the hosts' note says it.
 - *Counters that are gone.* Windows 2000's synchronizer never deletes a raw performance class. The one of the logical disks,
