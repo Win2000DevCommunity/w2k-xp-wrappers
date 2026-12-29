@@ -1,11 +1,13 @@
 /*===========================================================================
-  exwbem_answers.c -- the answers to a query with LIKE, on their way from the WMI service to
-                      the program: through an enumerator or a sink of this module's.
+  exwbem_answers.c -- the answers to a query with LIKE, and the filters of permanent
+                      subscriptions, on their way from the WMI service to the program:
+                      through an enumerator or a sink of this module's.
 
   WHY
   ---
   The service has been asked for more than the program wants (exwbem_query.c). Somebody has
-  to look at each answer before the program gets it.
+  to look at each answer before the program gets it. And a filter has two properties more for
+  the program than for the service (exwbem_filterobjects.c), whichever way it comes.
 
   HOW IT IS DONE HERE
   -------------------
@@ -94,7 +96,10 @@ struct _CLIENT_SECURITY { const CLIENT_SECURITY_METHODS *Methods; };
 /* What the program gets for an object, with a reference; NULL: it is no answer. */
 static WBEM_OBJECT *AnswerFrom(const LIKE_QUERY *query, WBEM_OBJECT *object)
 {
-    return IsAnswer(query, object) ? SelectAsked(query, object) : NULL;
+    WBEM_OBJECT *filter = query->AreFilters ? ExwbemShowFilter(object) : NULL, *seen = filter != NULL ? filter : object, *answer;
+    answer = IsAnswer(query, seen) ? SelectAsked(query, seen) : NULL;
+    if (filter != NULL) filter->Methods->Release(filter);
+    return answer;
 }
 
 /* The answers among `count` objects of this module's own, at the front; the rest is let go. */
@@ -572,23 +577,54 @@ static LIKE_SINK *MakeSink(PVOID programs, LIKE_QUERY *query)
 /*---------------------------------------------------------------------------
   What the proxy of a namespace calls.
 ---------------------------------------------------------------------------*/
+/* The program's sink behind one of this module's, when the request has one. */
+static HRESULT PrepareSink(QUERY_CALL *call, PVOID sink)
+{
+    LIKE_SINK *own;
+    if (sink == NULL) return S_OK_;
+    own = MakeSink(sink, call->Query);
+    if (own == NULL) return WBEM_E_OUT_OF_MEMORY_;
+    call->Sink = own;
+    call->Passed = own->Stub != NULL ? (PVOID)own->Stub : (PVOID)own;
+    ((COM_UNKNOWN *)call->Passed)->Methods->AddRef((COM_UNKNOWN *)call->Passed);
+    return S_OK_;
+}
+
+/* A request without a LIKE. */
+static HRESULT PrepareRequest(QUERY_CALL *call, BOOL areFilters, PVOID sink)
+{
+    HRESULT result;
+    call->Query = NULL;
+    call->Sink = NULL;
+    call->Passed = sink;
+    if (!areFilters) return S_OK_;
+    call->Query = NewQueryForFilters();
+    if (call->Query == NULL) return WBEM_E_OUT_OF_MEMORY_;
+    result = PrepareSink(call, sink);
+    if (EXWMI_FAILED(result)) ReleaseLikeQuery(call->Query);
+    return result;
+}
+
+HRESULT ExwbemBeforeRequest(QUERY_CALL *call, LPCWSTR text, PVOID sink) { return PrepareRequest(call, ExwbemNamesFilters(text), sink); }
+
 HRESULT ExwbemBeforeQuery(QUERY_CALL *call, LPCWSTR language, BSTR *text, LONG flags, PVOID sink)
 {
     BSTR forTheService;
+    BOOL namesFilters = *text != NULL && ExwbemNamesFilters(*text);
     HRESULT result = ReadLikeQuery(language, *text, flags, &call->Query, &forTheService);
     call->Sink = NULL;
     call->Passed = sink;
-    if (EXWMI_FAILED(result) || forTheService == NULL) return result;
-    if (call->Query != NULL && sink != NULL) {
-        LIKE_SINK *own = MakeSink(sink, call->Query);
-        if (own == NULL) {
+    if (EXWMI_FAILED(result)) return result;
+    /* A filter with some of its properties has only those, for the program, too. */
+    if (forTheService == NULL) return PrepareRequest(call, namesFilters && !AsksForSome(*text), sink);
+    if (call->Query != NULL) {
+        call->Query->AreFilters = namesFilters && (call->Query->Asked == NULL || call->Query->HasAll);
+        result = PrepareSink(call, sink);
+        if (EXWMI_FAILED(result)) {
             ReleaseLikeQuery(call->Query);
             SysFreeString(forTheService);
-            return WBEM_E_OUT_OF_MEMORY_;
+            return result;
         }
-        call->Sink = own;
-        call->Passed = own->Stub != NULL ? (PVOID)own->Stub : (PVOID)own;
-        ((COM_UNKNOWN *)call->Passed)->Methods->AddRef((COM_UNKNOWN *)call->Passed);
     }
     SysFreeString(*text);
     *text = forTheService;

@@ -2058,7 +2058,7 @@ whatever device follows. On a virtual machine that was the USB controller, which
 address hundreds of times stopped the mouse. /network now changes routes, and an address only four times. (2) A "Found New
 Hardware" wizard that waits for the user holds every other new device back, a new volume too.
 
-### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, the service controller's events, queries with LIKE, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, ncobjapi.dll, wmicookr.dll, ExNtos.sys, ExAdvapi.dll, ExCompat.dll, 2026-12-29)
+### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, the service controller's events, queries with LIKE, permanent subscriptions, trace sessions, loaded providers, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, ncobjapi.dll, wmicookr.dll, ExNtos.sys, ExAdvapi.dll, ExCompat.dll, 2026-12-29)
 **Why.** A program asks WMI for `Win32_PingStatus`, for the command line in `Win32_Process`, for the processor's load in
 `Win32_PerfFormattedData_PerfOS_Processor`, for the name of a network connection. Windows 2000's WMI answers "invalid class"
 or an object without the property. Administrators' scripts, inventory agents, monitoring programs and installers that read
@@ -2079,6 +2079,9 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | Windows XP's proxy of IWbemServices | methods called with ordinary strings instead of BSTRs, as Windows XP's own providers and very many programs do; a provider's process that has ended does not hold up the request it was working on | `modules/exwbem/exwbem_namespace.c` |
 | The event system's proxy | a provider's process that has ended costs the event system nothing any more | `exwbem_filters.c` |
 | Queries with LIKE | the word of Windows XP's query language that Windows 2000's service does not know, for objects, classes and events, those of permanent subscriptions among them ("Queries with LIKE" below) | `modules/exwbem/exwbem_query.c`, `exwbem_condition.c`, `exwbem_select.c`, `exwbem_answers.c`, `exwbem_eventsystem.c` |
+| Permanent subscriptions and events as Windows XP has them | `__EventFilter` with its EventNamespace, in programs; in the service the events of that namespace, and each event with its TIME_CREATED ("Permanent subscriptions" below) | `exwbem_filterobjects.c`, `exwbem_wider.c`, `exwbem_farevents.c`, `exwbem_eventtime.c`, `exwbem_subscription.h` |
+| The loaded providers | an object in front of each provider the service loads, which counts, suspends and unloads; the classes and events about them ("The loaded providers" below) | `exwbem_loading.c`, `exwbem_loaded.c`, `exwbem_aboutproviders.c`, `exwbem_providerevents.c`, `exwbem_selfevents.c`, the classes in `modules/exwmiprv/xpproviders.mof` |
+| Sessions of event tracing with Windows XP's rules | what its evntrprv.dll goes by: a name belongs to one session, a list of up to 64, a file with its whole path, one file after the other (B5) | `modules/exadvapi/exadvapi_tracestart.c`, `exadvapi_etw.c`, `exadvapi_tracefiles.c`, `modules/exsvchost/exsvchost_tracefiles.c` |
 | The kernel's event logger for a session of Windows XP's GUID | processes, threads and modules with Windows XP's payloads: `Win32_ProcessStartTrace` and its relatives | `modules/exntos/exntos_eventlogger.c` |
 | wmicookr.dll | Windows XP's provider HiPerfCooker_v1: all 45 kinds of counters, in queries and in refreshers; it makes the formatted classes out of the raw ones when Windows 2000's synchronizer has written those, in every language Windows has the counters' names in | `modules/exwmicookr`, `exwbem_performance.c` |
 | The logical disks' counters | "diskperf -yv", done by Setup and taken back by the uninstall: without it Windows 2000 has no LogicalDisk object at all | installer Section 10q |
@@ -2120,6 +2123,10 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
   answers them, as on Windows XP.
 - *The machine* (`root\wmi`): MS_SystemInformation, MSSmBios_SysidUUIDList, MSSmBios_Sysid1394List, MSSmBios_SMBiosEventlog,
   MSAcpiInfo; MSKeyboard_ExtendedID.
+- *Trace sessions and logs* (`root\wmi`): TraceLogger, a session of event tracing as an object -- written it begins one or
+  changes it, with StopTrace, FlushTrace and EnableTrace --, and SysmonLog, a log of "Performance Logs and Alerts".
+- *WMI itself* (`root\cimv2`): Msft_Providers, each provider that is loaded, with Suspend, Resume, UnLoad and Load;
+  Msft_WmiProvider_Counters; MSFT_WmiSelfEvent and the 36 classes of events derived from it.
 - *Programs' own objects and events:* those of the .NET Framework (System.Management.Instrumentation), of WCF
   (`root\ServiceModel`), of ASP.NET (`root\aspnet`) and of any program that uses Windows XP's registrar.
 - *Tools:* wmic.exe with its aliases and all output formats; the scripting objects SWbemRefresher, SWbemDateTime,
@@ -2187,6 +2194,36 @@ meets the condition.
   two classes its filters have. The tables are recognised by what their methods call, by the names of wbemcomn.dll's
   functions; unless there are exactly two, nothing is changed and LIKE stays unknown there.
 
+**Permanent subscriptions.** Windows XP keeps them in one place, `root\subscription`, and each filter says in which namespace
+its events happen (`EventNamespace = "root\\cimv2"`). Class files and programs made since then do it so. Windows 2000's class
+`__EventFilter` has no such property -- writing it is WBEM_E_NOT_FOUND --, and its service makes WMI's own classes itself and
+lets nobody change them.
+- *In a program* the class and its filters have the property, in every way they come: by the path, in a list, by a query, also
+  one about the property. An object carries the description of its class with it, so it can be given one with a property more
+  (`exwbem_wider.c`), and any program on any computer can ask it. What is written becomes a filter of the service's class; the
+  namespace goes in front of the query, `[EventNamespace="root\cimv2"] SELECT ...`, where no ordinary query has anything.
+- *In the service* the event system switches a filter on where it lies. There one for another namespace gets a query no event
+  meets, and a thread asks for the real one's events in the namespace it names, inside the service, as Windows XP's does. What
+  comes goes on to the filter as if it had met its own query: to the counting (`GROUP WITHIN`), to the consumers. When the
+  namespace, the class or the provider is not there yet, it asks again, after 5 seconds, 10, 20, 40 and then every minute.
+- *TIME_CREATED*, when the event system has learned of the event, is a property of every event of Windows XP's. An event that
+  has met a query gets it on its way to the program or the consumer; later events have greater times, also two in one tick of
+  the clock. `%TIME_CREATED%` in a line for a file, `TargetEvent.TIME_CREATED` in a script, `SELECT TIME_CREATED FROM ...`.
+
+**The loaded providers.** When a provider makes trouble on Windows XP, an administrator can look which process it runs in and
+what it has been asked, suspend it (whoever asks it gets WBEM_E_PROVIDER_SUSPENDED), or take it out of the running service
+(`wmic path Msft_Providers`). Windows XP's service has an object of its own between itself and each provider; Windows 2000's has
+none. Both of its parts, wbemcore.dll and wbemess.dll, ask COM for a provider, so this is where one is put in between, in memory:
+the class object the service gets makes the provider and hands out the object in front of it.
+- *Which provider it is* the class does not say, for two registrations can have the same. The service has a record of each and
+  hands COM the address of the class identifier in it; the name stands before it.
+- *A provider in another process* is given a proxy of its own for each request, with the identity of who asks
+  (IClientSecurity::CopyProxy). The object in front has that interface, too, and a copy of it belongs to the same provider.
+- *UnLoad* lets the provider go when its last request has come back, and *Load* starts it again behind the same object, with what
+  the service had started it with. An event provider is loaded by writing its registration once more, as after the end of a host.
+- *The events* are written down where they happen, only when somebody listens to that class, and given to the event system by a
+  thread: the service is in the middle of its work there and holds locks.
+
 **When a provider host ends, or the service.** An event provider is not asked: it tells. Windows 2000's WMI service starts the
 host again as soon as it asks a provider for something, but that the process of an event provider has ended it does not notice,
 and those who listen would wait for ever. Windows XP's service watches its hosts and loads the event providers of one that has
@@ -2252,6 +2289,8 @@ without Windows XP's files, too.
   such a call, so it is made again until COM knows (`exwbem_loading.c`).
 - *An event that nobody got.* For a moment the events of a provider that Windows 2000's service loads again go to nobody. So
   it is loaded again only when a query may really be missing, not after every start of the service: the hosts' note says it.
+- *One object for many events.* A provider may give the event system the same object again with other values in it. So the time
+  of an event is remembered with a copy of the event, not with the object.
 - *Counters that are gone.* Windows 2000's synchronizer never deletes a raw performance class. The one of the logical disks,
   which only the uninstall can make superfluous, goes with it.
 - *Two classes of Windows XP that never had data.* MS_SystemInformation and MSAcpiInfo exist on Windows XP SP3, but its
@@ -2262,8 +2301,22 @@ without Windows XP's files, too.
 **What is different from Windows XP.**
 - IWbemEventSink::SetSinkSecurity answers WBEM_E_NOT_SUPPORTED: Windows 2000's service gives an event to everyone whose
   query it answers.
-- `__Event` has no TIME_CREATED and no SECURITY_DESCRIPTOR, `__EventFilter` no EventNamespace (Windows 2000's service does
-  not let its system classes be changed): a permanent filter listens in its own namespace, as always on Windows 2000.
+- An event's SECURITY_DESCRIPTOR never has a value, and a filter with EventAccess, which says whose events it takes, is refused
+  (WBEM_E_NOT_SUPPORTED): Windows 2000's service knows only who listens, not who has sent an event.
+- A comparison with TIME_CREATED in a query (`WHERE TIME_CREATED > ...`) is made with the event's time. Windows XP takes it, too,
+  but looks at it before the event has its time: no event ever meets it there.
+- A program without ExWrapper on another computer sees a filter for another namespace as it is kept, with the namespace in
+  front of the query. An object asked for with a call result (IWbemCallResult) comes as the service has it, too.
+- A filter whose namespace is not there yet works within a minute after the namespace has been made. On Windows XP it waits
+  for the next start of the service.
+- TraceLogger's and SysmonLog's provider is Windows XP's own, and does what it does there: EnableTrace never works, because the
+  method is given the object's path only and in it there is no number of the session. An object written with EnableFlags does
+  switch a provider on. SysmonLog.SetRunAs writes the name and password for Windows XP's service of the logs, which Windows 2000's
+  does not look at: its logs work as the system.
+- A provider's result that is no error but says something (TraceLogger's 183, the session is there already) reaches the program
+  as 0: Windows 2000's service passes on errors only.
+- A provider that answers requests and gives events is loaded twice by Windows 2000's service, once by each part. It is one
+  object of Msft_Providers with the requests of both.
 - All of Windows XP's providers share one host process; Windows XP makes one for each account and kind.
 - LIKE in a query for objects is known where programs ask, not in the service: a program on another computer, one without
   ExWrapper, that asks this one with LIKE is refused as before. (Its queries for events are not.)
@@ -2290,9 +2343,8 @@ without Windows XP's files, too.
 
 **What Windows XP's WMI has besides, and Windows 2000 still not:** the consumers of `root\subscription` for template,
 transient, updating and forwarded events; in `root\wmi` the firmware revision of USB devices and the event about newly
-registered drivers' data; the trace sessions and performance logs as classes (`evntrprv.dll`); in `root\cimv2` the events WMI
-sends about itself (`MSFT_WmiSelfEvent`, `Msft_WmiProvider_OperationEvent`, `MSFT_NCProvEvent`), with the list of loaded
-providers (`Msft_Providers`). Not sensible here: product activation, System Restore, Group Policy's result sets, the
+registered drivers' data; in `root\cimv2` the events of the event system about its own work (`MSFT_WmiEssEvent`) and of
+ncprov.dll (`MSFT_NCProvEvent`). Not sensible here: product activation, System Restore, Group Policy's result sets, the
 connection sharing and terminal server settings, the network protection agent.
 
 **Validation.** `test/xpwmiclassestest*.c` (XPWMIC.EXE), `test/xpwmiscripttest.vbs`; the same program on both systems
@@ -2301,13 +2353,17 @@ connection sharing and terminal server settings, the network protection agent.
 | Part | Windows XP SP3 | Windows 2000 |
 |---|---|---|
 | /classes, every class with what Windows XP added, asked for all its instances | 411 of 411 | 442 of 442 (31 more: the consumers, which Windows XP has in root\subscription) |
-| /values, the answers against the system's own functions | 82 of 82 | 82 of 82 |
+| /values, the answers against the system's own functions | 83 of 83 | 83 of 83 |
 | /strings, a program that passes ordinary strings | 47 of 47 | 47 of 47 |
 | /users, as an administrator and as another user | 13 and 10 | 13 and 10 |
 | /methods | 54 of 54 | 55 of 55 |
 | /events, processes, threads, modules, volumes, the clock; the providers' process ended under a listener, the WMI service stopped and started again | 46 of 46 | 48 of 48 |
-| /consumers, five kinds, the script and the message among them; a subscription whose query has LIKE | 46 of 46 | 46 of 46 |
+| /consumers, five kinds, the script and the message among them; a subscription whose query has LIKE | 51 of 51 | 99 of 99 |
 | /like, queries with LIKE: patterns, numbers, values that are missing, what is refused, which properties the answers have, every way to ask, events alone and counted, 650 patterns of chance, 400 of them from four threads | 223 of 223 | 223 of 223 |
+| /sessions, the sessions of event tracing against what the system says about them, made and changed in both ways; a provider switched on and off | 290 of 290 | 290 of 290 |
+| /providers, which are loaded, in which process, how often asked; suspended, unloaded, loaded again; the events about them | 248 of 248, as the first program after the start of Windows: its list keeps the providers of hosts that are gone | 246 of 246 |
+| /filters, a filter with EventNamespace: made by a class file, a program, a script; got back in five ways; where its events come from; namespaces that are not there yet | 255 of 255 | 257 of 257 |
+| /times, TIME_CREATED for eight listeners | 37 of 37 | 37 of 37 |
 | /triggers | 11 of 11 | 11 of 11 |
 | /performance, all kinds of counters against the raw data, queries and refreshers | 141 of 141 | 135 of 135 (a class for each counter library the system has) |
 | /dns | 38 of 38 | 38 of 38 |
@@ -2327,8 +2383,11 @@ registry or the folders.
 
 On the build host, all under AddressSanitizer and UndefinedBehaviorSanitizer: `test/host/exwbem_query_hosttest.py` asks queries
 with LIKE of chance, for objects of chance: what the service would give for the query made for it, and the module lets
-through, is what the rules of Windows XP, written down a second time, say (490000 checks);
-`test/host/exwbem_eventsystem_hosttest.py` does the same in a model of wbemess.dll and its parser (13000 checks).
+through, is what the rules of Windows XP, written down a second time, say (706646 checks);
+`test/host/exwbem_eventsystem_hosttest.py` does the same in a model of wbemess.dll and its parser (16719 checks);
+`test/host/exwbem_farevents_hosttest.py` lets filters for other namespaces come and go with a service that has no namespace, no
+class, no memory, or ends (41740); `test/host/exwbem_eventtime_hosttest.py` gives one event to many filters, one object for many
+events, and a clock that goes backwards (35828).
 `test/host/exwmiprv_eventdata_hosttest.py` puts
 the program's end and the host's face to face without the pipe -- events of chance with every kind of value arrive as they were
 sent; blocks cut short, changed or made to do harm are refused or do none; each request for memory fails in turn (43964
@@ -2443,7 +2502,7 @@ imports (CredpConvertCredential, CredpConvertTargetInfo, CredpEncode/DecodeCrede
 stubbed): Cred*DomainCredentials, CredGetTargetInfo and CredGetSessionTypes -- the four credui.dll
 needs for its own saving and pre-filling of credentials.
 
-### B5. Event Tracing for Windows (ETW) and the WMI client functions -- DONE (2026-12-28)
+### B5. Event Tracing for Windows (ETW) and the WMI client functions -- DONE (2026-12-29)
 `advapi32` and `ntdll`: what Windows XP added for programs that write, control and read event traces, and for clients
 of WMI. Each from Windows XP's own code (advapi32 5.1.2600.5755 and 5.1.2600.5512, read with their symbols), over
 Windows 2000's trace sessions and its WMI service; the kernel's part is A24.
@@ -2454,7 +2513,25 @@ Windows 2000's trace sessions and its WMI service; the kernel's part is A24.
   WNODE_FLAG_TRACED_GUID set for the caller. A message for a private session goes into Windows 2000's own buffers in
   the form Microsoft's WPP templates for Windows 2000 give it, which the tools that read traces know.
 - **Control.** ControlTrace with Windows XP's fourth code, the flush, and QueryTrace, StopTrace, UpdateTrace and
-  FlushTrace, its shorthands (`exadvapi_etw.c`); EnumerateTraceGuids (`exadvapi_traceguids.c`).
+  FlushTrace, its shorthands, QueryAllTraces with room for up to 64 sessions, which Windows 2000's refuses to look at
+  (`exadvapi_etw.c`); EnumerateTraceGuids (`exadvapi_traceguids.c`).
+- **Beginning and changing a session** (`exadvapi_tracestart.c`). Windows 2000's StartTrace, UpdateTrace and EnableTrace
+  go by looser rules than Windows XP's, and programs count on the latter:
+  - a name belongs to one session, and a second StartTrace with it is ERROR_ALREADY_EXISTS. A program that was ended by
+    force finds its session that way, stops it and begins anew; on Windows 2000 it began one more each time, until all 32
+    were used up;
+  - a file's name is completed to its whole path, in StartTrace and UpdateTrace. Windows 2000 leaves "trace.etl" as it is,
+    and StopTrace in a program with another current folder does not find the file whose header it has to complete;
+  - what LogFileMode asks for has to go together; "NT Kernel Logger" is the kernel's own session also without its GUID;
+  - UpdateTrace does not look at the numbers that cannot be changed: a program asks for the session, changes one number and
+    gives everything back. Windows 2000's refuses that;
+  - EnableTrace asks for the session first. Windows 2000's tells the provider to write into one that is not there, and
+    reports success.
+- **One file after the other** (EVENT_TRACE_FILE_MODE_NEWFILE, "trace%d.etl"). Windows 2000's logger does not know this
+  mode, but it goes on in another file when UpdateTrace gives it one. StartTrace notes such a session
+  (`include/extracefiles.h`), and ExWrapper's service gives it the next file when one is full
+  (`modules/exsvchost/exsvchost_tracefiles.c`). The header of each file -- when it ended, how many buffers it has --, which
+  Windows 2000 writes only for the last one and with a buffer too few, is completed here (`exadvapi_tracefiles.c`).
 - **Reading.** OpenTrace, ProcessTrace, CloseTrace, SetTraceCallback, RemoveTraceCallback
   (`exadvapi_traceconsumer.c`): Windows 2000's own reader stops at a message event, so the whole reader is Windows XP's
   -- up to 63 traces merged by time, files and live sessions, GUID maps, its floating-point conversion of time stamps.
@@ -2472,12 +2549,19 @@ them.
 **What stays different:** a private session (its buffers are in the program's own process, in Windows 2000's advapi32)
 cannot be flushed: ERROR_INVALID_PARAMETER. A block opened with all rights at once, which Windows XP refuses with
 ERROR_INVALID_PARAMETER and Windows 2000 programs do, queues its events from its first WmiReceiveNotifications on.
+Windows XP refuses a session when the disk has not as much room as its file may take, and 200 MB more on the disk with
+Windows; the disks of Windows 2000's computers are often smaller than that, so here a session that runs out of room ends,
+as always on Windows 2000. With EVENT_TRACE_FILE_MODE_PREALLOCATE the file grows with its events all the same. One of
+several files can become larger than its MaximumFileSize by what the session writes in a quarter of a second; no event is
+lost.
 
 **Validation.** `test/xptracetest.c` (XPTRACE.EXE /events /reader /live /stress), on Windows XP SP3 and on Windows 2000
 SP4 with Update Rollup 1 (2026-12-28): every event read back with its GUID, number, arguments, thread, process and
 time; two traces merged; a live session in a second process; eight threads writing 32000 messages, none lost and none
 out of turn. 61 and 62 checks for /events (the additional one is Windows 2000's GUID maps), 113 and 114, 33 and 33, 23
-and 23, all passed.
+and 23, all passed. XPTRACE /beginning (2026-12-29), what a session may be made with, what an update changes, which
+handles are none, sessions with several files: 100 of 100 and 118 of 118. The additional 18 read the several files,
+which Windows XP SP3 makes, and its own reader refuses.
 
 ### B6. Software Restriction Policies (SAFER) — LEVEL OBJECTS AND THE TOKEN COMPUTATION DONE (validated W2K == XP); policy engine still deferred
 `advapi32`: SaferCreateLevel, SaferCloseLevel, SaferComputeTokenFromLevel,

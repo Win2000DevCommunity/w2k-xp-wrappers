@@ -1,8 +1,9 @@
 /*============================================================================
  * exadvapi_etw.c -- Windows XP's control of event trace sessions on Windows
- *                   2000: ControlTrace with a flush, and its named shorthands
- *                   QueryTrace, StopTrace, UpdateTrace and FlushTrace, each in
- *                   its W and A form.
+ *                   2000: ControlTrace with a flush, its named shorthands
+ *                   QueryTrace, StopTrace, UpdateTrace and FlushTrace, and
+ *                   QueryAllTraces with room for 64 sessions, each in its W and
+ *                   A form.
  *
  * WHAT WINDOWS XP HAS
  * -------------------
@@ -28,9 +29,20 @@
  *     kernel as Windows XP's does (modules/exntos/exntos_trace.c);
  *   - the query again, for the numbers after the flush.
  *
+ * UpdateTrace with a session's handle and no name does not find the session on
+ * Windows 2000 (ERROR_WMI_INSTANCE_NOT_FOUND): there the handle is taken out of
+ * the properties, which only a query puts there. Windows XP takes the caller's.
+ * The whole call is in exadvapi_tracestart.c, and so is StopTrace for a session
+ * with several files.
+ *
  * A private session (EVENT_TRACE_PRIVATE_LOGGER_MODE) lives in the program's
  * own process, in Windows 2000's advapi32, which cannot flush one: a flush of
  * it is ERROR_INVALID_PARAMETER, as Windows 2000 answers it.
+ *
+ * QueryAllTraces lists the sessions. A computer with Windows XP can have 64,
+ * and its programs bring an array for as many; Windows 2000 has 32 at most and
+ * refuses a longer array with ERROR_INVALID_PARAMETER (Windows XP's provider of
+ * the WMI class TraceLogger is one of those programs).
  *============================================================================*/
 #include "excore.h"
 #include "extrace.h"
@@ -42,27 +54,13 @@ __declspec(dllimport) VOID    WINAPI SetLastError(DWORD error);
 
 typedef ULONGLONG TRACEHANDLE;
 
-/* EVENT_TRACE_CONTROL_xxx (evntrace.h). */
-#define EVENT_TRACE_CONTROL_QUERY       0u
-#define EVENT_TRACE_CONTROL_STOP        1u
-#define EVENT_TRACE_CONTROL_UPDATE      2u
-#define EVENT_TRACE_CONTROL_FLUSH       3u
-
-#define EVENT_TRACE_PRIVATE_LOGGER_MODE 0x00000800u
-
-#define ETW_ERROR_SUCCESS               0u
-#define ETW_ERROR_INVALID_PARAMETER     87u
+#define ETW_ERROR_SUCCESS               EXTR_ERROR_SUCCESS
+#define ETW_ERROR_INVALID_PARAMETER     EXTR_ERROR_INVALID_PARAMETER
+#define ETW_ERROR_MORE_DATA             234u
 #define ETW_ERROR_CALL_NOT_IMPLEMENTED  120u
 
-/* The part of EVENT_TRACE_PROPERTIES this file reads. */
-typedef struct _SESSION_PROPERTIES_HEAD {
-    ULONG     WnodeBufferSize;
-    ULONG     ProviderId;
-    ULONGLONG LoggerHandle;             /* a query's answer: the low word is the logger's id */
-    BYTE      RestOfWnode[0x20];
-    ULONG     BufferSize, MinimumBuffers, MaximumBuffers, MaximumFileSize;
-    ULONG     LogFileMode;
-} SESSION_PROPERTIES_HEAD;
+#define SESSIONS_OF_WINDOWS_2000        32u     /* the most each system can have */
+#define SESSIONS_OF_WINDOWS_XP          64u
 
 /*----------------------------------------------------------------------------
  * Windows 2000's own routines (exadvapi_tracereader.h, "exadvapi_etw.c").
@@ -95,6 +93,11 @@ static ULONG NativeControlTrace(BOOL unicode, TRACEHANDLE traceHandle, const voi
                                                                  (FARPROC)ExAdvapiControlTraceA));
     if (*native == NULL) { SetLastError(ETW_ERROR_CALL_NOT_IMPLEMENTED); return ETW_ERROR_CALL_NOT_IMPLEMENTED; }
     return (*native)(traceHandle, instanceName, properties, controlCode);
+}
+
+ULONG ExtrNativeControlTraceW(ULONGLONG sessionHandle, LPCWSTR sessionName, EXTR_SESSION_PROPERTIES *session, ULONG controlCode)
+{
+    return NativeControlTrace(TRUE, sessionHandle, sessionName, session, controlCode);
 }
 
 /*----------------------------------------------------------------------------
@@ -154,11 +157,11 @@ static NTSTATUS FlushLoggerBuffers(ULONG loggerId)
 
 static ULONG FlushSession(BOOL unicode, TRACEHANDLE traceHandle, const void *instanceName, PVOID properties)
 {
-    const SESSION_PROPERTIES_HEAD *session = (const SESSION_PROPERTIES_HEAD *)properties;
-    ULONG error = NativeControlTrace(unicode, traceHandle, instanceName, properties, EVENT_TRACE_CONTROL_QUERY);
+    const EXTR_SESSION_PROPERTIES *session = (const EXTR_SESSION_PROPERTIES *)properties;
+    ULONG error = NativeControlTrace(unicode, traceHandle, instanceName, properties, EXTR_CONTROL_QUERY);
     NTSTATUS status;
     if (error != ETW_ERROR_SUCCESS) return error;
-    if (session->LogFileMode & EVENT_TRACE_PRIVATE_LOGGER_MODE) {
+    if (session->LogFileMode & EXTR_MODE_PRIVATE_LOGGER) {
         SetLastError(ETW_ERROR_INVALID_PARAMETER);
         return ETW_ERROR_INVALID_PARAMETER;
     }
@@ -168,44 +171,107 @@ static ULONG FlushSession(BOOL unicode, TRACEHANDLE traceHandle, const void *ins
         SetLastError(error);
         return error;
     }
-    return NativeControlTrace(unicode, traceHandle, instanceName, properties, EVENT_TRACE_CONTROL_QUERY);
+    return NativeControlTrace(unicode, traceHandle, instanceName, properties, EXTR_CONTROL_QUERY);
 }
 
 /*----------------------------------------------------------------------------
  * ControlTrace and its shorthands. TRACEHANDLE has 64 bits, two stack slots.
  *----------------------------------------------------------------------------*/
+static ULONG ControlSession(BOOL unicode, TRACEHANDLE traceHandle, const void *instanceName, BOOL hasName, BOOL isKernelLogger,
+                            PVOID properties, ULONG controlCode)
+{
+    EXTR_SESSION_PROPERTIES *session = (EXTR_SESSION_PROPERTIES *)properties;
+    if (ExtrIsNameTooLong(unicode, instanceName)) {
+        SetLastError(EXTR_ERROR_WMI_INSTANCE_NOT_FOUND);
+        return EXTR_ERROR_WMI_INSTANCE_NOT_FOUND;
+    }
+    if (session != NULL && session->WnodeBufferSize >= sizeof(*session)) {      /* else Windows 2000's says what is wrong */
+        if (!ExtrMatchKernelLogger(session, isKernelLogger, hasName && !isKernelLogger)) {
+            SetLastError(ETW_ERROR_INVALID_PARAMETER);
+            return ETW_ERROR_INVALID_PARAMETER;
+        }
+        if (!ExtrIsHandle(traceHandle)) {
+            SetLastError(EXTR_ERROR_INVALID_HANDLE);
+            return EXTR_ERROR_INVALID_HANDLE;
+        }
+        if (controlCode == EXTR_CONTROL_UPDATE) return ExtrUpdateSession(unicode, traceHandle, instanceName, session);
+        if (controlCode == EXTR_CONTROL_FLUSH) return FlushSession(unicode, traceHandle, instanceName, properties);
+        if (controlCode == EXTR_CONTROL_STOP && ExtrHasSeveralFiles(unicode, traceHandle, instanceName))
+            return ExtrStopSeveralFiles(unicode, traceHandle, instanceName, session);
+    }
+    return NativeControlTrace(unicode, traceHandle, instanceName, properties, controlCode);
+}
+
 ULONG WINAPI ExAdvapiControlTraceW(TRACEHANDLE TraceHandle, const void *InstanceName, PVOID Properties, ULONG ControlCode)
 {
-    if (ControlCode == EVENT_TRACE_CONTROL_FLUSH) return FlushSession(TRUE, TraceHandle, InstanceName, Properties);
-    return NativeControlTrace(TRUE, TraceHandle, InstanceName, Properties, ControlCode);
+    LPCWSTR name = (LPCWSTR)InstanceName;
+    return ControlSession(TRUE, TraceHandle, InstanceName, name != NULL && *name != 0, name != NULL && ExtrIsKernelLoggerW(name),
+                          Properties, ControlCode);
 }
 
 ULONG WINAPI ExAdvapiControlTraceA(TRACEHANDLE TraceHandle, const void *InstanceName, PVOID Properties, ULONG ControlCode)
 {
-    if (ControlCode == EVENT_TRACE_CONTROL_FLUSH) return FlushSession(FALSE, TraceHandle, InstanceName, Properties);
-    return NativeControlTrace(FALSE, TraceHandle, InstanceName, Properties, ControlCode);
+    LPCSTR name = (LPCSTR)InstanceName;
+    return ControlSession(FALSE, TraceHandle, InstanceName, name != NULL && *name != 0, name != NULL && ExtrIsKernelLoggerA(name),
+                          Properties, ControlCode);
 }
 
 ULONG WINAPI ExAdvapiQueryTraceW(TRACEHANDLE TraceHandle, LPCWSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_QUERY); }
+{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EXTR_CONTROL_QUERY); }
 
 ULONG WINAPI ExAdvapiStopTraceW(TRACEHANDLE TraceHandle, LPCWSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_STOP); }
+{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EXTR_CONTROL_STOP); }
 
 ULONG WINAPI ExAdvapiUpdateTraceW(TRACEHANDLE TraceHandle, LPCWSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_UPDATE); }
+{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EXTR_CONTROL_UPDATE); }
 
 ULONG WINAPI ExAdvapiFlushTraceW(TRACEHANDLE TraceHandle, LPCWSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_FLUSH); }
+{ return ExAdvapiControlTraceW(TraceHandle, InstanceName, Properties, EXTR_CONTROL_FLUSH); }
 
 ULONG WINAPI ExAdvapiQueryTraceA(TRACEHANDLE TraceHandle, LPCSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_QUERY); }
+{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EXTR_CONTROL_QUERY); }
 
 ULONG WINAPI ExAdvapiStopTraceA(TRACEHANDLE TraceHandle, LPCSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_STOP); }
+{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EXTR_CONTROL_STOP); }
 
 ULONG WINAPI ExAdvapiUpdateTraceA(TRACEHANDLE TraceHandle, LPCSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_UPDATE); }
+{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EXTR_CONTROL_UPDATE); }
 
 ULONG WINAPI ExAdvapiFlushTraceA(TRACEHANDLE TraceHandle, LPCSTR InstanceName, PVOID Properties)
-{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EVENT_TRACE_CONTROL_FLUSH); }
+{ return ExAdvapiControlTraceA(TraceHandle, InstanceName, Properties, EXTR_CONTROL_FLUSH); }
+
+/*----------------------------------------------------------------------------
+ * QueryAllTraces, with an array that may be as long as Windows XP's.
+ *----------------------------------------------------------------------------*/
+typedef ULONG (WINAPI *PFN_QueryAllTraces)(PVOID *PropertyArray, ULONG PropertyArrayCount, ULONG *SessionCount);
+ULONG WINAPI ExAdvapiQueryAllTracesW(PVOID *PropertyArray, ULONG PropertyArrayCount, ULONG *SessionCount);
+ULONG WINAPI ExAdvapiQueryAllTracesA(PVOID *PropertyArray, ULONG PropertyArrayCount, ULONG *SessionCount);
+
+static ULONG QueryAllTraces(PFN_QueryAllTraces native, PVOID *propertyArray, ULONG arrayCount, ULONG *sessionCount)
+{
+    BOOL hasRoomForAll = arrayCount > SESSIONS_OF_WINDOWS_2000 && arrayCount <= SESSIONS_OF_WINDOWS_XP;
+    ULONG error;
+    if (native == NULL) { SetLastError(ETW_ERROR_CALL_NOT_IMPLEMENTED); return ETW_ERROR_CALL_NOT_IMPLEMENTED; }
+    error = native(propertyArray, hasRoomForAll ? SESSIONS_OF_WINDOWS_2000 : arrayCount, sessionCount);
+    if (hasRoomForAll && error == ETW_ERROR_MORE_DATA) {
+        /* Windows 2000's kernel has no more: what found no room are sessions inside of
+           programs, which it lists after its own. Windows XP never lists those. */
+        *sessionCount = SESSIONS_OF_WINDOWS_2000;
+        error = ETW_ERROR_SUCCESS;
+    }
+    return error;
+}
+
+ULONG WINAPI ExAdvapiQueryAllTracesW(PVOID *PropertyArray, ULONG PropertyArrayCount, ULONG *SessionCount)
+{
+    return QueryAllTraces((PFN_QueryAllTraces)ExtrNativeRoutine(EXTR_ALIAS_QUERY_ALL_TRACES_W, "QueryAllTracesW",
+                                                                (FARPROC)ExAdvapiQueryAllTracesW),
+                          PropertyArray, PropertyArrayCount, SessionCount);
+}
+
+ULONG WINAPI ExAdvapiQueryAllTracesA(PVOID *PropertyArray, ULONG PropertyArrayCount, ULONG *SessionCount)
+{
+    return QueryAllTraces((PFN_QueryAllTraces)ExtrNativeRoutine(EXTR_ALIAS_QUERY_ALL_TRACES_A, "QueryAllTracesA",
+                                                                (FARPROC)ExAdvapiQueryAllTracesA),
+                          PropertyArray, PropertyArrayCount, SessionCount);
+}

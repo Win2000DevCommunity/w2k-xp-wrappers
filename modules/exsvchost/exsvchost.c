@@ -159,6 +159,12 @@ void ExsStopInstallerRegistration(void);
 void ExsStartWmiHostWatch(HANDLE stopEvent);
 void ExsStopWmiHostWatch(void);
 
+/* Trace sessions with several files: the next one when one is full
+   (exsvchost_tracefiles.c). Its thread ends with the stop event; the Stop function waits
+   for it. */
+void ExsStartTraceFiles(HANDLE stopEvent);
+void ExsStopTraceFiles(void);
+
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
     { 'E','x','W','2','k','S','e','r','v','i','c','e','A','c','c','o','u','n','t','H','o','s','t', 0 };
@@ -315,6 +321,10 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        (exsvchost_wmihost.c). */
     ExsStartWmiHostWatch(g_stopEvent);
 
+    /* Windows XP's trace sessions with several files (exsvchost_tracefiles.c,
+       include/extracefiles.h). */
+    ExsStartTraceFiles(g_stopEvent);
+
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;
        the service still runs so it can be managed and retried. */
@@ -336,6 +346,7 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
     ExsReport(EXS_SERVICE_STOP_PENDING, 2, 3000);
     ExsStopNetworkLocationAwareness();
     ExsReport(EXS_SERVICE_STOP_PENDING, 3, EXS_THREADS_STOP_WAIT_HINT);
+    ExsStopTraceFiles();
     ExsStopWmiHostWatch();
     ExsStopInstallerRegistration();
     ExsStopWmiBridge();

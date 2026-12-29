@@ -4,7 +4,7 @@
 ===========================================================================*/
 #include "xpwmiclassestest.h"
 
-#define TEST_NAME               L"XPWMICTest"
+#define TEST_NAME               SUBSCRIPTION_NAME
 #define TEST_EVENT_ID           4711
 #define WAIT_SECONDS            90
 
@@ -12,9 +12,7 @@
   The marks the consumers leave: a file in the Windows folder each, with the
   second the event came at in it.
 ---------------------------------------------------------------------------*/
-typedef struct { LPCWSTR FileName; const char *Check; WCHAR Path[TEXT_CHARACTERS]; DWORD Seconds; BOOL IsThere; } MARK;
-
-static BOOL ReadMark(const MARK *mark, WCHAR *content, DWORD capacity)
+BOOL ReadMark(const MARK *mark, WCHAR *content, DWORD capacity)
 {
     char bytes[200];
     DWORD read = 0, index;
@@ -27,7 +25,7 @@ static BOOL ReadMark(const MARK *mark, WCHAR *content, DWORD capacity)
     return read != 0;
 }
 
-static void PrepareMark(MARK *mark)
+void PrepareMark(MARK *mark)
 {
     GetWindowsDirectoryW(mark->Path, TEXT_CHARACTERS);
     Append(mark->Path, L"\\");
@@ -37,8 +35,7 @@ static void PrepareMark(MARK *mark)
     mark->Seconds = 0;
 }
 
-/* Every mark that is there by now; TRUE when all are. */
-static BOOL LookForMarks(MARK *marks, DWORD count, DWORD seconds)
+BOOL LookForMarks(MARK *marks, DWORD count, DWORD seconds)
 {
     static WCHAR content[200];
     BOOL all = TRUE;
@@ -53,8 +50,7 @@ static BOOL LookForMarks(MARK *marks, DWORD count, DWORD seconds)
     return all;
 }
 
-/* Is it there, and does it say when the event came? */
-static void CheckMark(MARK *mark, LPCWSTR expected)
+void CheckMark(MARK *mark, LPCWSTR expected)
 {
     static WCHAR content[200];
     if (!Check(mark->IsThere, mark->Check, mark->Seconds) || expected == NULL) return;
@@ -135,6 +131,14 @@ static DWORD WINAPI PostOffice(PVOID unused)
     return 0;
 }
 
+/* For one more message. */
+static void AwaitMessage(void)
+{
+    g_messageLength = 0;
+    g_messageCame = FALSE;
+    CloseHandle(CreateThread(NULL, 0, PostOffice, NULL, 0, NULL));
+}
+
 static BOOL OpenPostOffice(void)
 {
     static BYTE wsaData[400];
@@ -152,9 +156,7 @@ static BOOL OpenPostOffice(void)
         if (*functions[index].Function == NULL) return FALSE;
     }
     g_counter = net.socket(2, 1, 0);
-    if (net.bind(g_counter, &here, sizeof(here)) != 0 || net.listen(g_counter, 2) != 0) return FALSE;
-    CloseHandle(CreateThread(NULL, 0, PostOffice, NULL, 0, NULL));
-    return TRUE;
+    return net.bind(g_counter, &here, sizeof(here)) == 0 && net.listen(g_counter, 2) == 0;
 }
 
 static BOOL MessageSays(const char *part)
@@ -168,18 +170,29 @@ static BOOL MessageSays(const char *part)
 }
 
 /*---------------------------------------------------------------------------
-  /consumers: a filter, five consumers and what binds them, in the namespace
-  where the system has them. Windows 2000's filter sees the events of its own
-  namespace; Windows XP's names the one it means.
+  /consumers: a filter, five consumers and what binds them, in root\subscription, where
+  Windows XP has them and the filter names the namespace of the events; and on
+  Windows 2000 also as it knows them, beside the events in root\cimv2.
 ---------------------------------------------------------------------------*/
-static HRESULT PutInto(WBEM_SERVICES *services, WBEM_OBJECT *object)
+typedef struct { LPCWSTR Namespace, EventNamespace; } SUBSCRIPTION_PLACE;
+
+static WBEM_OBJECT *NewFilter(WBEM_SERVICES *services, const SUBSCRIPTION_PLACE *place, LPCWSTR query)
+{
+    WBEM_OBJECT *filter = NewIn(services, L"__EventFilter");
+    if (place->EventNamespace != NULL) PutText(filter, L"EventNamespace", place->EventNamespace);
+    PutText(filter, L"QueryLanguage", L"WQL");
+    PutText(filter, L"Query", query);
+    return filter;
+}
+
+HRESULT PutInto(WBEM_SERVICES *services, WBEM_OBJECT *object)
 {
     HRESULT result = object != NULL ? services->Methods->PutInstance(services, object, 0, NULL, NULL) : E_POINTER_;
     Release(object);
     return result;
 }
 
-static WBEM_OBJECT *NewIn(WBEM_SERVICES *services, LPCWSTR className)
+WBEM_OBJECT *NewIn(WBEM_SERVICES *services, LPCWSTR className)
 {
     WBEM_OBJECT *classObject = GetOne(services, className), *instance = NULL;
     if (classObject != NULL && EXWMI_FAILED(classObject->Methods->SpawnInstance(classObject, 0, &instance))) instance = NULL;
@@ -188,7 +201,7 @@ static WBEM_OBJECT *NewIn(WBEM_SERVICES *services, LPCWSTR className)
     return instance;
 }
 
-static HRESULT Bind(WBEM_SERVICES *services, LPCWSTR className)
+HRESULT Bind(WBEM_SERVICES *services, LPCWSTR className)
 {
     WCHAR consumer[TEXT_CHARACTERS];
     WBEM_OBJECT *binding = NewIn(services, L"__FilterToConsumerBinding");
@@ -200,7 +213,7 @@ static HRESULT Bind(WBEM_SERVICES *services, LPCWSTR className)
     return PutInto(services, binding);
 }
 
-static void DeleteFrom(WBEM_SERVICES *services, LPCWSTR path)
+void DeleteFrom(WBEM_SERVICES *services, LPCWSTR path)
 {
     BSTR text = SysAllocString(path);
     CheckNamed(services->Methods->DeleteInstance(services, text, 0, NULL, NULL) == S_OK_, "is deleted:", path, 0);
@@ -209,7 +222,7 @@ static void DeleteFrom(WBEM_SERVICES *services, LPCWSTR path)
 
 /* The bindings of the test's filter are found, not written: their path holds the
    others' as the system writes them. */
-static void DeleteBindings(WBEM_SERVICES *services)
+void DeleteBindings(WBEM_SERVICES *services)
 {
     static FOUND found;
     DWORD index;
@@ -228,7 +241,7 @@ static WBEM_OBJECT *LogFile(WBEM_SERVICES *services, LPCWSTR path)
 {
     WBEM_OBJECT *consumer = NewIn(services, L"LogFileEventConsumer");
     PutText(consumer, L"Filename", path);
-    PutText(consumer, L"Text", L"second %TargetInstance.Second%");
+    PutText(consumer, L"Text", L"second %TargetInstance.Second% at %TIME_CREATED%");
     return consumer;
 }
 
@@ -237,7 +250,7 @@ static WBEM_OBJECT *CommandLine(WBEM_SERVICES *services, LPCWSTR path)
     static WCHAR command[TEXT_CHARACTERS];
     WBEM_OBJECT *consumer = NewIn(services, L"CommandLineEventConsumer");
     GetSystemDirectoryW(command, TEXT_CHARACTERS);
-    Append(command, L"\\cmd.exe /c echo second %TargetInstance.Second% > ");
+    Append(command, L"\\cmd.exe /c echo second %TargetInstance.Second% at %TIME_CREATED% > ");
     Append(command, path);
     PutText(consumer, L"CommandLineTemplate", command);
     return consumer;
@@ -271,7 +284,7 @@ static WBEM_OBJECT *Script(WBEM_SERVICES *services, LPCWSTR path)
     PutText(consumer, L"ScriptingEngine", L"VBScript");
     SetText(script, L"Set mark = CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"");
     Append(script, path);
-    Append(script, L"\", True)\r\nmark.Write \"second \" & TargetEvent.TargetInstance.Second\r\nmark.Close\r\n");
+    Append(script, L"\", True)\r\nmark.Write \"second \" & TargetEvent.TargetInstance.Second & \" at \" & TargetEvent.TIME_CREATED\r\nmark.Close\r\n");
     PutText(consumer, L"ScriptText", script);
     return consumer;
 }
@@ -296,18 +309,20 @@ static const struct { LPCWSTR ClassName; WBEM_OBJECT *(*Make)(WBEM_SERVICES *, L
 };
 #define CONSUMER_COUNT (sizeof(kConsumers) / sizeof(kConsumers[0]))
 
-/* The entry a consumer or this test writes into the event log. */
-static BOOL IsEntryThere(void)
+/* The entries consumers and this test have written into the event log. */
+static DWORD EntriesThere(void)
 {
-    WBEM_OBJECT *entry = FindOne(g_cimv2, L"SELECT * FROM Win32_NTLogEvent WHERE Logfile='Application' AND SourceName='" TEST_NAME L"'");
-    BOOL isThere = entry != NULL;
-    Release(entry);
-    return isThere;
+    static FOUND found;
+    DWORD count;
+    Find(g_cimv2, L"SELECT * FROM Win32_NTLogEvent WHERE Logfile='Application' AND SourceName='" TEST_NAME L"'", &found);
+    count = found.Count;
+    Forget(&found);
+    return count;
 }
 
 /* A subscription whose query has LIKE, also turned round: of the two programs that begin, the
    log file gets the one that is meant. */
-static void CheckLikeSubscription(WBEM_SERVICES *services)
+static void CheckLikeSubscription(WBEM_SERVICES *services, const SUBSCRIPTION_PLACE *place)
 {
     static const LPCWSTR queries[] = {                          /* the first one is wrong */
         L"SELECT * FROM __InstanceCreationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_Process' AND TargetInstance.Name LIKE",
@@ -319,13 +334,9 @@ static void CheckLikeSubscription(WBEM_SERVICES *services)
     WBEM_OBJECT *consumer;
     DWORD otherId = 0, meantId = 0, waited, index;
     PrepareMark(&mark);
-    for (index = 0; index < 2; index++) {
-        WBEM_OBJECT *filter = NewIn(services, L"__EventFilter");
-        if (IS_WINDOWS_XP()) PutText(filter, L"EventNamespace", L"root\\cimv2");
-        PutText(filter, L"QueryLanguage", L"WQL");
-        PutText(filter, L"Query", queries[index]);
-        Same(index == 0 ? "a filter with LIKE and nothing behind it" : "a filter with LIKE", (DWORD)PutInto(services, filter), index == 0 ? 0x80041058 : 0);
-    }
+    for (index = 0; index < 2; index++)
+        Same(index == 0 ? "a filter with LIKE and nothing behind it" : "a filter with LIKE",
+             (DWORD)PutInto(services, NewFilter(services, place, queries[index])), index == 0 ? 0x80041058 : 0);
     consumer = NewIn(services, L"LogFileEventConsumer");
     PutText(consumer, L"Filename", mark.Path);
     PutText(consumer, L"Text", L"program %TargetInstance.ProcessId%.");
@@ -351,32 +362,43 @@ static void CheckLikeSubscription(WBEM_SERVICES *services)
     DeleteFileW(mark.Path);
 }
 
-void CheckConsumers(void)
+/* "second 41 at 134115732941093750": the event's time is there, the same for each consumer. */
+static void CheckTimeIn(const MARK *mark, WCHAR *time)
+{
+    static WCHAR content[200];
+    WCHAR *at = content;
+    DWORD digits = 0;
+    if (!ReadMark(mark, content, 200)) return;
+    while (*at != 0 && !(at[0] == 'a' && at[1] == 't' && at[2] == ' ')) at++;
+    if (*at != 0) at += 3;
+    while (at[digits] >= '0' && at[digits] <= '9') digits++;
+    at[digits] = 0;
+    CheckNamed(digits == 18, "... and the event's time", at, digits);
+    if (time[0] == 0) SetText(time, at);
+    else CheckNamed(lstrcmpW(at, time) == 0, "... which is the other consumer's", time, 0);
+}
+
+static void CheckSubscription(const SUBSCRIPTION_PLACE *place)
 {
     static MARK marks[MARKED_CONSUMERS] = {
         { L"xpwmic1.txt", "the line is in the file", { 0 }, 0, FALSE },
         { L"xpwmic2.txt", "the program has run", { 0 }, 0, FALSE },
         { L"xpwmic3.txt", "the script has run", { 0 }, 0, FALSE },
     };
-    static WCHAR query[TEXT_CHARACTERS], expected[64], path[TEXT_CHARACTERS];
+    static WCHAR query[TEXT_CHARACTERS], expected[64], path[TEXT_CHARACTERS], time[TEXT_CHARACTERS];
     static char subject[80];
     WBEM_SERVICES *services = NULL;
-    WBEM_OBJECT *filter;
-    DWORD second = SecondAhead(20), waited, index;
-    BOOL allMarks = FALSE, isEntered = FALSE, isPostOfficeOpen;
+    DWORD second, waited, index, entriesBefore = EntriesThere();
+    BOOL allMarks = FALSE, isEntered = FALSE;
 
-    g_part = "consumers";
-    if (!Same("their namespace", (DWORD)Connect(IS_WINDOWS_XP() ? L"root\\subscription" : L"root\\cimv2", &services), 0)) return;
-    isPostOfficeOpen = Check(OpenPostOffice(), "a post office on this computer", GetLastError());
+    InfoText("in the namespace", place->Namespace);
+    if (!Same("their namespace", (DWORD)Connect(place->Namespace, &services), 0)) return;
     for (index = 0; index < MARKED_CONSUMERS; index++) PrepareMark(&marks[index]);
-
+    AwaitMessage();
+    second = SecondAhead(20);
     SetText(query, L"SELECT * FROM __InstanceModificationEvent WHERE TargetInstance ISA 'Win32_LocalTime' AND TargetInstance.Second=");
     AppendNumber(query, second);
-    filter = NewIn(services, L"__EventFilter");
-    if (IS_WINDOWS_XP()) PutText(filter, L"EventNamespace", L"root\\cimv2");
-    PutText(filter, L"QueryLanguage", L"WQL");
-    PutText(filter, L"Query", query);
-    Same("a filter", (DWORD)PutInto(services, filter), 0);
+    Same("a filter", (DWORD)PutInto(services, NewFilter(services, place, query)), 0);
     for (index = 0; index < CONSUMER_COUNT; index++) {
         HRESULT result = PutInto(services, kConsumers[index].Make(services, index < MARKED_CONSUMERS ? marks[index].Path : NULL));
         CheckNamed(result == S_OK_, "a consumer:", kConsumers[index].ClassName, (DWORD)result);
@@ -384,14 +406,18 @@ void CheckConsumers(void)
         CheckNamed(result == S_OK_, "it is bound:", kConsumers[index].ClassName, (DWORD)result);
     }
 
-    for (waited = 0; waited < WAIT_SECONDS && !(allMarks && isEntered && (g_messageCame || !isPostOfficeOpen)); waited++) {
+    for (waited = 0; waited < WAIT_SECONDS && !(allMarks && isEntered && g_messageCame); waited++) {
         Sleep(1000);
         allMarks = LookForMarks(marks, MARKED_CONSUMERS, waited);
-        if (!isEntered && marks[0].IsThere) isEntered = IsEntryThere();
+        if (!isEntered && marks[0].IsThere) isEntered = EntriesThere() > entriesBefore;
     }
     SetText(expected, L"second ");
     AppendNumber(expected, second);
-    for (index = 0; index < MARKED_CONSUMERS; index++) CheckMark(&marks[index], expected);
+    time[0] = 0;
+    for (index = 0; index < MARKED_CONSUMERS; index++) {
+        CheckMark(&marks[index], expected);
+        if (marks[index].IsThere) CheckTimeIn(&marks[index], time);
+    }
     Check(isEntered, "the entry is in the event log", waited);
     if (Check(g_messageCame, "the message has come", waited)) {
         static const char beginning[] = "Subject: an event of second ";
@@ -410,10 +436,19 @@ void CheckConsumers(void)
         DeleteFrom(services, path);
     }
     DeleteFrom(services, L"__EventFilter.Name=\"" TEST_NAME L"\"");
-    CheckLikeSubscription(services);
+    CheckLikeSubscription(services, place);
     Release(services);
     Sleep(1000);
     for (index = 0; index < MARKED_CONSUMERS; index++) DeleteFileW(marks[index].Path);
+}
+
+void CheckConsumers(void)
+{
+    static const SUBSCRIPTION_PLACE places[2] = { { L"root\\subscription", L"root\\cimv2" }, { L"root\\cimv2", NULL } };
+    g_part = "consumers";
+    if (!Check(OpenPostOffice(), "a post office on this computer", GetLastError())) return;
+    CheckSubscription(&places[0]);
+    if (!IS_WINDOWS_XP()) CheckSubscription(&places[1]);
 }
 
 /*---------------------------------------------------------------------------

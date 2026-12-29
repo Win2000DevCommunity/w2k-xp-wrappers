@@ -33,4 +33,15 @@ static __inline BOOL ExWmiSameName(LPCWSTR one, LPCWSTR other)
     return *one == 0 && *other == 0;
 }
 
+/* Whether the word stands anywhere in the text, or a part of one. */
+static __inline BOOL ExWmiHasWord(LPCWSTR text, LPCWSTR word)
+{
+    DWORD index;
+    for (; *text != 0; text++) {
+        for (index = 0; word[index] != 0 && (text[index] == word[index] || ExWmiSmallLetter(text[index]) == ExWmiSmallLetter(word[index])); ) index++;
+        if (word[index] == 0) return TRUE;
+    }
+    return FALSE;
+}
+
 #endif /* EXWMINAME_H */

@@ -32,6 +32,11 @@
                     a program started, an entry in the event log, a script run, a
                     message sent (to a post office this program plays)
                                                  (xpwmiclassestest_consumers.c)
+    /filters        the filters of such subscriptions: the namespace whose events they
+                    want, in every way a program writes, finds and changes them
+                                                 (xpwmiclassestest_filters.c)
+    /times          when an event has happened, for several listeners
+                                                 (xpwmiclassestest_filters.c)
     /triggers       a program that the Task Scheduler starts when the event log
                     gets an entry                (xpwmiclassestest_consumers.c)
     /performance    the formatted performance classes: what they say about their
@@ -58,6 +63,12 @@
     /like           queries with LIKE: the patterns' signs, the enumerator and the
                     sink for them, events, patterns of chance
                                                  (xpwmiclassestest_like.c)
+    /sessions       the sessions of event tracing and the logs of "Performance Logs and
+                    Alerts" as objects (root\wmi), against what the system itself says
+                                                 (xpwmiclassestest_sessions.c)
+    /providers      the providers WMI has loaded, as objects: suspended, unloaded and
+                    loaded again, and the events about them
+                                                 (xpwmiclassestest_providers.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -499,14 +510,19 @@ void PutListOfOneObject(WBEM_OBJECT *object, LPCWSTR property, WBEM_OBJECT *held
     VariantClear(&value);
 }
 
-void PutBytes(WBEM_OBJECT *object, LPCWSTR property, const BYTE *bytes, DWORD count)
+void PutList(WBEM_OBJECT *object, LPCWSTR property, WORD kind, const void *elements, DWORD bytesOfOne, DWORD count)
 {
     WMI_VALUE value;
-    value.Kind = VT_ARRAY_ | VT_UI1_;
-    value.Array = NewList(VT_UI1_, count);
-    memcpy(value.Array->Data, bytes, count);
+    value.Kind = VT_ARRAY_ | kind;
+    value.Array = NewList(kind, count);
+    memcpy(value.Array->Data, elements, bytesOfOne * count);
     object->Methods->Put(object, property, 0, &value, 0);
     VariantClear(&value);
+}
+
+void PutBytes(WBEM_OBJECT *object, LPCWSTR property, const BYTE *bytes, DWORD count)
+{
+    PutList(object, property, VT_UI1_, bytes, sizeof(BYTE), count);
 }
 
 WBEM_OBJECT *HeldObject(WBEM_OBJECT *object, LPCWSTR property, DWORD place)
@@ -782,9 +798,10 @@ typedef struct { LPCWSTR Switch; void (*Run)(void); BOOL IsOnRequest; } PART;
 static const PART kParts[] = {
     { L"/dns", CheckDnsConfiguration }, { L"/classes", CheckClasses }, { L"/values", CheckValues }, { L"/strings", CheckStrings },
     { L"/users", CheckUsers }, { L"/methods", CheckMethods }, { L"/events", CheckEvents }, { L"/consumers", CheckConsumers },
-    { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
+    { L"/filters", CheckFilters }, { L"/times", CheckTimes }, { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
     { L"/machine", CheckMachine }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
-    { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike },
+    { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike }, { L"/sessions", CheckSessions },
+    { L"/providers", CheckProviders },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 

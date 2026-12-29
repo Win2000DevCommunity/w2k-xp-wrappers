@@ -23,8 +23,8 @@ for Windows 2000's MOF compiler:
     "CIMWin32". One that has another superclass on Windows XP is deleted first;
   * the files of the event consumers name no namespace: Windows XP's subscrpt.mof
     puts them into root\\subscription, where a filter names the namespace its
-    events come from. Windows 2000's filters see the events of their own namespace
-    only, so the consumers go into root\\cimv2, too, where the events are;
+    events come from. A filter written for Windows 2000 names none and lies where
+    its events are, so the consumers go into root\\cimv2, too;
   * it writes two files of its own with which the uninstaller deletes the classes
     Windows 2000 does not have: remove.mof, and remove-consumers.mof for the two
     consumers whose programs are Windows 2000's own -- those go on working without
@@ -40,6 +40,8 @@ The files (a provider's DLL and its classes):
     wmipiprt.dll    the IP routing tables                wmipdskq.dll  disk quotas
     wmipsess.dll    sessions with the server service     wmipjobj.dll  job objects
     krnlprov.dll    events of processes, threads and modules from the kernel
+    evntrprv.dll    the sessions of event tracing (TraceLogger) and the logs of
+                    "Performance Logs and Alerts" (SysmonLog)
     wbemcons.dll    what Windows does with an event: write it to a file or the
                     event log, or start a program
     CmdEvTgProv.dll the same for an event of the event log: start a program
@@ -48,6 +50,8 @@ The files (a provider's DLL and its classes):
                     date, who made it and who signed it (whqlprov.mof)
     framedyn.dll, provthrd.dll   the libraries they share, in the versions they
                     were built with
+    pdh.dll         where evntrprv.dll finds those logs: Windows 2000's own has
+                    not these functions
 
 Classes without a DLL of Windows XP's:
 
@@ -140,7 +144,7 @@ CONSUMERS_OF_WINDOWS_2000 = ("scrcons.mof", "smtpcons.mof")
 
 # A provider's DLL and its class file have the same name, but for these.
 PROVIDERS = ("cimwin32", "wmipcima", "wmipdskq", "wmipicmp", "wmipiprt", "wmipjobj", "wmipsess", "wmitimep",
-             "krnlprov", "wbemcons")
+             "krnlprov", "wbemcons", "evntrprv")
 CLASS_FILES_ALONE = ("scrcons.mof", "smtpcons.mof", "wscenter.mof", "whqlprov.mof")
 LIBRARIES = ("framedyn.dll", "provthrd.dll", "wbemdisp.dll")
 
@@ -151,6 +155,7 @@ OTHER_FILES = (
     ("wbem/CmdEvTgProv.dll", "EVTGPROV.DL_", WINDOWS_XP_VERSION),
     ("wbem/CmdEvTgProv.mof", "EVTGPROV.MO_", CLASS_FILE),
     ("../pchealth/helpctr/binaries/msinfo.dll", "MSINFO.DL_", SYSTEM_INFORMATION_VERSION),
+    ("pdh.dll", "PDH.DL_", WINDOWS_XP_VERSION),
     ("wbem/wbemdisp.tlb", "WBEMDISP.TL_", WINDOWS_XP_VERSION),
     ("wbem/xml/wmi2xml.dll", "WMI2XML.DL_", WINDOWS_XP_VERSION),
     # wmic.exe with what it reads

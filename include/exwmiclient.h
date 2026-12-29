@@ -17,6 +17,9 @@ static __inline void ExWmiCopyBytes(PVOID target, const void *source, DWORD coun
 
 /* A namespace, with the identity of the thread. */
 HRESULT ExWmiConnect(LPCWSTR namespacePath, WBEM_SERVICES **services);
+/* The same for a module that runs in the WMI service itself, past COM: what is asked is
+   asked in the service's own name, whoever the thread works for. */
+HRESULT ExWmiConnectInside(LPCWSTR namespacePath, WBEM_SERVICES **services);
 /* A WQL query, and what it finds one by one: the caller's to release; NULL at the
    end or when the service gives no answer. */
 HRESULT ExWmiQuery(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **found);

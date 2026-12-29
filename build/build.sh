@@ -146,7 +146,7 @@ llvm-lib /out:excrypto.lib $cryptoobjs
 shared_sources_of() {
     case "$1" in
     # a program's own WMI provider is put behind the same object as the host's (ExWmiPrv.exe)
-    exwbem) echo ../core/exwmiclient.c ../modules/exwmiprv/exwmiprv_provider.c ../modules/exwmiprv/exwmiprv_answers.c \
+    exwbem) echo ../core/exwmiclient.c ../modules/exwmiprv/exwmiprv_own.c ../modules/exwmiprv/exwmiprv_provider.c ../modules/exwmiprv/exwmiprv_answers.c \
                  ../modules/exwmiprv/exwmiprv_events.c;;
     esac
 }
@@ -884,14 +884,19 @@ echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # exsvchost_installer.c registers Windows Installer 4.5 and Windows XP's WMI
 # classes in the first start after Setup, without holding the desktop up;
 # exsvchost_wmihost.c has the event providers of a WMI provider host that was
-# ended loaded again (include/exwmihostnote.h).
+# ended loaded again (include/exwmihostnote.h);
+# exsvchost_tracefiles.c gives a trace session with several files the next one
+# (include/extracefiles.h), with ExAdvapi's routine for the header of a full one.
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_wmibridge.c -o exsvchost_wmibridge.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_installer.c -o exsvchost_installer.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_wmihost.c -o exsvchost_wmihost.obj
-lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj exsvchost_wmihost.obj \
+clang $CFLAGS ../modules/exsvchost/exsvchost_tracefiles.c -o exsvchost_tracefiles.obj
+clang $CFLAGS ../modules/exadvapi/exadvapi_tracefiles.c -o exsvchost_tracefileheader.obj
+lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj exsvchost_wmihost.obj exsvchost_tracefiles.obj \
+    exsvchost_tracefileheader.obj \
     kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
@@ -1299,10 +1304,10 @@ PES="$PES xpcontrolcodestest.exe"
 # "/network" asks for.
 XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
-            xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_performance xpwmiclassestest_drivers \
+            xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_filters xpwmiclassestest_performance xpwmiclassestest_drivers \
             xpwmiclassestest_machine xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
-            xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like \
-            xpwmiclassestest_stress; do
+            xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like xpwmiclassestest_sessions \
+            xpwmiclassestest_providers xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
 done

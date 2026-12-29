@@ -143,6 +143,11 @@ alias 1188 WmiOpenBlock
 alias 1189 WmiCloseBlock
 alias 1190 TraceEvent
 alias 1191 TraceEventInstance
+alias 1192 QueryAllTracesW
+alias 1193 QueryAllTracesA
+alias 1194 StartTraceW
+alias 1195 StartTraceA
+alias 1196 EnableTrace
 redirect ChangeServiceConfigA ExAdvapi.ChangeServiceConfigA
 redirect ChangeServiceConfigW ExAdvapi.ChangeServiceConfigW
 redirect CloseTrace ExAdvapi.CloseTrace
@@ -181,6 +186,7 @@ redirect CryptSignHashA ExAdvapi.CryptSignHashA
 redirect CryptSignHashW ExAdvapi.CryptSignHashW
 redirect CryptVerifySignatureA ExAdvapi.CryptVerifySignatureA
 redirect CryptVerifySignatureW ExAdvapi.CryptVerifySignatureW
+redirect EnableTrace ExAdvapi.EnableTrace
 redirect GetTokenInformation ExAdvapi.GetTokenInformation
 redirect LookupAccountNameA ExAdvapi.LookupAccountNameA
 redirect LookupAccountNameW ExAdvapi.LookupAccountNameW
@@ -191,6 +197,8 @@ redirect LsaLookupSids ExAdvapi.LsaLookupSids
 redirect OpenTraceA ExAdvapi.OpenTraceA
 redirect OpenTraceW ExAdvapi.OpenTraceW
 redirect ProcessTrace ExAdvapi.ProcessTrace
+redirect QueryAllTracesA ExAdvapi.QueryAllTracesA
+redirect QueryAllTracesW ExAdvapi.QueryAllTracesW
 redirect RegCreateKeyExA ExAdvapi.RegCreateKeyExA
 redirect RegCreateKeyExW ExAdvapi.RegCreateKeyExW
 redirect RegOpenCurrentUser ExAdvapi.RegOpenCurrentUser
@@ -204,6 +212,8 @@ redirect SetServiceStatus ExAdvapi.SetServiceStatus
 redirect SetTraceCallback ExAdvapi.SetTraceCallback
 redirect StartServiceA ExAdvapi.StartServiceA
 redirect StartServiceW ExAdvapi.StartServiceW
+redirect StartTraceA ExAdvapi.StartTraceA
+redirect StartTraceW ExAdvapi.StartTraceW
 redirect TraceEvent ExAdvapi.TraceEvent
 redirect TraceEventInstance ExAdvapi.TraceEventInstance
 redirect WmiCloseBlock ExAdvapi.WmiCloseBlock

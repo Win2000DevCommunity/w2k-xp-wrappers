@@ -182,6 +182,9 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls((HMODULE)instance);
         ExwbemPrepareSinks();
         ExwbemPrepareAnswers();
+        ExwbemPrepareLoaded();
+        ExwbemPrepareProviderEvents();
+        ExwbemPrepareSelfEvents();
     }
     return TRUE;
 }
@@ -301,7 +304,7 @@ static HRESULT GetPreviousFactory(DWORD classIndex, const EXWMI_GUID *iid, void 
     if (getClassObject == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
     if (classIndex == THE_EVENT_SYSTEM) {                /* this is the WMI service's process */
         ExwbemPrepareEventSystem(server);
-        ExwbemPrepareLoading();
+        ExwbemPrepareLoading(server);
     }
     return getClassObject(&kTakenClasses[classIndex].ClassId, iid, factory);
 }
@@ -527,6 +530,8 @@ static const struct { EXWMI_GUID ClassId; LPCWSTR Text, Name; PFN_MakeObject Mak
       L"Windows XP's registrar of programs' own WMI providers (ExWrapper)", ExwbemMakeRegistrar },
     { { 0xF5F75737, 0x2843, 0x4F22, { 0x93, 0x3D, 0xC7, 0x6A, 0x97, 0xCD, 0xA6, 0x2F } }, L"{F5F75737-2843-4F22-933D-C76A97CDA62F}",
       L"Windows XP's registrar of programs' own WMI events (ExWrapper)", ExwbemMakeEventProvider },
+    { { 0x7F598975, 0x37E0, 0x4A67, { 0xA9, 0x92, 0x11, 0x66, 0x80, 0xF0, 0xCE, 0xDA } }, L"{7F598975-37E0-4A67-A992-116680F0CEDA}",
+      L"Windows XP's WMI classes about loaded providers (ExWrapper)", ExwbemMakeAboutProviders },
 };
 #define NEW_CLASSES (sizeof(kNewClasses) / sizeof(kNewClasses[0]))
 

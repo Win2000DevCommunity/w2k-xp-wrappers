@@ -106,7 +106,7 @@ static void LimitObject(void *argument)
 WBEM_OBJECT *SelectAsked(const LIKE_QUERY *query, WBEM_OBJECT *object)
 {
     SELECTION selection = { query, object, NULL };
-    if (query->Added != NULL && IsOfTheLibrary(object) && ExCoreGuardedCall(LimitObject, &selection) == 0 && selection.Limited != NULL) return selection.Limited;
+    if (query->Asked != NULL && (query->Added != NULL || query->HasAll) && IsOfTheLibrary(object) && ExCoreGuardedCall(LimitObject, &selection) == 0 && selection.Limited != NULL) return selection.Limited;
     object->Methods->AddRef(object);
     return object;
 }

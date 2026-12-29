@@ -280,12 +280,15 @@ font cache client names for mutual authentication, and every WPF 4 program
 stopped with COMException 0x80070534; modules/exadvapi/exadvapi_sid.c),
 and so are ControlTraceW/A, the reader of event traces (OpenTraceW/A,
 ProcessTrace, CloseTrace, SetTraceCallback, RemoveTraceCallback),
-WmiOpenBlock / WmiCloseBlock and TraceEvent / TraceEventInstance
-(ADVAPI32_TRACE_REDIRECTS, aliases 1180..: Windows XP's flush of a session,
+WmiOpenBlock / WmiCloseBlock, TraceEvent / TraceEventInstance,
+QueryAllTracesW/A, StartTraceW/A and EnableTrace (ADVAPI32_TRACE_REDIRECTS,
+aliases 1180..: Windows XP's flush of a session, its list of up to 64 sessions,
+its beginning of a session with a name of its own,
 the events Windows 2000's reader stops at -- WPP software tracing's messages
 first of all --, the blocks' handles Windows XP's WmiReceiveNotifications
 takes, and the process in an event's header; modules/exadvapi/exadvapi_etw.c,
-exadvapi_tracereader.h, exadvapi_wmiclient.c, exadvapi_tracewriter.c).
+exadvapi_tracestart.c, exadvapi_tracereader.h, exadvapi_wmiclient.c,
+exadvapi_tracewriter.c).
 
 kernel32 gets REDIRECTS the same way: CopyFileExW and CopyFileExA are
 repointed at ExKernel (modules/exkernel/exkernel_filecopy.c), which accepts
@@ -1530,14 +1533,19 @@ ADVAPI32_ACCOUNT_REDIRECTS = ("LookupAccountNameW", "LookupAccountNameA", "Looku
 # behind a handle for Windows XP's WmiReceiveNotifications
 # (exadvapi_wmiclient.c), over the originals. TraceEvent and
 # TraceEventInstance: events with the process in their header
-# (exadvapi_tracewriter.c); a private session's go to the originals. The ORDER
+# (exadvapi_tracewriter.c); a private session's go to the originals.
+# QueryAllTraces: with room for 64 sessions, as Windows XP's programs ask
+# (exadvapi_etw.c); the originals refuse more than 32. StartTrace and
+# EnableTrace: a name belongs to one session, a file has its whole path, and a
+# provider is told only of sessions there are (exadvapi_tracestart.c). The ORDER
 # is a contract with EXTR_FIRST_ALIAS_ORDINAL and the EXTR_ALIAS_xxx in
 # exadvapi_tracereader.h: the original of entry N stays reachable at ordinal
 # ADVAPI32_TRACE_FIRST_ALIAS + N. Never reorder; append only.
 ADVAPI32_TRACE_FIRST_ALIAS = 1180
 ADVAPI32_TRACE_REDIRECTS = ("ControlTraceW", "ControlTraceA", "OpenTraceW", "OpenTraceA", "ProcessTrace",
                             "CloseTrace", "SetTraceCallback", "RemoveTraceCallback",
-                            "WmiOpenBlock", "WmiCloseBlock", "TraceEvent", "TraceEventInstance")
+                            "WmiOpenBlock", "WmiCloseBlock", "TraceEvent", "TraceEventInstance",
+                            "QueryAllTracesW", "QueryAllTracesA", "StartTraceW", "StartTraceA", "EnableTrace")
 
 # wtsapi32.dll's session list and session information, answered by ExAdvapi
 # when the machine has no terminal server -- Windows 2000 Professional, whose

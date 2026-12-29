@@ -1,7 +1,8 @@
 /*===========================================================================
-  exwbem_eventsystem_hostdriver.c -- LIKE in WMI's event system as ExWbem.dll does it, on the
-  build host: exwbem_eventsystem_hosttest.py builds this 32-bit, with the address and
-  undefined behaviour sanitizers, and talks to it.
+  exwbem_eventsystem_hostdriver.c -- what ExWbem.dll adds to WMI's event system, on the build
+  host: queries with LIKE, filters for the events of another namespace, events with their
+  time. exwbem_eventsystem_hosttest.py builds this 32-bit, with the address and undefined
+  behaviour sanitizers, and talks to it.
 
   modules/exwbem/exwbem_eventsystem.c gets in between two modules of Windows 2000's. Here is a
   model of them:
@@ -10,7 +11,9 @@
                      each routine, with the calls behind it that the real one has;
       wbemcomn.dll   the memory both use, and a parser that knows no LIKE.
   The model calls its own parts as wbemess.dll does, through the imports and the tables, so
-  what the module has put there is called.
+  what the module has put there is called. The files beside it (exwbem_farevents.c,
+  exwbem_eventtime.c, exwbem_select.c) are models here, too: they say what they have been
+  asked for.
 
   One command a line, its words divided by tabs; texts as their characters' hexadecimal
   numbers. One line for an answer:
@@ -23,8 +26,14 @@
       READY number               its query is asked for: the text it gives and the one the
                                  parser has read, or "refused" or "memory"
       TEXT number                the same without the parser
-      TELL number object,...     events that meet its query: those that go on, or "none"
+      CHECK number               its query is looked at, as when somebody writes the filter:
+                                 what the parser has read, or "refused" or "memory"
+      FAR number                 the text the filter listens with in another namespace, or "no"
+      TELL number object,...     events that meet its query: those that go on, or "none"; "t"
+                                 behind one that has got its time, "s" behind one of which
+                                 only some properties go on
       END number                 the filter goes: "ok"
+      GIVE number object,...     events from the other namespace: the same
       TREE text                  a condition from a text alone: what the parser has read
       WITHOUT-MEMORY number objects    READY and TELL with each request for memory failing in
                                  turn: how many there were; "wrong" when something is not
@@ -37,6 +46,8 @@
 #include <sys/mman.h>
 
 #include "exwbem_hostmodel.h"
+#include "exwbem_eventsystem.h"
+#include "exwbem_subscription.h"
 
 #define THISCALL                __attribute__((thiscall))
 #define WBEM_E_UNPARSABLE       ((HRESULT)0x80041058L)
@@ -236,23 +247,34 @@ static PVOID Destroy(FILTER *filter, DWORD class, DWORD flags)
 static PVOID THISCALL Destroy0(PVOID filter, DWORD flags) { return Destroy((FILTER *)filter, 0, flags); }
 static PVOID THISCALL Destroy1(PVOID filter, DWORD flags) { return Destroy((FILTER *)filter, 1, flags); }
 
-static char g_told[4096];                       /* what has gone on */
+/* What the files beside the module have done with each object since it was told. */
+static BYTE g_isTimed[OBJECTS_AT_MOST], g_isSelected[OBJECTS_AT_MOST];
+static DWORD PlaceOf(WBEM_OBJECT *object) { return (DWORD)((MODEL_OBJECT *)object - g_objects); }
+
+static char g_told[8192];                       /* what has gone on */
 static HRESULT NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **events)
 {
     LONG index;
     if (((FILTER *)filter)->Table == NULL || count <= 0) abort();
-    for (index = 0; index < count; index++) sprintf(g_told + strlen(g_told), "%s%d", g_told[0] != 0 ? "," : "", (int)((MODEL_OBJECT *)events[index] - g_objects));
+    for (index = 0; index < count; index++) {
+        DWORD place = PlaceOf(events[index]);
+        sprintf(g_told + strlen(g_told), "%s%u%s%s", g_told[0] != 0 ? "," : "", (unsigned)place, g_isTimed[place] ? "t" : "", g_isSelected[place] ? "s" : "");
+    }
     return S_OK_;
 }
+static LONG g_filterCount;                      /* what AddRef and Release of a filter have counted */
+static ULONG AddRefFilter(PVOID filter) { (void)filter; return (ULONG)++g_filterCount + 1; }
+static ULONG ReleaseFilter(PVOID filter) { (void)filter; return (ULONG)--g_filterCount + 1; }
 static void Other(void) { abort(); }
 
 /* A table: the usual method in every place but in those of a filter's class. */
+static BYTE *g_addRef, *g_release;
 static PVOID *PutTable(const void *destroy, const void *covering, const void *ready, const void *indicate, const void *other)
 {
     PVOID *table = (PVOID *)g_constantsEnd;
     DWORD place;
     for (place = 0; place < TABLE_PLACES; place++)
-        table[place] = (PVOID)(place == 5 ? destroy : place == 8 ? covering : place == 11 ? ready : place == 16 ? indicate : other);
+        table[place] = (PVOID)(place == 1 ? (const void *)g_addRef : place == 2 ? (const void *)g_release : place == 5 ? destroy : place == 8 ? covering : place == 11 ? ready : place == 16 ? indicate : other);
     g_constantsEnd += TABLE_PLACES * sizeof(PVOID);
     return table;
 }
@@ -309,6 +331,8 @@ static void MakeImage(const char *kind)
         g_codeEnd += 6;
     }
     g_constantsEnd = g_image + CONSTANTS_AT + 0x800;
+    g_addRef = PutRoutine(AddRefFilter, IMPORTS, 0);
+    g_release = PutRoutine(ReleaseFilter, IMPORTS, 0);
     other = PutRoutine(Other, IMPORTS, 0);
     nothing = PutRoutine(Other, TREE_FROM_TEXT, 0x20);
     covering[0] = PutRoutine(CoveringQuery0, PARSE, 0xF9);
@@ -343,8 +367,51 @@ static void CountChanges(void)
 }
 
 /*---------------------------------------------------------------------------
+  The files beside the module.
+---------------------------------------------------------------------------*/
+static WCHAR g_farTexts[FILTERS_AT_MOST][400];  /* empty: the filter does not listen in another namespace */
+static BOOL  g_isPrepared[2];
+
+void ExwbemPrepareFarEvents(void) { g_isPrepared[0] = TRUE; }
+void ExwbemPrepareEventTime(void) { g_isPrepared[1] = TRUE; }
+
+HRESULT ExwbemListenFar(PVOID filter, LPCWSTR text)
+{
+    DWORD begin, length, query, place = (DWORD)((FILTER *)filter - g_filterObjects);
+    PVOID memory;
+    if (!g_isPrepared[0]) abort();
+    if (!ExwbemSplitFarQuery(text, &begin, &length, &query)) return S_FALSE_;
+    memory = TakeBlock(1);                      /* the real one needs some, too */
+    if (memory == NULL) return WBEM_E_OUT_OF_MEMORY_;
+    GiveBlock(memory);
+    memcpy(g_farTexts[place], text, ((size_t)lstrlenW(text) + 1) * 2);
+    return S_OK_;
+}
+void ExwbemForgetFarFilter(PVOID filter) { g_farTexts[(FILTER *)filter - g_filterObjects][0] = 0; }
+
+WBEM_OBJECT *ExwbemTimeEvent(PVOID filter, WBEM_OBJECT *event)
+{
+    if (!g_isPrepared[1] || ((FILTER *)filter)->Table == NULL) abort();
+    g_isTimed[PlaceOf(event)] = TRUE;
+    event->Methods->AddRef(event);
+    return event;
+}
+
+WBEM_OBJECT *SelectAsked(const LIKE_QUERY *query, WBEM_OBJECT *object)
+{
+    if (query->Asked != NULL && (query->Added != NULL || query->HasAll)) g_isSelected[PlaceOf(object)] = TRUE;
+    object->Methods->AddRef(object);
+    return object;
+}
+
+/*---------------------------------------------------------------------------
   What the module and core/excore.c call besides.
 ---------------------------------------------------------------------------*/
+static PVOID g_threadsValue;                    /* of the one slot there is */
+DWORD TlsAlloc(void) { return 7; }
+BOOL  TlsSetValue(DWORD slot, PVOID value) { if (slot != 7) abort(); g_threadsValue = value; return TRUE; }
+PVOID TlsGetValue(DWORD slot) { if (slot != 7) abort(); return g_threadsValue; }
+
 void ExwbemPrepareEventSystem(HMODULE module);
 HMODULE g_module = (HMODULE)0x5C78;
 static long g_locks;
@@ -398,12 +465,26 @@ static LONG ReadObjects(char *numbers, WBEM_OBJECT **objects)
     return count;
 }
 
+/* The query taken apart outside of GetCoveringQuery. */
+static HRESULT CheckFilter(const FILTER *filter, WCHAR **read)
+{
+    PARSER parser;
+    SOURCE source = { &kSourceMethods, filter->Text, filter->Text };
+    INT wrong;
+    ((MAKE_PARSER_ROUTINE)g_slots[MAKE_PARSER])(&parser, &source);
+    wrong = ((PARSE_ROUTINE)g_slots[PARSE])(&parser, (PVOID *)read);
+    ((END_PARSER_ROUTINE)g_slots[END_PARSER])(&parser);
+    return wrong == 0 ? S_OK_ : wrong == 1 ? WBEM_E_UNPARSABLE : WBEM_E_OUT_OF_MEMORY_;
+}
+
 /* The events in a block exactly as large as they are. */
 static HRESULT Tell(FILTER *filter, LONG count, WBEM_OBJECT **objects)
 {
     WBEM_OBJECT **own = (WBEM_OBJECT **)malloc((size_t)count * sizeof(*own));
     HRESULT result;
     memcpy(own, objects, (size_t)count * sizeof(*own));
+    memset(g_isTimed, 0, sizeof(g_isTimed));
+    memset(g_isSelected, 0, sizeof(g_isSelected));
     g_told[0] = 0;
     result = ((INDICATE_ROUTINE)filter->Table[16])(filter, count, own);
     free(own);
@@ -507,6 +588,22 @@ int main(void)
             WCHAR *text = NULL, *read = NULL;
             HRESULT result = AskFilter(filter, &text, line[0] == 'R' ? &read : NULL);
             PrintAnswer(result, text, read);
+        } else if (strcmp(line, "CHECK") == 0) {
+            WCHAR *read = NULL;
+            HRESULT result = CheckFilter(filter, &read);
+            if (EXWMI_FAILED(result)) puts(result == WBEM_E_UNPARSABLE ? "refused" : "memory"); else { PrintHex(read); putchar('\n'); GiveBlock(read); }
+        } else if (strcmp(line, "FAR") == 0) {
+            LPCWSTR text = g_farTexts[filter - g_filterObjects];
+            if (text[0] == 0) puts("no"); else { PrintHex(text); putchar('\n'); }
+        } else if (strcmp(line, "GIVE") == 0) {         /* from exwbem_farevents.c: past the module */
+            WBEM_OBJECT *objects[OBJECTS_AT_MOST];
+            LONG count = ReadObjects(more, objects);
+            memset(g_isTimed, 0, sizeof(g_isTimed));
+            memset(g_isSelected, 0, sizeof(g_isSelected));
+            g_told[0] = 0;
+            if (!ExwbemHoldFilter(filter) || EXWMI_FAILED(ExwbemGiveToFilter(filter, count, objects))) abort();
+            ExwbemLetFilterGo(filter);
+            puts(g_filterCount == 0 ? g_told : "held");
         } else if (strcmp(line, "TELL") == 0) {
             WBEM_OBJECT *objects[OBJECTS_AT_MOST];
             LONG count = ReadObjects(more, objects);

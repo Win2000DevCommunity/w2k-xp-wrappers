@@ -11,8 +11,9 @@ come to the same end for every object:
     this file as that service does it (no LIKE in it, or it fails), and then the module's own
     word about the object.
 Whatever is an answer must also be one to the service's query, which must name every property
-the module looks at. Queries that are wrong are left to the service, and without memory
-everything is given back.
+the module looks at. The service must not be asked about a property it does not know, one of
+Windows XP's events and filters. Queries that are wrong are left to the service, and without
+memory everything is given back.
 
 Requires gcc with 32-bit support (gcc-multilib) and its sanitizer runtimes.
 
@@ -39,7 +40,13 @@ PROPERTIES = {
     "Text": (VT_BSTR, 8), "Word": (VT_BSTR, 8), "Small": (VT_I2, 2), "Byte": (VT_UI1, 17), "Middle": (VT_I4, 3), "Unsigned": (VT_I4, 18),
     "Number": (VT_I4, 19), "Big": (VT_BSTR, 20), "Bigger": (VT_BSTR, 21), "Narrow": (VT_R4, 4), "Wide": (VT_R8, 5), "Truth": (VT_BOOL, 11),
     "Letter": (VT_I2, 103), "Other": (VT_BSTR, 102), "In": (VT_UNKNOWN, 13), "Group": (VT_BSTR, 8),
+    "TIME_CREATED": (VT_BSTR, 21), "SECURITY_DESCRIPTOR": (VT_NULL, 0x2011), "EventNamespace": (VT_BSTR, 8), "EventAccess": (VT_BSTR, 8), "Query": (VT_BSTR, 8),
 }
+# Those that only Windows XP's events and filters have; the query of a filter is another text
+# for the service.
+UNKNOWN_OF_EVENTS, UNKNOWN_OF_FILTERS = ("TIME_CREATED", "SECURITY_DESCRIPTOR"), ("EventNamespace", "EventAccess", "Query")
+UNKNOWN_PROPERTIES = UNKNOWN_OF_EVENTS + UNKNOWN_OF_FILTERS
+QUERY_OF_THE_EVENT_SYSTEM = 0x40000000
 MISSING, NULL = "missing", None
 NOT_SO, SO, UNKNOWN = 0, 1, 2
 LETTERS = "abAB%_[]^-e1 \u00e4\u00c4"
@@ -190,7 +197,9 @@ def property_of(thing, name):
 
 
 def evaluate(tree, thing):
-    """Three answers: so, not so, unknown."""
+    """Three answers: so, not so, unknown. Without a condition it is always so."""
+    if tree is None:
+        return SO
     if tree[0] == "compare":
         _, name, sign, other, is_property = tree
         value, kind = property_of(thing, name)
@@ -288,8 +297,10 @@ class Reader:
         if self.peek("WITHIN"):
             self.at += 1
             self.constant()
-        self.take("WHERE")
-        tree = self.one_of()
+        tree = None
+        if self.peek("WHERE"):
+            self.at += 1
+            tree = self.one_of()
         if self.tokens[self.at][0] != "end":
             raise ValueError("more behind the end: %r" % (self.tokens[self.at],))
         return names, tree
@@ -339,15 +350,17 @@ class Reader:
 # Chance.
 # ---------------------------------------------------------------------------
 class Chance:
-    def __init__(self, seed):
+    def __init__(self, seed, unknown=()):
+        """`unknown`: properties of the objects that Windows 2000's service does not know."""
         self.of = random.Random(seed)
+        self.unknown = unknown
 
     def text(self, longest=5):
         return "".join(self.of.choice(LETTERS) for _ in range(self.of.randrange(longest + 1)))
 
     def value(self, name, depth):
         kind, cim = PROPERTIES[name]
-        if self.of.random() < 0.12:
+        if kind == VT_NULL or self.of.random() < 0.12:
             return NULL
         if kind == VT_UNKNOWN:
             return self.thing(depth + 1) if depth < 2 else NULL
@@ -366,12 +379,14 @@ class Chance:
         return self.of.choice([0, 1, 5, 10, 15, 100] + ([-1, -5] if cim in (2, 3) else []) + ([4294967295] if cim == 19 else []))
 
     def thing(self, depth=0):
-        names = [name for name in PROPERTIES if name != "Group" or self.of.random() < 0.9]
+        names = [name for name in PROPERTIES if (name != "Group" or self.of.random() < 0.9) and (name not in UNKNOWN_PROPERTIES or name in self.unknown)]
         return {"classes": self.of.choice([["base"], ["derived", "base"], ["alien"]]), "values": {name: self.value(name, depth) for name in names}}
 
     def name(self):
-        name = self.of.choice(list(PROPERTIES) + ["Text", "Text", "Word", "Nothing"])
-        if self.of.random() < 0.15:
+        name = self.of.choice([name for name in PROPERTIES if name not in UNKNOWN_PROPERTIES] + ["Text", "Text", "Word", "Nothing"])
+        if self.unknown and self.of.random() < 0.3:
+            name = self.of.choice(self.unknown)
+        elif self.of.random() < 0.15:
             name = "In." * self.of.randrange(1, 3) + name
         return "".join(self.of.choice([letter, letter.upper(), letter.lower()]) for letter in name) if self.of.random() < 0.3 else name
 
@@ -444,6 +459,15 @@ def has_like(tree):
     return tree[2] == "LIKE" if tree[0] == "compare" else any(has_like(part) for part in tree[1:])
 
 
+def names_in(tree):
+    """The properties a condition looks at, in small letters."""
+    if tree is None:
+        return set()
+    if tree[0] != "compare":
+        return set().union(*(names_in(part) for part in tree[1:]))
+    return {tree[1].lower()} | ({tree[3].lower()} if tree[4] else set())
+
+
 # ---------------------------------------------------------------------------
 # The driver.
 # ---------------------------------------------------------------------------
@@ -452,10 +476,16 @@ def to_hex(text):
     return data or "-"
 
 
+def thing_blocks(thing):
+    """The blocks of memory an object has in the driver: one for each text."""
+    return sum(1 for name, value in thing["values"].items() if value is not NULL and PROPERTIES[name][0] == VT_BSTR)
+
+
 class Driver:
     def __init__(self, path):
         self.process = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.objects = 0
+        self.defined = []
 
     def ask(self, *words):
         self.process.stdin.write("\t".join(str(word) for word in words) + "\n")
@@ -464,6 +494,7 @@ class Driver:
 
     def define(self, thing):
         """The object and those in it; its number."""
+        self.defined.append(thing)
         words = []
         for name, value in thing["values"].items():
             kind, cim = PROPERTIES[name]
@@ -494,44 +525,27 @@ WRONG_QUERIES = [
 ]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--rounds", type=int, default=6000)
-    parser.add_argument("--seed", type=int, default=20261229)
-    arguments = parser.parse_args()
-
-    path = temporary_path("exwbem_query_hostdriver")
-    build_driver(path, SOURCES, include_dirs=(MODULE_FOLDER, os.path.dirname(DRIVER_SOURCE)), target_32bit=True, libraries=("-lm",),
-                 extra_flags=("-fshort-wchar", "-fms-extensions", "-Wno-unused-function", "-Wno-attributes"))
-    driver, chance = Driver(path), Chance(arguments.seed)
-
-    for text in WRONG_QUERIES:
-        check(driver.ask("QUERY", 0, to_hex(text)) == "wrong", "the service is to say that it is wrong: %r" % text[:60])
-
+def test_queries(driver, chance, rounds, class_name):
+    """Queries of chance, their answers among objects of chance."""
+    unknown = {name.lower() for name in chance.unknown}
     things = [chance.thing() for _ in range(60)]
     numbers = [driver.define(thing) for thing in things]
-    blocks = int(driver.ask("BLOCKS"))
-
-    # A long query: nothing may be as deep, or as often there, as it has parts.
-    for word, pattern, wanted in (("OR", "%", True), ("OR", "x", False), ("AND", "%", True), ("AND", "x", False)):
-        text = "SELECT Number FROM A WHERE " + (" %s " % word).join(["Text LIKE '%s'" % pattern] * 5000)
-        for_the_service = bytes.fromhex(driver.ask("QUERY", 0, to_hex(text)).split("\t")[0]).decode("utf-16-be")
-        check(for_the_service.startswith("SELECT Number , Text FROM") and for_the_service.count("((") == 1, "5000 comparisons with %s" % word)
-        found = [driver.ask("ASK", number) == "1" for number in numbers]
-        check(found == [thing["values"]["Text"] is not NULL and wanted for thing in things], "... their answers")
-
-    asked, answers, sizes = 0, 0, []
-    for number in range(arguments.rounds):
+    asked, answers, looked_at_here = 0, 0, 0
+    for number in range(rounds):
         tree = chance.tree(chance.of.randrange(5))
-        if not has_like(tree):
-            continue
-        names = ["*"] if chance.of.random() < 0.6 else [chance.of.choice(["Text", "Number", "In.Text", "__CLASS", "word"]) for _ in range(chance.of.randrange(1, 4))]
+        names = ["*"] if chance.of.random() < 0.6 else [chance.of.choice(["Text", "Number", "In.Text", "__CLASS", "word"] + list(chance.unknown))
+                                                        for _ in range(chance.of.randrange(1, 4))]
+        needs_unknown = bool(unknown & (names_in(tree) | {name.lower() for name in names}))
         within = " WITHIN %s" % chance.of.choice(["5", "0.5"]) if chance.of.random() < 0.2 else ""
-        query = "%s %s %s A%s %s %s" % (chance.word("SELECT"), ("%s,%s" % (chance.blank(), chance.blank())).join(names), chance.word("FROM"), within,
-                                       chance.word("WHERE"), chance.write(tree))
+        query = "%s %s %s %s%s %s %s" % (chance.word("SELECT"), ("%s,%s" % (chance.blank(), chance.blank())).join(names), chance.word("FROM"), chance.word(class_name), within,
+                                        chance.word("WHERE"), chance.write(tree))
         reply = driver.ask("QUERY", 0, to_hex(query)).split("\t")
-        check(len(reply) == 2, "the query is taken: %r" % query)
-        if len(reply) != 2:
+        if not has_like(tree) and not needs_unknown:
+            check(reply == ["wrong"], "the service gets %r as it is" % query)
+            continue
+        looked_at_here += 1
+        check(len(reply) == 3, "the query is taken: %r" % query)
+        if len(reply) != 3:
             continue
         for_the_service = bytes.fromhex(reply[0]).decode("utf-16-be")
         try:
@@ -539,9 +553,12 @@ def main():
         except ValueError as error:
             check(False, "the service takes %r for %r: %s" % (for_the_service, query, error))
             continue
-        given_words = {name.split(".")[0].lower() for name in given}
-        sizes.append(len(for_the_service) / len(query))
-        check(given[:len(names)] == names and (reply[1] == "1") == (len(given) > len(names)), "the properties the program has asked for: %r" % for_the_service)
+        check(not unknown & names_in(weaker), "the service is not asked about what it does not know: %r" % for_the_service)
+        check((reply[2] == "1") == needs_unknown, "all properties are asked for when one of them matters: %r" % query)
+        if needs_unknown:
+            check(given == ["*"], "the service is asked for all properties: %r" % for_the_service)
+        else:
+            check(given[:len(names)] == names and (reply[1] == "1") == (len(given) > len(names)), "the properties the program has asked for: %r" % for_the_service)
         for thing, own_number in zip(things, numbers):
             asked += 1
             wanted = evaluate(tree, thing) == SO
@@ -555,8 +572,51 @@ def main():
         if number % 40 == 0:
             tries, is_good = driver.ask("WITHOUT-MEMORY", to_hex(query)).split("\t")
             check(is_good == "1" and int(tries) > 3, "without memory everything is given back: %r" % query)
-    check(int(driver.ask("BLOCKS")) == blocks, "every block of memory has been given back")
+    check(looked_at_here > rounds / 3, "enough queries to look at: %d of %d" % (looked_at_here, rounds))
     check(answers > asked / 50, "enough answers among the objects: %d of %d" % (answers, asked))
+    return things, numbers
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--rounds", type=int, default=6000)
+    parser.add_argument("--seed", type=int, default=20261229)
+    arguments = parser.parse_args()
+
+    path = temporary_path("exwbem_query_hostdriver")
+    build_driver(path, SOURCES, include_dirs=(MODULE_FOLDER, os.path.dirname(DRIVER_SOURCE)), target_32bit=True, libraries=("-lm",),
+                 extra_flags=("-fshort-wchar", "-fms-extensions", "-Wno-unused-function", "-Wno-attributes"))
+    driver = Driver(path)
+
+    for text in WRONG_QUERIES:
+        check(driver.ask("QUERY", 0, to_hex(text)) == "wrong", "the service is to say that it is wrong: %r" % text[:60])
+
+    things, numbers = test_queries(driver, Chance(arguments.seed), arguments.rounds, "A")
+
+    # A long query: nothing may be as deep, or as often there, as it has parts.
+    for word, pattern, wanted in (("OR", "%", True), ("OR", "x", False), ("AND", "%", True), ("AND", "x", False)):
+        text = "SELECT Number FROM A WHERE " + (" %s " % word).join(["Text LIKE '%s'" % pattern] * 5000)
+        for_the_service = bytes.fromhex(driver.ask("QUERY", 0, to_hex(text)).split("\t")[0]).decode("utf-16-be")
+        check(for_the_service.startswith("SELECT Number , Text FROM") and for_the_service.count("((") == 1, "5000 comparisons with %s" % word)
+        found = [driver.ask("ASK", number) == "1" for number in numbers]
+        check(found == [thing["values"]["Text"] is not NULL and wanted for thing in things], "... their answers")
+
+    # Filters of permanent subscriptions have properties the service does not know.
+    test_queries(driver, Chance(arguments.seed + 1, UNKNOWN_OF_FILTERS), arguments.rounds // 3, "__EventFilter")
+    for text, wanted in (("SELECT EventNamespace FROM __EventFilter", "SELECT * FROM __EventFilter"),
+                         ("select Name, Query from __eventfilter", "SELECT * from __eventfilter"),
+                         ("SELECT Name FROM __EventFilter WHERE EventNamespace = 'a'", "SELECT * FROM __EventFilter "),
+                         ("SELECT Name FROM __EventFilter", None), ("SELECT * FROM __EventFilter", None), ("SELECT EventNamespace FROM A", None),
+                         ("SELECT TIME_CREATED FROM __EventFilter", None)):
+        said = driver.ask("QUERY", 0, to_hex(text)).split("\t")[0]
+        check(said == ("wrong" if wanted is None else to_hex(wanted)), "%r becomes %r (%s)" % (text, wanted, said))
+    for text, wanted in (("SELECT TIME_CREATED FROM A", "SELECT * FROM A"), ("SELECT * FROM A WHERE TIME_CREATED > 5 GROUP WITHIN 3", "SELECT * FROM A GROUP WITHIN 3"),
+                         ("SELECT B FROM A WHERE C = 1 AND SECURITY_DESCRIPTOR IS NULL", "SELECT * FROM A WHERE (C = 1 ) "),
+                         ("SELECT EventNamespace FROM __EventFilter WHERE Query = 'a'", None), ("SELECT * FROM A WHERE B = 'TIME_CREATED'", None)):
+        said = driver.ask("QUERY", QUERY_OF_THE_EVENT_SYSTEM, to_hex(text)).split("\t")[0]
+        check(said == ("wrong" if wanted is None else to_hex(wanted)), "for events %r becomes %r (%s)" % (text, wanted, said))
+    driver.ask("QUERY", 0, to_hex("SELECT"))                    # the last one is let go
+    check(int(driver.ask("BLOCKS")) == sum(thing_blocks(thing) for thing in driver.defined), "every block of memory has been given back")
     driver.process.stdin.close()
     check(driver.process.wait() == 0, "the driver ran to its end (sanitizers silent)")
     return report()

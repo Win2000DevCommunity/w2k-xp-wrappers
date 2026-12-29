@@ -146,6 +146,7 @@ CreateRestrictedToken@36
 RegSaveKeyA@12
     RegisterTraceGuidsW@32
     StartTraceW@12
+    StartTraceA@12
     EnableTrace@24
     UnregisterTraceGuids@8
     LsaQueryInformationPolicy@12

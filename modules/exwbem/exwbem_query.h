@@ -23,7 +23,9 @@ typedef struct _CONDITION CONDITION;
 struct _CONDITION {
     CONDITION     *MadeBefore;                  /* all of a query's hang together to be freed    */
     CONDITION_KIND Kind;
-    BOOL           HasLike;                     /* itself or one below it                        */
+    BOOL           HasLike;                     /* itself or one below it: it is looked at here  */
+    BOOL           HasKnown, HasUnknown;        /* the same: a comparison the service can check, and
+                                                   one it cannot (READER.Unknown)                */
     DWORD          Begin, End;                  /* its place in the query's text                 */
     CONDITION     *Parts;                       /* not of COMPARES: what it is made of, one for NOT_OF, ... */
     CONDITION     *NextPart;                    /* ... however many for the others: a list, not a tree as
@@ -46,7 +48,11 @@ typedef struct _LIKE_QUERY {
     CONDITION      *LastMade;
     QUERY_PROPERTY *Asked;                      /* NULL: all ("SELECT *")                        */
     QUERY_PROPERTY *Added;                      /* ... for the condition's sake                  */
+    BOOL            HasAll;                     /* the service is asked for all of them: one that
+                                                   matters is unknown to it                      */
     BOOL            IsLocatable;                /* WBEM_FLAG_ENSURE_LOCATABLE: the path, too     */
+    BOOL            AreFilters;                 /* the answers are filters of permanent subscriptions
+                                                   (exwbem_filterobjects.c)                      */
     WCHAR          *Words;                      /* the names' memory                             */
 } LIKE_QUERY;
 
@@ -62,6 +68,10 @@ typedef struct _LIKE_QUERY {
    (WBEM_FLAG_PROTOTYPE). */
 HRESULT ReadLikeQuery(LPCWSTR language, LPCWSTR text, LONG flags, LIKE_QUERY **query, BSTR *forTheService);
 void    ReleaseLikeQuery(LIKE_QUERY *query);
+/* One without a condition, whose answers are filters; NULL: no memory. */
+LIKE_QUERY *NewQueryForFilters(void);
+/* "SELECT Name, Handle ...", and not "SELECT *" or anything else. */
+BOOL    AsksForSome(LPCWSTR text);
 
 /* exwbem_condition.c */
 BOOL    IsAnswer(const LIKE_QUERY *query, WBEM_OBJECT *object);

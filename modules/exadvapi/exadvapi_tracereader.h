@@ -16,6 +16,10 @@
  *                             from registration handles to GUIDs, from
  *                             Windows 2000's WMI service
  *
+ * and with the control of the sessions: exadvapi_tracestart.c (StartTrace,
+ * EnableTrace), exadvapi_etw.c (ControlTrace, QueryAllTraces) and
+ * exadvapi_tracefiles.c (a session's several files).
+ *
  * WHY A READER OF OUR OWN
  * -----------------------
  * Windows 2000's advapi32 has OpenTrace, ProcessTrace and CloseTrace, but its
@@ -102,6 +106,8 @@ typedef struct _EXTR_LOGFILE_HEADER {
 } EXTR_LOGFILE_HEADER;
 
 #define EXTR_MODE_FILE_CIRCULAR             0x00000002u
+#define EXTR_MODE_FILE_APPEND               0x00000004u
+#define EXTR_MODE_FILE_NEWFILE              0x00000008u  /* a file with the next number when one is full */
 #define EXTR_MODE_FILE_PREALLOCATE          0x00000020u
 #define EXTR_MODE_REAL_TIME                 0x00000100u
 #define EXTR_MODE_PRIVATE_LOGGER            0x00000800u
@@ -134,6 +140,38 @@ struct _EXTR_LOGFILE {
     ULONG     IsKernelTrace;
     PVOID     Context;
 };
+
+/* EVENT_TRACE_PROPERTIES: a session. Its two names stand behind it, where the last two
+   fields say. */
+typedef struct _EXTR_SESSION_PROPERTIES {
+    ULONG     WnodeBufferSize;              /* the names with it                         */
+    ULONG     ProviderId;
+    ULONGLONG LoggerHandle;                 /* its low word is the logger's id           */
+    ULONGLONG TimeStamp;
+    EXTR_GUID Guid;
+    ULONG     ClockType;                    /* EXTR_CLOCK_xxx                            */
+    ULONG     WnodeFlags;
+    ULONG     BufferSizeInKilobytes;
+    ULONG     MinimumBuffers;
+    ULONG     MaximumBuffers;
+    ULONG     MaximumFileSize;              /* megabytes                                 */
+    ULONG     LogFileMode;                  /* EXTR_MODE_xxx                             */
+    ULONG     FlushTimer;
+    ULONG     EnableFlags;
+    LONG      AgeLimit;
+    ULONG     NumberOfBuffers;
+    ULONG     FreeBuffers;
+    ULONG     EventsLost;
+    ULONG     BuffersWritten;
+    ULONG     LogBuffersLost;
+    ULONG     RealTimeBuffersLost;
+    HANDLE    LoggerThreadId;
+    ULONG     LogFileNameOffset;
+    ULONG     LoggerNameOffset;
+    ULONG     Padding;
+} EXTR_SESSION_PROPERTIES;
+
+#define EXTR_WNODE_TRACED_GUID              0x00020000u /* of WnodeFlags: UPDATE is refused without it */
 
 /*----------------------------------------------------------------------------
  * A trace buffer (Windows 2000's and Windows XP's kernel: WMI_BUFFER_HEADER),
@@ -227,6 +265,7 @@ typedef struct _EXTR_TRACE {
  *----------------------------------------------------------------------------*/
 #define EXTR_ERROR_SUCCESS                  0u
 #define EXTR_ERROR_PATH_NOT_FOUND           3u
+#define EXTR_ERROR_ACCESS_DENIED            5u
 #define EXTR_ERROR_INVALID_HANDLE           6u
 #define EXTR_ERROR_BAD_FORMAT               11u
 #define EXTR_ERROR_INVALID_DATA             13u
@@ -236,6 +275,7 @@ typedef struct _EXTR_TRACE {
 #define EXTR_ERROR_INVALID_NAME             123u
 #define EXTR_ERROR_BAD_PATHNAME             161u
 #define EXTR_ERROR_BUSY                     170u
+#define EXTR_ERROR_ALREADY_EXISTS           183u
 #define EXTR_ERROR_CANCELLED                1223u
 #define EXTR_ERROR_FILE_CORRUPT             1392u
 #define EXTR_ERROR_INVALID_TIME             1901u
@@ -290,7 +330,44 @@ ULONG ExtrReadFileHeader(EXTR_TRACE *trace, EXTR_LOGFILE *logfile, BOOL keepOpen
 #define EXTR_ALIAS_WMI_CLOSE_BLOCK          (EXTR_FIRST_ALIAS_ORDINAL + 9)
 #define EXTR_ALIAS_TRACE_EVENT              (EXTR_FIRST_ALIAS_ORDINAL + 10)
 #define EXTR_ALIAS_TRACE_EVENT_INSTANCE     (EXTR_FIRST_ALIAS_ORDINAL + 11)
+#define EXTR_ALIAS_QUERY_ALL_TRACES_W       (EXTR_FIRST_ALIAS_ORDINAL + 12)
+#define EXTR_ALIAS_QUERY_ALL_TRACES_A       (EXTR_FIRST_ALIAS_ORDINAL + 13)
+#define EXTR_ALIAS_START_TRACE_W            (EXTR_FIRST_ALIAS_ORDINAL + 14)
+#define EXTR_ALIAS_START_TRACE_A            (EXTR_FIRST_ALIAS_ORDINAL + 15)
+#define EXTR_ALIAS_ENABLE_TRACE             (EXTR_FIRST_ALIAS_ORDINAL + 16)
 FARPROC ExtrNativeRoutine(ULONG aliasOrdinal, const char *name, FARPROC ownRoutine);
+
+/* EVENT_TRACE_CONTROL_xxx, and Windows 2000's own ControlTraceW, which knows the first three. */
+#define EXTR_CONTROL_QUERY                  0u
+#define EXTR_CONTROL_STOP                   1u
+#define EXTR_CONTROL_UPDATE                 2u
+#define EXTR_CONTROL_FLUSH                  3u
+ULONG ExtrNativeControlTraceW(ULONGLONG sessionHandle, LPCWSTR sessionName, EXTR_SESSION_PROPERTIES *session, ULONG controlCode);
+
+/*----------------------------------------------------------------------------
+ * exadvapi_tracestart.c: the kernel's own session has a name and a GUID that
+ * belong together. A session with one of them gets the other, and FALSE says
+ * that it has the GUID and another name.
+ *----------------------------------------------------------------------------*/
+BOOL ExtrMatchKernelLogger(EXTR_SESSION_PROPERTIES *session, BOOL hasItsName, BOOL hasAnotherName);
+BOOL ExtrIsKernelLoggerW(LPCWSTR sessionName);
+BOOL ExtrIsKernelLoggerA(LPCSTR sessionName);
+extern const EXTR_GUID kExtrSystemTraceControlGuid;
+/* No session has such a name, and Windows 2000's ControlTrace has no room for it. */
+BOOL ExtrIsNameTooLong(BOOL unicode, const void *sessionName);
+/* A handle can be one of the kernel's session, one inside a program, or none at all. */
+BOOL ExtrIsHandle(ULONGLONG sessionHandle);
+BOOL ExtrIsOfPrivateSession(ULONGLONG sessionHandle);
+/* UPDATE. */
+ULONG ExtrUpdateSession(BOOL unicode, ULONGLONG sessionHandle, const void *sessionName, EXTR_SESSION_PROPERTIES *session);
+/* STOP for a session with several files: whether it is one, and the whole call. */
+BOOL  ExtrHasSeveralFiles(BOOL unicode, ULONGLONG sessionHandle, const void *sessionName);
+ULONG ExtrStopSeveralFiles(BOOL unicode, ULONGLONG sessionHandle, const void *sessionName, EXTR_SESSION_PROPERTIES *session);
+
+/*----------------------------------------------------------------------------
+ * exadvapi_tracefiles.c: `session` as it was when the file was finished.
+ *----------------------------------------------------------------------------*/
+void ExTraceCompleteHeader(LPCWSTR file, const EXTR_SESSION_PROPERTIES *session);
 
 /*----------------------------------------------------------------------------
  * exadvapi_traceguids.c

@@ -14,7 +14,6 @@
 #include "xpwmiclassestest_decoupled.h"
 
 #define CLSCTX_INPROC_SERVER_           1u
-#define WBEM_E_INVALID_NAMESPACE_       0x8004100Eu
 #define WBEM_E_PROVIDER_LOAD_FAILURE_   0x80041013u
 #define RPC_SERVER_UNAVAILABLE_         ((HRESULT)0x800706BAL)
 #define RPC_CALL_FAILED_                ((HRESULT)0x800706BEL)
@@ -558,7 +557,7 @@ static void CheckRegistrar(void)
     Same("no name", (DWORD)TryToRegister(registrar, TEST_NAMESPACE, NULL, provider), (DWORD)WBEM_E_INVALID_PARAMETER_);
     Same("no provider", (DWORD)TryToRegister(registrar, TEST_NAMESPACE, ITEMS_PROVIDER, NULL), (DWORD)WBEM_E_INVALID_PARAMETER_);
     Same("nothing to take back", (DWORD)registrar->Methods->UnRegister(registrar), (DWORD)WBEM_E_NOT_REGISTERED_);
-    Same("a namespace there is not", (DWORD)TryToRegister(registrar, L"root\\XPWMICNothing", ITEMS_PROVIDER, provider), WBEM_E_INVALID_NAMESPACE_);
+    Same("a namespace there is not", (DWORD)TryToRegister(registrar, L"root\\XPWMICNothing", ITEMS_PROVIDER, provider), (DWORD)WBEM_E_INVALID_NAMESPACE_);
     Same("a name nobody knows", (DWORD)TryToRegister(registrar, TEST_NAMESPACE, L"XPWMICNothing", provider), (DWORD)WBEM_E_PROVIDER_NOT_FOUND_);
     /* Windows XP's service forgets this answer when nobody has registered for the name so far */
     result = TryToRegister(registrar, TEST_NAMESPACE, ITEMS_PROVIDER, (COM_UNKNOWN *)registrar);

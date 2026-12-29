@@ -261,7 +261,8 @@ cp -f "$B/wmicookr.dll" "$DIST/wbem/"
 # With Windows' line ends: for Windows 2000's compiler a line without any character
 # before its end is the end of the file.
 cp -f "$B/ExWmiPrv.exe" "$DIST/wbem/"
-for class_file in xpdrivers xpdrivers-remove xptrace xptrace-remove xpdecoupled xpdecoupled-remove xpservices xpservices-remove; do
+for class_file in xpdrivers xpdrivers-remove xptrace xptrace-remove xpdecoupled xpdecoupled-remove xpservices xpservices-remove \
+                  xpproviders xpproviders-remove; do
     sed 's/$/\r/' ../modules/exwmiprv/$class_file.mof > "$DIST/wbem/$class_file.mof"
 done
 echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"

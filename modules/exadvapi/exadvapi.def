@@ -86,7 +86,8 @@ EXPORTS
     TraceEventInstance=ExAdvapiTraceEventInstance
     ; --- the control of trace sessions with Windows XP's flush
     ;     (exadvapi_etw.c; the augmented advapi32 repoints ControlTraceW / A
-    ;     here, its originals at ordinals 1180 and 1181) ---
+    ;     and QueryAllTracesW / A here, its originals at ordinals 1180, 1181,
+    ;     1192 and 1193) ---
     ControlTraceW=ExAdvapiControlTraceW
     ControlTraceA=ExAdvapiControlTraceA
     QueryTraceW=ExAdvapiQueryTraceW
@@ -97,6 +98,14 @@ EXPORTS
     UpdateTraceA=ExAdvapiUpdateTraceA
     FlushTraceW=ExAdvapiFlushTraceW
     FlushTraceA=ExAdvapiFlushTraceA
+    QueryAllTracesW=ExAdvapiQueryAllTracesW
+    QueryAllTracesA=ExAdvapiQueryAllTracesA
+    ; --- the beginning of trace sessions as Windows XP does it
+    ;     (exadvapi_tracestart.c; the augmented advapi32 repoints all three
+    ;     here, its originals at ordinals 1194..1196)
+    StartTraceW=ExAdvapiStartTraceW
+    StartTraceA=ExAdvapiStartTraceA
+    EnableTrace=ExAdvapiEnableTrace
     ; --- Windows XP's reader of trace files and live sessions
     ;     (exadvapi_tracereader.h; the augmented advapi32 repoints the first
     ;     six here) ---

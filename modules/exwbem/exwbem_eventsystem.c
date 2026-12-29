@@ -1,7 +1,9 @@
 /*===========================================================================
-  exwbem_eventsystem.c -- queries with Windows XP's LIKE in WMI's event system, inside the
-                          service: permanent subscriptions, events that are counted, and
-                          what programs on other computers ask.
+  exwbem_eventsystem.c -- in between the filters of WMI's event system and their events,
+                          inside the service: queries with Windows XP's LIKE, also those of
+                          permanent subscriptions, of events that are counted and of
+                          programs on other computers; filters for the events of another
+                          namespace; events with their time.
 
   WHY
   ---
@@ -9,6 +11,8 @@
   permanent subscription is asked by nobody: its __EventFilter lies in WMI's database, and
   the event system of the service (wbemess.dll) goes by the query in it. Windows 2000's
   refuses one with LIKE. The same is true of "GROUP WITHIN": there the event system counts.
+  Two things more that Windows XP's events and filters have can only be done here: an event's
+  TIME_CREATED (exwbem_eventtime.c), and a filter's EventNamespace (exwbem_farevents.c).
 
   WHAT WINDOWS 2000 DOES (wbemess.dll 1.50.1085.100, read with its symbols)
   --------------------------------------------------------------------------
@@ -30,29 +34,41 @@
       that meets the query meets that one, and what Windows XP refuses is still refused.
       (wbemess.dll's imports of the parser, and of the conditions that are made from a text.)
     - GetCoveringQuery gives that text, and the query with LIKE is kept with the filter.
-    - NonFilterIndicate passes on the events that meet it.
+      For the events of another namespace it gives one that no event meets.
+    - NonFilterIndicate passes on the events that meet the query with LIKE, and to a filter
+      that asks for all properties ("SELECT *") events with their time.
   The methods are changed in the tables of the two classes. A table is recognised by what its
   methods call, by the names of wbemcomn.dll's functions; unless there are exactly two, nothing
   is changed, and LIKE stays unknown there.
 ===========================================================================*/
 #include "exwbem_query.h"
+#include "exwbem_eventsystem.h"
+#include "exwbem_subscription.h"
 
 __declspec(dllimport) void    WINAPI InitializeCriticalSection(PVOID section);
 __declspec(dllimport) void    WINAPI EnterCriticalSection(PVOID section);
 __declspec(dllimport) void    WINAPI LeaveCriticalSection(PVOID section);
+__declspec(dllimport) BSTR    WINAPI SysAllocString(LPCWSTR text);
 __declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
 __declspec(dllimport) PVOID   WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 __declspec(dllimport) INT     WINAPI lstrlenW(LPCWSTR text);
 __declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID address, SIZE_T bytes, DWORD protection, PDWORD before);
 __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *value, LONG newValue);
+__declspec(dllimport) DWORD   WINAPI TlsAlloc(void);
+__declspec(dllimport) BOOL    WINAPI TlsSetValue(DWORD slot, PVOID value);
+__declspec(dllimport) PVOID   WINAPI TlsGetValue(DWORD slot);
 
 #define THISCALL                __attribute__((thiscall))       /* a C++ method: the object in ECX */
 #define PARSERS_LIBRARY         "wbemcomn.dll"
+#define NO_SLOT                 0xFFFFFFFFu                     /* TLS_OUT_OF_INDEXES */
 
 /*---------------------------------------------------------------------------
   Queries for the event system.
 ---------------------------------------------------------------------------*/
+
+/* A query no event meets: there is no namespace without a name. */
+static const WCHAR kNoEvents[] = L"SELECT * FROM __NamespaceCreationEvent WHERE TargetNamespace.Name = \"\"";
 
 /* What stands for a query with LIKE; S_FALSE_: there is none in it. */
 static HRESULT QueryWithoutLike(LPCWSTR text, LIKE_QUERY **query, BSTR *forTheService)
@@ -84,16 +100,19 @@ typedef struct _CHANGED_SOURCE {
     struct _CHANGED_SOURCE *Next;
 } CHANGED_SOURCE;
 
-/* A filter whose query has LIKE. */
-typedef struct _LIKE_FILTER {
+/* What is known of a filter that has been switched on. */
+typedef struct _FILTER_NOTE {
     PVOID                Filter;
-    LIKE_QUERY          *Query;
-    struct _LIKE_FILTER *Next;
-} LIKE_FILTER;
+    LIKE_QUERY          *Query;                                 /* NULL: one without LIKE */
+    BOOL                 WantsAll;                              /* "SELECT *": the others' properties are taken out
+                                                                   by their places in the class behind this module */
+    struct _FILTER_NOTE *Next;
+} FILTER_NOTE;
 
-static DWORD                    g_lock[6];                      /* CRITICAL_SECTION: the two lists */
-static CHANGED_SOURCE          *g_sources;
-static LIKE_FILTER * volatile   g_filters;
+static DWORD           g_lock[6];                               /* CRITICAL_SECTION: the two lists */
+static CHANGED_SOURCE *g_sources;
+static FILTER_NOTE    *g_filters;
+static DWORD           g_switchingOnSlot = NO_SLOT;             /* a thread's: not NULL while it is in GetCoveringQuery */
 
 /*---------------------------------------------------------------------------
   The parser.
@@ -134,19 +153,34 @@ static void ForgetSource(PVOID parser)
     ExwbemFree(source);
 }
 
+/* What the service is to read for a filter's or a program's text, the caller's to free;
+   S_FALSE_: the text as it is. A filter that waits for the events of another namespace is
+   looked at with its real query when it is written, and with one no event meets when it is
+   switched on. */
+static HRESULT TextForTheService(LPCWSTR text, BSTR *forTheService)
+{
+    DWORD begin, length, queryBegin;
+    BOOL isFar = ExwbemSplitFarQuery(text, &begin, &length, &queryBegin);
+    LPCWSTR own = !isFar ? text : TlsGetValue(g_switchingOnSlot) != NULL ? kNoEvents : text + queryBegin;
+    LIKE_QUERY *query;
+    HRESULT result = QueryWithoutLike(own, &query, forTheService);
+    if (result == S_OK_) ReleaseLikeQuery(query);               /* the filter has its own (GetCoveringQuery) */
+    if (result != S_FALSE_ || !isFar) return result;
+    *forTheService = SysAllocString(own);
+    return *forTheService != NULL ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
+}
+
 /* What the parser is to read. Without memory it gets the query as it is, and refuses it. */
 static TEXT_SOURCE *SourceFor(PVOID parser, TEXT_SOURCE *source)
 {
     WCHAR *text = TextOfSource(source);
     CHANGED_SOURCE *changed;
-    LIKE_QUERY *query;
     BSTR forTheService;
     HRESULT result;
     if (text == NULL) return source;
-    result = QueryWithoutLike(text, &query, &forTheService);
+    result = TextForTheService(text, &forTheService);
     ExwbemFree(text);
     if (result != S_OK_) return source;
-    ReleaseLikeQuery(query);                                    /* the filter has its own (GetCoveringQuery) */
     changed = (CHANGED_SOURCE *)ExwbemAllocate(sizeof(*changed));
     if (changed == NULL) {
         SysFreeString(forTheService);
@@ -194,9 +228,10 @@ static HRESULT THISCALL MakeTree(PVOID tree, PVOID classes, LPCWSTR text)
 ---------------------------------------------------------------------------*/
 
 /* The places of the methods in the table of a filter's class (CEventSink's part of it). */
-enum { FILTER_DESTRUCTOR = 5, FILTER_GET_COVERING_QUERY = 8, FILTER_GET_READY_TO_FILTER = 11, FILTER_NON_FILTER_INDICATE = 16,
-       FILTER_METHODS };
+enum { FILTER_ADD_REF = 1, FILTER_RELEASE = 2, FILTER_DESTRUCTOR = 5, FILTER_GET_COVERING_QUERY = 8, FILTER_GET_READY_TO_FILTER = 11,
+       FILTER_NON_FILTER_INDICATE = 16, FILTER_METHODS };
 
+typedef ULONG   (WINAPI   *COUNT_FILTER)(PVOID filter);
 typedef PVOID   (THISCALL *END_FILTER)(PVOID filter, DWORD flags);
 typedef HRESULT (THISCALL *GET_COVERING_QUERY)(PVOID filter, WCHAR **language, WCHAR **text, BOOL *isExact, PVOID *expression);
 typedef HRESULT (WINAPI   *NON_FILTER_INDICATE)(PVOID filter, LONG count, WBEM_OBJECT **events);
@@ -212,75 +247,94 @@ static FILTER_CLASS g_classes[2];
 
 static const FILTER_CLASS *ClassOf(PVOID filter) { return &g_classes[*(PVOID **)filter == g_classes[1].Table]; }
 
-/* `query`: what the filter is asked for from now on, with its reference; NULL: nothing with
-   LIKE. FALSE: no memory, and the reference is still the caller's. */
-static BOOL NoteFilter(PVOID filter, LIKE_QUERY *query)
+/* `query`: what the filter is asked for from now on, with its reference, or NULL. FALSE: no
+   memory, and the reference is still the caller's. */
+static BOOL NoteFilter(PVOID filter, LIKE_QUERY *query, BOOL wantsAll)
 {
-    LIKE_FILTER **place, *noted, *added = query != NULL ? (LIKE_FILTER *)ExwbemAllocate(sizeof(*added)) : NULL;
-    if (query != NULL && added == NULL) return FALSE;
+    FILTER_NOTE *note;
+    LIKE_QUERY *old = NULL;
     EnterCriticalSection(g_lock);
-    for (place = (LIKE_FILTER **)&g_filters; *place != NULL && (*place)->Filter != filter; place = &(*place)->Next) { }
-    noted = *place;
-    if (noted != NULL) *place = noted->Next;
-    if (added != NULL) {
-        added->Filter = filter;
-        added->Query = query;
-        added->Next = g_filters;
-        g_filters = added;
+    for (note = g_filters; note != NULL && note->Filter != filter; note = note->Next) { }
+    if (note != NULL) old = note->Query;
+    else if ((note = (FILTER_NOTE *)ExwbemAllocate(sizeof(*note))) != NULL) {
+        note->Filter = filter;
+        note->Next = g_filters;
+        g_filters = note;
+    }
+    if (note != NULL) {
+        note->Query = query;
+        note->WantsAll = wantsAll;
     }
     LeaveCriticalSection(g_lock);
-    if (noted != NULL) {
-        ReleaseLikeQuery(noted->Query);
-        ExwbemFree(noted);
-    }
-    return TRUE;
+    if (old != NULL) ReleaseLikeQuery(old);
+    return note != NULL;
 }
 
-/* The filter's query with LIKE, with a reference; NULL when there is none in it. */
-static LIKE_QUERY *QueryOf(PVOID filter)
+static void ForgetFilter(PVOID filter)
 {
-    LIKE_FILTER *noted;
-    LIKE_QUERY *query = NULL;
-    if (g_filters == NULL) return NULL;                         /* on most computers */
+    FILTER_NOTE **place, *note;
     EnterCriticalSection(g_lock);
-    for (noted = g_filters; noted != NULL && noted->Filter != filter; noted = noted->Next) { }
-    if (noted != NULL) {
-        query = noted->Query;
+    for (place = &g_filters; *place != NULL && (*place)->Filter != filter; place = &(*place)->Next) { }
+    note = *place;
+    if (note != NULL) *place = note->Next;
+    LeaveCriticalSection(g_lock);
+    if (note == NULL) return;
+    if (note->Query != NULL) ReleaseLikeQuery(note->Query);
+    ExwbemFree(note);
+}
+
+/* The filter's query with LIKE, with a reference, or NULL. */
+static LIKE_QUERY *QueryOf(PVOID filter, BOOL *wantsAll)
+{
+    FILTER_NOTE *note;
+    LIKE_QUERY *query = NULL;
+    EnterCriticalSection(g_lock);
+    for (note = g_filters; note != NULL && note->Filter != filter; note = note->Next) { }
+    *wantsAll = note != NULL && note->WantsAll;
+    if (note != NULL && note->Query != NULL) {
+        query = note->Query;
         InterlockedIncrement(&query->References);
     }
     LeaveCriticalSection(g_lock);
     return query;
 }
 
-/* `text` (Windows 2000's memory) becomes the query without LIKE. */
+/* A text of the event system's (Windows 2000's memory) becomes another one. */
+static BOOL ReplaceText(WCHAR **text, LPCWSTR by)
+{
+    DWORD bytes = ((DWORD)lstrlenW(by) + 1) * sizeof(WCHAR), index;
+    WCHAR *changed = (WCHAR *)g_allocate(bytes);
+    if (changed == NULL) return FALSE;
+    for (index = 0; index < bytes / sizeof(WCHAR); index++) changed[index] = by[index];
+    g_free(*text);
+    *text = changed;
+    return TRUE;
+}
+
+/* `text` becomes what the event system is to work with, and what is behind it is noted. */
 static HRESULT ChangeText(PVOID filter, WCHAR **text)
 {
     LIKE_QUERY *query = NULL;
     BSTR forTheService = NULL;
-    WCHAR *changed = NULL;
-    HRESULT result = QueryWithoutLike(*text, &query, &forTheService);
-    if (result == S_OK_) {
-        SIZE_T bytes = ((SIZE_T)lstrlenW(forTheService) + 1) * sizeof(WCHAR), index;
-        changed = (WCHAR *)g_allocate(bytes);
-        if (changed != NULL) for (index = 0; index < bytes / sizeof(WCHAR); index++) changed[index] = forTheService[index];
-        SysFreeString(forTheService);
-        if (changed == NULL) result = WBEM_E_OUT_OF_MEMORY_;
-    }
-    if (!EXWMI_FAILED(result) && NoteFilter(filter, query)) {
-        if (changed != NULL) {
-            g_free(*text);
-            *text = changed;
-        }
-        return S_OK_;
-    }
+    HRESULT result = ExwbemListenFar(filter, *text);
+    if (EXWMI_FAILED(result)) return result;
+    if (result == S_OK_)                                        /* its events have their time and have met the query when they come */
+        return ReplaceText(text, kNoEvents) && NoteFilter(filter, NULL, FALSE) ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
+    result = QueryWithoutLike(*text, &query, &forTheService);
+    if (EXWMI_FAILED(result)) return result;
+    if (result == S_OK_ && !ReplaceText(text, forTheService)) result = WBEM_E_OUT_OF_MEMORY_;
+    SysFreeString(forTheService);
+    if (!EXWMI_FAILED(result) && NoteFilter(filter, query, !AsksForSome(*text))) return S_OK_;
     if (query != NULL) ReleaseLikeQuery(query);
-    if (changed != NULL) g_free(changed);
     return WBEM_E_OUT_OF_MEMORY_;
 }
 
 static HRESULT THISCALL GetCoveringQuery(PVOID filter, WCHAR **language, WCHAR **text, BOOL *isExact, PVOID *expression)
 {
-    HRESULT result = ClassOf(filter)->GetCoveringQuery(filter, language, text, isExact, expression);
+    HRESULT result;
+    TlsSetValue(g_switchingOnSlot, filter);
+    result = ClassOf(filter)->GetCoveringQuery(filter, language, text, isExact, expression);
+    TlsSetValue(g_switchingOnSlot, NULL);
     if (EXWMI_FAILED(result)) return result;
     result = ChangeText(filter, text);
     if (EXWMI_FAILED(result)) {                                 /* better no event than one that nobody has asked for */
@@ -299,28 +353,47 @@ static HRESULT THISCALL GetCoveringQuery(PVOID filter, WCHAR **language, WCHAR *
 static PVOID THISCALL EndFilter(PVOID filter, DWORD flags)
 {
     const FILTER_CLASS *class = ClassOf(filter);
-    NoteFilter(filter, NULL);
+    ExwbemForgetFarFilter(filter);
+    ForgetFilter(filter);
     return class->End(filter, flags);
 }
 
+/* Every event with its time, for a filter that wants all properties; those that meet the
+   query with LIKE go on. */
 static HRESULT WINAPI NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **events)
 {
-    LIKE_QUERY *query = count > 0 ? QueryOf(filter) : NULL;
+    BOOL wantsAll = FALSE;
+    LIKE_QUERY *query = count > 0 ? QueryOf(filter, &wantsAll) : NULL;
     WBEM_OBJECT **answers;
     HRESULT result = S_OK_;
     LONG index, found = 0;
-    if (query == NULL) return ClassOf(filter)->NonFilterIndicate(filter, count, events);
+    if (query == NULL && !wantsAll) return ClassOf(filter)->NonFilterIndicate(filter, count, events);
     answers = (WBEM_OBJECT **)ExwbemAllocate((SIZE_T)count * sizeof(*answers));
     if (answers != NULL) {
-        for (index = 0; index < count; index++) if (IsAnswer(query, events[index])) answers[found++] = events[index];
+        for (index = 0; index < count; index++) {
+            WBEM_OBJECT *event = events[index];
+            if (wantsAll) event = ExwbemTimeEvent(filter, event);
+            else event->Methods->AddRef(event);
+            if (query == NULL) answers[found++] = event;
+            else {
+                if (IsAnswer(query, event)) answers[found++] = SelectAsked(query, event);
+                event->Methods->Release(event);
+            }
+        }
         if (found != 0) result = ClassOf(filter)->NonFilterIndicate(filter, found, answers);
+        for (index = 0; index < found; index++) answers[index]->Methods->Release(answers[index]);
         ExwbemFree(answers);
     } else {
         result = WBEM_E_OUT_OF_MEMORY_;
     }
-    ReleaseLikeQuery(query);
+    if (query != NULL) ReleaseLikeQuery(query);
     return result;
 }
+
+/* For exwbem_farevents.c. A count that was zero belongs to a filter whose end has begun. */
+BOOL    ExwbemHoldFilter(PVOID filter)  { return ((COUNT_FILTER)(*(PVOID **)filter)[FILTER_ADD_REF])(filter) > 1; }
+void    ExwbemLetFilterGo(PVOID filter) { ((COUNT_FILTER)(*(PVOID **)filter)[FILTER_RELEASE])(filter); }
+HRESULT ExwbemGiveToFilter(PVOID filter, LONG count, WBEM_OBJECT **events) { return ClassOf(filter)->NonFilterIndicate(filter, count, events); }
 
 /*---------------------------------------------------------------------------
   The tables of the two classes.
@@ -436,7 +509,9 @@ static void GetInBetween(void *argument)
     g_allocate = (PVOID (__cdecl *)(DWORD))GetProcAddress(library, "?WbemMemAlloc@CWin32DefaultArena@@SAPAXK@Z");
     g_free = (BOOL (__cdecl *)(PVOID))GetProcAddress(library, "?WbemMemFree@CWin32DefaultArena@@SAHPAX@Z");
     g_endExpression = (void (THISCALL *)(PVOID))GetProcAddress(library, "??1QL_LEVEL_1_RPN_EXPRESSION@@QAE@XZ");
-    if (g_allocate == NULL || g_free == NULL || g_endExpression == NULL || !FindParts(&system) || FindClasses(&system) != 2) return;
+    g_switchingOnSlot = TlsAlloc();
+    if (g_allocate == NULL || g_free == NULL || g_endExpression == NULL || g_switchingOnSlot == NO_SLOT || !FindParts(&system) ||
+        FindClasses(&system) != 2) return;
     /* First the filters: the parser must not take a query nobody looks after. */
     if (!ChangeClass(&g_classes[0]) || !ChangeClass(&g_classes[1])) return;
     if (!ExCoreRedirectImport(module, PARSERS_LIBRARY, "??1QL1_Parser@@UAE@XZ", EndParser, (PVOID *)&g_endParser)) return;
@@ -449,6 +524,8 @@ void ExwbemPrepareEventSystem(HMODULE module)
     static LONG isDone;
     if (InterlockedExchange(&isDone, TRUE)) return;
     InitializeCriticalSection(g_lock);
+    ExwbemPrepareFarEvents();
+    ExwbemPrepareEventTime();
     /* From now on each has pointers into the other. */
     ExCorePinModuleForProcessLifetime(module);
     ExCorePinModuleForProcessLifetime(g_module);

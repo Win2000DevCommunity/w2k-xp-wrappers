@@ -25,10 +25,11 @@
   compiles the files of that list, Windows 2000's first. Compiling twice changes
   nothing, so whatever stopped the program, it can simply run again. A file that
   cannot be compiled does not keep the others from it.
-    Four files are ExWrapper's own: xpdrivers.mof, the classes of root\wmi for what
+    Five files are ExWrapper's own: xpdrivers.mof, the classes of root\wmi for what
   ExNtos.sys has added to Windows 2000's drivers, xptrace.mof, those of the events in
-  trace files, xpdecoupled.mof, where programs register providers of their own, and
-  xpservices.mof, the classes of root\cimv2 for the events of the service controller.
+  trace files, xpdecoupled.mof, where programs register providers of their own,
+  xpservices.mof, the classes of root\cimv2 for the events of the service controller,
+  and xpproviders.mof, those about the providers WMI has loaded.
   Windows 2000's descriptions of its drivers' data and events
   are a resource of wmicore.dll, which WMI's provider for drivers reads into its
   database when that has none of it yet. It must have done so before our files are
@@ -39,8 +40,8 @@
   -----------
     * our files are taken off the list, and those wmic.exe has entered there;
     * the registrations of our providers go: the instances of __Win32Provider
-      whose class is one of ours, and what is registered for them (Windows 2000's
-      compiler can delete classes, not instances);
+      whose class is one of this program's or ExWbem.dll's, and what is registered for
+      them (Windows 2000's compiler can delete classes, not instances);
     * remove.mof, which the same tool writes, deletes the classes Windows 2000
       does not have;
     * the consumers that run a script and send a message are served by programs of
@@ -49,7 +50,8 @@
       stay; when nobody does, they go the same way, with remove-consumers.mof;
     * Windows 2000's own cimwin32.mof and cimwin32.mfl are compiled: the classes
       that had changed are Windows 2000's again;
-    * xpservices-remove.mof deletes the classes of the service controller's events,
+    * xpproviders-remove.mof deletes the classes about loaded providers,
+      xpservices-remove.mof the classes of the service controller's events,
       xpdecoupled-remove.mof the class for programs' own providers;
     * xptrace-remove.mof and xpdrivers-remove.mof delete the drivers' classes, and
       WMI's note that it has read Windows 2000's descriptions of them goes: it reads
@@ -97,7 +99,7 @@ static const WCHAR kAutorecoverList[] =     L"Autorecover MOFs";
 static const WCHAR kClassFilesValue[] =     L"ClassFiles";
 static const WCHAR kDriverClassFile[] =     L"xpdrivers.mof";           /* the first of the files for root\wmi */
 static const LPCWSTR kOwnRemovalFiles[] = {
-    L"xpservices-remove.mof", L"xpdecoupled-remove.mof", L"xptrace-remove.mof", L"xpdrivers-remove.mof"
+    L"xpproviders-remove.mof", L"xpservices-remove.mof", L"xpdecoupled-remove.mof", L"xptrace-remove.mof", L"xpdrivers-remove.mof"
 };
 static const WCHAR kRemovalFile[] =         L"remove.mof";
 static const WCHAR kConsumerRemovalFile[] = L"remove-consumers.mof";
@@ -245,6 +247,13 @@ BOOL IsOurProvider(LPCWSTR classText)
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, keyName, 0, KEY_QUERY_VALUE_, &key) != 0) return FALSE;
     RegCloseKey(key);
     return TRUE;
+}
+
+/* ... and the one that is not in this program but in the service itself (ExWbem.dll,
+   exwbem_aboutproviders.c). */
+static BOOL IsExWrappersProvider(LPCWSTR classText)
+{
+    return IsOurProvider(classText) || (classText != NULL && ExWmiSameName(classText, L"{7F598975-37E0-4A67-A992-116680F0CEDA}"));
 }
 
 static HRESULT FindProviders(WBEM_SERVICES *services, PROVIDER_CHOICE isChosen, FOUND_PATHS *ours)
@@ -611,7 +620,7 @@ HRESULT UnregisterClasses(void)
     step = OpenCompiler(&compiler);
     if (EXWMI_FAILED(step)) return step;
     if (!AreWindowsConsumersUsed()) result = RemoveFromDatabase(compiler, IsWindowsConsumer, kConsumerRemovalFile);
-    step = RemoveFromDatabase(compiler, IsOurProvider, kRemovalFile);
+    step = RemoveFromDatabase(compiler, IsExWrappersProvider, kRemovalFile);
     if (EXWMI_FAILED(step)) result = step;
     /* Without Windows XP's files Windows 2000's classes have not changed. */
     hasXpClasses = ClassFolder(path) && Append(path, kRemovalFile) && GetFileAttributesW(path) != FILE_IS_MISSING;

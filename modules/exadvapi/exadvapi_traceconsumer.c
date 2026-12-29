@@ -350,49 +350,24 @@ static ULONG BuffersOfFile(HANDLE file, ULONG bufferSize)
     return (ULONG)kilobytes / (bufferSize >> 10);
 }
 
-/* EVENT_TRACE_PROPERTIES with room for the two names behind it. */
+/* A session's properties with room for the two names behind them. */
 #define SESSION_NAME_BYTES              0x800u
-typedef struct _SESSION_PROPERTIES {
-    ULONG     WnodeBufferSize;
-    ULONG     ProviderId;
-    ULONGLONG LoggerHandle;                 /* its low word is the logger's id           */
-    ULONGLONG TimeStamp;
-    EXTR_GUID Guid;
-    ULONG     ClockType;                    /* EXTR_CLOCK_xxx                            */
-    ULONG     WnodeFlags;
-    ULONG     BufferSizeInKilobytes;
-    ULONG     MinimumBuffers;
-    ULONG     MaximumBuffers;
-    ULONG     MaximumFileSize;
-    ULONG     LogFileMode;
-    ULONG     FlushTimer;
-    ULONG     EnableFlags;
-    LONG      AgeLimit;
-    ULONG     NumberOfBuffers;
-    ULONG     FreeBuffers;
-    ULONG     EventsLost;
-    ULONG     BuffersWritten;
-    ULONG     LogBuffersLost;
-    ULONG     RealTimeBuffersLost;
-    HANDLE    LoggerThreadId;
-    ULONG     LogFileNameOffset;
-    ULONG     LoggerNameOffset;
-    ULONG     Padding;
-    BYTE      Names[2 * SESSION_NAME_BYTES];
-} SESSION_PROPERTIES;
+typedef struct _NAMED_SESSION {
+    EXTR_SESSION_PROPERTIES Is;
+    BYTE                    Names[2 * SESSION_NAME_BYTES];
+} NAMED_SESSION;
 
 /* A session's present properties; the caller frees them. */
-static ULONG QuerySession(const WCHAR *loggerName, SESSION_PROPERTIES **properties)
+static ULONG QuerySession(const WCHAR *loggerName, EXTR_SESSION_PROPERTIES **properties)
 {
+    NAMED_SESSION *session = (NAMED_SESSION *)Allocate(sizeof(*session));
     ULONG error;
-    *properties = (SESSION_PROPERTIES *)Allocate(sizeof(**properties));
-    if (*properties == NULL) return EXTR_ERROR_OUTOFMEMORY;
-    (*properties)->WnodeBufferSize = sizeof(**properties);
-    error = ExAdvapiQueryTraceW(0, loggerName, *properties);
-    if (error != EXTR_ERROR_SUCCESS) {
-        Release(*properties);
-        *properties = NULL;
-    }
+    *properties = NULL;
+    if (session == NULL) return EXTR_ERROR_OUTOFMEMORY;
+    session->Is.WnodeBufferSize = sizeof(*session);
+    error = ExAdvapiQueryTraceW(0, loggerName, &session->Is);
+    if (error == EXTR_ERROR_SUCCESS) *properties = &session->Is;
+    else Release(session);
     return error;
 }
 
@@ -401,7 +376,7 @@ static ULONG BuffersWrittenSoFar(HANDLE file, const EXTR_LOGFILE_HEADER *header)
 {
     ULONG buffers = 0;
     if (header->LogFileMode & EXTR_MODE_FILE_PREALLOCATE) {     /* the file has its full size from the start */
-        SESSION_PROPERTIES *properties;
+        EXTR_SESSION_PROPERTIES *properties;
         if (header->LoggerName != NULL && QuerySession(header->LoggerName, &properties) == EXTR_ERROR_SUCCESS) {
             buffers = properties->BuffersWritten;
             Release(properties);
@@ -841,7 +816,7 @@ static BOOL AnySessionRuns(EXTR_TRACE *const *traces, ULONG count)
 {
     ULONG index;
     for (index = 0; index < count; index++) {
-        SESSION_PROPERTIES *properties;
+        EXTR_SESSION_PROPERTIES *properties;
         BOOL runs;
         if (QuerySession(traces[index]->Logfile.LoggerName, &properties) != EXTR_ERROR_SUCCESS) continue;
         runs = (properties->LogFileMode & EXTR_MODE_REAL_TIME) != 0;
@@ -940,10 +915,8 @@ static void CleanTrace(EXTR_TRACE *trace)
 /* A live session's properties into its trace, as LogfileHeader has them. */
 static ULONG DescribeSession(EXTR_TRACE *trace)
 {
-    static const EXTR_GUID kSystemTraceControlGuid =
-        { 0x9E814AAD, 0x3204, 0x11D2, { 0x9A, 0x82, 0x00, 0x60, 0x08, 0xA8, 0x69, 0x39 } };
     EXTR_LOGFILE *logfile = &trace->Logfile;
-    SESSION_PROPERTIES *properties;
+    EXTR_SESSION_PROPERTIES *properties;
     ULONG error;
     if (logfile->LoggerName == NULL) return EXTR_ERROR_INVALID_NAME;
     error = QuerySession(logfile->LoggerName, &properties);
@@ -951,7 +924,7 @@ static ULONG DescribeSession(EXTR_TRACE *trace)
     if ((properties->LogFileMode & EXTR_MODE_REAL_TIME) == 0) {
         error = EXTR_ERROR_WMI_INSTANCE_NOT_FOUND;
     } else {
-        logfile->IsKernelTrace = ExtrSameGuid(&properties->Guid, &kSystemTraceControlGuid);
+        logfile->IsKernelTrace = ExtrSameGuid(&properties->Guid, &kExtrSystemTraceControlGuid);
         logfile->LogfileHeader.Instance.LogInstanceGuid = properties->Guid;
         logfile->LogfileHeader.ReservedFlags = properties->ClockType;
         logfile->BufferSize = properties->BufferSizeInKilobytes << 10;

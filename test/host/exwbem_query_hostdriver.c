@@ -12,7 +12,8 @@
   numbers ("-": none). One line for an answer:
       OBJECT number class name=kind:type:value ...    "ok"
       QUERY flags text        "wrong" (the service is to say so), "memory", or the query for
-                              the service and whether it gives more than asked for
+                              the service, whether it gives some properties more than asked
+                              for, and whether it gives all
       ASK number              "1" when the object is an answer to the last QUERY, else "0"
       WITHOUT-MEMORY text     the query with each request for memory failing in turn: how
                               many there were
@@ -57,7 +58,7 @@ int main(void)
             free(own);                          /* nothing of it may be needed later */
             if (result == S_OK_) {
                 PrintHex(forTheService);
-                printf("\t%d\n", query != NULL ? query->Added != NULL : -1);
+                printf("\t%d\t%d\n", query != NULL ? query->Added != NULL : -1, query != NULL && query->HasAll);
                 SysFreeString(forTheService);
             } else {
                 puts(result == S_FALSE_ ? "wrong" : "memory");

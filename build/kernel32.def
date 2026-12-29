@@ -12,6 +12,7 @@ EXPORTS
     GetUserDefaultLangID@0
     GetSystemDefaultLangID@0
     CreateEventW@16
+    SetCurrentDirectoryW@4
     SetEvent@4
     TerminateProcess@8
     Sleep@4

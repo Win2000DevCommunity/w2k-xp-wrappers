@@ -49,6 +49,13 @@
   The service has none; the four methods with a query go through exwbem_query.c and
   exwbem_answers.c.
 
+  FILTERS OF PERMANENT SUBSCRIPTIONS
+  ----------------------------------
+  They have two properties more for a program of Windows XP's time than for the service:
+  whatever may bring filters or their class goes through exwbem_filterobjects.c, and so
+  does an instance on its way to the service. (One exception: an object that has been asked
+  for with a call result, IWbemCallResult, comes as the service has it.)
+
   THE PERFORMANCE CLASSES
   -----------------------
   A class or an instance that has been written, and a class that has been deleted,
@@ -129,6 +136,13 @@ static HRESULT WINAPI ServicesGetObject(WBEM_SERVICES *self, BSTR path, LONG fla
     result = CopyText(path, &copy);
     if (EXWMI_FAILED(result)) return result;
     result = generated->Methods->GetObject(generated, copy, flags, context, object, callResult);
+    if (EXWMI_SUCCEEDED(result) && object != NULL && *object != NULL && ExwbemNamesFilters(copy)) {
+        WBEM_OBJECT *services = (WBEM_OBJECT *)*object, *filter = ExwbemShowFilter(services);
+        if (filter != NULL) {
+            services->Methods->Release(services);
+            *object = filter;
+        }
+    }
     SysFreeString(copy);
     return result;
 }
@@ -142,25 +156,31 @@ static HRESULT WINAPI ServicesGetObject(WBEM_SERVICES *self, BSTR path, LONG fla
 #define TO_PASS(lastRule, last)       (lastRule == IS_SINK ? ExwbemHandOutSink(ExwbemProxyOf(self), last) : (PVOID)(last))
 #define PASSED(lastRule, passed, last, result) do { if (lastRule == IS_SINK) ExwbemSinkIsOut(passed, last, result); } while (0)
 
-/* PutClass, PutInstance and their asynchronous forms have no string. */
-#define NOBODY(what)                  ((void)0)
-#define METHOD_WITHOUT_A_STRING(method, lastType, lastRule, tell) \
+/* PutClass, PutInstance and their asynchronous forms have no string. `forService`: what is
+   written instead of the program's object. */
+#define NOBODY(what)                          ((void)0)
+#define AS_IT_IS(services, object, stored)    (S_OK_)
+#define METHOD_WITHOUT_A_STRING(method, lastType, lastRule, forService, tell) \
 static HRESULT WINAPI Services##method(WBEM_SERVICES *self, PVOID object, LONG flags, PVOID context, lastType last) \
 { \
     WBEM_SERVICES *generated = GeneratedOf(self); \
+    WBEM_OBJECT *stored = NULL; \
     HRESULT result; \
     PVOID passed; \
     if (generated == NULL) return RPC_E_DISCONNECTED_; \
+    result = forService(generated, (WBEM_OBJECT *)object, &stored); \
+    if (EXWMI_FAILED(result)) return result; \
     passed = TO_PASS(lastRule, last); \
-    result = generated->Methods->method(generated, object, flags, context, (lastType)passed); \
+    result = generated->Methods->method(generated, stored != NULL ? stored : object, flags, context, (lastType)passed); \
     PASSED(lastRule, passed, last, result); \
+    if (stored != NULL) stored->Methods->Release(stored); \
     if (EXWMI_SUCCEEDED(result)) tell(object); \
     return result; \
 }
-METHOD_WITHOUT_A_STRING(PutClass,               PVOID *, MAY_BE_NULL, ExwbemClassIsWritten)
-METHOD_WITHOUT_A_STRING(PutClassAsync,          PVOID,   IS_SINK,     NOBODY)
-METHOD_WITHOUT_A_STRING(PutInstance,            PVOID *, MAY_BE_NULL, ExwbemInstanceIsWritten)
-METHOD_WITHOUT_A_STRING(PutInstanceAsync,       PVOID,   IS_SINK,     NOBODY)
+METHOD_WITHOUT_A_STRING(PutClass,               PVOID *, MAY_BE_NULL, AS_IT_IS,           ExwbemClassIsWritten)
+METHOD_WITHOUT_A_STRING(PutClassAsync,          PVOID,   IS_SINK,     AS_IT_IS,           NOBODY)
+METHOD_WITHOUT_A_STRING(PutInstance,            PVOID *, MAY_BE_NULL, ExwbemStoredFilter, ExwbemInstanceIsWritten)
+METHOD_WITHOUT_A_STRING(PutInstanceAsync,       PVOID,   IS_SINK,     ExwbemStoredFilter, NOBODY)
 
 /* The methods with one string: a class or an object. */
 #define METHOD_WITH_ONE_STRING(method, lastType, lastRule, tell) \
@@ -181,15 +201,39 @@ static HRESULT WINAPI Services##method(WBEM_SERVICES *self, BSTR text, LONG flag
     SysFreeString(copy); \
     return result; \
 }
-METHOD_WITH_ONE_STRING(GetObjectAsync,          PVOID,   IS_SINK,       NOBODY)
 METHOD_WITH_ONE_STRING(DeleteClass,             PVOID *, MAY_BE_NULL,   ExwbemClassIsDeleted)
 METHOD_WITH_ONE_STRING(DeleteClassAsync,        PVOID,   IS_SINK,       NOBODY)
-METHOD_WITH_ONE_STRING(CreateClassEnum,         PVOID *, MUST_BE_THERE, NOBODY)
-METHOD_WITH_ONE_STRING(CreateClassEnumAsync,    PVOID,   IS_SINK,       NOBODY)
 METHOD_WITH_ONE_STRING(DeleteInstance,          PVOID *, MAY_BE_NULL,   NOBODY)
 METHOD_WITH_ONE_STRING(DeleteInstanceAsync,     PVOID,   IS_SINK,       NOBODY)
-METHOD_WITH_ONE_STRING(CreateInstanceEnum,      PVOID *, MUST_BE_THERE, NOBODY)
-METHOD_WITH_ONE_STRING(CreateInstanceEnumAsync, PVOID,   IS_SINK,       NOBODY)
+
+/* ... and those whose answers go through exwbem_answers.c on their way to the program. */
+#define METHOD_WITH_ANSWERS(method, lastType, lastRule) \
+static HRESULT WINAPI Services##method(WBEM_SERVICES *self, BSTR text, LONG flags, PVOID context, lastType last) \
+{ \
+    WBEM_SERVICES *generated = GeneratedOf(self); \
+    QUERY_CALL call; \
+    HRESULT result; \
+    PVOID passed; \
+    BSTR copy; \
+    if (generated == NULL) return RPC_E_DISCONNECTED_; \
+    if (lastRule == MUST_BE_THERE && last == NULL) return RPC_X_NULL_REF_POINTER_; \
+    result = CopyText(text, &copy); \
+    if (EXWMI_FAILED(result)) return result; \
+    result = ExwbemBeforeRequest(&call, copy, lastRule == IS_SINK ? (PVOID)last : NULL); \
+    if (EXWMI_SUCCEEDED(result)) { \
+        passed = lastRule == IS_SINK ? TO_PASS(IS_SINK, call.Passed) : (PVOID)last; \
+        result = generated->Methods->method(generated, copy, flags, context, (lastType)passed); \
+        PASSED(lastRule, passed, call.Passed, result); \
+        result = ExwbemAfterQuery(&call, result, lastRule == IS_SINK ? NULL : (PVOID *)last); \
+    } \
+    SysFreeString(copy); \
+    return result; \
+}
+METHOD_WITH_ANSWERS(GetObjectAsync,             PVOID,   IS_SINK)
+METHOD_WITH_ANSWERS(CreateClassEnum,            PVOID *, MUST_BE_THERE)
+METHOD_WITH_ANSWERS(CreateClassEnumAsync,       PVOID,   IS_SINK)
+METHOD_WITH_ANSWERS(CreateInstanceEnum,         PVOID *, MUST_BE_THERE)
+METHOD_WITH_ANSWERS(CreateInstanceEnumAsync,    PVOID,   IS_SINK)
 
 /* The four queries: a language and a query. */
 #define METHOD_WITH_A_QUERY(method, lastType, lastRule) \

@@ -7259,13 +7259,14 @@ static void RemoveXpPrograms(void)
   which run in a process of their own, ExWmiPrv.exe (modules/exwmiprv says why
   and how; DEFERRED_LOWLEVEL.md A34). With them come the two ways to ask WMI
   that Windows XP has and Windows 2000 does not: its scripting objects
-  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. Four class
+  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. Five class
   files are ExWrapper's own and always there (kOwnWmiClassFiles): xpdrivers.mof, what
   ExNtos.sys has added to the data of Windows 2000's drivers, xptrace.mof, what the
   events in Windows XP's trace files mean, xpdecoupled.mof, where programs register
-  WMI providers of their own, and xpservices.mof, the events of the service
-  controller; so are the providers for them, parts of ExWmiPrv.exe
-  (kOwnWmiProviders). This section
+  WMI providers of their own, xpservices.mof, the events of the service controller,
+  and xpproviders.mof, which providers WMI has loaded; so are the providers for them,
+  parts of ExWmiPrv.exe (kOwnWmiProviders) and, for the last file, of ExWbem.dll,
+  which registers itself. This section
     * puts what Windows 2000 has under the same name, or may get from a program,
       into system32\wbem\xp, wmic.exe with what it reads into system32\wbem, its
       help into <Windows>\Help, and ExWmiPrv.exe into system32\wbem;
@@ -7300,7 +7301,7 @@ static const WCHAR kWmiRunOnceValue[]  = L"ExWrapperWmiRegister";
 static const WCHAR *const kXpWmiClassFiles[] = {
     L"cimwin32.mof", L"wmipcima.mof", L"wmipdskq.mof", L"wmipicmp.mof", L"wmipiprt.mof", L"wmipjobj.mof",
     L"wmipsess.mof", L"wmitimep.mof", L"krnlprov.mof", L"wbemcons.mof", L"scrcons.mof",  L"smtpcons.mof",
-    L"wscenter.mof", L"whqlprov.mof", L"CmdEvTgProv.mof",
+    L"wscenter.mof", L"whqlprov.mof", L"CmdEvTgProv.mof", L"evntrprv.mof",
 };
 #define XP_WMI_CLASS_FILE_COUNT (sizeof(kXpWmiClassFiles) / sizeof(kXpWmiClassFiles[0]))
 
@@ -7313,10 +7314,12 @@ typedef enum _XP_WMI_FOLDER {
 
 /* ExWrapper's own files for the same folder, from the media's wbem\ folder: the
    class files and what takes their classes out again. */
-static const WCHAR *const kOwnWmiClassFiles[] = { L"xpdrivers.mof", L"xptrace.mof", L"xpdecoupled.mof", L"xpservices.mof" };
+static const WCHAR *const kOwnWmiClassFiles[] = { L"xpdrivers.mof", L"xptrace.mof", L"xpdecoupled.mof", L"xpservices.mof",
+                                                L"xpproviders.mof" };
 static const WCHAR *const kOwnWmiFiles[]      = {
     L"xpdrivers.mof",   L"xpdrivers-remove.mof",   L"xptrace.mof",    L"xptrace-remove.mof",
-    L"xpdecoupled.mof", L"xpdecoupled-remove.mof", L"xpservices.mof", L"xpservices-remove.mof"
+    L"xpdecoupled.mof", L"xpdecoupled-remove.mof", L"xpservices.mof", L"xpservices-remove.mof",
+    L"xpproviders.mof", L"xpproviders-remove.mof"
 };
 #define OWN_WMI_CLASS_FILE_COUNT (sizeof(kOwnWmiClassFiles) / sizeof(kOwnWmiClassFiles[0]))
 #define OWN_WMI_FILE_COUNT       (sizeof(kOwnWmiFiles) / sizeof(kOwnWmiFiles[0]))
@@ -7330,6 +7333,7 @@ static const struct { const WCHAR *Name; XP_WMI_FOLDER Folder; } kXpWmiFiles[] =
     { L"wmipsess.dll", BESIDE_WINDOWS_OWN }, { L"wmitimep.dll", BESIDE_WINDOWS_OWN },
     { L"krnlprov.dll", BESIDE_WINDOWS_OWN }, { L"wbemcons.dll", BESIDE_WINDOWS_OWN },
     { L"msinfo.dll",   BESIDE_WINDOWS_OWN }, { L"CmdEvTgProv.dll", BESIDE_WINDOWS_OWN },
+    { L"evntrprv.dll", BESIDE_WINDOWS_OWN }, { L"pdh.dll", BESIDE_WINDOWS_OWN },
     { L"remove.mof",   BESIDE_WINDOWS_OWN }, { L"remove-consumers.mof", BESIDE_WINDOWS_OWN },  /* deletes them again */
     { L"wmi2xml.dll",  BESIDE_WINDOWS_OWN },                                    /* the scripting objects     */
     { L"wbemdisp.tlb", BESIDE_WINDOWS_OWN }, { L"wbemdisp.dll", BESIDE_WINDOWS_OWN },
@@ -7386,6 +7390,8 @@ static const XP_WMI_PROVIDER kXpWmiProviders[] = {
     { L"NTEventLogEventConsumer",           L"{266c72e6-62e8-11d1-ad89-00c04fd8fdff}", 0, L"wbemcons.dll" },
     { L"WhqlProvider",                      L"{A0F93E27-F05D-4153-A151-F3720369A4C7}", 0, L"msinfo.dll" },
     { L"CmdTriggerConsumer",                L"{797ef3b3-127b-4283-8096-1e8084bf67a6}", 0, L"CmdEvTgProv.dll" },
+    { L"EventTraceProv",                    L"{9a5dd473-d410-11d1-b829-00c04f94c7c3}", 0, L"evntrprv.dll" },
+    { L"SmonlogProv",                       L"{f95e1664-7979-44f2-a040-496e7f500043}", 0, L"evntrprv.dll" },
 };
 #define XP_WMI_PROVIDER_COUNT (sizeof(kXpWmiProviders) / sizeof(kXpWmiProviders[0]))
 

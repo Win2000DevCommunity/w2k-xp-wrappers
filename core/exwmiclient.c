@@ -26,17 +26,30 @@ __declspec(dllimport) PVOID      WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE
 /*---------------------------------------------------------------------------
   Asking.
 ---------------------------------------------------------------------------*/
-HRESULT ExWmiConnect(LPCWSTR namespacePath, WBEM_SERVICES **services)
+static HRESULT ConnectWith(const EXWMI_GUID *locatorClass, LPCWSTR namespacePath, WBEM_SERVICES **services)
 {
-    static const EXWMI_GUID locatorClass = EXWMI_CLSID_WBEM_LOCATOR, locatorInterface = EXWMI_IID_WBEM_LOCATOR;
+    static const EXWMI_GUID locatorInterface = EXWMI_IID_WBEM_LOCATOR;
     WBEM_LOCATOR *locator;
     BSTR path;
-    HRESULT result = CoCreateInstance(&locatorClass, NULL, CLSCTX_INPROC_SERVER_, &locatorInterface, (PVOID *)&locator);
+    HRESULT result = CoCreateInstance(locatorClass, NULL, CLSCTX_INPROC_SERVER_, &locatorInterface, (PVOID *)&locator);
     if (EXWMI_FAILED(result)) return result;
     path = SysAllocString(namespacePath);
     result = path != NULL ? locator->Methods->ConnectServer(locator, path, NULL, NULL, NULL, 0, NULL, NULL, services) : E_OUTOFMEMORY_;
     SysFreeString(path);
     locator->Methods->Release(locator);
+    return result;
+}
+
+HRESULT ExWmiConnectInside(LPCWSTR namespacePath, WBEM_SERVICES **services)
+{
+    static const EXWMI_GUID locatorClass = EXWMI_CLSID_ADMINISTRATIVE_LOCATOR;
+    return ConnectWith(&locatorClass, namespacePath, services);
+}
+
+HRESULT ExWmiConnect(LPCWSTR namespacePath, WBEM_SERVICES **services)
+{
+    static const EXWMI_GUID locatorClass = EXWMI_CLSID_WBEM_LOCATOR;
+    HRESULT result = ConnectWith(&locatorClass, namespacePath, services);
     /* whatever the program has set for all of its calls: a provider must be able to
        act for the one who asks */
     if (EXWMI_SUCCEEDED(result))

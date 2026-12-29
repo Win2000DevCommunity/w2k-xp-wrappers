@@ -301,6 +301,7 @@ void CheckAsUser(void)
     Find(g_cimv2, L"SELECT * FROM Win32_PhysicalMedia", &found);
     Info("disks' serial numbers", (DWORD)found.Result);
     Forget(&found);
+    CheckProvidersAsUser();
 }
 
 /* A copy of this program every user may run; one from a CD would be read-only. */

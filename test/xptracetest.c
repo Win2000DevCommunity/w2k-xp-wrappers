@@ -19,6 +19,11 @@
               ProcessTrace, CloseTrace, SetTraceCallback refuse; the buffer
               functions (WmiGetFirstTraceOffset, WmiGetTraceHeader,
               WmiParseTraceEvent) and the cursor functions over the same file;
+  beginning   what StartTrace begins and what it refuses, a name that is taken,
+              a file's whole path, the kernel's session by its name alone,
+              UpdateTrace by the handle alone, EnableTrace for a session that is
+              not there; a session with several files, whose events are all
+              there, in order, each file complete;
   live        two consumers of one real-time session, one of them in a process
               of its own (this program with /consumer);
   stress      eight threads with 4000 messages each of changing length: every
@@ -36,8 +41,9 @@
               them compared with what Windows says about the same thing; many
               processes and threads at once.
 
-  Usage: XPTRACE [/events] [/reader] [/live] [/stress] [/driver] [/wmi]
-  [/kernel]: these parts, all of them without a switch; administrators only.
+  Usage: XPTRACE [/events] [/reader] [/beginning] [/live] [/stress] [/driver]
+  [/wmi] [/kernel]: these parts, all of them without a switch; administrators
+  only.
   XPTRACE /processes SECONDS tests nothing: it shows every process that starts
   or ends in that time, with its exit status. Verdicts on the
   console and COM1: "XPTRACE: PASS|FAIL <check> <value>", INFO lines for what
@@ -61,7 +67,10 @@ __declspec(dllimport) VOID    WINAPI ExitProcess(UINT);
 __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) DWORD   WINAPI GetTickCount(void);
+__declspec(dllimport) DWORD   WINAPI GetVersion(void);
 __declspec(dllimport) DWORD   WINAPI GetTempPathW(DWORD, LPWSTR);
+__declspec(dllimport) DWORD   WINAPI GetFullPathNameW(LPCWSTR, DWORD, LPWSTR, LPWSTR *);
+__declspec(dllimport) BOOL    WINAPI SetCurrentDirectoryW(LPCWSTR);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
@@ -157,10 +166,17 @@ typedef struct {
 #define USE_TIMESTAMP_              0x00000200UL            /* WNODE_FLAG_USE_TIMESTAMP */
 #define GUID_MAP_TYPE               10u                     /* EVENT_TRACE_TYPE_GUIDMAP */
 #define MODE_SEQUENTIAL_            0x00000001UL
+#define MODE_CIRCULAR_              0x00000002UL
+#define MODE_APPEND_                0x00000004UL
+#define MODE_NEW_FILES_             0x00000008UL            /* EVENT_TRACE_FILE_MODE_NEWFILE */
+#define MODE_PREALLOCATE_           0x00000020UL
 #define MODE_REAL_TIME_             0x00000100UL
+#define MODE_PRIVATE_               0x00000800UL
 #define MODE_RELOG_                 0x00010000UL
 #define GET_RAW_EVENT_              0x00000100UL
+#define CONTROL_QUERY_              0UL
 #define CONTROL_STOP_               1UL
+#define CONTROL_UPDATE_             2UL
 #define MESSAGE_SEQUENCE_           1UL
 #define MESSAGE_GUID_               2UL
 #define MESSAGE_COMPONENTID_        4UL
@@ -176,6 +192,7 @@ __declspec(dllimport) TRACE_HANDLE WINAPI GetTraceLoggerHandle(PVOID);
 __declspec(dllimport) UCHAR        WINAPI GetTraceEnableLevel(TRACE_HANDLE);
 __declspec(dllimport) ULONG        WINAPI GetTraceEnableFlags(TRACE_HANDLE);
 __declspec(dllimport) ULONG        WINAPI StartTraceW(TRACE_HANDLE *, LPCWSTR, PROPERTIES_ *);
+__declspec(dllimport) ULONG        WINAPI StartTraceA(TRACE_HANDLE *, LPCSTR, PROPERTIES_ *);
 __declspec(dllimport) ULONG        WINAPI ControlTraceW(TRACE_HANDLE, LPCWSTR, PROPERTIES_ *, ULONG);
 __declspec(dllimport) ULONG        WINAPI EnableTrace(ULONG, ULONG, ULONG, const TEST_GUID *, TRACE_HANDLE);
 __declspec(dllimport) ULONG        WINAPI TraceEvent(TRACE_HANDLE, EVENT_HEADER_ *);
@@ -1900,6 +1917,325 @@ static void ShowProcesses(void)
 }
 
 /*===========================================================================
+  beginning: what StartTrace begins, and what the others need of a session.
+===========================================================================*/
+#define ERROR_INVALID_HANDLE_       6u
+#define ERROR_BAD_LENGTH_           24u
+#define ERROR_INVALID_PARAMETER_    87u
+#define ERROR_INVALID_NAME_         123u
+#define ERROR_BAD_PATHNAME_         161u
+#define ERROR_ALREADY_EXISTS_       183u
+#define ERROR_SESSION_NOT_FOUND_    4201u                   /* ERROR_WMI_INSTANCE_NOT_FOUND */
+
+static const TEST_GUID kSystemTrace = { 0x9E814AAD, 0x3204, 0x11D2, { 0x9A, 0x82, 0x00, 0x60, 0x08, 0xA8, 0x69, 0x39 } };
+static const WCHAR kBeginning[] = L"XPTRACE beginning";
+
+static const struct { const char *Check; const WCHAR *Name, *File; ULONG Mode, Megabytes; BOOL HasKernelsGuid; ULONG Answer; } kRules[] = {
+    { "a-file",                      kBeginning, L"XPTRACE6.ETL",    MODE_SEQUENTIAL_,                     0, FALSE, 0 },
+    { "a-file-without-a-mode",       kBeginning, L"XPTRACE6.ETL",    0,                                    0, FALSE, 0 },
+    { "a-circle",                    kBeginning, L"XPTRACE6.ETL",    MODE_CIRCULAR_,                       1, FALSE, 0 },
+    { "real-time",                   kBeginning, NULL,               MODE_REAL_TIME_,                      0, FALSE, 0 },
+    { "real-time-and-a-file",        kBeginning, L"XPTRACE6.ETL",    MODE_REAL_TIME_ | MODE_SEQUENTIAL_,   0, FALSE, 0 },
+    { "neither",                     kBeginning, NULL,               0,                                    0, FALSE, ERROR_BAD_PATHNAME_ },
+    { "an-empty-file-name",          kBeginning, L"",                MODE_SEQUENTIAL_,                     0, FALSE, ERROR_BAD_PATHNAME_ },
+    { "an-empty-name",               L"",        L"XPTRACE6.ETL",    MODE_SEQUENTIAL_,                     0, FALSE, ERROR_INVALID_NAME_ },
+    { "real-time-and-private",       kBeginning, L"XPTRACE6.ETL",    MODE_REAL_TIME_ | MODE_PRIVATE_,      0, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "append-and-a-circle",         kBeginning, L"XPTRACE6.ETL",    MODE_APPEND_ | MODE_CIRCULAR_,        1, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "append-and-real-time",        kBeginning, L"XPTRACE6.ETL",    MODE_APPEND_ | MODE_REAL_TIME_,       0, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "preallocate",                 kBeginning, L"XPTRACE6.ETL",    MODE_PREALLOCATE_ | MODE_SEQUENTIAL_, 1, FALSE, 0 },
+    { "preallocate-without-a-size",  kBeginning, L"XPTRACE6.ETL",    MODE_PREALLOCATE_,                    0, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "preallocate-several-files",   kBeginning, L"XPTRACE6-%d.ETL", MODE_PREALLOCATE_ | MODE_NEW_FILES_,  1, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "relog-not-private",           kBeginning, L"XPTRACE6.ETL",    MODE_RELOG_,                          0, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "several-files",               kBeginning, L"XPTRACE6-%d.ETL", MODE_NEW_FILES_,                      1, FALSE, 0 },
+    { "several-without-a-size",      kBeginning, L"XPTRACE6-%d.ETL", MODE_NEW_FILES_,                      0, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "several-in-a-circle",         kBeginning, L"XPTRACE6-%d.ETL", MODE_NEW_FILES_ | MODE_CIRCULAR_,     1, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "several-without-a-number",    kBeginning, L"XPTRACE6.ETL",    MODE_NEW_FILES_,                      1, FALSE, ERROR_INVALID_PARAMETER_ },
+    { "the-kernels-guid-alone",      kBeginning, L"XPTRACE6.ETL",    MODE_SEQUENTIAL_,                     0, TRUE,  ERROR_INVALID_PARAMETER_ },
+};
+
+static const WCHAR *FileOf(const PROPERTIES_ *properties) { return (const WCHAR *)((const BYTE *)properties + properties->LogFileNameOffset); }
+
+static ULONG QuerySession(const WCHAR *name, PROPERTIES_ *properties)
+{
+    PrepareProperties(properties, NULL);
+    return ControlTraceW(0, name, properties, CONTROL_QUERY_);
+}
+
+static void DeleteTemporary(const WCHAR *name)
+{
+    WCHAR path[PATH_CHARACTERS];
+    TemporaryFile(path, name);
+    DeleteFileW(path);
+}
+
+static void TestRules(void)
+{
+    static PROPERTIES_ properties;
+    WCHAR path[PATH_CHARACTERS];
+    TRACE_HANDLE session;
+    ULONG index;
+    for (index = 0; index < sizeof(kRules) / sizeof(kRules[0]); index++) {
+        StopSession(kBeginning, &properties);
+        path[0] = 0;
+        if (kRules[index].File != NULL && kRules[index].File[0] != 0) TemporaryFile(path, kRules[index].File);
+        PrepareProperties(&properties, path);
+        if (kRules[index].File == NULL) properties.LogFileNameOffset = 0;
+        if (kRules[index].HasKernelsGuid) properties.Guid = kSystemTrace;
+        properties.LogFileMode = kRules[index].Mode;
+        properties.MaximumFileSize = kRules[index].Megabytes;
+        Same(kRules[index].Check, StartTraceW(&session, kRules[index].Name, &properties), kRules[index].Answer);
+        StopSession(kBeginning, &properties);
+        DeleteTemporary(L"XPTRACE6.ETL");
+        DeleteTemporary(L"XPTRACE6-1.ETL");
+    }
+    PrepareProperties(&properties, L"XPTRACE6.ETL");
+    Same("no-place-for-the-handle", StartTraceW(NULL, kBeginning, &properties), ERROR_INVALID_PARAMETER_);
+    Same("no-properties", StartTraceW(&session, kBeginning, NULL), ERROR_INVALID_PARAMETER_);
+    Same("no-name", StartTraceW(&session, NULL, &properties), ERROR_INVALID_NAME_);
+    properties.LogFileNameOffset = 8;
+    Same("a-file-name-in-the-numbers", StartTraceW(&session, kBeginning, &properties), ERROR_INVALID_PARAMETER_);
+    PrepareProperties(&properties, L"XPTRACE6.ETL");
+    properties.WnodeBufferSize = properties.LogFileNameOffset = properties.LoggerNameOffset + 8;
+    Same("too-short-for-the-names", StartTraceW(&session, kBeginning, &properties), ERROR_BAD_LENGTH_);
+}
+
+/* A session named without a folder, and what asks for it by its name or its handle alone. */
+static void TestOneOfItsName(void)
+{
+    static PROPERTIES_ properties;
+    static const char kNameInAnsi[] = "XPTRACE beginning", kFileInAnsi[] = "XPTRACE7.ETL";
+    WCHAR path[PATH_CHARACTERS];
+    TRACE_HANDLE session = 0, second;
+    ULONG index;
+    TemporaryFile(path, L"");
+    SetCurrentDirectoryW(path);
+    GetFullPathNameW(L"XPTRACE7.ETL", PATH_CHARACTERS, path, NULL);
+    PrepareProperties(&properties, L"XPTRACE7.ETL");
+    properties.LogFileMode = MODE_SEQUENTIAL_;
+    if (!Same("begun", StartTraceW(&session, kBeginning, &properties), 0)) return;
+    Check(SameText(FileOf(&properties), path), "its-file-has-the-whole-path", 0);
+    Check(SameText((const WCHAR *)properties.Names, kBeginning), "its-name-is-there-too", 0);
+    Same("found-by-its-name", QuerySession(kBeginning, &properties), 0);
+    Check(SameText(FileOf(&properties), path), "the-system-has-the-whole-path", 0);
+    PrepareProperties(&properties, L"XPTRACE8.ETL");
+    Same("the-name-is-taken", StartTraceW(&second, kBeginning, &properties), ERROR_ALREADY_EXISTS_);
+    PrepareProperties(&properties, NULL);
+    for (index = 0; index < sizeof(kFileInAnsi); index++) ((char *)&properties)[properties.LogFileNameOffset + index] = kFileInAnsi[index];
+    Same("taken-for-ansi-too", StartTraceA(&second, kNameInAnsi, &properties), ERROR_ALREADY_EXISTS_);
+    PrepareProperties(&properties, NULL);
+    properties.LogFileNameOffset = 0;
+    properties.FlushTimer = 7;
+    Same("changed-by-its-handle", ControlTraceW(session, NULL, &properties, CONTROL_UPDATE_), 0);
+    Same("found-again", QuerySession(kBeginning, &properties), 0);
+    Same("the-change", properties.FlushTimer, 7);
+    /* everything as it has come, with one number changed */
+    properties.Flags = TRACED_GUID_;
+    properties.LogFileNameOffset = 0;
+    properties.FlushTimer = 8;
+    Same("given-back-with-a-change", ControlTraceW(0, kBeginning, &properties, CONTROL_UPDATE_), 0);
+    Same("found-once-more", QuerySession(kBeginning, &properties), 0);
+    Same("that-change", properties.FlushTimer, 8);
+    Same("no-handle-at-all", ControlTraceW(0x0212F5C0, NULL, &properties, CONTROL_QUERY_), ERROR_INVALID_HANDLE_);
+    g_enabled = 0;
+    Same("the-provider-switched-on", EnableTrace(TRUE, ENABLE_FLAGS, ENABLE_LEVEL, &kProvider, session), 0);
+    for (index = 0; index < 100 && g_enabled == 0; index++) Sleep(50);
+    Same("it-is-told", (DWORD)g_enabled, 1);
+    Same("no-session-to-switch-on-for", EnableTrace(TRUE, ENABLE_FLAGS, ENABLE_LEVEL, &kProvider, 0), ERROR_INVALID_HANDLE_);
+    Same("no-handle-to-switch-on-for", EnableTrace(TRUE, ENABLE_FLAGS, ENABLE_LEVEL, &kProvider, 0x0212F5C0), ERROR_INVALID_HANDLE_);
+    Same("stopped", StopSession(kBeginning, &properties), 0);
+    Info("switched-on-for-one-that-has-ended", EnableTrace(TRUE, ENABLE_FLAGS, ENABLE_LEVEL, &kProvider, session));
+    Sleep(500);
+    Same("the-provider-is-not-told", (DWORD)g_enabled, 1);
+    Check(DeleteFileW(path), "its-file-is-there", GetLastError());
+    /* the same in ANSI */
+    PrepareProperties(&properties, NULL);
+    for (index = 0; index < sizeof(kFileInAnsi); index++) ((char *)&properties)[properties.LogFileNameOffset + index] = kFileInAnsi[index];
+    properties.LogFileMode = MODE_SEQUENTIAL_;
+    if (Same("begun-in-ansi", StartTraceA(&session, kNameInAnsi, &properties), 0)) {
+        const char *file = (const char *)&properties + properties.LogFileNameOffset;
+        for (index = 0; path[index] != 0 && (WCHAR)(UCHAR)file[index] == path[index]; index++) ;
+        Check(path[index] == 0 && file[index] == 0, "the-whole-path-in-ansi", index);
+        Same("stopped-in-ansi", StopSession(kBeginning, &properties), 0);
+    }
+    DeleteFileW(path);
+}
+
+/* UpdateTrace: a session goes on in another file, named without a folder like the first. */
+static void TestAnotherFile(void)
+{
+    static const WCHAR *const kFiles[3] = { L"XPTRACE7.ETL", L"XPTRACE8.ETL", L"XPTRACE9.ETL" };
+    static PROPERTIES_ properties;
+    static WCHAR paths[3][PATH_CHARACTERS], longName[1500];
+    TRACE_HANDLE session = 0;
+    ULONG index;
+    TemporaryFile(paths[0], L"");
+    SetCurrentDirectoryW(paths[0]);
+    for (index = 0; index < 3; index++) GetFullPathNameW(kFiles[index], PATH_CHARACTERS, paths[index], NULL);
+    PrepareProperties(&properties, kFiles[0]);
+    properties.LogFileMode = MODE_SEQUENTIAL_;
+    if (!Same("one-for-three-files", StartTraceW(&session, kBeginning, &properties), 0)) return;
+    PrepareProperties(&properties, kFiles[1]);
+    properties.LogFileMode = MODE_SEQUENTIAL_;
+    Same("another-file", ControlTraceW(session, NULL, &properties, CONTROL_UPDATE_), 0);
+    Check(SameText(FileOf(&properties), paths[1]), "with-its-whole-path", 0);
+    Check(SameText((const WCHAR *)properties.Names, kBeginning), "with-the-sessions-name", 0);
+    Same("asked-again", QuerySession(kBeginning, &properties), 0);
+    Check(SameText(FileOf(&properties), paths[1]), "it-writes-the-other-file", 0);
+    /* the file's name directly behind the numbers, the session's behind it */
+    PrepareProperties(&properties, NULL);
+    properties.LogFileMode = MODE_SEQUENTIAL_;
+    properties.LogFileNameOffset = properties.LoggerNameOffset;
+    properties.LoggerNameOffset += 0x200;
+    Append((WCHAR *)FileOf(&properties), kFiles[2]);
+    Same("one-more-file", ControlTraceW(0, kBeginning, &properties, CONTROL_UPDATE_), 0);
+    Same("asked-once-more", QuerySession(kBeginning, &properties), 0);
+    Check(SameText(FileOf(&properties), paths[2]), "it-writes-that-one", 0);
+    PrepareProperties(&properties, kFiles[0]);
+    properties.Flags = 0;
+    Same("without-the-flag", ControlTraceW(0, kBeginning, &properties, CONTROL_UPDATE_), ERROR_INVALID_PARAMETER_);
+    for (index = 0; index < sizeof(longName) / sizeof(longName[0]) - 1; index++) longName[index] = 'n';
+    Same("a-name-that-is-too-long", QuerySession(longName, &properties), ERROR_SESSION_NOT_FOUND_);
+    Same("it-ends", StopSession(kBeginning, &properties), 0);
+    for (index = 0; index < 3; index++) Check(DeleteFileW(paths[index]), "each-file-is-there", index);
+}
+
+/* "NT Kernel Logger" is enough. */
+static void TestKernelsName(void)
+{
+    static const WCHAR kKernelLogger[] = L"NT Kernel Logger";
+    static PROPERTIES_ properties;
+    TRACE_HANDLE session;
+    ULONG error = QuerySession(kKernelLogger, &properties);
+    if (error == 0) { Info("the-kernels-session-runs-already", 0); return; }
+    PrepareProperties(&properties, NULL);
+    properties.LogFileNameOffset = 0;
+    properties.LogFileMode = MODE_REAL_TIME_;
+    properties.EnableFlags = 1;                             /* EVENT_TRACE_FLAG_PROCESS */
+    if (!Same("the-kernels-session", StartTraceW(&session, kKernelLogger, &properties), 0)) return;
+    Check(SameGuid(&properties.Guid, &kSystemTrace), "has-its-guid", 0);
+    PrepareProperties(&properties, NULL);
+    properties.Guid = kSystemTrace;
+    Same("asked-for-by-another-name", ControlTraceW(0, kBeginning, &properties, CONTROL_QUERY_), ERROR_INVALID_PARAMETER_);
+    PrepareProperties(&properties, NULL);
+    properties.LogFileNameOffset = 0;
+    properties.LogFileMode = MODE_REAL_TIME_;
+    Same("once-more", StartTraceW(&session, kKernelLogger, &properties), ERROR_ALREADY_EXISTS_);
+    Same("the-kernels-session-stopped", StopSession(kKernelLogger, &properties), 0);
+}
+
+/* A session with several files of a megabyte each. Windows XP SP3 makes them, but its own
+   ProcessTrace reads none that is full: its kernel leaves the number of buffers in their
+   headers at 0, and in the first buffer's header of each but the first file what stood in
+   the memory before. On Windows 2000 they are complete, and every event is in them. */
+#define PIECE_BYTES         4000u
+#define PIECES              900u
+#define PIECES_AT_ONCE      30u
+#define FILES_AT_MOST       9u
+static struct { ULONG Next; LONG volatile OutOfOrder; } g_pieces;
+
+static void WINAPI TakePiece(EVENT_ *event)
+{
+    if (!SameGuid(&event->Header.Guid, &kClass) || event->MofLength < sizeof(ULONG)) return;
+    if (*(const ULONG *)event->MofData != g_pieces.Next) g_pieces.OutOfOrder++;
+    g_pieces.Next = *(const ULONG *)event->MofData + 1;
+}
+
+static void SeveralFilesName(WCHAR *name, ULONG number)
+{
+    WCHAR digit[2] = { (WCHAR)('0' + number), 0 };
+    TemporaryFile(name, L"XPTRACE9-0");
+    Append(name, digit);
+    Append(name, L".ETL");
+}
+
+static ULONG SizeOf(const WCHAR *path)
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ_, 3, NULL, OPEN_EXISTING_, 0, NULL);
+    ULONG size;
+    if (file == INVALID_HANDLE_VALUE_) return 0;
+    size = GetFileSize(file, NULL);
+    CloseHandle(file);
+    return size;
+}
+
+static void TestSeveralFiles(void)
+{
+    static PROPERTIES_ properties;
+    static struct { EVENT_HEADER_ Header; ULONG Number; BYTE Rest[PIECE_BYTES]; } piece;
+    static LOGFILE_ description;
+    WCHAR path[PATH_CHARACTERS];
+    TRACE_HANDLE session;
+    ULONG number, files, failures = 0, lost;
+    BOOL canBeRead = (GetVersion() & 0xFFFF) != 0x0105;     /* not Windows XP */
+    for (number = 1; number <= FILES_AT_MOST; number++) { SeveralFilesName(path, number); DeleteFileW(path); }
+    TemporaryFile(path, L"XPTRACE9-%02d.ETL");
+    PrepareProperties(&properties, path);
+    properties.BufferSize = 64;
+    properties.MinimumBuffers = properties.MaximumBuffers = 20;
+    properties.LogFileMode = MODE_NEW_FILES_;
+    properties.MaximumFileSize = 1;
+    if (!Same("several-files", StartTraceW(&session, kBeginning, &properties), 0)) return;
+    Check(SameText(FileOf(&properties), path), "what-they-are-called", 0);
+    Same("the-first-one", QuerySession(kBeginning, &properties), 0);
+    SeveralFilesName(path, 1);
+    Check(SameText(FileOf(&properties), path), "has-its-name", 0);
+    g_enabled = 0;
+    Same("switched-on-for-them", EnableTrace(TRUE, ENABLE_FLAGS, ENABLE_LEVEL, &kProvider, session), 0);
+    for (number = 0; number < 100 && g_enabled == 0; number++) Sleep(50);
+    for (number = 0; number < PIECES; number++) {
+        Clear(&piece.Header, sizeof(piece.Header));
+        piece.Header.Size = sizeof(piece);
+        piece.Header.Guid = kClass;
+        piece.Header.UserTime = TRACED_GUID_;
+        piece.Number = number;
+        if (TraceEvent(session, &piece.Header) != 0) failures++;
+        if (number % PIECES_AT_ONCE == PIECES_AT_ONCE - 1) Sleep(60);
+    }
+    Same("written", failures, 0);
+    Sleep(1000);
+    Same("found", QuerySession(kBeginning, &properties), 0);
+    lost = properties.EventsLost;
+    for (files = 0; files < FILES_AT_MOST; files++) { SeveralFilesName(path, files + 1); if (SizeOf(path) == 0) break; }
+    Check(files >= 2, "there-are-several", files);
+    SeveralFilesName(path, files);
+    Check(SameText(FileOf(&properties), path), "it-writes-the-last-one", 0);
+    Same("they-end", StopSession(kBeginning, &properties), 0);
+    Same("nothing-is-lost", lost, 0);
+    g_pieces.Next = 0;
+    g_pieces.OutOfOrder = 0;
+    for (number = 1; number <= files; number++) {
+        ULONG size;
+        SeveralFilesName(path, number);
+        size = SizeOf(path);
+        if (number < files) Check(size >= 0x100000 - 0x10000 && size < 0x300000, "it-is-full", size); else Info("the-last-one", size);
+        if (canBeRead) {
+            Same("one-of-them-is-read", ReadLog(path, 0, TakePiece, NULL, NULL, NULL, &description), 0);
+            Check(description.LogfileHeader.EndTime != 0, "it-is-complete", number);
+            Same("its-buffers", description.LogfileHeader.BuffersWritten * description.LogfileHeader.BufferSize, size);
+            Same("its-size-at-most", description.LogfileHeader.MaximumFileSize, 1);
+        }
+        DeleteFileW(path);
+    }
+    if (canBeRead) {
+        Same("every-event-in-them", g_pieces.Next, PIECES);
+        Same("in-order", (DWORD)g_pieces.OutOfOrder, 0);
+    }
+}
+
+static void TestBeginning(void)
+{
+    TRACE_HANDLE registration = 0;
+    TestRules();
+    if (Same("a-provider", RegisterTraceGuidsW(ProviderControl, NULL, &kProvider, 2, g_classes, NULL, NULL, &registration), 0)) {
+        TestOneOfItsName();
+        TestAnotherFile();
+        TestSeveralFiles();
+        Same("the-provider-taken-back", UnregisterTraceGuids(registration), 0);
+    }
+    TestKernelsName();
+}
+
+/*===========================================================================
   Windows XP's names, and the program.
 ===========================================================================*/
 static BOOL FindRoutines(void)
@@ -1937,11 +2273,12 @@ void __stdcall start(void)
     }
     if (HasSwitch(L"/nothing")) ExitProcess(0);         /* processes the kernel tells of */
     if (HasSwitch(L"/wait")) { Sleep(60000); ExitProcess(0); }
-    g_partsAreNamed = HasSwitch(L"/events") || HasSwitch(L"/reader") || HasSwitch(L"/live") || HasSwitch(L"/stress") ||
+    g_partsAreNamed = HasSwitch(L"/events") || HasSwitch(L"/reader") || HasSwitch(L"/beginning") || HasSwitch(L"/live") || HasSwitch(L"/stress") ||
                       HasSwitch(L"/driver") || HasSwitch(L"/wmi") || HasSwitch(L"/kernel") || HasSwitch(L"/processes");
     if (FindRoutines()) {
         if (IsWanted(L"/events") || IsWanted(L"/reader")) TestEvents();     /* its file is the reader's */
         if (IsWanted(L"/reader")) TestReader();
+        if (IsWanted(L"/beginning")) TestBeginning();
         if (IsWanted(L"/live")) TestLive();
         if (IsWanted(L"/stress")) { TemporaryFile(g_firstLog, L"XPTRACE4.ETL"); TestStress(); DeleteFileW(g_firstLog); }
         if (IsWanted(L"/kernel")) TestKernelEvents();

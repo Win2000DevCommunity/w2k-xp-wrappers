@@ -415,4 +415,4 @@ static BOOL IsMet(const CONDITION *condition, WBEM_OBJECT *object)
     return TRUE;
 }
 
-BOOL IsAnswer(const LIKE_QUERY *query, WBEM_OBJECT *object) { return IsMet(query->Where, object); }
+BOOL IsAnswer(const LIKE_QUERY *query, WBEM_OBJECT *object) { return query->Where == NULL || IsMet(query->Where, object); }

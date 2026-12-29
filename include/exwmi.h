@@ -33,6 +33,7 @@ typedef struct _EXWMI_GUID { DWORD Data1; WORD Data2, Data3; BYTE Data4[8]; } EX
 #define WBEM_E_OUT_OF_MEMORY_           ((HRESULT)0x80041006L)
 #define WBEM_E_INVALID_PARAMETER_       ((HRESULT)0x80041008L)
 #define WBEM_E_NOT_SUPPORTED_           ((HRESULT)0x8004100CL)
+#define WBEM_E_INVALID_NAMESPACE_       ((HRESULT)0x8004100EL)
 #define WBEM_E_INVALID_QUERY_           ((HRESULT)0x80041017L)
 #define WBEM_S_FALSE_                   ((HRESULT)0x00000001L)
 #define HRESULT_OF_ERROR(error)         ((HRESULT)((error) == 0 ? 0x80004005UL : 0x80070000UL | ((error) & 0xFFFFUL)))
@@ -261,6 +262,8 @@ typedef struct {
 struct _MOF_COMPILER { const MOF_COMPILER_METHODS *Methods; };
 
 #define EXWMI_CLSID_WBEM_LOCATOR    { 0x4590F811, 0x1D3A, 0x11D0, { 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } }
+/* CLSID_WbemAdministrativeLocator: wbemcore.dll's, for what runs inside the WMI service */
+#define EXWMI_CLSID_ADMINISTRATIVE_LOCATOR { 0xCB8555CC, 0x9128, 0x11D1, { 0xAD, 0x9B, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } }
 #define EXWMI_CLSID_WBEM_CONTEXT    { 0x674B6698, 0xEE92, 0x11D0, { 0xAD, 0x71, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } }
 #define EXWMI_IID_WBEM_CONTEXT      { 0x44ACA674, 0xE8FC, 0x11D0, { 0xA0, 0x7C, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
 #define EXWMI_IID_WBEM_LOCATOR      { 0xDC12A687, 0x737F, 0x11CF, { 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } }

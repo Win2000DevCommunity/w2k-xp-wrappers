@@ -145,10 +145,12 @@ HRESULT PutTruth(WBEM_OBJECT *object, LPCWSTR property, BOOL isTrue);
 
 /* A new instance of a class of root\cimv2, to be filled in. */
 WBEM_OBJECT *NewInstance(LPCWSTR className);
-/* A property that holds an object, one that holds a list of one object, and one
-   that holds bytes. */
+/* A property that holds an object, one that holds a list of one object, one that
+   holds a list of any kind (texts, BSTR, belong to it from then on), and one that
+   holds bytes. */
 void PutObject(WBEM_OBJECT *object, LPCWSTR property, WBEM_OBJECT *held);
 void PutListOfOneObject(WBEM_OBJECT *object, LPCWSTR property, WBEM_OBJECT *held);
+void PutList(WBEM_OBJECT *object, LPCWSTR property, WORD kind, const void *elements, DWORD bytesOfOne, DWORD count);
 void PutBytes(WBEM_OBJECT *object, LPCWSTR property, const BYTE *bytes, DWORD count);
 /* An object a property holds; with a list, the one at `place`. The caller's to release, or NULL. */
 WBEM_OBJECT *HeldObject(WBEM_OBJECT *object, LPCWSTR property, DWORD place);
@@ -198,6 +200,23 @@ HANDLE StartSelf(LPCWSTR arguments, DWORD *processId);
    g_cimv2 is a new connection then; any other one is dead (xpwmiclassestest_services.c). */
 BOOL RestartWmi(void);
 
+/* A permanent subscription's parts, all called SUBSCRIPTION_NAME: a new object, written
+   (and released), bound to the filter, and gone again (xpwmiclassestest_consumers.c). */
+#define SUBSCRIPTION_NAME           L"XPWMICTest"
+WBEM_OBJECT *NewIn(WBEM_SERVICES *services, LPCWSTR className);
+HRESULT PutInto(WBEM_SERVICES *services, WBEM_OBJECT *object);
+HRESULT Bind(WBEM_SERVICES *services, LPCWSTR consumersClass);
+void DeleteBindings(WBEM_SERVICES *services);
+void DeleteFrom(WBEM_SERVICES *services, LPCWSTR path);
+
+/* A file in the Windows folder that a consumer writes: whether it is there, after how many
+   seconds, and whether it says what is expected (NULL: anything). */
+typedef struct { LPCWSTR FileName; const char *Check; WCHAR Path[TEXT_CHARACTERS]; DWORD Seconds; BOOL IsThere; } MARK;
+void PrepareMark(MARK *mark);
+BOOL ReadMark(const MARK *mark, WCHAR *content, DWORD capacity);
+BOOL LookForMarks(MARK *marks, DWORD count, DWORD seconds);             /* TRUE: all are there */
+void CheckMark(MARK *mark, LPCWSTR expected);
+
 /* The clock, and which second it will show in `ahead` seconds. */
 typedef struct { WORD Year, Month, DayOfWeek, Day, Hour, Minute, Second, Milliseconds; } CLOCK;
 __declspec(dllimport) VOID WINAPI GetLocalTime(CLOCK *);
@@ -228,6 +247,8 @@ void CheckEvents(void);                         /* xpwmiclassestest_events.c  */
 void ListenAndShow(DWORD seconds, LPCWSTR query);
 void CheckConsumers(void);                      /* xpwmiclassestest_consumers.c */
 void CheckTriggers(void);
+void CheckFilters(void);                        /* xpwmiclassestest_filters.c */
+void CheckTimes(void);
 void CheckPerformance(void);                    /* xpwmiclassestest_performance.c */
 void CheckUnderStress(DWORD seconds);           /* xpwmiclassestest_stress.c  */
 /* Every process of the providers: ended, or their memory and handles added up. It takes
@@ -239,6 +260,9 @@ DWORD RunAsNoComProgram(LPCWSTR behaviour);     /* xpwmiclassestest_pipe.c: "/no
 void CheckServices(void);                       /* xpwmiclassestest_services.c */
 void RunAsService(LPCWSTR behaviour);           /* "/service": one of the services /services has made */
 void CheckLike(void);                           /* xpwmiclassestest_like.c */
+void CheckSessions(void);                       /* xpwmiclassestest_sessions.c */
+void CheckProviders(void);                      /* xpwmiclassestest_providers.c */
+void CheckProvidersAsUser(void);                /* ... what /asuser sees of them */
 void CheckDecoupled(void);                      /* xpwmiclassestest_decoupled.c */
 DWORD RunAsRequester(LPCWSTR line);             /* "/ask": /decoupled has somebody else ask */
 DWORD RunAsProgram(LPCWSTR line);               /* xpwmiclassestest_program.c: "/program", started by /decoupled */

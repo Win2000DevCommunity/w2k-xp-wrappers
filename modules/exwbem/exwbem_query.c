@@ -39,6 +39,15 @@
       away again (exwbem_select.c).
   An event query whose events are to be counted (GROUP) cannot be split like that. It goes to
   the service as it is, whose event system does the same inside (exwbem_eventsystem.c).
+
+  PROPERTIES THE SERVICE DOES NOT HAVE
+  ------------------------------------
+  Windows XP's events have a TIME_CREATED and a SECURITY_DESCRIPTOR (exwbem_eventtime.c), its
+  filters of permanent subscriptions an EventNamespace and an EventAccess
+  (exwbem_filterobjects.c); Windows 2000's service does not know them. A comparison with one of
+  them is looked at here like one with LIKE, but the service cannot check it: nothing of it is
+  left in the query for the service. When one of them matters, the service is asked for all
+  properties.
 ===========================================================================*/
 #include "exwbem_query.h"
 
@@ -73,6 +82,9 @@ typedef struct {
                                                    marks and backslashes, with a NUL                 */
     WCHAR      *Free;                           /* room for the next value                           */
     LIKE_QUERY *Query;                          /* what has been made of it                          */
+    BOOL        IsOfTheEventSystem;
+    const LPCWSTR *Unknown;                     /* the properties the service does not have, or not as
+                                                   the program sees them; the last one is NULL       */
     DWORD       Depth;
     BOOL        IsWithoutMemory;
 } READER;
@@ -215,6 +227,8 @@ static CONDITION *NewCondition(READER *reader, CONDITION_KIND kind, DWORD begin,
     condition->Parts = part;
     if (part != NULL) {
         condition->HasLike = part->HasLike;
+        condition->HasKnown = part->HasKnown;
+        condition->HasUnknown = part->HasUnknown;
         condition->End = part->End;
     }
     return condition;
@@ -233,6 +247,20 @@ static BOOL ReadPropertyName(READER *reader, PROPERTY_NAME *name)
         Advance(reader, A_PROPERTY_MAY_FOLLOW);
     }
     return FALSE;
+}
+
+/* What the service does not know: of an event, of a filter (its query is among them: another
+   namespace stands in front of it there), and of anything else. */
+static const WCHAR kFilterClass[] = L"__EventFilter";
+static const LPCWSTR kUnknownOfEvents[] = { L"TIME_CREATED", L"SECURITY_DESCRIPTOR", NULL };
+static const LPCWSTR kUnknownOfFilters[] = { L"EventNamespace", L"EventAccess", L"Query", NULL };
+static const LPCWSTR kNothingIsUnknown[] = { NULL };
+
+static BOOL IsUnknown(const READER *reader, const PROPERTY_NAME *name)
+{
+    const LPCWSTR *unknown = reader->Unknown;
+    while (*unknown != NULL && !(name->Count == 1 && ExWmiSameName(name->Words, *unknown))) unknown++;
+    return *unknown != NULL;
 }
 
 /* The text of a value; NULL without memory. */
@@ -365,6 +393,9 @@ static CONDITION *ReadCompares(READER *reader)
         condition->Comparison = SeenFromTheOtherSide(condition->Comparison);
     }
     condition->End = reader->Begin;
+    condition->HasUnknown = isRead && (IsUnknown(reader, &condition->Property) || (condition->IsWithProperty && IsUnknown(reader, &condition->Other)));
+    condition->HasKnown = !condition->HasUnknown;
+    if (condition->HasUnknown) condition->HasLike = TRUE;
     return isRead ? condition : NULL;
 }
 
@@ -401,7 +432,9 @@ static CONDITION *ReadParts(READER *reader, CONDITION *(*readPart)(READER *), SI
         last->NextPart = readPart(reader);
         last = last->NextPart;
         if (last == NULL) return NULL;
-        if (last->HasLike) whole->HasLike = TRUE;
+        whole->HasLike = whole->HasLike || last->HasLike;
+        whole->HasKnown = whole->HasKnown || last->HasKnown;
+        whole->HasUnknown = whole->HasUnknown || last->HasUnknown;
         whole->End = last->End;
     }
     return whole;
@@ -414,13 +447,15 @@ static CONDITION *ReadOneOf(READER *reader) { return ReadParts(reader, ReadAllOf
   The whole query.
 ---------------------------------------------------------------------------*/
 
-/* Most queries have none and need not be read here. */
-static BOOL HasWordLike(LPCWSTR text)
+/* Whether there may be something in the query that is to be looked at here. In most there is
+   not, and they need not be read. */
+static BOOL IsWorthReading(LPCWSTR text, BOOL isOfTheEventSystem)
 {
-    for (; *text != 0; text++) {
-        if ((text[0] | 0x20) == 'l' && (text[1] | 0x20) == 'i' && (text[2] | 0x20) == 'k' && (text[3] | 0x20) == 'e') return TRUE;
-    }
-    return FALSE;
+    const LPCWSTR *unknown = kUnknownOfEvents;
+    if (ExWmiHasWord(text, L"LIKE")) return TRUE;
+    if (!isOfTheEventSystem) return ExWmiHasWord(text, kFilterClass);
+    while (*unknown != NULL && !ExWmiHasWord(text, *unknown)) unknown++;
+    return *unknown != NULL;
 }
 
 static void ForgetProperties(QUERY_PROPERTY **properties)
@@ -453,28 +488,43 @@ static BOOL ReadPropertyList(READER *reader, DWORD *end)
     return TRUE;
 }
 
-/* `places`: where the list ends, and where the condition begins and ends. */
+/* Whether one that is unknown to the service is asked for or looked at. */
+static BOOL NeedsUnknown(const READER *reader)
+{
+    const QUERY_PROPERTY *asked = reader->Query->Asked;
+    if (reader->Query->Where != NULL && reader->Query->Where->HasUnknown) return TRUE;
+    while (asked != NULL && !IsUnknown(reader, &asked->Name)) asked = asked->Next;
+    return asked != NULL;
+}
+
+/* `places`: where the list ends, and where the condition begins and ends. FALSE: it is wrong,
+   or there is nothing in it to be looked at here. */
 typedef struct { DWORD ListEnd, WhereBegin, WhereEnd; } PLACES;
 
-static BOOL ReadWholeQuery(READER *reader, PLACES *places, BOOL isOfTheEventSystem)
+static BOOL ReadWholeQuery(READER *reader, PLACES *places)
 {
+    LIKE_QUERY *query = reader->Query;
     Advance(reader, SOMETHING_ELSE_FOLLOWS);
     if (reader->Sign != SELECT || !ReadPropertyList(reader, &places->ListEnd) || reader->Sign != FROM) return FALSE;
     Advance(reader, SOMETHING_ELSE_FOLLOWS);
     if (reader->Sign != WORD_AS_IT_IS) return FALSE;            /* the class */
+    reader->Unknown = reader->IsOfTheEventSystem ? kUnknownOfEvents : ExWmiSameName(reader->Value, kFilterClass) ? kUnknownOfFilters : kNothingIsUnknown;
     Advance(reader, SOMETHING_ELSE_FOLLOWS);
     if (reader->Sign == WITHIN) {
         Advance(reader, SOMETHING_ELSE_FOLLOWS);
         if (reader->Sign != WHOLE_NUMBER && reader->Sign != REAL_NUMBER) return FALSE;
         Advance(reader, SOMETHING_ELSE_FOLLOWS);
     }
-    places->WhereBegin = reader->Begin;
-    if (reader->Sign != WHERE) return FALSE;                    /* no condition, no LIKE */
-    Advance(reader, A_PROPERTY_MAY_FOLLOW);
-    reader->Query->Where = ReadOneOf(reader);
-    places->WhereEnd = reader->Begin;
-    return reader->Query->Where != NULL && reader->Query->Where->HasLike &&
-           (reader->Sign == THE_END || (reader->Sign == GROUP && isOfTheEventSystem));
+    places->WhereBegin = places->WhereEnd = reader->Begin;
+    if (reader->Sign == WHERE) {
+        Advance(reader, A_PROPERTY_MAY_FOLLOW);
+        query->Where = ReadOneOf(reader);
+        if (query->Where == NULL) return FALSE;
+        places->WhereEnd = reader->Begin;
+    }
+    query->HasAll = NeedsUnknown(reader);
+    return ((query->Where != NULL && query->Where->HasLike) || query->HasAll) &&
+           (reader->Sign == THE_END || (reader->Sign == GROUP && reader->IsOfTheEventSystem));
 }
 
 /* A property that is looked at here must come with the answers. WMI has a property as a
@@ -562,10 +612,13 @@ static void WriteAlwaysSo(WRITER *writer, const CONDITION *condition)
 
 /* What every object that meets the condition also meets, without LIKE. What stands behind a
    NOT must not become more: with a LIKE in it, nothing is left of it but its comparisons'
-   sides (`isLeft` FALSE), all of them, for the service to check. */
+   sides (`isLeft` FALSE), all of them, for the service to check. The same is left of a list
+   with OR when one of its parts cannot be written for the service at all. The condition has
+   a part that can (HasKnown). */
 static void WriteCondition(WRITER *writer, const CONDITION *condition, BOOL isLeft)
 {
     const CONDITION *part;
+    BOOL isFirst = TRUE;
     if (isLeft && !condition->HasLike) {
         WritePart(writer, condition->Begin, condition->End);
         return;
@@ -574,11 +627,13 @@ static void WriteCondition(WRITER *writer, const CONDITION *condition, BOOL isLe
         WriteAlwaysSo(writer, condition);
         return;
     }
-    if (condition->Kind == NOT_OF) isLeft = FALSE;
+    if (condition->Kind == NOT_OF || (condition->Kind == ONE_OF && condition->HasUnknown)) isLeft = FALSE;
     WriteWords(writer, L"(");
     for (part = condition->Parts; part != NULL; part = part->NextPart) {
-        if (part != condition->Parts) WriteWords(writer, isLeft && condition->Kind == ONE_OF ? L" OR " : L" AND ");
+        if (!part->HasKnown) continue;
+        if (!isFirst) WriteWords(writer, isLeft && condition->Kind == ONE_OF ? L" OR " : L" AND ");
         WriteCondition(writer, part, isLeft);
+        isFirst = FALSE;
     }
     WriteWords(writer, L")");
 }
@@ -586,16 +641,21 @@ static void WriteCondition(WRITER *writer, const CONDITION *condition, BOOL isLe
 static void WriteQuery(WRITER *writer, const LIKE_QUERY *query, const PLACES *places)
 {
     const QUERY_PROPERTY *added;
-    WritePart(writer, 0, places->ListEnd);
-    for (added = query->Added; added != NULL; added = added->Next) {
-        WriteWords(writer, L", ");
-        WriteWords(writer, added->Name.Words);
+    if (query->HasAll) WriteWords(writer, L"SELECT *");
+    else {
+        WritePart(writer, 0, places->ListEnd);
+        for (added = query->Added; added != NULL; added = added->Next) {
+            WriteWords(writer, L", ");
+            WriteWords(writer, added->Name.Words);
+        }
     }
     WriteWords(writer, L" ");
     WritePart(writer, places->ListEnd, places->WhereBegin);
-    WriteWords(writer, L"WHERE ");
-    WriteCondition(writer, query->Where, TRUE);
-    WriteWords(writer, L" ");
+    if (query->Where != NULL && query->Where->HasKnown) {
+        WriteWords(writer, L"WHERE ");
+        WriteCondition(writer, query->Where, TRUE);
+        WriteWords(writer, L" ");
+    }
     WriteWords(writer, writer->Source + places->WhereEnd);
 }
 
@@ -610,15 +670,18 @@ HRESULT ReadLikeQuery(LPCWSTR language, LPCWSTR text, LONG flags, LIKE_QUERY **q
     PLACES places;
     *query = NULL;
     *forTheService = NULL;
-    if (language == NULL || text == NULL || !ExWmiSameName(language, L"WQL") || !HasWordLike(text)) return S_FALSE_;
+    if (language == NULL || text == NULL || !ExWmiSameName(language, L"WQL")) return S_FALSE_;
+    if (!IsWorthReading(text, isOfTheEventSystem)) return S_FALSE_;
+    reader.IsOfTheEventSystem = isOfTheEventSystem;
+    reader.Unknown = kNothingIsUnknown;
     reader.Query = (LIKE_QUERY *)Allocate(&reader, sizeof(LIKE_QUERY));
     if (reader.Query == NULL) return WBEM_E_OUT_OF_MEMORY_;
     reader.Query->References = 1;
     reader.Query->IsLocatable = (flags & WBEM_FLAG_ENSURE_LOCATABLE_) != 0;
     /* Each sign's characters and a NUL: no more than twice as many as there are, and one for the end. */
     reader.Query->Words = reader.Free = (WCHAR *)Allocate(&reader, (2 * (SIZE_T)lstrlenW(text) + 2) * sizeof(WCHAR));
-    if (reader.Free != NULL && ReadWholeQuery(&reader, &places, isOfTheEventSystem) &&
-        (!isForAnswers || isOfTheEventSystem || reader.Query->Asked == NULL || AddProperties(&reader, reader.Query->Where, FALSE))) {
+    if (reader.Free != NULL && ReadWholeQuery(&reader, &places) &&
+        (!isForAnswers || isOfTheEventSystem || reader.Query->Asked == NULL || reader.Query->HasAll || AddProperties(&reader, reader.Query->Where, FALSE))) {
         WriteQuery(&writer, reader.Query, &places);
         *forTheService = SysAllocStringLen(NULL, writer.Count);
         reader.IsWithoutMemory = *forTheService == NULL;
@@ -632,6 +695,25 @@ HRESULT ReadLikeQuery(LPCWSTR language, LPCWSTR text, LONG flags, LIKE_QUERY **q
     if (*query == NULL) ReleaseLikeQuery(reader.Query);
     if (reader.IsWithoutMemory) return WBEM_E_OUT_OF_MEMORY_;
     return *forTheService != NULL ? S_OK_ : S_FALSE_;
+}
+
+LIKE_QUERY *NewQueryForFilters(void)
+{
+    LIKE_QUERY *query = (LIKE_QUERY *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(LIKE_QUERY));
+    if (query == NULL) return NULL;
+    query->References = 1;
+    query->AreFilters = TRUE;
+    return query;
+}
+
+BOOL AsksForSome(LPCWSTR text)
+{
+    static const WCHAR kSelect[] = L"SELECT";
+    DWORD index;
+    while (IsBlank(*text)) text++;
+    for (index = 0; kSelect[index] != 0; index++, text++) if (ExWmiSmallLetter(*text) != ExWmiSmallLetter(kSelect[index])) return FALSE;
+    while (IsBlank(*text)) text++;
+    return *text != '*';
 }
 
 void ReleaseLikeQuery(LIKE_QUERY *query)
