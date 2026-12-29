@@ -314,6 +314,7 @@ void ExnLearnNdisLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP
     g_dmaAlignmentKnown = LearnDmaAdapterOffset(library, exportOf);
     g_openLayoutKnown = LearnOpenLayout(library, exportOf);
     g_tdiWordsKnown = LearnTdiCallbackWords(library, exportOf);
+    ExnBindNetworkWmi(library);                 /* what adapters tell WMI (exntos_ndiswmi.c) */
 }
 
 BOOLEAN ExnNdisSetTimerExAvailable(void)       { return g_setTimerKnown; }

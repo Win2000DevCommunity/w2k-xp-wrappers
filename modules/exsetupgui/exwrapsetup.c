@@ -7259,10 +7259,12 @@ static void RemoveXpPrograms(void)
   which run in a process of their own, ExWmiPrv.exe (modules/exwmiprv says why
   and how; DEFERRED_LOWLEVEL.md A34). With them come the two ways to ask WMI
   that Windows XP has and Windows 2000 does not: its scripting objects
-  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. One class
-  file is ExWrapper's own and always there, xpdrivers.mof (kOwnWmiClassFiles): what
-  ExNtos.sys has added to the data of Windows 2000's drivers; so is the provider it
-  names, a part of ExWmiPrv.exe (kOwnWmiProviders). This section
+  (wbemdisp.dll 1.2: SWbemRefresher, SWbemDateTime) and the command wmic. Two class
+  files are ExWrapper's own and always there (kOwnWmiClassFiles): xpdrivers.mof, what
+  ExNtos.sys has added to the data of Windows 2000's drivers, xptrace.mof, what the
+  events in Windows XP's trace files mean, and xpdecoupled.mof, where programs
+  register WMI providers of their own; so are the providers for them, parts of
+  ExWmiPrv.exe (kOwnWmiProviders). This section
     * puts what Windows 2000 has under the same name, or may get from a program,
       into system32\wbem\xp, wmic.exe with what it reads into system32\wbem, its
       help into <Windows>\Help, and ExWmiPrv.exe into system32\wbem;
@@ -7310,8 +7312,10 @@ typedef enum _XP_WMI_FOLDER {
 
 /* ExWrapper's own files for the same folder, from the media's wbem\ folder: the
    class files and what takes their classes out again. */
-static const WCHAR *const kOwnWmiClassFiles[] = { L"xpdrivers.mof" };
-static const WCHAR *const kOwnWmiFiles[]      = { L"xpdrivers.mof", L"xpdrivers-remove.mof" };
+static const WCHAR *const kOwnWmiClassFiles[] = { L"xpdrivers.mof", L"xptrace.mof", L"xpdecoupled.mof" };
+static const WCHAR *const kOwnWmiFiles[]      = {
+    L"xpdrivers.mof", L"xpdrivers-remove.mof", L"xptrace.mof", L"xptrace-remove.mof", L"xpdecoupled.mof", L"xpdecoupled-remove.mof"
+};
 #define OWN_WMI_CLASS_FILE_COUNT (sizeof(kOwnWmiClassFiles) / sizeof(kOwnWmiClassFiles[0]))
 #define OWN_WMI_FILE_COUNT       (sizeof(kOwnWmiFiles) / sizeof(kOwnWmiFiles[0]))
 
@@ -7351,6 +7355,8 @@ typedef struct _XP_WMI_PROVIDER {
 /* ExWrapper's own (exwmiprv_drivers.c). */
 static const XP_WMI_PROVIDER kOwnWmiProviders[] = {
     { L"ExWrapperDriverMethods",            L"{06CD0BE4-3BF1-4910-88D9-D223CE2DF1BF}", 0, 0 },
+    { L"ExWrapperDecoupledProviders",       L"{8BD5E7E9-4B58-4FD2-9A35-701C7E0B51E4}", 0, 0 },
+    { L"ExWrapperDecoupledProvider",        L"{54D8502C-527D-43F7-A506-A9DA075E229C}", 0, 0 },     /* the class .NET's registrations name */
 };
 #define OWN_WMI_PROVIDER_COUNT (sizeof(kOwnWmiProviders) / sizeof(kOwnWmiProviders[0]))
 
@@ -7585,6 +7591,82 @@ static BOOL RegisterWmiProviders(const XP_WMI_PROVIDER *providers, unsigned coun
     return registered;
 }
 
+/*---------------------------------------------------------------------------
+  Who may set something at a driver.
+
+  Windows 2000 lets everybody ask a driver through WMI and give it orders, block by
+  block, unless the registry has a security descriptor for the block's GUID
+  (Control\WMI\Security; Windows 2000's own setup enters some). The blocks
+  ExNtos.sys has added to network adapters (exntos_ndiswmi.c) can take a wireless
+  adapter out of its network and change its keys: that is for administrators, as on
+  Windows XP, where ndis.sys asks for the privilege to load drivers. Reading stays
+  open. A descriptor that is there already stays.
+---------------------------------------------------------------------------*/
+static const WCHAR kBlockSecurityKey[] = L"SYSTEM\\CurrentControlSet\\Control\\WMI\\Security";
+static const WCHAR *const kAdministratorsBlocks[] = {
+    L"765dc702-c5e8-4b67-843b-3f5a4ff2648b",                 /* the VLAN                                 */
+    L"4307bff0-2129-11d4-97eb-00c04f79c403", L"433c345c-2129-11d4-97eb-00c04f79c403",   /* a WEP key: given, taken away */
+    L"43671f40-2129-11d4-97eb-00c04f79c403", L"0d9e01e1-ba70-11d4-b675-002048570337",   /* leave the network, search    */
+    L"748b14e8-32ee-4425-b91b-c9848c58b55a",                 /* the stored keys loaded                   */
+    L"ab8b5a62-1d51-49d8-ba5c-fa980be03a1d", L"73cb28e9-3188-42d5-b553-b21237e6088c",   /* a WPA key: given, taken away */
+    L"a08d4dd0-960e-40bd-8cf6-c538af98f2e3", L"4b9ca16a-6a60-4e9d-920c-6335953fa0b5",   /* association, a test          */
+    L"0a56af66-d84b-49eb-a28d-5282cbb6d0cd",                 /* the kind of stream                       */
+};
+#define ADMINISTRATORS_BLOCK_COUNT (sizeof(kAdministratorsBlocks) / sizeof(kAdministratorsBlocks[0]))
+
+/* The descriptor, as it stands in the registry: the system and the administrators
+   may do everything (WMIGUID_ALL_ACCESS), everyone may read, listen and look at the
+   description. Owner and group are the administrators. */
+static const BYTE kAdministratorsSet[] = {
+    0x01, 0x00, 0x04, 0x80, 0x5C, 0x00, 0x00, 0x00, 0x5C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x48, 0x00, 0x03, 0x00, 0x00, 0x00,                                                         /* three entries  */
+    0x00, 0x00, 0x14, 0x00, 0xFF, 0x0F, 0x12, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x12, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x18, 0x00, 0xFF, 0x0F, 0x12, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x20, 0x00, 0x00, 0x00,
+    0x20, 0x02, 0x00, 0x00,
+    0x00, 0x00, 0x14, 0x00, 0x0D, 0x00, 0x12, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x20, 0x00, 0x00, 0x00, 0x20, 0x02, 0x00, 0x00,          /* administrators */
+};
+
+/* The descriptor of a block: TRUE when it is there, `*isOurs` when it is this one. */
+static BOOL BlockIsProtected(HKEY key, const WCHAR *block, BOOL *isOurs)
+{
+    BYTE present[sizeof(kAdministratorsSet)];
+    DWORD type = 0, bytes = sizeof(present), index;
+    LONG error = RegQueryValueExW(key, block, 0, &type, present, &bytes);
+    *isOurs = FALSE;
+    if (error == ERROR_MORE_DATA) return TRUE;
+    if (error != ERROR_SUCCESS) return FALSE;
+    for (index = 0; index < bytes && present[index] == kAdministratorsSet[index]; index++) { }
+    *isOurs = bytes == sizeof(kAdministratorsSet) && index == bytes;
+    return TRUE;
+}
+
+static BOOL ProtectDriverBlocks(void)
+{
+    unsigned index;
+    BOOL isOurs, isProtected = TRUE;
+    HKEY key;
+    if (!OpenHklmWrite(kBlockSecurityKey, &key)) return FALSE;
+    for (index = 0; index < ADMINISTRATORS_BLOCK_COUNT; index++)
+        if (!BlockIsProtected(key, kAdministratorsBlocks[index], &isOurs) &&
+            RegSetValueExW(key, kAdministratorsBlocks[index], 0, REG_BINARY, kAdministratorsSet, sizeof(kAdministratorsSet)) != ERROR_SUCCESS)
+            isProtected = FALSE;
+    RegCloseKey(key);
+    return isProtected;
+}
+
+/* The descriptors of an installation go; what somebody has changed since stays. */
+static void UnprotectDriverBlocks(void)
+{
+    unsigned index;
+    BOOL isOurs;
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kBlockSecurityKey, 0, KEY_ALL_ACCESS, &key) != ERROR_SUCCESS) return;
+    for (index = 0; index < ADMINISTRATORS_BLOCK_COUNT; index++)
+        if (BlockIsProtected(key, kAdministratorsBlocks[index], &isOurs) && isOurs) RegDeleteValueW(key, kAdministratorsBlocks[index]);
+    RegCloseKey(key);
+}
+
 /* Install, always: the host and ExWrapper's own class files. FALSE when the host is
    not there. */
 static BOOL InstallWmiHost(HKEY record)
@@ -7607,6 +7689,10 @@ static BOOL InstallWmiHost(HKEY record)
     }
     if (record) RegSetDword(record, L"XpWmiHost", 1);
     if (!installed) g_problems++;
+    if (!ProtectDriverBlocks()) {
+        TrustLog("WMI: the settings of network adapters could not be kept for administrators");
+        g_problems++;
+    }
     return installed;
 }
 
@@ -7750,6 +7836,7 @@ static void RemoveXpWmi(void)
     PathJoin(path, g_wbemDir, L"xp");
     if (DirExists(path) && !RemoveDirectoryW(path)) ScheduleDelete(path);    /* a file in it goes at the restart, and then it */
     RemoveXpWmiNotes();
+    UnprotectDriverBlocks();
 }
 
 /*===========================================================================

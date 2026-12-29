@@ -1,0 +1,474 @@
+/*===========================================================================
+  xptrace.mof -- what the events of Windows XP's kernel and of its drivers have
+                 in them: the classes of root\wmi a program needs to read a file
+                 of an event trace session.
+
+  A trace session writes events with a GUID, a number and bytes. What the bytes
+  mean says a class with this GUID and, below it, a class for the event's number
+  (EventType): its properties are the parts of the event in their order (WmiDataId).
+  A program that shows a trace file asks WMI for them. Nobody answers for their
+  instances; there are none.
+
+  Windows 2000 has such classes for its own events (MSNT_ProcessInformation and
+  others below MSNT_SystemTrace). These are Windows XP's: ExNtos.sys writes process,
+  thread and module events in Windows XP's form (modules/exntos/exntos_eventlogger.c),
+  a file may come from a machine with Windows XP, and programs written for it ask by
+  Windows XP's names. The classes with "_V0" describe what Windows 2000 itself writes.
+
+  Names, numbers, types and GUIDs are Windows XP's. Compiled and taken out again with
+  xpdrivers.mof (xptrace-remove.mof); the classes at the top, EventTrace and
+  MSNT_SystemTrace, are Windows 2000's own.
+===========================================================================*/
+#pragma namespace("\\\\.\\root\\wmi")
+
+/*---------------------------------------------------------------------------
+  The session itself
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{68fdd900-4a3e-11d1-84f4-0000f80464e3}"), Description("What a trace session tells about itself.")]
+class EventTraceEvent : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType(0), EventTypeName("Header"),
+ Description("The first event of a session: its settings and the machine.")]
+class EventTrace_Header : EventTraceEvent
+{
+    [WmiDataId(1), read] uint32 BufferSize;
+    [WmiDataId(2), read] uint32 Version;
+    [WmiDataId(3), read] uint32 ProviderVersion;
+    [WmiDataId(4), read] uint32 NumberOfProcessors;
+    [WmiDataId(5), read] uint64 EndTime;
+    [WmiDataId(6), read] uint32 TimerResolution;
+    [WmiDataId(7), read] uint32 MaxFileSize;
+    [WmiDataId(8), format("x"), read] uint32 LogFileMode;
+    [WmiDataId(9), read] uint32 BuffersWritten;
+    [WmiDataId(10), read] uint32 StartBuffers;
+    [WmiDataId(11), read] uint32 PointerSize;
+    [WmiDataId(12), read] uint32 EventsLost;
+    [WmiDataId(13), read] uint32 CPUSpeed;
+    [WmiDataId(14), pointer, read] uint32 LoggerName;
+    [WmiDataId(15), pointer, read] uint32 LogFileName;
+    [WmiDataId(16), extension("NoPrint"), read, MAX(176)] uint8 TimeZoneInformation[];
+    [WmiDataId(17), read] uint64 BootTime;
+    [WmiDataId(18), read] uint64 PerfFreq;
+    [WmiDataId(19), read] uint64 StartTime;
+    [WmiDataId(20), read] uint32 ReservedFlags;
+    [WmiDataId(21), read] uint32 BuffersLost;
+};
+
+/*---------------------------------------------------------------------------
+  Processes and threads
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{3d6fa8d0-fe05-11d0-9dda-00c04fd7ba7c}"), EventVersion(1),
+ Description("Processes that start and end.")]
+class Process : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{1, 2, 3, 4}, EventTypeName{"Start", "End", "DCStart", "DCEnd"},
+ Description("A process: 1 it starts, 2 it ends; 3 it was there when the session began, 4 when it ended.")]
+class Process_TypeGroup1 : Process
+{
+    [WmiDataId(1), pointer, read] uint32 PageDirectoryBase;
+    [WmiDataId(2), read] uint32 ProcessId;
+    [WmiDataId(3), read] uint32 ParentId;
+    [WmiDataId(4), read] uint32 SessionId;
+    [WmiDataId(5), read] sint32 ExitStatus;
+    [WmiDataId(6), extension("Sid"), read] object UserSID;
+    [WmiDataId(7), StringTermination("NullTerminated"), read] string ImageFileName;
+};
+
+[Dynamic: ToInstance, Guid("{3d6fa8d0-fe05-11d0-9dda-00c04fd7ba7c}"), EventVersion(0),
+ Description("The same as Windows 2000 writes it.")]
+class Process_V0 : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{1, 2, 3, 4}, EventTypeName{"Start", "End", "DCStart", "DCEnd"}]
+class Process_V0_TypeGroup1 : Process_V0
+{
+    [WmiDataId(1), pointer, read] uint32 ProcessId;
+    [WmiDataId(2), pointer, read] uint32 ParentId;
+    [WmiDataId(3), extension("Sid"), read] object UserSID;
+    [WmiDataId(4), StringTermination("NullTerminated"), read] string ImageFileName;
+};
+
+[Dynamic: ToInstance, Guid("{3d6fa8d1-fe05-11d0-9dda-00c04fd7ba7c}"), EventVersion(1),
+ Description("Threads that start and end.")]
+class Thread : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{1, 3}, EventTypeName{"Start", "DCStart"},
+ Description("A thread that starts (1) or was there when the session began (3).")]
+class Thread_TypeGroup1 : Thread
+{
+    [WmiDataId(1), read] uint32 ProcessId;
+    [WmiDataId(2), read] uint32 TThreadId;
+    [WmiDataId(3), pointer, read] uint32 StackBase;
+    [WmiDataId(4), pointer, read] uint32 StackLimit;
+    [WmiDataId(5), pointer, read] uint32 UserStackBase;
+    [WmiDataId(6), pointer, read] uint32 UserStackLimit;
+    [WmiDataId(7), pointer, read] uint32 StartAddr;
+    [WmiDataId(8), pointer, read] uint32 Win32StartAddr;
+    [WmiDataId(9), format("c"), read] sint8 WaitMode;
+};
+
+[Dynamic: ToInstance, EventType{2, 4}, EventTypeName{"End", "DCEnd"},
+ Description("A thread that ends (2) or was there when the session ended (4).")]
+class Thread_TypeGroup2 : Thread
+{
+    [WmiDataId(1), read] uint32 ProcessId;
+    [WmiDataId(2), read] uint32 TThreadId;
+};
+
+[Dynamic: ToInstance, Guid("{3d6fa8d1-fe05-11d0-9dda-00c04fd7ba7c}"), EventVersion(0),
+ Description("The same as Windows 2000 writes it.")]
+class Thread_V0 : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{1, 2, 3, 4}, EventTypeName{"Start", "End", "DCStart", "DCEnd"}]
+class Thread_V0_TypeGroup1 : Thread_V0
+{
+    [WmiDataId(1), format("x"), read] uint32 TThreadId;
+    [WmiDataId(2), format("x"), read] uint32 ProcessId;
+};
+
+/*---------------------------------------------------------------------------
+  Modules
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{2cb15d1d-5fc1-11d2-abe1-00a0c911f518}"), EventVersion(1),
+ Description("Programs, DLLs and drivers that are loaded.")]
+class Image : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType(10), EventTypeName("Load")]
+class Image_Load : Image
+{
+    [WmiDataId(1), pointer, read] uint32 ImageBase;
+    [WmiDataId(2), pointer, read] uint32 ImageSize;
+    [WmiDataId(3), read] uint32 ProcessId;
+    [WmiDataId(4), StringTermination("NullTerminated"), format("w"), read] string FileName;
+};
+
+[Dynamic: ToInstance, Guid("{2cb15d1d-5fc1-11d2-abe1-00a0c911f518}"), EventVersion(0),
+ Description("The same as Windows 2000 writes it.")]
+class Image_V0 : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType(10), EventTypeName("Load")]
+class Image_V0_Load : Image_V0
+{
+    [WmiDataId(1), pointer, read] uint32 BaseAddress;
+    [WmiDataId(2), read] uint32 ModuleSize;
+    [WmiDataId(3), StringTermination("NullTerminated"), format("w"), read] string ImageFileName;
+};
+
+/*---------------------------------------------------------------------------
+  Disks and files
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{3d6fa8d4-fe05-11d0-9dda-00c04fd7ba7c}"), Description("What the disks read and write.")]
+class DiskIo : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11}, EventTypeName{"Read", "Write"}]
+class DiskIo_TypeGroup1 : DiskIo
+{
+    [WmiDataId(1), read] uint32 DiskNumber;
+    [WmiDataId(2), format("x"), read] uint32 IrpFlags;
+    [WmiDataId(3), read] uint32 TransferSize;
+    [WmiDataId(4), read] uint32 QueueDepth;
+    [WmiDataId(5), read] sint64 ByteOffset;
+    [WmiDataId(6), pointer, read] uint32 FileObject;
+};
+
+[Dynamic: ToInstance, Guid("{90cbdc39-4a3e-11d1-84f4-0000f80464e3}"), EventVersion(1),
+ Description("The names of the files, for the other events, which have the file object.")]
+class FileIo : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{0, 32}, EventTypeName{"Name", "FileCreate"}]
+class FileIo_Name : FileIo
+{
+    [WmiDataId(1), pointer, read] uint32 FileObject;
+    [WmiDataId(2), StringTermination("NullTerminated"), format("w"), read] string FileName;
+};
+
+[Dynamic: ToInstance, Guid("{90cbdc39-4a3e-11d1-84f4-0000f80464e3}"), EventVersion(0),
+ Description("The same as Windows 2000 writes it.")]
+class FileIo_V0 : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType(0), EventTypeName("Name")]
+class FileIo_V0_Name : FileIo_V0
+{
+    [WmiDataId(1), pointer, read] uint32 FileObject;
+    [WmiDataId(2), StringTermination("NullTerminated"), format("w"), read] string FileName;
+};
+
+/*---------------------------------------------------------------------------
+  Memory
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{3d6fa8d3-fe05-11d0-9dda-00c04fd7ba7c}"), Description("Page faults.")]
+class PageFault : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11, 12, 13, 14},
+ EventTypeName{"TransitionFault", "DemandZeroFault", "CopyOnWrite", "GuardPageFault", "HardPageFault"}]
+class PageFault_TransitionFault : PageFault
+{
+    [WmiDataId(1), pointer, read] uint32 VirtualAddress;
+    [WmiDataId(2), pointer, read] uint32 ProgramCounter;
+};
+
+/*---------------------------------------------------------------------------
+  The network
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{9a280ac0-c8e0-11d1-84e2-00c04fb998a2}"), Description("TCP connections.")]
+class TcpIp : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11, 12, 13, 14, 15, 16},
+ EventTypeName{"Send", "Recv", "Connect", "Disconnect", "Retransmit", "Accept", "Reconnect"}]
+class TcpIp_TypeGroup1 : TcpIp
+{
+    [WmiDataId(1), read] uint32 PID;
+    [WmiDataId(2), read] uint32 size;
+    [WmiDataId(3), extension("IPAddr"), read] object daddr;
+    [WmiDataId(4), extension("IPAddr"), read] object saddr;
+    [WmiDataId(5), extension("Port"), read] object dport;
+    [WmiDataId(6), extension("Port"), read] object sport;
+};
+
+[Dynamic: ToInstance, Guid("{9a280ac0-c8e0-11d1-84e2-00c04fb998a2}"), EventVersion(0),
+ Description("The same as Windows 2000 writes it.")]
+class TcpIp_V0 : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11, 12, 13, 14, 15},
+ EventTypeName{"Send", "Recv", "Connect", "Disconnect", "Retransmit", "Accept"}]
+class TcpIp_V0_TypeGroup1 : TcpIp_V0
+{
+    [WmiDataId(1), extension("IPAddr"), read] object daddr;
+    [WmiDataId(2), extension("IPAddr"), read] object saddr;
+    [WmiDataId(3), extension("Port"), read] object dport;
+    [WmiDataId(4), extension("Port"), read] object sport;
+    [WmiDataId(5), read] uint32 size;
+    [WmiDataId(6), read] uint32 PID;
+};
+
+[Dynamic: ToInstance, Guid("{bf3a50c5-a9c9-4988-a005-2df0b7c80f80}"), Description("UDP packets.")]
+class UdpIp : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11}, EventTypeName{"Send", "Recv"}]
+class UdpIp_TypeGroup1 : UdpIp
+{
+    [WmiDataId(1), read] uint32 PID;
+    [WmiDataId(2), read] uint32 size;
+    [WmiDataId(3), extension("IPAddr"), read] object daddr;
+    [WmiDataId(4), extension("IPAddr"), read] object saddr;
+    [WmiDataId(5), extension("Port"), read] object dport;
+    [WmiDataId(6), extension("Port"), read] object sport;
+};
+
+[Dynamic: ToInstance, Guid("{bf3a50c5-a9c9-4988-a005-2df0b7c80f80}"), EventVersion(0),
+ Description("The same as Windows 2000 writes it.")]
+class UdpIp_V0 : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11}, EventTypeName{"Send", "Recv"}]
+class UdpIp_V0_TypeGroup1 : UdpIp_V0
+{
+    [WmiDataId(1), pointer, read] uint32 context;
+    [WmiDataId(2), extension("IPAddr"), read] object saddr;
+    [WmiDataId(3), extension("Port"), read] object sport;
+    [WmiDataId(4), read] uint16 size;
+    [WmiDataId(5), extension("IPAddr"), read] object daddr;
+    [WmiDataId(6), extension("Port"), read] object dport;
+    [WmiDataId(7), read] uint16 dsize;
+};
+
+/*---------------------------------------------------------------------------
+  The registry
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{ae53722e-c863-11d2-8659-00c04fa321a1}"), EventVersion(1), Description("Work with the registry.")]
+class Registry : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22},
+ EventTypeName{"Create", "Open", "Delete", "Query", "SetValue", "DeleteValue", "QueryValue", "EnumerateKey", "EnumerateValueKey", "QueryMultipleValue", "SetInformation", "Flush", "RunDown"}]
+class Registry_TypeGroup1 : Registry
+{
+    [WmiDataId(1), pointer, read] uint32 Status;
+    [WmiDataId(2), pointer, read] uint32 KeyHandle;
+    [WmiDataId(3), read] sint64 ElapsedTime;
+    [WmiDataId(4), read] uint32 Index;
+    [WmiDataId(5), StringTermination("NullTerminated"), format("w"), read] string KeyName;
+};
+
+[Dynamic: ToInstance, Guid("{ae53722e-c863-11d2-8659-00c04fa321a1}"), EventVersion(0),
+ Description("The same as Windows 2000 writes it.")]
+class Registry_V0 : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType{10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21},
+ EventTypeName{"Create", "Open", "Delete", "Query", "SetValue", "DeleteValue", "QueryValue", "EnumerateKey", "EnumerateValueKey", "QueryMultipleValue", "SetInformation", "Flush"}]
+class Registry_V0_TypeGroup1 : Registry_V0
+{
+    [WmiDataId(1), pointer, read] uint32 Status;
+    [WmiDataId(2), pointer, read] uint32 KeyHandle;
+    [WmiDataId(3), read] sint64 ElapsedTime;
+    [WmiDataId(4), StringTermination("NullTerminated"), format("w"), read] string KeyName;
+};
+
+/*---------------------------------------------------------------------------
+  The machine
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{01853a65-418f-4f36-aefc-dc0f1d2fd235}"),
+ Description("What the machine has, written when a session ends.")]
+class HWConfig : MSNT_SystemTrace
+{
+};
+
+[Dynamic: ToInstance, EventType(10), EventTypeName("CPU")]
+class HWConfig_CPU : HWConfig
+{
+    [WmiDataId(1), read] uint32 MHz;
+    [WmiDataId(2), read] uint32 NumberOfProcessors;
+    [WmiDataId(3), read] uint32 MemSize;
+    [WmiDataId(4), read] uint32 PageSize;
+    [WmiDataId(5), read] uint32 AllocationGranularity;
+    [WmiDataId(6), StringTermination("NullTerminated"), format("w"), read] string ComputerName;
+};
+
+[Dynamic: ToInstance, EventType(11), EventTypeName("PhyDisk")]
+class HWConfig_PhyDisk : HWConfig
+{
+    [WmiDataId(1), read] uint32 DiskNumber;
+    [WmiDataId(2), read] uint32 BytesPerSector;
+    [WmiDataId(3), read] uint32 SectorsPerTrack;
+    [WmiDataId(4), read] uint32 TracksPerCylinder;
+    [WmiDataId(5), read] uint64 Cylinders;
+    [WmiDataId(6), read] uint32 SCSIPort;
+    [WmiDataId(7), read] uint32 SCSIPath;
+    [WmiDataId(8), read] uint32 SCSITarget;
+    [WmiDataId(9), read] uint32 SCSILun;
+    [WmiDataId(10), StringTermination("NullTerminated"), format("w"), read] string Manufacturer;
+};
+
+[Dynamic: ToInstance, EventType(12), EventTypeName("LogDisk")]
+class HWConfig_LogDisk : HWConfig
+{
+    [WmiDataId(1), read] uint32 DiskNumber;
+    [WmiDataId(2), read] uint32 Pad;
+    [WmiDataId(3), read] uint64 StartOffset;
+    [WmiDataId(4), read] uint64 PartitionSize;
+};
+
+[Dynamic: ToInstance, EventType(13), EventTypeName("NIC")]
+class HWConfig_NIC : HWConfig
+{
+    [WmiDataId(1), StringTermination("NullTerminated"), format("w"), read] string NICName;
+};
+
+/*---------------------------------------------------------------------------
+  HTTP server (http.sys)
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, Guid("{dd5ef90a-6398-47a4-ad34-4dcecdef795f}"), Description("The events of the driver for HTTP.")]
+class HttpEtwTrace : EventTrace
+{
+};
+
+[Dynamic: ToInstance, Guid("{3c419e3d-1d18-415b-a91a-9b558938de4b}"), Description("The way of a request.")]
+class HttpRequest : HttpEtwTrace
+{
+};
+
+[Dynamic: ToInstance, EventType(1), EventTypeName("Start")]
+class HttpReceiveRequest : HttpRequest
+{
+    [WmiDataId(1), PointerType, read] uint32 RequestObj;
+    [WmiDataId(2), values{"IP", "APPLETALK", "NETBIOS", "802.2", "IP Version 6"}, valueMap{"2", "16", "17", "18", "23"},
+     extension("TDIAddrType"), read] uint16 AddressType;
+    [WmiDataId(3), read] object IpAddr;
+};
+
+[Dynamic: ToInstance, EventType(10), EventTypeName("Parse")]
+class HttpParseRequest : HttpRequest
+{
+    [WmiDataId(1), PointerType, read] uint32 RequestObj;
+    [WmiDataId(2), read] uint32 HttpVerb;
+    [WmiDataId(3), StringTermination("NullTerminated"), format("w"), read] string Url;
+};
+
+[Dynamic: ToInstance, EventType(11), EventTypeName("Deliver")]
+class HttpDeliverRequest : HttpRequest
+{
+    [WmiDataId(1), PointerType, read] uint32 RequestObj;
+    [WmiDataId(2), read] uint64 RequestId;
+    [WmiDataId(3), read] uint32 SiteId;
+    [WmiDataId(4), StringTermination("NullTerminated"), format("w"), read] string AppPoolName;
+    [WmiDataId(5), StringTermination("NullTerminated"), format("w"), read] string Url;
+};
+
+[Dynamic: ToInstance, EventType{12, 13, 16}, EventTypeName{"RecvResp", "RecvBody", "FastResp"}]
+class HttpReceiveResponse : HttpRequest
+{
+    [WmiDataId(1), read] uint64 RequestId;
+};
+
+[Dynamic: ToInstance, EventType{2, 15, 17, 18, 19}, EventTypeName{"End", "CacheAndSend", "FastSend", "ZeroSend", "SndError"}]
+class HttpSendComplete : HttpRequest
+{
+    [WmiDataId(1), read] uint64 RequestId;
+    [WmiDataId(2), read] uint16 HttpStatus;
+};
+
+[Dynamic: ToInstance, EventType(14), EventTypeName("CachedEnd")]
+class HttpCachedSend : HttpRequest
+{
+    [WmiDataId(1), PointerType, read] uint32 RequestObj;
+    [WmiDataId(2), read] uint32 SiteId;
+    [WmiDataId(3), read] uint32 BytesSent;
+};
+
+[Dynamic: ToInstance, EventType(20), EventTypeName("CachedNotModifiedEnd")]
+class HttpCachedNoModSend : HttpRequest
+{
+    [WmiDataId(1), PointerType, read] uint32 RequestObj;
+    [WmiDataId(2), read] uint32 SiteId;
+    [WmiDataId(3), read] uint32 BytesSent;
+};
+
+/*---------------------------------------------------------------------------
+  ACPI (the checked driver)
+---------------------------------------------------------------------------*/
+[Dynamic: ToInstance, guid("{dab01d4d-2d48-477d-b1c3-daad0ce6f06b}"), Description("The events of the ACPI driver.")]
+class ACPITrace : EventTrace
+{
+};
+
+[Dynamic: ToInstance, guid("{f2e0e060-bf32-4b88-b8e4-5cad15af6ae9}"), Description("Methods of the firmware that are run.")]
+class AMLIEvalData1 : ACPITrace
+{
+};
+
+[Dynamic: ToInstance, EventType{1, 2}, EventTypeName{"Start", "End"}]
+class AMLIEvalData1_TypeGroup1 : AMLIEvalData1
+{
+    [WmiDataId(1), read] string DataString;
+};

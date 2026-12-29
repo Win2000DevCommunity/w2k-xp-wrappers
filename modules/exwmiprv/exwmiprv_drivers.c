@@ -60,7 +60,6 @@ __declspec(dllimport) ULONG      WINAPI WmiExecuteMethodW(HANDLE block, LPCWSTR 
 #define WMIGUID_QUERY_                  0x0001UL
 #define WMIGUID_EXECUTE_                0x0010UL
 #define WBEM_FLAG_NONSYSTEM_ONLY_       0x40L
-#define WBEM_S_INITIALIZED_             0L
 
 #define WBEM_E_FAILED_                  ((HRESULT)0x80041001L)
 #define WBEM_E_ACCESS_DENIED_           ((HRESULT)0x80041003L)
@@ -709,185 +708,25 @@ static HRESULT CallMethod(WBEM_SERVICES *services, LPCWSTR path, LPCWSTR method,
 }
 
 /*---------------------------------------------------------------------------
-  The provider.
+  The provider (exwmiprv_own.c).
 ---------------------------------------------------------------------------*/
-typedef struct {
-    PROVIDER_INIT  Init;
-    WBEM_SERVICES  Requests;
-    LONG volatile  References;
-    WBEM_SERVICES *Namespace;                   /* what it was given at its start */
-} DRIVER_PROVIDER;
-#define DRIVER_PROVIDER_OF(field, self) ((DRIVER_PROVIDER *)((BYTE *)(self) - __builtin_offsetof(DRIVER_PROVIDER, field)))
-
-static const EXWMI_GUID kIidProviderInit =  { 0x1BE41572, 0x91DD, 0x11D1, { 0xAE, 0xB2, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } };
-static const EXWMI_GUID kIidServices =      EXWMI_IID_WBEM_SERVICES;
-static const EXWMI_GUID kIidClassFactory =  EXWMI_IID_CLASS_FACTORY;
-
-typedef struct _PROVIDER_INIT_SINK PROVIDER_INIT_SINK;                  /* IWbemProviderInitSink */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(PROVIDER_INIT_SINK);
-    HRESULT (WINAPI *SetStatus)(PROVIDER_INIT_SINK *self, LONG status, LONG flags);
-} PROVIDER_INIT_SINK_METHODS;
-struct _PROVIDER_INIT_SINK { const PROVIDER_INIT_SINK_METHODS *Methods; };
-
-static HRESULT Interface(DRIVER_PROVIDER *provider, const EXWMI_GUID *interfaceId, PVOID *object)
+static HRESULT GetDriverObject(OWN_PROVIDER *provider, BSTR path, PVOID context, WBEM_OBJECT_SINK *sink)
 {
-    if (object == NULL) return E_POINTER_;
-    *object = NULL;
-    if (ExWmiSameGuid(interfaceId, &kIidUnknown) || ExWmiSameGuid(interfaceId, &kIidProviderInit)) *object = &provider->Init;
-    else if (ExWmiSameGuid(interfaceId, &kIidServices)) *object = &provider->Requests;
-    else return E_NOINTERFACE_;
-    InterlockedIncrement(&provider->References);
-    return S_OK_;
+    return GiveOne(provider->Namespace, path, context, sink);
 }
 
-static ULONG LetGo(DRIVER_PROVIDER *provider)
+static HRESULT EnumerateDriverObjects(OWN_PROVIDER *provider, BSTR className, LONG flags, PVOID context, WBEM_OBJECT_SINK *sink)
 {
-    LONG remaining = InterlockedDecrement(&provider->References);
-    if (remaining == 0) {
-        Release(provider->Namespace);
-        Free(provider);
-    }
-    return (ULONG)remaining;
-}
-
-static HRESULT WINAPI InitQueryInterface(PROVIDER_INIT *self, const EXWMI_GUID *interfaceId, PVOID *object)
-{
-    return Interface(DRIVER_PROVIDER_OF(Init, self), interfaceId, object);
-}
-static ULONG WINAPI InitAddRef(PROVIDER_INIT *self) { return (ULONG)InterlockedIncrement(&DRIVER_PROVIDER_OF(Init, self)->References); }
-static ULONG WINAPI InitRelease(PROVIDER_INIT *self) { return LetGo(DRIVER_PROVIDER_OF(Init, self)); }
-
-static HRESULT WINAPI InitInitialize(PROVIDER_INIT *self, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale,
-                                     WBEM_SERVICES *services, PVOID context, PVOID initSink)
-{
-    DRIVER_PROVIDER *provider = DRIVER_PROVIDER_OF(Init, self);
-    PROVIDER_INIT_SINK *sink = (PROVIDER_INIT_SINK *)initSink;
-    (void)user; (void)flags; (void)namespaceName; (void)locale; (void)context;
-    if (services == NULL || provider->Namespace != NULL) return WBEM_E_INVALID_PARAMETER_;
-    services->Methods->AddRef(services);
-    provider->Namespace = services;
-    if (sink != NULL) sink->Methods->SetStatus(sink, WBEM_S_INITIALIZED_, 0);
-    return S_OK_;
-}
-
-static HRESULT WINAPI RequestsQueryInterface(WBEM_SERVICES *self, const EXWMI_GUID *interfaceId, PVOID *object)
-{
-    return Interface(DRIVER_PROVIDER_OF(Requests, self), interfaceId, object);
-}
-static ULONG WINAPI RequestsAddRef(WBEM_SERVICES *self) { return (ULONG)InterlockedIncrement(&DRIVER_PROVIDER_OF(Requests, self)->References); }
-static ULONG WINAPI RequestsRelease(WBEM_SERVICES *self) { return LetGo(DRIVER_PROVIDER_OF(Requests, self)); }
-
-/* A request is answered before the call returns; its result goes to the sink. */
-static HRESULT Finish(WBEM_OBJECT_SINK *sink, HRESULT result)
-{
-    return sink->Methods->SetStatus(sink, 0, result, NULL, NULL);
-}
-
-static HRESULT WINAPI RequestsGetObjectAsync(WBEM_SERVICES *self, BSTR path, LONG flags, PVOID context, PVOID sink)
-{
-    WBEM_SERVICES *services = DRIVER_PROVIDER_OF(Requests, self)->Namespace;
     (void)flags;
-    if (services == NULL || path == NULL || sink == NULL) return WBEM_E_INVALID_PARAMETER_;
-    return Finish((WBEM_OBJECT_SINK *)sink, GiveOne(services, path, context, (WBEM_OBJECT_SINK *)sink));
+    return GiveAll(provider->Namespace, className, context, sink);
 }
 
-static HRESULT WINAPI RequestsCreateInstanceEnumAsync(WBEM_SERVICES *self, BSTR className, LONG flags, PVOID context, PVOID sink)
+static HRESULT CallDriverMethod(OWN_PROVIDER *provider, BSTR path, BSTR method, PVOID context, WBEM_OBJECT *input,
+                                WBEM_OBJECT_SINK *sink)
 {
-    WBEM_SERVICES *services = DRIVER_PROVIDER_OF(Requests, self)->Namespace;
-    (void)flags;
-    if (services == NULL || className == NULL || sink == NULL) return WBEM_E_INVALID_PARAMETER_;
-    return Finish((WBEM_OBJECT_SINK *)sink, GiveAll(services, className, context, (WBEM_OBJECT_SINK *)sink));
+    return CallMethod(provider->Namespace, path, method, context, input, sink);
 }
 
-static HRESULT WINAPI RequestsExecMethodAsync(WBEM_SERVICES *self, BSTR path, BSTR method, LONG flags, PVOID context, PVOID input,
-                                              PVOID sink)
-{
-    WBEM_SERVICES *services = DRIVER_PROVIDER_OF(Requests, self)->Namespace;
-    (void)flags;
-    if (services == NULL || path == NULL || method == NULL || sink == NULL) return WBEM_E_INVALID_PARAMETER_;
-    return Finish((WBEM_OBJECT_SINK *)sink,
-                  CallMethod(services, path, method, context, (WBEM_OBJECT *)input, (WBEM_OBJECT_SINK *)sink));
-}
-
-/* What the service never asks a provider of instances and methods for. */
-#define REFUSED(method, parameters) \
-static HRESULT WINAPI Requests##method parameters { return WBEM_E_NOT_SUPPORTED_; }
-REFUSED(OpenNamespace, (WBEM_SERVICES *self, BSTR name, LONG flags, PVOID context, WBEM_SERVICES **opened, PVOID *callResult))
-REFUSED(CancelAsyncCall, (WBEM_SERVICES *self, PVOID sink))
-REFUSED(QueryObjectSink, (WBEM_SERVICES *self, LONG flags, PVOID *sink))
-REFUSED(GetObject, (WBEM_SERVICES *self, BSTR path, LONG flags, PVOID context, PVOID *object, PVOID *callResult))
-REFUSED(PutClass, (WBEM_SERVICES *self, PVOID object, LONG flags, PVOID context, PVOID *callResult))
-REFUSED(PutClassAsync, (WBEM_SERVICES *self, PVOID object, LONG flags, PVOID context, PVOID sink))
-REFUSED(DeleteClass, (WBEM_SERVICES *self, BSTR className, LONG flags, PVOID context, PVOID *callResult))
-REFUSED(DeleteClassAsync, (WBEM_SERVICES *self, BSTR className, LONG flags, PVOID context, PVOID sink))
-REFUSED(CreateClassEnum, (WBEM_SERVICES *self, BSTR superclass, LONG flags, PVOID context, PVOID *enumerator))
-REFUSED(CreateClassEnumAsync, (WBEM_SERVICES *self, BSTR superclass, LONG flags, PVOID context, PVOID sink))
-REFUSED(PutInstance, (WBEM_SERVICES *self, PVOID instance, LONG flags, PVOID context, PVOID *callResult))
-REFUSED(PutInstanceAsync, (WBEM_SERVICES *self, PVOID instance, LONG flags, PVOID context, PVOID sink))
-REFUSED(DeleteInstance, (WBEM_SERVICES *self, BSTR path, LONG flags, PVOID context, PVOID *callResult))
-REFUSED(DeleteInstanceAsync, (WBEM_SERVICES *self, BSTR path, LONG flags, PVOID context, PVOID sink))
-REFUSED(CreateInstanceEnum, (WBEM_SERVICES *self, BSTR className, LONG flags, PVOID context, PVOID *enumerator))
-REFUSED(ExecQuery, (WBEM_SERVICES *self, BSTR language, BSTR query, LONG flags, PVOID context, PVOID *enumerator))
-REFUSED(ExecQueryAsync, (WBEM_SERVICES *self, BSTR language, BSTR query, LONG flags, PVOID context, PVOID sink))
-REFUSED(ExecNotificationQuery, (WBEM_SERVICES *self, BSTR language, BSTR query, LONG flags, PVOID context, PVOID *enumerator))
-REFUSED(ExecNotificationQueryAsync, (WBEM_SERVICES *self, BSTR language, BSTR query, LONG flags, PVOID context, PVOID sink))
-REFUSED(ExecMethod, (WBEM_SERVICES *self, BSTR path, BSTR method, LONG flags, PVOID context, PVOID input, PVOID *output,
-                     PVOID *callResult))
-
-static const PROVIDER_INIT_METHODS kInitMethods = { InitQueryInterface, InitAddRef, InitRelease, InitInitialize };
-static const WBEM_SERVICES_METHODS kRequestMethods = {
-    RequestsQueryInterface, RequestsAddRef, RequestsRelease,
-    RequestsOpenNamespace, RequestsCancelAsyncCall, RequestsQueryObjectSink,
-    RequestsGetObject, RequestsGetObjectAsync,
-    RequestsPutClass, RequestsPutClassAsync, RequestsDeleteClass, RequestsDeleteClassAsync,
-    RequestsCreateClassEnum, RequestsCreateClassEnumAsync,
-    RequestsPutInstance, RequestsPutInstanceAsync, RequestsDeleteInstance, RequestsDeleteInstanceAsync,
-    RequestsCreateInstanceEnum, RequestsCreateInstanceEnumAsync,
-    RequestsExecQuery, RequestsExecQueryAsync, RequestsExecNotificationQuery, RequestsExecNotificationQueryAsync,
-    RequestsExecMethod, RequestsExecMethodAsync
+const OWN_PROVIDER_KIND g_driverMethods = {
+    .GetObject = GetDriverObject, .Enumerate = EnumerateDriverObjects, .CallMethod = CallDriverMethod
 };
-
-/*---------------------------------------------------------------------------
-  Its class, as a provider's DLL would give it.
----------------------------------------------------------------------------*/
-static HRESULT WINAPI FactoryQueryInterface(COM_CLASS_FACTORY *self, const EXWMI_GUID *interfaceId, PVOID *object)
-{
-    if (object == NULL) return E_POINTER_;
-    *object = ExWmiSameGuid(interfaceId, &kIidUnknown) || ExWmiSameGuid(interfaceId, &kIidClassFactory) ? self : NULL;
-    return *object != NULL ? S_OK_ : E_NOINTERFACE_;
-}
-/* It is there as long as the program. */
-static ULONG WINAPI FactoryAddRef(COM_CLASS_FACTORY *self) { (void)self; return 2; }
-static ULONG WINAPI FactoryRelease(COM_CLASS_FACTORY *self) { (void)self; return 1; }
-
-static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *self, COM_UNKNOWN *outer, const EXWMI_GUID *interfaceId, PVOID *object)
-{
-    DRIVER_PROVIDER *provider;
-    HRESULT result;
-    (void)self;
-    if (object == NULL) return E_POINTER_;
-    *object = NULL;
-    if (outer != NULL) return CLASS_E_NOAGGREGATION_;
-    provider = (DRIVER_PROVIDER *)Allocate(sizeof(*provider));
-    if (provider == NULL) return E_OUTOFMEMORY_;
-    provider->Init.Methods = &kInitMethods;
-    provider->Requests.Methods = &kRequestMethods;
-    provider->References = 1;
-    result = Interface(provider, interfaceId, object);
-    LetGo(provider);
-    return result;
-}
-
-static HRESULT WINAPI FactoryLockServer(COM_CLASS_FACTORY *self, BOOL lock) { (void)self; (void)lock; return S_OK_; }
-
-HRESULT WINAPI GetOwnProviderClass(const EXWMI_GUID *classId, const EXWMI_GUID *interfaceId, PVOID *object)
-{
-    static const EXWMI_GUID driverMethods = { 0x06CD0BE4, 0x3BF1, 0x4910, { 0x88, 0xD9, 0xD2, 0x23, 0xCE, 0x2D, 0xF1, 0xBF } };
-    static const COM_CLASS_FACTORY_METHODS methods = {
-        FactoryQueryInterface, FactoryAddRef, FactoryRelease, FactoryCreateInstance, FactoryLockServer
-    };
-    static COM_CLASS_FACTORY factory = { &methods };
-    if (!ExWmiSameGuid(classId, &driverMethods)) return CLASS_E_CLASSNOTAVAILABLE_;
-    return FactoryQueryInterface(&factory, interfaceId, object);
-}

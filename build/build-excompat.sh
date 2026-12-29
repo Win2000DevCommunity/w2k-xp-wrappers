@@ -40,7 +40,8 @@ for imp in kernel32 advapi32; do
 done
 
 echo "== ExCompat.dll =="
-# exc_mofrender.c is the Windows 2000 MOF rendering used inside mofcomp, and
+# exc_mofrender.c is the Windows 2000 MOF rendering used inside the MOF compiler
+# (mofcomp and the WMI service), and
 # exc_imageversion.c reads the product version of a mapped image for the
 # AppCompat product qualifier (both pure computation, also built into the host
 # unit tests test/host/mofrender_hosttest.py and imageversion_hosttest.py).

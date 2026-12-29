@@ -102,6 +102,7 @@
  * it stops -- an answer no caller can use with that status).
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_brightness.h"
 #include "expointer.h"
 #include "exntos_layout.h"
 #include "exwmibridge.h"
@@ -701,11 +702,16 @@ static NTSTATUS CompleteRequestWithInformation(PVOID irp, NTSTATUS status, ULONG
 }
 
 /* The driver object's dispatch routines get the requests of every device it
-   made: this one's, and those of the filters above the machine's mice
-   (exntos_pointer.c), which go there. */
+   made: this one's, those of a notebook's panel (exntos_brightness.c) and
+   those of the filters above the machine's mice (exntos_pointer.c). */
+static NTSTATUS DispatchOfOtherDevice(PVOID deviceObject, PVOID irp)
+{
+    return ExnIsPanelDevice(deviceObject) ? ExnPanelDeviceRequest(irp) : ExnPointerFilterRequest(deviceObject, irp);
+}
+
 static NTSTATUS __stdcall DispatchCreateClose(PVOID deviceObject, PVOID irp)
 {
-    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
+    if (deviceObject != g_device) return DispatchOfOtherDevice(deviceObject, irp);
     return CompleteRequest(irp, STATUS_SUCCESS);
 }
 
@@ -715,7 +721,7 @@ static NTSTATUS __stdcall DispatchCreateClose(PVOID deviceObject, PVOID irp)
 static NTSTATUS __stdcall DispatchCleanup(PVOID deviceObject, PVOID irp)
 {
     const UCHAR *stack = *(const UCHAR **)((UCHAR *)irp + IRP_CURRENT_STACK_LOCATION);
-    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
+    if (deviceObject != g_device) return DispatchOfOtherDevice(deviceObject, irp);
     ExnWmiBridgeFileClosed(*(PVOID *)(stack + STACK_FILE_OBJECT));
     ExnPointerFileClosed(*(PVOID *)(stack + STACK_FILE_OBJECT));
     return CompleteRequest(irp, STATUS_SUCCESS);
@@ -725,7 +731,7 @@ static NTSTATUS __stdcall DispatchCleanup(PVOID deviceObject, PVOID irp)
    driver has no routine for; for a filter it goes on to the mouse. */
 static NTSTATUS __stdcall DispatchOther(PVOID deviceObject, PVOID irp)
 {
-    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
+    if (deviceObject != g_device) return DispatchOfOtherDevice(deviceObject, irp);
     return CompleteRequest(irp, STATUS_INVALID_DEVICE_REQUEST);
 }
 
@@ -735,7 +741,7 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     const PVOID systemBuffer = *(PVOID *)((UCHAR *)irp + IRP_SYSTEM_BUFFER);
     ULONG inputLength = ReadUlong(stack, STACK_INPUT_BUFFER_LENGTH);
     EXNTOS_CALLER caller;
-    if (deviceObject != g_device) return ExnPointerFilterRequest(deviceObject, irp);
+    if (deviceObject != g_device) return DispatchOfOtherDevice(deviceObject, irp);
     caller.RequestorMode = *((CHAR *)irp + IRP_REQUESTOR_MODE);
     caller.ProcessId = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();      /* the caller's context */
     caller.DeviceFileObject = *(PVOID *)(stack + STACK_FILE_OBJECT);

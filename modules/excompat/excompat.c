@@ -1995,36 +1995,35 @@ static void ExcInstallCreateProcessHook(void)
   selector: the provider then loads exactly the way every native Windows 2000
   provider does. (Verified on Windows 2000: OSPPWMI.MOF without its HostingModel
   assignment compiles with mofcomp returning 0 and "Storing data ... Done!".)
+  What else there is to a registration of Windows XP's, and what it becomes:
+  exc_mofrender.h.
 
   ExCompat therefore gives the MOF compiler -- and only it -- a Windows 2000
-  rendering of any MOF it reads that sets HostingModel on a __Win32Provider
-  instance. Inside mofcomp.exe an in-memory hook on ntdll!NtCreateFile (the
-  kernel entry every file open bottoms out at: mofcomp opens its input through
-  wbemcomn.dll -> kernel32!CreateFileA, so an import-table hook would not see
-  it) lets every open proceed normally; for a read-only, synchronous open of a
-  *.MOF file it then reads the file through the handle it got and, only when
-  the text assigns HostingModel inside an "instance of __Win32Provider" block,
-  hands mofcomp a handle to a delete-on-close temporary file holding the same
-  text with just those assignments removed. Every other open -- other files,
-  MOFs without the property, anything that could write -- is untouched (a MOF
-  that is read but left as is gets its file position rewound to the start).
+  rendering of any MOF it reads that has such a registration. The compiler runs
+  in two programs: in mofcomp.exe, and in the WMI service, winmgmt.exe, which
+  compiles the MOFs on its list ("Autorecover MOFs") itself when it has to build
+  its database anew. In both an in-memory hook on ntdll!NtCreateFile (the
+  kernel entry every file open bottoms out at: the compiler opens its input
+  through wbemcomn.dll -> kernel32!CreateFileA, so an import-table hook would
+  not see it) lets every open proceed normally; for a read-only, synchronous
+  open of a *.MOF file it then reads the file through the handle it got and,
+  only when the text has something to render, hands the compiler a handle to a
+  delete-on-close temporary file holding the rendering. Every other open --
+  other files, other MOFs, anything that could write -- is untouched (a MOF that
+  is read but left as is gets its file position rewound to the start).
 
-  Nothing on disk is modified (the temporary file disappears when mofcomp closes
-  it), nothing has to be staged in advance, and no path or file name is
+  Nothing on disk is modified (the temporary file disappears when the compiler
+  closes it), nothing has to be staged in advance, and no path or file name is
   hard-coded: the rendering is derived at run time from whichever MOF is being
   compiled, in its own encoding (UTF-16LE with a byte-order mark, as Office
   ships it, or 8-bit text), so it is right for every Office build and every
-  Windows 2000 language edition. Line breaks inside a removed assignment are
-  kept, so mofcomp's line numbers still match the original file.
+  Windows 2000 language edition. Every line keeps its number, so what the
+  compiler says about one still matches the original file.
 
   (This replaces an earlier redirect to a pre-rendered OSPPW2K.MOF, which had to
   be copied next to OSPPWMI.MOF by hand: nothing deployed it, so in a real
   install mofcomp read a missing file and failed with "error SYNTAX 0X0089: This
   is not a valid MOF file" at line 1.)
-
-  Not covered (see DEFERRED_LOWLEVEL.md): WMI "autorecover" -- a repository
-  rebuild recompiles the registered MOFs inside the WMI service itself rather
-  than in mofcomp.exe.
 ===========================================================================*/
 
 #include "exc_mofrender.h"   /* the MOF scanner/renderer (host-testable, no Win32) */
@@ -2075,19 +2074,19 @@ typedef NTSTATUS (WINAPI *PFN_NtCreateFile)(
     PVOID IoStatusBlock, PVOID AllocationSize, ULONG FileAttributes, ULONG ShareAccess,
     ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
 
-/* State for the hook, armed once in the mofcomp process. The trampoline holds
+/* State for the hook, armed once in the compiler's process. The trampoline holds
    the stolen prologue plus a jump back and is executed as code, so it lives for
    the life of the never-unloaded DLL. */
 static PFN_NtCreateFile g_realNtCreateFile;           /* -> trampoline            */
 static BYTE             g_ntCreateFileTrampoline[16];
 
 /*
- * Whether this process is the MOF compiler. Matched on the image base name,
- * case-insensitively and in full, so only mofcomp.exe itself qualifies.
+ * Whether this process compiles MOFs. Matched on the image base name,
+ * case-insensitively and in full, so only the two programs themselves qualify.
  */
-static BOOL ExcProcessIsMofcomp(const EXC_IMAGE_CONTEXT *ctx)
+static BOOL ExcProcessCompilesMofs(const EXC_IMAGE_CONTEXT *ctx)
 {
-    return ExcImageIsNamed(ctx, "mofcomp.exe");
+    return ExcImageIsNamed(ctx, "mofcomp.exe") || ExcImageIsNamed(ctx, "winmgmt.exe");
 }
 
 /*
@@ -2110,11 +2109,12 @@ static BOOL ExcUnicodeEndsWithI(const EXC_UNICODE_STRING *us, const WCHAR *suffi
 }
 
 /*
- * After a successful read-only open of a MOF file in mofcomp: if the file sets
- * HostingModel on a __Win32Provider instance, replace *fileHandle with a handle
- * to a delete-on-close temporary file holding the Windows 2000 rendering. On
- * every other outcome -- nothing to change, or any step failing -- the caller
- * keeps its own handle, rewound to the start, exactly as the open returned it.
+ * After a successful read-only open of a MOF file by the compiler: if the file
+ * sets one of Windows XP's properties in a provider's registration, replace
+ * *fileHandle with a handle to a delete-on-close temporary file holding the
+ * Windows 2000 rendering. On every other outcome -- nothing to change, or any
+ * step failing -- the caller keeps its own handle, rewound to the start, exactly
+ * as the open returned it.
  */
 static void ExcSubstituteWindows2000Mof(HANDLE *fileHandle)
 {
@@ -2122,22 +2122,24 @@ static void ExcSubstituteWindows2000Mof(HANDLE *fileHandle)
     HANDLE heap = GetProcessHeap(), original = *fileHandle, rendered;
     DWORD  sizeHigh = 0, size = GetFileSize(original, &sizeHigh), got = 0, written = 0;
     BYTE  *content = NULL, *output = NULL;
-    EXC_MOF_SPAN spans[EXC_MOF_MAX_REMOVALS];
+    EXC_MOF_EDIT *edits;
     EXC_MOF_TEXT text;
-    ULONG  spanCount, outputBytes;
+    ULONG  editCount, outputBytes;
     WCHAR  tempDirectory[MAX_PATH], tempFile[MAX_PATH];
     DWORD  tempLength;
 
     if (size == EXC_INVALID_FILE_SIZE || sizeHigh != 0 || size < 2 || size > EXC_MOF_MAX_BYTES) return;
     content = (BYTE *)HeapAlloc(heap, 0, size);
-    output  = (BYTE *)HeapAlloc(heap, 0, size);
-    if (content == NULL || output == NULL) goto release;
+    edits   = (EXC_MOF_EDIT *)HeapAlloc(heap, 0, EXC_MOF_MAX_EDITS * sizeof(*edits));
+    if (content == NULL || edits == NULL) goto release;
     if (!ReadFile(original, content, size, &got, NULL) || got != size) goto rewind;
 
     ExcMofDescribe(&text, content, size);
-    spanCount  = ExcMofFindHostingModelAssignments(&text, spans);
-    if (spanCount == 0) goto rewind;                            /* nothing to change */
-    outputBytes = ExcMofRender(&text, spans, spanCount, output);
+    editCount = ExcMofFindEdits(&text, edits);
+    if (editCount == 0) goto rewind;                            /* nothing to change */
+    output = (BYTE *)HeapAlloc(heap, 0, ExcMofRenderingBytes(&text, edits, editCount));
+    if (output == NULL) goto rewind;
+    outputBytes = ExcMofRender(&text, edits, editCount, output);
 
     tempLength = GetTempPathW(MAX_PATH, tempDirectory);
     if (tempLength == 0 || tempLength >= MAX_PATH - 14) goto rewind;
@@ -2153,14 +2155,15 @@ static void ExcSubstituteWindows2000Mof(HANDLE *fileHandle)
     }
     CloseHandle(original);
     *fileHandle = rendered;
-    EXC_TRACE("mofcomp: compiling the Windows 2000 rendering (HostingModel assignments removed)",
-              NULL, spanCount, 1);
+    EXC_TRACE("MOF: compiling the Windows 2000 rendering of the providers' registrations",
+              NULL, editCount, 1);
     goto release;
 
 rewind:
     SetFilePointer(original, 0, NULL, EXC_FILE_BEGIN);
 release:
     if (content != NULL) HeapFree(heap, 0, content);
+    if (edits != NULL)   HeapFree(heap, 0, edits);
     if (output != NULL)  HeapFree(heap, 0, output);
 }
 
@@ -2194,7 +2197,7 @@ NTSTATUS WINAPI ExcNtCreateFile(
 }
 
 /*
- * Install the NtCreateFile hook in this (mofcomp) process. Builds a trampoline
+ * Install the NtCreateFile hook in this (the compiler's) process. Builds a trampoline
  * from the real stub's prologue and points the stub at ExcNtCreateFile.
  * Declines cleanly -- changing nothing -- unless the stub is exactly the verified
  * Windows 2000 shape, so an unexpected build is never mispatched.
@@ -2461,13 +2464,12 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         /* Office 2010's OSPP provider registration MOF sets the Windows XP-only
            HostingModel property, which Windows 2000's immutable WMI schema
            rejects -- failing setup's InstallOSppMof action and rolling the whole
-           install back. When THIS process is mofcomp, give it the Windows 2000
-           rendering of any such MOF (the same text without the HostingModel
-           assignment), so the provider registers in-process, as every Windows
-           2000 provider does. Independent of version spoofing: mofcomp is not
-           spoofed. */
-        if (ExcProcessIsMofcomp(&g_ctx)) {
-            EXC_TRACE("attach: mofcomp -> installing the MOF rendering hook", NULL, 0, 0);
+           install back. When THIS process compiles MOFs (mofcomp, the WMI
+           service), give it the Windows 2000 rendering of any such MOF, so the
+           provider registers in-process, as every Windows 2000 provider does.
+           Independent of version spoofing: neither is spoofed. */
+        if (ExcProcessCompilesMofs(&g_ctx)) {
+            EXC_TRACE("attach: a MOF compiler -> installing the MOF rendering hook", NULL, 0, 0);
             ExcInstallMofRenderingHook();
         }
 

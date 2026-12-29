@@ -2,7 +2,8 @@
   exwbem.c -- ExWbem.dll: WMI's locator class (CLSID_WbemLocator) with
   Windows XP's connection flags, for Windows 2000; the module itself and its
   registration. (The module's other classes: Windows XP's proxy of a WMI
-  namespace, exwbem_namespace.c, and its objects as text, exwbem_text.c.)
+  namespace, exwbem_namespace.c, its objects as text, exwbem_text.c, and the
+  registration of a program's own provider, exwbem_registrar.c.)
 
   WHY
   ---
@@ -170,7 +171,7 @@ typedef HRESULT (WINAPI *PFN_DllGetClassObject)(const EXWMI_GUID *clsid, const E
   Module lifetime: the objects and server locks alive, for DllCanUnloadNow.
 ---------------------------------------------------------------------------*/
 HMODULE              g_module;
-LONG volatile        g_liveObjects;       /* locators, class factories, namespace proxies, text makers */
+LONG volatile        g_liveObjects;       /* locators, class factories, namespace proxies, text makers, registrars */
 static LONG volatile g_serverLocks;       /* IClassFactory::LockServer(TRUE)s */
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
@@ -179,6 +180,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (reason == DLL_PROCESS_ATTACH_) {
         g_module = (HMODULE)instance;
         DisableThreadLibraryCalls((HMODULE)instance);
+        ExwbemPrepareSinks();
     }
     return TRUE;
 }
@@ -497,17 +499,30 @@ static const COM_CLASS_FACTORY_METHODS kFactoryVtbl = {
     FactoryQueryInterface, FactoryAddRef, FactoryRelease, FactoryCreateInstance, FactoryLockServer
 };
 
+/* The classes Windows 2000 does not have. */
+static const struct { EXWMI_GUID ClassId; LPCWSTR Text, Name; PFN_MakeObject MakeObject; } kNewClasses[] = {
+    { { 0x8D1C559D, 0x84F0, 0x4BB3, { 0xA7, 0xD5, 0x56, 0xA7, 0x43, 0x5A, 0x9B, 0xA6 } }, L"{8D1C559D-84F0-4BB3-A7D5-56A7435A9BA6}",
+      L"Windows XP's WMI objects as text (ExWrapper)", ExwbemMakeObjectText },
+    { { 0x78103FB7, 0xAED7, 0x4066, { 0x8B, 0xCD, 0x30, 0xBB, 0x27, 0xB0, 0x23, 0x31 } }, L"{78103FB7-AED7-4066-8BCD-30BB27B02331}",
+      L"Windows XP's maker of WMI objects (ExWrapper)", ExwbemMakeObjectFactory },
+    { { 0x4CFC7932, 0x0F9D, 0x4BEF, { 0x9C, 0x32, 0x8E, 0xA2, 0xA6, 0xB5, 0x6F, 0xCB } }, L"{4CFC7932-0F9D-4BEF-9C32-8EA2A6B56FCB}",
+      L"Windows XP's registrar of programs' own WMI providers (ExWrapper)", ExwbemMakeRegistrar },
+    { { 0xF5F75737, 0x2843, 0x4F22, { 0x93, 0x3D, 0xC7, 0x6A, 0x97, 0xCD, 0xA6, 0x2F } }, L"{F5F75737-2843-4F22-933D-C76A97CDA62F}",
+      L"Windows XP's registrar of programs' own WMI events (ExWrapper)", ExwbemMakeEventProvider },
+};
+#define NEW_CLASSES (sizeof(kNewClasses) / sizeof(kNewClasses[0]))
+
 HRESULT WINAPI DllGetClassObject(const EXWMI_GUID *clsid, const EXWMI_GUID *iid, void **object)
 {
+    PFN_MakeObject makeObject = ExWmiSameGuid(clsid, &kClsidWbemLocator) ? MakeLocator : NULL;
     EXWBEM_FACTORY *factory;
-    PFN_MakeObject makeObject;
+    DWORD index;
     HRESULT hr;
     *object = NULL;
     if (ExwbemGetProxyFactory(clsid, iid, object, &hr)) return hr;
-    if (ExWmiSameGuid(clsid, &kClsidWbemLocator)) makeObject = MakeLocator;
-    else if (ExWmiSameGuid(clsid, &kClsidObjectText)) makeObject = ExwbemMakeObjectText;
-    else if (ExWmiSameGuid(clsid, &kClsidObjectFactory)) makeObject = ExwbemMakeObjectFactory;
-    else return CLASS_E_CLASSNOTAVAILABLE_;
+    for (index = 0; index < NEW_CLASSES && makeObject == NULL; index++)
+        if (ExWmiSameGuid(clsid, &kNewClasses[index].ClassId)) makeObject = kNewClasses[index].MakeObject;
+    if (makeObject == NULL) return CLASS_E_CLASSNOTAVAILABLE_;
     factory = (EXWBEM_FACTORY *)ExwbemAllocate(sizeof(*factory));
     if (factory == NULL) return E_OUTOFMEMORY_;
     factory->base.Methods = &kFactoryVtbl;
@@ -521,7 +536,7 @@ HRESULT WINAPI DllGetClassObject(const EXWMI_GUID *clsid, const EXWMI_GUID *iid,
 
 HRESULT WINAPI DllCanUnloadNow(void)
 {
-    return (g_liveObjects != 0 || g_serverLocks != 0) ? S_FALSE_ : S_OK_;
+    return g_liveObjects != 0 || g_providersAlive != 0 || g_serverLocks != 0 ? S_FALSE_ : S_OK_;
 }
 
 /*===========================================================================
@@ -542,6 +557,46 @@ BOOL ExwbemWriteStringIn(LPCWSTR keyName, LPCWSTR valueName, LPCWSTR text)
     written = ExwbemWriteString(key, valueName, text);
     RegCloseKey(key);
     return written;
+}
+
+LPCWSTR ExwbemJoin(LPWSTR text, LPCWSTR first, LPCWSTR second, LPCWSTR third)
+{
+    const LPCWSTR parts[] = { first, second, third };
+    DWORD length = 0, part;
+    LPCWSTR from;
+    for (part = 0; part < 3; part++)
+        for (from = parts[part]; *from != 0 && length < MAX_PATH; from++) text[length++] = *from;
+    text[length] = 0;
+    return text;
+}
+
+static LPCWSTR ClassKey(LPCWSTR classText, LPCWSTR subKey, LPWSTR text)
+{
+    return ExwbemJoin(text, L"SOFTWARE\\Classes\\CLSID\\", classText, subKey);
+}
+
+BOOL ExwbemRegisterClass(LPCWSTR classText, LPCWSTR name, LPCWSTR modulePath)
+{
+    WCHAR key[MAX_PATH + 1];
+    return ExwbemWriteStringIn(ClassKey(classText, L"", key), NULL, name) &&
+           ExwbemWriteStringIn(ClassKey(classText, L"\\InprocServer32", key), NULL, modulePath) &&
+           ExwbemWriteStringIn(key, kThreadingModelValue, kBoth);
+}
+
+void ExwbemUnregisterClass(LPCWSTR classText)
+{
+    WCHAR key[MAX_PATH + 1];
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE_, ClassKey(classText, L"\\InprocServer32", key));
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE_, ClassKey(classText, L"", key));
+}
+
+static BOOL RegisterNewClasses(LPCWSTR modulePath)
+{
+    BOOL ok = TRUE;
+    DWORD index;
+    for (index = 0; index < NEW_CLASSES; index++)
+        ok = ExwbemRegisterClass(kNewClasses[index].Text, kNewClasses[index].Name, modulePath) && ok;
+    return ok;
 }
 
 /* CLSID_WbemLocator's server becomes this module; the server registered
@@ -565,7 +620,7 @@ HRESULT WINAPI DllRegisterServer(void)
     }
     ok = ok && ExwbemWriteString(key, kThreadingModelValue, kBoth);
     RegCloseKey(key);
-    return ok && ExwbemRegisterProxies(own) && ExwbemRegisterObjectText(own) ? S_OK_ : SELFREG_E_CLASS_;
+    return ok && ExwbemRegisterProxies(own) && RegisterNewClasses(own) ? S_OK_ : SELFREG_E_CLASS_;
 }
 
 /* The server registered before comes back -- unless the class has been
@@ -576,7 +631,8 @@ HRESULT WINAPI DllUnregisterServer(void)
     WCHAR current[MAX_PATH + 1], previous[MAX_PATH + 1];
     HKEY key;
     BOOL ok = ExwbemUnregisterProxies();
-    ExwbemUnregisterObjectText();
+    DWORD index;
+    for (index = 0; index < NEW_CLASSES; index++) ExwbemUnregisterClass(kNewClasses[index].Text);
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, kServerKey, 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0)
         return ok ? S_OK_ : SELFREG_E_CLASS_;             /* nothing more registered: nothing to undo */
     if (ExwbemReadString(key, NULL, current) && IsThisModule(current)) {

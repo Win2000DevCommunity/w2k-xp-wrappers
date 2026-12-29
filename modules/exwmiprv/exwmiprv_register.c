@@ -25,11 +25,14 @@
   compiles the files of that list, Windows 2000's first. Compiling twice changes
   nothing, so whatever stopped the program, it can simply run again. A file that
   cannot be compiled does not keep the others from it.
-    One file is ExWrapper's own, xpdrivers.mof: the classes of root\wmi for what
-  ExNtos.sys has added to Windows 2000's drivers. Windows 2000's descriptions of
-  its drivers' data are a resource of wmicore.dll, which WMI's provider for drivers
-  reads into its database when that has none of it yet. It must have done so before
-  our file is compiled: a class that is in both would lose what ours adds.
+    Three files are ExWrapper's own: xpdrivers.mof, the classes of root\wmi for what
+  ExNtos.sys has added to Windows 2000's drivers, xptrace.mof, those of the events in
+  trace files, and xpdecoupled.mof, where programs register providers of their own.
+  Windows 2000's descriptions of its drivers' data and events
+  are a resource of wmicore.dll, which WMI's provider for drivers reads into its
+  database when that has none of it yet. It must have done so before our files are
+  compiled: a class that is in both would lose what ours adds, and the classes of
+  the events stand on one of Windows 2000's.
 
   /UNREGISTER
   -----------
@@ -45,8 +48,10 @@
       stay; when nobody does, they go the same way, with remove-consumers.mof;
     * Windows 2000's own cimwin32.mof and cimwin32.mfl are compiled: the classes
       that had changed are Windows 2000's again;
-    * xpdrivers-remove.mof deletes the drivers' classes, and WMI's note that it has
-      read Windows 2000's descriptions of them goes: it reads them again;
+    * xpdecoupled-remove.mof deletes the class for programs' own providers;
+    * xptrace-remove.mof and xpdrivers-remove.mof delete the drivers' classes, and
+      WMI's note that it has read Windows 2000's descriptions of them goes: it reads
+      them again;
     * the namespaces that were not there before /register go (kAddedNamespaces),
       root\subscription only when nobody has put anything there.
 ===========================================================================*/
@@ -93,8 +98,8 @@ static const EXWMI_GUID kIidWbemLocator =   EXWMI_IID_WBEM_LOCATOR;
 static const WCHAR kWmiKey[] =              L"SOFTWARE\\Microsoft\\WBEM\\CIMOM";
 static const WCHAR kAutorecoverList[] =     L"Autorecover MOFs";
 static const WCHAR kClassFilesValue[] =     L"ClassFiles";
-static const WCHAR kDriverClassFile[] =     L"xpdrivers.mof";
-static const WCHAR kDriverRemovalFile[] =   L"xpdrivers-remove.mof";
+static const WCHAR kDriverClassFile[] =     L"xpdrivers.mof";           /* the first of the files for root\wmi */
+static const LPCWSTR kOwnRemovalFiles[] = { L"xpdecoupled-remove.mof", L"xptrace-remove.mof", L"xpdrivers-remove.mof" };
 static const WCHAR kRemovalFile[] =         L"remove.mof";
 static const WCHAR kConsumerRemovalFile[] = L"remove-consumers.mof";
 static const WCHAR kRootNamespace[] =       L"root";
@@ -659,8 +664,10 @@ HRESULT UnregisterClasses(void)
         /* the texts of the classes (.mfl) are not there in every language */
         if (EXWMI_FAILED(step) && (index == 0 || step != HRESULT_OF_ERROR(ERROR_FILE_NOT_FOUND_))) result = step;
     }
-    step = CompileRemovalFile(compiler, kDriverRemovalFile);
-    if (EXWMI_FAILED(step)) result = step;
+    for (index = 0; index < sizeof(kOwnRemovalFiles) / sizeof(kOwnRemovalFiles[0]); index++) {
+        step = CompileRemovalFile(compiler, kOwnRemovalFiles[index]);
+        if (EXWMI_FAILED(step)) result = step;
+    }
     compiler->Methods->Release(compiler);
     step = ForgetDriverDescriptions();
     if (EXWMI_FAILED(step)) result = step;

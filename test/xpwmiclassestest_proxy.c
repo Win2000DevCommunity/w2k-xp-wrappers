@@ -318,18 +318,48 @@ static BOOL CopyForUsers(WCHAR *copy)
     return isCopied;
 }
 
-void CheckUsers(void)
+BOOL RunAsNewUser(LPCWSTR switches, DWORD *exitCode)
 {
     static WCHAR copy[TEXT_CHARACTERS], line[TEXT_CHARACTERS];
     USER_ADD userAdd = (USER_ADD)Function(L"netapi32.dll", "NetUserAdd");
     USER_DELETE userDelete = (USER_DELETE)Function(L"netapi32.dll", "NetUserDel");
     CREATE_PROCESS_WITH_LOGON createProcess = (CREATE_PROCESS_WITH_LOGON)Function(L"advapi32.dll", "CreateProcessWithLogonW");
     NEW_USER user = { TEST_USER, TEST_PASSWORD, 0, 1, NULL, NULL, 0x10201, NULL };      /* script, normal account, the password never expires */
-    static FOUND found;
-    WBEM_SERVICES *services = NULL;
     STARTUP startup;
     STARTED started;
-    DWORD error, exitCode = 0xFFFFFFFFu;
+    DWORD error;
+    BOOL hasRun = FALSE;
+
+    userDelete(NULL, TEST_USER);
+    error = userAdd(NULL, 1, (BYTE *)&user, NULL);
+    if (!Same("a user is made", error, 0)) return FALSE;
+    error = CopyForUsers(copy) ? 0 : GetLastError();
+    if (Same("a copy of this program", error, 0)) {
+        SetText(line, L"\"");
+        Append(line, copy);
+        Append(line, L"\" ");
+        Append(line, switches);
+        memset(&startup, 0, sizeof(startup));
+        startup.Size = sizeof(startup);
+        if (Check(createProcess(TEST_USER, L".", TEST_PASSWORD, 0, copy, line, 0, NULL, NULL, &startup, &started), "runs as this user", GetLastError())) {
+            hasRun = Same("and ends", WaitForSingleObject(started.Process, 180000), WAIT_OBJECT_0_);
+            GetExitCodeProcess(started.Process, exitCode);
+            CloseHandle(started.Thread);
+            CloseHandle(started.Process);
+        }
+        Sleep(500);
+        DeleteFileW(copy);
+    }
+    Same("the user is removed", userDelete(NULL, TEST_USER), 0);
+    return hasRun;
+}
+
+void CheckUsers(void)
+{
+    static FOUND found;
+    static WCHAR switches[TEXT_CHARACTERS];
+    WBEM_SERVICES *services = NULL;
+    DWORD exitCode = 0xFFFFFFFFu;
 
     g_part = "users";
     /* A program that lets nobody act for it gets nothing about the machine. */
@@ -339,27 +369,7 @@ void CheckUsers(void)
         Forget(&found);
         Release(services);
     }
-    userDelete(NULL, TEST_USER);
-    error = userAdd(NULL, 1, (BYTE *)&user, NULL);
-    if (!Same("a user is made", error, 0)) return;
-    error = CopyForUsers(copy) ? 0 : GetLastError();
-    if (Same("a copy of this program", error, 0)) {
-        SetText(line, L"\"");
-        Append(line, copy);
-        Append(line, L"\" /asuser ");
-        AppendNumber(line, GetCurrentProcessId());
-        memset(&startup, 0, sizeof(startup));
-        startup.Size = sizeof(startup);
-        if (Check(createProcess(TEST_USER, L".", TEST_PASSWORD, 0, copy, line, 0, NULL, NULL, &startup, &started), "runs as this user", GetLastError())) {
-            Same("and ends", WaitForSingleObject(started.Process, 180000), WAIT_OBJECT_0_);
-            GetExitCodeProcess(started.Process, &exitCode);
-            g_part = "users";
-            Same("failures there", exitCode, 0);
-            CloseHandle(started.Thread);
-            CloseHandle(started.Process);
-        }
-        Sleep(500);
-        DeleteFileW(copy);
-    }
-    Same("the user is removed", userDelete(NULL, TEST_USER), 0);
+    SetText(switches, L"/asuser ");
+    AppendNumber(switches, GetCurrentProcessId());
+    if (RunAsNewUser(switches, &exitCode)) Same("failures there", exitCode, 0);
 }

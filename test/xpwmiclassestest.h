@@ -41,6 +41,7 @@ __declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID, BOOL, BOOL, LPCWSTR);
 __declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE);
 __declspec(dllimport) BOOL    WINAPI TerminateProcess(HANDLE, UINT);
 __declspec(dllimport) BOOL    WINAPI GetExitCodeProcess(HANDLE, DWORD *);
+__declspec(dllimport) BOOL    WINAPI GetExitCodeThread(HANDLE, DWORD *);
 __declspec(dllimport) DWORD   WINAPI GetWindowsDirectoryW(LPWSTR, UINT);
 __declspec(dllimport) DWORD   WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 
@@ -89,6 +90,7 @@ void *memset(void *target, int value, unsigned int bytes);
 ---------------------------------------------------------------------------*/
 extern const char *g_part;                      /* which part the checks belong to */
 BOOL Check(BOOL passed, const char *check, DWORD value);
+DWORD FailedChecks(void);
 BOOL Same(const char *check, DWORD value, DWORD expected);
 BOOL SameText(const char *check, LPCWSTR value, LPCWSTR expected);
 /* A check about a class or a property, whose name is shown. */
@@ -147,6 +149,8 @@ WBEM_OBJECT *NewInstance(LPCWSTR className);
 void PutObject(WBEM_OBJECT *object, LPCWSTR property, WBEM_OBJECT *held);
 void PutListOfOneObject(WBEM_OBJECT *object, LPCWSTR property, WBEM_OBJECT *held);
 void PutBytes(WBEM_OBJECT *object, LPCWSTR property, const BYTE *bytes, DWORD count);
+/* An object a property holds; with a list, the one at `place`. The caller's to release, or NULL. */
+WBEM_OBJECT *HeldObject(WBEM_OBJECT *object, LPCWSTR property, DWORD place);
 /* A list of bytes, copied into a buffer: how many there are, 0 when it has none. */
 DWORD BytesIn(WBEM_OBJECT *object, LPCWSTR property, BYTE *buffer, DWORD capacity);
 
@@ -182,6 +186,10 @@ HRESULT WaitForSink(TEST_SINK *sink, DWORD milliseconds);
 /* Switches a privilege of this program on, when the user has it. */
 void AllowPrivilege(LPCWSTR name);
 
+/* What the process has that a WQL condition finds: "Name='WinMgmt.exe'". */
+typedef struct { DWORD Handles, Kilobytes; } HELD;
+HELD HeldBy(LPCWSTR condition);
+
 /* This program started once more with other switches. */
 HANDLE StartSelf(LPCWSTR arguments, DWORD *processId);
 
@@ -200,9 +208,16 @@ void CheckValues(void);
 void CheckMembers(WBEM_OBJECT *classObject, LPCWSTR members);
 void CheckDrivers(void);                        /* xpwmiclassestest_drivers.c */
 DWORD AskDriversOnce(WBEM_SERVICES *drivers, FOUND *found);
+void CheckMachine(void);                        /* xpwmiclassestest_machine.c */
+DWORD AskMachineOnce(WBEM_SERVICES *drivers, FOUND *found);
+void CheckNetwork(void);                        /* xpwmiclassestest_network.c */
+void CheckNetworkAsUser(void);                  /* "/asnetworkuser": started by /network as an ordinary user */
 void CheckStrings(void);                        /* xpwmiclassestest_proxy.c   */
 void CheckUsers(void);
 void CheckAsUser(void);                         /* "/asuser": /users runs the program as an ordinary user */
+/* This program run with other switches by an ordinary user, who is made for it and
+   removed again; FALSE when it could not. */
+BOOL RunAsNewUser(LPCWSTR switches, DWORD *exitCode);
 void CheckMethods(void);                        /* xpwmiclassestest_methods.c */
 void CheckEvents(void);                         /* xpwmiclassestest_events.c  */
 void ListenAndShow(DWORD seconds, LPCWSTR query);
@@ -210,5 +225,10 @@ void CheckConsumers(void);                      /* xpwmiclassestest_consumers.c 
 void CheckTriggers(void);
 void CheckPerformance(void);                    /* xpwmiclassestest_performance.c */
 void CheckUnderStress(DWORD seconds);           /* xpwmiclassestest_stress.c  */
+void CheckNoCom(void);                          /* xpwmiclassestest_nocom.c  */
+void CheckDecoupled(void);                      /* xpwmiclassestest_decoupled.c */
+DWORD RunAsRequester(LPCWSTR line);             /* "/ask": /decoupled has somebody else ask */
+DWORD RunAsProgram(LPCWSTR line);               /* xpwmiclassestest_program.c: "/program", started by /decoupled */
+COM_UNKNOWN *MakeProgramsProvider(void);        /* ... and the provider such a program has */
 
 #endif /* XPWMICLASSESTEST_H */

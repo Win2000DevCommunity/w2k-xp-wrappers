@@ -223,5 +223,6 @@ IoCancelIrp@4
 SeQueryInformationToken@12
 MmMapIoSpace@16
 MmUnmapIoSpace@8
-; A driver's WMI blocks (exntos_diskwmi.c)
+; A driver's WMI blocks (exntos_diskwmi.c, exntos_ndiswmi.c, exntos_machinewmi.c, exntos_keyboardwmi.c)
 IoWMIRegistrationControl@8
+RtlMultiByteToUnicodeN@20

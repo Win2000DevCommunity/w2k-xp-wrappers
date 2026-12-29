@@ -25,6 +25,7 @@ __declspec(dllimport) HANDLE WINAPI OpenProcess(DWORD, BOOL, DWORD);
 /* When a host is ended in the moment it starts, COM waits two minutes for its
    classes, and the service then asks once more. */
 #define LONGEST_ANSWER_MS           300000u
+#define SLOW_ANSWER_MS              60000u      /* ... each of those is reported */
 
 static LONG volatile g_stop, g_asked, g_driversAsked, g_wrong, g_events;
 static HRESULT volatile g_lastError;
@@ -88,15 +89,26 @@ static const struct { LPCWSTR Query; DWORD AtLeast; } kQuestions[] = {
 };
 #define QUESTION_COUNT (sizeof(kQuestions) / sizeof(kQuestions[0]))
 
+static void ReportSlowAnswer(LPCWSTR question, DWORD start, HRESULT result)
+{
+    DWORD milliseconds = GetTickCount() - start;
+    if (milliseconds < SLOW_ANSWER_MS) return;
+    InfoText("a slow answer to", question);
+    Info("... milliseconds", milliseconds);
+    Info("... its result", (DWORD)result);
+}
+
 static DWORD WINAPI AskAgainAndAgain(PVOID parameter)
 {
     FOUND *found = (FOUND *)HeapAlloc(GetProcessHeap(), 0, sizeof(*found));
     WBEM_SERVICES *services = NULL;
-    DWORD at = (DWORD)(ULONG_PTR)parameter * 3;
+    DWORD at = (DWORD)(ULONG_PTR)parameter * 3, start;
     CoInitializeEx(NULL, 0);
     while (!g_stop && found != NULL) {
         if (services == NULL && EXWMI_FAILED(Connect(L"root\\cimv2", &services))) { InterlockedIncrement(&g_wrong); Sleep(200); services = NULL; continue; }
+        start = GetTickCount();
         Find(services, kQuestions[at % QUESTION_COUNT].Query, found);
+        ReportSlowAnswer(kQuestions[at % QUESTION_COUNT].Query, start, found->Result);
         InterlockedIncrement(&g_asked);
         if (EXWMI_FAILED(found->Result) || found->Count < kQuestions[at % QUESTION_COUNT].AtLeast) {
             g_lastError = found->Result;
@@ -120,7 +132,7 @@ static DWORD WINAPI AskDriversAgainAndAgain(PVOID parameter)
     CoInitializeEx(NULL, 0);
     while (!g_stop && found != NULL) {
         if (drivers == NULL && EXWMI_FAILED(Connect(L"root\\wmi", &drivers))) { InterlockedIncrement(&g_wrong); Sleep(200); drivers = NULL; continue; }
-        if (AskDriversOnce(drivers, found) != 0) InterlockedIncrement(&g_wrong);
+        if (AskDriversOnce(drivers, found) != 0 || AskMachineOnce(drivers, found) != 0) InterlockedIncrement(&g_wrong);
         InterlockedIncrement(&g_asked);
         InterlockedIncrement(&g_driversAsked);
     }
@@ -189,6 +201,58 @@ static void Run(DWORD seconds, BOOL endHosts)
     if (endHosts) Info("hosts ended", ended);
 }
 
+/* A ping is answered some time after its call has come back. When the host that waits
+   for the echo is ended, the question must end, too, and not only when COM notices. */
+#define ECHO_TIMEOUT_MS             L"60000"
+#define END_AFTER_THE_HOST_MS       15000u
+typedef struct { LPCWSTR Query; HRESULT Result; DWORD Count; } QUESTION;
+
+static DWORD WINAPI AskOnce(PVOID parameter)
+{
+    QUESTION *question = (QUESTION *)parameter;
+    FOUND *found = (FOUND *)HeapAlloc(GetProcessHeap(), 0, sizeof(*found));
+    WBEM_SERVICES *services = NULL;
+    CoInitializeEx(NULL, 0);
+    question->Result = Connect(L"root\\cimv2", &services);
+    if (found != NULL && EXWMI_SUCCEEDED(question->Result)) {
+        Find(services, question->Query, found);
+        question->Result = found->Result;
+        question->Count = found->Count;
+        Forget(found);
+    }
+    Release(services);
+    HeapFree(GetProcessHeap(), 0, found);
+    CoUninitialize();
+    return 0;
+}
+
+static void CheckEndUnderPing(void)
+{
+    /* nobody has these addresses: the one is for a network with a gateway, the other for one without */
+    static QUESTION questions[] = {
+        { L"SELECT * FROM Win32_PingStatus WHERE Address='192.0.2.1' AND Timeout=" ECHO_TIMEOUT_MS, 0, 0 },
+        { L"SELECT * FROM Win32_PingStatus WHERE Address='169.254.77.77' AND Timeout=" ECHO_TIMEOUT_MS, 0, 0 },
+    };
+    DWORD index, threadId, start;
+    g_part = "a ping, its host ended";
+    for (index = 0; index < sizeof(questions) / sizeof(questions[0]); index++) {
+        HANDLE thread = CreateThread(NULL, 0, AskOnce, &questions[index], 0, &threadId);
+        if (WaitForSingleObject(thread, 5000) != WAIT_OBJECT_0_) {
+            Check(LookAtHosts(TRUE).Processes != 0, "there is one", 0);
+            start = GetTickCount();
+            Same("the question ends", WaitForSingleObject(thread, END_AFTER_THE_HOST_MS), WAIT_OBJECT_0_);
+            Info("milliseconds", GetTickCount() - start);
+            Info("its result", (DWORD)questions[index].Result);
+            Info("objects", questions[index].Count);
+            WaitForSingleObject(thread, LONGEST_ANSWER_MS * 2);
+            CloseHandle(thread);
+            return;
+        }
+        CloseHandle(thread);
+    }
+    Info("no network here on which an echo is waited for", 0);
+}
+
 void CheckUnderStress(DWORD seconds)
 {
     HOSTS before, after;
@@ -216,6 +280,7 @@ void CheckUnderStress(DWORD seconds)
     Info("the last error", (DWORD)g_lastError);
     /* What was under way when the host went is lost, on Windows XP the most. */
     Check(g_wrong < g_asked, "the others are answered", (DWORD)(g_asked - g_wrong));
+    CheckEndUnderPing();
     Sleep(3000);
     g_part = "after it";
     CheckValues();

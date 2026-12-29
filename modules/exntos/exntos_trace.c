@@ -883,24 +883,44 @@ NTSTATUS __stdcall ExnWmiUpdateTrace(PVOID loggerInformation)
 #define FLUSH_POLLS                     1000u                   /* ten seconds: a disk that sleeps   */
 
 /* Every processor's buffer with an event in it goes to the session's writer,
-   as when the writer's own timer runs out; how many went. */
-static ULONG HandBuffersToWriter(UCHAR *logger)
+   as when the writer's own timer runs out. Returns how many went; `left` gets
+   how many could not, because no empty buffer was there to take their place. */
+static ULONG HandBuffersOnce(UCHAR *logger, ULONG *left)
 {
     UCHAR **processorBuffers = *(UCHAR ***)(logger + LOGGER_PROCESSOR_BUFFERS);
     ULONG processor, handedOver = 0;
+    *left = 0;
     for (processor = 0; processor < (ULONG)KeNumberProcessors; processor++) {
         UCHAR *buffer = processorBuffers[processor], *emptyBuffer;
         if (buffer == NULL || *(volatile ULONG *)(buffer + BUFFER_CURRENT_OFFSET) == BUFFER_HEADER_BYTES) continue;
         *(volatile ULONG *)(buffer + BUFFER_STATE) = BUFFER_STATE_FULL;
         emptyBuffer = g_trace.SwitchBuffer(logger, buffer, processor);
-        /* NULL: no empty buffer is left, and the full one stays the
-           processor's -- the writer is busy with the others already. Another
-           one than the buffer given: a writer of events exchanged it first. */
-        if (emptyBuffer == NULL) continue;
+        /* NULL: no empty buffer, and the full one stays the processor's.
+           Another one than the buffer given: a writer of events exchanged it
+           first. */
+        if (emptyBuffer == NULL) {
+            (*left)++;
+            continue;
+        }
         *(emptyBuffer + BUFFER_PROCESSOR) = (UCHAR)processor;
         if (emptyBuffer != buffer) handedOver++;
     }
     if (handedOver != 0) KeReleaseSemaphore(logger + LOGGER_SEMAPHORE, 0, (LONG)handedOver, FALSE);
+    return handedOver;
+}
+
+/* All of them. After many events at once every buffer may be on its way to the
+   file; as the writer finishes one after another, it is empty again and takes
+   the place of one that had to wait. */
+static ULONG HandBuffersToWriter(UCHAR *logger)
+{
+    LONGLONG interval = FLUSH_POLL_INTERVAL;
+    ULONG handedOver = 0, left, poll;
+    for (poll = 0; poll < FLUSH_POLLS; poll++) {
+        handedOver += HandBuffersOnce(logger, &left);
+        if (left == 0 || *(volatile ULONG *)(logger + LOGGER_COLLECTING) == 0) break;
+        KeDelayExecutionThread(KERNEL_MODE, FALSE, &interval);
+    }
     return handedOver;
 }
 

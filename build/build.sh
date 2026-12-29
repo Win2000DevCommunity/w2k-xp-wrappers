@@ -99,6 +99,7 @@ exwinlogon:ExWinlogon:0x5C7C0000:exntdll.lib
 exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
 extrust:ExTrust:0x5C840000:wintrust.lib
 exwmicookr:wmicookr:0x5C880000:oleaut32.lib
+exncobjapi:ncobjapi:0x5C8C0000:oleaut32.lib
 "
 
 echo "== import libraries =="
@@ -115,7 +116,7 @@ echo "== import libraries =="
 # Windows XP's kernel, HAL and driver libraries export.
 for imp in kernel32 ole32 oleaut32 advapi32 ws2_32 user32 gdi32 version msvcrt adsldpc ntdll ntoskrnl csrsrv setupapi wintrust \
            hal xpktest_ntoskrnl xpktest_hal xpktest_ks xpktest2_ntoskrnl xpktest2_hal xpktest2_ndis xpktest2_scsiport \
-           xpktest2_videoprt xpktest3_ntoskrnl xphidtest_hidclass xpdvtest_videoprt xpdvtest_win32k; do
+           xpktest2_videoprt xpktest3_ntoskrnl xphidtest_hidclass xpdvtest_videoprt xpdvtest_win32k xpwlantest_ndis; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
@@ -141,6 +142,15 @@ for src in ../core/crypto/*.c; do
 done
 llvm-lib /out:excrypto.lib $cryptoobjs
 
+# The sources a module has from another part of the project, compiled for it once more.
+shared_sources_of() {
+    case "$1" in
+    # a program's own WMI provider is put behind the same object as the host's (ExWmiPrv.exe)
+    exwbem) echo ../core/exwmiclient.c ../modules/exwmiprv/exwmiprv_provider.c ../modules/exwmiprv/exwmiprv_answers.c \
+                 ../modules/exwmiprv/exwmiprv_events.c;;
+    esac
+}
+
 PES="ExCore.dll"
 for entry in $MODULES; do
     dir=$(echo "$entry"  | cut -d: -f1)
@@ -151,7 +161,7 @@ for entry in $MODULES; do
     # Compile every .c in the module directory (a large module may be split
     # across several source files, e.g. exntdll.c + exsxs.c) and link them all.
     objs=""
-    for src in ../modules/$dir/*.c; do
+    for src in ../modules/$dir/*.c $(shared_sources_of $dir); do
         obj="$dir-$(basename "$src" .c).obj"
         clang $CFLAGS "$src" -o "$obj"
         objs="$objs $obj"
@@ -891,11 +901,14 @@ echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
 # ("/register") and takes them out ("/unregister"). Installed in
 # system32\wbem. A program without a window.
 EXWMIPRV_OBJECTS=
-for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_imports exwmiprv_printers \
-            exwmiprv_drivers exwmiprv_register; do
+for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmiprv_answers exwmiprv_events exwmiprv_objects exwmiprv_imports exwmiprv_printers \
+            exwmiprv_own exwmiprv_ownclasses exwmiprv_drivers exwmiprv_clients exwmiprv_requester exwmiprv_decoupled \
+            exwmiprv_register; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
 done
+clang $CFLAGS ../core/exwmiclient.c -o exwmiprv_client.obj
+EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS exwmiprv_client.obj"
 lld-link $(echo "$LDEXE" | sed 's/subsystem:console/subsystem:windows/') $EXWMIPRV_OBJECTS \
     kernel32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib /out:ExWmiPrv.exe
 PES="$PES ExWmiPrv.exe"
@@ -1162,7 +1175,8 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_pointer exntos_idesearch exntos_trace exntos_eventlogger exntos_wmiquery exntos_deviceio \
               exntos_partitionex exntos_biosdisks exntos_ctlcodes exntos_diskcodes \
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
-              exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi"
+              exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi exntos_ndiswmi \
+              exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_brightness"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1273,17 +1287,26 @@ PES="$PES xpcontrolcodestest.exe"
 # XPWMIC.EXE (test/xpwmiclassestest*.c): on-target test of Windows XP's WMI
 # classes -- the providers in ExWmiPrv.exe, Windows XP's proxy of a namespace,
 # the classes, their values, methods and events, ordinary users, the event
-# consumers, and all of it from many threads at once --, on Windows XP and on
-# Windows 2000.
+# consumers, programs with a provider of their own, and all of it from many
+# threads at once --, on Windows XP and on Windows 2000. Such a program's
+# provider has the frame of the host's own ones (exwmiprv_own.c). XPWLANT.SYS
+# (test/xpwirelesstest_driver.c) is the wireless network adapter its part
+# "/network" asks for.
 XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
             xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_performance xpwmiclassestest_drivers \
-            xpwmiclassestest_stress; do
+            xpwmiclassestest_machine xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
+            xpwmiclassestest_nocom xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
 done
+clang $CFLAGS ../modules/exwmiprv/exwmiprv_own.c -o xpwmiclassestest_own.obj
+XPWMIC_OBJECTS="$XPWMIC_OBJECTS xpwmiclassestest_own.obj"
 lld-link $LDEXE $XPWMIC_OBJECTS kernel32.lib advapi32.lib ole32.lib oleaut32.lib /out:xpwmiclassestest.exe
-PES="$PES xpwmiclassestest.exe"
+clang $EXNTOS_CFLAGS -I../test ../test/xpwirelesstest_driver.c -o xpwirelesstest_driver.obj
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xpwirelesstest_driver.obj ntoskrnl.lib xpwlantest_ndis.lib /out:xpwirelesstest.sys
+PES="$PES xpwmiclassestest.exe xpwirelesstest.sys"
 
 # CTLMAP.EXE (test/controlcodemap.c): which control codes the drivers of the
 # running system know, for tools/compare_control_codes.py -- Windows XP's
@@ -1350,6 +1373,22 @@ lld-link /driver /dll /subsystem:native,5.00 /osversion:5.00 /entry:DrvEnableDri
 clang $CFLAGS ../test/xpdualviewtest.c -o xpdualviewtest.obj
 lld-link $LDEXE xpdualviewtest.obj kernel32.lib advapi32.lib setupapi.lib user32.lib gdi32.lib /out:xpdualviewtest.exe
 PES="$PES xpdualviewtest.sys xpdualviewtest_display.dll xpdualviewtest.exe"
+
+# XPPNLD.SYS + XPPNLK.SYS + XPPANEL.EXE (test/xppaneltest_display.c,
+# test/xppaneltest_probe.c, test/xppaneltest.c and .h): the brightness of a
+# notebook's panel (modules/exntos/exntos_brightness.c). A display miniport
+# built for Windows 2000 whose adapter has a panel, a driver that asks the
+# panel itself, and the program. The virtual machine's panel, mains adapter and
+# battery are the ACPI table test/xppaneltest.asl (iasl compiles it).
+clang $EXNTOS_CFLAGS -I../test ../test/xppaneltest_display.c -o xppaneltest_display.obj
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xppaneltest_display.obj xpktest_ntoskrnl.lib xpdvtest_videoprt.lib /out:xppaneltest_display.sys
+clang $EXNTOS_CFLAGS -I../test ../test/xppaneltest_probe.c -o xppaneltest_probe.obj
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 xppaneltest_probe.obj ntoskrnl.lib /out:xppaneltest_probe.sys
+clang $CFLAGS -I../test ../test/xppaneltest.c -o xppaneltest.obj
+lld-link $LDEXE xppaneltest.obj kernel32.lib advapi32.lib setupapi.lib /out:xppaneltest.exe
+PES="$PES xppaneltest_display.sys xppaneltest_probe.sys xppaneltest.exe"
 
 # XPLOCNT.EXE (test/xplocalizednametest.c and .rc): Windows XP's
 # SHSetLocalizedName, which the augmented shell32 publishes from ExShell

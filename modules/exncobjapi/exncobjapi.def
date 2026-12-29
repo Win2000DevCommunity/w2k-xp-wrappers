@@ -1,0 +1,16 @@
+;============================================================================
+; exncobjapi.def -- exports of ncobjapi.dll, Windows XP's functions for programs
+; that send WMI events without COM. Names and ordinals are Windows XP's.
+;============================================================================
+LIBRARY ncobjapi.dll
+EXPORTS
+    WmiCommitObject             @1
+    WmiAddObjectProp            @2
+    WmiCreateObject             @3
+    WmiCreateObjectWithFormat   @4
+    WmiCreateObjectWithProps    @5
+    WmiDestroyObject            @6
+    WmiEventSourceConnect       @7
+    WmiEventSourceDisconnect    @8
+    WmiIsObjectActive           @9
+    WmiSetAndCommitObject       @10

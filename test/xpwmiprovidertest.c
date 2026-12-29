@@ -55,6 +55,8 @@ __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 __declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR, LPCWSTR, BOOL);
+__declspec(dllimport) BOOL    WINAPI SetFileAttributesW(LPCWSTR path, DWORD attributes);
+#define FILE_ATTRIBUTE_NORMAL_  0x80u
 __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
 __declspec(dllimport) BOOL    WINAPI MoveFileExW(LPCWSTR, LPCWSTR, DWORD);
 __declspec(dllimport) HANDLE  WINAPI OpenSCManagerW(LPCWSTR, LPCWSTR, DWORD);
@@ -258,6 +260,7 @@ void __stdcall start(void)
 
     DriverSourcePath(source, 300);
     DriverTargetPath(target, 300);
+    SetFileAttributesW(target, FILE_ATTRIBUTE_NORMAL_);         /* the copy of an earlier run is as read-only as the CD it came from */
     copied = CopyFileW(source, target, FALSE);
     if (!copied) Verdict(FALSE, "driver-copied", GetLastError());
     manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS_);

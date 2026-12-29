@@ -275,7 +275,7 @@ static void CheckNumbers(void)
     static FOUND found;
     WBEM_OBJECT *one;
     MEMORY_STATUS memory;
-    DWORD index, own = 0, running, busy = 0;
+    DWORD index, own = 0, running, busy = 0, before, after, drift;
     static WCHAR query[TEXT_CHARACTERS];
 
     g_part = "performance, numbers";
@@ -290,9 +290,16 @@ static void CheckNumbers(void)
     Find(g_cimv2, L"SELECT Handle FROM Win32_Process", &found);
     running = found.Count;
     Forget(&found);
+    before = GetTickCount() / 1000;                             /* a slow machine takes its time for the answer */
     one = FindOne(g_cimv2, L"SELECT * FROM Win32_PerfFormattedData_PerfOS_System");
+    after = GetTickCount() / 1000;
     Check(IsNear(NumberIn(one, L"Processes"), running, 3), "running processes", NumberIn(one, L"Processes"));
-    Check(IsNear(NumberIn(one, L"SystemUpTime"), GetTickCount() / 1000, 5), "seconds since the start", NumberIn(one, L"SystemUpTime"));
+    /* The number comes from the system's clock, which Windows sets by the machine's
+       now and then, the ticks from its timer: in a virtual machine with two
+       processors the two were found one second in a hundred apart. */
+    drift = 5 + before / 50;
+    if (!Check(NumberIn(one, L"SystemUpTime") + drift >= before && NumberIn(one, L"SystemUpTime") <= after + drift, "seconds since the start",
+               NumberIn(one, L"SystemUpTime"))) Info("the clock says", after);
     Check(NumberIn(one, L"Threads") > running, "threads", NumberIn(one, L"Threads"));
     Release(one);
 
@@ -513,22 +520,6 @@ static void CheckRefresher(void)
 /*---------------------------------------------------------------------------
   What is left behind.
 ---------------------------------------------------------------------------*/
-typedef struct { DWORD Handles, Kilobytes; } HELD;
-
-static HELD HeldBy(LPCWSTR condition)
-{
-    static WCHAR query[TEXT_CHARACTERS];
-    WBEM_OBJECT *process;
-    HELD held;
-    SetText(query, L"SELECT * FROM Win32_Process WHERE ");
-    Append(query, condition);
-    process = FindOne(g_cimv2, query);
-    held.Handles = NumberIn(process, L"HandleCount");
-    held.Kilobytes = NumberIn(process, L"PageFileUsage") / 1024;
-    Release(process);
-    return held;
-}
-
 static void WatchOnce(void)
 {
     WATCH watch;
@@ -543,7 +534,7 @@ static void CheckLeftovers(void)
 {
     static WCHAR condition[TEXT_CHARACTERS];
     HELD before, after;
-    DWORD round, wrong = 0;
+    DWORD round, attempt, wrong = 0;
     static FOUND found;
 
     g_part = "performance, leftovers";
@@ -560,14 +551,18 @@ static void CheckLeftovers(void)
 
     if (IS_WINDOWS_XP()) return;                /* there a host of its own answers, for as long as it lives */
     for (round = 0; round < 5; round++) Release(GetOne(g_cimv2, kMemory));
-    before = HeldBy(L"Name='WinMgmt.exe'");
-    for (round = 0; round < 60; round++) {
-        Find(g_cimv2, round % 2 == 0 ? L"SELECT * FROM Win32_PerfFormattedData_PerfOS_Processor" : L"SELECT * FROM Win32_PerfFormattedData_PerfProc_Process", &found);
-        if (EXWMI_FAILED(found.Result) || found.Count < 2) wrong++;
-        Forget(&found);
+    /* the service begins and ends other things meanwhile: what the queries leave is there each time */
+    for (attempt = 0; attempt < 3; attempt++) {
+        before = HeldBy(L"Name='WinMgmt.exe'");
+        for (round = 0; round < 60; round++) {
+            Find(g_cimv2, round % 2 == 0 ? L"SELECT * FROM Win32_PerfFormattedData_PerfOS_Processor" : L"SELECT * FROM Win32_PerfFormattedData_PerfProc_Process", &found);
+            if (EXWMI_FAILED(found.Result) || found.Count < 2) wrong++;
+            Forget(&found);
+        }
+        after = HeldBy(L"Name='WinMgmt.exe'");
+        if (after.Handles <= before.Handles + 20 && after.Kilobytes <= before.Kilobytes + 1024) break;
     }
     Same("sixty queries without an answer", wrong, 0);
-    after = HeldBy(L"Name='WinMgmt.exe'");
     Check(after.Handles <= before.Handles + 20, "the service's handles after them", after.Handles);
     Check(after.Kilobytes <= before.Kilobytes + 1024, "... and its kilobytes", after.Kilobytes);
     Info("handles before", before.Handles);

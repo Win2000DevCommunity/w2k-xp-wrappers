@@ -98,6 +98,8 @@ typedef struct _WMI_VALUE {
 #define VT_NULL_                        1u
 #define VT_I2_                          2u
 #define VT_I4_                          3u
+#define VT_R4_                          4u
+#define VT_R8_                          5u
 #define VT_BSTR_                        8u
 #define VT_BOOL_                        11u
 #define VT_UNKNOWN_                     13u
@@ -199,6 +201,43 @@ typedef struct {
 } WBEM_QUERY_SINK_METHODS;
 struct _WBEM_QUERY_SINK { const WBEM_QUERY_SINK_METHODS *Methods; };
 
+typedef struct _INIT_SINK INIT_SINK;                                    /* IWbemProviderInitSink */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(INIT_SINK);
+    HRESULT (WINAPI *SetStatus)(INIT_SINK *self, LONG status, LONG flags);
+} INIT_SINK_METHODS;
+struct _INIT_SINK { const INIT_SINK_METHODS *Methods; };
+
+typedef struct _PROVIDER_INIT PROVIDER_INIT;                            /* IWbemProviderInit: a provider's start */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(PROVIDER_INIT);
+    HRESULT (WINAPI *Initialize)(PROVIDER_INIT *self, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale,
+                                 WBEM_SERVICES *services, PVOID context, INIT_SINK *initSink);
+} PROVIDER_INIT_METHODS;
+struct _PROVIDER_INIT { const PROVIDER_INIT_METHODS *Methods; };
+
+typedef struct _PROVIDER_IDENTITY PROVIDER_IDENTITY;                    /* IWbemProviderIdentity */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(PROVIDER_IDENTITY);
+    HRESULT (WINAPI *SetRegistrationObject)(PROVIDER_IDENTITY *self, LONG flags, WBEM_OBJECT *registration);
+} PROVIDER_IDENTITY_METHODS;
+struct _PROVIDER_IDENTITY { const PROVIDER_IDENTITY_METHODS *Methods; };
+
+typedef struct _WBEM_CONTEXT WBEM_CONTEXT;                              /* IWbemContext: what goes with a request */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(WBEM_CONTEXT);
+    HRESULT (WINAPI *Clone)(WBEM_CONTEXT *self, WBEM_CONTEXT **copy);
+    HRESULT (WINAPI *GetNames)(WBEM_CONTEXT *self, LONG flags, PVOID *names);
+    HRESULT (WINAPI *BeginEnumeration)(WBEM_CONTEXT *self, LONG flags);
+    HRESULT (WINAPI *Next)(WBEM_CONTEXT *self, LONG flags, BSTR *name, WMI_VALUE *value);
+    HRESULT (WINAPI *EndEnumeration)(WBEM_CONTEXT *self);
+    HRESULT (WINAPI *SetValue)(WBEM_CONTEXT *self, LPCWSTR name, LONG flags, WMI_VALUE *value);
+    HRESULT (WINAPI *GetValue)(WBEM_CONTEXT *self, LPCWSTR name, LONG flags, WMI_VALUE *value);
+    HRESULT (WINAPI *DeleteValue)(WBEM_CONTEXT *self, LPCWSTR name, LONG flags);
+    HRESULT (WINAPI *DeleteAll)(WBEM_CONTEXT *self);
+} WBEM_CONTEXT_METHODS;
+struct _WBEM_CONTEXT { const WBEM_CONTEXT_METHODS *Methods; };
+
 typedef struct _WBEM_LOCATOR WBEM_LOCATOR;                              /* IWbemLocator */
 typedef struct {
     EXWMI_UNKNOWN_METHODS(WBEM_LOCATOR);
@@ -221,6 +260,8 @@ typedef struct {
 struct _MOF_COMPILER { const MOF_COMPILER_METHODS *Methods; };
 
 #define EXWMI_CLSID_WBEM_LOCATOR    { 0x4590F811, 0x1D3A, 0x11D0, { 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } }
+#define EXWMI_CLSID_WBEM_CONTEXT    { 0x674B6698, 0xEE92, 0x11D0, { 0xAD, 0x71, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } }
+#define EXWMI_IID_WBEM_CONTEXT      { 0x44ACA674, 0xE8FC, 0x11D0, { 0xA0, 0x7C, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
 #define EXWMI_IID_WBEM_LOCATOR      { 0xDC12A687, 0x737F, 0x11CF, { 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } }
 #define EXWMI_CLSID_MOF_COMPILER    { 0x6DAF9757, 0x2E37, 0x11D2, { 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
 #define EXWMI_IID_MOF_COMPILER      { 0x6DAF974E, 0x2E37, 0x11D2, { 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
@@ -229,6 +270,9 @@ struct _MOF_COMPILER { const MOF_COMPILER_METHODS *Methods; };
 #define EXWMI_IID_WBEM_SERVICES     { 0x9556DC99, 0x828C, 0x11CF, { 0xA3, 0x7E, 0x00, 0xAA, 0x00, 0x32, 0x40, 0xC7 } }
 #define EXWMI_IID_WBEM_OBJECT_SINK  { 0x7C857801, 0x7381, 0x11CF, { 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } }
 #define EXWMI_IID_WBEM_EVENT_SINK   { 0x3AE0080A, 0x7E3A, 0x4366, { 0xBF, 0x89, 0x0F, 0xEE, 0xDC, 0x93, 0x16, 0x59 } }
+#define EXWMI_IID_PROVIDER_INIT     { 0x1BE41572, 0x91DD, 0x11D1, { 0xAE, 0xB2, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
+#define EXWMI_IID_PROVIDER_INIT_SINK { 0x1BE41571, 0x91DD, 0x11D1, { 0xAE, 0xB2, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
+#define EXWMI_IID_PROVIDER_IDENTITY { 0x631F7D97, 0xD993, 0x11D2, { 0xB3, 0x39, 0x00, 0x10, 0x5A, 0x1F, 0x4A, 0xAF } }
 #define EXWMI_IID_EVENT_PROVIDER    { 0xE245105B, 0xB06E, 0x11D0, { 0xAD, 0x61, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } }
 #define EXWMI_IID_EVENT_QUERY_SINK  { 0x580ACAF8, 0xFA1C, 0x11D0, { 0xAD, 0x72, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } }
 

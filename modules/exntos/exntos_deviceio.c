@@ -4,7 +4,9 @@
  *
  *   ExnSendDeviceControl   a device control request; ExnSendDeviceControlAs
  *                          with what else its stack location says
- *   ExnSendInternalControl a request of the kind drivers send each other
+ *   ExnSendInternalControl a request of the kind drivers send each other;
+ *                          ExnSendInternalQuery one that returns something
+ *   ExnQueryWmiBlock       a block of data a driver has for WMI
  *   ExnTransferSectors     a read or a write of whole sectors
  *   ExnPhysicalDeviceOf    the physical device object under a device object
  *   ExnReferenceDevicesOf  the devices of a driver
@@ -34,6 +36,15 @@ __declspec(dllimport) NTSTATUS __fastcall IofCallDriver(PVOID deviceObject, PVOI
 #define STACK_PNP_ARGUMENTS             0x04    /* Parameters: up to four words          */
 #define STACK_FIRST_ARGUMENT            0x04    /* Parameters.Others                     */
 #define STACK_SECOND_ARGUMENT           0x08
+#define STACK_WMI_PROVIDER              0x04    /* Parameters.WMI: the device asked      */
+#define STACK_WMI_DATA_PATH             0x08    /* ... the block's GUID                  */
+#define STACK_WMI_BUFFER_SIZE           0x0C
+#define STACK_WMI_BUFFER                0x10
+#define IRP_MJ_SYSTEM_CONTROL           0x17
+#define IRP_MN_QUERY_ALL_DATA           0x00
+#define WNODE_FLAGS                     0x2C    /* WNODE_HEADER.Flags                    */
+#define WNODE_FLAG_TOO_SMALL            0x00000020UL
+#define TOO_SMALL_SIZE_NEEDED           0x30    /* WNODE_TOO_SMALL                       */
 #define IRP_MN_QUERY_INTERFACE          0x08
 #define IRP_MN_QUERY_CAPABILITIES       0x09
 #define TARGET_DEVICE_RELATION          4
@@ -102,6 +113,60 @@ NTSTATUS ExnSendInternalControl(PVOID deviceObject, ULONG ioControlCode, PVOID f
     return CallAndWait(deviceObject, irp, &done, &ioStatus);
 }
 
+/* IRP_MJ_INTERNAL_DEVICE_CONTROL that returns something in `output`. */
+NTSTATUS ExnSendInternalQuery(PVOID deviceObject, ULONG ioControlCode, PVOID output, ULONG outputLength, ULONG *returnedLength)
+{
+    IO_STATUS_BLOCK ioStatus;
+    NTSTATUS status;
+    KEVENT done;
+    PVOID irp;
+
+    ioStatus.Status = STATUS_UNSUCCESSFUL;
+    ioStatus.Information = 0;
+    KeInitializeEvent(&done, NOTIFICATION_EVENT, FALSE);
+    irp = IoBuildDeviceIoControlRequest(ioControlCode, deviceObject, NULL, 0, output, outputLength, TRUE, &done, &ioStatus);
+    if (irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    status = CallAndWait(deviceObject, irp, &done, &ioStatus);
+    *returnedLength = NT_SUCCESS(status) ? (ULONG)ioStatus.Information : 0;
+    return status;
+}
+
+/* Every instance of a block, as the WMI service asks a driver for it: `answer`
+   (nonpaged) gets the WNODE_ALL_DATA. STATUS_BUFFER_TOO_SMALL, and the size the
+   answer has, when it does not fit. */
+NTSTATUS ExnQueryWmiBlock(PVOID deviceObject, const EXN_GUID *block, UCHAR *answer, ULONG answerBytes, ULONG *neededBytes)
+{
+    IO_STATUS_BLOCK ioStatus;
+    NTSTATUS status;
+    KEVENT done;
+    UCHAR *stack;
+    PVOID irp;
+
+    *neededBytes = 0;
+    memset(answer, 0, answerBytes);
+    ioStatus.Status = STATUS_UNSUCCESSFUL;
+    KeInitializeEvent(&done, NOTIFICATION_EVENT, FALSE);
+    /* The I/O manager has no routine for a WMI request somebody waits for. The one
+       for Plug and Play requests builds the same, but for the function and its
+       arguments, which are the caller's to fill in there, too. */
+    irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, deviceObject, NULL, 0, NULL, &done, &ioStatus);
+    if (irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    *(NTSTATUS *)((UCHAR *)irp + IRP_IO_STATUS_STATUS) = STATUS_NOT_SUPPORTED;
+    stack = NextStackLocation(irp);
+    stack[STACK_MAJOR_FUNCTION] = IRP_MJ_SYSTEM_CONTROL;
+    stack[STACK_MINOR_FUNCTION] = IRP_MN_QUERY_ALL_DATA;
+    *(PVOID *)(stack + STACK_WMI_PROVIDER) = deviceObject;
+    *(const EXN_GUID **)(stack + STACK_WMI_DATA_PATH) = block;
+    *(ULONG *)(stack + STACK_WMI_BUFFER_SIZE) = answerBytes;
+    *(UCHAR **)(stack + STACK_WMI_BUFFER) = answer;
+    status = CallAndWait(deviceObject, irp, &done, &ioStatus);
+    if (NT_SUCCESS(status) && (*(const ULONG *)(answer + WNODE_FLAGS) & WNODE_FLAG_TOO_SMALL) != 0) {
+        *neededBytes = *(const ULONG *)(answer + TOO_SMALL_SIZE_NEEDED);
+        status = STATUS_BUFFER_TOO_SMALL;
+    }
+    return status;
+}
+
 NTSTATUS ExnTransferSectors(PVOID deviceObject, ULONG majorFunction, LONGLONG byteOffset, PVOID buffer, ULONG length)
 {
     IO_STATUS_BLOCK ioStatus;
@@ -140,8 +205,7 @@ static NTSTATUS AskStack(PVOID deviceObject, UCHAR minorFunction, const void *ar
     return status;
 }
 
-/* The physical device object under a device object, as Windows XP finds it;
-   referenced for the caller. */
+/* Every device object of a driver, referenced for the caller. */
 PVOID *ExnReferenceDevicesOf(PVOID driverObject, ULONG *count)
 {
     ULONG capacity = DEVICES_AT_FIRST;
@@ -162,6 +226,8 @@ PVOID *ExnReferenceDevicesOf(PVOID driverObject, ULONG *count)
     return NULL;
 }
 
+/* The physical device object under a device object, as Windows XP finds it;
+   referenced for the caller. */
 NTSTATUS ExnPhysicalDeviceOf(PVOID deviceObject, PVOID *physicalDevice)
 {
     struct { ULONG Count; PVOID Objects[1]; } *relations;       /* DEVICE_RELATIONS */

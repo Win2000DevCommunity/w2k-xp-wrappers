@@ -41,16 +41,8 @@
   A PROVIDER'S PROCESS THAT HAS ENDED
   -----------------------------------
   Windows 2000's WMI service calls the providers of Windows XP through this proxy,
-  too: they are in a process of their own (exwmiprv.c). When that process ends in
-  the middle of a request, the call fails and the service repeats it with the
-  provider made anew. But it takes a request for finished only when the last
-  reference to the sink it gave the provider is gone, and the process that has
-  ended still holds one: COM takes back what a client held that says nothing any
-  more after three pings of two minutes. The program that had asked waited six
-  minutes for its answer. So the service's own objects are asked back at once
-  (CoDisconnectObject) when the call says that the other process is gone. That is
-  done in the service only, where each request has a sink of its own; another
-  program may use one for calls to several computers.
+  too: they are in a process of their own (exwmiprv.c). The sinks it gives them go
+  through exwbem_sinks.c, which sees to it that a request ends with the process.
 
   THE PERFORMANCE CLASSES
   -----------------------
@@ -59,8 +51,6 @@
 ===========================================================================*/
 #include "exwbem.h"
 
-__declspec(dllimport) HRESULT WINAPI CoDisconnectObject(PVOID object, DWORD reserved);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR moduleName);
 __declspec(dllimport) BSTR    WINAPI SysAllocString(LPCWSTR text);
 __declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
 
@@ -92,13 +82,6 @@ static HRESULT CopyTexts(BSTR first, BSTR second, BSTR *firstCopy, BSTR *secondC
     return result;
 }
 
-/* The end of a call with a sink: see "A provider's process that has ended". */
-static HRESULT TakeBackSink(HRESULT result, PVOID sink)
-{
-    if (sink != NULL && ExwbemIsProcessGone(result) && GetModuleHandleW(L"wbemcore.dll") != NULL) CoDisconnectObject(sink, 0);
-    return result;
-}
-
 static HRESULT WINAPI ServicesOpenNamespace(WBEM_SERVICES *self, BSTR name, LONG flags, PVOID context, WBEM_SERVICES **opened,
                                             PVOID *callResult)
 {
@@ -116,7 +99,13 @@ static HRESULT WINAPI ServicesOpenNamespace(WBEM_SERVICES *self, BSTR name, LONG
 static HRESULT WINAPI ServicesCancelAsyncCall(WBEM_SERVICES *self, PVOID sink)
 {
     WBEM_SERVICES *generated = GeneratedOf(self);
-    return generated != NULL ? generated->Methods->CancelAsyncCall(generated, sink) : RPC_E_DISCONNECTED_;
+    COM_UNKNOWN *handedOut;
+    HRESULT result;
+    if (generated == NULL) return RPC_E_DISCONNECTED_;
+    handedOut = (COM_UNKNOWN *)ExwbemFindHandedOut(ExwbemProxyOf(self), sink);
+    result = generated->Methods->CancelAsyncCall(generated, handedOut != NULL ? handedOut : sink);
+    if (handedOut != NULL) handedOut->Methods->Release(handedOut);
+    return result;
 }
 
 static HRESULT WINAPI ServicesQueryObjectSink(WBEM_SERVICES *self, LONG flags, PVOID *sink)
@@ -144,6 +133,9 @@ static HRESULT WINAPI ServicesGetObject(WBEM_SERVICES *self, BSTR path, LONG fla
 #define IS_SINK                       0
 #define MAY_BE_NULL                   1
 #define MUST_BE_THERE                 2
+/* ... before and after the call: a sink goes through exwbem_sinks.c. */
+#define TO_PASS(lastRule, last)       (lastRule == IS_SINK ? ExwbemHandOutSink(ExwbemProxyOf(self), last) : (PVOID)(last))
+#define PASSED(lastRule, passed, last, result) do { if (lastRule == IS_SINK) ExwbemSinkIsOut(passed, last, result); } while (0)
 
 /* PutClass, PutInstance and their asynchronous forms have no string. */
 #define NOBODY(what)                  ((void)0)
@@ -152,10 +144,13 @@ static HRESULT WINAPI Services##method(WBEM_SERVICES *self, PVOID object, LONG f
 { \
     WBEM_SERVICES *generated = GeneratedOf(self); \
     HRESULT result; \
+    PVOID passed; \
     if (generated == NULL) return RPC_E_DISCONNECTED_; \
-    result = generated->Methods->method(generated, object, flags, context, last); \
+    passed = TO_PASS(lastRule, last); \
+    result = generated->Methods->method(generated, object, flags, context, (lastType)passed); \
+    PASSED(lastRule, passed, last, result); \
     if (EXWMI_SUCCEEDED(result)) tell(object); \
-    return lastRule == IS_SINK ? TakeBackSink(result, last) : result; \
+    return result; \
 }
 METHOD_WITHOUT_A_STRING(PutClass,               PVOID *, MAY_BE_NULL, ExwbemClassIsWritten)
 METHOD_WITHOUT_A_STRING(PutClassAsync,          PVOID,   IS_SINK,     NOBODY)
@@ -168,15 +163,18 @@ static HRESULT WINAPI Services##method(WBEM_SERVICES *self, BSTR text, LONG flag
 { \
     WBEM_SERVICES *generated = GeneratedOf(self); \
     HRESULT result; \
+    PVOID passed; \
     BSTR copy; \
     if (generated == NULL) return RPC_E_DISCONNECTED_; \
     if (lastRule == MUST_BE_THERE && last == NULL) return RPC_X_NULL_REF_POINTER_; \
     result = CopyText(text, &copy); \
     if (EXWMI_FAILED(result)) return result; \
-    result = generated->Methods->method(generated, copy, flags, context, last); \
+    passed = TO_PASS(lastRule, last); \
+    result = generated->Methods->method(generated, copy, flags, context, (lastType)passed); \
+    PASSED(lastRule, passed, last, result); \
     if (EXWMI_SUCCEEDED(result)) tell(copy); \
     SysFreeString(copy); \
-    return lastRule == IS_SINK ? TakeBackSink(result, last) : result; \
+    return result; \
 }
 METHOD_WITH_ONE_STRING(GetObjectAsync,          PVOID,   IS_SINK,       NOBODY)
 METHOD_WITH_ONE_STRING(DeleteClass,             PVOID *, MAY_BE_NULL,   ExwbemClassIsDeleted)
@@ -195,14 +193,17 @@ static HRESULT WINAPI Services##method(WBEM_SERVICES *self, BSTR language, BSTR 
     WBEM_SERVICES *generated = GeneratedOf(self); \
     BSTR languageCopy, queryCopy; \
     HRESULT result; \
+    PVOID passed; \
     if (generated == NULL) return RPC_E_DISCONNECTED_; \
     if (lastRule == MUST_BE_THERE && last == NULL) return RPC_X_NULL_REF_POINTER_; \
     result = CopyTexts(language, query, &languageCopy, &queryCopy); \
     if (EXWMI_FAILED(result)) return result; \
-    result = generated->Methods->method(generated, languageCopy, queryCopy, flags, context, last); \
+    passed = TO_PASS(lastRule, last); \
+    result = generated->Methods->method(generated, languageCopy, queryCopy, flags, context, (lastType)passed); \
+    PASSED(lastRule, passed, last, result); \
     SysFreeString(queryCopy); \
     SysFreeString(languageCopy); \
-    return lastRule == IS_SINK ? TakeBackSink(result, last) : result; \
+    return result; \
 }
 METHOD_WITH_A_QUERY(ExecQuery,                  PVOID *, MUST_BE_THERE)
 METHOD_WITH_A_QUERY(ExecQueryAsync,             PVOID,   IS_SINK)
@@ -230,13 +231,16 @@ static HRESULT WINAPI ServicesExecMethodAsync(WBEM_SERVICES *self, BSTR path, BS
     WBEM_SERVICES *generated = GeneratedOf(self);
     BSTR pathCopy, methodCopy;
     HRESULT result;
+    PVOID passed;
     if (generated == NULL) return RPC_E_DISCONNECTED_;
     result = CopyTexts(path, method, &pathCopy, &methodCopy);
     if (EXWMI_FAILED(result)) return result;
-    result = generated->Methods->ExecMethodAsync(generated, pathCopy, methodCopy, flags, context, input, sink);
+    passed = TO_PASS(IS_SINK, sink);
+    result = generated->Methods->ExecMethodAsync(generated, pathCopy, methodCopy, flags, context, input, passed);
+    PASSED(IS_SINK, passed, sink, result);
     SysFreeString(methodCopy);
     SysFreeString(pathCopy);
-    return TakeBackSink(result, sink);
+    return result;
 }
 
 static const WBEM_SERVICES_METHODS kServicesMethods = {

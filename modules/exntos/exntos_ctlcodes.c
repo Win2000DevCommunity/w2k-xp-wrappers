@@ -72,7 +72,9 @@ __declspec(dllimport) PVOID    __stdcall MmMapLockedPagesSpecifyCache(PVOID mdl,
 #define MM_CACHED                       1
 #define NORMAL_PAGE_PRIORITY            16
 
-#define DRVO_INITIALIZED                0x10    /* DRIVER_OBJECT.Flags: DriverEntry succeeded */
+/* DRIVER_OBJECT.Flags: made with IoCreateDriver; DriverEntry succeeded. */
+#define DRVO_BUILTIN_DRIVER             0x04
+#define DRVO_INITIALIZED                0x10
 #define THREAD_ALL_ACCESS_RIGHTS        0x001F03FFUL
 #define START_POLL_INTERVAL             (-100 * 10000LL)    /* 100 ms                         */
 #define START_POLL_COUNT                600u                /* one minute of them             */
@@ -238,6 +240,15 @@ NTSTATUS ExnAskDriverItself(const EXN_CONTROL_REQUEST *request, ULONG ioControlC
 /*----------------------------------------------------------------------------
  * Serving a driver.
  *--------------------------------------------------------------------------*/
+/* The I/O manager notes when a driver's DriverEntry has succeeded. Windows 2000
+   does not for those that are a part of the kernel (IoCreateDriver, unlike
+   Windows XP's); they have started before any file is loaded. */
+static BOOLEAN HasStarted(const SERVED_DRIVER *served, PVOID driverObject)
+{
+    ULONG startedFlag = served->FileName != NULL ? DRVO_INITIALIZED : DRVO_BUILTIN_DRIVER;
+    return (*(const ULONG *)((UCHAR *)driverObject + DRIVER_OBJECT_FLAGS) & startedFlag) != 0;
+}
+
 /* Puts the routines of this file into a driver that has started. TRUE when the
    driver is served now. */
 static BOOLEAN ServeDriver(SERVED_DRIVER *served)
@@ -255,8 +266,7 @@ static BOOLEAN ServeDriver(SERVED_DRIVER *served)
     routines = (DRIVER_DISPATCH volatile *)((UCHAR *)driverObject + DRIVER_OBJECT_MAJOR_FUNCTION);
     if (routines[IRP_MJ_DEVICE_CONTROL] == DispatchDeviceControl) {
         isServed = TRUE;
-    } else if ((*(const ULONG *)((UCHAR *)driverObject + DRIVER_OBJECT_FLAGS) & DRVO_INITIALIZED) != 0 &&
-               (!served->IsClassDriver || ExnLearnClassLibrary())) {
+    } else if (HasStarted(served, driverObject) && (!served->IsClassDriver || ExnLearnClassLibrary())) {
         /* The record first: the driver's requests come here from the moment
            the routines stand in its driver object. */
         functions = FUNCTION_BIT(IRP_MJ_DEVICE_CONTROL) | served->GatedFunctions;

@@ -24,7 +24,7 @@ WHAT IT READS
     tools, installer): which ExWrapper component uses an export that no
     system DLL forwards -- ExWrapper's own interfaces between its parts.
   Module DLLs that ARE the system DLL a program loads (uxtheme.dll,
-  bcrypt.dll, wbem\\wmiutils.dll, wbem\\wmicookr.dll) reach programs with every
+  bcrypt.dll, ncobjapi.dll, wbem\\wmiutils.dll, wbem\\wmicookr.dll) reach programs with every
   export; a COM server's entry points (DllGetClassObject, ...) are reached
   through COM.
   * Optionally (--pristine, or the EXW_PRISTINE_DLLS folder
@@ -78,6 +78,7 @@ MODULE_FOLDERS = ('modules', 'wbem')
 SYSTEM_DLL_MODULES = {
     'uxtheme.dll': 'uxtheme.dll',
     'bcrypt.dll': 'bcrypt.dll',
+    'ncobjapi.dll': 'ncobjapi.dll',
     'wmiutils.dll': 'wbem\\wmiutils.dll',
     'wmicookr.dll': 'wbem\\wmicookr.dll',
 }
@@ -132,7 +133,7 @@ SECTION_MODULES = {
     'exurlmon': 'ExUrlmon.dll', 'exdbghelp': 'ExDbghelp.dll', 'exspool': 'ExSpool.dll',
     'exversion': 'ExVersion.dll', 'exads': 'ExAds.dll', 'exhid': 'ExHid.dll',
     'exwbem': 'ExWbem.dll', 'exwmiutils': 'wmiutils.dll', 'excore': 'ExCore.dll',
-    'extrust': 'ExTrust.dll', 'exwmicookr': 'wmicookr.dll',
+    'extrust': 'ExTrust.dll', 'exwmicookr': 'wmicookr.dll', 'exncobjapi': 'ncobjapi.dll',
 }
 
 # Sections appended to FUNCTIONS.md for modules it did not describe yet:
@@ -150,6 +151,12 @@ NEW_SECTIONS = {
                    "processor's use in percent), which Windows 2000's WMI has as raw numbers only, "
                    "and the maker of these classes. Programs reach them through WMI; the DLL's own "
                    "exports are the COM server's entry points and the maker's, for ExWbem.dll."),
+    'exncobjapi': ("ncobjapi.dll, Windows XP's WMI events from programs that do not use COM",
+                   "Windows 2000 does not have this library. A program connects to its provider's "
+                   "registration (HostingModel \"Decoupled:NonCOM\"), describes its events by a class's name "
+                   "and a list of properties, and sends them with their values as if with printf; whoever "
+                   "listens for these classes gets them. All ten functions, by name and at Windows XP's "
+                   "ordinals."),
     'extrust': ("wintrust.dll, Windows XP's catalog administrator functions",
                 "Windows XP's removal of an installed catalog and its path resolution "
                 "(CryptCATAdminRemoveCatalog, CryptCATAdminResolveCatalogPath) over Windows "
@@ -456,7 +463,7 @@ def summary_text(modules, recipe, numbers):
         "%(ordinal)d Windows XP names for functions Windows 2000 exports by ordinal only or under another "
         "name, "
         "%(repointed)d existing exports repointed to Windows XP's behaviour, and the %(dll)d exports of "
-        "the new DLLs (uxtheme.dll, bcrypt.dll) -- across %(sysdlls)d system DLLs. The %(modules)d module "
+        "the new DLLs (uxtheme.dll, bcrypt.dll, ncobjapi.dll) -- across %(sysdlls)d system DLLs. The %(modules)d module "
         "DLLs export %(exports)d functions in all: %(reached)d reached by programs, %(internal)d ExWrapper's "
         "own interfaces between its parts, %(com)d entry points Windows calls (COM, LSA, Winsock), %(superseded)d superseded (the "
         "system DLL now serves the function itself: Windows XP's name on its own export, or a routine "

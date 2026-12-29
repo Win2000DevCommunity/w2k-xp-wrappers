@@ -9,7 +9,7 @@
   Windows 2000 with ExWrapper. What a class says is compared with what Windows
   itself says about the same thing, asked another way.
 
-  PARTS (a switch each; without one, all of them but /stress)
+  PARTS (a switch each; without one, all of them but /network and /stress)
     /dns            dnsapi's DnsQueryConfigDword and DnsSetConfigDword, on a key
                     of their own
     /classes        every class of the payload is asked for: how many instances
@@ -40,6 +40,18 @@
     /drivers        the classes of root\wmi for what Windows XP's drivers tell WMI
                     and Windows 2000's do not: a disk's SMART limits, its logs and
                     self-tests, against the disk's own answers
+    /machine        what the firmware says about the machine, and its keyboards,
+                    against the firmware's own tables (xpwmiclassestest_machine.c)
+    /network        the same for a network adapter: a wireless one of the test's
+                    own (XPWLANT.SYS, beside this program) comes and goes
+                                                 (xpwmiclassestest_network.c)
+    /decoupled      programs that have a WMI provider of their own: objects, methods,
+                    events, who may register one, programs that come, go and are
+                    killed (xpwmiclassestest_decoupled.c; such a program is this
+                    one, xpwmiclassestest_program.c)
+    /nocom          events of programs that do not use COM, through ncobjapi.dll; on
+                    Windows XP the test has to run as the system for it
+                                                 (xpwmiclassestest_nocom.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -47,9 +59,10 @@
 
   It has to run as an administrator.
 
-  OUTPUT (console and COM1): "XPWMIC: PASS|FAIL|INFO <part> <check> <value>" and
-  "XPWMIC: RESULT pass=<n> fail=<m>"; the exit code is the number of failed
-  checks. Win32 and COM only, no C runtime.
+  OUTPUT (console and COM1): "XPWMIC: PASS|FAIL|INFO <part> <check> <value>",
+  at the end "XPWMIC: RESULT pass=<n> fail=<m>" (a copy that /users and /network
+  run as an ordinary user: "XPWMIC: AS USER ..."); the exit code is the number of
+  failed checks. Win32 and COM only, no C runtime.
 ===========================================================================*/
 #include "xpwmiclassestest.h"
 
@@ -62,6 +75,7 @@
 const char *g_part = "";
 static char  g_line[LINE_CAPACITY];
 static DWORD g_lineLength;
+static LONG volatile g_lineIsTaken;             /* by the thread that writes it */
 static int   g_passed, g_failed;
 
 static void FlushLine(void)
@@ -115,6 +129,7 @@ static void PutQuoted(LPCWSTR text)
 
 static void Begin(const char *verdict, const char *check)
 {
+    while (InterlockedExchange(&g_lineIsTaken, TRUE)) Sleep(1);
     Put("XPWMIC: "); Put(verdict); Put(" "); Put(g_part); Put(" "); Put(check); Put(" ");
 }
 
@@ -123,7 +138,12 @@ static void PutValue(DWORD value)
     if (value > 99999999u) { Put("0x"); PutHexDigits(value, 8); } else PutNumberText(value);
 }
 
-static void EndLine(void) { Put("\r\n"); FlushLine(); }
+static void EndLine(void)
+{
+    Put("\r\n");
+    FlushLine();
+    InterlockedExchange(&g_lineIsTaken, FALSE);
+}
 
 static const char *Count(BOOL passed)
 {
@@ -160,6 +180,8 @@ BOOL CheckNamed(BOOL passed, const char *check, LPCWSTR name, DWORD value)
     Begin(Count(passed), check); PutQuoted(name); Put(" "); PutValue(value); EndLine();
     return passed;
 }
+
+DWORD FailedChecks(void) { return (DWORD)g_failed; }
 
 void Info(const char *what, DWORD value) { Begin("INFO", what); PutValue(value); EndLine(); }
 void InfoText(const char *what, LPCWSTR text) { Begin("INFO", what); PutQuoted(text); EndLine(); }
@@ -481,6 +503,19 @@ void PutBytes(WBEM_OBJECT *object, LPCWSTR property, const BYTE *bytes, DWORD co
     VariantClear(&value);
 }
 
+WBEM_OBJECT *HeldObject(WBEM_OBJECT *object, LPCWSTR property, DWORD place)
+{
+    WMI_VALUE value;
+    WBEM_OBJECT *held = NULL;
+    memset(&value, 0, sizeof(value));
+    if (object == NULL || EXWMI_FAILED(object->Methods->Get(object, property, 0, &value, NULL, NULL))) return NULL;
+    if (value.Kind == VT_UNKNOWN_) held = (WBEM_OBJECT *)value.Object;
+    else if (value.Kind == (VT_ARRAY_ | VT_UNKNOWN_) && place < value.Array->Count) held = ((WBEM_OBJECT **)value.Array->Data)[place];
+    if (held != NULL) held->Methods->AddRef(held);
+    VariantClear(&value);
+    return held;
+}
+
 DWORD BytesIn(WBEM_OBJECT *object, LPCWSTR property, BYTE *buffer, DWORD capacity)
 {
     WMI_VALUE value;
@@ -594,6 +629,20 @@ TEST_SINK *MakeSink(void (*onObject)(WBEM_OBJECT *, PVOID), PVOID context)
 HRESULT WaitForSink(TEST_SINK *sink, DWORD milliseconds)
 {
     return WaitForSingleObject(sink->Done, milliseconds) == WAIT_OBJECT_0_ ? sink->Result : WBEM_S_TIMEDOUT_;
+}
+
+HELD HeldBy(LPCWSTR condition)
+{
+    static WCHAR query[TEXT_CHARACTERS];
+    WBEM_OBJECT *process;
+    HELD held;
+    SetText(query, L"SELECT * FROM Win32_Process WHERE ");
+    Append(query, condition);
+    process = FindOne(g_cimv2, query);
+    held.Handles = NumberIn(process, L"HandleCount");
+    held.Kilobytes = NumberIn(process, L"PageFileUsage") / 1024;
+    Release(process);
+    return held;
 }
 
 /*---------------------------------------------------------------------------
@@ -723,33 +772,39 @@ DWORD SecondAhead(DWORD ahead)
 /*---------------------------------------------------------------------------
   The program.
 ---------------------------------------------------------------------------*/
-typedef struct { LPCWSTR Switch; void (*Run)(void); } PART;
+typedef struct { LPCWSTR Switch; void (*Run)(void); BOOL IsOnRequest; } PART;
 static const PART kParts[] = {
     { L"/dns", CheckDnsConfiguration }, { L"/classes", CheckClasses }, { L"/values", CheckValues }, { L"/strings", CheckStrings },
     { L"/users", CheckUsers }, { L"/methods", CheckMethods }, { L"/events", CheckEvents }, { L"/consumers", CheckConsumers },
     { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
+    { L"/machine", CheckMachine }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
+    { L"/nocom", CheckNoCom },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 
 void __stdcall start(void)
 {
     LPCWSTR stress = SwitchValue(L"/stress"), wait = SwitchValue(L"/wait"), listen = SwitchValue(L"/listen");
-    BOOL everything = stress == NULL && listen == NULL;
+    LPCWSTR program = SwitchValue(L"/program"), ask = SwitchValue(L"/ask");
+    BOOL isAsUser = SwitchValue(L"/asuser") != NULL || SwitchValue(L"/asnetworkuser") != NULL;     /* started by this program */
+    BOOL everything = stress == NULL && listen == NULL && !isAsUser;
     DWORD index;
 
     if (wait != NULL) {                                 /* a process others look at */
         Sleep(NumberOf(wait));
         ExitProcess(7);
     }
-    if (SwitchValue(L"/asuser") != NULL) everything = FALSE;
+    if (program != NULL) ExitProcess(RunAsProgram(program));    /* one with a provider of its own */
+    if (ask != NULL) ExitProcess(RunAsRequester(ask));          /* one that asks such a program */
     for (index = 0; index < PART_COUNT; index++) if (SwitchValue(kParts[index].Switch) != NULL) everything = FALSE;
     g_part = "start";
     AllowPrivilege(L"SeSystemtimePrivilege");           /* COM gives WMI the privileges that are on now */
     Same("COM", (DWORD)CoInitializeEx(NULL, COINIT_MULTITHREADED_), 0);
     if (Same("root\\cimv2", (DWORD)Connect(L"root\\cimv2", &g_cimv2), 0)) {
         for (index = 0; index < PART_COUNT; index++)
-            if (everything || SwitchValue(kParts[index].Switch) != NULL) kParts[index].Run();
+            if ((everything && !kParts[index].IsOnRequest) || SwitchValue(kParts[index].Switch) != NULL) kParts[index].Run();
         if (SwitchValue(L"/asuser") != NULL) CheckAsUser();
+        if (SwitchValue(L"/asnetworkuser") != NULL) CheckNetworkAsUser();
         if (stress != NULL) CheckUnderStress(NumberOf(stress));
         if (listen != NULL) {
             LPCWSTR query = listen;
@@ -760,6 +815,6 @@ void __stdcall start(void)
         Release(g_cimv2);
     }
     CoUninitialize();
-    Put("XPWMIC: RESULT pass="); PutNumberText((DWORD)g_passed); Put(" fail="); PutNumberText((DWORD)g_failed); EndLine();
+    Put(isAsUser ? "XPWMIC: AS USER pass=" : "XPWMIC: RESULT pass="); PutNumberText((DWORD)g_passed); Put(" fail="); PutNumberText((DWORD)g_failed); EndLine();
     ExitProcess((UINT)g_failed);
 }

@@ -3,8 +3,8 @@
                   exwmiprv.c            the program, the list of providers, their
                                         class factories
                   exwmiprv_desktop.c    the desktop the host runs on
-                  exwmiprv_provider.c   a provider as the WMI service sees it, and
-                                        the namespace as the provider sees it
+                  exwmiprv_provider.c   a provider as the WMI service sees it
+                  exwmiprv_namespace.c  the namespace as the provider sees it
                   exwmiprv_answers.c    the sink a provider's answers go to
                   exwmiprv_events.c     the same for an event provider and the
                                         sink its events go to
@@ -12,7 +12,12 @@
                   exwmiprv_imports.c    what a provider's DLL gets in place of a
                                         function of Windows 2000's
                   exwmiprv_printers.c   the printer library's commands
-                  exwmiprv_drivers.c    the host's own provider, for drivers' methods
+                  exwmiprv_own.c        the host's own providers as COM objects
+                  exwmiprv_ownclasses.c ... and the classes they are made from
+                  exwmiprv_drivers.c    one of them, for drivers' methods
+                  exwmiprv_clients.c    ... for the programs that have a provider of
+                                        their own ("decoupled")
+                  exwmiprv_decoupled.c  ... for such a provider: its programs are asked
                   exwmiprv_register.c   the classes put into WMI's database, and
                                         taken out of it
 ===========================================================================*/
@@ -54,22 +59,6 @@ typedef ULONG_PTR CRITICAL_SECTION_[8];         /* CRITICAL_SECTION is 24 bytes 
 /*---------------------------------------------------------------------------
   A provider in the host.
 ---------------------------------------------------------------------------*/
-typedef struct _PROVIDER_INIT PROVIDER_INIT;                            /* IWbemProviderInit */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(PROVIDER_INIT);
-    HRESULT (WINAPI *Initialize)(PROVIDER_INIT *self, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale,
-                                 WBEM_SERVICES *services, PVOID context, PVOID initSink);
-} PROVIDER_INIT_METHODS;
-struct _PROVIDER_INIT { const PROVIDER_INIT_METHODS *Methods; };
-
-/* The namespace as a provider sees it. */
-typedef struct _GIVEN_NAMESPACE {
-    WBEM_SERVICES  Services;                    /* what the provider calls                             */
-    LONG volatile  References;
-    WBEM_SERVICES *OfTheService;                /* the proxy of the service's namespace                */
-    BOOL volatile  IsOver;                      /* the service has let the provider go                 */
-} GIVEN_NAMESPACE;
-
 /* The programs that listen to an event provider (exwmiprv_events.c). */
 typedef struct _AUDIENCE AUDIENCE;
 
@@ -86,8 +75,16 @@ typedef struct _HOSTED_PROVIDER {
     WBEM_EVENT_PROVIDER *ProviderEvents;
     WBEM_QUERY_SINK     *ProviderQueries;
     WBEM_SERVICES       *ProviderServices;
-    GIVEN_NAMESPACE     *Namespace;             /* what it was given at its start; NULL before         */
+    WBEM_SERVICES       *Namespace;             /* what it was given at its start; NULL before         */
     AUDIENCE            *Audience;              /* an event provider's                                 */
+    /* In a program with a provider of its own (modules/exwbem/exwbem_registrar.c): how
+       the provider is started; it is asked for nothing but the interfaces above. NULL in
+       the host. */
+    HRESULT            (*Start)(struct _HOSTED_PROVIDER *hosted, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale);
+    /* ... and what is done there before each request and after it (exwbem_requester.c):
+       the call gets the identity of the one who asks. */
+    HRESULT            (*Before)(PVOID context, PVOID *state);
+    void               (*After)(PVOID state);
 } HOSTED_PROVIDER;
 
 /* The hosted provider one of whose stand-ins is called. */
@@ -110,6 +107,15 @@ void TellTheStarter(void);
 HRESULT WrapProvider(COM_UNKNOWN *provider, const EXWMI_GUID *interfaceId, PVOID *object);
 extern LONG volatile g_providersAlive;
 
+/* exwmiprv_namespace.c: what a provider is given in place of the service's
+   namespace, the caller's to release with EndNamespace: from then on it answers
+   WBEM_E_SHUTTING_DOWN to a provider that still has it. */
+HRESULT GiveNamespace(WBEM_SERVICES *ofTheService, WBEM_SERVICES **given);
+void    EndNamespace(WBEM_SERVICES *given);
+/* Whether others may act with the identity the thread has taken, or only ask who it is;
+   FALSE without one. */
+BOOL    MayActWithIdentity(void);
+
 /* exwmiprv_answers.c: IWbemServices of a hosted provider. */
 extern const WBEM_SERVICES_METHODS g_requestMethods;
 
@@ -121,6 +127,9 @@ HRESULT   AddQuery(HOSTED_PROVIDER *hosted, DWORD id, LPWSTR language, LPWSTR te
 HRESULT   RemoveQuery(HOSTED_PROVIDER *hosted, DWORD id);
 /* Set when the service may have queries it has not told this host of. */
 extern BOOL volatile g_queriesMayBeUnknown;
+/* IWbemEventSink::SetSinkSecurity and SetBatchingParameters, alike for every sink. */
+HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor);
+HRESULT WINAPI SinkSetBatching(WBEM_EVENT_SINK *self, LONG flags, DWORD maximumBytes, DWORD maximumMilliseconds);
 
 /* exwmiprv_objects.c: once, before the first provider; and for each class a
    provider is given. */
@@ -133,9 +142,100 @@ void PrepareProviderModule(HMODULE module);
 /* exwmiprv_printers.c: PrintUIEntryW, as Windows XP's provider calls it. */
 DWORD WINAPI PrinterCommand(HANDLE window, HMODULE instance, LPCWSTR commandLine, UINT show);
 
-/* exwmiprv_drivers.c: the class object of a provider of this program's own, as a
-   provider's DLL gives it (DllGetClassObject). */
+/* exwmiprv_own.c: a provider of this program's own ... */
+typedef struct _OWN_PROVIDER_KIND OWN_PROVIDER_KIND;
+typedef struct _OWN_PROVIDER {
+    PROVIDER_INIT            Init;
+    WBEM_SERVICES            Requests;
+    WBEM_EVENT_PROVIDER      Events;
+    WBEM_QUERY_SINK          Queries;
+    PROVIDER_IDENTITY        Identity;
+    LONG volatile            References;
+    const OWN_PROVIDER_KIND *Kind;
+    WBEM_SERVICES           *Namespace;         /* what it was given at its start, and the name of it */
+    BSTR                     NamespaceName;
+    /* StateBytes of the provider's own follow (OwnState), zeros at first */
+} OWN_PROVIDER;
+static __inline PVOID OwnState(OWN_PROVIDER *provider) { return provider + 1; }
+
+/* ... and what it does. A routine that is missing is a request it refuses. Each
+   answers before it returns, `sink` takes the objects; its result ends the request. */
+struct _OWN_PROVIDER_KIND {
+    HRESULT (*GetObject)(OWN_PROVIDER *provider, BSTR path, PVOID context, WBEM_OBJECT_SINK *sink);
+    HRESULT (*Enumerate)(OWN_PROVIDER *provider, BSTR className, LONG flags, PVOID context, WBEM_OBJECT_SINK *sink);
+    HRESULT (*Query)(OWN_PROVIDER *provider, BSTR language, BSTR query, PVOID context, WBEM_OBJECT_SINK *sink);
+    HRESULT (*PutInstance)(OWN_PROVIDER *provider, WBEM_OBJECT *instance, LONG flags, PVOID context, WBEM_OBJECT_SINK *sink);
+    HRESULT (*DeleteInstance)(OWN_PROVIDER *provider, BSTR path, PVOID context, WBEM_OBJECT_SINK *sink);
+    HRESULT (*CallMethod)(OWN_PROVIDER *provider, BSTR path, BSTR method, PVOID context, WBEM_OBJECT *input,
+                          WBEM_OBJECT_SINK *sink);
+    /* an event provider has all three */
+    HRESULT (*ProvideEvents)(OWN_PROVIDER *provider, WBEM_OBJECT_SINK *sink, LONG flags);
+    HRESULT (*NewQuery)(OWN_PROVIDER *provider, DWORD id, BSTR language, BSTR query);
+    HRESULT (*CancelQuery)(OWN_PROVIDER *provider, DWORD id);
+    /* the instance of __Win32Provider it is made for, which the service tells event providers */
+    HRESULT (*TakeRegistration)(OWN_PROVIDER *provider, WBEM_OBJECT *registration);
+    SIZE_T  StateBytes;
+    void    (*Begin)(OWN_PROVIDER *provider);
+    void    (*End)(OWN_PROVIDER *provider);
+};
+HRESULT MakeOwnProvider(const OWN_PROVIDER_KIND *kind, const EXWMI_GUID *interfaceId, PVOID *object);
+/* exwmiprv_ownclasses.c: the class object of such a provider, as a provider's DLL
+   gives it (DllGetClassObject). */
 HRESULT WINAPI GetOwnProviderClass(const EXWMI_GUID *classId, const EXWMI_GUID *interfaceId, PVOID *object);
+
+extern const OWN_PROVIDER_KIND g_driverMethods;                         /* exwmiprv_drivers.c   */
+extern const OWN_PROVIDER_KIND g_clientRegistry;                        /* exwmiprv_clients.c   */
+extern const OWN_PROVIDER_KIND g_decoupledProvider;                     /* exwmiprv_decoupled.c */
+
+/* exwmiprv_clients.c: a program with a provider of its own. */
+#define CLIENT_ID_CHARACTERS            40
+#define CLIENTS_AT_MOST                 64              /* of one provider */
+typedef enum {                                          /* whose identity a request has there    */
+    PROGRAM_ITSELF,                                     /* nobody's: the service does not say    */
+    REQUESTER_TO_BE_KNOWN,                              /* the program may ask who it is, ...    */
+    REQUESTER_TO_ACT_FOR                                /* ... and act for him                   */
+} REQUEST_IDENTITY;
+typedef struct _CLIENT {
+    LONG volatile    References;
+    WCHAR            Id[CLIENT_ID_CHARACTERS];          /* its registration's number             */
+    HANDLE           Process;
+    HANDLE           Identity;                          /* the process's, for calls to it        */
+    REQUEST_IDENTITY Requests;
+    COM_UNKNOWN     *Provider;                          /* the provider's object there ...       */
+    WBEM_SERVICES   *Services;                          /* ... and what takes requests, or NULL  */
+} CLIENT;
+void    HoldClient(CLIENT *client);
+void    ReleaseClient(CLIENT *client);
+BOOL    IsClientGone(const CLIENT *client);             /* its process has ended */
+BOOL    IsClientRegistered(const CLIENT *client);       /* it runs and has not taken the provider back */
+/* The programs that have registered a provider: those that are not among `clients` are
+   put behind them, each held for the caller; how many there are then. */
+DWORD   AddNewClients(LPCWSTR scope, LPCWSTR provider, CLIENT **clients, DWORD count);
+/* The program has ended, or taken its provider back. */
+void    ForgetClient(LPCWSTR id);
+/* An interface of the provider there. Every call to the program, the release of such an
+   interface too, stands between BeginCallTo and EndCallTo, which give the thread the
+   program's own identity for it. */
+HRESULT ClientInterface(CLIENT *client, const EXWMI_GUID *interfaceId, PVOID *object);
+typedef struct { HANDLE PutDown; } CLIENT_CALL;
+void    BeginCallTo(const CLIENT *client, CLIENT_CALL *call);
+void    EndCallTo(CLIENT_CALL *call);
+
+/* exwmiprv_requester.c: the context a request goes to the program with, made from the one
+   it came with (or NULL): in it the program finds who asks. EndTelling when the program
+   has answered. */
+typedef struct { WBEM_CONTEXT *Context; HANDLE Token; } TOLD_REQUEST;
+HRESULT TellWhoAsks(const CLIENT *client, PVOID context, TOLD_REQUEST *told);
+void    EndTelling(const CLIENT *client, TOLD_REQUEST *told);
+
+/* exwmiprv_decoupled.c: a program has registered a provider, or taken it back: whoever
+   listens to its events learns of it before these return. */
+void    TellListeners(LPCWSTR scope, LPCWSTR provider);
+void    TellListenersOfEnd(LPCWSTR clientId);
+void    PrepareDecoupledProviders(void);                /* once, before the first provider */
+
+/* exwmiprv_events.c: the class behind FROM, the caller's to free; NULL without one. */
+BSTR    ClassNameIn(LPCWSTR query);
 
 /* exwmiprv_register.c: "/register" and "/unregister". */
 HRESULT RegisterClasses(void);

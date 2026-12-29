@@ -230,6 +230,7 @@ done
 # New DLLs that do not exist on Windows 2000 and are loaded by their real name.
 cp -f "$B/uxtheme.dll" "$DIST/modules/"      # XP visual-styles API
 cp -f "$B/Bcrypt.dll"  "$DIST/modules/"      # CNG BCrypt* primitives
+cp -f "$B/ncobjapi.dll" "$DIST/modules/"     # XP's WMI events of programs that do not use COM
 echo "   modules: $(ls "$DIST/modules" | wc -l) files"
 
 echo "== wbem\\  (COM servers -> system32\\wbem, registered) =="
@@ -253,11 +254,13 @@ cp -f "$B/wmicookr.dll" "$DIST/wbem/"
 # ExWmiPrv.exe: the process in which Windows XP's WMI providers run (xpwmi\ below).
 # COM starts it; there is nothing for it to register by itself. It also compiles
 # the class files, ExWrapper's own among them: xpdrivers.mof, what ExNtos.sys has
-# added to the data of Windows 2000's drivers, and the file that takes it out again.
+# added to the data of Windows 2000's drivers, xptrace.mof, what the events in trace
+# files mean, xpdecoupled.mof, where programs register providers of their own, and
+# the files that take them out again.
 # With Windows' line ends: for Windows 2000's compiler a line without any character
 # before its end is the end of the file.
 cp -f "$B/ExWmiPrv.exe" "$DIST/wbem/"
-for class_file in xpdrivers xpdrivers-remove; do
+for class_file in xpdrivers xpdrivers-remove xptrace xptrace-remove xpdecoupled xpdecoupled-remove; do
     sed 's/$/\r/' ../modules/exwmiprv/$class_file.mof > "$DIST/wbem/$class_file.mof"
 done
 echo "   wbem: $(ls "$DIST/wbem" | wc -l) files"

@@ -73,21 +73,6 @@ static LONG volatile g_serverLocks;
 /*---------------------------------------------------------------------------
   The provider.
 ---------------------------------------------------------------------------*/
-typedef struct _INIT_SINK INIT_SINK;                                    /* IWbemProviderInitSink */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(INIT_SINK);
-    HRESULT (WINAPI *SetStatus)(INIT_SINK *self, LONG status, LONG flags);
-} INIT_SINK_METHODS;
-struct _INIT_SINK { const INIT_SINK_METHODS *Methods; };
-
-typedef struct _PROVIDER_INIT PROVIDER_INIT;                            /* IWbemProviderInit */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(PROVIDER_INIT);
-    HRESULT (WINAPI *Initialize)(PROVIDER_INIT *self, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale,
-                                 WBEM_SERVICES *services, PVOID context, INIT_SINK *sink);
-} PROVIDER_INIT_METHODS;
-struct _PROVIDER_INIT { const PROVIDER_INIT_METHODS *Methods; };
-
 typedef struct {
     PROVIDER_INIT        Init;                  /* its first interface, and its identity */
     PERFORMANCE_PROVIDER Performance;

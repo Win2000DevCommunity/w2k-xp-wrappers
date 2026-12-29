@@ -126,6 +126,7 @@
  * published (ExnLearnDualViewLayout); on another build it is withheld.
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_brightness.h"
 
 /*----------------------------------------------------------------------------
  * The Driver Development Kit's structures (video.h, ntddvdeo.h, wdm.h), x86.
@@ -1710,7 +1711,10 @@ static ULONG __stdcall InitializeMiniport(PVOID driverObject, PVOID registryPath
         miniport->WindowsUnload = *unload;
         *unload = UnloadMiniport;
     }
-    /* videoprt.sys has just set the dispatch entries (again). */
+    /* videoprt.sys has just set the dispatch entries (again): first the watch
+       over a notebook's panel, whose routines are then what this file calls
+       as Windows 2000's. */
+    ExnWatchDisplayMiniport(driverObject);
     wasTaken = miniport->IsDispatchTaken;
     miniport->IsDispatchTaken = FALSE;
     if (wasTaken || miniport->InitializationData.HwChildDeviceExtensionSize != 0) TakeDispatch(miniport);

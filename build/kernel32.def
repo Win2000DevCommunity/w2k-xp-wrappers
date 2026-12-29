@@ -450,3 +450,10 @@ QueryDosDeviceW@12
     GetDiskFreeSpaceExW@16
     GetPriorityClass@4
     DefineDosDeviceW@12
+GlobalAlloc@8
+GlobalLock@4
+GlobalUnlock@4
+GlobalFree@4
+FreeLibraryAndExitThread@8
+; The power the machine runs on (test/xppaneltest.c)
+GetSystemPowerStatus@4

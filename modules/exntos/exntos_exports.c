@@ -1061,6 +1061,8 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
         ExnBindIdeChannelDriver(imageInfo->ImageBase, imageInfo->ImageSize);
         ExnBindAtaPassThrough(imageInfo->ImageBase, imageInfo->ImageSize);
     }
+    /* A keyboard's type for WMI (exntos_keyboardwmi.c). */
+    if (PathNamesFile(fullImageName, EXN_KEYBOARD_DRIVER)) ExnBindKeyboardDriver(imageInfo->ImageBase, imageInfo->ImageSize);
     /* Windows XP's control codes for a driver that starts later than the
        disks' (exntos_ctlcodes.c). */
     ExnServedDriverLoaded(fullImageName);

@@ -26,5 +26,13 @@ CoSuspendClassObjects@0
 CoImpersonateClient@0
 CoRevertToSelf@0
 CoGetCallContext@8
+CoSwitchCallContext@8
 CoCopyProxy@8
 CoDisconnectObject@8
+CreateStreamOnHGlobal@12
+CoUnmarshalInterface@12
+CoMarshalInterface@24
+CoReleaseMarshalData@4
+GetHGlobalFromStream@8
+CoWaitForMultipleHandles@20
+CoGetMarshalSizeMax@24

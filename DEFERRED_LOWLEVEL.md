@@ -1358,7 +1358,10 @@ rules (ntoskrnl 5.1.2600.5512, read with its symbols), over Windows 2000's own s
   takes what is left in the processors' buffers, one after another; Windows 2000's stops at the first empty one (its
   WmipFlushBuffer answers 0x80000022 for it, an error to its last loop), and the events in the buffers behind it were
   lost. ExNtos.sys gives the writer the buffers that have events before the session ends (IOCTL_WMI_STOP_LOGGER,
-  whoever sends it; `exntos_ctlcodes.c`), as Windows XP's writer finds them.
+  whoever sends it; `exntos_ctlcodes.c`), as Windows XP's writer finds them; when every buffer is on its way to the
+  file, it waits for an empty one to take their place. The request goes to a driver that is a part of the kernel
+  (\Driver\WMI, made with IoCreateDriver): Windows 2000 does not note that such a driver has started
+  (DRVO_INITIALIZED), only what it is (DRVO_BUILTIN_DRIVER).
 
 User mode reaches the same code through \Device\ExNtos (`include/extrace.h`), by fast I/O and without the file's lock
 (a file opened with FILE_SYNCHRONOUS_IO lets one request at a time through): 32000 messages from eight threads take
@@ -1369,11 +1372,10 @@ part of it: B5.
 Windows XP's own); a session's modes are those its StartTrace knows.
 
 **Validation.** `test/xptracetest.c` + `xptracetest_driver.c` (XPTRACE.EXE /driver, /wmi): Windows XP SP3 45 of 45 and
-76 of 76, Windows 2000 SP4 with Update Rollup 1 the same (2026-12-28), on one processor and on two; there the end of
-a session keeps 2000 of 2000 messages, where Windows 2000 by itself loses those of every processor behind an idle
-one. `test/host/exntos_trace_hosttest.py`: the
-driver's code against the eight kernels' files -- 4088 checks, the classic events compared with those the kernels' own
-IoWMIWriteEvent writes.
+76 of 76, Windows 2000 SP4 with Update Rollup 1 the same (2026-12-28), on one processor and on two. There 25 sessions
+one after another kept all of their 2000 messages (2026-12-29), 11 of them with the last ones on the second processor,
+where Windows 2000 by itself loses 155 of them. `test/host/exntos_trace_hosttest.py`: the driver's code against the
+eight kernels' files -- 4088 checks, the classic events compared with those the kernels' own IoWMIWriteEvent writes.
 
 ### A25. Windows XP's rules for a Plug and Play driver built for Windows XP that the service control manager starts before any device uses it, and stops -- DONE in KERNEL MODE (ExNtos.sys, 2026-12-23)
 A driver that sets an AddDevice routine is a Plug and Play driver. When the service control manager starts one with
@@ -1941,6 +1943,7 @@ XP's). A driver that is loaded later -- for a drive plugged in -- is served as s
 | usbhub.sys (USB 1.1 controllers; Service Pack 4's usbhub20.sys knows them itself) | IOCTL_USB_GET_HUB_CAPABILITIES, _GET_NODE_CONNECTION_ATTRIBUTES, _GET_NODE_CONNECTION_INFORMATION_EX, IOCTL_USB_HUB_CYCLE_PORT | `exntos_usbcodes.c` |
 | tcpip.sys (\Device\Ip) | IOCTL_IP_CANCEL_CHANGE_NOTIFY, behind iphlpapi's CancelIPChangeNotify: one notification of a changed address or route withdrawn, whichever thread asked for it; IOCTL_IP_UNIDIRECTIONAL_ADAPTER_ADDRESS (none: Windows 2000's IP has no adapters that only receive) | `exntos_ipcodes.c` |
 | ksecdd.sys | the six codes that encrypt and decrypt memory for a process, for all, for a logon, under Windows XP's numbers (METHOD_OUT_DIRECT), over Windows 2000's own (METHOD_BUFFERED) | `exntos_securitycodes.c` |
+| the display adapters' drivers (videoprt.sys) | IOCTL_VIDEO_QUERY_SUPPORTED_BRIGHTNESS, _QUERY_DISPLAY_BRIGHTNESS, _SET_DISPLAY_BRIGHTNESS on the device `\\.\LCD`: how bright a notebook's panel is on mains power and on battery power | `exntos_brightness.c` |
 
 Drivers get the same through the kernel exports Windows XP's disk drivers stand on: **IoReadPartitionTableEx,
 IoWritePartitionTableEx, IoSetPartitionInformationEx, IoVerifyPartitionTable, IoCreateDisk, IoReadDiskSignature**
@@ -1960,6 +1963,21 @@ drive was when Windows started). As long as no program passes a command through,
 once. In Safe Mode nothing is bound. Two things are better than on Windows XP, which sends a drive as many sectors at a time
 as for WRITE MULTIPLE whatever the command, so that WRITE SECTORS of three sectors or more goes wrong there, and which lets a
 DMA command for a drive without DMA run into its time limit.
+
+**The brightness of a notebook's panel** (2026-12-29). Windows XP SP1 keeps two levels for the panel, one for mains power
+and one for battery power, sets the one that belongs to the power the machine runs on, and lets programs see and choose
+them through `\\.\LCD`. The panel is a child of the display adapter with ACPI's identifier 0110h, its firmware methods _BCL
+and _BCM list and set the levels, and the registry keeps the two (`Control\Backlight`). Windows 2000's video port makes the
+child device, its acpi.sys calls the methods and its kernel reports each change of the power through
+`\Callback\PowerState`; only nobody did anything with it. ExNtos.sys sees a panel's start, its end and when it is turned on
+through two dispatch entries of the display miniport's driver object, which it takes when the miniport calls
+VideoPortInitialize (in memory; every other request goes on as it came), and sets the level at the same moments as Windows
+XP. Three differences: until a program has used one of the codes the panel stays the firmware's, as on Windows 2000, whereas
+Windows XP sets it to the maker's recommendation at every change of the power; a request that fails gives the program its
+error, whereas Windows XP says that it succeeded and returns nothing; and setting works before the levels have been asked
+for. The panel, a mains adapter and a battery for a virtual machine are the ACPI table `test/xppaneltest.asl`; with it
+XPPANEL.EXE (`test/xppaneltest.c`, with a display miniport built for Windows 2000 and a driver that asks the panel itself)
+gives the same answers on both systems.
 
 **What stays as it was.**
 - *GUID partition tables* are shown as the protective MBR says, and are not written, by the disk codes: the 32-bit Windows XP
@@ -2004,6 +2022,9 @@ machine is the same (2026-12-28, Windows XP SP3 / Windows 2000 SP4 with Update R
 | /usb, with a hub on a hub and a mouse whose port is cycled | 170 of 170 | 170 of 170 |
 | /security, each code against advapi32's functions | 59 of 59 | 59 of 59 |
 | /network, 63 notifications withdrawn in another order, one by two threads, and while routes and addresses change | 43 of 43 | 43 of 43 |
+| XPPANEL: the levels, the registry, 22 changes of the power, the panel turned off and on | 68 of 68 | 68 of 68 |
+| XPPANEL restarted: the level kept is in force before a program asks, on mains power and on battery power | 9 of 9 | 9 of 9 |
+| XPPANEL stress: six programs, the power and the panel's own switch at once for a minute | 9 of 9 | 9 of 9 |
 
 /stress: twelve threads ask every kind of code at once while files are written and read on the same disk and the scratch disk
 is written through the pass-through -- no wrong answer. All parts pass with the kernel's special pool guarding every
@@ -2019,7 +2040,7 @@ whatever device follows. On a virtual machine that was the USB controller, which
 address hundreds of times stopped the mouse. /network now changes routes, and an address only four times. (2) A "Found New
 Hardware" wizard that waits for the user holds every other new device back, a new volume too.
 
-### A34. Windows XP's WMI classes, events, formatted counters, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, wmicookr.dll, ExNtos.sys, 2026-12-28)
+### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, wmicookr.dll, ExNtos.sys, ExCompat.dll, 2026-12-28)
 **Why.** A program asks WMI for `Win32_PingStatus`, for the command line in `Win32_Process`, for the processor's load in
 `Win32_PerfFormattedData_PerfOS_Processor`, for the name of a network connection. Windows 2000's WMI answers "invalid class"
 or an object without the property. Administrators' scripts, inventory agents, monitoring programs and installers that read
@@ -2045,7 +2066,15 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | WMI's objects as XML | CLSID_WbemObjectTextSrc and the object factory of Windows XP's fastprox.dll, for `GetText_(2)` and wmic's output formats | `exwbem_text.c` |
 | DnsQueryConfigDword, DnsSetConfigDword | for the DNS settings of Win32_NetworkAdapterConfiguration | `modules/exdnsapi` |
 | A disk's health in `root\wmi` | what Windows XP's disk.sys has more: the limits of the SMART values, the logs, the self-tests; and the SMART values of a disk that is well, which Windows 2000's driver leaves out | `modules/exntos/exntos_diskwmi.c`, the classes in `modules/exwmiprv/xpdrivers.mof` |
-| The host's own provider | drivers' methods with a list among their parameters, which Windows 2000's provider for drivers cannot do | `modules/exwmiprv/exwmiprv_drivers.c` |
+| A network adapter's settings in `root\wmi` | the 34 requests Windows XP's ndis.sys passes on for WMI and Windows 2000's does not: what kind of network it is, the VLAN, and 32 of wireless networks. They are entered in ndis.sys's own table (in memory), so its code answers them; Setup lets only administrators change them, as Windows XP does | `modules/exntos/exntos_ndiswmi.c` |
+| The machine in `root\wmi` | what Windows XP's kernel and mssmbios.sys tell: the firmware's names for the machine, its numbers (UUID, IEEE 1394), its event log, ACPI's description of the old devices | `modules/exntos/exntos_machinewmi.c`, `exntos_wmilib.c` |
+| A keyboard's type and subtype in `root\wmi` | the second block Windows XP's i8042prt.sys has; ExUser's raw input reads it, too | `modules/exntos/exntos_keyboardwmi.c` |
+| The meaning of the events in trace files | 52 classes of Windows XP's (`MSNT_SystemTrace`, `EventTrace` and what is derived from them), without which a program sees only bytes | `modules/exwmiprv/xptrace.mof` |
+| The host's own providers | drivers' methods with a list among their parameters, which Windows 2000's provider for drivers cannot do; the two for programs with a provider of their own | `modules/exwmiprv/exwmiprv_own.c`, `_drivers.c` |
+| Programs with a provider of their own ("decoupled") | IWbemDecoupledRegistrar and IWbemDecoupledBasicEventProvider in the program; behind them the host, which knows the running programs and asks them: objects, queries, changes, methods, events | `modules/exwbem/exwbem_registrar.c`, `modules/exwmiprv/exwmiprv_clients.c`, `exwmiprv_decoupled.c` |
+| Events from programs that do not use COM (`HostingModel = "Decoupled:NonCOM"`) | ncobjapi.dll with its ten functions, by name and at Windows XP's ordinals: the queue, the thread that makes WMI's objects out of the program's values and sends them, the calls back to the program. Under it lies the part above: to WMI such a program is one with a provider of its own | `modules/exncobjapi` |
+| Who asks such a program | the provider can find out who sent a request (CoImpersonateClient, CoQueryClientBlanket) and may act for him only when its registration says so ("FoldIdentity(FALSE)"): a copy of the requester's token goes with each request, and the call gets it in the program (CoSwitchCallContext), as Windows XP does it | `exwmiprv_requester.c`, `modules/exwbem/exwbem_requester.c` |
+| Class files with Windows XP's registrations | mofcomp.exe gets the properties Windows XP added to a provider's registration in a form Windows 2000's service takes | `modules/excompat/exc_mofrender.c` |
 
 **What a program finds** (the classes are Windows XP's own, with its properties, methods and errors):
 
@@ -2064,6 +2093,13 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 - *A disk's health* (`root\wmi`): MSStorageDriver_ATAPISmartData, the SMART values with a name for each part;
   MSStorageDriver_FailurePredictThresholds, the limits they must not fall below; MSStorageDriver_FailurePredictFunction
   with ReadLogSectors, WriteLogSectors and ExecuteSelfTest.
+- *Network adapters* (`root\wmi`): MSNdis_PhysicalMediumType, MSNdis_VlanIdentifier; of a wireless adapter
+  MSNdis_80211_ServiceSetIdentifier, MSNdis_80211_BSSIList, MSNdis_80211_ReceivedSignalStrength and 29 more -- when its driver
+  answers them, as on Windows XP.
+- *The machine* (`root\wmi`): MS_SystemInformation, MSSmBios_SysidUUIDList, MSSmBios_Sysid1394List, MSSmBios_SMBiosEventlog,
+  MSAcpiInfo; MSKeyboard_ExtendedID.
+- *Programs' own objects and events:* those of the .NET Framework (System.Management.Instrumentation), of WCF
+  (`root\ServiceModel`), of ASP.NET (`root\aspnet`) and of any program that uses Windows XP's registrar.
 - *Tools:* wmic.exe with its aliases and all output formats; the scripting objects SWbemRefresher, SWbemDateTime,
   SWbemObjectEx, SWbemServicesEx.
 
@@ -2082,7 +2118,10 @@ without Windows XP's files, too.
   none: whatever stands in memory behind the empty list. Windows XP's host has a sink of its own, and now so has this one.
 - *Six minutes for an answer.* Windows 2000's service repeats a request whose provider's process has ended, but called it
   finished only when COM had taken back the dead process's reference to the sink, after three pings of two minutes. The
-  proxy takes it back at once (CoDisconnectObject).
+  proxy takes it back at once (CoDisconnectObject). The same for a provider that answers after its call has come back, as the
+  one that pings does: found when one of eight threads under stress waited six minutes for `Win32_PingStatus`. The sinks go
+  through one of the proxy's now, which knows the requests that have no end yet, and a thread asks their providers once a
+  second whether they are still there (`exwbem_sinks.c`).
 - *An uninstall of ten minutes.* Windows 2000's event system never forgets the interface of a provider's process that has
   ended; with a dozen of them each deleted class took seconds. Now less than a minute in all.
 - *A query that writes.* Windows 2000's CM_Open_DevNode_Key makes a driver key for a device without a driver, also when it is
@@ -2092,12 +2131,20 @@ without Windows XP's files, too.
   the kernel's memory held there (seen on Windows 2000 without ExWrapper). Windows XP's reads them always; so it is now.
 - *EnableOfflineDiags* left the kind of test to chance on Windows 2000 (a register that is never set), and disks refuse most
   of what that can be.
+- *A list of arguments by its address.* WmiSetAndCommitObject with WMI_USE_VA_LIST takes the address of a `va_list`, not the
+  list: seen when the same test ran on Windows XP.
 - *Lists in a method.* Windows 2000's provider for drivers looks the qualifiers of a method's parameters up under the name of
   their class, `__PARAMETERS`, where there are none: a list has the length 0. Hence the host's own provider.
 - *An empty line ends the file.* Windows 2000's compiler of class files takes a line that has nothing but LF for the end of the
   text: class files have CRLF.
+- *A program that hangs.* Windows 2000's event system tells all providers of a new query one after the other. A provider that
+  runs in programs must not wait for one of them there: each has a thread of its own in the host.
 - *Counters that are gone.* Windows 2000's synchronizer never deletes a raw performance class. The one of the logical disks,
   which only the uninstall can make superfluous, goes with it.
+- *Two classes of Windows XP that never had data.* MS_SystemInformation and MSAcpiInfo exist on Windows XP SP3, but its
+  mssmbios.sys announces 0 instances of the one, and its kernel leaves the length out of its answer for the other: a program
+  gets WBEM_E_NOT_SUPPORTED and WBEM_E_INVALID_OBJECT (seen live, with a debugger at mssmbios.sys). Here they have what
+  Windows XP's code puts together, as on later systems.
 
 **What is different from Windows XP.**
 - IWbemEventSink::SetSinkSecurity answers WBEM_E_NOT_SUPPORTED: Windows 2000's service gives an event to everyone whose
@@ -2107,11 +2154,27 @@ without Windows XP's files, too.
 - All of Windows XP's providers share one host process; Windows XP makes one for each account and kind.
 - Windows XP's internal cookers (IWMISimpleObjectCooker, IWMIRefreshableCooker) and sixty methods of `_IWmiObject` for the
   insides of its objects have nobody who calls them here.
+- Events without COM: Windows XP SP3 lets only the system and the two service accounts send them (the pipe's access list in
+  its ncprov.dll), and a program that connects when WMI is there already stays in the state "not yet" for ever: every event
+  counts as wanted, those sent one by one stay in the buffer, and what does not fit is lost (its ncobjapi.dll, seen live with
+  a debugger). Here administrators' programs may, too, and it works whenever the program connects. A property for which the
+  class has another kind of value is left out; Windows XP drops the event. One without a value has none; Windows XP's provider
+  gives it the value of the event before. The program is not asked who may listen
+  (ESM_ACCESS_CHECK): Windows 2000's event system never asks a provider that.
+- Windows 2000's service tells who asks only when a provider's registration has ImpersonationLevel 1. Class files compiled
+  with mofcomp.exe get that for a program's own provider; one registered in another way with 0 finds the program's own user
+  when it asks who has sent a request.
+- A program's own provider, where Windows XP's service is the less exact one: its error for a change that was refused reaches
+  the one who wanted it (Windows XP: WBEM_E_NOT_FOUND whatever it was); an object that is no provider is refused also the first
+  time; a program that has been killed is left out of an answer (Windows XP: a while of RPC errors); the provider is told that
+  nobody listens any more.
 
-**What Windows XP's WMI has besides, and Windows 2000 still not:** providers that run inside the program they belong to
-("decoupled": wmidcprv.dll; WCF's ServiceModel.mof names them), with them the consumers of `root\subscription`
-(template, transient, updating, forwarding); in `root\wmi` the classes of Windows XP's other drivers, those of wireless
-networks among them; the performance logs as classes (`evntrprv.dll`). Not sensible here: product activation,
+**What Windows XP's WMI has besides, and Windows 2000 still not:** the consumers of `root\subscription` for template,
+transient, updating and forwarded events; in `root\wmi` the firmware revision of USB devices and the event about newly
+registered drivers' data; the trace sessions and performance logs as classes (`evntrprv.dll`); in `root\cimv2` the events of
+the service control manager (`MSFT_SCMEvent` and what is derived from it) and those WMI sends about itself
+(`MSFT_WmiSelfEvent`, `Msft_WmiProvider_OperationEvent`, `MSFT_NCProvEvent`), with the list of loaded providers
+(`Msft_Providers`). Not sensible here: product activation,
 System Restore, Group Policy's result sets, the connection sharing and terminal server settings, the network protection
 agent.
 
@@ -2131,6 +2194,10 @@ agent.
 | /performance, all kinds of counters against the raw data, queries and refreshers | 141 of 141 | 135 of 135 (a class for each counter library the system has) |
 | /dns | 38 of 38 | 38 of 38 |
 | /drivers, a disk's health against what the disk itself answers | 140 of 140 (two disks) | 89 of 89 |
+| /machine, the firmware's names, numbers and log against its raw tables, the physical memory and the registry | 39 of 39 (without the two classes above) | 53 of 53 |
+| /network, with a wireless adapter of the test's own (`test/xpwirelesstest_driver.c`), as an administrator and as another user | 134 of 134 | 149 of 149 |
+| /decoupled, programs with a provider of their own: they come, go and are killed, with and without windows, asked by their own user and by another, listened to | 136 of 136; the last step, removing the namespace, waits there for programs that were killed | 144 of 144 |
+| /nocom, events of a program without COM: every kind of value alone and together, 16000 of them from four threads | 255 of 255, run as the system | 281 of 281 |
 | the scripting objects (`test/xpwmiscripttest.vbs`) | 95 of 95 | 95 of 95 |
 
 /stress: eight threads ask and call, two ask for the drivers' data and one listens, all at once, while the provider hosts
@@ -5558,13 +5625,13 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
   each 0x0, the Framework's DepCheck_Result 0 and its MSI ERROR_SUCCESS ("SETUP EXIT CODE - 0"). WCF's registration
   (ServiceModelReg.exe) reserved its HTTP namespace (the HTTP Server API, B22) and installed the Windows CardSpace and
   Net.Tcp Port Sharing services. What does not yet behave as on Windows XP (OPEN):
-  * **WCF's WMI provider:** ServiceModel.mof registers a decoupled provider (`__Win32Provider { Name = "ServiceModel";
-    HostingModel = "Decoupled:Com"; }`, no CLSID): the service process registers its objects with WMI at run time
-    through IWbemDecoupledRegistrar, Windows XP's decoupled-provider hosting, which Windows 2000's WMI does not have.
-    ExCompat's rendering in mofcomp drops the HostingModel assignment, and a provider without a CLSID is then refused
-    ("0x80041012 Invalid provider registration"); ServiceModelReg reports "WMI classes are not installed" and goes on.
-    WCF itself works without it -- only WMI management of WCF services needs it. Windows XP's decoupled provider
-    support (wbemcore's decoupled registrar and its provider proxy) is the piece to port.
+  * **WCF's WMI provider -- DONE since (2026-12-28, A34):** ServiceModel.mof registers a decoupled provider
+    (`__Win32Provider { Name = "ServiceModel"; HostingModel = "Decoupled:Com"; }`, no CLSID): the service process
+    registers its objects with WMI at run time through IWbemDecoupledRegistrar. Both are there now: Windows XP's
+    registrar with the provider host behind it, and ExCompat's rendering of such a class file, with which it compiles.
+    On a machine where WCF was installed before, `mofcomp ServiceModel.mof` (in WCF's own folder) is to be run once. A
+    service then shows itself in `root\ServiceModel`, when its configuration has `wmiProviderEnabled="true"`
+    (`test/dotnet/NetWmi.cs`).
   * **The XPS Document Writer printer:** the XPS pack's `printfilterpipelinesvc.exe /RegServer <source>` -- which on
     Windows XP copies the filter pipeline print processor into the print processor folder, registers it, and adds
     the "Microsoft XPS Document Writer" driver (msxpsdrv.inf), its port XPSPort: and the printer -- answered 2, so
@@ -10241,11 +10308,14 @@ comments and string contents are never touched. Host suite `test/host/mofrender_
 `InstallFinalize` returns 1 and Office setup exits with 0 — the first complete Office 2010 ProPlus
 install on this Windows 2000 base.
 
-**Deferred:** WMI *autorecover*. `OSPPWMI.MOF` carries `#pragma autorecover`, so its original path is
-recorded for repository recovery; a rebuild of the WMI repository recompiles it inside the WMI
-service (winmgmt.exe), not in mofcomp, where the rendering is not applied — the OSPP provider
-registration would be lost after a repository rebuild (rare: only after repository corruption).
-Extending the rendering to winmgmt's recovery compile is the follow-up.
+**Since then (2026-12-28).**
+- *Every property Windows XP added.* The rendering knows all of them now (SecurityDescriptor, Version, Concurrency,
+  the timeouts, ... of `__Win32Provider`; SupportsBatching and others of the registrations), not only HostingModel.
+- *Providers in a program of their own* ("Decoupled:..."): the instance keeps the properties, as one of a class derived from
+  `__Win32Provider` that is put in front of it, and gets the class of ExWrapper's provider host (A34).
+- *A database that is built anew.* `OSPPWMI.MOF` carries `#pragma autorecover`, so its original path is recorded;
+  when WMI has to build its database anew (after damage), it compiles the files on that list inside the WMI service. The
+  rendering is made there, too: the hook is armed in winmgmt.exe as in mofcomp.exe.
 
 ### Office 2010 SPP: service launch — Windows Installer 1920 (session: Office on W2K — DONE, RAM-dump confirmed)
 

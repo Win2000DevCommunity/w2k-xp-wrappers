@@ -182,6 +182,7 @@
  * called, and nothing is kept for it.
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_brightness.h"
 
 /* VP_STATUS values (Win32 error codes) and the routines' NTSTATUS answers. */
 #define NO_ERROR_VALUE                      0UL
@@ -829,6 +830,7 @@ void ExnLearnVideoPortLayout(const EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_L
         ExnFindSequence(library, setRegistry, 0x60, EXN_SEQUENCE(kPushRegistryPath)) >= 0 &&
         ExnFindSequence(library, getDeviceBase, 0x80, EXN_SEQUENCE(kPushBusNumberAndType)) >= 0;
     ExnLearnDualViewLayout(library, exportOf);      /* what DualView needs beyond it (exntos_dualview.c) */
+    ExnLearnDisplayMiniports((PVOID)exportOf("VideoPortInitialize"));           /* (exntos_brightness.c) */
 }
 
 BOOLEAN ExnVideoPortLayoutKnown(void)

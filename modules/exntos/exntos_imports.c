@@ -33,9 +33,12 @@
  * Each part tells one of its drivers by an import only that driver has
  * (ExnImageImports) and names the replacements (ExnReplaceImports).
  *
- * One of Windows 2000's own drivers is bound the same way, by its name:
- * atapi.sys, whose search for IDE drives waits seconds longer than Windows
- * XP's (exntos_idesearch.c).
+ * Some of Windows 2000's own drivers are bound the same way: atapi.sys, by its
+ * name, whose search for IDE drives waits seconds longer than Windows XP's
+ * (exntos_idesearch.c); and every display miniport that is not bound by
+ * exntos_dualview.c, by its import of VideoPortInitialize -- the routine does
+ * what it always did, and then the requests about the adapter's displays are
+ * looked at on their way, for a notebook's panel (exntos_brightness.c).
  *
  * WHEN
  * ----
@@ -48,6 +51,7 @@
  * memory the kernel keeps mapped is read (ExnImageRangeIsResident).
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_brightness.h"
 
 /* The PE layout this file reads in an image in memory (winnt.h). */
 #define IMAGE_DOS_SIGNATURE_VALUE       0x5A4D          /* "MZ"   */
@@ -211,6 +215,7 @@ ULONG ExnReplaceImports(PVOID imageBase, ULONG imageSize, const EXN_IMPORT_BINDI
 void ExnBindXpDriverImage(PVOID imageBase, ULONG imageSize)
 {
     ULONG replaced = ExnBindXpVideoMiniport(imageBase, imageSize);
+    replaced += ExnBindDisplayMiniport(imageBase, imageSize);   /* second: it finds the import unless the first has replaced it */
     if (ExnImageBuiltForWindowsXp((const UCHAR *)imageBase, imageSize)) {
         replaced += ExnBindXpWmiProvider(imageBase, imageSize);
         replaced += ExnBindXpStartIo(imageBase, imageSize);
@@ -228,6 +233,7 @@ void ExnBindLoadedXpDrivers(void)
     for (index = 0; index < list->NumberOfModules; index++) {
         const EXN_SYSTEM_MODULE *module = &list->Modules[index];
         ExnBindXpDriverImage(module->ImageBase, module->ImageSize);
+        if (ExnIsModuleNamed(module, EXN_KEYBOARD_DRIVER)) ExnBindKeyboardDriver(module->ImageBase, module->ImageSize);
         if (!ExnIsModuleNamed(module, EXN_IDE_CHANNEL_DRIVER)) continue;
         ExnBindIdeChannelDriver(module->ImageBase, module->ImageSize);
         ExnBindAtaPassThrough(module->ImageBase, module->ImageSize);

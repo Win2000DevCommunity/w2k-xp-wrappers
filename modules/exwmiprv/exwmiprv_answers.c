@@ -117,30 +117,58 @@ static ULONG WINAPI RequestsRelease(WBEM_SERVICES *self)
     return identity->Methods->Release(identity);
 }
 
-/* A method without a sink: the provider's. `parameters` declares them, and
+/* What stands around a request in a program with a provider of its own. */
+static HRESULT BeginRequest(const HOSTED_PROVIDER *hosted, PVOID context, PVOID *state)
+{
+    *state = NULL;
+    return hosted->Before != NULL ? hosted->Before(context, state) : S_OK_;
+}
+
+static void EndRequest(const HOSTED_PROVIDER *hosted, PVOID state) { if (hosted->After != NULL) hosted->After(state); }
+
+/* A method that is no request: the provider's. `parameters` declares them, and
    `arguments` passes them on. */
-#define REQUEST(method, parameters, arguments) \
+#define PASS_ON(method, parameters, arguments) \
 static HRESULT WINAPI Requests##method parameters \
 { \
     WBEM_SERVICES *provider = HOSTED_OF(Requests, self)->ProviderServices; \
     return provider->Methods->method arguments; \
 }
+/* A request without a sink. */
+#define REQUEST(method, parameters, arguments) \
+static HRESULT WINAPI Requests##method parameters \
+{ \
+    HOSTED_PROVIDER *hosted = HOSTED_OF(Requests, self); \
+    WBEM_SERVICES *provider = hosted->ProviderServices; \
+    PVOID state; \
+    HRESULT result = BeginRequest(hosted, context, &state); \
+    if (EXWMI_FAILED(result)) return result; \
+    result = provider->Methods->method arguments; \
+    EndRequest(hosted, state); \
+    return result; \
+}
 /* One whose answer goes to `sink`. */
 #define REQUEST_WITH_SINK(method, parameters, arguments) \
 static HRESULT WINAPI Requests##method parameters \
 { \
-    WBEM_SERVICES *provider = HOSTED_OF(Requests, self)->ProviderServices; \
+    HOSTED_PROVIDER *hosted = HOSTED_OF(Requests, self); \
+    WBEM_SERVICES *provider = hosted->ProviderServices; \
     WBEM_OBJECT_SINK *answer = NULL; \
+    PVOID state; \
     HRESULT result; \
     if (sink != NULL && (answer = AnswerTo(sink)) == NULL) return WBEM_E_OUT_OF_MEMORY_; \
-    result = provider->Methods->method arguments; \
+    result = BeginRequest(hosted, context, &state); \
+    if (EXWMI_SUCCEEDED(result)) { \
+        result = provider->Methods->method arguments; \
+        EndRequest(hosted, state); \
+    } \
     if (answer != NULL) answer->Methods->Release(answer); \
     return result; \
 }
 REQUEST(OpenNamespace, (WBEM_SERVICES *self, BSTR name, LONG flags, PVOID context, WBEM_SERVICES **opened, PVOID *callResult),
         (provider, name, flags, context, opened, callResult))
-REQUEST(CancelAsyncCall, (WBEM_SERVICES *self, PVOID sink), (provider, sink))
-REQUEST(QueryObjectSink, (WBEM_SERVICES *self, LONG flags, PVOID *sink), (provider, flags, sink))
+PASS_ON(CancelAsyncCall, (WBEM_SERVICES *self, PVOID sink), (provider, sink))
+PASS_ON(QueryObjectSink, (WBEM_SERVICES *self, LONG flags, PVOID *sink), (provider, flags, sink))
 REQUEST(GetObject, (WBEM_SERVICES *self, BSTR path, LONG flags, PVOID context, PVOID *object, PVOID *callResult),
         (provider, path, flags, context, object, callResult))
 REQUEST_WITH_SINK(GetObjectAsync, (WBEM_SERVICES *self, BSTR path, LONG flags, PVOID context, PVOID sink),

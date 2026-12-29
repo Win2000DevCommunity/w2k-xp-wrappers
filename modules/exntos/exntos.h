@@ -59,6 +59,11 @@
  *                     that answers it (exntos_ctlcodes.h); the codes
  *                     themselves in exntos_diskcodes.c
  *   exntos_deviceio.c requests of this driver's own to other drivers' devices
+ *   exntos_diskwmi.c, exntos_ndiswmi.c, exntos_machinewmi.c, exntos_keyboardwmi.c
+ *                     what Windows XP's drivers and its kernel tell WMI and
+ *                     Windows 2000's do not: about disks, network adapters, the
+ *                     machine itself, keyboards (exntos_wmilib.h: their common
+ *                     part)
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H
@@ -930,6 +935,15 @@ typedef PVOID (*EXN_LIBRARY_EXPORT_LOOKUP)(const char *name);
 struct _EXN_CODE_IMAGE;
 void    ExnLearnNdisLayout(const struct _EXN_CODE_IMAGE *library, EXN_LIBRARY_EXPORT_LOOKUP exportOf);
                                                         /* exntos_ndis.c                    */
+void    ExnBindNetworkWmi(const struct _EXN_CODE_IMAGE *library);        /* exntos_ndiswmi.c */
+/* Windows XP's WMI blocks about the machine (exntos_machinewmi.c): once the drivers
+   that start with the machine are in; and those about a keyboard, when Windows
+   2000's driver for the keyboard controller has been loaded (exntos_keyboardwmi.c).
+   All at PASSIVE_LEVEL. */
+void    ExnStartMachineWmi(PVOID driverObject);
+void    ExnStopMachineWmi(void);
+#define EXN_KEYBOARD_DRIVER     "i8042prt.sys"
+void    ExnBindKeyboardDriver(PVOID imageBase, ULONG imageSize);
 BOOLEAN ExnNdisSetTimerExAvailable(void);
 BOOLEAN ExnNdisPacketSizeAvailable(void);
 BOOLEAN ExnNdisDmaAlignmentAvailable(void);
@@ -1119,6 +1133,9 @@ LONG         ExnFindSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULO
 /* Whether it is there; `code` may be NULL. */
 BOOLEAN      ExnHasSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
                             ULONG sequenceLength);
+/* The one place in the image where a sequence stands; NULL when there is none
+   or more than one. */
+const UCHAR *ExnFindOnlyInImage(const EXN_CODE_IMAGE *image, const USHORT *sequence, ULONG sequenceLength);
 /* The address an instruction of the sequence has, `offset` bytes into it;
    NULL when the sequence is not there or the address is not in the image. */
 UCHAR       *ExnAddressInSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,
@@ -1202,8 +1219,13 @@ NTSTATUS ExnSendDeviceControl(PVOID deviceObject, ULONG ioControlCode, const voi
 NTSTATUS ExnSendDeviceControlAs(PVOID deviceObject, ULONG ioControlCode, const void *input, ULONG inputLength, PVOID output,
                                 ULONG outputLength, UCHAR stackFlags, const void *type3InputBuffer, ULONG *returnedLength);
 NTSTATUS ExnTransferSectors(PVOID deviceObject, ULONG majorFunction, LONGLONG byteOffset, PVOID buffer, ULONG length);
-/* The physical device object under a device object, referenced for the caller. */
+/* Two requests drivers send each other: with two arguments, and one that returns something. */
 NTSTATUS ExnSendInternalControl(PVOID deviceObject, ULONG ioControlCode, PVOID firstArgument, PVOID secondArgument);
+NTSTATUS ExnSendInternalQuery(PVOID deviceObject, ULONG ioControlCode, PVOID output, ULONG outputLength, ULONG *returnedLength);
+/* A driver's block of data for WMI, with all its instances (WNODE_ALL_DATA) in nonpaged
+   memory; STATUS_BUFFER_TOO_SMALL and the size needed when it does not fit. */
+NTSTATUS ExnQueryWmiBlock(PVOID deviceObject, const EXN_GUID *block, UCHAR *answer, ULONG answerBytes, ULONG *neededBytes);
+/* The physical device object under a device object, referenced for the caller. */
 NTSTATUS ExnPhysicalDeviceOf(PVOID deviceObject, PVOID *physicalDevice);
 /* Every device object of a driver, each referenced, in a list from the pool: the caller
    dereferences the devices and frees the list (ExFreePool). NULL, and no device, when

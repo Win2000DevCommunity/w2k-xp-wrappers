@@ -1,0 +1,38 @@
+/*===========================================================================
+  xpdecoupled.mof -- where the programs that have a WMI provider of their own
+                     ("decoupled") register it: ExWmiPrv.exe answers the two
+                     methods (exwmiprv_clients.c), ExWbem.dll, which has Windows XP's
+                     classes for such a program, calls them (exwbem_registrar.c).
+
+  Compiled by ExWmiPrv.exe /register, taken out by xpdecoupled-remove.mof.
+===========================================================================*/
+#pragma namespace("\\\\.\\root\\cimv2")
+
+instance of __Win32Provider as $DecoupledProviders
+{
+    Name = "ExWrapperDecoupledProviders";
+    CLSID = "{8BD5E7E9-4B58-4FD2-9A35-701C7E0B51E4}";
+};
+
+instance of __MethodProviderRegistration
+{
+    Provider = $DecoupledProviders;
+};
+
+[dynamic, provider("ExWrapperDecoupledProviders"),
+ Description("The running programs that have a WMI provider of their own. A program does not call this class itself: "
+             "it uses IWbemDecoupledRegistrar, as on Windows XP.")]
+class ExWrapper_DecoupledProviders
+{
+    [implemented, static, Description("A program has a provider. The call ends when the provider is ready.")]
+    void Register(
+        [in, Description("The provider's namespace.")] string Scope,
+        [in, Description("The name of its registration there, an instance of __Win32Provider.")] string Provider,
+        [in, Description("The program: a process of the caller's.")] uint32 ProcessId,
+        [in, Description("Given to the provider at its start.")] string User,
+        [in, Description("Given to the provider at its start.")] string Locale,
+        [in, Description("A reference to its object, as CoMarshalInterface writes it.")] uint8 Reference[],
+        [out, Description("What Unregister wants.")] string Id);
+    [implemented, static, Description("The program takes it back.")]
+    void Unregister([in, Description("What Register has given.")] string Id);
+};

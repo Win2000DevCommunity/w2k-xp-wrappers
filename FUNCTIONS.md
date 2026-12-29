@@ -14,7 +14,7 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1130 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 72 exports of the new DLLs (uxtheme.dll, bcrypt.dll) -- across 29 system DLLs. The 35 module DLLs export 1159 functions in all: 906 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
+**1140 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 228 existing exports repointed to Windows XP's behaviour, and the 82 exports of the new DLLs (uxtheme.dll, bcrypt.dll, ncobjapi.dll) -- across 29 system DLLs. The 36 module DLLs export 1169 functions in all: 916 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
@@ -82,6 +82,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 | ExWbem.dll | 4 | 0 | 0 | 4 | 0 | 0 |
 | ExWinlogon.dll | 5 | 0 | 5 | 0 | 0 | 0 |
 | ExWsock.dll | 44 | 43 | 0 | 1 | 0 | 0 |
+| ncobjapi.dll | 10 | 10 | 0 | 0 | 0 | 0 |
 | uxtheme.dll | 53 | 53 | 0 | 0 | 0 | 0 |
 | wmicookr.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | wmiutils.dll | 4 | 4 | 0 | 0 | 0 | 0 |
@@ -1700,7 +1701,7 @@ The helpers every module shares -- the ANSI/UTF-16 conversions in the system's o
 - ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
 - ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll)›
 - ✓ `ExCoreFormatA` ‹ExWrapper interface›
-- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll)›
+- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll, ncobjapi.dll)›
 - ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExUser.dll, ExWsock.dll)›
 - ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
 - ✓ `ExCoreInitialize` ‹ExWrapper interface›
@@ -1712,7 +1713,7 @@ The helpers every module shares -- the ANSI/UTF-16 conversions in the system's o
 - ✓ `ExCoreReadSessionUser` ‹ExWrapper interface (imported by ExAdvapi.dll)›
 - ✓ `ExCoreRecordSessionUser` ‹ExWrapper interface (imported by ExWinlogon.dll)›
 - ✓ `ExCorePinModuleForProcessLifetime` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
-- ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll, ExCrypt.dll, ExNtdll.dll, ExSetup.dll, ExUser.dll, ExWinlogon.dll)›
+- ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll, ExCrypt.dll, ExNtdll.dll, ExSetup.dll, ExUser.dll, ExWinlogon.dll, ncobjapi.dll)›
 - ✓ `ExCoreGuardedCallFiltered` ‹ExWrapper interface (imported by ExRpcrt4.dll)›
 ## `extrust` — wintrust.dll, Windows XP's catalog administrator functions  (3 exports: 3 reached by programs)
 
@@ -1730,3 +1731,17 @@ Windows XP's provider HiPerfCooker_v1: the classes Win32_PerfFormattedData_... w
 - ✓ `DllRegisterServer` ‹wbem\wmicookr.dll itself›
 - ✓ `DllUnregisterServer` ‹wbem\wmicookr.dll itself›
 - ✓ `ExMakeFormattedClasses` ‹wbem\wmicookr.dll itself›
+## `exncobjapi` — ncobjapi.dll, Windows XP's WMI events from programs that do not use COM  (10 exports: 10 reached by programs)
+
+Windows 2000 does not have this library. A program connects to its provider's registration (HostingModel "Decoupled:NonCOM"), describes its events by a class's name and a list of properties, and sends them with their values as if with printf; whoever listens for these classes gets them. All ten functions, by name and at Windows XP's ordinals.
+
+- ✓ `WmiAddObjectProp` ‹ncobjapi.dll itself›
+- ✓ `WmiCommitObject` ‹ncobjapi.dll itself›
+- ✓ `WmiCreateObject` ‹ncobjapi.dll itself›
+- ✓ `WmiCreateObjectWithFormat` ‹ncobjapi.dll itself›
+- ✓ `WmiCreateObjectWithProps` ‹ncobjapi.dll itself›
+- ✓ `WmiDestroyObject` ‹ncobjapi.dll itself›
+- ✓ `WmiEventSourceConnect` ‹ncobjapi.dll itself›
+- ✓ `WmiEventSourceDisconnect` ‹ncobjapi.dll itself›
+- ✓ `WmiIsObjectActive` ‹ncobjapi.dll itself›
+- ✓ `WmiSetAndCommitObject` ‹ncobjapi.dll itself›

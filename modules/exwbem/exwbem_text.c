@@ -55,7 +55,6 @@ __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *classId,
 #define WBEM_E_FAILED_                  ((HRESULT)0x80041001L)
 
 /* {8D1C559D-84F0-4BB3-A7D5-56A7435A9BA6}, Windows XP's, and the interface's. */
-const EXWMI_GUID kClsidObjectText =       { 0x8D1C559D, 0x84F0, 0x4BB3, { 0xA7, 0xD5, 0x56, 0xA7, 0x43, 0x5A, 0x9B, 0xA6 } };
 static const EXWMI_GUID kIidObjectText =  { 0xBFBF883A, 0xCAD7, 0x11D3, { 0xA1, 0x1B, 0x00, 0x10, 0x5A, 0x1F, 0x51, 0x5A } };
 
 typedef struct _OBJECT_TEXT OBJECT_TEXT;                                /* IWbemObjectTextSrc */
@@ -225,7 +224,6 @@ HRESULT ExwbemMakeObjectText(const EXWMI_GUID *interfaceId, PVOID *object)
 ---------------------------------------------------------------------------*/
 /* {78103FB7-AED7-4066-8BCD-30BB27B02331} and its interface; the classes it is
    asked for; and Windows 2000's class for an empty class object. */
-const EXWMI_GUID kClsidObjectFactory =    { 0x78103FB7, 0xAED7, 0x4066, { 0x8B, 0xCD, 0x30, 0xBB, 0x27, 0xB0, 0x23, 0x31 } };
 static const EXWMI_GUID kIidObjectFactory = { 0x855A71D0, 0xE5CD, 0x46DE, { 0x97, 0x07, 0x17, 0xF2, 0xBD, 0x1E, 0xD6, 0x94 } };
 static const EXWMI_GUID kClsidWmiClass =  { 0x0859CCC9, 0x209D, 0x4110, { 0x96, 0x13, 0xDA, 0xB6, 0xEA, 0xF9, 0x09, 0x3F } };
 static const EXWMI_GUID kClsidEmptyClass = { 0x695B5458, 0xD6E9, 0x4A6A, { 0x88, 0x1F, 0xB6, 0x8F, 0x95, 0x33, 0x97, 0xD8 } };
@@ -271,36 +269,4 @@ static OBJECT_FACTORY g_objectFactory = { &kObjectFactoryMethods };
 HRESULT ExwbemMakeObjectFactory(const EXWMI_GUID *interfaceId, PVOID *object)
 {
     return ObjectFactoryQueryInterface(&g_objectFactory, interfaceId, object);
-}
-
-/*---------------------------------------------------------------------------
-  Registration. Windows 2000 has neither class.
----------------------------------------------------------------------------*/
-static const struct { LPCWSTR Key, ServerKey, Description; } kClasses[] = {
-    { L"SOFTWARE\\Classes\\CLSID\\{8D1C559D-84F0-4BB3-A7D5-56A7435A9BA6}",
-      L"SOFTWARE\\Classes\\CLSID\\{8D1C559D-84F0-4BB3-A7D5-56A7435A9BA6}\\InprocServer32",
-      L"Windows XP's WMI objects as text (ExWrapper)" },
-    { L"SOFTWARE\\Classes\\CLSID\\{78103FB7-AED7-4066-8BCD-30BB27B02331}",
-      L"SOFTWARE\\Classes\\CLSID\\{78103FB7-AED7-4066-8BCD-30BB27B02331}\\InprocServer32",
-      L"Windows XP's maker of WMI objects (ExWrapper)" },
-};
-#define CLASS_COUNT (sizeof(kClasses) / sizeof(kClasses[0]))
-
-BOOL ExwbemRegisterObjectText(LPCWSTR modulePath)
-{
-    DWORD index;
-    for (index = 0; index < CLASS_COUNT; index++)
-        if (!ExwbemWriteStringIn(kClasses[index].Key, NULL, kClasses[index].Description) ||
-            !ExwbemWriteStringIn(kClasses[index].ServerKey, NULL, modulePath) ||
-            !ExwbemWriteStringIn(kClasses[index].ServerKey, L"ThreadingModel", L"Both")) return FALSE;
-    return TRUE;
-}
-
-void ExwbemUnregisterObjectText(void)
-{
-    DWORD index;
-    for (index = 0; index < CLASS_COUNT; index++) {
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE_, kClasses[index].ServerKey);
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE_, kClasses[index].Key);
-    }
 }

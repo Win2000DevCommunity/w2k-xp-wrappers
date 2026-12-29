@@ -3,21 +3,23 @@
 mofrender_hosttest.py -- verify ExCompat's Windows 2000 MOF rendering
 (modules/excompat/exc_mofrender.c) on the build host.
 
-Windows 2000's WMI has no __Win32Provider.HostingModel property (Windows XP
-added it), so mofcomp fails to store a provider registration that sets it --
-Office 2010's OSPPWMI.MOF does, which made its InstallOSppMof action fail and
-the whole install roll back with error 1603. Inside mofcomp, ExCompat hands the
-compiler the same MOF without those assignments. This suite checks the scanner
-that decides what to remove: exactly the "HostingModel = <string>;" statements
-of "instance of __Win32Provider" blocks, never anything else (class property
-declarations, other classes' instances, comments, string contents), in both
-encodings Office and other vendors ship (UTF-16LE with byte-order mark, and
-8-bit), keeping every line break; and that arbitrary input never crashes it.
+Windows XP added properties to the classes a provider is registered with
+(__Win32Provider.HostingModel and others), so mofcomp fails to store a
+registration that sets one -- Office 2010's OSPPWMI.MOF does, which made its
+InstallOSppMof action fail and the whole install roll back with error 1603.
+Inside mofcomp, ExCompat hands the compiler the same MOF without those
+assignments, or, for a provider in a program of its own ("Decoupled:Com", as
+WCF's ServiceModel.mof has it), with an instance of a derived class that has the
+properties. This suite checks the scanner that decides what to change: exactly
+these statements, never anything else (class property declarations, other
+classes' instances, comments, string contents), in both encodings Office and
+other vendors ship (UTF-16LE with byte-order mark, and 8-bit), keeping every
+line break; and that arbitrary input never crashes it.
 
 The driver is built with gcc under AddressSanitizer + UndefinedBehaviorSanitizer.
 If EXC_REAL_MOF names a copy of Office's OSPPWMI.MOF (not redistributed with
 this project), it is checked too: one assignment removed, text otherwise
-identical.
+identical; and EXC_REAL_WCF_MOF a copy of WCF's ServiceModel.mof.
 
 Usage:  python3 test/host/mofrender_hosttest.py      (exit status 0 = all pass)
 """
@@ -43,7 +45,7 @@ def build():
 
 
 def render(data):
-    """Run the driver on raw bytes; return (span count, wide flag, output bytes)."""
+    """Run the driver on raw bytes; return (edit count, wide flag, output bytes)."""
     source = os.path.join(WORK, "in.mof")
     target = os.path.join(WORK, "out.mof")
     with open(source, "wb") as handle:
@@ -54,20 +56,20 @@ def render(data):
     fields = dict(item.split("=") for item in reply.stdout.split()[:4])
     with open(target, "rb") as handle:
         output = handle.read()
-    return int(fields["spans"]), fields["wide"] == "1", output
+    return int(fields["edits"]), fields["wide"] == "1", output
 
 
 def utf16(text):
     return b"\xff\xfe" + text.encode("utf-16-le")
 
 
-def expect_render(label, text, expected_text, expected_spans, encodings=("utf16", "ansi")):
+def expect_render(label, text, expected_text, expected_edits, encodings=("utf16", "ansi")):
     for encoding in encodings:
         data = utf16(text) if encoding == "utf16" else text.encode("latin-1")
         want = utf16(expected_text) if encoding == "utf16" else expected_text.encode("latin-1")
-        spans, wide, output = render(data)
-        check(spans == expected_spans, "%s/%s span-count" % (label, encoding),
-              "got %d want %d" % (spans, expected_spans))
+        edits, wide, output = render(data)
+        check(edits == expected_edits, "%s/%s edit-count" % (label, encoding),
+              "got %d want %d" % (edits, expected_edits))
         check(wide == (encoding == "utf16"), "%s/%s encoding-detected" % (label, encoding))
         check(output == want, "%s/%s rendering" % (label, encoding),
               "\n  got:  %r\n  want: %r" % (output[:400], want[:400]))
@@ -158,27 +160,91 @@ def run_cases():
     # 11. a UTF-16LE file without a byte-order mark is treated as 8-bit and,
     #     being full of NULs, simply never matches -- left byte-identical.
     data = PROVIDER_MOF.encode("utf-16-le")
-    spans, wide, output = render(data)
-    check(spans == 0 and output == data, "utf16-without-bom-untouched")
+    edits, wide, output = render(data)
+    check(edits == 0 and output == data, "utf16-without-bom-untouched")
 
     # 12. empty and one-byte files.
     for data in (b"", b"x", b"\xff", b"\xff\xfe"):
-        spans, _, output = render(data)
-        check(spans == 0 and output == data, "tiny-file %r" % data)
+        edits, _, output = render(data)
+        check(edits == 0 and output == data, "tiny-file %r" % data)
+
+
+# What the scanner puts into the text for a provider in a program of its own.
+XP_PROVIDER_CLASS = re.search(r'kXpProviderClass\[\] =\n((?:    ".*"\n?)+);?', open(os.path.join(EXCOMPAT_DIR, "exc_mofrender.c"), encoding="utf-8").read())
+XP_PROVIDER_CLASS = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', XP_PROVIDER_CLASS.group(1))).replace('\\"', '"')
+DECOUPLED_HOST = ' CLSID = "{54D8502C-527D-43F7-A506-A9DA075E229C}";'
+
+
+def run_decoupled_cases():
+    check(XP_PROVIDER_CLASS.startswith("class ExWrapper_XpProvider : __Win32Provider {") and "\n" not in XP_PROVIDER_CLASS,
+          "the class with Windows XP's properties is one line")
+
+    # as WCF registers its provider: the instance gets the derived class and the host's class
+    text = ('#pragma namespace("\\\\\\\\.\\\\root\\\\ServiceModel")\r\n\r\n'
+            'instance of __Win32Provider as $P\r\n{\r\n    Name = "ServiceModel";\r\n'
+            '    HostingModel = "Decoupled:Com";\r\n    SecurityDescriptor = "O:BAG:BAD:(A;;0x1;;;BA)";\r\n};\r\n'
+            'instance of __InstanceProviderRegistration { Provider = $P; SupportsGet = TRUE; };\r\n')
+    want = text.replace('instance of __Win32Provider as $P\r\n{',
+                        XP_PROVIDER_CLASS + 'instance of ExWrapper_XpProvider as $P\r\n{' + DECOUPLED_HOST)
+    expect_render("decoupled", text, want, 3)
+
+    # one that names the host's class itself, as the .NET Framework's do
+    text2 = text.replace('Name = "ServiceModel";', 'Name = "ServiceModel"; ClsId = "{54D8502C-527D-43F7-A506-A9DA075E229C}";')
+    expect_render("decoupled-with-class", text2,
+                  text2.replace('instance of __Win32Provider', XP_PROVIDER_CLASS + 'instance of ExWrapper_XpProvider'), 2)
+
+    # the class comes before the instance's qualifiers, not between the two
+    text3 = 'class A { [key] string B; };\r\n/* a */ [Description("x")] instance of __Win32Provider { Name = "n"; HostingModel = "decoupled:noncom"; };\r\n'
+    expect_render("decoupled-qualified", text3,
+                  text3.replace('[Description("x")] instance of __Win32Provider {',
+                                XP_PROVIDER_CLASS + '[Description("x")] instance of ExWrapper_XpProvider {' + DECOUPLED_HOST), 3)
+
+    # an instance of the .NET Framework's own derived class has all it needs
+    text4 = ('class MSFT_DecoupledProvider : __Win32Provider\r\n{\r\n  string HostingModel = "Decoupled:Com";\r\n  string SecurityDescriptor;\r\n};\r\n'
+             'instance of MSFT_DecoupledProvider as $P { Name = "x"; HostingModel = "Decoupled:Com"; SecurityDescriptor = "O:BA"; };\r\n')
+    expect_render("a-class-of-its-own", text4, text4, 0)
+
+
+def run_other_properties():
+    # what else Windows XP added goes from a provider WMI starts itself, whatever the kind of the value
+    text = ('instance of __Win32Provider as $P\r\n{\r\n  Name = "a";\r\n  CLSID = "{0}";\r\n  SupportsShutdown = TRUE;\r\n'
+            '  Version = 3;\r\n  OperationTimeoutInterval = "00000000000500.000000:000";\r\n  PerUserInitialization = FALSE;\r\n};\r\n'
+            'instance of __InstanceProviderRegistration\r\n{\r\n  Provider = $P;\r\n  SupportsPut = FALSE;\r\n'
+            '  SupportsBatching = FALSE;\r\n  SupportsTransactions = FALSE;\r\n  QuerySupportLevels = {"WQL:UnarySelect"};\r\n};\r\n'
+            'instance of __ClassProviderRegistration { Provider = $P; PerUserSchema = TRUE; CacheRefreshInterval = "0"; };\r\n'
+            'instance of Mine { Version = 3; SupportsBatching = TRUE; };\r\n')
+    want = text
+    for gone in ('SupportsShutdown = TRUE;', 'Version = 3;', 'OperationTimeoutInterval = "00000000000500.000000:000";',
+                 'SupportsBatching = FALSE;', 'SupportsTransactions = FALSE;', 'PerUserSchema = TRUE;', 'CacheRefreshInterval = "0";'):
+        want = want.replace(gone, '', 1)
+    expect_render("other-properties", text, want, 7)
+
+    # a file with more of them than the scanner has room for is left as it is
+    text = 'instance of __Win32Provider { Version = 1; };\r\n' * 129
+    expect_render("too-many", text, text, 0)
+    text = 'instance of __Win32Provider { Version = 1; };\r\n' * 128
+    expect_render("just-enough", text, text.replace('Version = 1;', ''), 128)
+
+    # nested deeper than it follows
+    text = 'instance of X { A = ' + '{' * 70 + '1' + '}' * 70 + '; };\r\ninstance of __Win32Provider { Version = 1; };\r\n'
+    expect_render("too-deep", text, text, 0)
 
 
 def run_fuzz(iterations=400):
     rng = random.Random(20261207)
-    alphabet = ['instance', 'of', '__Win32Provider', 'HostingModel', '=', '"x"', ';', '{', '}',
+    alphabet = ['instance', 'instance of', '__Win32Provider', 'instance of __Win32Provider {', 'HostingModel', 'HostingModel = "Decoupled:Com";',
+                'Version = 1;', '=', '"x"', ';', '{', '}', '};', '#pragma', '(', ')', '#include', 'CLSID',
                 '//', '/*', '*/', '"', "'", '\\', '\r\n', ' ', '$a', 'as', 'class', '[', ']']
     for i in range(iterations):
         pieces = [rng.choice(alphabet) for _ in range(rng.randint(0, 80))]
         text = " ".join(pieces)
         for data in (text.encode("latin-1"), utf16(text), bytes(rng.getrandbits(8) for _ in range(rng.randint(0, 64)))):
-            spans, _, output = render(data)
-            check(len(output) <= len(data), "fuzz-%d output-not-larger" % i)
-            if spans == 0:
-                check(output == data, "fuzz-%d untouched-when-no-span" % i)
+            edits, _, output = render(data)
+            room = edits * len(XP_PROVIDER_CLASS) * (2 if data[:2] == b"\xff\xfe" else 1)
+            check(len(output) <= len(data) + room, "fuzz-%d output-not-larger" % i)
+            check(output.count(b"\n") == data.count(b"\n"), "fuzz-%d every-line-stays" % i)
+            if edits == 0:
+                check(output == data, "fuzz-%d untouched-when-no-edit" % i)
 
 
 def run_real_office_mof():
@@ -188,21 +254,37 @@ def run_real_office_mof():
         return
     with open(path, "rb") as handle:
         data = handle.read()
-    spans, wide, output = render(data)
+    edits, wide, output = render(data)
     original = data[2:].decode("utf-16-le") if wide else data.decode("latin-1")
     rendered = output[2:].decode("utf-16-le") if wide else output.decode("latin-1")
     expected = re.sub(r'HostingModel\s*=\s*"[^"]*"\s*;', '', original, count=1)
-    check(spans == 1, "office-osppwmi span-count", "got %d" % spans)
+    check(edits == 1, "office-osppwmi edit-count", "got %d" % edits)
     check(rendered == expected, "office-osppwmi rendering")
     check(rendered.count("\n") == original.count("\n"), "office-osppwmi line-count-preserved")
     check("hostingmodel" not in rendered.lower(), "office-osppwmi no-hostingmodel-left")
 
 
+def run_real_wcf_mof():
+    path = os.environ.get("EXC_REAL_WCF_MOF")
+    if not path or not os.path.exists(path):
+        print("(EXC_REAL_WCF_MOF not set: skipping the check against WCF's own ServiceModel.mof)")
+        return
+    with open(path, "rb") as handle:
+        data = handle.read()
+    edits, wide, output = render(data)
+    check(edits == 3 and not wide, "servicemodel edit-count", "got %d" % edits)
+    restored = output.decode("latin-1").replace(XP_PROVIDER_CLASS, "").replace(DECOUPLED_HOST, "")
+    check(restored.replace("ExWrapper_XpProvider", "__Win32Provider") == data.decode("latin-1"), "servicemodel rendering")
+
+
 def main():
     build()
     run_cases()
+    run_decoupled_cases()
+    run_other_properties()
     run_fuzz()
     run_real_office_mof()
+    run_real_wcf_mof()
     return report()
 
 

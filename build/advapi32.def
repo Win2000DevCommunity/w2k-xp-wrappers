@@ -182,3 +182,6 @@ WmiOpenBlock@12
 WmiCloseBlock@4
 WmiExecuteMethodW@28
     GetUserNameW@8
+ConvertStringSecurityDescriptorToSecurityDescriptorW@16
+ConvertSidToStringSidW@8
+DuplicateTokenEx@24

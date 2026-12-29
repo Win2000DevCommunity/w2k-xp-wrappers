@@ -45,6 +45,8 @@ EXPORTS
     CM_Get_DevNode_Status@16
     CM_Setup_DevNode@8
 SetupDiCreateDevRegKeyW@28
+; The restart a change of the adapter needs (test/xppaneltest.c)
+SetupDiGetDeviceInstallParamsW@12
 ; For test/idesearchtest.c (IDESRCHT.EXE): the IDE channels searched again,
 ; and the drives found on them.
     CM_Reenumerate_DevNode@8

@@ -25,6 +25,7 @@
  *                            kernel keeps
  *   ExnFindSequence          where an instruction sequence is in a routine
  *   ExnHasSequence           whether it is there
+ *   ExnFindOnlyInImage       the one place in the whole image where it is
  *   ExnAddressInSequence     the address one of its instructions has
  *   ExnCallTarget            the routine a call instruction there calls
  *   ExnFindCalledRoutine     the routine, of all those a routine calls,
@@ -65,6 +66,8 @@
    image may be smaller than that page. */
 #define IMAGE_HEADERS_PAGE_BYTES        0x1000
 #define IMAGE_SMALLEST_BYTES            0x200
+
+#define SECTION_STEP_BYTES              0x20UL          /* the least a driver's sections are aligned to */
 
 #define CALL_RELATIVE_OPCODE            0xE8
 #define CALL_RELATIVE_BYTES             5
@@ -139,6 +142,25 @@ BOOLEAN ExnHasSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG len
                        ULONG sequenceLength)
 {
     return ExnFindSequence(image, code, length, sequence, sequenceLength) != EXN_SEQUENCE_NOT_FOUND;
+}
+
+const UCHAR *ExnFindOnlyInImage(const EXN_CODE_IMAGE *image, const USHORT *sequence, ULONG sequenceLength)
+{
+    const UCHAR *only = NULL;
+    ULONG rva = 0, end;
+    /* section by section: between two of them, and in one that is gone, there is nothing to read */
+    while (rva < image->Size) {
+        end = ResidentSectionEnd(image->Base, image->Size, rva);
+        while (rva < end) {
+            LONG found = ExnFindSequence(image, image->Base + rva, end - rva, sequence, sequenceLength);
+            if (found == EXN_SEQUENCE_NOT_FOUND) break;
+            if (only != NULL) return NULL;
+            only = image->Base + rva + found;
+            rva += (ULONG)found + 1;
+        }
+        rva = end > rva ? end : (rva + SECTION_STEP_BYTES) & ~(SECTION_STEP_BYTES - 1);
+    }
+    return only;
 }
 
 UCHAR *ExnAddressInSequence(const EXN_CODE_IMAGE *image, const UCHAR *code, ULONG length, const USHORT *sequence,

@@ -1,0 +1,11 @@
+;============================================================================
+; xpwlantest_ndis.def -- what test/xpwirelesstest_driver.c (XPWLANT.SYS), the
+; wireless network adapter of XPWMIC.EXE's part "/network", imports from
+; NDIS.SYS: an NDIS 5.0 miniport driver's. Import library: llvm-dlltool -m i386 -k.
+;============================================================================
+LIBRARY NDIS.SYS
+EXPORTS
+NdisInitializeWrapper@16
+NdisMRegisterMiniport@12
+NdisMSetAttributesEx@20
+NdisTerminateWrapper@8

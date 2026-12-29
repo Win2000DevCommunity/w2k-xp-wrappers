@@ -67,6 +67,7 @@ __declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 __declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR, LPCWSTR, BOOL);
+__declspec(dllimport) DWORD   WINAPI GetFileSize(HANDLE, PDWORD);
 __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
 __declspec(dllimport) BOOL    WINAPI SetFileAttributesW(LPCWSTR, DWORD);
 __declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
@@ -1331,9 +1332,35 @@ static void ExpectKernel(const XPTRACE_RESULTS *results, const char *name, ULONG
     if (!Check(result->Status == status && result->Value == value, name, result->Value)) Info("... its status", result->Status);
 }
 
+/* What the session and its file say about the buffers: when messages are
+   missing, whether they were lost on the way into the file or in reading it. */
+#define TRACE_BUFFER_BYTES      0x4000u     /* of the driver's session            */
+#define BUFFER_PROCESSOR_AT     0x28u       /* WMI_BUFFER_HEADER: UCHAR           */
+#define BUFFER_USED_BYTES_AT    0x30u       /* ... ULONG, the header's included   */
+static void ShowBuffers(const PROPERTIES_ *properties, const LOGFILE_ *logfile)
+{
+    static BYTE buffer[TRACE_BUFFER_BYTES];
+    HANDLE file = CreateFileW(g_firstLog, GENERIC_READ_, 0, NULL, OPEN_EXISTING_, 0, NULL);
+    DWORD bytesRead;
+    if (file != INVALID_HANDLE_VALUE_) {
+        while (ReadFile(file, buffer, sizeof(buffer), &bytesRead, NULL) && bytesRead == sizeof(buffer)) {
+            Info("... a buffer's bytes", *(const ULONG *)(buffer + BUFFER_USED_BYTES_AT));
+            Info("... of the processor", buffer[BUFFER_PROCESSOR_AT]);
+        }
+        CloseHandle(file);
+    }
+    Info("... buffers written, says the file", logfile->LogfileHeader.BuffersWritten);
+    Info("... buffers written, says the session", properties->BuffersWritten);
+    Info("... its buffers", properties->NumberOfBuffers);
+    Info("... of them free", properties->FreeBuffers);
+    Info("... events lost", properties->EventsLost);
+    Info("... buffers lost", properties->LogBuffersLost);
+}
+
 static void TestDriverTracing(void)
 {
     static PROPERTIES_ properties;
+    static LOGFILE_ logfile;
     static XPTRACE_RESULTS results;
     XPTRACE_STATE state;
     XPTRACE_EMIT emit;
@@ -1392,8 +1419,9 @@ static void TestDriverTracing(void)
     }
     Check(state.DisableCalls != 0, "driver-disabled", state.DisableCalls);
     Same("driver-session-stop", StopSession(L"XPTRACE driver", &properties), 0);
-    Same("driver-read", ReadLog(g_firstLog, 0, TakeDriverEvent, NULL, NULL, NULL, NULL), 0);
+    Same("driver-read", ReadLog(g_firstLog, 0, TakeDriverEvent, NULL, NULL, NULL, &logfile), 0);
     Same("driver-messages-found", (DWORD)g_driverMessages, written);
+    ShowBuffers(&properties, &logfile);
     /* the second round's numbers count from 0 again */
     Info("driver-messages-wrong-if-one-round", (DWORD)g_driverWrong);
 }

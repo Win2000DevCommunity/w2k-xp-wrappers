@@ -114,6 +114,12 @@
  * same device (exntos_pointer.c). The mouse stacks are left alone until the
  * first such program asks.
  *
+ * A NOTEBOOK'S PANEL
+ * ------------------
+ * Windows XP's device \\.\LCD, with which a program sees and sets how bright
+ * the panel is, and the panel at the level that belongs to the power the
+ * machine runs on (exntos_brightness.c).
+ *
  * IDE DRIVES THAT ARE NOT THERE
  * -----------------------------
  * Windows 2000's atapi.sys waits about five seconds per IDE channel for a
@@ -159,6 +165,7 @@
  * uses).
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_brightness.h"
 
 /*----------------------------------------------------------------------------
  * The kernel's view of KUSER_SHARED_DATA and the entry this driver keeps.
@@ -270,6 +277,8 @@ static void __stdcall ExnUnload(PVOID driverObject)
 {
     (void)driverObject;
     ExnStopFastSystemCalls();
+    ExnStopMachineWmi();
+    ExnStopPanelDevice();
     ExnStopInformationDevice();
     ExnStopBugCheckReasonCallbacks();
     RestoreProcessorFeatures();
@@ -295,13 +304,13 @@ void ExnKeepLoadedUntilRestart(void)
  *--------------------------------------------------------------------------*/
 static void __stdcall ExnFinishStartWithSystemFiles(PVOID driverObject, PVOID context, ULONG count)
 {
-    (void)driverObject;
     (void)context;
     (void)count;
     ExnEnsureSystemServicesKnown();         /* ntdll's service numbers, if no caller needed them yet */
     ExnEnsureThreadContextRoutines();       /* so that a first call at APC_LEVEL finds them too */
     ExnStartXpBootDrivers();                /* the boot drivers built for Windows XP the loader left out */
     ExnServeControlCodes();                 /* Windows XP's device control codes for Windows 2000's drivers */
+    ExnStartMachineWmi(driverObject);       /* what the firmware says about the machine, for WMI */
 }
 
 NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
@@ -343,6 +352,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
                                                Windows 2000's atapi.sys, which has not run yet */
     ExnStartPointerInput(driverObject);     /* Windows XP's raw mouse input: nothing until a program asks */
     ExnStartInformationDevice(driverObject);
+    ExnStartPanelDevice(driverObject);      /* \\.\LCD, a notebook's panel */
     ExnStartXpQueryServices();              /* XP's information classes for the kernel's own callers too */
     ExnStartKnownDllRule();                 /* XP's rule: a process's activation contexts before \KnownDlls */
     ExnStartFastSystemCalls();

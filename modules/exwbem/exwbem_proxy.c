@@ -256,26 +256,9 @@ BOOL ExwbemGetProxyFactory(const EXWMI_GUID *classId, const EXWMI_GUID *interfac
 ---------------------------------------------------------------------------*/
 static const WCHAR kPreviousClassValue[] = L"ExWrapperPreviousClass";
 
-/* `first` + `second` + `third`: none of the names here is near the limit. */
-static LPCWSTR Join(WCHAR *text, LPCWSTR first, LPCWSTR second, LPCWSTR third)
-{
-    const LPCWSTR parts[] = { first, second, third };
-    DWORD length = 0, part;
-    LPCWSTR from;
-    for (part = 0; part < 3; part++)
-        for (from = parts[part]; *from != 0 && length < MAX_PATH; from++) text[length++] = *from;
-    text[length] = 0;
-    return text;
-}
-
 static LPCWSTR InterfaceKey(const FRONTED_INTERFACE *interface, WCHAR *text)
 {
-    return Join(text, L"SOFTWARE\\Classes\\Interface\\", interface->InterfaceText, L"\\ProxyStubClsid32");
-}
-
-static LPCWSTR ClassKey(const FRONTED_INTERFACE *interface, WCHAR *text, LPCWSTR subKey)
-{
-    return Join(text, L"SOFTWARE\\Classes\\CLSID\\", interface->ClassText, subKey);
+    return ExwbemJoin(text, L"SOFTWARE\\Classes\\Interface\\", interface->InterfaceText, L"\\ProxyStubClsid32");
 }
 
 static BOOL RegisterProxy(const FRONTED_INTERFACE *interface, LPCWSTR modulePath)
@@ -284,9 +267,7 @@ static BOOL RegisterProxy(const FRONTED_INTERFACE *interface, LPCWSTR modulePath
     HKEY key;
     BOOL ok;
     /* The class first: the interface must never name one that is not there. */
-    if (!ExwbemWriteStringIn(ClassKey(interface, keyName, L""), NULL, interface->ClassName) ||
-        !ExwbemWriteStringIn(ClassKey(interface, keyName, L"\\InprocServer32"), NULL, modulePath) ||
-        !ExwbemWriteStringIn(keyName, L"ThreadingModel", L"Both")) return FALSE;
+    if (!ExwbemRegisterClass(interface->ClassText, interface->ClassName, modulePath)) return FALSE;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, InterfaceKey(interface, keyName), 0, KEY_QUERY_VALUE_ | KEY_SET_VALUE_, &key) != 0) return FALSE;
     ok = TRUE;
     if (!ExwbemReadString(key, NULL, current)) ok = ExwbemWriteString(key, kPreviousClassValue, kGeneratedClassText);
@@ -307,10 +288,7 @@ static BOOL UnregisterProxy(const FRONTED_INTERFACE *interface)
         if (ok) RegDeleteValueW(key, kPreviousClassValue);
         RegCloseKey(key);
     }
-    if (ok) {                                                   /* the interface no longer names it */
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE_, ClassKey(interface, keyName, L"\\InprocServer32"));
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE_, ClassKey(interface, keyName, L""));
-    }
+    if (ok) ExwbemUnregisterClass(interface->ClassText);        /* the interface no longer names it */
     return ok;
 }
 

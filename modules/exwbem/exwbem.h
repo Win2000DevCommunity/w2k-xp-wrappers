@@ -3,9 +3,14 @@
                 exwbem.c              WMI's locator, the module, its registration
                 exwbem_proxy.c        what this module's COM proxies have in common
                 exwbem_namespace.c    Windows XP's proxy of a WMI namespace
+                exwbem_sinks.c        ... and the service's sinks a provider has
                 exwbem_filters.c      the event system's proxy of a provider's process
                 exwbem_performance.c  when the formatted performance classes are made
                 exwbem_text.c         Windows XP's WMI objects as text
+                exwbem_registrar.c    a program's own provider ("decoupled"); with it
+                                      come exwmiprv_provider.c, _answers.c and
+                                      _events.c of modules/exwmiprv
+                exwbem_requester.c    ... and who asks such a provider
 ===========================================================================*/
 #ifndef EXWBEM_H
 #define EXWBEM_H
@@ -44,13 +49,19 @@ __declspec(dllimport) LONG    WINAPI RegCloseKey(HKEY key);
 
 /* exwbem.c */
 extern HMODULE         g_module;
-extern LONG volatile   g_liveObjects;           /* what DllCanUnloadNow looks at */
+extern LONG volatile   g_liveObjects;           /* what DllCanUnloadNow looks at ... */
+extern LONG volatile   g_providersAlive;        /* ... with exwmiprv_provider.c's objects */
 extern const EXWMI_GUID kIidUnknown;
 BOOL ExwbemWriteString(HKEY key, LPCWSTR valueName, LPCWSTR text);
 BOOL ExwbemWriteStringIn(LPCWSTR keyName, LPCWSTR valueName, LPCWSTR text);     /* the key is made when it is missing */
 /* A string value into `text` (MAX_PATH + 1 characters), a REG_EXPAND_SZ expanded;
    FALSE when it is missing, empty, of another type or too long. */
 BOOL ExwbemReadString(HKEY key, LPCWSTR valueName, LPWSTR text);
+/* `first` + `second` + `third` in `text` (MAX_PATH + 1 characters). */
+LPCWSTR ExwbemJoin(LPWSTR text, LPCWSTR first, LPCWSTR second, LPCWSTR third);
+/* A class of this module's: its key with the name and the server, and the end of it. */
+BOOL ExwbemRegisterClass(LPCWSTR classText, LPCWSTR name, LPCWSTR modulePath);
+void ExwbemUnregisterClass(LPCWSTR classText);
 
 static __inline PVOID ExwbemAllocate(SIZE_T bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
 static __inline VOID  ExwbemFree(PVOID memory)     { HeapFree(GetProcessHeap(), 0, memory); }
@@ -94,12 +105,29 @@ BOOL    ExwbemGetProxyFactory(const EXWMI_GUID *classId, const EXWMI_GUID *inter
 BOOL    ExwbemRegisterProxies(LPCWSTR modulePath);
 BOOL    ExwbemUnregisterProxies(void);
 
+/* exwbem_sinks.c: a sink that goes to another process with a call. */
+void  ExwbemPrepareSinks(void);
+/* What the call is to pass instead of the service's sink (or of another program's, which
+   is passed as it is), with a reference that ExwbemSinkIsOut takes back. */
+PVOID ExwbemHandOutSink(FRONT_PROXY *proxy, PVOID servicesSink);
+/* The call has come back with `result`. */
+void  ExwbemSinkIsOut(PVOID handedOut, PVOID servicesSink, HRESULT result);
+/* What an earlier call has passed for this sink, with a reference; NULL when there is no
+   such request any more. */
+PVOID ExwbemFindHandedOut(FRONT_PROXY *proxy, PVOID servicesSink);
+
 /* exwbem_text.c */
-extern const EXWMI_GUID kClsidObjectText, kClsidObjectFactory;
 HRESULT ExwbemMakeObjectText(const EXWMI_GUID *interfaceId, PVOID *object);
 HRESULT ExwbemMakeObjectFactory(const EXWMI_GUID *interfaceId, PVOID *object);
-BOOL    ExwbemRegisterObjectText(LPCWSTR modulePath);
-void    ExwbemUnregisterObjectText(void);
+
+/* exwbem_registrar.c */
+HRESULT ExwbemMakeRegistrar(const EXWMI_GUID *interfaceId, PVOID *object);
+HRESULT ExwbemMakeEventProvider(const EXWMI_GUID *interfaceId, PVOID *object);
+
+/* exwbem_requester.c: around a request to the program's provider. `put` goes from one to
+   the other. */
+HRESULT PutRequesterInCall(PVOID requestsContext, PVOID *put);
+void    TakeRequesterOut(PVOID put);
 
 /* exwbem_performance.c: what the proxy tells it, each after a call that has
    succeeded. They do nothing but in the program that writes the performance

@@ -115,7 +115,7 @@ static BOOL IsFrom(LPCWSTR word, UINT length)
 
 /* The word behind FROM, the caller's to free; NULL when there is none. A text in
    quotation marks may hold any word. */
-static BSTR ClassNameIn(LPCWSTR query)
+BSTR ClassNameIn(LPCWSTR query)
 {
     BOOL isNext = FALSE;
     LPCWSTR at = query, word;
@@ -208,7 +208,7 @@ static void SetNamespace(HOSTED_PROVIDER *hosted)
     AUDIENCE *audience = hosted->Audience;
     EnterCriticalSection(audience->Lock);
     if (audience->Namespace == NULL && hosted->Namespace != NULL) {
-        audience->Namespace = &hosted->Namespace->Services;
+        audience->Namespace = hosted->Namespace;
         audience->Namespace->Methods->AddRef(audience->Namespace);
     }
     LeaveCriticalSection(audience->Lock);
@@ -405,7 +405,7 @@ static HRESULT WINAPI SinkSetStatus(WBEM_EVENT_SINK *self, LONG flags, HRESULT r
     return ofTheService->Methods->SetStatus(ofTheService, flags, result, text, object);
 }
 
-static HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor)
+HRESULT WINAPI SinkSetSecurity(WBEM_EVENT_SINK *self, LONG bytes, BYTE *descriptor)
 {
     (void)self;
     if (bytes < 0 || (bytes == 0) != (descriptor == NULL)) return WBEM_E_INVALID_PARAMETER_;
@@ -419,7 +419,7 @@ static HRESULT WINAPI SinkIsActive(WBEM_EVENT_SINK *self)
 
 /* When the events may be sent: Windows 2000's proxy sends each at once, which is
    within every limit a provider can set. */
-static HRESULT WINAPI SinkSetBatching(WBEM_EVENT_SINK *self, LONG flags, DWORD maximumBytes, DWORD maximumMilliseconds)
+HRESULT WINAPI SinkSetBatching(WBEM_EVENT_SINK *self, LONG flags, DWORD maximumBytes, DWORD maximumMilliseconds)
 {
     (void)self;
     (void)maximumBytes;

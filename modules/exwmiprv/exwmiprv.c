@@ -361,6 +361,7 @@ static HRESULT ServeProviders(void)
 
     NoteStart();
     PrepareToTeachObjects();
+    PrepareDecoupledProviders();
     ReadProviders();
     for (index = 0; index < g_providerCount; index++) {
         PROVIDER *provider = &g_providers[index];

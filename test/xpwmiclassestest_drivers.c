@@ -296,12 +296,17 @@ DWORD AskDriversOnce(WBEM_SERVICES *drivers, FOUND *found)
         L"SELECT * FROM MSStorageDriver_FailurePredictData", L"SELECT * FROM MSStorageDriver_FailurePredictThresholds",
         L"SELECT * FROM MSStorageDriver_ATAPISmartData", L"SELECT * FROM MSStorageDriver_FailurePredictFunction",
     };
-    DWORD index, disks = 0, wrong = 0;
+    DWORD index, disks = 0, wrong = 0, result;
     BSTR path = NULL;
     for (index = 0; index < sizeof(queries) / sizeof(queries[0]); index++) {
         Find(drivers, queries[index], found);
         if (index == 0) disks = found->Count;
-        if (EXWMI_FAILED(found->Result) || found->Count != disks) wrong++;
+        if (EXWMI_FAILED(found->Result) || found->Count != disks) {
+            InfoText("a wrong answer to", queries[index]);
+            Info("with the result", (DWORD)found->Result);
+            Info("and as many disks", found->Count);
+            wrong++;
+        }
         if (lstrcmpiW(queries[index], queries[3]) == 0 && found->Count != 0) path = TextOf(found->Object[0], L"__RELPATH");
         Forget(found);
     }
@@ -309,8 +314,11 @@ DWORD AskDriversOnce(WBEM_SERVICES *drivers, FOUND *found)
         WBEM_OBJECT *input = MethodInputIn(drivers, kFunction, L"ReadLogSectors"), *output = NULL;
         PutNumber(input, L"LogAddress", SELF_TEST_LOG);
         PutNumber(input, L"SectorCount", 1);
-        if (CallIn(drivers, path, L"ReadLogSectors", input, &output) != 0 || output == NULL ||
-            NumberIn(output, L"Length") != SECTOR_BYTES) wrong++;
+        result = CallIn(drivers, path, L"ReadLogSectors", input, &output);
+        if (result != 0 || output == NULL || NumberIn(output, L"Length") != SECTOR_BYTES) {
+            Info("a log is not read", result);
+            wrong++;
+        }
         Release(output);
         Release(input);
         SysFreeString(path);

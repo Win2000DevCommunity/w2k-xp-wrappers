@@ -406,6 +406,19 @@ static DWORD ReadRegistryNumber(LPCWSTR keyName, LPCWSTR name, DWORD whenMissing
 }
 
 /* Every network connection has the name the user sees. */
+/* Windows XP's word for a chip with one or more processors is a package. */
+static DWORD CountProcessorChips(void)
+{
+    typedef struct { ULONG_PTR Processors; DWORD Relationship, Reserved; BYTE About[16]; } RELATION;    /* SYSTEM_LOGICAL_PROCESSOR_INFORMATION */
+    typedef BOOL (WINAPI *PROCESSOR_INFORMATION)(RELATION *relations, DWORD *bytes);
+    static RELATION relations[256];
+    PROCESSOR_INFORMATION ask = (PROCESSOR_INFORMATION)Function(L"kernel32.dll", "GetLogicalProcessorInformation");
+    DWORD bytes = sizeof(relations), index, chips = 0;
+    if (ask == NULL || !ask(relations, &bytes)) return 0;
+    for (index = 0; index < bytes / sizeof(relations[0]); index++) if (relations[index].Relationship == 3) chips++;
+    return chips;
+}
+
 static void CheckConnections(void)
 {
     static FOUND found;
@@ -519,7 +532,8 @@ static void CheckSystem(void)
     g_part = "computer";
     object = FindOne(g_cimv2, L"SELECT * FROM Win32_ComputerSystem");
     GetSystemInfo(&machine);
-    Same("its processors", NumberIn(object, L"NumberOfProcessors"), machine.Processors);
+    Same("its processors", NumberIn(object, L"NumberOfLogicalProcessors"), machine.Processors);
+    Same("the chips they are on", NumberIn(object, L"NumberOfProcessors"), CountProcessorChips());
     if (joinInformation != NULL && joinInformation(NULL, &name, &status) == 0) {
         Same("is in a domain", NumberIn(object, L"PartOfDomain") != 0, status == 3);
         value = TextOf(object, L"Domain");                  /* Windows XP leaves "Workgroup" empty */
