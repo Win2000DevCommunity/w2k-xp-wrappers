@@ -346,14 +346,14 @@ static NTSTATUS GetDriveGeometryEx(EXN_CONTROL_REQUEST *request)
  *--------------------------------------------------------------------------*/
 #define DISK_PERFORMANCE_BYTES                  0x58u
 
-static NTSTATUS GetPerformance(EXN_CONTROL_REQUEST *request)
+NTSTATUS ExnGetDiskPerformance(EXN_CONTROL_REQUEST *request)
 {
     return request->OutputLength < DISK_PERFORMANCE_BYTES ? STATUS_BUFFER_TOO_SMALL : STATUS_UNSUCCESSFUL;
 }
 
 /* Ends the counting that IOCTL_DISK_PERFORMANCE began, if any; diskperf.sys's
    goes on, as Windows XP's does when others need it. */
-static NTSTATUS EndPerformance(EXN_CONTROL_REQUEST *request)
+NTSTATUS ExnEndDiskPerformance(EXN_CONTROL_REQUEST *request)
 {
     (void)request;
     return STATUS_SUCCESS;
@@ -428,8 +428,8 @@ const EXN_CONTROL_CODE g_exnDiskControlCodes[] = {
 };
 
 const EXN_CONTROL_CODE g_exnPartitionManagerCodes[] = {
-    { IOCTL_DISK_PERFORMANCE,             GetPerformance },
-    { IOCTL_DISK_PERFORMANCE_OFF,         EndPerformance },
+    { IOCTL_DISK_PERFORMANCE,             ExnGetDiskPerformance },
+    { IOCTL_DISK_PERFORMANCE_OFF,         ExnEndDiskPerformance },
     { IOCTL_PARTMGR_CHECK_UNCLAIMED_XP,   CheckUnclaimedPartitions },
     { IOCTL_PARTMGR_QUERY_DISK_SIGNATURE, QueryDiskSignature },
     { 0, NULL }
@@ -440,8 +440,8 @@ const EXN_CONTROL_CODE g_exnVolumeManagerCodes[] = {
     { IOCTL_DISK_GET_PARTITION_INFO_EX, GetPartitionInfoEx },
     { IOCTL_DISK_SET_PARTITION_INFO_EX, SetPartitionInfoEx },
     { IOCTL_DISK_GET_DRIVE_LAYOUT_EX,   GetDriveLayoutEx },
-    { IOCTL_DISK_PERFORMANCE,           GetPerformance },
-    { IOCTL_DISK_PERFORMANCE_OFF,       EndPerformance },
+    { IOCTL_DISK_PERFORMANCE,           ExnGetDiskPerformance },
+    { IOCTL_DISK_PERFORMANCE_OFF,       ExnEndDiskPerformance },
     { IOCTL_VOLUME_IS_PARTITION,        IsPartition },
     { IOCTL_MOUNTDEV_QUERY_STABLE_GUID, QueryStableGuid },
     { 0, NULL }

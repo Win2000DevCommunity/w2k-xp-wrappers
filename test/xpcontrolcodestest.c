@@ -14,7 +14,11 @@
                   LENGTH_INFO, _GET_PARTITION_INFO_EX, _GET_DRIVE_LAYOUT_EX and
                   the smaller ones, against the older codes and the disk's own
                   first sector, with every size of buffer
-    /volume       every volume with a drive letter on a fixed disk
+    /volume       every volume with a drive letter on a fixed disk, but for those
+                  of the Logical Disk Manager
+    /dynamic      every volume on dynamic disks, if there are any; "/dynamic fill"
+                  overwrites those without a file system first
+                  (xpcontrolcodestest_dynamic.c)
     /hotplug      the two hot-plug codes, for disks, a CD-ROM drive and a volume
     /cdrom        the first CD-ROM drive, with a data disc in it
                   (xpcontrolcodestest_cdrom.c)
@@ -358,8 +362,9 @@ static void TestDisks(void)
 ---------------------------------------------------------------------------*/
 static void TestVolumes(void)
 {
-    DWORD drives = GetLogicalDrives(), letter, found = 0, extents[8];
+    DWORD drives = GetLogicalDrives(), letter, found = 0, dynamic = 0, extents[8];
     static char prefix[] = "volume-X-";
+    static WCHAR device[300];
     BYTE guid[16];
     LONGLONG length;
     for (letter = 2; letter < 26; letter++) {
@@ -367,6 +372,7 @@ static void TestVolumes(void)
         HANDLE volume;
         root[0] = name[4] = (WCHAR)('A' + letter);
         if ((drives & (1u << letter)) == 0 || GetDriveTypeW(root) != DRIVE_FIXED_) continue;
+        if (IsDynamicVolume(name + 4, device, 300)) { dynamic++; continue; }
         volume = CreateFileW(name, GENERIC_READ_ | GENERIC_WRITE_, SHARE_READ_WRITE_, NULL, OPEN_EXISTING_, 0, NULL);
         if (volume == INVALID_HANDLE_VALUE_) { Info("volume-not-opened", GetLastError()); continue; }
         found++;
@@ -383,7 +389,7 @@ static void TestVolumes(void)
         CloseHandle(volume);
     }
     g_prefix = "";
-    Check(found != 0, "volumes", found);
+    Check(found + dynamic != 0, "volumes", found);
 }
 
 /*---------------------------------------------------------------------------
@@ -438,13 +444,19 @@ static void TestHotplugDevices(void)
         { L"\\\\.\\PhysicalDrive0", "disk0-", FALSE }, { L"\\\\.\\PhysicalDrive1", "disk1-", TRUE }, { L"\\\\.\\CdRom0", "cdrom0-", TRUE },
         { L"\\\\.\\C:", "volume-C-", FALSE },
     };
+    static WCHAR target[300];
     DWORD index, found = 0;
     for (index = 0; index < sizeof(kDevices) / sizeof(kDevices[0]); index++) {
         HANDLE device = CreateFileW(kDevices[index].Name, GENERIC_READ_ | GENERIC_WRITE_, SHARE_READ_WRITE_, NULL, OPEN_EXISTING_, 0, NULL);
         g_prefix = kDevices[index].Prefix;
         if (device == INVALID_HANDLE_VALUE_) { Info("not-opened", GetLastError()); continue; }
         found++;
-        TestHotplug(device, kDevices[index].MaySet);
+        if (IsDynamicVolume(kDevices[index].Name + 4, target, 300)) {       /* may be on several disks: no answer */
+            HOTPLUG information;
+            Same("hotplug-info-dynamic", Ask(device, STORAGE_GET_HOTPLUG_INFO, NULL, 0, &information, sizeof(information), NULL), ERROR_INVALID_PARAMETER_);
+        } else {
+            TestHotplug(device, kDevices[index].MaySet);
+        }
         CloseHandle(device);
     }
     g_prefix = "";
@@ -464,15 +476,16 @@ static void WithScratchDisk(const WCHAR *value, void (*part)(DWORD number), BOOL
 void __stdcall start(void)
 {
     const WCHAR *writeDisk = SwitchValue(L"/write"), *mountDisk = SwitchValue(L"/mount"), *appearDisk = SwitchValue(L"/appear"),
-                *ataDisk = SwitchValue(L"/ata"), *stressSeconds = SwitchValue(L"/stress");
+                *ataDisk = SwitchValue(L"/ata"), *stressSeconds = SwitchValue(L"/stress"), *dynamic = SwitchValue(L"/dynamic");
     DWORD seconds = 0;
     BOOL isNamed = writeDisk != NULL || mountDisk != NULL || appearDisk != NULL || ataDisk != NULL || stressSeconds != NULL ||
                    SwitchValue(L"/disk") != NULL || SwitchValue(L"/volume") != NULL || SwitchValue(L"/hotplug") != NULL ||
                    SwitchValue(L"/cdrom") != NULL || SwitchValue(L"/usb") != NULL || SwitchValue(L"/security") != NULL ||
-                   SwitchValue(L"/network") != NULL;
+                   SwitchValue(L"/network") != NULL || dynamic != NULL;
     SetErrorMode(0x8001);                               /* no "insert a disk" boxes */
     if (!isNamed || SwitchValue(L"/disk") != NULL) TestDisks();
     if (!isNamed || SwitchValue(L"/volume") != NULL) TestVolumes();
+    if (!isNamed || dynamic != NULL) TestDynamicVolumes(dynamic != NULL && dynamic[0] == ' ' && dynamic[1] == 'f');
     if (!isNamed || SwitchValue(L"/hotplug") != NULL) TestHotplugDevices();
     if (!isNamed || SwitchValue(L"/cdrom") != NULL) TestCdRom();
     if (!isNamed || SwitchValue(L"/usb") != NULL) TestUsb();

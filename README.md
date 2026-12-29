@@ -61,9 +61,9 @@ below and `HANDOFF/STATUS.md` give the details and the test runs):
   (the processor's load in percent), the events of starting processes, the event consumers,
   the programs that show objects and events of their own (the .NET Framework, WCF, ASP.NET),
   `wmic.exe` and the newer scripting objects ("Windows XP's WMI" below). Windows XP's
-  **device control codes** for disks, partitions, volumes, CD-ROM drives, IDE channels and
-  USB hubs (DEFERRED_LOWLEVEL.md A33), and its **event tracing**, for programs and for
-  drivers (A24, B5).
+  **device control codes** for disks, partitions, volumes (also those on dynamic disks),
+  CD-ROM drives, IDE channels and USB hubs (DEFERRED_LOWLEVEL.md A33), and its **event
+  tracing**, for programs and for drivers (A24, B5).
 - **A faster start.** At every start Windows 2000 waits for things Windows XP does not wait
   for: about five seconds per IDE channel for a second drive that is not there, then at the
   logon for the network's address, for slow services, for the sound card and -- with Office
@@ -1918,8 +1918,10 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 for Windows 2000's drivers, exntos_ctlcodes.c with
                                 exntos_diskcodes.c, exntos_classcodes.c, exntos_cdromcodes.c,
                                 exntos_aacscodes.c, exntos_mountcodes.c, exntos_atacodes.c,
-                                exntos_usbcodes.c, exntos_ipcodes.c, exntos_securitycodes.c;
-                                the brightness of a notebook's panel, exntos_brightness.c;
+                                exntos_usbcodes.c, exntos_ipcodes.c, exntos_securitycodes.c,
+                                exntos_dynamicdisks.c (exntos_ldm.c reads what dynamic disks say
+                                about their volumes); the brightness of a notebook's panel,
+                                exntos_brightness.c;
                                 event tracing and WMI for drivers,
                                 exntos_trace.c, exntos_wmiquery.c; what Windows XP's drivers tell
                                 WMI and Windows 2000's do not: a disk's health, exntos_diskwmi.c,
@@ -2097,10 +2099,12 @@ simplest option). An application uses the shimmed functions either by resolving 
   test/xpcontrolcodestest.c,    on-target test of Windows XP's device control codes (XPCODES.EXE,
   test/xpcontrolcodestest.h,      on Windows XP and on Windows 2000 + ExWrapper): "/disk",
   test/xpcontrolcodestest_*.c     "/volume", "/hotplug", "/cdrom", "/mount", "/ata", "/usb", "/network",
-                                "/security"; "/write DISK", "/appear DISK" and the DISK behind "/mount" and "/ata" are for a disk
+                                "/security", "/dynamic" for volumes on dynamic disks; "/write DISK",
+                                "/appear DISK" and the DISK behind "/mount" and "/ata" are for a disk
                                 nobody needs, "/stress SECONDS" asks everything at once; the
                                 partition table code on the build host is
-                                test/host/exntos_partition_hosttest.py
+                                test/host/exntos_partition_hosttest.py, the dynamic disks' database
+                                test/host/exntos_ldm_hosttest.py
   test/xppaneltest.c,           on-target test of the brightness of a notebook's panel (XPPANEL.EXE,
   test/xppaneltest.h,             on Windows XP and on Windows 2000 + ExWrapper): \\.\LCD and its three
   test/xppaneltest_display.c,     codes, against the panel itself (XPPNLK.SYS asks it); "install",

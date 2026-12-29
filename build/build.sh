@@ -1176,7 +1176,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_partitionex exntos_biosdisks exntos_ctlcodes exntos_diskcodes \
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
               exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi exntos_ndiswmi \
-              exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_brightness"
+              exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_brightness exntos_ldm exntos_dynamicdisks"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1277,6 +1277,7 @@ PES="$PES xptracetest.sys xptracetest.exe"
 XPCODES_OBJECTS=
 for part in xpcontrolcodestest xpcontrolcodestest_cdrom xpcontrolcodestest_mount xpcontrolcodestest_ata \
             xpcontrolcodestest_usb xpcontrolcodestest_security xpcontrolcodestest_network \
+            xpcontrolcodestest_dynamic \
             xpcontrolcodestest_write xpcontrolcodestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPCODES_OBJECTS="$XPCODES_OBJECTS $part.obj"

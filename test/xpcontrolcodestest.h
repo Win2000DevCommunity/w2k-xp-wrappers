@@ -153,6 +153,12 @@ extern DWORD g_disk;
 BOOL IsScratchDisk(HANDLE disk);
 void SetEntry(PARTITION_EX *entry, LONGLONG start, LONGLONG length, BYTE type, DWORD hiddenSectors);
 void TestWriting(DWORD number);
+/* xpcontrolcodestest_dynamic.c: the volumes on dynamic disks; `mayFill`: a pattern over
+   those without a file system */
+void TestDynamicVolumes(BOOL mayFill);
+BOOL IsDynamicVolume(const WCHAR *dosName, WCHAR *device, DWORD deviceCharacters);
+HANDLE OpenDynamicVolume(DWORD number);
+BOOL IsDynamicVolumeRight(HANDLE volume);
 /* xpcontrolcodestest_cdrom.c: the first CD-ROM drive, with a data disc in it */
 void TestCdRom(void);
 HANDLE OpenCdRomItself(void);                   /* past any file system */

@@ -1936,6 +1936,7 @@ XP's). A driver that is loaded later -- for a drive plugged in -- is served as s
 | disk.sys, partitions | IOCTL_DISK_GET_DRIVE_GEOMETRY_EX (with the disk's signature or checksum and what the BIOS said, `exntos_biosdisks.c`), _GET_LENGTH_INFO, _GET / _SET_PARTITION_INFO_EX, _GET / _SET_DRIVE_LAYOUT_EX, _CREATE_DISK, _UPDATE_PROPERTIES, _GET_WRITE_CACHE_STATE; a disk whose layout is set tells the programs that watch it (GUID_IO_DISK_LAYOUT_CHANGE) | `exntos_diskcodes.c` |
 | disk.sys | IOCTL_STORAGE_PREDICT_FAILURE, a code of both systems, with the disk's SMART values also while the disk is well (Windows 2000's driver returned what was in the kernel's memory; A34) | `exntos_diskwmi.c` |
 | partmgr.sys, ftdisk.sys | IOCTL_DISK_PERFORMANCE_OFF, IOCTL_PARTMGR_CHECK_UNCLAIMED_PARTITIONS under Windows XP's number, _QUERY_DISK_SIGNATURE, IOCTL_VOLUME_IS_PARTITION, IOCTL_MOUNTDEV_QUERY_STABLE_GUID, and the disk codes above for a volume of several partitions | `exntos_diskcodes.c` |
+| dmio.sys (the volumes on dynamic disks) | the disk codes above for a volume -- _GET_LENGTH_INFO, _GET / _SET_PARTITION_INFO_EX, _GET_DRIVE_LAYOUT_EX, _PERFORMANCE, _PERFORMANCE_OFF -- and IOCTL_MOUNTDEV_QUERY_STABLE_GUID, IOCTL_VOLUME_QUERY_VOLUME_NUMBER, _QUERY_FAILOVER_SET, _LOGICAL_TO_PHYSICAL, _PHYSICAL_TO_LOGICAL, _IS_PARTITION, _GET_GPT_ATTRIBUTES, _READ_PLEX | `exntos_dynamicdisks.c`, `exntos_ldm.c` |
 | disk.sys, cdrom.sys, sfloppy.sys | IOCTL_STORAGE_GET_HOTPLUG_INFO, _SET_HOTPLUG_INFO, with Windows XP's removal policy computed from Windows 2000's device tree | `exntos_classcodes.c` |
 | cdrom.sys | the disk drivers' codes for a disc, IOCTL_CDROM_GET_CONFIGURATION, _SET_SPEED (SET CD SPEED and SET STREAMING), _GET_INQUIRY_DATA, _EXCLUSIVE_ACCESS (a gate in front of the driver's reads, writes and closes), the 13 AACS codes | `exntos_cdromcodes.c`, `exntos_aacscodes.c` |
 | mountmgr.sys | IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATH and _PATHS: every letter and folder a volume is reached under, through any number of volumes mounted on each other; ExKernel's GetVolumePathNamesForVolumeName asks it, as Windows XP's kernel32 does | `exntos_mountcodes.c` |
@@ -1963,6 +1964,18 @@ drive was when Windows started). As long as no program passes a command through,
 once. In Safe Mode nothing is bound. Two things are better than on Windows XP, which sends a drive as many sectors at a time
 as for WRITE MULTIPLE whatever the command, so that WRITE SECTORS of three sectors or more goes wrong there, and which lets a
 DMA command for a drive without DMA run into its time limit.
+
+**Dynamic disks** (2026-12-29). On a dynamic disk the volumes are the Logical Disk Manager's: dmio.sys shows each as a
+device, and no program knows beforehand whether a volume is one of these. Windows 2000's dmio.sys answers every code of the
+table with "invalid parameter", so that a program that asks a volume for its size in bytes fails on such a disk alone. The
+answers come from two places. What the driver knows by an older code (size, type, identifier, the disks and places of the
+pieces, the partition table for the volume Windows starts from) is asked there. Where a byte of a volume lies -- for each
+copy of a mirrored volume, between the stripes of a striped one, past the parity of a RAID-5 one -- and which disks belong
+together the driver keeps to itself, but the disks say it: every dynamic disk carries the description of its whole disk
+group in its last megabyte (PRIVHEAD, TOCBLOCK, VMDB, VBLK; big-endian). `exntos_ldm.c` reads it, as something that comes
+from a disk: every field is looked at only within its record, a damaged database gives no answer and nothing worse. A volume
+has an entry in the partition table only when it was a partition before the disk became a dynamic one, or Windows starts
+from it: Windows XP finds it by the place and the size of the volume's piece, and so does this.
 
 **The brightness of a notebook's panel** (2026-12-29). Windows XP SP1 keeps two levels for the panel, one for mains power
 and one for battery power, sets the one that belongs to the power the machine runs on, and lets programs see and choose
@@ -2022,6 +2035,8 @@ machine is the same (2026-12-28, Windows XP SP3 / Windows 2000 SP4 with Update R
 | /usb, with a hub on a hub and a mouse whose port is cycled | 170 of 170 | 170 of 170 |
 | /security, each code against advapi32's functions | 59 of 59 | 59 of 59 |
 | /network, 63 notifications withdrawn in another order, one by two threads, and while routes and addresses change | 43 of 43 | 43 of 43 |
+| /dynamic: a disk group made by Windows XP's diskpart (simple, spanned, striped), every place compared with what is on the disks; Windows 2000 took the same disks over with its Disk Management | 255 of 255 | 255 of 255 |
+| /dynamic, the same with the disk Windows starts from made a dynamic one | 309 of 309 | 309 of 309 |
 | XPPANEL: the levels, the registry, 22 changes of the power, the panel turned off and on | 68 of 68 | 68 of 68 |
 | XPPANEL restarted: the level kept is in force before a program asks, on mains power and on battery power | 9 of 9 | 9 of 9 |
 | XPPANEL stress: six programs, the power and the panel's own switch at once for a minute | 9 of 9 | 9 of 9 |
@@ -2030,7 +2045,10 @@ machine is the same (2026-12-28, Windows XP SP3 / Windows 2000 SP4 with Update R
 is written through the pass-through -- no wrong answer. All parts pass with the kernel's special pool guarding every
 allocation of one size class after the other (PoolTag 20, 40, 60), which is how a block written past its end was found and
 repaired; and on two processors. `test/host/exntos_partition_hosttest.py` runs the partition code on the build host
-against disk images made for the purpose: 7437 checks. The kernel exports are called by XPKTEST.EXE's third driver
+against disk images made for the purpose: 7437 checks. `test/host/exntos_ldm_hosttest.py` runs the reader of the dynamic
+disks' database on disk groups made by chance, whole and damaged, and compares every translation of an address with Windows
+XP's dmio.sys itself in the CPU emulator -- mirrors and RAID-5 volumes, too, which neither Windows 2000 Professional nor
+Windows XP Professional can make. The kernel exports are called by XPKTEST.EXE's third driver
 (`test/xpkexportstest3_driver.c`), with `/disk N` on a disk that may be written: 83 checks, the same on both.
 
 **Two things the tests met that are Windows 2000's own**, seen without ExWrapper too: (1) Its driver for the RTL8139

@@ -129,6 +129,7 @@ HalDispatchTable DATA
 MmIsAddressValid@4
 IoVolumeDeviceToDosName@8
 IoGetRelatedDeviceObject@4
+IoGetConfigurationInformation@0
 IoAllocateIrp@8
 IoQueueThreadIrp@4
 @IofCallDriver@8
@@ -144,6 +145,7 @@ KeQueryTimeIncrement@0
 ZwOpenThreadToken@16
 _alldiv
 _aulldiv
+_aullrem
 ; The video port's buffers, DMA adapters and registry flush
 ; (exntos_videoprt.c).
 IoAllocateMdl@20

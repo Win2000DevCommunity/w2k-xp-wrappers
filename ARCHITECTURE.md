@@ -969,7 +969,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                               driver's exntos_hidclass.c, ...; Windows XP's device
                               control codes, exntos_ctlcodes.c (how a request reaches its
                               handler) and a file for each kind of device, a
-                              notebook's panel among them, exntos_brightness.c;
+                              notebook's panel among them, exntos_brightness.c, and
+                              dynamic disks, exntos_dynamicdisks.c (their database is
+                              read by exntos_ldm.c);
                               exntos_codecheck.c, which
                               finds routines and offsets in the running system's code)
   modules/exwbem/             wbem\ExWbem.dll — WMI's locator, Windows XP's proxy of a namespace

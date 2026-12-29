@@ -119,6 +119,17 @@ static DWORD WINAPI AskMountManager(LPVOID context)
     return 0;
 }
 
+/* A volume on dynamic disks, when there are so many. */
+static DWORD WINAPI AskDynamicVolume(LPVOID context)
+{
+    WORKER *worker = (WORKER *)context;
+    HANDLE volume = OpenDynamicVolume(worker->Argument);
+    if (volume == INVALID_HANDLE_VALUE_) return 0;
+    while (GoesOn(worker)) Expect(worker, IsDynamicVolumeRight(volume), 1);
+    CloseHandle(volume);
+    return 0;
+}
+
 /* Asks the CD-ROM drive, and locks it now and then. */
 static DWORD WINAPI AskCdRom(LPVOID context)
 {
@@ -329,6 +340,8 @@ static WORKER g_workers[] = {
     { "disk-codes",     AskDisk, 0 },
     { "disk-codes-2",   AskDisk, 0 },
     { "mount-manager",  AskMountManager, 0 },
+    { "dynamic-volume", AskDynamicVolume, 0 },
+    { "dynamic-volume-2", AskDynamicVolume, 1 },
     { "cdrom-codes",    AskCdRom, 0 },
     { "cdrom-reads",    ReadCdRom, 0 },
     { "ata",            PassToDisk, 0 },

@@ -113,6 +113,7 @@ static SERVED_DRIVER g_servedDrivers[] = {
     { "sfloppy.sys",  L"\\Driver\\Sfloppy",  g_exnClassDriverCodes,      TRUE },
     { "partmgr.sys",  L"\\Driver\\PartMgr",  g_exnPartitionManagerCodes },
     { "ftdisk.sys",   L"\\Driver\\Ftdisk",   g_exnVolumeManagerCodes },
+    { "dmio.sys",     L"\\Driver\\dmio",     g_exnDynamicDiskCodes },
     { "mountmgr.sys", L"\\Driver\\MountMgr", g_exnMountManagerCodes },
     { "atapi.sys",    L"\\Driver\\atapi",    g_exnAtaControlCodes,       FALSE, NULL, FUNCTION_BIT(IRP_MJ_PNP), ExnForgetAtaDrive },
     { "usbhub.sys",   L"\\Driver\\usbhub",   g_exnUsbHubControlCodes },

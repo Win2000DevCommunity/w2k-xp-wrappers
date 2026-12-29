@@ -38,6 +38,7 @@ typedef struct _EXN_CONTROL_CODE {
 extern const EXN_CONTROL_CODE g_exnDiskControlCodes[];          /* exntos_diskcodes.c: disk.sys    */
 extern const EXN_CONTROL_CODE g_exnPartitionManagerCodes[];     /*                     partmgr.sys */
 extern const EXN_CONTROL_CODE g_exnVolumeManagerCodes[];        /*                     ftdisk.sys  */
+extern const EXN_CONTROL_CODE g_exnDynamicDiskCodes[];          /* exntos_dynamicdisks.c: dmio.sys */
 extern const EXN_CONTROL_CODE g_exnCdRomControlCodes[];         /* exntos_cdromcodes.c: cdrom.sys  */
 extern const EXN_CONTROL_CODE g_exnMountManagerCodes[];         /* exntos_mountcodes.c: mountmgr.sys */
 extern const EXN_CONTROL_CODE g_exnAtaControlCodes[];           /* exntos_atacodes.c: atapi.sys    */
@@ -67,6 +68,11 @@ void     ExnExtendDiskWmi(PVOID driverObject);                                  
    SMART values. */
 #define IOCTL_STORAGE_PREDICT_FAILURE   0x002D1100UL
 NTSTATUS ExnPredictDiskFailure(EXN_CONTROL_REQUEST *request);
+
+/* The counters of a volume or a disk, for the lists of the two volume managers and the
+   partition manager (exntos_diskcodes.c). */
+NTSTATUS ExnGetDiskPerformance(EXN_CONTROL_REQUEST *request);
+NTSTATUS ExnEndDiskPerformance(EXN_CONTROL_REQUEST *request);
 
 /* The codes every class driver answers (exntos_classcodes.c), for the lists of
    disk.sys, cdrom.sys and sfloppy.sys. */
