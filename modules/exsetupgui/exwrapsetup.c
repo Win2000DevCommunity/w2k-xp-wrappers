@@ -6196,7 +6196,7 @@ static void RemovePrintEnvironmentX64(void)
 #define CSIDL_PROGRAM_FILES_COMMON 0x002B      /* <Program Files>\Common Files   */
 #define LOAD_LIBRARY_AS_DATAFILE   0x00000002
 #define INF_STYLE_WIN4             0x00000002
-#define PROGRAM_SET_MAX_FILES      64          /* the largest set, xpwmi\, has 54  */
+#define PROGRAM_SET_MAX_FILES      128         /* each set's own list is checked against it (SET_FITS) */
 #define PROGRAM_SET_MAX_FOLDERS    8
 #define PROGRAM_TEXT_CHARS         260         /* a shortcut's name or tip       */
 #define RECORD_NAME_CHARS          48          /* a value name of the record     */
@@ -6212,6 +6212,10 @@ __declspec(dllimport) BOOL   WINAPI SetupFindFirstLineW(HINF inf, LPCWSTR sectio
 __declspec(dllimport) BOOL   WINAPI SetupGetStringFieldW(INFCONTEXT *line, DWORD field, LPWSTR buffer,
                                                         DWORD capacity, DWORD *needed);
 __declspec(dllimport) VOID   WINAPI SetupCloseInfFile(HINF inf);
+
+/* A set with more files than the record has room for would leave the last ones behind at the
+   uninstall: such a list is no program. */
+#define SET_FITS(files) _Static_assert((files) <= PROGRAM_SET_MAX_FILES, "the install record has no room for all files of the set")
 
 typedef struct _PROGRAM_SET {
     const char  *RecordPrefix;                 /* of its entries in the install record */
@@ -6613,6 +6617,7 @@ static const TABLETPC_FILE kTabletPcFiles[] = {
     { L"inkball.chm", TABLETPC_IN_HELP,       FALSE, TABLETPC_NOT_REGISTERED },
 };
 #define TABLETPC_FILE_COUNT  (sizeof(kTabletPcFiles) / sizeof(kTabletPcFiles[0]))
+SET_FITS(TABLETPC_FILE_COUNT);
 #define TABLETPC_INK_OBJECTS 0                 /* kTabletPcFiles: InkObj.dll     */
 #define TABLETPC_PEN_SERVER  2                 /*                 wisptis.exe    */
 #define TABLETPC_GAME        3                 /*                 inkball.exe    */
@@ -6905,6 +6910,7 @@ static const XP_PROGRAM_FILE kXpProgramFiles[] = {
     { L"shvl.chm",     XP_PROGRAM_IN_HELP,        FALSE },
 };
 #define XP_PROGRAM_FILE_COUNT (sizeof(kXpProgramFiles) / sizeof(kXpProgramFiles[0]))
+SET_FITS(XP_PROGRAM_FILE_COUNT);
 
 static const WCHAR kMsConfigProgram[]    = L"msconfig.exe";
 static const WCHAR kGamingZoneClient[]   = L"zClientm.exe";      /* a COM server program */
@@ -7357,6 +7363,7 @@ static const struct { const WCHAR *Name; XP_WMI_FOLDER Folder; } kXpWmiFiles[] =
     { L"wmiclivalueformat.xsl", WITH_WINDOWS_OWN }, { L"xml.xsl", WITH_WINDOWS_OWN },
 };
 #define XP_WMI_FILE_COUNT (sizeof(kXpWmiFiles) / sizeof(kXpWmiFiles[0]))
+SET_FITS(XP_WMI_CLASS_FILE_COUNT + XP_WMI_FILE_COUNT);
 
 typedef struct _XP_WMI_PROVIDER {
     const WCHAR *Name;           /* the provider's in its class file, and the COM class's here */
