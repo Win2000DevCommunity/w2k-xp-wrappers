@@ -75,6 +75,9 @@ Function Ask(query)
   Set Ask = services.ExecQuery(query, "WQL", wbemFlagReturnImmediately + wbemFlagForwardOnly)
 End Function
 
+' The parts of the test catch their errors themselves ("On Error Resume Next" does not reach into the procedures
+' that are called): an error in one of these counting functions ends it, and the part that asked sees it.
+
 ' How many objects the other computer answers a query with.
 Function CountOf(query)
   Dim answer, count
@@ -97,6 +100,7 @@ End Function
 
 Sub TestQueries()
   Dim question, className, beginning, expected, count, all, answer, wrong, repetition, beginningSo, others
+  On Error Resume Next
   For Each question In Array("Win32_Service s", "Win32_Service w", "Win32_Process s", "Win32_SystemDriver p", _
                              "Win32_Environment p", "Win32_Group a")
     className = Split(question)(0)
@@ -138,6 +142,7 @@ End Sub
 
 Sub TestObjects()
   Dim answer
+  On Error Resume Next
   Set answer = services.Get("Win32_Service.Name=""lanmanserver""")
   Check Err.Number = 0 And answer.State = "Running", "an-object-by-its-path", Hex(Err.Number)
   Err.Clear
@@ -151,6 +156,7 @@ End Sub
 ' A program is started there; the event of it is asked for with LIKE.
 Sub TestMethodAndEvent()
   Dim events, processId, result, created
+  On Error Resume Next
   Set events = services.ExecNotificationQuery("SELECT * FROM __InstanceCreationEvent WITHIN 2 WHERE " & _
                                               "TargetInstance ISA 'Win32_Process' AND TargetInstance.Name LIKE 'not%'")
   NoError "a-query-for-events-with-like"
@@ -177,6 +183,7 @@ End Sub
 ' The other computer calls back.
 Sub TestAsynchronousQuery()
   Dim sink, started, expected
+  On Error Resume Next
   Set sink = WScript.CreateObject("WbemScripting.SWbemSink", "Asynchronous_")
   asyncObjects = 0
   asyncResult = ""

@@ -2503,7 +2503,7 @@ Restore, Group Policy's result sets, the connection sharing and terminal server 
 | /services, 13 services that obey, fail, die, need what is not there or cannot log on; 300 starts and stops, with a listener and beside one that hangs | 321 of 321 | 321 of 321 |
 | the scripting objects (`test/xpwmiscripttest.vbs`) | 95 of 95 | 95 of 95 |
 | the command wmic (`test/xpwmicommandtest.vbs`): twelve output formats, 66 aliases with the number of objects each is to find, wrong input, a pipe, many at the same time | 98 of 98 | 98 of 98; asked of a plain Windows 2000 on the network: 98 of 98 |
-| another computer (`test/xpwmiremotetest.vbs`), two machines on one network cable | 20 of 20 asking Windows 2000 with ExWrapper (no asynchronous answers, see above) | 21 of 21 asked by a plain Windows 2000; 19 of 19 asking one |
+| another computer (`test/xpwmiremotetest.vbs`), two machines on one network cable | 19 of 19 asking Windows 2000 with ExWrapper (no asynchronous answers, see above) | 21 of 21 asked by a plain Windows 2000; 19 of 19 asking one, which has no Win32_PingStatus |
 
 /stress: eight threads ask and call, two ask for the drivers' data and one listens, all at once, while the provider hosts
 are ended under them -- every request comes back, and one in twenty-five with an error, because its host has been ended a
@@ -5252,6 +5252,7 @@ never more than the one winmgmt.exe that is the service.
 | Machine | At once | Result |
 |---|---|---|
 | Office 2010 with every component, .NET Framework 3.5 SP1 and 4.0, 768 MB | all 61 programs: 81 processes, 614 threads, 66 windows; two rounds | 68 of 68 |
+| Office 2010 on a new Windows 2000 with nothing but ExWrapper (B50), 768 MB | all 62 programs: 82 processes, 582 threads, 69 windows; two rounds | 69 of 69 |
 | without Office, 512 MB | each of the 44 programs twice: 96 processes, 97 windows; three rounds | 52 of 52 |
 | the same with Google Chrome 49 and two Mypal | 48 programs: 74 processes, 590 threads; two rounds | 55 of 55 |
 
@@ -5260,6 +5261,12 @@ kilobytes and some fifty handles of difference, not more with more rounds).
 
 For whoever repeats it:
 * Three-dimensional Pinball draws as fast as it can with a higher priority than others: `/without Pinball`.
+* Windows 2000's Pinball does not end while it is not in front and a message waits for its second, hidden window. The machine's memory
+  showed it: the thread was to quit, but Windows says so only when no message is left, and there were eleven, sent to all windows by
+  others; Pinball asks for those of its big window alone (`GetMessage` with its handle) until it is in front again. A user who
+  clicks its cross brings it there. The test does so, too, from the second click on.
+* The first program of a new Office asks "Welcome to Microsoft Office 2010" and waits for the answer. `ShownOptIn` = 1 below
+  `HKCU\Software\Microsoft\Office\14.0\Common\General` is one (`diagnostics/OFFCHECK.src.bat` writes it).
 * A browser with two tabs open asks before it closes, and a click on the cross of that question means no: the test's
   browsers have profiles that do not ask (`browser.tabs.warnOnClose`).
 * With 512 MB the browsers and the 45 other programs reach the limit of the paging file; Windows makes it larger meanwhile,
@@ -5421,7 +5428,9 @@ has just been installed, a restart (or `net stop msiserver`) between.
 
 **Tests.** `test/versiontest.c`, package-*: what a package reads in VersionNT, WindowsBuild and ServicePackLevel is what the
 program sees, 500 / 2195 / 4 without an entry and 501 / 2600 / 3 with one. `test/host/exversion_hosttest.py` (109908 checks) holds the module to
-it, and its neighbours in the system directory to the version that runs.
+it, and its neighbours in the system directory to the version that runs. The .NET Framework 3.0 ends with 0 again. Office 2010 uses the
+same engine, so all of it once more, with an entry for msiexec.exe and without: the installation on a new Windows 2000 (0), fourteen components
+taken away (3010: a restart is due), added again (0), the whole repaired (3010).
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

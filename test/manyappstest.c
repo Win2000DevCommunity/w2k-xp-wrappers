@@ -114,6 +114,8 @@ typedef BOOL (CALLBACK *WINDOW_ENUMERATOR)(HWND, LPARAM);
 #define WM_CLOSE_                   0x0010
 #define WM_SYSCOMMAND_              0x0112
 #define SC_CLOSE_                   0xF060
+#define SPI_GETFOREGROUNDLOCKTIMEOUT_ 0x2000
+#define SPI_SETFOREGROUNDLOCKTIMEOUT_ 0x2001
 #define WM_COMMAND_                 0x0111
 #define DM_GETDEFID_                0x0400
 #define DC_HASDEFID_                0x534B
@@ -211,6 +213,8 @@ __declspec(dllimport) int     WINAPI GetWindowTextW(HWND, LPWSTR, int);
 __declspec(dllimport) HWND    WINAPI GetDlgItem(HWND, int);
 __declspec(dllimport) BOOL    WINAPI GetProcessTimes(HANDLE, FILETIME *, FILETIME *, FILETIME *, FILETIME *);
 __declspec(dllimport) BOOL    WINAPI PostMessageW(HWND, UINT, WPARAM, LPARAM);
+__declspec(dllimport) BOOL    WINAPI SetForegroundWindow(HWND);
+__declspec(dllimport) BOOL    WINAPI SystemParametersInfoW(UINT, UINT, PVOID, UINT);
 __declspec(dllimport) LRESULT WINAPI SendMessageTimeoutW(HWND, UINT, WPARAM, LPARAM, UINT, UINT, ULONG_PTR *);
 __declspec(dllimport) HWND    WINAPI CreateWindowExW(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HANDLE, HANDLE, PVOID);
 __declspec(dllimport) BOOL    WINAPI DestroyWindow(HWND);
@@ -838,9 +842,16 @@ static int ButtonFor(HWND box, ULONG answer)
 
 /* A click on the cross in the title, as Windows passes it on: Character Map, for one, answers that
    and not WM_CLOSE alone. A window without a title may do nothing for it: every third time the
-   other way. */
+   other way.
+
+   The first time the window stays where it is, like those of a group the task bar closes; after that
+   the click brings it to the front, as a user's does. Windows' own Pinball needs that: while it is not
+   in front, it asks only for the messages of its big window. One that somebody has sent to all windows
+   then waits for its second, hidden window, and as long as a message waits, Windows does not tell the
+   program that it is to end. */
 static void ClickCross(HWND window, ULONG attempt)
 {
+    if (attempt != 0) SetForegroundWindow(window);
     if (attempt % 3 != 2) PostMessageW(window, WM_SYSCOMMAND_, SC_CLOSE_, 0);
     else PostMessageW(window, WM_CLOSE_, 0, 0);
 }
@@ -1114,6 +1125,22 @@ static void ReportLeftOver(void)
     Report("INFO", count != 0 ? "processes-that-stay" : "no-process-stays", detail);
 }
 
+/* Windows lets only the program in front bring another one there. This one, started a moment ago, is still
+   allowed to lift that for a while (until the end of the session, if it does not come to its own end). */
+static DWORD g_foregroundLockMs;
+static BOOL  g_foregroundLockIsLifted;
+
+static void LiftForegroundLock(void)
+{
+    g_foregroundLockIsLifted = SystemParametersInfoW(SPI_GETFOREGROUNDLOCKTIMEOUT_, 0, &g_foregroundLockMs, 0) &&
+                               SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT_, 0, NULL, 0);
+}
+
+static void RestoreForegroundLock(void)
+{
+    if (g_foregroundLockIsLifted) SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT_, 0, (PVOID)(ULONG_PTR)g_foregroundLockMs, 0);
+}
+
 static void PrintResult(void)
 {
     char line[80];
@@ -1152,6 +1179,7 @@ void start(void)
     Measure(&usage);
     ReportUsage("before", &usage);
 
+    LiftForegroundLock();
     StartEveryProgram(copies);
     WatchUntilSettled(g_windowWaitMs + SILENT_AT_MOST_MS);
     Measure(&usage);
@@ -1178,6 +1206,7 @@ void start(void)
     ReportPrograms();
     CheckGivenBack(&firstClosed, &lastClosed);
     CheckDesktop("afterwards");
+    RestoreForegroundLock();
     CoUninitialize();
     PrintResult();
     ExitProcess((UINT)g_failed);
