@@ -26,6 +26,15 @@
           from everybody for a program that does not -- this one goes there as well.
         - CancelAsyncCall names the program's sink; ExwbemCancelLikeQueries names to the
           service what that has.
+
+  IN THE SERVICE ITSELF
+  ---------------------
+  A query with LIKE from another computer arrives there as it was written (exwbem_calls.c),
+  and the same enumerator and the same sink are made in the service. The program's sink is a
+  proxy then, and the service's core does with it what it does with each: it sets the
+  security of its calls (IClientSecurity), lowers it when the program does not let it in, and
+  asks for a second stub that tells it whether the program is still there
+  (IWbemCreateSecondaryStub). So the sink in front has both, too, and passes them on.
 ===========================================================================*/
 #include "exwbem_query.h"
 
@@ -67,6 +76,7 @@ __declspec(dllimport) HRESULT WINAPI CoGetInterfaceAndReleaseStream(PVOID stream
 
 static const EXWMI_GUID kIidEnumerator =      { 0x027947E1, 0xD731, 0x11CE, { 0xA3, 0x57, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 } };
 static const EXWMI_GUID kIidObjectSink =      EXWMI_IID_WBEM_OBJECT_SINK;
+static const EXWMI_GUID kIidSecondaryStub =   { 0x6468FE15, 0x412D, 0x11D3, { 0xB3, 0x50, 0x00, 0x10, 0x4B, 0xCC, 0x4B, 0x4A } };
 static const EXWMI_GUID kIidClientSecurity =  { 0x0000013D, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
 static const EXWMI_GUID kClsidUnsecuredApartment = { 0x49BD2028, 0x1523, 0x11D1, { 0xAD, 0x79, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } };
 static const EXWMI_GUID kIidUnsecuredApartment =   { 0x1CFABA8C, 0x1523, 0x11D1, { 0xAD, 0x79, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } };
@@ -88,6 +98,67 @@ typedef struct {
     HRESULT (WINAPI *CopyProxy)(CLIENT_SECURITY *self, PVOID proxy, PVOID *copy);
 } CLIENT_SECURITY_METHODS;
 struct _CLIENT_SECURITY { const CLIENT_SECURITY_METHODS *Methods; };
+
+/* The security of an object in front of a proxy: it is the proxy's. */
+typedef struct _FRONT_SECURITY {
+    CLIENT_SECURITY Security;
+    COM_UNKNOWN    *Front;                      /* the object in front, which has this in it         */
+    PVOID           Proxy;                      /* the one behind it                                 */
+    HRESULT       (*PutInFrontOfCopy)(struct _FRONT_SECURITY *security, PVOID *copy);   /* the same object for a copy of the proxy */
+} FRONT_SECURITY;
+
+static HRESULT WINAPI SecurityQueryInterface(CLIENT_SECURITY *self, const EXWMI_GUID *interfaceId, PVOID *object)
+{
+    COM_UNKNOWN *front = ((FRONT_SECURITY *)self)->Front;
+    return front->Methods->QueryInterface(front, interfaceId, object);
+}
+static ULONG WINAPI SecurityAddRef(CLIENT_SECURITY *self)
+{
+    COM_UNKNOWN *front = ((FRONT_SECURITY *)self)->Front;
+    return front->Methods->AddRef(front);
+}
+static ULONG WINAPI SecurityRelease(CLIENT_SECURITY *self)
+{
+    COM_UNKNOWN *front = ((FRONT_SECURITY *)self)->Front;
+    return front->Methods->Release(front);
+}
+
+static HRESULT WINAPI SecurityQueryBlanket(CLIENT_SECURITY *self, PVOID proxy, PDWORD authentication, PDWORD authorization, LPWSTR *principal,
+                                           PDWORD level, PDWORD impersonation, PVOID *identity, PDWORD capabilities)
+{
+    FRONT_SECURITY *security = (FRONT_SECURITY *)self;
+    if (proxy != security->Front) return E_INVALIDARG_;
+    return CoQueryProxyBlanket(security->Proxy, authentication, authorization, principal, level, impersonation, identity, capabilities);
+}
+
+static HRESULT WINAPI SecuritySetBlanket(CLIENT_SECURITY *self, PVOID proxy, DWORD authentication, DWORD authorization, LPWSTR principal,
+                                         DWORD level, DWORD impersonation, PVOID identity, DWORD capabilities)
+{
+    FRONT_SECURITY *security = (FRONT_SECURITY *)self;
+    if (proxy != security->Front) return E_INVALIDARG_;
+    return CoSetProxyBlanket(security->Proxy, authentication, authorization, principal, level, impersonation, identity, capabilities);
+}
+
+static HRESULT WINAPI SecurityCopyProxy(CLIENT_SECURITY *self, PVOID proxy, PVOID *copy)
+{
+    FRONT_SECURITY *security = (FRONT_SECURITY *)self;
+    HRESULT result;
+    if (proxy != security->Front) return E_INVALIDARG_;
+    result = CoCopyProxy(security->Proxy, copy);
+    return EXWMI_SUCCEEDED(result) ? security->PutInFrontOfCopy(security, copy) : result;
+}
+
+static const CLIENT_SECURITY_METHODS kSecurityMethods = {
+    SecurityQueryInterface, SecurityAddRef, SecurityRelease, SecurityQueryBlanket, SecuritySetBlanket, SecurityCopyProxy
+};
+
+static void PrepareSecurity(FRONT_SECURITY *security, PVOID front, PVOID proxy, HRESULT (*putInFrontOfCopy)(FRONT_SECURITY *, PVOID *))
+{
+    security->Security.Methods = &kSecurityMethods;
+    security->Front = (COM_UNKNOWN *)front;
+    security->Proxy = proxy;
+    security->PutInFrontOfCopy = putInFrontOfCopy;
+}
 
 /*---------------------------------------------------------------------------
   Objects.
@@ -126,7 +197,7 @@ static void ReleaseOwner(OWNER *owner) { if (InterlockedDecrement(&owner->Refere
 
 typedef struct {
     WBEM_ENUMERATOR  Enumerator;                /* what the program has                                      */
-    CLIENT_SECURITY  Security;
+    FRONT_SECURITY   Security;
     LONG volatile    References;
     WBEM_ENUMERATOR *Services;                  /* the proxy of the service's                                */
     LIKE_QUERY      *Query;
@@ -135,11 +206,6 @@ typedef struct {
 } LIKE_ENUMERATOR;
 
 static HRESULT PutInFront(WBEM_ENUMERATOR **services, LIKE_QUERY *query);
-
-static LIKE_ENUMERATOR *EnumeratorOf(CLIENT_SECURITY *security)
-{
-    return (LIKE_ENUMERATOR *)((BYTE *)security - __builtin_offsetof(LIKE_ENUMERATOR, Security));
-}
 
 static ULONG WINAPI EnumeratorAddRef(WBEM_ENUMERATOR *self) { return (ULONG)InterlockedIncrement(&((LIKE_ENUMERATOR *)self)->References); }
 
@@ -160,7 +226,7 @@ static ULONG WINAPI EnumeratorRelease(WBEM_ENUMERATOR *self)
 static HRESULT WINAPI EnumeratorQueryInterface(WBEM_ENUMERATOR *self, const EXWMI_GUID *interfaceId, PVOID *object)
 {
     if (ExWmiSameGuid(interfaceId, &kIidUnknown) || ExWmiSameGuid(interfaceId, &kIidEnumerator)) *object = self;
-    else if (ExWmiSameGuid(interfaceId, &kIidClientSecurity)) *object = &((LIKE_ENUMERATOR *)self)->Security;
+    else if (ExWmiSameGuid(interfaceId, &kIidClientSecurity)) *object = &((LIKE_ENUMERATOR *)self)->Security.Security;
     else *object = NULL;
     if (*object == NULL) return E_NOINTERFACE_;
     EnumeratorAddRef(self);
@@ -354,44 +420,10 @@ static const WBEM_ENUMERATOR_METHODS kEnumeratorMethods = {
     EnumeratorReset, EnumeratorNext, EnumeratorNextAsync, EnumeratorClone, EnumeratorSkip
 };
 
-/*---------------------------------------------------------------------------
-  The security of its calls, which are the service's proxy's.
----------------------------------------------------------------------------*/
-static HRESULT WINAPI SecurityQueryInterface(CLIENT_SECURITY *self, const EXWMI_GUID *interfaceId, PVOID *object)
+static HRESULT PutInFrontOfEnumeratorsCopy(FRONT_SECURITY *security, PVOID *copy)
 {
-    return EnumeratorQueryInterface(&EnumeratorOf(self)->Enumerator, interfaceId, object);
+    return PutInFront((WBEM_ENUMERATOR **)copy, ((LIKE_ENUMERATOR *)security->Front)->Query);
 }
-static ULONG WINAPI SecurityAddRef(CLIENT_SECURITY *self)  { return EnumeratorAddRef(&EnumeratorOf(self)->Enumerator); }
-static ULONG WINAPI SecurityRelease(CLIENT_SECURITY *self) { return EnumeratorRelease(&EnumeratorOf(self)->Enumerator); }
-
-static HRESULT WINAPI SecurityQueryBlanket(CLIENT_SECURITY *self, PVOID proxy, PDWORD authentication, PDWORD authorization, LPWSTR *principal,
-                                           PDWORD level, PDWORD impersonation, PVOID *identity, PDWORD capabilities)
-{
-    LIKE_ENUMERATOR *enumerator = EnumeratorOf(self);
-    if (proxy != &enumerator->Enumerator) return E_INVALIDARG_;
-    return CoQueryProxyBlanket(enumerator->Services, authentication, authorization, principal, level, impersonation, identity, capabilities);
-}
-
-static HRESULT WINAPI SecuritySetBlanket(CLIENT_SECURITY *self, PVOID proxy, DWORD authentication, DWORD authorization, LPWSTR principal,
-                                         DWORD level, DWORD impersonation, PVOID identity, DWORD capabilities)
-{
-    LIKE_ENUMERATOR *enumerator = EnumeratorOf(self);
-    if (proxy != &enumerator->Enumerator) return E_INVALIDARG_;
-    return CoSetProxyBlanket(enumerator->Services, authentication, authorization, principal, level, impersonation, identity, capabilities);
-}
-
-static HRESULT WINAPI SecurityCopyProxy(CLIENT_SECURITY *self, PVOID proxy, PVOID *copy)
-{
-    LIKE_ENUMERATOR *enumerator = EnumeratorOf(self);
-    HRESULT result;
-    if (proxy != &enumerator->Enumerator) return E_INVALIDARG_;
-    result = CoCopyProxy(enumerator->Services, copy);
-    return EXWMI_SUCCEEDED(result) ? PutInFront((WBEM_ENUMERATOR **)copy, enumerator->Query) : result;
-}
-
-static const CLIENT_SECURITY_METHODS kSecurityMethods = {
-    SecurityQueryInterface, SecurityAddRef, SecurityRelease, SecurityQueryBlanket, SecuritySetBlanket, SecurityCopyProxy
-};
 
 /* The service's enumerator, for one of this module's with it behind. Without memory it is
    let go: the program must not get what it has not asked for. */
@@ -409,7 +441,7 @@ static HRESULT PutInFront(WBEM_ENUMERATOR **services, LIKE_QUERY *query)
     owner->References = 1;
     owner->IsGone = FALSE;
     enumerator->Enumerator.Methods = &kEnumeratorMethods;
-    enumerator->Security.Methods = &kSecurityMethods;
+    PrepareSecurity(&enumerator->Security, enumerator, *services, PutInFrontOfEnumeratorsCopy);
     enumerator->References = 1;
     enumerator->Services = *services;
     enumerator->Query = query;
@@ -426,6 +458,8 @@ static HRESULT PutInFront(WBEM_ENUMERATOR **services, LIKE_QUERY *query)
 ---------------------------------------------------------------------------*/
 typedef struct _LIKE_SINK {
     WBEM_OBJECT_SINK   Sink;                    /* what the service has, itself ...                          */
+    FRONT_SECURITY     Security;                /* the program's, when this one is in the service            */
+    BOOL               IsInService;
     LONG volatile      References;
     COM_UNKNOWN       *Stub;                    /* ... or behind this one in UNSECAPP.EXE; until the end     */
     WBEM_OBJECT_SINK  *Programs;                /* the program's                                             */
@@ -485,9 +519,13 @@ static void EndSink(LIKE_SINK *sink)
 
 static HRESULT WINAPI SinkQueryInterface(WBEM_OBJECT_SINK *self, const EXWMI_GUID *interfaceId, PVOID *object)
 {
+    LIKE_SINK *sink = (LIKE_SINK *)self;
     *object = NULL;
-    if (!ExWmiSameGuid(interfaceId, &kIidUnknown) && !ExWmiSameGuid(interfaceId, &kIidObjectSink)) return E_NOINTERFACE_;
-    *object = self;
+    if (sink->IsInService && ExWmiSameGuid(interfaceId, &kIidSecondaryStub))
+        return sink->Programs->Methods->QueryInterface(sink->Programs, interfaceId, object);
+    if (ExWmiSameGuid(interfaceId, &kIidUnknown) || ExWmiSameGuid(interfaceId, &kIidObjectSink)) *object = self;
+    else if (sink->IsInService && ExWmiSameGuid(interfaceId, &kIidClientSecurity)) *object = &sink->Security.Security;
+    if (*object == NULL) return E_NOINTERFACE_;
     SinkAddRef(self);
     return S_OK_;
 }
@@ -553,7 +591,10 @@ static COM_UNKNOWN *MakeStub(LIKE_SINK *sink)
     return stub;
 }
 
-static LIKE_SINK *MakeSink(PVOID programs, LIKE_QUERY *query)
+static HRESULT PutInFrontOfSinksCopy(FRONT_SECURITY *security, PVOID *copy);
+
+/* Not in the list. NULL: there is no memory. */
+static LIKE_SINK *NewSink(PVOID programs, LIKE_QUERY *query, BOOL isInService)
 {
     LIKE_SINK *sink = (LIKE_SINK *)ExwbemAllocate(sizeof(*sink));
     if (sink == NULL) return NULL;
@@ -562,10 +603,31 @@ static LIKE_SINK *MakeSink(PVOID programs, LIKE_QUERY *query)
     sink->Programs = (WBEM_OBJECT_SINK *)programs;
     sink->Programs->Methods->AddRef(sink->Programs);
     sink->Identity = IdentityOf(programs);
+    PrepareSecurity(&sink->Security, sink, programs, PutInFrontOfSinksCopy);
+    sink->IsInService = isInService && IsInAnotherProcess(programs);    /* one of the service's own has no security of its own */
     sink->Query = query;
     InterlockedIncrement(&query->References);
     InterlockedIncrement(&g_liveObjects);
-    sink->Stub = IsInAnotherProcess(programs) ? MakeStub(sink) : NULL;
+    sink->Stub = NULL;
+    sink->IsGoingOn = FALSE;
+    return sink;
+}
+
+/* The copy is not in the list: a query is cancelled by the sink it has been asked with. */
+static HRESULT PutInFrontOfSinksCopy(FRONT_SECURITY *security, PVOID *copy)
+{
+    COM_UNKNOWN *proxy = (COM_UNKNOWN *)*copy;
+    LIKE_SINK *sink = NewSink(proxy, ((LIKE_SINK *)security->Front)->Query, TRUE);
+    proxy->Methods->Release(proxy);
+    *copy = sink;
+    return sink != NULL ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
+}
+
+static LIKE_SINK *MakeSink(PVOID programs, LIKE_QUERY *query, BOOL isInService)
+{
+    LIKE_SINK *sink = NewSink(programs, query, isInService);
+    if (sink == NULL) return NULL;
+    if (!isInService && IsInAnotherProcess(programs)) sink->Stub = MakeStub(sink);
     sink->IsGoingOn = TRUE;
     EnterCriticalSection(g_lock);
     sink->Next = g_sinks;
@@ -578,11 +640,11 @@ static LIKE_SINK *MakeSink(PVOID programs, LIKE_QUERY *query)
   What the proxy of a namespace calls.
 ---------------------------------------------------------------------------*/
 /* The program's sink behind one of this module's, when the request has one. */
-static HRESULT PrepareSink(QUERY_CALL *call, PVOID sink)
+static HRESULT PrepareSink(QUERY_CALL *call, PVOID sink, BOOL isInService)
 {
     LIKE_SINK *own;
     if (sink == NULL) return S_OK_;
-    own = MakeSink(sink, call->Query);
+    own = MakeSink(sink, call->Query, isInService);
     if (own == NULL) return WBEM_E_OUT_OF_MEMORY_;
     call->Sink = own;
     call->Passed = own->Stub != NULL ? (PVOID)own->Stub : (PVOID)own;
@@ -600,7 +662,7 @@ static HRESULT PrepareRequest(QUERY_CALL *call, BOOL areFilters, PVOID sink)
     if (!areFilters) return S_OK_;
     call->Query = NewQueryForFilters();
     if (call->Query == NULL) return WBEM_E_OUT_OF_MEMORY_;
-    result = PrepareSink(call, sink);
+    result = PrepareSink(call, sink, FALSE);
     if (EXWMI_FAILED(result)) ReleaseLikeQuery(call->Query);
     return result;
 }
@@ -619,7 +681,7 @@ HRESULT ExwbemBeforeQuery(QUERY_CALL *call, LPCWSTR language, BSTR *text, LONG f
     if (forTheService == NULL) return PrepareRequest(call, namesFilters && !AsksForSome(*text), sink);
     if (call->Query != NULL) {
         call->Query->AreFilters = namesFilters && (call->Query->Asked == NULL || call->Query->HasAll);
-        result = PrepareSink(call, sink);
+        result = PrepareSink(call, sink, FALSE);
         if (EXWMI_FAILED(result)) {
             ReleaseLikeQuery(call->Query);
             SysFreeString(forTheService);
@@ -629,6 +691,20 @@ HRESULT ExwbemBeforeQuery(QUERY_CALL *call, LPCWSTR language, BSTR *text, LONG f
     SysFreeString(*text);
     *text = forTheService;
     return S_OK_;
+}
+
+HRESULT ExwbemBeforeCalledQuery(QUERY_CALL *call, LPCWSTR language, LPCWSTR text, LONG flags, PVOID sink, BSTR *forTheService)
+{
+    HRESULT result = ReadLikeQuery(language, text, flags, &call->Query, forTheService);
+    call->Sink = NULL;
+    call->Passed = sink;
+    if (EXWMI_FAILED(result) || *forTheService == NULL || call->Query == NULL) return EXWMI_FAILED(result) ? result : S_OK_;
+    result = PrepareSink(call, sink, TRUE);
+    if (EXWMI_FAILED(result)) {
+        ReleaseLikeQuery(call->Query);
+        SysFreeString(*forTheService);
+    }
+    return result;
 }
 
 HRESULT ExwbemAfterQuery(QUERY_CALL *call, HRESULT result, PVOID *enumerator)

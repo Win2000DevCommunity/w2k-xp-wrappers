@@ -85,6 +85,8 @@
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
                                                  (xpwmiclassestest_events.c)
+    /elsewhere      with a part: the program works with the proxy MIDL has generated, as one
+                    on another computer does. WMI's service gets each call as it is written
 
   It has to run as an administrator.
 
@@ -839,8 +841,16 @@ static const PART kParts[] = {
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 /* What is no part, or is started by this program itself. */
 static const LPCWSTR kOtherSwitches[] = {
-    L"/stress", L"/wait", L"/listen", L"/asuser", L"/asnetworkuser", L"/program", L"/ask", L"/service", L"/nocomprogram"
+    L"/stress", L"/wait", L"/listen", L"/asuser", L"/asnetworkuser", L"/program", L"/ask", L"/service", L"/nocomprogram", L"/elsewhere"
 };
+
+/* The proxy both systems have for the namespaces of another computer's WMI, in the place of the
+   one that is registered (Windows XP's fastprox.dll has it, and ExWbem.dll). */
+static void WorkAsElsewhere(void)
+{
+    static const EXWMI_GUID services = EXWMI_IID_WBEM_SERVICES, generatedProxy = { 0x7C857801, 0x7381, 0x11CF, { 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } };
+    Same("the proxy of a program elsewhere", (DWORD)CoRegisterPSClsid(&services, &generatedProxy), 0);
+}
 
 /* Whether the first switch is one of them, or there is none. A mistyped one must not be taken
    for none: all parts take a long time, and change things. */
@@ -889,6 +899,7 @@ void __stdcall start(void)
     g_part = "start";
     AllowPrivilege(L"SeSystemtimePrivilege");           /* COM gives WMI the privileges that are on now */
     Same("COM", (DWORD)CoInitializeEx(NULL, COINIT_MULTITHREADED_), 0);
+    if (SwitchValue(L"/elsewhere") != NULL) WorkAsElsewhere();
     if (Same("root\\cimv2", (DWORD)Connect(L"root\\cimv2", &g_cimv2), 0)) {
         for (index = 0; index < PART_COUNT; index++)
             if ((everything && !kParts[index].IsOnRequest) || SwitchValue(kParts[index].Switch) != NULL) kParts[index].Run();

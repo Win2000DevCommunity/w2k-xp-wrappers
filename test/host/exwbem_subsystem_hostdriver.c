@@ -179,7 +179,9 @@ static EVENT_SUBSYSTEM *NewSubsystem(void)
 /*---------------------------------------------------------------------------
   A program, as the core has it.
 ---------------------------------------------------------------------------*/
-typedef struct { WBEM_OBJECT_SINK Sink; LONG References; LONG Objects, StatusCount; HRESULT Statuses[8]; } PROGRAM;
+typedef struct { WBEM_OBJECT_SINK Sink; LONG References; LONG Objects, StatusCount; HRESULT Statuses[8], Refusal; } PROGRAM;
+/* exwbem_calls.c: what his call returns. The context of a program here is the program. */
+void ExwbemListenerIsRefused(PVOID context, HRESULT reason) { ((PROGRAM *)context)->Refusal = reason; }
 static ULONG ProgramAddRef(WBEM_OBJECT_SINK *self) { return (ULONG)InterlockedIncrement(&((PROGRAM *)self)->References); }
 static ULONG ProgramRelease(WBEM_OBJECT_SINK *self) { return (ULONG)InterlockedDecrement(&((PROGRAM *)self)->References); }
 static HRESULT ProgramIndicate(WBEM_OBJECT_SINK *self, LONG count, WBEM_OBJECT **objects)
@@ -206,7 +208,7 @@ static void BeginProgram(PROGRAM *program)
 }
 static HRESULT Listen(EVENT_SUBSYSTEM *subsystem, LPCWSTR query, PROGRAM *program)
 {
-    return subsystem->Methods->RegisterNotificationSink(subsystem, L"root", L"WQL", query, 0, NULL, &program->Sink);
+    return subsystem->Methods->RegisterNotificationSink(subsystem, L"root", L"WQL", query, 0, program, &program->Sink);
 }
 
 /*---------------------------------------------------------------------------
@@ -228,10 +230,11 @@ static void TestOneByOne(void)
         BeginProgram(&program);
         Check(Listen(subsystem, kRefused[index].Query, &program) == kRefused[index].Result, "refused: %d", index);
         Check(program.StatusCount == 1 && program.Statuses[0] == kRefused[index].Result, "the program hears why, once: %d, %d", index, (int)program.StatusCount);
+        Check(program.Refusal == kRefused[index].Result, "... and so does his call: %d", index);
         Check(program.References == 1 && g_listeners == NULL, "nothing is left of it: %d", index);
     }
     BeginProgram(&program);
-    Check(Listen(subsystem, L"o", &program) == S_OK_ && program.StatusCount == 0, "somebody listens");
+    Check(Listen(subsystem, L"o", &program) == S_OK_ && program.StatusCount == 0 && program.Refusal == S_OK_, "somebody listens");
     listener = FindListener(&program.Sink);
     Check(listener != NULL && listener == g_listeners && listener->References == 2, "it is known who");
     kept = &listener->Sink;
@@ -324,7 +327,7 @@ static void *Work(void *parameter)
         HRESULT expected = what == 1 ? WBEM_E_INVALID_CLASS_ : what == 2 ? WBEM_E_NOT_FOUND_ : what == 3 ? REFUSED : S_OK_, result;
         BeginProgram(program);
         result = Listen(g_subsystem, kQueries[what], program);
-        Check(result == expected, "what it says: %x", (unsigned)result);
+        Check(result == expected && program->Refusal == expected, "what it says: %x", (unsigned)result);
         if (result != S_OK_) {
             Check(program->StatusCount == 1 && program->Statuses[0] == expected, "what the program hears: %d", (int)program->StatusCount);
         } else if (isEnded) {

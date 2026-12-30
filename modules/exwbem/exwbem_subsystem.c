@@ -314,6 +314,7 @@ static HRESULT WINAPI SubsystemRegisterNotificationSink(EVENT_SUBSYSTEM *self, L
         ListenerRelease(&listener->Sink);                       /* the event system has it, or it goes */
         if (EXWMI_FAILED(result)) sink->Methods->SetStatus(sink, WBEM_STATUS_COMPLETE_, result, NULL, NULL);
     }
+    if (EXWMI_FAILED(result)) ExwbemListenerIsRefused(context, result);
     return result;
 }
 

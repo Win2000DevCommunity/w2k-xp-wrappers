@@ -24,6 +24,12 @@
 #undef EXWMI_SUCCEEDED
 #define EXWMI_FAILED(result)    ((int)(result) < 0)
 #define EXWMI_SUCCEEDED(result) ((int)(result) >= 0)
+/* ... and an identifier is longer than its 16 bytes. */
+static inline BOOL IsSameGuid(const EXWMI_GUID *left, const EXWMI_GUID *right)
+{
+    return left->Data1 == right->Data1 && left->Data2 == right->Data2 && left->Data3 == right->Data3 && memcmp(left->Data4, right->Data4, 8) == 0;
+}
+#define ExWmiSameGuid IsSameGuid
 
 /*---------------------------------------------------------------------------
   Windows. The clock: CLOCK_SPEED milliseconds in one of the host's.

@@ -2078,10 +2078,10 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | The provider between the two systems | the namespace it is given (with the identity of the program that asks, Windows XP's CInterceptor_IWbemServices), the sink for its answers, the sink for its events with IWbemEventSink (restricted sinks, IsActive), lists written by a handle (`_IWmiObject`), the device keys and printer commands of Windows XP's DLLs | `exwmiprv_provider.c`, `_answers.c`, `_events.c`, `_objects.c`, `_imports.c`, `_printers.c` |
 | Windows XP's proxy of IWbemServices | methods called with ordinary strings instead of BSTRs, as Windows XP's own providers and very many programs do; a provider's process that has ended does not hold up the request it was working on; cancelling a call that has ended already is no error | `modules/exwbem/exwbem_namespace.c` |
 | The event system's proxy | a provider's process that has ended costs the event system nothing any more | `exwbem_filters.c` |
-| Queries with LIKE | the word of Windows XP's query language that Windows 2000's service does not know, for objects, classes and events, those of permanent subscriptions among them ("Queries with LIKE" below) | `modules/exwbem/exwbem_query.c`, `exwbem_condition.c`, `exwbem_select.c`, `exwbem_answers.c`, `exwbem_eventsystem.c` |
+| Queries with LIKE | the word of Windows XP's query language that Windows 2000's service does not know, for objects, classes and events, those of permanent subscriptions among them ("Queries with LIKE" below) | `modules/exwbem/exwbem_query.c`, `exwbem_condition.c`, `exwbem_select.c`, `exwbem_answers.c`, `exwbem_calls.c`, `exwbem_eventsystem.c` |
 | Permanent subscriptions and events as Windows XP has them | `__EventFilter` with its EventNamespace and EventAccess, in programs; in the service the events of that namespace, and each event with its TIME_CREATED ("Permanent subscriptions" below) | `exwbem_filterobjects.c`, `exwbem_wider.c`, `exwbem_farevents.c`, `exwbem_eventtime.c`, `exwbem_eventclasses.c`, `exwbem_subscription.h` |
 | Who may get whose events | an event and a sink say who may get it, a filter from whom it takes any ("Who may get whose events" below) | `exwbem_eventaccess.c`, `exwbem_maker.c`, `exwbem_filternotes.c`, `exwbem_eventsystem.c`, `modules/exwmiprv/exwmiprv_sinksecurity.c`, `exwmiprv_listeners.c` |
-| Who may listen | a provider is asked before somebody listens to its events, as if he had called it himself, and can refuse him ("Who may listen" below) | `exwbem_admission.c`, `exwbem_subsystem.c`, `modules/exwmiprv/exwmiprv_admission.c`, `exwmiprv_requester.c`, `modules/exncobjapi` |
+| Who may listen | a provider is asked before somebody listens to its events, as if he had called it himself, and can refuse him ("Who may listen" below) | `exwbem_admission.c`, `exwbem_subsystem.c`, `exwbem_calls.c`, `modules/exwmiprv/exwmiprv_admission.c`, `exwmiprv_requester.c`, `modules/exncobjapi` |
 | The event system's events about itself | who begins to listen and who ends, which filter is on, which consumer's provider is loaded, which thread is there for it (section of this name below) | `exwbem_subsystem.c`, `exwbem_filternotes.c`, `exwbem_providerevents.c`, `exwbem_selfevents.c` |
 | The consumers of `root\subscription` that work with many events | objects in memory, statements, templates, events for other computers: providers Windows XP runs inside its WMI service ("The consumers of `root\subscription`" below) | `exwmiprv_insidewmi.c`, `exwmiprv_objects.c`, `exwmiprv_received.c`, `exwmiprv_objectblock.c` |
 | The loaded providers | an object in front of each provider the service loads, which counts, suspends and unloads; the classes and events about them ("The loaded providers" below) | `exwbem_loading.c`, `exwbem_loaded.c`, `exwbem_aboutproviders.c`, `exwbem_providerevents.c`, `exwbem_selfevents.c`, the classes in `modules/exwmiprv/xpproviders.mof` |
@@ -2190,6 +2190,11 @@ meets the condition.
 - *Every way to ask*: ExecQuery with all its flags, the enumerator's Next with a time limit, Skip, Reset, Clone, NextAsync;
   ExecQueryAsync and ExecNotificationQueryAsync with a sink in the program or in UNSECAPP.EXE, and CancelAsyncCall for them;
   the enumerator's security (CoSetProxyBlanket), without which the .NET Framework does not ask.
+- *From another computer*, which has no ExWrapper (`wmic /node:... process where "name like 'w%'"` on a Windows XP), the
+  query arrives as it was written. The stub that takes the calls has an object of ExWbem.dll's in front of the service's
+  namespace, and there the same is done in the service (`exwbem_calls.c`). A program's sink is a proxy there, and the service's
+  core sets the security of its calls, lowers it when the program does not let it in, and asks for a second stub to know
+  whether the program is still there: the sink in front of it passes all that on.
 - *Where nobody asks.* A permanent subscription's query (`__EventFilter`) and events that are counted (`GROUP WITHIN`) are the
   business of the event system inside the service, wbemess.dll. ExWbem.dll is registered as its server, too, and hands out
   Windows 2000's own; before that it puts itself in between, in memory (`exwbem_eventsystem.c`): the event system works with
@@ -2267,6 +2272,14 @@ asked. Now it is as on Windows XP:
   was missing. Now it is WBEM_E_INVALID_CLASS as on Windows XP, also for a class behind ISA. The event system tells the program's
   sink the error itself before it returns it, and only the first one gets to the program; so it is given a sink of ExWbem.dll's
   in front of the core's, which keeps that one back until it is known which it is.
+- *He learns it from the call.* A thread of the service's asks the event system while the calling one waits, and Windows
+  2000 has one variable for two results, "it is in the queue" and the event system's answer (wbemcore.dll,
+  CWbemNamespace::ExecNotificationQueryAsync). When the service's thread is the quicker one, the program is told that
+  it listens, and only its first wait for an event fails: 605 of 4000 wrong queries that one script sent one after the
+  other (now none). Windows XP has two variables. Now the stub that takes the programs' calls has an object of
+  ExWbem.dll's in front of the service's namespace, which keeps the answer apart; which call an answer belongs to the
+  identifiers of the requests' contexts say, as WMI itself keeps them to know which request has led to which
+  (`exwbem_calls.c`).
 
 **The consumers of `root\subscription`.** Windows XP brings four more kinds, made to work with each other:
 - *Objects that live as long as the service* (`MSFT_TransientStateBase`, trnsprov.dll): a script or a consumer counts in them. A
@@ -2419,8 +2432,8 @@ without Windows XP's files, too.
 - A provider that answers requests and gives events is loaded twice by Windows 2000's service, once by each part. It is one
   object of Msft_Providers with the requests of both.
 - All of Windows XP's providers share one host process; Windows XP makes one for each account and kind.
-- LIKE in a query for objects is known where programs ask, not in the service: a program on another computer, one without
-  ExWrapper, that asks this one with LIKE is refused as before. (Its queries for events are not.)
+- A provider inside the WMI service's own process that asks the service with LIKE is refused as before: its calls come
+  neither through a proxy nor through a stub. (Windows XP's providers are not there, but in the host.)
 - Windows XP's internal cookers (IWMISimpleObjectCooker, IWMIRefreshableCooker) and sixty methods of `_IWmiObject` for the
   insides of its objects have nobody who calls them here.
 - Events without COM: Windows XP SP3 lets only the system and the two service accounts send them (the pipe's access list in
@@ -2500,8 +2513,10 @@ in a model of services.exe: every message of Windows 2000's controller, controls
 a WMI that hangs, no memory, no thread, no library; and, under ThreadSanitizer, too, eight threads at once (901 checks).
 Under all three sanitizers, too: `test/host/exwbem_subsystem_hosttest.py`, eight programs that begin and end to listen, are
 refused or are ended, in front of a model of Windows 2000's event system: each hears the right reason, once, and every sink is
-let go (54152 checks); and `test/host/exwbem_selfevents_hosttest.py`, WMI's events about itself given by six threads at once,
-some of which turn out not to have happened: the others come once, and in their order (32828).
+let go (54158 checks); `test/host/exwbem_calls_hosttest.py`, eight programs whose queries for events are taken or refused, in
+front of a model of the service's queue that loses the answer when its own thread is the quicker one: each call returns the
+right one all the same (64264); and `test/host/exwbem_selfevents_hosttest.py`, WMI's events about itself given by six threads at
+once, some of which turn out not to have happened: the others come once, and in their order (32828).
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 

@@ -1983,6 +1983,8 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 may (exwbem_eventaccess.c, exwbem_maker.c), what is known of each
                                 filter (exwbem_filternotes.c); who begins to listen
                                 (exwbem_subsystem.c) and whether he may (exwbem_admission.c);
+                                programs' calls as they arrive in the service (exwbem_calls.c): who
+                                is refused learns it from the call, and LIKE from another computer;
                                 filters get the events of another
                                 namespace (exwbem_farevents.c), with what such a filter is for a
                                 program (exwbem_filterobjects.c, exwbem_wider.c;

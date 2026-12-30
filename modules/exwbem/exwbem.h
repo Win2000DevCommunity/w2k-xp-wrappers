@@ -18,6 +18,9 @@
                                       exwbem_aboutproviders.c, the classes that show it,
                                       exwbem_providerevents.c and exwbem_selfevents.c,
                                       WMI's events about itself
+                exwbem_subsystem.c    who begins and who ends to listen to events; with it
+                                      comes exwbem_calls.c, the calls of programs as they
+                                      arrive in the service
                 exwbem_filters.c      the event system's proxy of a provider's process
                 exwbem_performance.c  when the formatted performance classes are made
                 exwbem_text.c         Windows XP's WMI objects as text
@@ -139,6 +142,10 @@ void    ExwbemPrepareAnswers(void);
 /* `text` is changed when there is a LIKE in it. `sink`: NULL for a call that returns an
    enumerator. After a failure the call is not made, nor the one below. */
 HRESULT ExwbemBeforeQuery(QUERY_CALL *call, LPCWSTR language, BSTR *text, LONG flags, PVOID sink);
+/* The same in WMI's service, for a query that has come there with a LIKE in it: `forTheService`,
+   the caller's to free, is what to ask instead, NULL: the query as it is. `sink` is the
+   program's, in another process. */
+HRESULT ExwbemBeforeCalledQuery(QUERY_CALL *call, LPCWSTR language, LPCWSTR text, LONG flags, PVOID sink, BSTR *forTheService);
 /* The same for a call that names a class or an object. */
 HRESULT ExwbemBeforeRequest(QUERY_CALL *call, LPCWSTR text, PVOID sink);
 /* The call has come back with `result`, and `enumerator` with it; returns what the program
@@ -163,14 +170,22 @@ void ExwbemPrepareEventSystem(HMODULE module);
    module's in front of it. */
 void ExwbemPutInFrontOfEventSystem(const EXWMI_GUID *interfaceId, PVOID *object);
 
+/* exwbem_calls.c: what the stub of a namespace is to call in the place of `server`, with a
+   reference; NULL: `server` itself. */
+COM_UNKNOWN *ExwbemServerForStub(COM_UNKNOWN *server);
+/* The event system has refused a query, and `reason` is what its program is to know.
+   `context`: what the core has passed to the event system with it. */
+void ExwbemListenerIsRefused(PVOID context, HRESULT reason);
+
 /* exwbem_loading.c: the same. */
 void ExwbemPrepareLoading(HMODULE eventSystem);
 /* Once, when this module is loaded: exwbem_loaded.c, exwbem_providerevents.c, exwbem_selfevents.c,
-   exwbem_subsystem.c. */
+   exwbem_subsystem.c, exwbem_calls.c. */
 void ExwbemPrepareLoaded(void);
 void ExwbemPrepareProviderEvents(void);
 void ExwbemPrepareSelfEvents(void);
 void ExwbemPrepareListeners(void);
+void ExwbemPrepareCalls(void);
 /* exwbem_aboutproviders.c: the provider "Msft_ProviderSubSystem". */
 HRESULT ExwbemMakeAboutProviders(const EXWMI_GUID *interfaceId, PVOID *object);
 

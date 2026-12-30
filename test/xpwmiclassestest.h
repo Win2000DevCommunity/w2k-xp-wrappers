@@ -55,6 +55,7 @@ __declspec(dllimport) LONG    WINAPI RegDeleteKeyW(HKEY, LPCWSTR);
 __declspec(dllimport) LONG    WINAPI RegCloseKey(HKEY);
 
 __declspec(dllimport) HRESULT WINAPI CoInitializeEx(PVOID, DWORD);
+__declspec(dllimport) HRESULT WINAPI CoRegisterPSClsid(const EXWMI_GUID *, const EXWMI_GUID *);
 __declspec(dllimport) VOID    WINAPI CoUninitialize(VOID);
 __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *, PVOID, DWORD, const EXWMI_GUID *, PVOID *);
 __declspec(dllimport) HRESULT WINAPI CoSetProxyBlanket(PVOID, DWORD, DWORD, LPCWSTR, DWORD, DWORD, PVOID, DWORD);

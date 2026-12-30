@@ -13,7 +13,8 @@
       first three methods of each table).
     - IRpcProxyBuffer is what the manager holds. Connect makes the generated proxy
       and connects it, Disconnect lets it go.
-    - On the side of the object the class hands COM the generated stub.
+    - On the side of the object the class hands COM the generated stub; in WMI's service
+      its calls go through an object of exwbem_calls.c.
 
   REGISTRATION
   ------------
@@ -206,13 +207,17 @@ static HRESULT WINAPI PsFactoryCreateProxy(PS_FACTORY *self, COM_UNKNOWN *manage
 
 static HRESULT WINAPI PsFactoryCreateStub(PS_FACTORY *self, const EXWMI_GUID *interfaceId, COM_UNKNOWN *server, PVOID *stub)
 {
+    const FRONTED_INTERFACE *interface = ((FRONT_FACTORY *)self)->Interface;
+    COM_UNKNOWN *inFront = NULL;
     PS_FACTORY *factory;
     HRESULT result;
     *stub = NULL;
-    if (!ExWmiSameGuid(interfaceId, &((FRONT_FACTORY *)self)->Interface->InterfaceId)) return E_NOINTERFACE_;
+    if (!ExWmiSameGuid(interfaceId, &interface->InterfaceId)) return E_NOINTERFACE_;
     result = GetGeneratedFactory(&factory);
     if (EXWMI_FAILED(result)) return result;
-    result = factory->Methods->CreateStub(factory, interfaceId, server, stub);
+    if (interface == &g_frontedNamespace) inFront = ExwbemServerForStub(server);
+    result = factory->Methods->CreateStub(factory, interfaceId, inFront != NULL ? inFront : server, stub);
+    if (inFront != NULL) inFront->Methods->Release(inFront);            /* the stub has it now */
     factory->Methods->Release(factory);
     return result;
 }

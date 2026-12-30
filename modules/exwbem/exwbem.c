@@ -187,6 +187,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         ExwbemPrepareProviderEvents();
         ExwbemPrepareSelfEvents();
         ExwbemPrepareListeners();
+        ExwbemPrepareCalls();
         ExwbemPrepareEventClasses();
     }
     return TRUE;

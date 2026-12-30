@@ -390,6 +390,53 @@ static DWORD WINAPI AskForNothing(PVOID failures)
     return 0;
 }
 
+/* The quickest refusals there are: he who is refused learns it from the call, not from his first
+   wait for an event. One program that asks again and again -- Windows 2000's own service tells
+   one of its queries in seven that it is on --, and more at a time than WMI's queue has threads. */
+#define WRONG_THREADS 32
+
+typedef struct { DWORD Rounds; LONG volatile Accepted, OtherReasons, NotAsked; } WRONG_ANSWERS;
+
+static DWORD WINAPI AskWrongly(PVOID parameter)
+{
+    static const struct { LPCWSTR Query; HRESULT Reason; } kWrong[] = {
+        { L"SELECT * FROM", (HRESULT)0x80041058L }, { L"SELECT * FROM NoSuchClass", WBEM_E_INVALID_CLASS_ },
+        { L"SELECT * FROM __InstanceCreationEvent WITHIN 1 WHERE TargetInstance ISA", (HRESULT)0x80041058L },
+    };
+    WRONG_ANSWERS *answers = (WRONG_ANSWERS *)parameter;
+    WBEM_SERVICES *services = NULL;
+    DWORD round;
+    CoInitializeEx(NULL, 0);
+    if (EXWMI_FAILED(Connect(L"root\\cimv2", &services))) InterlockedIncrement(&answers->NotAsked);
+    for (round = 0; services != NULL && round < answers->Rounds; round++) {
+        DWORD which = round % (sizeof(kWrong) / sizeof(kWrong[0]));
+        WBEM_ENUMERATOR *events;
+        HRESULT result = BeginListening(services, kWrong[which].Query, &events);
+        if (EXWMI_SUCCEEDED(result)) InterlockedIncrement(&answers->Accepted);
+        else if (result != kWrong[which].Reason) InterlockedIncrement(&answers->OtherReasons);
+        Release(events);
+    }
+    Release(services);
+    CoUninitialize();
+    return 0;
+}
+
+static void CheckWrongOnes(DWORD threadCount, DWORD rounds)
+{
+    WRONG_ANSWERS answers = { rounds, 0, 0, 0 };
+    HANDLE threads[WRONG_THREADS];
+    DWORD index, begin = GetTickCount();
+    for (index = 0; index < threadCount; index++) threads[index] = CreateThread(NULL, 0, AskWrongly, &answers, 0, NULL);
+    for (index = 0; index < threadCount; index++) {
+        if (WaitForSingleObject(threads[index], 240000) != WAIT_OBJECT_0_) InterlockedIncrement(&answers.NotAsked);
+        CloseHandle(threads[index]);
+    }
+    Info("milliseconds", GetTickCount() - begin);
+    Same("threads that could not ask", (DWORD)answers.NotAsked, 0);
+    Same("programs that are told they listen", (DWORD)answers.Accepted, 0);
+    Same("... or another reason", (DWORD)answers.OtherReasons, 0);
+}
+
 static void CheckReasons(void)
 {
     static const struct { LPCWSTR Query; DWORD Reason; } kRefused[] = {
@@ -488,5 +535,9 @@ void CheckEventSystem(void)
     SysFreeString(query);
     SysFreeString(language);
     CheckReasons();
+    g_part = "eventsystem, one that is refused again and again";
+    CheckWrongOnes(1, 1200);
+    g_part = "eventsystem, many that are refused";
+    CheckWrongOnes(WRONG_THREADS, 40);
     CheckResults();
 }
