@@ -233,6 +233,10 @@ restart Windows is as it was before ExWrapper; `harness/run-uninstall-check.sh` 
 that in the test lab. (Office itself is not touched: uninstall it first if it goes too -- it
 needs ExWrapper to run, and its own uninstaller runs through Windows Installer 4.5.)
 
+One thing stays on purpose: the profiles of LocalService and NetworkService, with their two
+entries in the list of profiles. Programs keep data there -- Office's licence service runs as
+NetworkService --, and find it again when ExWrapper is installed again.
+
 The uninstaller refuses to run (changing nothing, exit code 1 in silent mode) while the
 install's own restart is still due: the file swaps the install queued for that restart would
 otherwise apply after the uninstall and bring back augmented `kernel32.dll` / `ntdll.dll`

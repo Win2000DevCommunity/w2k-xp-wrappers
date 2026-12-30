@@ -45,14 +45,15 @@
   second, and with a higher priority than others: on a slow machine nothing is
   left for them, on Windows XP either (/without Pinball).
 
-  Usage:  MANYAPPS.EXE [/programs N] [/copies N] [/rounds N] [/dwell SECONDS] [/wait SECONDS] [/seed N] [/hold SECONDS]
-                       [/without NAME] [/list]
+  Usage:  MANYAPPS.EXE [/programs N] [/copies N] [/rounds N] [/dwell SECONDS] [/wait SECONDS] [/close SECONDS] [/seed N]
+                       [/hold SECONDS] [/without NAME] [/list]
     /programs N   so many of the shortcuts, chosen by chance (all)
     /without NAME not the shortcuts whose names begin so
     /copies N     each of them so many times at once (1)
     /rounds N     (4)
     /dwell S      how long they stay open each time (60)
     /wait S       for a program's window, on a slow machine longer (300)
+    /close S      from the first click on the cross to the end, for browsers on a slow machine longer (90)
     /seed N       another choice by chance (2000)
     /hold S       after a failure everything stays as it is for so long, for a debugger
     /list         only says which programs there are
@@ -75,7 +76,6 @@
 #define PROCESSES_AT_MOST           600
 #define STARTING_THREADS            6           /* clicks that overlap                      */
 #define SILENT_AT_MOST_MS           60000       /* a window that does not answer            */
-#define CLOSE_WAIT_MS               90000       /* from the first click to the end          */
 #define CLOSE_AGAIN_MS              3000
 #define ANSWER_WAIT_MS              1500
 #define SETTLE_MS                   20000       /* after all have been closed               */
@@ -258,7 +258,7 @@ static DWORD         g_before[PROCESSES_AT_MOST];       /* what ran when the tes
 static ULONG         g_beforeCount;
 static HWND          g_windowsBefore[WINDOWS_AT_MOST];
 static ULONG         g_windowsBeforeCount;
-static DWORD         g_windowWaitMs = 300000, g_random = 2000, g_holdMs;
+static DWORD         g_windowWaitMs = 300000, g_closeWaitMs = 90000, g_random = 2000, g_holdMs;
 static HWND          g_reportedMessages[64];
 static ULONG         g_reportedMessageCount;
 static int           g_passed, g_failed;
@@ -909,7 +909,7 @@ static ULONG Watch(void)
         instance->IsSilent = isSilent;
         if (instance->IsClosing) {
             unsettled++;
-            if (now - instance->ClosingSince > CLOSE_WAIT_MS) {
+            if (now - instance->ClosingSince > g_closeWaitMs) {
                 if (hasWindow) {
                     instance->Program->Forced++;
                     Judge(instance, "does-not-close", isSilent ? "its window does not answer" : "its window stays");
@@ -1043,7 +1043,7 @@ static void CloseTheRest(void)
 {
     DWORD start = GetTickCount();
     ULONG attempt, index, windows, answers = 0;
-    for (attempt = 0; GetTickCount() - start < CLOSE_WAIT_MS; attempt++) {
+    for (attempt = 0; GetTickCount() - start < g_closeWaitMs; attempt++) {
         LookAround();
         for (index = windows = 0; index < g_windowCount; index++) {
             const SEEN_WINDOW *seen = &g_windows[index];
@@ -1059,7 +1059,7 @@ static void CloseTheRest(void)
 static void CloseAll(USAGE *usage, const char *when)
 {
     CloseSome(INSTANCES_AT_MOST);
-    WatchUntilSettled(CLOSE_WAIT_MS * 2);
+    WatchUntilSettled(g_closeWaitMs * 2);
     CloseTheRest();
     Sleep(SETTLE_MS);
     LookAround();
@@ -1129,6 +1129,7 @@ void start(void)
     ULONG round, index;
     char detail[80];
     g_windowWaitMs = SwitchNumber(L"/wait", 300) * 1000;
+    g_closeWaitMs = SwitchNumber(L"/close", 90) * 1000;
     g_random = SwitchNumber(L"/seed", 2000);
     g_holdMs = SwitchNumber(L"/hold", 0) * 1000;
     g_shellExecuteEx = (BOOL (WINAPI *)(TEST_SHELL_EXECUTE *))GetProcAddress(shell, "ShellExecuteExW");

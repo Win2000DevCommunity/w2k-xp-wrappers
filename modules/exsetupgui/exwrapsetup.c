@@ -4248,6 +4248,17 @@ static BOOL IsWindowsInstallerBinary(const WCHAR *fileName)
     return FALSE;
 }
 
+/* Windows Installer registers itself after the restart, whichever version is in system32 then. */
+static const WCHAR kMsiRegistration[] = L"ExWrapperMsiRegister";        /* the RunOnce value */
+static void ScheduleWindowsInstallerRegistration(void)
+{
+    static WCHAR command[600];
+    ULONG p = 0;
+    WAppend(command, &p, g_sysDir);
+    WAppendAscii(command, &p, "\\msiexec.exe /regserver");
+    ScheduleRunOnceCommand(kMsiRegistration, command);
+}
+
 static BOOL SameBytes(const BYTE *first, const BYTE *second, DWORD count)
 {
     DWORD i;
@@ -6808,9 +6819,40 @@ static void RegisterTabletPcServer(unsigned index, const WCHAR *path)
     ScheduleRunOnceCommand(valueName, command);
 }
 
+/* What the ink platform's own unregistration leaves in the registry: the
+   names of InkObj.dll's classes, with their descriptions but without a class;
+   its entry among the text services, a category list nobody else has made on
+   a Windows 2000 without them; the pen input server's event parameters. */
+static void RemoveInkPlatformRemains(unsigned index)
+{
+    static const WCHAR *const kClassNames[] = {
+        L"SketchObj.SketchInk", L"SketchObj.SketchInk.1", L"TpcCom.DrawAttrs",   L"TpcCom.DrawAttrs.1",
+        L"TpcCom.InkObject",    L"TpcCom.InkObject.1",    L"TpcCom.InkSettings", L"TpcCom.InkSettings.1",
+    };
+    static WCHAR keyPath[260];
+    unsigned int i;
+    if (index == TABLETPC_PEN_SERVER) {
+        RegDeleteKeyTree(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Wisp\\Pen\\SysEventParameters");
+        RemoveKeyIfEmpty(L"SOFTWARE\\Microsoft\\Wisp\\Pen");
+        RemoveKeyIfEmpty(L"SOFTWARE\\Microsoft\\Wisp");
+        return;
+    }
+    if (index != TABLETPC_INK_OBJECTS) return;
+    for (i = 0; i < sizeof(kClassNames) / sizeof(kClassNames[0]); i++) {
+        ULONG end = 0;
+        WAppendAscii(keyPath, &end, "SOFTWARE\\Classes\\");
+        WAppend(keyPath, &end, kClassNames[i]);
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, keyPath);          /* refused while it names a class: that is a subkey */
+    }
+    RegDeleteKeyTree(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\CTF\\TIP\\{78CB5B0E-26ED-4FCC-854C-77E8F3D1AA80}");
+    RemoveKeyIfEmpty(L"SOFTWARE\\Microsoft\\CTF\\TIP");
+    RemoveKeyIfEmpty(L"SOFTWARE\\Microsoft\\CTF");
+}
+
 /* Unregister the ink platform's server at path (nothing for another file)
    before it goes: a registration still waiting in RunOnce is withdrawn, then
-   the DLL's DllUnregisterServer or "wisptis.exe /UnregServer". */
+   the DLL's DllUnregisterServer or "wisptis.exe /UnregServer"; what they leave
+   goes, too. */
 static void UnregisterTabletPcServer(const WCHAR *path)
 {
     static WCHAR valueName[MAX_PATH];
@@ -6821,6 +6863,7 @@ static void UnregisterTabletPcServer(const WCHAR *path)
     if (!FileExists(path)) return;
     if (kTabletPcFiles[index].Registration == TABLETPC_PROGRAM_SERVER) RunProgramServer(path, FALSE);
     else                                                               CallComServerRegistration(path, FALSE);
+    RemoveInkPlatformRemains((unsigned)index);
 }
 
 /* TRUE when the media carries the Tablet PC payload (tabletpc\inkball.exe). */
@@ -8791,12 +8834,9 @@ static void DoInstall(void)
                installed, Explorer, which waits for it. */
             if (serviceHostInstalled && rec != 0) {
                 RegSetDword(rec, L"RegisterWindowsInstaller", 1);
-                WithdrawRunOnceCommand(L"ExWrapperMsiRegister");         /* an earlier ExWrapper's */
+                WithdrawRunOnceCommand(kMsiRegistration);                /* an earlier ExWrapper's */
             } else {
-                static WCHAR command[1200]; ULONG p = 0;
-                WAppend(command, &p, g_sysDir);
-                WAppendAscii(command, &p, "\\msiexec.exe /regserver");
-                ScheduleRunOnceCommand(L"ExWrapperMsiRegister", command);
+                ScheduleWindowsInstallerRegistration();
             }
         } else {
             /* The 4.5 binaries were not on the media, or could not all be
@@ -9225,13 +9265,26 @@ static void UnregisterReplacedXpFiles(void)
 
 /* Uninstall, once Windows' own files are back (or queued for the restart):
    each of them that Windows 2000's setup registers (syssetup.inf's
-   RegisterDlls: drmstor.dll, drmclien.dll) is registered again after the
-   restart, as Windows 2000 had it. */
+   RegisterDlls: drmstor.dll, drmclien.dll; Windows Installer) is registered
+   again after the restart, as Windows 2000 had it. Before that, what only
+   Windows Installer 4.5 registers goes: its interfaces Product and Patch, the
+   class it marks its registration with, a version of the class Installer. */
 static void RegisterRestoredWindowsFiles(void)
 {
-    unsigned int i;
-    for (i = 0; i < g_windowsFileCount; i++)
+    static const WCHAR *const kInstaller45Keys[] = {
+        L"SOFTWARE\\Classes\\Interface\\{000C10A0-0000-0000-C000-000000000046}",
+        L"SOFTWARE\\Classes\\Interface\\{000C10A1-0000-0000-C000-000000000046}",
+        L"SOFTWARE\\Classes\\CLSID\\{8D8763AB-E93B-4812-964E-F04E0008FD50}",
+        L"SOFTWARE\\Classes\\CLSID\\{000C1090-0000-0000-C000-000000000046}\\Version",
+    };
+    unsigned int i, keyIndex;
+    for (i = 0; i < g_windowsFileCount; i++) {
         if (IsXpProtectedReplacementFile(g_windowsFileNames[i])) ScheduleProtectedRegistration(g_windowsFileNames[i]);
+        if (!WSameFileName(g_windowsFileNames[i], L"msiexec.exe")) continue;
+        for (keyIndex = 0; keyIndex < sizeof(kInstaller45Keys) / sizeof(kInstaller45Keys[0]); keyIndex++)
+            RegDeleteKeyTree(HKEY_LOCAL_MACHINE, kInstaller45Keys[keyIndex]);
+        ScheduleWindowsInstallerRegistration();
+    }
 }
 
 static void DoUninstall(void)

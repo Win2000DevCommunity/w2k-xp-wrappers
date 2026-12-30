@@ -5235,6 +5235,28 @@ never more than the one winmgmt.exe that is the service.
   listeners that answer, are slow, are silent, end at any moment, bindings whose value comes again at once, and every
   request for memory, a thread, an event or a token refused now and then; AddressSanitizer and ThreadSanitizer.
 
+### B48. Every program at the same time -- VALIDATED: MANYAPPS starts all programs of the Start menu at once, closes some, opens others and the same ones again (2026-12-30)
+
+`test/manyappstest.c` (MANYAPPS.EXE; the switches are in its header). What it found was B47, and the machine's limits:
+
+| Machine | At once | Result |
+|---|---|---|
+| Office 2010 with every component, .NET Framework 3.5 SP1 and 4.0, 768 MB | all 61 programs: 81 processes, 614 threads, 66 windows; two rounds | 68 of 68 |
+| without Office, 512 MB | each of the 44 programs twice: 96 processes, 97 windows; three rounds | 52 of 52 |
+| the same with Google Chrome 49 and two Mypal | 48 programs: 74 processes, 590 threads; two rounds | 55 of 55 |
+
+The kernel's paged pool and the number of handles are the same after each time all have been closed (some hundred
+kilobytes and some fifty handles of difference, not more with more rounds).
+
+For whoever repeats it:
+* Three-dimensional Pinball draws as fast as it can with a higher priority than others: `/without Pinball`.
+* A browser with two tabs open asks before it closes, and a click on the cross of that question means no: the test's
+  browsers have profiles that do not ask (`browser.tabs.warnOnClose`).
+* With 512 MB the browsers and the 45 other programs reach the limit of the paging file; Windows makes it larger meanwhile,
+  and the machine is slow. `/wait` and `/close` give the programs more time.
+* "Getting Started with Windows 2000" is always on top of the others by its own will (welcome.exe makes itself topmost
+  and takes that back when one of its items is clicked).
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -12271,6 +12293,22 @@ Windows Installer files identical to the clean master's, lsass's list back to `m
 pending restart operation, no service, no install record or Add/Remove Programs entry,
 `SFCDisable` back to 0, neither root, no module, no leftover file -- "RESULT: the machine is as
 Windows had it".
+
+**The registry, key by key (2026-12-30).** A comparison of HKLM\SOFTWARE and the services' part of HKLM\SYSTEM before the
+installation and after the uninstall showed what others leave behind there, and it goes now, too:
+* The Tablet PC ink platform's own unregistration (InkObj.dll's DllUnregisterServer, `wisptis.exe /UnregServer`) leaves the
+  names of its classes without a class (TpcCom.*, SketchObj.*), an entry among the text services (Microsoft\CTF\TIP) and the
+  pen's event parameters (Microsoft\Wisp): `RemoveInkPlatformRemains`.
+* Windows Installer 4.5 had written its version, two interfaces and the number of methods of two others into the
+  registration: its own keys go, and Windows 2000's version registers itself again after the restart
+  (`RegisterRestoredWindowsFiles`).
+* What stays on purpose: the profiles of LocalService and NetworkService with their entries in ProfileList. Programs keep
+  data there -- Office's licence service runs as NetworkService --, and find it again when ExWrapper is installed again.
+* The rest are Windows' own notes: times, sequence numbers, WMI's log files, an entry for each service that has ever run
+  (Enum\Root\LEGACY_...), the printer's and Schannel's keys made at their first use.
+
+61 differences in HKLM\SOFTWARE have become 20, all of them of that last kind but the two profiles. Windows Installer 2.0
+installs and removes a package after the uninstall, and WMI's repository and its classes are the same as before.
 
 ## Rollup 1 rebase — the augmented system DLLs are built on Update Rollup 1 (KB891861)
 
