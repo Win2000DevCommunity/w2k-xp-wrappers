@@ -58,6 +58,14 @@ EXPORTS
     CreateProcessW@40
     WaitForSingleObject@8
     GetExitCodeProcess@8
+    CreateThread@24
+    InterlockedIncrement@4
+    CreateToolhelp32Snapshot@8
+    Process32FirstW@8
+    Process32NextW@8
+    OpenProcess@12
+    TerminateProcess@8
+    WaitNamedPipeW@8
     Sleep@4
     ExitProcess@4
     GetLastError@0

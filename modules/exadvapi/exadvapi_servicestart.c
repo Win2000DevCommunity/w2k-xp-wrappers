@@ -99,7 +99,8 @@
                           start itself that deals with the requests, there.
     GetProcAddress        The controller looks I_NetServerSetServiceBits up.
   exadvapi_serviceevents.c, which tells WMI what happens to the services, begins from
-  here, too.
+  here, too, and so does exadvapi_wmidelivery.c: the services in services.exe have their
+  interfaces registered by the controller, the WMI service among them.
 
   The fields of the service record are those of every services.exe that a
   Windows 2000 with Service Pack 4 can have; the start routine itself shows
@@ -630,10 +631,12 @@ static const SERVER_INTERFACE *InterfaceWithJoiningStart(const SERVER_INTERFACE 
     return &serverInterface;
 }
 
-/* services.exe's RpcServerRegisterIf. */
+/* services.exe's RpcServerRegisterIf: for the controller's own interface, and for those of the services
+   that run in services.exe. */
 static LONG WINAPI ControllerRpcServerRegisterIf(const SERVER_INTERFACE *serverInterface, PVOID managerType,
                                                  PVOID managerRoutines)
 {
+    ExaTakeWmiDeliveries();
     if (serverInterface != NULL && serverInterface->length == sizeof(*serverInterface) &&
         SameBytes(serverInterface->interfaceId.identifier, kServiceControllerInterface, sizeof(kServiceControllerInterface))) {
         const SERVER_INTERFACE *joining = InterfaceWithJoiningStart(serverInterface);

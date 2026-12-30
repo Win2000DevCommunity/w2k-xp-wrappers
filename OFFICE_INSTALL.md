@@ -615,6 +615,16 @@ current ExWrapper (a KMS client installation without a KMS host reports "---OOB_
 
 ---
 
+### An empty desktop after a start, programs that hang (fixed 2026-12-30)
+
+With Office installed the desktop sometimes stayed empty after a start of Windows, or a program that had been closed stayed in
+the Task Manager and everything started after it hung. Office's MSO.DLL and Explorer's GROOVEEX.DLL register an event trace
+provider as they are loaded; Windows 2000's WMI service tells every program that listens, one after the other, and waited for
+one that was just ending -- for ever. ExWrapper of 2026-12-30 gives each listener a queue of its own, as Windows XP does
+(DEFERRED_LOWLEVEL.md B47). To update a machine that is in this state: start the new `ExWrapperSetup.exe`; it ends the program
+that hangs and goes on. (No desktop: Ctrl+Alt+Del, Task Manager, File, New Task. If nothing opens there, start Windows again:
+it does not happen at every start.)
+
 ## 8a. Changing an installed Office: more components, fewer, repair
 
 Add/Remove Programs -> "Microsoft Office Professional Plus 2010" -> **Change** works as on Windows XP: "Add or Remove

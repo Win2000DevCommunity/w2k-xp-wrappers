@@ -124,6 +124,9 @@ typedef enum {
     EX_STR_DISK_SPACE,       /* the welcome page and the transcript, for each drive: the
                                 room Setup needs there and what is free; "%1", "%2" and
                                 "%3" as in EX_STR_NEED_DISK_SPACE (Section 10m) */
+    EX_STR_HUNG_PROGRAM_ENDED, /* setup log, behind a program's name: it hung while it was
+                                ending, by a fault of the ExWrapper installed until now
+                                (exwrapsetup.c Section 2b) */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -235,6 +238,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Adding the WMI classes of Windows XP that Windows 2000 does not have...",
     [EX_STR_V_XPWMI] = L"The WMI classes of Windows XP",
     [EX_STR_DISK_SPACE] = L"Disk space: Setup needs %2 MB on %1; %3 MB is free.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"hung while it was closing; Setup has ended it",
 };
 
 /* French. */
@@ -333,6 +337,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Ajout des classes WMI de Windows XP absentes de Windows 2000...",
     [EX_STR_V_XPWMI] = L"Les classes WMI de Windows XP",
     [EX_STR_DISK_SPACE] = L"Espace disque\u00a0: l'installation a besoin de %2\u00a0Mo sur %1\u00a0; %3\u00a0Mo sont libres.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"s'est bloqu\u00e9 pendant sa fermeture\u00a0; le programme d'installation l'a arr\u00eat\u00e9",
 };
 
 /* German. */
@@ -431,6 +436,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Die WMI-Klassen von Windows XP, die Windows 2000 fehlen, werden hinzugef\u00fcgt...",
     [EX_STR_V_XPWMI] = L"Die WMI-Klassen von Windows XP",
     [EX_STR_DISK_SPACE] = L"Speicherplatz: Setup ben\u00f6tigt %2 MB auf %1; %3 MB sind frei.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"hing beim Beenden fest; Setup hat es beendet",
 };
 
 /* Spanish. */
@@ -527,6 +533,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Agregando las clases WMI de Windows XP que Windows 2000 no tiene...",
     [EX_STR_V_XPWMI] = L"Las clases WMI de Windows XP",
     [EX_STR_DISK_SPACE] = L"Espacio en disco: el programa de instalaci\u00f3n necesita %2 MB en %1; hay %3 MB libres.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"se bloque\u00f3 al cerrarse; el programa de instalaci\u00f3n lo ha finalizado",
 };
 
 /* Italian. */
@@ -623,6 +630,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Aggiunta delle classi WMI di Windows XP assenti in Windows 2000...",
     [EX_STR_V_XPWMI] = L"Le classi WMI di Windows XP",
     [EX_STR_DISK_SPACE] = L"Spazio su disco: il programma di installazione richiede %2 MB su %1; sono liberi %3 MB.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"si \u00e8 bloccato durante la chiusura; il programma di installazione lo ha terminato",
 };
 
 /* Portuguese. */
@@ -719,6 +727,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Adicionando as classes WMI do Windows XP que o Windows 2000 n\u00e3o tem...",
     [EX_STR_V_XPWMI] = L"As classes WMI do Windows XP",
     [EX_STR_DISK_SPACE] = L"Espa\u00e7o em disco: a instala\u00e7\u00e3o precisa de %2 MB em %1; h\u00e1 %3 MB livres.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"bloqueou ao fechar; o programa de instala\u00e7\u00e3o terminou-o",
 };
 
 /* Dutch. */
@@ -815,6 +824,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"De WMI-klassen van Windows XP die Windows 2000 niet heeft, worden toegevoegd...",
     [EX_STR_V_XPWMI] = L"De WMI-klassen van Windows XP",
     [EX_STR_DISK_SPACE] = L"Schijfruimte: Setup heeft %2 MB nodig op %1; er is %3 MB vrij.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"liep vast tijdens het afsluiten; Setup heeft het be\u00ebindigd",
 };
 
 /* Russian. */
@@ -911,6 +921,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"\u0414\u043e\u0431\u0430\u0432\u043b\u0435\u043d\u0438\u0435 \u043a\u043b\u0430\u0441\u0441\u043e\u0432 WMI Windows XP, \u043a\u043e\u0442\u043e\u0440\u044b\u0445 \u043d\u0435\u0442 \u0432 Windows 2000...",
     [EX_STR_V_XPWMI] = L"\u041a\u043b\u0430\u0441\u0441\u044b WMI Windows XP",
     [EX_STR_DISK_SPACE] = L"\u041c\u0435\u0441\u0442\u043e \u043d\u0430 \u0434\u0438\u0441\u043a\u0435: \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0435 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 \u043d\u0443\u0436\u043d\u043e %2 \u041c\u0411 \u043d\u0430 %1; \u0441\u0432\u043e\u0431\u043e\u0434\u043d\u043e %3 \u041c\u0411.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"\u0437\u0430\u0432\u0438\u0441 \u043f\u0440\u0438 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043d\u0438\u0438; \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0430 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 \u0437\u0430\u0432\u0435\u0440\u0448\u0438\u043b\u0430 \u0435\u0433\u043e",
 };
 
 /* Polish. */
@@ -1007,6 +1018,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Dodawanie klas WMI systemu Windows XP, kt\u00f3rych brak w Windows 2000...",
     [EX_STR_V_XPWMI] = L"Klasy WMI systemu Windows XP",
     [EX_STR_DISK_SPACE] = L"Miejsce na dysku: instalator potrzebuje %2 MB na dysku %1; wolne jest %3 MB.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"zawiesi\u0142 si\u0119 podczas zamykania; instalator go zako\u0144czy\u0142",
 };
 
 /* Turkish. */
@@ -1103,6 +1115,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Windows 2000'de bulunmayan Windows XP WMI s\u0131n\u0131flar\u0131 ekleniyor...",
     [EX_STR_V_XPWMI] = L"Windows XP WMI s\u0131n\u0131flar\u0131",
     [EX_STR_DISK_SPACE] = L"Disk alan\u0131: Kurulum i\u00e7in %1 \u00fczerinde %2 MB gerekiyor; %3 MB bo\u015f.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"kapan\u0131rken tak\u0131ld\u0131; Kurulum onu sonland\u0131rd\u0131",
 };
 
 /* Japanese. */
@@ -1199,6 +1212,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Windows 2000 \u306b\u306a\u3044 Windows XP \u306e WMI \u30af\u30e9\u30b9\u3092\u8ffd\u52a0\u3057\u3066\u3044\u307e\u3059...",
     [EX_STR_V_XPWMI] = L"Windows XP \u306e WMI \u30af\u30e9\u30b9",
     [EX_STR_DISK_SPACE] = L"\u30c7\u30a3\u30b9\u30af\u9818\u57df: \u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u306b\u306f %1 \u306b %2 MB \u304c\u5fc5\u8981\u3067\u3059\u3002\u7a7a\u304d\u9818\u57df\u306f %3 MB \u3067\u3059\u3002",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"\u7d42\u4e86\u4e2d\u306b\u5fdc\u7b54\u3057\u306a\u304f\u306a\u3063\u305f\u305f\u3081\u3001\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u304c\u7d42\u4e86\u3055\u305b\u307e\u3057\u305f",
 };
 
 /* Korean. */
@@ -1295,6 +1309,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"Windows 2000\uc5d0 \uc5c6\ub294 Windows XP\uc758 WMI \ud074\ub798\uc2a4\ub97c \ucd94\uac00\ud558\ub294 \uc911...",
     [EX_STR_V_XPWMI] = L"Windows XP\uc758 WMI \ud074\ub798\uc2a4",
     [EX_STR_DISK_SPACE] = L"\ub514\uc2a4\ud06c \uacf5\uac04: \uc124\uce58\ud558\ub824\uba74 %1\uc5d0 %2MB\uac00 \ud544\uc694\ud569\ub2c8\ub2e4. \uc5ec\uc720 \uacf5\uac04\uc740 %3MB\uc785\ub2c8\ub2e4.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"\uc885\ub8cc\ud558\ub294 \uc911\uc5d0 \uba48\ucd94\uc5b4 \uc124\uce58 \ud504\ub85c\uadf8\ub7a8\uc774 \uc885\ub8cc\ud588\uc2b5\ub2c8\ub2e4",
 };
 
 /* Chinese (Simplified). */
@@ -1391,6 +1406,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"\u6b63\u5728\u6dfb\u52a0 Windows 2000 \u6ca1\u6709\u7684 Windows XP WMI \u7c7b...",
     [EX_STR_V_XPWMI] = L"Windows XP \u7684 WMI \u7c7b",
     [EX_STR_DISK_SPACE] = L"\u78c1\u76d8\u7a7a\u95f4\uff1a\u5b89\u88c5\u7a0b\u5e8f\u9700\u8981 %1 \u4e0a\u6709 %2 MB\uff1b\u53ef\u7528\u7a7a\u95f4\u4e3a %3 MB\u3002",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"\u5728\u5173\u95ed\u65f6\u505c\u6b62\u54cd\u5e94\uff0c\u5b89\u88c5\u7a0b\u5e8f\u5df2\u5c06\u5176\u7ed3\u675f",
 };
 
 /* Chinese (Traditional). */
@@ -1487,6 +1503,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"\u6b63\u5728\u52a0\u5165 Windows 2000 \u6c92\u6709\u7684 Windows XP WMI \u985e\u5225...",
     [EX_STR_V_XPWMI] = L"Windows XP \u7684 WMI \u985e\u5225",
     [EX_STR_DISK_SPACE] = L"\u78c1\u789f\u7a7a\u9593\uff1a\u5b89\u88dd\u7a0b\u5f0f\u9700\u8981 %1 \u4e0a\u6709 %2 MB\uff1b\u53ef\u7528\u7a7a\u9593\u70ba %3 MB\u3002",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"\u5728\u95dc\u9589\u6642\u505c\u6b62\u56de\u61c9\uff0c\u5b89\u88dd\u7a0b\u5f0f\u5df2\u5c07\u5176\u7d50\u675f",
 };
 
 /* Arabic. */
@@ -1583,6 +1600,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_STEP_XPWMI] = L"\u062c\u0627\u0631\u064d \u0625\u0636\u0627\u0641\u0629 \u0641\u0626\u0627\u062a WMI \u0627\u0644\u062e\u0627\u0635\u0629 \u0628\u0646\u0638\u0627\u0645 Windows XP \u063a\u064a\u0631 \u0627\u0644\u0645\u0648\u062c\u0648\u062f\u0629 \u0641\u064a Windows 2000...",
     [EX_STR_V_XPWMI] = L"\u0641\u0626\u0627\u062a WMI \u0627\u0644\u062e\u0627\u0635\u0629 \u0628\u0646\u0638\u0627\u0645 Windows XP",
     [EX_STR_DISK_SPACE] = L"\u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u0642\u0631\u0635: \u064a\u062d\u062a\u0627\u062c \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0625\u0644\u0649 %2 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a \u0639\u0644\u0649 %1\u060c \u0648\u0627\u0644\u0645\u062a\u0627\u062d %3 \u0645\u064a\u063a\u0627\u0628\u0627\u064a\u062a.",
+    [EX_STR_HUNG_PROGRAM_ENDED] = L"\u062a\u0648\u0642\u0641 \u0639\u0646 \u0627\u0644\u0627\u0633\u062a\u062c\u0627\u0628\u0629 \u0623\u062b\u0646\u0627\u0621 \u0625\u063a\u0644\u0627\u0642\u0647\u060c \u0648\u0623\u0646\u0647\u0627\u0647 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f",
 };
 
 /* Table of tables, indexed by EX_LANG. */

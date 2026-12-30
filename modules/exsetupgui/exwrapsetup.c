@@ -200,7 +200,7 @@ typedef struct {
     DWORD dwFileDateMS, dwFileDateLS;
 } VS_FIXEDFILEINFO;
 
-/* Token privilege structures for enabling SeShutdownPrivilege before reboot. */
+/* Token privilege structures (EnablePrivilege). */
 typedef struct { DWORD LowPart; LONG HighPart; } LUID;
 typedef struct { LUID Luid; DWORD Attributes; } LUID_AND_ATTRIBUTES;
 typedef struct { DWORD PrivilegeCount; LUID_AND_ATTRIBUTES Privileges[1]; } TOKEN_PRIVILEGES;
@@ -444,6 +444,19 @@ __declspec(dllimport) VOID   WINAPI Sleep(DWORD ms);
 __declspec(dllimport) VOID   WINAPI ExitProcess(UINT code);
 __declspec(dllimport) DWORD  WINAPI GetLastError(void);
 __declspec(dllimport) HANDLE WINAPI GetCurrentProcess(void);
+__declspec(dllimport) HANDLE WINAPI CreateThread(void *security, DWORD stack, DWORD (WINAPI *routine)(void *), void *parameter,
+                                                 DWORD flags, DWORD *threadId);
+__declspec(dllimport) LONG   WINAPI InterlockedIncrement(LONG volatile *addend);
+__declspec(dllimport) HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD processId);
+__declspec(dllimport) BOOL   WINAPI TerminateProcess(HANDLE process, UINT exitCode);
+__declspec(dllimport) BOOL   WINAPI WaitNamedPipeW(LPCWSTR name, DWORD ms);
+typedef struct {                                         /* tlhelp32.h's PROCESSENTRY32W */
+    DWORD dwSize, cntUsage, th32ProcessID; ULONG_PTR th32DefaultHeapID; DWORD th32ModuleID, cntThreads, th32ParentProcessID;
+    LONG pcPriClassBase; DWORD dwFlags; WCHAR szExeFile[MAX_PATH];
+} PROCESSENTRY32W;
+__declspec(dllimport) HANDLE WINAPI CreateToolhelp32Snapshot(DWORD flags, DWORD processId);
+__declspec(dllimport) BOOL   WINAPI Process32FirstW(HANDLE snapshot, PROCESSENTRY32W *entry);
+__declspec(dllimport) BOOL   WINAPI Process32NextW(HANDLE snapshot, PROCESSENTRY32W *entry);
 
 /* user32 */
 __declspec(dllimport) INT_PTR WINAPI DialogBoxParamW(HANDLE inst, LPCWSTR templ, HWND parent, DLGPROC proc, LPARAM init);
@@ -670,6 +683,8 @@ static void Pump(void)
     }
 }
 
+static void TellOfEndedPrograms(void);          /* Section 2b */
+
 /* Append one already-composed line to the log. Every line goes to the setup
    log file (OpenSetupLog) in the text's own language, so an unattended install
    is fully traceable and a GUI one keeps its record after the window closes.
@@ -681,6 +696,7 @@ static void LogAppend(const WCHAR *text)
     static const WCHAR kCRLF[] = { '\r', '\n', 0 };
     HWND edit;
 
+    TellOfEndedPrograms();                               /* what another thread has done meanwhile */
     if (g_setupLog != INVALID_HANDLE_VALUE) {
         DWORD textBytes = 0, wrote = 0;
         while (text[textBytes / sizeof(WCHAR)]) textBytes += sizeof(WCHAR);
@@ -818,6 +834,133 @@ static void LogResult(EX_STR_ID label, BOOL ok)
     WAppend(g_line, &p, ExLangGet(ok ? EX_STR_DONE : EX_STR_FAILED));
     LogAppend(g_line);
     if (!ok) g_problems++;
+}
+
+/*===========================================================================
+  Section 2a -- the privileges of this process.
+===========================================================================*/
+static void EnablePrivilege(const WCHAR *privilege)
+{
+    HANDLE token = 0;
+    TOKEN_PRIVILEGES tp;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
+        return;
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW(0, privilege, &tp.Privileges[0].Luid))
+        AdjustTokenPrivileges(token, FALSE, &tp, 0, 0, 0);
+    CloseHandle(token);
+}
+
+/*===========================================================================
+  Section 2b -- programs that hang while they are ending.
+
+  Setup uses the shell (Section 9), and the shell brings the extensions of the
+  programs that are installed: Office 2010's register themselves with Windows
+  2000's WMI service. With an ExWrapper from before 2026-12-30, which stays in
+  force until the restart, that service could wait for ever for a program that was
+  just ending and had no thread left to answer it -- WMI's own second process,
+  after it had read the performance counters, on the machine this was found with --,
+  and whoever registered after that waited, too (DEFERRED_LOWLEVEL.md B47). Setup would
+  stand still in the middle of its work.
+
+  Such a program can be told from every other one: it listens to WMI, so it has
+  the pipe \pipe\WMIEP_<process id>, and it has a single thread, while a program that
+  is not ending has at least one more, which waits at that pipe. As long as Setup
+  runs, a thread of its own looks for one every few seconds, and does for one it
+  sees twice in a row what that program was doing itself: it ends it. Everybody goes on
+  at once. The thread runs from the start of Setup, as a new one could not begin
+  while another one waits inside the loader.
+===========================================================================*/
+#define HANG_LOOK_INTERVAL_MS   5000u
+#define HANGING_AT_MOST         8u
+#define TH32CS_SNAPPROCESS      0x00000002u
+#define PROCESS_TERMINATE       0x0001u
+#define NMPWAIT_NOWAIT          1u
+#define ERROR_FILE_NOT_FOUND    2u
+
+typedef struct { DWORD processId; WCHAR name[MAX_PATH]; } ENDED_PROGRAM;
+static ENDED_PROGRAM  g_endedPrograms[HANGING_AT_MOST];
+static LONG volatile  g_endedProgramCount;       /* counted when the entry is complete */
+static LONG           g_endedProgramsTold;       /* ... and in the log */
+
+/* Has the process the pipe by which Windows 2000's WMI service calls it? */
+static BOOL ListensToWmi(DWORD processId)
+{
+    static const char kHexDigits[] = "0123456789abcdef";
+    WCHAR pipe[40];
+    ULONG position = 0;
+    int shift = 28;
+    WAppendAscii(pipe, &position, "\\\\.\\pipe\\WMIEP_");
+    while (shift > 0 && (processId >> shift) == 0) shift -= 4;
+    for (; shift >= 0; shift -= 4) pipe[position++] = (WCHAR)kHexDigits[(processId >> shift) & 0xF];
+    pipe[position] = 0;
+    return WaitNamedPipeW(pipe, NMPWAIT_NOWAIT) || GetLastError() != ERROR_FILE_NOT_FOUND;
+}
+
+static void EndHangingProgram(const PROCESSENTRY32W *entry)
+{
+    HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry->th32ProcessID);
+    if (process == 0) return;
+    if (TerminateProcess(process, 1) && g_endedProgramCount < (LONG)HANGING_AT_MOST) {
+        g_endedPrograms[g_endedProgramCount].processId = entry->th32ProcessID;
+        WCopy(g_endedPrograms[g_endedProgramCount].name, entry->szExeFile);
+        InterlockedIncrement(&g_endedProgramCount);
+    }
+    CloseHandle(process);
+}
+
+static DWORD WINAPI LookForHangingPrograms(void *unused)
+{
+    static PROCESSENTRY32W entry;
+    DWORD seenBefore[HANGING_AT_MOST], seenNow[HANGING_AT_MOST];
+    ULONG seenBeforeCount = 0, seenNowCount, index;
+    (void)unused;
+    for (;;) {
+        HANDLE snapshot;
+        BOOL   more;
+        Sleep(HANG_LOOK_INTERVAL_MS);
+        snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) continue;
+        seenNowCount = 0;
+        entry.dwSize = sizeof(entry);
+        for (more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+            if (entry.cntThreads != 1 || !ListensToWmi(entry.th32ProcessID)) continue;
+            for (index = 0; index < seenBeforeCount && seenBefore[index] != entry.th32ProcessID; index++) { }
+            if (index < seenBeforeCount) EndHangingProgram(&entry);
+            else if (seenNowCount < HANGING_AT_MOST) seenNow[seenNowCount++] = entry.th32ProcessID;
+        }
+        CloseHandle(snapshot);
+        for (index = 0; index < seenNowCount; index++) seenBefore[index] = seenNow[index];
+        seenBeforeCount = seenNowCount;
+    }
+}
+
+/* From the start of Setup to its end. SeDebugPrivilege: a service's process may be ended. */
+static void WatchForHangingPrograms(void)
+{
+    DWORD  threadId;
+    HANDLE thread;
+    EnablePrivilege(L"SeDebugPrivilege");
+    thread = CreateThread(0, 0, LookForHangingPrograms, 0, 0, &threadId);
+    if (thread != 0) CloseHandle(thread);
+}
+
+/* "   winmgmt.exe (860): hung while it was closing; Setup has ended it", in the log's next line. */
+static void TellOfEndedPrograms(void)
+{
+    static WCHAR line[MAX_PATH + 200];
+    while (g_endedProgramsTold < g_endedProgramCount) {
+        const ENDED_PROGRAM *program = &g_endedPrograms[g_endedProgramsTold++];     /* first: LogAppend comes here again */
+        ULONG p = 0;
+        WAppendAscii(line, &p, "   ");
+        WAppend(line, &p, program->name);
+        WAppendAscii(line, &p, " (");
+        WAppendUInt(line, &p, program->processId);
+        WAppendAscii(line, &p, "): ");
+        WAppend(line, &p, ExLangGet(EX_STR_HUNG_PROGRAM_ENDED));
+        LogAppend(line);
+    }
 }
 
 /*===========================================================================
@@ -9258,24 +9401,12 @@ static void DoUninstall(void)
 }
 
 /*===========================================================================
-  Section 13 -- privileges and reboot.
+  Section 13 -- the reboot, and who may do all this.
 ===========================================================================*/
-static void EnableShutdownPrivilege(void)
-{
-    HANDLE token = 0;
-    TOKEN_PRIVILEGES tp;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
-        return;
-    tp.PrivilegeCount = 1;
-    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (LookupPrivilegeValueW(0, L"SeShutdownPrivilege", &tp.Privileges[0].Luid))
-        AdjustTokenPrivileges(token, FALSE, &tp, 0, 0, 0);
-    CloseHandle(token);
-}
 static void DoReboot(void)
 {
     CloseSetupLog();                    /* the record is complete before Windows restarts */
-    EnableShutdownPrivilege();
+    EnablePrivilege(L"SeShutdownPrivilege");
     ExitWindowsEx(EWX_REBOOT | EWX_FORCEIFHUNG, 0);
 }
 
@@ -9480,6 +9611,7 @@ void start(void)
     DiscoverSelf();                     /* where we are running from (the media) */
     DiscoverTargets();                  /* system32 + Program Files (locale-safe)*/
     OpenSetupLog();                     /* ExWrapperSetup.log, every mode        */
+    WatchForHangingPrograms();          /* Section 2b: before Setup uses the shell */
 
     /* "/trustonly": install ONLY the WFP trust root + catalog, then stop. This
        isolates the catalog/trust step for diagnostics (run catverify.exe after

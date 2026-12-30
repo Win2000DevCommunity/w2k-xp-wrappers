@@ -5172,6 +5172,69 @@ entry left, Windows 2000's own four games as they were.
 they take it from Windows XP's `ntdef.chm`. Windows 2000 has a file of that name with other contents, which is not
 replaced.
 
+### B47. An empty desktop for ever, with the processor idle: whoever registered an event trace provider waited for a program that was just ending -- FIXED: Windows XP's rule that nobody waits for a listener (ExAdvapi, in services.exe), and a guard that leaves a failed call properly (ExCore), 2026-12-30
+
+**Found** on the machine with Office 2010, after a repair and a restart: the wallpaper and the mouse pointer, nothing else,
+for as long as one cared to wait. In a dump of the machine's memory everybody waited for somebody:
+
+    Explorer         its first thread: GROOVEEX.DLL's DllMain -> RegisterTraceGuids -> a remote procedure call to
+                     services.exe, without an answer; the loader lock held, so every other thread of it waits, too
+    services.exe     four threads in wmicore.dll, each with the registration of a provider: WmipEventNotification ->
+                     WmipDeliverEventToAllConsumers -> WmipDeliverNotification, waiting for the lock of a binding to
+                     \pipe\WMIEP_104, which a fifth one holds while it connects to that pipe -- for four minutes
+    winmgmt.exe      process 260 (hexadecimal 104), a second one that had read the performance counters after the repair
+                     and was ending: ExitProcess had stopped its other threads, the loader was calling MSO.DLL's DllMain,
+                     which took its provider back: UnregisterTraceGuids -> a call to services.exe -> the fifth thread
+
+* **Windows 2000** keeps the providers in the service "Wmi" (wmicore.dll 5.0.2195.6611). Of each one that comes or goes it tells
+  every process that listens -- all that have used WmiOpenBlock or WmiNotificationRegistration -- with an asynchronous remote
+  procedure call, on the thread of whoever has registered. The answer is awaited by nobody; the connection is made at once, by
+  that thread, with the binding's lock held and no limit of time. A process that cannot answer -- its threads stopped because
+  it ends, or suspended -- stops everybody else, and one that is ending stops itself. It takes an ending program that listens,
+  has not been told anything yet and has a DLL that takes its provider back in DllMain: Office's MSO.DLL and GROOVEEX.DLL are
+  such DLLs, WMI's own program is such a listener.
+* **Windows XP SP3**: the kernel has the registrations, puts the event into the listener's queue and goes on (WmipProcessEvent).
+
+**What ExWrapper does** (`modules/exadvapi/exadvapi_wmidelivery.c`), without a changed file or byte of code: two imports of
+wmicore.dll are pointed at ExAdvapi when services.exe registers the service's interface, before anybody can call it.
+NdrAsyncClientCall, the service's only asynchronous call, puts a copy of the event into the listener's queue; a thread for each
+listener makes the calls, in the order of the events, with the restricted token the service uses for them. RpcBindingFree says
+that a listener is gone. The service's own bookkeeping stays: at most 128 events on their way to a listener, the number of those
+it has missed told later. A call's end is reported to the listener's thread, which looks at such reports only between two
+calls -- Windows 2000 had them on a thread of the process's pool, where a call could be completed and its memory freed while
+the thread that had made it was still in it (the host test's model, built with that thread, was stopped by AddressSanitizer).
+
+**The first version of it ended services.exe**, and with it Windows, on the lab machine -- by a weakness ExCore had since
+2026-12-16. ExCoreGuardedCall runs a routine under an exception handler. Its handler answered an exception by pointing the
+thread's context behind the call and returning "continue". For a bad pointer that works. An exception that must not be
+continued (EXCEPTION_NONCONTINUABLE: the RPC runtime raises every failure so, C++ every exception) is answered by Windows with
+a new one for such an answer, STATUS_NONCONTINUABLE_EXCEPTION, which reached the same handler, and so on until the stack was
+used up. And no __finally block between the exception and the guard ran, so that a lock taken there stayed taken. Now the
+handler does what a compiler's does: RtlUnwind up to the guard, then on behind the call, with the direction flag clear.
+Everything that uses the guard gains: WMI's event functions, winlogon's sounds, the setup functions, the RPC rundown routines.
+
+**An upgrade must not hang by the version it replaces.** The machine this was found on hung again a few minutes after the next
+start, with the new package's Setup in the middle of its work: it makes the Start menu's shortcuts through the shell, the shell
+loaded GROOVEEX.DLL. (Task Manager's "New Task" waits there, too, and may not end WMI's process.) Setup now has a thread that
+looks every five seconds for a program that listens to WMI -- it has the pipe `\pipe\WMIEP_<process id>` -- and has a single
+thread left, which a program has only while it ends; one that is seen twice is ended, as it was about to do itself, and named
+in the log (`exwrapsetup.c`, Section 2b; the message in all fifteen languages). Tried on that machine in that very state:
+started beside the Setup that hung, it ended the second winmgmt.exe, and the other Setup went on and finished. Then the machine
+was restarted four times: the desktop was there 50 seconds after the click on Restart each time, and minutes later there was
+never more than the one winmgmt.exe that is the service.
+
+**Tests.**
+* `test/traceendingtest.c` (TRACEEND.EXE with TRACEEND.DLL): programs that listen, register eight providers in a DLL and end,
+  one after the other and six at once, with FreeLibrary, with TerminateProcess; a listener with all its threads suspended,
+  which has to hear of every provider when it goes on; a session that enables the providers of programs that come and go.
+  Windows XP SP3 19 of 19, Windows 2000 with ExWrapper 19 of 19; with the version before, the first program never ended.
+* `test/guardedcalltest.c` (GUARDT.EXE): the guard, with frames in between that must be asked and unwound once each, guards
+  within guards, filters, the RPC runtime's exception, 200000 exceptions: 38 of 38 on both systems; the version before
+  stopped at the third check.
+* `test/host/exadvapi_wmidelivery_hosttest.py`: the module's own source in a model of the service and the RPC runtime, with
+  listeners that answer, are slow, are silent, end at any moment, bindings whose value comes again at once, and every
+  request for memory, a thread, an event or a token refused now and then; AddressSanitizer and ThreadSanitizer.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:

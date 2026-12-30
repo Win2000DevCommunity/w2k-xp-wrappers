@@ -1709,7 +1709,7 @@ Windows XP's WMI utility classes -- the object path parser (WbemDefPath) and the
 The helpers every module shares -- the ANSI/UTF-16 conversions in the system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the process heap -- imported by the other modules, never by programs.
 
 - ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
-- ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExKernel.dll, ExWbem.dll)›
+- ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExWbem.dll)›
 - ✓ `ExCoreFormatA` ‹ExWrapper interface›
 - ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll, ExWmiPrv.exe)›
 - ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExUser.dll, ExWbem.dll, ExWsock.dll)›

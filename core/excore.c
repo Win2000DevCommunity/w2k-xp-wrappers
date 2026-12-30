@@ -371,14 +371,25 @@ EXCORE_API ULONG WINAPI ExCoreGuardedCallFiltered(EXCORE_GUARDED_ROUTINE routine
       +8  ESP of the registration  +20 the exception's code (0: none)
 
   An exception the routine does not handle itself reaches the handler, which
-  records its code and resumes after the call with ESP and EBP as they were;
-  the callee-saved registers are popped from where ExCoreGuardedCall saved
-  them, so the caller sees them unchanged. Unwinds pass through untouched.
+  records its code and leaves the routine the way the handler of a compiler's
+  __except block does: RtlUnwind first gives every frame between the exception
+  and this one its unwinding call -- their __finally blocks run, so that a lock
+  the RPC runtime holds, say, is let go -- and takes them off fs:[0]; then the
+  call goes on behind the routine with ESP and EBP as they were. The
+  callee-saved registers are popped from where ExCoreGuardedCall saved them, so
+  the caller sees them unchanged. Unwinds pass through untouched.
+
+  The handler never returns ExceptionContinueExecution with another EIP in the
+  context instead: no __finally block would run, and an exception that must not
+  be continued (EXCEPTION_NONCONTINUABLE: every failure RpcRaiseException
+  reports, every C++ exception) would be answered with a new one,
+  STATUS_NONCONTINUABLE_EXCEPTION, for the same handler, until the stack is
+  used up and the process ends.
 ===========================================================================*/
 #define EXCORE_EXCEPTION_UNWINDING   0x00000006u   /* EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND */
-#define EXCORE_CONTEXT_EBP           0xB4u         /* i386 CONTEXT offsets */
-#define EXCORE_CONTEXT_EIP           0xB8u
-#define EXCORE_CONTEXT_ESP           0xC4u
+
+/* ntdll's, through kernel32. Named by the routine below only. */
+__declspec(dllimport) VOID WINAPI RtlUnwind(PVOID targetFrame, PVOID targetIp, PVOID exceptionRecord, PVOID returnValue);
 
 typedef struct EXCORE_GUARD_REGISTRATION {
     struct EXCORE_GUARD_REGISTRATION *Next;
@@ -389,18 +400,37 @@ typedef struct EXCORE_GUARD_REGISTRATION {
     ULONG ExceptionCode;
 } EXCORE_GUARD_REGISTRATION;
 
-/* Not static: the naked routine below names it. Returns ExceptionContinueSearch
-   (1) for an unwind, ExceptionContinueExecution (0) after redirecting. */
+/* Unwinds up to the registration, which stays linked, and goes on at its ResumeAddress. RtlUnwind
+   comes back with nothing but ESP and EBP as they were, so the registration waits on the stack.
+   Neither this one nor the handler is static: assembly code names them. */
+__attribute__((naked, noreturn)) void __cdecl ExCoreLeaveGuardedRoutine(EXCORE_GUARD_REGISTRATION *registration,
+                                                                        const DWORD *exceptionRecord)
+{
+    __asm__ volatile (
+        "cld\n\t"                               /* as every routine expects it      */
+        "movl 4(%esp), %eax\n\t"
+        "movl 8(%esp), %edx\n\t"
+        "pushl %eax\n\t"                        /* the registration, for later      */
+        "pushl $0\n\t"                          /* ReturnValue                      */
+        "pushl %edx\n\t"                        /* ExceptionRecord                  */
+        "pushl $2f\n\t"                         /* TargetIp                         */
+        "pushl %eax\n\t"                        /* TargetFrame                      */
+        "call *__imp__RtlUnwind@16\n"
+        "2:\n\t"
+        "popl %ecx\n\t"
+        "movl 12(%ecx), %ebp\n\t"               /* SavedFrame                       */
+        "movl 8(%ecx), %esp\n\t"                /* SavedStack                       */
+        "jmp *16(%ecx)\n");                     /* ResumeAddress                    */
+}
+
+/* Returns ExceptionContinueSearch (1) for an unwind, and not at all for an exception. */
 int __cdecl ExCoreGuardedCallHandler(const DWORD *exceptionRecord, EXCORE_GUARD_REGISTRATION *registration,
                                      BYTE *context, PVOID dispatcherContext)
 {
-    (void)dispatcherContext;
+    (void)context; (void)dispatcherContext;
     if ((exceptionRecord[1] & EXCORE_EXCEPTION_UNWINDING) != 0) return 1;
     registration->ExceptionCode = exceptionRecord[0];
-    *(ULONG *)(context + EXCORE_CONTEXT_ESP) = registration->SavedStack;
-    *(ULONG *)(context + EXCORE_CONTEXT_EBP) = registration->SavedFrame;
-    *(ULONG *)(context + EXCORE_CONTEXT_EIP) = registration->ResumeAddress;
-    return 0;
+    ExCoreLeaveGuardedRoutine(registration, exceptionRecord);
 }
 
 __attribute__((naked)) EXCORE_API ULONG WINAPI ExCoreGuardedCall(EXCORE_GUARDED_ROUTINE routine, void *argument)
@@ -449,9 +479,9 @@ __attribute__((naked)) EXCORE_API ULONG WINAPI ExCoreGuardedCall(EXCORE_GUARDED_
   The handler gives an unwind straight back (ExceptionContinueSearch), passes
   an exception the filter declines on to the next registration
   (ExceptionContinueSearch), resumes one the filter asks to continue
-  (ExceptionContinueExecution, nothing changed) and otherwise redirects to the
-  resume address exactly as ExCoreGuardedCall's handler does. The filter runs
-  on the faulting thread's stack, as a compiler-generated filter does.
+  (ExceptionContinueExecution, nothing changed) and otherwise leaves the routine
+  exactly as ExCoreGuardedCall's handler does. The filter runs on the faulting
+  thread's stack, as a compiler-generated filter does.
 ===========================================================================*/
 typedef struct EXCORE_FILTERED_GUARD_REGISTRATION {
     EXCORE_GUARD_REGISTRATION Guard;           /* the layout ExCoreGuardedCall uses */

@@ -22,8 +22,9 @@
  *     service before its load order group has its turn;
  *   * the Plug and Play manager, as far as it knows in which hardware profile a
  *     service is switched off;
- *   * in place of the module's other file, exadvapi_serviceevents.c (which has a test
- *     of its own), what notes that it is called as it should be.
+ *   * in place of the module's other files, exadvapi_serviceevents.c and
+ *     exadvapi_wmidelivery.c (which have tests of their own), what notes that they
+ *     are called as they should be.
  *
  * Every round has another set of services -- groups, dependencies, services
  * that take long, fail, or stop again at once -- and programs that ask for
@@ -292,9 +293,12 @@ BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllName, LPCSTR 
 }
 
 static const SERVER_INTERFACE *g_registeredInterface;
+static int g_wmiDeliveriesLookedFor;             /* since the last interface was registered */
 static LONG WINAPI HostRpcServerRegisterIf(const SERVER_INTERFACE *serverInterface, PVOID managerType, PVOID managerRoutines)
 {
     (void)managerType; (void)managerRoutines;
+    if (g_wmiDeliveriesLookedFor != 1) Report(0, "the WMI service is looked for before each interface is registered, once");
+    g_wmiDeliveriesLookedFor = 0;
     g_registeredInterface = serverInterface;
     return 0;
 }
@@ -629,8 +633,10 @@ static DWORD WINAPI ModelRStartService(CONTROLLER_HANDLE *handle, DWORD argument
 }
 
 /*============================================================================
- * What the module tells exadvapi_serviceevents.c.
+ * What the module tells exadvapi_wmidelivery.c and exadvapi_serviceevents.c.
  *==========================================================================*/
+void ExaTakeWmiDeliveries(void) { g_wmiDeliveriesLookedFor++; }
+
 static int g_eventsBegun, g_eventTablesGiven;
 static __thread int g_threadStartedService;      /* this thread's request has started a service, says the module */
 

@@ -1294,6 +1294,24 @@ clang $CFLAGS -I../test ../test/xptracetest.c -o xptracetest.obj
 lld-link $LDEXE xptracetest.obj kernel32.lib advapi32.lib /out:xptracetest.exe
 PES="$PES xptracetest.sys xptracetest.exe"
 
+# TRACEEND.EXE + TRACEEND.DLL (test/traceendingtest.c, built twice): nobody waits
+# for a program that listens to WMI and does not answer, or that is just ending
+# with a DLL that takes its trace providers back in DllMain (ExAdvapi's
+# exadvapi_wmidelivery.c in services.exe), on Windows XP and on Windows 2000.
+clang $CFLAGS ../test/traceendingtest.c -o traceendingtest.obj
+lld-link $LDEXE traceendingtest.obj kernel32.lib advapi32.lib /out:traceendingtest.exe
+clang $CFLAGS -DTRACE_ENDING_DLL ../test/traceendingtest.c -o traceendingtest_dll.obj
+lld-link $LDDLL /dll traceendingtest_dll.obj kernel32.lib advapi32.lib /noimplib /out:traceendingtest.dll
+PES="$PES traceendingtest.exe traceendingtest.dll"
+
+# GUARDT.EXE (test/guardedcalltest.c): ExCore's guarded calls (core/excore.c)
+# end as a compiler's __try / __except blocks do -- noncontinuable exceptions,
+# those of the RPC runtime, frames in between that have to be unwound --, on
+# Windows 2000 and on Windows XP (there with ExCore.dll beside the program).
+clang $CFLAGS -I../test ../test/guardedcalltest.c -o guardedcalltest.obj
+lld-link $LDEXE guardedcalltest.obj kernel32.lib excore.lib /out:guardedcalltest.exe
+PES="$PES guardedcalltest.exe"
+
 # XPCODES.EXE (test/xpcontrolcodestest*.c): on-target test of the device control
 # codes Windows XP's drivers answer and ExNtos.sys answers for Windows 2000's
 # (exntos_ctlcodes.c and the files with the codes), on Windows XP and on

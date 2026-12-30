@@ -1,10 +1,13 @@
 /*===========================================================================
   exadvapi_controller.h -- Windows 2000's service controller (services.exe) as the
-                           two files that work inside it see it:
+                           files that work inside it see it:
                              exadvapi_servicestart.c   serves programs while the
                                                        automatic services start
                              exadvapi_serviceevents.c  tells WMI what happens to the
                                                        services
+                             exadvapi_wmidelivery.c    lets nobody wait for the listeners
+                                                       of the WMI service, which lives in
+                                                       services.exe, too
 ===========================================================================*/
 #ifndef EXADVAPI_CONTROLLER_H
 #define EXADVAPI_CONTROLLER_H
@@ -120,5 +123,11 @@ void ExaBeginServiceEvents(HMODULE controller, HANDLE controllerThread);
 void ExaTakeEventRoutines(PVOID *routines, DWORD count);
 /* A program has started the service. */
 void ExaServiceWasStarted(const CONTROLLER_HANDLE *handle);
+
+/*---------------------------------------------------------------------------
+  exadvapi_wmidelivery.c, for exadvapi_servicestart.c.
+---------------------------------------------------------------------------*/
+/* services.exe is about to register an interface with the RPC runtime: is the WMI service there now? */
+void ExaTakeWmiDeliveries(void);
 
 #endif /* EXADVAPI_CONTROLLER_H */

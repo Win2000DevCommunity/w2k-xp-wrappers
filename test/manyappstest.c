@@ -45,7 +45,8 @@
   second, and with a higher priority than others: on a slow machine nothing is
   left for them, on Windows XP either (/without Pinball).
 
-  Usage:  MANYAPPS.EXE [/programs N] [/copies N] [/rounds N] [/dwell SECONDS] [/wait SECONDS] [/seed N] [/without NAME] [/list]
+  Usage:  MANYAPPS.EXE [/programs N] [/copies N] [/rounds N] [/dwell SECONDS] [/wait SECONDS] [/seed N] [/hold SECONDS]
+                       [/without NAME] [/list]
     /programs N   so many of the shortcuts, chosen by chance (all)
     /without NAME not the shortcuts whose names begin so
     /copies N     each of them so many times at once (1)
@@ -53,6 +54,7 @@
     /dwell S      how long they stay open each time (60)
     /wait S       for a program's window, on a slow machine longer (300)
     /seed N       another choice by chance (2000)
+    /hold S       after a failure everything stays as it is for so long, for a debugger
     /list         only says which programs there are
 
   Output: "MANYAPPS: ..." lines on the console and COM1, the last one
@@ -113,6 +115,8 @@ typedef BOOL (CALLBACK *WINDOW_ENUMERATOR)(HWND, LPARAM);
 #define WM_SYSCOMMAND_              0x0112
 #define SC_CLOSE_                   0xF060
 #define WM_COMMAND_                 0x0111
+#define DM_GETDEFID_                0x0400
+#define DC_HASDEFID_                0x534B
 #define IDOK_                       1
 #define IDCANCEL_                   2
 #define IDYES_                      6
@@ -204,6 +208,7 @@ __declspec(dllimport) BOOL    WINAPI IsWindowVisible(HWND);
 __declspec(dllimport) BOOL    WINAPI IsWindowEnabled(HWND);
 __declspec(dllimport) int     WINAPI GetClassNameW(HWND, LPWSTR, int);
 __declspec(dllimport) int     WINAPI GetWindowTextW(HWND, LPWSTR, int);
+__declspec(dllimport) HWND    WINAPI GetDlgItem(HWND, int);
 __declspec(dllimport) BOOL    WINAPI GetProcessTimes(HANDLE, FILETIME *, FILETIME *, FILETIME *, FILETIME *);
 __declspec(dllimport) BOOL    WINAPI PostMessageW(HWND, UINT, WPARAM, LPARAM);
 __declspec(dllimport) LRESULT WINAPI SendMessageTimeoutW(HWND, UINT, WPARAM, LPARAM, UINT, UINT, ULONG_PTR *);
@@ -231,9 +236,9 @@ typedef struct INSTANCE {
     HANDLE   Process;
     DWORD    ProcessId, SeenAt;
     BOOL     HasShownWindow, IsJudged;          /* why it failed is said once     */
-    DWORD    SilentSince;                       /* 0: its windows answer          */
-    DWORD    ClosingSince, LastClose;           /* 0: it stays open               */
-    ULONG    CloseAttempts;
+    BOOL     IsSilent, IsClosing;               /* a window does not answer; it has been told to close */
+    DWORD    SilentSince, ClosingSince, LastClose;
+    ULONG    CloseAttempts, Answers;
 } INSTANCE;
 
 typedef struct SEEN_WINDOW { HWND Window; DWORD ProcessId; BOOL IsEnabled; } SEEN_WINDOW;
@@ -251,7 +256,9 @@ static SEEN_PROCESS  g_processes[PROCESSES_AT_MOST];
 static ULONG         g_processCount;
 static DWORD         g_before[PROCESSES_AT_MOST];       /* what ran when the test began */
 static ULONG         g_beforeCount;
-static DWORD         g_windowWaitMs = 300000, g_random = 2000;
+static HWND          g_windowsBefore[WINDOWS_AT_MOST];
+static ULONG         g_windowsBeforeCount;
+static DWORD         g_windowWaitMs = 300000, g_random = 2000, g_holdMs;
 static HWND          g_reportedMessages[64];
 static ULONG         g_reportedMessageCount;
 static int           g_passed, g_failed;
@@ -744,7 +751,8 @@ static void AdoptChildren(void)
         instance->ProcessId = g_processes[index].ProcessId;
         instance->SeenAt = GetTickCount();
         instance->HasShownWindow = instance->IsJudged = FALSE;
-        instance->SilentSince = instance->ClosingSince = instance->LastClose = instance->CloseAttempts = 0;
+        instance->IsSilent = instance->IsClosing = FALSE;
+        instance->CloseAttempts = instance->Answers = 0;
         instance->Program = program;
     }
 }
@@ -756,6 +764,7 @@ static void Judge(INSTANCE *instance, const char *check, const char *detail)
     instance->IsJudged = TRUE;
     AppendText(AppendText(AppendText(line, instance->Program->Name), " "), detail);
     Check(FALSE, check, line);
+    if (g_holdMs != 0) Sleep(g_holdMs);
 }
 
 /* The time a process has used the processor, in units of 8192 * 100 ns. */
@@ -808,23 +817,39 @@ static void TakeEnd(INSTANCE *instance)
     LetGo(instance);
 }
 
-/* What a message box is answered with, one after the other until the program ends: "Save the
-   changes?" wants a no; "Do you want to leave the wizard?", which comes again after it, a yes;
-   and Phone Dialer's question has buttons with numbers of its own. The box comes after every
-   second attempt. */
-static WPARAM AnswerFor(ULONG attempt)
+/* What a message box is answered with, one after the other, as it comes again, until the program
+   ends: "Save the changes?" wants a no; most are gone with a click on their cross; "Do you want
+   to leave the wizard?", which comes again after a no, wants a yes; and "Stop Phone Dialer now?"
+   has a yes with a number of its own, the button for the Enter key. Of the buttons with numbers
+   that Windows knows only those the box has. */
+#define THE_CROSS                   0
+static int ButtonFor(HWND box, ULONG answer)
 {
-    static const WPARAM kAnswers[] = { IDNO_, IDYES_, IDOK_ };
-    return kAnswers[attempt / 2 % (sizeof(kAnswers) / sizeof(kAnswers[0]))];
+    static const int kNumbers[] = { IDNO_, THE_CROSS, IDYES_, IDOK_ };
+    int buttons[sizeof(kNumbers) / sizeof(kNumbers[0]) + 1];
+    ULONG count = 0, index;
+    ULONG_PTR standard = 0;
+    for (index = 0; index < sizeof(kNumbers) / sizeof(kNumbers[0]); index++)
+        if (kNumbers[index] == THE_CROSS || GetDlgItem(box, kNumbers[index]) != NULL) buttons[count++] = kNumbers[index];
+    if (SendMessageTimeoutW(box, DM_GETDEFID_, 0, 0, SMTO_ABORTIFHUNG_, ANSWER_WAIT_MS, &standard) &&
+        standard >> 16 == DC_HASDEFID_ && GetDlgItem(box, (int)(standard & 0xFFFF)) != NULL) buttons[count++] = (int)(standard & 0xFFFF);
+    return buttons[answer % count];
 }
 
-/* As a click on the cross in the title does it: Character Map, for one, answers that and not
-   WM_CLOSE alone. A window without a title may do nothing for the click: every third time the
+/* A click on the cross in the title, as Windows passes it on: Character Map, for one, answers that
+   and not WM_CLOSE alone. A window without a title may do nothing for it: every third time the
    other way. */
-static void ClickClose(HWND window, ULONG attempt)
+static void ClickCross(HWND window, ULONG attempt)
 {
     if (attempt % 3 != 2) PostMessageW(window, WM_SYSCOMMAND_, SC_CLOSE_, 0);
     else PostMessageW(window, WM_CLOSE_, 0, 0);
+}
+
+static void CloseOrAnswer(HWND window, ULONG attempt, ULONG *answers)
+{
+    int button = IsDialog(window) ? ButtonFor(window, (*answers)++) : THE_CROSS;
+    if (button == THE_CROSS) ClickCross(window, attempt);
+    else PostMessageW(window, WM_COMMAND_, (WPARAM)button, (LPARAM)GetDlgItem(window, button));
 }
 
 /* Closes what can be closed: a message in front of a window first. */
@@ -832,12 +857,8 @@ static void CloseWindowsOf(INSTANCE *instance)
 {
     ULONG attempt = instance->CloseAttempts++, index;
     instance->LastClose = GetTickCount();
-    for (index = 0; index < g_windowCount; index++) {
-        const SEEN_WINDOW *seen = &g_windows[index];
-        if (!seen->IsEnabled || !IsWindowOf(seen, instance)) continue;
-        if (IsDialog(seen->Window)) PostMessageW(seen->Window, WM_COMMAND_, AnswerFor(attempt), 0);
-        ClickClose(seen->Window, attempt);
-    }
+    for (index = 0; index < g_windowCount; index++)
+        if (g_windows[index].IsEnabled && IsWindowOf(&g_windows[index], instance)) CloseOrAnswer(g_windows[index].Window, attempt, &instance->Answers);
 }
 
 /* The windows it still has, for the report: class, title, the texts in it. */
@@ -884,9 +905,9 @@ static ULONG Watch(void)
             if (now - instance->SeenAt > instance->Program->SlowestMs) instance->Program->SlowestMs = now - instance->SeenAt;
         }
         if (WaitForSingleObject(instance->Process, 0) == WAIT_OBJECT_0_) { TakeEnd(instance); continue; }
-        if (!isSilent) instance->SilentSince = 0;
-        else if (instance->SilentSince == 0) instance->SilentSince = now | 1;
-        if (instance->ClosingSince != 0) {
+        if (isSilent && !instance->IsSilent) instance->SilentSince = now;
+        instance->IsSilent = isSilent;
+        if (instance->IsClosing) {
             unsettled++;
             if (now - instance->ClosingSince > CLOSE_WAIT_MS) {
                 if (hasWindow) {
@@ -899,10 +920,10 @@ static ULONG Watch(void)
                 TerminateProcess(instance->Process, 1);
                 WaitForSingleObject(instance->Process, 5000);
                 LetGo(instance);
-            } else if (now - instance->LastClose > CLOSE_AGAIN_MS) {
+            } else if (instance->CloseAttempts == 0 || now - instance->LastClose > CLOSE_AGAIN_MS) {
                 CloseWindowsOf(instance);
             }
-        } else if (instance->SilentSince != 0) {
+        } else if (isSilent) {
             unsettled++;
             if (now - instance->SilentSince > SILENT_AT_MOST_MS && now - instance->SeenAt > g_windowWaitMs) {
                 instance->Program->Silent++;
@@ -969,15 +990,15 @@ static void CloseSome(ULONG howMany)
 {
     ULONG open = 0, index;
     g_toStartCount = 0;
-    for (index = 0; index < INSTANCES_AT_MOST; index++) if (g_instances[index].Program != NULL && g_instances[index].ClosingSince == 0) open++;
+    for (index = 0; index < INSTANCES_AT_MOST; index++) if (g_instances[index].Program != NULL && !g_instances[index].IsClosing) open++;
     for (; howMany > 0 && open > 0; howMany--, open--) {
         ULONG skipped = Chance(open);
         for (index = 0; index < INSTANCES_AT_MOST; index++) {
             INSTANCE *instance = &g_instances[index];
-            if (instance->Program == NULL || instance->ClosingSince != 0) continue;
+            if (instance->Program == NULL || instance->IsClosing) continue;
             if (skipped-- != 0) continue;
-            instance->ClosingSince = GetTickCount() | 1;
-            instance->LastClose = 0;
+            instance->IsClosing = TRUE;
+            instance->ClosingSince = GetTickCount();
             g_toStart[g_toStartCount++] = instance->Program;
             break;
         }
@@ -999,18 +1020,36 @@ static BOOL RanBefore(DWORD processId)
     return index < g_beforeCount;
 }
 
-/* What the programs have started themselves: the client of the Internet games, a wizard. */
+/* A folder is a window of the desktop's own program, whichever shortcut has opened it. The names
+   of the two classes are the same in every language. */
+static BOOL IsNewFolder(HWND window)
+{
+    WCHAR className[32];
+    ULONG index;
+    if (GetClassNameW(window, className, 32) == 0 || (!SameName(className, L"CabinetWClass") && !SameName(className, L"ExploreWClass"))) return FALSE;
+    for (index = 0; index < g_windowsBeforeCount && g_windowsBefore[index] != window; index++) { }
+    return index == g_windowsBeforeCount;
+}
+
+static void CloseSomeFolders(void)
+{
+    ULONG index;
+    for (index = 0; index < g_windowCount; index++) if (IsNewFolder(g_windows[index].Window) && Chance(3) == 0) ClickCross(g_windows[index].Window, 0);
+}
+
+/* What the programs have started themselves -- the client of the Internet games, a wizard --, and
+   the folders. */
 static void CloseTheRest(void)
 {
     DWORD start = GetTickCount();
-    ULONG attempt, index, windows;
+    ULONG attempt, index, windows, answers = 0;
     for (attempt = 0; GetTickCount() - start < CLOSE_WAIT_MS; attempt++) {
         LookAround();
         for (index = windows = 0; index < g_windowCount; index++) {
-            if (!g_windows[index].IsEnabled || RanBefore(g_windows[index].ProcessId)) continue;
+            const SEEN_WINDOW *seen = &g_windows[index];
+            if (!seen->IsEnabled || (RanBefore(seen->ProcessId) && !IsNewFolder(seen->Window))) continue;
             windows++;
-            if (IsDialog(g_windows[index].Window)) PostMessageW(g_windows[index].Window, WM_COMMAND_, AnswerFor(attempt), 0);
-            ClickClose(g_windows[index].Window, attempt);
+            CloseOrAnswer(seen->Window, attempt, &answers);
         }
         if (windows == 0) break;
         Sleep(CLOSE_AGAIN_MS);
@@ -1091,6 +1130,7 @@ void start(void)
     char detail[80];
     g_windowWaitMs = SwitchNumber(L"/wait", 300) * 1000;
     g_random = SwitchNumber(L"/seed", 2000);
+    g_holdMs = SwitchNumber(L"/hold", 0) * 1000;
     g_shellExecuteEx = (BOOL (WINAPI *)(TEST_SHELL_EXECUTE *))GetProcAddress(shell, "ShellExecuteExW");
     g_getSpecialFolderPath = (BOOL (WINAPI *)(HWND, LPWSTR, int, BOOL))GetProcAddress(shell, "SHGetSpecialFolderPathW");
     g_getPerformanceInfo = (BOOL (WINAPI *)(TEST_PERFORMANCE *, DWORD))GetProcAddress(processStatus, "GetPerformanceInfo");
@@ -1106,6 +1146,8 @@ void start(void)
     LookAround();
     for (index = 0; index < g_processCount; index++) g_before[index] = g_processes[index].ProcessId;        /* this program, too */
     g_beforeCount = g_processCount;
+    for (index = 0; index < g_windowCount; index++) g_windowsBefore[index] = g_windows[index].Window;
+    g_windowsBeforeCount = g_windowCount;
     Measure(&usage);
     ReportUsage("before", &usage);
 
@@ -1125,6 +1167,7 @@ void start(void)
         ReportUsage("round", &usage);
         CheckDesktop("in a round");
         CloseSome(Running() / 3 + 1);
+        CloseSomeFolders();
         for (index = g_toStartCount / 2; index < g_toStartCount; index++) g_toStart[index] = &g_programs[Chance(g_programCount)];
         StartAll();                                             /* while the others are closing */
     }
